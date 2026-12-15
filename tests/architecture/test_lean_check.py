@@ -415,6 +415,62 @@ def test_claims_cannot_move_to_another_output(change, accepted, tmp_path):
             statement()
 
 
+@pytest.mark.parametrize(
+    ("kind", "selected", "forged"),
+    [
+        # Repeating the solve hides the determinant and its unmet premise.
+        ("sum", None, (0, 0)),
+        ("sum", None, (1, 1)),
+        ("actions", None, (1, 0)),
+        ("actions", None, (0, 2)),
+        ("actions", None, (-1, 0)),
+        ("actions", None, (False, True)),
+        ("actions", None, (0.0, 1.0)),
+        ("actions", None, [0, 1]),
+        ("actions", None, ()),
+        ("actions", [1], (True,)),
+        ("update", None, (False,)),
+        ("diagonal pair", None, (0, 0)),
+        ("diagonal pair", None, (1, 0)),
+        ("diagonal pair", [1], (True,)),
+        ("diagonal pair", [1], (np.int64(1),)),
+        ("diagonal pair", [1], [1]),
+    ],
+)
+def test_only_one_spelling_of_a_selection_is_bound(kind, selected, forged, accepted, tmp_path):
+    if kind == "sum":
+        queries, limits, guarantee = _update_pair("sum"), SMALL, "exact"
+    else:
+        make, limits, guarantee, _ = KINDS[kind]
+        queries = make()
+    plan = stx.plan(queries, limits=limits)
+    checked = lean.check(plan, lean_root=LEAN, outputs=selected, require=guarantee)
+    execution = checked._execution
+    statements = (
+        lambda: checked.outputs,
+        lambda: checked.guarantees,
+        lambda: checked.bound_available,
+        checked.explain,
+        lambda: repr(checked),
+        checked.program,
+        lambda: checked.run(queries),
+        lambda: checked.save_evidence(tmp_path / "evidence.json"),
+    )
+    original = execution._outputs
+    object.__setattr__(execution, "_outputs", forged)
+    for statement in statements:
+        with pytest.raises(ValueError, match="changed"):
+            statement()
+    # Positive control: the original spelling is accepted again.
+    object.__setattr__(execution, "_outputs", original)
+    for statement in statements:
+        statement()
+    assert [type(i) for i in checked.outputs] == [int] * len(original)
+    if kind == "sum":
+        (logdet,) = [x for x in checked.explain().splitlines() if x.startswith("Output 1:")]
+        assert logdet.endswith("positive definite full matrix")
+
+
 def test_enclosure_keeps_values_apart_from_the_threshold():
     tier = lean.TcbTier.INDEPENDENTLY_CHECKED
     half, one, two = Fraction(1, 2), Fraction(1), Fraction(2)

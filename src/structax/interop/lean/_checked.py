@@ -550,8 +550,20 @@ class _CheckedExecution:
 
     def _witnesses(self) -> tuple[str, ...]:
         """A request for every output keeps the binding of a checker without `outputs`."""
-        every = len(self._outputs) == len(_queries(self._layout))
-        return () if every else (repr(self._outputs),)
+        every = tuple(range(len(_queries(self._layout))))
+        outputs = self._canonical_outputs()
+        return () if outputs == every else (repr(outputs),)
+
+    def _canonical_outputs(self) -> tuple[int, ...]:
+        """Refuse any other spelling of a selection. `True == 1`, so types are compared too."""
+        outputs = self._outputs
+        if (
+            type(outputs) is not tuple
+            or any(type(i) is not int for i in outputs)
+            or outputs != tuple(i for i in range(len(_queries(self._layout))) if i in outputs)
+        ):
+            raise ValueError("The checked outputs changed from distinct indices in query order")
+        return outputs
 
     def _evidence(self) -> bytes:
         """Canonical static binding. Never deserialize proof text or runtime observations."""
@@ -635,7 +647,7 @@ class _CheckedProgram(_CheckedExecution):
 
     def _witnesses(self) -> tuple[str, ...]:
         # The targets name the proved outputs, so they identify both in the binding.
-        if self._outputs != tuple(target.output for target in self.targets):
+        if self._canonical_outputs() != tuple(target.output for target in self.targets):
             raise ValueError("The checked outputs differ from the proved targets")
         return repr(self.targets), repr(self._products)
 
