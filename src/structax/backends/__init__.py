@@ -18,7 +18,7 @@ from array_api_compat import is_jax_array
 from ..errors import Unsupported as Unsupported
 from ..result import Diagnostics, Result, ResultRuntime, install_result_runtime
 from . import jax_registration
-from .base import Backend, array_namespace, is_torch_array, working_dtype
+from .base import Backend, CachedFactors, array_namespace, is_torch_array, working_dtype
 
 _backends: dict[str, Backend] = {}
 _jax_ready = False
@@ -458,5 +458,5 @@ def _checkify(status, message):
 install_result_runtime(
     ResultRuntime(native_backend_of, array_namespace, canonical_dtype, status_reference)
 )
-register_kinds(Result, Diagnostics)
+register_kinds(Result, Diagnostics, CachedFactors)
 jax_registration.when_imported(_install_jax_trees)

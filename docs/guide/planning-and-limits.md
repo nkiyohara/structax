@@ -614,6 +614,38 @@ Input derivatives retain their input dtypes. Widening cannot recover information
 lost before the call. Enable `jax_enable_x64` before planning on JAX. A request
 for unsupported double precision raises a planning error.
 
+For a real dense positive-definite matrix, you can choose the precision of the
+factor separately. The experimental import still names the same method.
+The default library now includes it.
+
+```python
+import numpy as np
+
+import structax as stx
+
+A = np.array([[2.0, 0.25], [0.25, 3.0]], dtype=np.float32)
+b = np.ones(2, dtype=np.float32)
+method = stx.IterativeRefinement(factor_dtype="float32", residual_dtype="float64")
+query = stx.solve(stx.dense(A, stx.positive_definite), b, method=method)
+with stx.use_backend("numpy"):
+    plan = stx.plan(query)
+    (entry,) = plan.precision
+    x = plan(query)
+```
+
+Each call computes one float32 Cholesky factor for the initial solve and all
+corrections. The residual precision is at least the requested precision and
+the working precision of this solve. Wider inputs or a wider `working_dtype`
+take precedence. The returned array keeps the ordinary solve dtype.
+The derivative solves $A\,dx = db - dA\,x$ using the retained factor.
+
+`plan.precision` lists the factor, working, residual and output dtypes for each
+query in order. `entry.original_operator_checked` records whether the plan
+checks the returned answer against the original operator. With
+`verify_residuals=False`, refinement still checks internal convergence.
+A low-precision factor alone gives no bound on the final answer. Inspect
+`plan.results(query)` for the status of each right-hand side.
+
 `search_budget` limits each search stage independently. Exhaustion raises
 `stx.SearchBudgetExceeded` even if a candidate has been seen. Inspect the
 reported stage and raise the budget or narrow the set of candidate methods.

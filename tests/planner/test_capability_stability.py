@@ -641,3 +641,18 @@ def test_rejected_union_is_not_replayed_by_a_rebuild():
         # Control: narrowing rebuilds from the accepted state only.
         graph.saturate(rules, stx.Limits(stability="unsquared"))
         assert _proof_to_block(graph, root) == {("single_factor", "single_block")}
+
+
+@pytest.mark.parametrize("objective", ["forward", "empty", "rhs"])
+def test_combination_refusal_is_independent_of_pricing(objective):
+    _jax()
+    import jax.numpy as jnp
+
+    with stx.use_backend("jax"):
+        query = _diagonal_query(jnp)
+        rules = ROUTES.without("dear_certified").with_kernels(LIBRARY, mode=COMBINED)
+        options = {}
+        if objective != "forward":
+            options = dict(optimize="joint", wrt=() if objective == "empty" else (query.vector,))
+        with pytest.raises(stx.PlanningError, match="separate_inner.*ordered combination"):
+            stx.plan(query, rules=rules, **options)

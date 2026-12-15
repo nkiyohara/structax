@@ -19,7 +19,7 @@ from ..diagonal import diag
 from ..orthonormal import orthonormal, right_singular_vectors
 from ..permutation import pivot_permutation
 from ..triangular import packed_lu, triangular
-from . import updates
+from . import refinement, updates
 
 
 @factorization(
@@ -304,7 +304,7 @@ FACTORIZATIONS = (
 )
 
 
-RULES = FACTORIZATIONS + updates.rules
+RULES = FACTORIZATIONS + updates.rules + refinement.rules
 KERNELS = Kernels()
 # Dense is a base storage record, including for low-rank factors.
 CODECS = Codecs()
