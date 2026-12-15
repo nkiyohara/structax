@@ -1,7 +1,7 @@
 {
   "mathlib_revision": "fc4f59e577feb1a4956671bc04ac18aaaf8cd842",
   "schema": "structax.lean.theorems",
-  "source_sha256": "6e4cedd6f176fad5986ed69e1fcac0d0a43073910640777190f1269591b9147f",
+  "source_sha256": "3a97ddc2f271a410a0df0f4807d78872048275cbebd367018d99f5324a4119ed",
   "theorems": [
     "Structax.Algebra.diagonal_symmetric",
     "Structax.Algebra.factored_properties",
@@ -88,6 +88,12 @@
     "Structax.BlockBandedDeriv.band_slogdet",
     "Structax.BlockBandedDeriv.triangular_logdet",
     "Structax.BlockBandedDeriv.triangular_slogdet",
+    "Structax.BlockCongruence.block_ldl",
+    "Structax.BlockCongruence.full_rank",
+    "Structax.BlockCongruence.full_rank_gram",
+    "Structax.BlockCongruence.hermitian_blocks",
+    "Structax.BlockCongruence.inverse_diagonal",
+    "Structax.BlockCongruence.schur_product",
     "Structax.BlockToeplitz.embedding_covariance",
     "Structax.BlockToeplitz.fourier_add",
     "Structax.BlockToeplitz.fourier_covariance",

@@ -1,9 +1,9 @@
 # Rules and theorems
 
-Structax has 921 default rules. The 6 automatic
+Structax has 926 default rules. The 6 automatic
 preconditioner proposals are numerical heuristics. The remaining rules cite
-Lean 4 theorems. Of these, 907 cite one of the
-642 theorems in the Structax library under `lean/`, and 8 cite
+Lean 4 theorems. Of these, 912 cite one of the
+648 theorems in the Structax library under `lean/`, and 8 cite
 Mathlib directly. These are reference counts. A lemma may assume the
 property the implementation needs. The library has no `sorry` and
 no new axioms. See
@@ -17,8 +17,8 @@ This page is generated from `structax.default_rules` and the Lean library.
 | `preconditioner` | 6 | Proposes an approximation whose inverse must have an exact plan |
 | `rewrite` | 31 | Offers an equal expression to choose from |
 | `factorization` | 113 | Computes an equal operator of a named form |
-| `reduction` | 434 | Answers a query from smaller queries |
-| `fact` | 135 | Infers a property |
+| `reduction` | 435 | Answers a query from smaller queries |
+| `fact` | 139 | Infers a property |
 | `derivative` | 94 | Gives the cotangent of a query |
 | `tangent` | 91 | Gives the tangent of a query |
 
@@ -32,6 +32,7 @@ This page is generated from `structax.default_rules` and the Lean library.
 | `Structax.BandedSpectral` | 12 |
 | `Structax.BlockBanded` | 21 |
 | `Structax.BlockBandedDeriv` | 4 |
+| `Structax.BlockCongruence` | 6 |
 | `Structax.BlockToeplitz` | 21 |
 | `Structax.Boundary` | 2 |
 | `Structax.CheckedProduct` | 1 |
@@ -135,8 +136,11 @@ This page is generated from `structax.default_rules` and the Lean library.
 | `factored_positive_semidefinite` | fact | A factored operator is positive semidefinite when its original is. | `Structax.Algebra.factored_properties` |
 | `fourier_properties` | fact | The discrete DFT transform is unitary and symmetric. | `Structax.Structured.fourier_unitary_symmetric` |
 | `full_column_rank_mapped_direct_sum` | fact | A stack of blocks is full column rank when its blocks are. | `Structax.Structured.stack_property` |
+| `full_rank_congruence` | fact | X D Xᴴ is positive definite if D and X Xᴴ are positive definite. | `Structax.BlockCongruence.full_rank` |
+| `full_rank_gram` | fact | X Xᴴ is positive definite for full row rank X, equivalently Xᴴ has full column rank. | `Structax.BlockCongruence.full_rank_gram` |
 | `full_row_rank_mapped_direct_sum` | fact | A stack of blocks is full row rank when its blocks are. | `Structax.Structured.stack_property` |
 | `gram_is_positive_semidefinite` | fact | X Xᴴ is positive semidefinite. | `Structax.Algebra.mul_conjTranspose_posSemidef` |
+| `hermitian_blocks` | fact | Hermitian diagonal blocks and adjoint off-diagonal pairs give a Hermitian matrix. | `Structax.BlockCongruence.hermitian_blocks` |
 | `hermitian_congruence` | fact | X A Xᴴ is Hermitian when A is. | `Structax.Algebra.hermitian_congruence` |
 | `hermitian_mapped_direct_sum` | fact | A stack of blocks is hermitian when its blocks are. | `Structax.Structured.stack_property` |
 | `hermitian_sum` | fact | A real combination of Hermitian operators is Hermitian. | `Structax.Algebra.hermitian_sum` |
@@ -155,6 +159,7 @@ This page is generated from `structax.default_rules` and the Lean library.
 | `positive_definite_mapped_direct_sum` | fact | A stack of blocks is positive definite when its blocks are. | `Structax.Structured.stack_property` |
 | `positive_definite_sum` | fact | A sum with positive weights is positive definite when every term is positive semidefinite and at least one is positive definite. | `Structax.Algebra.posDef_weighted_sum` |
 | `positive_definite_through_products` | fact | A ⊗ B and A ⊕ B are positive definite when A and B are. | `Structax.Algebra.positive_definite_through_products` |
+| `positive_hadamard` | fact | The entrywise product of positive definite matrices is positive definite. | `Structax.BlockCongruence.schur_product` |
 | `positive_semidefinite_congruence` | fact | X D Xᴴ is positive semidefinite when D is. | `Structax.Algebra.posSemidef_congruence` |
 | `positive_semidefinite_mapped_direct_sum` | fact | A stack of blocks is positive semidefinite when its blocks are. | `Structax.Structured.stack_property` |
 | `positive_semidefinite_sqrt` | fact | Square roots preserve a nonnegative spectrum. | `Structax.Algebra.nonnegative_function` |
@@ -1298,12 +1303,13 @@ This page is generated from `structax.default_rules` and the Lean library.
 
 | Rule | Kind | Statement | Lean theorem |
 |---|---|---|---|
-| `eliminate_block` | rewrite | [[A, B], [C, D]] = [[I, 0], [C A⁻¹, I]] (A ⊕ (D − C A⁻¹ B)) [[I, A⁻¹ B], [0, I]], and the same with the roles of A and D exchanged. | `Structax.Updates.block_ldu` |
+| `diagonal_inverse_block` | reduction | For multiplier F, add diag(Fᴴ S⁻¹ F) to the inverse pivot diagonal. | `Structax.BlockCongruence.inverse_diagonal` |
+| `eliminate_block` | rewrite | [[A, B], [C, D]] = [[I, 0], [C A⁻¹, I]] (A ⊕ (D − C A⁻¹ B)) [[I, A⁻¹ B], [0, I]], with adjoint multipliers in the Hermitian case (Structax.BlockCongruence.block_ldl), and the same with the roles of A and D exchanged. | `Structax.Updates.block_ldu` |
 | `factor_out_kronecker` | rewrite | A ⊗ B + A ⊗ C = A ⊗ (B + C), on any axis, for any two terms that agree on the other axes. | `Structax.Algebra.kron_add` |
 | `factor_out_product` | rewrite | A B + A C = A (B + C) and B A + C A = (B + C) A, for any two terms that share a leading or trailing factor. | `Structax.Algebra.mul_add` |
 | `invert_unit_block` | rewrite | [[I, 0], [C, I]]⁻¹ = [[I, 0], [−C, I]], and likewise for the upper form. | `Structax.Updates.inv_unit_block` |
 | `multiply_kronecker` | rewrite | (A ⊗ B)(C ⊗ D) = (A C) ⊗ (B D), for neighbouring factors over the same axes. | `Structax.Algebra.kron_mul_kron` |
-| `partition_block` | rewrite | Partition the first block row and column from a larger square block grid. | `Structax.Updates.partition_block` |
+| `partition_block` | rewrite | Isolate each diagonal pivot, undoing the cyclic shift on both axes. | `Structax.Updates.partition_block` |
 | `sum_of_inverses` | rewrite | Move both inverses outside a two-term sum, leaving a sum of their operands. | `Structax.Algebra.sum_of_inverses` |
 | `woodbury` | rewrite | For A + w X Y, the inverse is A⁻¹ − w A⁻¹ X (I + w Y A⁻¹ X)⁻¹ Y A⁻¹. | `Structax.Updates.woodbury` |
 

@@ -4,7 +4,10 @@ from collections.abc import Iterator
 from functools import reduce
 from itertools import combinations
 from operator import matmul
+from typing import Any
 
+from .. import kernels
+from ..calculus.closure_parts import Array
 from ..calculus.update_parts import (
     LowRankChoice,
     adjoint_update_bases,
@@ -19,9 +22,12 @@ from ..calculus.update_parts import (
 )
 from ..errors import Unsupported
 from ..fields import literal_one
+from ..ir import ask
 from ..ir.trace import current
 from ..operators import (
     Block,
+    BlockDiagonal,
+    Dense,
     Identity,
     Inverse,
     Kronecker,
@@ -39,9 +45,11 @@ from ..operators import (
     operators_in,
     same,
 )
-from ..properties import hermitian, invertible, positive_definite
-from ..rules.core import properties_of, rewrite
-from ..rules.forms import unit_block
+from ..operators.builders import permutation_from_bijection
+from ..properties import assume, hermitian, invertible, positive_definite, unitary
+from ..queries import DiagonalEntries, apply, dense_entries, diagonal
+from ..rules.core import properties_of, reduction, rewrite
+from ..rules.forms import FormRequest, blockwise, diagonal_expression, positive_literal, unit_block
 
 
 def _combined(a, i, j, replacement):
@@ -226,15 +234,38 @@ def _block_complement(diagonal, lower, pivot, upper):
                     for i, row in enumerate(diagonal.rows)
                 )
             )
-    return diagonal - lower @ pivot @ upper
+    complement = diagonal - lower @ pivot @ upper
+    if (
+        isinstance(complement, Sum)
+        and len(complement.terms) > 1
+        and all(
+            type(w) in (int, float, complex) and bool(positive_literal(-w))
+            for w in complement.weights
+        )
+    ):
+        # Keep the outer sign separate even though ordinary scaling flattens sums.
+        return Sum((-1,), (-complement,))
+    return complement
+
+
+def _known_pivots(a: Block) -> bool:
+    # Only lift elimination through arbitrary parent expressions when every
+    # candidate pivot is known to be invertible. Otherwise check it in its solve.
+    return len(a.rows) == len(a.rows[0]) == 2 and all(
+        isinstance(p, Zero) or invertible in properties_of(p)
+        for p in (a.rows[0][0], a.rows[1][1])
+        if p is not None
+    )
 
 
 @rewrite(
+    equivalent_when=_known_pivots,
     proof="Structax.Updates.block_ldu",
     reference="I. Schur, 1917; see F. Zhang (ed.), The Schur Complement and Its Applications",
 )
 def eliminate_block(a: Block) -> Iterator[Operator]:
     """[[A, B], [C, D]] = [[I, 0], [C A⁻¹, I]] (A ⊕ (D − C A⁻¹ B)) [[I, A⁻¹ B], [0, I]],
+    with adjoint multipliers in the Hermitian case (Structax.BlockCongruence.block_ldl),
     and the same with the roles of A and D exchanged. Structural zero pivots are
     excluded; a zero opposite diagonal requires a promised invertible pivot.
     When B or C is zero the complement is D itself, so a block-triangular matrix
@@ -242,15 +273,19 @@ def eliminate_block(a: Block) -> Iterator[Operator]:
     if len(a.rows) != 2 or len(a.rows[0]) != 2 or unit_block(a) is not None:
         return
     (first, upper), (lower, last) = a.rows
+    if first is None or last is None or upper is None or lower is None:
+        return
     if first.shape[0] != first.shape[1] or last.shape[0] != last.shape[1]:
         return
     first_id, last_id = (identity(part.shape[0], dtype=part.dtype) for part in (first, last))
 
+    # The other entries already determine the dtype. A storage-free zero
+    # keeps different pivot orders from introducing aliases of input zeros.
     def lower_unit(part):
-        return block(((first_id, None), (part, last_id)))
+        return block(((first_id, Zero(part.shape[::-1])), (part, last_id)))
 
     def upper_unit(part):
-        return block(((first_id, part), (None, last_id)))
+        return block(((first_id, part), (Zero(part.shape[::-1]), last_id)))
 
     if isinstance(lower, Zero) or isinstance(upper, Zero):
         # An explicitly typed zero block can set the dtype of the whole operator.
@@ -269,24 +304,59 @@ def eliminate_block(a: Block) -> Iterator[Operator]:
     # multiplier block in a KKT system must not win merely because it is small.
     # With a zero opposite diagonal, require an invertibility promise: a full
     # system can be invertible even when its remaining diagonal block is singular.
-    if not isinstance(first, Zero) and (
-        not isinstance(last, Zero) or invertible in properties_of(first)
-    ):
-        pivot = inv(first)
-        yield (
-            lower_unit(lower @ pivot)
-            @ block_diag(first, _block_complement(last, lower, pivot, upper))
-            @ upper_unit(pivot @ upper)
+    props = properties_of(a)
+    for leading in (True, False):
+        base, other, left, right, unit, opposite = (
+            (first, last, lower, upper, lower_unit, upper_unit)
+            if leading
+            else (last, first, upper, lower, upper_unit, lower_unit)
         )
-    if not isinstance(last, Zero) and (
-        not isinstance(first, Zero) or invertible in properties_of(last)
-    ):
-        pivot = inv(last)
-        yield (
-            upper_unit(upper @ pivot)
-            @ block_diag(_block_complement(first, upper, pivot, lower), last)
-            @ lower_unit(pivot @ lower)
-        )
+        if isinstance(base, Zero) or (
+            isinstance(other, Zero) and invertible not in properties_of(base)
+        ):
+            continue
+        if positive_definite in props:
+            base = assume(base, positive_definite)
+        pivot = inv(base)
+        basis = unit(left @ pivot)
+        complement = _block_complement(other, left, pivot, right)
+        if hermitian in props:
+            prop = positive_definite if positive_definite in props else hermitian
+            complement = assume(complement, prop)
+        middle = block_diag(base, complement) if leading else block_diag(complement, base)
+        yield basis @ middle @ (basis.H if hermitian in props else opposite(pivot @ right))
+
+
+@reduction(
+    DiagonalEntries,
+    where=lambda a: isinstance(a.operand, Block),
+    forms=lambda a: (FormRequest(a.operand, blockwise),),
+    proof="Structax.BlockCongruence.inverse_diagonal",
+)
+def diagonal_inverse_block(a: Inverse, forms: Any, offset: int) -> Array:
+    """For multiplier F, add diag(Fᴴ S⁻¹ F) to the inverse pivot diagonal."""
+    parts = blockwise.parts(forms[0])
+    assert parts is not None
+    basis, middle = parts
+    if offset or not isinstance(basis, Block) or not isinstance(middle, BlockDiagonal):
+        raise Unsupported("requires the main diagonal of a block elimination")
+    kind = unit_block(basis)
+    if kind is None or len(middle.blocks) != 2:
+        raise Unsupported("requires one unit triangular multiplier and two blocks")
+    leading = kind == "lower"
+    pivot, schur = middle.blocks if leading else middle.blocks[::-1]
+    multiplier = basis.rows[1][0] if leading else basis.rows[0][1]
+    assert multiplier is not None
+    f = ask(dense_entries(multiplier))
+    correction = kernels.sum(kernels.conj(f) * ask(apply(inv(schur), f)), axis=0)
+
+    def selected(part):
+        if isinstance(part, (Dense, Sum)) and not diagonal_expression(part):
+            return kernels.diagonal(ask(dense_entries(inv(part))))
+        return ask(diagonal(inv(part)))
+
+    values = (selected(pivot) + correction, selected(schur))
+    return kernels.concatenate(values if leading else values[::-1])
 
 
 @rewrite(proof="Structax.Updates.inv_unit_block")
@@ -298,9 +368,9 @@ def invert_unit_block(a: Inverse) -> Iterator[Operator]:
             return
         (first, upper), (lower, last) = a.operand.rows
         if kind == "lower":
-            yield block(((first, None), (-lower, last)))
+            yield block(((first, upper), (-lower, last)))
         elif kind == "upper":
-            yield block(((first, -upper), (None, last)))
+            yield block(((first, -upper), (lower, last)))
 
 
 def _inverse_terms(a):
@@ -326,27 +396,57 @@ def sum_of_inverses(a: Sum) -> Iterator[Operator]:
         yield left @ Sum(a.weights, (second, first)) @ right
 
 
-@rewrite(proof="Structax.Updates.partition_block")
+# Keep each ordering in its own search branch. Lifting all permutations through
+# every inverse otherwise expands combinations of unrelated Schur updates.
+@rewrite(equivalent_when=lambda a: False, proof="Structax.Updates.partition_block")
 def partition_block(a: Block) -> Iterator[Operator]:
-    """Partition the first block row and column from a larger square block grid."""
+    """Isolate each diagonal pivot, undoing the cyclic shift on both axes."""
     size = len(a.rows)
     if (
         size >= 3
         and all(len(row) == size for row in a.rows)
-        and all(a.rows[i][i].shape[0] == a.rows[i][i].shape[1] for i in range(size))
-    ):
-        yield block(
-            (
-                (a.rows[0][0], block((a.rows[0][1:],))),
-                (
-                    block(tuple((row[0],) for row in a.rows[1:])),
-                    block(tuple(row[1:] for row in a.rows[1:])),
-                ),
-            )
+        and all(
+            (p := row[i]) is not None and p.shape[0] == p.shape[1] for i, row in enumerate(a.rows)
         )
+    ):
+
+        def at(j, k):
+            part = a.rows[j][k]
+            # A square zero is its own adjoint. Keep one orientation across
+            # the flanks of the grouped matrix and its elimination factors.
+            if isinstance(part, Zero) and part.shape[0] == part.shape[1]:
+                return assume(part, hermitian)
+            return part
+
+        for i, row in enumerate(a.rows):
+            if isinstance(row[i], Zero):
+                continue
+            rest = (*range(i + 1, size), *range(i))
+            grouped = block(
+                (
+                    (row[i], block((tuple(at(i, j) for j in rest),))),
+                    (
+                        block(tuple((at(j, i),) for j in rest)),
+                        block(tuple(tuple(at(j, k) for k in rest) for j in rest)),
+                    ),
+                )
+            )
+            if a.properties:
+                grouped = assume(
+                    grouped, *a.properties.intersection((hermitian, positive_definite))
+                )
+            if not i:
+                yield grouped
+                continue
+            prefix = sum(r[0].shape[0] for r in a.rows[:i] if r[0] is not None)
+            indices = kernels.arange(n=a.shape[0])
+            order = kernels.concatenate((indices[-prefix:], indices[:-prefix]))
+            shift = assume(permutation_from_bijection(order), unitary)
+            yield shift @ grouped @ shift.H
 
 
 rules = (
+    diagonal_inverse_block,
     partition_block,
     sum_of_inverses,
     factor_out_kronecker,
