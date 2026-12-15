@@ -184,7 +184,8 @@ def test_precision_sample_keeps_perturb_and_map():
 @pytest.mark.parametrize("scaled_noise", [False, True])
 def test_reverse_woodbury_log_determinant(scaled_noise):
     rng = np.random.default_rng(10)
-    k, x, r = conditioning(rng, n=40, m=6)
+    # The factors of K and R are checked in O(n²). The saving is O(n³).
+    k, x, r = conditioning(rng, n=120, m=6)
     prior = stx.dense(jnp.asarray(k), stx.positive_definite)
     basis = stx.dense(jnp.asarray(x))
     if scaled_noise:
@@ -211,6 +212,43 @@ def test_reverse_woodbury_refutes_an_indefinite_prior():
     query = stx.logdet(stx.assume(downdate(k, x, r), stx.positive_definite))
     assert "reverse_woodbury" in stx.plan(query).explain()
     assert not stx.results(query).ok
+
+
+def defective_conditioning(which, defect):
+    """K = I₇, R = I₃ and X = I/2 with one stored factor broken: one entry of the
+    upper triangle changed, which Cholesky never reads, or a singular leading block."""
+    k, r = np.eye(7), np.eye(3)
+    broken = k if which == "prior" else r
+    if defect == "asymmetric":
+        broken[0, 1] = 0.1
+    else:
+        broken[:2, :2] = 2.0
+    return downdate(k, 0.5 * np.eye(3, 7), r)
+
+
+DEFECTS = {"asymmetric": stx.Status.VIOLATED, "singular": stx.Status.UNRESOLVED}
+
+
+@pytest.mark.parametrize("which", ["prior", "noise"])
+@pytest.mark.parametrize("defect", sorted(DEFECTS))
+def test_pathwise_sample_checks_the_factors(which, defect):
+    query = stx.sample(defective_conditioning(which, defect), jax.random.key(0), num_samples=2)
+    plan = stx.plan(query)
+    assert "sample_pathwise_conditioning" in plan.explain()
+    answer = plan.results(query)
+    assert answer.status == DEFECTS[defect]
+    assert np.isnan(answer.value).all()
+
+
+@pytest.mark.parametrize("which", ["prior", "noise"])
+@pytest.mark.parametrize("defect", sorted(DEFECTS))
+def test_reverse_woodbury_checks_the_factors(which, defect):
+    query = stx.logdet(stx.assume(defective_conditioning(which, defect), stx.positive_definite))
+    plan = stx.plan(query)
+    assert "reverse_woodbury" in plan.explain()
+    answer = plan.results(query)
+    assert answer.status == DEFECTS[defect]
+    assert np.isnan(answer.value)
 
 
 # G12: α I + β K W with W = S Sᴴ
@@ -329,6 +367,82 @@ def test_laplace_refutes_an_indefinite_kernel():
     query = stx.logabsdet(stx.identity(n) + kernel @ weight)
     assert "logabsdet_laplace" in stx.plan(query, limits=laplace_limits(n)).explain()
     assert stx.results(query, limits=laplace_limits(n)).status == stx.Status.VIOLATED
+
+
+def laplace_queries(matrix, n):
+    return stx.logabsdet(matrix), stx.slogdet(matrix), stx.solve(matrix, jnp.ones(n))
+
+
+def laplace_names(plan):
+    return [
+        name for name in ("logabsdet", "slogdet", "solve") if f"{name}_laplace" in plan.explain()
+    ]
+
+
+@pytest.mark.parametrize("structured", [False, True])
+def test_laplace_relies_on_the_kernel_promises(structured):
+    rng = np.random.default_rng(27)
+    if structured:
+        _, kernel = grid(rng)
+        leaves = 2
+    else:
+        kernel = stx.dense(jnp.asarray(spd(rng, 30)), stx.positive_definite)
+        leaves = 1
+    n = kernel.shape[0]
+    weight = stx.diag(jnp.asarray(rng.uniform(0.1, 1.0, size=n)), stx.positive_semidefinite)
+    queries = laplace_queries(stx.identity(n) + kernel @ weight, n)
+    plan = stx.plan(queries, limits=laplace_limits(n), rules=stx.default_rules.without("lu"))
+    assert laplace_names(plan) == ["logabsdet", "slogdet", "solve"]
+    # The core is inferred positive definite from the promises on K, not assumed.
+    assert [prop for _, prop in plan.relied_on] == [stx.positive_definite] * leaves
+
+
+def lower_skew():
+    """Hermitian except for one entry below the diagonal, which Cholesky reads."""
+    factor = np.eye(6)
+    factor[0, 1] = factor[1, 0] = 0.2
+    factor[2, 1] = 0.1
+    return factor
+
+
+@pytest.mark.parametrize(
+    "factor", [lower_skew(), np.eye(6) + 0.3 * np.random.default_rng(29).normal(size=(6, 6))]
+)
+def test_laplace_refutes_a_non_hermitian_kernel(factor):
+    kernel = stx.kron(
+        stx.dense(jnp.asarray(factor), stx.positive_definite),
+        stx.dense(jnp.asarray(np.eye(8)), stx.positive_definite),
+    )
+    weight = stx.diag(jnp.asarray(np.ones(48)), stx.positive_semidefinite)
+    queries = laplace_queries(stx.identity(48) + kernel @ weight, 48)
+    plan = stx.plan(queries, limits=laplace_limits(48))
+    assert laplace_names(plan) == ["logabsdet", "slogdet", "solve"]
+    assert [answer.status for answer in plan.results(queries)] == [stx.Status.VIOLATED] * 3
+    assert plan.relied_on
+
+
+def test_laplace_scales_the_root_and_not_the_kernel():
+    # β/α = 1e-350 underflows, while the scaled core I + (β/α) Sᴴ K S is of order one.
+    rng = np.random.default_rng(37)
+    factors = [spd(rng, size) for size in (6, 8)]
+    kernel = stx.kron(
+        stx.dense(jnp.asarray(1e200 * factors[0]), stx.positive_definite),
+        stx.dense(jnp.asarray(factors[1]), stx.positive_definite),
+    )
+    w = rng.uniform(0.5, 2.0, size=48)
+    weight = stx.diag(jnp.asarray(1e150 * w), stx.positive_semidefinite)
+    queries = laplace_queries(1e200 * stx.identity(48) + 1e-150 * (kernel @ weight), 48)
+    plan = stx.plan(queries, limits=laplace_limits(48))
+    assert laplace_names(plan) == ["logabsdet", "slogdet", "solve"]
+    logabsdet, signed, solution = plan.results(queries)
+    core = np.eye(48) + np.kron(*factors) @ np.diag(w)
+    magnitude = 48 * np.log(1e200) + np.linalg.slogdet(core)[1]
+    assert logabsdet.ok
+    assert signed.ok
+    assert solution.ok
+    np.testing.assert_allclose(logabsdet.value, magnitude, rtol=1e-14)
+    np.testing.assert_allclose(signed.value, (1.0, magnitude), rtol=1e-14)
+    np.testing.assert_allclose(1e200 * solution.value, np.linalg.solve(core, np.ones(48)))
 
 
 def test_laplace_needs_a_semidefinite_weight():
@@ -451,6 +565,24 @@ def test_eigenbasis_trace_reports_a_singular_matrix():
     assert answer.status == stx.Status.UNRESOLVED
 
 
+def test_eigenbasis_trace_reports_a_rounded_zero_eigenvalue():
+    # B ⊗ diag(1, …, 8) − I is singular, but its computed eigenvalue is 4e-17, not 0.
+    rng = np.random.default_rng(38)
+    b = 5 * np.eye(6)
+    b[:3, :3] = [[2, -1, 0], [-1, 3, -1], [0, -1, 2]]
+    kernel = stx.kron(
+        stx.dense(jnp.asarray(b), stx.hermitian),
+        stx.dense(jnp.asarray(np.diag(np.arange(1.0, 9.0))), stx.hermitian),
+    )
+    derivative = stx.kron(*(stx.dense(jnp.asarray(rng.normal(size=(p, p)))) for p in (6, 8)))
+    query = stx.trace(stx.inv(kernel - 1.0 * stx.identity(48)) @ derivative)
+    plan = stx.plan(query)
+    assert "trace_in_eigenbasis" in plan.explain()
+    answer = plan.results(query)
+    assert answer.status == stx.Status.UNRESOLVED
+    assert np.isnan(answer.value)
+
+
 @pytest.mark.parametrize("complex_values", [False, True])
 def test_cholesky_gram_trace(complex_values):
     rng = np.random.default_rng(33)
@@ -464,8 +596,11 @@ def test_cholesky_gram_trace(complex_values):
     answer = plan.results(query)
     assert answer.ok
     np.testing.assert_allclose(answer.value, np.trace(np.linalg.solve(k, u @ u.conj().T)))
+    # The baseline goes through an LU. The stored A is checked to be Hermitian, which
+    # the baseline relies on, so the saving in the trace itself is spent on the check.
     baseline = stx.plan(query, rules=stx.default_rules.without("trace_cholesky_gram"))
-    assert total_flops(plan) < total_flops(baseline)
+    assert factorizations(plan) == ["cholesky"]
+    assert "lu" in factorizations(baseline)
 
 
 def test_cholesky_gram_trace_refutes_an_indefinite_matrix():
@@ -476,6 +611,22 @@ def test_cholesky_gram_trace_refutes_an_indefinite_matrix():
     query = stx.trace(stx.inv(stx.dense(jnp.asarray(k), stx.positive_definite)) @ factor @ factor.H)
     assert "trace_cholesky_gram" in stx.plan(query).explain()
     assert stx.results(query).status == stx.Status.VIOLATED
+
+
+@pytest.mark.parametrize("defect", sorted(DEFECTS))
+def test_cholesky_gram_trace_checks_the_factor(defect):
+    a = np.eye(6)
+    if defect == "asymmetric":
+        a[0, 1] = 3.0
+    else:
+        a[:2, :2] = 2.0
+    factor = stx.dense(jnp.asarray(np.arange(1.0, 13.0).reshape(6, 2)))
+    query = stx.trace(stx.inv(stx.dense(jnp.asarray(a), stx.positive_definite)) @ factor @ factor.H)
+    plan = stx.plan(query)
+    assert "trace_cholesky_gram" in plan.explain()
+    answer = plan.results(query)
+    assert answer.status == DEFECTS[defect]
+    assert np.isnan(answer.value)
 
 
 def test_cholesky_gram_trace_needs_one_factor_on_both_sides():

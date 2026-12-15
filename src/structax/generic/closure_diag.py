@@ -12,6 +12,7 @@ from ..algebra import TensorNetwork
 from ..calculus.blocks import diagonal_block_parts
 from ..calculus.closure_parts import Array, checked_reciprocal
 from ..calculus.closure_parts import selected_principal as _selected_principal
+from ..checks import resolved
 from ..fields import map_leaves
 from ..ir import ask, guard, require
 from ..operators import (
@@ -53,6 +54,7 @@ from ..queries import (
 from ..rules import forms as factored_forms
 from ..rules.core import factorization, reduction
 from ..rules.forwarding import as_original
+from .closure_updates import cholesky_checks
 
 
 @factorization(
@@ -738,14 +740,20 @@ def trace_in_eigenbasis(a: Product, forms: Any) -> Array:
     """tr(A⁻¹ M) = Σᵢ dᵢ⁻¹ (X⁻¹ M X)ᵢᵢ for A = X D X⁻¹. A unitary eigenbasis reads
     Σᵢ dᵢ⁻¹ (Qᴴ M Q)ᵢᵢ (Structax.ClosureIdentities.trace_in_unitary_eigenbasis). Only the
     diagonal of the rotated M is formed, never A⁻¹ or a column of it, so a Kronecker
-    eigenbasis and a Kronecker M give one small product per axis."""
+    eigenbasis and a Kronecker M give one small product per axis. An eigenvalue within
+    rounding error of the largest leaves A numerically singular, and the trace
+    `UNRESOLVED`: a shifted spectrum rarely cancels to exactly zero."""
     parts = _inverse_and_rest(a)
     assert parts is not None
     operand, rest = parts
     eigen = factored_forms.eigen.parts(forms[0])
     assert eigen is not None
     basis, middle = eigen
-    reciprocal = checked_reciprocal(operand, ask(diagonal(middle)))
+    values = ask(diagonal(middle))
+    reciprocal = checked_reciprocal(operand, values)
+    if int(middle.shape[0]):
+        magnitude = kernels.abs(values)
+        reciprocal = guard(reciprocal, require(resolved(magnitude, kernels.max(magnitude))))
     entries = ask(diagonal(inv(basis) @ rest @ basis))
     return as_original(kernels.sum(reciprocal * entries), trace(a).output_spec(frozenset())[1])
 
@@ -763,7 +771,8 @@ def _cholesky_gram(a: Operator) -> Operator | None:
 )
 def trace_cholesky_gram(a: Product, forms: Any) -> Array:
     """tr(A⁻¹ R Rᴴ) = ‖L⁻¹ R‖²_F for A = L Lᴴ: one triangular solve per column of R,
-    without A⁻¹ or a product of side n × n."""
+    without A⁻¹ or a product of side n × n. A Cholesky factor accepts a singular or
+    non-Hermitian A, so its pivots and a stored A are checked."""
     cholesky = factored_forms.sqrt_factor.parts(forms[0])
     assert cholesky is not None
     (root,) = cholesky
@@ -771,6 +780,9 @@ def trace_cholesky_gram(a: Product, forms: Any) -> Array:
     assert factor is not None
     whitened = ask(apply(inv(root), ask(dense_entries(factor))))
     total = kernels.sum(kernels.real(kernels.conj(whitened) * whitened))
+    parts = _inverse_and_rest(a)
+    assert parts is not None
+    total = guard(total, *cholesky_checks(parts[0], root))
     return as_original(total, trace(a).output_spec(frozenset())[1])
 
 

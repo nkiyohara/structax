@@ -15,9 +15,9 @@ This page is generated from `structax.default_rules` and the Lean library.
 |---|---|---|
 | `equivalence` | 17 | Equates two storage-preserving operator representations |
 | `preconditioner` | 6 | Proposes an approximation whose inverse must have an exact plan |
-| `rewrite` | 32 | Offers an equal expression to choose from |
+| `rewrite` | 31 | Offers an equal expression to choose from |
 | `factorization` | 114 | Computes an equal operator of a named form |
-| `reduction` | 441 | Answers a query from smaller queries |
+| `reduction` | 442 | Answers a query from smaller queries |
 | `fact` | 139 | Infers a property |
 | `derivative` | 94 | Gives the cotangent of a query |
 | `tangent` | 91 | Gives the tangent of a query |
@@ -1270,15 +1270,15 @@ This page is generated from `structax.default_rules` and the Lean library.
 |---|---|---|---|
 | `sqrt_factor_semidefinite_diagonal` | factorization | diag(d) = S Sᴴ with S = diag(√d), for finite d ≥ 0. | `Structax.Diagonal.root` |
 | `determinant_lemma` | reduction | det(A + w X Y) = det(A) · det(I + w Y A⁻¹ X) for a low-rank update. | `Structax.Updates.matrix_determinant_lemma` |
-| `logabsdet_laplace` | reduction | log \|det(α I + β K W)\| = n log α + log det(I + (β/α) Sᴴ K S) for W = S Sᴴ, and the same for α I + β W K. | `Structax.ClosureIdentities.sylvester_det` |
+| `logabsdet_laplace` | reduction | log \|det(α I + β K W)\| = n log α + log det(I + Rᴴ K R) for W = S Sᴴ and R = (√β / √α) S, and the same for α I + β W K. | `Structax.ClosureIdentities.sylvester_det` |
 | `logdet_factored_update` | reduction | Use the determinant lemma for a positive definite sum with separate thin factors. | `Structax.Updates.matrix_determinant_lemma` |
 | `logdet_lowrank_update` | reduction | For positive definite A, put G = Uᴴ A⁻¹ U. | `Structax.Updates.logdet_update` |
+| `reverse_woodbury` | reduction | K − K Xᴴ (X K Xᴴ + R)⁻¹ X K = (K⁻¹ + Xᴴ R⁻¹ X)⁻¹ for positive definite K and R, so its log determinant is −log det(K⁻¹ + Xᴴ R⁻¹ X), from a Cholesky factor of the precision update without forming the difference. | `Structax.ClosureIdentities.reverse_woodbury` |
 | `sample_inverse_whitened_update` | reduction | Replace the sampled inverse-base coordinates along the whitened update by an independent draw from the inverse of the small core. | `Structax.Updates.sample_whitened_inverse` |
 | `sample_whitened_update` | reduction | Replace the sampled base coordinates along the whitened update by an independent draw from the small covariance. | `Structax.Updates.sample_whitened` |
 | `slogdet_laplace` | reduction | det(α I + β K W) is positive, so its phase is one and its magnitude is the log determinant of the same Hermitian core. | `Structax.ClosureIdentities.sylvester_det` |
-| `solve_laplace` | reduction | (α I + β K S Sᴴ)⁻¹ y = (y − c K S T⁻¹ Sᴴ y) / α with c = β/α and the Hermitian core T = I + c Sᴴ K S. | `Structax.ClosureIdentities.sylvester_inverse` |
+| `solve_laplace` | reduction | (α I + β K S Sᴴ)⁻¹ y = (y − K R T⁻¹ Rᴴ y) / α with R = (√β / √α) S and the Hermitian core T = I + Rᴴ K R. | `Structax.ClosureIdentities.sylvester_inverse` |
 | `solve_whitened_update` | reduction | Woodbury with the Hermitian core M = I + H C H, H² = Uᴴ A⁻¹ U diagonal. | `Structax.Closure.solve_whitened_update` |
-| `reverse_woodbury` | rewrite | K − K Xᴴ (X K Xᴴ + R)⁻¹ X K = (K⁻¹ + Xᴴ R⁻¹ X)⁻¹ for positive definite K and R. | `Structax.ClosureIdentities.reverse_woodbury` |
 
 ## `structax.generic.condition`
 

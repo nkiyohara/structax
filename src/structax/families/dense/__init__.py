@@ -22,18 +22,6 @@ from ..triangular import packed_lu, triangular
 from . import updates
 
 
-def _hermitian_pairs(entries):
-    """Compare adjoint entries on their own scale so large diagonals cannot mask skew."""
-    magnitude = kernels.component_abs(entries)
-    scale = kernels.maximum(magnitude, magnitude.T)
-    # Cancellation can leave a tiny residual on just one side. Take roots
-    # before multiplying so the diagonal product need not be representable.
-    roots = kernels.sqrt(kernels.abs(kernels.diagonal(entries)))
-    scale = kernels.maximum(scale, roots[:, None] * roots[None, :])
-    error = kernels.component_abs(entries - kernels.conj(entries).T)
-    return kernels.all(error <= checks.structure_tolerance(entries.shape[0], entries.dtype) * scale)
-
-
 @factorization(
     factored_forms.sqrt_factor,
     when=(hermitian, positive_definite),
@@ -56,7 +44,7 @@ def cholesky(a: Operator, stored: Any) -> Operator:
     check_pairs = congruent or (isinstance(a, TensorNetwork) and bool(a._entrywise_operands))
     if check_pairs:
         # Cholesky reads one triangle, even for a product with promised inputs.
-        symmetry = verify_promise(hermitian, a, _hermitian_pairs(entries) | ~finite)
+        symmetry = verify_promise(hermitian, a, checks.hermitian_pairs(entries) | ~finite)
         status = kernels.maximum(status, symmetry)
     if congruent and int(entries.shape[0]):
         # A singular Gram matrix can acquire a small positive pivot from
