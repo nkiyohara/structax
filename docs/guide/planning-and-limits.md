@@ -296,7 +296,8 @@ n = 100
 G = np.random.default_rng(0).standard_normal((n, n))
 K = stx.dense(G @ G.T + n * np.eye(n), stx.positive_definite)
 y = jnp.ones(n)
-print(stx.explain((stx.solve(K, y), stx.logdet(K)), names={K: "K"}))
+report, summary = stx.explain((stx.solve(K, y), stx.logdet(K)), names={K: "K"}).rsplit("\n", 1)
+print(report)
 ```
 
 ```text
@@ -326,8 +327,10 @@ factor      | 373335 |          30005 |     7
 solve(K, y) |  51204 |          21507 |    23
 logdet(K)   |    508 |            312 |    13
 checks      |  52167 |          21491 |    93
-checks: full (verify_residuals=True) — compute 425047 flops vs checks 52167 flops
 ```
+
+The final line, stored separately in `summary`, reports full checks and compares
+425047 compute flops with 52167 check flops.
 
 Each line of the tree is a rule and, in parentheses, the part of the expression it
 applies to. `[shared by ...]` marks a node that several queries use and that runs once.

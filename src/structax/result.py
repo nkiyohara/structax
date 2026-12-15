@@ -140,7 +140,7 @@ def _host_array(value):
 
 def _failure_message(status, diagnostics, path, codes=None, tolerance=None):
     parts = [status.name]
-    if codes is not None and getattr(codes, "shape", ()):
+    if codes is not None and len(getattr(codes, "shape", ())):
         failed = np.argwhere(_host_array(codes) != 0)
         indices = failed[:8].tolist() if failed.shape[1] > 1 else failed[:8, 0].tolist()
         parts.append(f"failed columns={len(failed)}, indices={indices}")
