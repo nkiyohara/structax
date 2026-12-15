@@ -12,7 +12,13 @@ from types import CodeType, MappingProxyType
 from uuid import uuid4
 
 from ..backends import backend_of
-from ..backends.table import EXECUTION_MODES, Capability, KernelTable
+from ..backends.table import (
+    EXECUTION_MODES,
+    Capability,
+    CapabilityRefusal,
+    KernelTable,
+    describe_target,
+)
 from ..errors import Unsupported
 
 _active = ContextVar("structax_kernel_binding", default=None)
@@ -268,12 +274,20 @@ class Binding:
         spec = self.library.specs.get(name)
         if spec is None or (isinstance(name, KernelRef) and spec is not name.spec):
             raise Unsupported(f"Missing or incompatible kernel {name}")
-        if self.supports(name, dtypes=dtypes) is not True:
+        support = self.supports(name, dtypes=dtypes)
+        if support is not True:
             if symbolic and spec.body is None:
                 # Derivative costs can be inspected on an eager-only backend.
                 # Recheck before any attempt to execute that instruction.
                 return KernelRef(spec, self, deferred=True)
-            raise Unsupported(f"{name} is unavailable for {self.mode} on {self.backend.name}")
+            raise CapabilityRefusal(
+                name,
+                support,
+                f"{describe_target(self.mode, self.device, self.tf32)} on {self.backend.name}",
+                self.table.refusal(
+                    name, mode=self.mode, device=self.device, dtypes=dtypes, tf32=self.tf32
+                ),
+            )
         return KernelRef(spec, self)
 
     def describe(self, name, *inputs, **options):

@@ -20,6 +20,7 @@ from typing import Literal, get_args, get_origin
 from .. import kernels, operators
 from ..algebra import TensorNetwork
 from ..backends import by_name
+from ..backends.table import CapabilityRefusal, describe_target
 from ..calculus.preconditioners import nystrom, pivoted_cholesky
 from ..calculus.residual import original_action
 from ..egraph.operator_egraph import OperatorEGraph
@@ -27,7 +28,6 @@ from ..errors import MissingQueryKey, PlanningError, SearchBudgetExceeded, Unsup
 from ..fields import map_nodes
 from ..ir import Builder, Instruction, Output, Region, Value, ask, guard
 from ..ir.program import deepest_repeats, instructions
-from ..ir.runtime import describe_target
 from ..ir.trace import current, estimated_seconds, fragment, live, operand_bytes, variation
 from ..kernels import Poly, Work
 from ..limits import Limits
@@ -301,12 +301,12 @@ def _kernel_requirement(body, binding):
                     dtypes=dtypes,
                     tf32=binding.tf32,
                 )
-                return (
-                    f"{instruction.op} is {'unsupported' if support is False else 'unverified'}"
-                    f" for {describe_target(binding.mode, binding.device, binding.tf32)}"
-                    f" ({why})"
-                )
+                target = describe_target(binding.mode, binding.device, binding.tf32)
+                return str(CapabilityRefusal(instruction.op, support, target, why))
     return None
+
+
+_STABILITY_OPTION = "limits=stx.Limits(stability='any') admits κ² routes"
 
 
 def _stability_refusal(rule, limits):
@@ -683,7 +683,11 @@ class _Search:
                     tuple(step for _, path in parts for step in path),
                 )
         else:
-            yield from self.state.egraph.equivalents(operator, defer_rewrites=self.defer_rewrites)
+            for other, path in self.state.egraph.equivalents(
+                operator, defer_rewrites=self.defer_rewrites
+            ):
+                if not any(_stability_refusal(step.rule, self.limits) for step in path):
+                    yield other, path
 
     def _expressions(self, goal, operator, *, original=False):
         with self.builder() as initial:
@@ -728,6 +732,11 @@ class _Search:
                         continue
                     if not self._matches(rule, subject) or not self._promises(goal, rule, subject):
                         continue
+                    if reason := _stability_refusal(rule, self.limits):
+                        self.state.active[goal].append(
+                            Refusal(goal, rule, reason, option=_STABILITY_OPTION)
+                        )
+                        continue
                     self._charge_rewrite(rule)
                     for index, (label, value) in enumerate(self._choices(rule, subject)):
                         args = {"choice": value} if label is not None else {}
@@ -751,7 +760,8 @@ class _Search:
                                     )
                                     enqueue(rewritten, (*rewrites, step), body, from_saved_form)
                             except Unsupported as exc:
-                                if label is None:
+                                # A kernel the target refuses rejects only this rewrite.
+                                if label is None and not isinstance(exc, CapabilityRefusal):
                                     raise
                                 self.state.active[goal].append(
                                     Refusal(goal, rule, str(exc), choice_label=label)
@@ -1107,9 +1117,9 @@ class _Search:
             try:
                 if coefficient.norm_bound() is not None:
                     continue
-            except Unsupported:
+            except CapabilityRefusal:
                 # The target cannot execute the static bound. The helper below
-                # competes under the same capability filter.
+                # competes under the same capability filter, and assembly uses it.
                 pass
             goal, _ = answer_call(Norm(operator=coefficient), self.backend)
             # None designates the norm shared by the forward and adjoint checks.
@@ -1621,8 +1631,7 @@ class _Search:
     def _trials(self, match: RuleMatch, *, choice_label=None, choice_index=0, choice=None):
         goal, rule, operator = match.goal, match.rule, match.operator
         if reason := _stability_refusal(rule, self.limits):
-            option = "limits=stx.Limits(stability='any') admits κ² routes"
-            self.state.active[goal].append(Refusal(goal, rule, reason, option=option))
+            self.state.active[goal].append(Refusal(goal, rule, reason, option=_STABILITY_OPTION))
             return
         factory, prefix, rewrites = match.factory, match.prefix, match.rewrites
         source = None

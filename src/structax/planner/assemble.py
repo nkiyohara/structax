@@ -4,6 +4,7 @@ from dataclasses import dataclass, field, replace
 
 from .. import checks, kernels, methods
 from ..backends import by_name
+from ..backends.table import CapabilityRefusal
 from ..calculus import update_parts as updates
 from ..calculus.spectral import kept_singular_values, singular_parts
 from ..errors import PlanningContext, PlanningError, Unsupported
@@ -529,7 +530,11 @@ class Fragments:
         def coefficient_norm():
             # Frobenius/sqrt(rank upper bound) is a lower bound on ||A||₂.
             # A loose upper bound cannot validate a joint backward-error claim.
-            bound = a.norm_bound() if least_squares else a.norm_bounds().lower
+            try:
+                bound = a.norm_bound() if least_squares else a.norm_bounds().lower
+            except CapabilityRefusal:
+                # Search planned the norm helper because the target refuses this bound.
+                bound = None
             if bound is None and not least_squares:
                 for source in updates.gram_norm_sources(a):
                     retained = self.forms.get(

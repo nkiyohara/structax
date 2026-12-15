@@ -6,6 +6,7 @@ from typing import Any
 import numpy as np
 
 from ..backends import Backend, snapshot
+from ..backends.table import describe_target
 from ..errors import Unsupported
 from ..kernels.declare import routine
 from .program import Instruction, Output, Program, Region, Value, instructions
@@ -85,13 +86,6 @@ def validate_target(program: Program, binding, *, mode: str | tuple[str, ...]):
             f"To run its existing choices, {remedy}. Otherwise replan for a precision "
             f"the target provides"
         )
-
-
-def describe_target(mode, device=None, tf32=False) -> str:
-    """A target in words, as refusals report it."""
-    modes = " then ".join(mode) if isinstance(mode, tuple) else mode
-    where = f" on device {device!r}" if device is not None else ""
-    return f"{modes} execution{where}{' with TF32' if tf32 else ''}"
 
 
 def replan_hint(mode, binding) -> str:

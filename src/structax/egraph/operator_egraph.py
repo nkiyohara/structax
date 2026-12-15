@@ -13,6 +13,7 @@ from typing import TypeVar
 from ..algebra import TensorNetwork
 from ..algebra.canonical import incidence_order
 from ..backends import backend_key
+from ..backends.table import CapabilityRefusal
 from ..calculus.facts import stack_facts
 from ..calculus.literal_sums import (
     checks_inverse_domain,
@@ -983,6 +984,11 @@ class OperatorEGraph:
                                     ) from exc
                                 step = RewriteStep(rule, named, choice, op, result, index)
                         yield step
+            except CapabilityRefusal:
+                # A kernel the target refuses is not a structural equality. The
+                # directed search applies the rule again and records its refusal.
+                if label is None:
+                    yield None
             except Unsupported:
                 if label is None:
                     raise

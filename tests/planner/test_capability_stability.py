@@ -5,7 +5,7 @@ nested mode combination, a refused device or TF32 request, unavailable precision
 for a frozen plan, and a route that squares the condition number.
 """
 
-from dataclasses import replace
+from dataclasses import dataclass, replace
 
 import numpy as np
 import pytest
@@ -14,11 +14,13 @@ import structax as stx
 from structax import kernels as k
 from structax.backends import by_name
 from structax.errors import RuleDefinitionError, Unsupported
+from structax.generic import closure
 from structax.ir.runtime import requested_mode, validate_target
 from structax.limits import STABILITY_TIERS
-from structax.operators import Diagonal
+from structax.operators import Dense, Diagonal
+from structax.operators.expressions import Product
 from structax.queries import Apply
-from structax.rules import reduction
+from structax.rules import reduction, rewrite
 
 ALL = ("eager", "compiled", "batched", "differentiated")
 COMBINED = ("compiled", "batched", "differentiated")
@@ -324,3 +326,142 @@ def test_unsquared_tier_reaches_factorizations():
         stable = stx.plan(query, rules=squared, limits=stx.Limits(stability="unsquared"))
         assert marked not in stable.rules_used
         np.testing.assert_allclose(stable(query), np.linalg.solve(a, np.ones(2)))
+
+
+# Rewrites, optional norm bounds and public diagnostics under a refused target.
+DEFAULT_LIBRARY = k.Kernels.compose(stx.default_rules.kernels, k.Kernels(eager_scale))
+
+
+@rewrite(Product)
+def scaled_diagonal_product(a):
+    """D₁ D₂ is diagonal, formed with an eager-only kernel."""
+    if len(a.factors) == 2 and all(isinstance(f, Diagonal) for f in a.factors):
+        yield Diagonal(eager_scale(a.factors[0].values) * a.factors[1].values * 0.5)
+
+
+@rewrite(Product)
+def fold_diagonal_product(a):
+    """D₁ D₂ is the diagonal of the products."""
+    if len(a.factors) == 2 and all(isinstance(f, Diagonal) for f in a.factors):
+        yield Diagonal(a.factors[0].values * a.factors[1].values)
+
+
+@dataclass(frozen=True, repr=False, eq=False)
+class MyDiagonal(Diagonal):
+    def norm_bound(self):
+        return k.max(k.abs(eager_scale(self.values))) * 0.5
+
+
+@k.composite_kernel(
+    kernel_id="v041.lower_factor",
+    result=lambda x: (x.shape, x.dtype),
+    flops=lambda x: x.shape[0] ** 3,
+    requires=("cholesky",),
+)
+def lower_factor(x):
+    return k.cholesky(x)
+
+
+@reduction(Apply)
+def apply_through_factor(a: Dense, vector):
+    lower = lower_factor(a.matrix)
+    return lower @ (lower.T @ vector)
+
+
+def test_refused_rewrite_kernel_leaves_direct_routes_searchable():
+    _jax()
+    import jax.numpy as jnp
+
+    with stx.use_backend("jax"):
+        query = (stx.diag(jnp.asarray([2.0, 4.0])) @ stx.diag(jnp.asarray([3.0, 5.0]))) @ (
+            jnp.ones(2)
+        )
+        only = stx.Rules((scaled_diagonal_product, closure.apply_leaf))
+        # Allowed: the rewrite is the eager route.
+        eager = stx.plan(query, rules=only.with_kernels(DEFAULT_LIBRARY))
+        assert scaled_diagonal_product in eager.rules_used
+        np.testing.assert_array_equal(eager(query), [6.0, 20.0])
+        # Control: compiled search refuses the rewrite and names its kernel.
+        with pytest.raises(
+            stx.PlanningError,
+            match=r"scaled_diagonal_product: eager_scale is unsupported for compiled",
+        ):
+            stx.plan(query, rules=only.with_kernels(DEFAULT_LIBRARY, mode="compiled"))
+        # A valid direct product reduction still wins without an aborted search.
+        both = stx.Rules((scaled_diagonal_product, closure.apply_leaf, closure.apply_product))
+        compiled = stx.plan(query, rules=both.with_kernels(DEFAULT_LIBRARY, mode="compiled"))
+        assert closure.apply_product in compiled.rules_used
+        assert scaled_diagonal_product not in compiled.rules_used
+        np.testing.assert_array_equal(compiled.compile()(query), [6.0, 20.0])
+
+
+def test_refused_norm_bound_falls_back_to_the_planned_helper():
+    _jax()
+    import jax.numpy as jnp
+
+    with stx.use_backend("jax"):
+        query = stx.solve(MyDiagonal(jnp.asarray([2.0, 4.0])), jnp.ones(2))
+        # Allowed: eager execution uses the operator's own bound.
+        eager = stx.plan(query, rules=stx.default_rules.with_kernels(DEFAULT_LIBRARY))
+        np.testing.assert_array_equal(eager(query), [0.5, 0.25])
+        # Control: compiled search and assembly both fall back to the stored norm.
+        rules = stx.default_rules.with_kernels(DEFAULT_LIBRARY, mode="compiled")
+        compiled = stx.plan(query, rules=rules, verify_residuals=True)
+        assert "norm_stored" in {rule.name for rule in compiled.rules_used}
+        np.testing.assert_array_equal(compiled(query), [0.5, 0.25])
+        np.testing.assert_array_equal(compiled.compile()(query), [0.5, 0.25])
+
+
+def test_planner_errors_keep_capability_reasons():
+    _jax()
+    import jax.numpy as jnp
+
+    with stx.use_backend("jax"):
+        query = _diagonal_query(jnp)
+        rules = stx.Rules((cheap_eager,))
+        reasons = {}
+        for target, expected in (
+            ({"device": "cuda"}, "eager_scale has no verified support on device 'cuda'"),
+            ({"tf32": True}, "eager_scale has no verified TF32 support"),
+            ({"mode": "compiled"}, "eager_scale does not support compiled execution"),
+        ):
+            with pytest.raises(stx.PlanningError) as error:
+                stx.plan(query, rules=rules.with_kernels(LIBRARY, **target))
+            assert expected in str(error.value)
+            reasons[expected] = str(error.value)
+        assert len(set(reasons.values())) == 3
+    with stx.use_backend("numpy"):
+        a = np.array([[4.0, 1.0], [1.0, 3.0]])
+        factored = stx.Rules((apply_through_factor,)).with_kernels(
+            k.Kernels.compose(k.CORE, k.Kernels(lower_factor))
+        )
+        # Allowed: float32 factors through the nested Cholesky.
+        single = stx.dense(a.astype(np.float32)) @ np.ones(2, np.float32)
+        np.testing.assert_allclose(stx.plan(single, rules=factored)(single), a @ np.ones(2))
+        # Control: float16 keeps the dependency path and the precision remedy.
+        half = stx.dense(a.astype(np.float16)) @ np.ones(2, np.float16)
+        with pytest.raises(stx.PlanningError) as error:
+            stx.plan(half, rules=factored)
+        message = str(error.value)
+        assert "lower_factor is unsupported for eager execution" in message
+        assert "lower_factor -> cholesky refuses float16" in message
+        assert 'Limits(working_dtype="float32")' in message
+
+
+def test_unsquared_tier_refuses_kappa_squared_rewrites():
+    with stx.use_backend("numpy"):
+        query = stx.logdet(
+            stx.diag(np.array([2.0, 4.0, 1.0])) @ stx.diag(np.array([3.0, 5.0, 2.0]))
+        )
+        marked = replace(fold_diagonal_product, squares_condition=True)
+        assert rewrite(Product, squares_condition=True)(
+            fold_diagonal_product.body
+        ).squares_condition
+        rules = stx.default_rules.extend(marked)
+        # Allowed: the default tier selects the marked rewrite by cost.
+        default = stx.plan(query, rules=rules)
+        assert marked in default.rules_used
+        # Control: the unsquared tier refuses it and selects another route.
+        stable = stx.plan(query, rules=rules, limits=stx.Limits(stability="unsquared"))
+        assert marked not in stable.rules_used
+        np.testing.assert_allclose(stable(query), np.log(2.0 * 3 * 4 * 5 * 1 * 2))

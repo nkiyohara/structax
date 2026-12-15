@@ -4,7 +4,29 @@ from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 from types import MappingProxyType
 
+from ..errors import Unsupported
+
 EXECUTION_MODES = ("eager", "compiled", "batched", "differentiated")
+
+
+class CapabilityRefusal(Unsupported):
+    """A kernel the requested target refuses or has not verified.
+
+    Search rejects the candidate that needs it and keeps looking. `reason` gives
+    the dependency path and the refused mode, combination, device, dtype or TF32.
+    """
+
+    def __init__(self, kernel, support, target, reason):
+        self.kernel, self.support, self.target, self.reason = kernel, support, target, reason
+        state = "unsupported" if support is False else "unverified"
+        super().__init__(f"{kernel} is {state} for {target}: {reason}")
+
+
+def describe_target(mode, device=None, tf32=False) -> str:
+    """A target in words, as refusals report it."""
+    modes = " then ".join(mode) if isinstance(mode, tuple) else mode
+    where = f" on device {device!r}" if device is not None else ""
+    return f"{modes} execution{where}{' with TF32' if tf32 else ''}"
 
 
 @dataclass(frozen=True, slots=True)

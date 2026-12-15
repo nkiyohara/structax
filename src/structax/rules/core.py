@@ -352,6 +352,7 @@ def rewrite(
     equivalent_when: Callable[..., bool] | None = None,
     proof: str | None = None,
     reference: str | None = None,
+    squares_condition: bool = False,
 ) -> Callable[[Callable], Rule]:
     """Other expressions for the same map.
 
@@ -361,7 +362,8 @@ def rewrite(
     smaller matrix to factor. With `choices`, the body runs once per structural choice,
     as for a reduction. `equivalent_when` supplies additional premises for
     recording a bidirectional equality. A directed application may check its
-    pivots numerically when those premises are unknown.
+    pivots numerically when those premises are unknown. Declare
+    `squares_condition=True` for an expression whose use squares κ, as `Rule` describes.
     """
     return _declare(
         "rewrite",
@@ -372,6 +374,7 @@ def rewrite(
         equivalent_when=equivalent_when,
         proof=theorem or proof,
         reference=reference,
+        squares_condition=squares_condition,
     )
 
 
