@@ -500,19 +500,24 @@ def test_bounds_state_each_quantity_once(accepted):
     queries = _diagonal_pair()
     solve, product = lean.check(stx.plan(queries), lean_root=LEAN).run(queries).bounds
     column, vector = solve[0], product[0]
-    backward, residual, inverse, forward = column.enclosures
+    backward, residual, inverse, forward, componentwise = column.enclosures
     # Only the backward error was compared with a threshold. The theorem turns a
     # passed comparison into an upper bound.
     assert backward.upper == backward.threshold == column.joint_backward
     assert residual.exact == column.residual_squared and inverse.exact == column.inverse_norm
-    assert forward.upper == column.forward_squared and forward.exact is None
+    # The same quantity is also known exactly, so it stays one claim.
+    assert forward.upper == column.forward_squared and forward.exact == column.forward_squared_exact
+    assert componentwise.exact == column.componentwise_backward and componentwise.upper is None
     norm, local, total = vector.enclosures
     assert (norm.upper, local.exact, total.upper) == (
         vector.norm_upper,
         vector.local_error,
         vector.error,
     )
-    others = residual, inverse, forward, norm, local, total
+    assert total.exact == vector.direct_error
+    # Only the output was compared with the query.
+    assert {operand.enclosures[2].exact for operand in vector.operands} == {None}
+    others = residual, inverse, forward, componentwise, norm, local, total
     assert all(claim.threshold is None for claim in others)
     assert {claim.tcb_tier for claim in (backward, *others)} == {lean.TcbTier.INDEPENDENTLY_CHECKED}
     assert {f.name for f in fields(column)} == {
@@ -522,6 +527,8 @@ def test_bounds_state_each_quantity_once(accepted):
         "joint_backward",
         "residual_squared",
         "inverse_norm",
+        "componentwise_backward",
+        "row_errors",
     }
 
 

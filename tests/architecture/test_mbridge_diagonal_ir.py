@@ -78,7 +78,7 @@ def test_pinned_definitions_survive_the_shared_lowering():
 
 def test_each_output_derives_its_specification_through_both_paths():
     emitted = _source(stx.plan(_pinned_queries()))
-    assert emitted.startswith(checked_imports("IR.MBridge"))
+    assert emitted.startswith(checked_imports("IR.MBridge", "TightDiagonalBounds"))
     solve, product = _namespace(emitted, "Output0"), _namespace(emitted, "Output1")
     assert solve.count("theorem bounded : Bounds entry status := bounds_of_solve checked") == 1
     assert solve.count(SOLVE_BRIDGE) == 1 and "product_bounds" not in solve

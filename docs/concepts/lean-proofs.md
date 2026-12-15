@@ -2,7 +2,7 @@
 
 The six automatic preconditioner proposals of the default rule set are numerical
 heuristics. The other 948 default rules cite [Lean 4](https://lean-lang.org) theorems.
-Of these, 940 cite one of the 693 theorems in the Structax library under `lean/`, and
+Of these, 940 cite one of the 703 theorems in the Structax library under `lean/`, and
 8 cite a lemma of Mathlib directly. The library is built on Mathlib and covers real and
 complex matrices. It contains no `sorry` or `admit` and declares no axioms of its own,
 so its proofs rest only on the standard axioms that Mathlib uses. CI builds the library
@@ -291,7 +291,7 @@ print(len(lean.theorems()))
 ```
 
 ```text
-693
+703
 ```
 
 ### Theorems cited by a plan
@@ -768,6 +768,45 @@ to the norm inequality above, including when both sides vanish.
   $\max_i |1/d_i|$. Their combination `forward_squared` bounds
   $\|y-x\|_2^2$ by $\|D^{-1}\|_2^2\|r\|_2^2$. Squared values avoid rounding
   a square root. Converting these fractions to floats can lose this property.
+* `row_errors` holds the exact signed error $y_i-x_i=-r_i/d_i$ of each row, and
+  `forward_squared_exact` is $\|y-x\|_2^2=\sum_i r_i^2/d_i^2$ itself.
+* `componentwise_backward` is
+  $\eta=\max_i |r_i|/(|d_i||y_i|+|b_i|)$, where $0/0$ counts as $0$.
+
+The last three are row-wise values proved in `Structax.TightDiagonalBounds`, with no
+threshold. `forward_le` and `forward_gap` enclose the bound:
+`forward_squared_exact` never exceeds `forward_squared`, which in turn is at most
+$\kappa_2(D)^2$ times larger. It is that much larger when the whole residual sits in
+the row with the largest $|d_i|$. The exact sum has a common denominator of all rows,
+so it is formed only on access.
+
+```py
+import numpy as np
+import structax as stx
+from fractions import Fraction
+from structax.interop import lean
+
+with stx.use_backend("numpy"):
+    d = np.array([3.0, 2.0**-20])
+    query = stx.solve(stx.diag(d), np.array([[1.0], [1.0]]))
+    run = lean.check(stx.plan(query), lean_root="lean").run(query)
+    (bound,) = run.bounds[0]
+    assert bound.row_errors[0] == Fraction(float(1 / 3.0)) - Fraction(1, 3)
+    assert bound.row_errors[1] == 0
+    assert bound.forward_squared == (3 * 2**20) ** 2 * bound.forward_squared_exact
+    assert 0 < bound.componentwise_backward < Fraction(1, 2**53)
+```
+
+`componentwise_iff` shows that $\eta$ is optimal. The returned column solves
+$(d_i+\delta_i)y_i=b_i+\beta_i$ with $|\delta_i|\leq\varepsilon|d_i|$ and
+$|\beta_i|\leq\varepsilon|b_i|$ exactly when $\eta\leq\varepsilon$. Unlike the
+perturbation behind `joint_backward`, this one is diagonal and respects the scale of
+each row. It perturbs the composed coefficient, not its factors. If every factor
+moves by at most $\varepsilon$ relatively, a coefficient with $k$ factors moves by up
+to $(1+\varepsilon)^k-1$ (`composed_of_factorwise`), counting each use of a repeated
+factor. `factorwise_alone` gives a square for which $\eta$ exceeds $\varepsilon$.
+Each column also has its own perturbation. `column_alone` gives two columns with
+$\eta\leq 1/2$ that no single diagonal within $1/2$ explains.
 
 `Structax.IR.MBridge.solve_bounds` derives the same frozen statement from a
 separate query boundary. `compose` joins two independent facts on one
@@ -852,6 +891,16 @@ $$
 $$
 
 A shared square uses the same observation twice in this formula.
+
+The products $e_A U_B$ and $U_A e_B$ combine maxima that can come from different rows,
+so `error` can be far larger than the actual error of the output. An output also has
+`direct_error`, the exact value of $\max_i |y_i-\prod_j d_{ji}|$ over the returned
+vector, with the reciprocal of each inverted factor.
+`Structax.TightDiagonalBounds.of_product` proves that it equals the 2-norm of the error
+and never exceeds `error`. Use `direct_error` to judge the returned vector. Use
+`local_error`, `error` and `operands` to attribute the error to instructions. The value
+is `None` for an operand.
+
 `Structax.IR.MBridge.product_bounds` derives the frozen product statement
 through `compose_product`. The observed transfer holds for any status, and
 `transfer_alone` shows that it says nothing about the query value without
