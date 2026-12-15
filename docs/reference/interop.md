@@ -232,9 +232,9 @@ agreement only.
 | [`CheckedWoodburyPair`](#structax.interop.lean.CheckedWoodburyPair) | A solve and logdet that share one small LU or Cholesky factorization |
 | [`CheckedBlockSolve`](#structax.interop.lean.CheckedBlockSolve) | A NumPy 2 × 2 block solve through the LU factors of one block and its Schur complement |
 
-The following have conditional runtime error bounds as well. Lean
-proves an implication before execution, and each call evaluates its premises in exact
-rational arithmetic.
+The following entry points and records also concern conditional runtime error bounds.
+Lean proves an implication before execution, and each call evaluates its premises in
+exact rational arithmetic.
 
 | Symbol | Role |
 |---|---|
@@ -254,8 +254,8 @@ whose selected outputs meet the contracts above.
 | [`VerificationReport`](#structax.interop.lean.VerificationReport), [`VerificationAttempt`](#structax.interop.lean.VerificationAttempt) | The objective, candidate counts and optimality; the cost, outcome and reason for one proposal |
 | [`VerificationError`](#structax.interop.lean.VerificationError) | The reason and report when selection fails |
 
-Use [`Checked.run`](#structax.interop.lean.Checked.run) to retrieve the results and error bounds from the same call. In `run.bounds[i][j]`,
-`i` is the output index and `j` is the right-hand side column. A product
+Use [`Checked.run`](#structax.interop.lean.Checked.run) to retrieve the results and
+error bounds from the same call. In `run.bounds[i][j]`, `i` is the output index and `j` is the right-hand side column. A product
 has one bound at `run.bounds[i][0]` for its whole diagonal. Check
 `run.bounds[i]` first if some outputs were excluded from verification.
 See [reading the bounds](../concepts/lean-proofs.md#reading-the-bounds)
@@ -343,7 +343,7 @@ for the exact inequalities.
       heading_level: 3
       show_root_full_path: false
       inherited_members: [run, rational_entries]
-      members: [run, rational_entries]
+      members: [run, results, rational_entries]
 
 ::: structax.interop.lean.ProductObligation
     options:
@@ -387,7 +387,7 @@ for the exact inequalities.
       heading_level: 3
       show_root_full_path: false
       members: [run, results]
-      inherited_members: [run]
+      inherited_members: [run, results]
 
 ::: structax.interop.lean.Proof
     options:
