@@ -257,7 +257,7 @@ not require Lean.
 | Request | What it checks | Scope in v0.4.0 |
 |---|---|---|
 | `lean.check(plan, ...)` | The frozen program of an existing plan against its query, requiring an error bound unless `require="exact"` | Every row below |
-| `lean.plan(query, ...)` | Candidates in cost order, and the selected frozen program on request | Real NumPy diagonal solves with matrix right-hand sides, and diagonal products |
+| `lean.plan(query, ...)` | Candidates in cost order, and the selected frozen program on request | Real NumPy diagonal solves with matrix right-hand sides, and diagonal products. With `require="exact"`, also the Woodbury queries below |
 | `lean.CheckedActions(plan, ...)` | The selected dense actions against the original queries | Supported NumPy actions, including shared intermediate values |
 | `lean.CheckedWoodburySolve`, `lean.CheckedWoodburyPair` | A pivoted solve, or a solve and log determinant sharing one factorization, under explicit kernel equations | Real NumPy diagonal bases with supported low-rank updates |
 | `lean.CheckedBlockSolve` | A block solve whose five substitutions share two factorizations, under explicit kernel equations | Real NumPy 2 × 2 blocks of plain dense matrices |
@@ -268,7 +268,8 @@ the forward computation only. The Lean CI job records one row per requested outp
 verification path in `verification.json` and `verification.md`, produced and replayed
 by `scripts/verification_evidence.py`. For the two reference Woodbury pairs, the
 dedicated checker accepts both outputs of each pair. The generic exporter emits no
-complete certificate for either pair, and `lean.plan` does not support these queries.
+complete certificate for either pair. `lean.plan` selects a program for such a pair
+only under `require="exact"`, since no error bound is proved for them.
 
 The [contracts](https://nkiyohara.github.io/structax/latest/concepts/contracts/) state
 these guarantees precisely, and
