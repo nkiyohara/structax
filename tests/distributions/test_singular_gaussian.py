@@ -94,6 +94,93 @@ def test_rounding_of_an_ill_conditioned_support_is_not_a_violation():
         assert law.log_prob.results(x + 1e-12 * normal).status == Status.VIOLATED
 
 
+def test_a_large_mean_does_not_hide_an_event_outside_the_support(backend):
+    """The tolerance follows x − μ, whatever the length of x and μ."""
+    b, mean = np.eye(3, 1), np.array([1e16, 0.0, 0.0])
+    x = mean + np.eye(3)[2]
+    law = Gaussian.from_low_rank(backend.array(b), mean=backend.array(mean))
+    moved = Gaussian.from_low_rank(backend.array(b), mean=backend.array(x))
+    centered = Gaussian.from_low_rank(backend.array(b)).log_prob.results(backend.array(x - mean))
+    for answer in (
+        centered,
+        law.log_prob.results(backend.array(x)),
+        law.kl_divergence.results(moved),
+        moved.kl_divergence.results(law),
+    ):
+        assert answer.status == Status.VIOLATED
+        assert np.isnan(to_host_array(answer.value))
+    along = law.log_prob.results(backend.array(mean + np.array([4.0, 0.0, 0.0])))
+    assert_ok_value(along, -8 - 0.5 * np.log(2 * np.pi), rtol=1e-12, atol=0)
+
+
+def test_rounding_of_a_large_mean_is_unresolved():
+    """Storing μ + B z rounds each entry, which is neither membership nor a violation."""
+    with stx.use_backend("numpy"):
+        b = factor_of_rank(5, 2, 2)
+        mean = 1e9 * np.arange(1.0, 6.0)
+        law = Gaussian.from_low_rank(b, mean=mean)
+        answer = law.log_prob.results(mean + b @ np.ones(2))
+        assert answer.status == Status.UNRESOLVED
+        assert np.isnan(answer.value)
+
+
+def test_failed_events_have_nan_derivatives(autodiff_backend):
+    """A zero gradient outside the support would read as a stationary point."""
+    array = autodiff_backend.array
+    b, mean = np.eye(3, 2), np.zeros(3)
+    law = Gaussian.from_low_rank(array(b))
+    inside, outside = np.array([1.0, 2.0, 0.0]), np.array([1.0, 2.0, 3.0])
+    assert_close(gradient(autodiff_backend, law.log_prob, array(inside)), -inside, rtol=0, atol=0)
+    for function, argument in (
+        (law.log_prob, outside),
+        (lambda m: Gaussian.from_low_rank(array(b), mean=m).log_prob(array(outside)), mean),
+        (lambda f: Gaussian.from_low_rank(f).log_prob(array(outside)), b),
+        (Gaussian.from_low_rank(array(np.zeros((3, 0)))).log_prob, outside),
+    ):
+        assert np.isnan(to_host_array(gradient(autodiff_backend, function, array(argument)))).all()
+
+    # In a batch the failure stays with its own event, and a zero weight removes it.
+    events, weights = array(np.stack([inside, outside], axis=1)), array(np.array([1.0, 0.0]))
+    batch = to_host_array(gradient(autodiff_backend, lambda x: law.log_prob(x).sum(), events))
+    np.testing.assert_array_equal(batch[:, 0], -inside)
+    assert np.isnan(batch[:, 1]).all()
+
+    def weighted(factor):
+        return (weights * Gaussian.from_low_rank(factor).log_prob(events)).sum()
+
+    factor_bar = gradient(autodiff_backend, weighted, array(b))
+    assert_close(factor_bar, [[0, 2], [2, 3], [0, 0]], rtol=0, atol=1e-14)
+
+
+def test_failed_events_have_nan_tangents():
+    b = jnp.eye(3, 2)
+    law = Gaussian.from_low_rank(b)
+    events = jnp.array([[1.0, 1.0], [2.0, 2.0], [0.0, 3.0]])
+    for evaluate in (law.log_prob, jax.jit(law.log_prob)):
+        _, tangent = jax.jvp(evaluate, (events,), (jnp.ones((3, 2)),))
+        np.testing.assert_array_equal(tangent, [-3.0, np.nan])
+    point = Gaussian.from_low_rank(jnp.zeros((3, 0)))
+    assert np.isnan(jax.jvp(point.log_prob, (jnp.ones(3),), (jnp.ones(3),))[1])
+
+
+def test_divergence_between_unequal_supports_has_nan_derivatives():
+    b, mean = jnp.eye(3, 2), jnp.zeros(3)
+    tilted = b.at[2, 1].set(1.0)
+
+    def divergence(factor, location, other):
+        first = Gaussian.from_low_rank(factor, mean=location)
+        return first.kl_divergence(Gaussian.from_low_rank(other))
+
+    for arguments in ((b, mean, tilted), (b, jnp.ones(3), b)):
+        gradients = jax.jit(jax.grad(divergence, argnums=(0, 1, 2)))(*arguments)
+        assert all(np.isnan(g).all() for g in gradients)
+        directions = tuple(jnp.ones_like(x) for x in arguments)
+        assert np.isnan(jax.jvp(divergence, arguments, directions)[1])
+    gradients = jax.grad(divergence, argnums=(0, 1, 2))(b, mean, b)
+    for g in gradients:
+        np.testing.assert_allclose(g, 0, atol=1e-14)
+
+
 @pytest.mark.parametrize("rank", [1, 3])
 def test_a_false_rank_promise_fails_every_query(backend, rank):
     b = factor_of_rank(5, 3, 2)
@@ -191,6 +278,42 @@ def test_precise_observations_of_a_redundant_factor(backend):
     assert posterior.log_prob.results(posterior.mean()).status == Status.OK
 
 
+def observe(b, h, y, noise):
+    law = Gaussian.from_low_rank(b)
+    posterior = law.condition(stx.dense(h), y, noise=noise)
+    mean, variance = posterior.mean.results(), posterior.variance.results()
+    return mean.value, variance.value, mean.status, variance.status
+
+
+@pytest.mark.parametrize("compiled", [False, True])
+def test_nearly_exact_observations_keep_the_prior_variance(compiled):
+    """The observation says nothing about x₁ − x₂, whose precision 1 is lost in 1 + 1e18."""
+    arguments = np.eye(3, 2), np.array([[1.0, 1.0, 0.0]]), np.ones(1)
+    evaluate = jax.jit(observe) if compiled else observe
+    for noise in (1e-8, 1e-18):
+        mean, variance, *statuses = evaluate(*arguments, noise)
+        assert [int(s) for s in statuses] == [Status.OK, Status.OK]
+        np.testing.assert_allclose(mean, [0.5, 0.5, 0], rtol=0, atol=1e-8)
+        np.testing.assert_allclose(variance, [0.5, 0.5, 0], rtol=0, atol=1e-8)
+    # At this noise the rounding of H B itself would be a resolved observation.
+    mean, variance, *statuses = evaluate(*arguments, 1e-30)
+    assert [int(s) for s in statuses] == [Status.UNRESOLVED, Status.UNRESOLVED]
+    assert np.isnan(mean).all() and np.isnan(variance).all()
+
+
+def test_rounded_observations_that_disagree_are_unresolved():
+    """Two readings of one direction that differ move the mean along the free direction."""
+    with stx.use_backend("numpy"):
+        h, y = np.array([[0.1, 0.3, 0.0], [0.7, 2.1, 0.0]]), np.array([1.0, -1.0])
+        b = np.eye(3, 2)
+        mean, _, *statuses = observe(b, h, y, 1e-6)
+        assert statuses == [Status.OK, Status.OK]
+        np.testing.assert_allclose(mean[1], 3 * mean[0], rtol=1e-6)
+        mean, variance, *statuses = observe(b, h, y, 1e-14)
+        assert statuses == [Status.UNRESOLVED, Status.UNRESOLVED]
+        assert np.isnan(mean).all() and np.isnan(variance).all()
+
+
 def test_invalid_noise_reaches_the_posterior(backend):
     law = Gaussian.from_low_rank(backend.array(factor_of_rank(4, 2, 2)))
     observation = stx.dense(backend.array(np.ones((1, 4))))
@@ -240,6 +363,21 @@ def test_divergence_refuses_unequal_supports(backend):
             assert "equal affine supports" in answer.diagnostics.origin
     moved = Gaussian.from_low_rank(backend.array(b), mean=backend.array(np.ones(5)))
     assert law.kl_divergence.results(moved).status == Status.VIOLATED
+
+
+def test_divergence_refuses_a_small_tilt_in_single_precision(backend):
+    """An allowance of 8 n ε = 1.2e-4 would take these supports for equal."""
+    b = np.eye(128, 2, dtype=np.float32)
+    turned = b.copy()
+    turned[-1, 1] = 1e-4
+    first, second = (Gaussian.from_low_rank(backend.array(x)) for x in (b, turned))
+    for left, right in ((first, second), (second, first)):
+        answer = left.kl_divergence.results(right)
+        assert answer.status == Status.VIOLATED
+        assert np.isnan(to_host_array(answer.value))
+    event = turned @ np.ones(2, dtype=np.float32)
+    assert first.log_prob.results(backend.array(event)).status == Status.VIOLATED
+    assert second.log_prob.results(backend.array(event)).status == Status.OK
 
 
 def test_divergence_does_not_guess_about_ill_conditioned_supports():

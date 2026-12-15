@@ -1,4 +1,4 @@
-"""Exercise four narrow contracts without enabling the experimental rules by default."""
+"""Exercise five narrow contracts without enabling the experimental rules by default."""
 
 import jax
 import jax.numpy as jnp
@@ -13,6 +13,46 @@ from structax.planner.share import uses
 
 def count(plan, name):
     return sum(i.op == name for i in plan._program.body)
+
+
+def test_fixed_rank_covariance_shares_thin_svd_and_checks_rank():
+    with s.use_backend("numpy"):
+        b = np.eye(17, 3) * np.array([2.0, 2.0, 0.0])
+        v = np.arange(17.0)
+        factor = s.dense(b)
+        q = (ex.log_pdet(factor, rank=2), s.pinv(factor, rank=2) @ v)
+        plan = s.plan(q, library=ex.library, limits=s.Limits(max_dense_entries=b.size))
+        assert count(plan, "svd") == 1
+        value, solution = plan(q)
+        np.testing.assert_allclose(value, 4 * np.log(2))
+        np.testing.assert_allclose(solution, np.linalg.pinv(b) @ v)
+        bad = s.results(ex.log_pdet(factor, rank=3), library=ex.library)
+        assert bad.status != s.Status.OK
+        for rank in (0, -1, True, 4):
+            with pytest.raises(ValueError):
+                ex.log_pdet(factor, rank=rank)
+        # The query is now public, and the default rules plan it too.
+        assert ex.log_pdet is s.log_pdet
+        np.testing.assert_allclose(s.plan(q[0])(q[0]), 4 * np.log(2))
+
+
+@pytest.mark.parametrize("complex_input", [False, True])
+def test_fixed_rank_variation_with_a_repeated_active_spectrum(complex_input):
+    with s.use_backend("jax"):
+        b = jnp.eye(6, 3) * jnp.array([2.0, 2.0, 0.0])
+        t = jnp.arange(18.0).reshape(6, 3).at[:, 2].set(0.0)
+        if complex_input:
+            b = b * (0.6 + 0.8j)
+            t = t * (1.0 + 0.2j)
+
+        def f(b):
+            return s.compute(ex.log_pdet(s.dense(b), rank=2), library=ex.library)
+
+        exact = 2 * np.trace(np.linalg.pinv(b) @ t).real
+        _, actual = jax.jvp(f, (b,), (t,))
+        np.testing.assert_allclose(actual, exact)
+        np.testing.assert_allclose(jax.jit(jax.grad(f))(b), 2 * np.linalg.pinv(b).T, atol=1e-12)
+        np.testing.assert_allclose((f(b + 1e-6 * t) - f(b - 1e-6 * t)) / 2e-6, exact, rtol=1e-7)
 
 
 @pytest.mark.parametrize("dense", [True, False])

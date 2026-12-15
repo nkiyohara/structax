@@ -264,12 +264,19 @@ OK VIOLATED nan
     ```
 
 A point outside the support has density zero. Its log density is not a finite number, so
-the value is NaN with status `VIOLATED`. Rounding can leave the question open when $B$ is
-ill conditioned; the status is then `UNRESOLVED`. Other events of the same batch are not
-affected.
+the value is NaN with status `VIOLATED`, and so are its gradient and its tangent. Other
+events of the same batch are not affected.
+
+The test compares the part of $x - \mu$ outside the support with the rounding error of
+$x - \mu$ itself, so a large mean does not hide a displacement. Rounding can leave the
+question open when $B$ is ill conditioned, or when $x$ and $\mu$ are stored with few
+digits left for their difference. The status is then `UNRESOLVED`. Center data whose mean
+is far larger than its spread before you store it.
 
 `condition`, `marginal`, `pushforward` and `sample` work on singular laws.
-Conditioning with noise keeps the rank and the support. `kl_divergence` needs
+Conditioning with noise keeps the rank and the support. An observation can be so precise
+that rounding of $HB$ would change the posterior in the directions it leaves free; the
+posterior is then `UNRESOLVED`. `kl_divergence` needs
 two laws on the same support, since it is infinite otherwise. Different ranks raise
 `ValueError`. Supports of equal rank that differ are `VIOLATED`, and supports too ill
 conditioned to compare at the working precision are `UNRESOLVED`. `whiten` and

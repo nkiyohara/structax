@@ -16,7 +16,6 @@ from ..api import results as execute_results
 from ..api.defaults import default_rules
 from ..api.domain_functions import domain_function, validate_errors
 from ..backends import register_kinds
-from ..checks import column_norm
 from ..fields import PyTreeNode, array_leaves, static
 from ..functions.matrix_functions import fractional_matrix_power, sqrtm
 from ..limits import Limits
@@ -75,7 +74,7 @@ from ._common import (
     _vector,
     _worst,
 )
-from ._support import AffineSupport, squared_length
+from ._support import AffineSupport
 
 _STOCHASTIC = (SLQ, Hutchinson, HutchPP, XTrace, XDiag)
 
@@ -555,13 +554,11 @@ class Gaussian(PyTreeNode):
             coordinates, outside = answers[:2]
             determinant = self._support.log_volume(answers)
             location = _shift_columns(parameter.value, x, batch)
+            displacement = x - location
             member = self._support.membership(
-                coordinates,
-                outside,
-                kernels.maximum(column_norm(x), column_norm(location)),
-                origin="affine support membership",
+                answers, displacement, x, location, origin="affine support membership"
             )
-            quadratic = squared_length(coordinates.value, axis=0)
+            quadratic = self._support.squared_distance(answers, displacement)
             answers = coordinates, outside, member, determinant
         elif self._form == "canonical":
             mean, action, determinant = answers
@@ -586,8 +583,10 @@ class Gaussian(PyTreeNode):
         On an affine support of rank r the density is taken with respect to Lebesgue
         measure on the support:
         −½ (‖B⁺ (x − μ)‖² + log pdet(B Bᴴ) + r log 2π). An event outside the support
-        has density zero. Its value is NaN with status `VIOLATED`, or `UNRESOLVED`
-        when rounding leaves the membership undecided.
+        has density zero. Its value and its derivatives are NaN with status
+        `VIOLATED`, or `UNRESOLVED` when rounding leaves the membership undecided.
+        Rounding is measured against x − μ, so center events that lie far from zero
+        compared with their spread before they are stored.
 
         Args:
             x: Events of length n on `event_axis`, with any other axes as batch
@@ -606,7 +605,10 @@ class Gaussian(PyTreeNode):
         value = -(1 if complex_ else 0.5) * (
             quadratic + magnitude + self.rank * log(pi if complex_ else 2 * pi)
         )
-        return _density_result(value, parts, batch, 1 if complex_ else 0.5)
+        scale = 1 if complex_ else 0.5
+        return _density_result(
+            value, parts, batch, scale, nan_derivatives=self._support is not None
+        )
 
     @domain_function
     def sample(

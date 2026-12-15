@@ -3,7 +3,10 @@
 from __future__ import annotations
 
 from dataclasses import replace
+from math import sqrt
 from typing import TYPE_CHECKING, Any
+
+import numpy as np
 
 from .. import kernels
 from .._domain import stop_gradient
@@ -24,8 +27,9 @@ from ..operators import (
     pinv,
     selection,
 )
+from ..properties import assume, positive_semidefinite
 from ..queries import apply, dense_entries, solve, working_precision
-from ..result import Result, Status
+from ..result import Diagnostics, Result, Status
 from ..rules import forms
 from ._common import (
     _adjoint,
@@ -136,6 +140,12 @@ def _condition_coordinates(
     posterior precision I + (H B)ᴴ N⁻¹ H B is positive definite even where the prior
     covariance is not (`Structax.PseudoDet.condition_coordinates`). A posterior draw
     stays in μ + range(B), and the posterior factor B L⁻ᴴ has exactly r columns.
+
+    A precise observation makes some eigenvalues of that precision so large that forming
+    it would round the identity away in the other directions. The coordinates are
+    therefore turned to the eigenbasis V of (H B)ᴴ N⁻¹ H B first, where each entry is
+    rounded on the scale of its own row and column. B V is another factor of the same
+    prior, so V is held constant in a derivative.
     """
     # Rounding in redundant columns would outweigh the support of a precise posterior.
     factor, parts = support.reduced(model._compute)
@@ -143,7 +153,15 @@ def _condition_coordinates(
     predicted = model._compute(apply(observation, mean.value))
     observed, predicted_value = _align_outputs(y, predicted.value)
     residual = observed - predicted_value
-    width, dtype = factor.shape[1], working_precision(factor, residual)
+    design = model._compute(dense_entries(observation @ factor))
+    parts += (design,)
+    width, dtype = factor.shape[1], working_precision(factor, residual, design.value)
+    weight, noise_status = model._noise(observation.shape[0], residual, noise, noise_precision)
+    weight, image = assume(weight, positive_semidefinite), dense(design.value)
+    if width:
+        gain = model._compute(dense_entries(dense(stop_gradient(design.value)).H @ weight @ image))
+        rotation = _eigenbasis(stop_gradient(gain.value))
+        factor, image = factor @ dense(rotation), dense(design.value @ rotation)
     coordinates = _replace(
         model,
         operator=_positive_operator(identity(width, dtype=dtype)),
@@ -152,15 +170,56 @@ def _condition_coordinates(
         _support=None,
     )
     innovation = _result(residual, mean, predicted, *parts)
-    posterior = _condition_noisy(
-        coordinates, observation @ factor, innovation.value, noise, noise_precision, None
-    )
+    posterior = _condition_noisy(coordinates, image, residual, None, weight, noise_status)
     # Form the r × r precision. Its eigenvalues are at least one, so Cholesky is stable,
     # while eliminating through a precise observation would cancel.
-    state = posterior.to_dense_precision().factor()
+    state = posterior.to_dense_precision()
+    precision, state = state.operator.matrix, state.factor()
     updated = pushforward(state, factor, mean.value, rank=support.rank)
     location = updated._parameter_result()
-    return _replace(updated, _parameter=_result(location.value, location, innovation))
+    checks = (innovation,)
+    if width:
+        checks += _posterior_resolution(state, precision, image, weight, residual)
+    return _replace(updated, _parameter=_result(location.value, location, *checks))
+
+
+def _eigenbasis(matrix):
+    """Orthonormal eigenvectors, or the identity where an entry is not finite."""
+    finite = kernels.all(kernels.isfinite(matrix))
+    indices = kernels.arange(matrix, n=matrix.shape[0])
+    eye = kernels.astype(indices[:, None] == indices, dtype=canonical_dtype(matrix))
+    return kernels.eigh(kernels.where(finite, matrix, eye))[1]
+
+
+def _posterior_resolution(state: Gaussian, precision, image, weight, residual):
+    """Decide whether rounding of the observed coordinates changes the posterior.
+
+    With W the noise precision and A = W^½ H B V, rounding moves each column of A by
+    about δ = √n ε ‖A‖. A column of length s has posterior variance 1 / (1 + s²), which
+    then changes by the relative amount (2 s + δ) δ / (1 + s²), and the posterior mean
+    moves by δ / (1 + s²) times the weighted misfit. Accept the posterior when half of
+    the working digits survive, with the mean measured against its length and spread.
+    """
+    mean = state.mean.results()
+    center, precision, image = map(stop_gradient, (mean.value, precision, image.matrix))
+    misfit = stop_gradient(residual) - image @ center
+    weighted = state._compute(apply(weight, misfit))
+    misfit = kernels.real(kernels.sum(kernels.conj(misfit) * weighted.value, axis=0))
+    inverse_variance = kernels.real(kernels.diagonal(precision))
+    squares = kernels.maximum(inverse_variance - 1, 0)
+    unit = np.finfo(canonical_dtype(squares)).eps
+    change = sqrt(sum(image.shape)) * unit * kernels.sqrt(kernels.max(squares))
+    spread = kernels.max((2 * kernels.sqrt(squares) + change) * change / inverse_variance)
+    shape = (-1,) + (1,) * (center.ndim - 1)
+    inverse_variance = kernels.reshape(inverse_variance, shape=shape)
+    size = column_norm(center) + 1 / kernels.sqrt(inverse_variance)
+    shift = change * kernels.sqrt(kernels.maximum(misfit, 0)) / (inverse_variance * size)
+    error = kernels.maximum(spread, kernels.max(shift, axis=0))
+    ok = error <= sqrt(unit)
+    status = kernels.where(ok, int(Status.OK), int(Status.UNRESOLVED))
+    origin = "posterior of a precise observation"
+    measured = kernels.where(ok, error, float("nan"))
+    return mean, weighted, Result(measured, status, Diagnostics(error, origin=origin))
 
 
 def _center_exact_prior(model: Gaussian, observation, basis, design, prior, rank):

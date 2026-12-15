@@ -411,12 +411,12 @@ def _support_divergence(model: Gaussian, other: Gaussian, first, second, differe
     answers = model._compute(queries)
     coordinates, outside = answers[:2]
     member = target.membership(
-        coordinates,
-        outside,
-        kernels.maximum(column_norm(first.value), column_norm(second.value)),
+        answers,
+        difference,
+        *_align_outputs(first.value, second.value),
         origin="mean in the affine support",
     )
-    quadratic = squared_length(coordinates.value, axis=0)
+    quadratic = target.squared_distance(answers, difference)
     value = quadratic
     if rank:
         second_volume, first_volume, ratio = answers[2:]
@@ -429,6 +429,7 @@ def _support_divergence(model: Gaussian, other: Gaussian, first, second, differe
     return _result(
         value * (1 if model._complex() else 0.5),
         *(first, second, *left_parts, *right_parts, coordinates, outside, member, *parts),
+        nan_derivatives=True,
     )
 
 

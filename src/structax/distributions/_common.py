@@ -8,7 +8,7 @@ import numpy as np
 
 from .. import kernels
 from ..api.defaults import default_rules
-from ..backends import array_dtype, canonical_dtype, working_dtype
+from ..backends import array_dtype, backend_of, canonical_dtype, working_dtype
 from ..backends.base import array_namespace
 from ..checks import backward_error_metrics, structure_tolerance
 from ..fields import copy_structure
@@ -67,8 +67,8 @@ def _unmeasured(value):
     return value is None or type(value) is float and isnan(value)
 
 
-def _density_result(value, parts, batch, scale, *, status=None):
-    answer = _result(value, *parts, batch=batch, status=status)
+def _density_result(value, parts, batch, scale, *, status=None, nan_derivatives=False):
+    answer = _result(value, *parts, batch=batch, status=status, nan_derivatives=nan_derivatives)
     # The determinant is the last numerical query, followed by the parameter.
     determinant = parts[-2].diagnostics.standard_error
     others = (*parts[:-2], parts[-1])
@@ -267,8 +267,35 @@ def _merge_measurements(a, b):
     )
 
 
-def _result(value, *parts, status=None, batch=None, event_shape=()):
-    """Keep the worst status and the largest available diagnostic in each field."""
+def _mask_with_derivatives(value, ok):
+    """NaN in failed entries, for the value, its tangent and its nonzero cotangents.
+
+    A plain `where` has a zero derivative in the entries it replaces, which reads as a
+    stationary point. As in a plan, a zero cotangent does not reach a failed entry.
+    """
+    missing = float("nan")
+
+    def tangent(arguments, directions, result):
+        direction = directions[0]
+        return None if direction is None else kernels.where(arguments[1], direction, missing)
+
+    def pullback(arguments, result, cotangent):
+        if cotangent is None:
+            return None, None
+        used = kernels.where(kernels.eq(cotangent, 0), cotangent, missing)
+        return kernels.where(arguments[1], cotangent, used), None
+
+    mask = backend_of(value).implicit(
+        lambda value, ok: kernels.where(ok, value, missing), vjp=pullback, jvp=tangent
+    )
+    return mask(value, ok)
+
+
+def _result(value, *parts, status=None, batch=None, event_shape=(), nan_derivatives=False):
+    """Keep the worst status and the largest available diagnostic in each field.
+
+    With `nan_derivatives` a failed value also has NaN derivatives.
+    """
     if status is None:
         status = kernels.zeros((), dtype=np.int32, like=value)
     diagnostics = _EMPTY_DIAGNOSTICS
@@ -306,7 +333,8 @@ def _result(value, *parts, status=None, batch=None, event_shape=()):
         kernels.where(unresolved, int(Status.UNRESOLVED), status), dtype=np.int32
     )
     fill = 0 if array_dtype(value).kind in "iu" else float("nan")
-    value = kernels.where(status == int(Status.OK), value, fill)
+    ok = status == int(Status.OK)
+    value = _mask_with_derivatives(value, ok) if nan_derivatives else kernels.where(ok, value, fill)
     if batch is not None:
         value = _restore_batch(value, (*event_shape, *batch))
         status = _restore_batch(status, batch)

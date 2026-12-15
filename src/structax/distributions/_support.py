@@ -11,7 +11,10 @@ from __future__ import annotations
 
 from dataclasses import dataclass, replace
 from functools import reduce
+from math import ceil, sqrt
 from operator import matmul
+
+import numpy as np
 
 from .. import kernels
 from .._domain import stop_gradient
@@ -95,25 +98,51 @@ class AffineSupport(PyTreeNode):
             return answers[2]
         return _result(kernels.zeros((), dtype="real", like=answers[0].value))
 
-    def membership(self, coordinates, outside, scale, *, origin):
+    def squared_distance(self, answers, displacement):
+        """‖B⁺ c‖² for each displacement c.
+
+        The term 0 · c connects every entry of c to the answer, so that the derivative of
+        a failed answer is NaN in all of them, even where B⁺ has a zero or no row.
+        """
+        linked = 0 * kernels.sum(kernels.real(displacement), axis=0)
+        return squared_length(answers[0].value, axis=0) + linked
+
+    def membership(self, answers, displacement, *points, origin):
         """Decide whether each displacement c lies in range(B).
 
-        `outside` is (I − B B⁺) c and `coordinates` is B⁺ c. The displacement is in
-        the range when `outside` is rounding error of the two points it subtracts,
-        whose norms are at most `scale`. It is not when `outside` also exceeds the
-        rounding error of B B⁺ c. Between these, at this precision, neither is known.
+        `answers` starts with B⁺ c and (I − B B⁺) c. The displacement is in the range
+        when the second is rounding error of c itself, and the two `points` that c
+        subtracts do not enter, so a large mean cannot hide a displacement. It is not
+        in the range when the second also exceeds the rounding errors of B B⁺ c and of
+        the stored points. Between these, at this precision, neither is known.
         """
-        residual = column_norm(stop_gradient(outside.value))
-        scale = stop_gradient(scale)
-        rtol = relation_tolerance(max(1, *self.factor.shape), canonical_dtype(residual))
+        coordinates, outside = (stop_gradient(answer.value) for answer in answers[:2])
+        residual, scale = column_norm(outside), column_norm(stop_gradient(displacement))
+        dtype = canonical_dtype(residual)
+        rtol = _span_tolerance(dtype, self.factor)
         bound = self.factor.norm_bound()
         loosest = None
         if bound is not None:
-            length = column_norm(stop_gradient(coordinates.value))
-            loosest = rtol * (scale + stop_gradient(bound * length))
+            # Errors δᵢ in the entries of c leave a component of at most Σ |rᵢ| |δᵢ| / ‖r‖
+            # along the residual r, which ignores the entries where r vanishes.
+            direction = kernels.abs(outside) / kernels.where(residual > 0, residual, 1)
+            stored = sum(kernels.abs(stop_gradient(point)) for point in points)
+            representation = np.finfo(dtype).eps * kernels.sum(direction * stored, axis=0)
+            action = rtol * (scale + stop_gradient(bound) * column_norm(coordinates))
+            loosest = kernels.maximum(action, representation)
         status = _membership_status(residual, rtol * scale, loosest)
         error = residual / kernels.where(scale > 0, scale, 1)
         return _measurement(error, status, residual, scale, origin)
+
+
+def _span_tolerance(dtype, *factors):
+    """The relative rounding error of a projection onto the range of a factor.
+
+    The n errors of each inner product accumulate as √n. A bound that grows as n would
+    accept a tilt of 1e-4 at n = 128 in single precision.
+    """
+    size = max(1, *(length for factor in factors for length in factor.shape))
+    return relation_tolerance(ceil(sqrt(size)), dtype)
 
 
 def squared_length(x, axis=None):
@@ -141,7 +170,7 @@ def equal_supports(compute, first: AffineSupport, second: AffineSupport):
 
     The defect is the sine of the angle between the ranges, measured on an
     orthonormal basis of the first one. Rounding of a factor B turns its range by at
-    most about n ε σ₁ / σᵣ, so a smaller defect does not prove that the spans differ.
+    most about √n ε σ₁ / σᵣ, so a smaller defect does not prove that the spans differ.
     """
     if first.rank in (0, first.factor.shape[0]):
         return ()
@@ -157,7 +186,7 @@ def equal_supports(compute, first: AffineSupport, second: AffineSupport):
         )
     )
     defect = column_norm(kernels.reshape(basis.value, shape=(-1,)))
-    rtol = relation_tolerance(max(*left.shape, *right.shape), canonical_dtype(defect))
+    rtol = _span_tolerance(canonical_dtype(defect), left, right)
     condition = sum(values.value[0] / values.value[rank - 1] for values in (spectrum, other))
     status = _membership_status(defect, rtol, rtol * condition)
     one = kernels.ones((), dtype=defect.dtype, like=defect)
