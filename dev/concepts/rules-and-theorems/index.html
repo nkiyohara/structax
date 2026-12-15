@@ -5029,7 +5029,7 @@
 <p>Structax has 921 default rules. The 6 automatic
 preconditioner proposals are numerical heuristics. The remaining rules cite
 Lean 4 theorems. Of these, 907 cite one of the
-639 theorems in the Structax library under <code>lean/</code>, and 8 cite
+642 theorems in the Structax library under <code>lean/</code>, and 8 cite
 Mathlib directly. These are reference counts. A lemma may assume the
 property the implementation needs. The library has no <code>sorry</code> and
 no new axioms. See
@@ -5261,7 +5261,7 @@ no new axioms. See
 </tr>
 <tr>
 <td><code>Structax.PushThrough</code></td>
-<td>5</td>
+<td>8</td>
 </tr>
 <tr>
 <td><code>Structax.RandNLA</code></td>
@@ -7471,8 +7471,8 @@ no new axioms. See
 <tr>
 <td><code>diagonal_shifted_thin_inverse</code></td>
 <td>reduction</td>
-<td>Contract the squared thin eigenvectors; preserve offset diagonal semantics.</td>
-<td><code>Structax.PushThrough.shifted_inverse_diagonal</code></td>
+<td>Use <code>Structax.PushThrough.shifted_inverse_entry_split</code> for arbitrary offsets.</td>
+<td><code>Structax.PushThrough.shifted_inverse_diagonal_split</code></td>
 </tr>
 <tr>
 <td><code>logdet_shifted_thin</code></td>
@@ -7513,8 +7513,8 @@ no new axioms. See
 <tr>
 <td><code>solve_shifted_thin</code></td>
 <td>reduction</td>
-<td>Invert the shifted eigenvalues and the scalar orthogonal complement.</td>
-<td><code>Structax.PushThrough.shifted_inverse</code></td>
+<td>Split the two subspaces before scaling.</td>
+<td><code>Structax.PushThrough.shifted_inverse_split</code></td>
 </tr>
 <tr>
 <td><code>sqrt_factor_from_form</code></td>
