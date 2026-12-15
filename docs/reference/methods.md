@@ -18,6 +18,7 @@ Guide → [Operators and queries](../guide/operators-and-queries.md) ·
 |---|---|---|
 | [`Auto`](#structax.Auto) | Any query | Lets the planner choose an exact rule or a suitable approximate method |
 | [`QRCholesky`](#structax.QRCholesky) | `sqrt_factor` of diagonal plus low rank | QR of stacked square-root factors |
+| [`IterativeRefinement`](#structax.IterativeRefinement) | `solve`, real dense positive definite | Cholesky with residual corrections |
 | [`CG`](#structax.CG) | `solve`, positive definite | Conjugate gradients |
 | [`MINRES`](#structax.MINRES) | `solve`, Hermitian indefinite | Minimum residual |
 | [`GMRES`](#structax.GMRES), [`BiCGSTAB`](#structax.BiCGSTAB) | `solve`, invertible | Restarted GMRES; stabilized biconjugate gradients |
@@ -72,6 +73,11 @@ Guide → [Operators and queries](../guide/operators-and-queries.md) ·
       show_root_full_path: false
 
 ## Linear solvers
+
+::: structax.IterativeRefinement
+    options:
+      heading_level: 3
+      show_root_full_path: false
 
 ::: structax.CG
     options:

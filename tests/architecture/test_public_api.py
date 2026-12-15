@@ -489,7 +489,7 @@ TOP_LEVEL = [
     "phi_action",
     "chebyshev_action",
     "chebyshev_actions",
-    # 6. Methods (28)
+    # 6. Methods (29)
     "Method",
     "Auto",
     "CG",
@@ -505,6 +505,7 @@ TOP_LEVEL = [
     "ADI",
     "CirculantEmbedding",
     "QRCholesky",
+    "IterativeRefinement",
     "Lanczos",
     "LOBPCG",
     "Arnoldi",
@@ -896,7 +897,7 @@ RETIRED = [
 
 
 def test_top_level_all_is_the_curated_list():
-    assert len(TOP_LEVEL) == len(set(stx.__all__)) == 209
+    assert len(TOP_LEVEL) == len(set(stx.__all__)) == 210
     assert stx.__all__ == TOP_LEVEL
     assert {
         (a, b)
