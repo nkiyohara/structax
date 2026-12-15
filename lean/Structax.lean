@@ -32,8 +32,10 @@ public import Structax.Hypergraph
 public import Structax.InverseCancellation
 public import Structax.IR
 public import Structax.IR.Block
+public import Structax.IR.DiagonalKernel
 public import Structax.IR.Factor
 public import Structax.IR.Joint
+public import Structax.IR.MBridge
 public import Structax.Kron
 public import Structax.KronBlock
 public import Structax.KronMulti
@@ -95,6 +97,8 @@ The modules group theorems by subject.
 * `Structax.IR.LogDet`, `Structax.IR.Joint`  shared factors for a solve and log determinant
 * `Structax.IR.Factor`   one factorization witness separated from each substitution
 * `Structax.IR.Block`    2 × 2 block elimination through two shared factorizations
+* `Structax.IR.DiagonalKernel` diagonal division as a premise-bearing reciprocal kernel
+* `Structax.IR.MBridge`  exact agreement composed with checks on the returned bits
 * `Structax.Kron`         Kronecker product roots
 * `Structax.KronBlock`    direct sums and one-axis low-rank updates on a Kronecker grid
 * `Structax.Spectral`     eigendecompositions and isometric forms

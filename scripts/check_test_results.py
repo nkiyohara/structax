@@ -9,6 +9,7 @@ SSA = "tests.architecture.test_ssa_interpretation"
 TYPED_IR = "tests.architecture.test_typed_ir"
 WOODBURY = "tests.architecture.test_woodbury_ir"
 BLOCK = "tests.architecture.test_block_factorization_ir"
+MBRIDGE = "tests.architecture.test_mbridge_diagonal_ir"
 LEAN = "tests.architecture.test_lean"
 BOUNDARIES = "tests.architecture.test_lean_boundaries"
 EVIDENCE = "tests.architecture.test_verification_evidence"
@@ -235,6 +236,44 @@ REQUIRED = {
                 "wrong_rows",
                 "zeros_shape",
             )
+        ),
+        (MBRIDGE, "test_pinned_definitions_survive_the_shared_lowering"),
+        (MBRIDGE, "test_each_output_derives_its_specification_through_both_paths"),
+        (MBRIDGE, "test_bound_export_requires_the_bridge_theorem"),
+        (MBRIDGE, "test_woodbury_sites_share_strict_static_matching"),
+        (MBRIDGE, "test_ir_diagonal_solve_composes_with_the_rational_check"),
+        (MBRIDGE, "test_checked_plan_derives_both_specifications"),
+        (MBRIDGE, "test_swapped_product_observations_are_rejected"),
+        *(
+            (MBRIDGE, f"test_malformed_diagonal_status_cannot_reach_lean[{kind}]")
+            for kind in (
+                "otherwise_float",
+                "otherwise_numpy",
+                "zero_bool",
+                "zero_float",
+                "mask_zero_bool",
+                "axis_float",
+                "tolerance_numpy",
+                "initial_int",
+                "swapped_residual",
+                "swapped_finite",
+                "divisor_guard",
+                "disconnected_status",
+            )
+        ),
+        *(
+            (MBRIDGE, f"test_lean_refuses_ir_diagonal_mutations[{fault}]")
+            for fault in (
+                "unsolved",
+                "swapped_rhs",
+                "status_register",
+                "failure_code",
+                "zero_divisor",
+            )
+        ),
+        *(
+            (MBRIDGE, f"test_bridge_cannot_derive_another_specification[{path}]")
+            for path in ("solve", "product")
         ),
         (TYPED_IR, "test_dense_action_example"),
         (TYPED_IR, "test_reloaded_shared_program_preserves_column_failures"),

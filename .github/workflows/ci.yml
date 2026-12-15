@@ -283,6 +283,7 @@ jobs:
           --ignore=tests/architecture/test_typed_ir.py
           --ignore=tests/architecture/test_woodbury_ir.py
           --ignore=tests/architecture/test_block_factorization_ir.py
+          --ignore=tests/architecture/test_mbridge_diagonal_ir.py
           --ignore=tests/architecture/test_checked_solve.py
           --ignore=tests/architecture/test_error_bounds.py
           --ignore=tests/architecture/test_product_bounds.py
@@ -379,6 +380,7 @@ jobs:
           tests/architecture/test_ssa_interpretation.py
           tests/architecture/test_typed_ir.py tests/architecture/test_verification_evidence.py
           tests/architecture/test_woodbury_ir.py tests/architecture/test_block_factorization_ir.py
+          tests/architecture/test_mbridge_diagonal_ir.py
           tests/architecture/test_checked_solve.py tests/architecture/test_error_bounds.py
           tests/architecture/test_product_bounds.py tests/architecture/test_verified_planning.py
           tests/backends/test_lineax.py tests/architecture/test_layers.py
