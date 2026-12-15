@@ -2,6 +2,8 @@
 
 from collections import Counter
 
+import jax
+import jax.numpy as jnp
 import numpy as np
 import pytest
 
@@ -148,6 +150,45 @@ def test_block_phase_relies_on_positive_definiteness(corner, det):
     assert "logdet_from_slogdet" in plan.explain()
     assert ("K", stx.positive_definite) in plan.relied_on
     np.testing.assert_allclose(plan.results(query).unwrap(), np.log(24 * det))
+
+
+@pytest.mark.parametrize("backend", ["numpy", "jax"])
+@pytest.mark.parametrize("dtype", [np.float64, np.float32])
+@pytest.mark.parametrize("storage", ["diagonal", "dense", "rounded"])
+def test_singular_schur_roundoff(backend, dtype, storage):
+    xp = jnp if backend == "jax" else np
+    with jax.enable_x64(dtype == np.float64), stx.use_backend(backend):
+        d = xp.asarray([2, 3, 4], dtype=dtype)
+        a = _pd(xp.diag(d)) if storage == "dense" else stx.diag(d, stx.positive_definite)
+        b = stx.dense(xp.asarray([[1], [0], [0]], dtype=dtype))
+        # At 0.5 the exact null vector is [1, 0, 0, -2]. Also force a
+        # one-ulp positive remainder on backends where division is exact.
+        corner = np.nextafter(dtype(0.5), dtype(1)) if storage == "rounded" else 0.5
+        c = stx.dense(xp.asarray([[corner]], dtype=dtype))
+        op = stx.assume(stx.block([[a, b], [b.H, c]]), stx.positive_definite)
+        result = stx.results(stx.logdet(op), limits=stx.Limits(max_dense_entries=1))
+        assert result.status in (stx.Status.VIOLATED, stx.Status.UNRESOLVED)
+        assert np.isnan(result.value)
+
+
+@pytest.mark.parametrize("complex_data", [False, True])
+@pytest.mark.parametrize("scale", [1e-80, 1.0, 1e80])
+def test_resolved_scalar_schur_is_scale_independent(complex_data, scale):
+    rng = np.random.default_rng(42)
+    d = np.array([2.0, 3.0, 4.0])
+    a = stx.diag(d, stx.positive_definite)
+    for _ in range(7):
+        column = rng.normal(size=(3, 1))
+        if complex_data:
+            column = column + 1j * rng.normal(size=(3, 1))
+        b = stx.dense(scale * column)
+        pivot = rng.uniform(0.5, 2)
+        corner = pivot + np.sum(np.abs(column[:, 0]) ** 2 / d)
+        c = stx.dense(np.array([[scale**2 * corner]]))
+        op = stx.assume(stx.block([[a, b], [b.H, c]]), stx.positive_definite)
+        result = stx.results(stx.logdet(op), limits=stx.Limits(max_dense_entries=1))
+        expected = np.log(24 * pivot) + 2 * np.log(scale)
+        np.testing.assert_allclose(result.unwrap(), expected, rtol=1e-12)
 
 
 def test_dense_logdet_keeps_cholesky():

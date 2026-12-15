@@ -1,7 +1,7 @@
 """Determinants and log magnitudes through products, sums and congruences."""
 
 from functools import reduce
-from math import prod
+from math import log, prod
 from operator import add, mul
 from typing import Any, cast
 
@@ -483,7 +483,24 @@ def logdet_from_slogdet(a: Block) -> Array:
     """
     phase, magnitude = cast(tuple[Array, Array], ask(slogdet(a)))
     tolerance = checks.structure_tolerance(a.shape[0], phase.dtype)
-    return guard(magnitude, require(kernels.abs(phase - 1) <= tolerance, Status.VIOLATED))
+    valid = require(kernels.abs(phase - 1) <= tolerance, Status.VIOLATED)
+    if len(a.rows) == len(a.rows[0]) == 2:
+        pivot, corner = a.rows[0][0], a.rows[1][1]
+        if pivot is None or corner is None:
+            raise Unsupported("a positive block matrix needs both diagonal blocks")
+        if pivot.shape == (1, 1):
+            pivot, corner = corner, pivot
+        if corner.shape == (1, 1):
+            # A cancelled scalar Schur complement S can round to a positive
+            # number. Compare |S| / |corner| in log space using the shared
+            # pivot determinant, without forming S or exponentiating det(a).
+            _, pivot_log = determinant_of_part(pivot, a)
+            scale = kernels.abs(ask(trace(corner)))
+            relative = magnitude - pivot_log - kernels.log(scale)
+            floor = checks.cancellation_tolerance(a.shape[0], phase.dtype)
+            resolved = kernels.isfinite(relative) & (relative > log(floor))
+            return guard(magnitude, valid, require(resolved))
+    return guard(magnitude, valid)
 
 
 @reduction(SLogDet, when=positive_definite, proof="Structax.Closure.slogdet_of_posdef")
