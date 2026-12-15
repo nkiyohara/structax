@@ -103,6 +103,47 @@ class Method(PyTreeNode):
         return f"{prefix}{kind.__name__}({', '.join(settings)})"
 
 
+@dataclass(frozen=True, kw_only=True)
+class IterativeRefinement(Method):
+    """Refine a real dense positive-definite solve with one retained Cholesky factor.
+
+    The factor and its substitutions use exactly `factor_dtype`. Corrections
+    and residual checks use the widest of `residual_dtype`, the input precision
+    and `Limits.working_dtype`. Neither setting changes the public solve dtype.
+    Each RHS must converge independently. A low-precision factor alone gives
+    no error bound. Both requested dtypes must be float32 or float64."""
+
+    _solves_system: ClassVar[bool] = True
+    factor_dtype: str = static(default="float32")
+    residual_dtype: str = static(default="float64")
+    corrections: int = static(default=2)
+    rtol: float | None = static(default=None)
+    atol: float = static(default=0.0)
+
+    @property
+    def required_dtypes(self):
+        return self.factor_dtype, self.residual_dtype
+
+    def __post_init__(self):
+        self._count("corrections")
+        self._real("atol")
+        if self.rtol is not None:
+            self._real("rtol")
+        for key in ("factor_dtype", "residual_dtype"):
+            value = getattr(self, key)
+            if value is None:
+                raise ValueError("Refinement requires float32 or float64")
+            try:
+                dtype = np.dtype(value)
+            except TypeError:
+                raise ValueError("Refinement requires float32 or float64") from None
+            if dtype.name not in ("float32", "float64"):
+                raise ValueError("Refinement requires float32 or float64")
+            object.__setattr__(self, key, dtype.name)
+        if np.dtype(self.factor_dtype).itemsize > np.dtype(self.residual_dtype).itemsize:
+            raise ValueError("Residual precision cannot be narrower than factor precision")
+
+
 def resolve_derivative_method(
     default: Method | None, requested: Method | str | None, rtol: float | None
 ) -> Method | None:
@@ -899,6 +940,7 @@ _register_kinds(Method)
 
 PLAN_TYPES = (
     Method,
+    IterativeRefinement,
     Nystrom,
     PivotedCholesky,
     Auto,

@@ -6,9 +6,6 @@ from ..functions.extensions import (
     PROVIDER,
 )
 from ..functions.extensions import (
-    IterativeRefinement as IterativeRefinement,
-)
-from ..functions.extensions import (
     exp_action as exp_action,
 )
 from ..functions.extensions import (
@@ -18,6 +15,7 @@ from ..functions.extensions import (
     spectral_projector as spectral_projector,
 )
 from ..limits import Limits
+from ..methods import IterativeRefinement as IterativeRefinement
 from ..planner.differentiate import Objective, objective
 from ..planner.structure import separate_inputs
 from ..rules.library import Library, select

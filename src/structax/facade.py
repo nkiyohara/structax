@@ -113,6 +113,7 @@ from .methods import FlexibleGMRES as FlexibleGMRES
 from .methods import HagerHigham as HagerHigham
 from .methods import Hutchinson as Hutchinson
 from .methods import HutchPP as HutchPP
+from .methods import IterativeRefinement as IterativeRefinement
 from .methods import Lanczos as Lanczos
 from .methods import LanczosFunction as LanczosFunction
 from .methods import Method as Method
