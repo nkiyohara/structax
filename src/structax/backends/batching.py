@@ -74,3 +74,60 @@ def batch_implicit(backend, value, vjp, jvp, *, validate, empty):
         vjp=lambda *args: derivative(vjp, "reverse", args),
         jvp=lambda *args: derivative(jvp, "forward", args),
     )
+
+
+def execute_chunks(backend, function, arrays, ndims, shape, width):
+    """Slice before expanding inputs. Only finished answer records cross chunks."""
+    from math import prod
+
+    import numpy as np
+
+    count = prod(shape)
+    table = backend.kernels
+
+    def chunk(start, size):
+        def lanes(a, n):
+            core = tuple(a.shape[n:])
+            if prod(a.shape[:n]) == 1:
+                return table["broadcast_to"](a.reshape(core), shape=(size, *core))
+            if n == 1 and tuple(a.shape[:1]) == shape:
+                if backend.name == "jax":
+                    import jax
+
+                    return jax.lax.dynamic_slice_in_dim(a, start, size)
+                return a[start : start + size]
+            # A reshape of a partially broadcast tensor can copy the whole
+            # batch. Gather just this chunk using row-major coordinates.
+            if backend.name == "jax":
+                import jax.numpy as jnp
+
+                indices = jnp.unravel_index(start + jnp.arange(size), shape)
+            else:
+                indices = np.unravel_index(np.arange(start, start + size), shape)
+            return a[
+                tuple(0 if d == 1 else i for i, d in zip(indices[-n:], a.shape[:n], strict=True))
+            ]
+
+        return function(*(lanes(a, n) for a, n in zip(arrays, ndims, strict=True)))
+
+    if width >= count:
+        return chunk(0, count)
+    if not backend.supports_implicit_ad:
+        from .numpy_batching import collect_chunks
+
+        return collect_chunks(
+            ((i, chunk(i, min(width, count - i))) for i in range(0, count, width)), count
+        )
+    if backend.name == "jax":
+        import jax
+        import jax.numpy as jnp
+
+        groups, tail = divmod(count, width)
+        blocks = jax.lax.map(lambda i: chunk(i * width, width), jnp.arange(groups))
+        full = jax.tree.map(lambda x: x.reshape(groups * width, *x.shape[2:]), blocks)
+        if not tail:
+            return full
+        parts = (full, chunk(groups * width, tail))
+    else:
+        parts = tuple(chunk(i, min(width, count - i)) for i in range(0, count, width))
+    return backend.tree_map(lambda *xs: table["concatenate"](*xs, axis=0), *parts)

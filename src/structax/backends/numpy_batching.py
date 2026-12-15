@@ -101,3 +101,27 @@ def batch_kernel(table, name, arrays, shapes, options, count):
         # These kernels accept leading axes directly, with the scalar dtype policy.
         return table[name](*arrays, **options)
     return NotImplemented
+
+
+def collect_chunks(chunks, count):
+    """Copy records straight into their final buffers, releasing each chunk."""
+
+    def allocate(x):
+        if isinstance(x, tuple):
+            return tuple(map(allocate, x))
+        return np.empty((count, *x.shape[1:]), dtype=x.dtype)
+
+    def store(target, x, start):
+        if isinstance(x, tuple):
+            for dest, part in zip(target, x, strict=True):
+                store(dest, part, start)
+        else:
+            target[start : start + len(x)] = x
+
+    output = None
+    for start, records in chunks:
+        if output is None:
+            output = allocate(records)
+        store(output, records, start)
+        del records
+    return output
