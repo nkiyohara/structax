@@ -440,17 +440,204 @@ def _spectral_action(basis, baseline, correction, vector):
     return baseline * vector + ask(apply(basis, scaled), per_column=True)
 
 
+def _projection_precision(x):
+    """Accumulate before dividing the small complement by the shift."""
+    from ...backends import backend_of
+
+    dtype = "complex128" if x.dtype.kind == "c" else "float64"
+    return x if backend_of().precision_requirement((dtype,)) else as_original(x, dtype)
+
+
+def _resolved_contraction(terms, mass, scale, dtype):
+    """Reserve half the significand after amplifying dot-product roundoff."""
+    from ... import checks
+
+    error = checks.cancellation_tolerance(terms, mass.dtype) * mass
+    return error <= checks.tolerance(1, dtype, c=1) ** 0.5 * scale
+
+
+def _exact_lift(coordinates):
+    """A single signed power of two requires no rounding or accumulation."""
+    magnitude = k.component_abs(coordinates)
+    fraction, _ = k.frexp(k.max(magnitude, axis=0))
+    count = k.sum(k.astype(k.ne(magnitude, 0), dtype=magnitude.dtype), axis=0)
+    exact = k.eq(fraction, 0.5) & k.eq(count, 1)
+    if coordinates.dtype.kind == "c":
+        exact = exact & k.all(k.eq(coordinates.real, 0) | k.eq(coordinates.imag, 0), axis=0)
+    return exact
+
+
+def _resolved_projection(u, leading, complement, scaled, sigma):
+    """Screen the error in U @ leading before amplifying it by 1 / sigma."""
+    # Bound the largest row contraction separately for each RHS. For an
+    # implicit isometry retain the bound from |U_ij| <= 1 without forming U.
+    if u is not None and int(u.shape[1]) == 1:
+        mass = k.max(k.abs(u)) * k.abs(leading[0])
+    elif u is not None:
+        mass = k.max(k.abs(u) @ k.abs(leading), axis=0)
+    else:
+        mass = k.sum(k.abs(leading.real) + k.abs(leading.imag), axis=0)
+    # Compare in RHS units to avoid overflow for small shifts.
+    scale = k.maximum(k.max(k.abs(complement), axis=0), k.abs(sigma) * k.max(k.abs(scaled), axis=0))
+    resolved = _resolved_contraction(leading.shape[0], mass, scale, leading.dtype)
+    return _exact_lift(leading) | resolved
+
+
+def _block_projection(u, x=None):
+    """Sum UᴴX or the diagonal of UᴴU over the same four row panels."""
+
+    def panel(lo, hi):
+        rows = u[lo:hi]
+        return k.sum_squares(rows) if x is None else rows.conj().T @ x[lo:hi]
+
+    def half(lo, hi):
+        mid = (lo + hi) // 2
+        return panel(lo, mid) + panel(mid, hi)
+
+    n = int(u.shape[0])
+    if n < 4:
+        return panel(0, n)
+    return half(0, n // 2) + half(n // 2, n)
+
+
+def _resolved_block(u, coordinates, residual, range_scale=None):
+    from ... import checks
+
+    # Bound the largest row contraction by max_i ||U_i||₂ ||c||₂.
+    # Only the isometry has bounded entries. Never square unscaled RHS data.
+    if int(u.shape[1]) == 1:
+        mass = k.max(k.abs(u)) * k.abs(coordinates[0])
+    else:
+        mass = k.sqrt(k.max(k.sum_squares(u.T))) * checks.column_norm(coordinates)
+    scale = k.max(k.abs(residual), axis=0)
+    if range_scale is not None:
+        scale = k.maximum(scale, range_scale)
+    # Screen loss of half the significand from rounding the lift, in RHS
+    # units. The solve's independent backward-error check covers accumulation.
+    eps = checks.tolerance(1, coordinates.dtype, c=1)
+    return eps**0.5 * mass <= scale
+
+
+def _block_inverse_action(u, sigma, shifted, vector, unit_shift):
+    """Fuse the two lifts of the split inverse for a wide block of columns."""
+    rank = u.shape[1]
+    if int(rank) == 1:
+        # Reproject the small residual to remove the first projection's
+        # range error before amplifying it by the reciprocal shift.
+        coordinates = u.conj().T @ vector
+        residual = vector - u @ coordinates
+        scaled = coordinates / shifted
+        correction = u.conj().T @ residual
+        result = residual / sigma + u @ (scaled - correction / sigma)
+        resolved = _resolved_block(u, coordinates, residual, k.abs(sigma * scaled[0]))
+        valid = require(_exact_lift(coordinates) | resolved, per_column=True)
+        return guard(result, valid)
+
+    coordinates = _block_projection(u, vector)
+    if unit_shift:
+        # No amplification by the reciprocal shift. Screen cancellation
+        # from large weights in the fused result itself.
+        residual = vector - u @ (coordinates - coordinates / shifted[:, None])
+        resolved = _resolved_block(u, coordinates, residual)
+        return guard(residual, require(resolved, per_column=True))
+
+    # Correct the stored column lengths without forming a full Gram matrix.
+    coordinates = coordinates / _block_projection(u)[:, None]
+    # For a single power-of-two coordinate keep the range term outside
+    # the subtraction. Its lift is exact even at extreme contrast.
+    inverse = 1 / shifted[:, None]
+    rate = k.sum(k.where(k.ne(coordinates, 0), inverse, 0), axis=0)
+    exact = _exact_lift(coordinates) & (k.abs(sigma * rate) <= 0.5)
+    rate = k.where(exact, rate, 0)
+    # For any rate a, P = U (1 - sigma / shifted) c / (1 - sigma a)
+    # gives (B - P) / sigma + a P. Keep the denominator away from zero.
+    correction = (inverse - rate) / (1 - sigma * rate)
+    projected = u @ (coordinates - sigma * (correction * coordinates))
+    residual = vector - projected
+    resolved = _resolved_block(u, coordinates, residual)
+    return guard(residual / sigma + rate * projected, require(exact | resolved, per_column=True))
+
+
+def _split_inverse_action(a, vector):
+    from ...fields import literal_one
+
+    basis, sigma, shifted = _shifted_thin_data(a)
+    u = None
+    if isinstance(basis, (Dense, Orthonormal)):
+        u = _projection_precision(basis.in_orientation(basis.matrix))
+        vector = _projection_precision(vector)
+        # Fuse the two lifts for wide blocks. Keep direct reprojection
+        # for small blocks where it is inexpensive.
+        rank = int(u.shape[1])
+        if vector.ndim == 2 and rank and int(vector.shape[1]) > max(2, rank // 2):
+            shift = a.weights[0 if isinstance(a.terms[0], Identity) else 1]
+            return _block_inverse_action(u, sigma, shifted, vector, literal_one(shift))
+
+    def project(x) -> Any:
+        return u.conj().T @ x if u is not None else ask(apply(basis.H, x), per_column=True)
+
+    def lift(x):
+        return u @ x if u is not None else ask(apply(basis, x), per_column=True)
+
+    coordinates = project(vector)
+    scaled = coordinates / (shifted if vector.ndim == 1 else shifted[:, None])
+    wide = vector.real.dtype.itemsize >= 8
+    if wide and u is not None and vector.ndim == 2 and int(vector.shape[1]) >= int(u.shape[1]):
+        # Share the second projection across a block of RHS columns:
+        # (I - UUᴴ)²b = b - U(2I - UᴴU)c.
+        corrected = 2 * coordinates - (u.conj().T @ u) @ coordinates
+        return lift(scaled) + (vector - lift(corrected)) / sigma
+
+    leading = coordinates
+    if not wide and int(basis.shape[1]):
+        # Split off the leading bits on a common grid per RHS. In particular
+        # a rounded projection of a basis column can have spurious O(eps)
+        # coordinates. Multiplying those back into U before subtracting
+        # would leave O(eps) noise outside the span.
+        largest = k.max(k.component_abs(coordinates), axis=0)
+        _, exponent = k.frexp(largest)
+        scale = k.ldexp(k.ones(largest.shape, dtype=largest.dtype), exponent + 3)
+        scale = k.where(k.isfinite(scale), scale, 0)
+        if coordinates.dtype.kind == "c":
+            scale = scale + 1j * scale
+        leading = (coordinates + scale) - scale
+    # (I - UUᴴ)(b - U leading) = (I - UUᴴ)b. Reprojection suppresses
+    # the first-order error from the rounded isometry.
+    residual = vector - lift(leading)
+    complement = residual - lift(project(residual))
+    result = lift(scaled) + complement / sigma
+    if not wide and int(basis.shape[1]):
+        resolved = _resolved_projection(u, leading, complement, scaled, sigma)
+        result = guard(result, require(resolved, per_column=True))
+    return result
+
+
+def _complement_diagonal(u):
+    # The leverage scores sum to r. Recompute the r largest as
+    # ‖(I - UUᴴ)eᵢ‖², avoiding subtraction near one without forming I.
+    n, rank = u.shape
+    leverage = k.sum_squares(u.T)
+    order = k.argsort(-leverage)
+    high = order[:rank]
+    columns = k.one_hot(high, n=n, dtype=u.dtype).T
+    residual = columns - u @ k.gather(u, high).conj().T
+    low = 1 - k.gather(leverage, order[rank:])
+    return k.scatter_add(k.concatenate((k.sum_squares(residual), low)), order, n=n)
+
+
 @reduction(
     Apply,
     batchable=True,
     where=lambda a: _shifted_thin_parts(a.operand) is not None,
-    proof="Structax.PushThrough.shifted_inverse",
+    proof="Structax.PushThrough.shifted_inverse_split",
 )
 def solve_shifted_thin(a: Inverse, vector):
-    """Invert the shifted eigenvalues and the scalar orthogonal complement."""
-    basis, sigma, shifted = _shifted_thin_data(a.operand)
+    """Split the two subspaces before scaling.
+
+    Expanding the complement gives `Structax.PushThrough.shifted_inverse`.
+    """
     return as_original(
-        _spectral_action(basis, 1 / sigma, 1 / shifted - 1 / sigma, vector),
+        _split_inverse_action(a.operand, vector),
         apply(a, vector).output_spec(frozenset())[1],
     )
 
@@ -469,24 +656,37 @@ def logdet_shifted_thin(a: Sum):
 @reduction(
     DiagonalEntries,
     where=lambda a: _shifted_thin_parts(a.operand) is not None,
-    proof="Structax.PushThrough.shifted_inverse_diagonal",
+    proof="Structax.PushThrough.shifted_inverse_diagonal_split",
 )
 def diagonal_shifted_thin_inverse(a: Inverse, offset: int):
-    """Contract the squared thin eigenvectors; preserve offset diagonal semantics."""
+    """Use `Structax.PushThrough.shifted_inverse_entry_split` for arbitrary offsets.
+
+    Expanding the main diagonal gives `Structax.PushThrough.shifted_inverse_diagonal`.
+    """
     basis, sigma, shifted = _shifted_thin_data(a.operand)
-    correction = 1 / shifted - 1 / sigma
     if isinstance(basis, (Dense, Orthonormal)):
-        entries = basis.in_orientation(basis.matrix)
+        u = _projection_precision(basis.in_orientation(basis.matrix))
         row, col, count = diagonal(a, offset).span()
-        values = k.sum(
-            entries[row : row + count] * k.conj(entries[col : col + count]) * correction[None, :],
-            axis=1,
-        )
+        left, right = u[row : row + count], u[col : col + count].conj()
+        products = left * right
+        weighted = products / shifted[None, :]
+        values = k.sum(weighted, axis=1)
+        if offset:
+            complement = -k.sum(products, axis=1)
+            # The requested diagonal has one status. Compare infinity norms
+            # so one near-zero entry need not resolve relative to itself.
+            if int(count):
+                mass = k.max(k.sum(k.abs(products), axis=1))
+                scale = k.max(k.abs(complement) + k.abs(sigma) * k.sum(k.abs(weighted), axis=1))
+                resolved = _resolved_contraction(u.shape[1], mass, scale, shifted.dtype)
+                complement = guard(complement, require(resolved))
+        else:
+            complement = _complement_diagonal(u)
     else:
-        values = ask(diagonal(basis @ diag(correction) @ basis.H, offset))
-    return as_original(
-        values if offset else 1 / sigma + values, diagonal(a, offset).output_spec(frozenset())[1]
-    )
+        values = ask(diagonal(basis @ diag(1 / shifted) @ basis.H, offset))
+        projected: Any = ask(diagonal(basis @ basis.H, offset))
+        complement = -projected if offset else 1 - projected
+    return as_original(values + complement / sigma, diagonal(a, offset).output_spec(frozenset())[1])
 
 
 @reduction(

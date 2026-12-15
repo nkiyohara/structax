@@ -6,7 +6,7 @@ from ...ir import ask, guard, measure, require, verify_promise
 from ...kernels.declare import RegionArgument, kernel
 from ...kernels.library import Kernels
 from ...methods import LOBPCG, iteration_tolerance
-from ...operators import Array, Dense
+from ...operators import Array, Dense, Diagonal, Identity
 from ...properties import hermitian, positive_definite
 from ...queries import diagonal, real_dtype, solve, working_precision
 from ...result import Status
@@ -82,7 +82,21 @@ def _verify_pencil(a, values, vectors, rtol, *, full, mx=None):
             Status.UNRESOLVED if full else Status.NOT_CONVERGED,
         )
     ]
+    partial = full and int(vectors.shape[1]) < int(a.shape[0])
     for operand, local, images in ((a.a, projected, kx), (a.b, gram, mx)):
+        if partial and isinstance(operand, Identity):
+            continue
+        if partial and isinstance(operand, Diagonal):
+            entries = operand.values
+            symmetric = kernels.all(
+                kernels.abs(entries - entries.conj()) <= rounding * kernels.abs(entries)
+            )
+            finite = _finite(entries)
+            statuses.append(require(finite))
+            statuses.append(
+                verify_promise(hermitian, operand, kernels.where(finite, symmetric, True))
+            )
+            continue
         if isinstance(operand, Dense):
             local = operand.matrix
             allowed = rounding * kernels.max(kernels.abs(local))
@@ -113,7 +127,20 @@ def generalized_eigenpairs(a: _Pencil, forms, k: int | None, which: End):
     basis, _, diagonal_form = factored_forms.separated.parts(forms[0])
     dtype = working_precision(a)
     values = as_original(ask(diagonal(diagonal_form)), real_dtype(a))
-    vectors = ask(solve(basis.H, kernels.eye(n=a.shape[0], dtype=dtype)))
+    order = _algebraic_order(values, k, which)
+    # A projected Hermiticity check needs a complete basis. Only truncate early
+    # when both promises can be checked independently on the original storage.
+    partial = (
+        k is not None
+        and k < int(a.shape[0])
+        and all(isinstance(op, (Dense, Diagonal, Identity)) for op in (a.a, a.b))
+    )
+    selected = kernels.gather(values, order)
+    if partial:
+        rhs = kernels.one_hot(order, n=a.shape[0], dtype=dtype).T
+    else:
+        rhs = kernels.eye(n=a.shape[0], dtype=dtype)
+    vectors = ask(solve(basis.H, rhs))
     if not int(a.shape[0]):
         return values, vectors
     mx = _action(a.b, vectors)
@@ -122,11 +149,15 @@ def generalized_eigenpairs(a: _Pencil, forms, k: int | None, which: End):
     rescale = _phase(vectors) / kernels.sqrt(kernels.where(norms > 0, norms, 1))
     vectors = vectors * rescale
     statuses = _verify_pencil(
-        a, values, vectors, _relation_tolerance(a, vectors.dtype), full=True, mx=mx * rescale
+        a,
+        selected if partial else values,
+        vectors,
+        _relation_tolerance(a, vectors.dtype),
+        full=True,
+        mx=mx * rescale,
     )
     statuses.append(require(normalizable))
-    order = _algebraic_order(values, k, which)
-    return guard(kernels.gather(values, order), *statuses), _columns(vectors, order)
+    return guard(selected, *statuses), vectors if partial else _columns(vectors, order)
 
 
 def _generalized_regions(action, metric, start, *precondition, max_iterations, **options):

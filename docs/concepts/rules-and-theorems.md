@@ -3,7 +3,7 @@
 Structax has 921 default rules. The 6 automatic
 preconditioner proposals are numerical heuristics. The remaining rules cite
 Lean 4 theorems. Of these, 907 cite one of the
-639 theorems in the Structax library under `lean/`, and 8 cite
+642 theorems in the Structax library under `lean/`, and 8 cite
 Mathlib directly. These are reference counts. A lemma may assume the
 property the implementation needs. The library has no `sorry` and
 no new axioms. See
@@ -67,7 +67,7 @@ This page is generated from `structax.default_rules` and the Lean library.
 | `Structax.PolarWY` | 6 |
 | `Structax.Preconditioning` | 4 |
 | `Structax.Protocols` | 15 |
-| `Structax.PushThrough` | 5 |
+| `Structax.PushThrough` | 8 |
 | `Structax.RandNLA` | 7 |
 | `Structax.SamplingLsq` | 4 |
 | `Structax.Schur` | 6 |
@@ -519,14 +519,14 @@ This page is generated from `structax.default_rules` and the Lean library.
 | `qr_lowrank_sqrt_factor` | factorization | QR of [√C Uᴴ; √D] gives A = Rᴴ R without forming the updated Gram matrix. | `Structax.SelectionLowRank.qr_root` |
 | `svd_concatenated_lowrank` | factorization | The concatenated low-rank factors supply a shared thin singular-value form. | `Structax.SelectionLowRank.thin_svd` |
 | `thin_lowrank_svd` | factorization | Thin QR of the two factors and SVD of their small core give U Σ Vᴴ. | `Structax.SelectionLowRank.thin_svd` |
-| `diagonal_shifted_thin_inverse` | reduction | Contract the squared thin eigenvectors; preserve offset diagonal semantics. | `Structax.PushThrough.shifted_inverse_diagonal` |
+| `diagonal_shifted_thin_inverse` | reduction | Use `Structax.PushThrough.shifted_inverse_entry_split` for arbitrary offsets. | `Structax.PushThrough.shifted_inverse_diagonal_split` |
 | `logdet_shifted_thin` | reduction | The complement contributes (n-r) log sigma without constructing a basis. | `Structax.PushThrough.shifted_logdet` |
 | `lstsq_ridge` | reduction | A vertical diagonal penalty contributes Dᴴ D to the normal equations. | `Structax.SelectionLowRank.ridge_normal` |
 | `lstsq_right_diagonal` | reduction | For a full-column-rank A and invertible D, (A D)⁺ b = D⁻¹ A⁺ b. | `Structax.SelectionLowRank.scaled_lstsq` |
 | `sample_psd_contraction` | reduction | A checked PSD diagonal contraction samples through its safely scaled thin factor. | `Structax.SelectionLowRank.psd_diagonal` |
 | `sample_psd_diagonal` | reduction | A PSD diagonal samples with a safe square root, including exact zero variances. | `Structax.SelectionLowRank.psd_diagonal` |
 | `sample_shifted_thin` | reduction | Apply the principal root to one ambient standard normal draw in O(nr). | `Structax.PushThrough.shifted_root` |
-| `solve_shifted_thin` | reduction | Invert the shifted eigenvalues and the scalar orthogonal complement. | `Structax.PushThrough.shifted_inverse` |
+| `solve_shifted_thin` | reduction | Split the two subspaces before scaling. | `Structax.PushThrough.shifted_inverse_split` |
 | `sqrt_factor_from_form` | reduction | Read the square factor of A = S Sᴴ. | `Structax.SelectionLowRank.root_read` |
 | `sqrt_factor_qr` | reduction | Explicit QRCholesky selects the stacked-root QR factorization. | `Structax.SelectionLowRank.root_read` |
 | `qr_sqrt_factor_tangent` | tangent | dS = S Φ(S⁻¹ dA S⁻ᴴ), so a zero central weight still contributes its exact dA. | `Structax.SelectionLowRank.root_differential` |

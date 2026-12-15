@@ -1,7 +1,7 @@
 {
   "mathlib_revision": "fc4f59e577feb1a4956671bc04ac18aaaf8cd842",
   "schema": "structax.lean.theorems",
-  "source_sha256": "53ade01151334acfeae217fe33aef8581535f52394cdc79222917672546efb1d",
+  "source_sha256": "6e4cedd6f176fad5986ed69e1fcac0d0a43073910640777190f1269591b9147f",
   "theorems": [
     "Structax.Algebra.diagonal_symmetric",
     "Structax.Algebra.factored_properties",
@@ -401,6 +401,9 @@
     "Structax.PushThrough.inverse_update",
     "Structax.PushThrough.shifted_inverse",
     "Structax.PushThrough.shifted_inverse_diagonal",
+    "Structax.PushThrough.shifted_inverse_diagonal_split",
+    "Structax.PushThrough.shifted_inverse_entry_split",
+    "Structax.PushThrough.shifted_inverse_split",
     "Structax.PushThrough.shifted_logdet",
     "Structax.PushThrough.shifted_root",
     "Structax.RandNLA.block_jacobi_inverse_diagonal",
