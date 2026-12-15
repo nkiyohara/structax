@@ -13,6 +13,7 @@ from typing import Any, Generic, Literal, ParamSpec, overload
 from ..algebra import TensorNetwork
 from ..backends import by_name, capturing_graph, run_captured, storage_backend
 from ..backends.capture import ComputeBoundary
+from ..fields import static
 from ..ir import Diagram, ProgramText
 from ..ir.pretty import unique_input_names
 from ..kernels.cost import Cost
@@ -36,10 +37,59 @@ from ._objective import build_request, parameter_numbers
 from ._types import _K, _Q, ResultTree, _QueryRoot, _Tree
 from .calibrate import calibrate_hardware
 from .defaults import default_rules
-from .plans import Plan, _compile_plan, _diagnose_plan, _named_paths, _requested_plan
+from .plans import (
+    Plan,
+    _compile_plan,
+    _diagnose_plan,
+    _named_paths,
+    _partition,
+    _requested_plan,
+    _shared_inputs,
+)
 
 
-def batch(function: Callable, /, *arrays: Any, ndims: int | tuple[int, ...] = 1) -> Batch:
+@dataclass(frozen=True, eq=False, repr=False)
+class _ChunkedBatch(Batch):
+    chunk_size: int = static()
+
+
+def _workspace(plan, query):
+    """Peak live top-level SSA registers, in entries, separate from total work."""
+    count = prod(query.shape)
+    width = min(count, getattr(query, "chunk_size", count))
+
+    def entries(slot):
+        return prod(map(int, slot.shape))
+
+    def peak(program):
+        current = high = sum(map(entries, program.inputs))
+        for ins, release in zip(program.body, program.releases, strict=True):
+            current += sum(map(entries, ins.outputs))
+            high = max(high, current)
+            current -= sum(map(entries, release))
+        return high
+
+    prefix, lanes = _partition(plan._program, _shared_inputs(query))
+    boundary = lanes.inputs[len(plan._program.inputs) :]
+    shared = sum(map(entries, boundary)) if count else 0
+    workspace = max(peak(prefix), shared + width * peak(lanes)) if count else 0
+    results = lanes.results[: plan._root_count]
+    retained = count * sum(entries(v) for record in results for v in record.leaves())
+    return (
+        f"Mapped lanes at once: {width}. Estimated peak workspace: {workspace} entries "
+        f"(live primal registers, including chunk inputs). Retained outputs: {retained} entries. "
+        f"Shared intermediates: {shared} entries. Excludes kernel internals, output assembly "
+        "and autodiff storage."
+    )
+
+
+def batch(
+    function: Callable,
+    /,
+    *arrays: Any,
+    ndims: int | tuple[int, ...] = 1,
+    chunk_size: int | None = None,
+) -> Batch:
     """Independent queries over broadcastable leading shapes of parameter and RHS arrays.
 
     ``function`` builds a query tree from shape-only input slices, once per call.
@@ -53,9 +103,13 @@ def batch(function: Callable, /, *arrays: Any, ndims: int | tuple[int, ...] = 1)
     warning before scalar fallback for missing batching rules; forward mode always
     uses warned scalar execution. NumPy lifts supported kernels and otherwise
     executes scalar slices. Checks and diagnostics stay local to each element.
-    Mapping is not chunked, and shared coefficients are factored per element.
-    ``cost`` and ``explain`` aggregate the scalar plan's work over the batch;
-    they do not choose a different algorithm or promise a speedup for batching.
+    A positive ``chunk_size`` limits the number of independent problems mapped
+    at once, in row-major order. Coefficients shared over all batch axes are
+    factored once across chunks. Empty batches execute no instructions.
+    Each call reads the batch policy from the supplied queries, including
+    calls to compiled or restored plans. Work limits and ``cost`` charge the scalar
+    program per lane. ``explain`` also estimates peak live register storage and
+    reports the retained outputs separately.
 
     Examples:
         Two diagonal log determinants, one per row of ``d``:
@@ -66,7 +120,12 @@ def batch(function: Callable, /, *arrays: Any, ndims: int | tuple[int, ...] = 1)
         >>> print(np.round(stx.compute(queries), 4))
         [0.6931 3.4657]
     """
-    return batch_queries(function, arrays, ndims)
+    if chunk_size is not None and (type(chunk_size) is not int or chunk_size < 1):
+        raise ValueError("chunk_size must be a positive integer or None")
+    query = batch_queries(function, arrays, ndims)
+    if chunk_size is None:
+        return query
+    return _ChunkedBatch(query.layout, query.arrays, query.shape, query.ndims, chunk_size)
 
 
 _P = ParamSpec("_P")
@@ -180,7 +239,10 @@ class _ComputePolicy(Generic[_P]):
         if isinstance(query, Batch):
             scalar = planned._explain(paths, brief=True)
             cost = _batch_cost(planned._cost(labels=paths), query.shape, query.layout.backend)
-            return f"Leading batch shape {query.shape}; one shared scalar plan\n{scalar}\n{cost}"
+            return (
+                f"Leading batch shape {query.shape}; one shared scalar plan\n{scalar}\n{cost}\n"
+                + _workspace(planned, query)
+            )
         return planned._explain(paths)
 
     def cost(self, /, *args: _P.args, **kwargs: _P.kwargs) -> Cost:
@@ -658,14 +720,15 @@ def results(
     rules, _ = select(library, rules, None, default_rules)
     if _is_builder(queries):
         raise TypeError("decorate with @stx.compute and call fn.results(...)")
-    return plan(
+    planned = plan(
         queries,
         optimize=optimize,
         wrt=wrt,
         verify_residuals=verify_residuals,
         rules=rules,
         limits=limits,
-    ).results(queries)
+    )
+    return planned.results(queries)
 
 
 def plan(
@@ -940,6 +1003,7 @@ def explain(
                     queries.layout.backend,
                 )
             )
+            text += "\n" + _workspace(planned, queries)
         return f"Leading batch shape {queries.shape}; one shared scalar plan\n{text}"
     if not names:
         return planned.explain(brief=brief, derivative=derivative)

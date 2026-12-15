@@ -295,6 +295,10 @@ class Result(PyTreeNode, Generic[T]):
     a multi-RHS solve therefore has status shape ``(*batch_shape, k)``.
     ``status_axes`` records batch dimensions followed by a possible column dimension.
     A `Result` is a pytree of arrays, so it passes through `jit` and `vmap`.
+    External transforms preserve these logical roles but do not expose their
+    output permutation. Use leading axes for the canonical layout. Floating
+    and complex arrays with column status are masked at construction, so
+    `values` also works with nonleading mapped output axes.
     """
 
     value: T
@@ -329,6 +333,19 @@ class Result(PyTreeNode, Generic[T]):
             and axes[-1] not in ("batch", "column")
         ):
             raise ValueError("status_axes must label each status axis as batch or a final column")
+
+        # Mask before vmap can move the axes, even for a prebuilt result.
+        # The static _masked flag must agree across eager and traced branches.
+        if (
+            not self._masked
+            and axes[-1:] == ("column",)
+            and (dtype := getattr(self.value, "dtype", None)) is not None
+            and _runtime.array_namespace(self.value).isdtype(
+                dtype, ("real floating", "complex floating")
+            )
+        ):
+            object.__setattr__(self, "value", _nan_leaf(self.value, self, "output"))
+            object.__setattr__(self, "_masked", True)
 
     def _restore_axes(self):
         """Keep the column role when a PyTree transform changes the batch rank."""

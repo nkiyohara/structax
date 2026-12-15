@@ -4,7 +4,7 @@ from collections.abc import Callable, Mapping, Sequence
 from contextlib import contextmanager
 from copy import copy, deepcopy
 from dataclasses import dataclass, field, fields, is_dataclass, replace
-from functools import cached_property, lru_cache, partial
+from functools import cached_property, lru_cache
 from html import escape
 from math import prod
 from types import MappingProxyType
@@ -14,11 +14,12 @@ from ..algebra import TensorNetwork
 from ..algebra.canonical import canonicalize
 from ..backends import by_name
 from ..backends.base import Backend
-from ..backends.batching import batch_implicit
+from ..backends.batching import batch_implicit, execute_chunks
 from ..errors import PlanningContext, PlanningError, SearchBudgetExceeded
 from ..fields import map_container
-from ..ir import Diagram, Program, ProgramText, Value, format_program, run
+from ..ir import Diagram, Output, Program, ProgramText, Value, format_program, run
 from ..ir.layout import input_slots
+from ..ir.program import dependencies, live
 from ..ir.runtime import run_batch, validate_execution
 from ..kernels.cost import Cost, JointCost, Work
 from ..limits import Limits
@@ -165,6 +166,35 @@ def _records(outputs):
     return tuple((r.value, r.status, tuple(v for _, v in r.diagnostics)) for r in outputs)
 
 
+def _partition(program, shared):
+    """Split at the live boundary of the invariant subgraph, including region captures."""
+    if not any(shared):
+        return Program((), (), ()), program
+    invariant = {v for v, keep in zip(program.inputs, shared, strict=True) if keep}
+    once, mapped = [], []
+    for ins in program.body:
+        if invariant.issuperset(dependencies(ins.inputs)):
+            invariant.update(ins.outputs)
+            once.append(ins)
+        else:
+            mapped.append(ins)
+    roots = tuple(v for result in program.results for v in result.leaves())
+    _, boundary = live(mapped, roots, program.inputs)
+    # These registers are raw intermediates. The mapped program still owns
+    # every status join and mask, including those reading invariant checks.
+    prefix = Program(
+        tuple(v for v in program.inputs if v in invariant),
+        tuple(once),
+        (Output(boundary, boundary[0]),) if boundary else (),
+    )
+    lanes = Program((*program.inputs, *boundary), tuple(mapped), program.results)
+    return prefix, lanes
+
+
+def _shared_inputs(query):
+    return tuple(prod(a.shape[:n]) == 1 for a, n in zip(query.arrays, query.ndims, strict=True))
+
+
 def _output_labels(tree):
     def labels(value, prefix):
         if isinstance(value, Mapping):
@@ -273,7 +303,7 @@ class Plan:
         return CompiledPlan(
             self,
             compile_call(self._call, **kwargs),
-            partial(self._batch_records, flat_call=compile_call(self._batch_call, **kwargs)),
+            compile_call(self._batch_records, **kwargs),
         )
 
     def _primal(self, *arrays):
@@ -313,32 +343,50 @@ class Plan:
                 names = resolve_names(graph) if resolve_names else None
                 raise planning_error(graph, work=_batch_work(work, count), names=names)
 
-    def _batch_records(self, queries, arrays, *, flat_call=None):
+    def _batch_records(self, queries, arrays):
+        # Batch layout belongs to this binding, not the cached scalar plan or
+        # checkpoint. Compiled and eager callers both enter here.
         count = prod(queries.shape)
         self._check_batch_work(count)
-        table = self.backend.kernels
-        prepared = tuple(
-            table["reshape"](
-                table["broadcast_to"](a, shape=queries.shape + tuple(a.shape[n:])),
-                shape=(count, *a.shape[n:]),
+        width = min(count, getattr(queries, "chunk_size", count))
+        shared = _shared_inputs(queries)
+        prefix, lanes = _partition(self._program, shared if count else ())
+        backend = self.backend
+        fixed = ()
+        if count and prefix.results:
+            inputs = tuple(
+                backend.stop_gradient(a.reshape(a.shape[n:]))
+                for a, n, keep in zip(arrays, queries.ndims, shared, strict=True)
+                if keep
             )
-            for a, n in zip(arrays, queries.ndims, strict=True)
+
+            def prepare(*args):
+                return run(prefix, args, backend)[0].value
+
+            fixed = backend.implicit(
+                prepare,
+                vjp=lambda args, *_: (None,) * len(args),
+                jvp=lambda args, directions, result: (None,) * len(result),
+            )(*inputs)
+
+        call = self._mapped_call(lanes, count) if backend.supports_implicit_ad else None
+
+        def execute(*args):
+            if call is not None:
+                return call(*args)[0]
+            outputs = run_batch(lanes, args, backend, count=args[0].shape[0])
+            return _records(outputs[: self._root_count])
+
+        records = execute_chunks(
+            backend, execute, arrays, queries.ndims, queries.shape, width, fixed
         )
-        if not self.backend.supports_implicit_ad:
-            records = self._instruction_batch(prepared, count)
-        else:
-            records, _ = (flat_call or self._batch_call)(*prepared)
 
         def restore(value):
             if isinstance(value, tuple):
                 return tuple(map(restore, value))
-            return table["reshape"](value, shape=queries.shape + tuple(value.shape[1:]))
+            return value.reshape(queries.shape + tuple(value.shape[1:]))
 
         return restore(records)
-
-    def _instruction_batch(self, arrays, count):
-        outputs = run_batch(self._program, arrays, self.backend, count=count)
-        return _records(outputs[: self._root_count])
 
     def __call__(self, queries, /, *, errors: Literal["nan", "raise"] = ...):  # type: ignore[assignment]
         if errors is ...:
@@ -651,17 +699,22 @@ class Plan:
     def _root_count(self):
         return len(self._assembled.graph.roots)
 
-    @cached_property
-    def _batch_call(self):
-        def validate(mode, count):
+    def _mapped_call(self, lanes, count):
+        def primal(*args):
+            outputs = run(lanes, args, self.backend)
+            answers = _records(outputs[: self._root_count])
+            return answers, tuple(r.value for r in outputs[self._root_count :])
+
+        def validate(mode, _size):
             if self.limits.max_flops is not None or self.limits.max_stored_entries is not None:
                 self._check_batch_work(count, self._derivative_program(mode).work)
 
         return batch_implicit(
             self.backend,
-            self._primal,
+            primal,
             self._backward,
             self._tangent,
+            input_count=len(self._program.inputs),
             validate=validate,
             empty=self._empty_batch,
         )
