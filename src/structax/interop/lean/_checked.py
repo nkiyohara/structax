@@ -40,10 +40,14 @@ from ._observations import Observations, steps
 from ._product import ProductInputs, Step, product_slots, product_source
 
 # Keep the required type and dependencies independent of the emitted proof.
+# The frozen specification must also follow through Structax.IR.MBridge, from
+# the status half of the contract and the reciprocal kernel identification.
 _SOLVE = """
 example : entry = ⟨FACTORS, program.eval⟩ := rfl
 example : Structax.CheckedSolve.Solves entry status := checked
 example : Structax.CheckedSolve.Bounds entry status := bounded
+example : Structax.CheckedSolve.Bounds entry status :=
+  Structax.IR.MBridge.solve_bounds (Structax.IR.MBridge.Solve.Accepts.of_solves checked) kernel
 """
 
 _PRODUCT = """
@@ -51,7 +55,18 @@ example : query = FACTORS := rfl
 example : program = TERM := rfl
 example : Structax.CheckedProduct.Implements query program status := checked
 example : Structax.CheckedProduct.Bounds query program status := bounded
+example : Structax.CheckedProduct.Bounds query program status :=
+  Structax.IR.MBridge.product_bounds checked
 """
+
+# A Lean tree must provide both the frozen implication and its bridge.
+_BRIDGES = {
+    "solve": ("Structax.CheckedSolve.bounds_of_solve", "Structax.IR.MBridge.solve_bounds"),
+    "product": (
+        "Structax.CheckedProduct.bounds_of_product",
+        "Structax.IR.MBridge.product_bounds",
+    ),
+}
 
 
 _ALLOWED_AXIOMS = ("propext", "Classical.choice", "Quot.sound")
@@ -336,12 +351,14 @@ def _proof(layout: InputLayout, program: Program, targets: tuple[Target, ...]) -
         if isinstance(target.spec, SolveInputs):
             source = solve_source(target.layout, local)
             required = _SOLVE.replace("FACTORS", target.spec.indices)
+            audited: tuple[str, ...] = ("checked", "bounded", "kernel")
         else:
             query = target.spec.query(target.inputs)
             source, step = product_source(query, local, program)
             required = _PRODUCT.replace("FACTORS", query).replace("TERM", step.term())
             products.append((target.output, step))
-        checked = source.removeprefix(IMPORTS) + required + _audit("checked", "bounded")
+            audited = ("checked", "bounded")
+        checked = source.removeprefix(IMPORTS) + required + _audit(*audited)
         if isinstance(layout.tree, tuple):
             name = "Output" + "_".join(str(t.output) for t in group)
             parts.extend((f"namespace {name}", checked, f"end {name}"))
@@ -368,13 +385,11 @@ def bound_obligations(
     for i, path in enumerate(paths):
         try:
             (target,) = checked_targets(layout, (i,))
-            if isinstance(target.spec, ProductInputs):
-                if "Structax.CheckedProduct.bounds_of_product" not in declared:
-                    raise Unsupported("The Lean project lacks the product bound theorem")
-                if not plan._assembled.graph.verify_residuals:
-                    raise Unsupported("Checked products require runtime checks")
-            elif "Structax.CheckedSolve.bounds_of_solve" not in declared:
-                raise Unsupported("The Lean project lacks the solve bound theorem")
+            kind = "product" if isinstance(target.spec, ProductInputs) else "solve"
+            if not set(_BRIDGES[kind]) <= declared:
+                raise Unsupported(f"The Lean project lacks the {kind} bound theorem")
+            if kind == "product" and not plan._assembled.graph.verify_residuals:
+                raise Unsupported("Checked products require runtime checks")
             proof = _proof(layout, program, (target,))
         except Unsupported as error:
             gaps.append(CertificateGap(i, path, str(error)))

@@ -602,8 +602,8 @@ def test_reviewed_emission_paths():
         ("_ssa", "_term_reader", "_ssa_reader"),
         ("_ssa", "_program_terms", "_term_reader"),
         ("_symbolic", "_SymbolicMatrices.program", "_term_reader"),
-        ("_diagonal", "_status", "status_reader"),
-        ("_solve_gates", "_signals", "status_reader"),
+        # The diagonal and solve checkers name their sites for one status lowering.
+        ("_status", "status_lowering", "status_reader"),
         ("_diagonal", "_SOURCE", "checked"),
         ("_product", "_SOURCE", "checked"),
         ("_diagonal", "_entry", "_ssa_reader"),
@@ -657,6 +657,9 @@ class OtherActions(CheckedActions):
     assert ("_actions", "OtherActions.issue", "_certify") in additions
     sources["_extra"] = "def issue(): return engine._certify(source)"
     assert set(emission_paths(sources)) - expected == {("_extra", "issue", "_certify")}
+    # A second status lowering beside the shared one is a new emission path.
+    sources["_extra"] = "def _signals(graph, lines): return status_reader(lines, lower)"
+    assert set(emission_paths(sources)) - expected == {("_extra", "_signals", "status_reader")}
 
 
 def references(expr):

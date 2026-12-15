@@ -186,6 +186,14 @@ be inferred. Keep arrays out of layout metadata.
   block equation and checks that each use reads the checks of its factors.
   A regular pivot factor is a premise. The Schur factor is only used for its
   substitution.
+* `Structax.IR.DiagonalKernel` binds a reciprocal kernel's result as a
+  diagonal register ahead of the inputs. `Expr` gains no pointwise division.
+  The kernel equation is a premise only when the divisor check passes, and
+  the guarded kernel discharges it. `Structax.IR.MBridge.compose` joins exact
+  agreement on a successful column with the rational test on the returned
+  bits. It never takes the test alone as sufficient: the exact entries come
+  from `Program.run` on the returned register through `IR.Agrees`, and the
+  coefficient and RHS from the original inputs.
 * Preserve the 209 root exports and their order in `test_public_api.py` until
   a reviewed API change updates the contract. Every detector needs an allowed
   example and a mutation it rejects. Keep old failures distinct from features
@@ -207,8 +215,18 @@ be inferred. Keep arrays out of layout metadata.
   that pin. Only this immutable closure can supply existing specifications
   outside the core. The gate enumerates elaborated declarations, checks
   evaluator types and follows statement dependencies through definitions.
-  There is no exception ledger. The diagonal and Woodbury status
-  lowerings remain separate until migration.
+  There is no exception ledger. `Structax.IR.MBridge` derives both frozen
+  bounds through a query boundary in the core. Each checked diagonal output
+  proves its frozen bound directly and through that bridge. The bridge runs
+  through `Structax.IR.sound`, `Program.run` and the reciprocal kernel. The
+  solve uses only the status of the frozen contract and an emitted kernel
+  identification. The product lowers its term into the IR. A test follows
+  each bridge's dependencies to the shared core, with the frozen derivations
+  as its failing control.
+* **One status lowering.** `interop.lean._status` lowers the initial status,
+  pointwise joins and scalar reduction for the diagonal and Woodbury
+  checkers. Each checker names only its observation sites. Static arguments
+  are compared by type and value.
 * **`lean.prove(plan)`** generates source for offline audit and reports
   gaps by root. `Proof.check(lean_root)` compiles trusted source and returns
   accepted theorem names by root. A successful audit neither binds an

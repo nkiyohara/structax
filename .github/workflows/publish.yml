@@ -52,6 +52,8 @@ jobs:
             tests/architecture/test_typed_ir.py tests/architecture/test_verification_evidence.py \
             tests/architecture/test_woodbury_ir.py \
             tests/architecture/test_block_factorization_ir.py \
+            tests/architecture/test_mbridge_diagonal_ir.py \
+            tests/interop/test_diagonal_derivative_proof.py \
             tests/architecture/test_theorem_index.py
           python3 -I scripts/check_test_results.py lean "$RUNNER_TEMP/lean.xml"
       - run: uv build

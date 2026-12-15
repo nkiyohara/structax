@@ -99,6 +99,11 @@ def diagonal_outer(query: DiagonalEntries) -> Array:
     For real diagonal factors, Structax.CheckedProduct.bounds_of_product
     combines observed reciprocal and multiplication errors on the selected
     forward program when checked execution is requested.
+    `Structax.IR.MBridge.product_bounds` derives the same statement with the
+    exact value taken from the term lowered into `Structax.IR`.
+    `Structax.IR.MBridge.compose_product` joins it with the observed transfer,
+    and `Structax.IR.MBridge.transfer_alone` shows that the transfer alone
+    says nothing about the query value.
     """
     parts = list(query.operator.factors)
     count = query.span()[2]

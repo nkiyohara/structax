@@ -4,13 +4,17 @@ from typing import Any
 
 from ... import kernels as k
 from ...calculus.lowrank import PROOF, concat_lowrank, lowrank, thin_parts, thin_requests
+from ...checks import pivot_tolerance
 from ...errors import Unsupported
 from ...ir import ask, guard, require, verify_promise
+from ...ir.trace import current
+from ...kernels.scans import length, semiseparable_factor_scan
 from ...methods import QRCholesky
 from ...operators import (
     Block,
     Dense,
     Diagonal,
+    Factored,
     Identity,
     Inverse,
     Operator,
@@ -128,7 +132,38 @@ def _ridge(a):
     )
 
 
-@reduction(LeastSquares, batchable=True, where=_ridge, proof=PROOF + "ridge_normal")
+@factorization(
+    factored_forms.isometric,
+    where=_ridge,
+    forms=lambda a: factored_forms.stored_matrix(a.rows[0][0]),
+    proof="Structax.WhiteningQR.ridge_svd",
+    reference=MATRIX_COMPUTATIONS + ", §5.2",
+)
+def stacked_qr_ridge(a: Block, forms: Any) -> Operator:
+    """Thin QR of [X; P] followed by the SVD of R supports deficient designs and cutoffs."""
+    dtype = working_precision(a)
+    upper = k.astype(forms[0].in_orientation(forms[0].matrix), dtype=dtype)
+    lower = a.rows[1][0]
+    if lower is None:
+        raise Unsupported("the penalty block is missing")
+    penalty = k.astype(ask(diagonal(lower)), dtype=dtype)
+    q, r = k.qr(k.concatenate((upper, k.diag(penalty))))
+    u, values, vh = k.svd(r)
+    left = k.matmul(q, u)
+    valid = require(k.all(k.isfinite(values)) & k.all(k.isfinite(left)) & k.all(k.isfinite(vh)))
+    form = (
+        orthonormal(guard(left, valid))
+        @ diag(guard(values, valid))
+        @ orthonormal(guard(vh.conj().T, valid)).H
+    )
+    # The least-squares variation needs the original block layout as well
+    # as the fixed SVD used for the primal and adjoint fits.
+    return Factored(a, form, valid, properties=a.properties)
+
+
+@reduction(
+    LeastSquares, batchable=True, where=_ridge, proof=PROOF + "ridge_normal", squares_condition=True
+)
 def lstsq_ridge(a: Block, vector: Any, rtol: float | None, rank: int | None) -> Any:
     """A vertical diagonal penalty contributes Dᴴ D to the normal equations."""
     if rtol is not None or rank is not None:
@@ -203,22 +238,53 @@ def _qr_parts(a):
 
 
 def _qr_requests(a, **_):
-    base, basis, core, _, _ = _qr_parts(a)
-    # Asking for the diagonal as dense accounts for the n² square output/storage limit.
-    requests = (
-        factored_forms.FormRequest(base, factored_forms.dense),
-        factored_forms.FormRequest(basis, factored_forms.dense),
-    )
+    _, basis, core, _, _ = _qr_parts(a)
+    requests = (factored_forms.FormRequest(basis, factored_forms.dense),)
     if not isinstance(core, (Diagonal, Identity)):
         requests += (factored_forms.FormRequest(core, factored_forms.sqrt_factor),)
     return requests
+
+
+def _stacked_r(upper, diagonal_root):
+    """Householder QR with the diagonal rows implicit for a thin update.
+
+    At column j only the diagonal pivot d and the residual panel column x
+    participate. With h = ‖[d; x]‖, the new row is [h, xᴴ B / h] and
+    the trailing panel becomes B - x (xᴴ B / h) / (h + d). Keep the
+    column positions fixed so a scan stores only the panel and R.
+    """
+    rank, n = upper.shape
+    # For wider panels, the backend blocked QR amortizes the diagonal storage.
+    if not int(rank) or 4 * int(rank) > int(n):
+        return k.qr(k.concatenate((upper, k.diag(diagonal_root))))[1]
+    limit = current().dense_entry_limit
+    if limit is not None and int(n) ** 2 > limit:
+        raise Unsupported("the triangular QR root exceeds Limits.max_dense_entries")
+
+    def step(panel, d, index):
+        column = k.gather(panel.T, index)[0]
+        h = length(k.concatenate((d[None], column)))
+        safe = k.where(h > 0, h, 1)
+        unit = column / safe
+        positions = k.arange(panel, n=n)
+        tail = k.where(positions > index[0], panel, 0)
+        row = k.matmul(k.conj(unit), tail)
+        if int(rank) == 1:
+            # Avoid subtracting almost equal rows for a tiny penalty.
+            remaining = tail * (d / safe)
+        else:
+            remaining = tail - k.outer(unit / (1 + d / safe), row)
+        return remaining, k.where(k.eq(positions, index[0]), h, row)
+
+    _, r = semiseparable_factor_scan(step, upper, diagonal_root, k.arange(upper, n=n)[:, None])
+    return r
 
 
 @factorization(
     factored_forms.qr_sqrt_factor,
     where=lambda a: _qr_parts(a) is not None,
     forms=_qr_requests,
-    proof=PROOF + "qr_root",
+    proof="Structax.WhiteningQR.stacked_qr",
     reference=MATRIX_COMPUTATIONS + ", §5.2",
 )
 def qr_lowrank_sqrt_factor(a: Sum, forms: Any) -> Operator:
@@ -234,19 +300,26 @@ def qr_lowrank_sqrt_factor(a: Sum, forms: Any) -> Operator:
     if positive_definite in properties_of(base):
         valid = k.maximum(valid, verify_promise(positive_definite, base, k.all(values > 0)))
     roots = k.where(values > 0, k.sqrt(k.where(values > 0, values, 1)), 0)
-    diagonal_root = (_sqrt_weight(wd, roots) * guard(roots, valid))[:, None] * k.eye(
-        n=base.shape[0], dtype=working_precision(a)
+    diagonal_root = k.astype(
+        _sqrt_weight(wd, roots) * guard(roots, valid), dtype=working_precision(a)
     )
-    basis = forms[1].in_orientation(forms[1].matrix)
+    basis = k.astype(forms[0].in_orientation(forms[0].matrix), dtype=working_precision(a))
     upper = k.conj(k.transpose(basis)) * _sqrt_weight(wu, basis)
     if isinstance(core, Diagonal):
         upper = _psd_sqrt(core)[:, None] * upper
     elif not isinstance(core, Identity):
-        upper = ask(apply(factored_forms.sqrt_factor.parts(forms[2])[0].H, upper))
-    _, r = k.qr(k.concatenate((upper, diagonal_root)))
+        upper = ask(apply(factored_forms.sqrt_factor.parts(forms[1])[0].H, upper))
+    r = _stacked_r(upper, diagonal_root)
     pivots = k.diagonal(r)
     magnitude = k.abs(pivots)
-    valid = require(k.all(k.isfinite(r)) & k.all(magnitude > 0))
+    resolved = magnitude > 0
+    if int(r.shape[0]):
+        # Even a positive penalty can be lost in the QR roundoff of a
+        # dependent column. Resolve every pivot against its own column.
+        scale = k.max(k.abs(r), axis=0)
+        tolerance = pivot_tolerance(upper.shape[0] + upper.shape[1], magnitude.dtype)
+        resolved = magnitude > tolerance * scale
+    valid = require(k.all(k.isfinite(r)) & k.all(resolved))
     phase = pivots / k.where(magnitude > 0, magnitude, 1)
     r = guard(k.conj(phase)[:, None] * r, valid)
     factor = triangular(r, lower=False).H
@@ -254,15 +327,7 @@ def qr_lowrank_sqrt_factor(a: Sum, forms: Any) -> Operator:
 
 
 def _automatic_qr(a):
-    # Unlike an explicit QRCholesky request, an automatic choice must know
-    # the signs from structure: an unpromised negative update may still be PD.
-    if not isinstance(a, Sum) or not all(
-        isinstance(w, PositiveScalar) or type(w) in (int, float, complex) and _root_weight(w)
-        for w in a.weights
-    ):
-        return False
-    parts = _qr_parts(a)
-    return parts is not None and positive_semidefinite in properties_of(parts[0])
+    return factored_forms.positive_diagonal_update(a) and _qr_parts(a) is not None
 
 
 def _root_requests(a):
@@ -713,6 +778,7 @@ rules = (
     concat_lowrank,
     contract_psd_diagonal,
     lstsq_ridge,
+    stacked_qr_ridge,
     lstsq_right_diagonal,
     qr_lowrank_sqrt_factor,
     sqrt_factor_from_form,

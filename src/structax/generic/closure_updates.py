@@ -9,6 +9,7 @@ from .. import kernels
 from ..calculus.closure_parts import Array, determinant_of_part, weighted_dense_parts
 from ..calculus.closure_parts import selected_principal as _selected_principal
 from ..calculus.factorizations import diagonal_values as _diagonal_values
+from ..calculus.second import bordered_core
 from ..calculus.update_parts import (
     LowRankChoice,
     adjoint_update_bases,
@@ -141,9 +142,33 @@ def logdet_factored_update(a: Sum, *, choice: LowRankChoice) -> Array:
     factorization witness, and `Structax.IR.Woodbury.shared` gives the solve alone.
     """
     base, left, middle, right, weight = weighted_lowrank_parts(a, choice)
-    if adjoint_update_bases(left, right) and positive_definite in core.properties_of(base):
+    gram = adjoint_update_bases(left, right)
+    if gram and positive_definite in core.properties_of(base):
         raise Unsupported("matching adjoints use the Hermitian capacitance matrix")
-    phase, magnitude = _factored_update_determinant(a, base, left, middle, right, weight)
+    if (
+        gram
+        and isinstance(base, Diagonal)
+        and base.orientation == "plain"
+        and isinstance(middle, Identity)
+        and isinstance(left, Dense)
+        and isinstance(right, Dense)
+        and literal_one(weight)
+        and int(left.shape[1]) > 1
+    ):
+        # Eliminating a tiny, unverified diagonal pivot can erase an entire
+        # direction of the capacitance matrix. Eliminate only the remainder:
+        # det(D+UV) = det(D_rest) det(B), with the small pivots inside B.
+        d = base.values
+        border, remainder, *_ = bordered_core(
+            d, left.in_orientation(left.matrix), right.in_orientation(right.matrix)
+        )
+        sign, logs = determinant_of_part(diag(remainder), a)
+        small_sign, small_logs = determinant_of_part(border, a)
+        phase = sign * small_sign
+        valid_base = kernels.all(kernels.isfinite(d) & kernels.ne(d, 0))
+        magnitude = guard(logs + small_logs, require(valid_base))
+    else:
+        phase, magnitude = _factored_update_determinant(a, base, left, middle, right, weight)
     valid = kernels.abs(phase - 1) <= structure_tolerance(a.shape[0], magnitude.dtype)
     # A positive phase does not show that a stored factor promised Hermitian is.
     leaves = (_stored_hermitian(leaf, ask(dense_entries(leaf))) for leaf in _hermitian_leaves(a))

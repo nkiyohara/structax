@@ -545,7 +545,7 @@ class NumPy(Backend):
         "verify": lambda holds, *, property, otherwise: _check(holds, otherwise=otherwise),
     }
 
-    def implicit(self, value, *, vjp, jvp=None):
+    def implicit(self, value, *, vjp, jvp=None, second=None):
         def run(*args):
             # The IR turns nonfinite results into status codes and masked values.
             with np.errstate(all="ignore"):

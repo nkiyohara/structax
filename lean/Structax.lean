@@ -19,6 +19,7 @@ public import Structax.ControlGramians
 public import Structax.Dense
 public import Structax.Derivatives
 public import Structax.Diagonal
+public import Structax.DiagonalDeriv
 public import Structax.ExpClosures
 public import Structax.Displacement
 public import Structax.ErrorBounds.Diagonal
@@ -34,8 +35,10 @@ public import Structax.Hypergraph
 public import Structax.InverseCancellation
 public import Structax.IR
 public import Structax.IR.Block
+public import Structax.IR.DiagonalKernel
 public import Structax.IR.Factor
 public import Structax.IR.Joint
+public import Structax.IR.MBridge
 public import Structax.Kron
 public import Structax.KronBlock
 public import Structax.KronMulti
@@ -55,6 +58,7 @@ public import Structax.RandNLA
 public import Structax.SamplingLsq
 public import Structax.Schur
 public import Structax.SelectionLowRank
+public import Structax.WhiteningQR
 public import Structax.Semiseparable
 public import Structax.SemiseparableMIMO
 public import Structax.Separable
@@ -65,6 +69,7 @@ public import Structax.Spectral
 public import Structax.SpectralDeriv
 public import Structax.SpectralExtra
 public import Structax.Structured
+public import Structax.StructuredNorms
 public import Structax.TensorCut
 public import Structax.TensorOps
 public import Structax.TensorTrain
@@ -97,6 +102,8 @@ The modules group theorems by subject.
 * `Structax.IR.LogDet`, `Structax.IR.Joint`  shared factors for a solve and log determinant
 * `Structax.IR.Factor`   one factorization witness separated from each substitution
 * `Structax.IR.Block`    2 × 2 block elimination through two shared factorizations
+* `Structax.IR.DiagonalKernel` diagonal division as a premise-bearing reciprocal kernel
+* `Structax.IR.MBridge`  exact agreement composed with checks on the returned bits
 * `Structax.Kron`         Kronecker product roots
 * `Structax.KronBlock`    direct sums and one-axis low-rank updates on a Kronecker grid
 * `Structax.Spectral`     eigendecompositions and isometric forms

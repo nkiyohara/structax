@@ -231,6 +231,14 @@ class Program:
     A 2 × 2 block solve reads one factorization of a diagonal block and one of
     its Schur complement in five substitutions. `Structax.IR.Block.Lower.sound`
     and `Structax.IR.Block.Upper.sound` relate them to the original block system.
+    A diagonal solve binds a reciprocal kernel's result ahead of the inputs.
+    `Structax.IR.Reciprocal.guarded_contracts` discharges the kernel premise
+    from the divisor test, and `Structax.IR.Reciprocal.ne_zero` shows that the
+    premise forces a nonzero divisor. `Structax.IR.MBridge.Solve.observed`
+    reports the register of a successful column unmasked.
+    `Structax.IR.MBridge.Solve.guarantees_of_agrees` and
+    `Structax.IR.MBridge.Solve.guarantees_of_check` combine agreement with the
+    rational check on the returned bits.
     """
 
     inputs: tuple[Value, ...]

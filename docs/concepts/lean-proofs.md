@@ -1,8 +1,8 @@
 # Lean proofs
 
 The six automatic preconditioner proposals of the default rule set are numerical
-heuristics. The other 928 default rules cite [Lean 4](https://lean-lang.org) theorems.
-Of these, 920 cite one of the 661 theorems in the Structax library under `lean/`, and
+heuristics. The other 939 default rules cite [Lean 4](https://lean-lang.org) theorems.
+Of these, 931 cite one of the 683 theorems in the Structax library under `lean/`, and
 8 cite a lemma of Mathlib directly. The library is built on Mathlib and covers real and
 complex matrices. It contains no `sorry` or `admit` and declares no axioms of its own,
 so its proofs rest only on the standard axioms that Mathlib uses. CI builds the library
@@ -228,9 +228,25 @@ compile the generated declarations with warnings promoted to errors.
 | `trusted` | What the result still rests on |
 | `source` | The Lean source |
 
-With `derivative="forward"` or `"reverse"`, `prove` also certifies the tangent or
-reverse program against the derivative of the query, and each certificate carries a
-`derivative_declaration`.
+With `derivative="forward"` or `"reverse"`, `prove` exports an algebraic
+comparison of the tangent or reverse scalar program against a formula
+derived independently from the query. Each supported certificate carries
+a `derivative_declaration`. The `proof.derivative` record separates the
+mode, active input slots, joint pricing mask, differentiated SSA, agreement
+declarations and differentiability theorem. An export still requires Lean
+acceptance.
+
+For the real vector action `stx.diag(d) @ b` on two independent slots
+with no promises, `proof.check_derivative(lean_root)` checks the program
+equalities and audits `Structax.Diagonal.action_derivative`. This
+`HasFDerivAt` theorem gives the coordinate map
+$(d_i,b_i) \mapsto d_i b_i$ the differential
+$d_i\,\delta b_i+b_i\,\delta d_i$ for all real inputs, including zeros.
+The correspondence assumes exact arithmetic on successful value paths
+and the Python translation of the operand layout and operations. There is
+no floating-point guarantee. A forward-only audit, other query classes
+and requests for second-order proofs cannot establish this claim and
+raise `Unsupported` when a differentiability proof is required.
 
 ### Bound obligations
 
@@ -274,7 +290,7 @@ print(len(lean.theorems()))
 ```
 
 ```text
-661
+683
 ```
 
 ### Theorems cited by a plan
@@ -313,7 +329,7 @@ logabsdet_leaf     Structax.Closure.logabsdet_leaf
 
 | Question | Evidence | Scope |
 |---|---|---|
-| Does a reference resolve? | 928 of 934 registered rules cite a declaration | A name check only. Source comments never enter this count. |
+| Does a reference resolve? | 939 of 945 registered rules cite a declaration | A name check only. Source comments never enter this count. |
 | Does a theorem prove the specific rule under its advertised premises? | Review the statement and premises for that rule | No verified library-wide count is available. |
 | Is a selected step linked to an expression? | `proof.validations` and `proof.unvalidated` | The exporter records instantiated rewrites and remaining gaps. Compile the emitted goals to check them. |
 | How many outputs have complete exported certificates? | `proof.coverage.certified_roots` out of `proof.coverage.roots` | This plan and derivative mode only. Compilation and execution checks are separate. |
@@ -688,6 +704,29 @@ to the norm inequality above, including when both sides vanish.
   $\|y-x\|_2^2$ by $\|D^{-1}\|_2^2\|r\|_2^2$. Squared values avoid rounding
   a square root. Converting these fractions to floats can lose this property.
 
+`Structax.IR.MBridge.solve_bounds` derives the same frozen statement from a
+separate query boundary. `compose` joins two independent facts on one
+column. Exact agreement on success relates the coefficient and the RHS of the
+original inputs to the exact entries of the returned register. The rational
+test on the returned bits supplies the rest. Neither fact implies the other.
+`accepted_alone` shows that the test without agreement cannot bound the
+distance to an exact value. Every checked solve and product proves its frozen
+bound both directly and through the bridge, so both paths share one
+independent specification. `Structax.IR.MBridge.Solve` instantiates the
+boundary with a program in `Structax.IR`. The reciprocal kernel in
+`Structax.IR.DiagonalKernel` is bound ahead of the inputs, and its exact
+equation is a premise only when the divisor check passes. The guarded kernel
+discharges that premise itself. `guarantees_of_check` therefore needs only the
+decided program check, the status and the rational test.
+
+The bridge runs at every size through one plan of `Structax.IR`: the kernel
+register times the RHS, accepted by `Structax.IR.sound`. It takes only the
+status half of the frozen contract (`Solve.Accepts.of_solves`) and the
+emitted `kernel` theorem. That theorem says that the executed value is the
+reciprocal of the coefficient times the RHS on rows that pass the divisor
+test. The solving equation itself comes from `Program.run`, `IR.Agrees` and
+the kernel contract.
+
 The general real and complex perturbation theorems also cover RHS-only
 and matrix-only changes. A relative RHS tolerance of $1/8$ can require
 a relative matrix change of $1/7$ for $A=b=1$ and $y=7/8$.
@@ -748,6 +787,14 @@ $$
 $$
 
 A shared square uses the same observation twice in this formula.
+`Structax.IR.MBridge.product_bounds` derives the frozen product statement
+through `compose_product`. The observed transfer holds for any status, and
+`transfer_alone` shows that it says nothing about the query value without
+exact agreement on success. That agreement comes from the term lowered into
+`Structax.IR`, with one multiplication per product node. The diagonal and
+reciprocal kernel registers of each slot are its inputs. `Structax.IR.sound`
+accepts the lowered term against the factor list of the query. The bridge
+does not use `CheckedProduct.Term.exact_eq_target`.
 The execution checks the returned vector against the observed root.
 Missing or nonfinite evidence invalidates every dependent result. An upper
 bound may be large even when the status is `OK`. The product contract sets

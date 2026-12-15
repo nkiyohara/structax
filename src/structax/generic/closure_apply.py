@@ -257,6 +257,12 @@ def solve_diagonal(a: Inverse, vector: Array) -> Array:
     combines the exact equation for the selected program with the extra
     rational check. `Structax.ErrorBounds.diagonal_bounds` derives the
     perturbation and solution error bounds for the original coefficient.
+    `Structax.IR.MBridge.solve_bounds` derives the same statement through a
+    program of `Structax.IR`. It uses only the status of the contract
+    (`Structax.IR.MBridge.Solve.Accepts.of_solves`) and the reciprocal kernel
+    times the right-hand side. `Structax.IR.MBridge.compose` joins exact
+    agreement with the check, and `Structax.IR.MBridge.accepted_alone` shows
+    that the check alone is not enough.
     """
     d = a.operand
     values = kernels.conj(d.values) if d.orientation in ("adjoint", "conjugate") else d.values

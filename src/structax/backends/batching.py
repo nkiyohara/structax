@@ -47,7 +47,7 @@ def map_batch(function, arguments, backend, *, sequential=False):
     return output(values)
 
 
-def batch_implicit(backend, value, vjp, jvp, *, input_count, validate, empty):
+def batch_implicit(backend, value, vjp, jvp, second, *, input_count, validate, empty):
     """Put the custom derivative outside the map, retaining the scalar plan's rules.
 
     In particular this does not ask PyTorch to vmap a custom autograd.Function.
@@ -63,7 +63,7 @@ def batch_implicit(backend, value, vjp, jvp, *, input_count, validate, empty):
 
     def derivative(function, mode, arguments):
         if arguments[0][0].shape[0] == 0:
-            return backend.tree_map(zero, arguments[0] if mode == "reverse" else arguments[2])
+            return backend.tree_map(zero, arguments[0] if mode != "forward" else arguments[2])
         validate(mode, arguments[0][0].shape[0])
         return map_batch(
             function, arguments, backend, sequential=backend.name == "torch" and mode == "forward"
@@ -78,10 +78,17 @@ def batch_implicit(backend, value, vjp, jvp, *, input_count, validate, empty):
     def forward(args, directions, outputs):
         return derivative(jvp, "forward", (args[:input_count], directions[:input_count], outputs))
 
+    def mixed(args, outputs, bars, directions):
+        grads = derivative(
+            second, "hvp", (args[:input_count], outputs, bars, directions[:input_count])
+        )
+        return tuple(grads) + (None,) * (len(args) - input_count)
+
     return backend.implicit(
         lambda *args: empty(*args) if args[0].shape[0] == 0 else map_batch(value, args, backend),
         vjp=reverse,
         jvp=forward,
+        second=mixed,
     )
 
 

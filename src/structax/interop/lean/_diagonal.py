@@ -1,7 +1,7 @@
 """Checked diagonal solves and shared lowering for guarded diagonal programs."""
 
 from dataclasses import dataclass
-from math import isnan
+from textwrap import indent
 
 import numpy as np
 
@@ -12,8 +12,10 @@ from ...ir.layout import InputLayout, InputSlot
 from ...operators import Diagonal, Inverse, Product
 from ...queries import Apply
 from ...result import Status
+from ._kernel import Graph, _nan, _static
 from ._ssa import _protected_divisor, _ssa_reader, _successful_value
-from ._templates import checked_imports, let_body, status_reader
+from ._status import Site, status_lowering
+from ._templates import checked_imports, let_body
 from ._tensor import _number, _shape
 
 
@@ -94,18 +96,30 @@ def _definition(defs, value, op) -> Instruction:
 
 
 def _constant(defs, value):
+    """A scalar literal with exactly a dtype and a value, the dtype matched by type."""
     ins = _definition(defs, value, "constant")
-    _require(not value.shape and dict(ins.static)["dtype"] == value.dtype, "a scalar literal")
-    return dict(ins.static)["value"]
+    x = dict(ins.static).get("value")
+    _require(
+        not value.shape and _static(ins, {"dtype": value.dtype, "value": x}), "a scalar literal"
+    )
+    return x
 
 
 def _unmask(record, defs):
     guarded = _successful_value(record, defs)
     if not isinstance(guarded, Value) or guarded is record.value:
         raise Unsupported("Expected a failure mask tied to the returned status")
-    sentinel = defs[record.value].inputs[2]
+    condition, _, sentinel = defs[record.value].inputs
+    others = [v for v in defs[condition].inputs if v is not record.status]
     _require(
-        sentinel.dtype == guarded.dtype and isnan(_constant(defs, sentinel)), "a NaN failure value"
+        len(others) == 1
+        and not others[0].shape
+        and _static(defs[others[0]], {"dtype": np.dtype("int32"), "value": 0}),
+        "a mask on the successful status",
+    )
+    _require(
+        sentinel.dtype == guarded.dtype and _nan(defs.get(sentinel), guarded.dtype),
+        "a NaN failure value",
     )
     return guarded
 
@@ -132,7 +146,7 @@ def _entry(program, record):
         elif ins.op == "getitem":
             (source,) = args
             _require(
-                dict(ins.static)["index"] == (("slice", None, None, None), None)
+                _static(ins, {"index": (("slice", None, None, None), None)})
                 and _shape(source) == _shape(d)
                 and _shape(out) == (*_shape(d), 1),
                 "the diagonal row index to be preserved",
@@ -141,7 +155,8 @@ def _entry(program, record):
         elif ins.op in ("add", "sub", "mul", "div"):
             left, right = args
             _require(
-                np.broadcast_shapes(_shape(left), _shape(right)) == _shape(out)
+                _static(ins, {})
+                and np.broadcast_shapes(_shape(left), _shape(right)) == _shape(out)
                 and all(not x.shape or len(x.shape) == len(out.shape) for x in args),
                 "pointwise row and column alignment",
             )
@@ -186,86 +201,71 @@ def _solve_status(program, record, defs, guarded, masks):
 
 
 def _status(program, record, defs, guarded, masks, columns=(), diagnostics=None):
-    """Lower the returned status join. Numerical tests remain opaque Booleans."""
+    """Name the observation sites of the returned status. Numerical tests remain opaque."""
+    graph = Graph(program)
     d = program.inputs[0]
     checks: set[Value] = set()
     lines: list[str] = []
 
-    def predicate(value):
+    def literal(value: Value, dtype, expected) -> bool:
+        """A scalar constant of this dtype, compared by type and value."""
         ins = defs.get(value)
-        if ins is None or value.dtype != np.dtype(bool):
+        return (
+            ins is not None
+            and ins.op == "constant"
+            and ins.outputs == (value,)
+            and not value.shape
+            and _static(ins, {"dtype": np.dtype(dtype), "value": expected})
+        )
+
+    def predicate(condition: Value) -> Site:
+        ins = defs.get(condition)
+        if ins is None or condition.dtype != np.dtype(bool):
             raise Unsupported("Expected a Boolean check")
         if ins.op == "all":
-            _require(
-                len(ins.inputs) == 1
-                and ins.inputs[0] in masks
-                and not ins.static
-                and not value.shape,
-                "all diagonal entries to be checked",
-            )
-            return f"valid {_fin(masks[ins.inputs[0]])}"
-        _require(_shape(value) == columns, "column checks")
+            (mask,) = graph.read(condition, "all", 1)
+            _require(mask in masks and not condition.shape, "all diagonal entries to be checked")
+            return Site(f"valid {_fin(masks[mask])}")
+        _require(_shape(condition) == columns, "column checks")
         if ins.op == "le" and diagnostics is not None:
-            error, bound = ins.inputs
+            error, bound = graph.read(condition, "le", 2)
             _require(
                 error is diagnostics["backward_error"]
-                and bound.dtype == d.dtype
-                and _constant(defs, bound) == solve_tolerance(int(d.shape[0]), d.dtype),
+                and literal(bound, d.dtype, solve_tolerance(int(d.shape[0]), d.dtype)),
                 "the returned backward error and standard tolerance",
             )
-            return "residual"
-        previous_ok, finite_check, skip = _definition(defs, value, "where").inputs
-        previous, zero = _definition(defs, previous_ok, "eq").inputs
-        initial, reduced = _definition(defs, finite_check, "logical_and").inputs
-        reduction = _definition(defs, reduced, "all")
-        (tested,) = _definition(defs, reduction.inputs[0], "isfinite").inputs
+            return Site("residual")
+        previous_ok, finite_check, skip = graph.read(condition, "where", 3)
+        previous, zero = graph.read(previous_ok, "eq", 2)
+        initial, reduced = graph.read(finite_check, "logical_and", 2)
+        (finite,) = graph.read(reduced, "all", 1, axis=(0,))
+        (tested,) = graph.read(finite, "isfinite", 1)
         _require(
-            _constant(defs, zero) == Status.OK
-            and _constant(defs, initial) is True
-            and _constant(defs, skip) is True
-            and dict(reduction.static) == {"axis": (0,)}
+            literal(zero, "int32", int(Status.OK))
+            and literal(initial, bool, True)
+            and literal(skip, bool, True)
             and tested is defs[guarded].inputs[0],
             "a finite-result check on the returned columns",
         )
-        return f"(if {visit(previous)} = 0 then finite else true)"
+        return Site("finite", previous)
 
-    def lower(value: Value) -> str:
-        _require(
-            value.dtype == np.dtype("int32")
-            and (not columns or value.per_column == bool(value.shape))
-            and _shape(value) in ((), columns),
-            "scalar or per-column statuses",
-        )
-        op = defs[value].op
-        if op == "constant" and not columns:
-            _require(_constant(defs, value) == Status.OK, "an initially successful status")
-            expression = "0"
-        elif op == "max" and not columns:
-            (source,) = defs[value].inputs
-            _require(not source.shape and not defs[value].static, "a scalar status reduction")
-            expression = visit(source)
-        elif op == "maximum":
-            left, right = defs[value].inputs
-            expression = f"max {visit(left)} {visit(right)}"
-        else:
-            check = _definition(defs, value, "check")
-            (condition,) = check.inputs
-            _require(
-                dict(check.static) == {"otherwise": Status.UNRESOLVED}
-                and value.shape == condition.shape,
-                "UNRESOLVED on failed checks",
-            )
-            expression = f"if {predicate(condition)} then 0 else {int(Status.UNRESOLVED)}"
-            checks.add(value)
-        return expression
+    def site(value: Value) -> Site | None:
+        ins = defs.get(value)
+        if ins is None or ins.op != "check":
+            return None
+        (condition,) = graph.read(value, "check", 1, otherwise=int(Status.UNRESOLVED))
+        _require(value.shape == condition.shape, "UNRESOLVED on failed checks")
+        checks.add(value)
+        return predicate(condition)
 
-    visit = status_reader(lines, lower)
+    visit = status_lowering(graph, columns, site, lines)
     root = visit(record.status)
     _require(set(defs[guarded].inputs[1:]) == checks, "all value guards in the returned status")
     for ins in program.body:
         if ins.op == "guard":
             _require(
-                set(ins.inputs[1:]) <= checks
+                _static(ins, {})
+                and set(ins.inputs[1:]) <= checks
                 and ins.outputs[0].guards == ins.inputs[1:]
                 and ins.outputs[0].shape == ins.inputs[0].shape
                 and ins.outputs[0].dtype == ins.inputs[0].dtype,
@@ -304,7 +304,16 @@ def solve_source(layout: InputLayout, program: Program) -> str:
     )
 
 
-IMPORTS = checked_imports("CheckedProduct", "CheckedSolve")
+IMPORTS = checked_imports("IR.MBridge")
+
+# The row equation of the executed term, proved once for the frozen contract and
+# once for the kernel identification consumed by Structax.IR.MBridge.
+_EQUATION = """dsimp only [entry, coefficient, List.map, List.prod_cons, List.prod_nil, mul_one]
+conv => lhs; rhs; arg 1; dsimp only [program, HAdd.hAdd, HSub.hSub, HMul.hMul, HDiv.hDiv]
+dsimp only [Term.eval]
+simp only [ite_eq_left (hd _)]
+field_simp [hd]
+"""
 
 _SOURCE = (
     IMPORTS
@@ -328,16 +337,19 @@ theorem checked : Solves entry status := by
     grind
   have solves (d : Fin ARITY → ℝ) (b : ℝ) (hd : ∀ s, d s ≠ 0) :
       coefficient entry.factors d * entry.value d b = b := by
-    dsimp only [entry, coefficient, List.map, List.prod_cons, List.prod_nil, mul_one]
-    conv => lhs; rhs; arg 1; dsimp only [program, HAdd.hAdd, HSub.hSub, HMul.hMul, HDiv.hDiv]
-    dsimp only [Term.eval]
-    simp only [ite_eq_left (hd _)]
-    field_simp [hd]
-  intro n m d b residual finite j
+"""
+    + indent(_EQUATION, "    ")
+    + """  intro n m d b residual finite j
   dsimp only
   simp only [accepts, decide_eq_true_eq]
   exact ⟨True.intro, fun h i ↦ solves _ _ (fun s => h.1 s i)⟩
 
 theorem bounded : Bounds entry status := bounds_of_solve checked
+
+-- The executed value is the reciprocal kernel times the right-hand side.
+theorem kernel : Structax.IR.MBridge.Solve.Kernel entry := by
+  intro d b hd
+  rw [eq_inv_mul_iff_mul_eq₀ (Structax.IR.MBridge.Solve.coefficient_ne_zero hd)]
 """
+    + indent(_EQUATION, "  ")
 )

@@ -7,6 +7,7 @@ from ... import kernels as k
 from ...calculus.closure_parts import determinant_of_part
 from ...calculus.determinants import determinant_rules
 from ...errors import Unsupported
+from ...families.banded import selected as sweeps
 from ...families.banded.direct import banded_lu
 from ...fields import array_leaves
 from ...ir import ask, guard, require
@@ -425,7 +426,7 @@ def inverse_blocks_from_sqrt_factor(a: BlockBanded, forms: Any, offset: int):
     root = _bidiagonal_root(forms[0])
     if root is None or abs(offset) > 1:
         raise Unsupported("selected covariance recurrence requires a bidiagonal array root")
-    covariance, upper = algorithms.selected_covariances(root.diagonal, root.off_diagonal)
+    covariance, upper = sweeps.selected_covariances(root.diagonal, root.off_diagonal)
     if offset == 0:
         return covariance
     return upper if offset == 1 else k.conj(k.moveaxis(upper, source=-1, destination=-2))
@@ -510,7 +511,7 @@ def _bidiagonal_scan_parts(query, original):
     source = original.operator
     if root is None or abs(query.offset) > 1 or not _is_tridiagonal(source):
         return None
-    covariance, _ = algorithms.selected_covariances(root.diagonal, root.off_diagonal)
+    covariance, _ = sweeps.selected_covariances(root.diagonal, root.off_diagonal)
     return root, covariance, working_precision(source)
 
 
@@ -545,7 +546,7 @@ def inverse_blocks_tangent(query, value, d, *, original):
     if parts is not None:
         root, covariance, dtype = parts
         direction = d(lambda q: _stacked_tridiagonal(q.operator, dtype))
-        blocks = algorithms.selected_covariance_tangent(
+        blocks = sweeps.selected_covariance_tangent(
             root.diagonal, root.off_diagonal, covariance, direction
         )
         return blocks[_offset_index(query.offset)]
@@ -575,7 +576,7 @@ def inverse_blocks_pullback(query, value, cotangent, *, original):
         ]
         seeds[_offset_index(query.offset)] = k.astype(cotangent, dtype=dtype)
         weights = k.concatenate(
-            algorithms.selected_covariance_adjoint(
+            sweeps.selected_covariance_adjoint(
                 root.diagonal, root.off_diagonal, covariance, tuple(seeds)
             )
         )
@@ -899,11 +900,26 @@ rules = (
 )
 
 
-def _band_determinant_variation(a):
+def _band_determinant_variation(a, *, fixed=None, direction=None):
     """Jacobi's trace restricted to the support of the varied block bands."""
     if int(a.shape[0]) == 0:
         return lambda operator: k.sum(operator.bands[0])
-    selected = {offset: ask(InverseBlocks(operator=a, offset=-offset)) for offset, _ in a._bands()}
+    if direction is None:
+        selected = {
+            offset: ask(InverseBlocks(operator=a, offset=-offset)) for offset, _ in a._bands()
+        }
+    else:
+        root = _bidiagonal_root(fixed)
+        if root is None or not _is_tridiagonal(a):
+            raise Unsupported("second derivatives require a saved block bidiagonal root")
+        covariance, _ = sweeps.selected_covariances(root.diagonal, root.off_diagonal)
+        blocks = sweeps.selected_covariance_tangent(
+            root.diagonal,
+            root.off_diagonal,
+            covariance,
+            _stacked_tridiagonal(direction, working_precision(a)),
+        )
+        selected = {offset: blocks[_offset_index(-offset)] for offset, _ in a._bands()}
 
     def variation(operator):
         return sum(
@@ -917,6 +933,7 @@ def _band_determinant_variation(a):
 _determinant_rules = determinant_rules(
     BlockBanded,
     _band_determinant_variation,
+    mixed=_band_determinant_variation,
     module=__name__,
     name="block_banded",
     statement="Contract the determinant variation on the stored band support.",

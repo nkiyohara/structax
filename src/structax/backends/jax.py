@@ -753,7 +753,42 @@ class JAX(Backend):
 
         return wrapped(*inputs)
 
-    def implicit(self, value, *, vjp, jvp=None, linearize_pullback=False):
+    def mixed_guard(self, value, direction, invalid, *, directional_status):
+        # A plain where(invalid, NaN, value) transposes to a zero cotangent
+        # on failure. Keep the direct dependency on the source direction so
+        # even structurally zero entries of a failed Hessian stay invalid.
+        aval = ShapedArray(value.shape, value.dtype)
+        if directional_status:
+            # A predicate computed from the direction is not a residual of
+            # the linear map (for example, a selected-inverse scan check).
+            def refuse(*args):
+                raise Unsupported("reverse-over-reverse with a directional status. Use jax.hessian")
+
+            return linear(
+                (),
+                (jnp.where(invalid, jnp.nan, value),),
+                tangent=lambda _, xs: xs,
+                transpose=refuse,
+                results=(aval,),
+            )[0]
+
+        def mask(residuals, xs):
+            return (jnp.where(residuals[0], jnp.nan, xs[0]),)
+
+        def transpose(residuals, seeds):
+            if seeds[0] is None:
+                return None, None
+            (failed,) = residuals
+            return (
+                jnp.where(failed, 0, seeds[0]),
+                jnp.full(aval.shape, jnp.where(failed, jnp.nan, 0), dtype=aval.dtype),
+            )
+
+        return linear(
+            (invalid,), (value, direction), tangent=mask, transpose=transpose, results=(aval,)
+        )[0]
+
+    def implicit(self, value, *, vjp, jvp=None, second=None, linearize_pullback=False):
         wrapped = jax.custom_jvp(value)
 
         @wrapped.defjvp
@@ -780,7 +815,59 @@ class JAX(Backend):
                 cotangent = _conjugate_cotangents(codomain.unpack(active))
                 return domain.pack(_conjugate_cotangents(vjp(args, result, cotangent)))
 
-            transpose.linearize_pullback = linearize_pullback
+            def curvature_at(residuals, changes, seeds):
+                args, result = unpack(residuals)
+                dx, _ = unpack(changes)
+                bars = _conjugate_cotangents(codomain.unpack(seeds))
+                return domain.pack(_conjugate_cotangents(second(args, result, bars, dx)))
+
+            def mixed(primals, directions):
+                residuals, seeds = primals
+                changes, dseeds = directions
+                curvature = curvature_at(residuals, changes, seeds)
+                # The incoming cotangent can itself vary, even at a zero seed.
+                # The seed mask is a numerical zero test. Never transpose
+                # that predicate: the transpose of the pullback is the JVP.
+                present = tuple(seed is not None for seed in dseeds)
+                positions = tuple(i for i, keep in enumerate(present) if keep)
+
+                def propagate(fixed, active):
+                    values = iter(active)
+                    return transpose(
+                        fixed, tuple(next(values) if keep else None for keep in present)
+                    )
+
+                def seed_bar(fixed, bars):
+                    result = tangent(fixed, domain.pack(domain.unpack(bars)))
+                    return tuple(result[i] for i in positions)
+
+                propagated = linear(
+                    residuals,
+                    tuple(dseeds[i] for i in positions),
+                    tangent=propagate,
+                    transpose=seed_bar,
+                    results=tuple(a for a in domain.avals if a.dtype != jax.dtypes.float0),
+                )
+                values = tuple(a + b for a, b in zip(curvature, propagated, strict=True))
+                if any(seed is not None and seed.ndim for seed in seeds):
+                    # The status masks of a vector pullback cannot themselves
+                    # be transposed. Keep forward batching for jax.hessian.
+                    def refuse(*args):
+                        raise Unsupported(
+                            "Unsupported reverse-over-reverse for vector queries. Use jax.hessian"
+                        )
+
+                    values = linear(
+                        (),
+                        values,
+                        tangent=lambda _, active: active,
+                        transpose=refuse,
+                        results=tuple(a for a in domain.avals if a.dtype != jax.dtypes.float0),
+                    )
+                return transpose(*primals), values
+
+            tangent.mixed = curvature_at if second is not None else None
+            transpose.linearize_pullback = mixed if second is not None else linearize_pullback
             active = domain.pack(directions)
             avals = tuple(a for a in codomain.avals if a.dtype != jax.dtypes.float0)
             derivatives = (

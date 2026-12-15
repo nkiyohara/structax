@@ -10,10 +10,6 @@ from .declare import composite_kernel, kernel, real_inexact
 from .library import Kernels
 
 
-def _stack(k, xs):
-    return k.concatenate(tuple(x[None] for x in xs))
-
-
 def _adjoint(k, x):
     return k.conj(k.moveaxis(x, source=-1, destination=-2))
 
@@ -212,45 +208,37 @@ def reblock_bands(*bands, offsets, n, width, block_width=1, backend):
     k = Operations(backend.kernels)
     dtype = k.dtype_of(bands[0].dtype)
     count = (n + width - 1) // width
-    stored = dict(zip(offsets, bands, strict=True))
-    zero = k.zeros((), dtype=dtype, like=bands[0])
+    group = width // block_width
+    # Slice a complete line of blocks at a time. Transposing n scalar
+    # slices would pad n individual cotangents back to length n.
+    padded = {}
+    for offset, band in zip(offsets, bands, strict=True):
+        values = band[:, None, None] if band.ndim == 1 else band
+        padded[offset] = k.pad(values, after=count * group - band.shape[0])
 
-    def entry(i, j):
-        if i >= n or j >= n:
-            return zero + int(i == j)
-        if block_width > 1:
-            bi, ri = divmod(i, block_width)
-            bj, rj = divmod(j, block_width)
-            band = stored.get(bj - bi)
-            return zero if band is None else band[min(bi, bj), ri, rj]
-        band = stored.get(j - i)
-        return zero if band is None else band[min(i, j)]
+    def blocks(offset):
+        length = count - abs(offset)
+        if not length:
+            return k.zeros((0, width, width), dtype=dtype, like=bands[0])
+        zeros = k.zeros((length, block_width, block_width), dtype=dtype, like=bands[0])
 
-    result = []
-    for offset in (-1, 0, 1):
-        blocks = [
-            _stack(
-                k,
-                [
-                    _stack(
-                        k,
-                        [
-                            entry(
-                                (t + max(-offset, 0)) * width + i,
-                                (t + max(offset, 0)) * width + j,
-                            )
-                            for j in range(width)
-                        ],
-                    )
-                    for i in range(width)
-                ],
-            )
-            for t in range(count - abs(offset))
-        ]
-        result.append(
-            _stack(k, blocks) if blocks else k.zeros((0, width, width), dtype=dtype, like=bands[0])
+        def line(i, j):
+            distance = offset * group + j - i
+            band = padded.get(distance)
+            start = min(i + max(-offset, 0) * group, j + max(offset, 0) * group)
+            values = zeros if band is None else band[start::group][:length]
+            if distance == 0 and count * width > n:
+                inside = k.arange(bands[0], n=count) * width + i * block_width < n
+                identity = k.eye(bands[0], n=block_width, dtype=dtype)
+                values = k.where(inside[:, None, None], values, identity)
+            return values
+
+        rows = tuple(
+            k.concatenate(tuple(line(i, j) for j in range(group)), axis=2) for i in range(group)
         )
-    return tuple(result)
+        return k.concatenate(rows, axis=1)
+
+    return tuple(blocks(offset) for offset in (-1, 0, 1))
 
 
 def _spectral_result(ab, *, vectors=False):
