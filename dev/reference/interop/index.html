@@ -3833,6 +3833,17 @@
 </li>
         
           <li class="md-nav__item">
+  <a href="#structax.interop.lean.Proof.check_derivative" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        <code class="doc-symbol doc-symbol-toc doc-symbol-method"></code>&nbsp;check_derivative
+      </span>
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
   <a href="#structax.interop.lean.Proof.check" class="md-nav__link">
     <span class="md-ellipsis">
       <span class="md-typeset">
@@ -5135,6 +5146,17 @@
     <span class="md-ellipsis">
       <span class="md-typeset">
         <code class="doc-symbol doc-symbol-toc doc-symbol-attribute"></code>&nbsp;full_plan
+      </span>
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#structax.interop.lean.Proof.check_derivative" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        <code class="doc-symbol doc-symbol-toc doc-symbol-method"></code>&nbsp;check_derivative
       </span>
     </span>
   </a>
@@ -8929,7 +8951,9 @@ construct a new checked solve.</p>
   
       dataclass
    (structax.interop.lean._manifest.CertificateGap)" href="./#structax.interop.lean.CertificateGap">CertificateGap</a></span><span class="p">,</span> <span class="o">...</span><span class="p">]</span> <span class="o">=</span> <span class="p">(),</span>
-<a id="__codelineno-0-24" name="__codelineno-0-24" href="#__codelineno-0-24"></a><span class="p">)</span>
+<a id="__codelineno-0-24" name="__codelineno-0-24" href="#__codelineno-0-24"></a>    <span class="n">derivative</span><span class="p">:</span> <span class="n"><span title="structax.interop.lean.DerivativeAudit">DerivativeAudit</span></span> <span class="o">|</span> <span class="kc">None</span> <span class="o">=</span> <span class="kc">None</span><span class="p">,</span>
+<a id="__codelineno-0-25" name="__codelineno-0-25" href="#__codelineno-0-25"></a>    <span class="n">_export</span><span class="p">:</span> <span class="n"><span title="tuple">tuple</span></span><span class="p">[</span><span class="n"><span title="str">str</span></span><span class="p">,</span> <span class="n"><span title="structax.interop.lean.DerivativeAudit">DerivativeAudit</span></span><span class="p">]</span> <span class="o">|</span> <span class="kc">None</span> <span class="o">=</span> <span class="kc">None</span><span class="p">,</span>
+<a id="__codelineno-0-26" name="__codelineno-0-26" href="#__codelineno-0-26"></a><span class="p">)</span>
 </code></pre></div>
 
     <div class="doc doc-contents first">
@@ -9048,6 +9072,26 @@ definitional theorem references, and the numerical specifications.</p>
 
 
 
+
+<div class="doc doc-object doc-function">
+
+
+<h4 id="structax.interop.lean.Proof.check_derivative" class="doc doc-heading">
+<code class="doc-symbol doc-symbol-heading doc-symbol-method"></code>            <span class="doc doc-object-name doc-function-name">check_derivative</span>
+
+
+<a href="#structax.interop.lean.Proof.check_derivative" class="headerlink" title="Permanent link">&para;</a></h4>
+<div class="language-python doc-signature highlight"><pre><span></span><code><a id="__codelineno-0-1" name="__codelineno-0-1" href="#__codelineno-0-1"></a><span class="nf">check_derivative</span><span class="p">(</span><span class="n">lean_root</span><span class="p">:</span> <span class="n"><span title="str">str</span></span> <span class="o">|</span> <span class="n"><span title="pathlib.Path">Path</span></span><span class="p">)</span> <span class="o">-&gt;</span> <span class="n"><span title="structax.interop.lean.DerivativeAudit">DerivativeAudit</span></span>
+</code></pre></div>
+
+    <div class="doc doc-contents ">
+
+        <p>Require both program agreement and a real differentiability theorem.</p>
+
+
+    </div>
+
+</div>
 
 <div class="doc doc-object doc-function">
 

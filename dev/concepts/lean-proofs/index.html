@@ -3436,7 +3436,7 @@
 <h1 id="lean-proofs">Lean proofs<a class="headerlink" href="#lean-proofs" title="Permanent link">&para;</a></h1>
 <p>The six automatic preconditioner proposals of the default rule set are numerical
 heuristics. The other 931 default rules cite <a href="https://lean-lang.org">Lean 4</a> theorems.
-Of these, 923 cite one of the 663 theorems in the Structax library under <code>lean/</code>, and
+Of these, 923 cite one of the 664 theorems in the Structax library under <code>lean/</code>, and
 8 cite a lemma of Mathlib directly. The library is built on Mathlib and covers real and
 complex matrices. It contains no <code>sorry</code> or <code>admit</code> and declares no axioms of its own,
 so its proofs rest only on the standard axioms that Mathlib uses. CI builds the library
@@ -3765,9 +3765,24 @@ compile the generated declarations with warnings promoted to errors.</p>
 </tr>
 </tbody>
 </table>
-<p>With <code>derivative="forward"</code> or <code>"reverse"</code>, <code>prove</code> also certifies the tangent or
-reverse program against the derivative of the query, and each certificate carries a
-<code>derivative_declaration</code>.</p>
+<p>With <code>derivative="forward"</code> or <code>"reverse"</code>, <code>prove</code> exports an algebraic
+comparison of the tangent or reverse scalar program against a formula
+derived independently from the query. Each supported certificate carries
+a <code>derivative_declaration</code>. The <code>proof.derivative</code> record separates the
+mode, active input slots, joint pricing mask, differentiated SSA, agreement
+declarations and differentiability theorem. An export still requires Lean
+acceptance.</p>
+<p>For the real vector action <code>stx.diag(d) @ b</code> on two independent slots
+with no promises, <code>proof.check_derivative(lean_root)</code> checks the program
+equalities and audits <code>Structax.Diagonal.action_derivative</code>. This
+<code>HasFDerivAt</code> theorem gives the coordinate map
+<span class="arithmatex">\((d_i,b_i) \mapsto d_i b_i\)</span> the differential
+<span class="arithmatex">\(d_i\,\delta b_i+b_i\,\delta d_i\)</span> for all real inputs, including zeros.
+The correspondence assumes exact arithmetic on successful value paths
+and the Python translation of the operand layout and operations. There is
+no floating-point guarantee. A forward-only audit, other query classes
+and requests for second-order proofs cannot establish this claim and
+raise <code>Unsupported</code> when a differentiability proof is required.</p>
 <h3 id="bound-obligations">Bound obligations<a class="headerlink" href="#bound-obligations" title="Permanent link">&para;</a></h3>
 <p><code>lean.prove(plan).coverage.bounds</code> lists emitted
 <a href="../../reference/interop/#structax.interop.lean.BoundObligation"><code>BoundObligation</code></a>
@@ -3820,7 +3835,7 @@ checkout to check the proof.</p>
 <a id="__codelineno-5-2" name="__codelineno-5-2" href="#__codelineno-5-2"></a>
 <a id="__codelineno-5-3" name="__codelineno-5-3" href="#__codelineno-5-3"></a><span class="nb">print</span><span class="p">(</span><span class="nb">len</span><span class="p">(</span><span class="n">lean</span><span class="o">.</span><span class="n">theorems</span><span class="p">()))</span>
 </code></pre></div>
-<div class="language-text highlight"><pre><span></span><code><a id="__codelineno-6-1" name="__codelineno-6-1" href="#__codelineno-6-1"></a>663
+<div class="language-text highlight"><pre><span></span><code><a id="__codelineno-6-1" name="__codelineno-6-1" href="#__codelineno-6-1"></a>664
 </code></pre></div>
 <h3 id="theorems-cited-by-a-plan">Theorems cited by a plan<a class="headerlink" href="#theorems-cited-by-a-plan" title="Permanent link">&para;</a></h3>
 <p><code>plan.rules_used</code> gives each rule of a plan with its theorem and its published source.
