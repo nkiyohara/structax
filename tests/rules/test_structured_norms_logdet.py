@@ -144,7 +144,8 @@ def test_block_phase_relies_on_positive_definiteness(corner, det):
     # Two negative eigenvalues give the same phase, so PD remains a premise.
     leading = _pd(np.diag([2.0, 3.0, 4.0]))
     off = stx.dense(np.zeros((3, 2)))
-    op = stx.block([[leading, off], [off.T, stx.dense(corner)]])
+    # Independent storage keeps this on the signed route even with block LDLᴴ.
+    op = stx.block([[leading, off], [stx.dense(np.zeros((2, 3))), stx.dense(corner)]])
     query = stx.logdet(stx.assume(op, stx.positive_definite))
     plan = stx.plan(query, limits=stx.Limits(max_dense_entries=4))
     assert "logdet_from_slogdet" in plan.explain()

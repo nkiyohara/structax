@@ -30,7 +30,9 @@ from ..operators import (
     Product,
     Sum,
     Triangular,
+    Zero,
     block,
+    block_diag,
     dense,
     diag,
     inv,
@@ -424,8 +426,31 @@ def logdet_congruent(a: Operator, forms: Any) -> Array:
     """log det(X M Xᴴ) = log det M + 2 log |det X| for square invertible X, where M is a
     real diagonal (a congruence) or a direct sum of blocks (blockwise); with a diagonal
     M it also verifies definiteness, by Sylvester's law of inertia."""
+    value = _congruent_logdet(a, forms)
+    if isinstance(a, Block) and positive_definite in a.promises:
+        # A rounded pivot alone has lost the scale of the subtraction.
+        return _guard_block_logdet(a, value)
+    return value
+
+
+def _congruent_logdet(a, forms):
     (form,) = forms
     basis, middle = factored_forms.congruence.parts(form) or factored_forms.blockwise.parts(form)
+    if (
+        isinstance(a, Product)
+        and isinstance(basis, Block)
+        and unit_block(basis) is not None
+        and isinstance(middle, BlockDiagonal)
+        and any(
+            isinstance(p, Sum)
+            and positive_definite in p.promises
+            and not factored_forms.positive_literal_weights(p)
+            for p in middle.blocks
+        )
+    ):
+        # A rewritten LDLᴴ product no longer carries the original block
+        # scales. Read this elimination through the blockwise form instead.
+        raise Unsupported("a promised Schur difference needs its original block scales")
     magnitude = _magnitude_of_part(basis, a)
     if isinstance(middle, Identity):
         return guard(2 * magnitude, _basis_status(a, magnitude))
@@ -473,6 +498,24 @@ def logdet_congruent_product(a: Product) -> Array:
     return guard(2 * magnitude + ask(logdet(middle)), _basis_status(a, magnitude))
 
 
+def _probe_grid(rows):
+    # Split off isolated principal blocks before planning the probes. Their
+    # order does not affect the determinant (the same permutation on both axes).
+    coupled = []
+    isolated = []
+    for i, row in enumerate(rows):
+        if all(
+            j == i or isinstance(part, Zero) and isinstance(rows[j][i], Zero)
+            for j, part in enumerate(row)
+        ):
+            isolated.append(row[i])
+        else:
+            coupled.append(i)
+    if coupled:
+        isolated.append(block([[rows[i][j] for j in coupled] for i in coupled]))
+    return block_diag(*isolated) if len(isolated) > 1 else isolated[0]
+
+
 def _shift_diagonal_block(part, floor):
     if part is None or part.shape[0] != part.shape[1]:
         raise Unsupported("the determinant probe needs square diagonal blocks")
@@ -503,19 +546,26 @@ def logdet_from_slogdet(a: Block) -> Array:
     phase, magnitude = cast(tuple[Array, Array], ask(slogdet(a)))
     tolerance = checks.structure_tolerance(a.shape[0], phase.dtype)
     valid = require(kernels.abs(phase - 1) <= tolerance, Status.VIOLATED)
+    return _guard_block_logdet(a, guard(magnitude, valid))
+
+
+def _guard_block_logdet(a: Block, magnitude: Array) -> Array:
+    """Probe the original grid without carrying its PD promise into the probes."""
+    dtype = working_precision(a)
+    tolerance = checks.structure_tolerance(a.shape[0], dtype)
     if len(a.rows) < 2 or any(len(row) != len(a.rows) for row in a.rows):
         raise Unsupported("the determinant probe needs a square block grid")
     # Bound the total perturbation for large grids, keeping the step
     # representable even when 1/n is below the working precision.
     n = int(a.shape[0])
-    cap = max(1 / max(1, n), checks.cancellation_tolerance(1, phase.dtype))
-    step = min(checks.cancellation_tolerance(n, phase.dtype), cap)
+    cap = max(1 / max(1, n), checks.cancellation_tolerance(1, dtype))
+    step = min(checks.cancellation_tolerance(n, dtype), cap)
 
     def probe(amount):
         rows = [list(row) for row in a.rows]
         for i, row in enumerate(rows):
             row[i] = _shift_diagonal_block(row[i], amount)
-        sign, value = determinant_of_part(block(rows), a)
+        sign, value = determinant_of_part(_probe_grid(rows), a)
         return guard(value, require(kernels.abs(sign - 1) <= tolerance))
 
     # For the unit-diagonal scaling of A, each eigenvalue λ contributes
@@ -527,10 +577,10 @@ def logdet_from_slogdet(a: Block) -> Array:
     defect = first - second
     # The increments must be nonnegative and decreasing up to roundoff
     # in the three log magnitudes. Keep the upper cutoff independent of n.
-    slack = tolerance + checks.cancellation_tolerance(4, phase.dtype) * kernels.abs(magnitude)
+    slack = tolerance + checks.cancellation_tolerance(4, dtype) * kernels.abs(magnitude)
     monotone = (first >= -slack) & (second >= -slack)
     resolved = monotone & (defect >= -slack) & (defect < log(2))
-    return guard(magnitude, valid, require(resolved))
+    return guard(magnitude, require(resolved))
 
 
 @reduction(SLogDet, when=positive_definite, proof="Structax.Closure.slogdet_of_posdef")

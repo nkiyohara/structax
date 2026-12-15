@@ -116,3 +116,23 @@ def test_balanced_strong_coupling(backend, dtype, coupling):
             pair = np.array([[1, coupling], [coupling, 1]], dtype=dtype)
             expected = n * np.linalg.slogdet(pair)[1]
             np.testing.assert_allclose(result.unwrap(), expected, rtol=16 * np.finfo(dtype).eps)
+
+
+@pytest.mark.parametrize("corner", [0.5, np.nextafter(0.5, 1), 2.0])
+def test_promised_block_congruence(corner):
+    with stx.use_backend("numpy"):
+        pd = stx.positive_definite
+        a = stx.dense(np.diag([2.0, 3.0, 4.0]), pd)
+        b = stx.dense(np.array([[1.0], [0.0], [0.0]]))
+        c = stx.dense(np.array([[corner]]), pd)
+        query = stx.logdet(stx.assume(stx.block([[a, b], [b.T, c]]), pd))
+        plan = stx.plan(query, limits=stx.Limits(max_dense_entries=1))
+        assert {"logdet_congruent", "eliminate_block", "cholesky"} <= {
+            rule.name for rule in plan.rules_used
+        }
+        result = plan.results(query)
+        if corner == 2.0:
+            np.testing.assert_allclose(result.unwrap(), np.log(36))
+        else:
+            assert result.status in (stx.Status.VIOLATED, stx.Status.UNRESOLVED)
+            assert np.isnan(result.value)
