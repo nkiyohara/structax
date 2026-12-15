@@ -55,6 +55,7 @@ public import Structax.RandNLA
 public import Structax.SamplingLsq
 public import Structax.Schur
 public import Structax.SelectionLowRank
+public import Structax.WhiteningQR
 public import Structax.Semiseparable
 public import Structax.SemiseparableMIMO
 public import Structax.Separable
@@ -65,6 +66,7 @@ public import Structax.Spectral
 public import Structax.SpectralDeriv
 public import Structax.SpectralExtra
 public import Structax.Structured
+public import Structax.StructuredNorms
 public import Structax.TensorCut
 public import Structax.TensorOps
 public import Structax.TensorTrain

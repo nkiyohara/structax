@@ -1,7 +1,7 @@
 {
   "mathlib_revision": "fc4f59e577feb1a4956671bc04ac18aaaf8cd842",
   "schema": "structax.lean.theorems",
-  "source_sha256": "90d2360de35c098439fa01afc72e4cf38c1a244b91d1890d84e07a9b6dfade02",
+  "source_sha256": "d67f6da3a9ba6f793cc469b4ba4a5d56b137653210be581e36e72cb8a857136a",
   "theorems": [
     "Structax.Algebra.diagonal_symmetric",
     "Structax.Algebra.factored_properties",
@@ -597,6 +597,10 @@
     "Structax.Structured.through_combined_leaf",
     "Structax.Structured.toeplitz_hermitian",
     "Structax.Structured.toeplitz_logdet",
+    "Structax.StructuredNorms.logdet_from_slogdet",
+    "Structax.StructuredNorms.norm_kron_sum_gram",
+    "Structax.StructuredNorms.norm_sum_column_lower",
+    "Structax.StructuredNorms.norm_unitary_eigen",
     "Structax.SymplecticAngles.principal_angles_complement",
     "Structax.SymplecticAngles.principal_angles_variation",
     "Structax.SymplecticAngles.symplectic_det_abs_one",
@@ -657,7 +661,12 @@
     "Structax.Updates.sample_whitened_inverse",
     "Structax.Updates.woodbury",
     "Structax.WaveletSketch.sparse_sketch_adjoint",
-    "Structax.WaveletSketch.wavelet_unitary"
+    "Structax.WaveletSketch.wavelet_unitary",
+    "Structax.WhiteningQR.gram_svd",
+    "Structax.WhiteningQR.pencil_from_root",
+    "Structax.WhiteningQR.ridge_svd",
+    "Structax.WhiteningQR.stacked_qr",
+    "Structax.WhiteningQR.whiten"
   ],
   "toolchain": "leanprover/lean4:v4.36.0",
   "version": 1

@@ -1,9 +1,9 @@
 # Rules and theorems
 
-Structax has 926 default rules. The 6 automatic
+Structax has 937 default rules. The 6 automatic
 preconditioner proposals are numerical heuristics. The remaining rules cite
-Lean 4 theorems. Of these, 912 cite one of the
-655 theorems in the Structax library under `lean/`, and 8 cite
+Lean 4 theorems. Of these, 923 cite one of the
+664 theorems in the Structax library under `lean/`, and 8 cite
 Mathlib directly. These are reference counts. A lemma may assume the
 property the implementation needs. The library has no `sorry` and
 no new axioms. See
@@ -16,8 +16,8 @@ This page is generated from `structax.default_rules` and the Lean library.
 | `equivalence` | 17 | Equates two storage-preserving operator representations |
 | `preconditioner` | 6 | Proposes an approximation whose inverse must have an exact plan |
 | `rewrite` | 31 | Offers an equal expression to choose from |
-| `factorization` | 113 | Computes an equal operator of a named form |
-| `reduction` | 435 | Answers a query from smaller queries |
+| `factorization` | 120 | Computes an equal operator of a named form |
+| `reduction` | 439 | Answers a query from smaller queries |
 | `fact` | 139 | Infers a property |
 | `derivative` | 94 | Gives the cotangent of a query |
 | `tangent` | 91 | Gives the tangent of a query |
@@ -83,6 +83,7 @@ This page is generated from `structax.default_rules` and the Lean library.
 | `Structax.SpectralDeriv` | 2 |
 | `Structax.SpectralExtra` | 17 |
 | `Structax.Structured` | 28 |
+| `Structax.StructuredNorms` | 4 |
 | `Structax.SymplecticAngles` | 15 |
 | `Structax.TensorCut` | 14 |
 | `Structax.TensorOps` | 12 |
@@ -90,6 +91,7 @@ This page is generated from `structax.default_rules` and the Lean library.
 | `Structax.Tiled` | 5 |
 | `Structax.Updates` | 8 |
 | `Structax.WaveletSketch` | 2 |
+| `Structax.WhiteningQR` | 5 |
 
 ## `structax.calculus.derivatives`
 
@@ -521,7 +523,8 @@ This page is generated from `structax.default_rules` and the Lean library.
 | `qr_sqrt_factor_pullback` | derivative | Differentiate S Sᴴ = A in its triangular gauge, using the original covariance. | `Structax.SelectionLowRank.root_differential` |
 | `sqrt_factor_pullback` | derivative | Differentiate the explicitly chosen covariance factor, keeping its gauge. | `Structax.SelectionLowRank.root_differential` |
 | `contract_psd_diagonal` | factorization | B diag(w) Bᴴ = (B diag(√w)) (B diag(√w))ᴴ for w ≥ 0, including zeros. | `Structax.SelectionLowRank.psd_diagonal` |
-| `qr_lowrank_sqrt_factor` | factorization | QR of [√C Uᴴ; √D] gives A = Rᴴ R without forming the updated Gram matrix. | `Structax.SelectionLowRank.qr_root` |
+| `qr_lowrank_sqrt_factor` | factorization | QR of [√C Uᴴ; √D] gives A = Rᴴ R without forming the updated Gram matrix. | `Structax.WhiteningQR.stacked_qr` |
+| `stacked_qr_ridge` | factorization | Thin QR of [X; P] followed by the SVD of R supports deficient designs and cutoffs. | `Structax.WhiteningQR.ridge_svd` |
 | `svd_concatenated_lowrank` | factorization | The concatenated low-rank factors supply a shared thin singular-value form. | `Structax.SelectionLowRank.thin_svd` |
 | `thin_lowrank_svd` | factorization | Thin QR of the two factors and SVD of their small core give U Σ Vᴴ. | `Structax.SelectionLowRank.thin_svd` |
 | `diagonal_shifted_thin_inverse` | reduction | Use `Structax.PushThrough.shifted_inverse_entry_split` for arbitrary offsets. | `Structax.PushThrough.shifted_inverse_diagonal_split` |
@@ -1193,6 +1196,7 @@ This page is generated from `structax.default_rules` and the Lean library.
 | `logdet_congruent` | reduction | log det(X M Xᴴ) = log det M + 2 log \|det X\| for square invertible X, where M is a real diagonal (a congruence) or a direct sum of blocks (blockwise); with a diagonal M it also verifies definiteness, by Sylvester's law of inertia. | `Structax.Closure.inertia` |
 | `logdet_congruent_product` | reduction | A square congruence needs only a planned finite log magnitude for its basis. | `Structax.Closure.inertia` |
 | `logdet_exp` | reduction | The log determinant of a Hermitian exponential is its operand's real trace. | `Structax.Closure.logdet_exp` |
+| `logdet_from_slogdet` | reduction | Recover a promised block log determinant from a signed Schur reduction. | `Structax.StructuredNorms.logdet_from_slogdet` |
 | `logdet_inverse` | reduction | log det(A⁻¹) = −log det A, for positive definite A⁻¹ and so A. | `Structax.Closure.logdet_inverse` |
 | `logdet_kron` | reduction | log det(A₁ ⊗ … ⊗ A_k) = Σᵢ (N / nᵢ) log \|det Aᵢ\| when the product, of side N, is positive definite; nᵢ is the side of Aᵢ, and no factor need be positive definite. | `Structax.Closure.logdet_kron` |
 | `logdet_power` | reduction | A real power of a positive matrix scales its log determinant. | `Structax.Closure.logdet_power` |
@@ -1287,16 +1291,22 @@ This page is generated from `structax.default_rules` and the Lean library.
 
 | Rule | Kind | Statement | Lean theorem |
 |---|---|---|---|
+| `eigen_stored_gram` | factorization | For X = U Σ Vᴴ, Xᴴ X = V Σ² Vᴴ without assembling a normal matrix. | `Structax.WhiteningQR.gram_svd` |
 | `materialize_dense` | factorization | Any operator with an action equals the stored matrix of that action. | `Structax.Dense.form` |
 | `materialize_working_dense` | factorization | Form the matrix of the operator acting on vectors in its working precision. | `Structax.Dense.form` |
 | `merge_diagonals` | factorization | Sums, products and Kronecker products of diagonal matrices are diagonal. | `Structax.Closure.diagonal_algebra` |
 | `multiply_entrywise` | factorization | The entrywise product of two stored matrices is the stored matrix of their entrywise products. | `Structax.Dense.hadamard` |
-| `pencil` | factorization | A = X Xᴴ and B = X Λ Xᴴ with one invertible X and Λ real. | `Structax.Dense.pencil` |
+| `normal_equations` | factorization | Read the assembled normal matrix for a dense factorization. | `Structax.Closure.matrix_from_dense` |
+| `pencil` | factorization | For A = S Sᴴ and S⁻¹ B S⁻ᴴ = Q Λ Qᴴ, X = S Q gives A = X Xᴴ and B = X Λ Xᴴ. | `Structax.WhiteningQR.pencil_from_root` |
+| `precision_entries` | factorization | Apply the guarded congruence to basis columns when precision entries are required. | `Structax.Dense.form` |
+| `qr_stored_gram` | factorization | The triangular factor of a tall design gives Xᴴ X = Rᴴ R. | `Structax.SelectionLowRank.qr_root` |
 | `separate_axes` | factorization | Σₜ wₜ ⊗ₐ Mₜₐ = (⊗ₐ Xₐ) (Σₜ wₜ ⊗ₐ Dₜₐ) (⊗ₐ Xₐ)ᴴ when the factors on each axis reduce jointly, Mₜₐ = Xₐ Dₜₐ Xₐᴴ. | `Structax.Separable.separate_axes` |
 | `separate_eigen_axes` | factorization | Joint unitary bases give the eigenvalues of a sum of Kronecker products. | `Structax.Separable.separate_axes` |
 | `separate_one_axis` | factorization | Σₜ wₜ Mₜ ⊗ Nₜ = (X ⊗ I) (⊕ᵢ Σₜ wₜ dₜᵢ Nₜ) (X ⊗ I)ᴴ when the factors on one axis reduce jointly, Mₜ = X Dₜ Xᴴ with Dₜ = diag(dₜ). | `Structax.Separable.separate_one_axis` |
 | `separate_repeated` | factorization | Repeating members of a jointly diagonalized family keeps the same common basis. | `Structax.Separable.separate_repeated` |
 | `sqrt_factor_inverse` | factorization | A⁻¹ = S⁻ᴴ S⁻¹ when A = S Sᴴ with S square and invertible, so S⁻ᴴ is a root of A⁻¹: the root of A serves its inverse, with no factorization of A⁻¹. | `Structax.Closure.root_inverse` |
+| `whiten_hermitian` | factorization | Diagonalize I + Lᴴ G L to retain the inertia of K⁻¹ + G. | `Structax.WhiteningQR.whiten` |
+| `whiten_precision` | factorization | For K = L Lᴴ, K⁻¹ + G = L⁻ᴴ (I + Lᴴ G L) L⁻¹. | `Structax.WhiteningQR.whiten` |
 | `sqrt_factor_stored_gram` | reduction | Pad a thin Gram factor, or compress a wide factor using the QR of its adjoint. | `Structax.SelectionLowRank.stored_gram_root` |
 
 ## `structax.generic.identities`
@@ -1355,11 +1365,14 @@ This page is generated from `structax.default_rules` and the Lean library.
 | `norm_by_actions` | reduction | Evaluate the Frobenius norm by summing column energies on the shorter axis. | `Structax.SelectionLowRank.frobenius_entries` |
 | `norm_fallback` | reduction | Form a matrix within Limits.max_dense_entries, then compute its norm with safe scaling. | `Structax.SelectionLowRank.frobenius_entries` |
 | `norm_isometric` | reduction | The Frobenius norm of a selection is √k and that of a unitary is √n. | `Structax.SelectionLowRank.frobenius_isometry` |
+| `norm_kron_sum_gram` | reduction | Contract pairwise Frobenius products on each axis of a Kronecker sum. | `Structax.StructuredNorms.norm_kron_sum_gram` |
 | `norm_kronecker` | reduction | Frobenius norms multiply over a Kronecker product, with binary rescaling. | `Structax.SelectionLowRank.frobenius_kron` |
 | `norm_scaled` | reduction | The norm of w A is \|w\| times the norm of A. | `Structax.SelectionLowRank.frobenius_scale` |
 | `norm_singular` | reduction | Isometric factors preserve the Frobenius norm; the largest singular value is the 2-norm. | `Structax.SelectionLowRank.frobenius_singular` |
 | `norm_spectral` | reduction | The spectral norm is the largest singular value, zero for an empty operator. | `Structax.SelectionLowRank.spectral_leading` |
 | `norm_stored` | reduction | The Frobenius norm sums the squared magnitudes of actual entries with multiplicity. | `Structax.SelectionLowRank.frobenius_stored` |
+| `norm_sum_column_lower` | reduction | One column of the original sum lower-bounds its Frobenius norm, even under cancellation. | `Structax.StructuredNorms.norm_sum_column_lower` |
+| `norm_unitary_eigen` | reduction | A unitary eigenbasis preserves the scaled Euclidean length of the spectrum. | `Structax.StructuredNorms.norm_unitary_eigen` |
 
 ## `structax.generic.protocols`
 

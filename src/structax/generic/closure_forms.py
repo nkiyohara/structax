@@ -10,6 +10,7 @@ from ..errors import Unsupported
 from ..ir import ask
 from ..operators import (
     AppliedFunction,
+    Block,
     BlockDiagonal,
     Inverse,
     MappedDirectSum,
@@ -17,7 +18,7 @@ from ..operators import (
     inv,
     inverse_operand,
 )
-from ..properties import hermitian
+from ..properties import hermitian, positive_definite
 from ..queries import (
     Apply,
     DenseEntries,
@@ -86,6 +87,12 @@ def _to_solve_with(a: Operator) -> Any:
                 isinstance(query.operator, AppliedFunction)
                 or _coefficient(query.operator) is not None
             )
+        )
+        # Keep the original grid for the logdet cancellation check.
+        and not (
+            isinstance(query, LogDet)
+            and isinstance(query.operator, Block)
+            and positive_definite in query.operator.promises
         )
         and bool(_to_solve_with(query.operator))
     ),
