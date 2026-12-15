@@ -44,6 +44,19 @@ def hermitian(a: Array) -> Array:
     return k.all(error <= structure_tolerance(a.shape[0], a.dtype) * k.max(k.component_abs(scaled)))
 
 
+def hermitian_pairs(a: Array) -> Array:
+    """Compare adjoint entries on their own scale so large diagonals cannot mask skew.
+    Cancellation can leave a tiny residual on just one side, so each pair is also
+    measured against the geometric mean of its diagonal entries. The roots are taken
+    before multiplying, so the diagonal product need not be representable."""
+    magnitude = k.component_abs(a)
+    scale = k.maximum(magnitude, magnitude.T)
+    roots = k.sqrt(k.abs(k.diagonal(a)))
+    scale = k.maximum(scale, roots[:, None] * roots[None, :])
+    error = k.component_abs(a - k.conj(a).T)
+    return k.all(error <= structure_tolerance(a.shape[0], a.dtype) * scale)
+
+
 class SolveErrorBounds(NamedTuple):
     residual_norm: Array
     forward_error_upper: Array | None

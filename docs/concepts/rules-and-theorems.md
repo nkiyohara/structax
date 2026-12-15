@@ -1,9 +1,9 @@
 # Rules and theorems
 
-Structax has 940 default rules. The 6 automatic
+Structax has 948 default rules. The 6 automatic
 preconditioner proposals are numerical heuristics. The remaining rules cite
-Lean 4 theorems. Of these, 926 cite one of the
-676 theorems in the Structax library under `lean/`, and 8 cite
+Lean 4 theorems. Of these, 934 cite one of the
+683 theorems in the Structax library under `lean/`, and 8 cite
 Mathlib directly. These are reference counts. A lemma may assume the
 property the implementation needs. The library has no `sorry` and
 no new axioms. See
@@ -16,8 +16,8 @@ This page is generated from `structax.default_rules` and the Lean library.
 | `equivalence` | 17 | Equates two storage-preserving operator representations |
 | `preconditioner` | 6 | Proposes an approximation whose inverse must have an exact plan |
 | `rewrite` | 31 | Offers an equal expression to choose from |
-| `factorization` | 120 | Computes an equal operator of a named form |
-| `reduction` | 440 | Answers a query from smaller queries |
+| `factorization` | 121 | Computes an equal operator of a named form |
+| `reduction` | 447 | Answers a query from smaller queries |
 | `fact` | 139 | Infers a property |
 | `derivative` | 95 | Gives the cotangent of a query |
 | `tangent` | 92 | Gives the tangent of a query |
@@ -38,6 +38,7 @@ This page is generated from `structax.default_rules` and the Lean library.
 | `Structax.CheckedProduct` | 1 |
 | `Structax.CheckedSolve` | 1 |
 | `Structax.Closure` | 68 |
+| `Structax.ClosureIdentities` | 7 |
 | `Structax.CompatibleQZ` | 10 |
 | `Structax.ConditionNumber` | 6 |
 | `Structax.ControlGramians` | 3 |
@@ -1247,9 +1248,11 @@ This page is generated from `structax.default_rules` and the Lean library.
 | `diagonal_sum` | reduction | A diagonal of a weighted sum is the weighted sum of those diagonals. | `Structax.Closure.diagonal_weighted_sum` |
 | `diagonal_thin_product` | reduction | Contract at the narrowest cut using thin r-row factors within Limits.max_dense_entries. | `Structax.Closure.diagonal_thin_product` |
 | `trace_at_narrowest` | reduction | tr(A B) = tr(B A): rotate the product so that it is cut where it is narrowest. | `Structax.Closure.trace_mul_comm` |
+| `trace_cholesky_gram` | reduction | tr(A⁻¹ R Rᴴ) = ‖L⁻¹ R‖²_F for A = L Lᴴ: one triangular solve per column of R, without A⁻¹ or a product of side n × n. | `Structax.ClosureIdentities.trace_cholesky_gram` |
 | `trace_distribute` | reduction | tr(A (B + C)) = tr(A B) + tr(A C), for a sum among the factors. | `Structax.Closure.trace_mul_add` |
 | `trace_from_diagonal` | reduction | tr A = Σ diag A. | `Structax.Closure.trace_from_diagonal` |
 | `trace_from_eigen` | reduction | Similarity preserves trace, including eigen forms of inverse operators. | `Structax.Closure.trace_from_eigen` |
+| `trace_in_eigenbasis` | reduction | tr(A⁻¹ M) = Σᵢ dᵢ⁻¹ (X⁻¹ M X)ᵢᵢ for A = X D X⁻¹. | `Structax.ClosureIdentities.trace_in_eigenbasis` |
 | `trace_kron` | reduction | tr(A ⊗ B) = tr A · tr B. | `Structax.Closure.trace_kron` |
 | `trace_of_stored_product` | reduction | tr(A B) = Σᵢⱼ Aᵢⱼ Bⱼᵢ for two stored matrices, cut anywhere in the product. | `Structax.Closure.trace_mul` |
 | `trace_sum` | reduction | tr(Σ wₜ Aₜ) = Σ wₜ tr Aₜ. | `Structax.Closure.trace_add` |
@@ -1270,17 +1273,23 @@ This page is generated from `structax.default_rules` and the Lean library.
 | `sample_congruent` | reduction | X y is a draw from N(0, X M Xᴴ) when y is a draw from N(0, M). | `Structax.Closure.sample_congruent` |
 | `sample_diagonal_congruence` | reduction | X √D z samples X D Xᴴ when D is positive diagonal and z is standard normal. | `Structax.Separable.root_congruence` |
 | `sample_from_sqrt_factor` | reduction | S z is a draw from N(0, A) when A = S Sᴴ and z is standard normal. | `Structax.SamplingLsq.sample_from_root` |
+| `sample_pathwise_conditioning` | reduction | f + K Xᴴ (X K Xᴴ + R)⁻¹ (ε − X f) is a draw from N(0, K − K Xᴴ (X K Xᴴ + R)⁻¹ X K) when f and ε are independent draws from N(0, K) and N(0, R). | `Structax.ClosureIdentities.matheron_covariance` |
 | `sample_sum` | reduction | Σᵢ √wᵢ yᵢ is a draw from N(0, Σᵢ wᵢ Aᵢ) when the yᵢ are independent draws from N(0, Aᵢ) and the weights are positive. | `Structax.Closure.sample_sum` |
 
 ## `structax.generic.closure_updates`
 
 | Rule | Kind | Statement | Lean theorem |
 |---|---|---|---|
+| `sqrt_factor_semidefinite_diagonal` | factorization | diag(d) = S Sᴴ with S = diag(√d), for finite d ≥ 0. | `Structax.Diagonal.root` |
 | `determinant_lemma` | reduction | det(A + w X Y) = det(A) · det(I + w Y A⁻¹ X) for a low-rank update. | `Structax.Updates.matrix_determinant_lemma` |
+| `logabsdet_laplace` | reduction | log \|det(α I + β K W)\| = n log α + log det(I + Rᴴ K R) for W = S Sᴴ and R = (√β / √α) S, and the same for α I + β W K. | `Structax.ClosureIdentities.sylvester_det` |
 | `logdet_factored_update` | reduction | Use the determinant lemma for a positive definite sum with separate thin factors. | `Structax.Updates.matrix_determinant_lemma` |
 | `logdet_lowrank_update` | reduction | For positive definite A, put G = Uᴴ A⁻¹ U. | `Structax.Updates.logdet_update` |
+| `reverse_woodbury` | reduction | K − K Xᴴ (X K Xᴴ + R)⁻¹ X K = (K⁻¹ + Xᴴ R⁻¹ X)⁻¹ for positive definite K and R, so its log determinant is −log det(K⁻¹ + Xᴴ R⁻¹ X), from a Cholesky factor of the precision update without forming the difference. | `Structax.ClosureIdentities.reverse_woodbury` |
 | `sample_inverse_whitened_update` | reduction | Replace the sampled inverse-base coordinates along the whitened update by an independent draw from the inverse of the small core. | `Structax.Updates.sample_whitened_inverse` |
 | `sample_whitened_update` | reduction | Replace the sampled base coordinates along the whitened update by an independent draw from the small covariance. | `Structax.Updates.sample_whitened` |
+| `slogdet_laplace` | reduction | det(α I + β K W) is positive, so its phase is one and its magnitude is the log determinant of the same Hermitian core. | `Structax.ClosureIdentities.sylvester_det` |
+| `solve_laplace` | reduction | (α I + β K S Sᴴ)⁻¹ y = (y − K R T⁻¹ Rᴴ y) / α with R = (√β / √α) S and the Hermitian core T = I + Rᴴ K R. | `Structax.ClosureIdentities.sylvester_inverse` |
 | `solve_whitened_update` | reduction | Woodbury with the Hermitian core M = I + H C H, H² = Uᴴ A⁻¹ U diagonal. | `Structax.Closure.solve_whitened_update` |
 
 ## `structax.generic.condition`

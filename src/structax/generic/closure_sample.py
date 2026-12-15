@@ -12,8 +12,9 @@ from ..calculus.factorizations import diagonal_root
 from ..calculus.factorizations import diagonal_values as _diagonal_values
 from ..calculus.weights import positive_weights
 from ..errors import Unsupported
-from ..ir import ask
+from ..ir import ask, guard
 from ..operators import (
+    Inverse,
     Operator,
     Product,
     Sum,
@@ -28,6 +29,7 @@ from ..queries import (
 from ..rules import forms as factored_forms
 from ..rules.core import reduction
 from ..rules.forwarding import as_original
+from .closure_updates import covariance_downdate, downdate_checks, downdate_forms
 
 
 @reduction(
@@ -116,9 +118,44 @@ def sample_sum(a: Sum, key: Array, num_samples: int | None) -> Array:
     )
 
 
+def _conditioned_prior(a: Operator) -> bool:
+    """A downdate whose prior is itself an inverse is a Woodbury-expanded precision
+    inv(P + Xᴴ R⁻¹ X): perturb-and-MAP already draws that from the precision, and with
+    the same key as a draw from P."""
+    parts = covariance_downdate(a)
+    return parts is not None and not isinstance(parts[0], Inverse)
+
+
+@reduction(
+    Sample,
+    where=_conditioned_prior,
+    forms=downdate_forms,
+    proof="Structax.ClosureIdentities.matheron_covariance",
+    reference="J. T. Wilson et al., Pathwise Conditioning of Gaussian Processes, 2021",
+)
+def sample_pathwise_conditioning(a: Sum, forms: Any, key: Array, num_samples: int | None) -> Array:
+    """f + K Xᴴ (X K Xᴴ + R)⁻¹ (ε − X f) is a draw from N(0, K − K Xᴴ (X K Xᴴ + R)⁻¹ X K)
+    when f and ε are independent draws from N(0, K) and N(0, R). It never forms the
+    n × n difference, and it keeps the posterior positive semidefinite without an
+    eigendecomposition. The prior and the noise draw from two keys split from `key`. A
+    Cholesky factor accepts a singular or non-Hermitian K or R, so those are checked."""
+    if key is None:
+        raise Unsupported("a sample needs a random key")
+    parts = covariance_downdate(a)
+    assert parts is not None
+    prior, basis, noise, inverse = parts
+    dtype = working_precision(a)
+    prior_key, noise_key = kernels.split_key(key, count=2)
+    draw = _subsample(prior, prior_key, num_samples, dtype)
+    residual = _subsample(noise, noise_key, num_samples, dtype) - ask(apply(basis, draw))
+    value = draw + ask(apply(prior @ basis.H @ inverse, residual))
+    return guard(value, *downdate_checks(a, forms))
+
+
 rules = (
     sample_from_sqrt_factor,
     sample_diagonal_congruence,
     sample_congruent,
     sample_sum,
+    sample_pathwise_conditioning,
 )
