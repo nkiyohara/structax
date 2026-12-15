@@ -2294,6 +2294,17 @@
 </li>
       
         <li class="md-nav__item">
+  <a href="#checking-a-block-solve" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        Checking a block solve
+      </span>
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
   <a href="#rechecking-a-saved-plan" class="md-nav__link">
     <span class="md-ellipsis">
       <span class="md-typeset">
@@ -3246,6 +3257,17 @@
 </li>
       
         <li class="md-nav__item">
+  <a href="#checking-a-block-solve" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        Checking a block solve
+      </span>
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
   <a href="#rechecking-a-saved-plan" class="md-nav__link">
     <span class="md-ellipsis">
       <span class="md-typeset">
@@ -3414,7 +3436,7 @@
 <h1 id="lean-proofs">Lean proofs<a class="headerlink" href="#lean-proofs" title="Permanent link">&para;</a></h1>
 <p>The six automatic preconditioner proposals of the default rule set are numerical
 heuristics. The other 915 default rules cite <a href="https://lean-lang.org">Lean 4</a> theorems.
-Of these, 907 cite one of the 642 theorems in the Structax library under <code>lean/</code>, and
+Of these, 907 cite one of the 648 theorems in the Structax library under <code>lean/</code>, and
 8 cite a lemma of Mathlib directly. The library is built on Mathlib and covers real and
 complex matrices. It contains no <code>sorry</code> or <code>admit</code> and declares no axioms of its own,
 so its proofs rest only on the standard axioms that Mathlib uses. CI builds the library
@@ -3427,8 +3449,8 @@ bounds evaluated at run time. Each has its own scope and trust assumptions.</p>
 <div class="admonition warning">
 <p class="admonition-title">Experimental interfaces</p>
 <p><code>lean.plan</code>, <code>VerifiedPlan</code>, <code>CheckedPlan</code>, <code>CheckedDiagonalSolve</code>,
-<code>CheckedActions</code>, <code>CheckedWoodburySolve</code> and <code>CheckedWoodburyPair</code>, the typed SSA
-representation they check and the <code>structax.lean.evidence</code> record format are
+<code>CheckedActions</code>, <code>CheckedWoodburySolve</code>, <code>CheckedWoodburyPair</code> and
+<code>CheckedBlockSolve</code>, the typed SSA representation they check and the <code>structax.lean.evidence</code> record format are
 experimental in v0.4.0. Their scope, signatures and formats may change in later
 releases.</p>
 </div>
@@ -3459,9 +3481,9 @@ the caller.</p>
 </tr>
 <tr>
 <td>Exact agreement of a frozen SSA program</td>
-<td><code>CheckedActions</code>, <code>CheckedWoodburySolve</code>, <code>CheckedWoodburyPair</code>, and the exact part of <code>CheckedDiagonalSolve</code>, <code>CheckedPlan</code> and <code>lean.plan</code></td>
+<td><code>CheckedActions</code>, <code>CheckedWoodburySolve</code>, <code>CheckedWoodburyPair</code>, <code>CheckedBlockSolve</code>, and the exact part of <code>CheckedDiagonalSolve</code>, <code>CheckedPlan</code> and <code>lean.plan</code></td>
 <td>Before execution, Lean proves that the selected final program computes each requested output of the query in exact arithmetic, including its guard, status and failure mask. Each later call runs that frozen program.</td>
-<td>Floating-point accuracy. The Woodbury checkers assume exact kernel equations for the factorization and substitutions on successful columns.</td>
+<td>Floating-point accuracy. The Woodbury and block checkers assume exact kernel equations for the factorizations and substitutions on successful columns.</td>
 </tr>
 <tr>
 <td>Conditional runtime error bounds</td>
@@ -3500,6 +3522,10 @@ the caller.</p>
 <td><code>CheckedWoodburySolve</code>, <code>CheckedWoodburyPair</code></td>
 <td>Real NumPy diagonal bases with supported low-rank updates</td>
 </tr>
+<tr>
+<td><code>CheckedBlockSolve</code></td>
+<td>Real NumPy 2 × 2 block solves of four plain dense blocks, eliminated through one LU of a diagonal block and one of its Schur complement</td>
+</tr>
 </tbody>
 </table>
 <p>Evidence belongs to one requested output on one path. For example, in the
@@ -3522,7 +3548,8 @@ examples separately from extensions to other programs.</p>
 <h3 id="evidence-for-each-output-and-path">Evidence for each output and path<a class="headerlink" href="#evidence-for-each-output-and-path" title="Permanent link">&para;</a></h3>
 <p>The Lean CI job generates a table with one row for each requested public output and
 each route, for the workloads pinned at <code>ca243bb</code>: the inputs used by Comparator, the
-two reference Woodbury pairs and the pivoted Woodbury solve with one failed column.</p>
+two reference Woodbury pairs and the pivoted Woodbury solve with one failed column.
+It also covers a 4 + 2 block solve with three right-hand side columns.</p>
 <table>
 <thead>
 <tr>
@@ -3564,7 +3591,10 @@ two reference Woodbury pairs and the pivoted Woodbury solve with one failed colu
 <p>The job publishes the table in its summary and uploads <code>verification.json</code> and
 <code>verification.md</code> in the <code>verification-evidence</code> artifact. The JSON also records
 citations, premises, caller assumptions, diagnostics and trust assumptions for each
-row. To reproduce the table from the repository root with the pinned Lean project
+row. Its <code>gaps</code> field separates what Lean proves in exact arithmetic from the
+numerical witnesses it assumes and from the trusted lowering. Each <code>checked</code> row also
+records the size of the Lean source with the instructions, distinct operations,
+factorizations and substitutions of the program it covers. To reproduce the table from the repository root with the pinned Lean project
 built, run both commands in the same environment.</p>
 <div class="language-sh highlight"><pre><span></span><code><a id="__codelineno-0-1" name="__codelineno-0-1" href="#__codelineno-0-1"></a>uv<span class="w"> </span>run<span class="w"> </span>--locked<span class="w"> </span>python<span class="w"> </span>scripts/verification_evidence.py<span class="w"> </span>build/evidence
 <a id="__codelineno-0-2" name="__codelineno-0-2" href="#__codelineno-0-2"></a>uv<span class="w"> </span>run<span class="w"> </span>--locked<span class="w"> </span>python<span class="w"> </span>scripts/verification_evidence.py<span class="w"> </span>build/evidence<span class="w"> </span>--check
@@ -3610,7 +3640,7 @@ JUnit tracks execution of the required tests separately.</p>
 </tr>
 <tr>
 <td><code>checks.backward_error_metrics</code> and <code>checks.solve_tolerance</code></td>
-<td>Define the residual tests shared by execution and the Woodbury checkers</td>
+<td>Define the residual tests shared by execution and the Woodbury and block checkers</td>
 </tr>
 <tr>
 <td>Caller promises, such as positive definiteness of the full matrix on the LU route</td>
@@ -3790,7 +3820,7 @@ checkout to check the proof.</p>
 <a id="__codelineno-5-2" name="__codelineno-5-2" href="#__codelineno-5-2"></a>
 <a id="__codelineno-5-3" name="__codelineno-5-3" href="#__codelineno-5-3"></a><span class="nb">print</span><span class="p">(</span><span class="nb">len</span><span class="p">(</span><span class="n">lean</span><span class="o">.</span><span class="n">theorems</span><span class="p">()))</span>
 </code></pre></div>
-<div class="language-text highlight"><pre><span></span><code><a id="__codelineno-6-1" name="__codelineno-6-1" href="#__codelineno-6-1"></a>642
+<div class="language-text highlight"><pre><span></span><code><a id="__codelineno-6-1" name="__codelineno-6-1" href="#__codelineno-6-1"></a>648
 </code></pre></div>
 <h3 id="theorems-cited-by-a-plan">Theorems cited by a plan<a class="headerlink" href="#theorems-cited-by-a-plan" title="Permanent link">&para;</a></h3>
 <p><code>plan.rules_used</code> gives each rule of a plan with its theorem and its published source.
@@ -4044,6 +4074,27 @@ original operands. It uses the same <code>checks.backward_error_metrics</code> a
 <code>checks.solve_tolerance</code> helpers as execution. The agreement checks the wiring.
 A mistake in a shared helper could affect both paths. The numerical
 definitions and their floating-point evaluation remain trusted.</p>
+<h2 id="checking-a-block-solve">Checking a block solve<a class="headerlink" href="#checking-a-block-solve" title="Permanent link">&para;</a></h2>
+<p>With <code>max_dense_entries</code> below the size of a 2 × 2 block system, a plan
+eliminates one diagonal block, the pivot, and factors the Schur complement of
+the other. <code>lean.CheckedBlockSolve(plan, lean_root="lean")</code> checks that program
+for a real NumPy solve of four plain dense blocks with a matrix RHS. Two LU
+factorizations serve five substitutions: the coupling block, the pivot rows
+twice, the remaining rows through the Schur complement and the back
+substitution. Lean receives each factorization as one witness, the rows and
+two triangular factors, apart from every substitution through it. The Schur
+complement and the final elimination are checked against the original block
+equation, by <code>Structax.IR.Block.Lower.sound</code> when the lower-right block is the
+pivot and by <code>Structax.IR.Block.Upper.sound</code> otherwise.</p>
+<p>On a successful column the premises are the two factorizations, nonzero pivots
+of the pivot factor and the triangular equations of each substitution. The
+row blocks of the RHS, the zero padding and the identity enter as start
+registers with their exact values as hypotheses. Python binds each
+substitution to the guarded copy and the row map of its own LU, requires every
+guard to read the checks of the factors it depends on and matches the residual
+to slices of the returned register. The existing Woodbury solve and both pairs
+consume the same factorization contract through <code>Structax.IR.Woodbury.shared</code>
+and <code>Structax.IR.Woodbury.Joint.shared</code>.</p>
 <h2 id="rechecking-a-saved-plan">Rechecking a saved plan<a class="headerlink" href="#rechecking-a-saved-plan" title="Permanent link">&para;</a></h2>
 <p>Save the ordinary plan and its verification record separately. For example,
 given a NumPy diagonal solve plan and a trusted, built Lean project, use

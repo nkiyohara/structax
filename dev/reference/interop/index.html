@@ -3493,6 +3493,34 @@
 </li>
         
           <li class="md-nav__item">
+  <a href="#structax.interop.lean.CheckedBlockSolve" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        <code class="doc-symbol doc-symbol-toc doc-symbol-class"></code>&nbsp;CheckedBlockSolve
+      </span>
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="CheckedBlockSolve">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#structax.interop.lean.CheckedBlockSolve.results" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        <code class="doc-symbol doc-symbol-toc doc-symbol-method"></code>&nbsp;results
+      </span>
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+        
+          <li class="md-nav__item">
   <a href="#structax.interop.lean.CheckedWoodburyPair" class="md-nav__link">
     <span class="md-ellipsis">
       <span class="md-typeset">
@@ -4759,6 +4787,34 @@
         
           <li class="md-nav__item">
   <a href="#structax.interop.lean.CheckedActions.results" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        <code class="doc-symbol doc-symbol-toc doc-symbol-method"></code>&nbsp;results
+      </span>
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#structax.interop.lean.CheckedBlockSolve" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        <code class="doc-symbol doc-symbol-toc doc-symbol-class"></code>&nbsp;CheckedBlockSolve
+      </span>
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="CheckedBlockSolve">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#structax.interop.lean.CheckedBlockSolve.results" class="md-nav__link">
     <span class="md-ellipsis">
       <span class="md-typeset">
         <code class="doc-symbol doc-symbol-toc doc-symbol-method"></code>&nbsp;results
@@ -6988,6 +7044,10 @@ runs that program.</p>
 <td><a href="#structax.interop.lean.CheckedWoodburyPair"><code>CheckedWoodburyPair</code></a></td>
 <td>A solve and logdet that share one small LU or Cholesky factorization</td>
 </tr>
+<tr>
+<td><a href="#structax.interop.lean.CheckedBlockSolve"><code>CheckedBlockSolve</code></a></td>
+<td>A NumPy 2 × 2 block solve through the LU factors of one block and its Schur complement</td>
+</tr>
 </tbody>
 </table>
 <p>The following experimental interfaces add conditional runtime error bounds. Lean
@@ -7077,9 +7137,9 @@ evidence, each with its own scope.</p>
    execution. <code>Proof.coverage</code> says which roots are certified and which steps rest on
    a rule's theorem alone.</li>
 <li>Exact agreement of a frozen SSA program. <code>CheckedActions</code>, <code>CheckedWoodburySolve</code>,
-   <code>CheckedWoodburyPair</code>, <code>CheckedDiagonalSolve</code>, <code>CheckedPlan</code> and <code>plan</code> have Lean
-   prove, before execution, that the selected final program computes each requested
-   output of the query in exact arithmetic. Later calls run that frozen program.</li>
+   <code>CheckedWoodburyPair</code>, <code>CheckedBlockSolve</code>, <code>CheckedDiagonalSolve</code>, <code>CheckedPlan</code> and
+   <code>plan</code> have Lean prove, before execution, that the selected final program computes
+   each requested output of the query in exact arithmetic. Later calls run that frozen program.</li>
 <li>Conditional runtime error bounds. <code>CheckedDiagonalSolve.run</code>, <code>CheckedPlan.run</code>
    and <code>VerifiedPlan.run</code> evaluate, in exact rational arithmetic on the inputs and
    outputs of one call, the premises of an implication that Lean proved before
@@ -7090,8 +7150,8 @@ not proved correct in floating point. Each one is listed in <code>Proof.numerica
 with its statement and literature reference, and its answer is guarded at run time by
 the residual and status checks that <code>Result.status</code> reports.</p>
 <p><code>plan</code>, <code>VerifiedPlan</code>, <code>CheckedPlan</code>, <code>CheckedDiagonalSolve</code>, <code>CheckedActions</code>,
-<code>CheckedWoodburySolve</code> and <code>CheckedWoodburyPair</code>, the typed SSA they check and the
-<code>structax.lean.evidence</code> record format are experimental in v0.4.0. Their scope,
+<code>CheckedWoodburySolve</code>, <code>CheckedWoodburyPair</code> and <code>CheckedBlockSolve</code>, the typed SSA
+they check and the <code>structax.lean.evidence</code> record format are experimental in v0.4.0. Their scope,
 signatures and formats may change.</p>
 
 
@@ -7692,6 +7752,101 @@ The check is exact agreement of the frozen forward program with the query.</p>
     <div class="doc doc-contents ">
 
         <p>Run the frozen program once. Always return a tuple in query order.</p>
+
+
+    </div>
+
+</div>
+
+
+
+  </div>
+
+    </div>
+
+</div>
+
+<div class="doc doc-object doc-class">
+
+
+
+<h3 id="structax.interop.lean.CheckedBlockSolve" class="doc doc-heading">
+<code class="doc-symbol doc-symbol-heading doc-symbol-class"></code>            <span class="doc doc-object-name doc-class-name">CheckedBlockSolve</span>
+
+
+<a href="#structax.interop.lean.CheckedBlockSolve" class="headerlink" title="Permanent link">&para;</a></h3>
+<div class="language-python doc-signature highlight"><pre><span></span><code><a id="__codelineno-0-1" name="__codelineno-0-1" href="#__codelineno-0-1"></a><span class="nf">CheckedBlockSolve</span><span class="p">(</span>
+<a id="__codelineno-0-2" name="__codelineno-0-2" href="#__codelineno-0-2"></a>    <span class="n">plan</span><span class="p">:</span> <span class="n"><a class="autorefs autorefs-internal" title="            Plan
+
+
+  
+      dataclass
+   (structax.api.Plan)" href="../planning/#structax.api.Plan">Plan</a></span><span class="p">,</span>
+<a id="__codelineno-0-3" name="__codelineno-0-3" href="#__codelineno-0-3"></a>    <span class="o">*</span><span class="p">,</span>
+<a id="__codelineno-0-4" name="__codelineno-0-4" href="#__codelineno-0-4"></a>    <span class="n">lean_root</span><span class="p">:</span> <span class="n"><span title="str">str</span></span> <span class="o">|</span> <span class="n"><span title="pathlib.Path">Path</span></span><span class="p">,</span>
+<a id="__codelineno-0-5" name="__codelineno-0-5" href="#__codelineno-0-5"></a>    <span class="n">timeout</span><span class="p">:</span> <span class="n"><span title="float">float</span></span> <span class="o">=</span> <span class="mi">120</span><span class="p">,</span>
+<a id="__codelineno-0-6" name="__codelineno-0-6" href="#__codelineno-0-6"></a>    <span class="n">evidence</span><span class="p">:</span> <span class="n"><span title="str">str</span></span> <span class="o">|</span> <span class="n"><span title="pathlib.Path">Path</span></span> <span class="o">|</span> <span class="kc">None</span> <span class="o">=</span> <span class="kc">None</span><span class="p">,</span>
+<a id="__codelineno-0-7" name="__codelineno-0-7" href="#__codelineno-0-7"></a><span class="p">)</span>
+</code></pre></div>
+
+    <div class="doc doc-contents first">
+            <p class="doc doc-class-bases">
+              Bases: <code><span title="structax.interop.lean._checked._CheckedExecution">_CheckedExecution</span></code></p>
+
+
+
+        <p>Check a NumPy solve with a 2 × 2 block coefficient eliminated through a Schur complement.</p>
+<p>The plan factors one diagonal block P and the Schur complement S of the
+other. Five substitutions read these two factorizations. Lean checks the
+frozen arithmetic against the original block equation for each returned
+column with <code>Structax.IR.Block.Lower.sound</code> or <code>Structax.IR.Block.Upper.sound</code>.
+Exact LU factorizations of P and S, a regular factor of P and the triangular
+equations of every substitution on a passing column are premises. The row
+blocks, zero padding and identity enter as start slots. No floating-point
+accuracy bound is inferred.</p>
+<p>Experimental: the scope, signature and evidence format may change.
+The check is exact agreement of the frozen forward program with the query.</p>
+
+
+
+
+
+
+
+
+
+
+
+<div class="doc doc-children">
+
+
+
+
+
+
+
+
+
+
+<div class="doc doc-object doc-function">
+
+
+<h4 id="structax.interop.lean.CheckedBlockSolve.results" class="doc doc-heading">
+<code class="doc-symbol doc-symbol-heading doc-symbol-method"></code>            <span class="doc doc-object-name doc-function-name">results</span>
+
+
+<a href="#structax.interop.lean.CheckedBlockSolve.results" class="headerlink" title="Permanent link">&para;</a></h4>
+<div class="language-python doc-signature highlight"><pre><span></span><code><a id="__codelineno-0-1" name="__codelineno-0-1" href="#__codelineno-0-1"></a><span class="nf">results</span><span class="p">(</span><span class="n">query</span><span class="p">:</span> <span class="n"><span title="structax.queries.Apply">Apply</span></span><span class="p">)</span> <span class="o">-&gt;</span> <span class="n"><a class="autorefs autorefs-internal" title="            Result
+
+
+  
+      dataclass
+   (structax.result.Result)" href="../planning/#structax.Result">Result</a></span><span class="p">[</span><span class="n"><span title="numpy.ndarray">ndarray</span></span><span class="p">]</span>
+</code></pre></div>
+
+    <div class="doc doc-contents ">
+
+        <p>Execute the frozen program once and retain its per-column diagnostics.</p>
 
 
     </div>
