@@ -30,6 +30,8 @@ from ..operators import (
     Product,
     Sum,
     Triangular,
+    block,
+    diag,
     inv,
 )
 from ..operators.helpers import weight_value
@@ -38,6 +40,7 @@ from ..queries import (
     LogAbsDet,
     LogDet,
     SLogDet,
+    diagonal,
     logabsdet,
     logdet,
     real_dtype,
@@ -488,8 +491,11 @@ def logdet_from_slogdet(a: Block) -> Array:
         pivot, corner = a.rows[0][0], a.rows[1][1]
         if pivot is None or corner is None:
             raise Unsupported("a positive block matrix needs both diagonal blocks")
-        if pivot.shape == (1, 1):
+        upper, lower = a.rows[0][1], a.rows[1][0]
+        if int(pivot.shape[0]) < int(corner.shape[0]):
             pivot, corner = corner, pivot
+            upper, lower = lower, upper
+        floor = checks.cancellation_tolerance(a.shape[0], phase.dtype)
         if corner.shape == (1, 1):
             # A cancelled scalar Schur complement S can round to a positive
             # number. Compare |S| / |corner| in log space using the shared
@@ -497,9 +503,20 @@ def logdet_from_slogdet(a: Block) -> Array:
             _, pivot_log = determinant_of_part(pivot, a)
             scale = kernels.abs(ask(trace(corner)))
             relative = magnitude - pivot_log - kernels.log(scale)
-            floor = checks.cancellation_tolerance(a.shape[0], phase.dtype)
             resolved = kernels.isfinite(relative) & (relative > log(floor))
-            return guard(magnitude, valid, require(resolved))
+        elif corner.shape[0] == corner.shape[1]:
+            # Probe S with a roundoff-sized diagonal shift E in each
+            # coordinate's own units. For PD S the determinant ratio is
+            # ∏(1 + λᵢ(S⁻¹/² E S⁻¹/²)). A single unresolved direction
+            # doubles it, even if all other directions are well scaled.
+            shift = diag(floor * kernels.abs(ask(diagonal(corner))))
+            probe = block(((pivot, upper), (lower, corner + shift)))
+            _, shifted = determinant_of_part(probe, a)
+            change = kernels.abs(shifted - magnitude)
+            resolved = change < log(2)
+        else:
+            return guard(magnitude, valid)
+        return guard(magnitude, valid, require(resolved))
     return guard(magnitude, valid)
 
 

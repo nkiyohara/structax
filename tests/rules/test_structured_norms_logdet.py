@@ -171,6 +171,56 @@ def test_singular_schur_roundoff(backend, dtype, storage):
         assert np.isnan(result.value)
 
 
+@pytest.mark.parametrize("backend", ["numpy", "jax"])
+@pytest.mark.parametrize("dtype", [np.float64, np.float32])
+@pytest.mark.parametrize("case", ["singular", "below", "uncoupled", "coupled", "complex"])
+def test_matrix_schur_roundoff(backend, dtype, case):
+    xp = jnp if backend == "jax" else np
+    with jax.enable_x64(dtype == np.float64), stx.use_backend(backend):
+        a = stx.dense(xp.diag(xp.asarray([2, 3, 4], dtype=dtype)), stx.positive_definite)
+        coupling = np.zeros((3, 2), dtype=dtype)
+        if case in ("singular", "below"):
+            coupling[0, 0] = 1
+            first = dtype(0.5)
+            if case == "below":
+                first = np.nextafter(first, dtype(0))
+            corner = np.diag(np.array([first, 1], dtype=dtype))
+            expected = None
+        elif case == "complex":
+            precision = np.complex128 if dtype == np.float64 else np.complex64
+            corner = np.array([[2, 1 + 2j], [1 - 2j, 8]], dtype=precision)
+            expected = np.log(264)
+        else:
+            corner = np.diag(np.array([1, 1e-8], dtype=dtype))
+            if case == "coupled":
+                coupling[0, 1] = 5e-5
+            expected = np.log(24 * (1e-8 - float(coupling[0, 1]) ** 2 / 2))
+        b = stx.dense(xp.asarray(coupling))
+        c = stx.dense(xp.asarray(corner))
+        op = stx.assume(stx.block([[a, b], [b.H, c]]), stx.positive_definite)
+        result = stx.results(stx.logdet(op), limits=stx.Limits(max_dense_entries=4))
+        if expected is None:
+            assert result.status in (stx.Status.VIOLATED, stx.Status.UNRESOLVED)
+            assert np.isnan(result.value)
+        else:
+            np.testing.assert_allclose(result.unwrap(), expected, rtol=16 * np.finfo(dtype).eps)
+
+
+@pytest.mark.parametrize("reverse", [False, True])
+def test_cancelled_schur_direction_with_positive_diagonal(reverse):
+    # S = I - vvᴴ/2 has positive diagonal but annihilates v = (1, 1, 0).
+    a = _pd(np.diag([2.0, 3.0, 4.0, 5.0]))
+    columns = np.zeros((4, 3))
+    columns[0, :2] = 1
+    b = stx.dense(columns)
+    c = stx.dense(np.eye(3))
+    rows = [[c, b.H], [b, a]] if reverse else [[a, b], [b.H, c]]
+    op = stx.assume(stx.block(rows), stx.positive_definite)
+    result = stx.results(stx.logdet(op), limits=stx.Limits(max_dense_entries=9))
+    assert result.status in (stx.Status.VIOLATED, stx.Status.UNRESOLVED)
+    assert np.isnan(result.value)
+
+
 @pytest.mark.parametrize("complex_data", [False, True])
 @pytest.mark.parametrize("scale", [1e-80, 1.0, 1e80])
 def test_resolved_scalar_schur_is_scale_independent(complex_data, scale):
