@@ -3,7 +3,7 @@
 from functools import reduce
 from math import prod
 from operator import add, mul
-from typing import Any
+from typing import Any, cast
 
 import numpy as np
 
@@ -469,6 +469,38 @@ def logdet_congruent_product(a: Product) -> Array:
     return guard(2 * magnitude + ask(logdet(middle)), _basis_status(a, magnitude))
 
 
+def _needs_signed_logdet(a):
+    if positive_definite not in a.promises:
+        return False
+    # A Woodbury capacitance matrix I + Uᴴ A⁻¹ U is itself promised PD.
+    # Recursing through its signed determinant reopens the parent update
+    # at every rank, even when the small core exceeds the formation limit.
+    if isinstance(a, Sum) and len(a.terms) == 2:
+        for unit, update in (a.terms, a.terms[::-1]):
+            if not isinstance(unit, Identity) or not isinstance(update, Product):
+                continue
+            left, *middle, right = update.factors
+            if (
+                left.shape[1] > left.shape[0]
+                and any(isinstance(part, Inverse) for part in middle)
+                and factored_forms.adjoint_pair(left, right)
+            ):
+                return False
+    return True
+
+
+@reduction(
+    LogDet,
+    when=positive_definite,
+    where=_needs_signed_logdet,
+    proof="Structax.StructuredNorms.logdet_from_slogdet",
+)
+def logdet_from_slogdet(a: Operator) -> Array:
+    """A positive determinant has unit phase. This necessary test still relies on positivity."""
+    phase, magnitude = cast(tuple[Array, Array], ask(slogdet(a)))
+    return guard(magnitude, require(kernels.eq(phase, 1), Status.VIOLATED))
+
+
 @reduction(SLogDet, when=positive_definite, proof="Structax.Closure.slogdet_of_posdef")
 def slogdet_from_logdet(a: Operator) -> tuple[Array, Array]:
     """For a positive definite A, det A > 0, so slogdet A = (1, log det A)."""
@@ -563,6 +595,7 @@ rules = (
     slogdet_power,
     logdet_congruent_product,
     slogdet_from_logdet,
+    logdet_from_slogdet,
     slogdet_product,
     slogdet_inverse,
     slogdet_leaf,

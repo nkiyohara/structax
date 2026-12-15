@@ -55,7 +55,7 @@ from ..queries import (
 from ..rules import Rules, forms
 from ..rules.forms import FormRequest, in_entry_template, working_dense
 from .expand import Expansion, expand
-from .extract import assemble_feasible, extract
+from .extract import assemble_feasible, choice_score, extract
 from .formation import forms_coefficient
 from .fuse import fuse
 from .fusion import ColumnAgreement
@@ -1100,6 +1100,31 @@ class _Search:
                 ),
             )
 
+    def _norm_trial(self, graph, index, query):
+        goal, _ = answer_call(query, self.backend)
+        branch = self._branch()
+        try:
+            with branch.builder(branch.inputs):
+                if not branch.expand(goal):
+                    return None
+            trial = branch.state.publish(graph)
+            if not trial.complete:
+                return None
+            # None designates the norm shared by the forward and adjoint checks.
+            trial = replace(trial, residuals={**graph.residuals, (index, None): goal})
+            choice = extract(trial)
+            limits = graph.limits
+            if any(
+                cap is not None
+                for cap in (limits.max_flops, limits.max_stored_entries, limits.max_column_loops)
+            ):
+                assemble_feasible(trial, choice)
+        except PlanningError:
+            # A helper may exceed the search or the combined execution budget.
+            return None
+        score = choice_score(trial, choice)
+        return None if score is None else (branch.state, trial, score)
+
     def coefficient_norms(self, graph):
         """Try norm helpers only after all mandatory expansion and fusion is complete."""
         for index, (root, values) in enumerate(graph.roots):
@@ -1114,40 +1139,25 @@ class _Search:
                 coefficient = operators.coefficient(query.operator)
             if coefficient is None:
                 continue
+            refused = False
             try:
                 if coefficient.norm_bound() is not None:
                     continue
             except CapabilityRefusal:
                 # The target cannot execute the static bound. The helper below
                 # competes under the same capability filter, and assembly uses it.
-                pass
-            goal, _ = answer_call(Norm(operator=coefficient), self.backend)
-            # None designates the norm shared by the forward and adjoint checks.
-            branch = self._branch()
-            try:
-                with branch.builder(branch.inputs):
-                    if not branch.expand(goal):
-                        continue
-                trial = branch.state.publish(graph)
-                if not trial.complete:
-                    continue
-                trial = replace(trial, residuals={**graph.residuals, (index, None): goal})
-                choice = extract(trial)
-                limits = graph.limits
-                if any(
-                    cap is not None
-                    for cap in (
-                        limits.max_flops,
-                        limits.max_stored_entries,
-                        limits.max_column_loops,
-                    )
-                ):
-                    assemble_feasible(trial, choice)
-            except PlanningError:
-                # A helper may exceed the search or the combined execution budget.
-                continue
-            self.state = branch.state
-            graph = trial
+                refused = True
+            helper = self._norm_trial(graph, index, Norm(operator=coefficient))
+            if root.query is Apply and not refused:
+                # Assembly divides by √rank_bound. A Frobenius lower bound is
+                # conservative here, but cannot replace a least-squares norm.
+                # Compare complete DAGs so forward eigen and square-root forms
+                # are charged once, including any use by original_action.
+                lower = self._norm_trial(graph, index, Norm(operator=coefficient, ord="fro_lower"))
+                if lower is not None and (helper is None or lower[2] < helper[2]):
+                    helper = lower
+            if helper is not None:
+                self.state, graph, _ = helper
         return graph
 
     def residuals(self, roots):
@@ -1710,6 +1720,7 @@ class _Search:
                     self.dense_entry_limit,
                     result=result if match.boundary is None else None,
                 ):
+                    assert isinstance(operator, Operator)
                     self._refuse_formation(goal, rule, prod(map(int, operator.shape)))
                     continue
                 unavailable = next(
@@ -1753,6 +1764,7 @@ class _Search:
                     _numeric_holes(body, values, holes)
                     if isinstance(goal, Answer)
                     and self.verify_residuals
+                    and isinstance(result, Output)
                     and result.diagnostics
                     and source == goal.operator
                     else holes
