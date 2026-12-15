@@ -15,8 +15,10 @@ from ..operators import (
     dense,
     inverse_operand,
 )
+from ..properties import positive_definite
 from ..queries import apply, solve
-from ..rules.core import Pullback
+from ..rules.core import Pullback, properties_of
+from .update_parts import adjoint_update_bases, lowrank_core
 
 
 def _matrix(a):
@@ -53,14 +55,14 @@ def _border(d, rank):
         available = available & ~selected
         columns.append(k.astype(selected, dtype=d.dtype)[:, None])
     safe = k.where(available, d, 1)
-    return k.concatenate(tuple(columns), axis=1), k.where(available, 1 / safe, 0)
+    return k.concatenate(tuple(columns), axis=1), k.where(available, 1 / safe, 0), safe
 
 
 def _horizontal(a, b):
     return k.concatenate((a, b), axis=1)
 
 
-def _bordered_inverse(d, u, v):
+def bordered_core(d, u, v):
     """Isolate small pivots in a system of order at most 2r.
 
     For E selecting those pivots and H the reciprocal on the rest,
@@ -68,7 +70,7 @@ def _bordered_inverse(d, u, v):
     H + [E, -HU] B⁻¹ [Eᵀ; VH] for the bordered system B below.
     """
     rank = u.shape[1]
-    select, h = _border(d, rank)
+    select, h, remainder = _border(d, rank)
     hu = h[:, None] * u
     # Each selector column is one-hot. Only the diagonal survives Eᵀ D E.
     pivots = k.sum(d[:, None] * select, axis=0)
@@ -81,8 +83,66 @@ def _bordered_inverse(d, u, v):
         k.eye(n=rank, dtype=u.dtype) + k.einsum(v, hu, subscripts="rn,ns->rs"),
     )
     core = dense(k.concatenate((top, bottom)))
+    return core, remainder, select, h, hu
+
+
+def _bordered_inverse(d, u, v):
+    core, _, select, h, hu = bordered_core(d, u, v)
     inverse = ask(solve(core, k.eye(n=core.shape[0], dtype=core.dtype)))
     return select, h, hu, inverse
+
+
+def _excluded_rows(leverage, rank):
+    # Sum of leverages is tr(I - C⁻¹) < r. At most r rows can exceed
+    # r/(r+1), so r masked reductions suffice without a prefix scan.
+    indices = k.arange(leverage, n=leverage.shape[0])
+    remaining = leverage > (rank / (rank + 1))
+    for _ in range(rank):
+        row = k.max(k.where(remaining, indices, -1))
+        selected = k.eq(indices, row)
+        yield selected
+        remaining = remaining & ~selected
+
+
+def _gram_trace(source, d, u, e, f, g):
+    """Share the positive capacitance factor for rank-one and rank-two Grams.
+
+    For a row of high leverage compute the diagonal and thin action from
+    the row-deleted capacitance Cᵢ. Only orders one and two need no further
+    factorization for adj(Cᵢ). Higher orders use the bordered solve.
+    """
+    index = 0 if isinstance(source.terms[0], Diagonal) else 1
+    base = source.terms[index]
+    left, right = source.terms[1 - index].factors
+    if positive_definite not in properties_of(base) or not adjoint_update_bases(left, right):
+        return None
+    rank = u.shape[1]
+    core = lowrank_core(base, left, right, source.weights[1 - index], source.dtype)
+    inverse = ask(solve(core, k.eye(n=rank, dtype=source.dtype)))
+    w = (u @ inverse) / d[:, None]
+    leverage = k.real(k.sum(w * k.conj(u), axis=1))
+    # Cᵢ = I + Σⱼ≠ᵢ uⱼᴴuⱼ / dⱼ. Divide adjugate products by
+    # dᵢ det(Cᵢ) + uᵢ adj(Cᵢ) uᵢᴴ instead of subtracting from one.
+    diagonal = (1 - leverage) / d
+    for high in _excluded_rows(leverage, int(rank)):
+
+        def exclude(values, high=high):
+            return k.sum(k.where(high, 0, values))
+
+        a = 1 + exclude(k.real(k.conj(u[:, 0]) * u[:, 0]) / d)
+        if int(rank) == 1:
+            det, scaled = a, u
+        else:
+            b = exclude(k.conj(u[:, 0]) * u[:, 1] / d)
+            c = 1 + exclude(k.real(k.conj(u[:, 1]) * u[:, 1]) / d)
+            det = a * c - k.real(b * k.conj(b))
+            scaled = _horizontal(
+                (u[:, 0] * c - u[:, 1] * k.conj(b))[:, None], (u[:, 1] * a - u[:, 0] * b)[:, None]
+            )
+        denominator = k.where(high, d * det + k.real(k.sum(scaled * k.conj(u), axis=1)), 1)
+        diagonal = k.where(high, det / denominator, diagonal)
+        w = k.where(high[:, None], scaled / denominator[:, None], w)
+    return k.sum(diagonal * e) + k.sum(k.conj(w) * f) + k.sum(w * g.T)
 
 
 def woodbury_trace(source, varied):
@@ -95,6 +155,10 @@ def woodbury_trace(source, varied):
     e, f, g = moving
     if not int(u.shape[1]) or not int(d.shape[0]):
         return k.sum(e / d)
+    if int(u.shape[1]) <= 2:
+        shared = _gram_trace(source, d, u, e, f, g)
+        if shared is not None:
+            return shared
     select, h, hu, inverse = _bordered_inverse(d, u, v)
     cut = select.shape[1]
     # Write B⁻¹ in blocks P,Q,R,S. Since H E = 0, the only diagonal

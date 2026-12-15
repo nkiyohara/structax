@@ -396,3 +396,80 @@ def test_banded_reverse_hessian_refusal():
         with pytest.raises(stx.Unsupported, match="reverse-over-reverse"):
             jax.jacrev(jax.grad(f))(e)
         assert jnp.isfinite(jax.hessian(f)(e)).all()
+
+
+@pytest.mark.parametrize("pivot", [1e-12, 2.0**-54, 1e-200])
+def test_rank_two_changing_seed(pivot):
+    rng = np.random.default_rng(1)
+    rng.normal(size=(4, 1))
+    with stx.use_backend("jax"):
+        u = jnp.asarray(rng.normal(size=(4, 2)))
+        d = jnp.array([pivot, 1.0, 1.5, 2.0])
+
+        def f(x):
+            return stx.compute(stx.logdet(stx.assume(stx.diag(x) + stx.low_rank(u), PD)))
+
+        def reference(x):
+            return jnp.linalg.slogdet(jnp.diag(x) + u @ u.T)[1]
+
+        def loss(x):
+            return 0.5 * f(x) ** 2
+
+        def dense_loss(x):
+            return 0.5 * reference(x) ** 2
+
+        np.testing.assert_allclose(f(d), reference(d), rtol=1e-12)
+        np.testing.assert_allclose(jax.grad(f)(d), jax.grad(reference)(d), rtol=1e-12)
+        for v in (jnp.eye(4)[0], jnp.asarray(rng.normal(size=4))):
+            np.testing.assert_allclose(
+                _hvp(loss, d, v), _hvp(dense_loss, d, v), rtol=1e-12, atol=1e-13
+            )
+        np.testing.assert_allclose(
+            jax.hessian(loss)(d), jax.hessian(dense_loss)(d), rtol=1e-12, atol=1e-13
+        )
+
+
+@pytest.mark.parametrize("kind", ["logdet", "logabsdet"])
+def test_reverse_hessian_changing_seed(kind):
+    with stx.use_backend("jax"):
+        u = jnp.array([[1.0], [0.5], [-0.3], [0.8]])
+        d = jnp.array([0.5, 1.0, 1.5, 2.0])
+
+        def loss(x):
+            if kind == "logdet":
+                query = stx.logdet(stx.assume(stx.diag(x) + stx.low_rank(u), PD))
+            else:
+                query = stx.logabsdet(stx.diag(x) + stx.dense(u) @ stx.dense(u.T))
+            return 0.5 * stx.compute(query) ** 2
+
+        def reference(x):
+            return 0.5 * jnp.linalg.slogdet(jnp.diag(x) + u @ u.T)[1] ** 2
+
+        np.testing.assert_allclose(
+            jax.jacrev(jax.grad(loss))(d), jax.hessian(reference)(d), rtol=1e-12, atol=1e-13
+        )
+
+
+@pytest.mark.parametrize("rank", [1, 2])
+def test_shared_gram_high_leverage(rank):
+    with stx.use_backend("jax"):
+        d = jnp.array([2.0**-54, 1.0, 1.5, 2.0])
+        u = jnp.array([[1.0, 0.0], [0.5, 1.0], [-0.3, 0.4], [0.8, 0.2]])[:, :rank]
+
+        def f(x, basis):
+            return stx.compute(stx.logdet(stx.diag(x, PD) + stx.low_rank(basis)))
+
+        def dense(x, basis):
+            return jnp.linalg.slogdet(jnp.diag(x) + basis @ basis.T)[1]
+
+        expected = jax.grad(dense, (0, 1))(d, u)
+        actual = jax.grad(f, (0, 1))(d, u)
+        for left, right in zip(actual, expected, strict=True):
+            np.testing.assert_allclose(left, right, rtol=1e-12, atol=1e-13)
+        directions = (jnp.eye(4)[0], jnp.cos(u))
+        np.testing.assert_allclose(
+            jax.jvp(f, (d, u), directions)[1],
+            jax.jvp(dense, (d, u), directions)[1],
+            rtol=1e-12,
+            atol=1e-13,
+        )

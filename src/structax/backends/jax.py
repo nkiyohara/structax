@@ -826,7 +826,28 @@ class JAX(Backend):
                 changes, dseeds = directions
                 curvature = curvature_at(residuals, changes, seeds)
                 # The incoming cotangent can itself vary, even at a zero seed.
-                propagated = transpose(residuals, dseeds)
+                # The seed mask is a numerical zero test. Never transpose
+                # that predicate: the transpose of the pullback is the JVP.
+                present = tuple(seed is not None for seed in dseeds)
+                positions = tuple(i for i, keep in enumerate(present) if keep)
+
+                def propagate(fixed, active):
+                    values = iter(active)
+                    return transpose(
+                        fixed, tuple(next(values) if keep else None for keep in present)
+                    )
+
+                def seed_bar(fixed, bars):
+                    result = tangent(fixed, domain.pack(domain.unpack(bars)))
+                    return tuple(result[i] for i in positions)
+
+                propagated = linear(
+                    residuals,
+                    tuple(dseeds[i] for i in positions),
+                    tangent=propagate,
+                    transpose=seed_bar,
+                    results=tuple(a for a in domain.avals if a.dtype != jax.dtypes.float0),
+                )
                 values = tuple(a + b for a, b in zip(curvature, propagated, strict=True))
                 if any(seed is not None and seed.ndim for seed in seeds):
                     # The status masks of a vector pullback cannot themselves
