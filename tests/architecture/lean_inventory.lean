@@ -25,24 +25,46 @@ def arguments (type : Expr) : MetaM (Array Name) :=
       if let some name := dom.getAppFn.constName? then heads := heads.push name
     return heads
 
--- Keep assumptions in scope across conjuncts. An equality that assumes
--- agreement with either head cannot establish a connection to the core.
-partial def equations (type : Expr) (assumed : NameSet := {}) : MetaM Unit :=
+-- Library operations such as OfNat.ofNat are not replay definitions.
+def coreDefinition (env : Environment) (name : Name) : Bool := Id.run do
+  let some idx := env.getModuleIdxFor? name | return false
+  return (`Structax.IR).isPrefixOf env.header.moduleNames[idx]! &&
+    (env.find? name).any (·.isDefinition)
+
+-- Only unconditional equations establish a bridge. Reject the whole subtree
+-- under a proof binder, including hidden propositions and vacuous assumptions.
+partial def equations (type : Expr) : MetaM Unit :=
   Meta.forallTelescope type fun xs e => do
-    let mut hypotheses := assumed
     for x in xs do
-      let dom ← Meta.inferType x
-      if ← Meta.isProp dom then
-        for ref in dom.getUsedConstantsAsSet do hypotheses := hypotheses.insert ref
+      let dom ← Meta.whnf (← Meta.inferType x)
+      if ← Meta.isProp dom then return
     if e.isAppOfArity ``And 2 then
-      for part in e.getAppArgs do equations part hypotheses
+      for part in e.getAppArgs do equations part
     if e.isAppOfArity ``Eq 3 then
       let lhs := e.getAppArgs[1]!
       let rhs := e.getAppArgs[2]!
       if lhs != rhs then
         if let (some a, some b) := (lhs.getAppFn.constName?, rhs.getAppFn.constName?) then
-          unless a == b || hypotheses.contains a || hypotheses.contains b do
+          let env ← getEnv
+          if a != b && coreDefinition env a && coreDefinition env b then
             IO.println s!"equation\t{a}\t{b}"
+
+-- Only result heads contribute to replay. A scrutinee, condition or argument
+-- may be discarded. One unknown result branch invalidates the entire definition.
+partial def resultHeads (value : Expr) : MetaM (Option (Array Name)) :=
+  Meta.lambdaTelescope value.consumeMData fun _ body => do
+    let e := body.consumeMData
+    let branches ← if let some matcher ← Meta.matchMatcherApp? e then
+      pure matcher.alts
+    else if e.isAppOfArity ``ite 5 || e.isAppOfArity ``dite 5 then
+      pure (e.getAppArgs.extract 3 5)
+    else
+      return e.getAppFn.consumeMData.constName?.map fun name => #[name]
+    let mut heads := #[]
+    for branch in branches do
+      let some names ← resultHeads branch | return none
+      heads := heads ++ names
+    return some heads
 
 set_option maxHeartbeats 0 in
 run_cmd Elab.Command.liftTermElabM do
@@ -57,7 +79,8 @@ run_cmd Elab.Command.liftTermElabM do
       if let .inductInfo _ := decl then
         unless isStructure env decl.name do IO.println s!"syntax\t{mod}\t{decl.name}"
       if decl.isTheorem && (`Structax.IR).isPrefixOf mod then
-        equations decl.type
+        -- Compiler-generated equations describe only one pattern at a time.
+        unless ← Meta.isEqnThm decl.name do equations decl.type
         -- The Comparator pins the existing soundness contracts and their
         -- definitions byte-for-byte. New theorems cannot become roots here.
         if frozen.contains mod && decl.name.isStr && decl.name.getString! == "sound" then
@@ -66,10 +89,16 @@ run_cmd Elab.Command.liftTermElabM do
       if let .defnInfo d := decl then
         -- Discard unused arguments and lets before drawing dependency edges.
         let value ← Core.betaReduce (← Meta.zetaReduce d.value)
-        for ref in value.getUsedConstantsAsSet do
-          if let some idx := env.getModuleIdxFor? ref then
-            if (`Structax).isPrefixOf env.header.moduleNames[idx]! then
-              IO.println s!"uses\t{d.name}\t{ref}"
+        -- Full dependency traversal is reserved for the immutable soundness
+        -- contracts. New definitions can only connect through result heads.
+        if frozen.contains mod then
+          for ref in value.getUsedConstantsAsSet do
+            if let some idx := env.getModuleIdxFor? ref then
+              if frozen.contains env.header.moduleNames[idx]! then
+                IO.println s!"contract_dep\t{d.name}\t{ref}"
+        if (`Structax.IR).isPrefixOf mod then
+          if let some heads ← resultHeads value then
+            for head in heads do IO.println s!"head\t{d.name}\t{head}"
         if ← isAutoDeclOrPrivate_Internal (privateToUserName d.name) then
           continue
         if isAuxRecursor env d.name || isNoConfusion env d.name ||

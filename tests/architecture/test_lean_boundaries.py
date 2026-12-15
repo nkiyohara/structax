@@ -45,7 +45,8 @@ def independent(inventory, frozen):
     """Require a definitional or equational path to shared execution."""
     syntax = {}
     consumers = []
-    uses = defaultdict(set)
+    contract_deps = defaultdict(set)
+    heads = defaultdict(set)
     contracts = defaultdict(set)
     equations = []
     for kind, *fields in inventory:
@@ -54,8 +55,10 @@ def independent(inventory, frozen):
             syntax[name] = module
         elif kind == "consumes":
             consumers.append(fields)
-        elif kind == "uses":
-            uses[fields[0]].add(fields[1])
+        elif kind == "contract_dep":
+            contract_deps[fields[0]].add(fields[1])
+        elif kind == "head":
+            heads[fields[0]].add(fields[1])
         elif kind == "contract":
             contracts[fields[0]].add(fields[1])
         elif kind == "equation":
@@ -66,20 +69,20 @@ def independent(inventory, frozen):
     run = "Structax.IR.Program.run"
     connected = {run}
     for refs in contracts.values():
-        seen = closure(uses, refs)
+        seen = closure(contract_deps, refs)
         if run in seen:
             connected.update(seen)
 
-    # Definitions flow from callee to caller. Equations are symmetric,
-    # but only the heads on opposite sides of one equality are linked.
-    callers = defaultdict(set)
-    for caller, dependencies in uses.items():
-        for dependency in dependencies:
-            callers[dependency].add(caller)
+    # A replay must return shared execution on every branch. The pinned
+    # contracts also depend on unrelated helpers, which cannot seed replay.
+    bridges = defaultdict(set)
     for left, right in equations:
-        callers[left].add(right)
-        callers[right].add(left)
-    connected.update(closure(callers, [run]))
+        bridges[left].add(right)
+        bridges[right].add(left)
+    replay = closure(bridges, [run])
+    while new := {name for name, results in heads.items() if results <= replay} - replay:
+        replay.update(closure(bridges, new))
+    connected.update(replay)
 
     problems = set()
     for module, name, term in consumers:
@@ -144,6 +147,42 @@ noncomputable def evalUnused (t : Tree) (p : Program Γ Δ) (ρ : Env (Val K) Γ
     {s : Shape} (r : Ref Δ s) : Nat :=
   let _unused := p.run ρ r
   eval t
+
+noncomputable def evalVac (t : Tree) (p : Program Γ Δ) (ρ : Env (Val K) Γ)
+    {s : Shape} (r : Ref Δ s) : Val K s := 0
+theorem evalVac_eq (t : Tree) (p : Program Γ Δ) (ρ : Env (Val K) Γ)
+    {s : Shape} (r : Ref Δ s) (h : False) : evalVac t p ρ r = p.run ρ r := h.elim
+
+noncomputable def evalHidden (t : Tree) (p : Program Γ Δ) (ρ : Env (Val K) Γ)
+    {s : Shape} (r : Ref Δ s) : Val K s := 0
+abbrev Agrees (t : Tree) (p : Program Γ Δ) (ρ : Env (Val K) Γ)
+    {s : Shape} (r : Ref Δ s) := evalHidden t p ρ r = p.run ρ r
+theorem evalHidden_eq (t : Tree) (p : Program Γ Δ) (ρ : Env (Val K) Γ)
+    {s : Shape} (r : Ref Δ s) (h : Agrees t p ρ r) : evalHidden t p ρ r = p.run ρ r := h
+
+def keepFirst {α β : Type} (a : α) (_ : β) := a
+noncomputable def evalKeep (t : Tree) (p : Program Γ Δ) (ρ : Env (Val K) Γ)
+    {s : Shape} (r : Ref Δ s) : Nat := keepFirst (eval t) (p.run ρ r)
+noncomputable def evalConst (t : Tree) (p : Program Γ Δ) (ρ : Env (Val K) Γ)
+    {s : Shape} (r : Ref Δ s) : Nat := Function.const _ (eval t) (p.run ρ r)
+noncomputable def evalMixed (t : Tree) (p : Program Γ Δ) (ρ : Env (Val K) Γ)
+    {s : Shape} (r : Ref Δ s) : Val K s := if eval t = 0 then p.run ρ r else 0
+
+noncomputable def evalPartial (t : Tree) (p : Program Γ Δ) (ρ : Env (Val K) Γ)
+    {s : Shape} (r : Ref Δ s) (fallback : Val K s) : Val K s :=
+  match t with
+  | .lit 0 => p.run ρ r
+  | .lit (_+1) => fallback
+
+noncomputable def forward (p : Program Γ Δ) (ρ : Env (Val K) Γ)
+    {s : Shape} (r : Ref Δ s) : Val K s :=
+  let result := p.run ρ r
+  result
+noncomputable def replayAll (t : Tree) (p : Program Γ Δ) (ρ : Env (Val K) Γ)
+    {s : Shape} (r : Ref Δ s) : Val K s :=
+  match t with
+  | .lit 0 => forward p ρ r
+  | .lit (n+1) => if n = 0 then p.run ρ r else replay p ρ r
 """
             if in_core(module)
             else ""
@@ -197,6 +236,11 @@ end {term}Test
         ("consumes", "Structax.IR.Detached", "TreeTest.replay", "Structax.IR.Program"),
     }
     assert replay.intersection(map(tuple, records)) == replay
+    assert {r[2] for r in records if r[:2] == ["head", "TreeTest.replayAll"]} == {
+        "Structax.IR.Program.run",
+        "TreeTest.forward",
+        "TreeTest.replay",
+    }
     violations = independent(records, frozen)
     expected = {
         (mod, f"{term}Test.{term}", mod, f"{term}Test.{name}")
@@ -209,7 +253,17 @@ end {term}Test
     )
     detached = "Structax.IR.Detached"
     expected.add((detached, "TreeTest.Tree", detached, "TreeTest.evalAlias"))
-    for name in ("evalFake", "evalDead", "evalUnused"):
+    for name in (
+        "evalFake",
+        "evalDead",
+        "evalUnused",
+        "evalVac",
+        "evalHidden",
+        "evalKeep",
+        "evalConst",
+        "evalMixed",
+        "evalPartial",
+    ):
         expected.add((detached, "TreeTest.Tree", detached, f"TreeTest.{name}"))
         expected.update(
             ("Structax.IR", f"Structax.IR.{arg}", detached, f"TreeTest.{name}")
@@ -250,25 +304,44 @@ def spelling(node):
     return ""
 
 
-def reachable_nodes(function, helpers, methods):
-    """Inspect query/decoder helpers transitively, including recursive helpers."""
-    stack = [function]
+def member_bindings(methods):
+    """Instance attributes are shared across methods. Local aliases are not."""
+    bindings = defaultdict(list)
+    for method in methods:
+        bindings[None, method.name].append((method, method))
+        for node in ast.walk(method):
+            if not isinstance(node, (ast.Assign, ast.AnnAssign, ast.NamedExpr)):
+                continue
+            targets = node.targets if isinstance(node, ast.Assign) else [node.target]
+            for target in targets:
+                if isinstance(target, ast.Attribute) and spelling(target.value) in {"self", "cls"}:
+                    bindings[None, target.attr].append((method, node))
+                elif isinstance(target, ast.Name):
+                    bindings[method, target.id].append((method, node))
+    return bindings
+
+
+def reachable_nodes(function, helpers, bindings):
+    """Follow loaded methods and aliases, including those stored by a different method."""
+    stack = [(function, function)]
     seen = set()
     while stack:
-        current = stack.pop()
+        scope, current = stack.pop()
         if current in seen:
             continue
         seen.add(current)
         for node in ast.walk(current):
             yield node
-            if not isinstance(node, ast.Call):
-                continue
-            callee = node.func
-            if isinstance(callee, ast.Name) and callee.id in helpers:
-                stack.append(helpers[callee.id])
-            elif isinstance(callee, ast.Attribute) and spelling(callee.value) in {"self", "cls"}:
-                if callee.attr in methods:
-                    stack.append(methods[callee.attr])
+            if isinstance(node, ast.Name) and isinstance(node.ctx, ast.Load):
+                if node.id in helpers:
+                    helper = helpers[node.id]
+                    stack.append((helper, helper))
+                if current is not scope:
+                    stack.extend(bindings.get((scope, node.id), ()))
+            elif load := attribute_load(node):
+                receiver, name = load
+                if spelling(receiver) in {"self", "cls"}:
+                    stack.extend(bindings.get((None, name), ()))
 
 
 RENDERERS = {
@@ -287,7 +360,7 @@ RENDERERS = {
 }
 
 
-def renderer_load(node):
+def attribute_load(node):
     """Recognize method loads, including aliases and constant getattr calls."""
     if isinstance(node, ast.Attribute) and isinstance(node.ctx, ast.Load):
         receiver, method = node.value, node.attr
@@ -301,7 +374,12 @@ def renderer_load(node):
         receiver, method = node.args[0], node.args[1].value
     else:
         return None
-    return (receiver, method) if method in RENDERERS else None
+    return receiver, method
+
+
+def renderer_load(node):
+    load = attribute_load(node)
+    return load if load and load[1] in RENDERERS else None
 
 
 def uses_renderer(nodes):
@@ -335,9 +413,10 @@ def lowering(module, source):
     owners = {}
     for cls in ast.walk(tree):
         if isinstance(cls, ast.ClassDef):
-            methods = {n.name: n for n in cls.body if isinstance(n, ast.FunctionDef)}
-            for method in methods.values():
-                owners[method] = methods
+            methods = [n for n in cls.body if isinstance(n, ast.FunctionDef)]
+            bindings = member_bindings(methods)
+            for method in methods:
+                owners[method] = bindings
     for node in ast.walk(tree):
         if isinstance(node, (ast.Constant, ast.JoinedStr)):
             literal = (
@@ -417,6 +496,38 @@ def diagnostic(i): return i.op
         "def lower(ins, t): return getattr(t, 'binary')(ins.op)",
         "def lower(t, out, value): return Terms.literal(t, out, value)",
         "emit = Terms.literal",
+        """
+class L:
+    def setup(self, t):
+        self.render = getattr(t, "binary")
+    def lower(self, ins):
+        return getattr(self, "render")(ins.op)
+""",
+        """
+class L:
+    def lower(self, ins, t):
+        f = self.emit
+        return f(t, ins.op)
+    def emit(self, t, op):
+        return t.binary(op)
+""",
+        """
+class L:
+    def __init__(self, t):
+        self.render = t.binary
+    def lower(self, ins):
+        return self.render(ins.op)
+""",
+        """
+class L:
+    def setup(self):
+        emit = self.emit
+        self.render = emit
+    def lower(self, ins, t):
+        return self.render(t, ins.op)
+    def emit(self, t, op):
+        return t.binary(op)
+""",
         """
 class L:
     def lower(self, ins, t, out, x, y):
@@ -558,6 +669,34 @@ def references(expr):
 Binding = tuple[str, str]
 
 
+def argument_bindings(call, params, bound):
+    """Map actuals to all possible destinations when unpacking obscures arity."""
+    positional = [*params.posonlyargs, *params.args][int(bound) :]
+    keywords = {p.arg for p in [*params.args, *params.kwonlyargs]}
+    unpacked = False
+    index = 0
+    for arg in call.args:
+        if isinstance(arg, ast.Starred):
+            unpacked = True
+        if unpacked:
+            for param in positional[index:]:
+                yield param.arg, arg
+        elif index < len(positional):
+            yield positional[index].arg, arg
+        if params.vararg and (unpacked or index >= len(positional)):
+            yield params.vararg.arg, arg
+        if not isinstance(arg, ast.Starred):
+            index += 1
+    for keyword in call.keywords:
+        if keyword.arg is None:
+            for name in keywords:
+                yield name, keyword.value
+        elif keyword.arg in keywords:
+            yield keyword.arg, keyword.value
+        if params.kwarg and keyword.arg not in keywords:
+            yield params.kwarg.arg, keyword.value
+
+
 def certificate_violations(source):
     """Trace constructor inputs back through assignments, annotations and helper returns."""
     probabilistic = {"ProbabilisticCertificate"}
@@ -577,7 +716,9 @@ def certificate_violations(source):
     # arguments to that helper's own parameters before walking the complete
     # graph from each sink, so recursive calls and definition order are harmless.
     helpers = {
-        n.name: n.args for n in tree.body if isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef))
+        scope: node
+        for scope, node in scoped_nodes(tree)
+        if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef))
     }
     edges: dict[Binding, set[Binding]] = defaultdict(set)
     sinks: list[tuple[int, set[Binding], bool]] = []
@@ -606,15 +747,21 @@ def certificate_violations(source):
             sinks.append((node.lineno, {(scope, n) for n in references(node.value)}, False))
         elif isinstance(node, (ast.ClassDef, ast.Call)):
             name = node.name if isinstance(node, ast.ClassDef) else spelling(node.func)
-            if isinstance(node, ast.Call) and isinstance(node.func, ast.Name) and name in helpers:
-                params = helpers[name]
-                for param, arg in zip((*params.posonlyargs, *params.args), node.args):
-                    edges[name, param.arg].update((scope, n) for n in references(arg))
-                for keyword in node.keywords:
-                    if keyword.arg:
-                        edges[name, keyword.arg].update(
-                            (scope, n) for n in references(keyword.value)
-                        )
+            if isinstance(node, ast.Call):
+                callee = None
+                if isinstance(node.func, ast.Name):
+                    callee = name
+                elif load := attribute_load(node.func):
+                    receiver, method = load
+                    if spelling(receiver) in {"self", "cls"}:
+                        callee = f"{scope.rpartition('.')[0]}.{method}"
+                if callee is not None and callee in helpers:
+                    helper = helpers[callee]
+                    bound = not isinstance(node.func, ast.Name) and not any(
+                        spelling(d) == "staticmethod" for d in helper.decorator_list
+                    )
+                    for param, arg in argument_bindings(node, helper.args, bound):
+                        edges[callee, param].update((scope, n) for n in references(arg))
             if name in deterministic:
                 sinks.append((node.lineno, {(scope, n) for n in references(node)}, True))
 
@@ -724,5 +871,75 @@ def wrap(bound, diagnostic):
     return ColumnBounds((0,), 1, 0, bound, 0, 1)
 def certify(n, dtype):
     return wrap(verified, solve_tolerance(n, dtype))
+""")
+    )
+
+    for args, value, claim, reason in (
+        (
+            "n, dtype",
+            "solve_tolerance(n, dtype)",
+            "ColumnBounds((0,), 1, 0, {}, 0, 1)",
+            "heuristic bound",
+        ),
+        (
+            "p: ProbabilisticCertificate",
+            "p",
+            "VerifiedRun(results, (({},),), fingerprint)",
+            "probabilistic evidence",
+        ),
+    ):
+        for signature, evidence in (("e", "e"), ("*a", "a[0]")):
+            sink = claim.format(evidence)
+            assert list(
+                certificate_violations(f"""
+class Checker:
+    def wrap(self, {signature}):
+        return {sink}
+    def certify(self, {args}):
+        return self.wrap({value})
+""")
+            ) == [(4, reason)]
+        assert list(
+            certificate_violations(f"""
+def wrap(*a):
+    e = a[0]
+    return {claim.format("e")}
+def certify({args}):
+    return wrap({value})
+""")
+        ) == [(4, reason)]
+
+    assert list(
+        certificate_violations("""
+class Checker:
+    def certify(self, n, dtype):
+        return self.forward(solve_tolerance(n, dtype))
+    def forward(self, *args):
+        return self.wrap(*args)
+    def wrap(self, bound):
+        return ColumnBounds((0,), 1, 0, bound, 0, 1)
+""")
+    ) == [(8, "heuristic bound")]
+    assert list(
+        certificate_violations("""
+class Checker:
+    def certify(self, p: ProbabilisticCertificate):
+        return getattr(self, "wrap")(evidence=p)
+    def wrap(self, **kwargs):
+        return VerifiedRun(results, ((kwargs["evidence"],),), fingerprint)
+""")
+    ) == [(6, "probabilistic evidence")]
+    assert not list(
+        certificate_violations("""
+class Diagnostic:
+    def wrap(self, e):
+        return e
+    def check(self, n, dtype):
+        return self.wrap(solve_tolerance(n, dtype))
+class Checker:
+    def wrap(self, e, *diagnostics):
+        return ColumnBounds((0,), 1, 0, e, 0, 1)
+    def certify(self, n, dtype):
+        return self.wrap(verified, solve_tolerance(n, dtype))
 """)
     )
