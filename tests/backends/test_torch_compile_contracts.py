@@ -415,6 +415,66 @@ def test_inductor_compiles_one_krylov_plan_after_another():
 def _domain_case(name):
     eye = torch.eye(2, dtype=torch.float64)
     match name:
+        case "custom jacobian":
+            return (
+                lambda x: stx.implicit.find_root(
+                    lambda y: y - 1, x, jacobian=lambda y: stx.diag(torch.ones_like(y))
+                )
+            ), (tensor([2.0]),)
+        case "iterative root":
+            method = stx.GMRES(preconditioner=None)
+            return (lambda x: stx.implicit.find_root(lambda y: y - 1, x, inner_method=method)), (
+                tensor([2.0]),
+            )
+        case "limits" | "large root":
+            n = 300 if name == "large root" else 2
+            limits = stx.Limits(max_dense_entries=n * n)
+            return (lambda x: stx.implicit.find_root(lambda y: y - 1, x, limits=limits)), (
+                torch.ones(n, dtype=torch.float64),
+            )
+        case "pytree":
+            return (lambda x: stx.implicit.find_root(lambda y: {"x": y["x"] - 1}, {"x": x})), (
+                tensor([2.0]),
+            )
+        case "complex root":
+            return (lambda x: stx.implicit.find_root(lambda y: y - 1, x)), (
+                torch.ones(2, dtype=torch.complex128),
+            )
+        case "bfgs":
+            optimizer = stx.implicit.BFGS()
+            return (
+                lambda x: stx.implicit.minimize(lambda y: y.square().sum(), x, method=optimizer)
+            ), (tensor([2.0]),)
+        case "constrained":
+            constraints = (tensor([[1.0]]), tensor([1.0]))
+            return (
+                lambda x: stx.implicit.minimize(
+                    lambda y: y.square().sum(), x, constraints=constraints
+                )
+            ), (tensor([2.0]),)
+        case "iterative fixed point":
+            method = stx.GMRES(preconditioner=None)
+            return (
+                lambda x: stx.implicit.fixed_point(
+                    lambda y: y / 2 + 0.5, x, derivative_method=method
+                )
+            ), (tensor([1.0]),)
+        case "tensor branch":
+
+            def piecewise(x):
+                return x - 1 if x.sum() > 0 else x + 1
+
+            return (lambda x: stx.implicit.find_root(piecewise, x)), (tensor([2.0]),)
+        case "root jvp" | "root vjp":
+
+            def solve(p):
+                return stx.implicit.find_root(lambda x, a: x * x - a, torch.ones_like(p), p)
+
+            if name == "root jvp":
+                return (lambda p: torch.func.jvp(solve, (p,), (torch.ones_like(p),))), (
+                    tensor([4.0]),
+                )
+            return (lambda p: torch.func.vjp(solve, p)[1](torch.ones_like(p))), (tensor([4.0]),)
         case "gaussian":
             gaussian = Gaussian.from_covariance(_spd(tensor([[2.0, 0.3], [0.3, 1.0]])))
 
@@ -455,6 +515,18 @@ def _domain_case(name):
 
 
 _DOMAIN_CASES = [
+    "custom jacobian",
+    "iterative root",
+    "limits",
+    "large root",
+    "pytree",
+    "complex root",
+    "bfgs",
+    "constrained",
+    "iterative fixed point",
+    "tensor branch",
+    "root jvp",
+    "root vjp",
     "gaussian",
     "gaussian built in the frame",
     "state space",
@@ -880,3 +952,10 @@ def test_argnums_excludes_the_bound_receiver_in_eager_and_compiled_calls():
         model.solve, backend="aot_eager", fullgraph=True, isolate_recompiles=True
     )
     torch.testing.assert_close(compiled(theta, rhs), rhs / (torch.exp(theta) + model.shift))
+
+
+@pytest.mark.parametrize("name", ["tensor branch", "custom jacobian", "pytree"])
+def test_fullgraph_rejects_eager_implicit_options(name):
+    function, args = _domain_case(name)
+    with pytest.raises(torch._dynamo.exc.Unsupported, match="outside_compiler"):
+        torch.compile(function, backend="eager", fullgraph=True)(*args)

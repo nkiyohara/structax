@@ -4,6 +4,7 @@ Explicit leading axes become a single lane axis outside the higher-order
 loop. Only the callback and its differential see individual states.
 """
 
+import dis
 from math import isfinite, prod
 from operator import index
 
@@ -12,16 +13,46 @@ from torch.utils import _pytree
 
 from ..errors import Unsupported
 from ..result import Diagnostics, Result, Status
+from .accuracy import Accuracy
 from .base import CachedFactors
+from .torch import _FirstDerivative, numpy_dtype
 from .torch_loops import masked_loop
+
+
+@torch.compiler.assume_constant_result
+def _pivot_tolerance(n, dtype):
+    accuracy = Accuracy(torch, numpy_dtype, lambda: numpy_dtype(torch.get_default_dtype()))
+    return accuracy.pivot_tolerance(n, dtype)
+
+
+def _substitute(lu, pivots, valid, rhs, adjoint, anchor):
+    # torch 2.15 lu_solve can mix factors across nested vmap levels. In
+    # A = P L U, apply P.T before the forward solves and P after the adjoints.
+    permutation, lower, upper = torch.lu_unpack(lu, pivots)
+    source = -rhs.unsqueeze(-1)
+    if adjoint:
+        y = torch.linalg.solve_triangular(upper.mT, source, upper=False)
+        y = torch.linalg.solve_triangular(lower.mT, y, upper=True, unitriangular=True)
+        y = permutation @ y
+    else:
+        y = torch.linalg.solve_triangular(
+            lower, permutation.mT @ source, upper=False, unitriangular=True
+        )
+        y = torch.linalg.solve_triangular(upper, y, upper=True)
+    y = y.squeeze(-1)
+    valid = valid & y.isfinite().all(-1)
+    failed = torch.where(valid, torch.zeros_like(anchor), float("nan"))
+    return torch.where(valid[:, None], y, float("nan")), failed
 
 
 class _Response(torch.autograd.Function):
     """Install the implicit differential at x, keeping iteration out of AD.
 
     The zero argument connects even unused parameters to the failure rule.
-    Singular final Jacobians invalidate derivatives, never a converged primal.
+    It also keeps a path to the first-derivative boundary for constant seeds.
     """
+
+    generate_vmap_rule = True
 
     @staticmethod
     def forward(x, residual, zero, lu, pivots, valid):
@@ -29,29 +60,42 @@ class _Response(torch.autograd.Function):
 
     @staticmethod
     def setup_context(ctx, inputs, output):
-        ctx.save_for_backward(*inputs[3:])
+        ctx.save_for_backward(*inputs[2:])
+        ctx.save_for_forward(*inputs[2:])
 
     @staticmethod
     def backward(ctx, bar):
-        lu, pivots, valid = ctx.saved_tensors
-        dual = torch.linalg.lu_solve(lu, pivots, -bar.unsqueeze(-1), adjoint=True).squeeze(-1)
-        failed = torch.where(valid, torch.zeros_like(bar[:, 0]), float("nan"))
-        return None, torch.where(valid[:, None], dual, float("nan")), failed, None, None, None
-
-
-class _EagerResponse(_Response):
-    generate_vmap_rule = True
-
-    @staticmethod
-    def setup_context(ctx, inputs, output):
-        _Response.setup_context(ctx, inputs, output)
-        ctx.save_for_forward(*inputs[3:])
+        zero, lu, pivots, valid = ctx.saved_tensors
+        dual, failed = _FirstDerivative.apply(_substitute, lu, pivots, valid, bar, True, zero)
+        return None, dual, failed, None, None, None
 
     @staticmethod
     def jvp(ctx, dx, df, dzero, *unused):
-        lu, pivots, valid = ctx.saved_tensors
-        change = torch.linalg.lu_solve(lu, pivots, -df.unsqueeze(-1)).squeeze(-1)
-        return torch.where(valid[:, None], change, float("nan"))
+        zero, lu, pivots, valid = ctx.saved_tensors
+        change, _ = _FirstDerivative.apply(_substitute, lu, pivots, valid, df, False, zero)
+        return change
+
+
+@torch.compiler.allow_in_graph
+def _response(x, residual, zero, lu, pivots, valid):
+    # Keep the custom Function intact for Dynamo's eager backend. AOT traces
+    # the tensor-only forward and pullback with every factor an explicit input.
+    return _Response.apply(x, residual, zero, lu, pivots, valid)
+
+
+def _tracked(value):
+    # A BatchedTensor can hide requires_grad on its underlying tensor.
+    if torch.compiler.is_compiling():
+        return value.requires_grad
+    ft = torch._C._functorch
+    while ft.is_functorch_wrapped_tensor(value):
+        if value.requires_grad:
+            return True
+        if ft.is_gradtrackingtensor(value) and torch.autograd.forward_ad._current_level >= 0:
+            if torch.autograd.forward_ad.unpack_dual(value).tangent is not None:
+                return True
+        value = ft.get_unwrapped(value)
+    return value.requires_grad
 
 
 @torch.compiler.assume_constant_result
@@ -160,6 +204,40 @@ def _fixed(evaluate, state, active, history, damping, ridge):
     return masked_loop(active, advance, (*state, storage, storage))[:5]
 
 
+@torch.compiler.assume_constant_result
+def _branches(code):
+    # Inspect code only. A tensor-dependent Python branch cannot be evaluated
+    # by the lane map or captured inside a higher-order loop body.
+    return any("JUMP" in op.opname for op in dis.get_instructions(code))
+
+
+def eligible(callback, initial, options):
+    if torch._C._are_functorch_transforms_active():
+        torch._dynamo.graph_break("Use ndims and in_axes for compiled implicit batches")
+        return False
+    if not isinstance(initial, torch.Tensor) or initial.dtype not in (torch.float32, torch.float64):
+        return False
+    if any(
+        options.get(key) is not None
+        for key in (
+            "jacobian",
+            "hessian",
+            "residual_jacobian",
+            "inner_method",
+            "method",
+            "constraints",
+            "limits",
+            "rules",
+            "derivative_rtol",
+        )
+    ) or options.get("derivative_method") not in (None, "direct"):
+        return False
+    ndims = options.get("ndims", 0)
+    if not initial.numel() or prod(initial.shape[ndims:]) > 256:
+        return False
+    return hasattr(callback, "__code__") and not _branches(callback.__code__)
+
+
 @torch._dynamo.error_on_graph_break(True)
 def solve(
     origin,
@@ -178,11 +256,6 @@ def solve(
     damping=1.0,
     ridge=1e-8,
 ):
-    if torch.compiler.is_compiling() and torch._C._are_functorch_transforms_active():
-        _unsupported(
-            "torch.while_loop cannot run under compiled torch.func transforms. "
-            "Use ndims and in_axes for compiled batches and autograd.grad for reverse mode."
-        )
     if any(option is not None for option in options) or derivative_method not in (None, "direct"):
         _unsupported(
             "Transformed implicit solves require default dense direct solves without custom options"
@@ -196,6 +269,9 @@ def solve(
         raise ValueError("invalid iteration limit or tolerance")
     if history < 0 or not 0 < damping <= 1 or not isfinite(ridge) or ridge <= 0:
         raise ValueError("invalid Anderson parameters")
+    if torch.compiler.is_compiling():
+        # Loop bodies require a fixed coordinate layout across Dynamo recompiles.
+        torch._dynamo.mark_static(initial)
     batch, shape = initial.shape[:ndims], initial.shape[ndims:]
     lanes, n = prod(batch), prod(shape)
     if not lanes or not 0 < n <= 256:
@@ -241,7 +317,7 @@ def solve(
 
     def evaluate(x):
         f, code = mapped(x, *fixed)
-        if torch.compiler.is_compiling() and f.requires_grad:
+        if _tracked(f):
             _unsupported("Pass differentiable closed-over parameters as explicit solver arguments")
         norm = _norm(f)
         finite = x.isfinite().all(-1) & norm.isfinite()
@@ -279,12 +355,21 @@ def solve(
 
     lu, pivots, info = torch.linalg.lu_factor_ex(matrix)
     saved = CachedFactors.capture(_pytree, (lu, pivots))
-    valid = (status == 0) & (info == 0) & lu.isfinite().all((-1, -2))
+    scale = matrix.abs().amax((-1, -2))
+    threshold = _pivot_tolerance(n, matrix.dtype) * scale
+    resolved = lu.diagonal(dim1=-2, dim2=-1).abs().amin(-1) > threshold
+    valid = (
+        (status == 0)
+        & (info == 0)
+        & scale.isfinite()
+        & (scale > 0)
+        & lu.isfinite().all((-1, -2))
+        & resolved
+    )
     f, _ = mapped(x, *params)
     zero = torch.func.vmap(_connect, in_dims=(0, *axes))(x, *params)
-    response = _Response if torch.compiler.is_compiling() else _EagerResponse
     primal = torch.where((status == 0)[:, None], x, float("nan"))
-    value = response.apply(primal, f, zero, *saved.restore(), valid)
+    value = _response(primal, f, zero, *saved.restore(), valid)
     norm = norm.detach().reshape(batch)
     missing = torch.full_like(norm, float("nan"))
     diagnostics = Diagnostics(

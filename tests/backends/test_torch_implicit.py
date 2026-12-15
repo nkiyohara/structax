@@ -5,7 +5,7 @@ import jax.numpy as jnp
 import numpy as np
 import pytest
 
-from structax import Status
+from structax import Status, Unsupported
 from structax.implicit import find_root, fixed_point, minimize
 
 pytestmark = pytest.mark.torch
@@ -176,3 +176,114 @@ def test_vmap_runs_one_body_per_step_with_transposed_pullback():
     for seed in (params, params.flip(-1)):
         (bar,) = pullback(seed)
         torch.testing.assert_close(bar, torch.linalg.solve(matrix.T, seed.T).T)
+
+
+@pytest.mark.parametrize("kind", ["root", "minimum", "fixed"])
+@pytest.mark.parametrize("mode", ["jacrev", "jacfwd"])
+def test_nested_vmap_uses_each_lanes_factors(kind, mode):
+    # The first lane needs a pivot swap. Each lane has a distinct linearization.
+    matrices = torch.tensor(
+        [[[1, 2], [2, 5]], [[3, 1], [1, 2]], [[2, -1], [-1, 4]]], dtype=torch.float64
+    )
+    rhs = matrices.new_zeros((3, 2))
+
+    def solve(p, a):
+        x0 = torch.zeros_like(p)
+        if kind == "root":
+            return find_root(lambda x, b, m: m @ x - b, x0, p, a)
+        if kind == "minimum":
+            return minimize(lambda x, b, m: x @ m @ x / 2 - b @ x, x0, p, a)
+        return fixed_point(lambda x, b, m: x - m @ x + b, x0, p, a)
+
+    actual = torch.func.vmap(getattr(torch.func, mode)(solve))(rhs, matrices)
+    torch.testing.assert_close(actual, torch.linalg.inv(matrices))
+
+
+@pytest.mark.parametrize("mode", ["grad", "hessian", "autograd", "compiled"])
+def test_refuse_second_implicit_derivatives(mode):
+    def solve(p):
+        return find_root(lambda x, a: x * x - a, torch.ones_like(p), p)
+
+    p = torch.tensor([4.0, 9.0], dtype=torch.float64, requires_grad=True)
+    if mode in ("grad", "hessian"):
+        second = (
+            torch.func.grad(torch.func.grad(solve)) if mode == "grad" else torch.func.hessian(solve)
+        )
+        with pytest.raises(Unsupported, match="second derivatives"):
+            torch.func.vmap(second)(p)
+    else:
+        run = (
+            torch.func.vmap(solve)
+            if mode == "autograd"
+            else torch.compile(solve, fullgraph=True, backend="eager")
+        )
+        (first,) = torch.autograd.grad(run(p).sum(), p, create_graph=True)
+        with pytest.raises(Unsupported, match="second derivatives"):
+            torch.autograd.grad(first.sum(), p)
+
+
+@pytest.mark.parametrize("n", [2, 3], ids=["one_ulp", "rank_deficient"])
+@pytest.mark.parametrize("compiled", [False, True])
+def test_unresolved_pivots_invalidate_only_derivative(n, compiled):
+    dtype = torch.float64
+    if n == 2:
+        bad = torch.ones((2, 2), dtype=dtype)
+        bad[1, 1] += torch.finfo(dtype).eps
+    else:
+        bad = 0.1 * torch.arange(1, 10, dtype=dtype).reshape(3, 3)
+    matrices = torch.stack((torch.eye(n, dtype=dtype), bad))
+    params = torch.zeros(2, n, dtype=dtype, requires_grad=True)
+
+    def solve(a, p):
+        return find_root.results(
+            lambda x, m, b: m @ x - b,
+            torch.zeros_like(p),
+            a,
+            p,
+            ndims=int(compiled),
+            in_axes=0 if compiled else None,
+        )
+
+    run = (
+        torch.compile(solve, backend="aot_eager", fullgraph=True)
+        if compiled
+        else torch.func.vmap(solve)
+    )
+    result = run(matrices, params)
+    assert (result.status == Status.OK).all()
+    torch.testing.assert_close(result.value, params)
+    (bar,) = torch.autograd.grad(result.value.sum(), params)
+    torch.testing.assert_close(bar[0], torch.ones_like(params[0]))
+    assert bar[1].isnan().all()
+    if not compiled:
+        _, dx = torch.func.jvp(
+            lambda p: run(matrices, p).value, (params,), (torch.ones_like(params),)
+        )
+        torch.testing.assert_close(dx, bar, equal_nan=True)
+
+
+def test_vmap_rejects_captured_module_parameter():
+    module = torch.nn.Linear(1, 1, dtype=torch.float64)
+
+    def solve(x):
+        return find_root(lambda y: y * y - module.bias, x)
+
+    with pytest.raises(Unsupported, match="closed-over"):
+        torch.func.vmap(solve)(torch.ones(3, 1, dtype=torch.float64))
+
+
+def test_nonfinite_substitution_invalidates_entire_lane():
+    def solve(p, unused):
+        return find_root(lambda x, a, b: x / 4 - a, torch.zeros_like(p), p, unused)
+
+    p = torch.zeros(2, 2, dtype=torch.float64)
+    seed = torch.ones_like(p)
+    seed[1, 0] = torch.finfo(p.dtype).max
+    mapped = torch.func.vmap(solve)
+    _, pullback = torch.func.vjp(mapped, p, p)
+    bar, unused = pullback(seed)
+    _, change = torch.func.jvp(mapped, (p, p), (seed, p))
+    torch.testing.assert_close(bar[0], 4 * seed[0])
+    torch.testing.assert_close(unused[0], p[0])
+    assert bar[1].isnan().all() and unused[1].isnan().all()
+    torch.testing.assert_close(change, bar, equal_nan=True)

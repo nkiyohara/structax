@@ -476,3 +476,10 @@ def implicit_kernel(initial, args):
             by_name("torch")
             return solve
     return None
+
+
+def can_capture_implicit(callback, initial, options):
+    """Decide before entering the strict tensor-only loop boundary."""
+    from .torch_implicit import eligible
+
+    return eligible(callback, initial, options)

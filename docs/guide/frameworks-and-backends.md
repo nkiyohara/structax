@@ -230,7 +230,26 @@ arguments. Its own defaults and closure still have their usual Python lifetime.
 |---|---|---|
 | JAX under `jit` | Native `lax.while_loop` for data-dependent stopping, with scans for fixed sweeps | Native loops for convergence and line search |
 | PyTorch eager | Python loop over tensor state | Python loop over tensor state |
-| PyTorch compiled | `torch.while_loop` for captured data-dependent loops | The domain function can run outside capture under plain `torch.compile`. Full-graph and batched implicit loops are tracked in [#10](https://github.com/nkiyohara/structax/issues/10). |
+| PyTorch compiled | `torch.while_loop` for captured data-dependent loops | Masked `torch.while_loop` for dense Newton, line search and fixed-point iteration, including Anderson acceleration |
+
+For `implicit.find_root`, `implicit.minimize` and `implicit.fixed_point`, use
+`torch.compile(..., fullgraph=True)` to require capture. Pass a float32 or
+float64 tensor state with 1–256 coordinates per solve, a pure tensor callback
+and the default direct linear solver. Use `ndims` and `in_axes` for compiled
+batches and `torch.autograd.grad` for reverse mode. Each lane keeps its own
+stopping time and status. A failed lane returns NaNs in its value and first
+derivatives. An unresolved final Jacobian invalidates the derivatives even
+when the primal converged.
+
+For native `torch.func.vmap`, apply the transform to the eager solver. It
+supports `grad`, `vjp` and `jvp` on the same dense problems. Only first
+derivatives are supported. Pass differentiable parameters explicitly.
+
+Plain `torch.compile` permits a graph break at the domain boundary. PyTree or
+complex states, custom Jacobians or Hessians, explicit limits, iterative
+linear methods, quasi-Newton methods, constraints and callbacks with Python
+branches use this eager path. It also supports wrapping the solve in
+`torch.func.jvp` or `torch.func.vjp`. Full-graph capture rejects these calls.
 
 Full-graph tests with `aot_eager` cover CG, FlexibleCG, MINRES, BiCGSTAB, GMRES
 and LSMR on small dense inputs. Inductor tests compile CG, BiCGSTAB and GMRES

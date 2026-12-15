@@ -1,11 +1,11 @@
 """Execution policy for domain functions and bound domain methods."""
 
 import sys
-from functools import update_wrapper
+from functools import update_wrapper, wraps
 from inspect import Parameter, signature
 from typing import Any, Literal, get_args, get_origin
 
-from ..backends import capturing_graph, run_domain
+from ..backends import can_capture_implicit, capturing_graph, run_domain
 from ..result import Result, values
 
 
@@ -110,13 +110,22 @@ class _ImplicitFunction(DomainFunction):
     """Implicit solvers provide their own capture path and already mask failures."""
 
     def __call__(self, /, *args, **kwargs):
-        if capturing_graph():
-            errors = kwargs.pop("errors", "nan")
-            if errors != "nan":
-                raise ValueError("compiled implicit solvers require errors='nan' or .results")
+        if capturing_graph() and kwargs.get("errors", "nan") == "nan":
+            kwargs.pop("errors", None)
             return self.results(*args, **kwargs).value
         return super().__call__(*args, **kwargs)
 
 
 def implicit_function(function):
-    return _ImplicitFunction(function)
+    callback_name = next(iter(signature(function).parameters))
+
+    @wraps(function)
+    def checked(*args, **kwargs):
+        if capturing_graph():
+            callback = args[0] if args else kwargs[callback_name]
+            initial = args[1] if len(args) > 1 else kwargs["x0"]
+            if not can_capture_implicit(callback, initial, kwargs):
+                return run_domain(function, args, kwargs)
+        return function(*args, **kwargs)
+
+    return _ImplicitFunction(checked)

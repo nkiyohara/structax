@@ -911,6 +911,10 @@ class _Implicit(torch.autograd.Function):
 
 
 class _EagerImplicit(_Implicit):
+    # A plain compiled caller can resume at the pullback of an eager domain
+    # call. Its saved planning context still belongs to eager execution.
+    backward = staticmethod(torch.compiler.disable(_Implicit.backward))
+
     # Dynamo refuses to trace a custom Function with a jvp.
     @staticmethod
     def forward(value, derivatives, inputs, *flat):
