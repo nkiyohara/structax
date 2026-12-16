@@ -41,7 +41,11 @@ def cholesky(a: Operator, stored: Any) -> Operator:
     valid = verify_promise(positive_definite, a, kernels.all(kernels.isfinite(lower)))
     status = kernels.where(finite, valid, int(Status.UNRESOLVED))
     congruent = isinstance(a, Product) and factored_forms.congruent_product(a) is not None
-    check_pairs = congruent or (isinstance(a, TensorNetwork) and bool(a._entrywise_operands))
+    check_pairs = (
+        isinstance(a, Dense)
+        or congruent
+        or (isinstance(a, TensorNetwork) and bool(a._entrywise_operands))
+    )
     if check_pairs:
         # Cholesky reads one triangle, even for a product with promised inputs.
         symmetry = verify_promise(hermitian, a, checks.hermitian_pairs(entries) | ~finite)

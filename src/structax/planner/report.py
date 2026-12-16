@@ -7,6 +7,7 @@ from functools import partial
 from itertools import chain
 from numbers import Number
 
+from .. import checks
 from ..algebra import TensorNetwork, TensorNode
 from ..backends import by_name
 from ..errors import PlanningError, Unsupported
@@ -613,6 +614,44 @@ def derivative_tree(assembled, program, rules_used, names):
     return lines
 
 
+def solve_tolerances(assembled: Assembled) -> tuple[float | None, ...]:
+    """Direct root cutoffs use the original coefficient and public output dtype."""
+    graph = assembled.graph
+    if not graph.verify_residuals:
+        return ()
+    tolerances = []
+    for i, (goal, args) in enumerate(graph.roots):
+        result = assembled.program.results[i]
+        cutoff = None
+        if any(key == "backward_error" for key, _ in result.diagnostics):
+            query = make_query(goal, args)
+            if query.method is None:
+                a = (
+                    query.operator
+                    if isinstance(query, LeastSquares)
+                    else solve_source(graph, query)
+                )
+                if a is not None:
+                    dtype = components(result.value)[0].dtype
+                    cutoff = checks.solve_tolerance(max(a.shape, key=int), dtype)
+        tolerances.append(cutoff)
+    return tuple(tolerances)
+
+
+def checks_summary(assembled: Assembled, stages: Cost) -> str:
+    """Compare evaluated work at the input sizes used for this explanation."""
+    if not assembled.graph.verify_residuals:
+        return "checks: fast (verify_residuals=False; residual verification omitted)"
+    compute, validation = stages.compute.flops.value, stages.checks.flops.value
+    text = (
+        f"checks: full (verify_residuals=True) — compute {round(compute)} flops "
+        f"vs checks {round(validation)} flops"
+    )
+    if validation > compute > 0:
+        text += '; pass checks="fast" to skip residual checks'
+    return text
+
+
 def explain(
     assembled: Assembled,
     names: Mapping[str, str] | None = None,
@@ -620,6 +659,7 @@ def explain(
     brief: bool = False,
     cancellations=(),
     extra_relied_on=(),
+    summarize=True,
 ) -> str:
     """The chosen rules as a tree, with shared steps, followed by their statements and sources."""
     graph, choice = assembled.graph, assembled.choice
@@ -750,7 +790,10 @@ def explain(
             f"objective  {graph.limits.cost_model.name}: estimated {float(seconds):.6g} s"
             " for numerical work before assembly"
         )
-    lines.append(str(cost(assembled, None, labels=names)))
+    stages = cost(assembled, None, labels=names)
+    lines.append(str(stages))
+    if summarize:
+        lines.append(checks_summary(assembled, stages))
     return "\n".join(lines)
 
 

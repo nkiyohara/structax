@@ -36,6 +36,7 @@ from ..operators import (
     dense,
     diag,
     inv,
+    operators_in,
 )
 from ..operators.helpers import weight_value
 from ..properties import hermitian, positive_definite, unitary
@@ -432,7 +433,12 @@ def logdet_block_diagonal(a: BlockDiagonal) -> Array:
 
 
 def _dense_grid(rows):
-    return all(isinstance(p, Dense) and p.shape == rows[0][0].shape for row in rows for p in row)
+    return all(
+        isinstance(row[i], Dense)
+        and all(isinstance(p, (Dense, Zero)) and p.shape == rows[0][0].shape for p in row)
+        and not _isolated(rows, i)
+        for i, row in enumerate(rows)
+    )
 
 
 def _isolated(rows, i):
@@ -569,7 +575,9 @@ def _dense_grid_determinant(rows, a):
         pivot = inv(rows[0][0])
         rows = [
             [
-                dense(ask(dense_entries(part - row[0] @ pivot @ upper)))
+                part
+                if isinstance(row[0], Zero) or isinstance(upper, Zero)
+                else dense(ask(dense_entries(part - row[0] @ pivot @ upper)))
                 for part, upper in zip(row[1:], rows[0][1:], strict=True)
             ]
             for row in rows[1:]
@@ -670,7 +678,19 @@ def _guard_block_logdet(a: Block, magnitude: Array) -> Array:
     return guard(magnitude, require(resolved))
 
 
-@reduction(SLogDet, when=positive_definite, proof="Structax.Closure.slogdet_of_posdef")
+@reduction(
+    SLogDet,
+    when=positive_definite,
+    # A signed query on the elimination product or its direct sum must
+    # not re-enter guarded logdet through a promised Schur block either.
+    where=lambda a: (
+        not any(
+            isinstance(part, Block) and positive_definite in part.promises
+            for part in operators_in(a)
+        )
+    ),
+    proof="Structax.Closure.slogdet_of_posdef",
+)
 def slogdet_from_logdet(a: Operator) -> tuple[Array, Array]:
     """For a positive definite A, det A > 0, so slogdet A = (1, log det A)."""
     magnitude = _ask_scalar(logdet(a))
