@@ -1,7 +1,7 @@
 {
   "mathlib_revision": "fc4f59e577feb1a4956671bc04ac18aaaf8cd842",
   "schema": "structax.lean.theorems",
-  "source_sha256": "41fbd69db4fa931ea8e9c143bf27fd878ad107348cb363953b3ca6a38d9d2522",
+  "source_sha256": "23db54ed4e7aac176b3591ae7d65de3a0cefb9cf000c620de666d518cbcfc95a",
   "theorems": [
     "Structax.Algebra.diagonal_symmetric",
     "Structax.Algebra.factored_properties",
@@ -483,6 +483,12 @@
     "Structax.LTI.recurrence_toeplitz",
     "Structax.LTI.trace_constant",
     "Structax.LTI.triangular_det",
+    "Structax.MatrixPencils.homogeneous_eigenpairs",
+    "Structax.MatrixPencils.homogeneous_velocity",
+    "Structax.MatrixPencils.metric_velocity",
+    "Structax.MatrixPencils.singular_pencil",
+    "Structax.MatrixPencils.triangular_qz",
+    "Structax.MatrixPencils.unitary_metric",
     "Structax.MatrixScaling.anchored_injective",
     "Structax.MatrixScaling.anchored_posDef",
     "Structax.MatrixScaling.gauge",

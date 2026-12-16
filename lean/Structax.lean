@@ -54,6 +54,7 @@ public import Structax.KronMulti
 public import Structax.Krylov
 public import Structax.KrylovSolvers
 public import Structax.LTI
+public import Structax.MatrixPencils
 public import Structax.MatrixScaling
 public import Structax.OneSidedSchur
 public import Structax.PolarWY
