@@ -490,7 +490,7 @@ interfaces for the five open feature issues.
 | Example | Verified contract | Remaining scope |
 |---|---|---|
 | #5 | `log_pdet(B, rank=r)` describes B Bᴴ. A thin SVD can serve the pseudoinverse too. The fixed-rank variation allows repeated positive singular values. | Distribution support, conditioning and proofs |
-| #16 | The lazy Hermitian projector selects every eigenvalue in [lo, hi), including complete multiplicities. Its rank is the dimension of the selected subspace. | Separate rank-based selection, gap checks and full projector calculus |
+| #16 | The lazy Hermitian projector selects every eigenvalue in [lo, hi), including complete multiplicities. Its rank is the dimension of the selected subspace. | `stx.spectral_projector` adds rank selection, gap checks and first derivatives. Second derivatives remain. |
 | #7 | Real dense SPD refinement retains one Cholesky factor. Corrections use at least the requested residual precision and preserve the query output dtype. | General solver policy and precision reports |
 | #12 | `exp_action` returns unweighted exp(t A)b for each time in input order. Compatible requests share one priced Lanczos basis and projected eigensystem. Each time has its own status. A nonzero time requires a resolved invariant subspace. | General approximation bounds, φ-functions and non-Hermitian actions |
 | #19 | A triangle supplies signed incidence data with an exact zero boundary composition and adjoint actions. | Weighted complexes, Hodge projectors and proofs |
