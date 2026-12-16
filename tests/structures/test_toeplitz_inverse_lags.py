@@ -1,6 +1,7 @@
 """Lags and entries of a Toeplitz inverse from its first and last columns."""
 
-from itertools import permutations
+from functools import cache, partial
+from itertools import permutations, product
 
 import jax
 import jax.numpy as jnp
@@ -40,21 +41,236 @@ def build(column, row, definite):
     return stx.toeplitz(column, PD) if definite else stx.toeplitz(column, row=row)
 
 
-def check_lags(backend, n, dtype, definite, turn):
+# Compiling one gradient takes 5 to 20 seconds, and running it takes a millisecond. The
+# tests below ask for a gradient by a key, its program, and share it with each other:
+# whether T is Hermitian, the query, the dtype, the order and the way it runs.
+QUERIES = {
+    "diagonal": lambda a: stx.diagonal(a),
+    "upper": lambda a: stx.diagonal(a, 1),
+    "lower": lambda a: stx.diagonal(a, -2),
+    "trace": lambda a: stx.trace(a),
+    "entries": lambda a, rows, cols: stx.entries(a, rows, cols),
+    "estimate": lambda a: stx.diagonal(a, method=stx.Hutchinson(1), key=jax.random.key(0)),
+    "estimate by CG": lambda a: stx.diagonal(
+        a, method=stx.Hutchinson(1, inner_method=stx.CG()), key=jax.random.key(0)
+    ),
+}
+MAIN = np.arange(8), np.arange(8)
+FIRST = np.r_[:7, 0], np.r_[1:8, 0]
+
+
+def in_first_row(*columns):
+    """Entries (0, k). All requests have eight entries, so that they share a program."""
+    return np.zeros(8, int), np.r_[columns, np.zeros(8 - len(columns), int)]
+
+
+def stepwise(function):
+    """Run `function` one primitive at a time, as without jit, but trace it only once."""
+    traces = {}
+
+    def run(*arguments):
+        leaves, tree = jax.tree.flatten(arguments)
+        key = tree, jax.config.jax_enable_x64, *((x.shape, x.dtype) for x in leaves)
+        if key not in traces:
+            closed, shape = jax.make_jaxpr(function, return_shape=True)(*arguments)
+            traces[key] = closed, jax.tree.structure(shape)
+        closed, structure = traces[key]
+        return structure.unflatten(jax.core.eval_jaxpr(closed.jaxpr, closed.consts, *leaves))
+
+    return run
+
+
+MODES = {
+    "untraced": lambda f: f,
+    "eager": stepwise,
+    "jit": jax.jit,
+    "vmap": lambda f: jax.jit(jax.vmap(f, (0, 0, None, None))),
+}
+
+
+@cache
+def shared_gradient(name, definite, mode):
+    def gradient(column, w, row, index):
+        def f(*arguments):
+            return stx.compute(QUERIES[name](stx.inv(build(*arguments, definite)), *index))
+
+        if definite:
+            return jax.vjp(lambda c: f(c, None), column)[1](w)
+        return jax.vjp(f, column, row)[1](w)
+
+    return MODES[mode](gradient)
+
+
+def gradient(name, mode, column, w, row=None, at=()):
+    """The gradients by `column` and, for a general matrix, by `row`, for the cotangent w."""
+    mode = {False: "eager", True: "jit"}.get(mode, mode)
+    index = tuple(jnp.asarray(i) for i in at) if name == "entries" else ()
+    return shared_gradient(name, row is None, mode)(column, w, row, index)
+
+
+@cache
+def shared_derivative(name):
+    def run(arguments, tangents, index):
+        def f(column, row=None):
+            return stx.compute(QUERIES[name](stx.inv(build(column, row, row is None)), *index))
+
+        return jax.jvp(f, arguments, tangents)
+
+    return jax.jit(run)
+
+
+def derivative(name, arguments, tangents, at=()):
+    """The answer for these columns and its directional derivative."""
+    index = tuple(jnp.asarray(i) for i in at) if name == "entries" else ()
+    return shared_derivative(name)(arguments, tangents, index)
+
+
+# The programs of the default run. They cover each dtype, query and mode, and both kinds of
+# matrix. Cases that need another program are in the slow suite. A worker takes the next test
+# when it starts its last one, and this order keeps four workers busy until the end.
+HERMITIAN, GENERAL = True, False
+DEFAULT_PROGRAMS = (
+    (HERMITIAN, "logdet", "float32", 8, "eager"),
+    (HERMITIAN, "estimate", "float32", 8, "eager"),
+    (HERMITIAN, "entries", "float32", 8, "eager"),
+    (HERMITIAN, "entries", "float32", 8, "vmap"),
+    (HERMITIAN, "diagonal", "float32", 8, "jit"),
+    (GENERAL, "diagonal", "complex64", 8, "jit"),
+    (HERMITIAN, "entries", "complex128", 8, "jit"),
+    (HERMITIAN, "trace", "float32", 256, "jit"),
+    (HERMITIAN, "trace", "float64", 256, "jit"),
+)
+SHARED_CASES = []
+
+
+def shares_programs(*, diagonal="diagonal", **fixed):
+    """Leave the cases of a test to `test_program` and `test_other_program`.
+
+    Each of those runs all cases of one program, so that parallel workers never compile
+    it twice. `fixed` names the parts of the program that are not parameters, and `diagonal`
+    the query that a test means by that name.
+    """
+
+    def program(case):
+        case = {"definite": HERMITIAN, "name": "entries", "order": 8, **case, **fixed}
+        dtype = np.dtype(case.get("stored") or case["dtype"])
+        if case.get("complex_data"):
+            dtype = np.result_type(dtype, 1j)
+        mode = case.get("mode") or ("jit" if case.get("compiled") else "eager")
+        mode += "" if case.get("x64", True) else " without x64"
+        name = {"mixed": "entries", "diagonal": diagonal}.get(case["name"], case["name"])
+        return case["definite"], name, dtype.name, case["order"], mode
+
+    def collect(test):
+        SHARED_CASES.extend((program(case), test, case) for case in cases_of(test))
+        test.__test__ = False
+        return test
+
+    return collect
+
+
+BACKENDS = "numpy", "torch", "jax"
+BACKEND_CASES = []
+
+
+def shares_backend(*backends):
+    """Leave the cases of a test to `test_backend`, for these backends only.
+
+    One worker then imports each backend and compiles its operations.
+    """
+
+    def collect(test):
+        BACKEND_CASES.extend((backends, test, case) for case in cases_of(test))
+        test.__test__ = False
+        return test
+
+    return collect
+
+
+def cases_of(test):
+    """The arguments of each case of a parametrized test."""
+    axes = []
+    marks = (mark for mark in getattr(test, "pytestmark", ()) if mark.name == "parametrize")
+    for names, rows in (mark.args for mark in marks):
+        names = names.split(",") if isinstance(names, str) else names
+        rows = (getattr(row, "values", row) for row in rows)
+        axes.append([dict(zip(names, row if len(names) > 1 else (row,))) for row in rows])
+    for parts in product(*axes):
+        yield {name: value for part in parts for name, value in part.items()}
+
+
+def program_id(program):
+    return "-".join(map(str, ("hermitian" if program[0] else "general", *program[1:])))
+
+
+def run_cases(cases):
+    """Run every case, and report each one that fails."""
+    assert cases
+    failures = []
+    for test, case in cases:
+        try:
+            test(**case)
+        except Exception as error:
+            error.add_note(f"{test.__name__} with {case}")
+            failures.append(error)
+    if failures:
+        raise ExceptionGroup(f"{len(failures)} of {len(cases)} cases fail", failures)
+
+
+def run_program(program):
+    run_cases([(test, case) for key, test, case in SHARED_CASES if key == program])
+
+
+# JAX takes the longest. As the third test it is the first one of the second worker.
+@pytest.mark.parametrize("backend", BACKENDS, indirect=True)
+def test_backend(float64_backend):
+    run_cases(
+        [
+            (test, {"float64_backend": float64_backend, **case})
+            for backends, test, case in BACKEND_CASES
+            if float64_backend.name in backends
+        ]
+    )
+
+
+@shares_backend("torch")
+@pytest.mark.torch
+def test_torch_lag_gradient(float64_backend):
+    torch = pytest.importorskip("torch")
+    with stx.use_backend("torch"):
+        column = torch.tensor([5.0, 1.0, 0.5, 0.2], dtype=torch.float64, requires_grad=True)
+        value = stx.compute(stx.diagonal(stx.inv(stx.toeplitz(column, PD)), 1), limits=NO_DENSE)
+        actual = torch.autograd.grad(value.square().sum(), column)[0]
+        lag = torch.abs(torch.arange(4)[:, None] - torch.arange(4))
+        expected = torch.diagonal(torch.linalg.inv(column[lag]), 1).square().sum()
+        torch.testing.assert_close(actual, torch.autograd.grad(expected, column)[0])
+
+
+@pytest.mark.parametrize("program", DEFAULT_PROGRAMS, ids=program_id)
+def test_program(program):
+    run_program(program)
+
+
+def check_lags(backend, n, dtype, definite, turn, *, together=False):
+    """Plan the queries one by one, or together with a shared factorization."""
     convert = backend.array
     column, row, matrix = problem(n, dtype, definite)
     turned, turned_dense = TURNS[turn]
     inverse = turned(stx.inv(build(convert(column), convert(row), definite)))
     expected = turned_dense(np.linalg.inv(matrix))
-    for offset in sorted({0, 1, -2, n - 1, 1 - n, n, -n - 1}):
-        result = stx.results(stx.diagonal(inverse, offset), limits=NO_DENSE)
-        assert np.all(to_host_array(result.ok)), (offset, result)
-        np.testing.assert_allclose(
-            to_host_array(result.value), np.diagonal(expected, offset), rtol=1e-12, atol=1e-14
-        )
+    offsets = sorted({0, 1, -2, n - 1, 1 - n, n, -n - 1})
     rows, cols = (index.ravel() for index in np.indices((n, n)))
-    query = stx.entries(inverse, convert(rows), convert(cols))
-    result = stx.results(query, limits=NO_DENSE)
+    queries = [stx.diagonal(inverse, offset) for offset in offsets]
+    queries.append(stx.entries(inverse, convert(rows), convert(cols)))
+    if together:
+        *lags, result = stx.results(tuple(queries), limits=NO_DENSE)
+    else:
+        *lags, result = (stx.results(query, limits=NO_DENSE) for query in queries)
+    for offset, found in zip(offsets, lags, strict=True):
+        assert np.all(to_host_array(found.ok)), (offset, found)
+        np.testing.assert_allclose(
+            to_host_array(found.value), np.diagonal(expected, offset), rtol=1e-12, atol=1e-14
+        )
     assert np.all(to_host_array(result.ok)), result
     np.testing.assert_allclose(
         to_host_array(result.value), expected.ravel(), rtol=1e-12, atol=1e-14
@@ -78,9 +294,10 @@ def test_inverse_lags(float64_backend, n, dtype, definite, turn):
     check_lags(float64_backend, n, dtype, definite, turn)
 
 
+@shares_backend(*BACKENDS)
 @pytest.mark.parametrize(*representative_cases(*AXES, count=None))
 def test_inverse_lags_smoke(float64_backend, n, dtype, definite, turn):
-    check_lags(float64_backend, n, dtype, definite, turn)
+    check_lags(float64_backend, n, dtype, definite, turn, together=True)
 
 
 @pytest.mark.parametrize("definite,growth", ((True, 6), (False, 17)))
@@ -104,13 +321,13 @@ def statuses(column, row, definite, convert):
     inverse = stx.inv(build(convert(column), convert(row), definite))
     index = convert(np.array([0, 2])), convert(np.array([1, 0]))
     codes = []
-    for query in (
+    queries = (
         stx.diagonal(inverse),
         stx.diagonal(inverse, 1),
         stx.diagonal(inverse, -2),
         stx.entries(inverse, *index),
-    ):
-        result = stx.results(query, limits=NO_DENSE)
+    )
+    for result in stx.results(queries, limits=NO_DENSE):
         code = int(np.max(to_host_array(result.status)))
         if code:
             assert np.isnan(to_host_array(result.value)).all()
@@ -118,28 +335,32 @@ def statuses(column, row, definite, convert):
     return codes
 
 
+@shares_backend(*BACKENDS)
 def test_failures_are_reported(float64_backend):
     convert = float64_backend.array
-    singular = np.ones(4)
-    indefinite = np.array([1.0, 2.0, 0.0, 0.0])
+    # One order for all of them, so that each kind of matrix compiles once.
+    n = 24
+    singular = np.ones(n)
+    indefinite = np.r_[1.0, 2.0, np.zeros(n - 2)]
     violated = [int(stx.Status.VIOLATED)] * 4
     assert statuses(indefinite, indefinite, True, convert) == violated
     assert all(statuses(singular, singular, True, convert))
     assert all(statuses(singular, singular, False, convert))
     # A smooth covariance without noise is singular to working precision.
-    smooth = np.exp(-0.5 * (np.arange(24) / 6.0) ** 2)
+    smooth = np.exp(-0.5 * (np.arange(n) / 6.0) ** 2)
     assert all(statuses(smooth, smooth, True, convert))
     assert all(statuses(smooth, smooth, False, convert))
-    nonfinite = np.array([4.0, np.nan, 0.0, 0.0])
+    nonfinite = np.r_[4.0, np.nan, np.zeros(n - 2)]
     assert all(statuses(nonfinite, nonfinite, True, convert))
     # The formula divides by the corner of the inverse. It is zero for this
     # nonsingular permutation, so the answer must not be reported as valid.
-    corner = np.array([0.0, 1.0, 0.0, 0.0]), np.array([0.0, 0.0, 0.0, 1.0])
-    lag = np.arange(4)[:, None] - np.arange(4)
+    corner = np.eye(n)[1], np.eye(n)[n - 1]
+    lag = np.arange(n)[:, None] - np.arange(n)
     expected = np.linalg.inv(np.where(lag >= 0, corner[0][abs(lag)], corner[1][abs(lag)]))
-    for offset in (0, 1, -2):
-        query = stx.diagonal(stx.inv(build(convert(corner[0]), convert(corner[1]), False)), offset)
-        result = stx.results(query, limits=NO_DENSE)
+    inverse = stx.inv(build(convert(corner[0]), convert(corner[1]), False))
+    offsets = (0, 1, -2)
+    queries = tuple(stx.diagonal(inverse, offset) for offset in offsets)
+    for offset, result in zip(offsets, stx.results(queries, limits=NO_DENSE), strict=True):
         value = to_host_array(result.value)
         assert np.isnan(value).all() or np.allclose(value, np.diagonal(expected, offset))
 
@@ -166,6 +387,7 @@ def test_valid_answers_are_accurate():
     assert accepted >= 24
 
 
+@shares_backend(*BACKENDS)
 def test_out_of_range_coordinates_are_refused(float64_backend):
     convert = float64_backend.array
     column, row, _ = problem(5, float, True)
@@ -178,14 +400,16 @@ def test_out_of_range_coordinates_are_refused(float64_backend):
     assert np.all(to_host_array(result.status) == int(stx.Status.VIOLATED))
 
 
+@shares_programs()
+@pytest.mark.parametrize("compiled", (False, True))
+@pytest.mark.parametrize("name", ("diagonal", "upper", "lower", "entries"))
 @pytest.mark.parametrize("dtype", (float, complex))
 @pytest.mark.parametrize("definite", (True, False))
-def test_lag_derivatives(definite, dtype):
-    n = 7
+def test_lag_derivatives(definite, dtype, name, compiled):
+    n = 8
     column, row, _ = problem(n, dtype, definite, seed=4)
     column, row = jnp.asarray(column), jnp.asarray(row)
     rng = np.random.default_rng(9)
-    index = jnp.array([0, 3, 6]), jnp.array([5, 3, 1])
     lag = np.arange(n)[:, None] - np.arange(n)
 
     def dense_inverse(c):
@@ -196,43 +420,38 @@ def test_lag_derivatives(definite, dtype):
     def project(c):
         return jnp.concatenate((jnp.real(c[:1]) + 0 * c[:1], c[1:]))
 
-    def inverse(c):
-        return stx.inv(build(c, row, definite))
+    offset = {"diagonal": 0, "upper": 1, "lower": -2}.get(name)
+    reference = (
+        (lambda c: dense_inverse(c)[ENTRIES])
+        if name == "entries"
+        else (lambda c: jnp.diagonal(dense_inverse(c), offset))
+    )
 
-    cases = [
-        (
-            lambda c, h=h: stx.diagonal(inverse(c), h),
-            lambda c, h=h: jnp.diagonal(dense_inverse(c), h),
-        )
-        for h in (0, 2, -3)
-    ]
-    cases.append((lambda c: stx.entries(inverse(c), *index), lambda c: dense_inverse(c)[index]))
+    def expected(c):
+        return reference(project(c))
+
+    shape = expected(column).shape
+    weight = jnp.asarray(rng.normal(size=shape) + 1j * rng.normal(size=shape))
+
+    def loss(function):
+        return lambda c: jnp.real(jnp.sum(weight * function(c)))
+
+    rest = () if definite else (row,)
+    w = weight if dtype is complex else weight.real
+    np.testing.assert_allclose(
+        project(gradient(name, compiled, column, w, *rest, at=ENTRIES)[0]),
+        jax.jit(jax.grad(loss(expected)))(column),
+        rtol=1e-10,
+        atol=1e-12,
+    )
     tangent = jnp.asarray(problem(n, dtype, True, seed=5)[0])
-    for query, reference in cases:
-        shape = reference(column).shape
-        weight = jnp.asarray(rng.normal(size=shape) + 1j * rng.normal(size=shape))
-
-        def structured(c, query=query):
-            return stx.compute(query(project(c)), limits=NO_DENSE)
-
-        def loss(function, weight=weight):
-            return lambda c: jnp.real(jnp.sum(weight * function(c)))
-
-        def expected(c, reference=reference):
-            return reference(project(c))
-
-        np.testing.assert_allclose(
-            jax.jit(jax.grad(loss(structured)))(column),
-            jax.grad(loss(expected))(column),
-            rtol=1e-10,
-            atol=1e-12,
-        )
-        np.testing.assert_allclose(
-            jax.jvp(structured, (column,), (tangent,))[1],
-            jax.jvp(expected, (column,), (tangent,))[1],
-            rtol=1e-10,
-            atol=1e-12,
-        )
+    changes = (project(tangent), *(jnp.zeros_like(r) for r in rest))
+    np.testing.assert_allclose(
+        derivative(name, (column, *rest), changes, at=ENTRIES)[1],
+        jax.jit(lambda c, d: jax.jvp(expected, (c,), (d,))[1])(column, tangent),
+        rtol=1e-10,
+        atol=1e-12,
+    )
 
 
 def test_reverse_mode_has_no_column_loop():
@@ -244,22 +463,15 @@ def test_reverse_mode_has_no_column_loop():
             assert column_loops(plan._derivative_program("reverse")) == 0
 
 
-@pytest.mark.torch
-def test_torch_lag_gradient():
-    torch = pytest.importorskip("torch")
-    with stx.use_backend("torch"):
-        column = torch.tensor([5.0, 1.0, 0.5, 0.2], dtype=torch.float64, requires_grad=True)
-        value = stx.compute(stx.diagonal(stx.inv(stx.toeplitz(column, PD)), 1), limits=NO_DENSE)
-        actual = torch.autograd.grad(value.square().sum(), column)[0]
-        lag = torch.abs(torch.arange(4)[:, None] - torch.arange(4))
-        expected = torch.diagonal(torch.linalg.inv(column[lag]), 1).square().sum()
-        torch.testing.assert_close(actual, torch.autograd.grad(expected, column)[0])
-
-
+@shares_programs()
+@pytest.mark.parametrize("compiled", (False, True))
+@pytest.mark.parametrize("name", ("diagonal", "upper", "lower", "trace", "entries"))
 @pytest.mark.parametrize("dtype,exponent", (("f4", 15), ("f8", 120)))
 @pytest.mark.parametrize("complex_data", (False, True))
 @pytest.mark.parametrize("definite", (True, False))
-def test_derivatives_are_homogeneous_at_extreme_scales(definite, complex_data, dtype, exponent):
+def test_derivatives_are_homogeneous_at_extreme_scales(
+    definite, complex_data, dtype, exponent, name, compiled
+):
     """inv(c T) = inv(T) / c, so the derivative along c itself is minus the value. Both end
     columns of the inverse are representable there, while products of them are not."""
     column = np.array([2.0, 0.25, 0, 0, 0, 0, 0, 0])
@@ -267,34 +479,23 @@ def test_derivatives_are_homogeneous_at_extreme_scales(definite, complex_data, d
         column = column + 0.2j * np.eye(8)[1]
     signs = np.array([1, -0.5, -0.5, -0.5, -0.5, -0.5, -0.5, -0.5], dtype)
     stored = np.result_type(dtype, 1j) if complex_data else np.dtype(dtype)
-    queries = {
-        "diagonal": lambda t: stx.diagonal(stx.inv(t)),
-        "upper": lambda t: stx.diagonal(stx.inv(t), 1),
-        "lower": lambda t: stx.diagonal(stx.inv(t), -2),
-        "trace": lambda t: stx.trace(stx.inv(t)),
-        "entries": lambda t: stx.entries(stx.inv(t), np.array([0, 3]), np.array([2, 3])),
-    }
     tolerance = 400 * np.finfo(dtype).eps
     for power in (-exponent, 0, exponent):
         c = jnp.asarray((column * 10.0**power).astype(stored))
-        for name, build in queries.items():
-
-            def f(c, build=build):
-                t = stx.toeplitz(c, PD) if definite else stx.toeplitz(c, row=c * signs)
-                return stx.compute(build(t))
-
-            value, tangent = jax.jvp(f, (c,), (c,))
-            assert jnp.isfinite(value).all(), (name, power)
-            size = jnp.max(jnp.abs(value))
-            assert jnp.max(jnp.abs(tangent + value)) <= tolerance * size, (name, power)
-            # The pullback g of w satisfies Re Σ g c = Re Σ w ḟ, with ḟ = −f along c.
-            w = jnp.conj(value) / size
-            (gradient,) = jax.vjp(f, c)[1](w)
-            paired = jnp.sum((gradient * c).real) / size
-            expected = -jnp.sum(jnp.abs(w) ** 2)
-            assert abs(paired - expected) <= tolerance * abs(expected), (name, power)
+        arguments = (c,) if definite else (c, c * signs)
+        value, tangent = derivative(name, arguments, arguments, at=ENTRIES)
+        assert jnp.isfinite(value).all(), (name, power)
+        size = jnp.max(jnp.abs(value))
+        assert jnp.max(jnp.abs(tangent + value)) <= tolerance * size, (name, power)
+        # The pullback g of w satisfies Re Σ g c = Re Σ w ḟ, with ḟ = −f along c.
+        w = jnp.conj(value) / size
+        gradients = gradient(name, compiled, c, w, *arguments[1:], at=ENTRIES)
+        paired = sum(jnp.sum((g * x).real) for g, x in zip(gradients, arguments)) / size
+        expected = -jnp.sum(jnp.abs(w) ** 2)
+        assert abs(paired - expected) <= tolerance * abs(expected), (name, power)
 
 
+@shares_programs(name="logdet", stored="f4")
 @pytest.mark.parametrize("scale", (1e-20, 1.0, 1e18))
 def test_logdet_gradient_is_homogeneous_at_extreme_scales(scale):
     """log det(c T) = n log c + log det T, so the derivative along c itself is n."""
@@ -307,25 +508,27 @@ def test_logdet_gradient_is_homogeneous_at_extreme_scales(scale):
     np.testing.assert_allclose(jnp.sum(jax.grad(f)(c) * c), 8, rtol=1e-5)
 
 
-INVERSE_QUERIES = {
-    "diagonal": (lambda a: stx.diagonal(a), lambda m: np.diagonal(m)),
-    "upper": (lambda a: stx.diagonal(a, 1), lambda m: np.diagonal(m, 1)),
-    "lower": (lambda a: stx.diagonal(a, -2), lambda m: np.diagonal(m, -2)),
-    "trace": (lambda a: stx.trace(a), lambda m: np.trace(m)),
-    "entries": (
-        lambda a: stx.entries(a, np.array([0, 3]), np.array([2, 3])),
-        lambda m: m[np.array([0, 3]), np.array([2, 3])],
-    ),
+ENTRIES = np.array([0, 3, 1, 2, 4, 5, 6, 7]), np.array([2, 3, 0, 6, 4, 1, 7, 5])
+READ = {
+    "diagonal": lambda m: np.diagonal(m),
+    "upper": lambda m: np.diagonal(m, 1),
+    "lower": lambda m: np.diagonal(m, -2),
+    "trace": lambda m: np.trace(m),
+    "entries": lambda m: m[ENTRIES],
 }
 
 
-@pytest.mark.parametrize("name", INVERSE_QUERIES)
+@shares_programs()
+@pytest.mark.parametrize("compiled", (False, True))
+@pytest.mark.parametrize("name", READ)
 @pytest.mark.parametrize(
     "scale,dtype", ((1e18, "f4"), (1e-18, "f4"), (1e150, "f8"), (1e-150, "f8"))
 )
 @pytest.mark.parametrize("complex_data", (False, True))
 @pytest.mark.parametrize("definite", (True, False))
-def test_each_lag_derivative_at_extreme_scales(definite, complex_data, scale, dtype, name):
+def test_each_lag_derivative_at_extreme_scales(
+    definite, complex_data, scale, dtype, name, compiled
+):
     """Along one stored entry of t T the derivative is the one of T over t². It can be
     representable while terms of its sum are not, so each entry is checked on its own, in
     both directions. The exact answer comes from the dense inverse at unit scale."""
@@ -348,17 +551,15 @@ def test_each_lag_derivative_at_extreme_scales(definite, complex_data, scale, dt
         values = values if complex_data else values.real
         return jnp.asarray((values * scale).astype(stored))
 
-    query, read = INVERSE_QUERIES[name]
+    read = READ[name]
     inverse = np.linalg.inv(matrix(column, row))
     arguments = (store(column),) if definite else (store(column), store(row))
 
-    def f(column, row=None):
-        return stx.compute(query(stx.inv(build(column, row, definite))))
-
-    value, pullback = jax.vjp(f, *arguments)
+    push = partial(derivative, name, arguments, at=ENTRIES)
+    value = push(arguments)[0]
     weight = np.arange(1, value.size + 1).reshape(value.shape) / value.size
-    gradients = pullback(jnp.asarray(weight.astype(value.dtype)))
-    push = jax.jit(lambda *tangents: jax.jvp(f, arguments, tangents)[1])
+    w = jnp.asarray(weight.astype(value.dtype))
+    gradients = gradient(name, compiled, arguments[0], w, *arguments[1:], at=ENTRIES)
     expected, reverse, forward = [], [], []
     for side in range(len(arguments)):
         for k in range(side, n):
@@ -371,7 +572,8 @@ def test_each_lag_derivative_at_extreme_scales(definite, complex_data, scale, dt
                 # Rescale in double precision, one factor at a time.
                 g = complex(gradients[side][k]) * scale * scale
                 reverse.append((g * unit).real)
-                tangent = np.asarray(push(*map(store, sides[: len(arguments)])), complex)
+                tangents = tuple(map(store, sides[: len(arguments)]))
+                tangent = np.asarray(push(tangents)[1], complex)
                 forward.append(np.sum(weight * tangent).real * scale)
     expected, reverse, forward = map(np.array, (expected, reverse, forward))
     representable = np.abs(expected) > 4 * float(np.finfo(dtype).tiny) * scale * scale
@@ -383,42 +585,43 @@ def test_each_lag_derivative_at_extreme_scales(definite, complex_data, scale, dt
     np.testing.assert_allclose(forward, expected, rtol=0, atol=tolerance)
 
 
+@shares_programs(stored="f4")
 @pytest.mark.parametrize("x64", (False, True))
 @pytest.mark.parametrize("compiled", (False, True))
-def test_small_trace_gradient_entries_do_not_underflow(compiled, x64):
-    """The gradient entry along the third lag is 2.18e-38, a normal float32 number."""
+@pytest.mark.parametrize("name", ("trace", "diagonal"))
+def test_small_trace_gradient_entries_do_not_underflow(name, compiled, x64):
+    """The gradient entry along the third lag is 2.18e-38, a normal float32 number. The sum of
+    the diagonal has the same gradient."""
     with jax.enable_x64(x64):
         t = 1e18
         c = t * jnp.array([2.0, 0.25, 0, 0, 0, 0, 0, 0], jnp.float32)
 
-        def f(c):
-            return stx.compute(stx.trace(stx.inv(stx.toeplitz(c, PD))))
-
-        gradient = (jax.jit(jax.grad(f)) if compiled else jax.grad(f))(c)
+        w = jnp.ones(() if name == "trace" else 8, jnp.float32)
+        (found,) = gradient(name, compiled, c, w)
         for k, expected in ((1, 0.954910), (3, 0.021819829)):
             direction = t * jnp.eye(8, dtype=jnp.float32)[k]
-            forward = t * jax.jvp(f, (c,), (direction,))[1]
+            forward = t * jnp.sum(derivative(name, (c,), (direction,))[1])
             np.testing.assert_allclose(forward, expected, rtol=2e-6)
-            np.testing.assert_allclose(t * jnp.dot(gradient, direction), forward, rtol=2e-6)
+            np.testing.assert_allclose(t * jnp.dot(found, direction), forward, rtol=2e-6)
 
 
+# The sum of a query with these seeds, and the seeds.
 SUMMED_QUERIES = {
-    "trace": (lambda a: stx.trace(a), np.trace),
-    "diagonal": (lambda a: stx.diagonal(a), lambda m: np.sum(np.diagonal(m))),
-    "entries": (
-        lambda a: stx.entries(a, np.array([0, 1]), np.array([0, 1])),
-        lambda m: m[0, 0] + m[1, 1],
-    ),
+    "trace": (np.trace, np.ones(())),
+    "diagonal": (lambda m: np.sum(np.diagonal(m)), np.ones(8)),
+    "entries": (lambda m: m[0, 0] + m[1, 1], np.r_[1, 1, np.zeros(6)]),
 }
 
 
+@shares_programs()
+@pytest.mark.parametrize("compiled", (False, True))
 @pytest.mark.parametrize("name", SUMMED_QUERIES)
 @pytest.mark.parametrize(
     "scale,dtype", ((1e18, "f4"), (1e-18, "f4"), (1e150, "f8"), (1e-150, "f8"))
 )
 @pytest.mark.parametrize("complex_data", (False, True))
 @pytest.mark.parametrize("definite", (True, False))
-def test_gradients_with_scaled_cotangents(definite, complex_data, scale, dtype, name):
+def test_gradients_with_scaled_cotangents(definite, complex_data, scale, dtype, name, compiled):
     """The gradient of w q(inv(t T)) is w/t² times the one at t = 1. With w = t² it is of
     order one, while w times a positive power of t, or over one, can leave the range."""
     n = 8
@@ -436,11 +639,7 @@ def test_gradients_with_scaled_cotangents(definite, complex_data, scale, dtype, 
         jnp.asarray(((v if complex_data else v.real) * scale).astype(stored))
         for v in ((column,) if definite else (column, row))
     )
-    query, read = SUMMED_QUERIES[name]
-
-    def f(w, column, row=None):
-        value = stx.compute(query(stx.inv(build(column, row, definite))))
-        return jnp.sum((w * value).real)
+    read, ones = SUMMED_QUERIES[name]
 
     expected = []
     for side in range(len(arguments)):
@@ -456,35 +655,34 @@ def test_gradients_with_scaled_cotangents(definite, complex_data, scale, dtype, 
     expected = np.array(expected)
     if (definite, complex_data, name) == (True, False, "trace"):
         np.testing.assert_allclose(expected[1], 0.9549102, rtol=1e-6)
-    gradient = jax.grad(f, tuple(range(1, 1 + len(arguments))))
+
+    row = None if definite else arguments[1]
+    differentiate = partial(gradient, name, compiled, arguments[0], row=row, at=MAIN)
     tolerance = 200 * np.finfo(dtype).eps * np.max(np.abs(expected))
-    for differentiate in (gradient, jax.jit(gradient)):
-        for size in (1.0, 4.0, 0.125):
-            seed = jnp.asarray(size * scale**2, dtype)
-            actual = np.concatenate(differentiate(seed, *arguments))
-            if definite and complex_data:
-                # The promise makes the diagonal real, so only that part is defined.
-                actual[0] = actual[0].real
-            np.testing.assert_allclose(actual / size, expected, rtol=0, atol=tolerance)
-        for zero in differentiate(jnp.zeros((), dtype), *arguments):
-            assert not np.any(zero)
+    for size in (1.0, 4.0, 0.125):
+        actual = np.concatenate(differentiate(jnp.asarray(size * scale**2 * ones, stored)))
+        if definite and complex_data:
+            # The promise makes the diagonal real, so only that part is defined.
+            actual[0] = actual[0].real
+        np.testing.assert_allclose(actual / size, expected, rtol=0, atol=tolerance)
+    for zero in differentiate(jnp.zeros(ones.shape, stored)):
+        assert not np.any(zero)
 
 
+@shares_programs(stored="f4")
 @pytest.mark.parametrize("scale", (1e18, 1.0, 1e-18))
 def test_gradient_with_one_zero_cotangent(scale):
     """One seed is t² and the other is zero, so the zero must not set the scale."""
     c = jnp.asarray(np.array([2.0, 0.25, 0, 0, 0, 0, 0, 0]) * scale, jnp.float32)
-    unit = jnp.asarray(np.array([2.0, 0.25, 0, 0, 0, 0, 0, 0]))
+    unit = jnp.asarray(np.array([2.0, 0.25, 0, 0, 0, 0, 0, 0]), jnp.float32)
+    second = np.eye(8)[1]
 
-    def f(c):
-        index = np.array([0, 1])
-        return stx.compute(stx.entries(stx.inv(stx.toeplitz(c, PD)), index, index))
-
-    (actual,) = jax.vjp(f, c)[1](jnp.asarray([0, scale**2], jnp.float32))
-    (expected,) = jax.vjp(f, unit)[1](jnp.array([0.0, 1.0]))
+    (actual,) = gradient("entries", "eager", c, jnp.asarray(scale**2 * second, "f4"), at=MAIN)
+    (expected,) = gradient("entries", "eager", unit, jnp.asarray(second, "f4"), at=MAIN)
     np.testing.assert_allclose(actual, expected, rtol=0, atol=2e-5 * np.max(np.abs(expected)))
 
 
+@shares_programs()
 @pytest.mark.parametrize("compiled", (False, True))
 @pytest.mark.parametrize("complex_data", (False, True))
 @pytest.mark.parametrize(
@@ -505,42 +703,40 @@ def test_a_large_cotangent_keeps_a_small_one(scale, dtype, seeds, columns, compl
     stored = np.result_type(dtype, 1j) if complex_data else np.dtype(dtype)
     c = jnp.asarray((scale * np.eye(8)[0]).astype(stored))
 
-    def f(c):
-        rows = np.zeros(3, int)
-        return stx.compute(stx.entries(stx.inv(stx.toeplitz(c, PD)), rows, np.array(columns)))
-
-    def gradient(c, w):
-        return jax.vjp(f, c)[1](w)[0]
-
-    w = jnp.asarray(np.array(seeds).astype(stored))
-    actual = (jax.jit(gradient) if compiled else gradient)(c, w)
+    at = in_first_row(*columns)
+    w = jnp.asarray(np.r_[seeds, np.zeros(5)].astype(stored))
+    (actual,) = gradient("entries", compiled, c, w, at=at)
     np.testing.assert_allclose(actual[2], -seeds[2] / scale / scale, rtol=1e-5)
     direction = jnp.asarray((scale * np.eye(8)[2]).astype(stored))
-    forward = jax.jvp(f, (c,), (direction,))[1]
+    forward = derivative("entries", (c,), (direction,), at=at)[1]
     np.testing.assert_allclose(forward[2], -1 / scale, rtol=1e-6)
 
 
+def gradient_of_sum(name, compiled, column, seed, dtype):
+    """The gradient of the sum of a query times this seed, computed with this dtype."""
+    n = len(column)
+    w = jnp.full({"trace": (), "upper": n - 1}.get(name, n), seed, dtype)
+    return np.asarray(gradient(name, compiled, jnp.asarray(column, dtype), w)[0], float)
+
+
+@shares_programs(stored="f4", order=256)
+@pytest.mark.parametrize("compiled", (False, True))
 @pytest.mark.parametrize("name", ("diagonal", "trace"))
 @pytest.mark.parametrize("scale,seed", ((1e18, 1e36), (1e18, 1e4), (1e-18, 1e-36), (1.0, 1e-32)))
-def test_scaled_cotangents_at_a_large_order(scale, seed, name):
+def test_scaled_cotangents_at_a_large_order(scale, seed, name, compiled):
     """The gradient of a diagonal sums over the order, so a seed that fits by itself must
     also leave room for that sum. The reference is the same gradient in double precision."""
     n = 256
     column = np.r_[3.0, 0.9 * 0.6 ** np.arange(n - 1)]
-    query = INVERSE_QUERIES[name][0]
 
-    def gradient(dtype):
-        def f(c):
-            return seed * jnp.sum(stx.compute(query(stx.inv(stx.toeplitz(c, PD)))))
-
-        return np.asarray(jax.grad(f)(jnp.asarray(column * scale, dtype)), float)
-
-    expected = gradient(jnp.float64)
+    found = partial(gradient_of_sum, name, compiled, column * scale, seed)
+    expected = found(jnp.float64)
     np.testing.assert_allclose(
-        gradient(jnp.float32), expected, rtol=0, atol=2e-5 * np.max(np.abs(expected))
+        found(jnp.float32), expected, rtol=0, atol=2e-5 * np.max(np.abs(expected))
     )
 
 
+@shares_programs(order=256)
 @pytest.mark.parametrize("compiled", (False, True))
 @pytest.mark.parametrize("name", ("diagonal", "trace"))
 @pytest.mark.parametrize("complex_data", (False, True))
@@ -564,40 +760,32 @@ def test_cotangents_near_overflow_at_a_large_order(
     n = 256
     stored = np.result_type(dtype, 1j) if complex_data else np.dtype(dtype)
     c = jnp.asarray((scale * np.eye(n)[0]).astype(stored))
-    query = INVERSE_QUERIES[name][0]
-
-    def f(c):
-        value = jnp.sum(stx.compute(query(stx.inv(stx.toeplitz(c, PD)))))
-        return jnp.asarray(seed, dtype) * value.real
-
-    gradient = (jax.jit(jax.grad(f)) if compiled else jax.grad(f))(c)
+    w = jnp.asarray(np.full(() if name == "trace" else n, seed), stored)
+    (found,) = gradient(name, compiled, c, w)
     expected = -n * (seed / scale / scale)
-    np.testing.assert_allclose(gradient[0].real, expected, rtol=1e-5)
-    np.testing.assert_allclose(gradient[1:], 0, atol=1e-5 * abs(expected))
+    np.testing.assert_allclose(found[0].real, expected, rtol=1e-5)
+    np.testing.assert_allclose(found[1:], 0, atol=1e-5 * abs(expected))
     unit = jnp.asarray(np.eye(n)[0].astype(stored))
-    np.testing.assert_allclose(jax.jvp(f, (c,), (unit,))[1], expected, rtol=1e-5)
+    change = derivative(name, (c,), (unit,))[1]
+    forward = jnp.asarray(seed, dtype) * jnp.sum(change).real
+    np.testing.assert_allclose(forward, expected, rtol=1e-5)
 
 
+@shares_programs(stored="f4", order=256)
+@pytest.mark.parametrize("compiled", (False, True))
 @pytest.mark.parametrize("name", ("diagonal", "trace", "upper"))
-def test_cotangents_near_overflow_with_conditioning(name):
+def test_cotangents_near_overflow_with_conditioning(name, compiled):
     """At unit scale the inverse of this correlation matrix has norm 19, and the gradient
     contains it twice. The sums need room for that beyond the order."""
     column = 8 * 0.9 ** np.arange(256)
-    query = INVERSE_QUERIES[name][0]
-
-    def gradient(dtype):
-        def f(c):
-            value = jnp.sum(stx.compute(query(stx.inv(stx.toeplitz(c, PD)))))
-            return jnp.asarray(1e35, dtype) * value
-
-        return np.asarray(jax.grad(f)(jnp.asarray(column, dtype)), float)
-
-    expected = gradient(jnp.float64)
+    found = partial(gradient_of_sum, name, compiled, column, 1e35)
+    expected = found(jnp.float64)
     np.testing.assert_allclose(
-        gradient(jnp.float32), expected, rtol=0, atol=1e-3 * np.max(np.abs(expected))
+        found(jnp.float32), expected, rtol=0, atol=1e-3 * np.max(np.abs(expected))
     )
 
 
+@shares_programs()
 @pytest.mark.parametrize("compiled", (False, True))
 @pytest.mark.parametrize("complex_data", (False, True))
 @pytest.mark.parametrize(
@@ -624,26 +812,22 @@ def test_cotangents_near_both_ends_of_the_range(
     t = 2.0**scale
     c = jnp.asarray((t * np.eye(8)[0]).astype(stored))
 
-    def f(c):
-        rows = np.zeros(3, int)
-        return stx.compute(stx.entries(stx.inv(stx.toeplitz(c, PD)), rows, np.array(columns)))
-
-    def gradient(c, w):
-        return jax.vjp(f, c)[1](w)[0]
-
+    at = in_first_row(*columns)
     seeds = np.array(seeds)
-    actual = (jax.jit(gradient) if compiled else gradient)(c, jnp.asarray(seeds.astype(stored)))
+    w = jnp.asarray(np.r_[seeds, np.zeros(5)].astype(stored))
+    (actual,) = gradient("entries", compiled, c, w, at=at)
     for lag in range(3):
         total = float(np.sum(seeds[np.array(columns) == lag]))
         np.testing.assert_allclose(actual[lag], -total / t / t, rtol=1e-5)
     # The derivative along lag 2 agrees in both modes, also where the step is large.
     step = min(t / seeds[2] * t, 2.0**100)
     direction = jnp.asarray((step * np.eye(8)[2]).astype(stored))
-    forward = jax.jvp(f, (c,), (direction,))[1][2]
+    forward = derivative("entries", (c,), (direction,), at=at)[1][2]
     np.testing.assert_allclose(forward, -step / t / t, rtol=1e-5)
     np.testing.assert_allclose(jnp.dot(actual, direction), seeds[2] * (-step / t / t), rtol=1e-5)
 
 
+@shares_programs(name="diagonal", dtype="f4")
 @pytest.mark.parametrize("compiled", (False, True))
 @pytest.mark.parametrize("complex_data", (False, True))
 @pytest.mark.parametrize("definite", (True, False))
@@ -653,51 +837,42 @@ def test_diagonal_cotangents_near_both_ends_of_the_range(definite, complex_data,
     transforms, which round to a part in 10⁷ of the large seeds."""
     stored = np.complex64 if complex_data else np.float32
     unit = np.eye(8)[0].astype(stored)
-    arguments = (jnp.asarray(unit),) if definite else (jnp.asarray(unit), jnp.asarray(unit))
-
-    def gradient(w, *arguments):
-        def f(column, row=None):
-            return stx.compute(stx.diagonal(stx.inv(build(column, row, definite))))
-
-        return jax.vjp(f, *arguments)[1](w)[0]
-
+    unit = jnp.asarray(unit)
     small = np.zeros(8)
     small[2] = 2.0**-122
     large = np.zeros(8)
     large[:2] = 2.0**120, -(2.0**120)
-    run = jax.jit(gradient) if compiled else gradient
-    actual = run(jnp.asarray((large + small).astype(stored)), *arguments)
+    w = jnp.asarray((large + small).astype(stored))
+    actual = gradient("diagonal", compiled, unit, w, None if definite else unit)[0]
     rounding = 0 if definite else 1e-5 * 2.0**120
     np.testing.assert_allclose(actual[0], -(2.0**-122), rtol=1e-5, atol=rounding)
 
 
+@shares_programs(stored="f4")
 @pytest.mark.parametrize("compiled", (False, True))
 @pytest.mark.parametrize("definite", (True, False))
 @pytest.mark.parametrize("name", SUMMED_QUERIES)
 def test_gradients_with_zero_and_nonfinite_cotangents(name, definite, compiled):
     """A zero cotangent gives exact zeros at every scale, and NaN or infinity is reported."""
-    query = SUMMED_QUERIES[name][0]
 
-    def gradient(w, column, row):
-        def f(column):
-            return stx.compute(query(stx.inv(build(column, row, definite))))
-
-        value, pull = jax.vjp(f, column)
-        return pull(jnp.zeros_like(value).ravel().at[0].set(w).reshape(value.shape))[0]
-
-    run = jax.jit(gradient) if compiled else gradient
+    shape = SUMMED_QUERIES[name][1].shape
+    first = np.arange(8 if shape else 1).reshape(shape) == 0
     for scale in (1e18, 1.0, 1e-18):
-        column = jnp.asarray(scale * np.array([2.0, 0.25, 0.1, 0.05]), jnp.float32)
-        np.testing.assert_array_equal(run(jnp.float32(0), column, column), 0)
+        column = jnp.asarray(scale * np.array([2.0, 0.25, 0.1, 0.05, 0, 0, 0, 0]), jnp.float32)
+        row = None if definite else column
+        run = partial(gradient, name, compiled, column, row=row, at=MAIN)
+        np.testing.assert_array_equal(run(jnp.zeros(shape, jnp.float32))[0], 0)
         for seed in (np.nan, np.inf, -np.inf):
-            assert not np.isfinite(run(jnp.float32(seed), column, column)[0])
+            found = run(jnp.asarray(np.where(first, seed, 0), jnp.float32))[0]
+            assert not np.isfinite(found[0])
 
 
-def check_gradient(gradient, compiled, arguments, expected):
-    actual = (jax.jit(gradient) if compiled else gradient)(*arguments)
+def check_gradient(name, mode, arguments, expected, at=MAIN):
+    (actual,) = gradient(name, mode, *arguments, at=at)
     np.testing.assert_allclose(actual, expected, rtol=1e-5, atol=0)
 
 
+@shares_programs()
 @pytest.mark.parametrize("compiled", (False, True))
 @pytest.mark.parametrize("name", ("diagonal", "entries"))
 @pytest.mark.parametrize(
@@ -709,6 +884,8 @@ def check_gradient(gradient, compiled, arguments, expected):
         (-60, 54, "c8", 0.0),
         (-500, 510, "f8", 1.0),
         (-500, 510, "f8", 0.0),
+        (-500, 510, "c16", 1.0),
+        (-500, 510, "c16", 0.0),
         (0, 114, "f4", 0.0),
     ),
 )
@@ -719,43 +896,43 @@ def test_cotangents_that_cancel_across_ranges(scale, exponent, stored, last, nam
     t = 2.0**scale
     seeds = np.array([4, -1, -1, -1, -1, 0, 0, 0]) * 2.0 ** (exponent - 2)
     seeds[7] = last * t * t
-    index = np.arange(8)
-
-    def gradient(c, w):
-        def f(c):
-            inverse = stx.inv(stx.toeplitz(c, PD))
-            if name == "diagonal":
-                return stx.compute(stx.diagonal(inverse))
-            return stx.compute(stx.entries(inverse, index, index))
-
-        return jax.vjp(f, c)[1](w)[0]
-
     c = jnp.asarray((t * np.eye(8)[0]).astype(stored))
     w = jnp.asarray(seeds.astype(stored))
-    check_gradient(gradient, compiled, (c, w), -last * np.eye(8)[0])
+    check_gradient(name, compiled, (c, w), -last * np.eye(8)[0])
 
 
-def main_diagonal_gradient(name):
-    """The gradient of the main diagonal of an inverse, asked for as a diagonal or by entries."""
+@shares_programs(mode="untraced")
+@pytest.mark.parametrize("name", ("diagonal", "entries"))
+@pytest.mark.parametrize(
+    "scale,exponent,stored",
+    ((-60, 54, "f4"), (-60, 54, "c8"), (-500, 510, "f8"), (-500, 510, "c16")),
+)
+def test_stepwise_gradients_are_eager_ones(scale, exponent, stored, name):
+    """The eager cases here repeat a trace. Without one the gradient is the same."""
+    t = 2.0**scale
+    seeds = np.array([4, -1, -1, -1, -1, 0, 0, 0]) * 2.0 ** (exponent - 2)
+    seeds[7] = t * t
+    arguments = (
+        jnp.asarray((t * np.eye(8)[0]).astype(stored)),
+        jnp.asarray(seeds.astype(stored)),
+    )
+    check_gradient(name, "untraced", arguments, -np.eye(8)[0])
+    column = jnp.asarray((t * np.array([1, 0.25, 0, 0, 0, 0, 0, 0])).astype(stored))
+    w = jnp.asarray((t * t * np.arange(1, 9)).astype(stored))
+    (untraced,) = gradient(name, "untraced", column, w, at=MAIN)
+    (stepped,) = gradient(name, "eager", column, w, at=MAIN)
+    size = np.max(np.abs(untraced))
+    np.testing.assert_allclose(stepped, untraced, rtol=0, atol=4 * np.finfo(stored).eps * size)
 
-    def gradient(c, w):
-        def f(c):
-            inverse = stx.inv(stx.toeplitz(c, PD))
-            if name == "diagonal":
-                return stx.compute(stx.diagonal(inverse))
-            return stx.compute(stx.entries(inverse, np.arange(8), np.arange(8)))
 
-        return jax.vjp(f, c)[1](w)[0]
-
-    return gradient
-
-
+@shares_programs()
 @pytest.mark.parametrize("compiled", (False, True))
 @pytest.mark.parametrize("name", ("diagonal", "entries"))
 @pytest.mark.parametrize("last", (1.0, 0.0))
 @pytest.mark.parametrize("mantissa", (1.5, 1.1))
 @pytest.mark.parametrize(
-    "scale,exponent,stored", ((-60, 52, "f4"), (-60, 52, "c8"), (-500, 508, "f8"))
+    "scale,exponent,stored",
+    ((-60, 52, "f4"), (-60, 52, "c8"), (-500, 508, "f8"), (-500, 508, "c16")),
 )
 def test_cotangents_that_cancel_at_any_size(
     scale, exponent, stored, mantissa, last, name, compiled
@@ -769,9 +946,10 @@ def test_cotangents_that_cancel_at_any_size(
         jnp.asarray((t * np.eye(8)[0]).astype(stored)),
         jnp.asarray(seeds.astype(stored)),
     )
-    check_gradient(main_diagonal_gradient(name), compiled, arguments, -last * np.eye(8)[0])
+    check_gradient(name, compiled, arguments, -last * np.eye(8)[0])
 
 
+@shares_programs()
 @pytest.mark.parametrize("compiled", (False, True))
 @pytest.mark.parametrize("name", ("diagonal", "entries"))
 @pytest.mark.parametrize("position", (7, 5))
@@ -789,6 +967,7 @@ def test_cotangents_that_cancel_at_any_size(
         (0, -66, -100, "f4"),
         (0, -70, -100, "f4"),
         (-500, 508, 10, "f8"),
+        (-500, 508, 10, "c16"),
     ),
 )
 def test_a_small_cotangent_beside_large_ones_that_cancel(
@@ -803,9 +982,10 @@ def test_a_small_cotangent_beside_large_ones_that_cancel(
         jnp.asarray(seeds.astype(stored)),
     )
     expected = -(2.0 ** (small - 2 * scale)) * np.eye(8)[0]
-    check_gradient(main_diagonal_gradient(name), compiled, arguments, expected)
+    check_gradient(name, compiled, arguments, expected)
 
 
+@shares_programs(stored="f4")
 @pytest.mark.parametrize("compiled", (False, True))
 @pytest.mark.parametrize("name", ("diagonal", "entries"))
 def test_a_small_cotangent_with_a_finite_large_gradient(name, compiled):
@@ -815,22 +995,12 @@ def test_a_small_cotangent_with_a_finite_large_gradient(name, compiled):
     seeds = np.zeros(8)
     seeds[:3] = 2.0**127, -(2.0**127), 2.0**-40
     lag = 0 if name == "diagonal" else 2
-    cols = np.arange(8) if name == "diagonal" else np.array([0, 0, 2, 0, 0, 0, 0, 0])
-    rows = np.arange(8) if name == "diagonal" else np.zeros(8, int)
-
-    def gradient(c, w):
-        def f(c):
-            inverse = stx.inv(stx.toeplitz(c, PD))
-            if name == "diagonal":
-                return stx.compute(stx.diagonal(inverse))
-            return stx.compute(stx.entries(inverse, rows, cols))
-
-        return jax.vjp(f, c)[1](w)[0]
-
     arguments = c, jnp.asarray(seeds, jnp.float32)
-    check_gradient(gradient, compiled, arguments, -(2.0**120) * np.eye(8)[lag])
+    at = in_first_row(0, 0, 2)
+    check_gradient(name, compiled, arguments, -(2.0**120) * np.eye(8)[lag], at=at)
 
 
+@shares_programs(diagonal="upper", complex_data=True)
 @pytest.mark.parametrize("compiled", (False, True))
 @pytest.mark.parametrize("name", ("diagonal", "entries"))
 @pytest.mark.parametrize("swapped", (False, True))
@@ -841,89 +1011,67 @@ def test_parts_of_a_complex_cotangent_have_their_own_ranges(
     """At T = I the entry (0, 1) of the inverse has derivative -conj(dc) along the first lag.
     One part of its seed is near overflow and the other near underflow."""
     stored = np.result_type(dtype, 1j)
-    up = jnp.asarray(2.0**small, dtype)
-    sizes = jnp.asarray((2.0**large, 2.0**-small), dtype)
-
-    def loss(x):
-        step = x * up
-        c = jnp.asarray(np.eye(8)[0].astype(stored))
-        c = c.at[1].set(jax.lax.complex(step, jnp.zeros_like(step)) * (1 if swapped else 1j))
-        inverse = stx.inv(stx.toeplitz(c, PD))
-        if name == "diagonal":
-            y = stx.compute(stx.diagonal(inverse, 1))[0]
-        else:
-            y = stx.compute(stx.entries(inverse, np.array([0]), np.array([1])))[0]
-        if swapped:
-            return sizes[0] * y.imag + sizes[1] * y.real
-        return sizes[0] * y.real - sizes[1] * y.imag
-
-    x = jnp.zeros((), dtype)
-    np.testing.assert_allclose(jax.jvp(loss, (x,), (jnp.ones_like(x),))[1], -1, rtol=1e-5)
-    check_gradient(jax.grad(loss), compiled, (x,), -1)
+    c = jnp.asarray(np.eye(8)[0].astype(stored))
+    # The loss Re(w y) reads the part of y along the step by the small seed.
+    step = 2.0**small * (1 if swapped else 1j)
+    w = complex(2.0**-small, -(2.0**large)) if swapped else complex(2.0**large, 2.0**-small)
+    direction = jnp.asarray((step * np.eye(8)[1]).astype(stored))
+    query, count = ("upper", 7) if name == "diagonal" else (name, 8)
+    change = complex(derivative(query, (c,), (direction,), at=FIRST)[1][0])
+    np.testing.assert_allclose(w.real * change.real - w.imag * change.imag, -1, rtol=1e-5)
+    seeds = jnp.asarray((w * np.eye(count)[0]).astype(stored))
+    found = complex(gradient(query, compiled, c, seeds, at=FIRST)[0][1])
+    np.testing.assert_allclose(found.real * step.real - found.imag * step.imag, -1, rtol=1e-5)
 
 
+@shares_programs(definite=GENERAL, stored="c8")
 @pytest.mark.parametrize("compiled", (False, True))
 @pytest.mark.parametrize("name", ("trace", "diagonal", "entries"))
 def test_complex_cotangent_parts_of_a_general_inverse(name, compiled):
     """The gradient with a complex seed is the sum of those with its two parts alone."""
-    column = jnp.asarray([3.0, 0.5 + 0.2j, 0.1j, -0.2], jnp.complex64)
-    row = jnp.asarray([3.0, -0.4j, 0.3, 0.1 + 0.1j], jnp.complex64)
-    query = SUMMED_QUERIES[name][0]
+    column = jnp.asarray([3.0, 0.5 + 0.2j, 0.1j, -0.2, 0, 0, 0, 0], jnp.complex64)
+    row = jnp.asarray([3.0, -0.4j, 0.3, 0.1 + 0.1j, 0, 0, 0, 0], jnp.complex64)
 
-    def gradient(w, *arguments):
-        def f(column, row):
-            return stx.compute(query(stx.inv(stx.toeplitz(column, row=row))))
-
-        value, pull = jax.vjp(f, *arguments)
-        return jnp.concatenate(pull(jnp.full(value.shape, w, value.dtype)))
-
-    run = jax.jit(gradient) if compiled else gradient
-    unit = np.asarray(run(jnp.complex64(1), column, row))
-    turned = np.asarray(run(jnp.complex64(1j), column, row))
+    ones = SUMMED_QUERIES[name][1]
+    run = partial(gradient, name, compiled, column, row=row, at=MAIN)
+    unit = np.concatenate(run(jnp.asarray(ones, jnp.complex64)))
+    turned = np.concatenate(run(jnp.asarray(1j * ones, jnp.complex64)))
     np.testing.assert_allclose(turned, 1j * unit, atol=2e-6)
     for real, imaginary in ((2.0**110, 1.0), (1.0, 2.0**110), (2.0**-100, 1.0)):
-        seed = jnp.asarray(real + 1j * imaginary, jnp.complex64)
+        found = np.concatenate(run(jnp.asarray((real + 1j * imaginary) * ones, jnp.complex64)))
         size = max(real, imaginary)
         expected = (real * unit + imaginary * turned) / size
-        np.testing.assert_allclose(np.asarray(run(seed, column, row)) / size, expected, atol=2e-6)
+        np.testing.assert_allclose(found / size, expected, atol=2e-6)
 
 
+@shares_programs(name="estimate", stored="f4")
 @pytest.mark.parametrize("compiled", (False, True))
 def test_estimated_diagonal_cotangents_that_cancel_across_ranges(compiled):
     """For a multiple of the identity the estimate is exact, with any probes."""
     t = 2.0**-60
     seeds = np.array([4, -1, -1, -1, -1, 0, 0, 0]) * 2.0**52
     seeds[7] = t * t
-    for method in (stx.Hutchinson(1), stx.Hutchinson(1, inner_method=stx.CG())):
-
-        def gradient(c, w, method=method):
-            def f(c):
-                inverse = stx.inv(stx.toeplitz(c, PD))
-                return stx.compute(stx.diagonal(inverse, method=method, key=jax.random.key(0)))
-
-            return jax.vjp(f, c)[1](w)[0][:1]
-
-        c = jnp.asarray(t * np.eye(8)[0], jnp.float32)
-        check_gradient(gradient, compiled, (c, jnp.asarray(seeds, jnp.float32)), [-1])
+    arguments = jnp.asarray(t * np.eye(8)[0], jnp.float32), jnp.asarray(seeds, jnp.float32)
+    for name in ("estimate", "estimate by CG"):
+        (actual,) = gradient(name, compiled, *arguments)
+        np.testing.assert_allclose(actual[:1], [-1], rtol=1e-5, atol=0)
 
 
+@shares_programs(name="estimate", stored="f4")
+@pytest.mark.parametrize("compiled", (False, True))
 @pytest.mark.parametrize("scale,seed,expected", ((127, 0, 0.0), (-125, -124, -(2.0**126) / 1.7**2)))
-def test_estimated_diagonal_gradient_near_the_ends_of_the_range(scale, seed, expected):
+def test_estimated_diagonal_gradient_near_the_ends_of_the_range(scale, seed, expected, compiled):
     """The gradient -w/t² underflows to zero for a t close to overflow, and is finite for a
     t and a w close to underflow."""
-
-    def f(c):
-        inverse = stx.inv(stx.toeplitz(c, PD))
-        query = stx.diagonal(inverse, method=stx.Hutchinson(1), key=jax.random.key(0))
-        return stx.compute(query)
 
     c = jnp.asarray(1.7 * 2.0**scale * np.eye(8)[0], jnp.float32)
     w = jnp.asarray(2.0**seed * np.eye(8)[2], jnp.float32)
     # Only lag zero does not depend on the probe.
-    gradient = jax.vjp(f, c)[1](w)[0][0]
-    np.testing.assert_allclose(gradient, expected, rtol=1e-5, atol=1e-37)
+    found = gradient("estimate", compiled, c, w)[0][0]
+    np.testing.assert_allclose(found, expected, rtol=1e-5, atol=1e-37)
 
 
+@shares_programs(diagonal="upper")
 @pytest.mark.parametrize("compiled", (False, True))
 @pytest.mark.parametrize("name", ("diagonal", "entries"))
 @pytest.mark.parametrize(
@@ -933,60 +1081,58 @@ def test_a_large_real_part_keeps_a_small_imaginary_part(
     scale, large, small, stored, name, compiled
 ):
     """The real seeds cancel along lag one. The imaginary one must not take their scale."""
-    seeds = np.zeros(7, complex)
+    query, count = ("upper", 7) if name == "diagonal" else (name, 8)
+    seeds = np.zeros(count, complex)
     seeds[:2] = 2.0**large, -(2.0**large)
     seeds[6] = 2.0**small * 1j
-
-    def gradient(c, w):
-        def f(c):
-            inverse = stx.inv(stx.toeplitz(c, PD))
-            if name == "diagonal":
-                return stx.compute(stx.diagonal(inverse, 1))
-            return stx.compute(stx.entries(inverse, np.arange(7), np.arange(1, 8)))
-
-        return jax.vjp(f, c)[1](w)[0]
 
     arguments = (
         jnp.asarray((2.0**scale * np.eye(8)[0]).astype(stored)),
         jnp.asarray(seeds.astype(stored)),
     )
     expected = 2.0 ** (small - 2 * scale) * 1j * np.eye(8)[1]
-    check_gradient(gradient, compiled, arguments, expected)
+    check_gradient(query, compiled, arguments, expected, at=FIRST)
 
 
+@shares_programs()
 @pytest.mark.parametrize("compiled", (False, True))
 @pytest.mark.parametrize("name", ("diagonal", "entries"))
 @pytest.mark.parametrize("swapped", (False, True))
-def test_parts_of_a_cotangent_on_the_main_diagonal(swapped, name, compiled):
+@pytest.mark.parametrize(
+    "stored,scale,large,small", (("c8", -60, 124, -60), ("c16", -600, 1016, -460))
+)
+def test_parts_of_a_cotangent_on_the_main_diagonal(
+    stored, scale, large, small, swapped, name, compiled
+):
     """One part of the seeds cancels near overflow, and the other part is one small seed."""
-    large = np.array([4, -1, -1, -1, -1, 0, 0, 0]) * 2.0**124
-    small = 1.1234567 * 2.0**-60 * np.eye(8)[0]
-    seeds = small + 1j * large if swapped else large + 1j * small
+    cancelling = np.array([4, -1, -1, -1, -1, 0, 0, 0]) * 2.0**large
+    single = 1.1234567 * 2.0**small * np.eye(8)[0]
+    seeds = single + 1j * cancelling if swapped else cancelling + 1j * single
     arguments = (
-        jnp.asarray(2.0**-60 * np.eye(8)[0], jnp.complex64),
-        jnp.asarray(seeds, jnp.complex64),
+        jnp.asarray((2.0**scale * np.eye(8)[0]).astype(stored)),
+        jnp.asarray(seeds.astype(stored)),
     )
-    expected = -1.1234567 * 2.0**60 * (1 if swapped else 1j) * np.eye(8)[0]
-    check_gradient(main_diagonal_gradient(name), compiled, arguments, expected)
+    expected = -1.1234567 * 2.0 ** (small - 2 * scale) * (1 if swapped else 1j) * np.eye(8)[0]
+    check_gradient(name, compiled, arguments, expected)
 
 
+@shares_programs()
 @pytest.mark.parametrize("compiled", (False, True))
-def test_a_trace_cotangent_with_one_infinite_part(compiled):
-    """The real part of the gradient, 2^303, is infinite and the imaginary part is not."""
-
-    def gradient(c, w):
-        def f(c):
-            return stx.compute(stx.trace(stx.inv(stx.toeplitz(c, PD))))
-
-        return jax.vjp(f, c)[1](w)[0][0]
-
-    run = jax.jit(gradient) if compiled else gradient
-    c = jnp.asarray(2.0**-90 * np.eye(8)[0], jnp.complex64)
-    actual = run(c, jnp.asarray(2.0**120 + 2.0**-64 * 1j, jnp.complex64))
+@pytest.mark.parametrize("name", ("trace", "entries"))
+@pytest.mark.parametrize(
+    "stored,scale,large,small", (("c8", -90, 120, -64), ("c16", -660, 1000, -460))
+)
+def test_a_trace_cotangent_with_one_infinite_part(stored, scale, large, small, name, compiled):
+    """The gradient is -8 w/t². Its real part is infinite and its imaginary part is not. Equal
+    seeds of all diagonal entries give the gradient of the trace."""
+    c = jnp.asarray((2.0**scale * np.eye(8)[0]).astype(stored))
+    w = jnp.full(() if name == "trace" else 8, 2.0**large + 2.0**small * 1j, stored)
+    actual = gradient(name, compiled, c, w, at=MAIN)[0][0]
     assert np.isneginf(actual.real)
-    np.testing.assert_allclose(actual.imag, -(2.0**119), rtol=1e-5)
+    np.testing.assert_allclose(actual.imag, -(2.0 ** (small + 3 - 2 * scale)), rtol=1e-5)
 
 
+@shares_programs(stored="f4")
 @pytest.mark.parametrize("compiled", (False, True))
 @pytest.mark.parametrize(
     "name,scale,seeds,expected",
@@ -1011,9 +1157,21 @@ def test_large_cotangents_that_cancel_in_two_ranges(name, scale, seeds, expected
         jnp.asarray(2.0**scale * np.eye(8)[0], jnp.float32),
         jnp.asarray(np.array(seeds), jnp.float32),
     )
-    check_gradient(main_diagonal_gradient(name), compiled, arguments, expected * np.eye(8)[0])
+    check_gradient(name, compiled, arguments, expected * np.eye(8)[0])
 
 
+BATCH = 24
+
+
+def gradient_of_rows(name, c, seeds):
+    """The gradient for each row of seeds. One program maps over a batch of them."""
+    columns = jnp.tile(c, (BATCH, 1))
+    batches = np.split(seeds.astype(c.dtype), len(seeds) // BATCH)
+    runs = [gradient(name, "vmap", columns, jnp.asarray(w), at=MAIN)[0] for w in batches]
+    return np.concatenate(runs)
+
+
+@shares_programs(stored="f4", mode="vmap")
 @pytest.mark.parametrize("name", ("diagonal", "entries"))
 def test_order_of_cotangents_that_cancel_in_two_ranges(name):
     """No order of the seeds loses the small one."""
@@ -1021,12 +1179,12 @@ def test_order_of_cotangents_that_cancel_in_two_ranges(name):
     orders = np.array(list(permutations(large)))
     seeds = np.concatenate((orders, np.zeros((len(orders), 3))), axis=1)
     c = jnp.asarray(2.0**-60 * np.eye(8)[0], jnp.float32)
-    run = jax.jit(jax.vmap(main_diagonal_gradient(name), (None, 0)))
-    actual = run(c, jnp.asarray(seeds, jnp.float32))
+    actual = gradient_of_rows(name, c, seeds)
     expected = np.tile(-(2.0**80) * np.eye(8)[0], (len(orders), 1))
     np.testing.assert_allclose(actual, expected, rtol=1e-5, atol=0)
 
 
+@shares_programs()
 @pytest.mark.parametrize("mode", ("eager", "jit", "vmap"))
 @pytest.mark.parametrize("last", (1.0, 0.0))
 @pytest.mark.parametrize("name", ("diagonal", "entries", "mixed"))
@@ -1036,6 +1194,7 @@ def test_order_of_cotangents_that_cancel_in_two_ranges(name):
         (-60, (127, 100, -40), "f4"),
         (-60, (127, 100, -40), "c8"),
         (-500, (1023, 967, -480), "f8"),
+        (-500, (1023, 967, -480), "c16"),
     ),
 )
 def test_cotangents_that_cancel_across_two_groups(scale, exponents, stored, name, last, mode):
@@ -1046,26 +1205,19 @@ def test_cotangents_that_cancel_across_two_groups(scale, exponents, stored, name
     seeds[:2] = 2.0**first, -(2.0**first)
     seeds[2:5] = 2.0**second, -(2.0 ** (second - 1)), -(2.0 ** (second - 1))
     seeds[7] = last * 2.0**small
-    cols = np.arange(8) if name != "mixed" else np.array([0, 1, 1, 2, 3, 4, 5, 6])
-
-    def gradient(c, w):
-        def f(c):
-            inverse = stx.inv(stx.toeplitz(c, PD))
-            if name == "diagonal":
-                return stx.compute(stx.diagonal(inverse))
-            return stx.compute(stx.entries(inverse, np.arange(8), cols))
-
-        return jax.vjp(f, c)[1](w)[0]
+    at = (MAIN[0], np.array([0, 1, 1, 2, 3, 4, 5, 6])) if name == "mixed" else MAIN
 
     c = jnp.asarray((2.0**scale * np.eye(8)[0]).astype(stored))
     w = jnp.asarray(seeds.astype(stored))
     expected = -last * 2.0 ** (small - 2 * scale) * np.eye(8)[1 if name == "mixed" else 0]
     if mode == "vmap":
-        c, w, expected = c[None], w[None], expected[None]
-        gradient = jax.vmap(gradient)
-    check_gradient(gradient, mode != "eager", (c, w), expected)
+        c, w, expected = (np.tile(x, (BATCH, 1)) for x in (c, w, expected))
+        c, w = jnp.asarray(c), jnp.asarray(w)
+    query = "entries" if name == "mixed" else name
+    check_gradient(query, mode, (c, w), expected, at=at)
 
 
+@shares_programs(stored="f4", mode="vmap")
 @pytest.mark.parametrize("name", ("diagonal", "entries"))
 @pytest.mark.parametrize("tiers", (2, 3))
 def test_no_boundary_between_groups_of_cotangents_overflows(tiers, name):
@@ -1082,7 +1234,19 @@ def test_no_boundary_between_groups_of_cotangents_overflows(tiers, name):
         row[7] = small
         seeds += [row, *(rng.permutation(row) for _ in range(5))]
     c = jnp.asarray(2.0**-60 * np.eye(8)[0], jnp.float32)
-    run = jax.jit(jax.vmap(main_diagonal_gradient(name), (None, 0)))
-    actual = run(c, jnp.asarray(np.array(seeds), jnp.float32))
+    actual = gradient_of_rows(name, c, np.array(seeds))
     expected = np.tile(-small * 2.0**120 * np.eye(8)[0], (len(seeds), 1))
     np.testing.assert_allclose(actual, expected, rtol=1e-5, atol=0)
+
+
+OTHER_PROGRAMS = sorted({program for program, *_ in SHARED_CASES}.difference(DEFAULT_PROGRAMS))
+
+
+@pytest.mark.slow
+@pytest.mark.parametrize("program", OTHER_PROGRAMS, ids=program_id)
+def test_other_program(program):
+    try:
+        run_program(program)
+    finally:
+        # All these programs together can take more than 4 GB in each worker.
+        jax.clear_caches()
