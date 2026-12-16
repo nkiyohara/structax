@@ -314,6 +314,121 @@ def test_rounded_observations_that_disagree_are_unresolved():
         assert np.isnan(mean).all() and np.isnan(variance).all()
 
 
+CANCELLED = {
+    "factor": (np.ones((3, 1)), [[2.0**56, 1.0, -(2.0**56)]], 1.0, np.zeros(3), 1.0),
+    "precise factor": (np.ones((3, 1)), [[1e8, 1e-9, -1e8]], 1e-9, np.zeros(3), 1e-18),
+    "mean": (np.eye(3)[:, 1:2], [[2.0**56, 1.0, -(2.0**56)]], 1.0, np.ones(3), 1.0),
+    "product": (
+        stx.dense(np.array([[2.0**56, 2.0**56], [0.0, 1.0]]))
+        @ stx.dense(np.array([[1.0], [-1.0]])),
+        [[1.0, 1.0]],
+        1.0,
+        np.zeros(2),
+        1.0,
+    ),
+}
+
+
+def cancelled(b, h, y, mean, noise):
+    law = Gaussian.from_low_rank(b, mean=mean)
+    return law.condition(stx.dense(h), y, noise=noise)
+
+
+@pytest.mark.parametrize("compiled", [False, True])
+@pytest.mark.parametrize("case", CANCELLED)
+def test_cancellation_in_an_observation_is_unresolved(case, compiled):
+    """H B = 1 or H μ = 1 exactly, but the terms 2⁵⁶ − 2⁵⁶ absorb it in floating point."""
+    b, h, y, mean, noise = CANCELLED[case]
+
+    def evaluate(h, y, mean, noise):
+        posterior = cancelled(b, h, y, mean, noise)
+        answers = posterior.mean.results(), posterior.variance.results()
+        return tuple((answer.value, answer.status) for answer in answers)
+
+    evaluate = jax.jit(evaluate) if compiled else evaluate
+    for value, status in evaluate(np.array(h), np.array([y]), mean, noise):
+        assert status == Status.UNRESOLVED
+        assert np.isnan(value).all()
+
+
+def test_exact_zeros_do_not_count_as_cancellation(backend):
+    """Large entries of H and μ that meet only zeros leave the posterior resolved."""
+    h = np.array([[2.0**56, 1.0, 0.0]])
+    for b, mean, expected, variance in (
+        (np.eye(3)[:, 1:2], [0.0, 0.0, 2.0**56], [0, 0.5, 2.0**56], [0, 0.5, 0]),
+        (np.eye(3)[:, 2:], [0.0, 0.0, 0.0], [0, 0, 0], [0, 0, 1]),
+    ):
+        posterior = cancelled(
+            backend.array(b),
+            backend.array(h),
+            backend.array(np.ones(1)),
+            backend.array(np.array(mean)),
+            1.0,
+        )
+        assert_ok_value(posterior.mean.results(), expected, rtol=0, atol=1e-15)
+        assert_ok_value(posterior.variance.results(), variance, rtol=0, atol=1e-15)
+    # Here H B cancels exactly to zero, and its rounding error is far below the noise.
+    balanced = cancelled(
+        backend.array(np.ones((2, 1))),
+        backend.array(np.array([[1.0, -1.0]])),
+        backend.array(np.ones(1)),
+        backend.array(np.zeros(2)),
+        1.0,
+    )
+    assert_ok_value(balanced.mean.results(), [0, 0], rtol=0, atol=0)
+    assert_ok_value(balanced.variance.results(), [1, 1], rtol=0, atol=0)
+
+
+@pytest.mark.parametrize(
+    "observation",
+    [
+        lambda h: stx.dense(h.T).H,
+        lambda h: stx.sparse(h[0], np.zeros(3, int), np.arange(3), shape=(1, 3)),
+        lambda h: stx.dense(np.ones((1, 3))) @ stx.diag(h[0]),
+        lambda h: stx.dense(h * [1, 1, 0]) + stx.dense(h * [0, 0, 1]),
+        lambda h: stx.linear(lambda x: h @ x, (1, 3), np.float64, adjoint=lambda y: h.T @ y),
+    ],
+    ids=["adjoint", "sparse", "product", "sum", "action"],
+)
+def test_structured_observations_report_cancellation(observation):
+    with stx.use_backend("numpy"):
+        for scale, expected in ((2.0**56, Status.UNRESOLVED), (2.0, Status.OK)):
+            h = observation(np.array([[scale, 1.0, -scale]]))
+            posterior = Gaussian.from_low_rank(np.ones((3, 1))).condition(h, np.ones(1), noise=1.0)
+            answer = posterior.mean.results()
+            assert answer.status == expected
+            if expected == Status.OK:
+                np.testing.assert_allclose(answer.value, np.full(3, 0.5), rtol=1e-14)
+
+
+def test_cancellation_fails_one_channel_with_nan_derivatives():
+    b, h = jnp.eye(3)[:, 1:2], jnp.array([[2.0**56, 1.0, -(2.0**56)]])
+    y, mean = jnp.ones((1, 2)), jnp.array([[0.0, 1.0], [1.0, 1.0], [0.0, 1.0]])
+
+    def evaluate(y, mean):
+        return cancelled(b, h, y, mean, 1.0).mean()
+
+    def results(y, mean):
+        answer = cancelled(b, h, y, mean, 1.0).mean.results()
+        return answer.value, answer.status
+
+    for run in (results, jax.jit(results)):
+        value, status = run(y, mean)
+        assert status.tolist() == [Status.OK, Status.UNRESOLVED]
+        np.testing.assert_allclose(value, [[0, np.nan], [1, np.nan], [0, np.nan]], atol=1e-15)
+    y_bar, mean_bar = jax.grad(lambda *x: evaluate(*x).sum(), argnums=(0, 1))(y, mean)
+    np.testing.assert_allclose(y_bar, [[0.5, np.nan]], rtol=1e-14)
+    assert np.isfinite(mean_bar[:, 0]).all() and np.isnan(mean_bar[:, 1]).all()
+    _, tangent = jax.jvp(evaluate, (y, mean), (jnp.ones((1, 2)), jnp.zeros((3, 2))))
+    np.testing.assert_allclose(tangent, [[0, np.nan], [0.5, np.nan], [0, np.nan]], atol=1e-15)
+
+    def spread(factor):
+        return cancelled(factor, h, y[:, 0], jnp.zeros(3), 1.0).variance().sum()
+
+    assert np.isnan(jax.grad(spread)(jnp.ones((3, 1)))).all()
+    assert np.isnan(jax.jvp(spread, (jnp.ones((3, 1)),), (jnp.ones((3, 1)),))[1])
+
+
 def test_invalid_noise_reaches_the_posterior(backend):
     law = Gaussian.from_low_rank(backend.array(factor_of_rank(4, 2, 2)))
     observation = stx.dense(backend.array(np.ones((1, 4))))

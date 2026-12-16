@@ -274,9 +274,10 @@ digits left for their difference. The status is then `UNRESOLVED`. Center data w
 is far larger than its spread before you store it.
 
 `condition`, `marginal`, `pushforward` and `sample` work on singular laws.
-Conditioning with noise keeps the rank and the support. An observation can be so precise
-that rounding of $HB$ would change the posterior in the directions it leaves free; the
-posterior is then `UNRESOLVED`. `kl_divergence` needs
+Conditioning with noise keeps the rank and the support. The posterior is `UNRESOLVED`
+when rounding of $HB$ or $H\mu$ could change it. That happens when large terms of these
+products cancel, or when an observation is so precise that rounding would count as data
+in the directions it leaves free. `kl_divergence` needs
 two laws on the same support, since it is infinite otherwise. Different ranks raise
 `ValueError`. Supports of equal rank that differ are `VIOLATED`, and supports too ill
 conditioned to compare at the working precision are `UNRESOLVED`. `whiten` and

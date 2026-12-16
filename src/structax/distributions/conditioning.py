@@ -28,7 +28,7 @@ from ..operators import (
     selection,
 )
 from ..properties import assume, positive_semidefinite
-from ..queries import apply, dense_entries, solve, working_precision
+from ..queries import apply, dense_entries, diagonal, solve, working_precision
 from ..result import Diagnostics, Result, Status
 from ..rules import forms
 from ._common import (
@@ -42,7 +42,7 @@ from ._common import (
     _vector,
     _worst,
 )
-from ._support import AffineSupport, check_zero_image
+from ._support import AffineSupport, absolute_action, check_zero_image, row_lengths
 from .geometry import _geometry_root
 
 if TYPE_CHECKING:
@@ -146,6 +146,9 @@ def _condition_coordinates(
     therefore turned to the eigenbasis V of (H B)ᴴ N⁻¹ H B first, where each entry is
     rounded on the scale of its own row and column. B V is another factor of the same
     prior, so V is held constant in a derivative.
+
+    The products H B and H μ may already have cancelled. Their rounding errors are
+    bounded by ε |H| |B| and ε |H| |μ|, and a posterior that these can change is refused.
     """
     # Rounding in redundant columns would outweigh the support of a precise posterior.
     factor, parts = support.reduced(model._compute)
@@ -179,8 +182,17 @@ def _condition_coordinates(
     location = updated._parameter_result()
     checks = (innovation,)
     if width:
-        checks += _posterior_resolution(state, precision, image, weight, residual)
-    return _replace(updated, _parameter=_result(location.value, location, *checks))
+        unit = np.finfo(canonical_dtype(kernels.real(residual))).eps
+        rounding = (
+            unit * absolute_action(model._compute, observation, terms)
+            for terms in (
+                row_lengths(model._compute, support.factor),
+                kernels.abs(stop_gradient(mean.value)),
+            )
+        )
+        checks += _posterior_resolution(state, precision, image, weight, residual, *rounding)
+    location = _result(location.value, location, *checks, nan_derivatives=True)
+    return _replace(updated, _parameter=location)
 
 
 def _eigenbasis(matrix):
@@ -191,35 +203,49 @@ def _eigenbasis(matrix):
     return kernels.eigh(kernels.where(finite, matrix, eye))[1]
 
 
-def _posterior_resolution(state: Gaussian, precision, image, weight, residual):
+def _posterior_resolution(
+    state: Gaussian, precision, image, weight, residual, image_error, residual_error
+):
     """Decide whether rounding of the observed coordinates changes the posterior.
 
     With W the noise precision and A = W^½ H B V, rounding moves each column of A by
-    about δ = √n ε ‖A‖. A column of length s has posterior variance 1 / (1 + s²), which
-    then changes by the relative amount (2 s + δ) δ / (1 + s²), and the posterior mean
-    moves by δ / (1 + s²) times the weighted misfit. Accept the posterior when half of
-    the working digits survive, with the mean measured against its length and spread.
+    about δ, which is √n ε ‖A‖ for the turn by V and the weighted length of `image_error`
+    for the product H B. A column of length s has posterior variance 1 / (1 + s²), which
+    then changes by the relative amount (2 s + δ) δ / (1 + s²). The posterior mean moves
+    by δ / (1 + s²) times the weighted misfit, and by s / (1 + s²) times the weighted
+    length of `residual_error`. Accept the posterior when half of the working digits
+    survive, with the mean measured against its length and spread.
     """
     mean = state.mean.results()
     center, precision, image = map(stop_gradient, (mean.value, precision, image.matrix))
     misfit = stop_gradient(residual) - image @ center
-    weighted = state._compute(apply(weight, misfit))
+    weighted, levels = state._compute((apply(weight, misfit), diagonal(weight)))
+    # Rounding errors of different observations have unrelated signs.
+    deviations = kernels.sqrt(kernels.real(stop_gradient(levels.value)))
+    moved = column_norm(deviations * image_error)
+    if residual_error.ndim == 2:
+        deviations = deviations[:, None]
+    displaced = column_norm(deviations * residual_error)
     misfit = kernels.real(kernels.sum(kernels.conj(misfit) * weighted.value, axis=0))
     inverse_variance = kernels.real(kernels.diagonal(precision))
     squares = kernels.maximum(inverse_variance - 1, 0)
     unit = np.finfo(canonical_dtype(squares)).eps
-    change = sqrt(sum(image.shape)) * unit * kernels.sqrt(kernels.max(squares))
-    spread = kernels.max((2 * kernels.sqrt(squares) + change) * change / inverse_variance)
+    lengths = kernels.sqrt(squares)
+    change = sqrt(sum(image.shape)) * unit * kernels.max(lengths) + moved
+    spread = kernels.max((2 * lengths + change) * change / inverse_variance)
     shape = (-1,) + (1,) * (center.ndim - 1)
     inverse_variance = kernels.reshape(inverse_variance, shape=shape)
+    lengths = kernels.reshape(lengths, shape=shape)
     size = column_norm(center) + 1 / kernels.sqrt(inverse_variance)
-    shift = change * kernels.sqrt(kernels.maximum(misfit, 0)) / (inverse_variance * size)
+    shift = change * kernels.sqrt(kernels.maximum(misfit, 0)) + (lengths + change) * displaced
+    shift = shift / (inverse_variance * size)
     error = kernels.maximum(spread, kernels.max(shift, axis=0))
     ok = error <= sqrt(unit)
     status = kernels.where(ok, int(Status.OK), int(Status.UNRESOLVED))
     origin = "posterior of a precise observation"
     measured = kernels.where(ok, error, float("nan"))
-    return mean, weighted, Result(measured, status, Diagnostics(error, origin=origin))
+    levels = replace(levels, status=_worst(levels.status), status_axes=())
+    return mean, weighted, levels, Result(measured, status, Diagnostics(error, origin=origin))
 
 
 def _center_exact_prior(model: Gaussian, observation, basis, design, prior, rank):

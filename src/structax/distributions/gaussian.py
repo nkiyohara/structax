@@ -435,7 +435,12 @@ class Gaussian(PyTreeNode):
         for operator in operators_in(self.operator):
             for code in operator.stored_statuses:
                 status = kernels.maximum(status, _worst(code))
-        return _result(parameter.value, parameter, status=status)
+        return _result(
+            parameter.value,
+            parameter,
+            status=status,
+            nan_derivatives=self._support is not None,
+        )
 
     @domain_function
     def variance(self, *, key=None) -> Result[Any]:
@@ -452,7 +457,13 @@ class Gaussian(PyTreeNode):
         if stored_status is not None:
             status = kernels.maximum(status, stored_status)
         parts = (self._parameter,) if isinstance(self._parameter, Result) else ()
-        return _result(kernels.real(answer.value), answer, *parts, status=status)
+        return _result(
+            kernels.real(answer.value),
+            answer,
+            *parts,
+            status=status,
+            nan_derivatives=self._support is not None,
+        )
 
     @domain_function
     def expected_quadratic_form(

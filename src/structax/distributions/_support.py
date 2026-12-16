@@ -22,11 +22,19 @@ from ..backends import canonical_dtype, register_kinds
 from ..checks import column_norm, relation_tolerance
 from ..fields import PyTreeNode, static
 from ..operators import (
+    Dense,
+    Diagonal,
+    Identity,
     NullSpace,
     Operator,
+    Permutation,
     Product,
+    Selection,
+    Sparse,
+    Sum,
     Zero,
     dense,
+    diag,
     null_space,
     pinv,
     polar,
@@ -163,6 +171,53 @@ def _measurement(error, status, residual, scale, origin):
     return Result(
         value, status, Diagnostics(error, residual_norm=residual, rhs_norm=scale, origin=origin)
     )
+
+
+def absolute_action(compute, operator, lengths):
+    """A bound |A| v on the terms that each entry of A x adds, for |x| ≤ v.
+
+    Rounding of A x is about ε |A| |x|, however far its terms cancel. A product or sum
+    is bounded through its parts, because its own entries may already have cancelled.
+    Other structures use a norm, which only makes the bound larger.
+    """
+    lengths = stop_gradient(lengths)
+    if isinstance(operator, Product):
+        for part in reversed(operator.factors):
+            lengths = absolute_action(compute, part, lengths)
+        return lengths
+    if isinstance(operator, Sum):
+        return sum(
+            abs(stop_gradient(weight) if hasattr(weight, "dtype") else weight)
+            * absolute_action(compute, term, lengths)
+            for weight, term in zip(operator.weights, operator.terms, strict=True)
+        )
+    if isinstance(operator, Dense):
+        entries = operator.in_orientation(operator.matrix)
+        operator = dense(kernels.abs(stop_gradient(entries)))
+    elif isinstance(operator, Diagonal):
+        operator = diag(kernels.abs(stop_gradient(operator.values)))
+    elif isinstance(operator, Sparse):
+        values = kernels.abs(stop_gradient(operator.values))
+        operator = replace(operator, values=values, properties=frozenset())
+    elif not isinstance(operator, (Identity, Permutation, Selection, Zero)):
+        bound = operator.norm_bound()
+        if bound is None:
+            entries = compute(dense_entries(operator)).value
+            operator = dense(kernels.abs(stop_gradient(entries)))
+        else:
+            ones = kernels.ones((operator.shape[0],), dtype=lengths.dtype, like=lengths)
+            length = stop_gradient(bound) * column_norm(lengths)
+            return ones * length if lengths.ndim == 1 else ones[:, None] * length
+    return stop_gradient(compute(apply(operator, lengths)).value)
+
+
+def row_lengths(compute, factor):
+    """A bound on the norm of each row of a factor, and on the parts it is built from."""
+    *leading, last = factor.factors if isinstance(factor, Product) else (factor,)
+    lengths = column_norm(_adjoint(stop_gradient(compute(dense_entries(last)).value)))
+    for part in reversed(leading):
+        lengths = absolute_action(compute, part, lengths)
+    return lengths
 
 
 def equal_supports(compute, first: AffineSupport, second: AffineSupport):
