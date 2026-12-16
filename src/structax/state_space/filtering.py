@@ -10,7 +10,7 @@ from .._domain import adjoint as _adjoint
 from ..backends import array_dtype, register_kinds
 from ..families.lti_state_space.algorithms import time_scan
 from ..fields import PyTreeNode
-from ._numerics import Observations, _eye, _mv, _pd, _result
+from ._numerics import Observations, _eye, _mv, _pd, _result, variance_status
 from .parallel import parallel_filter
 
 
@@ -21,12 +21,16 @@ class FilteringState(PyTreeNode):
     Attributes:
         means: E[x[t] | y[0..t]], of shape ``(T, d)``.
         covariances: Cov(x[t] | y[0..t]), of shape ``(T, d, d)``.
+        predicted_means: Optional E[x[t] | y[:t]], including the prior.
+        predicted_covariances: Optional Cov(x[t] | y[:t]).
         log_likelihood: The exact marginal log density log p(y) of all observations.
     """
 
     means: Any
     covariances: Any
     log_likelihood: Any
+    predicted_means: Any = None
+    predicted_covariances: Any = None
 
 
 register_kinds(FilteringState)
@@ -40,8 +44,10 @@ class _Update(NamedTuple):
     projection: Any = None
 
 
-def filter_observations(data: Observations, *, parallel, limits, rules, verify_residuals):
-    f, q, h, r, mean, p, y, mask, status = data
+def filter_observations(
+    data: Observations, *, parallel, return_predictions, limits, rules, verify_residuals
+):
+    f, q, h, r, mean, p, y, mask, status, offset, _ = data
     xp = array_namespace(f)
     unit = _eye(p)
     is_complex = array_dtype(f).kind == "c"
@@ -68,24 +74,43 @@ def filter_observations(data: Observations, *, parallel, limits, rules, verify_r
         quadratic = xp.real(xp.sum(residual.conj() * solved[..., d], axis=-1))
         return _Update(mu, cov, code, likelihood_term=determinant + quadratic)
 
+    predicted_mean = predicted_cov = None
     if parallel:
-        filtered, covariances, terms, status = parallel_filter(
+        filtered, covariances, terms, status, prior_mean, prior_cov = parallel_filter(
             data, update, limits=limits, rules=rules, verify_residuals=verify_residuals
         )
+        if return_predictions:
+            predicted_mean, predicted_cov = prior_mean, prior_cov
     else:
         transitions = xp.concat((unit[None], f), axis=0)
         noises = xp.concat((xp.zeros_like(p[None]), q), axis=0)
 
+        rows: tuple[Any, ...] = (transitions, noises, h, r, y)
+        if offset is not None:
+            rows += (xp.concat((xp.zeros_like(mean[None]), offset), axis=0),)
+
         def step(carry, row):
             m, c = carry
-            a, noise, hi, ri, yi = row
-            posterior = update(_mv(a, m), a @ c @ _adjoint(a) + noise, hi, ri, yi)
+            a, noise, hi, ri, yi = row[:5]
+            prior = _mv(a, m)
+            if offset is not None:
+                prior = prior + row[5]
+            variance = a @ c @ _adjoint(a) + noise
+            posterior = update(prior, variance, hi, ri, yi)
             state = posterior.mean, posterior.covariance
-            return state, (*state, posterior.likelihood_term, posterior.status)
+            outputs = (*state, posterior.likelihood_term, posterior.status)
+            return state, (*outputs, prior, variance) if return_predictions else outputs
 
-        _, (filtered, covariances, terms, codes) = time_scan(
-            step, (mean, p), (transitions, noises, h, r, y)
-        )
+        _, outputs = time_scan(step, (mean, p), rows)
+        filtered, covariances, terms, codes = outputs[:4]
+        if return_predictions:
+            predicted_mean, predicted_cov = outputs[4:]
         status = xp.maximum(status, xp.max(codes))
+    if offset is not None:
+        status = variance_status(status, covariances)
+        if return_predictions:
+            status = variance_status(status, predicted_cov)
     likelihood = -scale * (xp.sum(terms) + xp.sum(mask) * logbase)
-    return _result(FilteringState(filtered, covariances, likelihood), status)
+    return _result(
+        FilteringState(filtered, covariances, likelihood, predicted_mean, predicted_cov), status
+    )

@@ -199,6 +199,33 @@ at strictly increasing sample times with `van_loan_step`. Every plan inside hono
 model's `limits` and `rules`. The [Kalman smoothing example](../examples/kalman-smoothing.md)
 works through a larger model.
 
+### Correlated process and observation noise
+
+Pass `cross_covariance=S` to pair the noise in $y_t$ with the increment leading
+to $x_{t+1}$. The block $S_t=\mathbb E[w_t v_t^{\mathsf H}]$ has shape `(d, m)`
+and follows the time convention for $F$. Different times remain independent.
+For `from_continuous`, supply the covariance of each discretized increment with
+the measurement noise at the start of its interval.
+
+Conditioning on $y_t$ gives the next state an affine transition. With
+$B_t=S_t R_t^{-1}$, its mean given $x_t,y_t$ and its covariance are
+
+$$
+(F_t-B_t H_t)x_t+B_t y_t,\qquad Q_t-B_t S_t^{\mathsf H}.
+$$
+
+Both filters use this transition. The backward information scan can smooth even
+when the conditional process noise is singular. For missing data, only observed
+coordinates enter the regression. The full joint noise must still be positive
+semidefinite, and $R_t$ must be positive definite. A failed check gives a non-OK
+status and NaNs. Omitting `cross_covariance` or passing the literal `0` keeps
+the independent-noise computation.
+
+Use `filter(y, return_predictions=True)` to get `predicted_means` and
+`predicted_covariances` conditional on `y[:t]` at each index `t`. The first
+prediction is the initial law. The usual `means` and `covariances` include
+the observation at that index.
+
 ## Lyapunov and Riccati equations
 
 `structax.riccati` solves the matrix equations of linear control. The residual of each

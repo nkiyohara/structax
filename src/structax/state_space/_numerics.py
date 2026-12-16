@@ -4,7 +4,7 @@ from typing import Any, NamedTuple
 
 from array_api_compat import array_namespace
 
-from .._domain import eye_like
+from .._domain import adjoint, eye_like, pd_status, stop_gradient
 from ..api import batch
 from ..api import results as execute_results
 from ..backends import array_dtype, native_backend_of
@@ -25,6 +25,8 @@ class Observations(NamedTuple):
     values: Any
     mask: Any
     status: Any
+    offset: Any = None
+    regression: Any = None
 
 
 def _mv(a, b):
@@ -68,3 +70,26 @@ def _pd(a, rhs, limits, rules, verify_residuals, *, per_step=False):
     if not per_step:
         status = xp.max(status)
     return solved.value, determinant.value, status
+
+
+def variance_status(status, covariance):
+    """Cancellation in a backward or parallel update must not yield negative variances."""
+    xp = array_namespace(covariance)
+    valid = xp.all(xp.real(xp.linalg.diagonal(covariance)) >= 0)
+    return xp.maximum(status, xp.where(valid, 0, int(Status.UNRESOLVED)))
+
+
+def conditional_noise(q, r, s, *, limits, rules, verify_residuals):
+    """Regress w on v and certify the Schur complement before using it."""
+    xp = array_namespace(q)
+    solved, _, status = _pd(r, adjoint(s), limits, rules, verify_residuals)
+    regression = adjoint(solved)
+    residual = q - regression @ adjoint(s)
+    status = xp.maximum(status, xp.max(pd_status(residual, positive=False)))
+    residual = (residual + adjoint(residual)) / 2
+    # The general PSD check allows rounding error. Never accept a negative
+    # conditional variance, even inside that tolerance.
+    safe = xp.where(status == 0, stop_gradient(residual), _eye(q))
+    negative = xp.any(xp.linalg.eigvalsh(safe) < 0)
+    status = xp.where(negative, int(Status.UNRESOLVED), status)
+    return regression, residual, status

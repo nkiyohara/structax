@@ -22,7 +22,7 @@ from ..properties import positive_definite
 from ..queries import dense_entries, sample, solve
 from ..result import Diagnostics, Result, Status
 from ..rules import Rules
-from ._numerics import Observations, _eye, _field_array, _result
+from ._numerics import Observations, _eye, _field_array, _mv, _result, conditional_noise
 from .bridging import BridgeState, condition_endpoints
 from .discretize import _discretize
 from .filtering import FilteringState, filter_observations
@@ -74,6 +74,8 @@ class LinearGaussianStateSpace(PyTreeNode):
         initial_covariance: P₀, of shape ``(d, d)``. Defaults to the identity.
             For stable time-invariant dynamics, ``"stationary"`` uses the
             infinite-time covariance.
+        cross_covariance: Cov(w[t], v[t]), shape ``(d, m)`` or with the transition
+            time axis. For continuous models w is the discretized increment.
         limits: Resource limits applied to every constituent plan.
         rules: The rules every constituent plan may use.
 
@@ -97,6 +99,7 @@ class LinearGaussianStateSpace(PyTreeNode):
     observation_noise: Any
     initial_mean: Any
     initial_covariance: Any
+    cross_covariance: Any
     limits: Limits = static(default=Limits())
     errors: Literal["nan", "raise"] = static(default="nan")
     verify_residuals: bool = static(default=True)
@@ -113,6 +116,7 @@ class LinearGaussianStateSpace(PyTreeNode):
         initial_mean: Array | None = None,
         initial_covariance: Array | Operator | Literal["stationary"] | None = None,
         *,
+        cross_covariance: Array | Operator | Literal[0] | None = None,
         limits: Limits | None = None,
         rules: Rules | None = None,
         errors: Literal["nan", "raise"] = "nan",
@@ -142,6 +146,10 @@ class LinearGaussianStateSpace(PyTreeNode):
             form_entries(a)
             for a in (transitions, process_noise, observation_matrices, observation_noise)
         ]
+        if type(cross_covariance) in (int, float) and cross_covariance == 0:
+            cross_covariance = None
+        if cross_covariance is not None:
+            values.append(form_entries(cross_covariance))
         initial_covariance = form_entries(initial_covariance)
         if isinstance(initial_covariance, str):
             if initial_covariance != "stationary":
@@ -162,6 +170,7 @@ class LinearGaussianStateSpace(PyTreeNode):
             *(a.dtype for a in (initial_mean, initial_covariance) if a is not None),
         )
         values = [xp.astype(a, dtype) for a in values]
+        cross = values.pop() if cross_covariance is not None else None
         f, q, h, r = values
         d, m = f.shape[-1], h.shape[-2]
         if (
@@ -194,14 +203,17 @@ class LinearGaussianStateSpace(PyTreeNode):
             )
         if mean.shape != (d,) or cov.shape != (d, d):
             raise ValueError("initial_mean and initial_covariance must have shapes (d,) and (d,d)")
+        if cross is not None and cross.shape[-2:] != (d, m):
+            raise ValueError("cross_covariance must have trailing shape (d, m)")
+        dynamics = (f, q) if cross is None else (f, q, cross)
         lengths = [a.shape[0] for a in (h, r) if a.ndim == 3]
         length = (
-            lengths[0] if lengths else next((a.shape[0] + 1 for a in (f, q) if a.ndim == 3), None)
+            lengths[0] if lengths else next((a.shape[0] + 1 for a in dynamics if a.ndim == 3), None)
         )
         if length is not None:
             if length < 1 or any(n != length for n in lengths):
                 raise ValueError("inconsistent or empty observation time axes")
-            for a in (f, q):
+            for a in dynamics:
                 if a.ndim == 3 and a.shape[0] not in (length - 1, length):
                     raise ValueError("transition time axes must have T-1 or T entries")
         for name, value in zip(
@@ -211,6 +223,7 @@ class LinearGaussianStateSpace(PyTreeNode):
         ):
             object.__setattr__(self, name, value)
         for name, value in {
+            "cross_covariance": cross,
             "initial_mean": mean,
             "initial_covariance": cov,
             "limits": limits,
@@ -243,6 +256,7 @@ class LinearGaussianStateSpace(PyTreeNode):
         initial_mean: Array | None = None,
         initial_covariance: Array | Literal["stationary"] | None = None,
         *,
+        cross_covariance: Array | Operator | Literal[0] | None = None,
         limits: Limits | None = None,
         rules: Rules | None = None,
         errors: Literal["nan", "raise"] = "nan",
@@ -259,6 +273,8 @@ class LinearGaussianStateSpace(PyTreeNode):
             times: Strictly increasing, finite real observation times, of length T.
             observation_matrices: H, as for the constructor.
             observation_noise: R, as for the constructor.
+            cross_covariance: Covariance of the interval increment with observation
+                noise at its left endpoint, as for the discrete constructor.
             initial_mean: m₀ at the first time. Defaults to zero.
             initial_covariance: P₀ at the first time. Defaults to the identity.
             limits: Resource limits applied to every constituent plan.
@@ -318,6 +334,7 @@ class LinearGaussianStateSpace(PyTreeNode):
             verify_residuals=verify_residuals,
             limits=limits,
             rules=rules,
+            cross_covariance=cross_covariance,
         )
         status = xp.astype(xp.maximum(model._time_status, status), xp.int32)
         object.__setattr__(model, "_time_status", status)
@@ -350,7 +367,19 @@ class LinearGaussianStateSpace(PyTreeNode):
             for a, size in ((f, length - 1), (q, length - 1), (h, length), (r, length))
         )
 
-    def _prepare(self, y, mask):
+    def _cross(self, length):
+        s = self.cross_covariance
+        if s is None:
+            return None
+        if s.ndim == 2:
+            return array_namespace(s).broadcast_to(s, (length - 1, *s.shape))
+        if s.shape[0] == length:
+            return s[1:]
+        if s.shape[0] != length - 1:
+            raise ValueError("cross_covariance time axis must match the transitions")
+        return s
+
+    def _prepare(self, y, mask, *, sampling=False):
         xp = array_namespace(self.transitions)
         y = _field_array(xp, y, self.transitions)
         if y.ndim != 2 or y.shape[0] < 1 or y.shape[1] != self.observation_matrices.shape[-2]:
@@ -390,6 +419,24 @@ class LinearGaussianStateSpace(PyTreeNode):
                 (r_raw, length),
             )
         )
+        regression = offset = None
+        s = self._cross(length)
+        if s is not None and length > 1:
+
+            def reduce_noise(r, s, status):
+                regression, residual, code = conditional_noise(
+                    q,
+                    xp.where(status == 0, r[:-1], _eye(r)),
+                    xp.where(status == 0, s, 0),
+                    limits=self.limits,
+                    rules=self.rules,
+                    verify_residuals=self.verify_residuals,
+                )
+                return regression, residual, xp.maximum(status, code)
+
+            # Check the full model even if a mask would hide a bad coordinate.
+            status = xp.maximum(status, xp.where(xp.all(xp.isfinite(s)), 0, int(Status.UNRESOLVED)))
+            regression, residual, status = reduce_noise(r, s, status)
         if has_mask:
             # Missing coordinates become independent unit-variance dummy variables.
             # Their determinant is one and their density dimension is excluded below.
@@ -399,19 +446,30 @@ class LinearGaussianStateSpace(PyTreeNode):
                 xp.where(mask[..., :, None] & mask[..., None, :], r, 0)
                 + _eye(r) * xp.astype(~mask, r.dtype)[..., None, :]
             )
+        if regression is not None:
+            if has_mask:
+                regression, residual, status = reduce_noise(
+                    r, xp.where(mask[:-1, None, :], s, 0), status
+                )
+            q = residual
+            if not sampling:
+                # x[t+1] | x[t], y[t] has an affine mean and independent noise.
+                f = f - regression @ h[:-1]
+                offset = xp.where(status == 0, _mv(regression, y[:-1]), 0)
         # Invalid models retain their status; safe operands prevent eager LAPACK
         # exceptions. These placeholders can never escape as a successful value.
         good = status == 0
         f, h, y = (xp.where(good, a, xp.zeros_like(a)) for a in (f, h, y))
         q, r, p = (xp.where(good, a, _eye(a)) for a in (q, r, self.initial_covariance))
         mean = xp.where(good, self.initial_mean, xp.zeros_like(self.initial_mean))
-        return Observations(f, q, h, r, mean, p, y, mask, status)
+        return Observations(f, q, h, r, mean, p, y, mask, status, offset, regression)
 
     @domain_function
     def smooth(self, y: Array, *, mask: Array | None = None) -> Result[SmoothingState]:
-        """Exact smoothed moments and log p(y), from one joint precision plan.
+        """Exact smoothed moments and log p(y).
 
-        The states' joint precision given y is block tridiagonal, so one planned
+        Correlated models use a backward information scan. Otherwise,
+        the states' joint precision given y is block tridiagonal, so one planned
         factorization of it gives every marginal, the lag-one covariances and the
         log likelihood. Forward and reverse derivatives use work and storage
         linear in T, through block inverse identities rather than a differentiated
@@ -449,7 +507,12 @@ class LinearGaussianStateSpace(PyTreeNode):
 
     @domain_function
     def filter(
-        self, y: Array, *, mask: Array | None = None, parallel: bool = False
+        self,
+        y: Array,
+        *,
+        mask: Array | None = None,
+        parallel: bool = False,
+        return_predictions: bool = False,
     ) -> Result[FilteringState]:
         """Kalman filter moments, by Joseph-form updates or an associative scan.
 
@@ -459,6 +522,7 @@ class LinearGaussianStateSpace(PyTreeNode):
             y: Observations of shape ``(T, m)``.
             mask: A boolean array of shape ``(T,)`` or ``(T, m)``, True where
                 observed. Missing coordinates are marginalized.
+            return_predictions: Include state moments before each observation.
             parallel: Use the five-element associative operator of Särkkä and
                 García-Fernández, with O(T) work and O(log T) scan depth,
                 including on JAX under ``jit`` and ``vmap``. The default is a
@@ -470,6 +534,7 @@ class LinearGaussianStateSpace(PyTreeNode):
         return filter_observations(
             self._prepare(y, mask),
             parallel=parallel,
+            return_predictions=return_predictions,
             limits=self.limits,
             rules=self.rules,
             verify_residuals=self.verify_residuals,
@@ -517,7 +582,11 @@ class LinearGaussianStateSpace(PyTreeNode):
             or (key is None and num_samples != 1)
         ):
             raise ValueError("num_samples requires a key and must be a nonnegative integer")
-        f, q, _, _ = self._arrays(length)
+        f, q, h, _ = self._arrays(length)
+        status = self._time_status
+        if self.cross_covariance is not None:
+            # The endpoints depend only on marginal Q, but still require a valid model.
+            status = self._prepare(array_namespace(h).zeros_like(h[..., 0]), None).status
         return condition_endpoints(
             f,
             q,
@@ -529,7 +598,7 @@ class LinearGaussianStateSpace(PyTreeNode):
             end_noise=end_noise,
             key=key,
             num_samples=num_samples,
-            time_status=self._time_status,
+            time_status=status,
             limits=self.limits,
             rules=self.rules,
             verify_residuals=self.verify_residuals,
@@ -558,10 +627,13 @@ class LinearGaussianStateSpace(PyTreeNode):
             dtype=self.transitions.dtype,
             device=native_backend_of(self.transitions).device_of(self.transitions),
         )
-        f, q, h, r, mean, p, _, _, status = self._prepare(y, None)
+        f, q, h, r, mean, p, _, _, status, _, regression = self._prepare(y, None, sampling=True)
         keys = k.split_key(sample_key(key, f), count=2)
         # A block diagonal of independent innovations keeps every root local.
-        innovations = block_diag(*(dense(a, positive_definite) for a in (p, *tuple(q))))
+        # Conditional Q may be singular. Draw standard innovations and map
+        # them through its spectral root without perturbing deterministic modes.
+        blocks = q if regression is None else xp.broadcast_to(_eye(q), q.shape)
+        innovations = block_diag(*(dense(a, positive_definite) for a in (p, *tuple(blocks))))
         noise = block_diag(*(dense(a, positive_definite) for a in tuple(r)))
         draws = execute_results(
             (
@@ -584,7 +656,12 @@ class LinearGaussianStateSpace(PyTreeNode):
                 value = a @ previous + increment
                 return value, value
 
-            _, rest = time_scan(step, first, (f, z[1:]))
+            increments = z[1:]
+            if regression is not None:
+                values, vectors = xp.linalg.eigh(q)
+                root = vectors * xp.sqrt(values)[:, None, :]
+                increments = root @ increments + regression @ v[:-1]
+            _, rest = time_scan(step, first, (f, increments))
             states = xp.concat((first[None], rest), axis=0)
         else:
             states = first[None]

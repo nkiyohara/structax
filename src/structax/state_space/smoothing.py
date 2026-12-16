@@ -8,9 +8,11 @@ from array_api_compat import array_namespace
 
 from .._domain import adjoint as _adjoint
 from ..backends import array_dtype, register_kinds
+from ..families.lti_state_space.algorithms import time_scan
 from ..fields import PyTreeNode
 from ..result import Diagnostics
-from ._numerics import Observations, _eye, _mv, _pd, _result
+from ._numerics import Observations, _eye, _mv, _pd, _result, variance_status
+from .filtering import filter_observations
 from .posterior import _posterior
 
 
@@ -35,7 +37,9 @@ register_kinds(SmoothingState)
 
 
 def smooth_observations(data: Observations, *, limits, rules, verify_residuals):
-    f, q, h, r, mean, p, y, mask, status = data
+    if data.offset is not None:
+        return _information_smoother(data, limits, rules, verify_residuals)
+    f, q, h, r, mean, p, y, mask, status, _, _ = data
     xp = array_namespace(f)
     n, d = y.shape[0], mean.shape[0]
     pinv, lp, sp = _pd(p, _eye(p), limits, rules, verify_residuals=verify_residuals)
@@ -85,4 +89,57 @@ def smooth_observations(data: Observations, *, limits, rules, verify_residuals):
         SmoothingState(mu, cov, cross, likelihood),
         xp.maximum(status, ps),
         diagnostics=Diagnostics(backward_error=error),
+    )
+
+
+def _information_smoother(data, limits, rules, verify_residuals):
+    """Backward innovations recursion, valid even for singular conditional noise."""
+    filtered = filter_observations(
+        data,
+        parallel=False,
+        return_predictions=True,
+        limits=limits,
+        rules=rules,
+        verify_residuals=verify_residuals,
+    )
+    state = filtered.value
+    f, h = data.transitions, data.matrices
+    xp = array_namespace(f)
+    p = state.predicted_covariances
+    innovation = h @ p @ _adjoint(h) + data.noise
+    residual = data.values - _mv(h, state.predicted_means)
+    # The score and negative Hessian of the innovation log density, in
+    # predicted state coordinates. No inverse of a state covariance is needed.
+    solved, _, code = _pd(
+        xp.where(filtered.ok, innovation, _eye(innovation)),
+        xp.concat((h, residual[..., None]), axis=-1),
+        limits,
+        rules,
+        verify_residuals,
+    )
+    local = _adjoint(h) @ solved
+    score, info = local[..., -1], local[..., :-1]
+    transfer = f @ (_eye(p) - p[:-1] @ info[:-1])
+
+    def backward(carry, row):
+        g, n = carry
+        a, b, c = row
+        return (b + _mv(_adjoint(a), g), c + _adjoint(a) @ n @ a), carry
+
+    _, (g, n) = time_scan(
+        backward, (score[-1], info[-1]), (transfer, score[:-1], info[:-1]), reverse=True
+    )
+    # Messages at t+1 update the time-t filtered law through Cov(x_t,x_{t+1}|y_<=t).
+    link = state.covariances[:-1] @ _adjoint(f)
+    means = state.means[:-1] + _mv(link, g)
+    cov = state.covariances[:-1] - link @ n @ _adjoint(link)
+    cross = link @ (_eye(p) - n @ p[1:])
+    return _result(
+        SmoothingState(
+            xp.concat((means, state.means[-1:]), axis=0),
+            xp.concat((cov, state.covariances[-1:]), axis=0),
+            cross,
+            state.log_likelihood,
+        ),
+        variance_status(xp.maximum(filtered.status, code), cov),
     )
