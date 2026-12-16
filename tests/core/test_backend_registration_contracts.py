@@ -57,7 +57,7 @@ def _queries():
 
 
 def test_unchecked_plans():
-    # Scalar pivot/finiteness and PD verification still protect checked primitives.
+    # Pivot, finiteness, Hermitian and PD checks still protect checked primitives.
     # Compatible solves also enforce kernel, RHS and gauge constraints. Krylov
     # methods return their own convergence bit even without a final residual check.
     pivot = ["all", "all", "where"]
@@ -87,20 +87,17 @@ def test_unchecked_plans():
             verifies = [producers[ins.inputs[0]] for ins in body if ins.op == "verify"]
             expected_verifies = []
             if name == "logdet":
-                expected_verifies = ["all", "isfinite"]
-            elif name in {
-                "solve",
-                "inverse",
-                "sample",
-                "precision_sample",
-                "update_3x4",
-                "update_4x3",
-            }:
+                expected_verifies = ["all", "isfinite", "logical_or"]
+            elif name in {"solve", "inverse", "sample", "precision_sample"}:
+                expected_verifies = ["all", "logical_or"]
+            elif name in {"update_3x4", "update_4x3"}:
                 expected_verifies = ["all"]
             assert sorted(verifies) == sorted(expected_verifies), name
             for ins in body:
                 if ins.op == "verify":
-                    assert dict(ins.static)["property"] == "positive_definite", name
+                    symmetry = producers[ins.inputs[0]] == "logical_or"
+                    expected = "hermitian" if symmetry else "positive_definite"
+                    assert dict(ins.static)["property"] == expected, name
                 assert not any(s in ins.op for s in ("backward_error", "residual_check")), name
             assert "backward_error" not in dict(plan._program.results[0].diagnostics), name
             if name in {"precision_sample", "update_4x3", "cyclic"}:

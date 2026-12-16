@@ -352,6 +352,10 @@ at both check levels. `stx.explain` lists the verified promises below the rule
 tree, and `stx.record_plans()` collects `relied_on`
 across every plan run inside its block.
 
+If subtraction or inversion leaves a real covariance `K` slightly asymmetric
+due to roundoff (for example, after `P - K @ H @ P`), symmetrize it with
+`(K + K.T) / 2` before passing it as `positive_definite`.
+
 The properties are `hermitian`, `skew_hermitian`, `symmetric`, `normal`, `invertible`,
 `diagonally_dominant`, `positive_diagonal`, `full_column_rank`, `full_row_rank`,
 `isometric`, `unitary`, `symplectic`, `positive_semidefinite` and `positive_definite`;

@@ -7,6 +7,7 @@ import jax
 import jax.numpy as jnp
 import numpy as np
 import pytest
+from support.arrays import assert_ok_value, to_host_array
 
 import structax as stx
 from structax.api import ComputeFunction
@@ -227,6 +228,31 @@ def test_stored_dense_cholesky_checks_both_triangles(level):
         result = plan.results(q)
         assert result.status == stx.Status.VIOLATED
         assert np.isnan(result.value).all()
+
+
+@pytest.mark.parametrize("level", ["full", "fast"])
+@pytest.mark.parametrize("off_diagonal", [1.0, 1.0j])
+def test_compiled_dense_cholesky_checks_both_triangles(backend, level, off_diagonal):
+    a = np.array([[4.0, off_diagonal], [off_diagonal.conjugate(), 3.0]])
+    b = np.ones(2, dtype=a.dtype)
+
+    def queries(matrix):
+        op = stx.dense(backend.array(matrix), stx.positive_definite)
+        return stx.solve(op, backend.array(b)), stx.logdet(op)
+
+    options = dict(backend="eager", fullgraph=True) if backend.name == "torch" else {}
+    with jax.enable_x64():
+        q = queries(a)
+        compiled = stx.plan(q, checks=level).compile(**options)
+        solution, logdet = compiled.results(q)
+        assert_ok_value(solution, np.linalg.solve(a, b), rtol=1e-12, atol=1e-12)
+        assert_ok_value(logdet, np.linalg.slogdet(a)[1], rtol=1e-12, atol=1e-12)
+
+        asymmetric = a.copy()
+        asymmetric[0, 1] = 0
+        for result in compiled.results(queries(asymmetric)):
+            assert result.status == stx.Status.VIOLATED
+            assert np.isnan(to_host_array(result.value)).all()
 
 
 @pytest.mark.parametrize("invalid", ["bogus", True])
