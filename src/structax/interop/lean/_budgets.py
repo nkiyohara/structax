@@ -23,7 +23,6 @@ from ._bounds import _fractions, _squared_norm, _sum
 from ._enclosures import Enclosure, _exact
 from ._guarantees import TcbTier
 
-_ZERO = Fraction()
 # Python evaluates the premises of a theorem on the original operands.
 _TIER = TcbTier.INDEPENDENTLY_CHECKED
 
@@ -85,7 +84,8 @@ class StabilityBounds:
     @property
     def singular_lower(self) -> Fraction:
         """The best lower bound on the smallest singular value. Zero decides nothing."""
-        return max(self.min_singular or _ZERO, self.coercivity or _ZERO)
+        # Python lets a caller write into a Fraction. Return a new one, and share no zero.
+        return Fraction(max(self.min_singular or Fraction(), self.coercivity or Fraction()))
 
     @property
     def inverse_upper(self) -> Fraction | None:
@@ -96,7 +96,7 @@ class StabilityBounds:
 def _root(square: Fraction) -> tuple[Fraction, Fraction]:
     """Rational numbers on both sides of a square root, within a relative 2⁻⁶³."""
     if not square:
-        return _ZERO, _ZERO
+        return Fraction(), Fraction()
     # The scaled integer keeps at least 128 bits, so its root keeps 64.
     bits = max(0, 130 - square.numerator.bit_length() + square.denominator.bit_length())
     shift = (bits + 1) // 2
@@ -130,7 +130,7 @@ def _sides(error: Enclosure) -> tuple[Fraction, Fraction]:
     lower = error.lower if error.exact is None else error.exact
     if upper is None:
         raise ValueError("An error without an upper bound cannot enter a budget")
-    return lower or _ZERO, upper
+    return lower or Fraction(), upper
 
 
 def _array(value: object, ndim: int) -> np.ndarray:
@@ -168,7 +168,7 @@ def _gershgorin(rows: Sequence[Vector], weights: Vector) -> StabilityBounds:
         )
         slack.append((rows[i][i], radius / (2 * w)))
     return StabilityBounds(
-        min_singular=max(_ZERO, min(abs(d) - r for d, r in slack)),
+        min_singular=max(Fraction(), min(abs(d) - r for d, r in slack)),
         coercivity=min(d - r for d, r in slack),
     )
 
@@ -210,7 +210,7 @@ def _diagonal(d: Vector) -> _Evidence:
         NormBounds(lower=max(sizes), upper=max(sizes)),
         StabilityBounds(min_singular=min(sizes), coercivity=min(d)),
         True,
-        _error(_ZERO, _ZERO),
+        _error(Fraction(), Fraction()),
     )
 
 
@@ -224,7 +224,7 @@ def _dense(rows: tuple[Vector, ...], weights: Vector | None) -> _Evidence:
         _norm(rows),
         _gershgorin(rows, scale) if m == n else None,
         rows == tuple(zip(*rows, strict=True)),
-        _error(_ZERO, _ZERO),
+        _error(Fraction(), Fraction()),
     )
 
 
@@ -235,7 +235,7 @@ def _dense(rows: tuple[Vector, ...], weights: Vector | None) -> _Evidence:
 def _product_error(a: "Budget", b: "Budget") -> Enclosure:
     _, e = _sides(a.error)
     _, f = _sides(b.error)
-    return _error(_ZERO, e * b.norm.upper + a.norm.upper * f + e * f)
+    return _error(Fraction(), e * b.norm.upper + a.norm.upper * f + e * f)
 
 
 def _product(a: "Budget", b: "Budget") -> _Evidence:
@@ -247,7 +247,7 @@ def _product(a: "Budget", b: "Budget") -> _Evidence:
         if left is not None and right is not None
         else None
     )
-    lower = left.singular_lower * b.norm.lower if left is not None else _ZERO
+    lower = left.singular_lower * b.norm.lower if left is not None else Fraction()
     return _Evidence(
         (a.shape[0], b.shape[1]),
         NormBounds(lower=lower, upper=a.norm.upper * b.norm.upper),
@@ -266,12 +266,12 @@ def _low_rank(a: "Budget", u: "Budget") -> _Evidence:
     return _Evidence(
         a.shape,
         NormBounds(
-            lower=max(_ZERO, coercivity or _ZERO),
+            lower=max(Fraction(), coercivity or Fraction()),
             upper=a.norm.upper + u.norm.upper**2,
         ),
         _stability(None, coercivity),
         a.symmetric,
-        _error(_ZERO, error + gram),
+        _error(Fraction(), error + gram),
     )
 
 
@@ -323,10 +323,12 @@ def _kronecker_sum(a: "Budget", b: "Budget") -> _Evidence:
     n = a.shape[0] * b.shape[0]
     return _Evidence(
         (n, n),
-        NormBounds(lower=max(_ZERO, coercivity or _ZERO), upper=a.norm.upper + b.norm.upper),
+        NormBounds(
+            lower=max(Fraction(), coercivity or Fraction()), upper=a.norm.upper + b.norm.upper
+        ),
         _stability(None, coercivity),
         a.symmetric and b.symmetric,
-        _error(_ZERO, _sides(a.error)[1] + _sides(b.error)[1]),
+        _error(Fraction(), _sides(a.error)[1] + _sides(b.error)[1]),
     )
 
 
@@ -561,14 +563,14 @@ class Budget:
             Enclosure(quantity="residual 2-norm", lower=low, upper=high, tcb_tier=_TIER),
             Enclosure(
                 quantity="2-norm of the absolute solution error",
-                lower=low / self.norm.upper if self.norm.upper else _ZERO,
+                lower=low / self.norm.upper if self.norm.upper else Fraction(),
                 upper=high * inverse if inverse is not None else None,
                 tcb_tier=_TIER,
             ),
             Enclosure(
                 quantity="joint relative backward error",
-                lower=low / scale_high if scale_high else _ZERO,
-                upper=min(one, high / scale_low) if scale_low else (one if high else _ZERO),
+                lower=low / scale_high if scale_high else Fraction(),
+                upper=min(one, high / scale_low) if scale_low else (one if high else Fraction()),
                 tcb_tier=_TIER,
             ),
         )
@@ -600,7 +602,7 @@ def _derive(
     lower, upper = _sides(evidence.error)
     for local in observed:
         low, high = _sides(local)
-        lower, upper = max(_ZERO, low - upper, lower - high), high + upper
+        lower, upper = max(Fraction(), low - upper, lower - high), high + upper
     budget = object.__new__(Budget)
     values = {
         **evidence._asdict(),
