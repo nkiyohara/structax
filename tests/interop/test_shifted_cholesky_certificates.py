@@ -29,6 +29,8 @@ from structax.interop.lean import (
     _planning,
     _shifted_cholesky,
 )
+from structax.ir.layout import InputLayout
+from structax.operators import Banded
 from structax.planner.verification import ProofRejected
 from structax.result import Status
 
@@ -684,6 +686,172 @@ def test_other_queries_have_no_bound(case, unreachable):
             checker._admits(layout, (0,))
     with pytest.raises(Unsupported):
         lean.plan(query, lean_root=LEAN)
+
+
+# Records that only a changed plan or a raw operator can hold. Lean never sees one.
+
+
+class Loose(int):
+    """An integer that equals its value and hashes as an object of its own."""
+
+    def __hash__(self):
+        return id(self)
+
+
+def _layers(offsets):
+    """Bands of a 4 × 4 matrix that differ, so that dropping one changes the matrix."""
+    sizes = {0: 2.0, 1: 2.0**-50}
+    return tuple(
+        np.full(4 - abs(k), 0.0 if i > 2 else sizes[abs(k)]) for i, k in enumerate(offsets)
+    )
+
+
+@pytest.mark.parametrize("kind", [int, Loose])
+def test_repeated_offsets_are_refused_before_lean(kind, unreachable):
+    """The operator adds both bands at one offset. A record by offset would keep the last."""
+    offsets = (0, kind(1), kind(-1), 1, -1)
+    raw = Banded(_layers(offsets), offsets)
+    query = stx.solve(stx.assume(raw, stx.positive_definite), np.ones((4, 2)))
+    for attempt in (
+        lambda: lean.check(stx.plan(query), lean_root=LEAN),
+        lambda: lean.plan(query, lean_root=LEAN),
+    ):
+        with pytest.raises(Unsupported, match="distinct integer offsets"):
+            attempt()
+
+
+def test_public_bands_have_plain_distinct_offsets():
+    offsets = (0, Loose(1), Loose(-1), 1, -1)
+    with pytest.raises(ValueError, match="distinct offset"):
+        stx.banded(_layers(offsets), offsets, stx.positive_definite)
+    matrix = stx.banded(_layers(offsets[:3]), offsets[:3], stx.positive_definite)
+    assert [type(k) for k in matrix.offsets] == [int] * 3 and matrix.offsets == (0, 1, -1)
+
+
+def _altered(kind, change):
+    """The plan of one query with a change to its stored coefficient or right-hand side."""
+    plan = stx.plan(_query(kind, _matrix(kind), _rhs()))
+    q = plan._layout.tree
+    a, b = change(q.operator.operand, q.vector)
+    tree = replace(q, operator=replace(q.operator, operand=a), vector=b)
+    # A copy, since plans are shared. Construction would already read the layout.
+    plan = replace(plan)
+    object.__setattr__(plan, "_layout", InputLayout(tree, plan._layout.backend))
+    return plan
+
+
+def _offsets(*offsets):
+    return lambda a, b: (replace(a, offsets=offsets), b)
+
+
+def _band(i, **fields):
+    def change(a, b):
+        bands = list(a.bands)
+        bands[i] = replace(bands[i], **fields)
+        return replace(a, bands=tuple(bands)), b
+
+    return change
+
+
+# The stored offsets are 0, -1, 1, -2 and 2, in the slots 0 to 4. The right-hand side is slot 5.
+MALFORMED = {
+    "bool offset": ("banded", _offsets(0, -1, True, -2, 2), "distinct integer offsets"),
+    "NumPy offset": ("banded", _offsets(0, -1, np.int64(1), -2, 2), "distinct integer offsets"),
+    "offset outside": ("banded", _offsets(0, -1, 1, -6, 6), "distinct integer offsets"),
+    "missing band": ("banded", _offsets(0, -1, 1, -2, 2, 3), "one band for"),
+    "short band": ("banded", _band(3, shape=(3,)), "length"),
+    "matrix band": ("banded", _band(3, shape=(4, 1)), "length"),
+    "rectangular": (
+        "dense",
+        lambda a, b: (replace(a, matrix=replace(a.matrix, shape=(6, 5))), b),
+        "square",
+    ),
+    "text slot": ("banded", _band(1, index="1"), "input slots"),
+    "bool slot": ("banded", _band(1, index=True), "input slots"),
+    "repeated slot": ("banded", _band(1, index=0), "input slots"),
+    "missing slot": ("banded", _band(1, index=9), "input slots"),
+    "negative slot": ("banded", _band(0, index=-1), "input slots"),
+    "repeated right-hand side": (
+        "dense",
+        lambda a, b: (a, replace(b, index=0)),
+        "input slots",
+    ),
+}
+
+
+@pytest.mark.parametrize("case", MALFORMED)
+def test_a_malformed_layout_is_refused_before_lean(case, unreachable):
+    kind, change, reason = MALFORMED[case]
+    plan = _altered(kind, change)
+    for checker in (_shifted_cholesky.CheckedDefiniteSolve, _shifted_cholesky.LargeDefiniteSolve):
+        with pytest.raises(Unsupported, match=reason):
+            checker._admits(plan._layout, (0,))
+    with pytest.raises(Unsupported, match=reason):
+        lean.check(plan, lean_root=LEAN)
+
+
+def _first(**fields):
+    return lambda p: replace(p, results=(replace(p.results[0], **fields), *p.results[1:]))
+
+
+def _metrics(change):
+    return lambda p: _first(diagnostics=tuple(change(dict(p.results[0].diagnostics)).items()))(p)
+
+
+def _unbound(value):
+    return replace(value, guards=())
+
+
+PROGRAMS = {
+    "no result": lambda p: replace(p, results=()),
+    "shared factor first": lambda p: replace(p, results=p.results[::-1]),
+    "no diagnostics": _first(diagnostics=()),
+    "no backward error": _metrics(lambda m: {k: m[k] for k in m if k != "backward_error"}),
+    "renamed diagnostic": _metrics(
+        lambda m: {"error" if k == "backward_error" else k: v for k, v in m.items()}
+    ),
+    "diagnostic of another shape": lambda p: _metrics(
+        lambda m: {**m, "backward_error": p.results[0].value}
+    )(p),
+    "tuple value": lambda p: _first(value=(p.results[0].value,))(p),
+    "coefficient as value": lambda p: _first(value=p.inputs[0])(p),
+    "diagnostic as status": lambda p: _first(status=dict(p.results[0].diagnostics)["rhs_norm"])(p),
+    "unbound value": lambda p: _first(value=_unbound(p.results[0].value))(p),
+    "unbound status": lambda p: _first(status=_unbound(p.results[0].status))(p),
+    "extra input": lambda p: replace(p, inputs=(*p.inputs, _unbound(p.inputs[0]))),
+    "exchanged inputs": lambda p: replace(p, inputs=p.inputs[::-1]),
+}
+
+
+@pytest.mark.parametrize("case", PROGRAMS)
+@pytest.mark.parametrize("kind", KINDS)
+def test_a_malformed_program_is_refused_before_lean(kind, case, unreachable):
+    plan = stx.plan(_query(kind, _matrix(kind), _rhs()))
+    program = PROGRAMS[case](plan._program)
+    wrong = replace(plan, _assembled=replace(plan._assembled, program=program))
+    with pytest.raises(Unsupported, match="checked program"):
+        lean.check(wrong, lean_root=LEAN)
+
+
+class Flag(str):
+    """Text that claims to be the weaker contract, whatever it says."""
+
+    def __eq__(self, other):
+        return other == "bound"
+
+    def __hash__(self):
+        return hash("bound")
+
+
+@pytest.mark.parametrize("kind", KINDS)
+def test_a_text_subclass_cannot_name_the_contract(kind, unreachable):
+    query = _query(kind, _matrix(kind), _rhs())
+    for attempt in (
+        lambda: lean.check(stx.plan(query), lean_root=LEAN, require=Flag("exact")),
+        lambda: lean.plan(query, lean_root=LEAN, require=Flag("exact")),
+    ):
+        with pytest.raises(ValueError, match='require must be "bound" or "exact"'):
+            attempt()
 
 
 # Lean

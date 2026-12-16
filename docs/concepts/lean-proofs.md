@@ -1294,8 +1294,9 @@ $$
 
 products of Python integers. The checks cover $n\leq4096$ with at most $2^{21}$ products,
 such as a dense system of order 128 or a band of width 20 at $n=4096$, each with a few
-columns. A call near the limit takes about ten seconds. A banded matrix is never expanded
-to $n\times n$. A larger system has only the tier `Diagnostic`. `lean.check` and `lean.plan`
+columns. The limit bounds the number of products and not the time, which also depends on
+$n$, $m$ and the size of the integers. A banded matrix is never expanded to $n\times n$. A
+larger system has only the tier `Diagnostic`. `lean.check` and `lean.plan`
 then raise `Unsupported` before Lean runs and name the limit. An ordinary plan still solves
 it and reports its status.
 
