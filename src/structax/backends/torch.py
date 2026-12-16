@@ -35,7 +35,7 @@ from torch.utils._pytree import (
 from ..errors import Unsupported
 from . import torch_lapack
 from .array_api import ArrayAPIBackend
-from .base import Backend, array_namespace, component_abs, sum_squares, working_dtype
+from .base import Backend, array_namespace, complex_parts, component_abs, sum_squares, working_dtype
 from .krylov import Krylov
 from .lapack import sylvester_triangular
 from .pytree import Literal, Registration
@@ -1296,7 +1296,7 @@ class Torch(Backend):
         "conj": torch.conj,
         "frexp": _floating(torch.frexp),
         "ldexp": _reads_parts(_binary(_floating(_ldexp, positions=(0,)))),
-        "complex": _floating(torch.complex),
+        "complex": _floating(lambda *parts: torch.complex(*complex_parts(xp, *parts))),
         "component_abs": _reads_parts(_floating(partial(component_abs, xp))),
         "sum_squares": _reads_parts(_floating(partial(sum_squares, xp))),
         "abs": _floating(torch.abs),

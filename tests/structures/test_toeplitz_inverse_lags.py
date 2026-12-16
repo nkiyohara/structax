@@ -92,7 +92,8 @@ MODES = {
 def shared_gradient(name, definite, mode):
     def gradient(column, w, row, index):
         def f(*arguments):
-            return stx.compute(QUERIES[name](stx.inv(build(*arguments, definite)), *index))
+            query = QUERIES[name](stx.inv(build(*arguments, definite)), *index)
+            return stx.compute(query, limits=NO_DENSE)
 
         if definite:
             return jax.vjp(lambda c: f(c, None), column)[1](w)
@@ -112,7 +113,8 @@ def gradient(name, mode, column, w, row=None, at=()):
 def shared_derivative(name):
     def run(arguments, tangents, index):
         def f(column, row=None):
-            return stx.compute(QUERIES[name](stx.inv(build(column, row, row is None)), *index))
+            query = QUERIES[name](stx.inv(build(column, row, row is None)), *index)
+            return stx.compute(query, limits=NO_DENSE)
 
         return jax.jvp(f, arguments, tangents)
 

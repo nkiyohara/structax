@@ -626,7 +626,7 @@ def test_binary_scaling_records_an_integer_exponent_and_broadcasts(backend):
 
 
 @pytest.mark.parametrize("backend", ["jax", "numpy", "torch"])
-@pytest.mark.parametrize("dtype", [np.float32, np.float64])
+@pytest.mark.parametrize("dtype", [np.float16, np.float32, np.float64])
 def test_complex_pairs_parts_without_arithmetic(backend, dtype):
     """An infinite part stays beside a finite one. With `real + 1j * imag` it gives NaN."""
     parts = np.array([[-np.inf, 2, -0.0]], dtype), np.array([[3], [-np.inf]], dtype)
@@ -648,6 +648,19 @@ def test_complex_pairs_parts_without_arithmetic(backend, dtype):
     np.testing.assert_array_equal(_reference_array(imaginary.value).real, 0)
     with pytest.raises(TypeError, match="real parts"), ir.Builder((pairs[0],)):
         k.complex(pairs[0], shape[1])
+
+
+@pytest.mark.parametrize("backend", ["jax", "numpy", "torch"])
+@pytest.mark.parametrize("dtype", [np.complex64, np.complex128])
+def test_complex_rejects_complex_parts(backend, dtype):
+    """Eager calls reject what a plan rejects. Neither drops the imaginary part of an input."""
+    parts = np.array([1 + 2j], dtype), np.array([3], np.zeros(1, dtype).real.dtype)
+    if backend != "numpy":
+        parts = tuple(_array_on(backend, part) for part in parts)
+    with stx.use_backend(backend):
+        for real, imag in (parts, parts[::-1], (1 + 2j, parts[1]), (parts[1], 1 + 2j)):
+            with pytest.raises(TypeError, match="complex needs real parts"):
+                k.complex(real, imag)
 
 
 def test_real_factors_keep_the_parts_of_a_complex_cotangent_apart():
