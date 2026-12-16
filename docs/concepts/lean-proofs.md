@@ -1,8 +1,8 @@
 # Lean proofs
 
 The six automatic preconditioner proposals of the default rule set are numerical
-heuristics. The other 948 default rules cite [Lean 4](https://lean-lang.org) theorems.
-Of these, 940 cite one of the 703 theorems in the Structax library under `lean/`, and
+heuristics. The other 951 default rules cite [Lean 4](https://lean-lang.org) theorems.
+Of these, 943 cite one of the 707 theorems in the Structax library under `lean/`, and
 8 cite a lemma of Mathlib directly. The library is built on Mathlib and covers real and
 complex matrices. It contains no `sorry` or `admit` and declares no axioms of its own,
 so its proofs rest only on the standard axioms that Mathlib uses. CI builds the library
@@ -292,7 +292,7 @@ print(len(lean.theorems()))
 ```
 
 ```text
-703
+707
 ```
 
 ### Theorems cited by a plan
