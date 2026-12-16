@@ -191,8 +191,12 @@ def inverse_transform_variation(query, operator):
                 query.operator.operand, operator.operand, query.offset
             )
         return None
-    values = transform_diagonal(query.operator.operand)
-    change = -transform_diagonal(operator.operand) / (values * values)
+    values, varied, size = transform_diagonal(query.operator.operand), operator.operand, 1
+    if isinstance(varied, Toeplitz):
+        # As in `inverse_diagonal_variation`, the products and sums are formed at unit scale.
+        size = _largest(values)
+        values, varied = values / size, scaled_toeplitz(varied, 1 / size)
+    change = -transform_diagonal(varied) / (values * values) / size
     if isinstance(query, Trace):
         return kernels.sum(change)
     return ask(replace(query, operator=basis @ diag(change) @ basis.H))
@@ -211,6 +215,12 @@ def _hermitian_toeplitz_form(a):
     while isinstance(a, Factored):
         a = a.factorization
     return isinstance(a, ToeplitzLevinson)
+
+
+def has_toeplitz_diagonal_variation(fixed, t):
+    """Whether `inverse_transform_variation` covers the inverse of this Toeplitz matrix, whose
+    saved form is fixed. Otherwise each entry of the variation needs its own column."""
+    return _shared_transform(fixed, t) is not None or _hermitian_toeplitz_form(fixed)
 
 
 def inverse_probe_solutions(query):
@@ -495,37 +505,72 @@ def balanced_action(varied, rhs):
 _SUM_HEADROOM = 4096
 
 
+def inverted_toeplitz(query):
+    """The Toeplitz matrix T of a query on T⁻¹, or None for any other operator."""
+    a = query.operator
+    return a.operand if isinstance(a, Inverse) and isinstance(a.operand, Toeplitz) else None
+
+
+def toeplitz_size(t: Toeplitz):
+    """The largest modulus among the stored entries of T."""
+    return _largest(t.column) if t.row is None else _largest(t.column, t.row)
+
+
+def cotangent_ranges(t: Toeplitz, cotangent, *, divided_first=False):
+    """Which entries of a cotangent w are too large or too small for a pullback through T⁻¹,
+    and a factor q for each of the two groups.
+
+    The pullback adds terms of size |w| and |w|/|T|, and its result has size |w|/|T|². It is
+    bilinear in w and T, so w can take q² while the stored entries of T, which the pullback
+    reaches last, take 1/q². One q for all of w would push its small entries to zero when
+    large ones need q < 1, and would leave them there when large ones forbid q > 1. Each
+    group therefore has its own, and the entries in neither, NaN and infinity among them,
+    need none.
+
+    A pullback that divides w by |T| before it adds (divided_first) needs room only for
+    the quotients. No test here forms |w|/|T|, which can overflow."""
+    size = toeplitz_size(t)
+    below, above = kernels.where(size < 1, size, 1), kernels.where(size > 1, size, 1)
+    largest = float(np.finfo(canonical_dtype(size.dtype)).max)
+    limit = largest / (_SUM_HEADROOM * int(t.n))
+    room = size if divided_first else below
+    magnitude = kernels.component_abs(cotangent)
+    high = kernels.isfinite(magnitude) & (magnitude > limit * room)
+    low = magnitude < largest**-0.5 * above
+    # An empty group has the maximum one and only zero weights, so both factors are finite.
+    down = (
+        limit**0.5 * kernels.sqrt(room) / kernels.sqrt(_largest(kernels.where(high, magnitude, 0)))
+    )
+    up = largest**0.25 * below / kernels.sqrt(_largest(kernels.where(low, magnitude, 0)))
+    return high, low, down, kernels.maximum(up, 1)
+
+
 def balanced_pullback(query, cotangent, scalar_of):
     """The scalar of a pullback through a Toeplitz inverse, for a cotangent of any size.
 
-    The variation keeps its sums between the size |w| of the cotangent and the size
-    |w|/|T|² of the gradient. When both are small, terms of the sums can still underflow.
-    The scalar is bilinear in T and w, so w then takes a factor q² and the stored entries
-    of T, which the pullback reaches last, take 1/q². A factor below one can push a small
-    entry of w, with its own gradient, to zero. It is used only for a w so near overflow
-    that a sum over the order would not fit, and then only as far as that sum needs."""
-    a = query.operator
-    if not isinstance(a, Inverse) or not isinstance(a.operand, Toeplitz):
+    The pullback is linear in the cotangent, so it runs once for each range of it, and the
+    results add. A single cotangent lies in one range and needs one run."""
+    t = inverted_toeplitz(query)
+    if t is None or not all(map(int, cotangent.shape)):
         return scalar_of(cotangent)
-    if not all(map(int, cotangent.shape)):
-        return scalar_of(cotangent)
-    t = a.operand
-    size = _largest(t.column) if t.row is None else _largest(t.column, t.row)
-    largest = float(np.finfo(canonical_dtype(size.dtype)).max)
-    # Keep the larger of |w| q² and |w| q²/|T|² at the middle of the range, √largest.
-    room = largest**0.25 / kernels.sqrt(_largest(cotangent)) * kernels.where(size < 1, size, 1)
-    root = kernels.maximum(room, 1)
-    # The sums have up to n terms of size |w| q² or |w| q²/|T|, whichever is larger.
-    fits = (largest / (_SUM_HEADROOM * int(t.n))) ** 0.5 / kernels.sqrt(_largest(cotangent))
-    fits = fits * kernels.sqrt(kernels.where(size < 1, size, 1))
-    root = kernels.where(fits < root, fits, root)
+    high, low, down, up = cotangent_ranges(t, cotangent, divided_first=query.method is None)
+    if cotangent.shape:
+        groups = (
+            (kernels.where(high, cotangent, 0), down),
+            (kernels.where(low, cotangent, 0), up),
+            (kernels.where(high | low, 0, cotangent), 1),
+        )
+    else:
+        groups = ((cotangent, kernels.where(high, down, kernels.where(low, up, 1))),)
     # One root at a time, so that q² itself need not be representable.
-    scalar = scalar_of(cotangent * root * root)
-    inverse = 1 / root
+    parts = tuple((scalar_of(weights * root * root), 1 / root) for weights, root in groups)
 
     def balanced(operator):
-        varied = scaled_toeplitz(scaled_toeplitz(operator.operand, inverse), inverse)
-        return scalar(replace(operator, operand=varied))
+        def part(scalar, inverse):
+            varied = scaled_toeplitz(scaled_toeplitz(operator.operand, inverse), inverse)
+            return scalar(replace(operator, operand=varied))
+
+        return reduce(lambda x, y: x + y, (part(*group) for group in parts))
 
     return balanced
 

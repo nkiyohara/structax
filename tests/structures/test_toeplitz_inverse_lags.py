@@ -594,3 +594,98 @@ def test_cotangents_near_overflow_with_conditioning(name):
     np.testing.assert_allclose(
         gradient(jnp.float32), expected, rtol=0, atol=1e-3 * np.max(np.abs(expected))
     )
+
+
+@pytest.mark.parametrize("compiled", (False, True))
+@pytest.mark.parametrize("complex_data", (False, True))
+@pytest.mark.parametrize(
+    "dtype,scale,seeds,columns",
+    (
+        ("f4", 0, (2.0**120, -(2.0**120), 2.0**-122), (0, 0, 2)),
+        ("f8", 0, (2.0**1019, -(2.0**1019), 2.0**-1018), (0, 0, 2)),
+        ("f4", 0, (2.0**120, 0.0, 2.0**-122), (0, 1, 2)),
+        ("f8", 0, (2.0**1019, 0.0, 2.0**-1018), (0, 1, 2)),
+        ("f4", -60, (2.0**61, -(2.0**61), 2.0**-120), (0, 0, 2)),
+        ("f8", -500, (2.0**501, -(2.0**501), 2.0**-1000), (0, 0, 2)),
+        # Three ranges at once: too large, moderate and too small.
+        ("f4", 0, (2.0**120, 1.0, 2.0**-122), (0, 1, 2)),
+        ("f4", 60, (2.0**120, 1.0, 2.0**-4), (0, 1, 2)),
+    ),
+)
+def test_cotangents_near_both_ends_of_the_range(
+    dtype, scale, seeds, columns, complex_data, compiled
+):
+    """For 2^p I, the gradient at lag k adds the seeds of the entries (0, k), over -2^2p. A
+    seed that needs a smaller scale must not take the others with it, and seeds that cancel
+    must do so before their quotients overflow."""
+    stored = np.result_type(dtype, 1j) if complex_data else np.dtype(dtype)
+    t = 2.0**scale
+    c = jnp.asarray((t * np.eye(8)[0]).astype(stored))
+
+    def f(c):
+        rows = np.zeros(3, int)
+        return stx.compute(stx.entries(stx.inv(stx.toeplitz(c, PD)), rows, np.array(columns)))
+
+    def gradient(c, w):
+        return jax.vjp(f, c)[1](w)[0]
+
+    seeds = np.array(seeds)
+    actual = (jax.jit(gradient) if compiled else gradient)(c, jnp.asarray(seeds.astype(stored)))
+    for lag in range(3):
+        total = float(np.sum(seeds[np.array(columns) == lag]))
+        np.testing.assert_allclose(actual[lag], -total / t / t, rtol=1e-5)
+    # The derivative along lag 2 agrees in both modes, also where the step is large.
+    step = min(t / seeds[2] * t, 2.0**100)
+    direction = jnp.asarray((step * np.eye(8)[2]).astype(stored))
+    forward = jax.jvp(f, (c,), (direction,))[1][2]
+    np.testing.assert_allclose(forward, -step / t / t, rtol=1e-5)
+    np.testing.assert_allclose(jnp.dot(actual, direction), seeds[2] * (-step / t / t), rtol=1e-5)
+
+
+@pytest.mark.parametrize("compiled", (False, True))
+@pytest.mark.parametrize("complex_data", (False, True))
+@pytest.mark.parametrize("definite", (True, False))
+def test_diagonal_cotangents_near_both_ends_of_the_range(definite, complex_data, compiled):
+    """The gradient is linear in the cotangent, so a small seed adds the same amount beside
+    large ones that cancel. With T = I the Hermitian path is exact. The general one applies
+    transforms, which round to a part in 10⁷ of the large seeds."""
+    stored = np.complex64 if complex_data else np.float32
+    unit = np.eye(8)[0].astype(stored)
+    arguments = (jnp.asarray(unit),) if definite else (jnp.asarray(unit), jnp.asarray(unit))
+
+    def gradient(w, *arguments):
+        def f(column, row=None):
+            return stx.compute(stx.diagonal(stx.inv(build(column, row, definite))))
+
+        return jax.vjp(f, *arguments)[1](w)[0]
+
+    small = np.zeros(8)
+    small[2] = 2.0**-122
+    large = np.zeros(8)
+    large[:2] = 2.0**120, -(2.0**120)
+    run = jax.jit(gradient) if compiled else gradient
+    actual = run(jnp.asarray((large + small).astype(stored)), *arguments)
+    rounding = 0 if definite else 1e-5 * 2.0**120
+    np.testing.assert_allclose(actual[0], -(2.0**-122), rtol=1e-5, atol=rounding)
+
+
+@pytest.mark.parametrize("compiled", (False, True))
+@pytest.mark.parametrize("definite", (True, False))
+@pytest.mark.parametrize("name", SUMMED_QUERIES)
+def test_gradients_with_zero_and_nonfinite_cotangents(name, definite, compiled):
+    """A zero cotangent gives exact zeros at every scale, and NaN or infinity is reported."""
+    query = SUMMED_QUERIES[name][0]
+
+    def gradient(w, column, row):
+        def f(column):
+            return stx.compute(query(stx.inv(build(column, row, definite))))
+
+        value, pull = jax.vjp(f, column)
+        return pull(jnp.zeros_like(value).ravel().at[0].set(w).reshape(value.shape))[0]
+
+    run = jax.jit(gradient) if compiled else gradient
+    for scale in (1e18, 1.0, 1e-18):
+        column = jnp.asarray(scale * np.array([2.0, 0.25, 0.1, 0.05]), jnp.float32)
+        np.testing.assert_array_equal(run(jnp.float32(0), column, column), 0)
+        for seed in (np.nan, np.inf, -np.inf):
+            assert not np.isfinite(run(jnp.float32(seed), column, column)[0])

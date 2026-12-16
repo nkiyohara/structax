@@ -56,7 +56,6 @@ from ..operators import (
     Product,
     Pseudoinverse,
     Sum,
-    Toeplitz,
     Zero,
     diag,
     guard_operator,
@@ -661,6 +660,11 @@ def diagonal_pullback(
     if query.offset and not int(value.shape[0]):
         return Pullback({}, lambda _: kernels.real(kernels.sum(cotangent)))
     differentials.require_apply(query.operator)
+    if _needs_toeplitz_columns(query, original or query):
+        row, col, length = query.span()
+        index = kernels.arange(n=length)
+        coordinates = index + row, index + col
+        return Pullback({}, inverse_entries_scalar(query, original, *coordinates, cotangent))
     scalar_of = partial(_pair_variation if query.method is not None else _diagonal_scalar, query)
     return Pullback({}, differentials.balanced_pullback(original or query, cotangent, scalar_of))
 
@@ -674,7 +678,7 @@ def _diagonal_scalar(query, cotangent):
         change = differentials.inverse_transform_variation(query, operator)
         if change is not None:
             return pair(cotangent, change)
-        if needs_composed_variation(query.operator) or _inverts_toeplitz(operator):
+        if needs_composed_variation(query.operator):
             return pair(cotangent, diagonal_variation(query, operator))
         if query.offset or query.operator.shape[0] != query.operator.shape[1]:
             return _pair_variation(query, cotangent)(operator)
@@ -701,6 +705,10 @@ def trace_pullback(query: Trace, value: Array, cotangent: Array, *, original=Non
     For a named estimator, t̄ is paired with the same estimate of tr dA, on the probes it
     drew, with dA as for the diagonal."""
     differentials.require_apply(query.operator)
+    if _needs_toeplitz_columns(query, original or query):
+        n = query.operator.shape[0]
+        index, weights = kernels.arange(n=n), cotangent * kernels.ones((n,), dtype=cotangent.dtype)
+        return Pullback({}, inverse_entries_scalar(query, original, index, index, weights))
 
     def scalar_of(cotangent):
         if query.method is not None:
@@ -718,9 +726,52 @@ def nested_trace_pullback(query: Trace, value: Array, cotangent: Array) -> Pullb
     return Pullback({}, lambda operator: kernels.real(weight * trace_variation(query, operator)))
 
 
-def _inverts_toeplitz(a):
-    """Whether each column of the variation should balance its own products."""
-    return isinstance(a, Inverse) and isinstance(a.operand, Toeplitz)
+def _needs_toeplitz_columns(query, original):
+    """Whether an exact trace or diagonal of a Toeplitz inverse varies one column at a time."""
+    t = differentials.inverted_toeplitz(original)
+    return (
+        t is not None
+        and query.method is None
+        and not differentials.has_toeplitz_diagonal_variation(query.operator.operand, t)
+    )
+
+
+def inverse_entries_scalar(query, original, rows, cols, cotangent, *statuses):
+    """Pair a cotangent w with entries of −T⁻¹ dT T⁻¹, for a Toeplitz T and w of any size.
+
+    Each entry reads its own column of the variation. It takes the copy of dT scaled for
+    the range of its cotangent, so one pass serves all the ranges. With T⁻¹ times |T| on the
+    right, the reverse sums have size |w|/|T|. They can cancel there, before the last
+    factor 1/|T| that could overflow."""
+    fixed, t = query.operator, differentials.inverted_toeplitz(original or query)
+    high, low, down, up = differentials.cotangent_ranges(t, cotangent)
+    group = kernels.where(high, 0, kernels.where(low, 1, 2))
+    roots = kernels.stack((down, up, kernels.ones((), dtype=down.dtype)))
+    weights = cotangent * kernels.gather(roots, group) * kernels.gather(roots, group)
+    size, dtype = differentials.toeplitz_size(t), entry_dtype(fixed)
+
+    def scalar(operator):
+        def copies(values):
+            inverse = 1 / roots[:, None]
+            return (values * (1 / size))[None, :] * inverse * inverse
+
+        dt = operator.operand
+        columns, dt_rows = copies(dt.column), None if dt.row is None else copies(dt.row)
+
+        def term(row, col, i):
+            varied = replace(
+                dt,
+                column=kernels.gather(columns, i),
+                row=None if dt_rows is None else kernels.gather(dt_rows, i),
+            )
+            basis = size * kernels.one_hot(col, n=fixed.shape[1], dtype=dtype)
+            image = operator_variation(fixed, replace(operator, operand=varied), basis)
+            return kernels.gather(image, row)
+
+        change = kernels.map(term, (rows, cols, group), count=rows.shape[0], column_loop=True)
+        return pair(weights, guard(as_original(change, dtype), *statuses))
+
+    return scalar
 
 
 def _trace_scalar(fixed, weights, scale=1):
@@ -731,7 +782,7 @@ def _trace_scalar(fixed, weights, scale=1):
             change = differentials.inverse_transform_variation(Trace(operator=fixed), operator)
             if change is not None:
                 return kernels.real(scale * change)
-        if weights is None and (needs_composed_variation(operator) or _inverts_toeplitz(operator)):
+        if weights is None and needs_composed_variation(operator):
             return kernels.real(scale * trace_variation(Trace(operator=fixed), operator))
         if isinstance(fixed, Inverse):
             left = fixed if weights is None else fixed @ weights
