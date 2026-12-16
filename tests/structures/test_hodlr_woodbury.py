@@ -364,6 +364,70 @@ def test_determinant_digits_lost_in_an_ill_conditioned_core_are_refused():
     assert all(np.isnan(x) for x in result.value)
 
 
+def lossy_leaf(gap):
+    """A well conditioned core over a leaf whose last pivot is `gap` away from zero."""
+    d = np.array([[3.0, 1.0], [1.0, 1 / 3 + gap]])
+    first, second = np.eye(2)[:, :1], np.eye(2)[:, 1:]
+    return coupled(d, np.diag([2.0**22, 2.0**22 * 4 / 3]), first, first, second, second)
+
+
+@pytest.mark.parametrize("adjoint", [False, True])
+@pytest.mark.parametrize("depth", [0, 1, 2])
+@pytest.mark.parametrize("verify", [True, False])
+def test_determinant_digits_lost_in_a_leaf_are_refused(adjoint, depth, verify):
+    with stx.use_backend("numpy"):
+        for gap, ok in ((2.0**-46, False), (2.0**-2, True)):
+            a, dense = lossy_leaf(gap)
+            exact = exact_determinant(dense)
+            assert exact > 0
+            if not ok:
+                assert exact == Fraction(4605681218924226987, 4611686018427387904)
+            a, _ = below_root(a, dense, depth)
+            a = a.H if adjoint else a
+            expected = float(np.log(float(exact)))
+            for query in (stx.slogdet(a), stx.logabsdet(a)):
+                result = stx.results(query, limits=STRICT, verify_residuals=verify)
+                value = result.value if isinstance(result.value, tuple) else (result.value,)
+                if ok:
+                    assert result.ok
+                    np.testing.assert_allclose(value[-1], expected, rtol=1e-14)
+                    assert len(value) == 1 or value[0] == 1
+                else:
+                    assert result.status == stx.Status.UNRESOLVED
+                    assert all(np.isnan(x) for x in value)
+
+
+def test_a_lossy_leaf_determinant_does_not_refuse_the_solve():
+    with stx.use_backend("numpy"):
+        a, dense = lossy_leaf(2.0**-30)
+        solution = np.array([1.0, -2.0, 0.5, 4.0])
+        # The right-hand side is rounded, so compare through the exact rational solution.
+        rhs = dense @ solution
+        whole = exact_determinant(dense)
+        exact = []
+        for i in range(4):
+            replaced = dense.copy()
+            replaced[:, i] = rhs
+            exact.append(float(exact_determinant(replaced) / whole))
+        assert not stx.results(stx.slogdet(a), limits=STRICT).ok
+        value, _ = answer(stx.solve(a, rhs), STRICT)
+        np.testing.assert_allclose(value, exact, rtol=1e-6)
+
+
+@pytest.mark.parametrize("dtype", [np.float32, np.float64])
+def test_large_well_conditioned_leaves_keep_their_determinant(dtype):
+    rng = np.random.default_rng(41)
+    n = 96
+    d, e = ((rng.normal(size=(n, n)) / n**0.5 + 3 * np.eye(n)).astype(dtype) for _ in range(2))
+    bases = [(rng.normal(size=(n, 2)) / n**0.5).astype(dtype) for _ in range(4)]
+    with stx.use_backend("numpy"):
+        a, dense = coupled(d, e, *bases)
+        (sign, magnitude), _ = answer(stx.slogdet(a), STRICT)
+    expected = np.linalg.slogdet(dense.astype(np.float64))
+    assert sign == expected[0]
+    np.testing.assert_allclose(magnitude, expected[1], rtol=1e3 * np.finfo(dtype).eps)
+
+
 def test_accepted_determinants_agree_with_rational_arithmetic():
     # Unit triangular leaves and large cancelling entries lose whole components of
     # the primal and dual solutions, for singular and for regular matrices.

@@ -204,7 +204,11 @@ def _lu(matrix):
 
 def _certified_lu(matrix):
     """A pivoted LU, its determinant and the certificate of its inverse. Every pivot must
-    also stand clear of the rounding in the entries."""
+    also stand clear of the rounding in the entries.
+
+    A determinant has no residual to reveal a loss of digits, so its pivots must also keep
+    half of them on average. The bound adds one rounding term per pivot, and a limit that
+    ignored the order would refuse large, well conditioned blocks in single precision."""
     size = matrix.shape[0]
     if not int(size):
         empty = k.arange(matrix, n=0)
@@ -215,7 +219,9 @@ def _certified_lu(matrix):
     resolves = k.all(k.isfinite(lu)) & resolved(k.diagonal(lu), k.max(k.abs(matrix)))
     status = require(resolves & certificate.valid)
     phase, real_log = _pivot_determinant(lu, pivots)
-    return guard(lu, status), pivots, guard(phase, status), guard(real_log, status), certificate
+    digits = pivot_tolerance(int(size), real_log.dtype) ** 0.5
+    checks = status, require(certificate.trace <= int(size) * digits)
+    return guard(lu, status), pivots, guard(phase, *checks), guard(real_log, *checks), certificate
 
 
 def _pivot_determinant(lu, pivots):
