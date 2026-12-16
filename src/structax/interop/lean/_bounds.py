@@ -168,8 +168,45 @@ class VerifiedRun:
         )
 
 
+# The unsigned word of each format and its number of stored fraction bits.
+_WORDS: dict[np.dtype, tuple[np.dtype, int]] = {
+    np.dtype("float32"): (np.dtype("uint32"), 23),
+    np.dtype("float64"): (np.dtype("uint64"), 52),
+}
+
+
+def _words(values: np.ndarray) -> tuple[np.ndarray, int, int]:
+    """The stored bits, the number of fraction bits and the largest exponent field."""
+    if values.dtype not in _WORDS:
+        raise TypeError(f"Expected float32 or float64 values, not {values.dtype}")
+    word, width = _WORDS[values.dtype]
+    return values.view(word), width, (1 << (8 * word.itemsize - 1 - width)) - 1
+
+
+def _finite(values: np.ndarray) -> bool:
+    words, width, top = _words(values)
+    return bool(np.all((words >> width) & top != top))
+
+
 def _fractions(values: np.ndarray) -> tuple[Fraction, ...]:
-    return tuple(Fraction(float(x)) for x in values)
+    """Decode the entries of a finite vector from their bits.
+
+    No floating-point operation reads an entry. A process can set the processor to treat
+    subnormal numbers as zero, and even a conversion or a comparison would then lose them.
+    """
+    words, width, top = _words(values)
+    sign, hidden = (top + 1) << width, 1 << width
+    # The exponent of the last fraction bit in a subnormal number, negated.
+    shift = top // 2 - 1 + width
+    entries = []
+    for word in words.tolist():
+        exponent, mantissa = (word >> width) & top, word & (hidden - 1)
+        if exponent == top:
+            raise ValueError("An infinity or NaN has no exact value")
+        if exponent:
+            mantissa = (mantissa | hidden) << (exponent - 1)
+        entries.append(Fraction(-mantissa if word & sign else mantissa, 1 << shift))
+    return tuple(entries)
 
 
 def _sum(values: list[Fraction]) -> Fraction:
@@ -199,8 +236,8 @@ class Diagonal:
         factors = {}
         for slot in {i for group in uses for i in group}:
             values = inputs[slot]
-            if np.isfinite(values).all() and np.all(values != 0):
-                factors[slot] = _fractions(values)
+            if _finite(values) and all(entries := _fractions(values)):
+                factors[slot] = entries
         operators: dict[tuple[int, ...], Diagonal | None] = {}
         for slots in uses:
             if any(i not in factors for i in slots):
@@ -220,7 +257,7 @@ class Diagonal:
 
     def check(self, slot: int, j: int, rhs: np.ndarray, answer: np.ndarray) -> ColumnBounds | None:
         """Evaluate ErrorBounds.accepted without a rounded square root."""
-        if not np.isfinite(rhs).all() or not np.isfinite(answer).all():
+        if not _finite(rhs) or not _finite(answer):
             return None
         x, b = _fractions(answer), _fractions(rhs)
         rows = tuple(zip(self.entries, x, b, strict=True))

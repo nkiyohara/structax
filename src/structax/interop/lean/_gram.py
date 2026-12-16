@@ -18,7 +18,7 @@ from ...ir import Program, run
 from ...ir.layout import InputLayout
 from ...operators import Dense, Product
 from ...queries import Apply
-from ._bounds import VerifiedRun, publish
+from ._bounds import VerifiedRun, _finite, _fractions, publish
 from ._budgets import Budget, SolveErrors
 from ._checked import _CheckedExecution, _ir_contract
 from ._enclosures import Verdict
@@ -86,7 +86,7 @@ def _certify_columns(
     backward error certainly exceeds the tolerance of the status check.
     """
     missing = (None,) * b.shape[1]
-    if not np.isfinite(d).all() or not np.isfinite(u).all() or not np.all(d > 0):
+    if not _finite(d) or not _finite(u) or min(_fractions(d)) <= 0:
         return missing
     budget = Budget.diagonal(d).low_rank(Budget.dense(u))
     tolerance = Fraction(solve_tolerance(len(d), b.dtype))

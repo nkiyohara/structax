@@ -6,6 +6,7 @@ from rational elimination on the original arrays, independent of the code under 
 """
 
 import tracemalloc
+from contextlib import contextmanager
 from dataclasses import fields, replace
 from fractions import Fraction
 from pathlib import Path
@@ -22,6 +23,7 @@ from structax.interop.lean import (
     Guarantee,
     TcbTier,
     Verdict,
+    _bounds,
     _checked,
     _gram,
     _planning,
@@ -302,6 +304,115 @@ def test_the_core_residual_does_not_stand_in_for_the_original(accepted, monkeypa
     _corrupt(monkeypatch, lambda answer: np.copyto(answer, y))
     run = _check(query).run(query)
     assert run.bounds == ((None,),) and run.results[0].status[0] == Status.UNRESOLVED
+
+
+# Subnormal numbers
+
+
+@pytest.fixture(params=["emulated", pytest.param("torch", marks=pytest.mark.torch)])
+def flushing(request, monkeypatch):
+    """Lose subnormal numbers in each conversion, or in all arithmetic of the processor."""
+
+    @contextmanager
+    def emulated():
+        def convert(x):
+            return 0.0 if abs(x) < np.finfo(x.dtype).tiny else float(x)
+
+        with monkeypatch.context() as patch:
+            patch.setattr(_bounds, "float", convert, raising=False)
+            yield
+
+    @contextmanager
+    def processor():
+        if not torch.set_flush_denormal(True):
+            pytest.skip("This processor cannot flush subnormal numbers")
+        try:
+            yield
+        finally:
+            torch.set_flush_denormal(False)
+
+    if request.param == "emulated":
+        return emulated
+    torch = pytest.importorskip("torch")
+    return processor
+
+
+SUBNORMAL = {np.float32: F(1, 2**149), np.float64: F(1, 2**1074)}
+
+
+@pytest.mark.parametrize("dtype", [np.float32, np.float64])
+def test_a_flushed_subnormal_stays_in_the_residual(dtype, accepted, flushing, monkeypatch):
+    u, b, y = np.zeros((6, 2), dtype), np.zeros((6, 1), dtype), np.zeros((6, 1), dtype)
+    u[0, 0], u[1, 0] = 1, np.finfo(dtype).smallest_subnormal
+    b[0, 0], y[0, 0] = 2, 1
+    query = _query(np.ones(6, dtype), u, b)
+    checked = _check(query)
+    # What a kernel returns that flushes. It misses the second row by the subnormal.
+    _corrupt(monkeypatch, lambda answer: np.copyto(answer, y))
+    with flushing():
+        run = checked.run(query)
+    ((errors,),) = run.bounds
+    assert run.results[0].status[0] == Status.OK
+    t = SUBNORMAL[dtype]
+    assert errors.residual.lower == errors.residual.upper == t
+    assert 0 < errors.forward.lower < errors.forward.upper == t
+    assert errors.backward.lower > 0
+
+
+@pytest.mark.parametrize("dtype", [np.float32, np.float64])
+def test_the_sign_of_a_flushed_diagonal_is_read(dtype, flushing):
+    info = np.finfo(dtype)
+    word = np.dtype(f"uint{info.bits}")
+    positive = np.array([1, 1], word).view(dtype)
+    negative = np.array([1 + (1 << (info.bits - 1))] * 2, word).view(dtype)
+    u, zero, one = (np.full((2, 1), v, dtype) for v in (0, 0, 1))
+    with flushing():
+        (exact,) = _gram._certify_columns(positive, u, positive[:, None], one)
+        (wrong,) = _gram._certify_columns(positive, u, positive[:, None], zero)
+        (indefinite,) = _gram._certify_columns(negative, u, negative[:, None], one)
+    assert exact.forward.upper == 0
+    # The residual is the whole right-hand side, which a flush turns into zero.
+    assert wrong is None and indefinite is None
+
+
+@pytest.mark.parametrize("dtype", [np.float32, np.float64])
+def test_entries_are_decoded_from_their_bits(dtype, flushing):
+    info, t = np.finfo(dtype), SUBNORMAL[dtype]
+    bits = info.nmant
+    # Each pattern with its value: both zeros, then the ends of the two ranges.
+    top = ((1 << info.nexp) - 1) << bits
+    patterns = {
+        0: F(0),
+        1: t,
+        (1 << bits) - 1: ((1 << bits) - 1) * t,
+        1 << bits: (1 << bits) * t,
+        (1 << bits) + 1: ((1 << bits) + 1) * t,
+        (top >> 1) & ~((1 << bits) - 1): F(1),
+        top - 1: (2 - F(1, 1 << bits)) * 2 ** (info.maxexp - 1),
+    }
+    word = np.dtype(f"uint{info.bits}")
+    sign = 1 << (info.bits - 1)
+    for mask, factor in ((0, 1), (sign, -1)):
+        words = np.array([p | mask for p in patterns], word)
+        # A column of a matrix is not contiguous.
+        column = np.stack([words, words[::-1]], axis=1).view(dtype)[:, 0]
+        with flushing():
+            finite, decoded = _bounds._finite(column), _bounds._fractions(column)
+        assert finite and decoded == tuple(factor * v for v in patterns.values())
+        for special in (top, top + 1):
+            value = np.array([0, special | mask], word).view(dtype)
+            assert not _bounds._finite(value)
+            with pytest.raises(ValueError, match="no exact value"):
+                _bounds._fractions(value)
+
+
+@pytest.mark.parametrize("dtype", [np.float32, np.float64])
+def test_ordinary_entries_keep_their_values(dtype):
+    values = np.random.default_rng(0).normal(size=200).astype(dtype)
+    values *= np.geomspace(1e-30, 1e30, 200).astype(dtype)
+    assert _bounds._fractions(values) == tuple(F(float(x)) for x in values)
+    with pytest.raises(TypeError, match="float32 or float64"):
+        _bounds._fractions(values.astype(values.dtype.newbyteorder()))
 
 
 # Evidence belongs to one call
