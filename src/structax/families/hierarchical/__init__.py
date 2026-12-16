@@ -9,6 +9,7 @@ from .operators import HODLR as HODLR
 from .operators import HSS as HSS
 from .operators import HSSULV as HSSULV
 from .operators import HODLRFactor as HODLRFactor
+from .operators import HODLRWoodbury as HODLRWoodbury
 from .operators import HSSRoot as HSSRoot
 from .operators import hodlr as hodlr
 from .operators import hodlr_compress as hodlr_compress
@@ -22,6 +23,7 @@ CODECS = Codecs(
         HODLR,
         HSS,
         HODLRFactor,
+        HODLRWoodbury,
         HSSRoot,
         HSSULV,
         *CHECKPOINT_RECORDS,
