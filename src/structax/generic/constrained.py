@@ -23,6 +23,8 @@ from functools import reduce
 from operator import add, matmul, mul
 from typing import Any, NamedTuple, cast
 
+import numpy as np
+
 from .. import checks, kernels
 from ..calculus.derivatives import has_nested_action, operator_variation, pair
 from ..calculus.grounded import anchor_at_coordinates
@@ -38,9 +40,11 @@ from ..operators import (
     BlockDiagonal,
     Dense,
     Diagonal,
+    Factored,
     Guarded,
     Identity,
     Kronecker,
+    Linear,
     MappedDirectSum,
     Operator,
     Permutation,
@@ -54,6 +58,7 @@ from ..operators import (
     diag,
     inv,
     null_space,
+    operators_in,
     pinv,
 )
 from ..operators.capabilities import stored_frobenius_parts, supports
@@ -485,30 +490,92 @@ def _holds_entries(a):
     return isinstance(a, _STORED) or supports(a, stored_frobenius_parts)
 
 
-def _read(a) -> Operator:
+def _read(a, dtype) -> Operator:
     """C as an operator whose entries are the |Cᵢⱼ| that bound the rounding of each row.
 
-    C is formed within the dense entry limit. This cancels what the parts of a sum, a
-    product or a repeated coordinate add to C and take out again. It also avoids an FFT,
-    which rounds every row at the size of the whole result. Beyond the limit the same
-    holds for each part that can be formed.
+    The stored entries are promoted to the `dtype` of x first, as the product C x does,
+    because they can cancel or overflow when they are added in a lower precision.
+    """
+    return _formed(_promoted(a, dtype), dtype)
+
+
+def _formed(a, dtype) -> Operator:
+    """C formed within the dense entry limit.
+
+    This cancels what the parts of a sum, a product or a repeated coordinate add to C
+    and take out again. It also avoids an FFT, which rounds every row at the size of the
+    whole result. Beyond the limit the same holds for each part that can be formed.
     """
     if isinstance(a, Dense):
         return a
     if _can_form(a):
-        return dense(ask(dense_entries(a)))
+        return dense(_entries(a, dtype))
     if isinstance(a, _COMPOSED):
-        return a.with_operands(tuple(map(_read, a.operands())))
+        return a.with_operands(tuple(_formed(part, dtype) for part in a.operands()))
     if isinstance(a, MappedDirectSum) and a.arrays() and _can_form(a.bind_block()):
-
-        def entries(*arrays):
-            return ask(dense_entries(a.bind_block(arrays)))
-
-        blocks = kernels.map(entries, a.arrays(), count=a.num_blocks)
+        blocks = kernels.map(
+            lambda *arrays: _entries(a.bind_block(arrays), dtype), a.arrays(), count=a.num_blocks
+        )
         return MappedDirectSum(Dense(blocks), a.num_blocks)
     if (ordinary := getattr(a, "to_sparse", None)) is not None:
         a = ordinary()
     return _coalesced(a) if isinstance(a, Sparse) else a
+
+
+def _entries(a, dtype) -> Array:
+    target = _precision(a, dtype)
+    if any(isinstance(part, Linear) and part.dtype != target for part in operators_in(a)):
+        # A given action only works in the precision of the vector that it is given.
+        return ask(apply(a, kernels.eye(n=a.shape[1], dtype=target)))
+    return ask(dense_entries(a))
+
+
+def _precision(a, dtype):
+    """The dtype of x, or its real part where A is real."""
+    real = np.empty((), dtype=dtype).real.dtype
+    return np.promote_types(real, np.complex64) if np.dtype(a.dtype).kind == "c" else real
+
+
+def _promoted(a, dtype) -> Operator:
+    """The same operator with its stored entries in the precision of x."""
+    if isinstance(a, (Linear, Factored)) or a.fixed_precision:
+        return a
+    if parts := a.operands():
+        return a.with_operands(tuple(_promoted(part, dtype) for part in parts))
+    if not _is_lower(a, dtype):
+        return a
+    # A promise on integers need not survive their rounding, and the entries decide here.
+    kept = a if a.dtype.kind in "fc" else replace(a, properties=frozenset())
+    return kept.astype(_precision(a, dtype))
+
+
+def _is_lower(a, dtype):
+    """Whether a part of A is stored in a lower precision than x."""
+    leaves = (part for part in operators_in(a) if not part.operands())
+    return any(not isinstance(p.dtype, str) and p.dtype != _precision(p, dtype) for p in leaves)
+
+
+def _rounded(a, dtype) -> Operator:
+    """The same operator with its formed parts in a lower precision."""
+    if parts := a.operands():
+        return a.with_operands(tuple(_rounded(part, dtype) for part in parts))
+    if not isinstance(a, Dense):
+        return a
+    return replace(a, properties=frozenset()).astype(_precision(a, dtype))
+
+
+def _with_exact_sums(a, dtype) -> RestrictedInverse:
+    """The restricted inverse for a C whose parts are added in the precision of x.
+
+    A kernel of the sum in a lower precision can belong to another matrix. The result
+    returns to the precision of C, whose rounding decides its rank.
+    """
+    c = a.constraints
+    if isinstance(c, Dense) or not _is_lower(c, dtype):
+        return a
+    stored = np.dtype(c.dtype) if not isinstance(c.dtype, str) else np.dtype(dtype)
+    read = _read(c, dtype)
+    return replace(a, constraints=read if stored.kind in "biu" else _rounded(read, stored))
 
 
 def _can_form(a):
@@ -583,7 +650,9 @@ def _reaches(constraints, x, step, d):
 
 def _constrained_point(query):
     a, b, d = query.operator, query.vector, query.values
-    inverse, constraints = _right_inverse(a), _read(a.constraints)
+    dtype = query.output_spec(frozenset())[1]
+    constraints, a = _read(a.constraints, dtype), _with_exact_sums(a, dtype)
+    inverse = _right_inverse(a)
     image, reached = None, []
     if d is None:
         x = _solve_free(a, b, query.method)
@@ -605,8 +674,8 @@ def _constrained_point(query):
     if d is not None:
         reached.append(_reaches(constraints, x, step, d))
     return guard(
-        as_original(x, query.output_spec(frozenset())[1]),
-        *_solution_checks(query, x, reached, image),
+        as_original(x, dtype),
+        *_solution_checks(query, a, x, reached, image),
     )
 
 
@@ -635,14 +704,14 @@ def iterative_constrained_solution(query: ConstrainedSolve):
     return _constrained_point(query)
 
 
-def _solution_checks(query, x, reached, image):
+def _solution_checks(query, a, x, reached, image):
     """Check both block rows of [[A, Cᴴ], [C, 0]] [x; λ] = [b; d] for each column.
 
     The first row holds for some λ exactly when b − A x has no component in ker C. The
     values d have to lie in range(C), which a redundant constraint does not imply.
     `reached` says whether C C⁺ d = d and C x = d.
     """
-    a, b, d, method = query.operator, query.vector, query.values, query.method
+    b, d, method = query.vector, query.values, query.method
     n, m = int(a.shape[0]), int(a.constraints.shape[0])
     defect = checks.relation_tolerance(max(n, m), x.dtype)
     statuses = []
@@ -677,7 +746,8 @@ def constrained_solve_tangent(query: ConstrainedSolve, value, d, *, original):
     """Differentiate both block rows: A dx + Cᴴ dλ = db − dA x − dCᴴ λ and
     C dx = dd − dC x."""
     a = original.operator
-    multiplier = _multiplier(a, query.vector, value)
+    exact = _with_exact_sums(a, value.dtype)
+    multiplier = _multiplier(exact, query.vector, value)
 
     def force(q):
         varied = q.operator
@@ -691,8 +761,8 @@ def constrained_solve_tangent(query: ConstrainedSolve, value, d, *, original):
         change = -operator_variation(a.constraints, q.operator.constraints, value)
         return change if q.values is None else q.values + change
 
-    offset = _act(_right_inverse(a), d(constraint))
-    return offset + _solve_free(a, d(force) - _act(a.coefficient, offset), query.method)
+    offset = _act(_right_inverse(exact), d(constraint))
+    return offset + _solve_free(exact, d(force) - _act(a.coefficient, offset), query.method)
 
 
 @derivative(ConstrainedSolve, proof="Structax.Constrained.sensitivity", reference=_REFERENCE)
@@ -700,9 +770,10 @@ def constrained_solve_pullback(query: ConstrainedSolve, value, cotangent, *, ori
     """One adjoint solve of the same bordered system gives the cotangents b̄ = X x̄ and
     d̄ = C⁺ᴴ (x̄ − A b̄), which pair with the variations of the two block rows."""
     a = original.operator
-    multiplier = _multiplier(a, query.vector, value)
-    force = _solve_free(a, cotangent, query.method)
-    constraint = _multiplier(a, cotangent, force)
+    exact = _with_exact_sums(a, value.dtype)
+    multiplier = _multiplier(exact, query.vector, value)
+    force = _solve_free(exact, cotangent, query.method)
+    constraint = _multiplier(exact, cotangent, force)
 
     def scalar(varied):
         change = varied.constraints

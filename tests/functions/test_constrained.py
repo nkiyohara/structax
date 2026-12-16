@@ -1,6 +1,8 @@
 """Solves and log determinants on the kernel of a linear constraint."""
 
+import dataclasses
 import functools
+import operator
 
 import jax
 import jax.numpy as jnp
@@ -843,6 +845,99 @@ def test_matrix_free_constraint_needs_no_formation(build):
     assert_ok_value(answer, np.array(x), rtol=0, atol=1e-12)
 
 
+SUMS = {
+    # The small terms are lost in float32, and the large ones overflow int32.
+    "float32": (np.array([1, 2**27, 1, -(2**27), 1], np.float32), 2),
+    "int32": (np.array([1, 2**30, 2**30, 2**30, 2**30, 1], np.int32), 2**32 + 1),
+}
+
+
+def summed_constraint(values, form):
+    """The matrix [[v₀, 0], [v₁ + v₂ + …, 0]] in the precision of v."""
+    count = len(values)
+    rows, columns = (0,) + (1,) * (count - 1), (0,) * count
+    places = np.eye(2, dtype=values.dtype)[list(rows)].T
+    if form == "sparse":
+        return stx.sparse(jnp.asarray(values), np.array(rows), np.array(columns), (2, 2))
+    if form == "static":
+        return stx.sparsity.static_sparse(jnp.asarray(values), rows, columns, (2, 2))
+    if form == "sum":
+        first = np.eye(1, 2, dtype=values.dtype)
+        terms = (places[:, [i]] * values[i] @ first for i in range(count))
+        return functools.reduce(operator.add, (stx.dense(jnp.asarray(t)) for t in terms))
+    ones = jnp.asarray(np.outer(np.ones(count), [1, 0]).astype(values.dtype))
+    weighted = jnp.asarray(places * values)
+    if form == "linear":
+        return stx.linear(lambda v: weighted @ (ones @ v), (2, 2), values.dtype)
+    if form == "mapped":
+        build = lambda a, b: stx.dense(a) @ stx.dense(b)  # noqa: E731
+        return stx.mapped_direct_sum(build, weighted[None], ones[None])
+    return stx.dense(weighted) @ stx.dense(ones)
+
+
+@pytest.mark.parametrize("jit", [False, True])
+@pytest.mark.parametrize("verify", [True, False])
+@pytest.mark.parametrize("kind", SUMS)
+@pytest.mark.parametrize("form", ["sparse", "static", "sum", "product", "mapped", "linear"])
+def test_constraint_is_added_in_the_precision_of_the_values(form, kind, verify, jit):
+    """C x = d is decided for the C that multiplies a float64 x, whatever stores C."""
+    values, total = SUMS[kind]
+    c, d = summed_constraint(values, form), jnp.array([[1.0, 1.0], [1.0, total]])
+
+    def queries():
+        a, b = stx.dense(jnp.eye(2), PSD), jnp.zeros((2, 2))
+        return (stx.constrained_solve(a, b, constraints=c, values=d, rank=1),)
+
+    ((status, value),) = answered(queries, verify, jit)
+    assert np.asarray(status).tolist() == [Status.VIOLATED, Status.OK]
+    np.testing.assert_allclose(np.asarray(value)[:, 1], [1, 0], atol=1e-12)
+
+
+@pytest.mark.parametrize("jit", [False, True])
+@pytest.mark.parametrize("values", [False, True])
+def test_kernel_belongs_to_the_sum_in_the_precision_of_the_values(values, jit):
+    """The row [1, 2²⁷ + 1 − 2²⁷] is [1, 1], and adds up to [1, 0] in float32."""
+    weight = jnp.array([1.0, 2.0])
+
+    def total(entries, b, d, a, dtype):
+        rows, columns = np.zeros(4, int), np.array([0, 1, 1, 1])
+        c = stx.sparse(entries.astype(dtype), rows, columns, (1, 2))
+        query = stx.constrained_solve(
+            stx.dense(a, PSD), b, constraints=c, values=d if values else None, rank=1
+        )
+        return weight @ stx.compute(query, verify_residuals=False)
+
+    entries = jnp.array([1.0, 2**27, 1, -(2**27)])
+    point = entries, jnp.array([1.0, 3.0]), jnp.array([2.0]), jnp.diag(jnp.array([2.0, 3.0]))
+    lower, exact = (functools.partial(total, dtype=t) for t in (jnp.float32, jnp.float64))
+    wrap = jax.jit if jit else lambda f: f
+    reverse = wrap(jax.value_and_grad(lower, argnums=(0, 1, 2, 3)))(*point)
+    expected = jax.value_and_grad(exact, argnums=(0, 1, 2, 3))(*point)
+    jax.tree.map(functools.partial(np.testing.assert_allclose, atol=1e-5), reverse, expected)
+    change = tuple(jnp.ones_like(p) for p in point)
+    forward = wrap(lambda *x: jax.jvp(lower, x, change)[1])(*point)
+    np.testing.assert_allclose(forward, jax.jvp(exact, point, change)[1], atol=1e-5)
+
+
+@pytest.mark.parametrize("kind", SUMS)
+@pytest.mark.parametrize("static", [False, True])
+def test_repeated_coordinates_are_promoted_before_they_are_added(static, kind):
+    values, total = SUMS[kind]
+    rows = np.array([0] + [1] * (len(values) - 1), np.int32)
+    inputs = values, rows, np.zeros_like(rows)
+    slots = tuple(Value(v.shape, v.dtype) for v in inputs)
+    with Builder(slots, dense_entry_limit=0) as builder:
+        if static:
+            c = summed_constraint(values, "static")
+            c = dataclasses.replace(c, values=slots[0])
+        else:
+            c = stx.sparse(*slots, (2, 2))
+        read = _read(c, np.dtype(np.float64))
+        program = builder.finish((read.matvec(kernels.eye(n=2, dtype=np.float64)),))
+    (entries,) = (r.value for r in run(program, inputs, backend_of(values)))
+    np.testing.assert_array_equal(entries, [[1, 0], [total, 0]])
+
+
 @pytest.mark.parametrize("static", [False, True])
 @pytest.mark.parametrize("turned", [False, True])
 @pytest.mark.parametrize("seed", range(4))
@@ -865,7 +960,7 @@ def test_repeated_coordinates_are_added_without_formation(seed, turned, static):
             c = stx.sparsity.static_sparse(slots[0], *pattern, (3, 4))
         else:
             c = stx.sparse(*slots, (3, 4))
-        read = _read(c.T if turned else c)
+        read = _read(c.T if turned else c, np.dtype(np.float64))
         bound = _absolute(read).matvec(kernels.eye(n=read.shape[1], dtype=np.float64))
         program = builder.finish(
             (read.matvec(kernels.eye(n=read.shape[1], dtype=np.float64)), bound)
