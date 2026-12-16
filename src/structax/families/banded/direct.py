@@ -28,7 +28,7 @@ from ...queries import (
 )
 from ...rules import forms as factored_forms
 from ...rules.core import factorization, reduction
-from .pivoted import inverse_band_rows, inverse_norm_bound
+from .pivoted import inverse_band_rows, inverse_norm
 
 Array = Any
 
@@ -222,7 +222,7 @@ def _inverse_is_resolved(a):
     """
     width = 2 * a.lower + a.upper + 1
     scale = kernels.max(kernels.abs(a.factors[: a.lower + a.upper + 1]))
-    return inverse_norm_bound(a, scale) * pivot_tolerance(width, scale.dtype) < 1
+    return inverse_norm(a, scale) * pivot_tolerance(width, scale.dtype) < 1
 
 
 @reduction(

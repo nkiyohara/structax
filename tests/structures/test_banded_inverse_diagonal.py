@@ -8,7 +8,7 @@ import pytest
 import structax as stx
 from structax.errors import PlanningError
 from structax.families.banded.direct import _pack
-from structax.families.banded.pivoted import inverse_norm_bound
+from structax.families.banded.pivoted import inverse_norm
 from structax.ir.program import column_loops
 from structax.kernels import structured
 from structax.operators import BandedLU
@@ -264,6 +264,41 @@ def test_growth_fails_every_derivative(read, verify_residuals):
                     assert (jnp.isfinite(leaf) if accepted else jnp.isnan(leaf)).all()
 
 
+def nilpotent_chain(coupling, blocks=64):
+    """Unit blocks whose couplings cancel exactly, so every diagonal entry of A⁻¹ is one.
+
+    The rows that meet in u Z are long and opposite. A bound that adds their rounding
+    errors as independent squares feeds them back into itself at every block.
+    """
+    unit, link = np.array([[1.0, 0.0], [1.0, 1.0]]), np.array([[coupling] * 2, [0.0, 0.0]])
+    return np.kron(np.eye(blocks), unit) + np.kron(np.eye(blocks, k=1), link)
+
+
+@pytest.mark.parametrize("backend", ["numpy", "jax"])
+@pytest.mark.parametrize("verify_residuals", [False, True])
+@pytest.mark.parametrize("dtype, coupling", [(np.float32, 12), (np.float32, 60), (np.float64, 1e5)])
+def test_rounding_slack_does_not_compound(backend, verify_residuals, dtype, coupling):
+    matrix, offsets = nilpotent_chain(coupling), (-1, 0, 1, 2, 3)
+    bands = [np.diagonal(matrix, i).astype(dtype) for i in offsets]
+    with stx.use_backend(backend):
+        inverse = stx.inv(stx.banded(on_backend(bands, backend), offsets))
+        options = {"limits": LIMITS, "verify_residuals": verify_residuals}
+        answer = stx.results(stx.diagonal(inverse), **options)
+        assert answer.ok and answer.value.dtype == dtype
+        np.testing.assert_array_equal(answer.value, np.ones(128))
+        answer = stx.results(stx.trace(inverse), **options)
+        assert answer.ok and answer.value == 128
+
+
+@pytest.mark.parametrize("dtype, couplings", [(np.float32, (1, 12, 1e3)), (np.float64, (12, 1e6))])
+def test_the_size_of_a_cancelling_chain_is_exact(dtype, couplings):
+    for coupling in couplings:
+        matrix = nilpotent_chain(coupling)
+        bands = [np.diagonal(matrix, i).astype(dtype) for i in range(-1, 4)]
+        size = factor_bound(stx.banded(bands, range(-1, 4)), 1, 3)
+        np.testing.assert_allclose(size, np.linalg.norm(np.linalg.inv(matrix)), rtol=1e-3)
+
+
 @pytest.mark.parametrize("complex_values", [False, True])
 @pytest.mark.parametrize("lower, upper", [(0, 2), (1, 1), (2, 2), (1, 3), (3, 1), (4, 4)])
 def test_the_size_of_the_inverse_is_bounded_above_and_not_overestimated(
@@ -292,7 +327,7 @@ def factor_bound(a, lower, upper):
     factors, pivots = structured.banded_lu(_pack(a, lower, upper), lower=lower, upper=upper)
     factored = BandedLU(factors, pivots, lower, upper)
     scale = np.abs(factors[: lower + upper + 1]).max()
-    return inverse_norm_bound(factored, scale) / scale
+    return inverse_norm(factored, scale) / scale
 
 
 @pytest.mark.parametrize("backend", ["numpy", "jax"])
