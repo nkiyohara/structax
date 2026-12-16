@@ -150,10 +150,14 @@ def _plan_symbols(rules, codecs):
     Shapes and rules are trusted local objects, referenced by stable names.
     """
     from ..egraph.operator_egraph import collect_literal_sum
+    from ..planner.scalar import scalar_arithmetic
     from ..rules import forms
     from .records import PLAN_TYPES
 
-    symbols = {"rule:builtin:collect_literal_sum": collect_literal_sum}
+    symbols = {
+        "rule:builtin:collect_literal_sum": collect_literal_sum,
+        "rule:builtin:scalar_arithmetic": scalar_arithmetic,
+    }
     for kind in (*PLAN_TYPES, *codecs.builtin, *codecs.plan_types):
         symbols[_type_name(kind)] = kind
     for form in forms.CHECKPOINT_FORMS:
@@ -367,6 +371,27 @@ def save_plan(plan, path, *, codecs=None, library=None):
     _atomic_write(path, lambda stream: stream.write((_json(document) + "\n").encode("ascii")))
 
 
+def _reproduces(assembled, replay):
+    """Whether the selected candidates answer the saved queries with the saved programs."""
+    from ..errors import PlanningError, Unsupported
+    from ..planner.assemble import assemble
+
+    def programs(record):
+        while record is not None:
+            yield program_fingerprint(record.program)
+            record = record.working
+
+    if any(goal != candidate.goal for goal, candidate in assembled.choice.items()):
+        return False
+    if not replay().asks(assembled.graph.structure):
+        return False
+    try:
+        again = assemble(assembled.graph, assembled.choice)
+    except (PlanningError, Unsupported) as error:
+        raise ValueError(f"Invalid plan checkpoint: {error}") from error
+    return list(programs(again)) == list(programs(assembled))
+
+
 def load_plan(path, *, rules=None, codecs=None, library=None):
     """Restore a Plan without search, rejecting incompatible schema or installed rules.
 
@@ -377,6 +402,7 @@ def load_plan(path, *, rules=None, codecs=None, library=None):
     from ..ir import Program
     from ..ir.runtime import validate_target
     from ..planner.assemble import Assembled, check_limits
+    from ..planner.replay import Replay
     from ..planner.structure import InputLayout
 
     rules, codecs = select(library, rules, codecs, _plan_rules(None))
@@ -422,6 +448,16 @@ def load_plan(path, *, rules=None, codecs=None, library=None):
         except Unsupported as error:
             raise ValueError(f"Incompatible plan target: {error}") from error
         check_limits(assembled.graph, assembled.program)
+        records = tuple(codec.decoded.values())
+        replay = lru_cache(maxsize=1)(lambda: Replay(assembled.graph))
+        for check in codecs.plan_checks:
+            check(
+                structure.tree,
+                assembled,
+                records,
+                lambda candidate: replay().gives(candidate),
+                lambda: _reproduces(assembled, replay),
+            )
         target = restore_selection(structure, assembled, payload["objective"], price, tuning)
         return Plan(structure, assembled, rules, limits, tuning, target, price)
     except (KeyError, TypeError, IndexError, AttributeError, RecursionError) as error:

@@ -1,8 +1,8 @@
 # Lean proofs
 
 The six automatic preconditioner proposals of the default rule set are numerical
-heuristics. The other 951 default rules cite [Lean 4](https://lean-lang.org) theorems.
-Of these, 943 cite one of the 768 theorems in the Structax library under `lean/`, and
+heuristics. The other 952 default rules cite [Lean 4](https://lean-lang.org) theorems.
+Of these, 944 cite one of the 770 theorems in the Structax library under `lean/`, and
 8 cite a lemma of Mathlib directly. The library is built on Mathlib and covers real and
 complex matrices. It contains no `sorry` or `admit` and declares no axioms of its own,
 so its proofs rest only on the standard axioms that Mathlib uses. CI builds the library
@@ -36,7 +36,7 @@ the caller.
 | Guarantee | Entry points | Established | Not established |
 |---|---|---|---|
 | Offline audit | `lean.prove(plan)` | Lean source for the supported exact steps of a plan: an end-to-end certificate for each supported query, its premises and the remaining gaps. A certificate is a proof once Lean compiles the source. | No program is executed or bound to an execution. Iterative, randomized and floating-point methods are listed as numerical specifications. |
-| Exact agreement of a frozen SSA program | `lean.check(plan, require="exact")`, and the exact part of `lean.check(plan)` and `lean.plan` | Before execution, Lean proves that the selected final program computes each requested output of the query in exact arithmetic, including its guard, status and failure mask. Each later call runs that frozen program. | Floating-point accuracy. The Woodbury and block checkers assume exact kernel equations for the factorizations and substitutions on successful columns. |
+| Exact agreement of a frozen SSA program | `lean.check(plan, require="exact")`, and the exact part of `lean.check(plan)` and `lean.plan` | Before execution, Lean proves that the selected final program computes each requested output of the query in exact arithmetic, including its guard, status and failure mask. Each later call runs that frozen program. | Floating-point accuracy. The Woodbury, block and Kronecker pencil solves assume exact kernel equations for the factorizations and substitutions on successful columns. |
 | Conditional runtime error bounds | `Checked.run`, after `lean.check(plan)` or `lean.plan(query)` | Lean proves an implication from numerical tests to an error bound before execution. Each call evaluates the tests in exact rational arithmetic on the actual inputs and outputs, and returns a bound for each successful column or product. | Bounds for other operations. A bound applies only to the call that produced it. |
 
 The supported programs are narrow. [`lean.check`](#checking-an-existing-plan) covers
@@ -45,11 +45,12 @@ every row that names a checker.
 | Entry point | Supported programs |
 |---|---|
 | `lean.prove(plan)` | Supported exact expressions; other steps become numerical specifications or gaps |
-| `lean.plan(query, ...)` | Real NumPy diagonal solves with matrix right-hand sides, and diagonals of products of diagonals. With `require="exact"`, also the Woodbury solves and solve/logdet pairs below |
+| `lean.plan(query, ...)` | Real NumPy diagonal solves with matrix right-hand sides, and diagonals of products of diagonals. With `require="exact"`, also the Woodbury solves and solve/logdet pairs and the Kronecker pencils below |
 | `CheckedDiagonalSolve`, `CheckedPlan` | The same operations in an existing plan |
 | `CheckedActions` | NumPy dense actions, including shared intermediate values |
 | `CheckedWoodburySolve`, `CheckedWoodburyPair` | Real NumPy diagonal bases with supported low-rank updates |
 | `CheckedBlockSolve` | Real NumPy 2 × 2 block solves of four plain dense blocks, eliminated through one LU of a diagonal block and one of its Schur complement |
+| `lean.check(plan, require="exact")` alone | NumPy products with a sum of two Kronecker products, and real solves with such a sum when each axis has a definite and a symmetric factor. See [Kronecker pencils](#checking-a-kronecker-pencil) |
 
 Evidence belongs to one requested output on one path. For example, in the
 [two reference Woodbury pairs](https://github.com/nkiyohara/structax/blob/ca243bb/tests/architecture/test_woodbury_ir.py),
@@ -77,7 +78,8 @@ examples separately from extensions to other programs.
 The Lean CI job generates a table with one row for each requested public output and
 each route, for the workloads pinned at `ca243bb`: the inputs used by Comparator, the
 two reference Woodbury pairs and the pivoted Woodbury solve with one failed column.
-It also covers a 4 + 2 block solve with three right-hand side columns.
+It also covers a 4 + 2 block solve with three right-hand side columns, and a product
+and two solves with [Kronecker pencils](#checking-a-kronecker-pencil).
 
 | Column | Meaning |
 |---|---|
@@ -125,7 +127,7 @@ Every path relies on components outside the Lean proof.
 | Python translation from operators and the final program to Lean, and the SSA interpreter | Connect the proved statement to the executed program |
 | NumPy kernels and their binding to SSA instructions | Produce the observed values |
 | Python rational arithmetic | Evaluates runtime premises and bounds exactly |
-| `checks.backward_error_metrics` and `checks.solve_tolerance` | Define the residual tests shared by execution and the Woodbury and block checkers |
+| `checks.backward_error_metrics` and `checks.solve_tolerance` | Define the residual tests shared by execution and the Woodbury, block and Kronecker pencil checkers |
 | Caller promises, such as positive definiteness of the full matrix on the LU route | Remain premises of the theorem |
 
 The comparator check described in [statement comparison](#statement-comparison-with-comparator)
@@ -293,7 +295,7 @@ print(len(lean.theorems()))
 ```
 
 ```text
-768
+770
 ```
 
 ### Theorems cited by a plan
@@ -332,7 +334,7 @@ logabsdet_leaf     Structax.Closure.logabsdet_leaf
 
 | Question | Evidence | Scope |
 |---|---|---|
-| Does a reference resolve? | 948 of 954 registered rules cite a declaration | A name check only. Source comments never enter this count. |
+| Does a reference resolve? | 952 of 958 registered rules cite a declaration | A name check only. Source comments never enter this count. |
 | Does a theorem prove the specific rule under its advertised premises? | Review the statement and premises for that rule | No verified library-wide count is available. |
 | Is a selected step linked to an expression? | `proof.validations` and `proof.unvalidated` | The exporter records instantiated rewrites and remaining gaps. Compile the emitted goals to check them. |
 | How many outputs have complete exported certificates? | `proof.coverage.certified_roots` out of `proof.coverage.roots` | This plan and derivative mode only. Compilation and execution checks are separate. |
@@ -403,7 +405,7 @@ By default `lean.check` and `lean.plan` use `require="bound"`. Every requested o
 then needs a conditional error bound, and the request raises `Unsupported` before Lean
 runs if any output has none. Only an explicit `require="exact"` accepts exact agreement
 alone. Diagonal solves and products have a bound. Dense actions, Woodbury solves and
-pairs, and block solves have exact agreement.
+pairs, block solves and Kronecker pencils have exact agreement.
 
 Two questions stay separate. `checked.guarantees` and `checked.bound_available` say what
 the frozen program can establish on any call. `run.bounds` and `run.bound_established`
@@ -631,6 +633,79 @@ guard to read the checks of the factors it depends on and matches the residual
 to slices of the returned register. The existing Woodbury solve and both pairs
 consume the same factorization contract through `Structax.IR.Woodbury.shared`
 and `Structax.IR.Woodbury.Joint.shared`.
+
+## Checking a Kronecker pencil
+
+A sum of two Kronecker products $\alpha\,A_1 \otimes B_1 + \beta\,A_2 \otimes B_2$
+acts on a vector of length $np$ by reshaping it to an $n \times p$ grid, multiplying
+along one axis, exchanging the axes and multiplying along the other.
+`lean.check(plan, lean_root="lean", require="exact")` checks that program for one
+NumPy product, or for one real solve that the same reduction makes diagonal.
+
+```py
+import numpy as np
+import structax as stx
+from structax.interop import lean
+
+with stx.use_backend("numpy"):
+    k = stx.assume(stx.dense(np.array([[2.0, -1.0], [-1.0, 2.0]])), stx.hermitian)
+    m = stx.assume(stx.dense(np.array([[2.0, 1.0], [1.0, 2.0]])), stx.positive_definite)
+    b = np.arange(8.0).reshape(4, 2)
+    query = stx.solve(stx.kron(k, m) + stx.kron(m, k), b)
+    plan = stx.plan(query, limits=stx.Limits(max_dense_entries=4))
+    checked = lean.check(plan, lean_root="lean", require="exact")
+    (solution,) = checked.results(query)
+    stiffness, mass = k.matrix, m.matrix
+    reference = np.kron(stiffness, mass) + np.kron(mass, stiffness)
+    np.testing.assert_allclose(reference @ solution.value, b, atol=1e-12)
+```
+
+| Query | Supported | Premises |
+|---|---|---|
+| Product | Two terms of two stored dense factors each, rectangular or square, in any orientation, with real weights. Real or complex, with a vector or matrix operand | None beyond the array casts |
+| Solve | Two terms of two square factors, real, with a matrix right-hand side. On each axis one factor is promised positive definite and the other symmetric or positive definite | On a successful column: the Cholesky factor of the definite factor and an orthogonal eigendecomposition on each axis, every triangular equation, and the reciprocal of the divisor |
+
+Each reshape or exchange of axes becomes a start register with a view, the rule that
+says which entry every index reads. Lean compares the view with the one its place in
+the calculation needs. The comparison covers the order of the entries and not only the
+shape: with two axes of equal size a reshape and an exchange give arrays of the same
+shape, and only one of them is correct. Lean then checks the arithmetic
+between the casts and, for a solve, that every answer reads the checks of the factors
+it depends on. These are three theorems, `casts_accepted`, `arithmetic_accepted` and
+`gates_accepted`, so a rejected program names the one that failed.
+
+`Structax.IR.KroneckerPencil.Action.sound` and
+`Structax.IR.KroneckerPencil.Solve.sound` relate the accepted program to the original
+pencil. The generated source states that relation a second time with Mathlib's
+`Matrix.kroneckerMap` and `finProdFinEquiv`, from the query and without the definitions
+of the module. Changing the generated query and the program together therefore still
+fails.
+
+The plan forms no array of the size of the pencil when `max_dense_entries` is below
+it. With axes of 2 and 3 rows and two right-hand sides, the solve factors one matrix
+for each axis and its largest array has 12 entries, where the pencil has 36. When both
+axes have the same pair of factors, one factorization serves both. The
+[evidence file](#evidence-for-each-output-and-path) records the size of the proof
+source, the instructions, the factorizations and substitutions, and the largest array
+of each case. It records no times, so that a second run can be compared with it.
+
+| Case | Factorizations, substitutions | Largest array | Pencil | Ordinary call | Checked call |
+|---|---|---|---|---|---|
+| Product, 2 × 3 and 4 × 5 factors | 0, 0 | 30 | 120 | 0.3 ms | 1.2 ms |
+| Solve, axes of 2 and 3 rows | 2, 4 | 12 | 36 | 2.9 ms | 9.0 ms |
+| Solve, two axes of 3 rows with the same factors | 1, 3 | 18 | 81 | 1.7 ms | 5.2 ms |
+
+The times are medians of 300 calls on one Slurm CPU node, with two right-hand sides.
+Lean accepted each program once, before these calls. That took 12 to 17 seconds with
+Mathlib in the file cache and about 80 seconds when its files came from a network disk.
+
+Every other form raises `Unsupported` before Lean runs: one term or more than two,
+more than two factors in a term, identity, diagonal or other structured factors, complex
+weights, complex solves, a vector right-hand side in a solve, a definite promise
+missing on an axis, log determinants, and several outputs. Derivatives and rounding
+have no proof. A small residual is a runtime check and says nothing about the kernel
+equations, so the contract has no error bound and the default `require="bound"`
+refuses it.
 
 ## Rechecking a saved plan
 
@@ -1177,6 +1252,11 @@ limits and `unavailable` means that the checker did not run or broke its protoco
 A rejected program can still be mathematically correct, since each contract covers
 fixed forms of the calculation. Ordinary planning and search budget errors remain distinct.
 Every failure leaves the request without an executable.
+
+The same request also selects among programs for a
+[Kronecker pencil](#checking-a-kronecker-pencil). For the product and the solve in
+the evidence table, the factored program is the cheapest one and is accepted first,
+with or without a limit on dense storage.
 
 ### Selecting a Woodbury solve and logdet
 

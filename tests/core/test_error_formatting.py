@@ -134,7 +134,7 @@ def test_reflected_and_unary_arithmetic_point_to_the_computed_value():
         lambda: jnp.ones(2) / query,
         lambda: stx.identity(2) * query,
         lambda: query @ np.eye(2),
-        lambda: -query,
+        lambda: -stx.solve(stx.identity(2), np.ones(2)),
         lambda: 2**query,
     ):
         with pytest.raises(TypeError, match=r"stx\.compute\(query\) for arithmetic"):

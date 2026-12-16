@@ -249,6 +249,8 @@ def _bindings(program: Program, primitives: frozenset[str] = _PRIMITIVES):
         if fn is not backend.kernels[op]:
             raise Unsupported(f"Unexpected implementation of {op}")
         functions[str(op)] = fn
+        if not ins.outputs:
+            raise Unsupported("Malformed SSA instruction without a result")
         for value in ins.outputs:
             if value in defined or not set(value.guards) <= defined:
                 raise Unsupported("Malformed SSA definition or guard")

@@ -232,6 +232,9 @@ class Program:
     A 2 × 2 block solve reads one factorization of a diagonal block and one of
     its Schur complement in five substitutions. `Structax.IR.Block.Lower.sound`
     and `Structax.IR.Block.Upper.sound` relate them to the original block system.
+    A sum of two Kronecker products is applied and solved one axis at a time.
+    `Structax.IR.KroneckerPencil.Action.sound` and
+    `Structax.IR.KroneckerPencil.Solve.sound` relate the reshapes and products to it.
     A diagonal solve binds a reciprocal kernel's result ahead of the inputs.
     `Structax.IR.Reciprocal.guarded_contracts` discharges the kernel premise
     from the divisor test, and `Structax.IR.Reciprocal.ne_zero` shows that the

@@ -2,6 +2,7 @@
 
 import argparse
 import json
+from collections.abc import Callable
 from dataclasses import asdict, dataclass, fields
 from fractions import Fraction
 from hashlib import sha256
@@ -12,12 +13,14 @@ import numpy as np
 import structax as stx
 from structax.errors import Unsupported
 from structax.interop import lean
-from structax.operators import Dense, Diagonal, Inverse, Product
+from structax.operators import Dense, Diagonal, Inverse, Kronecker, Product, Sum
 from structax.queries import Apply, DiagonalEntries, LogDet
 
 LEAN = Path(__file__).resolve().parents[1] / "lean"
 LIMIT = stx.Limits(max_dense_entries=4)
 BLOCK_LIMIT = stx.Limits(max_dense_entries=16)
+# Room for each factor of a Kronecker pencil and not for the coefficient.
+PENCIL_LIMITS = {"pencil action": 20, "pencil solve": 9, "equal pencil solve": 9}
 ROUTES = ("lean.plan", "checked", "lean.prove")
 
 # Independent minimum, including public output order. A new proof can close a gap.
@@ -31,7 +34,13 @@ BASELINE = {
     "Cholesky": ("solve", "logdet"),
     "pivoted": ("solve",),
     "block": ("solve",),
+    "pencil action": ("apply pencil",),
+    "pencil solve": ("solve",),
+    "equal pencil solve": ("solve",),
 }
+
+# Distinct factorizations and pairs of substitutions behind each pencil solve.
+PENCIL_WORK = {"pencil action": (0, 0), "pencil solve": (2, 4), "equal pencil solve": (1, 3)}
 
 
 DIAGONAL_EVIDENCE = {
@@ -54,6 +63,8 @@ def output_kind(query):
             return "apply product"
         if isinstance(op, Dense) and op.shape == (20, 20):
             return "apply large"
+        if isinstance(op, Sum) and all(isinstance(t, Kronecker) for t in op.terms):
+            return "apply pencil"
     if isinstance(query, LogDet):
         return "logdet"
     # inv(D @ E) normalizes to inv(E) @ inv(D) in the public query.
@@ -73,7 +84,7 @@ class Case:
     name: str
     inputs: str
     query: object
-    checker: type
+    checker: Callable
     limits: stx.Limits = stx.Limits()
     assumptions: tuple = ()
 
@@ -186,6 +197,69 @@ def cases():
         BLOCK_LIMIT,
     )
 
+    # tests/interop/test_verified_kronecker_pencil.py, with fixed factors
+    yield Case(
+        "pencil action",
+        "(A⊗B + 2 C⊗D) X with A=arange(6).reshape(2,3)/4, B=arange(20).reshape(4,5)/8, "
+        "C=1-A, D=2-B, X=arange(30).reshape(15,2)/16",
+        pencil_action(),
+        unified,
+        stx.Limits(max_dense_entries=PENCIL_LIMITS["pencil action"]),
+    )
+    yield Case(
+        "pencil solve",
+        "(K₁⊗M₂ + M₁⊗K₂) X = B with K=tridiag(-1,2,-1), M=tridiag(1,4,1)/6 of 2 and 3 rows, "
+        "B=arange(12).reshape(6,2)",
+        pencil_solve(2, 3),
+        unified,
+        stx.Limits(max_dense_entries=PENCIL_LIMITS["pencil solve"]),
+        ("M₁ and M₂ positive definite, K₁ and K₂ symmetric",),
+    )
+    yield Case(
+        "equal pencil solve",
+        "(K⊗M + M⊗K) X = B with K=tridiag(-1,2,-1), M=tridiag(1,4,1)/6 of 3 rows on both axes, "
+        "B=arange(18).reshape(9,2)",
+        pencil_solve(3, 3),
+        unified,
+        stx.Limits(max_dense_entries=PENCIL_LIMITS["equal pencil solve"]),
+        ("M positive definite, K symmetric",),
+    )
+
+
+def unified(plan, lean_root):
+    """Kinds of query without an entry point of their own go through `lean.check`."""
+    return lean.check(plan, lean_root=lean_root, require="exact")
+
+
+def checker_name(checked):
+    """The checker that read the program, also behind the unified interface."""
+    issued = type(checked).__name__ == "Issued"
+    return type(checked._execution if issued else checked).__name__
+
+
+def pencil_action():
+    a, b = np.arange(6.0).reshape(2, 3) / 4, np.arange(20.0).reshape(4, 5) / 8
+    first = stx.kron(stx.dense(a), stx.dense(b))
+    second = stx.kron(stx.dense(1 - a), stx.dense(2 - b))
+    return stx.apply(first + 2 * second, np.arange(30.0).reshape(15, 2) / 16)
+
+
+def pencil_solve(m, n):
+    """The stiffness and mass matrices of linear elements on both axes of a grid."""
+
+    def tridiagonal(size, diagonal, off):
+        side = off * np.eye(size, k=1)
+        return diagonal * np.eye(size) + side + side.T
+
+    axes = {}
+    for size in (m, n):
+        stiffness = stx.assume(stx.dense(tridiagonal(size, 2.0, -1.0)), stx.hermitian)
+        mass = stx.dense(tridiagonal(size, 4.0, 1.0) / 6)
+        axes[size] = stiffness, stx.assume(mass, stx.positive_definite)
+    (k1, m1), (k2, m2) = axes[m], axes[n]
+    rhs = np.arange(2.0 * m * n).reshape(m * n, 2)
+    return stx.solve(stx.kron(k1, m2) + stx.kron(m1, k2), rhs)
+
 
 def block_arrays():
     """A 4 + 2 system whose plan factors the lower-right block and its Schur complement."""
@@ -257,6 +331,10 @@ def execute(checked, case):
     if isinstance(checked, lean.CheckedBlockSolve):
         trust.append("Residual metrics and tolerance share the execution implementation")
         trust.append("Trusted lowering: RHS row blocks, zero padding and identity as start slots")
+    if case.name in PENCIL_WORK:
+        trust.append("Trusted lowering: reshape and moveaxis in row-major order as index casts")
+        if outputs == ("solve",):
+            trust.append("Residual metrics and tolerance share the execution implementation")
     if isinstance(checked, lean.CheckedWoodburyPair):
         method = ".lu" if case.name.endswith("LU") else ".chol"
         if f"def method : Method := {method}" not in checked.source:
@@ -286,6 +364,16 @@ def execute(checked, case):
                 "On success, exact LU of the Schur complement",
                 "Exact triangular equations for each of five substitutions per successful column",
             ]
+        elif case.name in PENCIL_WORK:
+            kind = "Solve" if output == "solve" else "Action"
+            citation = f"Structax.IR.KroneckerPencil.{kind}.sound"
+            if output == "solve":
+                premises = [
+                    "On success, exact Cholesky of the definite factor of each axis",
+                    "On success, exact orthogonal eigendecomposition of each whitened factor",
+                    "On success, exact reciprocals of the nonzero divisor",
+                    "Exact triangular equations in both orientations per successful column",
+                ]
         else:
             pair = isinstance(checked, lean.CheckedWoodburyPair)
             citation = "Structax.IR.Woodbury." + ("Joint." if pair else "") + "sound"
@@ -295,7 +383,7 @@ def execute(checked, case):
         if citation.rsplit(".", 1)[-1] + " " not in source:
             raise ValueError(f"Missing citation {citation}")
         yield dict(
-            checker=type(checked).__name__,
+            checker=checker_name(checked),
             citation=[citation],
             generated=bool(checked.source),
             # The public constructors issue an executable only after Lean acceptance.
@@ -423,6 +511,7 @@ def certificate(plan, checked):
         distinct_operations=len({str(ins.op) for ins in body}),
         factorizations=sum(ins.op in ("lu", "cholesky") for ins in body),
         substitutions=sum(ins.op == "solve_triangular" for ins in body) // 2,
+        largest_array=max(int(np.prod(v.shape)) for ins in body for v in ins.outputs),
     )
 
 
@@ -594,6 +683,8 @@ def validate(rows):
             checker = "CheckedActions"
         elif case == "block":
             checker = "CheckedBlockSolve"
+        elif case in PENCIL_WORK:
+            checker = "CheckedKronecker" + ("Solve" if row["output"] == "solve" else "Action")
         else:
             checker = "CheckedWoodburyPair" if len(BASELINE[case]) == 2 else "CheckedWoodburySolve"
         if row["checker"] != checker:
@@ -614,6 +705,12 @@ def validate(rows):
                 raise ValueError(f"Wrong certificate size {key}")
             if case == "block" and (size["factorizations"], size["substitutions"]) != (2, 5):
                 raise ValueError(f"Block solve must share two factorizations {key}")
+            if case in PENCIL_WORK:
+                if (size["factorizations"], size["substitutions"]) != PENCIL_WORK[case]:
+                    raise ValueError(f"Wrong factorizations of the pencil {key}")
+                # The smallest coefficient here has 36 entries. No step may store it.
+                if size["largest_array"] > 32:
+                    raise ValueError(f"Formed the Kronecker pencil {key}")
         if route == "lean.prove":
             if row["declaration"] != (f"plan_certificate_{i}" if accepted else None):
                 raise ValueError(f"Wrong root declaration {key}")
@@ -719,7 +816,8 @@ def markdown(rows):
             "Solve uses DX=B, (D+UW)X=B or [[A,B],[C,D]]X=R. The inverse product is diag((DE)⁻¹). "
             "Each pair shares its coefficient and has max_dense_entries=4, "
             "as do both standalone Woodbury solves. The block solve has "
-            "max_dense_entries=16.",
+            "max_dense_entries=16. Each Kronecker pencil has max_dense_entries equal to its "
+            "largest factor.",
             "",
         ]
     )
@@ -736,10 +834,11 @@ def markdown(rows):
             "The JSON records citations, exact rational bounds, premises, diagnostics "
             "and trust assumptions per row. Its gaps separate exact arithmetic, numerical "
             "witnesses and trusted lowering. Checked rows record the certificate size with "
-            "the instructions, factorizations and substitutions it covers. "
+            "the instructions, factorizations and substitutions it covers, and the "
+            "entries of the largest array the program stores. "
             "Generic plan references are scoped to the "
             "whole export. A bound obligation alone supplies no runtime bound. "
-            "Woodbury and block solves assume exact kernel equations on success. "
+            "Woodbury, block and Kronecker solves assume exact kernel equations on success. "
             "Floating residuals give no rounding proof.",
             "",
         ]

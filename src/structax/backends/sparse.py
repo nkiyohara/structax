@@ -145,11 +145,7 @@ def _run_substitution(values, vector, cols, ptr, pivots, *, lower, unit, dtype_o
 
         def accumulate(p, state):
             rhs, scale = state
-            previous = solution[cols[p]]
-            # A Torch view would otherwise refer to a row of the subsequently mutated buffer.
-            if hasattr(previous, "clone"):
-                previous = previous.clone()
-            return rhs - values[p] * previous, xp.maximum(scale, xp.abs(values[p]))
+            return rhs - values[p] * solution[cols[p]], xp.maximum(scale, xp.abs(values[p]))
 
         rhs = vector[i]
         if values.shape[0]:
@@ -569,6 +565,20 @@ def register_sparse(backend):
         )
         return xp.asarray(np.asarray(positions, dtype=np.int32), device=device)
 
+    # PyTorch dispatches every scalar operation separately, so it batches these
+    # recurrences by level instead.
+    batched = {}
+    if name == "torch":
+        from . import torch_sparse
+
+        batched = {
+            "_sparse_eliminate": torch_sparse.eliminate,
+            "_sparse_substitute": torch_sparse.substitute,
+            "_sparse_selected": torch_sparse.selected,
+            "_sparse_selected_tangent": torch_sparse.selected_tangent,
+            "_sparse_selected_adjoint": torch_sparse.selected_adjoint,
+            "_sparse_qr_apply": _torch_qr_apply,
+        }
     for kernel, routine, options in (
         ("_sparse_eliminate", _run_elimination, ("kind", "work", "depth")),
         (
@@ -583,14 +593,14 @@ def register_sparse(backend):
         ("_sparse_qr_factor", _run_qr_factor, ("analysis",)),
         ("_sparse_qr_apply", _run_qr_apply, ("analysis", "adjoint")),
     ):
+        if kernel in batched:
+            backend.kernels[kernel] = batched[kernel]
+            continue
         if kernel != "_sparse_qr_apply":
             routine = partial(routine, dtype_of=backend.kernels["dtype_of"])
-        implementation = (
-            _torch_qr_apply
-            if name == "torch" and kernel == "_sparse_qr_apply"
-            else jit(partial(routine, xp=xp, fori=fori, put=put), static_argnames=options)
+        backend.kernels[kernel] = jit(
+            partial(routine, xp=xp, fori=fori, put=put), static_argnames=options
         )
-        backend.kernels[kernel] = implementation
     backend.kernels["_sparse_indices"] = indices
 
 
