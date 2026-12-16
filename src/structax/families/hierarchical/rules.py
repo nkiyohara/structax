@@ -15,15 +15,28 @@ from ...rules.core import factorization, properties_of, reduction
 from ...rules.forwarding import forward_query
 from .algorithms import add_hodlr, selected_general_hss, selected_hodlr, selected_hss
 from .algorithms import hodlr_cholesky as _hodlr_cholesky
+from .algorithms import hodlr_woodbury as _hodlr_woodbury
 from .algorithms import hss_cholesky as _hss_cholesky
 from .algorithms import hss_nested_inverse as _hss_ulv
 from .algorithms import slogdet_hodlr_sqrt_factor as _slogdet_hodlr_root
+from .algorithms import slogdet_hodlr_woodbury as _slogdet_hodlr_woodbury
 from .algorithms import slogdet_hss_sqrt_factor as _slogdet_hss_root
 from .algorithms import slogdet_hss_ulv as _slogdet_hss_ulv
 from .algorithms import solve_hodlr_sqrt_factor as _solve_hodlr_root
+from .algorithms import solve_hodlr_woodbury as _solve_hodlr_woodbury
 from .algorithms import solve_hss_sqrt_factor as _solve_hss_root
 from .algorithms import solve_hss_ulv as _solve_hss_ulv
-from .operators import HODLR, HSS, HSSULV, HODLRFactor, HSSRoot, _adjoint, _cast, _join
+from .operators import (
+    HODLR,
+    HSS,
+    HSSULV,
+    HODLRFactor,
+    HODLRWoodbury,
+    HSSRoot,
+    _adjoint,
+    _cast,
+    _join,
+)
 
 _HODLR = "S. Ambikasaran et al., IEEE TPAMI 38 (2016), 252–265, §3"
 _ULV = "S. Chandrasekaran, M. Gu and T. Pals, SIAM J. Matrix Anal. Appl. 28 (2006), 603–622"
@@ -75,6 +88,36 @@ def solve_hodlr_sqrt_factor(a: Inverse, vector: Array) -> Array:
 def slogdet_hodlr_sqrt_factor(a: HODLRFactor) -> tuple[Array, Array]:
     "Only the triangular leaf and core factors contribute to the determinant."
     return _slogdet_hodlr_root(a)
+
+
+@factorization(
+    factored_forms.solvable,
+    where=lambda a: positive_definite not in properties_of(a),
+    proof="Structax.KktHodlr.sibling_factor",
+    reference=_HODLR,
+)
+def hodlr_woodbury(a: HODLR) -> Operator:
+    """[[A₁, U₁ V₂ᴴ], [U₂ V₁ᴴ, A₂]] = (A₁ ⊕ A₂)(I + W V), with W = A₁⁻¹ U₁ ⊕ A₂⁻¹ U₂ and one
+    pivoted core I + V W per sibling pair. Leaves and cores are checked as they are factored."""
+    return _hodlr_woodbury(a)
+
+
+@reduction(
+    Apply,
+    batchable=True,
+    where=lambda a: isinstance(a.operand, HODLRWoodbury),
+    proof="Structax.KktHodlr.sibling_solve",
+)
+def solve_hodlr_woodbury(a: Inverse, vector: Array) -> Array:
+    """Solve both children, then subtract W (I + V W)⁻¹ V from their solution. An adjoint
+    system reads the same factors in reverse (`Structax.KktHodlr.sibling_adjoint_solve`)."""
+    return _solve_hodlr_woodbury(a, vector)
+
+
+@reduction(SLogDet, proof="Structax.KktHodlr.sibling_det")
+def slogdet_hodlr_woodbury(a: HODLRWoodbury) -> tuple[Array, Array]:
+    """The determinant multiplies those of the leaves and of every sibling core."""
+    return _slogdet_hodlr_woodbury(a)
 
 
 @factorization(
@@ -367,6 +410,9 @@ rules = (
     hodlr_cholesky,
     solve_hodlr_sqrt_factor,
     slogdet_hodlr_sqrt_factor,
+    hodlr_woodbury,
+    solve_hodlr_woodbury,
+    slogdet_hodlr_woodbury,
     hss_cholesky,
     solve_hss_sqrt_factor,
     slogdet_hss_sqrt_factor,

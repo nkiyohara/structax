@@ -43,13 +43,16 @@ from ._product import ProductInputs, Step, product_slots, product_source
 # The frozen specification must also follow through Structax.IR.MBridge, from
 # the status half of the contract and the reciprocal kernel identification.
 # Structax.TightDiagonalBounds adds row-wise consequences and replaces neither.
+# Its statements take any program of the right type. Compare their arguments
+# without unfolding the statements, so that a wrong program is a type mismatch. Lean
+# would otherwise compare the norms inside and can stop at its resource limit.
 _SOLVE = """
 example : entry = ⟨FACTORS, program.eval⟩ := rfl
 example : Structax.CheckedSolve.Solves entry status := checked
 example : Structax.CheckedSolve.Bounds entry status := bounded
 example : Structax.CheckedSolve.Bounds entry status :=
   Structax.IR.MBridge.solve_bounds (Structax.IR.MBridge.Solve.Accepts.of_solves checked) kernel
-example : Structax.TightDiagonalBounds.SolveBounds entry status := tight
+example : Structax.TightDiagonalBounds.SolveBounds entry status := by with_reducible exact tight
 """
 
 _PRODUCT = """
@@ -60,7 +63,7 @@ example : Structax.CheckedProduct.Bounds query program status := bounded
 example : Structax.CheckedProduct.Bounds query program status :=
   Structax.IR.MBridge.product_bounds checked
 example : Structax.TightDiagonalBounds.ProductBounds query program.read program.budget status :=
-  tight
+  by with_reducible exact tight
 """
 
 # A Lean tree must provide the frozen implication, its bridge and the row-wise bounds.
@@ -165,6 +168,9 @@ def _check(source: str, environment: _Environment, timeout: float) -> None:
     messages = result.stdout.strip().splitlines()
     if result.returncode or messages != expected or result.stderr:
         log = (result.stdout + result.stderr).replace(str(path), "Check.lean")
+        # Lean's own resource limit gives no verdict on the proof, unlike a failed goal.
+        if ready in messages and re.search(r"\(deterministic\) timeout|deterministic timeout", log):
+            raise TimeoutError(f"Lean stopped at its own resource limit\n{log}")
         if result.returncode == 1 and ready in messages:
             raise ProofRejected(f"Lean verification failed\n{log}")
         raise CheckerProtocolError(f"Missing Lean kernel and dependency confirmation\n{log}")
@@ -489,6 +495,11 @@ class _CheckedExecution:
         `VerifiedRun.bound_established` says which columns of one call did.
         """
         return tuple(g is Guarantee.BOUND for g in self.guarantees)
+
+    @property
+    def rational_entries(self) -> int:
+        """Entries that each call checks in exact rational arithmetic. Only a bound needs any."""
+        return 0
 
     def program(self) -> Program:
         """A copy of the frozen program that Lean checked and `run` executes."""
