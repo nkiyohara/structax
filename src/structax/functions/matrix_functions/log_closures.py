@@ -9,13 +9,12 @@ from dataclasses import replace
 from ... import kernels
 from ...calculus.kronecker import kron_axes
 from ...calculus.lowrank import thin_parts
-from ...calculus.symmetry import hermitian_evidence
+from ...calculus.symmetry import hermitian_evidence, stored_in_full
 from ...checks import pivot_tolerance
 from ...ir import ask, guard, require, verify_promise
 from ...operators import (
     AppliedFunction,
     BlockDiagonal,
-    Dense,
     Diagonal,
     Factored,
     Identity,
@@ -41,9 +40,10 @@ from ...queries import (
     logdet,
     solve,
     trace,
+    working_precision,
 )
 from ...rules.core import Pullback, derivative, properties_of, reduction, tangent
-from ...rules.forms import diagonal_expression
+from ...rules.forms import diagonal_expression, gram_factor, positive_literal
 from ...rules.forwarding import as_original, forward_query
 from ._common import Array
 from .derivatives import matrix_function_pullback, matrix_function_tangent
@@ -95,7 +95,7 @@ def _decided(a):
         return True
     if not isinstance(a, Sum):
         return False
-    if all(isinstance(term, (Dense, Diagonal, Identity)) for term in a.terms):
+    if stored_in_full(a):
         return True
     parts = kron_axes(a)
     if parts is not None:
@@ -161,26 +161,52 @@ def _definite_update(a):
     return *statuses, require(finite), positive, *values.guards
 
 
+def _inverse_bound(a):
+    """An upper bound on ‖A⁻¹‖ for a positive definite A, from its inverse. No single
+    entry gives one, since the vector of the smallest eigenvalue can spread over all rows."""
+    if stored_in_full(a):
+        # The largest row sum is far below the trace where many eigenvalues are small.
+        rows = kernels.sum(kernels.abs(ask(dense_entries(inv(a)))), axis=1)
+        return kernels.max(rows), rows
+    inverse = kernels.abs(ask(diagonal(inv(a))))
+    bound = kernels.sum(inverse)
+    if isinstance(a, Sum) and all(map(positive_literal, a.weights)):
+        shifts = [
+            (w, part)
+            for w, part in zip(a.weights, a.terms, strict=True)
+            if isinstance(part, (Diagonal, Identity))
+        ]
+        others = [part for part in a.terms if not isinstance(part, (Diagonal, Identity))]
+        if len(shifts) == 1 and all(gram_factor(part) is not None for part in others):
+            # D + X Xᴴ has no eigenvalue below the smallest of a positive D.
+            ((weight, part),) = shifts
+            entries = weight * kernels.real(ask(diagonal(part)))
+            least = -kernels.max(-entries)
+            positive = least > 0
+            least = 1 / kernels.where(positive, least, 1)
+            bound = kernels.where(positive & (least < bound), least, bound)
+    return bound, inverse
+
+
 def _resolved_determinant(a):
     """Statuses that show whether the smallest eigenvalue of A exceeds the rounding error of
-    a factorization.
-
-    1 / (A⁻¹)ᵢᵢ is the last pivot of an elimination that ends with row i. A singular A has
-    a zero among these, whatever the order of its own elimination, and each is compared
-    with the entries of A before any elimination. The pivots of one factorization cannot
-    show this: they can all be one while the smallest eigenvalue is 4⁻ⁿ."""
+    a factorization. Upper bounds on both norms give one on the condition number, which the
+    direction of the smallest eigenvector cannot affect. The pivots of a factorization do
+    not give one: they can all be one while the smallest eigenvalue is 4⁻ⁿ."""
+    rounding = pivot_tolerance(a.shape[0], working_precision(a))
     parts = kron_axes(a)
     if parts is not None and not parts[3]:
         # The spectrum is read from the axes, which is cheaper than an inverse.
         values = kernels.real(ask(eigvals(a)))
-        floor = pivot_tolerance(a.shape[0], values.dtype) * kernels.max(kernels.abs(values))
+        floor = rounding * kernels.max(kernels.abs(values))
         return require(kernels.all(kernels.isfinite(values) & (values > floor))), *values.guards
-    main = kernels.abs(ask(diagonal(a)))
-    inverse = kernels.abs(ask(diagonal(inv(a))))
-    # Both maxima can fall short of the norms they stand for, hence the factor of two.
-    rounding = pivot_tolerance(a.shape[0], inverse.dtype, c=16)
-    growth = kernels.max(main) * kernels.max(inverse) * rounding
-    return require(kernels.all(kernels.isfinite(inverse)) & (growth < 1)), *inverse.guards
+    # The bound of a sum adds those of its terms, so it also covers their cancellation.
+    norm = a.norm_bound()
+    if norm is None:
+        norm = kernels.sum(kernels.abs(ask(diagonal(a))))
+    bound, inverse = _inverse_bound(a)
+    resolved = kernels.all(kernels.isfinite(inverse)) & (norm * bound * rounding < 1)
+    return require(resolved), *inverse.guards
 
 
 @reduction(Trace, where=_decided_log, proof=_PREFIX + "trace_log")

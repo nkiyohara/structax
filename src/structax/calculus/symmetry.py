@@ -7,11 +7,14 @@ A instead and reads every entry that could differ."""
 
 from dataclasses import replace
 from functools import reduce
-from operator import add, mul
-from typing import Any
+from math import ceil, sqrt
+from operator import add, matmul, mul
+from typing import Any, NamedTuple
+
+import numpy as np
 
 from .. import kernels
-from ..checks import column_norm, hermitian_pairs, structure_tolerance
+from ..checks import column_norm, structure_tolerance
 from ..ir import ask, require, verify_promise
 from ..ir.trace import current
 from ..operators import (
@@ -57,14 +60,33 @@ def _declared(a: Operator) -> bool:
     return hermitian in properties_of(a)
 
 
-def _close(error: Array, scale: Array, n: int) -> Array:
+class _Match(NamedTuple):
+    """Whether a comparison found no difference, and whether it could have found one."""
+
+    holds: Array
+    resolved: Array | None = None
+
+
+def _close(error: Array, scale: Array, n: int) -> _Match:
     """Whether an error is rounding on its scale. Infinite or undefined entries show
     nothing about symmetry, and the caller leaves their answer unresolved."""
     holds = kernels.all(error <= structure_tolerance(n, scale.dtype) * scale)
-    return holds | ~kernels.all(kernels.isfinite(scale))
+    return _Match(holds | ~kernels.all(kernels.isfinite(scale)))
 
 
-def _stored(a: Operator) -> bool:
+def _cancelled(error: Array, terms: Array, scale: Array, n: int) -> _Match:
+    """Compare entries that are sums. `terms` is the size of the entries before terms
+    cancel, whose rounding error can hide a difference or stand in for one. It must leave
+    half of the digits on the scale of the result, or be within a moderate factor of it."""
+    tolerance = structure_tolerance(n, scale.dtype)
+    precision = float(np.finfo(scale.dtype).eps)
+    finite = kernels.all(kernels.isfinite(terms) & kernels.isfinite(scale))
+    holds = kernels.all(error <= tolerance * kernels.maximum(terms, scale))
+    resolved = kernels.all(terms <= max(sqrt(precision) / tolerance, 64) * scale)
+    return _Match(holds | ~finite, resolved | ~finite)
+
+
+def stored_in_full(a: Operator) -> bool:
     """Whether A is stored in full, or is a sum that is factorized as such a matrix."""
     if isinstance(a, Sum) and all(isinstance(t, (Dense, Diagonal, Identity)) for t in a.terms):
         return any(isinstance(term, Dense) for term in a.terms)
@@ -75,24 +97,26 @@ def _formed(a: Operator) -> bool:
     """Whether the entries of A may be formed for a comparison."""
     n = int(a.shape[0])
     limit = current().limits.max_dense_entries
-    return _stored(a) or n <= _FORMED_ORDER and (limit is None or n * n <= limit)
+    return stored_in_full(a) or n <= _FORMED_ORDER and (limit is None or n * n <= limit)
 
 
-def _entries_match(a: Operator, main: Array | None = None) -> list[Array] | None:
+def _entries_match(a: Operator, main: Array | None = None) -> list[_Match] | None:
     """Compare the formed entries of A. `main` is the diagonal of a sum that contains A,
     whose rounding error the entries of A may carry."""
     n = int(a.shape[0])
     if not _formed(a):
         return None
     entries: Array = ask(dense_entries(_plain(a)))
-    if main is None:
-        finite = kernels.all(kernels.isfinite(entries))
-        return [hermitian_pairs(entries) | ~finite]
+    main = kernels.diagonal(entries) if main is None else main
     error, scale = adjoint_pair_defect(entries, entries.T, main[:, None], main[None, :])
-    return [_close(error, scale, n)]
+    if not isinstance(a, Sum) or len(a.terms) < 2 or not stored_in_full(a):
+        return [_close(error, scale, n)]
+    parts = zip(a.weights, a.terms, strict=True)
+    terms = reduce(add, (kernels.abs(w * ask(dense_entries(part))) for w, part in parts))
+    return [_cancelled(error, kernels.maximum(terms, terms.T), scale, n)]
 
 
-def _product_matches(a: Kronecker) -> list[Array] | None:
+def _product_matches(a: Kronecker) -> list[_Match] | None:
     """A ⊗ B is Hermitian when Aᴴ = c A and Bᴴ = B / c for a number c of modulus one, and
     c is read from each factor."""
     statuses, phases = [], []
@@ -120,7 +144,7 @@ def _product_matches(a: Kronecker) -> list[Array] | None:
     return statuses
 
 
-def _axes_match(a: Sum) -> list[Array] | None:
+def _axes_match(a: Sum) -> list[_Match] | None:
     """Σ I ⊗ Aᵢ ⊗ I + s I is Hermitian when the off-diagonal entries of each wᵢ Aᵢ are, and
     the imaginary parts of the diagonals cancel in every sum across the axes."""
     axes, weights, shift, _ = kron_axes(a)
@@ -143,37 +167,62 @@ def _axes_match(a: Sum) -> list[Array] | None:
         main = kernels.real(mains[i]) + reduce(add, others) + kernels.real(shift)
         error, scale = adjoint_pair_defect(entries, entries.T, main[:, None], main[None, :])
         statuses.append(_close(error, scale, n))
-    parts = [kernels.imag(main) for main in mains]
-    above = reduce(add, map(kernels.max, parts)) + kernels.imag(shift)
-    below = reduce(add, (kernels.max(-part) for part in parts)) - kernels.imag(shift)
-    scale = reduce(add, (kernels.max(kernels.abs(main)) for main in mains)) + kernels.abs(shift)
-    statuses.append(_close(kernels.maximum(above, below), scale, total))
+    if is_real(a.dtype):
+        return statuses
+
+    def grid(parts, start):
+        """The sums of one entry from each axis, for every diagonal entry of A."""
+        return reduce(lambda x, y: kernels.reshape(x[:, None] + y, shape=(-1,)), parts, start)
+
+    origin = kernels.reshape(shift, shape=(1,))
+    entries = grid(mains, origin)
+    terms = grid([kernels.abs(kernels.imag(x)) for x in mains], kernels.abs(kernels.imag(origin)))
+    scale = kernels.abs(kernels.real(entries))
+    statuses.append(_cancelled(kernels.abs(kernels.imag(entries)), terms, scale, total))
     return statuses
 
 
-def _spans_match(terms, main: Array | None, n: int) -> list[Array]:
-    """Compare Σ wᵢ Lᵢ Rᵢ with its adjoint. The rows of their difference lie in the span of
-    the rows of R and the columns of L, so it is zero when it annihilates those."""
+def _factor_pair(a: Operator) -> tuple[Operator, Operator] | None:
+    """A = L R for a product, cut at its smallest inner dimension."""
+    if not isinstance(a, Product):
+        return None
+    thin = thin_parts(a)
+    if thin is not None:
+        return thin
+    sizes = [int(part.shape[1]) for part in a.factors[:-1]]
+    cut = sizes.index(min(sizes)) + 1
+    return reduce(matmul, a.factors[:cut]), reduce(matmul, a.factors[cut:])
+
+
+def _spans_match(a: Operator, terms) -> list[_Match]:
+    """Compare E = Σ wᵢ Lᵢ Rᵢ with its adjoint, for the products in A.
+
+    The rows of their difference lie in the span of the rows of R and the columns of L. Its
+    product with an orthonormal basis of that span keeps the length of every row, so no
+    skew part can be hidden. The diagonal of A scales both sides, so that each entry of E
+    counts relative to the entries of A that a positive definite matrix allows there."""
+    n = int(a.shape[0])
+    main = kernels.abs(ask(diagonal(_plain(a))))
+    roots = kernels.sqrt(kernels.where(main > 0, main, 1))[:, None]
     left = kernels.concatenate([w * ask(dense_entries(part)) for w, (part, _) in terms], axis=1)
     right = kernels.concatenate([ask(dense_entries(part)) for _, (_, part) in terms], axis=0)
-    left_adjoint, right_adjoint = kernels.conj(left).T, kernels.conj(right).T
-    basis = kernels.concatenate((left, right_adjoint), axis=1)
-    # Each vector of the span counts on its own scale.
-    largest = kernels.max(kernels.component_abs(basis), axis=0)
-    basis = basis / kernels.where(largest > 0, largest, 1)
-    sizes = kernels.abs(basis)
+    left, right_adjoint = left / roots, kernels.conj(right).T / roots
+    left_adjoint, right = kernels.conj(left).T, kernels.conj(right_adjoint).T
+    basis, _ = kernels.qr(kernels.concatenate((left, right_adjoint), axis=1))
     error = left @ (right @ basis) - right_adjoint @ (left_adjoint @ basis)
-    scale = kernels.abs(left) @ (kernels.abs(right) @ sizes)
-    scale = scale + kernels.abs(right_adjoint) @ (kernels.abs(left_adjoint) @ sizes)
-    if main is not None:
-        roots = kernels.sqrt(kernels.abs(main))[:, None]
-        scale = scale + roots @ (roots.T @ sizes)
-    return [_close(kernels.abs(error), scale, n)]
+    lengths = column_norm(kernels.conj(error).T)
+    # What each row adds up before the terms cancel, for basis vectors of length one.
+    before = kernels.abs(left) @ column_norm(right_adjoint)[:, None]
+    before = before + kernels.abs(right_adjoint) @ column_norm(left)[:, None]
+    # A row of n entries of size one has this length.
+    scale = sqrt(n) * kernels.ones((n,), dtype=lengths.dtype, like=lengths)
+    # The errors of one inner product partly cancel, so they grow like the root of its length.
+    return [_cancelled(lengths, before[:, 0], scale, ceil(sqrt(n)) + int(left.shape[1]))]
 
 
-def _sum_matches(a: Sum) -> list[Array] | None:
+def _sum_matches(a: Sum) -> list[_Match] | None:
     """Compare the terms that are not Hermitian by themselves, formed where they must be."""
-    if _stored(a):
+    if stored_in_full(a):
         return _entries_match(a)
     rest = [
         (weight, term)
@@ -183,16 +232,18 @@ def _sum_matches(a: Sum) -> list[Array] | None:
     parts = kron_axes(a)
     if parts is not None and not parts[3]:
         return _axes_match(a)
-    thin = [(weight, thin_parts(term)) for weight, term in rest]
-    if all(part is not None for _, part in thin):
-        return _spans_match(thin, ask(diagonal(_plain(a))), int(a.shape[0]))
+    pairs = [(weight, _factor_pair(term)) for weight, term in rest]
+    if all(pair is not None for _, pair in pairs) and (
+        _formed(a) or all(thin_parts(term) is not None for _, term in rest)
+    ):
+        return _spans_match(a, pairs)
     if len(rest) == 1 and is_real(weight_dtype(rest[0][0])) and not isinstance(rest[0][1], Dense):
         return _matches(rest[0][1])
     weights, terms = zip(*rest, strict=True)
     return _entries_match(Sum(weights, terms), ask(diagonal(_plain(a))))
 
 
-def _matches(a: Operator) -> list[Array] | None:
+def _matches(a: Operator) -> list[_Match] | None:
     """Conditions that hold together exactly where A is Hermitian up to rounding, or `None`
     where its structure does not show its entries."""
     n = int(a.shape[0])
@@ -215,12 +266,12 @@ def _matches(a: Operator) -> list[Array] | None:
     if isinstance(a, Kronecker):
         return _product_matches(a)
     if isinstance(a, Product):
-        thin = thin_parts(a)
-        if thin is not None:
-            return _spans_match([(1, thin)], None, n)
         congruence = congruent_product(a)
-        if congruence is not None:
+        if congruence is not None and thin_parts(a) is None:
             return _matches(congruence[1])
+        if _formed(a) or thin_parts(a) is not None:
+            return _spans_match(a, [(1, _factor_pair(a))])
+        return None
     return None if isinstance(a, Leaf) else _entries_match(a)
 
 
@@ -259,8 +310,10 @@ def hermitian_evidence(a: Operator) -> tuple[Array, ...]:
     """Statuses for a rule whose answer is only right for a Hermitian A.
 
     Every promise in A is compared with the stored entries below it, on the scale of each
-    entry, and is `VIOLATED` where they differ. Where those entries cannot be reached, one
-    action of the operator can still refute the promise, which the plan then relies on."""
+    entry, and is `VIOLATED` where they differ. It is `UNRESOLVED` where the terms of a sum
+    cancel so far that their rounding could hide a difference. Where entries cannot be
+    reached, one action of the operator can still refute the promise, which the plan then
+    relies on."""
     statuses = []
     for part in _promised(a, []):
         conditions = _matches(part)
@@ -268,6 +321,8 @@ def hermitian_evidence(a: Operator) -> tuple[Array, ...]:
             if part.bounded and not isinstance(part, MappedDirectSum):
                 statuses.append(require(_action_matches(part), Status.VIOLATED))
         elif conditions:
-            holds = reduce(kernels.logical_and, conditions)
+            holds = reduce(kernels.logical_and, (match.holds for match in conditions))
             statuses.append(verify_promise(hermitian, part, holds))
+            resolved = [m.resolved for m in conditions if m.resolved is not None]
+            statuses += map(require, resolved)
     return tuple(statuses)

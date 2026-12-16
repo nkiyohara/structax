@@ -160,6 +160,98 @@ def test_trace_log_refuses_a_low_rank_matrix_with_a_negligible_diagonal(dtype):
     assert_refused(operator, u, UNRESOLVED, VIOLATED)
 
 
+def spread_null_vector(shift):
+    """The vector of ones is an eigenvector of the smallest eigenvalue, and every diagonal
+    entry of the inverse holds only one part in n of it."""
+
+    def matrix(n, eps):
+        signs = np.repeat([2.0, -2.0], n // 2)
+        return np.eye(n) * (1 + shift * eps) - 1 / n + np.outer(signs, signs)
+
+    return matrix
+
+
+def second_difference(n, eps):
+    """The path Laplacian, whose null vector is also constant."""
+    main = np.full(n, 2.0)
+    main[[0, -1]] = 1
+    return np.diag(main) - np.eye(n, k=1) - np.eye(n, k=-1)
+
+
+def update(entries):
+    """I − u uᴴ for the normalized first column of a projection I − u uᴴ."""
+    column = -entries[:, :1] + jnp.eye(len(entries), 1, dtype=entries.dtype)
+    column = column / jnp.sqrt(column[0, 0].real)
+    return stx.assume(stx.identity(len(entries)) - stored(column) @ stored(column).H, PD)
+
+
+SPREAD = {
+    "dense": (spread_null_vector(0), definite, 128),
+    "shifted dense": (spread_null_vector(64), definite, 128),
+    "dense product": (spread_null_vector(0), with_identity(definite), 32),
+    "dense inverse": (spread_null_vector(0), lambda x: stx.inv(definite(x)), 32),
+    "dense sum": (
+        spread_null_vector(0),
+        lambda x: stx.assume(stored(x - jnp.eye(len(x), dtype=x.dtype)) + stx.identity(len(x)), PD),
+        64,
+    ),
+    "banded": (second_difference, tridiagonal, 128),
+    "sparse": (second_difference, sparse, 32),
+    "low-rank": (lambda n, eps: np.eye(n) - 1 / n, update, 128),
+}
+
+
+@pytest.mark.parametrize("dtype", DTYPES)
+@pytest.mark.parametrize("name", SPREAD)
+def test_trace_log_refuses_a_null_vector_spread_over_every_row(name, dtype):
+    matrix, operator, n = SPREAD[name]
+    data = rotated(matrix(n, np.finfo(dtype).eps), dtype)
+    limits = stx.Limits(max_dense_entries=4 * n * n)
+    assert_refused(operator, data, UNRESOLVED, VIOLATED, limits=limits)
+
+
+def test_a_spread_null_vector_is_refused_under_jit():
+    data = spread_null_vector(0)(128, 0)
+
+    def value(x):
+        return stx.compute(trace_of_log(definite(x)), errors="nan")
+
+    assert np.isnan(jax.jit(value)(data))
+    assert not np.isfinite(jax.jit(jax.grad(value))(data)).any()
+
+
+@pytest.mark.parametrize("dtype", DTYPES)
+def test_trace_log_keeps_large_matrices_of_moderate_condition(dtype):
+    """At n = 400 a trace of the inverse is far above its norm, also in single precision."""
+    n, rng = 400, np.random.default_rng(4)
+    samples = rng.normal(size=(n, n)) / np.sqrt(n)
+    bands = 4 * np.eye(n) + np.eye(n, k=1) + np.eye(n, k=-1)
+    basis = np.asarray(rng.normal(size=(n, 3)), dtype)
+    unit = np.eye(n, dtype=dtype)
+    gram = rotated(samples @ samples.T + np.eye(n), dtype)
+    gram = (gram + gram.conj().T) / 2
+    cases = [
+        (definite(gram), gram),
+        (stx.assume(stored(gram) + stx.identity(n), PD), gram + unit),
+        (tridiagonal(rotated(bands, dtype)), bands),
+        (sparse(rotated(bands, dtype)), bands),
+        (first_column(rotated(bands, dtype)), bands),
+        (stx.assume(stx.identity(n) + stx.low_rank(basis), PD), unit + basis @ basis.T),
+        (
+            stx.assume(stx.identity(n) + stored(basis / n) @ stored(basis.T), PD),
+            unit + basis @ basis.T / n,
+        ),
+    ]
+    for operator, dense in cases:
+        query = trace_of_log(operator)
+        plan = stx.plan(query)
+        assert trace_log in plan.rules_used
+        result = plan.results(query)
+        assert result.ok
+        expected = np.linalg.slogdet(dense.astype(np.result_type(dense.dtype, np.float64)))[1]
+        np.testing.assert_allclose(result.value, expected, rtol=2000 * np.finfo(dtype).eps)
+
+
 @pytest.mark.parametrize("dtype", DTYPES)
 def test_trace_log_keeps_resolved_matrices_in_every_structure(dtype):
     """The same structures a little further from singular, and wide scales across blocks."""
@@ -296,6 +388,95 @@ def test_logarithms_refuse_a_skew_part_on_its_own_scale(name, dtype, kind):
         return stx.trace(log) if kind == "trace" else log @ np.ones(a.shape[0], dtype)
 
     assert_refused(operator, matrix(dtype), VIOLATED, function=function)
+
+
+# Skew parts next to a large entry, or below the rounding error of terms that cancel.
+
+
+def cancelling_rows(size, skew):
+    """Row zero of U V is (M) + (skew − M) at column one, and column zero is empty."""
+
+    def entries(dtype):
+        top = np.zeros((2, 12), dtype)
+        top[:, 1] = [size(dtype), skew - size(dtype)]
+        return top
+
+    return entries
+
+
+def large(dtype):
+    return 2.0 ** (21 if np.finfo(dtype).bits == 32 else 50)
+
+
+def cancelling_product(right):
+    left = jnp.zeros((12, 2), right.dtype).at[0].set(1)
+    return stx.assume(stx.identity(12) + stored(left) @ stored(right), PD)
+
+
+def full_product(right):
+    """The same entries in square factors, next to a diagonal factor."""
+    left = jnp.zeros((12, 12), right.dtype).at[0, :2].set(1)
+    square = jnp.zeros((12, 12), right.dtype).at[:2].set(right)
+    return stx.assume(stx.identity(12) + stored(left) @ stored(square), PD)
+
+
+def wide_product(right):
+    """A large entry of the diagonal that has no part in the skew pair."""
+    left = jnp.zeros((12, 2), right.dtype).at[0].set(1)
+    tail = jnp.zeros((2, 12), right.dtype).at[0, 11].set(1)
+    head = jnp.zeros((12, 2), right.dtype).at[11, 0].set(1)
+    main = stx.diag(np.r_[np.ones(11), large(right.dtype)].astype(right.real.dtype))
+    terms = stored(left) @ stored(right + tail) + stored(head) @ stored(left.T)
+    return stx.assume(main + terms, PD)
+
+
+def three_terms(entries):
+    """(M + 1/4) − M, which is lost when the terms are added in this order."""
+    size = jnp.asarray(large(entries.dtype) * 2**8, entries.dtype)
+    corner = jnp.zeros((3, 3), entries.dtype).at[0, 1].set(1)
+    first, last = stored(jnp.eye(3) + size * corner), stored(-size * corner)
+    return stx.assume(first + stored(entries) + last, PD)
+
+
+def corner(dtype):
+    entries = np.zeros((3, 3), dtype)
+    entries[0, 1] = 0.25
+    return entries
+
+
+CANCELLED = {
+    "thin product": (cancelling_rows(large, 0.25), cancelling_product),
+    "moderate thin product": (cancelling_rows(lambda dtype: 2.0**9, 0.25), cancelling_product),
+    "square product": (cancelling_rows(large, 0.25), full_product),
+    "imaginary skew": (cancelling_rows(large, 0.25), lambda x: cancelling_product(1j * x)),
+    "beside a large entry": (cancelling_rows(lambda dtype: 0.0, 0.25), wide_product),
+    "three terms": (corner, three_terms),
+}
+
+
+@pytest.mark.parametrize("dtype", DTYPES)
+@pytest.mark.parametrize("name", CANCELLED)
+def test_logarithms_refuse_a_skew_part_below_cancelled_terms(name, dtype):
+    matrix, operator = CANCELLED[name]
+    assert_refused(operator, matrix(dtype), UNRESOLVED, VIOLATED)
+
+
+@pytest.mark.parametrize("kind", ["inverse trace", "trace log"])
+@pytest.mark.parametrize("dtype", [np.complex64, np.complex128])
+def test_an_imaginary_diagonal_counts_on_its_own_entry(dtype, kind):
+    """An unrelated entry of the same axis is 2¹⁵ or 2⁴⁴ times as large."""
+    large = 2.0 ** (15 if dtype is np.complex64 else 44)
+    axis = np.diag([1 + 0.125j, 2, large]).astype(dtype)
+    other = np.diag([1.0, 2.0]).astype(dtype)
+
+    def operator(x):
+        return stx.assume(stx.kron_sum(stored(x), stored(other)), PD)
+
+    function = trace_of_log if kind == "trace log" else (lambda a: stx.trace(stx.inv(a)))
+    limits = ROOM if kind == "trace log" else stx.Limits()
+    assert_refused(operator, axis, VIOLATED, function=function, limits=limits)
+    healthy = operator(axis.real.astype(dtype))
+    assert stx.results(function(healthy), limits=limits).ok
 
 
 def test_a_complex_diagonal_is_not_hermitian():
