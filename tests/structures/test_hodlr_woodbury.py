@@ -1,5 +1,7 @@
 """General HODLR systems through two-sided Woodbury elimination, and its refusals."""
 
+from fractions import Fraction
+
 import jax
 import jax.numpy as jnp
 import numpy as np
@@ -271,28 +273,141 @@ def test_core_lost_to_cancellation_is_refused_by_every_consumer():
         agrees(*cancelling_core(2.0**10, 3.0))
 
 
+def below_root(a, dense, depth):
+    """Place a tree last among `depth` levels of uncoupled identity siblings."""
+    n = a.diagonal_blocks[0].shape[0]
+    blocks, levels = list(a.diagonal_blocks), [list(x) for x in a.off_diagonal]
+    for _ in range(depth):
+        count = len(blocks)
+        flat = [np.zeros((n * 2**i, 1)) for i in range(len(levels))]
+        levels = [[((z, z), (z, z))] * len(x) + x for x, z in zip(levels, flat)]
+        blocks = [np.eye(n)] * count + blocks
+        wide = np.zeros((n * count, 1))
+        levels.append([((wide, wide), (wide, wide))])
+        empty = np.zeros_like(dense)
+        dense = np.block([[np.eye(len(dense)), empty], [empty, dense]])
+    return hodlr(tuple(blocks), tuple(map(tuple, levels))), dense
+
+
 @pytest.mark.parametrize("depth", [1, 2])
 def test_core_lost_to_cancellation_below_the_root(depth):
     with stx.use_backend("numpy"):
-        for size, middle in ((2.0**54, 1.0), (2.0**10, 3.0)):
-            part, dense = cancelling_core(size, middle)
-            blocks, levels = list(part.diagonal_blocks), [list(part.off_diagonal[0])]
-            for _ in range(depth):
-                count = len(blocks)
-                blocks = [np.eye(3)] * count + blocks
-                # Regular siblings come first, so the failing pair is the last child.
-                flat = [np.zeros((3 * 2**i, 1)) for i in range(len(levels))]
-                levels = [[((z, z), (z, z))] * len(x) + x for x, z in zip(levels, flat)]
-                wide = np.zeros((3 * count, 1))
-                levels.append([((wide, wide), (wide, wide))])
-                eye = np.eye(len(dense))
-                empty = np.zeros_like(dense)
-                dense = np.block([[eye, empty], [empty, dense]])
-            a = hodlr(tuple(blocks), tuple(map(tuple, levels)))
-            if middle == 1.0:
-                refused_without_residuals(a)
-            else:
-                agrees(a, dense)
+        a, _ = below_root(*cancelling_core(2.0**54, 1.0), depth)
+        refused_without_residuals(a)
+        agrees(*below_root(*cancelling_core(2.0**10, 3.0), depth))
+
+
+def cancelling_dual(size, middle, *, adjoint=False):
+    """A sibling pair with determinant 1 − `middle`², whose adjoint leaf solve cancels the
+    one entry that carries the error of the primal solve."""
+    leaf = np.eye(7)
+    leaf[:3, 3] = leaf[3, 4:] = 1
+    t = [size, middle, -size]
+    u, v = np.zeros((7, 1)), np.zeros((7, 1))
+    u[4:, 0] = v[:3, 0] = t
+    e = np.eye(7)[:, :1]
+    if adjoint:
+        return coupled(leaf.T, np.eye(7), v, e, e, u)
+    return coupled(leaf, np.eye(7), u, e, e, v)
+
+
+@pytest.mark.parametrize("adjoint", [False, True])
+@pytest.mark.parametrize("depth", [0, 1, 2])
+def test_cancelled_dual_entry_does_not_hide_a_singular_core(adjoint, depth):
+    with stx.use_backend("numpy"), np.errstate(all="ignore"):
+        for middle in (1.0, 2.0):
+            a, dense = cancelling_dual(2.0**56, middle, adjoint=adjoint)
+            if middle == 1.0 and not adjoint:
+                null = np.array([1, 1, 1, -1, 2.0**56, 1, -(2.0**56), -1, 0, 0, 0, 0, 0, 0])
+                assert not np.any(dense @ null)
+            a, dense = below_root(a, dense, depth)
+            # The determinant 1 − 4 is not resolved either, so it is refused, not guessed.
+            refused_without_residuals(a)
+            for verify in (True, False):
+                query = stx.solve(a, np.zeros(len(dense)))
+                result = stx.results(query, limits=STRICT, verify_residuals=verify)
+                assert result.status == stx.Status.UNRESOLVED and np.all(np.isnan(result.value))
+        agrees(*below_root(*cancelling_dual(2.0**6, 2.0, adjoint=adjoint), depth))
+
+
+def exact_determinant(matrix):
+    rows = [[Fraction(float(x)) for x in row] for row in matrix]
+    value = Fraction(1)
+    for j in range(len(rows)):
+        pivot = next((i for i in range(j, len(rows)) if rows[i][j]), None)
+        if pivot is None:
+            return Fraction(0)
+        if pivot != j:
+            rows[j], rows[pivot] = rows[pivot], rows[j]
+            value = -value
+        value *= rows[j][j]
+        for row in rows[j + 1 :]:
+            factor = row[j] / rows[j][j]
+            if factor:
+                row[j:] = [x - factor * y for x, y in zip(row[j:], rows[j][j:])]
+    return value
+
+
+def test_determinant_digits_lost_in_an_ill_conditioned_core_are_refused():
+    # The matrix is regular, but its core loses about fifteen digits to its own rounding.
+    d = np.array([[1.0, 2, -1, 0], [0, 0, 1, -1], [0, 0, 0, 1], [0, 1, 2, 2]])
+    e = np.array([[0, 0, 0, 2**-4], [0, 32, -32, 0], [2**-12, 0, -(2**-11), 2**-11]])
+    e = np.vstack((e, [0.0, 0.0, 2.0**19, 0.0]))
+    u = np.array([[-2.0, 0], [-2, -1], [1, -2], [-1, 2]])
+    v = np.array([[-(2.0**49), 2], [2, -1], [-2, -2], [2.0**49, 0]])
+    p = np.array([[1.0, 2], [2, 2], [2, -1], [0, 2]])
+    q = np.array([[0.0, 2], [-2, 0], [2, 0], [-1, 1]])
+    with stx.use_backend("numpy"):
+        a, _ = coupled(d, e, u, v, p, q)
+        result = stx.results(stx.slogdet(a), limits=STRICT)
+    assert result.status == stx.Status.UNRESOLVED
+    assert all(np.isnan(x) for x in result.value)
+
+
+def test_accepted_determinants_agree_with_rational_arithmetic():
+    # Unit triangular leaves and large cancelling entries lose whole components of
+    # the primal and dual solutions, for singular and for regular matrices.
+    rng = np.random.default_rng(37)
+    answered = singular = 0
+    with stx.use_backend("numpy"), np.errstate(all="ignore"):
+        for trial in range(120):
+            size = 2.0 ** rng.integers(0, 60)
+
+            def leaf():
+                x = np.eye(4) + np.triu(rng.integers(-1, 2, size=(4, 4)), 1)
+                order = rng.permutation(4)
+                return x[order] if trial % 2 else x[order].T
+
+            def basis():
+                x = rng.integers(-2, 3, size=(4, 1)).astype(float)
+                i, j = rng.choice(4, size=2, replace=False)
+                x[i], x[j] = size, -size
+                return x
+
+            small = [np.eye(4)[:, [i]] for i in rng.integers(0, 4, size=2)]
+            d, e, u, q = leaf(), leaf(), basis(), basis()
+            if trial % 3 == 0:
+                # Make both interface entries one, so that the core is singular.
+                e, small = np.eye(4), [np.eye(4)[:, :1]] * 2
+                z = np.rint(np.linalg.inv(d)).astype(int).astype(object) @ u[:, 0].astype(int)
+                for i in range(4):
+                    if abs(z[i]) == 1:
+                        rest = sum(int(q[j, 0]) * z[j] for j in range(4) if j != i)
+                        q[i, 0] = z[i] * (1 - rest)
+                        break
+            a, dense = coupled(d, e, u, small[0], small[1], q)
+            exact = exact_determinant(dense)
+            singular += not exact
+            result = stx.results(stx.slogdet(a), limits=STRICT, verify_residuals=False)
+            solved = stx.results(stx.solve(a, np.zeros(8)), limits=STRICT, verify_residuals=False)
+            if not exact:
+                assert not result.ok and not solved.ok, dense
+            elif result.ok:
+                answered += 1
+                sign, magnitude = result.value
+                assert sign == (1 if exact > 0 else -1)
+                np.testing.assert_allclose(magnitude, np.log(float(abs(exact))), atol=1e-6)
+    assert answered > 20 and singular > 5
 
 
 @pytest.mark.parametrize("complex_values", [False, True])

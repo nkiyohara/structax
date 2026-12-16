@@ -2,7 +2,7 @@
 
 from ... import kernels as k
 from ...backends import array_dtype, canonical_dtype, working_dtype
-from ...calculus.regularity import certified_regular
+from ...calculus.regularity import certify_inverse
 from ...checks import pivot_tolerance, resolved, structure_tolerance
 from ...errors import Unsupported
 from ...ir import guard, require, verify_promise
@@ -197,21 +197,25 @@ def logdet_hss(a: HSS) -> Array:
     return 2 * _root_logabsdet(_hodlr_root(a, blocks, levels).tree)
 
 
-def _lu(matrix, *, certify=True):
-    """A pivoted LU with its determinant. The entries must resolve every pivot and, unless
-    the caller knows the matrix is invertible, the inverse must certify it."""
+def _lu(matrix):
+    """A pivoted LU with its determinant, certified as in `_certified_lu`."""
+    return _certified_lu(matrix)[:4]
+
+
+def _certified_lu(matrix):
+    """A pivoted LU, its determinant and the certificate of its inverse. Every pivot must
+    also stand clear of the rounding in the entries."""
     size = matrix.shape[0]
     if not int(size):
         empty = k.arange(matrix, n=0)
-        return matrix, empty, k.ones((), dtype=matrix.dtype, like=matrix), k.sum(k.real(matrix))
+        one = k.ones((), dtype=matrix.dtype, like=matrix)
+        return matrix, empty, one, k.sum(k.real(matrix)), certify_inverse(matrix, matrix)
     lu, pivots = k.lu(matrix)
-    valid = k.all(k.isfinite(lu)) & resolved(k.diagonal(lu), k.max(k.abs(matrix)))
-    if certify:
-        inverse = _solve_lu(lu, pivots, _identity(size, matrix), False)
-        valid = valid & certified_regular(matrix, inverse)
-    status = require(valid)
+    certificate = certify_inverse(matrix, _solve_lu(lu, pivots, _identity(size, matrix), False))
+    resolves = k.all(k.isfinite(lu)) & resolved(k.diagonal(lu), k.max(k.abs(matrix)))
+    status = require(resolves & certificate.valid)
     phase, real_log = _pivot_determinant(lu, pivots)
-    return guard(lu, status), pivots, guard(phase, status), guard(real_log, status)
+    return guard(lu, status), pivots, guard(phase, status), guard(real_log, status), certificate
 
 
 def _pivot_determinant(lu, pivots):
@@ -224,7 +228,7 @@ def _pivot_determinant(lu, pivots):
 
 
 def _unitary_phase(q):
-    return _lu(q, certify=False)[2]
+    return _pivot_determinant(*k.lu(q))[0]
 
 
 def _complete_qr(a):
@@ -349,50 +353,81 @@ def _woodbury_solve(tree, b, *, adjoint):
     return _join((near, far))
 
 
-def _sibling_action(source, x, *, absolute=False):
+def _subtree_action(source, x, *, adjoint=False, absolute=False):
     """Apply a diagonal subtree, or the entrywise magnitudes of its stored factors."""
     part = k.abs if absolute else (lambda a: a)
     if len(source) == 1:
-        return k.matmul(part(source[0]), x)
+        block = part(source[0])
+        return k.matmul(_adjoint(block) if adjoint else block, x)
     left, right, ul, vr, ur, vl = source
+    if adjoint:
+        ul, vr, ur, vl = vl, ur, vr, ul
     near, far = k.split(x, sizes=(ul.shape[0], ur.shape[0]))
     upper = k.matmul(part(ul), k.matmul(_adjoint(part(vr)), far))
     lower = k.matmul(part(ur), k.matmul(_adjoint(part(vl)), near))
     return _join(
         (
-            _sibling_action(left, near, absolute=absolute) + upper,
-            _sibling_action(right, far, absolute=absolute) + lower,
+            _subtree_action(left, near, adjoint=adjoint, absolute=absolute) + upper,
+            _subtree_action(right, far, adjoint=adjoint, absolute=absolute) + lower,
         )
     )
 
 
-def _inherited_error(tree, source, u, w, v):
+def _residual_bound(source, x, b, *, adjoint=False):
+    """An entrywise bound on |b − A x| that includes the rounding of its evaluation."""
+    tolerance = pivot_tolerance(int(b.shape[0]), k.abs(b).dtype)
+    size = _subtree_action(source, k.abs(x), adjoint=adjoint, absolute=True) + k.abs(b)
+    return k.abs(b - _subtree_action(source, x, adjoint=adjoint)) + tolerance * size
+
+
+def _inherited_error(child, w, v, residual):
     """Bound the error of Vᴴ W against Vᴴ A⁻¹ U for a computed solution W of A W = U.
 
-    It is (A⁻ᴴ V)ᴴ (U − A W) (`Structax.KktHodlr.interface_error`), where the residual
-    includes its own rounding. The factor of two covers the solve for A⁻ᴴ V, whose
-    child factors are certified."""
-    magnitude = k.abs(w)
-    tolerance = pivot_tolerance(int(u.shape[0]), magnitude.dtype)
-    residual = k.abs(u - _sibling_action(source, w)) + tolerance * (
-        _sibling_action(source, magnitude, absolute=True) + k.abs(u)
-    )
-    dual = k.abs(_woodbury_solve(tree, v, adjoint=True))
-    return 2 * k.matmul(k.transpose(dual), residual) + tolerance * k.matmul(
-        k.transpose(k.abs(v)), magnitude
+    With R = U − A W it is Vᴴ A⁻¹ R (`Structax.KktHodlr.interface_error`). A computed
+    solution Z of Aᴴ Z = V splits it into Zᴴ R + (V − Aᴴ Z)ᴴ A⁻¹ R. The second term stays,
+    because cancellation can remove a whole entry of Z. The certificates of the child
+    bound the inverse there."""
+    tree, source, bound = child
+    z = _woodbury_solve(tree, v, adjoint=True)
+    dual = _residual_bound(source, z, v, adjoint=True)
+    tolerance = pivot_tolerance(int(v.shape[0]), dual.dtype)
+    return (
+        k.matmul(k.transpose(k.abs(z)), residual)
+        + k.matmul(k.transpose(dual), bound(residual))
+        + tolerance * k.matmul(k.transpose(k.abs(v)), k.abs(w))
     )
 
 
-def _interface_core(left, right, ul, vr, ur, vl):
+def _parent_bound(near, far, wl, wr, vl, vr, certificate):
+    """Bound |A⁻¹| y ≤ |D⁻¹| y + |D⁻¹ U| |K⁻¹| |V|ᴴ |D⁻¹| y from the bounds of both children D,
+    bounds on the solved bases and the certificate of the core K."""
+
+    def bound(y):
+        top, bottom = k.split(y, sizes=(wl.shape[0], wr.shape[0]))
+        top, bottom = near(top), far(bottom)
+        source = _join(
+            (
+                k.matmul(k.transpose(k.abs(vr)), bottom),
+                k.matmul(k.transpose(k.abs(vl)), top),
+            )
+        )
+        upper, lower = k.split(certificate.bound(source), sizes=(wl.shape[1], wr.shape[1]))
+        return _join((top + k.matmul(wl, upper), bottom + k.matmul(wr, lower)))
+
+    return bound
+
+
+def _join_siblings(left, right, ul, vr, ur, vl):
     """Factor K = [[I, V₂ᴴ A₂⁻¹ U₂], [V₁ᴴ A₁⁻¹ U₁, I]] and certify that it is invertible,
     including the rounding inherited from the two children.
 
-    Solves and determinants read the same certified factor. A determinant has no residual
-    to reveal a loss of digits, so it must also keep half of them.
+    A child is its factor tree, its stored blocks and a bound on its inverse. Return the
+    parent in the same form with its determinant. Solves and determinants read the same
+    certified factor. A determinant has no residual to reveal a loss of digits, so it
+    must also keep half of them.
     """
-    (left, near), (right, far) = left, right
-    wl = _woodbury_solve(left, ul, adjoint=False)
-    wr = _woodbury_solve(right, ur, adjoint=False)
+    wl = _woodbury_solve(left[0], ul, adjoint=False)
+    wr = _woodbury_solve(right[0], ur, adjoint=False)
     p, q = int(ul.shape[1]), int(ur.shape[1])
     core = _join(
         (
@@ -400,29 +435,35 @@ def _interface_core(left, right, ul, vr, ur, vl):
             _join((k.matmul(_adjoint(vl), wl), _identity(q, ul)), axis=1),
         )
     )
-    if not p + q:
-        one = k.ones((), dtype=core.dtype, like=core)
-        return wl, wr, core, k.arange(core, n=0), one, k.sum(k.real(core))
-    lu, pivots = k.lu(core)
-    inverse = _solve_lu(lu, pivots, _identity(p + q, core), False)
+    source = (left[1], right[1], ul, vr, ur, vl)
+    near, far = _residual_bound(left[1], wl, ul), _residual_bound(right[1], wr, ur)
     error = None
     if p and q:
-        upper = _inherited_error(right, far, ur, wr, vr)
-        lower = _inherited_error(left, near, ul, wl, vl)
+        upper = _inherited_error(right, wr, vr, far)
+        lower = _inherited_error(left, wl, vl, near)
         error = _join(
             (
                 _join((k.zeros((p, p), dtype=upper.dtype, like=upper), upper), axis=1),
                 _join((lower, k.zeros((q, q), dtype=lower.dtype, like=lower)), axis=1),
             )
         )
-    status = require(k.all(k.isfinite(lu)) & certified_regular(core, inverse, error))
-    phase, magnitude = _pivot_determinant(lu, pivots)
-    checks = [status]
-    if error is not None:
-        change = k.sum(error * k.transpose(k.abs(inverse)))
+    if p + q:
+        lu, pivots = k.lu(core)
+        inverse = _solve_lu(lu, pivots, _identity(p + q, core), False)
+        certificate = certify_inverse(core, inverse, error)
+        status = require(k.all(k.isfinite(lu)) & certificate.valid)
+        phase, magnitude = _pivot_determinant(lu, pivots)
         size = int(ul.shape[0]) + int(ur.shape[0])
-        checks.append(require(change <= pivot_tolerance(size, magnitude.dtype) ** 0.5))
-    return wl, wr, guard(lu, status), pivots, guard(phase, *checks), guard(magnitude, *checks)
+        digits = pivot_tolerance(size, magnitude.dtype) ** 0.5
+        resolves = require(certificate.trace <= digits)
+        lu = guard(lu, status)
+        phase, magnitude = guard(phase, status, resolves), guard(magnitude, status, resolves)
+    else:
+        lu, pivots, phase, magnitude, certificate = _certified_lu(core)
+    bases = k.abs(wl) + left[2](near), k.abs(wr) + right[2](far)
+    bound = _parent_bound(left[2], right[2], *bases, vl, vr, certificate)
+    tree = (left[0], right[0], wl, wr, vl, vr, lu, pivots)
+    return (tree, source, bound), phase, magnitude
 
 
 def hodlr_woodbury(a: HODLR) -> Operator:
@@ -435,8 +476,8 @@ def hodlr_woodbury(a: HODLR) -> Operator:
     entries = _entries(working_dtype(a.dtype), False)
     nodes, phases, logs = [], [], []
     for block in map(entries, a.diagonal_blocks):
-        lu, pivots, phase, magnitude = _lu(block)
-        nodes.append(((lu, pivots), (block,)))
+        lu, pivots, phase, magnitude, certificate = _certified_lu(block)
+        nodes.append(((lu, pivots), (block,), certificate.bound))
         phases.append(phase)
         logs.append(magnitude)
     for level in a.off_diagonal:
@@ -444,9 +485,8 @@ def hodlr_woodbury(a: HODLR) -> Operator:
         for (upper, lower), (left, right) in zip(level, _pairs(nodes), strict=True):
             ul, vr = map(entries, upper)
             ur, vl = (vr, ul) if lower is None else map(entries, lower)
-            wl, wr, lu, pivots, phase, magnitude = _interface_core(left, right, ul, vr, ur, vl)
-            (left, near), (right, far) = left, right
-            parents.append(((left, right, wl, wr, vl, vr, lu, pivots), (near, far, ul, vr, ur, vl)))
+            parent, phase, magnitude = _join_siblings(left, right, ul, vr, ur, vl)
+            parents.append(parent)
             phases.append(phase)
             logs.append(magnitude)
         nodes = parents + list(_carry(nodes))

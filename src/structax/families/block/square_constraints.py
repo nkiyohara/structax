@@ -9,7 +9,7 @@ from typing import Any, cast
 
 from ... import kernels
 from ...calculus.blocks import diagonal_block_parts
-from ...calculus.regularity import certified_regular
+from ...calculus.regularity import certify_inverse
 from ...errors import Unsupported
 from ...ir import ask, guard, require
 from ...ir.trace import current
@@ -83,7 +83,7 @@ def _regular(part: Operator) -> tuple[Array, ...]:
     dtype = working_precision(part)
     inverse = ask(solve(part, kernels.eye(n=n, dtype=dtype)))
     matrix = kernels.astype(cast(Array, ask(dense_entries(part))), dtype=dtype)
-    return (require(certified_regular(matrix, inverse)),)
+    return (require(certify_inverse(matrix, inverse).valid),)
 
 
 @reduction(
