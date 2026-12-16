@@ -86,7 +86,20 @@ def _block():
     return stx.solve(coefficient, np.arange(18.0).reshape(6, 3))
 
 
+def _pencil():
+    first = stx.kron(stx.dense(np.arange(6.0).reshape(2, 3)), stx.dense(np.eye(2)))
+    second = stx.kron(stx.dense(np.ones((2, 3))), stx.dense(np.arange(4.0).reshape(2, 2)))
+    return stx.apply(first + 2 * second, np.arange(12.0).reshape(6, 2))
+
+
+def _pencil_solve():
+    k = stx.assume(stx.dense(2 * np.eye(3) - np.eye(3, k=1) - np.eye(3, k=-1)), stx.hermitian)
+    m = stx.assume(stx.dense(np.eye(3) + np.ones((3, 3)) / 4), stx.positive_definite)
+    return stx.solve(stx.kron(k, m) + stx.kron(m, k), np.arange(18.0).reshape(9, 2))
+
+
 # Query, limits, strongest guarantee and the entry point for this kind of query alone.
+# A kind added after these entry points has none and is reached through `lean.check`.
 KINDS = {
     "diagonal": (_diagonal_solve, stx.Limits(), "bound", lean.CheckedDiagonalSolve),
     "diagonal pair": (_diagonal_pair, stx.Limits(), "bound", lean.CheckedPlan),
@@ -94,7 +107,10 @@ KINDS = {
     "update": (_update, SMALL, "exact", lean.CheckedWoodburySolve),
     "update pair": (_update_pair, SMALL, "exact", lean.CheckedWoodburyPair),
     "block": (_block, BLOCKS, "exact", lean.CheckedBlockSolve),
+    "pencil": (_pencil, stx.Limits(), "exact", None),
+    "pencil solve": (_pencil_solve, stx.Limits(max_dense_entries=9), "exact", None),
 }
+DEDICATED = [name for name, (*_, entry) in KINDS.items() if entry is not None]
 EXACT_ONLY = [name for name, (_, _, guarantee, _) in KINDS.items() if guarantee == "exact"]
 
 
@@ -264,7 +280,9 @@ def test_failed_column_gets_no_bound(accepted):
 @pytest.mark.parametrize("kind", KINDS)
 def test_scope_is_always_displayed(kind, accepted):
     query, plan, guarantee, entry = _planned(kind)
-    issued = [lean.check(plan, lean_root=LEAN, require="exact"), entry(plan, lean_root=LEAN)]
+    issued = [lean.check(plan, lean_root=LEAN, require="exact")]
+    if entry is not None:
+        issued.append(entry(plan, lean_root=LEAN))
     if guarantee is lean.Guarantee.BOUND:
         issued.append(lean.plan(query, lean_root=LEAN))
     for checked in issued:
@@ -276,7 +294,7 @@ def test_scope_is_always_displayed(kind, accepted):
                     f"Output {i}: tier IndependentlyChecked; "
                     "floating-point profile NumPy float64; unmet premises: "
                 ) in text
-            discharged = kind in ("diagonal", "diagonal pair", "actions")
+            discharged = kind in ("diagonal", "diagonal pair", "actions", "pencil")
             assert ("unmet premises: none" in text) == discharged
             assert ("unmet premises: exact" in text) != discharged
 
@@ -294,7 +312,7 @@ def test_unmet_promise_is_reported_where_it_is_used(accepted):
     assert "definite" not in solve and logdet.endswith("positive definite full matrix")
 
 
-@pytest.mark.parametrize("kind", KINDS)
+@pytest.mark.parametrize("kind", DEDICATED)
 def test_earlier_entry_points_delegate_with_their_guarantees(kind, accepted, monkeypatch, tmp_path):
     query, plan, guarantee, entry = _planned(kind)
     requests = []
@@ -328,7 +346,8 @@ def test_earlier_entry_points_delegate_with_their_guarantees(kind, accepted, mon
 
 def test_earlier_entry_points_never_switch_to_another_checker(unreachable):
     plans = {name: _planned(name)[1] for name in KINDS}
-    for name, (_, _, _, entry) in KINDS.items():
+    for name in DEDICATED:
+        entry = KINDS[name][3]
         for other, plan in plans.items():
             # CheckedPlan has always covered the single diagonal solve as well.
             if other == name or (name, other) == ("diagonal pair", "diagonal"):

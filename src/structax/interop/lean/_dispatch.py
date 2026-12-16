@@ -16,6 +16,7 @@ from ._block import CheckedBlockSolve
 from ._bounds import VerifiedRun
 from ._checked import _CheckedExecution, _CheckedProgram, selected_outputs
 from ._guarantees import Guarantee, TcbTier
+from ._kronecker import CheckedKroneckerAction, CheckedKroneckerSolve
 from ._woodbury import CheckedWoodburyPair, CheckedWoodburySolve
 
 # The queries these checkers admit are disjoint, so the order affects only messages.
@@ -25,6 +26,8 @@ _CHECKERS: tuple[type[_CheckedExecution], ...] = (
     CheckedWoodburySolve,
     CheckedWoodburyPair,
     CheckedBlockSolve,
+    CheckedKroneckerAction,
+    CheckedKroneckerSolve,
 )
 
 
@@ -186,8 +189,8 @@ def check(
 
     The checker is chosen from the query. Real diagonal solves and products have
     exact agreement and a conditional error bound. Dense actions, a low-rank
-    update solve, that solve with its logdet, and a 2 × 2 block solve have exact
-    agreement only.
+    update solve, that solve with its logdet, a 2 × 2 block solve, and a product or
+    definite solve with a two-term Kronecker pencil have exact agreement only.
 
     `require="bound"` needs a bound for every requested output and raises
     `Unsupported` before running Lean if any has none. Pass `require="exact"` to

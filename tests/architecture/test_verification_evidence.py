@@ -40,7 +40,24 @@ def test_per_output_evidence(rows, tmp_path):
     script["validate"](rows)
     write(tmp_path, rows)
     script["check"](tmp_path, rows)
-    assert len(rows) == 45
+    assert len(rows) == 54
+    for case, work, citation in (
+        ("pencil action", (0, 0), "Action"),
+        ("pencil solve", (2, 4), "Solve"),
+        ("equal pencil solve", (1, 3), "Solve"),
+    ):
+        pencil = row(rows, case, 0, "checked")
+        assert pencil["checker"] == f"CheckedKronecker{citation}" and pencil["accepted"]
+        assert pencil["runtime"]["status"] == [0, 0]
+        assert pencil["citation"] == [f"Structax.IR.KroneckerPencil.{citation}.sound"]
+        size = pencil["certificate"]
+        assert (size["factorizations"], size["substitutions"]) == work
+        # A product assumes nothing of a kernel. Both leave the array casts trusted.
+        assert bool(pencil["gaps"]["numerical_witnesses"]) == (citation == "Solve")
+        assert any("index casts" in item for item in pencil["gaps"]["trusted_lowering"])
+        # This route asks for a bound, which no exact contract supplies.
+        refused = row(rows, case, 0, "lean.plan")
+        assert not refused["accepted"] and "no error bound" in refused["gaps"]["open"]
     block = row(rows, "block", 0, "checked")
     assert block["checker"] == "CheckedBlockSolve" and block["accepted"]
     assert block["runtime"]["status"] == [0, 0, 0]
@@ -160,6 +177,12 @@ def test_require_measured_baseline(rows):
     shared = deepcopy(block["certificate"])
     shared["substitutions"] = 10
     refuse("block", 0, "checked", "share two factorizations", certificate=shared)
+    for changes, message in (
+        ({"factorizations": 1}, "Wrong factorizations of the pencil"),
+        ({"largest_array": 36}, "Formed the Kronecker pencil"),
+    ):
+        formed = dict(row(rows, "pencil solve", 0, "checked")["certificate"], **changes)
+        refuse("pencil solve", 0, "checked", message, certificate=formed)
     # A timeout or checker error must never be counted as unsupported.
     changed = deepcopy(rows)
     row(changed, "LU", 1, "lean.plan").update(

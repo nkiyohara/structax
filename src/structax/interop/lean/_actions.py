@@ -1,5 +1,6 @@
 """Bind a dense action query and its whole final SSA to Structax.IR.sound."""
 
+from collections.abc import Set
 from math import isnan
 from pathlib import Path
 
@@ -93,13 +94,25 @@ def _query(query, slots: tuple[InputSlot, ...], dtype: np.dtype) -> tuple[str, s
 
 
 class _Lowering:
-    """Encode arithmetic once in execution order and retain all three status edges."""
+    """Encode arithmetic once in execution order and retain all three status edges.
 
-    def __init__(self, program: Program, dtype: np.dtype):
+    A caller that gives a value its own start slot passes it in `slots`. Values in
+    `moved` come from array casts, which the caller checks.
+    """
+
+    def __init__(
+        self,
+        program: Program,
+        dtype: np.dtype,
+        *,
+        slots: tuple[Value, ...] = (),
+        moved: Set[Value] = frozenset(),
+    ):
         self.dtype = dtype
         self.defs: dict[Value, Instruction] = {}
-        self.used: set[Value] = set()
-        self.registers = Registers(program.inputs, "inputs")
+        self.used: set[Value] = set(moved)
+        self.scope = "finished" if slots else "scope"
+        self.registers = Registers((*slots, *program.inputs), "start" if slots else "inputs")
         for ins in program.body:
             _require(len(ins.outputs) == 1, "single-result operations")
             (v,) = ins.outputs
@@ -175,9 +188,13 @@ class _Lowering:
         (all_rows,) = self._take(reduced, "all", 1, _BOOL, columns, axis=(0,))
         (tested,) = self._take(all_rows, "isfinite", 1, _BOOL, shape)
         _require(_shape(tested) == shape, "finite checks on the indicated shape")
-        return (
-            f"(.finite {self._status(prior, shape)} {self.registers.ref(tested, 'scope')} {code})"
-        )
+        register = self.registers.ref(tested, self.scope)
+        return f"(.finite {self._status(prior, shape)} {register} {code})"
+
+    def subject(self, record: Output) -> Value:
+        """The register that `output` published, below its mask and guard."""
+        assert isinstance(record.value, Value)
+        return self.defs[self.defs[record.value].inputs[1]].inputs[0]
 
     def output(self, record: Output) -> str:
         v = record.value
@@ -198,7 +215,7 @@ class _Lowering:
         )
         mask = self._success(valid, shape[1:])
         edges = [self._status(x, shape) for x in (guard, record.status, mask)]
-        return "⟨" + ", ".join([self.registers.ref(raw, "scope"), *edges]) + "⟩"
+        return "⟨" + ", ".join([self.registers.ref(raw, self.scope), *edges]) + "⟩"
 
 
 def _tuple(parts: list[str]) -> str:
