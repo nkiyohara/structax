@@ -1,9 +1,9 @@
 # Rules and theorems
 
-Structax has 948 default rules. The 6 automatic
+Structax has 954 default rules. The 6 automatic
 preconditioner proposals are numerical heuristics. The remaining rules cite
-Lean 4 theorems. Of these, 934 cite one of the
-693 theorems in the Structax library under `lean/`, and 8 cite
+Lean 4 theorems. Of these, 940 cite one of the
+703 theorems in the Structax library under `lean/`, and 8 cite
 Mathlib directly. These are reference counts. A lemma may assume the
 property the implementation needs. The library has no `sorry` and
 no new axioms. See
@@ -16,8 +16,8 @@ This page is generated from `structax.default_rules` and the Lean library.
 | `equivalence` | 17 | Equates two storage-preserving operator representations |
 | `preconditioner` | 6 | Proposes an approximation whose inverse must have an exact plan |
 | `rewrite` | 31 | Offers an equal expression to choose from |
-| `factorization` | 121 | Computes an equal operator of a named form |
-| `reduction` | 447 | Answers a query from smaller queries |
+| `factorization` | 122 | Computes an equal operator of a named form |
+| `reduction` | 452 | Answers a query from smaller queries |
 | `fact` | 139 | Infers a property |
 | `derivative` | 95 | Gives the cotangent of a query |
 | `tangent` | 92 | Gives the tangent of a query |
@@ -56,6 +56,7 @@ This page is generated from `structax.default_rules` and the Lean library.
 | `Structax.Hypergraph` | 13 |
 | `Structax.IR` | 23 |
 | `Structax.InverseCancellation` | 2 |
+| `Structax.KktHodlr` | 10 |
 | `Structax.Kron` | 1 |
 | `Structax.KronBlock` | 3 |
 | `Structax.KronMulti` | 11 |
@@ -359,6 +360,14 @@ This page is generated from `structax.default_rules` and the Lean library.
 |---|---|---|---|
 | `sqrt_factor_block_diagonal` | factorization | A₁ ⊕ … ⊕ A_k = S Sᴴ with S = S₁ ⊕ … ⊕ S_k when each Aᵢ = Sᵢ Sᵢᴴ, since the direct sum is multiplicative and commutes with the adjoint. | `Structax.Closure.root_direct_sum` |
 
+## `structax.families.block.square_constraints`
+
+| Rule | Kind | Statement | Lean theorem |
+|---|---|---|---|
+| `diagonal_inverse_square_constraints` | reduction | [[A, C], [B, 0]]⁻¹ = [[0, B⁻¹], [C⁻¹, −C⁻¹ A B⁻¹]] for square B and C, and [[0, C], [B, A]]⁻¹ = [[−B⁻¹ A C⁻¹, B⁻¹], [C⁻¹, 0]]. | `Structax.KktHodlr.square_constraint_inverse` |
+| `slogdet_square_constraints` | reduction | det [[A, C], [B, 0]] = (−1)^{mn} det C det B for C of order m and B of order n, and likewise for [[0, C], [B, A]]. | `Structax.KktHodlr.square_constraint_signed_det` |
+| `solve_square_constraints` | reduction | For [[A, C], [B, 0]] [x₁; x₂] = [b₁; b₂], solve B x₁ = b₂ and then C x₂ = b₁ − A x₁. | `Structax.KktHodlr.square_constraint_solve` |
+
 ## `structax.families.block_banded.rules`
 
 | Rule | Kind | Statement | Lean theorem |
@@ -479,6 +488,7 @@ This page is generated from `structax.default_rules` and the Lean library.
 | Rule | Kind | Statement | Lean theorem |
 |---|---|---|---|
 | `hodlr_cholesky` | factorization | Whiten each sibling pair and factor the interaction in its thin QR bases. | `Structax.Hierarchical.hodlr_cholesky` |
+| `hodlr_woodbury` | factorization | [[A₁, U₁ V₂ᴴ], [U₂ V₁ᴴ, A₂]] = (A₁ ⊕ A₂)(I + W V), with W = A₁⁻¹ U₁ ⊕ A₂⁻¹ U₂ and one pivoted core I + V W per sibling pair. | `Structax.KktHodlr.sibling_factor` |
 | `hss_cholesky` | factorization | Eliminate the orthogonal complement of each nested interface symmetrically. | `Structax.HierarchicalSelected.hss_root` |
 | `hss_ulv` | factorization | Eliminate nested sibling updates while retaining inverse interface maps. | `Structax.HierarchicalSelected.nested_factor` |
 | `shifted_hierarchy_form` | factorization | A combined hierarchy inherits the hierarchy's exact forms. | `Structax.Closure.factor_through_form` |
@@ -489,9 +499,11 @@ This page is generated from `structax.default_rules` and the Lean library.
 | `diagonal_inverse_hss_ulv` | reduction | Propagate inverse interface corrections down a general HSS tree. | `Structax.HierarchicalSelected.general_inverse_diagonal` |
 | `diagonal_inverse_sqrt_factor` | reduction | Select the inverse leaf blocks by the factor's tree recursion. | `Structax.HierarchicalSelected.inverse_diagonal` |
 | `slogdet_hodlr_sqrt_factor` | reduction | Only the triangular leaf and core factors contribute to the determinant. | `Structax.Hierarchical.hodlr_root_det` |
+| `slogdet_hodlr_woodbury` | reduction | The determinant multiplies those of the leaves and of every sibling core. | `Structax.KktHodlr.sibling_det` |
 | `slogdet_hss_sqrt_factor` | reduction | Sum the local pivot log determinants of the symmetric tree. | `Structax.HierarchicalSelected.hss_root_det` |
 | `slogdet_hss_ulv` | reduction | Multiply pivot and unitary phases, and add local log-magnitudes. | `Structax.HierarchicalSelected.nested_det` |
 | `solve_hodlr_sqrt_factor` | reduction | Invert each local triangular factor in reverse product order. | `Structax.Hierarchical.hodlr_root_solve` |
+| `solve_hodlr_woodbury` | reduction | Solve both children, then subtract W (I + V W)⁻¹ V from their solution. | `Structax.KktHodlr.sibling_solve` |
 | `solve_hss_sqrt_factor` | reduction | Substitute through the shared symmetric elimination tree. | `Structax.HierarchicalSelected.hss_root_solve` |
 | `solve_hss_ulv` | reduction | Sweep the local eliminations up to the root and recover the solution. | `Structax.HierarchicalSelected.nested_solve` |
 | `through_shifted_hierarchy` | reduction | Evaluate a query after combining compatible hierarchical terms and diagonal shifts. | `Structax.Closure.through_a_form` |
