@@ -10,6 +10,7 @@ from ...generic import randnla, shifted_spectral
 from ...methods import Method
 from ...planner.differential import primal_query
 from ...preconditioning import adi_pullback
+from ...rules.core import Rule
 from ._manifest import CertificateStep
 
 # These algorithms get their settings from query fields or specialized dispatch
@@ -71,7 +72,8 @@ def _certificate_steps(assembled, root):
 def _derivative_steps(plan, index, goal, arguments, mode, declared):
     derivative = plan._forward if mode == "forward" else plan._reverse
     kind = "tangent" if mode == "forward" else "derivative"
-    query, path = primal_query(goal, arguments), ()
+    query = primal_query(goal, arguments)
+    path: tuple[Rule, ...] = ()
     while query is not None:
         rule = derivative.saved.differential(kind, query, index, path)
         if rule.proof not in declared:
