@@ -324,18 +324,20 @@ verified  K hermitian, K positive_definite
 stage       |  flops | stored entries | depth
 factor      | 463539 |         110311 |    23
 solve(K, y) |  51204 |          21506 |    23
-logdet(K)   |    508 |            312 |    13
+logdet(K)   |   1210 |            916 |    22
 checks      |  52167 |          21491 |    93
 ```
 
 The final line, stored separately in `summary`, reports full checks and compares
-515251 compute flops with 52167 check flops.
+515953 compute flops with 52167 check flops.
 
 Each line of the tree is a rule and, in parentheses, the part of the expression it
 applies to. `[shared by ...]` marks a node that several queries use and that runs once.
 The Cholesky factorization reads the lower triangle. For a stored dense matrix,
 the plan also compares conjugate pairs across both triangles. The factor stage
-includes this quadratic work even with `checks="fast"`.
+includes this quadratic work even with `checks="fast"`. The log determinant
+reuses the symmetry check and compares squared Cholesky pivots with the
+original diagonal in linear time.
 `brief=True` prints the tree alone. For a picture of the same plan, see
 [diagrams](#diagrams).
 
@@ -490,13 +492,13 @@ program(K: f64[n, n], y: f64[n]) {  # n=4
   %8 = mul(%4, %7)  ! positive_definite, finite, hermitian, unresolved  # 1
   return (%3, %8)
 }
-180 lines
-return (x=output(%171, status=%169, backward_error=%151, residual_norm=%152, rhs_norm=%153), logdet=output(%181, status=%179))
+191 lines
+return (x=output(%182, status=%180, backward_error=%162, residual_norm=%163, rhs_norm=%164), logdet=output(%192, status=%190))
 ```
 
 With the default `checks="summary"` the check instructions are left out, and the first
 line says so. `checks="full"` includes every check, diagnostic and status; the full
-program of this plan has 180 lines and returns each output with its status, and the
+program of this plan has 191 lines and returns each output with its status, and the
 solve with its backward error and the norms it is computed from. The options are those
 of `diagram` without `format`: `derivative="reverse"` or `"forward"` shows a derivative
 program, and `input_names` and `output_names` label the inputs and outputs.
@@ -537,13 +539,13 @@ print(stx.plan(queries).cost())
 stage       |                                                    flops |                  stored entries | depth
 factor      |           1/3 m^3 + 13 m^2 + n log₂(n) + 2 m + 4 n + 264 |        11 m^2 + 3 m + 4 n + 273 |    39
 solve(K, y) | 2 m n log₂(n) + 2 m^2 n + 2 m n + 3 m^2 + 12 m + 5 n + 7 | 6 m n + 2 m^2 + 13 m + 4 n + 13 |    35
-logdet(K)   |                                           5 m + 6 n + 30 |                  3 m + 3 n + 41 |    41
+logdet(K)   |                                          12 m + 6 n + 32 |                  9 m + 3 n + 45 |    50
 checks      |                      2 m n log₂(n) + m^2 n + 20 m n + 43 |                     16 m n + 57 |    66
 m = 40, n = 64
 stage       |  flops | stored entries | depth
 factor      |  43117 |          18249 |    39
 solve(K, y) | 246247 |          19349 |    35
-logdet(K)   |    614 |            353 |    41
+logdet(K)   |    896 |            597 |    50
 checks      | 184363 |          41017 |    66
 ```
 
@@ -591,8 +593,8 @@ except stx.PlanningError as error:
 ```text
 cannot answer  solve(K, y), logdet(K)
   at       K
-  missing  the plan needs 1/3·n³ + 23·n² + 40·n + 85 = 567,418 flops (n = 100); Limits.max_flops is 100,000
-  options  limits=stx.Limits(max_flops=567419)
+  missing  the plan needs 1/3·n³ + 23·n² + 47·n + 87 = 568,120 flops (n = 100); Limits.max_flops is 100,000
+  options  limits=stx.Limits(max_flops=568121)
 ```
 
 ??? note "Advanced limits"

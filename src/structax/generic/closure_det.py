@@ -11,7 +11,7 @@ from .. import checks, kernels
 from ..calculus.closure_parts import Array, determinant_of_part
 from ..errors import Unsupported
 from ..fields import array_leaves
-from ..ir import ask, guard, require, verify_promise
+from ..ir import Value, ask, guard, require, verify_promise
 from ..ir.trace import checked_input
 from ..kernels.linalg import mimo_block_slogdet
 from ..operators import (
@@ -44,6 +44,7 @@ from ..queries import (
     LogAbsDet,
     LogDet,
     SLogDet,
+    Trace,
     dense_entries,
     diagonal,
     logabsdet,
@@ -63,8 +64,22 @@ from ..rules.forms import (
 from ..rules.forwarding import as_original
 
 
+def _ask_scalar(query: LogDet | LogAbsDet | Trace) -> Value:
+    return cast(Value, ask(query))
+
+
+def _ask_slogdet(a: Operator) -> tuple[Value, Value]:
+    return cast(tuple[Value, Value], ask(slogdet(a)))
+
+
+def _congruence_parts(a: Product) -> tuple[Operator, Operator]:
+    parts = factored_forms.congruent_product(a)
+    assert parts is not None
+    return parts
+
+
 def _magnitude_of_part(part, operator):
-    value = ask(logabsdet(part))
+    value = _ask_scalar(logabsdet(part))
     return kernels.astype(value, dtype=logabsdet(operator).output_spec(frozenset())[1])
 
 
@@ -77,7 +92,7 @@ def _square_congruence(a):
 def slogdet_congruent(a: Product) -> tuple[Array, Array]:
     """det(X M Xᴴ) = |det X|² det M: the phase is that of det M, and the log magnitude
     is that of M plus twice that of X."""
-    basis, middle = factored_forms.congruent_product(a)
+    basis, middle = _congruence_parts(a)
     phase, magnitude = determinant_of_part(middle, a)
     basis_magnitude = _magnitude_of_part(basis, a)
     return kernels.where(
@@ -92,7 +107,7 @@ def slogdet_orthonormal(a: Orthonormal) -> tuple[Array, Array]:
     """A square matrix with orthonormal columns has |det| = 1 exactly; its phase is that
     of the determinant of the stored matrix."""
     matrix = Dense(a.matrix, orientation=a.orientation)
-    phase, _ = ask(slogdet(matrix))
+    phase, _ = _ask_slogdet(matrix)
     return phase, kernels.constant(value=0, dtype=logdet(a).output_spec(frozenset())[1])
 
 
@@ -163,7 +178,7 @@ def slogdet_kron(a: Kronecker | BlockDiagonal) -> tuple[Array, Array]:
 @reduction(SLogDet, proof="Structax.Closure.det_inv")
 def slogdet_inverse(a: Inverse) -> tuple[Array, Array]:
     """det(A⁻¹) = (det A)⁻¹."""
-    phase, magnitude = ask(slogdet(a.operand))
+    phase, magnitude = _ask_slogdet(a.operand)
     valid = require(kernels.abs(phase) > 0)
     return guard(kernels.conj(phase), valid), guard(-magnitude, valid)
 
@@ -207,7 +222,7 @@ def slogdet_leaf(a: Diagonal | Triangular | Permutation | Identity) -> tuple[Arr
 @reduction(LogAbsDet, proof="Structax.Closure.logabsdet_slogdet")
 def logabsdet_from_slogdet(a: Operator) -> Array:
     """log |det A| is the magnitude part of slogdet A."""
-    return ask(slogdet(a))[1]
+    return _ask_slogdet(a)[1]
 
 
 @reduction(
@@ -253,14 +268,14 @@ def _sum_log_magnitudes(a):
 @reduction(LogAbsDet, proof="Structax.Closure.det_inv")
 def logabsdet_inverse(a: Inverse) -> Array:
     """log |det A⁻¹| = −log |det A|."""
-    value = ask(logabsdet(a.operand))
+    value = _ask_scalar(logabsdet(a.operand))
     return guard(-value, require(kernels.isfinite(value)))
 
 
 @reduction(LogDet, when=positive_definite, proof="Structax.Closure.logdet_inverse")
 def logdet_inverse(a: Inverse) -> Array:
     """log det(A⁻¹) = −log det A, for positive definite A⁻¹ and so A."""
-    return -ask(logdet(inv(a)))
+    return -_ask_scalar(logdet(inv(a)))
 
 
 @reduction(LogDet, when=positive_definite, proof="Structax.Closure.logdet_kron")
@@ -275,6 +290,17 @@ def logdet_kron(a: Kronecker) -> Array:
     )
 
 
+def _resolved_logdet_pivots(pivots, scale):
+    """Reject pivots indistinguishable from zero at their local scale.
+
+    A matrix-size multiplier would reject resolved float32 covariance
+    pivots even when the log determinant is accurate.
+    """
+    magnitude = kernels.abs(pivots)
+    threshold = checks.pivot_tolerance(1, magnitude.dtype) * kernels.abs(scale)
+    return kernels.all(kernels.isfinite(pivots) & (magnitude > threshold))
+
+
 def _cholesky_logdet(entries):
     finite = kernels.all(kernels.isfinite(entries))
     if not int(entries.shape[0]):
@@ -282,10 +308,11 @@ def _cholesky_logdet(entries):
     identity = kernels.eye(entries, n=entries.shape[0], dtype=entries.dtype)
     lower = kernels.cholesky(kernels.where(finite, entries, identity))
     pivots = kernels.real(kernels.diagonal(lower))
-    definite = checks.hermitian(entries) & kernels.all(kernels.isfinite(lower))
+    definite = checks.hermitian_pairs(entries) & kernels.all(kernels.isfinite(lower))
     definite = definite & kernels.all(pivots > 0)
     magnitude = 2 * kernels.sum(kernels.log(kernels.where(pivots > 0, pivots, 1)))
-    return magnitude, definite, finite
+    resolved = _resolved_logdet_pivots(pivots * pivots, kernels.diagonal(entries))
+    return guard(magnitude, require(resolved)), definite, finite
 
 
 def _checked_logdet_result(a, magnitude, definite, finite):
@@ -337,7 +364,7 @@ def logdet_checked_kron(a: Kronecker, forms: Any) -> Array:
     for part, repeat in _determinant_factors(a):
         if part.shape == (1, 1):
             # A scalar factor supplies its only entry without forming a matrix.
-            entries = ask(trace(part)).reshape((1, 1))
+            entries = _ask_scalar(trace(part)).reshape((1, 1))
         else:
             matrix = next(matrices)
             entries = matrix.in_orientation(matrix.matrix)
@@ -373,7 +400,7 @@ def logabsdet_leaf(a: Diagonal | Triangular | Permutation | Identity) -> Array:
 @reduction(LogAbsDet, where=_square_congruence, proof="Structax.Closure.det_congr")
 def logabsdet_congruent(a: Product) -> Array:
     """log |det(X M Xᴴ)| = 2 log |det X| + log |det M|."""
-    basis, middle = factored_forms.congruent_product(a)
+    basis, middle = _congruence_parts(a)
     return 2 * _magnitude_of_part(basis, a) + _magnitude_of_part(middle, a)
 
 
@@ -390,7 +417,7 @@ def slogdet_unit_block(a: Block) -> tuple[Array, Array]:
 @reduction(SLogDet, where=lambda a: len(a.terms) == 1, proof="Structax.Closure.det_smul")
 def slogdet_weighted(a: Sum) -> tuple[Array, Array]:
     """det(c A) = cⁿ det A, for a sum of one term."""
-    phase, magnitude = ask(slogdet(a.terms[0]))
+    phase, magnitude = _ask_slogdet(a.terms[0])
     (weight,) = a.weights
     weight = weight_value(weight, working_precision(a))
     absolute = kernels.abs(weight)
@@ -413,7 +440,7 @@ def slogdet_weighted(a: Sum) -> tuple[Array, Array]:
 )
 def logdet_block_diagonal(a: BlockDiagonal) -> Array:
     """The log determinant of a direct sum is the sum of the blocks' log determinants."""
-    return reduce(add, (ask(logdet(part)) for part in a.blocks))
+    return reduce(add, (_ask_scalar(logdet(part)) for part in a.blocks))
 
 
 def _dense_grid(rows):
@@ -472,6 +499,29 @@ def logdet_congruent(a: Operator, forms: Any) -> Array:
     if isinstance(a, Block) and positive_definite in a.promises:
         # A rounded pivot alone has lost the scale of the subtraction.
         return _guard_block_logdet(a, value)
+    return guard_dense_logdet(a, forms[0], value)
+
+
+def guard_dense_logdet(a, form, value):
+    """Validate a stored coefficient against the factor already used by LogDet."""
+    if not isinstance(a, Dense) or not int(a.shape[0]):
+        return value
+    entries = as_original(a.matrix, working_precision(a))
+    parts = factored_forms.sqrt_factor.parts(form)
+    if parts and isinstance(parts[0], Triangular) and not parts[0].unit:
+        # Dense Cholesky already checks finiteness and Hermitian symmetry.
+        # A singular Gram matrix can still acquire a positive pivot from roundoff.
+        pivots = kernels.real(kernels.diagonal(parts[0].matrix))
+        resolved = _resolved_logdet_pivots(pivots * pivots, kernels.diagonal(entries))
+        return guard(value, require(resolved))
+    finite = kernels.all(kernels.isfinite(entries))
+    symmetry = require(checks.hermitian_pairs(entries) | ~finite, Status.VIOLATED)
+    value = guard(value, symmetry, require(finite))
+    spectrum = factored_forms.congruence.parts(form)
+    if spectrum and isinstance(spectrum[1], Diagonal):
+        eigenvalues = spectrum[1].values
+        scale = kernels.max(kernels.abs(eigenvalues))
+        return guard(value, require(_resolved_logdet_pivots(eigenvalues, scale)))
     return value
 
 
@@ -498,7 +548,9 @@ def _congruent_logdet(a, forms):
             require(finite & resolved),
         )
     return guard(
-        2 * magnitude + ask(logdet(middle)), require(nonsingular, Status.VIOLATED), require(finite)
+        2 * magnitude + _ask_scalar(logdet(middle)),
+        require(nonsingular, Status.VIOLATED),
+        require(finite),
     )
 
 
@@ -520,9 +572,9 @@ def _basis_status(a, magnitude):
 )
 def logdet_congruent_product(a: Product) -> Array:
     """A square congruence needs only a planned finite log magnitude for its basis."""
-    basis, middle = factored_forms.congruent_product(a)
+    basis, middle = _congruence_parts(a)
     magnitude = _magnitude_of_part(basis, a)
-    return guard(2 * magnitude + ask(logdet(middle)), _basis_status(a, magnitude))
+    return guard(2 * magnitude + _ask_scalar(logdet(middle)), _basis_status(a, magnitude))
 
 
 def _dense_grid_determinant(rows, a):
@@ -597,7 +649,7 @@ def logdet_from_slogdet(a: Block) -> Array:
     if _direct_grid(a):
         phase, magnitude = _grid_determinant(a.rows, a)
     else:
-        phase, magnitude = cast(tuple[Array, Array], ask(slogdet(a)))
+        phase, magnitude = _ask_slogdet(a)
     tolerance = checks.structure_tolerance(a.shape[0], phase.dtype)
     valid = require(kernels.abs(phase - 1) <= tolerance, Status.VIOLATED)
     return _guard_block_logdet(a, guard(magnitude, valid))
@@ -652,7 +704,7 @@ def _guard_block_logdet(a: Block, magnitude: Array) -> Array:
 )
 def slogdet_from_logdet(a: Operator) -> tuple[Array, Array]:
     """For a positive definite A, det A > 0, so slogdet A = (1, log det A)."""
-    magnitude = ask(logdet(a))
+    magnitude = _ask_scalar(logdet(a))
     phase = kernels.constant(value=1, dtype=working_precision(a))
     return guard(phase, require(kernels.isfinite(magnitude))), magnitude
 
@@ -666,7 +718,7 @@ def logdet_weighted(a: Sum) -> Array:
         kernels.isfinite(weight) & kernels.eq(kernels.imag(weight), 0) & (kernels.real(weight) > 0)
     )
     return guard(
-        int(a.shape[0]) * kernels.log(kernels.real(weight)) + ask(logdet(part)),
+        int(a.shape[0]) * kernels.log(kernels.real(weight)) + _ask_scalar(logdet(part)),
         verify_promise(positive_definite, a, valid),
     )
 
@@ -678,7 +730,7 @@ def logdet_weighted(a: Sum) -> Array:
 )
 def logdet_exp(a: AppliedFunction) -> Array:
     """The log determinant of a Hermitian exponential is its operand's real trace."""
-    value = ask(trace(a.operand))
+    value = _ask_scalar(trace(a.operand))
     return guard(
         kernels.real(value), require(kernels.isfinite(value) & kernels.eq(kernels.imag(value), 0))
     )
@@ -694,7 +746,8 @@ def logdet_exp(a: AppliedFunction) -> Array:
 )
 def logdet_power(a: AppliedFunction) -> Array:
     """A real power of a positive matrix scales its log determinant."""
-    return a.function.exponent * ask(logdet(a.operand))
+    assert a.function.exponent is not None
+    return a.function.exponent * _ask_scalar(logdet(a.operand))
 
 
 @reduction(
@@ -706,12 +759,13 @@ def logdet_power(a: AppliedFunction) -> Array:
 )
 def slogdet_power(a: AppliedFunction) -> tuple[Array, Array]:
     """Integer powers raise the phase and multiply the log magnitude."""
+    assert a.function.exponent is not None
     p = int(a.function.exponent)
     if p == 0:
         return kernels.constant(value=1, dtype=working_precision(a)), kernels.constant(
             value=0, dtype=logdet(a).output_spec(frozenset())[1]
         )
-    phase, magnitude = ask(slogdet(a.operand))
+    phase, magnitude = _ask_slogdet(a.operand)
     value = _integer_power(phase if p > 0 else kernels.conj(phase), abs(p))
     if p < 0:
         status = require(kernels.isfinite(magnitude) & kernels.ne(phase, 0))
@@ -732,7 +786,7 @@ def logdet_sum_of_inverses(a: Sum) -> Array:
 
     first, second = _inverse_terms(a)
     middle = Sum(a.weights, (second, first))
-    return ask(logdet(middle)) - ask(logdet(first)) - ask(logdet(second))
+    return _ask_scalar(logdet(middle)) - _ask_scalar(logdet(first)) - _ask_scalar(logdet(second))
 
 
 rules = (

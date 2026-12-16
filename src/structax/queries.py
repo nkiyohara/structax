@@ -78,13 +78,52 @@ class Query(PyTreeNode):
     __array_priority__ = 1000
 
     def _arithmetic(self, *args):
-        raise TypeError("A query is lazy. Use stx.compute(query) for arithmetic.")
+        raise TypeError(
+            "Only scalar queries support sums and scaling by finite real constants. "
+            "Use stx.compute(query) for arithmetic."
+        )
 
-    __add__ = __radd__ = __sub__ = __rsub__ = _arithmetic
-    __mul__ = __rmul__ = __truediv__ = __rtruediv__ = _arithmetic
+    def _expression(self, op, other):
+        children = (self,)
+        constant = None
+        if isinstance(other, Query) and op in ("+", "-"):
+            children += (other,)
+        elif isinstance(other, Real) and not isinstance(other, bool) and isfinite(other):
+            constant = float(other)
+            if op == "/" and constant == 0:
+                raise ZeroDivisionError("scalar query division by zero")
+        else:
+            self._arithmetic()
+        expr = ScalarExpression(operator=self.operator, children=children, op=op, constant=constant)
+        expr.output_spec(frozenset())
+        return expr
+
+    def __add__(self, other):
+        return self._expression("+", other)
+
+    __radd__ = __add__
+
+    def __sub__(self, other):
+        return self._expression("-", other)
+
+    def __rsub__(self, other):
+        return self._expression("r-", other)
+
+    def __neg__(self):
+        return self._expression("*", -1)
+
+    def __mul__(self, other):
+        return self._expression("*", other)
+
+    __rmul__ = __mul__
+
+    def __truediv__(self, other):
+        return self._expression("/", other)
+
+    __rtruediv__ = _arithmetic
     __floordiv__ = __rfloordiv__ = __mod__ = __rmod__ = _arithmetic
     __pow__ = __rpow__ = __divmod__ = __rdivmod__ = _arithmetic
-    __matmul__ = __pos__ = __neg__ = __abs__ = _arithmetic
+    __matmul__ = __pos__ = __abs__ = _arithmetic
 
     def __rmatmul__(self, left):
         if isinstance(left, Operator) and isinstance(self, Apply):
@@ -96,6 +135,32 @@ class Query(PyTreeNode):
         answer has several parts. `properties` are those of the operator, as the planner
         inferred them."""
         raise NotImplementedError
+
+
+@dataclass(frozen=True, repr=False, kw_only=True)
+class ScalarExpression(Query):
+    """One scalar operation. The first child's operator anchors rule matching."""
+
+    children: tuple[Query, ...]
+    op: str = static()
+    constant: float | None = static()
+
+    def output_spec(self, properties):
+        types = []
+        for child in self.children:
+            spec = child.output_spec(frozenset())
+            if len(spec) != 2 or spec[0] != ():
+                self._arithmetic()
+            types.append(spec[1])
+        return (), working_dtype(*types)
+
+
+def scalar_terms(query):
+    if isinstance(query, ScalarExpression):
+        for child in query.children:
+            yield from scalar_terms(child)
+    else:
+        yield query
 
 
 @dataclass(frozen=True, repr=False, kw_only=True)
@@ -1016,6 +1081,7 @@ def shifted_solves(
 
 
 _QUERY_NAMES = {
+    ScalarExpression: "scalar",
     TensorEntries: "tensor_entries",
     QuadraticForm: "quadratic_form",
     DenseEntries: "dense_entries",
@@ -1062,6 +1128,7 @@ _register_kinds(Query)
 
 PLAN_TYPES = (
     Query,
+    ScalarExpression,
     Apply,
     QuadraticForm,
     DiagonalEntries,

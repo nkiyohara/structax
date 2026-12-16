@@ -68,7 +68,7 @@ def test_unchecked_plans():
         "update_4x3": pivot,
         "update_3x4": pivot,
         "least_squares": ["logical_and", "all", "all", "where"],
-        "logdet": ["all", "where"],
+        "logdet": ["all", "all", "where"],
         "sample": ["where"],
         "cyclic": ["all", "where"],
         "compatible": ["logical_and", "where"] * 3 + ["le", "where"],
