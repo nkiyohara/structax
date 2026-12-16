@@ -566,13 +566,17 @@ def test_pseudoinverse_lifting_preserves_the_singular_value_cutoff():
     a = stx.dense(np.eye(2))
     identity = stx.identity(2, dtype=a.dtype)
     inverse = Pseudoinverse(a, rtol=0.5)
-    discarded = Pseudoinverse(a, rtol=1.0)
+    discarded = Pseudoinverse(a, rtol=1.5)
     graph = OperatorEGraph(core_rules)
     graph.add(inverse)
     graph.add(discarded)
     graph.union(graph.add(a), graph.add(identity))
     assert identity in dict(graph.equivalents(inverse))
     assert any(isinstance(op, Zero) for op, _ in graph.equivalents(discarded))
+    # At the unit singular value the separation check must survive lifting.
+    tie = stx.results(stx.pinv(identity, rtol=1.0) @ np.ones(2))
+    assert tie.status == stx.Status.UNRESOLVED
+    assert np.isnan(tie.value).all()
 
 
 def test_sum_lifting_coalesces_only_exactly_representable_weights():

@@ -80,6 +80,7 @@ from ..queries import (
     SLogDet,
     Trace,
     entry_dtype,
+    working_precision,
 )
 from ..rules import forms
 from ..rules.core import Pullback, derivative, properties_of, reduction
@@ -210,13 +211,95 @@ def apply_node_variation(a: ActionVariation, vector: Array) -> Array:
     return operator_variation(a.fixed.expression, a.varied, vector)
 
 
+def cutoff_variation(a, da, rhs, rtol, *, projector=False):
+    """Apply the cutoff differential one row at a time in the held thin bases.
+
+    For dropped i and kept j, Structax.Derivatives.singular_triplets gives
+    the left and right basis velocities u, v from p = E_ij, q = conj(E_ji).
+    Differentiating Vₖ Σₖ⁻¹ Uₖᴴ contributes v/σⱼ at ij and conj(u)/σⱼ
+    at ji. For I − Vₖ Vₖᴴ the entries are −v and −conj(v).
+    Inside the retained block Structax.Derivatives.lstsq reduces to
+    −Σₖ⁻¹ Eₖₖ Σₖ⁻¹. The dropped block and both diagonal projector blocks
+    are constant in these coordinates. The rectangular complements are
+    zero modes (Structax.Derivatives.lstsq and .null_projector).
+    """
+    form = a.factorization if isinstance(a, Factored) else a
+    if forms.isometric.parts(form) is None:
+        raise Unsupported("a cutoff variation needs the saved singular bases")
+    left, sigma, right = spectral.singular_parts(form)
+    count = sigma.shape[0]
+    if not int(count):
+        return kernels.zeros((a.shape[1], *rhs.shape[1:]), dtype=working_precision(a, rhs))
+
+    def act(operator, vector):
+        return _apply(operator, vector, columns=True)
+
+    def change(vector, *, adjoint=False):
+        return operator_variation(a.H if adjoint else a, da.H if adjoint else da, vector)
+
+    # Keep the action even when all modes drop. A constant zero would
+    # disconnect failed inputs from the reverse program's status mask.
+    keep = spectral.kept_singular_values(sigma, rtol)
+    scale = kernels.max(sigma)
+    scale = kernels.where(scale > 0, scale, 1)
+    # Split the two inverse powers across the action. Neither σ² nor
+    # 1/σ² needs to be representable in the working dtype.
+    inverse = kernels.where(keep, scale / kernels.where(keep, sigma, scale), 0)
+    # Normalize before the rectangular complement actions so dAᴴ never
+    # multiplies a residual that still carries a second copy of the scale.
+    b = columns(rhs) if projector else columns(rhs) / scale
+    basis = right if projector else left
+    coordinates = act(basis.H, b)
+
+    def row(index, s, active, h):
+        unit = kernels.one_hot(index, n=count, dtype=working_precision(da))
+        # Entries E_ij and conj(E_ji) of E = Uᴴ dA V / σ_max.
+        e = act(right.H, change(act(left, unit), adjoint=True)).conj() / scale
+        eh = act(left.H, change(act(right, unit))).conj() / scale
+        mixed = kernels.ne(keep, active)
+        large = kernels.where(active, s, sigma)
+        small = kernels.where(active, sigma, s)
+        ratio = kernels.where(mixed, small, 0) / kernels.where(mixed, large, 1)
+        inv = kernels.where(active, h, inverse)
+        rotation = inv / ((1 - ratio) * (1 + ratio))
+        if projector:
+            # -d(V_keep V_keepᴴ), using the right rotation and its adjoint.
+            cross = kernels.where(active, e + ratio * eh, eh + ratio * e)
+            entries = kernels.where(mixed, -rotation * cross, 0)
+        else:
+            cross = rotation * (eh + ratio * e) * inv
+            entries = kernels.where(mixed, cross, -h * e * inverse)
+        return kernels.sum(entries[:, None] * coordinates, axis=0)
+
+    core = kernels.map(
+        row, (kernels.arange(n=count), sigma, keep, inverse), count=count, column_loop=True
+    )
+    h = inverse[:, None]
+    if int(basis.shape[0]) > int(count):
+        remainder = b - act(basis, coordinates)
+        if projector:
+            core -= h * (act(left.H, change(remainder)) / scale)
+        else:
+            core += h * (act(right.H, change(remainder, adjoint=True)) / scale) * h
+    result = act(right, core)
+    if int(right.shape[0]) > int(count):
+        dual = act(left, (-h if projector else h * h) * coordinates)
+        image = change(dual, adjoint=True) / scale
+        result += image - act(right, act(right.H, image))
+    # At rtol ≥ 1 the least-squares fit has a constant empty selection.
+    # pinv and null_space also check the cutoff on the primal itself.
+    if rtol < 1:
+        result = guard(result, spectral.cutoff_status(a, sigma, rtol))
+    return result[:, 0] if rhs.ndim == 1 else result
+
+
 def _spectral_inverse_variation(fixed, varied, rhs):
-    """Moore–Penrose and kernel-projector variations on a constant-rank stratum."""
+    """Moore–Penrose and kernel-projector variations on a separated stratum."""
     if type(fixed) is not type(varied):
         raise Unsupported("nested spectral differentiation needs the saved coefficient forms")
-    if varied.rtol is not None:
-        raise Unsupported("nested truncated pseudoinverse derivatives need a spectral cutoff rule")
     a, da = fixed.operand, varied.operand
+    if varied.rtol is not None:
+        return cutoff_variation(a, da, rhs, varied.rtol, projector=isinstance(varied, NullSpace))
     form = a.factorization if isinstance(a, Factored) else a
     checks = differentials.pseudoinverse_rank_checks(form) if fixed.rank is None else ()
     p = Pseudoinverse(a, rank=fixed.rank)
@@ -564,7 +647,6 @@ def apply_pullback(
     if direction is not None:
         return second.action(query, original, direction, value, cotangent)
     a, b = query.operator, query.vector
-    differentials.require_apply(a)
     if isinstance(a, Inverse):
         coefficient = a.operand
         adjoint = ask(
@@ -598,7 +680,6 @@ def quadratic_form_pullback(
     A Hermitian A has z = x and a real q, so the quadratic form of a Gaussian needs
     no solve beyond the one that gave x."""
     a, b = query.operator, query.vector
-    differentials.require_apply(a)
     product = Apply(operator=a, vector=b, method=query.method, key=query.key)
     if "product" in held:
         # An unseeded column may contain NaNs. Mask its retained action before
@@ -659,7 +740,6 @@ def diagonal_pullback(
     drew, with dA = −K₀⁻¹ dK K₀⁻¹ in that order for an inverse."""
     if query.offset and not int(value.shape[0]):
         return Pullback({}, lambda _: kernels.real(kernels.sum(cotangent)))
-    differentials.require_apply(query.operator)
     if _needs_toeplitz_columns(query, original or query):
         row, col, length = query.span()
         index = kernels.arange(n=length)
@@ -704,7 +784,6 @@ def trace_pullback(query: Trace, value: Array, cotangent: Array, *, original=Non
 
     For a named estimator, t̄ is paired with the same estimate of tr dA, on the probes it
     drew, with dA as for the diagonal."""
-    differentials.require_apply(query.operator)
     if _needs_toeplitz_columns(query, original or query):
         n = query.operator.shape[0]
         index, weights = kernels.arange(n=n), cotangent * kernels.ones((n,), dtype=cotangent.dtype)
@@ -721,7 +800,6 @@ def trace_pullback(query: Trace, value: Array, cotangent: Array, *, original=Non
 @derivative(Trace, where=_is_nested_trace, proof="Structax.Derivatives.trace_from_actions")
 def nested_trace_pullback(query: Trace, value: Array, cotangent: Array) -> Pullback:
     """Contract the composed entrywise variation of a trace containing an inverse or function."""
-    differentials.require_apply(query.operator)
     weight = kernels.conj(cotangent)
     return Pullback({}, lambda operator: kernels.real(weight * trace_variation(query, operator)))
 
@@ -1093,7 +1171,6 @@ def least_squares_pullback(query: LeastSquares, value: Array, cotangent: Array) 
     constant rank. With `rtol`, the derivative is that of the truncated problem, and an answer
     whose kept and dropped singular values are not separated in working precision is
     `UNRESOLVED`."""
-    differentials.require_apply(query.operator)
     if query.rtol is not None:
         return _truncated_pullback(query, cotangent)
     fixed = query.operator
@@ -1127,19 +1204,7 @@ def least_squares_pullback(query: LeastSquares, value: Array, cotangent: Array) 
 )
 def pseudoinverse_pullback(query: Apply, value: Array, cotangent: Array) -> Pullback:
     """Transpose the least-squares variation of A⁺ b at constant rank or a resolved cutoff."""
-    a = query.operator
-    if a.rtol is None:
-        return _spectral_inverse_pullback(query, cotangent)
-    fit = spectral.pseudoinverse_fit(a, query.vector)
-    back = least_squares_pullback.body(fit, value, cotangent)
-    vector = back.arguments["vector"]
-    if back.scalar is None:
-        return back
-
-    def scalar(operator):
-        return back.scalar(operator.operand)
-
-    return Pullback({"vector": vector}, scalar)
+    return _spectral_inverse_pullback(query, cotangent)
 
 
 @derivative(
@@ -1149,32 +1214,19 @@ def pseudoinverse_pullback(query: Apply, value: Array, cotangent: Array) -> Pull
     reference=differentials.PSEUDOINVERSE_DERIVATIVE,
 )
 def null_space_pullback(query: Apply, value: Array, cotangent: Array) -> Pullback:
-    """For Q = I − A⁺ A, the cotangent pairs with dQ = −A⁺ dA Q − Q dAᴴ A⁺ᴴ.
+    """For Q = I − A⁺ A at constant rank, pair with dQ = −A⁺ dA Q − Q dAᴴ A⁺ᴴ.
 
-    With a cutoff, differentiate the truncated product A⁺ A instead.
+    With a cutoff, use the rotations from Structax.Derivatives.singular_triplets.
     """
-    a = query.operator
-    if a.rtol is None:
-        return _spectral_inverse_pullback(query, cotangent)
-    differentials.require_apply(a.operand)
-    fit = differentials.projection_fit(a, query.vector)
-    back = _truncated_pullback(fit, cotangent)
-    z = back.arguments["vector"]
-    if back.scalar is None:
-        return Pullback({"vector": cotangent}, None)
-
-    def scalar(operator):
-        return -back.scalar(operator.operand) - pair(
-            z, _apply(operator.operand, query.vector, columns=True)
-        )
-
-    return Pullback({"vector": cotangent - _apply(a.operand.H, z, columns=True)}, scalar)
+    return _spectral_inverse_pullback(query, cotangent)
 
 
 def _spectral_inverse_pullback(query, cotangent):
     a = query.operator
     form = a.operand.factorization if isinstance(a.operand, Factored) else a.operand
-    checks = differentials.pseudoinverse_rank_checks(form) if a.rank is None else ()
+    checks = ()
+    if a.rank is None and a.rtol is None:
+        checks = differentials.pseudoinverse_rank_checks(form)
 
     def scalar(operator):
         return pair(cotangent, _spectral_inverse_variation(a, operator, query.vector))
@@ -1195,55 +1247,14 @@ def columns(x):
     return x[:, None] if len(x.shape) == 1 else x
 
 
-def _column_sum(left, operator, right, weights, *parameters):
-    # Contract one column of leftᴴ A right at a time. A structured input need
-    # not be formed, even when all pairs of spectral values contribute.
-    n = right.shape[1]
-
-    def column(index, *slices):
-        image = differentials.projected_column(left, operator, right, index)
-        return pair(weights(*slices), image)
-
-    terms = kernels.map(column, (kernels.arange(n=n), *parameters), count=n, column_loop=True)
-    return kernels.sum(terms)
-
-
 def _truncated_pullback(query, cotangent):
-    if query.rtol >= 1:
-        return Pullback(
-            {"vector": kernels.zeros(query.vector.shape, dtype=query.vector.dtype)}, None
-        )
-    left, sigma, right = spectral.singular_parts(query.operator)
-    b = columns(query.vector)
-    bar = columns(cotangent)
-    u = _apply(left.H, b, columns=True)
-    v = _apply(right.H, bar, columns=True)
-    keep, reciprocal, separated = differentials.truncation(
-        sigma, query.rtol, max(query.operator.shape, key=int)
-    )
-    adjoint = _apply(left, reciprocal[:, None] * v, columns=True)
-    square = (reciprocal * reciprocal)[:, None]
-    left_null = b - _apply(left, u, columns=True)
-    right_null = bar - _apply(right, v, columns=True)
-
-    def weights(s, active, h, projected_b, projected_bar):
-        direct, adjoint = differentials.truncated_coefficients(
-            sigma, keep, reciprocal, s, active, h
-        )
-        uv = kernels.sum(u * kernels.conj(projected_bar), axis=1)
-        vu = kernels.sum(v * kernels.conj(projected_b), axis=1)
-        return direct * uv + adjoint * vu
+    a = query.operator
+    adjoint = ask(replace(query, operator=a.H, vector=cotangent), per_column=True)
 
     def scalar(operator):
-        central = _column_sum(left, operator, right, weights, sigma, keep, reciprocal, u, v)
-        fit_bar = _apply(right, square * v, columns=True)
-        fit_b = _apply(left, square * u, columns=True)
-        missing_left = pair(left_null, _apply(operator, fit_bar, columns=True))
-        missing_right = pair(fit_b, _apply(operator, right_null, columns=True))
-        return guard(central + missing_left + missing_right, separated)
+        return pair(cotangent, cutoff_variation(a, operator, query.vector, query.rtol))
 
-    vector = adjoint[:, 0] if len(cotangent.shape) == 1 else adjoint
-    return Pullback({"vector": guard(vector, separated)}, scalar)
+    return Pullback({"vector": adjoint}, scalar)
 
 
 @derivative(
