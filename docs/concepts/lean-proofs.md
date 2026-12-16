@@ -2,7 +2,7 @@
 
 The six automatic preconditioner proposals of the default rule set are numerical
 heuristics. The other 952 default rules cite [Lean 4](https://lean-lang.org) theorems.
-Of these, 944 cite one of the 781 theorems in the Structax library under `lean/`, and
+Of these, 944 cite one of the 793 theorems in the Structax library under `lean/`, and
 8 cite a lemma of Mathlib directly. The library is built on Mathlib and covers real and
 complex matrices. It contains no `sorry` or `admit` and declares no axioms of its own,
 so its proofs rest only on the standard axioms that Mathlib uses. CI builds the library
@@ -52,6 +52,7 @@ every row that names a checker.
 | `CheckedBlockSolve` | Real NumPy 2 × 2 block solves of four plain dense blocks, eliminated through one LU of a diagonal block and one of its Schur complement |
 | `lean.check(plan)` alone | A real NumPy product with $A\otimes B$, returned together with its solution by a diagonal and a dense block. See [a contraction and a solve of it](#checking-a-tensor-contraction-and-a-solve-of-it) |
 | `lean.check(plan, require="exact")` alone | NumPy products with a sum of two Kronecker products, and real solves with such a sum when each axis has a definite and a symmetric factor. See [Kronecker pencils](#checking-a-kronecker-pencil) |
+| `lean.check(plan)` and `lean.plan(query)` alone | Real NumPy solves with a dense or banded positive definite matrix, for a bound without exact agreement. See [definite solves](#bounding-the-errors-of-a-definite-solve) |
 
 Evidence belongs to one requested output on one path. For example, in the
 [two reference Woodbury pairs](https://github.com/nkiyohara/structax/blob/ca243bb/tests/architecture/test_woodbury_ir.py),
@@ -301,7 +302,7 @@ print(len(lean.theorems()))
 ```
 
 ```text
-781
+793
 ```
 
 ### Theorems cited by a plan
@@ -419,6 +420,10 @@ Two questions stay separate. `checked.guarantees` and `checked.bound_available` 
 the frozen program can establish on any call. `run.bounds` and `run.bound_established`
 say what one call did establish, for each output and column. Each call computes its
 bounds again, and a failed column has none. A `Result` carries no mark of either.
+
+A bound usually comes with exact agreement. A solve with a dense or banded
+[positive definite matrix](#bounding-the-errors-of-a-definite-solve) is the exception. It has
+a bound alone, so `require="exact"` refuses it.
 
 `checked.explain()` lists each output with its guarantee, assumptions and trust, the
 storage type of the computation, and the premises that neither Lean nor a runtime test
@@ -1154,7 +1159,8 @@ certified pass or failure from an open question.
 The scope is narrow. A general update `stx.dense(u) @ stx.dense(w)` has no coercivity to
 carry over, even when `w` holds the values of `u.T` today, and keeps exact agreement only.
 Complex systems, a solve with a promised base and a solve with its log determinant have no
-bound either. Dense and banded positive definite systems are not covered.
+bound either. [Definite solves](#bounding-the-errors-of-a-definite-solve) with a dense or
+banded matrix have a bound of their own.
 
 ### Evidence for composite matrices
 
@@ -1310,9 +1316,86 @@ Lean kernel reduces it to `true`. The returned
 excludes `native_decide`. A replay usually takes 10 to 20 seconds, most of it to load Mathlib, and covers at most 256
 stored numbers.
 
-A certificate binds no program and satisfies no request of `lean.check` or `lean.plan`. Its
-enclosures can enter a `Budget` through `observe`. The `Fraction` arithmetic of `Budget` and
+A certificate that you build binds no program and satisfies no request of `lean.check` or
+`lean.plan`. The [next section](#bounding-the-errors-of-a-definite-solve) describes the
+requests that use one. Its enclosures can enter a `Budget` through `observe`. The `Fraction` arithmetic of `Budget` and
 of the diagonal checker stays separate, and the tests compare the two.
+
+### Bounding the errors of a definite solve
+
+A solve with a dense or banded positive definite matrix has a bound that `lean.check` and
+`lean.plan` accept. The matrix is real and carries the promise `stx.positive_definite`, and
+the right-hand side is a matrix of the same dtype, float32 or float64.
+
+```py
+import numpy as np
+import structax as stx
+from fractions import Fraction
+from structax.interop import lean
+
+with stx.use_backend("numpy"):
+    n = 8
+    side = -np.ones(n - 1)
+    a = stx.banded((np.full(n, 3.0), side, side.copy()), (0, -1, 1), stx.positive_definite)
+    b = np.arange(2.0 * n).reshape(n, 2)
+    query = stx.solve(a, b)
+    checked = lean.plan(query, lean_root="lean")
+    assert checked.guarantees == (lean.Guarantee.BOUND,)
+    run = checked.run(query)
+    for errors in run.bounds[0]:
+        assert errors.forward.decide(Fraction(1, 10**12)) is lean.Verdict.PASS
+```
+
+Each call chooses a shift $\sigma$ and a rounded factor $L$, and bounds the largest absolute
+row sum of $A-\sigma I-LL^\top$ by $\delta$. Then $A\succeq(\sigma-\delta)I$, and one positive
+margin $\sigma-\delta$ serves every column. With the residual norm enclosed in
+$[\rho_-,\rho_+]$ and $\|A\|_2\leq\nu$, the returned column $y$ satisfies
+
+$$
+\frac{\rho_-}{\nu}\leq\|y-x\|_2\leq\frac{\rho_+}{\sigma-\delta}.
+$$
+
+A bound is a [`SolveErrors`](../reference/interop.md#structax.interop.lean.SolveErrors),
+which also encloses the residual and the backward error. Before execution Lean proves
+`checked` for every set of input and output bits: if the checks of a column hold, the
+original system has exactly one solution and the three enclosures contain the true values.
+The call evaluates those checks in integer arithmetic on the stored bits, so no processor
+mode that flushes subnormal numbers can change a verdict.
+
+The bound concerns the returned numbers, whatever computed them. Lean does not prove that
+the program computes the solution, so `require="exact"` is refused and `checked.explain()`
+says that there is no exact agreement. The factor, the shift and the success flag of a
+factorization are proposals that only the margin can confirm.
+`ShiftedCholesky.margin_nonpos` shows that a singular or indefinite matrix never has a
+positive margin. The residual is that of $A$. A small residual for $A-\sigma I$ bounds
+nothing (`ShiftedCholesky.shifted_residual_alone`).
+
+| Found in a call | Effect |
+|---|---|
+| A nonfinite entry of $A$, two triangles that differ, or no positive margin | No column has a bound |
+| A nonfinite entry in a column of $B$ or $Y$, or a backward error that certainly exceeds the tolerance of the status check | That column has no bound |
+
+A column without a bound has the value NaN and the entry None in `run.bounds`. Its status
+becomes `UNRESOLVED`, unless it had already failed. The comparison of the triangles is
+exact and includes subnormal entries.
+
+The margin must be found in float64, so a condition number near $10^{16}$ or above leaves
+every column without a bound. The upper side can exceed the error by the condition number.
+
+Let $w$ be the band width, with $w=n-1$ for a dense matrix, and let $B$ have $m$ columns. One
+call takes
+
+$$
+\tfrac12 n(w+1)(w+2)+mn(2w+1)
+$$
+
+products of Python integers. The checks cover $n\leq4096$ with at most $2^{21}$ products,
+such as a dense system of order 128 or a band of width 20 at $n=4096$, each with a few
+columns. The limit bounds the number of products and not the time, which also depends on
+$n$, $m$ and the size of the integers. A banded matrix is never expanded to $n\times n$. A
+larger system has only the tier `Diagnostic`. `lean.check` and `lean.plan`
+then raise `Unsupported` before Lean runs and name the limit. An ordinary plan still solves
+it and reports its status.
 
 ## Selecting a plan with a proof requirement
 
@@ -1344,7 +1427,7 @@ with stx.use_backend("numpy"):
 ```
 
 The shared program runs once. Under the default requirement, every selected output
-must meet one of the diagonal solve or product contracts above. Other outputs retain their ordinary
+must meet one of the contracts with a bound above. Other outputs retain their ordinary
 checks. The full program must use the supported core array operations.
 For each selected output the proof follows all live instructions for its
 value, guards, status and diagnostics. Using a different RHS slot fails

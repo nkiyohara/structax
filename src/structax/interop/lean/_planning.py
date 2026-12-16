@@ -1,4 +1,4 @@
-"""Require an exact forward certificate while selecting an executable plan."""
+"""Require a checked forward contract while selecting an executable plan."""
 
 from collections.abc import Hashable, Iterable
 from dataclasses import dataclass
@@ -28,6 +28,7 @@ from ._gram import CheckedGramSolve
 from ._guarantees import Guarantee
 from ._kronecker import CheckedKroneckerAction, CheckedKroneckerSolve
 from ._mixed import CheckedMixedPlan
+from ._shifted_cholesky import CheckedDefiniteSolve, LargeDefiniteSolve
 from ._woodbury import CheckedWoodburyPair, CheckedWoodburySolve
 
 # The contracts a search may require. `lean.check` covers more kinds of query. The
@@ -40,6 +41,8 @@ _SELECTABLE: tuple[type[_CheckedExecution], ...] = (
     CheckedKroneckerAction,
     CheckedKroneckerSolve,
     CheckedMixedPlan,
+    CheckedDefiniteSolve,
+    LargeDefiniteSolve,
 )
 
 
@@ -128,7 +131,7 @@ def plan(
 ) -> VerifiedPlan:
     """Choose a minimum-cost program satisfying a checked contract for the selected outputs.
 
-    Supply a single query or a flat tuple. Five kinds of NumPy query are supported.
+    Supply a single query or a flat tuple. Six kinds of NumPy query are supported.
 
     - Real diagonal solves with a matrix RHS and main diagonals of products of diagonal
       factors and their inverses, in any combination. A solve coefficient may be a
@@ -147,6 +150,8 @@ def plan(
       solve `(D ⊕ T)⁻¹ K X` for a diagonal `D` and a dense block `T`, in either order. One
       proof covers the register that both share. Each output has an error bound of its own,
       and the bound of the solve needs a diagonally dominant `T`.
+    - One real solve with a dense or banded positive definite matrix and a matrix RHS.
+      This has an error bound only, and a size limit beyond which it is refused.
 
     Use `outputs` to explicitly require
     proofs for a nonempty subset of the zero-based output indices. Other outputs
@@ -173,12 +178,13 @@ def plan(
     their usual planning errors.
 
     Experimental in v0.4.0: the scope, signature and evidence format may change.
-    The returned `VerifiedPlan` carries two kinds of evidence: Lean proves before
-    execution that the frozen program computes the selected outputs in exact
-    arithmetic, and `VerifiedPlan.run` evaluates conditional error bounds on each
-    call for the outputs that have one. `explain` lists the premises that remain, such
-    as exact triangular solves or a promise on a whole matrix. Derivatives are not
-    certified.
+    The returned `VerifiedPlan` can carry two kinds of evidence. Before execution, Lean
+    proves that the frozen program computes the selected outputs in exact arithmetic,
+    and `VerifiedPlan.run` evaluates conditional error bounds on each call for the
+    outputs that have one. A dense or banded positive definite solve has only the second
+    kind: Lean proves what its runtime checks imply, whatever the program computes.
+    `explain` lists the premises that remain, such as exact triangular solves or a
+    promise on a whole matrix. Derivatives are not certified.
     """
     require_full_checks(checks)
     required = requirement(require)

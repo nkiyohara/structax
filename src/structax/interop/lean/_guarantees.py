@@ -6,7 +6,10 @@ from enum import StrEnum
 
 
 class Guarantee(StrEnum):
-    """Forward agreement, optionally with a conditional bound on successful results."""
+    """What was proved: exact agreement of the program, or a bound on successful results.
+
+    A definite dense or banded solve has a bound alone. Every other bound comes with agreement.
+    """
 
     EXACT = "exact"
     BOUND = "bound"

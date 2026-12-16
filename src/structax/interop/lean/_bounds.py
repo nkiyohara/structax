@@ -149,6 +149,7 @@ class VerifiedRun:
     The fingerprint identifies the checked program. The evidence describes the returned
     arrays before user mutation.
     An output checked only for exact agreement has no bounds either.
+    A dense or banded positive definite solve has a `SolveErrors` for each column.
     """
 
     results: tuple[Result[Any], ...]
