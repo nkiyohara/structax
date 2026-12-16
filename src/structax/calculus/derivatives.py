@@ -244,7 +244,9 @@ def cutoff_variation(a, da, rhs, rtol, *, projector=False):
     # Split the two inverse powers across the action. Neither σ² nor
     # 1/σ² needs to be representable in the working dtype.
     inverse = kernels.where(keep, scale / kernels.where(keep, sigma, scale), 0)
-    b = columns(rhs)
+    # Normalize before the rectangular complement actions so dAᴴ never
+    # multiplies a residual that still carries a second copy of the scale.
+    b = columns(rhs) if projector else columns(rhs) / scale
     basis = right if projector else left
     coordinates = act(basis.H, b)
 
@@ -283,9 +285,11 @@ def cutoff_variation(a, da, rhs, rtol, *, projector=False):
         dual = act(left, (-h if projector else h * h) * coordinates)
         image = change(dual, adjoint=True) / scale
         result += image - act(right, act(right.H, image))
-    if not projector:
-        result = result / scale
-    return guard(result[:, 0] if rhs.ndim == 1 else result, spectral.cutoff_status(a, sigma, rtol))
+    # At rtol ≥ 1 the least-squares fit has a constant empty selection.
+    # pinv and null_space also check the cutoff on the primal itself.
+    if rtol < 1:
+        result = guard(result, spectral.cutoff_status(a, sigma, rtol))
+    return result[:, 0] if rhs.ndim == 1 else result
 
 
 def _spectral_inverse_variation(fixed, varied, rhs):
@@ -1123,7 +1127,10 @@ def pseudoinverse_pullback(query: Apply, value: Array, cotangent: Array) -> Pull
     reference=differentials.PSEUDOINVERSE_DERIVATIVE,
 )
 def null_space_pullback(query: Apply, value: Array, cotangent: Array) -> Pullback:
-    """Pair with the variation of the right null projector."""
+    """For Q = I − A⁺ A at constant rank, pair with dQ = −A⁺ dA Q − Q dAᴴ A⁺ᴴ.
+
+    With a cutoff, use the rotations from Structax.Derivatives.singular_triplets.
+    """
     return _spectral_inverse_pullback(query, cotangent)
 
 
@@ -1154,10 +1161,6 @@ def columns(x):
 
 
 def _truncated_pullback(query, cotangent):
-    if query.rtol >= 1:
-        return Pullback(
-            {"vector": kernels.zeros(query.vector.shape, dtype=query.vector.dtype)}, None
-        )
     a = query.operator
     adjoint = ask(replace(query, operator=a.H, vector=cotangent), per_column=True)
 

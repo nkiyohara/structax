@@ -278,3 +278,93 @@ def test_implicit_zero_spectrum(constructor):
         result = stx.results(constructor(source, rtol=cutoff) @ jnp.ones(2))
         assert result.status == stx.Status.UNRESOLVED
         assert np.isnan(result.value).all()
+
+
+@pytest.mark.parametrize("shape", [(4, 3), (3, 4)])
+@pytest.mark.parametrize(
+    "dtype,exponent",
+    [(jnp.float32, k) for k in (60, -60, 100, -100)] + [(jnp.float64, k) for k in (520, -520)],
+)
+def test_scaled_rectangular_complements(shape, dtype, exponent):
+    m, n = shape
+    a = jnp.eye(m, n, dtype=dtype).at[2, 2].set(0.125)
+    # Exercise only the missing left or right singular direction. Small weights
+    # expose subnormal intermediate products even at a binary exponent of 60.
+    index = (3, 0) if m > n else (0, 3)
+    da = jnp.zeros_like(a).at[index].set(1 / 256)
+    b = jnp.full(m, 1 / 256, dtype=dtype)
+    seed = jnp.full(n, 1 / 256, dtype=dtype)
+
+    def value(x, rhs):
+        return stx.compute(stx.pinv(stx.dense(x), rtol=0.25) @ rhs)
+
+    @jax.jit
+    def derivatives(scale):
+        point = (a * scale, b * scale)
+        _, dy = jax.jvp(value, point, (da * scale, jnp.zeros_like(b)))
+        gx, gb = jax.vjp(value, *point)[1](seed)
+        return dy, gx * scale, gb * scale
+
+    expected = derivatives(1.0)
+    assert expected[0][0 if m > n else 3] == 2**-16
+    assert expected[1][index] == 2**-16
+    actual = derivatives(2.0**exponent)
+    for result, reference in zip(actual, expected, strict=True):
+        np.testing.assert_allclose(result, reference, rtol=1e-6, atol=0, equal_nan=False)
+
+
+@pytest.mark.parametrize("form", ["zero", "difference", "nested"])
+@pytest.mark.parametrize("spectrum", [[4, 1, 0.1], [0, 0, 0], [4, np.nan, 0.1]])
+def test_cancelled_projector_domain(form, spectrum):
+    def evaluate(x):
+        null = stx.null_space(stx.dense(x), rtol=0.25)
+        eye = stx.identity(3)
+        if form == "zero":
+            op = 0 * null + eye
+        elif form == "difference":
+            op = null - null + eye
+        else:
+            op = (null + eye) - null
+        return stx.results(op @ jnp.ones(3))
+
+    def value(x):
+        return evaluate(x).value
+
+    a = jnp.diag(jnp.asarray(spectrum, dtype=float))
+    y, dy = jax.jvp(value, (a,), (jnp.ones_like(a),))
+    gradient = jax.jit(jax.grad(lambda x: value(x).sum()))(a)
+    assert evaluate(a).status == stx.Status.UNRESOLVED
+    for array in (y, dy, gradient):
+        assert np.isnan(array).all()
+
+
+@pytest.mark.parametrize("kind", ["nan", "inf"])
+def test_all_dropped_lstsq_failure(kind):
+    def value(x, rhs):
+        return stx.compute(stx.lstsq(stx.dense(x), rhs, rtol=1.5))
+
+    def derivatives(a, b):
+        y, dy = jax.jvp(value, (a, b), (jnp.ones_like(a), b))
+        ga, gb = jax.vjp(value, a, b)[1](b)
+        return y, dy, ga, gb
+
+    bad = jnp.full((2, 2), jnp.nan) if kind == "nan" else jnp.diag(jnp.array([jnp.inf, 1.0]))
+    for run in (derivatives, jax.jit(derivatives)):
+        for array in run(bad, jnp.ones(2)):
+            assert np.isnan(array).all()
+        for array in run(jnp.eye(2), jnp.ones(2)):
+            np.testing.assert_array_equal(array, jnp.zeros_like(array))
+
+
+@pytest.mark.parametrize("dtype", [jnp.float32, jnp.float64])
+def test_isometry_shortcuts(dtype):
+    from structax.operators import Zero, same
+
+    a = stx.orthonormal(jnp.eye(4, 3, dtype=dtype))
+    gap = 8 * 4 * np.finfo(dtype).eps
+    assert same(stx.pinv(a, rtol=1 - 2 * gap), a.H)
+    assert isinstance(stx.pinv(a, rtol=1 + 2 * gap), Zero)
+    for rtol in (1 - gap, 1.0, 1 + gap):
+        result = stx.results(stx.pinv(a, rtol=rtol) @ jnp.ones(4, dtype=dtype))
+        assert result.status == stx.Status.UNRESOLVED
+        assert np.isnan(result.value).all()

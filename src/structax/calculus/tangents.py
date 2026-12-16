@@ -350,7 +350,7 @@ def lstsq_tangent(query: LeastSquares, value: Array, d: Differential) -> Array:
     the tangent is that of the truncated problem, and an answer
     whose kept and dropped singular values are not separated is `UNRESOLVED`."""
     if query.rtol is not None:
-        return _truncated_lstsq(query, value, d)
+        return _truncated_lstsq(query, d)
     a = query.operator
     checks = differentials.least_squares_rank_checks(query)
 
@@ -384,7 +384,10 @@ def pseudoinverse_tangent(query: Apply, value: Array, d: Differential) -> Array:
     reference=differentials.PSEUDOINVERSE_DERIVATIVE,
 )
 def null_space_tangent(query: Apply, value: Array, d: Differential) -> Array:
-    """Vary the null projector and its right-hand side independently."""
+    """For Q = I − A⁺ A at constant rank, d(Q b) = Q db − A⁺ dA (Q b) − Q dAᴴ (A⁺ᴴ b).
+
+    With a cutoff, use the rotations from Structax.Derivatives.singular_triplets.
+    """
     a = query.operator
     return d(lambda q: _product(a, q.vector) + operator_variation(a, q.operator, query.vector))
 
@@ -393,9 +396,7 @@ def _product(operator, rhs):
     return ask(Apply(operator=operator, vector=rhs), per_column=True)
 
 
-def _truncated_lstsq(query, value, d):
-    if query.rtol >= 1:
-        return kernels.zeros(value.shape, dtype=value.dtype)
+def _truncated_lstsq(query, d):
     return d(
         lambda q: (
             ask(replace(query, vector=q.vector), per_column=True)

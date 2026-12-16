@@ -56,17 +56,16 @@ def _scale(self, scalar: Array) -> "Operator":
 
 def canonical_sum(weights, terms, *, shape, dtype):
     """Construct a sum in first-seen order without reading array values."""
-    from .expressions import Inverse, Pseudoinverse, Sum, operators_in
+    from .expressions import Sum, operators_in
     from .leaves import Zero
 
-    # A zero coefficient still has to validate the domain of an inverse.
+    # A zero coefficient still has to preserve domain checks and input statuses.
     weights, terms = coalesce_terms(
         weights,
         terms,
         same,
         lambda term: any(
-            isinstance(op, (Inverse, Pseudoinverse)) or op.stored_statuses
-            for op in operators_in(term)
+            op.requires_domain_check or op.stored_statuses for op in operators_in(term)
         ),
     )
     if not terms:
