@@ -842,8 +842,9 @@ def flushed(backend):
             torch.set_default_dtype(default)
 
 
-def flushed_root(route, operator, *data, promised=True):
-    """The root of a sum on one route, with data made before subnormal numbers are flushed."""
+def flushed_root(route, operator, *data, promised=True, flush=True):
+    """The root of a sum on one route, with data made before subnormal numbers are flushed.
+    Without `flush`, only XLA flushes them."""
 
     def root(*data):
         total = operator(*data)
@@ -856,7 +857,7 @@ def flushed_root(route, operator, *data, promised=True):
         data = [pytest.importorskip("torch").as_tensor(part) for part in data]
     elif backend == "jax":
         data = [jnp.asarray(part) for part in data]
-    with flushed(backend):
+    with flushed(backend) if flush else stx.use_backend(backend):
         result = (jax.jit(root) if route == "jax jit" else root)(*data)
     return replace(result, value=np.asarray(result.value), status=np.asarray(result.status))
 
@@ -1107,6 +1108,121 @@ def test_a_root_keeps_exact_zeros_in_every_structure(route):
         result = flushed_root(route, operator, *data)
         assert result.ok
         np.testing.assert_allclose(result.value, root, rtol=1e-6, atol=0)
+
+
+FACTORS = {
+    "banded": lambda d, order: stx.banded((d,), [0]),
+    "sparse": lambda d, order: stx.sparse(d, order, order, (2, 2)),
+    "static sparse": lambda d, order: stx.sparsity.static_sparse(d, (0, 1), (0, 1), (2, 2)),
+    "inverse": lambda d, order: stx.inv(stx.dense(d)),
+}
+WRAPPERS = {
+    "alone": lambda a, one: a,
+    "block": lambda a, one: stx.block_diag(a, stx.diag(one)),
+    "kronecker": lambda a, one: stx.kron(stx.diag(one), a),
+}
+
+
+def scaled_columns(name, wrapper, entries, columns):
+    """L D for a diagonal matrix L in one structure, with its data."""
+
+    def operator(stored, columns, order, one):
+        product = FACTORS[name](stored, order) @ stx.diag(columns)
+        return WRAPPERS[wrapper](product, one)
+
+    stored = np.diag(1 / entries) if name == "inverse" else entries
+    return operator, stored, columns, ORDER, np.ones(2)
+
+
+@pytest.mark.parametrize("route", ROUTES)
+@pytest.mark.parametrize("promised", [True, False])
+@pytest.mark.parametrize("name", FACTORS)
+def test_a_root_refuses_one_lost_row_of_a_product_of_normal_numbers(name, promised, route):
+    """The eigenvalues are 2⁻¹⁰³⁰ and 1. The second row must not stand for the first."""
+    entries = np.array([SMALL, 1.0])
+    operator, *data = scaled_columns(name, "alone", entries, entries)
+    refused(flushed_root(route, operator, *data, promised=promised, flush=False), UNRESOLVED)
+
+
+@pytest.mark.parametrize("route", ROUTES)
+@pytest.mark.parametrize("promised", [True, False])
+@pytest.mark.parametrize("wrapper", WRAPPERS)
+@pytest.mark.parametrize("name", FACTORS)
+def test_a_root_refuses_one_lost_row_of_a_product(name, wrapper, promised, route):
+    """The eigenvalues are 2⁻³⁰ and 1, but the first column is read as zero."""
+    operator, *data = scaled_columns(name, wrapper, np.array([2.0**1000, 1.0]), BESIDE)
+    refused(flushed_root(route, operator, *data, promised=promised), UNRESOLVED)
+
+
+ONE_ROW = {
+    "transposed": (
+        lambda d, x: stx.sparsity.static_sparse(d, (0, 1), (0, 1), (2, 2)).T @ stx.diag(x),
+        np.array([2.0**1000, 1.0]),
+        BESIDE,
+    ),
+    "toeplitz": (
+        lambda c, x: stx.toeplitz(c, row=c[:1]) @ stx.diag(x),
+        np.array([1.0, 0.1, 0.0]),
+        np.array([SUBNORMAL, 1.0, 2.0]),
+    ),
+    "swapped": (
+        lambda a, d, order: stx.inv(stx.dense(a)) @ stx.sparse(d, order, 1 - order, (2, 2)),
+        np.array([[0.0, 1.0], [2.0**515, 0.0]]),
+        np.array([1.0, SMALL]),
+        ORDER,
+    ),
+    "root": (
+        lambda a: 2.0**-530 * stx.sqrtm(dense(a)),
+        np.diag([2.0**-1020, 1.0]),
+    ),
+}
+
+
+@pytest.mark.parametrize("route", ROUTES)
+@pytest.mark.parametrize("name", ONE_ROW)
+def test_a_root_refuses_one_lost_row_in_other_structures(name, route):
+    operator, *data = ONE_ROW[name]
+    refused(flushed_root(route, operator, *data, promised=False), UNRESOLVED)
+
+
+@pytest.mark.parametrize("route", ROUTES)
+@pytest.mark.parametrize("promised", [True, False])
+@pytest.mark.parametrize("name", FACTORS)
+def test_a_root_keeps_every_row_of_a_product(name, promised, route):
+    """Normal rows of very different sizes, and a row that is exactly zero."""
+    entries = np.array([2.0**500, 1.0])
+    for columns, root in (([2.0**-900, 4.0], [2.0**-200, 2]), ([0.0, 4.0], [0, 2])):
+        operator, *data = scaled_columns(name, "alone", entries, np.array(columns))
+        result = flushed_root(route, operator, *data, promised=promised)
+        assert result.ok
+        np.testing.assert_allclose(result.value, root, rtol=1e-12, atol=0)
+
+
+@pytest.mark.parametrize("route", ROUTES)
+def test_a_root_keeps_a_scaled_covariance_with_a_subnormal_tail(route):
+    points = 9.5 * np.arange(6)
+    entries = np.exp(-0.5 * np.subtract.outer(points, points) ** 2)
+    assert np.any((entries > 0) & (entries < np.finfo(np.float64).tiny))
+    result = flushed_root(
+        route, lambda k, d: stx.dense(k) @ stx.diag(d), entries, np.full(6, 4.0), promised=False
+    )
+    assert result.ok
+    np.testing.assert_allclose(result.value, 2, rtol=1e-12)
+
+
+def test_the_check_forms_no_factor_larger_than_the_product():
+    """The plan stays within a limit that is far below the entries of each factor."""
+    wide = np.random.default_rng(0).normal(size=(3, 40))
+    lag = np.exp(-np.arange(40) / 9)
+    with stx.use_backend("numpy"):
+        left = stx.linear(lambda x: wide @ x, (3, 40), np.float64, adjoint=lambda y: wide.T @ y)
+        product = left @ stx.toeplitz(lag, row=lag) @ left.H
+        result = stx.results(root_diagonal(product), limits=stx.Limits(max_dense_entries=50))
+    assert result.ok
+    values, basis = np.linalg.eigh(
+        wide @ lag[np.abs(np.subtract.outer(*[np.arange(40)] * 2))] @ wide.T
+    )
+    np.testing.assert_allclose(result.value, basis**2 @ np.sqrt(values), rtol=1e-10)
 
 
 @pytest.mark.parametrize("route", ROUTES)

@@ -16,7 +16,9 @@ from ..fields import array_leaves, magnitude_bits
 from ..ir import ask, require
 from ..ir.trace import current
 from ..operators import (
+    Banded,
     BlockDiagonal,
+    Circulant,
     Dense,
     Diagonal,
     Factored,
@@ -25,14 +27,18 @@ from ..operators import (
     Kronecker,
     Leaf,
     Operator,
+    Permutation,
     Product,
+    Selection,
+    Sparse,
     Sum,
+    Toeplitz,
     same,
 )
 from ..operators.helpers import weight_value
 from ..operators.positive_scalars import PositiveScalar, checked_positive
 from ..properties import hermitian, positive_definite, positive_semidefinite
-from ..queries import apply, diagonal, eigvals, working_precision
+from ..queries import apply, dense_entries, diagonal, eigvals, entries, working_precision
 from ..rules.core import properties_of
 from ..rules.forms import blockwise, congruence, eigen
 from .factorizations import diagonal_values
@@ -143,7 +149,7 @@ def resolved_products(a: Operator) -> Array:
     matrix is then harmless, but a row that holds nothing else is not. Products are formed in
     some order, so the products from the left count as well."""
     found = []
-    for size, error in (*map(_row_sizes, _chains(a)), _rows(a, None)):
+    for size, error in (*map(_row_sizes, _chains(a)), _rows(a)):
         known = kernels.eq(error, 0) | (size > error) | kernels.eq(size, float("inf"))
         found.append(kernels.all(known))
     return reduce(kernels.logical_and, found)
@@ -168,9 +174,10 @@ def _chains(a):
     return alone + [a.factors[:stop] for stop in range(2, len(a.factors))]
 
 
-def _row_sizes(factors, vector: Any = None):
+def _row_sizes(factors, vector: Any = None, room: float = float("inf")):
     """The product of |A₁| |A₂| … with nonnegative columns, or with ones, and a bound on the
-    error of its products."""
+    error of its products. No factor is formed that is larger than the product."""
+    room = min(room, int(factors[0].shape[0]) ** 2)
     if vector is None:
         last = factors[-1]
         dtype = np.finfo(_inexact(last.dtype)).dtype
@@ -179,20 +186,20 @@ def _row_sizes(factors, vector: Any = None):
         ones = kernels.ones(shape, dtype=last.dtype if whole else dtype)
         vector = ones, kernels.zeros(shape, dtype=dtype)
     for part in reversed(factors):
-        vector = _rows(part, vector)
+        vector = _rows(part, vector, room)
     return vector
 
 
-def _rows(a, vector):
+def _rows(a, vector: Any = None, room: float = float("inf")):
     """The product of |A| with such columns, or the size of each row of A without them."""
     if isinstance(a, Factored):
-        return _rows(a.operator, vector)
+        return _rows(a.operator, vector, room)
     if isinstance(a, Product):
-        return _row_sizes(a.factors, vector)
+        return _row_sizes(a.factors, vector, room)
     if isinstance(a, Sum):
         terms = []
         for weight, term in zip(a.weights, a.terms, strict=True):
-            rows = _rows(term, vector)
+            rows = _rows(term, vector, room)
             weight, error = _stored_weight(weight, rows[0])
             value, hidden = _size(weight)
             terms.append(_size(*_bounded_product((value, hidden + error), rows)))
@@ -201,42 +208,130 @@ def _rows(a, vector):
         blocks, start = [], 0
         for part in a.blocks:
             stop = start + int(part.shape[1])
-            blocks.append(_rows(part, vector and tuple(v[start:stop] for v in vector)))
+            blocks.append(_rows(part, vector and tuple(v[start:stop] for v in vector), room))
             start = stop
         return tuple(kernels.concatenate(parts) for parts in zip(*blocks, strict=True))
     if isinstance(a, Kronecker):
-        return _kronecker_rows(a.factors, vector)
+        return _kronecker_rows(a.factors, vector, room)
     if isinstance(a, (Diagonal, Identity)):
         size, error = _size(ask(diagonal(a)))
         rows = size[:, None], error[:, None]
         return rows if vector is None else _size(*_bounded_product(rows, vector))
     if isinstance(a, Dense):
-        entries = a.in_orientation(a.matrix)
-        pair = kernels.abs(entries), _size(entries)[1]
-        if vector is not None:
-            columns = tuple(part[None] for part in vector)
-            pair = _size(*_bounded_product(tuple(part[:, :, None] for part in pair), columns))
-            return tuple(kernels.sum(part, axis=1) for part in pair)
-        rows = tuple(kernels.sum(part, axis=1) for part in pair)
-        if a.shape[0] == a.shape[1]:
-            size, error = (kernels.diagonal(part) for part in pair)
-            empty = kernels.eq(size, 0) & kernels.eq(error, 0)
-            rows = tuple(
-                kernels.where(empty, row, part)
-                for row, part in zip(rows, (size, error), strict=True)
-            )
-        return tuple(row[:, None] for row in rows)
-    rows = _inverse_rows(a) if isinstance(a, Inverse) else _leaf_rows(a)
+        return _entry_rows(a.in_orientation(a.matrix), vector)
+    if (stored := _coordinates(a)) is not None:
+        return _coordinate_rows(a, stored, vector)
+    bounded = isinstance(a, (Leaf, Inverse)) and positive_semidefinite in properties_of(a)
+    if not bounded and int(a.shape[0]) * int(a.shape[1]) <= room:
+        values, error = _formed_entries(a, room)
+        return _entry_rows(values, vector, error)
+    rows = _inverse_rows(a, room) if isinstance(a, Inverse) else _leaf_rows(a)
     if vector is None:
         return rows
-    if positive_semidefinite not in properties_of(a):
+    if not bounded:
+        # A map that is too large to form has only a norm.
         vector = tuple(kernels.max(part, axis=0)[None] for part in vector)
     return _size(*_bounded_product(rows, vector))
 
 
-def _inverse_rows(a):
+def _entry_rows(values, vector, error: Any = 0):
+    """The row sizes of a matrix from its entries."""
+    pair = kernels.abs(values), _size(values, error)[1]
+    if vector is not None:
+        columns = tuple(part[None] for part in vector)
+        pair = _size(*_bounded_product(tuple(part[:, :, None] for part in pair), columns))
+        return tuple(kernels.sum(part, axis=1) for part in pair)
+    rows = tuple(kernels.sum(part, axis=1) for part in pair)
+    if values.shape[0] == values.shape[1]:
+        rows = _diagonal_first(tuple(kernels.diagonal(part) for part in pair), rows)
+    return tuple(row[:, None] for row in rows)
+
+
+def _diagonal_first(main, rows):
+    """The sizes of the diagonal entries, or those of the rows where they are zero."""
+    empty = kernels.eq(main[0], 0) & kernels.eq(main[1], 0)
+    return tuple(kernels.where(empty, row, part) for part, row in zip(main, rows, strict=True))
+
+
+def _coordinates(a):
+    """The rows, columns and values that a sparse matrix or a choice of rows stores."""
+    if hasattr(a, "to_sparse"):
+        a = a.to_sparse()
+    if isinstance(a, Sparse):
+        found = [(*a.checked_coordinates(), a.values)]
+    elif isinstance(a, (Permutation, Selection)):
+        indices = a.checked_indices()
+        ones = kernels.ones(indices.shape, dtype=np.finfo(_inexact(a.dtype)).dtype, like=indices)
+        found = [(kernels.arange(indices, n=int(indices.shape[0])), indices, ones)]
+    elif isinstance(a, Banded):
+        found = []
+        for offset, band in zip(a.offsets, a.bands, strict=True):
+            along = kernels.arange(band, n=int(band.shape[0]))
+            found.append((along + max(-offset, 0), along + max(offset, 0), band))
+    else:
+        return None
+    if a.orientation in ("transpose", "adjoint"):
+        return [(cols, rows, values) for rows, cols, values in found]
+    return found
+
+
+def _coordinate_rows(a, stored, vector):
+    """The row sizes of a matrix from its stored entries. Repeated entries add their sizes."""
+    count, parts, main = int(a.shape[0]), [], []
+    for rows, cols, values in stored:
+        # Repeated entries were added where the coordinates are static.
+        error = _unread(a, values) if hasattr(a, "to_sparse") else _size(values)[1]
+        pair = kernels.abs(values), error
+        if vector is None:
+            here = kernels.eq(rows, cols)
+            main.append(tuple(_gathered(kernels.where(here, x, 0), rows, count) for x in pair))
+        else:
+            columns = tuple(kernels.gather(part, cols) for part in vector)
+            pair = _size(*_bounded_product(tuple(part[:, None] for part in pair), columns))
+        parts.append(tuple(_gathered(part, rows, count) for part in pair))
+    total = tuple(reduce(add, part) for part in zip(*parts, strict=True))
+    if vector is not None:
+        return total
+    if count == int(a.shape[1]):
+        total = _diagonal_first(tuple(reduce(add, x) for x in zip(*main, strict=True)), total)
+    return tuple(part[:, None] for part in total)
+
+
+def _gathered(values, rows, count):
+    return kernels.scatter_add(values, rows, n=count)
+
+
+def _formed_entries(a, room):
+    """The entries of A, with an error where a stored number or a reciprocal is lost. The
+    fast product with a Toeplitz matrix would add rounding errors to its zeros."""
+    count = int(a.shape[0])
+    if isinstance(a, (Circulant, Toeplitz)):
+        along = kernels.arange(a.column, n=count)
+        rows, cols = (
+            kernels.reshape(kernels.broadcast_to(part, shape=(count, count)), shape=(-1,))
+            for part in (along[:, None], along[None])
+        )
+        values = kernels.reshape(ask(entries(a, rows, cols)), shape=(count, count))
+    else:
+        # Inside a matrix function, the entries of another one are only planned in a sum.
+        values = ask(dense_entries(1 * a))
+    error = _unread(a, values)
+    return values, error + _inverse_rows(a, room)[1] if isinstance(a, Inverse) else error
+
+
+def _unread(a, values):
+    """The error of entries that were read from the arrays of A. Arithmetic on a subnormal
+    number can leave a zero, so a zero is exact only where A stores no such number."""
+    error = _size(values)[1]
+    for array in array_leaves(a):
+        if array is not values and hasattr(array, "dtype") and array.dtype.kind in "fc":
+            error = _raised(error, kernels.eq(values, 0) & ~_stored_exactly(array))
+    return error
+
+
+def _inverse_rows(a, room):
     """The reciprocal row sizes of the operand, which are a lower bound where it is definite."""
-    size, error = _rows(a.operand, None)
+    size, error = _rows(a.operand, None, room)
     size = kernels.astype(size, dtype=_inexact(size.dtype))
     lost = (error > 0) & (error >= size)
     # A solve reports an operand with a zero row as singular.
@@ -246,9 +341,9 @@ def _inverse_rows(a):
     return size, kernels.where(lost, float("inf"), error)
 
 
-def _kronecker_rows(factors, vector):
+def _kronecker_rows(factors, vector, room):
     if vector is None:
-        rows = [tuple(part[:, 0] for part in _rows(factor, None)) for factor in factors]
+        rows = [tuple(part[:, 0] for part in _rows(factor, None, room)) for factor in factors]
         return tuple(part[:, None] for part in reduce(_bounded_tensor, rows))
     columns = int(vector[0].shape[1])
     shape = [*(int(factor.shape[1]) for factor in factors), columns]
@@ -264,7 +359,7 @@ def _kronecker_rows(factors, vector):
             kernels.moveaxis(
                 kernels.reshape(v, shape=(shape[axis], *rest)), source=0, destination=axis
             )
-            for v in _rows(factors[axis], moved)
+            for v in _rows(factors[axis], moved, room)
         )
     return tuple(kernels.reshape(v, shape=(-1, columns)) for v in vector)
 
