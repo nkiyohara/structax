@@ -20,7 +20,7 @@ import numpy as np
 from ...api import Plan
 from ...backends import by_name
 from ...errors import Unsupported
-from ...fields import map_leaves
+from ...fields import array_leaves, map_leaves
 from ...ir import Program, Value, run
 from ...ir.layout import InputLayout, InputSlot, input_slots
 from ...ir.program import Output, live
@@ -297,6 +297,23 @@ def _groups(program: Program, targets: tuple[Target, ...]) -> tuple[tuple[Target
 
 def _queries(layout: InputLayout) -> tuple[Any, ...]:
     return layout.tree if isinstance(layout.tree, tuple) else (layout.tree,)
+
+
+def checked_slots(layout: InputLayout) -> tuple[InputSlot, ...]:
+    """The input slots in order. A changed layout may spell an index in any way or reuse it."""
+    found: dict[int, InputSlot] = {}
+    for slot in array_leaves(layout.tree):
+        if isinstance(slot, InputSlot) and (
+            type(slot) is not InputSlot
+            or type(slot.index) is not int
+            or type(slot.shape) is not tuple
+            or any(type(size) is not int for size in slot.shape)
+            or found.setdefault(slot.index, slot) != slot
+        ):
+            raise Unsupported("Expected distinct input slots of fixed shape")
+    if set(found) != set(range(len(found))):
+        raise Unsupported("Expected input slots numbered from zero")
+    return tuple(found[i] for i in range(len(found)))
 
 
 def selected_outputs(layout: InputLayout, outputs: Iterable[int] | None) -> tuple[int, ...]:

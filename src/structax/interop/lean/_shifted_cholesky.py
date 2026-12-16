@@ -19,14 +19,14 @@ import numpy as np
 from ...backends import by_name
 from ...checks import solve_tolerance
 from ...errors import Unsupported
-from ...ir import Program, run
-from ...ir.layout import InputLayout, InputSlot, input_slots
+from ...ir import Output, Program, Value, run
+from ...ir.layout import InputLayout, InputSlot
 from ...operators import Banded, Dense, Inverse
 from ...properties import positive_definite
 from ...queries import Apply
 from ._bounds import VerifiedRun, publish
 from ._budgets import SolveErrors
-from ._checked import _PRIMITIVES, _CheckedExecution, _ir_contract
+from ._checked import _PRIMITIVES, _CheckedExecution, _ir_contract, checked_slots
 from ._dyadic import (
     Dyadic,
     DyadicCertificate,
@@ -82,6 +82,25 @@ class _System:
         return self.rhs.shape[0] <= MAX_ORDER and self.products <= MAX_PRODUCTS
 
 
+def _diagonals(a: Banded, n: int) -> dict[int, InputSlot]:
+    """The bands by offset. The operator adds all of its bands, so none may share an offset."""
+    offsets, bands = a.offsets, a.bands
+    if (
+        type(offsets) is not tuple
+        or any(type(k) is not int or not -n < k < n for k in offsets)
+        or len(set(offsets)) != len(offsets)
+    ):
+        raise Unsupported("Expected distinct integer offsets inside the matrix")
+    if type(bands) is not tuple or len(bands) != len(offsets):
+        raise Unsupported("Expected one band for each offset")
+    if any(
+        type(band) is not InputSlot or band.shape != (n - abs(k),)
+        for k, band in zip(offsets, bands, strict=True)
+    ):
+        raise Unsupported("Expected each band to have the length of its diagonal")
+    return dict(zip(offsets, bands, strict=True))
+
+
 def _system(layout: InputLayout) -> _System:
     """Read the coefficient from the query. No array value and no instruction is in scope."""
     q = layout.tree
@@ -98,18 +117,21 @@ def _system(layout: InputLayout) -> _System:
         raise Unsupported("Expected a dense or banded coefficient as it is stored")
     if positive_definite not in a.properties:
         raise Unsupported("Expected the promise positive_definite, which every call checks")
-    b, slots = q.vector, input_slots(layout)
+    b, slots = q.vector, checked_slots(layout)
     if (
-        b.dtype not in (np.dtype("float32"), np.dtype("float64"))
+        type(b) is not InputSlot
+        or b.dtype not in (np.dtype("float32"), np.dtype("float64"))
         or len(b.shape) != 2
         or min(b.shape) <= 0
         or any(s.dtype != b.dtype or s.repeats for s in slots)
     ):
         raise Unsupported("Expected nonempty real inputs of one dtype and a matrix RHS")
-    n = int(b.shape[0])
+    n = b.shape[0]
     if isinstance(a, Dense):
+        if type(a.matrix) is not InputSlot or a.matrix.shape != (n, n):
+            raise Unsupported("Expected a square coefficient of the order of the RHS")
         return _System(b, n - 1, dense=a.matrix)
-    bands = {int(k): band for k, band in zip(a.offsets, a.bands, strict=True)}
+    bands = _diagonals(a, n)
     if 0 not in bands or any(-k not in bands for k in bands):
         raise Unsupported("Expected the main diagonal and the bands on both of its sides")
     width = max(bands)
@@ -119,6 +141,45 @@ def _system(layout: InputLayout) -> _System:
         lower=tuple(bands.get(-p) for p in range(width + 1)),
         upper=tuple(bands.get(p) for p in range(width + 1)),
     )
+
+
+_METRICS = ("backward_error", "residual_norm", "rhs_norm")
+
+
+def _describes(value: object, shape: tuple[int, ...], *dtypes: object) -> bool:
+    return type(value) is Value and _shape(value) == shape and value.dtype in dtypes
+
+
+def _validate_records(layout: InputLayout, program: Program) -> None:
+    """Refuse a program whose records `run` could not read, before Lean accepts a statement.
+
+    The statement is about the query alone, so no proof would notice such a record.
+    """
+    slots, b = checked_slots(layout), _system(layout).rhs
+    if len(program.inputs) != len(slots) or not all(
+        _describes(value, slot.shape, slot.dtype)
+        for slot, value in zip(slots, program.inputs, strict=True)
+    ):
+        raise Unsupported("The inputs of the checked program differ from those of the query")
+    defined = {*program.inputs, *(value for ins in program.body for value in ins.outputs)}
+    # Records past the first hold shared factors.
+    if not program.results or any(
+        type(record) is not Output or not defined.issuperset(record.leaves())
+        for record in program.results
+    ):
+        raise Unsupported("The checked program lacks a result or returns an undefined value")
+    record, columns = program.results[0], b.shape[1:]
+    if (
+        not _describes(record.value, b.shape, b.dtype)
+        or not _describes(record.status, columns, np.dtype("int32"))
+        or any(type(name) is not str for name, _ in record.diagnostics)
+        or tuple(name for name, _ in record.diagnostics) != _METRICS
+        or not all(_describes(metric, columns, b.dtype) for _, metric in record.diagnostics)
+    ):
+        raise Unsupported(
+            "The checked program must return one matrix with a status and "
+            f"{', '.join(_METRICS)} for each column"
+        )
 
 
 # The Lean statement for one query. The checks of a call are its premises.
@@ -438,6 +499,7 @@ class CheckedDefiniteSolve(_CheckedExecution):
         evidence: str | Path | None = None,
     ):
         self._admits(layout, outputs)
+        _validate_records(layout, program)
         deadline = self._freeze(layout, program, outputs, timeout)
         source, required = _source(_system(self._layout))
         self._certify(_ir_contract(source, required), lean_root, deadline, evidence)

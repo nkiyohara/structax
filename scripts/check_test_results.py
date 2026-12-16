@@ -572,6 +572,7 @@ REQUIRED = {
                 "test_an_exact_answer_has_a_zero_error",
                 "test_an_overstated_shift_never_raises_the_margin",
                 "test_lean_accepts_the_bound_of_the_selected_program",
+                "test_a_text_subclass_cannot_name_the_contract",
                 "test_request_selects_a_bound_without_exact_agreement",
                 "test_the_residual_of_the_shifted_system_is_no_substitute",
                 "test_zeros_of_opposite_sign_are_symmetric",
@@ -592,6 +593,21 @@ REQUIRED = {
                     "factor of the unshifted matrix",
                     "factor of another matrix",
                     "negative shift",
+                ),
+                "test_a_malformed_program_is_refused_before_lean": (
+                    "no result",
+                    "shared factor first",
+                    "no diagnostics",
+                    "no backward error",
+                    "renamed diagnostic",
+                    "diagnostic of another shape",
+                    "tuple value",
+                    "coefficient as value",
+                    "diagnostic as status",
+                    "unbound value",
+                    "unbound status",
+                    "extra input",
+                    "exchanged inputs",
                 ),
                 "test_an_asymmetric_matrix_is_refused": (
                     "visible-float32",
@@ -620,6 +636,21 @@ REQUIRED = {
         *(
             (DEFINITE, f"{test}[{case}]")
             for test, cases in {
+                "test_a_malformed_layout_is_refused_before_lean": (
+                    "bool offset",
+                    "NumPy offset",
+                    "offset outside",
+                    "missing band",
+                    "short band",
+                    "matrix band",
+                    "rectangular",
+                    "text slot",
+                    "bool slot",
+                    "repeated slot",
+                    "missing slot",
+                    "negative slot",
+                    "repeated right-hand side",
+                ),
                 "test_a_scale_that_claims_too_much_is_rejected": (
                     "column",
                     "norm_lower",
@@ -650,6 +681,7 @@ REQUIRED = {
                     "promise",
                     "vector",
                 ),
+                "test_repeated_offsets_are_refused_before_lean": ("int", "Loose"),
                 "test_the_kernel_agrees_with_every_check_of_one_call": ("float32", "float64"),
             }.items()
             for case in cases
@@ -659,6 +691,7 @@ REQUIRED = {
             for test in (
                 "test_a_banded_system_is_never_formed",
                 "test_a_changed_program_is_refused",
+                "test_public_bands_have_plain_distinct_offsets",
                 "test_saved_evidence_belongs_to_one_query",
                 "test_the_documented_example_has_a_bound",
                 "test_the_limit_is_exact",

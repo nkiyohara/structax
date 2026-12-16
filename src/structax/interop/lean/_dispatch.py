@@ -14,7 +14,7 @@ from ...result import Result
 from ._actions import CheckedActions
 from ._block import CheckedBlockSolve
 from ._bounds import VerifiedRun
-from ._checked import _CheckedExecution, _CheckedProgram, selected_outputs
+from ._checked import _CheckedExecution, _CheckedProgram, checked_slots, selected_outputs
 from ._gram import CheckedGramSolve
 from ._guarantees import Guarantee, TcbTier
 from ._kronecker import CheckedKroneckerAction, CheckedKroneckerSolve
@@ -155,8 +155,8 @@ def require_full_checks(checks: object) -> None:
 
 
 def requirement(require: object) -> Guarantee:
-    """Read the request by type first. Enum lookup alone also accepts any equal object."""
-    if isinstance(require, str) and require in tuple(Guarantee):
+    """Read the request by type first. An equal object, or a subclass of `str`, is no request."""
+    if (type(require) is str or isinstance(require, Guarantee)) and require in tuple(Guarantee):
         return Guarantee(require)
     raise ValueError(f'require must be "bound" or "exact", not {require!r}')
 
@@ -262,6 +262,8 @@ def check(
     required = requirement(require)
     layout = plan._layout
     selected = selected_outputs(layout, outputs)
+    # Every checker sorts or indexes the slots.
+    checked_slots(layout)
     checker = _select(layout, selected, required)
     admit(checker, selected, required)
     if not plan._assembled.graph.verify_residuals:

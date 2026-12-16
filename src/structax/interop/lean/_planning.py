@@ -1,4 +1,4 @@
-"""Require an exact forward certificate while selecting an executable plan."""
+"""Require a checked forward contract while selecting an executable plan."""
 
 from collections.abc import Hashable, Iterable
 from dataclasses import dataclass
@@ -172,12 +172,13 @@ def plan(
     their usual planning errors.
 
     Experimental in v0.4.0: the scope, signature and evidence format may change.
-    The returned `VerifiedPlan` carries two kinds of evidence: Lean proves before
-    execution that the frozen program computes the selected outputs in exact
-    arithmetic, and `VerifiedPlan.run` evaluates conditional error bounds on each
-    call for the outputs that have one. `explain` lists the premises that remain, such
-    as exact triangular solves or a promise on a whole matrix. Derivatives are not
-    certified.
+    The returned `VerifiedPlan` can carry two kinds of evidence. Before execution, Lean
+    proves that the frozen program computes the selected outputs in exact arithmetic,
+    and `VerifiedPlan.run` evaluates conditional error bounds on each call for the
+    outputs that have one. A dense or banded positive definite solve has only the second
+    kind: Lean proves what its runtime checks imply, whatever the program computes.
+    `explain` lists the premises that remain, such as exact triangular solves or a
+    promise on a whole matrix. Derivatives are not certified.
     """
     require_full_checks(checks)
     required = requirement(require)
