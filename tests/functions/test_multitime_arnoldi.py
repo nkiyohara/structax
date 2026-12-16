@@ -1,0 +1,218 @@
+"""Shared, matrix-free Arnoldi actions against independent dense series."""
+
+from math import factorial
+
+import jax
+import jax.numpy as jnp
+import numpy as np
+import pytest
+import scipy.linalg as la
+
+import structax as stx
+from structax.functions.matrix_functions import exp_action
+from structax.planner.share import uses
+
+LIMITS = stx.Limits(max_dense_entries=0, max_column_loops=0)
+
+
+def _reference(a, b, k, t):
+    if not k:
+        return la.expm(t * a) @ b
+    term = b / factorial(k)
+    value = term.copy()
+    for j in range(1, 48):
+        term = (t / (k + j)) * (a @ term)
+        value += term
+    return value
+
+
+@pytest.mark.parametrize("dtype", [np.float32, np.float64, np.complex64, np.complex128])
+@pytest.mark.parametrize("verify", [False, True])
+def test_time_order(dtype, verify):
+    a = np.array([[0.1, 0.7, 0.3], [-0.1, 0.2, 0.4], [0, 0.2, -0.3]])
+    b = np.array([0.3, -0.5, 1.0])
+    if np.issubdtype(dtype, np.complexfloating):
+        a = a + 0.4j * a.T
+        b = b + 0.2j * b[::-1]
+    times = (0.7, -0.3, 0.0, 0.7)
+    with stx.use_backend("numpy"):
+        op, rhs = stx.dense(a.astype(dtype)), b.astype(dtype)
+        queries = exp_action(op, rhs, times=times, steps=3)
+        queries += stx.phi_action(op, rhs, 3, times=times, method=stx.ArnoldiFunction(3))
+        results = stx.results(queries, limits=LIMITS, verify_residuals=verify)
+    tol = 2e-6 if np.finfo(dtype).eps > 1e-10 else 2e-13
+    for i, result in enumerate(results):
+        assert result.status == stx.Status.OK
+        assert result.value.dtype == dtype
+        expected = _reference(a, b, 0 if i < len(times) else 3, times[i % len(times)])
+        for part in (np.real, np.imag):
+            np.testing.assert_allclose(part(result.value), part(expected), atol=tol, rtol=tol)
+
+
+def test_priced_sharing():
+    with stx.use_backend("numpy"):
+        n = 32
+        data = np.ones(n - 1, np.float32)
+        a = stx.banded((data,), (1,))
+        b = np.eye(n, dtype=np.float32)[:, 2]
+        times = (0.25, -0.5, 1.0)
+        queries = exp_action(a, b, times=times, steps=3)
+        queries += stx.phi_action(a, b, k=2, times=times, steps=3)
+        shared = stx.plan(queries, limits=LIMITS)
+        assert str(shared.program()).count("arnoldi_projection") == 1
+        assert sum(u.operation == "arnoldi_projection" for u in uses(shared._assembled)) == 1
+        assert all(out.shape != (n, n) for ins in shared._program.body for out in ins.outputs)
+        assert all(r.ok for r in shared.results(queries))
+        distinct = tuple(
+            stx.phi_action(a, b.copy(), k, times=(t,), steps=3)[0] for k in (0, 2) for t in times
+        )
+        separate = stx.plan(distinct, limits=LIMITS)
+        assert str(separate.program()).count("arnoldi_projection") == 6
+        work = shared.cost().total
+        assert int(work.flops) < int(separate.cost().total.flops)
+        assert int(work.stored_entries) < int(separate.cost().total.stored_entries)
+        with pytest.raises(stx.PlanningError):
+            stx.plan(queries, limits=stx.Limits(max_stored_entries=int(work.stored_entries) - 1))
+        other = stx.banded((data.copy(),), (1,))
+        mixed = queries + exp_action(other, b, times=times, steps=3)
+        mixed += exp_action(a, b, times=times, steps=2)
+        mixed += exp_action(a, b.astype(np.float64), times=times, steps=3)
+        assert str(stx.plan(mixed, limits=LIMITS).program()).count("arnoldi_projection") == 4
+
+
+def test_breakdown_and_local_failures():
+    with stx.use_backend("numpy"), np.errstate(all="ignore"):
+        a = stx.dense(np.array([[2.0, 1.0], [0.0, 3.0]]))
+        b = np.eye(2)[:, 0]
+        times = (0.25, 1000.0, 0.0, np.nan, -0.125, np.inf)
+        results = stx.results(exp_action(a, b, times=times, steps=1), limits=LIMITS)
+        for t, r in zip(times, results, strict=True):
+            if np.isfinite(t) and t < 1:
+                assert r.ok
+                np.testing.assert_allclose(r.value, np.exp(2 * t) * b)
+            else:
+                assert not r.ok
+                assert np.isnan(r.value).all()
+        for op, rhs in ((a, np.zeros(2)), (stx.dense(np.zeros((2, 2))), np.ones(2))):
+            q = stx.phi_action(op, rhs, 2, times=(0.25,), steps=1)
+            (result,) = stx.results(q, limits=LIMITS)
+            assert result.ok
+            np.testing.assert_allclose(result.value, rhs / 2)
+        q = stx.phi_action(a, np.ones(2), 2, times=(0, 1), steps=1)
+        zero, missed = stx.results(q, limits=LIMITS)
+        np.testing.assert_array_equal(zero.unwrap(), np.full(2, 0.5))
+        assert missed.status == stx.Status.NOT_CONVERGED
+        assert np.isnan(missed.value).all()
+
+
+@pytest.mark.parametrize("scale", [1e-100, 1e100])
+def test_scaled_nilpotent(scale):
+    with stx.use_backend("numpy"):
+        a = stx.dense(np.array([[0.0, scale], [0.0, 0.0]]))
+        b = np.array([0.0, 1.0])
+        q = exp_action(a, b, steps=2, times=(1 / scale,))
+        (r,) = stx.results(q, limits=LIMITS)
+        np.testing.assert_allclose(r.unwrap(), [1.0, 1.0])
+
+
+@pytest.mark.parametrize("compiled", [False, True])
+@pytest.mark.parametrize("kind", ["generic", "phi", "bad_time"])
+def test_failed_ad_lanes(compiled, kind):
+    def evaluate(x, b):
+        a = stx.dense(x)
+        if kind == "generic":
+            q = stx.apply(stx.expm(a), b, method=stx.ArnoldiFunction(1))
+        else:
+            t = np.inf if kind == "bad_time" else 0.5
+            q = stx.phi_action(a, b, 1, times=(t,), steps=1)[0]
+        return stx.compute(q, limits=LIMITS)
+
+    def derivatives(x, b):
+        primal, tangent = jax.jvp(evaluate, (x, b), (jnp.zeros_like(x), jnp.zeros_like(b)))
+        _, back = jax.vjp(evaluate, x, b)
+        return primal, tangent, *back(jnp.ones_like(b))
+
+    run = jax.vmap(derivatives)
+    if compiled:
+        run = jax.jit(run)
+    a = jnp.array([[0.2, 1.0], [0.0, -0.1]])
+    matrices = jnp.stack([a, a, a.at[0, 0].set(jnp.inf), a])
+    rhs = jnp.array([[1.0, 0], [0, 1.0], [1.0, 0], [jnp.nan, 1.0]])
+    for result in run(matrices, rhs):
+        if kind == "bad_time":
+            assert np.isnan(result).all()
+        else:
+            assert np.isfinite(result[0]).all()
+            assert np.isnan(result[1:]).all()
+
+
+def test_complex_projected_derivative():
+    a = jnp.array([[0.1j, 0.5], [0.2, -0.3j]])
+    b = jnp.array([0.3j, 1.0])
+    e, db = a.T / 3, b[::-1] / 4
+
+    def action(x, y):
+        queries = stx.phi_action(stx.dense(x), y, 2, times=(0.7, np.inf), steps=2)
+        return stx.compute(queries, limits=LIMITS)[0]
+
+    _, tangent = jax.jit(lambda x, y: jax.jvp(action, (x, y), (e, db)))(a, b)
+    h = 1e-5
+    plus, minus = (
+        _reference(np.asarray(a + s * e), np.asarray(b + s * db), 2, 0.7) for s in (h, -h)
+    )
+    np.testing.assert_allclose(tangent, (plus - minus) / (2 * h), atol=1e-10)
+    ga, gb = jax.jit(jax.grad(lambda x, y: jnp.real(action(x, y).sum()), (0, 1)))(a, b)
+    pairing = jnp.real((ga * e).sum() + (gb * db).sum())
+    np.testing.assert_allclose(pairing, jnp.real(tangent.sum()), atol=1e-12)
+
+
+def test_early_relative_cutoff_is_not_happy_breakdown():
+    with stx.use_backend("numpy"):
+        a = stx.dense(np.array([[1.0, 1e18, 0.0], [1e-18, 1.0, 0.0], [0, 0, 0]]))
+        q = exp_action(a, np.eye(3)[:, 0], times=(1.0,), steps=2)
+        (r,) = stx.results(q, limits=LIMITS)
+        assert r.status == stx.Status.NOT_CONVERGED
+        assert np.isnan(r.value).all()
+
+
+def test_restart_boundary():
+    with stx.use_backend("numpy"):
+        method = stx.ArnoldiFunction(2, num_restarts=2)
+        q = exp_action(stx.dense(np.eye(3)), np.ones(3), times=(1.0,), method=method)
+        with pytest.raises(stx.PlanningError, match="unrestarted"):
+            stx.plan(q, limits=LIMITS)
+
+
+def test_successive_projection_is_time_local():
+    # After two steps the successive projections agree within tolerance only
+    # for the short time. The missing third coordinate matters at t=1.
+    a = jnp.diag(jnp.ones(2), -1)
+    b = jnp.array([1.0, 0, 0])
+
+    def run(x):
+        queries = exp_action(
+            stx.dense(x), b, times=(1e-6, 1.0), method=stx.ArnoldiFunction(2, rtol=1e-5)
+        )
+        short, long = stx.results(queries, limits=LIMITS)
+        return short.value, short.status, long.value, long.status
+
+    values, statuses, missed, failures = jax.jit(jax.vmap(run))(jnp.stack((a, a * 0)))
+    np.testing.assert_allclose(values[0], np.array([1.0, 1e-6, 0.0]), atol=1e-15)
+    np.testing.assert_array_equal(statuses, [stx.Status.OK] * 2)
+    np.testing.assert_array_equal(failures, [stx.Status.NOT_CONVERGED, stx.Status.OK])
+    assert np.isnan(missed[0]).all()
+    np.testing.assert_array_equal(missed[1], b)
+
+
+def test_zero_time_derivative_off_subspace():
+    def run(a, b):
+        return stx.compute(stx.phi_action(stx.dense(a), b, 2, times=(0,), steps=1)[0])
+
+    a = jnp.eye(2)
+    b = jnp.zeros(2)
+    db = jnp.array([1.0, 2.0])
+    _, change = jax.jvp(run, (a, b), (a, db))
+    np.testing.assert_array_equal(change, db / 2)
+    ga, gb = jax.vjp(run, a, b)[1](db)
+    np.testing.assert_array_equal(ga, jnp.zeros_like(a))
+    np.testing.assert_array_equal(gb, db / 2)
