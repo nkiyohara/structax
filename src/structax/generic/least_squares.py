@@ -3,7 +3,7 @@
 from typing import Any
 
 from .. import checks, kernels
-from ..calculus.spectral import singular_parts
+from ..calculus.spectral import rank_mask, singular_parts
 from ..errors import Unsupported
 from ..ir import ask, guard, require
 from ..operators import Block, BlockDiagonal, Kronecker, MappedDirectSum, Operator, block_diag, diag
@@ -11,7 +11,6 @@ from ..queries import LeastSquares, lstsq, working_precision
 from ..rules import forms as factored_forms
 from ..rules.core import factorization, reduction
 from ..rules.forwarding import as_original
-from .spectral import _rank_mask
 
 
 def _no_truncation(rtol, rank):
@@ -21,7 +20,7 @@ def _no_truncation(rtol, rank):
 
 def _global_fit(a, form, vector, rtol, rank):
     left, values, right = singular_parts(form)
-    keep, statuses = _rank_mask(a, values, rtol, rank)
+    keep, statuses = rank_mask(a, values, rtol, rank)
     reciprocal = guard(kernels.where(keep, 1 / kernels.where(keep, values, 1), 0), *statuses)
     result = right.matvec(diag(reciprocal).matvec(left.H.matvec(vector)))
     return as_original(result, working_precision(a, vector))

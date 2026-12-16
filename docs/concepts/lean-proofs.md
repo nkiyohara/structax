@@ -1,8 +1,8 @@
 # Lean proofs
 
 The six automatic preconditioner proposals of the default rule set are numerical
-heuristics. The other 956 default rules cite [Lean 4](https://lean-lang.org) theorems.
-Of these, 948 cite one of the 710 theorems in the Structax library under `lean/`, and
+heuristics. The other 959 default rules cite [Lean 4](https://lean-lang.org) theorems.
+Of these, 951 cite one of the 714 theorems in the Structax library under `lean/`, and
 8 cite a lemma of Mathlib directly. The library is built on Mathlib and covers real and
 complex matrices. It contains no `sorry` or `admit` and declares no axioms of its own,
 so its proofs rest only on the standard axioms that Mathlib uses. CI builds the library
@@ -44,7 +44,7 @@ every row that names a checker.
 | Entry point | Supported programs |
 |---|---|
 | `lean.prove(plan)` | Supported exact expressions; other steps become numerical specifications or gaps |
-| `lean.plan(query, ...)` | Real NumPy diagonal solves with matrix right-hand sides, and diagonals of products of diagonals |
+| `lean.plan(query, ...)` | Real NumPy diagonal solves with matrix right-hand sides, and diagonals of products of diagonals. With `require="exact"`, also the Woodbury solves and solve/logdet pairs below |
 | `CheckedDiagonalSolve`, `CheckedPlan` | The same operations in an existing plan |
 | `CheckedActions` | NumPy dense actions, including shared intermediate values |
 | `CheckedWoodburySolve`, `CheckedWoodburyPair` | Real NumPy diagonal bases with supported low-rank updates |
@@ -54,8 +54,9 @@ Evidence belongs to one requested output on one path. For example, in the
 [two reference Woodbury pairs](https://github.com/nkiyohara/structax/blob/ca243bb/tests/architecture/test_woodbury_ir.py),
 the dedicated checker accepted both outputs of each pair, the generic exporter emitted
 no complete output certificate for either pair, and automatic selection did not support
-these queries. These results describe different operations on the same inputs and are
-reported separately.
+these queries. [Selection](#selecting-a-woodbury-solve-and-logdet) has since gained
+support for them under `require="exact"`. These results describe different operations on
+the same inputs and are reported separately.
 
 An explicit verification request succeeds only if every requested output meets every
 requested condition. An unsupported operation, a rejected proof, an unavailable
@@ -291,7 +292,7 @@ print(len(lean.theorems()))
 ```
 
 ```text
-710
+714
 ```
 
 ### Theorems cited by a plan
@@ -330,7 +331,7 @@ logabsdet_leaf     Structax.Closure.logabsdet_leaf
 
 | Question | Evidence | Scope |
 |---|---|---|
-| Does a reference resolve? | 956 of 962 registered rules cite a declaration | A name check only. Source comments never enter this count. |
+| Does a reference resolve? | 959 of 965 registered rules cite a declaration | A name check only. Source comments never enter this count. |
 | Does a theorem prove the specific rule under its advertised premises? | Review the statement and premises for that rule | No verified library-wide count is available. |
 | Is a selected step linked to an expression? | `proof.validations` and `proof.unvalidated` | The exporter records instantiated rewrites and remaining gaps. Compile the emitted goals to check them. |
 | How many outputs have complete exported certificates? | `proof.coverage.certified_roots` out of `proof.coverage.roots` | This plan and derivative mode only. Compilation and execution checks are separate. |
@@ -542,7 +543,8 @@ kernels remain trusted. Floating-point LU and substitution need not satisfy
 the exact equations. A successful runtime check gives the plan's ordinary
 diagnostics. It does not establish the exact premises, uniqueness or a
 floating-point error bound. This path checks an already selected plan and
-does not change `lean.prove` coverage or candidate selection.
+does not change `lean.prove` coverage. To let the planner look for a program that
+passes, use [`lean.plan`](#selecting-a-woodbury-solve-and-logdet).
 
 ## Checking a Woodbury solve and logdet together
 
@@ -946,8 +948,8 @@ with stx.use_backend("numpy"):
     print(selected.explain())
 ```
 
-The shared program runs once. Every selected output must meet one of the
-diagonal solve or product contracts above. Other outputs retain their ordinary
+The shared program runs once. Under the default requirement, every selected output
+must meet one of the diagonal solve or product contracts above. Other outputs retain their ordinary
 checks. The full program must use the supported core array operations.
 For each selected output the proof follows all live instructions for its
 value, guards, status and diagnostics. Using a different RHS slot fails
@@ -976,7 +978,18 @@ coefficient slots, RHS, value, status and diagnostics agree. Each distinct
 coefficient also requires a pass over its factors. This count is reported separately
 because arbitrary precision time depends on the bits of the data.
 `selected.report.check_seconds` measures offline checking, including translation.
+It enters no price. The costs of each attempt are recorded apart:
 
+| Field of an attempt | What it counts |
+|---|---|
+| `forward_flops` | Forward work of the final shared program, including its numerical checks |
+| `check_flops` | The part of `forward_flops` that each run spends on numerical checks |
+| `reused_flops` | Forward work that separate programs for the outputs would repeat |
+| `reverse_flops` | One reverse pass, zero for `optimize="forward"` |
+| `check_seconds` | Offline time spent on translation and Lean |
+
+Different policies can assemble the same final program. They share one attempt, and
+`report.programs` counts the distinct programs among the `report.priced` policies.
 `max_attempts` (default 16) bounds the number of final programs submitted to
 the verifier, including unsupported translations. `timeout` (120 seconds)
 bounds search and checking together. Expansion and assembly check the deadline
@@ -992,7 +1005,8 @@ For example, in the four-rule regression a division without a guard costs
 259 FLOPs and fails translation. A guarded multiplication costs 273 FLOPs
 and Lean rejects its equation. The reciprocal implementation costs 275 FLOPs
 and passes. The 285 FLOP alternative needs no checker call. An earlier timeout
-leaves `report.optimal` false even if a later policy succeeds. An optimality
+leaves `report.optimal` false even if a later policy succeeds, and `report.undecided`
+lists the attempts without a verdict. An optimality
 claim covers the generated policies under the chosen checker and objective.
 
 An unsupported query raises `Unsupported` before search. A
@@ -1000,9 +1014,59 @@ An unsupported query raises `Unsupported` before search. A
 `checker_unavailable`, `timeout`, `attempt_limit`, `no_joint_policy` or
 `exhausted`. Exhaustion means all attempted policies failed, leaving open
 whether some other implementation could work. Within the report,
-`unsupported` means translation failed and `rejected` means Lean rejected
-the candidate. Ordinary planning and search budget errors remain distinct.
+`unsupported` means translation failed, `rejected` means Lean rejected
+the candidate, `timeout` means that no verdict came within the time or resource
+limits and `unavailable` means that the checker did not run or broke its protocol.
+A rejected program can still be mathematically correct, since each contract covers
+fixed forms of the calculation. Ordinary planning and search budget errors remain distinct.
 Every failure leaves the request without an executable.
+
+### Selecting a Woodbury solve and logdet
+
+Pass `require="exact"` to select a program for a supported Woodbury solve, or for a
+solve and a log determinant of the same coefficient. These contracts supply no error
+bound, so the default requirement refuses them before any search. This example uses
+the positive diagonal and Gram update from above, with a single column in the update.
+
+```py
+import numpy as np
+import structax as stx
+from structax.interop import lean
+
+with stx.use_backend("numpy"):
+    d = np.arange(1.0, 9.0)
+    u = (np.arange(8.0) % 7)[:, None] / 8
+    b = np.arange(8.0)[:, None]
+    a = stx.assume(stx.diag(d), stx.positive_definite) + stx.low_rank(u)
+    queries = (stx.solve(a, b), stx.logdet(a))
+    selected = lean.plan(
+        queries, lean_root="lean", require="exact", limits=stx.Limits(max_dense_entries=1)
+    )
+    solution, logdet = selected.results(queries)
+    reference = np.diag(d) + u @ u.T
+    np.testing.assert_allclose(reference @ solution.value, b, atol=1e-12)
+    np.testing.assert_allclose(logdet.value, np.linalg.slogdet(reference)[1])
+    print(selected.explain())
+```
+
+Two cheaper programs factor the small matrix by LU or by an eigendecomposition. The
+contract for this query expects a Cholesky factor, so their translation fails and the
+third program is selected.
+
+The proof covers the pair as one program. It follows both values, their statuses and
+every use of the shared factor after fusion. A checked solve therefore cannot certify
+the determinant beside it, and `outputs=(0,)` narrows the report without exempting
+the determinant from the proof. The promises in the query are part of the fingerprint.
+`selected.explain()` lists each promise that no call can establish, such as positive
+definiteness of a full matrix that the program never factors.
+
+The contract assumes exact kernel equations for the factorization and substitutions,
+as in [`lean.CheckedWoodburyPair`](#checking-a-woodbury-solve-and-logdet-together).
+It makes no claim about rounding or about the reverse pass, even when
+`optimize="joint"` includes that pass in the price. Selection is also separate from
+[`lean.prove`](#verification-paths), which exports obligations without accepting a
+program, and from [`lean.check`](#checking-an-existing-plan), which never replaces the
+plan it is given.
 
 ## Statement comparison with Comparator
 

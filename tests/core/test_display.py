@@ -86,8 +86,8 @@ def test_plan_shows_escaped_tree_rule_sources_and_promises():
     promises = view.find("section/dl")
     assert [label.text for label in promises.findall("dt")] == ["Verified", "Relied on"]
     assert [entry.text for entry in promises.findall("dd")] == [
-        "K positive_definite",
-        "K hermitian",
+        "K hermitian, K positive_definite",
+        "None",
     ]
     assert plan.explain() == plain
     assert str(plan) == repr(plan) == f"Plan(1 query, {len(plan.rules_used)} rules, exact)"
@@ -105,8 +105,8 @@ def test_inspection_shows_calls_costs_promises_and_escaped_duplicates():
     call_cost = "\n".join(f"  {line}" for line in str(report.calls[0].cost).splitlines())
     (repeat,) = report.duplicate_factorizations
     plain = (
-        f"Structax inspection (2 calls)\n{filename}:1\n{call_cost}\n  Relied on K hermitian\n"
-        f"{filename}:2\n{call_cost}\n  Relied on K hermitian\n"
+        f"Structax inspection (2 calls)\n{filename}:1\n{call_cost}\n"
+        f"{filename}:2\n{call_cost}\n"
         f"Duplicate {repeat.form} factorization at {filename}:1, {filename}:2. {repeat.remedy}"
     )
     html = report._repr_html_()
@@ -118,8 +118,8 @@ def test_inspection_shows_calls_costs_promises_and_escaped_duplicates():
     ]
     assert len(view.findall("details/div/table")) == 2
     assert [entry.text for entry in view.findall("details/section/dl/dd")] == [
-        "K positive_definite",
-        "K hermitian",
+        "K hermitian, K positive_definite",
+        "None",
     ] * 2
     duplicate = view.findtext("ul/li")
     assert repeat.form in duplicate and f"{filename}:1, {filename}:2" in duplicate

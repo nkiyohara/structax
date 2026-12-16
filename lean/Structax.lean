@@ -54,6 +54,7 @@ public import Structax.PolarSVD
 public import Structax.PhiDeriv
 public import Structax.Preconditioning
 public import Structax.Protocols
+public import Structax.PseudoDet
 public import Structax.PushThrough
 public import Structax.PushThroughSplit
 public import Structax.RandNLA
@@ -116,6 +117,7 @@ The modules group theorems by subject.
 * `Structax.Updates`      low-rank updates and block elimination
 * `Structax.Functions`    matrix functions
 * `Structax.Derivatives`  tangents of queries
+* `Structax.PseudoDet`    log pseudo-determinants and singular Gaussian factors
 * `Structax.Schur`        unitary reductions and Sylvester equations
 * `Structax.Estimators`  held-projector control variates
 * `Structax.Krylov`       batched matrix actions and the connection between CG and Lanczos

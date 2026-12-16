@@ -135,13 +135,13 @@ for K in (stx.kron(A, B), stx.einsum("ij,kl->ik|jl", A, B)):
 
 ```text
 stage       |  flops | stored entries | depth
-factor      |  40337 |           7509 |    14
-solve(K, y) | 176349 |          10728 |    47
+factor      |  62985 |          27731 |    46
+solve(K, y) | 176349 |          10726 |    47
 logdet(K)   |    365 |            231 |    25
 checks      | 118165 |          21996 |   127
 stage       |  flops | stored entries | depth
-factor      |  40337 |           7509 |    14
-solve(K, y) | 176349 |          10728 |    47
+factor      |  62985 |          27731 |    46
+solve(K, y) | 176349 |          10726 |    47
 logdet(K)   |    365 |            231 |    25
 checks      | 118165 |          21996 |   127
 ```

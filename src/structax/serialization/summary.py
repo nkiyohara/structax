@@ -4,7 +4,8 @@ from dataclasses import fields, is_dataclass
 from hashlib import sha256
 
 from ..errors import Unsupported
-from ..ir.program import Region
+from ..ir.layout import InputLayout
+from ..ir.program import Program, Region
 from ..kernels.cost import Poly
 from .objectives import selection
 from .operators import _encode, _json, _library_version
@@ -12,7 +13,7 @@ from .operators import _encode, _json, _library_version
 _PLAN_VERSION = 3
 
 
-def program_fingerprint(program, *, layout=None):
+def program_fingerprint(program: Program, *, layout: InputLayout | None = None) -> str:
     """Identify the final SSA and optionally bind its ordered inputs to the query."""
     signature = _program_signature(program)
     if layout is not None:

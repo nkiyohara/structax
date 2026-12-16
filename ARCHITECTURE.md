@@ -128,11 +128,14 @@ be inferred. Keep arrays out of layout metadata.
   distinct keys for forward and empty joint. Keep immutable request metadata
   separate from the shared assembly and validate it on reload.
 * `planner.verification` takes a checker callback. Only an explicit request
-  in `interop.lean` binds the diagonal solve or product obligations. Keep every policy
+  in `interop.lean` binds the diagonal solve, product or Woodbury obligations. Choose
+  the contract from the query alone and prove a Woodbury solve and logdet together.
+  Keep every policy
   through final assembly, including equal-price alternatives, and apply
   resource limits before checking. Rank the shared program with its checks
-  and optionally price the selected reverse work. A rejection advances
-  within the budget. An earlier timeout precludes an optimality claim.
+  and optionally price the selected reverse work. Attempt each distinct final
+  program once. Report runtime checks, work saved by sharing and offline checking
+  apart from the price. A rejection advances within the budget. An earlier timeout precludes an optimality claim.
   Bind evidence to the program, input layout and selected outputs. Keep
   ordinary compilation and caches independent of the verifier.
 * Bind each observed product intermediate to its instruction in the final
@@ -194,7 +197,7 @@ be inferred. Keep arrays out of layout metadata.
   bits. It never takes the test alone as sufficient: the exact entries come
   from `Program.run` on the returned register through `IR.Agrees`, and the
   coefficient and RHS from the original inputs.
-* Preserve the 209 root exports and their order in `test_public_api.py` until
+* Preserve the 211 root exports and their order in `test_public_api.py` until
   a reviewed API change updates the contract. Every detector needs an allowed
   example and a mutation it rejects. Keep old failures distinct from features
   that do not exist yet.
@@ -295,7 +298,7 @@ a timeout and exhausted candidates. Never fall back to ordinary execution.
 
 | Path | Required evidence |
 |---|---|
-| Selection with `lean.plan` | Real NumPy diagonal solves and products. Compare against independent enumeration, reject a cheaper invalid program and refuse an empty feasible set under both objectives. |
+| Selection with `lean.plan` | Real NumPy diagonal solves and products. Compare against independent enumeration, reject a cheaper invalid program and refuse an empty feasible set under both objectives. Under `require="exact"`, apply the same requirements to the Woodbury solve and the shared solve/logdet pairs. |
 | Checking a chosen program | Typed dense actions, a pivoted Woodbury solve, both shared solve/logdet pairs and a 2 × 2 block solve through two shared factorizations. Bind the exact final program, including status, guard and mask for each output. |
 | Conditional numerical bounds | Preserve the solve implications and observed product transfer. Keep repeated uses, cross terms, returned precision, original-system checks and failure isolation. |
 
@@ -305,7 +308,8 @@ acceptance, executable binding, caller premises, runtime evidence, arithmetic,
 error bounds and derivative scope independently. Publish unsupported cases
 with reasons. At the baseline each Woodbury pair passed its dedicated check
 for both outputs. The generic exporter emitted zero complete certificates for
-each pair and the selector did not support the query. Preserve the successful
+each pair and the selector did not support the query. The selector now supports
+both pairs under `require="exact"`. Preserve the successful
 checks and record future improvements on the path that made them.
 
 Track the original query independently of lowering. Preserve input aliases,
@@ -474,6 +478,11 @@ The development version uses a single representation for each extension contract
   differentiation. Keep per-call status and device placement through
   `map_leading`. The PyTorch implementation executes independent lanes
   sequentially when their stopping conditions can differ.
+* Write `Gaussian.from_low_rank(B, mean=mu, rank=r)`. The factor comes first and
+  the mean is a keyword. v0.4.0 took `(mean, factor)`. Both can be 2-D arrays of
+  matching height, so a second positional argument raises `TypeError` and is
+  never reinterpreted. `log_prob` of such a law is now the density on its
+  affine support, where it raised `ValueError` before.
 * A cost model implements `price(cost)`, taking one `ExecutionCost` record.
   Every planning pass rejects negative, nonnumeric and nonfinite prices.
 * Regenerate older saved plans from the original queries. Plan schema 3
@@ -483,13 +492,14 @@ The development version uses a single representation for each extension contract
 
 ### Scope of the five examples
 
-`structax.api.experimental.library` adds the four experimental query and
-method examples. The chain family is independent. These examples exercise
+`structax.api.experimental.library` adds the three experimental query and
+method examples. `log_pdet` has moved to the default library, and the old name
+still imports. The chain family is independent. These examples exercise
 interfaces for the five open feature issues.
 
 | Example | Verified contract | Remaining scope |
 |---|---|---|
-| #5 | `log_pdet(B, rank=r)` describes B Bᴴ. A thin SVD can serve the pseudoinverse too. The fixed-rank variation allows repeated positive singular values. | Distribution support, conditioning and proofs |
+| #5 | `log_pdet(B, rank=r)` describes B Bᴴ and is now a root query with default rules. One thin SVD serves the pseudoinverse and the support projector too. The fixed-rank variation allows repeated positive singular values. `Gaussian.from_low_rank` uses it for densities, conditioning and divergences on an affine support. | Second derivatives, and distances between laws on different supports |
 | #16 | The lazy Hermitian projector selects every eigenvalue in [lo, hi), including complete multiplicities. Its rank is the dimension of the selected subspace. | Separate rank-based selection, gap checks and full projector calculus |
 | #7 | Real dense SPD refinement retains one Cholesky factor. Corrections use at least the requested residual precision and preserve the query output dtype. | General solver policy and precision reports |
 | #12 | `exp_action` returns unweighted exp(t A)b for each time in input order. Compatible requests share one priced Lanczos basis and projected eigensystem. Each time has its own status. A nonzero time requires a resolved invariant subspace. | General approximation bounds, φ-functions and non-Hermitian actions |
