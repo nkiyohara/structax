@@ -1332,6 +1332,89 @@ def test_substitution_with_exponents_matches_a_dense_solve(
     np.testing.assert_allclose(actual, exact, rtol=1e-10)
 
 
+@pytest.mark.parametrize(
+    "factor_dtype, side_dtype",
+    [("f8", "c16"), ("c16", "f8"), ("f4", "f8"), ("f4", "c16"), ("c8", "c16"), ("f8", "f8")],
+)
+@pytest.mark.parametrize("orientation", ORIENTATIONS)
+def test_the_solve_kernel_promotes_its_factors_and_side(orientation, factor_dtype, side_dtype):
+    """The second column needs exponents. JAX traces that solve for every column."""
+    rng = np.random.default_rng(23)
+    for n, lower, upper in (*SHAPES, (1, 0, 0), (5, 0, 2), (5, 2, 0)):
+        bands, offsets = random_bands(rng, n, lower, upper, factor_dtype[0] == "c", factor_dtype)
+        factors, pivots = structured.banded_lu(
+            _pack(stx.banded(bands, offsets), lower, upper), lower=lower, upper=upper
+        )
+        sides = rng.normal(size=(2, n, 2))
+        sides[0, 0, 1] = 1e-300
+        b = (sides[0] + 1j * sides[1] if side_dtype[0] == "c" else sides[0]).astype(side_dtype)
+        options = {"lower": lower, "upper": upper, "orientation": orientation}
+
+        def solution(factors, pivots, b, options=options):
+            zero = 0 * pivots[0]
+            return scaled_band_solve(factors, pivots, zero, b, zero, **options)
+
+        actual = solution(factors, pivots, b)
+        dtype = np.result_type(factor_dtype, side_dtype)
+        exact = structured.banded_lu_solve(
+            factors.astype(dtype), pivots, b.astype(dtype), **options
+        )
+        traced = jax.eval_shape(solution, factors, pivots, b)
+        assert (actual.dtype, traced.dtype, traced.shape) == (dtype, dtype, b.shape)
+        np.testing.assert_allclose(actual, exact, rtol=1e-11, atol=1e-11)
+
+
+def real_band_with_complex_sides(orientation, xp):
+    """Columns of every size for a real band, where the two parts do not depend on each other."""
+    a, b, exact = graded_system(orientation, False, xp)
+    return a, b[:, :3] + 1j * b[:, 3:], exact[:, :3] + 1j * exact[:, 3:]
+
+
+@pytest.mark.parametrize("backend", ["numpy", "jax", "jit", "map"])
+@pytest.mark.parametrize("orientation", ORIENTATIONS)
+def test_a_real_band_solves_complex_sides_of_every_size(orientation, backend):
+    with stx.use_backend("numpy" if backend == "numpy" else "jax"):
+        a, b, exact = real_band_with_complex_sides(orientation, np if backend == "numpy" else jnp)
+
+        def solved(b):
+            answer = stx.results(stx.inv(a) @ b, limits=LIMITS)
+            return answer.value, answer.status
+
+        if backend == "map":
+            value, status = jax.lax.map(solved, jnp.stack((b, -b)))
+            exact = np.stack((exact, -exact))
+        else:
+            value, status = (jax.jit(solved) if backend == "jit" else solved)(b)
+    assert np.all(np.asarray(status) == 0)
+    assert_parts_close(value, exact)
+
+
+@pytest.mark.parametrize("mapped", [False, True])
+def test_derivatives_of_a_real_band_with_a_complex_side(mapped):
+    rng = np.random.default_rng(29)
+    bands, offsets = random_bands(rng, 6, 2, 1)
+    moves, _ = random_bands(rng, 6, 2, 1)
+    b, move, seed = rng.normal(size=(3, 6)) + 1j * rng.normal(size=(3, 6))
+    matrix, change = assembled(bands, offsets), assembled(moves, offsets)
+    bands, moves = (tuple(map(jnp.asarray, x)) for x in (bands, moves))
+
+    def solution(bands, b):
+        return stx.compute(stx.inv(stx.banded(bands, offsets)) @ b, limits=LIMITS)
+
+    def derivatives(b):
+        tangent = jax.jvp(solution, (bands, b), (moves, move))[1]
+        return tangent, jax.vjp(solution, bands, b)[1](jnp.asarray(seed))
+
+    if mapped:
+        tangent, (weights, side) = jax.tree.map(lambda x: x[0], jax.lax.map(derivatives, b[None]))
+    else:
+        tangent, (weights, side) = derivatives(jnp.asarray(b))
+    expected = np.linalg.solve(matrix, move - change @ np.linalg.solve(matrix, b))
+    np.testing.assert_allclose(tangent, expected, rtol=1e-10)
+    paired = sum(np.sum(x * y) for x, y in zip(weights, moves, strict=True)) + np.sum(side * move)
+    np.testing.assert_allclose(paired.real, np.sum(seed * expected).real, rtol=1e-10)
+
+
 def direct_derivatives(backend, xp, transforms):
     """The derivatives of the solve kernel itself along b, with one column for exponents."""
     rng = np.random.default_rng(17)
@@ -1638,6 +1721,24 @@ def test_torch_sides_of_every_size_are_solved_entry_by_entry(orientation):
             answer = stx.results(stx.inv(a) @ b, limits=LIMITS)
         assert (answer.status == 0).all()
         assert_parts_close(answer.value, exact)
+
+
+@pytest.mark.torch
+@pytest.mark.parametrize("orientation", ORIENTATIONS)
+def test_torch_solves_complex_sides_of_a_real_band_in_every_mode(orientation):
+    torch = pytest.importorskip("torch")
+    with stx.use_backend("torch"):
+        a, b, exact = real_band_with_complex_sides(orientation, torch)
+        query = stx.inv(a) @ b
+        plan = stx.plan(query, limits=LIMITS)
+        _, arrays = separate_inputs(query)
+        (compiled, *_), _ = torch.compile(plan._call, backend="eager", fullgraph=True)(*arrays)
+        values = torch.func.vmap(lambda b: stx.compute(stx.inv(a) @ b, limits=LIMITS))(
+            torch.stack((b, -b))
+        )
+        assert_parts_close(stx.compute(query, limits=LIMITS), exact)
+    assert_parts_close(compiled[0] if isinstance(compiled, tuple) else compiled, exact)
+    assert_parts_close(values, np.stack((exact, -exact)))
 
 
 @pytest.mark.torch

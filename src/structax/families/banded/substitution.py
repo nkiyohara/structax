@@ -13,6 +13,7 @@ import numpy as np
 from ...backends import canonical_dtype
 from ...backends.operations import Operations
 from ...kernels import Kernels, composite_kernel
+from ...kernels.declare import inexact
 from ...operators import BandedLU
 from .pivoted import solve_with_exponents
 
@@ -41,7 +42,10 @@ def _flops(factors, pivots, scale, vector, exponent, *, lower, upper, **_):
 
 
 @composite_kernel(
-    result=lambda factors, pivots, scale, vector, exponent, **_: (vector.shape, vector.dtype),
+    result=lambda factors, pivots, scale, vector, exponent, **_: (
+        vector.shape,
+        inexact(factors, vector),
+    ),
     flops=_flops,
     depth=lambda factors, *_, **__: factors.shape[1],
     kernel_class="trsm",
@@ -51,13 +55,14 @@ def scaled_band_solve(
 ):
     """A⁻¹ b for the factors of 2^(−scale) A and the columns b of `vector` · 2^`exponent`.
 
-    `vector` is a matrix in the precision of the factors. `exponent` is zero, or has an
-    entry for each real and imaginary part, of shape (parts, rows, columns). An entry of b
-    may then lie outside the range.
+    `vector` is a matrix. `exponent` is zero, or has an entry for each real and imaginary
+    part, of shape (parts, rows, columns). An entry of b may then lie outside the range.
     """
+    ops, dtype = Operations(backend.kernels), inexact(factors, vector)
+    # Real factors can meet a complex side. Both then need the same parts for each entry.
+    factors, vector = (ops.astype(x, dtype=dtype) for x in (factors, vector))
     if not all(vector.shape):
         return vector
-    ops, dtype = Operations(backend.kernels), canonical_dtype(vector)
     precision = np.finfo(dtype)
     a = BandedLU(factors, pivots, lower, upper, orientation=orientation)
     exponent = exponent - scale

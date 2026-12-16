@@ -283,8 +283,9 @@ def solve_with_exponents(a, mantissa, exponent, ops=k):
     """The solutions of A x = `mantissa` · 2^`exponent`, for a `BandedLU` in any orientation.
 
     The right-hand sides have shape (parts, rows, columns), with one part for real values and
-    two for complex ones. Every entry of the substitutions carries its own exponent, so an
-    entry of x only leaves the range if its value does. The exponent of `a` is not used.
+    two for complex ones, in the dtype of the factors. Every entry of the substitutions
+    carries its own exponent, so an entry of x only leaves the range if its value does. The
+    exponent of `a` is not used.
     A composite kernel passes the routines of its backend as `ops`. PyTorch 2.15 cannot
     compile the lookup of a declared kernel inside a branch.
     """
