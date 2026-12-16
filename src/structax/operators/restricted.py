@@ -29,9 +29,9 @@ class _Restricted:
         return _inexact_kind(dtype) or "real"
 
     def _transform(self, adjoint):
-        a, c = self.coefficient, self.constraints
-        a, c = (a.H, c) if adjoint else (a.T, c.conj())
-        return replace(self, coefficient=a, constraints=c, properties=frozenset())
+        if adjoint:
+            return type(self)(self.coefficient.H, self.constraints, self.rank)
+        return type(self)(self.coefficient.T, self.constraints.conj(), self.rank)
 
 
 @dataclass(frozen=True, repr=False, eq=False)
@@ -51,6 +51,9 @@ class RestrictedInverse(_Restricted, Operator):
     def free(self) -> int:
         """The dimension of the kernel of C."""
         return int(self.shape[0]) - self.rank
+
+    def _transform(self, adjoint):
+        return replace(super()._transform(adjoint), added=self.added)
 
 
 @dataclass(frozen=True, repr=False, eq=False)

@@ -6,7 +6,10 @@ from enum import StrEnum
 
 
 class Guarantee(StrEnum):
-    """Forward agreement, optionally with a conditional bound on successful results."""
+    """What was proved: exact agreement of the program, or a bound on successful results.
+
+    A definite dense or banded solve has a bound alone. Every other bound comes with agreement.
+    """
 
     EXACT = "exact"
     BOUND = "bound"
@@ -20,7 +23,8 @@ class TcbTier(StrEnum):
     INDEPENDENTLY_CHECKED = "IndependentlyChecked"
     """Obligations checked apart from the computation, trusting the runtime checker."""
     KERNEL_REPLAYED = "KernelReplayed"
-    """An individual instance replayed in the Lean kernel. No current checker issues it."""
+    """An individual instance evaluated by the Lean kernel. `DyadicCertificate.replay` issues it.
+    Compiled code, including `native_decide`, never earns this tier."""
 
     @property
     def verified(self) -> bool:

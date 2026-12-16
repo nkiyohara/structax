@@ -174,6 +174,17 @@ def woodbury(a: Inverse, *, choice: LowRankChoice) -> Iterator[Operator]:
     For a diagonal base and an unweighted update X Y, `Structax.IR.Woodbury.sound`
     composes the two arithmetic regions across a pivoted core solve and checks
     the action used for that residual, subject to the local kernel equations.
+
+    A small residual of the middle system bounds no error of the original one
+    (`Structax.ErrorBounds.WoodburyCertificate.core_residual_alone`). For a positive
+    diagonal base A and an update U Uᴴ, the original residual does. The updated matrix is
+    coercive (`Structax.ErrorBounds.WoodburyCertificate.update_coercive`), so one solution
+    exists (`Structax.ErrorBounds.WoodburyCertificate.existsUnique_solution`), and its norm
+    is bounded without its entries
+    (`Structax.ErrorBounds.WoodburyCertificate.update_norm_le`). Both sides of each error
+    follow (`Structax.ErrorBounds.WoodburyCertificate.certifies`), also for the arithmetic
+    regions above (`Structax.ErrorBounds.WoodburyCertificate.coefficient_eq` and
+    `Structax.ErrorBounds.WoodburyCertificate.of_query`).
     """
     base, left, middle, right, weight = weighted_lowrank_parts(a.operand, choice)
     limit = current().dense_entry_limit

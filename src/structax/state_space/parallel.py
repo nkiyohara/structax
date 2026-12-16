@@ -62,16 +62,17 @@ def _combine(left, right, *, limits, rules, verify_residuals):
 
 
 def parallel_filter(data: Observations, update, *, limits, rules, verify_residuals):
-    f, q, h, r, mean, p, y, _, status = data
+    f, q, h, r, mean, p, y, _, status, offset, _ = data
     xp = array_namespace(f)
-    means = xp.concat((mean[None], xp.zeros_like(y[1:, :1]) * mean[None]), axis=0)
+    shifts = xp.zeros_like(y[1:, :1]) * mean[None] if offset is None else offset
+    means = xp.concat((mean[None], shifts), axis=0)
     priors = xp.concat((p[None], q), axis=0)
     transitions = xp.concat((xp.zeros_like(p[None]), f), axis=0)
     hf = h @ transitions
     local = update(means, priors, h, r, y, projected=hf)
     # With S Hermitian, (S⁻¹ H F)ᴴ y is the local information vector.
     weighted = local.projection
-    eta = _mv(_adjoint(weighted), y)
+    eta = _mv(_adjoint(weighted), y if offset is None else y - _mv(h, means))
     information = _adjoint(hf) @ weighted
     gain_hf = priors @ _adjoint(h) @ weighted
     combine = partial(_combine, limits=limits, rules=rules, verify_residuals=verify_residuals)
@@ -80,8 +81,11 @@ def parallel_filter(data: Observations, update, *, limits, rules, verify_residua
     )
     _, filtered, covariances, _, _, codes = k.associative_scan(combine, elements)
     status = xp.maximum(status, xp.max(codes))
-    predicted_mean = xp.concat((mean[None], _mv(f, filtered[:-1])), axis=0)
+    predictions = _mv(f, filtered[:-1])
+    if offset is not None:
+        predictions = predictions + offset
+    predicted_mean = xp.concat((mean[None], predictions), axis=0)
     predicted_cov = xp.concat((p[None], f @ covariances[:-1] @ _adjoint(f) + q), axis=0)
     likelihood = update(predicted_mean, predicted_cov, h, r, y)
     status = xp.maximum(status, xp.max(likelihood.status))
-    return filtered, covariances, likelihood.likelihood_term, status
+    return filtered, covariances, likelihood.likelihood_term, status, predicted_mean, predicted_cov

@@ -10,7 +10,7 @@ from ... import kernels as k
 from ...errors import Unsupported
 from ...ir import Builder, Output, Program, Value
 from ...ir.layout import InputLayout, bind_inputs
-from ._kernel import Factors, Graph, require
+from ._kernel import Factors, Graph, _exact, _sizes, require
 from ._status import Site, status_lowering
 from ._templates import let_body
 from ._tensor import _shape
@@ -30,10 +30,29 @@ def _success(graph: Graph, condition: Value, columns) -> Value:
     require(
         _shape(condition) == columns
         and condition.dtype == np.dtype(bool)
-        and graph.literal(zero, np.dtype("int32")) == 0,
+        and _exact(graph.literal(zero, np.dtype("int32")), 0),
         "status compared to OK",
     )
     return status
+
+
+def _starts_ok(graph: Graph, v: Value, columns: tuple[int, ...]) -> bool:
+    """An initial OK status, for all columns at once or for each one, reports no check."""
+    ins = graph.defs.get(v)
+    if ins is None:
+        return False
+    if ins.op == "constant":
+        require(_exact(graph.literal(v, np.dtype("int32")), 0), "an OK status")
+        return True
+    if ins.op == "zeros":
+        shape = dict(ins.static).get("shape")
+        graph.read(v, "zeros", 0, dtype=np.dtype("int32"), shape=shape)
+        require(
+            _sizes(shape) == _shape(v) in ((), columns) and v.dtype == np.dtype("int32"),
+            "an OK status of its declared shape, with one entry or one for each column",
+        )
+        return True
+    return False
 
 
 @dataclass(frozen=True)
@@ -52,6 +71,8 @@ class ResultGates:
         columns = _shape(self.reported)
 
         def leaves(v: Value) -> list[str]:
+            if _starts_ok(graph, v, columns):
+                return []
             require(
                 _shape(v) in ((), columns)
                 and v.dtype == np.dtype("int32")
@@ -60,7 +81,8 @@ class ResultGates:
             )
             if v in labels:
                 return ["." + labels[v]]
-            if not columns and graph.defs[v].op == "max":
+            ins = graph.defs.get(v)
+            if not columns and ins is not None and ins.op == "max":
                 (scalar,) = graph.read(v, "max", 1)
                 require(scalar is self.final, "a reduction of the final scalar test")
                 return leaves(scalar)
@@ -157,6 +179,15 @@ def _signals(graph: Graph, sites: dict[str, Value], output: ResultGates) -> str:
     for code in guarded.guards[1:]:
         guard = f"(max {guard} {status(code)})"
     return let_body(lines, f"({guard}, {status(reported)}, {status(mask)})")
+
+
+def divisor_test(graph: Graph, divisor: Value, protected: Value, site: Value) -> None:
+    """The site tests each divisor entry, and a failed entry is replaced by one."""
+    with Builder((divisor,), default_dtype=divisor.dtype) as trace:
+        nonzero = k.logical_and(k.isfinite(divisor), k.ne(divisor, 0))
+        safe = k.where(nonzero, divisor, 1)
+        resolved = trace.emit("check", k.all(nonzero), otherwise=2)[0]
+    graph.match(trace, ((safe, protected), (resolved, site)))
 
 
 def verify_positive(trace: Builder, holds: Value) -> Value:

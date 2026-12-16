@@ -317,11 +317,17 @@ class Plan:
             self.rules.bind(self.backend),
             mode=requested_mode(self.rules.mode, "compiled"),
         )
-        return CompiledPlan(
-            self,
-            compile_call(self._call, **kwargs),
-            compile_call(self._batch_records, **kwargs),
-        )
+
+        # A scalar plan can serve different batch layouts. Bind each mapped
+        # pullback before compiler capture, without closing over any tensors.
+        @lru_cache(maxsize=16)
+        def bind(shape, ndims, width, shared):
+            return compile_call(self._bind_batch(shape, ndims, width, shared), **kwargs)
+
+        def batch_call(queries, arrays):
+            return self._batch_records(queries, arrays, bind=bind)
+
+        return CompiledPlan(self, compile_call(self._call, **kwargs), batch_call)
 
     def _primal(self, *arrays):
         """Run the plan: each answer's value, status and diagnostics, then the arrays of
@@ -375,30 +381,25 @@ class Plan:
                 mode=requested_mode(self.rules.mode, "batched"),
             )
 
-    def _batch_records(self, queries, arrays):
+    def _batch_records(self, queries, arrays, *, bind=None):
         # Batch layout belongs to this binding, not the cached scalar plan or
         # checkpoint. Compiled and eager callers both enter here.
         self._validate_batched_target()
         count = prod(queries.shape)
         self._check_batch_work(count)
         width = min(count, getattr(queries, "chunk_size", count))
-        shared = _shared_inputs(queries)
+        if bind is None:
+            bind = self._bind_batch
+        return bind(queries.shape, queries.ndims, width, _shared_inputs(queries))(arrays)
+
+    def _bind_batch(self, shape, ndims, width, shared):
+        count = prod(shape)
         prefix, lanes = _partition(self._program, shared if count else ())
         backend = self.backend
-        fixed = ()
-        if count and prefix.results:
-            inputs = tuple(
-                a.reshape(a.shape[n:])
-                for a, n, keep in zip(arrays, queries.ndims, shared, strict=True)
-                if keep
-            )
-
-            def prepare(*args):
-                return run(prefix, args, backend)[0].value
-
-            fixed = backend.cache_factors(prepare, *inputs).restore()
-
         call = self._mapped_call(lanes, count) if backend.supports_implicit_ad else None
+
+        def prepare(*args):
+            return run(prefix, args, backend)[0].value
 
         def execute(*args):
             if call is not None:
@@ -406,16 +407,23 @@ class Plan:
             outputs = run_batch(lanes, args, backend, count=args[0].shape[0])
             return _records(outputs[: self._root_count])
 
-        records = execute_chunks(
-            backend, execute, arrays, queries.ndims, queries.shape, width, fixed
-        )
-
         def restore(value):
             if isinstance(value, tuple):
                 return tuple(map(restore, value))
-            return value.reshape(queries.shape + tuple(value.shape[1:]))
+            return value.reshape(shape + tuple(value.shape[1:]))
 
-        return restore(records)
+        def evaluate(arrays):
+            fixed = ()
+            if prefix.results:
+                inputs = tuple(
+                    a.reshape(a.shape[n:])
+                    for a, n, keep in zip(arrays, ndims, shared, strict=True)
+                    if keep
+                )
+                fixed = backend.cache_factors(prepare, *inputs).restore()
+            return restore(execute_chunks(backend, execute, arrays, ndims, shape, width, fixed))
+
+        return evaluate
 
     def __call__(self, queries, /, *, errors: Literal["nan", "raise", "warn"] = ...):  # type: ignore[assignment]
         """Return values using the failure policy of `stx.compute`."""

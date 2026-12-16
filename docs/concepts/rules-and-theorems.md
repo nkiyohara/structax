@@ -1,9 +1,9 @@
 # Rules and theorems
 
-Structax has 983 default rules. The 6 automatic
+Structax has 985 default rules. The 6 automatic
 preconditioner proposals are numerical heuristics. The remaining rules cite
-Lean 4 theorems. Of these, 969 cite one of the
-726 theorems in the Structax library under `lean/`, and 8 cite
+Lean 4 theorems. Of these, 971 cite one of the
+812 theorems in the Structax library under `lean/`, and 8 cite
 Mathlib directly. These are reference counts. A lemma may assume the
 property the implementation needs. The library has no `sorry` and
 no new axioms. See
@@ -17,7 +17,7 @@ This page is generated from `structax.default_rules` and the Lean library.
 | `preconditioner` | 6 | Proposes an approximation whose inverse must have an exact plan |
 | `rewrite` | 31 | Offers an equal expression to choose from |
 | `factorization` | 122 | Computes an equal operator of a named form |
-| `reduction` | 471 | Answers a query from smaller queries |
+| `reduction` | 473 | Answers a query from smaller queries |
 | `fact` | 143 | Infers a property |
 | `derivative` | 98 | Gives the cotangent of a query |
 | `tangent` | 95 | Gives the tangent of a query |
@@ -47,7 +47,7 @@ This page is generated from `structax.default_rules` and the Lean library.
 | `Structax.Derivatives` | 26 |
 | `Structax.Diagonal` | 2 |
 | `Structax.Displacement` | 8 |
-| `Structax.ErrorBounds` | 9 |
+| `Structax.ErrorBounds` | 89 |
 | `Structax.Estimators` | 4 |
 | `Structax.ExpClosures` | 10 |
 | `Structax.FactorUpdates` | 4 |
@@ -55,7 +55,7 @@ This page is generated from `structax.default_rules` and the Lean library.
 | `Structax.Hierarchical` | 6 |
 | `Structax.HierarchicalSelected` | 11 |
 | `Structax.Hypergraph` | 13 |
-| `Structax.IR` | 23 |
+| `Structax.IR` | 29 |
 | `Structax.InverseCancellation` | 2 |
 | `Structax.KktHodlr` | 10 |
 | `Structax.Kron` | 1 |
@@ -1349,6 +1349,7 @@ This page is generated from `structax.default_rules` and the Lean library.
 | `restricted_inverse_empty` | reduction | A constraint of rank n leaves no free direction, so X = 0. | `Structax.Constrained.empty_kernel` |
 | `restricted_inverse_grounded` | reduction | X b = (G⁻¹ − T S⁻¹ Tᴴ + Y H⁻¹ Yᴴ) b for the positive definite G = A + E Eᴴ. | `Structax.Constrained.grounded_inverse` |
 | `restricted_inverse_projected` | reduction | X b = P (P A P + γ Q Qᴴ)⁻¹ P b. | `Structax.Constrained.shifted_inverse` |
+| `restricted_logdet_added` | reduction | The same volume for a C whose parts are added in the precision of the result. | `Structax.Closure.through_a_form` |
 | `restricted_logdet_empty` | reduction | The determinant on a zero-dimensional kernel is an empty product. | `Structax.Constrained.empty_kernel` |
 | `restricted_logdet_grounded` | reduction | log det(Zᴴ A Z) = log det G + log det S + log det H, without forming Z. | `Structax.Constrained.grounded_det` |
 | `restricted_logdet_projected` | reduction | log det(Zᴴ A Z) = Σ log λᵢ − r log γ over the eigenvalues of P A P + γ Q Qᴴ. | `Structax.Constrained.shifted_det` |
@@ -1478,6 +1479,12 @@ This page is generated from `structax.default_rules` and the Lean library.
 | Rule | Kind | Statement | Lean theorem |
 |---|---|---|---|
 | `sample_precision` | reduction | If b has covariance P, then x = P⁻¹ b has covariance P⁻¹ for positive definite P. | `Structax.SamplingLsq.perturb_and_map` |
+
+## `structax.generic.scalar`
+
+| Rule | Kind | Statement | Lean theorem |
+|---|---|---|---|
+| `logdet_ratio` | reduction | For B = L Lᴴ positive definite and W = L⁻¹ U, log det(B + U Uᴴ) − log det B = log det(I + Wᴴ W). | `Structax.Updates.logdet_update` |
 
 ## `structax.generic.schur`
 

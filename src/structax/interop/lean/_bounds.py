@@ -1,16 +1,21 @@
 """Discharge diagonal error bounds using the original operands and returned bits."""
 
+from collections.abc import Callable
 from dataclasses import dataclass, field
 from fractions import Fraction
 from math import prod
-from typing import Any, Literal
+from typing import Any, Literal, TypeVar
 
 import numpy as np
 
 from ...checks import solve_tolerance
 from ...result import Diagnostics, Result, Status
+from ._budgets import SolveErrors
 from ._enclosures import Enclosure
 from ._guarantees import TcbTier
+from ._rationals import _finite, _fractions, _squared_norm, _sum
+
+Bound = TypeVar("Bound")
 
 # Python evaluates the premises on the returned bits. Lean proved the implication.
 _TIER = TcbTier.INDEPENDENTLY_CHECKED
@@ -136,15 +141,21 @@ class VerifiedRun:
     """Results and independently checked bounds from one execution.
 
     Both tuples follow query order, including for a single root. An unselected
-    output has no bounds. A solve has one entry per RHS column.
-    A diagonal product has one entry for its entire vector. A failed status
-    always has None in the corresponding entry. The fingerprint identifies the checked
-    program. The evidence describes the returned arrays before user mutation.
+    output has no bounds. A solve has one entry per RHS column, a `ColumnBounds` for a
+    diagonal coefficient and a `SolveErrors` for a positive diagonal plus a Gram.
+    A diagonal product has one entry for its entire vector. A tensor contraction beside a
+    structured solve has the enclosure of its 2-norm error for each column, and that solve
+    has `SolveErrors`. A failed status always has None in the corresponding entry.
+    The fingerprint identifies the checked program. The evidence describes the returned
+    arrays before user mutation.
     An output checked only for exact agreement has no bounds either.
+    A dense or banded positive definite solve has a `SolveErrors` for each column.
     """
 
     results: tuple[Result[Any], ...]
-    bounds: tuple[tuple[ColumnBounds | ProductBound | None, ...] | None, ...]
+    bounds: tuple[
+        tuple[ColumnBounds | ProductBound | SolveErrors | Enclosure | None, ...] | None, ...
+    ]
     fingerprint: str
 
     @property
@@ -158,21 +169,6 @@ class VerifiedRun:
             None if entries is None else tuple(b is not None for b in entries)
             for entries in self.bounds
         )
-
-
-def _fractions(values: np.ndarray) -> tuple[Fraction, ...]:
-    return tuple(Fraction(float(x)) for x in values)
-
-
-def _sum(values: list[Fraction]) -> Fraction:
-    """Add in pairs. Unrelated denominators would otherwise accumulate in every step."""
-    while len(values) > 1:
-        values = [sum(values[i : i + 2], Fraction()) for i in range(0, len(values), 2)]
-    return values[0] if values else Fraction()
-
-
-def _squared_norm(values: tuple[Fraction, ...]) -> Fraction:
-    return sum((x * x for x in values), Fraction())
 
 
 @dataclass(frozen=True, slots=True)
@@ -191,8 +187,8 @@ class Diagonal:
         factors = {}
         for slot in {i for group in uses for i in group}:
             values = inputs[slot]
-            if np.isfinite(values).all() and np.all(values != 0):
-                factors[slot] = _fractions(values)
+            if _finite(values) and all(entries := _fractions(values)):
+                factors[slot] = entries
         operators: dict[tuple[int, ...], Diagonal | None] = {}
         for slots in uses:
             if any(i not in factors for i in slots):
@@ -212,7 +208,7 @@ class Diagonal:
 
     def check(self, slot: int, j: int, rhs: np.ndarray, answer: np.ndarray) -> ColumnBounds | None:
         """Evaluate ErrorBounds.accepted without a rounded square root."""
-        if not np.isfinite(rhs).all() or not np.isfinite(answer).all():
+        if not _finite(rhs) or not _finite(answer):
             return None
         x, b = _fractions(answer), _fractions(rhs)
         rows = tuple(zip(self.entries, x, b, strict=True))
@@ -244,37 +240,47 @@ class Diagonal:
         )
 
 
-def validate(diagonal: Diagonal | None, rhs_slot: int, b: np.ndarray, record):
-    """Never upgrade a failed status or publish a bound on a rejected column."""
+def validate(diagonal: Diagonal | None, rhs_slot: int, b: np.ndarray, record: Any):
+    """Check each successful column of a diagonal solve."""
+
+    def certify(value: np.ndarray) -> tuple[ColumnBounds | None, ...]:
+        if diagonal is None:
+            return (None,) * b.shape[1]
+        return tuple(diagonal.check(rhs_slot, j, b[:, j], value[:, j]) for j in range(b.shape[1]))
+
+    return publish(record, b.shape, b.dtype, certify)
+
+
+def publish(
+    record: Any,
+    shape: tuple[int, ...],
+    dtype: np.dtype,
+    certify: Callable[[np.ndarray], tuple[Bound | None, ...]],
+) -> tuple[Result[Any], tuple[Bound | None, ...]]:
+    """Never upgrade a failed status or publish a bound on a rejected column.
+
+    `record` is an `Output` of one execution, with arrays in place of registers. `certify`
+    sees the returned matrix and gives the evidence of each column, or None.
+    """
     value, status = record.value.copy(), record.status.copy()
     if (
-        value.shape != b.shape
-        or status.shape != b.shape[1:]
-        or value.dtype != b.dtype
+        value.shape != shape
+        or status.shape != shape[1:]
+        or value.dtype != dtype
         or status.dtype != np.dtype("int32")
     ):
         raise ValueError("Unexpected checked solve output type or shape")
-    bounds: list[ColumnBounds | None] = []
-    for j, code in enumerate(status):
-        bound = None
-        if code == Status.OK:
-            if diagonal is not None:
-                bound = diagonal.check(rhs_slot, j, b[:, j], value[:, j])
-            if bound is None:
-                status[j] = Status.UNRESOLVED
-        bounds.append(bound)
+    bounds = tuple(
+        bound if code == Status.OK else None
+        for bound, code in zip(certify(value), status, strict=True)
+    )
+    for j, bound in enumerate(bounds):
+        if bound is None and status[j] == Status.OK:
+            status[j] = Status.UNRESOLVED
     value[:, status != Status.OK] = np.nan
     rejected = (record.status == Status.OK) & (status != Status.OK)
-    metrics = {name: np.where(rejected, np.nan, metric) for name, metric in record.diagnostics}
-    result = Result(
-        value,
-        status,
-        Diagnostics(
-            backward_error=metrics["backward_error"],
-            residual_norm=metrics["residual_norm"],
-            rhs_norm=metrics["rhs_norm"],
-        ),
-        _masked=True,
-        status_axes=("column",),
-    )
-    return result, tuple(bounds)
+    metrics: dict[str, Any] = {
+        name: np.where(rejected, np.nan, metric) for name, metric in record.diagnostics
+    }
+    result = Result(value, status, Diagnostics(**metrics), _masked=True, status_axes=("column",))
+    return result, bounds
