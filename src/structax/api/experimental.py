@@ -9,15 +9,13 @@ from ..functions.extensions import (
     exp_action as exp_action,
 )
 from ..functions.extensions import (
-    log_pdet as log_pdet,
-)
-from ..functions.extensions import (
     spectral_projector as spectral_projector,
 )
 from ..limits import Limits
 from ..methods import IterativeRefinement as IterativeRefinement
 from ..planner.differentiate import Objective, objective
 from ..planner.structure import separate_inputs
+from ..queries import log_pdet as log_pdet
 from ..rules.library import Library, select
 from .defaults import default_library, default_rules
 from .entry import _static_plan

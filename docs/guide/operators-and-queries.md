@@ -658,6 +658,7 @@ diagnostics instead of the bare array; see
 | `inv(A) @ b`, `solve(A, b)`, `lstsq(A, b)` | $A^{-1} b$; minimum-norm least squares $A^{+} b$ |
 | `compatible_solve(A, b, kernel=N)` | The solution of $A x = b$ with $N^{\mathsf H} x = 0$, for Hermitian $A$ with kernel basis $N$ |
 | `logdet(A)`, `logabsdet(A)`, `slogdet(A)` | $\log\det A$; $\log\lvert\det A\rvert$; phase and $\log\lvert\det A\rvert$ |
+| `log_pdet(B, rank=r)` | The log pseudo-determinant of $B B^{\mathsf H}$ for a factor $B$ of exact rank $r$ |
 | `diagonal(A)`, `trace(A)` | Diagonal and trace of any expression, such as `diagonal(inv(K))` |
 | `dense_entries(A)`, `entries(A, rows, cols)` | All entries of $A$, within the plan's limits; selected entries |
 | `quadratic_form(A, b)` | $b^{\mathsf H} A b$, such as `quadratic_form(inv(K), y)` |

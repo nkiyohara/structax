@@ -23,6 +23,7 @@ Guide → [Operators and queries](../guide/operators-and-queries.md) ·
 | [`diagonal`](#structax.diagonal)`(A, offset=0)`, [`trace`](#structax.trace)`(A)` | A diagonal of $A$; $\operatorname{tr} A$ |
 | [`logdet`](#structax.logdet)`(A)` | $\log\det A$ for positive definite $A$ |
 | [`logabsdet`](#structax.logabsdet)`(A)`, [`slogdet`](#structax.slogdet)`(A)` | $\log\lvert\det A\rvert$; the phase and $\log\lvert\det A\rvert$ |
+| [`log_pdet`](#structax.log_pdet)`(B, rank=r)` | $\log \operatorname{pdet}(B B^{\mathsf H})$, the sum of the logs of its $r$ nonzero eigenvalues |
 | [`det_polynomial`](#structax.det_polynomial)`(A, degree)` | Coefficients $e_0, \ldots, e_d$ of $\det(I + tA)$ |
 | [`norm`](#structax.norm)`(A, ord="fro")` | $\lVert A \rVert_F$ or $\lVert A \rVert_2$ |
 | [`cond`](#structax.cond)`(A)`, [`rcond`](#structax.rcond)`(A)` | $\kappa_2(A)$, or $\kappa_1(A)$ with `HagerHigham`; its reciprocal |
@@ -120,6 +121,11 @@ choose an approximate method when no exact one fits.
       show_root_full_path: false
 
 ::: structax.slogdet
+    options:
+      heading_level: 3
+      show_root_full_path: false
+
+::: structax.log_pdet
     options:
       heading_level: 3
       show_root_full_path: false
