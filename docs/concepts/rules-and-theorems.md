@@ -1,9 +1,9 @@
 # Rules and theorems
 
-Structax has 958 default rules. The 6 automatic
+Structax has 970 default rules. The 6 automatic
 preconditioner proposals are numerical heuristics. The remaining rules cite
-Lean 4 theorems. Of these, 944 cite one of the
-793 theorems in the Structax library under `lean/`, and 8 cite
+Lean 4 theorems. Of these, 956 cite one of the
+799 theorems in the Structax library under `lean/`, and 8 cite
 Mathlib directly. These are reference counts. A lemma may assume the
 property the implementation needs. The library has no `sorry` and
 no new axioms. See
@@ -17,10 +17,10 @@ This page is generated from `structax.default_rules` and the Lean library.
 | `preconditioner` | 6 | Proposes an approximation whose inverse must have an exact plan |
 | `rewrite` | 31 | Offers an equal expression to choose from |
 | `factorization` | 122 | Computes an equal operator of a named form |
-| `reduction` | 454 | Answers a query from smaller queries |
+| `reduction` | 458 | Answers a query from smaller queries |
 | `fact` | 139 | Infers a property |
-| `derivative` | 96 | Gives the cotangent of a query |
-| `tangent` | 93 | Gives the tangent of a query |
+| `derivative` | 100 | Gives the cotangent of a query |
+| `tangent` | 97 | Gives the tangent of a query |
 
 ## Lean modules
 
@@ -63,6 +63,7 @@ This page is generated from `structax.default_rules` and the Lean library.
 | `Structax.Krylov` | 6 |
 | `Structax.KrylovSolvers` | 8 |
 | `Structax.LTI` | 6 |
+| `Structax.MatrixPencils` | 6 |
 | `Structax.MatrixScaling` | 3 |
 | `Structax.OneSidedSchur` | 2 |
 | `Structax.PhiDeriv` | 4 |
@@ -1059,6 +1060,19 @@ This page is generated from `structax.default_rules` and the Lean library.
 | `augmented_phi_action` | reduction | Evaluate the φ-sum by a Taylor action of a block augmentation with a nilpotent shift. | `Structax.SpectralExtra.phi_power` |
 | `phi_action_tangent` | tangent | Differentiate φ actions through the exact upper triangular Fréchet identity. | `Structax.PhiDeriv.phi_frechet` |
 
+## `structax.functions.pencil_derivatives`
+
+| Rule | Kind | Statement | Lean theorem |
+|---|---|---|---|
+| `homogeneous_eigenpairs_pullback` | derivative | Transpose the projective eigenpair variation in the real inner product. | `Structax.MatrixPencils.homogeneous_velocity` |
+| `homogeneous_eigenvalues_pullback` | derivative | Transpose the variation of (α, β) with the held eigenvectors. | `Structax.MatrixPencils.homogeneous_velocity` |
+| `metric_eigenpairs_pullback` | derivative | Transpose the metric eigenpair variation in the real inner product. | `Structax.MatrixPencils.metric_velocity` |
+| `metric_eigenvalues_pullback` | derivative | Transpose dλ = wᴴ (dK − λ dM) v with the held eigenvectors. | `Structax.MatrixPencils.metric_velocity` |
+| `homogeneous_eigenpairs_tangent` | tangent | Differentiate β A v = α B v, also at an infinite eigenvalue. | `Structax.MatrixPencils.homogeneous_velocity` |
+| `homogeneous_eigenvalues_tangent` | tangent | Differentiate (α, β) with the held eigenvectors. | `Structax.MatrixPencils.homogeneous_velocity` |
+| `metric_eigenpairs_tangent` | tangent | Differentiate K v = λ M v and vᴴ M v = 1 together. | `Structax.MatrixPencils.metric_velocity` |
+| `metric_eigenvalues_tangent` | tangent | dλ = wᴴ (dK − λ dM) v for the left eigenvector w with wᴴ M v = 1. | `Structax.MatrixPencils.metric_velocity` |
+
 ## `structax.functions.pencils`
 
 | Rule | Kind | Statement | Lean theorem |
@@ -1066,8 +1080,12 @@ This page is generated from `structax.default_rules` and the Lean library.
 | `dense_qz` | reduction | Check both QZ reconstructions, triangularity and both unitary bases. | `Structax.CompatibleQZ.qz_reconstruction` |
 | `diagonal_pencil_eigenpairs` | reduction | The stored homogeneous diagonal pairs already have coordinate eigenvectors. | `Structax.CompatibleQZ.diagonal_eigenpairs` |
 | `diagonal_qz` | reduction | A diagonal pencil is already in triangular coordinates. | `Structax.CompatibleQZ.diagonal_qz` |
-| `homogeneous_eigenpairs` | reduction | Check β A v − α B v on the original operators, including infinite roots. | `Structax.CompatibleQZ.pencil` |
+| `homogeneous_eigenpairs` | reduction | Certify one nonsingular member, then check β A v = α B v on the original pencil. | `Structax.MatrixPencils.homogeneous_eigenpairs` |
+| `homogeneous_eigenvalues` | reduction | The eigenvectors fix the scale of each pair and serve its derivative. | `Structax.MatrixPencils.homogeneous_eigenpairs` |
 | `metric_eigenpairs` | reduction | Whiten with the structured metric factor, then back-solve for right eigenvectors. | `Structax.CompatibleQZ.metric` |
+| `metric_eigenvalues` | reduction | The eigenvalues of a definite pencil come with its checked eigenvectors. | `Structax.CompatibleQZ.metric` |
+| `triangular_qz` | reduction | Two triangles of one orientation need only a reversal and the phases of B. | `Structax.MatrixPencils.triangular_qz` |
+| `unitary_metric_qz` | reduction | For unitary B, the Schur form Bᴴ A = Z S Zᴴ gives A = (B Z) S Zᴴ and B = (B Z) Zᴴ. | `Structax.MatrixPencils.unitary_metric` |
 
 ## `structax.functions.polar_wy`
 

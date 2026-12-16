@@ -24,8 +24,17 @@ from .eigen import (
     lobpcg_eigenpairs,
 )
 from .krylov import project_arnoldi, project_lanczos
-from .queries import Eigenpairs, End, KrylovProjection, SingularTriplets
+from .queries import (
+    Eigenpairs,
+    End,
+    KrylovProjection,
+    MetricEigenvalues,
+    PencilEigenpairs,
+    PencilEigenvalues,
+    SingularTriplets,
+)
 from .queries import eigenpairs as eigenpairs
+from .queries import eigvals as eigvals
 from .queries import krylov_projection as krylov_projection
 from .queries import singular_triplets as singular_triplets
 from .svd import (
@@ -65,4 +74,12 @@ rules = (
 
 register_kinds()
 
-__all__ = ["End", "Eigenpairs", "SingularTriplets", "KrylovProjection"]
+__all__ = [
+    "End",
+    "Eigenpairs",
+    "SingularTriplets",
+    "KrylovProjection",
+    "MetricEigenvalues",
+    "PencilEigenpairs",
+    "PencilEigenvalues",
+]

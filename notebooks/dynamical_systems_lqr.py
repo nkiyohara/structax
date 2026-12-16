@@ -116,8 +116,9 @@ for i, value in enumerate(lam[order], start=1):
 # The eigenvalues are the diagonal ratios of a generalized Schur form. `stx.generalized_schur`
 # returns the complex QZ decomposition $A = QSZ^\mathsf{H}$, $E = QTZ^\mathsf{H}$ with
 # $S, T$ upper triangular and $Q, Z$ unitary, and checks both reconstructions before it
-# answers. Both pencil queries run through LAPACK on the CPU and have no derivative
-# rules.
+# answers. Both pencil queries run through LAPACK on the CPU. The eigenvalues and
+# eigenvectors are differentiable where the eigenvalues are separated. The Schur factors
+# are not unique and have no derivative rules.
 
 
 # %%

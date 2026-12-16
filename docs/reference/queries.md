@@ -32,9 +32,10 @@ Guide → [Operators and queries](../guide/operators-and-queries.md) ·
 | [`sample`](#structax.sample)`(A, key, num_samples=None)` | Draws $S z$ from $\mathcal N(0, A)$ |
 | [`eigvals`](#structax.eigvals)`(A, k=None)`, [`svdvals`](#structax.svdvals)`(A, k=None)` | Eigenvalues; singular values in decreasing order |
 | [`eigenpairs`](#structax.eigenpairs)`(A, metric=M)` | $(\Lambda, V)$ with $A V = M V \Lambda$, unit $M$-norm columns |
+| [`eigvals`](#structax.eigvals), [`eigenpairs`](#structax.eigenpairs)`(A, metric=B, homogeneous=True)` | $(\alpha, \beta)$, and $V$, with $\beta A v = \alpha B v$ for any square $B$. $\beta = 0$ is an infinite eigenvalue |
 | [`singular_triplets`](#structax.singular_triplets)`(A, left_metric=M, right_metric=N)` | $(U, \sigma, V)$ with $A V = U \Sigma$ and $U^{\mathsf H} M U = V^{\mathsf H} N V = I$ |
-| [`generalized_schur`](#structax.generalized_schur)`(A, B)` | $A = Q S Z^{\mathsf H}$, $B = Q T Z^{\mathsf H}$ with $S, T$ triangular (QZ) |
-| [`generalized_eigenpairs`](#structax.generalized_eigenpairs)`(A, B)` | $((\alpha, \beta), V)$ with $\beta A v = \alpha B v$ |
+| [`generalized_schur`](#structax.generalized_schur)`(A, metric=B)` | $A = Q S Z^{\mathsf H}$, $B = Q T Z^{\mathsf H}$ with $S, T$ triangular (QZ) |
+| [`generalized_eigenpairs`](#structax.generalized_eigenpairs)`(A, B)` | The same as `eigenpairs(A, metric=B, homogeneous=True)` |
 | [`principal_angles`](#structax.principal_angles)`(U, V)` | Angles $\theta_i = \arccos \sigma_i(U^{\mathsf H} V)$ in $[0, \pi/2]$ |
 | [`krylov_projection`](#structax.krylov_projection)`(A, b, method=)` | $(Q, H, r)$ with $A Q = Q H + r e_k^{\mathsf H}$ |
 | [`update_cholesky`](#structax.factor_updates.update_cholesky), [`downdate_cholesky`](#structax.factor_updates.downdate_cholesky) | $A \pm U U^{\mathsf H}$ from a saved Cholesky factor |
