@@ -1095,6 +1095,214 @@ def test_a_program_with_exchanged_substitutions_is_refused(torch, tmp_path, kind
     _refuse_exchange(document, path, *pair)
 
 
+def _content(document, value):
+    """A saved value with its references resolved, to compare records by meaning."""
+    if isinstance(value, dict):
+        if set(value) == {"ref"}:
+            return _content(document, document["payload"]["objects"][value["ref"]])
+        return {k: _content(document, v) for k, v in value.items()}
+    return [_content(document, v) for v in value] if isinstance(value, list) else value
+
+
+def _instructions(document, op):
+    """Every record of a kernel: the bodies of the candidates and the program."""
+    found = [r["fields"] for r in _records(document, "Instruction")]
+    return [fields for fields in found if fields["op"] in (op, {"kernel": op})]
+
+
+def _change_statics(document, op, change):
+    """Give each static record of a kernel its replacement, wherever it is used."""
+    count = 0
+    for fields in _instructions(document, op):
+        static = change(fields["static"])
+        count += static != fields["static"]
+        fields["static"] = static
+    # A change of only the candidate or only the program is another control.
+    assert count >= 2
+
+
+def _refuse_consistent_change(document, path):
+    _rewrite(document, path)
+    with pytest.raises(ValueError, match="do not follow from its operator|does not match|belongs"):
+        stx.serialization.load_plan(path)
+
+
+def _plain_load(query, path):
+    """Save and load without a change, so that only a later change can be refused."""
+    document = _save(query, path)
+    expected = stx.plan(query, limits=LIMITS, verify_residuals=False)(query)
+    for value, reference in zip(stx.serialization.load_plan(path)(query), expected, strict=True):
+        assert (value == reference).all()
+    return document
+
+
+@pytest.mark.torch
+@pytest.mark.parametrize("change", ["two backward", "two forward", "both exchanged"])
+@pytest.mark.parametrize("kind", PROPERTIES)
+def test_a_direction_changed_in_the_rules_and_the_program_is_refused(torch, tmp_path, kind, change):
+    """The candidates and the program agree on the wrong direction of a substitution."""
+    query = tuple(_shared_values(torch, kind)[:1])
+    path = tmp_path / "plan.json"
+    document = _plain_load(query, path)
+    forward, backward = (
+        fields["static"] for fields in _program_uses(document, "_sparse_substitute")
+    )
+    names = [_content(document, static) for static in (forward, backward)]
+    assert names[0] != names[1]
+    swaps = {
+        "two backward": (backward, backward),
+        "two forward": (forward, forward),
+        "both exchanged": (backward, forward),
+    }[change]
+    _change_statics(
+        document,
+        "_sparse_substitute",
+        lambda static: swaps[names.index(_content(document, static))],
+    )
+    _refuse_consistent_change(document, path)
+
+
+def _set_option(document, name, change):
+    """Replace one static option of a kernel, and keep the others."""
+    objects = document["payload"]["objects"]
+
+    def changed(static):
+        items = []
+        for ref in objects[static["ref"]]["items"]:
+            key, value = objects[ref["ref"]]["items"]
+            if key == name:
+                ref = _append(document, {"container": "tuple", "items": [key, change(value)]})
+            items.append(ref)
+        return _append(document, {"container": "tuple", "items": items})
+
+    return changed
+
+
+@pytest.mark.torch
+@pytest.mark.parametrize(
+    ("op", "option", "change"),
+    [
+        ("_sparse_substitute", "unit", lambda v: not v),
+        ("_sparse_eliminate", "kind", lambda v: "ldlt" if v == "cholesky" else "cholesky"),
+        ("_sparse_eliminate", "work", lambda v: v + 1),
+        ("_sparse_eliminate", "depth", lambda v: v + 1),
+        ("_sparse_selected", "unit", lambda v: not v),
+        ("_sparse_selected", "work", lambda v: v + 1),
+        ("_sparse_selected", "depth", lambda v: v + 1),
+    ],
+)
+@pytest.mark.parametrize("kind", PROPERTIES)
+def test_an_option_changed_in_the_rules_and_the_program_is_refused(
+    torch, tmp_path, kind, op, option, change
+):
+    a = _operator(kind, *_compile_case(torch, _PATTERNS["path"]), 5)
+    b = torch.arange(1.0, 6.0, dtype=torch.float64)
+    query = stx.solve(a, b), stx.diagonal(stx.inv(a))
+    path = tmp_path / "plan.json"
+    document = _plain_load(query, path)
+    _change_statics(document, op, _set_option(document, option, change))
+    _refuse_consistent_change(document, path)
+
+
+@pytest.mark.torch
+@pytest.mark.parametrize("kind", PROPERTIES)
+def test_indices_changed_in_the_rules_and_the_program_are_refused(torch, tmp_path, kind):
+    """The vectors that place the entries and the permutations are not free either."""
+    a = _operator(kind, *_compile_case(torch, _PATTERNS["star"]), 5)
+    query = (stx.solve(a, torch.arange(1.0, 6.0, dtype=torch.float64)),)
+    path = tmp_path / "plan.json"
+    reference = _plain_load(query, path)
+    vectors = {
+        json.dumps(_content(reference, fields["static"]))
+        for fields in _instructions(reference, "_sparse_indices")
+    }
+    assert vectors
+    for vector in vectors:
+        document = json.loads(json.dumps(reference))
+
+        def rotated(value, document=document):
+            items = document["payload"]["objects"][value["ref"]]["items"]
+            return _append(document, {"container": "tuple", "items": [*items[1:], items[0]]})
+
+        change = _set_option(document, "positions", rotated)
+        uses = [
+            fields
+            for fields in _instructions(document, "_sparse_indices")
+            if json.dumps(_content(document, fields["static"])) == vector
+        ]
+        assert len(uses) >= 2
+        for fields in uses:
+            fields["static"] = change(fields["static"])
+        _refuse_consistent_change(document, path)
+
+
+def _complex_solve(torch, kind):
+    values, rows, cols = _compile_case(torch, _PATTERNS["star"])
+    # Opposite imaginary parts keep the matrix Hermitian.
+    sign = torch.tensor([0.0] * 5 + [1.0] * 4 + [-1.0] * 4, dtype=torch.float64)
+    a = _operator(kind, torch.complex(values, 0.5 * sign), rows, cols, 5)
+    b = torch.arange(1.0, 6.0, dtype=torch.float64)
+    operator = stx.inv(a).H if kind == "lu" else stx.inv(a)
+    return (stx.apply(operator, b + 1j * b.flip(0)),)
+
+
+@pytest.mark.torch
+@pytest.mark.parametrize("kind", PROPERTIES)
+def test_a_conjugation_changed_in_the_rules_and_the_program_is_refused(torch, tmp_path, kind):
+    """The backward solve reads the conjugated factor. Negation has the same signature."""
+    path = tmp_path / "plan.json"
+    document = _plain_load(_complex_solve(torch, kind), path)
+    uses = _instructions(document, "conj")
+    assert len(uses) >= 2
+    for fields in uses:
+        fields["op"] = {"kernel": "neg"} if isinstance(fields["op"], dict) else "neg"
+    _refuse_consistent_change(document, path)
+
+
+@pytest.mark.torch
+@pytest.mark.parametrize("kind", PROPERTIES)
+def test_a_permutation_reversed_in_the_rules_and_the_program_is_refused(torch, tmp_path, kind):
+    """Reading the operand of an inverse order applies the permutation the other way."""
+    op = "inverse_permutation"
+    path = tmp_path / "plan.json"
+    document = _plain_load(_complex_solve(torch, kind), path)
+    objects = document["payload"]["objects"]
+    skipped, dropped = {}, []
+    for fields in _instructions(document, op):
+        (source,) = objects[fields["inputs"]["ref"]]["items"]
+        (output,) = objects[fields["outputs"]["ref"]]["items"]
+        skipped[output["ref"]] = source
+        dropped.append(next(i for i, r in enumerate(objects) if r.get("fields") is fields))
+    count = 0
+    for fields in [r["fields"] for r in _records(document, "Instruction")]:
+        items = objects[fields["inputs"]["ref"]]["items"]
+        changed = [skipped.get(v.get("ref"), v) if isinstance(v, dict) else v for v in items]
+        if changed != items:
+            count += 1
+            fields["inputs"] = _append(document, {"container": "tuple", "items": changed})
+    assert count >= 2
+    # An instruction that nothing reads would be the only trace of the change.
+    for record in objects:
+        if record.get("container") == "tuple":
+            record["items"] = [
+                v for v in record["items"] if not (isinstance(v, dict) and v.get("ref") in dropped)
+            ]
+    _refuse_consistent_change(document, path)
+
+
+@pytest.mark.parametrize("kind", PROPERTIES)
+def test_a_direction_changed_in_a_plan_without_schedules_is_refused(tmp_path, kind):
+    """NumPy reads its indices from vectors, and the same option gives the direction."""
+    rows, cols = [0, 1, 2, 1, 2, 0, 1], [0, 1, 2, 0, 1, 1, 2]
+    values = np.array([4.0, 5.0, 6.0, -1.0, -1.5, -1.0, -1.5])
+    a = _operator(kind, values, rows, cols, 3)
+    query = (stx.solve(a, np.arange(1.0, 4.0)),)
+    path = tmp_path / "plan.json"
+    document = _plain_load(query, path)
+    _change_statics(document, "_sparse_substitute", _set_option(document, "lower", lambda v: not v))
+    _refuse_consistent_change(document, path)
+
+
 @pytest.mark.torch
 def test_plans_with_assembled_and_supplied_patterns_survive_validation(torch, tmp_path):
     """Patterns that no input holds: sums, products, QR factors and supplied triangles."""
@@ -1128,6 +1336,21 @@ def test_plans_with_assembled_and_supplied_patterns_survive_validation(torch, tm
         expected, actual = plan(query), loaded(query)
         for x, y in zip(jax.tree.leaves(actual), jax.tree.leaves(expected), strict=True):
             assert torch.equal(x, y), name
+
+
+@pytest.mark.torch
+@pytest.mark.parametrize("kind", PROPERTIES)
+def test_a_plan_with_a_wider_working_precision_survives_validation(torch, tmp_path, kind):
+    """The rules see float64 operators, while the saved query keeps its float32 arrays."""
+    values, rows, cols = _compile_case(torch, _PATTERNS["path"])
+    a = _operator(kind, values.float(), rows, cols, 5)
+    query = stx.solve(a, torch.arange(1.0, 6.0, dtype=torch.float32)), stx.logabsdet(a)
+    limits = stx.Limits(max_dense_entries=0, working_dtype="float64")
+    plan = stx.plan(query, limits=limits)
+    path = tmp_path / "plan.json"
+    stx.serialization.save_plan(plan, path)
+    for value, reference in zip(stx.serialization.load_plan(path)(query), plan(query), strict=True):
+        assert value.dtype == torch.float32 and torch.equal(value, reference)
 
 
 # Derivatives and transforms.

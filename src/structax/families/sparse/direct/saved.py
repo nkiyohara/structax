@@ -6,8 +6,9 @@ structure, so a schedule for another pattern would give a wrong answer. Repeat t
 symbolic analysis and compare.
 
 Two matrices of one plan can have patterns of equal size and even share one array of
-values, so neither sizes nor program inputs tell their schedules apart. Each schedule is
-therefore compared with the operator of the selected rule that asked for it.
+values, and the two directions of a solve differ only in their options. The saved
+instructions therefore prove nothing about each other. Each one is derived again from the
+operator of the selected rule that emitted it.
 """
 
 from collections import Counter
@@ -16,9 +17,21 @@ from itertools import accumulate
 
 from ....errors import Unsupported
 from ....ir import Instruction
+from ....ir.program import instructions
 from .analysis import SparseTriangular, StaticSparse, _inverse_order, _pattern, analyze_sparse
-from .factor import _ldlt_analysis, _lu_pattern, _SparsePermutation, _substitution_pattern
+from .factor import (
+    SparseQR,
+    _ldlt_analysis,
+    _lu_pattern,
+    _SparsePermutation,
+    _substitution_pattern,
+)
+from .kernels import KERNELS
 from .selected_inverse import _SelectedSparseTriangular
+
+_KERNELS = frozenset(KERNELS.specs)
+_RECURRENCES = _KERNELS - {"_sparse_indices"}
+_OPERATORS = StaticSparse, SparseTriangular, SparseQR, _SparsePermutation
 
 
 def _walk(value, kinds):
@@ -114,43 +127,55 @@ class _Patterns:
         return self._selects(key)
 
 
-def _scheduled(body):
-    """The instructions with a level schedule, also those inside loops."""
-    for instruction in body:
-        if "schedule" in dict(instruction.static):
+def _recurrences(body):
+    """The instructions that run over a symbolic pattern, also those inside loops."""
+    for instruction in instructions(body):
+        if instruction.op in _RECURRENCES:
             yield instruction
-        for block in instruction.blocks():
-            yield from _scheduled(block.body)
 
 
-def _check_schedules(assembled, patterns, reproduces):
-    """Bind every schedule to the operator of the rule that uses it."""
+def _mismatch(candidate, patterns):
+    """Say what differs in a body that its rule does not give."""
+    own = tuple(_walk(candidate.operator, (StaticSparse, SparseTriangular)))
+    local = _Patterns(
+        [a for a in own if isinstance(a, StaticSparse)],
+        [a for a in own if isinstance(a, SparseTriangular)],
+    )
+    for instruction in _recurrences(candidate.body):
+        if "schedule" in dict(instruction.static) and not local.admits(instruction):
+            other = patterns.admits(instruction)
+            reason = "belongs to another matrix" if other else "does not match its pattern"
+            return f"A saved schedule of {instruction.op} {reason}"
+    name = "a stored form" if candidate.rule is None else candidate.rule.name
+    return f"The saved instructions of {name} do not follow from its operator"
+
+
+def _check_candidates(assembled, patterns, gives, reproduces):
+    """Derive every sparse instruction again from the operator its rule was applied to.
+
+    The trace of the rule fixes the direction, the unit diagonal, the conjugation, the
+    factorization kind, the index vectors and the schedule. Reading any of these from the
+    saved body would let a body and a program with the same error confirm each other.
+    """
     for candidate in assembled.choice.values():
-        instructions = tuple(_scheduled(candidate.body))
-        if not instructions:
+        recurrences = any(True for _ in _recurrences(candidate.body))
+        if not recurrences and not any(True for _ in _walk(candidate.operator, _OPERATORS)):
             continue
-        own = tuple(_walk(candidate.operator, (StaticSparse, SparseTriangular)))
-        local = _Patterns(
-            [a for a in own if isinstance(a, StaticSparse)],
-            [a for a in own if isinstance(a, SparseTriangular)],
-        )
-        for instruction in instructions:
-            if not local.admits(instruction):
-                other = patterns.admits(instruction)
-                reason = "belongs to another matrix" if other else "does not match its pattern"
-                raise ValueError(f"A saved schedule of {instruction.op} {reason}")
-    # The program holds its own references to the schedules. Only a new assembly of the
-    # selected rules tells which of them each instruction needs.
+        given = gives(candidate)
+        if given is False or given is None and recurrences:
+            raise ValueError(_mismatch(candidate, patterns))
+    # The program holds its own instructions. Only a new assembly of the selected rules
+    # tells what each of them must be.
     if not reproduces():
-        raise ValueError("A saved program with sparse schedules does not match its rules")
+        raise ValueError("A saved sparse program does not match its rules")
 
 
-def check_saved_patterns(structure, assembled, records, reproduces):
+def check_saved_patterns(structure, assembled, records, gives, reproduces):
     """Refuse a loaded plan whose sparse records do not follow from its own operators."""
-    scheduled = any(isinstance(r, Instruction) and "schedule" in dict(r.static) for r in records)
+    indexed = any(isinstance(r, Instruction) and r.op in _KERNELS for r in records)
     orders = [r for r in records if isinstance(r, _SparsePermutation)]
     selected = [r for r in records if isinstance(r, _SelectedSparseTriangular)]
-    if not (scheduled or orders or selected):
+    if not (indexed or orders or selected):
         return
     given = tuple(_walk(structure, (StaticSparse, SparseTriangular)))
     matrices = [r for r in given if isinstance(r, StaticSparse)]
@@ -173,5 +198,4 @@ def check_saved_patterns(structure, assembled, records, reproduces):
     for order in {a.order for a in orders} - patterns.orders - saved:
         if order != tuple(range(len(order))):
             raise ValueError("A saved sparse ordering does not match its pattern")
-    if scheduled:
-        _check_schedules(assembled, patterns, reproduces)
+    _check_candidates(assembled, patterns, gives, reproduces)

@@ -49,9 +49,11 @@ def codec(kind, *, id, version=1):
 class Codecs:
     """Records a provider trusts, and checks of the records in a loaded plan.
 
-    A check takes the query layout, the assembled plan, every decoded record and a
-    function that tells whether assembling the selected rules again gives the saved
-    program. It raises ValueError for records that do not follow from the query.
+    A check takes the query layout, the assembled plan, every decoded record and two
+    functions. The first tells whether the rule of a selected candidate gives its saved
+    instructions, or None if no single trace defines them. The second tells whether the
+    selected candidates answer the query with the saved program. The check raises
+    ValueError for records that do not follow from the query.
     """
 
     entries: tuple[Codec, ...]
