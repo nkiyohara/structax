@@ -1,7 +1,7 @@
 {
   "mathlib_revision": "fc4f59e577feb1a4956671bc04ac18aaaf8cd842",
   "schema": "structax.lean.theorems",
-  "source_sha256": "e207e91a8184336030b58a21bce6a9da8ff0b1a04beb089d1d4e4317893560f3",
+  "source_sha256": "aa1e5ad51bab21e817a510e42614b1b18d056196936b03272faa74d4c8adf9e3",
   "theorems": [
     "Structax.Algebra.diagonal_symmetric",
     "Structax.Algebra.factored_properties",
@@ -491,6 +491,10 @@
     "Structax.Protocols.inertia_positive",
     "Structax.Protocols.inertia_scale",
     "Structax.Protocols.inertia_spectral",
+    "Structax.PseudoDet.condition_coordinates",
+    "Structax.PseudoDet.gram_pinv",
+    "Structax.PseudoDet.log_pdet_differential",
+    "Structax.PseudoDet.log_pdet_svd",
     "Structax.PushThrough.inverse_update",
     "Structax.PushThrough.shifted_inverse",
     "Structax.PushThrough.shifted_inverse_diagonal",

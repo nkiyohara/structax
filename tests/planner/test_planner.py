@@ -612,7 +612,11 @@ def test_factor_retains_both_block_cholesky_factors_and_their_status(valid):
     assert sum(step.op == "cholesky" for step in original._program.body) == 2
     factor = stx.factor(operator)
     assert factor.factorization is not factor.operator
-    assert factor.verified == tuple((f"K.blocks[{i}]", stx.positive_definite) for i in range(2))
+    assert factor.verified == tuple(
+        (f"K.blocks[{i}]", prop)
+        for i in range(2)
+        for prop in (stx.hermitian, stx.positive_definite)
+    )
     query = stx.solve(factor, rhs)
     planned = stx.plan(query)
     assert all(step.op != "cholesky" for step in planned._program.body)

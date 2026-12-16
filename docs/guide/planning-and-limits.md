@@ -275,9 +275,14 @@ plan files from the original queries. Saved operators still use schema 2.
 
 ## Reading `explain`
 
+Use `stx.cost(queries).compute` for the shared factorization and all queries.
+The `total` property adds the checks. Both preserve symbolic sizes.
+The final line of a full explanation compares flops at the given sizes.
+If checks dominate, try `checks="fast"` to see what skipping residuals saves.
+
 [`plan.explain()`](../reference/planning.md) prints the rule tree, then each rule's
 statement and source, then the promises: those the plan verifies as a side effect of
-its own work, and those it relies on unverified. The cost table comes last.
+its own work, and those it relies on unverified. The cost table follows.
 `stx.explain(queries, names={...})` labels operands by your names instead of their
 paths.
 
@@ -291,7 +296,8 @@ n = 100
 G = np.random.default_rng(0).standard_normal((n, n))
 K = stx.dense(G @ G.T + n * np.eye(n), stx.positive_definite)
 y = jnp.ones(n)
-print(stx.explain((stx.solve(K, y), stx.logdet(K)), names={K: "K"}))
+report, summary = stx.explain((stx.solve(K, y), stx.logdet(K)), names={K: "K"}).rsplit("\n", 1)
+print(report)
 ```
 
 ```text
@@ -314,19 +320,22 @@ apply_product  (A B) x = A (B x).  [Structax.Closure.mul_mulVec]
 solve_triangular  T⁻¹ x by substitution, in the orientation of T. A diagonal entry that is zero relative to its row is reported as `UNRESOLVED`.  [Golub & Van Loan, §3.1 · Structax.Closure.solve_triangular]
 logdet_congruent  log det(X M Xᴴ) = log det M + 2 log |det X| for square invertible X, where M is a real diagonal (a congruence) or a direct sum of blocks (blockwise); with a diagonal M it also verifies definiteness, by Sylvester's law of inertia.  [Structax.Closure.inertia]
 logabsdet_leaf  The log |det| of a diagonal or triangular matrix is the sum of the logs of the magnitudes of its diagonal; that of a permutation is zero.  [Structax.Closure.logabsdet_leaf]
-verified  K positive_definite
-relied on  K hermitian
+verified  K hermitian, K positive_definite
 stage       |  flops | stored entries | depth
-factor      | 373335 |          30005 |     7
-solve(K, y) |  51204 |          21507 |    23
+factor      | 463539 |         110311 |    23
+solve(K, y) |  51204 |          21506 |    23
 logdet(K)   |    508 |            312 |    13
 checks      |  52167 |          21491 |    93
 ```
 
+The final line, stored separately in `summary`, reports full checks and compares
+515251 compute flops with 52167 check flops.
+
 Each line of the tree is a rule and, in parentheses, the part of the expression it
 applies to. `[shared by ...]` marks a node that several queries use and that runs once.
-The Cholesky factorization verifies positive definiteness, since a breakdown would
-refute it; it reads only the lower triangle, so Hermitian symmetry is relied on.
+The Cholesky factorization reads the lower triangle. For a stored dense matrix,
+the plan also compares conjugate pairs across both triangles. The factor stage
+includes this quadratic work even with `checks="fast"`.
 `brief=True` prints the tree alone. For a picture of the same plan, see
 [diagrams](#diagrams).
 
@@ -362,15 +371,15 @@ print(gaussian_terms.diagram(K, jnp.ones(4)).to_mermaid())
 flowchart LR
   v0["K: f64[n, n]"]
   v1["y: f64[n]"]
-  v2["cholesky<br/>1/3·n³ FLOPs<br/>! positive_definite<br/>! finite"]:::hot
+  v2["cholesky<br/>1/3·n³ FLOPs<br/>! positive_definite<br/>! finite<br/>! hermitian"]:::hot
   v3["solve_triangular<br/>n² FLOPs<br/>! unresolved"]
   v4["diagonal<br/>! finite"]
-  v5["solve_triangular<br/>n² FLOPs<br/>! positive_definite<br/>! finite<br/>! unresolved<br/>! residual"]
+  v5["solve_triangular<br/>n² FLOPs<br/>! positive_definite<br/>! finite<br/>! hermitian<br/>! unresolved<br/>! residual"]
   v6["constant<br/>2"]
   v7["abs<br/>n FLOPs"]
   v8["log<br/>n FLOPs"]
   v9["sum<br/>n FLOPs"]
-  v10["mul<br/>1 FLOP<br/>! positive_definite<br/>! finite<br/>! unresolved"]
+  v10["mul<br/>1 FLOP<br/>! positive_definite<br/>! finite<br/>! hermitian<br/>! unresolved"]
   v11["output 0"]
   v12["output 1"]
   v0 --> v2
@@ -395,15 +404,15 @@ The same diagram, rendered:
 flowchart LR
   v0["K: f64[n, n]"]
   v1["y: f64[n]"]
-  v2["cholesky<br/>1/3·n³ FLOPs<br/>! positive_definite<br/>! finite"]:::hot
+  v2["cholesky<br/>1/3·n³ FLOPs<br/>! positive_definite<br/>! finite<br/>! hermitian"]:::hot
   v3["solve_triangular<br/>n² FLOPs<br/>! unresolved"]
   v4["diagonal<br/>! finite"]
-  v5["solve_triangular<br/>n² FLOPs<br/>! positive_definite<br/>! finite<br/>! unresolved<br/>! residual"]
+  v5["solve_triangular<br/>n² FLOPs<br/>! positive_definite<br/>! finite<br/>! hermitian<br/>! unresolved<br/>! residual"]
   v6["constant<br/>2"]
   v7["abs<br/>n FLOPs"]
   v8["log<br/>n FLOPs"]
   v9["sum<br/>n FLOPs"]
-  v10["mul<br/>1 FLOP<br/>! positive_definite<br/>! finite<br/>! unresolved"]
+  v10["mul<br/>1 FLOP<br/>! positive_definite<br/>! finite<br/>! hermitian<br/>! unresolved"]
   v11["output 0"]
   v12["output 1"]
   v0 --> v2
@@ -470,24 +479,24 @@ print(full.source.splitlines()[-2].strip())
 ```text
 // checks omitted: use checks="full"
 program(K: f64[n, n], y: f64[n]) {  # n=4
-  %0 = cholesky(K)  ! positive_definite, finite  # 1/3·n³
+  %0 = cholesky(K)  ! positive_definite, finite, hermitian  # 1/3·n³
   %1 = solve_triangular(%0, y, lower=True, orientation='plain', unit=False)  ! unresolved  # n²
   %2 = diagonal(%0)  ! finite
-  %3 = solve_triangular(%0, %1, lower=True, orientation='adjoint', unit=False)  ! positive_definite, finite, unresolved, residual  # n²
+  %3 = solve_triangular(%0, %1, lower=True, orientation='adjoint', unit=False)  ! positive_definite, finite, hermitian, unresolved, residual  # n²
   %4 = constant(dtype=f64, value=2)
   %5 = abs(%2)  # n
   %6 = log(%5)  # n
   %7 = sum(%6)  # n
-  %8 = mul(%4, %7)  ! positive_definite, finite, unresolved  # 1
+  %8 = mul(%4, %7)  ! positive_definite, finite, hermitian, unresolved  # 1
   return (%3, %8)
 }
-160 lines
-return (x=output(%151, status=%149, backward_error=%131, residual_norm=%132, rhs_norm=%133), logdet=output(%161, status=%159))
+180 lines
+return (x=output(%171, status=%169, backward_error=%151, residual_norm=%152, rhs_norm=%153), logdet=output(%181, status=%179))
 ```
 
 With the default `checks="summary"` the check instructions are left out, and the first
 line says so. `checks="full"` includes every check, diagnostic and status; the full
-program of this plan has 160 lines and returns each output with its status, and the
+program of this plan has 180 lines and returns each output with its status, and the
 solve with its backward error and the norms it is computed from. The options are those
 of `diagram` without `format`: `derivative="reverse"` or `"forward"` shows a derivative
 program, and `input_names` and `output_names` label the inputs and outputs.
@@ -526,14 +535,14 @@ print(stx.plan(queries).cost())
 
 ```text
 stage       |                                                    flops |                  stored entries | depth
-factor      |                  1/3 m^3 + 4 m^2 + n log₂(n) + 4 n + 260 |               3 m^2 + 4 n + 267 |    23
-solve(K, y) | 2 m n log₂(n) + 2 m^2 n + 2 m n + 3 m^2 + 12 m + 5 n + 7 | 6 m n + 2 m^2 + 13 m + 4 n + 14 |    35
+factor      |           1/3 m^3 + 13 m^2 + n log₂(n) + 2 m + 4 n + 264 |        11 m^2 + 3 m + 4 n + 273 |    39
+solve(K, y) | 2 m n log₂(n) + 2 m^2 n + 2 m n + 3 m^2 + 12 m + 5 n + 7 | 6 m n + 2 m^2 + 13 m + 4 n + 13 |    35
 logdet(K)   |                                           5 m + 6 n + 30 |                  3 m + 3 n + 41 |    41
 checks      |                      2 m n log₂(n) + m^2 n + 20 m n + 43 |                     16 m n + 57 |    66
 m = 40, n = 64
 stage       |  flops | stored entries | depth
-factor      |  28633 |           5323 |    23
-solve(K, y) | 246247 |          19350 |    35
+factor      |  43117 |          18249 |    39
+solve(K, y) | 246247 |          19349 |    35
 logdet(K)   |    614 |            353 |    41
 checks      | 184363 |          41017 |    66
 ```
@@ -582,8 +591,8 @@ except stx.PlanningError as error:
 ```text
 cannot answer  solve(K, y), logdet(K)
   at       K
-  missing  the plan needs 1/3·n³ + 14·n² + 38·n + 81 = 477,214 flops (n = 100); Limits.max_flops is 100,000
-  options  limits=stx.Limits(max_flops=477215)
+  missing  the plan needs 1/3·n³ + 23·n² + 40·n + 85 = 567,418 flops (n = 100); Limits.max_flops is 100,000
+  options  limits=stx.Limits(max_flops=567419)
 ```
 
 ??? note "Advanced limits"

@@ -183,6 +183,7 @@ from .queries import diagonal as diagonal
 from .queries import eigvals as eigvals
 from .queries import entries as entries
 from .queries import inertia as inertia
+from .queries import log_pdet as log_pdet
 from .queries import logabsdet as logabsdet
 from .queries import logdet as logdet
 from .queries import lstsq as lstsq

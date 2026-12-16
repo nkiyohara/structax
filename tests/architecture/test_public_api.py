@@ -465,7 +465,7 @@ TOP_LEVEL = [
     "normal",
     "skew_hermitian",
     "symplectic",
-    # 5. Queries (32)
+    # 5. Queries (33)
     "Query",
     "apply",
     "solve",
@@ -483,6 +483,7 @@ TOP_LEVEL = [
     "logdet",
     "logabsdet",
     "slogdet",
+    "log_pdet",
     "det_polynomial",
     "inertia",
     "sqrt_factor",
@@ -915,7 +916,7 @@ RETIRED = [
 
 
 def test_top_level_all_is_the_curated_list():
-    assert len(TOP_LEVEL) == len(set(stx.__all__)) == 210
+    assert len(TOP_LEVEL) == len(set(stx.__all__)) == 211
     assert stx.__all__ == TOP_LEVEL
     assert {
         (a, b)

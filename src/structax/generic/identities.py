@@ -343,7 +343,17 @@ def eliminate_block(a: Block) -> Iterator[Operator]:
         pair_status = verify_promise(hermitian, a, matches)
         congruent = True
 
-    for leading in (True, False):
+    # In a partitioned dense PD grid, pivot on the single block. A structured
+    # trailing grid, however, may supply a cheaper solve than the leading block.
+    partitioned = (
+        positive_definite in a.promises
+        and isinstance(first, Dense)
+        and isinstance(upper, Block)
+        and isinstance(lower, Block)
+        and isinstance(last, Block)
+        and all(isinstance(p, (Dense, Zero)) for row in last.rows for p in row)
+    )
+    for leading in (True,) if partitioned else (True, False):
         base, other, left, right, unit, opposite = (
             (first, last, lower, upper, lower_unit, upper_unit)
             if leading
@@ -447,6 +457,25 @@ def partition_block(a: Block) -> Iterator[Operator]:
             (p := row[i]) is not None and p.shape[0] == p.shape[1] for i, row in enumerate(a.rows)
         )
     ):
+        # A one-triangle factorization can stand alone only when the other
+        # triangle is redundant. Keep a Schur route for independent inputs.
+        fixed_order = positive_definite in a.promises and all(
+            isinstance(row[i], Dense) and all(isinstance(part, (Dense, Zero)) for part in row)
+            for i, row in enumerate(a.rows)
+        )
+        if fixed_order:
+            limit = current().dense_entry_limit
+            if (
+                limit is not None
+                and int(a.shape[0]) ** 2 <= limit
+                and all(
+                    (isinstance(row[j], Zero) and isinstance(a.rows[j][i], Zero))
+                    or adjoint_pair(row[j], a.rows[j][i])
+                    for i, row in enumerate(a.rows)
+                    for j in range(i)
+                )
+            ):
+                return
 
         def at(j, k):
             part = a.rows[j][k]
@@ -475,6 +504,10 @@ def partition_block(a: Block) -> Iterator[Operator]:
                 )
             if not i:
                 yield grouped
+                # Every leading principal pivot of a PD grid is admissible.
+                # Avoid recursively permuting the same Schur problems.
+                if fixed_order:
+                    return
                 continue
             prefix = sum(r[0].shape[0] for r in a.rows[:i] if r[0] is not None)
             indices = kernels.arange(n=a.shape[0])

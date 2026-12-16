@@ -200,12 +200,19 @@ def test_weighted_woodbury_and_batched_kronecker_sum():
 
 def test_promises_and_failed_status_are_visible_across_representations():
     a = np.array([[3.0, 0.25], [0.25, 2.0]])
-    for op in (stx.dense(a), stx.einsum("ij->i|j", stx.dense(a)), stx.einsum("ij->i|j", a)):
+    symmetry = ("K", stx.hermitian)
+    pd = ("K", stx.positive_definite)
+    for op, verified, relied_on in (
+        (stx.dense(a), (symmetry, pd), ()),
+        (stx.einsum("ij->i|j", stx.dense(a)), (pd,), (symmetry,)),
+        (stx.einsum("ij->i|j", a), (pd,), (symmetry,)),
+    ):
         op = stx.assume(op, stx.positive_definite)
         query = stx.solve(op, np.ones(2))
         plan = stx.plan(query)
-        assert plan.relied_on
-        for path, prop in plan.relied_on:
+        assert plan.relied_on == relied_on
+        assert plan.verified == verified
+        for path, prop in plan.verified + plan.relied_on:
             assert f"{path} {prop.name}" in plan.explain()
     bad = np.array([2.0, -1.0])
     for op in (stx.diag(bad), stx.einsum("i->i|i", bad)):
