@@ -486,25 +486,61 @@ def _holds_entries(a):
 
 
 def _read(a) -> Operator:
-    """C with the parts that do not store their entries formed, where the limit allows it.
+    """C as an operator whose entries are the |Cᵢⱼ| that bound the rounding of each row.
 
-    An FFT rounds every row at the size of the whole result, and a given action is free
-    to. Products with the entries round each row on its own terms.
+    C is formed within the dense entry limit. This cancels what the parts of a sum, a
+    product or a repeated coordinate add to C and take out again. It also avoids an FFT,
+    which rounds every row at the size of the whole result. Beyond the limit the same
+    holds for each part that can be formed.
     """
+    if isinstance(a, Dense):
+        return a
+    if _can_form(a):
+        return dense(ask(dense_entries(a)))
     if isinstance(a, _COMPOSED):
         return a.with_operands(tuple(map(_read, a.operands())))
+    if isinstance(a, MappedDirectSum) and a.arrays() and _can_form(a.bind_block()):
+
+        def entries(*arrays):
+            return ask(dense_entries(a.bind_block(arrays)))
+
+        blocks = kernels.map(entries, a.arrays(), count=a.num_blocks)
+        return MappedDirectSum(Dense(blocks), a.num_blocks)
+    if (ordinary := getattr(a, "to_sparse", None)) is not None:
+        a = ordinary()
+    return _coalesced(a) if isinstance(a, Sparse) else a
+
+
+def _can_form(a):
     limit = current().dense_entry_limit
-    small = limit is None or int(a.shape[0]) * int(a.shape[1]) <= limit
-    if _holds_entries(a) or isinstance(a, MappedDirectSum) or not small:
+    return limit is None or int(a.shape[0]) * int(a.shape[1]) <= limit
+
+
+def _coalesced(a: Sparse) -> Operator:
+    """The same matrix with the sum of each repeated coordinate at its first place, and
+    zeros at the others."""
+    count = int(a.values.shape[0])
+    if count < 2:
         return a
-    return dense(ask(dense_entries(a)))
+    rows, cols = a.checked_coordinates()
+    # A stable sort by row keeps the order by column within it.
+    order = kernels.argsort(cols)
+    order = kernels.gather(order, kernels.argsort(kernels.gather(rows, order)))
+    rows, cols, values = (kernels.gather(v, order) for v in (rows, cols, a.values))
+    changed = kernels.ne(rows[1:], rows[:-1]) | kernels.ne(cols[1:], cols[:-1])
+    starts = kernels.pad(kernels.astype(changed, dtype="index"), before=1)
+    place = kernels.prefix_sum(starts)
+    totals = kernels.gather(kernels.scatter_add(values, place, n=count), place)
+    first = kernels.eq(kernels.arange(n=count), 0) | kernels.eq(starts, 1)
+    values = kernels.where(first, totals, 0)
+    return replace(a, values=values, rows=rows, cols=cols, properties=frozenset())
 
 
 def _magnitudes(a, v) -> Array:
-    """Σⱼ |Aᵢⱼ| vⱼ for each row i and v ≥ 0, read from the parts that A x goes through.
+    """Σⱼ |Aᵢⱼ| vⱼ for each row i and v ≥ 0, for an operator A from `_read`.
 
-    The terms of a product or a sum can cancel in its own entries, but A x still rounds
-    at their size. A part that `_read` could not form is bounded by ‖Aᵢ‖ ‖v‖.
+    A sum or a product that is too large to form is bounded through its parts, and any
+    other such operator by ‖Aᵢ‖ ‖v‖.
     """
     if isinstance(a, Guarded):
         return _magnitudes(a.operator, v)

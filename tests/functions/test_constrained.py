@@ -9,7 +9,12 @@ import pytest
 from support.arrays import assert_close, assert_ok_value, to_host_array
 
 import structax as stx
-from structax import Status
+from structax import Status, kernels
+from structax.backends import backend_of
+from structax.generic.constrained import _absolute, _read
+from structax.ir import Builder, Value
+from structax.ir.runtime import run
+from structax.operators import Sparse
 
 PSD = stx.positive_semidefinite
 
@@ -580,7 +585,41 @@ def row_constraint(entries, form):
             values, tuple(map(int, rows)), tuple(map(int, columns)), (m, n)
         ),
         "linear": lambda: stx.linear(lambda v: jnp.asarray(entries) @ v, (m, n), entries.dtype),
+        "cancelling sum": lambda: cancelling_sum(jnp.asarray(entries)),
+        "cancelling product": lambda: cancelling_product(entries),
+        "repeated": lambda: stx.sparse(*repeated_entries(entries), (m, n)),
+        "static repeated": lambda: static_repeated(jnp.asarray(entries)),
     }[form]()
+
+
+def cancelling_sum(entries):
+    """C + T − T, where T only reads the first entry of x."""
+    extra = jnp.zeros_like(entries).at[1:, 0].set(1)
+    return stx.dense(entries + extra) - stx.dense(extra)
+
+
+def cancelling_product(entries):
+    """(C H) H⁻¹, where C H reads the first entry of x in two terms that cancel."""
+    mix = np.eye(entries.shape[1], dtype=entries.dtype)
+    mix[:2, :2] = [[1, 1], [1, -1]]
+    inverse = mix.copy()
+    inverse[:2, :2] /= 2
+    return stx.dense(jnp.asarray(entries @ mix)) @ stx.dense(jnp.asarray(inverse))
+
+
+def repeated_entries(entries):
+    """Coordinates of C with a one and a minus one added to the first entry of each row."""
+    m, n = entries.shape
+    rows = np.concatenate((np.tile(np.arange(m), 2), np.repeat(np.arange(m), n)))
+    columns = np.concatenate((np.zeros(2 * m, int), np.tile(np.arange(n), m)))
+    ones = jnp.ones(m, entries.dtype)
+    return jnp.concatenate((ones, -ones, jnp.ravel(jnp.asarray(entries)))), rows, columns
+
+
+def static_repeated(entries):
+    values, rows, columns = repeated_entries(entries)
+    pattern = tuple(map(int, rows)), tuple(map(int, columns))
+    return stx.sparsity.static_sparse(values, *pattern, entries.shape)
 
 
 def answered(queries, verify, jit):
@@ -657,7 +696,8 @@ def assert_difference_is_found(c, d, x, rank, verify, jit):
     np.testing.assert_allclose(np.asarray(value)[:, 0], x, rtol=1e-6)
 
 
-STRUCTURED = ["block", "product", "adjoint", "sum", "sparse", "static", "linear"]
+CANCELLING = ["cancelling sum", "cancelling product", "repeated", "static repeated"]
+STRUCTURED = ["block", "product", "adjoint", "sum", "sparse", "static", "linear", *CANCELLING]
 
 
 @pytest.mark.parametrize("jit", [False, True])
@@ -709,17 +749,131 @@ def test_large_value_does_not_hide_a_difference_in_a_square_constraint(form, dty
 @pytest.mark.parametrize("jit", [False, True])
 @pytest.mark.parametrize("verify", [True, False])
 @pytest.mark.parametrize("dtype", DTYPES)
-@pytest.mark.parametrize("form", ["circulant", "toeplitz", "product"])
+@pytest.mark.parametrize(
+    "form", ["circulant", "toeplitz", "product", "mapped circulant", "mapped toeplitz"]
+)
 def test_transform_rounding_does_not_decide_a_constraint(form, dtype, verify, jit):
     """An FFT rounds the small rows of C x at the size of the large ones, which neither
     refutes compatible values nor hides a difference."""
     large = 2.0**23 if dtype in (np.float32, np.complex64) else 2.0**52
     column = jnp.asarray(np.array([1, 0, 1, 0], dtype))
-    c = stx.circulant(column) if form == "circulant" else stx.toeplitz(column, row=column)
-    if form == "product":
-        c = stx.diag(jnp.ones(4, dtype)) @ c
+    c = {
+        "circulant": lambda: stx.circulant(column),
+        "toeplitz": lambda: symmetric_toeplitz(column),
+        "product": lambda: stx.diag(jnp.ones(4, dtype)) @ symmetric_toeplitz(column),
+        "mapped circulant": lambda: stx.mapped_direct_sum(stx.circulant, column[None]),
+        "mapped toeplitz": lambda: stx.mapped_direct_sum(symmetric_toeplitz, column[None]),
+    }[form]()
     d, x = np.array([large, 1, large, 1], dtype), np.array([large, 1, large, 1]) / 2
     assert_difference_is_found(c, d, x, 2, verify, jit)
+
+
+def symmetric_toeplitz(column):
+    return stx.toeplitz(column, row=column)
+
+
+@pytest.mark.parametrize("build", [stx.circulant, symmetric_toeplitz])
+def test_mapped_blocks_are_formed_one_at_a_time(build):
+    """A limit that admits one block also admits the check of every block."""
+    large, columns = 2.0**52, jnp.array([[1.0, 0, 1, 0], [2.0, 0, 2, 0]])
+    c = stx.mapped_direct_sum(build, columns)
+    good = jnp.array([large, 1, large, 1, 2, 2, 2, 2])
+    d = jnp.stack((good, good.at[3].set(1.0625)), axis=1)
+    a = stx.dense(jnp.eye(8), PSD)
+    query = stx.constrained_solve(
+        a, jnp.zeros((8, 2)), constraints=c, values=d, rank=4, method=stx.CG()
+    )
+    answer = stx.results(query, limits=stx.Limits(max_dense_entries=16))
+    assert np.asarray(answer.status).tolist() == [Status.OK, Status.VIOLATED]
+    expected = [large / 2, 0.5, large / 2, 0.5, 0.5, 0.5, 0.5, 0.5]
+    np.testing.assert_allclose(np.asarray(answer.value)[:, 0], expected, rtol=1e-12)
+
+
+@pytest.mark.parametrize("jit", [False, True])
+@pytest.mark.parametrize("verify", [True, False])
+@pytest.mark.parametrize("form", ["sum", "mapped"])
+def test_incompatible_values_of_a_cancelling_or_mapped_constraint_have_no_derivative(
+    form, verify, jit
+):
+    large = 2.0**52
+    if form == "sum":
+        build, entries, d = cancelling_sum, jnp.eye(4)[jnp.array([0, 1, 1])], [large, 1, 1.0625]
+    else:
+        build = functools.partial(stx.mapped_direct_sum, stx.circulant)
+        entries, d = (
+            jnp.array([[1.0, 0, 1, 0]] * 2),
+            [large, 1, large, 1] + [large, 1, large, 1.0625],
+        )
+
+    def value(c, b, d):
+        c = build(c)
+        a = stx.dense(jnp.eye(len(b)), PSD)
+        rank = 2 if form == "sum" else 4
+        query = stx.constrained_solve(a, b, constraints=c, values=d, rank=rank)
+        return failed_total(query, verify)
+
+    point = entries, jnp.zeros(4 if form == "sum" else 8), jnp.array(d)
+    assert_every_derivative_fails(value, point, jit=jit)
+
+
+@pytest.mark.parametrize("form", CANCELLING)
+def test_constraint_is_not_formed_beyond_the_limit(form):
+    """The check of C x = d does not form a matrix that the limit excludes."""
+    c = row_constraint(np.eye(4)[[0, 1, 1]], form)
+    a, b, d = stx.dense(jnp.eye(4), PSD), jnp.zeros(4), jnp.ones(3)
+    query = stx.constrained_solve(a, b, constraints=c, values=d, rank=2, method=stx.CG())
+    with pytest.raises(stx.PlanningError, match="max_dense_entries is 0"):
+        stx.results(query, limits=stx.Limits(max_dense_entries=0))
+    assert stx.results(query, limits=stx.Limits(max_dense_entries=12)).ok
+
+
+@pytest.mark.parametrize("build", ["dense", "circulant", "mapped"])
+def test_matrix_free_constraint_needs_no_formation(build):
+    """Constraints whose pseudoinverse forms nothing are still solved at a limit of zero."""
+    column = jnp.array([1.0, 0, 1, 0])
+    c = {
+        "dense": lambda: stx.dense(jnp.eye(4)[jnp.array([0, 1, 0, 1])] * 2),
+        "circulant": lambda: stx.circulant(column),
+        "mapped": lambda: stx.mapped_direct_sum(stx.circulant, column[None]),
+    }[build]()
+    a, b, d = stx.dense(jnp.eye(4), PSD), jnp.zeros(4), jnp.array([4.0, 1, 4, 1])
+    query = stx.constrained_solve(a, b, constraints=c, values=d, rank=2, method=stx.CG())
+    answer = stx.results(query, limits=stx.Limits(max_dense_entries=0))
+    x = [2, 0.5, 0, 0] if build == "dense" else [2, 0.5, 2, 0.5]
+    assert_ok_value(answer, np.array(x), rtol=0, atol=1e-12)
+
+
+@pytest.mark.parametrize("static", [False, True])
+@pytest.mark.parametrize("turned", [False, True])
+@pytest.mark.parametrize("seed", range(4))
+def test_repeated_coordinates_are_added_without_formation(seed, turned, static):
+    """Beyond the limit, each coordinate of a sparse constraint keeps one sum."""
+    rng = np.random.default_rng(seed)
+    rows, columns = rng.integers(0, 3, 12), rng.integers(0, 4, 12)
+    rows, columns = rows.astype(np.int32), columns.astype(np.int32)
+    values = rng.integers(-2, 3, 12).astype(np.float64)
+    # At least one sum cancels.
+    rows[1], columns[1], values[:2] = rows[0], columns[0], [1, -1]
+    expected = np.zeros((3, 4))
+    np.add.at(expected, (rows, columns), values)
+    expected = expected.T if turned else expected
+    inputs = values, rows, columns
+    slots = tuple(Value(v.shape, v.dtype) for v in inputs)
+    with Builder(slots, dense_entry_limit=0) as builder:
+        if static:
+            pattern = tuple(map(int, rows)), tuple(map(int, columns))
+            c = stx.sparsity.static_sparse(slots[0], *pattern, (3, 4))
+        else:
+            c = stx.sparse(*slots, (3, 4))
+        read = _read(c.T if turned else c)
+        bound = _absolute(read).matvec(kernels.eye(n=read.shape[1], dtype=np.float64))
+        program = builder.finish(
+            (read.matvec(kernels.eye(n=read.shape[1], dtype=np.float64)), bound)
+        )
+    assert isinstance(read, Sparse)
+    entries, sizes = (r.value for r in run(program, inputs, backend_of(values)))
+    np.testing.assert_array_equal(entries, expected)
+    np.testing.assert_array_equal(sizes, np.abs(expected))
 
 
 @pytest.mark.parametrize("jit", [False, True])
