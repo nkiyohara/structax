@@ -20,7 +20,8 @@ class TcbTier(StrEnum):
     INDEPENDENTLY_CHECKED = "IndependentlyChecked"
     """Obligations checked apart from the computation, trusting the runtime checker."""
     KERNEL_REPLAYED = "KernelReplayed"
-    """An individual instance replayed in the Lean kernel. No current checker issues it."""
+    """An individual instance evaluated by the Lean kernel. `DyadicCertificate.replay` issues it.
+    Compiled code, including `native_decide`, never earns this tier."""
 
     @property
     def verified(self) -> bool:

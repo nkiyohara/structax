@@ -19,6 +19,7 @@ EVIDENCE = "tests.architecture.test_verification_evidence"
 VERIFIED = "tests.architecture.test_verified_planning"
 CHECKED = "tests.architecture.test_checked_solve"
 BOUNDS = "tests.architecture.test_error_bounds"
+DYADIC = "tests.interop.test_dyadic_checker"
 PRODUCTS = "tests.architecture.test_product_bounds"
 OPERATORS = "tests.architecture.test_operator_laws"
 EXTENSIONS = "tests.architecture.test_out_of_tree_extensions"
@@ -438,6 +439,18 @@ REQUIRED = {
             (BOUNDS, f"test_query_factors_and_guards_are_bound_independently[{case}]")
             for case in ("multiplicity", "guard", "order")
         ),
+        *(
+            (DYADIC, f"test_the_kernel_{case}[{kind}]")
+            for case in ("replays_an_instance", "rejects_a_bound_one_unit_too_tight")
+            for kind in ("residual", "diagonal_solve", "shifted_cholesky", "cholesky_solve")
+        ),
+        *(
+            (DYADIC, f"test_only_a_kernel_proof_of_the_statement_is_accepted[{case}]")
+            for case in ("native", "sorry", "statement", "operand", "infinity")
+        ),
+        (DYADIC, "test_the_kernel_replays_single_precision_and_subnormals"),
+        (DYADIC, "test_decoding_and_soundness_examples"),
+        (DYADIC, "test_the_dyadic_theorems_use_only_standard_axioms"),
         (VERIFIED, "test_selection_matches_individually_checked_programs[forward]"),
         (VERIFIED, "test_selection_matches_individually_checked_programs[joint]"),
         (VERIFIED, "test_no_acceptable_program_cannot_fall_back"),

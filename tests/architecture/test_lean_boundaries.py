@@ -605,6 +605,8 @@ def test_reviewed_emission_paths():
         ("_compat", "CheckedBlockSolve"),
         ("_checked", "_CheckedExecution._certify", "_check"),
         ("_checked", "_CheckedProgram.__init__", "_certify"),
+        # Replays one instance and returns a KernelReplay. It accepts no program.
+        ("_dyadic", "DyadicCertificate.replay", "_check"),
         ("_ssa", "_term_reader", "_ssa_reader"),
         ("_ssa", "_program_terms", "_term_reader"),
         ("_symbolic", "_SymbolicMatrices.program", "_term_reader"),

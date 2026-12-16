@@ -35,9 +35,15 @@ evidence of their parts, and encloses the errors of a returned solution from bot
 It evaluates theorems of the Lean library on arrays. It binds no program and satisfies no
 request of `check` or `plan`.
 
-`check`, `plan`, `Checked`, `VerifiedPlan`, `Enclosure`, `Budget`, the entry points for one kind of
-query, the typed SSA they check and the `structax.lean.evidence` record format are
-experimental. Their scope, signatures and formats may change.
+`DyadicCertificate` checks bounds on residuals, solution errors and the smallest eigenvalue
+in integer arithmetic on the bits of stored arrays. Lean proves the check sound. For a small
+instance `DyadicCertificate.replay` has the Lean kernel evaluate it again, which gives a
+`KernelReplay`. Both bind no program either.
+
+`check`, `plan`, `Checked`, `VerifiedPlan`, `Enclosure`, `Budget`, `Dyadic`, `DyadicCertificate`,
+`KernelReplay`, the entry points for one kind of query, the typed SSA they check and the
+`structax.lean.evidence` record format are experimental. Their scope, signatures and formats
+may change.
 """
 
 import re
@@ -72,6 +78,7 @@ from ._compat import (
     CheckedWoodburySolve,
 )
 from ._dispatch import Checked, check
+from ._dyadic import Dyadic, DyadicCertificate, KernelReplay
 from ._enclosures import Enclosure, Verdict
 from ._guarantees import Guarantee, TcbTier
 from ._index import theorems
@@ -549,8 +556,11 @@ __all__ = [
     "ProductObligation",
     "Composition",
     "Coverage",
+    "Dyadic",
+    "DyadicCertificate",
     "Enclosure",
     "Guarantee",
+    "KernelReplay",
     "NormBounds",
     "NumericalSpec",
     "Obligation",
