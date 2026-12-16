@@ -1,5 +1,6 @@
 """Evidence of composite matrices against dense references and exact arithmetic."""
 
+import copy
 import math
 from dataclasses import replace
 from fractions import Fraction
@@ -304,15 +305,18 @@ def test_coercivity_of_a_kronecker_product_needs_symmetric_factors():
     # The symmetric part of this matrix is the identity. That of its Kronecker square is
     # not positive. The same matrix appears in `Stability.kron_coercive_alone`.
     matrix = np.array([[1.0, -2.0], [2.0, 1.0]])
-    factor = Budget.dense(matrix)
-    coercive = replace(factor, stability=StabilityBounds(coercivity=F(1)))
+    # No rule derives its constant 1, so this test writes it past the frozen class.
+    coercive, symmetric = (copy.copy(Budget.dense(matrix)) for _ in range(2))
+    for budget in (coercive, symmetric):
+        object.__setattr__(budget, "stability", StabilityBounds(coercivity=F(1)))
+    object.__setattr__(symmetric, "symmetric", True)
     square = coercive.kronecker(coercive)
     dense = np.kron(matrix, matrix)
     assert np.linalg.eigvalsh((dense + dense.T) / 2)[0] < 0
     assert square.stability == StabilityBounds(min_singular=F(1))
-    assert replace(coercive, symmetric=True).kronecker(
-        replace(coercive, symmetric=True)
-    ).stability == StabilityBounds(min_singular=F(1), coercivity=F(1))
+    assert symmetric.kronecker(symmetric).stability == StabilityBounds(
+        min_singular=F(1), coercivity=F(1)
+    )
 
 
 def test_norm_evidence_is_not_stability_evidence():
@@ -330,14 +334,15 @@ def test_norm_evidence_is_not_stability_evidence():
 
 
 def test_the_wrong_norm_side_would_exclude_the_backward_error():
-    # The bounds 1 and 10 both enclose the norm of the identity. Each end of the backward
-    # error is sound with one of them and wrong with the other.
-    one = np.array([1.0])
-    loose = replace(Budget.diagonal(one), norm=NormBounds(lower=F(1, 10), upper=F(10)))
-    (column,) = loose.solve_errors((one,), one, np.array([0.875]))
-    truth = F(1, 15)
-    assert column.backward.lower == F(1, 8) / (10 * F(7, 8) + 1) < truth
-    assert column.backward.upper == F(1, 8) / (F(1, 10) * F(7, 8) + 1) > truth
+    # This product is diag(2, 4) with the norm 4, which its factors place between 2 and 8.
+    # Each end of the backward error is sound with one of them and wrong with the other.
+    left, right = np.array([1.0, 4.0]), np.array([2.0, 1.0])
+    loose = Budget.diagonal(left) @ Budget.diagonal(right)
+    assert (loose.norm.lower, loose.norm.upper) == (2, 8)
+    (column,) = loose.solve_errors((left, right), np.array([2.0, 0.0]), np.array([0.875, 0.0]))
+    truth = F(1, 4) / (4 * F(7, 8) + 2)
+    assert column.backward.lower == F(1, 4) / (8 * F(7, 8) + 2) < truth
+    assert column.backward.upper == F(1, 4) / (2 * F(7, 8) + 2) > truth
     for lower, upper in ((F(2), F(1)), (F(-1), F(1))):
         with pytest.raises(ValueError, match="lower <= upper"):
             NormBounds(lower=lower, upper=upper)
@@ -386,6 +391,125 @@ def test_shapes_and_entries_outside_the_rules_are_refused():
     unbounded = Enclosure(quantity="error", lower=F(1), tcb_tier=TcbTier.INDEPENDENTLY_CHECKED)
     with pytest.raises(ValueError, match="without an upper bound"):
         d.observe(unbounded)
+
+
+def test_fractions_of_numpy_integers_do_not_wrap_around():
+    # A Fraction keeps NumPy integers. These products exceed 63 bits.
+    w = F(np.int64(2**61), np.int64(1))
+    matrix = np.array([[3.0, 2.0], [2.0, 3.0]])
+    budget = Budget.dense(matrix, weights=(w, w))
+    assert budget.stability == Budget.dense(matrix).stability
+    assert budget.stability.singular_lower == 1
+    (column,) = budget.solve_errors((matrix,), np.array([1.0, 0.0]), np.zeros(2))
+    # The solution is (3, -2) / 5.
+    assert column.forward.lower**2 <= F(13, 25) <= column.forward.upper**2
+    assert column.forward.decide(F(1, 2)) is not Verdict.PASS
+
+    two = Enclosure(quantity="x", exact=F(2), tcb_tier=TcbTier.INDEPENDENTLY_CHECKED)
+    tiny = F(np.int64(1), np.int64(2**62))
+    assert [two.decide(t) for t in (F(0), tiny, F(1), F(2))] == [Verdict.FAIL] * 3 + [Verdict.PASS]
+
+
+@pytest.mark.parametrize("integer", [np.int8, np.int64, np.uint64])
+def test_each_boundary_stores_python_integers(integer):
+    value = F(integer(3), integer(2))
+    assert type(value.numerator) is integer
+    tier = TcbTier.INDEPENDENTLY_CHECKED
+    enclosure = Enclosure(
+        quantity="x", lower=value, exact=value, upper=value, threshold=value, tcb_tier=tier
+    )
+    norm = NormBounds(lower=value, upper=value)
+    stability = StabilityBounds(min_singular=value, coercivity=value)
+    observed = Budget.diagonal(np.ones(2)).observe(
+        Enclosure(quantity="error", lower=value, upper=value, tcb_tier=tier)
+    )
+    for stored in (
+        *(enclosure.lower, enclosure.exact, enclosure.upper, enclosure.threshold),
+        *(norm.lower, norm.upper, stability.min_singular, stability.coercivity),
+        *(observed.error.lower, observed.error.upper),
+    ):
+        assert stored == F(3, 2)
+        assert type(stored.numerator) is type(stored.denominator) is int
+
+
+def test_an_order_that_wraps_around_is_still_refused():
+    # 2 <= 2**-62 holds in 64 bits.
+    tiny = F(np.int64(1), np.int64(2**62))
+    with pytest.raises(ValueError, match="lower <= exact <= upper"):
+        Enclosure(quantity="x", lower=F(2), upper=tiny, tcb_tier=TcbTier.INDEPENDENTLY_CHECKED)
+    with pytest.raises(ValueError, match="lower <= upper"):
+        NormBounds(lower=F(2), upper=tiny)
+
+
+@pytest.mark.parametrize("dtype", [np.float32, np.float64])
+def test_evidence_of_another_matrix_cannot_be_grafted(dtype):
+    d, b = np.array([1.0, 1024.0], dtype), np.eye(2, dtype=dtype)
+    budget, other = Budget.diagonal(d), Budget.diagonal(np.array([1024.0, 1024.0], dtype))
+    # The errors are 1 and 1/1024. The grafts below certified the opposite verdicts.
+    first, second = budget.solve_errors((d,), b, np.zeros((2, 2), dtype))
+    assert first.forward.decide(F(1, 2)) is not Verdict.PASS
+    assert second.forward.decide(F(1, 2)) is not Verdict.FAIL
+    with pytest.raises(TypeError, match="derives its evidence"):
+        replace(budget, stability=other.stability)
+    with pytest.raises(TypeError, match="derives its evidence"):
+        replace(budget, norm=NormBounds(lower=F(1), upper=F(1)))
+
+
+@pytest.mark.parametrize(
+    "name",
+    [
+        *("rule", "shape", "norm", "stability", "symmetric"),
+        *("error", "operands", "_rows", "_source"),
+    ],
+)
+def test_no_field_of_a_budget_can_be_replaced_at_any_depth(name):
+    small, large = Budget.diagonal(np.ones(2)), Budget.diagonal(np.array([4.0, 8.0]))
+    tree, other = (
+        Budget.block_diagonal(x @ x, x).observe(_enclosure(0, x.norm.upper)) for x in (small, large)
+    )
+    for target, source in ((tree, other), (tree.operands[0], other.operands[0]), (small, large)):
+        with pytest.raises(TypeError, match="derives its evidence"):
+            replace(target, **{name: getattr(source, name)})
+        with pytest.raises(AttributeError):
+            setattr(target, name, getattr(source, name))
+
+
+def test_a_budget_has_no_public_constructor():
+    d = Budget.diagonal(np.ones(2))
+    with pytest.raises(TypeError, match="derives its evidence"):
+        Budget("diagonal", d.shape, d.norm, d.stability, True)
+    with pytest.raises(TypeError, match="derives its evidence"):
+        Budget()
+
+
+@pytest.mark.parametrize("sides", [{"exact": F(0)}, {"lower": F(0), "upper": F(1)}])
+def test_diagnostic_evidence_cannot_enter_a_budget(sides):
+    d = Budget.diagonal(np.array([2.0, 3.0]))
+    for tier in TcbTier:
+        claim = Enclosure(quantity="error", tcb_tier=tier, **sides)
+        if tier.verified:
+            assert (d @ d.observe(claim)).error.upper == 3 * max(sides.values())
+            continue
+        with pytest.raises(ValueError, match="tier Diagnostic cannot enter a budget"):
+            d.observe(claim)
+
+
+@pytest.mark.parametrize(
+    "sides",
+    [
+        {"exact": F(-1)},
+        {"lower": F(-1), "upper": F(1)},
+        {"lower": F(-2), "upper": F(-1)},
+        {"upper": F(-1)},
+        {"lower": F(-1), "exact": F(0)},
+    ],
+)
+def test_a_negative_error_norm_is_refused(sides):
+    d = Budget.diagonal(np.array([2.0, 3.0])).observe(_enclosure(0, 2))
+    claim = Enclosure(quantity="error", tcb_tier=TcbTier.INDEPENDENTLY_CHECKED, **sides)
+    with pytest.raises(ValueError, match="cannot be negative"):
+        d.observe(claim)
+    assert (d.error.lower, d.error.upper) == (0, 2)
 
 
 def test_degenerate_and_failed_columns_stay_separate():

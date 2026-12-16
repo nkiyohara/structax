@@ -1,4 +1,14 @@
-"""Condition queries with deterministic, matrix-free 1-norm estimation."""
+"""Condition queries with deterministic, matrix-free 1-norm estimation.
+
+A positive lower bound σ on the smallest singular value gives ‖A⁻¹‖₂ ≤ 1 / σ
+(`Structax.ErrorBounds.Stability.inverse_norm_le`), and a bound on the inverse gives σ
+(`Structax.ErrorBounds.Stability.stable_of_inverse`). An upper bound on ‖A‖₂ does the same
+for the inverse (`Structax.ErrorBounds.Stability.inverse_stable`). For a Hermitian matrix
+A ≽ α I is a bound on its form (`Structax.ErrorBounds.Stability.coercive_iff_posSemidef`),
+and such an α is also a value of σ (`Structax.ErrorBounds.Stability.coercive_stable`).
+`Structax.ErrorBounds.Stability.kron_condition` discharges the norm premise of the
+Kronecker rule for the 2-norm.
+"""
 
 from typing import Any
 
