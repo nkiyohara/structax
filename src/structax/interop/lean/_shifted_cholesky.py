@@ -547,9 +547,11 @@ class CheckedDefiniteSolve(_CheckedExecution):
         records = run(self._program, inputs, by_name("numpy"))
         if len(records) != len(self._program.results):
             raise ValueError("The checked program did not return every output")
+        b = original[system.rhs.index]
         answer, bounds = publish(
-            original[system.rhs.index],
             records[0],
+            b.shape,
+            b.dtype,
             lambda value: _certify_columns(system, original, value),
         )
         return VerifiedRun((answer,), (bounds,), self.fingerprint)

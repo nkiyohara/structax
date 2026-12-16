@@ -18,6 +18,7 @@ from ._checked import _CheckedExecution, _CheckedProgram, checked_slots, selecte
 from ._gram import CheckedGramSolve
 from ._guarantees import Guarantee, TcbTier
 from ._kronecker import CheckedKroneckerAction, CheckedKroneckerSolve
+from ._mixed import CheckedMixedPlan
 from ._shifted_cholesky import CheckedDefiniteSolve, LargeDefiniteSolve
 from ._woodbury import CheckedWoodburyPair, CheckedWoodburySolve
 
@@ -32,6 +33,7 @@ _CHECKERS: tuple[type[_CheckedExecution], ...] = (
     CheckedBlockSolve,
     CheckedKroneckerAction,
     CheckedKroneckerSolve,
+    CheckedMixedPlan,
     CheckedDefiniteSolve,
     LargeDefiniteSolve,
 )
@@ -232,9 +234,11 @@ def check(
     The checker is chosen from the query and `require`. Real diagonal solves and
     products have exact agreement and a conditional error bound. So does one solve of
     a positive diagonal plus `low_rank(U)`, where each successful column gets both sides
-    of its errors as a `SolveErrors`. Dense actions, a solve with any other low-rank
-    update, a low-rank solve with its logdet, a 2 × 2 block solve, and a product or
-    definite solve with a two-term Kronecker pencil have exact agreement only. A solve
+    of its errors as a `SolveErrors`. So does a product with a Kronecker product beside a
+    solve of that product with a diagonal and a dense block. Its solve has a bound only
+    while the dense block is diagonally dominant. Dense actions, a solve with any other
+    low-rank update, a low-rank solve with its logdet, a 2 × 2 block solve, and a product
+    or definite solve with a two-term Kronecker pencil have exact agreement only. A solve
     with a dense or banded positive definite matrix has an error bound only, up to a fixed
     size. A larger one has no verified evidence and is refused.
 
@@ -246,8 +250,8 @@ def check(
     result's `guarantees` always report the strongest contract that was proved.
 
     `outputs` selects the zero-based query indices that must be covered, all by
-    default. The checkers without a bound always cover the whole tuple, so each of
-    its queries must be supported. `lean_root` is a trusted, built Structax Lean
+    default. Only diagonal solves and products may stand beside unsupported queries.
+    Every other checker proves the whole tuple. `lean_root` is a trusted, built Structax Lean
     project and `timeout` is in seconds. `evidence` is a file from `save_evidence`
     that must match the new check.
 

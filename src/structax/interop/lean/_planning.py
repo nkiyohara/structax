@@ -27,6 +27,7 @@ from ._dispatch import Issued, admit, covering, require_full_checks, requirement
 from ._gram import CheckedGramSolve
 from ._guarantees import Guarantee
 from ._kronecker import CheckedKroneckerAction, CheckedKroneckerSolve
+from ._mixed import CheckedMixedPlan
 from ._shifted_cholesky import CheckedDefiniteSolve, LargeDefiniteSolve
 from ._woodbury import CheckedWoodburyPair, CheckedWoodburySolve
 
@@ -39,6 +40,7 @@ _SELECTABLE: tuple[type[_CheckedExecution], ...] = (
     CheckedWoodburyPair,
     CheckedKroneckerAction,
     CheckedKroneckerSolve,
+    CheckedMixedPlan,
     CheckedDefiniteSolve,
     LargeDefiniteSolve,
 )
@@ -129,7 +131,7 @@ def plan(
 ) -> VerifiedPlan:
     """Choose a minimum-cost program satisfying a checked contract for the selected outputs.
 
-    Supply a single query or a flat tuple. Five kinds of NumPy query are supported.
+    Supply a single query or a flat tuple. Six kinds of NumPy query are supported.
 
     - Real diagonal solves with a matrix RHS and main diagonals of products of diagonal
       factors and their inverses, in any combination. A solve coefficient may be a
@@ -144,6 +146,10 @@ def plan(
     - One product with a two-term Kronecker pencil, or one real solve with a pencil
       whose factors are promised definite and symmetric on each axis. These also have
       exact agreement only.
+    - A product `K X` with a Kronecker product of two dense factors, together with the
+      solve `(D ⊕ T)⁻¹ K X` for a diagonal `D` and a dense block `T`, in either order. One
+      proof covers the register that both share. Each output has an error bound of its own,
+      and the bound of the solve needs a diagonally dominant `T`.
     - One real solve with a dense or banded positive definite matrix and a matrix RHS.
       This has an error bound only, and a size limit beyond which it is refused.
 

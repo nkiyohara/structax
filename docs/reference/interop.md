@@ -234,9 +234,12 @@ agreement only.
 
 Products and definite solves with a [sum of two Kronecker
 products](../concepts/lean-proofs.md#checking-a-kronecker-pencil) have no entry point
-of their own. Use `check` with `require="exact"`. Solves with a dense or banded [positive
-definite matrix](../concepts/lean-proofs.md#bounding-the-errors-of-a-definite-solve) have
-none either. `check` and `plan` give them a bound without exact agreement.
+of their own. Use `check` with `require="exact"`. A [tensor contraction returned with a
+structured solve of it](../concepts/lean-proofs.md#checking-a-tensor-contraction-and-a-solve-of-it)
+has none either. Use `check` with its default, which requires an error bound. Nor do
+solves with a dense or banded [positive definite
+matrix](../concepts/lean-proofs.md#bounding-the-errors-of-a-definite-solve). `check` and
+`plan` give them a bound without exact agreement.
 
 The following entry points and records also concern conditional runtime error bounds.
 Lean proves an implication before execution, and each call evaluates its premises in
@@ -255,6 +258,8 @@ Budgets derive evidence for composite matrices from that of their parts, and enc
 errors of a returned solution. They evaluate theorems of the Lean library in exact
 arithmetic without running Lean or checking a program. See
 [evidence for composite matrices](../concepts/lean-proofs.md#evidence-for-composite-matrices).
+`check` evaluates the same rules for a tensor contraction and a structured solve of it,
+and `run.bounds` then holds an `Enclosure` or a `SolveErrors` for each column.
 
 | Symbol | Role |
 |---|---|

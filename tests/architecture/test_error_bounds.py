@@ -7,10 +7,11 @@ from pathlib import Path
 
 import numpy as np
 import pytest
+from support.denormals import flushed
 
 import structax as stx
 from structax.interop import lean
-from structax.interop.lean import _bounds, _checked
+from structax.interop.lean import _bounds, _checked, _rationals
 from structax.result import Status
 
 ROOT = Path(__file__).resolve().parents[2] / "lean"
@@ -368,6 +369,54 @@ def test_tight_values_are_withheld_from_failed_columns(bad, accepting):
                 partial = checked.run(stx.solve(stx.diag(d), b))
             good, failed = partial.bounds[0]
             assert good.forward_squared_exact == 0 and failed is None
+
+
+@pytest.mark.parametrize("dtype", [np.float32, np.float64])
+def test_stored_words_give_exact_values_in_either_mode(dtype):
+    word, size = (np.uint32, 32) if dtype is np.float32 else (np.uint64, 64)
+    info = np.finfo(dtype)
+    edges = [1, 2, 2**info.nmant - 1, 2**info.nmant, 2**info.nmant + 1]
+    words = np.array([0, *edges, *(2 ** (size - 1) + e for e in [0, *edges])], word)
+    rng = np.random.default_rng(0)
+    drawn = rng.integers(0, 2**size - 1, 400, word, endpoint=True).view(dtype)
+    values = np.concatenate([words.view(dtype), np.array([1, -info.max], dtype), drawn])
+    values = values[np.isfinite(values)]
+    # Python converts each entry without rounding here, outside the mode.
+    expected = tuple(Fraction(float(x)) for x in values)
+    table = np.stack([values, -values], axis=1)
+    with flushed():
+        read = _rationals._fractions(values)
+        strided = _rationals._fractions(table[:, 1]), _rationals._fractions(values[::-2])
+    assert read == expected
+    assert strided == (tuple(-x for x in expected), expected[::-2])
+    with flushed():
+        assert _rationals._finite(table)
+    for bad in (np.nan, -np.nan, np.inf, -np.inf):
+        refused = np.array([0, bad], dtype)
+        assert not _rationals._finite(refused)
+        with pytest.raises(ValueError, match="finite"):
+            _rationals._fractions(refused)
+    for other in (np.int32, np.complex64, np.float16):
+        with pytest.raises(TypeError, match="float32 or float64"):
+            _rationals._fractions(np.ones(2, other))
+
+
+@pytest.mark.parametrize("dtype", [np.float32, np.float64])
+def test_flushed_diagonal_solve_has_no_false_zero_residual(dtype, accepting):
+    word, exponent = (np.uint32, 149) if dtype is np.float32 else (np.uint64, 1074)
+    tiny = np.array([1], word).view(dtype)
+    with stx.use_backend("numpy"):
+        query = stx.solve(stx.diag(np.ones(1, dtype)), np.stack([tiny, 1 + tiny], axis=1))
+        checked = lean.CheckedDiagonalSolve(stx.plan(query), lean_root=ROOT)
+        with flushed():
+            run = checked.run(query)
+            factors = _bounds.Diagonal.products((tiny,), {(0,)})
+        (result,), (columns,) = run.results, run.bounds
+    # The first column lost its only entry, so its relative error is one.
+    np.testing.assert_array_equal(result.status, [2, 0])
+    assert columns[0] is None and columns[1].residual_squared == 0
+    diagonal = factors[0,]
+    assert diagonal is not None and diagonal.inverse_norm == 2**exponent
 
 
 def test_exact_sum_of_many_rows_matches_the_naive_sum():

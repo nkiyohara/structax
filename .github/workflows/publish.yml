@@ -58,6 +58,7 @@ jobs:
             tests/interop/test_verified_woodbury.py \
             tests/interop/test_woodbury_certificates.py \
             tests/interop/test_verified_kronecker_pencil.py \
+            tests/interop/test_verified_mixed_plans.py \
             tests/interop/test_dyadic_checker.py \
             tests/interop/test_shifted_cholesky_certificates.py \
             tests/architecture/test_theorem_index.py
