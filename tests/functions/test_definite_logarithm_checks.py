@@ -1283,16 +1283,26 @@ def smallest_entries(structure, position, entries, dtype):
     return operator, entries, np.array([0, 0, 0, 1]), np.array([scale, 1], dtype)
 
 
+UNDERFLOWING = {
+    "half": [1.5, -1, 0],
+    "last digits": [1 + 2.0**-20, -1, 0],
+    "half before another entry": [1.5, -1, 4],
+    "last digits before another entry": [1 + 2.0**-20, -1, 4],
+}
+
+
 @pytest.mark.parametrize("route", ROUTES)
 @pytest.mark.parametrize("promised", [True, False])
 @pytest.mark.parametrize("dtype", [np.float32, np.float64])
 @pytest.mark.parametrize("position", AROUND)
 @pytest.mark.parametrize("structure", STORED)
+@pytest.mark.parametrize("name", UNDERFLOWING)
 def test_a_root_refuses_a_subnormal_sum_of_repeated_entries(
-    structure, position, dtype, promised, route
+    name, structure, position, dtype, promised, route
 ):
-    """Both entries are normal, but their sum is half of the smallest normal number."""
-    operator, *data = smallest_entries(structure, position, [1.5, -1, 0], dtype)
+    """The entries are normal, but the sum of the first two is not. A normal entry that
+    follows does not bring back what is lost."""
+    operator, *data = smallest_entries(structure, position, UNDERFLOWING[name], dtype)
     refused(flushed_root(route, operator, *data, promised=promised), UNRESOLVED)
     if route.startswith("jax"):
         result = flushed_root(route, operator, *data, promised=promised, flush=False)
@@ -1307,7 +1317,10 @@ def test_a_root_keeps_exact_sums_of_the_smallest_entries(structure, dtype, route
         ([1, -1, 0], 0),
         ([1.5, 0, -1.5], 0),
         ([1, 1, -2], 0),
+        ([1.5, 1.5, -3], 0),
         ([3, -1, 0], 2),
+        ([2.5, -1, 0], 1.5),
+        ([2.5, -1, 4], 5.5),
         ([1.5, 1.25, 1.25], 4),
     ):
         for position in AROUND:

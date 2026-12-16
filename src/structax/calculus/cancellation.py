@@ -351,16 +351,16 @@ def _merged(rows, cols, values):
         rounded = totals(kernels.where(zero | (kernels.maximum(up, down) < above * spare), 0, ones))
         bound = float(limits.eps) * count * (up + down)
         error = error + kernels.where(kernels.eq(rounded, 0), 0, bound)
-        # A partial sum can only be subnormal between entries of both signs, where one is not
-        # a multiple of the smallest normal number m, as in 3/2 m − m. Two opposite entries
-        # leave nothing.
-        tiny, integers = float(limits.tiny), 2.0**limits.nmant
-        ratio = size / tiny
-        multiple = (ratio >= integers) | kernels.eq((ratio + integers) - integers, ratio)
-        uneven = totals(kernels.where(multiple, 0, ones))
-        opposite = kernels.eq(totals(kernels.where(zero, 0, ones)), 2) & kernels.eq(up, down)
-        exact = kernels.eq(uneven, 0) | kernels.eq(up, 0) | kernels.eq(down, 0) | opposite
-        error = error + kernels.where(exact, 0, count * tiny)
+        # A partial sum can be subnormal between entries of both signs, where the last digit of
+        # one is. It is then lost, as in 3/2 m − m + 4 m for the smallest normal number m, but
+        # not from the same sum of scaled entries. A larger sum is only rounded.
+        scale = 2.0**limits.nmant
+        low = totals(kernels.where(zero | (size >= scale * float(limits.tiny)), 0, ones))
+        mixed = (up > 0) & (down > 0) & (low > 0)
+        near = mixed & (up + down < float(limits.max) / scale)
+        plain, scaled = (kernels.where(near, part, 0) * scale for part in (totals(x), x))
+        error = kernels.where(kernels.eq(plain, totals(scaled)), error, float("inf"))
+    error = _size(total, error)[1]
     return rows, cols, kernels.where(first, total, 0), kernels.where(first, error, 0)
 
 
