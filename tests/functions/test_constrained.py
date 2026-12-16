@@ -919,6 +919,160 @@ def test_kernel_belongs_to_the_sum_in_the_precision_of_the_values(values, jit):
     np.testing.assert_allclose(forward, jax.jvp(exact, point, change)[1], atol=1e-5)
 
 
+LOST = np.array([1, 2**27, 1, -(2**27)], np.float32)
+ROW = (0, 0, 0, 0), (0, 1, 1, 1)
+
+
+def summed_row(values, form):
+    """The row [v₀, v₁ + v₂ + v₃] of a constraint that stores each term."""
+    rows, columns = ROW
+    if form == "sparse":
+        return stx.sparse(values, np.array(rows), np.array(columns), (1, 2))
+    if form == "static":
+        return stx.sparsity.static_sparse(values, rows, columns, (1, 2))
+    if form == "adjoint":
+        return stx.sparsity.static_sparse(values, columns, rows, (2, 1)).H
+    if form == "mapped":
+        build = lambda v: stx.sparsity.static_sparse(v, rows, columns, (1, 2))  # noqa: E731
+        return stx.mapped_direct_sum(build, values[None])
+    ones, places = jnp.ones((1, 4), values.dtype), jnp.eye(2, dtype=values.dtype)[np.array(columns)]
+    weighted = values[:, None] * places
+    if form == "sum":
+        return functools.reduce(operator.add, (stx.dense(weighted[i : i + 1]) for i in range(4)))
+    if form == "linear":
+        return stx.linear(lambda x: ones @ (weighted @ x), (1, 2), values.dtype)
+    return stx.dense(ones) @ stx.dense(weighted)
+
+
+@pytest.mark.parametrize("jit", [False, True])
+@pytest.mark.parametrize("verify", [True, False])
+@pytest.mark.parametrize(
+    "form", ["sparse", "static", "adjoint", "sum", "product", "mapped", "linear"]
+)
+def test_volume_belongs_to_the_sum_in_the_precision_of_the_result(form, verify, jit):
+    """The row [1, 2²⁷ + 1 − 2²⁷] is [1, 1], and adds up to [1, 0] in float32."""
+    c = summed_row(jnp.asarray(LOST), form)
+    above, below = (stx.block([[c], [stx.dense(jnp.array([row]))]]) for row in ([1.0, 0], [1.0, 1]))
+    a = jnp.diag(jnp.array([2.0, 3.0]))
+
+    def queries():
+        volume = functools.partial(stx.restricted_logdet, stx.dense(a, PSD))
+        return (
+            volume(constraints=c, rank=1),
+            volume(constraints=above, rank=2),
+            volume(constraints=below, rank=2),
+        )
+
+    line, point, redundant = answered(queries, verify, jit)
+    assert line[0] == point[0] == Status.OK
+    np.testing.assert_allclose(line[1], np.log(2.5), atol=1e-6)
+    assert point[1] == 0
+    assert redundant[0] != Status.OK
+    assert np.isnan(redundant[1])
+
+
+def assert_dual_derivatives(function, exact, point, change, *, jit):
+    """The value, the JVP and the VJP of `exact`, where both derivatives pair to one number."""
+    wrap = jax.jit if jit else lambda f: f
+    value, forward = wrap(lambda x, dx: jax.jvp(function, x, dx))(point, change)
+    expected, expected_forward = jax.jvp(exact, point, change)
+    np.testing.assert_allclose(value, expected, atol=1e-5)
+    np.testing.assert_allclose(forward, expected_forward, atol=1e-5)
+    weight = jnp.arange(1.0, 1 + value.size).reshape(value.shape)
+    reverse = wrap(lambda *x: jax.vjp(function, *x)[1](weight))(*point)
+    expected_reverse = jax.vjp(exact, *point)[1](weight)
+    assert [g.dtype for g in reverse] == [p.dtype for p in point]
+    jax.tree.map(
+        functools.partial(np.testing.assert_allclose, atol=1e-5), reverse, expected_reverse
+    )
+    paired = sum(
+        np.vdot(np.float64(g), np.float64(t)) for g, t in zip(reverse, change, strict=True)
+    )
+    np.testing.assert_allclose(paired, np.vdot(weight, forward), atol=1e-5)
+
+
+@pytest.mark.parametrize("jit", [False, True])
+@pytest.mark.parametrize("verify", [True, False])
+@pytest.mark.parametrize(
+    ("lost", "form"),
+    [
+        ("value", "sparse"),
+        ("value", "static"),
+        ("value", "sum"),
+        ("value", "product"),
+        ("change", "static"),
+        ("change", "mapped"),
+    ],
+)
+def test_volume_derivatives_add_the_constraint_in_the_precision_of_the_result(
+    lost, form, verify, jit
+):
+    """Either C or dC is the row that float32 adds up to [1, 0]."""
+    other = np.array([1, 0, 0, 0], np.float32)
+    entries, change = (LOST, other) if lost == "value" else (other, LOST)
+
+    def volume(entries, a, dtype):
+        c = summed_row(entries.astype(dtype), form)
+        query = stx.restricted_logdet(stx.dense(a, PSD), constraints=c, rank=1)
+        return stx.compute(query, verify_residuals=verify)
+
+    point = jnp.asarray(entries), jnp.array([[2.0, 1.0], [1.0, 3.0]])
+    direction = jnp.asarray(change), jnp.array([[1.0, 0.5], [0.5, -1.0]])
+    lower, exact = (functools.partial(volume, dtype=t) for t in (jnp.float32, jnp.float64))
+    assert_dual_derivatives(lower, exact, point, direction, jit=jit)
+
+
+@pytest.mark.parametrize("jit", [False, True])
+@pytest.mark.parametrize("verify", [True, False])
+@pytest.mark.parametrize("values", [False, True])
+@pytest.mark.parametrize("form", ["sparse", "static", "adjoint", "mapped"])
+def test_change_of_the_constraint_is_added_in_the_precision_of_the_values(
+    form, values, verify, jit
+):
+    """dC = [0, 2²⁷ + 1 − 2²⁷] turns the kernel of [1, 0], and adds up to zero in float32."""
+
+    def point_of(entries, b, d, dtype):
+        c, d = summed_row(entries.astype(dtype), form), d if values else None
+        query = stx.constrained_solve(
+            stx.dense(jnp.eye(2), PSD), b, constraints=c, values=d, rank=1
+        )
+        return stx.compute(query, verify_residuals=verify)
+
+    lower, exact = (functools.partial(point_of, dtype=t) for t in (jnp.float32, jnp.float64))
+    entries = jnp.array([1, 0, 0, 0], jnp.float32)
+    change = jnp.asarray(LOST * np.array([0, 1, 1, 1], np.float32))
+    b, d = jnp.array([0.0, 1.0]), jnp.array([2.0 if values else 0.0])
+    assert_dual_derivatives(lower, exact, (entries, b, d), (change, b, d), jit=jit)
+    if not values:
+        wrap = jax.jit if jit else lambda f: f
+        x, dx = wrap(lambda v, dv: jax.jvp(lambda v: lower(v, b, d), (v,), (dv,)))(entries, change)
+        np.testing.assert_allclose([x, dx], [[0, 1], [-1, 0]], atol=1e-7)
+        gradient = wrap(jax.grad(lambda v: lower(v, b, d)[0]))(entries)
+        np.testing.assert_allclose(gradient, [0, -1, -1, -1], atol=1e-7)
+
+
+@pytest.mark.parametrize("jit", [False, True])
+@pytest.mark.parametrize("verify", [True, False])
+@pytest.mark.parametrize("kind", ["solve", "volume"])
+def test_change_of_the_coefficient_is_added_in_the_precision_of_the_values(kind, verify, jit):
+    """dA adds 2²⁷ + 1 − 2²⁷ to one entry of a float32 A, next to a float64 constraint."""
+    pattern = (0, 1, 1, 1, 1), (0, 1, 1, 1, 1)
+
+    def answer(entries, b, dtype):
+        a = stx.sparsity.static_sparse(entries.astype(dtype), *pattern, (2, 2), PSD)
+        c = stx.dense(jnp.ones((1, 2)))
+        if kind == "solve":
+            query = stx.constrained_solve(a, b, constraints=c)
+        else:
+            query = stx.restricted_logdet(a, constraints=c)
+        return stx.compute(query, verify_residuals=verify)
+
+    lower, exact = (functools.partial(answer, dtype=t) for t in (jnp.float32, jnp.float64))
+    point = jnp.array([2, 3, 0, 0, 0], jnp.float32), jnp.array([1.0, 3.0])
+    change = jnp.array([0, 0, 2**27, 1, -(2**27)], jnp.float32), jnp.array([0.5, -1.0])
+    assert_dual_derivatives(lower, exact, point, change, jit=jit)
+
+
 @pytest.mark.parametrize("kind", SUMS)
 @pytest.mark.parametrize("static", [False, True])
 def test_repeated_coordinates_are_promoted_before_they_are_added(static, kind):

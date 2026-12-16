@@ -224,7 +224,7 @@ def restricted_inverse_projected(a: RestrictedInverse, forms, vector):
 @reduction(
     RestrictedLogDet,
     when=hermitian,
-    where=lambda a: a.free,
+    where=lambda a: a.free and _is_added(a),
     forms=_shifted_form,
     proof="Structax.Constrained.shifted_det",
     reference=_REFERENCE,
@@ -414,7 +414,7 @@ def restricted_inverse_grounded(a: RestrictedInverse, forms, vector):
 @reduction(
     RestrictedLogDet,
     when=positive_semidefinite,
-    where=lambda a: a.free,
+    where=lambda a: a.free and _is_added(a),
     forms=_grounded_forms,
     proof="Structax.Constrained.grounded_det",
     reference=_GMRF,
@@ -466,7 +466,7 @@ def restricted_inverse_empty(a: RestrictedInverse, forms, vector):
 
 @reduction(
     RestrictedLogDet,
-    where=lambda a: not a.free,
+    where=lambda a: not a.free and _is_added(a),
     forms=_constraint_form,
     proof="Structax.Constrained.empty_kernel",
 )
@@ -476,6 +476,16 @@ def restricted_logdet_empty(a: RestrictedInverse, forms):
     _, statuses = rank_mask(a.constraints, values, None, a.rank)
     _, dtype = RestrictedLogDet(operator=a).output_spec(frozenset())
     return guard(kernels.zeros((), dtype=dtype), *statuses)
+
+
+@reduction(
+    RestrictedLogDet,
+    where=lambda a: not _is_added(a),
+    proof="Structax.Closure.through_a_form",
+)
+def restricted_logdet_added(a: RestrictedInverse):
+    """The same volume for a C whose parts are added in the precision of the result."""
+    return ask(RestrictedLogDet(operator=_with_exact_sums(a, working_precision(a))))
 
 
 def _solve_free(a, b, method):
@@ -564,6 +574,12 @@ def _rounded(a, dtype) -> Operator:
     return replace(a, properties=frozenset()).astype(_precision(a, dtype))
 
 
+def _is_added(a):
+    """Whether the parts of C need no sum in a higher precision before its kernel."""
+    c = a.constraints
+    return a.added or isinstance(c, Dense) or not _is_lower(c, working_precision(a))
+
+
 def _with_exact_sums(a, dtype) -> RestrictedInverse:
     """The restricted inverse for a C whose parts are added in the precision of x.
 
@@ -575,7 +591,20 @@ def _with_exact_sums(a, dtype) -> RestrictedInverse:
         return a
     stored = np.dtype(c.dtype) if not isinstance(c.dtype, str) else np.dtype(dtype)
     read = _read(c, dtype)
-    return replace(a, constraints=read if stored.kind in "biu" else _rounded(read, stored))
+    exact = read if stored.kind in "biu" else _rounded(read, stored)
+    return replace(a, constraints=exact, added=True)
+
+
+def _coefficient_variation(fixed, varied, rhs):
+    """(dA) b, where repeated entries of dA are added in the precision of b.
+
+    They can cancel in a lower one, which the cotangent of each entry does not see."""
+    return operator_variation(fixed, _promoted(varied, rhs.dtype), rhs)
+
+
+def _constraint_variation(fixed, varied, rhs):
+    """(dC) b, where the parts of C and of dC are added in the precision of b."""
+    return operator_variation(_promoted(fixed, rhs.dtype), _promoted(varied, rhs.dtype), rhs)
 
 
 def _can_form(a):
@@ -753,12 +782,12 @@ def constrained_solve_tangent(query: ConstrainedSolve, value, d, *, original):
         varied = q.operator
         return (
             q.vector
-            - operator_variation(a.coefficient, varied.coefficient, value)
-            - operator_variation(a.constraints.H, varied.constraints.H, multiplier)
+            - _coefficient_variation(a.coefficient, varied.coefficient, value)
+            - _constraint_variation(a.constraints.H, varied.constraints.H, multiplier)
         )
 
     def constraint(q):
-        change = -operator_variation(a.constraints, q.operator.constraints, value)
+        change = -_constraint_variation(a.constraints, q.operator.constraints, value)
         return change if q.values is None else q.values + change
 
     offset = _act(_right_inverse(exact), d(constraint))
@@ -778,9 +807,9 @@ def constrained_solve_pullback(query: ConstrainedSolve, value, cotangent, *, ori
     def scalar(varied):
         change = varied.constraints
         return -(
-            pair(force, operator_variation(a.coefficient, varied.coefficient, value))
-            + pair(operator_variation(a.constraints, change, force), multiplier)
-            + pair(constraint, operator_variation(a.constraints, change, value))
+            pair(force, _coefficient_variation(a.coefficient, varied.coefficient, value))
+            + pair(_constraint_variation(a.constraints, change, force), multiplier)
+            + pair(constraint, _constraint_variation(a.constraints, change, value))
         )
 
     arguments = {"vector": force}
@@ -797,29 +826,30 @@ def _restricted_logdet_variation(a):
     orthonormal basis Q of range(Cᴴ)."""
     n, m = int(a.shape[0]), int(a.constraints.shape[0])
     dtype = working_precision(a)
-    inverse = RestrictedInverse(a.coefficient, a.constraints, a.rank)
+    exact = _with_exact_sums(a, dtype)
+    inverse = RestrictedInverse(a.coefficient, exact.constraints, a.rank)
     # X A C⁺ is the rate at which ker C turns into the directions that A couples to it.
-    lifted = _act(_right_inverse(a), kernels.eye(n=m, dtype=dtype))
+    lifted = _act(_right_inverse(exact), kernels.eye(n=m, dtype=dtype))
     coupling = _act(inverse, _act(a.coefficient, lifted))
 
     def coefficient_change(varied):
         if not a.free:
             # X = 0, so its pairing with dA C⁺ is the trace as well. This one carries the
             # checks of C to every entry of the gradient.
-            image = operator_variation(a.coefficient, varied, lifted)
+            image = _coefficient_variation(a.coefficient, varied, lifted)
             return kernels.sum(kernels.conj(_act(inverse, lifted)) * image)
         if not has_nested_action(varied):
-            return ask(trace(inverse @ varied))
+            return ask(trace(inverse @ _promoted(varied, dtype)))
 
         def entry(i):
             column = kernels.one_hot(i, n=n, dtype=dtype)
-            image = operator_variation(a.coefficient, varied, column)
+            image = _coefficient_variation(a.coefficient, varied, column)
             return kernels.gather(_act(inverse, image), i)
 
         return kernels.sum(kernels.map(entry, kernels.arange(n=n), count=n, column_loop=True))
 
     def variation(varied):
-        turned = operator_variation(a.constraints, varied.constraints, coupling)
+        turned = _constraint_variation(a.constraints, varied.constraints, coupling)
         change = coefficient_change(varied.coefficient) - 2 * kernels.sum(kernels.diagonal(turned))
         return kernels.real(change)
 
@@ -858,6 +888,7 @@ rules = (
     restricted_logdet_projected,
     restricted_logdet_grounded,
     restricted_logdet_empty,
+    restricted_logdet_added,
     restricted_trace_projected,
     restricted_trace_grounded,
     constrained_solution,

@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 
 from .. import kernels
 from ..backends import working_dtype
@@ -29,9 +29,9 @@ class _Restricted:
         return _inexact_kind(dtype) or "real"
 
     def _transform(self, adjoint):
-        if adjoint:
-            return type(self)(self.coefficient.H, self.constraints, self.rank)
-        return type(self)(self.coefficient.T, self.constraints.conj(), self.rank)
+        a, c = self.coefficient, self.constraints
+        a, c = (a.H, c) if adjoint else (a.T, c.conj())
+        return replace(self, coefficient=a, constraints=c, properties=frozenset())
 
 
 @dataclass(frozen=True, repr=False, eq=False)
@@ -40,7 +40,10 @@ class RestrictedInverse(_Restricted, Operator):
 
     X does not depend on the choice of Z. It is the leading block of the inverse of
     [[A, Cᴴ], [C, 0]] when C has full row rank, so A itself may be singular.
+    `added` marks a C whose sums were already taken in the precision of the result.
     """
+
+    added: bool = static(default=False)
 
     _bound_fields = ()
 
