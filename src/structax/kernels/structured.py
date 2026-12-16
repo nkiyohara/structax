@@ -105,7 +105,31 @@ def banded_lu_solve(
 def banded_cholesky(bands: Array, *, width: int) -> Array:
     """The lower Cholesky factor of a Hermitian positive definite band matrix, in lower
     band storage ab[d, j] = A[j + d, j] for both input and output. A matrix that is not
-    positive definite gives NaN."""
+    positive definite gives NaN.
+
+    A rounded factor L of A − σ I still proves a bound on the smallest eigenvalue of A. With
+    ‖A − σ I − L Lᴴ‖₂ ≤ δ it is at least σ − δ, whatever L is
+    (`Structax.ErrorBounds.Dyadic.shifted_coercive`). The largest absolute row sum of the
+    defect bounds δ, with O(n width²) products on the stored bits
+    (`Structax.ErrorBounds.Dyadic.defect_sound` and `defect_coercive`). One defect then
+    encloses the error of every column of a solution
+    (`Structax.ErrorBounds.Dyadic.band_sound`). The kernel itself checks none of this.
+
+    For a complex matrix too, row sums bound the norm of a Hermitian defect
+    (`Structax.ErrorBounds.ShiftedCholesky.hermitian_norm_le`), and A − (σ − δ) I is
+    positive semidefinite (`Structax.ErrorBounds.ShiftedCholesky.shifted_posSemidef`). A
+    lower bound on the eigenvalues of L Lᴴ raises σ − δ by as much
+    (`Structax.ErrorBounds.ShiftedCholesky.tightened_coercive`). A singular or indefinite A
+    never leaves a positive σ − δ (`Structax.ErrorBounds.ShiftedCholesky.margin_nonpos`). A
+    positive one gives each column a single solution
+    (`Structax.ErrorBounds.ShiftedCholesky.solvable`) and both sides of its error
+    (`Structax.ErrorBounds.ShiftedCholesky.columns`). That error follows from the residual
+    of A and not from the residual of A − σ I
+    (`Structax.ErrorBounds.ShiftedCholesky.shifted_residual_alone`). A matrix stored with
+    both sides equals the one read from its lower bands once the sides are compared
+    (`Structax.ErrorBounds.ShiftedCholesky.stored_eq`), and the checks then enclose the
+    backward error as well (`Structax.ErrorBounds.ShiftedCholesky.backward_sound` and
+    `Structax.ErrorBounds.ShiftedCholesky.certifies`)."""
 
 
 @kernel(

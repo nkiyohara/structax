@@ -3,7 +3,6 @@
 from collections import Counter
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any
 
 import numpy as np
 
@@ -13,12 +12,11 @@ from ...backends import by_name
 from ...errors import Unsupported
 from ...ir import Builder, Instruction, Output, Program, Value, run
 from ...ir.layout import InputLayout, InputSlot, input_slots
-from ...kernels import Poly
 from ...operators import Block, Dense, Inverse
 from ...queries import Apply
 from ._bounds import VerifiedRun
 from ._checked import _PRIMITIVES, _CheckedExecution, _ir_contract
-from ._kernel import Graph, _static, require
+from ._kernel import Factors, Graph, _exact, _size, _static, require, row_slice, row_stack
 from ._registers import Registers, ir_header, real_weight, shape_type, unchanged_inputs
 from ._solve_gates import _metrics, result_gates
 from ._tensor import _shape
@@ -132,15 +130,6 @@ class _Use:
     solution: Value
 
 
-def _size(x: object) -> int:
-    """An executable static size: an integer or a symbolic size with an integer value."""
-    if type(x) is int:
-        return x
-    if type(x) is Poly and type(x.value) is int:
-        return x.value
-    raise Unsupported("Expected an integer static size in the checked solve")
-
-
 class _Lowering:
     """Bind kernel results to start slots and every matrix instruction to one register."""
 
@@ -209,14 +198,7 @@ class _Lowering:
     def concat(self, v: Value) -> tuple[Value, ...]:
         """Two row blocks, recovered only through exact slices."""
         if v not in self.pieces:
-            parts = self.graph.read(v, "concatenate", 2, axis=0)
-            require(
-                len({_shape(x)[1:] for x in (v, *parts)}) == 1
-                and sum(_shape(x)[0] for x in parts) == _shape(v)[0]
-                and all(x.dtype == v.dtype for x in parts),
-                "a row concatenation of two blocks",
-            )
-            self.pieces[v] = parts
+            self.pieces[v] = row_stack(self.graph, v)
         return self.pieces[v]
 
     def piece(self, v: Value) -> Value | None:
@@ -237,29 +219,7 @@ class _Lowering:
         raise Unsupported("Expected a slice that recovers one concatenated block")
 
     def rows_of(self, v: Value, whole: Value) -> tuple[int, int]:
-        """A static row slice of a matrix, with all columns."""
-        ins = self.graph.defs[v]
-        index: tuple[tuple[Any, ...], ...] = dict(ins.static).get("index", ())
-        require(
-            ins.inputs == (whole,)
-            and len(ins.static) == 1
-            and type(index) is tuple
-            and len(index) == 1
-            and type(index[0]) is tuple
-            and len(index[0]) == 4
-            and index[0][0] == "slice"
-            and index[0][3] is None,
-            "a static row slice",
-        )
-        _, start, stop, _ = index[0]
-        rows = (_size(start), _size(stop))
-        require(
-            0 <= rows[0] < rows[1] <= _shape(whole)[0]
-            and _shape(v) == (rows[1] - rows[0], *_shape(whole)[1:]),
-            "a nonempty row slice",
-        )
-        self.graph.used.add(v)
-        return rows
+        return row_slice(self.graph, v, whole)
 
     def _literal(self, v: Value) -> str:
         return real_weight(self.graph.literal(v, self.dtype), self.dtype)
@@ -313,14 +273,14 @@ def _leaves(graph: Graph, status: Value, names: dict[Value, str]) -> frozenset[s
         return frozenset((names[status],))
     ins = graph.defs.get(status)
     if ins is not None and ins.op == "constant":
-        require(graph.literal(status, np.dtype("int32")) == 0, "an OK status")
+        require(_exact(graph.literal(status, np.dtype("int32")), 0), "an OK status")
         return frozenset()
     lhs, rhs = graph.read(status, "maximum", 2)
     require(not status.shape and status.dtype == np.dtype("int32"), "a scalar status join")
     return _leaves(graph, lhs, names) | _leaves(graph, rhs, names)
 
 
-def _factor_tests(graph: Graph, f: _Factor, factors: Value, pivots: Value) -> None:
+def _factor_tests(graph: Graph, f: _Factor | Factors, factors: Value, pivots: Value) -> None:
     """The finite test reads the packed factors. The pivot test reads the guarded copy."""
     with Builder((f.packed, f.guarded), default_dtype=f.packed.dtype) as trace:
         finite = trace.emit("check", k.all(k.isfinite(f.packed)), otherwise=2)[0]
@@ -517,7 +477,7 @@ def _source(layout: InputLayout, program: Program) -> str:
         lowering.read(v)
     for v in (x, reapplied):
         graph.used.add(v)
-    require(graph.used == graph.defs.keys(), "every instruction accounted for")
+    graph.close()
     regs = lowering.registers
     extra = ", ".join(shape_type(_shape(v)) for v in start)
 

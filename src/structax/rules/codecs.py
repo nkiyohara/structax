@@ -1,5 +1,6 @@
 """Explicit trust for external operator records. Checkpoints contain data only."""
 
+from collections.abc import Callable
 from dataclasses import dataclass, is_dataclass
 from enum import Enum
 from types import MappingProxyType
@@ -46,12 +47,22 @@ def codec(kind, *, id, version=1):
 
 @dataclass(frozen=True, slots=True, init=False)
 class Codecs:
+    """Records a provider trusts, and checks of the records in a loaded plan.
+
+    A check takes the query layout, the assembled plan, every decoded record and two
+    functions. The first tells whether the rule of a selected candidate gives its saved
+    instructions, or None if no single trace defines them. The second tells whether the
+    selected candidates answer the query with the saved program. The check raises
+    ValueError for records that do not follow from the query.
+    """
+
     entries: tuple[Codec, ...]
 
     builtin: tuple[type, ...]
     plan_types: tuple[type, ...]
+    plan_checks: tuple[Callable, ...]
 
-    def __init__(self, *entries, builtin=(), plan_types=()):
+    def __init__(self, *entries, builtin=(), plan_types=(), plan_checks=()):
         by_id, kinds = set(), set()
         for item in entries:
             if not isinstance(item, Codec):
@@ -76,6 +87,7 @@ class Codecs:
         object.__setattr__(self, "entries", tuple(entries))
         object.__setattr__(self, "builtin", tuple(builtin))
         object.__setattr__(self, "plan_types", tuple(plan_types))
+        object.__setattr__(self, "plan_checks", tuple(plan_checks))
 
     @classmethod
     def compose(cls, *groups):
@@ -83,6 +95,7 @@ class Codecs:
             *(item for group in groups for item in group.entries),
             builtin=tuple(t for group in groups for t in group.builtin),
             plan_types=tuple(t for group in groups for t in group.plan_types),
+            plan_checks=tuple(c for group in groups for c in group.plan_checks),
         )
 
     @property

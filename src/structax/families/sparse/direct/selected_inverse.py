@@ -58,6 +58,7 @@ from .factor import (
     _sparse_permutation,
 )
 from .kernels import (
+    _elimination_indices,
     _indices,
     _sparse_selected,
     _sparse_selected_adjoint,
@@ -120,9 +121,8 @@ def _selected_operands(lower, middle):
 
 def _selected_inverse(lower, middle):
     values, upper, rows, ptr, options = _selected_operands(lower, middle)
-    lo, hi = _sparse_selected(
-        values, upper, _indices(rows, values), _indices(ptr, values), **options
-    )
+    rows, ptr, levels = _elimination_indices(rows, ptr, values)
+    lo, hi = _sparse_selected(values, upper, rows, ptr, **options, **levels)
     valid = k.all(k.isfinite(lo)) & k.all(k.isfinite(hi))
     status = require(valid)
     return guard(lo, status), guard(hi, status)
@@ -561,9 +561,9 @@ class _FilledVariation:
 
     def run(self, kernel, combined):
         below, above = combined[: self.size], combined[self.size :]
-        rows, ptr = _indices(self.rows, self.values), _indices(self.ptr, self.values)
+        rows, ptr, levels = _elimination_indices(self.rows, self.ptr, self.values)
         lo, hi = kernel(
-            self.values, self.upper, self.inverse, below, above, rows, ptr, **self.options
+            self.values, self.upper, self.inverse, below, above, rows, ptr, **self.options, **levels
         )
         return k.concatenate((lo, hi))
 

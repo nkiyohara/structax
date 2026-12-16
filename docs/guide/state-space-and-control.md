@@ -141,12 +141,13 @@ x_{t+1} = F_t x_t + w_t,\; w_t \sim \mathcal N(0, Q_t), \qquad
 y_t = H_t x_t + v_t,\; v_t \sim \mathcal N(0, R_t).
 $$
 
-Matrices without a leading time axis are shared by every step; observation arrays have
-$T$ entries and transitions $T - 1$ (or $T$, with the first unused). The initial mean
-and covariance default to zero and the identity, and every covariance must be positive
-definite: no jitter is added. Here a random walk observed in noise is filtered and
-smoothed, and its log likelihood is checked against the same model written as one
-dense Gaussian over $y$:
+Matrices without a leading time axis are shared by every step. Observation arrays
+have $T$ entries and transitions $T - 1$ (or $T$, with the first unused). The initial mean
+and covariance default to zero and the identity. The discrete covariances $P_0$,
+$Q_t$ and $R_t$ must each be positive definite. No jitter is added.
+
+This example filters and smooths a random walk observed in noise. It checks
+the log likelihood against the same model written as one dense Gaussian over $y$.
 
 ```python
 import jax
@@ -198,6 +199,36 @@ marginalized. `sample(key, num_samples=None)` draws `(states, observations)`, an
 at strictly increasing sample times with `van_loan_step`. Every plan inside honors the
 model's `limits` and `rules`. The [Kalman smoothing example](../examples/kalman-smoothing.md)
 works through a larger model.
+
+### Correlated process and observation noise
+
+Pass `cross_covariance=S` to pair the noise in $y_t$ with the increment leading
+to $x_{t+1}$. The block $S_t=\mathbb E[w_t v_t^{\mathsf H}]$ has shape `(d, m)`
+and follows the time convention for $F$. Different times remain independent.
+For `from_continuous`, supply the covariance of each discretized increment with
+the measurement noise at the start of its interval.
+
+Conditioning on $y_t$ gives the next state an affine transition. With
+$B_t=S_t R_t^{-1}$, its mean given $x_t,y_t$ and its covariance are
+
+$$
+(F_t-B_t H_t)x_t+B_t y_t,\qquad Q_t-B_t S_t^{\mathsf H}.
+$$
+
+Both filters use this transition. The backward information scan can smooth even
+when the conditional process noise is singular. For missing data, only observed
+coordinates enter the regression. The joint covariance of $(w_t,v_t)$ must be
+positive semidefinite. Its Schur complement may be singular even though $Q_t$ and $R_t$
+must each be positive definite. In that case exact samples remain available,
+but sample derivatives return NaN because the covariance root has no unrestricted
+derivative at the boundary. A failed model check gives a non-OK status and NaNs
+for the result and its derivatives. Omitting `cross_covariance` or passing the
+literal `0` keeps the independent-noise computation.
+
+Use `filter(y, return_predictions=True)` to get `predicted_means` and
+`predicted_covariances` conditional on `y[:t]` at each index `t`. The first
+prediction is the initial law. The usual `means` and `covariances` include
+the observation at that index.
 
 ## Lyapunov and Riccati equations
 

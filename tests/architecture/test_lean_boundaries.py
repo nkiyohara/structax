@@ -593,7 +593,12 @@ def test_reviewed_emission_paths():
         ("_actions", "CheckedActions"),
         ("_woodbury", "CheckedWoodburySolve"),
         ("_woodbury", "CheckedWoodburyPair"),
+        # The program and its theorem come from `_woodbury._source`. This adds the bound.
+        ("_gram", "CheckedGramSolve"),
         ("_block", "CheckedBlockSolve"),
+        ("_kronecker", "CheckedKroneckerAction"),
+        ("_kronecker", "CheckedKroneckerSolve"),
+        ("_mixed", "CheckedMixedPlan"),
         ("_checked", "_CheckedProgram"),
         # Each entry point for one kind of query delegates to lean.check. It
         # issues nothing itself, so it adds no call below.
@@ -605,6 +610,15 @@ def test_reviewed_emission_paths():
         ("_compat", "CheckedBlockSolve"),
         ("_checked", "_CheckedExecution._certify", "_check"),
         ("_checked", "_CheckedProgram.__init__", "_certify"),
+        # Replays one instance and returns a KernelReplay. It accepts no program.
+        ("_dyadic", "DyadicCertificate.replay", "_check"),
+        # Proves the bound for all bits. It reads no SSA, and explain() says so.
+        ("_shifted_cholesky", "CheckedDefiniteSolve"),
+        ("_shifted_cholesky", "CheckedDefiniteSolve.__init__", "_certify"),
+        ("_shifted_cholesky", "CheckedDefiniteSolve.__init__", "_ir_contract"),
+        ("_shifted_cholesky", "_source", "checked"),
+        # The refused tier beyond the size limit. It issues nothing.
+        ("_shifted_cholesky", "LargeDefiniteSolve"),
         ("_ssa", "_term_reader", "_ssa_reader"),
         ("_ssa", "_program_terms", "_term_reader"),
         ("_symbolic", "_SymbolicMatrices.program", "_term_reader"),
@@ -617,17 +631,24 @@ def test_reviewed_emission_paths():
         ("_actions", "_Lowering.__init__", "arithmetic"),
         ("_woodbury", "_Arithmetic.read", "arithmetic"),
         ("_block", "_Lowering.read", "arithmetic"),
+        ("_kronecker", "_solve_source.read", "arithmetic"),
+        ("_mixed", "_source", "arithmetic"),
         *(
             (m, f"{checker}.__init__", call)
             for m, checker in (
                 ("_actions", "CheckedActions"),
                 ("_woodbury", "CheckedWoodburySolve"),
                 ("_woodbury", "CheckedWoodburyPair"),
+                ("_gram", "CheckedGramSolve"),
                 ("_block", "CheckedBlockSolve"),
+                ("_kronecker", "CheckedKroneckerAction"),
+                ("_kronecker", "CheckedKroneckerSolve"),
+                ("_mixed", "CheckedMixedPlan"),
             )
             for call in ("_certify", "_ir_contract")
         ),
-        *((m, "_source", "checked") for m in ("_actions", "_woodbury", "_block")),
+        *((m, "_source", "checked") for m in ("_actions", "_woodbury", "_block", "_mixed")),
+        *(("_kronecker", f"_{kind}_source", "checked") for kind in ("action", "solve")),
     }
     sources = {
         str(p.relative_to(PACKAGE).with_suffix("")): p.read_text() for p in PACKAGE.rglob("*.py")
