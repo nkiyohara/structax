@@ -12,7 +12,7 @@ import numpy as np
 from .. import kernels
 from ..backends import working_dtype
 from ..checks import pivot_tolerance
-from ..fields import magnitude_bits
+from ..fields import array_leaves, magnitude_bits
 from ..ir import ask, require
 from ..ir.trace import current
 from ..operators import (
@@ -31,10 +31,10 @@ from ..operators import (
 )
 from ..operators.helpers import weight_value
 from ..operators.positive_scalars import PositiveScalar, checked_positive
-from ..properties import hermitian, positive_definite
+from ..properties import hermitian, positive_definite, positive_semidefinite
 from ..queries import apply, diagonal, eigvals, working_precision
 from ..rules.core import properties_of
-from ..rules.forms import blockwise, congruence, diagonal_expression, eigen
+from ..rules.forms import blockwise, congruence, eigen
 from .factorizations import diagonal_values
 from .kronecker import aligned_axes
 
@@ -136,44 +136,165 @@ def resolved_entries(a: Sum) -> Array:
 
 def resolved_products(a: Operator) -> Array:
     """Whether no product in A, and no number that it stores, was read as zero without being
-    zero. Terms are added with their sizes here, so this does not show any cancellation. The
-    entries of a diagonal expression count one by one, and otherwise the size of A."""
-    size, error = _bounded_sizes(a, entrywise=diagonal_expression(a))
-    return kernels.all(kernels.eq(error, 0) | (size > error) | kernels.eq(size, float("inf")))
+    zero. Terms are added with their sizes here, so this does not show any cancellation.
+
+    Each row counts with its diagonal entry, or with the sizes of all entries where that is
+    zero or where A is a product. A subnormal entry far from the diagonal of a covariance
+    matrix is then harmless, but a row that holds nothing else is not. Products are formed in
+    some order, so the products from the left count as well."""
+    found = []
+    for size, error in (*map(_row_sizes, _chains(a)), _rows(a, None)):
+        known = kernels.eq(error, 0) | (size > error) | kernels.eq(size, float("inf"))
+        found.append(kernels.all(known))
+    return reduce(kernels.logical_and, found)
 
 
-def _bounded_sizes(a, *, entrywise):
-    """The sizes of the entries of a diagonal A, or the size of any other, with a bound on
-    the error of their products."""
+def _chains(a):
+    """The leading factors of every product in A whose zero rows are zero rows of A, and its
+    single factors where they have another dtype."""
     if isinstance(a, Factored):
-        return _bounded_sizes(a.operator, entrywise=entrywise)
+        return _chains(a.operator)
+    if isinstance(a, Sum):
+        return _chains(a.terms[0]) if len(a.terms) == 1 else []
+    if isinstance(a, Kronecker):
+        return [chain for part in a.factors for chain in _chains(part)]
+    if isinstance(a, BlockDiagonal):
+        return [chain for part in a.blocks for chain in _chains(part)]
+    if not isinstance(a, Product):
+        return []
+    alone = [
+        (part,) for part in a.factors if isinstance(part.dtype, np.dtype) and part.dtype != a.dtype
+    ]
+    return alone + [a.factors[:stop] for stop in range(2, len(a.factors))]
+
+
+def _row_sizes(factors, vector: Any = None):
+    """The product of |A₁| |A₂| … with nonnegative columns, or with ones, and a bound on the
+    error of its products."""
+    if vector is None:
+        last = factors[-1]
+        dtype = np.finfo(_inexact(last.dtype)).dtype
+        whole = getattr(last.dtype, "kind", "f") in "iu"
+        shape = int(last.shape[1]), 1
+        ones = kernels.ones(shape, dtype=last.dtype if whole else dtype)
+        vector = ones, kernels.zeros(shape, dtype=dtype)
+    for part in reversed(factors):
+        vector = _rows(part, vector)
+    return vector
+
+
+def _rows(a, vector):
+    """The product of |A| with such columns, or the size of each row of A without them."""
+    if isinstance(a, Factored):
+        return _rows(a.operator, vector)
+    if isinstance(a, Product):
+        return _row_sizes(a.factors, vector)
     if isinstance(a, Sum):
         terms = []
         for weight, term in zip(a.weights, a.terms, strict=True):
-            sizes = _bounded_sizes(term, entrywise=entrywise)
-            weight, error = _stored_weight(weight, sizes[0])
+            rows = _rows(term, vector)
+            weight, error = _stored_weight(weight, rows[0])
             value, hidden = _size(weight)
-            terms.append(_size(*_bounded_product((value, hidden + error), sizes)))
+            terms.append(_size(*_bounded_product((value, hidden + error), rows)))
         return tuple(reduce(add, parts) for parts in zip(*terms, strict=True))
+    if isinstance(a, BlockDiagonal):
+        blocks, start = [], 0
+        for part in a.blocks:
+            stop = start + int(part.shape[1])
+            blocks.append(_rows(part, vector and tuple(v[start:stop] for v in vector)))
+            start = stop
+        return tuple(kernels.concatenate(parts) for parts in zip(*blocks, strict=True))
     if isinstance(a, Kronecker):
-        combine = _bounded_tensor if entrywise else _bounded_product
-        return reduce(combine, (_bounded_sizes(part, entrywise=entrywise) for part in a.factors))
-    if entrywise:
-        if isinstance(a, Product):
-            return reduce(_bounded_product, (_bounded_sizes(p, entrywise=True) for p in a.factors))
-        if isinstance(a, BlockDiagonal):
-            blocks = [_bounded_sizes(part, entrywise=True) for part in a.blocks]
-            return tuple(kernels.concatenate(parts) for parts in zip(*blocks, strict=True))
-        return _size(ask(diagonal(a)))
-    size = term_scale(a)
-    if not hasattr(size, "dtype"):
-        size = kernels.constant(value=size, dtype=np.finfo(_inexact(a.dtype)).dtype)
-    if not isinstance(a, Dense):
-        return _size(size)
+        return _kronecker_rows(a.factors, vector)
+    if isinstance(a, (Diagonal, Identity)):
+        size, error = _size(ask(diagonal(a)))
+        rows = size[:, None], error[:, None]
+        return rows if vector is None else _size(*_bounded_product(rows, vector))
+    if isinstance(a, Dense):
+        entries = a.in_orientation(a.matrix)
+        pair = kernels.abs(entries), _size(entries)[1]
+        if vector is not None:
+            columns = tuple(part[None] for part in vector)
+            pair = _size(*_bounded_product(tuple(part[:, :, None] for part in pair), columns))
+            return tuple(kernels.sum(part, axis=1) for part in pair)
+        rows = tuple(kernels.sum(part, axis=1) for part in pair)
+        if a.shape[0] == a.shape[1]:
+            size, error = (kernels.diagonal(part) for part in pair)
+            empty = kernels.eq(size, 0) & kernels.eq(error, 0)
+            rows = tuple(
+                kernels.where(empty, row, part)
+                for row, part in zip(rows, (size, error), strict=True)
+            )
+        return tuple(row[:, None] for row in rows)
+    rows = _inverse_rows(a) if isinstance(a, Inverse) else _leaf_rows(a)
+    if vector is None:
+        return rows
+    if positive_semidefinite not in properties_of(a):
+        vector = tuple(kernels.max(part, axis=0)[None] for part in vector)
+    return _size(*_bounded_product(rows, vector))
+
+
+def _inverse_rows(a):
+    """The reciprocal row sizes of the operand, which are a lower bound where it is definite."""
+    size, error = _rows(a.operand, None)
+    size = kernels.astype(size, dtype=_inexact(size.dtype))
+    lost = (error > 0) & (error >= size)
+    # A solve reports an operand with a zero row as singular.
+    size = 1 / kernels.where(kernels.eq(size, 0), size + 1, size)
     small = size < float(np.finfo(size.dtype).tiny)
-    stored = [kernels.real(a.matrix), kernels.imag(a.matrix)]
-    zero = reduce(kernels.logical_and, (kernels.all(kernels.is_zero(part)) for part in stored))
-    return size, _raised(kernels.zeros((), dtype=size.dtype), small & ~zero)
+    error = _raised(kernels.zeros(size.shape, dtype=size.dtype), small)
+    return size, kernels.where(lost, float("inf"), error)
+
+
+def _kronecker_rows(factors, vector):
+    if vector is None:
+        rows = [tuple(part[:, 0] for part in _rows(factor, None)) for factor in factors]
+        return tuple(part[:, None] for part in reduce(_bounded_tensor, rows))
+    columns = int(vector[0].shape[1])
+    shape = [*(int(factor.shape[1]) for factor in factors), columns]
+    for axis in reversed(range(len(factors))):
+        front = (
+            kernels.moveaxis(kernels.reshape(v, shape=tuple(shape)), source=axis, destination=0)
+            for v in vector
+        )
+        moved = tuple(kernels.reshape(v, shape=(shape[axis], -1)) for v in front)
+        rest = shape[:axis] + shape[axis + 1 :]
+        shape[axis] = int(factors[axis].shape[0])
+        vector = tuple(
+            kernels.moveaxis(
+                kernels.reshape(v, shape=(shape[axis], *rest)), source=0, destination=axis
+            )
+            for v in _rows(factors[axis], moved)
+        )
+    return tuple(kernels.reshape(v, shape=(-1, columns)) for v in vector)
+
+
+def _leaf_rows(a):
+    """The row sizes of an operator that is not read entry by entry. A semidefinite matrix
+    has a zero row where its diagonal is zero, so the diagonal stands for the rows. The norm
+    stands for a row of another matrix whose diagonal entry is zero or is not stored."""
+    count, norm = int(a.shape[0]), a.norm_bound()
+    if not hasattr(norm, "dtype"):
+        dtype = np.finfo(_inexact(a.dtype)).dtype
+        norm = kernels.constant(value=1 if norm is None else norm, dtype=dtype)
+    exact = kernels.constant(value=True, dtype=bool)
+    for array in array_leaves(a):
+        if hasattr(array, "dtype") and array.dtype.kind in "fc":
+            exact = exact & _stored_exactly(array)
+    size, stored = kernels.zeros((count,), dtype=norm.dtype), isinstance(a, Leaf)
+    if stored and count == int(a.shape[1]):
+        size = size + kernels.abs(ask(diagonal(a)))
+    if not stored or positive_semidefinite not in properties_of(a):
+        size = kernels.where(kernels.eq(size, 0) & exact, norm, size)
+    small = size < float(np.finfo(size.dtype).tiny)
+    error = _raised(kernels.zeros((count,), dtype=size.dtype), small & ~exact)
+    return size[:, None], error[:, None]
+
+
+def _stored_exactly(x):
+    """Whether an array holds no subnormal numbers."""
+    zeros = kernels.zeros(x.shape, dtype=np.finfo(x.dtype).dtype)
+    return kernels.all(kernels.eq(_hidden(zeros, x), 0))
 
 
 def _size(x, error: Any = 0):

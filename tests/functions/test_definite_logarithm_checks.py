@@ -842,11 +842,14 @@ def flushed(backend):
             torch.set_default_dtype(default)
 
 
-def flushed_root(route, operator, *data):
+def flushed_root(route, operator, *data, promised=True):
     """The root of a sum on one route, with data made before subnormal numbers are flushed."""
 
     def root(*data):
-        return stx.results(root_diagonal(operator(*data)), limits=ROOM)
+        total = operator(*data)
+        return stx.results(
+            root_diagonal(total) if promised else stx.diagonal(stx.sqrtm(total)), limits=ROOM
+        )
 
     backend = route.split()[0]
     if backend == "torch":
@@ -992,6 +995,134 @@ def test_a_root_refuses_a_subnormal_imaginary_weight(route):
 def test_a_root_refuses_stored_subnormal_numbers_without_a_sum(structure, route):
     shape = (2,) if structure is stx.diag else (2, 2)
     refused(flushed_root(route, structure, np.full(shape, SUBNORMAL)), UNRESOLVED)
+
+
+SEMIDEFINITE = stx.positive_semidefinite
+LARGE, HIDDEN = np.full(2, 2.0**1000), np.full(2, SUBNORMAL)
+BESIDE = np.array([SUBNORMAL, 1.0])
+UNIT, ORDER = np.eye(2), np.arange(2)
+
+
+def invertible(entries):
+    return stx.inv(definite(entries))
+
+
+def placed(values, order):
+    return stx.sparse(values, order, order, (2, 2), SEMIDEFINITE)
+
+
+def halves(k):
+    return stx.block_diag(SMALL * dense(k), dense(k))
+
+
+COMPOSED = {
+    "product": (lambda k, y: (SUBNORMAL * dense(k)) @ stx.diag(y), UNIT, LARGE),
+    "normal factors": (lambda k: (SMALL * dense(k)) @ (SMALL * dense(k)), UNIT),
+    "first two factors": (
+        lambda k, y: (SMALL * dense(k)) @ (SMALL * dense(k)) @ stx.diag(y),
+        UNIT,
+        LARGE,
+    ),
+    "one block": (lambda k, y: stx.block_diag(SUBNORMAL * stx.diag(y), dense(k)), UNIT, LARGE),
+    "blocks": (lambda k: stx.block_diag(SUBNORMAL * dense(k), SUBNORMAL * dense(k)), UNIT),
+    "product of blocks": (lambda k: halves(k) @ halves(k), UNIT),
+    "inverse": (lambda k: SUBNORMAL * invertible(k), UNIT * 2.0**-1000),
+    "small inverse": (lambda k: 2.0**-600 * invertible(k), UNIT * 2.0**600),
+    "root": (lambda k: SUBNORMAL * stx.sqrtm(definite(k)), UNIT * 2.0**1000),
+    "dense beside one": (dense, np.diag(BESIDE)),
+    "factor beside one": (lambda d, k: stx.kron(stx.diag(d), dense(k)), BESIDE, UNIT),
+    "banded": (lambda d: stx.banded(d[None], [0], SEMIDEFINITE), HIDDEN),
+    "banded beside one": (lambda d: stx.banded(d[None], [0], SEMIDEFINITE), BESIDE),
+    "toeplitz": (lambda c: stx.toeplitz(c, SEMIDEFINITE), np.array([SUBNORMAL, 0.0])),
+    "circulant": (lambda c: stx.circulant(c, SEMIDEFINITE), np.array([SUBNORMAL, 0.0])),
+    "sparse": (placed, HIDDEN, ORDER),
+    "sparse beside one": (placed, BESIDE, ORDER),
+}
+UNPROMISED = {
+    "weight": (lambda a: SUBNORMAL * stx.dense(a), np.diag(LARGE)),
+    "stored": (stx.dense, np.diag(HIDDEN)),
+    "banded": (lambda d: SUBNORMAL * stx.banded(d[None], [0]), LARGE),
+    "triangular weight": (lambda a: SUBNORMAL * stx.dense(a), np.triu(np.outer(LARGE, [1, 1]))),
+    "small beside large": (
+        lambda a: SUBNORMAL * stx.dense(a),
+        np.array([[1.0, 2.0**1000], [0.0, 2.0**1000]]),
+    ),
+    "triangular": (stx.dense, np.array([[SUBNORMAL, 1.0], [0.0, 1.0]])),
+    "inverse": (
+        lambda a: SUBNORMAL * stx.inv(stx.dense(a)),
+        np.array([[2.0, 0.0], [1.0, 2.0]]) * 2.0**-1000,
+    ),
+}
+
+
+@pytest.mark.parametrize("route", ROUTES)
+@pytest.mark.parametrize("name", COMPOSED)
+def test_a_root_refuses_hidden_numbers_in_every_structure(name, route):
+    """The smallest eigenvalue of each matrix is positive, but is read or formed as zero."""
+    operator, *data = COMPOSED[name]
+    refused(flushed_root(route, operator, *data), UNRESOLVED)
+
+
+@pytest.mark.parametrize("route", ROUTES)
+@pytest.mark.parametrize("name", UNPROMISED)
+def test_a_root_without_a_promise_refuses_hidden_numbers(name, route):
+    operator, *data = UNPROMISED[name]
+    refused(flushed_root(route, operator, *data, promised=False), UNRESOLVED)
+
+
+@pytest.mark.parametrize("route", ROUTES)
+def test_a_root_without_a_promise_keeps_normal_numbers_and_exact_zeros(route):
+    upper = np.array([[4.0, 1.0], [0.0, 9.0]])
+    for operator, data, root in (
+        (stx.dense, upper, [2, 3]),
+        (stx.dense, 0 * upper, 0),
+        (lambda a: 4 * stx.dense(a), upper, [4, 6]),
+        (lambda a: stx.dense(a) + 7 * stx.identity(2), upper, [11**0.5, 4]),
+        (lambda d: 4 * stx.banded(d[None], [0]), np.array([4.0, 9.0]), [4, 6]),
+        (lambda a: 4 * stx.inv(stx.dense(a)), upper, [1, 2 / 3]),
+        (lambda a: 3 * stx.dense(a), np.array([[3, 1], [0, 12]]), [3, 6]),
+    ):
+        result = flushed_root(route, operator, data, promised=False)
+        assert result.ok
+        np.testing.assert_allclose(result.value, root, rtol=1e-6, atol=0)
+
+
+@pytest.mark.parametrize("route", ROUTES)
+def test_a_root_keeps_exact_zeros_in_every_structure(route):
+    beside, unit = np.array([0.0, 4.0]), np.eye(2)
+    for operator, data, root in (
+        (dense, [np.diag(beside)], [0, 2]),
+        (dense, [-0.0 * unit], 0),
+        (lambda d: stx.banded(d[None], [0], SEMIDEFINITE), [beside], [0, 2]),
+        (placed, [beside, np.arange(2)], [0, 2]),
+        (lambda c: stx.toeplitz(c, SEMIDEFINITE), [0 * beside], 0),
+        (lambda c: stx.circulant(c, SEMIDEFINITE), [0 * beside], 0),
+        (lambda d, k: stx.kron(stx.diag(d), dense(k)), [beside, unit], [0, 0, 2, 2]),
+        (lambda d, k: dense(k) @ stx.diag(d), [beside, unit], [0, 2]),
+        (lambda d, k: stx.block_diag(stx.diag(d), dense(0 * k)), [beside, unit], [0, 2, 0, 0]),
+        (lambda f: stx.dense(f) @ stx.dense(f).H, [np.array([[0.0, 2.0], [0, 0]])], [2, 0]),
+        (lambda k: 4 * invertible(k), [4 * unit], 1),
+        (lambda k: dense(k) @ dense(k), [np.diag([2, 3])], [2, 3]),
+    ):
+        result = flushed_root(route, operator, *data)
+        assert result.ok
+        np.testing.assert_allclose(result.value, root, rtol=1e-6, atol=0)
+
+
+@pytest.mark.parametrize("route", ROUTES)
+@pytest.mark.parametrize("dtype", [np.float32, np.float64])
+@pytest.mark.parametrize("structure", [dense, lambda k: stx.toeplitz(k[0], SEMIDEFINITE)])
+def test_a_root_keeps_covariances_with_a_subnormal_tail(structure, dtype, route):
+    """A smooth kernel decays through the subnormal range, far below the rounding errors."""
+    points = np.linspace(0, 60, 64)
+    entries = np.exp(-0.5 * np.subtract.outer(points, points) ** 2) + 0.01 * np.eye(64)
+    entries = entries.astype(dtype)
+    assert np.any((entries > 0) & (entries < np.finfo(dtype).tiny))
+    result = flushed_root(route, structure, entries)
+    assert result.ok
+    values, basis = np.linalg.eigh(entries.astype(np.float64))
+    expected = np.sum(basis**2 * np.sqrt(values), axis=1)
+    np.testing.assert_allclose(result.value, expected, rtol=1e3 * np.finfo(dtype).eps)
 
 
 @pytest.mark.parametrize("route", ROUTES)

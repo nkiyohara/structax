@@ -255,7 +255,7 @@ def _schur_parts(form):
 )
 def matrix_function_schur(query: Query, forms: Any) -> Array:
     """Evaluate f(A) in complex triangular Schur form."""
-    a = query.operator
+    a: Any = query.operator
     core, basis, reverse = _schur_parts(forms[0])
     values, mapped = spectrum(a, kernels.diagonal(core), schur=True)
     if int(a.shape[0]):
@@ -264,7 +264,9 @@ def matrix_function_schur(query: Query, forms: Any) -> Array:
         values, mapped = spectrum(a, kernels.diagonal(core), schur=True)
         atomic = atomic_blocks(a, core, values, mapped, labels)
         matrix = parlett(core, atomic, labels)
-        matrix = guard(matrix, require(kernels.all(kernels.isfinite(matrix))))
+        resolved = tuple(map(require, _resolved_sums(a.operand, a.function)))
+        mapped = guard(mapped, *resolved)
+        matrix = guard(matrix, require(kernels.all(kernels.isfinite(matrix))), *resolved)
         if reverse:
             rotation = kernels.flip(rotation, axis=0)
         basis = basis @ orthonormal(rotation)
