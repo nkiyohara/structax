@@ -42,12 +42,14 @@ from ._product import ProductInputs, Step, product_slots, product_source
 # Keep the required type and dependencies independent of the emitted proof.
 # The frozen specification must also follow through Structax.IR.MBridge, from
 # the status half of the contract and the reciprocal kernel identification.
+# Structax.TightDiagonalBounds adds row-wise consequences and replaces neither.
 _SOLVE = """
 example : entry = ⟨FACTORS, program.eval⟩ := rfl
 example : Structax.CheckedSolve.Solves entry status := checked
 example : Structax.CheckedSolve.Bounds entry status := bounded
 example : Structax.CheckedSolve.Bounds entry status :=
   Structax.IR.MBridge.solve_bounds (Structax.IR.MBridge.Solve.Accepts.of_solves checked) kernel
+example : Structax.TightDiagonalBounds.SolveBounds entry status := tight
 """
 
 _PRODUCT = """
@@ -57,14 +59,21 @@ example : Structax.CheckedProduct.Implements query program status := checked
 example : Structax.CheckedProduct.Bounds query program status := bounded
 example : Structax.CheckedProduct.Bounds query program status :=
   Structax.IR.MBridge.product_bounds checked
+example : Structax.TightDiagonalBounds.ProductBounds query program.read program.budget status :=
+  tight
 """
 
-# A Lean tree must provide both the frozen implication and its bridge.
+# A Lean tree must provide the frozen implication, its bridge and the row-wise bounds.
 _BRIDGES = {
-    "solve": ("Structax.CheckedSolve.bounds_of_solve", "Structax.IR.MBridge.solve_bounds"),
+    "solve": (
+        "Structax.CheckedSolve.bounds_of_solve",
+        "Structax.IR.MBridge.solve_bounds",
+        "Structax.TightDiagonalBounds.of_solve",
+    ),
     "product": (
         "Structax.CheckedProduct.bounds_of_product",
         "Structax.IR.MBridge.product_bounds",
+        "Structax.TightDiagonalBounds.of_product",
     ),
 }
 
@@ -369,7 +378,7 @@ def _proof(layout: InputLayout, program: Program, targets: tuple[Target, ...]) -
             required = _PRODUCT.replace("FACTORS", query).replace("TERM", step.term())
             products.append((target.output, step))
             audited = ("checked", "bounded")
-        checked = source.removeprefix(IMPORTS) + required + _audit(*audited)
+        checked = source.removeprefix(IMPORTS) + required + _audit(*audited) + _audit("tight")
         if isinstance(layout.tree, tuple):
             name = "Output" + "_".join(str(t.output) for t in group)
             parts.extend((f"namespace {name}", checked, f"end {name}"))
@@ -695,7 +704,8 @@ class _CheckedProgram(_CheckedExecution):
                 rhs = target.inputs[target.spec.rhs.index]
                 result = validate(diagonals[target.factors], rhs, inputs[rhs], record)
             else:
-                result = observations.validate(products[target.output], record)
+                factors = tuple(zip(target.factors, target.spec.inverse, strict=True))
+                result = observations.validate(products[target.output], record, factors)
             for member in group:
                 checked[member.output] = result
         for i, record in enumerate(records):
