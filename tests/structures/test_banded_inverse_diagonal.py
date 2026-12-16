@@ -898,6 +898,120 @@ def test_values_of_a_small_band_keep_a_product_inside_the_factors(backend, dtype
         np.testing.assert_allclose(stx.compute(stx.logabsdet(a)), magnitude, rtol=1e-6)
 
 
+NEAR_THE_TOP = [(np.float32, 126), (np.complex64, 126), (np.float64, 1022), (np.complex128, 1022)]
+
+
+def reflection(dtype, power, xp):
+    """A = 2^power · 3/8 [1, 1; 1, −1] with a right-hand side and a solution of size 2^top."""
+    s = 0.375 * 2.0**power
+    bands = [xp.asarray(x, dtype=dtype) for x in ([s], [s, -s], [s])]
+    return stx.banded(bands, (-1, 0, 1))
+
+
+TOP_SIDES = [([2.25, 0], [3, 3]), ([1.125, -1.125], [0, 3])]
+
+
+@pytest.mark.parametrize("backend", ["numpy", "jax"])
+@pytest.mark.parametrize("verify_residuals", [False, True])
+@pytest.mark.parametrize("power", [0, -12])
+@pytest.mark.parametrize("rhs, exact", TOP_SIDES)
+@pytest.mark.parametrize("dtype, top", NEAR_THE_TOP)
+def test_a_solution_near_the_top_of_the_range_is_finite(
+    dtype, top, rhs, exact, power, verify_residuals, backend
+):
+    """Neither the right-hand side nor its forward substitution leaves the range first."""
+
+    def solved(b):
+        a = reflection(dtype, power, jnp if backend == "jax" else np)
+        answer = stx.results(stx.inv(a) @ b, limits=LIMITS, verify_residuals=verify_residuals)
+        return answer.value, answer.status
+
+    with stx.use_backend(backend):
+        b = np.asarray(rhs, dtype) * np.asarray(2.0 ** (top + power), dtype)
+        runs = [solved] if backend == "numpy" else [solved, jax.jit(solved)]
+        for run in runs:
+            value, status = run(jnp.asarray(b) if backend == "jax" else b)
+            assert np.all(np.asarray(status) == 0)
+            np.testing.assert_array_equal(value, np.asarray(exact) * 2.0**top)
+
+
+@pytest.mark.parametrize("verify_residuals, compiled", [(False, True), (True, True), (True, False)])
+@pytest.mark.parametrize("dtype, power", SMALL)
+def test_a_solve_with_a_small_band_keeps_its_variation(dtype, power, verify_residuals, compiled):
+    """x₁ = s⁵/(d₀ d₁ d₂) = s², while the entry of dA x behind its variation is s³."""
+    s = 2.0**power
+    lower, d, *upper = small_cycle(s, dtype)
+    b, move, seed = (jnp.asarray(x, dtype) for x in ([0, 0, s], [0, s, 0], [0, 1, 0]))
+
+    def solution(d):
+        a = stx.banded([lower, d, *upper], range(-1, 3))
+        return stx.compute(stx.inv(a) @ b, limits=LIMITS, verify_residuals=verify_residuals)
+
+    def weights(d):
+        return jax.vjp(solution, d)[1](seed)[0]
+
+    def derivatives(d):
+        tangent = jax.jvp(solution, (d,), (move,))[1]
+        return tangent, *jax.jvp(weights, (d,), (move,))
+
+    tangent, gradient, product = (jax.jit(derivatives) if compiled else derivatives)(d)
+    np.testing.assert_array_equal(tangent, [0, -(s**2), 0])
+    np.testing.assert_array_equal(gradient, [-s] * 3)
+    np.testing.assert_array_equal(product, [s, 2 * s, s])
+
+
+@pytest.mark.parametrize("orientation", ORIENTATIONS)
+@pytest.mark.parametrize("complex_values", [False, True])
+@pytest.mark.parametrize("columns", [None, 3])
+def test_solve_derivatives_to_second_order(orientation, complex_values, columns):
+    rng = np.random.default_rng(21)
+    orient, orient_dense = ORIENTATIONS[orientation]
+    shape = (7,) if columns is None else (7, columns)
+    rhs = [rng.normal(size=shape) + 1j * complex_values * rng.normal(size=shape) for _ in "ab"]
+    rhs = [jnp.asarray(x if complex_values else x.real) for x in rhs]
+    (bands, offsets), (directions, _) = (
+        random_bands(rng, 7, 2, 1, complex_values) for _ in range(2)
+    )
+    bands, directions = on_backend(bands, "jax"), on_backend(directions, "jax")
+    weights = jnp.asarray(rng.normal(size=shape))
+
+    def loss(x):
+        return jnp.sum(weights * jnp.real((1 - 0.5j) * x) ** 2)
+
+    def structured(bands, b):
+        return loss(stx.compute(stx.inv(orient(stx.banded(bands, offsets))) @ b, limits=LIMITS))
+
+    def reference(bands, b):
+        return loss(jnp.linalg.solve(orient_dense(assembled(bands, offsets, jnp)), b))
+
+    def run(f):
+        point, direction = (bands, rhs[0]), (directions, rhs[1])
+        gradient = jax.grad(f, argnums=(0, 1))
+        return gradient(*point), *(jax.jvp(g, point, direction)[1] for g in (f, gradient))
+
+    assert_trees_close(jax.jit(lambda: run(structured))(), run(reference))
+
+
+@pytest.mark.parametrize("power", [0, -60])
+def test_a_failed_column_of_a_solve_stays_alone(power):
+    """Zero, infinite and undefined columns leave the others and their variations exact."""
+    s = 2.0**power
+    lower, d, *upper = small_cycle(s, np.float32)
+    b = jnp.asarray([[0, 0, np.nan, np.inf, 0]] + [[0] * 5] + [[s, 0, 0, 0, 2 * s]], jnp.float32)
+
+    def solution(d):
+        a = stx.banded([lower, d, *upper], range(-1, 3))
+        return stx.compute(stx.inv(a) @ b, errors="nan", limits=LIMITS)
+
+    move = jnp.asarray([0, s, 0], jnp.float32)
+    value, tangent = jax.jit(lambda d: jax.jvp(solution, (d,), (move,)))(d)
+    for actual, exact in ((value, [-s, s * s, 1]), (tangent, [0, -(s * s), 0])):
+        np.testing.assert_array_equal(actual[:, 0], exact)
+        np.testing.assert_array_equal(actual[:, 1], [0, 0, 0])
+        np.testing.assert_array_equal(actual[:, 4], 2 * np.asarray(exact))
+        assert not np.isfinite(actual[:, 2:4]).all(axis=0).any()
+
+
 def test_a_large_band_keeps_its_small_entries():
     """The first entry of the solution is −c b/s², although c/s is below the range."""
     s, c, b = 2.0**100, 2.0**-40, 2.0**120
@@ -1068,6 +1182,43 @@ def test_torch_keeps_a_product_inside_the_factors_of_a_small_band(name, power):
         (weights,) = torch.func.vjp(value, lower)[1](seed)
     np.testing.assert_array_equal(tangent, [-1, -1, -1])
     np.testing.assert_array_equal(weights, [0, -1])
+
+
+@pytest.mark.torch
+@pytest.mark.parametrize("verify_residuals", [False, True])
+@pytest.mark.parametrize("power", [0, -12])
+@pytest.mark.parametrize("rhs, exact", TOP_SIDES)
+@pytest.mark.parametrize("dtype, top", NEAR_THE_TOP)
+def test_torch_solution_near_the_top_of_the_range_is_finite(
+    dtype, top, rhs, exact, power, verify_residuals
+):
+    torch = pytest.importorskip("torch")
+    name = getattr(torch, np.dtype(dtype).name)
+    with stx.use_backend("torch"):
+        b = torch.tensor([x * 2.0 ** (top + power) for x in rhs], dtype=name)
+        solve = stx.inv(reflection(name, power, torch)) @ b
+        answer = stx.results(solve, limits=LIMITS, verify_residuals=verify_residuals)
+    assert answer.ok
+    np.testing.assert_array_equal(answer.value, np.asarray(exact) * 2.0**top)
+
+
+@pytest.mark.torch
+@pytest.mark.parametrize("dtype, power", SMALL)
+def test_torch_solve_with_a_small_band_keeps_its_variation(dtype, power):
+    torch = pytest.importorskip("torch")
+    name, s = getattr(torch, np.dtype(dtype).name), 2.0**power
+    with stx.use_backend("torch"):
+        lower, d, *upper = small_cycle(s, name, torch)
+        b, move, seed = (torch.tensor(x, dtype=name) for x in ([0, 0, s], [0, s, 0], [0, 1, 0]))
+
+        def solution(d):
+            a = stx.banded([lower, d, *upper], range(-1, 3))
+            return stx.compute(stx.inv(a) @ b, limits=LIMITS)
+
+        tangent = torch.func.jvp(solution, (d,), (move,))[1]
+        (weights,) = torch.func.vjp(solution, d)[1](seed)
+    np.testing.assert_array_equal(tangent, [0, -(s**2), 0])
+    np.testing.assert_array_equal(weights, [-s] * 3)
 
 
 @pytest.mark.torch

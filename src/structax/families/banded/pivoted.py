@@ -236,6 +236,28 @@ class _Jets:
         )
 
 
+def band_residual(bands, x, vector):
+    """`vector` − A x for a band A, as plain parts with one exponent for each entry.
+
+    Both results have shape (parts, rows, columns), with one part for real values and two
+    for complex ones. No product of an entry of A with one of x leaves the range.
+    """
+    jets = _Jets(0, canonical_dtype(x), 0)
+    entries, values = [], []
+    for offset, band in bands.items():
+        sides, start = {"before": max(-offset, 0), "after": max(offset, 0)}, max(offset, 0)
+        entries.append(k.pad(-band, **sides)[:, None])
+        values.append(k.pad(x[start : start + band.shape[0]], **sides))
+    (p, size_p), (q, size_q) = jets.scaled(_stack(entries)), jets.scaled(_stack(values))
+    terms = [jets.scaled(vector[None])]
+    for i in range(jets.kinds):
+        # The partners of part i in the real part, and then in the imaginary one.
+        order = range(jets.kinds) if i == 0 else (1, 0)
+        signed = [-q[j] if i == j == 1 else q[j] for j in order]
+        terms.append((p[i] * _stack(signed), size_p[i] + _stack([size_q[j] for j in order])))
+    return jets.sum(*(k.concatenate(part, axis=1) for part in zip(*terms, strict=True)))
+
+
 def _eliminate_directions(jets, upper, multipliers, swaps, directions):
     """Carry the directions through elimination with the pivots of the base point.
 

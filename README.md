@@ -241,7 +241,7 @@ factor chosen for a sample.
 
 ### Lean 4
 
-Of the 965 default rules, 959 cite a Lean 4 theorem. Of these, 951 cite one of
+Of the 967 default rules, 961 cite a Lean 4 theorem. Of these, 953 cite one of
 the 714 theorems in `lean/`, and 8 cite Mathlib directly. The other 6 rules propose
 numerical preconditioners and cite no theorem. A citation can be a conditional lemma,
 including one that assumes a transformation preserves a property. The counts measure

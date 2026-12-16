@@ -3,6 +3,8 @@
 from math import log
 from typing import Any
 
+import numpy as np
+
 from ... import kernels
 from ...checks import pivot_tolerance, resolved
 from ...ir import ask, guard, require, verify_promise
@@ -88,12 +90,13 @@ def banded_lu(a: Banded) -> Operator:
     where a smaller one could only lose entries."""
     lower, upper = max(0, -min(a.offsets)), max(0, max(a.offsets))
     packed = _pack(a, lower, upper)
-    _, exponent = kernels.frexp(kernels.max(kernels.component_abs(packed)))
+    largest = kernels.max(kernels.abs(packed))
+    _, exponent = kernels.frexp(largest)
     exponent = kernels.where(kernels.lt(exponent, 0), exponent, 0)
-    packed = kernels.ldexp(packed, -exponent)
+    packed, largest = (kernels.ldexp(x, -exponent) for x in (packed, largest))
     factors, pivots = structured_kernels.banded_lu(packed, lower=lower, upper=upper)
     pivot = factors[lower + upper]
-    valid = require(resolved(pivot, kernels.max(kernels.abs(packed))))
+    valid = require(resolved(pivot, largest))
     factors = guard(factors, valid)
     return BandedLU(factors, pivots, lower, upper, exponent, orientation=a.orientation)
 
@@ -129,6 +132,33 @@ def _inverse_of_banded_lu(a: Inverse) -> bool:
     return isinstance(a.operand, BandedLU)
 
 
+def solve_shift(f, dtype, largest, smallest=None):
+    """The power of two that scales each right-hand side of a solve with the factors `f`.
+
+    A = 2^e A₀ for the factors of A₀, so a shift of −e gives x itself from A₀. It can take
+    a large right-hand side out of the range, where x is still in it. `largest` is the
+    binary exponent of each column. The shift leaves room above it for an inverse as large
+    as 1/ε, but never makes a column smaller than it needs to be finite. A column held by
+    mantissas and exponents can have entries below the range. The shift then also brings
+    the one of exponent `smallest` into the range, if there is room.
+    """
+    precision = np.finfo(dtype)
+    top = precision.maxexp
+    shift = -f.exponent
+    if smallest is not None:
+        shift = kernels.maximum(shift, precision.minexp + 1 - smallest)
+    shift = -kernels.maximum(-shift, largest - (top - precision.nmant - 3))
+    return kernels.maximum(shift, -kernels.maximum(largest - top, 0))
+
+
+def solve_shifted(f, vector, shift):
+    """A⁻¹ x for the columns x = 2^(−shift) · `vector`."""
+    value = structured_kernels.banded_lu_solve(
+        f.factors, f.pivots, vector, lower=f.lower, upper=f.upper, orientation=f.orientation
+    )
+    return kernels.ldexp(value, -(shift + f.exponent))
+
+
 @reduction(
     Apply, batchable=True, where=_inverse_of_banded_lu, proof="Structax.Structured.banded_lu_solve"
 )
@@ -136,10 +166,12 @@ def solve_banded_lu(a: Inverse, vector: Array) -> Array:
     """A⁻¹ x from the pivoted banded LU factorization of A, in its orientation."""
     f: Any = a.operand
     vector = kernels.astype(vector, dtype=working_precision(f, vector))
-    vector = kernels.ldexp(vector, -f.exponent)
-    return structured_kernels.banded_lu_solve(
-        f.factors, f.pivots, vector, lower=f.lower, upper=f.upper, orientation=f.orientation
-    )
+    largest = kernels.max(kernels.component_abs(vector), axis=0)
+    _, exponent = kernels.frexp(largest)
+    # A column that is not finite is not scaled.
+    exponent = kernels.where(kernels.isfinite(largest), exponent, np.finfo(vector.dtype).maxexp)
+    shift = solve_shift(f, vector.dtype, exponent)
+    return solve_shifted(f, kernels.ldexp(vector, shift), shift)
 
 
 def _scaled_back(a, magnitude):

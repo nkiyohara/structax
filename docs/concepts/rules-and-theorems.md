@@ -1,8 +1,8 @@
 # Rules and theorems
 
-Structax has 965 default rules. The 6 automatic
+Structax has 967 default rules. The 6 automatic
 preconditioner proposals are numerical heuristics. The remaining rules cite
-Lean 4 theorems. Of these, 951 cite one of the
+Lean 4 theorems. Of these, 953 cite one of the
 714 theorems in the Structax library under `lean/`, and 8 cite
 Mathlib directly. These are reference counts. A lemma may assume the
 property the implementation needs. The library has no `sorry` and
@@ -19,8 +19,8 @@ This page is generated from `structax.default_rules` and the Lean library.
 | `factorization` | 122 | Computes an equal operator of a named form |
 | `reduction` | 455 | Answers a query from smaller queries |
 | `fact` | 139 | Infers a property |
-| `derivative` | 99 | Gives the cotangent of a query |
-| `tangent` | 96 | Gives the tangent of a query |
+| `derivative` | 100 | Gives the cotangent of a query |
+| `tangent` | 97 | Gives the tangent of a query |
 
 ## Lean modules
 
@@ -342,6 +342,7 @@ This page is generated from `structax.default_rules` and the Lean library.
 | `banded_inverse_diagonal_pullback` | derivative | −tr(A⁻¹ D A⁻¹ dA) reads A⁻¹ D A⁻¹ on the band of A alone, in O(n w²). | `Structax.BandedTensorTrain.selected_pairing` |
 | `banded_inverse_trace_pullback` | derivative | −tr(A⁻² dA) reads A⁻² on the band of A alone, in O(n w²). | `Structax.BandedTensorTrain.selected_pairing` |
 | `banded_logdet_pullback` | derivative | Jacobi's trace pairs band directions with selected inverse entries in O(n b²). | `Structax.BandedSpectral.selected_logdet_variation` |
+| `banded_solve_pullback` | derivative | The cotangent of a band solve. | `Structax.Derivatives.apply_pullback` |
 | `compact_eigvals_pullback` | derivative | Recompute fixed directions and differentiate the spectral equation. | `Structax.BandedSpectral.spectral_variation` |
 | `diagonalize_hermitian_banded` | factorization | Expose the unitary eigenbasis for eigenpairs and spectral equation derivatives. | `Structax.BandedSpectral.banded_eigenbasis` |
 | `diagonalize_secular` | factorization | Retain the secular eigenbasis for equation-based spectral derivatives. | `Structax.BandedSpectral.secular_eigenbasis` |
@@ -353,6 +354,7 @@ This page is generated from `structax.default_rules` and the Lean library.
 | `banded_inverse_diagonal_tangent` | tangent | diag(−A⁻¹ dA A⁻¹) from one linearized elimination and selected-inverse sweep. | `Structax.BandedTensorTrain.jet_inverse` |
 | `banded_inverse_trace_tangent` | tangent | tr(−A⁻¹ dA A⁻¹) sums the linearized selected inverse over its diagonal. | `Structax.BandedTensorTrain.jet_inverse` |
 | `banded_logdet_tangent` | tangent | Contract the band tangent with a fixed selected inverse. | `Structax.BandedSpectral.selected_logdet_variation` |
+| `banded_solve_tangent` | tangent | dx = A⁻¹ (db − dA x) with the saved band LU, where each entry of dA x keeps its own exponent. | `Structax.Derivatives.apply_variation` |
 | `compact_eigvals_tangent` | tangent | Use qᴴ dA q with the compact solver's eigenvectors held fixed. | `Structax.BandedSpectral.spectral_variation` |
 
 ## `structax.families.block.algebra`

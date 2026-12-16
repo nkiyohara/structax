@@ -3,8 +3,11 @@
 from dataclasses import replace
 from math import prod
 
+import numpy as np
+
 from ... import kernels as k
 from ...calculus.derivatives import (
+    apply_pullback,
     diagonal_pullback,
     eigvals_pullback,
     logdet_pullback,
@@ -12,6 +15,7 @@ from ...calculus.derivatives import (
 )
 from ...calculus.differentials import eigenvalue_separation
 from ...calculus.tangents import (
+    apply_tangent,
     diagonal_tangent,
     eigvals_tangent,
     logdet_tangent,
@@ -30,6 +34,7 @@ from ...kernels.banded_spectral import (
 from ...operators import (
     Array,
     Banded,
+    BandedLU,
     Dense,
     Diagonal,
     Identity,
@@ -48,14 +53,15 @@ from ...queries import (
     Trace,
     apply,
     diagonal,
+    solve,
     working_precision,
 )
 from ...rules import forms
 from ...rules.core import Pullback, derivative, factorization, properties_of, reduction, tangent
 from . import selected
 from .algebra import banded_expression
-from .direct import inverted_banded_lu, stored_offset
-from .pivoted import band_rows, inverse_band_rows
+from .direct import inverted_banded_lu, solve_shift, solve_shifted, stored_offset
+from .pivoted import band_residual, band_rows, inverse_band_rows
 
 _CYCLIC = (
     "Buzbee, Golub and Nielson, On Direct Methods for Solving Poisson's Equations, "
@@ -227,17 +233,26 @@ def _plain(a):
     return replace(a, orientation="plain")
 
 
-def _stored_band(a, operator, dtype):
-    """The rows of a band expression, in the storage coordinates of the factor `a`."""
+def _expression_offsets(a, operator):
+    """The offsets of the diagonals of a band expression that the factor `a` covers."""
+    if isinstance(operator, Banded):
+        return tuple(stored_offset(operator, i) for i in operator.offsets)
+    n = int(a.shape[0])
+    return tuple(stored_offset(a, i) for i in range(-a.lower, a.upper + 1) if abs(i) < n)
+
+
+def _expression_bands(a, operator, dtype):
+    """The diagonals of a band expression by offset."""
     if isinstance(operator, Banded):
         # A query for a stored band would plan factorizations just to read it.
-        bands = scalar_bands(operator, dtype)
-    else:
-        bands = {
-            stored_offset(a, i): k.astype(ask(diagonal(operator, stored_offset(a, i))), dtype=dtype)
-            for i in range(-a.lower, a.upper + 1)
-            if abs(i) < int(a.shape[0])
-        }
+        return scalar_bands(operator, dtype)
+    offsets = _expression_offsets(a, operator)
+    return {i: k.astype(ask(diagonal(operator, i)), dtype=dtype) for i in offsets}
+
+
+def _stored_band(a, operator, dtype):
+    """The rows of a band expression, in the storage coordinates of the factor `a`."""
+    bands = _expression_bands(a, operator, dtype)
     conjugated = a.orientation in ("conjugate", "adjoint")
     return band_rows(
         {stored_offset(a, i): k.conj(band) if conjugated else band for i, band in bands.items()},
@@ -357,6 +372,85 @@ def banded_inverse_trace_tangent(query: Trace, value, d):
     """tr(−A⁻¹ dA A⁻¹) sums the linearized selected inverse over its diagonal."""
     change = _inverse_band_tangent(query, d)
     return trace_tangent.body(query, value, d) if change is None else k.sum(change)
+
+
+def _saved_lu(query):
+    """The pivoted factor that answered a solve, if it is the saved form."""
+    a = query.operator.operand
+    return a if isinstance(a, BandedLU) else None
+
+
+def _solve_change(a, bands, x, vector):
+    """A⁻¹ (`vector` − dA x) for the diagonals of dA and the saved factor `a` of A.
+
+    An entry of dA x can be below the range when its image under A⁻¹ is not. It is formed
+    with its own exponent, and each column reaches the solve at a scale that keeps it.
+    """
+    columns = x if len(x.shape) == 2 else x[:, None]
+    mantissa, exponent = band_residual(bands, columns, k.reshape(vector, shape=columns.shape))
+    used = k.isfinite(mantissa) & k.ne(mantissa, 0)
+    # Entries that are zero or not finite do not restrict the scale.
+    limit = 2**20
+    exponent = k.astype(exponent, dtype=np.int32)
+    largest = k.max(k.where(used, exponent, -limit), axis=(0, 1))
+    smallest = -k.max(k.where(used, -exponent, -limit), axis=(0, 1))
+    shift = solve_shift(a, columns.dtype, largest, smallest)
+    parts = k.ldexp(mantissa, exponent + shift)
+    residual = parts[0] if parts.shape[0] == 1 else parts[0] + 1j * parts[1]
+    return k.reshape(solve_shifted(a, residual, shift), shape=x.shape)
+
+
+@tangent(
+    Apply,
+    specializes=apply_tangent,
+    where=_inverse_band_query,
+    proof="Structax.Derivatives.apply_variation",
+)
+def banded_solve_tangent(query: Apply, value, d, *, original):
+    """dx = A⁻¹ (db − dA x) with the saved band LU, where each entry of dA x keeps its own
+    exponent."""
+    a = _saved_lu(query)
+    if a is None:
+        return apply_tangent.body(query, value, d)
+    n, dtype = int(a.shape[0]), value.dtype
+
+    def rows(q):
+        bands = _expression_bands(a, q.operator.operand, dtype)
+        return k.concatenate(tuple(k.pad(x, after=abs(i))[None] for i, x in bands.items()))
+
+    change = d(rows)
+    offsets = _expression_offsets(a, original.operator.operand)
+    bands = {i: change[j, : n - abs(i)] for j, i in enumerate(offsets)}
+    return _solve_change(a, bands, value, d(lambda q: k.astype(q.vector, dtype=dtype)))
+
+
+@derivative(
+    Apply,
+    specializes=apply_pullback,
+    where=_inverse_band_query,
+    proof="Structax.Derivatives.apply_pullback",
+)
+def banded_solve_pullback(query: Apply, value, cotangent, *, original, direction=None):
+    """The cotangent of a band solve. Its variation solves for dx and dλ with the saved band
+    LU, where each entry of dA x and dAᴴ λ keeps its own exponent."""
+    a = _saved_lu(query)
+    moving = None if direction is None else direction.operator.operand
+    if a is None or not isinstance(moving, Banded):
+        return apply_pullback.body(query, value, cotangent, original=original, direction=direction)
+    dtype = value.dtype
+    bands = scalar_bands(_moving_bands(original.operator.operand, moving), dtype)
+    adjoint_bands = {-i: k.conj(band) for i, band in bands.items()}
+    adjoint = ask(solve(a.H, k.astype(cotangent, dtype=dtype)), per_column=True)
+    dx = _solve_change(a, bands, value, k.astype(direction.vector, dtype=dtype))
+    still = k.zeros(value.shape, dtype=dtype, like=value)
+    change = _solve_change(a.H, adjoint_bands, adjoint, still)
+
+    def scalar(operator):
+        pairs = ((change, value), (adjoint, dx))
+        terms = (k.conj(y) * ask(apply(operator.operand, x), per_column=True) for y, x in pairs)
+        return -sum(k.real(k.sum(term)) for term in terms)
+
+    return Pullback({"vector": change}, scalar)
 
 
 def hermitian_bands(a):
@@ -522,6 +616,8 @@ banded_spectral_rules = (
     banded_inverse_trace_pullback,
     banded_inverse_diagonal_tangent,
     banded_inverse_trace_tangent,
+    banded_solve_pullback,
+    banded_solve_tangent,
     compact_eigvals_pullback,
     compact_eigvals_tangent,
     eigvals_secular,
