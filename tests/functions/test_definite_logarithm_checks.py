@@ -3,6 +3,9 @@
 The trace of a logarithm is a determinant, which is finite for most of these matrices. Each
 case names the structure that hides the defect from one factorization or one product."""
 
+from contextlib import contextmanager
+from dataclasses import replace
+
 import jax
 import jax.numpy as jnp
 import numpy as np
@@ -787,6 +790,101 @@ def test_a_root_refuses_a_stored_subnormal_number(dtype, bits):
         assert_root_refused(operator, smallest, unit, zero)
     for evaluate in (stx.results, jax.jit(stx.results)):
         result = evaluate(root_diagonal(repeated(zero) - repeated(-zero)))
+        assert result.ok
+        np.testing.assert_array_equal(result.value, 0)
+
+
+@contextmanager
+def flushed(backend):
+    """Read subnormal numbers as zero on this thread, as JAX does by itself, with PyTorch at
+    its usual default precision."""
+    torch = pytest.importorskip("torch")
+    default = torch.get_default_dtype()
+    torch.set_default_dtype(torch.float32)
+    try:
+        if not torch.set_flush_denormal(True):
+            pytest.skip("this processor keeps subnormal numbers")
+        with stx.use_backend(backend):
+            yield
+    finally:
+        torch.set_flush_denormal(False)
+        torch.set_default_dtype(default)
+
+
+def flushed_root(route, operator, *data):
+    """The root of a sum on one route, with data made before subnormal numbers are flushed."""
+
+    def root(*data):
+        return stx.results(root_diagonal(operator(*data)), limits=ROOM)
+
+    backend = route.split()[0]
+    if backend == "torch":
+        data = [pytest.importorskip("torch").as_tensor(part) for part in data]
+    elif backend == "jax":
+        data = [jnp.asarray(part) for part in data]
+    with flushed(backend):
+        result = (jax.jit(root) if route == "jax jit" else root)(*data)
+    return replace(result, value=np.asarray(result.value), status=np.asarray(result.status))
+
+
+ROUTES = ("numpy", "jax", "jax jit", "torch")
+
+
+def smallest(dtype, unit=1):
+    """The smallest subnormal number, as the real or the imaginary part of two entries."""
+    real = np.finfo(dtype).dtype
+    parts = np.zeros((2, 2 if np.iscomplexobj(dtype(0)) else 1), real)
+    parts[:, 0 if unit == 1 else 1] = np.ones(2, f"u{real.itemsize}").view(real)
+    return parts.view(dtype)[:, 0]
+
+
+@pytest.mark.parametrize("name", ["stored", "lost digits"])
+def test_a_root_refuses_small_doubles_beside_a_single_default_precision(name):
+    """The smallest normal double is zero in single precision."""
+    zero, tiny = np.zeros(2), np.full(2, np.finfo(np.float64).tiny)
+    total, data = {
+        "stored": (lambda x, z: stx.diag(x) - stx.diag(z), (smallest(np.float64), zero)),
+        "lost digits": (
+            lambda x, y, z: stx.diag(x) - stx.diag(y) - stx.diag(z),
+            (1.5 * tiny, tiny, zero),
+        ),
+    }[name]
+    refused(flushed_root("torch", total, *data), UNRESOLVED)
+
+
+@pytest.mark.parametrize("route", ROUTES)
+@pytest.mark.parametrize("dtype", [np.complex64, np.complex128])
+@pytest.mark.parametrize("name", ["product", "conjugates", "weight"])
+def test_a_root_refuses_a_subnormal_imaginary_part(name, dtype, route):
+    """The product of i v and −i is v."""
+    total = {
+        "product": lambda x, y, z: stx.diag(x) @ stx.diag(y) - stx.diag(z),
+        "conjugates": lambda x, y, z: stx.diag(x.conj()) @ stx.diag(y.conj()) - stx.diag(z),
+        "weight": lambda x, y, z: x[0] * stx.diag(y) - stx.diag(z),
+    }[name]
+    data = smallest(dtype, 1j), np.full(2, -1j, dtype), np.zeros(2, dtype)
+    refused(flushed_root(route, total, *data), UNRESOLVED)
+
+
+@pytest.mark.parametrize("route", ROUTES)
+def test_a_root_refuses_an_imaginary_literal_that_rounds_to_zero(route):
+    data = np.full(2, -1j, np.complex64), np.zeros(2, np.complex64)
+    result = flushed_root(route, lambda x, z: 1e-50j * stx.diag(x) - stx.diag(z), *data)
+    refused(result, UNRESOLVED)
+
+
+@pytest.mark.parametrize("route", ROUTES)
+@pytest.mark.parametrize("dtype", DTYPES)
+def test_a_root_keeps_exact_zeros_where_subnormal_numbers_are_flushed(dtype, route):
+    zero, one = np.zeros(2, dtype), np.ones(2, dtype)
+    weight = 3 + 0j if np.iscomplexobj(one) else 3
+    totals = (
+        (lambda x, y: stx.diag(x) - stx.diag(y), zero, -zero),
+        (lambda x, y: stx.diag(x) @ stx.diag(x) - stx.diag(y), one, one),
+        (lambda x, y: weight * stx.diag(x) - stx.diag(y), one, 3 * one),
+    )
+    for total, *data in totals:
+        result = flushed_root(route, total, *data)
         assert result.ok
         np.testing.assert_array_equal(result.value, 0)
 

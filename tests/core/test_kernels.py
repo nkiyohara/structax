@@ -654,6 +654,34 @@ def test_is_zero_takes_integers_and_refuses_complex_entries():
 
 
 @pytest.mark.parametrize("backend", ["jax", "numpy", "torch"])
+def test_is_zero_refuses_complex_arrays(backend):
+    """A call on arrays agrees with one in a program."""
+    array = np.zeros(2, complex)
+    with stx.use_backend(backend), pytest.raises(TypeError, match="real entries"):
+        k.is_zero(array if backend == "numpy" else _array_on(backend, array))
+
+
+@pytest.mark.parametrize("order", ["<", ">"])
+@pytest.mark.parametrize("size", [2, 4, 8])
+def test_is_zero_reads_both_byte_orders(order, size):
+    # The bits of 0, −0, the two smallest numbers, and one.
+    sign, one = 1 << 8 * size - 1, int(np.ones((), f"f{size}").view(f"u{size}"))
+    data = np.array([0, sign, 1, sign + 1, one], f"{order}u{size}").view(f"{order}f{size}")
+    with stx.use_backend("numpy"):
+        np.testing.assert_array_equal(k.is_zero(data), [True, True, False, False, False])
+
+
+def test_is_zero_reads_the_imaginary_part_of_a_conjugate():
+    """PyTorch keeps the sign of that view pending."""
+    torch = pytest.importorskip("torch")
+    smallest = torch.ones(2, dtype=torch.int32).view(torch.float32)
+    for imaginary, expected in ((torch.zeros(2), True), (smallest, False)):
+        part = torch.complex(torch.ones(2), imaginary).conj().imag
+        assert part.is_neg()
+        np.testing.assert_array_equal(k.is_zero(part), [expected, expected])
+
+
+@pytest.mark.parametrize("backend", ["jax", "numpy", "torch"])
 @pytest.mark.parametrize("dtype", [np.float32, np.float64, np.complex64, np.complex128])
 @pytest.mark.filterwarnings("error::RuntimeWarning")
 def test_backward_error_at_the_largest_finite_column_scales(backend, dtype):

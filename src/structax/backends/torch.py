@@ -35,7 +35,7 @@ from torch.utils._pytree import (
 from ..errors import Unsupported
 from . import torch_lapack
 from .array_api import ArrayAPIBackend
-from .base import Backend, array_namespace, component_abs, sum_squares, working_dtype
+from .base import Backend, array_namespace, component_abs, is_zero, sum_squares, working_dtype
 from .krylov import Krylov
 from .lapack import sylvester_triangular
 from .pytree import Literal, Registration
@@ -137,13 +137,9 @@ def _working_dtype(types, default):
     return _dtype(dtype)
 
 
-def _is_zero(x):
-    x = torch.as_tensor(x)
-    if not x.is_floating_point():
-        return x == 0
-    bits = {2: torch.int16, 4: torch.int32, 8: torch.int64}[x.dtype.itemsize]
-    # Shift the sign out, since a thread can flush subnormal numbers in a comparison.
-    return x.view(bits) << 1 == 0
+def _bits(x):
+    # The imaginary part of a conjugate is a view with a pending sign.
+    return x.resolve_neg().view({2: torch.int16, 4: torch.int32, 8: torch.int64}[x.dtype.itemsize])
 
 
 def _floating(function, *, positions=None):
@@ -1269,7 +1265,7 @@ class Torch(Backend):
         "frexp": _floating(torch.frexp),
         "ldexp": _binary(_floating(_ldexp, positions=(0,))),
         "component_abs": _floating(partial(component_abs, xp)),
-        "is_zero": _is_zero,
+        "is_zero": partial(is_zero, xp, _bits),
         "sum_squares": _floating(partial(sum_squares, xp)),
         "abs": _floating(torch.abs),
         "imag": lambda x: x.imag if x.is_complex() else torch.zeros_like(x),

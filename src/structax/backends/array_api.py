@@ -70,6 +70,14 @@ def component_abs(xp, x):
     return real
 
 
+def is_zero(xp, bits, x):
+    """Whether each real entry is stored as zero, from its bits without the sign. XLA, or a
+    thread that flushes subnormal numbers, reads those as zero in a comparison."""
+    if xp.isdtype(x.dtype, "complex floating"):
+        raise TypeError("is_zero needs real entries")
+    return (bits(x) << 1 if xp.isdtype(x.dtype, "real floating") else x) == 0
+
+
 def sum_squares(xp, x):
     def dot(v):
         return xp.einsum("i...,i...->...", v, v)

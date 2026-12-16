@@ -151,13 +151,17 @@ def _bounded_terms(a):
 
 
 def _literal_error(weight, dtype):
-    """The error of a whole number in `dtype`, or of one that is too small for it. Other
-    literals stand for their rounded values."""
-    if isinstance(weight, complex) or dtype.kind in "iu":
+    """The error of a literal in `dtype`, where a part of it is a whole number or is too small.
+    Other literals stand for their rounded values."""
+    if dtype.kind in "iu":
         return 0
-    rounded, tiny = float(np.asarray(weight, dtype=dtype).real), float(np.finfo(dtype).tiny)
-    counts = float(weight).is_integer() or abs(rounded) < tiny
-    return max(abs(rounded - weight), tiny) if counts and rounded != weight else 0
+    limits, error = np.finfo(dtype), 0.0
+    tiny = float(limits.tiny)
+    for part in (weight.real, weight.imag):
+        rounded = float(limits.dtype.type(part))
+        if rounded != part and (float(part).is_integer() or abs(rounded) < tiny):
+            error += max(abs(rounded - part), tiny)
+    return error
 
 
 def _bounded_entries(a):
@@ -176,15 +180,22 @@ def _bounded_entries(a):
 
 
 def _real_part(x):
-    """The real part of X, and its distance to X. A stored subnormal number has an error as
-    well, since it can be read as zero."""
-    value = kernels.real(x)
-    error = kernels.abs(x - value)
+    """The real part of X, and its distance to X. A stored subnormal number in either part
+    has an error as well, since it can be read as zero."""
+    value, imaginary = kernels.real(x), kernels.imag(x)
+    error = kernels.abs(imaginary)
     if value.dtype.kind in "iu":
         return value, error
     tiny = float(np.finfo(value.dtype).tiny)
-    subnormal = (kernels.abs(value) < tiny) & ~kernels.is_zero(value)
-    return value, error + kernels.where(subnormal, tiny, 0)
+    for part in (value, imaginary):
+        error = _raised(error, (kernels.abs(part) < tiny) & ~kernels.is_zero(part))
+    return value, error
+
+
+def _raised(error, where):
+    """The error with the smallest normal number added to some entries. A choice between two
+    literals would take the default precision, which can read that number as zero."""
+    return kernels.where(where, error + float(np.finfo(error.dtype).tiny), error)
 
 
 def _converted(pair, dtype):
@@ -223,7 +234,7 @@ def _bounded_sum(left, right):
     floor = float(limits.tiny) / float(limits.eps)
     small = (kernels.abs(x) < floor) | (kernels.abs(y) < floor)
     trivial = kernels.eq(x, 0) | kernels.eq(y, 0) | kernels.eq(x, -y)
-    return value, dx + dy + error + kernels.where(small & ~trivial, float(limits.tiny), 0)
+    return value, dx + dy + _raised(error, small & ~trivial)
 
 
 def _bounded_product(left, right):

@@ -13,6 +13,7 @@ from ..errors import Unsupported
 from ..fields import PyTreeNode, static
 from .array_api import component_abs as component_abs
 from .array_api import inexact_routine as inexact_routine
+from .array_api import is_zero as is_zero
 from .array_api import sum_squares as sum_squares
 from .array_api import working_dtype as working_dtype
 from .table import Capability
