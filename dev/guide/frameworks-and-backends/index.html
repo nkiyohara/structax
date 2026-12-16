@@ -3438,6 +3438,19 @@ PyTorch shares a cache by Python code object. Without
 different builders can exhaust the same limit and a full-graph call can fail.
 <code>plan.compile()</code> supplies that option by default. The limit still applies to
 changes in shape and configuration within a single compilation.</p>
+<p>A <code>static_sparse</code> pattern is part of the structure. On PyTorch its Cholesky, LDL and
+LU factorizations, triangular solves and selected inversion run one level of the
+elimination tree at a time, and they compile with <code>fullgraph=True</code>. Each pattern gets
+its own graph, even when two patterns have the same tensor shapes, and later calls with
+the same pattern reuse it. The graph grows with the number of levels, so prefer eager
+execution for a large pattern with a deep tree.</p>
+<p>These factorizations bound the error of each pivot, including the error it inherits from
+earlier pivots, and fail when the pivot is not larger. The bound holds to first order in
+the roundoff and for the worst case of every rounding. A positive definite matrix with n
+dense rows can therefore fail once its condition number nears 1 / (n ε), with ε the machine
+epsilon. Use <code>float64</code>, or add a larger diagonal shift. NumPy and JAX test a pivot only
+against its own updates, so they still factor some nearly singular matrices that PyTorch
+refuses.</p>
 <p>A decorated method on a module defined at module scope follows the parameters of
 its receiver after <code>copy.deepcopy</code>, a pickle round trip or <code>torch.save</code> and reload.
 This holds before and after its first call. Standard Python serialization rules

@@ -12691,6 +12691,7 @@ input array or the longest vector dimension of the queried operators. A requeste
 tensor contraction or dense readout of a tensor expression also allows space for
 its output. An explicit limit takes precedence.</p>
 <p><code>max_stored_entries</code> and <code>max_flops</code> cap the plan's cost formula evaluated at the input sizes.
+Stored entries include the index tables and workspace of a sparse level schedule.
 <code>max_column_loops</code> caps matrix-column maps, including derivative maps; zero forbids them.
 <code>working_dtype</code> elevates intermediate precision without truncating wider inputs.
 Query values and input derivatives retain their original dtypes. Supported targets
