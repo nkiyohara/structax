@@ -1265,6 +1265,60 @@ def test_a_root_keeps_sums_of_repeated_entries(structure, route):
         np.testing.assert_allclose(result.value, root, rtol=1e-12, atol=0)
 
 
+AROUND = {
+    "alone": lambda c, y: c,
+    "scaled rows": lambda c, y: stx.diag(y) @ c,
+    "scaled columns": lambda c, y: c @ stx.diag(y),
+}
+
+
+def smallest_entries(structure, position, entries, dtype):
+    """Multiples of the smallest normal number at one place, with a large scale."""
+    unit, scale = (np.finfo(dtype).tiny, 2.0**110 if dtype is np.float32 else 2.0**1000)
+
+    def operator(entries, order, scale):
+        return AROUND[position](STORED[structure](entries, order), scale)
+
+    entries = np.array([*entries, 0], dtype) * unit + np.array([0, 0, 0, 1], dtype)
+    return operator, entries, np.array([0, 0, 0, 1]), np.array([scale, 1], dtype)
+
+
+@pytest.mark.parametrize("route", ROUTES)
+@pytest.mark.parametrize("promised", [True, False])
+@pytest.mark.parametrize("dtype", [np.float32, np.float64])
+@pytest.mark.parametrize("position", AROUND)
+@pytest.mark.parametrize("structure", STORED)
+def test_a_root_refuses_a_subnormal_sum_of_repeated_entries(
+    structure, position, dtype, promised, route
+):
+    """Both entries are normal, but their sum is half of the smallest normal number."""
+    operator, *data = smallest_entries(structure, position, [1.5, -1, 0], dtype)
+    refused(flushed_root(route, operator, *data, promised=promised), UNRESOLVED)
+    if route.startswith("jax"):
+        result = flushed_root(route, operator, *data, promised=promised, flush=False)
+        refused(result, UNRESOLVED)
+
+
+@pytest.mark.parametrize("route", ROUTES)
+@pytest.mark.parametrize("dtype", [np.float32, np.float64])
+@pytest.mark.parametrize("structure", STORED)
+def test_a_root_keeps_exact_sums_of_the_smallest_entries(structure, dtype, route):
+    for entries, total in (
+        ([1, -1, 0], 0),
+        ([1.5, 0, -1.5], 0),
+        ([1, 1, -2], 0),
+        ([3, -1, 0], 2),
+        ([1.5, 1.25, 1.25], 4),
+    ):
+        for position in AROUND:
+            operator, *data = smallest_entries(structure, position, entries, dtype)
+            result = flushed_root(route, operator, *data)
+            assert result.ok
+            scale = 1 if position == "alone" else float(data[2][0])
+            root = (total * float(np.finfo(dtype).tiny) * scale) ** 0.5
+            np.testing.assert_allclose(result.value, [root, 1], rtol=1e-6, atol=0)
+
+
 CIRCULANTS = {
     "alone": (lambda c: stx.sqrtm(c), 0.5),
     "inverse": (lambda c: stx.sqrtm(stx.inv(c)), -0.5),
