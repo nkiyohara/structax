@@ -545,6 +545,70 @@ For a pencil $(A, B)$ with no definiteness, `stx.generalized_schur(A, B)` gives 
 decomposition and `stx.generalized_eigenpairs(A, B)` its eigenvalues
 $\alpha / \beta$ and eigenvectors.
 
+## Spectral projectors
+
+[`stx.spectral_projector`](../reference/functions.md#structax.spectral_projector) is the
+orthogonal projector $P$ onto selected eigenspaces of a Hermitian operator. An interval
+$(a, b)$ selects the eigenvalues with $a \le \lambda < b$, and `rank=k` selects the $k$
+largest, or the $k$ smallest with `which="smallest"`. $P$ is an operator, so it composes,
+and its queries share one eigendecomposition. The Hamiltonian below has the eigenvalue 1
+three times. The four lowest states are occupied, and their projector and energy are
+differentiable although those eigenvectors are not unique.
+
+```python
+import jax
+import jax.numpy as jnp
+import numpy as np
+
+import structax as stx
+
+jax.config.update("jax_enable_x64", True)
+rng = np.random.default_rng(6)
+Q, _ = np.linalg.qr(rng.standard_normal((6, 6)))
+H = jnp.asarray((Q * np.array([0.0, 1.0, 1.0, 1.0, 3.0, 5.0])) @ Q.T)
+B = rng.standard_normal((6, 6))
+x = rng.standard_normal(6)
+
+
+def energy(H):
+    H = stx.dense((H + H.T) / 2, stx.hermitian)
+    P = stx.spectral_projector(H, rank=4, which="smallest")
+    return stx.compute(stx.trace(P @ H))
+
+
+P = stx.spectral_projector(stx.dense(H, stx.hermitian), interval=(-1.0, 2.0))
+occupied, count, response = stx.compute(
+    (P @ x, stx.trace(P), (P @ stx.dense(B) @ P) @ x), limits=stx.Limits(max_dense_entries=0)
+)
+gradient = jax.grad(energy)(H)
+print(float(count), np.allclose(gradient, stx.to_dense(P)))
+split = stx.results(stx.spectral_projector(stx.dense(H, stx.hermitian), rank=4) @ x)
+print(split.status_name)
+```
+
+```text
+4.0 True
+UNRESOLVED
+```
+
+The last query asks for the four largest eigenvalues, which would divide the triple
+eigenvalue. No such projector is determined by $H$, so its value and derivatives are
+NaN. The same happens when an eigenvalue coincides with a finite endpoint of an interval.
+
+??? success "Checked against the dense projector"
+
+    ```python
+    V = Q[:, :4]
+    np.testing.assert_allclose(occupied, V @ (V.T @ x), atol=1e-12)
+    np.testing.assert_allclose(response, V @ (V.T @ B @ V) @ (V.T @ x), atol=1e-12)
+    ```
+
+With `method=stx.LOBPCG()` or `method=stx.Arnoldi()`, the projector onto $k$ extreme
+eigenspaces needs only products with the operator. Pass a starting block with more than
+$k$ columns and `separation`, a number that at most $k$ eigenvalues exceed. The
+[functions reference](../reference/functions.md#spectral-subspaces) states what each
+route establishes.
+
 ## Exponential integrators
 
 [`stx.phi_action`](../reference/functions.md) evaluates
@@ -630,8 +694,8 @@ probe estimator reports its sampling error as `diagnostics.standard_error`.
 | `GMRES` | `solve` with any invertible operator | [Saad and Schultz, 1986](https://doi.org/10.1137/0907058) |
 | `LSMR` | `lstsq` | [Fong and Saunders, 2011](https://doi.org/10.1137/10079687X) |
 | `Lanczos` | `eigvals`, `svdvals`, `eigenpairs`, `krylov_projection` | [Lanczos, 1950](https://doi.org/10.6028/jres.045.026) |
-| `Arnoldi` | `eigenpairs`, `krylov_projection` | |
-| `LOBPCG` | `eigvals`, `eigenpairs` | [Knyazev, 2001](https://doi.org/10.1137/S1064827500366124) |
+| `Arnoldi` | `eigenpairs`, `krylov_projection`, `spectral_projector` | |
+| `LOBPCG` | `eigvals`, `eigenpairs`, `spectral_projector` | [Knyazev, 2001](https://doi.org/10.1137/S1064827500366124) |
 | `LanczosFunction`, `ArnoldiFunction` | Matrix-function actions $f(A)\,b$, Hermitian and general | |
 | `ADI` | Sylvester and Lyapunov solves on Kronecker sums | [Peaceman and Rachford, 1955](https://doi.org/10.1137/0103003) |
 | `SLQ` | `logdet`, by stochastic Lanczos quadrature | [Ubaru, Chen and Saad, 2017](https://doi.org/10.1137/16M1104974) |
@@ -810,7 +874,7 @@ promise to any expression.
 | Banded and displacement | `banded(bands, offsets)`, `toeplitz(c, row=)`, `circulant(c)`, `hankel(c, row=)`, `tridiagonal_toeplitz(n, d, off)`, `reflective_tridiagonal(n, d, off)`; in `stx.structures`: `block_banded`, `block_tridiagonal`, `block_bidiagonal`, `block_toeplitz`, `bttb`, `bccb`, `cauchy_like` |
 | Transforms and stencils | `dft(n)`, `dst(n)`, `dct(n)`, `wavelet(n)`, `symplectic_form(m)`; the size builders `reversal(n)`, `cyclic_shift(n, k)`, `zero_padding(n, before, after)`, `finite_difference(n)`, `prefix_sum(n)` |
 | Composites | `A + B`, `A @ B`, `c * A`, `A.H`, `A.T`, `A[rows, cols]`, `kron(A, B, ...)`, `kron_sum(A, B, ...)`, `block([[A, B], [C, D]])`, `block_diag(A, B)`, `mapped_direct_sum(f, *arrays)`, `multi_dot([A, B, C])`, `rowwise_kron(L, R)` |
-| Functions | `inv`, `pinv`, `null_space`, `orth_complement`, `polar`, `expm`, `logm`, `sqrtm`, `inv_sqrtm`, `fractional_matrix_power`, `sinm`, `cosm`, `sinhm`, `coshm`, `tanhm`, `matrix_function`, `singular_value_function` |
+| Functions | `inv`, `pinv`, `null_space`, `orth_complement`, `polar`, `expm`, `logm`, `sqrtm`, `inv_sqrtm`, `fractional_matrix_power`, `sinm`, `cosm`, `sinhm`, `coshm`, `tanhm`, `matrix_function`, `singular_value_function`, `spectral_projector` |
 | Tensors | `einsum`, `as_operator`, `partial_trace`, `axis_permutation`, `cp_unfold`, `tucker_unfold`; see [Tensors and networks](tensors-and-networks.md) |
 | Sparse, hierarchical, state space | `stx.sparsity.static_sparse`, `stx.structures.hodlr`, `stx.structures.hss`, `stx.structures.tensor_train`, `stx.state_space.causal_state_space`, `stx.state_space.lti_state_space` |
 | Matrix-free | `linear(f, shape, dtype)`, `jacobian(f, x)`, `hessian(f, x)`, `stx.structures.tiled_kernel(k, X, Y)`, `stx.structures.convolution(kernel, input_shape)`, `stx.randomized.sparse_sketch(shape, key=)` |

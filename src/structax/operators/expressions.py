@@ -14,6 +14,7 @@ import numpy as np
 
 from .. import kernels
 from ..backends import array_dtype, canonical_dtype, working_dtype
+from ..errors import Unsupported
 from ..fields import (
     LiteralFields,
     PyTreeNode,
@@ -934,6 +935,118 @@ class NullSpace(Operator):
         )
 
     variation_basis = "singular"
+
+
+@dataclass(frozen=True, repr=False, eq=False)
+class SpectralProjector(Operator):
+    """The orthogonal projector onto selected eigenspaces of a Hermitian operand.
+
+    `interval` selects the eigenvalues in [lower, upper). Otherwise `rank` and
+    `which` select a number of eigenvalues from one end of the spectrum. The
+    operator depends on the selected eigenspaces, never on a basis of them.
+    """
+
+    operand: Operator
+    interval: tuple[float, float] | None = static(default=None)
+    rank: int | None = static(default=None)
+    which: str = static(default="largest")
+
+    _bound_fields = ()
+    variation_basis = "spectral"
+
+    @property
+    def shape(self):
+        return self.operand.shape
+
+    @property
+    def dtype(self):
+        return _inexact_kind(self.operand.dtype) or "real"
+
+    def norm_bound(self):
+        return kernels.constant(value=1, dtype="real")
+
+    def _transform(self, adjoint):
+        return replace(
+            self,
+            operand=self.operand.H if adjoint else self.operand.T,
+            properties=transposed_properties(self.properties),
+        )
+
+    def action_variation(self, x, *, apply_operand, vary_operand, storage_tangent):
+        variation = ProjectorVariation(FixedExpression(self), storage_tangent)
+        return apply_operand(variation, x, columns=True)
+
+
+@dataclass(frozen=True, repr=False, eq=False)
+class RitzProjector(Operator):
+    """A spectral projector realized by a named iteration from a starting subspace.
+
+    `separation` is the caller's bound on the unselected eigenvalues. It is a premise
+    of the projector's error bound. The iteration cannot establish it.
+    """
+
+    operand: Operator
+    start: Array
+    method: object
+    rank: int = static()
+    separation: float = static()
+    which: str = static(default="largest")
+    conjugate: bool = static(default=False)
+
+    _bound_fields = ()
+
+    @property
+    def shape(self):
+        return self.operand.shape
+
+    @property
+    def dtype(self):
+        return promote_dtypes(
+            _inexact_kind(self.operand.dtype), _inexact_kind(canonical_dtype(self.start))
+        )
+
+    def norm_bound(self):
+        return kernels.constant(value=1, dtype="real")
+
+    def _transform(self, adjoint):
+        if adjoint:
+            return self
+        return replace(
+            self,
+            operand=self.operand.T.H,
+            conjugate=not self.conjugate,
+            properties=transposed_properties(self.properties),
+        )
+
+    def action_variation(self, x, *, apply_operand, vary_operand, storage_tangent):
+        raise Unsupported(
+            "an iterative projector is differentiable in its action, diagonal and quadratic "
+            "form, and as a top-level factor of a product. Other expressions need the exact "
+            "projector, without a method"
+        )
+
+
+@dataclass(frozen=True, repr=False, eq=False)
+class ProjectorVariation(Operator):
+    """Internal first variation of a spectral projector with its eigenspaces held."""
+
+    fixed: FixedExpression
+    varied: Operator
+
+    bounded = False
+
+    @property
+    def shape(self):
+        return self.fixed.expression.shape
+
+    @property
+    def dtype(self):
+        return self.fixed.expression.dtype
+
+    def _transform(self, adjoint):
+        fixed, varied = self.fixed.expression, self.varied
+        fixed, varied = (fixed.H, varied.H) if adjoint else (fixed.T, varied.T)
+        return ProjectorVariation(FixedExpression(fixed), varied)
 
 
 @dataclass(frozen=True, repr=False, eq=False)

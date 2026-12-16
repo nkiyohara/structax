@@ -1,8 +1,8 @@
 # Rules and theorems
 
-Structax has 948 default rules. The 6 automatic
+Structax has 978 default rules. The 6 automatic
 preconditioner proposals are numerical heuristics. The remaining rules cite
-Lean 4 theorems. Of these, 934 cite one of the
+Lean 4 theorems. Of these, 964 cite one of the
 693 theorems in the Structax library under `lean/`, and 8 cite
 Mathlib directly. These are reference counts. A lemma may assume the
 property the implementation needs. The library has no `sorry` and
@@ -16,11 +16,11 @@ This page is generated from `structax.default_rules` and the Lean library.
 | `equivalence` | 17 | Equates two storage-preserving operator representations |
 | `preconditioner` | 6 | Proposes an approximation whose inverse must have an exact plan |
 | `rewrite` | 31 | Offers an equal expression to choose from |
-| `factorization` | 121 | Computes an equal operator of a named form |
-| `reduction` | 447 | Answers a query from smaller queries |
-| `fact` | 139 | Infers a property |
-| `derivative` | 95 | Gives the cotangent of a query |
-| `tangent` | 92 | Gives the tangent of a query |
+| `factorization` | 123 | Computes an equal operator of a named form |
+| `reduction` | 455 | Answers a query from smaller queries |
+| `fact` | 141 | Infers a property |
+| `derivative` | 104 | Gives the cotangent of a query |
+| `tangent` | 101 | Gives the tangent of a query |
 
 ## Lean modules
 
@@ -1139,6 +1139,46 @@ This page is generated from `structax.default_rules` and the Lean library.
 |---|---|---|---|
 | `project_arnoldi` | reduction | Verify the Arnoldi relation on the unrestarted, reorthogonalized basis. | `Structax.SpectralExtra.projection` |
 | `project_lanczos` | reduction | Verify the Lanczos relation and tridiagonal structure on the active basis. | `Structax.SpectralExtra.projection` |
+
+## `structax.functions.spectral.projectors`
+
+| Rule | Kind | Statement | Lean theorem |
+|---|---|---|---|
+| `projected_product_trace_pullback` | derivative | Contract the projector and coefficient variations in the retained eigenbasis. | `Structax.Derivatives.trace_cyclic_function_product` |
+| `projector_diagonal_pullback` | derivative | Pair the cotangent with the diagonal of dP. | `Structax.Derivatives.function` |
+| `projector_frobenius_norm_pullback` | derivative | Trace and norm depend only on the rank, constant while its gaps stay open. | `Structax.Derivatives.trace_curve` |
+| `projector_spectral_norm_pullback` | derivative | Trace and norm depend only on the rank, constant while its gaps stay open. | `Structax.Derivatives.trace_curve` |
+| `projector_trace_pullback` | derivative | Trace and norm depend only on the rank, constant while its gaps stay open. | `Structax.Derivatives.trace_curve` |
+| `projector_is_positive_semidefinite` | fact | An orthogonal projector satisfies P = P Pᴴ. | `Structax.Algebra.mul_conjTranspose_posSemidef` |
+| `eigen_projector` | factorization | A projector has the operand's eigenbasis and the eigenvalues zero and one. | `Structax.Functions.of_eigen` |
+| `apply_projector_variation` | reduction | Apply dP from the Sylvester equation between selected and unselected spaces. | `Structax.Derivatives.function` |
+| `diagonal_projector_variation` | reduction | Pair the rows and columns of the two variation factors. | `Structax.Derivatives.function` |
+| `projector_query` | reduction | Answer with the indicator of the selected eigenvalues in a retained eigenbasis. | `Structax.Functions.of_eigen` |
+| `trace_projected_product` | reduction | tr(P R) is the sum of vᴴ R v over an orthonormal basis of the selected space. | `Structax.Derivatives.trace_cyclic_function_product` |
+| `projected_product_trace_tangent` | tangent | Contract the projector and coefficient variations in the retained eigenbasis. | `Structax.Derivatives.trace_cyclic_function_product` |
+| `projector_diagonal_tangent` | tangent | Read the diagonal of dP from its two factors. | `Structax.Derivatives.function` |
+| `projector_frobenius_norm_tangent` | tangent | Trace and norm depend only on the rank, constant while its gaps stay open. | `Structax.Derivatives.trace_curve` |
+| `projector_spectral_norm_tangent` | tangent | Trace and norm depend only on the rank, constant while its gaps stay open. | `Structax.Derivatives.trace_curve` |
+| `projector_trace_tangent` | tangent | Trace and norm depend only on the rank, constant while its gaps stay open. | `Structax.Derivatives.trace_curve` |
+
+## `structax.functions.spectral.subspace_projectors`
+
+| Rule | Kind | Statement | Lean theorem |
+|---|---|---|---|
+| `ritz_projector_diagonal_pullback` | derivative | Pair a diagonal or quadratic form of dP = Z Vᴴ + V Zᴴ with its cotangent. | `Structax.Derivatives.function` |
+| `ritz_projector_pullback` | derivative | Transpose the factor variations, with one Sylvester solve for each projector. | `Structax.Derivatives.function` |
+| `ritz_projector_quadratic_form_pullback` | derivative | Pair a diagonal or quadratic form of dP = Z Vᴴ + V Zᴴ with its cotangent. | `Structax.Derivatives.function` |
+| `trace_ritz_product_pullback` | derivative | Transpose d tr(P R) = tr(dP R) + tr(P dR) with one Sylvester solve. | `Structax.Derivatives.trace_cyclic_function_product` |
+| `ritz_projector_is_positive_semidefinite` | fact | The orthogonal projector V Vᴴ onto a computed subspace is positive semidefinite. | `Structax.Algebra.mul_conjTranspose_posSemidef` |
+| `ritz_projector_basis` | factorization | Accept Ritz vectors V when ‖A V − V Θ‖ is small against the stated separation. | `Structax.Spectral.lobpcg_eigenpairs` |
+| `ritz_basis` | reduction | Read the basis that every query on the projector shares. | `Structax.Spectral.lobpcg_eigenpairs` |
+| `ritz_evidence` | reduction | Measure the retained basis against the operand and the stated separation. | `Structax.Spectral.lobpcg_eigenpairs` |
+| `ritz_projector_query` | reduction | Answer on the thin product V Vᴴ of the accepted Ritz vectors. | `Structax.Spectral.lobpcg_eigenpairs` |
+| `trace_ritz_product` | reduction | tr(V Vᴴ R) = tr(Vᴴ R V) needs one action of R on the retained basis. | `Structax.Derivatives.trace_cyclic_function_product` |
+| `ritz_projector_diagonal_tangent` | tangent | Contract dP = Z Vᴴ + V Zᴴ with a diagonal or a quadratic form. | `Structax.Derivatives.function` |
+| `ritz_projector_quadratic_form_tangent` | tangent | Contract dP = Z Vᴴ + V Zᴴ with a diagonal or a quadratic form. | `Structax.Derivatives.function` |
+| `ritz_projector_tangent` | tangent | Vary each factor in turn, solving a Sylvester equation for each projector. | `Structax.Derivatives.function` |
+| `trace_ritz_product_tangent` | tangent | d tr(P R) = tr(dP R) + tr(P dR), on the retained basis. | `Structax.Derivatives.trace_cyclic_function_product` |
 
 ## `structax.functions.spectral.svd`
 
