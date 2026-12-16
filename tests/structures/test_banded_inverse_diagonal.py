@@ -540,6 +540,120 @@ def test_the_cotangent_of_another_block_leaves_room_for_a_weak_coupling(seed, co
     np.testing.assert_allclose(actual, [2 * c, 0], rtol=1e-5)
 
 
+def weak_coupling(dtype, s, c, b, read, verify_residuals=True):
+    """t ↦ the inverse diagonal of [s, c s + t b; t s², s], with first derivative c twice."""
+    s, b = jnp.asarray(s, dtype), jnp.asarray(b, dtype)
+
+    def value(t):
+        bands = [(t * (s * s))[None], s * jnp.ones(2, dtype), (c * s + t * b)[None]]
+        inner = stx.inv(stx.banded(bands, (-1, 0, 1)))
+        query = stx.trace(inner) if read == "trace" else stx.diagonal(inner)
+        return stx.compute(query, limits=LIMITS, verify_residuals=verify_residuals)
+
+    return value
+
+
+def isolated_cotangent(dtype, s, c, seed, verify_residuals=True):
+    """The weights of [s, c s; ·, s] ⊕ s on its lower band, for the cotangent (s², s², seed)."""
+    s = jnp.asarray(s, dtype)
+    weights = jnp.stack([s * s, s * s, jnp.asarray(seed, dtype)])
+
+    def pullback(lower):
+        def value(lower):
+            bands = [lower, s * jnp.ones(3, dtype), s * jnp.asarray([c, 0], dtype)]
+            inner = stx.inv(stx.banded(bands, (-1, 0, 1)))
+            return stx.compute(
+                stx.diagonal(inner), limits=LIMITS, verify_residuals=verify_residuals
+            )
+
+        return jax.vjp(value, lower)[1](weights)[0]
+
+    return pullback, jnp.zeros(2, dtype)
+
+
+MIXED_SIZES = [
+    (np.float32, -60, -65, 7),
+    (np.float32, -60, -65, 6),
+    (np.float32, -60, -18, 56),
+    (np.float32, -60, -18, 100),
+    (np.float64, -508, -18, 504),
+    (np.complex64, -60, -65, 7),
+    (np.complex128, -508, -18, 504),
+]
+
+
+@pytest.mark.parametrize("verify_residuals, compiled", [(False, True), (True, False)])
+@pytest.mark.parametrize("dtype, s, c, b", MIXED_SIZES)
+def test_unrelated_sizes_in_one_direction_are_exact(dtype, s, c, b, verify_residuals, compiled):
+    s, c, b = 2.0**s, 2.0**c, 2.0**b
+    if np.issubdtype(dtype, np.complexfloating):
+        # The small part of the entry s² + i b lies under its large part.
+        c = c * 1j
+    wrap = jax.jit if compiled else lambda f: f
+    zero, one = jnp.zeros((), dtype), jnp.ones((), dtype)
+    for read, expected in (("trace", 2 * c), ("diagonal", [c, c])):
+        value = weak_coupling(dtype, s, c, b, read, verify_residuals)
+        tangent = wrap(lambda t, value=value: jax.jvp(value, (t,), (one,))[1])(zero)
+        np.testing.assert_array_equal(tangent, expected)
+    pullback, at = isolated_cotangent(dtype, s, c, b, verify_residuals)
+    np.testing.assert_array_equal(wrap(pullback)(at), [2 * c, 0])
+
+
+@pytest.mark.parametrize("compiled", [False, True])
+def test_the_parts_of_a_complex_entry_may_differ_in_size(compiled):
+    """The diagonal band s + i 0 moves along s² + i b, where b is far larger than s²."""
+    s, b = jnp.float32(2.0**-60), jnp.float32(2.0**7)
+
+    def value(t):
+        band = jax.lax.complex(s + t * (s * s), t * b)[None]
+        none = jnp.zeros(1, band.dtype)
+        bands = [none, jnp.concatenate([band, jnp.ones(1) * s + 0j]).astype(band.dtype), none]
+        return stx.compute(stx.trace(stx.inv(stx.banded(bands, (-1, 0, 1)))), limits=LIMITS).real
+
+    def both(t):
+        return jax.jvp(value, (t,), (jnp.ones_like(t),))[1], jax.grad(value)(t)
+
+    actual = (jax.jit(both) if compiled else both)(jnp.float32(0))
+    np.testing.assert_array_equal(actual, [-1, -1])
+
+
+@pytest.mark.parametrize("compiled", [False, True])
+def test_three_sizes_in_one_direction_and_one_cotangent(compiled):
+    """diag(d) moves along v and takes weights w, with entries near 2⁻¹²⁰, 1 and 2¹²⁰."""
+    with jax.enable_x64(False):
+        sizes = jnp.asarray([2.0**-120, 1.0, 2.0**120, 2.0**-60, 2.0**60], jnp.float32)
+        none = jnp.zeros(4, jnp.float32)
+
+        def value(d):
+            inner = stx.inv(stx.banded([none, d, none], (-1, 0, 1)))
+            return stx.compute(stx.diagonal(inner), limits=LIMITS)
+
+        def both(d):
+            tangent = jax.jvp(value, (d,), (sizes,))[1]
+            second = jax.jvp(lambda d: jax.vjp(value, d)[1](1 / sizes)[0], (d,), (sizes,))[1]
+            return tangent, jax.vjp(value, d)[1](sizes)[0], second
+
+        tangent, weights, second = (jax.jit(both) if compiled else both)(jnp.ones_like(sizes))
+    np.testing.assert_array_equal(tangent, -sizes)
+    np.testing.assert_array_equal(weights, -sizes)
+    np.testing.assert_array_equal(second, 2 * np.ones(5))
+
+
+@pytest.mark.parametrize("bad", [np.nan, np.inf])
+@pytest.mark.parametrize("position", [0, 2])
+def test_a_direction_that_is_not_finite_is_reported(bad, position):
+    ones, none = jnp.ones(3, jnp.float32), jnp.zeros(2, jnp.float32)
+    moving = ones.at[position].set(bad)
+
+    def value(d):
+        return stx.compute(stx.diagonal(stx.inv(stx.banded([none, d, none], (-1, 0, 1)))))
+
+    for change in (jax.jvp(value, (ones,), (moving,))[1], jax.vjp(value, ones)[1](moving)[0]):
+        assert not np.isfinite(change[position])
+    steady = jax.jvp(value, (ones,), (jnp.zeros_like(ones),))[1]
+    np.testing.assert_array_equal(steady, np.zeros(3))
+
+
 def loss_pair(offsets, orientation, read, weights):
     """The same real loss through Structax and through a dense inverse."""
     orient, orient_dense = ORIENTATIONS[orientation]
@@ -654,6 +768,20 @@ def test_torch_reverse_derivatives_keep_the_scale_of_the_band(name, scale):
         bands = [scale * t, scale * ones, 0.008 * scale * ones[:1]]
         stx.compute(stx.trace(stx.inv(stx.banded(bands, (-1, 0, 1)))), limits=LIMITS).backward()
     np.testing.assert_allclose(t.grad.numpy() * scale, 0.016, rtol=1e-5)
+
+
+@pytest.mark.torch
+@pytest.mark.parametrize("name, s, c, b", [("float32", -60, -65, 7), ("float64", -508, -18, 504)])
+def test_torch_unrelated_sizes_in_one_cotangent_are_exact(name, s, c, b):
+    torch = pytest.importorskip("torch")
+    dtype, s, c = getattr(torch, name), 2.0**s, 2.0**c
+    with stx.use_backend("torch"):
+        lower = torch.zeros(2, dtype=dtype, requires_grad=True)
+        upper = torch.tensor([c * s, 0], dtype=dtype)
+        inner = stx.inv(stx.banded([lower, s * torch.ones(3, dtype=dtype), upper], (-1, 0, 1)))
+        values = stx.compute(stx.diagonal(inner), limits=LIMITS)
+        values.backward(torch.tensor([s * s, s * s, 2.0**b], dtype=dtype))
+    np.testing.assert_array_equal(lower.grad, [2 * c, 0])
 
 
 @pytest.mark.torch

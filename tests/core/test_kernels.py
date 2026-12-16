@@ -624,6 +624,25 @@ def test_binary_scaling_records_an_integer_exponent_and_broadcasts(backend):
     np.testing.assert_array_equal(_reference_array(result), np.ldexp(data, columns))
 
 
+@pytest.mark.parametrize(
+    "backend", ["jax", "numpy", pytest.param("torch", marks=pytest.mark.torch)]
+)
+@pytest.mark.parametrize("dtype", [np.float32, np.float64, np.complex64, np.complex128])
+def test_binary_scaling_beyond_the_largest_exponent(backend, dtype):
+    # These powers of two leave the range of the dtype, but the results do not.
+    largest = np.finfo(dtype).maxexp
+    start = np.array([0, 3 - largest, 3 - largest, largest - 1, largest - 1], dtype=np.int32)
+    end = np.array([0, largest // 3, largest - 1, -largest // 3, 3 - largest], dtype=np.int32)
+    powers = end - start
+    ones = np.ldexp(np.ones(5, np.finfo(dtype).dtype), start)
+    data = (ones * (1 - 0.5j) if np.issubdtype(dtype, np.complexfloating) else ones).astype(dtype)
+    arrays = [x if backend == "numpy" else _array_on(backend, x) for x in (data, powers)]
+    with stx.use_backend(backend):
+        result = _reference_array(k.ldexp(*arrays))
+    for part in (np.real, np.imag):
+        np.testing.assert_array_equal(part(result), np.ldexp(part(data), powers))
+
+
 @pytest.mark.parametrize("dtype", [np.complex64, np.complex128])
 def test_binary_scaling_of_a_transposed_constant_keeps_its_entries_in_place(dtype):
     data = np.arange(6).reshape(3, 2) + 1j * np.arange(6, 12).reshape(3, 2)
@@ -634,6 +653,20 @@ def test_binary_scaling_of_a_transposed_constant_keeps_its_entries_in_place(dtyp
         by_one = jax.jit(lambda: k.ldexp(constant.T, 1))()
     np.testing.assert_array_equal(by_column, data.T * 2.0**powers)
     np.testing.assert_array_equal(by_one, 2 * data.T)
+
+
+@pytest.mark.parametrize("part", [k.component_abs, k.real, k.imag])
+@pytest.mark.parametrize("dtype", [np.complex64, np.complex128])
+def test_exponents_of_a_transposed_constant_stay_in_place(dtype, part):
+    data = 2.0 ** np.arange(6).reshape(3, 2) + 1j * 2.0 ** np.arange(6, 12).reshape(3, 2)
+    constant = jnp.asarray(data, dtype=dtype)
+    with stx.use_backend("jax"):
+        mantissa, exponent = jax.jit(lambda: k.frexp(part(constant.T)))()
+        scaled = jax.jit(lambda: k.ldexp(part(constant.T), -1))()
+        values = np.asarray(part(constant)).T
+    np.testing.assert_array_equal(mantissa, np.full((2, 3), 0.5))
+    np.testing.assert_array_equal(exponent, np.frexp(values)[1])
+    np.testing.assert_array_equal(scaled, values / 2)
 
 
 @pytest.mark.parametrize("backend", ["jax", "numpy", "torch"])

@@ -16,9 +16,14 @@ the window has its final value.
 The ring may carry nilpotent directions. A sweep over A + ε D + δ E with ε² = δ² = 0 then
 returns the first and mixed second variations of those entries, as
 `Structax.BandedTensorTrain.jet_inverse` states, with the pivots held fixed.
+
+A direction may hold entries of very different sizes, which no single scale keeps in range.
+It is therefore a sum of parts D₁ + … + D_b of similar size, each with its own nilpotent
+εᵢ and εᵢ εⱼ = 0. One sweep returns the variation along every part, and they add up.
 """
 
 from functools import reduce
+from itertools import pairwise, product
 from operator import add
 
 import numpy as np
@@ -61,14 +66,25 @@ def _factor_rows(a, lower):
     return upper, multipliers, swaps
 
 
-def _splits(m):
-    """The ways to share the nilpotent directions of the component m between two factors."""
-    return tuple((i, m ^ i) for i in range(m + 1) if i & m == i)
+def _splits(parts, directions):
+    """The ways to share each component between two factors, as pairs of component indices.
+
+    A component holds at most one part of each direction. Its index has one digit for each
+    direction: zero, or the number of the part. The last pair gives all of it to the first
+    factor.
+    """
+    weights = [(parts + 1) ** r for r in range(directions)]
+    components = []
+    for digits in product(range(parts + 1), repeat=directions):
+        held = [digit * weight for digit, weight in zip(reversed(digits), weights, strict=True)]
+        shares = sorted({sum(share) for share in product(*((0, x) for x in held))})
+        components.append(tuple((share, sum(held) - share) for share in shares))
+    return tuple(components)
 
 
-def _product(multiply, x, y):
-    """Multiply two polynomials in directions that square to zero, one bit per direction."""
-    return tuple(reduce(add, (multiply(x[i], y[j]) for i, j in _splits(m))) for m in range(len(x)))
+def _product(multiply, x, y, splits):
+    """Multiply two polynomials in directions whose parts multiply to zero."""
+    return tuple(reduce(add, (multiply(x[i], y[j]) for i, j in pairs)) for pairs in splits)
 
 
 def _swap(rows, pivot):
@@ -87,29 +103,59 @@ def _exponent(x):
     return k.frexp(k.max(k.component_abs(x)))[1]
 
 
-def _absorb(direction, scale, headroom):
-    """The direction over 2ᵉ and e, the part of `scale` that the direction can take.
+def _parts(direction, count, headroom):
+    """Split a direction into parts Dᵢ of similar size, as Dᵢ/2^eᵢ and eᵢ.
 
-    The entries of a direction may have very different sizes, so it is never divided by
-    more than brings its largest entry to one. A small matrix lifts every entry, until the
-    largest one reaches 2^headroom.
+    Each real or imaginary component goes to the part of its binary exponent, so the parts
+    are exact and disjoint. The largest component of a scaled part is of order 2^headroom.
     """
-    largest = _exponent(direction)
-    rise, fall = k.maximum(headroom - largest, 0), k.maximum(largest, 0)
-    taken = -k.maximum(-k.maximum(scale, -rise), -fall)
-    return k.ldexp(direction, -taken), taken
+    largest = np.finfo(canonical_dtype(direction)).maxexp
+    inner = [largest * (2 * i - count) // count for i in range(1, count)]
+    edges = (None, *inner, None)
+
+    def select(x, low, high):
+        exponent = k.frexp(k.abs(x))[1]
+        if low is not None:
+            x = k.where(k.ge(exponent, low), x, 0)
+        return x if high is None else k.where(k.lt(exponent, high), x, 0)
+
+    for low, high in pairwise(edges):
+        if canonical_dtype(direction).kind == "c":
+            part = select(k.real(direction), low, high) + 1j * select(k.imag(direction), low, high)
+        else:
+            part = select(direction, low, high)
+        taken = _exponent(part) - headroom
+        yield k.ldexp(part, -taken), taken
 
 
-def _eliminate_directions(upper, multipliers, swaps, directions, count):
+def _sum_scaled(terms):
+    """The sum of the terms x 2ᵉ, given as pairs (x, e).
+
+    Terms near the bottom of the range may each leave it although their sum does not, so
+    entries below one are added above it.
+    """
+    if len(terms) == 1:
+        return k.ldexp(*terms[0])
+    rise = np.finfo(canonical_dtype(terms[0][0])).maxexp // 2
+    values = [k.ldexp(x, e) for x, e in terms]
+    size = reduce(k.maximum, map(k.component_abs, values))
+    raised = reduce(add, (k.ldexp(x, e + rise) for x, e in terms))
+    return k.where(k.lt(size, 1), k.ldexp(raised, -rise), reduce(add, values))
+
+
+def _eliminate_directions(upper, multipliers, swaps, directions, splits):
     """Carry the directions through elimination with the pivots of the base point.
 
+    `directions` maps the index of a component to its rows.
     The rows enter one at a time, so the active window has `lower + 1` rows.
     """
     n, lower = multipliers.shape
-    width = upper.shape[1]
+    width, count = upper.shape[1], len(splits)
     zeros = k.zeros((n + lower + 1, width), dtype=upper.dtype, like=upper)
-    rows = [k.pad(d, after=lower + 1) for d in directions]
-    rows += [zeros] * (count - 1 - len(rows))
+    rows = [zeros] * count
+    for i, direction in directions.items():
+        rows[i] = k.pad(direction, after=lower + 1)
+    rows = rows[1:]
     entering = zeros[:lower, :1]
 
     def window(entries):
@@ -126,9 +172,9 @@ def _eliminate_directions(upper, multipliers, swaps, directions, count):
         below = tuple(row[1:] for row in rows)
         m = [multiplier]
         for i in range(1, count):
-            known = reduce(add, (m[p] * u[q][0] for p, q in _splits(i)[:-1]))
+            known = reduce(add, (m[p] * u[q][0] for p, q in splits[i][:-1]))
             m.append((below[i - 1][:, 0] - known) / pivot_row[0])
-        fill = _product(lambda x, y: x[:, None] * y[None, 1:], m, u)
+        fill = _product(lambda x, y: x[:, None] * y[None, 1:], m, u, splits)
         active = _stack(
             k.concatenate((k.concatenate((x[:, 1:] - f, entering), axis=1), new[None]))
             for x, f, new in zip(below, fill[1:], incoming, strict=True)
@@ -156,27 +202,36 @@ def inverse_band_rows(a, *directions):
     these contract a variation of A (`Structax.BandedTensorTrain.selected_pairing`).
 
     A result of r directions has the scale of A to the power −r − 1 times theirs, and the
-    terms of the sweep are smaller still. The sweep therefore runs on A divided by a power
-    of two, which is exact. Each direction absorbs what it can of that power, within a share
-    of the exponent range that leaves room for the product of all directions. Each result
-    takes the powers that remain at once at the end.
+    terms of the sweep are smaller still. The sweep therefore runs on A and on the parts of
+    each direction after division by powers of two, which is exact. Each component takes all
+    its powers at once at the end. The headroom of the parts leaves room for their product
+    with the factors of the inverse.
     """
     n = int(a.shape[0])
     # A window without columns has no recurrence. One empty subdiagonal keeps it.
     lower = max(a.lower, 1)
     shift = lower - a.lower
     span = lower + a.upper
-    count = 2 ** len(directions)
+    # Two directions multiply, so each of their parts spans a smaller range.
+    parts = len(directions) + 2
+    splits = _splits(parts, len(directions))
+    count = len(splits)
     upper, multipliers, swaps = _factor_rows(a, lower)
     scale = _exponent(upper)
     upper = k.ldexp(upper, -scale)
-    absorbed = ()
+    exponents = {0: 0}
     if directions:
-        headroom = np.finfo(canonical_dtype(upper)).maxexp // (len(directions) + 1)
-        pairs = (_absorb(direction, scale, headroom) for direction in directions)
-        directions, absorbed = zip(*pairs, strict=True)
-        directions = tuple(k.transpose(k.pad(k.transpose(d), before=shift)) for d in directions)
-        upper, multipliers = _eliminate_directions(upper, multipliers, swaps, directions, count)
+        # The guard keeps each factor of the inverse below 1/ε. Eight bits are for the sums.
+        precision = np.finfo(canonical_dtype(upper))
+        room = precision.maxexp - 8 - (len(directions) + 1) * (precision.nmant + 1)
+        headroom = room // len(directions)
+        rows = {}
+        for r, direction in enumerate(directions):
+            padded = k.transpose(k.pad(k.transpose(direction), before=shift))
+            for i, (part, taken) in enumerate(_parts(padded, parts, headroom), 1):
+                index = i * (parts + 1) ** r
+                rows[index], exponents[index] = part, taken
+        upper, multipliers = _eliminate_directions(upper, multipliers, swaps, rows, splits)
     else:
         upper, multipliers = upper[:, None], multipliers[:, None]
 
@@ -187,12 +242,12 @@ def inverse_band_rows(a, *directions):
         m = tuple(multiplier[i] for i in range(count))
         reciprocal = [1 / u[0][0]]
         for i in range(1, count):
-            known = reduce(add, (reciprocal[p] * u[q][0] for p, q in _splits(i)[:-1]))
+            known = reduce(add, (reciprocal[p] * u[q][0] for p, q in splits[i][:-1]))
             reciprocal.append(-reciprocal[0] * known)
-        image = _product(lambda x, y: k.matmul(x, y[1:]), z, u)
-        row = tuple(-x for x in _product(lambda r, x: r * x, reciprocal, image))
-        column = tuple(-x for x in _product(lambda x, y: k.matmul(x, y), m, z))
-        corner = _product(lambda x, y: k.sum(x * y), row, m)
+        image = _product(lambda x, y: k.matmul(x, y[1:]), z, u, splits)
+        row = tuple(-x for x in _product(lambda r, x: r * x, reciprocal, image, splits))
+        column = tuple(-x for x in _product(lambda x, y: k.matmul(x, y), m, z, splits))
+        corner = _product(lambda x, y: k.sum(x * y), row, m, splits)
         window = []
         for i in range(count):
             first = k.concatenate(((reciprocal[i] - corner[i])[None], column[i]))
@@ -208,16 +263,18 @@ def inverse_band_rows(a, *directions):
         :2
     ]
     settled = k.flip(settled)[: max(0, n - lower)]
-    results = []
+    terms = [[] for _ in range(2 ** len(directions))]
     for i in range(count):
         head = tuple(
             k.pad(leading[i, j, : a.upper + 1 + j], before=lower - j)[None]
             for j in range(min(lower, n))
         )
-        remaining = [taken - scale for r, taken in enumerate(absorbed) if i >> r & 1]
         result = k.concatenate((*head, settled[:, i]))[:, shift:]
-        results.append(k.ldexp(result, reduce(add, remaining, -scale)))
-    return tuple(results)
+        digits = [i // (parts + 1) ** r % (parts + 1) for r in range(len(directions))]
+        taken = [exponents[d * (parts + 1) ** r] - scale for r, d in enumerate(digits) if d]
+        along = sum(2**r for r, d in enumerate(digits) if d)
+        terms[along].append((result, reduce(add, taken, -scale)))
+    return tuple(map(_sum_scaled, terms))
 
 
 def inverse_norm(a, scale):
