@@ -4,6 +4,8 @@ from dataclasses import replace
 from functools import reduce
 from operator import add, and_
 
+import numpy as np
+
 from ... import checks, kernels
 from ...calculus.matrix import matrix_array as matrix_array
 from ...ir import ask
@@ -191,11 +193,17 @@ def _without_promises(a):
     return replace(a, properties=frozenset(), **changes)
 
 
+def _has_adjoint(a):
+    """Whether every map inside A that is known by its action also names its adjoint."""
+    return not any(isinstance(p, Linear) and p.adjoint is None for p in operators_in(a))
+
+
 def _symmetric_action(a: Operator, vectors):
     """Whether A V = Aᴴ V in every entry, up to rounding in that entry.
 
     A scale for the whole matrix would let one large eigenvalue hide a skew part. A map
-    without an adjoint action is tested on Vᴴ (A z) = (A V)ᴴ z for one fixed vector z.
+    without an adjoint action is tested on Vᴴ (A z) = (A V)ᴴ z for one fixed vector z,
+    which can refute symmetry and cannot establish it.
     """
     a = _without_promises(a)
     tolerance = _relation_tolerance(a, vectors.dtype)
@@ -203,7 +211,7 @@ def _symmetric_action(a: Operator, vectors):
     vectors = vectors * 2.0 ** -int(a.shape[0]).bit_length()
     size = kernels.abs(vectors)
     image = _action(a, vectors)
-    if any(isinstance(part, Linear) and part.adjoint is None for part in operators_in(a)):
+    if not _has_adjoint(a):
         probe = _probe(a.shape[0], size.dtype)
         probed = _action(a, probe)
         error = kernels.abs(_adjoint(vectors) @ probed - _adjoint(image) @ probe)
@@ -259,18 +267,80 @@ def _scale_before_cancellation(a):
     return 0 if bound is None else bound
 
 
-def _unit_scaling(values):
-    """Two factors whose product scales the largest of the values to order one.
+def _powers_of_two(exponent, dtype):
+    """Representable factors 2^eᵢ whose exponents sum to the given integers.
 
-    Products of eigenvalues, tangents and reciprocals stay representable when each
-    factor is applied on its own.
+    The factors of one entry are all at least one or all at most one. A product that
+    applies them in turn stays between its first and last value, and so does its
+    transpose. Four factors span the range of any product of three stored numbers.
     """
-    scale = kernels.max(kernels.abs(values))
-    one = kernels.constant(value=1, dtype=values.dtype)
-    _, half = kernels.frexp(kernels.sqrt(scale))
-    first = kernels.ldexp(one, -half)
-    _, rest = kernels.frexp(scale * first)
-    return first, kernels.ldexp(one, -rest)
+    one, limit = kernels.constant(value=1, dtype=dtype), int(np.finfo(dtype).maxexp) - 2
+    for _ in range(4):
+        step = kernels.maximum(-kernels.maximum(-exponent, -limit), -limit)
+        yield kernels.ldexp(one, step)
+        exponent = exponent - step
+
+
+def _rescaled(x, exponent):
+    """x 2^exponent entrywise, which is linear in x and exact in the normal range."""
+    for factor in _powers_of_two(exponent, np.finfo(x.dtype).dtype):
+        x = x * factor
+    return x
+
+
+def _binary_exponent(x, axis=None):
+    """The exponent of the largest finite component of x along an axis, or 0 for zero."""
+    if 0 in x.shape:
+        return kernels.zeros(() if axis is None else x.shape[1:], dtype="index")
+    size = kernels.component_abs(x)
+    size = kernels.where(kernels.isfinite(size), size, 0)
+    return kernels.frexp(kernels.max(size, axis=axis))[1]
+
+
+def _unit_columns(x):
+    """The columns of x with entries of order one, and their binary exponents.
+
+    A zero column takes the largest exponent, so that it never sets the common scale.
+    """
+    if 0 in x.shape:
+        return x, _binary_exponent(x, axis=0)
+    largest = _binary_exponent(x)
+    zero = kernels.eq(kernels.max(kernels.component_abs(x), axis=0), 0)
+    exponent = kernels.where(zero, largest, _binary_exponent(x, axis=0))
+    return _rescaled(x, -exponent), exponent
+
+
+def _weighted_entries(k, weights, exponent):
+    """(K ∘ W) 2^exponent, applying the exact combined exponent of each entry at once."""
+    _, power = kernels.frexp(weights)
+    # The mantissa of `frexp` would drop the derivative of the weights.
+    return _rescaled(k * _rescaled(weights, -power), power + exponent)
+
+
+def _weighted_action(k, weights, exponent, vectors, columns):
+    """(K ∘ W) X 2^exponent for X = vectors 2^columns, where K may be a variation.
+
+    Each entry of K meets its weight and the scale of its row of X in one exponent. No
+    intermediate leaves the range between K and the term that it contributes.
+    """
+    size = kernels.component_abs(vectors)
+    size = kernels.max(kernels.where(kernels.isfinite(size), size, 0), axis=1)
+    _, rows = kernels.frexp(size)
+    largest = kernels.max(columns)
+    # A zero row contributes nothing, also where its entry of K is large.
+    weights = kernels.where(kernels.eq(size, 0)[None, :], 0, weights)
+    entries = _weighted_entries(k, weights, rows[None, :] + largest + exponent)
+    return _rescaled(entries @ _rescaled(vectors, -rows[:, None]), (columns - largest)[None, :])
+
+
+def _weighted_pairing(k, weights, exponent, m):
+    """Σᵢⱼ Kᵢⱼ Wᵢⱼ Mⱼᵢ 2^exponent with one combined exponent for each term."""
+    m = m.T
+    size = kernels.component_abs(m)
+    _, power = kernels.frexp(size)
+    weights = kernels.where(kernels.eq(size, 0), 0, weights)
+    entries = _weighted_entries(k, weights, exponent + power)
+    return kernels.sum(entries * _rescaled(m, -power))
 
 
 _positive_metric = Property("positive_metric")

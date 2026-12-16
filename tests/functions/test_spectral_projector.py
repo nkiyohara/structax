@@ -754,3 +754,216 @@ def test_iterative_derivatives_at_a_large_scale(dtype, large):
     tolerance = 1e-4 if dtype == np.float32 else 1e-6
     np.testing.assert_allclose(value, np.zeros(3), atol=tolerance)
     np.testing.assert_allclose(tangent, [0, 0, 0.5], atol=tolerance)
+
+
+WIDE = [(np.float32, 2.0**120), (np.float64, 2.0**1016)]
+
+
+def _wide_problem(form, dtype, large, complex_input, verify, jit):
+    """A = diag(0, X / 4096, X, X), whose quotient -4096 / X meets a vector of order X.
+
+    The direction S couples the first two axes. The projector selects the first one.
+    """
+    dtype = np.result_type(dtype, np.complex64) if complex_input else np.dtype(dtype)
+    phase = dtype.type(1j if complex_input else 1)
+    matrix = np.diag([0, large / 4096, large, large]).astype(dtype)
+    swap = np.zeros((4, 4), dtype=dtype)
+    swap[1, 0], swap[0, 1] = phase, np.conj(phase)
+    copies = 2 if form == "kronecker" else 1
+    options = dict(rank=copies, which="smallest")
+    if form in ITERATIONS:
+        method = stx.LOBPCG() if form == "lobpcg" else stx.Arnoldi()
+        start = np.eye(4, dtype=dtype)[:, :2]
+        options.update(method=method, start=start, separation=large / 8192)
+
+    def projector(matrix):
+        a = _hermitian(matrix)
+        a = stx.kron(a, stx.identity(2, dtype=dtype)) if form == "kronecker" else a
+        return stx.spectral_projector(a, **options)
+
+    def function(matrix, vector):
+        return stx.compute(projector(matrix) @ vector, verify_residuals=verify)
+
+    first, second = np.eye(4 * copies, dtype=dtype)[[0, copies]]
+    wrap = jax.jit if jit else lambda f: f
+    return projector, function, wrap, matrix, swap, first, second, phase
+
+
+@pytest.mark.parametrize("jit", [False, True])
+@pytest.mark.parametrize("verify", [True, False])
+@pytest.mark.parametrize("complex_input", [False, True])
+@pytest.mark.parametrize("dtype, large", WIDE)
+@pytest.mark.parametrize("form", ["dense", "kronecker", *ITERATIONS])
+def test_action_derivatives_combine_the_scales_of_gap_direction_and_vector(
+    form, dtype, large, complex_input, verify, jit
+):
+    """dP x = -(4096 / X) S x, although S / X or x / X alone is not representable."""
+    _, function, wrap, matrix, swap, first, second, phase = _wide_problem(
+        form, dtype, large, complex_input, verify, jit
+    )
+    for size in (large, large / 4096):
+        ratio, x = size / large, jnp.asarray(size * first)
+
+        @wrap
+        def forward(direction, x=x):
+            point = jnp.asarray(matrix)
+            return jax.jvp(lambda m: function(m, x), (point,), (direction,))[1]
+
+        @wrap
+        def backward(weight, x=x):
+            return jax.vjp(lambda m: function(m, x), jnp.asarray(matrix))[1](weight)[0]
+
+        tangent = forward(jnp.asarray(swap / 4096))
+        np.testing.assert_allclose(tangent, -ratio * phase * second, rtol=1e-5, atol=0)
+        gradient = np.asarray(backward(jnp.asarray(np.conj(phase) * second)))
+        assert np.all(np.isfinite(gradient))
+        np.testing.assert_allclose(np.sum(gradient * swap), -4096 * ratio, rtol=1e-5)
+
+
+@pytest.mark.parametrize("complex_input", [False, True])
+@pytest.mark.parametrize("dtype, large", WIDE)
+@pytest.mark.parametrize("form", ["dense", *ITERATIONS])
+def test_trace_derivatives_combine_the_scales_of_gap_direction_and_factor(
+    form, dtype, large, complex_input
+):
+    """d tr(P B) = -(4096 / X) tr(S B) on the first two axes, with B = X S."""
+    projector, _, _, matrix, swap, _, _, _ = _wide_problem(
+        form, dtype, large, complex_input, True, False
+    )
+
+    def function(matrix):
+        return stx.compute(stx.trace(projector(matrix) @ stx.dense(large * swap))).real
+
+    point = jnp.asarray(matrix)
+    _, tangent = jax.jvp(function, (point,), (jnp.asarray(swap / 4096),))
+    np.testing.assert_allclose(tangent, -2, rtol=1e-5)
+    gradient = np.asarray(jax.grad(function)(point))
+    assert np.all(np.isfinite(gradient))
+    np.testing.assert_allclose(np.sum(gradient * swap), -2 * 4096, rtol=1e-5)
+
+
+@pytest.mark.parametrize("dtype, large", WIDE)
+def test_low_rank_derivatives_combine_the_scales_of_factor_and_vector(dtype, large):
+    """The complement of the range meets the same products of scales."""
+    values = np.array([large / 4096, large], dtype=dtype)
+    factor = np.eye(3, dtype=dtype)[:, 1:]
+    first, second = np.eye(3, dtype=dtype)[:2]
+    direction = np.outer(first, [1, 0]).astype(dtype)
+
+    def function(factor):
+        product = stx.dense(factor) @ stx.diag(values) @ stx.dense(factor.T)
+        p = stx.spectral_projector(
+            stx.assume(product, stx.hermitian), interval=(large / 8192, large / 2)
+        )
+        return stx.compute(p @ (large * first))
+
+    point = jnp.asarray(factor)
+    # A direction δ in the factor moves the selected eigenvector to e₁ + δ e₀.
+    _, tangent = jax.jvp(function, (point,), (jnp.asarray(direction / large),))
+    np.testing.assert_allclose(tangent, second, rtol=1e-5)
+    (gradient,) = jax.vjp(function, point)[1](jnp.asarray(second / large))
+    np.testing.assert_allclose(np.sum(gradient * direction), 1, rtol=1e-5)
+
+
+def test_a_zero_vector_or_direction_has_zero_derivatives_at_every_scale():
+    for form in ("dense", "kronecker", *ITERATIONS):
+        _, function, _, matrix, swap, first, second, _ = _wide_problem(
+            form, *WIDE[1], False, True, False
+        )
+        point = jnp.asarray(matrix)
+        for x, direction in ((0 * first, swap), (first, 0 * swap)):
+            _, tangent = jax.jvp(
+                lambda m, x=x: function(m, jnp.asarray(x)), (point,), (jnp.asarray(direction),)
+            )
+            np.testing.assert_array_equal(tangent, 0 * first)
+        for x, weight in ((0 * first, second), (first, 0 * second)):
+            _, pullback = jax.vjp(lambda m, x=x: function(m, jnp.asarray(x)), point)
+            np.testing.assert_array_equal(pullback(jnp.asarray(weight))[0], 0 * matrix)
+
+
+@pytest.mark.parametrize("form", ["dense", *ITERATIONS])
+def test_derivatives_of_an_empty_block_are_empty(form):
+    _, function, _, matrix, swap, *_ = _wide_problem(form, np.float64, 4096.0, False, True, False)
+    empty, point = jnp.zeros((4, 0)), jnp.asarray(matrix)
+    value, tangent = jax.jvp(lambda m: function(m, empty), (point,), (jnp.asarray(swap),))
+    assert value.shape == tangent.shape == (4, 0)
+    (gradient,) = jax.vjp(lambda m: function(m, empty), point)[1](empty)
+    np.testing.assert_array_equal(gradient, 0 * matrix)
+
+
+def _probe_blind_matrix(dtype):
+    """A skew part orthogonal to the fixed vector that tests a map without an adjoint."""
+    probe = np.cos(np.arange(4.0) ** 2)
+    probe = probe + np.sign(probe)
+    matrix = np.zeros((4, 4), dtype=dtype)
+    matrix[0] = [3.0, 0.0, probe[3], -probe[2]]
+    return matrix
+
+
+def _premises(query, **options):
+    """The status of an answer, and whether its symmetry is verified or relied on."""
+    plan = stx.plan(query, **options)
+    reported = (plan.verified, plan.relied_on)
+    return (
+        np.max(stx.results(query, **options).status),
+        *(stx.hermitian in {promise for _, promise in pairs} for pairs in reported),
+    )
+
+
+@pytest.mark.parametrize("verify", [True, False])
+@pytest.mark.parametrize("dtype", [np.float32, np.float64])
+@pytest.mark.parametrize("readout", ["apply", "trace", "product"])
+@pytest.mark.parametrize("method", [None, *ITERATIONS])
+def test_a_forward_only_map_never_verifies_its_symmetry(method, readout, dtype, verify):
+    """One fixed vector can miss a skew part, so an answer relies on the declaration."""
+    matrix = _probe_blind_matrix(dtype)
+    options = {}
+    if method:
+        method = stx.LOBPCG() if method == "lobpcg" else stx.Arnoldi()
+        start = np.eye(4, dtype=dtype)[:, :2]
+        options = dict(method=method, start=start, separation=2)
+    for stored in (matrix, np.diag(np.diagonal(matrix))):
+        a = stx.linear(lambda v, stored=stored: stored @ v, shape=(4, 4), dtype=dtype)
+        p = stx.spectral_projector(stx.assume(a, stx.hermitian), rank=1, **options)
+        query = {
+            "apply": lambda p=p: p @ np.ones(4, dtype=dtype),
+            "trace": lambda p=p: stx.trace(p),
+            "product": lambda p=p: stx.trace(p @ stx.dense(matrix)),
+        }[readout]()
+        limits = stx.Limits(max_dense_entries=4096)
+        status, verified, relied = _premises(query, verify_residuals=verify, limits=limits)
+        assert not verified
+        assert relied
+        assert status == Status.OK or stored is matrix
+
+
+@pytest.mark.parametrize("method", ITERATIONS)
+def test_products_on_a_subspace_rely_on_the_declared_symmetry(method):
+    """Only a comparison of all stored entries verifies the symmetry for an iteration."""
+    matrix = np.diag([3.0, 1.0, 0.0, 0.5])
+    linear = stx.linear(
+        lambda v: matrix @ v, shape=(4, 4), dtype=np.float64, adjoint=lambda v: matrix @ v
+    )
+    method = stx.LOBPCG() if method == "lobpcg" else stx.Arnoldi()
+    for a, stored in ((linear, False), (stx.dense(matrix), True)):
+        p = stx.spectral_projector(
+            stx.assume(a, stx.hermitian),
+            rank=1,
+            separation=2,
+            start=np.eye(4)[:, :2],
+            method=method,
+        )
+        assert _premises(p @ np.ones(4)) == (Status.OK, stored, not stored)
+
+
+def test_a_low_rank_projector_needs_the_adjoint_of_each_factor():
+    basis, matrix = np.eye(8)[:, :4], np.diag([3.0, 1.0, 0.0, 0.5])
+
+    def query(**adjoint):
+        middle = stx.linear(lambda v: matrix @ v, shape=(4, 4), dtype=np.float64, **adjoint)
+        product = stx.dense(basis) @ middle @ stx.dense(basis.T)
+        return stx.spectral_projector(stx.assume(product, stx.hermitian), rank=1) @ np.ones(8)
+
+    with pytest.raises(stx.Unsupported, match="Supply adjoint"):
+        stx.compute(query())
+    assert _premises(query(adjoint=lambda v: matrix @ v)) == (Status.OK, True, False)

@@ -9,7 +9,7 @@ from typing import Any, NamedTuple
 
 from ... import checks, kernels
 from ...calculus import derivatives, norms, tangents
-from ...calculus.derivatives import operator_variation, projected_variation
+from ...calculus.derivatives import operator_variation
 from ...calculus.lowrank import thin_parts
 from ...calculus.spectral import singular_parts
 from ...errors import Unsupported
@@ -65,11 +65,17 @@ from ...rules.forwarding import as_original, forward_query
 from ._common import (
     _action,
     _adjoint,
+    _binary_exponent,
+    _has_adjoint,
     _hermitian_entries,
+    _rescaled,
     _scale_before_cancellation,
     _stored_entries,
     _symmetric_action,
-    _unit_scaling,
+    _unit_columns,
+    _weighted_action,
+    _weighted_entries,
+    _weighted_pairing,
     matrix_array,
 )
 from .queries import End, _end
@@ -151,9 +157,11 @@ def spectral_projector(
     Args:
         a: A square operator that carries or implies the `stx.hermitian` promise. Stored
             entries are compared with their adjoints pair by pair, and other operators
-            through products with A and Aᴴ. A refuted promise gives ``VIOLATED``. For a
-            `stx.linear` map without `adjoint`, one fixed test vector replaces Aᴴ, so
-            supply `adjoint` for the full check.
+            through products with A and Aᴴ. A refuted promise gives ``VIOLATED``. The plan
+            lists the promise as relied on where only part of A was compared: for an
+            iterative projector of an operator without stored entries, and for a
+            `stx.linear` map without `adjoint`, which one fixed vector tests in place
+            of Aᴴ. A low-rank product needs `adjoint` for each such factor.
         interval: Keyword-only. Real endpoints ``(lower, upper)`` with lower < upper.
         rank: Keyword-only. The number of selected eigenvalues.
         which: The end of the spectrum that `rank` counts from, ``"largest"`` or
@@ -267,7 +275,13 @@ def _projector_forms(a):
     A unitary eigen form with real eigenvalues and a thin product with A Q = Aᴴ Q
     are Hermitian, as the numerical checks confirm.
     """
-    known = thin_parts(a.operand) is not None or factored_forms.eigen.parts(a.operand)
+    thin = thin_parts(a.operand) is not None
+    if thin and not _has_adjoint(a.operand):
+        raise Unsupported(
+            "the projector of a low-rank product compares A Q with Aᴴ Q. Supply adjoint to "
+            "each stx.linear factor"
+        )
+    known = thin or factored_forms.eigen.parts(a.operand)
     if not known and hermitian not in properties_of(a.operand):
         raise Unsupported(
             "a spectral projector needs a Hermitian operator. Declare a known symmetry "
@@ -313,8 +327,11 @@ def _selection(a, values, count):
 
 
 def _symmetric(operand, holds):
-    """Report a refuted symmetry, as a promise when the operand declares or implies one."""
-    if hermitian in properties_of(operand):
+    """Report a refuted symmetry, as a promise when the operand declares or implies one.
+
+    The plan keeps relying on the promise where a map without `adjoint` could only refute it.
+    """
+    if hermitian in properties_of(operand) and _has_adjoint(operand):
         return verify_promise(hermitian, operand, holds)
     return require(holds, Status.VIOLATED)
 
@@ -481,30 +498,91 @@ def _variation_forms(a):
     return _basis_request(a.fixed.expression)
 
 
-def _variation_factors(fixed, varied, spectrum, dtype):
-    """dP = L R with the eigenbasis held, coupling only selected and unselected spaces.
+def _variation_terms(fixed, varied, spectrum, dtype):
+    """dP = Σ L (K ∘ W) R / 2^e with the eigenbasis held, as (terms, e).
 
-    A repeated eigenvalue inside either space has weight zero, so no eigenvector
-    derivative appears. The complement of a thin basis has eigenvalue zero. The
-    differences of eigenvalues are formed after scaling, so they cannot overflow.
+    Each K is linear in dA. Each W has the quotients between a selected and an unselected
+    space, formed from eigenvalues scaled to order one. A repeated eigenvalue inside
+    either space has weight zero, so no eigenvector derivative appears. The complement of
+    a thin basis has eigenvalue zero. An L or R of `None` is the identity.
     """
     u = matrix_array(spectrum.basis, dtype)
-    first, second = _unit_scaling(spectrum.values)
-    values, selected = spectrum.values * first * second, spectrum.selected
-    image = operator_variation(fixed.operand, varied.operand, u * first) * second
+    selected, exponent = spectrum.selected, _binary_exponent(spectrum.values)
+    values = _rescaled(spectrum.values, -exponent)
+    image = operator_variation(fixed.operand, varied.operand, u)
     compressed = _adjoint(u) @ image
     quotients = _quotients(values[:, None], selected[:, None], values, selected)
-    rotated = u @ (quotients * compressed)
-    if not spectrum.thin:
-        return rotated, _adjoint(u)
-    null = _quotients(values, selected, values * 0, spectrum.null)
-    adjoint_image = operator_variation(fixed.operand.H, varied.operand.H, u * first) * second
-    outer = image - u @ compressed
-    inner = adjoint_image - u @ (_adjoint(u) @ adjoint_image)
-    return (
-        kernels.concatenate((rotated + outer * null, u), axis=1),
-        kernels.concatenate((_adjoint(u), _adjoint(inner * null)), axis=0),
-    )
+    terms = [(u, compressed, quotients, _adjoint(u))]
+    if spectrum.thin:
+        null = _quotients(values, selected, values * 0, spectrum.null)
+        adjoint_image = operator_variation(fixed.operand.H, varied.operand.H, u)
+        inner = adjoint_image - u @ (_adjoint(u) @ adjoint_image)
+        terms.append((None, image - u @ compressed, null[None, :], _adjoint(u)))
+        terms.append((u, _adjoint(inner), null[:, None], None))
+    return terms, exponent
+
+
+def _variation_action(terms, exponent, vectors):
+    """Σ L (K ∘ W) R X / 2^e, scaling each column of X on its own."""
+    unit, columns = _unit_columns(vectors)
+    total = None
+    for left, k, weights, right in terms:
+        image = _weighted_action(
+            k, weights, -exponent, unit if right is None else right @ unit, columns
+        )
+        image = image if left is None else left @ image
+        total = image if total is None else total + image
+    return total
+
+
+def _variation_factors(terms, exponent):
+    """The factors of dP = L R with the inner dimensions of the terms side by side."""
+    lefts, rights = [], []
+    for left, k, weights, right in terms:
+        core = _weighted_entries(k, weights, -exponent)
+        if right is None:
+            lefts.append(left)
+            rights.append(core)
+        else:
+            lefts.append(core if left is None else left @ core)
+            rights.append(right)
+    return kernels.concatenate(lefts, axis=1), kernels.concatenate(rights, axis=0)
+
+
+def _variation_trace(terms, exponent, rest):
+    """tr(dP R) = Σ tr((K ∘ W) (Rᵢ R Lᵢ)) / 2^e."""
+    total = None
+    for left, k, weights, right in terms:
+        if left is None:
+            middle = _adjoint(_action(rest.H, _adjoint(right)))
+        else:
+            middle = _action(rest, left)
+            middle = middle if right is None else right @ middle
+        value = _weighted_pairing(k, weights, -exponent, middle)
+        total = value if total is None else total + value
+    return total
+
+
+def _structured_variation_action(fixed, varied, spectrum, vectors):
+    """The action of dP through actions of the eigenbasis, one row of K at a time."""
+    basis, selected = spectrum.basis, spectrum.selected
+    exponent = _binary_exponent(spectrum.values)
+    values = _rescaled(spectrum.values, -exponent)
+    n = int(values.shape[0])
+    unit, columns = _unit_columns(vectors)
+    coordinates = _action(basis.H, unit)
+
+    def row(i):
+        column = _action(basis, kernels.one_hot(i, n=n, dtype=basis.dtype or values.dtype))
+        change = _action(basis.H, operator_variation(fixed.operand.H, varied.operand.H, column))
+        quotients = _quotients(
+            kernels.gather(values, i), kernels.gather(selected, i), values, selected
+        )
+        entries = kernels.conj(change)[None, :]
+        return _weighted_action(entries, quotients[None, :], -exponent, coordinates, columns)[0]
+
+    rows = kernels.map(row, kernels.arange(n=n), count=n, column_loop=True)
+    return _action(basis, rows)
 
 
 def _stored_basis(spectrum):
@@ -516,23 +594,15 @@ def apply_projector_variation(a: ProjectorVariation, forms: Any, vector: Array) 
     """Apply dP from the Sylvester equation between selected and unselected spaces."""
     fixed, varied, spectrum = _variation_spectrum(a, forms)
     dtype = apply(a, vector).output_spec(frozenset())[1]
+    vectors = vector[:, None] if vector.ndim == 1 else vector
+    if not int(vectors.shape[0]) or not int(vectors.shape[1]):
+        return as_original(vector * 0, dtype)
     if _stored_basis(spectrum):
-        left, right = _variation_factors(fixed, varied, spectrum, working_precision(a, vector))
-        return as_original(left @ (right @ vector), dtype)
-
-    first, second = _unit_scaling(spectrum.values)
-
-    def quotients(_, values, selected, value, chosen):
-        return _quotients(value, chosen, values, selected) * first
-
-    result = projected_variation(
-        fixed.operand,
-        varied.operand,
-        spectrum.basis,
-        [(None, spectrum.values * first * second, spectrum.selected)],
-        vector * second,
-        quotients,
-    )
+        terms, exponent = _variation_terms(fixed, varied, spectrum, working_precision(a, vector))
+        result = _variation_action(terms, exponent, vectors)
+    else:
+        result = _structured_variation_action(fixed, varied, spectrum, vectors)
+    result = result[:, 0] if vector.ndim == 1 else result
     return as_original(result, dtype)
 
 
@@ -553,7 +623,8 @@ def diagonal_projector_variation(query: DiagonalEntries, forms: Any) -> Array:
     fixed, varied, spectrum = _variation_spectrum(a, forms)
     if not _stored_basis(spectrum):
         raise Unsupported("a structured eigenbasis reads a diagonal one column at a time")
-    left, right = _variation_factors(fixed, varied, spectrum, working_precision(a))
+    terms, exponent = _variation_terms(fixed, varied, spectrum, working_precision(a))
+    left, right = _variation_factors(terms, exponent)
     row, col, length = query.span()
     entries = kernels.sum(left[row : row + length] * right.T[col : col + length], axis=1)
     return as_original(entries, query.output_spec(frozenset())[1])
@@ -598,8 +669,8 @@ def trace_projected_product(a: Product, forms: Any) -> Array:
         fixed, varied, spectrum = _variation_spectrum(part, forms)
         if not _stored_basis(spectrum):
             raise Unsupported("a structured eigenbasis needs one action for each coordinate")
-        left, right = _variation_factors(fixed, varied, spectrum, dtype)
-        value = kernels.sum(right * _action(rest, left).T)
+        terms, exponent = _variation_terms(fixed, varied, spectrum, dtype)
+        value = _variation_trace(terms, exponent, rest)
     else:
         spectrum = _spectrum(part, forms)
         if not _stored_basis(spectrum):

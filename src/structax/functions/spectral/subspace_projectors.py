@@ -15,7 +15,7 @@ from ...calculus import derivatives, tangents
 from ...calculus.derivatives import operator_variation, pair
 from ...calculus.named import apply_preconditioner
 from ...errors import Unsupported
-from ...ir import ask, guard, measure, require, verify_promise
+from ...ir import ask, guard, measure, require
 from ...methods import LOBPCG, iteration_tolerance
 from ...operators import Array, Operator, Orthonormal, Product, RitzProjector, diag, orthonormal
 from ...properties import hermitian, positive_semidefinite
@@ -48,11 +48,13 @@ from ._common import (
     _action,
     _action_magnitude,
     _adjoint,
+    _binary_exponent,
     _columns,
     _nonzero,
     _orthonormal,
+    _rescaled,
     _symmetric_action,
-    _unit_scaling,
+    _unit_columns,
 )
 from .projectors import stored_promises
 
@@ -150,6 +152,7 @@ def _witness(a, values):
 
 @factorization(
     factored_forms.isometric,
+    when=positive_semidefinite,
     guarantee="numerical",
     proof="Structax.Spectral.lobpcg_eigenpairs",
     reference=f"{KNYAZEV}; {_KRYLOV_SCHUR}; {DAVIS_KAHAN}",
@@ -163,11 +166,6 @@ def ritz_projector_basis(a: RitzProjector) -> Operator:
     separation refutes the premise, since eigenvalues interlace Ritz values.
     """
     operand, dtype = a.operand, working_precision(a, a.start)
-    if hermitian not in properties_of(operand):
-        raise Unsupported(
-            "a spectral projector needs a Hermitian operator. Declare a known symmetry "
-            "with stx.assume(A, stx.hermitian)"
-        )
     start = as_original(a.start, dtype)
     start, _ = kernels.qr(kernels.conj(start) if a.conjugate else start)
     candidate = _candidate(a, start)
@@ -192,9 +190,11 @@ def ritz_projector_basis(a: RitzProjector) -> Operator:
     accurate, settled = length <= rtol * margin, length <= rtol * scale
     known = independent & finite
     statuses = (
-        # An action on the subspace cannot see a skew part between other directions.
+        # Stored entries are compared in full.
         *stored_promises(operand),
-        verify_promise(hermitian, operand, symmetric | ~known),
+        # A comparison on the subspace can refute the promise. The plan still relies on it
+        # for the other directions, through the premise of this rule.
+        require(symmetric | ~known, Status.VIOLATED),
         require(known, Status.NOT_CONVERGED),
         require(premise | ~known, Status.VIOLATED),
         # More iterations cannot separate Ritz values that have already settled.
@@ -205,13 +205,24 @@ def ritz_projector_basis(a: RitzProjector) -> Operator:
     return basis @ diag(kernels.ones((count,), dtype=values.dtype, like=values)) @ basis.H
 
 
-@fact(positive_semidefinite, proof="Structax.Algebra.mul_conjTranspose_posSemidef")
+@fact(
+    positive_semidefinite,
+    when=hermitian,
+    proof="Structax.Algebra.mul_conjTranspose_posSemidef",
+)
 def ritz_projector_is_positive_semidefinite(a: RitzProjector):
     """The orthogonal projector V Vᴴ onto a computed subspace is positive semidefinite."""
-    return ()
+    # V spans an eigenspace only if the operand is Hermitian. The premise keeps that
+    # promise in the report of every plan that uses the projector.
+    return (a.operand,)
 
 
 def _basis_form(a):
+    if hermitian not in properties_of(a.operand):
+        raise Unsupported(
+            "a spectral projector needs a Hermitian operator. Declare a known symmetry "
+            "with stx.assume(A, stx.hermitian)"
+        )
     return (factored_forms.FormRequest(a, factored_forms.isometric),)
 
 
@@ -321,19 +332,29 @@ def _complement(v, x):
     return x
 
 
-def _sylvester(a, v, rhs):
-    """Solve (θᵢ - A) zᵢ = (I - V Vᴴ) rᵢ in the complement of V, where it is definite."""
+def _sylvester(a, v, rhs, exponent=0):
+    """Solve (θᵢ - A) zᵢ = (I - V Vᴴ) rᵢ 2^exponent in the complement of V.
+
+    The operator is definite there. The result is (Y, e) with Z = Y 2^e and Y of order one
+    relative to the gap, so that a caller can combine e with the scale of its vectors.
+    """
     operand, sign = a.operand, 1 if a.which == "largest" else -1
     n = int(v.shape[0])
     values = kernels.real(kernels.sum(kernels.conj(v) * _action(operand, v), axis=0))
+    largest = _binary_exponent(rhs)
+    rhs = _rescaled(rhs, -largest)
     scale = _nonzero(kernels.max(checks.column_norm(rhs)))
     rtol = iteration_tolerance(a.method, v.dtype)
     # Differences of large eigenvalues overflow unless the operator is scaled first.
-    first, second = _unit_scaling(kernels.maximum(kernels.abs(values), 1))
+    size = _binary_exponent(kernels.maximum(kernels.abs(values), abs(a.separation)))
+    one = kernels.ones((), dtype=values.dtype)
+    half = _binary_exponent(kernels.sqrt(_rescaled(one, size - 1)))
+    values = _rescaled(values, -size)
 
     def action(z):
-        z = _complement(v, z * first)
-        return sign * _complement(v, (z * values - _action(operand, z)) * second)
+        z = _complement(v, z)
+        image = _rescaled(_action(operand, _rescaled(z, -half)), half - size)
+        return sign * _complement(v, z * values - image)
 
     result = kernels.batched_conjugate_gradient(
         action,
@@ -345,7 +366,8 @@ def _sylvester(a, v, rhs):
         probe_columns=0,
     )
     solved = require(kernels.all(result.converged), Status.NOT_CONVERGED)
-    return guard(_complement(v, result.value) * (scale * first) * second, solved)
+    solution = guard(_complement(v, result.value) * scale, solved)
+    return solution, largest + exponent - size
 
 
 def _held_basis(a):
@@ -358,8 +380,12 @@ def _ritz_variation(a, v, d, read):
     return _sylvester(a, v, change)
 
 
-def _vary(z, v, x):
-    return z @ (_adjoint(v) @ x) + v @ (_adjoint(z) @ x)
+def _vary(z, exponent, v, x):
+    """(Z Vᴴ + V Zᴴ) x 2^exponent, combining the exponent with that of each column."""
+    unit, columns = _unit_columns(_block(x))
+    image = z @ (_adjoint(v) @ unit) + v @ (_adjoint(z) @ unit)
+    image = _rescaled(image, (columns + exponent)[None, :])
+    return image[:, 0] if x.ndim == 1 else image
 
 
 def _block(x):
@@ -402,8 +428,8 @@ def ritz_projector_tangent(query: Apply, value: Array, d: Any) -> Array:
         part, x = factors[i], inputs[i]
         if isinstance(part, RitzProjector):
             v = _held_basis(part)
-            z = _ritz_variation(part, v, d, lambda q, i=i: _factors(q.operator)[i])
-            change = _vary(z, v, x)
+            z, exponent = _ritz_variation(part, v, d, lambda q, i=i: _factors(q.operator)[i])
+            change = _vary(z, exponent, v, x)
         else:
             change = d(
                 lambda q, i=i, part=part, x=x: operator_variation(part, _factors(q.operator)[i], x)
@@ -412,11 +438,26 @@ def ritz_projector_tangent(query: Apply, value: Array, d: Any) -> Array:
     return as_original(total, value.dtype)
 
 
+def _unit_pairs(left, right, exponent=0):
+    """Columns of order one with left rightᴴ = L Rᴴ 2^e, summed over the columns."""
+    left, first = _unit_columns(left)
+    right, second = _unit_columns(right)
+    exponent = first + second + exponent
+    largest = kernels.max(exponent) if int(left.shape[1]) else 0
+    return _rescaled(left, (exponent - largest)[None, :]), right, largest
+
+
+def _operand_pairing(a, v, gradient, exponent=0):
+    """The pairing of dA V with the solution for one right-hand side."""
+    weights = _rescaled(*_sylvester(a, v, gradient, exponent))
+    return lambda varied: pair(weights, operator_variation(a.operand, varied.operand, v))
+
+
 def _pairing(a, v, left, right):
     """The scalar Re⟨left, dP right⟩ as a pairing with dA V."""
+    left, right, exponent = _unit_pairs(left, right)
     gradient = left @ _adjoint(_adjoint(v) @ right) + right @ _adjoint(_adjoint(v) @ left)
-    weights = _sylvester(a, v, gradient)
-    return lambda varied: pair(weights, operator_variation(a.operand, varied.operand, v))
+    return _operand_pairing(a, v, gradient, exponent)
 
 
 @derivative(
@@ -458,6 +499,13 @@ def _rest(a, i):
     return reduce(matmul, a.factors[i + 1 :] + a.factors[:i])
 
 
+def _coefficient_images(rest, v):
+    """Rᴴ V and R V on one binary scale, and its exponent."""
+    left, right = _action(rest.H, v), _action(rest, v)
+    exponent = kernels.maximum(_binary_exponent(left), _binary_exponent(right))
+    return _rescaled(left, -exponent), _rescaled(right, -exponent), exponent
+
+
 def _product_trace(q):
     return q.method is None and isinstance(q.operator, Product) and _has_ritz_factor(q.operator)
 
@@ -491,9 +539,10 @@ def trace_ritz_product_tangent(query: Trace, value: Array, d: Any) -> Array:
     i = _ritz_index(a)
     part, rest = _factors(a)[i], _rest(a, i)
     v = _held_basis(part)
-    z = _ritz_variation(part, v, d, lambda q: q.operator.factors[i])
-    change = kernels.sum(kernels.conj(_action(rest.H, v)) * z)
-    change += kernels.sum(kernels.conj(z) * _action(rest, v))
+    z, exponent = _ritz_variation(part, v, d, lambda q: q.operator.factors[i])
+    left, right, scale = _coefficient_images(rest, v)
+    change = kernels.sum(kernels.conj(left) * z) + kernels.sum(kernels.conj(z) * right)
+    change = _rescaled(change, exponent + scale)
     change += d(
         lambda q: kernels.sum(kernels.conj(v) * operator_variation(rest, _rest(q.operator, i), v))
     )
@@ -512,32 +561,32 @@ def trace_ritz_product_pullback(query: Trace, value: Array, cotangent: Array) ->
     i = _ritz_index(a)
     part, rest = _factors(a)[i], _rest(a, i)
     v = _held_basis(part)
-    weights = _sylvester(
-        part,
-        v,
-        cotangent * _action(rest.H, v) + kernels.conj(cotangent) * _action(rest, v),
-    )
+    left, right, scale = _coefficient_images(rest, v)
+    size = _binary_exponent(cotangent)
+    weight = _rescaled(cotangent, -size)
+    term = _operand_pairing(part, v, weight * left + kernels.conj(weight) * right, size + scale)
 
     def scalar(operator):
-        change = operator_variation(part.operand, operator.factors[i].operand, v)
         outer = operator_variation(rest, _rest(operator, i), v)
-        return pair(weights, change) + pair(cotangent * v, outer)
+        return term(operator.factors[i]) + pair(cotangent * v, outer)
 
     return Pullback({}, scalar)
 
 
-def _readout_variation(query, z, v):
+def _readout_variation(query, z, exponent, v):
     if isinstance(query, DiagonalEntries):
-        return 2 * kernels.real(kernels.sum(z * kernels.conj(v), axis=1))
-    x = query.vector
-    return 2 * kernels.real(kernels.sum(kernels.conj(_adjoint(z) @ x) * (_adjoint(v) @ x), axis=0))
+        return _rescaled(2 * kernels.real(kernels.sum(z * kernels.conj(v), axis=1)), exponent)
+    x, columns = _unit_columns(_block(query.vector))
+    change = kernels.sum(kernels.conj(_adjoint(z) @ x) * (_adjoint(v) @ x), axis=0)
+    change = _rescaled(2 * kernels.real(change), exponent + 2 * columns)
+    return change[0] if query.vector.ndim == 1 else change
 
 
 def _readout_tangent(query, value, d):
     """Contract dP = Z Vᴴ + V Zᴴ with a diagonal or a quadratic form."""
     v = _held_basis(query.operator)
-    z = _ritz_variation(query.operator, v, d, lambda q: q.operator)
-    change = _readout_variation(query, z, v)
+    z, exponent = _ritz_variation(query.operator, v, d, lambda q: q.operator)
+    change = _readout_variation(query, z, exponent, v)
     if isinstance(query, QuadraticForm):
         image = _action(query.operator, query.vector)
         change = change + 2 * kernels.real(
@@ -550,18 +599,17 @@ def _readout_pullback(query, value, cotangent):
     """Pair a diagonal or quadratic form of dP = Z Vᴴ + V Zᴴ with its cotangent."""
     a = query.operator
     v, weight = _held_basis(a), 2 * kernels.real(cotangent)
-    arguments = {}
+    arguments, exponent = {}, 0
     if isinstance(query, DiagonalEntries):
         gradient = weight[:, None] * v
     else:
-        x = _block(query.vector)
-        gradient = (x * weight) @ _adjoint(_adjoint(v) @ x)
+        x, columns = _unit_columns(_block(query.vector))
+        row = weight[None, None] if weight.ndim == 0 else weight[None, :]
+        row, size = _unit_columns(row)
+        left, right, exponent = _unit_pairs(x * row, x, 2 * columns + size)
+        gradient = left @ _adjoint(_adjoint(v) @ right)
         arguments["vector"] = as_original(weight * _action(a, query.vector), query.vector.dtype)
-    weights = _sylvester(a, v, gradient)
-    return Pullback(
-        arguments,
-        lambda varied: pair(weights, operator_variation(a.operand, varied.operand, v)),
-    )
+    return Pullback(arguments, _operand_pairing(a, v, gradient, exponent))
 
 
 def _readout_differentials():
