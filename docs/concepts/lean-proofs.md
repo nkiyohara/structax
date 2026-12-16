@@ -2,7 +2,7 @@
 
 The six automatic preconditioner proposals of the default rule set are numerical
 heuristics. The other 951 default rules cite [Lean 4](https://lean-lang.org) theorems.
-Of these, 943 cite one of the 707 theorems in the Structax library under `lean/`, and
+Of these, 943 cite one of the 758 theorems in the Structax library under `lean/`, and
 8 cite a lemma of Mathlib directly. The library is built on Mathlib and covers real and
 complex matrices. It contains no `sorry` or `admit` and declares no axioms of its own,
 so its proofs rest only on the standard axioms that Mathlib uses. CI builds the library
@@ -16,7 +16,7 @@ bounds evaluated at run time. Each has its own scope and trust assumptions.
 
 !!! warning "Experimental interfaces"
 
-    `lean.check`, `lean.plan`, `Checked`, `VerifiedPlan`, `Enclosure`, `CheckedPlan`,
+    `lean.check`, `lean.plan`, `Checked`, `VerifiedPlan`, `Enclosure`, `Budget`, `CheckedPlan`,
     `CheckedDiagonalSolve`, `CheckedActions`, `CheckedWoodburySolve`,
     `CheckedWoodburyPair` and `CheckedBlockSolve`, the typed SSA representation they
     check and the `structax.lean.evidence` record format are experimental. Their scope, signatures and formats may change in later
@@ -292,7 +292,7 @@ print(len(lean.theorems()))
 ```
 
 ```text
-707
+758
 ```
 
 ### Theorems cited by a plan
@@ -918,6 +918,96 @@ no accuracy threshold. As for solves, the Python translation, interpreter,
 NumPy kernels and rational checks are trusted. General matrix products,
 arbitrary compressed systems and stochastic confidence statements remain
 outside this contract.
+
+### Evidence for composite matrices
+
+[`lean.Budget`](../reference/interop.md#structax.interop.lean.Budget) derives evidence
+for a structured matrix from the evidence of its parts. Start from
+`Budget.diagonal` or `Budget.dense` and combine budgets as the matrix is combined. Each
+rule evaluates a law proved in `Structax.ErrorBounds` on exact fractions and never forms
+an entry of the composite. This is a library for checkers. It runs no Lean process,
+binds no program and satisfies no request of `lean.check` or `lean.plan`.
+
+```py
+import numpy as np
+from fractions import Fraction
+from structax.interop import lean
+
+d = np.array([2.0, 3.0, 4.0])
+u = np.array([[1.0], [0.0], [2.0]])
+budget = lean.Budget.diagonal(d).low_rank(lean.Budget.dense(u))
+assert budget.stability.coercivity == 2
+
+rhs = np.array([1.0, 1.0, 1.0])
+answer = np.linalg.solve(np.diag(d) + u @ u.T, rhs)
+(good,) = budget.solve_errors((d, u), rhs, answer)
+(bad,) = budget.solve_errors((d, u), rhs, answer + 0.25)
+tolerance = Fraction(1, 10**12)
+assert good.forward.decide(tolerance) is lean.Verdict.PASS
+assert bad.forward.decide(tolerance) is lean.Verdict.FAIL
+assert bad.forward.decide(Fraction(1, 2)) is lean.Verdict.UNRESOLVED
+```
+
+Two kinds of evidence have separate types.
+
+* `NormBounds` encloses $\|A\|_2$ from both sides.
+* `StabilityBounds` holds a lower bound on the smallest singular value, or a coercivity
+  constant $\alpha$ with $A\succeq\alpha I$ for the symmetric part of $A$, or both. Only
+  this type has `inverse_upper`, a bound on $\|A^{-1}\|_2$.
+
+A lower bound on the norm is no evidence for the inverse, and
+`Stability.norm_lower_alone` gives a singular matrix of norm one. The converse holds, so
+some rules use stability as a lower norm bound.
+
+| Rule | Norm | Stability |
+|---|---|---|
+| `Budget.diagonal` | exact | exact |
+| `Budget.dense` | largest column norm, and the smaller of the Frobenius norm and the Schur test | Gershgorin discs with optional positive weights |
+| `a @ b` | upper bounds multiply | smallest singular values multiply |
+| `a.low_rank(u)`, $A+UU^\top$ | $\|A\|+\|U\|^2$ | the coercivity of $A$ |
+| `Budget.block_diagonal` | largest | smallest |
+| `a.kronecker(b)` | both sides multiply | singular values multiply, as do nonnegative coercivity constants of symmetric factors |
+| `a.kronecker_sum(b)`, $A\otimes I+I\otimes B$ | upper bounds add | coercivity constants add, including a negative one |
+
+A budget has no constructor, and `dataclasses.replace` raises a `TypeError`. Each method also
+derives the evidence of its operands again and raises a `ValueError` if a budget stores
+anything else. Evidence of one matrix therefore cannot be attached to another. A long chain
+of compositions repeats this work at each step.
+
+A premise that does not survive a rule is dropped. An indefinite matrix can have a
+positive smallest singular value and become singular after a low-rank update
+(`Stability.lowrank_stable_alone`), so that rule ignores `min_singular`. The result then
+has no bound on its inverse. The names of the laws are in `Structax.ErrorBounds.Stability`.
+
+`error` encloses the 2-norm distance between the exact matrix and an observed
+approximation. `observe` adds the measured error of one operation to the errors of its
+operands. It takes the caller's enclosure as given, and refuses one that is only a
+diagnostic, has no upper side or has a negative side. `Composition.comp_extends_product`
+proves that for a product this gives the `norm_upper` and `error` of the
+[previous section](#products-of-rounded-factors). The lower side is the part of the larger
+error that the other cannot cancel.
+
+`solve_errors` evaluates the residual $r=b-Ay$ exactly, through the actions of the
+original operands. It refuses an operand that differs from the array measured for the
+budget. With $M\geq\|A\|_2$ and $N\geq\|A^{-1}\|_2$ it encloses the two errors of each
+column.
+
+$$
+\frac{\|r\|_2}{M}\leq\|y-x\|_2\leq N\|r\|_2,
+\qquad
+\frac{\|r\|_2}{M\|y\|_2+\|b\|_2}\leq\eta\leq\frac{\|r\|_2}{m\|y\|_2+\|b\|_2}.
+$$
+
+Here $0\leq m\leq\|A\|_2$, and $\eta=\|r\|_2/(\|A\|_2\|y\|_2+\|b\|_2)$ is the joint normwise
+backward error. `TwoSided.backward_isLeast` proves that no smaller tolerance admits
+perturbations with $(A+\Delta A)y=b+\Delta b$, $\|\Delta A\|_2\leq\eta\|A\|_2$ and
+$\|\Delta b\|_2\leq\eta\|b\|_2$. The matrix perturbation may be unstructured. Norms of
+vectors are enclosed by rational square roots, within a relative $2^{-63}$.
+
+`Enclosure.decide` returns `PASS` when the upper side is within the tolerance and `FAIL`
+when the lower side exceeds it. Otherwise it returns `UNRESOLVED`, and
+`TwoSided.unresolved_iff` shows that the enclosure then contains values of both kinds. A
+failure certified this way holds for the returned numbers, whatever computed them.
 
 ## Selecting a plan with a proof requirement
 

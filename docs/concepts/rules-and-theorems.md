@@ -3,7 +3,7 @@
 Structax has 957 default rules. The 6 automatic
 preconditioner proposals are numerical heuristics. The remaining rules cite
 Lean 4 theorems. Of these, 943 cite one of the
-707 theorems in the Structax library under `lean/`, and 8 cite
+758 theorems in the Structax library under `lean/`, and 8 cite
 Mathlib directly. These are reference counts. A lemma may assume the
 property the implementation needs. The library has no `sorry` and
 no new axioms. See
@@ -46,7 +46,7 @@ This page is generated from `structax.default_rules` and the Lean library.
 | `Structax.Derivatives` | 26 |
 | `Structax.Diagonal` | 2 |
 | `Structax.Displacement` | 8 |
-| `Structax.ErrorBounds` | 9 |
+| `Structax.ErrorBounds` | 60 |
 | `Structax.Estimators` | 4 |
 | `Structax.ExpClosures` | 10 |
 | `Structax.FactorUpdates` | 4 |

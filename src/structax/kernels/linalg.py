@@ -38,6 +38,11 @@ def matmul(a: Array, b: Array) -> Array:
     For two approximate square factors `Structax.ErrorBounds.product`
     propagates absolute input errors in a submultiplicative norm. It
     retains the product of both errors and excludes rounding in this kernel.
+    `Structax.ErrorBounds.Composition.comp_error` covers rectangular factors, where the
+    distance of two matrices is the norm of their difference
+    (`Structax.ErrorBounds.Stability.op_sub`). With a measured rounding error,
+    `Structax.ErrorBounds.Composition.comp_extends_product` shows that the two-sided
+    rule has the same upper side as the checked product.
     """
 
 
