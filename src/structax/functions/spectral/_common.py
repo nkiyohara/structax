@@ -370,22 +370,41 @@ def _margin(n):
     return int(4 * n).bit_length()
 
 
-def _at_two_scales(a, x):
-    """The columns of X 2^h and of X 2^-m side by side, and h, for an image under dA.
+def _headroom(a, dtype):
+    """The exponent h of `_at_two_scales` for an orthonormal X, from the size of A alone.
 
-    The size of dA is unknown where dA meets X. The first image resolves the products of
-    small entries, and the second, with m = `_margin`, is finite wherever the first is not.
-    The exponent h is `_half_range`. It is zero if a factor of a composite A would overflow,
-    which also keeps 0 ∞ out of the transpose.
+    A variation of a stored matrix is applied without A, and h is `_half_range`. A composite
+    A also multiplies X by its own factors. They may overflow at that scale, which loses the
+    product or puts 0 ∞ into its transpose. The scale then leaves room for |A| |X|, where no
+    terms cancel. With |A| 2^h near the largest number, a product that h does not resolve is
+    close to the least normal number or below it once a gap as large as A divides it.
     """
     while isinstance(a, Factored):
         a = a.operator
-    exponent = kernels.constant(value=_half_range(x), dtype="index")
-    if not isinstance(a, Dense):
-        fits = _finite(_action(a, x * 2.0 ** _half_range(x)))
-        exponent = kernels.where(fits, exponent, 0)
+    half = kernels.constant(value=int(np.finfo(dtype).maxexp) // 2, dtype="index")
+    if isinstance(a, Dense):
+        return half
+    n = int(a.shape[1])
+    ones = kernels.ones((n, 1), dtype=np.finfo(dtype).dtype)
+
+    def size(exponent):
+        x = _rescaled(ones, exponent)
+        return _action_magnitude(a, x, x)
+
+    down = _margin(n)
+    room = int(np.finfo(dtype).maxexp) - 2 * down - _binary_exponent(size(half * 0 - down))
+    exponent = kernels.maximum(-kernels.maximum(-room, -half), 0)
+    return kernels.where(_finite(size(exponent)), exponent, 0)
+
+
+def _at_two_scales(x, exponent):
+    """The columns of X 2^h and of X 2^-m side by side, for an image under dA.
+
+    The size of dA is unknown where dA meets X. The first image resolves the products of
+    small entries, and the second, with m = `_margin`, is finite wherever the first is not.
+    """
     down = 2.0 ** -_margin(x.shape[0])
-    return kernels.concatenate((_rescaled(x, exponent), x * down), axis=1), exponent
+    return kernels.concatenate((_rescaled(x, exponent), x * down), axis=1)
 
 
 def _split_pair(ops, unit, power):

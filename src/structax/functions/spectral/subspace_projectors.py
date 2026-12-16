@@ -58,6 +58,7 @@ from ._common import (
     _entered,
     _entry_exponents,
     _entry_weights,
+    _headroom,
     _nonzero,
     _ordinary,
     _orthonormal,
@@ -474,7 +475,8 @@ def _held_basis(a):
 
 def _ritz_variation(a, v, d, read):
     """dP = Z Vᴴ + V Zᴴ, where Z is the component of dV outside the subspace."""
-    columns, exponent = _at_two_scales(a.operand, v)
+    exponent = _headroom(a.operand, v.dtype)
+    columns = _at_two_scales(v, exponent)
     change = d(lambda q: operator_variation(a.operand, read(q).operand, columns))
     return _sylvester(a, v, _outside(v, _scaled_pair(_entered(change, exponent))))
 
@@ -548,7 +550,8 @@ def ritz_projector_tangent(query: Apply, value: Array, d: Any) -> Array:
 
 def _operand_pairing(a, v, rhs):
     """The pairing of dA V with the solution for one right-hand side."""
-    columns, exponent = _at_two_scales(a.operand, v)
+    exponent = _headroom(a.operand, v.dtype)
+    columns = _at_two_scales(v, exponent)
     weights = _entry_weights(_sylvester(a, v, rhs).pair(), exponent)
     return lambda varied: pair(weights, operator_variation(a.operand, varied.operand, columns))
 

@@ -1341,6 +1341,71 @@ def test_an_oblique_eigenbasis_keeps_the_least_normal_numbers(
     np.testing.assert_allclose(_component_pairing(gradient, swap), -1 / 256, rtol=1e-5)
 
 
+def _check_scaled_operator(form, dtype, powers, rank, complex_input, jit, verify):
+    """Both blocks of dP for A = S ([[½, -½], [-½, ½]] ⊕ 2 I) and D₂₀ = s phase.
+
+    One selected eigenvalue gives dP x = -s t e₂ / 4S for x = t e₀, and two give three times
+    as much.
+    """
+    size, first, second = powers
+    dtype = np.result_type(dtype, np.complex64) if complex_input else np.dtype(dtype)
+    two, phase = np.finfo(dtype).dtype.type(2), dtype.type(1j if complex_input else 1)
+    matrix = np.diag([0.5, 0.5, 2, 2]).astype(dtype)
+    matrix[0, 1] = matrix[1, 0] = -0.5
+    options = dict(rank=rank, which="smallest")
+    if form.split()[-1] in ITERATIONS:
+        start = np.zeros((4, 2), dtype=dtype)
+        start[:2] = np.array([[1, 1], [1, -1]]) / np.sqrt(two)
+        method = stx.LOBPCG() if form.endswith("lobpcg") else stx.Arnoldi()
+        options.update(method=method, start=start, separation=float(two ** (size - 1)))
+
+    def function(matrix, vectors):
+        a = _hermitian(matrix)
+        a = stx.kron(a, stx.identity(1, dtype=dtype)) if "kronecker" in form else a
+        p = stx.spectral_projector(a, **options)
+        return stx.compute(p @ vectors, verify_residuals=verify)
+
+    forward, reverse = _derivative_maps(function, jnp.asarray(matrix * two**size), jit)
+    unit, swap = np.eye(4, dtype=dtype), _coupled(matrix, np.conj(phase), 0)
+    answer = -(2 * rank - 1) * two ** (first + second - size - 2)
+    for row, column, turn in ((2, 0, phase), (0, 2, np.conj(phase))):
+        x = jnp.asarray(unit[column] * two**second)
+        tangent = np.asarray(forward(jnp.asarray(swap * two**first), x))
+        np.testing.assert_allclose(tangent[row] / answer, turn, rtol=1e-5)
+        gradient = reverse(jnp.asarray(np.conj(turn) * unit[row] * two**first), x)
+        np.testing.assert_allclose(_component_pairing(gradient, swap) / answer, 1, rtol=1e-5)
+
+
+@pytest.mark.parametrize("verify", [True, False])
+@pytest.mark.parametrize("jit", [False, True])
+@pytest.mark.parametrize("complex_input", [False, True])
+@pytest.mark.parametrize(
+    "dtype, powers",
+    [
+        (np.float32, (70, -126, 120)),
+        (np.float32, (-70, 60, -126)),
+        (np.float64, (530, -1022, 1016)),
+        (np.float64, (-530, 500, -1022)),
+    ],
+)
+def test_the_size_of_a_dense_operator_does_not_hide_its_variation(
+    dtype, powers, complex_input, jit, verify
+):
+    """A large A has no part in the product of dA with the eigenbasis."""
+    _check_scaled_operator("dense", dtype, powers, 1, complex_input, jit, verify)
+
+
+@pytest.mark.parametrize(
+    "dtype, powers", [(np.float32, (70, -126, 120)), (np.float64, (530, -1022, 1016))]
+)
+@pytest.mark.parametrize(
+    "form, rank", [("kronecker", 2), ("kronecker lobpcg", 1), ("kronecker arnoldi", 1)]
+)
+def test_the_size_of_a_composite_operator_does_not_hide_its_variation(form, rank, dtype, powers):
+    """A composite A multiplies the basis too, which bounds the scale of that product."""
+    _check_scaled_operator(form, dtype, powers, rank, False, False, True)
+
+
 @pytest.mark.parametrize("jit", [False, True])
 @pytest.mark.parametrize("complex_input", [False, True])
 @pytest.mark.parametrize(

@@ -69,6 +69,7 @@ from ._common import (
     _binary_exponent,
     _entered,
     _has_adjoint,
+    _headroom,
     _hermitian_entries,
     _on_pair,
     _ordinary,
@@ -503,6 +504,11 @@ def _variation_forms(a):
     return _basis_request(a.fixed.expression)
 
 
+def _varied_headroom(fixed, varied, dtype):
+    """`_headroom` where the held form of an operand can be a product for a stored matrix."""
+    return _headroom(varied if isinstance(varied, Dense) else fixed, dtype)
+
+
 def _variation_terms(fixed, varied, spectrum, dtype):
     """dP = Σ L (K ∘ W) R / 2^e with the eigenbasis held, as (terms, e).
 
@@ -517,8 +523,8 @@ def _variation_terms(fixed, varied, spectrum, dtype):
     values = _rescaled(spectrum.values, -exponent)
 
     def entered(fixed, varied):
-        columns, exponent = _at_two_scales(fixed, u)
-        return _entered(operator_variation(fixed, varied, columns), exponent)
+        scale = _varied_headroom(fixed, varied, u.dtype)
+        return _entered(operator_variation(fixed, varied, _at_two_scales(u, scale)), scale)
 
     image = entered(fixed.operand, varied.operand)
     compressed = _on_pair(inward, image)
@@ -602,11 +608,12 @@ def _structured_variation_action(fixed, varied, spectrum, vectors):
     values = _rescaled(spectrum.values, -size)
     n = int(values.shape[0])
     coordinates = _scaled_image(inward, _scaled(vectors))
+    held, variable, dtype = fixed.operand.H, varied.operand.H, basis.dtype or values.dtype
+    exponent = _varied_headroom(held, variable, dtype)
 
     def row(i):
-        column = outward(kernels.one_hot(i, n=n, dtype=basis.dtype or values.dtype))
-        columns, exponent = _at_two_scales(fixed.operand.H, column[:, None])
-        change = operator_variation(fixed.operand.H, varied.operand.H, columns)
+        column = outward(kernels.one_hot(i, n=n, dtype=dtype))
+        change = operator_variation(held, variable, _at_two_scales(column[:, None], exponent))
         quotients = _quotients(
             kernels.gather(values, i), kernels.gather(selected, i), values, selected
         )
