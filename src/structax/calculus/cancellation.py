@@ -34,7 +34,7 @@ from ..operators.positive_scalars import PositiveScalar, checked_positive
 from ..properties import hermitian, positive_definite
 from ..queries import apply, diagonal, eigvals, working_precision
 from ..rules.core import properties_of
-from ..rules.forms import blockwise, congruence, eigen
+from ..rules.forms import blockwise, congruence, diagonal_expression, eigen
 from .factorizations import diagonal_values
 from .kronecker import aligned_axes
 
@@ -134,18 +134,71 @@ def resolved_entries(a: Sum) -> Array:
     return kernels.all(kernels.eq(error, 0) | large | (left > 0) & (error <= tolerance * left))
 
 
+def resolved_products(a: Operator) -> Array:
+    """Whether no product in A, and no number that it stores, was read as zero without being
+    zero. Terms are added with their sizes here, so this does not show any cancellation. The
+    entries of a diagonal expression count one by one, and otherwise the size of A."""
+    size, error = _bounded_sizes(a, entrywise=diagonal_expression(a))
+    return kernels.all(kernels.eq(error, 0) | (size > error) | kernels.eq(size, float("inf")))
+
+
+def _bounded_sizes(a, *, entrywise):
+    """The sizes of the entries of a diagonal A, or the size of any other, with a bound on
+    the error of their products."""
+    if isinstance(a, Factored):
+        return _bounded_sizes(a.operator, entrywise=entrywise)
+    if isinstance(a, Sum):
+        terms = []
+        for weight, term in zip(a.weights, a.terms, strict=True):
+            sizes = _bounded_sizes(term, entrywise=entrywise)
+            weight, error = _stored_weight(weight, sizes[0])
+            value, hidden = _size(weight)
+            terms.append(_size(*_bounded_product((value, hidden + error), sizes)))
+        return tuple(reduce(add, parts) for parts in zip(*terms, strict=True))
+    if isinstance(a, Kronecker):
+        combine = _bounded_tensor if entrywise else _bounded_product
+        return reduce(combine, (_bounded_sizes(part, entrywise=entrywise) for part in a.factors))
+    if entrywise:
+        if isinstance(a, Product):
+            return reduce(_bounded_product, (_bounded_sizes(p, entrywise=True) for p in a.factors))
+        if isinstance(a, BlockDiagonal):
+            blocks = [_bounded_sizes(part, entrywise=True) for part in a.blocks]
+            return tuple(kernels.concatenate(parts) for parts in zip(*blocks, strict=True))
+        return _size(ask(diagonal(a)))
+    size = term_scale(a)
+    if not hasattr(size, "dtype"):
+        size = kernels.constant(value=size, dtype=np.finfo(_inexact(a.dtype)).dtype)
+    if not isinstance(a, Dense):
+        return _size(size)
+    small = size < float(np.finfo(size.dtype).tiny)
+    stored = [kernels.real(a.matrix), kernels.imag(a.matrix)]
+    zero = reduce(kernels.logical_and, (kernels.all(kernels.is_zero(part)) for part in stored))
+    return size, _raised(kernels.zeros((), dtype=size.dtype), small & ~zero)
+
+
+def _size(x, error: Any = 0):
+    """The size of X, where integers keep their dtype, with an error for hidden numbers."""
+    size = kernels.abs(x)
+    error = error + kernels.zeros(size.shape, dtype=size.dtype)
+    return (x, error) if x.dtype.kind in "iu" else (size, _hidden(error, x))
+
+
+def _stored_weight(weight, entries):
+    """A weight as an array, with the error of a literal in the dtype of its product."""
+    if isinstance(weight, PositiveScalar):
+        weight = checked_positive(weight)
+    if hasattr(weight, "dtype"):
+        return weight, 0
+    dtype = (weight * entries).dtype
+    return kernels.constant(value=weight, dtype=dtype), _literal_error(weight, dtype)
+
+
 def _bounded_terms(a):
     """The weighted diagonals of a sum, each with a bound on its rounding error."""
     terms = []
     for weight, term in zip(a.weights, a.terms, strict=True):
         entries = _bounded_entries(term)
-        if isinstance(weight, PositiveScalar):
-            weight = checked_positive(weight)
-        error: Any = 0
-        if not hasattr(weight, "dtype"):
-            dtype = (weight * entries[0]).dtype
-            error = _literal_error(weight, dtype)
-            weight = kernels.constant(value=weight, dtype=dtype)
+        weight, error = _stored_weight(weight, entries[0])
         value, imaginary = _real_part(weight)
         terms.append(_bounded_product((value, imaginary + error), entries))
     return terms
@@ -184,14 +237,16 @@ def _bounded_entries(a):
 def _real_part(x):
     """The real part of X, and its distance to X. A stored subnormal number in either part
     has an error as well, since it can be read as zero."""
-    value, imaginary = kernels.real(x), kernels.imag(x)
-    error = kernels.abs(imaginary)
-    if value.dtype.kind in "iu":
-        return value, error
-    tiny = float(np.finfo(value.dtype).tiny)
-    for part in (value, imaginary):
+    value, error = kernels.real(x), kernels.abs(kernels.imag(x))
+    return value, error if value.dtype.kind in "iu" else _hidden(error, x)
+
+
+def _hidden(error, x):
+    """The error with the smallest normal number added where X has a subnormal part."""
+    for part in (kernels.real(x), kernels.imag(x)):
+        tiny = float(np.finfo(part.dtype).tiny)
         error = _raised(error, (kernels.abs(part) < tiny) & ~kernels.is_zero(part))
-    return value, error
+    return error
 
 
 def _raised(error, where):

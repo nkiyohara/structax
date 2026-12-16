@@ -15,10 +15,12 @@ import numpy as np
 import pytest
 
 import structax as stx
+from structax import kernels
 from structax.calculus.literal_sums import finite_weights
 from structax.families.block_banded.operators import block_tridiagonal
 from structax.families.hierarchical.operators import hodlr
 from structax.families.kronecker.kron_block import trace_inverse_kron_multi
+from structax.fields import exact_float, exact_fraction, literal_one
 from structax.functions.matrix_functions.log_closures import trace_log
 
 PD = stx.positive_definite
@@ -915,10 +917,130 @@ def test_a_root_refuses_a_subnormal_literal(name, kind, route):
     refused(result, UNRESOLVED)
 
 
+def scaled_root(route, operator, dtype=np.float64, unit=1):
+    """The root of an expression in a large Y, a unit X and a zero Z, which are diagonal, and
+    a large dense K."""
+    parts = np.full(2, unit * 2.0**1000, dtype), np.ones(2, dtype), np.zeros(2, dtype)
+    entries = np.array([[2, 1], [1, 2]], dtype) * 2.0**1000
+
+    def total(y, x, z, entries):
+        return operator(stx.diag(y), stx.diag(x), stx.diag(z), dense(entries))
+
+    return flushed_root(route, total, *parts, entries)
+
+
+def dense(entries):
+    return stx.dense(entries, stx.positive_semidefinite)
+
+
+SMALL = 2.0**-515
+LOST = {
+    "twice a literal": lambda y, x, z, k: 2.0 * (SUBNORMAL * y) - z,
+    "a literal of twice": lambda y, x, z, k: SUBNORMAL * (2 * y) - z,
+    "minus one": lambda y, x, z, k: z - (-1.0) * (SUBNORMAL * y),
+    "complex minus one": lambda y, x, z, k: (-1.0 + 0j) * (SUBNORMAL * -y) - z,
+    "rounded product": lambda y, x, z, k: 3.0 * ((2.0**53 - 1) * x) - (3 * 2.0**53 - 4) * x,
+    "one term left": lambda y, x, z, k: 1.0 * y + SUBNORMAL * y - 1.0 * y,
+    "weight": lambda y, x, z, k: SUBNORMAL * y,
+    "left factor": lambda y, x, z, k: stx.kron(SUBNORMAL * y, x),
+    "right factor": lambda y, x, z, k: stx.kron(x, SUBNORMAL * y),
+    "product": lambda y, x, z, k: (SUBNORMAL * x) @ y,
+    "small factors": lambda y, x, z, k: (SMALL * x) @ (SMALL * x),
+    "block": lambda y, x, z, k: stx.block_diag(SUBNORMAL * y, SUBNORMAL * y),
+    "dense": lambda y, x, z, k: SUBNORMAL * k,
+    "dense factor": lambda y, x, z, k: stx.kron(SUBNORMAL * k, x),
+    "dense factors": lambda y, x, z, k: stx.kron(SMALL * (SMALL * x), SMALL * k),
+}
+KEPT = {
+    "large weight": (lambda y, x, z, k: 2.0**30 * (SUBNORMAL * y) - z, 1),
+    "largest weight": (lambda y, x, z, k: 2.0**1000 * (SUBNORMAL * x) - z, 2.0**-15),
+    "normal weights": (lambda y, x, z, k: SMALL * (SMALL * y) - z, 2.0**-15),
+    "normal weights alone": (lambda y, x, z, k: SMALL * (SMALL * y), 2.0**-15),
+}
+
+
+@pytest.mark.parametrize("route", ROUTES)
+@pytest.mark.parametrize("name", LOST)
+def test_a_root_refuses_a_lost_product_of_scales(name, route):
+    """None of these is zero, with or without a sum around the product."""
+    refused(scaled_root(route, LOST[name]), UNRESOLVED)
+
+
+@pytest.mark.parametrize("route", ROUTES)
+@pytest.mark.parametrize("name", KEPT)
+def test_a_root_keeps_a_product_of_scales_that_python_flushes(name, route):
+    """The product underflows between the literals, but not with the entries."""
+    operator, root = KEPT[name]
+    result = scaled_root(route, operator)
+    assert result.ok
+    np.testing.assert_array_equal(result.value, root)
+
+
+@pytest.mark.parametrize("route", ROUTES)
+def test_a_root_refuses_a_subnormal_imaginary_weight(route):
+    """The weight 1 + 2⁻¹⁰³⁰ i is not one, so it does not cancel."""
+    imaginary = complex(0, SUBNORMAL)
+    for operator in (
+        lambda y, x, z, k: imaginary * y,
+        lambda y, x, z, k: complex(1, SUBNORMAL) * y - y - z,
+    ):
+        refused(scaled_root(route, operator, np.complex128, -1j), UNRESOLVED)
+
+
+@pytest.mark.parametrize("route", ROUTES)
+@pytest.mark.parametrize("structure", [stx.diag, dense])
+def test_a_root_refuses_stored_subnormal_numbers_without_a_sum(structure, route):
+    shape = (2,) if structure is stx.diag else (2, 2)
+    refused(flushed_root(route, structure, np.full(shape, SUBNORMAL)), UNRESOLVED)
+
+
+@pytest.mark.parametrize("route", ROUTES)
+@pytest.mark.parametrize("dtype", DTYPES)
+def test_a_root_keeps_products_and_exact_zeros_without_a_sum(dtype, route):
+    four, zero = np.full(2, 4, dtype), np.zeros(2, dtype)
+    unit = -1j if np.iscomplexobj(four) else 1
+    turned, entries = unit * four, np.array([[2, 1], [1, 2]], dtype)
+    totals = (
+        (lambda x, t, z, k: stx.diag(z), 0),
+        (lambda x, t, z, k: 0.0 * stx.diag(x), 0),
+        (lambda x, t, z, k: 3 * stx.diag(-z), 0),
+        (lambda x, t, z, k: stx.kron(stx.diag(kernels.real(z)), stx.diag(kernels.real(x))), 0),
+        (lambda x, t, z, k: stx.diag(z) @ stx.diag(x), 0),
+        (lambda x, t, z, k: 4 * dense(0 * k), 0),
+        (lambda x, t, z, k: stx.diag(x), 2),
+        (lambda x, t, z, k: (1 / unit) * stx.diag(t), 2),
+        (lambda x, t, z, k: 0.1 * (0.3 * stx.diag(x)), 2 * 0.03**0.5),
+        (lambda x, t, z, k: stx.kron(stx.identity(2), stx.diag(x)), 2),
+        (lambda x, t, z, k: stx.block_diag(stx.diag(x), stx.diag(x)), 2),
+        (lambda x, t, z, k: 4 * dense(k), 1 + 3**0.5),
+    )
+    for total, root in totals:
+        result = flushed_root(route, total, four, turned, zero, entries)
+        assert result.ok
+        np.testing.assert_allclose(result.value, root, rtol=1e-6)
+
+
+def test_a_root_refuses_integers_that_wrap_around_without_a_sum():
+    size = stx.diag(jnp.full(2, 2**16, np.int32))
+    refused(stx.results(root_diagonal(stx.kron(size, size))), UNRESOLVED)
+
+
 def test_literals_stay_exact_where_subnormal_numbers_are_flushed():
     """The arithmetic on literal weights keeps a subnormal part, and drops only zeros."""
     part, unit = Fraction(1, 2**1030), stx.identity(2)
+    imaginary, one = complex(0, SUBNORMAL), complex(1, SUBNORMAL)
     with flushed_subnormals():
+        assert not literal_one(one)
+        assert literal_one(1.0) and literal_one(complex(1, -0.0))
+        assert finite_weights((SUBNORMAL, imaginary)) == ((part, 0), (0, part))
+        assert finite_weights((1, -0.0)) is None
+        for value in (part, -part, 1 - Fraction(1, 2**53), Fraction(0)):
+            assert exact_fraction(exact_float(value)) == value
+        assert exact_float(Fraction(1, 3)) is exact_float(Fraction(2) ** 1024) is None
+        assert exact_float(part / 2**60) is None
+        stx.inv(SUBNORMAL * unit)
+        with pytest.raises(ValueError, match="multiplied by zero"):
+            stx.inv(0.0 * unit)
         assert finite_weights((complex(1, -SUBNORMAL),)) == ((1, -part),)
         assert (SUBNORMAL * unit - SUBNORMAL * unit).zero_map
         assert not (SUBNORMAL * unit + 0.0 * unit).zero_map

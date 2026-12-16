@@ -4,7 +4,12 @@ from typing import Any
 
 from ... import kernels
 from ...backends import working_dtype
-from ...calculus.cancellation import resolved_entries, sums_within, term_scale
+from ...calculus.cancellation import (
+    resolved_entries,
+    resolved_products,
+    sums_within,
+    term_scale,
+)
 from ...calculus.closure_parts import hermitian_leaves
 from ...calculus.symmetry import hermitian_evidence
 from ...checks import pivot_tolerance, structure_tolerance
@@ -82,17 +87,20 @@ def _resolved_spectra(a, values):
 
 def _resolved_sums(a, function):
     """Whether the spectrum of each sum in A exceeds the rounding error of its terms before
-    they cancel. A logarithm or a negative power needs this of the smallest eigenvalue. A
-    root has no correct digits if not even the largest eigenvalue does, nor has any function
-    of a matrix that is promised to be definite. The root of a zero eigenvalue is zero."""
+    they cancel, and whether every other zero in A is exact. A logarithm or a negative power
+    needs the first of the smallest eigenvalue. A root has no correct digits if not even the
+    largest eigenvalue does, nor has any function of a matrix that is promised to be
+    definite. The root of a zero eigenvalue is zero."""
     smallest = function.name == "logm" or (
         function.name == "fractional_matrix_power" and function.exponent < 0
     )
     definite = positive_definite in properties_of(a)
     if not (smallest or definite or _domain(function) in ("positive", "nonnegative", "nonzero")):
         return []
-    found = []
-    for part in sums_within(a):
+    sums = sums_within(a)
+    diagonal_sum = factored_forms.diagonal_expression(a) and any(part is a for part in sums)
+    found = [] if diagonal_sum or not int(a.shape[0]) else [resolved_products(a)]
+    for part in sums:
         if factored_forms.diagonal_expression(part):
             found.append(resolved_entries(part))
             continue

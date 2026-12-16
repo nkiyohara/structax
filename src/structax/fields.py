@@ -5,7 +5,7 @@ from dataclasses import Field, dataclass, field, fields
 from fractions import Fraction
 from functools import cached_property
 from math import copysign
-from struct import pack
+from struct import pack, unpack
 from types import MappingProxyType
 from typing import Any
 
@@ -51,7 +51,9 @@ def is_structure(value) -> bool:
 def literal_one(value) -> bool:
     """Whether a value is the Python number one, written as a literal. An array is never
     a literal, whatever it holds."""
-    return type(value) in (int, float, complex) and value == 1
+    if type(value) not in (int, float, complex):
+        return False
+    return value.real == 1 and literal_zero(value.imag)
 
 
 def magnitude_bits(number) -> int:
@@ -79,6 +81,20 @@ def exact_fraction(number) -> Fraction:
     if is_subnormal(number):
         return Fraction(int(copysign(1, number)) * magnitude_bits(number), 1 << 1074)
     return Fraction(number)
+
+
+def exact_float(value: Fraction) -> float | None:
+    """The float that equals a fraction, or `None`, also where a thread flushes subnormal
+    results."""
+    units = abs(value) * (1 << 1074)
+    if units.denominator == 1 and units < 1 << 52:
+        bits = (value < 0) << 63 | int(units)
+        return unpack(">d", bits.to_bytes(8, "big"))[0]
+    try:
+        number = float(value)
+    except OverflowError:
+        return None
+    return number if exact_fraction(number) == value else None
 
 
 def literal_key(value):

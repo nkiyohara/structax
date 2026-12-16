@@ -1,50 +1,26 @@
 """Exact scalar algebra used for congruence of literal sums."""
 
 from dataclasses import replace
-from sys import float_info
 
-from ..fields import exact_fraction
+from ..fields import literal_zero
 from ..operators import Product, Sum, operators_in, same
+from ..operators.helpers import exact_weight, literal_weight, multiply_weight
 from ..operators.syntax import canonical_sum
 from ..properties import assume
 from ..rules.core import equivalence
 
 
 def finite_weights(weights):
-    if any(w == 0 for w in weights):
+    if any(map(literal_zero, weights)):
         return None  # Explicit signed zeros retain their evaluation semantics.
     try:
-        return tuple((exact_fraction(w.real), exact_fraction(w.imag)) for w in weights)
+        return tuple(map(exact_weight, weights))
     except (OverflowError, ValueError):
         return None
 
 
-def multiply_weight(left, right):
-    ar, ai = left
-    br, bi = right
-    return ar * br - ai * bi, ar * bi + ai * br
-
-
 def checks_inverse_domain(operator):
     return any(part.requires_domain_check for part in operators_in(operator))
-
-
-def _literal_weight(weight, types):
-    real, imag = weight
-    if any(abs(part) > float_info.max for part in weight):
-        return None
-    try:
-        if complex in types:
-            value = complex(real, imag)
-        elif float in types:
-            value = float(real)
-        else:
-            value = int(real)
-    except OverflowError:
-        return None
-    if not any(weight) or finite_weights((value,)) == (weight,):
-        return value
-    return None
 
 
 def coalesced_sum(op, weights):
@@ -64,7 +40,7 @@ def coalesced_sum(op, weights):
                     for nested, literal, exact in zip(part.terms, part.weights, inner, strict=True)
                 )
                 if all(
-                    _literal_weight(w, nested_kinds) is not None for _, nested_kinds, w in scaled
+                    literal_weight(w, nested_kinds) is not None for _, nested_kinds, w in scaled
                 ):
                     for nested, nested_kinds, inner_weight in scaled:
                         add(nested, nested_kinds, inner_weight)
@@ -97,7 +73,7 @@ def coalesced_sum(op, weights):
             if checks_inverse_domain(part):
                 return op
             continue
-        coefficient = _literal_weight(weight, types)
+        coefficient = literal_weight(weight, types)
         if coefficient is None:
             return op
         parts.append(part)

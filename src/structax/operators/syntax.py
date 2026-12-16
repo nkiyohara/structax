@@ -51,7 +51,11 @@ def _scale(self, scalar: Array) -> "Operator":
         return NotImplemented
     arithmetic_dtype(scalar if hasattr(scalar, "dtype") else type(scalar))
     weights, terms = _summands(self)
-    return Sum(tuple(_weight(scalar, weight) for weight in weights), terms)
+    scaled = tuple(_weight(scalar, weight) for weight in weights)
+    if any(weight is NotImplemented for weight in scaled):
+        # One literal cannot hold the product, so both scales stay.
+        return Sum((scalar,), (self,))
+    return Sum(scaled, terms)
 
 
 def canonical_sum(weights, terms, *, shape, dtype):
