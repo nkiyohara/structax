@@ -663,6 +663,7 @@ class JAX(Backend):
         "conj": jnp.conj,
         "frexp": _floating(jnp.frexp),
         "ldexp": _floating(_ldexp, positions=(0,)),
+        "complex": _floating(lambda *parts: jax.lax.complex(*jnp.broadcast_arrays(*parts))),
         "component_abs": _floating(partial(component_abs, jnp)),
         "sum_squares": _floating(partial(sum_squares, jnp)),
         "abs": _floating(jnp.abs),

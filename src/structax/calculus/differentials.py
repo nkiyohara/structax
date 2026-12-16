@@ -5,6 +5,7 @@ and read in either direction."""
 
 from dataclasses import replace
 from functools import reduce
+from operator import mul
 
 import numpy as np
 
@@ -488,10 +489,23 @@ def inverse_diagonal_variation(fixed, varied, offset=0, *, size=None):
     return kernels.prefix_sum(terms) / power_below(size)
 
 
+def times_real(x, *factors):
+    """x times these real factors, one by one. Each part of a complex x is multiplied by
+    itself. A complex product, which some versions of JAX also use for a real factor, would
+    turn an infinite part into NaN in the other one, here and in the transpose."""
+
+    def scaled(part):
+        return reduce(mul, factors, part)
+
+    if x.dtype.kind != "c":
+        return scaled(x)
+    return kernels.complex(scaled(kernels.real(x)), scaled(kernels.imag(x)))
+
+
 def scaled_toeplitz(a: Toeplitz, factor):
     """The Toeplitz matrix with its stored entries multiplied by a positive factor."""
-    row = None if a.row is None else a.row * factor
-    return replace(a, column=a.column * factor, row=row)
+    row = None if a.row is None else times_real(a.row, factor)
+    return replace(a, column=times_real(a.column, factor), row=row)
 
 
 def _largest(*values):
@@ -558,7 +572,7 @@ def times_power(x, exponent):
     one, most = kernels.ones((), dtype=real), np.finfo(real).maxexp - 2
     first = kernels.where(exponent > most, most, exponent)
     first = kernels.where(first < -most, -most, first)
-    return x * kernels.ldexp(one, first) * kernels.ldexp(one, exponent - first)
+    return times_real(x, kernels.ldexp(one, first), kernels.ldexp(one, exponent - first))
 
 
 def unit_copies(varied: Toeplitz, size, powers):
@@ -675,8 +689,8 @@ def balanced_pullback(query, cotangent, scalar_of):
         powers.append([power[i] for _, power in ranges])
         for group, power in ranges:
             seed = kernels.where(group[i], parts[i], 0) if cotangent.shape else parts[i]
-            seed = times_power(1j * seed if i else seed, power[i])
-            scalars.append(scalar_of(seed, size))
+            seed = times_power(seed, power[i])
+            scalars.append(scalar_of(kernels.complex(0, seed) if i else seed, size))
 
     def balanced(operator):
         copies = unit_copies(operator.operand, size, powers)

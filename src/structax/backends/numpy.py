@@ -40,6 +40,13 @@ def _ldexp(x, exponent):
     return np.ldexp(x, exponent)
 
 
+def _complex(real, imag):
+    shape = np.broadcast_shapes(np.shape(real), np.shape(imag))
+    result = np.empty(shape, dtype=np.promote_types(real.dtype, np.complex64))
+    result.real, result.imag = real, imag
+    return result
+
+
 def _lapack(function):
     def run(a, *args, **options):
         if a.dtype not in _LAPACK_TYPES:
@@ -481,6 +488,7 @@ class NumPy(Backend):
         "conj": lambda x: np.conj(x) if np.iscomplexobj(x) else np.real(x),
         "frexp": _floating(np.frexp),
         "ldexp": _floating(_ldexp, positions=(0,)),
+        "complex": _floating(_complex),
         "component_abs": _floating(partial(component_abs, np)),
         "sum_squares": _floating(partial(sum_squares, np)),
         "abs": _floating(np.abs),

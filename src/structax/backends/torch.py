@@ -1296,6 +1296,7 @@ class Torch(Backend):
         "conj": torch.conj,
         "frexp": _floating(torch.frexp),
         "ldexp": _reads_parts(_binary(_floating(_ldexp, positions=(0,)))),
+        "complex": _floating(torch.complex),
         "component_abs": _reads_parts(_floating(partial(component_abs, xp))),
         "sum_squares": _reads_parts(_floating(partial(sum_squares, xp))),
         "abs": _floating(torch.abs),

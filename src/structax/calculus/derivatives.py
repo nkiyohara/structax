@@ -775,7 +775,8 @@ def inverse_entries_scalar(query, original, rows, cols, cotangent, *statuses):
             # Re(w̄ v) for v = eᵀ T⁻¹ x is the real part of eᵀ T⁻¹ (w̄ x).
             total = change(*selected[:2])
             if len(selected) > 2:
-                total = total - 1j * change(*selected[2:])
+                turned = change(*selected[2:])
+                total = total + kernels.complex(kernels.imag(turned), -kernels.real(turned))
             return -size * kernels.real(kernels.gather(_apply(fixed, total, columns=True), row))
 
         selected = [x for i in range(count) for x in (weights[i], group[i])]
