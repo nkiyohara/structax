@@ -624,6 +624,18 @@ def test_binary_scaling_records_an_integer_exponent_and_broadcasts(backend):
     np.testing.assert_array_equal(_reference_array(result), np.ldexp(data, columns))
 
 
+@pytest.mark.parametrize("dtype", [np.complex64, np.complex128])
+def test_binary_scaling_of_a_transposed_constant_keeps_its_entries_in_place(dtype):
+    data = np.arange(6).reshape(3, 2) + 1j * np.arange(6, 12).reshape(3, 2)
+    constant, powers = jnp.asarray(data, dtype=dtype), np.array([-1, 0, 2])
+    with stx.use_backend("jax"):
+        # The compiler folds these operands, so the scaling runs on a constant.
+        by_column = jax.jit(lambda: k.ldexp(constant.T, jnp.asarray(powers)))()
+        by_one = jax.jit(lambda: k.ldexp(constant.T, 1))()
+    np.testing.assert_array_equal(by_column, data.T * 2.0**powers)
+    np.testing.assert_array_equal(by_one, 2 * data.T)
+
+
 @pytest.mark.parametrize("backend", ["jax", "numpy", "torch"])
 @pytest.mark.parametrize("dtype", [np.float32, np.float64, np.complex64, np.complex128])
 @pytest.mark.filterwarnings("error::RuntimeWarning")

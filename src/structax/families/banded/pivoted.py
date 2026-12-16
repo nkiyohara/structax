@@ -79,6 +79,12 @@ def _stack(parts):
     return k.concatenate(tuple(part[None] for part in parts))
 
 
+def _normalized(x):
+    """x/2ᵉ and the exponent e, with e = 0 for a zero x and components below one."""
+    _, exponent = k.frexp(k.max(k.component_abs(x)))
+    return k.ldexp(x, -exponent), exponent
+
+
 def _eliminate_directions(upper, multipliers, swaps, directions, count):
     """Carry the directions through elimination with the pivots of the base point.
 
@@ -133,6 +139,10 @@ def inverse_band_rows(a, *directions):
     `band_rows`. One direction D adds −A⁻¹ D A⁻¹, and two directions D and E also add
     A⁻¹ D A⁻¹ E A⁻¹ + A⁻¹ E A⁻¹ D A⁻¹ as the last result. Read as weights on a band,
     these contract a variation of A (`Structax.BandedTensorTrain.selected_pairing`).
+
+    A result of r directions has the scale of A to the power −r − 1 times theirs, and the
+    terms of the sweep are smaller still. The sweep therefore runs on operands divided by
+    powers of two, which is exact, and each result takes all its scales at once at the end.
     """
     n = int(a.shape[0])
     # A window without columns has no recurrence. One empty subdiagonal keeps it.
@@ -141,7 +151,10 @@ def inverse_band_rows(a, *directions):
     span = lower + a.upper
     count = 2 ** len(directions)
     upper, multipliers, swaps = _factor_rows(a, lower)
+    upper, scale = _normalized(upper)
+    exponents = []
     if directions:
+        directions, exponents = zip(*map(_normalized, directions), strict=True)
         directions = tuple(k.transpose(k.pad(k.transpose(d), before=shift)) for d in directions)
         upper, multipliers = _eliminate_directions(upper, multipliers, swaps, directions, count)
     else:
@@ -181,7 +194,9 @@ def inverse_band_rows(a, *directions):
             k.pad(leading[i, j, : a.upper + 1 + j], before=lower - j)[None]
             for j in range(min(lower, n))
         )
-        results.append(k.concatenate((*head, settled[:, i]))[:, shift:])
+        taken = [exponent - scale for r, exponent in enumerate(exponents) if i >> r & 1]
+        result = k.concatenate((*head, settled[:, i]))[:, shift:]
+        results.append(k.ldexp(result, reduce(add, taken, -scale)))
     return tuple(results)
 
 

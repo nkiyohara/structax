@@ -48,7 +48,12 @@ _floating = partial(
 
 def _ldexp(x, exponent):
     if x.dtype.kind == "c":
-        return jax.lax.complex(jnp.ldexp(x.real, exponent), jnp.ldexp(x.imag, exponent))
+        # XLA 0.12.1 reorders the parts of a transposed constant when it folds their bits.
+        # A vector has one layout, so its entries stay in place.
+        x, exponent = jnp.broadcast_arrays(x, exponent)
+        flat, powers = x.reshape(-1), exponent.reshape(-1)
+        scaled = jax.lax.complex(jnp.ldexp(flat.real, powers), jnp.ldexp(flat.imag, powers))
+        return scaled.reshape(x.shape)
     return jnp.ldexp(x, exponent)
 
 

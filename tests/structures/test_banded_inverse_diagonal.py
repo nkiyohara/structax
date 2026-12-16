@@ -367,6 +367,65 @@ def test_a_failed_member_of_a_batch_stays_alone():
             np.testing.assert_allclose(values[i], np.diag(np.linalg.inv(matrix)), rtol=1e-12)
 
 
+def scaled_coupling(scale, dtype, read, verify_residuals, squared):
+    """sᵢ ↦ Re Σ wᵢ (B⁻¹)ᵢᵢ for B = s [1, c; x, 1], with x = s t or x = t, and its derivatives.
+
+    The inverse has 1/(s (1 − c x)) twice on its diagonal. Its variation on the band of B is
+    of order c/s², and the factor c must not take an intermediate product below the range.
+    """
+    real = np.finfo(dtype).dtype
+    s = jnp.asarray(scale, dtype=real)
+    phase = 0.96 + 0.28j if np.issubdtype(dtype, np.complexfloating) else 1
+    c = 0.008 * phase
+    limits = stx.Limits(max_dense_entries=0, max_column_loops=0)
+
+    def loss(t):
+        x = s * t if squared else t
+        lower = (s * x)[None].astype(dtype)
+        bands = [lower, s * jnp.ones(2, dtype), s * jnp.asarray([c], dtype)]
+        inner = stx.inv(stx.banded(bands, (-1, 0, 1)))
+        query = stx.trace(inner) if read == "trace" else stx.diagonal(inner)
+        answer = stx.compute(query, limits=limits, verify_residuals=verify_residuals)
+        return answer.real if read == "trace" else jnp.sum(answer * jnp.asarray([1, 2])).real
+
+    weight = 2 if read == "trace" else 3
+    first = weight * np.real(c) * (1 if squared else 1 / scale)
+    second = 2 * weight * np.real(c * c) * (scale if squared else 1 / scale)
+    return loss, jnp.asarray(0, dtype=real), first, second
+
+
+SCALES = [
+    *((scale, dtype) for dtype in (np.float32, np.complex64) for scale in (1e-18, 1e17, 1e18)),
+    *(
+        (scale, dtype)
+        for dtype in (np.float64, np.complex128)
+        for scale in (1e-153, 1e-150, 1e150, 9e151, 8e152)
+    ),
+]
+
+
+@pytest.mark.parametrize("verify_residuals, compiled", [(False, False), (True, True)])
+@pytest.mark.parametrize("read", ["trace", "diagonal"])
+@pytest.mark.parametrize("squared", [True, False])
+@pytest.mark.parametrize("scale, dtype", SCALES)
+def test_reverse_derivatives_keep_the_scale_of_the_band(
+    scale, dtype, squared, read, verify_residuals, compiled
+):
+    loss, at, first, second = scaled_coupling(scale, dtype, read, verify_residuals, squared)
+    one = jnp.ones_like(at)
+    wrap = jax.jit if compiled else lambda f: f
+    tolerance = 100 * np.finfo(dtype).eps
+    gradient, tangent = wrap(jax.grad(loss))(at), wrap(lambda t: jax.jvp(loss, (t,), (one,))[1])(at)
+    np.testing.assert_allclose(tangent, first, rtol=tolerance)
+    np.testing.assert_allclose(gradient, first, rtol=tolerance)
+    hvp = wrap(lambda t: jax.jvp(jax.grad(loss), (t,), (one,))[1])(at)
+    if not squared and abs(second) / scale < np.finfo(dtype).tiny:
+        # The cotangent of the band itself, of order c²/s², is below the normal range here.
+        assert scale in (1e18, 8e152) and hvp == 0
+    else:
+        np.testing.assert_allclose(hvp, second, rtol=tolerance)
+
+
 def loss_pair(offsets, orientation, read, weights):
     """The same real loss through Structax and through a dense inverse."""
     orient, orient_dense = ORIENTATIONS[orientation]
@@ -466,6 +525,20 @@ def test_a_fixed_integer_band_has_no_second_direction():
             jax.jvp(jax.grad(loss), (diagonal,), (direction,))[1] for loss in (f, reference)
         )
         np.testing.assert_allclose(actual, expected, rtol=1e-10)
+
+
+@pytest.mark.torch
+@pytest.mark.parametrize(
+    "name, scale", [("float32", 1e18), ("float64", 8e152), ("float64", 1e-150)]
+)
+def test_torch_reverse_derivatives_keep_the_scale_of_the_band(name, scale):
+    torch = pytest.importorskip("torch")
+    dtype = getattr(torch, name)
+    with stx.use_backend("torch"):
+        t = torch.zeros(1, dtype=dtype, requires_grad=True)
+        bands = [scale * t, scale * torch.ones(2, dtype=dtype), torch.tensor([0.008 * scale]).to(t)]
+        stx.compute(stx.trace(stx.inv(stx.banded(bands, (-1, 0, 1)))), limits=LIMITS).backward()
+    np.testing.assert_allclose(t.grad.numpy() * scale, 0.016, rtol=1e-5)
 
 
 @pytest.mark.torch
