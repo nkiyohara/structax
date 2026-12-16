@@ -8072,6 +8072,9 @@ agreement only.</p>
 </tr>
 </tbody>
 </table>
+<p>Products and definite solves with a <a href="../../concepts/lean-proofs/#checking-a-kronecker-pencil">sum of two Kronecker
+products</a> have no entry point
+of their own. Use <code>check</code> with <code>require="exact"</code>.</p>
 <p>The following entry points and records also concern conditional runtime error bounds.
 Lean proves an implication before execution, and each call evaluates its premises in
 exact rational arithmetic.</p>
@@ -8147,7 +8150,7 @@ whose selected outputs meet the contracts above.</p>
 <tbody>
 <tr>
 <td><a href="#structax.interop.lean.plan"><code>plan</code></a><code>(query, *, lean_root, outputs=None, require="bound", ...)</code></td>
-<td>Select a program under a forward proof requirement. Woodbury queries need <code>require="exact"</code></td>
+<td>Select a program under a forward proof requirement. Woodbury queries and Kronecker pencils need <code>require="exact"</code></td>
 </tr>
 <tr>
 <td><a href="#structax.interop.lean.VerifiedPlan"><code>VerifiedPlan</code></a></td>
@@ -8317,8 +8320,8 @@ the source.</p>
         <p>Have Lean check the program of an existing NumPy plan, then run only that program.</p>
 <p>The checker is chosen from the query. Real diagonal solves and products have
 exact agreement and a conditional error bound. Dense actions, a low-rank
-update solve, that solve with its logdet, and a 2 × 2 block solve have exact
-agreement only.</p>
+update solve, that solve with its logdet, a 2 × 2 block solve, and a product or
+definite solve with a two-term Kronecker pencil have exact agreement only.</p>
 <p>Only <code>checks="full"</code> is supported. Fast checks raise <code>Unsupported</code>.</p>
 <p><code>require="bound"</code> needs a bound for every requested output and raises
 <code>Unsupported</code> before running Lean if any has none. Pass <code>require="exact"</code> to
@@ -9733,15 +9736,18 @@ need not keep the structure of A. Use <code>Enclosure.decide</code> to compare e
     <div class="doc doc-contents first">
 
         <p>Choose a minimum-cost program satisfying a checked contract for the selected outputs.</p>
-<p>Supply a single query or a flat tuple. Two kinds of real NumPy query are supported.</p>
+<p>Supply a single query or a flat tuple. Three kinds of NumPy query are supported.</p>
 <ul>
-<li>Diagonal solves with a matrix RHS and main diagonals of products of diagonal
+<li>Real diagonal solves with a matrix RHS and main diagonals of products of diagonal
   factors and their inverses, in any combination. A solve coefficient may be a
   product of plain diagonal factors. These have an error bound.</li>
-<li>One solve of a diagonal plus a low-rank update with a matrix RHS, or that solve
+<li>One real solve of a diagonal plus a low-rank update with a matrix RHS, or that solve
   with the logdet of the same coefficient, in either order. These have exact
   agreement only, so pass <code>require="exact"</code>. One proof covers the whole tuple. A
   candidate whose solve is right and whose logdet is not proved is refused.</li>
+<li>One product with a two-term Kronecker pencil, or one real solve with a pencil
+  whose factors are promised definite and symmetric on each axis. These also have
+  exact agreement only.</li>
 </ul>
 <p>Use <code>outputs</code> to explicitly require
 proofs for a nonempty subset of the zero-based output indices. Other outputs
@@ -9810,7 +9816,7 @@ certified.</p>
 <p><code>outputs</code> lists the certified roots in query order. <code>report</code> describes the
 policies tried, their prices and offline checker time. <code>rational_entries</code> counts
 the selected program's solve entries and distinct product witnesses, and is zero
-for a low-rank update, which has no error bound to evaluate.
+for the queries without an error bound to evaluate.
 Arbitrary-precision verification is separate from numerical kernel costs.
 The other members follow <code>Checked</code>.</p>
 
