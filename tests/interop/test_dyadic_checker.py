@@ -1,8 +1,12 @@
 """The dyadic checker against `Fraction`, which takes no part in its decisions."""
 
 import copy
+import ctypes
 import math
+import platform
 import subprocess
+import sys
+from contextlib import contextmanager
 from fractions import Fraction
 from pathlib import Path
 
@@ -86,6 +90,35 @@ def _shifted(a, shift):
     return np.linalg.cholesky(a - np.asarray(shift, a.dtype) * np.eye(len(a), dtype=a.dtype))
 
 
+@contextmanager
+def _flushing():
+    """Treat subnormal numbers as zero in SSE arithmetic, as torch.set_flush_denormal does."""
+    if platform.machine() != "x86_64" or not sys.platform.startswith("linux"):
+        pytest.skip("needs the MXCSR register of x86-64 Linux")
+    libm = ctypes.CDLL("libm.so.6")
+    saved, changed = (ctypes.c_uint32 * 8)(), (ctypes.c_uint32 * 8)()
+    assert libm.fegetenv(saved) == libm.fegetenv(changed) == 0
+    changed[7] |= 1 << 15 | 1 << 6  # The last word is MXCSR. Set flush-to-zero and DAZ.
+    assert libm.fesetenv(changed) == 0
+    try:
+        yield
+    finally:
+        assert libm.fesetenv(saved) == 0
+
+
+@pytest.fixture(params=["gradual", "flushed"])
+def subnormals(request):
+    """Both modes of the processor. The stored bits have one meaning in each."""
+    if request.param == "gradual":
+        yield
+        return
+    with _flushing():
+        for dtype in FLOATS:
+            tiny = np.array([np.finfo(dtype).smallest_subnormal])
+            assert np.array_equal(tiny, np.zeros(1, dtype)), "the processor did not flush"
+        yield
+
+
 # Decoding and arithmetic.
 
 
@@ -154,6 +187,64 @@ def test_only_exact_values_become_dyadic():
     for fields in ((np.int64(1), 0), (True, 0), (1, 0.0)):
         with pytest.raises(TypeError, match="two Python integers"):
             Dyadic(*fields)
+
+
+@pytest.mark.parametrize(("dtype", "exponent"), [("float32", -149), ("float64", -1074)])
+def test_subnormal_scalars_keep_their_value(subnormals, dtype, exponent):
+    for bits in (1, 5, 2 ** FLOATS[dtype][1] - 1):
+        number = Dyadic.of(_value(bits, dtype))
+        assert (number.man, number.exp) == (bits, exponent)
+        negative = Dyadic.of(_value(bits | 1 << np.dtype(dtype).itemsize * 8 - 1, dtype))
+        assert (negative.man, negative.exp) == (-bits, exponent)
+    if dtype == "float64":
+        # Parsing a literal can flush it, so take a Python float from its bits.
+        number = Dyadic.of(_value(1, dtype).item())
+        assert (number.man, number.exp) == (1, exponent)
+
+
+@pytest.mark.parametrize("dtype", FLOATS)
+def test_a_subnormal_entry_breaks_symmetry(subnormals, dtype):
+    tiny = np.finfo(dtype).smallest_subnormal
+    eye = np.eye(2, dtype=dtype)
+    symmetric = 2 * eye
+    # A defect of zero would pass here if the entry counted as zero.
+    for i, j, entry in ((0, 1, tiny), (1, 0, tiny), (0, 1, -tiny)):
+        matrix = symmetric.copy()
+        matrix[i, j] = entry
+        with pytest.raises(ValueError, match="symmetric"):
+            DyadicCertificate.shifted_cholesky(matrix, eye, 1.0, defect=0.0)
+        with pytest.raises(ValueError, match="symmetric"):
+            DyadicCertificate.shifted_cholesky(symmetric, eye, 1.0).verify(matrix)
+    opposite = symmetric.copy()
+    opposite[0, 1], opposite[1, 0] = tiny, -tiny
+    with pytest.raises(ValueError, match="symmetric"):
+        DyadicCertificate.shifted_cholesky(opposite, eye, 1.0)
+
+
+@pytest.mark.parametrize("dtype", FLOATS)
+def test_a_symmetric_subnormal_entry_counts(subnormals, dtype):
+    tiny = np.finfo(dtype).smallest_subnormal
+    exact = F(1, 2 ** (149 if dtype == "float32" else 1074))
+    eye = np.eye(2, dtype=dtype)
+    matrix = 2 * eye
+    matrix[0, 1] = matrix[1, 0] = tiny
+    with pytest.raises(ValueError, match="check rejected"):
+        DyadicCertificate.shifted_cholesky(matrix, eye, 1.0, defect=0.0)
+    certificate = DyadicCertificate.shifted_cholesky(matrix, eye, 1.0, defect=tiny)
+    assert certificate.enclosures[0].upper == exact
+    with pytest.raises(ValueError, match="Array 0 differs"):
+        certificate.verify(2 * eye)
+    b, y = np.array([0, 2], dtype), np.array([0, 1], dtype)
+    (column,) = certificate.solve_errors(b, y)
+    assert column.enclosures[0].lower == column.enclosures[0].upper == exact
+    column.verify(matrix, b, y)
+
+
+def test_zeros_of_both_signs_are_symmetric(subnormals):
+    matrix = np.array([[2.0, -0.0], [0.0, 2.0]])
+    certificate = DyadicCertificate.shifted_cholesky(matrix, np.eye(2), 1.0, defect=0.0)
+    assert certificate.enclosures[0].upper == 0
+    certificate.verify(matrix)
 
 
 def test_proposed_quotients_and_roots_are_outward_and_sharp():
@@ -524,6 +615,16 @@ def test_bits_and_witnesses_must_have_exact_types():
     ):
         with pytest.raises(ValueError, match="malformed"):
             _forge(certificate, "_arrays", (stored[0], changed, stored[2])).verify(*arrays)
+    matrix = stored[0]
+    ragged = (matrix.rows[0], (*matrix.rows[1], 0))
+    for shape, rows in (
+        ((*matrix.shape, 1), matrix.rows),
+        ((2, 3, 4), ragged),
+        (tuple(map(np.int64, matrix.shape)), matrix.rows),
+        ((True, 3), matrix.rows[:1]),
+    ):
+        changed = matrix._replace(shape=shape, rows=rows)
+        assert not _dyadic._well_formed(certificate._witness, (changed, *stored[1:]))
     # Bits of another array pass the check on their own and then fail the comparison.
     nan = first._replace(rows=((0x7FF8 << 48, *first.rows[0][1:]),))
     with pytest.raises(ValueError, match="check rejected"):
@@ -536,6 +637,20 @@ def test_bits_and_witnesses_must_have_exact_types():
     for witness in (None, (Dyadic(0, 0), Dyadic(1, 99))):
         with pytest.raises(TypeError, match="known witness"):
             _forge(certificate, "_witness", witness).verify(*arrays)
+
+
+@pytest.mark.parametrize("name", ["format", "layout", "source"])
+def test_a_string_that_formats_itself_differently_is_rejected(name, monkeypatch):
+    class Text(str):
+        def __format__(self, spec):
+            return "binary64"
+
+    monkeypatch.setattr(_dyadic, "_check", lambda *args: pytest.fail("Lean was started"))
+    one = np.ones(1, np.float32)
+    (certificate,) = DyadicCertificate.residual(one[None], one, one)
+    stored = tuple(s._replace(**{name: Text(getattr(s, name))}) for s in certificate._arrays)
+    with pytest.raises(ValueError, match="malformed"):
+        _forge(certificate, "_arrays", stored).replay(ROOT)
 
 
 def test_evidence_has_no_constructor():
@@ -587,6 +702,8 @@ def test_the_kernel_replays_an_instance(lean_library, kind):
     assert type(replay) is KernelReplay and replay.kind == kind
     assert replay.tcb_tier is TcbTier.KERNEL_REPLAYED
     assert len(replay.enclosures) == len(certificate.enclosures)
+    text = (replay.kind, replay.source, replay.toolchain, replay.mathlib_revision)
+    assert all(type(value) is str for value in text)
     for proved, checked in zip(replay.enclosures, certificate.enclosures, strict=True):
         assert proved.tcb_tier is TcbTier.KERNEL_REPLAYED
         assert (proved.quantity, proved.lower, proved.upper) == (

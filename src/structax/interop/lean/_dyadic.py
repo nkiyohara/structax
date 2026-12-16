@@ -70,7 +70,8 @@ class Dyadic:
         if type(value) is Dyadic:
             return cls(value.man, value.exp)
         if type(value) in (float, np.float32, np.float64):
-            value = Fraction(float(cast(Any, value)))
+            word = np.asarray(value)
+            return cls.from_bits(int(_words(word)), word.dtype)
         if type(value) is int:
             return cls(value, 0)
         if type(value) is not Fraction:
@@ -243,18 +244,26 @@ class _Stored(NamedTuple):
         return all(map(_FORMATS[self.format].finite, chain.from_iterable(self.rows)))
 
 
+def _words(array: np.ndarray) -> np.ndarray:
+    """The bits as unsigned integers. Float operations can flush a subnormal number to zero."""
+    return array.view(f"u{array.dtype.itemsize}")
+
+
 def _store(value: object, layout: Layout) -> _Stored:
     array = np.asarray(value)
     if array.ndim != (1 if layout == "vector" else 2) or not array.size:
         raise ValueError(f"Expected a nonempty {layout} array, not shape {array.shape}")
     f = _format(array.dtype)
-    if layout == "symmetric" and not np.array_equal(array, array.T):
-        raise ValueError("Expected a symmetric matrix with finite entries")
+    words = _words(np.ascontiguousarray(array))
+    if layout == "symmetric":
+        # The shift drops the sign. Both zeros are the same number.
+        numbers = np.where(words << 1 == 0, 0, words)
+        if not np.array_equal(numbers, numbers.T):
+            raise ValueError("Expected a symmetric matrix")
     if layout == "band" and array.shape[0] > array.shape[1]:
         raise ValueError("Band storage has more rows than the matrix has columns")
     if layout == "lower" and array.shape[0] != array.shape[1]:
         raise ValueError(f"Expected a square factor, not shape {array.shape}")
-    words = np.ascontiguousarray(array).view(f"u{array.dtype.itemsize}")
     rows = np.atleast_2d(words).tolist()
     if layout in ("symmetric", "lower"):
         n = len(rows)
@@ -790,7 +799,14 @@ def _well_formed(witness: Witness, arrays: object) -> bool:
     if type(arrays) is not tuple or any(type(s) is not _Stored for s in arrays):
         return False
     for s in arrays:
+        # A subclass could format itself as another name in the Lean source.
+        if any(type(x) is not str for x in (s.format, s.layout, s.source)):
+            return False
         if s.format not in _FORMATS or type(s.rows) is not tuple or type(s.shape) is not tuple:
+            return False
+        if any(type(x) is not int for x in s.shape) or (
+            len(s.shape) != (1 if s.layout == "vector" else 2)
+        ):
             return False
         shape = (1, *s.shape) if s.layout == "vector" else s.shape
         if any(type(r) is not tuple for r in s.rows) or (
