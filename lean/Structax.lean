@@ -22,9 +22,12 @@ public import Structax.Diagonal
 public import Structax.DiagonalDeriv
 public import Structax.ExpClosures
 public import Structax.Displacement
+public import Structax.ErrorBounds.Composition
 public import Structax.ErrorBounds.Diagonal
 public import Structax.ErrorBounds.Product
 public import Structax.ErrorBounds.Solve
+public import Structax.ErrorBounds.Stability
+public import Structax.ErrorBounds.TwoSided
 public import Structax.Estimators
 public import Structax.FactorUpdates
 public import Structax.Functions
@@ -109,6 +112,9 @@ The modules group theorems by subject.
 * `Structax.IR.KroneckerPencil` finite index casts and joint eigenbases of Kronecker pencils
 * `Structax.IR.DiagonalKernel` diagonal division as a premise-bearing reciprocal kernel
 * `Structax.IR.MBridge`  exact agreement composed with checks on the returned bits
+* `Structax.ErrorBounds.TwoSided` lower and upper errors of a returned solution
+* `Structax.ErrorBounds.Stability` norm and stability evidence under structural operations
+* `Structax.ErrorBounds.Composition` budgets of composite operators
 * `Structax.TightDiagonalBounds` row-wise errors of diagonal solves and products
 * `Structax.Kron`         Kronecker product roots
 * `Structax.KronBlock`    direct sums and one-axis low-rank updates on a Kronecker grid

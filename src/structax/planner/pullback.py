@@ -154,99 +154,120 @@ class Reverse:
                     scalars.append(kernels.constant(value=0, dtype="real"))
                     permissions.append((None, ()))
                     continue
-                query = primal_query(goal, actuals)
-                rule = self.saved.differential("derivative", query, index)
-                variable = varied_query(goal, tuple(moving.get(v, v) for v in actuals))
-                variable = linearize_nested(variable, primal_slots, self.graph.rules)
-                direction = None
-                if self.second:
-                    if rule.kind == "variation" or self.boundary is not None:
-                        raise Unsupported(
-                            f"second derivatives of a plan unavailable for {rule.name}"
-                        )
-                    direction = varied_query(goal, tuple(along.get(v, v) for v in actuals))
-                    if isinstance(getattr(direction, "vector", None), Operator):
-                        raise Unsupported("second derivatives require array right-hand sides")
-                    if hasattr(direction, "vector"):
-                        direction = replace(
-                            direction, vector=kernels.where(masks[index], direction.vector, 0)
-                        )
-                if rule.kind == "variation":
-                    # The direction slots are independent variables here. Taking
-                    # the gradient of this real scalar transposes the one linear map.
-                    if hasattr(query, "vector"):
+                applied, allowed = [], set()
 
-                        def masked(vector):
-                            if isinstance(vector, Operator):
-                                return mask_rhs_columns(vector, masks[index])
-                            return kernels.where(masks[index], vector, 0)
+                def leaf(goal, actuals, path, result, bar):
+                    if path and self.restricted and not any(v in moving for v in actuals):
+                        return kernels.constant(value=0, dtype="real")
+                    query = primal_query(goal, actuals)
+                    rule = self.saved.differential("derivative", query, index, path)
+                    applied.append(rule)
+                    variable = varied_query(goal, tuple(moving.get(v, v) for v in actuals))
+                    variable = linearize_nested(variable, primal_slots, self.graph.rules)
+                    direction = None
+                    if self.second:
+                        if rule.kind == "variation" or self.boundary is not None:
+                            raise Unsupported(
+                                f"second derivatives of a plan unavailable for {rule.name}"
+                            )
+                        direction = varied_query(goal, tuple(along.get(v, v) for v in actuals))
+                        if isinstance(getattr(direction, "vector", None), Operator):
+                            raise Unsupported("second derivatives require array right-hand sides")
+                        if hasattr(direction, "vector"):
+                            direction = replace(
+                                direction, vector=kernels.where(masks[index], direction.vector, 0)
+                            )
+                    if rule.kind == "variation":
+                        # The direction slots are independent variables here. Taking
+                        # the gradient of this real scalar transposes the one linear map.
+                        if hasattr(query, "vector"):
 
-                        query = replace(query, vector=masked(query.vector))
-                        variable = replace(variable, vector=masked(variable.vector))
-                    change = self.saved.invoke(
-                        rule, query, query, (result, variable), held, index, rules_used=rules_used
+                            def masked(vector):
+                                if isinstance(vector, Operator):
+                                    return mask_rhs_columns(vector, masks[index])
+                                return kernels.where(masks[index], vector, 0)
+
+                            query = replace(query, vector=masked(query.vector))
+                            variable = replace(variable, vector=masked(variable.vector))
+                        change = self.saved.invoke(
+                            rule,
+                            query,
+                            query,
+                            (result, variable),
+                            held,
+                            index,
+                            path,
+                            rules_used=rules_used,
+                        )
+                        terms = [
+                            kernels.real(kernels.sum(kernels.conj(c) * v))
+                            for c, v in zip(components(bar), components(change), strict=True)
+                            if differentiable(c)
+                        ]
+                        return sum(terms[1:], terms[0])
+                    recomputed = ()
+                    if rule.differentiates_forms and not self.second:
+                        fixed = query
+                        n = len(goal.operator.values)
+                        args = (*[moving.get(v, v) for v in actuals[:n]], *actuals[n:])
+                        result, recomputed = self.saved.recompute(builder, goal, args)
+                    else:
+                        fixed = query if rule.via else self.saved.query(query, held)
+                    if hasattr(fixed, "vector") and not rule.structured_rhs:
+                        rhs = mask_rhs_columns(fixed.vector, masks[index])
+                        fixed = replace(
+                            fixed, vector=kernels.where(masks[index], rhs_entries(rhs), 0)
+                        )
+                    pullback = self.saved.invoke(
+                        rule,
+                        query,
+                        fixed,
+                        (result, bar),
+                        held,
+                        index,
+                        path,
+                        rules_used=rules_used,
+                        direction=direction,
                     )
-                    terms = [
-                        kernels.real(kernels.sum(kernels.conj(c) * v))
-                        for c, v in zip(components(bar), components(change), strict=True)
-                        if differentiable(c)
-                    ]
-                    scalars.append(sum(terms[1:], terms[0]))
-                    permissions.append((rule, ()))
-                    continue
-                recomputed = ()
-                if rule.differentiates_forms and not self.second:
-                    fixed = query
-                    n = len(goal.operator.values)
-                    args = (*[moving.get(v, v) for v in actuals[:n]], *actuals[n:])
-                    result, recomputed = self.saved.recompute(builder, goal, args)
-                else:
-                    fixed = query if rule.via else self.saved.query(query, held)
-                if hasattr(fixed, "vector") and not rule.structured_rhs:
-                    rhs = mask_rhs_columns(fixed.vector, masks[index])
-                    fixed = replace(fixed, vector=kernels.where(masks[index], rhs_entries(rhs), 0))
-                pullback = self.saved.invoke(
-                    rule,
-                    query,
-                    fixed,
-                    (result, bar),
-                    held,
-                    index,
-                    rules_used=rules_used,
-                    direction=direction,
-                )
-                terms = []
-                if pullback.scalar is not None and (
-                    not self.restricted
-                    or any(v in moving for v in actuals[: len(goal.operator.values)])
-                ):
-                    terms.append(pullback.scalar(variable.operator))
-                for name, weight in pullback.arguments.items():
-                    argument = getattr(variable, name)
-                    if self.restricted and argument is getattr(query, name):
-                        continue
-                    if callable(weight):
-                        terms.append(weight(argument))
-                    elif isinstance(argument, TensorNetwork):
-                        source = getattr(query, name)
-                        fixed_source = self.saved._fixed_parts(source, held)
-                        if name == "vector":
-                            source = mask_rhs_columns(source, masks[index])
-                            argument = mask_rhs_columns(argument, masks[index])
-                        terms.append(
-                            network_entries_pairing(source, weight, fixed=fixed_source)(argument)
-                        )
-                    elif isinstance(argument, Operator) or differentiable(argument):
-                        if isinstance(argument, Operator):
-                            source = self.saved._fixed(getattr(query, name), held)
-                            argument = rhs_entry_variation(source, argument)
-                        if name == "vector":
-                            argument = kernels.where(masks[index], argument, 0)
-                        terms.append(kernels.real(kernels.sum(kernels.conj(weight) * argument)))
-                scalars.append(
-                    sum(terms[1:], terms[0]) if terms else kernels.constant(value=0, dtype="real")
-                )
-                permissions.append((rule, recomputed))
+                    terms = []
+                    if pullback.scalar is not None and (
+                        not self.restricted
+                        or any(v in moving for v in actuals[: len(goal.operator.values)])
+                    ):
+                        terms.append(pullback.scalar(variable.operator))
+                    for name, weight in pullback.arguments.items():
+                        argument = getattr(variable, name)
+                        if self.restricted and argument is getattr(query, name):
+                            continue
+                        if callable(weight):
+                            terms.append(weight(argument))
+                        elif isinstance(argument, TensorNetwork):
+                            source = getattr(query, name)
+                            fixed_source = self.saved._fixed_parts(source, held)
+                            if name == "vector":
+                                source = mask_rhs_columns(source, masks[index])
+                                argument = mask_rhs_columns(argument, masks[index])
+                            terms.append(
+                                network_entries_pairing(source, weight, fixed=fixed_source)(
+                                    argument
+                                )
+                            )
+                        elif isinstance(argument, Operator) or differentiable(argument):
+                            if isinstance(argument, Operator):
+                                source = self.saved._fixed(getattr(query, name), held)
+                                argument = rhs_entry_variation(source, argument)
+                            if name == "vector":
+                                argument = kernels.where(masks[index], argument, 0)
+                            terms.append(kernels.real(kernels.sum(kernels.conj(weight) * argument)))
+                    allowed.update(recomputed)
+                    return (
+                        sum(terms[1:], terms[0])
+                        if terms
+                        else kernels.constant(value=0, dtype="real")
+                    )
+
+                scalars.append(self.saved.expression(index, held, leaf, result, bar))
+                permissions.append((applied[0] if applied else None, allowed))
         primals = self.program.results[: self.count]
         if not builder.holes:
             return self._checked(

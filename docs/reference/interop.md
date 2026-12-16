@@ -248,6 +248,18 @@ exact rational arithmetic.
 | [`ColumnBounds`](#structax.interop.lean.ColumnBounds), [`ProductBound`](#structax.interop.lean.ProductBound) | The exact bounds for one solve column or one diagonal product |
 | [`Enclosure`](#structax.interop.lean.Enclosure) | One quantity of a bound: its exact value, lower bound and upper bound, apart from the threshold of a test |
 
+Budgets derive evidence for composite matrices from that of their parts, and enclose the
+errors of a returned solution. They evaluate theorems of the Lean library in exact
+arithmetic without running Lean or checking a program. See
+[evidence for composite matrices](../concepts/lean-proofs.md#evidence-for-composite-matrices).
+
+| Symbol | Role |
+|---|---|
+| [`Budget`](#structax.interop.lean.Budget) | Norm, stability and error evidence of one matrix, with a rule for each way to combine matrices |
+| [`NormBounds`](#structax.interop.lean.NormBounds), [`StabilityBounds`](#structax.interop.lean.StabilityBounds) | Both sides of the norm, and lower bounds that control the inverse |
+| [`SolveErrors`](#structax.interop.lean.SolveErrors) | The residual, forward error and backward error of one column, from both sides |
+| [`Verdict`](#structax.interop.lean.Verdict) | The comparison of an enclosure with a tolerance: pass, fail or unresolved |
+
 Experimental selection under a proof requirement searches for the cheapest program
 whose selected outputs meet the contracts above.
 
@@ -298,6 +310,32 @@ for the exact inequalities.
       show_root_full_path: false
 
 ::: structax.interop.lean.Enclosure
+    options:
+      heading_level: 3
+      show_root_full_path: false
+
+::: structax.interop.lean.Budget
+    options:
+      heading_level: 3
+      show_root_full_path: false
+      members: [diagonal, dense, low_rank, block_diagonal, kronecker, kronecker_sum, observe, solve_errors, leaves, entries]
+
+::: structax.interop.lean.NormBounds
+    options:
+      heading_level: 3
+      show_root_full_path: false
+
+::: structax.interop.lean.StabilityBounds
+    options:
+      heading_level: 3
+      show_root_full_path: false
+
+::: structax.interop.lean.SolveErrors
+    options:
+      heading_level: 3
+      show_root_full_path: false
+
+::: structax.interop.lean.Verdict
     options:
       heading_level: 3
       show_root_full_path: false

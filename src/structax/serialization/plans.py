@@ -150,10 +150,14 @@ def _plan_symbols(rules, codecs):
     Shapes and rules are trusted local objects, referenced by stable names.
     """
     from ..egraph.operator_egraph import collect_literal_sum
+    from ..planner.scalar import scalar_arithmetic
     from ..rules import forms
     from .records import PLAN_TYPES
 
-    symbols = {"rule:builtin:collect_literal_sum": collect_literal_sum}
+    symbols = {
+        "rule:builtin:collect_literal_sum": collect_literal_sum,
+        "rule:builtin:scalar_arithmetic": scalar_arithmetic,
+    }
     for kind in (*PLAN_TYPES, *codecs.builtin, *codecs.plan_types):
         symbols[_type_name(kind)] = kind
     for form in forms.CHECKPOINT_FORMS:

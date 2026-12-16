@@ -171,6 +171,18 @@ class Sum(Operator):
         )
 
     def norm_bounds(self):
+        """Bound a shifted Gram from its entries, or a sum by the triangle inequality.
+
+        Coercivity constants of the Hermitian parts add
+        (`Structax.ErrorBounds.Stability.add_coercive`). The form of a Gram is a squared
+        length (`Structax.ErrorBounds.Stability.gram_form`), so D + U Uᴴ keeps the
+        constant of D (`Structax.ErrorBounds.Stability.lowrank_coercive`) and its norm is
+        at most ‖D‖ + ‖U‖² (`Structax.ErrorBounds.Stability.lowrank_norm_le`). The singular
+        values of an indefinite D do not survive this update
+        (`Structax.ErrorBounds.Stability.lowrank_stable_alone`). For A ⊗ I + I ⊗ B the
+        constants add (`Structax.ErrorBounds.Stability.kron_sum_coercive`), as do the
+        upper norm bounds (`Structax.ErrorBounds.Stability.kron_sum_norm_le`).
+        """
         # For I + Xᴴ D X a diagonal entry can be read without forming the Gram.
         if len(self.terms) == 2 and all(type(w) is int and w == 1 for w in self.weights):
             for unit, update in (self.terms, self.terms[::-1]):
@@ -281,6 +293,12 @@ class Product(Operator):
         return promote_dtypes(*(part.dtype for part in self.factors))
 
     def norm_bounds(self):
+        """Bound a Gram from its factor. Other products have only an upper endpoint here.
+
+        A lower bound on ‖B‖ carries over to A B only with the smallest singular value of A
+        (`Structax.ErrorBounds.Stability.comp_norm_ge`). Lower bounds on the smallest
+        singular values multiply (`Structax.ErrorBounds.Stability.comp_stable`).
+        """
         # For U Uᴴ, test U and Uᴴ on coordinate vectors and U on the
         # normalized all-ones vector. Each squared length bounds ‖U‖₂²
         # from below, without forming either Gram matrix.
@@ -369,7 +387,14 @@ class Kronecker(Operator):
         return promote_dtypes(*(part.dtype for part in self.factors))
 
     def norm_bounds(self):
-        # Singular values of a Kronecker product are pairwise products.
+        """Norms multiply, since the singular values are the pairwise products.
+
+        `Structax.ErrorBounds.Stability.kron_norm` proves it for the 2-norm, and
+        `Structax.ErrorBounds.Stability.kron_stable` for the smallest singular values.
+        Coercivity constants multiply for Hermitian factors
+        (`Structax.ErrorBounds.Stability.kron_coercive`) and not in general
+        (`Structax.ErrorBounds.Stability.kron_coercive_alone`).
+        """
         return _combined_norm_bounds(
             self.factors,
             self.dtype,
@@ -517,6 +542,15 @@ class BlockDiagonal(Operator):
         return promote_dtypes(*(part.dtype for part in self.blocks))
 
     def norm_bounds(self):
+        """The largest endpoint of the blocks, on each side.
+
+        A bound for all blocks bounds the whole
+        (`Structax.ErrorBounds.Stability.block_norm_le`), which attains the norm of each
+        block (`Structax.ErrorBounds.Stability.block_norm_ge`).
+        `Structax.ErrorBounds.Composition.block_enclosure` combines the two. The smallest
+        singular value and the smallest coercivity constant of the blocks also hold for the
+        whole (`Structax.ErrorBounds.Stability.block_stable` and `block_coercive`).
+        """
         return _combined_norm_bounds(self.blocks, self.dtype, _max_bound, _max_bound)
 
     def norm_bound(self):

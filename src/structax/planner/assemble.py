@@ -19,14 +19,17 @@ from ..queries import (
     LeastSquares,
     Norm,
     QuadraticForm,
+    ScalarExpression,
     action_shape,
     promoted_working_dtype,
+    scalar_terms,
 )
 from ..result import Status
 from ..rules import forms, infer
 from ..rules.core import Rule
 from .goals import Candidate, Form, Goal, GoalGraph, answer_call, make_query, operand, query_leaves
 from .internal_queries import JointQuery, RightHandSideEntries
+from .scalar import measurements, scalar_arithmetic
 from .structure import InputLayout, bind_inputs, input_slots, separate_inputs
 
 
@@ -53,7 +56,9 @@ class Assembled:
     forms: dict
     requested_forms: frozenset[Form]
     checks: tuple[Instruction, ...]
-    held: tuple[dict[tuple[Rule, ...], tuple[Candidate, dict[str, int]]], ...] = field(default=())
+    held: tuple[dict[tuple[Rule | int, ...], tuple[Candidate, dict[str, int]]], ...] = field(
+        default=()
+    )
     working: "Assembled | None" = field(default=None, repr=False, compare=False)
 
     def witnesses(self):
@@ -382,7 +387,10 @@ class Fragments:
             query = make_query(goal, actuals)
             statuses = tuple(
                 dict.fromkeys(
-                    code for op in operators_in(query.operator) for code in op.stored_statuses
+                    code
+                    for term in scalar_terms(query)
+                    for op in operators_in(term.operator)
+                    for code in op.stored_statuses
                 )
             )
             if statuses:
@@ -480,9 +488,17 @@ class Fragments:
                     results.append(self.builder.result(value))
                 indices[name] = positions[value]
             records[path] = candidate, indices
-            if goal.query in delegating:
+            if goal.query is ScalarExpression:
+                for i, child in enumerate(make_query(goal, args).children):
+                    subgoal, actuals = answer_call(child, self.graph.structure.backend)
+                    visit(subgoal, actuals, (*path, i), ancestors | {key}, records)
+            elif goal.query in delegating:
                 query = make_query(goal, args)
-                kinds = (path[-1].kind,) if path else sorted(delegating[goal.query])
+                kinds = (
+                    (path[-1].kind,)
+                    if path and isinstance(path[-1], Rule)
+                    else sorted(delegating[goal.query])
+                )
                 for kind in kinds:
                     try:
                         rule = self.graph.rules.differential(kind, query, producer=candidate.rule)
@@ -791,8 +807,15 @@ class Fragments:
         result = candidate.result
         if isinstance(result, Output):
             values = tuple(resolve(v) for v in components(result.value))
+            if candidate.rule is scalar_arithmetic:
+                children = [
+                    self.calls[self.choice[g], tuple(bound[v] for v in args)]
+                    for g, args, *_ in candidate.holes
+                ]
+                diagnostics = measurements(make_query(candidate.goal, actuals), children)
+            else:
+                diagnostics = tuple((n, resolve(v)) for n, v in result.diagnostics)
             value = values if isinstance(result.value, tuple) else values[0]
-            diagnostics = tuple((n, resolve(v)) for n, v in result.diagnostics)
             if forwarded:
                 diagnostics = tuple((forwarded | dict(diagnostics)).items())
             columns = ()

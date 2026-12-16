@@ -254,6 +254,16 @@ be inferred. Keep arrays out of layout metadata.
   enters through its frozen `read` and `budget`. Each checked output emits and
   audits its `tight` theorem beside `bounded`. State whether a perturbation
   applies to the composed coefficient or to one of its shared factors.
+* **Error algebra.** `ErrorBounds.Stability`, `ErrorBounds.TwoSided` and
+  `ErrorBounds.Composition` add to the frozen `ErrorBounds` modules and change none of
+  them. Keep `NormBounds` apart from `MinSingular` and `Coercivity`, and from
+  `StabilityBounds` in Python. A lower norm bound may enter only the denominator of a
+  backward error or another norm bound. A rule of `interop.lean._budgets` evaluates one of
+  these laws on the evidence of its operands. It reads no entry of the composite, and it
+  returns no stability evidence when a premise is missing. Add a Lean counterexample for each
+  premise that a rule refuses to drop. Rules are structures and definitions, since a new
+  syntax tree would need an interpreter outside `Structax.IR`. A budget binds no program. A
+  checker that uses one still has to establish the program, its operands and its status.
 * **One status lowering.** `interop.lean._status` lowers the initial status,
   pointwise joins and scalar reduction for the diagonal and Woodbury
   checkers. Each checker names only its observation sites. Static arguments

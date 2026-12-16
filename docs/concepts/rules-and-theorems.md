@@ -1,9 +1,9 @@
 # Rules and theorems
 
-Structax has 957 default rules. The 6 automatic
+Structax has 958 default rules. The 6 automatic
 preconditioner proposals are numerical heuristics. The remaining rules cite
-Lean 4 theorems. Of these, 943 cite one of the
-709 theorems in the Structax library under `lean/`, and 8 cite
+Lean 4 theorems. Of these, 944 cite one of the
+760 theorems in the Structax library under `lean/`, and 8 cite
 Mathlib directly. These are reference counts. A lemma may assume the
 property the implementation needs. The library has no `sorry` and
 no new axioms. See
@@ -17,7 +17,7 @@ This page is generated from `structax.default_rules` and the Lean library.
 | `preconditioner` | 6 | Proposes an approximation whose inverse must have an exact plan |
 | `rewrite` | 31 | Offers an equal expression to choose from |
 | `factorization` | 122 | Computes an equal operator of a named form |
-| `reduction` | 453 | Answers a query from smaller queries |
+| `reduction` | 454 | Answers a query from smaller queries |
 | `fact` | 139 | Infers a property |
 | `derivative` | 96 | Gives the cotangent of a query |
 | `tangent` | 93 | Gives the tangent of a query |
@@ -46,7 +46,7 @@ This page is generated from `structax.default_rules` and the Lean library.
 | `Structax.Derivatives` | 26 |
 | `Structax.Diagonal` | 2 |
 | `Structax.Displacement` | 8 |
-| `Structax.ErrorBounds` | 9 |
+| `Structax.ErrorBounds` | 60 |
 | `Structax.Estimators` | 4 |
 | `Structax.ExpClosures` | 10 |
 | `Structax.FactorUpdates` | 4 |
@@ -1441,6 +1441,12 @@ This page is generated from `structax.default_rules` and the Lean library.
 | Rule | Kind | Statement | Lean theorem |
 |---|---|---|---|
 | `sample_precision` | reduction | If b has covariance P, then x = P⁻¹ b has covariance P⁻¹ for positive definite P. | `Structax.SamplingLsq.perturb_and_map` |
+
+## `structax.generic.scalar`
+
+| Rule | Kind | Statement | Lean theorem |
+|---|---|---|---|
+| `logdet_ratio` | reduction | For B = L Lᴴ positive definite and W = L⁻¹ U, log det(B + U Uᴴ) − log det B = log det(I + Wᴴ W). | `Structax.Updates.logdet_update` |
 
 ## `structax.generic.schur`
 
