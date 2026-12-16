@@ -370,6 +370,9 @@ REQUIRED = {
         ),
         (BOUNDS, "test_bound_coverage_records_emission_and_per_root_gaps"),
         (BOUNDS, "test_solve_and_product_implications"),
+        (BOUNDS, "test_error_algebra_examples"),
+        (BOUNDS, "test_error_algebra_rejects_exchanged_or_missing_premises"),
+        (BOUNDS, "test_error_algebra_uses_only_standard_axioms"),
         (BOUNDS, "test_shared_bounds_require_identical_operands_and_output"),
         (BOUNDS, "test_diagonal_product_keeps_multiplicity_in_the_original_system"),
         *(

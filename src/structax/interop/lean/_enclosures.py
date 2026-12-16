@@ -6,9 +6,21 @@ converted to an `Enclosure`.
 """
 
 from dataclasses import dataclass
+from enum import StrEnum
 from fractions import Fraction
 
 from ._guarantees import TcbTier
+
+
+class Verdict(StrEnum):
+    """What an enclosure says about a tolerance. An open question is an answer too."""
+
+    PASS = "pass"
+    """The upper bound is within the tolerance."""
+    FAIL = "fail"
+    """The lower bound exceeds the tolerance, so the quantity does as well."""
+    UNRESOLVED = "unresolved"
+    """The enclosure admits values on both sides of the tolerance."""
 
 
 @dataclass(frozen=True, slots=True, kw_only=True)
@@ -42,3 +54,20 @@ class Enclosure:
             raise ValueError("A threshold alone does not enclose a quantity")
         if known != sorted(known):
             raise ValueError("Expected lower <= exact <= upper")
+
+    def decide(self, tolerance: Fraction) -> Verdict:
+        """Compare the quantity with a tolerance, in exact arithmetic.
+
+        A missing side never decides. The theorem
+        `Structax.ErrorBounds.TwoSided.unresolved_iff` states that an unresolved
+        enclosure really contains values that pass and values that fail.
+        """
+        if not isinstance(tolerance, Fraction):
+            raise TypeError(f"tolerance must be a Fraction, not {type(tolerance).__name__}")
+        upper = self.upper if self.exact is None else self.exact
+        lower = self.lower if self.exact is None else self.exact
+        if upper is not None and upper <= tolerance:
+            return Verdict.PASS
+        if lower is not None and lower > tolerance:
+            return Verdict.FAIL
+        return Verdict.UNRESOLVED

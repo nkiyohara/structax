@@ -1,5 +1,6 @@
 """Exercise Lean implications, exact witnesses and their links to the selected SSA."""
 
+import re
 import subprocess
 from fractions import Fraction
 from pathlib import Path
@@ -415,3 +416,134 @@ def test_row_wise_example(lean_library, monkeypatch):
     scope = {}
     exec(compile(example, str(page), "exec"), scope)
     assert scope["bound"].forward_squared > scope["bound"].forward_squared_exact > 0
+
+
+ALGEBRA = tuple(
+    f"Structax.ErrorBounds.{module}." for module in ("Composition", "Stability", "TwoSided")
+)
+
+# Each entry pairs an accepted term with one that drops or exchanges a premise.
+ALGEBRA_PREMISES = {
+    "norm for stability": (
+        "‖y - x‖ ≤ 1 / S.lower * ‖b - A y‖",
+        "forward_upper hx S hS le_rfl",
+        "forward_upper hx N hN le_rfl",
+        r"NormBounds A.*MinSingular A",
+    ),
+    "missing positivity": (
+        "‖y - x‖ ≤ 1 / S.lower * ‖b - A y‖",
+        "forward_upper hx S hS le_rfl",
+        "forward_upper hx S S.nonneg le_rfl",
+        r"0 ≤ S\.lower.*0 < S\.lower",
+    ),
+    "coercivity for singular values": (
+        "‖y - x‖ ≤ 1 / C.lower * ‖b - A y‖",
+        "forward_upper hx (coercivityToStability C hC.le) hC le_rfl",
+        "forward_upper hx C hC le_rfl",
+        r"Coercivity A.*MinSingular A",
+    ),
+    "another operator": (
+        "‖y - x‖ ≤ 1 / S.lower * ‖b - A y‖",
+        "forward_upper hx S hS le_rfl",
+        "forward_upper (A := A) hx T hS le_rfl",
+        r"MinSingular B.*MinSingular A",
+    ),
+    "upper scale for the upper side": (
+        "backwardError A b y ≤ ‖b - A y‖ / (N.lower * ‖y‖ + ‖b‖)",
+        "(backward_enclosure N (norm_nonneg y) ⟨le_rfl, le_rfl⟩ ⟨le_rfl, le_rfl⟩ "
+        "⟨le_rfl, le_rfl⟩ hD).2",
+        "(backward_enclosure N (norm_nonneg y) ⟨le_rfl, le_rfl⟩ ⟨le_rfl, le_rfl⟩ "
+        "⟨le_rfl, le_rfl⟩ hD).1",
+        r"mismatch",
+    ),
+    "update without coercivity": (
+        "Coercivity (A + U ∘L U.adjoint)",
+        "lowRankCoercivity C U",
+        "lowRankCoercivity S U",
+        r"MinSingular A.*Coercivity",
+    ),
+    "asymmetric Kronecker factors": (
+        "Coercivity (op (K ⊗ₖ K))",
+        "kronCoercivity hK hK D D hP hP",
+        "kronCoercivity (A := K) (B := K) D D hP hP",
+        r"Coercivity \(op K\).*IsHermitian",
+    ),
+}
+
+
+def _algebra_source(position):
+    """One definition per line group, with the same hypotheses for every term."""
+    source = """import Structax
+open Structax.ErrorBounds Stability TwoSided Composition Matrix
+open scoped Kronecker
+variable {E : Type*} [NormedAddCommGroup E] [InnerProductSpace ℝ E] [CompleteSpace E]
+variable {A B U : E →L[ℝ] E} {x y b : E} {K : Matrix (Fin 2) (Fin 2) ℝ}
+set_option linter.unusedVariables false
+"""
+    lines = {}
+    for name, (statement, *terms, _) in ALGEBRA_PREMISES.items():
+        source += f"""noncomputable example (hx : A x = b) (N : NormBounds A) (hN : 0 < N.lower)
+    (S : MinSingular A) (hS : 0 < S.lower) (T : MinSingular B) (C : Coercivity A)
+    (hC : 0 < C.lower) (hD : 0 < N.lower * ‖y‖ + ‖b‖) (D : Coercivity (op K))
+    (hP : 0 ≤ D.lower) (hK : K.IsHermitian) :
+    {statement} :=
+  {terms[position]}
+"""
+        lines[name] = source.count("\n")
+    return source, lines
+
+
+def _compile(source, path):
+    path.write_text(source, encoding="utf-8")
+    return subprocess.run(
+        ["lake", "env", "lean", str(path)], cwd=ROOT, text=True, capture_output=True, timeout=180
+    )
+
+
+@pytest.mark.slow
+def test_error_algebra_examples(lean_library):
+    source = ROOT.parent / "tests/fixtures/proofs/ErrorAlgebra.lean"
+    check = subprocess.run(
+        ["lake", "env", "lean", "-DwarningAsError=true", str(source)],
+        cwd=ROOT,
+        text=True,
+        capture_output=True,
+        timeout=180,
+    )
+    assert check.returncode == 0, check.stdout + check.stderr
+    assert not check.stderr and not check.stdout
+
+
+@pytest.mark.slow
+def test_error_algebra_rejects_exchanged_or_missing_premises(lean_library, tmp_path):
+    accepted = _compile(_algebra_source(0)[0], tmp_path / "Accepted.lean")
+    assert accepted.returncode == 0 and not accepted.stdout, accepted.stdout
+    source, lines = _algebra_source(1)
+    rejected = _compile(source, tmp_path / "Rejected.lean")
+    assert rejected.returncode == 1
+    errors = {
+        int(line): text
+        for line, text in re.findall(
+            r"Rejected\.lean:(\d+):\d+: error:(.*?)(?=\n\S*Rejected\.lean:|\Z)",
+            rejected.stdout,
+            re.S,
+        )
+    }
+    assert set(errors) == set(lines.values()), rejected.stdout
+    for name, line in lines.items():
+        assert re.search(ALGEBRA_PREMISES[name][3], errors[line], re.S | re.I), (name, errors[line])
+
+
+@pytest.mark.slow
+def test_error_algebra_uses_only_standard_axioms(lean_library, tmp_path):
+    names = sorted(name for name in lean.theorems(ROOT) if name.startswith(ALGEBRA))
+    for module in ALGEBRA:
+        assert any(name.startswith(module) for name in names), module
+    # The frozen statements stay part of the same audit.
+    names += ["Structax.CheckedSolve.bounds_of_solve", "Structax.CheckedProduct.bounds_of_product"]
+    imports = "import Structax\nimport Lean\n"
+    audit = _compile(imports + _checked._audit(*names), tmp_path / "Audit.lean")
+    assert audit.returncode == 0 and not audit.stdout, audit.stdout + audit.stderr
+    gap = "theorem gap : (1 : Nat) = 2 := sorry\n"
+    audit = _compile(imports + gap + _checked._audit("gap"), tmp_path / "Gap.lean")
+    assert audit.returncode == 1 and "unexpected dependency sorryAx" in audit.stdout

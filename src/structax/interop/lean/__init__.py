@@ -30,7 +30,12 @@ not proved correct in floating point. Each one is listed in `Proof.numerical_spe
 with its statement and literature reference, and its answer is guarded at run time by
 the residual and status checks that `Result.status` reports.
 
-`check`, `plan`, `Checked`, `VerifiedPlan`, `Enclosure`, the entry points for one kind of
+`Budget` derives norm, stability and error evidence for composite matrices from the
+evidence of their parts, and encloses the errors of a returned solution from both sides.
+It evaluates theorems of the Lean library on arrays. It binds no program and satisfies no
+request of `check` or `plan`.
+
+`check`, `plan`, `Checked`, `VerifiedPlan`, `Enclosure`, `Budget`, the entry points for one kind of
 query, the typed SSA they check and the `structax.lean.evidence` record format are
 experimental. Their scope, signatures and formats may change.
 """
@@ -54,6 +59,7 @@ from ...planner.verification import VerificationAttempt, VerificationError, Veri
 from ...queries import Apply
 from ...rules import Rule
 from ._bounds import ColumnBounds, ProductBound, VerifiedRun
+from ._budgets import Budget, NormBounds, SolveErrors, StabilityBounds
 from ._certificates import emit_certificates
 from ._checked import _audit
 from ._checked import bound_obligations as _bound_obligations
@@ -66,7 +72,7 @@ from ._compat import (
     CheckedWoodburySolve,
 )
 from ._dispatch import Checked, check
-from ._enclosures import Enclosure
+from ._enclosures import Enclosure, Verdict
 from ._guarantees import Guarantee, TcbTier
 from ._index import theorems
 from ._manifest import (
@@ -527,6 +533,7 @@ example (d b : ℝ) :
 
 __all__ = [
     "BoundObligation",
+    "Budget",
     "Certificate",
     "CertificateGap",
     "CertificateStep",
@@ -544,13 +551,17 @@ __all__ = [
     "Coverage",
     "Enclosure",
     "Guarantee",
+    "NormBounds",
     "NumericalSpec",
     "Obligation",
     "Premise",
     "Proof",
+    "SolveErrors",
+    "StabilityBounds",
     "TcbTier",
     "UnvalidatedStep",
     "Validation",
+    "Verdict",
     "VerificationAttempt",
     "VerificationError",
     "VerificationReport",
