@@ -688,6 +688,7 @@ def _spectrum(a):
 def add_bccb(a: Sum):
     """Sums of matching periodic grids and scalar identities add their lag blocks."""
     lags, magnitude = lag_sum(a)
+    result: BCCB
     if any(isinstance(term, BlockCirculant) for term in a.terms):
         result = SummedBlockCirculant(lags, magnitude)
     else:
