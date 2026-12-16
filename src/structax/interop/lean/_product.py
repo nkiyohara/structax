@@ -226,6 +226,6 @@ theorem bounded : Bounds query program status := bounds_of_product checked
 
 theorem tight :
     Structax.TightDiagonalBounds.ProductBounds query program.read program.budget status :=
-  Structax.TightDiagonalBounds.of_product checked
+  by with_reducible exact Structax.TightDiagonalBounds.of_product checked
 """
 )

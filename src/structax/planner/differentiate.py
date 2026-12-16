@@ -3,6 +3,7 @@
 from dataclasses import dataclass
 from fractions import Fraction
 from numbers import Integral
+from typing import Any
 
 from ..backends import canonical_dtype
 from ..errors import PlanningError, SearchBudgetExceeded, Unsupported
@@ -11,9 +12,9 @@ from ..ir.layout import InputSlot, input_slots
 from ..ir.program import column_loops
 from ..ir.trace import target_time
 from ..kernels.cost import JointCost
-from .assemble import exceeds_work_limits, resource_limit_error
+from .assemble import Assembled, exceeds_work_limits, resource_limit_error
 from .differential import differentiable
-from .extract import _number, feasible_candidates
+from .extract import exact_number, feasible_candidates
 from .pullback import Reverse
 
 
@@ -280,7 +281,7 @@ def builder_objective(layout, names, selected, paths, dependencies):
     return Objective("joint", tuple(origins), selected, names)
 
 
-def joint_cost(candidate, backend, selected):
+def joint_cost(candidate: Assembled, backend: Any, selected: tuple[int, ...]) -> JointCost:
     """Charge one selected reverse pass and the retained forward program together."""
     graph = candidate.graph
     limits = graph.limits
@@ -302,8 +303,8 @@ def joint_cost(candidate, backend, selected):
     return JointCost(selected, forward.work, backward, seconds)
 
 
-def joint_score(cost):
-    return cost.seconds if cost.seconds is not None else _number(cost.total.flops)
+def joint_score(cost: JointCost) -> int | Fraction:
+    return cost.seconds if cost.seconds is not None else exact_number(cost.total.flops)
 
 
 def joint(graph, backend, selected):
