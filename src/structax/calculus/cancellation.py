@@ -37,7 +37,7 @@ from ..operators import (
 )
 from ..operators.helpers import weight_value
 from ..operators.positive_scalars import PositiveScalar, checked_positive
-from ..properties import hermitian, positive_definite, positive_semidefinite
+from ..properties import hermitian, normal, positive_definite, positive_semidefinite
 from ..queries import apply, dense_entries, diagonal, eigvals, entries, working_precision
 from ..rules.core import properties_of
 from ..rules.forms import blockwise, congruence, eigen
@@ -147,9 +147,14 @@ def resolved_products(a: Operator) -> Array:
     Each row counts with its diagonal entry, or with the sizes of all entries where that is
     zero or where A is a product. A subnormal entry far from the diagonal of a covariance
     matrix is then harmless, but a row that holds nothing else is not. Products are formed in
-    some order, so the products from the left count as well."""
-    found = []
-    for size, error in (*map(_row_sizes, _chains(a)), _rows(a)):
+    some order, so the products from the left count as well. No factor is formed beyond the
+    limit on dense entries."""
+    limit, found = current().dense_entry_limit, []
+    room = float("inf") if limit is None else limit
+    for size, error in (
+        *(_row_sizes(chain, None, room) for chain in _chains(a)),
+        _rows(a, None, room),
+    ):
         known = kernels.eq(error, 0) | (size > error) | kernels.eq(size, float("inf"))
         found.append(kernels.all(known))
     return reduce(kernels.logical_and, found)
@@ -174,7 +179,7 @@ def _chains(a):
     return alone + [a.factors[:stop] for stop in range(2, len(a.factors))]
 
 
-def _row_sizes(factors, vector: Any = None, room: float = float("inf")):
+def _row_sizes(factors, vector, room):
     """The product of |A₁| |A₂| … with nonnegative columns, or with ones, and a bound on the
     error of its products. No factor is formed that is larger than the product."""
     room = min(room, int(factors[0].shape[0]) ** 2)
@@ -190,7 +195,7 @@ def _row_sizes(factors, vector: Any = None, room: float = float("inf")):
     return vector
 
 
-def _rows(a, vector: Any = None, room: float = float("inf")):
+def _rows(a, vector, room):
     """The product of |A| with such columns, or the size of each row of A without them."""
     if isinstance(a, Factored):
         return _rows(a.operator, vector, room)
@@ -221,11 +226,16 @@ def _rows(a, vector: Any = None, room: float = float("inf")):
         return _entry_rows(a.in_orientation(a.matrix), vector)
     if (stored := _coordinates(a)) is not None:
         return _coordinate_rows(a, stored, vector)
-    bounded = isinstance(a, (Leaf, Inverse)) and positive_semidefinite in properties_of(a)
+    # A normal matrix with a root is semidefinite up to its phase, but a factor may not be.
+    known = normal if vector is None else positive_semidefinite
+    inverted = isinstance(a, Inverse)
+    bounded = (inverted or isinstance(a, Leaf)) and (
+        known in properties_of(a) or inverted and known in properties_of(a.operand)
+    )
     if not bounded and int(a.shape[0]) * int(a.shape[1]) <= room:
         values, error = _formed_entries(a, room)
         return _entry_rows(values, vector, error)
-    rows = _inverse_rows(a, room) if isinstance(a, Inverse) else _leaf_rows(a)
+    rows = _inverse_rows(a, room) if inverted else _leaf_rows(a)
     if vector is None:
         return rows
     if not bounded:
@@ -254,33 +264,40 @@ def _diagonal_first(main, rows):
 
 
 def _coordinates(a):
-    """The rows, columns and values that a sparse matrix or a choice of rows stores."""
-    if hasattr(a, "to_sparse"):
-        a = a.to_sparse()
+    """The rows, columns and values that a sparse matrix or a choice of rows stores, and
+    whether coordinates can repeat."""
     if isinstance(a, Sparse):
-        found = [(*a.checked_coordinates(), a.values)]
+        found = [(*a.checked_coordinates(), a.values, True)]
+    elif hasattr(a, "coalesce"):
+        places = range(len(a.rows)) if a.coalesce is None else a.coalesce
+        rows, cols = (
+            kernels.constant(a.values, value=tuple(part[i] for i in places), dtype="index")
+            for part in (a.rows, a.cols)
+        )
+        found = [(rows, cols, a.values, a.coalesce is not None)]
     elif isinstance(a, (Permutation, Selection)):
         indices = a.checked_indices()
         ones = kernels.ones(indices.shape, dtype=np.finfo(_inexact(a.dtype)).dtype, like=indices)
-        found = [(kernels.arange(indices, n=int(indices.shape[0])), indices, ones)]
+        found = [(kernels.arange(indices, n=int(indices.shape[0])), indices, ones, False)]
     elif isinstance(a, Banded):
         found = []
         for offset, band in zip(a.offsets, a.bands, strict=True):
             along = kernels.arange(band, n=int(band.shape[0]))
-            found.append((along + max(-offset, 0), along + max(offset, 0), band))
+            found.append((along + max(-offset, 0), along + max(offset, 0), band, False))
     else:
         return None
     if a.orientation in ("transpose", "adjoint"):
-        return [(cols, rows, values) for rows, cols, values in found]
+        return [(cols, rows, *rest) for rows, cols, *rest in found]
     return found
 
 
 def _coordinate_rows(a, stored, vector):
-    """The row sizes of a matrix from its stored entries. Repeated entries add their sizes."""
+    """The row sizes of a matrix from its stored entries."""
     count, parts, main = int(a.shape[0]), [], []
-    for rows, cols, values in stored:
-        # Repeated entries were added where the coordinates are static.
-        error = _unread(a, values) if hasattr(a, "to_sparse") else _size(values)[1]
+    for rows, cols, values, repeated in stored:
+        error = _size(values)[1]
+        if repeated and int(values.shape[0]) > 1:
+            rows, cols, values, error = _merged(rows, cols, values)
         pair = kernels.abs(values), error
         if vector is None:
             here = kernels.eq(rows, cols)
@@ -295,6 +312,45 @@ def _coordinate_rows(a, stored, vector):
     if count == int(a.shape[1]):
         total = _diagonal_first(tuple(reduce(add, x) for x in zip(*main, strict=True)), total)
     return tuple(part[:, None] for part in total)
+
+
+def _merged(rows, cols, values):
+    """Sorted coordinates, where the first entry at each place has the sum of all entries
+    there with a bound on its error, and the others are zero."""
+    order = kernels.argsort(cols)
+    order = kernels.gather(order, kernels.argsort(kernels.gather(rows, order)))
+    rows, cols, values = (kernels.gather(part, order) for part in (rows, cols, values))
+    moved = kernels.ne(rows[1:], rows[:-1]) | kernels.ne(cols[1:], cols[:-1])
+    places = kernels.pad(kernels.prefix_sum(kernels.astype(moved, dtype=rows.dtype)), before=1)
+    first = kernels.eq(kernels.pad(kernels.astype(moved, dtype=rows.dtype), before=1), 1)
+    first = first | kernels.eq(kernels.arange(rows, n=int(rows.shape[0])), 0)
+
+    def totals(part):
+        """The sum over the entries at the same place, for each entry."""
+        return kernels.gather(_gathered(part, places, int(rows.shape[0])), places)
+
+    total, error = totals(values), totals(_size(values)[1])
+    whole, split = values.dtype.kind in "iu", values.dtype.kind == "c"
+    for part in (kernels.real(values), kernels.imag(values)) if split else (values,):
+        x = kernels.astype(part, dtype=_inexact(part.dtype))
+        up, down = totals(kernels.maximum(x, 0)), totals(kernels.maximum(-x, 0))
+        if whole:
+            error = error + _integer_error(up, part.dtype) + _integer_error(-down, part.dtype)
+            continue
+        # Every partial sum lies between −down and up. It is exact if it is a multiple of the
+        # last digit of each entry and has no more digits than the precision.
+        limits, size = np.finfo(x.dtype), kernels.abs(x)
+        mantissa, _ = kernels.frexp(size)
+        power, short = _digits(x)
+        zero = kernels.eq(x, 0)
+        above = size / kernels.where(zero, size + 1, mantissa)
+        spare = kernels.where(short, 2.0 ** ((limits.nmant + 2) // 2), size * 0 + 1)
+        spare = kernels.where(power, 2.0**limits.nmant, spare)
+        ones = kernels.ones(x.shape, dtype=x.dtype, like=x)
+        rounded = totals(kernels.where(zero | (kernels.maximum(up, down) < above * spare), 0, ones))
+        bound = float(limits.eps) * totals(ones) * (up + down)
+        error = error + kernels.where(kernels.eq(rounded, 0), 0, bound)
+    return rows, cols, kernels.where(first, total, 0), kernels.where(first, error, 0)
 
 
 def _gathered(values, rows, count):

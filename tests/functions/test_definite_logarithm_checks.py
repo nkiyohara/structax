@@ -1210,6 +1210,95 @@ def test_a_root_keeps_a_scaled_covariance_with_a_subnormal_tail(route):
     np.testing.assert_allclose(result.value, 2, rtol=1e-12)
 
 
+REPEATED = {
+    "cancelled ones": ([1.0, -1.0, SMALL, 1.0], [SMALL, 1.0]),
+    "hidden": ([1.0, -1.0, SUBNORMAL, 1.0], [2.0**1000, 1.0]),
+    "rounded": ([1.0, SMALL, -1.0, 1.0], [1.0, 1.0]),
+}
+STORED = {
+    "dynamic": lambda d, order: stx.sparse(d, order, order, (2, 2)),
+    "static": lambda d, order: stx.sparsity.static_sparse(d, (0, 0, 0, 1), (0, 0, 0, 1), (2, 2)),
+}
+
+
+def repeated_entries(structure, entries, columns):
+    """A sparse matrix with three entries in its first place, times a diagonal matrix."""
+
+    def operator(entries, order, columns):
+        return STORED[structure](entries, order) @ stx.diag(columns)
+
+    return operator, np.array(entries), np.array([0, 0, 0, 1]), np.array(columns)
+
+
+@pytest.mark.parametrize("route", ROUTES)
+@pytest.mark.parametrize("promised", [True, False])
+@pytest.mark.parametrize("structure", STORED)
+@pytest.mark.parametrize("name", REPEATED)
+def test_a_root_refuses_a_row_lost_among_repeated_entries(name, structure, promised, route):
+    """The entries that cancel must not stand for the small one that is left. In the last case
+    it is lost in the sum."""
+    operator, *data = repeated_entries(structure, *REPEATED[name])
+    refused(flushed_root(route, operator, *data, promised=promised), UNRESOLVED)
+
+
+@pytest.mark.parametrize("route", ["jax", "jax jit"])
+@pytest.mark.parametrize("promised", [True, False])
+def test_a_root_refuses_a_lost_row_of_repeated_normal_numbers(promised, route):
+    operator, *data = repeated_entries("dynamic", *REPEATED["cancelled ones"])
+    refused(flushed_root(route, operator, *data, promised=promised, flush=False), UNRESOLVED)
+
+
+@pytest.mark.parametrize("route", ROUTES)
+@pytest.mark.parametrize("structure", STORED)
+def test_a_root_keeps_sums_of_repeated_entries(structure, route):
+    for entries, columns, root in (
+        ([3.3, -3.3, 0.0, 1.0], [2.0, 4.0], [0, 2]),
+        ([1.0, 2.0, 1.0, 4.0], [1.0, 1.0], [2, 2]),
+        ([1.1, -1.0, 0.7, 4.0], [4.0, 1.0], [3.2**0.5, 2]),
+        ([1.0, SUBNORMAL, 0.0, 4.0], [4.0, 1.0], [2, 2]),
+        ([2, -1, 3, 9], [1, 1], [2, 3]),
+        ([2 + 1j, 2 - 1j, 0, 9], [1, 1], [2, 3]),
+    ):
+        operator, *data = repeated_entries(structure, entries, columns)
+        result = flushed_root(route, operator, *data)
+        assert result.ok
+        np.testing.assert_allclose(result.value, root, rtol=1e-12, atol=0)
+
+
+CIRCULANTS = {
+    "alone": (lambda c: stx.sqrtm(c), 0.5),
+    "inverse": (lambda c: stx.sqrtm(stx.inv(c)), -0.5),
+}
+
+
+@pytest.mark.parametrize("size, limit", [(32, 0), (64, 100), (64, None)])
+@pytest.mark.parametrize("name", CIRCULANTS)
+def test_the_check_of_a_circulant_matrix_forms_no_matrix(name, size, limit):
+    """The plan reads the spectrum by a fast transform, and so must the check."""
+    lag = np.minimum(np.arange(size), size - np.arange(size))
+    column = np.exp(-1.0 * lag) + 4 * (lag == 0)
+    root, power = CIRCULANTS[name]
+    query = stx.diagonal(root(stx.circulant(column, stx.hermitian)))
+    with stx.use_backend("numpy"):
+        plan = stx.plan(query, limits=stx.Limits(max_dense_entries=limit))
+        result = plan.results(query)
+    assert result.ok
+    expected = np.mean(np.fft.fft(column).real ** power)
+    np.testing.assert_allclose(result.value, expected, rtol=1e-12)
+    largest = max(np.prod(v.shape, dtype=int) for i in plan._program.body for v in i.outputs)
+    assert largest <= 2 * size
+
+
+@pytest.mark.parametrize("name", ["alone", "inverse"])
+def test_the_check_of_one_circulant_matrix_stays_fast_within_a_large_limit(name):
+    column = np.r_[4.0, 1.0, np.zeros(61), 1.0]
+    query = stx.diagonal(CIRCULANTS[name][0](stx.circulant(column, stx.hermitian)))
+    with stx.use_backend("numpy"):
+        plan = stx.plan(query, limits=ROOM)
+        assert plan.results(query).ok
+    assert all(np.prod(v.shape, dtype=int) <= 128 for i in plan._program.body for v in i.outputs)
+
+
 def test_the_check_forms_no_factor_larger_than_the_product():
     """The plan stays within a limit that is far below the entries of each factor."""
     wide = np.random.default_rng(0).normal(size=(3, 40))
