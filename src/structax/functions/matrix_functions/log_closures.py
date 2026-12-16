@@ -7,6 +7,7 @@ two negative definite factors is positive definite although neither factor has o
 from dataclasses import replace
 
 from ... import kernels
+from ...calculus.cancellation import resolved_diagonal, term_scale
 from ...calculus.kronecker import kron_axes
 from ...calculus.lowrank import thin_parts
 from ...calculus.symmetry import hermitian_evidence, stored_in_full
@@ -115,8 +116,8 @@ def _trace_log(query):
 def _factorized_parts(a):
     """The parts of a positive definite A whose determinants are found separately, each
     once. The entries of a diagonal and the values of another function are known to their
-    own relative accuracy and need no factorization."""
-    if isinstance(a, AppliedFunction) or not int(a.shape[0]) or diagonal_expression(a):
+    own relative accuracy and need no factorization, but those of a sum can cancel."""
+    if isinstance(a, AppliedFunction) or not int(a.shape[0]):
         return ()
     if isinstance(a, Kronecker):
         parts = a.factors
@@ -129,7 +130,7 @@ def _factorized_parts(a):
     elif isinstance(a, Sum) and len(a.terms) == 1:
         parts = a.terms
     else:
-        return (a,)
+        return () if diagonal_expression(a) and not isinstance(a, Sum) else (a,)
     found = []
     for part in parts:
         for leaf in _factorized_parts(part):
@@ -143,7 +144,7 @@ def _definite_update(a):
 
     B^(-1/2) A B^(-1/2) is congruent to A and has the eigenvalues of I + B⁻¹ L R. Apart from
     ones, these are the eigenvalues of the small matrix I + R B⁻¹ L."""
-    parts = _update_parts(a)
+    parts = None if diagonal_expression(a) else _update_parts(a)
     if parts is None or _definite(replace(a, properties=frozenset())):
         return ()
     base, updates = parts
@@ -193,17 +194,22 @@ def _resolved_determinant(a):
     a factorization. Upper bounds on both norms give one on the condition number, which the
     direction of the smallest eigenvector cannot affect. The pivots of a factorization do
     not give one: they can all be one while the smallest eigenvalue is 4⁻ⁿ."""
+    if diagonal_expression(a):
+        return (require(resolved_diagonal(a)),)
     rounding = pivot_tolerance(a.shape[0], working_precision(a))
     parts = kron_axes(a)
     if parts is not None and not parts[3]:
         # The spectrum is read from the axes, which is cheaper than an inverse.
+        # The rounding error of each axis stays when the spectra of the axes cancel.
         values = kernels.real(ask(eigvals(a)))
-        floor = rounding * kernels.max(kernels.abs(values))
+        floor = rounding * kernels.maximum(kernels.max(kernels.abs(values)), term_scale(a))
         return require(kernels.all(kernels.isfinite(values) & (values > floor))), *values.guards
     # The bound of a sum adds those of its terms, so it also covers their cancellation.
     norm = a.norm_bound()
     if norm is None:
         norm = kernels.sum(kernels.abs(ask(diagonal(a))))
+        if isinstance(a, Sum):
+            norm = kernels.maximum(norm, term_scale(a))
     bound, inverse = _inverse_bound(a)
     resolved = kernels.all(kernels.isfinite(inverse)) & (norm * bound * rounding < 1)
     return require(resolved), *inverse.guards

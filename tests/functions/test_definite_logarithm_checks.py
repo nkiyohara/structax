@@ -220,6 +220,176 @@ def test_a_spread_null_vector_is_refused_under_jit():
     assert not np.isfinite(jax.jit(jax.grad(value))(data)).any()
 
 
+# Axes of a Kronecker sum whose spectra cancel.
+
+FLIP = np.eye(2)[::-1]
+
+
+def opposite_axes(shift, *, first=1.0, promise=PD):
+    """(M I + F) ⊕ (−M I) + s I has the eigenvalues s ± 1. The eigenvalues of the first axis
+    keep nothing of the ones beside a large M."""
+
+    def operator(data):
+        large, small = data
+        unit = jnp.eye(2, dtype=large.dtype)
+        skewed = stx.dense(large * unit + first * small, stx.hermitian)
+        level = stx.dense(-large * unit + (1 - first) * small, stx.hermitian)
+        total = stx.kron_sum(skewed, level) + shift * stx.identity(4, dtype=large.dtype)
+        return stx.assume(total, promise)
+
+    return operator
+
+
+def opposite_data(dtype, exponents):
+    size = 2.0 ** exponents[0 if np.finfo(dtype).bits == 32 else 1]
+    return jnp.asarray(size, dtype), jnp.asarray(rotated(FLIP, dtype))
+
+
+TOTAL, PARTIAL = (27, 56), (24, 53)
+
+
+def inverse_trace(a):
+    return stx.trace(stx.inv(a))
+
+
+def solution(a):
+    return stx.solve(a, jnp.arange(4, dtype=a.dtype))
+
+
+def inverse_diagonal(a):
+    return stx.diagonal(stx.inv(a))
+
+
+@pytest.mark.parametrize("shift", [1, 2], ids=["singular", "definite"])
+@pytest.mark.parametrize("dtype", DTYPES)
+def test_trace_log_refuses_axes_whose_spectra_cancel(dtype, shift):
+    """A finite answer would be 0 in place of −∞, or 4 log 2 in place of 2 log 3."""
+    data = opposite_data(dtype, TOTAL)
+    assert trace_log in stx.plan(trace_of_log(opposite_axes(shift)(data)), limits=ROOM).rules_used
+    assert_refused(opposite_axes(shift), data, UNRESOLVED)
+
+
+@pytest.mark.parametrize(
+    "sizes, first", [(TOTAL, 0.0), (PARTIAL, 1.0)], ids=["all digits", "some digits"]
+)
+@pytest.mark.parametrize("dtype", [np.float32, np.float64])
+@pytest.mark.parametrize(
+    "function",
+    [
+        inverse_trace,
+        inverse_diagonal,
+        stx.logdet,
+        stx.eigvals,
+        solution,
+        lambda a: stx.diagonal(stx.logm(a)),
+        lambda a: stx.apply(stx.logm(a), jnp.arange(4, dtype=a.dtype)),
+        lambda a: stx.trace(stx.sqrtm(a)),
+    ],
+    ids=[
+        "inverse trace",
+        "inverse diagonal",
+        "logdet",
+        "eigenvalues",
+        "solve",
+        "log diagonal",
+        "log action",
+        "root",
+    ],
+)
+def test_functions_of_a_cancelled_kronecker_sum_are_refused(function, dtype, sizes, first):
+    """The same rounding error reaches every rule that reads the spectrum of one axis."""
+    data = opposite_data(dtype, sizes)
+    operator = opposite_axes(3, first=first)
+    # With more room these form the sum, whose entries cancel exactly.
+    limits = stx.Limits() if function in (stx.logdet, solution) else ROOM
+    assert_refused(operator, data, UNRESOLVED, VIOLATED, function=function, limits=limits)
+
+
+@pytest.mark.parametrize("dtype", [np.float32, np.float64])
+def test_a_cancelled_sum_is_refused_under_weaker_promises_and_in_products(dtype):
+    data = opposite_data(dtype, TOTAL)
+    hermitian = opposite_axes(3, promise=stx.hermitian)
+    for function in (trace_of_log, inverse_trace, stx.logdet):
+        assert_refused(hermitian, data, UNRESOLVED, VIOLATED, function=function)
+
+    def one_promised_axis(data):
+        """Only one axis has a known eigenbasis, which leaves a block for each eigenvalue."""
+        large, small = data
+        unit = jnp.eye(2, dtype=dtype)
+        axes = stx.dense(large * unit + small, stx.hermitian), stored(-large * unit)
+        return stx.assume(stx.kron_sum(*axes) + 3 * stx.identity(4, dtype=dtype), PD)
+
+    assert_refused(
+        one_promised_axis, data, UNRESOLVED, VIOLATED, function=stx.logdet, limits=stx.Limits()
+    )
+    for verify in (True, False):
+        result = stx.results(stx.slogdet(one_promised_axis(data)), verify_residuals=verify)
+        refused(result, UNRESOLVED, VIOLATED)
+
+    def product(data):
+        return stx.kron(opposite_axes(3)(data), definite(jnp.eye(2, dtype=dtype) * 2))
+
+    assert_refused(product, data, UNRESOLVED)
+
+
+@pytest.mark.parametrize("function", [trace_of_log, stx.logdet, inverse_trace, inverse_diagonal])
+@pytest.mark.parametrize("dtype", [np.float32, np.float64])
+def test_diagonal_axes_that_cancel_are_refused(dtype, function):
+    """3 + M − M is four in floating point."""
+    size = opposite_data(dtype, PARTIAL)[0]
+
+    def operator(x):
+        axes = stx.diag(x), stx.diag(jnp.full(2, size))
+        return stx.assume(stx.kron_sum(*axes) - size * stx.identity(4, dtype=dtype), PD)
+
+    data = jnp.full(2, 3, dtype)
+    assert_refused(operator, data, UNRESOLVED, VIOLATED, function=function)
+
+
+@pytest.mark.parametrize("dtype", DTYPES)
+@pytest.mark.parametrize("size", [0, 64])
+def test_shifted_kronecker_sums_keep_resolved_spectra(dtype, size):
+    """Axes of opposite sign are answered where the digits that cancel are not needed."""
+    flip = rotated(FLIP, dtype)
+    data = jnp.asarray(size, dtype), jnp.asarray(flip)
+    answers = {
+        trace_of_log: 2 * np.log(3),
+        inverse_trace: 8 / 3,
+        inverse_diagonal: np.full(4, 2 / 3),
+        stx.logdet: 2 * np.log(3),
+        lambda a: stx.trace(stx.sqrtm(a)): 2 * np.sqrt(3) + 2,
+    }
+    for first in (1.0, 0.0):
+        operator = opposite_axes(2, first=first)
+        for function, expected in answers.items():
+            for verify in (True, False):
+                query = function(operator(data))
+                result = stx.results(query, limits=ROOM, verify_residuals=verify)
+                assert result.ok
+                np.testing.assert_allclose(result.value, expected, rtol=2000 * np.finfo(dtype).eps)
+    gradient = jax.grad(
+        lambda shift: stx.compute(trace_of_log(opposite_axes(shift)(data)), limits=ROOM).real
+    )(jnp.asarray(2, data[0].real.dtype))
+    np.testing.assert_allclose(gradient, 8 / 3, rtol=2000 * np.finfo(dtype).eps)
+
+
+@pytest.mark.parametrize("dtype", [np.float32, np.float64])
+def test_large_kronecker_sums_stay_resolved(dtype):
+    """Two second differences of order 30 with a positive shift."""
+    main = 2 * np.eye(30) - np.eye(30, k=1) - np.eye(30, k=-1)
+    axis = stx.dense(main.astype(dtype), stx.hermitian)
+    total = stx.kron_sum(axis, axis) + stx.identity(900, dtype=dtype)
+    values = np.linalg.eigvalsh(main)
+    spectrum = np.add.outer(values, values) + 1
+    for function, expected in (
+        (trace_of_log, np.log(spectrum).sum()),
+        (inverse_trace, (1 / spectrum).sum()),
+    ):
+        result = stx.results(function(stx.assume(total, PD)))
+        assert result.ok
+        np.testing.assert_allclose(result.value, expected, rtol=2000 * np.finfo(dtype).eps)
+
+
 @pytest.mark.parametrize("dtype", DTYPES)
 def test_trace_log_keeps_large_matrices_of_moderate_condition(dtype):
     """At n = 400 a trace of the inverse is far above its norm, also in single precision."""

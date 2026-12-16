@@ -15,6 +15,7 @@ import numpy as np
 from .. import checks, kernels
 from ..algebra import TensorNetwork
 from ..backends import array_dtype
+from ..calculus.cancellation import main_diagonal, survives_cancellation
 from ..calculus.factorizations import diagonal_values as _diagonal_values
 from ..calculus.factorizations import (
     distinct,
@@ -413,7 +414,8 @@ def _axis_families(a: Sum) -> Any:
 )
 def separate_axes(a: Sum, axes: Any) -> Operator:
     """Σₜ wₜ ⊗ₐ Mₜₐ = (⊗ₐ Xₐ) (Σₜ wₜ ⊗ₐ Dₜₐ) (⊗ₐ Xₐ)ᴴ when the factors on each axis reduce
-    jointly, Mₜₐ = Xₐ Dₜₐ Xₐᴴ. The middle is a diagonal matrix."""
+    jointly, Mₜₐ = Xₐ Dₜₐ Xₐᴴ. The middle is a diagonal matrix. It is `UNRESOLVED` where its
+    terms cancel down to their own rounding errors."""
     separated = factored_forms.separated
     bases = []
     diagonals = [[] for _ in a.terms]
@@ -422,15 +424,21 @@ def separate_axes(a: Sum, axes: Any) -> Operator:
         bases.append(basis)
         for i, middle in zip(_axis_order(parts), middles, strict=True):
             diagonals[i].append(_diagonal_values(middle))
-    values = reduce(
-        add,
-        (
-            weight * reduce(kernels.kron, entries)
-            for weight, entries in zip(a.weights, diagonals, strict=True)
-        ),
-    )
+    terms = [
+        weight * reduce(kernels.kron, entries)
+        for weight, entries in zip(a.weights, diagonals, strict=True)
+    ]
+    values = reduce(add, terms)
+    if len(terms) > 1 and int(a.shape[0]):
+        values = guard(values, require(_survives_cancellation(a, values, terms)))
     basis = kron(*bases)
     return basis @ diag(values) @ basis.H
+
+
+def _survives_cancellation(a, values, terms):
+    order = max(int(part.shape[0]) for family in _axes(a) for part in family)
+    sizes = reduce(add, map(kernels.abs, terms))
+    return survives_cancellation(a, values, sizes, order)
 
 
 @factorization(
@@ -447,7 +455,8 @@ def separate_one_axis(a: Sum, forms: Any, *, requests: Any) -> Operator:
     remaining axes, whose factors keep their Kronecker order, never formed whole. The
     blocks carry the sum's Hermitian and definiteness promises, by Sylvester's law of
     inertia, since X ⊗ I is invertible. It stands in for `separate_axes` where that
-    rule cannot reduce every axis."""
+    rule cannot reduce every axis. The diagonal of a definite block bounds its smallest
+    eigenvalue, so a Hermitian sum is `UNRESOLVED` where its terms cancel there."""
     axes = _axes(a)
     (request,) = requests
     axis = next(
@@ -461,12 +470,19 @@ def separate_one_axis(a: Sum, forms: Any, *, requests: Any) -> Operator:
     basis, *middles = request.shape.parts(forms[0])
     count = basis.shape[1]
     order = _axis_order(axes[axis])
-    weights = [None] * len(a.terms)
+    weights: list[Any] = [None] * len(a.terms)
     for index, middle in zip(order, middles, strict=True):
         weights[index] = a.weights[index] * _diagonal_values(middle)
 
     remaining = axes[:axis] + axes[axis + 1 :]
     terms = tuple(kron(*parts) for parts in zip(*remaining, strict=True))
+    if len(terms) > 1 and int(a.shape[0]) and hermitian in core.properties_of(a):
+        mains = [
+            weight[:, None] * main_diagonal(term)
+            for weight, term in zip(weights, terms, strict=True)
+        ]
+        resolved = _survives_cancellation(a, reduce(add, mains), mains)
+        weights[0] = guard(weights[0], require(resolved))
     batched = map_leaves(terms, lambda _, v: kernels.broadcast_to(v, shape=(count, *v.shape)))
     properties = core.properties_of(a).intersection(
         (hermitian, positive_semidefinite, positive_definite)
@@ -546,10 +562,15 @@ def _diagonal_forms(a, *, independent=False):
 )
 def merge_diagonals(a: Sum | Product | Kronecker, forms: Any) -> Operator:
     """Sums, products and Kronecker products of diagonal matrices are diagonal.
-    Identities count as diagonal."""
+    Identities count as diagonal. A definite Kronecker sum is `UNRESOLVED` where its terms
+    cancel down to their rounding errors."""
     values = map(_diagonal_values, forms)
     if isinstance(a, Sum):
-        return diag(reduce(add, (w * d for w, d in zip(a.weights, values, strict=True))))
+        terms = [w * d for w, d in zip(a.weights, values, strict=True)]
+        total = reduce(add, terms)
+        if len(terms) > 1 and _axes(a) is not None and positive_definite in core.properties_of(a):
+            total = guard(total, require(_survives_cancellation(a, total, terms)))
+        return diag(total)
     combine = kernels.kron if isinstance(a, Kronecker) else mul
     return diag(reduce(combine, values))
 

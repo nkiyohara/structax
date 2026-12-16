@@ -9,6 +9,12 @@ from typing import Any
 import numpy as np
 
 from ... import kernels
+from ...calculus.cancellation import (
+    main_diagonal,
+    resolved_diagonal,
+    survives_cancellation,
+    term_scale,
+)
 from ...calculus.factorizations import diagonal_values as _diagonal_values
 from ...calculus.kronecker import kron_axes
 from ...calculus.schur import triangular_schur as _triangular_schur
@@ -136,7 +142,8 @@ def kron_diagonal_to_mapped_direct_sum(a: Sum) -> Operator:
     A full-grid diagonal contributes its matching entries to each block.
 
     The diagonal axes can stand anywhere among three or more, and the other axes stay a
-    Kronecker product inside each block (`Structax.MatFuncKron.diagonal_axis_blockwise`)."""
+    Kronecker product inside each block (`Structax.MatFuncKron.diagonal_axis_blockwise`).
+    A definite sum is `UNRESOLVED` where its diagonal cancels to the rounding of its terms."""
     axes, widths = _grid(a)
     count = prod(widths[axis] for axis in axes)
     others = tuple(axis for axis in range(len(widths)) if axis not in axes)
@@ -189,8 +196,11 @@ def kron_diagonal_to_mapped_direct_sum(a: Sum) -> Operator:
     if diagonal_terms:
         original = Sum(tuple(diagonal_weights), tuple(diagonal_terms))
         properties = core.properties_of(original).intersection(definiteness)
+        values = reduce(add, diagonal_values)
+        if len(a.terms) > 1 and int(a.shape[0]) and positive_definite in properties_of(a):
+            values = guard(values, require(resolved_diagonal(a)))
         batched_weights.append(1)
-        batched_terms.append(Diagonal(reduce(add, diagonal_values), properties=properties))
+        batched_terms.append(Diagonal(values, properties=properties))
     properties = core.properties_of(a).intersection(definiteness)
     body = Sum(tuple(batched_weights), tuple(batched_terms), properties=properties)
     if body.dtype != a.dtype:
@@ -451,15 +461,28 @@ def _inverse_sum_forms(a):
             yield (factored_forms.FormRequest(axis, factored_forms.eigen),)
 
 
+def _outer_sum(x, y):
+    """The sums of an entry of each vector, in the order of a tensor grid."""
+    return kernels.reshape(x[:, None] + y, shape=(-1,))
+
+
 def _inverse_sum_blocks(a, forms, requests):
     axes, weights, shift, _ = kron_axes(a.operand)
     selected = next(i for i, axis in enumerate(axes) if same(axis, requests[0].operators))
     basis, eigenvalues = factored_forms.eigen.parts(forms[0])
     if unitary not in properties_of(basis):
         raise Unsupported("the separated eigenbasis must be unitary")
-    values = weights[selected] * _diagonal_values(eigenvalues) + shift
+    spectrum = weights[selected] * _diagonal_values(eigenvalues)
+    values = spectrum + shift
     remaining = axes[:selected] + axes[selected + 1 :]
     other_weights = weights[:selected] + weights[selected + 1 :]
+    if int(a.shape[0]):
+        mains = [w * main_diagonal(axis) for w, axis in zip(other_weights, remaining, strict=True)]
+        left = reduce(_outer_sum, mains, values)
+        sizes = kernels.abs(spectrum) + kernels.abs(shift + 0 * spectrum)
+        sizes = reduce(_outer_sum, map(kernels.abs, mains), sizes)
+        order = max(int(axis.shape[0]) for axis in axes)
+        values = guard(values, require(survives_cancellation(a.operand, left, sizes, order)))
     sizes = tuple(axis.shape[0] for axis in remaining)
     terms = tuple(
         kron(*(axis if i == j else identity(size, dtype=a.dtype) for j, size in enumerate(sizes)))
@@ -497,7 +520,10 @@ def diagonal_inverse_kron_sum(a: Inverse, forms: Any, offset: int, *, requests: 
     values = (kernels.real(q * kernels.conj(q))) @ entries
     values = kernels.reshape(values, shape=(sizes[axis], *sizes[:axis], *sizes[axis + 1 :]))
     values = kernels.reshape(kernels.moveaxis(values, source=0, destination=axis), shape=(-1,))
-    return guard(values, *_promise_evidence(a.operand))
+    statuses = _promise_evidence(a.operand)
+    if positive_definite in properties_of(a.operand):
+        statuses = (_separated_blocks(a.operand, entries), *statuses)
+    return guard(values, *statuses)
 
 
 @reduction(
@@ -508,9 +534,23 @@ def diagonal_inverse_kron_sum(a: Inverse, forms: Any, offset: int, *, requests: 
 )
 def trace_inverse_kron_sum(a: Inverse, forms: Any, *, requests: Any):
     """Unitary similarity preserves the sum of the shifted block inverse traces."""
-    _, _, blocks, _ = _inverse_sum_blocks(a, forms, requests)
-    total: Any = ask(trace(inv(blocks)))
-    return guard(total, *_promise_evidence(a.operand))
+    _, basis, blocks, _ = _inverse_sum_blocks(a, forms, requests)
+    if positive_definite not in properties_of(a.operand):
+        total: Any = ask(trace(inv(blocks)))
+        return guard(total, *_promise_evidence(a.operand))
+    entries = kernels.reshape(ask(diagonal(inv(blocks))), shape=(basis.shape[0], -1))
+    separated = _separated_blocks(a.operand, entries)
+    return guard(kernels.sum(entries), separated, *_promise_evidence(a.operand))
+
+
+def _separated_blocks(a, entries):
+    """Whether the inverse of a definite Kronecker sum A stays bounded under the rounding
+    error of its axes. Their spectra can cancel, and each block only shows what is left. The
+    trace of an inverse block, from a row of its diagonal entries, bounds its norm."""
+    order = max(int(axis.shape[0]) for axis in kron_axes(a)[0])
+    growth = kernels.max(kernels.sum(kernels.abs(entries), axis=1))
+    rounding = pivot_tolerance(order, working_precision(a))
+    return require(growth * term_scale(a) * rounding < 1)
 
 
 def _promise_evidence(a):
