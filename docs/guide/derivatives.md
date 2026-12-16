@@ -333,6 +333,12 @@ convergence alone does not certify that the derivative has converged: when you n
 derivatives in more directions, take more steps. The small projection may be formed
 under `Limits(max_dense_entries=0)`; $A$ is not formed.
 
+`stx.rational_action` holds the poles and weights fixed. Its derivative is exact for that
+rational function: $x_j = (A - \sigma_j I)^{-1} b$ changes by
+$(A - \sigma_j I)^{-1} (\mathrm{d}b - \mathrm{d}A\, x_j)$, and the reverse mode solves one
+adjoint system for each pole. It says nothing about the derivative of the approximation
+error. A pole that depends on a traced value is refused.
+
 `stx.phi_action(A, B0, ..., Bp, method=stx.TaylorExp(...))` differentiates through the
 block Fréchet identity
 

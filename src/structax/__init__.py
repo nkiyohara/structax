@@ -77,6 +77,7 @@ if TYPE_CHECKING:
     from .families.wavelet.operators import wavelet
     from .functions.compatible import compatible_solve
     from .functions.matrix_functions import (
+        PartialFraction,
         chebyshev_action,
         chebyshev_actions,
         coshm,
@@ -87,6 +88,8 @@ if TYPE_CHECKING:
         logm,
         matrix_function,
         phi_action,
+        rational_action,
+        rational_residuals,
         sinhm,
         sinm,
         sqrtm,
@@ -124,6 +127,7 @@ if TYPE_CHECKING:
         Method,
         QRCholesky,
         RandomizedSVD,
+        RationalKrylov,
         TaylorExp,
         XDiag,
         XTrace,
@@ -284,7 +288,8 @@ _EXPORTS = {
             "expm logm sqrtm inv_sqrtm fractional_matrix_power sinm cosm sinhm coshm tanhm "
             "matrix_function singular_value_function compatible_solve eigenpairs "
             "singular_triplets generalized_schur generalized_eigenpairs principal_angles "
-            "krylov_projection phi_action chebyshev_action chebyshev_actions",
+            "krylov_projection phi_action chebyshev_action chebyshev_actions rational_action "
+            "rational_residuals PartialFraction",
         ),
         (lambda: _import_module(".limits", __name__), "Limits"),
         (
@@ -292,8 +297,8 @@ _EXPORTS = {
             "Method Auto CG MINRES GMRES BiCGSTAB LSMR Chebyshev FlexibleCG FlexibleGMRES "
             "BlockCG BlockGMRES ADI CirculantEmbedding QRCholesky IterativeRefinement "
             "Lanczos LOBPCG Arnoldi "
-            "RandomizedSVD LanczosFunction ArnoldiFunction TaylorExp Hutchinson HutchPP XTrace "
-            "XDiag SLQ HagerHigham",
+            "RandomizedSVD LanczosFunction ArnoldiFunction RationalKrylov TaylorExp Hutchinson "
+            "HutchPP XTrace XDiag SLQ HagerHigham",
         ),
         (
             lambda: _operator_exports(_import_module(".operators", __name__)),
@@ -453,7 +458,7 @@ __all__ = [
     "normal",
     "skew_hermitian",
     "symplectic",
-    # 5. Queries (33)
+    # 5. Queries (36)
     "Query",
     "apply",
     "solve",
@@ -487,7 +492,10 @@ __all__ = [
     "phi_action",
     "chebyshev_action",
     "chebyshev_actions",
-    # 6. Methods (29)
+    "rational_action",
+    "rational_residuals",
+    "PartialFraction",
+    # 6. Methods (30)
     "Method",
     "Auto",
     "CG",
@@ -510,6 +518,7 @@ __all__ = [
     "RandomizedSVD",
     "LanczosFunction",
     "ArnoldiFunction",
+    "RationalKrylov",
     "TaylorExp",
     "Hutchinson",
     "HutchPP",

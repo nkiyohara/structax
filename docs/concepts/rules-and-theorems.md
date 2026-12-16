@@ -1,8 +1,8 @@
 # Rules and theorems
 
-Structax has 958 default rules. The 6 automatic
+Structax has 962 default rules. The 6 automatic
 preconditioner proposals are numerical heuristics. The remaining rules cite
-Lean 4 theorems. Of these, 944 cite one of the
+Lean 4 theorems. Of these, 948 cite one of the
 793 theorems in the Structax library under `lean/`, and 8 cite
 Mathlib directly. These are reference counts. A lemma may assume the
 property the implementation needs. The library has no `sorry` and
@@ -17,10 +17,10 @@ This page is generated from `structax.default_rules` and the Lean library.
 | `preconditioner` | 6 | Proposes an approximation whose inverse must have an exact plan |
 | `rewrite` | 31 | Offers an equal expression to choose from |
 | `factorization` | 122 | Computes an equal operator of a named form |
-| `reduction` | 454 | Answers a query from smaller queries |
+| `reduction` | 456 | Answers a query from smaller queries |
 | `fact` | 139 | Infers a property |
-| `derivative` | 96 | Gives the cotangent of a query |
-| `tangent` | 93 | Gives the tangent of a query |
+| `derivative` | 97 | Gives the cotangent of a query |
+| `tangent` | 94 | Gives the tangent of a query |
 
 ## Lean modules
 
@@ -1049,6 +1049,15 @@ This page is generated from `structax.default_rules` and the Lean library.
 | `lanczos_positive_domain` | fact | A compression of a positive definite operand has positive eigenvalues. | `Structax.Functions.lanczos_positive_domain` |
 | `apply_function_lanczos` | reduction | Use a Lanczos projection of f(A) with an indicator from successive projections. | `Structax.Functions.lanczos_action` |
 | `trace_function_slq` | reduction | Estimate tr f(A) by Gauss quadrature of independent sign probes. | `Structax.Functions.slq_trace` |
+
+## `structax.functions.matrix_functions.rational`
+
+| Rule | Kind | Statement | Lean theorem |
+|---|---|---|---|
+| `rational_pullback` | derivative | Solve the adjoint systems for one cotangent and transpose each residual variation. | `Structax.SpectralExtra.shifted_variation` |
+| `rational_by_projection` | reduction | Solve every shifted system in one rational Krylov space, checking each on A itself. | `Structax.SpectralExtra.shifted_projection` |
+| `rational_by_solves` | reduction | Add weighted solutions of the shifted systems, checking each on A itself. | `Structax.KrylovSolvers.shifted_operator_identity` |
+| `rational_tangent` | tangent | Solve each shifted system against db − dA xⱼ with the poles held fixed. | `Structax.SpectralExtra.shifted_variation` |
 
 ## `structax.functions.matrix_functions.taylor`
 
