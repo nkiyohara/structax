@@ -880,20 +880,23 @@ class _Implicit(torch.autograd.Function):
     @staticmethod
     def forward(value, vjp, inputs, *flat):
         results, outputs = _implicit_forward(value, inputs, flat)
-        # Returning a view lets PyTorch save results that alias inputs.
-        return outputs, *(v.view_as(v) for v in results)
+        # Dynamo numbers only tensor outputs for mark_non_differentiable.
+        # Keep the tree last so status indices agree with autograd's positions.
+        # Views let PyTorch save results that alias inputs.
+        return *(v.view_as(v) for v in results), outputs
 
     @staticmethod
     def setup_context(ctx, args, outputs):
         _, ctx.vjp, ctx.inputs, *flat = args
         ctx.set_materialize_grads(False)
-        ctx.outputs, *results = outputs
+        *results, ctx.outputs = outputs
         ctx.count = len(flat)
         ctx.save_for_backward(*flat, *results)
         ctx.mark_non_differentiable(*(v for v in results if not _differentiable(v)))
 
     @staticmethod
-    def backward(ctx, _, *bars):
+    def backward(ctx, *grad_outputs):
+        bars = grad_outputs[:-1]
         args = (ctx.vjp, ctx.inputs, ctx.outputs, ctx.count, *ctx.saved_tensors, *bars)
         if torch.compiler.is_compiling():
             gradients = (g.detach() if g is not None else None for g in _pullback(*args))
@@ -920,17 +923,17 @@ class _EagerImplicit(_Implicit):
     def forward(value, derivatives, inputs, *flat):
         results, outputs = _implicit_forward(value, inputs, flat)
         if forward_ad._current_level < 0:
-            return outputs, *(v.view_as(v) for v in results)
+            return *(v.view_as(v) for v in results), outputs
         # Some plans return their inputs. Give each output its own autograd
         # history so its rule can return a tangent independently of input views.
-        return outputs, *(v.detach() for v in results)
+        return *(v.detach() for v in results), outputs
 
     @staticmethod
     def setup_context(ctx, args, outputs):
         value, (vjp, ctx.tangent, ctx.second), inputs, *flat = args
         _Implicit.setup_context(ctx, (value, vjp, inputs, *flat), outputs)
         if forward_ad._current_level >= 0:
-            ctx.save_for_forward(*flat, *outputs[1:])
+            ctx.save_for_forward(*flat, *outputs[:-1])
 
     @staticmethod
     def jvp(ctx, _value, _derivatives, _inputs, *tangents):
@@ -942,7 +945,7 @@ class _EagerImplicit(_Implicit):
             for x, dx in zip(saved[: ctx.count], tangents, strict=True)
         )
         args = (ctx.tangent, ctx.inputs, ctx.outputs, ctx.count, *saved, *directions)
-        return None, *_FirstDerivative.apply(_tangent, *args)
+        return *_FirstDerivative.apply(_tangent, *args), None
 
     @staticmethod
     def vmap(info, in_dims, value, derivatives, inputs, *flat):
@@ -957,7 +960,7 @@ class _EagerImplicit(_Implicit):
                 x if dim is None else x.select(dim, index)
                 for x, dim in zip(flat, dims, strict=True)
             )
-            outputs, *results = _EagerImplicit.apply(value, derivatives, inputs, *arrays)
+            *results, outputs = _EagerImplicit.apply(value, derivatives, inputs, *arrays)
             return results
 
         if info.batch_size:
@@ -972,7 +975,7 @@ class _EagerImplicit(_Implicit):
                 return tuple(leaves)
 
             results = torch.func.vmap(forward, in_dims=dims, randomness=info.randomness)(*flat)
-        return (outputs, *results), (None, *(0 for _ in results))
+        return (*results, outputs), (*(0 for _ in results), None)
 
 
 _registered: set[type] = set()
@@ -1045,6 +1048,9 @@ class Torch(Backend):
         # Each plan owns its compilation budget even when its Python entry
         # point and all tensor metadata are shared with a different plan.
         options.setdefault("isolate_recompiles", True)
+        # Each batch layout has a fixed shape. Other plans sharing this code
+        # object must not promote its static sizes and status codes to SymInts.
+        options.setdefault("dynamic", False)
         compiled = torch.compile(function, **options)
 
         def call(*args):
@@ -1346,9 +1352,9 @@ class Torch(Backend):
         def wrapped(*args):
             leaves, inputs = tree_flatten(args)
             if torch.compiler.is_compiling():
-                outputs, *results = _Implicit.apply(value, compiled_vjp, inputs, *leaves)
+                *results, outputs = _Implicit.apply(value, compiled_vjp, inputs, *leaves)
             else:
-                outputs, *results = _EagerImplicit.apply(value, (vjp, jvp, second), inputs, *leaves)
+                *results, outputs = _EagerImplicit.apply(value, (vjp, jvp, second), inputs, *leaves)
             return tree_unflatten(results, outputs)
 
         return wrapped

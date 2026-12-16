@@ -11,7 +11,6 @@ import sys
 import warnings
 from dataclasses import dataclass
 from types import SimpleNamespace
-from typing import TYPE_CHECKING
 
 import jax
 import jax.numpy as jnp
@@ -26,10 +25,9 @@ from structax.distributions import Gaussian
 from structax.state_space import LinearGaussianStateSpace
 
 pytestmark = pytest.mark.torch
-if TYPE_CHECKING:
-    import torch
-else:
-    torch = pytest.importorskip("torch")
+torch = pytest.importorskip("torch")
+
+from torch.nn import Module  # noqa: E402
 
 _scale = 2.0
 
@@ -121,6 +119,55 @@ def test_fullgraph_batch_solve_reuses_shared_matrix_plan(method, chunk, grad_a, 
         )
 
 
+def test_fullgraph_batch_solve_across_layouts_and_methods():
+    matrix = tensor([[2.0, 0.2], [0.2, 3.0]], requires_grad=True)
+    rhs = tensor([[1.0, 2.0], [3.0, 4.0], [2.0, 0.0]], requires_grad=True)
+    matrices = torch.stack((matrix, matrix * 2, matrix * 3))
+    # Exercise Dynamo's shape history across plans without resetting its caches.
+    for a, method in ((matrix, None), (matrices, None), (matrix, stx.IterativeRefinement())):
+        q = stx.batch(
+            lambda x, y: stx.solve(_spd(x), y, method=method),
+            a,
+            rhs,
+            ndims=(a.ndim - 2, 1),
+        )
+        plan = stx.plan(q)
+        actual = plan.compile(backend="aot_eager", fullgraph=True)(q)
+        expected = plan(q)
+        torch.testing.assert_close(actual, expected)
+        torch.testing.assert_close(
+            torch.autograd.grad(actual.sum(), (a, rhs)),
+            torch.autograd.grad(expected.sum(), (a, rhs)),
+        )
+
+
+@pytest.mark.parametrize("fullgraph", [True, False])
+@pytest.mark.parametrize("shared, chunk", [(True, None), (False, 2)])
+@pytest.mark.parametrize("second", ["quadratic", "solve"])
+def test_compiled_batch_joint_gradients(fullgraph, shared, chunk, second):
+    def queries(x, y):
+        operator = _spd(x)
+        if second == "quadratic":
+            return stx.logdet(operator), stx.quadratic_form(stx.inv(operator), y)
+        return stx.logdet(operator), stx.solve(operator, y)
+
+    matrix = tensor([[2.0, 0.2], [0.2, 3.0]])
+    a = matrix if shared else torch.stack((matrix, matrix * 2, matrix * 3))
+    a.requires_grad_()
+    b = tensor([[1.0, 2.0], [3.0, 4.0], [2.0, 0.0]], requires_grad=True)
+    q = stx.batch(queries, a, b, ndims=(a.ndim - 2, 1), chunk_size=chunk)
+    plan = stx.plan(q)
+    actual = plan.compile(backend="aot_eager", fullgraph=fullgraph)(q)
+    expected = plan(q)
+    torch.testing.assert_close(actual, expected)
+    assert all(value.requires_grad for value in actual)
+
+    def gradients(outputs):
+        return torch.autograd.grad(sum(x.square().sum() for x in outputs), (a, b))
+
+    torch.testing.assert_close(gradients(actual), gradients(expected))
+
+
 def test_compiled_plan_is_one_wrapper_on_every_backend(backend):
     a, b = np.array([[4.0, 1.0], [1.0, 3.0]]), np.array([1.0, 2.0])
     query = stx.solve(_spd(backend.array(a)), backend.array(b))
@@ -168,7 +215,7 @@ def _configured(d, config):
     return 2 * d if config.kind is _Kind.DOUBLE else d
 
 
-class _Scaled(torch.nn.Module):
+class _Scaled(Module):
     def __init__(self):
         super().__init__()
         self.weight = torch.nn.Parameter(tensor([2.0, 3.0]))
