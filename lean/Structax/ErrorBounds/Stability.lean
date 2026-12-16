@@ -165,10 +165,8 @@ omit [DecidableEq m] in
 lemma op_apply (A : Matrix m n 𝕜) (v : EuclideanSpace 𝕜 n) (i : m) :
     op A v i = ∑ j, A i j * v j := rfl
 
-lemma op_square (A : Matrix n n 𝕜) : op A = toEuclideanCLM (n := n) (𝕜 := 𝕜) A := rfl
-
 omit [DecidableEq m] in
-lemma op_sub (A B : Matrix m n 𝕜) : op (A - B) = op A - op B := by
+theorem op_sub (A B : Matrix m n 𝕜) : op (A - B) = op A - op B := by
   simp only [op, map_sub]
 
 omit [DecidableEq m] in

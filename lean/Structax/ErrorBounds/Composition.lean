@@ -169,7 +169,7 @@ variable {o : Type*} [Fintype o] [DecidableEq o] [Nonempty o] {r c : o → Type*
 variable [∀ k, Fintype (r k)] [∀ k, Fintype (c k)] [∀ k, DecidableEq (c k)]
 
 /-- The largest lower side and the largest upper side bound the largest of the norms. -/
-lemma block_enclosure {A : ∀ k, Matrix (r k) (c k) 𝕜} {lo hi : o → ℝ}
+theorem block_enclosure {A : ∀ k, Matrix (r k) (c k) 𝕜} {lo hi : o → ℝ}
     (h : ∀ k, ‖op (A k)‖ ∈ Set.Icc (lo k) (hi k)) :
     ‖op (blockDiagonal' A)‖ ∈ Set.Icc (Finset.univ.sup' Finset.univ_nonempty lo)
       (Finset.univ.sup' Finset.univ_nonempty hi) := by

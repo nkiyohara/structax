@@ -7,7 +7,7 @@ Its numbers hold for the arrays that were read.
 """
 
 from collections.abc import Callable, Iterable, Sequence
-from dataclasses import dataclass, field, replace
+from dataclasses import dataclass, field, fields
 from fractions import Fraction
 from hashlib import sha256
 from math import isqrt
@@ -16,7 +16,7 @@ from typing import Literal
 import numpy as np
 
 from ._bounds import _fractions, _squared_norm, _sum
-from ._enclosures import Enclosure
+from ._enclosures import Enclosure, _exact
 from ._guarantees import TcbTier
 
 _ZERO = Fraction()
@@ -25,11 +25,6 @@ _TIER = TcbTier.INDEPENDENTLY_CHECKED
 
 Vector = tuple[Fraction, ...]
 Kind = Literal["diagonal", "dense", "product", "low_rank", "block", "kronecker", "kronecker_sum"]
-
-
-def _require(name: str, value: object) -> None:
-    if not isinstance(value, Fraction):
-        raise TypeError(f"{name} must be a Fraction, not {type(value).__name__}")
 
 
 @dataclass(frozen=True, slots=True, kw_only=True)
@@ -47,8 +42,8 @@ class NormBounds:
     upper: Fraction
 
     def __post_init__(self) -> None:
-        _require("lower", self.lower)
-        _require("upper", self.upper)
+        for name in ("lower", "upper"):
+            object.__setattr__(self, name, _exact(name, getattr(self, name)))
         if not 0 <= self.lower <= self.upper:
             raise ValueError("Expected 0 <= lower <= upper")
 
@@ -70,12 +65,12 @@ class StabilityBounds:
     def __post_init__(self) -> None:
         if self.min_singular is None and self.coercivity is None:
             raise ValueError("Stability evidence needs min_singular or coercivity")
-        if self.min_singular is not None:
-            _require("min_singular", self.min_singular)
-            if self.min_singular < 0:
-                raise ValueError("Expected 0 <= min_singular")
-        if self.coercivity is not None:
-            _require("coercivity", self.coercivity)
+        for name in ("min_singular", "coercivity"):
+            value = getattr(self, name)
+            if value is not None:
+                object.__setattr__(self, name, _exact(name, value))
+        if self.min_singular is not None and self.min_singular < 0:
+            raise ValueError("Expected 0 <= min_singular")
 
     @property
     def singular_lower(self) -> Fraction:
@@ -111,12 +106,20 @@ _EXACT = _error(_ZERO, _ZERO)
 
 
 def _sides(error: Enclosure) -> tuple[Fraction, Fraction]:
-    """Read an error enclosure. A missing upper side cannot be propagated."""
+    """Read checked evidence about an error. A missing upper side cannot be propagated.
+
+    A budget reports `INDEPENDENTLY_CHECKED`, so a diagnostic number may not enter it. A
+    negative side contradicts the meaning of a norm. Adding it would shrink other errors.
+    """
+    if not error.tcb_tier.verified:
+        raise ValueError(f"An error with the tier {error.tcb_tier} cannot enter a budget")
+    if any(x is not None and x < 0 for x in (error.lower, error.exact, error.upper)):
+        raise ValueError("An error norm cannot be negative")
     upper = error.upper if error.exact is None else error.exact
     lower = error.lower if error.exact is None else error.exact
     if upper is None:
         raise ValueError("An error without an upper bound cannot enter a budget")
-    return max(lower or _ZERO, _ZERO), upper
+    return lower or _ZERO, upper
 
 
 def _array(value: object, ndim: int) -> np.ndarray:
@@ -195,7 +198,7 @@ class SolveErrors:
     backward: Enclosure
 
 
-@dataclass(frozen=True, slots=True, eq=False)
+@dataclass(frozen=True, slots=True, eq=False, init=False)
 class Budget:
     """Evidence about a matrix and an approximation of it, by the rule that derived it.
 
@@ -205,7 +208,8 @@ class Budget:
     so a shared operand is shared evidence. `entries` counts the numbers read from arrays.
 
     Start from `diagonal` or `dense`. The other methods combine budgets. Evidence covers real
-    arrays only.
+    arrays only. There is no constructor, so `dataclasses.replace` cannot exchange the
+    evidence of one matrix for that of another.
 
     Experimental: the fields and the rules may change.
     """
@@ -215,10 +219,16 @@ class Budget:
     norm: NormBounds
     stability: StabilityBounds | None
     symmetric: bool
-    error: Enclosure = _EXACT
-    operands: tuple["Budget", ...] = ()
-    _rows: tuple[Vector, ...] = field(default=(), repr=False)
-    _source: str = field(default="", repr=False)
+    error: Enclosure
+    operands: tuple["Budget", ...]
+    _rows: tuple[Vector, ...] = field(repr=False)
+    _source: str = field(repr=False)
+
+    def __init__(self, *args: object, **kwargs: object) -> None:
+        raise TypeError(
+            "A Budget derives its evidence from arrays. "
+            "Start from Budget.diagonal or Budget.dense and combine the results"
+        )
 
     # Leaves read each entry of one array.
 
@@ -228,14 +238,14 @@ class Budget:
         array = _array(entries, 1)
         d = _fractions(array)
         sizes = tuple(map(abs, d))
-        return cls(
+        return _derived(
             "diagonal",
             (len(d), len(d)),
             NormBounds(lower=max(sizes), upper=max(sizes)),
             StabilityBounds(min_singular=min(sizes), coercivity=min(d)),
             True,
-            _rows=(d,),
-            _source=_digest(array),
+            rows=(d,),
+            source=_digest(array),
         )
 
     @classmethod
@@ -248,20 +258,19 @@ class Budget:
         array = _array(matrix, 2)
         rows = tuple(_fractions(r) for r in array)
         m, n = len(rows), len(rows[0])
+        scale = (Fraction(1),) * n
         if weights is not None:
-            for w in weights:
-                _require("weight", w)
-            if m != n or len(weights) != n or min(weights) <= 0:
+            scale = tuple(_exact("weight", w) for w in weights)
+            if m != n or len(scale) != n or min(scale) <= 0:
                 raise ValueError("Expected one positive weight for each row of a square matrix")
-        scale = tuple(weights) if weights is not None else (Fraction(1),) * n
-        return cls(
+        return _derived(
             "dense",
             (m, n),
             _norm(rows),
             _gershgorin(rows, scale) if m == n else None,
             m == n and bool((array == array.T).all()),
-            _rows=rows,
-            _source=_digest(array),
+            rows=rows,
+            source=_digest(array),
         )
 
     # Rules read the evidence of their operands and no entries.
@@ -277,7 +286,7 @@ class Budget:
             else None
         )
         lower = left.singular_lower * other.norm.lower if left is not None else _ZERO
-        return Budget(
+        return _derived(
             "product",
             (self.shape[0], other.shape[1]),
             NormBounds(lower=lower, upper=self.norm.upper * other.norm.upper),
@@ -294,7 +303,7 @@ class Budget:
         coercivity = self.stability.coercivity if self.stability is not None else None
         _, error = _sides(self.error)
         _, gram = _sides(factor._product_error(factor))
-        return Budget(
+        return _derived(
             "low_rank",
             self.shape,
             NormBounds(
@@ -315,7 +324,7 @@ class Budget:
         parts = [b.stability for b in blocks]
         square = all(b.shape[0] == b.shape[1] for b in blocks)
         errors = [_sides(b.error) for b in blocks]
-        return cls(
+        return _derived(
             "block",
             (sum(b.shape[0] for b in blocks), sum(b.shape[1] for b in blocks)),
             NormBounds(
@@ -342,7 +351,7 @@ class Budget:
             a, b = left.coercivity, right.coercivity
             if self.symmetric and other.symmetric and a is not None and b is not None:
                 coercivity = a * b if a >= 0 and b >= 0 else None
-        return Budget(
+        return _derived(
             "kronecker",
             (self.shape[0] * other.shape[0], self.shape[1] * other.shape[1]),
             NormBounds(
@@ -364,7 +373,7 @@ class Budget:
             a, b = left.coercivity, right.coercivity
             coercivity = a + b if a is not None and b is not None else None
         n = self.shape[0] * other.shape[0]
-        return Budget(
+        return _derived(
             "kronecker_sum",
             (n, n),
             NormBounds(
@@ -377,12 +386,23 @@ class Budget:
         )
 
     def observe(self, local: Enclosure) -> "Budget":
-        """Add the measured error of this operation against its observed operands."""
+        """Add the measured error of this operation against its observed operands.
+
+        `local` is the caller's claim. It must be checked evidence with an upper side and
+        no negative side.
+        """
         lower, upper = _sides(self.error)
         local_lower, local_upper = _sides(local)
-        return replace(
-            self,
-            error=_error(max(_ZERO, local_lower - upper, lower - local_upper), local_upper + upper),
+        return _derived(
+            self.rule,
+            self.shape,
+            self.norm,
+            self.stability,
+            self.symmetric,
+            _error(max(_ZERO, local_lower - upper, lower - local_upper), local_upper + upper),
+            self.operands,
+            rows=self._rows,
+            source=self._source,
         )
 
     def _product_error(self, other: "Budget") -> Enclosure:
@@ -497,3 +517,23 @@ class Budget:
                 tcb_tier=_TIER,
             ),
         )
+
+
+def _derived(
+    rule: Kind,
+    shape: tuple[int, int],
+    norm: NormBounds,
+    stability: StabilityBounds | None,
+    symmetric: bool,
+    error: Enclosure = _EXACT,
+    operands: tuple[Budget, ...] = (),
+    *,
+    rows: tuple[Vector, ...] = (),
+    source: str = "",
+) -> Budget:
+    """Build the result of a rule. Only the rules of `Budget` call this."""
+    budget = object.__new__(Budget)
+    values = (rule, shape, norm, stability, symmetric, error, operands, rows, source)
+    for target, value in zip(fields(Budget), values, strict=True):
+        object.__setattr__(budget, target.name, value)
+    return budget
