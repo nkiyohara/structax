@@ -29,6 +29,7 @@ from ..operators import (
     same,
 )
 from ..operators.helpers import weight_value
+from ..operators.positive_scalars import PositiveScalar, checked_positive
 from ..properties import hermitian, positive_definite
 from ..queries import apply, diagonal, eigvals, working_precision
 from ..rules.core import properties_of
@@ -71,21 +72,42 @@ def main_diagonal(a: Operator) -> Array:
     return ask(diagonal(a))
 
 
+def _inexact(dtype):
+    return current().dtype(working_dtype(dtype))
+
+
+def axis_tolerance(parts: Any) -> float:
+    """The tolerance on the spectra of some matrices, from the least precise of them. Their
+    sum can have a wider dtype than the one that was factorized."""
+    return max(pivot_tolerance(int(p.shape[0]), _inexact(working_precision(p))) for p in parts)
+
+
 def survives_cancellation(values: Array, sizes: Array, axes: Any, *, every: bool) -> Array:
     """Whether sums of eigenvalues keep digits beyond the rounding errors of terms of these
     sizes, whose factors on each axis are given. Every entry must where its sign or its
     reciprocal counts, as in a definite matrix. Otherwise entries may vanish, but not all of
     them."""
-    # The least precise factor decides, as the sum can have a wider dtype than it.
-    tolerance = max(
-        pivot_tolerance(int(part.shape[0]), working_precision(part))
-        for family in axes
-        for part in family
-    )
+    tolerance = max(map(axis_tolerance, axes))
     left = kernels.abs(values)
     if not every:
         sizes, left = kernels.max(sizes), kernels.max(left)
     return kernels.all(left >= tolerance * sizes)
+
+
+def _tolerance(a):
+    """The tolerance for a sum, from its least precise part. The sum can have a wider dtype
+    than the parts that were rounded."""
+
+    def dtypes(part):
+        if isinstance(part, Sum):
+            yield from (w.dtype for w in part.weights if hasattr(w, "dtype"))
+        children = part.terms if isinstance(part, Sum) else getattr(part, "factors", ())
+        for child in children:
+            yield from dtypes(child)
+        if not children:
+            yield part.dtype
+
+    return max(pivot_tolerance(len(a.terms), _inexact(dtype)) for dtype in dtypes(a))
 
 
 def resolved_diagonal(a: Sum) -> Array:
@@ -93,7 +115,7 @@ def resolved_diagonal(a: Sum) -> Array:
     eigenvalue of a definite matrix can be resolved if its smallest entry there is not."""
     parts = [w * ask(diagonal(term)) for w, term in _weighted(a)]
     left, sizes = kernels.abs(reduce(add, parts)), reduce(add, map(kernels.abs, parts))
-    return kernels.all(left >= pivot_tolerance(len(parts), a.dtype) * sizes)
+    return kernels.all(left >= _tolerance(a) * sizes)
 
 
 def resolved_entries(a: Sum) -> Array:
@@ -102,56 +124,107 @@ def resolved_entries(a: Sum) -> Array:
     An entry is known if it exceeds the rounding error of its terms, or if the error that its
     own products and additions made is far below it. A zero is then known only if they were
     exact, as in 1 − 1. In 3 + M − M a large M takes the digits of the three."""
-    total, error, size = 0, 0, 0
-    limits = np.finfo(working_dtype(a.dtype))
-    for w, term in _weighted(a):
-        part = w * ask(diagonal(term))
-        magnitude = kernels.abs(part)
-        # The error of an addition, after D. E. Knuth, The Art of Computer Programming, 4.2.2.
-        added = total + part
-        change = added - total
-        error = error + kernels.abs((total - (added - change)) + (part - change))
-        # The error of a product is bounded, since fused operations would hide it.
-        entries, exact = _exact_entries(term, limits.dtype)
-        _, exact = _exact_product(_exact_scalar(w, limits.dtype), (entries, exact))
-        error = error + kernels.where(exact, 0, float(limits.eps) * magnitude + float(limits.tiny))
-        total, size = added, size + magnitude
-    tolerance = pivot_tolerance(len(a.terms), a.dtype)
-    left = kernels.abs(total)
-    return kernels.all((left >= tolerance * size) | (error <= tolerance * left))
+    parts = _bounded_terms(a)
+    total, error = reduce(_bounded_sum, parts)
+    left, size = kernels.abs(total), reduce(add, (kernels.abs(part) for part, _ in parts))
+    tolerance = _tolerance(a)
+    # The tolerances can underflow, so an error has to be below the entry as well.
+    large = (left > error) & (left >= tolerance * size)
+    return kernels.all(kernels.eq(error, 0) | large | (left > 0) & (error <= tolerance * left))
 
 
-def _exact_scalar(x, dtype):
-    """The real part of X, and where that is all of X."""
-    return kernels.astype(kernels.real(x), dtype=dtype), kernels.eq(x, kernels.real(x))
+def _bounded_terms(a):
+    """The weighted diagonals of a sum, each with a bound on its rounding error."""
+    terms = []
+    for weight, term in zip(a.weights, a.terms, strict=True):
+        entries = _bounded_entries(term)
+        if isinstance(weight, PositiveScalar):
+            weight = checked_positive(weight)
+        error: Any = 0
+        if not hasattr(weight, "dtype"):
+            dtype = (weight * entries[0]).dtype
+            if not isinstance(weight, complex) and float(weight).is_integer():
+                error = abs(float(np.asarray(weight, dtype=dtype).real) - weight)
+            weight = kernels.constant(value=weight, dtype=dtype)
+        value, imaginary = _real_part(weight)
+        terms.append(_bounded_product((value, imaginary + error), entries))
+    return terms
 
 
-def _exact_entries(a, dtype):
-    """The diagonal of A, and where it is formed without rounding."""
-    if isinstance(a, (Kronecker, Product)):
-        parts = [_exact_entries(part, dtype) for part in a.factors]
-        if isinstance(a, Product):
-            return reduce(_exact_product, parts)
-        return reduce(_exact_tensor, parts)
-    values, real = _exact_scalar(ask(diagonal(a)), dtype)
-    return values, real & isinstance(a, (Diagonal, Identity))
+def _bounded_entries(a):
+    """The diagonal of A with a bound on its rounding error, in the dtypes that form it."""
+    if isinstance(a, Sum):
+        return reduce(_bounded_sum, _bounded_terms(a))
+    if isinstance(a, Product):
+        return reduce(_bounded_product, map(_bounded_entries, a.factors))
+    if isinstance(a, Kronecker):
+        return reduce(_bounded_tensor, map(_bounded_entries, a.factors))
+    value, error = _real_part(ask(diagonal(a)))
+    if isinstance(a, (Diagonal, Identity)):
+        return value, error
+    limits = np.finfo(_inexact(value.dtype))
+    return value, error + float(limits.eps) * kernels.abs(value) + float(limits.tiny)
 
 
-def _exact_product(left, right):
+def _real_part(x):
+    """The real part of X, and its distance to X."""
+    value = kernels.real(x)
+    return value, kernels.abs(x - value)
+
+
+def _converted(pair, dtype):
+    """A value in the floating dtype of an operation, where a long integer is rounded."""
+    value, error = pair
+    if value.dtype == dtype:
+        return pair
+    rounded = kernels.astype(value, dtype=dtype)
+    if value.dtype.kind in "iu":
+        limits, size = np.finfo(dtype), kernels.abs(rounded)
+        lost = kernels.where(size < 2.0 ** (limits.nmant + 1), 0, float(limits.eps) * size)
+        error = kernels.astype(error, dtype=dtype) + lost
+    return rounded, error
+
+
+def _bounded_sum(left, right):
+    dtype = (left[0] + right[0]).dtype
+    if dtype.kind in "iu":
+        return left[0] + right[0], left[1] + right[1]
+    (x, dx), (y, dy) = _converted(left, dtype), _converted(right, dtype)
+    # The error of an addition, after D. E. Knuth, The Art of Computer Programming, 4.2.2.
+    value = x + y
+    change = value - x
+    error = kernels.abs((x - (value - change)) + (y - change))
+    # It can underflow beside an entry whose last digit does.
+    limits = np.finfo(dtype)
+    floor = float(limits.tiny) / float(limits.eps)
+    small = (kernels.abs(x) < floor) | (kernels.abs(y) < floor)
+    trivial = kernels.eq(x, 0) | kernels.eq(y, 0) | kernels.eq(x, -y)
+    return value, dx + dy + error + kernels.where(small & ~trivial, float(limits.tiny), 0)
+
+
+def _bounded_product(left, right):
     """The entrywise product of two such pairs. It is exact for a zero, a power of two, or
-    two entries whose digits fill at most half of the precision."""
-    (x, exact), (y, also) = left, right
-    value = x * y
-    zero = kernels.eq(x, 0) | kernels.eq(y, 0)
-    normal = kernels.abs(value) >= float(np.finfo(value.dtype).tiny)
+    two entries whose digits fill at most half of the precision. Its error is only bounded
+    otherwise, since fused operations would hide it."""
+    dtype = (left[0] * right[0]).dtype
+    if dtype.kind in "iu":
+        return left[0] * right[0], kernels.abs(left[0] * right[1]) + kernels.abs(left[1] * right[0])
+    (x, dx), (y, dy) = _converted(left, dtype), _converted(right, dtype)
+    value, limits = x * y, np.finfo(dtype)
+    size = kernels.abs(value)
+    known_x, known_y = kernels.eq(dx, 0), kernels.eq(dy, 0)
+    zero = kernels.eq(x, 0) & known_x | kernels.eq(y, 0) & known_y
     (power, short), (other, brief) = _digits(x), _digits(y)
-    return value, exact & also & (zero | normal & (power | other | short & brief))
+    normal = (size >= float(limits.tiny)) & (power | other | short & brief)
+    error = kernels.abs(x) * dy + kernels.abs(y) * dx + dx * dy + float(limits.eps) * size
+    exact = zero | known_x & known_y & normal
+    return value, kernels.where(exact, 0, kernels.maximum(error, float(limits.tiny)))
 
 
-def _exact_tensor(left, right):
-    (x, exact), (y, also) = left, right
-    value, known = _exact_product((x[:, None], exact[:, None]), (y[None], also[None]))
-    return kernels.reshape(value, shape=(-1,)), kernels.reshape(known, shape=(-1,))
+def _bounded_tensor(left, right):
+    columns = tuple(part[:, None] for part in left), tuple(part[None] for part in right)
+    value, error = _bounded_product(*columns)
+    return kernels.reshape(value, shape=(-1,)), kernels.reshape(error, shape=(-1,))
 
 
 def _digits(x):

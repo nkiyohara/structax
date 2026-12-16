@@ -9,7 +9,12 @@ from typing import Any
 import numpy as np
 
 from ... import kernels
-from ...calculus.cancellation import resolved_diagonal, resolved_modes, term_scale
+from ...calculus.cancellation import (
+    axis_tolerance,
+    resolved_diagonal,
+    resolved_modes,
+    term_scale,
+)
 from ...calculus.factorizations import diagonal_values as _diagonal_values
 from ...calculus.kronecker import kron_axes
 from ...calculus.schur import triangular_schur as _triangular_schur
@@ -344,7 +349,10 @@ def _multi_spectrum(coefficient, forms):
         bound = kernels.max(kernels.abs(triangular_core))
         scale = scale * bound if product else scale + bound
     shift = shift + kernels.constant(value=0, dtype=values.dtype)
-    return values + shift, scale + kernels.abs(shift)
+    values = values + shift
+    # The tolerance follows the dtype of the pivots, and a core can be less precise.
+    widest = max(float(np.finfo(core.dtype).eps) for core in cores)
+    return values, (scale + kernels.abs(shift)) * (widest / float(np.finfo(values.dtype).eps))
 
 
 def _solve_multi(a, forms, vector):
@@ -527,8 +535,7 @@ def _separated_blocks(a, entries):
     axes. Their spectra can cancel, and each block only shows what is left. The trace of a
     definite inverse block, from a row of its diagonal entries, bounds its norm. Entries of
     an indefinite one can cancel, so the largest is only a lower bound."""
-    order = max(int(axis.shape[0]) for axis in kron_axes(a)[0])
-    rounding = pivot_tolerance(order, working_precision(a))
+    rounding = axis_tolerance(kron_axes(a)[0])
     if positive_definite in properties_of(a):
         growth = kernels.max(kernels.sum(kernels.abs(entries), axis=1))
         return (require(growth * term_scale(a) * rounding < 1),)

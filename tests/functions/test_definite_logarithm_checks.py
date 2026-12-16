@@ -654,6 +654,126 @@ def test_a_root_refuses_a_rounded_literal_weight(weight):
     refused(jax.jit(root)(*data), UNRESOLVED)
 
 
+def root_diagonal(total):
+    return stx.diagonal(stx.sqrtm(stx.assume(total, stx.positive_semidefinite)))
+
+
+def assert_root_refused(operator, *data):
+    """With and without compilation, where the latter may flush small numbers to zero."""
+
+    def root(*data):
+        return stx.results(root_diagonal(operator(*data)), limits=ROOM)
+
+    refused(root(*data), UNRESOLVED)
+    refused(jax.jit(root)(*data), UNRESOLVED)
+    refused(root(*(np.asarray(part)[()] for part in data)), UNRESOLVED)
+
+
+PRODUCTS = {
+    "weight": lambda x, y, z: x * repeated(y) - repeated(z),
+    "product": lambda x, y, z: repeated(x) @ repeated(y) - repeated(z),
+    "tensor product": lambda x, y, z: (
+        stx.kron(repeated(x), repeated(y)) - stx.kron(stx.identity(2, dtype=z.dtype), repeated(z))
+    ),
+}
+
+
+@pytest.mark.parametrize("dtype, exponent", [(np.float32, -100), (np.float64, -600)])
+@pytest.mark.parametrize("name", PRODUCTS)
+def test_a_root_refuses_products_that_underflow(name, dtype, exponent):
+    """The square of x is zero in floating point, and its root is x."""
+    small = jnp.asarray(2.0**exponent, dtype)
+    assert_root_refused(PRODUCTS[name], small, small, jnp.zeros((), dtype))
+
+
+@pytest.mark.parametrize("scale", [1, 16, 2**10])
+@pytest.mark.parametrize("dtype", [np.float32, np.float64])
+@pytest.mark.parametrize("name", PRODUCTS)
+def test_a_root_refuses_rounding_errors_that_underflow(name, dtype, scale):
+    """(1 + ε)² t − (1 + 2 ε) t = ε² t is lost, and so is a bound ε t on the error."""
+    limits = np.finfo(dtype)
+    unit, t = dtype(1), dtype(scale * limits.tiny)
+    data = unit + limits.eps, (unit + limits.eps) * t, (unit + 2 * limits.eps) * t
+    assert_root_refused(PRODUCTS[name], *map(jnp.asarray, data))
+
+
+@pytest.mark.parametrize("scale", [2, 16, 2**10])
+@pytest.mark.parametrize("dtype", [np.float32, np.float64])
+def test_a_root_refuses_sums_whose_last_digits_underflow(dtype, scale):
+    limits = np.finfo(dtype)
+    t = dtype(scale * limits.tiny)
+    above = t * (dtype(1) + limits.eps)
+    data = tuple(map(jnp.asarray, (t, above, 2 * t)))
+    assert_root_refused(lambda x, y, z: repeated(x) + repeated(y) - repeated(z), *data)
+    root = stx.results(root_diagonal(repeated(data[1]) - repeated(data[1])))
+    assert root.ok
+    np.testing.assert_array_equal(root.value, 0)
+
+
+@pytest.mark.parametrize("name", PRODUCTS)
+def test_a_root_refuses_products_rounded_before_promotion(name):
+    """4097² is odd and needs 25 digits, and the last term has double precision."""
+    data = jnp.float32(4097), jnp.float32(4097), jnp.float64(4097**2 - 1)
+    assert_root_refused(PRODUCTS[name], *data)
+    assert_root_refused(lambda y, z: 4097 * repeated(y) - repeated(z), *data[1:])
+
+
+@pytest.mark.parametrize("part", [3, 12])
+def test_sums_rounded_before_promotion_are_refused(part):
+    """M + p has too many digits for single precision, and M is subtracted in double."""
+    size = 2.0**27
+    data = jnp.float32(size), jnp.float32(part), jnp.float64(size)
+
+    def total(x, y, z):
+        return repeated(x) + repeated(y) - repeated(z)
+
+    assert_root_refused(total, *data)
+    for function in (trace_of_log, stx.logdet, inverse_trace):
+        result = stx.results(function(stx.assume(total(*data), PD)), limits=ROOM)
+        refused(result, UNRESOLVED, VIOLATED)
+
+
+@pytest.mark.parametrize("promised", [True, False])
+def test_single_precision_axes_of_a_definite_double_sum_are_refused(promised):
+    large, flip = opposite_data(np.float32, TOTAL)
+    unit = jnp.eye(2, dtype=np.float32)
+    level = -large * unit
+    axes = (
+        stx.dense(large * unit + flip, stx.hermitian),
+        stx.dense(level, stx.hermitian) if promised else stored(level),
+    )
+    total = stx.kron_sum(*axes) + np.float64(3) * stx.identity(4, dtype=np.float64)
+    assert total.dtype == np.float64
+    for function in (inverse_trace, inverse_diagonal, stx.logdet, stx.slogdet):
+        refused(stx.results(function(stx.assume(total, PD))), UNRESOLVED)
+    if not promised:
+        refused(stx.results(stx.slogdet(stx.assume(total, stx.hermitian))), UNRESOLVED)
+
+
+def test_a_root_keeps_exact_zeros_of_other_dtypes():
+    half = jnp.float64(2**25 + 1)
+    integers = stx.diag(jnp.asarray([1, 2], np.int32))
+    sums = {
+        "mixed": (repeated(jnp.float32(3)) - repeated(jnp.float64(3)), 0),
+        "mixed product": (jnp.float32(3) * repeated(half) - repeated(3 * half), 0),
+        "integers": (3 * integers - integers - integers - integers, 0),
+        "integer tensor": (stx.kron(integers, integers) - stx.identity(4), [0, 1, 1, 3]),
+        "decimal weight": (0.1 * repeated(jnp.float64(1)) - 0.1 * stx.identity(2), 0),
+    }
+    for name, (total, squares) in sums.items():
+        result = stx.results(root_diagonal(total), limits=ROOM)
+        assert result.ok, name
+        np.testing.assert_allclose(result.value, np.sqrt(squares), rtol=1e-6)
+
+
+@pytest.mark.parametrize("dtype", [np.float32, np.float64])
+def test_a_root_keeps_entries_near_the_smallest_normal_number(dtype):
+    tiny = jnp.asarray(np.finfo(dtype).tiny, dtype)
+    result = stx.results(root_diagonal(repeated(tiny) + repeated(3 * tiny)))
+    assert result.ok
+    np.testing.assert_allclose(result.value, 2 * np.sqrt(np.asarray(tiny)), rtol=1e-6)
+
+
 @pytest.mark.parametrize("dtype", DTYPES)
 def test_a_root_keeps_zeros_of_exact_products(dtype):
     """Short factors and powers of two are multiplied without rounding."""
