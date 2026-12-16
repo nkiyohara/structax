@@ -182,6 +182,7 @@ def _condition_coordinates(
     residual = kernels.astype(_difference(y, predicted.value), dtype=dtype)
     design = model._compute(dense_entries(observation @ factor))
     image = dense(kernels.astype(design.value, dtype=dtype))
+    assert isinstance(image, Dense)
     width = factor.shape[1]
     if width:
         fixed = dense(stop_gradient(image.matrix))
@@ -253,10 +254,10 @@ def _coordinate_errors(model: Gaussian, factor, observation, mean, residual, red
     mean_unit = max(stored, rounding_unit(observation, mean))
     lengths = row_lengths(compute, factor)
     image_error = image_unit * absolute_action(compute, observation, lengths)
-    products = observation, factor
+    products: tuple[Any, ...] = (observation, factor)
     if reduced_unit:
         # The orthonormal basis that reduces the factor has entries of at most one.
-        shape = factor.shape[1], model._support.rank
+        shape = factor.shape[1], model.rank
         products += (dense(kernels.ones(shape, dtype=lengths.dtype, like=lengths)),)
     image_error = image_error + underflow_bound(compute, *products)
     mean_error = mean_unit * absolute_action(compute, observation, kernels.abs(mean))
