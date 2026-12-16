@@ -129,15 +129,6 @@ lemma flat_to_lead (x : Val K ⟨m * n, k⟩) (j : Fin (cols k)) :
   rw [pair_val, pair_val]
   ring
 
-/-- Reshape a grid with the first axis leading to a flat operand. -/
-lemma lead_to_flat (x : Val K (rect m (n * cols k))) (j : Fin (cols k)) :
-    flatPage (View.reshape.apply x : Val K ⟨m * n, k⟩) j = leadPage x j := by
-  ext a b
-  refine View.apply_at (s := rect m (n * cols k)) (t := ⟨m * n, k⟩) _ _ _ _ a (pair b j) ?_
-  change (pair a b : ℕ) * cols k + j = (a : ℕ) * (n * cols k) + (pair b j : ℕ)
-  rw [pair_val, pair_val]
-  ring
-
 /-- Read a grid as a vector. -/
 lemma grid_to_flat (x : Val K (rect m n)) :
     flatPage (View.reshape.apply x : Val K ⟨m * n, none⟩) (0 : Fin 1) = x := by
