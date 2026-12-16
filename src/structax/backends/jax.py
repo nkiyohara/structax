@@ -31,7 +31,7 @@ from .krylov import Krylov
 from .registration import initialize_kernels
 from .sketches import leave_one_out
 from .structured import Recurrences
-from .table import Capability, array_capability
+from .table import HOST_PENCILS, Capability, array_capability
 
 
 def physical_dtype(dtype):
@@ -500,6 +500,18 @@ class JAX(Backend):
     def native_capability(name):
         if name == "_semiseparable_associative_scan":
             return Capability("primitive", True, True, None, None)
+        if name in HOST_PENCILS:
+            # A pure callback moves its operands to the host and its results back.
+            return Capability(
+                "callback",
+                True,
+                True,
+                True,
+                None,
+                frozenset({"cpu"}),
+                False,
+                frozenset({("compiled", "batched")}),
+            )
         capability = array_capability(name)
         if name == "sum" or (capability.batched and capability.differentiated):
             return replace(

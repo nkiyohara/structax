@@ -89,6 +89,7 @@ from .functions.pencils import generalized_eigenpairs as generalized_eigenpairs
 from .functions.pencils import generalized_schur as generalized_schur
 from .functions.singular_values import singular_value_function as singular_value_function
 from .functions.spectral import eigenpairs as eigenpairs
+from .functions.spectral import eigvals as eigvals
 from .functions.spectral import krylov_projection as krylov_projection
 from .functions.spectral import singular_triplets as singular_triplets
 from .functions.subspaces import principal_angles as principal_angles
@@ -180,7 +181,6 @@ from .queries import cond as cond
 from .queries import dense_entries as dense_entries
 from .queries import det_polynomial as det_polynomial
 from .queries import diagonal as diagonal
-from .queries import eigvals as eigvals
 from .queries import entries as entries
 from .queries import inertia as inertia
 from .queries import log_pdet as log_pdet

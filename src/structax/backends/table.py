@@ -61,8 +61,13 @@ class Capability:
         )
 
 
+HOST_PENCILS = ("qz", "pencil_vectors")
+"""Kernels that run SciPy and NumPy on the host CPU for every backend."""
+
+
 def native_kind(name):
-    return "callback" if name in {"call", "call_adjoint", "call_if"} else "primitive"
+    callbacks = {"call", "call_adjoint", "call_if", *HOST_PENCILS}
+    return "callback" if name in callbacks else "primitive"
 
 
 def array_capability(name):

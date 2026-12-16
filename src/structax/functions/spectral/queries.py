@@ -20,6 +20,7 @@ from ...queries import (
     vector_shape,
     working_precision,
 )
+from ...queries import eigvals as ordinary_eigvals
 
 End = Literal["largest", "smallest"]
 
@@ -67,6 +68,36 @@ class Eigenpairs(Query):
 
 
 @dataclass(frozen=True, repr=False, kw_only=True)
+class MetricEigenvalues(Query):
+    """Finite eigenvalues λ of K v = λ M v for a positive definite metric M."""
+
+    k: int | None = static(default=None)
+    which: End = static(default="largest")
+
+    def output_spec(self, properties: frozenset[Property]):
+        count = self.operator.shape[0] if self.k is None else self.k
+        real = hermitian in properties
+        return (count,), (real_dtype if real else complex_dtype)(self.operator)
+
+
+@dataclass(frozen=True, repr=False, kw_only=True)
+class PencilEigenvalues(Query):
+    """The homogeneous eigenvalues of a square pencil, without its eigenvectors."""
+
+    def output_spec(self, properties: frozenset[Property]):
+        return (2, self.operator.shape[0]), complex_dtype(self.operator)
+
+
+@dataclass(frozen=True, repr=False, kw_only=True)
+class PencilEigenpairs(Query):
+    """The full homogeneous spectrum and right eigenvectors of a square pencil."""
+
+    def output_spec(self, properties: frozenset[Property]):
+        a = self.operator
+        return ((2, a.shape[0]), complex_dtype(a)), (a.shape, complex_dtype(a))
+
+
+@dataclass(frozen=True, repr=False, kw_only=True)
 class SingularTriplets(Query):
     """Thin left singular vectors, singular values and right singular vectors."""
 
@@ -97,6 +128,93 @@ def _end(which):
         raise ValueError("which must be 'largest' or 'smallest'")
 
 
+def square_pencil(a, b):
+    """Bind two square operators of one shape as the pencil A − λ B."""
+    is_square(a)
+    if a.shape != b.shape:
+        raise ValueError("both pencil members must have the same square shape")
+    return _Pencil(a, b)
+
+
+def _homogeneous_pencil(name, a, metric, *, k, which, method, key):
+    """The pencil of a homogeneous query, which always reports its whole spectrum."""
+    _end(which)
+    if k is not None or which != "largest" or method is not None or key is not None:
+        raise ValueError(
+            f"{name} with homogeneous=True computes the whole spectrum by QZ. "
+            "Leave out k, which, method and key."
+        )
+    if metric is None:
+        is_square(a)
+        metric = identity(a.shape[0], dtype=a.dtype)
+    require_operator(f"{name} metric", metric)
+    return square_pencil(a, metric)
+
+
+def eigvals(
+    a: Operator,
+    *,
+    k: int | None = None,
+    which: End = "largest",
+    method: Method | None = None,
+    key: Array | None = None,
+    metric: Operator | None = None,
+    homogeneous: bool = False,
+) -> Query:
+    """The eigenvalues of a square operator, or of a pencil when `metric` is given.
+
+    A full Hermitian spectrum is real and in ascending order. A general spectrum is
+    complex, in decreasing magnitude order. With a positive definite metric M these are
+    the λ with K v = λ M v for some v ≠ 0, in the same order.
+
+    With ``homogeneous=True`` the metric B can be any square operator, also a singular
+    one. Each eigenvalue is then a pair (α, β) with λ = α / β, as `eigenpairs` describes,
+    and β = 0 is an infinite eigenvalue.
+
+    Args:
+        a: A square operator.
+        k: The number of eigenvalues at one end of a Hermitian spectrum. Defaults to
+            all of them.
+        which: ``"largest"`` or ``"smallest"``, for `k`.
+        method: An iterative method for a few of them, such as `stx.Lanczos()` or
+            `stx.LOBPCG()`.
+        key: A random key for the iterative method's start.
+        metric: A square operator of the same shape. It must carry or imply the
+            `stx.positive_definite` promise unless `homogeneous` is true.
+        homogeneous: Return the pairs (α, β) of the whole spectrum.
+
+    Returns:
+        A lazy query whose value has shape ``(n,)`` or ``(k,)``, or ``(2, n)`` with rows
+        α and β when `homogeneous` is true.
+
+    Examples:
+        The second eigenvalue of this pencil is infinite:
+
+        >>> A, B = stx.diag(np.array([6.0, 5.0])), stx.diag(np.array([2.0, 0.0]))
+        >>> alpha, beta = stx.compute(stx.eigvals(A, metric=B, homogeneous=True))
+        >>> print(alpha.real, beta.real)
+        [6. 5.] [2. 0.]
+    """
+    require_operator("eigvals", a)
+    require_method("eigvals", method)
+    if homogeneous:
+        return PencilEigenvalues(
+            operator=_homogeneous_pencil(
+                "eigvals", a, metric, k=k, which=which, method=method, key=key
+            )
+        )
+    if metric is None:
+        return ordinary_eigvals(a, k=k, which=which, method=method, key=key)
+    is_square(a)
+    _end(which)
+    require_operator("eigvals metric", metric)
+    k = spectral_count(k, a.shape[0], method)
+    pairs = Eigenpairs(operator=a, k=k, which=which, method=method, key=key, metric=metric)
+    return MetricEigenvalues(
+        operator=pairs.operator, k=pairs.k, which=which, method=pairs.method, key=key
+    )
+
+
 def eigenpairs(
     a: Operator,
     *,
@@ -105,7 +223,8 @@ def eigenpairs(
     method: Method | None = None,
     key: Array | None = None,
     metric: Operator | None = None,
-) -> Eigenpairs:
+    homogeneous: bool = False,
+) -> Eigenpairs | PencilEigenpairs:
     """Return (values, vectors), with unit-norm right eigenvectors as columns.
 
     A full Hermitian spectrum is algebraically ascending. Partial results start
@@ -117,8 +236,22 @@ def eigenpairs(
     columns. Hermitian K gives Vᴴ M V = I and also admits named LOBPCG.
 
     For ordinary Hermitian or normal eigenpairs, the columns form an orthonormal
-    basis. First derivatives are available for full exact ordinary Hermitian
-    spectra with separated eigenvalues and a locally fixed column phase.
+    basis. First derivatives are available for full exact ordinary Hermitian spectra
+    and full exact spectra with a metric. They need separated eigenvalues and a locally
+    fixed column phase.
+
+    With ``homogeneous=True`` the metric B can be any square operator, also a singular
+    one, and the value is ``(pairs, V)`` for the whole spectrum. Column i of `pairs`
+    holds α and β with β A v = α B v for the unit vector v in column i of V, so that
+    λ = α / β, and β = 0 is an infinite eigenvalue. The pair has the scale of the
+    pencil: |α| = ‖A v‖ and |β| = ‖B v‖. β is real and positive, except near an
+    infinite eigenvalue, where |β| relative to the largest one is less than half of
+    |α| relative to the largest one. There α is real and positive instead.
+
+    The pairs are in the order of the decomposition. A pencil with det(A − λ B) = 0 for
+    every λ has no spectrum and is `UNRESOLVED`, also when only rounding separates it
+    from such a pencil. QZ runs on the CPU, as in `generalized_schur`. First derivatives
+    are available at separated eigenvalues, also at an infinite one.
 
     Examples:
         >>> K = stx.dense(np.array([[2.0, 1.0], [1.0, 2.0]]), stx.hermitian)
@@ -131,6 +264,13 @@ def eigenpairs(
         [3.] (2, 1)
     """
     require_operator("eigenpairs", a)
+    if homogeneous:
+        require_method("eigenpairs", method)
+        return PencilEigenpairs(
+            operator=_homogeneous_pencil(
+                "eigenpairs", a, metric, k=k, which=which, method=method, key=key
+            )
+        )
     is_square(a)
     _end(which)
     k = spectral_count(k, a.shape[0], method)

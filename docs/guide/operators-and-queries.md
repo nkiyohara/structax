@@ -541,9 +541,45 @@ print(np.round(np.asarray(values[:3]), 4))
     np.testing.assert_allclose(vectors.T @ (masses[:, None] * vectors), np.eye(n), atol=1e-10)
     ```
 
-For a pencil $(A, B)$ with no definiteness, `stx.generalized_schur(A, B)` gives the QZ
-decomposition and `stx.generalized_eigenpairs(A, B)` its eigenvalues
-$\alpha / \beta$ and eigenvectors.
+The metric above is positive definite. With `homogeneous=True` it can be any square
+matrix, also a singular one, and each eigenvalue is a pair $(\alpha, \beta)$ with
+$\beta A v = \alpha B v$, so that $\lambda = \alpha / \beta$. An infinite eigenvalue is
+the finite pair with $\beta = 0$:
+
+```python
+import jax
+import numpy as np
+
+import structax as stx
+
+jax.config.update("jax_enable_x64", True)
+A = stx.dense(np.array([[2.0, 1.0], [0.0, 3.0]]))
+B = stx.dense(np.array([[1.0, 1.0], [0.0, 0.0]]))
+pairs, V = stx.compute(stx.eigenpairs(A, metric=B, homogeneous=True))
+alpha, beta = np.asarray(pairs)
+finite = beta != 0
+print("infinite eigenvalues:", np.sum(~finite))
+print("finite eigenvalues:", np.round((alpha[finite] / beta[finite]).real, 4))
+```
+
+```text
+infinite eigenvalues: 1
+finite eigenvalues: [2.]
+```
+
+The columns of $V$ have unit norm, $\lvert\alpha\rvert = \lVert A v \rVert$ and
+$\lvert\beta\rvert = \lVert B v \rVert$. If $\det(A - \lambda B) = 0$ for every
+$\lambda$, some pair would be $(0, 0)$. The pencil is singular, and the answer is NaN with
+status `UNRESOLVED`. That test is relative to the sizes of $A$ and $B$, so rescaling either
+one does not change it.
+
+`stx.generalized_schur(A, metric=B)` is the QZ decomposition behind these pairs. It runs
+in SciPy on the CPU, through a host callback under JAX and only eagerly in PyTorch. Two
+triangular matrices of one orientation, two diagonal ones and a unitary $B$ do not need
+it. `eigvals` and `eigenpairs` have first derivatives at separated eigenvalues, for a
+definite metric and for homogeneous pairs, also at an infinite eigenvalue. At a repeated
+eigenvalue the derivatives are NaN. The Schur factors are not unique and have no
+derivative rules.
 
 ## Exponential integrators
 
@@ -601,9 +637,10 @@ diagnostics instead of the bare array; see
 | `norm(A, ord)`, `cond(A, ord=2)`, `rcond(A)` | Frobenius or spectral norm; condition number, in the 2-norm by default |
 | `inertia(A)` | Numbers of positive, negative and zero eigenvalues of Hermitian $A$ |
 | `sqrt_factor(A)`, `sample(A, key, num_samples=None)` | A square $S$ with $A = S S^{\mathsf H}$; draws $S z$ from $\mathcal N(0, A)$ |
-| `eigvals(A)`, `eigenpairs(A, k=None, metric=None)` | Eigenvalues; eigenvalues and eigenvectors, orthonormal in `metric` when given |
+| `eigvals(A, k=None, metric=None)`, `eigenpairs(A, k=None, metric=None)` | Eigenvalues; eigenvalues and eigenvectors, with unit norm in `metric` when given |
+| `eigvals(A, metric=B, homogeneous=True)`, `eigenpairs(A, metric=B, homogeneous=True)` | The pairs $(\alpha, \beta)$ with $\beta A v = \alpha B v$ for any square $B$, including infinite eigenvalues |
 | `svdvals(A)`, `singular_triplets(A, k=None, left_metric=M, right_metric=N)` | Singular values; a thin SVD $(U, \sigma, V)$ with $U^{\mathsf H} M U = V^{\mathsf H} N V = I$ |
-| `generalized_schur(A, B)`, `generalized_eigenpairs(A, B)` | The QZ decomposition of the pencil $(A, B)$; its eigenvalues $\alpha / \beta$ and eigenvectors |
+| `generalized_schur(A, metric=B)` | The QZ decomposition of the pencil $(A, B)$ |
 | `principal_angles(U, V)` | The angles between the ranges of two orthonormal bases |
 | `krylov_projection(A, b, method=...)` | $Q$, $H$ and $r$ with $A Q = Q H + r e_k^{\mathsf H}$, from Arnoldi or Lanczos |
 | `shifted_solves(A, b, shifts, method=...)` | $(A + \sigma_i I)^{-1} b$ for several shifts, from one Krylov space |

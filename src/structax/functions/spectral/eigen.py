@@ -148,6 +148,16 @@ def _schur_vectors(core):
     return values, _normalize(vectors), valid
 
 
+def _upper_core(form, dtype):
+    """The entries of a Schur core as an upper triangle of real blocks, with its basis."""
+    basis, core = factored_forms.schur.parts(form)
+    vectors, entries = matrix_array(basis, dtype), matrix_array(core, dtype)
+    transposed = core.orientation in ("transpose", "adjoint")
+    if transposed != (isinstance(core, Triangular) and core.lower):
+        entries, vectors = entries[::-1, ::-1], vectors[:, ::-1]
+    return entries, vectors
+
+
 def _scaled_schur(core, basis):
     scale = _nonzero(kernels.max(kernels.abs(core)))
     upper, basis = _complex_schur(core / scale, basis)
@@ -200,17 +210,11 @@ def general_eigenpairs(a: Operator, forms, k: int | None, which: End):
     properties = properties_of(a)
     if hermitian in properties:
         raise Unsupported("Hermitian eigenpairs need an orthonormal eigen form")
-    basis, core = factored_forms.schur.parts(forms[0])
-    dtype = working_precision(a)
-    vectors = matrix_array(basis, dtype)
-    entries = matrix_array(core, dtype)
+    entries, vectors = _upper_core(forms[0], working_precision(a))
     if not int(a.shape[0]):
         return as_original(kernels.diagonal(entries), complex_dtype(a)), as_original(
             vectors, complex_dtype(a)
         )
-    transposed = core.orientation in ("transpose", "adjoint")
-    if transposed != (isinstance(core, Triangular) and core.lower):
-        entries, vectors = entries[::-1, ::-1], vectors[:, ::-1]
     upper, vectors, scale = _scaled_schur(entries, vectors)
     normality = ()
     if normal in properties:
