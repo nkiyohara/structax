@@ -328,6 +328,33 @@ print(draws.shape, bool((draws == again).all()))
 (3, 100000) True
 ```
 
+## Rényi divergence
+
+For Gaussian laws $P$ and $Q$, `p.renyi_divergence(q, alpha)` computes
+$D_\alpha(P\Vert Q)=\log\int p^\alpha q^{1-\alpha}\,dx/(\alpha-1)$.
+Use a finite positive real order fixed during tracing. At order one the method
+evaluates the KL limit. It returns one value per mean channel.
+
+Write $M=(1-\alpha)\Sigma_P+\alpha\Sigma_Q$ and $d=\mu_P-\mu_Q$.
+For real laws and $\alpha\ne 1$ the result is
+
+$$
+\frac12\left[\alpha d^\mathsf{T} M^{-1}d+
+\frac{\log\det M-(1-\alpha)\log\det\Sigma_P-\alpha\log\det\Sigma_Q}
+{1-\alpha}\right].
+$$
+
+For proper complex laws use the conjugate transpose and omit the factor $1/2$.
+Both covariance and precision inputs are supported. Diagonal pairs stay diagonal.
+Other pairs require dense covariance entries within each law's formation limit.
+The method refuses explicit affine-support laws.
+
+Above order one the integral exists exactly when $M$ is positive definite.
+For instance, at order two, a scalar variance of two under $P$ and one under $Q$
+gives $M=0$. Call `p.renyi_divergence.results(q, 2)` to inspect the failure.
+A nonintegrable or numerically unresolved mixture gives a non-OK status and NaN
+for the value and derivatives.
+
 ## Expectations and distances
 
 `expected_quadratic_form(Q, linear=A, offset=b)` is
@@ -448,6 +475,7 @@ threshold gives `VIOLATED`.
 | `factor(for_queries=None)` | A copy that holds the factors of its operator |
 | `condition(H, y, noise=R)` | The posterior `Gaussian` given $y = Hx + \varepsilon$; exact with `noise=None` (Gaussian only) |
 | `expected_quadratic_form(Q, linear=A, offset=b, key=None, method=None)` | $\mathbb E[(Ax - b)^{\mathsf H} Q (Ax - b)]$ (Gaussian only) |
+| `renyi_divergence(other, alpha)` | Rényi divergence for positive definite Gaussians |
 | `kl_divergence(other)`, `wasserstein2_squared(other)` | $\mathrm{KL}(p \Vert q)$; $W_2^2(p, q)$ (Gaussian only) |
 | `condition_on_coordinates(indices, values)` | The conditional of the other coordinates (Student-t only) |
 

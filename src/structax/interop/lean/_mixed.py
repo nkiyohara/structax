@@ -5,9 +5,11 @@ each status edge is named here from data flow, and Lean compares it with the rol
 query. The bound of a call reads the returned arrays and the original inputs alone.
 """
 
+from collections.abc import Callable
 from dataclasses import dataclass
 from math import prod
 from pathlib import Path
+from typing import Any
 
 import numpy as np
 
@@ -388,6 +390,12 @@ class _Evidence:
         return coefficient._column(j, self._image(budget, j), _fractions(returned))
 
 
+def _each_column(
+    check: Callable[[int, np.ndarray], Any],
+) -> Callable[[np.ndarray], tuple[Any, ...]]:
+    return lambda value: tuple(check(j, value[:, j]) for j in range(value.shape[1]))
+
+
 class CheckedMixedPlan(_CheckedExecution):
     """Prove a contraction and a structured solve of it that share one register.
 
@@ -470,5 +478,7 @@ class CheckedMixedPlan(_CheckedExecution):
         shape = (spec.sizes[0] * spec.sizes[1], spec.sizes[-1])
         for i in self._outputs:
             check = evidence.contraction if i == spec.action else evidence.solve
-            results[i], bounds[i] = publish(records[i], shape, spec.operand.dtype, check)
+            results[i], bounds[i] = publish(
+                records[i], shape, spec.operand.dtype, _each_column(check)
+            )
         return VerifiedRun(tuple(results), tuple(bounds), self.fingerprint)

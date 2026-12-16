@@ -129,8 +129,8 @@ be inferred. Keep arrays out of layout metadata.
   separate from the shared assembly and validate it on reload.
 * `planner.verification` takes a checker callback. Only an explicit request
   in `interop.lean` binds the diagonal solve, product, Woodbury, Kronecker pencil
-  or mixed tensor obligations. Choose
-  the contract from the query alone and prove a Woodbury solve and logdet together.
+  or mixed tensor obligations. Choose the contract from the query and the requested
+  guarantee, before any program exists, and prove a Woodbury solve and logdet together.
   Keep every policy
   through final assembly, including equal-price alternatives, and apply
   resource limits before checking. Rank the shared program with its checks
@@ -275,6 +275,22 @@ be inferred. Keep arrays out of layout metadata.
   premise that a rule refuses to drop. Rules are structures and definitions, since a new
   syntax tree would need an interpreter outside `Structax.IR`. A budget binds no program. A
   checker that uses one still has to establish the program, its operands and its status.
+* **Positive diagonal plus a Gram.** `interop.lean._gram` reuses the program proof of the
+  low-rank solve and adds `ErrorBounds.WoodburyCertificate.of_query`, audited as `bounded`.
+  Admit it only when both factors of the update read one input slot. Evaluate the residual
+  of the original system on the returned bits through a `Budget`. Never use the residual of
+  the core, the success flag or an entry of the Gram as evidence. Keep the premises of exact
+  kernels with the exact agreement, since the bound does not need them.
+* **Dyadic checker.** `ErrorBounds.Dyadic` defines Boolean checks on bit patterns and proves
+  that `true` implies bounds on real norms. `interop.lean._dyadic` evaluates the same
+  conditions on Python integers. Keep the two in step, and keep every witness untrusted:
+  code that proposes one may round, and the check alone decides. Never divide in a check.
+  Multiply a proposed quotient by its denominator, as `truncated_reciprocal_alone` shows
+  why a rounded reciprocal is no substitute. `_bounds` and `_budgets` stay on `Fraction` as
+  the independent reference for differential tests, so do not route them through this
+  module. `KernelReplayed` is issued in one place, after the Lean kernel has reduced the
+  check on the literal bits with `decide +kernel` and the axiom audit has passed.
+  `native_decide`, compiled Lean and an external program remain `IndependentlyChecked`.
 * **One status lowering.** `interop.lean._status` lowers the initial status,
   pointwise joins and scalar reduction for the diagonal and Woodbury
   checkers. Each checker names only its observation sites. Static arguments
@@ -298,9 +314,10 @@ results. A bound request cannot silently accept exact agreement alone.
 rounding inside the computation and derivatives remain outside these contracts.
 
 `lean.check` is the public entry point for an existing plan. `_dispatch` chooses
-the checker from the query alone and compares its guarantee and tier with
-`require` before lowering or running Lean. `lean.plan` applies the same
-comparison. Both default to a bound and return the `Checked` interface. A new
+the checker from the query and compares its guarantee and tier with
+`require` before lowering or running Lean. If several checkers admit a query, it
+takes the one whose guarantee is the requested one. `lean.plan` applies the same
+choice and comparison. Both default to a bound and return the `Checked` interface. A new
 kind of query adds an internal checker to `_dispatch._CHECKERS`, with its
 guarantee, tier and unmet premises. It adds no public class. The classes in
 `_compat` keep the earlier entry points. Each one refuses a query of another kind,
@@ -320,7 +337,8 @@ floating-point profile, bound direction, exactness, probability, assumptions
 and trust. Use `Diagnostic` for unverified evidence, `IndependentlyChecked` for
 independently checked obligations with explicit trust in the runtime checker,
 and reserve `KernelReplayed` for replay of an individual instance in the Lean
-kernel. The current per-call rational checks run in Python. Diagnostic evidence
+kernel. The per-call rational checks of a `Checked` program run in Python. Only
+`DyadicCertificate.replay` issues `KernelReplayed`. Diagnostic evidence
 satisfies no request.
 
 ### Verification requirements for v0.4.0
@@ -334,7 +352,7 @@ a timeout and exhausted candidates. Never fall back to ordinary execution.
 
 | Path | Required evidence |
 |---|---|
-| Selection with `lean.plan` | Real NumPy diagonal solves and products, and a tensor contraction with a structured solve of it. Compare against independent enumeration, reject a cheaper invalid program and refuse an empty feasible set under both objectives. Under `require="exact"`, apply the same requirements to the Woodbury solve, the shared solve/logdet pairs and the product and solve of a two-term Kronecker pencil. |
+| Selection with `lean.plan` | Real NumPy diagonal solves and products, and a tensor contraction with a structured solve of it. Compare against independent enumeration, reject a cheaper invalid program and refuse an empty feasible set under both objectives. A solve with a positive diagonal plus a Gram also needs both sides of each error to bracket the exact one, and the refusal of every column whose premises fail. Under `require="exact"`, apply the same requirements to the Woodbury solve, the shared solve/logdet pairs and the product and solve of a two-term Kronecker pencil. |
 | Checking a chosen program | Typed dense actions, a pivoted Woodbury solve, both shared solve/logdet pairs, a 2 × 2 block solve through two shared factorizations, and the product and definite solve of a two-term Kronecker pencil, and a contraction shared by its own output and a block diagonal solve. Bind the exact final program, including status, guard and mask for each output. |
 | Conditional numerical bounds | Preserve the solve implications and observed product transfer. Keep repeated uses, cross terms, returned precision, original-system checks and failure isolation. Evidence for an intermediate never certifies a final output. |
 

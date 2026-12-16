@@ -4,7 +4,7 @@ from collections.abc import Callable
 from dataclasses import dataclass, field
 from fractions import Fraction
 from math import prod
-from typing import Any, Literal
+from typing import Any, Literal, TypeVar
 
 import numpy as np
 
@@ -14,6 +14,8 @@ from ._budgets import SolveErrors
 from ._enclosures import Enclosure
 from ._guarantees import TcbTier
 from ._rationals import _finite, _fractions, _squared_norm, _sum
+
+Bound = TypeVar("Bound")
 
 # Python evaluates the premises on the returned bits. Lean proved the implication.
 _TIER = TcbTier.INDEPENDENTLY_CHECKED
@@ -139,7 +141,8 @@ class VerifiedRun:
     """Results and independently checked bounds from one execution.
 
     Both tuples follow query order, including for a single root. An unselected
-    output has no bounds. A solve has one entry per RHS column.
+    output has no bounds. A solve has one entry per RHS column, a `ColumnBounds` for a
+    diagonal coefficient and a `SolveErrors` for a positive diagonal plus a Gram.
     A diagonal product has one entry for its entire vector. A tensor contraction beside a
     structured solve has the enclosure of its 2-norm error for each column, and that solve
     has `SolveErrors`. A failed status always has None in the corresponding entry.
@@ -236,13 +239,27 @@ class Diagonal:
         )
 
 
+def validate(diagonal: Diagonal | None, rhs_slot: int, b: np.ndarray, record: Any):
+    """Check each successful column of a diagonal solve."""
+
+    def certify(value: np.ndarray) -> tuple[ColumnBounds | None, ...]:
+        if diagonal is None:
+            return (None,) * b.shape[1]
+        return tuple(diagonal.check(rhs_slot, j, b[:, j], value[:, j]) for j in range(b.shape[1]))
+
+    return publish(record, b.shape, b.dtype, certify)
+
+
 def publish(
-    record: Any, shape: tuple[int, ...], dtype: np.dtype, check: Callable[[int, np.ndarray], Any]
-) -> tuple[Result[Any], tuple[Any, ...]]:
+    record: Any,
+    shape: tuple[int, ...],
+    dtype: np.dtype,
+    certify: Callable[[np.ndarray], tuple[Bound | None, ...]],
+) -> tuple[Result[Any], tuple[Bound | None, ...]]:
     """Never upgrade a failed status or publish a bound on a rejected column.
 
-    `record` is an `Output` of one execution, with arrays in place of registers.
-    `check` reads one returned column and gives its bound. Without one the column fails.
+    `record` is an `Output` of one execution, with arrays in place of registers. `certify`
+    sees the returned matrix and gives the evidence of each column, or None.
     """
     value, status = record.value.copy(), record.status.copy()
     if (
@@ -252,25 +269,17 @@ def publish(
         or status.dtype != np.dtype("int32")
     ):
         raise ValueError("Unexpected checked solve output type or shape")
-    bounds = []
-    for j, code in enumerate(status):
-        bound = check(j, value[:, j]) if code == Status.OK else None
-        if code == Status.OK and bound is None:
+    bounds = tuple(
+        bound if code == Status.OK else None
+        for bound, code in zip(certify(value), status, strict=True)
+    )
+    for j, bound in enumerate(bounds):
+        if bound is None and status[j] == Status.OK:
             status[j] = Status.UNRESOLVED
-        bounds.append(bound)
     value[:, status != Status.OK] = np.nan
     rejected = (record.status == Status.OK) & (status != Status.OK)
     metrics: dict[str, Any] = {
         name: np.where(rejected, np.nan, metric) for name, metric in record.diagnostics
     }
     result = Result(value, status, Diagnostics(**metrics), _masked=True, status_axes=("column",))
-    return result, tuple(bounds)
-
-
-def validate(diagonal: Diagonal | None, rhs_slot: int, b: np.ndarray, record: Any):
-    """Discharge the bound of each successful column of a diagonal solve."""
-
-    def check(j: int, answer: np.ndarray) -> ColumnBounds | None:
-        return diagonal.check(rhs_slot, j, b[:, j], answer) if diagonal is not None else None
-
-    return publish(record, b.shape, b.dtype, check)
+    return result, bounds

@@ -39,7 +39,7 @@ def _fractions(values: np.ndarray) -> tuple[Fraction, ...]:
     for word in words.tolist():
         exponent = word >> bits & top
         if exponent == top:
-            raise ValueError("Expected finite entries")
+            raise ValueError("Expected finite entries. An infinity or NaN has no exact value")
         # A zero field means the smallest exponent without the implicit leading bit.
         magnitude = word & ((1 << bits) - 1) | (1 << bits if exponent else 0)
         shift = max(exponent, 1) - top // 2 - bits

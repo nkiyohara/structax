@@ -204,7 +204,9 @@ class _Arithmetic:
         self.check_action_input(right, answer)
 
 
-def _source(layout: InputLayout, program: Program, *, joint: bool = False) -> str:
+def _source(
+    layout: InputLayout, program: Program, *, joint: bool = False, also: tuple[str, ...] = ()
+) -> str:
     spec = _system(layout, joint=joint)
     n, m = spec.rhs.shape
     r = spec.rank
@@ -243,7 +245,7 @@ def _source(layout: InputLayout, program: Program, *, joint: bool = False) -> st
     arithmetic.check_action_input(output.reapplied, output.answer)
     graph.close()
     module = "IR.Joint" if joint else "IR.Woodbury"
-    regions = f"""{ir_header(slots, module, "IR.Woodbury")}
+    regions = f"""{ir_header(slots, module, "IR.Woodbury", also=also)}
 def query : Query inputs {n} {r} {m} := {spec.expression}
 def start := Start inputs {n} {r}
 {pre.region("prepare", "prepared")}

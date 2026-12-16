@@ -5,7 +5,7 @@ from dataclasses import dataclass, field, replace
 from math import log, pi
 from numbers import Real
 from operator import index
-from typing import Any, Literal, Self
+from typing import Any, Literal, Self, cast
 
 import numpy as np
 
@@ -510,7 +510,7 @@ class Gaussian(PyTreeNode):
         if self._support is not None:
             image = linear @ self._support.factor
             spread = image.H @ quadratic @ image
-        queries = (
+        queries: tuple[Query, ...] = (
             apply(location, parameter.value),
             apply(quadratic @ location, parameter.value),
             trace(spread, key=key, method=method),
@@ -820,16 +820,22 @@ class Gaussian(PyTreeNode):
         Raises:
             ValueError: If shapes disagree, or `rank` is given with noise.
         """
-        return conditioning.condition(
-            self, observation, y, noise=noise, noise_precision=noise_precision, rank=rank
+        return cast(
+            Self,
+            conditioning.condition(
+                self, observation, y, noise=noise, noise_precision=noise_precision, rank=rank
+            ),
         )
 
     def precision_update(
         self, observation: Operator, y, *, noise=None, noise_precision=None
     ) -> Self:
         """Update a state produced by to_dense_precision, preserving array shapes."""
-        return conditioning.precision_update(
-            self, observation, y, noise=noise, noise_precision=noise_precision
+        return cast(
+            Self,
+            conditioning.precision_update(
+                self, observation, y, noise=noise, noise_precision=noise_precision
+            ),
         )
 
     def pushforward(
@@ -873,7 +879,7 @@ class Gaussian(PyTreeNode):
     @domain_function
     def density_product(self, other: Self, *, key=None) -> Result[tuple[Self, Any]]:
         """Fuse two densities and return their log normalization constant."""
-        return conditioning.density_product(self, other, key=key)
+        return cast(Result[tuple[Self, Any]], conditioning.density_product(self, other, key=key))
 
     @domain_function
     def whiten(self, x, *, event_axis: int | None = None) -> Result[Any]:
@@ -889,6 +895,17 @@ class Gaussian(PyTreeNode):
     def kl_divergence(self, other: Self, *, key=None) -> Result[Any]:
         """KL(self || other), per channel for multi-output means."""
         return geometry.kl_divergence(self, other, key=key)
+
+    @domain_function
+    def renyi_divergence(self, other: Self, alpha: float) -> Result[Any]:
+        """Rényi divergence D_alpha(self || other), per output channel.
+
+        The order is a finite positive real scalar fixed during tracing. Order
+        one gives KL. Both laws must have positive definite covariance and
+        matching event dimensions and fields. Affine-support laws are refused.
+        A failed integrability check returns a non-OK status and NaN.
+        """
+        return geometry.renyi_divergence(self, other, alpha)
 
     @domain_function
     def wasserstein2_squared(self, other: Self) -> Result[Any]:

@@ -248,6 +248,7 @@ exact rational arithmetic.
 | [`CheckedPlan`](#structax.interop.lean.CheckedPlan) | An existing program for one query or a flat tuple of supported solves and products |
 | [`VerifiedRun`](#structax.interop.lean.VerifiedRun) | The results and bounds of one call, for each output and column |
 | [`ColumnBounds`](#structax.interop.lean.ColumnBounds), [`ProductBound`](#structax.interop.lean.ProductBound) | The exact bounds for one solve column or one diagonal product |
+| [`SolveErrors`](#structax.interop.lean.SolveErrors) | Both sides of the residual, forward error and backward error of one column of a solve with a [positive diagonal plus a Gram](../concepts/lean-proofs.md#bounding-the-errors-of-a-woodbury-solve) |
 | [`Enclosure`](#structax.interop.lean.Enclosure) | One quantity of a bound: its exact value, lower bound and upper bound, apart from the threshold of a test |
 
 Budgets derive evidence for composite matrices from that of their parts, and enclose the
@@ -264,12 +265,22 @@ and `run.bounds` then holds an `Enclosure` or a `SolveErrors` for each column.
 | [`SolveErrors`](#structax.interop.lean.SolveErrors) | The residual, forward error and backward error of one column, from both sides |
 | [`Verdict`](#structax.interop.lean.Verdict) | The comparison of an enclosure with a tolerance: pass, fail or unresolved |
 
+Dyadic certificates check bounds in integer arithmetic on the bits of stored arrays. Lean
+proves the checks sound, and its kernel can evaluate a small instance again. See
+[checks on the stored bits](../concepts/lean-proofs.md#checks-on-the-stored-bits).
+
+| Symbol | Role |
+|---|---|
+| [`DyadicCertificate`](#structax.interop.lean.DyadicCertificate) | Checked bounds on a residual, a diagonal solve, the smallest eigenvalue or a symmetric solve |
+| [`KernelReplay`](#structax.interop.lean.KernelReplay) | One certificate whose check the Lean kernel evaluated |
+| [`Dyadic`](#structax.interop.lean.Dyadic) | An integer times a power of two, with exact arithmetic and bit decoding |
+
 Experimental selection under a proof requirement searches for the cheapest program
 whose selected outputs meet the contracts above.
 
 | Symbol | Role |
 |---|---|
-| [`plan`](#structax.interop.lean.plan)`(query, *, lean_root, outputs=None, require="bound", ...)` | Select a program under a forward proof requirement. Woodbury queries and Kronecker pencils need `require="exact"` |
+| [`plan`](#structax.interop.lean.plan)`(query, *, lean_root, outputs=None, require="bound", ...)` | Select a program under a forward proof requirement. Woodbury queries and Kronecker pencils need `require="exact"`, except a single solve with a positive diagonal plus `low_rank(U)` |
 | [`VerifiedPlan`](#structax.interop.lean.VerifiedPlan) | Run the selected program on new inputs of the same layout |
 | [`VerificationReport`](#structax.interop.lean.VerificationReport), [`VerificationAttempt`](#structax.interop.lean.VerificationAttempt) | The objective, candidate counts and optimality; the cost, outcome and reason for one proposal |
 | [`VerificationError`](#structax.interop.lean.VerificationError) | The reason and report when selection fails |
@@ -343,6 +354,23 @@ for the exact inequalities.
     options:
       heading_level: 3
       show_root_full_path: false
+
+::: structax.interop.lean.DyadicCertificate
+    options:
+      heading_level: 3
+      show_root_full_path: false
+      members: [residual, diagonal_solve, shifted_cholesky, solve_errors, verify, replay, tcb_tier, trusted]
+
+::: structax.interop.lean.KernelReplay
+    options:
+      heading_level: 3
+      show_root_full_path: false
+
+::: structax.interop.lean.Dyadic
+    options:
+      heading_level: 3
+      show_root_full_path: false
+      members: [of, from_bits, fraction]
 
 ::: structax.interop.lean.plan
     options:
