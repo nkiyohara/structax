@@ -1,0 +1,152 @@
+"""Independent integration and precision-form derivatives for Gaussian Rényi divergence."""
+
+import jax
+import jax.numpy as jnp
+import numpy as np
+import pytest
+from scipy.integrate import nquad
+
+import structax as stx
+from structax.distributions import Gaussian
+
+
+def parameters(d):
+    p = np.array([[0.8, 0.15], [0.15, 0.7]])
+    q = np.array([[1.1, -0.1], [-0.1, 1.3]])
+    return p[:d, :d], q[:d, :d], np.arange(1, d + 1) * 0.2, np.arange(d) * -0.3
+
+
+@pytest.mark.parametrize("d", [1, 2])
+@pytest.mark.parametrize("alpha", [0.35, 1.7])
+def test_integral(d, alpha):
+    p, q, m, n = parameters(d)
+
+    def logpdf(cov, mean):
+        precision = np.linalg.inv(cov)
+        norm = d * np.log(2 * np.pi) + np.log(np.linalg.det(cov))
+
+        def evaluate(x):
+            delta = x - mean
+            return -0.5 * (norm + delta @ precision @ delta)
+
+        return evaluate
+
+    left, right = logpdf(p, m), logpdf(q, n)
+    integral, _ = nquad(
+        lambda *x: np.exp(alpha * left(x) + (1 - alpha) * right(x)),
+        [(-np.inf, np.inf)] * d,
+        opts={"epsabs": 1e-10, "epsrel": 1e-10},
+    )
+    with stx.use_backend("numpy"):
+        a = Gaussian.from_covariance(stx.dense(p), m)
+        b = Gaussian.from_precision(stx.dense(np.linalg.inv(q)), linear=np.linalg.solve(q, n))
+        result = a.renyi_divergence.results(b, alpha)
+        assert result.ok
+        np.testing.assert_allclose(result.value, np.log(integral) / (alpha - 1), atol=2e-10, rtol=0)
+
+
+def test_channels_complex_and_kl_limit():
+    with stx.use_backend("numpy"):
+        p, q, m, n = parameters(2)
+        a = Gaussian.from_covariance(stx.dense(p), np.stack((m, 2 * m), axis=1))
+        b = Gaussian.from_covariance(stx.dense(q), n)
+        for alpha in [1, 1 - 1e-12, 1 + 1e-12]:
+            np.testing.assert_allclose(
+                a.renyi_divergence(b, alpha), a.kl_divergence(b), atol=1e-11, rtol=0
+            )
+        for dtype, scale in [(float, 0.5), (complex, 1)]:
+            limits = stx.Limits(max_dense_entries=0)
+            x = Gaussian.from_precision(
+                stx.diag(np.ones(2, dtype=dtype)),
+                mean=(1j if dtype is complex else 1) * m,
+                limits=limits,
+            )
+            y = Gaussian.from_covariance(stx.diag(np.ones(2, dtype=dtype)), limits=limits)
+            np.testing.assert_allclose(x.renyi_divergence(y, 2), scale * 2 * (m @ m))
+
+
+def test_orders_and_singular_refusal():
+    with stx.use_backend("numpy"):
+        a = Gaussian.from_covariance(stx.diag(np.ones(2)))
+        for alpha in [True, False, 0, -1, np.nan, np.inf, -np.inf]:
+            with pytest.raises(ValueError, match="alpha"):
+                a.renyi_divergence(a, alpha)
+        with pytest.raises(ValueError, match="positive definite"):
+            a.renyi_divergence(Gaussian.from_low_rank(np.ones((2, 1)), rank=1), 0.5)
+
+
+@pytest.mark.parametrize("diag", [False, True])
+def test_certification_and_failed_derivatives(diag):
+    def run(p, q, m, n):
+        def law(cov, mean):
+            return Gaussian.from_covariance(
+                stx.diag(cov) if diag else stx.dense(jnp.diag(cov)), mean
+            )
+
+        return law(p, m).renyi_divergence.results(law(q, n), 2.0)
+
+    unit = jnp.ones(2)
+
+    def value(*xs):
+        return run(*xs).value
+
+    for scale in (2.0, 3.0, 2.0 - 1e-15):
+        args = (scale * unit, unit, unit, -unit)
+        result = jax.jit(run)(*args)
+        assert result.status in (stx.Status.VIOLATED, stx.Status.UNRESOLVED)
+        assert np.isnan(result.value)
+        assert np.isnan(jax.jvp(value, args, args)[1])
+        for grad in jax.grad(value, (0, 1, 2, 3))(*args):
+            assert np.isnan(grad).all(), grad
+
+
+@pytest.mark.parametrize("alpha", [0.4, 1.6])
+def test_derivatives_against_precision_integral(alpha):
+    def actual(p, q, m, n):
+        a = Gaussian.from_covariance(stx.dense(p), m)
+        b = Gaussian.from_covariance(stx.dense(q), n)
+        return a.renyi_divergence(b, alpha)
+
+    def reference(p, q, m, n):
+        u, v = alpha * jnp.linalg.inv(p), (1 - alpha) * jnp.linalg.inv(q)
+        b = u @ m + v @ n
+
+        def ld(a):
+            return jnp.linalg.slogdet(a)[1]
+
+        return (
+            alpha * ld(p)
+            + (1 - alpha) * ld(q)
+            + ld(u + v)
+            + m @ u @ m
+            + n @ v @ n
+            - b @ jnp.linalg.solve(u + v, b)
+        ) / (2 * (1 - alpha))
+
+    args = tuple(map(jnp.asarray, parameters(2)))
+
+    def compare(fn):
+        def symmetric(p, q, m, n):
+            return fn((p + p.T) / 2, (q + q.T) / 2, m, n)
+
+        return (
+            *jax.jvp(symmetric, args, tuple(jnp.ones_like(x) for x in args)),
+            *jax.jit(jax.grad(symmetric, (0, 1, 2, 3)))(*args),
+        )
+
+    for got, expected in zip(compare(actual), compare(reference), strict=True):
+        np.testing.assert_allclose(got, expected, atol=2e-12, rtol=0)
+
+
+def test_mixed_validity_channels_and_invalid_covariance():
+    with stx.use_backend("numpy"):
+        a = Gaussian.from_covariance(stx.dense(np.eye(2)), np.array([[1.0, np.nan], [0.0, 0.0]]))
+        b = Gaussian.from_covariance(stx.dense(np.eye(2)))
+        result = a.renyi_divergence.results(b, 0.5)
+        np.testing.assert_allclose(result.value[0], 0.25)
+        np.testing.assert_array_equal(result.status, [stx.Status.OK, stx.Status.UNRESOLVED])
+        assert np.isnan(result.value[1])
+        for cov in (np.diag([-1.0, 2.0]), np.array([[1.0, 1.0], [0.0, 1.0]])):
+            for make in (Gaussian.from_precision, Gaussian.from_covariance):
+                answer = make(stx.dense(cov)).renyi_divergence.results(b, 0.5)
+                assert not answer.ok and np.isnan(answer.value)
