@@ -426,6 +426,47 @@ def test_reverse_derivatives_keep_the_scale_of_the_band(
         np.testing.assert_allclose(hvp, second, rtol=tolerance)
 
 
+@pytest.mark.parametrize("compiled", [False, True])
+@pytest.mark.parametrize("read", ["trace", "diagonal"])
+@pytest.mark.parametrize("dtype, s, b", [(np.float32, 1e-18, 128), (np.float64, 1e-153, 64)])
+def test_a_large_entry_of_a_direction_does_not_hide_a_small_one(dtype, s, b, read, compiled):
+    """A(t) = [s + t s², t b; 0, s] has the inverse diagonal [1/(s + t s²), 1/s]."""
+    s, b, zero = (jnp.asarray(x, dtype=dtype) for x in (s, b, 0))
+
+    def value(t):
+        bands = [jnp.zeros(1, dtype), jnp.stack([s + t * (s * s), s]), (t * b)[None]]
+        inner = stx.inv(stx.banded(bands, (-1, 0, 1)))
+        query = stx.trace(inner) if read == "trace" else stx.diagonal(inner)
+        return stx.compute(query, limits=LIMITS)
+
+    def both(t):
+        _, tangent = jax.jvp(value, (t,), (jnp.ones_like(t),))
+        return tangent, jax.grad(lambda t: jnp.sum(value(t)))(t)
+
+    tangent, gradient = (jax.jit(both) if compiled else both)(zero)
+    tolerance = 100 * np.finfo(dtype).eps
+    np.testing.assert_allclose(tangent, -1 if read == "trace" else [-1, 0], rtol=tolerance)
+    np.testing.assert_allclose(gradient, -1, rtol=tolerance)
+
+
+@pytest.mark.parametrize("compiled", [False, True])
+def test_a_large_cotangent_does_not_hide_a_small_one(compiled):
+    s = jnp.float32(2.0**-60)
+    weights = jnp.stack([jnp.float32(64), s * s])
+
+    def pullback(d):
+        none = jnp.zeros(1, d.dtype)
+
+        def value(d):
+            inner = stx.inv(stx.banded([none, d, none], (-1, 0, 1)))
+            return stx.compute(stx.diagonal(inner), limits=LIMITS)
+
+        return jax.vjp(value, d)[1](weights)[0]
+
+    actual = (jax.jit(pullback) if compiled else pullback)(s * jnp.ones(2, jnp.float32))
+    np.testing.assert_array_equal(actual, [-(2.0**126), -1])
+
+
 def loss_pair(offsets, orientation, read, weights):
     """The same real loss through Structax and through a dense inverse."""
     orient, orient_dense = ORIENTATIONS[orientation]

@@ -79,10 +79,19 @@ def _stack(parts):
     return k.concatenate(tuple(part[None] for part in parts))
 
 
-def _normalized(x):
-    """x/2ᵉ and the exponent e, with e = 0 for a zero x and components below one."""
-    _, exponent = k.frexp(k.max(k.component_abs(x)))
-    return k.ldexp(x, -exponent), exponent
+def _exponent(x):
+    """The binary exponent of the largest component of x, or zero for a zero x."""
+    return k.frexp(k.max(k.component_abs(x)))[1]
+
+
+def _toward_one(direction, scale):
+    """The direction over 2^scale if both lie on one side of one, and the exponent taken.
+
+    The entries of a direction may have very different sizes. Division by its own scale
+    would push the small ones out of range, so on opposite sides it stays as it is.
+    """
+    taken = k.where(k.gt(_exponent(direction) * scale, 0), scale, 0)
+    return k.ldexp(direction, -taken), taken
 
 
 def _eliminate_directions(upper, multipliers, swaps, directions, count):
@@ -141,8 +150,9 @@ def inverse_band_rows(a, *directions):
     these contract a variation of A (`Structax.BandedTensorTrain.selected_pairing`).
 
     A result of r directions has the scale of A to the power −r − 1 times theirs, and the
-    terms of the sweep are smaller still. The sweep therefore runs on operands divided by
-    powers of two, which is exact, and each result takes all its scales at once at the end.
+    terms of the sweep are smaller still. The sweep therefore runs on A divided by a power
+    of two, which is exact. A direction absorbs that power if this moves it toward one, and
+    each result takes the powers that remain at once at the end.
     """
     n = int(a.shape[0])
     # A window without columns has no recurrence. One empty subdiagonal keeps it.
@@ -151,10 +161,12 @@ def inverse_band_rows(a, *directions):
     span = lower + a.upper
     count = 2 ** len(directions)
     upper, multipliers, swaps = _factor_rows(a, lower)
-    upper, scale = _normalized(upper)
-    exponents = []
+    scale = _exponent(upper)
+    upper = k.ldexp(upper, -scale)
+    absorbed = ()
     if directions:
-        directions, exponents = zip(*map(_normalized, directions), strict=True)
+        pairs = (_toward_one(direction, scale) for direction in directions)
+        directions, absorbed = zip(*pairs, strict=True)
         directions = tuple(k.transpose(k.pad(k.transpose(d), before=shift)) for d in directions)
         upper, multipliers = _eliminate_directions(upper, multipliers, swaps, directions, count)
     else:
@@ -194,9 +206,9 @@ def inverse_band_rows(a, *directions):
             k.pad(leading[i, j, : a.upper + 1 + j], before=lower - j)[None]
             for j in range(min(lower, n))
         )
-        taken = [exponent - scale for r, exponent in enumerate(exponents) if i >> r & 1]
+        remaining = [taken - scale for r, taken in enumerate(absorbed) if i >> r & 1]
         result = k.concatenate((*head, settled[:, i]))[:, shift:]
-        results.append(k.ldexp(result, reduce(add, taken, -scale)))
+        results.append(k.ldexp(result, reduce(add, remaining, -scale)))
     return tuple(results)
 
 
