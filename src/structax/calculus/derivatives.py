@@ -132,7 +132,8 @@ def operator_variation(fixed, varied, rhs):
             raise Unsupported("nested inverse differentiation needs the saved coefficient forms")
         right = _apply(fixed, rhs, columns=True)
         coefficient = fixed.operand if isinstance(fixed, Inverse) else None
-        change = operator_variation(coefficient, varied.operand, right)
+        operand, right = differentials.balanced_action(varied.operand, right)
+        change = operator_variation(coefficient, operand, right)
         return -_apply(fixed, change, columns=True)
     if isinstance(varied, AppliedFunction):
         return _apply(FunctionVariation(FixedExpression(fixed), varied), rhs, columns=True)
@@ -672,7 +673,7 @@ def _diagonal_scalar(query, cotangent):
         change = differentials.inverse_transform_variation(query, operator)
         if change is not None:
             return pair(cotangent, change)
-        if needs_composed_variation(query.operator):
+        if needs_composed_variation(query.operator) or _inverts_toeplitz(operator):
             return pair(cotangent, diagonal_variation(query, operator))
         if query.offset or query.operator.shape[0] != query.operator.shape[1]:
             return _pair_variation(query, cotangent)(operator)
@@ -716,6 +717,11 @@ def nested_trace_pullback(query: Trace, value: Array, cotangent: Array) -> Pullb
     return Pullback({}, lambda operator: kernels.real(weight * trace_variation(query, operator)))
 
 
+def _inverts_toeplitz(a):
+    """Whether each column of the variation should balance its own products."""
+    return isinstance(a, Inverse) and isinstance(a.operand, Toeplitz)
+
+
 def _trace_scalar(fixed, weights, scale=1):
     """The exact trace contraction of the derivative, for a query without a method."""
 
@@ -724,13 +730,9 @@ def _trace_scalar(fixed, weights, scale=1):
             change = differentials.inverse_transform_variation(Trace(operator=fixed), operator)
             if change is not None:
                 return kernels.real(scale * change)
-        if weights is None and needs_composed_variation(operator):
+        if weights is None and (needs_composed_variation(operator) or _inverts_toeplitz(operator)):
             return kernels.real(scale * trace_variation(Trace(operator=fixed), operator))
         if isinstance(fixed, Inverse):
-            if weights is None and isinstance(operator.operand, Toeplitz):
-                # Scale between the two actions, whose product alone can underflow.
-                middle = diag(scale * kernels.ones((fixed.shape[0],), dtype=entry_dtype(fixed)))
-                return _trace_scalar(fixed, middle)(operator)
             left = fixed if weights is None else fixed @ weights
             return -kernels.real(scale * ask(Trace(operator=left @ fixed @ operator.operand)))
         product = operator if weights is None else weights @ operator
@@ -760,7 +762,8 @@ def _pair_variation(query, cotangent):
         )
 
         def inverse_scalar(operator):
-            return -pair(left, _apply(operator.operand, right)) / query.method.num_probes
+            varied, held = differentials.balanced_action(operator.operand, right)
+            return -pair(left, _apply(varied, held)) / query.method.num_probes
 
         return inverse_scalar
 

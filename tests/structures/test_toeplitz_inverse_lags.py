@@ -516,3 +516,24 @@ def test_a_large_cotangent_keeps_a_small_one(scale, dtype, seeds, columns, compl
     direction = jnp.asarray((scale * np.eye(8)[2]).astype(stored))
     forward = jax.jvp(f, (c,), (direction,))[1]
     np.testing.assert_allclose(forward[2], -1 / scale, rtol=1e-6)
+
+
+@pytest.mark.parametrize("name", ("diagonal", "trace"))
+@pytest.mark.parametrize("scale,seed", ((1e18, 1e36), (1e18, 1e4), (1e-18, 1e-36), (1.0, 1e-36)))
+def test_scaled_cotangents_at_a_large_order(scale, seed, name):
+    """The gradient of a diagonal sums over the order, so a seed that fits by itself must
+    also leave room for that sum. The reference is the same gradient in double precision."""
+    n = 256
+    column = np.r_[3.0, 0.9 * 0.6 ** np.arange(n - 1)]
+    query = INVERSE_QUERIES[name][0]
+
+    def gradient(dtype):
+        def f(c):
+            return seed * jnp.sum(stx.compute(query(stx.inv(stx.toeplitz(c, PD)))))
+
+        return np.asarray(jax.grad(f)(jnp.asarray(column * scale, dtype)), float)
+
+    expected = gradient(jnp.float64)
+    np.testing.assert_allclose(
+        gradient(jnp.float32), expected, rtol=0, atol=2e-5 * np.max(np.abs(expected))
+    )

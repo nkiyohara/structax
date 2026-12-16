@@ -447,17 +447,29 @@ def generator_products(k, first, last, offset):
 def inverse_diagonal_variation(fixed, varied, offset=0):
     """Differentiate a Gohberg–Semencul diagonal through two endpoint solves.
 
-    The formula is homogeneous of degree one in the columns and their variations
-    together, so their common scale is divided out before any product is formed."""
+    The generators of T/s are those of T with the variances over s. The variation is
+    (1/s) d diag((T/s)⁻¹) along dT/s, so all products and sums are formed at unit scale.
+    In reverse mode a cotangent w then passes through w/s and ends at w/s², the size of the
+    gradient, and no step leaves the range between the two ends."""
+    form = fixed.factorization if isinstance(fixed, Factored) else fixed
+    # No entry of a positive definite T exceeds its diagonal, the first variance.
+    size = form.variances[0]
+    fixed = replace(form, variances=form.variances / size)
+    varied = scaled_toeplitz(varied, 1 / size)
     first, last = inverse_endpoints(fixed)
     dx = -ask(solve(fixed, ask(apply(varied, first))))
     dy = -ask(solve(fixed, ask(apply(varied, last))))
-    scale, (first, last, dx, dy) = _common_scale(first, last, dx, dy)
     steps = generator_products(kernels, first, last, offset)
     changes = generator_products(kernels, dx, last, offset)
     changes += generator_products(kernels, first, dy, offset)
     terms = (changes - steps * (dx[0] / first[0])) / first[0]
-    return kernels.prefix_sum(terms) * scale
+    return kernels.prefix_sum(terms) / size
+
+
+def scaled_toeplitz(a: Toeplitz, factor):
+    """The Toeplitz matrix with its stored entries multiplied by a positive factor."""
+    row = None if a.row is None else a.row * factor
+    return replace(a, column=a.column * factor, row=row)
 
 
 def _largest(*values):
@@ -466,16 +478,26 @@ def _largest(*values):
     return kernels.where((size > 0) & kernels.isfinite(size), size, 1)
 
 
-def balanced_pullback(query, cotangent, scalar_of):
-    """The scalar of a pullback through a Toeplitz inverse, with its sums kept in range.
+def balanced_action(varied, rhs):
+    """dT and x with the size of a held x moved to the entries of dT.
 
-    The cotangent w meets two actions of T⁻¹, so it passes through the sizes |w|, |w|/|T|
-    and |w|/|T|², with |·| the largest entry. The last is the size of the gradient, whose
-    sums then have terms too small to represent when it is near the underflow limit.
-    The scalar is bilinear in T and w, so w takes a factor q² and the stored entries of T,
-    which the pullback reaches last, take 1/q². Here q² is as large as the first and last
-    sizes allow. It is below one only to bring a large w down when |T| is above one too.
-    Otherwise a large entry of w would push a small one, with its own gradient, to zero."""
+    The gradient with respect to T adds products of a cotangent and x. With x at unit scale
+    the sums have the size of the cotangent, and only their result takes the size of x.
+    Otherwise small terms of the sum can underflow when the sum itself does not."""
+    if not isinstance(varied, Toeplitz) or not all(map(int, rhs.shape)):
+        return varied, rhs
+    size = _largest(rhs)
+    return scaled_toeplitz(varied, size), rhs / size
+
+
+def balanced_pullback(query, cotangent, scalar_of):
+    """The scalar of a pullback through a Toeplitz inverse, for a cotangent of any size.
+
+    The variation keeps its sums between the size |w| of the cotangent and the size
+    |w|/|T|² of the gradient. When both are small, terms of the sums can still underflow.
+    The scalar is bilinear in T and w, so w then takes a factor q² and the stored entries
+    of T, which the pullback reaches last, take 1/q². The factor is never below one:
+    otherwise a large entry of w would push a small one, with its own gradient, to zero."""
     a = query.operator
     if not isinstance(a, Inverse) or not isinstance(a.operand, Toeplitz):
         return scalar_of(cotangent)
@@ -484,19 +506,15 @@ def balanced_pullback(query, cotangent, scalar_of):
     t = a.operand
     size = _largest(t.column) if t.row is None else _largest(t.column, t.row)
     largest = float(np.finfo(canonical_dtype(size.dtype)).max)
-    # |w| q² stays below largest^0.95 and |w| q²/|T|² below largest^0.5. The second leaves
-    # more room, since the conditioning of T enters it twice.
-    first, last = largest**0.475, largest**0.25 * size
-    room = kernels.where(last < first, last, first) / kernels.sqrt(_largest(cotangent))
-    root = kernels.maximum(room, kernels.where(size > 1, 1 / size, 1))
-    # One root at a time, every intermediate lies between the two ends.
+    # Keep the larger of |w| q² and |w| q²/|T|² at the middle of the range, √largest.
+    room = largest**0.25 / kernels.sqrt(_largest(cotangent)) * kernels.where(size < 1, size, 1)
+    root = kernels.maximum(room, 1)
+    # One root at a time, so that q² itself need not be representable.
     scalar = scalar_of(cotangent * root * root)
     inverse = 1 / root
 
     def balanced(operator):
-        varied = operator.operand
-        row = None if varied.row is None else varied.row * inverse * inverse
-        varied = replace(varied, column=varied.column * inverse * inverse, row=row)
+        varied = scaled_toeplitz(scaled_toeplitz(operator.operand, inverse), inverse)
         return scalar(replace(operator, operand=varied))
 
     return balanced
