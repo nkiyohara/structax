@@ -398,3 +398,86 @@ def test_small_trace_gradient_entries_do_not_underflow(compiled, x64):
             forward = t * jax.jvp(f, (c,), (direction,))[1]
             np.testing.assert_allclose(forward, expected, rtol=2e-6)
             np.testing.assert_allclose(t * jnp.dot(gradient, direction), forward, rtol=2e-6)
+
+
+SUMMED_QUERIES = {
+    "trace": (lambda a: stx.trace(a), np.trace),
+    "diagonal": (lambda a: stx.diagonal(a), lambda m: np.sum(np.diagonal(m))),
+    "entries": (
+        lambda a: stx.entries(a, np.array([0, 1]), np.array([0, 1])),
+        lambda m: m[0, 0] + m[1, 1],
+    ),
+}
+
+
+@pytest.mark.parametrize("name", SUMMED_QUERIES)
+@pytest.mark.parametrize(
+    "scale,dtype", ((1e18, "f4"), (1e-18, "f4"), (1e150, "f8"), (1e-150, "f8"))
+)
+@pytest.mark.parametrize("complex_data", (False, True))
+@pytest.mark.parametrize("definite", (True, False))
+def test_gradients_with_scaled_cotangents(definite, complex_data, scale, dtype, name):
+    """The gradient of w q(inv(t T)) is w/t² times the one at t = 1. With w = t² it is of
+    order one, while w times a positive power of t, or over one, can leave the range."""
+    n = 8
+    column, row = np.zeros(n, complex), np.zeros(n, complex)
+    column[:2], row[:2] = (2, 0.25), (2, -0.125)
+    if complex_data:
+        column[1] += 0.2j
+        row[1] += 0.1j
+    if definite:
+        row = column.conj()
+    lag = np.arange(n)[:, None] - np.arange(n)
+    inverse = np.linalg.inv(np.where(lag >= 0, column[abs(lag)], row[abs(lag)]))
+    stored = np.result_type(dtype, 1j) if complex_data else np.dtype(dtype)
+    arguments = tuple(
+        jnp.asarray(((v if complex_data else v.real) * scale).astype(stored))
+        for v in ((column,) if definite else (column, row))
+    )
+    query, read = SUMMED_QUERIES[name]
+
+    def f(w, column, row=None):
+        value = stx.compute(query(stx.inv(build(column, row, definite))))
+        return jnp.sum((w * value).real)
+
+    expected = []
+    for side in range(len(arguments)):
+        for k in range(n):
+            sides = [(lag == k) * 1.0, (lag == -k) * (1.0 if k else 0.0)]
+            changes = [sides[0] + sides[1]] if definite else [sides[side] * (side == 0 or k > 0)]
+            if complex_data:
+                odd = (sides[0] - sides[1]) * (k > 0) if definite else changes[0]
+                changes.append(1j * odd)
+            parts = [np.real(read(-inverse @ change @ inverse)) for change in changes]
+            # JAX pairs a gradient g with a step d as Re(g d).
+            expected.append(parts[0] - 1j * parts[1] if complex_data else parts[0])
+    expected = np.array(expected)
+    if (definite, complex_data, name) == (True, False, "trace"):
+        np.testing.assert_allclose(expected[1], 0.9549102, rtol=1e-6)
+    gradient = jax.grad(f, tuple(range(1, 1 + len(arguments))))
+    tolerance = 200 * np.finfo(dtype).eps * np.max(np.abs(expected))
+    for differentiate in (gradient, jax.jit(gradient)):
+        for size in (1.0, 4.0, 0.125):
+            seed = jnp.asarray(size * scale**2, dtype)
+            actual = np.concatenate(differentiate(seed, *arguments))
+            if definite and complex_data:
+                # The promise makes the diagonal real, so only that part is defined.
+                actual[0] = actual[0].real
+            np.testing.assert_allclose(actual / size, expected, rtol=0, atol=tolerance)
+        for zero in differentiate(jnp.zeros((), dtype), *arguments):
+            assert not np.any(zero)
+
+
+@pytest.mark.parametrize("scale", (1e18, 1.0, 1e-18))
+def test_gradient_with_one_zero_cotangent(scale):
+    """One seed is t² and the other is zero, so the zero must not set the scale."""
+    c = jnp.asarray(np.array([2.0, 0.25, 0, 0, 0, 0, 0, 0]) * scale, jnp.float32)
+    unit = jnp.asarray(np.array([2.0, 0.25, 0, 0, 0, 0, 0, 0]))
+
+    def f(c):
+        index = np.array([0, 1])
+        return stx.compute(stx.entries(stx.inv(stx.toeplitz(c, PD)), index, index))
+
+    (actual,) = jax.vjp(f, c)[1](jnp.asarray([0, scale**2], jnp.float32))
+    (expected,) = jax.vjp(f, unit)[1](jnp.array([0.0, 1.0]))
+    np.testing.assert_allclose(actual, expected, rtol=0, atol=2e-5 * np.max(np.abs(expected)))
