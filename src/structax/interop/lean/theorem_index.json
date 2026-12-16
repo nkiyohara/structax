@@ -1,7 +1,7 @@
 {
   "mathlib_revision": "fc4f59e577feb1a4956671bc04ac18aaaf8cd842",
   "schema": "structax.lean.theorems",
-  "source_sha256": "aa1e5ad51bab21e817a510e42614b1b18d056196936b03272faa74d4c8adf9e3",
+  "source_sha256": "df1342853ce7775a1fa6b956903904ff34d2392f5c56e6445bc880cc8b21509c",
   "theorems": [
     "Structax.Algebra.diagonal_symmetric",
     "Structax.Algebra.factored_properties",
@@ -309,6 +309,13 @@
     "Structax.ErrorBounds.TwoSided.root_enclosure",
     "Structax.ErrorBounds.TwoSided.unresolved_iff",
     "Structax.ErrorBounds.TwoSided.upper_scale_alone",
+    "Structax.ErrorBounds.WoodburyCertificate.certifies",
+    "Structax.ErrorBounds.WoodburyCertificate.coefficient_eq",
+    "Structax.ErrorBounds.WoodburyCertificate.core_residual_alone",
+    "Structax.ErrorBounds.WoodburyCertificate.existsUnique_solution",
+    "Structax.ErrorBounds.WoodburyCertificate.of_query",
+    "Structax.ErrorBounds.WoodburyCertificate.update_coercive",
+    "Structax.ErrorBounds.WoodburyCertificate.update_norm_le",
     "Structax.ErrorBounds.diagonal_bounds",
     "Structax.ErrorBounds.forward",
     "Structax.ErrorBounds.forward_coercive",

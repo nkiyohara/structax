@@ -242,7 +242,7 @@ factor chosen for a sample.
 ### Lean 4
 
 Of the 957 default rules, 951 cite a Lean 4 theorem. Of these, 943 cite one of
-the 758 theorems in `lean/`, and 8 cite Mathlib directly. The other 6 rules propose
+the 765 theorems in `lean/`, and 8 cite Mathlib directly. The other 6 rules propose
 numerical preconditioners and cite no theorem. A citation can be a conditional lemma,
 including one that assumes a transformation preserves a property. The counts measure
 references only and do not establish that a selected program is correct. The library
@@ -257,7 +257,7 @@ not require Lean.
 | Request | What it checks | Scope in v0.4.0 |
 |---|---|---|
 | `lean.check(plan, ...)` | The frozen program of an existing plan against its query, requiring an error bound unless `require="exact"` | Every row below |
-| `lean.plan(query, ...)` | Candidates in cost order, and the selected frozen program on request | Real NumPy diagonal solves with matrix right-hand sides, and diagonal products. With `require="exact"`, also the Woodbury queries below |
+| `lean.plan(query, ...)` | Candidates in cost order, and the selected frozen program on request | Real NumPy diagonal solves with matrix right-hand sides, and diagonal products. One solve with a positive diagonal plus `low_rank(U)`, with both sides of its error. With `require="exact"`, also the Woodbury queries below |
 | `lean.CheckedActions(plan, ...)` | The selected dense actions against the original queries | Supported NumPy actions, including shared intermediate values |
 | `lean.CheckedWoodburySolve`, `lean.CheckedWoodburyPair` | A pivoted solve, or a solve and log determinant sharing one factorization, under explicit kernel equations | Real NumPy diagonal bases with supported low-rank updates |
 | `lean.CheckedBlockSolve` | A block solve whose five substitutions share two factorizations, under explicit kernel equations | Real NumPy 2 × 2 blocks of plain dense matrices |

@@ -2,7 +2,7 @@
 
 The six automatic preconditioner proposals of the default rule set are numerical
 heuristics. The other 951 default rules cite [Lean 4](https://lean-lang.org) theorems.
-Of these, 943 cite one of the 758 theorems in the Structax library under `lean/`, and
+Of these, 943 cite one of the 765 theorems in the Structax library under `lean/`, and
 8 cite a lemma of Mathlib directly. The library is built on Mathlib and covers real and
 complex matrices. It contains no `sorry` or `admit` and declares no axioms of its own,
 so its proofs rest only on the standard axioms that Mathlib uses. CI builds the library
@@ -44,7 +44,7 @@ every row that names a checker.
 | Entry point | Supported programs |
 |---|---|
 | `lean.prove(plan)` | Supported exact expressions; other steps become numerical specifications or gaps |
-| `lean.plan(query, ...)` | Real NumPy diagonal solves with matrix right-hand sides, and diagonals of products of diagonals. With `require="exact"`, also the Woodbury solves and solve/logdet pairs below |
+| `lean.plan(query, ...)` | Real NumPy diagonal solves with matrix right-hand sides, diagonals of products of diagonals, and solves with a [positive diagonal plus a Gram](#bounding-the-errors-of-a-woodbury-solve). With `require="exact"`, also the Woodbury solves and solve/logdet pairs below |
 | `CheckedDiagonalSolve`, `CheckedPlan` | The same operations in an existing plan |
 | `CheckedActions` | NumPy dense actions, including shared intermediate values |
 | `CheckedWoodburySolve`, `CheckedWoodburyPair` | Real NumPy diagonal bases with supported low-rank updates |
@@ -292,7 +292,7 @@ print(len(lean.theorems()))
 ```
 
 ```text
-758
+765
 ```
 
 ### Theorems cited by a plan
@@ -401,8 +401,10 @@ with stx.use_backend("numpy"):
 By default `lean.check` and `lean.plan` use `require="bound"`. Every requested output
 then needs a conditional error bound, and the request raises `Unsupported` before Lean
 runs if any output has none. Only an explicit `require="exact"` accepts exact agreement
-alone. Diagonal solves and products have a bound. Dense actions, Woodbury solves and
-pairs, and block solves have exact agreement.
+alone. Diagonal solves and products have a bound, and so does a solve with a
+[positive diagonal plus `low_rank(U)`](#bounding-the-errors-of-a-woodbury-solve). Dense
+actions, other Woodbury solves, all solve/logdet pairs and block solves have exact
+agreement.
 
 Two questions stay separate. `checked.guarantees` and `checked.bound_available` say what
 the frozen program can establish on any call. `run.bounds` and `run.bound_established`
@@ -919,14 +921,78 @@ NumPy kernels and rational checks are trusted. General matrix products,
 arbitrary compressed systems and stochastic confidence statements remain
 outside this contract.
 
+### Bounding the errors of a Woodbury solve
+
+A solve with $A=D+UU^\mathsf T$, a positive diagonal $D$ and one real factor $U$ has a
+bound as well. Write the update as `stx.low_rank(u)`. The right-hand side is a matrix, and
+the query makes no promise about the diagonal, since each call reads its entries.
+
+```py
+import numpy as np
+import structax as stx
+from fractions import Fraction
+from structax.interop import lean
+
+with stx.use_backend("numpy"):
+    d = np.arange(1.0, 9.0)
+    u = (np.arange(16.0).reshape(8, 2) % 7) / 8
+    b = np.arange(16.0).reshape(8, 2)
+    query = stx.solve(stx.diag(d) + stx.low_rank(u), b)
+    checked = lean.plan(query, lean_root="lean", limits=stx.Limits(max_dense_entries=4))
+    assert checked.guarantees == (lean.Guarantee.BOUND,)
+    run = checked.run(query)
+    for errors in run.bounds[0]:
+        assert errors.forward.decide(Fraction(1, 10**9)) is lean.Verdict.PASS
+```
+
+Each successful column has a [`SolveErrors`](../reference/interop.md#structax.interop.lean.SolveErrors).
+With $\alpha=\min_i d_i>0$, $A-\alpha I$ is positive semidefinite for every $U$. The call
+evaluates the residual $Dy+U(U^\mathsf T y)-b$ of the original arrays and returned bits
+in exact arithmetic, encloses its norm in $[\rho_-,\rho_+]$, and reports
+
+$$
+\frac{\rho_-}{\max_i d_i+\nu^2}\leq\lVert y-x\rVert_2\leq\frac{\rho_+}{\alpha},
+\qquad \lVert U\rVert_2\leq\nu.
+$$
+
+`Structax.ErrorBounds.WoodburyCertificate.of_query` proves both sides for the coefficient
+of the checked query, together with the existence of a unique solution $x$. The generated
+source instantiates it as `bounded`, beside the exact agreement of the program. The bound
+assumes nothing about how $y$ was computed. The exact factorization and substitutions of
+the small system remain premises of the exact agreement alone, and `checked.explain()`
+lists them as such.
+
+Neither the proof nor the call forms an entry of $UU^\mathsf T$. The exact check reads the
+$n$ entries of $D$, the $nr$ entries of $U$ and one column at a time, so the smallest dense
+limit that admits the $r\times r$ core is enough.
+
+A column gets no bound, the status `UNRESOLVED` and NaN values if an entry of $D$ is zero
+or negative, if a number is not finite, or if its backward error certainly exceeds the
+tolerance of the status check. The success flag of the floating-point solver changes none
+of this, and a status that already failed keeps its code. The other columns are unaffected.
+The residual is that of $A$ and never that of the core $I+U^\mathsf TD^{-1}U$, which can be
+small while the error is large
+(`Structax.ErrorBounds.WoodburyCertificate.core_residual_alone`).
+
+The upper side can exceed the error by the condition number of $A$, since $\alpha$ bounds
+the smallest eigenvalue from below. Use `forward.decide(tolerance)` to separate a
+certified pass or failure from an open question.
+
+The scope is narrow. A general update `stx.dense(u) @ stx.dense(w)` has no coercivity to
+carry over, even when `w` holds the values of `u.T` today, and keeps exact agreement only.
+Complex systems, a solve with a promised base and a solve with its log determinant have no
+bound either. Dense and banded positive definite systems are not covered.
+
 ### Evidence for composite matrices
 
 [`lean.Budget`](../reference/interop.md#structax.interop.lean.Budget) derives evidence
 for a structured matrix from the evidence of its parts. Start from
 `Budget.diagonal` or `Budget.dense` and combine budgets as the matrix is combined. Each
 rule evaluates a law proved in `Structax.ErrorBounds` on exact fractions and never forms
-an entry of the composite. This is a library for checkers. It runs no Lean process,
-binds no program and satisfies no request of `lean.check` or `lean.plan`.
+an entry of the composite. This is a library for checkers, and the
+[Woodbury bound](#bounding-the-errors-of-a-woodbury-solve) uses it. A budget that you build
+runs no Lean process, binds no program and satisfies no request of `lean.check` or
+`lean.plan`.
 
 ```py
 import numpy as np
@@ -1115,7 +1181,9 @@ Every failure leaves the request without an executable.
 
 Pass `require="exact"` to select a program for a supported Woodbury solve, or for a
 solve and a log determinant of the same coefficient. These contracts supply no error
-bound, so the default requirement refuses them before any search. This example uses
+bound, so the default requirement refuses them before any search. The exception is a
+single solve with a [positive diagonal plus a Gram](#bounding-the-errors-of-a-woodbury-solve),
+which the default requirement accepts. This example uses
 the positive diagonal and Gram update from above, with a single column in the update.
 
 ```py

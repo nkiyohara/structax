@@ -242,6 +242,7 @@ exact rational arithmetic.
 | [`CheckedPlan`](#structax.interop.lean.CheckedPlan) | An existing program for one query or a flat tuple of supported solves and products |
 | [`VerifiedRun`](#structax.interop.lean.VerifiedRun) | The results and bounds of one call, for each output and column |
 | [`ColumnBounds`](#structax.interop.lean.ColumnBounds), [`ProductBound`](#structax.interop.lean.ProductBound) | The exact bounds for one solve column or one diagonal product |
+| [`SolveErrors`](#structax.interop.lean.SolveErrors) | Both sides of the residual, forward error and backward error of one column of a solve with a [positive diagonal plus a Gram](../concepts/lean-proofs.md#bounding-the-errors-of-a-woodbury-solve) |
 | [`Enclosure`](#structax.interop.lean.Enclosure) | One quantity of a bound: its exact value, lower bound and upper bound, apart from the threshold of a test |
 
 Budgets derive evidence for composite matrices from that of their parts, and enclose the
@@ -261,7 +262,7 @@ whose selected outputs meet the contracts above.
 
 | Symbol | Role |
 |---|---|
-| [`plan`](#structax.interop.lean.plan)`(query, *, lean_root, outputs=None, require="bound", ...)` | Select a program under a forward proof requirement. Woodbury queries need `require="exact"` |
+| [`plan`](#structax.interop.lean.plan)`(query, *, lean_root, outputs=None, require="bound", ...)` | Select a program under a forward proof requirement. Woodbury queries need `require="exact"`, except a single solve with a positive diagonal plus `low_rank(U)` |
 | [`VerifiedPlan`](#structax.interop.lean.VerifiedPlan) | Run the selected program on new inputs of the same layout |
 | [`VerificationReport`](#structax.interop.lean.VerificationReport), [`VerificationAttempt`](#structax.interop.lean.VerificationAttempt) | The objective, candidate counts and optimality; the cost, outcome and reason for one proposal |
 | [`VerificationError`](#structax.interop.lean.VerificationError) | The reason and report when selection fails |

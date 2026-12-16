@@ -129,7 +129,8 @@ be inferred. Keep arrays out of layout metadata.
   separate from the shared assembly and validate it on reload.
 * `planner.verification` takes a checker callback. Only an explicit request
   in `interop.lean` binds the diagonal solve, product or Woodbury obligations. Choose
-  the contract from the query alone and prove a Woodbury solve and logdet together.
+  the contract from the query and the requested guarantee, before any program exists, and
+  prove a Woodbury solve and logdet together.
   Keep every policy
   through final assembly, including equal-price alternatives, and apply
   resource limits before checking. Rank the shared program with its checks
@@ -249,6 +250,12 @@ be inferred. Keep arrays out of layout metadata.
   premise that a rule refuses to drop. Rules are structures and definitions, since a new
   syntax tree would need an interpreter outside `Structax.IR`. A budget binds no program. A
   checker that uses one still has to establish the program, its operands and its status.
+* **Positive diagonal plus a Gram.** `interop.lean._gram` reuses the program proof of the
+  low-rank solve and adds `ErrorBounds.WoodburyCertificate.of_query`, audited as `bounded`.
+  Admit it only when both factors of the update read one input slot. Evaluate the residual
+  of the original system on the returned bits through a `Budget`. Never use the residual of
+  the core, the success flag or an entry of the Gram as evidence. Keep the premises of exact
+  kernels with the exact agreement, since the bound does not need them.
 * **One status lowering.** `interop.lean._status` lowers the initial status,
   pointwise joins and scalar reduction for the diagonal and Woodbury
   checkers. Each checker names only its observation sites. Static arguments
@@ -272,9 +279,10 @@ results. A bound request cannot silently accept exact agreement alone.
 rounding inside the computation and derivatives remain outside these contracts.
 
 `lean.check` is the public entry point for an existing plan. `_dispatch` chooses
-the checker from the query alone and compares its guarantee and tier with
-`require` before lowering or running Lean. `lean.plan` applies the same
-comparison. Both default to a bound and return the `Checked` interface. A new
+the checker from the query and compares its guarantee and tier with
+`require` before lowering or running Lean. If several checkers admit a query, it
+takes the one whose guarantee is the requested one. `lean.plan` applies the same
+choice and comparison. Both default to a bound and return the `Checked` interface. A new
 kind of query adds an internal checker to `_dispatch._CHECKERS`, with its
 guarantee, tier and unmet premises. It adds no public class. The classes in
 `_compat` keep the earlier entry points. Each one refuses a query of another kind,
@@ -308,7 +316,7 @@ a timeout and exhausted candidates. Never fall back to ordinary execution.
 
 | Path | Required evidence |
 |---|---|
-| Selection with `lean.plan` | Real NumPy diagonal solves and products. Compare against independent enumeration, reject a cheaper invalid program and refuse an empty feasible set under both objectives. Under `require="exact"`, apply the same requirements to the Woodbury solve and the shared solve/logdet pairs. |
+| Selection with `lean.plan` | Real NumPy diagonal solves and products. Compare against independent enumeration, reject a cheaper invalid program and refuse an empty feasible set under both objectives. A solve with a positive diagonal plus a Gram also needs both sides of each error to bracket the exact one, and the refusal of every column whose premises fail. Under `require="exact"`, apply the same requirements to the Woodbury solve and the shared solve/logdet pairs. |
 | Checking a chosen program | Typed dense actions, a pivoted Woodbury solve, both shared solve/logdet pairs and a 2 × 2 block solve through two shared factorizations. Bind the exact final program, including status, guard and mask for each output. |
 | Conditional numerical bounds | Preserve the solve implications and observed product transfer. Keep repeated uses, cross terms, returned precision, original-system checks and failure isolation. |
 

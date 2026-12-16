@@ -33,10 +33,13 @@ def unchanged_inputs(
     )
 
 
-def ir_header(slots: tuple[InputSlot, ...], module: str, *namespaces: str) -> str:
+def ir_header(
+    slots: tuple[InputSlot, ...], module: str, *namespaces: str, also: tuple[str, ...] = ()
+) -> str:
+    """Import one module of the IR and any others in `also`, and bind the input shapes."""
     shapes = ", ".join(shape_type(slot.shape) for slot in slots)
     opens = "".join(f"open Structax.{name}\n" for name in ("IR", *namespaces))
-    return f"{checked_imports(module)}\n{opens}\ndef inputs : List Shape := [{shapes}]"
+    return f"{checked_imports(module, *also)}\n{opens}\ndef inputs : List Shape := [{shapes}]"
 
 
 def dense_expression(a: Dense, x: str, *, real: bool = False) -> str:

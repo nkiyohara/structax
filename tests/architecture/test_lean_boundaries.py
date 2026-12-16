@@ -593,6 +593,8 @@ def test_reviewed_emission_paths():
         ("_actions", "CheckedActions"),
         ("_woodbury", "CheckedWoodburySolve"),
         ("_woodbury", "CheckedWoodburyPair"),
+        # The program and its theorem come from `_woodbury._source`. This adds the bound.
+        ("_gram", "CheckedGramSolve"),
         ("_block", "CheckedBlockSolve"),
         ("_checked", "_CheckedProgram"),
         # Each entry point for one kind of query delegates to lean.check. It
@@ -623,6 +625,7 @@ def test_reviewed_emission_paths():
                 ("_actions", "CheckedActions"),
                 ("_woodbury", "CheckedWoodburySolve"),
                 ("_woodbury", "CheckedWoodburyPair"),
+                ("_gram", "CheckedGramSolve"),
                 ("_block", "CheckedBlockSolve"),
             )
             for call in ("_certify", "_ir_contract")
