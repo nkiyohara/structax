@@ -52,6 +52,14 @@ def _ldexp(x, exponent):
     return jnp.ldexp(x, exponent)
 
 
+def _is_zero(x):
+    x = jnp.asarray(x)
+    if x.dtype.kind != "f":
+        return x == 0
+    # Shift the sign out. XLA reads subnormal numbers as zero in a comparison.
+    return jax.lax.bitcast_convert_type(x, f"uint{8 * x.dtype.itemsize}") << 1 == 0
+
+
 def _pivots_to_permutation(pivots):
     return jax.lax.linalg.lu_pivots_to_permutation(pivots, pivots.shape[0])
 
@@ -664,6 +672,7 @@ class JAX(Backend):
         "frexp": _floating(jnp.frexp),
         "ldexp": _floating(_ldexp, positions=(0,)),
         "component_abs": _floating(partial(component_abs, jnp)),
+        "is_zero": _is_zero,
         "sum_squares": _floating(partial(sum_squares, jnp)),
         "abs": _floating(jnp.abs),
         "imag": jnp.imag,

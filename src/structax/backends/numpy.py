@@ -31,6 +31,12 @@ _floating = partial(
 )
 
 
+def _is_zero(x):
+    x = np.asarray(x)
+    # Shift the sign out, since a thread can flush subnormal numbers in a comparison.
+    return x == 0 if x.dtype.kind != "f" else x.view(f"u{x.dtype.itemsize}") << 1 == 0
+
+
 def _ldexp(x, exponent):
     if x.dtype.kind == "c":
         result = np.empty(np.broadcast_shapes(x.shape, np.shape(exponent)), dtype=x.dtype)
@@ -482,6 +488,7 @@ class NumPy(Backend):
         "frexp": _floating(np.frexp),
         "ldexp": _floating(_ldexp, positions=(0,)),
         "component_abs": _floating(partial(component_abs, np)),
+        "is_zero": _is_zero,
         "sum_squares": _floating(partial(sum_squares, np)),
         "abs": _floating(np.abs),
         "imag": np.imag,

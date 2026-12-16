@@ -625,6 +625,35 @@ def test_binary_scaling_records_an_integer_exponent_and_broadcasts(backend):
 
 
 @pytest.mark.parametrize("backend", ["jax", "numpy", "torch"])
+@pytest.mark.parametrize("dtype", [np.float16, np.float32, np.float64])
+def test_is_zero_tells_a_stored_subnormal_number_from_zero(backend, dtype):
+    """XLA reads both as zero in a comparison. A negative zero is zero."""
+    smallest = np.nextafter(dtype(0), dtype(1))
+    data = np.array([0, -0.0, smallest, -smallest, 1, np.inf, np.nan], dtype)
+    x = ir.Value(data.shape, np.dtype(dtype))
+    with ir.Builder((x,)) as builder:
+        result = k.is_zero(x)
+        assert result.dtype == bool
+        program = builder.finish(result)
+    array = data if backend == "numpy" else _array_on(backend, data)
+    expected = [True, True, False, False, False, False, False]
+    with stx.use_backend(backend):
+        (found,) = ir.run(program, (array,), backend_of(array))
+        for answer in (found.value, k.is_zero(array)):
+            np.testing.assert_array_equal(_reference_array(answer), expected)
+    if backend == "jax":
+        np.testing.assert_array_equal(jax.jit(k.is_zero)(array), expected)
+        np.testing.assert_array_equal(jax.vmap(k.is_zero)(array), expected)
+
+
+def test_is_zero_takes_integers_and_refuses_complex_entries():
+    np.testing.assert_array_equal(k.is_zero(np.array([0, 2, -1])), [True, False, False])
+    with pytest.raises(TypeError, match="real entries"):
+        with ir.Builder((x := ir.Value((2,), np.dtype(complex)),)):
+            k.is_zero(x)
+
+
+@pytest.mark.parametrize("backend", ["jax", "numpy", "torch"])
 @pytest.mark.parametrize("dtype", [np.float32, np.float64, np.complex64, np.complex128])
 @pytest.mark.filterwarnings("error::RuntimeWarning")
 def test_backward_error_at_the_largest_finite_column_scales(backend, dtype):

@@ -143,12 +143,21 @@ def _bounded_terms(a):
         error: Any = 0
         if not hasattr(weight, "dtype"):
             dtype = (weight * entries[0]).dtype
-            if not isinstance(weight, complex) and float(weight).is_integer():
-                error = abs(float(np.asarray(weight, dtype=dtype).real) - weight)
+            error = _literal_error(weight, dtype)
             weight = kernels.constant(value=weight, dtype=dtype)
         value, imaginary = _real_part(weight)
         terms.append(_bounded_product((value, imaginary + error), entries))
     return terms
+
+
+def _literal_error(weight, dtype):
+    """The error of a whole number in `dtype`, or of one that is too small for it. Other
+    literals stand for their rounded values."""
+    if isinstance(weight, complex) or dtype.kind in "iu":
+        return 0
+    rounded, tiny = float(np.asarray(weight, dtype=dtype).real), float(np.finfo(dtype).tiny)
+    counts = float(weight).is_integer() or abs(rounded) < tiny
+    return max(abs(rounded - weight), tiny) if counts and rounded != weight else 0
 
 
 def _bounded_entries(a):
@@ -167,9 +176,15 @@ def _bounded_entries(a):
 
 
 def _real_part(x):
-    """The real part of X, and its distance to X."""
+    """The real part of X, and its distance to X. A stored subnormal number has an error as
+    well, since it can be read as zero."""
     value = kernels.real(x)
-    return value, kernels.abs(x - value)
+    error = kernels.abs(x - value)
+    if value.dtype.kind in "iu":
+        return value, error
+    tiny = float(np.finfo(value.dtype).tiny)
+    subnormal = (kernels.abs(value) < tiny) & ~kernels.is_zero(value)
+    return value, error + kernels.where(subnormal, tiny, 0)
 
 
 def _converted(pair, dtype):
@@ -185,10 +200,19 @@ def _converted(pair, dtype):
     return rounded, error
 
 
+def _integer_error(estimate, dtype):
+    """Zero where an integer operation stays in its range, from a floating estimate of its
+    result, and infinity where it can wrap around."""
+    limits, margin = np.iinfo(dtype), 1 - 2.0**-20
+    inside = (estimate >= limits.min * margin) & (estimate <= limits.max * margin)
+    return kernels.where(inside, 0.0, float("inf"))
+
+
 def _bounded_sum(left, right):
     dtype = (left[0] + right[0]).dtype
     if dtype.kind in "iu":
-        return left[0] + right[0], left[1] + right[1]
+        x, y = (kernels.astype(part[0], dtype=_inexact(dtype)) for part in (left, right))
+        return left[0] + right[0], left[1] + right[1] + _integer_error(x + y, dtype)
     (x, dx), (y, dy) = _converted(left, dtype), _converted(right, dtype)
     # The error of an addition, after D. E. Knuth, The Art of Computer Programming, 4.2.2.
     value = x + y
@@ -208,7 +232,8 @@ def _bounded_product(left, right):
     otherwise, since fused operations would hide it."""
     dtype = (left[0] * right[0]).dtype
     if dtype.kind in "iu":
-        return left[0] * right[0], kernels.abs(left[0] * right[1]) + kernels.abs(left[1] * right[0])
+        x, y = (kernels.astype(part[0], dtype=_inexact(dtype)) for part in (left, right))
+        return left[0] * right[0], left[1] + right[1] + _integer_error(x * y, dtype)
     (x, dx), (y, dy) = _converted(left, dtype), _converted(right, dtype)
     value, limits = x * y, np.finfo(dtype)
     size = kernels.abs(value)

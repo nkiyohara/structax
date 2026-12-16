@@ -108,6 +108,7 @@ def array_capability(name):
         "getitem",
         "gt",
         "imag",
+        "is_zero",
         "ldexp",
         "le",
         "log",

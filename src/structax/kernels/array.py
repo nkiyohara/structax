@@ -50,6 +50,18 @@ def frexp(x):
     """The signed mantissa and binary exponent of each real entry."""
 
 
+def _is_zero_result(x):
+    if array_dtype(x).kind == "c":
+        raise TypeError("is_zero needs real entries")
+    return x.shape, np.dtype(bool)
+
+
+@kernel(result=_is_zero_result, flops=lambda x: entries(x.shape))
+def is_zero(x):
+    """Whether each real entry is stored as zero. A comparison with zero can also hold for a
+    subnormal number, where the processor flushes those."""
+
+
 def _ldexp_shape(x, exponent):
     dtype = canonical_dtype(exponent) if hasattr(exponent, "dtype") else np.asarray(exponent).dtype
     if dtype.kind not in "iu":
@@ -524,6 +536,7 @@ def random_key(seed):
 
 KERNELS = Kernels(
     frexp,
+    is_zero,
     ldexp,
     component_abs,
     sum_squares,

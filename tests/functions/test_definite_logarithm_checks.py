@@ -750,6 +750,47 @@ def test_single_precision_axes_of_a_definite_double_sum_are_refused(promised):
         refused(stx.results(stx.slogdet(stx.assume(total, stx.hermitian))), UNRESOLVED)
 
 
+@pytest.mark.parametrize("name", PRODUCTS)
+@pytest.mark.parametrize("dtype, factor", [(np.int32, 2**16), (np.int64, 2**32)])
+@pytest.mark.parametrize("more", [0, 1], ids=["wraps to zero", "wraps to a positive number"])
+def test_a_root_refuses_integer_products_that_wrap_around(name, dtype, factor, more):
+    """The square of 2¹⁶ is zero in 32 bits, and the sum is then taken in double precision."""
+    size = jnp.asarray(factor + more, dtype)
+    assert_root_refused(PRODUCTS[name], size, size, jnp.float64(0))
+
+
+@pytest.mark.parametrize("dtype, part", [(np.int32, 2**30), (np.int64, 2**62)])
+def test_a_root_refuses_integer_sums_that_wrap_around(dtype, part):
+    """The exact sum is 4 part, and the first two terms give −2 part."""
+    data = jnp.asarray(part, dtype), jnp.asarray(part, dtype), jnp.float64(-2.0 * part)
+    assert_root_refused(lambda x, y, z: repeated(x) + repeated(y) - repeated(z), *data)
+
+
+@pytest.mark.parametrize("dtype", [np.int32, np.int64])
+def test_a_root_keeps_integer_sums_in_range(dtype):
+    large = np.iinfo(dtype).max // 2
+    for first, second, expected in (([4, 9], [4, 0], [0, 3]), ([large, 5], [large, 1], [0, 2])):
+        total = stx.diag(jnp.asarray(first, dtype)) - stx.diag(jnp.asarray(second, dtype))
+        for evaluate in (stx.results, jax.jit(stx.results)):
+            result = evaluate(root_diagonal(total))
+            assert result.ok
+            np.testing.assert_array_equal(result.value, expected)
+
+
+@pytest.mark.parametrize("dtype, bits", [(np.float32, np.uint32), (np.float64, np.uint64)])
+def test_a_root_refuses_a_stored_subnormal_number(dtype, bits):
+    """XLA reads the smallest number as zero, but its root is a normal number."""
+    smallest = jnp.asarray(np.ones((), bits).view(dtype))
+    zero, unit = jnp.zeros((), dtype), jnp.ones((), dtype)
+    assert_root_refused(lambda v, z: repeated(v) - repeated(z), smallest, zero)
+    for operator in PRODUCTS.values():
+        assert_root_refused(operator, smallest, unit, zero)
+    for evaluate in (stx.results, jax.jit(stx.results)):
+        result = evaluate(root_diagonal(repeated(zero) - repeated(-zero)))
+        assert result.ok
+        np.testing.assert_array_equal(result.value, 0)
+
+
 def test_a_root_keeps_exact_zeros_of_other_dtypes():
     half = jnp.float64(2**25 + 1)
     integers = stx.diag(jnp.asarray([1, 2], np.int32))
