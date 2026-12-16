@@ -14,6 +14,7 @@ from .. import kernels
 from ..calculus.schur_values import magnitude_order
 from ..calculus.spectral import (
     Array,
+    cutoff_status,
     pseudoinverse_fit,
     rank_mask,
     singular_parts,
@@ -61,11 +62,21 @@ def _isometric_form(a: Operator) -> Any:
     return (factored_forms.FormRequest(a, factored_forms.isometric),)
 
 
-@reduction(Apply, batchable=True, proof="Structax.Spectral.lstsq_isometric", reference=PENROSE)
-def apply_pseudoinverse(a: Pseudoinverse, vector: Array) -> Array:
+@reduction(
+    Apply,
+    batchable=True,
+    forms=lambda a: _isometric_form(a.operand) if a.rtol is not None else (),
+    proof="Structax.Spectral.lstsq_isometric",
+    reference=PENROSE,
+)
+def apply_pseudoinverse(a: Pseudoinverse, forms: Any, vector: Array) -> Array:
     """A⁺ b is the minimum-norm least-squares fit of A x to b."""
-    value = ask(pseudoinverse_fit(a, vector), per_column=True)
-    return as_original(value, apply(a, vector).output_spec(frozenset())[1])
+    fit = ask(pseudoinverse_fit(a, vector), per_column=True)
+    value = as_original(fit, apply(a, vector).output_spec(frozenset())[1])
+    if a.rtol is not None:
+        _, values, _ = singular_parts(forms[0])
+        value = guard(value, cutoff_status(a.operand, values, a.rtol))
+    return value
 
 
 @factorization(
@@ -93,11 +104,15 @@ def apply_null_space(a: NullSpace, forms: Any, vector: Array) -> Array:
     (form,) = forms
     _, values, right = singular_parts(form)
     keep, statuses = rank_mask(a.operand, values, a.rtol, a.rank)
+    if a.rtol is not None:
+        statuses.append(cutoff_status(a.operand, values, a.rtol))
     coordinates = ask(apply(right.H, vector), per_column=True)
     mask = keep if len(vector.shape) == 1 else keep[:, None]
-    kept = guard(kernels.where(mask, coordinates, 0), *statuses)
+    kept = kernels.where(mask, coordinates, 0)
     projected = ask(apply(right, kept), per_column=True)
-    return as_original(vector - projected, apply(a, vector).output_spec(frozenset())[1])
+    # The right basis may have zero columns and discard its argument entirely.
+    value = as_original(vector - projected, apply(a, vector).output_spec(frozenset())[1])
+    return guard(value, *statuses)
 
 
 @reduction(

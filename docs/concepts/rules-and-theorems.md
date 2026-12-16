@@ -110,7 +110,7 @@ This page is generated from `structax.default_rules` and the Lean library.
 | `logabsdet_pullback` | derivative | d log \|det K\| = Re tr(K⁻¹ dK) for nonsingular real or complex K. | `Structax.Derivatives.slogdet` |
 | `logdet_pullback` | derivative | d log det K = tr(K⁻¹ dK), so the scalar is ℓ̄ · Re tr(K₀⁻¹ K) with K₀ the operator at the current values, its factors held fixed. | `Structax.Derivatives.logdet` |
 | `nested_trace_pullback` | derivative | Contract the composed entrywise variation of a trace containing an inverse or function. | `Structax.Derivatives.trace_from_actions` |
-| `null_space_pullback` | derivative | For Q = I − A⁺ A, the cotangent pairs with dQ = −A⁺ dA Q − Q dAᴴ A⁺ᴴ. | `Structax.Derivatives.null_projector` |
+| `null_space_pullback` | derivative | Pair with the variation of the right null projector. | `Structax.Derivatives.null_projector` |
 | `pseudoinverse_pullback` | derivative | Transpose the least-squares variation of A⁺ b at constant rank or a resolved cutoff. | `Structax.Derivatives.lstsq` |
 | `quadratic_form_pullback` | derivative | For q = bᴴ A b, with x = A b and z = Aᴴ b: b̄ = conj(q̄) x + q̄ z, and the scalar is Re(conj(q̄) bᴴ A b). | `Structax.Derivatives.quad_pullback` |
 | `sample_pullback` | derivative | For x = S z, the scalar is Re⟨x̄, S z⟩ with z fixed by the key and S the factor with A = S Sᴴ that the plan chose, recomputed from A: the reparameterization gradient. | `Structax.Derivatives.sample` |
@@ -300,7 +300,7 @@ This page is generated from `structax.default_rules` and the Lean library.
 | `logdet_tangent` | tangent | d log det K = tr(K₀⁻¹ dK), with K₀'s factors held. | `Structax.Derivatives.logdet` |
 | `lstsq_tangent` | tangent | For x = A⁺ b with r = b − A x: dx = A⁺ (db − dA x) + (Aᴴ A)⁺ dAᴴ r + (I − A⁺ A) dAᴴ A⁺ᴴ x (Golub and Pereyra), as least-squares queries with A held fixed. | `Structax.Derivatives.lstsq` |
 | `nested_trace_tangent` | tangent | d tr A for an expression containing a nested inverse or matrix function. | `Structax.Derivatives.trace_from_actions` |
-| `null_space_tangent` | tangent | For Q = I − A⁺ A, d(Q b) = Q db − A⁺ dA (Q b) − Q dAᴴ (A⁺ᴴ b). | `Structax.Derivatives.null_projector` |
+| `null_space_tangent` | tangent | Vary the null projector and its right-hand side independently. | `Structax.Derivatives.null_projector` |
 | `pseudoinverse_tangent` | tangent | Use the least-squares variation of A⁺ b at constant rank or a resolved cutoff. | `Structax.Derivatives.lstsq` |
 | `quadratic_form_tangent` | tangent | d(bᴴ A b) = dbᴴ A b + bᴴ dA b + bᴴ A db. | `Structax.Derivatives.quad` |
 | `sample_tangent` | tangent | For x = S z, dx = dS z with z fixed by the key and S the factor the plan chose, recomputed from A, as for the derivative of a sample. | `Structax.Derivatives.sample` |
