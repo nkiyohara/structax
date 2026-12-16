@@ -14,16 +14,14 @@ from .. import kernels
 from ..calculus.schur_values import magnitude_order
 from ..calculus.spectral import (
     Array,
-    kept_singular_values,
     pseudoinverse_fit,
-    resolved_singular_values,
+    rank_mask,
     singular_parts,
 )
 from ..errors import Unsupported
-from ..ir import ask, guard, require, verify_promise
+from ..ir import ask, guard, require
 from ..operators import (
     BlockDiagonal,
-    Diagonal,
     Identity,
     Inverse,
     Kronecker,
@@ -37,11 +35,12 @@ from ..operators import (
     inv,
     kron,
 )
-from ..properties import Property, hermitian, unitary
+from ..properties import hermitian, unitary
 from ..queries import (
     Apply,
     Eigenvalues,
     LeastSquares,
+    LogPDet,
     SingularValues,
     apply,
     diagonal,
@@ -60,33 +59,6 @@ PENROSE = "R. Penrose, A generalized inverse for matrices, 1955"
 def _isometric_form(a: Operator) -> Any:
     """A request for `a` in isometric form."""
     return (factored_forms.FormRequest(a, factored_forms.isometric),)
-
-
-def _rank_mask(a, values, rtol, rank):
-    keep = kept_singular_values(values, rtol)
-    finite = kernels.all(kernels.isfinite(values))
-    statuses = [require(finite)]
-    if rtol is None:
-        resolved = resolved_singular_values(a, values)
-        if rank is None:
-            statuses.append(require(kernels.all(kernels.where(keep, resolved, True))))
-        else:
-            count = kernels.sum(kernels.astype(resolved, dtype="index"))
-            nonzero = kernels.sum(kernels.astype(keep, dtype="index"))
-            if isinstance(a, Diagonal):
-                # The stored diagonal determines rank exactly, even below the SVD error scale.
-                exact = kernels.sum(kernels.astype(kernels.ne(a.values, 0), dtype="index"))
-                can_have_rank = kernels.eq(exact, rank)
-            else:
-                can_have_rank = (count <= rank) & (nonzero >= rank)
-            statuses.append(
-                verify_promise(
-                    Property(f"rank={rank}"), a, kernels.where(finite, can_have_rank, True)
-                )
-            )
-            statuses.append(require(kernels.eq(count, rank)))
-            keep = resolved
-    return keep, statuses
 
 
 @reduction(Apply, batchable=True, proof="Structax.Spectral.lstsq_isometric", reference=PENROSE)
@@ -120,7 +92,7 @@ def apply_null_space(a: NullSpace, forms: Any, vector: Array) -> Array:
     """The kernel projector is I − Vₖ Vₖᴴ, where Vₖ spans the kept right singular space."""
     (form,) = forms
     _, values, right = singular_parts(form)
-    keep, statuses = _rank_mask(a.operand, values, a.rtol, a.rank)
+    keep, statuses = rank_mask(a.operand, values, a.rtol, a.rank)
     coordinates = ask(apply(right.H, vector), per_column=True)
     mask = keep if len(vector.shape) == 1 else keep[:, None]
     kept = guard(kernels.where(mask, coordinates, 0), *statuses)
@@ -151,13 +123,24 @@ def least_squares_isometric(
     else:
         left, values, right = singular_parts(form)
         projected = ask(apply(left.H, vector), per_column=True)
-        keep, statuses = _rank_mask(a, values, rtol, rank)
+        keep, statuses = rank_mask(a, values, rtol, rank)
         reciprocal = kernels.where(keep, 1 / kernels.where(keep, values, 1), 0)
         valid = require(kernels.all(kernels.isfinite(reciprocal)))
         coordinates = diag(guard(reciprocal, valid, *statuses)).matvec(projected)
     value = ask(apply(right, coordinates), per_column=True)
     _, dtype = LeastSquares(operator=a, vector=vector).output_spec(frozenset())
     return as_original(value, dtype)
+
+
+@reduction(LogPDet, forms=_isometric_form, proof="Structax.PseudoDet.log_pdet_svd")
+def log_pdet_isometric(a: Operator, forms: Any, rank: int) -> Array:
+    """log pdet(A Aᴴ) = 2 Σ log σᵢ over the nonzero singular values, without forming A Aᴴ.
+
+    `pinv(A, rank=rank)` reads the same isometric form and the same rank checks.
+    """
+    _, values, _ = singular_parts(forms[0])
+    keep, statuses = rank_mask(a, values, None, rank)
+    return guard(2 * kernels.sum(kernels.log(kernels.where(keep, values, 1))), *statuses)
 
 
 @reduction(
@@ -336,6 +319,7 @@ rules = (
     apply_pseudoinverse,
     apply_null_space,
     least_squares_isometric,
+    log_pdet_isometric,
     svdvals_isometric,
     lstsq_kron,
     lstsq_direct_sum,

@@ -57,6 +57,10 @@ By default a failed floating-point answer is NaN and a failed integer or boolean
 answer raises. `errors="raise"` raises `NumericalError` for any failure; `errors="nan"`
 asks for NaN everywhere and refuses queries whose integer or boolean values cannot
 hold it. Every inexact answer marked `OK` is finite.
+`errors="warn"` preserves the default handling and emits a `RuntimeWarning` for
+concrete failures. Traced inexact answers use callback-free NaN masking.
+See [check levels](../guide/results-and-failures.md#what-a-solve-checks) for
+`checks="full"`, `checks="fast"` and `fn.with_checks(...)`.
 
 ::: structax.compute
     options:

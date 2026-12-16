@@ -520,6 +520,16 @@ class Cost:
     joint: JointCost | None = None
 
     @property
+    def compute(self) -> Work:
+        """Shared factorization and query work, excluding checks."""
+        return self.factor + Work.sum(self.queries.values())
+
+    @property
+    def total(self) -> Work:
+        """Compute work plus all checks."""
+        return self.compute + self.checks
+
+    @property
     def optimize(self) -> str:
         return "joint" if self.joint is not None else "forward"
 

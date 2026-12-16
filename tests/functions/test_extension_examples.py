@@ -31,8 +31,13 @@ def test_fixed_rank_covariance_shares_thin_svd_and_checks_rank():
         for rank in (0, -1, True, 4):
             with pytest.raises(ValueError):
                 ex.log_pdet(factor, rank=rank)
+        # The query is now public, and the default rules plan it too.
+        assert ex.log_pdet is s.log_pdet
+        np.testing.assert_allclose(s.plan(q[0])(q[0]), 4 * np.log(2))
+        # As before it became public, a rule set without its rules refuses the query.
+        names = {r.name for r in s.default_rules if r.name.startswith("log_pdet")}
         with pytest.raises(s.PlanningError):
-            s.plan(q[0])
+            s.plan(q[0], rules=s.default_rules.without(*names))
 
 
 @pytest.mark.parametrize("complex_input", [False, True])

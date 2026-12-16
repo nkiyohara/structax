@@ -23,7 +23,7 @@ from ...rules import Rules
 from ...rules.library import select
 from ...serialization.plans import program_fingerprint
 from ._checked import CheckerProtocolError, _CheckedExecution, _CheckedProgram, selected_outputs
-from ._dispatch import Issued, admit, requirement
+from ._dispatch import Issued, admit, require_full_checks, requirement
 from ._guarantees import Guarantee
 from ._woodbury import CheckedWoodburyPair, CheckedWoodburySolve
 
@@ -109,6 +109,7 @@ def plan(
     /,
     *,
     lean_root: str | Path,
+    checks: Literal["full", "fast"] = "full",
     outputs: Iterable[int] | None = None,
     require: Guarantee | Literal["bound", "exact"] = "bound",
     optimize: Literal["forward", "joint"] = "forward",
@@ -140,6 +141,8 @@ def plan(
     expands alternatives afresh, ranks feasible final programs and passes
     them to Lean in cost order. A missing proof never enables ordinary execution.
 
+    Only `checks="full"` is supported. Fast checks raise `Unsupported`.
+
     `require="bound"` needs a conditional error bound for every requested output.
     `require="exact"` accepts exact agreement alone. A weaker contract is never
     substituted for the requested one, and `guarantees` reports the strongest one proved.
@@ -164,6 +167,7 @@ def plan(
     as exact triangular solves or a promise on a whole matrix. Derivatives are not
     certified.
     """
+    require_full_checks(checks)
     required = requirement(require)
     chosen, _ = select(library, rules, None, default_rules)
     layout, arrays = separate_inputs(query)

@@ -437,7 +437,8 @@ def test_a_stack_names_its_block_size_and_reports_promises_on_the_sliced_operato
     operator = stx.mapped_direct_sum(lambda a: stx.dense(a, stx.positive_definite), blocks)
     plan = stx.plan(stx.solve(operator, np.ones(12)))
     assert ("K.operand", stx.positive_definite) in plan.verified
-    assert ("K.operand", stx.hermitian) in plan.relied_on
+    assert ("K.operand", stx.hermitian) in plan.verified
+    assert plan.relied_on == ()
     assert "cholesky  (K.operand)" in plan.explain()
     assert "solve_triangular  (the square-root factor of K.operand)" in plan.explain()
     named = plan._cost(paths={"K.operand": "m"})

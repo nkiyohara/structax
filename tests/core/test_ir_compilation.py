@@ -217,7 +217,9 @@ def test_kronecker_solve_and_tensor_network_text():
     with stx.use_backend("numpy"):
         kron, network = programs()
         assert str(kron).count("cholesky(") == 2
-        assert re.search(r"= cholesky\(.+\)  ! positive_definite(?:, finite)?  # 1/3·n³", str(kron))
+        assert re.findall(
+            r"= cholesky\(.+\)  ! positive_definite, finite, hermitian  # 1/3·([nm])³", str(kron)
+        ) == ["n", "m"]
         assert str(network).splitlines()[-3:] == [
             "  %0 = einsum(x0, x1, subscripts='ab,bc->ac')  ! finite  # 12",
             "  return (%0)",
