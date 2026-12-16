@@ -8406,7 +8406,9 @@ agreement only.</p>
 </table>
 <p>Products and definite solves with a <a href="../../concepts/lean-proofs/#checking-a-kronecker-pencil">sum of two Kronecker
 products</a> have no entry point
-of their own. Use <code>check</code> with <code>require="exact"</code>.</p>
+of their own. Use <code>check</code> with <code>require="exact"</code>. A <a href="../../concepts/lean-proofs/#checking-a-tensor-contraction-and-a-solve-of-it">tensor contraction returned with a
+structured solve of it</a>
+has none either. Use <code>check</code> with its default, which requires an error bound.</p>
 <p>The following entry points and records also concern conditional runtime error bounds.
 Lean proves an implication before execution, and each call evaluates its premises in
 exact rational arithmetic.</p>
@@ -8447,7 +8449,9 @@ exact rational arithmetic.</p>
 <p>Budgets derive evidence for composite matrices from that of their parts, and enclose the
 errors of a returned solution. They evaluate theorems of the Lean library in exact
 arithmetic without running Lean or checking a program. See
-<a href="../../concepts/lean-proofs/#evidence-for-composite-matrices">evidence for composite matrices</a>.</p>
+<a href="../../concepts/lean-proofs/#evidence-for-composite-matrices">evidence for composite matrices</a>.
+<code>check</code> evaluates the same rules for a tensor contraction and a structured solve of it,
+and <code>run.bounds</code> then holds an <code>Enclosure</code> or a <code>SolveErrors</code> for each column.</p>
 <table>
 <thead>
 <tr>
@@ -8557,11 +8561,11 @@ evidence, each with its own scope.</p>
    selects one. Both have Lean prove, before execution, that the final program computes
    each requested output of the query in exact arithmetic. Later calls run that frozen
    program.</li>
-<li>Conditional runtime error bounds. For diagonal solves and products, and for a solve of
-   a positive diagonal plus <code>low_rank(U)</code>, <code>Checked.run</code> evaluates, in exact rational
-   arithmetic on the inputs and outputs of one call, the premises of an implication that
-   Lean proved before execution. It returns a bound for each successful column or product
-   of that call.</li>
+<li>Conditional runtime error bounds. For diagonal solves and products, for a solve of a
+   positive diagonal plus <code>low_rank(U)</code>, and for a tensor contraction with a structured
+   solve of it, <code>Checked.run</code> evaluates, in exact rational arithmetic on the inputs and
+   outputs of one call, the premises of an implication that Lean proved before execution.
+   It returns a bound for each successful column or product of that call.</li>
 </ol>
 <p><code>check</code> and <code>plan</code> require the third kind unless the caller passes <code>require="exact"</code>.
 <code>Checked.guarantees</code> says what a checked program can establish, and <code>VerifiedRun.bounds</code>
@@ -8688,17 +8692,19 @@ the source.</p>
 <p>The checker is chosen from the query and <code>require</code>. Real diagonal solves and
 products have exact agreement and a conditional error bound. So does one solve of
 a positive diagonal plus <code>low_rank(U)</code>, where each successful column gets both sides
-of its errors as a <code>SolveErrors</code>. Dense actions, a solve with any other low-rank
-update, a low-rank solve with its logdet, a 2 × 2 block solve, and a product or
-definite solve with a two-term Kronecker pencil have exact agreement only.</p>
+of its errors as a <code>SolveErrors</code>. So does a product with a Kronecker product beside a
+solve of that product with a diagonal and a dense block. Its solve has a bound only
+while the dense block is diagonally dominant. Dense actions, a solve with any other
+low-rank update, a low-rank solve with its logdet, a 2 × 2 block solve, and a product
+or definite solve with a two-term Kronecker pencil have exact agreement only.</p>
 <p>Only <code>checks="full"</code> is supported. Fast checks raise <code>Unsupported</code>.</p>
 <p><code>require="bound"</code> needs a bound for every requested output and raises
 <code>Unsupported</code> before running Lean if any has none. Pass <code>require="exact"</code> to
 accept exact agreement instead. Neither accepts unverified evidence. The
 result's <code>guarantees</code> always report the strongest contract that was proved.</p>
 <p><code>outputs</code> selects the zero-based query indices that must be covered, all by
-default. The checkers without a bound always cover the whole tuple, so each of
-its queries must be supported. <code>lean_root</code> is a trusted, built Structax Lean
+default. Only diagonal solves and products may stand beside unsupported queries.
+Every other checker proves the whole tuple. <code>lean_root</code> is a trusted, built Structax Lean
 project and <code>timeout</code> is in seconds. <code>evidence</code> is a file from <code>save_evidence</code>
 that must match the new check.</p>
 <p>A missing checker raises <code>Unsupported</code>, a rejected proof <code>ValueError</code> and an
@@ -10600,7 +10606,7 @@ Different fields can denote equal numbers.</p>
     <div class="doc doc-contents first">
 
         <p>Choose a minimum-cost program satisfying a checked contract for the selected outputs.</p>
-<p>Supply a single query or a flat tuple. Four kinds of NumPy query are supported.</p>
+<p>Supply a single query or a flat tuple. Five kinds of NumPy query are supported.</p>
 <ul>
 <li>Real diagonal solves with a matrix RHS and main diagonals of products of diagonal
   factors and their inverses, in any combination. A solve coefficient may be a
@@ -10615,6 +10621,10 @@ Different fields can denote equal numbers.</p>
 <li>One product with a two-term Kronecker pencil, or one real solve with a pencil
   whose factors are promised definite and symmetric on each axis. These also have
   exact agreement only.</li>
+<li>A product <code>K X</code> with a Kronecker product of two dense factors, together with the
+  solve <code>(D ⊕ T)⁻¹ K X</code> for a diagonal <code>D</code> and a dense block <code>T</code>, in either order. One
+  proof covers the register that both share. Each output has an error bound of its own,
+  and the bound of the solve needs a diagonally dominant <code>T</code>.</li>
 </ul>
 <p>Use <code>outputs</code> to explicitly require
 proofs for a nonempty subset of the zero-based output indices. Other outputs
@@ -10798,14 +10808,20 @@ The other members follow <code>Checked</code>.</p>
   
       dataclass
    (structax.interop.lean._budgets.SolveErrors)" href="./#structax.interop.lean.SolveErrors">SolveErrors</a></span>
-<a id="__codelineno-0-8" name="__codelineno-0-8" href="#__codelineno-0-8"></a>            <span class="o">|</span> <span class="kc">None</span><span class="p">,</span>
-<a id="__codelineno-0-9" name="__codelineno-0-9" href="#__codelineno-0-9"></a>            <span class="o">...</span><span class="p">,</span>
-<a id="__codelineno-0-10" name="__codelineno-0-10" href="#__codelineno-0-10"></a>        <span class="p">]</span>
-<a id="__codelineno-0-11" name="__codelineno-0-11" href="#__codelineno-0-11"></a>        <span class="o">|</span> <span class="kc">None</span><span class="p">,</span>
-<a id="__codelineno-0-12" name="__codelineno-0-12" href="#__codelineno-0-12"></a>        <span class="o">...</span><span class="p">,</span>
-<a id="__codelineno-0-13" name="__codelineno-0-13" href="#__codelineno-0-13"></a>    <span class="p">],</span>
-<a id="__codelineno-0-14" name="__codelineno-0-14" href="#__codelineno-0-14"></a>    <span class="n">fingerprint</span><span class="p">:</span> <span class="n"><span title="str">str</span></span><span class="p">,</span>
-<a id="__codelineno-0-15" name="__codelineno-0-15" href="#__codelineno-0-15"></a><span class="p">)</span>
+<a id="__codelineno-0-8" name="__codelineno-0-8" href="#__codelineno-0-8"></a>            <span class="o">|</span> <span class="n"><a class="autorefs autorefs-internal" title="            Enclosure
+
+
+  
+      dataclass
+   (structax.interop.lean._enclosures.Enclosure)" href="./#structax.interop.lean.Enclosure">Enclosure</a></span>
+<a id="__codelineno-0-9" name="__codelineno-0-9" href="#__codelineno-0-9"></a>            <span class="o">|</span> <span class="kc">None</span><span class="p">,</span>
+<a id="__codelineno-0-10" name="__codelineno-0-10" href="#__codelineno-0-10"></a>            <span class="o">...</span><span class="p">,</span>
+<a id="__codelineno-0-11" name="__codelineno-0-11" href="#__codelineno-0-11"></a>        <span class="p">]</span>
+<a id="__codelineno-0-12" name="__codelineno-0-12" href="#__codelineno-0-12"></a>        <span class="o">|</span> <span class="kc">None</span><span class="p">,</span>
+<a id="__codelineno-0-13" name="__codelineno-0-13" href="#__codelineno-0-13"></a>        <span class="o">...</span><span class="p">,</span>
+<a id="__codelineno-0-14" name="__codelineno-0-14" href="#__codelineno-0-14"></a>    <span class="p">],</span>
+<a id="__codelineno-0-15" name="__codelineno-0-15" href="#__codelineno-0-15"></a>    <span class="n">fingerprint</span><span class="p">:</span> <span class="n"><span title="str">str</span></span><span class="p">,</span>
+<a id="__codelineno-0-16" name="__codelineno-0-16" href="#__codelineno-0-16"></a><span class="p">)</span>
 </code></pre></div>
 
     <div class="doc doc-contents first">
@@ -10816,9 +10832,11 @@ The other members follow <code>Checked</code>.</p>
 <p>Both tuples follow query order, including for a single root. An unselected
 output has no bounds. A solve has one entry per RHS column, a <code>ColumnBounds</code> for a
 diagonal coefficient and a <code>SolveErrors</code> for a positive diagonal plus a Gram.
-A diagonal product has one entry for its entire vector. A failed status
-always has None in the corresponding entry. The fingerprint identifies the checked
-program. The evidence describes the returned arrays before user mutation.
+A diagonal product has one entry for its entire vector. A tensor contraction beside a
+structured solve has the enclosure of its 2-norm error for each column, and that solve
+has <code>SolveErrors</code>. A failed status always has None in the corresponding entry.
+The fingerprint identifies the checked program. The evidence describes the returned
+arrays before user mutation.
 An output checked only for exact agreement has no bounds either.</p>
 
 
