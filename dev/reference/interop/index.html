@@ -8408,7 +8408,10 @@ agreement only.</p>
 products</a> have no entry point
 of their own. Use <code>check</code> with <code>require="exact"</code>. A <a href="../../concepts/lean-proofs/#checking-a-tensor-contraction-and-a-solve-of-it">tensor contraction returned with a
 structured solve of it</a>
-has none either. Use <code>check</code> with its default, which requires an error bound.</p>
+has none either. Use <code>check</code> with its default, which requires an error bound. Nor do
+solves with a dense or banded <a href="../../concepts/lean-proofs/#bounding-the-errors-of-a-definite-solve">positive definite
+matrix</a>. <code>check</code> and
+<code>plan</code> give them a bound without exact agreement.</p>
 <p>The following entry points and records also concern conditional runtime error bounds.
 Lean proves an implication before execution, and each call evaluates its premises in
 exact rational arithmetic.</p>
@@ -8438,7 +8441,7 @@ exact rational arithmetic.</p>
 </tr>
 <tr>
 <td><a href="#structax.interop.lean.SolveErrors"><code>SolveErrors</code></a></td>
-<td>Both sides of the residual, forward error and backward error of one column of a solve with a <a href="../../concepts/lean-proofs/#bounding-the-errors-of-a-woodbury-solve">positive diagonal plus a Gram</a></td>
+<td>Both sides of the residual, forward error and backward error of one column of a solve with a <a href="../../concepts/lean-proofs/#bounding-the-errors-of-a-woodbury-solve">positive diagonal plus a Gram</a> or with a dense or banded <a href="../../concepts/lean-proofs/#bounding-the-errors-of-a-definite-solve">positive definite matrix</a></td>
 </tr>
 <tr>
 <td><a href="#structax.interop.lean.Enclosure"><code>Enclosure</code></a></td>
@@ -8470,7 +8473,7 @@ and <code>run.bounds</code> then holds an <code>Enclosure</code> or a <code>Solv
 </tr>
 <tr>
 <td><a href="#structax.interop.lean.SolveErrors"><code>SolveErrors</code></a></td>
-<td>The residual, forward error and backward error of one column, from both sides</td>
+<td>The residual, forward error and backward error of one column, from both sides.</td>
 </tr>
 <tr>
 <td><a href="#structax.interop.lean.Verdict"><code>Verdict</code></a></td>
@@ -8565,7 +8568,9 @@ evidence, each with its own scope.</p>
    positive diagonal plus <code>low_rank(U)</code>, and for a tensor contraction with a structured
    solve of it, <code>Checked.run</code> evaluates, in exact rational arithmetic on the inputs and
    outputs of one call, the premises of an implication that Lean proved before execution.
-   It returns a bound for each successful column or product of that call.</li>
+   It returns a bound for each successful column or product of that call. A solve with a
+   dense or banded positive definite matrix has such a bound too, in integer arithmetic
+   and without exact agreement.</li>
 </ol>
 <p><code>check</code> and <code>plan</code> require the third kind unless the caller passes <code>require="exact"</code>.
 <code>Checked.guarantees</code> says what a checked program can establish, and <code>VerifiedRun.bounds</code>
@@ -8583,7 +8588,7 @@ and satisfies no request of <code>check</code> or <code>plan</code>.</p>
 <p><code>DyadicCertificate</code> checks bounds on residuals, solution errors and the smallest eigenvalue
 in integer arithmetic on the bits of stored arrays. Lean proves the check sound. For a small
 instance <code>DyadicCertificate.replay</code> has the Lean kernel evaluate it again, which gives a
-<code>KernelReplay</code>. Both bind no program either.</p>
+<code>KernelReplay</code>. One that you build binds no program either.</p>
 <p><code>check</code>, <code>plan</code>, <code>Checked</code>, <code>VerifiedPlan</code>, <code>Enclosure</code>, <code>Budget</code>, <code>Dyadic</code>, <code>DyadicCertificate</code>,
 <code>KernelReplay</code>, the entry points for one kind of query, the typed SSA they check and the
 <code>structax.lean.evidence</code> record format are experimental. Their scope, signatures and formats
@@ -8696,7 +8701,9 @@ of its errors as a <code>SolveErrors</code>. So does a product with a Kronecker 
 solve of that product with a diagonal and a dense block. Its solve has a bound only
 while the dense block is diagonally dominant. Dense actions, a solve with any other
 low-rank update, a low-rank solve with its logdet, a 2 × 2 block solve, and a product
-or definite solve with a two-term Kronecker pencil have exact agreement only.</p>
+or definite solve with a two-term Kronecker pencil have exact agreement only. A solve
+with a dense or banded positive definite matrix has an error bound only, up to a fixed
+size. A larger one has no verified evidence and is refused.</p>
 <p>Only <code>checks="full"</code> is supported. Fast checks raise <code>Unsupported</code>.</p>
 <p><code>require="bound"</code> needs a bound for every requested output and raises
 <code>Unsupported</code> before running Lean if any has none. Pass <code>require="exact"</code> to
@@ -9072,7 +9079,8 @@ established and is computed again each time. A failed column has no bound, and a
 
 
 
-        <p>Forward agreement, optionally with a conditional bound on successful results.</p>
+        <p>What was proved: exact agreement of the program, or a bound on successful results.</p>
+<p>A definite dense or banded solve has a bound alone. Every other bound comes with agreement.</p>
 
 
 
@@ -10606,7 +10614,7 @@ Different fields can denote equal numbers.</p>
     <div class="doc doc-contents first">
 
         <p>Choose a minimum-cost program satisfying a checked contract for the selected outputs.</p>
-<p>Supply a single query or a flat tuple. Five kinds of NumPy query are supported.</p>
+<p>Supply a single query or a flat tuple. Six kinds of NumPy query are supported.</p>
 <ul>
 <li>Real diagonal solves with a matrix RHS and main diagonals of products of diagonal
   factors and their inverses, in any combination. A solve coefficient may be a
@@ -10625,6 +10633,8 @@ Different fields can denote equal numbers.</p>
   solve <code>(D ⊕ T)⁻¹ K X</code> for a diagonal <code>D</code> and a dense block <code>T</code>, in either order. One
   proof covers the register that both share. Each output has an error bound of its own,
   and the bound of the solve needs a diagonally dominant <code>T</code>.</li>
+<li>One real solve with a dense or banded positive definite matrix and a matrix RHS.
+  This has an error bound only, and a size limit beyond which it is refused.</li>
 </ul>
 <p>Use <code>outputs</code> to explicitly require
 proofs for a nonempty subset of the zero-based output indices. Other outputs
@@ -10646,12 +10656,13 @@ candidate leaves <code>report.optimal</code> false. If no candidate passes, insp
 <code>VerificationError</code> reason and report. Expansion and resource limits keep
 their usual planning errors.</p>
 <p>Experimental in v0.4.0: the scope, signature and evidence format may change.
-The returned <code>VerifiedPlan</code> carries two kinds of evidence: Lean proves before
-execution that the frozen program computes the selected outputs in exact
-arithmetic, and <code>VerifiedPlan.run</code> evaluates conditional error bounds on each
-call for the outputs that have one. <code>explain</code> lists the premises that remain, such
-as exact triangular solves or a promise on a whole matrix. Derivatives are not
-certified.</p>
+The returned <code>VerifiedPlan</code> can carry two kinds of evidence. Before execution, Lean
+proves that the frozen program computes the selected outputs in exact arithmetic,
+and <code>VerifiedPlan.run</code> evaluates conditional error bounds on each call for the
+outputs that have one. A dense or banded positive definite solve has only the second
+kind: Lean proves what its runtime checks imply, whatever the program computes.
+<code>explain</code> lists the premises that remain, such as exact triangular solves or a
+promise on a whole matrix. Derivatives are not certified.</p>
 
 
     </div>
@@ -10837,7 +10848,8 @@ structured solve has the enclosure of its 2-norm error for each column, and that
 has <code>SolveErrors</code>. A failed status always has None in the corresponding entry.
 The fingerprint identifies the checked program. The evidence describes the returned
 arrays before user mutation.
-An output checked only for exact agreement has no bounds either.</p>
+An output checked only for exact agreement has no bounds either.
+A dense or banded positive definite solve has a <code>SolveErrors</code> for each column.</p>
 
 
 
