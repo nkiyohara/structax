@@ -60,6 +60,7 @@ from ._common import (
     _EMPTY_DIAGNOSTICS,
     _align_outputs,
     _array,
+    _collapsed,
     _columns,
     _density_result,
     _hermitian_storage,
@@ -456,7 +457,9 @@ class Gaussian(PyTreeNode):
         status = kernels.where(invalid, int(Status.VIOLATED), int(Status.OK))
         if stored_status is not None:
             status = kernels.maximum(status, stored_status)
-        parts = (self._parameter,) if isinstance(self._parameter, Result) else ()
+        # The covariance belongs to all channels of the mean. A status for each channel must
+        # not be read as one for each coordinate, even when there are equally many.
+        parts = (_collapsed(self._parameter),) if isinstance(self._parameter, Result) else ()
         return _result(
             kernels.real(answer.value),
             answer,

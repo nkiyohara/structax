@@ -20,10 +20,11 @@ from .. import kernels
 from .._domain import stop_gradient
 from ..backends import canonical_dtype, register_kinds, working_dtype
 from ..checks import column_norm, relation_tolerance
-from ..fields import PyTreeNode, array_leaves, static
+from ..fields import PyTreeNode, array_leaves, map_leaves, static
 from ..operators import (
     Dense,
     Diagonal,
+    Factored,
     Identity,
     Leaf,
     Linear,
@@ -38,6 +39,7 @@ from ..operators import (
     dense,
     diag,
     null_space,
+    operators_in,
     pinv,
     polar,
 )
@@ -174,6 +176,62 @@ def _measurement(error, status, residual, scale, origin):
     return Result(
         value, status, Diagnostics(error, residual_norm=residual, rhs_norm=scale, origin=origin)
     )
+
+
+def promoted(operand, dtype):
+    """Store an operand in at least the precision of `dtype`, keeping real entries real.
+
+    A product is then formed in that precision however it is grouped. Without this, two
+    single-precision factors can underflow or round before they meet double-precision
+    data. A map known by its action, and retained factors, keep their own precision.
+    """
+    real = np.finfo(dtype).dtype
+    cast = {}
+
+    def promote(_, leaf):
+        stored = canonical_dtype(leaf) if hasattr(leaf, "dtype") else None
+        if getattr(stored, "kind", None) not in ("f", "c"):
+            return leaf
+        target = np.result_type(stored, real)
+        if target == stored:
+            return leaf
+        # Shared storage stays shared, so a Gram product is still recognized as one.
+        if id(leaf) not in cast:
+            cast[id(leaf)] = kernels.astype(leaf, dtype=target)
+        return cast[id(leaf)]
+
+    if isinstance(operand, Operator) and any(
+        isinstance(part, (Linear, Factored)) for part in operators_in(operand)
+    ):
+        return operand
+    return map_leaves(operand, promote)
+
+
+def underflow_bound(compute, *operands):
+    """A bound on what a product of these operands can lose to underflow, in any grouping.
+
+    A partial product loses less than the smallest normal number in each term, and the
+    other operands can enlarge that loss by at most the product of their norms.
+    """
+    stored = (_coarsest_dtype(operand) for operand in operands)
+    sized = (dtype for dtype in stored if not isinstance(dtype, str) and dtype.kind in "fc")
+    bound = max((float(np.finfo(dtype).tiny) for dtype in sized), default=0.0)
+    for operand in operands:
+        for part in operand.factors if isinstance(operand, Product) else (operand,):
+            if isinstance(part, Operator):
+                width = part.shape[1]
+                like = next(iter(array_leaves(part)), None)
+                ones = kernels.ones((width,), dtype=_real_dtype(part), like=like)
+                size = kernels.max(absolute_action(compute, part, ones)) * width
+            else:
+                size = kernels.max(kernels.abs(stop_gradient(part)))
+            bound = bound * kernels.maximum(size, 1)
+    return bound
+
+
+def _real_dtype(operand):
+    dtype = working_dtype(_coarsest_dtype(operand))
+    return dtype if isinstance(dtype, str) else np.finfo(dtype).dtype
 
 
 def rounding_unit(*operands):

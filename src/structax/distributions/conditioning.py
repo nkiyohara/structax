@@ -49,8 +49,10 @@ from ._support import (
     check_zero_image,
     coarsest_unit,
     entry_lengths,
+    promoted,
     rounding_unit,
     row_lengths,
+    underflow_bound,
 )
 from .geometry import _geometry_root
 
@@ -160,66 +162,75 @@ def _condition_coordinates(
     rounding errors are bounded from the sizes of the terms that they add, and a
     posterior that these errors can change is refused (`_posterior_resolution`).
     """
-    # Rounding in redundant columns would outweigh the support of a precise posterior.
-    factor, parts = support.reduced(model._compute)
     mean = model.mean.results()
-    predicted = model._compute(apply(observation, mean.value))
-    observed, predicted_value = _align_outputs(y, predicted.value)
-    residual = observed - predicted_value
+    weight, noise_status = model._noise(observation.shape[0], y, noise, noise_precision)
+    stored = support.factor
+    dtype = working_precision(stored, observation, mean.value, y, weight)
+    observation, prior, weight = (promoted(a, dtype) for a in (observation, stored, weight))
+    center, y = promoted(mean.value, dtype), promoted(y, dtype)
+    covariance = noise if isinstance(noise, Operator) else None
+    if isinstance(noise_precision, Inverse):
+        covariance = noise_precision.operand
+    weighting = _Weighting(
+        assume(weight, positive_semidefinite),
+        None if covariance is None else promoted(covariance, dtype),
+    )
+
+    # Rounding in redundant columns would outweigh the support of a precise posterior.
+    factor, parts = AffineSupport(prior, support.rank).reduced(model._compute)
+    predicted = model._compute(apply(observation, center))
+    residual = kernels.astype(_difference(y, predicted.value), dtype=dtype)
     design = model._compute(dense_entries(observation @ factor))
-    parts += (design,)
-    width = factor.shape[1]
-    weight, noise_status = model._noise(observation.shape[0], residual, noise, noise_precision)
-    weight = assume(weight, positive_semidefinite)
-    errors = ()
-    if width:
-        errors = _coordinate_errors(
-            model, support.factor, observation, mean.value, design.value, predicted_value, residual
-        )
-    # From here on the products are rounded in the dtype of the answer.
-    dtype = working_precision(factor, residual, design.value, weight)
-    residual = kernels.astype(residual, dtype=dtype)
     image = dense(kernels.astype(design.value, dtype=dtype))
+    width = factor.shape[1]
     if width:
         fixed = dense(stop_gradient(image.matrix))
-        gain = model._compute(dense_entries(fixed.H @ weight @ fixed))
+        gain = model._compute(dense_entries(fixed.H @ weighting.operator @ fixed))
         rotation = _eigenbasis(stop_gradient(gain.value))
         factor, image = factor @ dense(rotation), dense(image.matrix @ rotation)
-    # One status for each channel of y, so that a failure stays in its own channel.
-    channels = kernels.zeros(residual.shape[1:], dtype=np.int32, like=residual)
-    innovation = _result(residual, mean, predicted, *parts, status=channels)
+
     # Form the r × r precision. Its eigenvalues are at least one, so Cholesky is stable,
     # while eliminating through a precise observation would cancel.
-    backproject = image.H @ weight
+    backproject = image.H @ weighting.operator
     formed, linear = model._compute(
         (
             dense_entries(identity(width, dtype=dtype) + backproject @ image),
             apply(backproject, residual),
         )
     )
-    failed = kernels.max(formed.status)
-    if noise_status is not None:
-        failed = kernels.maximum(failed, noise_status)
-    precision = formed.value
     state = _replace(
         model,
-        operator=dense(precision, positive_definite),
-        _parameter=_result(linear.value, linear, status=kernels.maximum(channels, failed)),
+        operator=dense(formed.value, positive_definite),
+        _parameter=linear.value,
         _form="canonical",
         _support=None,
     ).factor()
-    updated = pushforward(state, factor, mean.value, rank=support.rank)
-    location = updated._parameter_result()
-    checks = (innovation,)
+    coordinates = state._compute(solve(state.operator, linear.value))
+    shift = model._compute(apply(factor, coordinates.value))
+    before, after = _align_outputs(center, shift.value)
+    parts += (mean, predicted, design, linear, coordinates, shift)
     if width:
-        covariance = noise if isinstance(noise, Operator) else None
-        if isinstance(noise_precision, Inverse):
-            covariance = noise_precision.operand
-        checks += _posterior_resolution(
-            state, precision, image, _Weighting(weight, covariance), residual, *errors
+        root, root_parts = _geometry_root(state, kernels.zeros((), dtype=dtype, like=residual))
+        support = AffineSupport(factor @ root, width)
+        # A redundant factor was rounded before it was reduced to r columns.
+        reduced_unit = coarsest_unit(stored) if stored.shape[1] > width else 0.0
+        errors = _coordinate_errors(model, prior, observation, center, residual, reduced_unit)
+        parts += (*root_parts, model._compute(support.rank_query(shift.value)))
+        parts += _posterior_resolution(
+            state, coordinates.value, formed.value, image, weighting, residual, *errors
         )
-    location = _result(location.value, location, *checks, nan_derivatives=True)
-    return _replace(updated, _parameter=location)
+    # One status for each channel of y, so that a failure stays in its own channel.
+    status = kernels.zeros(residual.shape[1:], dtype=np.int32, like=residual)
+    status = kernels.maximum(status, kernels.max(formed.status))
+    if noise_status is not None:
+        status = kernels.maximum(status, noise_status)
+    location = _result(before + after, *parts, status=status, nan_derivatives=True)
+    return model._with_support(support, location)
+
+
+def _difference(left, right):
+    left, right = _align_outputs(left, right)
+    return left - right
 
 
 def _eigenbasis(matrix):
@@ -230,31 +241,31 @@ def _eigenbasis(matrix):
     return kernels.eigh(kernels.where(finite, matrix, eye))[1]
 
 
-def _coordinate_errors(model: Gaussian, factor, observation, mean, design, predicted, residual):
+def _coordinate_errors(model: Gaussian, factor, observation, mean, residual, reduced_unit):
     """Bounds on the rounding of H B and y − H μ, and of B relative to its length.
 
     The last entry is the coarsest ε among them.
     """
     compute = model._compute
     mean, residual = stop_gradient(mean), stop_gradient(residual)
+    stored = _unit(residual)
+    image_unit = max(stored, reduced_unit, rounding_unit(observation, factor))
+    mean_unit = max(stored, rounding_unit(observation, mean))
     lengths = row_lengths(compute, factor)
-    within = rounding_unit(factor)
-    image_unit = max(_unit(design), rounding_unit(observation, factor))
-    if factor.shape[1] > model.rank:
-        # The columns were first reduced in the precision of the factor.
-        image_unit = max(image_unit, _unit(lengths))
-    predicted_unit = max(_unit(predicted), rounding_unit(observation, mean))
     image_error = image_unit * absolute_action(compute, observation, lengths)
-    residual_error = predicted_unit * absolute_action(compute, observation, kernels.abs(mean))
-    residual_error, size = _align_outputs(residual_error, kernels.abs(residual))
-    residual_error = residual_error + _unit(residual) * size
+    image_error = image_error + underflow_bound(compute, observation, factor)
+    mean_error = mean_unit * absolute_action(compute, observation, kernels.abs(mean))
+    mean_error = mean_error + underflow_bound(compute, observation, mean)
+    mean_error, size = _align_outputs(mean_error, kernels.abs(residual))
+    residual_error = mean_error + stored * size
     factor_error = kernels.zeros((), dtype=lengths.dtype, like=lengths)
+    within = rounding_unit(factor)
     if within:
         measured = kernels.max(entry_lengths(compute, factor))
         # A factor whose computed entries are all zero has no scale to compare with.
         measured = kernels.where(measured > 0, measured, float("nan"))
         factor_error = within * kernels.max(lengths) / measured
-    return image_error, residual_error, factor_error, max(image_unit, predicted_unit)
+    return image_error, residual_error, factor_error, max(image_unit, mean_unit)
 
 
 def _unit(array):
@@ -298,6 +309,7 @@ class _Weighting:
 
 def _posterior_resolution(
     state: Gaussian,
+    center,
     precision,
     image,
     weighting: _Weighting,
@@ -324,9 +336,8 @@ def _posterior_resolution(
     the digits of the coarsest product survive, with the mean measured against its
     length and spread.
     """
-    mean = state.mean.results()
     center, precision, image, residual = map(
-        stop_gradient, (mean.value, precision, image.matrix, residual)
+        stop_gradient, (center, precision, image.matrix, residual)
     )
     vector = center.ndim == 1
     if vector:
@@ -370,7 +381,7 @@ def _posterior_resolution(
         kernels.where(ok, error, float("nan")), status, Diagnostics(error, origin=origin)
     )
     levels = replace(levels, status=_worst(levels.status), status_axes=())
-    return mean, weighted, levels, measured
+    return weighted, levels, measured
 
 
 def _center_exact_prior(model: Gaussian, observation, basis, design, prior, rank):
@@ -506,7 +517,8 @@ def _condition_noiseless(model: Gaussian, observation, value, rank):
         support = basis @ projector
     if model.verify_residuals:
         parts += _verify_exact(model, observation, updated, target, buffer.value, projector, rtol)
-    return model._with_support(AffineSupport(support, remaining), _result(updated, *parts))
+    location = _result(updated, *parts, nan_derivatives=True)
+    return model._with_support(AffineSupport(support, remaining), location)
 
 
 def _verify_exact(model: Gaussian, observation, updated, target, design, projector, rtol):
@@ -553,7 +565,7 @@ def _pushforward_mean(model: Gaussian, operator, offset):
         if offset is None
         else mapped.value + _shift_columns(_vector(offset, operator.shape[0]), mapped.value)
     )
-    return _result(value, mean, mapped)
+    return _result(value, mean, mapped, nan_derivatives=model._support is not None)
 
 
 def precision_update(
@@ -586,7 +598,8 @@ def pushforward(
             support = AffineSupport(Zero((operator.shape[0], 0), support.factor.dtype), 0)
         else:
             parts += (model._compute(support.rank_query(location.value)),)
-        return model._with_support(support, _result(location.value, location, *parts))
+        location = _result(value, location, *parts, nan_derivatives=True)
+        return model._with_support(support, location)
     return _replace(
         model,
         operator=_positive_operator(operator @ model._covariance @ operator.H),

@@ -419,19 +419,23 @@ def assert_moments(evaluate, arguments, expected, *, rtol=1e-13):
                 np.testing.assert_allclose(value, expected[index], rtol=rtol, atol=1e-15)
 
 
-@pytest.mark.parametrize("wide", ["data", "factor", "mean", "observation"])
+@pytest.mark.parametrize("wide", ["data", "noise", "factor", "mean", "observation", None])
 @pytest.mark.parametrize("large", [2.0**24, 2.0])
 @pytest.mark.parametrize("direction", ["factor", "mean"])
-def test_each_product_is_bounded_in_its_own_precision(direction, large, wide):
-    """A double-precision y does not refine a single-precision H B or H μ."""
+def test_products_are_formed_in_the_widest_precision(direction, large, wide):
+    """One double-precision operand resolves 2²⁴ + 1 − 2²⁴, which is zero in single."""
     b = np.ones((3, 1)) if direction == "factor" else np.eye(3)[:, 1:2]
     mean = np.zeros(3) if direction == "factor" else np.ones(3)
-    h = np.array([[large, 1.0, -large]])
-    single = {"factor": b, "mean": mean, "observation": h}
-    arguments = [
-        np.asarray(value, dtype=np.float64 if name == wide else np.float32)
-        for name, value in single.items()
-    ]
+    values = {
+        "factor": b,
+        "mean": mean,
+        "observation": np.array([[large, 1.0, -large]]),
+        "data": np.ones(1),
+        "noise": np.array(1.0),
+    }
+    arguments = tuple(
+        value.astype(np.float64 if name == wide else np.float32) for name, value in values.items()
+    )
 
     def evaluate(b, mean, h, y, noise):
         law = Gaussian.from_low_rank(b, mean=mean)
@@ -440,11 +444,28 @@ def test_each_product_is_bounded_in_its_own_precision(direction, large, wide):
     moments = (
         (np.full(3, 0.5), np.full(3, 0.5)) if direction == "factor" else (np.ones(3), [0, 0.5, 0])
     )
-    product = {"factor": 0, "mean": 1}[direction]
-    refined = arguments[product].dtype == np.float64 or arguments[2].dtype == np.float64
-    expected = moments if large == 2.0 or refined else None
-    data = np.ones(1), np.float64(1.0)
-    assert_moments(evaluate, (*arguments, *data), expected, rtol=1e-6)
+    resolved = wide is not None or large == 2.0
+    rtol = 1e-14 if wide is not None else 1e-6
+    assert_moments(evaluate, arguments, moments if resolved else None, rtol=rtol)
+
+
+@pytest.mark.parametrize("form", ["noise", "noise_precision"])
+def test_a_single_precision_product_does_not_underflow(form):
+    """H B = 2⁻¹⁶⁰ is zero in single precision, but its weighted square is one."""
+
+    def evaluate(b, h, y, level):
+        return posterior_moments(Gaussian.from_low_rank(b), stx.dense(h), y, {form: level})
+
+    b = np.array([[2.0**-40], [0.0]], dtype=np.float32)
+    h = np.array([[2.0**-120, 0.0]], dtype=np.float32)
+    level = np.float64(2.0 ** (320 if form == "noise_precision" else -320))
+    moments = [2.0**-41, 0], [2.0**-81, 0]
+    for run in (evaluate, jax.jit(evaluate)):
+        for (value, status), expected in zip(
+            run(b, h, np.array([2.0**-160]), level), moments, strict=True
+        ):
+            assert status == Status.OK
+            np.testing.assert_allclose(value, expected, rtol=1e-13, atol=0)
 
 
 @pytest.mark.parametrize("nested", [False, True])
@@ -512,6 +533,57 @@ def test_a_nan_observation_fails_only_its_own_channel(backend):
     assert to_host_array(answer.status).tolist() == [Status.OK, Status.UNRESOLVED, Status.OK]
     expected = np.tile([0.3, np.nan, 0.6], (3, 1))
     np.testing.assert_allclose(to_host_array(answer.value), expected, rtol=1e-14)
+
+
+IMAGES = [None, np.array([[1.0, 1.0, 0.0], [1.0, 0.0, 0.0]])]
+
+
+@pytest.mark.parametrize("image", IMAGES, ids=["direct", "pushforward"])
+@pytest.mark.parametrize("compiled", [False, True])
+def test_a_failed_channel_has_nan_derivatives(compiled, image):
+    h, y = stx.dense(jnp.ones((1, 3))), jnp.array([[1.0, jnp.nan, 2.0]])
+
+    def mean(y):
+        law = Gaussian.from_low_rank(jnp.ones((3, 1))).condition(h, y, noise=1.0)
+        return (law if image is None else law.pushforward(stx.dense(image))).mean()
+
+    wrap = jax.jit if compiled else lambda function: function
+    slope = 0.3 * (np.ones(3) if image is None else image.sum(axis=1))
+    total = wrap(jax.grad(lambda y: mean(y).sum()))(y)
+    np.testing.assert_allclose(total, [[slope.sum(), np.nan, slope.sum()]], rtol=1e-13)
+    tangent = wrap(lambda y: jax.jvp(mean, (y,), (jnp.ones_like(y),))[1])(y)
+    np.testing.assert_allclose(tangent, slope[:, None] * [1, np.nan, 1], rtol=1e-13)
+    # A failed channel that does not enter the objective leaves its gradient at zero.
+    partial = wrap(jax.grad(lambda y: mean(y)[:, 0].sum()))(y)
+    np.testing.assert_allclose(partial, [[slope.sum(), 0, 0]], rtol=1e-13)
+
+
+@pytest.mark.parametrize("prior", ["support", "covariance", "precision"])
+@pytest.mark.parametrize("channels", [2, 3])
+def test_variance_does_not_read_channels_as_coordinates(backend, channels, prior):
+    """Two or three channels must not be matched to two or three coordinates."""
+    eye = stx.dense(backend.array(np.eye(3)), stx.positive_definite)
+    law = {
+        "support": lambda: Gaussian.from_low_rank(backend.array(np.ones((3, 1)))),
+        "covariance": lambda: Gaussian.from_covariance(eye),
+        "precision": lambda: Gaussian.from_precision(eye),
+    }[prior]()
+    h, image = (stx.dense(backend.array(x)) for x in (np.ones((1, 3)), np.eye(2, 3)))
+    expected = 0.1 if prior == "support" else 0.75
+    for data in ([1.0, 3.0, 2.0], [1.0, np.nan, 2.0]):
+        y = backend.array(np.array([data[:channels]]))
+        posterior = law.condition(h, y, noise=1.0)
+        for model, size in ((posterior, 3), (posterior.pushforward(image), 2)):
+            answer = model.variance.results()
+            assert answer.status.shape == ()
+            if np.isnan(data[1]):
+                # As for `covariance`, one failed channel fails the law they share.
+                assert answer.status == Status.UNRESOLVED
+                assert np.isnan(to_host_array(answer.value)).all()
+            else:
+                assert_ok_value(answer, np.full(size, expected), rtol=1e-13, atol=0)
+            failed = np.isnan(data[:channels])
+            assert (to_host_array(model.mean.results().status) != 0).tolist() == failed.tolist()
 
 
 def test_cancellation_fails_one_channel_with_nan_derivatives():

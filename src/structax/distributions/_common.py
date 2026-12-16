@@ -243,6 +243,22 @@ def _worst(value):
     return kernels.zeros((), dtype=value.dtype, like=value)
 
 
+def _collapsed(part):
+    """A result with one status and one measurement for all of its channels."""
+    measured = {
+        field.name: _worst(value)
+        for field in fields(Diagnostics)
+        if not field.metadata.get("static")
+        and getattr(value := getattr(part.diagnostics, field.name), "shape", ())
+    }
+    return replace(
+        part,
+        status=_worst(part.status),
+        status_axes=(),
+        diagnostics=replace(part.diagnostics, **measured),
+    )
+
+
 def _restore_batch(value, shape):
     if getattr(value, "ndim", 0) and value.shape != shape:
         if prod(value.shape) != prod(shape):
@@ -285,8 +301,15 @@ def _mask_with_derivatives(value, ok):
         used = kernels.where(kernels.eq(cotangent, 0), cotangent, missing)
         return kernels.where(arguments[1], cotangent, used), None
 
+    def second(arguments, result, cotangents, directions):
+        # The pullback does not depend on the value, so it has no change to report.
+        return pullback(arguments, result, None if cotangents is None else 0 * cotangents)
+
     mask = backend_of(value).implicit(
-        lambda value, ok: kernels.where(ok, value, missing), vjp=pullback, jvp=tangent
+        lambda value, ok: kernels.where(ok, value, missing),
+        vjp=pullback,
+        jvp=tangent,
+        second=second,
     )
     return mask(value, ok)
 
