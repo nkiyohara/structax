@@ -960,11 +960,12 @@ def test_a_schedule_of_another_matrix_is_refused_on_load(torch, tmp_path):
         stx.serialization.load_plan(path)
 
 
-def _shared_values(torch, kind):
+def _shared_values(torch, kind, coupled="star"):
     """Two patterns that read one tensor of values, and so one input of the program."""
     b = torch.arange(1.0, 6.0, dtype=torch.float64)
     values, rows, cols = _compile_case(torch, _PATTERNS["path"])
-    _, *star = _compile_case(torch, [(0, 4), (1, 4), (2, 4), (3, 4)])
+    other = {"star": [(0, 4), (1, 4), (2, 4), (3, 4)], "moved": [(0, 1), (1, 2), (2, 4), (3, 4)]}
+    _, *star = _compile_case(torch, other[coupled])
     pairs = (rows, cols), star
     if kind == "triangular":
         values = values[:9]
@@ -1004,6 +1005,27 @@ def test_swapped_schedules_of_patterns_with_shared_values_are_refused(
         first[name], second[name] = second[name], first[name]
     _rewrite(document, path)
     with pytest.raises(ValueError, match="belongs to another matrix"):
+        stx.serialization.load_plan(path)
+
+
+@pytest.mark.torch
+@pytest.mark.parametrize("op", ["_sparse_eliminate", "_sparse_substitute"])
+def test_a_program_with_exchanged_schedules_is_refused(torch, tmp_path, op):
+    """The selected rules keep their schedules. Only the instructions of the program swap."""
+    query = tuple(_shared_values(torch, "cholesky", "moved"))
+    path = tmp_path / "plan.json"
+    document = _save(query, path)
+    objects = document["payload"]["objects"]
+    (assembled,) = _records(document, "Assembled")
+    program = objects[assembled["fields"]["program"]["ref"]]["fields"]
+    body = [objects[r["ref"]]["fields"] for r in objects[program["body"]["ref"]]["items"]]
+    uses = [fields for fields in body if op in json.dumps(fields["op"])]
+    # A solve with a Cholesky factor substitutes forward and then backward.
+    first, second = uses if op == "_sparse_eliminate" else uses[::2]
+    assert first["static"] != second["static"]
+    first["static"], second["static"] = second["static"], first["static"]
+    _rewrite(document, path)
+    with pytest.raises(ValueError, match="does not match its rules"):
         stx.serialization.load_plan(path)
 
 
