@@ -17,6 +17,7 @@ from ..queries import (
 )
 from ..rules.core import Pullback, derivative, reduction, tangent
 from .derivatives import has_nested_action, operator_variation
+from .differentials import balanced_pullback
 
 PROOF = "Structax.Protocols."
 
@@ -88,9 +89,13 @@ def _entry_variation(query, varied):
 
 
 @derivative(Entries, proof=PROOF + "entries_pairing")
-def entries_pullback(query: Entries, value: Array, cotangent: Array) -> Pullback:
+def entries_pullback(query: Entries, value: Array, cotangent: Array, *, original=None) -> Pullback:
     """Repeated coordinates add cotangents; inverse variations reuse saved forms."""
-    return Pullback({}, lambda a: k.real(k.sum(k.conj(cotangent) * _entry_variation(query, a))))
+
+    def scalar_of(cotangent):
+        return lambda a: k.real(k.sum(k.conj(cotangent) * _entry_variation(query, a)))
+
+    return Pullback({}, balanced_pullback(original or query, cotangent, scalar_of))
 
 
 @tangent(Entries, proof=PROOF + "entries_pairing")

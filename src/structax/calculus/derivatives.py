@@ -25,7 +25,7 @@ Forward mode reads the same mathematics the other way, in `tangents.py`.
 """
 
 from dataclasses import replace
-from functools import reduce
+from functools import partial, reduce
 from operator import add, matmul
 from typing import Any
 
@@ -56,6 +56,7 @@ from ..operators import (
     Product,
     Pseudoinverse,
     Sum,
+    Toeplitz,
     Zero,
     diag,
     guard_operator,
@@ -645,7 +646,9 @@ def dense_entries_pullback(
 
 
 @derivative(DiagonalEntries, proof="Structax.Derivatives.selected_entries")
-def diagonal_pullback(query: DiagonalEntries, value: Array, cotangent: Array) -> Pullback:
+def diagonal_pullback(
+    query: DiagonalEntries, value: Array, cotangent: Array, *, original=None
+) -> Pullback:
     """Pair each cotangent with its entry of dA at the query's offset. For a square
     main diagonal, use Re tr(diag(d̄)ᴴ dA), which reaches the factors of a low-rank term without
     forming its diagonal: ten times fewer flops for U Uᴴ with U of 24 × 2. For A = K⁻¹ it is
@@ -656,8 +659,12 @@ def diagonal_pullback(query: DiagonalEntries, value: Array, cotangent: Array) ->
     if query.offset and not int(value.shape[0]):
         return Pullback({}, lambda _: kernels.real(kernels.sum(cotangent)))
     differentials.require_apply(query.operator)
-    if query.method is not None:
-        return Pullback({}, _pair_variation(query, cotangent))
+    scalar_of = partial(_pair_variation if query.method is not None else _diagonal_scalar, query)
+    return Pullback({}, differentials.balanced_pullback(original or query, cotangent, scalar_of))
+
+
+def _diagonal_scalar(query, cotangent):
+    """The exact contraction of the derivative, for a diagonal without a method."""
 
     def scalar(operator):
         # Recognize the varied expression: a retained factorization can have
@@ -671,7 +678,7 @@ def diagonal_pullback(query: DiagonalEntries, value: Array, cotangent: Array) ->
             return _pair_variation(query, cotangent)(operator)
         return _trace_scalar(query.operator, diag(kernels.conj(cotangent)))(operator)
 
-    return Pullback({}, scalar)
+    return scalar
 
 
 def _is_nested_trace(query):
@@ -685,16 +692,20 @@ def _is_nested_trace(query):
 @derivative(
     Trace, where=lambda query: not _is_nested_trace(query), proof="Structax.Derivatives.trace_curve"
 )
-def trace_pullback(query: Trace, value: Array, cotangent: Array) -> Pullback:
+def trace_pullback(query: Trace, value: Array, cotangent: Array, *, original=None) -> Pullback:
     """For t = tr A, the scalar is Re(t̄ tr A). For A = K⁻¹ it is −Re(t̄ tr(K₀⁻¹ K₀⁻¹ K)),
     with K₀ held fixed.
 
     For a named estimator, t̄ is paired with the same estimate of tr dA, on the probes it
     drew, with dA as for the diagonal."""
     differentials.require_apply(query.operator)
-    if query.method is not None:
-        return Pullback({}, _pair_variation(query, cotangent))
-    return Pullback({}, _trace_scalar(query.operator, None, kernels.conj(cotangent)))
+
+    def scalar_of(cotangent):
+        if query.method is not None:
+            return _pair_variation(query, cotangent)
+        return _trace_scalar(query.operator, None, kernels.conj(cotangent))
+
+    return Pullback({}, differentials.balanced_pullback(original or query, cotangent, scalar_of))
 
 
 @derivative(Trace, where=_is_nested_trace, proof="Structax.Derivatives.trace_from_actions")
@@ -716,6 +727,10 @@ def _trace_scalar(fixed, weights, scale=1):
         if weights is None and needs_composed_variation(operator):
             return kernels.real(scale * trace_variation(Trace(operator=fixed), operator))
         if isinstance(fixed, Inverse):
+            if weights is None and isinstance(operator.operand, Toeplitz):
+                # Scale between the two actions, whose product alone can underflow.
+                middle = diag(scale * kernels.ones((fixed.shape[0],), dtype=entry_dtype(fixed)))
+                return _trace_scalar(fixed, middle)(operator)
             left = fixed if weights is None else fixed @ weights
             return -kernels.real(scale * ask(Trace(operator=left @ fixed @ operator.operand)))
         product = operator if weights is None else weights @ operator

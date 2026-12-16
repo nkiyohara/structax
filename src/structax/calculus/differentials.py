@@ -457,6 +457,33 @@ def inverse_diagonal_variation(fixed, varied, offset=0):
     return kernels.prefix_sum(terms) * scale
 
 
+def balanced_pullback(query, cotangent, scalar_of):
+    """The scalar of a pullback through a Toeplitz inverse, with its sums kept in range.
+
+    The cotangent of T adds products of two actions of T⁻¹, so each term has size 1/‖T‖².
+    Terms below the smallest normal number would be lost although their sum is not. The
+    scalar is bilinear in T and the cotangent, so the stored entries of T take a factor
+    ‖T‖^(−1/2) and the cotangent its reciprocal. The pullback reaches the entries last. It
+    then adds terms of size ‖T‖^(−3/2) and only their sums take the factor."""
+    a = query.operator
+    if not isinstance(a, Inverse) or not isinstance(a.operand, Toeplitz):
+        return scalar_of(cotangent)
+    t = a.operand
+    size = kernels.max(kernels.abs(t.column))
+    if t.row is not None:
+        size = kernels.maximum(size, kernels.max(kernels.abs(t.row)))
+    root = kernels.sqrt(kernels.where((size > 0) & kernels.isfinite(size), size, 1))
+    scalar = scalar_of(cotangent * root)
+
+    def balanced(operator):
+        varied = operator.operand
+        row = None if varied.row is None else varied.row / root
+        varied = replace(varied, column=varied.column / root, row=row)
+        return scalar(replace(operator, operand=varied))
+
+    return balanced
+
+
 def toeplitz_coordinates(a: Toeplitz):
     """The full first column and row in the operator's orientation."""
     column = kernels.pad(kernels.astype(a.column, dtype=a.dtype), after=a.n - a.column.shape[0])

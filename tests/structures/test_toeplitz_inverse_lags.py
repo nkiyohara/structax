@@ -303,3 +303,98 @@ def test_logdet_gradient_is_homogeneous_at_extreme_scales(scale):
 
     np.testing.assert_allclose(jax.jvp(f, (c,), (c,))[1], 8, rtol=1e-5)
     np.testing.assert_allclose(jnp.sum(jax.grad(f)(c) * c), 8, rtol=1e-5)
+
+
+INVERSE_QUERIES = {
+    "diagonal": (lambda a: stx.diagonal(a), lambda m: np.diagonal(m)),
+    "upper": (lambda a: stx.diagonal(a, 1), lambda m: np.diagonal(m, 1)),
+    "lower": (lambda a: stx.diagonal(a, -2), lambda m: np.diagonal(m, -2)),
+    "trace": (lambda a: stx.trace(a), lambda m: np.trace(m)),
+    "entries": (
+        lambda a: stx.entries(a, np.array([0, 3]), np.array([2, 3])),
+        lambda m: m[np.array([0, 3]), np.array([2, 3])],
+    ),
+}
+
+
+@pytest.mark.parametrize("name", INVERSE_QUERIES)
+@pytest.mark.parametrize(
+    "scale,dtype", ((1e18, "f4"), (1e-18, "f4"), (1e150, "f8"), (1e-150, "f8"))
+)
+@pytest.mark.parametrize("complex_data", (False, True))
+@pytest.mark.parametrize("definite", (True, False))
+def test_each_lag_derivative_at_extreme_scales(definite, complex_data, scale, dtype, name):
+    """Along one stored entry of t T the derivative is the one of T over t². It can be
+    representable while terms of its sum are not, so each entry is checked on its own, in
+    both directions. The exact answer comes from the dense inverse at unit scale."""
+    n = 8
+    column, row = np.zeros(n, complex), np.zeros(n, complex)
+    column[:2], row[:2] = (2, 0.25), (2, -0.125)
+    if complex_data:
+        column[1] += 0.2j
+        row[1] += 0.1j
+    if definite:
+        row = column.conj()
+    lag = np.arange(n)[:, None] - np.arange(n)
+
+    def matrix(c, r):
+        return np.where(lag >= 0, c[abs(lag)], r[abs(lag)])
+
+    stored = np.result_type(dtype, 1j) if complex_data else np.dtype(dtype)
+
+    def store(values):
+        values = values if complex_data else values.real
+        return jnp.asarray((values * scale).astype(stored))
+
+    query, read = INVERSE_QUERIES[name]
+    inverse = np.linalg.inv(matrix(column, row))
+    arguments = (store(column),) if definite else (store(column), store(row))
+
+    def f(column, row=None):
+        return stx.compute(query(stx.inv(build(column, row, definite))))
+
+    value, pullback = jax.vjp(f, *arguments)
+    weight = np.arange(1, value.size + 1).reshape(value.shape) / value.size
+    gradients = pullback(jnp.asarray(weight.astype(value.dtype)))
+    push = jax.jit(lambda *tangents: jax.jvp(f, arguments, tangents)[1])
+    expected, reverse, forward = [], [], []
+    for side in range(len(arguments)):
+        for k in range(side, n):
+            for unit in (1, 1j) if complex_data and not (definite and k == 0) else (1,):
+                step = unit * np.eye(n)[k]
+                sides = [np.zeros(n, complex), np.zeros(n, complex)]
+                sides[side] = step
+                change = matrix(*((step, np.conj(step)) if definite else sides))
+                expected.append(np.sum(weight * read(-inverse @ change @ inverse)).real)
+                # Rescale in double precision, one factor at a time.
+                g = complex(gradients[side][k]) * scale * scale
+                reverse.append((g * unit).real)
+                tangent = np.asarray(push(*map(store, sides[: len(arguments)])), complex)
+                forward.append(np.sum(weight * tangent).real * scale)
+    expected, reverse, forward = map(np.array, (expected, reverse, forward))
+    representable = np.abs(expected) > 4 * float(np.finfo(dtype).tiny) * scale * scale
+    assert representable.sum() >= 2
+    tolerance = 200 * np.finfo(dtype).eps * np.max(np.abs(expected))
+    np.testing.assert_allclose(
+        reverse[representable], expected[representable], rtol=0, atol=tolerance
+    )
+    np.testing.assert_allclose(forward, expected, rtol=0, atol=tolerance)
+
+
+@pytest.mark.parametrize("x64", (False, True))
+@pytest.mark.parametrize("compiled", (False, True))
+def test_small_trace_gradient_entries_do_not_underflow(compiled, x64):
+    """The gradient entry along the third lag is 2.18e-38, a normal float32 number."""
+    with jax.enable_x64(x64):
+        t = 1e18
+        c = t * jnp.array([2.0, 0.25, 0, 0, 0, 0, 0, 0], jnp.float32)
+
+        def f(c):
+            return stx.compute(stx.trace(stx.inv(stx.toeplitz(c, PD))))
+
+        gradient = (jax.jit(jax.grad(f)) if compiled else jax.grad(f))(c)
+        for k, expected in ((1, 0.954910), (3, 0.021819829)):
+            direction = t * jnp.eye(8, dtype=jnp.float32)[k]
+            forward = t * jax.jvp(f, (c,), (direction,))[1]
+            np.testing.assert_allclose(forward, expected, rtol=2e-6)
+            np.testing.assert_allclose(t * jnp.dot(gradient, direction), forward, rtol=2e-6)
