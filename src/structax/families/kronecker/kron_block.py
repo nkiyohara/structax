@@ -509,7 +509,8 @@ def diagonal_inverse_kron_sum(a: Inverse, forms: Any, offset: int, *, requests: 
 def trace_inverse_kron_sum(a: Inverse, forms: Any, *, requests: Any):
     """Unitary similarity preserves the sum of the shifted block inverse traces."""
     _, _, blocks, _ = _inverse_sum_blocks(a, forms, requests)
-    return guard(ask(trace(inv(blocks))), *_promise_evidence(a.operand))
+    total: Any = ask(trace(inv(blocks)))
+    return guard(total, *_promise_evidence(a.operand))
 
 
 def _promise_evidence(a):
