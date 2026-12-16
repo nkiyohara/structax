@@ -1128,3 +1128,168 @@ def test_every_term_of_a_derivative_keeps_its_own_scale(dtype, limit, columns):
         compared += check(np.asarray(tangent)[:, :3], change)
         compared += check(np.asarray(gradient + gradient.T), pairing)
     assert compared > 50
+
+
+# The exponents of the least normal number and of one near overflow.
+EXTREME = [(np.float32, -126, 120), (np.float64, -1022, 1016)]
+
+
+def _component_pairing(gradient, direction):
+    """Re Σ G D by components, so that a large one does not remove a small one."""
+    gradient = np.asarray(gradient)
+    assert np.all(np.isfinite(gradient))
+    return np.sum(gradient.real * direction.real) - np.sum(gradient.imag * direction.imag)
+
+
+def _derivative_maps(function, point, jit):
+    """The tangent at (dA, X) and the gradient at (cotangent, X)."""
+    wrap = jax.jit if jit else lambda f: f
+    return (
+        wrap(lambda d, x: jax.jvp(lambda m: function(m, x), (point,), (d,))[1]),
+        wrap(lambda w, x: jax.vjp(lambda m: function(m, x), point)[1](w)[0]),
+    )
+
+
+@pytest.mark.parametrize("jit", [False, True])
+@pytest.mark.parametrize("complex_input", [False, True])
+@pytest.mark.parametrize("dtype, tiny, large", EXTREME)
+@pytest.mark.parametrize("form", MIXED_FORMS)
+@pytest.mark.parametrize("case", ["small direction", "least normal entry", "large gradient"])
+def test_derivatives_use_the_whole_range_of_each_factor(
+    case, form, dtype, tiny, large, complex_input, jit
+):
+    """dP x = -D₁₀ x₀ e₁ wherever it is representable, and so is the gradient."""
+    function, point, swap, unit, phase = _mixed_problem(form, dtype, complex_input, True)
+    forward, reverse = _derivative_maps(function, point, jit)
+    two = dtype(2)
+    if case == "small direction":
+        tangent = forward(jnp.asarray(swap * two ** (tiny + 1)), jnp.asarray(unit[0] * two**large))
+        np.testing.assert_allclose(tangent, -phase * unit[1] / 32, rtol=1e-5)
+    elif case == "least normal entry":
+        x = jnp.asarray(unit[0] * two**tiny + unit[2] * two**-tiny)
+        tangent = forward(jnp.asarray(swap * two**large), x)
+        np.testing.assert_allclose(tangent, -phase * unit[1] / 64, rtol=1e-5)
+        gradient = reverse(jnp.asarray(np.conj(phase) * unit[1] * two**large), x)
+        np.testing.assert_allclose(_component_pairing(gradient, swap), -1 / 64, rtol=1e-5)
+    else:
+        # The gradient -128 X is one factor of two from overflow.
+        weight = jnp.asarray(np.conj(phase) * unit[1] * 128)
+        gradient = reverse(weight, jnp.asarray(unit[0] * two**large))
+        paired = _component_pairing(gradient / 128, swap)
+        np.testing.assert_allclose(paired, -(two**large), rtol=1e-5)
+
+
+@pytest.mark.parametrize("jit", [False, True])
+@pytest.mark.parametrize("dtype, large", WIDE)
+@pytest.mark.parametrize("form", MIXED_FORMS)
+@pytest.mark.parametrize("case", ["vector", "direction", "cotangent"])
+def test_real_and_imaginary_parts_do_not_share_a_scale(case, form, dtype, large, jit):
+    """The entry z = 2⁻²⁰ + i X of one factor has a derivative with the same two scales."""
+    function, point, swap, unit, _ = _mixed_problem(form, dtype, True, True)
+    forward, reverse = _derivative_maps(function, point, jit)
+    small = 2.0**-20
+    mixed, e1 = np.asarray(complex(small, large), dtype=unit.dtype), unit[1].real
+
+    def check_tangent(direction, x, real, imag):
+        tangent = np.asarray(forward(jnp.asarray(direction), jnp.asarray(x)))
+        np.testing.assert_allclose(tangent.real, real * e1, rtol=1e-5)
+        np.testing.assert_allclose(tangent.imag, imag * e1, rtol=1e-5)
+
+    def check_gradient(weight, x, direction, expected):
+        weight = jnp.asarray(weight * unit[1], dtype=unit.dtype)
+        gradient = reverse(weight, jnp.asarray(x))
+        np.testing.assert_allclose(_component_pairing(gradient, direction), expected, rtol=1e-5)
+
+    if case == "vector":
+        # dP x = -i z e₁, and the two cotangents read its imaginary and its real part.
+        check_tangent(swap, mixed * unit[0], large, -small)
+        check_gradient(-1j, mixed * unit[0], swap, -small)
+        check_gradient(1, mixed * unit[0], swap, large)
+    elif case == "direction":
+        direction = np.zeros((4, 4), dtype=unit.dtype)
+        direction[1, 0], direction[0, 1] = mixed, np.conj(mixed)
+        check_tangent(direction, unit[0], -small, -large)
+    else:
+        check_gradient(mixed, unit[0], swap, large)
+        check_gradient(mixed, unit[0], np.abs(swap).astype(unit.dtype), -small)
+
+
+# The terms of a product are formed at once for the first width, and in parts for the second.
+WIDE_COLUMNS = [2**12, 2**18 + 1]
+
+
+@pytest.mark.parametrize("jit", [False, True])
+@pytest.mark.parametrize("complex_input", [False, True])
+@pytest.mark.parametrize(
+    "dtype, gap, large, small", [(np.float32, 12, 120, -100), (np.float64, 40, 995, -900)]
+)
+@pytest.mark.parametrize("columns", WIDE_COLUMNS)
+@pytest.mark.parametrize("case", ["tangent", "gradient", "overflow"])
+def test_columns_of_a_wide_block_do_not_share_a_range(
+    case, columns, dtype, gap, large, small, complex_input, jit
+):
+    """dA₀₁ / (λ₀ - λ₁) overflows, and only the first column of X reads it.
+
+    With A = diag(0, 2⁻ᵍ, 1, 1), dA₀₁ = L and dA₀₂ = 1, the first row of dP [s e₁, e₂] is
+    [-2ᵍ L s, -1].
+    """
+    dtype = np.result_type(dtype, np.complex64) if complex_input else np.dtype(dtype)
+    two = np.finfo(dtype).dtype.type(2)
+    phase = dtype.type(1j if complex_input else 1)
+    point = jnp.asarray(np.diag([0, two**-gap, 1, 1]).astype(dtype))
+
+    def function(matrix, vectors):
+        p = stx.spectral_projector(_hermitian(matrix), rank=1, which="smallest")
+        return stx.compute(p @ vectors)
+
+    def coupling(first, second):
+        value = np.zeros((4, 4), dtype=dtype)
+        value[0, 1:3] = first * phase, second * phase
+        return value + value.conj().T
+
+    def block(entries):
+        value = np.zeros((4, columns), dtype=dtype)
+        for index, entry in entries.items():
+            value[index] = entry
+        return jnp.asarray(value)
+
+    forward, reverse = _derivative_maps(function, point, jit)
+    direction, answer = jnp.asarray(coupling(two**large, 1)), -(two ** (gap + large + small))
+    x = block({(1, 0): two**small, (2, 1): 1})
+    expected = np.zeros((4, columns), dtype=dtype)
+    expected[0, :2] = answer * phase, -phase
+    if case == "tangent":
+        np.testing.assert_allclose(forward(direction, x), expected, rtol=1e-5)
+    elif case == "gradient":
+        weight = block({(0, 0): two**large * np.conj(phase), (0, 1): np.conj(phase)})
+        gradient = reverse(weight, x)
+        for entries, pairing in (((1, 0), answer), ((0, 1), -1)):
+            paired = _component_pairing(gradient, coupling(*entries))
+            np.testing.assert_allclose(paired, pairing, rtol=1e-5)
+    else:
+        # Column by column, a derivative that overflows leaves the others alone.
+        tangent = np.asarray(forward(direction, block({(1, 0): 1, (2, 1): 1})))
+        assert not np.isfinite(tangent[0, 0])
+        np.testing.assert_allclose(tangent[:, 1:], expected[:, 1:], rtol=1e-5)
+
+
+@pytest.mark.parametrize("complex_input", [False, True])
+@pytest.mark.parametrize("form", MIXED_FORMS)
+def test_a_wide_block_has_the_derivatives_of_its_columns(form, complex_input):
+    """Ordinary numbers use one matrix product, also for a batch of directions."""
+    function, point, _, unit, _ = _mixed_problem(form, np.float64, complex_input, True)
+    rng, dtype, copies = np.random.default_rng(7), unit.dtype, 2**11
+    direction = _normal(rng, (2, 4, 4), complex_input).astype(dtype)
+    direction = jnp.asarray(direction + direction.conj().transpose(0, 2, 1))
+    x, weight = (_normal(rng, (4, 3), complex_input).astype(dtype) for _ in range(2))
+    forward, reverse = _derivative_maps(function, point, False)
+    narrow = jax.vmap(forward, (0, None))(direction, jnp.asarray(x))
+    # A column of the block is a multiple of a column that is differentiated alone.
+    scale = np.repeat(np.linspace(1, 2, copies), 3)
+    wide = jax.vmap(forward, (0, None))(direction, jnp.asarray(np.tile(x, copies) * scale))
+    np.testing.assert_allclose(wide, np.tile(narrow, copies) * scale, rtol=1e-9, atol=1e-9)
+    gradient = reverse(
+        jnp.asarray(np.tile(weight, copies) / scale), jnp.asarray(np.tile(x, copies) * scale)
+    )
+    expected = copies * np.asarray(reverse(jnp.asarray(weight), jnp.asarray(x)))
+    np.testing.assert_allclose(gradient, expected, rtol=1e-9, atol=1e-6)

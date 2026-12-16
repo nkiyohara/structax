@@ -6,7 +6,7 @@ projector's error under that premise. Both kinds of evidence stay in this module
 """
 
 from dataclasses import dataclass, replace
-from functools import reduce
+from functools import partial, reduce
 from operator import add, matmul
 from typing import Any
 
@@ -51,13 +51,13 @@ from ._common import (
     _binary_exponent,
     _columns,
     _entry_exponents,
-    _headroom,
     _nonzero,
     _orthonormal,
     _products,
     _rescaled,
+    _scaled,
+    _scaled_image,
     _symmetric_action,
-    _unit_columns,
     _weighted_product,
 )
 from .projectors import stored_promises
@@ -336,25 +336,46 @@ def _complement(v, x):
     return x
 
 
-def _sylvester(a, v, rhs, exponent=0):
-    """Solve (θᵢ - A) zᵢ = (I - V Vᴴ) rᵢ 2^exponent in the complement of V.
+def _unit_columns(scaled):
+    """The scaled components as (phase, Y, e) with one exponent and entries below one by column.
 
-    The operator is definite there. The result is (Y, e) with zᵢ = yᵢ 2^eᵢ and yᵢ of order
-    one, so that a caller can combine e with the scale of its vectors. The iteration bounds
-    the error of each column in norm. The component in V leaves before a column is scaled.
+    An iteration bounds the error of each column in norm, so an entry far below the largest
+    one of its column can be lost. The real and imaginary parts stay separate columns.
+    """
+    parts = []
+    for phase, unit, power in scaled:
+        absent = -(2**20)
+        top = kernels.max(kernels.where(kernels.eq(unit, 0), absent, power), axis=0)
+        top = kernels.where(top > absent, top, 0)
+        parts.append((phase, _rescaled(unit, power - top), top))
+    return tuple(parts)
+
+
+def _outside(v, x):
+    """The unit columns of (I - V Vᴴ) X. The component in V leaves before they are scaled."""
+    return _unit_columns(_scaled_image(partial(_complement, v), x))
+
+
+def _sylvester(a, v, columns):
+    """Solve (θᵢ - A) zᵢ = rᵢ in the complement of V for the unit columns of R.
+
+    The operator is definite there. The result lists (Y, e) for each component of R, where
+    Z is the sum of their yᵢ 2^eᵢ and no entry of Y exceeds one, so that a caller can
+    combine e with the scale of its vectors. The iteration bounds the error of each column in norm.
     """
     operand, sign = a.operand, 1 if a.which == "largest" else -1
-    n = int(v.shape[0])
+    n, count = map(int, v.shape)
     values = kernels.real(kernels.sum(kernels.conj(v) * _action(operand, v), axis=0))
-    rhs, shift = _headroom(rhs)
-    rhs, columns = _unit_columns(_complement(v, rhs))
-    scale = _nonzero(checks.column_norm(rhs))
-    rtol = iteration_tolerance(a.method, v.dtype)
     # Differences of large eigenvalues overflow unless the operator is scaled first.
     size = _binary_exponent(kernels.maximum(kernels.abs(values), abs(a.separation)))
     one = kernels.ones((), dtype=values.dtype)
     half = _binary_exponent(kernels.sqrt(_rescaled(one, size - 1)))
-    values = _rescaled(values, -size)
+    values = kernels.concatenate((_rescaled(values, -size),) * len(columns))
+    rhs = [kernels.astype(phase * unit, dtype=v.dtype) for phase, unit, _ in columns]
+    # The parts of a vector in the complement of a complex V need not lie in it themselves.
+    rhs = _complement(v, kernels.concatenate(rhs, axis=1))
+    scale = _nonzero(checks.column_norm(rhs))
+    rtol = iteration_tolerance(a.method, v.dtype)
 
     def action(z):
         z = _complement(v, z)
@@ -371,8 +392,14 @@ def _sylvester(a, v, rhs, exponent=0):
         probe_columns=0,
     )
     solved = require(kernels.all(result.converged), Status.NOT_CONVERGED)
-    solution, gap = _unit_columns(guard(_complement(v, result.value) * scale, solved))
-    return solution, gap + columns + shift + exponent - size
+    solution = guard(_complement(v, result.value) * scale, solved)
+    # A small gap makes the solution large.
+    gap = kernels.max(_entry_exponents(solution), axis=0)
+    solution, parts = _rescaled(solution, -gap), []
+    for i, (_, _, top) in enumerate(columns):
+        own = slice(i * count, (i + 1) * count)
+        parts.append((solution[:, own], gap[own] + top - size))
+    return tuple(parts)
 
 
 def _held_basis(a):
@@ -382,16 +409,18 @@ def _held_basis(a):
 def _ritz_variation(a, v, d, read):
     """dP = Z Vᴴ + V Zᴴ, where Z is the component of dV outside the subspace."""
     change = d(lambda q: operator_variation(a.operand, read(q).operand, v))
-    return _sylvester(a, v, change)
+    return _sylvester(a, v, _outside(v, change))
 
 
-def _vary(z, exponent, v, x):
-    """(Z Vᴴ + V Zᴴ) x for the columns zᵢ 2^eᵢ of Z, with a separate exponent for each term."""
-    block, shift = _headroom(_block(x))
-    exponent = exponent[:, None] + shift[None, :]
-    image = _weighted_product(z, _adjoint(v) @ block, exponent)
-    image += _weighted_product(v, _adjoint(z) @ block, exponent)
-    return image[:, 0] if x.ndim == 1 else image
+def _vary(variation, v, x):
+    """(Z Vᴴ + V Zᴴ) x for the scaled columns of Z, with a separate exponent for each term."""
+    block, total = _block(x), 0
+    inside = _scaled_image(partial(matmul, _adjoint(v)), block)
+    for z, exponent in variation:
+        outside = _scaled_image(partial(matmul, _adjoint(z)), block)
+        total = total + _weighted_product(z, inside, exponent[:, None])
+        total = total + _weighted_product(v, outside, exponent[:, None])
+    return total[:, 0] if x.ndim == 1 else total
 
 
 def _block(x):
@@ -434,8 +463,9 @@ def ritz_projector_tangent(query: Apply, value: Array, d: Any) -> Array:
         part, x = factors[i], inputs[i]
         if isinstance(part, RitzProjector):
             v = _held_basis(part)
-            z, exponent = _ritz_variation(part, v, d, lambda q, i=i: _factors(q.operator)[i])
-            change = _vary(z, exponent, v, x)
+            change = _vary(
+                _ritz_variation(part, v, d, lambda q, i=i: _factors(q.operator)[i]), v, x
+            )
         else:
             change = d(
                 lambda q, i=i, part=part, x=x: operator_variation(part, _factors(q.operator)[i], x)
@@ -444,47 +474,54 @@ def ritz_projector_tangent(query: Apply, value: Array, d: Any) -> Array:
     return as_original(total, value.dtype)
 
 
-def _operand_pairing(a, v, gradient, exponent=0):
+def _operand_pairing(a, v, columns):
     """The pairing of dA V with the solution for one right-hand side."""
-    solution, exponent = _sylvester(a, v, gradient, exponent)
-    weights = _rescaled(solution, exponent[None, :])
+    weights = reduce(add, (_rescaled(z, e[None, :]) for z, e in _sylvester(a, v, columns)))
     return lambda varied: pair(weights, operator_variation(a.operand, varied.operand, v))
 
 
-def _outer_gradient(v, pairs):
-    """(G, e) with gᵢ 2^eᵢ = (I - V Vᴴ) Σ l (rᴴ vᵢ) 2^s over the columns of each (L, R, s).
+def _outer_gradient(v, pairs, exponent=0):
+    """The unit columns of (I - V Vᴴ) Σ L C 2^exponent for the scaled components of each C.
 
-    The component of l in V leaves first. Otherwise it could set the scale of a result
+    The component of L in V leaves first. Otherwise it could set the scale of a result
     that does not contain it.
     """
-    terms = []
-    for left, right, exponent in pairs:
-        left, first = _headroom(left)
-        right, second = _headroom(right)
-        left, size = _unit_columns(_complement(v, left))
-        coefficients = _adjoint(_adjoint(v) @ right)
-        zero = (
-            kernels.eq(coefficients, 0)
-            | kernels.eq(kernels.max(kernels.abs(left), axis=0), 0)[:, None]
-        )
-        power = (first + second + size + exponent)[:, None]
-        absent = -(2**20)
-        reach = kernels.where(zero, absent, _entry_exponents(coefficients) + power)
-        terms.append((left, coefficients, power, kernels.max(reach, axis=0)))
-    largest = reduce(kernels.maximum, (reach for *_, reach in terms))
-    largest = kernels.where(largest > absent // 2, largest, 0)
-    parts = (
-        _weighted_product(left, coefficients, power - largest[None, :])
-        for left, coefficients, power, _ in terms
-    )
-    return reduce(add, parts), largest
+    absent, terms = -(2**20), {1: [], 1j: []}
+    for left, coefficients in pairs:
+        for outer, unit, top in _outside(v, left):
+            empty = kernels.eq(kernels.max(kernels.abs(unit), axis=0), 0)[:, None]
+            for inner, entries, power in coefficients:
+                phase = outer * inner
+                entries = entries if phase in terms else -entries
+                power = power + top[:, None] + exponent
+                zero = empty | kernels.eq(entries, 0)
+                reach = kernels.max(kernels.where(zero, absent, power), axis=0)
+                terms[phase if phase in terms else -phase].append((unit, entries, power, reach))
+    columns = []
+    for phase, parts in terms.items():
+        if parts:
+            largest = reduce(kernels.maximum, (reach for *_, reach in parts))
+            largest = kernels.where(largest > absent // 2, largest, 0)
+            products = (
+                _weighted_product(unit, ((1, entries, power),), -largest)
+                for unit, entries, power, _ in parts
+            )
+            columns.append((phase, reduce(add, products), largest))
+    return tuple(columns)
+
+
+def _coefficients(v, x):
+    """The scaled components of (Vᴴ X)ᴴ, whose columns belong to the columns of V."""
+    inside = _scaled_image(partial(matmul, _adjoint(v)), x)
+    return tuple((phase.conjugate(), unit.T, power.T) for phase, unit, power in inside)
 
 
 def _pairing(a, v, left, right):
     """The scalar Re⟨left, dP right⟩ as a pairing with dA V."""
     if not int(left.shape[1]):
-        return _operand_pairing(a, v, v * 0)
-    return _operand_pairing(a, v, *_outer_gradient(v, ((left, right, 0), (right, left, 0))))
+        return _operand_pairing(a, v, _outside(v, v * 0))
+    pairs = ((left, _coefficients(v, right)), (right, _coefficients(v, left)))
+    return _operand_pairing(a, v, _outer_gradient(v, pairs))
 
 
 @derivative(
@@ -559,10 +596,11 @@ def trace_ritz_product_tangent(query: Trace, value: Array, d: Any) -> Array:
     i = _ritz_index(a)
     part, rest = _factors(a)[i], _rest(a, i)
     v = _held_basis(part)
-    z, exponent = _ritz_variation(part, v, d, lambda q: q.operator.factors[i])
-    change = kernels.sum(_products(kernels.conj(_action(rest.H, v)), z, exponent))
-    change += kernels.sum(_products(_action(rest, v), kernels.conj(z), exponent))
-    change += d(
+    left, right, change = kernels.conj(_action(rest.H, v)), _action(rest, v), 0
+    for z, exponent in _ritz_variation(part, v, d, lambda q: q.operator.factors[i]):
+        change = change + kernels.sum(_products(left, _scaled(z, exponent)))
+        change = change + kernels.sum(_products(right, _scaled(kernels.conj(z), exponent)))
+    change = change + d(
         lambda q: kernels.sum(kernels.conj(v) * operator_variation(rest, _rest(q.operator, i), v))
     )
     return as_original(change, value.dtype)
@@ -580,11 +618,11 @@ def trace_ritz_product_pullback(query: Trace, value: Array, cotangent: Array) ->
     i = _ritz_index(a)
     part, rest = _factors(a)[i], _rest(a, i)
     v = _held_basis(part)
-    # The weight is below one quarter, so that the sum cannot overflow.
-    size = _binary_exponent(cotangent) + 2
-    weight = _rescaled(cotangent, -size)
-    gradient = weight * _action(rest.H, v) + kernels.conj(weight) * _action(rest, v)
-    term = _operand_pairing(part, v, gradient, size)
+    identity = kernels.eye(n=int(v.shape[1]), dtype=kernels.real(v).dtype)
+    weight = _scaled(cotangent * identity)
+    adjoint = tuple((phase.conjugate(), unit, power) for phase, unit, power in weight)
+    pairs = ((_action(rest.H, v), weight), (_action(rest, v), adjoint))
+    term = _operand_pairing(part, v, _outer_gradient(v, pairs))
 
     def scalar(operator):
         outer = operator_variation(rest, _rest(operator, i), v)
@@ -593,22 +631,28 @@ def trace_ritz_product_pullback(query: Trace, value: Array, cotangent: Array) ->
     return Pullback({}, scalar)
 
 
-def _readout_variation(query, z, exponent, v):
+def _readout_variation(query, variation, v):
     if isinstance(query, DiagonalEntries):
-        terms = _products(kernels.conj(v), z, exponent)
-        return 2 * kernels.real(kernels.sum(terms, axis=1))
-    x, shift = _headroom(_block(query.vector))
-    exponent = exponent[:, None] + 2 * shift[None, :]
-    terms = _products(kernels.conj(_adjoint(z) @ x), _adjoint(v) @ x, exponent)
-    change = 2 * kernels.real(kernels.sum(terms, axis=0))
+        terms = (_products(kernels.conj(v), _scaled(z, e + 1)) for z, e in variation)
+        return reduce(add, (kernels.real(kernels.sum(part, axis=1)) for part in terms))
+    block, change = _block(query.vector), 0
+    inside = _scaled_image(partial(matmul, _adjoint(v)), block)
+    for z, exponent in variation:
+        outside = _scaled_image(partial(matmul, _adjoint(z)), block)
+        for first, unit, power in outside:
+            for second, factor, own in inside:
+                # Only equal phases contribute to the real part of a conjugate product.
+                if first == second:
+                    terms = _products(unit, ((1, factor, own),), power + exponent[:, None] + 1)
+                    change = change + kernels.sum(terms, axis=0)
     return change[0] if query.vector.ndim == 1 else change
 
 
 def _readout_tangent(query, value, d):
     """Contract dP = Z Vᴴ + V Zᴴ with a diagonal or a quadratic form."""
     v = _held_basis(query.operator)
-    z, exponent = _ritz_variation(query.operator, v, d, lambda q: q.operator)
-    change = _readout_variation(query, z, exponent, v)
+    variation = _ritz_variation(query.operator, v, d, lambda q: q.operator)
+    change = _readout_variation(query, variation, v)
     if isinstance(query, QuadraticForm):
         image = _action(query.operator, query.vector)
         change = change + 2 * kernels.real(
@@ -619,20 +663,25 @@ def _readout_tangent(query, value, d):
 
 def _readout_pullback(query, value, cotangent):
     """Pair a diagonal or quadratic form of dP = Z Vᴴ + V Zᴴ with its cotangent."""
-    a = query.operator
-    v, weight = _held_basis(a), 2 * kernels.real(cotangent)
-    arguments, exponent = {}, 0
+    a, arguments = query.operator, {}
+    v, weight = _held_basis(a), kernels.real(cotangent)
     if isinstance(query, DiagonalEntries):
-        gradient = weight[:, None] * v
+        # The factor two joins the exponents, where it cannot overflow.
+        size = _binary_exponent(weight)
+        gradient = _outside(v, _rescaled(weight, -size)[:, None] * v)
+        columns = tuple((phase, unit, top + size + 1) for phase, unit, top in gradient)
     else:
         x = _block(query.vector)
-        row, size = _unit_columns(weight[None, None] if weight.ndim == 0 else weight[None, :])
         if int(x.shape[1]):
-            gradient, exponent = _outer_gradient(v, ((x, x * row, size),))
+            ((_, row, size),) = _scaled(weight[None, None] if weight.ndim == 0 else weight[:, None])
+            pairs = tuple(
+                (phase, unit * row, power + size) for phase, unit, power in _coefficients(v, x)
+            )
+            columns = _outer_gradient(v, ((x, pairs),), 1)
         else:
-            gradient = v * 0
-        arguments["vector"] = as_original(weight * _action(a, query.vector), query.vector.dtype)
-    return Pullback(arguments, _operand_pairing(a, v, gradient, exponent))
+            columns = _outside(v, v * 0)
+        arguments["vector"] = as_original(2 * weight * _action(a, query.vector), query.vector.dtype)
+    return Pullback(arguments, _operand_pairing(a, v, columns))
 
 
 def _readout_differentials():

@@ -7,8 +7,11 @@ from operator import add, and_
 import numpy as np
 
 from ... import checks, kernels
+from ...backends import backend_of, canonical_dtype
+from ...backends.operations import Operations
 from ...calculus.matrix import matrix_array as matrix_array
 from ...ir import ask
+from ...kernels.control import branch, set_at, while_loop
 from ...operators import (
     BlockDiagonal,
     Dense,
@@ -267,6 +270,11 @@ def _scale_before_cancellation(a):
     return 0 if bound is None else bound
 
 
+def _float_info(x):
+    """The limits of the real numbers in a symbolic or a native array."""
+    return np.finfo(np.dtype(canonical_dtype(x)))
+
+
 def _powers_of_two(exponent, dtype):
     """Representable factors 2^eᵢ whose exponents sum to the given integers.
 
@@ -274,7 +282,7 @@ def _powers_of_two(exponent, dtype):
     applies them in turn stays between its first and last value, and so does its
     transpose. Four factors span the range of any product of three stored numbers.
     """
-    one, limit = kernels.constant(value=1, dtype=dtype), int(np.finfo(dtype).maxexp) - 2
+    one, limit = kernels.constant(exponent, value=1, dtype=dtype), int(np.finfo(dtype).maxexp) - 2
     for _ in range(4):
         step = kernels.maximum(-kernels.maximum(-exponent, -limit), -limit)
         yield kernels.ldexp(one, step)
@@ -283,40 +291,17 @@ def _powers_of_two(exponent, dtype):
 
 def _rescaled(x, exponent):
     """x 2^exponent entrywise, which is linear in x and exact in the normal range."""
-    for factor in _powers_of_two(exponent, np.finfo(x.dtype).dtype):
+    for factor in _powers_of_two(exponent, _float_info(x).dtype):
         x = x * factor
     return x
 
 
-def _binary_exponent(x, axis=None):
-    """The exponent of the largest finite component of x along an axis, or 0 for zero."""
+def _binary_exponent(x):
+    """The exponent of the largest finite component of x, or 0 for zero."""
     if 0 in x.shape:
-        return kernels.zeros(() if axis is None else x.shape[1:], dtype="index")
+        return kernels.zeros((), dtype="index")
     size = kernels.component_abs(x)
-    size = kernels.where(kernels.isfinite(size), size, 0)
-    return kernels.frexp(kernels.max(size, axis=axis))[1]
-
-
-def _unit_columns(x):
-    """The columns of x with largest entries of order one, and their binary exponents.
-
-    Only for columns whose error is measured in norm. An entry far below the largest
-    one of its column can underflow.
-    """
-    exponent = _binary_exponent(x, axis=0)
-    return _rescaled(x, -exponent), exponent
-
-
-def _headroom(x):
-    """(X', s) with X = X' 2^s by columns, where X' has room for an orthonormal change of basis.
-
-    Columns keep their own scale. Only a column within a factor 4 n of overflow is divided,
-    by at most that factor. Scaling each column to order one would flush its small entries.
-    """
-    margin = int(x.shape[0]).bit_length() + 1
-    limit = int(np.finfo(x.dtype).maxexp) - margin
-    shift = kernels.maximum(_binary_exponent(x, axis=0) - limit, 0)
-    return _rescaled(x, -shift), shift
+    return kernels.frexp(kernels.max(kernels.where(kernels.isfinite(size), size, 0)))[1]
 
 
 def _entry_exponents(x):
@@ -325,92 +310,209 @@ def _entry_exponents(x):
     return kernels.frexp(kernels.where(kernels.isfinite(size), size, 0))[1]
 
 
-def _products(k, x, exponent, weights=None):
-    """The terms K W X 2^exponent entrywise, where K may be a variation.
+def _components(x):
+    """The real arrays with x = Σ phase · component."""
+    if np.dtype(canonical_dtype(x)).kind != "c":
+        return ((1, x),)
+    return (1, kernels.real(x)), (1j, kernels.imag(x))
 
-    The exponents of the weight and of x join the given one before anything is scaled.
-    Each term is exact wherever it is representable, whatever the size of the others.
+
+def _scaled(x, exponent=0):
+    """X 2^exponent as (phase, M, E) for each component, where Σ phase M 2^E has ½ ≤ |M| < 1.
+
+    The scale belongs to one real number. A scale shared by the entries of a column, or by
+    the real and imaginary parts of an entry, would let a large value remove a small one.
     """
-    power, zero = _entry_exponents(x), kernels.eq(x, 0)
-    unit = _rescaled(x, -power)
-    if weights is not None:
-        first = _entry_exponents(weights)
-        # The mantissa of `frexp` would drop the derivative of the weights.
-        k = k * _rescaled(weights, -first)
-        power, zero = power + first, zero | kernels.eq(weights, 0)
-    return _rescaled(k * unit, kernels.where(zero, 0, power + exponent))
+    parts = []
+    for phase, part in _components(x):
+        power = _entry_exponents(part)
+        unit = _rescaled(part, -power)
+        parts.append((phase, unit, kernels.where(kernels.eq(part, 0), 0, power + exponent)))
+    return tuple(parts)
 
 
-# The largest number of terms of one product that are scaled one by one.
-_SEPARATE_TERMS = 2**20
+def _scaled_image(action, x):
+    """The scaled components of an image L X, where no entry of the matrix L exceeds one.
 
-
-def _weighted_product(k, x, exponent, weights=None, *, side=None, copies=1):
-    """(K ∘ W) (X ∘ 2^E) with a separate exponent for each term, where K may be a variation.
-
-    No scale is shared by the columns or by the components of X. A large entry would
-    otherwise remove a small one that meets a larger entry of K. The support of W is a set
-    of rows times a set of columns or, with `side`, the pairs on different sides of that
-    indicator. `copies` counts the products whose terms a derivative retains at once.
+    Only components within a factor 4 n of overflow are divided, by a constant, and they
+    are mapped apart from the others. No entry leaves the normal range.
     """
-    rows, n, columns = int(k.shape[0]), int(k.shape[1]), int(x.shape[1])
-    if columns == 1 or copies * rows * n * columns <= _SEPARATE_TERMS:
-        weights = None if weights is None else weights[:, :, None]
-        return kernels.sum(_products(k[:, :, None], x[None], exponent, weights), axis=1)
-    if weights is None:
-        weights = kernels.ones((1, 1), dtype=np.finfo(x.dtype).dtype)
-    if side is not None:
-        blocks = ((side > 0, side <= 0), (side <= 0, side > 0))
-    else:
-        support = kernels.ne(weights, 0)
-        blocks = ((_any(support, axis=1), _any(support, axis=0)),)
-    return _banded_product(k, x, exponent, weights, blocks)
+    margin = int(x.shape[0]).bit_length() + 1
+    limit, shrink = int(_float_info(x).maxexp) - margin, 2.0**-margin
+    low = high = 0
+    for phase, part in _components(x):
+        large = _entry_exponents(part) > limit
+        low = low + phase * kernels.where(large, 0, part)
+        high = high + phase * kernels.where(large, part * shrink, 0)
+    parts = []
+    pairs = zip(_components(action(low)), _components(action(high)), strict=True)
+    for (phase, small), (_, part) in pairs:
+        above = kernels.abs(part) >= 1
+        # Only the values that are kept are rescaled, so that no unused one overflows.
+        grown = kernels.where(above, part, 0) + kernels.where(above, 0, part) / shrink
+        value = grown + kernels.where(above, small * shrink, small)
+        ((_, unit, power),) = _scaled(value, kernels.where(above, margin, 0))
+        parts.append((phase, unit, power))
+    return tuple(parts)
 
 
-def _any(x, axis):
-    return ~kernels.all(~x, axis=axis)
+def _products(k, scaled, exponent=0, weights=None):
+    """The terms K W X 2^exponent entrywise, for the scaled components of X.
 
-
-def _banded_product(k, x, exponent, weights, blocks):
-    """`_weighted_product` as matrix products, for blocks with many columns.
-
-    An entry of X 2^E goes to a band by its own exponent, and each band has a constant
-    scale. Let W lie in [2^l, 2^p]. An entry of at least 2^-l multiplies K W 2^-l after a
-    factor 2^l, and a smaller one multiplies K W 2^-p after a factor 2^p. The factors of a
-    term are then all at least one or all at most one, unless their product is within
-    2^(p-l) of one. Such a term can be lost only if K, or the cotangent of the result, is
-    within 2^(p-l) of the limits of the range. Rows and columns are paired only inside a
-    block of the support, so that no factor of a term with weight zero can overflow.
+    K may be a variation, whose size is unknown when a program is transposed. It meets the
+    product of all the other factors, as a mantissa and powers of two that are either all at
+    least one or all at most one. No intermediate value then lies outside the interval
+    between K and the term, and the same holds for the transpose.
     """
-    own = _entry_exponents(x)
-    unit, power = _rescaled(x, -own), own + exponent
-    top = _binary_exponent(weights)
-    least = kernels.where(kernels.eq(weights, 0), top, _entry_exponents(weights))
-    least = -kernels.max(-least)
-    width, columns = int(np.finfo(x.dtype).maxexp) - 3, int(x.shape[1])
-    present, large = kernels.ne(x, 0), power + least >= 0
-    total = 0
-    for shift, chosen, size, sign in (
-        (least, present & large, power + least, 1),
-        (top, present & ~large, -(power + top), -1),
-    ):
-        # The first band is open towards one and the last band away from it.
-        second, third = size >= width, size >= 2 * width
-        bands = (chosen & ~second, chosen & second & ~third, chosen & third)
-        parts, scales = [], []
-        for rows, inner in blocks:
-            for band, inside in enumerate(bands):
-                inside = inside & inner[:, None]
-                power_in_band = kernels.where(inside, sign * (size - band * width), 0)
-                parts.append(kernels.where(inside, _rescaled(unit, power_in_band), 0))
-                # A column without entries in this band must not scale its cotangent.
-                used = _any(inside, axis=0)
-                scales.append((rows, kernels.where(used, sign * band * width, 0)))
-        image = (k * _rescaled(weights, -shift)) @ kernels.concatenate(parts, axis=1)
-        for i, (rows, scale) in enumerate(scales):
-            part = kernels.where(rows[:, None], image[:, i * columns : (i + 1) * columns], 0)
-            total = total + _rescaled(part, scale[None, :])
+    total = None
+    for phase, unit, power in scaled:
+        if weights is not None:
+            ((_, first, own),) = _scaled(weights)
+            unit, power = unit * first, power + own
+        ((_, unit, power),) = _scaled(unit, power + exponent)
+        above = power > 0
+        unit, power = kernels.where(above, 2 * unit, unit), kernels.where(above, power - 1, power)
+        terms = _rescaled((k if phase == 1 else phase * k) * unit, power)
+        total = terms if total is None else total + terms
     return total
+
+
+# A product of at most the first number of terms is always a sum of separate terms. A larger
+# one is a native function, which holds at most the second number of terms at a time.
+_SEPARATE_TERMS, _LOOP_TERMS = 2**14, 2**20
+
+
+def _weighted_product(k, scaled, exponent=0, weights=None, *, copies=1):
+    """(K ∘ W) (X ∘ 2^E) for the scaled components of X, where K may be a variation.
+
+    `copies` counts the products whose terms a derivative would retain at once.
+    """
+    rows, n = map(int, k.shape)
+    columns = int(scaled[0][1].shape[1])
+    if copies * rows * n * columns <= _SEPARATE_TERMS:
+        weights = None if weights is None else weights[:, :, None]
+        parts = tuple((phase, unit[None], power[None]) for phase, unit, power in scaled)
+        return kernels.sum(_products(k[:, :, None], parts, exponent, weights), axis=1)
+    real = np.finfo(np.result_type(k.dtype, scaled[0][1].dtype)).dtype
+    weights = kernels.ones((1, 1), dtype=real) if weights is None else weights
+    weights = kernels.broadcast_to(kernels.astype(weights, dtype=real), shape=(rows, n))
+    total = 0
+    for phase, unit, power in scaled:
+        for turn, part in _components(k):
+            # `call` prices an action by its output rows and the shape of its first argument.
+            product = kernels.call(
+                _scaled_matmul,
+                kernels.astype(unit, dtype=real),
+                kernels.astype(part, dtype=real),
+                power + exponent,
+                weights,
+                shape=(rows, columns),
+                dtype=real,
+            )
+            total = total + (product if phase * turn == 1 else phase * turn * product)
+    return total
+
+
+def _split(ops, x):
+    """The mantissa and the exponent of each entry, and the range of the exponents."""
+    unit, power = ops.frexp(x)
+    finite, zero = ops.isfinite(x), ops.eq(x, 0)
+    unit, power = ops.where(finite, unit, x), ops.where(finite & ~zero, power, 0)
+    least = -ops.max(ops.where(zero, -(2**20), -power))
+    return unit, power, (least, ops.max(ops.where(zero, -(2**20), power)))
+
+
+def _shifted(ops, x, exponent):
+    """x 2^exponent for |x| ≤ 1 in two steps, whose powers of two are representable."""
+    limit = 2 * int(np.finfo(np.dtype(canonical_dtype(x))).maxexp) - 4
+    exponent = ops.maximum(-ops.maximum(-exponent, -limit), -limit)
+    first = exponent // 2
+    return ops.ldexp(ops.ldexp(x, first), exponent - first)
+
+
+def _matmul_terms(ops, k, x, exponent, weights, *, adjoint):
+    """Σⱼ kᵢⱼ wᵢⱼ xⱼₘ 2^eⱼₘ, or Σₘ kᵢₘ wᵢⱼ xⱼₘ 2^eⱼₘ for the adjoint, for real arrays.
+
+    Here the size of K can be read. If no partial product can leave the normal range, the
+    answer is one matrix product. Otherwise a loop multiplies the mantissas of each term
+    and applies the sum of its exponents once, for a few columns of X at a time.
+    """
+    n, columns = map(int, x.shape)
+    rows, dtype = int(k.shape[0]), canonical_dtype(x)
+    info = np.finfo(np.dtype(dtype))
+    (k_unit, k_power, k_range), (w_unit, w_power, w_range) = _split(ops, k), _split(ops, weights)
+    x_unit, x_power, _ = _split(ops, x)
+    x_power = ops.where(ops.eq(x, 0), 0, x_power + exponent)
+    zero = ops.where(ops.eq(x, 0), 2**20, 0)
+    x_range = -ops.max(-x_power - zero), ops.max(x_power - zero)
+    lower = int(info.minexp) + int(info.nmant) + 8
+    upper = int(info.maxexp) - max(rows, n, columns).bit_length() - 2
+    safe = ops.all(ops.isfinite(k)) & ops.all(ops.isfinite(x)) & ops.all(ops.isfinite(weights))
+    for ranges in ((x_range,), (k_range, w_range), (k_range, x_range), (k_range, x_range, w_range)):
+        safe = safe & (sum(low for low, _ in ranges) >= lower)
+        safe = safe & (sum(high for _, high in ranges) <= upper)
+
+    def product():
+        factor = ops.ldexp(x_unit, x_power)
+        if adjoint:
+            return ops.matmul(k, ops.transpose(factor)) * weights
+        return ops.matmul(k * weights, factor)
+
+    def zeros():
+        return ops.zeros((rows, n if adjoint else columns), dtype=dtype, like=k)
+
+    width = min(max(_LOOP_TERMS // (rows * n), 1), columns)
+    count, offsets = -(-columns // width), ops.arange(x_power, n=width)
+
+    def step(state):
+        i, total = state
+        order = i * width + offsets
+        inside = order < columns
+        order = ops.where(inside, order, columns - 1)
+
+        def some(a):
+            return ops.transpose(ops.gather(ops.transpose(a), order))
+
+        unit, power = some(x_unit)[None] * w_unit[:, :, None], some(x_power)[None]
+        power = power + w_power[:, :, None]
+        if adjoint:
+            unit, power = unit * some(k_unit)[:, None], power + some(k_power)[:, None]
+            terms = ops.where(inside, _shifted(ops, unit, power), 0)
+            return i + 1, total + ops.sum(terms, axis=2)
+        terms = _shifted(ops, unit * k_unit[:, :, None], power + k_power[:, :, None])
+        return i + 1, set_at(total, (slice(None), order), ops.sum(terms, axis=1))
+
+    first = offsets[0] * 0
+    if count == 1:
+        return branch(safe, product, lambda: step((first, zeros()))[1])
+    state = ops.where(safe, first + count, first), branch(safe, product, zeros)
+    return while_loop(lambda state: state[0] < count, step, state)[1]
+
+
+def _scaled_matmul(x, k, exponent, weights):
+    """(K ∘ W) (X ∘ 2^E) for native real arrays, with a separate scale for each term.
+
+    A matrix product cannot scale each term, and a program that is transposed cannot read
+    the size of K. The derivative in K is therefore this function at the direction, and its
+    transpose reads the cotangent itself. X, E and W are held. Their derivative is NaN.
+    """
+    backend = backend_of(k)
+    ops = Operations(backend.kernels)
+
+    def value(k, x, exponent, weights):
+        return _matmul_terms(ops, k, x, exponent, weights, adjoint=False)
+
+    def tangent(args, directions, result):
+        direction, dx, _, dw = directions
+        held = ops.all(ops.eq(dx, 0)) & ops.all(ops.eq(dw, 0))
+        return ops.where(held, value(direction, *args[1:]), float("nan"))
+
+    def pullback(args, result, cotangent):
+        _, x, exponent, weights = args
+        change = _matmul_terms(ops, cotangent, x, exponent, weights, adjoint=True)
+        return change, x * float("nan"), None, weights * float("nan")
+
+    return backend.implicit(value, jvp=tangent, vjp=pullback)(k, x, exponent, weights)
 
 
 _positive_metric = Property("positive_metric")
