@@ -98,6 +98,15 @@ def _pencil_solve():
     return stx.solve(stx.kron(k, m) + stx.kron(m, k), np.arange(18.0).reshape(9, 2))
 
 
+def _tensor_and_solve():
+    contraction = stx.kron(
+        stx.dense(np.arange(6.0).reshape(2, 3) / 4), stx.dense(np.ones((2, 2)) + np.eye(2))
+    )
+    system = stx.block_diag(stx.diag(np.array([2.0, -4.0])), stx.dense(np.eye(2) * 4 + 1))
+    x = np.arange(12.0).reshape(6, 2)
+    return stx.apply(contraction, x), stx.apply(stx.inv(system) @ contraction, x)
+
+
 # Query, limits, strongest guarantee and the entry point for this kind of query alone.
 # A kind added after these entry points has none and is reached through `lean.check`.
 KINDS = {
@@ -109,6 +118,7 @@ KINDS = {
     "block": (_block, BLOCKS, "exact", lean.CheckedBlockSolve),
     "pencil": (_pencil, stx.Limits(), "exact", None),
     "pencil solve": (_pencil_solve, stx.Limits(max_dense_entries=9), "exact", None),
+    "tensor and solve": (_tensor_and_solve, stx.Limits(), "bound", None),
 }
 DEDICATED = [name for name, (*_, entry) in KINDS.items() if entry is not None]
 EXACT_ONLY = [name for name, (_, _, guarantee, _) in KINDS.items() if guarantee == "exact"]
@@ -295,8 +305,10 @@ def test_scope_is_always_displayed(kind, accepted):
                     "floating-point profile NumPy float64; unmet premises: "
                 ) in text
             discharged = kind in ("diagonal", "diagonal pair", "actions", "pencil")
-            assert ("unmet premises: none" in text) == discharged
-            assert ("unmet premises: exact" in text) != discharged
+            # Only the solve has kernel premises. The contraction beside it has none.
+            both = kind == "tensor and solve"
+            assert ("unmet premises: none" in text) == (discharged or both)
+            assert ("unmet premises: exact" in text) == (both or not discharged)
 
 
 def test_unmet_promise_is_reported_where_it_is_used(accepted):

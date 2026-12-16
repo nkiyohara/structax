@@ -1,7 +1,7 @@
 {
   "mathlib_revision": "fc4f59e577feb1a4956671bc04ac18aaaf8cd842",
   "schema": "structax.lean.theorems",
-  "source_sha256": "2b16a9bf8c17547eddf455eae06c1d4f4947cdbd9afe705c0ae1508208fd26df",
+  "source_sha256": "4fe6334036181762b9bb071afac0b81a0246652328e8b0eb842a0414e3f6482a",
   "theorems": [
     "Structax.Algebra.diagonal_symmetric",
     "Structax.Algebra.factored_properties",
@@ -411,6 +411,10 @@
     "Structax.IR.MBridge.product_bounds",
     "Structax.IR.MBridge.solve_bounds",
     "Structax.IR.MBridge.transfer_alone",
+    "Structax.IR.MixedTensorPlan.Plan.compose",
+    "Structax.IR.MixedTensorPlan.Plan.sound",
+    "Structax.IR.MixedTensorPlan.Query.transfer",
+    "Structax.IR.MixedTensorPlan.intermediate_alone",
     "Structax.IR.PivotedSolve.solve",
     "Structax.IR.Reciprocal.guarded_contracts",
     "Structax.IR.Reciprocal.ne_zero",

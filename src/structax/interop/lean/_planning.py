@@ -27,6 +27,7 @@ from ._dispatch import Issued, admit, covering, require_full_checks, requirement
 from ._gram import CheckedGramSolve
 from ._guarantees import Guarantee
 from ._kronecker import CheckedKroneckerAction, CheckedKroneckerSolve
+from ._mixed import CheckedMixedPlan
 from ._woodbury import CheckedWoodburyPair, CheckedWoodburySolve
 
 # The contracts a search may require. `lean.check` covers more kinds of query. The
@@ -38,6 +39,7 @@ _SELECTABLE: tuple[type[_CheckedExecution], ...] = (
     CheckedWoodburyPair,
     CheckedKroneckerAction,
     CheckedKroneckerSolve,
+    CheckedMixedPlan,
 )
 
 
@@ -126,7 +128,7 @@ def plan(
 ) -> VerifiedPlan:
     """Choose a minimum-cost program satisfying a checked contract for the selected outputs.
 
-    Supply a single query or a flat tuple. Four kinds of NumPy query are supported.
+    Supply a single query or a flat tuple. Five kinds of NumPy query are supported.
 
     - Real diagonal solves with a matrix RHS and main diagonals of products of diagonal
       factors and their inverses, in any combination. A solve coefficient may be a
@@ -141,6 +143,10 @@ def plan(
     - One product with a two-term Kronecker pencil, or one real solve with a pencil
       whose factors are promised definite and symmetric on each axis. These also have
       exact agreement only.
+    - A product `K X` with a Kronecker product of two dense factors, together with the
+      solve `(D ⊕ T)⁻¹ K X` for a diagonal `D` and a dense block `T`, in either order. One
+      proof covers the register that both share. Each output has an error bound of its own,
+      and the bound of the solve needs a diagonally dominant `T`.
 
     Use `outputs` to explicitly require
     proofs for a nonempty subset of the zero-based output indices. Other outputs

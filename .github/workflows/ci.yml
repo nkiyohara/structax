@@ -288,6 +288,7 @@ jobs:
           --ignore=tests/interop/test_verified_woodbury.py
           --ignore=tests/interop/test_woodbury_certificates.py
           --ignore=tests/interop/test_verified_kronecker_pencil.py
+          --ignore=tests/interop/test_verified_mixed_plans.py
           --ignore=tests/architecture/test_checked_solve.py
           --ignore=tests/architecture/test_error_bounds.py
           --ignore=tests/architecture/test_product_bounds.py
@@ -388,6 +389,7 @@ jobs:
           tests/interop/test_diagonal_derivative_proof.py tests/interop/test_verified_woodbury.py
           tests/interop/test_woodbury_certificates.py
           tests/interop/test_verified_kronecker_pencil.py
+          tests/interop/test_verified_mixed_plans.py
           tests/interop/test_dyadic_checker.py
           tests/architecture/test_checked_solve.py tests/architecture/test_error_bounds.py
           tests/architecture/test_product_bounds.py tests/architecture/test_verified_planning.py

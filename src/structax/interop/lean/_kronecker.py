@@ -35,7 +35,7 @@ from ._registers import (
     shape_type,
     unchanged_inputs,
 )
-from ._solve_gates import _metrics, result_gates, verify_positive
+from ._solve_gates import _metrics, divisor_test, result_gates, verify_positive
 from ._tensor import _shape
 
 _MOVES = frozenset({"reshape", "moveaxis"})
@@ -577,8 +577,8 @@ class _Solve:
             resolved = checks.resolved(k.abs(k.diagonal(lower)), scale)
             expected = trace.emit("check", resolved, otherwise=2)[0]
         for status in v.guards:
-            ins = graph.defs[status]
-            if ins.op == "check":
+            ins = graph.defs.get(status)
+            if ins is not None and ins.op == "check":
                 try:
                     graph.match(trace, ((expected, status),))
                 except Unsupported:
@@ -606,7 +606,8 @@ def _leaves(graph: Graph, status: Value, sites: frozenset[Value]) -> frozenset[V
     """The checks joined into one scalar status."""
     if status in sites:
         return frozenset((status,))
-    if graph.defs[status].op == "constant":
+    ins = graph.defs.get(status)
+    if ins is not None and ins.op == "constant":
         require(_exact(graph.literal(status, np.dtype("int32")), 0), "an OK status")
         return frozenset()
     lhs, rhs = graph.read(status, "maximum", 2)
@@ -665,11 +666,7 @@ def _solve_source(layout: InputLayout, program: Program) -> str:
     fresh = [v for v in quotient.guards if v not in second.guards]
     require(len(fresh) == 1, "one check of the divisor")
     (divisor_site,) = fresh
-    with Builder((divisor,), default_dtype=dtype) as trace:
-        nonzero = k.logical_and(k.isfinite(divisor), k.ne(divisor, 0))
-        safe = k.where(nonzero, divisor, 1)
-        resolved = trace.emit("check", k.all(nonzero), otherwise=2)[0]
-    graph.match(trace, ((safe, protected), (resolved, divisor_site)))
+    divisor_test(graph, divisor, protected, divisor_site)
     solve.site(divisor_site)
     require(_shape(row) == (m * n, 1), "a divisor for each row")
 
