@@ -1,5 +1,7 @@
 """Spectral projectors against independent dense eigendecompositions and differences."""
 
+from fractions import Fraction
+
 import jax
 import jax.numpy as jnp
 import numpy as np
@@ -967,3 +969,162 @@ def test_a_low_rank_projector_needs_the_adjoint_of_each_factor():
     with pytest.raises(stx.Unsupported, match="Supply adjoint"):
         stx.compute(query())
     assert _premises(query(adjoint=lambda v: matrix @ v)) == (Status.OK, True, False)
+
+
+MIXED_FORMS = ["dense", "kronecker", *ITERATIONS]
+
+
+def _mixed_problem(form, dtype, complex_input, verify):
+    """A = diag(0, 1, 2, 2) with its smallest eigenvalue selected, so dP e₀ = -D₁₀ e₁."""
+    dtype = np.result_type(dtype, np.complex64) if complex_input else np.dtype(dtype)
+    phase = dtype.type(1j if complex_input else 1)
+    matrix = np.diag([0, 1, 2, 2]).astype(dtype)
+    swap = np.zeros((4, 4), dtype=dtype)
+    swap[1, 0], swap[0, 1] = phase, np.conj(phase)
+    options = dict(rank=1, which="smallest")
+    if form in ITERATIONS:
+        method = stx.LOBPCG() if form == "lobpcg" else stx.Arnoldi()
+        options.update(method=method, start=np.eye(4, dtype=dtype)[:, :2], separation=0.5)
+
+    def function(matrix, vectors):
+        a = _hermitian(matrix)
+        a = stx.kron(a, stx.identity(1, dtype=dtype)) if form == "kronecker" else a
+        p = stx.spectral_projector(a, **options)
+        return stx.compute(p @ vectors, verify_residuals=verify)
+
+    return function, jnp.asarray(matrix), swap, np.eye(4, dtype=dtype), phase
+
+
+@pytest.mark.parametrize("jit", [False, True])
+@pytest.mark.parametrize("verify", [True, False])
+@pytest.mark.parametrize("complex_input", [False, True])
+@pytest.mark.parametrize("dtype, large", WIDE)
+@pytest.mark.parametrize("form", MIXED_FORMS)
+def test_a_large_component_keeps_the_derivative_from_a_small_one(
+    form, dtype, large, complex_input, verify, jit
+):
+    """x = 2⁻²⁰ e₀ + X e₂ and D = 2²⁰ S give dP x = -S e₀ without a term in X."""
+    function, point, swap, unit, phase = _mixed_problem(form, dtype, complex_input, verify)
+    wrap = jax.jit if jit else lambda f: f
+    x = jnp.asarray(unit[0] * 2.0**-20 + unit[2] * large, dtype=unit.dtype)
+    direction = jnp.asarray(swap * 2**20)
+    tangent = wrap(lambda d: jax.jvp(lambda m: function(m, x), (point,), (d,))[1])(direction)
+    np.testing.assert_allclose(tangent, -phase * unit[1], rtol=1e-5)
+    pullback = wrap(lambda w: jax.vjp(lambda m: function(m, x), point)[1](w)[0])
+    gradient = np.asarray(pullback(jnp.asarray(np.conj(phase) * unit[1])))
+    assert np.all(np.isfinite(gradient))
+    np.testing.assert_allclose(np.sum(gradient * swap) * 2.0**20, -1, rtol=1e-5)
+
+
+@pytest.mark.parametrize("jit", [False, True])
+@pytest.mark.parametrize("verify", [True, False])
+@pytest.mark.parametrize("complex_input", [False, True])
+@pytest.mark.parametrize("dtype, large", WIDE)
+@pytest.mark.parametrize("form", MIXED_FORMS)
+def test_columns_of_a_block_do_not_share_a_scale(form, dtype, large, complex_input, verify, jit):
+    """The columns e₀ and X e₂ have the derivatives -D e₀ and 0, as they have alone."""
+    function, point, swap, unit, phase = _mixed_problem(form, dtype, complex_input, verify)
+    wrap = jax.jit if jit else lambda f: f
+    x = jnp.asarray(np.stack((unit[0], unit[2] * large), axis=1), dtype=unit.dtype)
+    direction = jnp.asarray(swap * 2**30)
+    tangent = wrap(lambda d: jax.jvp(lambda m: function(m, x), (point,), (d,))[1])(direction)
+    expected = np.stack((-phase * 2**30 * unit[1], 0 * unit[1]), axis=1)
+    np.testing.assert_allclose(tangent, expected, rtol=1e-5)
+    pullback = wrap(lambda w: jax.vjp(lambda m: function(m, x), point)[1](w)[0])
+    for other in (0, 2.0**30):
+        weight = np.stack((np.conj(phase) * unit[1], other * unit[3]), axis=1)
+        gradient = np.asarray(pullback(jnp.asarray(weight, dtype=unit.dtype)))
+        assert np.all(np.isfinite(gradient))
+        np.testing.assert_allclose(np.sum(gradient * swap), -1, rtol=1e-5)
+
+
+@pytest.mark.parametrize("dtype, large", WIDE)
+@pytest.mark.parametrize("form", ["dense", *ITERATIONS])
+def test_scalar_readouts_keep_the_derivative_from_a_small_term(form, dtype, large):
+    """xᴴ dP x and tr(dP x yᴴ) pair a small component of x with an entry of order one."""
+    _, point, swap, unit, _ = _mixed_problem(form, dtype, False, True)
+    small, big = unit[0] * 2.0**-20 + unit[1], unit[3] * np.sqrt(large)
+    # An iteration bounds the error of each column in norm, so it gets separate columns.
+    block = np.stack((small + big, 0 * big) if form == "dense" else (small, big), axis=1)
+    x, outer = jnp.asarray(block), jnp.asarray(np.outer(small + big, unit[1]))
+    direction = jnp.asarray(swap * 2**20)
+    options = {}
+    if form in ITERATIONS:
+        method = stx.LOBPCG() if form == "lobpcg" else stx.Arnoldi()
+        options = dict(method=method, start=unit[:, :2], separation=0.5)
+
+    def projector(matrix):
+        return stx.spectral_projector(_hermitian(matrix), rank=1, which="smallest", **options)
+
+    def forms(matrix):
+        return jnp.sum(stx.compute(stx.quadratic_form(projector(matrix), x)))
+
+    def trace(matrix):
+        return stx.compute(stx.trace(projector(matrix) @ stx.dense(outer)))
+
+    for readout, expected in ((forms, -2), (trace, -1)):
+        _, tangent = jax.jvp(readout, (point,), (direction,))
+        np.testing.assert_allclose(tangent, expected, rtol=1e-5)
+        gradient = np.asarray(jax.grad(readout)(point))
+        np.testing.assert_allclose(np.sum(gradient * np.asarray(direction)), expected, rtol=1e-5)
+
+
+def _exact_derivatives(values, direction, x, weight):
+    """(dP x, the symmetric gradient of Σ w dP x) in rational arithmetic, for a diagonal A."""
+
+    def rational(array):
+        return np.vectorize(lambda entry: Fraction(float(entry)), otypes=[object])(array)
+
+    values, direction, x, weight = map(rational, (values, direction, x, weight))
+    n, quotients = len(values), np.full((len(values),) * 2, Fraction(0), dtype=object)
+    for i in range(n // 2, n):
+        for j in range(n // 2):
+            quotients[i, j] = quotients[j, i] = 1 / (values[i] - values[j])
+    return (quotients * direction) @ x, quotients * (weight @ x.T + x @ weight.T)
+
+
+@pytest.mark.parametrize("columns", [3, 2**18 + 1])
+@pytest.mark.parametrize("dtype, limit", [(np.float32, 110), (np.float64, 1000)])
+def test_every_term_of_a_derivative_keeps_its_own_scale(dtype, limit, columns):
+    """Exact rational sums check random scales in each entry of D, x and the cotangent.
+
+    The wide block has too many terms to scale them one by one.
+    """
+    rng = np.random.default_rng(3)
+    values = np.array([0.0, 1.0, 4.0, 5.0], dtype=dtype)
+
+    def random(shape, highest):
+        entries = np.ldexp(rng.uniform(1, 2, shape), rng.integers(-limit, highest, shape))
+        return (entries * (rng.random(shape) < 0.6)).astype(dtype)
+
+    def check(found, exact):
+        resolved = np.abs(exact) > Fraction(float(np.finfo(dtype).tiny)) * 64
+        assert np.all(np.isfinite(found))
+        ratios = np.asarray(found)[resolved].astype(object)
+        for entry, reference in zip(ratios, exact[resolved], strict=True):
+            assert abs(Fraction(float(entry)) / reference - 1) < 1e-5
+        return np.sum(resolved)
+
+    compared = 0
+    for trial in range(8):
+        # One factor of each product is at most one, so that every answer is representable.
+        highest = (limit, 0) if trial % 2 else (0, limit)
+        direction = np.triu(random((4, 4), highest[0]), 1)
+        direction = direction + direction.T
+        x, weight = random((4, 3), highest[1]), random((4, 3), highest[0])
+        padding = ((0, 0), (0, columns - 3))
+        block = jnp.asarray(np.pad(x, padding))
+
+        @jax.jit
+        def function(matrix, block=block):
+            p = stx.spectral_projector(_hermitian(matrix), rank=2)
+            return stx.compute(p @ block)
+
+        point = jnp.asarray(np.diag(values))
+        _, tangent = jax.jvp(function, (point,), (jnp.asarray(direction),))
+        _, pullback = jax.vjp(function, point)
+        (gradient,) = pullback(jnp.asarray(np.pad(weight, padding)))
+        change, pairing = _exact_derivatives(values, direction, x, weight)
+        compared += check(np.asarray(tangent)[:, :3], change)
+        compared += check(np.asarray(gradient + gradient.T), pairing)
+    assert compared > 50

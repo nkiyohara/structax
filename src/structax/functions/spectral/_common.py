@@ -298,49 +298,119 @@ def _binary_exponent(x, axis=None):
 
 
 def _unit_columns(x):
-    """The columns of x with entries of order one, and their binary exponents.
+    """The columns of x with largest entries of order one, and their binary exponents.
 
-    A zero column takes the largest exponent, so that it never sets the common scale.
+    Only for columns whose error is measured in norm. An entry far below the largest
+    one of its column can underflow.
     """
-    if 0 in x.shape:
-        return x, _binary_exponent(x, axis=0)
-    largest = _binary_exponent(x)
-    zero = kernels.eq(kernels.max(kernels.component_abs(x), axis=0), 0)
-    exponent = kernels.where(zero, largest, _binary_exponent(x, axis=0))
+    exponent = _binary_exponent(x, axis=0)
     return _rescaled(x, -exponent), exponent
 
 
-def _weighted_entries(k, weights, exponent):
-    """(K ∘ W) 2^exponent, applying the exact combined exponent of each entry at once."""
-    _, power = kernels.frexp(weights)
-    # The mantissa of `frexp` would drop the derivative of the weights.
-    return _rescaled(k * _rescaled(weights, -power), power + exponent)
+def _headroom(x):
+    """(X', s) with X = X' 2^s by columns, where X' has room for an orthonormal change of basis.
 
-
-def _weighted_action(k, weights, exponent, vectors, columns):
-    """(K ∘ W) X 2^exponent for X = vectors 2^columns, where K may be a variation.
-
-    Each entry of K meets its weight and the scale of its row of X in one exponent. No
-    intermediate leaves the range between K and the term that it contributes.
+    Columns keep their own scale. Only a column within a factor 4 n of overflow is divided,
+    by at most that factor. Scaling each column to order one would flush its small entries.
     """
-    size = kernels.component_abs(vectors)
-    size = kernels.max(kernels.where(kernels.isfinite(size), size, 0), axis=1)
-    _, rows = kernels.frexp(size)
-    largest = kernels.max(columns)
-    # A zero row contributes nothing, also where its entry of K is large.
-    weights = kernels.where(kernels.eq(size, 0)[None, :], 0, weights)
-    entries = _weighted_entries(k, weights, rows[None, :] + largest + exponent)
-    return _rescaled(entries @ _rescaled(vectors, -rows[:, None]), (columns - largest)[None, :])
+    margin = int(x.shape[0]).bit_length() + 1
+    limit = int(np.finfo(x.dtype).maxexp) - margin
+    shift = kernels.maximum(_binary_exponent(x, axis=0) - limit, 0)
+    return _rescaled(x, -shift), shift
 
 
-def _weighted_pairing(k, weights, exponent, m):
-    """Σᵢⱼ Kᵢⱼ Wᵢⱼ Mⱼᵢ 2^exponent with one combined exponent for each term."""
-    m = m.T
-    size = kernels.component_abs(m)
-    _, power = kernels.frexp(size)
-    weights = kernels.where(kernels.eq(size, 0), 0, weights)
-    entries = _weighted_entries(k, weights, exponent + power)
-    return kernels.sum(entries * _rescaled(m, -power))
+def _entry_exponents(x):
+    """The binary exponent of each finite entry, or 0 for a zero or nonfinite entry."""
+    size = kernels.component_abs(x)
+    return kernels.frexp(kernels.where(kernels.isfinite(size), size, 0))[1]
+
+
+def _products(k, x, exponent, weights=None):
+    """The terms K W X 2^exponent entrywise, where K may be a variation.
+
+    The exponents of the weight and of x join the given one before anything is scaled.
+    Each term is exact wherever it is representable, whatever the size of the others.
+    """
+    power, zero = _entry_exponents(x), kernels.eq(x, 0)
+    unit = _rescaled(x, -power)
+    if weights is not None:
+        first = _entry_exponents(weights)
+        # The mantissa of `frexp` would drop the derivative of the weights.
+        k = k * _rescaled(weights, -first)
+        power, zero = power + first, zero | kernels.eq(weights, 0)
+    return _rescaled(k * unit, kernels.where(zero, 0, power + exponent))
+
+
+# The largest number of terms of one product that are scaled one by one.
+_SEPARATE_TERMS = 2**20
+
+
+def _weighted_product(k, x, exponent, weights=None, *, side=None, copies=1):
+    """(K ∘ W) (X ∘ 2^E) with a separate exponent for each term, where K may be a variation.
+
+    No scale is shared by the columns or by the components of X. A large entry would
+    otherwise remove a small one that meets a larger entry of K. The support of W is a set
+    of rows times a set of columns or, with `side`, the pairs on different sides of that
+    indicator. `copies` counts the products whose terms a derivative retains at once.
+    """
+    rows, n, columns = int(k.shape[0]), int(k.shape[1]), int(x.shape[1])
+    if columns == 1 or copies * rows * n * columns <= _SEPARATE_TERMS:
+        weights = None if weights is None else weights[:, :, None]
+        return kernels.sum(_products(k[:, :, None], x[None], exponent, weights), axis=1)
+    if weights is None:
+        weights = kernels.ones((1, 1), dtype=np.finfo(x.dtype).dtype)
+    if side is not None:
+        blocks = ((side > 0, side <= 0), (side <= 0, side > 0))
+    else:
+        support = kernels.ne(weights, 0)
+        blocks = ((_any(support, axis=1), _any(support, axis=0)),)
+    return _banded_product(k, x, exponent, weights, blocks)
+
+
+def _any(x, axis):
+    return ~kernels.all(~x, axis=axis)
+
+
+def _banded_product(k, x, exponent, weights, blocks):
+    """`_weighted_product` as matrix products, for blocks with many columns.
+
+    An entry of X 2^E goes to a band by its own exponent, and each band has a constant
+    scale. Let W lie in [2^l, 2^p]. An entry of at least 2^-l multiplies K W 2^-l after a
+    factor 2^l, and a smaller one multiplies K W 2^-p after a factor 2^p. The factors of a
+    term are then all at least one or all at most one, unless their product is within
+    2^(p-l) of one. Such a term can be lost only if K, or the cotangent of the result, is
+    within 2^(p-l) of the limits of the range. Rows and columns are paired only inside a
+    block of the support, so that no factor of a term with weight zero can overflow.
+    """
+    own = _entry_exponents(x)
+    unit, power = _rescaled(x, -own), own + exponent
+    top = _binary_exponent(weights)
+    least = kernels.where(kernels.eq(weights, 0), top, _entry_exponents(weights))
+    least = -kernels.max(-least)
+    width, columns = int(np.finfo(x.dtype).maxexp) - 3, int(x.shape[1])
+    present, large = kernels.ne(x, 0), power + least >= 0
+    total = 0
+    for shift, chosen, size, sign in (
+        (least, present & large, power + least, 1),
+        (top, present & ~large, -(power + top), -1),
+    ):
+        # The first band is open towards one and the last band away from it.
+        second, third = size >= width, size >= 2 * width
+        bands = (chosen & ~second, chosen & second & ~third, chosen & third)
+        parts, scales = [], []
+        for rows, inner in blocks:
+            for band, inside in enumerate(bands):
+                inside = inside & inner[:, None]
+                power_in_band = kernels.where(inside, sign * (size - band * width), 0)
+                parts.append(kernels.where(inside, _rescaled(unit, power_in_band), 0))
+                # A column without entries in this band must not scale its cotangent.
+                used = _any(inside, axis=0)
+                scales.append((rows, kernels.where(used, sign * band * width, 0)))
+        image = (k * _rescaled(weights, -shift)) @ kernels.concatenate(parts, axis=1)
+        for i, (rows, scale) in enumerate(scales):
+            part = kernels.where(rows[:, None], image[:, i * columns : (i + 1) * columns], 0)
+            total = total + _rescaled(part, scale[None, :])
+    return total
 
 
 _positive_metric = Property("positive_metric")

@@ -66,16 +66,16 @@ from ._common import (
     _action,
     _adjoint,
     _binary_exponent,
+    _entry_exponents,
     _has_adjoint,
+    _headroom,
     _hermitian_entries,
+    _products,
     _rescaled,
     _scale_before_cancellation,
     _stored_entries,
     _symmetric_action,
-    _unit_columns,
-    _weighted_action,
-    _weighted_entries,
-    _weighted_pairing,
+    _weighted_product,
     matrix_array,
 )
 from .queries import End, _end
@@ -522,14 +522,15 @@ def _variation_terms(fixed, varied, spectrum, dtype):
     return terms, exponent
 
 
-def _variation_action(terms, exponent, vectors):
-    """Σ L (K ∘ W) R X / 2^e, scaling each column of X on its own."""
-    unit, columns = _unit_columns(vectors)
+def _variation_action(terms, exponent, selected, vectors):
+    """Σ L (K ∘ W) R X / 2^e, with a separate exponent for each entry of R X."""
+    vectors, shift = _headroom(vectors)
     total = None
     for left, k, weights, right in terms:
-        image = _weighted_action(
-            k, weights, -exponent, unit if right is None else right @ unit, columns
-        )
+        coordinates = vectors if right is None else right @ vectors
+        # The first kind of term has the eigenvectors on both sides.
+        side = None if left is None or right is None else selected
+        image = _weighted_product(k, coordinates, (shift - exponent)[None, :], weights, side=side)
         image = image if left is None else left @ image
         total = image if total is None else total + image
     return total
@@ -539,7 +540,8 @@ def _variation_factors(terms, exponent):
     """The factors of dP = L R with the inner dimensions of the terms side by side."""
     lefts, rights = [], []
     for left, k, weights, right in terms:
-        core = _weighted_entries(k, weights, -exponent)
+        power = _entry_exponents(weights)
+        core = _rescaled(k * _rescaled(weights, -power), power - exponent)
         if right is None:
             lefts.append(left)
             rights.append(core)
@@ -554,11 +556,11 @@ def _variation_trace(terms, exponent, rest):
     total = None
     for left, k, weights, right in terms:
         if left is None:
-            middle = _adjoint(_action(rest.H, _adjoint(right)))
+            middle, shift = _adjoint(_action(rest.H, _adjoint(right))), 0
         else:
-            middle = _action(rest, left)
-            middle = middle if right is None else right @ middle
-        value = _weighted_pairing(k, weights, -exponent, middle)
+            middle, shift = _headroom(_action(rest, left))
+            middle, shift = middle if right is None else right @ middle, shift[:, None]
+        value = kernels.sum(_products(k, middle.T, shift - exponent, weights))
         total = value if total is None else total + value
     return total
 
@@ -569,8 +571,8 @@ def _structured_variation_action(fixed, varied, spectrum, vectors):
     exponent = _binary_exponent(spectrum.values)
     values = _rescaled(spectrum.values, -exponent)
     n = int(values.shape[0])
-    unit, columns = _unit_columns(vectors)
-    coordinates = _action(basis.H, unit)
+    vectors, shift = _headroom(vectors)
+    coordinates = _action(basis.H, vectors)
 
     def row(i):
         column = _action(basis, kernels.one_hot(i, n=n, dtype=basis.dtype or values.dtype))
@@ -579,7 +581,9 @@ def _structured_variation_action(fixed, varied, spectrum, vectors):
             kernels.gather(values, i), kernels.gather(selected, i), values, selected
         )
         entries = kernels.conj(change)[None, :]
-        return _weighted_action(entries, quotients[None, :], -exponent, coordinates, columns)[0]
+        return _weighted_product(
+            entries, coordinates, (shift - exponent)[None, :], quotients[None, :], copies=n
+        )[0]
 
     rows = kernels.map(row, kernels.arange(n=n), count=n, column_loop=True)
     return _action(basis, rows)
@@ -599,7 +603,7 @@ def apply_projector_variation(a: ProjectorVariation, forms: Any, vector: Array) 
         return as_original(vector * 0, dtype)
     if _stored_basis(spectrum):
         terms, exponent = _variation_terms(fixed, varied, spectrum, working_precision(a, vector))
-        result = _variation_action(terms, exponent, vectors)
+        result = _variation_action(terms, exponent, spectrum.selected, vectors)
     else:
         result = _structured_variation_action(fixed, varied, spectrum, vectors)
     result = result[:, 0] if vector.ndim == 1 else result
