@@ -12597,6 +12597,12 @@ enclosed through their squares
 (<code>Structax.ErrorBounds.TwoSided.certified_pass</code>), fails it
 (<code>Structax.ErrorBounds.TwoSided.certified_fail</code> and <code>backward_refuted</code>) or leaves it
 open (<code>Structax.ErrorBounds.TwoSided.unresolved_iff</code>).</p>
+<p>Such an enclosure can come from integer arithmetic on the stored bits. A finite pattern
+denotes an integer times a power of two
+(<code>Structax.ErrorBounds.Dyadic.decode_normal</code> and <code>decode_subnormal</code>).
+<code>Structax.ErrorBounds.Dyadic.residual_sound</code> encloses ‖r‖ by its exact square, and
+<code>Structax.ErrorBounds.Dyadic.forward_sound</code> divides it by both norm bounds without
+rounding a quotient.</p>
 
 
 
