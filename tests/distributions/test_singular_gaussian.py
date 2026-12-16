@@ -589,6 +589,88 @@ def test_variance_does_not_read_channels_as_coordinates(backend, channels, prior
             assert (to_host_array(model.mean.results().status) != 0).tolist() == failed.tolist()
 
 
+@pytest.mark.parametrize("scale", [1.0, 1.0 + 1.0j], ids=["real", "complex"])
+@pytest.mark.parametrize("compiled", [False, True])
+def test_a_failed_channel_stays_alone_when_conditioning_again(compiled, scale):
+    h, data = stx.dense(jnp.ones((1, 3))), scale * jnp.array([[1.0, jnp.nan, 2.0]])
+    factor = jnp.ones((3, 1), dtype=data.dtype)
+
+    def results(y):
+        first = Gaussian.from_low_rank(factor).condition(h, y, noise=1.0)
+        answer = first.condition(h, scale * jnp.ones((1, 3)), noise=1.0).mean.results()
+        return answer.value, answer.status
+
+    wrap = jax.jit if compiled else lambda function: function
+    value, status = wrap(results)(data)
+    assert status.tolist() == [Status.OK, Status.UNRESOLVED, Status.OK]
+    expected = np.array([[6, np.nan, 9]]) / 19
+    np.testing.assert_allclose(value[:, ::2], scale * np.repeat(expected, 3, 0)[:, ::2], rtol=1e-13)
+    assert np.isnan(value[:, 1]).all()
+    # Every entry of the mean has the slope 3 / 19 in its own column of y.
+    gradient = wrap(jax.grad(lambda y: results(y)[0].real.sum()))(data)
+    np.testing.assert_allclose(gradient[:, ::2], np.full((1, 2), 9 / 19), rtol=1e-13)
+    assert np.isnan(gradient[0, 1])
+    tangent = wrap(lambda y: jax.jvp(lambda y: results(y)[0], (y,), (jnp.ones_like(y),))[1])(data)
+    np.testing.assert_allclose(tangent[:, ::2], np.full((3, 2), 3 / 19), rtol=1e-13)
+    assert np.isnan(tangent[:, 1]).all()
+
+
+@pytest.mark.parametrize("dtype, large", [(np.float32, 2.0**121), (np.float64, 2.0**1000)])
+@pytest.mark.parametrize("structure", ["dense", "sparse", "product", "sum", "action"])
+@pytest.mark.parametrize("place", ["mean", "factor"])
+def test_an_unobserved_entry_does_not_fail_a_posterior(backend, dtype, large, structure, place):
+    """The largest numbers are far from underflow, and H does not read them."""
+    h, eye = backend.array(np.eye(1, 3, dtype=dtype)), backend.array(np.eye(3, dtype=dtype))
+    first = backend.array(np.zeros(1, int))
+    observation = {
+        "dense": lambda: stx.dense(h),
+        "sparse": lambda: stx.sparse(h[0, :1], first, first, shape=(1, 3)),
+        "product": lambda: stx.dense(h) @ stx.dense(eye),
+        "sum": lambda: stx.dense(h) + stx.dense(h),
+        "action": lambda: stx.linear(lambda x: h @ x, (1, 3), h.dtype, adjoint=lambda y: h.T @ y),
+    }[structure]()
+    b, mean = np.eye(3, 1, dtype=dtype), np.zeros((3, 2), dtype=dtype)
+    (mean if place == "mean" else b)[1, -1] = large
+    law = Gaussian.from_low_rank(backend.array(b), mean=backend.array(mean))
+    y = backend.array(np.ones((1, 2), dtype=dtype))
+    answer = law.condition(observation, y, noise=1.0).mean.results()
+    # The sum observes 2 x₀ and the others observe x₀.
+    slope = 0.4 if structure == "sum" else 0.5
+    assert to_host_array(answer.status).tolist() == [Status.OK, Status.OK]
+    np.testing.assert_allclose(to_host_array(answer.value), mean + slope * b, rtol=1e-6)
+
+
+@pytest.mark.parametrize("place", ["mean", "factor"])
+def test_a_large_entry_that_is_scaled_down_is_resolved(backend, place):
+    """2⁻¹²¹ · 2¹²¹ is exact, so the size of its factors does not enter the bound."""
+    large = np.float32(2.0**121)
+    b, mean = np.array([[1], [0]], np.float32), np.array([0, large], np.float32)
+    h, y = np.array([[1, 1 / large]], np.float32), np.array([2], np.float32)
+    if place == "factor":
+        b, mean = np.array([[0], [large]], np.float32), np.zeros(2, np.float32)
+    law = Gaussian.from_low_rank(backend.array(b), mean=backend.array(mean))
+    posterior = law.condition(stx.dense(backend.array(h)), backend.array(y), noise=1.0)
+    expected = [0.5, large] if place == "mean" else [0, large]
+    assert_ok_value(posterior.mean.results(), expected, rtol=1e-6, atol=0)
+
+
+@pytest.mark.parametrize("split", ["observation", "factor"])
+def test_a_partial_product_that_underflows_is_unresolved(backend, split):
+    """2¹²⁰ · 2⁻⁸⁰ · 2⁻⁸⁰ · 2⁴⁰ is one, but 2⁻¹⁶⁰ is zero in single precision."""
+    large, tiny, rest = (
+        stx.dense(backend.array(np.array([[2.0**power]], dtype=np.float32)))
+        for power in (120, -80, 40)
+    )
+    observation, factor = {
+        "observation": (large @ tiny @ tiny, rest),
+        "factor": (large, tiny @ tiny @ rest),
+    }[split]
+    one = backend.array(np.ones(1, dtype=np.float32))
+    answer = Gaussian.from_low_rank(factor).condition(observation, one, noise=1.0).mean.results()
+    assert answer.status == Status.UNRESOLVED
+    assert np.isnan(to_host_array(answer.value)).all()
+
+
 def test_cancellation_fails_one_channel_with_nan_derivatives():
     b, h = jnp.eye(3)[:, 1:2], jnp.array([[2.0**56, 1.0, -(2.0**56)]])
     y, mean = jnp.ones((1, 2)), jnp.array([[0.0, 1.0], [1.0, 1.0], [0.0, 1.0]])

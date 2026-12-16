@@ -10,7 +10,7 @@ covariance nor the Gram matrix Bᴴ B is formed.
 from __future__ import annotations
 
 from dataclasses import dataclass, replace
-from functools import reduce
+from functools import partial, reduce
 from math import ceil, sqrt
 from operator import matmul
 
@@ -208,25 +208,58 @@ def promoted(operand, dtype):
 
 
 def underflow_bound(compute, *operands):
-    """A bound on what a product of these operands can lose to underflow, in any grouping.
+    """A bound on what each entry of a product can lose to underflow, in any grouping.
 
-    A partial product loses less than the smallest normal number in each term, and the
-    other operands can enlarge that loss by at most the product of their norms.
+    An entry adds one term for each path through nonzero entries of the operands. A
+    partial product of a path loses less than the smallest normal number, and only the
+    entries outside that partial product can enlarge the loss. A bound from the norms
+    would let an entry that is not observed, or another column, decide this one.
+
+    A backend that flushes subnormal numbers also reads a stored one as zero.
     """
     stored = (_coarsest_dtype(operand) for operand in operands)
     sized = (dtype for dtype in stored if not isinstance(dtype, str) and dtype.kind in "fc")
-    bound = max((float(np.finfo(dtype).tiny) for dtype in sized), default=0.0)
-    for operand in operands:
-        for part in operand.factors if isinstance(operand, Product) else (operand,):
-            if isinstance(part, Operator):
-                width = part.shape[1]
-                like = next(iter(array_leaves(part)), None)
-                ones = kernels.ones((width,), dtype=_real_dtype(part), like=like)
-                size = kernels.max(absolute_action(compute, part, ones)) * width
-            else:
-                size = kernels.max(kernels.abs(stop_gradient(part)))
-            bound = bound * kernels.maximum(size, 1)
-    return bound
+    tiny = max((float(np.finfo(dtype).tiny) for dtype in sized), default=0.0)
+    *chain, last = (
+        part
+        for operand in operands
+        for part in (operand.factors if isinstance(operand, Product) else (operand,))
+    )
+    if isinstance(last, Operator):
+        chain.append(last)
+        like = next(iter(array_leaves(last)), None)
+        size = kernels.ones((last.shape[1],), dtype=_real_dtype(last), like=like)
+        started = lost = 0 * size
+    else:
+        last = kernels.abs(stop_gradient(last))
+        size, started = _enlarging(last), _nonzero(last)
+        lost = 0 * started
+    # `size` bounds the paths so far, `started` counts those inside a partial product that
+    # is still open, and `lost` bounds the losses of the partial products that are closed.
+    for part in reversed(chain):
+        through = partial(absolute_action, compute, part)
+        enlarged = through(size, _enlarging)
+        lost = through(lost, _enlarging) + through(started, _nonzero)
+        if not isinstance(part, _STORED):
+            # The operand forms partial products of its own.
+            lost = lost + enlarged
+        started = through(started + size, _nonzero)
+        size = enlarged
+    # Each term can underflow once when it is formed and once when it is added.
+    return 2 * tiny * lost
+
+
+def _unchanged(size):
+    return size
+
+
+def _enlarging(size):
+    """A factor, at least one for a nonzero entry, by which a loss can grow."""
+    return (size != 0) * (size + 1)
+
+
+def _nonzero(size):
+    return (size != 0) * (0 * size + 1)
 
 
 def _real_dtype(operand):
@@ -276,45 +309,58 @@ def _internal_unit(operand):
     return coarsest_unit(operand)
 
 
-def absolute_action(compute, operator, lengths):
+# Operators that multiply by their stored entries, or by an action taken as given.
+_STORED = (Dense, Diagonal, Sparse, Identity, Permutation, Selection, Zero, Linear)
+
+
+def absolute_action(compute, operator, lengths, measure=_unchanged):
     """A bound |A| v on the terms that each entry of A x adds, for |x| ≤ v.
 
     Rounding of A x is about ε |A| |x|, however far its terms cancel. A product or sum
     is bounded through its parts, because its own entries may already have cancelled.
-    Other structures use a norm, which only makes the bound larger.
+    Other structures use a norm, which only makes the bound larger. `measure` replaces
+    each |Aᵢⱼ| by another nonnegative function of it.
     """
     lengths = stop_gradient(lengths)
     if isinstance(operator, Product):
         for part in reversed(operator.factors):
-            lengths = absolute_action(compute, part, lengths)
+            lengths = absolute_action(compute, part, lengths, measure)
         return lengths
     if isinstance(operator, Sum):
-        return _absolute_sum(operator, lambda term: absolute_action(compute, term, lengths))
+        return _absolute_sum(
+            operator, lambda term: absolute_action(compute, term, lengths, measure), measure
+        )
     if isinstance(operator, Dense):
         entries = operator.in_orientation(operator.matrix)
-        operator = dense(kernels.abs(stop_gradient(entries)))
+        operator = dense(measure(kernels.abs(stop_gradient(entries))))
     elif isinstance(operator, Diagonal):
-        operator = diag(kernels.abs(stop_gradient(operator.values)))
+        operator = diag(measure(kernels.abs(stop_gradient(operator.values))))
     elif isinstance(operator, Sparse):
-        values = kernels.abs(stop_gradient(operator.values))
+        values = measure(kernels.abs(stop_gradient(operator.values)))
         operator = replace(operator, values=values, properties=frozenset())
     elif not isinstance(operator, (Identity, Permutation, Selection, Zero)):
         bound = operator.norm_bound()
         if bound is None:
-            entries = compute(dense_entries(operator)).value
-            operator = dense(kernels.abs(stop_gradient(entries)))
+            entries = kernels.abs(stop_gradient(compute(dense_entries(operator)).value))
+            if not isinstance(operator, Linear):
+                # A computed entry can be zero because it underflowed.
+                smallest = float(np.finfo(canonical_dtype(entries)).tiny)
+                entries = kernels.maximum(entries, smallest)
+            operator = dense(measure(entries))
         else:
             ones = kernels.ones((operator.shape[0],), dtype=lengths.dtype, like=lengths)
-            length = stop_gradient(bound) * column_norm(lengths)
+            # The norm of A bounds its rows, but it bounds measured entries one at a time.
+            total = column_norm(lengths) if measure is _unchanged else kernels.sum(lengths, axis=0)
+            length = measure(stop_gradient(bound)) * total
             return ones * length if lengths.ndim == 1 else ones[:, None] * length
     return stop_gradient(compute(apply(operator, lengths)).value)
 
 
-def _absolute_sum(operator, bound):
+def _absolute_sum(operator, bound, measure=_unchanged):
     """Σ |wᵢ| times the bound of each term, which is blind to cancellation between them."""
     values = (w.value if isinstance(w, PositiveScalar) else w for w in operator.weights)
     weights = (abs(stop_gradient(w) if hasattr(w, "dtype") else w) for w in values)
-    return sum(w * bound(term) for w, term in zip(weights, operator.terms, strict=True))
+    return sum(measure(w) * bound(term) for w, term in zip(weights, operator.terms, strict=True))
 
 
 def row_lengths(compute, factor):

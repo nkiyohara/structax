@@ -253,7 +253,12 @@ def _coordinate_errors(model: Gaussian, factor, observation, mean, residual, red
     mean_unit = max(stored, rounding_unit(observation, mean))
     lengths = row_lengths(compute, factor)
     image_error = image_unit * absolute_action(compute, observation, lengths)
-    image_error = image_error + underflow_bound(compute, observation, factor)
+    products = observation, factor
+    if reduced_unit:
+        # The orthonormal basis that reduces the factor has entries of at most one.
+        shape = factor.shape[1], model._support.rank
+        products += (dense(kernels.ones(shape, dtype=lengths.dtype, like=lengths)),)
+    image_error = image_error + underflow_bound(compute, *products)
     mean_error = mean_unit * absolute_action(compute, observation, kernels.abs(mean))
     mean_error = mean_error + underflow_bound(compute, observation, mean)
     mean_error, size = _align_outputs(mean_error, kernels.abs(residual))
