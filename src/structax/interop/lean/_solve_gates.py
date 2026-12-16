@@ -10,7 +10,7 @@ from ... import kernels as k
 from ...errors import Unsupported
 from ...ir import Builder, Output, Program, Value
 from ...ir.layout import InputLayout, bind_inputs
-from ._kernel import Factors, Graph, require
+from ._kernel import Factors, Graph, _exact, require
 from ._status import Site, status_lowering
 from ._templates import let_body
 from ._tensor import _shape
@@ -30,7 +30,7 @@ def _success(graph: Graph, condition: Value, columns) -> Value:
     require(
         _shape(condition) == columns
         and condition.dtype == np.dtype(bool)
-        and graph.literal(zero, np.dtype("int32")) == 0,
+        and _exact(graph.literal(zero, np.dtype("int32")), 0),
         "status compared to OK",
     )
     return status

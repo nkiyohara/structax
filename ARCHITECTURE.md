@@ -128,7 +128,8 @@ be inferred. Keep arrays out of layout metadata.
   distinct keys for forward and empty joint. Keep immutable request metadata
   separate from the shared assembly and validate it on reload.
 * `planner.verification` takes a checker callback. Only an explicit request
-  in `interop.lean` binds the diagonal solve, product or Woodbury obligations. Choose
+  in `interop.lean` binds the diagonal solve, product, Woodbury or Kronecker pencil
+  obligations. Choose
   the contract from the query alone and prove a Woodbury solve and logdet together.
   Keep every policy
   through final assembly, including equal-price alternatives, and apply
@@ -189,6 +190,20 @@ be inferred. Keep arrays out of layout metadata.
   block equation and checks that each use reads the checks of its factors.
   A regular pivot factor is a premise. The Schur factor is only used for its
   substitution.
+* `Structax.IR.KroneckerPencil` binds each array cast of a two-term Kronecker
+  pencil as a start register. A `View` states which entry every index reads.
+  The checker compares it with the one that its role fixes: the grid of the
+  operand, the exchange of both axes or the flattened term. A reshape in place
+  of an exchange has the same shape when both axes have equal size, so compare
+  the view and never the shape alone. Decide the views, the arithmetic and the
+  checks in three separate theorems, so that a rejection names its reason.
+  Lower a product and a solve by kind of query inside `lean.check` and
+  `lean.plan`, with no public checker of their own. Read the terms, factors and
+  orientations from the query. State the contract with Mathlib's
+  `Matrix.kroneckerMap` and `finProdFinEquiv`, independently of the module. A
+  product has no kernel premise. A solve assumes the factorizations, the
+  triangular equations and the reciprocal on a successful column. That NumPy
+  moves entries as a view states remains trusted.
 * `Structax.IR.DiagonalKernel` binds a reciprocal kernel's result as a
   diagonal register ahead of the inputs. `Expr` gains no pointwise division.
   The kernel equation is a premise only when the divisor check passes, and
@@ -308,8 +323,8 @@ a timeout and exhausted candidates. Never fall back to ordinary execution.
 
 | Path | Required evidence |
 |---|---|
-| Selection with `lean.plan` | Real NumPy diagonal solves and products. Compare against independent enumeration, reject a cheaper invalid program and refuse an empty feasible set under both objectives. Under `require="exact"`, apply the same requirements to the Woodbury solve and the shared solve/logdet pairs. |
-| Checking a chosen program | Typed dense actions, a pivoted Woodbury solve, both shared solve/logdet pairs and a 2 × 2 block solve through two shared factorizations. Bind the exact final program, including status, guard and mask for each output. |
+| Selection with `lean.plan` | Real NumPy diagonal solves and products. Compare against independent enumeration, reject a cheaper invalid program and refuse an empty feasible set under both objectives. Under `require="exact"`, apply the same requirements to the Woodbury solve, the shared solve/logdet pairs and the product and solve of a two-term Kronecker pencil. |
+| Checking a chosen program | Typed dense actions, a pivoted Woodbury solve, both shared solve/logdet pairs, a 2 × 2 block solve through two shared factorizations, and the product and definite solve of a two-term Kronecker pencil. Bind the exact final program, including status, guard and mask for each output. |
 | Conditional numerical bounds | Preserve the solve implications and observed product transfer. Keep repeated uses, cross terms, returned precision, original-system checks and failure isolation. |
 
 Record one entry per requested public output and verification path. Keep
