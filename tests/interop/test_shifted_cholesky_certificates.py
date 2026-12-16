@@ -8,6 +8,7 @@ from rational elimination on the original arrays, independent of the code under 
 import subprocess
 import tracemalloc
 from contextlib import contextmanager
+from copy import deepcopy
 from dataclasses import fields, replace
 from fractions import Fraction
 from pathlib import Path
@@ -776,6 +777,13 @@ MALFORMED = {
         lambda a, b: (a, replace(b, index=0)),
         "input slots",
     ),
+    # NumPy reads None as float64, and None then equals that dtype.
+    "band without dtype": ("banded", _band(1, dtype=None), "one dtype"),
+    "right-hand side without dtype": (
+        "dense",
+        lambda a, b: (a, replace(b, dtype=None)),
+        "one dtype",
+    ),
 }
 
 
@@ -829,6 +837,38 @@ def test_a_malformed_program_is_refused_before_lean(kind, case, unreachable):
     plan = stx.plan(_query(kind, _matrix(kind), _rhs()))
     program = PROGRAMS[case](plan._program)
     wrong = replace(plan, _assembled=replace(plan._assembled, program=program))
+    with pytest.raises(Unsupported, match="checked program"):
+        lean.check(wrong, lean_root=LEAN)
+
+
+def _set(record, name, value):
+    object.__setattr__(record, name, value)
+
+
+# Construction would already read these fields, so the finished program is changed in place.
+SPOILED = {
+    "fractional size": lambda p: _set(p.results[0].value, "shape", (6.5, 3)),
+    "text size": lambda p: _set(p.results[0].status, "shape", ("bad",)),
+    "no size": lambda p: _set(p.results[0].status, "shape", (None,)),
+    "no shape": lambda p: _set(p.results[0].status, "shape", None),
+    "fractional input size": lambda p: _set(p.inputs[-1], "shape", (6.5, 3)),
+    "diagnostic without dtype": lambda p: _set(p.results[0].diagnostics[0][1], "dtype", None),
+    "value without dtype": lambda p: _set(p.results[0].value, "dtype", None),
+    "input without dtype": lambda p: _set(p.inputs[0], "dtype", None),
+    "diagnostic without value": lambda p: _set(p.results[0], "diagnostics", (("rhs_norm",),)),
+    "diagnostics without pairs": lambda p: _set(p.results[0], "diagnostics", (None,)),
+    "no diagnostics record": lambda p: _set(p.results[0], "diagnostics", None),
+    "list as value": lambda p: _set(p.results[0], "value", []),
+}
+
+
+@pytest.mark.parametrize("case", SPOILED)
+@pytest.mark.parametrize("kind", KINDS)
+def test_a_spoiled_record_is_refused_before_lean(kind, case, unreachable):
+    plan = stx.plan(_query(kind, _matrix(kind), _rhs()))
+    program = deepcopy(plan._program)
+    wrong = replace(plan, _assembled=replace(plan._assembled, program=program))
+    SPOILED[case](program)
     with pytest.raises(Unsupported, match="checked program"):
         lean.check(wrong, lean_root=LEAN)
 
