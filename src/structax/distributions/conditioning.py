@@ -28,7 +28,7 @@ from ..operators import (
     pinv,
     selection,
 )
-from ..properties import assume, positive_semidefinite
+from ..properties import assume, positive_definite, positive_semidefinite
 from ..queries import apply, dense_entries, diagonal, solve, working_precision
 from ..result import Diagnostics, Result, Status
 from ..rules import forms
@@ -185,19 +185,29 @@ def _condition_coordinates(
         gain = model._compute(dense_entries(fixed.H @ weight @ fixed))
         rotation = _eigenbasis(stop_gradient(gain.value))
         factor, image = factor @ dense(rotation), dense(image.matrix @ rotation)
-    coordinates = _replace(
-        model,
-        operator=_positive_operator(identity(width, dtype=dtype)),
-        _parameter=_result(kernels.zeros((width,), dtype=dtype, like=residual)),
-        _form="canonical",
-        _support=None,
-    )
-    innovation = _result(residual, mean, predicted, *parts)
-    posterior = _condition_noisy(coordinates, image, residual, None, weight, noise_status)
+    # One status for each channel of y, so that a failure stays in its own channel.
+    channels = kernels.zeros(residual.shape[1:], dtype=np.int32, like=residual)
+    innovation = _result(residual, mean, predicted, *parts, status=channels)
     # Form the r × r precision. Its eigenvalues are at least one, so Cholesky is stable,
     # while eliminating through a precise observation would cancel.
-    state = posterior.to_dense_precision()
-    precision, state = state.operator.matrix, state.factor()
+    backproject = image.H @ weight
+    formed, linear = model._compute(
+        (
+            dense_entries(identity(width, dtype=dtype) + backproject @ image),
+            apply(backproject, residual),
+        )
+    )
+    failed = kernels.max(formed.status)
+    if noise_status is not None:
+        failed = kernels.maximum(failed, noise_status)
+    precision = formed.value
+    state = _replace(
+        model,
+        operator=dense(precision, positive_definite),
+        _parameter=_result(linear.value, linear, status=kernels.maximum(channels, failed)),
+        _form="canonical",
+        _support=None,
+    ).factor()
     updated = pushforward(state, factor, mean.value, rank=support.rank)
     location = updated._parameter_result()
     checks = (innovation,)
@@ -561,7 +571,10 @@ def pushforward(
 ) -> Gaussian:
     location = _pushforward_mean(model, operator, offset)
     if model._support is not None or rank is not None or operator.shape[0] > operator.shape[1]:
-        basis, parts = _geometry_root(model, location.value)
+        # The root does not depend on the mean, so a NaN channel of it must not reach its status.
+        value = location.value
+        like = kernels.zeros(value.shape, dtype=value.dtype, like=value)
+        basis, parts = _geometry_root(model, like)
         rank = min(operator.shape[0], model.rank) if rank is None else rank
         if rank > model.rank:
             raise ValueError("image rank cannot exceed the prior rank")

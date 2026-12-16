@@ -504,6 +504,16 @@ def test_noise_that_cancels_is_unresolved(form):
     assert_moments(evaluate, (1e6, b, opposed, np.array([1.0, -1.0])), moments, rtol=1e-8)
 
 
+def test_a_nan_observation_fails_only_its_own_channel(backend):
+    law = Gaussian.from_low_rank(backend.array(np.ones((3, 1))))
+    y = backend.array(np.array([[1.0, np.nan, 2.0]]))
+    posterior = law.condition(stx.dense(backend.array(np.ones((1, 3)))), y, noise=1.0)
+    answer = posterior.mean.results()
+    assert to_host_array(answer.status).tolist() == [Status.OK, Status.UNRESOLVED, Status.OK]
+    expected = np.tile([0.3, np.nan, 0.6], (3, 1))
+    np.testing.assert_allclose(to_host_array(answer.value), expected, rtol=1e-14)
+
+
 def test_cancellation_fails_one_channel_with_nan_derivatives():
     b, h = jnp.eye(3)[:, 1:2], jnp.array([[2.0**56, 1.0, -(2.0**56)]])
     y, mean = jnp.ones((1, 2)), jnp.array([[0.0, 1.0], [1.0, 1.0], [0.0, 1.0]])
