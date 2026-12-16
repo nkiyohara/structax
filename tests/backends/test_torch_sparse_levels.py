@@ -856,14 +856,17 @@ def test_a_loaded_plan_rebuilds_its_schedule_at_the_first_execution(
     loaded = stx.serialization.load_plan(path)
     assert schedules(loaded) == schedules(plan)
     assert not any(s.materialized for s in schedules(loaded))
-    # Validation repeats the symbolic analysis and builds neither a layout nor a table.
-    assert schedule_builds == []
+    # Validation assembles the selected rules again. Pricing reads their layouts, which
+    # the loaded program shares, but no table.
+    distinct = {id(s) for s in schedules(loaded)}
+    assert not any(name.endswith("tables") for name in schedule_builds)
+    assert len(schedule_builds) == len(distinct)
 
     for result, reference in zip(loaded.results(query), expected, strict=True):
         assert result.ok and torch.equal(result.value, reference.value)
     assert all(s.materialized for s in schedules(loaded))
-    distinct = {id(s) for s in schedules(loaded)}
     assert sum(name.endswith("tables") for name in schedule_builds) == len(distinct)
+    assert len(schedule_builds) == 2 * len(distinct)
 
 
 def _tridiagonal(torch, n=5):
@@ -957,12 +960,11 @@ def test_a_schedule_of_another_matrix_is_refused_on_load(torch, tmp_path):
         stx.serialization.load_plan(path)
 
 
-def _shared_values(torch, kind, coupled="star"):
+def _shared_values(torch, kind):
     """Two patterns that read one tensor of values, and so one input of the program."""
     b = torch.arange(1.0, 6.0, dtype=torch.float64)
     values, rows, cols = _compile_case(torch, _PATTERNS["path"])
-    other = {"star": [(0, 4), (1, 4), (2, 4), (3, 4)], "moved": [(0, 1), (1, 2), (2, 4), (3, 4)]}
-    _, *star = _compile_case(torch, other[coupled])
+    _, *star = _compile_case(torch, [(0, 4), (1, 4), (2, 4), (3, 4)])
     pairs = (rows, cols), star
     if kind == "triangular":
         values = values[:9]
@@ -1005,25 +1007,70 @@ def test_swapped_schedules_of_patterns_with_shared_values_are_refused(
         stx.serialization.load_plan(path)
 
 
-@pytest.mark.torch
-@pytest.mark.parametrize("op", ["_sparse_eliminate", "_sparse_substitute"])
-def test_a_program_with_exchanged_schedules_is_refused(torch, tmp_path, op):
-    """The selected rules keep their schedules. Only the instructions of the program swap."""
-    query = tuple(_shared_values(torch, "cholesky", "moved"))
-    path = tmp_path / "plan.json"
-    document = _save(query, path)
+def _shared_logdets(torch, kind, second):
+    """Determinants of two patterns that read one tensor of values."""
+    values, rows, cols = _compile_case(torch, _PATTERNS["path"])
+    _, *other = _compile_case(torch, second)
+    pairs = (rows, cols), other
+    operators = [_operator(kind, values, *p, 5, ordering="natural") for p in pairs]
+    return tuple(map(stx.logabsdet, operators)), [_dense(torch, values, *p, 5) for p in pairs]
+
+
+def _program_uses(document, op):
+    """The instructions of one kernel in the saved program, in order."""
     objects = document["payload"]["objects"]
     (assembled,) = _records(document, "Assembled")
     program = objects[assembled["fields"]["program"]["ref"]]["fields"]
     body = [objects[r["ref"]]["fields"] for r in objects[program["body"]["ref"]]["items"]]
-    uses = [fields for fields in body if op in json.dumps(fields["op"])]
-    # A solve with a Cholesky factor substitutes forward and then backward.
-    first, second = uses if op == "_sparse_eliminate" else uses[::2]
+    return [fields for fields in body if op in json.dumps(fields["op"])]
+
+
+def _refuse_exchange(document, path, first, second):
+    """The selected rules keep their schedules. Only two instructions of the program swap."""
     assert first["static"] != second["static"]
     first["static"], second["static"] = second["static"], first["static"]
     _rewrite(document, path)
     with pytest.raises(ValueError, match="does not match its rules"):
         stx.serialization.load_plan(path)
+
+
+# The elimination work of the path is 4. The second pattern does the same work or more.
+_SECOND = {
+    "same work": ((0, 1), (1, 2), (2, 4), (3, 4)),
+    "more work": ((0, 1), (0, 2), (1, 2), (3, 4)),
+}
+
+
+@pytest.mark.torch
+@pytest.mark.parametrize("second", _SECOND)
+@pytest.mark.parametrize("kind", PROPERTIES)
+def test_a_program_with_exchanged_eliminations_is_refused(torch, tmp_path, kind, second):
+    query, matrices = _shared_logdets(torch, kind, _SECOND[second])
+    path = tmp_path / "plan.json"
+    document = _save(query, path)
+    uses = _program_uses(document, "_sparse_eliminate")
+    work = [dict(ins.static)["work"] for ins in _steps(_plan(query), "_sparse_eliminate")]
+    assert (work[0] == work[1]) == (second == "same work")
+    # The unchanged plan of both patterns loads and gives the right answers.
+    for value, matrix in zip(stx.serialization.load_plan(path)(query), matrices, strict=True):
+        torch.testing.assert_close(value, torch.linalg.slogdet(matrix).logabsdet)
+    _refuse_exchange(document, path, *uses)
+
+
+@pytest.mark.torch
+@pytest.mark.parametrize("exchanged", ["forward", "backward", "directions of one solve"])
+@pytest.mark.parametrize("kind", PROPERTIES)
+def test_a_program_with_exchanged_substitutions_is_refused(torch, tmp_path, kind, exchanged):
+    """Two solves differ in their schedules, and the directions of one also in an option."""
+    first, second = _shared_values(torch, kind)
+    single = exchanged == "directions of one solve"
+    path = tmp_path / "plan.json"
+    document = _save((first,) if single else (first, second), path)
+    uses = _program_uses(document, "_sparse_substitute")
+    # Each solve substitutes forward and then backward.
+    assert len(uses) == (2 if single else 4)
+    pair = uses if single else uses[exchanged == "backward" :: 2]
+    _refuse_exchange(document, path, *pair)
 
 
 @pytest.mark.torch

@@ -123,16 +123,8 @@ def _scheduled(body):
             yield from _scheduled(block.body)
 
 
-def _split(instruction):
-    """The schedule of an instruction and everything else that identifies its kernel."""
-    options = dict(instruction.static)
-    schedule = options.pop("schedule")
-    return (instruction.op, tuple(sorted(options.items()))), schedule
-
-
 def _check_schedules(assembled, patterns, reproduces):
     """Bind every schedule to the operator of the rule that uses it."""
-    selected = {}
     for candidate in assembled.choice.values():
         instructions = tuple(_scheduled(candidate.body))
         if not instructions:
@@ -147,20 +139,10 @@ def _check_schedules(assembled, patterns, reproduces):
                 other = patterns.admits(instruction)
                 reason = "belongs to another matrix" if other else "does not match its pattern"
                 raise ValueError(f"A saved schedule of {instruction.op} {reason}")
-            kernel, schedule = _split(instruction)
-            selected.setdefault(kernel, set()).add(schedule)
-    ambiguous = False
-    while assembled is not None:
-        for instruction in _scheduled(assembled.program.body):
-            kernel, schedule = _split(instruction)
-            if schedule not in selected.get(kernel, ()):
-                raise ValueError(f"A saved schedule of {instruction.op} does not match its pattern")
-            ambiguous |= len(selected[kernel]) > 1
-        assembled = assembled.working
-    # These kernels differ in nothing but the schedule, so only a new assembly of the
+    # The program holds its own references to the schedules. Only a new assembly of the
     # selected rules tells which of them each instruction needs.
-    if ambiguous and not reproduces():
-        raise ValueError("A saved program with several sparse patterns does not match its rules")
+    if not reproduces():
+        raise ValueError("A saved program with sparse schedules does not match its rules")
 
 
 def check_saved_patterns(structure, assembled, records, reproduces):
@@ -191,4 +173,5 @@ def check_saved_patterns(structure, assembled, records, reproduces):
     for order in {a.order for a in orders} - patterns.orders - saved:
         if order != tuple(range(len(order))):
             raise ValueError("A saved sparse ordering does not match its pattern")
-    _check_schedules(assembled, patterns, reproduces)
+    if scheduled:
+        _check_schedules(assembled, patterns, reproduces)
