@@ -67,7 +67,7 @@ WORKLOADS = {
     "sparse variational GP": (
         sparse_variational_gp,
         (1_165_000, 628_000, 96_500),
-        (143, 245),
+        (152, 245),
         {"cholesky": 2},
     ),
     "Poisson 100 x 100": (poisson, (52_500, 700_000, 300_000), (28, 73), {"dst": 4}),
