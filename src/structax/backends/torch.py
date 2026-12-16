@@ -214,6 +214,21 @@ def _ldexp(x, exponent):
     return _Ldexp.apply(*torch.broadcast_tensors(x, exponent))
 
 
+def _frexp(x):
+    mantissa, exponent = torch.frexp(x)
+    if torch.compiler.is_compiling() and x.dtype == torch.float64:
+        # The compiler for CPUs rejects the integer output of a vectorized frexp. These
+        # are the exponent bits, after a multiplication that makes subnormal numbers normal.
+        small = x.abs() < torch.finfo(x.dtype).tiny
+        bits = (x * torch.where(small, 2.0**54, 1.0)).view(torch.int64)
+        shift = torch.where(small, 1022 + 54, 1022)
+        biased = (bits >> 52) & 2047
+        # An infinite or undefined number has no exponent, and neither has zero.
+        absent = torch.eq(x, 0) | torch.eq(biased, 2047)
+        exponent = torch.where(absent, 0, biased - shift).to(torch.int32)
+    return mantissa, exponent
+
+
 def _matmul(a, b):
     a, b = _promote(a, b)
     if a.ndim == b.ndim == 3 and a.shape[0] == b.shape[0]:
@@ -910,6 +925,28 @@ class _Implicit(torch.autograd.Function):
         return None, None, None, *_FirstDerivative.apply(_pullback, *args)
 
 
+def _compiled_tangent(value, jvp, inputs, flat):
+    """The dual outputs under forward AD in a compiled graph, or None without a tangent.
+
+    Dynamo traces the body of a custom Function without its jvp, so forward AD would
+    differentiate the algorithm instead of using the rule.
+    """
+    if jvp is None:
+        return None
+    pairs = [forward_ad.unpack_dual(x) if _differentiable(x) else (x, None) for x in flat]
+    if all(dx is None for _, dx in pairs):
+        return None
+    primals = [x for x, _ in pairs]
+    results, outputs = _implicit_forward(value, inputs, primals)
+    directions = tuple(torch.zeros_like(x) if dx is None else dx for x, dx in pairs)
+    tangents = _tangent(jvp, inputs, outputs, len(primals), *primals, *results, *directions)
+    duals = [
+        x if dx is None else forward_ad.make_dual(x, dx)
+        for x, dx in zip(results, tangents, strict=True)
+    ]
+    return tree_unflatten(duals, outputs)
+
+
 class _EagerImplicit(_Implicit):
     # A plain compiled caller can resume at the pullback of an eager domain
     # call. Its saved planning context still belongs to eager execution.
@@ -1257,12 +1294,13 @@ class Torch(Backend):
         "div": _floating(torch.true_divide),
         "neg": torch.neg,
         "conj": torch.conj,
-        "frexp": _floating(torch.frexp),
+        "frexp": _floating(_frexp),
         "ldexp": _binary(_floating(_ldexp, positions=(0,))),
-        "component_abs": _floating(partial(component_abs, xp)),
+        "component_abs": _floating(lambda x: component_abs(xp, x.resolve_conj())),
         "sum_squares": _floating(partial(sum_squares, xp)),
         "abs": _floating(torch.abs),
-        "imag": lambda x: x.imag if x.is_complex() else torch.zeros_like(x),
+        # The imaginary part of a conjugate view is a negative view, which vmap rejects.
+        "imag": lambda x: x.resolve_conj().imag if x.is_complex() else torch.zeros_like(x),
         "log": _floating(torch.log),
         "sqrt": _floating(torch.sqrt),
         "cos": _floating(torch.cos),
@@ -1346,6 +1384,9 @@ class Torch(Backend):
         def wrapped(*args):
             leaves, inputs = tree_flatten(args)
             if torch.compiler.is_compiling():
+                dual = _compiled_tangent(value, jvp, inputs, leaves)
+                if dual is not None:
+                    return dual
                 outputs, *results = _Implicit.apply(value, compiled_vjp, inputs, *leaves)
             else:
                 outputs, *results = _EagerImplicit.apply(value, (vjp, jvp, second), inputs, *leaves)

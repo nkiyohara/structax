@@ -1293,3 +1293,134 @@ def test_a_wide_block_has_the_derivatives_of_its_columns(form, complex_input):
     )
     expected = copies * np.asarray(reverse(jnp.asarray(weight), jnp.asarray(x)))
     np.testing.assert_allclose(gradient, expected, rtol=1e-9, atol=1e-6)
+
+
+def _coupled(like, first, second):
+    """A Hermitian direction with D₀₂ = first and D₀₁ = second."""
+    value = np.zeros((4, 4), dtype=like.dtype)
+    value[0, 2], value[0, 1] = first, second
+    return value + value.conj().T
+
+
+@pytest.mark.parametrize("jit", [False, True])
+@pytest.mark.parametrize("complex_input", [False, True])
+@pytest.mark.parametrize("swapped", [False, True])
+@pytest.mark.parametrize("dtype, tiny, large", EXTREME)
+@pytest.mark.parametrize("form", MIXED_FORMS)
+def test_an_oblique_eigenbasis_keeps_the_least_normal_numbers(
+    form, dtype, tiny, large, swapped, complex_input, jit
+):
+    """An entry times 1/√2 leaves the normal range before the other factor returns it.
+
+    With A = [[½, -½], [-½, ½]] ⊕ 2 I and the eigenvalue zero selected, D₂₀ = s and x = t e₀
+    give dP x = -s t e₂ / 4.
+    """
+    dtype = np.result_type(dtype, np.complex64) if complex_input else np.dtype(dtype)
+    two, phase = np.finfo(dtype).dtype.type(2), dtype.type(1j if complex_input else 1)
+    matrix = np.diag([0.5, 0.5, 2, 2]).astype(dtype)
+    matrix[0, 1] = matrix[1, 0] = -0.5
+    options = dict(rank=1, which="smallest")
+    if form in ITERATIONS:
+        start = np.zeros((4, 2), dtype=dtype)
+        start[:2] = np.array([[1, 1], [1, -1]]) / np.sqrt(two)
+        method = stx.LOBPCG() if form == "lobpcg" else stx.Arnoldi()
+        options.update(method=method, start=start, separation=0.5)
+
+    def function(matrix, vectors):
+        a = _hermitian(matrix)
+        a = stx.kron(a, stx.identity(1, dtype=dtype)) if form == "kronecker" else a
+        return stx.compute(stx.spectral_projector(a, **options) @ vectors)
+
+    forward, reverse = _derivative_maps(function, jnp.asarray(matrix), jit)
+    unit, swap = np.eye(4, dtype=dtype), _coupled(matrix, np.conj(phase), 0)
+    first, second = (two**large, two**tiny) if swapped else (two**tiny, two**large)
+    x = jnp.asarray(unit[0] * second)
+    tangent = forward(jnp.asarray(swap * first), x)
+    np.testing.assert_allclose(tangent, -phase * unit[2] / 256, rtol=1e-5)
+    gradient = reverse(jnp.asarray(np.conj(phase) * unit[2] * first), x)
+    np.testing.assert_allclose(_component_pairing(gradient, swap), -1 / 256, rtol=1e-5)
+
+
+@pytest.mark.parametrize("jit", [False, True])
+@pytest.mark.parametrize("complex_input", [False, True])
+@pytest.mark.parametrize(
+    "dtype, gap, large, small", [(np.float32, 12, 120, -100), (np.float64, 40, 995, -900)]
+)
+@pytest.mark.parametrize("form", ITERATIONS)
+def test_an_iteration_resolves_a_small_entry_beside_a_large_one(
+    form, dtype, gap, large, small, complex_input, jit
+):
+    """One right-hand side has the entries L and 1, and an iteration bounds its error in norm.
+
+    With A = diag(0, 2⁻ᵍ, 1, 1), dA₀₁ = L and dA₀₂ = 1, the first row of dP [s e₁, e₂, 0] is
+    [-2ᵍ L s, -1, 0].
+    """
+    dtype = np.result_type(dtype, np.complex64) if complex_input else np.dtype(dtype)
+    two, phase = np.finfo(dtype).dtype.type(2), dtype.type(1j if complex_input else 1)
+    unit = np.eye(4, dtype=dtype)
+    method = stx.LOBPCG() if form == "lobpcg" else stx.Arnoldi()
+    options = dict(method=method, start=unit[:, :2], separation=float(two ** -(gap + 1)))
+
+    def function(matrix, vectors):
+        p = stx.spectral_projector(_hermitian(matrix), rank=1, which="smallest", **options)
+        return stx.compute(p @ vectors)
+
+    point = jnp.asarray(np.diag([0, two**-gap, 1, 1]).astype(dtype))
+    forward, reverse = _derivative_maps(function, point, jit)
+    answer = -(two ** (gap + large + small))
+    x = jnp.asarray(np.stack((unit[1] * two**small, unit[2], 0 * unit[0]), axis=1))
+    tangent = np.asarray(forward(jnp.asarray(_coupled(unit, phase, two**large * phase)), x))
+    np.testing.assert_allclose(tangent[0], np.array([answer, -1, 0]) * phase, rtol=1e-5)
+    weight = np.zeros((4, 3), dtype=dtype)
+    weight[0, :2] = two**large * np.conj(phase), np.conj(phase)
+    gradient = reverse(jnp.asarray(weight), x)
+    for entries, expected in (((0, phase), answer), ((phase, 0), -1)):
+        paired = _component_pairing(gradient, _coupled(unit, *entries))
+        np.testing.assert_allclose(paired, expected, rtol=1e-5)
+
+
+@pytest.mark.parametrize("columns", [3, 1024, 1025, 4097])
+@pytest.mark.parametrize("dtype", [np.complex64, np.complex128])
+@pytest.mark.parametrize("form", ["dense", "kronecker"])
+def test_torch_backward_of_a_complex_block_does_not_depend_on_its_width(form, dtype, columns):
+    """dP e₀ = -D₁₀ e₁, with the cotangent i e₁ of one column."""
+    torch = pytest.importorskip("torch")
+    matrix = torch.tensor(np.diag([0, 1, 2, 2]).astype(dtype), requires_grad=True)
+    a = _hermitian(matrix)
+    a = stx.kron(a, stx.identity(1, dtype=dtype)) if form == "kronecker" else a
+    vectors, weight = (torch.zeros((4, columns), dtype=matrix.dtype) for _ in range(2))
+    vectors[0, 0], weight[1, 0] = 1, 1j
+    y = stx.compute(stx.spectral_projector(a, rank=1, which="smallest") @ vectors)
+    y.backward(weight)
+    gradient = matrix.grad.numpy()
+    # PyTorch pairs a gradient G with dA as Re Σ conj(G) dA. Only D₁₀ + conj(D₀₁) is read.
+    np.testing.assert_allclose(gradient[1, 0] + np.conj(gradient[0, 1]), -1j, rtol=1e-5)
+    gradient[1, 0] = gradient[0, 1] = 0
+    np.testing.assert_allclose(gradient, 0, atol=1e-6)
+
+
+@pytest.mark.parametrize("columns", [1, 2**12])
+def test_torch_compiles_the_derivatives_of_extreme_factors(columns):
+    """dP x = -s t e₁ for D₁₀ = s = 2⁻⁹⁰⁰ and x = t e₀ with t = 2⁹⁰⁰, in both modes."""
+    torch = pytest.importorskip("torch")
+    matrix = torch.diag(torch.tensor([0.0, 1.0, 2.0, 2.0], dtype=torch.float64))
+    swap, vectors = torch.zeros_like(matrix), torch.zeros((4, columns), dtype=matrix.dtype)
+    swap[0, 1] = swap[1, 0] = 2.0**-900
+    vectors[0, 0] = 2.0**900
+
+    def function(matrix):
+        p = stx.spectral_projector(_hermitian(matrix), rank=1, which="smallest")
+        return stx.compute(p @ vectors)
+
+    def forward(matrix, direction):
+        return torch.func.jvp(function, (matrix,), (direction,))[1]
+
+    def reverse(matrix, weight):
+        return torch.func.vjp(function, matrix)[1](weight)[0]
+
+    tangent = torch.compile(forward, backend="eager")(matrix, swap)
+    expected = torch.zeros_like(tangent)
+    expected[1, 0] = -1
+    torch.testing.assert_close(tangent, expected)
+    gradient = torch.compile(reverse, backend="eager")(matrix, 2.0**-900 * expected)
+    torch.testing.assert_close(gradient[0, 1] + gradient[1, 0], torch.ones((), dtype=matrix.dtype))

@@ -65,10 +65,15 @@ from ...rules.forwarding import as_original, forward_query
 from ._common import (
     _action,
     _adjoint,
+    _at_two_scales,
     _binary_exponent,
+    _entered,
     _has_adjoint,
     _hermitian_entries,
-    _products,
+    _on_pair,
+    _ordinary,
+    _pair,
+    _pair_adjoint,
     _rescaled,
     _scale_before_cancellation,
     _scaled,
@@ -501,50 +506,66 @@ def _variation_forms(a):
 def _variation_terms(fixed, varied, spectrum, dtype):
     """dP = Σ L (K ∘ W) R / 2^e with the eigenbasis held, as (terms, e).
 
-    Each K is linear in dA. Each W has the quotients between a selected and an unselected
-    space, formed from eigenvalues scaled to order one. A repeated eigenvalue inside
-    either space has weight zero, so no eigenvector derivative appears. The complement of
-    a thin basis has eigenvalue zero. An L or R of `None` is the identity.
+    Each K is linear in dA and a pair of two scales. Each W has the quotients between a
+    selected and an unselected space, formed from eigenvalues scaled to order one. A repeated
+    eigenvalue inside either space has weight zero, so no eigenvector derivative appears. The
+    complement of a thin basis has eigenvalue zero. An L or R of `None` is the identity.
     """
     u = matrix_array(spectrum.basis, dtype)
+    inward, outward = partial(matmul, _adjoint(u)), partial(matmul, u)
     selected, exponent = spectrum.selected, _binary_exponent(spectrum.values)
     values = _rescaled(spectrum.values, -exponent)
-    image = operator_variation(fixed.operand, varied.operand, u)
-    compressed = _adjoint(u) @ image
+
+    def entered(fixed, varied):
+        columns, exponent = _at_two_scales(fixed, u)
+        return _entered(operator_variation(fixed, varied, columns), exponent)
+
+    image = entered(fixed.operand, varied.operand)
+    compressed = _on_pair(inward, image)
     quotients = _quotients(values[:, None], selected[:, None], values, selected)
     terms = [(u, compressed, quotients, _adjoint(u))]
     if spectrum.thin:
         null = _quotients(values, selected, values * 0, spectrum.null)
-        adjoint_image = operator_variation(fixed.operand.H, varied.operand.H, u)
-        inner = adjoint_image - u @ (_adjoint(u) @ adjoint_image)
-        terms.append((None, image - u @ compressed, null[None, :], _adjoint(u)))
-        terms.append((u, _adjoint(inner), null[:, None], None))
+        adjoint_image = entered(fixed.operand.H, varied.operand.H)
+        inner = adjoint_image - _on_pair(outward, _on_pair(inward, adjoint_image))
+        outer = image - _on_pair(outward, compressed)
+        terms.append((None, outer, null[None, :], _adjoint(u)))
+        terms.append((u, _pair_adjoint(inner), null[:, None], None))
     return terms, exponent
 
 
 def _variation_action(terms, exponent, vectors):
     """Σ L (K ∘ W) R X / 2^e, with a separate exponent for each component of R X."""
-    total = None
+    vectors, total = _scaled(vectors), None
     for left, k, weights, right in terms:
-        inner = (
-            _scaled(vectors) if right is None else _scaled_image(partial(matmul, right), vectors)
-        )
+        inner = vectors if right is None else _scaled_image(partial(matmul, right), vectors)
         image = _weighted_product(k, inner, -exponent, weights)
-        image = image if left is None else left @ image
+        image = image if left is None else _on_pair(partial(matmul, left), image)
         total = image if total is None else total + image
-    return total
+    return _ordinary(total)
 
 
 def _variation_factors(terms, exponent):
     """The factors of dP = L R with the inner dimensions of the terms side by side."""
     lefts, rights = [], []
     for left, k, weights, right in terms:
-        core = _products(k, _scaled(weights), -exponent)
+        shape = tuple(map(int, k.shape[1:]))
+        size = shape[0] * shape[1]
+        one = _scaled(kernels.ones((1, 1), dtype=weights.dtype))
+        weights = kernels.broadcast_to(weights, shape=shape)
+        # Every entry is a product with one term.
+        core = _weighted_product(
+            kernels.reshape(k, shape=(2, size, 1)),
+            one,
+            -exponent[None, None],
+            kernels.reshape(weights, shape=(size, 1)),
+        )
+        core = kernels.reshape(core, shape=(2, *shape))
         if right is None:
             lefts.append(left)
-            rights.append(core)
+            rights.append(_ordinary(core))
         else:
-            lefts.append(core if left is None else left @ core)
+            lefts.append(_ordinary(core if left is None else _on_pair(partial(matmul, left), core)))
             rights.append(right)
     return kernels.concatenate(lefts, axis=1), kernels.concatenate(rights, axis=0)
 
@@ -558,32 +579,42 @@ def _variation_trace(terms, exponent, rest):
         elif right is None:
             inner = _scaled(_action(rest, left))
         else:
-            inner = _scaled_image(partial(matmul, right), _action(rest, left))
-        inner = tuple((phase, unit.T, power.T) for phase, unit, power in inner)
-        value = kernels.sum(_products(k, inner, -exponent, weights))
+            inner = _scaled_image(partial(matmul, right), _scaled(_action(rest, left)))
+        shape = tuple(map(int, k.shape[1:]))
+        size = shape[0] * shape[1]
+        weights = kernels.reshape(kernels.broadcast_to(weights, shape=shape), shape=(1, size))
+        inner = tuple(
+            (phase, *(kernels.reshape(part.T, shape=(size, 1)) for part in parts))
+            for phase, *parts in inner
+        )
+        # The trace of a product is the product of a row and a column of entries.
+        k = kernels.reshape(k, shape=(2, 1, size))
+        value = _weighted_product(k, inner, -exponent, weights)
         total = value if total is None else total + value
-    return total
+    return _ordinary(total)[0, 0]
 
 
 def _structured_variation_action(fixed, varied, spectrum, vectors):
     """The action of dP through actions of the eigenbasis, one row of K at a time."""
     basis, selected = spectrum.basis, spectrum.selected
-    exponent = _binary_exponent(spectrum.values)
-    values = _rescaled(spectrum.values, -exponent)
+    inward, outward = partial(_action, basis.H), partial(_action, basis)
+    size = _binary_exponent(spectrum.values)
+    values = _rescaled(spectrum.values, -size)
     n = int(values.shape[0])
-    coordinates = _scaled_image(partial(_action, basis.H), vectors)
+    coordinates = _scaled_image(inward, _scaled(vectors))
 
     def row(i):
-        column = _action(basis, kernels.one_hot(i, n=n, dtype=basis.dtype or values.dtype))
-        change = _action(basis.H, operator_variation(fixed.operand.H, varied.operand.H, column))
+        column = outward(kernels.one_hot(i, n=n, dtype=basis.dtype or values.dtype))
+        columns, exponent = _at_two_scales(fixed.operand.H, column[:, None])
+        change = operator_variation(fixed.operand.H, varied.operand.H, columns)
         quotients = _quotients(
             kernels.gather(values, i), kernels.gather(selected, i), values, selected
         )
-        entries = kernels.conj(change)[None, :]
-        return _weighted_product(entries, coordinates, -exponent, quotients[None, :], copies=n)[0]
+        entries = _pair_adjoint(_on_pair(inward, _entered(change, exponent)))
+        return _weighted_product(entries, coordinates, -size, quotients[None, :])[:, 0]
 
     rows = kernels.map(row, kernels.arange(n=n), count=n, column_loop=True)
-    return _action(basis, rows)
+    return _ordinary(_on_pair(outward, _pair(rows[:, 0], rows[:, 1])))
 
 
 def _stored_basis(spectrum):
