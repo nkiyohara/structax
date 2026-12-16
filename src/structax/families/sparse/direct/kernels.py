@@ -3,7 +3,20 @@
 from math import prod
 
 from .... import kernels as k
+from ....backends.sparse_schedule import elimination_levels, substitution_levels
+from ....kernels.declare import target_backend
 from ....kernels.library import Kernels
+
+# Estimates for level-batched kernels, in the multiply-add units of the elementwise
+# class. `benchmarks/sparse_levels.py` fits them to measured sweeps on one CPU thread.
+_ELIMINATION_FLOPS = 17
+_SELECTION_FLOPS = 8
+_VARIATION_FLOPS = 32
+_ELIMINATION_DISPATCHES = 80
+_LU_DISPATCHES = 126
+_SELECTION_DISPATCHES = 30
+_VARIATION_DISPATCHES = 80
+_SUBSTITUTION_DISPATCHES = 4
 
 
 @k.kernel(
@@ -20,19 +33,64 @@ def _indices(positions, like):
     return _sparse_indices(like, positions=tuple(positions))
 
 
+def _elimination_indices(rows, ptr, like):
+    """The row and pointer vectors of a filled pattern, and the options that go with them.
+
+    A backend that batches elimination levels reads its indices from a static schedule.
+    It receives empty vectors, so neither form pays for the other.
+    """
+    if target_backend(like).batches_elimination_levels:
+        return _indices((), like), _indices((), like), {"schedule": elimination_levels(rows, ptr)}
+    return _indices(rows, like), _indices(ptr, like), {}
+
+
+def _substitution_indices(rows, cols, ptr, reverse_slots, reverse_ptr, like, *, lower):
+    """The index vectors of a triangular solve, or empty ones and a level schedule."""
+    vectors = rows, cols, ptr, reverse_slots, reverse_ptr
+    options = {}
+    if target_backend(like).batches_elimination_levels:
+        options = {"schedule": substitution_levels(cols, ptr, lower)}
+        vectors = ((),) * 5
+    return tuple(_indices(v, like) for v in vectors), options
+
+
+def _schedule_entries(schedule, *, fronts=1):
+    return 0 if schedule is None else schedule.workspace(fronts=fronts)
+
+
+def _level_depth(dispatches, schedule, *, default=1):
+    """Array operations issued in sequence. A scalar recurrence runs as one operation."""
+    return default if schedule is None else dispatches * len(schedule.layout.steps)
+
+
+def _elimination_flops(values, rows, ptr, upper, *, kind, work, depth, schedule=None):
+    if schedule is None:
+        return 8 * values.shape[0] + (8 + 3 * depth) * work * (2 if kind == "lu" else 1)
+    # The pivot test sweeps over the fronts once more for each factor.
+    sweeps = 3 if kind == "lu" else 2
+    return _ELIMINATION_FLOPS * sweeps * schedule.front_entries + 60 * (
+        values.shape[0] + upper.shape[0]
+    )
+
+
 @k.kernel(
-    result=lambda values, rows, ptr, upper, *, kind, work, depth: (
+    result=lambda values, rows, ptr, upper, **_: (
         (values.shape, values.dtype),
         (upper.shape, upper.dtype),
         ((), "bool"),
     ),
-    flops=lambda values, rows, ptr, upper, *, kind, work, depth: (
-        8 * values.shape[0] + (8 + 3 * depth) * work * (2 if kind == "lu" else 1)
+    flops=_elimination_flops,
+    memory=lambda values, rows, ptr, upper, *, kind, work, depth, schedule=None: (
+        2 * (values.shape[0] + upper.shape[0])
+        + 1
+        + (0 if schedule is None else schedule.workspace() + schedule.pivot_entries)
     ),
-    memory=lambda values, rows, ptr, upper, **_: 2 * (values.shape[0] + upper.shape[0]) + 1,
+    depth=lambda values, rows, ptr, upper, *, kind, work, depth, schedule=None: _level_depth(
+        _LU_DISPATCHES if kind == "lu" else _ELIMINATION_DISPATCHES, schedule
+    ),
     kind="factorization",
 )
-def _sparse_eliminate(values, rows, ptr, upper, *, kind, work, depth):
+def _sparse_eliminate(values, rows, ptr, upper, *, kind, work, depth, schedule=None):
     """Eliminate inside a filled CSC envelope, with a transposed upper half for LU."""
 
 
@@ -41,24 +99,50 @@ def _sparse_eliminate(values, rows, ptr, upper, *, kind, work, depth):
     flops=lambda values, vector, *indices, **_: (
         4 * prod(vector.shape) + (3 * prod(vector.shape[1:]) + 2) * values.shape[0]
     ),
-    memory=lambda values, vector, *indices, **_: 2 * prod(vector.shape) + 1,
+    memory=lambda values, vector, *indices, lower, unit, schedule=None: (
+        2 * prod(vector.shape) + 1 + (0 if schedule is None else schedule.index_entries)
+    ),
+    depth=lambda values, vector, *indices, lower, unit, schedule=None: (
+        1 if schedule is None else _SUBSTITUTION_DISPATCHES * len(schedule.layout[1])
+    ),
 )
 def _sparse_substitute(
-    values, vector, rows, cols, ptr, pivots, reverse_slots, reverse_ptr, *, lower, unit
+    values,
+    vector,
+    rows,
+    cols,
+    ptr,
+    pivots,
+    reverse_slots,
+    reverse_ptr,
+    *,
+    lower,
+    unit,
+    schedule=None,
 ):
     """Forward or backward substitution over packed sparse rows."""
 
 
+def _selected_flops(lower, upper, rows, ptr, *, kind, unit, work, depth, schedule=None):
+    if schedule is None:
+        return (16 + 6 * depth) * work * (2 if kind == "lu" else 1) + 8 * lower.shape[0]
+    return _SELECTION_FLOPS * schedule.front_entries + 8 * (lower.shape[0] + upper.shape[0])
+
+
 @k.kernel(
-    result=lambda lower, upper, rows, ptr, *, kind, unit, work, depth: (
+    result=lambda lower, upper, rows, ptr, *, kind, **_: (
         (lower.shape, lower.dtype),
         ((lower.shape[0] if kind == "lu" else 0,), lower.dtype),
     ),
-    flops=lambda lower, upper, rows, ptr, *, kind, unit, work, depth: (
-        (16 + 6 * depth) * work * (2 if kind == "lu" else 1) + 8 * lower.shape[0]
+    flops=_selected_flops,
+    memory=lambda lower, upper, rows, ptr, *, kind, unit, work, depth, schedule=None: (
+        lower.shape[0] * (2 if kind == "lu" else 1) + _schedule_entries(schedule)
+    ),
+    depth=lambda lower, upper, rows, ptr, *, kind, unit, work, depth, schedule=None: _level_depth(
+        _SELECTION_DISPATCHES, schedule, default=int(lower.shape[0] != 0)
     ),
 )
-def _sparse_selected(lower, upper, rows, ptr, *, kind, unit, work, depth):
+def _sparse_selected(lower, upper, rows, ptr, *, kind, unit, work, depth, schedule=None):
     """Compute inverse entries on the filled factor pattern in reverse order."""
 
 
@@ -66,22 +150,35 @@ def _selected_variation_result(lower, upper, inverse, below, above, rows, ptr, *
     return (below.shape, below.dtype), (above.shape, above.dtype)
 
 
-def _selected_variation_work(lower, upper, inverse, below, above, rows, ptr, *, work, depth, **_):
+def _selected_variation_work(
+    lower, upper, inverse, below, above, rows, ptr, *, work, depth, schedule=None, **_
+):
     # Both sweeps visit every pair of later neighbors once, as elimination does.
-    return (40 + 8 * depth) * work + 16 * lower.shape[0]
+    if schedule is None:
+        return (40 + 8 * depth) * work + 16 * lower.shape[0]
+    return _VARIATION_FLOPS * schedule.front_entries + 16 * lower.shape[0]
 
 
-def _selected_variation_memory(lower, upper, inverse, below, above, rows, ptr, **_):
-    return 4 * below.shape[0]
+def _selected_variation_memory(
+    lower, upper, inverse, below, above, rows, ptr, *, schedule=None, **_
+):
+    return 4 * below.shape[0] + _schedule_entries(schedule, fronts=2)
+
+
+def _selected_variation_depth(
+    lower, upper, inverse, below, above, rows, ptr, *, schedule=None, **_
+):
+    return _level_depth(_VARIATION_DISPATCHES, schedule, default=int(lower.shape[0] != 0))
 
 
 @k.kernel(
     result=_selected_variation_result,
     flops=_selected_variation_work,
     memory=_selected_variation_memory,
+    depth=_selected_variation_depth,
 )
 def _sparse_selected_tangent(
-    lower, upper, inverse, below, above, rows, ptr, *, kind, unit, work, depth
+    lower, upper, inverse, below, above, rows, ptr, *, kind, unit, work, depth, schedule=None
 ):
     """Linearize Hermitian elimination and selected inversion on the filled pattern."""
 
@@ -90,9 +187,10 @@ def _sparse_selected_tangent(
     result=_selected_variation_result,
     flops=_selected_variation_work,
     memory=_selected_variation_memory,
+    depth=_selected_variation_depth,
 )
 def _sparse_selected_adjoint(
-    lower, upper, inverse, below, above, rows, ptr, *, kind, unit, work, depth
+    lower, upper, inverse, below, above, rows, ptr, *, kind, unit, work, depth, schedule=None
 ):
     """Transpose the linearized elimination and selected inversion on the filled pattern."""
 
