@@ -8435,6 +8435,10 @@ exact rational arithmetic.</p>
 <td>The exact bounds for one solve column or one diagonal product</td>
 </tr>
 <tr>
+<td><a href="#structax.interop.lean.SolveErrors"><code>SolveErrors</code></a></td>
+<td>Both sides of the residual, forward error and backward error of one column of a solve with a <a href="../../concepts/lean-proofs/#bounding-the-errors-of-a-woodbury-solve">positive diagonal plus a Gram</a></td>
+</tr>
+<tr>
 <td><a href="#structax.interop.lean.Enclosure"><code>Enclosure</code></a></td>
 <td>One quantity of a bound: its exact value, lower bound and upper bound, apart from the threshold of a test</td>
 </tr>
@@ -8507,7 +8511,7 @@ whose selected outputs meet the contracts above.</p>
 <tbody>
 <tr>
 <td><a href="#structax.interop.lean.plan"><code>plan</code></a><code>(query, *, lean_root, outputs=None, require="bound", ...)</code></td>
-<td>Select a program under a forward proof requirement. Woodbury queries and Kronecker pencils need <code>require="exact"</code></td>
+<td>Select a program under a forward proof requirement. Woodbury queries and Kronecker pencils need <code>require="exact"</code>, except a single solve with a positive diagonal plus <code>low_rank(U)</code></td>
 </tr>
 <tr>
 <td><a href="#structax.interop.lean.VerifiedPlan"><code>VerifiedPlan</code></a></td>
@@ -8553,10 +8557,11 @@ evidence, each with its own scope.</p>
    selects one. Both have Lean prove, before execution, that the final program computes
    each requested output of the query in exact arithmetic. Later calls run that frozen
    program.</li>
-<li>Conditional runtime error bounds. For diagonal solves and products, <code>Checked.run</code>
-   evaluates, in exact rational arithmetic on the inputs and outputs of one call, the
-   premises of an implication that Lean proved before execution. It returns a bound for
-   each successful column or product of that call.</li>
+<li>Conditional runtime error bounds. For diagonal solves and products, and for a solve of
+   a positive diagonal plus <code>low_rank(U)</code>, <code>Checked.run</code> evaluates, in exact rational
+   arithmetic on the inputs and outputs of one call, the premises of an implication that
+   Lean proved before execution. It returns a bound for each successful column or product
+   of that call.</li>
 </ol>
 <p><code>check</code> and <code>plan</code> require the third kind unless the caller passes <code>require="exact"</code>.
 <code>Checked.guarantees</code> says what a checked program can establish, and <code>VerifiedRun.bounds</code>
@@ -8569,8 +8574,8 @@ with its statement and literature reference, and its answer is guarded at run ti
 the residual and status checks that <code>Result.status</code> reports.</p>
 <p><code>Budget</code> derives norm, stability and error evidence for composite matrices from the
 evidence of their parts, and encloses the errors of a returned solution from both sides.
-It evaluates theorems of the Lean library on arrays. It binds no program and satisfies no
-request of <code>check</code> or <code>plan</code>.</p>
+It evaluates theorems of the Lean library on arrays. A budget that you build binds no program
+and satisfies no request of <code>check</code> or <code>plan</code>.</p>
 <p><code>DyadicCertificate</code> checks bounds on residuals, solution errors and the smallest eigenvalue
 in integer arithmetic on the bits of stored arrays. Lean proves the check sound. For a small
 instance <code>DyadicCertificate.replay</code> has the Lean kernel evaluate it again, which gives a
@@ -8680,9 +8685,11 @@ the source.</p>
     <div class="doc doc-contents first">
 
         <p>Have Lean check the program of an existing NumPy plan, then run only that program.</p>
-<p>The checker is chosen from the query. Real diagonal solves and products have
-exact agreement and a conditional error bound. Dense actions, a low-rank
-update solve, that solve with its logdet, a 2 × 2 block solve, and a product or
+<p>The checker is chosen from the query and <code>require</code>. Real diagonal solves and
+products have exact agreement and a conditional error bound. So does one solve of
+a positive diagonal plus <code>low_rank(U)</code>, where each successful column gets both sides
+of its errors as a <code>SolveErrors</code>. Dense actions, a solve with any other low-rank
+update, a low-rank solve with its logdet, a 2 × 2 block solve, and a product or
 definite solve with a two-term Kronecker pencil have exact agreement only.</p>
 <p>Only <code>checks="full"</code> is supported. Fast checks raise <code>Unsupported</code>.</p>
 <p><code>require="bound"</code> needs a bound for every requested output and raises
@@ -10593,11 +10600,14 @@ Different fields can denote equal numbers.</p>
     <div class="doc doc-contents first">
 
         <p>Choose a minimum-cost program satisfying a checked contract for the selected outputs.</p>
-<p>Supply a single query or a flat tuple. Three kinds of NumPy query are supported.</p>
+<p>Supply a single query or a flat tuple. Four kinds of NumPy query are supported.</p>
 <ul>
 <li>Real diagonal solves with a matrix RHS and main diagonals of products of diagonal
   factors and their inverses, in any combination. A solve coefficient may be a
   product of plain diagonal factors. These have an error bound.</li>
+<li>One real solve of a diagonal plus <code>low_rank(U)</code> with a matrix RHS. A positive
+  diagonal gives an error bound, evaluated against the original system without
+  forming <code>U @ U.T</code>.</li>
 <li>One real solve of a diagonal plus a low-rank update with a matrix RHS, or that solve
   with the logdet of the same coefficient, in either order. These have exact
   agreement only, so pass <code>require="exact"</code>. One proof covers the whole tuple. A
@@ -10673,7 +10683,7 @@ certified.</p>
 <p><code>outputs</code> lists the certified roots in query order. <code>report</code> describes the
 policies tried, their prices and offline checker time. <code>rational_entries</code> counts
 the selected program's solve entries and distinct product witnesses, and is zero
-for the queries without an error bound to evaluate.
+for a contract of exact agreement alone, which has no error bound to evaluate.
 Arbitrary-precision verification is separate from numerical kernel costs.
 The other members follow <code>Checked</code>.</p>
 
@@ -10769,22 +10779,33 @@ The other members follow <code>Checked</code>.</p>
       dataclass
    (structax.result.Result)" href="../planning/#structax.Result">Result</a></span><span class="p">[</span><span class="n"><span title="typing.Any">Any</span></span><span class="p">],</span> <span class="o">...</span><span class="p">],</span>
 <a id="__codelineno-0-3" name="__codelineno-0-3" href="#__codelineno-0-3"></a>    <span class="n">bounds</span><span class="p">:</span> <span class="n"><span title="tuple">tuple</span></span><span class="p">[</span>
-<a id="__codelineno-0-4" name="__codelineno-0-4" href="#__codelineno-0-4"></a>        <span class="n"><span title="tuple">tuple</span></span><span class="p">[</span><span class="n"><a class="autorefs autorefs-internal" title="            ColumnBounds
+<a id="__codelineno-0-4" name="__codelineno-0-4" href="#__codelineno-0-4"></a>        <span class="n"><span title="tuple">tuple</span></span><span class="p">[</span>
+<a id="__codelineno-0-5" name="__codelineno-0-5" href="#__codelineno-0-5"></a>            <span class="n"><a class="autorefs autorefs-internal" title="            ColumnBounds
 
 
   
       dataclass
-   (structax.interop.lean._bounds.ColumnBounds)" href="./#structax.interop.lean.ColumnBounds">ColumnBounds</a></span> <span class="o">|</span> <span class="n"><a class="autorefs autorefs-internal" title="            ProductBound
+   (structax.interop.lean._bounds.ColumnBounds)" href="./#structax.interop.lean.ColumnBounds">ColumnBounds</a></span>
+<a id="__codelineno-0-6" name="__codelineno-0-6" href="#__codelineno-0-6"></a>            <span class="o">|</span> <span class="n"><a class="autorefs autorefs-internal" title="            ProductBound
 
 
   
       dataclass
-   (structax.interop.lean._bounds.ProductBound)" href="./#structax.interop.lean.ProductBound">ProductBound</a></span> <span class="o">|</span> <span class="kc">None</span><span class="p">,</span> <span class="o">...</span><span class="p">]</span>
-<a id="__codelineno-0-5" name="__codelineno-0-5" href="#__codelineno-0-5"></a>        <span class="o">|</span> <span class="kc">None</span><span class="p">,</span>
-<a id="__codelineno-0-6" name="__codelineno-0-6" href="#__codelineno-0-6"></a>        <span class="o">...</span><span class="p">,</span>
-<a id="__codelineno-0-7" name="__codelineno-0-7" href="#__codelineno-0-7"></a>    <span class="p">],</span>
-<a id="__codelineno-0-8" name="__codelineno-0-8" href="#__codelineno-0-8"></a>    <span class="n">fingerprint</span><span class="p">:</span> <span class="n"><span title="str">str</span></span><span class="p">,</span>
-<a id="__codelineno-0-9" name="__codelineno-0-9" href="#__codelineno-0-9"></a><span class="p">)</span>
+   (structax.interop.lean._bounds.ProductBound)" href="./#structax.interop.lean.ProductBound">ProductBound</a></span>
+<a id="__codelineno-0-7" name="__codelineno-0-7" href="#__codelineno-0-7"></a>            <span class="o">|</span> <span class="n"><a class="autorefs autorefs-internal" title="            SolveErrors
+
+
+  
+      dataclass
+   (structax.interop.lean._budgets.SolveErrors)" href="./#structax.interop.lean.SolveErrors">SolveErrors</a></span>
+<a id="__codelineno-0-8" name="__codelineno-0-8" href="#__codelineno-0-8"></a>            <span class="o">|</span> <span class="kc">None</span><span class="p">,</span>
+<a id="__codelineno-0-9" name="__codelineno-0-9" href="#__codelineno-0-9"></a>            <span class="o">...</span><span class="p">,</span>
+<a id="__codelineno-0-10" name="__codelineno-0-10" href="#__codelineno-0-10"></a>        <span class="p">]</span>
+<a id="__codelineno-0-11" name="__codelineno-0-11" href="#__codelineno-0-11"></a>        <span class="o">|</span> <span class="kc">None</span><span class="p">,</span>
+<a id="__codelineno-0-12" name="__codelineno-0-12" href="#__codelineno-0-12"></a>        <span class="o">...</span><span class="p">,</span>
+<a id="__codelineno-0-13" name="__codelineno-0-13" href="#__codelineno-0-13"></a>    <span class="p">],</span>
+<a id="__codelineno-0-14" name="__codelineno-0-14" href="#__codelineno-0-14"></a>    <span class="n">fingerprint</span><span class="p">:</span> <span class="n"><span title="str">str</span></span><span class="p">,</span>
+<a id="__codelineno-0-15" name="__codelineno-0-15" href="#__codelineno-0-15"></a><span class="p">)</span>
 </code></pre></div>
 
     <div class="doc doc-contents first">
@@ -10793,7 +10814,8 @@ The other members follow <code>Checked</code>.</p>
 
         <p>Results and independently checked bounds from one execution.</p>
 <p>Both tuples follow query order, including for a single root. An unselected
-output has no bounds. A solve has one entry per RHS column.
+output has no bounds. A solve has one entry per RHS column, a <code>ColumnBounds</code> for a
+diagonal coefficient and a <code>SolveErrors</code> for a positive diagonal plus a Gram.
 A diagonal product has one entry for its entire vector. A failed status
 always has None in the corresponding entry. The fingerprint identifies the checked
 program. The evidence describes the returned arrays before user mutation.
