@@ -21,6 +21,7 @@ from ...checks import solve_tolerance
 from ...errors import Unsupported
 from ...ir import Output, Program, Value, run
 from ...ir.layout import InputLayout, InputSlot
+from ...kernels import Poly
 from ...operators import Banded, Dense, Inverse
 from ...properties import positive_definite
 from ...queries import Apply
@@ -120,6 +121,7 @@ def _system(layout: InputLayout) -> _System:
     b, slots = q.vector, checked_slots(layout)
     if (
         type(b) is not InputSlot
+        or any(not isinstance(s.dtype, np.dtype) for s in slots)
         or b.dtype not in (np.dtype("float32"), np.dtype("float64"))
         or len(b.shape) != 2
         or min(b.shape) <= 0
@@ -146,8 +148,30 @@ def _system(layout: InputLayout) -> _System:
 _METRICS = ("backward_error", "residual_norm", "rhs_norm")
 
 
-def _describes(value: object, shape: tuple[int, ...], *dtypes: object) -> bool:
-    return type(value) is Value and _shape(value) == shape and value.dtype in dtypes
+def _describes(value: object, shape: tuple[int, ...], dtype: np.dtype) -> bool:
+    """Compare stored sizes and dtypes. `int(6.5)` is 6, and None equals float64 in NumPy."""
+    if type(value) is not Value or type(value.shape) is not tuple:
+        return False
+    sizes = tuple(size.value if type(size) is Poly else size for size in value.shape)
+    return (
+        all(type(size) is int for size in sizes)
+        and sizes == shape
+        and isinstance(value.dtype, np.dtype)
+        and value.dtype == dtype
+    )
+
+
+def _readable(record: object) -> bool:
+    """Whether `Output.leaves` can list the values of a record."""
+    return (
+        type(record) is Output
+        and type(record.diagnostics) is tuple
+        and all(
+            type(entry) is tuple and len(entry) == 2 and type(entry[0]) is str
+            for entry in record.diagnostics
+        )
+        and all(type(value) is Value for value in record.leaves())
+    )
 
 
 def _validate_records(layout: InputLayout, program: Program) -> None:
@@ -156,23 +180,27 @@ def _validate_records(layout: InputLayout, program: Program) -> None:
     The statement is about the query alone, so no proof would notice such a record.
     """
     slots, b = checked_slots(layout), _system(layout).rhs
-    if len(program.inputs) != len(slots) or not all(
-        _describes(value, slot.shape, slot.dtype)
-        for slot, value in zip(slots, program.inputs, strict=True)
+    if (
+        type(program.inputs) is not tuple
+        or len(program.inputs) != len(slots)
+        or not all(
+            _describes(value, slot.shape, slot.dtype)
+            for slot, value in zip(slots, program.inputs, strict=True)
+        )
     ):
         raise Unsupported("The inputs of the checked program differ from those of the query")
     defined = {*program.inputs, *(value for ins in program.body for value in ins.outputs)}
     # Records past the first hold shared factors.
-    if not program.results or any(
-        type(record) is not Output or not defined.issuperset(record.leaves())
-        for record in program.results
+    if (
+        type(program.results) is not tuple
+        or not program.results
+        or not all(_readable(r) and defined.issuperset(r.leaves()) for r in program.results)
     ):
         raise Unsupported("The checked program lacks a result or returns an undefined value")
     record, columns = program.results[0], b.shape[1:]
     if (
         not _describes(record.value, b.shape, b.dtype)
         or not _describes(record.status, columns, np.dtype("int32"))
-        or any(type(name) is not str for name, _ in record.diagnostics)
         or tuple(name for name, _ in record.diagnostics) != _METRICS
         or not all(_describes(metric, columns, b.dtype) for _, metric in record.diagnostics)
     ):
