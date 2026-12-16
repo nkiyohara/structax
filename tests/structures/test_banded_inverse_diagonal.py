@@ -536,7 +536,8 @@ def test_torch_reverse_derivatives_keep_the_scale_of_the_band(name, scale):
     dtype = getattr(torch, name)
     with stx.use_backend("torch"):
         t = torch.zeros(1, dtype=dtype, requires_grad=True)
-        bands = [scale * t, scale * torch.ones(2, dtype=dtype), torch.tensor([0.008 * scale]).to(t)]
+        ones = torch.ones(2, dtype=dtype)
+        bands = [scale * t, scale * ones, 0.008 * scale * ones[:1]]
         stx.compute(stx.trace(stx.inv(stx.banded(bands, (-1, 0, 1)))), limits=LIMITS).backward()
     np.testing.assert_allclose(t.grad.numpy() * scale, 0.016, rtol=1e-5)
 
