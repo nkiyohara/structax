@@ -481,3 +481,38 @@ def test_gradient_with_one_zero_cotangent(scale):
     (actual,) = jax.vjp(f, c)[1](jnp.asarray([0, scale**2], jnp.float32))
     (expected,) = jax.vjp(f, unit)[1](jnp.array([0.0, 1.0]))
     np.testing.assert_allclose(actual, expected, rtol=0, atol=2e-5 * np.max(np.abs(expected)))
+
+
+@pytest.mark.parametrize("compiled", (False, True))
+@pytest.mark.parametrize("complex_data", (False, True))
+@pytest.mark.parametrize(
+    "scale,dtype,seeds,columns",
+    (
+        (1e-18, "f4", (1.0, -1.0, 1e-36), (0, 0, 2)),
+        (1e-150, "f8", (1.0, -1.0, 1e-300), (0, 0, 2)),
+        (1e-8, "f4", (1e22, 0.0, 1e-17), (0, 1, 2)),
+        (1.0, "f4", (1e36, 0.0, 1e-30), (0, 1, 2)),
+        (1e18, "f4", (1e36, 0.0, 10.0), (0, 1, 2)),
+        (1e150, "f8", (1e300, 0.0, 10.0), (0, 1, 2)),
+        (1e18, "f4", (1e-2, 0.0, 1.0), (0, 1, 2)),
+    ),
+)
+def test_a_large_cotangent_keeps_a_small_one(scale, dtype, seeds, columns, complex_data, compiled):
+    """For t I, the entry (0, k) of the inverse has derivative -1/t² along lag k and none
+    along the others. The gradient at lag 2 then depends on the last seed alone."""
+    stored = np.result_type(dtype, 1j) if complex_data else np.dtype(dtype)
+    c = jnp.asarray((scale * np.eye(8)[0]).astype(stored))
+
+    def f(c):
+        rows = np.zeros(3, int)
+        return stx.compute(stx.entries(stx.inv(stx.toeplitz(c, PD)), rows, np.array(columns)))
+
+    def gradient(c, w):
+        return jax.vjp(f, c)[1](w)[0]
+
+    w = jnp.asarray(np.array(seeds).astype(stored))
+    actual = (jax.jit(gradient) if compiled else gradient)(c, w)
+    np.testing.assert_allclose(actual[2], -seeds[2] / scale / scale, rtol=1e-5)
+    direction = jnp.asarray((scale * np.eye(8)[2]).astype(stored))
+    forward = jax.jvp(f, (c,), (direction,))[1]
+    np.testing.assert_allclose(forward[2], -1 / scale, rtol=1e-6)

@@ -6,7 +6,10 @@ and read in either direction."""
 from dataclasses import replace
 from functools import reduce
 
+import numpy as np
+
 from .. import kernels
+from ..backends import canonical_dtype
 from ..checks import gap_tolerance, midpoint_tolerance, pivot_tolerance
 from ..errors import Unsupported
 from ..ir import ask, guard, require
@@ -466,12 +469,13 @@ def _largest(*values):
 def balanced_pullback(query, cotangent, scalar_of):
     """The scalar of a pullback through a Toeplitz inverse, with its sums kept in range.
 
-    The cotangent of T adds products of the cotangent w and two actions of T⁻¹, so each term
-    has size |w|/|T|², with |·| the largest entry. Terms can leave the floating-point range
-    although the sum does not. The scalar is bilinear in T and w, so w is replaced by
-    (w/|w|)·|T|, and the stored entries of T take the factor |w|/|T|. The pullback reaches
-    the entries last. It then adds terms of size 1/|T| and only their sums take the factor,
-    which is representable whenever |w|/|T|² is, since it lies between that and |w|."""
+    The cotangent w meets two actions of T⁻¹, so it passes through the sizes |w|, |w|/|T|
+    and |w|/|T|², with |·| the largest entry. The last is the size of the gradient, whose
+    sums then have terms too small to represent when it is near the underflow limit.
+    The scalar is bilinear in T and w, so w takes a factor q² and the stored entries of T,
+    which the pullback reaches last, take 1/q². Here q² is as large as the first and last
+    sizes allow. It is below one only to bring a large w down when |T| is above one too.
+    Otherwise a large entry of w would push a small one, with its own gradient, to zero."""
     a = query.operator
     if not isinstance(a, Inverse) or not isinstance(a.operand, Toeplitz):
         return scalar_of(cotangent)
@@ -479,14 +483,20 @@ def balanced_pullback(query, cotangent, scalar_of):
         return scalar_of(cotangent)
     t = a.operand
     size = _largest(t.column) if t.row is None else _largest(t.column, t.row)
-    seed = _largest(cotangent)
-    scalar = scalar_of(cotangent / seed * size)
-    factor = seed / size
+    largest = float(np.finfo(canonical_dtype(size.dtype)).max)
+    # |w| q² stays below largest^0.95 and |w| q²/|T|² below largest^0.5. The second leaves
+    # more room, since the conditioning of T enters it twice.
+    first, last = largest**0.475, largest**0.25 * size
+    room = kernels.where(last < first, last, first) / kernels.sqrt(_largest(cotangent))
+    root = kernels.maximum(room, kernels.where(size > 1, 1 / size, 1))
+    # One root at a time, every intermediate lies between the two ends.
+    scalar = scalar_of(cotangent * root * root)
+    inverse = 1 / root
 
     def balanced(operator):
         varied = operator.operand
-        row = None if varied.row is None else varied.row * factor
-        varied = replace(varied, column=varied.column * factor, row=row)
+        row = None if varied.row is None else varied.row * inverse * inverse
+        varied = replace(varied, column=varied.column * inverse * inverse, row=row)
         return scalar(replace(operator, operand=varied))
 
     return balanced
