@@ -1067,6 +1067,7 @@ OPTIONAL_MODULES = {
     "structax.backends.torch_implicit": "torch",
     "structax.backends.torch_lapack": "torch",
     "structax.backends.torch_loops": "torch",
+    "structax.backends.torch_sparse": "torch",
     "structax.interop.equinox": "equinox",
     "structax.interop.flax": "flax",
     "structax.interop.lineax": "lineax",
