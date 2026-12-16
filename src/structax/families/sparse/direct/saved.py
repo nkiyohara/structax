@@ -3,17 +3,22 @@
 A checkpoint stores level schedules, factor patterns and orderings next to the sparse
 operators they came from. Running a plan compares only the query with its saved
 structure, so a schedule for another pattern would give a wrong answer. Repeat the
-symbolic analysis and compare. This builds no layout and no index table.
+symbolic analysis and compare.
+
+Two matrices of one plan can have patterns of equal size and even share one array of
+values, so neither sizes nor program inputs tell their schedules apart. Each schedule is
+therefore compared with the operator of the selected rule that asked for it.
 """
 
+from collections import Counter
 from dataclasses import fields, is_dataclass
+from itertools import accumulate
 
 from ....errors import Unsupported
 from ....ir import Instruction
-from ....ir.layout import InputSlot
 from .analysis import SparseTriangular, StaticSparse, _inverse_order, _pattern, analyze_sparse
 from .factor import _ldlt_analysis, _lu_pattern, _SparsePermutation, _substitution_pattern
-from .selected_inverse import _selected_pattern, _SelectedSparseTriangular
+from .selected_inverse import _SelectedSparseTriangular
 
 
 def _walk(value, kinds):
@@ -83,12 +88,12 @@ class _Patterns:
     def _selects(self, key):
         if any(key in patterns for patterns in self.eliminations.values()):
             return True
+        # The rule needs a filled pattern, which the index tables of a schedule check again.
         for a in self.triangles:
-            try:
-                rows, _, ptr, _ = _selected_pattern(a.rows, a.cols, a.shape[0])
-            except Unsupported:
-                continue
-            if key == (rows, ptr):
+            pairs = sorted(zip(a.cols, a.rows, strict=True))
+            counts = Counter(a.cols)
+            ptr = tuple(accumulate((counts[j] for j in range(a.shape[0])), initial=0))
+            if key == (tuple(i for _, i in pairs), ptr):
                 return True
         return False
 
@@ -109,38 +114,61 @@ class _Patterns:
         return self._selects(key)
 
 
-def _matrix_inputs(program):
-    """The program inputs that the matrix entries of each scheduled kernel depend on."""
-
-    def visit(block, known):
-        for ins in block.body:
-            reads = frozenset()
-            for child in ins.blocks():
-                reads = reads.union(*(known.get(v, ()) for v in getattr(child, "captures", ())))
-            values = [v for v in ins.inputs if not hasattr(v, "body")]
-            reads = reads.union(*(known.get(v, ()) for v in values))
-            for child in ins.blocks():
-                # Each argument of a nested block can come from any operand of its caller.
-                yield from visit(child, {**known, **dict.fromkeys(_arguments(child), reads)})
-            if "schedule" in dict(ins.static):
-                yield ins, known.get(ins.inputs[0], frozenset())
-            known.update(dict.fromkeys(ins.outputs, reads))
-
-    yield from visit(program, {v: frozenset({i}) for i, v in enumerate(program.inputs)})
+def _scheduled(body):
+    """The instructions with a level schedule, also those inside loops."""
+    for instruction in body:
+        if "schedule" in dict(instruction.static):
+            yield instruction
+        for block in instruction.blocks():
+            yield from _scheduled(block.body)
 
 
-def _arguments(block):
-    return getattr(block, "params", None) or getattr(block, "inputs", ())
+def _split(instruction):
+    """The schedule of an instruction and everything else that identifies its kernel."""
+    options = dict(instruction.static)
+    schedule = options.pop("schedule")
+    return (instruction.op, tuple(sorted(options.items()))), schedule
 
 
-def check_saved_patterns(structure, program, records):
+def _check_schedules(assembled, patterns, reproduces):
+    """Bind every schedule to the operator of the rule that uses it."""
+    selected = {}
+    for candidate in assembled.choice.values():
+        instructions = tuple(_scheduled(candidate.body))
+        if not instructions:
+            continue
+        own = tuple(_walk(candidate.operator, (StaticSparse, SparseTriangular)))
+        local = _Patterns(
+            [a for a in own if isinstance(a, StaticSparse)],
+            [a for a in own if isinstance(a, SparseTriangular)],
+        )
+        for instruction in instructions:
+            if not local.admits(instruction):
+                other = patterns.admits(instruction)
+                reason = "belongs to another matrix" if other else "does not match its pattern"
+                raise ValueError(f"A saved schedule of {instruction.op} {reason}")
+            kernel, schedule = _split(instruction)
+            selected.setdefault(kernel, set()).add(schedule)
+    ambiguous = False
+    while assembled is not None:
+        for instruction in _scheduled(assembled.program.body):
+            kernel, schedule = _split(instruction)
+            if schedule not in selected.get(kernel, ()):
+                raise ValueError(f"A saved schedule of {instruction.op} does not match its pattern")
+            ambiguous |= len(selected[kernel]) > 1
+        assembled = assembled.working
+    # These kernels differ in nothing but the schedule, so only a new assembly of the
+    # selected rules tells which of them each instruction needs.
+    if ambiguous and not reproduces():
+        raise ValueError("A saved program with several sparse patterns does not match its rules")
+
+
+def check_saved_patterns(structure, assembled, records, reproduces):
     """Refuse a loaded plan whose sparse records do not follow from its own operators."""
-    instructions = [
-        r for r in records if isinstance(r, Instruction) and "schedule" in dict(r.static)
-    ]
+    scheduled = any(isinstance(r, Instruction) and "schedule" in dict(r.static) for r in records)
     orders = [r for r in records if isinstance(r, _SparsePermutation)]
     selected = [r for r in records if isinstance(r, _SelectedSparseTriangular)]
-    if not (instructions or orders or selected):
+    if not (scheduled or orders or selected):
         return
     given = tuple(_walk(structure, (StaticSparse, SparseTriangular)))
     matrices = [r for r in given if isinstance(r, StaticSparse)]
@@ -148,32 +176,19 @@ def check_saved_patterns(structure, program, records):
     known = {(a.rows, a.cols) for a in matrices}
     # Rules assemble products and sums into new sparse matrices, and preconditioners and
     # QR factorizations add triangles. No input holds those patterns.
-    assembled = [r for r in records if type(r) is StaticSparse and (r.rows, r.cols) not in known]
-    patterns = _Patterns((*matrices, *assembled), triangles)
+    derived = [r for r in records if type(r) is StaticSparse and (r.rows, r.cols) not in known]
+    patterns = _Patterns((*matrices, *derived), triangles)
     if any((a.rows, a.cols) not in patterns.factors for a in selected):
         raise ValueError("A saved selected inverse does not match its factor pattern")
-    derived = [
-        r
-        for r in records
-        if type(r) is SparseTriangular and (r.rows, r.cols) not in patterns.factors
-    ]
-    patterns.add_triangles(derived)
-    for instruction in instructions:
-        if not patterns.admits(instruction):
-            raise ValueError(f"A saved schedule of {instruction.op} does not match its pattern")
+    patterns.add_triangles(
+        [
+            r
+            for r in records
+            if type(r) is SparseTriangular and (r.rows, r.cols) not in patterns.factors
+        ]
+    )
     saved = {a.order for a in _walk(structure, _SparsePermutation)}
     for order in {a.order for a in orders} - patterns.orders - saved:
         if order != tuple(range(len(order))):
             raise ValueError("A saved sparse ordering does not match its pattern")
-    # Two matrices of one plan can have patterns of equal size. Separate them by the
-    # program inputs that hold their entries.
-    local = {}
-    for instruction, inputs in _matrix_inputs(program):
-        if inputs not in local:
-            own = [a for a in given if isinstance(a.values, InputSlot) and a.values.index in inputs]
-            local[inputs] = _Patterns(
-                (*(a for a in own if isinstance(a, StaticSparse)), *assembled),
-                (*(a for a in own if isinstance(a, SparseTriangular)), *derived),
-            )
-        if not local[inputs].admits(instruction):
-            raise ValueError(f"A saved schedule of {instruction.op} belongs to another matrix")
+    _check_schedules(assembled, patterns, reproduces)

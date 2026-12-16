@@ -213,10 +213,13 @@ its own graph, even when two patterns have the same tensor shapes, and later cal
 the same pattern reuse it. The graph grows with the number of levels, so prefer eager
 execution for a large pattern with a deep tree.
 
-These factorizations estimate the error of each pivot, including the error it inherits from
-earlier pivots, and fail when the pivot is not larger. NumPy and JAX test a pivot only
-against its own updates, so PyTorch can refuse a nearly singular matrix that they still
-factor.
+These factorizations bound the error of each pivot, including the error it inherits from
+earlier pivots, and fail when the pivot is not larger. The bound holds to first order in
+the roundoff and for the worst case of every rounding. A positive definite matrix with n
+dense rows can therefore fail once its condition number nears 1 / (n ε), with ε the machine
+epsilon. Use `float64`, or add a larger diagonal shift. NumPy and JAX test a pivot only
+against its own updates, so they still factor some nearly singular matrices that PyTorch
+refuses.
 
 A decorated method on a module defined at module scope follows the parameters of
 its receiver after `copy.deepcopy`, a pickle round trip or `torch.save` and reload.

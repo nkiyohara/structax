@@ -3,6 +3,7 @@
 import json
 import os
 import shutil
+from fractions import Fraction
 from functools import lru_cache
 from hashlib import sha256
 from itertools import product
@@ -138,6 +139,7 @@ def test_elimination_schedule_locates_every_update(kind):
             entries = later[ptr[j] : ptr[j + 1]]
             assert len(entries) == step.neighbors + 1
             packed = step.entries + (slot - step.start) * (step.neighbors + 1)
+            assert tables.widths[slot] == len(entries)
             assert tuple(tables.slots[packed : packed + len(entries)]) == tuple(
                 range(ptr[j], ptr[j + 1])
             )
@@ -159,6 +161,7 @@ def test_elimination_schedule_locates_every_update(kind):
         j = int(order[slot])
         if parent[j] >= 0:
             assert tables.parent_front[slot] == opened[int(parent[j])][0]
+            assert tables.siblings[slot] == list(parent).count(parent[j])
     live = list(opened.values())
     for time in range(max(level.values()) + 1):
         owner = np.full(workspace, -1)
@@ -663,6 +666,125 @@ def test_a_pivot_above_the_error_of_an_earlier_pivot_succeeds(torch, kind, dtype
     assert abs(float(result.value) - (exact + (n - 2) * np.log(2 * hub) + np.log(hub))) < 0.1
 
 
+def _two_branches(kind, dtype, signs):
+    """Two copies of the singular pair meet at a last hub, with couplings of these signs.
+
+    The errors of both branches then reach the last pivot with these signs. The positions
+    once had equal codes in a fixed table of random signs, so opposite errors cancelled.
+    """
+    n, hub = 479, 478
+    pair, _ = _inherited(kind, dtype, 3)
+    matrix = np.eye(n, dtype=dtype)
+    for (i, j), sign in zip(((193, 325), (214, 477)), signs, strict=True):
+        matrix[np.ix_([i, j], [i, j])] = pair[:2, :2]
+        matrix[j, hub], matrix[hub, j] = sign * pair[1, 2], sign * pair[2, 1]
+    matrix[hub, hub] = 2 * pair[2, 2]
+    return matrix
+
+
+SCALARS = ("float32", "float64", "complex64", "complex128")
+
+
+@pytest.mark.torch
+@pytest.mark.parametrize("verify", [True, False])
+@pytest.mark.parametrize("signs", [(1, 1), (1, -1)])
+@pytest.mark.parametrize("dtype", SCALARS)
+@pytest.mark.parametrize("kind", PROPERTIES)
+def test_errors_of_separate_branches_cannot_cancel(torch, kind, dtype, signs, verify):
+    matrix = _two_branches(kind, dtype, signs)
+    a = _of_matrix(kind, matrix, torch.as_tensor)
+    b = torch.zeros(len(matrix), dtype=torch.as_tensor(matrix).dtype)
+    queries = stx.solve(a, b), stx.diagonal(stx.inv(a)), stx.logabsdet(a)
+    for result in stx.plan(queries, limits=LIMITS, verify_residuals=verify).results(queries):
+        assert int(result.status) != 0
+        assert result.value.isnan().all()
+
+
+@pytest.mark.torch
+@pytest.mark.parametrize("dtype", ["float64", "complex128"])
+@pytest.mark.parametrize("kind", PROPERTIES)
+def test_derivatives_below_the_errors_of_two_branches_are_nan(torch, kind, dtype):
+    matrix = _two_branches(kind, dtype, (1, -1))
+    rows, cols = (tuple(v.tolist()) for v in np.nonzero(matrix))
+
+    def answer(v):
+        a = _operator(kind, v, rows, cols, len(matrix), ordering="natural")
+        return stx.compute(stx.logabsdet(a), limits=LIMITS)
+
+    point = torch.from_numpy(matrix[rows, cols])
+    leaf = point.clone().requires_grad_()
+    answer(leaf).backward()
+    assert leaf.grad.isnan().any()
+    assert torch.func.jvp(answer, (point,), (torch.ones_like(point),))[1].isnan()
+
+
+@pytest.mark.torch
+@pytest.mark.parametrize("dtype", SCALARS)
+@pytest.mark.parametrize("kind", PROPERTIES)
+def test_the_pivot_error_bounds_the_error_of_every_pivot(torch, monkeypatch, kind, dtype):
+    """Compare the bound with the exact error from a factorization in rational arithmetic."""
+    from structax.backends import torch_sparse
+
+    squares, pivot_error = [], torch_sparse._inherited
+
+    def record(sweep, factor, local):
+        squares.append(pivot_error(sweep, factor, local))
+        return squares[-1]
+
+    monkeypatch.setattr(torch_sparse, "_inherited", record)
+    monkeypatch.setattr(torch_sparse, "_balance", lambda rows, cols, a, b, n: [a.new_ones(n)] * 2)
+    rng = np.random.default_rng(47)
+    eliminate = by_name("torch").kernels["_sparse_eliminate"]
+    for graph in ("path", "star", "forest", "random"):
+        lower, upper, _, options, schedule = _factor_case(kind, graph, 14, dtype, rng)
+        # Pivots of the size of the updates lose more accuracy than dominant ones.
+        lower[list(schedule.ptr[:-1])] /= 6
+        if kind == "lu":
+            upper[list(schedule.ptr[:-1])] /= 6
+        arrays = torch.from_numpy(lower), None, None, torch.from_numpy(upper)
+        first, second, _ = eliminate(*arrays, schedule=schedule, **options)
+        bound = torch.empty_like(squares[0])
+        bound[schedule.tables.columns] = (squares[0] * squares[-1]).sqrt()
+        squares.clear()
+        pivots = (second if kind == "lu" else first)[list(schedule.ptr[:-1])].tolist()
+        exact = _exact_pivots(kind, lower, upper, schedule)
+        for value, reference, limit in zip(pivots, exact, bound.tolist(), strict=True):
+            real, imaginary = Fraction(complex(value).real), Fraction(complex(value).imag)
+            if kind == "cholesky":
+                real = real**2
+            error = abs(complex(float(real - reference[0]), float(imaginary - reference[1])))
+            assert error <= limit
+
+
+def _exact_pivots(kind, lower, upper, schedule):
+    """Pivots of unpivoted elimination as pairs of rational real and imaginary parts."""
+
+    def exact(z):
+        z = complex(z)
+        return Fraction(z.real), Fraction(z.imag)
+
+    def times(x, y):
+        return x[0] * y[0] - x[1] * y[1], x[0] * y[1] + x[1] * y[0]
+
+    n, zero = schedule.n, (Fraction(0), Fraction(0))
+    matrix = [[zero] * n for _ in range(n)]
+    for j in range(n):
+        for p in range(schedule.ptr[j], schedule.ptr[j + 1]):
+            i = schedule.rows[p]
+            matrix[i][j] = exact(lower[p])
+            matrix[j][i] = exact(upper[p] if kind == "lu" else np.conj(lower[p]))
+    for j in range(n):
+        re, im = matrix[j][j]
+        size = re**2 + im**2
+        inverse = re / size, -im / size
+        for i in range(j + 1, n):
+            factor = times(matrix[i][j], inverse)
+            for k in range(j + 1, n):
+                change = times(factor, matrix[j][k])
+                matrix[i][k] = tuple(x - y for x, y in zip(matrix[i][k], change, strict=True))
+    return [matrix[j][j] for j in range(n)]
+
+
 @pytest.mark.torch
 @pytest.mark.parametrize("kind", PROPERTIES)
 @pytest.mark.parametrize("dtype", ["float32", "float64"])
@@ -672,10 +794,10 @@ def test_inherited_errors_do_not_grow_on_well_conditioned_matrices(torch, kind, 
     For the correlation matrix it exceeds the pivots by 1e10 at n = 120 in float64, and
     the condition number is below 400.
     """
-    points = np.arange(200)
-    correlation = 0.9 ** np.abs(np.subtract.outer(points, points))
-    path = 2 * np.eye(300) - np.eye(300, k=1) - np.eye(300, k=-1)
-    for matrix in (correlation, path):
+    distance = np.abs(np.subtract.outer(np.arange(300), np.arange(300)))
+    correlation = 0.9**distance
+    path = 2.0 * (distance == 0) - (distance == 1)
+    for matrix in (correlation[:120, :120], correlation[:200, :200], path):
         matrix = matrix.astype(dtype)
         result = stx.results(
             stx.logabsdet(_of_matrix(kind, matrix, torch.as_tensor)), limits=LIMITS
@@ -832,6 +954,75 @@ def test_a_schedule_of_another_matrix_is_refused_on_load(torch, tmp_path):
     first["ptr"], second["ptr"] = second["ptr"], first["ptr"]
     _rewrite(document, path)
     with pytest.raises(ValueError, match="belongs to another matrix"):
+        stx.serialization.load_plan(path)
+
+
+def _shared_values(torch, kind, coupled="star"):
+    """Two patterns that read one tensor of values, and so one input of the program."""
+    b = torch.arange(1.0, 6.0, dtype=torch.float64)
+    values, rows, cols = _compile_case(torch, _PATTERNS["path"])
+    other = {"star": [(0, 4), (1, 4), (2, 4), (3, 4)], "moved": [(0, 1), (1, 2), (2, 4), (3, 4)]}
+    _, *star = _compile_case(torch, other[coupled])
+    pairs = (rows, cols), star
+    if kind == "triangular":
+        values = values[:9]
+        pairs = tuple((r[:5] + c[5:9], c[:5] + r[5:9]) for r, c in ((p[0], p[1]) for p in pairs))
+        pairs = tuple((tuple(map(max, r, c)), tuple(map(min, r, c))) for r, c in pairs)
+        return [stx.solve(SparseTriangular(values, *p, (5, 5)), b) for p in pairs]
+    return [stx.solve(_operator(kind, values, *p, 5, ordering="natural"), b) for p in pairs]
+
+
+_SCHEDULES = {
+    "eliminations": ("EliminationLevels", None, ("rows", "ptr")),
+    "lower solves": ("SubstitutionLevels", True, ("cols", "ptr")),
+    "upper solves": ("SubstitutionLevels", False, ("cols", "ptr")),
+}
+
+
+@pytest.mark.torch
+@pytest.mark.parametrize("swapped", _SCHEDULES)
+@pytest.mark.parametrize("kind", [*PROPERTIES, "triangular"])
+def test_swapped_schedules_of_patterns_with_shared_values_are_refused(
+    torch, tmp_path, kind, swapped
+):
+    if kind == "triangular" and swapped != "lower solves":
+        pytest.skip("a supplied lower triangle has one schedule")
+    query = tuple(_shared_values(torch, kind))
+    path = tmp_path / "plan.json"
+    document = _save(query, path)
+    record, lower, names = _SCHEDULES[swapped]
+    expected = stx.plan(query, limits=LIMITS, verify_residuals=False)(query)
+    for value, reference in zip(stx.serialization.load_plan(path)(query), expected, strict=True):
+        assert torch.equal(value, reference)
+    first, second = (
+        r["fields"] for r in _records(document, record) if r["fields"].get("lower") == lower
+    )
+    assert first != second
+    for name in names:
+        first[name], second[name] = second[name], first[name]
+    _rewrite(document, path)
+    with pytest.raises(ValueError, match="belongs to another matrix"):
+        stx.serialization.load_plan(path)
+
+
+@pytest.mark.torch
+@pytest.mark.parametrize("op", ["_sparse_eliminate", "_sparse_substitute"])
+def test_a_program_with_exchanged_schedules_is_refused(torch, tmp_path, op):
+    """The selected rules keep their schedules. Only the instructions of the program swap."""
+    query = tuple(_shared_values(torch, "cholesky", "moved"))
+    path = tmp_path / "plan.json"
+    document = _save(query, path)
+    objects = document["payload"]["objects"]
+    (assembled,) = _records(document, "Assembled")
+    program = objects[assembled["fields"]["program"]["ref"]]["fields"]
+    body = [objects[r["ref"]]["fields"] for r in objects[program["body"]["ref"]]["items"]]
+    uses = [fields for fields in body if op in json.dumps(fields["op"])]
+    # A solve with a Cholesky factor substitutes forward and then backward.
+    first, second = uses if op == "_sparse_eliminate" else uses[::2]
+    assert first["static"] != second["static"]
+    first["static"], second["static"] = second["static"], first["static"]
+    _rewrite(document, path)
+    with pytest.raises(ValueError, match="does not match its rules"):
         stx.serialization.load_plan(path)
 
 
@@ -1193,7 +1384,7 @@ def test_cost_estimates_follow_fronts_and_levels(torch):
         (factor,) = _steps(_plan(stx.logdet(a)), "_sparse_eliminate")
         return factor.work, dict(factor.static)["schedule"]
 
-    n = 256
+    n = 512
     forest, levels = work("empty", n)
     chain, chained = work("path", n)
     assert len(levels.layout.steps) == 1 and len(chained.layout.steps) == n

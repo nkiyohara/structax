@@ -3,17 +3,17 @@
 from math import prod
 
 from .... import kernels as k
-from ....backends.sparse_schedule import PROBES, elimination_levels, substitution_levels
+from ....backends.sparse_schedule import elimination_levels, substitution_levels
 from ....kernels.declare import target_backend
 from ....kernels.library import Kernels
 
 # Estimates for level-batched kernels, in the multiply-add units of the elementwise
 # class. `benchmarks/sparse_levels.py` fits them to measured sweeps on one CPU thread.
-_ELIMINATION_FLOPS = 12
+_ELIMINATION_FLOPS = 17
 _SELECTION_FLOPS = 8
 _VARIATION_FLOPS = 32
-_ELIMINATION_DISPATCHES = 42
-_LU_DISPATCHES = 57
+_ELIMINATION_DISPATCHES = 80
+_LU_DISPATCHES = 126
 _SELECTION_DISPATCHES = 30
 _VARIATION_DISPATCHES = 80
 _SUBSTITUTION_DISPATCHES = 4
@@ -66,8 +66,9 @@ def _level_depth(dispatches, schedule, *, default=1):
 def _elimination_flops(values, rows, ptr, upper, *, kind, work, depth, schedule=None):
     if schedule is None:
         return 8 * values.shape[0] + (8 + 3 * depth) * work * (2 if kind == "lu" else 1)
-    # The pivot test substitutes every probe once through each factor.
-    return _ELIMINATION_FLOPS * schedule.front_entries + (8 + 2 * PROBES) * (
+    # The pivot test sweeps over the fronts once more for each factor.
+    sweeps = 3 if kind == "lu" else 2
+    return _ELIMINATION_FLOPS * sweeps * schedule.front_entries + 60 * (
         values.shape[0] + upper.shape[0]
     )
 

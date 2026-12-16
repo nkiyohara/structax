@@ -16,7 +16,7 @@ from weakref import WeakKeyDictionary
 import numpy as np
 import torch
 
-from .sparse_schedule import PROBES, elimination_levels, substitution_levels
+from .sparse_schedule import elimination_levels, substitution_levels
 
 _placed: WeakKeyDictionary = WeakKeyDictionary()
 
@@ -66,6 +66,10 @@ def _front(corner, row, column, rest):
     return torch.cat((top, torch.cat((column[:, :, None], rest), dim=2)), dim=1)
 
 
+def _join(batches):
+    return torch.cat([batch.reshape(-1) for batch in batches])
+
+
 class _Fronts:
     """Dense fronts in one flat buffer, whose blocks the schedule reuses."""
 
@@ -97,7 +101,9 @@ class _Fronts:
             return like.new_zeros((step.count, width, width))
         block = self.read(step)
         if self.mutate:
-            block = block.clone()
+            updates = block.clone()
+            block.zero_()
+            return updates
         self.write(step, torch.zeros_like(block))
         return block
 
@@ -125,7 +131,9 @@ class _Sweep:
 
     def pack(self, values):
         """Split stored entries into one matrix per batch, with a row for each column."""
-        packed = values.index_select(0, self.tables.slots)
+        return self.split(values.index_select(0, self.tables.slots))
+
+    def split(self, packed):
         return [
             packed.narrow(0, s.entries, s.count * (s.neighbors + 1)).reshape(
                 s.count, s.neighbors + 1
@@ -135,11 +143,15 @@ class _Sweep:
 
     def unpack(self, batches):
         """Return to stored order."""
-        packed = torch.cat([batch.reshape(-1) for batch in batches])
-        return packed.index_select(0, self.tables.unpack)
+        return _join(batches).index_select(0, self.tables.unpack)
 
     def columns(self, step):
         return self.tables.columns[step.start : step.stop]
+
+    def rows(self, step):
+        width = step.neighbors + 1
+        packed = self.tables.rows.narrow(0, step.entries, step.count * width)
+        return packed.reshape(step.count, width)
 
     def positions(self, step):
         """Where the later neighbors of each column lie in the front of its parent."""
@@ -151,18 +163,13 @@ class _Sweep:
         return base + relative[:, :, None] * width + relative[:, None, :]
 
 
-def _balance(sweep, lower, upper):
-    """Weights αⱼ = ρⱼ / κⱼ for which |aᵢⱼ| / (ρᵢ κⱼ) has rows and columns of similar size.
+def _balance(rows, cols, lower, upper, n):
+    """Scales ρ and κ for which |aᵢₖ| / (ρᵢ κₖ) has rows and columns of similar size.
 
-    Any positive weights give a valid bound below. These keep it tight for a general
-    matrix with badly scaled rows or columns.
+    Any positive scales give a valid bound below. These keep it tight for a general
+    matrix with badly scaled rows or columns. A Hermitian matrix gets ρ = κ.
     """
-    lower, upper = (torch.cat([x.reshape(-1) for x in part]).abs() for part in (lower, upper))
-    rows = sweep.tables.rows
-    cols = torch.cat(
-        [sweep.columns(s)[:, None].expand(-1, s.neighbors + 1).reshape(-1) for s in sweep.steps]
-    )
-    none = lower.new_zeros(sweep.tables.columns.shape)
+    none = lower.new_zeros((n,))
     row_scale = col_scale = torch.ones_like(none)
     for _ in range(3):
         below = lower / (row_scale[rows] * col_scale[cols])
@@ -171,68 +178,123 @@ def _balance(sweep, lower, upper):
         col_sum = none.index_add(0, cols, below).index_add(0, rows, above)
         row_scale = row_scale * torch.where(row_sum > 0, row_sum, 1).sqrt()
         col_scale = col_scale * torch.where(col_sum > 0, col_sum, 1).sqrt()
-    return row_scale / col_scale
+    return row_scale, col_scale
 
 
-def _error_root(sweep, factor, weights, diagonal, slack):
-    """√δ for the error δⱼ = Σᵢ |Mⱼᵢ|² eᵢ of each pivot, with M the inverse of a unit factor.
+def _inherited(sweep, factor, local):
+    """The diagonal of M D Mᴴ for the inverse M of a unit factor and D = diag(local).
 
-    Row i of the factor gives eᵢ = slackᵢ (|aᵢᵢ| + Σₖ |lᵢₖ|² weightₖ). The term i = j is
-    the roundoff of the sum for pivot j. The others carry the errors of earlier pivots
-    to it. They equal the mean square of M √e z over random signs z, so a substitution
-    with a few of them estimates every δⱼ. A recursion on |lⱼₖ| would also bound δ, but
-    it ignores cancellation and can grow exponentially on a well-conditioned matrix.
+    The factor comes in batches and the diagonal leaves in schedule order.
+    Eliminate the columns of the factor from both sides of D. The fronts of the same
+    schedule hold every entry that a later column reads.
     """
-    tables, steps = sweep.tables, sweep.steps
-    terms = []
-    for step, tail in zip(steps, factor, strict=True):
-        size = tail.abs()
-        weight = weights[step.start : step.stop, None]
-        head = diagonal[step.start : step.stop, None]
-        terms.append(torch.cat((head, size * (size * weight)), dim=1).reshape(-1))
-    terms = torch.cat(terms)
-    local = slack * terms.new_zeros(slack.shape).index_add(0, tables.rows, terms)
-    bits = torch.arange(PROBES, device=terms.device)
-    signs = 1 - 2 * ((tables.signs[:, None] >> bits) & 1)
-    state = (local.sqrt()[:, None] * signs).to(factor[0].dtype)
-    mutate = _can_mutate(state)
-    for step, tail in zip(steps, factor, strict=True):
+    fronts = _Fronts(sweep.schedule, factor[0], mutate=sweep.mutate)
+    diagonal = []
+    for step, column in zip(sweep.steps, factor, strict=True):
+        tail = column[:, 1:]
+        block = fronts.collect(step, tail)
+        corner = block[:, 0, 0].real.clamp(min=0) + local[sweep.columns(step)]
+        diagonal.append(corner)
+        # With h the corner and s the column below it, subtract s lᴴ + l sᴴ − h l lᴴ.
+        half = block[:, 1:, 0] - tail * (corner / 2)[:, None]
+        left, right = torch.stack((half, tail), dim=2), torch.stack((tail, half), dim=1)
+        rest = torch.baddbmm(block[:, 1:, 1:], left, _conj(right), alpha=-1)
+        fronts.add(sweep.positions(step), rest)
+    return torch.cat(diagonal)
+
+
+class _PivotErrors:
+    """A bound on the error of every pivot, to first order in the roundoff.
+
+    The computed factors are exact for a matrix A + E, which moves pivot j by (M E N)ⱼⱼ
+    with M and N the inverses of both unit factors. If a step of the elimination adds at
+    most Bᵢₖ to |Eᵢₖ|, then by the inequality of Cauchy and Schwarz it moves the pivot by
+    at most the geometric mean of
+
+        Σᵢ |Mⱼᵢ|² Σₖ Bᵢₖ xᵢ / yₖ   and   Σₖ |Nₖⱼ|² Σᵢ Bᵢₖ yₖ / xᵢ
+
+    for any positive x and y. Add the inner sums of all steps, then apply the inverses in
+    `_inherited`. All terms are nonnegative, so errors of different columns cannot cancel.
+    The inverses keep their signs, since a recursion on magnitudes can grow exponentially
+    on a well-conditioned matrix.
+
+    The bound stays near the error if x and y follow the size of the updates. `sizes`
+    holds xᵢ² = Σₖ |lᵢₖ|² |dₖ| ωₖ over the columns so far and yᵢ² = Σₖ |uᵢₖ|² |dₖ| / ωₖ for
+    the other factor. The weight ω = ρ / κ from `_balance` is one for a Hermitian matrix.
+    """
+
+    def __init__(self, sweep, entries):
+        tables, n = sweep.tables, sweep.schedule.n
+        self.sweep, rows = sweep, tables.rows
+        self.owner = torch.repeat_interleave(
+            torch.arange(n, device=rows.device), tables.widths, output_size=rows.shape[0]
+        )
+        self.cols = tables.columns[self.owner]
+        entries = [x.detach().abs() for x in entries]
+        self.scales = _balance(rows, self.cols, entries[0], entries[-1], n)[: len(entries)]
+        omega = (self.scales[0] / self.scales[-1])[tables.columns]
+        self.weights = (omega, 1 / omega)[: len(entries)]
+        limits = torch.finfo(omega.dtype)
+        self.eps, self.additions = limits.eps, limits.eps / 2 * tables.siblings[:, None]
+        # Rows without updates keep a positive size, and their fronts hold zeros.
+        self.sizes = [torch.full_like(omega, limits.tiny) for _ in entries]
+        self.summed = [torch.zeros_like(omega) for _ in entries]
+        self.pivots, self.tails = [], [[] for _ in entries]
+
+    def record(self, step, pivot, tails, rest):
+        """Add the roundoff of summing `rest`, given the tails of its unit factors.
+
+        Each entry was rounded once and then takes part in at most one addition less than
+        its parent has children. One addition loses at most ε/2 of its result.
+        """
+        pivot, rest = pivot.detach().abs(), rest.detach().abs()
+        self.pivots.append(pivot)
         if not step.neighbors:
-            continue
-        solved = state.index_select(0, sweep.columns(step))
-        width = step.neighbors + 1
-        rows = tables.rows.narrow(0, step.entries, step.count * width)
-        rows = rows.reshape(step.count, width)[:, 1:].reshape(-1)
-        change = (tail[:, :, None] * solved[:, None, :]).reshape(-1, PROBES)
-        update = state.index_add_ if mutate else state.index_add
-        state = update(0, rows, change, alpha=-1)
-    return torch.maximum(local, state.abs().square().mean(dim=1)).sqrt()
+            return
+        rows = self.sweep.rows(step)[:, 1:]
+        flat, roots = rows.reshape(-1), []
+        for side, (tail, weight) in enumerate(zip(tails, self.weights)):
+            tail = tail.detach()
+            self.tails[side].append(tail)
+            size = tail.abs()
+            terms = size * size * (pivot * weight[step.start : step.stop])[:, None]
+            self._add(self.sizes, side, flat, terms)
+            roots.append(self.sizes[side][flat].sqrt().reshape(rows.shape))
+        additions = self.additions[step.start : step.stop]
+        for side, root in enumerate(roots):
+            total = _times(rest.mT if side else rest, 1 / roots[-1 - side])
+            self._add(self.summed, side, flat, total * root * additions)
 
+    def _add(self, totals, side, rows, value):
+        update = totals[side].index_add_ if self.sweep.mutate else totals[side].index_add
+        totals[side] = update(0, rows, value.reshape(-1))
 
-def _resolved(sweep, lower, upper, pivots, largest, below, beside):
-    """Whether every pivot exceeds its error, to first order in the roundoff.
+    def _factor(self, side, pivots):
+        """Entries of one unit factor of the scaled matrix in batches, and the inner sums.
 
-    The updates to a pivot are summed before its original entry, so they can cancel
-    after they have absorbed it. The scale of its own sum is therefore
-    |aⱼⱼ| + Σₖ |lⱼₖ dₖ uₖⱼ| and not the net change. Each of its m additions can lose eps/2
-    of that scale. The perturbation E of the matrix changes pivot j by (M E N)ⱼⱼ with M
-    and N the inverses of both unit factors. Bound |Eᵢₖ| by the product of a row and a
-    column norm, weighted by `_balance`. For a Hermitian matrix the two norms agree.
-    """
-    lower, below, beside = ([x.detach() for x in part] for part in (lower, below, beside))
-    pivots, largest = torch.cat(pivots).detach().abs(), torch.cat(largest).detach()
-    diagonal = torch.cat([x[:, 0] for x in lower]).abs()
-    columns = sweep.tables.columns
-    eps = torch.finfo(pivots.dtype).eps
-    slack = (8 + sweep.tables.updates.to(pivots.dtype) / 2) * eps
-    if beside:
-        balance = _balance(sweep, lower, [x.detach() for x in upper])[columns]
-        left = _error_root(sweep, below, pivots * balance, diagonal * balance, slack)
-        right = _error_root(sweep, beside, pivots / balance, diagonal / balance, slack)
-    else:
-        left = right = _error_root(sweep, below, pivots, diagonal, slack)
-    error = torch.maximum((left * right)[columns], slack[columns] * largest)
-    return (pivots > error).all()
+        The rank-one term l d uᵀ of a column loses at most 2ε of itself, or 4ε in complex
+        arithmetic. For x = |l| √|d| and y = |u| √|d|, its w columns give 2ε w |lᵢ|² |d|.
+        """
+        rows, scale = self.sweep.tables.rows, self.scales[side]
+        tails, batches = iter(self.tails[side]), []
+        for step in self.sweep.steps:
+            head = pivots.new_ones((step.count, 1))
+            batches.append(torch.cat((head, next(tails)), dim=1) if step.neighbors else head)
+        unit = _join(batches) * (scale[self.cols] / scale[rows])
+        size = unit.abs()
+        rounding = (4 if unit.is_complex() else 2) * self.eps * self.sweep.tables.widths
+        terms = size * size * (pivots * rounding)[self.owner]
+        summed = self.summed[side] / scale / scale
+        return self.sweep.split(unit), summed.index_add(0, rows, terms)
+
+    def resolved(self):
+        """Whether every pivot exceeds its error."""
+        columns = self.sweep.tables.columns
+        pivots = torch.cat(self.pivots) / (self.scales[0] * self.scales[-1])[columns]
+        squares = [
+            _inherited(self.sweep, *self._factor(side, pivots)) for side in range(len(self.tails))
+        ]
+        return (pivots > (squares[0] * squares[-1]).sqrt()).all()
 
 
 def eliminate(values, rows, ptr, upper, *, kind, work, depth, schedule=None):
@@ -243,16 +305,18 @@ def eliminate(values, rows, ptr, upper, *, kind, work, depth, schedule=None):
         return values, upper, good
     sweep = _Sweep(schedule, rows, ptr, values, upper)
     fronts = sweep.fronts(values)
-    entries = sweep.pack(values)
-    above = sweep.pack(upper) if general else sweep.steps
+    entries = [x.index_select(0, sweep.tables.slots) for x in (values, upper)[: 1 + general]]
+    above = sweep.split(entries[1]) if general else sweep.steps
+    errors = _PivotErrors(sweep, entries)
     lower_batches, upper_batches = [], []
-    pivots, largest, below, beside = [], [], [], []
-    for step, original, row in zip(sweep.steps, entries, above, strict=True):
+    batches = zip(sweep.steps, sweep.split(entries[0]), above, strict=True)
+    for step, original, row in batches:
         updates = fronts.collect(step, values)
         column = original + updates[:, :, 0]
         pivot = column[:, 0] if general else column[:, 0].real
+        largest = original[:, 0].abs() if cholesky else original.abs().amax(dim=1)
         valid = torch.isfinite(pivot) & (pivot > 0 if cholesky else pivot != 0)
-        good = good & valid.all()
+        good = good & (valid & (pivot.abs() > _tolerance(pivot) * largest)).all()
         divisor = torch.where(valid, pivot, 1)
         if cholesky:
             divisor = divisor.sqrt()
@@ -262,17 +326,19 @@ def eliminate(values, rows, ptr, upper, *, kind, work, depth, schedule=None):
         if general:
             multiplier = (row + updates[:, 0, :])[:, 1:]
             upper_batches.append(torch.cat((pivot[:, None], multiplier), dim=1))
-            beside.append(multiplier / divisor[:, None])
+            tails = tail, multiplier / divisor[:, None]
         else:
             multiplier = _conj(tail) if cholesky else _conj(tail) * divisor[:, None]
-        fronts.add(sweep.positions(step), updates[:, 1:, 1:] - _outer(tail, multiplier))
-        pivots.append(pivot)
-        largest.append(original[:, 0].abs() if cholesky else original.abs().amax(dim=1))
-        below.append(tail / divisor[:, None] if cholesky else tail)
-    good = good & _resolved(sweep, entries, above, pivots, largest, below, beside)
+            tails = (tail / divisor[:, None] if cholesky else tail,)
+        rest = updates[:, 1:, 1:] - _outer(tail, multiplier)
+        fronts.add(sweep.positions(step), rest)
+        errors.record(step, pivot, tails, rest)
     lower = sweep.unpack(lower_batches)
     if general:
         upper = sweep.unpack(upper_batches)
+    # The error bound reuses the memory of the fronts and batches.
+    del fronts, updates, rest, lower_batches, upper_batches
+    good = good & errors.resolved()
     return lower, upper, good & torch.isfinite(lower).all() & torch.isfinite(upper).all()
 
 

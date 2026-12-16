@@ -22,9 +22,6 @@ import numpy as np
 # Split a level so that the dense fronts of one batch hold at most this many entries.
 _BATCH_ENTRIES = 1 << 18
 
-# Sign vectors that estimate the error which each pivot inherits from earlier ones.
-PROBES = 16
-
 
 class EliminationStep(NamedTuple):
     """Independent columns with equally many later neighbors, at one height of the tree.
@@ -61,21 +58,21 @@ class EliminationTables(NamedTuple):
     """Packed indices in schedule order.
 
     `slots` takes stored factor entries to packed order and `unpack` inverts it.
-    `relative` places the later neighbors of a column in the front of its parent. That
-    front starts at `parent_front` and has `parent_width` rows. `rows` gives the row of
-    each packed entry. `updates` counts the earlier columns that update each pivot and the
-    low `PROBES` bits of `signs` are its random signs, both in column order.
+    `widths` counts the entries of each column and `rows` gives the row of each packed
+    entry. `relative` places the later neighbors of a column in the front of its parent.
+    That front starts at `parent_front`, has `parent_width` rows and receives the updates
+    of `siblings` columns.
     """
 
     columns: np.ndarray
+    widths: np.ndarray
+    siblings: np.ndarray
     slots: np.ndarray
     unpack: np.ndarray
     relative: np.ndarray
     parent_front: np.ndarray
     parent_width: np.ndarray
     rows: np.ndarray
-    updates: np.ndarray
-    signs: np.ndarray
 
 
 def _pack(largest, *vectors):
@@ -233,14 +230,14 @@ class EliminationLevels:
             *_pack(
                 max(workspace, len(rows)),
                 order,
+                widths[order],
+                np.bincount(safe, minlength=n)[safe],
                 slots,
                 unpack,
                 relative,
                 front[safe],
                 front_width[safe],
                 rows[slots],
-                np.bincount(rows, minlength=n) - 1,
-                np.random.default_rng(0).integers(0, 1 << PROBES, n),
             )
         )
 
@@ -268,9 +265,8 @@ class EliminationLevels:
 
     @property
     def pivot_entries(self):
-        """Scalar slots for the error bound of the pivots, after the fronts are released."""
-        largest = max((step.count * step.neighbors for step in self.layout.steps), default=0)
-        return len(self.rows) + PROBES * (self.n + largest)
+        """Scalar slots for the error bound of the pivots. It reuses one stack of fronts."""
+        return 6 * len(self.rows) + 7 * self.n
 
     @property
     def front_entries(self):

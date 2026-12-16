@@ -367,6 +367,23 @@ def save_plan(plan, path, *, codecs=None, library=None):
     _atomic_write(path, lambda stream: stream.write((_json(document) + "\n").encode("ascii")))
 
 
+def _reproduces(assembled):
+    """Whether a new assembly of the selected candidates gives the saved programs."""
+    from ..errors import PlanningError, Unsupported
+    from ..planner.assemble import assemble
+
+    def programs(record):
+        while record is not None:
+            yield program_fingerprint(record.program)
+            record = record.working
+
+    try:
+        again = assemble(assembled.graph, assembled.choice)
+    except (PlanningError, Unsupported) as error:
+        raise ValueError(f"Invalid plan checkpoint: {error}") from error
+    return list(programs(again)) == list(programs(assembled))
+
+
 def load_plan(path, *, rules=None, codecs=None, library=None):
     """Restore a Plan without search, rejecting incompatible schema or installed rules.
 
@@ -424,7 +441,7 @@ def load_plan(path, *, rules=None, codecs=None, library=None):
         check_limits(assembled.graph, assembled.program)
         records = tuple(codec.decoded.values())
         for check in codecs.plan_checks:
-            check(structure.tree, assembled.program, records)
+            check(structure.tree, assembled, records, lambda: _reproduces(assembled))
         target = restore_selection(structure, assembled, payload["objective"], price, tuning)
         return Plan(structure, assembled, rules, limits, tuning, target, price)
     except (KeyError, TypeError, IndexError, AttributeError, RecursionError) as error:
