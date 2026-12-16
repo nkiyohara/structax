@@ -46,11 +46,13 @@ from ...rules.forwarding import as_original, forward_query
 from ._common import (
     _KRYLOV_SCHUR,
     _action,
+    _action_magnitude,
     _adjoint,
     _columns,
     _nonzero,
     _orthonormal,
-    _structure_tolerance,
+    _symmetric_action,
+    _unit_scaling,
 )
 from .projectors import stored_promises
 
@@ -66,7 +68,7 @@ def _order(values, which):
 def _rayleigh_ritz(images, basis, which):
     """Ritz values and vectors, with the selected end of the spectrum first."""
     compressed = _adjoint(basis) @ images
-    values, rotation = kernels.eigh((compressed + _adjoint(compressed)) * 0.5)
+    values, rotation = kernels.eigh(compressed * 0.5 + _adjoint(compressed) * 0.5)
     order = _order(values, which)
     rotation = _columns(rotation, order)
     return kernels.gather(values, order), basis @ rotation, images @ rotation, compressed
@@ -174,10 +176,12 @@ def ritz_projector_basis(a: RitzProjector) -> Operator:
         _action(operand, candidate), candidate, a.which
     )
     finite = kernels.all(kernels.isfinite(compressed)) & kernels.all(kernels.isfinite(vectors))
-    skew = kernels.max(kernels.abs(compressed - _adjoint(compressed)))
+    symmetric = _symmetric_action(operand, candidate)
     scale = kernels.max(kernels.abs(compressed))
-    symmetric = skew <= _structure_tolerance(operand, dtype) * scale
-    gap = checks.gap_tolerance(a.shape[0], dtype) * kernels.maximum(scale, abs(a.separation))
+    # The residual has the rounding error of the terms that the operand sums.
+    terms = checks.column_norm(_action_magnitude(operand, candidate, kernels.abs(candidate)))
+    largest = kernels.maximum(kernels.maximum(scale, abs(a.separation)), kernels.max(terms))
+    gap = checks.gap_tolerance(a.shape[0], dtype) * largest
     margin, inward = _witness(a, values)
     premise = kernels.all(inward[a.rank :] <= gap)
     count = a.rank
@@ -188,7 +192,7 @@ def ritz_projector_basis(a: RitzProjector) -> Operator:
     accurate, settled = length <= rtol * margin, length <= rtol * scale
     known = independent & finite
     statuses = (
-        # The compression cannot see a skew part outside the retained subspace.
+        # An action on the subspace cannot see a skew part between other directions.
         *stored_promises(operand),
         verify_promise(hermitian, operand, symmetric | ~known),
         require(known, Status.NOT_CONVERGED),
@@ -320,20 +324,28 @@ def _complement(v, x):
 def _sylvester(a, v, rhs):
     """Solve (θᵢ - A) zᵢ = (I - V Vᴴ) rᵢ in the complement of V, where it is definite."""
     operand, sign = a.operand, 1 if a.which == "largest" else -1
+    n = int(v.shape[0])
     values = kernels.real(kernels.sum(kernels.conj(v) * _action(operand, v), axis=0))
     scale = _nonzero(kernels.max(checks.column_norm(rhs)))
     rtol = iteration_tolerance(a.method, v.dtype)
+    # Differences of large eigenvalues overflow unless the operator is scaled first.
+    first, second = _unit_scaling(kernels.maximum(kernels.abs(values), 1))
+
+    def action(z):
+        z = _complement(v, z * first)
+        return sign * _complement(v, (z * values - _action(operand, z)) * second)
+
     result = kernels.batched_conjugate_gradient(
-        lambda z: sign * _complement(v, z * values - _action(operand, _complement(v, z))),
+        action,
         sign * _complement(v, rhs / scale),
         rtol=rtol,
         atol=_floor(v.dtype),
-        max_iterations=10 * int(v.shape[0]),
+        max_iterations=10 * n,
         steps=0,
         probe_columns=0,
     )
     solved = require(kernels.all(result.converged), Status.NOT_CONVERGED)
-    return guard(_complement(v, result.value) * scale, solved)
+    return guard(_complement(v, result.value) * (scale * first) * second, solved)
 
 
 def _held_basis(a):

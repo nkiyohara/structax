@@ -477,3 +477,280 @@ def test_iterative_projector_names_its_unsupported_derivatives():
 
     with pytest.raises(stx.Unsupported, match="exact projector"):
         jax.grad(function)(matrix)
+
+
+# One large entry must not hide a defect that changes the selected eigenspaces.
+PRECISIONS = {"single": (np.float32, 2.0**27), "double": (np.float64, 2.0**56)}
+
+
+def _outcome(operand, matrix, vector, *, verify=True, direction=None, **options):
+    """The status, value, tangent and gradient of P x, where `operand(matrix)` gives A."""
+
+    def result(matrix):
+        p = stx.spectral_projector(operand(matrix), **options)
+        return stx.results(
+            p @ vector, verify_residuals=verify, limits=stx.Limits(max_dense_entries=4096)
+        )
+
+    matrix = jnp.asarray(matrix)
+    direction = jnp.ones_like(matrix) if direction is None else jnp.asarray(direction)
+    value, tangent = jax.jvp(lambda m: result(m).value, (matrix,), (direction,))
+    gradient = jax.grad(lambda m: jnp.sum(result(m).value).real)(matrix)
+    return np.asarray(result(matrix).status), value, tangent, gradient
+
+
+def _check_refused(outcome, status):
+    assert np.all(outcome[0] == status), outcome
+    for array in outcome[1:]:
+        assert np.all(np.isnan(array))
+
+
+def _masked_skew(defect, dtype, large):
+    """A graded matrix with one entry that breaks the symmetry of its small part."""
+    matrix = np.diag([1.0, 10.0, large]).astype(np.complex64 if dtype == np.float32 else complex)
+    position, value = {
+        "real entry": ((0, 1), 1.0),
+        "imaginary entry": ((0, 1), 1j),
+        "small entry": ((0, 1), 0.4),
+        "imaginary diagonal": ((0, 0), 0.5j),
+    }[defect]
+    matrix[position] += value
+    return matrix.real.astype(dtype) if np.isreal(value) else matrix
+
+
+@pytest.mark.parametrize("verify", [True, False])
+@pytest.mark.parametrize("precision", PRECISIONS)
+@pytest.mark.parametrize(
+    "defect", ["real entry", "imaginary entry", "small entry", "imaginary diagonal"]
+)
+@pytest.mark.parametrize("form", ["dense", "sum", "low rank"])
+def test_a_large_eigenvalue_does_not_hide_a_skew_part(form, defect, precision, verify):
+    dtype, large = PRECISIONS[precision]
+    matrix = _masked_skew(defect, dtype, large / 256)
+
+    def operand(matrix):
+        if form == "dense":
+            return _hermitian(matrix)
+        if form == "sum":
+            # The stored terms carry no promise of their own.
+            diagonal = jnp.diagonal(matrix)
+            rest = matrix - jnp.diag(diagonal)
+            return stx.assume(stx.dense(rest) + stx.diag(diagonal), stx.hermitian)
+        columns = jnp.eye(5, 3, dtype=matrix.dtype)
+        return stx.assume(stx.dense(columns @ matrix) @ stx.dense(columns.T), stx.hermitian)
+
+    vector = np.ones(5 if form == "low rank" else 3, dtype=matrix.dtype)
+    options = dict(interval=(0.5, 5.0)) if form == "low rank" else dict(rank=1, which="smallest")
+    outcome = _outcome(operand, matrix, vector, verify=verify, **options)
+    _check_refused(outcome, Status.VIOLATED)
+
+
+@pytest.mark.parametrize("verify", [True, False])
+@pytest.mark.parametrize("precision", PRECISIONS)
+def test_an_imaginary_part_of_a_small_diagonal_entry_is_refuted(precision, verify):
+    dtype, large = PRECISIONS[precision]
+    values = np.array([1 + 0.5j, 10, large / 256]).astype(np.result_type(dtype, np.complex64))
+    outcome = _outcome(
+        lambda values: stx.diag(values, stx.hermitian),
+        values,
+        np.ones(3, dtype=values.dtype),
+        verify=verify,
+        rank=1,
+        which="smallest",
+    )
+    _check_refused(outcome, Status.VIOLATED)
+
+
+SMALLEST = dict(rank=1, which="smallest", separation=5.0)
+ITERATIONS = {"lobpcg": stx.LOBPCG(), "arnoldi": stx.Arnoldi(subspace_dim=4)}
+
+
+@pytest.mark.parametrize("verify", [True, False])
+@pytest.mark.parametrize("precision", PRECISIONS)
+@pytest.mark.parametrize("entry", [0.25, 0.25j])
+@pytest.mark.parametrize("method", ITERATIONS)
+def test_iterative_projector_finds_a_skew_part_below_a_large_eigenvalue(
+    method, entry, precision, verify
+):
+    dtype, large = PRECISIONS[precision]
+    matrix = np.diag([1, 10, 13, 14, 15, large / 1024])
+    matrix = matrix.astype(dtype if np.isreal(entry) else np.result_type(dtype, np.complex64))
+    matrix[0, 1] = entry
+    start = np.eye(6, dtype=matrix.dtype)[:, [0, 2]]
+    vector = np.ones(6, dtype=matrix.dtype)
+    options = dict(SMALLEST, method=ITERATIONS[method], start=start)
+    outcome = _outcome(_hermitian, matrix, vector, verify=verify, **options)
+    _check_refused(outcome, Status.VIOLATED)
+
+
+def _asserted(form):
+    """An operator whose symmetry is asserted for the whole and stored in no part."""
+
+    def operand(matrix):
+        if form == "sum":
+            unit = stx.diag(jnp.ones(len(matrix), dtype=matrix.dtype))
+            return stx.assume(stx.dense(matrix) + unit, stx.hermitian)
+        adjoint = None if form == "forward action" else lambda y, m: m.conj().T @ y
+        linear = stx.linear(
+            lambda x, m: m @ x, matrix.shape, matrix.dtype, adjoint=adjoint, inputs=(matrix,)
+        )
+        return stx.assume(linear, stx.hermitian)
+
+    return operand
+
+
+@pytest.mark.parametrize("verify", [True, False])
+@pytest.mark.parametrize("precision", PRECISIONS)
+@pytest.mark.parametrize("entry", [10.0, 10j])
+@pytest.mark.parametrize("method", ITERATIONS)
+@pytest.mark.parametrize("form", ["sum", "action", "forward action"])
+def test_iterative_projector_finds_a_skew_part_outside_its_subspace(
+    form, method, entry, precision, verify
+):
+    dtype, _ = PRECISIONS[precision]
+    matrix = np.zeros((4, 4), dtype=dtype if np.isreal(entry) else np.result_type(dtype, "F"))
+    matrix[0, 0], matrix[0, 2] = 2 if form == "sum" else 3, entry
+    start = np.eye(4, dtype=matrix.dtype)[:, :2]
+    outcome = _outcome(
+        _asserted(form),
+        matrix,
+        np.eye(4, dtype=matrix.dtype)[0],
+        verify=verify,
+        rank=1,
+        separation=2.0,
+        method=stx.LOBPCG() if method == "lobpcg" else stx.Arnoldi(),
+        start=start,
+    )
+    _check_refused(outcome, Status.VIOLATED)
+
+
+def test_iterative_projector_finds_a_skew_part_between_unselected_directions():
+    matrix = np.diag([5.0, 1.0, 0.5, 1.0])
+    matrix[1, 2] = 0.25
+    a = stx.assume(stx.dense(matrix) + stx.diag(np.ones(4)), stx.hermitian)
+    p = stx.spectral_projector(
+        a, rank=1, method=stx.LOBPCG(), start=np.eye(4)[:, [0, 3]], separation=4.0
+    )
+    assert np.all(stx.results(p @ np.ones(4)).status == Status.VIOLATED)
+
+
+@pytest.mark.parametrize("complex_input", [False, True])
+@pytest.mark.parametrize("precision", PRECISIONS)
+@pytest.mark.parametrize("form", ["dense", "sum", "action", "forward action"])
+def test_a_hermitian_operator_of_wide_range_is_accepted(form, precision, complex_input):
+    """The entrywise checks allow the rounding of a valid operator at a converged start."""
+    dtype, _ = PRECISIONS[precision]
+    spectrum = np.array([1.0, 2.0, 2.0, 50.0, 60.0, 80.0, 2e3, 4e3])
+    matrix, _, x, _, _ = _problem(complex_input, spectrum)
+    target = np.complex64 if dtype == np.float32 and complex_input else matrix.dtype
+    matrix, x = matrix.astype(target if complex_input else dtype), x[:, 0]
+    x = x.astype(matrix.dtype)
+    _, start = np.linalg.eigh(matrix)
+    operand = _hermitian if form == "dense" else _asserted(form)
+    shift = 1.0 if form == "sum" else 0.0
+    expected = _dense(matrix.astype(complex), lambda w: w < 10) @ x
+    iterative = dict(
+        method=stx.LOBPCG(rtol=1e-3 if dtype == np.float32 else 1e-8),
+        start=start[:, :5],
+        separation=20.0 + shift,
+    )
+    for options in ({}, iterative) if form in ("dense", "sum") else (iterative,):
+        p = stx.spectral_projector(operand(matrix), rank=3, which="smallest", **options)
+        result = stx.results(p @ x)
+        assert np.all(result.status == Status.OK), result
+        np.testing.assert_allclose(result.value, expected, atol=5e3 * np.finfo(dtype).eps)
+
+
+@pytest.mark.parametrize("verify", [True, False])
+@pytest.mark.parametrize("precision", PRECISIONS)
+@pytest.mark.parametrize("complex_input", [False, True])
+@pytest.mark.parametrize("options", [dict(interval=(0.5, 1.5)), dict(interval=(1.0, 1.5))])
+def test_cancelled_axis_eigenvalues_are_unresolved(options, complex_input, precision, verify):
+    dtype, large = PRECISIONS[precision]
+    swap = np.array([[0, -1j], [1j, 0]]) if complex_input else np.eye(2)[::-1]
+    swap = swap.astype(np.result_type(dtype, np.complex64) if complex_input else dtype)
+    unit = np.eye(2, dtype=swap.dtype)
+
+    def operand(matrix):
+        total = stx.kron_sum(_hermitian(matrix), _hermitian(-large * unit))
+        return stx.assume(total + 2 * stx.identity(4, dtype=swap.dtype), stx.hermitian)
+
+    vector = np.array([1, 0, -1, 0], dtype=swap.dtype)
+    outcome = _outcome(
+        operand, large * unit + swap, vector, direction=swap, verify=verify, **options
+    )
+    _check_refused(outcome, Status.UNRESOLVED)
+
+
+@pytest.mark.parametrize("precision", PRECISIONS)
+def test_cancelled_terms_are_unresolved_for_every_realization(precision):
+    """The gap is compared with the summed terms, also for a low-rank or iterative one."""
+    dtype, large = PRECISIONS[precision]
+    unit = np.eye(4, dtype=dtype)
+    core = stx.dense(large * unit + unit[[1, 0, 3, 2]]) - stx.dense(large * unit)
+    cancelled = stx.assume(core, stx.hermitian)
+    # Rounding in the first entry of either term decides which eigenvalue is largest.
+    one = np.diag(np.array([large, 0, 0, 0], dtype=dtype))
+    rest = np.diag(np.array([0, 3, 1, 1], dtype=dtype))
+    uncertain = stx.assume(stx.dense(one + rest) - stx.dense(one), stx.hermitian)
+    thin = stx.dense(unit[:, :2]) @ stx.diag(np.full(2, large, dtype=dtype))
+    thin = thin @ stx.dense(unit[:, :2].T) - stx.diag(np.full(4, large, dtype=dtype))
+    iterative = dict(method=stx.LOBPCG(), start=unit[:, 1:] + unit[:, :3], separation=0.0)
+    for a, options in (
+        (uncertain, dict(rank=1)),
+        (cancelled, dict(rank=2)),
+        (stx.assume(thin + stx.identity(4, dtype=dtype), stx.hermitian), dict(interval=(0.5, 2))),
+        (cancelled, dict(iterative, rank=2)),
+    ):
+        p = stx.spectral_projector(a, **options)
+        result = stx.results(p @ unit[1], limits=stx.Limits(max_dense_entries=4096))
+        assert np.all(result.status != Status.OK), (options, result)
+        assert np.all(np.isnan(result.value))
+
+
+@pytest.mark.parametrize("verify", [True, False])
+@pytest.mark.parametrize("complex_input", [False, True])
+@pytest.mark.parametrize("dtype, large", [(np.float32, 2e38), (np.float64, 1e308)])
+@pytest.mark.parametrize("form", ["dense", "kronecker"])
+def test_derivatives_where_the_gap_is_not_representable(form, dtype, large, complex_input, verify):
+    """λ₂ - λ₁ = 2 S overflows, and dP = S / (2 S) does not."""
+    swap = np.array([[0, -1j], [1j, 0]]) if complex_input else np.eye(2)[::-1]
+    swap = swap.astype(np.result_type(dtype, np.complex64) if complex_input else dtype)
+    matrix = np.diag([-large, large]).astype(swap.dtype)
+    size = 4 if form == "kronecker" else 2
+    first, second = np.eye(size, dtype=swap.dtype)[[0, size // 2]]
+    target = second * swap[1, 0]
+
+    def function(matrix):
+        a = _hermitian(matrix)
+        a = stx.kron(a, stx.identity(2, dtype=swap.dtype)) if form == "kronecker" else a
+        p = stx.spectral_projector(a, rank=size // 2)
+        return stx.compute(p @ first, verify_residuals=verify)
+
+    value, tangent = jax.jvp(function, (jnp.asarray(matrix),), (jnp.asarray(large * swap),))
+    np.testing.assert_allclose(value, 0 * first, atol=0)
+    np.testing.assert_allclose(tangent, target / 2, rtol=1e-6)
+    _, pullback = jax.vjp(function, jnp.asarray(matrix))
+    (gradient,) = pullback(jnp.asarray(large * second))
+    # ⟨S e₁, dP e₀⟩ = S dA₁₀ / (2 S) for a Hermitian direction.
+    paired = np.sum(np.asarray(gradient) * swap)
+    np.testing.assert_allclose(paired, swap[1, 0] / 2, rtol=1e-6)
+    assert np.all(np.isfinite(gradient))
+
+
+@pytest.mark.parametrize("dtype, large", [(np.float32, 1e18), (np.float64, 1e153)])
+def test_iterative_derivatives_at_a_large_scale(dtype, large):
+    matrix = np.diag(np.array([-1, -0.5, 1], dtype=dtype)) * dtype(large)
+    direction = dtype(large) * (np.eye(3, dtype=dtype)[::-1])
+    start = np.array([[1, 0.1], [0.2, 1], [1, 1]], dtype=dtype)
+
+    def function(matrix):
+        p = stx.spectral_projector(
+            _hermitian(matrix), rank=1, method=stx.LOBPCG(), start=start, separation=0.0
+        )
+        return stx.compute(p @ np.eye(3, dtype=dtype)[0])
+
+    value, tangent = jax.jvp(function, (jnp.asarray(matrix),), (jnp.asarray(direction),))
+    tolerance = 1e-4 if dtype == np.float32 else 1e-6
+    np.testing.assert_allclose(value, np.zeros(3), atol=tolerance)
+    np.testing.assert_allclose(tangent, [0, 0, 0.5], atol=tolerance)

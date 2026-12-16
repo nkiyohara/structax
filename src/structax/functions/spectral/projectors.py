@@ -18,6 +18,7 @@ from ...methods import LOBPCG, Arnoldi, Method
 from ...operators import (
     Array,
     Dense,
+    Diagonal,
     FixedExpression,
     Operator,
     Orthonormal,
@@ -25,6 +26,7 @@ from ...operators import (
     ProjectorVariation,
     RitzProjector,
     SpectralProjector,
+    Sum,
     diag,
     identity,
     operators_in,
@@ -60,7 +62,16 @@ from ...rules.core import (
     tangent,
 )
 from ...rules.forwarding import as_original, forward_query
-from ._common import _action, _adjoint, _relation_tolerance, matrix_array
+from ._common import (
+    _action,
+    _adjoint,
+    _hermitian_entries,
+    _scale_before_cancellation,
+    _stored_entries,
+    _symmetric_action,
+    _unit_scaling,
+    matrix_array,
+)
 from .queries import End, _end
 
 KATO = "T. Kato, Perturbation Theory for Linear Operators, 1995, §II.4"
@@ -117,8 +128,10 @@ def spectral_projector(
     A selection is answered only when it is separated from the rest of the spectrum.
     With n rows and unit roundoff ε, an eigenvalue closer than 8 n ε ‖A‖₂ to a finite
     endpoint, or a gap no larger than that at a rank cut, gives status
-    ``UNRESOLVED`` with NaN values and derivatives. The inclusion of `lower` states the
-    definition. Place endpoints inside spectral gaps.
+    ``UNRESOLVED`` with NaN values and derivatives. For a sum of operators, the norms of
+    the terms take the place of ‖A‖₂, since eigenvalues that remain after a cancellation
+    keep the rounding error of the terms. The inclusion of `lower` states the definition.
+    Place endpoints inside spectral gaps.
 
     First derivatives solve the Sylvester equation between the selected and unselected
     subspaces. They use no eigenvector derivative, so they hold at repeated eigenvalues.
@@ -136,8 +149,11 @@ def spectral_projector(
     and the trace, norm, main diagonal, quadratic forms and dense entries of P.
 
     Args:
-        a: A square operator that carries or implies the `stx.hermitian` promise. The
-            promise is checked on stored matrices.
+        a: A square operator that carries or implies the `stx.hermitian` promise. Stored
+            entries are compared with their adjoints pair by pair, and other operators
+            through products with A and Aᴴ. A refuted promise gives ``VIOLATED``. For a
+            `stx.linear` map without `adjoint`, one fixed test vector replaces Aᴴ, so
+            supply `adjoint` for the full check.
         interval: Keyword-only. Real endpoints ``(lower, upper)`` with lower < upper.
         rank: Keyword-only. The number of selected eigenvalues.
         which: The end of the spectrum that `rank` counts from, ``"largest"`` or
@@ -261,10 +277,17 @@ def _projector_forms(a):
 
 
 def _selection(a, values, count):
-    """Select eigenvalues once the whole spectrum shows a resolved gap at each cut."""
+    """Select eigenvalues once the whole spectrum shows a resolved gap at each cut.
+
+    The gap is measured against the largest eigenvalue and against the terms that the
+    operand sums, since eigenvalues left by a cancellation keep the error of the terms.
+    """
     n = int(values.shape[0])
     finite = kernels.all(kernels.isfinite(values))
     scale = kernels.max(kernels.abs(values)) if n else 0
+    if n and not isinstance(a.operand, Dense):
+        scale = kernels.maximum(scale, _scale_before_cancellation(a.operand))
+        scale = as_original(scale, values.dtype)
     gap = checks.gap_tolerance(count, values.dtype) * scale
     if a.interval is not None:
         lower, upper = a.interval
@@ -297,12 +320,32 @@ def _symmetric(operand, holds):
 
 
 def stored_promises(operand):
-    """Check both triangles of every stored matrix declared Hermitian."""
-    for part in dict.fromkeys(p for p in operators_in(operand) if isinstance(p, Dense)):
-        if hermitian in implied(part.properties) and int(part.shape[0]):
+    """Compare both triangles of every stored matrix or sum declared Hermitian.
+
+    Each pair of entries has its own scale. One large entry would otherwise hide a skew
+    part that moves the small eigenvalues.
+    """
+    for part in dict.fromkeys(operators_in(operand)):
+        if hermitian not in implied(part.properties) or not int(part.shape[0]):
+            continue
+        if isinstance(part, Dense):
             finite = kernels.all(kernels.isfinite(part.matrix))
-            yield verify_promise(hermitian, part, checks.hermitian(part.matrix) | ~finite)
-            yield require(finite)
+            symmetric = checks.hermitian_pairs(part.matrix)
+        elif isinstance(part, Diagonal):
+            finite = kernels.all(kernels.isfinite(part.values))
+            symmetric = _real_entries(part.values, int(part.shape[0]))
+        elif isinstance(part, Sum) and (stored := _stored_entries(part, working_precision(part))):
+            finite = kernels.all(kernels.isfinite(stored[0]))
+            symmetric = _hermitian_entries(*stored)
+        else:
+            continue
+        yield verify_promise(hermitian, part, symmetric | ~finite)
+        yield require(finite)
+
+
+def _real_entries(values, n):
+    rounding = checks.structure_tolerance(n, values.dtype) * kernels.abs(values)
+    return kernels.all(kernels.abs(kernels.imag(values)) <= rounding)
 
 
 def _complete_spectrum(a, form, *, check):
@@ -318,21 +361,21 @@ def _complete_spectrum(a, form, *, check):
         statuses.extend(stored_promises(operand))
         finite = kernels.all(kernels.isfinite(values))
         if values.dtype.kind == "c":
-            scale = kernels.max(kernels.abs(values))
-            rounding = checks.structure_tolerance(n, values.dtype) * scale
-            on_axis = kernels.all(kernels.abs(kernels.imag(values)) <= rounding)
+            if factored_forms.diagonal_expression(operand):
+                on_axis = _real_entries(values, n)
+            else:
+                scale = kernels.max(kernels.abs(values))
+                rounding = checks.structure_tolerance(n, values.dtype) * scale
+                on_axis = kernels.all(kernels.abs(kernels.imag(values)) <= rounding)
             statuses.append(_symmetric(operand, on_axis | ~finite))
         if (
             isinstance(basis, Orthonormal)
             and not isinstance(operand, Dense)
             and hermitian in implied(operand.properties)
         ):
-            # The eigenvectors of one triangle satisfy A V = V Λ only if A is Hermitian.
+            # An eigendecomposition reads one triangle. Its vectors are a complete basis.
             vectors = matrix_array(basis, working_precision(a))
-            error = checks.column_norm(_action(operand, vectors) - vectors * real)
-            rounding = _relation_tolerance(operand, vectors.dtype)
-            accurate = kernels.all(error <= rounding * kernels.max(kernels.abs(real)))
-            statuses.append(_symmetric(operand, accurate | ~finite))
+            statuses.append(_symmetric(operand, _symmetric_action(operand, vectors) | ~finite))
     selected, resolved = _selection(a, real, n)
     statuses.append(require(resolved))
     return _Spectrum(basis, real, kernels.astype(selected, dtype=real.dtype), 0, tuple(statuses))
@@ -347,21 +390,15 @@ def _thin_spectrum(a, form, *, check):
     n, r = map(int, q.shape)
     image = _action(operand, q)
     compressed = _adjoint(q) @ image
-    values, rotation = kernels.eigh((compressed + _adjoint(compressed)) * 0.5)
+    values, rotation = kernels.eigh(compressed * 0.5 + _adjoint(compressed) * 0.5)
     statuses = []
     if check:
         statuses.extend(stored_promises(operand))
         finite = kernels.all(kernels.isfinite(values)) & kernels.all(kernels.isfinite(q))
         statuses.append(require(finite))
         if r:
-            # A = Q Qᴴ A, so A is Hermitian exactly when A Q = Aᴴ Q. Read the adjoint
-            # from the factors, since a declared symmetry simplifies Aᴴ to A.
-            left, right = thin_parts(operand)
-            adjoint_image = _action(right.H, _action(left.H, q))
-            error = kernels.max(checks.column_norm(image - adjoint_image))
-            scale = kernels.max(checks.column_norm(image))
-            matches = error <= _relation_tolerance(operand, dtype) * scale
-            statuses.append(_symmetric(operand, matches | ~finite))
+            # A = Q Qᴴ A, so A is Hermitian exactly when A Q = Aᴴ Q.
+            statuses.append(_symmetric(operand, _symmetric_action(operand, q) | ~finite))
     # Appending the kernel makes a rank selection count its zero eigenvalues.
     kernel = kernels.zeros((n - r,), dtype=values.dtype, like=values)
     selected, resolved = _selection(a, kernels.concatenate((values, kernel)), n)
@@ -448,18 +485,20 @@ def _variation_factors(fixed, varied, spectrum, dtype):
     """dP = L R with the eigenbasis held, coupling only selected and unselected spaces.
 
     A repeated eigenvalue inside either space has weight zero, so no eigenvector
-    derivative appears. The complement of a thin basis has eigenvalue zero.
+    derivative appears. The complement of a thin basis has eigenvalue zero. The
+    differences of eigenvalues are formed after scaling, so they cannot overflow.
     """
     u = matrix_array(spectrum.basis, dtype)
-    values, selected = spectrum.values, spectrum.selected
-    image = operator_variation(fixed.operand, varied.operand, u)
+    first, second = _unit_scaling(spectrum.values)
+    values, selected = spectrum.values * first * second, spectrum.selected
+    image = operator_variation(fixed.operand, varied.operand, u * first) * second
     compressed = _adjoint(u) @ image
     quotients = _quotients(values[:, None], selected[:, None], values, selected)
     rotated = u @ (quotients * compressed)
     if not spectrum.thin:
         return rotated, _adjoint(u)
     null = _quotients(values, selected, values * 0, spectrum.null)
-    adjoint_image = operator_variation(fixed.operand.H, varied.operand.H, u)
+    adjoint_image = operator_variation(fixed.operand.H, varied.operand.H, u * first) * second
     outer = image - u @ compressed
     inner = adjoint_image - u @ (_adjoint(u) @ adjoint_image)
     return (
@@ -481,15 +520,17 @@ def apply_projector_variation(a: ProjectorVariation, forms: Any, vector: Array) 
         left, right = _variation_factors(fixed, varied, spectrum, working_precision(a, vector))
         return as_original(left @ (right @ vector), dtype)
 
+    first, second = _unit_scaling(spectrum.values)
+
     def quotients(_, values, selected, value, chosen):
-        return _quotients(value, chosen, values, selected)
+        return _quotients(value, chosen, values, selected) * first
 
     result = projected_variation(
         fixed.operand,
         varied.operand,
         spectrum.basis,
-        [(None, spectrum.values, spectrum.selected)],
-        vector,
+        [(None, spectrum.values * first * second, spectrum.selected)],
+        vector * second,
         quotients,
     )
     return as_original(result, dtype)
