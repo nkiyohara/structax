@@ -4,6 +4,7 @@ import jax
 import jax.numpy as jnp
 import numpy as np
 import pytest
+from support.arrays import to_host_array
 
 import structax as stx
 from structax.serialization import load_plan, save_plan
@@ -245,3 +246,100 @@ def test_ratio_respects_core_formation_cap():
         query = ratio(b, np.ones((32, 2)))
         with pytest.raises(stx.PlanningError):
             stx.plan(query, limits=stx.Limits(max_dense_entries=3))
+
+
+def test_jax_ratio_multiple_roots_and_persistence(tmp_path):
+    b = stx.dense(2 * jnp.eye(40), stx.positive_definite)
+    query = ratio(b, jnp.ones((40, 1)))
+    expected = np.log1p(20)
+    np.testing.assert_allclose(stx.compute((query, stx.trace(b))), (expected, 80), rtol=1e-6)
+    plan = stx.plan(query)
+    assert "logdet_ratio" in plan.explain()
+    path = tmp_path / "ratio.json"
+    save_plan(plan, path)
+    np.testing.assert_allclose(load_plan(path)(query), expected, rtol=1e-6)
+
+
+def test_compiled_dense_expressions(autodiff_backend):
+    array = autodiff_backend.array
+    options = {} if autodiff_backend.name == "jax" else {"backend": "aot_eager", "fullgraph": True}
+    x = array(2 * np.eye(6))
+    y = array(np.ones(6))
+    b = stx.dense(x, stx.positive_definite)
+    for query, expected in (
+        (gaussian(x, y), (6 * np.log(2) + 3) / 2),
+        (2 * stx.logdet(b), 12 * np.log(2)),
+        (ratio(b, y[:, None]), np.log1p(3)),
+    ):
+        execute = stx.plan(query).compile(**options)
+        np.testing.assert_allclose(to_host_array(execute(query)), expected, rtol=1e-6)
+
+
+def test_constants_must_survive_conversion_to_working_dtype():
+    with stx.use_backend("numpy"):
+        q = stx.trace(stx.diag(np.array([2e30], dtype=np.float32)))
+        for expr in (q * 1e-50, q / 1e50, q * 1e-44):
+            with pytest.raises(ValueError, match="finite normal"):
+                stx.compute(expr)
+        np.testing.assert_allclose(stx.compute(q * 1e-30), 2, rtol=1e-6)
+
+
+def test_exact_zeros_and_gaussian_kl():
+    with stx.use_backend("numpy"):
+        a = stx.dense(np.eye(3), stx.positive_definite)
+        b = stx.dense(np.eye(3), stx.positive_definite)
+        for q in (
+            stx.trace(a) - 3.0,
+            stx.trace(stx.diag(np.array([2.0]))) + stx.trace(stx.diag(np.array([-2.0]))),
+            stx.logdet(a) - stx.logdet(b),
+            0.5 * (stx.trace(stx.inv(b) @ a) - 3 + stx.logdet(b) - stx.logdet(a)),
+        ):
+            result = stx.results(q)
+            assert result.status_name == "OK" and result.value == 0
+
+
+def test_gradient_at_zero_crossing():
+    def centered(d):
+        return stx.compute(stx.trace(stx.diag(d)) - 5.0)
+
+    value, grad = jax.value_and_grad(centered)(jnp.array([2.0, 3.0]))
+    assert value == 0
+    np.testing.assert_array_equal(grad, [1, 1])
+
+
+@pytest.mark.parametrize(("n", "rank", "reduced"), [(3, 1, True), (32, 4, False)])
+def test_zero_and_lost_updates(n, rank, reduced):
+    with stx.use_backend("numpy"):
+        b = stx.diag(2 * np.ones(n), stx.positive_definite)
+        q = ratio(b, np.zeros((n, rank)))
+        p = stx.plan(q)
+        assert ("logdet_ratio" in p.explain()) == reduced
+        result = p.results(q)
+        assert result.status_name == "OK" and result.value == 0
+        lost = p.results(ratio(b, np.full((n, rank), 1e-15)))
+        assert lost.status_name == "UNRESOLVED" and np.isnan(lost.value)
+        invalid = stx.diag(np.zeros(n), stx.positive_definite)
+        failed = p.results(ratio(invalid, np.zeros((n, rank))))
+        assert failed.status_name in ("VIOLATED", "UNRESOLVED") and np.isnan(failed.value)
+
+
+def test_logdet_shares_eigh_and_checks_the_original_matrix():
+    with stx.use_backend("numpy"):
+
+        def queries(matrix):
+            b = stx.dense(matrix, stx.positive_definite)
+            q = stx.logdet(b)
+            return q, q + 0, q + stx.trace(stx.expm(b))
+
+        matrix = 2 * np.eye(4)
+        *_, total = queries(matrix)
+        p = stx.plan(total)
+        ops = [ins.op for ins in p._program.body]
+        assert ops.count("eigh") == 1 and "cholesky" not in ops
+        np.testing.assert_allclose(p(total), 4 * (np.log(2) + np.exp(2)))
+        asymmetric = matrix.copy()
+        asymmetric[0, 1] = 1
+        for bad in (asymmetric, -matrix, np.ones_like(matrix)):
+            for q in queries(bad):
+                result = stx.results(q)
+                assert result.status_name in ("VIOLATED", "UNRESOLVED") and np.isnan(result.value)

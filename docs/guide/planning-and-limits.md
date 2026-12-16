@@ -319,14 +319,16 @@ relied on  K hermitian
 stage       |  flops | stored entries | depth
 factor      | 373335 |          30005 |     7
 solve(K, y) |  51204 |          21507 |    23
-logdet(K)   |    508 |            312 |    13
+logdet(K)   |  91416 |          91322 |    42
 checks      |  52167 |          21491 |    93
 ```
 
 Each line of the tree is a rule and, in parentheses, the part of the expression it
 applies to. `[shared by ...]` marks a node that several queries use and that runs once.
-The Cholesky factorization verifies positive definiteness, since a breakdown would
-refute it; it reads only the lower triangle, so Hermitian symmetry is relied on.
+The Cholesky factorization checks positive definiteness using the lower triangle.
+The solve relies on Hermitian symmetry. The log determinant also compares the two
+triangles and checks the pivots against the original diagonal. The cost of those
+checks appears in the `logdet(K)` row.
 `brief=True` prints the tree alone. For a picture of the same plan, see
 [diagrams](#diagrams).
 
@@ -370,7 +372,7 @@ flowchart LR
   v7["abs<br/>n FLOPs"]
   v8["log<br/>n FLOPs"]
   v9["sum<br/>n FLOPs"]
-  v10["mul<br/>1 FLOP<br/>! positive_definite<br/>! finite<br/>! unresolved"]
+  v10["mul<br/>1 FLOP<br/>! positive_definite<br/>! finite<br/>! unresolved<br/>! violated"]
   v11["output 0"]
   v12["output 1"]
   v0 --> v2
@@ -403,7 +405,7 @@ flowchart LR
   v7["abs<br/>n FLOPs"]
   v8["log<br/>n FLOPs"]
   v9["sum<br/>n FLOPs"]
-  v10["mul<br/>1 FLOP<br/>! positive_definite<br/>! finite<br/>! unresolved"]
+  v10["mul<br/>1 FLOP<br/>! positive_definite<br/>! finite<br/>! unresolved<br/>! violated"]
   v11["output 0"]
   v12["output 1"]
   v0 --> v2
@@ -478,16 +480,16 @@ program(K: f64[n, n], y: f64[n]) {  # n=4
   %5 = abs(%2)  # n
   %6 = log(%5)  # n
   %7 = sum(%6)  # n
-  %8 = mul(%4, %7)  ! positive_definite, finite, unresolved  # 1
+  %8 = mul(%4, %7)  ! positive_definite, finite, unresolved, violated  # 1
   return (%3, %8)
 }
-160 lines
-return (x=output(%151, status=%149, backward_error=%131, residual_norm=%132, rhs_norm=%133), logdet=output(%161, status=%159))
+195 lines
+return (x=output(%186, status=%184, backward_error=%166, residual_norm=%167, rhs_norm=%168), logdet=output(%196, status=%194))
 ```
 
 With the default `checks="summary"` the check instructions are left out, and the first
 line says so. `checks="full"` includes every check, diagnostic and status; the full
-program of this plan has 160 lines and returns each output with its status, and the
+program of this plan has 195 lines and returns each output with its status, and the
 solve with its backward error and the norms it is computed from. The options are those
 of `diagram` without `format`: `derivative="reverse"` or `"forward"` shows a derivative
 program, and `input_names` and `output_names` label the inputs and outputs.
@@ -528,13 +530,13 @@ print(stx.plan(queries).cost())
 stage       |                                                    flops |                  stored entries | depth
 factor      |                  1/3 m^3 + 4 m^2 + n log₂(n) + 4 n + 260 |               3 m^2 + 4 n + 267 |    23
 solve(K, y) | 2 m n log₂(n) + 2 m^2 n + 2 m n + 3 m^2 + 12 m + 5 n + 7 | 6 m n + 2 m^2 + 13 m + 4 n + 14 |    35
-logdet(K)   |                                           5 m + 6 n + 30 |                  3 m + 3 n + 41 |    41
+logdet(K)   |                                  9 m^2 + 14 m + 6 n + 38 |         9 m^2 + 13 m + 3 n + 51 |    70
 checks      |                      2 m n log₂(n) + m^2 n + 20 m n + 43 |                     16 m n + 57 |    66
 m = 40, n = 64
 stage       |  flops | stored entries | depth
 factor      |  28633 |           5323 |    23
 solve(K, y) | 246247 |          19350 |    35
-logdet(K)   |    614 |            353 |    41
+logdet(K)   |  15382 |          15163 |    70
 checks      | 184363 |          41017 |    66
 ```
 
@@ -582,8 +584,8 @@ except stx.PlanningError as error:
 ```text
 cannot answer  solve(K, y), logdet(K)
   at       K
-  missing  the plan needs 1/3·n³ + 14·n² + 38·n + 81 = 477,214 flops (n = 100); Limits.max_flops is 100,000
-  options  limits=stx.Limits(max_flops=477215)
+  missing  the plan needs 1/3·n³ + 23·n² + 47·n + 89 = 568,122 flops (n = 100); Limits.max_flops is 100,000
+  options  limits=stx.Limits(max_flops=568123)
 ```
 
 ??? note "Advanced limits"

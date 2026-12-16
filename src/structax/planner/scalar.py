@@ -1,13 +1,12 @@
 """Scalar syntax shared by forward evaluation and the two linear maps."""
 
+import numpy as np
+
 from .. import kernels as k
-from ..checks import hermitian_pairs, pivot_tolerance
-from ..checks import resolved as resolved_pivots
+from ..calculus.scalar import checked_residual
 from ..ir import ask, guard, hold, require
-from ..ir.layout import layout_key
 from ..ir.trace import current
-from ..queries import LogDet, ScalarExpression, scalar_terms, working_precision
-from ..result import Status
+from ..queries import ScalarExpression, scalar_terms
 from ..rules.core import reduction
 from ..rules.forwarding import as_original
 
@@ -18,6 +17,9 @@ def combine(query, values, *, tangent=False):
     if len(values) == 2:
         y = as_original(values[1], dtype)
     else:
+        limits = np.finfo(dtype)
+        if query.constant and not float(limits.tiny) <= abs(query.constant) <= float(limits.max):
+            raise ValueError(f"Nonzero scalar constants must be finite normal numbers in {dtype}")
         y = k.constant(value=query.constant, dtype=dtype)
     if query.op == "*":
         return x * y
@@ -28,20 +30,9 @@ def combine(query, values, *, tangent=False):
     if query.op == "r-":
         x, y = y, x
     value = x + y if query.op == "+" else x - y
-    if tangent:
+    if tangent or len(values) == 1 or any(isinstance(q, ScalarExpression) for q in query.children):
         return value
-    scale = k.maximum(k.abs(x), k.abs(y))
-    if query.op == "-" and len(query.children) == 2:
-        left, right = query.children
-        # Identical SSA inputs, metadata and keys establish an exact zero
-        # only after executing both children with all their guards.
-        if layout_key(left) == layout_key(right):
-            return value
-        if isinstance(left, LogDet) and isinstance(right, LogDet):
-            scale = k.maximum(scale, 1)
-    # Do not claim significant digits after subtraction at the rounding floor.
-    resolved = (k.abs(value) > pivot_tolerance(1, scale.dtype) * scale) | k.eq(scale, 0)
-    return guard(value, require(resolved))
+    return checked_residual(query, x, y, value)
 
 
 @reduction(ScalarExpression)
@@ -53,24 +44,7 @@ def scalar_arithmetic(query: ScalarExpression):
         if isinstance(value, tuple):
             raise TypeError("Expected one scalar result per query")
         hold(str(index), value)
-        checks = [require(k.isfinite(value))]
-        if (
-            type(child) is LogDet
-            and child.method is None
-            and child.operator.stored_matrix is not None
-        ):
-            # A promised dense coefficient can pass a one-triangle factorization
-            # even when asymmetric, or acquire a tiny positive pivot by rounding.
-            a = as_original(child.operator.stored_matrix, working_precision(child.operator))
-            if int(a.shape[0]):
-                pivots = k.real(k.diagonal(k.cholesky(a)))
-                checks.extend(
-                    (
-                        require(hermitian_pairs(a), Status.VIOLATED),
-                        require(resolved_pivots(pivots * pivots, k.diagonal(a))),
-                    )
-                )
-        values.append(guard(value, *checks))
+        values.append(guard(value, require(k.isfinite(value))))
     return combine(query, values)
 
 

@@ -3,47 +3,17 @@
 from typing import Any
 
 from .. import kernels
-from ..calculus.update_parts import adjoint_update_bases
-from ..checks import hermitian_pairs, resolved
+from ..calculus.scalar import logdet_ratio_parts
+from ..checks import hermitian_pairs, pivot_tolerance, resolved
 from ..errors import Unsupported
-from ..fields import literal_one
 from ..ir import guard, require, verify_promise
 from ..ir.trace import current
-from ..operators import Dense, Diagonal, Product, Sum, Triangular, same
+from ..operators import Dense, Diagonal, Triangular
 from ..properties import hermitian, positive_definite
-from ..queries import LogDet, ScalarExpression, working_precision
+from ..queries import ScalarExpression, working_precision
 from ..rules import core
 from ..rules import forms as factored_forms
 from ..rules.core import reduction
-
-
-def _ratio_parts(query):
-    if query.op != "-" or len(query.children) != 2:
-        return None
-    numerator, denominator = query.children
-    if any(
-        type(q) is not LogDet or q.method is not None or q.key is not None for q in query.children
-    ):
-        return None
-    a, base = numerator.operator, denominator.operator
-    if not (
-        isinstance(a, Sum)
-        and len(a.terms) == 2
-        and all(map(literal_one, a.weights))
-        and isinstance(base, (Dense, Diagonal))
-        and base.orientation == "plain"
-    ):
-        return None
-    for b, update in (a.terms, a.terms[::-1]):
-        if same(b, base) and isinstance(update, Product) and len(update.factors) == 2:
-            u, v = update.factors
-            if (
-                isinstance(u, Dense)
-                and 0 < int(u.shape[1]) < int(u.shape[0])
-                and adjoint_update_bases(u, v)
-            ):
-                return base, u
-    return None
 
 
 def _ratio_forms(a):
@@ -52,14 +22,14 @@ def _ratio_forms(a):
 
 @reduction(
     ScalarExpression,
-    where=lambda q: _ratio_parts(q) is not None,
+    where=lambda q: logdet_ratio_parts(q) is not None,
     forms=_ratio_forms,
     proof="Structax.Updates.logdet_update",
 )
 def logdet_ratio(query: ScalarExpression, forms: Any) -> Any:
     """For B = L Lᴴ positive definite and W = L⁻¹ U,
     log det(B + U Uᴴ) − log det B = log det(I + Wᴴ W)."""
-    base, basis = _ratio_parts(query)
+    base, basis = logdet_ratio_parts(query)
     if positive_definite not in core.properties_of(base):
         raise Unsupported("the determinant ratio needs a positive definite base")
     rank = basis.shape[1]
@@ -95,7 +65,8 @@ def logdet_ratio(query: ScalarExpression, forms: Any) -> Any:
     pivots = kernels.real(kernels.diagonal(factor))
     value = 2 * kernels.sum(kernels.log(kernels.where(pivots > 0, pivots, 1)))
     # A nonzero update can round away when adding the identity or taking its root.
-    reliable = resolved(value, 1) | kernels.all(kernels.eq(u, 0))
+    zero = kernels.all(kernels.eq(u, 0))
+    reliable = (kernels.abs(value) > pivot_tolerance(1, value.dtype)) | zero
     return guard(
         value,
         *checks,

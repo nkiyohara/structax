@@ -24,11 +24,14 @@ status. A tuple or dictionary still requests separate results.
 Use addition, subtraction, unary minus and multiplication or division by
 finite real constants. Division requires a nonzero divisor. Query products,
 arrays and broadcasting are outside this syntax. Constants take the working
-dtype of the query. Combining queries promotes their inexact dtypes and
+dtype of the query. Nonzero constants must lie in the finite normal range
+of that dtype. Combining queries promotes their inexact dtypes and
 preserves complex components. Integer inputs alone use working precision.
 
-Each expression joins its operands' guards. Severe cancellation can produce
-`UNRESOLVED` and NaN. Named estimators retain their own keys. With multiple
+Each expression joins its operands' guards. Ordinary zeros are valid.
+A nonzero residual at the rounding floor of two query results or a lost
+nonzero Gram update can produce `UNRESOLVED` and NaN.
+Named estimators retain their own keys. With multiple
 terms, measured diagnostics such as `standard_error` list the original
 measurements in leaf order, with NaN for missing measurements. No combined
 uncertainty is inferred.
