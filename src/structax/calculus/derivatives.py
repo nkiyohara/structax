@@ -742,18 +742,18 @@ def inverse_entries_scalar(query, original, rows, cols, cotangent, *statuses):
     Each entry reads its own column of the variation, with the copy of dT scaled for the
     range of its seed. The real and imaginary parts of a seed can need two copies. They are
     weighted before the left solve, so they share it. The solves are at unit scale, with
-    T⁻¹ times |T| on both sides of dT/|T| and the weights w/|T|."""
+    T⁻¹ times the size of T on both sides of a copy of dT from `unit_copies`."""
     fixed, t = query.operator, differentials.inverted_toeplitz(original or query)
     parts = differentials.real_parts(cotangent)
-    low, high, up, down = differentials.cotangent_ranges(t, parts)
+    low, high, low_power, high_power = differentials.cotangent_ranges(t, parts)
     group = kernels.where(low, 0, kernels.where(high, 2, 1))
-    powers = kernels.where(low, up, kernels.where(high, down, 0))
+    powers = kernels.where(low, low_power, kernels.where(high, high_power, 0))
     size, dtype = differentials.toeplitz_size(t), entry_dtype(fixed)
-    weights = differentials.times_power(parts, powers) / size
+    weights = differentials.times_power(parts, powers) / differentials.power_below(size)
 
     def scalar(operator):
         dt = operator.operand
-        copies = differentials.unit_copies(dt, size, (up, 0 * up, down))
+        copies = differentials.unit_copies(dt, size, (low_power, 0 * low_power, high_power))
         columns = kernels.stack(tuple(copy.column for copy in copies))
         dt_rows = None if dt.row is None else kernels.stack(tuple(copy.row for copy in copies))
 
@@ -804,7 +804,7 @@ def _trace_scalar(fixed, weights, scale=1, size=None):
 
 def _pair_variation(query, cotangent, size=None):
     """Re⟨c̄, v⟩ for a cotangent c̄ and a variation v, exact or estimated. With a size, the
-    varied operand of an inverse is dK over that size."""
+    varied operand of an inverse is a copy of dK from `differentials.unit_copies`."""
     fixed = differentials.inverse_probe_solutions(query)
     if fixed is not None:
         probes, right = fixed
@@ -824,7 +824,7 @@ def _pair_variation(query, cotangent, size=None):
         )
 
         if size is not None:
-            right = size * right
+            right = size * right * (size / differentials.power_below(size))
 
         def inverse_scalar(operator):
             varied, held = differentials.balanced_action(operator.operand, right)

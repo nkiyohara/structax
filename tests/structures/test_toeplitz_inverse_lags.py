@@ -733,6 +733,77 @@ def test_cotangents_that_cancel_across_ranges(scale, exponent, stored, last, nam
     check_gradient(gradient, compiled, (c, w), -last * np.eye(8)[0])
 
 
+def main_diagonal_gradient(name):
+    """The gradient of the main diagonal of an inverse, asked for as a diagonal or by entries."""
+
+    def gradient(c, w):
+        def f(c):
+            inverse = stx.inv(stx.toeplitz(c, PD))
+            if name == "diagonal":
+                return stx.compute(stx.diagonal(inverse))
+            return stx.compute(stx.entries(inverse, np.arange(8), np.arange(8)))
+
+        return jax.vjp(f, c)[1](w)[0]
+
+    return gradient
+
+
+@pytest.mark.parametrize("compiled", (False, True))
+@pytest.mark.parametrize("name", ("diagonal", "entries"))
+@pytest.mark.parametrize("last", (1.0, 0.0))
+@pytest.mark.parametrize("mantissa", (1.5, 1.1))
+@pytest.mark.parametrize(
+    "scale,exponent,stored", ((-60, 52, "f4"), (-60, 52, "c8"), (-500, 508, "f8"))
+)
+def test_cotangents_that_cancel_at_any_size(
+    scale, exponent, stored, mantissa, last, name, compiled
+):
+    """4 - 3 - 1 = 0, but the quotients of the three by the size of T do not sum to zero. One
+    rounding error of them over t is beyond overflow. The last seed, t², gives -1."""
+    t = mantissa * 2.0**scale
+    seeds = np.array([4, -3, -1, 0, 0, 0, 0, 0]) * 2.0**exponent
+    seeds[7] = last * t * t
+    arguments = (
+        jnp.asarray((t * np.eye(8)[0]).astype(stored)),
+        jnp.asarray(seeds.astype(stored)),
+    )
+    check_gradient(main_diagonal_gradient(name), compiled, arguments, -last * np.eye(8)[0])
+
+
+@pytest.mark.parametrize("compiled", (False, True))
+@pytest.mark.parametrize("name", ("diagonal", "entries"))
+@pytest.mark.parametrize("position", (7, 5))
+@pytest.mark.parametrize(
+    "scale,exponent,small,stored",
+    (
+        (-60, 52, -40, "f4"),
+        (-60, 52, -40, "c8"),
+        # The large seeds need no smaller scale here.
+        (-60, 48, -40, "f4"),
+        (-60, 20, -40, "f4"),
+        (0, 20, -40, "f4"),
+        # All of the large seeds need a smaller scale, or some or all of them a larger one.
+        (-38, 108, 48, "f4"),
+        (0, -66, -100, "f4"),
+        (0, -70, -100, "f4"),
+        (-500, 508, 10, "f8"),
+    ),
+)
+def test_a_small_cotangent_beside_large_ones_that_cancel(
+    scale, exponent, small, stored, position, name, compiled
+):
+    """The small seed is below the rounding error of the large ones, which sum to zero. They
+    can be on both sides of a limit beyond which a seed needs a scale of its own."""
+    seeds = np.array([4, -1, -1, -1, -1, 0, 0, 0]) * 2.0**exponent
+    seeds[position] = 2.0**small
+    arguments = (
+        jnp.asarray((2.0**scale * np.eye(8)[0]).astype(stored)),
+        jnp.asarray(seeds.astype(stored)),
+    )
+    expected = -(2.0 ** (small - 2 * scale)) * np.eye(8)[0]
+    check_gradient(main_diagonal_gradient(name), compiled, arguments, expected)
+
+
 @pytest.mark.parametrize("compiled", (False, True))
 @pytest.mark.parametrize("name", ("diagonal", "entries"))
 def test_a_small_cotangent_with_a_finite_large_gradient(name, compiled):
@@ -832,3 +903,20 @@ def test_estimated_diagonal_cotangents_that_cancel_across_ranges(compiled):
 
         c = jnp.asarray(t * np.eye(8)[0], jnp.float32)
         check_gradient(gradient, compiled, (c, jnp.asarray(seeds, jnp.float32)), [-1])
+
+
+@pytest.mark.parametrize("scale,seed,expected", ((127, 0, 0.0), (-125, -124, -(2.0**126) / 1.7**2)))
+def test_estimated_diagonal_gradient_near_the_ends_of_the_range(scale, seed, expected):
+    """The gradient -w/t² underflows to zero for a t close to overflow, and is finite for a
+    t and a w close to underflow."""
+
+    def f(c):
+        inverse = stx.inv(stx.toeplitz(c, PD))
+        query = stx.diagonal(inverse, method=stx.Hutchinson(1), key=jax.random.key(0))
+        return stx.compute(query)
+
+    c = jnp.asarray(1.7 * 2.0**scale * np.eye(8)[0], jnp.float32)
+    w = jnp.asarray(2.0**seed * np.eye(8)[2], jnp.float32)
+    # Only lag zero does not depend on the probe.
+    gradient = jax.vjp(f, c)[1](w)[0][0]
+    np.testing.assert_allclose(gradient, expected, rtol=1e-5, atol=1e-37)
