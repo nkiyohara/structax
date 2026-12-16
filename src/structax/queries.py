@@ -213,6 +213,22 @@ class SLogDet(Query):
 
 
 @dataclass(frozen=True, repr=False, kw_only=True)
+class LogPDet(Query):
+    """The log pseudo-determinant of B Bᴴ for the factor B = `operator` of exact `rank`."""
+
+    rank: int = static()
+
+    def __post_init__(self):
+        super().__post_init__()
+        limit = min(map(int, self.operator.shape))
+        if type(self.rank) is not int or not 0 < self.rank <= limit:
+            raise ValueError("rank must be a positive integer within the factor dimensions")
+
+    def output_spec(self, properties: frozenset[Property]):
+        return (), real_dtype(self.operator)
+
+
+@dataclass(frozen=True, repr=False, kw_only=True)
 class LeastSquares(Query):
     """The minimum-norm solution x of min ‖b − A x‖, for `vector` b of shape `(m,)` or
     `(m, k)`.
@@ -477,6 +493,35 @@ def slogdet(a: Operator, *, method: Method | None = None, key: Array | None = No
     require_operator("slogdet", a)
     is_square(a)
     return SLogDet(operator=a, method=method, key=key)
+
+
+def log_pdet(b: Operator, *, rank: int) -> LogPDet:
+    """The log pseudo-determinant of the covariance `b bᴴ`, from its factor `b`.
+
+    This is 2 Σ log σᵢ over the `rank` nonzero singular values of `b`. The
+    covariance is not formed, so its squared condition number does not enter.
+    The answer shares one thin SVD with `pinv(b, rank=rank)`.
+
+    The derivative is 2 Re tr(b⁺ db) while the rank stays constant. Repeated
+    singular values need no separation. Second derivatives are not supported.
+
+    Args:
+        b: An m × k operator.
+        rank: The exact rank of `b`, a positive integer. A factor of higher rank,
+            or with too few nonzero singular values, answers `VIOLATED`. An
+            active singular value within rounding of zero answers `UNRESOLVED`.
+
+    Examples:
+        A redundant factor of a rank-one covariance:
+
+        >>> B = stx.dense(np.array([[3.0, 4.0], [0.0, 0.0]]))
+        >>> print(round(float(stx.compute(stx.log_pdet(B, rank=1))), 4))
+        3.2189
+        >>> print(stx.results(stx.log_pdet(B, rank=2)).status_name)
+        VIOLATED
+    """
+    require_operator("log_pdet", b)
+    return LogPDet(operator=b, rank=rank)
 
 
 def lstsq(
@@ -981,6 +1026,7 @@ _QUERY_NAMES = {
     DetPolynomial: "det_polynomial",
     DiagonalEntries: "diagonal",
     LeastSquares: "lstsq",
+    LogPDet: "log_pdet",
     ShiftedSolve: "shifted_solve",
 }
 
@@ -1000,6 +1046,7 @@ __all__ = [
     "LogDet",
     "LogAbsDet",
     "SLogDet",
+    "LogPDet",
     "LeastSquares",
     "SingularValues",
     "Eigenvalues",
@@ -1026,6 +1073,7 @@ PLAN_TYPES = (
     LogDet,
     LogAbsDet,
     SLogDet,
+    LogPDet,
     LeastSquares,
     SingularValues,
     Eigenvalues,

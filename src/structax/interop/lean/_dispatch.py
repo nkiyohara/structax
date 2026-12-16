@@ -141,6 +141,13 @@ class Issued(Checked):
         return f"Checked\n{self.explain()}"
 
 
+def require_full_checks(checks: object) -> None:
+    if not isinstance(checks, str) or checks not in ("full", "fast"):
+        raise ValueError('checks must be "full" or "fast"')
+    if checks == "fast":
+        raise Unsupported('Checked execution requires checks="full"')
+
+
 def requirement(require: object) -> Guarantee:
     """Read the request by type first. Enum lookup alone also accepts any equal object."""
     if isinstance(require, str) and require in tuple(Guarantee):
@@ -180,6 +187,7 @@ def check(
     plan: Plan,
     *,
     lean_root: str | Path,
+    checks: Literal["full", "fast"] = "full",
     outputs: Iterable[int] | None = None,
     require: Guarantee | Literal["bound", "exact"] = "bound",
     evidence: str | Path | None = None,
@@ -191,6 +199,8 @@ def check(
     exact agreement and a conditional error bound. Dense actions, a low-rank
     update solve, that solve with its logdet, a 2 × 2 block solve, and a product or
     definite solve with a two-term Kronecker pencil have exact agreement only.
+
+    Only `checks="full"` is supported. Fast checks raise `Unsupported`.
 
     `require="bound"` needs a bound for every requested output and raises
     `Unsupported` before running Lean if any has none. Pass `require="exact"` to
@@ -210,14 +220,13 @@ def check(
 
     Experimental: the scope, signature and evidence format may change.
     """
+    require_full_checks(checks)
     required = requirement(require)
     layout = plan._layout
     selected = selected_outputs(layout, outputs)
     checker = _select(layout, selected)
     admit(checker, selected, required)
-    # A bound is published only where the execution's own checks passed. The other
-    # checkers match each of those checks while lowering.
-    if checker._guarantee is Guarantee.BOUND and not plan._assembled.graph.verify_residuals:
+    if not plan._assembled.graph.verify_residuals:
         raise Unsupported("Checked execution requires runtime checks")
     return Issued(
         checker(

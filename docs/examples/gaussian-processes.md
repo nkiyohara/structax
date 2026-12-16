@@ -455,7 +455,7 @@ print(separable_gp.cost(Ks, Kt, ones, y))
 ```text
 L = -3721.49, dL/dlog c = -0.049
 stage       |    flops | stored entries | depth
-factor      |  6374795 |         172895 |    72
+factor      |  6594843 |         368765 |   104
 solve(K, y) | 10608021 |         132028 |    35
 logdet(K)   |     1137 |            705 |    47
 checks      |  2892043 |         180059 |    66
@@ -496,8 +496,8 @@ values: Diagram(format='mermaid', nodes=70)
     v1["Kt: f64[m, m]"]
     v2["u: f64[p, q]"]
     v3["y: f64[p]"]
-    v6["cholesky<br/>1/3·n³ FLOPs<br/>! positive_definite<br/>! finite"]
-    v11["cholesky<br/>1/3·m³ FLOPs<br/>! positive_definite<br/>! finite"]
+    v6["cholesky<br/>1/3·n³ FLOPs<br/>! positive_definite<br/>! finite<br/>! hermitian"]
+    v11["cholesky<br/>1/3·m³ FLOPs<br/>! positive_definite<br/>! finite<br/>! hermitian"]
     v33["cholesky<br/>1/3·q³ FLOPs<br/>! positive_definite<br/>! finite"]
 reverse derivative: Diagram(format='mermaid', nodes=159)
     v0["K.terms[0].factors[0]: f64[n, n]"]

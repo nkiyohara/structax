@@ -72,6 +72,7 @@ from ..queries import (
     LeastSquares,
     LogAbsDet,
     LogDet,
+    LogPDet,
     QuadraticForm,
     Query,
     Sample,
@@ -1191,6 +1192,39 @@ def svdvals_pullback(query: SingularValues, value: Array, cotangent: Array, *, h
     return Pullback({}, scalar)
 
 
+def log_pdet_variation(query):
+    """The map dB ↦ 2 Re tr(B⁺ dB) = 2 Σ Re(uᵢᴴ dB vᵢ) / σᵢ over the active triplets.
+
+    The sum weights a repeated singular value equally on its whole subspace, so it
+    is independent of the basis there and needs no spectral gap.
+    """
+    a = query.operator
+    form = a.factorization if isinstance(a, Factored) else a
+    left, sigma, right = spectral.singular_parts(form)
+    active = spectral.resolved_singular_values(form, sigma)
+    reciprocal = kernels.where(active, 1 / kernels.where(active, sigma, 1), 0)
+    status = require(kernels.eq(kernels.sum(kernels.astype(active, dtype="index")), query.rank))
+
+    def variation(operator):
+        if has_nested_action(operator):
+            weighted = ask(DenseEntries(operator=right @ diag(reciprocal)))
+            image = operator_variation(a, operator, weighted)
+            change = kernels.sum(kernels.diagonal(_apply(left.H, image, columns=True)))
+        else:
+            projected = ask(DiagonalEntries(operator=left.H @ operator @ right))
+            change = kernels.sum(reciprocal * projected)
+        return guard(2 * kernels.real(change), status)
+
+    return variation
+
+
+@derivative(LogPDet, proof="Structax.PseudoDet.log_pdet_differential")
+def log_pdet_pullback(query: LogPDet, value: Array, cotangent: Array) -> Pullback:
+    """d log pdet(B Bᴴ) = 2 Re tr(B⁺ dB) at constant rank, with the factors of B held."""
+    variation = log_pdet_variation(query)
+    return Pullback({}, lambda operator: cotangent * variation(operator))
+
+
 @derivative(
     Eigenvalues,
     proof="Structax.Derivatives.eigvals",
@@ -1243,6 +1277,7 @@ rules = (
     least_squares_pullback,
     pseudoinverse_pullback,
     null_space_pullback,
+    log_pdet_pullback,
     svdvals_pullback,
     eigvals_pullback,
 )
