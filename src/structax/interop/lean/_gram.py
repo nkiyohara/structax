@@ -18,11 +18,12 @@ from ...ir import Program, run
 from ...ir.layout import InputLayout
 from ...operators import Dense, Product
 from ...queries import Apply
-from ._bounds import VerifiedRun, _finite, _fractions, publish
+from ._bounds import VerifiedRun, publish
 from ._budgets import Budget, SolveErrors
 from ._checked import _CheckedExecution, _ir_contract
 from ._enclosures import Verdict
 from ._guarantees import Guarantee
+from ._rationals import _finite, _fractions
 from ._woodbury import _ALLOWED, _source, _system
 
 _CERTIFICATE = "ErrorBounds.WoodburyCertificate"
@@ -160,8 +161,9 @@ class CheckedGramSolve(_CheckedExecution):
         if len(records) != len(self._program.results):
             raise ValueError("The checked program did not return every output")
         answer, bounds = publish(
-            b,
             records[0],
+            b.shape,
+            b.dtype,
             lambda value: _certify_columns(d, u.T if _transposed(factor) else u, b, value),
         )
         return VerifiedRun((answer,), (bounds,), self.fingerprint)

@@ -12,6 +12,7 @@ DIAGONAL_DERIVATIVE = "tests.interop.test_diagonal_derivative_proof"
 SELECTED = "tests.interop.test_verified_woodbury"
 CERTIFIED = "tests.interop.test_woodbury_certificates"
 PENCIL = "tests.interop.test_verified_kronecker_pencil"
+MIXED = "tests.interop.test_verified_mixed_plans"
 BLOCK = "tests.architecture.test_block_factorization_ir"
 MBRIDGE = "tests.architecture.test_mbridge_diagonal_ir"
 LEAN = "tests.architecture.test_lean"
@@ -391,6 +392,110 @@ REQUIRED = {
         (PENCIL, "test_casts_are_satisfiable_for_every_input"),
         (PENCIL, "test_checked_product_of_rectangular_factors"),
         (PENCIL, "test_selection_prices_and_proves_a_factored_plan"),
+        *(
+            (MIXED, f"{test}[{order}-{name}]")
+            for test in (
+                "test_both_outputs_agree_with_a_dense_reference",
+                "test_bounds_enclose_the_exact_errors",
+            )
+            for order in ("contraction_first", "solve_first")
+            for name in ("rectangular", "equal", "uneven", "single")
+        ),
+        *(
+            (MIXED, f"test_other_combinations_are_refused_before_lean[{name}]")
+            for name in (
+                "contraction alone",
+                "solve alone",
+                "three outputs",
+                "two contractions",
+                "two solves",
+                "other operand",
+                "other factor",
+                "blocks exchanged",
+                "diagonal blocks",
+                "promised block",
+                "transposed factor",
+                "vector operand",
+                "complex operand",
+                "stored right-hand side",
+            )
+        ),
+        *(
+            (MIXED, f"test_failed_kernel_leaves_the_contraction_bounded[{name}]")
+            for name in ("diagonal", "block")
+        ),
+        *(
+            (MIXED, f"test_static_arguments_of_another_type_are_refused[{name}]")
+            for name in (
+                "float_row",
+                "bool_row",
+                "float_axis",
+                "bool_axis",
+                "float_status",
+                "bool_status",
+                "bool_stack",
+                "integer_flag",
+                "float_code",
+                "bool_exchange",
+            )
+        ),
+        *(
+            (MIXED, f"test_changed_reductions_and_registers_are_refused_before_lean[{name}]")
+            for name in (
+                "incompatible_zeros",
+                "input_as_status",
+                "input_as_prior",
+                "input_as_region",
+                "finite_test_over_columns",
+                "pivot_scale_over_rows",
+                "substituted_rows",
+                "recomputed_register",
+            )
+        ),
+        *(
+            (MIXED, f"test_leftover_instructions_are_refused[{name}]")
+            for name in (
+                "reshape",
+                "moveaxis",
+                "matmul",
+                "region",
+                "constant",
+                "zeros",
+                "check",
+                "no_result",
+            )
+        ),
+        *(
+            (MIXED, f"test_check_reports_the_failed_decision[{decision}]")
+            for decision in ("casts", "arithmetic", "gates")
+        ),
+        *(
+            (MIXED, f"test_checked_outputs_are_bounded[{name}]")
+            for name in ("rectangular", "equal", "uneven", "single")
+        ),
+        *(
+            (MIXED, f"test_selection_requires_a_bound_for_both_outputs[{order}]")
+            for order in ("contraction_first", "solve_first")
+        ),
+        *(
+            (MIXED, f"{test}[{dtype}]")
+            for test in (
+                "test_flushed_operand_has_a_nonzero_error_in_both_outputs",
+                "test_flushed_diagonal_keeps_its_exact_stability",
+            )
+            for dtype in ("float32", "float64")
+        ),
+        (MIXED, "test_one_register_feeds_both_outputs"),
+        (MIXED, "test_fresh_data_gives_fresh_results_and_bounds"),
+        (MIXED, "test_stale_witness_is_refused"),
+        (MIXED, "test_substituted_program_is_refused_at_run_time"),
+        (MIXED, "test_missing_stability_premise_withholds_only_that_bound"),
+        (MIXED, "test_failed_column_fails_alone_in_both_outputs"),
+        (MIXED, "test_intermediate_evidence_never_certifies_the_solve"),
+        (MIXED, "test_lean_rejects_each_mutation_for_its_own_reason"),
+        (MIXED, "test_lean_rejects_missing_premises_and_substituted_outputs"),
+        (MIXED, "test_coordinated_change_fails_the_independent_statement"),
+        (MIXED, "test_premises_are_satisfiable_and_theorems_use_standard_axioms"),
         (MBRIDGE, "test_pinned_definitions_survive_the_shared_lowering"),
         (MBRIDGE, "test_each_output_derives_its_specification_through_both_paths"),
         (MBRIDGE, "test_bound_export_requires_the_bridge_theorem"),
@@ -473,7 +578,7 @@ REQUIRED = {
                 "test_one_call_covers_every_kind_of_query",
                 "test_scope_is_always_displayed",
             )
-            for kind in ("pencil", "pencil solve")
+            for kind in ("pencil", "pencil solve", "tensor and solve")
         ),
         *(
             (UNIFIED, f"test_lean_accepts_the_unified_check[{kind}]")
@@ -533,7 +638,12 @@ REQUIRED = {
         (BOUNDS, "test_shared_bounds_require_identical_operands_and_output"),
         (BOUNDS, "test_diagonal_product_keeps_multiplicity_in_the_original_system"),
         *(
-            (BOUNDS, f"test_returned_bits_bound_the_actual_error_after_reload[{dtype}]")
+            (BOUNDS, f"{test}[{dtype}]")
+            for test in (
+                "test_returned_bits_bound_the_actual_error_after_reload",
+                "test_stored_words_give_exact_values_in_either_mode",
+                "test_flushed_diagonal_solve_has_no_false_zero_residual",
+            )
             for dtype in ("float32", "float64")
         ),
         *(
