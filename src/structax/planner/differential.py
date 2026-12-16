@@ -330,7 +330,7 @@ class Held:
                 # Keep the defining expression for its variation, and its held form
                 # for solves. Replacing the whole expression loses inner coefficients.
                 return retain_factor(
-                    self._fixed_parts(operator, held),
+                    self._fixed(operator, held),
                     form,
                     kernels.constant(value=0, dtype="int32"),
                     properties=operator.properties,
