@@ -134,7 +134,7 @@ def _inverse_of_banded_lu(a: Inverse) -> bool:
 )
 def solve_banded_lu(a: Inverse, vector: Array) -> Array:
     """A⁻¹ x from the pivoted banded LU factorization of A, in its orientation."""
-    f = a.operand
+    f: Any = a.operand
     vector = kernels.astype(vector, dtype=working_precision(f, vector))
     vector = kernels.ldexp(vector, -f.exponent)
     return structured_kernels.banded_lu_solve(
