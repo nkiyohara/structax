@@ -12,6 +12,7 @@ from ..errors import PlanningError, SearchBudgetExceeded
 from ..ir.program import column_loops, deepest_repeats
 from ..ir.trace import target_time
 from ..kernels import Work
+from ..queries import ScalarExpression
 from .assemble import Assembled, assemble, exceeds_work_limits, resource_limit_error
 from .goals import Candidate, Form, Goal, GoalGraph, with_selected_methods
 from .internal_queries import JointQuery
@@ -93,6 +94,18 @@ def _sharing_choices(graph, choice, proposals):
                 yield alternate
 
 
+def scalar_proposals(graph):
+    # A scalar identity can remove entire subtrees or lose to work already
+    # shared with sibling roots. Compare the assembled alternatives with all
+    # checks, masks, workspace, and any other user of the same factors.
+    return tuple(
+        {goal: (step,)}
+        for goal, steps in graph.candidates.items()
+        if not isinstance(goal, Form) and goal.query is ScalarExpression and len(steps) > 1
+        for step in steps
+    )
+
+
 def assemble_feasible(graph, choice):
     """Compare the ordinary policy with one joint proposal per repeated expression.
 
@@ -100,7 +113,7 @@ def assemble_feasible(graph, choice):
     optimality over all reachable policies.
     """
     limits = graph.limits
-    proposals = repeated_fragments(graph)
+    proposals = repeated_fragments(graph) + scalar_proposals(graph)
     if proposals:
         uncapped = _unbounded(graph)
         best = score = None

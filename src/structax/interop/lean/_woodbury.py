@@ -243,7 +243,7 @@ def _source(
     arithmetic.read(output.answer)
     arithmetic.read(output.reapplied)
     arithmetic.check_action_input(output.reapplied, output.answer)
-    require(graph.used == graph.defs.keys(), "every instruction accounted for")
+    graph.close()
     module = "IR.Joint" if joint else "IR.Woodbury"
     regions = f"""{ir_header(slots, module, "IR.Woodbury", also=also)}
 def query : Query inputs {n} {r} {m} := {spec.expression}

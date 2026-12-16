@@ -8,6 +8,8 @@ import numpy as np
 from ...errors import Unsupported
 from ...ir import Builder, Instruction, Program, Value
 from ...ir.optimize import Rewrite
+from ...ir.program import live
+from ...kernels import Poly
 from ._tensor import _shape
 
 
@@ -33,6 +35,34 @@ def _exact(x: object, y: object) -> bool:
 def _static(ins: Instruction, attrs: dict[str, object]) -> bool:
     """The instruction carries exactly these static arguments, compared by type and value."""
     return len(ins.static) == len(attrs) and _exact(dict(ins.static), attrs)
+
+
+def _size(x: object) -> int:
+    """An executable static size: an integer or a symbolic size with an integer value."""
+    if type(x) is int:
+        return x
+    if type(x) is Poly and type(x.value) is int:
+        return x.value
+    raise Unsupported("Expected an integer static size in the checked solve")
+
+
+def _sizes(shape: object) -> tuple[int, ...]:
+    """The executable static shape of a reshape or a filled array."""
+    if type(shape) is not tuple:
+        raise Unsupported("Expected a static shape in the checked solve")
+    return tuple(map(_size, shape))
+
+
+def _stored(value: object, dtype: object) -> bool:
+    """NumPy converts this literal to the dtype. It refuses a complex one for a real dtype."""
+    real = isinstance(dtype, np.dtype) and dtype.kind != "c"
+    return not (real and isinstance(value, (complex, np.complexfloating)))
+
+
+def _all_live(program: Program) -> bool:
+    """Every instruction feeds a result. An execution also runs the ones that do not."""
+    leaves = tuple(v for record in program.results for v in record.leaves())
+    return len(live(program.body, leaves)[0]) == len(program.body)
 
 
 def _nan(ins: Instruction | None, dtype: object) -> bool:
@@ -78,6 +108,7 @@ class Graph:
     """Each result has one producer. Keep all uses of a multi-result call together."""
 
     def __init__(self, program: Program):
+        self.program = program
         self.defs = {out: ins for ins in program.body for out in ins.outputs}
         self.used: set[Value] = set()
         self.body = program.body
@@ -108,8 +139,18 @@ class Graph:
             raise Unsupported("Expected a scalar constant in the checked solve")
         x = dict(ins.static)["value"]
         self.read(v, "constant", 0, dtype=dtype, value=x)
-        require(not v.shape and v.dtype == dtype, "a scalar of the declared dtype")
+        require(
+            not v.shape and v.dtype == dtype and _stored(x, dtype),
+            "a scalar of the declared dtype",
+        )
         return x
+
+    def close(self) -> None:
+        """Require that the proof read each instruction and that a result needs it."""
+        require(
+            self.used == self.defs.keys() and _all_live(self.program),
+            "every instruction accounted for",
+        )
 
     def unguard(self, v: Value) -> Value:
         require(v.guards, "a nonempty value guard")

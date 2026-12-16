@@ -1,7 +1,7 @@
 {
   "mathlib_revision": "fc4f59e577feb1a4956671bc04ac18aaaf8cd842",
   "schema": "structax.lean.theorems",
-  "source_sha256": "df1342853ce7775a1fa6b956903904ff34d2392f5c56e6445bc880cc8b21509c",
+  "source_sha256": "a61668a9b4a35ee9a31341e918cbd700501caff4af7334ef91b165558887a2b0",
   "theorems": [
     "Structax.Algebra.diagonal_symmetric",
     "Structax.Algebra.factored_properties",
@@ -389,6 +389,8 @@
     "Structax.IR.Block.Upper.sound",
     "Structax.IR.Factorization.det_eq",
     "Structax.IR.Factorization.solve",
+    "Structax.IR.KroneckerPencil.Action.sound",
+    "Structax.IR.KroneckerPencil.Solve.sound",
     "Structax.IR.MBridge.Solve.Accepts.of_solves",
     "Structax.IR.MBridge.Solve.guarantees_of_agrees",
     "Structax.IR.MBridge.Solve.guarantees_of_check",

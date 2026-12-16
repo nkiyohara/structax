@@ -11,6 +11,7 @@ WOODBURY = "tests.architecture.test_woodbury_ir"
 DIAGONAL_DERIVATIVE = "tests.interop.test_diagonal_derivative_proof"
 SELECTED = "tests.interop.test_verified_woodbury"
 CERTIFIED = "tests.interop.test_woodbury_certificates"
+PENCIL = "tests.interop.test_verified_kronecker_pencil"
 BLOCK = "tests.architecture.test_block_factorization_ir"
 MBRIDGE = "tests.architecture.test_mbridge_diagonal_ir"
 LEAN = "tests.architecture.test_lean"
@@ -310,6 +311,85 @@ REQUIRED = {
                 "zeros_shape",
             )
         ),
+        *(
+            (UNIFIED, name)
+            for kind in (
+                "diagonal",
+                "diagonal pair",
+                "actions",
+                "update",
+                "update pair",
+                "block",
+                "pencil",
+                "pencil solve",
+            )
+            for name in (
+                f"test_a_status_literal_keeps_its_type[{kind}-float]",
+                f"test_a_status_literal_keeps_its_type[{kind}-bool]",
+                f"test_an_instruction_without_a_result_is_refused[{kind}]",
+            )
+        ),
+        *(
+            (PENCIL, f"test_product_agrees_with_a_dense_reference[{name}]")
+            for name in ("rectangular", "vector", "equal", "complex")
+        ),
+        *(
+            (PENCIL, f"{test}[{name}]")
+            for test in (
+                "test_solve_agrees_with_a_dense_reference",
+                "test_checked_solve_of_a_definite_pencil",
+            )
+            for name in ("unequal", "equal")
+        ),
+        *(
+            (PENCIL, f"test_lean_accepts_other_products[{name}]")
+            for name in ("vector", "equal", "complex")
+        ),
+        *(
+            (PENCIL, f"test_lean_rejects_each_mutation_for_its_own_reason[{kind}]")
+            for kind in ("product", "solve")
+        ),
+        *(
+            (PENCIL, f"test_check_reports_the_failed_decision[{decision}]")
+            for decision in ("casts", "arithmetic", "gates")
+        ),
+        *(
+            (PENCIL, f"test_a_broken_kernel_chain_is_refused_before_lean[{name}]")
+            for name in ("kernel_operand", "missing_guard")
+        ),
+        *(
+            (PENCIL, f"test_static_arguments_of_another_type_are_refused[{kind}-{name}]")
+            for kind in ("product", "solve")
+            for name in (
+                "float_axis",
+                "bool_axis",
+                "float_status",
+                "bool_status",
+                "complex_weight",
+            )
+        ),
+        (PENCIL, "test_static_arguments_of_another_type_are_refused[product-float_shape]"),
+        *(
+            (PENCIL, f"test_leftover_instructions_are_refused[{name}-{kind}]")
+            for name in (
+                "reshape",
+                "valid_reshape",
+                "moveaxis",
+                "transpose",
+                "matmul",
+                "constant",
+                "no_result",
+            )
+            for kind in ("product", "solve")
+        ),
+        (PENCIL, "test_equal_axes_share_one_factorization"),
+        (PENCIL, "test_neither_contract_has_a_bound"),
+        (PENCIL, "test_lean_rejects_missing_premises_and_substituted_outputs"),
+        (PENCIL, "test_coordinated_change_fails_the_independent_statement"),
+        (PENCIL, "test_views_agree_with_numpy_moves"),
+        (PENCIL, "test_casts_are_satisfiable_for_every_input"),
+        (PENCIL, "test_checked_product_of_rectangular_factors"),
+        (PENCIL, "test_selection_prices_and_proves_a_factored_plan"),
         (MBRIDGE, "test_pinned_definitions_survive_the_shared_lowering"),
         (MBRIDGE, "test_each_output_derives_its_specification_through_both_paths"),
         (MBRIDGE, "test_bound_export_requires_the_bridge_theorem"),
@@ -375,7 +455,7 @@ REQUIRED = {
         ),
         *(
             (UNIFIED, f"test_default_request_never_settles_for_exact_agreement[{kind}]")
-            for kind in ("actions", "update", "update pair", "block")
+            for kind in ("actions", "update", "update pair", "block", "pencil", "pencil solve")
         ),
         *(
             (UNIFIED, f"{name}[{kind}]")
@@ -385,6 +465,14 @@ REQUIRED = {
                 "test_earlier_entry_points_delegate_with_their_guarantees",
             )
             for kind in ("diagonal", "diagonal pair", "actions", "update", "update pair", "block")
+        ),
+        *(
+            (UNIFIED, f"{name}[{kind}]")
+            for name in (
+                "test_one_call_covers_every_kind_of_query",
+                "test_scope_is_always_displayed",
+            )
+            for kind in ("pencil", "pencil solve")
         ),
         *(
             (UNIFIED, f"test_lean_accepts_the_unified_check[{kind}]")

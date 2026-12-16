@@ -232,6 +232,10 @@ agreement only.
 | [`CheckedWoodburyPair`](#structax.interop.lean.CheckedWoodburyPair) | A solve and logdet that share one small LU or Cholesky factorization |
 | [`CheckedBlockSolve`](#structax.interop.lean.CheckedBlockSolve) | A NumPy 2 × 2 block solve through the LU factors of one block and its Schur complement |
 
+Products and definite solves with a [sum of two Kronecker
+products](../concepts/lean-proofs.md#checking-a-kronecker-pencil) have no entry point
+of their own. Use `check` with `require="exact"`.
+
 The following entry points and records also concern conditional runtime error bounds.
 Lean proves an implication before execution, and each call evaluates its premises in
 exact rational arithmetic.
@@ -262,7 +266,7 @@ whose selected outputs meet the contracts above.
 
 | Symbol | Role |
 |---|---|
-| [`plan`](#structax.interop.lean.plan)`(query, *, lean_root, outputs=None, require="bound", ...)` | Select a program under a forward proof requirement. Woodbury queries need `require="exact"`, except a single solve with a positive diagonal plus `low_rank(U)` |
+| [`plan`](#structax.interop.lean.plan)`(query, *, lean_root, outputs=None, require="bound", ...)` | Select a program under a forward proof requirement. Woodbury queries and Kronecker pencils need `require="exact"`, except a single solve with a positive diagonal plus `low_rank(U)` |
 | [`VerifiedPlan`](#structax.interop.lean.VerifiedPlan) | Run the selected program on new inputs of the same layout |
 | [`VerificationReport`](#structax.interop.lean.VerificationReport), [`VerificationAttempt`](#structax.interop.lean.VerificationAttempt) | The objective, candidate counts and optimality; the cost, outcome and reason for one proposal |
 | [`VerificationError`](#structax.interop.lean.VerificationError) | The reason and report when selection fails |

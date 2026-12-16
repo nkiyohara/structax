@@ -17,6 +17,7 @@ from ._bounds import VerifiedRun
 from ._checked import _CheckedExecution, _CheckedProgram, selected_outputs
 from ._gram import CheckedGramSolve
 from ._guarantees import Guarantee, TcbTier
+from ._kronecker import CheckedKroneckerAction, CheckedKroneckerSolve
 from ._woodbury import CheckedWoodburyPair, CheckedWoodburySolve
 
 # Only the two solves with a low-rank update overlap. `covering` then decides by the
@@ -28,6 +29,8 @@ _CHECKERS: tuple[type[_CheckedExecution], ...] = (
     CheckedGramSolve,
     CheckedWoodburyPair,
     CheckedBlockSolve,
+    CheckedKroneckerAction,
+    CheckedKroneckerSolve,
 )
 
 
@@ -221,8 +224,8 @@ def check(
     products have exact agreement and a conditional error bound. So does one solve of
     a positive diagonal plus `low_rank(U)`, where each successful column gets both sides
     of its errors as a `SolveErrors`. Dense actions, a solve with any other low-rank
-    update, a low-rank solve with its logdet, and a 2 × 2 block solve have exact
-    agreement only.
+    update, a low-rank solve with its logdet, a 2 × 2 block solve, and a product or
+    definite solve with a two-term Kronecker pencil have exact agreement only.
 
     Only `checks="full"` is supported. Fast checks raise `Unsupported`.
 

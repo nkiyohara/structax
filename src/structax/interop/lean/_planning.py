@@ -26,6 +26,7 @@ from ._checked import CheckerProtocolError, _CheckedExecution, _CheckedProgram, 
 from ._dispatch import Issued, admit, covering, require_full_checks, requirement
 from ._gram import CheckedGramSolve
 from ._guarantees import Guarantee
+from ._kronecker import CheckedKroneckerAction, CheckedKroneckerSolve
 from ._woodbury import CheckedWoodburyPair, CheckedWoodburySolve
 
 # The contracts a search may require. `lean.check` covers more kinds of query. The
@@ -35,6 +36,8 @@ _SELECTABLE: tuple[type[_CheckedExecution], ...] = (
     CheckedWoodburySolve,
     CheckedGramSolve,
     CheckedWoodburyPair,
+    CheckedKroneckerAction,
+    CheckedKroneckerSolve,
 )
 
 
@@ -123,17 +126,21 @@ def plan(
 ) -> VerifiedPlan:
     """Choose a minimum-cost program satisfying a checked contract for the selected outputs.
 
-    Supply a single query or a flat tuple. Three kinds of real NumPy query are supported.
+    Supply a single query or a flat tuple. Four kinds of NumPy query are supported.
 
-    - Diagonal solves with a matrix RHS and main diagonals of products of diagonal
+    - Real diagonal solves with a matrix RHS and main diagonals of products of diagonal
       factors and their inverses, in any combination. A solve coefficient may be a
       product of plain diagonal factors. These have an error bound.
-    - One solve of a diagonal plus `low_rank(U)` with a matrix RHS. A positive diagonal
-      gives an error bound, evaluated against the original system without forming `U @ U.T`.
-    - One solve of a diagonal plus a low-rank update with a matrix RHS, or that solve
+    - One real solve of a diagonal plus `low_rank(U)` with a matrix RHS. A positive
+      diagonal gives an error bound, evaluated against the original system without
+      forming `U @ U.T`.
+    - One real solve of a diagonal plus a low-rank update with a matrix RHS, or that solve
       with the logdet of the same coefficient, in either order. These have exact
       agreement only, so pass `require="exact"`. One proof covers the whole tuple. A
       candidate whose solve is right and whose logdet is not proved is refused.
+    - One product with a two-term Kronecker pencil, or one real solve with a pencil
+      whose factors are promised definite and symmetric on each axis. These also have
+      exact agreement only.
 
     Use `outputs` to explicitly require
     proofs for a nonempty subset of the zero-based output indices. Other outputs

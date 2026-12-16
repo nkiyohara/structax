@@ -217,33 +217,52 @@ class Forward:
                     zeros = tuple(kernels.zeros(v.shape, dtype=v.dtype) for v in parts)
                     roots.append(zeros if multiple else zeros[0])
                     continue
-                query = primal_query(goal, actuals)
-                rule = self.saved.differential("tangent", query, index)
-                fixed = (
-                    self.saved.query(query, held)
-                    if not rule.differentiates_forms and not rule.via
-                    else query
-                )
-                if isinstance(getattr(fixed, "vector", None), Operator) and (
-                    not isinstance(query.operator, TensorNetwork) or query.method is not None
-                ):
-                    fixed = replace(fixed, vector=rhs_entries(fixed.vector))
+
+                def leaf(goal, actuals, path, value, seed):
+                    query = primal_query(goal, actuals)
+                    rule = self.saved.differential("tangent", query, index, path)
+                    fixed = (
+                        self.saved.query(query, held)
+                        if not rule.differentiates_forms and not rule.via
+                        else query
+                    )
+                    if isinstance(getattr(fixed, "vector", None), Operator) and (
+                        not isinstance(query.operator, TensorNetwork) or query.method is not None
+                    ):
+                        fixed = replace(fixed, vector=rhs_entries(fixed.vector))
+                    d = self._differential(goal, actuals, rule, directions, held)
+                    try:
+                        if rule.kind == "variation":
+                            delta = varied_query(goal, tuple(directions.get(v, v) for v in actuals))
+                            result = self.saved.invoke(
+                                rule,
+                                query,
+                                query,
+                                (value, delta),
+                                held,
+                                index,
+                                path,
+                                rules_used=rules_used,
+                            )
+                        else:
+                            result = self.saved.invoke(
+                                rule,
+                                query,
+                                fixed,
+                                (value, d),
+                                held,
+                                index,
+                                path,
+                                rules_used=rules_used,
+                            )
+                    except Unsupported as error:
+                        raise derivative_error(
+                            self.graph, str(error), mode="forward", root=index, works=works
+                        ) from error
+                    return result
+
                 value = parts if multiple else parts[0]
-                d = self._differential(goal, actuals, rule, directions, held)
-                try:
-                    if rule.kind == "variation":
-                        delta = varied_query(goal, tuple(directions.get(v, v) for v in actuals))
-                        result = self.saved.invoke(
-                            rule, query, query, (value, delta), held, index, rules_used=rules_used
-                        )
-                    else:
-                        result = self.saved.invoke(
-                            rule, query, fixed, (value, d), held, index, rules_used=rules_used
-                        )
-                except Unsupported as error:
-                    raise derivative_error(
-                        self.graph, str(error), mode="forward", root=index, works=works
-                    ) from error
+                result = self.saved.expression(index, held, leaf, value)
                 tangents = tuple(
                     as_original(dx, x.dtype)
                     if differentiable(x)
