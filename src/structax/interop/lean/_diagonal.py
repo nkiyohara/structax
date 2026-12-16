@@ -347,7 +347,7 @@ theorem checked : Solves entry status := by
 theorem bounded : Bounds entry status := bounds_of_solve checked
 
 theorem tight : Structax.TightDiagonalBounds.SolveBounds entry status :=
-  Structax.TightDiagonalBounds.of_solve checked
+  by with_reducible exact Structax.TightDiagonalBounds.of_solve checked
 
 -- The executed value is the reciprocal kernel times the right-hand side.
 theorem kernel : Structax.IR.MBridge.Solve.Kernel entry := by

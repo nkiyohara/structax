@@ -5,7 +5,7 @@ A `Builder` is the program under construction. While one is active, kernels call
 what a body uses besides kernels.
 """
 
-from collections.abc import Callable
+from collections.abc import Callable, Iterable
 from contextvars import Token
 from dataclasses import replace
 from fractions import Fraction
@@ -440,7 +440,7 @@ class Builder:
         return self.rewrite.program(self.raw_program(results))
 
 
-def project(program, results):
+def project(program: Program, results: Iterable[Output]) -> Program:
     """The instructions and original input slots required by these results."""
     results = tuple(results)
     outputs = (v for r in results for v in r.leaves())

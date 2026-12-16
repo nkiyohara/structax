@@ -252,7 +252,7 @@ The reports and checks of a plan are derived from this program.
 | `Plan.program()` | The same instructions as SSA text, for display |
 | Limits | A program that forms a matrix over `Limits.max_dense_entries`, or costs more than `Limits.max_flops`, is refused |
 | `interop.lean.prove` | Lean source for supported steps and the remaining proof obligations |
-| `interop.lean.plan` | Opt-in [verified selection](lean-proofs.md#verification-paths) for supported diagonal outputs (experimental) |
+| `interop.lean.plan` | Opt-in [verified selection](lean-proofs.md#verification-paths) for supported diagonal and Woodbury outputs (experimental) |
 
 A plan depends only on the structure of the queries, so it is cached. Calling
 `stx.compute` again with new numbers, or inside `jax.jit` and `jax.grad`, reuses it.
