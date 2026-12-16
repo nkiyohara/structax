@@ -563,24 +563,35 @@ def times_power(x, exponent):
 
 def unit_copies(varied: Toeplitz, size, powers):
     """p dT/s² for the size s of T and the power of two p below it, once for each group of a
-    cotangent, with the factor 2⁻ᵉ that undoes the factor 2ᵉ of its group.
+    cotangent, with the factor 2⁻ᵉ that undoes the factor 2ᵉ of its group. Each part of the
+    cotangent has its own list of exponents, which starts with the small group.
 
     The caller divides by p and uses T/s, which is exact for a multiple of the identity. So
     large seeds reach this unrounded, and their sum is zero if they cancel. The reverse pass
     runs through this last. It divides by a p above one before it undoes the factors, which
     leaves more room. It divides by a p below one, and by (s/p)², which can round, after it
-    has added the groups. It adds the last group first. Small groups come first here, to
-    enter after the large ones have cancelled."""
+    has added the groups.
+
+    Seeds of two groups can cancel, though each sum alone would overflow without its factor.
+    So the reverse pass starts from the large group and brings its sum only to the scale of
+    the next group before it adds that one. What the next group can cancel fits there, and a
+    sum that does not fit belongs to a gradient that overflows. A raised group, with e > 0,
+    is added without its factor, since the sum so far may not fit at that scale."""
     power, ratio = power_below(size), power_below(size) / size
     below, above = kernels.where(power < 1, power, 1), kernels.where(power > 1, power, 1)
-    shared = scaled_toeplitz(varied, ratio * ratio / below)
 
-    def copy(exponent):
-        row = None if shared.row is None else times_power(shared.row, -exponent)
-        scaled = replace(shared, column=times_power(shared.column, -exponent), row=row)
-        return scaled_toeplitz(scaled, 1 / above)
+    def times(t, exponent):
+        row = None if t.row is None else times_power(t.row, exponent)
+        return replace(t, column=times_power(t.column, exponent), row=row)
 
-    return tuple(copy(exponent) for exponent in powers)
+    def copies(exponents):
+        shared, held = scaled_toeplitz(varied, ratio * ratio / below), 0
+        for exponent in exponents:
+            lowered = kernels.where(exponent < 0, exponent, 0)
+            shared, held = times(shared, held - lowered), lowered
+            yield scaled_toeplitz(times(shared, lowered - exponent), 1 / above)
+
+    return tuple(copy for exponents in powers for copy in copies(exponents))
 
 
 def cotangent_ranges(t: Toeplitz, parts, *, divided_first=True):
@@ -593,10 +604,11 @@ def cotangent_ranges(t: Toeplitz, parts, *, divided_first=True):
     last, take 2⁻ᵉ. One factor for all of w would push its small entries to zero when large
     ones need e < 0, and would leave them there when large ones forbid e > 0.
 
-    The large group has every entry that can matter beside the largest one. The middle group
-    has the same for the largest of the others, and the small group has the rest. So large
-    seeds that cancel do so inside one group, before the smaller ones are added, and no small
-    seed is rounded away beside some of them. NaN and infinity are in the middle group.
+    The large group has the entries close to the largest one. The middle group has the same
+    for the largest of the others, and the small group has the rest. So large seeds that
+    cancel do so before much smaller ones are added, and those are not rounded away beside
+    some of them. Inside a group the sums follow ordinary floating-point addition. NaN and
+    infinity are in the middle group.
 
     Seeds in two groups can cancel too, so a factor must not round: it is a power of two. The
     tests compare exponents, since |w|/|T| itself can overflow. A pullback that adds terms
@@ -616,9 +628,9 @@ def cotangent_ranges(t: Toeplitz, parts, *, divided_first=True):
     magnitude = kernels.abs(parts)
     finite = kernels.isfinite(magnitude)
     magnitude = kernels.where(finite, magnitude, 0)
-    # All entries below this width together are less than half a unit in the last place of
-    # the largest.
-    width = np.finfo(canonical_dtype(size.dtype)).nmant + 1 + int(parts.shape[-1]).bit_length()
+    # Sums of powers of two do not round inside a group of this width.
+    digits = np.finfo(canonical_dtype(size.dtype)).nmant + 1
+    width = max(digits - int(parts.shape[-1]).bit_length(), 2)
 
     def largest(group):
         values = kernels.where(group, magnitude, 0)
@@ -658,13 +670,13 @@ def balanced_pullback(query, cotangent, scalar_of):
     ranges = cotangent_ranges(t, parts, divided_first=query.method is None)
     if not cotangent.shape:
         ranges = ranges[-1:]
-    seeds, powers = [], []
-    for group, power in ranges:
-        for i in range(int(parts.shape[0])):
+    scalars, powers = [], []
+    for i in range(int(parts.shape[0])):
+        powers.append([power[i] for _, power in ranges])
+        for group, power in ranges:
             seed = kernels.where(group[i], parts[i], 0) if cotangent.shape else parts[i]
-            seeds.append(1j * seed if i else seed)
-            powers.append(power[i])
-    scalars = [scalar_of(times_power(w, e), size) for w, e in zip(seeds, powers, strict=True)]
+            seed = times_power(1j * seed if i else seed, power[i])
+            scalars.append(scalar_of(seed, size))
 
     def balanced(operator):
         copies = unit_copies(operator.operand, size, powers)

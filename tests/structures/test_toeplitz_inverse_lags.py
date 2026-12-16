@@ -1025,3 +1025,64 @@ def test_order_of_cotangents_that_cancel_in_two_ranges(name):
     actual = run(c, jnp.asarray(seeds, jnp.float32))
     expected = np.tile(-(2.0**80) * np.eye(8)[0], (len(orders), 1))
     np.testing.assert_allclose(actual, expected, rtol=1e-5, atol=0)
+
+
+@pytest.mark.parametrize("mode", ("eager", "jit", "vmap"))
+@pytest.mark.parametrize("last", (1.0, 0.0))
+@pytest.mark.parametrize("name", ("diagonal", "entries", "mixed"))
+@pytest.mark.parametrize(
+    "scale,exponents,stored",
+    (
+        (-60, (127, 100, -40), "f4"),
+        (-60, (127, 100, -40), "c8"),
+        (-500, (1023, 967, -480), "f8"),
+    ),
+)
+def test_cotangents_that_cancel_across_two_groups(scale, exponents, stored, name, last, mode):
+    """Seeds of two sizes cancel, and each alone has a gradient beyond overflow. For the mixed
+    entries the two largest seeds are on lag zero and all others are on lag one."""
+    first, second, small = exponents
+    seeds = np.zeros(8)
+    seeds[:2] = 2.0**first, -(2.0**first)
+    seeds[2:5] = 2.0**second, -(2.0 ** (second - 1)), -(2.0 ** (second - 1))
+    seeds[7] = last * 2.0**small
+    cols = np.arange(8) if name != "mixed" else np.array([0, 1, 1, 2, 3, 4, 5, 6])
+
+    def gradient(c, w):
+        def f(c):
+            inverse = stx.inv(stx.toeplitz(c, PD))
+            if name == "diagonal":
+                return stx.compute(stx.diagonal(inverse))
+            return stx.compute(stx.entries(inverse, np.arange(8), cols))
+
+        return jax.vjp(f, c)[1](w)[0]
+
+    c = jnp.asarray((2.0**scale * np.eye(8)[0]).astype(stored))
+    w = jnp.asarray(seeds.astype(stored))
+    expected = -last * 2.0 ** (small - 2 * scale) * np.eye(8)[1 if name == "mixed" else 0]
+    if mode == "vmap":
+        c, w, expected = c[None], w[None], expected[None]
+        gradient = jax.vmap(gradient)
+    check_gradient(gradient, mode != "eager", (c, w), expected)
+
+
+@pytest.mark.parametrize("name", ("diagonal", "entries"))
+@pytest.mark.parametrize("tiers", (2, 3))
+def test_no_boundary_between_groups_of_cotangents_overflows(tiers, name):
+    """Seeds that cancel are put at every distance from the larger ones, in several orders, so
+    they fall on both sides of each boundary between two groups."""
+    rng, seeds = np.random.default_rng(0), []
+    for second in range(126, 30, -1):
+        row = np.zeros(8)
+        row[:2] = 2.0**127, -(2.0**127)
+        if tiers == 3:
+            row[2:4] = 2.0**100, -(2.0**100)
+        row[4:7] = 2.0**second, -(2.0 ** (second - 1)), -(2.0 ** (second - 1))
+        small = 2.0**-40 if tiers == 2 else 0.0
+        row[7] = small
+        seeds += [row, *(rng.permutation(row) for _ in range(5))]
+    c = jnp.asarray(2.0**-60 * np.eye(8)[0], jnp.float32)
+    run = jax.jit(jax.vmap(main_diagonal_gradient(name), (None, 0)))
+    actual = run(c, jnp.asarray(np.array(seeds), jnp.float32))
+    expected = np.tile(-small * 2.0**120 * np.eye(8)[0], (len(seeds), 1))
+    np.testing.assert_allclose(actual, expected, rtol=1e-5, atol=0)

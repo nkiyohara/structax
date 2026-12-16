@@ -746,12 +746,13 @@ def inverse_entries_scalar(query, original, rows, cols, cotangent, *statuses):
     fixed, t = query.operator, differentials.inverted_toeplitz(original or query)
     parts = differentials.real_parts(cotangent)
     ranges, count = differentials.cotangent_ranges(t, parts), int(parts.shape[0])
-    powers = [power[i] for _, power in ranges for i in range(count)]
+    powers = [[power[i] for _, power in ranges] for i in range(count)]
+    exponents = kernels.stack(tuple(power for part in powers for power in part))
     low, high = ranges[0][0], ranges[-1][0]
-    group = count * kernels.where(low, 0, kernels.where(high, 2, 1))
-    group += kernels.arange(n=count)[:, None]
+    group = kernels.where(low, 0, kernels.where(high, 2, 1))
+    group += len(ranges) * kernels.arange(n=count)[:, None]
     size, dtype = differentials.toeplitz_size(t), entry_dtype(fixed)
-    weights = differentials.times_power(parts, kernels.gather(kernels.stack(tuple(powers)), group))
+    weights = differentials.times_power(parts, kernels.gather(exponents, group))
     weights = weights / differentials.power_below(size)
 
     def scalar(operator):
