@@ -14,6 +14,7 @@ from pathlib import Path
 
 import numpy as np
 import pytest
+from support.denormals import flushed
 
 import structax as stx
 from structax.errors import Unsupported
@@ -375,6 +376,66 @@ def test_failed_column_fails_alone_in_both_outputs(accepted):
         assert established == (True, False, True)
 
 
+def _unit(dtype, **changes):
+    """Identity factors and blocks, so that each output returns its operand."""
+    eye, one = np.eye(2, dtype=dtype), np.ones(2, dtype)
+    operand = np.ones((4, 2), dtype)
+    return replace(Data(eye, eye, operand, one, eye), **changes)
+
+
+def _smallest(dtype):
+    """The smallest positive number, and its exact value from the format alone."""
+    word, exponent = {np.float32: (np.uint32, 149), np.float64: (np.uint64, 1074)}[dtype]
+    return np.array([1], word).view(dtype)[0], Fraction(1, 2**exponent)
+
+
+@pytest.mark.parametrize("dtype", [np.float32, np.float64])
+def test_flushed_operand_has_a_nonzero_error_in_both_outputs(dtype, accepted):
+    tiny, exact = _smallest(dtype)
+    operand = np.ones((4, 2), dtype)
+    operand[:, 0] = tiny, 0, 0, 0
+    data = _unit(dtype, operand=operand)
+    checked = lean.check(stx.plan(data.queries()), lean_root=LEAN)
+    with flushed():
+        run = checked.run(data.queries())
+    contraction, solve = run.results
+    for result in (contraction, solve):
+        np.testing.assert_array_equal(result.status, [0, 0])
+        # The execution lost the only entry of this column.
+        assert not result.value[:, 0].any() and (result.value[:, 1] == 1).all()
+    for error in (run.bounds[0][0], run.bounds[1][0].residual, run.bounds[1][0].forward):
+        assert error.lower == error.upper == exact
+    assert run.bounds[1][0].backward.lower > 0
+    assert run.bounds[0][1].upper == run.bounds[1][1].forward.upper == 0
+    # Without the mode the same program returns the entry, and the error is zero.
+    ordinary = checked.run(data.queries())
+    assert all(result.value[0, 0] == tiny for result in ordinary.results)
+    assert ordinary.bounds[0][0].upper == ordinary.bounds[1][0].forward.upper == 0
+
+
+@pytest.mark.parametrize("dtype", [np.float32, np.float64])
+def test_flushed_diagonal_keeps_its_exact_stability(dtype, accepted):
+    tiny, exact = _smallest(dtype)
+    operand = np.ones((4, 2), dtype)
+    operand[0] = tiny
+    data = _unit(dtype, operand=operand, diagonal=np.array([tiny, 1], dtype))
+    checked = lean.check(stx.plan(data.queries()), lean_root=LEAN)
+    inputs = checked._execution._inputs(data.queries())
+    answer = np.array([0, 1, 1, 1], dtype)
+    with flushed(), np.errstate(all="ignore"):
+        run = checked.run(data.queries())
+        evidence = _mixed._Evidence(_mixed._workload(checked._execution._layout), inputs)
+        errors = evidence.solve(0, answer)
+    # The executed divisor test reads zero, so the solve fails while the contraction is bounded.
+    np.testing.assert_array_equal(run.results[1].status, [2, 2])
+    assert run.bound_established == ((True, True), (False, False))
+    assert run.bounds[0][0].lower == run.bounds[0][0].upper == exact
+    # The stored system is nonsingular. Its solution is one in each row.
+    assert errors is not None
+    assert errors.residual.lower == errors.residual.upper == exact
+    assert errors.forward.lower == exact and errors.forward.upper == 1
+
+
 def test_intermediate_evidence_never_certifies_the_solve(accepted, monkeypatch):
     data = _data(**EQUAL)
     plan = stx.plan(data.queries())
@@ -606,7 +667,62 @@ def _recomputed(program):
     return replace(program, body=tuple(body))
 
 
+def _other_prior(program, make):
+    """Replace the status that the contraction had before its own finite test."""
+    final = _producer(program, program.results[0].value).inputs[1].guards[-1]
+    test = _producer(program, _producer(program, final).inputs[0])
+    compare = _producer(program, test.inputs[0])
+    extra, prior = make(compare.inputs[0])
+    body = []
+    for i in program.body:
+        if i is compare:
+            body.extend(extra)
+            i = replace(i, inputs=(prior, i.inputs[1]))
+        body.append(i)
+    return replace(program, body=tuple(body))
+
+
+def _incompatible_zeros(program):
+    """Join three statuses to the two columns. The join cannot run, whatever shape it declares."""
+
+    zeros = _only(program, "zeros")
+
+    def make(prior):
+        assert prior.shape == (2,) and zeros.outputs[0].shape == (2,)
+        static = {**dict(zeros.static), "shape": (3,)}
+        longer = replace(
+            zeros, static=tuple(static.items()), outputs=(replace(zeros.outputs[0], shape=(3,)),)
+        )
+        join = _producer(program, prior)
+        assert join.op == "maximum"
+        join = replace(join, inputs=(*longer.outputs, prior), outputs=(replace(prior),))
+        return (longer, join), join.outputs[0]
+
+    return _other_prior(program, make)
+
+
+def _input_as_status(program):
+    """Report the stored diagonal, which has one entry for each column here."""
+    first, *rest = program.results
+    return replace(program, results=(replace(first, status=program.inputs[3]), *rest))
+
+
+def _input_as_prior(program):
+    return _other_prior(program, lambda prior: ((), program.inputs[3]))
+
+
+def _input_as_region(program):
+    """Divide a stored factor, which has the shape of the first region."""
+    first, _ = _regions(program)
+    quotient = next(i for i in program.body if i.op == "div" and i.inputs[0] is first.outputs[0])
+    return _edit(program, quotient, inputs=(program.inputs[0], quotient.inputs[1]))
+
+
 BROKEN = {
+    "incompatible_zeros": _incompatible_zeros,
+    "input_as_status": _input_as_status,
+    "input_as_prior": _input_as_prior,
+    "input_as_region": _input_as_region,
     "finite_test_over_columns": partial(_other_axis, "all", (0,)),
     "pivot_scale_over_rows": partial(_other_axis, "max", 1),
     "substituted_rows": _substituted_rows,
