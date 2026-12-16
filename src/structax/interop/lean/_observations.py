@@ -10,8 +10,9 @@ import numpy as np
 
 from ...ir import Instruction, Program
 from ...result import Diagnostics, Result, Status
-from ._bounds import ProductBound, _fractions
+from ._bounds import ProductBound
 from ._product import Step
+from ._rationals import _fractions
 
 
 def steps(roots: Iterable[Step]) -> tuple[Step, ...]:

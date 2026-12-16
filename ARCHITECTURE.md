@@ -128,8 +128,8 @@ be inferred. Keep arrays out of layout metadata.
   distinct keys for forward and empty joint. Keep immutable request metadata
   separate from the shared assembly and validate it on reload.
 * `planner.verification` takes a checker callback. Only an explicit request
-  in `interop.lean` binds the diagonal solve, product, Woodbury or Kronecker pencil
-  obligations. Choose
+  in `interop.lean` binds the diagonal solve, product, Woodbury, Kronecker pencil
+  or mixed tensor obligations. Choose
   the contract from the query alone and prove a Woodbury solve and logdet together.
   Keep every policy
   through final assembly, including equal-price alternatives, and apply
@@ -204,6 +204,17 @@ be inferred. Keep arrays out of layout metadata.
   product has no kernel premise. A solve assumes the factorizations, the
   triangular equations and the reciprocal on a successful column. That NumPy
   moves entries as a view states remains trusted.
+* `Structax.IR.MixedTensorPlan` relates one register to two public outputs, a
+  Kronecker contraction and a block diagonal solve of it. Read the workload, the
+  row regions and the output order from the query before any instruction. Link
+  every use of the shared register, every region and every status edge to its
+  role, and refuse an instruction that no output needs. Keep exact agreement
+  (`Plan.sound`), which assumes exact kernels, apart from error transfer
+  (`Query.transfer`), which holds for any returned array. The bound of a call
+  evaluates the laws of `lean.Budget` on the original operands and the returned
+  arrays. Never read the shared register for it: `intermediate_alone` shows that
+  evidence about the contraction says nothing about the solve. A solve without
+  stability evidence has no bound and reports `UNRESOLVED`.
 * `Structax.IR.DiagonalKernel` binds a reciprocal kernel's result as a
   diagonal register ahead of the inputs. `Expr` gains no pointwise division.
   The kernel equation is a premise only when the divisor check passes, and
@@ -323,9 +334,9 @@ a timeout and exhausted candidates. Never fall back to ordinary execution.
 
 | Path | Required evidence |
 |---|---|
-| Selection with `lean.plan` | Real NumPy diagonal solves and products. Compare against independent enumeration, reject a cheaper invalid program and refuse an empty feasible set under both objectives. Under `require="exact"`, apply the same requirements to the Woodbury solve, the shared solve/logdet pairs and the product and solve of a two-term Kronecker pencil. |
-| Checking a chosen program | Typed dense actions, a pivoted Woodbury solve, both shared solve/logdet pairs, a 2 × 2 block solve through two shared factorizations, and the product and definite solve of a two-term Kronecker pencil. Bind the exact final program, including status, guard and mask for each output. |
-| Conditional numerical bounds | Preserve the solve implications and observed product transfer. Keep repeated uses, cross terms, returned precision, original-system checks and failure isolation. |
+| Selection with `lean.plan` | Real NumPy diagonal solves and products, and a tensor contraction with a structured solve of it. Compare against independent enumeration, reject a cheaper invalid program and refuse an empty feasible set under both objectives. Under `require="exact"`, apply the same requirements to the Woodbury solve, the shared solve/logdet pairs and the product and solve of a two-term Kronecker pencil. |
+| Checking a chosen program | Typed dense actions, a pivoted Woodbury solve, both shared solve/logdet pairs, a 2 × 2 block solve through two shared factorizations, and the product and definite solve of a two-term Kronecker pencil, and a contraction shared by its own output and a block diagonal solve. Bind the exact final program, including status, guard and mask for each output. |
+| Conditional numerical bounds | Preserve the solve implications and observed product transfer. Keep repeated uses, cross terms, returned precision, original-system checks and failure isolation. Evidence for an intermediate never certifies a final output. |
 
 Record one entry per requested public output and verification path. Keep
 internal values separate. Report references, exported obligations, Lean

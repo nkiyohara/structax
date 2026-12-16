@@ -2,6 +2,7 @@
 
 from dataclasses import dataclass
 from math import copysign, isnan
+from typing import Any
 
 import numpy as np
 
@@ -214,6 +215,46 @@ class Graph:
             pending.extend(zip(op.inputs, call.inputs, strict=True))
         require(all(hole in bound for hole in holes), "all numerical predicate operands")
         return bound
+
+
+def row_slice(graph: Graph, v: Value, whole: Value) -> tuple[int, int]:
+    """The first and last row bound of a static row slice with all columns."""
+    ins = graph.defs[v]
+    index: tuple[tuple[Any, ...], ...] = dict(ins.static).get("index", ())
+    require(
+        ins.op == "getitem"
+        and ins.inputs == (whole,)
+        and len(ins.static) == 1
+        and type(index) is tuple
+        and len(index) == 1
+        and type(index[0]) is tuple
+        and len(index[0]) == 4
+        and index[0][0] == "slice"
+        and index[0][3] is None,
+        "a static row slice",
+    )
+    _, start, stop, _ = index[0]
+    rows = (_size(start), _size(stop))
+    require(
+        0 <= rows[0] < rows[1] <= _shape(whole)[0]
+        and _shape(v) == (rows[1] - rows[0], *_shape(whole)[1:])
+        and v.dtype == whole.dtype,
+        "a nonempty row slice",
+    )
+    graph.used.add(v)
+    return rows
+
+
+def row_stack(graph: Graph, v: Value) -> tuple[Value, ...]:
+    """The two row blocks that a concatenation holds in order."""
+    parts = graph.read(v, "concatenate", 2, axis=0)
+    require(
+        len({_shape(x)[1:] for x in (v, *parts)}) == 1
+        and sum(_shape(x)[0] for x in parts) == _shape(v)[0]
+        and all(x.dtype == v.dtype for x in parts),
+        "a row concatenation of two blocks",
+    )
+    return parts
 
 
 @dataclass(frozen=True)

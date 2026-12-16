@@ -17,6 +17,7 @@ from ._bounds import VerifiedRun
 from ._checked import _CheckedExecution, _CheckedProgram, selected_outputs
 from ._guarantees import Guarantee, TcbTier
 from ._kronecker import CheckedKroneckerAction, CheckedKroneckerSolve
+from ._mixed import CheckedMixedPlan
 from ._woodbury import CheckedWoodburyPair, CheckedWoodburySolve
 
 # The queries these checkers admit are disjoint, so the order affects only messages.
@@ -28,6 +29,7 @@ _CHECKERS: tuple[type[_CheckedExecution], ...] = (
     CheckedBlockSolve,
     CheckedKroneckerAction,
     CheckedKroneckerSolve,
+    CheckedMixedPlan,
 )
 
 
@@ -196,9 +198,11 @@ def check(
     """Have Lean check the program of an existing NumPy plan, then run only that program.
 
     The checker is chosen from the query. Real diagonal solves and products have
-    exact agreement and a conditional error bound. Dense actions, a low-rank
-    update solve, that solve with its logdet, a 2 × 2 block solve, and a product or
-    definite solve with a two-term Kronecker pencil have exact agreement only.
+    exact agreement and a conditional error bound. So does a product with a Kronecker
+    product beside a solve of that product with a diagonal and a dense block. Its solve
+    has a bound only while the dense block is diagonally dominant. Dense actions, a
+    low-rank update solve, that solve with its logdet, a 2 × 2 block solve, and a product
+    or definite solve with a two-term Kronecker pencil have exact agreement only.
 
     Only `checks="full"` is supported. Fast checks raise `Unsupported`.
 
@@ -208,8 +212,8 @@ def check(
     result's `guarantees` always report the strongest contract that was proved.
 
     `outputs` selects the zero-based query indices that must be covered, all by
-    default. The checkers without a bound always cover the whole tuple, so each of
-    its queries must be supported. `lean_root` is a trusted, built Structax Lean
+    default. Only diagonal solves and products may stand beside unsupported queries.
+    Every other checker proves the whole tuple. `lean_root` is a trusted, built Structax Lean
     project and `timeout` is in seconds. `evidence` is a file from `save_evidence`
     that must match the new check.
 

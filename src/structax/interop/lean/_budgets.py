@@ -19,9 +19,9 @@ from typing import Literal, NamedTuple
 
 import numpy as np
 
-from ._bounds import _fractions, _squared_norm, _sum
 from ._enclosures import Enclosure, _exact
 from ._guarantees import TcbTier
+from ._rationals import _fractions, _squared_norm, _sum
 
 # Python evaluates the premises of a theorem on the original operands.
 _TIER = TcbTier.INDEPENDENTLY_CHECKED
@@ -543,12 +543,15 @@ class Budget:
         if any(v.dtype not in (np.dtype("float32"), np.dtype("float64")) for v in (b, y)):
             raise TypeError("Expected float32 or float64 right-hand sides and solutions")
         b, y = b.reshape(n, -1), y.reshape(n, -1)
-        return tuple(trusted._column(j, b[:, j], y[:, j]) for j in range(b.shape[1]))
+        return tuple(
+            trusted._column(j, _fractions(b[:, j]), _fractions(y[:, j]))
+            if np.isfinite(b[:, j]).all() and np.isfinite(y[:, j]).all()
+            else None
+            for j in range(b.shape[1])
+        )
 
-    def _column(self, j: int, b: np.ndarray, y: np.ndarray) -> SolveErrors | None:
-        if not np.isfinite(b).all() or not np.isfinite(y).all():
-            return None
-        rhs, x = _fractions(b), _fractions(y)
+    def _column(self, j: int, rhs: Vector, x: Vector) -> SolveErrors:
+        """The right-hand side may itself be an exact action, which no array stores."""
         square = _sum([(u - v) ** 2 for u, v in zip(self._apply(x), rhs, strict=True)])
         (low, high), (x_low, x_high), (b_low, b_high) = map(
             _root, (square, _squared_norm(x), _squared_norm(rhs))

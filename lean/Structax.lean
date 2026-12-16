@@ -43,6 +43,7 @@ public import Structax.IR.Factor
 public import Structax.IR.Joint
 public import Structax.IR.KroneckerPencil
 public import Structax.IR.MBridge
+public import Structax.IR.MixedTensorPlan
 public import Structax.KktHodlr
 public import Structax.Kron
 public import Structax.KronBlock
@@ -110,6 +111,7 @@ The modules group theorems by subject.
 * `Structax.IR.Factor`   one factorization witness separated from each substitution
 * `Structax.IR.Block`    2 × 2 block elimination through two shared factorizations
 * `Structax.IR.KroneckerPencil` finite index casts and joint eigenbases of Kronecker pencils
+* `Structax.IR.MixedTensorPlan` a Kronecker contraction shared with a block diagonal solve
 * `Structax.IR.DiagonalKernel` diagonal division as a premise-bearing reciprocal kernel
 * `Structax.IR.MBridge`  exact agreement composed with checks on the returned bits
 * `Structax.ErrorBounds.TwoSided` lower and upper errors of a returned solution

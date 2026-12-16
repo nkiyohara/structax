@@ -596,6 +596,7 @@ def test_reviewed_emission_paths():
         ("_block", "CheckedBlockSolve"),
         ("_kronecker", "CheckedKroneckerAction"),
         ("_kronecker", "CheckedKroneckerSolve"),
+        ("_mixed", "CheckedMixedPlan"),
         ("_checked", "_CheckedProgram"),
         # Each entry point for one kind of query delegates to lean.check. It
         # issues nothing itself, so it adds no call below.
@@ -620,6 +621,7 @@ def test_reviewed_emission_paths():
         ("_woodbury", "_Arithmetic.read", "arithmetic"),
         ("_block", "_Lowering.read", "arithmetic"),
         ("_kronecker", "_solve_source.read", "arithmetic"),
+        ("_mixed", "_source", "arithmetic"),
         *(
             (m, f"{checker}.__init__", call)
             for m, checker in (
@@ -629,10 +631,11 @@ def test_reviewed_emission_paths():
                 ("_block", "CheckedBlockSolve"),
                 ("_kronecker", "CheckedKroneckerAction"),
                 ("_kronecker", "CheckedKroneckerSolve"),
+                ("_mixed", "CheckedMixedPlan"),
             )
             for call in ("_certify", "_ir_contract")
         ),
-        *((m, "_source", "checked") for m in ("_actions", "_woodbury", "_block")),
+        *((m, "_source", "checked") for m in ("_actions", "_woodbury", "_block", "_mixed")),
         *(("_kronecker", f"_{kind}_source", "checked") for kind in ("action", "solve")),
     }
     sources = {
