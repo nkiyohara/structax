@@ -486,5 +486,5 @@ def test_kron_sum_inverse_trace_checks_a_promised_definite_sum():
     query = stx.trace(stx.inv(operator))
     plan = stx.plan(query)
     assert trace_inverse_kron_multi in plan.rules_used
-    assert plan.verified == (("K", PD),)
+    assert plan.verified == (("K", stx.hermitian), ("K", PD))
     refused(plan.results(query), VIOLATED)

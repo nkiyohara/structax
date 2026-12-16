@@ -14,6 +14,7 @@ from ...calculus.kronecker import kron_axes
 from ...calculus.schur import triangular_schur as _triangular_schur
 from ...calculus.schur import upper_core as _upper_core
 from ...calculus.schur_values import magnitude_order
+from ...calculus.symmetry import hermitian_evidence
 from ...checks import column_norm, pivot_tolerance, resolved
 from ...errors import Unsupported
 from ...fields import map_leaves
@@ -35,7 +36,13 @@ from ...operators import (
     same,
 )
 from ...operators.builders import permutation_from_bijection
-from ...properties import hermitian, positive_definite, positive_semidefinite, unitary
+from ...properties import (
+    hermitian,
+    implied,
+    positive_definite,
+    positive_semidefinite,
+    unitary,
+)
 from ...queries import (
     Apply,
     DiagonalEntries,
@@ -391,7 +398,8 @@ def logdet_kron_multi(a: Sum, forms: Any):
     values, scale = _multi_spectrum(a, forms)
     valid = require(resolved(values, scale))
     positive = verify_promise(positive_definite, a, kernels.all(kernels.real(values) > 0))
-    return guard(kernels.sum(kernels.log(kernels.abs(values))), valid, positive)
+    total = kernels.sum(kernels.log(kernels.abs(values)))
+    return guard(total, valid, positive, *_promise_evidence(a))
 
 
 @reduction(
@@ -488,7 +496,8 @@ def diagonal_inverse_kron_sum(a: Inverse, forms: Any, offset: int, *, requests: 
     q = ask(dense_entries(basis))
     values = (kernels.real(q * kernels.conj(q))) @ entries
     values = kernels.reshape(values, shape=(sizes[axis], *sizes[:axis], *sizes[axis + 1 :]))
-    return kernels.reshape(kernels.moveaxis(values, source=0, destination=axis), shape=(-1,))
+    values = kernels.reshape(kernels.moveaxis(values, source=0, destination=axis), shape=(-1,))
+    return guard(values, *_promise_evidence(a.operand))
 
 
 @reduction(
@@ -500,7 +509,13 @@ def diagonal_inverse_kron_sum(a: Inverse, forms: Any, offset: int, *, requests: 
 def trace_inverse_kron_sum(a: Inverse, forms: Any, *, requests: Any):
     """Unitary similarity preserves the sum of the shifted block inverse traces."""
     _, _, blocks, _ = _inverse_sum_blocks(a, forms, requests)
-    return ask(trace(inv(blocks)))
+    return guard(ask(trace(inv(blocks))), *_promise_evidence(a.operand))
+
+
+def _promise_evidence(a):
+    """Compare a sum promised Hermitian as a whole with its adjoint. The spectra of its
+    axes cannot show the promise to be false."""
+    return hermitian_evidence(a) if hermitian in implied(a.properties) else ()
 
 
 def _nonnormal_inverse_sum(a):
@@ -542,7 +557,8 @@ def trace_inverse_kron_multi(a: Inverse, forms: Any):
 
     The pivots alone can hide a nearly singular nonnormal sum, so two triangular tensor
     solves estimate the inverse. Where a perturbation of rounding size could make the sum
-    singular the trace is `UNRESOLVED`."""
+    singular the trace is `UNRESOLVED`. A sum promised Hermitian is compared with its
+    adjoint on each axis, since a nonnormal sum can have positive pivots."""
     _, cores, shift, _ = _multi_parts(a.operand, forms)
     values, scale = _multi_spectrum(a.operand, forms)
     shift = shift + kernels.constant(value=0, dtype=values.dtype)
@@ -550,7 +566,7 @@ def trace_inverse_kron_multi(a: Inverse, forms: Any):
     order = max(int(core.shape[0]) for core in cores)
     growth = _inverse_growth(cores, shift)
     separated = growth * scale * pivot_tolerance(order, growth.dtype, c=64) < 1
-    statuses = [require(pivots & separated)]
+    statuses = [require(pivots & separated), *_promise_evidence(a.operand)]
     if positive_definite in properties_of(a.operand):
         positive = kernels.all(kernels.real(values) > 0)
         statuses.append(verify_promise(positive_definite, a.operand, positive))

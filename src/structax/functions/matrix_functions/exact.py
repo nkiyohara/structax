@@ -5,14 +5,13 @@ from typing import Any
 from ... import kernels
 from ...backends import working_dtype
 from ...calculus.closure_parts import hermitian_leaves
+from ...calculus.symmetry import hermitian_evidence
 from ...checks import pivot_tolerance, structure_tolerance
 from ...errors import Unsupported
 from ...ir import ask, guard, hold, require, verify_promise
 from ...operators import (
     AppliedFunction,
     BlockDiagonal,
-    Dense,
-    Diagonal,
     Factored,
     Identity,
     Inverse,
@@ -42,17 +41,6 @@ from .schur_parlett import (
 
 def _eigen_request(a):
     return (factored_forms.FormRequest(a.operand, factored_forms.eigen),)
-
-
-def stored_sum(a):
-    """Whether A is a stored matrix, or a sum that is factorized as one."""
-    if isinstance(a, Dense):
-        return True
-    return (
-        isinstance(a, Sum)
-        and all(isinstance(term, (Dense, Diagonal, Identity)) for term in a.terms)
-        and any(isinstance(term, Dense) for term in a.terms)
-    )
 
 
 def _resolved_spectra(a, values):
@@ -97,19 +85,13 @@ def _spectral_parts(a, form):
         raise Unsupported("a matrix function needs a unitary eigenbasis")
     values = ask(diagonal(middle))
     values, mapped = spectrum(a, values)
-    # The eigensolver reads one triangle of each stored matrix, also inside a product.
-    for leaf in hermitian_leaves(a.operand):
-        if not int(leaf.shape[0]):
-            continue
-        stored = leaf.matrix
-        finite = kernels.isfinite(stored)
-        scale = kernels.max(kernels.where(finite, kernels.abs(stored), 0))
-        error = kernels.abs(stored - kernels.conj(stored).T)
-        matches = error <= structure_tolerance(leaf.shape[0], stored.dtype) * scale
-        status = verify_promise(
-            hermitian, leaf, kernels.all(kernels.where(finite & finite.T, matches, True))
-        )
-        mapped = guard(mapped, status, require(kernels.all(finite)))
+    # The eigensolver reads one triangle of each stored matrix, also inside a product or sum.
+    finite = (
+        require(kernels.all(kernels.isfinite(leaf.matrix)))
+        for leaf in hermitian_leaves(a.operand)
+        if int(leaf.shape[0])
+    )
+    mapped = guard(mapped, *finite, *hermitian_evidence(a.operand))
     if a.function.name == "logm" and positive_definite in properties_of(a.operand):
         # Rounding can leave a zero eigenvalue positive, with a finite logarithm.
         resolved = _resolved_spectra(a.operand, values[:, None])
@@ -131,6 +113,9 @@ def matrix_function_of_eigen(a: AppliedFunction, forms: Any) -> Operator:
         nonzero = kernels.ne(values, 0)
         safe = a.function.scalar(kernels.where(nonzero, values, 1))
         mapped = guard(kernels.where(nonzero, safe, 0), *mapped.guards)
+    if isinstance(basis, Identity):
+        # A real diagonal times a complex identity is not recognized as a diagonal.
+        return diag(kernels.astype(mapped, dtype=a.dtype))
     return basis @ diag(mapped) @ basis.H
 
 

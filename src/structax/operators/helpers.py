@@ -383,3 +383,19 @@ def coalesce_terms(weights, terms, equal, keep_zero=None):
         or (keep_zero is not None and keep_zero(term))
     ]
     return tuple(zip(*retained, strict=True)) if retained else ((), ())
+
+
+def adjoint_pair_defect(above, below, left, right):
+    """The distance between entries aᵢⱼ and the conjugates of aⱼᵢ, with the scale of each:
+    the larger of the two, or the geometric mean of the diagonal entries aᵢᵢ and aⱼⱼ."""
+    scale = kernels.maximum(kernels.component_abs(above), kernels.component_abs(below))
+    # The roots are taken first, so that the product need not be representable.
+    roots = kernels.sqrt(kernels.abs(left)) * kernels.sqrt(kernels.abs(right))
+    return kernels.component_abs(above - kernels.conj(below)), kernels.maximum(scale, roots)
+
+
+def diagonal_defects(values):
+    """The imaginary parts of a diagonal, which are zero in a Hermitian matrix."""
+    if array_dtype(values).kind != "c":
+        return ()
+    return ((kernels.abs(kernels.imag(values)), kernels.abs(values)),)

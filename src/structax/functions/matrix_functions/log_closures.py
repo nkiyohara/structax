@@ -5,20 +5,26 @@ matrix can be positive although its principal logarithm does not exist, and the 
 two negative definite factors is positive definite although neither factor has one."""
 
 from dataclasses import replace
-from math import sqrt
 
 from ... import kernels
-from ...calculus.closure_parts import hermitian_evidence
-from ...checks import column_norm, pivot_tolerance
-from ...ir import ask, guard, require
+from ...calculus.kronecker import kron_axes
+from ...calculus.lowrank import thin_parts
+from ...calculus.symmetry import hermitian_evidence
+from ...checks import pivot_tolerance
+from ...ir import ask, guard, require, verify_promise
 from ...operators import (
     AppliedFunction,
     BlockDiagonal,
+    Dense,
     Diagonal,
+    Factored,
     Identity,
+    Inverse,
     Kronecker,
+    Leaf,
     Sum,
-    Triangular,
+    dense,
+    inv,
     kron_sum,
     same,
 )
@@ -31,15 +37,16 @@ from ...queries import (
     Trace,
     dense_entries,
     diagonal,
+    eigvals,
     logdet,
+    solve,
     trace,
 )
-from ...rules import forms as factored_forms
 from ...rules.core import Pullback, derivative, properties_of, reduction, tangent
+from ...rules.forms import diagonal_expression
 from ...rules.forwarding import as_original, forward_query
 from ._common import Array
 from .derivatives import matrix_function_pullback, matrix_function_tangent
-from .exact import stored_sum
 
 _PREFIX = "Structax.MatFuncKron."
 
@@ -52,70 +59,144 @@ def _positive_log(a):
     return isinstance(a, AppliedFunction) and a.function.name == "logm" and _definite(a.operand)
 
 
-def _trace_log(query):
-    return query.method is None and _positive_log(query.operator)
+def _update_parts(a):
+    """The base B and the thin factors (w, L, R) of a sum A = B + Σ w L R."""
+    if not isinstance(a, Sum):
+        return None
+    base, updates = [], []
+    for weight, term in zip(a.weights, a.terms, strict=True):
+        thin = thin_parts(term)
+        if thin is None:
+            base.append((weight, term))
+        else:
+            updates.append((weight, *thin))
+    if not base or not updates:
+        return None
+    (weight, term), *more = base
+    single = not more and type(weight) is int and weight == 1
+    return (term if single else Sum(*zip(*base, strict=True))), updates
 
 
-def _pivot_parts(a):
-    """The parts whose Cholesky pivots show whether a positive definite A is singular."""
+def _decided(a):
+    """Whether the determinant of A comes with a test of its definiteness. Its sign alone
+    cannot show two negative eigenvalues, nor the sign of either factor of a product. Other
+    logarithms read every eigenvalue."""
     if not _definite(a):
+        return False
+    if isinstance(a, Factored):
+        return _decided(a.operator)
+    if isinstance(a, Inverse):
+        return _decided(a.operand)
+    if isinstance(a, Kronecker):
+        return all(map(_decided, a.factors))
+    if isinstance(a, BlockDiagonal):
+        return all(map(_decided, a.blocks))
+    if isinstance(a, Leaf) or _definite(replace(a, properties=frozenset())):
+        return True
+    if not isinstance(a, Sum):
+        return False
+    if all(isinstance(term, (Dense, Diagonal, Identity)) for term in a.terms):
+        return True
+    parts = kron_axes(a)
+    if parts is not None:
+        return not parts[3]
+    parts = _update_parts(a)
+    return parts is not None and (isinstance(parts[0], Diagonal) or _definite(parts[0]))
+
+
+def _decided_log(a):
+    return _positive_log(a) and _decided(a.operand)
+
+
+def _trace_log(query):
+    return query.method is None and _decided_log(query.operator)
+
+
+def _factorized_parts(a):
+    """The parts of a positive definite A whose determinants are found separately, each
+    once. The entries of a diagonal and the values of another function are known to their
+    own relative accuracy and need no factorization."""
+    if isinstance(a, AppliedFunction) or not int(a.shape[0]) or diagonal_expression(a):
         return ()
     if isinstance(a, Kronecker):
         parts = a.factors
     elif isinstance(a, BlockDiagonal):
         parts = a.blocks
+    elif isinstance(a, Factored):
+        parts = (a.operator,)
+    elif isinstance(a, Inverse):
+        parts = (a.operand,)
     elif isinstance(a, Sum) and len(a.terms) == 1:
         parts = a.terms
-    elif stored_sum(a):
-        return (a,)
     else:
-        return ()
+        return (a,)
     found = []
     for part in parts:
-        for leaf in _pivot_parts(part):
+        for leaf in _factorized_parts(part):
             if not any(same(leaf, other) for other in found):
                 found.append(leaf)
     return tuple(found)
 
 
-def _pivot_forms(a):
-    return tuple(
-        factored_forms.FormRequest(part, factored_forms.sqrt_factor)
-        for part in _pivot_parts(a.operand)
-        if int(part.shape[0])
-    )
+def _definite_update(a):
+    """Statuses that show whether a promised A = B + L R with definite B is definite.
+
+    B^(-1/2) A B^(-1/2) is congruent to A and has the eigenvalues of I + B⁻¹ L R. Apart from
+    ones, these are the eigenvalues of the small matrix I + R B⁻¹ L."""
+    parts = _update_parts(a)
+    if parts is None or _definite(replace(a, properties=frozenset())):
+        return ()
+    base, updates = parts
+    statuses = []
+    if not _definite(base):
+        values = kernels.real(ask(diagonal(base)))
+        statuses.append(require(kernels.all(values > 0)))
+    left = kernels.concatenate([w * ask(dense_entries(part)) for w, part, _ in updates], axis=1)
+    right = kernels.concatenate([ask(dense_entries(part)) for _, _, part in updates], axis=0)
+    solved: Array = ask(solve(base, left))
+    core = kernels.eye(n=left.shape[1], dtype=solved.dtype) + right @ solved
+    values = kernels.real(ask(eigvals(dense(core))))
+    finite = kernels.all(kernels.isfinite(values))
+    positive = verify_promise(positive_definite, a, kernels.all(values > 0) | ~finite)
+    return *statuses, require(finite), positive, *values.guards
 
 
-def _separated_pivots(root):
-    """Whether the pivots of a root S of A = S Sᴴ exceed the rounding error of the largest.
-    A Cholesky factorization accepts a singular matrix with a last pivot of size √ε. The
-    columns of a root from an eigendecomposition have the lengths √λ instead."""
-    if isinstance(root, (Triangular, Diagonal, Identity)):
-        pivots = kernels.abs(ask(diagonal(root)))
-    else:
-        pivots = column_norm(ask(dense_entries(root)))
-    floor = sqrt(pivot_tolerance(root.shape[0], pivots.dtype)) * kernels.max(pivots)
-    return require(kernels.all(kernels.isfinite(pivots) & (pivots > floor)))
+def _resolved_determinant(a):
+    """Statuses that show whether the smallest eigenvalue of A exceeds the rounding error of
+    a factorization.
+
+    1 / (A⁻¹)ᵢᵢ is the last pivot of an elimination that ends with row i. A singular A has
+    a zero among these, whatever the order of its own elimination, and each is compared
+    with the entries of A before any elimination. The pivots of one factorization cannot
+    show this: they can all be one while the smallest eigenvalue is 4⁻ⁿ."""
+    parts = kron_axes(a)
+    if parts is not None and not parts[3]:
+        # The spectrum is read from the axes, which is cheaper than an inverse.
+        values = kernels.real(ask(eigvals(a)))
+        floor = pivot_tolerance(a.shape[0], values.dtype) * kernels.max(kernels.abs(values))
+        return require(kernels.all(kernels.isfinite(values) & (values > floor))), *values.guards
+    main = kernels.abs(ask(diagonal(a)))
+    inverse = kernels.abs(ask(diagonal(inv(a))))
+    # Both maxima can fall short of the norms they stand for, hence the factor of two.
+    rounding = pivot_tolerance(a.shape[0], inverse.dtype, c=16)
+    growth = kernels.max(main) * kernels.max(inverse) * rounding
+    return require(kernels.all(kernels.isfinite(inverse)) & (growth < 1)), *inverse.guards
 
 
-@reduction(
-    Trace,
-    where=_positive_log,
-    forms=_pivot_forms,
-    proof=_PREFIX + "trace_log",
-)
-def trace_log(a: AppliedFunction, forms):
+@reduction(Trace, where=_decided_log, proof=_PREFIX + "trace_log")
+def trace_log(a: AppliedFunction):
     """The trace of the logarithm of a positive definite matrix is its log determinant.
 
-    A Cholesky determinant reads one triangle, so every stored matrix promised Hermitian
-    is compared with its adjoint. A numerically singular matrix is `UNRESOLVED`."""
+    A determinant can read one triangle, so every promise of symmetry is compared with the
+    stored entries. A numerically singular matrix is `UNRESOLVED`."""
     value: Array = ask(logdet(a.operand))
-    statuses = [require(kernels.isfinite(value)), *hermitian_evidence(a.operand)]
-    for form in forms:
-        parts = factored_forms.sqrt_factor.parts(form)
-        assert parts is not None
-        (root,) = parts
-        statuses.append(_separated_pivots(root))
+    statuses = [
+        require(kernels.isfinite(value)),
+        *hermitian_evidence(a.operand),
+    ]
+    for part in _factorized_parts(a.operand):
+        statuses += _resolved_determinant(part)
+        statuses += _definite_update(part)
     return as_original(guard(value, *statuses), trace(a).output_spec(frozenset())[1])
 
 

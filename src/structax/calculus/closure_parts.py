@@ -1,24 +1,13 @@
 """Lightweight structural readings shared by closure rules and structure providers."""
 
-from dataclasses import replace
 from typing import Any
 
 from .. import kernels
-from ..checks import column_norm, hermitian_pairs, structure_tolerance
+from ..checks import hermitian_pairs
 from ..ir import ask, guard, require, verify_promise
-from ..operators import (
-    BlockDiagonal,
-    Dense,
-    Kronecker,
-    Operator,
-    Product,
-    Selection,
-    Sum,
-    operators_in,
-    same,
-)
-from ..properties import hermitian, implied, positive_definite
-from ..queries import apply, dense_entries, slogdet, working_precision
+from ..operators import Dense, Operator, Selection, Sum, same
+from ..properties import hermitian, positive_definite
+from ..queries import slogdet
 from ..rules import core
 
 Array = Any
@@ -84,43 +73,3 @@ def hermitian_leaves(a: Operator) -> tuple[Dense, ...]:
             if not any(same(leaf, other) for other in leaves):
                 leaves.append(leaf)
     return tuple(leaves)
-
-
-def _promised_hermitian(a: Operator) -> Array:
-    """`VIOLATED` where the action of A and of Aᴴ differ on one fixed vector without zeros
-    or sign patterns. The promise on A itself is dropped first, since Aᴴ is read as A
-    under it."""
-    n = a.shape[0]
-    plain = replace(a, properties=frozenset())
-    probe = kernels.astype(1 + kernels.cos(kernels.arange(n=n) * 1.0), dtype=working_precision(a))
-    image: Array = ask(apply(plain, probe))
-    adjoint: Array = ask(apply(plain.H, probe))
-    bound = a.norm_bound()
-    scale = (
-        kernels.max(kernels.abs(image)) + kernels.max(kernels.abs(adjoint))
-        if bound is None
-        else bound * column_norm(probe[:, None])[0]
-    )
-    finite = kernels.all(kernels.isfinite(image) & kernels.isfinite(adjoint))
-    close = kernels.abs(image - adjoint) <= structure_tolerance(n, image.dtype) * scale
-    return verify_promise(hermitian, a, kernels.all(close) | ~finite)
-
-
-def hermitian_evidence(a: Operator) -> tuple[Array, ...]:
-    """Statuses for a rule that reads a Hermitian A through a factorization of one triangle.
-
-    Every stored matrix promised Hermitian is compared with its adjoint. A promise on a
-    sum or product has no stored matrix to compare, and its action is tested instead."""
-    statuses = [
-        stored_hermitian(leaf, ask(dense_entries(leaf)))
-        for leaf in hermitian_leaves(a)
-        if int(leaf.shape[0])
-    ]
-    for part in operators_in(a):
-        if (
-            isinstance(part, (Sum, Product, Kronecker, BlockDiagonal))
-            and hermitian in implied(part.properties)
-            and int(part.shape[0])
-        ):
-            statuses.append(_promised_hermitian(part))
-    return tuple(statuses)
