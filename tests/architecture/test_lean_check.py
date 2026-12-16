@@ -551,6 +551,41 @@ def test_bounds_state_each_quantity_once(accepted):
     }
 
 
+def _with_body(plan, body):
+    program = replace(plan._program, body=tuple(body))
+    return replace(plan, _assembled=replace(plan._assembled, program=program))
+
+
+@pytest.mark.parametrize("spelling", [0.0, False], ids=["float", "bool"])
+@pytest.mark.parametrize("kind", KINDS)
+def test_a_status_literal_keeps_its_type(kind, spelling, unreachable):
+    # 0.0 and False equal the OK status in Python. Neither is the recorded code.
+    _, plan, guarantee, _ = _planned(kind)
+    body, changed = [], 0
+    for ins in plan._program.body:
+        static = dict(ins.static)
+        if ins.op == "constant" and static["dtype"] == np.dtype("int32") and static["value"] == 0:
+            ins = replace(ins, static=tuple({**static, "value": spelling}.items()))
+            changed += 1
+        body.append(ins)
+    assert changed
+    with pytest.raises(Unsupported):
+        lean.check(_with_body(plan, body), lean_root=LEAN, require=guarantee)
+
+
+@pytest.mark.parametrize("kind", KINDS)
+def test_an_instruction_without_a_result_is_refused(kind, unreachable):
+    # Nothing can read it, so no proof mentions it. An execution would still run it.
+    _, plan, guarantee, _ = _planned(kind)
+    body = plan._program.body
+    with pytest.raises(Unsupported, match="without a result"):
+        lean.check(
+            _with_body(plan, (*body, replace(body[-1], outputs=()))),
+            lean_root=LEAN,
+            require=guarantee,
+        )
+
+
 @pytest.mark.slow
 @pytest.mark.parametrize("kind", ["diagonal pair", "actions"])
 def test_lean_accepts_the_unified_check(kind, lean_library, tmp_path):

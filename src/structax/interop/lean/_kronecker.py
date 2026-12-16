@@ -24,10 +24,9 @@ from ...properties import hermitian, positive_definite
 from ...queries import Apply
 from ._actions import _ARITHMETIC, _BOUNDARY, _DTYPES
 from ._actions import _Lowering as _ActionLowering
-from ._block import _size
 from ._bounds import VerifiedRun
 from ._checked import _PRIMITIVES, _CheckedExecution, _ir_contract
-from ._kernel import Graph, _static, require
+from ._kernel import Graph, _exact, _sizes, _static, require
 from ._registers import (
     Registers,
     dense_expression,
@@ -204,6 +203,7 @@ class _Cast:
 
     source: Value
     view: str
+    steps: tuple[Value, ...]
 
 
 def _cast(defs: Mapping[Value, Instruction], v: Value) -> _Cast:
@@ -224,7 +224,7 @@ def _cast(defs: Mapping[Value, Instruction], v: Value) -> _Cast:
         attrs = dict(ins.static)
         if ins.op == "reshape":
             require(
-                attrs.keys() == {"shape"} and tuple(map(_size, attrs["shape"])) == after,
+                attrs.keys() == {"shape"} and _sizes(attrs["shape"]) == after,
                 "a reshape to its declared shape",
             )
             continue
@@ -240,7 +240,7 @@ def _cast(defs: Mapping[Value, Instruction], v: Value) -> _Cast:
         require(exchange is None, "one exchange in each cast")
         exchange = (*before, 1)[:3]
     view = ".reshape" if exchange is None else ".swap " + " ".join(map(str, exchange))
-    return _Cast(source, view)
+    return _Cast(source, view, tuple(ins.outputs[0] for ins in chain))
 
 
 def _casts(program: Program) -> dict[Value, _Cast]:
@@ -251,8 +251,9 @@ def _casts(program: Program) -> dict[Value, _Cast]:
     return {v: _cast(defs, v) for v in moved if v in read}
 
 
-def _moved(program: Program) -> set[Value]:
-    return {v for ins in program.body if ins.op in _MOVES for v in ins.outputs}
+def _moved(casts: Mapping[Value, _Cast]) -> set[Value]:
+    """The moves that these casts compose. Any other move is left unaccounted for."""
+    return {v for cast in casts.values() for v in cast.steps}
 
 
 @dataclass(frozen=True)
@@ -336,9 +337,9 @@ def _action_source(layout: InputLayout, program: Program) -> str:
     )
     casts = _casts(program)
     require(casts.keys().isdisjoint(program.inputs), "stored casts")
-    lowering = _ActionLowering(program, dtype, slots=tuple(casts), moved=_moved(program))
+    lowering = _ActionLowering(program, dtype, slots=tuple(casts), moved=_moved(casts))
     output = lowering.output(program.results[0])
-    require(lowering.used == lowering.defs.keys(), "every instruction accounted for")
+    lowering.close(program)
     value = lowering.subject(program.results[0])
     branches = _branches(lowering.defs, casts, value)
     start = branches[0].lead
@@ -606,7 +607,7 @@ def _leaves(graph: Graph, status: Value, sites: frozenset[Value]) -> frozenset[V
     if status in sites:
         return frozenset((status,))
     if graph.defs[status].op == "constant":
-        require(graph.literal(status, np.dtype("int32")) == 0, "an OK status")
+        require(_exact(graph.literal(status, np.dtype("int32")), 0), "an OK status")
         return frozenset()
     lhs, rhs = graph.read(status, "maximum", 2)
     require(not status.shape and status.dtype == np.dtype("int32"), "a scalar status join")
@@ -688,7 +689,7 @@ def _solve_source(layout: InputLayout, program: Program) -> str:
             (v,) = ins.outputs
             graph.read(v, "ones", 0, dtype=dtype, shape=dict(ins.static).get("shape"))
             require(
-                tuple(map(_size, dict(ins.static)["shape"])) == _shape(v) and len(_shape(v)) == 1,
+                _sizes(dict(ins.static)["shape"]) == _shape(v) and len(_shape(v)) == 1,
                 "a unit diagonal of its declared length",
             )
             units[_shape(v)[0]] = v
@@ -785,11 +786,11 @@ def _solve_source(layout: InputLayout, program: Program) -> str:
         read(casts[branch.turn].source)
         read(casts[branch.flat].source)
     read(reapplied)
-    graph.used.update(_moved(program))
+    graph.used.update(_moved(casts))
     named = {start, turn, spectral, scaled, turn_back, answer, again}
     named |= {g for g, _ in grids} | {v for b in branches for v in (b.turn, b.flat)}
     require(named == casts.keys(), "only the casts of both sweeps and the residual")
-    require(graph.used == graph.defs.keys(), "every instruction accounted for")
+    graph.close()
 
     site = {v: "." + name for name, v in solve.sites.items()}
 

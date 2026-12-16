@@ -7,6 +7,7 @@ cast, a swapped factor or an exchanged axis. The slow tests run Lean.
 
 import re
 from dataclasses import replace
+from functools import partial
 from pathlib import Path
 
 import numpy as np
@@ -270,7 +271,9 @@ def _reshape_of(program, exchange):
 def _plain_cast(program, at):
     """Reshape without the exchange. With equal axes every shape stays the same."""
     exchange = _exchanges(program)[at]
-    return _edit(program, _reshape_of(program, exchange), inputs=exchange.inputs)
+    program = _edit(program, _reshape_of(program, exchange), inputs=exchange.inputs)
+    # Nothing reads the exchange now, and a leftover instruction would be refused first.
+    return replace(program, body=tuple(i for i in program.body if i is not exchange))
 
 
 def _products(program, *matrices):
@@ -388,8 +391,8 @@ def _equal_action():
     return _plan(_action(terms, x), terms)
 
 
-def _equal_solve():
-    terms, b = _system(3, 3)
+def _equal_solve(weights=(1, 1)):
+    terms, b = _system(3, 3, weights=weights)
     return _plan(_solve(terms, b), terms)
 
 
@@ -408,6 +411,92 @@ def test_a_broken_kernel_chain_is_refused_before_lean(mutate, reason, monkeypatc
     plan = _equal_solve()
     bad = _altered(plan, mutate(plan._program))
     with pytest.raises(Unsupported, match=reason):
+        lean.check(bad, lean_root=LEAN, require="exact")
+
+
+def _respelled(program, op, key, value, spelling, dtype=None):
+    """Write one static argument in another type. Python still calls most of these equal."""
+    body = []
+    for ins in program.body:
+        static = dict(ins.static)
+        old = static.get(key)
+        if ins.op == op and type(old) is type(value) and old == value:
+            if dtype is None or static["dtype"] == np.dtype(dtype):
+                static[key] = spelling
+                ins = replace(ins, static=tuple(static.items()))
+        body.append(ins)
+    changed = replace(program, body=tuple(body))
+    assert any(a is not b for a, b in zip(program.body, changed.body, strict=True))
+    return changed
+
+
+def _float_shape(program):
+    """Give the initial column statuses a length that NumPy refuses."""
+    ((_, shape),) = [x for x in _only(program, "zeros").static if x[0] == "shape"]
+    return _respelled(program, "zeros", "shape", shape, tuple(float(int(n)) for n in shape))
+
+
+AXIS = {"op": "all", "key": "axis", "value": (0,)}
+STATUS = {"op": "constant", "key": "value", "value": 0}
+WEIGHT = {"op": "constant", "key": "value", "value": 2}
+MAKE = {"product": _equal_action, "solve": partial(_equal_solve, weights=(1, 2))}
+
+
+@pytest.mark.parametrize(
+    ("kind", "respell"),
+    [
+        *(
+            pytest.param(kind, partial(_respelled, **fields), id=f"{kind}-{name}")
+            for kind in MAKE
+            for name, fields in {
+                "float_axis": {**AXIS, "spelling": (0.0,)},
+                "bool_axis": {**AXIS, "spelling": (False,)},
+                "float_status": {**STATUS, "spelling": 0.0, "dtype": "int32"},
+                "bool_status": {**STATUS, "spelling": False, "dtype": "int32"},
+                "complex_weight": {**WEIGHT, "spelling": 2 + 0j, "dtype": "float64"},
+            }.items()
+        ),
+        pytest.param("product", _float_shape, id="product-float_shape"),
+    ],
+)
+def test_static_arguments_of_another_type_are_refused(kind, respell, monkeypatch):
+    # 0 == 0.0 == False in Python, while NumPy accepts only the first one as an axis.
+    monkeypatch.setattr(_checked, "_check", lambda *args: pytest.fail("reached Lean"))
+    plan = MAKE[kind]()
+    with pytest.raises(Unsupported):
+        lean.check(_altered(plan, respell(plan._program)), lean_root=LEAN, require="exact")
+
+
+def _appended(program, ins, **changes):
+    """A copy of an instruction, after the last one, whose result nothing reads."""
+    changes.setdefault("outputs", tuple(replace(v) for v in ins.outputs))
+    return replace(program, body=(*program.body, replace(ins, **changes)))
+
+
+LEFTOVERS = {
+    # No array of these programs has one entry, so this one cannot even run.
+    "reshape": lambda p: _appended(p, _only(p, "reshape"), static=(("shape", (1, 1)),)),
+    "valid_reshape": lambda p: _appended(p, _only(p, "reshape")),
+    "moveaxis": lambda p: _appended(p, _only(p, "moveaxis")),
+    "transpose": lambda p: _appended(
+        p, _only(p, "matmul"), op="transpose", inputs=p.inputs[:1], outputs=(replace(p.inputs[0]),)
+    ),
+    "matmul": lambda p: _appended(p, _only(p, "matmul")),
+    "constant": lambda p: _appended(p, _only(p, "constant")),
+    "no_result": lambda p: _appended(
+        p, _only(p, "reshape"), static=(("shape", (1, 1)),), outputs=()
+    ),
+}
+
+
+@pytest.mark.parametrize("kind", MAKE)
+@pytest.mark.parametrize("leftover", LEFTOVERS)
+def test_leftover_instructions_are_refused(kind, leftover, monkeypatch):
+    # An execution runs the whole program, so nothing in it may escape the proof.
+    monkeypatch.setattr(_checked, "_check", lambda *args: pytest.fail("reached Lean"))
+    plan = MAKE[kind]()
+    bad = _altered(plan, LEFTOVERS[leftover](plan._program))
+    with pytest.raises(Unsupported, match="every instruction|Malformed SSA"):
         lean.check(bad, lean_root=LEAN, require="exact")
 
 

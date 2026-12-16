@@ -295,6 +295,24 @@ REQUIRED = {
             )
         ),
         *(
+            (UNIFIED, name)
+            for kind in (
+                "diagonal",
+                "diagonal pair",
+                "actions",
+                "update",
+                "update pair",
+                "block",
+                "pencil",
+                "pencil solve",
+            )
+            for name in (
+                f"test_a_status_literal_keeps_its_type[{kind}-float]",
+                f"test_a_status_literal_keeps_its_type[{kind}-bool]",
+                f"test_an_instruction_without_a_result_is_refused[{kind}]",
+            )
+        ),
+        *(
             (PENCIL, f"test_product_agrees_with_a_dense_reference[{name}]")
             for name in ("rectangular", "vector", "equal", "complex")
         ),
@@ -321,6 +339,31 @@ REQUIRED = {
         *(
             (PENCIL, f"test_a_broken_kernel_chain_is_refused_before_lean[{name}]")
             for name in ("kernel_operand", "missing_guard")
+        ),
+        *(
+            (PENCIL, f"test_static_arguments_of_another_type_are_refused[{kind}-{name}]")
+            for kind in ("product", "solve")
+            for name in (
+                "float_axis",
+                "bool_axis",
+                "float_status",
+                "bool_status",
+                "complex_weight",
+            )
+        ),
+        (PENCIL, "test_static_arguments_of_another_type_are_refused[product-float_shape]"),
+        *(
+            (PENCIL, f"test_leftover_instructions_are_refused[{name}-{kind}]")
+            for name in (
+                "reshape",
+                "valid_reshape",
+                "moveaxis",
+                "transpose",
+                "matmul",
+                "constant",
+                "no_result",
+            )
+            for kind in ("product", "solve")
         ),
         (PENCIL, "test_equal_axes_share_one_factorization"),
         (PENCIL, "test_neither_contract_has_a_bound"),

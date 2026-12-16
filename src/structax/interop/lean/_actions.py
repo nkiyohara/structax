@@ -15,6 +15,7 @@ from ...operators import Dense, Product, Sum
 from ...queries import Apply
 from ._bounds import VerifiedRun
 from ._checked import _CheckedExecution, _ir_contract
+from ._kernel import _all_live, _exact, _sizes, _static, _stored
 from ._registers import (
     Registers,
     dense_expression,
@@ -137,8 +138,7 @@ class _Lowering:
             or len(ins.inputs) != arity
             or v.dtype != dtype
             or _shape(v) != shape
-            or len(ins.static) != len(attributes)
-            or dict(ins.static) != attributes
+            or not _static(ins, attributes)
         ):
             raise Unsupported(f"Expected a typed {name} with {arity} operands and shape {shape}")
         self.used.add(v)
@@ -149,11 +149,12 @@ class _Lowering:
         _require(ins is not None and ins.op == "constant", "a literal")
         value = dict(self.defs[v].static).get("value")
         self._take(v, "constant", 0, dtype, (), value=value, dtype=dtype)
+        _require(_stored(value, dtype), "a literal of the declared dtype")
         return value
 
     def _success(self, condition: Value, columns: tuple[int, ...]) -> Value:
         status, zero = self._take(condition, "eq", 2, _BOOL, columns)
-        _require(self._literal(zero, _INT) == 0, "status equality to OK")
+        _require(_exact(self._literal(zero, _INT), 0), "status equality to OK")
         return status
 
     def _status(self, v: Value, shape: tuple[int, ...]) -> str:
@@ -163,10 +164,12 @@ class _Lowering:
             raise Unsupported("Missing status producer")
         columns = shape[1:]
         if ins.op == "constant":
-            _require(self._literal(v, _INT) == 0, "an initial OK status")
+            _require(_exact(self._literal(v, _INT), 0), "an initial OK status")
             return ".zero"
         if ins.op == "zeros":
-            self._take(v, "zeros", 0, _INT, columns, dtype=_INT, shape=v.shape)
+            declared = dict(ins.static).get("shape")
+            self._take(v, "zeros", 0, _INT, columns, dtype=_INT, shape=declared)
+            _require(_sizes(declared) == columns, "statuses of the declared shape")
             return ".zero"
         if ins.op == "maximum":
             a, b = self._take(v, "maximum", 2, _INT, columns)
@@ -190,6 +193,13 @@ class _Lowering:
         _require(_shape(tested) == shape, "finite checks on the indicated shape")
         register = self.registers.ref(tested, self.scope)
         return f"(.finite {self._status(prior, shape)} {register} {code})"
+
+    def close(self, program: Program) -> None:
+        """Require that the proof read each instruction and that a result needs it."""
+        _require(
+            self.used == self.defs.keys() and _all_live(program),
+            "every instruction to be accounted for",
+        )
 
     def subject(self, record: Output) -> Value:
         """The register that `output` published, below its mask and guard."""
@@ -244,7 +254,7 @@ def _source(layout: InputLayout, program: Program) -> str:
 
     lowering = _Lowering(program, dtype)
     outputs = [lowering.output(record) for record in program.results]
-    _require(lowering.used == lowering.defs.keys(), "every instruction to be accounted for")
+    lowering.close(program)
     result = ", ".join(s for s, _ in specs)
     query = _tuple([x for _, x in specs])
     return f"""{ir_header(slots, "IR")}
