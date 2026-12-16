@@ -565,11 +565,22 @@ def test_incompatible_values_have_no_derivative(dtype, verify, jit):
 def row_constraint(entries, form):
     """One constraint matrix with its entries stored, or as a structured operator."""
     c = stx.dense(jnp.asarray(entries))
-    if form == "dense":
-        return c
-    if form == "product":
-        return stx.dense(jnp.eye(len(entries), dtype=entries.dtype)) @ c
-    return stx.block([[stx.dense(jnp.asarray(part)) for part in np.split(entries, 2, axis=1)]])
+    m, n = entries.shape
+    rows, columns = np.nonzero(entries)
+    values = jnp.asarray(entries[rows, columns])
+    halves = [stx.dense(jnp.asarray(part)) for part in np.split(entries, 2, axis=1)]
+    return {
+        "dense": lambda: c,
+        "product": lambda: stx.dense(jnp.eye(m, dtype=entries.dtype)) @ c,
+        "block": lambda: stx.block([halves]),
+        "adjoint": lambda: stx.block([[part.H] for part in halves]).H,
+        "sum": lambda: 3 * c - 2 * stx.dense(jnp.asarray(entries)),
+        "sparse": lambda: stx.sparse(values, rows, columns, (m, n)),
+        "static": lambda: stx.sparsity.static_sparse(
+            values, tuple(map(int, rows)), tuple(map(int, columns)), (m, n)
+        ),
+        "linear": lambda: stx.linear(lambda v: jnp.asarray(entries) @ v, (m, n), entries.dtype),
+    }[form]()
 
 
 def answered(queries, verify, jit):
@@ -629,6 +640,86 @@ def test_incompatible_values_are_found_next_to_a_large_value(dtype, verify, jit)
     ((status, value),) = answered(queries, verify, jit)
     assert np.asarray(status).tolist() == [Status.OK, Status.VIOLATED]
     np.testing.assert_allclose(np.asarray(value)[:, 0], [large, 1, 0, 0], rtol=1e-6)
+
+
+def assert_difference_is_found(c, d, x, rank, verify, jit):
+    """The values d are compatible, and no longer are once the last one changes."""
+    n = len(x)
+    a, b = stx.dense(jnp.eye(n, dtype=d.dtype), PSD), jnp.zeros((n, 2), d.dtype)
+    d = jnp.asarray(np.stack((d, d + 0.0625 * np.eye(len(d), dtype=d.dtype)[-1]), axis=1))
+
+    def queries():
+        return (stx.constrained_solve(a, b, constraints=c, values=d, rank=rank),)
+
+    ((status, value),) = answered(queries, verify, jit)
+    assert np.asarray(status).tolist() == [Status.OK, Status.VIOLATED]
+    assert np.isnan(np.asarray(value)[:, 1]).all()
+    np.testing.assert_allclose(np.asarray(value)[:, 0], x, rtol=1e-6)
+
+
+STRUCTURED = ["block", "product", "adjoint", "sum", "sparse", "static", "linear"]
+
+
+@pytest.mark.parametrize("jit", [False, True])
+@pytest.mark.parametrize("verify", [True, False])
+@pytest.mark.parametrize("dtype", DTYPES)
+@pytest.mark.parametrize("form", ["dense", "block", "product"])
+def test_incompatible_values_are_found_next_to_a_large_correction(form, dtype, verify, jit):
+    """The rounding of a huge value in a long row is corrected in that row alone."""
+    single = dtype in (np.float32, np.complex64)
+    large = 1.78125 * 2.0**48 if single else 1.8125 * 2.0**104
+    entries = np.array([7, 1, 1], dtype)[:, None] * np.eye(4, dtype=dtype)[[0, 1, 1]]
+    d, x = np.array([large, 1, 1], dtype), np.array([large / 7, 1, 0, 0])
+    assert_difference_is_found(row_constraint(entries, form), d, x, 2, verify, jit)
+
+
+@pytest.mark.parametrize("jit", [False, True])
+@pytest.mark.parametrize("verify", [True, False])
+@pytest.mark.parametrize("dtype", DTYPES)
+@pytest.mark.parametrize("form", STRUCTURED)
+def test_large_value_does_not_hide_a_difference_in_a_structured_constraint(
+    form, dtype, verify, jit
+):
+    """A row only adds the entries of x that it reads, whatever stores the constraint."""
+    large = 2.0**23 if dtype in (np.float32, np.complex64) else 2.0**52
+    entries = np.eye(4, dtype=dtype)[[0, 1, 1]]
+    d, x = np.array([large, 1, 1], dtype), np.array([large, 1, 0, 0])
+    assert_difference_is_found(row_constraint(entries, form), d, x, 2, verify, jit)
+
+
+@pytest.mark.parametrize("jit", [False, True])
+@pytest.mark.parametrize("verify", [True, False])
+@pytest.mark.parametrize("dtype", DTYPES)
+@pytest.mark.parametrize("form", ["kron", "direct_sum", "banded", "triangular"])
+def test_large_value_does_not_hide_a_difference_in_a_square_constraint(form, dtype, verify, jit):
+    """The rows e₀, e₀, e₂ and e₂, as the parts of four structures."""
+    large = 2.0**23 if dtype in (np.float32, np.complex64) else 2.0**52
+    pair = stx.dense(jnp.asarray(np.array([[1, 0], [1, 0]], dtype)))
+    entries = jnp.asarray(np.eye(4, dtype=dtype)[[0, 0, 2, 2]])
+    c = {
+        "kron": lambda: stx.kron(stx.dense(jnp.eye(2, dtype=dtype)), pair),
+        "direct_sum": lambda: stx.block_diag(pair, pair),
+        "banded": lambda: stx.banded((jnp.diag(entries), jnp.diag(entries, -1)), (0, -1)),
+        "triangular": lambda: stx.triangular(entries, lower=True),
+    }[form]()
+    d, x = np.array([large, large, 1, 1], dtype), np.array([large, 0, 1, 0])
+    assert_difference_is_found(c, d, x, 2, verify, jit)
+
+
+@pytest.mark.parametrize("jit", [False, True])
+@pytest.mark.parametrize("verify", [True, False])
+@pytest.mark.parametrize("dtype", DTYPES)
+@pytest.mark.parametrize("form", ["circulant", "toeplitz", "product"])
+def test_transform_rounding_does_not_decide_a_constraint(form, dtype, verify, jit):
+    """An FFT rounds the small rows of C x at the size of the large ones, which neither
+    refutes compatible values nor hides a difference."""
+    large = 2.0**23 if dtype in (np.float32, np.complex64) else 2.0**52
+    column = jnp.asarray(np.array([1, 0, 1, 0], dtype))
+    c = stx.circulant(column) if form == "circulant" else stx.toeplitz(column, row=column)
+    if form == "product":
+        c = stx.diag(jnp.ones(4, dtype)) @ c
+    d, x = np.array([large, 1, large, 1], dtype), np.array([large, 1, large, 1]) / 2
+    assert_difference_is_found(c, d, x, 2, verify, jit)
 
 
 @pytest.mark.parametrize("jit", [False, True])

@@ -18,8 +18,9 @@ Neither one perturbs the answer: γ and E cancel in exact arithmetic
 (`Structax.Constrained.shifted_inverse`, `Structax.Constrained.grounded_inverse`).
 """
 
+from dataclasses import replace
 from functools import reduce
-from operator import matmul
+from operator import add, matmul, mul
 from typing import Any, NamedTuple, cast
 
 from .. import checks, kernels
@@ -27,19 +28,36 @@ from ..calculus.derivatives import has_nested_action, operator_variation, pair
 from ..calculus.grounded import anchor_at_coordinates
 from ..calculus.spectral import rank_mask, singular_parts
 from ..calculus.symmetry import hermitian_statuses
+from ..fields import map_leaves
 from ..ir import ask, guard, require, verify_promise
 from ..ir.trace import current
 from ..methods import CG, GMRES, MINRES, Method, iteration_tolerance
 from ..operators import (
+    Banded,
+    Block,
+    BlockDiagonal,
     Dense,
+    Diagonal,
+    Guarded,
+    Identity,
+    Kronecker,
+    MappedDirectSum,
     Operator,
+    Permutation,
     Product,
+    Selection,
+    Sparse,
+    Sum,
+    Triangular,
+    Zero,
     dense,
     diag,
     inv,
     null_space,
     pinv,
 )
+from ..operators.capabilities import stored_frobenius_parts, supports
+from ..operators.helpers import weight_value
 from ..operators.restricted import RestrictedInverse, RestrictedShift
 from ..properties import (
     assume,
@@ -76,6 +94,20 @@ Array = Any
 
 _REFERENCE = "M. Benzi, G. H. Golub and J. Liesen, Acta Numerica 14 (2005), 1–137, §3"
 _GMRF = "H. Rue and L. Held, Gaussian Markov Random Fields (2005), §2.3 and §3.2"
+
+# Leaves whose arrays hold their entries, or whose entries are zeros and ones.
+_STORED = (
+    Dense,
+    Diagonal,
+    Banded,
+    Sparse,
+    Triangular,
+    Identity,
+    Permutation,
+    Selection,
+    Zero,
+)
+_COMPOSED = (Guarded, Product, Sum, Block, BlockDiagonal, Kronecker)
 
 
 @fact(hermitian, when=hermitian, proof="Structax.Constrained.hermitian_restriction")
@@ -449,23 +481,64 @@ def _solve_free(a, b, method):
     return _act(_projector(a), x)
 
 
-def _reaches(a, x, step, d):
+def _holds_entries(a):
+    return isinstance(a, _STORED) or supports(a, stored_frobenius_parts)
+
+
+def _read(a) -> Operator:
+    """C with the parts that do not store their entries formed, where the limit allows it.
+
+    An FFT rounds every row at the size of the whole result, and a given action is free
+    to. Products with the entries round each row on its own terms.
+    """
+    if isinstance(a, _COMPOSED):
+        return a.with_operands(tuple(map(_read, a.operands())))
+    limit = current().dense_entry_limit
+    small = limit is None or int(a.shape[0]) * int(a.shape[1]) <= limit
+    if _holds_entries(a) or isinstance(a, MappedDirectSum) or not small:
+        return a
+    return dense(ask(dense_entries(a)))
+
+
+def _magnitudes(a, v) -> Array:
+    """Σⱼ |Aᵢⱼ| vⱼ for each row i and v ≥ 0, read from the parts that A x goes through.
+
+    The terms of a product or a sum can cancel in its own entries, but A x still rounds
+    at their size. A part that `_read` could not form is bounded by ‖Aᵢ‖ ‖v‖.
+    """
+    if isinstance(a, Guarded):
+        return _magnitudes(a.operator, v)
+    if isinstance(a, Product):
+        return reduce(lambda image, part: _magnitudes(part, image), reversed(a.factors), v)
+    if isinstance(a, Sum):
+        weights = (kernels.abs(weight_value(w, working_precision(a))) for w in a.weights)
+        images = (_magnitudes(term, v) for term in a.terms)
+        return reduce(add, map(mul, weights, images))
+    if isinstance(a, (Block, BlockDiagonal, Kronecker, MappedDirectSum)):
+        return a.action(v, _magnitudes)
+    if _holds_entries(a):
+        return cast(Array, ask(apply(_absolute(a), v)))
+    rows = kernels.sqrt(kernels.abs(ask(diagonal(a @ a.H))))
+    return (rows if v.ndim == 1 else rows[:, None]) * kernels.sqrt(kernels.sum_squares(v))
+
+
+def _absolute(a):
+    """The operator |A| for an A whose arrays are its entries. Coordinates are kept."""
+    return map_leaves(
+        replace(a, properties=frozenset()),
+        lambda _, entries: kernels.abs(entries),
+        coordinate_function=lambda _, indices, extent: indices,
+    )
+
+
+def _reaches(constraints, x, step, d):
     """Whether C x = d for each column, where `step` is the last correction of x.
 
-    Each row is compared on its own terms Σⱼ |Cᵢⱼ xⱼ| + |dᵢ|, which do not depend on the
-    other rows. A structured C bounds the sum by ‖Cᵢ‖ ‖x‖. A long row also leaves rounding
-    in the others, in proportion to the last correction.
+    Each row is compared on its own terms Σⱼ |Cᵢⱼ| (|xⱼ| + |stepⱼ|) + |dᵢ|, so that a
+    large entry of C, x or d in other rows does not hide a difference.
     """
-    constraints = a.constraints
-    if isinstance(constraints, Dense):
-        entries = kernels.abs(ask(dense_entries(constraints)))
-        terms, moved = (kernels.matmul(entries, kernels.abs(v)) for v in (x, step))
-    else:
-        rows = kernels.sqrt(kernels.abs(ask(diagonal(constraints @ constraints.H))))
-        rows = rows if d.ndim == 1 else rows[:, None]
-        terms, moved = (rows * kernels.sqrt(kernels.sum_squares(v)) for v in (x, step))
     error = kernels.abs(d - _act(constraints, x))
-    scale = terms + kernels.abs(d) + kernels.max(moved, axis=0)
+    scale = _magnitudes(constraints, kernels.abs(x) + kernels.abs(step)) + kernels.abs(d)
     tolerance = checks.relation_tolerance(max(map(int, constraints.shape)), x.dtype)
     small = kernels.isfinite(scale) & (error <= tolerance * scale)
     # A value that is not finite has failed an earlier check.
@@ -474,26 +547,27 @@ def _reaches(a, x, step, d):
 
 def _constrained_point(query):
     a, b, d = query.operator, query.vector, query.values
-    inverse, image, reached = _right_inverse(a), None, []
+    inverse, constraints = _right_inverse(a), _read(a.constraints)
+    image, reached = None, []
     if d is None:
         x = _solve_free(a, b, query.method)
     else:
         x = _act(inverse, d)
         # Refinement removes the rounding that a long row of C leaves in the others.
         for _ in range(2):
-            step = _act(inverse, d - _act(a.constraints, x))
+            step = _act(inverse, d - _act(constraints, x))
             x = x + step
         # A large b, and so a large solution, would hide values that C cannot reach.
-        reached.append(_reaches(a, x, step, d))
+        reached.append(_reaches(constraints, x, step, d))
         image = _act(a.coefficient, x)
         x = x + _solve_free(a, b - image, query.method)
     # The free part is orthogonal to range(Cᴴ) only up to its own rounding, which is large
     # when A is close to singular on ker C. The constraint is the exact part of the answer.
-    defect = _act(a.constraints, x)
+    defect = _act(constraints, x)
     step = _act(inverse, -defect if d is None else d - defect)
     x = x + step
     if d is not None:
-        reached.append(_reaches(a, x, step, d))
+        reached.append(_reaches(constraints, x, step, d))
     return guard(
         as_original(x, query.output_spec(frozenset())[1]),
         *_solution_checks(query, x, reached, image),
