@@ -2,15 +2,16 @@ name: CI Full Matrix & Slow
 
 on:
   push:
-    branches: [main, 'v*']
+    branches: [main]
+    tags: ['v*']
   schedule:
     - cron: '0 3 * * *'
   workflow_dispatch:
   pull_request:
-    types: [labeled, synchronize]
+    types: [opened, reopened, labeled, synchronize]
 
 concurrency:
-  group: ci-full-${{ github.workflow }}-${{ github.ref }}
+  group: ci-full-${{ github.event_name == 'pull_request' && github.ref || format('{0}-{1}', github.event_name, github.sha) }}
   cancel-in-progress: true
 
 env:
@@ -18,9 +19,6 @@ env:
   OMP_NUM_THREADS: "1"
   MKL_NUM_THREADS: "1"
   XLA_FLAGS: "--xla_cpu_multi_thread_eigen=false intra_op_parallelism_threads=1"
-  JAX_COMPILATION_CACHE_DIR: /home/runner/.cache/jax
-  JAX_PERSISTENT_CACHE_MIN_ENTRY_SIZE_BYTES: "0"
-  JAX_PERSISTENT_CACHE_MIN_COMPILE_TIME_SECS: "0.5"
 
 jobs:
   py312:
@@ -38,26 +36,12 @@ jobs:
       - uses: astral-sh/setup-uv@v5
         with:
           enable-cache: true
-      - name: Restore JAX XLA compilation cache
-        id: jax-cache
-        uses: actions/cache/restore@v4
-        with:
-          path: /home/runner/.cache/jax
-          key: jax-cache-${{ runner.os }}-py${{ env.UV_PYTHON }}-${{ matrix.suite }}-${{ hashFiles('uv.lock') }}-${{ github.sha }}
-          restore-keys: |
-            jax-cache-${{ runner.os }}-py${{ env.UV_PYTHON }}-${{ matrix.suite }}-${{ hashFiles('uv.lock') }}-
       - run: uv sync --locked
       - run: >-
           uv run --no-sync python scripts/run_tests.py "${{ matrix.suite }}"
           -n auto --dist worksteal --durations=10 --junitxml=results.xml
       - if: matrix.suite == 'rules'
         run: python3 scripts/check_test_results.py rules results.xml
-      - name: Save JAX XLA compilation cache on main
-        if: github.event_name == 'push' && github.ref == 'refs/heads/main' && steps.jax-cache.outputs.cache-hit != 'true'
-        uses: actions/cache/save@v4
-        with:
-          path: /home/runner/.cache/jax
-          key: jax-cache-${{ runner.os }}-py${{ env.UV_PYTHON }}-${{ matrix.suite }}-${{ hashFiles('uv.lock') }}-${{ github.sha }}
 
   py314:
     if: github.event_name != 'pull_request' || contains(github.event.pull_request.labels.*.name, 'run-full')
@@ -89,14 +73,6 @@ jobs:
       - uses: astral-sh/setup-uv@v5
         with:
           enable-cache: true
-      - name: Restore JAX XLA compilation cache
-        id: jax-cache
-        uses: actions/cache/restore@v4
-        with:
-          path: /home/runner/.cache/jax
-          key: jax-cache-${{ runner.os }}-py3.13-slow-${{ matrix.suite }}-${{ hashFiles('uv.lock') }}-${{ github.sha }}
-          restore-keys: |
-            jax-cache-${{ runner.os }}-py3.13-slow-${{ matrix.suite }}-${{ hashFiles('uv.lock') }}-
       - run: uv sync --locked --extra lineax --extra equinox --extra flax
       - run: uv pip install 'torch>=2.15' --index https://download.pytorch.org/whl/cpu
       # Dedicated jobs in ci.yml execute every docs, Lean and Lineax case.
@@ -126,12 +102,6 @@ jobs:
           --ignore=tests/architecture/test_verification_evidence.py
           --ignore=tests/architecture/test_symbolic_solve.py
           --ignore=tests/backends/test_lineax.py
-      - name: Save JAX XLA compilation cache on main
-        if: github.event_name == 'push' && github.ref == 'refs/heads/main' && steps.jax-cache.outputs.cache-hit != 'true'
-        uses: actions/cache/save@v4
-        with:
-          path: /home/runner/.cache/jax
-          key: jax-cache-${{ runner.os }}-py3.13-slow-${{ matrix.suite }}-${{ hashFiles('uv.lock') }}-${{ github.sha }}
 
   full-matrix:
     name: full matrix & slow

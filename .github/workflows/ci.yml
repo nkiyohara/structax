@@ -20,9 +20,6 @@ env:
   OMP_NUM_THREADS: "1"
   MKL_NUM_THREADS: "1"
   XLA_FLAGS: "--xla_cpu_multi_thread_eigen=false intra_op_parallelism_threads=1"
-  JAX_COMPILATION_CACHE_DIR: /home/runner/.cache/jax
-  JAX_PERSISTENT_CACHE_MIN_ENTRY_SIZE_BYTES: "0"
-  JAX_PERSISTENT_CACHE_MIN_COMPILE_TIME_SECS: "0.5"
 
 jobs:
   contracts:
@@ -169,14 +166,6 @@ jobs:
       - uses: astral-sh/setup-uv@v5
         with:
           enable-cache: true
-      - name: Restore JAX XLA compilation cache
-        id: jax-cache
-        uses: actions/cache/restore@v4
-        with:
-          path: /home/runner/.cache/jax
-          key: jax-cache-${{ runner.os }}-py${{ env.UV_PYTHON }}-${{ matrix.suite }}-${{ hashFiles('uv.lock') }}-${{ github.sha }}
-          restore-keys: |
-            jax-cache-${{ runner.os }}-py${{ env.UV_PYTHON }}-${{ matrix.suite }}-${{ hashFiles('uv.lock') }}-
       - run: uv sync --locked
       - if: matrix.suite == 'rules'
         run: |
@@ -187,12 +176,6 @@ jobs:
           -n auto --dist worksteal --durations=10 --junitxml=results.xml
       - if: matrix.suite == 'rules'
         run: python3 scripts/check_test_results.py rules results.xml
-      - name: Save JAX XLA compilation cache on main
-        if: github.event_name == 'push' && github.ref == 'refs/heads/main' && steps.jax-cache.outputs.cache-hit != 'true'
-        uses: actions/cache/save@v4
-        with:
-          path: /home/runner/.cache/jax
-          key: jax-cache-${{ runner.os }}-py${{ env.UV_PYTHON }}-${{ matrix.suite }}-${{ hashFiles('uv.lock') }}-${{ github.sha }}
       - if: matrix.suite == 'rules'
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
@@ -263,14 +246,6 @@ jobs:
       - uses: astral-sh/setup-uv@v5
         with:
           enable-cache: true
-      - name: Restore JAX XLA compilation cache
-        id: jax-cache
-        uses: actions/cache/restore@v4
-        with:
-          path: /home/runner/.cache/jax
-          key: jax-cache-${{ runner.os }}-py3.13-docs-${{ hashFiles('uv.lock') }}-${{ github.sha }}
-          restore-keys: |
-            jax-cache-${{ runner.os }}-py3.13-docs-${{ hashFiles('uv.lock') }}-
       - run: uv sync --extra lineax --extra equinox --extra flax
       - run: uv pip install 'torch>=2.15' --index https://download.pytorch.org/whl/cpu
       - name: Run every code block of the README and the site
@@ -283,12 +258,6 @@ jobs:
           tests/architecture/test_public_api.py::test_every_public_name_resolves
           tests/architecture/test_public_api.py::test_no_submodule_shares_a_name_with_its_package_attribute
       - run: python3 scripts/check_test_results.py integrations integrations.xml
-      - name: Save JAX XLA compilation cache on main
-        if: github.event_name == 'push' && github.ref == 'refs/heads/main' && steps.jax-cache.outputs.cache-hit != 'true'
-        uses: actions/cache/save@v4
-        with:
-          path: /home/runner/.cache/jax
-          key: jax-cache-${{ runner.os }}-py3.13-docs-${{ hashFiles('uv.lock') }}-${{ github.sha }}
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: junit-integrations
