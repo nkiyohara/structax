@@ -1,5 +1,7 @@
 """Lags and entries of a Toeplitz inverse from its first and last columns."""
 
+from itertools import permutations
+
 import jax
 import jax.numpy as jnp
 import numpy as np
@@ -920,3 +922,106 @@ def test_estimated_diagonal_gradient_near_the_ends_of_the_range(scale, seed, exp
     # Only lag zero does not depend on the probe.
     gradient = jax.vjp(f, c)[1](w)[0][0]
     np.testing.assert_allclose(gradient, expected, rtol=1e-5, atol=1e-37)
+
+
+@pytest.mark.parametrize("compiled", (False, True))
+@pytest.mark.parametrize("name", ("diagonal", "entries"))
+@pytest.mark.parametrize(
+    "scale,large,small,stored", ((-60, 127, -60, "c8"), (-500, 1023, -510, "c16"))
+)
+def test_a_large_real_part_keeps_a_small_imaginary_part(
+    scale, large, small, stored, name, compiled
+):
+    """The real seeds cancel along lag one. The imaginary one must not take their scale."""
+    seeds = np.zeros(7, complex)
+    seeds[:2] = 2.0**large, -(2.0**large)
+    seeds[6] = 2.0**small * 1j
+
+    def gradient(c, w):
+        def f(c):
+            inverse = stx.inv(stx.toeplitz(c, PD))
+            if name == "diagonal":
+                return stx.compute(stx.diagonal(inverse, 1))
+            return stx.compute(stx.entries(inverse, np.arange(7), np.arange(1, 8)))
+
+        return jax.vjp(f, c)[1](w)[0]
+
+    arguments = (
+        jnp.asarray((2.0**scale * np.eye(8)[0]).astype(stored)),
+        jnp.asarray(seeds.astype(stored)),
+    )
+    expected = 2.0 ** (small - 2 * scale) * 1j * np.eye(8)[1]
+    check_gradient(gradient, compiled, arguments, expected)
+
+
+@pytest.mark.parametrize("compiled", (False, True))
+@pytest.mark.parametrize("name", ("diagonal", "entries"))
+@pytest.mark.parametrize("swapped", (False, True))
+def test_parts_of_a_cotangent_on_the_main_diagonal(swapped, name, compiled):
+    """One part of the seeds cancels near overflow, and the other part is one small seed."""
+    large = np.array([4, -1, -1, -1, -1, 0, 0, 0]) * 2.0**124
+    small = 1.1234567 * 2.0**-60 * np.eye(8)[0]
+    seeds = small + 1j * large if swapped else large + 1j * small
+    arguments = (
+        jnp.asarray(2.0**-60 * np.eye(8)[0], jnp.complex64),
+        jnp.asarray(seeds, jnp.complex64),
+    )
+    expected = -1.1234567 * 2.0**60 * (1 if swapped else 1j) * np.eye(8)[0]
+    check_gradient(main_diagonal_gradient(name), compiled, arguments, expected)
+
+
+@pytest.mark.parametrize("compiled", (False, True))
+def test_a_trace_cotangent_with_one_infinite_part(compiled):
+    """The real part of the gradient, 2^303, is infinite and the imaginary part is not."""
+
+    def gradient(c, w):
+        def f(c):
+            return stx.compute(stx.trace(stx.inv(stx.toeplitz(c, PD))))
+
+        return jax.vjp(f, c)[1](w)[0][0]
+
+    run = jax.jit(gradient) if compiled else gradient
+    c = jnp.asarray(2.0**-90 * np.eye(8)[0], jnp.complex64)
+    actual = run(c, jnp.asarray(2.0**120 + 2.0**-64 * 1j, jnp.complex64))
+    assert np.isneginf(actual.real)
+    np.testing.assert_allclose(actual.imag, -(2.0**119), rtol=1e-5)
+
+
+@pytest.mark.parametrize("compiled", (False, True))
+@pytest.mark.parametrize(
+    "name,scale,seeds,expected",
+    (
+        ("diagonal", -14, (2.0**99, 0, 0, 2.0**127, *4 * (-(2.0**125),)), -(2.0**127)),
+        ("entries", -14, (2.0**127, *4 * (-(2.0**125),), 2.0**99, 0, 0), -(2.0**127)),
+        *(
+            (name, -60, (2.0**120, -(2.0**120), 2.0**50, 2.0**-40, -(2.0**50), 0, 0, 0), -(2.0**80))
+            for name in ("diagonal", "entries")
+        ),
+        (
+            "entries",
+            -60,
+            (2.0**120, -(2.0**120), 2.0**50, -(2.0**50), 0, 0, 0, 2.0**-40),
+            -(2.0**80),
+        ),
+    ),
+)
+def test_large_cotangents_that_cancel_in_two_ranges(name, scale, seeds, expected, compiled):
+    """Each range of large seeds sums to zero by itself, so the last seed is the whole sum."""
+    arguments = (
+        jnp.asarray(2.0**scale * np.eye(8)[0], jnp.float32),
+        jnp.asarray(np.array(seeds), jnp.float32),
+    )
+    check_gradient(main_diagonal_gradient(name), compiled, arguments, expected * np.eye(8)[0])
+
+
+@pytest.mark.parametrize("name", ("diagonal", "entries"))
+def test_order_of_cotangents_that_cancel_in_two_ranges(name):
+    """No order of the seeds loses the small one."""
+    large = 2.0**120, -(2.0**120), 2.0**50, -(2.0**50), 2.0**-40
+    orders = np.array(list(permutations(large)))
+    seeds = np.concatenate((orders, np.zeros((len(orders), 3))), axis=1)
+    c = jnp.asarray(2.0**-60 * np.eye(8)[0], jnp.float32)
+    run = jax.jit(jax.vmap(main_diagonal_gradient(name), (None, 0)))
+    actual = run(c, jnp.asarray(seeds, jnp.float32))
+    expected = np.tile(-(2.0**80) * np.eye(8)[0], (len(orders), 1))
+    np.testing.assert_allclose(actual, expected, rtol=1e-5, atol=0)

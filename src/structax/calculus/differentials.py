@@ -584,23 +584,23 @@ def unit_copies(varied: Toeplitz, size, powers):
 
 
 def cotangent_ranges(t: Toeplitz, parts, *, divided_first=True):
-    """The small and the large entries of a real cotangent w, for a pullback through T⁻¹, and
-    the exponent e of a factor 2ᵉ for each of the two groups.
+    """Three groups of the entries of a real cotangent w, for a pullback through T⁻¹, and the
+    exponent e of a factor 2ᵉ for each. The small group comes first, as `unit_copies` needs.
+    The real and imaginary parts of a cotangent have their own groups and exponents.
 
     The pullback adds terms of size |w|/|T|, and its result has size |w|/|T|². It is bilinear
     in w and T, so w can take 2ᵉ while the stored entries of T, which the pullback reaches
     last, take 2⁻ᵉ. One factor for all of w would push its small entries to zero when large
-    ones need e < 0, and would leave them there when large ones forbid e > 0. Each group
-    therefore has its own, and the entries in neither, NaN and infinity among them, need none.
-    The returned exponents are those of the small and of the large group.
+    ones need e < 0, and would leave them there when large ones forbid e > 0.
 
-    Seeds in two groups can cancel, so a factor must not round: it is a power of two. The
+    The large group has every entry that can matter beside the largest one. The middle group
+    has the same for the largest of the others, and the small group has the rest. So large
+    seeds that cancel do so inside one group, before the smaller ones are added, and no small
+    seed is rounded away beside some of them. NaN and infinity are in the middle group.
+
+    Seeds in two groups can cancel too, so a factor must not round: it is a power of two. The
     tests compare exponents, since |w|/|T| itself can overflow. A pullback that adds terms
-    of size |w| before it divides by |T| needs room for those too.
-
-    The large group also takes every entry that can matter beside the largest one, whether or
-    not that needs a factor. So the large seeds meet in one group, and a small seed is not
-    rounded away beside some of them before they cancel."""
+    of size |w| before it divides by |T| needs room for those too."""
     size = toeplitz_size(t)
     top = np.finfo(canonical_dtype(size.dtype)).maxexp
     limit = top - (_SUM_HEADROOM * int(t.n)).bit_length()
@@ -611,56 +611,59 @@ def cotangent_ranges(t: Toeplitz, parts, *, divided_first=True):
     scale = exponent(size)
     below, above = kernels.where(scale < 0, scale, 0), kernels.where(scale > 0, scale, 0)
     room = limit + (scale if divided_first else below)
+    moderate, smallest = top // 2 + 2 * below, above - top // 2
+    smallest = kernels.where(smallest < moderate, smallest, moderate)
     magnitude = kernels.abs(parts)
-    finite, exponents = kernels.isfinite(magnitude), exponent(magnitude)
+    finite = kernels.isfinite(magnitude)
     magnitude = kernels.where(finite, magnitude, 0)
     # All entries below this width together are less than half a unit in the last place of
-    # the largest. The real and imaginary parts are apart here, as they do not cancel.
+    # the largest.
     width = np.finfo(canonical_dtype(size.dtype)).nmant + 1 + int(parts.shape[-1]).bit_length()
-    largest = exponent(kernels.max(magnitude, axis=1)[:, None] if parts.ndim > 1 else magnitude)
-    peak, smallest = exponent(_largest(magnitude)), above - top // 2
-    # A part that is small beside the other one needs the factor of the small group.
-    beside = (exponents > largest - width) & ((largest >= smallest) | (peak < smallest))
-    high = finite & (beside | (exponents > room))
-    low = finite & ~high & (exponents < smallest)
 
-    def raised(largest):
-        power = top // 2 + 2 * below - largest
-        return kernels.where(power > 0, power, 0)
+    def largest(group):
+        values = kernels.where(group, magnitude, 0)
+        values = kernels.max(values, axis=1) if parts.ndim > 1 else values
+        # An empty group has only zero weights, so any factor is harmless.
+        return exponent(kernels.where(values > 0, values, 1))
 
-    # An empty group has the maximum one and only zero weights, so its factor is harmless.
-    low_power = raised(exponent(_largest(kernels.where(low, magnitude, 0))))
-    lowered = kernels.where(peak > room, room - peak, 0)
-    return low, high, low_power, kernels.where(peak < smallest, raised(peak), lowered)
+    def beside(peak):
+        return exponent(magnitude) > (peak[:, None] if parts.ndim > 1 else peak) - width
+
+    def power(peak, raised_below):
+        raised = kernels.where(peak < raised_below, moderate - peak, 0)
+        return kernels.where(peak > room, room - peak, raised)
+
+    high_peak = largest(finite)
+    high = finite & beside(high_peak)
+    middle_peak = largest(finite & ~high)
+    middle = ~high & (beside(middle_peak) | ~finite)
+    low = ~(high | middle)
+    # The small group can be wide, so it is raised whenever there is room.
+    return (
+        (low, power(largest(low), moderate)),
+        (middle, power(middle_peak, smallest)),
+        (high, power(high_peak, smallest)),
+    )
 
 
 def balanced_pullback(query, cotangent, scalar_of):
     """The scalar of a pullback through a Toeplitz inverse, for a cotangent of any size.
 
-    The pullback is linear in the cotangent, so it runs once for each range of it, and the
-    results add. The real and imaginary parts of a seed have their own ranges. A single seed
-    needs one run for each part."""
+    The pullback is linear in the cotangent, so it runs once for each range of its real and
+    of its imaginary part, and the results add. A single seed needs one run for each part."""
     t = inverted_toeplitz(query)
     if t is None or not all(map(int, cotangent.shape)):
         return scalar_of(cotangent)
     parts, size = real_parts(cotangent), toeplitz_size(t)
-    low, high, low_power, high_power = cotangent_ranges(
-        t, parts, divided_first=query.method is None
-    )
-
-    def joined(parts):
-        return parts[0] if int(parts.shape[0]) == 1 else parts[0] + 1j * parts[1]
-
-    if cotangent.shape:
-        # In the order that `unit_copies` needs.
-        selected = low, ~(low | high), high
-        seeds = [joined(kernels.where(group, parts, 0)) for group in selected]
-        powers = [low_power, 0 * low_power, high_power]
-    else:
-        held = kernels.where(low, low_power, kernels.where(high, high_power, 0))
-        count = range(int(parts.shape[0]))
-        seeds = [1j * parts[i] if i else parts[i] for i in count]
-        powers = [held[i] for i in count]
+    ranges = cotangent_ranges(t, parts, divided_first=query.method is None)
+    if not cotangent.shape:
+        ranges = ranges[-1:]
+    seeds, powers = [], []
+    for group, power in ranges:
+        for i in range(int(parts.shape[0])):
+            seed = kernels.where(group[i], parts[i], 0) if cotangent.shape else parts[i]
+            seeds.append(1j * seed if i else seed)
+            powers.append(power[i])
     scalars = [scalar_of(times_power(w, e), size) for w, e in zip(seeds, powers, strict=True)]
 
     def balanced(operator):

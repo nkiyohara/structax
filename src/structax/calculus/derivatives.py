@@ -740,20 +740,23 @@ def inverse_entries_scalar(query, original, rows, cols, cotangent, *statuses):
     """Pair a cotangent w with entries of −T⁻¹ dT T⁻¹, for a Toeplitz T and w of any size.
 
     Each entry reads its own column of the variation, with the copy of dT scaled for the
-    range of its seed. The real and imaginary parts of a seed can need two copies. They are
+    range of its seed. The real and imaginary parts of a seed have their own copies. They are
     weighted before the left solve, so they share it. The solves are at unit scale, with
     T⁻¹ times the size of T on both sides of a copy of dT from `unit_copies`."""
     fixed, t = query.operator, differentials.inverted_toeplitz(original or query)
     parts = differentials.real_parts(cotangent)
-    low, high, low_power, high_power = differentials.cotangent_ranges(t, parts)
-    group = kernels.where(low, 0, kernels.where(high, 2, 1))
-    powers = kernels.where(low, low_power, kernels.where(high, high_power, 0))
+    ranges, count = differentials.cotangent_ranges(t, parts), int(parts.shape[0])
+    powers = [power[i] for _, power in ranges for i in range(count)]
+    low, high = ranges[0][0], ranges[-1][0]
+    group = count * kernels.where(low, 0, kernels.where(high, 2, 1))
+    group += kernels.arange(n=count)[:, None]
     size, dtype = differentials.toeplitz_size(t), entry_dtype(fixed)
-    weights = differentials.times_power(parts, powers) / differentials.power_below(size)
+    weights = differentials.times_power(parts, kernels.gather(kernels.stack(tuple(powers)), group))
+    weights = weights / differentials.power_below(size)
 
     def scalar(operator):
         dt = operator.operand
-        copies = differentials.unit_copies(dt, size, (low_power, 0 * low_power, high_power))
+        copies = differentials.unit_copies(dt, size, powers)
         columns = kernels.stack(tuple(copy.column for copy in copies))
         dt_rows = None if dt.row is None else kernels.stack(tuple(copy.row for copy in copies))
 
@@ -774,7 +777,7 @@ def inverse_entries_scalar(query, original, rows, cols, cotangent, *statuses):
                 total = total - 1j * change(*selected[2:])
             return -size * kernels.real(kernels.gather(_apply(fixed, total, columns=True), row))
 
-        selected = [x for i in range(int(parts.shape[0])) for x in (weights[i], group[i])]
+        selected = [x for i in range(count) for x in (weights[i], group[i])]
         values = kernels.map(term, (rows, cols, *selected), count=rows.shape[0], column_loop=True)
         return kernels.sum(guard(values, *statuses))
 
