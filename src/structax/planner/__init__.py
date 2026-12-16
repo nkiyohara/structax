@@ -5,6 +5,7 @@
     compile     drive exact preconditioner trials and diagnostic alternative checks
     extract     choose one rule per goal so that the whole plan is cheapest
     assemble    join the chosen rules' instructions into one program
+    replay      trace the rules of a saved plan again and compare their instructions
     verification  rank final programs for an explicitly requested checker
     pullback    plan the cotangent of a plan with the same machinery
     report      explain the finished plan and its cost

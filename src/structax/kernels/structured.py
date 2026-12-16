@@ -99,7 +99,15 @@ def banded_lu_solve(
 def banded_cholesky(bands: Array, *, width: int) -> Array:
     """The lower Cholesky factor of a Hermitian positive definite band matrix, in lower
     band storage ab[d, j] = A[j + d, j] for both input and output. A matrix that is not
-    positive definite gives NaN."""
+    positive definite gives NaN.
+
+    A rounded factor L of A − σ I still proves a bound on the smallest eigenvalue of A. With
+    ‖A − σ I − L Lᴴ‖₂ ≤ δ it is at least σ − δ, whatever L is
+    (`Structax.ErrorBounds.Dyadic.shifted_coercive`). The largest absolute row sum of the
+    defect bounds δ, with O(n width²) products on the stored bits
+    (`Structax.ErrorBounds.Dyadic.defect_sound` and `defect_coercive`). One defect then
+    encloses the error of every column of a solution
+    (`Structax.ErrorBounds.Dyadic.band_sound`). The kernel itself checks none of this."""
 
 
 @kernel(

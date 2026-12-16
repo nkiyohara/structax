@@ -105,9 +105,9 @@ run_cmd IO.println s!"checked with Lean {Lean.versionString}"
 """
 
 
-def _ir_contract(source: str, required: str) -> str:
-    """Check the separately stated consumer before auditing the IR theorem."""
-    return source + required + _audit("checked") + _CONFIRM
+def _ir_contract(source: str, required: str, *also: str) -> str:
+    """Check the separately stated consumer before auditing the IR theorem and any others."""
+    return source + required + _audit("checked", *also) + _CONFIRM
 
 
 class CheckerProtocolError(ValueError):
@@ -249,6 +249,8 @@ def _bindings(program: Program, primitives: frozenset[str] = _PRIMITIVES):
         if fn is not backend.kernels[op]:
             raise Unsupported(f"Unexpected implementation of {op}")
         functions[str(op)] = fn
+        if not ins.outputs:
+            raise Unsupported("Malformed SSA instruction without a result")
         for value in ins.outputs:
             if value in defined or not set(value.guards) <= defined:
                 raise Unsupported("Malformed SSA definition or guard")

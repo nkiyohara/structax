@@ -23,8 +23,10 @@ from ...rules import Rules
 from ...rules.library import select
 from ...serialization.plans import program_fingerprint
 from ._checked import CheckerProtocolError, _CheckedExecution, _CheckedProgram, selected_outputs
-from ._dispatch import Issued, admit, require_full_checks, requirement
+from ._dispatch import Issued, admit, covering, require_full_checks, requirement
+from ._gram import CheckedGramSolve
 from ._guarantees import Guarantee
+from ._kronecker import CheckedKroneckerAction, CheckedKroneckerSolve
 from ._woodbury import CheckedWoodburyPair, CheckedWoodburySolve
 
 # The contracts a search may require. `lean.check` covers more kinds of query. The
@@ -32,25 +34,24 @@ from ._woodbury import CheckedWoodburyPair, CheckedWoodburySolve
 _SELECTABLE: tuple[type[_CheckedExecution], ...] = (
     _CheckedProgram,
     CheckedWoodburySolve,
+    CheckedGramSolve,
     CheckedWoodburyPair,
+    CheckedKroneckerAction,
+    CheckedKroneckerSolve,
 )
 
 
-def _contract(layout: InputLayout, outputs: tuple[int, ...]) -> type[_CheckedExecution]:
-    """Choose by the query alone, so every candidate faces the same obligation."""
-    first, *others = _SELECTABLE
-    try:
-        first._admits(layout, outputs)
-    except Unsupported as refusal:
-        for checker in others:
-            try:
-                checker._admits(layout, outputs)
-            except Unsupported as error:
-                refusal.add_note(f"As {checker._subject}: {error}")
-            else:
-                return checker
-        raise
-    return first
+def _contract(
+    layout: InputLayout, outputs: tuple[int, ...], required: Guarantee
+) -> type[_CheckedExecution]:
+    """Choose before any program exists, so every candidate faces the same obligation."""
+    checker, refusals = covering(_SELECTABLE, layout, outputs, required)
+    if checker is not None:
+        return checker
+    refusal, *others = refusals
+    for other, error in zip(_SELECTABLE[1:], others, strict=True):
+        refusal.add_note(f"As {other._subject}: {error}")
+    raise refusal
 
 
 def _identity(layout: InputLayout, program: Program) -> Hashable:
@@ -79,7 +80,7 @@ class VerifiedPlan(Issued):
     `outputs` lists the certified roots in query order. `report` describes the
     policies tried, their prices and offline checker time. `rational_entries` counts
     the selected program's solve entries and distinct product witnesses, and is zero
-    for a low-rank update, which has no error bound to evaluate.
+    for a contract of exact agreement alone, which has no error bound to evaluate.
     Arbitrary-precision verification is separate from numerical kernel costs.
     The other members follow `Checked`.
     """
@@ -125,15 +126,21 @@ def plan(
 ) -> VerifiedPlan:
     """Choose a minimum-cost program satisfying a checked contract for the selected outputs.
 
-    Supply a single query or a flat tuple. Two kinds of real NumPy query are supported.
+    Supply a single query or a flat tuple. Four kinds of NumPy query are supported.
 
-    - Diagonal solves with a matrix RHS and main diagonals of products of diagonal
+    - Real diagonal solves with a matrix RHS and main diagonals of products of diagonal
       factors and their inverses, in any combination. A solve coefficient may be a
       product of plain diagonal factors. These have an error bound.
-    - One solve of a diagonal plus a low-rank update with a matrix RHS, or that solve
+    - One real solve of a diagonal plus `low_rank(U)` with a matrix RHS. A positive
+      diagonal gives an error bound, evaluated against the original system without
+      forming `U @ U.T`.
+    - One real solve of a diagonal plus a low-rank update with a matrix RHS, or that solve
       with the logdet of the same coefficient, in either order. These have exact
       agreement only, so pass `require="exact"`. One proof covers the whole tuple. A
       candidate whose solve is right and whose logdet is not proved is refused.
+    - One product with a two-term Kronecker pencil, or one real solve with a pencil
+      whose factors are promised definite and symmetric on each axis. These also have
+      exact agreement only.
 
     Use `outputs` to explicitly require
     proofs for a nonempty subset of the zero-based output indices. Other outputs
@@ -172,7 +179,7 @@ def plan(
     chosen, _ = select(library, rules, None, default_rules)
     layout, arrays = separate_inputs(query)
     indices = selected_outputs(layout, outputs)
-    contract = _contract(layout, indices)
+    contract = _contract(layout, indices, required)
     admit(contract, indices, required)
     if any(type(x) is not np.ndarray for x in arrays):
         raise Unsupported("Checked execution requires plain NumPy input arrays")

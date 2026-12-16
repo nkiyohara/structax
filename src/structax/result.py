@@ -238,6 +238,30 @@ class Diagnostics(PyTreeNode):
     empirical standard deviation across correlated leave-one-out values. It can
     vanish even when the estimate is inaccurate. `stability_margin` is
     the signed stability gap of a Riccati solution, positive on the stable side.
+
+    These are rounded measurements and prove nothing on their own. In exact arithmetic, let
+    η be the backward error with ‖A‖ itself and r = b − A x. A relative perturbation of A
+    and b explains x exactly when it is at least η
+    (`Structax.ErrorBounds.TwoSided.explains_iff` and `backward_isLeast`), and η ≤ 1
+    (`Structax.ErrorBounds.TwoSided.backward_le_one`). Enclosures of ‖A‖, ‖x‖, ‖b‖ and ‖r‖
+    enclose η (`Structax.ErrorBounds.TwoSided.backward_enclosure`), where an upper bound
+    on ‖A‖ cannot give the upper side
+    (`Structax.ErrorBounds.TwoSided.upper_scale_alone`). The solution error is at least
+    ‖r‖ / ‖A‖ (`Structax.ErrorBounds.TwoSided.forward_lower`). A bound on it from above
+    needs the smallest singular value (`Structax.ErrorBounds.TwoSided.forward_upper`), and
+    `Structax.ErrorBounds.TwoSided.forward_enclosure` gives both sides. Magnitudes are
+    enclosed through their squares
+    (`Structax.ErrorBounds.TwoSided.root_enclosure`). An enclosure passes a tolerance
+    (`Structax.ErrorBounds.TwoSided.certified_pass`), fails it
+    (`Structax.ErrorBounds.TwoSided.certified_fail` and `backward_refuted`) or leaves it
+    open (`Structax.ErrorBounds.TwoSided.unresolved_iff`).
+
+    Such an enclosure can come from integer arithmetic on the stored bits. A finite pattern
+    denotes an integer times a power of two
+    (`Structax.ErrorBounds.Dyadic.decode_normal` and `decode_subnormal`).
+    `Structax.ErrorBounds.Dyadic.residual_sound` encloses ‖r‖ by its exact square, and
+    `Structax.ErrorBounds.Dyadic.forward_sound` divides it by both norm bounds without
+    rounding a quotient.
     """
 
     backward_error: Array = float("nan")

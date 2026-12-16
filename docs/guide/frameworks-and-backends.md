@@ -206,6 +206,21 @@ different builders can exhaust the same limit and a full-graph call can fail.
 `plan.compile()` supplies that option by default. The limit still applies to
 changes in shape and configuration within a single compilation.
 
+A `static_sparse` pattern is part of the structure. On PyTorch its Cholesky, LDL and
+LU factorizations, triangular solves and selected inversion run one level of the
+elimination tree at a time, and they compile with `fullgraph=True`. Each pattern gets
+its own graph, even when two patterns have the same tensor shapes, and later calls with
+the same pattern reuse it. The graph grows with the number of levels, so prefer eager
+execution for a large pattern with a deep tree.
+
+These factorizations bound the error of each pivot, including the error it inherits from
+earlier pivots, and fail when the pivot is not larger. The bound holds to first order in
+the roundoff and for the worst case of every rounding. A positive definite matrix with n
+dense rows can therefore fail once its condition number nears 1 / (n ε), with ε the machine
+epsilon. Use `float64`, or add a larger diagonal shift. NumPy and JAX test a pivot only
+against its own updates, so they still factor some nearly singular matrices that PyTorch
+refuses.
+
 A decorated method on a module defined at module scope follows the parameters of
 its receiver after `copy.deepcopy`, a pickle round trip or `torch.save` and reload.
 This holds before and after its first call. Standard Python serialization rules
@@ -729,7 +744,7 @@ evidence, described in [verification paths](../concepts/lean-proofs.md#verificat
 | Evidence | Entry points | Status in v0.4.0 |
 |---|---|---|
 | Offline audit of a plan's proof obligations | `lean.prove(plan)` | Exports Lean source; compiling it checks the certificates |
-| Exact agreement of a frozen program with its query | `lean.check(plan, require="exact")`, `lean.plan(query, require="exact")` | Experimental; NumPy dense actions, real Woodbury solves and 2 × 2 block solves. Selection covers the Woodbury queries |
+| Exact agreement of a frozen program with its query | `lean.check(plan, require="exact")`, `lean.plan(query, require="exact")` | Experimental; NumPy dense actions, real Woodbury solves, 2 × 2 block solves, and products and definite solves with two-term Kronecker pencils. Selection covers the Woodbury and Kronecker queries |
 | Conditional error bounds evaluated at run time | `lean.check(plan)`, `lean.plan(query)` | Experimental; real NumPy diagonal solves and diagonal products |
 
 The checkers run Lean when they are constructed and require a built Lean project.

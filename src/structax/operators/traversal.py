@@ -9,7 +9,14 @@ from ..fields import PyTreeNode, dataclass_fields, is_structure, literal_key, ma
 
 @dataclass(frozen=True, slots=True)
 class NormBounds:
-    """Independent endpoints of an induced 2-norm enclosure. None denotes missing evidence."""
+    """Independent endpoints of an induced 2-norm enclosure. None denotes missing evidence.
+
+    `Structax.ErrorBounds.Stability.norm_op` identifies this norm with that of the
+    Euclidean operator. The lower endpoint says nothing about the inverse: a singular
+    matrix can have a large norm (`Structax.ErrorBounds.Stability.norm_lower_alone`). A
+    lower bound on the smallest singular value is also a lower endpoint
+    (`Structax.ErrorBounds.Stability.stable_le_norm`).
+    """
 
     lower: Any = None
     upper: Any = None

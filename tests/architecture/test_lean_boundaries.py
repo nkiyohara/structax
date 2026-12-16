@@ -593,7 +593,11 @@ def test_reviewed_emission_paths():
         ("_actions", "CheckedActions"),
         ("_woodbury", "CheckedWoodburySolve"),
         ("_woodbury", "CheckedWoodburyPair"),
+        # The program and its theorem come from `_woodbury._source`. This adds the bound.
+        ("_gram", "CheckedGramSolve"),
         ("_block", "CheckedBlockSolve"),
+        ("_kronecker", "CheckedKroneckerAction"),
+        ("_kronecker", "CheckedKroneckerSolve"),
         ("_checked", "_CheckedProgram"),
         # Each entry point for one kind of query delegates to lean.check. It
         # issues nothing itself, so it adds no call below.
@@ -605,6 +609,8 @@ def test_reviewed_emission_paths():
         ("_compat", "CheckedBlockSolve"),
         ("_checked", "_CheckedExecution._certify", "_check"),
         ("_checked", "_CheckedProgram.__init__", "_certify"),
+        # Replays one instance and returns a KernelReplay. It accepts no program.
+        ("_dyadic", "DyadicCertificate.replay", "_check"),
         ("_ssa", "_term_reader", "_ssa_reader"),
         ("_ssa", "_program_terms", "_term_reader"),
         ("_symbolic", "_SymbolicMatrices.program", "_term_reader"),
@@ -617,17 +623,22 @@ def test_reviewed_emission_paths():
         ("_actions", "_Lowering.__init__", "arithmetic"),
         ("_woodbury", "_Arithmetic.read", "arithmetic"),
         ("_block", "_Lowering.read", "arithmetic"),
+        ("_kronecker", "_solve_source.read", "arithmetic"),
         *(
             (m, f"{checker}.__init__", call)
             for m, checker in (
                 ("_actions", "CheckedActions"),
                 ("_woodbury", "CheckedWoodburySolve"),
                 ("_woodbury", "CheckedWoodburyPair"),
+                ("_gram", "CheckedGramSolve"),
                 ("_block", "CheckedBlockSolve"),
+                ("_kronecker", "CheckedKroneckerAction"),
+                ("_kronecker", "CheckedKroneckerSolve"),
             )
             for call in ("_certify", "_ir_contract")
         ),
         *((m, "_source", "checked") for m in ("_actions", "_woodbury", "_block")),
+        *(("_kronecker", f"_{kind}_source", "checked") for kind in ("action", "solve")),
     }
     sources = {
         str(p.relative_to(PACKAGE).with_suffix("")): p.read_text() for p in PACKAGE.rglob("*.py")

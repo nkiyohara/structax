@@ -47,11 +47,13 @@ from ..queries import (
     Norm,
     QuadraticForm,
     Query,
+    ScalarExpression,
     TensorEntries,
     action_shape,
     action_signature,
     promoted_working_dtype,
     query_name,
+    scalar_terms,
 )
 from ..rules import Rules, forms
 from ..rules.forms import FormRequest, in_entry_template, working_dense
@@ -79,6 +81,7 @@ from .internal_queries import ResidualAction, RightHandSideEntries
 from .matching import AnswerBoundary, RuleMatch, rule_signature
 from .preconditioners import PreconditionerChoice
 from .saturate import saturate
+from .scalar import scalar_arithmetic
 from .share import SharedInputs, discover
 from .structure import InputLayout, InputSlot, bind_inputs, input_slots, separate_inputs
 from .trials import automatic_preconditioner
@@ -148,14 +151,17 @@ def search(
     bound = bind_inputs(structure, inputs)
     questions, held = bound if held_forms else (bound, ())
     queries = tuple(query_leaves(questions))
-    for query in queries:
+    terms = queries
+    if any(isinstance(q, ScalarExpression) for q in queries):
+        terms = tuple(t for q in queries for t in scalar_terms(q))
+    for query in terms:
         method = getattr(query, "method", None)
         if method is not None and method.required_dtypes:
             refusal = by_name(structure.backend).precision_requirement(method.required_dtypes)
             if refusal:
                 reason, remedy = refusal
                 raise PlanningError("plan", type(method).__name__, (reason,), (remedy,))
-    dimension = max((max(map(int, q.operator.shape)) for q in queries), default=0)
+    dimension = max((max(map(int, q.operator.shape)) for q in terms), default=0)
     engine = _Search(
         rules,
         limits,
@@ -170,9 +176,11 @@ def search(
     engine.prune_column_loops = engine.defer_rewrites and limits.max_column_loops == 0
     engine.preserve_alternatives = alternatives == "preserve"
     roots = tuple(answer_call(q, structure.backend) for q in queries)
-    engine.shared = discover(roots)
+    engine.shared = discover(
+        roots if terms is queries else (answer_call(q, structure.backend) for q in terms)
+    )
     with engine.builder(engine.inputs):
-        saturate(engine, queries, split_guards)
+        saturate(engine, terms, split_guards)
         residuals = expand(engine, roots, held, verify_residuals=verify_residuals)
     if (
         (
@@ -1231,7 +1239,9 @@ class _Search:
         if goal.method is not None:
             params.extend(goal.method.values)
         for _, argument in goal.arguments:
-            if isinstance(argument, InputSlot):
+            if isinstance(argument, Operand):
+                params = list(argument.values)
+            elif isinstance(argument, InputSlot):
                 params.append(Value(argument.shape, argument.dtype, repeats=argument.repeats))
             elif isinstance(argument, InputLayout):
                 # Slots shared with the operator are already in params.
@@ -1275,6 +1285,13 @@ class _Search:
         structured_query, statuses = split_guards(query)
         route = self._answer_layout(goal, params, structured_query, statuses)
         query = route.query
+        if isinstance(query, ScalarExpression):
+            # Scalar syntax is fixed. Only its individual operands admit rewrites.
+            yield from self._answer_trials(route, scalar_arithmetic)
+            for rule in self.rules.reductions_for(type(query)):
+                if ScalarExpression in rule.query_types:
+                    yield from self._answer_trials(route, rule)
+            return
         if isinstance(query, ResidualAction):
             yield from self._answer_trials(route, original_action)
             for rule in self.rules.reductions_for(ResidualAction):
