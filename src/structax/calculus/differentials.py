@@ -161,21 +161,25 @@ def jacobi_variation(query, operator):
     return ask(Trace(operator=inv(fixed) @ operator))
 
 
-def trace_or_diagonal_variation(query, operator):
+def trace_or_diagonal_variation(query, operator, size=None):
     """The trace or diagonal the query asks for, of A, or of −K₀⁻¹ K K₀⁻¹ when the query's
     operator is K₀⁻¹, with the query's method and key, so an estimate varies on the probes
-    it drew."""
+    it drew. With a size, K is size times the operand of the varied operator."""
     fixed = query.operator
     if isinstance(fixed, Inverse):
-        fast = inverse_transform_variation(query, operator)
+        fast = inverse_transform_variation(query, operator, size)
         if fast is not None:
             return fast
-        return -ask(replace(query, operator=fixed @ operator.operand @ fixed))
+        right = fixed if size is None else fixed * size
+        return -ask(replace(query, operator=fixed @ operator.operand @ right))
     return ask(replace(query, operator=operator))
 
 
-def inverse_transform_variation(query, operator):
-    """d f(A) in a fixed transform basis, for f(t) = 1/t."""
+def inverse_transform_variation(query, operator, size=None):
+    """d f(A) in a fixed transform basis, for f(t) = 1/t.
+
+    For a Toeplitz A the products and sums are formed at unit scale, from dA over the size
+    of A. A caller that gives the size has already divided dA by it."""
     if query.method is not None or not isinstance(operator, Inverse):
         return None
     basis = _shared_transform(query.operator.operand, operator.operand)
@@ -185,21 +189,25 @@ def inverse_transform_variation(query, operator):
         ):
             if isinstance(query, Trace):
                 return kernels.sum(
-                    inverse_diagonal_variation(query.operator.operand, operator.operand)
+                    inverse_diagonal_variation(query.operator.operand, operator.operand, size=size)
                 )
             return inverse_diagonal_variation(
-                query.operator.operand, operator.operand, query.offset
+                query.operator.operand, operator.operand, query.offset, size=size
             )
         return None
-    values, varied, size = transform_diagonal(query.operator.operand), operator.operand, 1
+    values, varied = transform_diagonal(query.operator.operand), operator.operand
     if isinstance(varied, Toeplitz):
-        # As in `inverse_diagonal_variation`, the products and sums are formed at unit scale.
-        size = _largest(values)
-        values, varied = values / size, scaled_toeplitz(varied, 1 / size)
-    change = -transform_diagonal(varied) / (values * values) / size
+        if size is None:
+            size = _largest(values)
+            varied = scaled_toeplitz(varied, 1 / size)
+        values = values / size
+    change = -transform_diagonal(varied) / (values * values)
     if isinstance(query, Trace):
-        return kernels.sum(change)
-    return ask(replace(query, operator=basis @ diag(change) @ basis.H))
+        change = kernels.sum(change)
+    else:
+        change = ask(replace(query, operator=basis @ diag(change) @ basis.H))
+    # Last, so that in reverse the cotangent is divided before the sums above.
+    return change if size is None else change / size
 
 
 def _shared_transform(fixed, varied):
@@ -454,18 +462,20 @@ def generator_products(k, first, last, offset):
     return products - k.concatenate((first[:1] * 0, shifted))
 
 
-def inverse_diagonal_variation(fixed, varied, offset=0):
+def inverse_diagonal_variation(fixed, varied, offset=0, *, size=None):
     """Differentiate a Gohberg–Semencul diagonal through two endpoint solves.
 
     The generators of T/s are those of T with the variances over s. The variation is
     (1/s) d diag((T/s)⁻¹) along dT/s, so all products and sums are formed at unit scale.
     In reverse mode a cotangent w then passes through w/s and ends at w/s², the size of the
-    gradient, and no step leaves the range between the two ends."""
+    gradient, and no step leaves the range between the two ends. With a size s, varied is
+    dT/s already."""
     form = fixed.factorization if isinstance(fixed, Factored) else fixed
-    # No entry of a positive definite T exceeds its diagonal, the first variance.
-    size = form.variances[0]
+    if size is None:
+        # No entry of a positive definite T exceeds its diagonal, the first variance.
+        size = form.variances[0]
+        varied = scaled_toeplitz(varied, 1 / size)
     fixed = replace(form, variances=form.variances / size)
-    varied = scaled_toeplitz(varied, 1 / size)
     first, last = inverse_endpoints(fixed)
     dx = -ask(solve(fixed, ask(apply(varied, first))))
     dy = -ask(solve(fixed, ask(apply(varied, last))))
@@ -516,61 +526,113 @@ def toeplitz_size(t: Toeplitz):
     return _largest(t.column) if t.row is None else _largest(t.column, t.row)
 
 
-def cotangent_ranges(t: Toeplitz, cotangent, *, divided_first=False):
-    """Which entries of a cotangent w are too large or too small for a pullback through T⁻¹,
-    and a factor q for each of the two groups.
+def real_parts(cotangent):
+    """The real part of a cotangent, and the imaginary part of a complex one, stacked."""
+    if cotangent.dtype.kind != "c":
+        return cotangent[None]
+    return kernels.stack((kernels.real(cotangent), kernels.imag(cotangent)))
 
-    The pullback adds terms of size |w| and |w|/|T|, and its result has size |w|/|T|². It is
-    bilinear in w and T, so w can take q² while the stored entries of T, which the pullback
-    reaches last, take 1/q². One q for all of w would push its small entries to zero when
-    large ones need q < 1, and would leave them there when large ones forbid q > 1. Each
-    group therefore has its own, and the entries in neither, NaN and infinity among them,
-    need none.
 
-    A pullback that divides w by |T| before it adds (divided_first) needs room only for
-    the quotients. No test here forms |w|/|T|, which can overflow."""
-    size = toeplitz_size(t)
+def times_power(x, exponent):
+    """x times two to this exponent, without rounding. The power itself need not be
+    representable, so it is applied as two factors that are."""
+    real = np.empty((), dtype=canonical_dtype(x.dtype)).real.dtype
+    one, most = kernels.ones((), dtype=real), np.finfo(real).maxexp - 2
+    first = kernels.where(exponent > most, most, exponent)
+    first = kernels.where(first < -most, -most, first)
+    return x * kernels.ldexp(one, first) * kernels.ldexp(one, exponent - first)
+
+
+def unit_copies(varied: Toeplitz, size, powers):
+    """dT over the size of T, once for each group of a cotangent, with the factor 2⁻ᵉ that
+    undoes the factor 2ᵉ of its group.
+
+    The reverse pass runs through this last. It divides by a size above one before it undoes
+    the factors, which leaves more room, and by a size below one after it has added the
+    groups, so that large seeds of two groups cancel before the quotient can overflow. It
+    adds the last group first. Small groups come first here, to enter after that."""
     below, above = kernels.where(size < 1, size, 1), kernels.where(size > 1, size, 1)
-    largest = float(np.finfo(canonical_dtype(size.dtype)).max)
-    limit = largest / (_SUM_HEADROOM * int(t.n))
-    room = size if divided_first else below
-    magnitude = kernels.component_abs(cotangent)
-    high = kernels.isfinite(magnitude) & (magnitude > limit * room)
-    low = magnitude < largest**-0.5 * above
-    # An empty group has the maximum one and only zero weights, so both factors are finite.
-    down = (
-        limit**0.5 * kernels.sqrt(room) / kernels.sqrt(_largest(kernels.where(high, magnitude, 0)))
-    )
-    up = largest**0.25 * below / kernels.sqrt(_largest(kernels.where(low, magnitude, 0)))
-    return high, low, down, kernels.maximum(up, 1)
+    shared = scaled_toeplitz(varied, 1 / below)
+
+    def copy(power):
+        row = None if shared.row is None else times_power(shared.row, -power)
+        scaled = replace(shared, column=times_power(shared.column, -power), row=row)
+        return scaled_toeplitz(scaled, 1 / above)
+
+    return tuple(copy(power) for power in powers)
+
+
+def cotangent_ranges(t: Toeplitz, parts, *, divided_first=True):
+    """Which entries of a real cotangent w are too small or too large for a pullback through
+    T⁻¹, and the exponent e of a factor 2ᵉ for each of the two groups.
+
+    The pullback adds terms of size |w|/|T|, and its result has size |w|/|T|². It is bilinear
+    in w and T, so w can take 2ᵉ while the stored entries of T, which the pullback reaches
+    last, take 2⁻ᵉ. One factor for all of w would push its small entries to zero when large
+    ones need e < 0, and would leave them there when large ones forbid e > 0. Each group
+    therefore has its own, and the entries in neither, NaN and infinity among them, need none.
+
+    Seeds in two groups can cancel, so a factor must not round: it is a power of two. The
+    tests compare exponents, since |w|/|T| itself can overflow. A pullback that adds terms
+    of size |w| before it divides by |T| needs room for those too."""
+    size = toeplitz_size(t)
+    top = np.finfo(canonical_dtype(size.dtype)).maxexp
+    limit = top - (_SUM_HEADROOM * int(t.n)).bit_length()
+
+    def exponent(x):
+        return kernels.frexp(x)[1]
+
+    scale = exponent(size)
+    below, above = kernels.where(scale < 0, scale, 0), kernels.where(scale > 0, scale, 0)
+    room = limit + (scale if divided_first else below)
+    magnitude = kernels.abs(parts)
+    finite, exponents = kernels.isfinite(magnitude), exponent(magnitude)
+    high = finite & (exponents > room)
+    low = finite & (exponents < above - top // 2)
+    # An empty group has the maximum one and only zero weights, so its factor is harmless.
+    down = room - exponent(_largest(kernels.where(high, magnitude, 0)))
+    up = top // 2 + 2 * below - exponent(_largest(kernels.where(low, magnitude, 0)))
+    return low, high, kernels.where(up > 0, up, 0), kernels.where(down < 0, down, 0)
 
 
 def balanced_pullback(query, cotangent, scalar_of):
     """The scalar of a pullback through a Toeplitz inverse, for a cotangent of any size.
 
     The pullback is linear in the cotangent, so it runs once for each range of it, and the
-    results add. A single cotangent lies in one range and needs one run."""
+    results add. The real and imaginary parts of a seed have their own ranges. A single seed
+    needs one run for each part."""
     t = inverted_toeplitz(query)
     if t is None or not all(map(int, cotangent.shape)):
         return scalar_of(cotangent)
-    high, low, down, up = cotangent_ranges(t, cotangent, divided_first=query.method is None)
+    parts, size = real_parts(cotangent), toeplitz_size(t)
+    low, high, up, down = cotangent_ranges(t, parts, divided_first=query.method is None)
+
+    def joined(parts):
+        return parts[0] if int(parts.shape[0]) == 1 else parts[0] + 1j * parts[1]
+
     if cotangent.shape:
+        # In the order that `unit_copies` needs.
         groups = (
-            (kernels.where(high, cotangent, 0), down),
-            (kernels.where(low, cotangent, 0), up),
-            (kernels.where(high | low, 0, cotangent), 1),
+            (joined(kernels.where(low, parts, 0)), up),
+            (joined(kernels.where(low | high, 0, parts)), 0 * up),
+            (joined(kernels.where(high, parts, 0)), down),
         )
     else:
-        groups = ((cotangent, kernels.where(high, down, kernels.where(low, up, 1))),)
-    # One root at a time, so that q² itself need not be representable.
-    parts = tuple((scalar_of(weights * root * root), 1 / root) for weights, root in groups)
+        powers = kernels.where(low, up, kernels.where(high, down, 0))
+        groups = tuple(
+            (1j * parts[i] if i else parts[i], powers[i]) for i in range(int(parts.shape[0]))
+        )
+    scalars = tuple(scalar_of(times_power(w, power), size) for w, power in groups)
 
     def balanced(operator):
-        def part(scalar, inverse):
-            varied = scaled_toeplitz(scaled_toeplitz(operator.operand, inverse), inverse)
-            return scalar(replace(operator, operand=varied))
-
-        return reduce(lambda x, y: x + y, (part(*group) for group in parts))
+        copies = unit_copies(operator.operand, size, [power for _, power in groups])
+        return reduce(
+            lambda x, y: x + y,
+            (
+                scalar(replace(operator, operand=varied))
+                for scalar, varied in zip(scalars, copies, strict=True)
+            ),
+        )
 
     return balanced
 

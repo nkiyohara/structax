@@ -689,3 +689,146 @@ def test_gradients_with_zero_and_nonfinite_cotangents(name, definite, compiled):
         np.testing.assert_array_equal(run(jnp.float32(0), column, column), 0)
         for seed in (np.nan, np.inf, -np.inf):
             assert not np.isfinite(run(jnp.float32(seed), column, column)[0])
+
+
+def check_gradient(gradient, compiled, arguments, expected):
+    actual = (jax.jit(gradient) if compiled else gradient)(*arguments)
+    np.testing.assert_allclose(actual, expected, rtol=1e-5, atol=0)
+
+
+@pytest.mark.parametrize("compiled", (False, True))
+@pytest.mark.parametrize("name", ("diagonal", "entries"))
+@pytest.mark.parametrize(
+    "scale,exponent,stored,last",
+    (
+        (-60, 54, "f4", 1.0),
+        (-60, 54, "f4", 0.0),
+        (-60, 54, "c8", 1.0),
+        (-60, 54, "c8", 0.0),
+        (-500, 510, "f8", 1.0),
+        (-500, 510, "f8", 0.0),
+        (0, 114, "f4", 0.0),
+    ),
+)
+def test_cotangents_that_cancel_across_ranges(scale, exponent, stored, last, name, compiled):
+    """The large seeds sum to zero, though the first needs a smaller scale and the others do
+    not. Each alone has a gradient w/t² beyond overflow, so a rounding error in the sum would
+    be infinite. The last seed, t², then gives -1."""
+    t = 2.0**scale
+    seeds = np.array([4, -1, -1, -1, -1, 0, 0, 0]) * 2.0 ** (exponent - 2)
+    seeds[7] = last * t * t
+    index = np.arange(8)
+
+    def gradient(c, w):
+        def f(c):
+            inverse = stx.inv(stx.toeplitz(c, PD))
+            if name == "diagonal":
+                return stx.compute(stx.diagonal(inverse))
+            return stx.compute(stx.entries(inverse, index, index))
+
+        return jax.vjp(f, c)[1](w)[0]
+
+    c = jnp.asarray((t * np.eye(8)[0]).astype(stored))
+    w = jnp.asarray(seeds.astype(stored))
+    check_gradient(gradient, compiled, (c, w), -last * np.eye(8)[0])
+
+
+@pytest.mark.parametrize("compiled", (False, True))
+@pytest.mark.parametrize("name", ("diagonal", "entries"))
+def test_a_small_cotangent_with_a_finite_large_gradient(name, compiled):
+    """The large seeds cancel along lag zero, while the gradient of the small one is 2^120."""
+    t = 2.0**-80
+    c = jnp.asarray(t * np.eye(8)[0], jnp.float32)
+    seeds = np.zeros(8)
+    seeds[:3] = 2.0**127, -(2.0**127), 2.0**-40
+    lag = 0 if name == "diagonal" else 2
+    cols = np.arange(8) if name == "diagonal" else np.array([0, 0, 2, 0, 0, 0, 0, 0])
+    rows = np.arange(8) if name == "diagonal" else np.zeros(8, int)
+
+    def gradient(c, w):
+        def f(c):
+            inverse = stx.inv(stx.toeplitz(c, PD))
+            if name == "diagonal":
+                return stx.compute(stx.diagonal(inverse))
+            return stx.compute(stx.entries(inverse, rows, cols))
+
+        return jax.vjp(f, c)[1](w)[0]
+
+    arguments = c, jnp.asarray(seeds, jnp.float32)
+    check_gradient(gradient, compiled, arguments, -(2.0**120) * np.eye(8)[lag])
+
+
+@pytest.mark.parametrize("compiled", (False, True))
+@pytest.mark.parametrize("name", ("diagonal", "entries"))
+@pytest.mark.parametrize("swapped", (False, True))
+@pytest.mark.parametrize("dtype,large,small", (("f4", 120, 122), ("f8", 1019, 1018)))
+def test_parts_of_a_complex_cotangent_have_their_own_ranges(
+    dtype, large, small, swapped, name, compiled
+):
+    """At T = I the entry (0, 1) of the inverse has derivative -conj(dc) along the first lag.
+    One part of its seed is near overflow and the other near underflow."""
+    stored = np.result_type(dtype, 1j)
+    up = jnp.asarray(2.0**small, dtype)
+    sizes = jnp.asarray((2.0**large, 2.0**-small), dtype)
+
+    def loss(x):
+        step = x * up
+        c = jnp.asarray(np.eye(8)[0].astype(stored))
+        c = c.at[1].set(jax.lax.complex(step, jnp.zeros_like(step)) * (1 if swapped else 1j))
+        inverse = stx.inv(stx.toeplitz(c, PD))
+        if name == "diagonal":
+            y = stx.compute(stx.diagonal(inverse, 1))[0]
+        else:
+            y = stx.compute(stx.entries(inverse, np.array([0]), np.array([1])))[0]
+        if swapped:
+            return sizes[0] * y.imag + sizes[1] * y.real
+        return sizes[0] * y.real - sizes[1] * y.imag
+
+    x = jnp.zeros((), dtype)
+    np.testing.assert_allclose(jax.jvp(loss, (x,), (jnp.ones_like(x),))[1], -1, rtol=1e-5)
+    check_gradient(jax.grad(loss), compiled, (x,), -1)
+
+
+@pytest.mark.parametrize("compiled", (False, True))
+@pytest.mark.parametrize("name", ("trace", "diagonal", "entries"))
+def test_complex_cotangent_parts_of_a_general_inverse(name, compiled):
+    """The gradient with a complex seed is the sum of those with its two parts alone."""
+    column = jnp.asarray([3.0, 0.5 + 0.2j, 0.1j, -0.2], jnp.complex64)
+    row = jnp.asarray([3.0, -0.4j, 0.3, 0.1 + 0.1j], jnp.complex64)
+    query = SUMMED_QUERIES[name][0]
+
+    def gradient(w, *arguments):
+        def f(column, row):
+            return stx.compute(query(stx.inv(stx.toeplitz(column, row=row))))
+
+        value, pull = jax.vjp(f, *arguments)
+        return jnp.concatenate(pull(jnp.full(value.shape, w, value.dtype)))
+
+    run = jax.jit(gradient) if compiled else gradient
+    unit = np.asarray(run(jnp.complex64(1), column, row))
+    turned = np.asarray(run(jnp.complex64(1j), column, row))
+    np.testing.assert_allclose(turned, 1j * unit, atol=2e-6)
+    for real, imaginary in ((2.0**110, 1.0), (1.0, 2.0**110), (2.0**-100, 1.0)):
+        seed = jnp.asarray(real + 1j * imaginary, jnp.complex64)
+        size = max(real, imaginary)
+        expected = (real * unit + imaginary * turned) / size
+        np.testing.assert_allclose(np.asarray(run(seed, column, row)) / size, expected, atol=2e-6)
+
+
+@pytest.mark.parametrize("compiled", (False, True))
+def test_estimated_diagonal_cotangents_that_cancel_across_ranges(compiled):
+    """For a multiple of the identity the estimate is exact, with any probes."""
+    t = 2.0**-60
+    seeds = np.array([4, -1, -1, -1, -1, 0, 0, 0]) * 2.0**52
+    seeds[7] = t * t
+    for method in (stx.Hutchinson(1), stx.Hutchinson(1, inner_method=stx.CG())):
+
+        def gradient(c, w, method=method):
+            def f(c):
+                inverse = stx.inv(stx.toeplitz(c, PD))
+                return stx.compute(stx.diagonal(inverse, method=method, key=jax.random.key(0)))
+
+            return jax.vjp(f, c)[1](w)[0][:1]
+
+        c = jnp.asarray(t * np.eye(8)[0], jnp.float32)
+        check_gradient(gradient, compiled, (c, jnp.asarray(seeds, jnp.float32)), [-1])

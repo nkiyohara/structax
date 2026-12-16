@@ -669,13 +669,13 @@ def diagonal_pullback(
     return Pullback({}, differentials.balanced_pullback(original or query, cotangent, scalar_of))
 
 
-def _diagonal_scalar(query, cotangent):
+def _diagonal_scalar(query, cotangent, size=None):
     """The exact contraction of the derivative, for a diagonal without a method."""
 
     def scalar(operator):
         # Recognize the varied expression: a retained factorization can have
         # a basis that depends on its data, unlike these fixed transforms.
-        change = differentials.inverse_transform_variation(query, operator)
+        change = differentials.inverse_transform_variation(query, operator, size)
         if change is not None:
             return pair(cotangent, change)
         if needs_composed_variation(query.operator):
@@ -710,10 +710,10 @@ def trace_pullback(query: Trace, value: Array, cotangent: Array, *, original=Non
         index, weights = kernels.arange(n=n), cotangent * kernels.ones((n,), dtype=cotangent.dtype)
         return Pullback({}, inverse_entries_scalar(query, original, index, index, weights))
 
-    def scalar_of(cotangent):
+    def scalar_of(cotangent, size=None):
         if query.method is not None:
-            return _pair_variation(query, cotangent)
-        return _trace_scalar(query.operator, None, kernels.conj(cotangent))
+            return _pair_variation(query, cotangent, size)
+        return _trace_scalar(query.operator, None, kernels.conj(cotangent), size)
 
     return Pullback({}, differentials.balanced_pullback(original or query, cotangent, scalar_of))
 
@@ -739,47 +739,56 @@ def _needs_toeplitz_columns(query, original):
 def inverse_entries_scalar(query, original, rows, cols, cotangent, *statuses):
     """Pair a cotangent w with entries of −T⁻¹ dT T⁻¹, for a Toeplitz T and w of any size.
 
-    Each entry reads its own column of the variation. It takes the copy of dT scaled for
-    the range of its cotangent, so one pass serves all the ranges. With T⁻¹ times |T| on the
-    right, the reverse sums have size |w|/|T|. They can cancel there, before the last
-    factor 1/|T| that could overflow."""
+    Each entry reads its own column of the variation, with the copy of dT scaled for the
+    range of its seed. The real and imaginary parts of a seed can need two copies. They are
+    weighted before the left solve, so they share it. The solves are at unit scale, with
+    T⁻¹ times |T| on both sides of dT/|T| and the weights w/|T|."""
     fixed, t = query.operator, differentials.inverted_toeplitz(original or query)
-    high, low, down, up = differentials.cotangent_ranges(t, cotangent)
-    group = kernels.where(high, 0, kernels.where(low, 1, 2))
-    roots = kernels.stack((down, up, kernels.ones((), dtype=down.dtype)))
-    weights = cotangent * kernels.gather(roots, group) * kernels.gather(roots, group)
+    parts = differentials.real_parts(cotangent)
+    low, high, up, down = differentials.cotangent_ranges(t, parts)
+    group = kernels.where(low, 0, kernels.where(high, 2, 1))
+    powers = kernels.where(low, up, kernels.where(high, down, 0))
     size, dtype = differentials.toeplitz_size(t), entry_dtype(fixed)
+    weights = differentials.times_power(parts, powers) / size
 
     def scalar(operator):
-        def copies(values):
-            inverse = 1 / roots[:, None]
-            return (values * (1 / size))[None, :] * inverse * inverse
-
         dt = operator.operand
-        columns, dt_rows = copies(dt.column), None if dt.row is None else copies(dt.row)
+        copies = differentials.unit_copies(dt, size, (up, 0 * up, down))
+        columns = kernels.stack(tuple(copy.column for copy in copies))
+        dt_rows = None if dt.row is None else kernels.stack(tuple(copy.row for copy in copies))
 
-        def term(row, col, i):
-            varied = replace(
-                dt,
-                column=kernels.gather(columns, i),
-                row=None if dt_rows is None else kernels.gather(dt_rows, i),
-            )
-            basis = size * kernels.one_hot(col, n=fixed.shape[1], dtype=dtype)
-            image = operator_variation(fixed, replace(operator, operand=varied), basis)
-            return kernels.gather(image, row)
+        def term(row, col, *selected):
+            right = _apply(fixed, size * kernels.one_hot(col, n=t.n, dtype=dtype), columns=True)
 
-        change = kernels.map(term, (rows, cols, group), count=rows.shape[0], column_loop=True)
-        return pair(weights, guard(as_original(change, dtype), *statuses))
+            def change(weight, i):
+                varied = replace(
+                    dt,
+                    column=kernels.gather(columns, i),
+                    row=None if dt_rows is None else kernels.gather(dt_rows, i),
+                )
+                return weight * _apply(varied, right, columns=True)
+
+            # Re(w̄ v) for v = eᵀ T⁻¹ x is the real part of eᵀ T⁻¹ (w̄ x).
+            total = change(*selected[:2])
+            if len(selected) > 2:
+                total = total - 1j * change(*selected[2:])
+            return -size * kernels.real(kernels.gather(_apply(fixed, total, columns=True), row))
+
+        selected = [x for i in range(int(parts.shape[0])) for x in (weights[i], group[i])]
+        values = kernels.map(term, (rows, cols, *selected), count=rows.shape[0], column_loop=True)
+        return kernels.sum(guard(values, *statuses))
 
     return scalar
 
 
-def _trace_scalar(fixed, weights, scale=1):
+def _trace_scalar(fixed, weights, scale=1, size=None):
     """The exact trace contraction of the derivative, for a query without a method."""
 
     def scalar(operator):
         if weights is None:
-            change = differentials.inverse_transform_variation(Trace(operator=fixed), operator)
+            change = differentials.inverse_transform_variation(
+                Trace(operator=fixed), operator, size
+            )
             if change is not None:
                 return kernels.real(scale * change)
         if weights is None and needs_composed_variation(operator):
@@ -793,8 +802,9 @@ def _trace_scalar(fixed, weights, scale=1):
     return scalar
 
 
-def _pair_variation(query, cotangent):
-    """Re⟨c̄, v⟩ for a cotangent c̄ and a variation v, exact or estimated."""
+def _pair_variation(query, cotangent, size=None):
+    """Re⟨c̄, v⟩ for a cotangent c̄ and a variation v, exact or estimated. With a size, the
+    varied operand of an inverse is dK over that size."""
     fixed = differentials.inverse_probe_solutions(query)
     if fixed is not None:
         probes, right = fixed
@@ -813,6 +823,9 @@ def _pair_variation(query, cotangent):
             Apply(operator=query.operator.H, vector=weights, method=query.method.inner_method)
         )
 
+        if size is not None:
+            right = size * right
+
         def inverse_scalar(operator):
             varied, held = differentials.balanced_action(operator.operand, right)
             return -pair(left, _apply(varied, held)) / query.method.num_probes
@@ -820,7 +833,7 @@ def _pair_variation(query, cotangent):
         return inverse_scalar
 
     def scalar(operator):
-        return pair(cotangent, differentials.trace_or_diagonal_variation(query, operator))
+        return pair(cotangent, differentials.trace_or_diagonal_variation(query, operator, size))
 
     return scalar
 
