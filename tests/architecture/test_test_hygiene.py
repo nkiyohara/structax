@@ -44,8 +44,9 @@ def test_python_ci_partitions_the_suite_exactly_once():
     import runpy
 
     root = Path(__file__).resolve().parents[2]
-    targets = runpy.run_path(str(root / "scripts/run_tests.py"))["targets"]
-    includes = [Path(p) for suite in ("rules", "operators") for p in targets(suite)]
+    module = runpy.run_path(str(root / "scripts/run_tests.py"))
+    targets = module["targets"]
+    includes = [Path(p) for suite in module["GROUPS"] for p in targets(suite)]
     excludes = {Path(p.removeprefix("--ignore=")) for p in targets("remaining")}
     docs = Path("tests/architecture/test_docs.py")
     assert excludes == {*includes, docs}

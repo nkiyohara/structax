@@ -20,6 +20,9 @@ env:
   OMP_NUM_THREADS: "1"
   MKL_NUM_THREADS: "1"
   XLA_FLAGS: "--xla_cpu_multi_thread_eigen=false intra_op_parallelism_threads=1"
+  JAX_COMPILATION_CACHE_DIR: /home/runner/.cache/jax
+  JAX_PERSISTENT_CACHE_MIN_ENTRY_SIZE_BYTES: "0"
+  JAX_PERSISTENT_CACHE_MIN_COMPILE_TIME_SECS: "0.5"
 
 jobs:
   contracts:
@@ -158,7 +161,7 @@ jobs:
     strategy: &python-matrix
       fail-fast: false
       matrix:
-        suite: [rules, operators, remaining]
+        suite: [rules, operators, structures, remaining]
     env:
       UV_PYTHON: "3.11"
     steps: &python-steps
@@ -166,6 +169,14 @@ jobs:
       - uses: astral-sh/setup-uv@v5
         with:
           enable-cache: true
+      - name: Restore JAX XLA compilation cache
+        id: jax-cache
+        uses: actions/cache/restore@v4
+        with:
+          path: /home/runner/.cache/jax
+          key: jax-cache-${{ runner.os }}-py${{ env.UV_PYTHON }}-${{ matrix.suite }}-${{ hashFiles('uv.lock') }}-${{ github.sha }}
+          restore-keys: |
+            jax-cache-${{ runner.os }}-py${{ env.UV_PYTHON }}-${{ matrix.suite }}-${{ hashFiles('uv.lock') }}-
       - run: uv sync --locked
       - if: matrix.suite == 'rules'
         run: |
@@ -176,6 +187,12 @@ jobs:
           -n auto --dist worksteal --durations=10 --junitxml=results.xml
       - if: matrix.suite == 'rules'
         run: python3 scripts/check_test_results.py rules results.xml
+      - name: Save JAX XLA compilation cache on main
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main' && steps.jax-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v4
+        with:
+          path: /home/runner/.cache/jax
+          key: jax-cache-${{ runner.os }}-py${{ env.UV_PYTHON }}-${{ matrix.suite }}-${{ hashFiles('uv.lock') }}-${{ github.sha }}
       - if: matrix.suite == 'rules'
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
@@ -185,14 +202,6 @@ jobs:
           retention-days: 7
           overwrite: true
 
-  py312:
-    runs-on: ubuntu-latest
-    timeout-minutes: 45
-    strategy: *python-matrix
-    env:
-      UV_PYTHON: "3.12"
-    steps: *python-steps
-
   py313:
     runs-on: ubuntu-latest
     timeout-minutes: 45
@@ -201,35 +210,21 @@ jobs:
       UV_PYTHON: "3.13"
     steps: *python-steps
 
-  py314:
-    runs-on: ubuntu-latest
-    timeout-minutes: 45
-    strategy: *python-matrix
-    env:
-      UV_PYTHON: "3.14"
-    steps: *python-steps
-
-  py315:
-    runs-on: ubuntu-latest
-    timeout-minutes: 45
-    strategy: *python-matrix
-    env:
-      UV_PYTHON: "3.15"
-    steps: *python-steps
-
   # Keep the required checks stable. A failed, skipped or cancelled suite
   # cannot pass its version's check, even if the other versions succeed.
+  # Python 3.12, 3.14, 3.15 and the slow suite run in ci-full.yml on main,
+  # release tags, nightly schedule, and PRs labeled `run-full`.
   python:
     name: python (3.${{ matrix.minor }})
-    needs: [py311, py312, py313, py314, py315]
+    needs: [py311, py313]
     if: always()
     runs-on: ubuntu-latest
     strategy:
       fail-fast: false
       matrix:
-        minor: [11, 12, 13, 14, 15]
+        minor: [11, 13]
     steps:
-      - name: Require all three suites
+      - name: Require all four suites
         env:
           RESULT: ${{ needs[format('py3{0}', matrix.minor)].result }}
         run: test "$RESULT" = success
@@ -257,47 +252,6 @@ jobs:
           retention-days: 7
           overwrite: true
 
-  slow:
-    runs-on: ubuntu-latest
-    timeout-minutes: 60
-    strategy: *python-matrix
-    env:
-      UV_PYTHON: "3.13"
-    steps:
-      - uses: actions/checkout@v4
-      - uses: astral-sh/setup-uv@v5
-        with:
-          enable-cache: true
-      - run: uv sync --locked --extra lineax --extra equinox --extra flax
-      - run: uv pip install 'torch>=2.15' --index https://download.pytorch.org/whl/cpu
-      # Dedicated jobs execute every docs, Lean and Lineax case.
-      - run: >-
-          uv run --no-sync python scripts/run_tests.py "${{ matrix.suite }}"
-          -n auto --dist worksteal --durations=10 -m slow
-          --ignore=tests/architecture/test_readme.py
-          --ignore=tests/architecture/test_lean.py
-          --ignore=tests/architecture/test_lean_boundaries.py
-          --ignore=tests/architecture/test_ssa_interpretation.py
-          --ignore=tests/architecture/test_typed_ir.py
-          --ignore=tests/architecture/test_woodbury_ir.py
-          --ignore=tests/architecture/test_block_factorization_ir.py
-          --ignore=tests/architecture/test_mbridge_diagonal_ir.py
-          --ignore=tests/architecture/test_lean_check.py
-          --ignore=tests/interop/test_diagonal_derivative_proof.py
-          --ignore=tests/interop/test_dyadic_checker.py
-          --ignore=tests/interop/test_shifted_cholesky_certificates.py
-          --ignore=tests/interop/test_verified_woodbury.py
-          --ignore=tests/interop/test_woodbury_certificates.py
-          --ignore=tests/interop/test_verified_kronecker_pencil.py
-          --ignore=tests/interop/test_verified_mixed_plans.py
-          --ignore=tests/architecture/test_checked_solve.py
-          --ignore=tests/architecture/test_error_bounds.py
-          --ignore=tests/architecture/test_product_bounds.py
-          --ignore=tests/architecture/test_verified_planning.py
-          --ignore=tests/architecture/test_verification_evidence.py
-          --ignore=tests/architecture/test_symbolic_solve.py
-          --ignore=tests/backends/test_lineax.py
-
   docs:
     name: docs (every example, with every integration)
     runs-on: ubuntu-latest
@@ -307,6 +261,16 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - uses: astral-sh/setup-uv@v5
+        with:
+          enable-cache: true
+      - name: Restore JAX XLA compilation cache
+        id: jax-cache
+        uses: actions/cache/restore@v4
+        with:
+          path: /home/runner/.cache/jax
+          key: jax-cache-${{ runner.os }}-py3.13-docs-${{ hashFiles('uv.lock') }}-${{ github.sha }}
+          restore-keys: |
+            jax-cache-${{ runner.os }}-py3.13-docs-${{ hashFiles('uv.lock') }}-
       - run: uv sync --extra lineax --extra equinox --extra flax
       - run: uv pip install 'torch>=2.15' --index https://download.pytorch.org/whl/cpu
       - name: Run every code block of the README and the site
@@ -319,6 +283,12 @@ jobs:
           tests/architecture/test_public_api.py::test_every_public_name_resolves
           tests/architecture/test_public_api.py::test_no_submodule_shares_a_name_with_its_package_attribute
       - run: python3 scripts/check_test_results.py integrations integrations.xml
+      - name: Save JAX XLA compilation cache on main
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main' && steps.jax-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v4
+        with:
+          path: /home/runner/.cache/jax
+          key: jax-cache-${{ runner.os }}-py3.13-docs-${{ hashFiles('uv.lock') }}-${{ github.sha }}
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: junit-integrations
@@ -338,10 +308,17 @@ jobs:
           fetch-depth: 0
           persist-credentials: false
       - uses: astral-sh/setup-uv@v5
+      - name: Cache elan toolchain
+        uses: actions/cache@v4
+        with:
+          path: ~/.elan
+          key: elan-${{ runner.os }}-${{ hashFiles('lean/lean-toolchain') }}
       - name: Install elan
         run: |
-          curl -sSf https://raw.githubusercontent.com/leanprover/elan/master/elan-init.sh \
-            | sh -s -- -y --default-toolchain none
+          if [ ! -x "$HOME/.elan/bin/lake" ]; then
+            curl -sSf https://raw.githubusercontent.com/leanprover/elan/master/elan-init.sh \
+              | sh -s -- -y --default-toolchain none
+          fi
           echo "$HOME/.elan/bin" >> "$GITHUB_PATH"
       - name: Fetch Lean dependencies
         working-directory: lean
@@ -471,7 +448,7 @@ jobs:
   # Keep the required check name. This runner executes only the base revision
   # of the report checker. Every expected shard is named independently of pytest.
   architecture:
-    needs: [contracts, layers, typing, py311, py312, py313, py314, py315, torch, docs, lean, comparator, slow]
+    needs: [contracts, layers, typing, py311, py313, torch, docs, lean, comparator]
     if: always()
     runs-on: ubuntu-latest
     timeout-minutes: 5
@@ -495,7 +472,7 @@ jobs:
       - name: Validate every mandatory result with the base case list
         shell: bash
         run: |
-          for version in 3.11 3.12 3.13 3.14 3.15; do
+          for version in 3.11 3.13; do
             python3 -I scripts/check_test_results.py rules "reports/junit-rules-$version/results.xml"
           done
           python3 -I scripts/check_test_results.py torch reports/junit-torch/torch.xml
