@@ -1914,6 +1914,17 @@
 </li>
       
         <li class="md-nav__item">
+  <a href="#renyi-divergence" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        Rényi divergence
+      </span>
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
   <a href="#expectations-and-distances" class="md-nav__link">
     <span class="md-ellipsis">
       <span class="md-typeset">
@@ -2974,6 +2985,17 @@
 </li>
       
         <li class="md-nav__item">
+  <a href="#renyi-divergence" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        Rényi divergence
+      </span>
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
   <a href="#expectations-and-distances" class="md-nav__link">
     <span class="md-ellipsis">
       <span class="md-typeset">
@@ -3397,6 +3419,27 @@ gives the same draws.</p>
 </code></pre></div>
 <div class="language-text highlight"><pre><span></span><code><a id="__codelineno-15-1" name="__codelineno-15-1" href="#__codelineno-15-1"></a>(3, 100000) True
 </code></pre></div>
+<h2 id="renyi-divergence">Rényi divergence<a class="headerlink" href="#renyi-divergence" title="Permanent link">&para;</a></h2>
+<p>For Gaussian laws <span class="arithmatex">\(P\)</span> and <span class="arithmatex">\(Q\)</span>, <code>p.renyi_divergence(q, alpha)</code> computes
+<span class="arithmatex">\(D_\alpha(P\Vert Q)=\log\int p^\alpha q^{1-\alpha}\,dx/(\alpha-1)\)</span>.
+Use a finite positive real order fixed during tracing. At order one the method
+evaluates the KL limit. It returns one value per mean channel.</p>
+<p>Write <span class="arithmatex">\(M=(1-\alpha)\Sigma_P+\alpha\Sigma_Q\)</span> and <span class="arithmatex">\(d=\mu_P-\mu_Q\)</span>.
+For real laws and <span class="arithmatex">\(\alpha\ne 1\)</span> the result is</p>
+<div class="arithmatex">\[
+\frac12\left[\alpha d^\mathsf{T} M^{-1}d+
+\frac{\log\det M-(1-\alpha)\log\det\Sigma_P-\alpha\log\det\Sigma_Q}
+{1-\alpha}\right].
+\]</div>
+<p>For proper complex laws use the conjugate transpose and omit the factor <span class="arithmatex">\(1/2\)</span>.
+Both covariance and precision inputs are supported. Diagonal pairs stay diagonal.
+Other pairs require dense covariance entries within each law's formation limit.
+The method refuses explicit affine-support laws.</p>
+<p>Above order one the integral exists exactly when <span class="arithmatex">\(M\)</span> is positive definite.
+For instance, at order two, a scalar variance of two under <span class="arithmatex">\(P\)</span> and one under <span class="arithmatex">\(Q\)</span>
+gives <span class="arithmatex">\(M=0\)</span>. Call <code>p.renyi_divergence.results(q, 2)</code> to inspect the failure.
+A nonintegrable or numerically unresolved mixture gives a non-OK status and NaN
+for the value and derivatives.</p>
 <h2 id="expectations-and-distances">Expectations and distances<a class="headerlink" href="#expectations-and-distances" title="Permanent link">&para;</a></h2>
 <p><code>expected_quadratic_form(Q, linear=A, offset=b)</code> is</p>
 <div class="arithmatex">\[
@@ -3527,6 +3570,10 @@ threshold gives <code>VIOLATED</code>.</p>
 <tr>
 <td><code>expected_quadratic_form(Q, linear=A, offset=b, key=None, method=None)</code></td>
 <td><span class="arithmatex">\(\mathbb E[(Ax - b)^{\mathsf H} Q (Ax - b)]\)</span> (Gaussian only)</td>
+</tr>
+<tr>
+<td><code>renyi_divergence(other, alpha)</code></td>
+<td>Rényi divergence for positive definite Gaussians</td>
 </tr>
 <tr>
 <td><code>kl_divergence(other)</code>, <code>wasserstein2_squared(other)</code></td>
