@@ -10,6 +10,7 @@ TYPED_IR = "tests.architecture.test_typed_ir"
 WOODBURY = "tests.architecture.test_woodbury_ir"
 DIAGONAL_DERIVATIVE = "tests.interop.test_diagonal_derivative_proof"
 SELECTED = "tests.interop.test_verified_woodbury"
+CERTIFIED = "tests.interop.test_woodbury_certificates"
 PENCIL = "tests.interop.test_verified_kronecker_pencil"
 BLOCK = "tests.architecture.test_block_factorization_ir"
 MBRIDGE = "tests.architecture.test_mbridge_diagonal_ir"
@@ -181,6 +182,22 @@ REQUIRED = {
         (SELECTED, "test_selection_stays_apart_from_export_and_preselected_checks"),
         (SELECTED, "test_resource_limit_inside_lean_is_no_verdict"),
         (SELECTED, "test_verified_woodbury_example"),
+        *(
+            (CERTIFIED, f"test_lean_accepts_the_bound_of_the_selected_program[{transposed}]")
+            for transposed in (False, True)
+        ),
+        (CERTIFIED, "test_lean_rejects_a_bound_without_the_gram"),
+        (CERTIFIED, "test_the_documented_example_has_a_bound"),
+        (CERTIFIED, "test_the_core_residual_does_not_stand_in_for_the_original"),
+        (CERTIFIED, "test_the_updated_matrix_is_never_formed"),
+        *(
+            (CERTIFIED, f"test_a_diagonal_that_is_not_positive_certifies_nothing[{entry}]")
+            for entry in (0.0, -0.5)
+        ),
+        *(
+            (CERTIFIED, f"test_a_corrupted_column_is_caught_alone_despite_a_success_flag[{value}]")
+            for value in (0.001, "inf", "nan")
+        ),
         (PUBLIC, "test_lean_interop_declares_all"),
         (PUBLIC, "test_reject_unreviewed_lean_checker"),
         (BOUNDARIES, "test_execution_semantics"),

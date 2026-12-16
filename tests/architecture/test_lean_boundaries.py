@@ -593,6 +593,8 @@ def test_reviewed_emission_paths():
         ("_actions", "CheckedActions"),
         ("_woodbury", "CheckedWoodburySolve"),
         ("_woodbury", "CheckedWoodburyPair"),
+        # The program and its theorem come from `_woodbury._source`. This adds the bound.
+        ("_gram", "CheckedGramSolve"),
         ("_block", "CheckedBlockSolve"),
         ("_kronecker", "CheckedKroneckerAction"),
         ("_kronecker", "CheckedKroneckerSolve"),
@@ -628,6 +630,7 @@ def test_reviewed_emission_paths():
                 ("_actions", "CheckedActions"),
                 ("_woodbury", "CheckedWoodburySolve"),
                 ("_woodbury", "CheckedWoodburyPair"),
+                ("_gram", "CheckedGramSolve"),
                 ("_block", "CheckedBlockSolve"),
                 ("_kronecker", "CheckedKroneckerAction"),
                 ("_kronecker", "CheckedKroneckerSolve"),

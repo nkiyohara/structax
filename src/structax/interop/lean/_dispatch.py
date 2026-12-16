@@ -15,15 +15,18 @@ from ._actions import CheckedActions
 from ._block import CheckedBlockSolve
 from ._bounds import VerifiedRun
 from ._checked import _CheckedExecution, _CheckedProgram, selected_outputs
+from ._gram import CheckedGramSolve
 from ._guarantees import Guarantee, TcbTier
 from ._kronecker import CheckedKroneckerAction, CheckedKroneckerSolve
 from ._woodbury import CheckedWoodburyPair, CheckedWoodburySolve
 
-# The queries these checkers admit are disjoint, so the order affects only messages.
+# Only the two solves with a low-rank update overlap. `covering` then decides by the
+# request, so the order affects only messages.
 _CHECKERS: tuple[type[_CheckedExecution], ...] = (
     _CheckedProgram,
     CheckedActions,
     CheckedWoodburySolve,
+    CheckedGramSolve,
     CheckedWoodburyPair,
     CheckedBlockSolve,
     CheckedKroneckerAction,
@@ -170,16 +173,38 @@ def admit(checker: type[_CheckedExecution], outputs: tuple[int, ...], required: 
         )
 
 
-def _select(layout: InputLayout, outputs: tuple[int, ...]) -> type[_CheckedExecution]:
-    """Choose by the query alone. A program that the checker cannot lower is refused later."""
-    reasons = []
-    for checker in _CHECKERS:
+def covering(
+    checkers: tuple[type[_CheckedExecution], ...],
+    layout: InputLayout,
+    outputs: tuple[int, ...],
+    required: Guarantee,
+) -> tuple[type[_CheckedExecution] | None, tuple[Unsupported, ...]]:
+    """Choose by the query and the request, or return the reason of every checker.
+
+    The program is not read. Prefer the contract that was asked for. Without one, return a
+    checker that admits the query, and let `admit` compare its contract with the request.
+    """
+    admitted, refusals = [], []
+    for checker in checkers:
         try:
             checker._admits(layout, outputs)
         except Unsupported as error:
-            reasons.append(f"As {checker._subject}: {error}")
+            refusals.append(error)
         else:
-            return checker
+            admitted.append(checker)
+    if not admitted:
+        return None, tuple(refusals)
+    return next((c for c in admitted if c._guarantee is required), admitted[0]), ()
+
+
+def _select(
+    layout: InputLayout, outputs: tuple[int, ...], required: Guarantee
+) -> type[_CheckedExecution]:
+    """A program that the chosen checker cannot lower is refused later."""
+    checker, refusals = covering(_CHECKERS, layout, outputs, required)
+    if checker is not None:
+        return checker
+    reasons = (f"As {c._subject}: {e}" for c, e in zip(_CHECKERS, refusals, strict=True))
     raise Unsupported("\n".join((f"No checker covers outputs {list(outputs)}.", *reasons)))
 
 
@@ -195,9 +220,11 @@ def check(
 ) -> Checked:
     """Have Lean check the program of an existing NumPy plan, then run only that program.
 
-    The checker is chosen from the query. Real diagonal solves and products have
-    exact agreement and a conditional error bound. Dense actions, a low-rank
-    update solve, that solve with its logdet, a 2 × 2 block solve, and a product or
+    The checker is chosen from the query and `require`. Real diagonal solves and
+    products have exact agreement and a conditional error bound. So does one solve of
+    a positive diagonal plus `low_rank(U)`, where each successful column gets both sides
+    of its errors as a `SolveErrors`. Dense actions, a solve with any other low-rank
+    update, a low-rank solve with its logdet, a 2 × 2 block solve, and a product or
     definite solve with a two-term Kronecker pencil have exact agreement only.
 
     Only `checks="full"` is supported. Fast checks raise `Unsupported`.
@@ -224,7 +251,7 @@ def check(
     required = requirement(require)
     layout = plan._layout
     selected = selected_outputs(layout, outputs)
-    checker = _select(layout, selected)
+    checker = _select(layout, selected, required)
     admit(checker, selected, required)
     if not plan._assembled.graph.verify_residuals:
         raise Unsupported("Checked execution requires runtime checks")

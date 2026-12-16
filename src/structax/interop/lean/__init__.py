@@ -14,10 +14,11 @@ evidence, each with its own scope.
    selects one. Both have Lean prove, before execution, that the final program computes
    each requested output of the query in exact arithmetic. Later calls run that frozen
    program.
-3. Conditional runtime error bounds. For diagonal solves and products, `Checked.run`
-   evaluates, in exact rational arithmetic on the inputs and outputs of one call, the
-   premises of an implication that Lean proved before execution. It returns a bound for
-   each successful column or product of that call.
+3. Conditional runtime error bounds. For diagonal solves and products, and for a solve of
+   a positive diagonal plus `low_rank(U)`, `Checked.run` evaluates, in exact rational
+   arithmetic on the inputs and outputs of one call, the premises of an implication that
+   Lean proved before execution. It returns a bound for each successful column or product
+   of that call.
 
 `check` and `plan` require the third kind unless the caller passes `require="exact"`.
 `Checked.guarantees` says what a checked program can establish, and `VerifiedRun.bounds`
@@ -32,8 +33,8 @@ the residual and status checks that `Result.status` reports.
 
 `Budget` derives norm, stability and error evidence for composite matrices from the
 evidence of their parts, and encloses the errors of a returned solution from both sides.
-It evaluates theorems of the Lean library on arrays. It binds no program and satisfies no
-request of `check` or `plan`.
+It evaluates theorems of the Lean library on arrays. A budget that you build binds no program
+and satisfies no request of `check` or `plan`.
 
 `DyadicCertificate` checks bounds on residuals, solution errors and the smallest eigenvalue
 in integer arithmetic on the bits of stored arrays. Lean proves the check sound. For a small

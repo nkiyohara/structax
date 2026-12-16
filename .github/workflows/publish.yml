@@ -56,6 +56,7 @@ jobs:
             tests/architecture/test_lean_check.py \
             tests/interop/test_diagonal_derivative_proof.py \
             tests/interop/test_verified_woodbury.py \
+            tests/interop/test_woodbury_certificates.py \
             tests/interop/test_verified_kronecker_pencil.py \
             tests/interop/test_dyadic_checker.py \
             tests/architecture/test_theorem_index.py

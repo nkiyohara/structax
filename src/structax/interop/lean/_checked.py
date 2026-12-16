@@ -105,9 +105,9 @@ run_cmd IO.println s!"checked with Lean {Lean.versionString}"
 """
 
 
-def _ir_contract(source: str, required: str) -> str:
-    """Check the separately stated consumer before auditing the IR theorem."""
-    return source + required + _audit("checked") + _CONFIRM
+def _ir_contract(source: str, required: str, *also: str) -> str:
+    """Check the separately stated consumer before auditing the IR theorem and any others."""
+    return source + required + _audit("checked", *also) + _CONFIRM
 
 
 class CheckerProtocolError(ValueError):
