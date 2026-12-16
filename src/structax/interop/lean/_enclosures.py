@@ -66,6 +66,9 @@ class Enclosure:
         if known != sorted(known):
             raise ValueError("Expected lower <= exact <= upper")
 
+    def __init_subclass__(cls, **kwargs: object) -> None:
+        raise TypeError("Enclosure cannot be subclassed")
+
     def decide(self, tolerance: Fraction) -> Verdict:
         """Compare the quantity with a tolerance, in exact arithmetic.
 
