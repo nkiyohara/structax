@@ -13,6 +13,36 @@ Iterative and randomized methods (`CG`, `MINRES`, `GMRES`, `Lanczos`, `Hutchinso
 with an explicit `stx.Auto()`. Damping in `structax.curvature` is added only when
 `damping` is passed.
 
+### Scalar queries
+
+Write `0.5 * (stx.logdet(K) + stx.quadratic_form(stx.inv(K), y))` to plan
+a Gaussian loss with a shared factor of K. Each query must have one result
+of shape `()`. Use a vector for y. Even one column of a matrix gives shape
+`(1,)`. Use `stx.batch` for independent leading axes. Each lane has its own
+status. A tuple or dictionary still requests separate results.
+
+Use addition, subtraction, unary minus and multiplication or division by
+finite real constants. Division requires a nonzero divisor. Query products,
+arrays and broadcasting are outside this syntax. Constants take the working
+dtype of the query. Combining queries promotes their inexact dtypes and
+preserves complex components. Integer inputs alone use working precision.
+
+Each expression joins its operands' guards. Severe cancellation can produce
+`UNRESOLVED` and NaN. Named estimators retain their own keys. With multiple
+terms, measured diagnostics such as `standard_error` list the original
+measurements in leaf order, with NaN for missing measurements. No combined
+uncertainty is inferred.
+
+For `stx.logdet(B + U @ U.H) - stx.logdet(B)` with a positive definite
+dense or diagonal B and a thin dense U, the planner can solve for
+W = L⁻¹ U with B = L Lᴴ and factor I + Wᴴ W. Both log determinants must
+be exact and use the same base storage. The planner compares the assembled
+work of this route with separate evaluation, including checks and shared
+factors. For a single unconstrained ratio, joint pricing compares a shared
+forward plan for each route with its requested reverse work. This comparison
+does not establish global optimality. The theorem reference covers the
+determinant identity. It supplies no floating-point error certificate.
+
 ## 2. Properties as promises
 
 A property such as `stx.positive_definite` is a promise that the planner accepts
