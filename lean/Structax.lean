@@ -24,6 +24,7 @@ public import Structax.ExpClosures
 public import Structax.Displacement
 public import Structax.ErrorBounds.Composition
 public import Structax.ErrorBounds.Diagonal
+public import Structax.ErrorBounds.Dyadic
 public import Structax.ErrorBounds.Product
 public import Structax.ErrorBounds.Solve
 public import Structax.ErrorBounds.Stability
@@ -115,6 +116,7 @@ The modules group theorems by subject.
 * `Structax.ErrorBounds.TwoSided` lower and upper errors of a returned solution
 * `Structax.ErrorBounds.Stability` norm and stability evidence under structural operations
 * `Structax.ErrorBounds.Composition` budgets of composite operators
+* `Structax.ErrorBounds.Dyadic` exact checks on the bits of inputs, outputs and witnesses
 * `Structax.TightDiagonalBounds` row-wise errors of diagonal solves and products
 * `Structax.Kron`         Kronecker product roots
 * `Structax.KronBlock`    direct sums and one-axis low-rank updates on a Kronecker grid
