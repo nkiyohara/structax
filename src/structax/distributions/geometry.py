@@ -11,7 +11,7 @@ import numpy as np
 from array_api_compat import array_namespace
 
 from .. import kernels
-from .._domain import default_rtol, eye_like, pd_status, stop_gradient
+from .._domain import default_rtol, eye_like, guard_derivatives, pd_status, stop_gradient
 from ..api import factor
 from ..backends import array_dtype, canonical_dtype, working_dtype
 from ..checks import column_norm, pivot_tolerance
@@ -519,8 +519,52 @@ def _renyi_volume(ratios, alpha):
     return xp.sum(terms), status
 
 
+def _dense_renyi_volume(p, q, mixture, alpha):
+    """Use separate log determinants when whitening loses small eigenvalues."""
+    xp = array_namespace(q)
+    root = xp.linalg.cholesky(q)
+    relative = xp.linalg.solve(root, p)
+    relative = xp.linalg.solve(root, _adjoint(relative))
+    finite = xp.all(xp.isfinite(relative))
+    ratios = xp.linalg.eigvalsh(xp.where(finite, relative, eye_like(q.shape[0], q)))
+    largest = xp.max(ratios)
+    wide = xp.min(ratios) <= np.sqrt(np.finfo(array_dtype(ratios)).eps) * largest
+    # For alpha > 1 only the largest ratio controls integrability. Preserve
+    # its cancellation check even when small modes are numerically lost.
+    volume, status = _renyi_volume(xp.where(wide, largest, ratios), alpha)
+    status = xp.maximum(status, xp.where(finite, 0, int(Status.UNRESOLVED)))
+
+    def logdet_from_root(root):
+        return 2 * xp.sum(xp.log(xp.real(xp.linalg.diagonal(root))))
+
+    lp = logdet_from_root(xp.linalg.cholesky(p))
+    lq = logdet_from_root(root)
+    beta = 1 - alpha
+    if abs(beta) > 1e-4:
+        lm = logdet_from_root(xp.linalg.cholesky(mixture))
+        alternate = (lm - beta * lp - alpha * lq) / beta
+    elif beta == 0:
+        alternate = xp.sum(ratios - 1) + lq - lp
+    else:
+        # logdet(M)-logdet(Q) loses precision near KL. Only the log1p
+        # term needs the spectrum, never log of a poorly resolved ratio.
+        change = beta * (ratios - 1)
+        safe = xp.where((status == 0) & wide, change, 0)
+        alternate = xp.sum(xp.log1p(safe)) / beta + lq - lp
+    return xp.where(wide, alternate, volume), status
+
+
 def renyi_divergence(model: Gaussian, other: Gaussian, alpha: float) -> Any:
-    if isinstance(alpha, bool) or not isinstance(alpha, Real) or not isfinite(alpha) or alpha <= 0:
+    try:
+        valid_order = (
+            isinstance(alpha, Real)
+            and not isinstance(alpha, bool)
+            and isfinite(alpha)
+            and alpha > 0
+        )
+    except OverflowError:
+        valid_order = False
+    if not valid_order:
         raise ValueError("alpha must be a finite positive real order")
     if model.operator.shape != other.operator.shape or model._complex() != other._complex():
         raise ValueError(
@@ -558,23 +602,17 @@ def renyi_divergence(model: Gaussian, other: Gaussian, alpha: float) -> Any:
         q, sq, right_part = _renyi_covariance(other)
         dtype = xp.result_type(p.dtype, q.dtype, difference.dtype)
         p, q = xp.astype(p, dtype), xp.astype(q, dtype)
-        # Whiten by Q so log1p retains accuracy even one ulp away from KL.
-        root = xp.linalg.cholesky(q)
-        relative = xp.linalg.solve(root, p)
-        relative = xp.linalg.solve(root, _adjoint(relative))
-        finite = xp.all(xp.isfinite(relative))
-        ratios = xp.linalg.eigvalsh(xp.where(finite, relative, eye_like(n, q)))
-        volume, status = _renyi_volume(ratios, alpha)
-        status = xp.maximum(status, xp.where(finite, 0, int(Status.UNRESOLVED)))
         mixture = (1 - alpha) * p + alpha * q if alpha < 1 else q + (1 - alpha) * (p - q)
-        status = xp.maximum(status, xp.maximum(pd_status(mixture), xp.maximum(sp, sq)))
+        status = xp.maximum(pd_status(mixture), xp.maximum(sp, sq))
         safe = xp.where(status == 0, mixture, eye_like(n, q))
+        volume, code = _dense_renyi_volume(p, q, safe, alpha)
+        status = xp.maximum(status, code)
         answer = model._compute(solve(dense(safe, positive_definite), difference))
         solved = answer.value
         parts = [left_part, right_part, answer]
     quadratic = xp.real(xp.sum(xp.conj(difference) * solved, axis=0))
     scale = 1 if model._complex() else 0.5
-    return _result(
+    result = _result(
         scale * (volume + alpha * quadratic),
         first,
         second,
@@ -582,3 +620,7 @@ def renyi_divergence(model: Gaussian, other: Gaussian, alpha: float) -> Any:
         status=status,
         nan_derivatives=True,
     )
+    sources = tuple(
+        a for a in array_leaves((model.operator, other.operator)) if array_dtype(a).kind in "fc"
+    )
+    return replace(result, value=guard_derivatives(result.value, result.status == 0, sources))

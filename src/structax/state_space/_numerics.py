@@ -85,8 +85,10 @@ def conditional_noise(q, r, s, *, limits, rules, verify_residuals):
     solved, _, status = _pd(r, adjoint(s), limits, rules, verify_residuals)
     regression = adjoint(solved)
     residual = q - regression @ adjoint(s)
-    status = xp.maximum(status, xp.max(pd_status(residual, positive=False)))
+    # Subtraction can magnify the roundoff skew in the computed product.
+    # The input covariances have already passed independent storage checks.
     residual = (residual + adjoint(residual)) / 2
+    status = xp.maximum(status, xp.max(pd_status(residual, positive=False)))
     # The general PSD check allows rounding error. Never accept a negative
     # conditional variance, even inside that tolerance.
     safe = xp.where(status == 0, stop_gradient(residual), _eye(q))

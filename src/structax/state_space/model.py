@@ -1,6 +1,6 @@
 """Linear Gaussian model construction, observation preparation and sampling."""
 
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from operator import index
 from typing import Any, Literal, Self
 
@@ -8,14 +8,14 @@ from array_api_compat import array_namespace
 
 from .. import kernels as k
 from .._domain import adjoint as _adjoint
-from .._domain import equation_operator, pd_status, sample_key, stability_status
+from .._domain import equation_operator, guard_derivatives, pd_status, sample_key, stability_status
 from .._domain import stop_gradient as _stop
 from ..api import results as execute_results
 from ..api.defaults import default_rules
 from ..api.domain_functions import domain_function, validate_errors
 from ..backends import array_dtype, backend_of, native_backend_of, register_kinds
 from ..families.lti_state_space.algorithms import time_scan
-from ..fields import PyTreeNode, array_leaves, static
+from ..fields import PyTreeNode, array_leaves, map_leaves, static
 from ..limits import Limits
 from ..operators import Array, Operator, block_diag, dense
 from ..properties import positive_definite
@@ -464,6 +464,16 @@ class LinearGaussianStateSpace(PyTreeNode):
         mean = xp.where(good, self.initial_mean, xp.zeros_like(self.initial_mean))
         return Observations(f, q, h, r, mean, p, y, mask, status, offset, regression)
 
+    def _checked_derivatives(self, result, y=None, *, differentiable=None):
+        # Keep sources from before _prepare masked missing coordinates and
+        # substituted finite placeholders for invalid models.
+        sources = tuple(a for a in array_leaves((self, y)) if array_dtype(a).kind in "fc")
+        valid = result.ok
+        if differentiable is not None:
+            valid = valid & differentiable
+        value = map_leaves(result.value, lambda _, x: guard_derivatives(x, valid, sources))
+        return replace(result, value=value, _masked=True)
+
     @domain_function
     def smooth(self, y: Array, *, mask: Array | None = None) -> Result[SmoothingState]:
         """Exact smoothed moments and log p(y).
@@ -483,12 +493,13 @@ class LinearGaussianStateSpace(PyTreeNode):
         Returns:
             A `SmoothingState`. Use `smooth.results(...)` for status and diagnostics.
         """
-        return smooth_observations(
+        result = smooth_observations(
             self._prepare(y, mask),
             limits=self.limits,
             rules=self.rules,
             verify_residuals=self.verify_residuals,
         )
+        return self._checked_derivatives(result, y)
 
     @domain_function
     def log_likelihood(self, y: Array, *, mask: Array | None = None) -> Result[Any]:
@@ -503,7 +514,7 @@ class LinearGaussianStateSpace(PyTreeNode):
             The scalar log density. Use `log_likelihood.results(...)` for diagnostics.
         """
         result = self.filter.results(y, mask=mask)
-        return Result(result.value.log_likelihood, result.status, result.diagnostics)
+        return Result(result.value.log_likelihood, result.status, result.diagnostics, _masked=True)
 
     @domain_function
     def filter(
@@ -531,7 +542,7 @@ class LinearGaussianStateSpace(PyTreeNode):
         Returns:
             A `FilteringState`. Use `filter.results(...)` for status and diagnostics.
         """
-        return filter_observations(
+        result = filter_observations(
             self._prepare(y, mask),
             parallel=parallel,
             return_predictions=return_predictions,
@@ -539,6 +550,7 @@ class LinearGaussianStateSpace(PyTreeNode):
             rules=self.rules,
             verify_residuals=self.verify_residuals,
         )
+        return self._checked_derivatives(result, y)
 
     @domain_function
     def bridge(
@@ -610,6 +622,10 @@ class LinearGaussianStateSpace(PyTreeNode):
     ) -> Result[tuple[Any, Any]]:
         """Draw states and observations from the model.
 
+        At singular conditional process noise, the draw is defined but the
+        unrestricted covariance derivative is not. Sample derivatives are NaN
+        on that boundary.
+
         Args:
             key: A random key.
             num_samples: The number of independent trajectories. With the default, one.
@@ -630,9 +646,15 @@ class LinearGaussianStateSpace(PyTreeNode):
         f, q, h, r, mean, p, _, _, status, _, regression = self._prepare(y, None, sampling=True)
         keys = k.split_key(sample_key(key, f), count=2)
         # A block diagonal of independent innovations keeps every root local.
-        # Conditional Q may be singular. Draw standard innovations and map
-        # them through its spectral root without perturbing deterministic modes.
-        blocks = q if regression is None else xp.broadcast_to(_eye(q), q.shape)
+        # Use the same differentiable Cholesky sampler as independent noise
+        # for every PD block. Only a singular block needs a separate PSD root.
+        blocks = q
+        differentiable = None
+        if regression is not None:
+            values, vectors = xp.linalg.eigh(_stop(q))
+            regular = xp.all(values > 0, axis=-1)
+            differentiable = xp.all(regular)
+            blocks = xp.where(regular[:, None, None], q, _eye(q))
         innovations = block_diag(*(dense(a, positive_definite) for a in (p, *tuple(blocks))))
         noise = block_diag(*(dense(a, positive_definite) for a in tuple(r)))
         draws = execute_results(
@@ -658,9 +680,9 @@ class LinearGaussianStateSpace(PyTreeNode):
 
             increments = z[1:]
             if regression is not None:
-                values, vectors = xp.linalg.eigh(q)
-                root = vectors * xp.sqrt(values)[:, None, :]
-                increments = root @ increments + regression @ v[:-1]
+                root = (vectors * xp.sqrt(values)[:, None, :]) @ _adjoint(vectors)
+                increments = xp.where(regular[:, None, None], increments, root @ increments)
+                increments = increments + regression @ v[:-1]
             _, rest = time_scan(step, first, (f, increments))
             states = xp.concat((first[None], rest), axis=0)
         else:
@@ -672,7 +694,7 @@ class LinearGaussianStateSpace(PyTreeNode):
         )
         for draw in draws:
             status = xp.maximum(status, xp.max(draw.status))
-        return _result(values, status)
+        return self._checked_derivatives(_result(values, status), differentiable=differentiable)
 
 
 register_kinds(LinearGaussianStateSpace)

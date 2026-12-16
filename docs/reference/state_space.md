@@ -41,8 +41,10 @@ semidefinite, including at masked steps. The default is independent noise.
 | [`van_loan_step`](#structax.state_space.van_loan_step) | Exact transition and diffusion covariance of a linear SDE |
 
 A boolean mask of shape `(T,)` or `(T, m)` marks observed entries with `True`; missing
-entries, including NaNs, are marginalized. Covariances must be positive definite; no
-jitter is added. Smoothed cross covariances are $\operatorname{Cov}(x_t, x_{t+1} \mid y)$.
+entries, including NaNs, are marginalized. The discrete marginal noise covariances
+$Q_t$ and $R_t$ and the initial covariance $P_0$ must be positive definite.
+No jitter is added. A singular Schur complement permits sampling with NaN
+sample derivatives. Smoothed cross covariances are $\operatorname{Cov}(x_t, x_{t+1} \mid y)$.
 
 ::: structax.state_space
     options:

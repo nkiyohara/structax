@@ -160,3 +160,99 @@ def test_zero_literal_and_padded_transition_convention():
         model = LinearGaussianStateSpace(f, q, h, r, cross_covariance=padded)
         expected = LinearGaussianStateSpace(f, q, h, r, cross_covariance=s)
         np.testing.assert_allclose(model.filter(y).means, expected.filter(y).means)
+
+
+@pytest.mark.parametrize("d,m,complex_", [(2, 2, False), (2, 2, True), (3, 1, True)])
+def test_hermitian_roundoff(d, m, complex_):
+    def run(f, q, h, r, s, y):
+        model = LinearGaussianStateSpace(f, q, h, r, cross_covariance=s)
+        return (
+            model.filter.results(y).status,
+            model.filter.results(y, parallel=True).status,
+            model.smooth.results(y).status,
+        )
+
+    def case(seed):
+        rng = np.random.default_rng(seed)
+
+        def matrix(*shape):
+            a = rng.normal(size=shape)
+            return a + 1j * rng.normal(size=shape) if complex_ else a
+
+        a, b = matrix(d, d), matrix(m, m)
+        q = a @ a.conj().T + np.eye(d) * 0.2
+        r = b @ b.conj().T + np.eye(m) * 0.2
+        u, _ = np.linalg.qr(matrix(d, m))
+        rho = 0.999 if m == 2 else 0.9
+        s = rho * np.linalg.cholesky(q) @ u @ np.linalg.cholesky(r).conj().T
+        return matrix(d, d) * 0.7, q, matrix(4, m, d), r, s, matrix(4, m)
+
+    args = tuple(jnp.asarray(a) for a in zip(*(case(i) for i in range(64)), strict=True))
+    for status in jax.jit(jax.vmap(run))(*args):
+        np.testing.assert_array_equal(status, 0)
+
+
+@pytest.mark.parametrize("scale,cross", [(1.0, 0.0), (3.0, 0.1)])
+def test_sample_root_derivative(scale, cross):
+    f = jnp.tile(jnp.eye(2), (2, 1, 1))
+    h = jnp.array([[0.25, 0.1]])
+    s = jnp.array([[cross], [0.0]])
+
+    def run(q, correlation=s):
+        model = LinearGaussianStateSpace(f, q, h, jnp.eye(1), cross_covariance=correlation)
+        return model.sample(55)[0].sum()
+
+    q = jnp.eye(2) * scale
+    direction = jnp.array([[0.25, 0.32], [0.32, -0.14]])
+    value, tangent = jax.jvp(run, (q,), (direction,))
+    grad = jax.grad(run)(q)
+    step = 1e-5
+    expected = (run(q + step * direction) - run(q - step * direction)) / (2 * step)
+    np.testing.assert_allclose(tangent, expected, rtol=1e-7, atol=1e-8)
+    np.testing.assert_allclose(jnp.sum(grad * direction), expected, rtol=1e-7, atol=1e-8)
+    if cross == 0:
+        reference = jax.jvp(lambda a: run(a, None), (q,), (direction,))
+        np.testing.assert_allclose([value, tangent], reference, rtol=1e-12, atol=1e-12)
+
+
+@pytest.mark.parametrize("method", ["filter", "parallel", "smooth", "log_likelihood", "sample"])
+@pytest.mark.parametrize("compiled", [False, True])
+def test_failed_trajectory_derivatives(method, compiled):
+    def run(f, h, q, r, s, m, p, *obs):
+        model = LinearGaussianStateSpace(f, q, h, r, m, p, cross_covariance=s)
+        if method == "sample":
+            return model.sample(7)[0].sum()
+        if method == "parallel":
+            return model.filter(obs[0], parallel=True).means.sum()
+        if method == "log_likelihood":
+            return model.log_likelihood(obs[0])
+        return getattr(model, method)(obs[0]).means.sum()
+
+    def evaluate(*args):
+        return *jax.jvp(run, args, args), *jax.grad(run, tuple(range(len(args))))(*args)
+
+    check = jax.jit(evaluate) if compiled else evaluate
+    eye = jnp.eye(2)
+    f = jnp.tile(eye, (2, 1, 1))
+    obs = () if method == "sample" else (jnp.ones((3, 2)),)
+    for q, r, s in [(eye, eye, 1.05 * eye), (-eye, eye, 0.1 * eye), (eye, -eye, 0.1 * eye)]:
+        results = check(f, eye, q, r, s, jnp.ones(2), eye, *obs)
+        assert all(np.isnan(x).all() for x in results), results
+
+
+def test_singular_sample_has_no_unrestricted_derivative():
+    def run(q):
+        model = LinearGaussianStateSpace(
+            jnp.tile(jnp.eye(2), (2, 1, 1)),
+            q,
+            jnp.ones((1, 2)),
+            jnp.eye(1),
+            cross_covariance=jnp.array([[1.0], [0.0]]),
+        )
+        return model.sample(55)[0].sum()
+
+    q = jnp.eye(2)
+    value, tangent = jax.jvp(run, (q,), (q,))
+    assert np.isfinite(value)
+    assert np.isnan(tangent)
+    assert np.isnan(jax.grad(run)(q)).all()

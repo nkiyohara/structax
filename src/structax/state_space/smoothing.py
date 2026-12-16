@@ -107,6 +107,7 @@ def _information_smoother(data, limits, rules, verify_residuals):
     xp = array_namespace(f)
     p = state.predicted_covariances
     innovation = h @ p @ _adjoint(h) + data.noise
+    innovation = (innovation + _adjoint(innovation)) / 2
     residual = data.values - _mv(h, state.predicted_means)
     # The score and negative Hessian of the innovation log density, in
     # predicted state coordinates. No inverse of a state covariance is needed.

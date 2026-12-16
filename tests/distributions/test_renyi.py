@@ -150,3 +150,53 @@ def test_mixed_validity_channels_and_invalid_covariance():
             for make in (Gaussian.from_precision, Gaussian.from_covariance):
                 answer = make(stx.dense(cov)).renyi_divergence.results(b, 0.5)
                 assert not answer.ok and np.isnan(answer.value)
+
+
+@pytest.mark.parametrize(
+    "dtype,small,rtol",
+    [(np.float64, 1e-12, 2e-5), (np.float64, 1e-10, 5e-7), (np.float32, 1e-4, 2e-4)],
+)
+def test_opposite_conditioning(dtype, small, rtol):
+    # The exact generalized eigenvalues span 1/small**2. Use the common
+    # eigenbasis as an independent reference before rounding the rotations.
+    u, _ = np.linalg.qr(np.random.default_rng(2 if dtype == np.float32 else 24).normal(size=(3, 3)))
+    p, q = np.array([1.0, 0.3, small]), np.array([small, 0.5, 1.0])
+    with stx.use_backend("numpy"):
+
+        def law(values):
+            return Gaussian.from_covariance(stx.dense(((u * values) @ u.T).astype(dtype)))
+
+        a, b = law(p), law(q)
+        for alpha in (0.1, 0.5, 0.9, 1 - 1e-6, 1.0):
+            beta = 1 - alpha
+            change = p / q - 1
+            expected = 0.5 * np.sum(
+                (np.log1p(beta * change) / beta if beta else change) - np.log(p / q)
+            )
+            result = a.renyi_divergence.results(b, alpha)
+            assert result.ok
+            np.testing.assert_allclose(result.value, expected, rtol=rtol)
+
+
+@pytest.mark.parametrize("precision", [False, True])
+@pytest.mark.parametrize("compiled", [False, True])
+def test_bad_covariance_derivatives(precision, compiled):
+    def run(p, q, m, n):
+        make = Gaussian.from_precision if precision else Gaussian.from_covariance
+        a = make(stx.dense(p), mean=m)
+        b = Gaussian.from_covariance(stx.dense(q), mean=n)
+        return a.renyi_divergence(b, 0.5)
+
+    args = (jnp.diag(jnp.array([2.0, -1.0])), jnp.eye(2), jnp.ones(2), jnp.zeros(2))
+
+    def evaluate(*args):
+        return *jax.jvp(run, args, args), *jax.grad(run, (0, 1, 2, 3))(*args)
+
+    results = (jax.jit(evaluate) if compiled else evaluate)(*args)
+    assert all(np.isnan(x).all() for x in results), results
+
+
+def test_unrepresentable_order():
+    law = Gaussian.from_covariance(stx.diag(jnp.ones(1)))
+    with pytest.raises(ValueError, match="alpha"):
+        law.renyi_divergence(law, 10**400)

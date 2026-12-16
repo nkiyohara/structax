@@ -56,6 +56,7 @@ def filter_observations(
     def update(mean, p, h, r, y, *, projected=None):
         hp = h @ p
         innovation = hp @ _adjoint(h) + r
+        innovation = (innovation + _adjoint(innovation)) / 2
         residual = y - _mv(h, mean)
         # Share one factor with either the local information message or
         # the likelihood evaluation. Only the latter needs a residual solve.
