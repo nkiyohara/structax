@@ -8973,7 +8973,10 @@ zeros are accepted.</p>
             </td>
             <td>
               <div class="doc-md-description">
-                <p>Discard singular values at or below <code>rtol · σ_max</code>, as in <code>lstsq</code>.</p>
+                <p>Discard singular values below <code>rtol · σ_max</code>. If any singular value
+is within <code>8 * max(m, n) * eps * σ_max</code> of the cutoff, the result is
+<code>UNRESOLVED</code> and its value and derivatives are NaN. Here <code>eps</code> is
+machine epsilon in the singular values' precision.</p>
               </div>
             </td>
             <td>
@@ -9077,8 +9080,10 @@ to working precision. Exclusive with <code>rtol</code>.</p>
             </td>
             <td>
               <div class="doc-md-description">
-                <p>Include right singular directions with singular values at or below
-<code>rtol · σ_max</code> in the kernel.</p>
+                <p>Include right singular directions below <code>rtol · σ_max</code> in the kernel.
+If any singular value is within <code>8 * max(m, n) * eps * σ_max</code> of the
+cutoff, the result is <code>UNRESOLVED</code> and its value and derivatives are NaN.
+Here <code>eps</code> is machine epsilon in the singular values' precision.</p>
               </div>
             </td>
             <td>
