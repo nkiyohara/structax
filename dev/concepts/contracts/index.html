@@ -2098,6 +2098,23 @@
     </span>
   </a>
   
+    <nav class="md-nav" aria-label="1. The problem as written">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#scalar-queries" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        Scalar queries
+      </span>
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
 </li>
       
         <li class="md-nav__item">
@@ -2916,6 +2933,23 @@
     </span>
   </a>
   
+    <nav class="md-nav" aria-label="1. The problem as written">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#scalar-queries" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        Scalar queries
+      </span>
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
 </li>
       
         <li class="md-nav__item">
@@ -3100,6 +3134,38 @@ Iterative and randomized methods (<code>CG</code>, <code>MINRES</code>, <code>GM
 <code>HutchPP</code>, <code>XTrace</code>, <code>XDiag</code>, <code>SLQ</code>) run only when a query names one or permits one
 with an explicit <code>stx.Auto()</code>. Damping in <code>structax.curvature</code> is added only when
 <code>damping</code> is passed.</p>
+<h3 id="scalar-queries">Scalar queries<a class="headerlink" href="#scalar-queries" title="Permanent link">&para;</a></h3>
+<p>Write <code>0.5 * (stx.logdet(K) + stx.quadratic_form(stx.inv(K), y))</code> to plan
+a Gaussian loss with a shared factor of K. Each query must have one result
+of shape <code>()</code>. Use a vector for y. Even one column of a matrix gives shape
+<code>(1,)</code>. Use <code>stx.batch</code> for independent leading axes. Each lane has its own
+status. A tuple or dictionary still requests separate results.</p>
+<p>Use addition, subtraction, unary minus and multiplication or division by
+finite real constants. Division requires a nonzero divisor. Query products,
+arrays and broadcasting are outside this syntax. Constants take the working
+dtype of the query. Nonzero constants must lie in the finite normal range
+of that dtype. Combining queries promotes their inexact dtypes and
+preserves complex components. Integer inputs alone use working precision.</p>
+<p>Each expression joins its operands' guards. Ordinary zeros are valid.
+A nonzero residual at the rounding floor of two query results can produce
+<code>UNRESOLVED</code> and NaN. For A = B + U Uᴴ, direct differences of the two
+exact queries <code>stx.logdet(A) - stx.logdet(B)</code> and <code>stx.logdet(B) - stx.logdet(A)</code>
+also check for a lost update. A nonzero U must increase the log determinant
+by a resolvable amount. This check applies to direct subtraction, so keep
+the two queries together before scaling or adding other terms.</p>
+<p>Named estimators retain their own keys. With multiple
+terms, measured diagnostics such as <code>standard_error</code> list the original
+measurements in leaf order, with NaN for missing measurements. No combined
+uncertainty is inferred.</p>
+<p>For <code>stx.logdet(B + U @ U.H) - stx.logdet(B)</code> with a positive definite
+dense or diagonal B and a thin dense U, the planner can solve for
+W = L⁻¹ U with B = L Lᴴ and factor I + Wᴴ W. Both log determinants must
+be exact and use the same base storage. The planner compares the assembled
+work of this route with separate evaluation, including checks and shared
+factors. For a single unconstrained ratio, joint pricing compares a shared
+forward plan for each route with its requested reverse work. This comparison
+does not establish global optimality. The theorem reference covers the
+determinant identity. It supplies no floating-point error certificate.</p>
 <h2 id="2-properties-as-promises">2. Properties as promises<a class="headerlink" href="#2-properties-as-promises" title="Permanent link">&para;</a></h2>
 <p>A property such as <code>stx.positive_definite</code> is a promise that the planner accepts
 without reading the arrays. Plans depend on structure and promises, not on array
