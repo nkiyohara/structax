@@ -5092,10 +5092,10 @@
 
 
 <h1 id="rules-and-theorems">Rules and theorems<a class="headerlink" href="#rules-and-theorems" title="Permanent link">&para;</a></h1>
-<p>Structax has 958 default rules. The 6 automatic
+<p>Structax has 973 default rules. The 6 automatic
 preconditioner proposals are numerical heuristics. The remaining rules cite
-Lean 4 theorems. Of these, 944 cite one of the
-793 theorems in the Structax library under <code>lean/</code>, and 8 cite
+Lean 4 theorems. Of these, 959 cite one of the
+803 theorems in the Structax library under <code>lean/</code>, and 8 cite
 Mathlib directly. These are reference counts. A lemma may assume the
 property the implementation needs. The library has no <code>sorry</code> and
 no new axioms. See
@@ -5127,12 +5127,12 @@ no new axioms. See
 </tr>
 <tr>
 <td><code>factorization</code></td>
-<td>122</td>
+<td>126</td>
 <td>Computes an equal operator of a named form</td>
 </tr>
 <tr>
 <td><code>reduction</code></td>
-<td>454</td>
+<td>461</td>
 <td>Answers a query from smaller queries</td>
 </tr>
 <tr>
@@ -5142,12 +5142,12 @@ no new axioms. See
 </tr>
 <tr>
 <td><code>derivative</code></td>
-<td>96</td>
+<td>98</td>
 <td>Gives the cotangent of a query</td>
 </tr>
 <tr>
 <td><code>tangent</code></td>
-<td>93</td>
+<td>95</td>
 <td>Gives the tangent of a query</td>
 </tr>
 </tbody>
@@ -5428,6 +5428,10 @@ no new axioms. See
 <tr>
 <td><code>Structax.Tiled</code></td>
 <td>5</td>
+</tr>
+<tr>
+<td><code>Structax.ToeplitzSelection</code></td>
+<td>10</td>
 </tr>
 <tr>
 <td><code>Structax.Updates</code></td>
@@ -7929,6 +7933,12 @@ no new axioms. See
 </thead>
 <tbody>
 <tr>
+<td><code>combine_selected_leaves</code></td>
+<td>factorization</td>
+<td>Selected submatrices, leaves of their kind and identity shifts add to one leaf.</td>
+<td><code>Structax.Structured.combine_terms</code></td>
+</tr>
+<tr>
 <td><code>select_contiguous</code></td>
 <td>factorization</td>
 <td>A contiguous principal submatrix retains its bands or displacement generators.</td>
@@ -7947,10 +7957,22 @@ no new axioms. See
 <td><code>Structax.SelectionLowRank.select_lowrank</code></td>
 </tr>
 <tr>
+<td><code>select_strided</code></td>
+<td>factorization</td>
+<td>Every s-th row and column of a Toeplitz matrix form the Toeplitz matrix of every s-th lag.</td>
+<td><code>Structax.ToeplitzSelection.strided_toeplitz</code></td>
+</tr>
+<tr>
 <td><code>selected_dense_form</code></td>
 <td>factorization</td>
 <td>Store only selected rows/columns; a Kronecker slice reads factor entries.</td>
 <td><code>Structax.AxisPerm.select_dense</code></td>
+</tr>
+<tr>
+<td><code>through_selected_leaf</code></td>
+<td>factorization</td>
+<td>A selected principal submatrix, also in a sum, has every form its leaf has.</td>
+<td><code>Structax.Structured.through_combined_leaf</code></td>
 </tr>
 <tr>
 <td><code>apply_sliced_kronecker</code></td>
@@ -7973,7 +7995,7 @@ no new axioms. See
 <tr>
 <td><code>query_selected_leaf</code></td>
 <td>reduction</td>
-<td>Queries on a contiguous submatrix use the extracted structured leaf.</td>
+<td>Queries on an evenly spaced principal submatrix use its structured leaf.</td>
 <td><code>Structax.SelectionLowRank.slice_entries</code></td>
 </tr>
 <tr>
@@ -9328,6 +9350,18 @@ no new axioms. See
 </thead>
 <tbody>
 <tr>
+<td><code>diagonal_inverse_block_pullback</code></td>
+<td>derivative</td>
+<td>d A⁻¹ = −A⁻¹ dA A⁻¹ stays block circulant, so its lags hold d diag(A⁻¹).</td>
+<td><code>Structax.ToeplitzSelection.inverse_variation</code></td>
+</tr>
+<tr>
+<td><code>trace_inverse_block_pullback</code></td>
+<td>derivative</td>
+<td>d tr A⁻¹ = −tr(A⁻¹ dA A⁻¹) sums the zero lag of a block circulant matrix.</td>
+<td><code>Structax.ToeplitzSelection.inverse_variation</code></td>
+</tr>
+<tr>
 <td><code>hermitian_hadamard_toeplitz</code></td>
 <td>fact</td>
 <td>Entrywise products of Hermitian lag matrices remain Hermitian.</td>
@@ -9352,6 +9386,12 @@ no new axioms. See
 <td><code>Structax.BlockToeplitz.hadamard_symmetric</code></td>
 </tr>
 <tr>
+<td><code>block_circulant_root</code></td>
+<td>factorization</td>
+<td>A = R Rᴴ with R block circulant and lower triangular at each frequency.</td>
+<td><code>Structax.BlockToeplitz.fourier_covariance</code></td>
+</tr>
+<tr>
 <td><code>diagonal_grid</code></td>
 <td>reduction</td>
 <td>The diagonal reads the corresponding signed or periodic lag entries.</td>
@@ -9364,16 +9404,28 @@ no new axioms. See
 <td><code>Structax.BlockToeplitz.fourier_inverse_diagonal</code></td>
 </tr>
 <tr>
+<td><code>diagonal_inverse_block_circulant</code></td>
+<td>reduction</td>
+<td>A⁻¹ is block circulant with frequency blocks Lₖ⁻ᴴ Lₖ⁻¹, so its lags hold each diagonal.</td>
+<td><code>Structax.ToeplitzSelection.frequency_solve</code></td>
+</tr>
+<tr>
 <td><code>diagonal_inverse_toeplitz</code></td>
 <td>reduction</td>
-<td>Two endpoint solves and linear prefix sums give the main inverse diagonal.</td>
-<td><code>Structax.BlockToeplitz.inverse_diagonal</code></td>
+<td>Two endpoint solves and linear prefix sums give any diagonal of the inverse.</td>
+<td><code>Structax.ToeplitzSelection.inverse_entry</code></td>
 </tr>
 <tr>
 <td><code>eigvals_bccb</code></td>
 <td>reduction</td>
 <td>The multiset of eigenvalues is the union of the DFT block spectra.</td>
 <td><code>Structax.BlockToeplitz.fourier_eigenvalues</code></td>
+</tr>
+<tr>
+<td><code>entries_inverse_toeplitz</code></td>
+<td>reduction</td>
+<td>Each entry of the inverse is a sum of at most 2n products of its end columns.</td>
+<td><code>Structax.ToeplitzSelection.inverse_entry</code></td>
 </tr>
 <tr>
 <td><code>logdet_bccb</code></td>
@@ -9418,9 +9470,27 @@ no new axioms. See
 <td><code>Structax.BlockToeplitz.fourier_det</code></td>
 </tr>
 <tr>
+<td><code>slogdet_block_circulant_root</code></td>
+<td>reduction</td>
+<td>Triangular blocks with positive diagonals give log det R as a sum of logs.</td>
+<td><code>Structax.ToeplitzSelection.frequency_logdet</code></td>
+</tr>
+<tr>
 <td><code>solve_bccb</code></td>
 <td>reduction</td>
 <td>Solve independent DFT blocks and transform back to grid coordinates.</td>
+<td><code>Structax.BlockToeplitz.fourier_solve</code></td>
+</tr>
+<tr>
+<td><code>solve_block_circulant_gram</code></td>
+<td>reduction</td>
+<td>Both triangular sweeps of A⁻¹ = R⁻ᴴ R⁻¹ share one FFT pair.</td>
+<td><code>Structax.ToeplitzSelection.frequency_solve</code></td>
+</tr>
+<tr>
+<td><code>solve_block_circulant_root</code></td>
+<td>reduction</td>
+<td>Substitute through the triangular block of every frequency.</td>
 <td><code>Structax.BlockToeplitz.fourier_solve</code></td>
 </tr>
 <tr>
@@ -9442,6 +9512,18 @@ no new axioms. See
 <td><code>Structax.BlockToeplitz.inverse_trace</code></td>
 </tr>
 <tr>
+<td><code>trace_inverse_block_circulant</code></td>
+<td>reduction</td>
+<td>Sum the repeated diagonal of the zero lag of A⁻¹.</td>
+<td><code>Structax.BlockToeplitz.inverse_trace</code></td>
+</tr>
+<tr>
+<td><code>trace_inverse_block_product</code></td>
+<td>reduction</td>
+<td>tr(A⁻¹ B) = N Σ ⟨Vₕ, Bₕ⟩ over the lag blocks V of the Hermitian A⁻¹.</td>
+<td><code>Structax.ToeplitzSelection.inverse_lag_trace</code></td>
+</tr>
+<tr>
 <td><code>trace_inverse_toeplitz</code></td>
 <td>reduction</td>
 <td>Sum the linear-time Gohberg–Semencul diagonal.</td>
@@ -9450,7 +9532,7 @@ no new axioms. See
 <tr>
 <td><code>add_bccb</code></td>
 <td>rewrite</td>
-<td>Sums of matching periodic grids and scalar identities preserve DFT blocks.</td>
+<td>Sums of matching periodic grids and scalar identities add their lag blocks.</td>
 <td><code>Structax.BlockToeplitz.fourier_add</code></td>
 </tr>
 <tr>
@@ -9470,6 +9552,18 @@ no new axioms. See
 <td>rewrite</td>
 <td>Matching periodic grids multiply their DFT blocks in order.</td>
 <td><code>Structax.BlockToeplitz.fourier_product</code></td>
+</tr>
+<tr>
+<td><code>diagonal_inverse_block_tangent</code></td>
+<td>tangent</td>
+<td>Read the diagonal of −A⁻¹ dA A⁻¹ from its lag blocks.</td>
+<td><code>Structax.ToeplitzSelection.inverse_variation</code></td>
+</tr>
+<tr>
+<td><code>trace_inverse_block_tangent</code></td>
+<td>tangent</td>
+<td>Sum the zero lag of −A⁻¹ dA A⁻¹ over the grid.</td>
+<td><code>Structax.ToeplitzSelection.inverse_variation</code></td>
 </tr>
 </tbody>
 </table>

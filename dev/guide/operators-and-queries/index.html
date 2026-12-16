@@ -3520,7 +3520,10 @@ those indices. With <code>distinct=True</code> the indices are promised pairwise
 principal submatrix of a diagonal is again diagonal; each execution checks the promise,
 and duplicate or out-of-range indices give <code>VIOLATED</code>. A static <code>slice(start, stop)</code> or
 <code>range(start, stop)</code> selects a contiguous block, and principal slices of banded,
-Toeplitz and semiseparable operators keep their storage.</p>
+Toeplitz and semiseparable operators keep their storage. With a step above one, as in
+<code>slice(None, None, 2)</code>, a principal submatrix of a Toeplitz operator is again Toeplitz
+on the lags that are multiples of the step, and one of a banded operator is again
+banded. A saved plan keeps the spacing.</p>
 <p><a href="../../reference/operators/"><code>stx.axis_permutation(shape, axes)</code></a> transposes the axes of
 a tensor flattened in row-major order: for <code>shape=(m, n)</code> and <code>axes=(1, 0)</code> it is the
 commutation matrix, <span class="arithmatex">\(\operatorname{vec}(X) \mapsto \operatorname{vec}(X^{\mathsf T})\)</span>.
