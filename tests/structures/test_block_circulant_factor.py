@@ -14,7 +14,7 @@ from structax.families.toeplitz import BlockCirculantRoot
 from structax.families.toeplitz.frequency import block_circulant_cholesky
 from structax.ir.program import column_loops
 from structax.serialization import load_operator, load_plan, save_operator, save_plan
-from structax.structures import block_circulant
+from structax.structures import bccb, block_circulant
 
 PD = stx.positive_definite
 NO_DENSE = stx.Limits(max_dense_entries=0)
@@ -233,6 +233,67 @@ def test_conditioning_is_judged_at_every_single_precision_scale(scale):
             a = block_circulant((scale * h).astype(np.float32), PD)
             for status in stx.results((stx.logdet(a), stx.trace(stx.inv(a)))):
                 assert (status.status_name == "OK") == accepted, (scale, smallest)
+
+
+def shifted(convert, lag, dtype, *, scalar=False):
+    """A + I for the block circulant A with this block at lag zero and no other lag."""
+    lag = np.asarray(lag, dtype)
+    h = np.zeros((3, *lag.shape), dtype)
+    h[0] = lag
+    a = bccb(convert(h[:, 0, 0])) if scalar else block_circulant(convert(h))
+    return stx.assume(a + stx.identity(a.shape[0]), PD)
+
+
+def inverse_queries(a, rhs):
+    inverse = stx.inv(a)
+    return {
+        "logdet": stx.logdet(a),
+        "diagonal": stx.diagonal(inverse),
+        "lag": stx.diagonal(inverse, 1),
+        "trace": stx.trace(inverse),
+        "solve": stx.solve(a, rhs),
+    }
+
+
+def assert_refused(a, rhs, verify):
+    for name, query in inverse_queries(a, rhs).items():
+        result = stx.results(query, verify_residuals=verify)
+        assert (to_host_array(result.status) != int(stx.Status.OK)).all(), name
+        assert np.isnan(to_host_array(result.value)).all(), name
+
+
+@pytest.mark.parametrize("verify", (True, False))
+@pytest.mark.parametrize("dtype", (float, complex))
+@pytest.mark.parametrize("value", (-1.0, -1 + 1e-16, -1 - 2e-16), ids=("zero", "above", "below"))
+@pytest.mark.parametrize("b,scalar", ((2, False), (1, False), (1, True)))
+def test_a_cancelled_shift_is_refused(float64_backend, b, scalar, value, dtype, verify):
+    """What remains of A + I after A cancels I is zero or rounding error, never a spectrum."""
+    a = shifted(float64_backend.array, value * np.eye(b), dtype, scalar=scalar)
+    assert_refused(a, float64_backend.array(np.ones(3 * b)), verify)
+
+
+@pytest.mark.parametrize("verify", (True, False))
+def test_a_shift_is_judged_by_its_terms(float64_backend, verify):
+    """An indefinite or singular shift is refused. One well away from zero is answered."""
+    convert, rhs = float64_backend.array, float64_backend.array(np.ones(6))
+    for lag in (-1.5 * np.eye(2), np.diag([-1.0, 1.0])):
+        assert_refused(shifted(convert, lag, float), rhs, verify)
+    a = shifted(convert, -0.5 * np.eye(2), float)
+    expected = {"logdet": 6 * np.log(0.5), "diagonal": 2, "lag": 0, "trace": 12, "solve": 2}
+    for name, query in inverse_queries(a, rhs).items():
+        value = stx.results(query, verify_residuals=verify).value
+        np.testing.assert_allclose(to_host_array(value), expected[name], atol=1e-14, rtol=1e-14)
+
+
+@pytest.mark.parametrize("verify", (True, False))
+def test_weighted_and_nested_sums_keep_the_size_of_their_terms(float64_backend, verify):
+    """Rounding errors of cancelled terms survive any weights and a later shift."""
+    convert, rhs = float64_backend.array, float64_backend.array(np.ones(6))
+    h = np.zeros((3, 2, 2))
+    h[0] = np.eye(2)
+    unit, eye = block_circulant(convert(h)), stx.identity(6)
+    for a in (0.1 * unit + 0.2 * unit - 0.3 * eye, (eye - unit) + 1e-17 * eye):
+        assert_refused(stx.assume(a, PD), rhs, verify)
 
 
 def test_small_channel_cannot_hide_skew(float64_backend):

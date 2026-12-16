@@ -68,23 +68,25 @@ def _inverse_gram(k, lower):
 
 
 @composite_kernel(
-    result=lambda h, **_: (
+    result=lambda h, magnitude=None, **_: (
         (h.shape, "complex"),
         ((), np.bool_),
         ((), np.bool_),
         ((), np.bool_),
     ),
-    flops=lambda h, *, grid, **kw: (
+    flops=lambda h, magnitude=None, *, grid, **kw: (
         _fft_work(h, grid=grid, **kw) + prod(grid) * (3 * h.shape[-1] ** 3 + 20 * h.shape[-1] ** 2)
     ),
-    memory=lambda h, **_: 8 * prod(h.shape),
+    memory=lambda h, magnitude=None, **_: 8 * prod(h.shape),
     kind="factorization",
 )
-def block_circulant_cholesky(h, *, grid, orientation, backend):
+def block_circulant_cholesky(h, magnitude=None, *, grid, orientation, backend):
     """Factor the DFT blocks Âₖ = Lₖ Lₖᴴ.
 
     Returns Lₖ, whether the lags are Hermitian, whether a finite block has no
     Cholesky factor, and whether λmin(A) exceeds the rounding error of λmax(A).
+    When the lags are a sum that may have cancelled, `magnitude` is the size of its
+    terms, and λmin(A) must exceed their rounding error as well.
     """
     grid = tuple(map(int, grid))
     k = Operations(backend.kernels)
@@ -111,6 +113,9 @@ def block_circulant_cholesky(h, *, grid, orientation, backend):
     # These bound λmax and 1/λmin from above, up to a factor b. The first avoids squares,
     # which underflow for small matrices and would hide their conditioning.
     largest = b * k.max(k.abs(values))
+    if magnitude is not None:
+        largest = k.maximum(largest, magnitude)
+        finite = finite & k.isfinite(magnitude)
     smallest = k.max(xp.sum(k.abs(inverse) ** 2, axis=(-2, -1)))
     resolved = finite & (tolerance * largest * smallest < 1)
     return lower, hermitian | ~finite, finite & ~factored, resolved

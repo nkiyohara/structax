@@ -500,6 +500,7 @@ def _bound_cases(large, small):
             BoundaryConvolution(x, (1,), "reflect"),
             toeplitz.BCCB(x),
             toeplitz.BlockCirculant(bank),
+            toeplitz.SummedBlockCirculant(bank, x[0]),
             toeplitz.BlockCirculantRoot(bank.astype(np.complex64), True),
             toeplitz.BTTB(x, (1,)),
             toeplitz.BlockToeplitz(bank, None),

@@ -398,6 +398,14 @@ def inverse_endpoints(a):
     return first, last
 
 
+def _common_scale(first, last, *changes):
+    """The largest entry of the end columns of T⁻¹, and every column divided by it. Products
+    of unscaled columns can overflow, or underflow, when T itself is representable."""
+    scale = kernels.maximum(kernels.max(kernels.abs(first)), kernels.max(kernels.abs(last)))
+    scale = kernels.where(scale > 0, scale, 1)
+    return scale, tuple(column / scale for column in (first, last, *changes))
+
+
 def inverse_lag_sums(a):
     """Lower lag sums of a Hermitian Toeplitz inverse by weighted FFT correlations.
 
@@ -405,6 +413,7 @@ def inverse_lag_sums(a):
     Along lag h, each generator product occurs n-h-j times.
     """
     first, last = inverse_endpoints(a)
+    scale, (first, last) = _common_scale(first, last)
     n = first.shape[0]
     shifted = kernels.pad(last[:-1], before=1)
     weight = int(n) - kernels.arange(first, n=n)
@@ -414,7 +423,7 @@ def inverse_lag_sums(a):
         right = kernels.fft(kernels.pad(x, after=n))
         return kernels.fft(left * kernels.conj(right), inverse=True)[:n] * int(2 * n) ** 0.5
 
-    return (correlation(first) - correlation(shifted)) / first[0]
+    return (correlation(first) - correlation(shifted)) / first[0] * scale
 
 
 def generator_products(k, first, last, offset):
@@ -433,15 +442,19 @@ def generator_products(k, first, last, offset):
 
 
 def inverse_diagonal_variation(fixed, varied, offset=0):
-    """Differentiate a Gohberg–Semencul diagonal through two endpoint solves."""
+    """Differentiate a Gohberg–Semencul diagonal through two endpoint solves.
+
+    The formula is homogeneous of degree one in the columns and their variations
+    together, so their common scale is divided out before any product is formed."""
     first, last = inverse_endpoints(fixed)
     dx = -ask(solve(fixed, ask(apply(varied, first))))
     dy = -ask(solve(fixed, ask(apply(varied, last))))
+    scale, (first, last, dx, dy) = _common_scale(first, last, dx, dy)
     steps = generator_products(kernels, first, last, offset)
     changes = generator_products(kernels, dx, last, offset)
     changes += generator_products(kernels, first, dy, offset)
-    terms = (changes - steps * dx[0] / first[0]) / first[0]
-    return kernels.prefix_sum(terms)
+    terms = (changes - steps * (dx[0] / first[0])) / first[0]
+    return kernels.prefix_sum(terms) * scale
 
 
 def toeplitz_coordinates(a: Toeplitz):

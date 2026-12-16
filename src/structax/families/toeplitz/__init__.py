@@ -16,6 +16,7 @@ from .operators import BCCB as BCCB
 from .operators import BTTB as BTTB
 from .operators import BlockCirculant as BlockCirculant
 from .operators import BlockToeplitz as BlockToeplitz
+from .operators import SummedBlockCirculant as SummedBlockCirculant
 from .operators import bccb as bccb
 from .operators import block_circulant as block_circulant
 from .operators import block_toeplitz as block_toeplitz
@@ -30,6 +31,7 @@ CODECS = Codecs(
         BlockCirculant,
         BlockCirculantRoot,
         BlockToeplitz,
+        SummedBlockCirculant,
         Toeplitz,
         ToeplitzLevinson,
     ),

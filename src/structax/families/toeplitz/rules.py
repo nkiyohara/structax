@@ -16,7 +16,6 @@ from ...methods import CirculantEmbedding
 from ...operators import (
     Array,
     Factored,
-    Identity,
     Inverse,
     Operator,
     Product,
@@ -72,7 +71,15 @@ from .frequency import (
     block_circulant_inverse_lags,
     block_circulant_inverse_variation,
 )
-from .operators import BCCB, BTTB, BlockCirculant, BlockToeplitz
+from .operators import (
+    BCCB,
+    BTTB,
+    BlockCirculant,
+    BlockToeplitz,
+    SummedBlockCirculant,
+    lag_sum,
+    same_grid,
+)
 
 _GS = "I. Gohberg and A. Semencul, Matematicheskie Issledovaniya 7 (1972), 201–223"
 _DURBIN = (
@@ -412,8 +419,9 @@ def sample_bccb(a: BCCB | Inverse, key: Array, num_samples: int | None) -> Array
 def block_circulant_root(a: BlockCirculant) -> Operator:
     """A = R Rᴴ with R block circulant and lower triangular at each frequency. The factor
     serves solves, determinants, samples and inverse entries."""
+    terms = (a.magnitude,) if isinstance(a, SummedBlockCirculant) else ()
     lower, herm, refuted, resolved = block_circulant_cholesky(
-        a.coordinates(), grid=a.grid, orientation=a.orientation
+        a.coordinates(), *terms, grid=a.grid, orientation=a.orientation
     )
     statuses = (
         verify_promise(hermitian, a, herm),
@@ -552,10 +560,7 @@ def trace_inverse_block_product(a: Product) -> Array:
 
 def _varied_blocks(a):
     """The block circulant leaf of this expression, with any shifts by multiples of I added."""
-    if isinstance(a, BlockCirculant):
-        return a
-    (combined,) = add_bccb.body(a)
-    return combined
+    return a if isinstance(a, BlockCirculant) else BlockCirculant(lag_sum(a)[0])
 
 
 def _varied_inverse_blocks(query):
@@ -565,7 +570,7 @@ def _varied_inverse_blocks(query):
     a = query.operator.operand
     return _definite_blocks(a) or (
         isinstance(a, Sum)
-        and _same_grid(a.terms)
+        and same_grid(a.terms)
         and any(isinstance(term, BlockCirculant) for term in a.terms)
         and {hermitian, positive_definite} <= properties_of(a)
     )
@@ -671,47 +676,29 @@ def svdvals_bccb(a: BCCB, k: int | None) -> Array:
     return values if k is None else values[:k]
 
 
-def _same_grid(parts):
-    nonunit = [a for a in parts if not isinstance(a, Identity)]
-    return (
-        bool(nonunit)
-        and all(isinstance(a, BCCB) for a in nonunit)
-        and all(
-            a.grid == nonunit[0].grid and a.block_shape == nonunit[0].block_shape for a in nonunit
-        )
-    )
-
-
 def _spectrum(a):
     return toeplitz_grid_spectrum(a.coordinates(), grid=a.grid, orientation=a.orientation)
 
 
 @rewrite(
-    where=lambda a: _same_grid(a.terms),
+    where=lambda a: same_grid(a.terms),
     proof="Structax.BlockToeplitz.fourier_add",
     reference=_FOURIER,
 )
 def add_bccb(a: Sum):
-    """Sums of matching periodic grids and scalar identities preserve DFT blocks."""
-    first = next(t for t in a.terms if isinstance(t, BCCB))
-    values = None
-    for weight, term in zip(a.weights, a.terms, strict=True):
-        if isinstance(term, Identity):
-            b = first.block_shape[0]
-            indices = k.arange(first.kernel, n=b)
-            v = k.astype(k.eq(indices[:, None], indices[None, :]), dtype=first.dtype)
-            v = k.broadcast_to(v, shape=(*first.grid, b, b))
-        else:
-            v = _spectrum(term)
-        values = weight * v if values is None else values + weight * v
-    yield assume(from_spectrum(values, first, dtype=a.dtype), *properties_of(a))
+    """Sums of matching periodic grids and scalar identities add their lag blocks."""
+    lags, magnitude = lag_sum(a)
+    if any(isinstance(term, BlockCirculant) for term in a.terms):
+        result = SummedBlockCirculant(lags, magnitude)
+    else:
+        grid = next(term.grid for term in a.terms if isinstance(term, BCCB))
+        result = BCCB(k.reshape(lags, shape=grid))
+    yield assume(result, *properties_of(a))
 
 
 @rewrite(
     where=lambda a: (
-        len(a.factors) == 2
-        and _same_grid(a.factors)
-        and all(isinstance(t, BCCB) for t in a.factors)
+        len(a.factors) == 2 and same_grid(a.factors) and all(isinstance(t, BCCB) for t in a.factors)
     ),
     proof="Structax.BlockToeplitz.fourier_product",
     reference=_FOURIER,
@@ -736,8 +723,11 @@ def multiply_bccb(a: Product):
 def _hadamard_grid(a):
     left, right = a._entrywise_operands
     return (
-        type(left) is type(right)
-        and isinstance(left, (BCCB, BTTB, BlockToeplitz))
+        isinstance(left, (BCCB, BTTB, BlockToeplitz))
+        and all(
+            isinstance(left, kind) == isinstance(right, kind)
+            for kind in (BCCB, BlockCirculant, BTTB, BlockToeplitz)
+        )
         and left.grid == right.grid
         and left.shape == right.shape
     )

@@ -252,3 +252,54 @@ def test_torch_lag_gradient():
         lag = torch.abs(torch.arange(4)[:, None] - torch.arange(4))
         expected = torch.diagonal(torch.linalg.inv(column[lag]), 1).square().sum()
         torch.testing.assert_close(actual, torch.autograd.grad(expected, column)[0])
+
+
+@pytest.mark.parametrize("dtype,exponent", (("f4", 15), ("f8", 120)))
+@pytest.mark.parametrize("complex_data", (False, True))
+@pytest.mark.parametrize("definite", (True, False))
+def test_derivatives_are_homogeneous_at_extreme_scales(definite, complex_data, dtype, exponent):
+    """inv(c T) = inv(T) / c, so the derivative along c itself is minus the value. Both end
+    columns of the inverse are representable there, while products of them are not."""
+    column = np.array([2.0, 0.25, 0, 0, 0, 0, 0, 0])
+    if complex_data:
+        column = column + 0.2j * np.eye(8)[1]
+    signs = np.array([1, -0.5, -0.5, -0.5, -0.5, -0.5, -0.5, -0.5], dtype)
+    stored = np.result_type(dtype, 1j) if complex_data else np.dtype(dtype)
+    queries = {
+        "diagonal": lambda t: stx.diagonal(stx.inv(t)),
+        "upper": lambda t: stx.diagonal(stx.inv(t), 1),
+        "lower": lambda t: stx.diagonal(stx.inv(t), -2),
+        "trace": lambda t: stx.trace(stx.inv(t)),
+        "entries": lambda t: stx.entries(stx.inv(t), np.array([0, 3]), np.array([2, 3])),
+    }
+    tolerance = 400 * np.finfo(dtype).eps
+    for power in (-exponent, 0, exponent):
+        c = jnp.asarray((column * 10.0**power).astype(stored))
+        for name, build in queries.items():
+
+            def f(c, build=build):
+                t = stx.toeplitz(c, PD) if definite else stx.toeplitz(c, row=c * signs)
+                return stx.compute(build(t))
+
+            value, tangent = jax.jvp(f, (c,), (c,))
+            assert jnp.isfinite(value).all(), (name, power)
+            size = jnp.max(jnp.abs(value))
+            assert jnp.max(jnp.abs(tangent + value)) <= tolerance * size, (name, power)
+            # The pullback g of w satisfies Re Σ g c = Re Σ w ḟ, with ḟ = −f along c.
+            w = jnp.conj(value) / size
+            (gradient,) = jax.vjp(f, c)[1](w)
+            paired = jnp.sum((gradient * c).real) / size
+            expected = -jnp.sum(jnp.abs(w) ** 2)
+            assert abs(paired - expected) <= tolerance * abs(expected), (name, power)
+
+
+@pytest.mark.parametrize("scale", (1e-20, 1.0, 1e18))
+def test_logdet_gradient_is_homogeneous_at_extreme_scales(scale):
+    """log det(c T) = n log c + log det T, so the derivative along c itself is n."""
+    c = jnp.asarray(np.array([2.0, 0.25, 0, 0, 0, 0, 0, 0]) * scale, jnp.float32)
+
+    def f(c):
+        return stx.compute(stx.logdet(stx.toeplitz(c, PD)))
+
+    np.testing.assert_allclose(jax.jvp(f, (c,), (c,))[1], 8, rtol=1e-5)
+    np.testing.assert_allclose(jnp.sum(jax.grad(f)(c) * c), 8, rtol=1e-5)
