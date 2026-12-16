@@ -12581,6 +12581,22 @@ estimated standard deviation of a randomized estimate. <code>sample_spread</code
 empirical standard deviation across correlated leave-one-out values. It can
 vanish even when the estimate is inaccurate. <code>stability_margin</code> is
 the signed stability gap of a Riccati solution, positive on the stable side.</p>
+<p>These are rounded measurements and prove nothing on their own. In exact arithmetic, let
+η be the backward error with ‖A‖ itself and r = b − A x. A relative perturbation of A
+and b explains x exactly when it is at least η
+(<code>Structax.ErrorBounds.TwoSided.explains_iff</code> and <code>backward_isLeast</code>), and η ≤ 1
+(<code>Structax.ErrorBounds.TwoSided.backward_le_one</code>). Enclosures of ‖A‖, ‖x‖, ‖b‖ and ‖r‖
+enclose η (<code>Structax.ErrorBounds.TwoSided.backward_enclosure</code>), where an upper bound
+on ‖A‖ cannot give the upper side
+(<code>Structax.ErrorBounds.TwoSided.upper_scale_alone</code>). The solution error is at least
+‖r‖ / ‖A‖ (<code>Structax.ErrorBounds.TwoSided.forward_lower</code>). A bound on it from above
+needs the smallest singular value (<code>Structax.ErrorBounds.TwoSided.forward_upper</code>), and
+<code>Structax.ErrorBounds.TwoSided.forward_enclosure</code> gives both sides. Magnitudes are
+enclosed through their squares
+(<code>Structax.ErrorBounds.TwoSided.root_enclosure</code>). An enclosure passes a tolerance
+(<code>Structax.ErrorBounds.TwoSided.certified_pass</code>), fails it
+(<code>Structax.ErrorBounds.TwoSided.certified_fail</code> and <code>backward_refuted</code>) or leaves it
+open (<code>Structax.ErrorBounds.TwoSided.unresolved_iff</code>).</p>
 
 
 
