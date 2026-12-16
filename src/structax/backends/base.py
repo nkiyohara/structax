@@ -131,6 +131,8 @@ class Backend(Protocol):
     # The backend can attach custom derivatives to a converged solution.
     # Individual kernel and transform capabilities are checked separately.
     supports_implicit_ad: bool = False
+    # The sparse kernels take a level schedule and run independent columns together.
+    batches_elimination_levels: bool = False
     compiler: Callable | None = None
 
     @staticmethod

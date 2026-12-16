@@ -277,6 +277,11 @@ def solve_diagonal(a: Inverse, vector: Array) -> Array:
     `Structax.TightDiagonalBounds.factorwise_alone` shows for a repeated factor, and
     `Structax.TightDiagonalBounds.column_alone` shows that two columns need not
     share one perturbation.
+
+    `Structax.ErrorBounds.Dyadic.diagonal_sound` encloses the same error from the stored
+    bits in integer arithmetic. It multiplies a proposed row error by its divisor, since a
+    rounded reciprocal can give a false bound
+    (`Structax.ErrorBounds.Dyadic.truncated_reciprocal_alone`).
     """
     d = a.operand
     values = kernels.conj(d.values) if d.orientation in ("adjoint", "conjugate") else d.values

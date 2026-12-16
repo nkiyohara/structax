@@ -3,12 +3,15 @@
 from __future__ import annotations
 
 from dataclasses import replace
+from math import isfinite
+from numbers import Real
 from typing import TYPE_CHECKING, Any
 
 import numpy as np
+from array_api_compat import array_namespace
 
 from .. import kernels
-from .._domain import stop_gradient
+from .._domain import default_rtol, eye_like, guard_derivatives, pd_status, stop_gradient
 from ..api import factor
 from ..backends import array_dtype, canonical_dtype, working_dtype
 from ..checks import column_norm, pivot_tolerance
@@ -23,6 +26,7 @@ from ..operators import (
     Factored,
     Identity,
     Kronecker,
+    Operator,
     Sum,
     dense,
     diag,
@@ -51,6 +55,7 @@ from ._common import (
     _adjoint,
     _align_outputs,
     _array,
+    _collapsed,
     _columns,
     _event_axis,
     _hermitian_storage,
@@ -196,7 +201,7 @@ def _geometry_axes(model: Gaussian):
     operator = model.operator.operator if isinstance(model.operator, Factored) else model.operator
     if not isinstance(operator, Kronecker):
         return ()
-    axes = []
+    axes: list[Operator] = []
     sign = 1
     # A real definite diagonal has the sign of its first entry. Move all
     # such signs to one axis, preserving the product even for invalid data.
@@ -214,6 +219,7 @@ def _geometry_axes(model: Gaussian):
         axes.append(axis)
     if first_diagonal is not None:
         axis = axes[first_diagonal]
+        assert isinstance(axis, Diagonal)
         axes[first_diagonal] = replace(axis, values=axis.values * sign)
     return tuple(_replace(model, operator=axis) for axis in axes)
 
@@ -258,7 +264,7 @@ def _geometry_root(model: Gaussian, like):
     if axes:
         bases, parts = zip(*(_geometry_root(axis, like) for axis in axes), strict=True)
         return kron(*bases), sum(parts, ())
-    checks = ()
+    checks: tuple[Any, ...] = ()
     if isinstance(operator, Kronecker):
         # Take the square root of the product itself when no factorwise PD decomposition is known.
         formed = model._compute(dense_entries(operator))
@@ -465,3 +471,156 @@ def wasserstein2_squared(model: Gaussian, other: Gaussian) -> Any:
     residual = _tensor_residual(pairs)
     status = kernels.where(residual < 0, int(Status.UNRESOLVED), int(Status.OK))
     return _result(translation + residual, first, second, *parts, status=status)
+
+
+def _renyi_mean(model):
+    """Keep independent status axes for raw multi-output locations and linear terms."""
+    parameter = model._parameter
+    if not isinstance(parameter, Result) and getattr(parameter, "ndim", 0) == 2:
+        status = kernels.zeros((parameter.shape[1],), dtype=np.int32, like=parameter)
+        model = _replace(model, _parameter=_result(parameter, status=status))
+    return model.mean.results()
+
+
+def _renyi_covariance(model):
+    """Form only under this law's budget, checking precision before inversion."""
+    code = None
+    if model._form != "covariance":
+        model, code = model._checked_prior()
+    answer = model._compute(dense_entries(model._covariance))
+    matrix = answer.value
+    status = pd_status(matrix)
+    xp = array_namespace(matrix)
+    if code is not None:
+        status = xp.maximum(status, code)
+    safe = xp.where(status == 0, matrix, eye_like(matrix.shape[0], matrix))
+    return safe, status, _collapsed(answer)
+
+
+def _renyi_volume(ratios, alpha):
+    """Log determinant term from the eigenvalues of Q^(-1/2) P Q^(-1/2)."""
+    xp = array_namespace(ratios)
+    beta = 1 - alpha
+    valid = xp.all(xp.isfinite(ratios) & (ratios > 0))
+    ratios = xp.where(valid, ratios, 1)
+    change = beta * (ratios - 1)
+    # A vanishing scalar mixture also needs a relative cancellation check.
+    tolerance = default_rtol(ratios.dtype, ratios.shape[0]) * (1 + abs(beta) * ratios + alpha)
+    gap = 1 + change if alpha >= 1 else beta * ratios + alpha
+    status = xp.where(xp.all(gap > tolerance), 0, int(Status.UNRESOLVED))
+    status = xp.where(xp.any(gap < -tolerance), int(Status.VIOLATED), status)
+    status = xp.maximum(status, xp.where(valid, 0, int(Status.UNRESOLVED)))
+    if alpha == 1:
+        terms = ratios - 1 - xp.log(ratios)
+    elif alpha < 0.5:
+        terms = (xp.log1p(alpha * (1 / ratios - 1)) + alpha * xp.log(ratios)) / beta
+    else:
+        terms = xp.log1p(xp.where(gap > tolerance, change, 0)) / beta - xp.log(ratios)
+    return xp.sum(terms), status
+
+
+def _dense_renyi_volume(p, q, mixture, alpha):
+    """Use separate log determinants when whitening loses small eigenvalues."""
+    xp = array_namespace(q)
+    root = xp.linalg.cholesky(q)
+    relative = xp.linalg.solve(root, p)
+    relative = xp.linalg.solve(root, _adjoint(relative))
+    finite = xp.all(xp.isfinite(relative))
+    ratios = xp.linalg.eigvalsh(xp.where(finite, relative, eye_like(q.shape[0], q)))
+    largest = xp.max(ratios)
+    wide = xp.min(ratios) <= np.sqrt(np.finfo(array_dtype(ratios)).eps) * largest
+    # For alpha > 1 only the largest ratio controls integrability. Preserve
+    # its cancellation check even when small modes are numerically lost.
+    volume, status = _renyi_volume(xp.where(wide, largest, ratios), alpha)
+    status = xp.maximum(status, xp.where(finite, 0, int(Status.UNRESOLVED)))
+
+    def logdet_from_root(root):
+        return 2 * xp.sum(xp.log(xp.real(xp.linalg.diagonal(root))))
+
+    lp = logdet_from_root(xp.linalg.cholesky(p))
+    lq = logdet_from_root(root)
+    beta = 1 - alpha
+    # Compare the order directly so both endpoints stay in the log1p branch.
+    if alpha < 0.99 or alpha > 1.01:
+        lm = logdet_from_root(xp.linalg.cholesky(mixture))
+        alternate = (lm - beta * lp - alpha * lq) / beta
+    elif beta == 0:
+        alternate = xp.sum(ratios - 1) + lq - lp
+    else:
+        # logdet(M)-logdet(Q) loses precision near KL. Only the log1p
+        # term needs the spectrum, never log of a poorly resolved ratio.
+        change = beta * (ratios - 1)
+        safe = xp.where((status == 0) & wide, change, 0)
+        alternate = xp.sum(xp.log1p(safe)) / beta + lq - lp
+    return xp.where(wide, alternate, volume), status
+
+
+def renyi_divergence(model: Gaussian, other: Gaussian, alpha: float) -> Any:
+    try:
+        valid_order = (
+            isinstance(alpha, Real)
+            and not isinstance(alpha, bool)
+            and isfinite(alpha)
+            and alpha > 0
+        )
+    except OverflowError:
+        valid_order = False
+    if not valid_order:
+        raise ValueError("alpha must be a finite positive real order")
+    if model.operator.shape != other.operator.shape or model._complex() != other._complex():
+        raise ValueError(
+            "Rényi divergence requires equal dimensions and matching real/complex laws"
+        )
+    if model._support is not None or other._support is not None:
+        raise ValueError("Rényi divergence requires positive definite Gaussian laws")
+    alpha = float(alpha)
+    first, second = _renyi_mean(model), _renyi_mean(other)
+    left, right = _align_outputs(first.value, second.value)
+    difference = left - right
+    xp = array_namespace(difference)
+    # A failed column carries its status through first/second. Keep its NaNs
+    # out of shared covariance derivatives when only a good channel is used.
+    difference = xp.where((first.status == 0) & (second.status == 0), difference, 0)
+    n = model.operator.shape[0]
+    if not n:
+        return _result(xp.sum(xp.real(difference), axis=0), first, second)
+    a = _geometry_diagonal(model, first.value)
+    b = _geometry_diagonal(other, second.value)
+    if a is not None and b is not None:
+        # Scalar identities contribute once per event coordinate.
+        unit = kernels.ones((n,), dtype=xp.real(difference).dtype, like=difference)
+        p = unit * xp.where(a.ok, a.value, 1) ** 2
+        q = unit * xp.where(b.ok, b.value, 1) ** 2
+        volume, status = _renyi_volume(p / q, alpha)
+        mixture = (1 - alpha) * p + alpha * q if alpha < 1 else q + (1 - alpha) * (p - q)
+        valid = xp.all((mixture > 0) & xp.isfinite(mixture))
+        status = xp.maximum(status, xp.where(valid, 0, int(Status.UNRESOLVED)))
+        safe = xp.where(valid, mixture, 1)
+        solved = difference / (safe if difference.ndim == 1 else safe[:, None])
+        parts = [a, b]
+    else:
+        p, sp, left_part = _renyi_covariance(model)
+        q, sq, right_part = _renyi_covariance(other)
+        dtype = xp.result_type(p.dtype, q.dtype, difference.dtype)
+        p, q = xp.astype(p, dtype), xp.astype(q, dtype)
+        mixture = (1 - alpha) * p + alpha * q if alpha < 1 else q + (1 - alpha) * (p - q)
+        status = xp.maximum(pd_status(mixture), xp.maximum(sp, sq))
+        safe = xp.where(status == 0, mixture, eye_like(n, q))
+        volume, code = _dense_renyi_volume(p, q, safe, alpha)
+        status = xp.maximum(status, code)
+        answer = model._compute(solve(dense(safe, positive_definite), difference))
+        solved = answer.value
+        parts = [left_part, right_part, answer]
+    quadratic = xp.real(xp.sum(xp.conj(difference) * solved, axis=0))
+    scale = 1 if model._complex() else 0.5
+    result = _result(
+        scale * (volume + alpha * quadratic),
+        first,
+        second,
+        *parts,
+        status=status,
+        nan_derivatives=True,
+    )
+    inputs = (model.operator, model._parameter, other.operator, other._parameter)
+    sources = tuple(a for a in array_leaves(inputs) if array_dtype(a).kind in "fc")
+    return replace(result, value=guard_derivatives(result.value, result.status == 0, sources))

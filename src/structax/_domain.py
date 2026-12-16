@@ -83,3 +83,37 @@ def stability_status(closed, discrete, margin):
     status = xp.where(gap > threshold, 0, int(Status.UNRESOLVED))
     status = xp.where(gap < -threshold, int(Status.VIOLATED), status)
     return xp.where(finite, status, int(Status.UNRESOLVED)), xp.where(finite, gap, float("nan"))
+
+
+def guard_derivatives(value, valid, sources):
+    """Preserve a checked value and connect failures to the original inputs.
+
+    Safe substitutions before a solve can erase the entire numerical path from
+    an input. Carry those inputs directly through the derivative boundary so a
+    failed output has no apparently finite derivative, even for a zero tangent.
+    A zero cotangent on a failed output leaves other outputs independent.
+    """
+    xp = array_namespace(value)
+
+    def tangent(arguments, directions, result):
+        change = directions[0]
+        if change is None:
+            change = xp.zeros_like(result)
+        return xp.where(arguments[1], change, float("nan"))
+
+    def pullback(arguments, result, seed):
+        if seed is None:
+            return (None,) * len(arguments)
+        _, ok, *inputs = arguments
+        failed = xp.any(~ok & (seed != 0))
+        direct = tuple(
+            xp.where(failed, xp.full_like(a, float("nan")), xp.zeros_like(a)) for a in inputs
+        )
+        return seed, None, *direct
+
+    def second(arguments, result, seeds, directions):
+        return (None,) * len(arguments)
+
+    return backend_of(value).implicit(
+        lambda x, ok, *inputs: x, jvp=tangent, vjp=pullback, second=second
+    )(value, valid, *sources)

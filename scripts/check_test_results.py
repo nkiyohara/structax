@@ -10,6 +10,9 @@ TYPED_IR = "tests.architecture.test_typed_ir"
 WOODBURY = "tests.architecture.test_woodbury_ir"
 DIAGONAL_DERIVATIVE = "tests.interop.test_diagonal_derivative_proof"
 SELECTED = "tests.interop.test_verified_woodbury"
+CERTIFIED = "tests.interop.test_woodbury_certificates"
+PENCIL = "tests.interop.test_verified_kronecker_pencil"
+MIXED = "tests.interop.test_verified_mixed_plans"
 BLOCK = "tests.architecture.test_block_factorization_ir"
 MBRIDGE = "tests.architecture.test_mbridge_diagonal_ir"
 LEAN = "tests.architecture.test_lean"
@@ -19,6 +22,8 @@ EVIDENCE = "tests.architecture.test_verification_evidence"
 VERIFIED = "tests.architecture.test_verified_planning"
 CHECKED = "tests.architecture.test_checked_solve"
 BOUNDS = "tests.architecture.test_error_bounds"
+DYADIC = "tests.interop.test_dyadic_checker"
+DEFINITE = "tests.interop.test_shifted_cholesky_certificates"
 PRODUCTS = "tests.architecture.test_product_bounds"
 OPERATORS = "tests.architecture.test_operator_laws"
 EXTENSIONS = "tests.architecture.test_out_of_tree_extensions"
@@ -92,6 +97,11 @@ REQUIRED = {
                 "test_compiled_joint_builder_reads_current_defaults",
             )
             for compiler in ("eager", "aot_eager")
+        ),
+        *(
+            (DEFINITE, f"test_a_processor_that_flushes_changes_no_verdict[{kind}-{dtype}]")
+            for kind in ("dense", "banded")
+            for dtype in ("float32", "float64")
         ),
         (PYTREES, "test_registry_order_preserves_mapping_keys_and_independent_slots"),
         (PYTREES, "test_static_fields_stay_out_of_children_and_literal_keys_are_exact[torch]"),
@@ -179,6 +189,22 @@ REQUIRED = {
         (SELECTED, "test_selection_stays_apart_from_export_and_preselected_checks"),
         (SELECTED, "test_resource_limit_inside_lean_is_no_verdict"),
         (SELECTED, "test_verified_woodbury_example"),
+        *(
+            (CERTIFIED, f"test_lean_accepts_the_bound_of_the_selected_program[{transposed}]")
+            for transposed in (False, True)
+        ),
+        (CERTIFIED, "test_lean_rejects_a_bound_without_the_gram"),
+        (CERTIFIED, "test_the_documented_example_has_a_bound"),
+        (CERTIFIED, "test_the_core_residual_does_not_stand_in_for_the_original"),
+        (CERTIFIED, "test_the_updated_matrix_is_never_formed"),
+        *(
+            (CERTIFIED, f"test_a_diagonal_that_is_not_positive_certifies_nothing[{entry}]")
+            for entry in (0.0, -0.5)
+        ),
+        *(
+            (CERTIFIED, f"test_a_corrupted_column_is_caught_alone_despite_a_success_flag[{value}]")
+            for value in (0.001, "inf", "nan")
+        ),
         (PUBLIC, "test_lean_interop_declares_all"),
         (PUBLIC, "test_reject_unreviewed_lean_checker"),
         (BOUNDARIES, "test_execution_semantics"),
@@ -293,6 +319,189 @@ REQUIRED = {
                 "zeros_shape",
             )
         ),
+        *(
+            (UNIFIED, name)
+            for kind in (
+                "diagonal",
+                "diagonal pair",
+                "actions",
+                "update",
+                "update pair",
+                "block",
+                "pencil",
+                "pencil solve",
+            )
+            for name in (
+                f"test_a_status_literal_keeps_its_type[{kind}-float]",
+                f"test_a_status_literal_keeps_its_type[{kind}-bool]",
+                f"test_an_instruction_without_a_result_is_refused[{kind}]",
+            )
+        ),
+        *(
+            (PENCIL, f"test_product_agrees_with_a_dense_reference[{name}]")
+            for name in ("rectangular", "vector", "equal", "complex")
+        ),
+        *(
+            (PENCIL, f"{test}[{name}]")
+            for test in (
+                "test_solve_agrees_with_a_dense_reference",
+                "test_checked_solve_of_a_definite_pencil",
+            )
+            for name in ("unequal", "equal")
+        ),
+        *(
+            (PENCIL, f"test_lean_accepts_other_products[{name}]")
+            for name in ("vector", "equal", "complex")
+        ),
+        *(
+            (PENCIL, f"test_lean_rejects_each_mutation_for_its_own_reason[{kind}]")
+            for kind in ("product", "solve")
+        ),
+        *(
+            (PENCIL, f"test_check_reports_the_failed_decision[{decision}]")
+            for decision in ("casts", "arithmetic", "gates")
+        ),
+        *(
+            (PENCIL, f"test_a_broken_kernel_chain_is_refused_before_lean[{name}]")
+            for name in ("kernel_operand", "missing_guard")
+        ),
+        *(
+            (PENCIL, f"test_static_arguments_of_another_type_are_refused[{kind}-{name}]")
+            for kind in ("product", "solve")
+            for name in (
+                "float_axis",
+                "bool_axis",
+                "float_status",
+                "bool_status",
+                "complex_weight",
+            )
+        ),
+        (PENCIL, "test_static_arguments_of_another_type_are_refused[product-float_shape]"),
+        *(
+            (PENCIL, f"test_leftover_instructions_are_refused[{name}-{kind}]")
+            for name in (
+                "reshape",
+                "valid_reshape",
+                "moveaxis",
+                "transpose",
+                "matmul",
+                "constant",
+                "no_result",
+            )
+            for kind in ("product", "solve")
+        ),
+        (PENCIL, "test_equal_axes_share_one_factorization"),
+        (PENCIL, "test_neither_contract_has_a_bound"),
+        (PENCIL, "test_lean_rejects_missing_premises_and_substituted_outputs"),
+        (PENCIL, "test_coordinated_change_fails_the_independent_statement"),
+        (PENCIL, "test_views_agree_with_numpy_moves"),
+        (PENCIL, "test_casts_are_satisfiable_for_every_input"),
+        (PENCIL, "test_checked_product_of_rectangular_factors"),
+        (PENCIL, "test_selection_prices_and_proves_a_factored_plan"),
+        *(
+            (MIXED, f"{test}[{order}-{name}]")
+            for test in (
+                "test_both_outputs_agree_with_a_dense_reference",
+                "test_bounds_enclose_the_exact_errors",
+            )
+            for order in ("contraction_first", "solve_first")
+            for name in ("rectangular", "equal", "uneven", "single")
+        ),
+        *(
+            (MIXED, f"test_other_combinations_are_refused_before_lean[{name}]")
+            for name in (
+                "contraction alone",
+                "solve alone",
+                "three outputs",
+                "two contractions",
+                "two solves",
+                "other operand",
+                "other factor",
+                "blocks exchanged",
+                "diagonal blocks",
+                "promised block",
+                "transposed factor",
+                "vector operand",
+                "complex operand",
+                "stored right-hand side",
+            )
+        ),
+        *(
+            (MIXED, f"test_failed_kernel_leaves_the_contraction_bounded[{name}]")
+            for name in ("diagonal", "block")
+        ),
+        *(
+            (MIXED, f"test_static_arguments_of_another_type_are_refused[{name}]")
+            for name in (
+                "float_row",
+                "bool_row",
+                "float_axis",
+                "bool_axis",
+                "float_status",
+                "bool_status",
+                "bool_stack",
+                "integer_flag",
+                "float_code",
+                "bool_exchange",
+            )
+        ),
+        *(
+            (MIXED, f"test_changed_reductions_and_registers_are_refused_before_lean[{name}]")
+            for name in (
+                "incompatible_zeros",
+                "input_as_status",
+                "input_as_prior",
+                "input_as_region",
+                "finite_test_over_columns",
+                "pivot_scale_over_rows",
+                "substituted_rows",
+                "recomputed_register",
+            )
+        ),
+        *(
+            (MIXED, f"test_leftover_instructions_are_refused[{name}]")
+            for name in (
+                "reshape",
+                "moveaxis",
+                "matmul",
+                "region",
+                "constant",
+                "zeros",
+                "check",
+                "no_result",
+            )
+        ),
+        *(
+            (MIXED, f"test_check_reports_the_failed_decision[{decision}]")
+            for decision in ("casts", "arithmetic", "gates")
+        ),
+        *(
+            (MIXED, f"test_checked_outputs_are_bounded[{name}]")
+            for name in ("rectangular", "equal", "uneven", "single")
+        ),
+        *(
+            (MIXED, f"test_selection_requires_a_bound_for_both_outputs[{order}]")
+            for order in ("contraction_first", "solve_first")
+        ),
+        *(
+            (MIXED, f"{test}[{dtype}]")
+            for test in (
+                "test_flushed_operand_has_a_nonzero_error_in_both_outputs",
+                "test_flushed_diagonal_keeps_its_exact_stability",
+            )
+            for dtype in ("float32", "float64")
+        ),
+        (MIXED, "test_one_register_feeds_both_outputs"),
+        (MIXED, "test_fresh_data_gives_fresh_results_and_bounds"),
+        (MIXED, "test_stale_witness_is_refused"),
+        (MIXED, "test_substituted_program_is_refused_at_run_time"),
+        (MIXED, "test_missing_stability_premise_withholds_only_that_bound"),
+        (MIXED, "test_failed_column_fails_alone_in_both_outputs"),
+        (MIXED, "test_intermediate_evidence_never_certifies_the_solve"),
+        (MIXED, "test_lean_rejects_each_mutation_for_its_own_reason"),
+        (MIXED, "test_lean_rejects_missing_premises_and_substituted_outputs"),
+        (MIXED, "test_coordinated_change_fails_the_independent_statement"),
+        (MIXED, "test_premises_are_satisfiable_and_theorems_use_standard_axioms"),
         (MBRIDGE, "test_pinned_definitions_survive_the_shared_lowering"),
         (MBRIDGE, "test_each_output_derives_its_specification_through_both_paths"),
         (MBRIDGE, "test_bound_export_requires_the_bridge_theorem"),
@@ -358,7 +567,7 @@ REQUIRED = {
         ),
         *(
             (UNIFIED, f"test_default_request_never_settles_for_exact_agreement[{kind}]")
-            for kind in ("actions", "update", "update pair", "block")
+            for kind in ("actions", "update", "update pair", "block", "pencil", "pencil solve")
         ),
         *(
             (UNIFIED, f"{name}[{kind}]")
@@ -368,6 +577,14 @@ REQUIRED = {
                 "test_earlier_entry_points_delegate_with_their_guarantees",
             )
             for kind in ("diagonal", "diagonal pair", "actions", "update", "update pair", "block")
+        ),
+        *(
+            (UNIFIED, f"{name}[{kind}]")
+            for name in (
+                "test_one_call_covers_every_kind_of_query",
+                "test_scope_is_always_displayed",
+            )
+            for kind in ("pencil", "pencil solve", "tensor and solve")
         ),
         *(
             (UNIFIED, f"test_lean_accepts_the_unified_check[{kind}]")
@@ -427,7 +644,12 @@ REQUIRED = {
         (BOUNDS, "test_shared_bounds_require_identical_operands_and_output"),
         (BOUNDS, "test_diagonal_product_keeps_multiplicity_in_the_original_system"),
         *(
-            (BOUNDS, f"test_returned_bits_bound_the_actual_error_after_reload[{dtype}]")
+            (BOUNDS, f"{test}[{dtype}]")
+            for test in (
+                "test_returned_bits_bound_the_actual_error_after_reload",
+                "test_stored_words_give_exact_values_in_either_mode",
+                "test_flushed_diagonal_solve_has_no_false_zero_residual",
+            )
             for dtype in ("float32", "float64")
         ),
         *(
@@ -437,6 +659,171 @@ REQUIRED = {
         *(
             (BOUNDS, f"test_query_factors_and_guards_are_bound_independently[{case}]")
             for case in ("multiplicity", "guard", "order")
+        ),
+        *(
+            (DYADIC, f"test_the_kernel_{case}[{kind}]")
+            for case in ("replays_an_instance", "rejects_a_bound_one_unit_too_tight")
+            for kind in ("residual", "diagonal_solve", "shifted_cholesky", "cholesky_solve")
+        ),
+        *(
+            (DYADIC, f"test_only_a_kernel_proof_of_the_statement_is_accepted[{case}]")
+            for case in ("native", "sorry", "statement", "operand", "infinity")
+        ),
+        (DYADIC, "test_the_kernel_replays_single_precision_and_subnormals"),
+        (DYADIC, "test_decoding_and_soundness_examples"),
+        (DYADIC, "test_the_dyadic_theorems_use_only_standard_axioms"),
+        *(
+            (DEFINITE, f"{test}[{kind}]")
+            for kind in ("dense", "banded")
+            for test in (
+                "test_a_failed_column_is_not_upgraded_and_does_not_spread",
+                "test_a_kernel_cannot_change_what_its_answer_is_compared_with",
+                "test_a_success_flag_cannot_exchange_columns",
+                "test_an_exact_answer_has_a_zero_error",
+                "test_an_overstated_shift_never_raises_the_margin",
+                "test_lean_accepts_the_bound_of_the_selected_program",
+                "test_a_text_subclass_cannot_name_the_contract",
+                "test_request_selects_a_bound_without_exact_agreement",
+                "test_the_residual_of_the_shifted_system_is_no_substitute",
+                "test_zeros_of_opposite_sign_are_symmetric",
+            )
+        ),
+        *(
+            (DEFINITE, f"{test}[{kind}-{case}]")
+            for kind in ("dense", "banded")
+            for test, cases in {
+                "test_a_corrupted_column_is_caught_alone_despite_a_success_flag": (
+                    0.001,
+                    "inf",
+                    "nan",
+                ),
+                "test_a_matrix_that_is_not_finite_fails_every_column": ("nan", "inf"),
+                "test_a_wrong_factor_certifies_nothing_despite_a_success_flag": (
+                    "zero factor",
+                    "factor of the unshifted matrix",
+                    "factor of another matrix",
+                    "negative shift",
+                ),
+                "test_a_malformed_program_is_refused_before_lean": (
+                    "no result",
+                    "shared factor first",
+                    "no diagnostics",
+                    "no backward error",
+                    "renamed diagnostic",
+                    "diagnostic of another shape",
+                    "tuple value",
+                    "coefficient as value",
+                    "diagnostic as status",
+                    "unbound value",
+                    "unbound status",
+                    "extra input",
+                    "exchanged inputs",
+                ),
+                "test_a_spoiled_record_is_refused_before_lean": (
+                    "fractional size",
+                    "text size",
+                    "no size",
+                    "no shape",
+                    "fractional input size",
+                    "diagnostic without dtype",
+                    "value without dtype",
+                    "input without dtype",
+                    "diagnostic without value",
+                    "diagnostics without pairs",
+                    "no diagnostics record",
+                    "list as value",
+                ),
+                "test_an_asymmetric_matrix_is_refused": (
+                    "visible-float32",
+                    "visible-float64",
+                    "subnormal-float32",
+                    "subnormal-float64",
+                ),
+                "test_both_sides_bracket_the_exact_error": (
+                    "float32-0.5",
+                    "float32-0.001",
+                    "float64-0.5",
+                    "float64-0.001",
+                ),
+                "test_each_call_measures_its_own_inputs": ("a", "b"),
+                "test_extreme_scales_keep_a_positive_margin": (-1060, -400, 400, 1000),
+                "test_no_shift_exists_for_a_matrix_that_is_not_definite": (
+                    "singular",
+                    "indefinite",
+                    "negative",
+                    "zero",
+                    "hidden",
+                ),
+            }.items()
+            for case in cases
+        ),
+        *(
+            (DEFINITE, f"{test}[{case}]")
+            for test, cases in {
+                "test_a_malformed_layout_is_refused_before_lean": (
+                    "bool offset",
+                    "NumPy offset",
+                    "offset outside",
+                    "missing band",
+                    "short band",
+                    "matrix band",
+                    "rectangular",
+                    "text slot",
+                    "bool slot",
+                    "repeated slot",
+                    "missing slot",
+                    "negative slot",
+                    "repeated right-hand side",
+                    "band without dtype",
+                    "right-hand side without dtype",
+                ),
+                "test_a_scale_that_claims_too_much_is_rejected": (
+                    "column",
+                    "norm_lower",
+                    "answer lower",
+                    "answer upper",
+                    "rhs lower",
+                    "rhs upper",
+                    "lower",
+                    "upper",
+                ),
+                "test_a_system_beyond_the_limit_has_diagnostic_evidence_only": (
+                    "order",
+                    "products",
+                    "columns",
+                ),
+                "test_lean_rejects_a_statement_without_its_premise": (
+                    "symmetry",
+                    "margin",
+                    "right-hand side",
+                    "width",
+                ),
+                "test_other_queries_have_no_bound": (
+                    "complex",
+                    "mixed",
+                    "no diagonal",
+                    "one side",
+                    "product",
+                    "promise",
+                    "vector",
+                ),
+                "test_repeated_offsets_are_refused_before_lean": ("int", "Loose"),
+                "test_the_kernel_agrees_with_every_check_of_one_call": ("float32", "float64"),
+            }.items()
+            for case in cases
+        ),
+        *(
+            (DEFINITE, test)
+            for test in (
+                "test_a_banded_system_is_never_formed",
+                "test_a_changed_program_is_refused",
+                "test_public_bands_have_plain_distinct_offsets",
+                "test_saved_evidence_belongs_to_one_query",
+                "test_the_documented_example_has_a_bound",
+                "test_the_limit_is_exact",
+                "test_the_statement_names_the_slots_of_the_query",
+                "test_witnesses_are_bound_to_their_arrays",
+            )
         ),
         (VERIFIED, "test_selection_matches_individually_checked_programs[forward]"),
         (VERIFIED, "test_selection_matches_individually_checked_programs[joint]"),

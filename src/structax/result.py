@@ -255,6 +255,13 @@ class Diagnostics(PyTreeNode):
     (`Structax.ErrorBounds.TwoSided.certified_pass`), fails it
     (`Structax.ErrorBounds.TwoSided.certified_fail` and `backward_refuted`) or leaves it
     open (`Structax.ErrorBounds.TwoSided.unresolved_iff`).
+
+    Such an enclosure can come from integer arithmetic on the stored bits. A finite pattern
+    denotes an integer times a power of two
+    (`Structax.ErrorBounds.Dyadic.decode_normal` and `decode_subnormal`).
+    `Structax.ErrorBounds.Dyadic.residual_sound` encloses ‖r‖ by its exact square, and
+    `Structax.ErrorBounds.Dyadic.forward_sound` divides it by both norm bounds without
+    rounding a quotient.
     """
 
     backward_error: Array = float("nan")

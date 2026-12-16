@@ -20,7 +20,7 @@ import numpy as np
 from ...api import Plan
 from ...backends import by_name
 from ...errors import Unsupported
-from ...fields import map_leaves
+from ...fields import array_leaves, map_leaves
 from ...ir import Program, Value, run
 from ...ir.layout import InputLayout, InputSlot, input_slots
 from ...ir.program import Output, live
@@ -105,9 +105,9 @@ run_cmd IO.println s!"checked with Lean {Lean.versionString}"
 """
 
 
-def _ir_contract(source: str, required: str) -> str:
-    """Check the separately stated consumer before auditing the IR theorem."""
-    return source + required + _audit("checked") + _CONFIRM
+def _ir_contract(source: str, required: str, *also: str) -> str:
+    """Check the separately stated consumer before auditing the IR theorem and any others."""
+    return source + required + _audit("checked", *also) + _CONFIRM
 
 
 class CheckerProtocolError(ValueError):
@@ -249,6 +249,8 @@ def _bindings(program: Program, primitives: frozenset[str] = _PRIMITIVES):
         if fn is not backend.kernels[op]:
             raise Unsupported(f"Unexpected implementation of {op}")
         functions[str(op)] = fn
+        if not ins.outputs:
+            raise Unsupported("Malformed SSA instruction without a result")
         for value in ins.outputs:
             if value in defined or not set(value.guards) <= defined:
                 raise Unsupported("Malformed SSA definition or guard")
@@ -295,6 +297,23 @@ def _groups(program: Program, targets: tuple[Target, ...]) -> tuple[tuple[Target
 
 def _queries(layout: InputLayout) -> tuple[Any, ...]:
     return layout.tree if isinstance(layout.tree, tuple) else (layout.tree,)
+
+
+def checked_slots(layout: InputLayout) -> tuple[InputSlot, ...]:
+    """The input slots in order. A changed layout may spell an index in any way or reuse it."""
+    found: dict[int, InputSlot] = {}
+    for slot in array_leaves(layout.tree):
+        if isinstance(slot, InputSlot) and (
+            type(slot) is not InputSlot
+            or type(slot.index) is not int
+            or type(slot.shape) is not tuple
+            or any(type(size) is not int for size in slot.shape)
+            or found.setdefault(slot.index, slot) != slot
+        ):
+            raise Unsupported("Expected distinct input slots of fixed shape")
+    if set(found) != set(range(len(found))):
+        raise Unsupported("Expected input slots numbered from zero")
+    return tuple(found[i] for i in range(len(found)))
 
 
 def selected_outputs(layout: InputLayout, outputs: Iterable[int] | None) -> tuple[int, ...]:
@@ -445,6 +464,8 @@ class _CheckedExecution:
     _subject: ClassVar[str]
     _guarantee: ClassVar[Guarantee] = Guarantee.EXACT
     _tier: ClassVar[TcbTier] = TcbTier.INDEPENDENTLY_CHECKED
+    # Whether Lean also proves what the program computes. A bound alone can do without it.
+    _agreement: ClassVar[bool] = True
     source: str = field(repr=False)
     _environment: _Environment
     fingerprint: str

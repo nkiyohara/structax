@@ -1,9 +1,9 @@
 # Rules and theorems
 
-Structax has 987 default rules. The 6 automatic
+Structax has 988 default rules. The 6 automatic
 preconditioner proposals are numerical heuristics. The remaining rules cite
-Lean 4 theorems. Of these, 973 cite one of the
-758 theorems in the Structax library under `lean/`, and 8 cite
+Lean 4 theorems. Of these, 974 cite one of the
+793 theorems in the Structax library under `lean/`, and 8 cite
 Mathlib directly. These are reference counts. A lemma may assume the
 property the implementation needs. The library has no `sorry` and
 no new axioms. See
@@ -17,7 +17,7 @@ This page is generated from `structax.default_rules` and the Lean library.
 | `preconditioner` | 6 | Proposes an approximation whose inverse must have an exact plan |
 | `rewrite` | 31 | Offers an equal expression to choose from |
 | `factorization` | 124 | Computes an equal operator of a named form |
-| `reduction` | 461 | Answers a query from smaller queries |
+| `reduction` | 462 | Answers a query from smaller queries |
 | `fact` | 141 | Infers a property |
 | `derivative` | 105 | Gives the cotangent of a query |
 | `tangent` | 102 | Gives the tangent of a query |
@@ -46,7 +46,7 @@ This page is generated from `structax.default_rules` and the Lean library.
 | `Structax.Derivatives` | 26 |
 | `Structax.Diagonal` | 2 |
 | `Structax.Displacement` | 8 |
-| `Structax.ErrorBounds` | 60 |
+| `Structax.ErrorBounds` | 89 |
 | `Structax.Estimators` | 4 |
 | `Structax.ExpClosures` | 10 |
 | `Structax.FactorUpdates` | 4 |
@@ -54,7 +54,7 @@ This page is generated from `structax.default_rules` and the Lean library.
 | `Structax.Hierarchical` | 6 |
 | `Structax.HierarchicalSelected` | 11 |
 | `Structax.Hypergraph` | 13 |
-| `Structax.IR` | 23 |
+| `Structax.IR` | 29 |
 | `Structax.InverseCancellation` | 2 |
 | `Structax.KktHodlr` | 10 |
 | `Structax.Kron` | 1 |
@@ -110,7 +110,7 @@ This page is generated from `structax.default_rules` and the Lean library.
 | `logabsdet_pullback` | derivative | d log \|det K\| = Re tr(K⁻¹ dK) for nonsingular real or complex K. | `Structax.Derivatives.slogdet` |
 | `logdet_pullback` | derivative | d log det K = tr(K⁻¹ dK), so the scalar is ℓ̄ · Re tr(K₀⁻¹ K) with K₀ the operator at the current values, its factors held fixed. | `Structax.Derivatives.logdet` |
 | `nested_trace_pullback` | derivative | Contract the composed entrywise variation of a trace containing an inverse or function. | `Structax.Derivatives.trace_from_actions` |
-| `null_space_pullback` | derivative | For Q = I − A⁺ A, the cotangent pairs with dQ = −A⁺ dA Q − Q dAᴴ A⁺ᴴ. | `Structax.Derivatives.null_projector` |
+| `null_space_pullback` | derivative | For Q = I − A⁺ A at constant rank, pair with dQ = −A⁺ dA Q − Q dAᴴ A⁺ᴴ. | `Structax.Derivatives.null_projector` |
 | `pseudoinverse_pullback` | derivative | Transpose the least-squares variation of A⁺ b at constant rank or a resolved cutoff. | `Structax.Derivatives.lstsq` |
 | `quadratic_form_pullback` | derivative | For q = bᴴ A b, with x = A b and z = Aᴴ b: b̄ = conj(q̄) x + q̄ z, and the scalar is Re(conj(q̄) bᴴ A b). | `Structax.Derivatives.quad_pullback` |
 | `sample_pullback` | derivative | For x = S z, the scalar is Re⟨x̄, S z⟩ with z fixed by the key and S the factor with A = S Sᴴ that the plan chose, recomputed from A: the reparameterization gradient. | `Structax.Derivatives.sample` |
@@ -300,7 +300,7 @@ This page is generated from `structax.default_rules` and the Lean library.
 | `logdet_tangent` | tangent | d log det K = tr(K₀⁻¹ dK), with K₀'s factors held. | `Structax.Derivatives.logdet` |
 | `lstsq_tangent` | tangent | For x = A⁺ b with r = b − A x: dx = A⁺ (db − dA x) + (Aᴴ A)⁺ dAᴴ r + (I − A⁺ A) dAᴴ A⁺ᴴ x (Golub and Pereyra), as least-squares queries with A held fixed. | `Structax.Derivatives.lstsq` |
 | `nested_trace_tangent` | tangent | d tr A for an expression containing a nested inverse or matrix function. | `Structax.Derivatives.trace_from_actions` |
-| `null_space_tangent` | tangent | For Q = I − A⁺ A, d(Q b) = Q db − A⁺ dA (Q b) − Q dAᴴ (A⁺ᴴ b). | `Structax.Derivatives.null_projector` |
+| `null_space_tangent` | tangent | For Q = I − A⁺ A at constant rank, d(Q b) = Q db − A⁺ dA (Q b) − Q dAᴴ (A⁺ᴴ b). | `Structax.Derivatives.null_projector` |
 | `pseudoinverse_tangent` | tangent | Use the least-squares variation of A⁺ b at constant rank or a resolved cutoff. | `Structax.Derivatives.lstsq` |
 | `quadratic_form_tangent` | tangent | d(bᴴ A b) = dbᴴ A b + bᴴ dA b + bᴴ A db. | `Structax.Derivatives.quad` |
 | `sample_tangent` | tangent | For x = S z, dx = dS z with z fixed by the key and S the factor the plan chose, recomputed from A, as for the derivative of a sample. | `Structax.Derivatives.sample` |
@@ -1481,6 +1481,12 @@ This page is generated from `structax.default_rules` and the Lean library.
 | Rule | Kind | Statement | Lean theorem |
 |---|---|---|---|
 | `sample_precision` | reduction | If b has covariance P, then x = P⁻¹ b has covariance P⁻¹ for positive definite P. | `Structax.SamplingLsq.perturb_and_map` |
+
+## `structax.generic.scalar`
+
+| Rule | Kind | Statement | Lean theorem |
+|---|---|---|---|
+| `logdet_ratio` | reduction | For B = L Lᴴ positive definite and W = L⁻¹ U, log det(B + U Uᴴ) − log det B = log det(I + Wᴴ W). | `Structax.Updates.logdet_update` |
 
 ## `structax.generic.schur`
 

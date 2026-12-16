@@ -75,11 +75,13 @@ from .analysis import (
     stored_values,
 )
 from .kernels import (
+    _elimination_indices,
     _indices,
     _sparse_eliminate,
     _sparse_qr_apply,
     _sparse_qr_factor,
     _sparse_substitute,
+    _substitution_indices,
 )
 
 _CHOL = "Golub & Van Loan, Matrix Computations, 4th ed., §4.2"
@@ -306,11 +308,17 @@ def _elimination_work(ptr):
 
 def _eliminate(values, analysis, upper, kind):
     ptr = analysis.column_ptr
-    rows = _indices(analysis.rows, values)
-    pointers = _indices(ptr, values)
+    rows, pointers, options = _elimination_indices(analysis.rows, ptr, values)
     depth = max((b - a for a, b in zip(ptr, ptr[1:])), default=0).bit_length()
     return _sparse_eliminate(
-        values, rows, pointers, upper, kind=kind, work=_elimination_work(ptr), depth=depth
+        values,
+        rows,
+        pointers,
+        upper,
+        kind=kind,
+        work=_elimination_work(ptr),
+        depth=depth,
+        **options,
     )
 
 
@@ -546,17 +554,21 @@ def solve_sparse_triangular(a: Inverse, vector: Array) -> Array:
     else:
         padded = k.concatenate((entries, k.zeros((1,), dtype=dtype, like=entries)))
         pivots = k.gather(padded, _indices(diagonal, padded))
+    (rows, cols, ptr, reverse_slots, transpose_ptr), options = _substitution_indices(
+        rows, cols, ptr, reverse_slots, transpose_ptr, entries, lower=lower
+    )
     answer, holds = _sparse_substitute(
         values,
         vector,
-        _indices(rows, entries),
-        _indices(cols, entries),
-        _indices(ptr, entries),
+        rows,
+        cols,
+        ptr,
         pivots,
-        _indices(reverse_slots, entries),
-        _indices(transpose_ptr, entries),
+        reverse_slots,
+        transpose_ptr,
         lower=lower,
         unit=triangle.unit,
+        **options,
     )
     return guard(answer, require(holds & k.all(k.isfinite(entries))))
 

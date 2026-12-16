@@ -943,6 +943,7 @@ class Pseudoinverse(Operator):
 class NullSpace(Operator):
     """The orthogonal projector onto the kernel of its operand."""
 
+    requires_domain_check: ClassVar[bool] = True
     operand: Operator
     rtol: float | None = static(default=None)
     rank: int | None = static(default=None)

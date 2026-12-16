@@ -13,6 +13,7 @@ import numpy as np
 
 from .. import kernels
 from ..backends import arithmetic_dtype, array_dtype, backend_of, canonical_dtype
+from ..backends.accuracy import spectral_gap
 from ..fields import ShapeOnlyArray, map_leaves
 from ..kernels.callbacks import ActionCallback, OperatorFactory
 from ..properties import (
@@ -732,10 +733,10 @@ def banded(bands: Sequence[Array], offsets: Sequence[int], *properties: Property
         [1. 1. 1. 1.]
     """
     bands = tuple(array_input(band, 1) for band in bands)
-    offsets = tuple(offsets)
+    # Plain integers first. A subclass of int can make equal offsets look distinct.
+    offsets = tuple(index(offset) for offset in offsets)
     if not bands or len(bands) != len(offsets) or len(set(offsets)) != len(offsets):
         raise ValueError("banded needs one nonempty band per distinct offset")
-    offsets = tuple(index(offset) for offset in offsets)
     orders = {int(band.shape[0]) + abs(offset) for band, offset in zip(bands, offsets, strict=True)}
     if len(orders) != 1 or any(int(band.shape[0]) == 0 for band in bands):
         raise ValueError("band lengths must equal the common order minus the absolute offset")
@@ -865,21 +866,31 @@ def pinv(a: Operator, *, rtol: float | None = None, rank: int | None = None) -> 
 
     Args:
         a: Any operator.
-        rtol: Discard singular values at or below ``rtol · σ_max``, as in `lstsq`.
+        rtol: Discard singular values below ``rtol · σ_max``. If any singular value
+            is within ``8 * max(m, n) * eps * σ_max`` of the cutoff, the result is
+            `UNRESOLVED` and its value and derivatives are NaN. Here ``eps`` is
+            machine epsilon in the singular values' precision.
         rank: Promise the exact rank, so that zero singular modes can be identified
             to working precision. Exclusive with `rtol`.
     """
     require_operator("pinv", a)
     rank = spectral_rank(a, rtol, rank)
     if rank is None and not a.properties:
-        if isinstance(a, Zero):
+        if isinstance(a, Zero) and rtol is None:
             return a.T
         if min(map(int, a.shape)) == 0:
             return Zero(a.shape[::-1], a.dtype)
         if isinstance(a, Identity) or a.basis_storage is not None:
-            if rtol is None or rtol < 1:
+            if rtol is None:
                 return a.H
-            return Zero(a.shape[::-1], _inexact_kind(a.dtype))
+            # A weak identity can still be bound in single precision.
+            dtype = _inexact_kind(a.dtype)
+            precision = np.finfo(dtype if isinstance(dtype, np.dtype) else np.float32)
+            gap = spectral_gap(max(a.shape, key=int), precision)
+            if rtol < 1 - gap:
+                return a.H
+            if rtol > 1 + gap:
+                return Zero(a.shape[::-1], dtype)
         if rtol is None and isinstance(a, Pseudoinverse) and a.rtol is None and a.rank is None:
             return a.operand
     if (
@@ -903,25 +914,29 @@ def null_space(a: Operator, *, rtol: float | None = None, rank: int | None = Non
 
     Args:
         a: Any operator.
-        rtol: Include right singular directions with singular values at or below
-            ``rtol · σ_max`` in the kernel.
+        rtol: Include right singular directions below ``rtol · σ_max`` in the kernel.
+            If any singular value is within ``8 * max(m, n) * eps * σ_max`` of the
+            cutoff, the result is `UNRESOLVED` and its value and derivatives are NaN.
+            Here ``eps`` is machine epsilon in the singular values' precision.
         rank: Promise the exact rank of `a`. Exclusive with `rtol`.
     """
     require_operator("null_space", a)
     rank = spectral_rank(a, rtol, rank)
+    if rtol is not None:
+        if not min(map(int, a.shape)) and not a.promises:
+            return identity(a.shape[1], dtype=_inexact_kind(a.dtype))
+        return NullSpace(a, rtol=rtol)
     if a.intrinsic_unitary and rank in (None, a.shape[1]) and not a.stored_statuses:
         n = a.shape[1]
         dtype = _inexact_kind(a.dtype)
-        return identity(n, dtype=dtype) if rtol is not None and rtol >= 1 else Zero((n, n), dtype)
+        return Zero((n, n), dtype)
     if not a.promises:
         n = a.shape[1]
         dtype = _inexact_kind(a.dtype)
         if (rank is None or rank == 0) and (isinstance(a, Zero) or not min(map(int, a.shape))):
             return identity(n, dtype=dtype)
         if a.index_storage is not None and a.basis_storage is not None and rank in (None, n):
-            return (
-                identity(n, dtype=dtype) if rtol is not None and rtol >= 1 else Zero((n, n), dtype)
-            )
+            return Zero((n, n), dtype)
     return NullSpace(a, rtol=rtol, rank=rank)
 
 
