@@ -422,8 +422,11 @@ def assert_moments(evaluate, arguments, expected, *, rtol=1e-13):
 @pytest.mark.parametrize("wide", ["data", "noise", "factor", "mean", "observation", None])
 @pytest.mark.parametrize("large", [2.0**24, 2.0])
 @pytest.mark.parametrize("direction", ["factor", "mean"])
-def test_products_are_formed_in_the_widest_precision(direction, large, wide):
-    """One double-precision operand resolves 2²⁴ + 1 − 2²⁴, which is zero in single."""
+def test_each_product_is_bounded_in_its_own_precision(direction, large, wide):
+    """Products are formed in the widest precision among the operands, and bounded in it.
+
+    One double-precision operand resolves 2²⁴ + 1 − 2²⁴, which is zero in single.
+    """
     b = np.ones((3, 1)) if direction == "factor" else np.eye(3)[:, 1:2]
     mean = np.zeros(3) if direction == "factor" else np.ones(3)
     values = {
