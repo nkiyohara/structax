@@ -304,7 +304,7 @@ def solve_source(layout: InputLayout, program: Program) -> str:
     )
 
 
-IMPORTS = checked_imports("IR.MBridge")
+IMPORTS = checked_imports("IR.MBridge", "TightDiagonalBounds")
 
 # The row equation of the executed term, proved once for the frozen contract and
 # once for the kernel identification consumed by Structax.IR.MBridge.
@@ -345,6 +345,9 @@ theorem checked : Solves entry status := by
   exact ⟨True.intro, fun h i ↦ solves _ _ (fun s => h.1 s i)⟩
 
 theorem bounded : Bounds entry status := bounds_of_solve checked
+
+theorem tight : Structax.TightDiagonalBounds.SolveBounds entry status :=
+  Structax.TightDiagonalBounds.of_solve checked
 
 -- The executed value is the reciprocal kernel times the right-hand side.
 theorem kernel : Structax.IR.MBridge.Solve.Kernel entry := by

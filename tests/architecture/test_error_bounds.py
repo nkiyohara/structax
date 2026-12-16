@@ -10,6 +10,7 @@ import pytest
 import structax as stx
 from structax.interop import lean
 from structax.interop.lean import _bounds, _checked
+from structax.result import Status
 
 ROOT = Path(__file__).resolve().parents[2] / "lean"
 
@@ -224,3 +225,193 @@ def test_bound_coverage_records_emission_and_per_root_gaps(monkeypatch):
         stochastic = lean.prove(stx.plan(randomized)).coverage
         assert stochastic.bounds == () and stochastic.numerical
         assert stochastic.bound_gaps[0].root == 0
+
+
+@pytest.fixture
+def accepting(monkeypatch):
+    """Stand in for Lean. The slow cases below run the real checker."""
+    monkeypatch.setattr(_checked, "_check", lambda *args: None)
+
+
+def _reference(factors, b, y):
+    """Solve and measure one column from scratch, without the checker's intermediate values."""
+    coeff = [Fraction(1)] * len(b)
+    for values in factors:
+        coeff = [c * Fraction(float(v)) for c, v in zip(coeff, values, strict=True)]
+    rhs, out = ([Fraction(float(v)) for v in values] for values in (b, y))
+    errors = [v - u / c for v, u, c in zip(out, rhs, coeff, strict=True)]
+    ratios = []
+    for c, u, v in zip(coeff, rhs, out, strict=True):
+        scale = abs(c) * abs(v) + abs(u)
+        ratios.append(abs(u - c * v) / scale if scale else Fraction(0))
+    return coeff, rhs, out, errors, max(ratios)
+
+
+def _column(factors, b, y):
+    """Check an arbitrary returned column, including one no correct program returns."""
+    inputs = tuple(map(np.asarray, factors))
+    slots = tuple(range(len(inputs)))
+    diagonal = _bounds.Diagonal.products(inputs, {slots})[slots]
+    if diagonal is None:
+        return None
+    return diagonal.check(len(slots), 0, np.asarray(b), np.asarray(y))
+
+
+@pytest.mark.parametrize("exponent", [4, 20, 200])
+def test_exact_forward_error_removes_the_squared_condition_number(exponent):
+    # The only residual sits in the row with the largest entry. The worst row of
+    # the inverse is solved exactly, yet it scales the norm bound.
+    d = np.array([1.0, 2.0**-exponent])
+    b = np.array([1.0, 1.0])
+    y = np.array([1 + 2.0**-52, 2.0**exponent])
+    bound = _column([d], b, y)
+    error = Fraction(1, 2**52)
+    assert bound.row_errors == (error, 0)
+    assert bound.forward_squared_exact == error**2
+    condition = Fraction(2**exponent)
+    assert bound.forward_squared == condition**2 * bound.forward_squared_exact
+
+    # With the same residual in the worst row the bound is already an equality.
+    y = np.array([1.0, 2.0**exponent * (1 + 2.0**-52)])
+    bound = _column([d], b, y)
+    assert bound.forward_squared == bound.forward_squared_exact == (error * condition) ** 2
+
+
+def test_componentwise_error_sees_a_row_that_the_norms_hide():
+    d, b = np.array([1.0, 2.0**-60]), np.array([1.0, 2.0**-60])
+    # The second entry should be 1. Both norms are dominated by the first row.
+    wrong = _column([d], b, np.array([1.0, 3.0]))
+    assert wrong.joint_backward < Fraction(1, 10**12)
+    assert wrong.componentwise_backward == Fraction(1, 2)
+    assert wrong.row_errors == (0, 2)
+    exact = _column([d], b, np.array([1.0, 1.0]))
+    assert exact.componentwise_backward == exact.forward_squared_exact == 0
+    # A zero denominator is 0 / 0. Any other returned value has a ratio of one.
+    zero = np.zeros(2)
+    assert _column([d], zero, zero).componentwise_backward == 0
+    b = np.array([1.0, 0.0])
+    assert _column([d], b, np.array([1.0, 2.0**-30])).componentwise_backward == 1
+
+
+def _composed_perturbation(coeff, rhs, out, eta):
+    """Entrywise changes within eta that make the returned column exact."""
+    for c, u, v in zip(coeff, rhs, out, strict=True):
+        scale = abs(c * v) + abs(u)
+        t = (c * v - u) / scale if scale else Fraction(0)
+        dc, du = -t * abs(c) * (1 if v >= 0 else -1), t * abs(u)
+        assert (c + dc) * v == u + du
+        assert abs(dc) <= eta * abs(c) and abs(du) <= eta * abs(u)
+        yield abs(t)
+
+
+@pytest.mark.parametrize("dtype", [np.float32, np.float64])
+@pytest.mark.parametrize("uses", [1, 2, 3])
+def test_tight_solve_values_match_an_independent_rational_solve(dtype, uses, accepting):
+    rng = np.random.default_rng(uses)
+    with stx.use_backend("numpy"):
+        signs = rng.choice([-1, 1], size=(2, 7))
+        d, e = (signs * 10.0 ** rng.uniform(-3, 3, size=(2, 7))).astype(dtype)
+        factors = [d, e, d][:uses]
+        a = stx.diag(d)
+        operators = (a, stx.diag(e), a)[:uses]
+        for other in operators[1:]:
+            a = a @ other
+        b = rng.normal(size=(7, 4)).astype(dtype)
+        query = stx.solve(a, b)
+        run = lean.check(stx.plan(query), lean_root=ROOT).run(query)
+        np.testing.assert_array_equal(run.results[0].status, np.zeros(4))
+        for j, bound in enumerate(run.bounds[0]):
+            column = _reference(factors, b[:, j], run.results[0].value[:, j])
+            coeff, rhs, out, errors, eta = column
+            assert bound.row_errors == tuple(errors)
+            assert bound.forward_squared_exact == sum(e * e for e in errors) > 0
+            assert bound.forward_squared_exact <= bound.forward_squared
+            condition = max(map(abs, coeff)) / min(map(abs, coeff))
+            assert bound.forward_squared <= condition**2 * bound.forward_squared_exact
+            assert bound.componentwise_backward == eta > 0
+            assert eta <= Fraction(4 * float(np.finfo(dtype).eps))
+            # The perturbation attains eta, and Lean proves that none is smaller.
+            assert max(_composed_perturbation(coeff, rhs, out, eta)) == eta
+
+
+def test_factor_perturbations_are_not_bounded_by_the_composed_error():
+    # The square moves by 5/4 of itself when its factor moves by a half.
+    e, b, y = Fraction(1), Fraction(9), Fraction(2)
+    half = Fraction(1, 2)
+    assert (e + half) ** 2 * y == b - half * b
+    _, _, _, _, eta = _reference([[1.0], [1.0]], [9.0], [2.0])
+    assert eta == Fraction(7, 11) > half
+    assert eta <= (1 + half) ** 2 - 1
+    # Two columns with opposite errors need opposite changes of a shared factor.
+    for rhs, out in ((3.0, 1.0), (1.0, 3.0)):
+        assert _reference([[1.0]], [rhs], [out])[-1] == half
+    largest, smallest = (3 * half) / 1 - 1, (3 * half) / 3 - 1
+    assert smallest == -half < half == largest
+
+
+@pytest.mark.parametrize("bad", [0.0, -0.0, np.nan, np.inf])
+def test_tight_values_are_withheld_from_failed_columns(bad, accepting):
+    d, b = np.array([2.0, 4.0]), np.array([[1.0, 3.0], [1.0, 3.0]])
+    with stx.use_backend("numpy"):
+        query = stx.solve(stx.diag(d), b)
+        checked = lean.check(stx.plan(query), lean_root=ROOT)
+        assert all(c.componentwise_backward == 0 for c in checked.run(query).bounds[0])
+        assert _column([np.array([2.0, bad])], b[:, 0], b[:, 0]) is None
+        with np.errstate(invalid="ignore"):
+            singular = checked.run(stx.solve(stx.diag(np.array([2.0, bad])), b))
+        assert singular.bounds == ((None, None),)
+        np.testing.assert_array_equal(singular.results[0].status, [Status.UNRESOLVED] * 2)
+        if not np.isfinite(bad):
+            b[1, 1] = bad
+            with np.errstate(invalid="ignore"):
+                partial = checked.run(stx.solve(stx.diag(d), b))
+            good, failed = partial.bounds[0]
+            assert good.forward_squared_exact == 0 and failed is None
+
+
+def test_exact_sum_of_many_rows_matches_the_naive_sum():
+    values = [Fraction(i, 2 * i + 1) for i in range(37)]
+    for n in (0, 1, 2, 5, 37):
+        assert _bounds._sum(values[:n]) == sum(values[:n], Fraction())
+
+
+@pytest.mark.slow
+@pytest.mark.parametrize(
+    ("original", "replacement", "failure"),
+    [
+        ("theorem tight :", "theorem tight (h : False) :", "False → "),
+        ("TightDiagonalBounds.of_solve checked", "TightDiagonalBounds.of_solve", "Solves"),
+        (
+            "SolveBounds entry status :=",
+            "SolveBounds entry (fun _ _ _ => 0) :=",
+            "mismatch",
+        ),
+    ],
+    ids=["premise", "implication", "status"],
+)
+def test_lean_rejects_a_broken_tight_solve(
+    lean_library, monkeypatch, original, replacement, failure
+):
+    emit = _checked.solve_source
+
+    def broken(layout, program):
+        source = emit(layout, program)
+        assert source.count(original) == 1
+        return source.replace(original, replacement)
+
+    with stx.use_backend("numpy"):
+        plan = stx.plan(stx.solve(stx.diag(np.array([2.0, 3.0])), np.ones((2, 2))))
+        monkeypatch.setattr(_checked, "solve_source", broken)
+        with pytest.raises(_checked.ProofRejected, match=f"(?i){failure}"):
+            lean.check(plan, lean_root=ROOT)
+
+
+@pytest.mark.slow
+def test_row_wise_example(lean_library, monkeypatch):
+    monkeypatch.chdir(ROOT.parent)
+    page = ROOT.parent / "docs/concepts/lean-proofs.md"
+    block = page.read_text().split("### Reading the bounds", 1)[1]
+    example = block.split("```py\n", 1)[1].split("```", 1)[0]
+    scope = {}
+    exec(compile(example, str(page), "exec"), scope)
+    assert scope["bound"].forward_squared > scope["bound"].forward_squared_exact > 0
