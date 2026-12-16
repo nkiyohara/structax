@@ -540,7 +540,8 @@ def _dense_renyi_volume(p, q, mixture, alpha):
     lp = logdet_from_root(xp.linalg.cholesky(p))
     lq = logdet_from_root(root)
     beta = 1 - alpha
-    if abs(beta) > 1e-4:
+    # Compare the order directly so both endpoints stay in the log1p branch.
+    if alpha < 0.99 or alpha > 1.01:
         lm = logdet_from_root(xp.linalg.cholesky(mixture))
         alternate = (lm - beta * lp - alpha * lq) / beta
     elif beta == 0:
@@ -620,7 +621,6 @@ def renyi_divergence(model: Gaussian, other: Gaussian, alpha: float) -> Any:
         status=status,
         nan_derivatives=True,
     )
-    sources = tuple(
-        a for a in array_leaves((model.operator, other.operator)) if array_dtype(a).kind in "fc"
-    )
+    inputs = (model.operator, model._parameter, other.operator, other._parameter)
+    sources = tuple(a for a in array_leaves(inputs) if array_dtype(a).kind in "fc")
     return replace(result, value=guard_derivatives(result.value, result.status == 0, sources))

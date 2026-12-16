@@ -200,3 +200,40 @@ def test_unrepresentable_order():
     law = Gaussian.from_covariance(stx.diag(jnp.ones(1)))
     with pytest.raises(ValueError, match="alpha"):
         law.renyi_divergence(law, 10**400)
+
+
+@pytest.mark.parametrize("diagonal", [False, True])
+@pytest.mark.parametrize("reverse", [False, True])
+def test_failed_canonical_linear_derivatives(diagonal, reverse):
+    def run(linear):
+        entries = jnp.array([2.0, -1.0])
+        precision = stx.diag(entries) if diagonal else stx.dense(jnp.diag(entries))
+        bad = Gaussian.from_precision(precision, linear)
+        good = Gaussian.from_covariance(stx.diag(jnp.ones(2)))
+        left, right = (good, bad) if reverse else (bad, good)
+        return left.renyi_divergence(right, 0.5)
+
+    linear = jnp.ones(2)
+    value, tangent = jax.jvp(run, (linear,), (linear,))
+    assert np.isnan(value)
+    assert np.isnan(tangent)
+    assert np.isnan(jax.grad(run)(linear)).all()
+    assert np.isnan(jax.jit(jax.grad(run))(linear)).all()
+
+
+@pytest.mark.parametrize("alpha", [1 - 1.1e-4, 0.999, 1.001, 1.01])
+def test_large_scale_float32_near_kl(alpha):
+    u, _ = np.linalg.qr(np.random.default_rng(12).normal(size=(12, 12)))
+    p = (1e8 * (u * np.geomspace(1.7e-4, 1, 12)) @ u.T).astype(np.float32)
+    q = 1e8 * np.eye(12, dtype=np.float32)
+    # Evaluate the determinant formula in float64 on the rounded inputs.
+    left, right = p.astype(np.float64), q.astype(np.float64)
+    beta = 1 - alpha
+    lp, lq, lm = (np.linalg.slogdet(a)[1] for a in (left, right, beta * left + alpha * right))
+    expected = (lm - beta * lp - alpha * lq) / (2 * beta)
+    with stx.use_backend("numpy"):
+        a = Gaussian.from_covariance(stx.dense(p))
+        b = Gaussian.from_covariance(stx.dense(q))
+        result = a.renyi_divergence.results(b, alpha)
+        assert result.ok and result.value.dtype == np.float32
+        np.testing.assert_allclose(result.value, expected, rtol=3e-6)

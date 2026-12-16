@@ -1,5 +1,7 @@
 """Condition a single dense Gaussian built from the original correlated innovations."""
 
+from functools import partial
+
 import jax
 import jax.numpy as jnp
 import jax.scipy.linalg as jl
@@ -215,18 +217,27 @@ def test_sample_root_derivative(scale, cross):
         np.testing.assert_allclose([value, tangent], reference, rtol=1e-12, atol=1e-12)
 
 
-@pytest.mark.parametrize("method", ["filter", "parallel", "smooth", "log_likelihood", "sample"])
+def _trajectory_value(method, f, h, q, r, s, m, p, *obs):
+    model = LinearGaussianStateSpace(f, q, h, r, m, p, cross_covariance=s)
+    if method == "bridge":
+        start, end, start_noise, end_noise = obs
+        state = model.bridge(start, end, start_noise=start_noise, end_noise=end_noise)
+        return state.means.sum()
+    if method == "sample":
+        return model.sample(7)[0].sum()
+    if method == "parallel":
+        return model.filter(obs[0], parallel=True).means.sum()
+    if method == "log_likelihood":
+        return model.log_likelihood(obs[0])
+    return getattr(model, method)(obs[0]).means.sum()
+
+
+@pytest.mark.parametrize(
+    "method", ["filter", "parallel", "smooth", "log_likelihood", "sample", "bridge"]
+)
 @pytest.mark.parametrize("compiled", [False, True])
 def test_failed_trajectory_derivatives(method, compiled):
-    def run(f, h, q, r, s, m, p, *obs):
-        model = LinearGaussianStateSpace(f, q, h, r, m, p, cross_covariance=s)
-        if method == "sample":
-            return model.sample(7)[0].sum()
-        if method == "parallel":
-            return model.filter(obs[0], parallel=True).means.sum()
-        if method == "log_likelihood":
-            return model.log_likelihood(obs[0])
-        return getattr(model, method)(obs[0]).means.sum()
+    run = partial(_trajectory_value, method)
 
     def evaluate(*args):
         return *jax.jvp(run, args, args), *jax.grad(run, tuple(range(len(args))))(*args)
@@ -235,6 +246,8 @@ def test_failed_trajectory_derivatives(method, compiled):
     eye = jnp.eye(2)
     f = jnp.tile(eye, (2, 1, 1))
     obs = () if method == "sample" else (jnp.ones((3, 2)),)
+    if method == "bridge":
+        obs = (jnp.ones(2), jnp.zeros(2), eye, eye)
     for q, r, s in [(eye, eye, 1.05 * eye), (-eye, eye, 0.1 * eye), (eye, -eye, 0.1 * eye)]:
         results = check(f, eye, q, r, s, jnp.ones(2), eye, *obs)
         assert all(np.isnan(x).all() for x in results), results

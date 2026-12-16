@@ -599,7 +599,7 @@ class LinearGaussianStateSpace(PyTreeNode):
         if self.cross_covariance is not None:
             # The endpoints depend only on marginal Q, but still require a valid model.
             status = self._prepare(array_namespace(h).zeros_like(h[..., 0]), None).status
-        return condition_endpoints(
+        result = condition_endpoints(
             f,
             q,
             self.initial_mean,
@@ -615,6 +615,7 @@ class LinearGaussianStateSpace(PyTreeNode):
             rules=self.rules,
             verify_residuals=self.verify_residuals,
         )
+        return self._checked_derivatives(result, (start, end, start_noise, end_noise))
 
     @domain_function
     def sample(
