@@ -1,7 +1,6 @@
 """The mathematics that derivatives and tangents share: the variations of determinants,
-traces and diagonals, divided differences for functions of matrices, Ritz directions and
-their separation, and the coefficients of a truncated pseudoinverse. Each is stated once
-and read in either direction."""
+traces and diagonals, divided differences for functions of matrices, and Ritz directions
+with their separation. Each is stated once and read in either direction."""
 
 from dataclasses import replace
 from functools import reduce
@@ -18,20 +17,16 @@ from ..operators import (
     Identity,
     Inverse,
     Kronecker,
-    NullSpace,
-    Pseudoinverse,
     Toeplitz,
     ToeplitzLevinson,
     Triangular,
     diag,
     inv,
     kron,
-    operators_in,
     same,
 )
 from ..queries import (
     DiagonalEntries,
-    LeastSquares,
     SingularValues,
     Trace,
     apply,
@@ -106,23 +101,6 @@ def _least_squares_projection_check(query):
     # A deficient projector has Frobenius distance at least one from identity.
     # Leave a margin for rounding and errors in an iterative fit.
     return require(kernels.sum(errors) < 0.25)
-
-
-def require_apply(a):
-    """Nested exact spectral inverses compose; cutoffs need their own application rule."""
-    if any(
-        isinstance(part, (Pseudoinverse, NullSpace)) and part.rtol is not None
-        for part in operators_in(a)
-    ):
-        raise Unsupported(
-            "differentiate a truncated pseudoinverse or null-space projector in its own Apply"
-        )
-
-
-def projection_fit(a, vector):
-    """A⁺ A b as a least-squares problem, with the projector's rank or cutoff."""
-    rhs = ask(apply(a.operand, vector), per_column=True)
-    return LeastSquares(operator=a.operand, vector=rhs, rtol=a.rtol, rank=a.rank)
 
 
 def jacobi_variation(query, operator):
@@ -218,13 +196,6 @@ def inverse_probe_solutions(query):
         return None
     probes = sign_probes(query.operator, query.key, method.num_probes)
     return probes, ask(apply(query.operator, probes, method=method.inner_method))
-
-
-def projected_column(left, operator, right, index):
-    """Lᴴ A R eⱼ, the j-th column of the projection of A, from products with A alone."""
-    unit = kernels.one_hot(index, n=right.shape[1], dtype=working_precision(operator))
-    column = ask(apply(right, unit))
-    return ask(apply(left.H, ask(apply(operator, column))))
 
 
 def eigenvalue_variation(fixed, value, k, which, *, original):
@@ -332,35 +303,6 @@ def ritz_directions(query, held):
         singular = kernels.sqrt(kernels.where(positive, theta[:k], 1))
         left = ask(apply(query.operator, right)) / singular[None, :]
     return left, right, require(valid)
-
-
-def truncation(sigma, rtol, dimension):
-    """Which singular values the truncation at rtol keeps, their reciprocals, and
-    UNRESOLVED when a singular value is within rounding of the cutoff."""
-    keep = spectral.kept_singular_values(sigma, rtol)
-    reciprocal = kernels.where(keep, 1 / kernels.where(keep, sigma, 1), 0)
-    scale = kernels.max(sigma) if int(sigma.shape[0]) else 0
-    threshold = rtol * scale
-    gap = gap_tolerance(dimension, sigma.dtype) * scale
-    separated = require(kernels.all(kernels.gt(kernels.abs(sigma - threshold), gap)))
-    return keep, reciprocal, separated
-
-
-def truncated_coefficients(sigma, keep, reciprocal, s, active, h):
-    """The coefficients of the projected variation and of its adjoint in the derivative
-    of the truncated pseudoinverse (Golub and Pereyra; Noferini)."""
-    # Within the kept space the inverse differentiates as −A⁺ E A⁺. Between
-    # kept and dropped spaces the coefficients depend on 1/(σ_kept² − σ_dropped²).
-    both = keep & active
-    mixed = kernels.ne(keep, active)
-    larger = kernels.where(keep, sigma, s)
-    smaller = kernels.where(keep, s, sigma)
-    ratio = smaller / kernels.where(mixed, larger, 1)
-    inverse = kernels.where(keep, reciprocal, h)
-    denominator = kernels.where(mixed, (1 - ratio) * (1 + ratio), 1)
-    direct = kernels.where(mixed, inverse * inverse / denominator, 0)
-    adjoint = kernels.where(both, -reciprocal * h, direct * ratio)
-    return direct, adjoint
 
 
 def divided_differences(function, values, f, lam, f_lam):

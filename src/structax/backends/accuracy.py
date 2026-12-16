@@ -41,6 +41,11 @@ def stored_norm_lower_bound(k, magnitude, peak, rank_bound, dtype):
     return k.where(normal, result, peak)
 
 
+def spectral_gap(n: int, precision: np.finfo) -> float:
+    """Relative separation used both in operator simplification and at execution."""
+    return float(8.0 * int(n) * precision.eps)
+
+
 class Accuracy:
     """Bind per-column checks to symbolic kernels or one native operation table."""
 
@@ -82,7 +87,7 @@ class Accuracy:
         individual directions may be ambiguous. This is no conditioning
         guarantee for nonnormal spectra.
         """
-        return self._roundoff(n, dtype)
+        return spectral_gap(n, self._precision(dtype))
 
     def midpoint_tolerance(
         self,

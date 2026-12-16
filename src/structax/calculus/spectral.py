@@ -4,7 +4,7 @@ from functools import reduce
 from typing import Any
 
 from .. import kernels
-from ..checks import pivot_tolerance
+from ..checks import gap_tolerance, pivot_tolerance
 from ..errors import Unsupported
 from ..ir import require, verify_promise
 from ..operators import (
@@ -66,6 +66,19 @@ def kept_singular_values(values, rtol):
     if rtol is None or not int(values.shape[0]):
         return magnitude > 0
     return magnitude > rtol * kernels.max(magnitude)
+
+
+def cutoff_status(a, values, rtol):
+    """Require separation in units of σ_max, including any implicit zero modes."""
+    if not int(values.shape[0]):
+        return require(kernels.constant(value=not min(map(int, a.shape)), dtype="bool"))
+    scale = kernels.max(values)
+    normalized = values / kernels.where(scale > 0, scale, 1)
+    gap = gap_tolerance(max(a.shape, key=int), values.dtype)
+    valid = (scale > 0) & kernels.all(kernels.abs(normalized - rtol) > gap)
+    if int(values.shape[0]) < min(map(int, a.shape)) and rtol <= gap:
+        valid = kernels.constant(value=False, dtype="bool")
+    return require(valid)
 
 
 def resolved_singular_values(a, values):
