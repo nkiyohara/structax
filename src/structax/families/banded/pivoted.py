@@ -30,7 +30,6 @@ import numpy as np
 
 from ... import kernels as k
 from ...backends import canonical_dtype
-from ...kernels.control import scan
 from ...kernels.scans import semiseparable_scan
 
 
@@ -48,41 +47,41 @@ def band_rows(bands, lower, upper):
     return k.transpose(k.concatenate(tuple(rows)))
 
 
-def _factor_rows(a, lower):
+def _factor_rows(a, lower, ops=k):
     """The rows of U from the diagonal, the multipliers and the swap of each step."""
     n, span = int(a.shape[0]), a.lower + a.upper
-    zero = k.zeros((1, n), dtype=a.factors.dtype, like=a.factors)
+    zero = ops.zeros((1, n), dtype=a.factors.dtype, like=a.factors)
 
     def row(index, start, stop):
         if start >= stop:
             return zero
-        return k.pad(a.factors[index, start:stop], after=n - stop + start)[None]
+        return ops.pad(a.factors[index, start:stop], after=n - stop + start)[None]
 
     upper = [row(span - d, d, n) for d in range(span + 1)]
     upper += [zero] * (lower - a.lower)
     multipliers = [row(span + q, 0, n - q) for q in range(1, a.lower + 1)]
     multipliers += [zero] * (lower - a.lower)
-    swaps = a.pivots - k.astype(k.arange(a.pivots, n=n), dtype=a.pivots.dtype)
-    upper, multipliers = (k.transpose(k.concatenate(tuple(x))) for x in (upper, multipliers))
+    swaps = a.pivots - ops.astype(ops.arange(a.pivots, n=n), dtype=a.pivots.dtype)
+    upper, multipliers = (ops.transpose(ops.concatenate(tuple(x))) for x in (upper, multipliers))
     return upper, multipliers, swaps
 
 
-def _swap(rows, pivot):
+def _swap(rows, pivot, ops=k):
     """Exchange the first row with the pivot row."""
     n = rows.shape[0]
-    index = k.reshape(k.arange(pivot, n=n), shape=(n,) + (1,) * (len(rows.shape) - 1))
-    chosen = k.gather(rows, pivot)
-    return k.where(k.eq(index, 0), chosen, k.where(k.eq(index, pivot), rows[0], rows))
+    index = ops.reshape(ops.arange(pivot, n=n), shape=(n,) + (1,) * (len(rows.shape) - 1))
+    chosen = ops.gather(rows, pivot)
+    return ops.where(ops.eq(index, 0), chosen, ops.where(ops.eq(index, pivot), rows[0], rows))
 
 
-def _stack(parts):
-    return k.concatenate(tuple(part[None] for part in parts))
+def _stack(parts, ops=k):
+    return ops.concatenate(tuple(part[None] for part in parts))
 
 
-def _swap_second_axis(window, pivot):
+def _swap_second_axis(window, pivot, ops=k):
     """Exchange the first entry of the second axis with the pivot entry."""
-    rows = _swap(k.moveaxis(window, source=1, destination=0), pivot)
-    return k.moveaxis(rows, source=0, destination=1)
+    rows = _swap(ops.moveaxis(window, source=1, destination=0), pivot, ops)
+    return ops.moveaxis(rows, source=0, destination=1)
 
 
 class _Entries:
@@ -118,9 +117,10 @@ class _Jets:
     The matrix of the sweep and its directions are divided by 2^scale.
     """
 
-    def __init__(self, directions, dtype, scale):
+    def __init__(self, directions, dtype, scale, ops=k):
         precision = np.finfo(dtype)
         self.dtype, self.directions, self.scale = precision.dtype, directions, scale
+        self.ops = ops
         # The exponent of a zero in a sum, where it must not be the largest one.
         self.none = -(2**20)
         self.kinds = kinds = 2 if np.dtype(dtype).kind == "c" else 1
@@ -141,88 +141,93 @@ class _Jets:
 
     def scaled(self, x, scale=0):
         """The mantissas and exponents of x/2^scale, for each real and imaginary part."""
-        parts = (k.real(x), k.imag(x)) if self.kinds == 2 else (x,)
-        mantissas, exponents = map(_stack, zip(*map(k.frexp, parts), strict=True))
-        return mantissas, k.astype(exponents - scale, dtype=self.dtype)
+        ops = self.ops
+        parts = (ops.real(x), ops.imag(x)) if self.kinds == 2 else (x,)
+        pairs = zip(*map(ops.frexp, parts), strict=True)
+        mantissas, exponents = (_stack(x, ops) for x in pairs)
+        return mantissas, ops.astype(exponents - scale, dtype=self.dtype)
 
     def constant(self, x):
         """A matrix that does not move, from its entries."""
         return self.fixed(*self.scaled(x))
 
     def fixed(self, mantissa, exponent):
+        ops = self.ops
         after = self.count - self.kinds
-        return k.concatenate((k.pad(mantissa, after=after), k.pad(exponent, after=after)))
+        return ops.concatenate((ops.pad(mantissa, after=after), ops.pad(exponent, after=after)))
 
     def moving(self, x):
         """The components of x along the directions."""
-        fixed = k.zeros((self.kinds, *x.shape[1:]), dtype=self.dtype, like=x)
+        ops = self.ops
+        fixed = ops.zeros((self.kinds, *x.shape[1:]), dtype=self.dtype, like=x)
         moving = (x[start + self.kinds : start + self.count] for start in (0, self.count))
-        return k.concatenate(tuple(part for block in moving for part in (fixed, block)))
+        return ops.concatenate(tuple(part for block in moving for part in (fixed, block)))
 
     def sum(self, mantissa, exponent):
         """The sum over the second axis, relative to its largest term. A zero has exponent 0."""
-        exponent = k.where(k.eq(mantissa, 0), self.none, exponent)
-        largest = k.max(exponent, axis=1)
-        below = k.astype(exponent - largest[:, None], dtype=np.int32)
-        mantissa, exponent = k.frexp(k.sum(k.ldexp(mantissa, below), axis=1))
-        exponent = k.astype(exponent, dtype=self.dtype) + largest
-        return mantissa, k.where(k.eq(mantissa, 0), 0, exponent)
+        ops = self.ops
+        exponent = ops.where(ops.eq(mantissa, 0), self.none, exponent)
+        largest = ops.max(exponent, axis=1)
+        below = ops.astype(exponent - largest[:, None], dtype=np.int32)
+        mantissa, exponent = ops.frexp(ops.sum(ops.ldexp(mantissa, below), axis=1))
+        exponent = ops.astype(exponent, dtype=self.dtype) + largest
+        return mantissa, ops.where(ops.eq(mantissa, 0), 0, exponent)
 
     def product(self, x, y):
         """The matrix product, as one sum over the shared index and the pairs of coefficients."""
-        c = self.count
+        ops, c = self.ops, self.count
 
         def terms(x, index):
-            return k.gather(x, k.constant(x, value=index, dtype=np.int32))
+            return ops.gather(x, ops.constant(x, value=index, dtype=np.int32))
 
         def pairs(x, y):
-            x = k.moveaxis(terms(x, self.left), source=2, destination=1)
+            x = ops.moveaxis(terms(x, self.left), source=2, destination=1)
             return x[:, :, :, None], terms(y, self.right)[:, :, None]
 
         def grouped(x):
-            return k.reshape(x, shape=(c, self.width * x.shape[1], *x.shape[2:]))
+            return ops.reshape(x, shape=(c, self.width * x.shape[1], *x.shape[2:]))
 
         (p, q), (size_p, size_q) = pairs(x[:c], y[:c]), pairs(x[c:], y[c:])
-        signs = k.constant(x, value=self.signs, dtype=self.dtype)[:, None, None, None]
-        return k.concatenate(self.sum(grouped(signs * p * q), grouped(size_p + size_q)))
+        signs = ops.constant(x, value=self.signs, dtype=self.dtype)[:, None, None, None]
+        return ops.concatenate(self.sum(grouped(signs * p * q), grouped(size_p + size_q)))
 
     def subtract(self, x, y):
-        c = self.count
+        ops, c = self.ops, self.count
         pairs = ((x[:c], -y[:c]), (x[c:], y[c:]))
-        pairs = (k.concatenate(tuple(v[:, None] for v in pair), axis=1) for pair in pairs)
-        return k.concatenate(self.sum(*pairs))
+        pairs = (ops.concatenate(tuple(v[:, None] for v in pair), axis=1) for pair in pairs)
+        return ops.concatenate(self.sum(*pairs))
 
     def negative(self, x):
-        return k.concatenate((-x[: self.count], x[self.count :]))
+        return self.ops.concatenate((-x[: self.count], x[self.count :]))
 
     def reciprocal(self, row):
         """1/p for the pivot p, which is the component without directions of the first entry."""
-        c = self.count
+        ops, c = self.ops, self.count
         mantissa, exponent = (x[: self.kinds, :, :1] for x in (row[:c], row[c:]))
         if self.kinds == 1:
             mantissa, exponent = 1 / mantissa, -exponent
         else:
             # p̄/|p|², where the squares of both parts make one sum.
             square, size = self.sum((mantissa * mantissa)[None, :, 0], 2 * exponent[None, :, 0])
-            mantissa = k.concatenate((mantissa[:1], -mantissa[1:])) / square[:, None]
+            mantissa = ops.concatenate((mantissa[:1], -mantissa[1:])) / square[:, None]
             exponent = exponent - size[:, None]
-        mantissa, shift = k.frexp(mantissa)
-        exponent = exponent + k.astype(shift, dtype=self.dtype)
+        mantissa, shift = ops.frexp(mantissa)
+        exponent = exponent + ops.astype(shift, dtype=self.dtype)
         return self.fixed(mantissa, exponent)
 
     def ratio(self, x, pivot):
         """x/p for a pivot p of shape (1, 1), without directions."""
-        c = self.count
+        ops, c = self.ops, self.count
         if self.kinds == 1:
             mantissa, exponent = x[:c] / pivot[:c], x[c:] - pivot[c:]
         else:
             # p̄ x/|p|², where the squares of both parts make one sum.
             p, size = pivot[:c], pivot[c:]
-            x = self.product(k.concatenate((p[:1], -p[1:], size)), x)
+            x = self.product(ops.concatenate((p[:1], -p[1:], size)), x)
             square, size = self.sum((p * p)[None, :, 0], 2 * size[None, :, 0])
             mantissa, exponent = x[:c] / square[:, None], x[c:] - size[:, None]
-        mantissa, shift = k.frexp(mantissa)
-        return k.concatenate((mantissa, exponent + k.astype(shift, dtype=self.dtype)))
+        mantissa, shift = ops.frexp(mantissa)
+        return ops.concatenate((mantissa, exponent + ops.astype(shift, dtype=self.dtype)))
 
     def quotient(self, base, numerator, row):
         """Solve q · pivot = numerator by degree, where `base` is q without the directions.
@@ -240,13 +245,14 @@ class _Jets:
 
     def results(self, x):
         """The plain arrays of all coefficients."""
-        mantissa, exponent = x[: self.count], k.astype(x[self.count :], dtype=np.int32)
+        ops = self.ops
+        mantissa, exponent = x[: self.count], ops.astype(x[self.count :], dtype=np.int32)
         exponent = exponent - self.scale
         if self.kinds == 1:
-            return tuple(k.ldexp(mantissa[i], exponent[i]) for i in range(self.count))
+            return tuple(ops.ldexp(mantissa[i], exponent[i]) for i in range(self.count))
         # An infinite part must not reach the other one through a complex product.
         return tuple(
-            k.ldexp(mantissa[i], exponent[i]) + k.ldexp(1j * mantissa[i + 1], exponent[i + 1])
+            ops.ldexp(mantissa[i], exponent[i]) + ops.ldexp(1j * mantissa[i + 1], exponent[i + 1])
             for i in range(0, self.count, 2)
         )
 
@@ -273,25 +279,27 @@ def band_residual(bands, x, vector):
     return jets.sum(*(k.concatenate(part, axis=1) for part in zip(*terms, strict=True)))
 
 
-def solve_with_exponents(a, mantissa, exponent):
+def solve_with_exponents(a, mantissa, exponent, ops=k):
     """The solutions of A x = `mantissa` · 2^`exponent`, for a `BandedLU` in any orientation.
 
     The right-hand sides have shape (parts, rows, columns), with one part for real values and
     two for complex ones. Every entry of the substitutions carries its own exponent, so an
     entry of x only leaves the range if its value does. The exponent of `a` is not used.
+    A composite kernel passes the routines of its backend as `ops`. PyTorch 2.15 cannot
+    compile the lookup of a declared kernel inside a branch.
     """
     n, lower = int(a.shape[0]), max(a.lower, 1)
-    jets = _Jets(0, a.dtype, 0)
-    upper, multipliers, swaps = _factor_rows(a, lower)
+    jets = _Jets(0, a.dtype, 0, ops)
+    upper, multipliers, swaps = _factor_rows(a, lower, ops)
     if a.orientation in ("conjugate", "adjoint"):
-        upper, multipliers = k.conj(upper), k.conj(multipliers)
-    mantissa, size = k.frexp(mantissa)
-    exponent = k.astype(size + exponent, dtype=jets.dtype)
-    rhs = k.moveaxis(k.concatenate((mantissa, exponent)), source=1, destination=0)
+        upper, multipliers = ops.conj(upper), ops.conj(multipliers)
+    mantissa, size = ops.frexp(mantissa)
+    exponent = ops.astype(size + exponent, dtype=jets.dtype)
+    rhs = ops.moveaxis(ops.concatenate((mantissa, exponent)), source=1, destination=0)
 
     def window(rows):
         shape = (rhs.shape[1], rows, rhs.shape[2])
-        return k.zeros(shape, dtype=jets.dtype, like=rhs)
+        return ops.zeros(shape, dtype=jets.dtype, like=rhs)
 
     def reduced(value, row, others):
         return jets.subtract(value[:, None], jets.product(jets.constant(row[None]), others))
@@ -300,37 +308,37 @@ def solve_with_exponents(a, mantissa, exponent):
         def step(solved, inputs):
             row, value = inputs
             x = jets.ratio(reduced(value, row[1:], solved), jets.constant(row[None, :1]))
-            return k.concatenate((x, solved[:, :-1]), axis=1), x[:, 0]
+            return ops.concatenate((x, solved[:, :-1]), axis=1), x[:, 0]
 
-        return scan(step, window(rows.shape[1] - 1), (rows, rhs), reverse=reverse)[1]
+        return ops.scan(step, window(rows.shape[1] - 1), (rows, rhs), reverse=reverse)[1]
 
     def eliminate(active, inputs):
         pivot, row, incoming = inputs
-        active = _swap_second_axis(active, pivot)
+        active = _swap_second_axis(active, pivot, ops)
         first, rest = active[:, :1], active[:, 1:]
         rest = jets.subtract(rest, jets.product(jets.constant(row[:, None]), first))
-        return k.concatenate((rest, incoming[:, None]), axis=1), first[:, 0]
+        return ops.concatenate((rest, incoming[:, None]), axis=1), first[:, 0]
 
     def undo(ahead, inputs):
         pivot, row, value = inputs
-        block = k.concatenate((reduced(value, row, ahead), ahead), axis=1)
-        block = _swap_second_axis(block, pivot)
+        block = ops.concatenate((reduced(value, row, ahead), ahead), axis=1)
+        block = _swap_second_axis(block, pivot, ops)
         return block[:, :-1], block[:, -1]
 
     if a.orientation in ("plain", "conjugate"):
-        stream = k.pad(rhs, after=lower + 1)
-        active = k.moveaxis(stream[: lower + 1], source=0, destination=1)
-        _, rhs = scan(eliminate, active, (swaps, multipliers, stream[lower + 1 :]))
+        stream = ops.pad(rhs, after=lower + 1)
+        active = ops.moveaxis(stream[: lower + 1], source=0, destination=1)
+        _, rhs = ops.scan(eliminate, active, (swaps, multipliers, stream[lower + 1 :]))
         x = substitute(upper, rhs, reverse=True)
     else:
         # Row i of Uᵀ holds U[i − d, i].
         columns = (
-            k.pad(upper[: max(n - d, 0), d], before=min(d, n)) for d in range(upper.shape[1])
+            ops.pad(upper[: max(n - d, 0), d], before=min(d, n)) for d in range(upper.shape[1])
         )
-        rhs = substitute(k.transpose(_stack(list(columns))), rhs, reverse=False)
-        front, x = scan(undo, window(lower), (swaps, multipliers, rhs), reverse=True)
-        x = k.concatenate((k.moveaxis(front, source=1, destination=0), x))[:n]
-    return jets.results(k.moveaxis(x, source=0, destination=1))[0]
+        rhs = substitute(ops.transpose(_stack(list(columns), ops)), rhs, reverse=False)
+        front, x = ops.scan(undo, window(lower), (swaps, multipliers, rhs), reverse=True)
+        x = ops.concatenate((ops.moveaxis(front, source=1, destination=0), x))[:n]
+    return jets.results(ops.moveaxis(x, source=0, destination=1))[0]
 
 
 def _eliminate_directions(jets, upper, multipliers, swaps, directions):

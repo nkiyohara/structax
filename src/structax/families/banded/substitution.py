@@ -98,7 +98,7 @@ def scaled_band_solve(
     def carried():
         fixed = backend.stop_gradient(vector)
         factors = replace(a, factors=backend.stop_gradient(a.factors))
-        x = solve_with_exponents(factors, split(fixed), exponent)
+        x = solve_with_exponents(factors, split(fixed), exponent, ops)
         # The solve is linear, so its derivative is the plain solve of a direction.
         return ops.where(kept, value, x + substituted(vector - fixed)[1])
 
