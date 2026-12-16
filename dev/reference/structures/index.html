@@ -4669,7 +4669,12 @@ node and the same number of columns.</p>
         <p>A hierarchically off-diagonal low-rank (HODLR) matrix.</p>
 <p>For leaves of bounded size and off-diagonal rank r, a positive definite HODLR
 matrix is solved and its log determinant found by a hierarchical Cholesky
-factorization in O(n r² log² n), never the n³ of a dense one.</p>
+factorization in O(n r² log² n), never the n³ of a dense one. Any other HODLR
+matrix is eliminated at the same order by a two-sided Woodbury recursion. It
+requires every diagonal leaf and every sibling core to be invertible, and
+reports <code>UNRESOLVED</code> otherwise. When <code>Limits.max_dense_entries</code> allows the whole
+matrix to be formed, a pivoted dense LU is used, which needs neither. That route
+does not estimate conditioning, so only an exactly singular pivot is certain to fail.</p>
 <p>The diagonal leaves come first, then the levels in leaf-to-root order. Each
 sibling entry is a pair U_left, V_right for the upper block U_left V_rightᴴ.
 Supply a pair of pairs to store both blocks. An omitted lower block is the
