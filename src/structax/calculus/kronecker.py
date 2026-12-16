@@ -41,3 +41,25 @@ def kron_axes(coefficient):
         if axis is None:
             axes[j] = identity(sizes[j][0], dtype=coefficient.dtype)
     return tuple(axes), tuple(weights), shift, False
+
+
+def aligned_axes(a):
+    """The factors of every term on each square axis of a sum of Kronecker products, with a
+    multiple of the identity as one such term, or `None`."""
+    template = next((term.factors for term in a.terms if isinstance(term, Kronecker)), None)
+    if template is None or any(int(p.shape[0]) != int(p.shape[1]) for p in template):
+        return None
+    terms = []
+    for term in a.terms:
+        if isinstance(term, Identity):
+            parts = tuple(identity(p.shape[0], dtype=term.dtype) for p in template)
+        elif isinstance(term, Kronecker):
+            parts = term.factors
+        else:
+            return None
+        if len(parts) != len(template) or any(
+            p.shape != ref.shape for p, ref in zip(parts, template)
+        ):
+            return None
+        terms.append(parts)
+    return tuple(zip(*terms, strict=True))

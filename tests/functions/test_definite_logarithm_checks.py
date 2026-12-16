@@ -346,6 +346,271 @@ def test_diagonal_axes_that_cancel_are_refused(dtype, function):
     assert_refused(operator, data, UNRESOLVED, VIOLATED, function=function)
 
 
+def partly_opposite_axes(shift, *, axes=2, promised=True):
+    """(M I + F) ⊕ diag(−M, M) + s I has the eigenvalues s ± 1 beside 2 M + s ± 1, so that
+    its largest eigenvalue says nothing about the two that cancel."""
+
+    def operator(data):
+        large, small = data
+        unit = jnp.eye(2, dtype=large.dtype)
+        signs = large * jnp.diag(jnp.asarray([-1, 1], large.dtype))
+        second = stx.dense(signs, stx.hermitian) if promised else stored(signs)
+        zero = (stx.dense(0 * unit, stx.hermitian),) * (axes - 2)
+        total = stx.kron_sum(stx.dense(large * unit + small, stx.hermitian), second, *zero)
+        shifted = total + shift * stx.identity(2**axes, dtype=large.dtype)
+        return stx.assume(shifted, stx.hermitian)
+
+    return operator
+
+
+INVERTING = {
+    "inverse trace": inverse_trace,
+    "inverse diagonal": inverse_diagonal,
+    "logdet": stx.logdet,
+    "solve": lambda a: stx.solve(a, jnp.arange(a.shape[0], dtype=a.dtype)),
+}
+
+
+@pytest.mark.parametrize("shift", [1, 0.5], ids=["singular", "indefinite"])
+@pytest.mark.parametrize("dtype", DTYPES)
+@pytest.mark.parametrize("name", INVERTING)
+def test_one_resolved_eigenvalue_does_not_hide_a_cancelled_one(name, dtype, shift):
+    """The eigenvalue s − 1 is read as s, which is finite for s = 1 and of the other sign for
+    s = 1/2."""
+    data = opposite_data(dtype, TOTAL)
+    for limits in (stx.Limits(max_dense_entries=0), stx.Limits()):
+        assert_refused(
+            partly_opposite_axes(shift),
+            data,
+            UNRESOLVED,
+            function=INVERTING[name],
+            limits=limits,
+        )
+
+
+@pytest.mark.parametrize("shift", [1, 0.5], ids=["singular", "indefinite"])
+@pytest.mark.parametrize("dtype", DTYPES)
+def test_the_sign_of_a_cancelled_eigenvalue_is_refused(dtype, shift):
+    data = opposite_data(dtype, TOTAL)
+    for options in ({}, {"axes": 3}, {"promised": False}):
+        query = stx.slogdet(partly_opposite_axes(shift, **options)(data))
+        for verify in (True, False):
+            refused(stx.results(query, verify_residuals=verify), UNRESOLVED)
+
+
+@pytest.mark.parametrize("name", INVERTING)
+@pytest.mark.parametrize("options", [{"axes": 3}, {"promised": False}], ids=["three axes", "block"])
+def test_cancelled_eigenvalues_are_refused_in_other_axis_forms(name, options):
+    for dtype in (np.float32, np.float64):
+        result = stx.results(
+            INVERTING[name](partly_opposite_axes(1, **options)(opposite_data(dtype, TOTAL)))
+        )
+        refused(result, UNRESOLVED)
+
+
+@pytest.mark.parametrize("name", INVERTING)
+def test_a_cancelled_eigenvalue_has_no_derivative_in_the_shift(name):
+    data = opposite_data(np.float32, TOTAL)
+
+    def value(shift):
+        query = INVERTING[name](partly_opposite_axes(shift)(data))
+        return jnp.sum(stx.compute(query, errors="nan"))
+
+    shift = jnp.asarray(1, jnp.float32)
+    assert np.isnan(jax.jit(value)(shift))
+    assert np.isnan(jax.jit(jax.grad(value))(shift))
+    assert np.isnan(jax.jit(lambda x: jax.jvp(value, (x,), (x,)))(shift)).all()
+
+
+@pytest.mark.parametrize("dtype", DTYPES)
+def test_partly_opposite_axes_keep_resolved_spectra(dtype):
+    """The same axes with M = 64 and s = 1/2 have a negative eigenvalue, which is kept."""
+    data = jnp.asarray(64, dtype), jnp.asarray(rotated(FLIP, dtype))
+    values = np.array([-0.5, 1.5, 127.5, 129.5])
+    rtol = 5000 * np.finfo(dtype).eps
+    for options in ({}, {"promised": False}):
+        operator = partly_opposite_axes(0.5, **options)(data)
+        for limits in (stx.Limits(), ROOM):
+            trace = stx.results(inverse_trace(operator), limits=limits)
+            sign = stx.results(stx.slogdet(operator), limits=limits)
+            assert trace.ok and sign.ok
+            np.testing.assert_allclose(trace.value, (1 / values).sum(), rtol=rtol)
+            np.testing.assert_allclose(sign.value[0], -1, rtol=rtol)
+            np.testing.assert_allclose(sign.value[1], np.log(np.abs(values)).sum(), rtol=rtol)
+
+
+@pytest.mark.parametrize("promise", [stx.hermitian, PD])
+@pytest.mark.parametrize("dtype", [np.float32, np.float64])
+@pytest.mark.parametrize("name", INVERTING)
+def test_stored_diagonals_that_cancel_are_refused(name, dtype, promise):
+    """3 + M − M is four in floating point for the first M and three for the second."""
+
+    def operator(data):
+        entries, size = data
+        terms = stx.diag(entries) + stx.diag(jnp.full(2, size)) + stx.diag(jnp.full(2, -size))
+        return stx.assume(terms, promise)
+
+    entries = jnp.asarray([3, 5], dtype)
+    data = entries, opposite_data(dtype, (25, 54))[0]
+    assert_refused(operator, data, UNRESOLVED, function=INVERTING[name])
+    assert stx.results(INVERTING[name](operator((entries, jnp.asarray(64, dtype))))).ok
+
+
+# Healthy sums of indefinite or singular matrices.
+
+
+def band(diagonal, offdiagonal):
+    size = len(offdiagonal) + 1
+    return np.diag(np.full(size, diagonal)) + np.diag(offdiagonal, 1) + np.diag(offdiagonal, -1)
+
+
+@pytest.mark.parametrize("dtype", DTYPES)
+def test_one_separated_axis_keeps_an_indefinite_sum_with_zero_diagonal(dtype):
+    """The diagonals of the terms cancel and the eigenvalues ±(√65 ± 1) do not."""
+    plus, minus = (rotated(band(main, np.array([4.0, 1, 4])), dtype) for main in (1.0, -1.0))
+    unit = np.eye(3, dtype=dtype)
+    total = stx.kron(definite(unit), stx.dense(plus, stx.hermitian)) + stx.kron(
+        stx.dense(unit, stx.hermitian), stx.dense(minus, stx.hermitian)
+    )
+    operator = stx.assume(total, stx.hermitian)
+    query = stx.solve(operator, np.ones(12, dtype))
+    plan = stx.plan(query, limits=stx.Limits(max_dense_entries=64))
+    assert "separate_one_axis" in {rule.name for rule in plan.rules_used}
+    expected = np.linalg.solve(np.kron(unit, plus + minus), np.ones(12, dtype))
+    for verify in (True, False):
+        limits = stx.Limits(max_dense_entries=64)
+        result = stx.results(query, limits=limits, verify_residuals=verify)
+        assert result.ok
+        np.testing.assert_allclose(result.value, expected, atol=100 * np.finfo(dtype).eps)
+
+
+@pytest.mark.parametrize("dtype", [np.float32, np.float64])
+@pytest.mark.parametrize("room", [16, 4096])
+def test_an_indefinite_sum_with_zero_diagonal_keeps_its_inverse(dtype, room):
+    """I ⊕ tridiag(4, −1, 4) is I ⊗ tridiag(4, 0, 4), whose inverse has a zero diagonal."""
+    bands = tuple(np.full(size, entry, dtype) for size, entry in ((5, 4), (6, -1), (5, 4)))
+    axis = stx.banded(bands, (-1, 0, 1), stx.hermitian)
+    first = stx.dense(np.eye(4, dtype=dtype), stx.hermitian)
+    total = stx.kron(first, stx.identity(6, dtype=dtype)) + stx.kron(
+        stx.identity(4, dtype=dtype), axis
+    )
+    operator = stx.assume(total, stx.hermitian)
+    for function in (inverse_trace, inverse_diagonal):
+        result = stx.results(function(operator), limits=stx.Limits(max_dense_entries=room))
+        assert result.ok
+        np.testing.assert_allclose(result.value, 0, atol=200 * np.finfo(dtype).eps)
+
+
+def opposite_band(shift, dtype, size, *, axis=6):
+    """diag(−M, M) ⊕ tridiag(1, M, 1) + s I, whose second axis is not decomposed here."""
+    bands = tuple(np.full(axis - abs(k), size if k == 0 else 1, dtype) for k in (-1, 0, 1))
+    total = stx.kron_sum(
+        stx.dense(np.diag([-size, size]).astype(dtype), stx.hermitian),
+        stx.banded(bands, (-1, 0, 1), stx.hermitian),
+    )
+    return stx.assume(total + shift * stx.identity(2 * axis, dtype=dtype), stx.hermitian)
+
+
+@pytest.mark.parametrize("name", ["inverse trace", "inverse diagonal", "solve"])
+@pytest.mark.parametrize("room", [0, 16, None])
+def test_cancelled_rows_are_refused_without_the_spectrum_of_an_axis(name, room):
+    """The shift is lost beside M, and the block tridiag(1, 0, 1) is invertible."""
+    limits = stx.Limits() if room is None else stx.Limits(max_dense_entries=room)
+    for dtype, exponent in ((np.float32, 27), (np.float64, 56)):
+        query = INVERTING[name](opposite_band(1.75, dtype, 2.0**exponent))
+        for verify in (True, False):
+            refused(stx.results(query, limits=limits, verify_residuals=verify), UNRESOLVED)
+
+
+@pytest.mark.parametrize("dtype", [np.float32, np.float64])
+def test_large_indefinite_sums_with_a_banded_axis_stay_resolved(dtype):
+    main = 2 * np.eye(300) - np.eye(300, k=1) - np.eye(300, k=-1)
+    bands = tuple(np.diagonal(main, k).astype(dtype) for k in (-1, 0, 1))
+    other = np.linspace(-9, 9, 8)
+    total = stx.kron_sum(
+        stx.dense(np.diag(other).astype(dtype), stx.hermitian),
+        stx.banded(bands, (-1, 0, 1), stx.hermitian),
+    )
+    operator = stx.assume(total + 0.125 * stx.identity(2400, dtype=dtype), stx.hermitian)
+    expected = (1 / (np.add.outer(other, np.linalg.eigvalsh(main)) + 0.125)).sum()
+    for function in (inverse_trace, lambda a: stx.diagonal(stx.inv(a))):
+        result = stx.results(function(operator))
+        assert result.ok
+        rtol = 1e-2 if dtype is np.float32 else 1e-9
+        np.testing.assert_allclose(np.sum(result.value), expected, rtol=rtol)
+
+
+def test_an_indefinite_sum_with_a_banded_axis_is_differentiated_under_jit():
+    """The vectors that stand for an unknown spectrum are constants of the program."""
+    bands = (np.full(5, 4.0), np.full(6, -1.0), np.full(5, 4.0))
+
+    def value(bands):
+        axis = stx.banded(bands, (-1, 0, 1), stx.hermitian)
+        total = stx.kron_sum(stx.dense(np.eye(4), stx.hermitian), axis)
+        operator = stx.assume(total, stx.hermitian)
+        return jnp.sum(stx.compute(stx.solve(operator, jnp.arange(24.0))))
+
+    def dense_value(bands):
+        lower, main, upper = bands
+        axis = jnp.diag(lower, -1) + jnp.diag(main) + jnp.diag(upper, 1)
+        return jnp.sum(jnp.linalg.solve(jnp.kron(jnp.eye(4), axis + jnp.eye(6)), jnp.arange(24.0)))
+
+    bands = tuple(map(jnp.asarray, bands))
+    # Only the part of the derivative on Hermitian bands is defined.
+    tangent = (jnp.ones(5), jnp.arange(6.0), jnp.ones(5))
+    found = jax.jit(lambda t: jax.jvp(value, (bands,), (t,)))(tangent)
+    np.testing.assert_allclose(found, jax.jvp(dense_value, (bands,), (tangent,)), rtol=1e-10)
+
+
+def test_the_least_precise_axis_decides_what_cancels():
+    """The shift is kept in double precision and the axes are decomposed in single."""
+    data = opposite_data(np.float32, TOTAL)
+    operator = partly_opposite_axes(np.float64(0.5))(data)
+    assert operator.dtype == np.float64
+    for function in INVERTING.values():
+        refused(stx.results(function(operator)), UNRESOLVED)
+
+
+@pytest.mark.parametrize("dtype", [np.float32, np.float64])
+def test_a_root_keeps_exact_zeros_of_a_sum(dtype):
+    """1 − 1 is exact, so the zero eigenvalue of a semidefinite sum is known."""
+    entries = stx.diag(np.array([1, 2], dtype))
+    unit = stx.identity(2, dtype=dtype)
+    sums = {
+        "shift": (entries - unit, [0, 1]),
+        "axes": (stx.kron_sum(entries, stx.diag(np.array([-1, -1], dtype))), [0, 0, 1, 1]),
+    }
+    for total, expected in sums.values():
+        root = stx.sqrtm(stx.assume(total, stx.positive_semidefinite))
+        for query in (stx.diagonal(root), root @ np.ones(len(expected), dtype)):
+            result = stx.results(query)
+            assert result.ok
+            np.testing.assert_array_equal(result.value, expected)
+
+
+@pytest.mark.parametrize("promise", [stx.hermitian, stx.positive_semidefinite])
+def test_a_root_refuses_a_zero_that_replaces_lost_digits(promise):
+    """(1 + M) − M is zero in floating point, and its root would lose an eigenvalue of one."""
+    for dtype, exponent in ((np.float32, 27), (np.float64, 56)):
+        size = np.full(2, 2.0**exponent, dtype)
+        for total in (
+            stx.diag(np.ones(2, dtype)) + stx.diag(size) + stx.diag(-size),
+            stx.kron_sum(stx.diag(np.ones(2, dtype)), stx.diag(size))
+            - 2.0**exponent * stx.identity(4, dtype=dtype),
+        ):
+            result = stx.results(stx.diagonal(stx.sqrtm(stx.assume(total, promise))))
+            refused(result, UNRESOLVED)
+
+
+@pytest.mark.parametrize("room", [4, 4096])
+def test_the_root_of_a_zero_kronecker_sum_is_zero(room):
+    zero, unit = stx.dense(np.zeros((2, 2)), stx.hermitian), stx.identity(2)
+    total = stx.assume(stx.kron(zero, unit) + stx.kron(unit, zero), stx.hermitian)
+    result = stx.results(stx.sqrtm(total) @ np.ones(4), limits=stx.Limits(max_dense_entries=room))
+    assert result.ok
+    np.testing.assert_array_equal(result.value, 0)
+
+
 @pytest.mark.parametrize("dtype", DTYPES)
 @pytest.mark.parametrize("size", [0, 64])
 def test_shifted_kronecker_sums_keep_resolved_spectra(dtype, size):

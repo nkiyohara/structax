@@ -11,6 +11,7 @@ from functools import reduce
 from typing import Any
 
 from .. import kernels
+from ..calculus.cancellation import resolved_form
 from ..calculus.schur_values import magnitude_order
 from ..calculus.spectral import (
     Array,
@@ -290,11 +291,9 @@ def eigen_inverse(a: Inverse, forms: Any) -> Operator:
     values = ask(diagonal(middle))
     valid = kernels.isfinite(values) & kernels.ne(values, 0)
     reciprocal = 1 / kernels.where(valid, values, 1)
-    return (
-        basis
-        @ diag(guard(reciprocal, require(kernels.all(valid & kernels.isfinite(reciprocal)))))
-        @ inv(basis)
-    )
+    finite = require(kernels.all(valid & kernels.isfinite(reciprocal)))
+    statuses = finite, *resolved_form(a.operand, forms[0])
+    return basis @ diag(guard(reciprocal, *statuses)) @ inv(basis)
 
 
 @factorization(

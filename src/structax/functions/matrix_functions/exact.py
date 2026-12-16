@@ -4,7 +4,7 @@ from typing import Any
 
 from ... import kernels
 from ...backends import working_dtype
-from ...calculus.cancellation import resolved_diagonal, term_scale
+from ...calculus.cancellation import resolved_entries, sums_within, term_scale
 from ...calculus.closure_parts import hermitian_leaves
 from ...calculus.symmetry import hermitian_evidence
 from ...checks import pivot_tolerance, structure_tolerance
@@ -80,25 +80,11 @@ def _resolved_spectra(a, values):
     return found
 
 
-def _cancelled_sums(a):
-    """The sums whose spectra make up that of A."""
-    if isinstance(a, Factored):
-        return _cancelled_sums(a.operator)
-    if isinstance(a, Inverse):
-        return _cancelled_sums(a.operand)
-    if isinstance(a, (Kronecker, BlockDiagonal)):
-        parts = a.factors if isinstance(a, Kronecker) else a.blocks
-        return [found for part in parts for found in _cancelled_sums(part)]
-    if not isinstance(a, Sum) or not int(a.shape[0]):
-        return []
-    return [a] if len(a.terms) > 1 else _cancelled_sums(a.terms[0])
-
-
 def _resolved_sums(a, function):
     """Whether the spectrum of each sum in A exceeds the rounding error of its terms before
     they cancel. A logarithm or a negative power needs this of the smallest eigenvalue. A
     root has no correct digits if not even the largest eigenvalue does, nor has any function
-    of a matrix that is promised to be definite."""
+    of a matrix that is promised to be definite. The root of a zero eigenvalue is zero."""
     smallest = function.name == "logm" or (
         function.name == "fractional_matrix_power" and function.exponent < 0
     )
@@ -106,13 +92,17 @@ def _resolved_sums(a, function):
     if not (smallest or definite or _domain(function) in ("positive", "nonnegative", "nonzero")):
         return []
     found = []
-    for part in _cancelled_sums(a):
+    for part in sums_within(a):
         if factored_forms.diagonal_expression(part):
-            found.append(resolved_diagonal(part))
+            found.append(resolved_entries(part, signs=smallest or definite))
             continue
         values = kernels.abs(ask(eigvals(part)))
         floor = pivot_tolerance(int(part.shape[0]), values.dtype) * term_scale(part)
-        found.append(kernels.all(values > floor) if smallest else kernels.max(values) > floor)
+        if smallest:
+            found.append(kernels.all(values > floor))
+        else:
+            largest = kernels.max(values)
+            found.append(largest > floor if definite else largest >= floor)
     return found
 
 
