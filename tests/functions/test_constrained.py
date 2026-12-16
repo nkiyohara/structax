@@ -562,6 +562,93 @@ def test_incompatible_values_have_no_derivative(dtype, verify, jit):
     assert_every_derivative_fails(value, point, jit=jit)
 
 
+def row_constraint(entries, form):
+    """One constraint matrix with its entries stored, or as a structured operator."""
+    c = stx.dense(jnp.asarray(entries))
+    if form == "dense":
+        return c
+    if form == "product":
+        return stx.dense(jnp.eye(len(entries), dtype=entries.dtype)) @ c
+    return stx.block([[stx.dense(jnp.asarray(part)) for part in np.split(entries, 2, axis=1)]])
+
+
+def answered(queries, verify, jit):
+    """Statuses and values, from an eager or a compiled call."""
+
+    def run():
+        answers = stx.results(queries(), verify_residuals=verify)
+        return [(answer.status, answer.value) for answer in answers]
+
+    return (jax.jit(run) if jit else run)()
+
+
+@pytest.mark.parametrize("jit", [False, True])
+@pytest.mark.parametrize("verify", [True, False])
+@pytest.mark.parametrize("dtype", DTYPES)
+@pytest.mark.parametrize(
+    ("form", "turned"),
+    [("dense", False), ("block", False), ("dense", True), ("block", True), ("product", True)],
+)
+def test_incompatible_values_are_found_next_to_a_long_row(turned, form, dtype, verify, jit):
+    """The length of one row says nothing about the rounding of two short equal rows."""
+    single = dtype in (np.float32, np.complex64)
+    long = 2.0**16 if single else 2.0**44
+    frame = np.eye(4)
+    if turned:
+        # Every point that meets the long row is rounded in the direction of the others.
+        frame = np.linalg.qr(normal(np.random.default_rng(14), (4, 4)))[0]
+    entries = (frame[:, [0, 1, 1]] * [long, 1, 1]).T.astype(dtype)
+    a, c = stx.dense(jnp.eye(4, dtype=dtype), PSD), row_constraint(entries, form)
+    d = jnp.asarray(np.array([[0, 0, 0, long], [1, 1, 1, 1], [1, 1.0625, 1.015625, 1]], dtype))
+
+    def queries():
+        b = jnp.zeros((4, 4), dtype)
+        return (stx.constrained_solve(a, b, constraints=c, values=d, rank=2),)
+
+    ((status, value),) = answered(queries, verify, jit)
+    assert np.asarray(status).tolist() == [Status.OK, Status.VIOLATED, Status.VIOLATED, Status.OK]
+    assert np.isnan(np.asarray(value)[:, 1:3]).all()
+    exact = np.stack((frame[:, 1], frame[:, 0] + frame[:, 1]), axis=1)
+    tolerance = 100 * np.finfo(dtype).eps
+    np.testing.assert_allclose(np.asarray(value)[:, [0, 3]], exact, atol=tolerance)
+
+
+@pytest.mark.parametrize("jit", [False, True])
+@pytest.mark.parametrize("verify", [True, False])
+@pytest.mark.parametrize("dtype", DTYPES)
+def test_incompatible_values_are_found_next_to_a_large_value(dtype, verify, jit):
+    """One large value neither hides nor causes a difference between two small ones."""
+    large = 2.0**24 if dtype in (np.float32, np.complex64) else 2.0**52
+    c = stx.dense(jnp.asarray(np.eye(4, dtype=dtype)[[0, 1, 1]]))
+    a, b = stx.dense(jnp.eye(4, dtype=dtype), PSD), jnp.zeros((4, 2), dtype)
+    d = jnp.asarray(np.array([[large, large], [1, 1], [1, 1.0625]], dtype))
+
+    def queries():
+        return (stx.constrained_solve(a, b, constraints=c, values=d, rank=2),)
+
+    ((status, value),) = answered(queries, verify, jit)
+    assert np.asarray(status).tolist() == [Status.OK, Status.VIOLATED]
+    np.testing.assert_allclose(np.asarray(value)[:, 0], [large, 1, 0, 0], rtol=1e-6)
+
+
+@pytest.mark.parametrize("jit", [False, True])
+@pytest.mark.parametrize("verify", [True, False])
+@pytest.mark.parametrize("dtype", [np.float32, np.float64])
+@pytest.mark.parametrize("last", [1.0625, 1.015625])
+def test_incompatible_values_next_to_a_long_row_have_no_derivative(last, dtype, verify, jit):
+    long = 2.0**16 if dtype == np.float32 else 2.0**44
+    eye = np.eye(4, dtype=dtype)
+
+    def value(a, c, b, d):
+        a, c = stx.dense(a, PSD), stx.dense(c)
+        query = stx.constrained_solve(a, b, constraints=c, values=d, rank=2)
+        return failed_total(query, verify)
+
+    c = np.array([long, 1, 1], dtype)[:, None] * eye[[0, 1, 1]]
+    point = tuple(map(jnp.asarray, (eye, c, 0 * eye[0], np.array([0, 1, last], dtype))))
+    assert_every_derivative_fails(value, point, jit=jit)
+
+
 @pytest.mark.parametrize("jit", [False, True])
 @pytest.mark.parametrize("verify", [True, False])
 @pytest.mark.parametrize("dtype", DTYPES)
@@ -1012,6 +1099,62 @@ def test_singular_matrix_with_a_stored_corner_fails(case, verify):
     for i in range(3):
         for jit in (False, True):
             assert_every_derivative_fails(functools.partial(value, i=i), point, jit=jit)
+
+
+def singular_update(corner, dtype):
+    """[[A, B], [C, D]] with A singular and a complement that is exactly zero."""
+    if corner == "repeated row":
+        t = 3 if dtype in (np.float32, np.complex64) else 5
+        a = np.array([[t, t, 0], [t, t, 0], [0, 0, 1]])
+        return a, a[:, :1], a[:1], np.array([[t]])
+    a = 2 * np.array([[1, 0, -1], [0, 1, -1], [-1, -1, 2]])
+    return a, a[:, 1:2], a[:1], np.zeros((1, 1))
+
+
+@pytest.mark.parametrize("jit", [False, True])
+@pytest.mark.parametrize("verify", [True, False])
+@pytest.mark.parametrize("dtype", DTYPES)
+@pytest.mark.parametrize("corner", ["repeated row", "zero"])
+def test_rounding_of_a_zero_complement_is_not_a_pivot(corner, dtype, verify, jit):
+    """The largest singular value of a complement that is zero is rounding itself."""
+    parts = singular_update(corner, dtype)
+    matrix = np.block([list(parts[:2]), list(parts[2:])])
+    assert np.linalg.matrix_rank(matrix) == 2 < len(matrix)
+    points = tuple(jnp.asarray(p.astype(dtype)) for p in parts)
+
+    def queries(a, b, c, d):
+        a, b, c, d = stx.dense(a, PSD), stx.dense(b), stx.dense(c), stx.dense(d)
+        k = stx.block([[a, b], [c, d]])
+        return stx.solve(k, jnp.ones(4, dtype)), stx.slogdet(k), stx.logabsdet(k)
+
+    for status, value in answered(lambda: queries(*points), verify, jit):
+        assert np.asarray(status) == Status.UNRESOLVED
+        assert all(np.isnan(np.asarray(part)).all() for part in jax.tree.leaves(value))
+    if np.issubdtype(dtype, np.complexfloating):
+        return
+
+    def value(a, b, c, d, i):
+        answer = stx.compute(queries(a, b, c, d)[i], errors="nan", verify_residuals=verify)
+        return jnp.sum(answer[1] if i == 1 else answer)
+
+    for i in range(3):
+        assert_every_derivative_fails(functools.partial(value, i=i), points, jit=jit)
+
+
+@pytest.mark.parametrize("verify", [True, False])
+@pytest.mark.parametrize("seed", [321, 1098])
+def test_amplified_rounding_of_a_zero_complement_is_not_a_pivot(seed, verify):
+    """An ill-conditioned A amplifies the rounding of a complement that is exactly zero
+    beyond 8 n ε, so the order of the matrix alone does not bound it."""
+    rng, n = np.random.default_rng(seed), 30
+    powers = 2.0 ** -np.linspace(0, rng.integers(0, 11), n - 1).round()
+    factor = rng.integers(-2, 3, (n, n - 1)) * powers
+    # The products of these short integers are exact, so one row of the matrix repeats.
+    a, i = factor @ factor.T, [rng.integers(n)]
+    a, b, c, d = map(jnp.asarray, (a, a[:, i], a[i], a[i][:, i]))
+    k = stx.block([[stx.dense(a, PSD), stx.dense(b)], [stx.dense(c), stx.dense(d)]])
+    queries = stx.solve(k, jnp.ones(n + 1)), stx.slogdet(k), stx.logabsdet(k)
+    assert statuses(queries, verify, stx.Limits()) == [Status.UNRESOLVED] * 3
 
 
 @pytest.mark.parametrize("complex_", [False, True])

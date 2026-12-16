@@ -26,6 +26,7 @@ from ...queries import (
     apply,
     constrained_solve,
     dense_entries,
+    diagonal,
     log_pdet,
     logabsdet,
     logdet,
@@ -124,21 +125,32 @@ def _eliminate(a):
     anchors = kernels.astype(anchors, dtype=dtype)
     right = kernels.concatenate((b, anchors), axis=1)
     left = kernels.concatenate((c, anchors.conj().T))
-    solved = ask(solve(ground, kernels.concatenate((right, left.conj().T), axis=1)))
+    solved = cast(Array, ask(solve(ground, kernels.concatenate((right, left.conj().T), axis=1))))
     zero, eye = kernels.zeros((m, m), dtype=dtype), kernels.eye(n=m, dtype=dtype)
     above, below = (kernels.concatenate(row, axis=1) for row in ((d, zero), (zero, eye)))
     padded = kernels.concatenate((above, below))
     complement = padded - kernels.matmul(left, solved[:, : 2 * m])
 
-    # |vᴴ G⁻¹ u|² ≤ (vᴴ G⁻¹ v) (uᴴ G⁻¹ u) gives the scale at which the entries are rounded.
+    # |vᴴ G⁻¹ u|² ≤ (vᴴ G⁻¹ v) (uᴴ G⁻¹ u) bounds the terms of each entry by one after scaling.
+    # A rounding error δ √(Gᵢᵢ Gⱼⱼ) of G moves an entry by at most δ √(growth · growth).
+    weights = kernels.sqrt(kernels.real(ask(diagonal(ground))))[:, None]
+
     def size(frame, image):
         squares = kernels.real(kernels.sum(kernels.conj(frame) * image, axis=0))
         squares = squares + kernels.abs(kernels.diagonal(padded))
-        return kernels.sqrt(kernels.where(squares > 0, squares, 1))
+        scale = kernels.sqrt(kernels.where(squares > 0, squares, 1))
+        return scale, kernels.sum(kernels.sum_squares(weights * image / scale))
 
-    rows, columns = size(left.conj().T, solved[:, 2 * m :]), size(right, solved[:, : 2 * m])
+    rows, left_growth = size(left.conj().T, solved[:, 2 * m :])
+    columns, right_growth = size(right, solved[:, : 2 * m])
     u, spread, vh = kernels.svd(complement / (rows[:, None] * columns[None, :]))
-    resolved = spread > checks.pivot_tolerance(a.shape[0], spread.dtype) * kernels.max(spread)
+    # A complement that is zero leaves only rounding of those terms, so its own largest
+    # singular value is no scale for the others.
+    terms = checks.pivot_tolerance(a.shape[0], spread.dtype) * kernels.maximum(
+        kernels.max(spread), 1
+    )
+    unit = checks.pivot_tolerance(1, spread.dtype, c=1.0)
+    resolved = spread > terms + unit * kernels.sqrt(left_growth) * kernels.sqrt(right_growth)
     spread = guard(kernels.where(resolved, spread, 1), *statuses, require(kernels.all(resolved)))
     return _Eliminated(ground, solved[:, : 2 * m], left, complement, rows, columns, (u, spread, vh))
 

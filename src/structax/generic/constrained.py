@@ -115,6 +115,10 @@ def _act(a, x):
     return ask(apply(a, x), per_column=True)
 
 
+def _solve(a, b) -> Array:
+    return ask(solve(a, b), per_column=True)
+
+
 def _projector(a):
     """The orthogonal projector onto the kernel of the constraint."""
     return null_space(a.constraints, rank=a.rank)
@@ -154,7 +158,7 @@ def _shifted_form(a):
 
 def _shifted_spectrum(a, form):
     """Eigenvectors and eigenvalues of P A P + γ Q Qᴴ, with the checks of A on ker C."""
-    basis, spectrum = factored_forms.eigen.parts(form)
+    basis, spectrum = cast(tuple, factored_forms.eigen.parts(form))
     values = kernels.real(ask(diagonal(spectrum)))
     floor = checks.pivot_tolerance(a.shape[0], values.dtype) * kernels.max(kernels.abs(values))
     # P A P was formed for its eigenvalues, which do not show a skew part of A.
@@ -229,7 +233,7 @@ def _row_space(a, form):
     _, values, right = singular_parts(form)
     _, statuses = rank_mask(a.constraints, values, None, a.rank)
     order = kernels.flip(kernels.argsort(values))[: a.rank]
-    columns = ask(dense_entries(right)).T
+    columns = cast(Array, ask(dense_entries(right))).T
     q = kernels.gather(columns, order).T
     return guard(kernels.astype(q, dtype=working_precision(a)), *statuses)
 
@@ -261,7 +265,7 @@ def _ground(a, ground, anchors, q, scale, *statuses):
     misses leaves G singular and H equal to I, so `statuses` have to certify G itself.
     """
     r = a.rank
-    both = ask(solve(ground, kernels.concatenate((q, anchors), axis=1)), per_column=True)
+    both = _solve(ground, kernels.concatenate((q, anchors), axis=1))
     solved, anchored = both[:, :r], both[:, r:]
     pivot = kernels.matmul(q.conj().T, solved)
     pivot = assume(dense((pivot + pivot.conj().T) / 2), positive_definite)
@@ -279,7 +283,7 @@ def _ground(a, ground, anchors, q, scale, *statuses):
 
 def _ground_spectrum(a, form, q):
     """Anchor A at the eigenvectors of its r smallest eigenvalues."""
-    basis, spectrum = factored_forms.eigen.parts(form)
+    basis, spectrum = cast(tuple, factored_forms.eigen.parts(form))
     values = kernels.real(ask(diagonal(spectrum)))
     scale = kernels.max(values)
     floor = checks.pivot_tolerance(a.shape[0], values.dtype) * kernels.abs(scale)
@@ -354,8 +358,8 @@ def restricted_inverse_grounded(a: RestrictedInverse, forms, vector):
         return x - kernels.matmul(q, kernels.matmul(q.conj().T, x))
 
     def act(x):
-        base = ask(solve(parts.ground, x), per_column=True)
-        pivot = ask(solve(parts.pivot, kernels.matmul(q.conj().T, base)), per_column=True)
+        base = _solve(parts.ground, x)
+        pivot = _solve(parts.pivot, kernels.matmul(q.conj().T, base))
         base = base - kernels.matmul(parts.solved, pivot)
         small = kernels.matmul(parts.vectors.conj().T, kernels.matmul(parts.correction.conj().T, x))
         small = kernels.matmul(parts.vectors, small / parts.values[:, None])
@@ -445,21 +449,54 @@ def _solve_free(a, b, method):
     return _act(_projector(a), x)
 
 
+def _reaches(a, x, step, d):
+    """Whether C x = d for each column, where `step` is the last correction of x.
+
+    Each row is compared on its own terms Σⱼ |Cᵢⱼ xⱼ| + |dᵢ|, which do not depend on the
+    other rows. A structured C bounds the sum by ‖Cᵢ‖ ‖x‖. A long row also leaves rounding
+    in the others, in proportion to the last correction.
+    """
+    constraints = a.constraints
+    if isinstance(constraints, Dense):
+        entries = kernels.abs(ask(dense_entries(constraints)))
+        terms, moved = (kernels.matmul(entries, kernels.abs(v)) for v in (x, step))
+    else:
+        rows = kernels.sqrt(kernels.abs(ask(diagonal(constraints @ constraints.H))))
+        rows = rows if d.ndim == 1 else rows[:, None]
+        terms, moved = (rows * kernels.sqrt(kernels.sum_squares(v)) for v in (x, step))
+    error = kernels.abs(d - _act(constraints, x))
+    scale = terms + kernels.abs(d) + kernels.max(moved, axis=0)
+    tolerance = checks.relation_tolerance(max(map(int, constraints.shape)), x.dtype)
+    small = kernels.isfinite(scale) & (error <= tolerance * scale)
+    # A value that is not finite has failed an earlier check.
+    return kernels.all(kernels.where(kernels.isfinite(error), small, True), axis=0)
+
+
 def _constrained_point(query):
     a, b, d = query.operator, query.vector, query.values
+    inverse, image, reached = _right_inverse(a), None, []
     if d is None:
-        x, offset, image = _solve_free(a, b, query.method), None, None
+        x = _solve_free(a, b, query.method)
     else:
-        offset = _act(_right_inverse(a), d)
-        image = _act(a.coefficient, offset)
-        x = offset + _solve_free(a, b - image, query.method)
+        x = _act(inverse, d)
+        # Refinement removes the rounding that a long row of C leaves in the others.
+        for _ in range(2):
+            step = _act(inverse, d - _act(a.constraints, x))
+            x = x + step
+        # A large b, and so a large solution, would hide values that C cannot reach.
+        reached.append(_reaches(a, x, step, d))
+        image = _act(a.coefficient, x)
+        x = x + _solve_free(a, b - image, query.method)
     # The free part is orthogonal to range(Cᴴ) only up to its own rounding, which is large
     # when A is close to singular on ker C. The constraint is the exact part of the answer.
     defect = _act(a.constraints, x)
-    x = x + _act(_right_inverse(a), -defect if d is None else d - defect)
+    step = _act(inverse, -defect if d is None else d - defect)
+    x = x + step
+    if d is not None:
+        reached.append(_reaches(a, x, step, d))
     return guard(
         as_original(x, query.output_spec(frozenset())[1]),
-        *_solution_checks(query, x, offset, image),
+        *_solution_checks(query, x, reached, image),
     )
 
 
@@ -488,26 +525,21 @@ def iterative_constrained_solution(query: ConstrainedSolve):
     return _constrained_point(query)
 
 
-def _solution_checks(query, x, offset, image):
+def _solution_checks(query, x, reached, image):
     """Check both block rows of [[A, Cᴴ], [C, 0]] [x; λ] = [b; d] for each column.
 
     The first row holds for some λ exactly when b − A x has no component in ker C. The
-    values d have to lie in range(C), which a redundant constraint does not imply. That
-    is decided by C C⁺ d = d alone, since a large b, and so a large x, would hide it.
+    values d have to lie in range(C), which a redundant constraint does not imply.
+    `reached` says whether C C⁺ d = d and C x = d.
     """
     a, b, d, method = query.operator, query.vector, query.values, query.method
     n, m = int(a.shape[0]), int(a.constraints.shape[0])
     defect = checks.relation_tolerance(max(n, m), x.dtype)
     statuses = []
-    bound = a.constraints.norm_bounds().lower
     if d is not None:
         statuses.append(require(kernels.all(kernels.isfinite(d), axis=0), per_column=True))
         failure = Status.VIOLATED if m > a.rank else Status.UNRESOLVED
-        for point in (offset, x):
-            error = checks.backward_error(_act(a.constraints, point), point, d, bound)
-            # A value that is not finite has failed an earlier check.
-            holds = kernels.where(kernels.isfinite(error), error <= defect, True)
-            statuses.append(require(holds, failure, per_column=True))
+        statuses += (require(holds, failure, per_column=True) for holds in reached)
     if method is None and not current().verify_residuals:
         return statuses
     residual = _act(_projector(a), b - _act(a.coefficient, x))
