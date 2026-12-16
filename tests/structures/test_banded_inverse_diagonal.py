@@ -839,6 +839,74 @@ def test_small_terms_that_almost_cancel_keep_their_difference():
         np.testing.assert_allclose(actual[0], 2.0**-40, rtol=1e-6)
 
 
+SMALL = [(np.float32, -60), (np.complex64, -60), (np.float64, -500), (np.complex128, -500)]
+
+
+def small_cycle(s, dtype, xp=jnp):
+    """The diagonals −1 … 2 of s (I + s E₁₀ + s E₀₂), where U₁₂ = −s³ is below the range."""
+    entries = [s * s, 0], [s] * 3, [0] * 2, [s * s]
+    return [xp.asarray(x, dtype=dtype) for x in entries]
+
+
+@pytest.mark.parametrize("verify_residuals, compiled", [(False, True), (True, True), (True, False)])
+@pytest.mark.parametrize("dtype, power", SMALL)
+def test_a_product_inside_the_factors_of_a_small_band_is_kept(
+    dtype, power, verify_residuals, compiled
+):
+    """(A⁻¹)₁₂ = s is the product of two entries of A over three pivots."""
+    s = 2.0**power
+    lower, *fixed = small_cycle(s, dtype)
+
+    def value(lower, diagonal):
+        inner = stx.inv(stx.banded([lower, diagonal, *fixed[1:]], range(-1, 3)))
+        return stx.compute(stx.diagonal(inner), limits=LIMITS, verify_residuals=verify_residuals)
+
+    def weights(diagonal):
+        seed = jnp.asarray([0, 1, 0], dtype)
+        return jax.vjp(lambda x: value(x, diagonal), lower)[1](seed)[0]
+
+    def derivatives(d):
+        change, moved = jnp.asarray([0, 1], dtype), jnp.asarray([0, s, s], dtype)
+        tangent = jax.jvp(lambda x: value(x, d), (lower,), (change,))[1]
+        return tangent, *jax.jvp(weights, (d,), (moved,))
+
+    actual = (jax.jit(derivatives) if compiled else derivatives)(fixed[0])
+    for x, exact in zip(actual, ([-1, -1, -1], [0, -1], [0, 3]), strict=True):
+        np.testing.assert_array_equal(x, exact)
+
+
+@pytest.mark.parametrize("backend", ["numpy", "jax"])
+@pytest.mark.parametrize("dtype, power", SMALL)
+def test_values_of_a_small_band_keep_a_product_inside_the_factors(backend, dtype, power):
+    s = 2.0**power
+    with stx.use_backend(backend):
+        xp = jnp if backend == "jax" else np
+        a = stx.banded(small_cycle(s, dtype, xp), range(-1, 3))
+        for orientation, column in (("plain", [-1, s, 1 / s]), ("transpose", [0, 0, 1 / s])):
+            oriented = ORIENTATIONS[orientation][0](a)
+            last = xp.asarray([0, 0, 1], dtype=dtype)
+            solve = stx.inv(oriented) @ last
+            assert "solve_banded_lu" in {rule.name for rule in stx.plan(solve).rules_used}
+            actual = stx.compute(solve)
+            np.testing.assert_array_equal(actual, column)
+            assert actual.dtype == dtype
+        above = stx.compute(stx.diagonal(stx.inv(a), 1), limits=LIMITS)
+        np.testing.assert_array_equal(above, [0, s])
+        phase, magnitude = stx.compute(stx.slogdet(a))
+        assert phase == 1
+        np.testing.assert_allclose(magnitude, 3 * power * np.log(2), rtol=1e-6)
+        np.testing.assert_allclose(stx.compute(stx.logabsdet(a)), magnitude, rtol=1e-6)
+
+
+def test_a_large_band_keeps_its_small_entries():
+    """The first entry of the solution is −c b/s², although c/s is below the range."""
+    s, c, b = 2.0**100, 2.0**-40, 2.0**120
+    bands = [jnp.asarray(x, jnp.float32) for x in ([0], [s, s], [c])]
+    a = stx.banded(bands, (-1, 0, 1))
+    actual = stx.compute(stx.inv(a) @ jnp.asarray([0, b], jnp.float32))
+    np.testing.assert_array_equal(actual, [-(2.0**-120), 2.0**20])
+
+
 def loss_pair(offsets, orientation, read, weights):
     """The same real loss through Structax and through a dense inverse."""
     orient, orient_dense = ORIENTATIONS[orientation]
@@ -981,6 +1049,25 @@ def test_torch_keeps_a_derivative_along_a_chain():
         values.backward(torch.tensor([2, 0, 0, 0, 0, 2.0**62], dtype=torch.float32))
     exact = [*(-(2.0 ** (61 - 44 * k)) for k in range(5)), -(2.0**122)]
     np.testing.assert_allclose(d.grad.numpy(), exact, rtol=1e-6, atol=0)
+
+
+@pytest.mark.torch
+@pytest.mark.parametrize("name, power", [("float32", -60), ("float64", -500)])
+def test_torch_keeps_a_product_inside_the_factors_of_a_small_band(name, power):
+    torch = pytest.importorskip("torch")
+    dtype, s = getattr(torch, name), 2.0**power
+    with stx.use_backend("torch"):
+        lower, *fixed = small_cycle(s, dtype, torch)
+
+        def value(lower):
+            inner = stx.inv(stx.banded([lower, *fixed], range(-1, 3)))
+            return stx.compute(stx.diagonal(inner), limits=LIMITS)
+
+        tangent = torch.func.jvp(value, (lower,), (torch.tensor([0, 1], dtype=dtype),))[1]
+        seed = torch.tensor([0, 1, 0], dtype=dtype)
+        (weights,) = torch.func.vjp(value, lower)[1](seed)
+    np.testing.assert_array_equal(tangent, [-1, -1, -1])
+    np.testing.assert_array_equal(weights, [0, -1])
 
 
 @pytest.mark.torch

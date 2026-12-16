@@ -21,7 +21,9 @@ The products of such a sweep may be far smaller or larger than any of its result
 scale of A and of the directions keeps them all in range. Each real or imaginary part
 therefore carries its own exponent through a sweep along a direction. A sum is taken relative
 to its largest term, so it only has the rounding errors of the precision, and a result only
-leaves the range if its own value does.
+leaves the range if its own value does. The factors of A are plain numbers of the working
+precision, so a term of U or of the multipliers that underflows next to the largest entry
+of A is zero here, as it is in a dense factorization.
 """
 
 import numpy as np
@@ -112,11 +114,12 @@ class _Jets:
     A matrix is an array of shape (2 · components, rows, columns). It holds a mantissa and
     then an exponent for each component. The components are the coefficients, where bit r of
     the index stands for direction r, and a complex coefficient takes two of them in a row.
+    The matrix of the sweep and its directions are divided by 2^scale.
     """
 
-    def __init__(self, directions, dtype):
+    def __init__(self, directions, dtype, scale):
         precision = np.finfo(dtype)
-        self.dtype, self.directions = precision.dtype, directions
+        self.dtype, self.directions, self.scale = precision.dtype, directions, scale
         # The exponent of a zero in a sum, where it must not be the largest one.
         self.none = -(2**20)
         self.kinds = kinds = 2 if np.dtype(dtype).kind == "c" else 1
@@ -135,11 +138,11 @@ class _Jets:
         filled = [term for row in terms for term in (*row, *[(0, 0, 0)] * (self.width - len(row)))]
         self.left, self.right, self.signs = zip(*filled, strict=True)
 
-    def scaled(self, x):
-        """The mantissas and exponents of a plain array, for each real and imaginary part."""
+    def scaled(self, x, scale=0):
+        """The mantissas and exponents of x/2^scale, for each real and imaginary part."""
         parts = (k.real(x), k.imag(x)) if self.kinds == 2 else (x,)
         mantissas, exponents = map(_stack, zip(*map(k.frexp, parts), strict=True))
-        return mantissas, k.astype(exponents, dtype=self.dtype)
+        return mantissas, k.astype(exponents - scale, dtype=self.dtype)
 
     def constant(self, x):
         """A matrix that does not move, from its entries."""
@@ -223,6 +226,7 @@ class _Jets:
     def results(self, x):
         """The plain arrays of all coefficients."""
         mantissa, exponent = x[: self.count], k.astype(x[self.count :], dtype=np.int32)
+        exponent = exponent - self.scale
         if self.kinds == 1:
             return tuple(k.ldexp(mantissa[i], exponent[i]) for i in range(self.count))
         # An infinite part must not reach the other one through a complex product.
@@ -242,7 +246,7 @@ def _eliminate_directions(jets, upper, multipliers, swaps, directions):
     still = k.zeros((jets.kinds, n, width), dtype=jets.dtype, like=upper)
     rows = [(still, still)] * 2 ** len(directions)
     for r, direction in enumerate(directions):
-        rows[2**r] = jets.scaled(direction)
+        rows[2**r] = jets.scaled(direction, jets.scale)
     rows = k.concatenate(tuple(part for parts in zip(*rows, strict=True) for part in parts))
     rows = k.pad(k.moveaxis(rows, source=1, destination=0), after=lower + 1)
 
@@ -285,12 +289,12 @@ def inverse_band_rows(a, *directions):
     span = lower + a.upper
     upper, multipliers, swaps = _factor_rows(a, lower)
     if directions:
-        jets = _Jets(len(directions), canonical_dtype(upper))
+        jets = _Jets(len(directions), canonical_dtype(upper), a.exponent)
         padded = [k.transpose(k.pad(k.transpose(d), before=shift)) for d in directions]
         upper, multipliers = _eliminate_directions(jets, upper, multipliers, swaps, padded)
     else:
         _, scale = k.frexp(k.max(k.component_abs(upper)))
-        jets = _Entries(scale)
+        jets = _Entries(scale + a.exponent)
         upper, multipliers = k.ldexp(upper, -scale)[:, None], multipliers[:, None]
 
     def transposed(x):

@@ -1,5 +1,6 @@
 """Direct reductions for banded operators."""
 
+from math import log
 from typing import Any
 
 from ... import kernels
@@ -25,6 +26,7 @@ from ...queries import (
     diagonal,
     logabsdet,
     slogdet,
+    working_precision,
 )
 from ...rules import forms as factored_forms
 from ...rules.core import factorization, reduction
@@ -81,13 +83,19 @@ def banded_cholesky(a: Banded) -> Operator:
 )
 def banded_lu(a: Banded) -> Operator:
     """A banded matrix as its pivoted LU factorization, of bandwidth lower + upper above
-    the diagonal."""
+    the diagonal. A band with small entries is first scaled up by a power of two, which is
+    exact, since a product of them could underflow in U. A large band keeps its scale,
+    where a smaller one could only lose entries."""
     lower, upper = max(0, -min(a.offsets)), max(0, max(a.offsets))
     packed = _pack(a, lower, upper)
+    _, exponent = kernels.frexp(kernels.max(kernels.component_abs(packed)))
+    exponent = kernels.where(kernels.lt(exponent, 0), exponent, 0)
+    packed = kernels.ldexp(packed, -exponent)
     factors, pivots = structured_kernels.banded_lu(packed, lower=lower, upper=upper)
     pivot = factors[lower + upper]
     valid = require(resolved(pivot, kernels.max(kernels.abs(packed))))
-    return BandedLU(guard(factors, valid), pivots, lower, upper, orientation=a.orientation)
+    factors = guard(factors, valid)
+    return BandedLU(factors, pivots, lower, upper, exponent, orientation=a.orientation)
 
 
 def _banded_triangle(a: Inverse) -> bool:
@@ -127,9 +135,19 @@ def _inverse_of_banded_lu(a: Inverse) -> bool:
 def solve_banded_lu(a: Inverse, vector: Array) -> Array:
     """A⁻¹ x from the pivoted banded LU factorization of A, in its orientation."""
     f = a.operand
+    vector = kernels.astype(vector, dtype=working_precision(f, vector))
+    vector = kernels.ldexp(vector, -f.exponent)
     return structured_kernels.banded_lu_solve(
         f.factors, f.pivots, vector, lower=f.lower, upper=f.upper, orientation=f.orientation
     )
+
+
+def _scaled_back(a, magnitude):
+    """Add log |det| of the common scale 2^exponent of the factors."""
+    exponent = a.exponent
+    if not isinstance(exponent, int):
+        exponent = kernels.astype(exponent, dtype=magnitude.dtype)
+    return magnitude + exponent * (int(a.shape[0]) * log(2))
 
 
 @reduction(SLogDet, proof="Structax.Structured.pivoted_banded_lu_det")
@@ -141,13 +159,14 @@ def slogdet_banded_lu(a: BandedLU) -> tuple[Array, Array]:
         phase = kernels.conj(phase)
     swaps = kernels.ne(kernels.arange(n=a.shape[0]), a.pivots)
     parity = kernels.prod(kernels.where(swaps, -1, 1))
-    return phase * kernels.astype(parity, dtype=phase.dtype), magnitude
+    phase = phase * kernels.astype(parity, dtype=phase.dtype)
+    return phase, _scaled_back(a, magnitude)
 
 
 @reduction(LogAbsDet, proof="Structax.Structured.banded_lu_det")
 def logabsdet_banded_lu(a: BandedLU) -> Array:
     """log |det A| is the sum of the logs of the magnitudes of the diagonal of U."""
-    return ask(logabsdet(diag(a.factors[a.lower + a.upper])))
+    return _scaled_back(a, ask(logabsdet(diag(a.factors[a.lower + a.upper]))))
 
 
 @reduction(SLogDet, where=_one_sided, proof="Structax.Structured.banded_triangular_det")

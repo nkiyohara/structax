@@ -789,8 +789,9 @@ class ToeplitzLevinson(Leaf):
 class BandedLU(Leaf):
     """A banded matrix held as its LU factorization with partial pivoting, in LAPACK
     band storage. The factors interleave row swaps and eliminations, which no product
-    of a permutation and banded triangles expresses. It has no `matvec`; it is what the
-    banded LU factorization returns, and is solved with directly."""
+    of a permutation and banded triangles expresses. They are the factors of A/2^exponent,
+    so that products of small entries of A stay in range. It has no `matvec`; it is what
+    the banded LU factorization returns, and is solved with directly."""
 
     _serializable: ClassVar[bool] = True
     fixed_precision = True
@@ -801,6 +802,7 @@ class BandedLU(Leaf):
     pivots: Array
     lower: int = static()
     upper: int = static()
+    exponent: Array | int = 0
 
     @property
     def shape(self):
