@@ -611,6 +611,13 @@ def test_reviewed_emission_paths():
         ("_checked", "_CheckedProgram.__init__", "_certify"),
         # Replays one instance and returns a KernelReplay. It accepts no program.
         ("_dyadic", "DyadicCertificate.replay", "_check"),
+        # Proves the bound for all bits. It reads no SSA, and explain() says so.
+        ("_shifted_cholesky", "CheckedDefiniteSolve"),
+        ("_shifted_cholesky", "CheckedDefiniteSolve.__init__", "_certify"),
+        ("_shifted_cholesky", "CheckedDefiniteSolve.__init__", "_ir_contract"),
+        ("_shifted_cholesky", "_source", "checked"),
+        # The refused tier beyond the size limit. It issues nothing.
+        ("_shifted_cholesky", "LargeDefiniteSolve"),
         ("_ssa", "_term_reader", "_ssa_reader"),
         ("_ssa", "_program_terms", "_term_reader"),
         ("_symbolic", "_SymbolicMatrices.program", "_term_reader"),

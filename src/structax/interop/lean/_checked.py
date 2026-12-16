@@ -447,6 +447,8 @@ class _CheckedExecution:
     _subject: ClassVar[str]
     _guarantee: ClassVar[Guarantee] = Guarantee.EXACT
     _tier: ClassVar[TcbTier] = TcbTier.INDEPENDENTLY_CHECKED
+    # Whether Lean also proves what the program computes. A bound alone can do without it.
+    _agreement: ClassVar[bool] = True
     source: str = field(repr=False)
     _environment: _Environment
     fingerprint: str

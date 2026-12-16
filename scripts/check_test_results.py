@@ -22,6 +22,7 @@ VERIFIED = "tests.architecture.test_verified_planning"
 CHECKED = "tests.architecture.test_checked_solve"
 BOUNDS = "tests.architecture.test_error_bounds"
 DYADIC = "tests.interop.test_dyadic_checker"
+DEFINITE = "tests.interop.test_shifted_cholesky_certificates"
 PRODUCTS = "tests.architecture.test_product_bounds"
 OPERATORS = "tests.architecture.test_operator_laws"
 EXTENSIONS = "tests.architecture.test_out_of_tree_extensions"
@@ -95,6 +96,11 @@ REQUIRED = {
                 "test_compiled_joint_builder_reads_current_defaults",
             )
             for compiler in ("eager", "aot_eager")
+        ),
+        *(
+            (DEFINITE, f"test_a_processor_that_flushes_changes_no_verdict[{kind}-{dtype}]")
+            for kind in ("dense", "banded")
+            for dtype in ("float32", "float64")
         ),
         (PYTREES, "test_registry_order_preserves_mapping_keys_and_independent_slots"),
         (PYTREES, "test_static_fields_stay_out_of_children_and_literal_keys_are_exact[torch]"),
@@ -556,6 +562,110 @@ REQUIRED = {
         (DYADIC, "test_the_kernel_replays_single_precision_and_subnormals"),
         (DYADIC, "test_decoding_and_soundness_examples"),
         (DYADIC, "test_the_dyadic_theorems_use_only_standard_axioms"),
+        *(
+            (DEFINITE, f"{test}[{kind}]")
+            for kind in ("dense", "banded")
+            for test in (
+                "test_a_failed_column_is_not_upgraded_and_does_not_spread",
+                "test_a_kernel_cannot_change_what_its_answer_is_compared_with",
+                "test_a_success_flag_cannot_exchange_columns",
+                "test_an_exact_answer_has_a_zero_error",
+                "test_an_overstated_shift_never_raises_the_margin",
+                "test_lean_accepts_the_bound_of_the_selected_program",
+                "test_request_selects_a_bound_without_exact_agreement",
+                "test_the_residual_of_the_shifted_system_is_no_substitute",
+                "test_zeros_of_opposite_sign_are_symmetric",
+            )
+        ),
+        *(
+            (DEFINITE, f"{test}[{kind}-{case}]")
+            for kind in ("dense", "banded")
+            for test, cases in {
+                "test_a_corrupted_column_is_caught_alone_despite_a_success_flag": (
+                    0.001,
+                    "inf",
+                    "nan",
+                ),
+                "test_a_matrix_that_is_not_finite_fails_every_column": ("nan", "inf"),
+                "test_a_wrong_factor_certifies_nothing_despite_a_success_flag": (
+                    "zero factor",
+                    "factor of the unshifted matrix",
+                    "factor of another matrix",
+                    "negative shift",
+                ),
+                "test_an_asymmetric_matrix_is_refused": (
+                    "visible-float32",
+                    "visible-float64",
+                    "subnormal-float32",
+                    "subnormal-float64",
+                ),
+                "test_both_sides_bracket_the_exact_error": (
+                    "float32-0.5",
+                    "float32-0.001",
+                    "float64-0.5",
+                    "float64-0.001",
+                ),
+                "test_each_call_measures_its_own_inputs": ("a", "b"),
+                "test_extreme_scales_keep_a_positive_margin": (-1060, -400, 400, 1000),
+                "test_no_shift_exists_for_a_matrix_that_is_not_definite": (
+                    "singular",
+                    "indefinite",
+                    "negative",
+                    "zero",
+                    "hidden",
+                ),
+            }.items()
+            for case in cases
+        ),
+        *(
+            (DEFINITE, f"{test}[{case}]")
+            for test, cases in {
+                "test_a_scale_that_claims_too_much_is_rejected": (
+                    "column",
+                    "norm_lower",
+                    "answer lower",
+                    "answer upper",
+                    "rhs lower",
+                    "rhs upper",
+                    "lower",
+                    "upper",
+                ),
+                "test_a_system_beyond_the_limit_has_diagnostic_evidence_only": (
+                    "order",
+                    "products",
+                    "columns",
+                ),
+                "test_lean_rejects_a_statement_without_its_premise": (
+                    "symmetry",
+                    "margin",
+                    "right-hand side",
+                    "width",
+                ),
+                "test_other_queries_have_no_bound": (
+                    "complex",
+                    "mixed",
+                    "no diagonal",
+                    "one side",
+                    "product",
+                    "promise",
+                    "vector",
+                ),
+                "test_the_kernel_agrees_with_every_check_of_one_call": ("float32", "float64"),
+            }.items()
+            for case in cases
+        ),
+        *(
+            (DEFINITE, test)
+            for test in (
+                "test_a_banded_system_is_never_formed",
+                "test_a_changed_program_is_refused",
+                "test_saved_evidence_belongs_to_one_query",
+                "test_the_documented_example_has_a_bound",
+                "test_the_limit_is_exact",
+                "test_the_statement_names_the_slots_of_the_query",
+                "test_witnesses_are_bound_to_their_arrays",
+            )
+        ),
         (VERIFIED, "test_selection_matches_individually_checked_programs[forward]"),
         (VERIFIED, "test_selection_matches_individually_checked_programs[joint]"),
         (VERIFIED, "test_no_acceptable_program_cannot_fall_back"),

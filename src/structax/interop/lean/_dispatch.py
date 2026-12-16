@@ -18,6 +18,7 @@ from ._checked import _CheckedExecution, _CheckedProgram, selected_outputs
 from ._gram import CheckedGramSolve
 from ._guarantees import Guarantee, TcbTier
 from ._kronecker import CheckedKroneckerAction, CheckedKroneckerSolve
+from ._shifted_cholesky import CheckedDefiniteSolve, LargeDefiniteSolve
 from ._woodbury import CheckedWoodburyPair, CheckedWoodburySolve
 
 # Only the two solves with a low-rank update overlap. `covering` then decides by the
@@ -31,6 +32,8 @@ _CHECKERS: tuple[type[_CheckedExecution], ...] = (
     CheckedBlockSolve,
     CheckedKroneckerAction,
     CheckedKroneckerSolve,
+    CheckedDefiniteSolve,
+    LargeDefiniteSolve,
 )
 
 
@@ -164,7 +167,13 @@ def admit(checker: type[_CheckedExecution], outputs: tuple[int, ...], required: 
     if not checker._tier.verified:
         raise Unsupported(
             f"{where} have only {checker._tier} evidence. require={required.value!r} needs "
-            f"{TcbTier.INDEPENDENTLY_CHECKED} or {TcbTier.KERNEL_REPLAYED}"
+            f"{TcbTier.INDEPENDENTLY_CHECKED} or {TcbTier.KERNEL_REPLAYED}. "
+            f"They form {checker._subject}"
+        )
+    if required is Guarantee.EXACT and not checker._agreement:
+        raise Unsupported(
+            f"{where} form {checker._subject}, which has an error bound and no proof of exact "
+            'agreement. Pass require="bound"'
         )
     if required is Guarantee.BOUND and checker._guarantee is not Guarantee.BOUND:
         raise Unsupported(
@@ -225,7 +234,9 @@ def check(
     a positive diagonal plus `low_rank(U)`, where each successful column gets both sides
     of its errors as a `SolveErrors`. Dense actions, a solve with any other low-rank
     update, a low-rank solve with its logdet, a 2 × 2 block solve, and a product or
-    definite solve with a two-term Kronecker pencil have exact agreement only.
+    definite solve with a two-term Kronecker pencil have exact agreement only. A solve
+    with a dense or banded positive definite matrix has an error bound only, up to a fixed
+    size. A larger one has no verified evidence and is refused.
 
     Only `checks="full"` is supported. Fast checks raise `Unsupported`.
 

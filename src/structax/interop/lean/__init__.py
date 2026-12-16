@@ -18,7 +18,8 @@ evidence, each with its own scope.
    a positive diagonal plus `low_rank(U)`, `Checked.run` evaluates, in exact rational
    arithmetic on the inputs and outputs of one call, the premises of an implication that
    Lean proved before execution. It returns a bound for each successful column or product
-   of that call.
+   of that call. A solve with a dense or banded positive definite matrix has such a bound
+   too, in integer arithmetic and without exact agreement.
 
 `check` and `plan` require the third kind unless the caller passes `require="exact"`.
 `Checked.guarantees` says what a checked program can establish, and `VerifiedRun.bounds`
@@ -39,7 +40,7 @@ and satisfies no request of `check` or `plan`.
 `DyadicCertificate` checks bounds on residuals, solution errors and the smallest eigenvalue
 in integer arithmetic on the bits of stored arrays. Lean proves the check sound. For a small
 instance `DyadicCertificate.replay` has the Lean kernel evaluate it again, which gives a
-`KernelReplay`. Both bind no program either.
+`KernelReplay`. One that you build binds no program either.
 
 `check`, `plan`, `Checked`, `VerifiedPlan`, `Enclosure`, `Budget`, `Dyadic`, `DyadicCertificate`,
 `KernelReplay`, the entry points for one kind of query, the typed SSA they check and the

@@ -420,7 +420,7 @@ def test_row_wise_example(lean_library, monkeypatch):
 
 ALGEBRA = tuple(
     f"Structax.ErrorBounds.{module}."
-    for module in ("Composition", "Stability", "TwoSided", "WoodburyCertificate")
+    for module in ("Composition", "ShiftedCholesky", "Stability", "TwoSided", "WoodburyCertificate")
 )
 
 # Each entry pairs an accepted term with one that drops or exchanges a premise.
