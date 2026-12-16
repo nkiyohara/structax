@@ -16,6 +16,7 @@ from structax.interop.lean import (
     TcbTier,
     Verdict,
     _budgets,
+    _enclosures,
 )
 
 F = Fraction
@@ -611,6 +612,36 @@ def test_budgets_do_not_share_evidence():
     second = Budget.diagonal(np.ones(2)).observe(claim)
     _write(claim, "upper", F(9))
     assert (second @ second).error.upper == 3
+
+
+@pytest.mark.parametrize("name", ["singular_lower", "min_singular", "coercivity"])
+def test_writing_into_a_returned_zero_changes_no_other_budget(name):
+    # A zero shared by the module made the last column pass at 1/2. Its error is 1.
+    zero = getattr(Budget.diagonal(np.zeros(1)).stability, name)
+    matrix, rhs, answer = np.diag([1.0, 1024.0]), np.array([2.0, 0.0]), np.array([1.0, 0.0])
+    _write(zero, "_numerator", 1024)
+    try:
+        for budget in (Budget.dense(matrix), Budget.diagonal(np.array([1.0, 1024.0]))):
+            assert budget.stability == StabilityBounds(min_singular=F(1), coercivity=F(1))
+            assert (budget.error.lower, budget.error.upper) == (0, 0)
+        (column,) = Budget.dense(matrix).solve_errors((matrix,), rhs, answer)
+    finally:
+        _write(zero, "_numerator", 0)
+    assert column.forward.upper == 1
+    assert column.forward.decide(F(1, 2)) is Verdict.UNRESOLVED
+
+
+def test_writing_into_the_returned_bounds_does_not_reach_the_evidence():
+    stability = Budget.diagonal(np.array([2.0, 4.0])).stability
+    for name in ("singular_lower", "inverse_upper"):
+        _write(getattr(stability, name), "_numerator", 1024)
+    assert (stability.singular_lower, stability.inverse_upper) == (2, F(1, 2))
+
+
+def test_the_modules_hold_no_shared_fraction():
+    for module in (_budgets, _enclosures):
+        shared = [name for name, value in vars(module).items() if isinstance(value, F)]
+        assert not shared, module.__name__
 
 
 def test_using_a_budget_again_keeps_its_weights_and_errors():
