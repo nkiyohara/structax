@@ -12,6 +12,7 @@ from structax.families.banded.pivoted import inverse_norm
 from structax.ir.program import column_loops
 from structax.kernels import structured
 from structax.operators import BandedLU
+from structax.planner.structure import separate_inputs
 
 jax.config.update("jax_enable_x64", True)
 
@@ -840,6 +841,8 @@ def test_small_terms_that_almost_cancel_keep_their_difference():
 
 
 SMALL = [(np.float32, -60), (np.complex64, -60), (np.float64, -500), (np.complex128, -500)]
+BELOW = [(np.float32, -60), (np.complex64, -60), (np.float64, -510), (np.complex128, -510)]
+LOWEST = [(np.float32, -63), (np.complex64, -63), (np.float64, -511), (np.complex128, -511)]
 
 
 def small_cycle(s, dtype, xp=jnp):
@@ -935,6 +938,18 @@ def test_a_solution_near_the_top_of_the_range_is_finite(
             np.testing.assert_array_equal(value, np.asarray(exact) * 2.0**top)
 
 
+@pytest.mark.parametrize("backend", ["numpy", "jax"])
+@pytest.mark.parametrize("dtype, top", NEAR_THE_TOP)
+def test_a_forward_substitution_past_the_top_of_the_range_is_lowered(dtype, top, backend):
+    """A = 3/2 [1, 1; 1, −1] is not scaled, and its second step doubles the largest entry."""
+    xp = np if backend == "numpy" else jnp
+    with stx.use_backend(backend):
+        b = xp.asarray(np.asarray([1.5, -1.5], dtype) * np.asarray(2.0 ** (top + 1), dtype))
+        answer = stx.results(stx.inv(reflection(dtype, 2, xp)) @ b, limits=LIMITS)
+    assert answer.ok
+    np.testing.assert_array_equal(answer.value, [0, 2.0 ** (top + 1)])
+
+
 @pytest.mark.parametrize("verify_residuals, compiled", [(False, True), (True, True), (True, False)])
 @pytest.mark.parametrize("dtype, power", SMALL)
 def test_a_solve_with_a_small_band_keeps_its_variation(dtype, power, verify_residuals, compiled):
@@ -1019,6 +1034,134 @@ def test_a_large_band_keeps_its_small_entries():
     a = stx.banded(bands, (-1, 0, 1))
     actual = stx.compute(stx.inv(a) @ jnp.asarray([0, b], jnp.float32))
     np.testing.assert_array_equal(actual, [-(2.0**-120), 2.0**20])
+
+
+def lower_coupling(s, dtype, xp=jnp):
+    """s I + s² E₁₀ with b = (s², 0, 1/s), where A⁻¹ b = (s, −s², 1/s²)."""
+    entries = [s * s, 0], [s] * 3, [0, 0]
+    bands = [xp.asarray(x, dtype=dtype) for x in entries]
+    exact = [s, -(s**2), s**-2]
+    return stx.banded(bands, (-1, 0, 1)), xp.asarray([s * s, 0, 1 / s], dtype=dtype), exact
+
+
+@pytest.mark.parametrize("verify_residuals", [False, True])
+@pytest.mark.parametrize("dtype, power", BELOW)
+def test_a_large_entry_of_a_side_keeps_a_product_of_the_small_ones(dtype, power, verify_residuals):
+    """The entry 1/s leaves no room for a scale that keeps the product s² · s² of the others."""
+    options = {"limits": LIMITS, "verify_residuals": verify_residuals}
+
+    def solved(b, a):
+        answer = stx.results(stx.inv(a) @ b, **options)
+        return answer.value, answer.status
+
+    a, b, exact = lower_coupling(2.0**power, dtype)
+    for run in (solved, jax.jit(solved)):
+        value, status = run(b, a)
+        assert status == 0
+        np.testing.assert_array_equal(value, exact)
+
+
+@pytest.mark.parametrize("verify_residuals", [False, True])
+@pytest.mark.parametrize("dtype, power", LOWEST)
+def test_numpy_keeps_a_product_beside_a_large_entry(dtype, power, verify_residuals):
+    with stx.use_backend("numpy"):
+        a, b, exact = lower_coupling(2.0**power, dtype, np)
+        answer = stx.results(stx.inv(a) @ b, limits=LIMITS, verify_residuals=verify_residuals)
+    assert answer.ok and answer.value.dtype == dtype
+    np.testing.assert_array_equal(answer.value, exact)
+
+
+@pytest.mark.parametrize("verify_residuals, compiled", [(False, True), (True, True), (True, False)])
+@pytest.mark.parametrize("dtype, power", SMALL)
+def test_a_large_residual_keeps_a_small_one(dtype, power, verify_residuals, compiled):
+    """dA x has the entries s³ and 1/s, in parts of A that share nothing."""
+    s = 2.0**power
+    lower, d, *upper = small_cycle(s, dtype)
+    lower, d, *upper = (jnp.append(x, e) for x, e in zip((lower, d, *upper), (0, s, 0, 0)))
+    b, move, seed = (jnp.asarray(x, dtype) for x in ([0, 0, s, s], [0, s, 0, 1 / s], [0, 1, 0, 0]))
+
+    def solution(d):
+        a = stx.banded([lower, d, *upper], range(-1, 3))
+        return stx.compute(stx.inv(a) @ b, limits=LIMITS, verify_residuals=verify_residuals)
+
+    def derivatives(d):
+        return jax.jvp(solution, (d,), (move,))[1], jax.vjp(solution, d)[1](seed)[0]
+
+    tangent, weights = (jax.jit(derivatives) if compiled else derivatives)(d)
+    np.testing.assert_array_equal(tangent, [0, -(s**2), 0, -(s**-2)])
+    np.testing.assert_array_equal(weights, [-s, -s, -s, 0])
+    assert jnp.sum(weights * move) == tangent[1]
+
+
+def three_sizes(dtype, power, xp=jnp):
+    """A large solution, a product of two small entries and a small pivot, in one column.
+
+    A is s (3/4 [1, 1; 1, −1] ⊕ ½ C ⊕ p), where s C is `small_cycle`. The scaled right-hand
+    side leaves the range in its first entry, although no entry of the solution does.
+    """
+    s, p, top = 2.0**power, 2.0**-10, np.finfo(dtype).maxexp - 2
+    c, small = s / 2, 2.0 ** (12 - top - power)
+    bands = [
+        [0.75 * s, 0, c * s, 0, 0],
+        [0.75 * s, -0.75 * s, c, c, c, p * s],
+        [0.75 * s, 0, 0, 0, 0],
+        [0, 0, c * s, 0],
+    ]
+    b = [4.5 * s * 2.0**top, 0, 0, 0, c, p * s * small]
+    *bands, b = (xp.asarray(np.asarray(x, dtype)) for x in (*bands, b))
+    return bands, b, np.asarray([3 * 2.0**top] * 2 + [-s, s * s, 1, small])
+
+
+@pytest.mark.parametrize("verify_residuals", [False, True])
+@pytest.mark.parametrize("backend", ["numpy", "jax"])
+@pytest.mark.parametrize("dtype, power", SMALL)
+def test_a_column_beyond_one_scale_is_solved_by_size(dtype, power, backend, verify_residuals):
+    options = {"limits": LIMITS, "verify_residuals": verify_residuals}
+
+    def solved(b):
+        return stx.compute(stx.inv(stx.banded(bands, range(-1, 3))) @ b, **options)
+
+    with stx.use_backend(backend):
+        bands, b, exact = three_sizes(dtype, power, jnp if backend == "jax" else np)
+        for run in [solved] if backend == "numpy" else [solved, jax.jit(solved)]:
+            np.testing.assert_array_equal(run(b), exact)
+
+
+@pytest.mark.parametrize("dtype, power", [(np.float32, -30), (np.float64, -240)])
+def test_a_variation_beyond_one_scale_is_solved_by_size(dtype, power):
+    """db is too large for the scale of the factors, and an entry of dA x is below it."""
+    bands, b, exact = three_sizes(dtype, power)
+    top = np.finfo(dtype).maxexp - 2
+    lower, d, *upper = bands
+    move = jnp.zeros_like(d).at[5].set(2.0 ** (2 * power - 18))
+    change = b.at[5].set(0)
+
+    def solution(d, b):
+        a = stx.banded([lower, d, *upper], range(-1, 3))
+        return stx.compute(stx.inv(a) @ b, limits=LIMITS)
+
+    tangent = jax.jvp(solution, (d, b), (move, change))[1]
+    np.testing.assert_array_equal(tangent, [*exact[:5], -(2.0 ** (4 - top))])
+
+
+@pytest.mark.parametrize("dtype, power", [(np.complex64, -60), (np.complex128, -500)])
+def test_a_large_real_part_keeps_a_small_imaginary_one(dtype, power):
+    """x₂ = −2s x₀, where the parts of x₀ are near the top of the range and near s."""
+    s, top = 2.0**power, np.finfo(dtype).maxexp - 2
+    bands = [2 * s * s], [0.75 * s, 0], [0.75 * s, -0.75 * s, s], [0.75 * s, 0]
+    bands = [jnp.asarray(x, dtype) for x in bands]
+    b = jnp.asarray([4.5 * s * 2.0**top + 1.5j * s * s, 0, 0], dtype)
+    x = 3 * 2.0**top + 1j * s
+    actual = stx.compute(stx.inv(stx.banded(bands, range(-2, 2))) @ b, limits=LIMITS)
+    np.testing.assert_array_equal(actual, [x, x, -2 * s * x])
+
+
+@pytest.mark.parametrize("columns", [3, 5])
+@pytest.mark.parametrize("n", [3, 4])
+def test_the_default_plan_of_a_small_system_keeps_the_band(n, columns):
+    bands = [np.full(n - abs(i), 6 if i == 0 else 1, np.float32) for i in (-1, 0, 1)]
+    plan = stx.plan(stx.inv(stx.banded(bands, (-1, 0, 1))) @ np.ones((n, columns), np.float32))
+    assert "solve_banded_lu" in {rule.name for rule in plan.rules_used}
 
 
 def loss_pair(offsets, orientation, read, weights):
@@ -1219,6 +1362,62 @@ def test_torch_solve_with_a_small_band_keeps_its_variation(dtype, power):
         (weights,) = torch.func.vjp(solution, d)[1](seed)
     np.testing.assert_array_equal(tangent, [0, -(s**2), 0])
     np.testing.assert_array_equal(weights, [-s] * 3)
+
+
+@pytest.mark.torch
+@pytest.mark.parametrize("verify_residuals", [False, True])
+@pytest.mark.parametrize("dtype, power", LOWEST)
+def test_torch_solve_keeps_a_product_beside_a_large_entry(dtype, power, verify_residuals):
+    torch = pytest.importorskip("torch")
+    with stx.use_backend("torch"):
+        a, b, exact = lower_coupling(2.0**power, getattr(torch, np.dtype(dtype).name), torch)
+        answer = stx.results(stx.inv(a) @ b, limits=LIMITS, verify_residuals=verify_residuals)
+    assert answer.ok
+    np.testing.assert_array_equal(answer.value, exact)
+
+
+@pytest.mark.torch
+@pytest.mark.parametrize("dtype, power", LOWEST)
+def test_torch_solves_a_column_by_size_in_every_mode(dtype, power):
+    """Eager, over a mapped axis with an ordinary lane, and compiled."""
+    torch = pytest.importorskip("torch")
+    name = getattr(torch, np.dtype(dtype).name)
+    with stx.use_backend("torch"):
+        bands, b, exact = three_sizes(dtype, power, torch)
+        query = stx.inv(stx.banded(bands, range(-1, 3))) @ b
+        plan = stx.plan(query, limits=LIMITS)
+
+        def solution(b):
+            return stx.compute(stx.inv(stx.banded(bands, range(-1, 3))) @ b, limits=LIMITS)
+
+        small = b * torch.tensor([0, 0, 1, 1, 1, 1], dtype=name)
+        values = torch.func.vmap(solution)(torch.stack((b, small)))
+        _, arrays = separate_inputs(query)
+        (compiled, *_), _ = torch.compile(plan._call, backend="eager", fullgraph=True)(*arrays)
+    np.testing.assert_array_equal(solution(b), exact)
+    np.testing.assert_array_equal(values, [exact, [0, 0, *exact[2:]]])
+    np.testing.assert_array_equal(compiled[0] if isinstance(compiled, tuple) else compiled, exact)
+
+
+@pytest.mark.torch
+@pytest.mark.parametrize("dtype, power", LOWEST)
+def test_torch_solve_keeps_a_small_residual_beside_a_large_one(dtype, power):
+    torch = pytest.importorskip("torch")
+    name, s = getattr(torch, np.dtype(dtype).name), 2.0**power
+    with stx.use_backend("torch"):
+        entries = [s * s, 0, 0], [s] * 4, [0] * 3, [s * s, 0]
+        lower, d, *upper = (torch.tensor(x, dtype=name) for x in entries)
+        sides = [0, 0, s, s], [0, s, 0, 1 / s], [0, 1, 0, 0]
+        b, move, seed = (torch.tensor(x, dtype=name) for x in sides)
+
+        def solution(d):
+            a = stx.banded([lower, d, *upper], range(-1, 3))
+            return stx.compute(stx.inv(a) @ b, limits=LIMITS)
+
+        tangent = torch.func.jvp(solution, (d,), (move,))[1]
+        (weights,) = torch.func.vjp(solution, d)[1](seed)
+    np.testing.assert_array_equal(tangent, [0, -(s**2), 0, -(s**-2)])
+    np.testing.assert_array_equal(weights, [-s, -s, -s, 0])
 
 
 @pytest.mark.torch

@@ -60,7 +60,7 @@ from ...rules import forms
 from ...rules.core import Pullback, derivative, factorization, properties_of, reduction, tangent
 from . import selected
 from .algebra import banded_expression
-from .direct import inverted_banded_lu, solve_shift, solve_shifted, stored_offset
+from .direct import inverted_banded_lu, solve_saved, stored_offset
 from .pivoted import band_residual, band_rows, inverse_band_rows
 
 _CYCLIC = (
@@ -384,20 +384,16 @@ def _solve_change(a, bands, x, vector):
     """A⁻¹ (`vector` − dA x) for the diagonals of dA and the saved factor `a` of A.
 
     An entry of dA x can be below the range when its image under A⁻¹ is not. It is formed
-    with its own exponent, and each column reaches the solve at a scale that keeps it.
+    with its own exponent, which the solve takes along.
     """
     columns = x if len(x.shape) == 2 else x[:, None]
     mantissa, exponent = band_residual(bands, columns, k.reshape(vector, shape=columns.shape))
-    used = k.isfinite(mantissa) & k.ne(mantissa, 0)
-    # Entries that are zero or not finite do not restrict the scale.
-    limit = 2**20
+    if mantissa.shape[0] == 1:
+        residual = mantissa[0]
+    else:
+        residual = mantissa[0] + 1j * mantissa[1]
     exponent = k.astype(exponent, dtype=np.int32)
-    largest = k.max(k.where(used, exponent, -limit), axis=(0, 1))
-    smallest = -k.max(k.where(used, -exponent, -limit), axis=(0, 1))
-    shift = solve_shift(a, columns.dtype, largest, smallest)
-    parts = k.ldexp(mantissa, exponent + shift)
-    residual = parts[0] if parts.shape[0] == 1 else parts[0] + 1j * parts[1]
-    return k.reshape(solve_shifted(a, residual, shift), shape=x.shape)
+    return k.reshape(solve_saved(a, residual, exponent), shape=x.shape)
 
 
 @tangent(
