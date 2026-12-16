@@ -608,6 +608,8 @@ diagnostics instead of the bare array; see
 | `krylov_projection(A, b, method=...)` | $Q$, $H$ and $r$ with $A Q = Q H + r e_k^{\mathsf H}$, from Arnoldi or Lanczos |
 | `shifted_solves(A, b, shifts, method=...)` | $(A + \sigma_i I)^{-1} b$ for several shifts, from one Krylov space |
 | `chebyshev_actions(A, b, coefficients, interval=...)` | Several Chebyshev series in $A$ applied to $b$, sharing one recurrence |
+| `rational_action(A, b, r)` | $c\,b + \sum_j w_j (A - \sigma_j I)^{-1} b$ for a `PartialFraction` $r$ with fixed poles |
+| `rational_residuals(A, b, r)` | The residual norm of each shifted system in `rational_action` |
 | `phi_action(A, B0, ..., Bp, method=TaylorExp())` | $\varphi_0(A) B_0 + \dots + \varphi_p(A) B_p$ |
 | `det_polynomial(A, degree)` | The coefficients of $\det(I + tA)$ through `degree` |
 
@@ -634,6 +636,7 @@ probe estimator reports its sampling error as `diagnostics.standard_error`.
 | `Arnoldi` | `eigenpairs`, `krylov_projection` | |
 | `LOBPCG` | `eigvals`, `eigenpairs` | [Knyazev, 2001](https://doi.org/10.1137/S1064827500366124) |
 | `LanczosFunction`, `ArnoldiFunction` | Matrix-function actions $f(A)\,b$, Hermitian and general | |
+| `RationalKrylov` | `rational_action`, with every pole in one space | [Ruhe, 1984](https://doi.org/10.1016/0024-3795(84)90221-0) |
 | `ADI` | Sylvester and Lyapunov solves on Kronecker sums | [Peaceman and Rachford, 1955](https://doi.org/10.1137/0103003) |
 | `SLQ` | `logdet`, by stochastic Lanczos quadrature | [Ubaru, Chen and Saad, 2017](https://doi.org/10.1137/16M1104974) |
 | `Hutchinson` | `trace` and `diagonal`, including offsets | [Hutchinson, 1989](https://doi.org/10.1080/03610918908812806) |
@@ -738,6 +741,56 @@ print(estimate.shape)
     ```python
     dense = np.asarray(jax.jacfwd(outputs)(theta))
     np.testing.assert_allclose(estimate, np.sum(dense**2, axis=0), rtol=1e-8)
+    ```
+
+### An inverse square root by shifted solves
+
+`stx.PartialFraction.inv_sqrt` chooses a rational function
+$r(z) = \sum_j w_j / (z - \sigma_j)$ with $r(z) \approx z^{-1/2}$ on a positive interval.
+`stx.rational_action` then needs only solves with $A - \sigma_j I$, here from one shared
+CG basis. Two errors are reported separately: a bound on $|z^{-1/2} - r(z)|$ in exact
+arithmetic, known before any solve, and a bound on the error of the solves, from each
+residual.
+
+```python
+import jax
+import jax.numpy as jnp
+import numpy as np
+
+import structax as stx
+
+jax.config.update("jax_enable_x64", True)
+n = 400
+A = stx.assume(stx.tridiagonal_toeplitz(n, 2.1, -1.0), stx.positive_definite)
+b = jnp.ones(n)
+
+r = stx.PartialFraction.inv_sqrt((0.1, 4.1), num_poles=12)
+method = stx.CG(rtol=1e-10, preconditioner=None)
+action, residuals = stx.results(
+    (stx.rational_action(A, b, r, method=method), stx.rational_residuals(A, b, r, method=method))
+)
+evidence = r.error_bounds(residuals)
+print(action.status_name, r.error_bound < 1e-12, float(evidence.solve_error) < 1e-7)
+```
+
+```text
+OK True True
+```
+
+The interval is a promise about the spectrum. A Rayleigh quotient or a Cholesky pivot
+that refutes it gives the status `VIOLATED`, but passing those checks does not prove it.
+With `method=None` each system has its own exact plan, and `stx.RationalKrylov` projects
+all of them onto one space. A prescribed `stx.PartialFraction(poles, weights)` applies to
+any square operator. If no resolvent bound is known for a pole, `error_bounds` gives no
+solve error and names the missing bound in `missing`.
+
+??? success "Checked against the eigendecomposition"
+
+    ```python
+    values, vectors = np.linalg.eigh(stx.to_dense(A))
+    exact = vectors @ ((vectors.T @ b) / np.sqrt(values))
+    error = np.linalg.norm(action.value - exact)
+    assert error <= r.error_bound * np.linalg.norm(b) + float(evidence.solve_error)
     ```
 
 ### CG and SLQ on a kernel matrix

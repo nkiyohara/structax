@@ -732,7 +732,8 @@ def _shifted_gmres_groups(queries, identify):
 def shared_shifted_gmres(a: Operator, queries, *, precondition):
     """Share an unrestarted Arnoldi basis when every requested budget fits the restart."""
     shifts, limits, tolerances, absolute = [], [], [], []
-    rhs = _rhs(a, queries[0].vector)
+    # A complex shift of a real operator needs a complex basis and projection.
+    rhs = _rhs(queries[0].operator, queries[0].vector)
     n = int(a.shape[0])
     for q in queries:
         coefficient, _ = _stored_coefficient(q.operator)

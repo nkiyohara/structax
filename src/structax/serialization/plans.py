@@ -149,6 +149,7 @@ def _plan_symbols(rules, codecs):
     A JSON document never selects a module to import or a callable to execute.
     Shapes and rules are trusted local objects, referenced by stable names.
     """
+    from ..calculus.residual import original_action
     from ..egraph.operator_egraph import collect_literal_sum
     from ..planner.scalar import scalar_arithmetic
     from ..rules import forms
@@ -156,6 +157,7 @@ def _plan_symbols(rules, codecs):
 
     symbols = {
         "rule:builtin:collect_literal_sum": collect_literal_sum,
+        "rule:builtin:original_action": original_action,
         "rule:builtin:scalar_arithmetic": scalar_arithmetic,
     }
     for kind in (*PLAN_TYPES, *codecs.builtin, *codecs.plan_types):

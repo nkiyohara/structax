@@ -1,8 +1,8 @@
 # Matrix functions
 
 Functions of an operator, $f(A)$, and of its singular values,
-$U f(\Sigma) V^{\mathsf H}$, as operators; polynomial and $\varphi$-function actions as
-queries. Because $f(A)$ is an operator, `stx.expm(A) @ b` asks only for an action, and
+$U f(\Sigma) V^{\mathsf H}$, as operators; polynomial, rational and $\varphi$-function
+actions as queries. Because $f(A)$ is an operator, `stx.expm(A) @ b` asks only for an action, and
 the exponential of a Kronecker sum is applied as a Kronecker product of small
 exponentials. A function of a Hermitian or normal operator is evaluated in its
 eigenbasis, a general one through a Schur–Parlett form, and a large one by a named
@@ -24,12 +24,15 @@ Guide → [Operators and queries](../guide/operators-and-queries.md) ·
 | [`singular_value_function`](#structax.singular_value_function)`(A, f)` | $U \operatorname{diag}(f(\sigma)) V^{\mathsf H}$; needs $f(0) = 0$ for singular or rectangular $A$ |
 | [`chebyshev_action`](#structax.chebyshev_action)`(A, b, c, interval=)` | $\sum_k c_k T_k(\hat A)\, b$, where $\hat A$ maps `interval` affinely onto $[-1, 1]$ |
 | [`chebyshev_actions`](#structax.chebyshev_actions) | Several Chebyshev series sharing one three-term recurrence |
+| [`rational_action`](#structax.rational_action)`(A, b, r)` | $r(A)\,b = c\,b + \sum_j w_j (A - \sigma_j I)^{-1} b$ with fixed simple poles |
+| [`rational_residuals`](#structax.rational_residuals)`(A, b, r)` | The residual norm of each shifted system |
+| [`PartialFraction`](#structax.PartialFraction) | The poles and weights of $r$, prescribed or chosen for $z^{-1/2}$, $z^{p}$ or $\log z$ |
 | [`phi_action`](#structax.phi_action)`(A, B0, ..., Bp, method=TaylorExp())` | $\sum_{j=0}^{p} \varphi_j(A) B_j$ with $\varphi_j(z) = \sum_k z^k / (k+j)!$ |
 
 `stx.polar(A)` returns the polar factor $U_r V_r^{\mathsf H}$ and is on the
 [operators page](operators.md). The methods that evaluate a function action,
-`stx.LanczosFunction`, `stx.ArnoldiFunction` and `stx.TaylorExp`, are on the
-[methods page](methods.md).
+`stx.LanczosFunction`, `stx.ArnoldiFunction`, `stx.RationalKrylov` and `stx.TaylorExp`,
+are on the [methods page](methods.md).
 
 ## Functions of an operator
 
@@ -108,6 +111,21 @@ value.
       show_root_full_path: false
 
 ::: structax.chebyshev_actions
+    options:
+      heading_level: 3
+      show_root_full_path: false
+
+::: structax.rational_action
+    options:
+      heading_level: 3
+      show_root_full_path: false
+
+::: structax.rational_residuals
+    options:
+      heading_level: 3
+      show_root_full_path: false
+
+::: structax.PartialFraction
     options:
       heading_level: 3
       show_root_full_path: false

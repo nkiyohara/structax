@@ -45,6 +45,15 @@ from .krylov import (
     lanczos_positive_domain,
     trace_function_slq,
 )
+from .rational import (
+    PartialFraction,
+    RationalAction,
+    RationalErrorBounds,
+    RationalResiduals,
+    rational_action,
+    rational_residuals,
+)
+from .rational import rules as rational_rules
 from .scalar import coshm as coshm
 from .scalar import cosm as cosm
 from .scalar import expm as expm
@@ -90,6 +99,7 @@ rules = (
     read_chebyshev,
     chebyshev_tangent,
     chebyshev_pullback,
+    *rational_rules,
     apply_taylor_exp,
     augmented_phi_action,
     phi_action_pullback,
@@ -122,8 +132,12 @@ __all__ = [
     "FRECHET",
     "KRYLOV",
     "LanczosFunction",
+    "PartialFraction",
     "PhiAction",
     "QUADRATURE",
+    "RationalAction",
+    "RationalErrorBounds",
+    "RationalResiduals",
     "SCHUR_PARLETT",
     "TaylorExp",
     "apply_function_lanczos",
@@ -162,6 +176,8 @@ __all__ = [
     "phi_action_pullback",
     "phi_action_tangent",
     "polynomial_action",
+    "rational_action",
+    "rational_residuals",
     "read_chebyshev",
     "reorder",
     "rules",

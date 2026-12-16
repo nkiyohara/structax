@@ -468,7 +468,7 @@ TOP_LEVEL = [
     "normal",
     "skew_hermitian",
     "symplectic",
-    # 5. Queries (33)
+    # 5. Queries (36)
     "Query",
     "apply",
     "solve",
@@ -502,7 +502,10 @@ TOP_LEVEL = [
     "phi_action",
     "chebyshev_action",
     "chebyshev_actions",
-    # 6. Methods (29)
+    "rational_action",
+    "rational_residuals",
+    "PartialFraction",
+    # 6. Methods (30)
     "Method",
     "Auto",
     "CG",
@@ -525,6 +528,7 @@ TOP_LEVEL = [
     "RandomizedSVD",
     "LanczosFunction",
     "ArnoldiFunction",
+    "RationalKrylov",
     "TaylorExp",
     "Hutchinson",
     "HutchPP",
@@ -922,7 +926,7 @@ RETIRED = [
 
 
 def test_top_level_all_is_the_curated_list():
-    assert len(TOP_LEVEL) == len(set(stx.__all__)) == 211
+    assert len(TOP_LEVEL) == len(set(stx.__all__)) == 215
     assert stx.__all__ == TOP_LEVEL
     assert {
         (a, b)
