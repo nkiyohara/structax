@@ -741,10 +741,10 @@ def banded(bands: Sequence[Array], offsets: Sequence[int], *properties: Property
         [1. 1. 1. 1.]
     """
     bands = tuple(array_input(band, 1) for band in bands)
-    offsets = tuple(offsets)
+    # Plain integers first. A subclass of int can make equal offsets look distinct.
+    offsets = tuple(index(offset) for offset in offsets)
     if not bands or len(bands) != len(offsets) or len(set(offsets)) != len(offsets):
         raise ValueError("banded needs one nonempty band per distinct offset")
-    offsets = tuple(index(offset) for offset in offsets)
     orders = {int(band.shape[0]) + abs(offset) for band, offset in zip(bands, offsets, strict=True)}
     if len(orders) != 1 or any(int(band.shape[0]) == 0 for band in bands):
         raise ValueError("band lengths must equal the common order minus the absolute offset")

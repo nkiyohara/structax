@@ -242,7 +242,7 @@ factor chosen for a sample.
 ### Lean 4
 
 Of the 973 default rules, 967 cite a Lean 4 theorem. Of these, 959 cite one of
-the 791 theorems in `lean/`, and 8 cite Mathlib directly. The other 6 rules propose
+the 803 theorems in `lean/`, and 8 cite Mathlib directly. The other 6 rules propose
 numerical preconditioners and cite no theorem. A citation can be a conditional lemma,
 including one that assumes a transformation preserves a property. The counts measure
 references only and do not establish that a selected program is correct. The library
@@ -263,6 +263,7 @@ not require Lean.
 | `lean.CheckedBlockSolve` | A block solve whose five substitutions share two factorizations, under explicit kernel equations | Real NumPy 2 × 2 blocks of plain dense matrices |
 | `lean.check(plan)` alone | One contraction shared by two outputs, returned and also solved with a block diagonal matrix, with an error bound for each | Real NumPy products with a Kronecker product of two dense factors; one diagonal and one dense block |
 | `lean.check(plan, require="exact")` alone | The reshapes, axis exchanges and one-axis products of a sum of two Kronecker products against the original sum | NumPy products with dense factors; real solves with a definite and a symmetric factor on each axis, under explicit kernel equations |
+| `lean.check(plan)` and `lean.plan(query)` alone | Both sides of each column's error, from a shifted factor and the original residual in integer arithmetic, with no exact agreement | Real NumPy solves with a dense or banded positive definite matrix, up to a fixed size |
 
 An explicit verification request fails unless every requested output meets every
 requested condition, and it does not fall back to ordinary execution. The proofs cover

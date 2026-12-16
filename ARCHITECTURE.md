@@ -291,6 +291,14 @@ be inferred. Keep arrays out of layout metadata.
   module. `KernelReplayed` is issued in one place, after the Lean kernel has reduced the
   check on the literal bits with `decide +kernel` and the axiom audit has passed.
   `native_decide`, compiled Lean and an external program remain `IndependentlyChecked`.
+* **Definite solves.** `interop.lean._shifted_cholesky` applies the dyadic checks to a dense
+  or banded solve. `ErrorBounds.ShiftedCholesky.certifies` is proved for every set of bits
+  before execution, and each call evaluates its checks. The contract covers the returned
+  numbers and not the program, so the checker sets `_agreement = False` and an exact
+  request is refused. Only a positive margin of the shifted defect is evidence of
+  definiteness. Compare both stored triangles by their words, and take the residual from
+  the original matrix, never the shifted one. Beyond `MAX_ORDER` or `MAX_PRODUCTS` a
+  separate checker of tier `Diagnostic` admits the query, so that every request refuses it.
 * **One status lowering.** `interop.lean._status` lowers the initial status,
   pointwise joins and scalar reduction for the diagonal and Woodbury
   checkers. Each checker names only its observation sites. Static arguments
@@ -309,7 +317,7 @@ be inferred. Keep arrays out of layout metadata.
 Each checked object's `guarantees` tuple follows its selected roots in query
 order. `Guarantee.EXACT` covers forward algebra and status wiring under the
 stated assumptions. `Guarantee.BOUND` adds a conditional bound for successful
-results. A bound request cannot silently accept exact agreement alone.
+results. A checker with `_agreement = False` has the bound alone. A bound request cannot silently accept exact agreement alone.
 `explain()` and `repr` show the assumptions and trust per output. Floating-point
 rounding inside the computation and derivatives remain outside these contracts.
 
@@ -354,7 +362,7 @@ a timeout and exhausted candidates. Never fall back to ordinary execution.
 |---|---|
 | Selection with `lean.plan` | Real NumPy diagonal solves and products, and a tensor contraction with a structured solve of it. Compare against independent enumeration, reject a cheaper invalid program and refuse an empty feasible set under both objectives. A solve with a positive diagonal plus a Gram also needs both sides of each error to bracket the exact one, and the refusal of every column whose premises fail. Under `require="exact"`, apply the same requirements to the Woodbury solve, the shared solve/logdet pairs and the product and solve of a two-term Kronecker pencil. |
 | Checking a chosen program | Typed dense actions, a pivoted Woodbury solve, both shared solve/logdet pairs, a 2 × 2 block solve through two shared factorizations, and the product and definite solve of a two-term Kronecker pencil, and a contraction shared by its own output and a block diagonal solve. Bind the exact final program, including status, guard and mask for each output. |
-| Conditional numerical bounds | Preserve the solve implications and observed product transfer. Keep repeated uses, cross terms, returned precision, original-system checks and failure isolation. Evidence for an intermediate never certifies a final output. |
+| Conditional numerical bounds | Preserve the solve implications and observed product transfer. Keep repeated uses, cross terms, returned precision, original-system checks and failure isolation. Evidence for an intermediate never certifies a final output. For a definite solve, compare both sides with the exact error in both dtypes and storage formats, and refuse an asymmetric, singular or indefinite matrix, the residual of the shifted matrix and a system beyond the size limit. |
 
 Record one entry per requested public output and verification path. Keep
 internal values separate. Report references, exported obligations, Lean

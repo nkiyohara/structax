@@ -236,7 +236,10 @@ Products and definite solves with a [sum of two Kronecker
 products](../concepts/lean-proofs.md#checking-a-kronecker-pencil) have no entry point
 of their own. Use `check` with `require="exact"`. A [tensor contraction returned with a
 structured solve of it](../concepts/lean-proofs.md#checking-a-tensor-contraction-and-a-solve-of-it)
-has none either. Use `check` with its default, which requires an error bound.
+has none either. Use `check` with its default, which requires an error bound. Nor do
+solves with a dense or banded [positive definite
+matrix](../concepts/lean-proofs.md#bounding-the-errors-of-a-definite-solve). `check` and
+`plan` give them a bound without exact agreement.
 
 The following entry points and records also concern conditional runtime error bounds.
 Lean proves an implication before execution, and each call evaluates its premises in
@@ -248,7 +251,7 @@ exact rational arithmetic.
 | [`CheckedPlan`](#structax.interop.lean.CheckedPlan) | An existing program for one query or a flat tuple of supported solves and products |
 | [`VerifiedRun`](#structax.interop.lean.VerifiedRun) | The results and bounds of one call, for each output and column |
 | [`ColumnBounds`](#structax.interop.lean.ColumnBounds), [`ProductBound`](#structax.interop.lean.ProductBound) | The exact bounds for one solve column or one diagonal product |
-| [`SolveErrors`](#structax.interop.lean.SolveErrors) | Both sides of the residual, forward error and backward error of one column of a solve with a [positive diagonal plus a Gram](../concepts/lean-proofs.md#bounding-the-errors-of-a-woodbury-solve) |
+| [`SolveErrors`](#structax.interop.lean.SolveErrors) | Both sides of the residual, forward error and backward error of one column of a solve with a [positive diagonal plus a Gram](../concepts/lean-proofs.md#bounding-the-errors-of-a-woodbury-solve) or with a dense or banded [positive definite matrix](../concepts/lean-proofs.md#bounding-the-errors-of-a-definite-solve) |
 | [`Enclosure`](#structax.interop.lean.Enclosure) | One quantity of a bound: its exact value, lower bound and upper bound, apart from the threshold of a test |
 
 Budgets derive evidence for composite matrices from that of their parts, and enclose the
@@ -262,7 +265,7 @@ and `run.bounds` then holds an `Enclosure` or a `SolveErrors` for each column.
 |---|---|
 | [`Budget`](#structax.interop.lean.Budget) | Norm, stability and error evidence of one matrix, with a rule for each way to combine matrices |
 | [`NormBounds`](#structax.interop.lean.NormBounds), [`StabilityBounds`](#structax.interop.lean.StabilityBounds) | Both sides of the norm, and lower bounds that control the inverse |
-| [`SolveErrors`](#structax.interop.lean.SolveErrors) | The residual, forward error and backward error of one column, from both sides |
+| [`SolveErrors`](#structax.interop.lean.SolveErrors) | The residual, forward error and backward error of one column, from both sides. |
 | [`Verdict`](#structax.interop.lean.Verdict) | The comparison of an enclosure with a tolerance: pass, fail or unresolved |
 
 Dyadic certificates check bounds in integer arithmetic on the bits of stored arrays. Lean

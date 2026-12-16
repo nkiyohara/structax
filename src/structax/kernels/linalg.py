@@ -54,7 +54,12 @@ def matmul(a: Array, b: Array) -> Array:
 def cholesky(a: Array) -> Array:
     """The lower Cholesky factor of a Hermitian positive definite matrix, reading the
     lower triangle only. A matrix that is not positive definite gives NaN, which the
-    calling rule reports."""
+    calling rule reports.
+
+    A finite factor proves no definiteness. The row sums of a shifted defect do, as for
+    `banded_cholesky`, since a dense matrix is a band matrix of the largest width
+    (`Structax.ErrorBounds.ShiftedCholesky.dense_eq` and
+    `Structax.ErrorBounds.ShiftedCholesky.dense_certifies`)."""
 
 
 @kernel(

@@ -14,11 +14,12 @@ from ...result import Result
 from ._actions import CheckedActions
 from ._block import CheckedBlockSolve
 from ._bounds import VerifiedRun
-from ._checked import _CheckedExecution, _CheckedProgram, selected_outputs
+from ._checked import _CheckedExecution, _CheckedProgram, checked_slots, selected_outputs
 from ._gram import CheckedGramSolve
 from ._guarantees import Guarantee, TcbTier
 from ._kronecker import CheckedKroneckerAction, CheckedKroneckerSolve
 from ._mixed import CheckedMixedPlan
+from ._shifted_cholesky import CheckedDefiniteSolve, LargeDefiniteSolve
 from ._woodbury import CheckedWoodburyPair, CheckedWoodburySolve
 
 # Only the two solves with a low-rank update overlap. `covering` then decides by the
@@ -33,6 +34,8 @@ _CHECKERS: tuple[type[_CheckedExecution], ...] = (
     CheckedKroneckerAction,
     CheckedKroneckerSolve,
     CheckedMixedPlan,
+    CheckedDefiniteSolve,
+    LargeDefiniteSolve,
 )
 
 
@@ -154,8 +157,8 @@ def require_full_checks(checks: object) -> None:
 
 
 def requirement(require: object) -> Guarantee:
-    """Read the request by type first. Enum lookup alone also accepts any equal object."""
-    if isinstance(require, str) and require in tuple(Guarantee):
+    """Read the request by type first. An equal object, or a subclass of `str`, is no request."""
+    if (type(require) is str or isinstance(require, Guarantee)) and require in tuple(Guarantee):
         return Guarantee(require)
     raise ValueError(f'require must be "bound" or "exact", not {require!r}')
 
@@ -166,7 +169,13 @@ def admit(checker: type[_CheckedExecution], outputs: tuple[int, ...], required: 
     if not checker._tier.verified:
         raise Unsupported(
             f"{where} have only {checker._tier} evidence. require={required.value!r} needs "
-            f"{TcbTier.INDEPENDENTLY_CHECKED} or {TcbTier.KERNEL_REPLAYED}"
+            f"{TcbTier.INDEPENDENTLY_CHECKED} or {TcbTier.KERNEL_REPLAYED}. "
+            f"They form {checker._subject}"
+        )
+    if required is Guarantee.EXACT and not checker._agreement:
+        raise Unsupported(
+            f"{where} form {checker._subject}, which has an error bound and no proof of exact "
+            'agreement. Pass require="bound"'
         )
     if required is Guarantee.BOUND and checker._guarantee is not Guarantee.BOUND:
         raise Unsupported(
@@ -229,7 +238,9 @@ def check(
     solve of that product with a diagonal and a dense block. Its solve has a bound only
     while the dense block is diagonally dominant. Dense actions, a solve with any other
     low-rank update, a low-rank solve with its logdet, a 2 × 2 block solve, and a product
-    or definite solve with a two-term Kronecker pencil have exact agreement only.
+    or definite solve with a two-term Kronecker pencil have exact agreement only. A solve
+    with a dense or banded positive definite matrix has an error bound only, up to a fixed
+    size. A larger one has no verified evidence and is refused.
 
     Only `checks="full"` is supported. Fast checks raise `Unsupported`.
 
@@ -255,6 +266,8 @@ def check(
     required = requirement(require)
     layout = plan._layout
     selected = selected_outputs(layout, outputs)
+    # Every checker sorts or indexes the slots.
+    checked_slots(layout)
     checker = _select(layout, selected, required)
     admit(checker, selected, required)
     if not plan._assembled.graph.verify_residuals:
