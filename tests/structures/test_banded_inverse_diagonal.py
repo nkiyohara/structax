@@ -704,15 +704,139 @@ def weak_chain_product(last, compiled, coupling=2.0**-74):
 
 @pytest.mark.parametrize("compiled", [False, True])
 def test_a_second_derivative_that_may_have_left_the_range_is_not_zero(compiled):
-    # The first entry is 4 c² 2⁶⁵/s³ = 1. A part that also holds 2¹²⁴ cannot keep it.
-    assert np.isnan(weak_chain_product(2.0**124, compiled)[0])
-    np.testing.assert_array_equal(weak_chain_product(0, compiled), [1, 0, 0])
+    # The first entry is 4 c² 2⁶⁵/s³ = 1, although c² 2⁶⁵ and 2¹²⁴ have no common scale.
+    for last in (0, 2.0**124):
+        np.testing.assert_array_equal(weak_chain_product(last, compiled), [1, 0, 0])
 
 
 @pytest.mark.parametrize("last", [0, 1, 2.0**66, 2.0**100])
 def test_a_healthy_second_derivative_is_not_refused(last):
     exact = 4 * 2.0**-24 * 2.0**65 * 2.0**81
     np.testing.assert_array_equal(weak_chain_product(last, True, 2.0**-12)[0], exact)
+
+
+def chain_and_point(length, s, c, dtype):
+    """The diagonals −1, 0, 1 of s [(I + c (N + Nᵀ)) ⊕ 1] with a chain of `length` entries."""
+    coupling = jnp.asarray([s * c] * (length - 1) + [0], dtype)
+    return coupling, jnp.full(length + 1, s, dtype), coupling
+
+
+def ends(length, last, dtype, at):
+    """2 at one entry of the chain and `last` at the separate point."""
+    return jnp.zeros(length + 1, dtype).at[at].set(2).at[length].set(last)
+
+
+def moved_diagonal(bands, verify_residuals=True):
+    lower, _, upper = bands
+
+    def value(d):
+        inner = stx.inv(stx.banded([lower, d, upper], (-1, 0, 1)))
+        return stx.compute(stx.diagonal(inner), limits=LIMITS, verify_residuals=verify_residuals)
+
+    return value, bands[1]
+
+
+def curvature(bands, weights, change):
+    value, d = moved_diagonal(bands)
+    return jax.jvp(lambda d: jax.vjp(value, d)[1](weights)[0], (d,), (change,))[1]
+
+
+@pytest.mark.parametrize("compiled", [False, True])
+@pytest.mark.parametrize(
+    "dtype, s, c, last",
+    [
+        (np.float32, -3, -16, 55),
+        (np.complex64, -3, -16, 55),
+        (np.float64, -20, -160, 470),
+    ],
+)
+def test_a_second_derivative_lost_along_a_chain_is_not_zero(dtype, s, c, last, compiled):
+    """Entries 0 … 3 are 8 c⁶/s³, the product of six couplings."""
+    bands = chain_and_point(4, 2.0**s, 2.0**c, dtype)
+    product = jax.jit(curvature) if compiled else curvature
+
+    exact, separate = 2.0 ** (3 + 6 * c - 3 * s), 2.0 ** (1 + 2 * last - 3 * s)
+    for x, point in ((0, 0), (2.0**last, separate)):
+        actual = product(bands, ends(4, x, dtype, 0), ends(4, x, dtype, 3))
+        np.testing.assert_allclose(actual, [exact] * 4 + [point], rtol=1e-6, atol=0)
+
+
+@pytest.mark.parametrize("verify_residuals, compiled", [(False, True), (True, False)])
+@pytest.mark.parametrize(
+    "dtype, s, c, last",
+    [
+        (np.float32, -30, -22, 62),
+        (np.complex64, -30, -22, 62),
+        (np.float64, -240, -185, 505),
+    ],
+)
+def test_a_derivative_lost_along_a_chain_is_not_zero(dtype, s, c, last, verify_residuals, compiled):
+    """Entry k is −2 c²ᵏ/s² for k couplings, next to one entry of size `last`/s²."""
+    bands = chain_and_point(5, 2.0**s, 2.0**c, dtype)
+
+    def both(tangent, weights):
+        value, d = moved_diagonal(bands, verify_residuals)
+        return jax.jvp(value, (d,), (tangent,))[1][::-1], jax.vjp(value, d)[1](weights)[0]
+
+    run = jax.jit(both) if compiled else both
+    exact = [-(2.0 ** (1 + 2 * k * c - 2 * s)) for k in range(5)]
+    for x, point in ((0, 0), (2.0**last, -(2.0 ** (last - 2 * s)))):
+        tangent, weights = run(ends(5, x, dtype, 4), ends(5, x, dtype, 0))
+        np.testing.assert_allclose(tangent, [point, *exact], rtol=1e-6, atol=0)
+        np.testing.assert_allclose(weights, [*exact, point], rtol=1e-6, atol=0)
+
+
+@pytest.mark.parametrize("compiled", [False, True])
+@pytest.mark.parametrize("coupling", [-63, -64, -66])
+def test_a_product_of_couplings_inside_the_inverse_stays_in_range(coupling, compiled):
+    """c² is below the range for A = s (I + c N), but the derivative −c²/s² is not."""
+
+    def tangent(bands):
+        change = [jnp.zeros_like(band) for band in bands]
+        change[0] = change[0] + 1
+        return jax.jvp(inverse_diagonal, (bands,), (change,))[1]
+
+    bands = [jnp.zeros(3 - abs(i), jnp.float32) for i in range(-2, 3)]
+    bands[2], bands[3] = bands[2] + 2.0**-60, bands[3] + 2.0 ** (coupling - 60)
+    actual = (jax.jit(tangent) if compiled else tangent)(bands)
+    np.testing.assert_array_equal(actual, [-(2.0 ** (2 * coupling + 120))] * 3)
+
+
+@pytest.mark.parametrize("scale", [2.0**-30, 1.0, 2.0**20])
+@pytest.mark.parametrize("coupling", [0.5, 0.25, 2.0**-10])
+def test_decay_along_a_long_band_ends_in_zeros(coupling, scale):
+    """Far from a local direction the exact derivative is below the range, which is zero."""
+    n = 100
+    rng = np.random.default_rng(3)
+    off = np.full(n - 1, scale * coupling)
+    dense = np.diag(np.full(n, scale)) + np.diag(off, 1) + np.diag(off, -1)
+    inverse = np.linalg.inv(dense)
+    bands = [jnp.asarray(x, jnp.float32) for x in (off, np.full(n, scale), off)]
+    value, d = moved_diagonal(bands)
+    tangent = jax.jit(lambda v: jax.jvp(value, (d,), (v,))[1])
+    weights = jax.jit(lambda w: jax.vjp(value, d)[1](w)[0])
+    product = jax.jit(curvature)
+    first, last = np.eye(n)[0], np.eye(n)[-1]
+    for v, w in ((last, first), (first, first), (rng.normal(size=n), rng.normal(size=n))):
+        changes = -(inverse**2) @ v, -(inverse**2) @ w
+        second = 2 * np.diag(inverse @ np.diag(w) @ inverse @ np.diag(v) @ inverse)
+        v, w = (jnp.asarray(scale * x, jnp.float32) for x in (v, w))
+        actual = tangent(v), weights(w), product(bands, w, v)
+        exact = scale * changes[0], scale * changes[1], scale**2 * second
+        for x, y in zip(actual, exact, strict=True):
+            np.testing.assert_allclose(x, y, rtol=0, atol=1e-2 * np.abs(y).max() + 1e-37)
+
+
+def test_small_terms_that_almost_cancel_keep_their_difference():
+    """Entry 0 is −(c⁶ d₃ + c⁴ d₂)/s², whose terms agree to six digits."""
+    s, c, d = 2.0**-50, 2.0**-30, 2.0**60
+    bands = chain_and_point(4, s, c, np.float32)
+    move = jnp.asarray([0, 0, -(1 + 2.0**-20), d, 0], np.float32)
+    value, at = moved_diagonal(bands)
+    tangent = jax.jit(lambda v: jax.jvp(value, (at,), (v,))[1])(move)
+    weights = jax.jit(lambda w: jax.vjp(value, at)[1](w)[0])(move)
+    for actual in (tangent, weights):
+        np.testing.assert_allclose(actual[0], 2.0**-40, rtol=1e-6)
 
 
 def loss_pair(offsets, orientation, read, weights):
@@ -843,6 +967,20 @@ def test_torch_unrelated_sizes_in_one_cotangent_are_exact(name, s, c, b):
         values = stx.compute(stx.diagonal(inner), limits=LIMITS)
         values.backward(torch.tensor([s * s, s * s, 2.0**b], dtype=dtype))
     np.testing.assert_array_equal(lower.grad, [2 * c, 0])
+
+
+@pytest.mark.torch
+def test_torch_keeps_a_derivative_along_a_chain():
+    torch = pytest.importorskip("torch")
+    s, c = 2.0**-30, 2.0**-22
+    coupling = torch.tensor([s * c] * 4 + [0], dtype=torch.float32)
+    d = torch.full((6,), s, dtype=torch.float32, requires_grad=True)
+    with stx.use_backend("torch"):
+        inner = stx.inv(stx.banded([coupling, d, coupling], (-1, 0, 1)))
+        values = stx.compute(stx.diagonal(inner), limits=LIMITS)
+        values.backward(torch.tensor([2, 0, 0, 0, 0, 2.0**62], dtype=torch.float32))
+    exact = [*(-(2.0 ** (61 - 44 * k)) for k in range(5)), -(2.0**122)]
+    np.testing.assert_allclose(d.grad.numpy(), exact, rtol=1e-6, atol=0)
 
 
 @pytest.mark.torch
