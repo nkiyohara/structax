@@ -537,3 +537,60 @@ def test_scaled_cotangents_at_a_large_order(scale, seed, name):
     np.testing.assert_allclose(
         gradient(jnp.float32), expected, rtol=0, atol=2e-5 * np.max(np.abs(expected))
     )
+
+
+@pytest.mark.parametrize("compiled", (False, True))
+@pytest.mark.parametrize("name", ("diagonal", "trace"))
+@pytest.mark.parametrize("complex_data", (False, True))
+@pytest.mark.parametrize(
+    "scale,seed,dtype",
+    (
+        (2.0, 1e36, "f4"),
+        (16.0, 1e36, "f4"),
+        # The seed leaves room for its sum, while the seed over the scale does not.
+        (0.2, 1e34, "f4"),
+        (2.0, 1e306, "f8"),
+        (16.0, 1e306, "f8"),
+        (2.0, 1e305, "f8"),
+    ),
+)
+def test_cotangents_near_overflow_at_a_large_order(
+    scale, seed, dtype, complex_data, name, compiled
+):
+    """For t I of order n, the gradient of w times the trace of the inverse is -n w/t² at lag
+    zero and zero elsewhere. It is finite here, and so is each step on the way to it."""
+    n = 256
+    stored = np.result_type(dtype, 1j) if complex_data else np.dtype(dtype)
+    c = jnp.asarray((scale * np.eye(n)[0]).astype(stored))
+    query = INVERSE_QUERIES[name][0]
+
+    def f(c):
+        value = jnp.sum(stx.compute(query(stx.inv(stx.toeplitz(c, PD)))))
+        return jnp.asarray(seed, dtype) * value.real
+
+    gradient = (jax.jit(jax.grad(f)) if compiled else jax.grad(f))(c)
+    expected = -n * (seed / scale / scale)
+    np.testing.assert_allclose(gradient[0].real, expected, rtol=1e-5)
+    np.testing.assert_allclose(gradient[1:], 0, atol=1e-5 * abs(expected))
+    unit = jnp.asarray(np.eye(n)[0].astype(stored))
+    np.testing.assert_allclose(jax.jvp(f, (c,), (unit,))[1], expected, rtol=1e-5)
+
+
+@pytest.mark.parametrize("name", ("diagonal", "trace", "upper"))
+def test_cotangents_near_overflow_with_conditioning(name):
+    """At unit scale the inverse of this correlation matrix has norm 19, and the gradient
+    contains it twice. The sums need room for that beyond the order."""
+    column = 8 * 0.9 ** np.arange(256)
+    query = INVERSE_QUERIES[name][0]
+
+    def gradient(dtype):
+        def f(c):
+            value = jnp.sum(stx.compute(query(stx.inv(stx.toeplitz(c, PD)))))
+            return jnp.asarray(1e35, dtype) * value
+
+        return np.asarray(jax.grad(f)(jnp.asarray(column, dtype)), float)
+
+    expected = gradient(jnp.float64)
+    np.testing.assert_allclose(
+        gradient(jnp.float32), expected, rtol=0, atol=1e-3 * np.max(np.abs(expected))
+    )

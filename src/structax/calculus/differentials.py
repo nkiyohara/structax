@@ -490,14 +490,20 @@ def balanced_action(varied, rhs):
     return scaled_toeplitz(varied, size), rhs / size
 
 
+# Room in each term of a pullback for transforms and for the conditioning of T, which enters
+# through two actions of its inverse.
+_SUM_HEADROOM = 4096
+
+
 def balanced_pullback(query, cotangent, scalar_of):
     """The scalar of a pullback through a Toeplitz inverse, for a cotangent of any size.
 
     The variation keeps its sums between the size |w| of the cotangent and the size
     |w|/|T|² of the gradient. When both are small, terms of the sums can still underflow.
     The scalar is bilinear in T and w, so w then takes a factor q² and the stored entries
-    of T, which the pullback reaches last, take 1/q². The factor is never below one:
-    otherwise a large entry of w would push a small one, with its own gradient, to zero."""
+    of T, which the pullback reaches last, take 1/q². A factor below one can push a small
+    entry of w, with its own gradient, to zero. It is used only for a w so near overflow
+    that a sum over the order would not fit, and then only as far as that sum needs."""
     a = query.operator
     if not isinstance(a, Inverse) or not isinstance(a.operand, Toeplitz):
         return scalar_of(cotangent)
@@ -509,6 +515,10 @@ def balanced_pullback(query, cotangent, scalar_of):
     # Keep the larger of |w| q² and |w| q²/|T|² at the middle of the range, √largest.
     room = largest**0.25 / kernels.sqrt(_largest(cotangent)) * kernels.where(size < 1, size, 1)
     root = kernels.maximum(room, 1)
+    # The sums have up to n terms of size |w| q² or |w| q²/|T|, whichever is larger.
+    fits = (largest / (_SUM_HEADROOM * int(t.n))) ** 0.5 / kernels.sqrt(_largest(cotangent))
+    fits = fits * kernels.sqrt(kernels.where(size < 1, size, 1))
+    root = kernels.where(fits < root, fits, root)
     # One root at a time, so that q² itself need not be representable.
     scalar = scalar_of(cotangent * root * root)
     inverse = 1 / root
