@@ -1,9 +1,30 @@
-"""Layout witnesses for diagonal block queries."""
+"""Layout witnesses for block queries."""
 
 from .. import kernels
 from ..ir import ask
+from ..operators import Block, Operator, Zero
+from ..properties import positive_semidefinite
 from ..queries import diagonal
+from ..rules.core import properties_of
+from ..rules.forms import adjoint_pair
 from ..rules.forwarding import as_original
+
+
+def bordered_semidefinite_parts(a: Operator) -> tuple[Operator, Operator] | None:
+    """A and C of [[A, Cᴴ], [C, 0]] with a positive semidefinite A and a wide C.
+
+    The promise on A makes the matrix invertible exactly when C has full row rank and A
+    is positive definite on ker C. A itself may be singular."""
+    if not isinstance(a, Block) or len(a.rows) != 2 or len(a.rows[0]) != 2:
+        return None
+    (leading, upper), (lower, last) = a.rows
+    if leading is None or upper is None or lower is None or not isinstance(last, Zero):
+        return None
+    if isinstance(lower, Zero) or int(lower.shape[0]) >= int(lower.shape[1]):
+        return None
+    if not adjoint_pair(upper, lower) or positive_semidefinite not in properties_of(leading):
+        return None
+    return leading, lower
 
 
 def diagonal_block_parts(query, blocks):

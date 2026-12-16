@@ -20,11 +20,12 @@ import numpy as np
 from .backends import arithmetic_dtype, array_dtype, backend_of, canonical_dtype, working_dtype
 from .backends import register_kinds as _register_kinds
 from .fields import PyTreeNode, array_leaves, coordinate_field, key_field, static
-from .methods import CG, Auto, HagerHigham, Method
+from .methods import CG, GMRES, MINRES, Auto, HagerHigham, Method
 from .operators.base import Leaf, Operator
 from .operators.builders import identity, inv
 from .operators.expressions import ImagPart, Inverse, RealPart, Sum
-from .operators.helpers import array_input, spectral_rank, weight_dtype
+from .operators.helpers import array_input, spectral_rank, static_size, weight_dtype
+from .operators.restricted import RestrictedInverse
 from .properties import Property, assume, hermitian, positive_definite, require_operator
 
 Array = Any
@@ -223,6 +224,28 @@ class LogPDet(Query):
         limit = min(map(int, self.operator.shape))
         if type(self.rank) is not int or not 0 < self.rank <= limit:
             raise ValueError("rank must be a positive integer within the factor dimensions")
+
+    def output_spec(self, properties: frozenset[Property]):
+        return (), real_dtype(self.operator)
+
+
+@dataclass(frozen=True, repr=False, kw_only=True)
+class ConstrainedSolve(Query):
+    """The x with C x = d where A x − b is orthogonal to ker C, for a `RestrictedInverse`
+    of A and C. No `values` d means d = 0."""
+
+    vector: Array
+    values: Array | None = None
+
+    def output_spec(self, properties: frozenset[Property]):
+        data = (self.vector,) if self.values is None else (self.vector, self.values)
+        return self.vector.shape, working_precision(self.operator, *data)
+
+
+@dataclass(frozen=True, repr=False, kw_only=True)
+class RestrictedLogDet(Query):
+    """log det(Zᴴ A Z) for an orthonormal basis Z of ker C, for a `RestrictedInverse` of
+    A and C."""
 
     def output_spec(self, properties: frozenset[Property]):
         return (), real_dtype(self.operator)
@@ -522,6 +545,127 @@ def log_pdet(b: Operator, *, rank: int) -> LogPDet:
     """
     require_operator("log_pdet", b)
     return LogPDet(operator=b, rank=rank)
+
+
+def _restriction(name, a, constraints, rank):
+    require_operator(name, a)
+    require_operator(name, constraints)
+    is_square(a)
+    m, n = map(int, constraints.shape)
+    if n != int(a.shape[0]):
+        raise ValueError(f"the constraint needs {a.shape[0]} columns, got {constraints.shape}")
+    rank = m if rank is None else static_size(rank, "rank")
+    if not 0 < rank <= min(m, n):
+        raise ValueError(
+            f"rank must be between 1 and {min(m, n)} for a constraint of shape {constraints.shape}"
+        )
+    return RestrictedInverse(a, constraints, rank)
+
+
+def constrained_solve(
+    a: Operator,
+    b: Array,
+    *,
+    constraints: Operator,
+    values: Array | None = None,
+    rank: int | None = None,
+    method: Method | None = None,
+) -> ConstrainedSolve:
+    """Solve `a x = b` for x with exactly `constraints x = values`.
+
+    The equation holds up to a force of the constraint: x is the leading part of the
+    solution of
+
+        [[A, Cᴴ], [C, 0]] [x; λ] = [b; d],
+
+    and minimizes ½ xᴴ A x − Re bᴴ x over C x = d when `a` is positive semidefinite.
+    `a` may be singular, like the precision of an intrinsic Gaussian Markov random field
+    or an elliptic operator with pure Neumann boundary conditions. It only has to be
+    positive definite on the kernel of the constraint. No jitter is added.
+
+    An answer is `VIOLATED` if `a` is indefinite on that kernel, if the constraint does
+    not have the promised rank, or if no x satisfies redundant constraints. A null
+    direction of `a` that remains on the kernel is `VIOLATED` or `UNRESOLVED`, depending
+    on the sign of its rounding error, and `UNRESOLVED` also means that one cannot be
+    ruled out in this precision. A failed right-hand side does not affect other columns.
+
+    Args:
+        a: An n × n operator, declared or inferred `stx.hermitian`. With
+            `stx.positive_semidefinite`, a banded, sparse or Kronecker structure is kept.
+        b: An array of shape ``(n,)`` or ``(n, k)``.
+        constraints: An m × n operator C. A sum-to-zero constraint is
+            ``stx.dense(np.ones((1, n)))``.
+        values: The d of C x = d, of shape ``(m,)`` or ``(m, k)`` like `b`. Defaults to
+            zero.
+        rank: The exact rank of C, for redundant constraints. Defaults to m.
+        method: `stx.CG()`, `stx.MINRES()` or `stx.GMRES()` for a matrix-free solve.
+            That `a` is positive definite on the kernel is then a promise, and CG needs
+            `a` to be positive semidefinite. Defaults to a direct solve.
+
+    Returns:
+        A lazy query whose value has the shape of `b`.
+
+    Examples:
+        A chain of three nodes has the constant vectors as its null space:
+
+        >>> L = stx.dense(
+        ...     np.array([[1.0, -1.0, 0.0], [-1.0, 2.0, -1.0], [0.0, -1.0, 1.0]]),
+        ...     stx.positive_semidefinite,
+        ... )
+        >>> total = stx.dense(np.ones((1, 3)))
+        >>> b = np.array([1.0, 1.0, -2.0])
+        >>> print(np.round(stx.compute(stx.constrained_solve(L, b, constraints=total)), 4))
+        [ 1.3333  0.3333 -1.6667]
+        >>> x = stx.constrained_solve(L, b, constraints=total, values=np.array([8.0]))
+        >>> print(np.round(stx.compute(x), 4))
+        [4. 3. 1.]
+    """
+    operator = _restriction("constrained_solve", a, constraints, rank)
+    vector_shape(a, b)
+    if values is not None:
+        _require_array(values)
+        arithmetic_dtype(values)
+        expected = (constraints.shape[0], *b.shape[1:])
+        if tuple(values.shape) != tuple(expected):
+            raise ValueError(f"values must have shape {expected}, got {values.shape}")
+    if method is not None and not isinstance(method, (CG, MINRES, GMRES)):
+        raise ValueError("constrained_solve supports CG, MINRES and GMRES")
+    return ConstrainedSolve(operator=operator, vector=b, values=values, method=method)
+
+
+def restricted_logdet(
+    a: Operator, *, constraints: Operator, rank: int | None = None
+) -> RestrictedLogDet:
+    """The log determinant of `a` on the kernel of `constraints`.
+
+    This is log det(Zᴴ A Z) for any orthonormal basis Z of the kernel of C, so `a` may be
+    singular outside it. It normalizes the density of an intrinsic Gaussian field with
+    precision `a` under C x = d. When C removes exactly the null space of `a`, it is the
+    log pseudo-determinant of `a`. It shares its factorization with `constrained_solve`.
+
+    The derivative is Re tr(X dA) − 2 Re tr(dC X A C⁺) with X = Z (Zᴴ A Z)⁻¹ Zᴴ, while
+    the rank of C stays constant. Second derivatives are not supported.
+
+    Args:
+        a: An n × n operator, declared or inferred `stx.hermitian`.
+        constraints: An m × n operator C. Scaling or mixing its rows changes nothing.
+        rank: The exact rank of C, for redundant constraints. Defaults to m.
+
+    Examples:
+        The three-node chain has the eigenvalues 0, 1 and 3:
+
+        >>> L = stx.dense(
+        ...     np.array([[1.0, -1.0, 0.0], [-1.0, 2.0, -1.0], [0.0, -1.0, 1.0]]),
+        ...     stx.positive_semidefinite,
+        ... )
+        >>> total = stx.dense(np.ones((1, 3)))
+        >>> print(round(float(stx.compute(stx.restricted_logdet(L, constraints=total))), 4))
+        1.0986
+        >>> first = stx.dense(np.array([[1.0, 0.0, 0.0]]))
+        >>> print(round(float(stx.compute(stx.restricted_logdet(L, constraints=first))), 4))
+        0.0
+    """
+    return RestrictedLogDet(operator=_restriction("restricted_logdet", a, constraints, rank))
 
 
 def lstsq(
@@ -1027,6 +1171,8 @@ _QUERY_NAMES = {
     DiagonalEntries: "diagonal",
     LeastSquares: "lstsq",
     LogPDet: "log_pdet",
+    ConstrainedSolve: "constrained_solve",
+    RestrictedLogDet: "restricted_logdet",
     ShiftedSolve: "shifted_solve",
 }
 
@@ -1047,6 +1193,8 @@ __all__ = [
     "LogAbsDet",
     "SLogDet",
     "LogPDet",
+    "ConstrainedSolve",
+    "RestrictedLogDet",
     "LeastSquares",
     "SingularValues",
     "Eigenvalues",
@@ -1074,6 +1222,8 @@ PLAN_TYPES = (
     LogAbsDet,
     SLogDet,
     LogPDet,
+    ConstrainedSolve,
+    RestrictedLogDet,
     LeastSquares,
     SingularValues,
     Eigenvalues,

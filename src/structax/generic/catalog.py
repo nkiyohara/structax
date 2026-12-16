@@ -25,6 +25,7 @@ from ..operators import (
 )
 from ..operators.base import Oriented
 from ..operators.expressions import ActionVariation
+from ..operators.restricted import RestrictedInverse, RestrictedShift
 from ..properties import Property
 from ..rules.codecs import Codecs
 from ..rules.core import Rules
@@ -32,6 +33,7 @@ from . import (
     cancellation,
     closure,
     condition,
+    constrained,
     factorizations,
     identities,
     least_squares,
@@ -70,6 +72,7 @@ RULES = (
     + condition.rules
     + randnla.rules
     + protocols.rules
+    + constrained.rules
 )
 
 core_rules = Rules(RULES)
@@ -91,6 +94,8 @@ CODECS = Codecs(
         Factored,
         NullSpace,
         Pseudoinverse,
+        RestrictedInverse,
+        RestrictedShift,
         Inverse,
         FunctionVariation,
         ActionVariation,

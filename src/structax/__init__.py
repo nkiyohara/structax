@@ -188,6 +188,7 @@ if TYPE_CHECKING:
         Query,
         apply,
         cond,
+        constrained_solve,
         dense_entries,
         det_polynomial,
         diagonal,
@@ -201,6 +202,7 @@ if TYPE_CHECKING:
         norm,
         quadratic_form,
         rcond,
+        restricted_logdet,
         sample,
         shifted_solves,
         slogdet,
@@ -313,7 +315,7 @@ _EXPORTS = {
             lambda: _import_module(".queries", __name__),
             "Query apply solve lstsq shifted_solves quadratic_form dense_entries entries "
             "diagonal trace norm cond rcond logdet logabsdet slogdet log_pdet "
-            "det_polynomial inertia "
+            "constrained_solve restricted_logdet det_polynomial inertia "
             "sqrt_factor sample eigvals svdvals",
         ),
         (lambda: _import_module(".result", __name__), "Status"),
@@ -453,12 +455,13 @@ __all__ = [
     "normal",
     "skew_hermitian",
     "symplectic",
-    # 5. Queries (33)
+    # 5. Queries (35)
     "Query",
     "apply",
     "solve",
     "lstsq",
     "compatible_solve",
+    "constrained_solve",
     "shifted_solves",
     "quadratic_form",
     "dense_entries",
@@ -472,6 +475,7 @@ __all__ = [
     "logabsdet",
     "slogdet",
     "log_pdet",
+    "restricted_logdet",
     "det_polynomial",
     "inertia",
     "sqrt_factor",

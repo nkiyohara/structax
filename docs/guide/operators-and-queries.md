@@ -501,6 +501,83 @@ sample(K)
     np.testing.assert_allclose(np.cov(np.asarray(draws)), covariance, atol=0.05)
     ```
 
+## Linear constraints on a singular operator
+
+The precision of an intrinsic Gaussian field and an elliptic operator with Neumann
+boundary conditions are singular. Both are solved under an exact constraint $C x = d$,
+such as a zero sum. `stx.constrained_solve` answers the leading part $x$ of
+
+$$
+\begin{bmatrix} A & C^{\mathsf H} \\ C & 0 \end{bmatrix}
+\begin{bmatrix} x \\ \lambda \end{bmatrix} =
+\begin{bmatrix} b \\ d \end{bmatrix},
+$$
+
+and `stx.restricted_logdet` the $\log\det(Z^{\mathsf H} A Z)$ that normalizes the density
+on the constraint, where $Z$ is an orthonormal basis of $\ker C$. $A$ only has to be
+positive definite on $\ker C$, so no jitter is added. Here $-\tau u'' = f$ with zero flux
+at both ends keeps its band on 100,000 cells:
+
+```python
+import jax
+import jax.numpy as jnp
+import numpy as np
+
+import structax as stx
+
+jax.config.update("jax_enable_x64", True)
+n = 100_000
+main = jnp.full(n, 2.0).at[jnp.array([0, n - 1])].set(1.0)
+off = -jnp.ones(n - 1)
+exact = jnp.cos(jnp.pi * (jnp.arange(n) + 0.5) / n)
+f = (jnp.pi / n) ** 2 * exact
+mean = stx.dense(jnp.full((1, n), 1 / n))
+
+
+def problem(tau):
+    A = stx.banded((tau * main, tau * off, tau * off), (0, 1, -1), stx.positive_semidefinite)
+    u = stx.constrained_solve(A, f, constraints=mean, values=jnp.array([3.0]))
+    return u, stx.restricted_logdet(A, constraints=mean)
+
+
+u, volume = stx.results(problem(1.0))
+print(u.status_name, bool(jnp.max(jnp.abs(u.value - exact - 3)) < 1e-8))
+print(abs(float(u.value.mean()) - 3) < 1e-12, round(float(volume.value), 6))
+print(round(float(jax.grad(lambda tau: stx.compute(problem(tau)[1]))(2.0)), 3))
+
+# Without one edge there are two chains, and a fixed mean leaves a null direction.
+cut = off.at[n // 2].set(0.0)
+ends = main.at[jnp.array([n // 2, n // 2 + 1])].set(1.0)
+A = stx.banded((ends, cut, cut), (0, 1, -1), stx.positive_semidefinite)
+broken = stx.results(stx.constrained_solve(A, f, constraints=mean))
+print(bool(broken.ok), broken.value[:2])
+```
+
+```text
+OK True
+True 11.512925
+49999.5
+False [nan nan]
+```
+
+The two queries share one banded factorization. The nonzero eigenvalues of this chain
+multiply to $n$, so `volume` is $\log n$, and its derivative is $(n - 1) / \tau$. A null
+direction that the constraint does not remove is reported instead of regularized.
+
+* The number of rows of $C$ is its promised rank. Pass `rank=r` for redundant rows.
+  Values `d` outside the range of $C$ and an $A$ that is indefinite on $\ker C$ answer
+  `VIOLATED`.
+* With `stx.positive_semidefinite`, banded, sparse and block-diagonal operators keep
+  their structure, and Kronecker products and sums use their factors. With only
+  `stx.hermitian`, the dense matrix is formed within `max_dense_entries`.
+* `method=stx.CG()`, `stx.MINRES()` or `stx.GMRES()` only applies $A$. That $A$ is
+  positive definite on $\ker C$ is then a promise.
+* `stx.solve` and `stx.slogdet` of `stx.block([[A, C.H], [C, None]])` use the same rules
+  when $A$ is declared positive semidefinite.
+* First derivatives in $A$, $C$, $b$ and $d$ hold the rank of $C$ fixed. Second
+  derivatives raise `stx.Unsupported`. The gradient of `restricted_logdet` in the
+  entries of a sparse $A$ applies one solve for each column.
+
 ## Generalized eigenpairs
 
 With `metric=M`, [`stx.eigenpairs`](../reference/queries.md) solves
@@ -593,8 +670,10 @@ diagnostics instead of the bare array; see
 |---|---|
 | `inv(A) @ b`, `solve(A, b)`, `lstsq(A, b)` | $A^{-1} b$; minimum-norm least squares $A^{+} b$ |
 | `compatible_solve(A, b, kernel=N)` | The solution of $A x = b$ with $N^{\mathsf H} x = 0$, for Hermitian $A$ with kernel basis $N$ |
+| `constrained_solve(A, b, constraints=C, values=d)` | The $x$ with $C x = d$ that solves $A x = b$ up to a force $C^{\mathsf H} \lambda$, for Hermitian $A$ |
 | `logdet(A)`, `logabsdet(A)`, `slogdet(A)` | $\log\det A$; $\log\lvert\det A\rvert$; phase and $\log\lvert\det A\rvert$ |
 | `log_pdet(B, rank=r)` | The log pseudo-determinant of $B B^{\mathsf H}$ for a factor $B$ of exact rank $r$ |
+| `restricted_logdet(A, constraints=C)` | $\log\det(Z^{\mathsf H} A Z)$ for an orthonormal basis $Z$ of $\ker C$ |
 | `diagonal(A)`, `trace(A)` | Diagonal and trace of any expression, such as `diagonal(inv(K))` |
 | `dense_entries(A)`, `entries(A, rows, cols)` | All entries of $A$, within the plan's limits; selected entries |
 | `quadratic_form(A, b)` | $b^{\mathsf H} A b$, such as `quadratic_form(inv(K), y)` |

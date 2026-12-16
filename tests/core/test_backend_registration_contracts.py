@@ -427,6 +427,7 @@ def _bound_cases(large, small):
     from structax.families.wavelet import Wavelet
     from structax.functions.compatible import _KernelShift
     from structax.operators.base import Oriented
+    from structax.operators.restricted import RestrictedShift
 
     x = np.array([large], np.float32)
     y = np.array([small], np.float32)
@@ -514,7 +515,10 @@ def _bound_cases(large, small):
     )
     node = _SymmetricNode(one, one[:0, :0], one[:, :0], (), 1)
     yield max(1, large) if not np.isnan(large) else np.nan, (hier.HSSRoot(node, m, one[0, 0]),)
-    yield large if large != 0 else 1, (_KernelShift(d, op.Dense(one[:, :0])),)
+    yield (
+        large if large != 0 else 1,
+        (_KernelShift(d, op.Dense(one[:, :0])), RestrictedShift(d, op.Dense(one), 1)),
+    )
     product = float(large) * float(small)
     yield (
         product,
@@ -555,6 +559,7 @@ def test_operator_norm_registry():
         """
         Operator Leaf Entrywise AppliedFunction Inverse Linear Pseudoinverse
         ActionVariation FunctionVariation SingularValueFunction BandedLU ToeplitzLevinson
+        RestrictedInverse
         _Frames _MetricMap _Pencil _PointKernel _RestrictedKernel _ScipyLinear
     """.split()
     )

@@ -1,0 +1,675 @@
+"""Solves and log determinants on the kernel of a linear constraint."""
+
+import functools
+
+import jax
+import jax.numpy as jnp
+import numpy as np
+import pytest
+from support.arrays import assert_close, assert_ok_value, to_host_array
+
+import structax as stx
+from structax import Status
+
+PSD = stx.positive_semidefinite
+
+
+def chain(n, weights=None):
+    """The graph Laplacian of a path, whose null space is the constant vectors."""
+    step = np.diff(np.eye(n), axis=0)
+    weights = np.ones(n - 1) if weights is None else weights
+    return step.T @ (weights[:, None] * step)
+
+
+def kernel_basis(c):
+    _, values, right = np.linalg.svd(c)
+    return right[np.sum(values > 1e-10 * values[0]) :].conj().T
+
+
+def reference(a, c, b, d=None):
+    """The answers from an explicit basis of the kernel, which Structax never forms."""
+    z = kernel_basis(c)
+    offset = 0 if d is None else np.linalg.pinv(c, rcond=1e-10) @ d
+    inner = z.conj().T @ a @ z
+    x = offset + z @ np.linalg.solve(inner, z.conj().T @ (b - a @ offset if d is not None else b))
+    return x, np.linalg.slogdet(inner)[1]
+
+
+def normal(rng, shape, complex_=False):
+    x = rng.normal(size=shape)
+    return x + 1j * rng.normal(size=shape) if complex_ else x
+
+
+def answers(a, c, b, d=None, *, rank=None, limits=None, method=None):
+    query = (
+        stx.constrained_solve(a, b, constraints=c, values=d, rank=rank, method=method),
+        stx.restricted_logdet(a, constraints=c, rank=rank),
+    )
+    return stx.results(query, limits=limits or stx.Limits())
+
+
+# --- Values -------------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize("complex_", [False, True])
+@pytest.mark.parametrize("declared", ["semidefinite", "hermitian"])
+@pytest.mark.parametrize("values", [False, True])
+def test_values_of_a_singular_matrix(backend, declared, values, complex_):
+    rng = np.random.default_rng(0)
+    factor, c = normal(rng, (6, 4), complex_), normal(rng, (2, 6), complex_)
+    a = factor @ factor.conj().T
+    b, d = normal(rng, (6, 3), complex_), normal(rng, (2, 3), complex_)
+    kind = PSD if declared == "semidefinite" else stx.hermitian
+    solution, volume = answers(
+        stx.dense(backend.array(a), kind),
+        stx.dense(backend.array(c)),
+        backend.array(b),
+        backend.array(d) if values else None,
+    )
+    expected = reference(a, c, b, d if values else None)
+    assert_ok_value(solution, expected[0], rtol=0, atol=1e-11)
+    assert_ok_value(volume, expected[1], rtol=0, atol=1e-11)
+    image = c @ to_host_array(solution.value)
+    np.testing.assert_allclose(image, d if values else np.zeros_like(d), atol=1e-12)
+
+
+def test_the_constrained_point_minimizes_the_energy(backend):
+    a, total = chain(5), np.ones((1, 5))
+    b, d = np.arange(5.0), np.array([2.0])
+    x = to_host_array(
+        stx.compute(
+            stx.constrained_solve(
+                stx.dense(backend.array(a), PSD),
+                backend.array(b),
+                constraints=stx.dense(backend.array(total)),
+                values=backend.array(d),
+            )
+        )
+    )
+
+    def energy(v):
+        return v @ a @ v / 2 - b @ v
+
+    step = np.random.default_rng(1).normal(size=(5, 20))
+    step -= step.mean(axis=0)
+    np.testing.assert_allclose(total @ x, d, atol=1e-13)
+    assert all(energy(x + s) > energy(x) for s in step.T)
+    # A jittered precision without the constraint gives a different point.
+    assert np.linalg.norm(np.linalg.solve(a + 1e-6 * np.eye(5), b) - x) > 1
+
+
+def test_indefinite_matrix_that_is_definite_on_the_kernel(backend):
+    a = np.diag([-5.0, 1.0, 2.0, 3.0])
+    c, b = np.eye(1, 4), np.ones(4)
+    solution, volume = answers(
+        stx.dense(backend.array(a), stx.hermitian), stx.dense(backend.array(c)), backend.array(b)
+    )
+    assert_ok_value(solution, [0, 1, 1 / 2, 1 / 3], rtol=0, atol=1e-14)
+    assert_ok_value(volume, np.log(6), rtol=1e-14, atol=0)
+
+
+def test_redundant_constraints_use_the_promised_rank(backend):
+    rng = np.random.default_rng(2)
+    a, c, b = chain(6), normal(rng, (2, 6)), normal(rng, (6, 2))
+    mix, d = normal(rng, (4, 2)), normal(rng, (2, 2))
+    expected = reference(a, c, b, d)
+    solution, volume = answers(
+        stx.dense(backend.array(a), PSD),
+        stx.dense(backend.array(mix @ c)),
+        backend.array(b),
+        backend.array(mix @ d),
+        rank=2,
+    )
+    assert_ok_value(solution, expected[0], rtol=0, atol=1e-11)
+    assert_ok_value(volume, expected[1], rtol=0, atol=1e-11)
+
+
+def test_constraint_that_leaves_no_freedom(backend):
+    rng = np.random.default_rng(3)
+    c, d = normal(rng, (4, 4)), normal(rng, 4)
+    solution, volume = answers(
+        stx.dense(backend.array(chain(4)), PSD),
+        stx.dense(backend.array(c)),
+        backend.array(np.ones(4)),
+        backend.array(d),
+    )
+    assert_ok_value(solution, np.linalg.solve(c, d), rtol=0, atol=1e-12)
+    assert_ok_value(volume, 0.0, rtol=0, atol=0)
+
+
+def test_removing_exactly_the_null_space_gives_the_pseudo_determinant():
+    with stx.use_backend("numpy"):
+        step = np.diff(np.eye(7), axis=0)
+        volume = stx.compute(
+            stx.restricted_logdet(
+                stx.dense(chain(7), PSD), constraints=stx.dense(3 * np.ones((1, 7)))
+            )
+        )
+        factor = stx.compute(stx.log_pdet(stx.dense(step.T), rank=6))
+        # The nonzero eigenvalues of a path of n nodes multiply to n.
+        np.testing.assert_allclose([volume, factor], np.log(7), rtol=1e-13)
+
+
+# --- Structure and cost -------------------------------------------------------------------
+
+
+def banded_chain(array, n):
+    main = np.full(n, 2.0)
+    main[[0, -1]] = 1
+    off = array(-np.ones(n - 1))
+    return stx.banded((array(main), off, off), (0, 1, -1), PSD)
+
+
+def sparse_chain(array, n):
+    rows, columns = np.nonzero(chain(n))
+    pattern = tuple(map(int, rows)), tuple(map(int, columns))
+    return stx.sparsity.static_sparse(array(chain(n)[rows, columns]), *pattern, (n, n), PSD)
+
+
+def grid(array, n):
+    """The Neumann Laplacian of a grid is a Kronecker sum of chains."""
+    left, right = (stx.dense(array(chain(k)), PSD) for k in (n // 5, 5))
+    return stx.assume(stx.kron(left, stx.identity(5)) + stx.kron(stx.identity(n // 5), right), PSD)
+
+
+def kronecker(array, n):
+    """A null space of dimension 5 from one singular factor."""
+    right = np.diag(np.arange(1.0, 6.0))
+    return stx.kron(stx.dense(array(chain(n // 5)), PSD), stx.dense(array(right), PSD))
+
+
+def blocks(array, n):
+    return stx.block_diag(*(stx.dense(array(chain(k)), PSD) for k in (n // 2, n - n // 2)))
+
+
+@pytest.mark.parametrize(
+    "build,removed",
+    [(banded_chain, 1), (sparse_chain, 1), (grid, 1), (blocks, 2), (kronecker, 5)],
+)
+def test_structured_matrices_are_never_formed(backend, build, removed):
+    n = 40
+    rng = np.random.default_rng(4)
+    c, b, d = normal(rng, (removed, n)), normal(rng, n), normal(rng, removed)
+    a = build(backend.array, n)
+    dense = to_host_array(stx.to_dense(a))
+    assert np.linalg.matrix_rank(dense) == n - removed
+    limits = stx.Limits(max_dense_entries=n * max(removed, 10))
+    solution, volume = answers(
+        a, stx.dense(backend.array(c)), backend.array(b), backend.array(d), limits=limits
+    )
+    expected = reference(dense, c, b, d)
+    assert_ok_value(solution, expected[0], rtol=1e-10, atol=1e-10)
+    assert_ok_value(volume, expected[1], rtol=0, atol=1e-10)
+
+
+def test_formation_limit_is_respected():
+    with stx.use_backend("numpy"):
+        n = 40
+        total, b = stx.dense(np.ones((1, n))), np.ones(n)
+        a = stx.assume(stx.dense(chain(n)), stx.hermitian)
+        query = stx.constrained_solve(a, b, constraints=total)
+        with pytest.raises(stx.PlanningError):
+            stx.plan(query, limits=stx.Limits(max_dense_entries=n * n - 1))
+        stx.plan(query, limits=stx.Limits(max_dense_entries=n * n))
+
+
+@pytest.mark.parametrize("kind,factorization", [(PSD, "cholesky"), (stx.hermitian, "eigh")])
+def test_solution_and_volume_share_one_large_factorization(kind, factorization):
+    n = 30
+
+    def large(query):
+        # The small r × r factorizations have no dimension n.
+        plan = stx.plan(query)
+        return sum(i.op == factorization for i in plan._program.body)
+
+    with stx.use_backend("numpy"):
+        a, total = stx.dense(chain(n), kind), stx.dense(np.ones((1, n)))
+        b = np.arange(float(n))
+        solve = stx.constrained_solve(a, b, constraints=total)
+        volume = stx.restricted_logdet(a, constraints=total)
+        assert large((solve, volume)) == max(large(solve), large(volume))
+        # The count detects a second factorization, as for an equal but separate matrix.
+        other = stx.restricted_logdet(stx.dense(chain(n), kind), constraints=total)
+        assert large((solve, other)) > large(solve)
+
+
+def test_long_chain_keeps_the_accuracy_of_its_band():
+    with stx.use_backend("numpy"):
+        n = 20_000
+        a = banded_chain(np.asarray, n)
+        exact = np.cos(np.pi * (np.arange(n) + 0.5) * 3 / n)
+        b = to_host_array(stx.compute(stx.apply(a, exact)))
+        solution, volume = answers(a, stx.dense(np.ones((1, n))), b)
+        assert_ok_value(solution, exact, rtol=0, atol=1e-9)
+        assert_ok_value(volume, np.log(n), rtol=0, atol=1e-8)
+
+
+@pytest.mark.parametrize("method", [stx.CG, stx.MINRES, stx.GMRES])
+def test_iterative_methods_only_apply_the_matrix(method):
+    n = 20
+    a, total = chain(n), np.ones((1, n))
+    rng = np.random.default_rng(5)
+    b, d = jnp.asarray(normal(rng, (n, 2))), jnp.ones((1, 2))
+    operator = stx.linear(lambda v: jnp.asarray(a) @ v, (n, n), jnp.float64, PSD)
+    query = stx.constrained_solve(
+        operator, b, constraints=stx.dense(jnp.asarray(total)), values=d, method=method(rtol=1e-12)
+    )
+    answer = stx.results(query, limits=stx.Limits(max_dense_entries=n))
+    assert_ok_value(
+        answer, reference(a, total, np.asarray(b), np.ones((1, 2)))[0], rtol=0, atol=1e-8
+    )
+    few = stx.constrained_solve(
+        operator, b, constraints=stx.dense(jnp.asarray(total)), method=method(max_iterations=1)
+    )
+    answer = stx.results(few, limits=stx.Limits(max_dense_entries=n))
+    assert (np.asarray(answer.status) == Status.NOT_CONVERGED).all()
+    assert np.isnan(answer.value).all()
+
+
+# --- Failures -----------------------------------------------------------------------------
+
+
+def failing_case(name):
+    """The matrix, constraint, values and rank of each failure."""
+    n = 6
+    a, c, d, rank = chain(n), np.ones((1, n)), None, None
+    separate = np.zeros((n, n))
+    separate[:3, :3] = separate[3:, 3:] = chain(3)
+    if name == "unremoved null direction":
+        a = separate
+    elif name == "constraint orthogonal to the null space":
+        c = np.array([[1.0, -1.0, 0, 0, 0, 0]])
+    elif name == "zero constraint":
+        c = 0 * c
+    elif name == "undeclared redundancy":
+        c = np.vstack([c, 2 * c])
+    elif name == "hidden rank":
+        c, d, rank = np.eye(2, n), np.zeros(2), 1
+    elif name == "incompatible values":
+        c, d, rank = np.vstack([c, 2 * c]), np.array([1.0, 2.5]), 1
+    elif name == "indefinite on the kernel":
+        a = a - np.diag([3.0, 0, 0, 0, 0, 0])
+    elif name == "not Hermitian":
+        a = a + np.triu(np.ones((n, n)), 3)
+    elif name == "zero matrix":
+        a = 0 * a
+    elif name == "nan matrix":
+        a[1, 2] = np.nan
+    elif name == "nan constraint":
+        c[0, 1] = np.nan
+    return a, c, d, rank
+
+
+@pytest.mark.parametrize("kind", [PSD, stx.hermitian], ids=["semidefinite", "hermitian"])
+@pytest.mark.parametrize(
+    "name,status",
+    [
+        ("unremoved null direction", {Status.UNRESOLVED, Status.VIOLATED}),
+        ("constraint orthogonal to the null space", {Status.UNRESOLVED, Status.VIOLATED}),
+        ("zero constraint", {Status.VIOLATED}),
+        ("undeclared redundancy", {Status.UNRESOLVED, Status.VIOLATED}),
+        ("hidden rank", {Status.VIOLATED}),
+        ("incompatible values", {Status.VIOLATED}),
+        ("indefinite on the kernel", {Status.VIOLATED}),
+        ("not Hermitian", {Status.VIOLATED}),
+        ("zero matrix", {Status.UNRESOLVED, Status.VIOLATED}),
+        ("nan matrix", {Status.UNRESOLVED}),
+        ("nan constraint", {Status.UNRESOLVED}),
+    ],
+)
+def test_failures_mask_values_and_derivatives(autodiff_backend, name, status, kind):
+    a, c, d, rank = failing_case(name)
+    array = autodiff_backend.array
+    b, values = array(np.arange(6.0)), None if d is None else array(d)
+
+    def solve(x, c):
+        return stx.constrained_solve(
+            stx.dense(x, kind), b, constraints=stx.dense(c), values=values, rank=rank
+        )
+
+    def volume(x, c):
+        return stx.restricted_logdet(stx.dense(x, kind), constraints=stx.dense(c), rank=rank)
+
+    # The determinant does not depend on the values of the constraint.
+    for query in (solve,) if name == "incompatible values" else (solve, volume):
+        answer = stx.results(query(array(a), array(c)))
+        assert int(answer.status) in {int(code) for code in status}
+        assert np.isnan(to_host_array(answer.value)).all()
+
+        def total(x, c, query=query):
+            return stx.compute(query(x, c), errors="nan").sum()
+
+        points = array(a), array(c)
+        if autodiff_backend.name == "jax":
+            gradient = jax.grad(total, argnums=(0, 1))(*points)
+            tangent = jax.jvp(total, points, tuple(map(jnp.ones_like, points)))[1]
+        else:
+            import torch
+
+            gradient = torch.func.grad(total, argnums=(0, 1))(*points)
+            tangent = torch.func.jvp(total, points, tuple(map(torch.ones_like, points)))[1]
+        for part in (*gradient, tangent):
+            assert np.isnan(to_host_array(part)).all()
+
+
+@pytest.mark.parametrize("kind", [PSD, stx.hermitian], ids=["semidefinite", "hermitian"])
+def test_a_failed_column_leaves_the_others_alone(backend, kind):
+    a, c = chain(6), np.vstack([np.ones(6), 2 * np.ones(6)])
+    b = np.random.default_rng(6).normal(size=(6, 3))
+    d = np.array([[1.0, 1.0, 1.0], [2.0, 2.0, 2.1]])
+    broken = b.copy()
+    broken[2, 1] = np.nan
+    answer, _ = answers(
+        stx.dense(backend.array(a), kind),
+        stx.dense(backend.array(c)),
+        backend.array(broken),
+        backend.array(d),
+        rank=1,
+    )
+    status = [int(code) for code in to_host_array(answer.status)]
+    assert status == [Status.OK, Status.UNRESOLVED, Status.VIOLATED]
+    value = to_host_array(answer.value)
+    assert_close(value[:, 0], reference(a, c, b, d)[0][:, 0], rtol=0, atol=1e-12)
+    assert np.isnan(value[:, 1:]).all()
+
+
+@pytest.mark.parametrize("kind", [PSD, stx.hermitian], ids=["semidefinite", "hermitian"])
+@pytest.mark.parametrize("scale", [1e-200, 1e-70, 1e70])
+def test_scales_of_matrix_and_constraint_do_not_matter(backend, kind, scale):
+    a, c, b = chain(6), np.ones((1, 6)), np.arange(6.0)
+    expected = reference(a, c, b)
+    solution, volume = answers(
+        stx.dense(backend.array(scale * a), kind),
+        stx.dense(backend.array(1e-60 * c)),
+        backend.array(scale * b),
+    )
+    assert_ok_value(solution, expected[0], rtol=0, atol=1e-12)
+    assert_ok_value(volume, expected[1] + 5 * np.log(scale), rtol=1e-12, atol=0)
+
+
+def test_single_precision_reports_what_it_cannot_resolve(backend):
+    def solve(n):
+        a = banded_chain(lambda v: backend.array(v.astype(np.float32)), n)
+        b = np.cos(np.pi * (np.arange(n) + 0.5) / n).astype(np.float32)
+        total = stx.dense(backend.array(np.ones((1, n), np.float32)))
+        return answers(a, total, backend.array(b)), b
+
+    (solution, volume), b = solve(30)
+    assert_ok_value(volume, np.log(30), rtol=1e-4, atol=0)
+    assert_ok_value(solution, reference(chain(30), np.ones((1, 30)), b)[0], rtol=1e-2, atol=1e-2)
+    assert to_host_array(solution.value).dtype == np.float32
+    # The smallest eigenvalue on the kernel falls below the rounding error of the band.
+    (solution, volume), _ = solve(20_000)
+    for answer in (solution, volume):
+        assert int(answer.status) == Status.UNRESOLVED
+        assert np.isnan(to_host_array(answer.value)).all()
+
+
+# --- Derivatives --------------------------------------------------------------------------
+
+
+def derivative_problem(complex_, redundant):
+    """A singular A and a direction that moves A, the kernel of C, b and d together."""
+    rng = np.random.default_rng(7)
+    z = functools.partial(normal, rng, complex_=complex_)
+    unitary = np.linalg.qr(z((6, 6)))[0]
+    a = unitary[:, :4] @ np.diag([1.0, 1.5, 2.0, 3.0]) @ unitary[:, :4].conj().T
+    c = unitary[:, 3:].conj().T[[1, 2]] + 0.2 * z((2, 6))
+    change = z((6, 6))
+    point = a, c, z((6, 2)), z((2, 2))
+    direction = change + change.conj().T, z((2, 6)), z((6, 2)), z((2, 2))
+    if redundant:
+        mix = z((3, 2))
+        point, direction = ((a, mix @ c, b, mix @ d) for a, c, b, d in (point, direction))
+    return point, direction, z((6, 2))
+
+
+@pytest.mark.parametrize("complex_", [False, True])
+@pytest.mark.parametrize("redundant", [False, True])
+@pytest.mark.parametrize("kind", [PSD, stx.hermitian], ids=["semidefinite", "hermitian"])
+def test_derivatives_match_finite_differences(autodiff_backend, kind, redundant, complex_):
+    point, direction, bar = derivative_problem(complex_, redundant)
+
+    def scalar(x, volume, lib):
+        return lib.sum(lib.real(lib.conj(lib.asarray(bar)) * x)) + 0.7 * volume
+
+    def exact(step):
+        a, c, b, d = (p + step * v for p, v in zip(point, direction, strict=True))
+        return scalar(*reference(a, c, b, d), np)
+
+    finite = (exact(1e-5) - exact(-1e-5)) / 2e-5
+
+    def value(a, c, b, d):
+        a, c = stx.dense(a, kind), stx.dense(c)
+        x = stx.constrained_solve(a, b, constraints=c, values=d, rank=2)
+        solution, volume = stx.compute((x, stx.restricted_logdet(a, constraints=c, rank=2)))
+        if autodiff_backend.name == "jax":
+            return scalar(solution, volume, jnp)
+        import torch
+
+        target = torch.from_numpy(bar.copy())
+        return (target.conj() * solution).real.sum() + 0.7 * volume
+
+    points, changes = (tuple(map(autodiff_backend.array, v)) for v in (point, direction))
+    assert_close(value(*points), exact(0), rtol=1e-11, atol=1e-11)
+    if autodiff_backend.name == "jax":
+        gradient = jax.grad(value, argnums=(0, 1, 2, 3))
+        tangent = functools.partial(jax.jvp, value)
+        results = [(gradient(*points), tangent(points, changes)[1])]
+        results.append((jax.jit(gradient)(*points), jax.jit(tangent)(points, changes)[1]))
+        pairing = lambda g, v: np.sum(to_host_array(g) * v).real  # noqa: E731
+    else:
+        import torch
+
+        gradient = torch.func.grad(value, argnums=(0, 1, 2, 3))(*points)
+        results = [(gradient, torch.func.jvp(value, points, changes)[1])]
+        pairing = lambda g, v: np.sum(to_host_array(g).conj() * v).real  # noqa: E731
+    for cotangents, tangent in results:
+        reverse = sum(pairing(g, v) for g, v in zip(cotangents, direction, strict=True))
+        np.testing.assert_allclose(reverse, finite, rtol=1e-7)
+        np.testing.assert_allclose(to_host_array(tangent), finite, rtol=1e-7)
+
+
+@pytest.mark.parametrize("kind", ["banded", "incidence"])
+def test_derivative_through_the_weights_of_a_chain(kind):
+    """The weights of the edges keep the null space, and the band, for every value."""
+    n = 12
+    step, total = jnp.asarray(np.diff(np.eye(n), axis=0)), stx.dense(jnp.ones((1, n)))
+    b, d = jnp.arange(float(n)), jnp.ones(1)
+
+    def value(w):
+        if kind == "banded":
+            main = jnp.append(w, 0.0) + jnp.insert(w, 0, 0.0)
+            a = stx.banded((main, -w, -w), (0, 1, -1), PSD)
+        else:
+            a = stx.dense(step).H @ stx.diag(w, stx.positive_definite) @ stx.dense(step)
+            a = stx.assume(a, PSD)
+        query = (
+            stx.constrained_solve(a, b, constraints=total, values=d),
+            stx.restricted_logdet(a, constraints=total),
+        )
+        x, volume = stx.compute(query, limits=stx.Limits(max_dense_entries=n * n))
+        return jnp.sum(x**2) + volume
+
+    weights = jnp.linspace(0.5, 2.0, n - 1)
+    # det(Zᴴ A Z) = n Π wᵢ for a tree, and D x = (D Dᵀ)⁻¹ D b / w in the edges.
+    inverse = np.linalg.pinv(np.asarray(step))
+
+    def exact(w):
+        flow = np.linalg.pinv(np.asarray(step)).T @ (np.asarray(b) - np.mean(b))
+        x = inverse @ (flow / w) + 1 / n
+        return np.sum(x**2) + np.log(n) + np.sum(np.log(w))
+
+    host = np.asarray(weights)
+    np.testing.assert_allclose(value(weights), exact(host), rtol=1e-11)
+    finite = [(exact(host + 1e-6 * e) - exact(host - 1e-6 * e)) / 2e-6 for e in np.eye(n - 1)]
+    np.testing.assert_allclose(jax.jit(jax.grad(value))(weights), finite, rtol=1e-6)
+    np.testing.assert_allclose(jax.jacfwd(value)(weights), finite, rtol=1e-6)
+
+
+def test_gradient_of_a_long_chain_does_not_visit_every_column():
+    """One eager gradient of n = 50,000 nodes needs no n × n work or memory."""
+    n = 50_000
+    total, off = stx.dense(jnp.ones((1, n))), -jnp.ones(n - 1)
+    main = jnp.full(n, 2.0).at[jnp.array([0, n - 1])].set(1.0)
+
+    def volume(tau):
+        a = stx.banded((tau * main, tau * off, tau * off), (0, 1, -1), PSD)
+        return stx.compute(stx.restricted_logdet(a, constraints=total))
+
+    np.testing.assert_allclose(jax.grad(volume)(2.0), (n - 1) / 2, rtol=1e-9)
+    np.testing.assert_allclose(jax.jvp(volume, (2.0,), (1.0,))[1], (n - 1) / 2, rtol=1e-9)
+
+
+def test_volume_gradient_is_invariant_to_the_rows_of_the_constraint():
+    point, _, _ = derivative_problem(False, False)
+    a, c = map(jnp.asarray, point[:2])
+
+    def volume(c):
+        return stx.compute(stx.restricted_logdet(stx.dense(a, PSD), constraints=stx.dense(c)))
+
+    gradient = jax.grad(volume)(c)
+    assert jnp.linalg.norm(gradient) > 0.1
+    # Moving C within its row space does not move its kernel.
+    np.testing.assert_allclose(gradient @ c.T, 0, atol=1e-13)
+
+
+def test_second_derivatives_are_refused():
+    point, direction, _ = derivative_problem(False, False)
+    a, c, b, d = map(jnp.asarray, point)
+
+    def solve(a):
+        x = stx.constrained_solve(stx.dense(a, PSD), b, constraints=stx.dense(c), values=d)
+        return jnp.sum(stx.compute(x) ** 2)
+
+    def volume(a):
+        return stx.compute(stx.restricted_logdet(stx.dense(a, PSD), constraints=stx.dense(c)))
+
+    for value in (solve, volume):
+        assert jnp.isfinite(jax.grad(value)(a)).all()
+        with pytest.raises(stx.Unsupported):
+            jax.jvp(jax.grad(value), (a,), (jnp.asarray(direction[0]),))
+
+
+def test_batched_problems_fail_independently():
+    good, bad = chain(6), chain(6)
+    bad[2, 3] = bad[3, 2] = 0
+    bad[2, 2] = bad[3, 3] = 1
+    total = stx.dense(jnp.ones((1, 6)))
+
+    def solve(a):
+        a = stx.dense(a, PSD)
+        x = stx.constrained_solve(a, jnp.arange(6.0), constraints=total)
+        return stx.results((x, stx.restricted_logdet(a, constraints=total)))
+
+    solution, volume = jax.vmap(solve)(jnp.stack([good, bad]))
+    expected = reference(good, np.ones((1, 6)), np.arange(6.0))
+    for answer, exact in zip((solution, volume), expected, strict=True):
+        assert int(answer.status[0]) == Status.OK and int(answer.status[1]) != Status.OK
+        np.testing.assert_allclose(answer.value[0], exact, rtol=0, atol=1e-12)
+        assert np.isnan(answer.value[1]).all()
+
+
+# --- Inputs -------------------------------------------------------------------------------
+
+
+def test_inputs_are_checked_before_planning():
+    with stx.use_backend("numpy"):
+        a, c, b = stx.dense(chain(4), PSD), stx.dense(np.ones((1, 4))), np.ones(4)
+        for rank in (0, -1, 2, True, 1.0):
+            with pytest.raises((TypeError, ValueError), match="rank"):
+                stx.constrained_solve(a, b, constraints=c, rank=rank)
+            with pytest.raises((TypeError, ValueError), match="rank"):
+                stx.restricted_logdet(a, constraints=c, rank=rank)
+        with pytest.raises(ValueError, match="columns"):
+            stx.restricted_logdet(a, constraints=stx.dense(np.ones((1, 3))))
+        with pytest.raises(ValueError, match="values"):
+            stx.constrained_solve(a, b, constraints=c, values=np.ones(2))
+        with pytest.raises(ValueError, match="values"):
+            stx.constrained_solve(a, np.ones((4, 2)), constraints=c, values=np.ones(1))
+        with pytest.raises(ValueError, match="CG, MINRES and GMRES"):
+            stx.constrained_solve(a, b, constraints=c, method=stx.LSMR())
+        with pytest.raises(TypeError):
+            stx.restricted_logdet(a, constraints=np.ones((1, 4)))
+        with pytest.raises(stx.PlanningError, match="hermitian"):
+            stx.compute(stx.constrained_solve(stx.dense(chain(4)), b, constraints=c))
+
+
+# --- Bordered matrices ---------------------------------------------------------------------
+
+
+def bordered(a, c, array):
+    lower = stx.dense(array(c))
+    return stx.block([[stx.dense(array(a), PSD), lower.H], [lower, None]])
+
+
+@pytest.mark.parametrize("complex_", [False, True])
+@pytest.mark.parametrize("rows", [1, 2, 3])
+def test_bordered_matrix_with_a_singular_leading_block(backend, rows, complex_):
+    rng = np.random.default_rng(9)
+    c, b = normal(rng, (rows, 6), complex_), normal(rng, (6 + rows, 2), complex_)
+    a = chain(6).astype(c.dtype)
+    matrix = np.block([[a, c.conj().T], [c, np.zeros((rows, rows))]])
+    k = bordered(a, c, backend.array)
+    query = stx.solve(k, backend.array(b)), stx.slogdet(k), stx.logabsdet(k)
+    solution, signed, magnitude = stx.results(query)
+    assert_ok_value(solution, np.linalg.solve(matrix, b), rtol=0, atol=1e-11)
+    sign, log = np.linalg.slogdet(matrix)
+    assert_close(signed.value, (sign, log), rtol=1e-12, atol=1e-12)
+    np.testing.assert_allclose(sign, (-1) ** rows, atol=1e-12)
+    assert_ok_value(magnitude, log, rtol=1e-12, atol=1e-12)
+
+
+def test_bordered_band_is_never_formed(backend):
+    n = 60
+    lower = stx.dense(backend.array(np.ones((1, n))))
+    k = stx.block([[banded_chain(backend.array, n), lower.H], [lower, None]])
+    b = np.random.default_rng(10).normal(size=n + 1)
+    query = stx.solve(k, backend.array(b)), stx.logabsdet(k)
+    solution, volume = stx.results(query, limits=stx.Limits(max_dense_entries=n))
+    total = np.ones((1, n))
+    matrix = np.block([[chain(n), total.T], [total, np.zeros((1, 1))]])
+    assert_ok_value(solution, np.linalg.solve(matrix, b), rtol=0, atol=1e-10)
+    assert_ok_value(volume, 2 * np.log(n), rtol=1e-12, atol=0)
+
+
+def test_singular_bordered_matrix_fails(backend):
+    a = np.zeros((6, 6))
+    a[:3, :3] = a[3:, 3:] = chain(3)
+    k = bordered(a, np.ones((1, 6)), backend.array)
+    solution, (sign, log) = (
+        stx.results(stx.solve(k, backend.array(np.ones(7)))),
+        stx.compute(stx.slogdet(k), errors="nan"),
+    )
+    assert int(solution.status) in {int(Status.UNRESOLVED), int(Status.VIOLATED)}
+    for value in (solution.value, sign, log):
+        assert np.isnan(to_host_array(value)).all()
+
+
+@pytest.mark.parametrize("complex_", [False, True])
+@pytest.mark.parametrize("rows", [1, 2])
+def test_bordered_derivatives(rows, complex_):
+    rng = np.random.default_rng(11)
+    z = functools.partial(normal, rng, complex_=complex_)
+    a, c, b = chain(6) + 0 * z((6, 6)), z((rows, 6)), z(6 + rows)
+    change = z((6, 6))
+    direction = change + change.conj().T, z((rows, 6))
+
+    def exact(step):
+        x, y = a + step * direction[0], c + step * direction[1]
+        k = np.block([[x, y.conj().T], [y, np.zeros((rows, rows))]])
+        return np.sum(np.abs(np.linalg.solve(k, b)) ** 2) + np.linalg.slogdet(k)[1]
+
+    def value(x, y):
+        k = bordered(x, y, jnp.asarray)
+        solution, (_, log) = stx.compute((stx.solve(k, jnp.asarray(b)), stx.slogdet(k)))
+        return jnp.sum(jnp.abs(solution) ** 2) + log
+
+    finite = (exact(1e-6) - exact(-1e-6)) / 2e-6
+    points = jnp.asarray(a), jnp.asarray(c)
+    gradient = jax.jit(jax.grad(value, argnums=(0, 1)))(*points)
+    reverse = sum(np.sum(np.asarray(g) * v).real for g, v in zip(gradient, direction, strict=True))
+    tangent = jax.jvp(value, points, tuple(map(jnp.asarray, direction)))[1]
+    np.testing.assert_allclose([reverse, tangent], finite, rtol=1e-6)
+    with pytest.raises(stx.Unsupported):
+        jax.jvp(jax.grad(value), points, tuple(map(jnp.asarray, direction)))
