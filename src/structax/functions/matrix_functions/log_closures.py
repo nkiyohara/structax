@@ -5,6 +5,7 @@ matrix can be positive although its principal logarithm does not exist, and the 
 two negative definite factors is positive definite although neither factor has one."""
 
 from dataclasses import replace
+from typing import Any
 
 from ... import kernels
 from ...calculus.cancellation import resolved_diagonal, term_scale
@@ -131,7 +132,7 @@ def _factorized_parts(a):
         parts = a.terms
     else:
         return () if diagonal_expression(a) and not isinstance(a, Sum) else (a,)
-    found = []
+    found: list[Any] = []
     for part in parts:
         for leaf in _factorized_parts(part):
             if not any(same(leaf, other) for other in found):

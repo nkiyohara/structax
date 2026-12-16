@@ -94,7 +94,7 @@ def _resolved_sums(a, function):
     found = []
     for part in sums_within(a):
         if factored_forms.diagonal_expression(part):
-            found.append(resolved_entries(part, signs=smallest or definite))
+            found.append(resolved_entries(part))
             continue
         values = kernels.abs(ask(eigvals(part)))
         floor = pivot_tolerance(int(part.shape[0]), values.dtype) * term_scale(part)

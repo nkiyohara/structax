@@ -2,6 +2,7 @@
 
 from dataclasses import fields, is_dataclass
 from itertools import groupby
+from typing import Any
 
 import numpy as np
 
@@ -176,15 +177,18 @@ def averaged_diagonal(a, *, source_properties=frozenset()):
     terms, weights = [], []
     for weight, term in zip(a.weights, a.terms, strict=True):
         definite = positive_definite in properties_of(term)
+        average: Any = term
         if isinstance(term, Toeplitz):
-            term = chan(term, source_properties=frozenset((positive_definite,) if definite else ()))
+            average = chan(
+                term, source_properties=frozenset((positive_definite,) if definite else ())
+            )
         elif isinstance(term, Diagonal):
             n = term.shape[0]
             mean = kernels.sum(ask(diagonal(term))) / int(n)
             # A typed weight keeps the sum definite beside a semidefinite product.
             weight = weight * (positive_scalar(kernels.real(mean)) if definite else mean)
-            term = identity(n, dtype=term.dtype)
-        terms.append(term)
+            average = identity(n, dtype=term.dtype)
+        terms.append(average)
         weights.append(weight)
     cyclic = not any(isinstance(term, Kronecker) for term in terms)
     guarantees = source_properties.intersection((positive_definite,)) if cyclic else ()

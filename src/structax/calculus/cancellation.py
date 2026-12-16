@@ -24,6 +24,7 @@ from ..operators import (
     Kronecker,
     Leaf,
     Operator,
+    Product,
     Sum,
     same,
 )
@@ -95,38 +96,72 @@ def resolved_diagonal(a: Sum) -> Array:
     return kernels.all(left >= pivot_tolerance(len(parts), a.dtype) * sizes)
 
 
-def resolved_entries(a: Sum, *, signs: bool) -> Array:
+def resolved_entries(a: Sum) -> Array:
     """Whether the entries of a sum of diagonal matrices are known, where they may be zero.
 
-    An entry is known if it exceeds the rounding error of its terms, or if their additions
-    were exact, as in 1 − 1. For a root it is also enough that this error is far below every
-    term, since no term was then lost. In 3 + M − M a large M takes the digits of the three.
-    `signs` excludes this case, where the entry could still be zero or of either sign."""
-    total, error, size, least = 0, 0, 0, np.inf
-    precision = float(np.finfo(working_dtype(a.dtype)).eps)
-    for (w, term), weight in zip(_weighted(a), a.weights, strict=True):
+    An entry is known if it exceeds the rounding error of its terms, or if the error that its
+    own products and additions made is far below it. A zero is then known only if they were
+    exact, as in 1 − 1. In 3 + M − M a large M takes the digits of the three."""
+    total, error, size = 0, 0, 0
+    limits = np.finfo(working_dtype(a.dtype))
+    for w, term in _weighted(a):
         part = w * ask(diagonal(term))
         magnitude = kernels.abs(part)
         # The error of an addition, after D. E. Knuth, The Art of Computer Programming, 4.2.2.
         added = total + part
         change = added - total
         error = error + kernels.abs((total - (added - change)) + (part - change))
-        if not _exact_product(weight, term):
-            error = error + precision * magnitude
+        # The error of a product is bounded, since fused operations would hide it.
+        entries, exact = _exact_entries(term, limits.dtype)
+        _, exact = _exact_product(_exact_scalar(w, limits.dtype), (entries, exact))
+        error = error + kernels.where(exact, 0, float(limits.eps) * magnitude + float(limits.tiny))
         total, size = added, size + magnitude
-        least = -kernels.maximum(-kernels.where(magnitude > 0, magnitude, np.inf), -least)
     tolerance = pivot_tolerance(len(a.terms), a.dtype)
-    known = (kernels.abs(total) >= tolerance * size) | kernels.eq(error, 0)
-    return kernels.all(known if signs else known | (error <= tolerance * least))
+    left = kernels.abs(total)
+    return kernels.all((left >= tolerance * size) | (error <= tolerance * left))
 
 
-def _exact_product(weight, term):
-    """Whether w D is formed without rounding."""
-    if isinstance(term, Identity):
-        return True
-    factors = term.factors if isinstance(term, Kronecker) else (term,)
-    varying = sum(not isinstance(part, Identity) for part in factors)
-    return isinstance(weight, int) and abs(weight) == 1 and varying <= 1
+def _exact_scalar(x, dtype):
+    """The real part of X, and where that is all of X."""
+    return kernels.astype(kernels.real(x), dtype=dtype), kernels.eq(x, kernels.real(x))
+
+
+def _exact_entries(a, dtype):
+    """The diagonal of A, and where it is formed without rounding."""
+    if isinstance(a, (Kronecker, Product)):
+        parts = [_exact_entries(part, dtype) for part in a.factors]
+        if isinstance(a, Product):
+            return reduce(_exact_product, parts)
+        return reduce(_exact_tensor, parts)
+    values, real = _exact_scalar(ask(diagonal(a)), dtype)
+    return values, real & isinstance(a, (Diagonal, Identity))
+
+
+def _exact_product(left, right):
+    """The entrywise product of two such pairs. It is exact for a zero, a power of two, or
+    two entries whose digits fill at most half of the precision."""
+    (x, exact), (y, also) = left, right
+    value = x * y
+    zero = kernels.eq(x, 0) | kernels.eq(y, 0)
+    normal = kernels.abs(value) >= float(np.finfo(value.dtype).tiny)
+    (power, short), (other, brief) = _digits(x), _digits(y)
+    return value, exact & also & (zero | normal & (power | other | short & brief))
+
+
+def _exact_tensor(left, right):
+    (x, exact), (y, also) = left, right
+    value, known = _exact_product((x[:, None], exact[:, None]), (y[None], also[None]))
+    return kernels.reshape(value, shape=(-1,)), kernels.reshape(known, shape=(-1,))
+
+
+def _digits(x):
+    """Whether each entry is a power of two, and whether half of the digits hold it."""
+    mantissa, _ = kernels.frexp(x)
+    stored = np.finfo(x.dtype).nmant
+    digits = kernels.ldexp(mantissa, (stored + 1) // 2)
+    # Adding this constant rounds to an integer.
+    whole = 1.5 * 2.0**stored
+    return kernels.eq(kernels.abs(mantissa), 0.5), kernels.eq((digits + whole) - whole, digits)
 
 
 def sums_within(a: Operator) -> list[Sum]:
@@ -168,7 +203,9 @@ def _axis_values(parts, *, separated, symmetric):
             # The rest of A cancels a skew part, which is then a multiple of the identity.
             values, _ = kernels.eigh(first.in_orientation(first.matrix))
     if values is not None:
-        pairs = [diagonal_values(p) if isinstance(p, Identity) else values for p in parts]
+        pairs: list[Any] = [
+            diagonal_values(p) if isinstance(p, Identity) else values for p in parts
+        ]
         return [part[:, None] for part in pairs]
     vectors = _probes(int(first.shape[0]), working_precision(first))
     return [vectors if isinstance(p, Identity) else ask(apply(p, vectors)) for p in parts]
@@ -192,7 +229,7 @@ def resolved_modes(a: Operator, *, separated: bool = False) -> tuple[Array, ...]
         axes = aligned_axes(part)
         factors = part.terms if axes is None else [factor for axis in axes for factor in axis]
         if all(isinstance(factor, (Diagonal, Identity)) for factor in factors):
-            statuses.append(require(resolved_entries(part, signs=True)))
+            statuses.append(require(resolved_entries(part)))
             continue
         if axes is None or positive_definite in properties_of(part):
             continue

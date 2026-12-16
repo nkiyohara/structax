@@ -602,6 +602,78 @@ def test_a_root_refuses_a_zero_that_replaces_lost_digits(promise):
             refused(result, UNRESOLVED)
 
 
+def repeated(value):
+    return stx.diag(jnp.stack([value, value]))
+
+
+def lost_digits(size, part):
+    """M + (M + p) − 2 M, where the sum of the first two terms is rounded."""
+    return repeated(size) + repeated(size + part) - repeated(2 * size)
+
+
+def lost_square(size, part):
+    """(k + p) diag(k) − k², where the product is rounded for an odd k."""
+    return (size + part) * repeated(size) - repeated(size * size)
+
+
+def lost_tensor_square(size, part):
+    square = stx.kron(repeated(size), repeated(size + part))
+    return square - size * size * stx.identity(4, dtype=size.dtype)
+
+
+@pytest.mark.parametrize("dtype, digits", [(np.float32, 24), (np.float64, 53)])
+@pytest.mark.parametrize(
+    "operator, part",
+    [(lost_digits, 16), (lost_digits, 48), (lost_square, 0), (lost_tensor_square, 0)],
+    ids=["zero for 16", "64 for 48", "product", "tensor product"],
+)
+def test_a_root_refuses_digits_lost_beside_large_terms(operator, part, dtype, digits):
+    """Every term is large here, so an error far below each of them says nothing."""
+    size = 2.0 ** (digits + 3) if operator is lost_digits else 2.0 ** ((digits + 1) // 2) + 1
+
+    def query(size):
+        total = stx.assume(operator(size, dtype(part)), stx.positive_semidefinite)
+        return stx.diagonal(stx.sqrtm(total))
+
+    size = jnp.asarray(size, dtype)
+    refused(stx.results(query(size)), UNRESOLVED)
+    assert np.isnan(jax.jit(lambda size: stx.compute(query(size), errors="nan"))(size)).all()
+
+
+@pytest.mark.parametrize("weight", [4097, 134217729])
+def test_a_root_refuses_a_rounded_literal_weight(weight):
+    dtype = np.float32 if weight == 4097 else np.float64
+
+    def root(size, square):
+        total = weight * repeated(size) - repeated(square)
+        query = stx.diagonal(stx.sqrtm(stx.assume(total, stx.positive_semidefinite)))
+        return stx.results(query)
+
+    data = jnp.asarray(weight, dtype), jnp.asarray(float(weight) ** 2, dtype)
+    refused(root(*data), UNRESOLVED)
+    refused(jax.jit(root)(*data), UNRESOLVED)
+
+
+@pytest.mark.parametrize("dtype", DTYPES)
+def test_a_root_keeps_zeros_of_exact_products(dtype):
+    """Short factors and powers of two are multiplied without rounding."""
+    entries, unit = stx.diag(np.array([1, 2], dtype)), stx.identity(2, dtype=dtype)
+    long = np.array([1.1, 2.3]).astype(dtype)
+    sums = {
+        "weight": (3 * entries - 3 * unit, [0, 3]),
+        "power of two": (2 * stx.diag(long) - stx.diag(2 * long), [0, 0]),
+        "tensor": (stx.kron(entries, entries) - stx.identity(4, dtype=dtype), [0, 1, 1, 3]),
+        "product": (entries @ entries - unit, [0, 3]),
+        "large": (stx.diag(np.full(2, 2.0**60, dtype)) - 2.0**60 * unit, [0, 0]),
+    }
+    for name, (total, squares) in sums.items():
+        query = stx.diagonal(stx.sqrtm(stx.assume(total, stx.positive_semidefinite)))
+        result = stx.results(query, limits=ROOM)
+        assert result.ok, name
+        np.testing.assert_allclose(result.value, np.sqrt(squares), rtol=4 * np.finfo(dtype).eps)
+        np.testing.assert_array_equal(np.asarray(result.value)[np.equal(squares, 0)], 0)
+
+
 @pytest.mark.parametrize("room", [4, 4096])
 def test_the_root_of_a_zero_kronecker_sum_is_zero(room):
     zero, unit = stx.dense(np.zeros((2, 2)), stx.hermitian), stx.identity(2)
