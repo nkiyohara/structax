@@ -2,7 +2,7 @@
 
 import copy
 import math
-from dataclasses import replace
+from dataclasses import dataclass, fields, replace
 from fractions import Fraction
 
 import numpy as np
@@ -15,6 +15,7 @@ from structax.interop.lean import (
     StabilityBounds,
     TcbTier,
     Verdict,
+    _budgets,
 )
 
 F = Fraction
@@ -305,16 +306,19 @@ def test_coercivity_of_a_kronecker_product_needs_symmetric_factors():
     # The symmetric part of this matrix is the identity. That of its Kronecker square is
     # not positive. The same matrix appears in `Stability.kron_coercive_alone`.
     matrix = np.array([[1.0, -2.0], [2.0, 1.0]])
-    # No rule derives its constant 1, so this test writes it past the frozen class.
+    # No rule derives its constant 1. The law itself gets it here, since a budget that
+    # stores it is refused.
     coercive, symmetric = (copy.copy(Budget.dense(matrix)) for _ in range(2))
     for budget in (coercive, symmetric):
         object.__setattr__(budget, "stability", StabilityBounds(coercivity=F(1)))
     object.__setattr__(symmetric, "symmetric", True)
-    square = coercive.kronecker(coercive)
+    with pytest.raises(ValueError, match="does not follow from its parts"):
+        coercive.kronecker(coercive)
+    square = _budgets._kronecker(coercive, coercive)
     dense = np.kron(matrix, matrix)
     assert np.linalg.eigvalsh((dense + dense.T) / 2)[0] < 0
     assert square.stability == StabilityBounds(min_singular=F(1))
-    assert symmetric.kronecker(symmetric).stability == StabilityBounds(
+    assert _budgets._kronecker(symmetric, symmetric).stability == StabilityBounds(
         min_singular=F(1), coercivity=F(1)
     )
 
@@ -460,6 +464,7 @@ def test_evidence_of_another_matrix_cannot_be_grafted(dtype):
     [
         *("rule", "shape", "norm", "stability", "symmetric"),
         *("error", "operands", "_rows", "_source"),
+        *("_weights", "_observed"),
     ],
 )
 def test_no_field_of_a_budget_can_be_replaced_at_any_depth(name):
@@ -480,6 +485,149 @@ def test_a_budget_has_no_public_constructor():
         Budget("diagonal", d.shape, d.norm, d.stability, True)
     with pytest.raises(TypeError, match="derives its evidence"):
         Budget()
+
+
+def _uses(budget):
+    """Each way to rely on a budget with the diagonal (1, 1024), as an operand or itself."""
+    d, other = np.array([1.0, 1024.0]), Budget.diagonal(np.ones(2))
+    return {
+        "solve_errors": lambda: budget.solve_errors((d,), np.eye(2), np.zeros((2, 2))),
+        "observe": lambda: Budget.observe(budget, _enclosure(0, 0)),
+        "left product": lambda: Budget.__matmul__(budget, other),
+        "right product": lambda: other @ budget,
+        "low_rank": lambda: budget.low_rank(other),
+        "low_rank factor": lambda: other.low_rank(budget),
+        "block_diagonal": lambda: Budget.block_diagonal(budget),
+        "kronecker": lambda: other.kronecker(budget),
+        "kronecker_sum": lambda: other.kronecker_sum(budget),
+        "nested": lambda: Budget.block_diagonal(other, budget),
+    }
+
+
+USES = tuple(_uses(None))
+
+
+@pytest.mark.parametrize("cls", [Budget, NormBounds, StabilityBounds, Enclosure])
+def test_evidence_types_cannot_be_subclassed(cls):
+    with pytest.raises(TypeError, match=f"{cls.__name__} cannot be subclassed"):
+        type("Graft", (cls,), {})
+
+
+@pytest.mark.parametrize("use", USES)
+def test_a_subclass_with_grafted_evidence_is_refused(use, monkeypatch):
+    # The types refuse subclasses. Remove that to reach the check in each method.
+    if "__init_subclass__" in vars(Budget):
+        monkeypatch.delattr(Budget, "__init_subclass__")
+
+    @dataclass(frozen=True, eq=False)
+    class Graft(Budget):
+        pass
+
+    honest = Budget.diagonal(np.array([1.0, 1024.0]))
+    copied = Graft(**{f.name: getattr(honest, f.name) for f in fields(Budget)})
+    for graft in (copied, replace(copied, stability=StabilityBounds(min_singular=F(1024)))):
+        with pytest.raises(TypeError, match="Expected a Budget, not Graft"):
+            _uses(graft)[use]()
+
+
+def _write(target, name, value):
+    object.__setattr__(target, name, value)
+
+
+TAMPERING = {
+    "stability": lambda b: _write(b, "stability", StabilityBounds(min_singular=F(1024))),
+    "stability init": lambda b: b.stability.__init__(min_singular=F(1024)),
+    "stability fraction": lambda b: _write(b.stability.min_singular, "_numerator", 1024),
+    "stability numpy": lambda b: _write(b.stability, "min_singular", F(np.int64(1), np.int64(1))),
+    "norm": lambda b: _write(b, "norm", NormBounds(lower=F(1), upper=F(1))),
+    "norm init": lambda b: b.norm.__init__(lower=F(1), upper=F(1)),
+    "error": lambda b: _write(b, "error", _enclosure(1, 2)),
+    "error field": lambda b: _write(b.error, "upper", F(1)),
+    "symmetric": lambda b: _write(b, "symmetric", False),
+    "shape": lambda b: _write(b, "shape", (2, 1)),
+    "rule": lambda b: _write(b, "rule", "circulant"),
+    "entries": lambda b: _write(b, "_rows", ((F(1024), F(1024)),)),
+}
+
+
+@pytest.mark.parametrize("use", USES)
+@pytest.mark.parametrize("attack", TAMPERING)
+def test_evidence_written_past_the_frozen_class_is_refused(attack, use):
+    budget = Budget.diagonal(np.array([1.0, 1024.0]))
+    _uses(budget)[use]()
+    TAMPERING[attack](budget)
+    with pytest.raises(ValueError, match="does not follow from its parts|proves nothing"):
+        _uses(budget)[use]()
+
+
+@pytest.mark.parametrize("attack", TAMPERING)
+def test_tampering_with_an_operand_after_the_composition_is_refused(attack):
+    d, rhs = np.array([1.0, 1024.0]), np.array([1.0, 0.0])
+    budget = Budget.diagonal(d)
+    tree = Budget.block_diagonal(budget).observe(_enclosure(0, 1))
+    (column,) = tree.solve_errors((d,), rhs, np.zeros(2))
+    assert column.forward.decide(F(1, 2)) is Verdict.UNRESOLVED
+    TAMPERING[attack](budget)
+    with pytest.raises(ValueError, match="does not follow from its parts|proves nothing"):
+        tree.solve_errors((d,), rhs, np.zeros(2))
+    with pytest.raises(ValueError, match="does not follow from its parts|proves nothing"):
+        tree @ tree
+
+
+def test_a_consistent_forgery_is_compared_with_the_array():
+    # Every field agrees with the diagonal (1024, 1024), except for the digest of the array.
+    d = np.array([1.0, 1024.0])
+    budget, other = Budget.diagonal(d), Budget.diagonal(np.array([1024.0, 1024.0]))
+    for target in fields(Budget):
+        if target.name != "_source":
+            _write(budget, target.name, getattr(other, target.name))
+    for forged in (budget, Budget.block_diagonal(budget)):
+        with pytest.raises(ValueError, match="entries of operand 0 differ"):
+            forged.solve_errors((d,), np.array([1.0, 0.0]), np.zeros(2))
+
+
+def test_invalid_weights_and_errors_are_refused_when_they_are_used_again():
+    matrix = np.array([[1.0, 4.0], [0.0, 16.0]])
+    for weights in ((F(1), F(-1)), (F(1),)):
+        budget = Budget.dense(matrix)
+        _write(budget, "_weights", weights)
+        with pytest.raises(ValueError, match="positive weight"):
+            budget @ budget
+    budget = Budget.dense(matrix).observe(_enclosure(1, 2))
+    _write(budget._observed[0], "tcb_tier", TcbTier.DIAGNOSTIC)
+    with pytest.raises(ValueError, match="tier Diagnostic"):
+        budget @ budget
+    claim = _enclosure(1, 2)
+    _write(claim, "upper", F(0))
+    with pytest.raises(ValueError, match="lower <= exact <= upper"):
+        Budget.dense(matrix).observe(claim)
+
+
+def test_budgets_do_not_share_evidence():
+    first = Budget.diagonal(np.ones(2))
+    _write(first.error, "upper", F(9))
+    assert Budget.diagonal(np.ones(2)).error.upper == 0
+    claim = _enclosure(0, 1)
+    second = Budget.diagonal(np.ones(2)).observe(claim)
+    _write(claim, "upper", F(9))
+    assert (second @ second).error.upper == 3
+
+
+def test_using_a_budget_again_keeps_its_weights_and_errors():
+    matrix = np.array([[1.0, 4.0], [0.0, 16.0]])
+    budget = Budget.dense(matrix, weights=(F(4), F(1)))
+    for upper in (2, 3):
+        budget = budget.observe(_enclosure(0, upper))
+    assert (budget.error.lower, budget.error.upper) == (0, 5)
+    tree = Budget.block_diagonal(budget, budget)
+    assert tree.stability == StabilityBounds(min_singular=F(1, 2), coercivity=F(1, 2))
+    assert tree.error.upper == 5
+    assert tree.entries == 4
+    # A shared operand is derived once. Otherwise this loop would take 2**40 steps.
+    power = Budget.diagonal(np.ones(1))
+    for _ in range(40):
+        power = power @ power
+    assert power.norm.upper == 1
 
 
 @pytest.mark.parametrize("sides", [{"exact": F(0)}, {"lower": F(0), "upper": F(1)}])

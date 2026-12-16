@@ -969,8 +969,10 @@ some rules use stability as a lower norm bound.
 | `a.kronecker(b)` | both sides multiply | singular values multiply, as do nonnegative coercivity constants of symmetric factors |
 | `a.kronecker_sum(b)`, $A\otimes I+I\otimes B$ | upper bounds add | coercivity constants add, including a negative one |
 
-A budget has no constructor, and `dataclasses.replace` raises a `TypeError`. Evidence of one
-matrix therefore cannot be attached to another.
+A budget has no constructor, and `dataclasses.replace` raises a `TypeError`. Each method also
+derives the evidence of its operands again and raises a `ValueError` if a budget stores
+anything else. Evidence of one matrix therefore cannot be attached to another. A long chain
+of compositions repeats this work at each step.
 
 A premise that does not survive a rule is dropped. An indefinite matrix can have a
 positive smallest singular value and become singular after a low-rank update
