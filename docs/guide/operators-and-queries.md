@@ -240,7 +240,10 @@ those indices. With `distinct=True` the indices are promised pairwise distinct, 
 principal submatrix of a diagonal is again diagonal; each execution checks the promise,
 and duplicate or out-of-range indices give `VIOLATED`. A static `slice(start, stop)` or
 `range(start, stop)` selects a contiguous block, and principal slices of banded,
-Toeplitz and semiseparable operators keep their storage.
+Toeplitz and semiseparable operators keep their storage. With a step above one, as in
+`slice(None, None, 2)`, a principal submatrix of a Toeplitz operator is again Toeplitz
+on the lags that are multiples of the step, and one of a banded operator is again
+banded. A saved plan keeps the spacing.
 
 [`stx.axis_permutation(shape, axes)`](../reference/operators.md) transposes the axes of
 a tensor flattened in row-major order: for `shape=(m, n)` and `axes=(1, 0)` it is the
