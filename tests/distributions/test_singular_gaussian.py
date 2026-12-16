@@ -401,6 +401,109 @@ def test_structured_observations_report_cancellation(observation):
                 np.testing.assert_allclose(answer.value, np.full(3, 0.5), rtol=1e-14)
 
 
+def posterior_moments(law, observation, y, noise):
+    posterior = law.condition(observation, y, **noise)
+    answers = posterior.mean.results(), posterior.variance.results()
+    return tuple((answer.value, answer.status) for answer in answers)
+
+
+def assert_moments(evaluate, arguments, expected, *, rtol=1e-13):
+    """Compare both moments, or require that both are unresolved when None is expected."""
+    for run in (evaluate, jax.jit(evaluate)):
+        for index, (value, status) in enumerate(run(*arguments)):
+            if expected is None:
+                assert status == Status.UNRESOLVED
+                assert np.isnan(value).all()
+            else:
+                assert status == Status.OK
+                np.testing.assert_allclose(value, expected[index], rtol=rtol, atol=1e-15)
+
+
+@pytest.mark.parametrize("wide", ["data", "factor", "mean", "observation"])
+@pytest.mark.parametrize("large", [2.0**24, 2.0])
+@pytest.mark.parametrize("direction", ["factor", "mean"])
+def test_each_product_is_bounded_in_its_own_precision(direction, large, wide):
+    """A double-precision y does not refine a single-precision H B or H μ."""
+    b = np.ones((3, 1)) if direction == "factor" else np.eye(3)[:, 1:2]
+    mean = np.zeros(3) if direction == "factor" else np.ones(3)
+    h = np.array([[large, 1.0, -large]])
+    single = {"factor": b, "mean": mean, "observation": h}
+    arguments = [
+        np.asarray(value, dtype=np.float64 if name == wide else np.float32)
+        for name, value in single.items()
+    ]
+
+    def evaluate(b, mean, h, y, noise):
+        law = Gaussian.from_low_rank(b, mean=mean)
+        return posterior_moments(law, stx.dense(h), y, {"noise": noise})
+
+    moments = (
+        (np.full(3, 0.5), np.full(3, 0.5)) if direction == "factor" else (np.ones(3), [0, 0.5, 0])
+    )
+    product = {"factor": 0, "mean": 1}[direction]
+    refined = arguments[product].dtype == np.float64 or arguments[2].dtype == np.float64
+    expected = moments if large == 2.0 or refined else None
+    data = np.ones(1), np.float64(1.0)
+    assert_moments(evaluate, (*arguments, *data), expected, rtol=1e-6)
+
+
+@pytest.mark.parametrize("nested", [False, True])
+def test_a_factor_that_cancels_between_its_terms_is_unresolved(nested):
+    """p + q − p is q, but 2⁵⁶ + 1 − 2⁵⁶ is zero."""
+
+    def evaluate(p, q, h):
+        b = stx.dense(p) + stx.dense(q) + stx.dense(-p)
+        if nested:
+            b = stx.dense(jnp.eye(2)) @ b @ stx.dense(jnp.eye(1))
+        law = Gaussian.from_low_rank(b)
+        return posterior_moments(law, stx.dense(h), np.ones(1), {"noise": 1.0})
+
+    q = np.ones((2, 1))
+    for h, moments in (([[1.0, 1.0]], ([0.4] * 2, [0.2] * 2)), ([[0.0, 1.0]], ([0.5] * 2,) * 2)):
+        for large, expected in ((2.0**56, None), (2.0, moments)):
+            assert_moments(evaluate, (np.array([[large], [0.0]]), q, np.array(h)), expected)
+
+
+@pytest.mark.parametrize("form", ["entries", "sum", "covariance", "inverse"])
+def test_noise_that_cancels_is_unresolved(form):
+    """W = C (1, −1)ᵀ(1, −1) + I / 8 sees H B = (1.1, 1.1)ᵀ only through I / 8.
+
+    Its inverse R is nearly singular along (1, −1)ᵀ instead, and determines that product.
+    """
+
+    def evaluate(scale, b, h, y):
+        pair, eye = jnp.array([[1.0, -1.0], [-1.0, 1.0]]), jnp.eye(2)
+        covariance = 8 * eye - 8 * scale / (2 * scale + 0.125) * pair
+        noise = {
+            "entries": lambda: {
+                "noise_precision": stx.dense(scale * pair + eye / 8, stx.positive_definite)
+            },
+            "sum": lambda: {
+                "noise_precision": stx.assume(
+                    stx.dense(scale * pair) + stx.dense(eye / 8), stx.positive_definite
+                )
+            },
+            "covariance": lambda: {"noise": stx.dense(covariance, stx.positive_definite)},
+            "inverse": lambda: {
+                "noise_precision": stx.inv(stx.dense(covariance, stx.positive_definite))
+            },
+        }[form]()
+        return posterior_moments(Gaussian.from_low_rank(b), stx.dense(h), y, noise)
+
+    b, h = np.eye(2, 1), np.array([[1.1, 0.0], [1.1, 0.0]])
+    moments = [0.275 / 1.3025, 0], [1 / 1.3025, 0]
+    opposed, entrywise = h * [[1.0], [-1.0]], form in ("entries", "sum")
+    expected = None if entrywise else moments
+    assert_moments(evaluate, (1e14, b, h, np.ones(2)), expected, rtol=1e-12)
+    assert_moments(evaluate, (3.0, b, h, np.ones(2)), moments, rtol=1e-12)
+    if not entrywise:
+        assert_moments(evaluate, (1e10, b, opposed, np.array([1.0, -1.0])), None)
+    # Along (1, −1)ᵀ this W is large and nothing cancels.
+    square = 1.21 * (4e6 + 0.25)
+    moments = [1.1 * (4e6 + 0.25) / (1 + square), 0], [1 / (1 + square), 0]
+    assert_moments(evaluate, (1e6, b, opposed, np.array([1.0, -1.0])), moments, rtol=1e-8)
+
+
 def test_cancellation_fails_one_channel_with_nan_derivatives():
     b, h = jnp.eye(3)[:, 1:2], jnp.array([[2.0**56, 1.0, -(2.0**56)]])
     y, mean = jnp.ones((1, 2)), jnp.array([[0.0, 1.0], [1.0, 1.0], [0.0, 1.0]])

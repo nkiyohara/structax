@@ -18,13 +18,15 @@ import numpy as np
 
 from .. import kernels
 from .._domain import stop_gradient
-from ..backends import canonical_dtype, register_kinds
+from ..backends import canonical_dtype, register_kinds, working_dtype
 from ..checks import column_norm, relation_tolerance
-from ..fields import PyTreeNode, static
+from ..fields import PyTreeNode, array_leaves, static
 from ..operators import (
     Dense,
     Diagonal,
     Identity,
+    Leaf,
+    Linear,
     NullSpace,
     Operator,
     Permutation,
@@ -39,6 +41,7 @@ from ..operators import (
     pinv,
     polar,
 )
+from ..operators.positive_scalars import PositiveScalar
 from ..properties import assume, positive_semidefinite
 from ..queries import apply, dense_entries, log_pdet, svdvals
 from ..result import Diagnostics, Result, Status
@@ -173,6 +176,48 @@ def _measurement(error, status, residual, scale, origin):
     )
 
 
+def rounding_unit(*operands):
+    """The largest ε at which a product of these operands may be rounded.
+
+    A plan can group the product in any order, and each group is rounded in the dtype of
+    its own members. A promotion that happens later does not refine it.
+    """
+    chain = tuple(
+        part
+        for operand in operands
+        for part in (operand.factors if isinstance(operand, Product) else (operand,))
+        if not isinstance(part, (Identity, Permutation, Selection))
+    )
+    stored = tuple(map(_coarsest_dtype, chain))
+    pairs = (_epsilon(left, right) for left, right in zip(stored, stored[1:], strict=False))
+    return max((*pairs, *map(_internal_unit, chain)), default=0.0)
+
+
+def _epsilon(*dtypes):
+    dtype = working_dtype(*dtypes)
+    return 0.0 if isinstance(dtype, str) else float(np.finfo(dtype).eps)
+
+
+def _coarsest_dtype(operand):
+    arrays = array_leaves(operand) if isinstance(operand, Operator) else (operand,)
+    inexact = [d for d in map(canonical_dtype, arrays) if getattr(d, "kind", None) in ("f", "c")]
+    return max(inexact, key=_epsilon) if inexact else canonical_dtype(operand)
+
+
+def coarsest_unit(operand):
+    """The ε of the least precise array stored in an operand."""
+    return _epsilon(_coarsest_dtype(operand))
+
+
+def _internal_unit(operand):
+    """The ε at which an operand is itself computed, or zero for stored entries."""
+    if isinstance(operand, Product):
+        return rounding_unit(operand)
+    if not isinstance(operand, Operator) or isinstance(operand, Leaf):
+        return _epsilon(canonical_dtype(operand)) if isinstance(operand, Linear) else 0.0
+    return coarsest_unit(operand)
+
+
 def absolute_action(compute, operator, lengths):
     """A bound |A| v on the terms that each entry of A x adds, for |x| ≤ v.
 
@@ -186,11 +231,7 @@ def absolute_action(compute, operator, lengths):
             lengths = absolute_action(compute, part, lengths)
         return lengths
     if isinstance(operator, Sum):
-        return sum(
-            abs(stop_gradient(weight) if hasattr(weight, "dtype") else weight)
-            * absolute_action(compute, term, lengths)
-            for weight, term in zip(operator.weights, operator.terms, strict=True)
-        )
+        return _absolute_sum(operator, lambda term: absolute_action(compute, term, lengths))
     if isinstance(operator, Dense):
         entries = operator.in_orientation(operator.matrix)
         operator = dense(kernels.abs(stop_gradient(entries)))
@@ -211,13 +252,33 @@ def absolute_action(compute, operator, lengths):
     return stop_gradient(compute(apply(operator, lengths)).value)
 
 
+def _absolute_sum(operator, bound):
+    """Σ |wᵢ| times the bound of each term, which is blind to cancellation between them."""
+    values = (w.value if isinstance(w, PositiveScalar) else w for w in operator.weights)
+    weights = (abs(stop_gradient(w) if hasattr(w, "dtype") else w) for w in values)
+    return sum(w * bound(term) for w, term in zip(weights, operator.terms, strict=True))
+
+
 def row_lengths(compute, factor):
     """A bound on the norm of each row of a factor, and on the parts it is built from."""
-    *leading, last = factor.factors if isinstance(factor, Product) else (factor,)
-    lengths = column_norm(_adjoint(stop_gradient(compute(dense_entries(last)).value)))
-    for part in reversed(leading):
-        lengths = absolute_action(compute, part, lengths)
-    return lengths
+    if isinstance(factor, Product):
+        *leading, last = factor.factors
+        lengths = row_lengths(compute, last)
+        for part in reversed(leading):
+            lengths = absolute_action(compute, part, lengths)
+        return lengths
+    if isinstance(factor, Sum):
+        return _absolute_sum(factor, lambda term: row_lengths(compute, term))
+    bound = None if isinstance(factor, Leaf) else factor.norm_bound()
+    if bound is None:
+        return entry_lengths(compute, factor)
+    ones = kernels.ones((factor.shape[0],), dtype="real", like=array_leaves(factor)[0])
+    return ones * stop_gradient(bound)
+
+
+def entry_lengths(compute, factor):
+    """The norm of each row of a factor, from its computed entries."""
+    return column_norm(_adjoint(stop_gradient(compute(dense_entries(factor)).value)))
 
 
 def equal_supports(compute, first: AffineSupport, second: AffineSupport):

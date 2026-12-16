@@ -275,9 +275,11 @@ is far larger than its spread before you store it.
 
 `condition`, `marginal`, `pushforward` and `sample` work on singular laws.
 Conditioning with noise keeps the rank and the support. The posterior is `UNRESOLVED`
-when rounding of $HB$ or $H\mu$ could change it. That happens when large terms of these
-products cancel, or when an observation is so precise that rounding would count as data
-in the directions it leaves free. `kl_divergence` needs
+when rounding of $HB$, of $H\mu$ or of a product with the noise precision could change it.
+That happens when large terms of these products cancel, or when an observation is so
+precise that rounding would count as data in the directions it leaves free. Each product
+is judged in the precision in which it is computed, so a double-precision $y$ does not
+refine a single-precision $HB$. `kl_divergence` needs
 two laws on the same support, since it is infinite otherwise. Different ranks raise
 `ValueError`. Supports of equal rank that differ are `VIOLATED`, and supports too ill
 conditioned to compare at the working precision are `UNRESOLVED`. `whiten` and
