@@ -11,6 +11,7 @@ import sys
 import warnings
 from dataclasses import dataclass
 from types import SimpleNamespace
+from typing import TYPE_CHECKING
 
 import jax
 import jax.numpy as jnp
@@ -25,7 +26,10 @@ from structax.distributions import Gaussian
 from structax.state_space import LinearGaussianStateSpace
 
 pytestmark = pytest.mark.torch
-torch = pytest.importorskip("torch")
+if TYPE_CHECKING:
+    import torch
+else:
+    torch = pytest.importorskip("torch")
 
 _scale = 2.0
 
@@ -73,6 +77,48 @@ def test_compiled_plans_of_one_tensor_signature_keep_their_own_answers(pair, com
         torch.testing.assert_close(value, expected)
         gradients = (torch.autograd.grad(out.sum(), a)[0] for out in (value, expected))
         torch.testing.assert_close(*gradients)
+
+
+@pytest.mark.parametrize("method", [None, stx.IterativeRefinement()], ids=["direct", "refined"])
+@pytest.mark.parametrize(
+    "chunk, grad_a, grad_b", [(None, False, True), (1, True, False), (2, True, True)]
+)
+def test_fullgraph_batch_solve_reuses_shared_matrix_plan(method, chunk, grad_a, grad_b):
+    def query(a, b):
+        return stx.batch(
+            lambda x, y: stx.solve(_spd(x), y, method=method),
+            a,
+            b,
+            ndims=(0, 1),
+            chunk_size=chunk,
+        )
+
+    matrix = tensor([[2.0, 0.2], [0.2, 3.0]], requires_grad=grad_a)
+    rhs = tensor([[1.0, 2.0], [3.0, 4.0], [2.0, 0.0]], requires_grad=grad_b)
+    plan = stx.plan(query(matrix, rhs))
+    compiled = plan.compile(backend="aot_eager", fullgraph=True)
+    for a, b in ((matrix, rhs), (matrix * 2, rhs + 1)):
+        q = query(a, b)
+        inputs = tuple(x for x in (a, b) if x.requires_grad)
+        expected = plan(q)
+        if a is matrix:
+            actual = compiled(q)
+        else:
+            # Observe execution after tracing. A shared factor must be computed
+            # once on the new matrix, even when the last chunk is short.
+            with torch.autograd.profiler.profile(record_shapes=True) as profile:
+                actual = compiled(q)
+            factors = [
+                event.input_shapes[0]
+                for event in profile.function_events
+                if event.name == "aten::linalg_cholesky_ex"
+            ]
+            assert factors == [[2, 2]]
+        torch.testing.assert_close(actual, expected)
+        torch.testing.assert_close(
+            torch.autograd.grad(actual.square().sum(), inputs),
+            torch.autograd.grad(expected.square().sum(), inputs),
+        )
 
 
 def test_compiled_plan_is_one_wrapper_on_every_backend(backend):
