@@ -235,6 +235,12 @@ class Program:
     A sum of two Kronecker products is applied and solved one axis at a time.
     `Structax.IR.KroneckerPencil.Action.sound` and
     `Structax.IR.KroneckerPencil.Solve.sound` relate the reshapes and products to it.
+    One contraction can serve two results, its own value and a block diagonal solve.
+    `Structax.IR.MixedTensorPlan.Plan.sound` relates each use to its own query.
+    `Structax.IR.MixedTensorPlan.Query.transfer` encloses the error of a returned solution
+    without a kernel equation, and `Structax.IR.MixedTensorPlan.Plan.compose` joins both.
+    `Structax.IR.MixedTensorPlan.intermediate_alone` shows that an exact contraction
+    bounds no solution.
     A diagonal solve binds a reciprocal kernel's result ahead of the inputs.
     `Structax.IR.Reciprocal.guarded_contracts` discharges the kernel premise
     from the divisor test, and `Structax.IR.Reciprocal.ne_zero` shows that the
