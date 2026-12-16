@@ -22,6 +22,9 @@ import numpy as np
 # Split a level so that the dense fronts of one batch hold at most this many entries.
 _BATCH_ENTRIES = 1 << 18
 
+# Sign vectors that estimate the error which each pivot inherits from earlier ones.
+PROBES = 16
+
 
 class EliminationStep(NamedTuple):
     """Independent columns with equally many later neighbors, at one height of the tree.
@@ -60,7 +63,8 @@ class EliminationTables(NamedTuple):
     `slots` takes stored factor entries to packed order and `unpack` inverts it.
     `relative` places the later neighbors of a column in the front of its parent. That
     front starts at `parent_front` and has `parent_width` rows. `rows` gives the row of
-    each packed entry, and `updates` the number of earlier columns that update a pivot.
+    each packed entry. `updates` counts the earlier columns that update each pivot and the
+    low `PROBES` bits of `signs` are its random signs, both in column order.
     """
 
     columns: np.ndarray
@@ -71,6 +75,7 @@ class EliminationTables(NamedTuple):
     parent_width: np.ndarray
     rows: np.ndarray
     updates: np.ndarray
+    signs: np.ndarray
 
 
 def _pack(largest, *vectors):
@@ -234,7 +239,8 @@ class EliminationLevels:
                 front[safe],
                 front_width[safe],
                 rows[slots],
-                np.bincount(rows, minlength=n)[order] - 1,
+                np.bincount(rows, minlength=n) - 1,
+                np.random.default_rng(0).integers(0, 1 << PROBES, n),
             )
         )
 
@@ -246,7 +252,7 @@ class EliminationLevels:
     @property
     def index_entries(self):
         """Entries of the packed tables, known without building them."""
-        return 4 * len(self.rows) + 3 * self.n
+        return 4 * len(self.rows) + 4 * self.n
 
     @property
     def batch_entries(self):
@@ -259,6 +265,12 @@ class EliminationLevels:
         A batch holds its updates and their positions in addition to the stacks.
         """
         return self.index_entries + fronts * self.layout.workspace + 2 * self.batch_entries
+
+    @property
+    def pivot_entries(self):
+        """Scalar slots for the error bound of the pivots, after the fronts are released."""
+        largest = max((step.count * step.neighbors for step in self.layout.steps), default=0)
+        return len(self.rows) + PROBES * (self.n + largest)
 
     @property
     def front_entries(self):

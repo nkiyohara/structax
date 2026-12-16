@@ -1,8 +1,10 @@
 """Level-batched PyTorch sparse kernels against the scalar recurrences of NumPy."""
 
+import json
 import os
 import shutil
 from functools import lru_cache
+from hashlib import sha256
 from itertools import product
 
 import jax
@@ -203,7 +205,7 @@ def test_schedule_storage_is_packed_and_linear_in_the_factor():
     updates = int(np.sum(later * (later + 1) // 2))
     tables = schedule.tables
     assert all(table.dtype == np.int32 for table in tables)
-    assert sum(map(len, tables)) == schedule.index_entries == 4 * analysis.nnz + 3 * n
+    assert sum(map(len, tables)) == schedule.index_entries == 4 * analysis.nnz + 4 * n
     assert schedule.index_entries < updates / 10
     # The reused workspace stays well below the sum of all fronts.
     assert schedule.layout.workspace < schedule.front_entries / 10
@@ -578,6 +580,123 @@ def test_a_resolved_pivot_next_to_a_singular_star_succeeds(torch, star, dtype, v
     assert abs(float(logabsdet.value) - np.log(hub)) < 0.1
 
 
+# Errors that a pivot inherits from earlier levels.
+
+
+def _inherited(kind, dtype, n, hub=0.0):
+    """A coupled pair whose second pivot t loses accuracy, above t times a path Laplacian.
+
+    The Laplacian is singular, and so is the matrix at `hub` = 0. Its last pivot is then the
+    roundoff of the second one, which its own updates of size t do not show.
+    """
+    real = np.zeros(0, dtype).real.dtype
+    k, t = (41.0, 2.0**-9) if real == np.float32 else (49.0, 2.0**-30)
+    x, y, z = {"cholesky": (2.0, 2.0, 2.0), "ldlt": (k * k, k, k), "lu": (k, 1.0, k)}[kind]
+    m = n - 1
+    laplacian = np.diag(np.full(m, 2.0)) + np.eye(m, k=1) + np.eye(m, k=-1)
+    laplacian[0, 0] = laplacian[-1, -1] = 1.0
+    matrix = np.zeros((n, n))
+    matrix[0, 0], matrix[0, 1], matrix[1, 0] = x, z, y
+    matrix[1:, 1:] = t * laplacian
+    matrix[1, 1] += y * z / x
+    matrix[-1, -1] += hub * t
+    if np.dtype(dtype).kind == "c":
+        # A diagonal unitary congruence with exact entries.
+        phase = 1j ** (np.arange(n) % 4)
+        matrix = phase[:, None] * matrix * phase.conj()
+    assert (matrix.astype(dtype) == matrix).all()
+    return matrix.astype(dtype), hub * t
+
+
+def _of_matrix(kind, matrix, array, ordering="natural"):
+    rows, cols = (tuple(v.tolist()) for v in np.nonzero(matrix))
+    return _operator(kind, array(matrix[rows, cols]), rows, cols, len(matrix), ordering=ordering)
+
+
+INHERITED = [
+    *product(PROPERTIES, ("float32", "float64"), (3, 16)),
+    *product(PROPERTIES, ("complex64", "complex128"), (16,)),
+]
+
+
+@pytest.mark.torch
+@pytest.mark.parametrize("verify", [True, False])
+@pytest.mark.parametrize(("kind", "dtype", "n"), INHERITED)
+def test_a_pivot_below_the_error_of_an_earlier_pivot_fails(torch, kind, dtype, n, verify):
+    matrix, _ = _inherited(kind, dtype, n)
+    a = _of_matrix(kind, matrix, torch.as_tensor)
+    b = torch.zeros(n, dtype=torch.as_tensor(matrix).dtype)
+    queries = stx.solve(a, b), stx.diagonal(stx.inv(a)), stx.logabsdet(a)
+    for result in stx.plan(queries, limits=LIMITS, verify_residuals=verify).results(queries):
+        assert int(result.status) != 0
+        assert result.value.isnan().all()
+
+
+@pytest.mark.torch
+@pytest.mark.parametrize(("kind", "dtype", "n"), INHERITED)
+def test_derivatives_below_the_error_of_an_earlier_pivot_are_nan(torch, kind, dtype, n):
+    matrix, _ = _inherited(kind, dtype, n)
+    rows, cols = (tuple(v.tolist()) for v in np.nonzero(matrix))
+
+    def answer(v):
+        return stx.compute(
+            stx.logabsdet(_operator(kind, v, rows, cols, n, ordering="natural")), limits=LIMITS
+        )
+
+    point = torch.from_numpy(matrix[rows, cols])
+    leaf = point.clone().requires_grad_()
+    answer(leaf).backward()
+    assert leaf.grad.isnan().any()
+    assert torch.func.jvp(answer, (point,), (torch.ones_like(point),))[1].isnan()
+
+
+@pytest.mark.torch
+@pytest.mark.parametrize(("kind", "dtype", "n"), INHERITED)
+def test_a_pivot_above_the_error_of_an_earlier_pivot_succeeds(torch, kind, dtype, n):
+    # The last pivot of the Laplacian part is `hub`, up to the error of the second pivot.
+    matrix, hub = _inherited(kind, dtype, n, hub=0.5)
+    result = stx.results(stx.logabsdet(_of_matrix(kind, matrix, torch.as_tensor)), limits=LIMITS)
+    exact = np.log({"cholesky": 2.0, "ldlt": 41.0**2, "lu": 41.0}[kind])
+    if np.zeros(0, dtype).real.dtype == np.float64 and kind != "cholesky":
+        exact = np.log({"ldlt": 49.0**2, "lu": 49.0}[kind])
+    assert result.ok
+    assert abs(float(result.value) - (exact + (n - 2) * np.log(2 * hub) + np.log(hub))) < 0.1
+
+
+@pytest.mark.torch
+@pytest.mark.parametrize("kind", PROPERTIES)
+@pytest.mark.parametrize("dtype", ["float32", "float64"])
+def test_inherited_errors_do_not_grow_on_well_conditioned_matrices(torch, kind, dtype):
+    """Dense fronts and long chains, where a recursion on magnitudes grows exponentially.
+
+    For the correlation matrix it exceeds the pivots by 1e10 at n = 120 in float64, and
+    the condition number is below 400.
+    """
+    points = np.arange(200)
+    correlation = 0.9 ** np.abs(np.subtract.outer(points, points))
+    path = 2 * np.eye(300) - np.eye(300, k=1) - np.eye(300, k=-1)
+    for matrix in (correlation, path):
+        matrix = matrix.astype(dtype)
+        result = stx.results(
+            stx.logabsdet(_of_matrix(kind, matrix, torch.as_tensor)), limits=LIMITS
+        )
+        assert result.ok
+        expected = np.linalg.slogdet(matrix.astype(np.float64)).logabsdet
+        np.testing.assert_allclose(float(result.value), expected, rtol=1e-3)
+
+
+@pytest.mark.torch
+def test_the_pivot_test_accepts_badly_scaled_general_matrices(torch):
+    rng = np.random.default_rng(43)
+    n = 40
+    band = np.abs(np.subtract.outer(np.arange(n), np.arange(n))) < 3
+    matrix = np.where(band, rng.normal(size=(n, n)), 0) + 6 * np.eye(n)
+    matrix = 10.0 ** rng.uniform(-5, 5, (n, 1)) * matrix * 10.0 ** rng.uniform(-5, 5, n)
+    result = stx.results(stx.logabsdet(_of_matrix("lu", matrix, torch.as_tensor)), limits=LIMITS)
+    assert result.ok
+    np.testing.assert_allclose(float(result.value), np.linalg.slogdet(matrix).logabsdet, rtol=1e-12)
+
+
 # Saved plans.
 
 
@@ -615,13 +734,140 @@ def test_a_loaded_plan_rebuilds_its_schedule_at_the_first_execution(
     loaded = stx.serialization.load_plan(path)
     assert schedules(loaded) == schedules(plan)
     assert not any(s.materialized for s in schedules(loaded))
-    assert not any(name.endswith("tables") for name in schedule_builds)
+    # Validation repeats the symbolic analysis and builds neither a layout nor a table.
+    assert schedule_builds == []
 
     for result, reference in zip(loaded.results(query), expected, strict=True):
         assert result.ok and torch.equal(result.value, reference.value)
     assert all(s.materialized for s in schedules(loaded))
     distinct = {id(s) for s in schedules(loaded)}
     assert sum(name.endswith("tables") for name in schedule_builds) == len(distinct)
+
+
+def _tridiagonal(torch, n=5):
+    rows = [*range(n), *range(1, n), *range(n - 1)]
+    cols = [*range(n), *range(n - 1), *range(1, n)]
+    values = torch.tensor([4.0] * n + [1.0] * (2 * n - 2), dtype=torch.float64)
+    return _operator("cholesky", values, rows, cols, n, ordering="natural")
+
+
+def _save(query, path):
+    stx.serialization.save_plan(stx.plan(query, limits=LIMITS, verify_residuals=False), path)
+    return json.loads(path.read_text())
+
+
+def _rewrite(document, path):
+    """Refresh the transport checksum, so that only the meaning of the record is wrong."""
+    data = json.dumps(document["payload"], sort_keys=True, separators=(",", ":"))
+    document["checksum"] = sha256(data.encode("ascii")).hexdigest()
+    path.write_text(json.dumps(document))
+
+
+def _records(document, name):
+    found = document["payload"]["objects"]
+    return [r for r in found if r.get("record", "").rsplit(".", 1)[-1] == name]
+
+
+def _append(document, container):
+    """Store a container of its own, which no other record shares."""
+    document["payload"]["objects"].append(container)
+    return {"ref": len(document["payload"]["objects"]) - 1}
+
+
+@pytest.mark.torch
+@pytest.mark.parametrize("shared", [True, False])
+@pytest.mark.parametrize(
+    ("record", "field", "change"),
+    [
+        ("SubstitutionLevels", "lower", None),
+        ("SubstitutionLevels", "cols", (0, 2)),
+        ("SubstitutionLevels", "ptr", (2, 2)),
+        ("EliminationLevels", "rows", (1, 2)),
+        ("EliminationLevels", "ptr", (1, 1)),
+        ("_SparsePermutation", "order", (0, 1)),
+        ("_SelectedSparseTriangular", "rows", (1, 2)),
+    ],
+)
+def test_a_changed_symbolic_record_is_refused_on_load(
+    torch, tmp_path, record, field, change, shared
+):
+    a = _tridiagonal(torch)
+    query = stx.solve(a, torch.ones(5, dtype=torch.float64)), stx.diagonal(stx.inv(a))
+    path = tmp_path / "plan.json"
+    document = _save(query, path)
+    _rewrite(document, path)
+    # The unchanged document loads, so the rewrite itself is not what fails below.
+    assert stx.serialization.load_plan(path).results(query)[0].ok
+
+    parts = _records(document, record)[0]["fields"]
+    if change is None:
+        parts[field] = not parts[field]
+    else:
+        position, value = change
+        container = document["payload"]["objects"][parts[field]["ref"]]
+        if not shared:
+            container = json.loads(json.dumps(container))
+            parts[field] = _append(document, container)
+        assert container["items"][position] != value
+        container["items"][position] = value
+    _rewrite(document, path)
+    with pytest.raises(ValueError, match="does not match|Invalid plan checkpoint"):
+        stx.serialization.load_plan(path)
+
+
+@pytest.mark.torch
+def test_a_schedule_of_another_matrix_is_refused_on_load(torch, tmp_path):
+    """Both patterns are valid in the plan and have equal sizes."""
+    b = torch.arange(1.0, 6.0, dtype=torch.float64)
+    cases = [_compile_case(torch, _PATTERNS[name]) for name in ("path", "star")]
+    query = tuple(
+        stx.solve(_operator("cholesky", *case, 5, ordering="natural"), b) for case in cases
+    )
+    path = tmp_path / "plan.json"
+    document = _save(query, path)
+    assert all(result.ok for result in stx.serialization.load_plan(path).results(query))
+    first, second = (r["fields"] for r in _records(document, "EliminationLevels"))
+    assert first != second
+    first["rows"], second["rows"] = second["rows"], first["rows"]
+    first["ptr"], second["ptr"] = second["ptr"], first["ptr"]
+    _rewrite(document, path)
+    with pytest.raises(ValueError, match="belongs to another matrix"):
+        stx.serialization.load_plan(path)
+
+
+@pytest.mark.torch
+def test_plans_with_assembled_and_supplied_patterns_survive_validation(torch, tmp_path):
+    """Patterns that no input holds: sums, products, QR factors and supplied triangles."""
+    n = 5
+    b = torch.arange(1.0, 6.0, dtype=torch.float64)
+    a = _tridiagonal(torch)
+    star = _operator("cholesky", *_compile_case(torch, _PATTERNS["star"]), n)
+    lower = SparseTriangular(
+        torch.tensor([2.0, 1.0, 3.0, 1.0, 4.0, 5.0, 6.0], dtype=torch.float64),
+        (0, 1, 1, 2, 2, 3, 4),
+        (0, 0, 1, 1, 2, 3, 4),
+        (n, n),
+    )
+    tall = static_sparse(b, (0, 1, 2, 3, 3), (0, 1, 2, 0, 2), (4, 3))
+    shift = stx.diag(b, stx.positive_definite)
+    queries = {
+        "sum": stx.solve(a + shift, b),
+        "two sparse terms": stx.diagonal(stx.inv(a + star)),
+        "product": stx.solve(lower @ lower.H, b),
+        "triangle": (stx.solve(lower, b), stx.solve(lower.H, b)),
+        "selected": stx.diagonal(stx.inv(lower @ lower.H)),
+        "least squares": stx.lstsq(tall, b[:4]),
+        "factored": stx.solve(stx.factor(a), b),
+        "batch": stx.solve(a, torch.stack((b, b), dim=1)),
+    }
+    for name, query in queries.items():
+        path = tmp_path / "plan.json"
+        plan = _plan(query)
+        stx.serialization.save_plan(plan, path)
+        loaded = stx.serialization.load_plan(path)
+        expected, actual = plan(query), loaded(query)
+        for x, y in zip(jax.tree.leaves(actual), jax.tree.leaves(expected), strict=True):
+            assert torch.equal(x, y), name
 
 
 # Derivatives and transforms.
@@ -898,7 +1144,9 @@ def test_schedule_workspace_counts_toward_the_storage_limit(torch, schedule_buil
     (factor,) = _steps(plan, "_sparse_eliminate")
     schedule = dict(factor.static)["schedule"]
     nnz = len(schedule.rows)
-    assert int(factor.work.stored_entries) == 3 * nnz + 1 + schedule.workspace()
+    checked = schedule.workspace() + schedule.pivot_entries
+    assert int(factor.work.stored_entries) == 2 * nnz + 1 + checked
+    assert schedule.pivot_entries > nnz
     assert schedule.workspace() > schedule.index_entries > 2 * nnz
     for solve in _steps(plan, "_sparse_substitute"):
         levels = dict(solve.static)["schedule"]
@@ -945,12 +1193,13 @@ def test_cost_estimates_follow_fronts_and_levels(torch):
         (factor,) = _steps(_plan(stx.logdet(a)), "_sparse_eliminate")
         return factor.work, dict(factor.static)["schedule"]
 
-    forest, levels = work("empty", 64)
-    chain, chained = work("path", 64)
-    assert len(levels.layout.steps) == 1 and len(chained.layout.steps) == 64
-    assert int(chain.depth) == 64 * int(forest.depth)
+    n = 256
+    forest, levels = work("empty", n)
+    chain, chained = work("path", n)
+    assert len(levels.layout.steps) == 1 and len(chained.layout.steps) == n
+    assert int(chain.depth) == n * int(forest.depth)
     # A dense update needs no binary search, unlike the scalar recurrence.
-    assert int(chain.flops) < 64 * 64
+    assert int(chain.flops) < n * n
     profile = stx.api.HardwareProfile(
         "dispatch bound", flops_per_second=1e12, bytes_per_second=1e12, depth_seconds=1e-6
     )
@@ -959,4 +1208,4 @@ def test_cost_estimates_follow_fronts_and_levels(torch):
     prices = [
         profile.price(ExecutionCost(float(w.flops), 0, 0, float(w.depth))) for w in (forest, chain)
     ]
-    assert prices[1] > 60 * prices[0]
+    assert prices[1] > 0.9 * n * prices[0]

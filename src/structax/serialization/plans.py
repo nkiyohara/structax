@@ -422,6 +422,9 @@ def load_plan(path, *, rules=None, codecs=None, library=None):
         except Unsupported as error:
             raise ValueError(f"Incompatible plan target: {error}") from error
         check_limits(assembled.graph, assembled.program)
+        records = tuple(codec.decoded.values())
+        for check in codecs.plan_checks:
+            check(structure.tree, assembled.program, records)
         target = restore_selection(structure, assembled, payload["objective"], price, tuning)
         return Plan(structure, assembled, rules, limits, tuning, target, price)
     except (KeyError, TypeError, IndexError, AttributeError, RecursionError) as error:

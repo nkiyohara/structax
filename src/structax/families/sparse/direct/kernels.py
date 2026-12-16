@@ -3,7 +3,7 @@
 from math import prod
 
 from .... import kernels as k
-from ....backends.sparse_schedule import elimination_levels, substitution_levels
+from ....backends.sparse_schedule import PROBES, elimination_levels, substitution_levels
 from ....kernels.declare import target_backend
 from ....kernels.library import Kernels
 
@@ -12,7 +12,8 @@ from ....kernels.library import Kernels
 _ELIMINATION_FLOPS = 12
 _SELECTION_FLOPS = 8
 _VARIATION_FLOPS = 32
-_ELIMINATION_DISPATCHES = 30
+_ELIMINATION_DISPATCHES = 42
+_LU_DISPATCHES = 57
 _SELECTION_DISPATCHES = 30
 _VARIATION_DISPATCHES = 80
 _SUBSTITUTION_DISPATCHES = 4
@@ -65,7 +66,10 @@ def _level_depth(dispatches, schedule, *, default=1):
 def _elimination_flops(values, rows, ptr, upper, *, kind, work, depth, schedule=None):
     if schedule is None:
         return 8 * values.shape[0] + (8 + 3 * depth) * work * (2 if kind == "lu" else 1)
-    return _ELIMINATION_FLOPS * schedule.front_entries + 8 * (values.shape[0] + upper.shape[0])
+    # The pivot test substitutes every probe once through each factor.
+    return _ELIMINATION_FLOPS * schedule.front_entries + (8 + 2 * PROBES) * (
+        values.shape[0] + upper.shape[0]
+    )
 
 
 @k.kernel(
@@ -78,11 +82,10 @@ def _elimination_flops(values, rows, ptr, upper, *, kind, work, depth, schedule=
     memory=lambda values, rows, ptr, upper, *, kind, work, depth, schedule=None: (
         2 * (values.shape[0] + upper.shape[0])
         + 1
-        # A schedule also keeps the magnitude of every update until the pivot test.
-        + (0 if schedule is None else values.shape[0] + schedule.workspace())
+        + (0 if schedule is None else schedule.workspace() + schedule.pivot_entries)
     ),
     depth=lambda values, rows, ptr, upper, *, kind, work, depth, schedule=None: _level_depth(
-        _ELIMINATION_DISPATCHES, schedule
+        _LU_DISPATCHES if kind == "lu" else _ELIMINATION_DISPATCHES, schedule
     ),
     kind="factorization",
 )

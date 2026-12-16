@@ -17,6 +17,7 @@ from .direct import StaticSparse as StaticSparse
 from .direct import analyze_sparse as analyze_sparse
 from .direct import kernels
 from .direct import static_sparse as static_sparse
+from .direct.saved import check_saved_patterns
 
 RULES = direct.rules + contractions.rules
 KERNELS = kernels.KERNELS
@@ -40,4 +41,5 @@ CODECS = Codecs(
         EliminationLevels,
         SubstitutionLevels,
     ),
+    plan_checks=(check_saved_patterns,),
 )
