@@ -519,7 +519,7 @@ def test_a_large_cotangent_keeps_a_small_one(scale, dtype, seeds, columns, compl
 
 
 @pytest.mark.parametrize("name", ("diagonal", "trace"))
-@pytest.mark.parametrize("scale,seed", ((1e18, 1e36), (1e18, 1e4), (1e-18, 1e-36), (1.0, 1e-36)))
+@pytest.mark.parametrize("scale,seed", ((1e18, 1e36), (1e18, 1e4), (1e-18, 1e-36), (1.0, 1e-32)))
 def test_scaled_cotangents_at_a_large_order(scale, seed, name):
     """The gradient of a diagonal sums over the order, so a seed that fits by itself must
     also leave room for that sum. The reference is the same gradient in double precision."""
