@@ -43,13 +43,16 @@ from ._product import ProductInputs, Step, product_slots, product_source
 # The frozen specification must also follow through Structax.IR.MBridge, from
 # the status half of the contract and the reciprocal kernel identification.
 # Structax.TightDiagonalBounds adds row-wise consequences and replaces neither.
+# Its statements take any program of the right type. Compare their arguments
+# without unfolding the statements, so that a wrong program is a type mismatch. Lean
+# would otherwise compare the norms inside and can stop at its resource limit.
 _SOLVE = """
 example : entry = ⟨FACTORS, program.eval⟩ := rfl
 example : Structax.CheckedSolve.Solves entry status := checked
 example : Structax.CheckedSolve.Bounds entry status := bounded
 example : Structax.CheckedSolve.Bounds entry status :=
   Structax.IR.MBridge.solve_bounds (Structax.IR.MBridge.Solve.Accepts.of_solves checked) kernel
-example : Structax.TightDiagonalBounds.SolveBounds entry status := tight
+example : Structax.TightDiagonalBounds.SolveBounds entry status := by with_reducible exact tight
 """
 
 _PRODUCT = """
@@ -60,7 +63,7 @@ example : Structax.CheckedProduct.Bounds query program status := bounded
 example : Structax.CheckedProduct.Bounds query program status :=
   Structax.IR.MBridge.product_bounds checked
 example : Structax.TightDiagonalBounds.ProductBounds query program.read program.budget status :=
-  tight
+  by with_reducible exact tight
 """
 
 # A Lean tree must provide the frozen implication, its bridge and the row-wise bounds.
