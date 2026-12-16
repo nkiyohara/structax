@@ -424,6 +424,10 @@ REQUIRED = {
         *(
             (MIXED, f"test_changed_reductions_and_registers_are_refused_before_lean[{name}]")
             for name in (
+                "incompatible_zeros",
+                "input_as_status",
+                "input_as_prior",
+                "input_as_region",
                 "finite_test_over_columns",
                 "pivot_scale_over_rows",
                 "substituted_rows",
@@ -454,6 +458,14 @@ REQUIRED = {
         *(
             (MIXED, f"test_selection_requires_a_bound_for_both_outputs[{order}]")
             for order in ("contraction_first", "solve_first")
+        ),
+        *(
+            (MIXED, f"{test}[{dtype}]")
+            for test in (
+                "test_flushed_operand_has_a_nonzero_error_in_both_outputs",
+                "test_flushed_diagonal_keeps_its_exact_stability",
+            )
+            for dtype in ("float32", "float64")
         ),
         (MIXED, "test_one_register_feeds_both_outputs"),
         (MIXED, "test_fresh_data_gives_fresh_results_and_bounds"),
@@ -608,7 +620,12 @@ REQUIRED = {
         (BOUNDS, "test_shared_bounds_require_identical_operands_and_output"),
         (BOUNDS, "test_diagonal_product_keeps_multiplicity_in_the_original_system"),
         *(
-            (BOUNDS, f"test_returned_bits_bound_the_actual_error_after_reload[{dtype}]")
+            (BOUNDS, f"{test}[{dtype}]")
+            for test in (
+                "test_returned_bits_bound_the_actual_error_after_reload",
+                "test_stored_words_give_exact_values_in_either_mode",
+                "test_flushed_diagonal_solve_has_no_false_zero_residual",
+            )
             for dtype in ("float32", "float64")
         ),
         *(

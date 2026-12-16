@@ -219,7 +219,9 @@ class Graph:
 
 def row_slice(graph: Graph, v: Value, whole: Value) -> tuple[int, int]:
     """The first and last row bound of a static row slice with all columns."""
-    ins = graph.defs[v]
+    ins = graph.defs.get(v)
+    if ins is None:
+        raise Unsupported("Expected a static row slice in the checked solve")
     index: tuple[tuple[Any, ...], ...] = dict(ins.static).get("index", ())
     require(
         ins.op == "getitem"

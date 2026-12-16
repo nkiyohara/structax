@@ -13,7 +13,7 @@ from ...result import Diagnostics, Result, Status
 from ._budgets import SolveErrors
 from ._enclosures import Enclosure
 from ._guarantees import TcbTier
-from ._rationals import _fractions, _squared_norm, _sum
+from ._rationals import _finite, _fractions, _squared_norm, _sum
 
 # Python evaluates the premises on the returned bits. Lean proved the implication.
 _TIER = TcbTier.INDEPENDENTLY_CHECKED
@@ -183,8 +183,8 @@ class Diagonal:
         factors = {}
         for slot in {i for group in uses for i in group}:
             values = inputs[slot]
-            if np.isfinite(values).all() and np.all(values != 0):
-                factors[slot] = _fractions(values)
+            if _finite(values) and all(entries := _fractions(values)):
+                factors[slot] = entries
         operators: dict[tuple[int, ...], Diagonal | None] = {}
         for slots in uses:
             if any(i not in factors for i in slots):
@@ -204,7 +204,7 @@ class Diagonal:
 
     def check(self, slot: int, j: int, rhs: np.ndarray, answer: np.ndarray) -> ColumnBounds | None:
         """Evaluate ErrorBounds.accepted without a rounded square root."""
-        if not np.isfinite(rhs).all() or not np.isfinite(answer).all():
+        if not _finite(rhs) or not _finite(answer):
             return None
         x, b = _fractions(answer), _fractions(rhs)
         rows = tuple(zip(self.entries, x, b, strict=True))

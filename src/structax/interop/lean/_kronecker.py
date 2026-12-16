@@ -577,8 +577,8 @@ class _Solve:
             resolved = checks.resolved(k.abs(k.diagonal(lower)), scale)
             expected = trace.emit("check", resolved, otherwise=2)[0]
         for status in v.guards:
-            ins = graph.defs[status]
-            if ins.op == "check":
+            ins = graph.defs.get(status)
+            if ins is not None and ins.op == "check":
                 try:
                     graph.match(trace, ((expected, status),))
                 except Unsupported:
@@ -606,7 +606,8 @@ def _leaves(graph: Graph, status: Value, sites: frozenset[Value]) -> frozenset[V
     """The checks joined into one scalar status."""
     if status in sites:
         return frozenset((status,))
-    if graph.defs[status].op == "constant":
+    ins = graph.defs.get(status)
+    if ins is not None and ins.op == "constant":
         require(_exact(graph.literal(status, np.dtype("int32")), 0), "an OK status")
         return frozenset()
     lhs, rhs = graph.read(status, "maximum", 2)

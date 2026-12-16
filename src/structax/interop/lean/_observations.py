@@ -12,7 +12,7 @@ from ...ir import Instruction, Program
 from ...result import Diagnostics, Result, Status
 from ._bounds import ProductBound
 from ._product import Step
-from ._rationals import _fractions
+from ._rationals import _finite, _fractions
 
 
 def steps(roots: Iterable[Step]) -> tuple[Step, ...]:
@@ -37,7 +37,7 @@ class _Sample:
 
 
 def _measure(step: Step, value: np.ndarray, operands: tuple[_Sample, ...]) -> _Sample | None:
-    if not np.isfinite(value).all():
+    if not _finite(value):
         return None
     entries = _fractions(value)
     bounds = tuple(x.bound for x in operands)
@@ -131,11 +131,7 @@ class Observations:
             raise ValueError("Unexpected checked product output type or shape")
         bound = None
         if status == Status.OK:
-            if (
-                sample is not None
-                and np.isfinite(value).all()
-                and _fractions(value) == sample.entries
-            ):
+            if sample is not None and _finite(value) and _fractions(value) == sample.entries:
                 # An accepted root has finite inputs and nonzero reciprocals.
                 direct = self._direct_error(factors, sample.entries)
                 bound = replace(sample.bound, direct_error=direct)

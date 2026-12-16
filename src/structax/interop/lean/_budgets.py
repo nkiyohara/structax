@@ -21,7 +21,7 @@ import numpy as np
 
 from ._enclosures import Enclosure, _exact
 from ._guarantees import TcbTier
-from ._rationals import _fractions, _squared_norm, _sum
+from ._rationals import _finite, _fractions, _squared_norm, _sum
 
 # Python evaluates the premises of a theorem on the original operands.
 _TIER = TcbTier.INDEPENDENTLY_CHECKED
@@ -139,7 +139,7 @@ def _array(value: object, ndim: int) -> np.ndarray:
         raise ValueError(f"Expected a nonempty array with {ndim} axes, not shape {array.shape}")
     if array.dtype not in (np.dtype("float32"), np.dtype("float64")):
         raise TypeError(f"Expected float32 or float64 entries, not {array.dtype}")
-    if not np.isfinite(array).all():
+    if not _finite(array):
         raise ValueError("A budget needs finite entries")
     return array
 
@@ -545,7 +545,7 @@ class Budget:
         b, y = b.reshape(n, -1), y.reshape(n, -1)
         return tuple(
             trusted._column(j, _fractions(b[:, j]), _fractions(y[:, j]))
-            if np.isfinite(b[:, j]).all() and np.isfinite(y[:, j]).all()
+            if _finite(b[:, j]) and _finite(y[:, j])
             else None
             for j in range(b.shape[1])
         )

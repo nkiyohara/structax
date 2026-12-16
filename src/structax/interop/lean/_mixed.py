@@ -25,7 +25,7 @@ from ._enclosures import Enclosure
 from ._guarantees import Guarantee
 from ._kernel import Graph, pivoted_solve, require, row_slice, row_stack
 from ._kronecker import _ACCEPTED, _MOVES, _OPAQUE, _REAL, _ROW, _casts, _Emitter, _leaves, _moved
-from ._rationals import _fractions, _sum
+from ._rationals import _finite, _fractions, _sum
 from ._registers import Registers, ir_header, real_weight, unchanged_inputs
 from ._solve_gates import ResultGates, divisor_test, result_gates
 from ._tensor import _shape
@@ -354,9 +354,9 @@ class _Evidence:
         left, right, operand, diagonal, block = (inputs[s.index] for s in spec.slots)
         self._operand = operand
         self._contraction = self._coefficient = None
-        if np.isfinite(left).all() and np.isfinite(right).all():
+        if _finite(left) and _finite(right):
             self._contraction = Budget.dense(left).kronecker(Budget.dense(right))
-            if np.isfinite(diagonal).all() and np.isfinite(block).all():
+            if _finite(diagonal) and _finite(block):
                 self._coefficient = Budget.block_diagonal(
                     Budget.diagonal(diagonal), Budget.dense(block)
                 )
@@ -366,14 +366,14 @@ class _Evidence:
             self._images[j] = budget._apply(_fractions(self._operand[:, j]))
         return self._images[j]
 
-    def _finite(self, j: int, returned: np.ndarray) -> bool:
+    def _readable(self, j: int, returned: np.ndarray) -> bool:
         """A nonfinite entry of the operand withholds the bounds of its own column alone."""
-        return bool(np.isfinite(self._operand[:, j]).all() and np.isfinite(returned).all())
+        return _finite(self._operand[:, j]) and _finite(returned)
 
     def contraction(self, j: int, returned: np.ndarray) -> Enclosure | None:
         """The distance of a returned column to the exact contraction."""
         budget = self._contraction
-        if budget is None or not self._finite(j, returned):
+        if budget is None or not self._readable(j, returned):
             return None
         exact = zip(_fractions(returned), self._image(budget, j), strict=True)
         return _error(*_root(_sum([(y - x) ** 2 for y, x in exact])))
@@ -381,7 +381,7 @@ class _Evidence:
     def solve(self, j: int, returned: np.ndarray) -> SolveErrors | None:
         """The errors against the original system. Without stability there is no bound."""
         budget, coefficient = self._contraction, self._coefficient
-        if budget is None or coefficient is None or not self._finite(j, returned):
+        if budget is None or coefficient is None or not self._readable(j, returned):
             return None
         if coefficient.stability is None or not coefficient.stability.singular_lower:
             return None

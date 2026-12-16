@@ -36,9 +36,11 @@ def _success(graph: Graph, condition: Value, columns) -> Value:
     return status
 
 
-def _starts_ok(graph: Graph, v: Value) -> bool:
-    """An initial OK status for all columns reports no check."""
-    ins = graph.defs[v]
+def _starts_ok(graph: Graph, v: Value, columns: tuple[int, ...]) -> bool:
+    """An initial OK status, for all columns at once or for each one, reports no check."""
+    ins = graph.defs.get(v)
+    if ins is None:
+        return False
     if ins.op == "constant":
         require(_exact(graph.literal(v, np.dtype("int32")), 0), "an OK status")
         return True
@@ -46,8 +48,8 @@ def _starts_ok(graph: Graph, v: Value) -> bool:
         shape = dict(ins.static).get("shape")
         graph.read(v, "zeros", 0, dtype=np.dtype("int32"), shape=shape)
         require(
-            _sizes(shape) == _shape(v) and v.dtype == np.dtype("int32"),
-            "an OK status of its declared shape",
+            _sizes(shape) == _shape(v) in ((), columns) and v.dtype == np.dtype("int32"),
+            "an OK status of its declared shape, with one entry or one for each column",
         )
         return True
     return False
@@ -69,7 +71,7 @@ class ResultGates:
         columns = _shape(self.reported)
 
         def leaves(v: Value) -> list[str]:
-            if _starts_ok(graph, v):
+            if _starts_ok(graph, v, columns):
                 return []
             require(
                 _shape(v) in ((), columns)
@@ -79,7 +81,8 @@ class ResultGates:
             )
             if v in labels:
                 return ["." + labels[v]]
-            if not columns and graph.defs[v].op == "max":
+            ins = graph.defs.get(v)
+            if not columns and ins is not None and ins.op == "max":
                 (scalar,) = graph.read(v, "max", 1)
                 require(scalar is self.final, "a reduction of the final scalar test")
                 return leaves(scalar)
