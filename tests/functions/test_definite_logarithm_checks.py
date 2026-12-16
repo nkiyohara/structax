@@ -3,8 +3,11 @@
 The trace of a logarithm is a determinant, which is finite for most of these matrices. Each
 case names the structure that hides the defect from one factorization or one product."""
 
+import ctypes
+import platform
 from contextlib import contextmanager
 from dataclasses import replace
+from fractions import Fraction
 
 import jax
 import jax.numpy as jnp
@@ -12,12 +15,14 @@ import numpy as np
 import pytest
 
 import structax as stx
+from structax.calculus.literal_sums import finite_weights
 from structax.families.block_banded.operators import block_tridiagonal
 from structax.families.hierarchical.operators import hodlr
 from structax.families.kronecker.kron_block import trace_inverse_kron_multi
 from structax.functions.matrix_functions.log_closures import trace_log
 
 PD = stx.positive_definite
+SUBNORMAL = 2.0**-1030
 UNRESOLVED, VIOLATED = stx.Status.UNRESOLVED, stx.Status.VIOLATED
 DTYPES = (np.float32, np.float64, np.complex64, np.complex128)
 ROOM = stx.Limits(max_dense_entries=4096)
@@ -794,21 +799,45 @@ def test_a_root_refuses_a_stored_subnormal_number(dtype, bits):
         np.testing.assert_array_equal(result.value, 0)
 
 
+class FloatingEnvironment(ctypes.Structure):
+    """The layout of `fenv_t` in glibc on x86-64, which ends with the SSE control word."""
+
+    _fields_ = [("x87", ctypes.c_uint32 * 7), ("mxcsr", ctypes.c_uint32)]
+
+
+@contextmanager
+def flushed_subnormals():
+    """Read and write subnormal numbers as zero on this thread, as JAX does by itself."""
+    if platform.machine() != "x86_64" or platform.libc_ver()[0] != "glibc":
+        pytest.skip("needs the floating-point environment of glibc on x86-64")
+    libm = ctypes.CDLL("libm.so.6")
+    usual = FloatingEnvironment()
+    assert libm.fegetenv(ctypes.byref(usual)) == 0
+    flushing = FloatingEnvironment.from_buffer_copy(usual)
+    flushing.mxcsr |= 0x8040
+    try:
+        assert libm.fesetenv(ctypes.byref(flushing)) == 0
+        assert SUBNORMAL == 0
+        yield
+    finally:
+        assert libm.fesetenv(ctypes.byref(usual)) == 0
+        assert SUBNORMAL != 0
+
+
 @contextmanager
 def flushed(backend):
-    """Read subnormal numbers as zero on this thread, as JAX does by itself, with PyTorch at
-    its usual default precision."""
-    torch = pytest.importorskip("torch")
-    default = torch.get_default_dtype()
-    torch.set_default_dtype(torch.float32)
+    """A backend that reads subnormal numbers as zero, with PyTorch at its usual default
+    precision."""
+    torch = pytest.importorskip("torch") if backend == "torch" else None
+    default = torch and torch.get_default_dtype()
     try:
-        if not torch.set_flush_denormal(True):
-            pytest.skip("this processor keeps subnormal numbers")
-        with stx.use_backend(backend):
+        if torch:
+            torch.set_default_dtype(torch.float32)
+        with stx.use_backend(backend), flushed_subnormals():
             yield
     finally:
-        torch.set_flush_denormal(False)
-        torch.set_default_dtype(default)
+        if torch:
+            torch.set_default_dtype(default)
 
 
 def flushed_root(route, operator, *data):
@@ -864,6 +893,36 @@ def test_a_root_refuses_a_subnormal_imaginary_part(name, dtype, route):
     }[name]
     data = smallest(dtype, 1j), np.full(2, -1j, dtype), np.zeros(2, dtype)
     refused(flushed_root(route, total, *data), UNRESOLVED)
+
+
+@pytest.mark.parametrize("route", ROUTES)
+@pytest.mark.parametrize("kind", ["real", "imaginary"])
+@pytest.mark.parametrize("name", ["weight", "negated", "product", "repeated", "cancelled"])
+def test_a_root_refuses_a_subnormal_literal(name, kind, route):
+    """Python reads the literal 2⁻¹⁰³⁰ as zero as well, but the root is at least 2⁻¹⁵."""
+    total = {
+        "weight": lambda w, x, y, z: w * y - z,
+        "negated": lambda w, x, y, z: z - w * -y,
+        "product": lambda w, x, y, z: (w * x) @ y - z,
+        "repeated": lambda w, x, y, z: w * y + w * y - z,
+        "cancelled": lambda w, x, y, z: 1.0 * y + w * y - 1.0 * y - z,
+    }[name]
+    narrow, wide = (np.float32, np.float64) if kind == "real" else (np.complex64, np.complex128)
+    unit, weight = (1, SUBNORMAL) if kind == "real" else (-1j, complex(0, SUBNORMAL))
+    large = np.full(2, 2.0**1000, wide)
+    data = np.full(2, unit, narrow), large if name == "product" else unit * large, np.zeros(2, wide)
+    result = flushed_root(route, lambda *parts: total(weight, *map(stx.diag, parts)), *data)
+    refused(result, UNRESOLVED)
+
+
+def test_literals_stay_exact_where_subnormal_numbers_are_flushed():
+    """The arithmetic on literal weights keeps a subnormal part, and drops only zeros."""
+    part, unit = Fraction(1, 2**1030), stx.identity(2)
+    with flushed_subnormals():
+        assert finite_weights((complex(1, -SUBNORMAL),)) == ((1, -part),)
+        assert (SUBNORMAL * unit - SUBNORMAL * unit).zero_map
+        assert not (SUBNORMAL * unit + 0.0 * unit).zero_map
+        assert (0.0 * unit + complex(0, -0.0) * unit + 0 * unit).zero_map
 
 
 @pytest.mark.parametrize("route", ROUTES)

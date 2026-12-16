@@ -657,8 +657,9 @@ def test_is_zero_takes_integers_and_refuses_complex_entries():
 def test_is_zero_refuses_complex_arrays(backend):
     """A call on arrays agrees with one in a program."""
     array = np.zeros(2, complex)
+    array = array if backend == "numpy" else _array_on(backend, array)
     with stx.use_backend(backend), pytest.raises(TypeError, match="real entries"):
-        k.is_zero(array if backend == "numpy" else _array_on(backend, array))
+        k.is_zero(array)
 
 
 @pytest.mark.parametrize("order", ["<", ">"])

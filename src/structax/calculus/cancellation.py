@@ -12,6 +12,7 @@ import numpy as np
 from .. import kernels
 from ..backends import working_dtype
 from ..checks import pivot_tolerance
+from ..fields import magnitude_bits
 from ..ir import ask, require
 from ..ir.trace import current
 from ..operators import (
@@ -159,7 +160,8 @@ def _literal_error(weight, dtype):
     tiny = float(limits.tiny)
     for part in (weight.real, weight.imag):
         rounded = float(limits.dtype.type(part))
-        if rounded != part and (float(part).is_integer() or abs(rounded) < tiny):
+        small = magnitude_bits(part) and abs(rounded) < tiny
+        if small or rounded != part and float(part).is_integer():
             error += max(abs(rounded - part), tiny)
     return error
 

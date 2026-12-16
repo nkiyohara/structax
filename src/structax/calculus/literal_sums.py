@@ -1,9 +1,9 @@
 """Exact scalar algebra used for congruence of literal sums."""
 
 from dataclasses import replace
-from fractions import Fraction
 from sys import float_info
 
+from ..fields import exact_fraction
 from ..operators import Product, Sum, operators_in, same
 from ..operators.syntax import canonical_sum
 from ..properties import assume
@@ -14,7 +14,7 @@ def finite_weights(weights):
     if any(w == 0 for w in weights):
         return None  # Explicit signed zeros retain their evaluation semantics.
     try:
-        return tuple((Fraction(w.real), Fraction(w.imag)) for w in weights)
+        return tuple((exact_fraction(w.real), exact_fraction(w.imag)) for w in weights)
     except (OverflowError, ValueError):
         return None
 

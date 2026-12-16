@@ -2,7 +2,9 @@
 
 from collections.abc import Mapping
 from dataclasses import Field, dataclass, field, fields
+from fractions import Fraction
 from functools import cached_property
+from math import copysign
 from struct import pack
 from types import MappingProxyType
 from typing import Any
@@ -50,6 +52,33 @@ def literal_one(value) -> bool:
     """Whether a value is the Python number one, written as a literal. An array is never
     a literal, whatever it holds."""
     return type(value) in (int, float, complex) and value == 1
+
+
+def magnitude_bits(number) -> int:
+    """The bits of a Python number in double precision, without the sign. They order numbers
+    by size. Where a thread flushes subnormal numbers, only the bits tell these from zero."""
+    return int.from_bytes(pack(">d", number), "big") & ((1 << 63) - 1)
+
+
+def literal_zero(value) -> bool:
+    """Whether a value is a Python zero, written as a literal."""
+    if type(value) in (float, complex):
+        return not (magnitude_bits(value.real) or magnitude_bits(value.imag))
+    return type(value) is int and value == 0
+
+
+def is_subnormal(value) -> bool:
+    """Whether a part of a Python number is subnormal in double precision."""
+    if type(value) not in (float, complex):
+        return False
+    return any(0 < magnitude_bits(part) < 1 << 52 for part in (value.real, value.imag))
+
+
+def exact_fraction(number) -> Fraction:
+    """The exact value of a finite Python number, also where a thread flushes subnormal ones."""
+    if is_subnormal(number):
+        return Fraction(int(copysign(1, number)) * magnitude_bits(number), 1 << 1074)
+    return Fraction(number)
 
 
 def literal_key(value):

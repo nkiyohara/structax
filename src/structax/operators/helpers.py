@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
-from fractions import Fraction
 from functools import reduce
 from operator import index
 from typing import Any
@@ -23,7 +22,10 @@ from ..backends import (
 from ..backends.accuracy import stored_norm_lower_bound
 from ..fields import (
     array_leaves,
+    exact_fraction,
+    is_subnormal,
     literal_one,
+    literal_zero,
 )
 from ..kernels.array import check, guard
 from ..properties import (
@@ -305,6 +307,10 @@ def _weight(weight, value):
         return value
     if literal_one(value):
         return weight
+    for sign, number in ((weight, value), (value, weight)):
+        # A product with −1 can flush a subnormal number, but a change of sign keeps it.
+        if type(sign) is int and sign == -1 and is_subnormal(number):
+            return -number
     return weight * value
 
 
@@ -351,9 +357,9 @@ def _combined_weight(left, right):
         return left + right
     try:
         result = left + right
-        exact_real = Fraction(left.real) + Fraction(right.real)
-        exact_imag = Fraction(left.imag) + Fraction(right.imag)
-        if (Fraction(result.real), Fraction(result.imag)) == (exact_real, exact_imag):
+        exact_real = exact_fraction(left.real) + exact_fraction(right.real)
+        exact_imag = exact_fraction(left.imag) + exact_fraction(right.imag)
+        if (exact_fraction(result.real), exact_fraction(result.imag)) == (exact_real, exact_imag):
             return result
     except (ValueError, OverflowError):
         pass
@@ -379,8 +385,7 @@ def coalesce_terms(weights, terms, equal, keep_zero=None):
     retained = [
         (weight, term)
         for weight, term in zip(combined, unique, strict=True)
-        if not (type(weight) in (int, float, complex) and weight == 0)
-        or (keep_zero is not None and keep_zero(term))
+        if not literal_zero(weight) or (keep_zero is not None and keep_zero(term))
     ]
     return tuple(zip(*retained, strict=True)) if retained else ((), ())
 
