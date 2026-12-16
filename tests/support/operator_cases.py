@@ -50,6 +50,7 @@ def operator_cases():
         guard_operator,
     )
     from structax.operators.expressions import ActionVariation
+    from structax.operators.restricted import RestrictedInverse, RestrictedShift
 
     matrix = np.eye(3)
     entries = np.ones(3)
@@ -175,6 +176,8 @@ def operator_cases():
         _Pencil(a, d),
         _MetricMap(a, d, d),
         _KernelShift(a, stx.orthonormal(np.ones((3, 1)) / np.sqrt(3))),
+        RestrictedInverse(a, stx.dense(np.ones((1, 3))), 1),
+        RestrictedShift(a, stx.dense(np.ones((1, 3))), 1),
         _Frames(stx.orthonormal(matrix), stx.orthonormal(matrix)),
         a + d,
         a @ d,

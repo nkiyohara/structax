@@ -197,7 +197,7 @@ be inferred. Keep arrays out of layout metadata.
   bits. It never takes the test alone as sufficient: the exact entries come
   from `Program.run` on the returned register through `IR.Agrees`, and the
   coefficient and RHS from the original inputs.
-* Preserve the 211 root exports and their order in `test_public_api.py` until
+* Preserve the 213 root exports and their order in `test_public_api.py` until
   a reviewed API change updates the contract. Every detector needs an allowed
   example and a mutation it rejects. Keep old failures distinct from features
   that do not exist yet.

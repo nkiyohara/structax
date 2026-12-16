@@ -15,6 +15,7 @@ public import Structax.Closure
 public import Structax.ClosureIdentities
 public import Structax.CompatibleQZ
 public import Structax.ConditionNumber
+public import Structax.Constrained
 public import Structax.ControlGramians
 public import Structax.Dense
 public import Structax.Derivatives
@@ -116,6 +117,7 @@ The modules group theorems by subject.
 * `Structax.Functions`    matrix functions
 * `Structax.Derivatives`  tangents of queries
 * `Structax.PseudoDet`    log pseudo-determinants and singular Gaussian factors
+* `Structax.Constrained`  solves and determinants on the kernel of a constraint
 * `Structax.Schur`        unitary reductions and Sylvester equations
 * `Structax.Estimators`  held-projector control variates
 * `Structax.Krylov`       batched matrix actions and the connection between CG and Lanczos
