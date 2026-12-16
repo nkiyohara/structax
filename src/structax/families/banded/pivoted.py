@@ -32,6 +32,10 @@ from ... import kernels as k
 from ...backends import canonical_dtype
 from ...kernels.scans import semiseparable_scan
 
+# The parts of a direction. With the headroom of a single direction, each nonzero entry of a
+# scaled part is above one, so its product with an entry of the inverse stays in range.
+PARTS = 4
+
 
 def band_rows(bands, lower, upper):
     """Store a band by rows: entry (i, q) holds A[i, i − lower + q], or zero outside A."""
@@ -103,14 +107,23 @@ def _exponent(x):
     return k.frexp(k.max(k.component_abs(x)))[1]
 
 
-def _parts(direction, count, headroom):
+def _smallest_exponent(x):
+    """The largest e with 2ᵉ ≤ |component| for all nonzero components, or a huge one for x = 0."""
+    components = (k.real(x), k.imag(x)) if canonical_dtype(x).kind == "c" else (x,)
+    none = -4 * np.finfo(canonical_dtype(x)).maxexp
+    sizes = (k.where(k.eq(c, 0), none, 1 - k.frexp(k.abs(c))[1]) for c in components)
+    return -reduce(k.maximum, map(k.max, sizes))
+
+
+def _parts(direction, headroom):
     """Split a direction into parts Dᵢ of similar size, as Dᵢ/2^eᵢ and eᵢ.
 
     Each real or imaginary component goes to the part of its binary exponent, so the parts
-    are exact and disjoint. The largest component of a scaled part is of order 2^headroom.
+    are exact and disjoint. The largest component of a scaled part is of order 2^headroom,
+    and each part spans an equal share of the exponents.
     """
     largest = np.finfo(canonical_dtype(direction)).maxexp
-    inner = [largest * (2 * i - count) // count for i in range(1, count)]
+    inner = [largest * (2 * i - PARTS) // PARTS for i in range(1, PARTS)]
     edges = (None, *inner, None)
 
     def select(x, low, high):
@@ -141,6 +154,15 @@ def _sum_scaled(terms):
     size = reduce(k.maximum, map(k.component_abs, values))
     raised = reduce(add, (k.ldexp(x, e + rise) for x, e in terms))
     return k.where(k.lt(size, 1), k.ldexp(raised, -rise), reduce(add, values))
+
+
+def _resolved(x, losses):
+    """x, or NaN in each entry that a loss of size 2ᵉ could change, for the exponents e."""
+    precision = np.finfo(canonical_dtype(x))
+    loss = k.maximum(reduce(k.maximum, losses), precision.minexp)
+    size = k.ldexp(k.ones((), dtype=precision.dtype, like=x), loss)
+    changed = k.gt(size, precision.eps * k.component_abs(x))
+    return k.where(k.logical_and(k.gt(loss, precision.minexp), changed), np.nan, x)
 
 
 def _eliminate_directions(upper, multipliers, swaps, directions, splits):
@@ -205,32 +227,34 @@ def inverse_band_rows(a, *directions):
     terms of the sweep are smaller still. The sweep therefore runs on A and on the parts of
     each direction after division by powers of two, which is exact. Each component takes all
     its powers at once at the end. The headroom of the parts leaves room for their product
-    with the factors of the inverse.
+    with the factors of the inverse. An entry of the last result is NaN
+    when two directions, each with entries of very different sizes, meet couplings so weak
+    that a product may have left the range and could change the entry.
     """
     n = int(a.shape[0])
     # A window without columns has no recurrence. One empty subdiagonal keeps it.
     lower = max(a.lower, 1)
     shift = lower - a.lower
     span = lower + a.upper
-    # Two directions multiply, so each of their parts spans a smaller range.
-    parts = len(directions) + 2
-    splits = _splits(parts, len(directions))
+    splits = _splits(PARTS, len(directions))
     count = len(splits)
     upper, multipliers, swaps = _factor_rows(a, lower)
     scale = _exponent(upper)
     upper = k.ldexp(upper, -scale)
-    exponents = {0: 0}
+    exponents, floors = {}, {}
     if directions:
         # The guard keeps each factor of the inverse below 1/ε. Eight bits are for the sums.
         precision = np.finfo(canonical_dtype(upper))
+        smallest = -k.maximum(-_smallest_exponent(upper), -_smallest_exponent(multipliers))
         room = precision.maxexp - 8 - (len(directions) + 1) * (precision.nmant + 1)
         headroom = room // len(directions)
         rows = {}
         for r, direction in enumerate(directions):
             padded = k.transpose(k.pad(k.transpose(direction), before=shift))
-            for i, (part, taken) in enumerate(_parts(padded, parts, headroom), 1):
-                index = i * (parts + 1) ** r
+            for i, (part, taken) in enumerate(_parts(padded, headroom), 1):
+                index = i * (PARTS + 1) ** r
                 rows[index], exponents[index] = part, taken
+                floors[index] = _smallest_exponent(part)
         upper, multipliers = _eliminate_directions(upper, multipliers, swaps, rows, splits)
     else:
         upper, multipliers = upper[:, None], multipliers[:, None]
@@ -263,18 +287,28 @@ def inverse_band_rows(a, *directions):
         :2
     ]
     settled = k.flip(settled)[: max(0, n - lower)]
-    terms = [[] for _ in range(2 ** len(directions))]
+    terms, losses = [[] for _ in range(2 ** len(directions))], []
     for i in range(count):
         head = tuple(
             k.pad(leading[i, j, : a.upper + 1 + j], before=lower - j)[None]
             for j in range(min(lower, n))
         )
         result = k.concatenate((*head, settled[:, i]))[:, shift:]
-        digits = [i // (parts + 1) ** r % (parts + 1) for r in range(len(directions))]
-        taken = [exponents[d * (parts + 1) ** r] - scale for r, d in enumerate(digits) if d]
+        digits = [i // (PARTS + 1) ** r % (PARTS + 1) for r in range(len(directions))]
+        held = [d * (PARTS + 1) ** r for r, d in enumerate(digits) if d]
+        exponent = reduce(add, (exponents[index] - scale for index in held), -scale)
+        if len(held) == 2:
+            # The smallest entries of two parts may leave the range next to two weak
+            # couplings. The sweep can enlarge what it lost by one more scaled part.
+            floor = floors[held[0]] + floors[held[1]] + 2 * smallest
+            loss = exponent + precision.minexp + headroom
+            losses.append(k.where(k.lt(floor, precision.minexp), loss, precision.minexp))
         along = sum(2**r for r, d in enumerate(digits) if d)
-        terms[along].append((result, reduce(add, taken, -scale)))
-    return tuple(map(_sum_scaled, terms))
+        terms[along].append((result, exponent))
+    results = [_sum_scaled(term) for term in terms]
+    if losses:
+        results[-1] = _resolved(results[-1], losses)
+    return tuple(results)
 
 
 def inverse_norm(a, scale):

@@ -654,6 +654,67 @@ def test_a_direction_that_is_not_finite_is_reported(bad, position):
     np.testing.assert_array_equal(steady, np.zeros(3))
 
 
+def weak_superdiagonal(n, dtype):
+    """The bands −2 … 2 of 2⁻³⁹ (I + 2⁻⁶¹ N), where N is the unit first superdiagonal."""
+    bands = [jnp.zeros(n - abs(i), dtype) for i in range(-2, 3)]
+    bands[2], bands[3] = bands[2] + 2.0**-39, bands[3] + 2.0**-100
+    return bands
+
+
+def inverse_diagonal(bands, verify_residuals=True):
+    inner = stx.inv(stx.banded(bands, range(-2, 3)))
+    return stx.compute(stx.diagonal(inner), limits=LIMITS, verify_residuals=verify_residuals)
+
+
+@pytest.mark.parametrize("compiled", [False, True])
+@pytest.mark.parametrize("verify_residuals", [False, True])
+@pytest.mark.parametrize("dtype", [np.float32, np.complex64])
+def test_a_large_entry_of_one_part_keeps_a_smaller_one_in_range(dtype, verify_residuals, compiled):
+    """(A⁻¹)₀₂ = 2⁻⁸³ joins 2⁴³ and 2¹²⁶, which are close enough to share a scale."""
+
+    def tangent(bands):
+        change = [jnp.zeros_like(band) for band in bands]
+        change[0], change[4] = change[0] + 2.0**43, change[4] + 2.0**126
+        return jax.jvp(lambda b: inverse_diagonal(b, verify_residuals), (bands,), (change,))[1]
+
+    def weights(bands):
+        seed = jnp.asarray([2.0**43] * 3 + [2.0**126], dtype)
+        return jax.vjp(lambda b: inverse_diagonal(b, verify_residuals), bands)[1](seed)[0][0]
+
+    wrap = jax.jit if compiled else lambda f: f
+    np.testing.assert_array_equal(wrap(tangent)(weak_superdiagonal(3, dtype)), [-0.5] * 3)
+    actual = wrap(weights)(weak_superdiagonal(4, dtype))
+    np.testing.assert_array_equal(actual[0], -1.5)
+
+
+def weak_chain_product(last, compiled, coupling=2.0**-74):
+    """The Hessian of tr B⁻¹ in the lower band of B = 2⁻²⁷ [1, c; 0, 1] ⊕ I, at zero."""
+    s = jnp.float32(2.0**-27)
+
+    def loss(lower):
+        bands = [lower, s * jnp.ones(4, jnp.float32), s * jnp.asarray([coupling, 0, 0], s.dtype)]
+        return stx.compute(stx.trace(stx.inv(stx.banded(bands, (-1, 0, 1)))), limits=LIMITS)
+
+    def product(lower, direction):
+        return jax.jvp(jax.grad(loss), (lower,), (direction,))[1]
+
+    direction = jnp.asarray([2.0**65, 0, last], jnp.float32)
+    return (jax.jit(product) if compiled else product)(jnp.zeros(3, jnp.float32), direction)
+
+
+@pytest.mark.parametrize("compiled", [False, True])
+def test_a_second_derivative_that_may_have_left_the_range_is_not_zero(compiled):
+    # The first entry is 4 c² 2⁶⁵/s³ = 1. A part that also holds 2¹²⁴ cannot keep it.
+    assert np.isnan(weak_chain_product(2.0**124, compiled)[0])
+    np.testing.assert_array_equal(weak_chain_product(0, compiled), [1, 0, 0])
+
+
+@pytest.mark.parametrize("last", [0, 1, 2.0**66, 2.0**100])
+def test_a_healthy_second_derivative_is_not_refused(last):
+    exact = 4 * 2.0**-24 * 2.0**65 * 2.0**81
+    np.testing.assert_array_equal(weak_chain_product(last, True, 2.0**-12)[0], exact)
+
+
 def loss_pair(offsets, orientation, read, weights):
     """The same real loss through Structax and through a dense inverse."""
     orient, orient_dense = ORIENTATIONS[orientation]
