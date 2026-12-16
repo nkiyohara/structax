@@ -22,6 +22,7 @@ from functools import reduce
 from operator import add
 
 from ... import kernels as k
+from ...checks import pivot_tolerance
 from ...kernels.scans import semiseparable_scan
 
 
@@ -183,3 +184,81 @@ def inverse_band_rows(a, *directions):
         )
         results.append(k.concatenate((*head, settled[:, i]))[:, shift:])
     return tuple(results)
+
+
+def inverse_norm_bound(a, scale):
+    """An upper bound on `scale` · ‖A⁻¹‖_F, and so on ‖A⁻¹‖₂, for the factors of A.
+
+    Each backward step of the module recurrence adds one row and one column, so that
+
+        ‖Aⱼ⁻¹‖_F² = |t|² + ‖u Z‖²/|d|² + ‖Z m‖² + ‖Z‖_F²,  t = (1 + u Z m)/d.
+
+    Every term is nonnegative, so the growth of one part of the inverse cannot cancel that
+    of another, as it can in the image of a vector. The norms are quadratic forms in the
+    window of [Z Zᴴ, Z; Zᴴ, Zᴴ Z] that u and m reach, which costs O(n (lower + upper)²).
+    Cancellation inside a quadratic form is covered by adding a bound on its rounding
+    error. The addition is a nonnegative diagonal entry of the window, so later steps keep
+    it, and it also outweighs the rounding of the new row and column beside it.
+    """
+    lower = max(a.lower, 1)
+    span = lower + a.upper
+    upper, multipliers, swaps = _factor_rows(a, lower)
+    upper = upper / scale
+    tolerance = pivot_tolerance(span + lower + 2, scale.dtype)
+
+    def squared(x):
+        return k.real(x * k.conj(x))
+
+    def form(x, image, diagonal):
+        """x W xᴴ for a positive semidefinite W, and the square of a bound on its terms."""
+        terms = k.sum(k.abs(x) * k.sqrt(diagonal))
+        return k.maximum(k.real(k.sum(image * k.conj(x))), 0), terms * terms
+
+    def step(window, pivot_row, multiplier, pivot):
+        rows, z, columns = window[:span, :span], window[:span, span:], window[span:, span:]
+        d, u, m = pivot_row[0], pivot_row[1:], multiplier
+        # Products with the trailing inverse and with its two Gram matrices.
+        y, images = k.matmul(z, m), k.matmul(columns, m)
+        b, weights = -k.matmul(u, z) / d, -k.matmul(u, rows) / d
+        t = (1 + k.sum(u * y)) / d
+        row, row_terms = form(u / d, -weights, k.real(k.diagonal(rows)))
+        column, column_terms = form(m, images, k.real(k.diagonal(columns)))
+        reach = (1 + k.sum(k.abs(m))) * k.sqrt(row_terms) + 1 / k.abs(d)
+        error = tolerance * (reach * reach + column_terms)
+        corner = k.astype(squared(t) + error, dtype=window.dtype)
+
+        def bordered(first, edge, rest):
+            top = k.concatenate((first[None], edge))
+            side = k.concatenate((k.conj(edge)[:, None], rest), axis=1)
+            return k.concatenate((top[None], side))
+
+        # The last row leaves the window.
+        kept = y[:-1]
+        rows = bordered(
+            corner + row,
+            weights[:-1] - t * k.conj(kept),
+            rows[:-1, :-1] + kept[:, None] * k.conj(kept),
+        )
+        columns = bordered(
+            corner + column, k.conj(t) * b - k.conj(images), columns + k.conj(b)[:, None] * b
+        )
+        columns = _swap(k.transpose(_swap(columns, pivot)), pivot)
+        columns = k.transpose(columns)[:lower, :lower]
+        z = k.concatenate(
+            (
+                k.concatenate((t[None], b))[None],
+                k.concatenate((-y[:, None], z), axis=1),
+            )
+        )
+        z = k.transpose(_swap(k.transpose(z), pivot))[:span, :lower]
+        window = k.concatenate(
+            (
+                k.concatenate((rows, z), axis=1),
+                k.concatenate((k.conj(k.transpose(z)), columns), axis=1),
+            )
+        )
+        return window, squared(t) + row + column + error
+
+    start = k.zeros((span + lower, span + lower), dtype=upper.dtype, like=upper)
+    _, added = semiseparable_scan(step, start, *map(k.flip, (upper, multipliers, swaps)))
+    return k.sqrt(k.sum(added))

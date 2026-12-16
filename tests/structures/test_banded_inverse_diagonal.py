@@ -7,7 +7,11 @@ import pytest
 
 import structax as stx
 from structax.errors import PlanningError
+from structax.families.banded.direct import _pack
+from structax.families.banded.pivoted import inverse_norm_bound
 from structax.ir.program import column_loops
+from structax.kernels import structured
+from structax.operators import BandedLU
 
 jax.config.update("jax_enable_x64", True)
 
@@ -203,6 +207,107 @@ def test_healthy_pivots_do_not_hide_an_ill_conditioned_band(backend, build, heal
         assert np.isnan(np.asarray(answer.value)).all()
 
 
+def cancelling_probe(n=60, coupling=2.0, backend="numpy"):
+    """The solve for cos(1 + 2.4 i) returns ones, whatever the size of the inverse.
+
+    Row i of the matrix is tᵢ times (−1, coupling), so a back substitution multiplies an
+    error by `coupling` at each step while the terms of this one right side cancel.
+    """
+    t = np.cos(1.0 + 2.4 * np.arange(n))
+    diagonal = t * (1 - coupling)
+    diagonal[0], diagonal[-1] = t[0] / (1 + coupling), t[-1]
+    upper = coupling * t[:-1]
+    upper[0] = coupling * diagonal[0]
+    return tridiagonal(np.full(n - 1, 1e-25), diagonal, upper, backend)
+
+
+@pytest.mark.parametrize("backend", ["numpy", "jax"])
+@pytest.mark.parametrize("verify_residuals", [False, True])
+def test_growth_cannot_hide_behind_a_cancelling_solve(backend, verify_residuals):
+    with stx.use_backend(backend):
+        a, matrix = cancelling_probe(backend=backend)
+        assert np.abs(np.linalg.inv(matrix)).max() > 1e18
+        for query in (stx.diagonal(stx.inv(a)), stx.trace(stx.inv(a))):
+            answer = stx.results(query, verify_residuals=verify_residuals)
+            assert int(answer.status) == stx.Status.UNRESOLVED
+            assert np.isnan(np.asarray(answer.value)).all()
+        # The same cancelling solve with a decaying inverse.
+        a, matrix = cancelling_probe(coupling=0.25, backend=backend)
+        answer = stx.results(stx.diagonal(stx.inv(a)), verify_residuals=verify_residuals)
+        assert answer.ok
+        np.testing.assert_allclose(answer.value, np.diag(np.linalg.inv(matrix)), rtol=1e-12)
+
+
+@pytest.mark.parametrize("verify_residuals", [False, True])
+@pytest.mark.parametrize("read", ["diagonal", "trace"])
+def test_growth_fails_every_derivative(read, verify_residuals):
+    options = {"errors": "nan", "limits": LIMITS, "verify_residuals": verify_residuals}
+
+    def loss(bands):
+        query = getattr(stx, read)(stx.inv(stx.banded(bands, (-1, 0, 1))))
+        return jnp.sum(stx.compute(query, **options) ** 2)
+
+    def derivatives(bands):
+        direction = jax.tree.map(jnp.ones_like, bands)
+        return (
+            jax.grad(loss)(bands),
+            jax.jvp(loss, (bands,), (direction,))[1],
+            jax.jvp(jax.grad(loss), (bands,), (direction,))[1],
+        )
+
+    with stx.use_backend("jax"):
+        for coupling, accepted in ((2.0, False), (0.25, True)):
+            _, matrix = cancelling_probe(coupling=coupling)
+            bands = [jnp.asarray(np.diagonal(matrix, i)) for i in (-1, 0, 1)]
+            for run in (derivatives, jax.jit(derivatives)):
+                for leaf in jax.tree.leaves(run(bands)):
+                    assert (jnp.isfinite(leaf) if accepted else jnp.isnan(leaf)).all()
+
+
+@pytest.mark.parametrize("complex_values", [False, True])
+@pytest.mark.parametrize("lower, upper", [(0, 2), (1, 1), (2, 2), (1, 3), (3, 1), (4, 4)])
+def test_the_size_of_the_inverse_is_bounded_above_and_not_overestimated(
+    lower, upper, complex_values
+):
+    rng = np.random.default_rng(13)
+    for n in (1, 3, 12, 60):
+        low, up = min(lower, n - 1), min(upper, n - 1)
+        bands, offsets = random_bands(rng, n, low, up, complex_values)
+        matrix = assembled(bands, offsets)
+        # An eigenvalue shift covers condition numbers up to about 1e10.
+        root = min(np.linalg.eigvals(matrix), key=lambda z: abs(z.imag))
+        root = root if complex_values else root.real
+        for gap in (1.0, 1e-4, 1e-8):
+            shifted = [b - (root + gap) if i == 0 else b for b, i in zip(bands, offsets)]
+            matrix = assembled(shifted, offsets)
+            size = np.linalg.norm(np.linalg.inv(matrix))
+            if n > 1 and np.linalg.cond(matrix) > 1e12:
+                continue
+            bound = factor_bound(stx.banded(shifted, offsets), low, up)
+            assert (1 - 1e-3) * size <= bound <= (1 + 1e-3) * size
+
+
+def factor_bound(a, lower, upper):
+    """Evaluate the bound of the guard on the pivoted factors of a band."""
+    factors, pivots = structured.banded_lu(_pack(a, lower, upper), lower=lower, upper=upper)
+    factored = BandedLU(factors, pivots, lower, upper)
+    scale = np.abs(factors[: lower + upper + 1]).max()
+    return inverse_norm_bound(factored, scale) / scale
+
+
+@pytest.mark.parametrize("backend", ["numpy", "jax"])
+def test_healthy_pentadiagonal_bands_of_any_length_are_accepted(backend):
+    # The comparison matrix of U has an inverse near 1e42 here, and the band has none.
+    bands, offsets = random_bands(np.random.default_rng(14), 400, 2, 2)
+    matrix = assembled(bands, offsets)
+    assert np.linalg.cond(matrix) < 1e6
+    with stx.use_backend(backend):
+        a = stx.banded(on_backend(bands, backend), offsets)
+        answer = stx.results(stx.diagonal(stx.inv(a)), limits=LIMITS)
+        assert answer.ok
+        np.testing.assert_allclose(answer.value, np.diag(np.linalg.inv(matrix)), rtol=1e-8)
+
+
 @pytest.mark.parametrize("scale", [1e-200, 1e200])
 def test_a_common_scale_does_not_change_the_guard(scale):
     bands, offsets = random_bands(np.random.default_rng(7), 40, 1, 1)
@@ -298,6 +403,14 @@ def test_the_derivative_of_a_shifted_band(second):
             assert_trees_close(jax.grad(f)(bands), jax.grad(reference)(bands))
             actual = jax.jvp(f, (bands,), (bands,))[1]
             np.testing.assert_allclose(actual, jax.jvp(reference, (bands,), (bands,))[1], rtol=1e-8)
+
+
+def test_the_guard_leaves_small_full_bands_to_the_sweep():
+    # A costlier guard loses to the column solve here, which these limits forbid.
+    bands, offsets = random_bands(np.random.default_rng(15), 4, 3, 3)
+    a = stx.banded(bands, offsets) + 0.3 * stx.identity(4)
+    plan = stx.plan(stx.diagonal(stx.inv(a)), limits=LIMITS)
+    assert "diagonal_inverse_banded_lu" in {rule.name for rule in plan.rules_used}
 
 
 def test_a_fixed_integer_band_has_no_second_direction():
