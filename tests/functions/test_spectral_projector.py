@@ -1402,8 +1402,41 @@ def test_the_size_of_a_dense_operator_does_not_hide_its_variation(
     "form, rank", [("kronecker", 2), ("kronecker lobpcg", 1), ("kronecker arnoldi", 1)]
 )
 def test_the_size_of_a_composite_operator_does_not_hide_its_variation(form, rank, dtype, powers):
-    """A composite A multiplies the basis too, which bounds the scale of that product."""
+    """The other factors of a composite A multiply the basis together with dA."""
     _check_scaled_operator(form, dtype, powers, rank, False, False, True)
+
+
+@pytest.mark.parametrize("verify", [True, False])
+@pytest.mark.parametrize("jit", [False, True])
+@pytest.mark.parametrize("rank", [1, 2])
+@pytest.mark.parametrize(
+    "dtype, powers", [(np.float32, (120, -126, 126)), (np.float64, (1016, -1022, 1022))]
+)
+def test_a_kronecker_operator_near_overflow_keeps_its_least_normal_variation(
+    dtype, powers, rank, jit, verify
+):
+    """A leaves no room for a larger basis, so the scale belongs to dA."""
+    _check_scaled_operator("kronecker", dtype, powers, rank, False, jit, verify)
+
+
+@pytest.mark.parametrize(
+    "dtype, powers", [(np.float32, (122, -126, 126)), (np.float64, (1018, -1022, 1022))]
+)
+@pytest.mark.parametrize("form", ["kronecker lobpcg", "kronecker arnoldi"])
+def test_an_iteration_near_overflow_keeps_the_least_normal_variation(form, dtype, powers):
+    _check_scaled_operator(form, dtype, powers, 1, False, True, False)
+
+
+@pytest.mark.parametrize("complex_input", [False, True])
+@pytest.mark.parametrize(
+    "dtype, powers", [(np.float32, (125, -126, 126)), (np.float64, (1021, -1022, 1022))]
+)
+@pytest.mark.parametrize("form", ["dense", "kronecker"])
+def test_terms_below_the_normal_range_add_to_a_normal_derivative(
+    form, dtype, powers, complex_input
+):
+    """With the least normal number t, two eigenvectors contribute -t / 2 and -t."""
+    _check_scaled_operator(form, dtype, powers, 2, complex_input, True, True)
 
 
 @pytest.mark.parametrize("jit", [False, True])
@@ -1489,3 +1522,31 @@ def test_torch_compiles_the_derivatives_of_extreme_factors(columns):
     torch.testing.assert_close(tangent, expected)
     gradient = torch.compile(reverse, backend="eager")(matrix, 2.0**-900 * expected)
     torch.testing.assert_close(gradient[0, 1] + gradient[1, 0], torch.ones((), dtype=matrix.dtype))
+
+
+@pytest.mark.parametrize("power", [0, -600])
+def test_torch_compiles_the_derivatives_of_a_wide_block(power):
+    """dP x = -s e₁ for D₁₀ = s and x = e₀ in both modes, in a block of 4096 columns."""
+    torch = pytest.importorskip("torch")
+    matrix = torch.diag(torch.tensor([0.0, 1.0, 2.0, 2.0], dtype=torch.float64))
+    swap, vectors = torch.zeros_like(matrix), torch.zeros((4, 2**12), dtype=matrix.dtype)
+    swap[0, 1] = swap[1, 0] = 2.0**power
+    vectors[0, 0] = 1
+
+    def function(matrix):
+        p = stx.spectral_projector(_hermitian(matrix), rank=1, which="smallest")
+        return stx.compute(p @ vectors)
+
+    def forward(matrix, change):
+        return torch.func.jvp(function, (matrix,), (change,))[1]
+
+    def reverse(matrix, weight):
+        return torch.func.vjp(function, matrix)[1](weight)[0]
+
+    tangent = torch.compile(forward, backend="eager")(matrix, swap)
+    expected = torch.zeros_like(tangent)
+    expected[1, 0] = -1
+    torch.testing.assert_close(tangent / 2.0**power, expected)
+    gradient = torch.compile(reverse, backend="eager")(matrix, 2.0**power * expected)
+    paired = (gradient[0, 1] + gradient[1, 0]) / 2.0**power
+    torch.testing.assert_close(paired, torch.ones((), dtype=matrix.dtype))

@@ -49,6 +49,7 @@ from .torch_loops import (
     scan,
     set_at,
     while_loop,
+    with_selection,
 )
 
 register_pytree_node(Literal, lambda literal: ([], literal), lambda _, literal: literal)
@@ -937,9 +938,12 @@ def _compiled_tangent(value, jvp, inputs, flat):
     if all(dx is None for _, dx in pairs):
         return None
     primals = [x for x, _ in pairs]
-    results, outputs = _implicit_forward(value, inputs, primals)
+    results, outputs = with_selection(_implicit_forward, value, inputs, primals)
     directions = tuple(torch.zeros_like(x) if dx is None else dx for x, dx in pairs)
-    tangents = _tangent(jvp, inputs, outputs, len(primals), *primals, *results, *directions)
+    count = len(primals)
+    tangents = with_selection(
+        _tangent, jvp, inputs, outputs, count, *primals, *results, *directions
+    )
     duals = [
         x if dx is None else forward_ad.make_dual(x, dx)
         for x, dx in zip(results, tangents, strict=True)

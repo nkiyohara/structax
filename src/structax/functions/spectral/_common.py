@@ -2,14 +2,16 @@
 
 from dataclasses import replace
 from functools import partial, reduce
-from operator import add, and_
+from operator import add, and_, mul
 
 import numpy as np
 
 from ... import checks, kernels
 from ...backends import backend_of, canonical_dtype
 from ...backends.operations import Operations
+from ...calculus.derivatives import operator_variation
 from ...calculus.matrix import matrix_array as matrix_array
+from ...fields import map_leaves
 from ...ir import ask
 from ...kernels.control import branch, set_at, while_loop
 from ...operators import (
@@ -370,41 +372,85 @@ def _margin(n):
     return int(4 * n).bit_length()
 
 
-def _headroom(a, dtype):
-    """The exponent h of `_at_two_scales` for an orthonormal X, from the size of A alone.
-
-    A variation of a stored matrix is applied without A, and h is `_half_range`. A composite
-    A also multiplies X by its own factors. They may overflow at that scale, which loses the
-    product or puts 0 ∞ into its transpose. The scale then leaves room for |A| |X|, where no
-    terms cancel. With |A| 2^h near the largest number, a product that h does not resolve is
-    close to the least normal number or below it once a gap as large as A divides it.
-    """
-    while isinstance(a, Factored):
-        a = a.operator
-    half = kernels.constant(value=int(np.finfo(dtype).maxexp) // 2, dtype="index")
-    if isinstance(a, Dense):
-        return half
-    n = int(a.shape[1])
-    ones = kernels.ones((n, 1), dtype=np.finfo(dtype).dtype)
-
-    def size(exponent):
-        x = _rescaled(ones, exponent)
-        return _action_magnitude(a, x, x)
-
-    down = _margin(n)
-    room = int(np.finfo(dtype).maxexp) - 2 * down - _binary_exponent(size(half * 0 - down))
-    exponent = kernels.maximum(-kernels.maximum(-room, -half), 0)
-    return kernels.where(_finite(size(exponent)), exponent, 0)
+# The variation of A meets the basis at its own scale, whatever the size of A. Each stored
+# array of A has copies with the same entries and scaled derivatives: one takes the entries of
+# dA below 2^K times 2^H and one the others times 2^-K. No entry of the first is close to the
+# least normal number and no entry of the second to the largest, and A itself never meets a
+# power of two. A third copy with the small entries at their own scale serves a composite A,
+# whose other factors can make the first product overflow.
+#
+# What remains is the range of those other factors, which multiply the basis as they are. A
+# term is lost if they take it below the least normal number by more than 2^H, or if it needs
+# the scale 2^H in an entry where that scale overflows. Subnormal entries of dA count as zero,
+# and so does a derivative that is itself subnormal.
 
 
-def _at_two_scales(x, exponent):
-    """The columns of X 2^h and of X 2^-m side by side, for an image under dA.
+def _copy_scales(x):
+    """H, and K with room for the rounding of a sum of terms below the normal range."""
+    return _half_range(x), int(_float_info(x).nmant) + 8
 
-    The size of dA is unknown where dA meets X. The first image resolves the products of
-    small entries, and the second, with m = `_margin`, is finite wherever the first is not.
-    """
-    down = 2.0 ** -_margin(x.shape[0])
-    return kernels.concatenate((_rescaled(x, exponent), x * down), axis=1)
+
+def _raised(ops, change, *, count):
+    half, low = _copy_scales(change)
+    small = ops.abs(change) < 2.0**low
+    near = ops.where(small, change, 0)
+    parts = ops.ldexp(near, half), ops.ldexp(ops.where(small, 0, change), -low), near
+    return ops.concatenate([part[None] for part in parts[:count]], axis=0)
+
+
+def _lowered(ops, bars):
+    """The cotangent of an array from those of its copies, which hold the same sum."""
+    half, low = _copy_scales(bars)
+    rest = ops.ldexp(bars[1], -low)
+    if int(bars.shape[0]) > 2:
+        rest = ops.where(ops.isfinite(bars[1]), rest, bars[2])
+    return ops.ldexp(bars[0], half) + rest
+
+
+def _native_copies(x, *, count):
+    backend = backend_of(x)
+    ops = Operations(backend.kernels)
+    return backend.implicit(
+        lambda x: ops.concatenate((x[None],) * count, axis=0),
+        jvp=lambda args, directions, result: _raised(ops, directions[0], count=count),
+        vjp=lambda args, result, bars: (_lowered(ops, bars),),
+    )(x)
+
+
+_COPIES = {count: partial(_native_copies, count=count) for count in (2, 3)}
+
+
+def _varied_copies(varied, dtype):
+    """Operators equal to a varied one whose derivatives have the scales above."""
+    count, done = 2 if isinstance(varied, Dense) else 3, {}
+
+    def copies(x):
+        entries = tuple(map(int, x.shape))
+        column = kernels.reshape(
+            kernels.astype(x, dtype=np.result_type(canonical_dtype(x), np.finfo(dtype).dtype)),
+            shape=(reduce(mul, entries, 1), 1),
+        )
+
+        def call(part):
+            shape = (count, *map(int, part.shape))
+            return kernels.call(_COPIES[count], part, shape=shape, dtype=part.dtype)
+
+        return kernels.reshape(_by_component(call, column), shape=(count, *entries))
+
+    def copy(i, x):
+        if np.dtype(canonical_dtype(x)).kind not in "fc" or 0 in x.shape:
+            return x
+        if id(x) not in done:
+            done[id(x)] = copies(x)
+        return done[id(x)][i]
+
+    return tuple(map_leaves(varied, lambda _, x, i=i: copy(i, x)) for i in range(count))
+
+
+def _varied_images(fixed, copies, x):
+    """The images of X under the variations of the copies, side by side."""
+    images = [operator_variation(fixed, varied, x) for varied in copies]
+    return kernels.concatenate(images, axis=1)
 
 
 def _split_pair(ops, unit, power):
@@ -426,21 +472,36 @@ def _joined_pair(ops, pair):
     return unit, ops.where(ops.eq(unit, 0), 0, own + top)
 
 
-def _enter(ops, images, exponent):
-    """The pair of Y from the images (Y 2^h, Y 2^-m). The first is used unless it overflows."""
-    exact = ops.isfinite(images[0])
-    unit, power = _mantissa(ops, ops.where(exact, images[0], images[1]))
-    power = power + ops.where(exact, -exponent, _margin(images.shape[1]))
-    return _split_pair(ops, unit, ops.where(ops.eq(unit, 0), 0, power))
+def _enter(ops, images):
+    """The pair of dA X from the images of X under the variations of the copies of A."""
+    half, low = _copy_scales(images)
+    small, scale = images[0], -half
+    if int(images.shape[0]) > 2:
+        exact = ops.isfinite(small)
+        small, scale = ops.where(exact, small, images[2]), ops.where(exact, -half, 0)
+    total = None
+    for image, shift in ((small, scale), (images[1], low)):
+        unit, power = _mantissa(ops, image)
+        part = _split_pair(ops, unit, ops.where(ops.eq(unit, 0), 0, power + shift))
+        total = part if total is None else total + part
+    return total
 
 
-def _enter_transpose(ops, pair, exponent):
-    """(X₁, X₂) with X₁ 2^h + X₂ 2^-m = X. Only entries near overflow belong to the first."""
-    (unit, power), margin = _joined_pair(ops, pair), _margin(pair.shape[1])
-    large = power > int(_float_info(pair).maxexp) - margin
-    first = ops.ldexp(ops.where(large, unit, 0), power - exponent)
-    second = ops.ldexp(ops.where(large, 0, unit), power + margin)
-    return ops.concatenate((first[None], second[None]), axis=0)
+def _enter_transpose(ops, pair, *, count):
+    """Cotangents of the images that add to the same gradient of A.
+
+    The second copy sums terms at 2^K times their size, so that terms below the normal range
+    are kept. Cotangents near overflow belong to the first one.
+    """
+    (unit, power), (half, low) = _joined_pair(ops, pair), _copy_scales(pair)
+    large = power > int(_float_info(pair).maxexp) - low - _margin(pair.shape[1])
+    rest = ops.where(large, 0, unit)
+    parts = (
+        ops.ldexp(ops.where(large, unit, 0), power - half),
+        ops.ldexp(rest, power + low),
+        ops.ldexp(rest, power),
+    )
+    return ops.concatenate([part[None] for part in parts[:count]], axis=0)
 
 
 def _leave(ops, pair):
@@ -479,8 +540,8 @@ def _linear(forward, transpose, x, *held):
     return backend.implicit(partial(forward, ops), jvp=tangent, vjp=pullback)(x, *held)
 
 
-def _native_enter(images, exponent):
-    return _linear(_enter, _enter_transpose, images, exponent)
+def _native_enter(images):
+    return _linear(_enter, partial(_enter_transpose, count=int(images.shape[0])), images)
 
 
 def _native_leave(pair):
@@ -504,21 +565,21 @@ def _recombined(x, phases):
     return total
 
 
-def _entered(images, exponent):
-    """The pair of Y, for the image of `_at_two_scales` under a linear map to Y."""
-    columns = int(images.shape[1]) // 2
-    images = _pair(images[:, :columns], images[:, columns:])
+def _entered(images, columns):
+    """The pair of dA X for X with the given number of columns, from `_varied_images`."""
+    count = int(images.shape[1]) // columns
+    blocks = (images[:, i * columns : (i + 1) * columns] for i in range(count))
+    images = kernels.concatenate([block[None] for block in blocks], axis=0)
 
     def enter(x):
-        return kernels.call(_native_enter, x, exponent, shape=x.shape, dtype=x.dtype)
+        return kernels.call(_native_enter, x, shape=(2, *map(int, x.shape[1:])), dtype=x.dtype)
 
     return _by_component(enter, images)
 
 
-def _entry_weights(pair, exponent):
-    """The columns X₁ and X₂ side by side with ⟨X, Y⟩ = ⟨[X₁, X₂], [Y 2^h, Y 2^-m]⟩."""
-    weights = _by_component(lambda x: _enter_transpose(kernels, x, exponent), pair)
-    return kernels.concatenate((weights[0], weights[1]), axis=1)
+def _copy_weights(weights, count):
+    """The cotangents of the images under each copy, for the pair of a cotangent of dA X."""
+    return _by_component(partial(_enter_transpose, kernels, count=count), weights)
 
 
 def _ordinary(pair):

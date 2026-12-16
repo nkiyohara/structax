@@ -65,11 +65,9 @@ from ...rules.forwarding import as_original, forward_query
 from ._common import (
     _action,
     _adjoint,
-    _at_two_scales,
     _binary_exponent,
     _entered,
     _has_adjoint,
-    _headroom,
     _hermitian_entries,
     _on_pair,
     _ordinary,
@@ -81,6 +79,8 @@ from ._common import (
     _scaled_image,
     _stored_entries,
     _symmetric_action,
+    _varied_copies,
+    _varied_images,
     _weighted_product,
     matrix_array,
 )
@@ -504,11 +504,6 @@ def _variation_forms(a):
     return _basis_request(a.fixed.expression)
 
 
-def _varied_headroom(fixed, varied, dtype):
-    """`_headroom` where the held form of an operand can be a product for a stored matrix."""
-    return _headroom(varied if isinstance(varied, Dense) else fixed, dtype)
-
-
 def _variation_terms(fixed, varied, spectrum, dtype):
     """dP = Σ L (K ∘ W) R / 2^e with the eigenbasis held, as (terms, e).
 
@@ -522,17 +517,18 @@ def _variation_terms(fixed, varied, spectrum, dtype):
     selected, exponent = spectrum.selected, _binary_exponent(spectrum.values)
     values = _rescaled(spectrum.values, -exponent)
 
-    def entered(fixed, varied):
-        scale = _varied_headroom(fixed, varied, u.dtype)
-        return _entered(operator_variation(fixed, varied, _at_two_scales(u, scale)), scale)
+    copies = _varied_copies(varied.operand, u.dtype)
 
-    image = entered(fixed.operand, varied.operand)
+    def entered(fixed, copies):
+        return _entered(_varied_images(fixed, copies, u), int(u.shape[1]))
+
+    image = entered(fixed.operand, copies)
     compressed = _on_pair(inward, image)
     quotients = _quotients(values[:, None], selected[:, None], values, selected)
     terms = [(u, compressed, quotients, _adjoint(u))]
     if spectrum.thin:
         null = _quotients(values, selected, values * 0, spectrum.null)
-        adjoint_image = entered(fixed.operand.H, varied.operand.H)
+        adjoint_image = entered(fixed.operand.H, [copy.H for copy in copies])
         inner = adjoint_image - _on_pair(outward, _on_pair(inward, adjoint_image))
         outer = image - _on_pair(outward, compressed)
         terms.append((None, outer, null[None, :], _adjoint(u)))
@@ -608,16 +604,16 @@ def _structured_variation_action(fixed, varied, spectrum, vectors):
     values = _rescaled(spectrum.values, -size)
     n = int(values.shape[0])
     coordinates = _scaled_image(inward, _scaled(vectors))
-    held, variable, dtype = fixed.operand.H, varied.operand.H, basis.dtype or values.dtype
-    exponent = _varied_headroom(held, variable, dtype)
+    held, dtype = fixed.operand.H, basis.dtype or values.dtype
+    copies = [copy.H for copy in _varied_copies(varied.operand, dtype)]
 
     def row(i):
         column = outward(kernels.one_hot(i, n=n, dtype=dtype))
-        change = operator_variation(held, variable, _at_two_scales(column[:, None], exponent))
+        change = _varied_images(held, copies, column[:, None])
         quotients = _quotients(
             kernels.gather(values, i), kernels.gather(selected, i), values, selected
         )
-        entries = _pair_adjoint(_on_pair(inward, _entered(change, exponent)))
+        entries = _pair_adjoint(_on_pair(inward, _entered(change, 1)))
         return _weighted_product(entries, coordinates, -size, quotients[None, :])[:, 0]
 
     rows = kernels.map(row, kernels.arange(n=n), count=n, column_loop=True)

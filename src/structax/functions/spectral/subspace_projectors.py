@@ -52,13 +52,11 @@ from ._common import (
     _action_magnitude,
     _adjoint,
     _as_pair,
-    _at_two_scales,
     _binary_exponent,
     _columns,
+    _copy_weights,
     _entered,
     _entry_exponents,
-    _entry_weights,
-    _headroom,
     _nonzero,
     _ordinary,
     _orthonormal,
@@ -68,6 +66,8 @@ from ._common import (
     _scaled_image,
     _scaled_pair,
     _symmetric_action,
+    _varied_copies,
+    _varied_images,
     _weighted_product,
 )
 from .projectors import stored_promises
@@ -475,10 +475,11 @@ def _held_basis(a):
 
 def _ritz_variation(a, v, d, read):
     """dP = Z Vᴴ + V Zᴴ, where Z is the component of dV outside the subspace."""
-    exponent = _headroom(a.operand, v.dtype)
-    columns = _at_two_scales(v, exponent)
-    change = d(lambda q: operator_variation(a.operand, read(q).operand, columns))
-    return _sylvester(a, v, _outside(v, _scaled_pair(_entered(change, exponent))))
+
+    def images(q):
+        return _varied_images(a.operand, _varied_copies(read(q).operand, v.dtype), v)
+
+    return _sylvester(a, v, _outside(v, _scaled_pair(_entered(d(images), int(v.shape[1])))))
 
 
 def _inner_coordinates(z, v, x):
@@ -550,10 +551,17 @@ def ritz_projector_tangent(query: Apply, value: Array, d: Any) -> Array:
 
 def _operand_pairing(a, v, rhs):
     """The pairing of dA V with the solution for one right-hand side."""
-    exponent = _headroom(a.operand, v.dtype)
-    columns = _at_two_scales(v, exponent)
-    weights = _entry_weights(_sylvester(a, v, rhs).pair(), exponent)
-    return lambda varied: pair(weights, operator_variation(a.operand, varied.operand, columns))
+    weights = _sylvester(a, v, rhs).pair()
+
+    def scalar(varied):
+        copies = _varied_copies(varied.operand, v.dtype)
+        bars = _copy_weights(weights, len(copies))
+        terms = (
+            pair(bars[i], operator_variation(a.operand, copy, v)) for i, copy in enumerate(copies)
+        )
+        return reduce(add, terms)
+
+    return scalar
 
 
 def _outer_gradient(v, pairs, exponent=0):
