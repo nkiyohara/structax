@@ -705,8 +705,8 @@ def weak_chain_product(last, compiled, coupling=2.0**-74):
 @pytest.mark.parametrize("compiled", [False, True])
 def test_a_second_derivative_that_may_have_left_the_range_is_not_zero(compiled):
     # The first entry is 4 c² 2⁶⁵/s³ = 1, although c² 2⁶⁵ and 2¹²⁴ have no common scale.
-    for last in (0, 2.0**124):
-        np.testing.assert_array_equal(weak_chain_product(last, compiled), [1, 0, 0])
+    np.testing.assert_array_equal(weak_chain_product(2.0**124, compiled), [1, 0, 0])
+    np.testing.assert_array_equal(weak_chain_product(0, compiled), [1, 0, 0])
 
 
 @pytest.mark.parametrize("last", [0, 1, 2.0**66, 2.0**100])
