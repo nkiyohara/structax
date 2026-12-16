@@ -7,6 +7,7 @@ import pytest
 from support.arrays import to_host_array
 
 import structax as stx
+from structax.distributions import Gaussian
 from structax.serialization import load_plan, save_plan
 
 
@@ -33,6 +34,34 @@ def test_gaussian_shared_factor_and_tree():
         tree = stx.compute({"loss": q, "pair": (-q, (3 - q) / 2)})
         np.testing.assert_allclose(tree["loss"], expected)
         np.testing.assert_allclose(tree["pair"], [-expected, (3 - expected) / 2])
+
+
+def test_float32_rbf_logdet_and_log_prob():
+    with stx.use_backend("numpy"):
+        n = 300
+        x = np.linspace(0, 1, n)
+        distances = (x[:, None] - x[None, :]) / 0.2
+        matrix = (np.exp(-0.5 * distances**2) + 1e-4 * np.eye(n)).astype(np.float32)
+        expected = np.linalg.slogdet(matrix.astype(np.float64))[1]
+        covariance = stx.dense(matrix, stx.positive_definite)
+        for operator in (covariance, stx.dense(matrix)):
+            result = stx.results(stx.logdet(operator))
+            assert result.status_name == "OK"
+            np.testing.assert_allclose(result.value, expected, rtol=1e-4)
+        mean = np.zeros(n, np.float32)
+        density = Gaussian.from_covariance(covariance, mean).log_prob.results(mean)
+        assert density.status_name == "OK"
+        expected_density = -0.5 * (expected + n * np.log(2 * np.pi))
+        np.testing.assert_allclose(density.value, expected_density, rtol=1e-4)
+
+
+def test_dense_logdet_and_ratio_check_symmetry_once():
+    with stx.use_backend("numpy"):
+        b = stx.dense(2 * np.eye(40), stx.positive_definite)
+        for query in (stx.logdet(b), ratio(b, np.ones((40, 1)))):
+            body = stx.plan(query)._program.body
+            # Each pairwise check measures the entries and the skew residual.
+            assert sum(ins.op == "component_abs" for ins in body) == 2
 
 
 def test_dtype_and_batch_failure_scope():
@@ -321,6 +350,22 @@ def test_zero_and_lost_updates(n, rank, reduced):
         invalid = stx.diag(np.zeros(n), stx.positive_definite)
         failed = p.results(ratio(invalid, np.zeros((n, rank))))
         assert failed.status_name in ("VIOLATED", "UNRESOLVED") and np.isnan(failed.value)
+
+
+def test_reversed_logdet_difference_detects_lost_update():
+    with stx.use_backend("numpy"):
+        b = stx.diag(2 * np.ones(32), stx.positive_definite)
+
+        def difference(scale):
+            u = stx.dense(np.full((32, 1), scale))
+            return stx.logdet(b) - stx.logdet(b + u @ u.H)
+
+        plan = stx.plan(difference(1.0))
+        np.testing.assert_allclose(plan(difference(1.0)), -np.log1p(16))
+        zero = plan.results(difference(0.0))
+        assert zero.status_name == "OK" and zero.value == 0
+        lost = plan.results(difference(1e-15))
+        assert lost.status_name == "UNRESOLVED" and np.isnan(lost.value)
 
 
 def test_logdet_shares_eigh_and_checks_the_original_matrix():

@@ -9,10 +9,10 @@ from ..queries import LogDet
 from .update_parts import adjoint_update_bases
 
 
-def logdet_ratio_parts(query):
+def logdet_ratio_parts(query, *, reverse=False):
     if query.op != "-" or len(query.children) != 2:
         return None
-    numerator, denominator = query.children
+    numerator, denominator = query.children[::-1] if reverse else query.children
     if any(
         type(q) is not LogDet or q.method is not None or q.key is not None for q in query.children
     ):
@@ -42,13 +42,16 @@ def checked_residual(query, x, y, value):
     """Check the residual of two independently evaluated scalar queries."""
     scale = k.maximum(k.abs(x), k.abs(y))
     tolerance = pivot_tolerance(1, scale.dtype)
-    parts = logdet_ratio_parts(query)
-    if parts is not None:
+    for reverse in (False, True):
+        parts = logdet_ratio_parts(query, reverse=reverse)
+        if parts is None:
+            continue
         # A nonzero Gram update strictly increases the log determinant.
         # Independent evaluation can lose the entire increase to rounding.
         _, basis = parts
         zero = k.all(k.eq(basis.matrix, 0))
-        reliable = zero | (value > tolerance * k.maximum(scale, 1))
+        increase = -value if reverse else value
+        reliable = zero | (increase > tolerance * k.maximum(scale, 1))
         return guard(k.where(zero, 0, value), require(reliable))
     # Exact zeros are ordinary results. A nonzero residual can be below
     # the rounding uncertainty in the two operands.

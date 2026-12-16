@@ -4,12 +4,12 @@ from typing import Any
 
 from .. import kernels
 from ..calculus.scalar import logdet_ratio_parts
-from ..checks import hermitian_pairs, pivot_tolerance, resolved
+from ..checks import pivot_tolerance, resolved
 from ..errors import Unsupported
-from ..ir import guard, require, verify_promise
+from ..ir import Value, guard, require, verify_promise
 from ..ir.trace import current
 from ..operators import Dense, Diagonal, Triangular
-from ..properties import hermitian, positive_definite
+from ..properties import positive_definite
 from ..queries import ScalarExpression, working_precision
 from ..rules import core
 from ..rules import forms as factored_forms
@@ -38,6 +38,7 @@ def logdet_ratio(query: ScalarExpression, forms: Any) -> Any:
         raise Unsupported("the determinant ratio core exceeds the formation limit")
     dtype = working_precision(query.operator)
     u = kernels.astype(basis.in_orientation(basis.matrix), dtype=dtype)
+    checks: tuple[Value, ...]
     if isinstance(base, Diagonal):
         d = base.values
         real = kernels.real(kernels.astype(d, dtype=dtype))
@@ -54,10 +55,9 @@ def logdet_ratio(query: ScalarExpression, forms: Any) -> Any:
             raise Unsupported("the determinant ratio needs a lower Cholesky factor")
         lower = root.entries()
         pivots = kernels.real(kernels.diagonal(lower))
-        checks = (
-            verify_promise(hermitian, base, hermitian_pairs(base.matrix)),
-            require(resolved(pivots * pivots, kernels.diagonal(base.matrix))),
-        )
+        # The shared dense Cholesky verifies symmetry. The ratio solve
+        # additionally requires the size-dependent pivot bound.
+        checks = (require(resolved(pivots * pivots, kernels.diagonal(base.matrix))),)
         w = kernels.solve_triangular(kernels.astype(lower, dtype=dtype), u, lower=True)
     gram = w.conj().T @ w
     small = gram + kernels.eye(gram, n=rank, dtype=dtype)

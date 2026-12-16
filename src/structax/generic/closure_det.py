@@ -290,6 +290,17 @@ def logdet_kron(a: Kronecker) -> Array:
     )
 
 
+def _resolved_logdet_pivots(pivots, scale):
+    """Reject pivots indistinguishable from zero at their local scale.
+
+    A matrix-size multiplier would reject resolved float32 covariance
+    pivots even when the log determinant is accurate.
+    """
+    magnitude = kernels.abs(pivots)
+    threshold = checks.pivot_tolerance(1, magnitude.dtype) * kernels.abs(scale)
+    return kernels.all(kernels.isfinite(pivots) & (magnitude > threshold))
+
+
 def _cholesky_logdet(entries):
     finite = kernels.all(kernels.isfinite(entries))
     if not int(entries.shape[0]):
@@ -300,7 +311,7 @@ def _cholesky_logdet(entries):
     definite = checks.hermitian_pairs(entries) & kernels.all(kernels.isfinite(lower))
     definite = definite & kernels.all(pivots > 0)
     magnitude = 2 * kernels.sum(kernels.log(kernels.where(pivots > 0, pivots, 1)))
-    resolved = checks.resolved(pivots * pivots, kernels.diagonal(entries))
+    resolved = _resolved_logdet_pivots(pivots * pivots, kernels.diagonal(entries))
     return guard(magnitude, require(resolved)), definite, finite
 
 
@@ -496,21 +507,21 @@ def guard_dense_logdet(a, form, value):
     if not isinstance(a, Dense) or not int(a.shape[0]):
         return value
     entries = as_original(a.matrix, working_precision(a))
+    parts = factored_forms.sqrt_factor.parts(form)
+    if parts and isinstance(parts[0], Triangular) and not parts[0].unit:
+        # Dense Cholesky already checks finiteness and Hermitian symmetry.
+        # A singular Gram matrix can still acquire a positive pivot from roundoff.
+        pivots = kernels.real(kernels.diagonal(parts[0].matrix))
+        resolved = _resolved_logdet_pivots(pivots * pivots, kernels.diagonal(entries))
+        return guard(value, require(resolved))
     finite = kernels.all(kernels.isfinite(entries))
-    # This check guards only the log determinant. Other consumers of the
-    # factor still rely on the original Hermitian promise.
     symmetry = require(checks.hermitian_pairs(entries) | ~finite, Status.VIOLATED)
     value = guard(value, symmetry, require(finite))
-    parts = factored_forms.sqrt_factor.parts(form)
-    if parts and isinstance(parts[0], Triangular):
-        # A singular Gram matrix can acquire a positive pivot from roundoff.
-        pivots = kernels.real(kernels.diagonal(parts[0].entries()))
-        return guard(value, require(checks.resolved(pivots * pivots, kernels.diagonal(entries))))
     spectrum = factored_forms.congruence.parts(form)
     if spectrum and isinstance(spectrum[1], Diagonal):
         eigenvalues = spectrum[1].values
         scale = kernels.max(kernels.abs(eigenvalues))
-        return guard(value, require(checks.resolved(eigenvalues, scale)))
+        return guard(value, require(_resolved_logdet_pivots(eigenvalues, scale)))
     return value
 
 

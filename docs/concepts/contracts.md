@@ -29,8 +29,13 @@ of that dtype. Combining queries promotes their inexact dtypes and
 preserves complex components. Integer inputs alone use working precision.
 
 Each expression joins its operands' guards. Ordinary zeros are valid.
-A nonzero residual at the rounding floor of two query results or a lost
-nonzero Gram update can produce `UNRESOLVED` and NaN.
+A nonzero residual at the rounding floor of two query results can produce
+`UNRESOLVED` and NaN. For A = B + U Uᴴ, direct differences of the two
+exact queries `stx.logdet(A) - stx.logdet(B)` and `stx.logdet(B) - stx.logdet(A)`
+also check for a lost update. A nonzero U must increase the log determinant
+by a resolvable amount. This check applies to direct subtraction, so keep
+the two queries together before scaling or adding other terms.
+
 Named estimators retain their own keys. With multiple
 terms, measured diagnostics such as `standard_error` list the original
 measurements in leaf order, with NaN for missing measurements. No combined
