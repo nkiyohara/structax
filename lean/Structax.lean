@@ -22,9 +22,12 @@ public import Structax.Diagonal
 public import Structax.DiagonalDeriv
 public import Structax.ExpClosures
 public import Structax.Displacement
+public import Structax.ErrorBounds.Composition
 public import Structax.ErrorBounds.Diagonal
 public import Structax.ErrorBounds.Product
 public import Structax.ErrorBounds.Solve
+public import Structax.ErrorBounds.Stability
+public import Structax.ErrorBounds.TwoSided
 public import Structax.Estimators
 public import Structax.FactorUpdates
 public import Structax.Functions
@@ -53,6 +56,7 @@ public import Structax.PolarSVD
 public import Structax.PhiDeriv
 public import Structax.Preconditioning
 public import Structax.Protocols
+public import Structax.PseudoDet
 public import Structax.PushThrough
 public import Structax.PushThroughSplit
 public import Structax.RandNLA
@@ -106,6 +110,9 @@ The modules group theorems by subject.
 * `Structax.IR.Block`    2 × 2 block elimination through two shared factorizations
 * `Structax.IR.DiagonalKernel` diagonal division as a premise-bearing reciprocal kernel
 * `Structax.IR.MBridge`  exact agreement composed with checks on the returned bits
+* `Structax.ErrorBounds.TwoSided` lower and upper errors of a returned solution
+* `Structax.ErrorBounds.Stability` norm and stability evidence under structural operations
+* `Structax.ErrorBounds.Composition` budgets of composite operators
 * `Structax.TightDiagonalBounds` row-wise errors of diagonal solves and products
 * `Structax.Kron`         Kronecker product roots
 * `Structax.KronBlock`    direct sums and one-axis low-rank updates on a Kronecker grid
@@ -114,6 +121,7 @@ The modules group theorems by subject.
 * `Structax.Updates`      low-rank updates and block elimination
 * `Structax.Functions`    matrix functions
 * `Structax.Derivatives`  tangents of queries
+* `Structax.PseudoDet`    log pseudo-determinants and singular Gaussian factors
 * `Structax.Schur`        unitary reductions and Sylvester equations
 * `Structax.Estimators`  held-projector control variates
 * `Structax.Krylov`       batched matrix actions and the connection between CG and Lanczos

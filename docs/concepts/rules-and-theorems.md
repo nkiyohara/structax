@@ -1,9 +1,9 @@
 # Rules and theorems
 
-Structax has 955 default rules. The 6 automatic
+Structax has 958 default rules. The 6 automatic
 preconditioner proposals are numerical heuristics. The remaining rules cite
-Lean 4 theorems. Of these, 941 cite one of the
-703 theorems in the Structax library under `lean/`, and 8 cite
+Lean 4 theorems. Of these, 944 cite one of the
+758 theorems in the Structax library under `lean/`, and 8 cite
 Mathlib directly. These are reference counts. A lemma may assume the
 property the implementation needs. The library has no `sorry` and
 no new axioms. See
@@ -17,10 +17,10 @@ This page is generated from `structax.default_rules` and the Lean library.
 | `preconditioner` | 6 | Proposes an approximation whose inverse must have an exact plan |
 | `rewrite` | 31 | Offers an equal expression to choose from |
 | `factorization` | 122 | Computes an equal operator of a named form |
-| `reduction` | 453 | Answers a query from smaller queries |
+| `reduction` | 454 | Answers a query from smaller queries |
 | `fact` | 139 | Infers a property |
-| `derivative` | 95 | Gives the cotangent of a query |
-| `tangent` | 92 | Gives the tangent of a query |
+| `derivative` | 96 | Gives the cotangent of a query |
+| `tangent` | 93 | Gives the tangent of a query |
 
 ## Lean modules
 
@@ -46,7 +46,7 @@ This page is generated from `structax.default_rules` and the Lean library.
 | `Structax.Derivatives` | 26 |
 | `Structax.Diagonal` | 2 |
 | `Structax.Displacement` | 8 |
-| `Structax.ErrorBounds` | 9 |
+| `Structax.ErrorBounds` | 60 |
 | `Structax.Estimators` | 4 |
 | `Structax.ExpClosures` | 10 |
 | `Structax.FactorUpdates` | 4 |
@@ -70,6 +70,7 @@ This page is generated from `structax.default_rules` and the Lean library.
 | `Structax.PolarWY` | 6 |
 | `Structax.Preconditioning` | 4 |
 | `Structax.Protocols` | 15 |
+| `Structax.PseudoDet` | 4 |
 | `Structax.PushThrough` | 8 |
 | `Structax.RandNLA` | 7 |
 | `Structax.SamplingLsq` | 4 |
@@ -105,6 +106,7 @@ This page is generated from `structax.default_rules` and the Lean library.
 | `diagonal_pullback` | derivative | Pair each cotangent with its entry of dA at the query's offset. | `Structax.Derivatives.selected_entries` |
 | `eigvals_pullback` | derivative | dλᵢ = (X⁻¹ dA X)ᵢᵢ for A = X Λ X⁻¹, so the scalar is Re tr(X diag(conj(λ̄)) X⁻¹ A) with X held fixed. | `Structax.Derivatives.eigvals` |
 | `least_squares_pullback` | derivative | For the minimum-norm solution x = A⁺ b: b̄ = A⁺ᴴ x̄, and the operator's cotangent is the gradient of the three-term formula of Golub and Pereyra, written as products and least-squares queries with A held fixed. | `Structax.Derivatives.lstsq` |
+| `log_pdet_pullback` | derivative | d log pdet(B Bᴴ) = 2 Re tr(B⁺ dB) at constant rank, with the factors of B held. | `Structax.PseudoDet.log_pdet_differential` |
 | `logabsdet_pullback` | derivative | d log \|det K\| = Re tr(K⁻¹ dK) for nonsingular real or complex K. | `Structax.Derivatives.slogdet` |
 | `logdet_pullback` | derivative | d log det K = tr(K⁻¹ dK), so the scalar is ℓ̄ · Re tr(K₀⁻¹ K) with K₀ the operator at the current values, its factors held fixed. | `Structax.Derivatives.logdet` |
 | `nested_trace_pullback` | derivative | Contract the composed entrywise variation of a trace containing an inverse or function. | `Structax.Derivatives.trace_from_actions` |
@@ -293,6 +295,7 @@ This page is generated from `structax.default_rules` and the Lean library.
 | `dense_entries_tangent` | tangent | Take the directional derivative of every entry of the matrix. | `Structax.Derivatives.dense_entries` |
 | `diagonal_tangent` | tangent | Take the same diagonal of dA. | `Structax.Derivatives.selected_entries` |
 | `eigvals_tangent` | tangent | dλᵢ = (X⁻¹ dA X)ᵢᵢ for A = X Λ X⁻¹ with X held fixed. | `Structax.Derivatives.eigvals` |
+| `log_pdet_tangent` | tangent | d log pdet(B Bᴴ) = 2 Re tr(B⁺ dB) at constant rank, with the factors of B held. | `Structax.PseudoDet.log_pdet_differential` |
 | `logabsdet_tangent` | tangent | d log \|det K\| = Re tr(K₀⁻¹ dK). | `Structax.Derivatives.slogdet` |
 | `logdet_tangent` | tangent | d log det K = tr(K₀⁻¹ dK), with K₀'s factors held. | `Structax.Derivatives.logdet` |
 | `lstsq_tangent` | tangent | For x = A⁺ b with r = b − A x: dx = A⁺ (db − dA x) + (Aᴴ A)⁺ dAᴴ r + (I − A⁺ A) dAᴴ A⁺ᴴ x (Golub and Pereyra), as least-squares queries with A held fixed. | `Structax.Derivatives.lstsq` |
@@ -1498,6 +1501,7 @@ This page is generated from `structax.default_rules` and the Lean library.
 | `eigvals_gram` | reduction | The eigenvalues of X Xᴴ, or of Xᴴ X, are the squares of the singular values of X, with as many further zeros as the side exceeds their number. | `Structax.Spectral.eigvals_gram` |
 | `eigvals_kronecker` | reduction | Multiply the factor spectra using their Schur eigenvalues even without eigenbases. | `Structax.Hypergraph.network_kronecker` |
 | `least_squares_isometric` | reduction | The minimum-norm least-squares solution of A x ≈ b for A = U C Vᴴ is V C⁺ Uᴴ b. | `Structax.Spectral.lstsq_isometric` |
+| `log_pdet_isometric` | reduction | log pdet(A Aᴴ) = 2 Σ log σᵢ over the nonzero singular values, without forming A Aᴴ. | `Structax.PseudoDet.log_pdet_svd` |
 | `lstsq_direct_sum` | reduction | The pseudoinverse of a direct sum is the direct sum of the blocks' pseudoinverses. | `Structax.Spectral.pinv_direct_sum` |
 | `lstsq_kron` | reduction | The pseudoinverse of a Kronecker product is the Kronecker product of its factors' pseudoinverses. | `Structax.Spectral.pinv_kron` |
 | `svdvals_from_unitary_eigen` | reduction | The singular values in a unitary eigenbasis are the absolute eigenvalues. | `Structax.Spectral.svdvals_from_unitary_eigen` |

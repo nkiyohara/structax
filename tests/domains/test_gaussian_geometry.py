@@ -146,7 +146,7 @@ def test_condition_exact_affine_support(backend, form):
         h = h * (1 - 0.4j)
     cov = factor @ factor.conj().T
     if form in ("low_rank", "complex"):
-        prior = Gaussian.from_low_rank(array(loc), array(factor))
+        prior = Gaussian.from_low_rank(array(factor), mean=array(loc))
     elif form == "precision":
         cov += np.eye(4)
         prior = Gaussian.from_precision(stx.dense(array(np.linalg.inv(cov))), mean=array(loc))
@@ -221,7 +221,9 @@ def test_condition_exact_affine_support(backend, form):
 def test_exact_point_mass_and_inconsistent_channels(backend):
     array = backend.array
     h = stx.dense(array(np.array([[1.0, 0.0], [2.0, 0.0]])))
-    prior = Gaussian.from_low_rank(array(np.array([0.0, 2.0])), array(np.array([[1.0], [0.0]])))
+    prior = Gaussian.from_low_rank(
+        array(np.array([[1.0], [0.0]])), mean=array(np.array([0.0, 2.0]))
+    )
     replica = prior.condition(h, array(np.array([[1.0, 1.0], [2.0, 3.0]])), rank=1)
     assert replica.rank == 0
     assert_close(replica.status, [stx.Status.OK, stx.Status.VIOLATED], rtol=5e-12, atol=5e-12)
@@ -280,10 +282,10 @@ def test_exact_condition_banded_under_rectangular_form_limit(backend):
 def test_affine_support_rank_promise_and_empty_observation(backend):
     array = backend.array
     factor = array(np.array([[1.0, 2.0], [0.0, 0.0], [1.0, 2.0]]))
-    law = Gaussian.from_low_rank(None, factor, rank=1)
+    law = Gaussian.from_low_rank(factor, rank=1)
     assert law.rank == 1
     assert_close(law.variance.results().unwrap(), [5.0, 0.0, 5.0], rtol=5e-12, atol=5e-12)
-    invalid = Gaussian.from_low_rank(None, factor, rank=0)
+    invalid = Gaussian.from_low_rank(factor, rank=0)
     assert invalid.status == stx.Status.VIOLATED
     observation = stx.dense(array(np.empty((0, 3))))
     unchanged = law.condition(observation, array(np.empty(0)))
@@ -321,7 +323,7 @@ def _exact_path(xp, t):
     observation = stx.dense(xp.stack((row, second, row + second)))
     means = xp.stack((t, -t, t / 2, zero))
     target = xp.stack((one / 4, t / 3, one / 4 + t / 3))
-    law = Gaussian.from_low_rank(means, factor)
+    law = Gaussian.from_low_rank(factor, mean=means)
     posterior = law.condition(observation, target, rank=2)
     quadratic = posterior.expected_quadratic_form(stx.identity(4))
     return quadratic + xp.sum(posterior.sample(3))

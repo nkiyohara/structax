@@ -42,6 +42,7 @@ from ..operators.expressions import raw_inverse, retain_factor
 from ..queries import (
     Eigenvalues,
     LeastSquares,
+    LogPDet,
     ScalarExpression,
     SingularValues,
     dense_entries,
@@ -366,8 +367,9 @@ class Held:
             if not isinstance(coefficient, TensorNetwork) or has_nested_action(coefficient):
                 coefficient = self._fixed(coefficient, held)
             a = raw_inverse(coefficient)
-        elif isinstance(query, (LeastSquares, SingularValues)):
-            a = self._fixed(a, held, forms.isometric, preserve=isinstance(query, LeastSquares))
+        elif isinstance(query, (LeastSquares, LogPDet, SingularValues)):
+            composed = isinstance(query, (LeastSquares, LogPDet))
+            a = self._fixed(a, held, forms.isometric, preserve=composed)
         elif isinstance(a, TensorNetwork):
             a = self._fixed_parts(a, held)
         elif uses_whole or getattr(a, "variation_basis", None) == "spectral":
