@@ -15,7 +15,15 @@ from support.hierarchical import LIMITS, RULES, make_hodlr, make_hss, random_arr
 import structax as stx
 from structax import kernels
 from structax.families import hierarchical
-from structax.families.hierarchical import HODLR, HSS, HSSULV, HODLRFactor, hodlr, hss
+from structax.families.hierarchical import (
+    HODLR,
+    HSS,
+    HSSULV,
+    HODLRFactor,
+    HODLRWoodbury,
+    hodlr,
+    hss,
+)
 from structax.families.hierarchical.rules import rules as hierarchical_rules
 
 ORIENTATIONS = (
@@ -676,6 +684,7 @@ def test_public_exports():
         "HODLR",
         "HSS",
         "HODLRFactor",
+        "HODLRWoodbury",
         "HSSRoot",
         "HSSULV",
         "hodlr",
@@ -693,7 +702,7 @@ def test_public_exports():
     assert hierarchical.rules is rule_module
     assert all(
         cls.__module__ == "structax.families.hierarchical.operators"
-        for cls in (HODLR, HSS, HODLRFactor, HSSULV)
+        for cls in (HODLR, HSS, HODLRFactor, HODLRWoodbury, HSSULV)
     )
     assert hierarchical_rules is rule_module.rules
 

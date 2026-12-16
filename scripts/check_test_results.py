@@ -9,6 +9,7 @@ SSA = "tests.architecture.test_ssa_interpretation"
 TYPED_IR = "tests.architecture.test_typed_ir"
 WOODBURY = "tests.architecture.test_woodbury_ir"
 DIAGONAL_DERIVATIVE = "tests.interop.test_diagonal_derivative_proof"
+SELECTED = "tests.interop.test_verified_woodbury"
 BLOCK = "tests.architecture.test_block_factorization_ir"
 MBRIDGE = "tests.architecture.test_mbridge_diagonal_ir"
 LEAN = "tests.architecture.test_lean"
@@ -128,6 +129,56 @@ REQUIRED = {
         (DIAGONAL_DERIVATIVE, "test_audit_records_actual_inputs[forward]"),
         (DIAGONAL_DERIVATIVE, "test_audit_records_actual_inputs[reverse]"),
         (DIAGONAL_DERIVATIVE, "test_diagonal_derivative_rejects_wrong_tangent"),
+        *(
+            (SELECTED, f"test_default_request_is_refused_before_any_search[{order}]")
+            for order in ("solve-logdet", "logdet-solve", "solve")
+        ),
+        (SELECTED, "test_every_contract_explains_an_unsupported_query"),
+        (SELECTED, "test_selection_exhausts_the_default_library"),
+        (SELECTED, "test_attempt_limit_counts_programs"),
+        (SELECTED, "test_attempts_are_shared_only_between_the_same_programs"),
+        *(
+            (
+                SELECTED,
+                f"test_equal_literals_of_one_floating_dtype_are_the_same_constant[{dtype}-{rank}]",
+            )
+            for dtype in ("float32", "float64")
+            for rank in (1, 4)
+        ),
+        (SELECTED, "test_literals_that_store_different_bits_stay_distinct"),
+        (SELECTED, "test_costs_are_reported_apart"),
+        (SELECTED, "test_both_objectives_obey_the_same_limits"),
+        *(
+            (SELECTED, f"test_each_failure_keeps_its_own_outcome[{case}]")
+            for case in (
+                "missing-unavailable-checker_unavailable",
+                "silent-unavailable-checker_unavailable",
+                "crashed-unavailable-checker_unavailable",
+                "deadline-timeout-timeout",
+                "resources-timeout-timeout",
+                "kernel-timeout-timeout",
+                "refused-rejected-exhausted",
+                "untranslated-unsupported-exhausted",
+            )
+        ),
+        (SELECTED, "test_a_confirming_process_is_the_positive_control"),
+        (SELECTED, "test_disabled_verifier_issues_nothing"),
+        (SELECTED, "test_only_lean_stops_a_cheaper_wrong_program"),
+        (SELECTED, "test_timeout_on_a_cheaper_program_leaves_optimality_open"),
+        (SELECTED, "test_a_subset_of_outputs_still_needs_the_whole_program"),
+        (SELECTED, "test_ordinary_run_needs_no_lean"),
+        *(
+            (SELECTED, f"test_selection_matches_individually_checked_pairs[{objective}]")
+            for objective in ("forward", "joint")
+        ),
+        (SELECTED, "test_checked_solve_cannot_certify_the_determinant"),
+        (SELECTED, "test_no_verified_pair_is_an_explicit_refusal"),
+        (SELECTED, "test_fused_outputs_keep_their_own_statuses"),
+        (SELECTED, "test_valid_and_failed_columns_share_one_selected_run"),
+        (SELECTED, "test_reload_rechecks_the_selected_program_and_false_claims"),
+        (SELECTED, "test_selection_stays_apart_from_export_and_preselected_checks"),
+        (SELECTED, "test_resource_limit_inside_lean_is_no_verdict"),
+        (SELECTED, "test_verified_woodbury_example"),
         (PUBLIC, "test_lean_interop_declares_all"),
         (PUBLIC, "test_reject_unreviewed_lean_checker"),
         (BOUNDARIES, "test_execution_semantics"),

@@ -8,9 +8,9 @@ from ...operators import block as block
 from ...operators import block_diag as block_diag
 from ...operators import mapped_direct_sum as mapped_direct_sum
 from ...rules.codecs import Codecs
-from . import algebra, roots
+from . import algebra, roots, square_constraints
 
-RULES = roots.RULES + algebra.RULES
+RULES = roots.RULES + algebra.RULES + square_constraints.RULES
 KERNELS = Kernels()
 CODECS = Codecs(
     builtin=(

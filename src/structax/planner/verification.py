@@ -1,23 +1,25 @@
 """Cost-ordered selection with an explicit obligation on the assembled program."""
 
-from collections.abc import Callable, Iterator
+from collections.abc import Callable, Hashable, Iterator
 from dataclasses import asdict, dataclass
 from fractions import Fraction
-from heapq import nsmallest
 from math import isfinite
 from numbers import Integral, Real
 from time import monotonic
-from typing import Literal, TypeVar
+from typing import Any, Literal, TypeVar
 
 from ..backends import by_name
 from ..errors import PlanningError, SearchBudgetExceeded, Unsupported
+from ..ir import Program, Region, Value
 from ..ir.layout import InputLayout
+from ..ir.program import instructions
+from ..ir.trace import project
 from ..kernels.cost import JointCost
 from ..limits import Limits
 from ..rules import Rules
 from .assemble import Assembled
 from .differentiate import Objective, joint_cost, joint_score
-from .extract import DAGScore, dag_score, feasible_candidates
+from .extract import DAGScore, dag_score, exact_number, feasible_candidates
 from .goals import GoalGraph
 from .report import rules_used
 from .search import search
@@ -37,7 +39,17 @@ class CheckerUnavailable(Unsupported):
 
 @dataclass(frozen=True, slots=True)
 class VerificationAttempt:
-    """One final program, its recurring cost and the outcome of checking it offline."""
+    """One final program, its recurring cost and the outcome of checking it offline.
+
+    Every call pays `forward_flops`. They include `check_flops` for residuals and
+    output validation, the same figure as the checks row of `stx.cost`.
+    `reused_flops` is the forward work that separate programs for the outputs would
+    repeat. `check_seconds` is offline time, paid once and never part of a price.
+
+    `outcome` is `accepted`, `unsupported` when the program has no translation,
+    `rejected` when the checker ran and refused the proof, `timeout` when it gave no
+    verdict in time, or `unavailable` when it is missing or did not confirm its run.
+    """
 
     rules: tuple[str, ...]
     forward_flops: _Number
@@ -49,24 +61,34 @@ class VerificationAttempt:
     outcome: _Outcome
     reason: str
     check_seconds: float
+    check_flops: _Number
+    reused_flops: _Number
 
 
 @dataclass(frozen=True, slots=True)
 class VerificationReport:
-    """Evidence for a choice over the generated feasible policies, in attempt order."""
+    """Evidence for a choice over the generated feasible policies, in attempt order.
+
+    Several policies can assemble the same final program. `programs` counts the distinct
+    ones among the `priced` policies. Each is attempted at most once, at its lowest price.
+    """
 
     objective: Objective
     feasible: int
     priced: int
     attempts: tuple[VerificationAttempt, ...]
+    programs: int
+
+    @property
+    def undecided(self) -> tuple[int, ...]:
+        """Positions in `attempts` that timed out, each priced no higher than its successors."""
+        return tuple(i for i, a in enumerate(self.attempts) if a.outcome == "timeout")
 
     @property
     def optimal(self) -> bool:
         """A cheaper timeout leaves optimality over the checker-accepted set open."""
         return (
-            bool(self.attempts)
-            and self.attempts[-1].outcome == "accepted"
-            and all(attempt.outcome != "timeout" for attempt in self.attempts)
+            bool(self.attempts) and self.attempts[-1].outcome == "accepted" and not self.undecided
         )
 
     @property
@@ -76,7 +98,8 @@ class VerificationReport:
     def explain(self) -> str:
         lines = [
             self.objective.explain(),
-            f"Priced {self.priced} of {self.feasible} feasible policies",
+            f"Priced {self.priced} of {self.feasible} feasible policies, "
+            f"{self.programs} distinct programs",
         ]
         for i, a in enumerate(self.attempts, 1):
             cost = f"{a.forward_flops} forward FLOPs"
@@ -88,12 +111,19 @@ class VerificationReport:
                 cost += f", {a.action_calls} action calls"
             labels = ", ".join(a.rules) or "structural"
             lines.append(f"{i}. {labels}   {cost}   {a.outcome} ({a.check_seconds:.3g} s offline)")
+            lines.append(
+                f"   {a.check_flops} of the forward FLOPs are runtime checks. "
+                f"Sharing between outputs saves {a.reused_flops}."
+            )
             if a.reason:
                 lines.append(f"   {a.reason}")
         if self.optimal:
             lines.append("Minimum cost among generated policies accepted by this checker.")
         else:
             lines.append("Cost optimality unknown.")
+            if self.undecided:
+                numbers = ", ".join(str(i + 1) for i in self.undecided)
+                lines.append(f"No verdict on {numbers}, priced no higher than any later program.")
         return "\n".join(lines)
 
 
@@ -112,6 +142,7 @@ class VerificationError(PlanningError):
                 "reason": reason,
                 "feasible": report.feasible,
                 "priced": report.priced,
+                "programs": report.programs,
                 "attempts": [asdict(a) for a in report.attempts],
             },
         )
@@ -122,6 +153,10 @@ class _Policy:
     assembled: Assembled
     score: DAGScore
     joint: JointCost | None
+
+    @property
+    def rank(self) -> tuple[Any, ...]:
+        return self.score if self.joint is None else (joint_score(self.joint),)
 
     def record(self, outcome: _Outcome, reason: str, elapsed: float) -> VerificationAttempt:
         primary, forward, stored, size = self.score
@@ -141,7 +176,38 @@ class _Policy:
             outcome,
             reason,
             elapsed,
+            exact_number(sum(ins.work.flops for ins in self.assembled.checks)),
+            self._reused(),
         )
+
+    def _reused(self) -> _Number:
+        """Work of one program per output, less the program that shares between them."""
+        program = self.assembled.program
+        answers = program.results[: len(self.assembled.graph.roots)]
+        together = project(program, answers).work.flops
+        return exact_number(sum((project(program, [r]).work.flops for r in answers), -together))
+
+
+def _annotations(program: Program) -> Hashable:
+    """What a checker can read from an assembled program and a fingerprint leaves out.
+
+    A fingerprint numbers the values and describes each one. It omits the operand that a
+    guard remaps, the repetition of a value and the mark of a safety mask. It also cannot
+    tell one value from outside the program from another, or see which values an outlined
+    body connects. Such values and bodies stay in the key as themselves.
+    """
+    body = tuple(instructions(program.body))
+    declared = list(program.inputs)
+    for ins in body:
+        declared.extend(v for x in ins.inputs if isinstance(x, Region) for v in x.params)
+        declared.extend(ins.outputs)
+    places = {v: i for i, v in enumerate(dict.fromkeys(declared))}
+
+    def place(value: Value | None) -> Hashable:
+        return None if value is None else places.get(value, value)
+
+    values = tuple((place(v.source), v.repeats, tuple(map(place, v.guards))) for v in places)
+    return values, tuple((ins.safety_mask, ins.outlined) for ins in body)
 
 
 class _Selection:
@@ -152,9 +218,12 @@ class _Selection:
         self.deadline = monotonic() + timeout
         self.feasible = self.priced = 0
         self.attempts: list[VerificationAttempt] = []
+        self.programs: set[Hashable] = set()
 
     def report(self) -> VerificationReport:
-        return VerificationReport(self.objective, self.feasible, self.priced, tuple(self.attempts))
+        return VerificationReport(
+            self.objective, self.feasible, self.priced, tuple(self.attempts), len(self.programs)
+        )
 
     def remaining(self) -> float:
         left = self.deadline - monotonic()
@@ -178,6 +247,28 @@ class _Selection:
                     continue
             self.priced += 1
             yield _Policy(assembled, score, price)
+
+    def cheapest(
+        self, graph: GoalGraph, identify: Callable[[Assembled], Hashable] | None, count: int
+    ) -> list[_Policy]:
+        """The first policy at the lowest price of each distinct program, in cost order.
+
+        An evicted program is dearer than `count` others, whose prices only fall. It
+        returns if a later policy assembles it at a price that still qualifies.
+        """
+        kept: dict[Hashable, tuple[Any, int, _Policy]] = {}
+        for order, policy in enumerate(self.policies(graph)):
+            key: Hashable = order
+            if identify is not None:
+                assembled = policy.assembled
+                key = identify(assembled), _annotations(assembled.program)
+            self.programs.add(key)
+            ranked = policy.rank, order, policy
+            if key not in kept or policy.rank < kept[key][0]:
+                kept[key] = ranked
+            if len(kept) > count:
+                del kept[max(kept, key=lambda k: kept[k][:2])]
+        return [policy for *_, policy in sorted(kept.values(), key=lambda entry: entry[:2])]
 
     def attempt(
         self,
@@ -228,11 +319,15 @@ def select_verified(
     max_attempts: int,
     timeout: float,
     attempt_timeout: float | None = None,
+    identify: Callable[[Assembled], Hashable] | None = None,
 ) -> tuple[_Evidence, VerificationReport]:
     """Rank the complete feasible set before spending a bounded verification budget.
 
     The checker sees the same immutable assembly that was priced. Evidence belongs to
-    that specific assembly, so no proof results are reused across calls or policies.
+    that specific assembly, so no proof results are reused across calls or programs.
+    `identify` returns what the evidence binds. Policies share an attempt if they agree
+    on it and on the value metadata that a checker can read, since they would repeat one
+    check. Without `identify` every policy has its own attempt.
     """
     if isinstance(max_attempts, bool) or not isinstance(max_attempts, Integral) or max_attempts < 1:
         raise ValueError("max_attempts must be a positive integer")
@@ -250,13 +345,7 @@ def select_verified(
             alternatives="preserve",
         )
         engine.remaining()
-
-        def rank(policy: _Policy):
-            if policy.joint is not None:
-                return (joint_score(policy.joint),)
-            return policy.score
-
-        first = nsmallest(int(max_attempts), engine.policies(graph), key=rank)
+        first = engine.cheapest(graph, identify, int(max_attempts))
         engine.remaining()
         for policy in first:
             evidence = engine.attempt(policy, check, per_check)
@@ -270,7 +359,7 @@ def select_verified(
         )
     if any(a.outcome == "timeout" for a in report.attempts):
         raise VerificationError("timeout", "a verification attempt timed out", report)
-    if report.priced > len(report.attempts):
+    if report.programs > len(report.attempts):
         raise VerificationError(
             "attempt_limit", f"verification budget of {max_attempts} attempts exhausted", report
         )

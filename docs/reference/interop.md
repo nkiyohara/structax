@@ -261,7 +261,7 @@ whose selected outputs meet the contracts above.
 
 | Symbol | Role |
 |---|---|
-| [`plan`](#structax.interop.lean.plan)`(query, *, lean_root, outputs=None, require="bound", ...)` | Select a program under a forward proof requirement |
+| [`plan`](#structax.interop.lean.plan)`(query, *, lean_root, outputs=None, require="bound", ...)` | Select a program under a forward proof requirement. Woodbury queries need `require="exact"` |
 | [`VerifiedPlan`](#structax.interop.lean.VerifiedPlan) | Run the selected program on new inputs of the same layout |
 | [`VerificationReport`](#structax.interop.lean.VerificationReport), [`VerificationAttempt`](#structax.interop.lean.VerificationAttempt) | The objective, candidate counts and optimality; the cost, outcome and reason for one proposal |
 | [`VerificationError`](#structax.interop.lean.VerificationError) | The reason and report when selection fails |
@@ -408,7 +408,7 @@ for the exact inequalities.
     options:
       heading_level: 3
       show_root_full_path: false
-      members: [optimal, check_seconds, explain]
+      members: [optimal, undecided, check_seconds, explain]
 
 ::: structax.interop.lean.VerificationAttempt
     options:

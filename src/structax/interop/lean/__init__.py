@@ -210,7 +210,7 @@ def _derivative_audit(plan, mode, certificates):
     engine = plan._forward if mode == "forward" else plan._reverse
     agreement = tuple(c.derivative_declaration for c in certificates if c.derivative_declaration)
     theorem = None
-    premises = ()
+    premises: tuple[str, ...] = ()
     roots = plan._assembled.graph.roots
     if len(roots) == 1 and agreement:
         query = primal_query(*roots[0])
