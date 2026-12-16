@@ -3952,8 +3952,8 @@ returns values, with failures handled by <code>errors=</code>; call <code>method
 </thead>
 <tbody>
 <tr>
-<td><a href="#structax.distributions.Gaussian.from_covariance"><code>Gaussian.from_covariance</code></a><code>(K, mean)</code>, <a href="#structax.distributions.Gaussian.from_precision"><code>from_precision</code></a><code>(P, mean=)</code>, <a href="#structax.distributions.Gaussian.from_low_rank"><code>from_low_rank</code></a><code>(mean, F)</code></td>
-<td><span class="arithmatex">\(\mathcal N(\mu, K)\)</span>; <span class="arithmatex">\(\mathcal N(\mu, P^{-1})\)</span>; the law of <span class="arithmatex">\(\mu + F z\)</span>, possibly degenerate</td>
+<td><a href="#structax.distributions.Gaussian.from_covariance"><code>Gaussian.from_covariance</code></a><code>(K, mean)</code>, <a href="#structax.distributions.Gaussian.from_precision"><code>from_precision</code></a><code>(P, mean=)</code>, <a href="#structax.distributions.Gaussian.from_low_rank"><code>from_low_rank</code></a><code>(B, mean=, rank=r)</code></td>
+<td><span class="arithmatex">\(\mathcal N(\mu, K)\)</span>; <span class="arithmatex">\(\mathcal N(\mu, P^{-1})\)</span>; the law of <span class="arithmatex">\(\mu + B z\)</span>, singular when <span class="arithmatex">\(r &lt; n\)</span></td>
 </tr>
 <tr>
 <td><a href="#structax.distributions.Gaussian.log_prob"><code>log_prob</code></a><code>(x)</code>, <a href="#structax.distributions.Gaussian.mean"><code>mean</code></a><code>()</code>, <a href="#structax.distributions.Gaussian.variance"><code>variance</code></a><code>()</code></td>
@@ -3985,7 +3985,7 @@ returns values, with failures handled by <code>errors=</code>; call <code>method
 </tr>
 <tr>
 <td><a href="#structax.distributions.Gaussian.kl_divergence"><code>kl_divergence</code></a><code>(other)</code></td>
-<td><span class="arithmatex">\(\mathrm{KL}(p \,\Vert\, q)\)</span></td>
+<td><span class="arithmatex">\(\mathrm{KL}(p \,\Vert\, q)\)</span>; singular laws need equal supports</td>
 </tr>
 <tr>
 <td><a href="#structax.distributions.Gaussian.wasserstein2_squared"><code>wasserstein2_squared</code></a><code>(other)</code></td>
@@ -4088,7 +4088,8 @@ log_p = posterior.log_prob(x)
 
         <p>A Gaussian with positive definite covariance or an explicit affine support.</p>
 <p><code>from_covariance</code> and <code>from_precision</code> promise positive definiteness.
-<code>from_low_rank</code> specifies a covariance factor and its static rank.
+<code>from_low_rank</code> gives a covariance factor B and its exact rank r. The law then
+lives on the affine support μ + range(B), and needs O(n r) storage.
 Events occupy axis 0 by default. Use <code>event_axis=-1</code> for row-oriented inputs.
 Samples hold their events on the same axis, so <code>log_prob(sample(...))</code> reads
 each draw as one event.</p>
@@ -4357,9 +4358,9 @@ each draw as one event.</p>
 
 <a href="#structax.distributions.Gaussian.from_low_rank" class="headerlink" title="Permanent link">&para;</a></h4>
 <div class="language-python doc-signature highlight"><pre><span></span><code><a id="__codelineno-0-1" name="__codelineno-0-1" href="#__codelineno-0-1"></a><span class="nf">from_low_rank</span><span class="p">(</span>
-<a id="__codelineno-0-2" name="__codelineno-0-2" href="#__codelineno-0-2"></a>    <span class="n">mean</span><span class="p">,</span>
-<a id="__codelineno-0-3" name="__codelineno-0-3" href="#__codelineno-0-3"></a>    <span class="n">factor</span><span class="p">,</span>
-<a id="__codelineno-0-4" name="__codelineno-0-4" href="#__codelineno-0-4"></a>    <span class="o">*</span><span class="p">,</span>
+<a id="__codelineno-0-2" name="__codelineno-0-2" href="#__codelineno-0-2"></a>    <span class="n">factor</span><span class="p">,</span>
+<a id="__codelineno-0-3" name="__codelineno-0-3" href="#__codelineno-0-3"></a>    <span class="o">*</span><span class="p">,</span>
+<a id="__codelineno-0-4" name="__codelineno-0-4" href="#__codelineno-0-4"></a>    <span class="n">mean</span><span class="o">=</span><span class="kc">None</span><span class="p">,</span>
 <a id="__codelineno-0-5" name="__codelineno-0-5" href="#__codelineno-0-5"></a>    <span class="n">rank</span><span class="p">:</span> <span class="n"><span title="int">int</span></span> <span class="o">|</span> <span class="kc">None</span> <span class="o">=</span> <span class="kc">None</span><span class="p">,</span>
 <a id="__codelineno-0-6" name="__codelineno-0-6" href="#__codelineno-0-6"></a>    <span class="n">limits</span><span class="p">:</span> <span class="n"><a class="autorefs autorefs-internal" title="            Limits
 
@@ -4387,10 +4388,212 @@ each draw as one event.</p>
 
     <div class="doc doc-contents ">
 
-        <p>Construct the law of <code>mean + factor @ z</code> for standard normal <code>z</code>.</p>
-<p>The factor can be an array or an operator. <code>rank</code> promises its exact
-rank and defaults to the smaller factor dimension. An empty factor
-represents a point mass. <code>mean=None</code> uses the zero vector.</p>
+        <p>The law of μ + B z for a standard normal z, which may be singular.</p>
+<p>Its covariance B Bᴴ is never formed or regularized. <code>log_prob</code> is the density
+on the affine support μ + range(B), and is <code>VIOLATED</code> at an event outside it.</p>
+
+
+<p><span class="doc-section-title">Parameters:</span></p>
+    <table>
+      <thead>
+        <tr>
+          <th>Name</th>
+          <th>Type</th>
+          <th>Description</th>
+          <th>Default</th>
+        </tr>
+      </thead>
+      <tbody>
+          <tr class="doc-section-item">
+            <td>
+                <code>factor</code>
+            </td>
+            <td>
+            </td>
+            <td>
+              <div class="doc-md-description">
+                <p>The n × k factor B, an array or an operator. Its columns may be
+redundant. An empty factor gives a point mass.</p>
+              </div>
+            </td>
+            <td>
+                <em>required</em>
+            </td>
+          </tr>
+          <tr class="doc-section-item">
+            <td>
+                <code>mean</code>
+            </td>
+            <td>
+            </td>
+            <td>
+              <div class="doc-md-description">
+                <p>The mean μ, of length n. Defaults to zero.</p>
+              </div>
+            </td>
+            <td>
+                  <code>None</code>
+            </td>
+          </tr>
+          <tr class="doc-section-item">
+            <td>
+                <code>rank</code>
+            </td>
+            <td>
+                  <code><span title="int">int</span> | None</code>
+            </td>
+            <td>
+              <div class="doc-md-description">
+                <p>The exact rank of B. Defaults to min(n, k). A factor of any other
+numerical rank is <code>VIOLATED</code>, or <code>UNRESOLVED</code> when rounding hides it.</p>
+              </div>
+            </td>
+            <td>
+                  <code>None</code>
+            </td>
+          </tr>
+          <tr class="doc-section-item">
+            <td>
+                <code>limits</code>
+            </td>
+            <td>
+                  <code><a class="autorefs autorefs-internal" title="            Limits
+
+
+  
+      dataclass
+   (structax.limits.Limits)" href="../planning/#structax.Limits">Limits</a></code>
+            </td>
+            <td>
+              <div class="doc-md-description">
+                <p>Resource limits for the plans of this law.</p>
+              </div>
+            </td>
+            <td>
+                  <code><a class="autorefs autorefs-internal" title="            Limits
+
+
+  
+      dataclass
+   (structax.limits.Limits)" href="../planning/#structax.Limits">Limits</a>()</code>
+            </td>
+          </tr>
+          <tr class="doc-section-item">
+            <td>
+                <code>errors</code>
+            </td>
+            <td>
+            </td>
+            <td>
+              <div class="doc-md-description">
+                <p><code>"nan"</code> or <code>"raise"</code>.</p>
+              </div>
+            </td>
+            <td>
+                  <code>&#39;nan&#39;</code>
+            </td>
+          </tr>
+          <tr class="doc-section-item">
+            <td>
+                <code>verify_residuals</code>
+            </td>
+            <td>
+            </td>
+            <td>
+              <div class="doc-md-description">
+                <p>Whether to measure residuals.</p>
+              </div>
+            </td>
+            <td>
+                  <code>True</code>
+            </td>
+          </tr>
+          <tr class="doc-section-item">
+            <td>
+                <code>working_dtype</code>
+            </td>
+            <td>
+            </td>
+            <td>
+              <div class="doc-md-description">
+                <p>A working dtype for the plans.</p>
+              </div>
+            </td>
+            <td>
+                  <code>None</code>
+            </td>
+          </tr>
+          <tr class="doc-section-item">
+            <td>
+                <code>event_axis</code>
+            </td>
+            <td>
+                  <code><span title="int">int</span></code>
+            </td>
+            <td>
+              <div class="doc-md-description">
+                <p>The axis that holds each event.</p>
+              </div>
+            </td>
+            <td>
+                  <code>0</code>
+            </td>
+          </tr>
+          <tr class="doc-section-item">
+            <td>
+                <code>rules</code>
+            </td>
+            <td>
+            </td>
+            <td>
+              <div class="doc-md-description">
+                <p>A rule library. Defaults to the built-in one.</p>
+              </div>
+            </td>
+            <td>
+                  <code>None</code>
+            </td>
+          </tr>
+      </tbody>
+    </table>
+
+
+    <p><span class="doc-section-title">Returns:</span></p>
+    <table>
+      <thead>
+        <tr>
+          <th>Type</th>
+          <th>Description</th>
+        </tr>
+      </thead>
+      <tbody>
+          <tr class="doc-section-item">
+            <td>
+                  <code><a class="autorefs autorefs-internal" title="            Gaussian
+
+
+  
+      dataclass
+   (structax.distributions.gaussian.Gaussian)" href="./#structax.distributions.Gaussian">Gaussian</a></code>
+            </td>
+            <td>
+              <div class="doc-md-description">
+                <p>The <code>Gaussian</code>.</p>
+              </div>
+            </td>
+          </tr>
+      </tbody>
+    </table>
+
+
+<p><span class="doc-section-title">Examples:</span></p>
+    <div class="language-pycon highlight"><pre><span></span><code><a id="__codelineno-0-1" name="__codelineno-0-1" href="#__codelineno-0-1"></a><span class="gp">&gt;&gt;&gt; </span><span class="kn">from</span><span class="w"> </span><span class="nn">structax.distributions</span><span class="w"> </span><span class="kn">import</span> <span class="n">Gaussian</span>
+<a id="__codelineno-0-2" name="__codelineno-0-2" href="#__codelineno-0-2"></a><span class="gp">&gt;&gt;&gt; </span><span class="n">law</span> <span class="o">=</span> <span class="n">Gaussian</span><span class="o">.</span><span class="n">from_low_rank</span><span class="p">(</span><span class="n">np</span><span class="o">.</span><span class="n">array</span><span class="p">([[</span><span class="mf">3.0</span><span class="p">],</span> <span class="p">[</span><span class="mf">4.0</span><span class="p">]]))</span>
+<a id="__codelineno-0-3" name="__codelineno-0-3" href="#__codelineno-0-3"></a><span class="gp">&gt;&gt;&gt; </span><span class="nb">print</span><span class="p">(</span><span class="sa">f</span><span class="s2">"</span><span class="si">{</span><span class="nb">float</span><span class="p">(</span><span class="n">law</span><span class="o">.</span><span class="n">log_prob</span><span class="p">(</span><span class="n">np</span><span class="o">.</span><span class="n">array</span><span class="p">([</span><span class="mf">3.0</span><span class="p">,</span><span class="w"> </span><span class="mf">4.0</span><span class="p">])))</span><span class="si">:</span><span class="s2">.4f</span><span class="si">}</span><span class="s2">"</span><span class="p">)</span>
+<a id="__codelineno-0-4" name="__codelineno-0-4" href="#__codelineno-0-4"></a><span class="go">-3.0284</span>
+<a id="__codelineno-0-5" name="__codelineno-0-5" href="#__codelineno-0-5"></a><span class="gp">&gt;&gt;&gt; </span><span class="nb">print</span><span class="p">(</span><span class="n">law</span><span class="o">.</span><span class="n">log_prob</span><span class="o">.</span><span class="n">results</span><span class="p">(</span><span class="n">np</span><span class="o">.</span><span class="n">array</span><span class="p">([</span><span class="mf">4.0</span><span class="p">,</span> <span class="o">-</span><span class="mf">3.0</span><span class="p">]))</span><span class="o">.</span><span class="n">status_name</span><span class="p">)</span>
+<a id="__codelineno-0-6" name="__codelineno-0-6" href="#__codelineno-0-6"></a><span class="go">VIOLATED</span>
+</code></pre></div>
 
 
     </div>
@@ -4693,7 +4896,10 @@ By default the trace is exact.</p>
 
     <div class="doc doc-contents ">
 
-        <p>Queries for column events; an explicit event axis overrides the default.</p>
+        <p>The queries of <code>log_prob</code>, for column events, to plan with others.</p>
+<p>They are a quadratic form and a log determinant. On an affine support B they
+are B⁺ c, the part of c outside range(B), and log pdet(B Bᴴ), where c is the
+event less the mean. An explicit event axis overrides the default.</p>
 
 
     </div>
@@ -4724,6 +4930,13 @@ By default the trace is exact.</p>
     <div class="doc doc-contents ">
 
         <p>The log density of each event: real, or circularly symmetric complex.</p>
+<p>On an affine support of rank r the density is taken with respect to Lebesgue
+measure on the support:
+−½ (‖B⁺ (x − μ)‖² + log pdet(B Bᴴ) + r log 2π). An event outside the support
+has density zero. Its value and its derivatives are NaN with status
+<code>VIOLATED</code>, or <code>UNRESOLVED</code> when rounding leaves the membership undecided.
+Rounding is measured against x − μ, so center events that lie far from zero
+compared with their spread before they are stored.</p>
 
 
 <p><span class="doc-section-title">Parameters:</span></p>
@@ -5036,7 +5249,7 @@ without a sample axis.</p>
     <div class="doc doc-contents ">
 
         <p>Condition on a linear observation y = H x + ε.</p>
-<p>With noise, the prior must be positive definite and the posterior is too.
+<p>With noise, the posterior keeps the rank and the support of the prior.
 With neither <code>noise</code> nor <code>noise_precision</code>, the observation is exact: the
 posterior lies on the affine support H x = y. That path forms the
 rectangular observation design within the model's limits and checks

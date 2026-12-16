@@ -5070,10 +5070,10 @@
 
 
 <h1 id="rules-and-theorems">Rules and theorems<a class="headerlink" href="#rules-and-theorems" title="Permanent link">&para;</a></h1>
-<p>Structax has 954 default rules. The 6 automatic
+<p>Structax has 957 default rules. The 6 automatic
 preconditioner proposals are numerical heuristics. The remaining rules cite
-Lean 4 theorems. Of these, 940 cite one of the
-703 theorems in the Structax library under <code>lean/</code>, and 8 cite
+Lean 4 theorems. Of these, 943 cite one of the
+707 theorems in the Structax library under <code>lean/</code>, and 8 cite
 Mathlib directly. These are reference counts. A lemma may assume the
 property the implementation needs. The library has no <code>sorry</code> and
 no new axioms. See
@@ -5110,7 +5110,7 @@ no new axioms. See
 </tr>
 <tr>
 <td><code>reduction</code></td>
-<td>452</td>
+<td>453</td>
 <td>Answers a query from smaller queries</td>
 </tr>
 <tr>
@@ -5120,12 +5120,12 @@ no new axioms. See
 </tr>
 <tr>
 <td><code>derivative</code></td>
-<td>95</td>
+<td>96</td>
 <td>Gives the cotangent of a query</td>
 </tr>
 <tr>
 <td><code>tangent</code></td>
-<td>92</td>
+<td>93</td>
 <td>Gives the tangent of a query</td>
 </tr>
 </tbody>
@@ -5316,6 +5316,10 @@ no new axioms. See
 <td>15</td>
 </tr>
 <tr>
+<td><code>Structax.PseudoDet</code></td>
+<td>4</td>
+</tr>
+<tr>
 <td><code>Structax.PushThrough</code></td>
 <td>8</td>
 </tr>
@@ -5457,6 +5461,12 @@ no new axioms. See
 <td>derivative</td>
 <td>For the minimum-norm solution x = A⁺ b: b̄ = A⁺ᴴ x̄, and the operator's cotangent is the gradient of the three-term formula of Golub and Pereyra, written as products and least-squares queries with A held fixed.</td>
 <td><code>Structax.Derivatives.lstsq</code></td>
+</tr>
+<tr>
+<td><code>log_pdet_pullback</code></td>
+<td>derivative</td>
+<td>d log pdet(B Bᴴ) = 2 Re tr(B⁺ dB) at constant rank, with the factors of B held.</td>
+<td><code>Structax.PseudoDet.log_pdet_differential</code></td>
 </tr>
 <tr>
 <td><code>logabsdet_pullback</code></td>
@@ -6432,6 +6442,12 @@ no new axioms. See
 <td>tangent</td>
 <td>dλᵢ = (X⁻¹ dA X)ᵢᵢ for A = X Λ X⁻¹ with X held fixed.</td>
 <td><code>Structax.Derivatives.eigvals</code></td>
+</tr>
+<tr>
+<td><code>log_pdet_tangent</code></td>
+<td>tangent</td>
+<td>d log pdet(B Bᴴ) = 2 Re tr(B⁺ dB) at constant rank, with the factors of B held.</td>
+<td><code>Structax.PseudoDet.log_pdet_differential</code></td>
 </tr>
 <tr>
 <td><code>logabsdet_tangent</code></td>
@@ -12215,6 +12231,12 @@ no new axioms. See
 <td>reduction</td>
 <td>The minimum-norm least-squares solution of A x ≈ b for A = U C Vᴴ is V C⁺ Uᴴ b.</td>
 <td><code>Structax.Spectral.lstsq_isometric</code></td>
+</tr>
+<tr>
+<td><code>log_pdet_isometric</code></td>
+<td>reduction</td>
+<td>log pdet(A Aᴴ) = 2 Σ log σᵢ over the nonzero singular values, without forming A Aᴴ.</td>
+<td><code>Structax.PseudoDet.log_pdet_svd</code></td>
 </tr>
 <tr>
 <td><code>lstsq_direct_sum</code></td>
