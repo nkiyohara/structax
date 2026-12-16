@@ -39,6 +39,7 @@ public import Structax.IR.DiagonalKernel
 public import Structax.IR.Factor
 public import Structax.IR.Joint
 public import Structax.IR.MBridge
+public import Structax.KktHodlr
 public import Structax.Kron
 public import Structax.KronBlock
 public import Structax.KronMulti
@@ -128,6 +129,7 @@ The modules group theorems by subject.
 * `Structax.Sparse`       sparse elimination and selected inversion
 * `Structax.Tiled`        kernel entries and Fourier selections
 * `Structax.Displacement` Toeplitz Schur doubling, Heinig transform and Cauchy-like GKO
+* `Structax.KktHodlr`     square-constraint saddle points and two-sided hierarchical elimination
 * `Structax.Hierarchical` HODLR Cholesky and HSS ULV direct factorizations
 
 Every theorem here is fully proved; the CI rejects placeholders and added assumptions.
