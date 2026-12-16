@@ -59,7 +59,8 @@ class EliminationTables(NamedTuple):
 
     `slots` takes stored factor entries to packed order and `unpack` inverts it.
     `relative` places the later neighbors of a column in the front of its parent. That
-    front starts at `parent_front` and has `parent_width` rows.
+    front starts at `parent_front` and has `parent_width` rows. `rows` gives the row of
+    each packed entry, and `updates` the number of earlier columns that update a pivot.
     """
 
     columns: np.ndarray
@@ -68,6 +69,8 @@ class EliminationTables(NamedTuple):
     relative: np.ndarray
     parent_front: np.ndarray
     parent_width: np.ndarray
+    rows: np.ndarray
+    updates: np.ndarray
 
 
 def _pack(largest, *vectors):
@@ -230,6 +233,8 @@ class EliminationLevels:
                 relative,
                 front[safe],
                 front_width[safe],
+                rows[slots],
+                np.bincount(rows, minlength=n)[order] - 1,
             )
         )
 
@@ -241,7 +246,7 @@ class EliminationLevels:
     @property
     def index_entries(self):
         """Entries of the packed tables, known without building them."""
-        return 3 * len(self.rows) + 2 * self.n
+        return 4 * len(self.rows) + 3 * self.n
 
     @property
     def batch_entries(self):

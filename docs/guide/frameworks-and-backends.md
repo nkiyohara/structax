@@ -213,6 +213,10 @@ its own graph, even when two patterns have the same tensor shapes, and later cal
 the same pattern reuse it. The graph grows with the number of levels, so prefer eager
 execution for a large pattern with a deep tree.
 
+These factorizations sum the updates to a pivot in a different order from NumPy and JAX.
+They fail a pivot that is not larger than the roundoff of that sum, so PyTorch can refuse
+a nearly singular matrix that the other backends still factor.
+
 A decorated method on a module defined at module scope follows the parameters of
 its receiver after `copy.deepcopy`, a pickle round trip or `torch.save` and reload.
 This holds before and after its first call. Standard Python serialization rules

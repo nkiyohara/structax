@@ -76,7 +76,10 @@ def _elimination_flops(values, rows, ptr, upper, *, kind, work, depth, schedule=
     ),
     flops=_elimination_flops,
     memory=lambda values, rows, ptr, upper, *, kind, work, depth, schedule=None: (
-        2 * (values.shape[0] + upper.shape[0]) + 1 + _schedule_entries(schedule)
+        2 * (values.shape[0] + upper.shape[0])
+        + 1
+        # A schedule also keeps the magnitude of every update until the pivot test.
+        + (0 if schedule is None else values.shape[0] + schedule.workspace())
     ),
     depth=lambda values, rows, ptr, upper, *, kind, work, depth, schedule=None: _level_depth(
         _ELIMINATION_DISPATCHES, schedule

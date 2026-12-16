@@ -151,6 +151,21 @@ class _Sweep:
         return base + relative[:, :, None] * width + relative[:, None, :]
 
 
+def _resolved(sweep, pivots, largest, terms):
+    """Whether every pivot exceeds the roundoff of the sum that produced it.
+
+    The updates to a pivot are summed before its original entry, so they can cancel
+    after they have absorbed it. Compare with |aⱼⱼ| + Σₖ |lⱼₖ uₖⱼ|, the sum of `terms` over
+    row j, and not with the net change. Each of m additions can lose eps/2 of that scale.
+    """
+    terms = torch.cat([batch.reshape(-1) for batch in terms]).detach()
+    pivots, largest = torch.cat(pivots).detach().abs(), torch.cat(largest).detach()
+    total = terms.new_zeros(pivots.shape).index_add(0, sweep.tables.rows, terms)
+    scale = torch.maximum(largest, total.index_select(0, sweep.tables.columns))
+    updates = sweep.tables.updates.to(scale.dtype)
+    return (pivots > (8 + updates / 2) * torch.finfo(scale.dtype).eps * scale).all()
+
+
 def eliminate(values, rows, ptr, upper, *, kind, work, depth, schedule=None):
     """Factor the filled pattern from the leaves of its elimination tree to the roots."""
     general, cholesky = kind == "lu", kind == "cholesky"
@@ -161,15 +176,12 @@ def eliminate(values, rows, ptr, upper, *, kind, work, depth, schedule=None):
     fronts = sweep.fronts(values)
     above = sweep.pack(upper) if general else sweep.steps
     lower_batches, upper_batches = [], []
+    pivots, largest, terms = [], [], []
     for step, original, row in zip(sweep.steps, sweep.pack(values), above, strict=True):
         updates = fronts.collect(step, values)
         column = original + updates[:, :, 0]
         pivot = column[:, 0] if general else column[:, 0].real
-        if cholesky:
-            valid = torch.isfinite(pivot) & (pivot > 0)
-        else:
-            scale = torch.maximum(original.abs().amax(dim=1), (column[:, 0] - original[:, 0]).abs())
-            valid = torch.isfinite(pivot) & (pivot.abs() > _tolerance(values) * scale)
+        valid = torch.isfinite(pivot) & (pivot > 0 if cholesky else pivot != 0)
         good = good & valid.all()
         divisor = torch.where(valid, pivot, 1)
         if cholesky:
@@ -183,6 +195,11 @@ def eliminate(values, rows, ptr, upper, *, kind, work, depth, schedule=None):
         else:
             multiplier = _conj(tail) if cholesky else _conj(tail) * divisor[:, None]
         fronts.add(sweep.positions(step), updates[:, 1:, 1:] - _outer(tail, multiplier))
+        size = original.abs()
+        pivots.append(pivot)
+        largest.append(size[:, 0] if cholesky else size.amax(dim=1))
+        terms.append(torch.cat((size[:, :1], (tail * multiplier).abs()), dim=1))
+    good = good & _resolved(sweep, pivots, largest, terms)
     lower = sweep.unpack(lower_batches)
     if general:
         upper = sweep.unpack(upper_batches)

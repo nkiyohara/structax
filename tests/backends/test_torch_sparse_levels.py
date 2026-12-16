@@ -196,14 +196,14 @@ def test_schedule_refuses_a_pattern_without_fill():
 
 def test_schedule_storage_is_packed_and_linear_in_the_factor():
     """The tables of a 3D grid hold a few int32 per factor entry, not one per update."""
-    n, rows, cols = _grid(9, 3)
+    n, rows, cols = _grid(12, 3)
     analysis = analyze_sparse(static_sparse(np.ones(len(rows)), rows, cols, (n, n)))
     schedule = EliminationLevels(analysis.rows, analysis.column_ptr)
     later = np.diff(analysis.column_ptr) - 1
     updates = int(np.sum(later * (later + 1) // 2))
     tables = schedule.tables
     assert all(table.dtype == np.int32 for table in tables)
-    assert sum(map(len, tables)) == schedule.index_entries == 3 * analysis.nnz + 2 * n
+    assert sum(map(len, tables)) == schedule.index_entries == 4 * analysis.nnz + 3 * n
     assert schedule.index_entries < updates / 10
     # The reused workspace stays well below the sum of all fronts.
     assert schedule.layout.workspace < schedule.front_entries / 10
@@ -471,6 +471,157 @@ def test_triangular_solve_of_any_pattern_checks_its_pivots(torch, dtype, orienta
         dense = matrix - np.diag(np.diag(matrix)) + np.eye(n) if unit else matrix
         dense = dense.conj().T if orientation == "adjoint" else dense
         np.testing.assert_allclose(dense @ np.asarray(result.value), rhs, atol=1e-12)
+
+
+# Cancellation among the updates of one level.
+
+
+def _star(kind, dtype, hub):
+    """Leaves coupled only to a last hub, with an exact Schur complement of `hub`.
+
+    The summed updates of the leaves absorb the diagonal entry of the hub. At `hub` = 0
+    the matrix is exactly singular, and all its entries are exact in `dtype`.
+    """
+    single = np.dtype(dtype) == np.float32
+    big = 2.0**13 if single else 2.0**27
+    if kind in ("cholesky", "many"):
+        # 1 + m t² with t² a quarter of the machine epsilon or less, which 1 + t² rounds
+        # away. With many leaves the loss exceeds any fixed multiple of the epsilon.
+        count = 1024 if kind == "many" else 8 if single else 4
+        small = 2.0 ** (-13 if single else -27)
+        kind, leaves = "cholesky", np.ones(count + 1)
+        left = right = np.array([1.0] + [small] * count)
+        corner = 1.0 + count * small**2
+    elif kind == "ldlt":
+        leaves, corner = np.array([1.0, 1.0, -1.0]), 1.0
+        left = right = np.array([big, 1.0, big])
+    else:
+        leaves, left = np.ones(3), np.array([big, 1.0, big])
+        right, corner = np.array([big, 1.0, -big]), 1.0
+    m = len(leaves)
+    rows = [*range(m + 1), *[m] * m, *range(m)]
+    cols = [*range(m + 1), *range(m), *[m] * m]
+    values = np.concatenate([leaves, [corner + hub], left, right])
+    assert (values.astype(dtype) == values).all()
+    return kind, values.astype(dtype), rows, cols, m + 1
+
+
+STARS = ["cholesky", "many", "ldlt", "lu"]
+
+
+def _star_queries(kind, values, rows, cols, n, b):
+    a = _operator(kind, values, rows, cols, n, ordering="natural")
+    return stx.solve(a, b), stx.diagonal(stx.inv(a)), stx.logabsdet(a)
+
+
+@pytest.mark.torch
+@pytest.mark.parametrize("verify", [True, False])
+@pytest.mark.parametrize("dtype", ["float32", "float64"])
+@pytest.mark.parametrize("star", STARS)
+def test_an_exactly_singular_star_fails_on_every_backend(torch, star, dtype, verify):
+    kind, values, rows, cols, n = _star(star, dtype, 0.0)
+    arrays = {"numpy": np.asarray, "jax": jnp.asarray, "torch": torch.as_tensor}
+    with jax.enable_x64():
+        for name, array in arrays.items():
+            with stx.use_backend(name):
+                # A zero right-hand side has a zero residual for any factor.
+                b = array(np.zeros(n, dtype=dtype))
+                queries = _star_queries(kind, array(values), rows, cols, n, b)
+                plan = stx.plan(queries, limits=LIMITS, verify_residuals=verify)
+                for result in plan.results(queries):
+                    assert int(result.status) != 0, name
+                    assert np.isnan(np.asarray(result.value)).all(), name
+
+
+@pytest.mark.torch
+@pytest.mark.parametrize("dtype", ["float32", "float64"])
+@pytest.mark.parametrize("star", STARS)
+def test_derivatives_at_an_exactly_singular_star_are_nan(torch, star, dtype):
+    kind, values, rows, cols, n = _star(star, dtype, 0.0)
+
+    def answer(v):
+        return stx.compute(
+            stx.logabsdet(_operator(kind, v, rows, cols, n, ordering="natural")), limits=LIMITS
+        )
+
+    with jax.enable_x64():
+        point = jnp.asarray(values)
+        assert jnp.isnan(jax.grad(answer)(point)).any()
+        assert jnp.isnan(jax.jvp(answer, (point,), (jnp.ones_like(point),))[1])
+    point = torch.from_numpy(values)
+    leaf = point.clone().requires_grad_()
+    answer(leaf).backward()
+    assert leaf.grad.isnan().any()
+    assert torch.func.jvp(answer, (point,), (torch.ones_like(point),))[1].isnan()
+
+
+@pytest.mark.torch
+@pytest.mark.parametrize("verify", [True, False])
+@pytest.mark.parametrize("dtype", ["float32", "float64"])
+@pytest.mark.parametrize("star", STARS)
+def test_a_resolved_pivot_next_to_a_singular_star_succeeds(torch, star, dtype, verify):
+    """The scale of the updates must not refuse a pivot that they leave well resolved."""
+    single = dtype == "float32"
+    # In units of the largest update: far above the machine epsilon, and far below one.
+    size = 1.0 if star in ("cholesky", "many") else 2.0 ** (26 if single else 54)
+    hub = size * 2.0 ** (-9 if single else -30)
+    kind, values, rows, cols, n = _star(star, dtype, hub)
+    b = torch.zeros(n, dtype=torch.as_tensor(values).dtype)
+    b[-1] = hub
+    queries = _star_queries(kind, torch.from_numpy(values), rows, cols, n, b)
+    plan = stx.plan(queries, limits=LIMITS, verify_residuals=verify)
+    solution, diagonal, logabsdet = plan.results(queries)
+    assert solution.ok and diagonal.ok and logabsdet.ok
+    # The last unknown is the right-hand side over the exact Schur complement `hub`.
+    assert abs(float(solution.value[-1]) - 1) < 0.1
+    assert abs(float(diagonal.value[-1]) * hub - 1) < 0.1
+    assert abs(float(logabsdet.value) - np.log(hub)) < 0.1
+
+
+# Saved plans.
+
+
+@pytest.mark.torch
+@pytest.mark.parametrize(
+    ("kind", "ordering"), [*product(PROPERTIES, ("natural", "amd")), ("triangular", None)]
+)
+def test_a_loaded_plan_rebuilds_its_schedule_at_the_first_execution(
+    torch, schedule_builds, tmp_path, kind, ordering
+):
+    rng = np.random.default_rng(41)
+    n, rows, cols = _grid(4, 2)
+    b = torch.from_numpy(rng.normal(size=n))
+    if kind == "triangular":
+        pairs = sorted((i, j) for i, j in zip(rows, cols, strict=True) if i >= j)
+        lower_rows, lower_cols = map(tuple, zip(*pairs, strict=True))
+        values = torch.tensor([4.0 if i == j else -1.0 for i, j in pairs], dtype=torch.float64)
+        query = (stx.solve(SparseTriangular(values, lower_rows, lower_cols, (n, n)), b),)
+    else:
+        values = torch.from_numpy(_values(kind, rows, cols, n, "float64", rng))
+        a = _operator(kind, values, rows, cols, n, ordering=ordering)
+        query = stx.solve(a, b), stx.diagonal(stx.inv(a)), stx.logabsdet(a)
+
+    def schedules(plan):
+        static = [dict(ins.static) for ins in plan._program.body]
+        return [options["schedule"] for options in static if "schedule" in options]
+
+    plan = _plan(query)
+    # Run first, so that the saved schedules hold tables that must not be written.
+    expected = plan.results(query)
+    assert schedules(plan) and all(s.materialized for s in schedules(plan))
+    path = tmp_path / "plan.json"
+    stx.serialization.save_plan(plan, path)
+    schedule_builds.clear()
+    loaded = stx.serialization.load_plan(path)
+    assert schedules(loaded) == schedules(plan)
+    assert not any(s.materialized for s in schedules(loaded))
+    assert not any(name.endswith("tables") for name in schedule_builds)
+
+    for result, reference in zip(loaded.results(query), expected, strict=True):
+        assert result.ok and torch.equal(result.value, reference.value)
+    assert all(s.materialized for s in schedules(loaded))
+    distinct = {id(s) for s in schedules(loaded)}
+    assert sum(name.endswith("tables") for name in schedule_builds) == len(distinct)
 
 
 # Derivatives and transforms.
@@ -747,7 +898,7 @@ def test_schedule_workspace_counts_toward_the_storage_limit(torch, schedule_buil
     (factor,) = _steps(plan, "_sparse_eliminate")
     schedule = dict(factor.static)["schedule"]
     nnz = len(schedule.rows)
-    assert int(factor.work.stored_entries) == 2 * nnz + 1 + schedule.workspace()
+    assert int(factor.work.stored_entries) == 3 * nnz + 1 + schedule.workspace()
     assert schedule.workspace() > schedule.index_entries > 2 * nnz
     for solve in _steps(plan, "_sparse_substitute"):
         levels = dict(solve.static)["schedule"]
