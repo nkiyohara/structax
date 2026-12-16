@@ -105,6 +105,8 @@ def diagonal_outer(query: DiagonalEntries) -> Array:
     `Structax.IR.MBridge.compose_product` joins it with the observed transfer,
     and `Structax.IR.MBridge.transfer_alone` shows that the transfer alone
     says nothing about the query value.
+    `Structax.TightDiagonalBounds.of_product` compares the returned vector with
+    the query on each row. This error never exceeds the propagated one.
     """
     parts = list(query.operator.factors)
     count = query.span()[2]

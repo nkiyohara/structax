@@ -3,7 +3,7 @@
 Structax has 963 default rules. The 6 automatic
 preconditioner proposals are numerical heuristics. The remaining rules cite
 Lean 4 theorems. Of these, 949 cite one of the
-693 theorems in the Structax library under `lean/`, and 8 cite
+703 theorems in the Structax library under `lean/`, and 8 cite
 Mathlib directly. These are reference counts. A lemma may assume the
 property the implementation needs. The library has no `sorry` and
 no new axioms. See
@@ -89,6 +89,7 @@ This page is generated from `structax.default_rules` and the Lean library.
 | `Structax.TensorCut` | 14 |
 | `Structax.TensorOps` | 12 |
 | `Structax.TensorTrain` | 5 |
+| `Structax.TightDiagonalBounds` | 10 |
 | `Structax.Tiled` | 5 |
 | `Structax.ToeplitzSelection` | 10 |
 | `Structax.Updates` | 8 |
@@ -909,7 +910,7 @@ This page is generated from `structax.default_rules` and the Lean library.
 | `trace_inverse_block_circulant` | reduction | Sum the repeated diagonal of the zero lag of A⁻¹. | `Structax.BlockToeplitz.inverse_trace` |
 | `trace_inverse_block_product` | reduction | tr(A⁻¹ B) = N Σ ⟨Vₕ, Bₕ⟩ over the lag blocks V of the Hermitian A⁻¹. | `Structax.ToeplitzSelection.inverse_lag_trace` |
 | `trace_inverse_toeplitz` | reduction | Sum the linear-time Gohberg–Semencul diagonal. | `Structax.BlockToeplitz.inverse_trace` |
-| `add_bccb` | rewrite | Sums of matching periodic grids and scalar identities preserve DFT blocks. | `Structax.BlockToeplitz.fourier_add` |
+| `add_bccb` | rewrite | Sums of matching periodic grids and scalar identities add their lag blocks. | `Structax.BlockToeplitz.fourier_add` |
 | `hadamard_grid` | rewrite | Matching signed or periodic lag grids close under entrywise products. | `Structax.BlockToeplitz.hadamard_lags` |
 | `hadamard_toeplitz` | rewrite | Multiply the oriented first columns and rows without forming either matrix. | `Structax.BlockToeplitz.hadamard_toeplitz` |
 | `multiply_bccb` | rewrite | Matching periodic grids multiply their DFT blocks in order. | `Structax.BlockToeplitz.fourier_product` |
