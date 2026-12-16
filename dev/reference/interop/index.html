@@ -3922,6 +3922,17 @@
 </li>
         
           <li class="md-nav__item">
+  <a href="#structax.interop.lean.VerificationReport.undecided" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        <code class="doc-symbol doc-symbol-toc doc-symbol-attribute"></code>&nbsp;undecided
+      </span>
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
   <a href="#structax.interop.lean.VerificationReport.check_seconds" class="md-nav__link">
     <span class="md-ellipsis">
       <span class="md-typeset">
@@ -5457,6 +5468,17 @@
     <span class="md-ellipsis">
       <span class="md-typeset">
         <code class="doc-symbol doc-symbol-toc doc-symbol-attribute"></code>&nbsp;optimal
+      </span>
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#structax.interop.lean.VerificationReport.undecided" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        <code class="doc-symbol doc-symbol-toc doc-symbol-attribute"></code>&nbsp;undecided
       </span>
     </span>
   </a>
@@ -7585,7 +7607,7 @@ whose selected outputs meet the contracts above.</p>
 <tbody>
 <tr>
 <td><a href="#structax.interop.lean.plan"><code>plan</code></a><code>(query, *, lean_root, outputs=None, require="bound", ...)</code></td>
-<td>Select a program under a forward proof requirement</td>
+<td>Select a program under a forward proof requirement. Woodbury queries need <code>require="exact"</code></td>
 </tr>
 <tr>
 <td><a href="#structax.interop.lean.VerifiedPlan"><code>VerifiedPlan</code></a></td>
@@ -8410,24 +8432,31 @@ required. <code>tcb_tier</code> says how the claim was checked.</p>
 
     <div class="doc doc-contents first">
 
-        <p>Choose a minimum-cost program satisfying the selected diagonal contracts.</p>
-<p>Supply a single query or a flat tuple. By default all roots must be
-real NumPy diagonal solves with a matrix RHS or main diagonals of products
-of diagonal factors and their inverses. A solve coefficient may be a
-product of plain diagonal factors. Use <code>outputs</code> to explicitly require
+        <p>Choose a minimum-cost program satisfying a checked contract for the selected outputs.</p>
+<p>Supply a single query or a flat tuple. Two kinds of real NumPy query are supported.</p>
+<ul>
+<li>Diagonal solves with a matrix RHS and main diagonals of products of diagonal
+  factors and their inverses, in any combination. A solve coefficient may be a
+  product of plain diagonal factors. These have an error bound.</li>
+<li>One solve of a diagonal plus a low-rank update with a matrix RHS, or that solve
+  with the logdet of the same coefficient, in either order. These have exact
+  agreement only, so pass <code>require="exact"</code>. One proof covers the whole tuple. A
+  candidate whose solve is right and whose logdet is not proved is refused.</li>
+</ul>
+<p>Use <code>outputs</code> to explicitly require
 proofs for a nonempty subset of the zero-based output indices. Other outputs
 keep their ordinary statuses. All kernels must be supported. Each call
 expands alternatives afresh, ranks feasible final programs and passes
 them to Lean in cost order. A missing proof never enables ordinary execution.</p>
 <p><code>require="bound"</code> needs a conditional error bound for every requested output.
 <code>require="exact"</code> accepts exact agreement alone. A weaker contract is never
-substituted for the requested one. Every query in the present scope has a bound,
-so <code>guarantees</code> reports it in both cases.</p>
+substituted for the requested one, and <code>guarantees</code> reports the strongest one proved.</p>
 <p><code>optimize="joint"</code> also prices reverse work. Select bound operands with
 <code>wrt=(b,)</code>, or omit <code>wrt</code> for all differentiable inputs. When supplying
 experimental <code>arguments</code> and <code>derived</code> edges explicitly, select argument
 indices instead. The certificate covers the forward result only.</p>
-<p><code>max_attempts</code> includes unsupported translations. The overall <code>timeout</code> and
+<p><code>max_attempts</code> counts distinct final programs and includes unsupported
+translations. The overall <code>timeout</code> and
 optional per-candidate <code>attempt_timeout</code> are seconds. A timeout on an earlier
 candidate leaves <code>report.optimal</code> false. If no candidate passes, inspect the
 <code>VerificationError</code> reason and report. Expansion and resource limits keep
@@ -8436,7 +8465,9 @@ their usual planning errors.</p>
 The returned <code>VerifiedPlan</code> carries two kinds of evidence: Lean proves before
 execution that the frozen program computes the selected outputs in exact
 arithmetic, and <code>VerifiedPlan.run</code> evaluates conditional error bounds on each
-call. Derivatives are not certified.</p>
+call for the outputs that have one. <code>explain</code> lists the premises that remain, such
+as exact triangular solves or a promise on a whole matrix. Derivatives are not
+certified.</p>
 
 
     </div>
@@ -8457,13 +8488,14 @@ call. Derivatives are not certified.</p>
 
 <a href="#structax.interop.lean.VerifiedPlan" class="headerlink" title="Permanent link">&para;</a></h3>
 <div class="language-python doc-signature highlight"><pre><span></span><code><a id="__codelineno-0-1" name="__codelineno-0-1" href="#__codelineno-0-1"></a><span class="nf">VerifiedPlan</span><span class="p">(</span>
-<a id="__codelineno-0-2" name="__codelineno-0-2" href="#__codelineno-0-2"></a>    <span class="n">_execution</span><span class="p">:</span> <span class="n"><span title="structax.interop.lean._checked._CheckedProgram">_CheckedProgram</span></span><span class="p">,</span> <span class="n">report</span><span class="p">:</span> <span class="n"><a class="autorefs autorefs-internal" title="            VerificationReport
+<a id="__codelineno-0-2" name="__codelineno-0-2" href="#__codelineno-0-2"></a>    <span class="n">_execution</span><span class="p">:</span> <span class="n"><span title="structax.interop.lean._checked._CheckedExecution">_CheckedExecution</span></span><span class="p">,</span>
+<a id="__codelineno-0-3" name="__codelineno-0-3" href="#__codelineno-0-3"></a>    <span class="n">report</span><span class="p">:</span> <span class="n"><a class="autorefs autorefs-internal" title="            VerificationReport
 
 
   
       dataclass
-   (structax.planner.verification.VerificationReport)" href="./#structax.interop.lean.VerificationReport">VerificationReport</a></span>
-<a id="__codelineno-0-3" name="__codelineno-0-3" href="#__codelineno-0-3"></a><span class="p">)</span>
+   (structax.planner.verification.VerificationReport)" href="./#structax.interop.lean.VerificationReport">VerificationReport</a></span><span class="p">,</span>
+<a id="__codelineno-0-4" name="__codelineno-0-4" href="#__codelineno-0-4"></a><span class="p">)</span>
 </code></pre></div>
 
     <div class="doc doc-contents first">
@@ -8476,7 +8508,8 @@ call. Derivatives are not certified.</p>
 <p>Experimental in v0.4.0: the scope, signature and evidence format may change.</p>
 <p><code>outputs</code> lists the certified roots in query order. <code>report</code> describes the
 policies tried, their prices and offline checker time. <code>rational_entries</code> counts
-the selected program's solve entries and distinct product witnesses.
+the selected program's solve entries and distinct product witnesses, and is zero
+for a low-rank update, which has no error bound to evaluate.
 Arbitrary-precision verification is separate from numerical kernel costs.
 The other members follow <code>Checked</code>.</p>
 
@@ -9637,7 +9670,8 @@ grows with their number. It is computed on each access.</p>
   
       dataclass
    (structax.planner.verification.VerificationAttempt)" href="./#structax.interop.lean.VerificationAttempt">VerificationAttempt</a></span><span class="p">,</span> <span class="o">...</span><span class="p">],</span>
-<a id="__codelineno-0-6" name="__codelineno-0-6" href="#__codelineno-0-6"></a><span class="p">)</span>
+<a id="__codelineno-0-6" name="__codelineno-0-6" href="#__codelineno-0-6"></a>    <span class="n">programs</span><span class="p">:</span> <span class="n"><span title="int">int</span></span><span class="p">,</span>
+<a id="__codelineno-0-7" name="__codelineno-0-7" href="#__codelineno-0-7"></a><span class="p">)</span>
 </code></pre></div>
 
     <div class="doc doc-contents first">
@@ -9645,6 +9679,8 @@ grows with their number. It is computed on each access.</p>
 
 
         <p>Evidence for a choice over the generated feasible policies, in attempt order.</p>
+<p>Several policies can assemble the same final program. <code>programs</code> counts the distinct
+ones among the <code>priced</code> policies. Each is attempted at most once, at its lowest price.</p>
 
 
 
@@ -9683,6 +9719,30 @@ grows with their number. It is computed on each access.</p>
     <div class="doc doc-contents ">
 
         <p>A cheaper timeout leaves optimality over the checker-accepted set open.</p>
+
+    </div>
+
+</div>
+
+<div class="doc doc-object doc-attribute">
+
+
+
+<h4 id="structax.interop.lean.VerificationReport.undecided" class="doc doc-heading">
+<code class="doc-symbol doc-symbol-heading doc-symbol-attribute"></code>            <span class="doc doc-object-name doc-attribute-name">undecided</span>
+
+
+  <span class="doc doc-labels">
+      <small class="doc doc-label doc-label-property"><code>property</code></small>
+  </span>
+
+<a href="#structax.interop.lean.VerificationReport.undecided" class="headerlink" title="Permanent link">&para;</a></h4>
+<div class="language-python doc-signature highlight"><pre><span></span><code><a id="__codelineno-0-1" name="__codelineno-0-1" href="#__codelineno-0-1"></a><span class="n">undecided</span><span class="p">:</span> <span class="n"><span title="tuple">tuple</span></span><span class="p">[</span><span class="n"><span title="int">int</span></span><span class="p">,</span> <span class="o">...</span><span class="p">]</span>
+</code></pre></div>
+
+    <div class="doc doc-contents ">
+
+        <p>Positions in <code>attempts</code> that timed out, each priced no higher than its successors.</p>
 
     </div>
 
@@ -9763,7 +9823,9 @@ grows with their number. It is computed on each access.</p>
 <a id="__codelineno-0-9" name="__codelineno-0-9" href="#__codelineno-0-9"></a>    <span class="n">outcome</span><span class="p">:</span> <span class="n"><span title="structax.planner.verification._Outcome">_Outcome</span></span><span class="p">,</span>
 <a id="__codelineno-0-10" name="__codelineno-0-10" href="#__codelineno-0-10"></a>    <span class="n">reason</span><span class="p">:</span> <span class="n"><span title="str">str</span></span><span class="p">,</span>
 <a id="__codelineno-0-11" name="__codelineno-0-11" href="#__codelineno-0-11"></a>    <span class="n">check_seconds</span><span class="p">:</span> <span class="n"><span title="float">float</span></span><span class="p">,</span>
-<a id="__codelineno-0-12" name="__codelineno-0-12" href="#__codelineno-0-12"></a><span class="p">)</span>
+<a id="__codelineno-0-12" name="__codelineno-0-12" href="#__codelineno-0-12"></a>    <span class="n">check_flops</span><span class="p">:</span> <span class="n"><span title="structax.planner.verification._Number">_Number</span></span><span class="p">,</span>
+<a id="__codelineno-0-13" name="__codelineno-0-13" href="#__codelineno-0-13"></a>    <span class="n">reused_flops</span><span class="p">:</span> <span class="n"><span title="structax.planner.verification._Number">_Number</span></span><span class="p">,</span>
+<a id="__codelineno-0-14" name="__codelineno-0-14" href="#__codelineno-0-14"></a><span class="p">)</span>
 </code></pre></div>
 
     <div class="doc doc-contents first">
@@ -9771,6 +9833,13 @@ grows with their number. It is computed on each access.</p>
 
 
         <p>One final program, its recurring cost and the outcome of checking it offline.</p>
+<p>Every call pays <code>forward_flops</code>. They include <code>check_flops</code> for residuals and
+output validation, the same figure as the checks row of <code>stx.cost</code>.
+<code>reused_flops</code> is the forward work that separate programs for the outputs would
+repeat. <code>check_seconds</code> is offline time, paid once and never part of a price.</p>
+<p><code>outcome</code> is <code>accepted</code>, <code>unsupported</code> when the program has no translation,
+<code>rejected</code> when the checker ran and refused the proof, <code>timeout</code> when it gave no
+verdict in time, or <code>unavailable</code> when it is missing or did not confirm its run.</p>
 
 
 
