@@ -591,8 +591,8 @@ except stx.PlanningError as error:
 ```text
 cannot answer  solve(K, y), logdet(K)
   at       K
-  missing  the plan needs 1/3·n³ + 14·n² + 38·n + 81 = 477,214 flops (n = 100); Limits.max_flops is 100,000
-  options  limits=stx.Limits(max_flops=477215)
+  missing  the plan needs 1/3·n³ + 23·n² + 40·n + 85 = 567,418 flops (n = 100); Limits.max_flops is 100,000
+  options  limits=stx.Limits(max_flops=567419)
 ```
 
 ??? note "Advanced limits"

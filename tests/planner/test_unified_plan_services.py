@@ -143,10 +143,11 @@ def test_unified_plan_reporting_and_derivative_diagrams(kind):
         assert any(p == stx.positive_definite for _, p in plan.verified)
         if "solution" in question:
             assert any(p == stx.hermitian for _, p in plan.verified)
-        if "entries" in question:
-            assert any(p in (stx.hermitian, stx.symmetric) for _, p in plan.relied_on)
-        else:
-            assert plan.relied_on == ()
+        assert plan.relied_on == {
+            "structured": (),
+            "contract": (("K", stx.symmetric),),
+            "mixed": (("K[1]", stx.symmetric),),
+        }[kind]
         labels = tuple("entries.4" if key == "entries" else key for key in question)
         assert tuple(cost.queries) == labels
         assert all(f'"{label}"' in plan.diagram().source for label in labels)
