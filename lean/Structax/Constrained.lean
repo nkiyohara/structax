@@ -3,7 +3,7 @@ module
 public import Structax.Derivatives
 public import Mathlib.LinearAlgebra.Matrix.PosDef
 public import Mathlib.LinearAlgebra.Matrix.SchurComplement
-import Mathlib.Data.Matrix.ColumnRowPartitioned
+public import Mathlib.Data.Matrix.ColumnRowPartitioned
 import Mathlib.LinearAlgebra.Matrix.Trace
 import Structax.PhiDeriv
 import Mathlib.Analysis.Calculus.Deriv.Prod
@@ -464,6 +464,62 @@ private lemma bordered_inverse (hCZ : C * Z = 0) (hC : IsUnit (C * Cᴴ).det)
   · rw [← Matrix.mul_assoc, Matrix.mul_sub, Matrix.mul_one, ← Matrix.mul_assoc C X, hCX,
       Matrix.zero_mul, sub_zero, hCP, Matrix.zero_mul, add_zero]
 
+omit [DecidableEq m] in
+/-- Anchor a singular block `A = G - E Eᴴ` of a bordered system by columns `E` that make
+`G` invertible. The small system decides the second block row and takes `E` out again, so
+neither `A` nor the corner `D` has to be invertible. -/
+theorem anchored_solution {p q : Type*} [Fintype q] [DecidableEq q] (G : Matrix n n K)
+    (E : Matrix n q K) (B : Matrix n m K) (C : Matrix m n K) (D : Matrix m m K)
+    (b : Matrix n p K) (d y : Matrix m p K) (w : Matrix q p K) (hG : IsUnit G.det)
+    (h : (fromBlocks D 0 0 1 - fromRows C Eᴴ * G⁻¹ * fromCols B E) * fromRows y w =
+      fromRows d 0 - fromRows C Eᴴ * (G⁻¹ * b)) :
+    let x := G⁻¹ * (b - fromCols B E * fromRows y w)
+    (G - E * Eᴴ) * x + B * y = b ∧ C * x + D * y = d := by
+  intro x
+  have hx : G * x = b - (B * y + E * w) := by
+    simp only [x, fromCols_mul_fromRows]
+    rw [← Matrix.mul_assoc, mul_nonsing_inv _ hG, Matrix.one_mul]
+  have e : fromRows (D * y) w = fromRows (d - C * x) (-(Eᴴ * x)) := by
+    have e₁ : fromBlocks D 0 0 1 * fromRows y w = fromRows (D * y) w := by
+      rw [fromBlocks_mul_fromRows]
+      simp
+    have e₂ : fromRows (d - C * x) (-(Eᴴ * x)) = fromRows d 0 - fromRows C Eᴴ * x := by
+      rw [fromRows_mul]
+      ext (i | i) j <;> simp
+    rw [← e₁, e₂]
+    simp only [x, Matrix.mul_sub]
+    rw [Matrix.sub_mul, sub_eq_iff_eq_add] at h
+    rw [h]
+    simp only [Matrix.mul_assoc]
+    abel
+  obtain ⟨h₁, h₂⟩ := fromRows_inj e
+  constructor
+  · rw [Matrix.sub_mul, hx, h₂, Matrix.mul_neg, Matrix.mul_assoc]
+    abel
+  · rw [h₁]
+    abel
+
+/-- The determinant that belongs to `anchored_solution`. Eliminating the identity block of
+the enlarged matrix gives the bordered one, and eliminating `G` gives the small one. -/
+theorem anchored_det {q : Type*} [Fintype q] [DecidableEq q] (G : Matrix n n K)
+    (E : Matrix n q K) (B : Matrix n m K) (C : Matrix m n K) (D : Matrix m m K)
+    (hG : IsUnit G.det) :
+    (fromBlocks (G - E * Eᴴ) B C D).det =
+      G.det * (fromBlocks D 0 0 1 - fromRows C Eᴴ * G⁻¹ * fromCols B E).det := by
+  let := invertibleOfIsUnitDet G hG
+  have e : fromBlocks G (fromCols B E) (fromRows C Eᴴ) (fromBlocks D 0 0 1) =
+      (fromBlocks (fromBlocks G B C D) (fromRows E 0) (fromCols Eᴴ 0)
+        (1 : Matrix q q K)).submatrix (Equiv.sumAssoc n m q).symm (Equiv.sumAssoc n m q).symm := by
+    ext (i | i | i) (j | j | j) <;> simp
+  have s : fromBlocks G B C D - fromRows E 0 * fromCols Eᴴ 0 =
+      fromBlocks (G - E * Eᴴ) B C D := by
+    rw [fromRows_mul_fromCols]
+    ext (i | i) (j | j) <;> simp
+  have d := congrArg det e
+  rw [det_submatrix_equiv_self, det_fromBlocks_one₂₂, s, det_fromBlocks₁₁,
+    invOf_eq_nonsing_inv] at d
+  exact d.symm
+
 end Bordered
 
 section Definite
@@ -712,6 +768,46 @@ theorem restricted_det_differential (A : ℝ → Matrix n n ℂ) (C : ℝ → Ma
   rw [hinv, hgram, fromBlocks_multiply, trace_blocks, trace_add, Matrix.mul_zero, add_zero,
     Complex.add_re, Complex.add_re, hfirst, hsecond]
   ring
+
+omit [DecidableEq m] in
+/-- The log determinant on a moving kernel when the constraint may have redundant rows.
+`Q` is an orthonormal basis of the row space at `t`, so the rank there is the number of its
+columns, and the dimension of the kernels keeps it nearby. The two equations for `P` hold
+for the pseudoinverse of `C t`. Compressing the rows by `Qᴴ P` leaves every kernel near `t`
+and gives a constraint of full row rank, whose derivative pairs with `C t` in the same way. -/
+theorem restricted_det_constant_rank (A : ℝ → Matrix n n ℂ) (C : ℝ → Matrix m n ℂ)
+    (Z : ℝ → Matrix n k ℂ) (Q : Matrix n r ℂ) (P : Matrix n m ℂ) (dA : Matrix n n ℂ)
+    (dC : Matrix m n ℂ) (t bar : ℝ) (e : n ≃ r ⊕ k) (hA : HasMatrixDerivAt A dA t)
+    (hC : HasMatrixDerivAt C dC t) (hZ : ∀ u, (Z u)ᴴ * Z u = 1) (hCZ : ∀ u, C u * Z u = 0)
+    (hAt : (A t).IsHermitian) (hQ : Qᴴ * Q = 1) (hPC : P * C t = Q * Qᴴ)
+    (hP : P * C t * P = P) (hreg : IsUnit ((Z t)ᴴ * A t * Z t).det) :
+    let X := restrictedInverse (A t) (Z t)
+    HasDerivAt (fun u ↦ bar * Real.log ‖((Z u)ᴴ * A u * Z u).det‖)
+      (bar * ((X * dA).trace.re - 2 * (dC * (X * (A t * P))).trace.re)) t := by
+  intro X
+  have hrow : Qᴴ * P * C t = Qᴴ := by
+    rw [Matrix.mul_assoc, hPC, ← Matrix.mul_assoc, hQ, Matrix.one_mul]
+  have hD : HasMatrixDerivAt (fun u ↦ Qᴴ * P * C u) (Qᴴ * P * dC) t := by
+    have h := deriv_mul (A := fun _ ↦ Qᴴ * P) (E := 0) (fun i j ↦ hasDerivAt_const t _) hC
+    simpa only [Matrix.zero_mul, zero_add] using h
+  have hgram : Qᴴ * P * C t * (Qᴴ * P * C t)ᴴ = 1 := by
+    rw [hrow, conjTranspose_conjTranspose, hQ]
+  have h := restricted_det_differential A (fun u ↦ Qᴴ * P * C u) Z dA (Qᴴ * P * dC) t bar e hA
+    hD hZ (fun u ↦ by rw [Matrix.mul_assoc, hCZ, Matrix.mul_zero]) hAt
+    (by rw [hgram, det_one]; exact isUnit_one) hreg
+  simp only [hgram, inv_one, Matrix.mul_one] at h
+  simp only [hrow, conjTranspose_conjTranspose] at h
+  have htrace : (Qᴴ * P * dC * (X * (A t * Q))).trace = (dC * (X * (A t * P))).trace := by
+    calc
+      _ = (Qᴴ * (P * dC * (X * (A t * Q)))).trace := by simp only [Matrix.mul_assoc]
+      _ = (P * (dC * (X * (A t * (Q * Qᴴ))))).trace := by
+        rw [trace_mul_comm]
+        simp only [Matrix.mul_assoc]
+      _ = (dC * (X * (A t * (Q * Qᴴ * P)))).trace := by
+        rw [trace_mul_comm]
+        simp only [Matrix.mul_assoc]
+      _ = _ := by rw [← hPC, hP]
+  rwa [htrace] at h
 
 end Derivative
 

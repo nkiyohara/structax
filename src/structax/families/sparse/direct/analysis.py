@@ -10,6 +10,7 @@ from typing import ClassVar
 
 from .... import kernels as k
 from ....backends import canonical_dtype, working_dtype
+from ....calculus.symmetry import entries_match, stored_pairs
 from ....errors import Unsupported
 from ....fields import static
 from ....kernels.declare import inexact
@@ -163,6 +164,21 @@ class StaticSparse(Leaf):
 @stored_frobenius_parts.register
 def _coalesced_frobenius_parts(op: StaticSparse):
     return (stored_values(op, dtype=working_precision(op)),)
+
+
+@stored_pairs.register
+def _static_sparse_pairs(op: StaticSparse):
+    values = k.concatenate((stored_values(op), k.zeros((1,), dtype=op.dtype, like=op.values)))
+    missing = len(op.rows)
+    position = {pair: i for i, pair in enumerate(zip(op.rows, op.cols, strict=True))}
+
+    def entries(pairs):
+        return k.gather(values, _indices(tuple(position.get(p, missing) for p in pairs), values))
+
+    roots = k.sqrt(k.abs(entries((i, i) for i in range(int(op.shape[0])))))
+    scale = k.gather(roots, _indices(op.rows, roots)) * k.gather(roots, _indices(op.cols, roots))
+    mirrors = entries(zip(op.cols, op.rows, strict=True))
+    return entries_match(values[:missing], mirrors, scale, op.shape[0])
 
 
 def static_sparse(

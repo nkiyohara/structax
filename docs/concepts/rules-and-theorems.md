@@ -1,9 +1,9 @@
 # Rules and theorems
 
-Structax has 980 default rules. The 6 automatic
+Structax has 983 default rules. The 6 automatic
 preconditioner proposals are numerical heuristics. The remaining rules cite
-Lean 4 theorems. Of these, 966 cite one of the
-723 theorems in the Structax library under `lean/`, and 8 cite
+Lean 4 theorems. Of these, 969 cite one of the
+726 theorems in the Structax library under `lean/`, and 8 cite
 Mathlib directly. These are reference counts. A lemma may assume the
 property the implementation needs. The library has no `sorry` and
 no new axioms. See
@@ -17,7 +17,7 @@ This page is generated from `structax.default_rules` and the Lean library.
 | `preconditioner` | 6 | Proposes an approximation whose inverse must have an exact plan |
 | `rewrite` | 31 | Offers an equal expression to choose from |
 | `factorization` | 122 | Computes an equal operator of a named form |
-| `reduction` | 468 | Answers a query from smaller queries |
+| `reduction` | 471 | Answers a query from smaller queries |
 | `fact` | 143 | Infers a property |
 | `derivative` | 98 | Gives the cotangent of a query |
 | `tangent` | 95 | Gives the tangent of a query |
@@ -41,7 +41,7 @@ This page is generated from `structax.default_rules` and the Lean library.
 | `Structax.ClosureIdentities` | 7 |
 | `Structax.CompatibleQZ` | 10 |
 | `Structax.ConditionNumber` | 6 |
-| `Structax.Constrained` | 16 |
+| `Structax.Constrained` | 19 |
 | `Structax.ControlGramians` | 3 |
 | `Structax.Dense` | 9 |
 | `Structax.Derivatives` | 26 |
@@ -364,8 +364,11 @@ This page is generated from `structax.default_rules` and the Lean library.
 | Rule | Kind | Statement | Lean theorem |
 |---|---|---|---|
 | `logabsdet_bordered_semidefinite` | reduction | log \|det [[A, Cᴴ], [C, 0]]\| = log det(Zᴴ A Z) + log det(C Cᴴ). | `Structax.Constrained.bordered_det` |
+| `logabsdet_bordered_update` | reduction | det [[A, B], [C, D]] = det G · det((D ⊕ I) − V G⁻¹ U) for U = [B, E], V = [C; Eᴴ] and G = A + E Eᴴ. | `Structax.Constrained.anchored_det` |
 | `slogdet_bordered_semidefinite` | reduction | det [[A, Cᴴ], [C, 0]] = (−1)ʳ det(Zᴴ A Z) det(C Cᴴ) for C with r rows. | `Structax.Constrained.bordered_det` |
+| `slogdet_bordered_update` | reduction | det [[A, B], [C, D]] = det G · det((D ⊕ I) − V G⁻¹ U) for U = [B, E], V = [C; Eᴴ] and G = A + E Eᴴ, where det G > 0. | `Structax.Constrained.anchored_det` |
 | `solve_bordered_semidefinite` | reduction | For [[A, Cᴴ], [C, 0]] [x; λ] = [b; d], x minimizes ½ xᴴ A x − Re bᴴ x over C x = d, and then λ = C⁺ᴴ (b − A x). | `Structax.Constrained.bordered_solution` |
+| `solve_bordered_update` | reduction | For [[A, B], [C, D]] [x; y] = [b; d] with U = [B, E], V = [C; Eᴴ] and G = A + E Eᴴ, solve ((D ⊕ I) − V G⁻¹ U) [y; w] = [d; 0] − V G⁻¹ b and x = G⁻¹ (b − U [y; w]). | `Structax.Constrained.anchored_solution` |
 
 ## `structax.families.block.roots`
 
@@ -1335,7 +1338,7 @@ This page is generated from `structax.default_rules` and the Lean library.
 | Rule | Kind | Statement | Lean theorem |
 |---|---|---|---|
 | `constrained_solve_pullback` | derivative | One adjoint solve of the same bordered system gives the cotangents b̄ = X x̄ and d̄ = C⁺ᴴ (x̄ − A b̄), which pair with the variations of the two block rows. | `Structax.Constrained.sensitivity` |
-| `restricted_logdet_pullback` | derivative | d log det(Zᴴ A Z) = Re tr(X dA) − 2 Re tr(dC X A C⁺), with the moving kernel of C in the second term. | `Structax.Constrained.restricted_det_differential` |
+| `restricted_logdet_pullback` | derivative | d log det(Zᴴ A Z) = Re tr(X dA) − 2 Re tr(dC X A C⁺), with the moving kernel of C in the second term. | `Structax.Constrained.restricted_det_constant_rank` |
 | `definite_restricted_shift` | fact | P A P + γ (I − P) is positive definite when A is positive semidefinite and the constraint removes its whole null space. | `Structax.Constrained.definite_shift` |
 | `hermitian_restricted_shift` | fact | P A P + γ (I − P) is Hermitian when A is. | `Structax.Constrained.hermitian_shift` |
 | `hermitian_restriction` | fact | Z (Zᴴ A Z)⁻¹ Zᴴ is Hermitian when A is. | `Structax.Constrained.hermitian_restriction` |
@@ -1352,7 +1355,7 @@ This page is generated from `structax.default_rules` and the Lean library.
 | `restricted_trace_grounded` | reduction | tr(X B) = tr(G⁻¹ B) − tr(S⁻¹ Tᴴ B T) + tr(H⁻¹ Yᴴ B Y). | `Structax.Constrained.grounded_trace` |
 | `restricted_trace_projected` | reduction | tr(X B) = Σ (P vᵢ)ᴴ B (P vᵢ) / λᵢ for the eigenpairs of P A P + γ Q Qᴴ. | `Structax.Constrained.shifted_inverse` |
 | `constrained_solve_tangent` | tangent | Differentiate both block rows: A dx + Cᴴ dλ = db − dA x − dCᴴ λ and C dx = dd − dC x. | `Structax.Constrained.sensitivity` |
-| `restricted_logdet_tangent` | tangent | d log det(Zᴴ A Z) = Re tr(X dA) − 2 Re tr(dC X A C⁺), with the moving kernel of C in the second term. | `Structax.Constrained.restricted_det_differential` |
+| `restricted_logdet_tangent` | tangent | d log det(Zᴴ A Z) = Re tr(X dA) − 2 Re tr(dC X A C⁺), with the moving kernel of C in the second term. | `Structax.Constrained.restricted_det_constant_rank` |
 
 ## `structax.generic.factorizations`
 

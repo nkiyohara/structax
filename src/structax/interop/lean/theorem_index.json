@@ -1,7 +1,7 @@
 {
   "mathlib_revision": "fc4f59e577feb1a4956671bc04ac18aaaf8cd842",
   "schema": "structax.lean.theorems",
-  "source_sha256": "c8528522663036284fe1b55bb085f30069957f4948f7d3b2625fe48e8a151f4f",
+  "source_sha256": "dcc9eff08dbafd3c9ea9dab699aa7890b40a673698c35b218e8b644f19827034",
   "theorems": [
     "Structax.Algebra.diagonal_symmetric",
     "Structax.Algebra.factored_properties",
@@ -210,6 +210,8 @@
     "Structax.ConditionNumber.cond_lower_bound_one",
     "Structax.ConditionNumber.cond_spectral",
     "Structax.ConditionNumber.cond_unitary_eq_one",
+    "Structax.Constrained.anchored_det",
+    "Structax.Constrained.anchored_solution",
     "Structax.Constrained.bordered_det",
     "Structax.Constrained.bordered_solution",
     "Structax.Constrained.definite_shift",
@@ -220,6 +222,7 @@
     "Structax.Constrained.grounded_trace",
     "Structax.Constrained.hermitian_restriction",
     "Structax.Constrained.hermitian_shift",
+    "Structax.Constrained.restricted_det_constant_rank",
     "Structax.Constrained.restricted_det_differential",
     "Structax.Constrained.selected_trace",
     "Structax.Constrained.semidefinite_restriction",

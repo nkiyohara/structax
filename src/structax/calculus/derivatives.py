@@ -124,6 +124,9 @@ def operator_variation(fixed, varied, rhs):
         fixed = fixed.operator
     if type(varied).action_variation is not Operator.action_variation:
         if type(fixed) is not type(varied):
+            if not has_nested_action(varied):
+                # (dA) x needs no saved form of A, such as the factors of an assembled grid.
+                return _apply(varied, rhs, columns=True)
             raise Unsupported("A nested variation requires the original operand structure")
         return fixed.action_variation(
             rhs, apply_operand=_apply, vary_operand=operator_variation, storage_tangent=varied

@@ -565,15 +565,17 @@ multiply to $n$, so `volume` is $\log n$, and its derivative is $(n - 1) / \tau$
 direction that the constraint does not remove is reported instead of regularized.
 
 * The number of rows of $C$ is its promised rank. Pass `rank=r` for redundant rows.
-  Values `d` outside the range of $C$ and an $A$ that is indefinite on $\ker C$ answer
-  `VIOLATED`.
+  Values `d` outside the range of $C$, an $A$ that is indefinite on $\ker C$ and stored
+  entries of $A$ that differ from their conjugates answer `VIOLATED`.
 * With `stx.positive_semidefinite`, banded, sparse and block-diagonal operators keep
   their structure, and Kronecker products and sums use their factors. With only
   `stx.hermitian`, the dense matrix is formed within `max_dense_entries`.
 * `method=stx.CG()`, `stx.MINRES()` or `stx.GMRES()` only applies $A$. That $A$ is
   positive definite on $\ker C$ is then a promise.
 * `stx.solve` and `stx.slogdet` of `stx.block([[A, C.H], [C, None]])` use the same rules
-  when $A$ is declared positive semidefinite.
+  when $A$ is declared positive semidefinite. Write the zero block as `None`. A stored
+  block there can have any values, and $A$ is then eliminated without assuming that it is
+  invertible.
 * First derivatives in $A$, $C$, $b$ and $d$ hold the rank of $C$ fixed. Second
   derivatives raise `stx.Unsupported`. The gradient of `restricted_logdet` in the
   entries of a sparse $A$ applies one solve for each column.

@@ -291,6 +291,15 @@ def failing_case(name):
         a = a - np.diag([3.0, 0, 0, 0, 0, 0])
     elif name == "not Hermitian":
         a = a + np.triu(np.ones((n, n)), 3)
+    elif name == "null direction that the constraint never sees":
+        a = np.diag([1.0, 2, 2, 1, 1, 1])
+        a[1, 2] = a[2, 1] = 2
+        c = np.eye(1, n)
+    elif name == "skew behind a large entry":
+        a[0, 0], a[2, 3] = 1e14, a[2, 3] + 0.4
+    elif name == "square constraint of lower rank":
+        c = np.eye(n)
+        c[5] = c[0] + c[1]
     elif name == "zero matrix":
         a = 0 * a
     elif name == "nan matrix":
@@ -312,6 +321,9 @@ def failing_case(name):
         ("incompatible values", {Status.VIOLATED}),
         ("indefinite on the kernel", {Status.VIOLATED}),
         ("not Hermitian", {Status.VIOLATED}),
+        ("null direction that the constraint never sees", {Status.UNRESOLVED, Status.VIOLATED}),
+        ("skew behind a large entry", {Status.VIOLATED}),
+        ("square constraint of lower rank", {Status.UNRESOLVED, Status.VIOLATED}),
         ("zero matrix", {Status.UNRESOLVED, Status.VIOLATED}),
         ("nan matrix", {Status.UNRESOLVED}),
         ("nan constraint", {Status.UNRESOLVED}),
@@ -350,6 +362,225 @@ def test_failures_mask_values_and_derivatives(autodiff_backend, name, status, ki
             tangent = torch.func.jvp(total, points, tuple(map(torch.ones_like, points)))[1]
         for part in (*gradient, tangent):
             assert np.isnan(to_host_array(part)).all()
+
+
+def stored(entries, kind, name):
+    """One matrix in several stored forms, each promised to have the property `kind`."""
+    rows, columns = np.nonzero(entries + entries.T)
+    pattern, n = (tuple(map(int, rows)), tuple(map(int, columns))), len(entries)
+    bands = tuple(jnp.asarray(np.diag(entries, k)) for k in (0, 1, -1))
+    if name == "dense":
+        return stx.dense(jnp.asarray(entries), kind)
+    if name == "banded":
+        return stx.banded(bands, (0, 1, -1), kind)
+    if name == "sparse":
+        return stx.sparsity.static_sparse(
+            jnp.asarray(entries[rows, columns]), *pattern, (n, n), kind
+        )
+    half = jnp.asarray(entries / 2)
+    if name == "dense sum":
+        return stx.assume(stx.dense(half) + stx.dense(half), kind)
+    if name == "banded sum":
+        halves = stx.banded(tuple(b / 2 for b in bands), (0, 1, -1))
+        shifted = stx.banded((bands[0] / 2 - 1, *(b / 2 for b in bands[1:])), (0, 1, -1))
+        return stx.assume(halves + shifted + stx.identity(n), kind)
+    if name == "sparse sum":
+        rest = entries - np.eye(n)
+        values = jnp.asarray(rest[rows, columns])
+        sparse = stx.sparsity.static_sparse(values, *pattern, (n, n))
+        return stx.assume(sparse + stx.diag(jnp.ones(n, entries.dtype)), kind)
+    return stx.assume(stx.kron(stx.identity(1), stx.dense(jnp.asarray(entries))), kind)
+
+
+STORED = ["dense", "banded", "sparse", "dense sum", "banded sum", "sparse sum", "kronecker"]
+DTYPES = [np.float32, np.float64, np.complex64, np.complex128]
+
+
+def assert_every_derivative_fails(value, points, *, jit):
+    """Both modes have to mask every input of a failed query, eager and compiled."""
+    wrap = jax.jit if jit else lambda f: f
+    for i in range(len(points)):
+
+        def partial(x, i=i):
+            return value(*points[:i], x, *points[i + 1 :])
+
+        gradient = wrap(jax.grad(partial))(points[i])
+        tangent = wrap(lambda x, f=partial: jax.jvp(f, (x,), (jnp.ones_like(x),))[1])(points[i])
+        assert np.isnan(np.asarray(gradient)).all(), i
+        assert np.isnan(np.asarray(tangent)), i
+
+
+def failed_total(queries, verify, limits=stx.Limits(max_dense_entries=100)):  # noqa: B008
+    """The sum of the real parts of failed answers, as a function to differentiate."""
+    values = stx.compute(queries, errors="nan", verify_residuals=verify, limits=limits)
+    return sum(jnp.sum(jnp.real(v)) for v in jax.tree.leaves(values))
+
+
+def statuses(queries, verify, limits=stx.Limits(max_dense_entries=100)):  # noqa: B008
+    answers = stx.results(queries, verify_residuals=verify, limits=limits)
+    for answer in answers:
+        failed = np.broadcast_to(np.asarray(answer.status) != Status.OK, answer.status.shape)
+        for part in jax.tree.leaves(answer.value):
+            assert (np.isnan(np.asarray(part)) == failed).all() or not failed.all()
+    return [np.asarray(answer.status).tolist() for answer in answers]
+
+
+@pytest.mark.parametrize("verify", [True, False])
+@pytest.mark.parametrize("dtype", DTYPES)
+@pytest.mark.parametrize("name", STORED)
+def test_null_vector_inside_the_kernel_is_never_a_rounded_pivot(name, dtype, verify):
+    """A pivot of [[2, 2], [2, 2]] rounds to a positive number, and A + E Eᴴ is as singular
+    as A when the null vector vanishes on range(Cᴴ)."""
+    entries = np.array([[1, 0, 0], [0, 2, 2], [0, 2, 2]], dtype)
+    c, b = stx.dense(jnp.eye(1, 3, dtype=dtype)), jnp.asarray(np.eye(3, dtype=dtype)[2])
+
+    def queries(entries, kind=PSD):
+        a = stored(entries, kind, name)
+        return stx.constrained_solve(a, b, constraints=c), stx.restricted_logdet(a, constraints=c)
+
+    bad = {Status.UNRESOLVED, Status.VIOLATED}
+    for kind in (PSD, stx.hermitian):
+        assert set(statuses(queries(entries, kind), verify)) <= bad
+        # A direction that A resolves is not confused with a null vector.
+        good = entries + np.diag([0, 0, 0.25]).astype(dtype)
+        assert statuses(queries(good, kind), verify) == [Status.OK, Status.OK]
+    lower = stx.block([[stored(entries, PSD, name), c.H], [c, None]])
+    rhs = jnp.ones(4, dtype)
+    border = stx.solve(lower, rhs), stx.slogdet(lower), stx.logabsdet(lower)
+    assert set(statuses(border, verify)) <= bad
+
+
+@pytest.mark.parametrize("jit", [False, True])
+@pytest.mark.parametrize("verify", [True, False])
+@pytest.mark.parametrize("dtype", [np.float32, np.float64])
+def test_null_vector_inside_the_kernel_has_no_derivative(dtype, verify, jit):
+    c, b = stx.dense(jnp.eye(1, 3, dtype=dtype)), jnp.asarray(np.eye(3, dtype=dtype)[2])
+
+    def value(main, off, b, name="point"):
+        a = stx.banded((main, off, off), (0, 1, -1), PSD)
+        if name == "volume":
+            return failed_total(stx.restricted_logdet(a, constraints=c), verify)
+        return failed_total(stx.constrained_solve(a, b, constraints=c), verify)
+
+    main, off = jnp.array([1, 2, 2], dtype), jnp.array([0, 2], dtype)
+    assert_every_derivative_fails(value, (main, off, b), jit=jit)
+    volume = functools.partial(value, b=b, name="volume")
+    assert_every_derivative_fails(lambda m, o: volume(m, o), (main, off), jit=jit)
+
+
+@pytest.mark.parametrize("verify", [True, False])
+@pytest.mark.parametrize("kind", [PSD, stx.hermitian], ids=["semidefinite", "hermitian"])
+@pytest.mark.parametrize("dtype", DTYPES)
+@pytest.mark.parametrize("name", STORED)
+def test_skew_part_is_found_next_to_a_large_entry(name, dtype, kind, verify):
+    """The skew entry 0.4 is below the rounding of the first diagonal entry, while the
+    eigenvalues on the kernel are above it."""
+    large = 3e5 if dtype in (np.float32, np.complex64) else 1e14
+    c, b = stx.dense(jnp.eye(1, 3, dtype=dtype)), jnp.asarray(np.eye(3, dtype=dtype)[2])
+
+    def queries(entries):
+        a = stored(entries.astype(dtype), kind, name)
+        return stx.constrained_solve(a, b, constraints=c), stx.restricted_logdet(a, constraints=c)
+
+    phase = 1j if np.issubdtype(dtype, np.complexfloating) else 1
+    good = np.array([[large, 0, 0], [0, 2, 0.4 * phase], [0, 0.4 * np.conj(phase), 3]])
+    assert statuses(queries(good), verify) == [Status.OK, Status.OK]
+    for position, change in (((2, 1), 0.4), ((1, 2), 2.0)):
+        bad = good.copy()
+        bad[position] += change
+        assert statuses(queries(bad), verify) == [Status.VIOLATED, Status.VIOLATED]
+    if phase == 1j:
+        # A Hermitian matrix has a real diagonal.
+        bad = good + np.diag([0, 0.3j, 0])
+        assert statuses(queries(bad), verify) == [Status.VIOLATED, Status.VIOLATED]
+
+
+@pytest.mark.parametrize("verify", [True, False])
+def test_complex_diagonal_is_not_hermitian(verify):
+    c, b = stx.dense(jnp.eye(1, 3)), jnp.ones(3)
+    for kind in (PSD, stx.hermitian):
+        for change, expected in ((0, Status.OK), (0.4j, Status.VIOLATED)):
+            a = stx.assume(stx.diag(jnp.array([1e14, 2 + change, 3])), kind)
+            queries = (
+                stx.constrained_solve(a, b, constraints=c),
+                stx.restricted_logdet(a, constraints=c),
+            )
+            assert statuses(queries, verify) == [expected, expected]
+
+
+@pytest.mark.parametrize("jit", [False, True])
+@pytest.mark.parametrize("verify", [True, False])
+@pytest.mark.parametrize("name", ["dense", "banded"])
+def test_skew_part_has_no_derivative(name, verify, jit):
+    c, b = stx.dense(jnp.eye(1, 3)), jnp.ones(3)
+
+    def value(main, upper, lower):
+        if name == "banded":
+            a = stx.banded((main, upper, lower), (0, 1, -1), PSD)
+        else:
+            a = stx.dense(jnp.diag(main) + jnp.diag(upper, 1) + jnp.diag(lower, -1), PSD)
+        return failed_total(
+            (stx.constrained_solve(a, b, constraints=c), stx.restricted_logdet(a, constraints=c)),
+            verify,
+        )
+
+    point = jnp.array([1e14, 2.0, 3.0]), jnp.array([0.0, 0.4]), jnp.array([0.0, 0.0])
+    assert_every_derivative_fails(value, point, jit=jit)
+
+
+@pytest.mark.parametrize("verify", [True, False])
+@pytest.mark.parametrize("kind", [PSD, stx.hermitian], ids=["semidefinite", "hermitian"])
+@pytest.mark.parametrize("dtype", DTYPES)
+def test_incompatible_values_are_found_next_to_a_large_load(dtype, kind, verify):
+    """C C⁺ d = d does not depend on b, whose solution has rounding far above d."""
+    load = 2.0**30 if dtype in (np.float32, np.complex64) else 2.0**60
+    c = stx.dense(jnp.asarray(np.eye(3, dtype=dtype)[[0, 0]]))
+    b = jnp.asarray(load * np.eye(3, dtype=dtype)[:, [1, 1, 2]])
+    d = jnp.asarray(np.array([[1, 1, 2], [-1, 1, 2]], dtype))
+    a = stx.dense(jnp.eye(3, dtype=dtype), kind)
+    query = stx.constrained_solve(a, b, constraints=c, values=d, rank=1)
+    answer = stx.results(query, verify_residuals=verify)
+    assert np.asarray(answer.status).tolist() == [Status.VIOLATED, Status.OK, Status.OK]
+    assert np.isnan(np.asarray(answer.value)[:, 0]).all()
+    exact = np.asarray(b) + np.outer([1, 0, 0], [0, 1, 2])
+    np.testing.assert_allclose(np.asarray(answer.value)[:, 1:], exact[:, 1:], rtol=1e-6)
+
+
+@pytest.mark.parametrize("jit", [False, True])
+@pytest.mark.parametrize("verify", [True, False])
+@pytest.mark.parametrize("dtype", [np.float32, np.float64])
+def test_incompatible_values_have_no_derivative(dtype, verify, jit):
+    load = 2.0**30 if dtype == np.float32 else 2.0**60
+
+    def value(a, c, b, d):
+        a = stx.dense(a, PSD)
+        query = stx.constrained_solve(a, b, constraints=stx.dense(c), values=d, rank=1)
+        return failed_total(query, verify)
+
+    eye = jnp.eye(3, dtype=dtype)
+    point = eye, eye[jnp.array([0, 0])], load * eye[1], jnp.array([1, -1], dtype)
+    assert_every_derivative_fails(value, point, jit=jit)
+
+
+@pytest.mark.parametrize("jit", [False, True])
+@pytest.mark.parametrize("verify", [True, False])
+@pytest.mark.parametrize("dtype", DTYPES)
+def test_failed_rank_of_a_square_constraint_masks_the_constant_volume(dtype, verify, jit):
+    """The volume on an empty kernel is constant, and its gradient is zero only if the
+    constraint has the rank that makes the kernel empty."""
+    a = jnp.asarray(chain(3).astype(dtype))
+    good = jnp.asarray(np.array([[1, 0, 0], [0, 1, 0], [1, 1, 1]], dtype))
+
+    def volume(a, c):
+        query = stx.restricted_logdet(stx.dense(a, PSD), constraints=stx.dense(c), rank=3)
+        return failed_total(query, verify)
+
+    wrap = jax.jit if jit else lambda f: f
+    for c, check in ((good, lambda g: (g == 0).all()), (good.at[2, 2].set(0), np.isnan)):
+        gradient = wrap(jax.grad(volume, argnums=(0, 1)))(a, c)
+        tangent = wrap(lambda a, c: jax.jvp(volume, (a, c), (a, c))[1])(a, c)
+        for part in (volume(a, c), *gradient, tangent):
+            assert np.all(check(np.asarray(part)))
 
 
 @pytest.mark.parametrize("kind", [PSD, stx.hermitian], ids=["semidefinite", "hermitian"])
@@ -521,6 +752,31 @@ def test_gradient_of_a_long_chain_does_not_visit_every_column():
     np.testing.assert_allclose(jax.jvp(volume, (2.0,), (1.0,))[1], (n - 1) / 2, rtol=1e-9)
 
 
+@pytest.mark.parametrize("complex_", [False, True])
+def test_redundant_constraint_meets_the_premises_of_the_cited_theorem(complex_):
+    """C Cᴴ of a redundant constraint is singular, so a theorem for full row rank does not
+    apply. The cited one takes a basis Q of the row space and P = C⁺ instead."""
+    (a, c, _, _), (da, dc, _, _), _ = derivative_problem(complex_, True)
+    names = {rule.name: rule.proof for rule in stx.default_rules}
+    for rule in ("restricted_logdet_tangent", "restricted_logdet_pullback"):
+        assert names[rule] == "Structax.Constrained.restricted_det_constant_rank"
+    assert np.linalg.matrix_rank(c @ c.conj().T) == 2 < len(c)
+    p, z = np.linalg.pinv(c, rcond=1e-10), kernel_basis(c)
+    q = np.linalg.svd(c)[2][:2].conj().T
+    np.testing.assert_allclose(q.conj().T @ q, np.eye(2), atol=1e-13)
+    np.testing.assert_allclose(p @ c, q @ q.conj().T, atol=1e-13)
+    np.testing.assert_allclose(p @ c @ p, p, atol=1e-13)
+    x = z @ np.linalg.inv(z.conj().T @ a @ z) @ z.conj().T
+    formula = np.trace(x @ da).real - 2 * np.trace(dc @ x @ a @ p).real
+
+    def volume(a, c):
+        query = stx.restricted_logdet(stx.dense(a, PSD), constraints=stx.dense(c), rank=2)
+        return stx.compute(query)
+
+    tangent = jax.jvp(volume, tuple(map(jnp.asarray, (a, c))), tuple(map(jnp.asarray, (da, dc))))
+    np.testing.assert_allclose(tangent[1], formula, rtol=1e-10)
+
+
 def test_volume_gradient_is_invariant_to_the_rows_of_the_constraint():
     point, _, _ = derivative_problem(False, False)
     a, c = map(jnp.asarray, point[:2])
@@ -673,3 +929,120 @@ def test_bordered_derivatives(rows, complex_):
     np.testing.assert_allclose([reverse, tangent], finite, rtol=1e-6)
     with pytest.raises(stx.Unsupported):
         jax.jvp(jax.grad(value), points, tuple(map(jnp.asarray, direction)))
+
+
+def corner_block(name, m, dtype):
+    """Blocks D that share one stored form, so that only their values tell them apart."""
+    d = np.zeros((m, m), dtype)
+    if name == "regular":
+        d = -np.eye(m, dtype=dtype)
+    elif name == "general":
+        d = np.arange(1.0, m * m + 1).reshape(m, m).astype(dtype)
+    return d
+
+
+@pytest.mark.parametrize("verify", [True, False])
+@pytest.mark.parametrize("dtype", DTYPES)
+@pytest.mark.parametrize("corner", ["zero", "regular", "general"])
+@pytest.mark.parametrize("name", ["dense", "banded", "sparse"])
+def test_stored_corner_does_not_make_a_singular_block_a_pivot(name, corner, dtype, verify):
+    """A is singular and D may be a stored zero, while the whole matrix is invertible."""
+    n, m = 5, 2
+    rng = np.random.default_rng(12)
+    c = normal(rng, (m, n), np.issubdtype(dtype, np.complexfloating)).astype(dtype)
+    d, b = corner_block(corner, m, dtype), rng.normal(size=(n + m, 2)).astype(dtype)
+    matrix = np.block([[chain(n), c.conj().T], [c, d]]).astype(np.complex128)
+    lower = stx.dense(jnp.asarray(c))
+    # The border may be one operator and its adjoint, or two separate arrays.
+    upper = lower.H if corner == "zero" else stx.dense(jnp.asarray(c.conj().T))
+    k = stx.block(
+        [[stored(chain(n).astype(dtype), PSD, name), upper], [lower, stx.dense(jnp.asarray(d))]]
+    )
+    queries = stx.solve(k, jnp.asarray(b)), stx.slogdet(k), stx.logabsdet(k)
+    solution, signed, magnitude = stx.results(
+        queries, verify_residuals=verify, limits=stx.Limits(max_dense_entries=n * 4 * m)
+    )
+    tolerance = 200 * np.finfo(dtype).eps * np.linalg.cond(matrix)
+    assert_ok_value(solution, np.linalg.solve(matrix, b), rtol=0, atol=tolerance)
+    sign, log = np.linalg.slogdet(matrix)
+    assert_close(signed.value, (sign, log), rtol=tolerance, atol=tolerance)
+    assert_ok_value(magnitude, log, rtol=tolerance, atol=tolerance)
+
+
+@pytest.mark.parametrize("complex_", [False, True])
+@pytest.mark.parametrize("verify", [True, False])
+def test_zero_corner_needs_no_limit_and_no_promise(complex_, verify):
+    c = np.ones((1, 3)) + (0.5j * np.arange(3) if complex_ else 0)
+    matrix = np.block([[chain(3), c.conj().T], [c, np.zeros((1, 1))]])
+    b, lower = np.array([1, 2, -3, 0.5]), stx.dense(jnp.asarray(c))
+    a = stx.dense(jnp.asarray(chain(3).astype(c.dtype)), PSD)
+    for corner in (None, stx.dense(jnp.zeros((1, 1))), stx.diag(jnp.zeros(1)), 0 * stx.identity(1)):
+        k = stx.block([[a, lower.H], [lower, corner]])
+        answer = stx.results(stx.solve(k, jnp.asarray(b)), verify_residuals=verify)
+        assert_ok_value(answer, np.linalg.solve(matrix, b), rtol=0, atol=1e-13)
+
+
+@pytest.mark.parametrize("verify", [True, False])
+@pytest.mark.parametrize("case", ["null vector", "dependent rows", "skew"])
+def test_singular_matrix_with_a_stored_corner_fails(case, verify):
+    a, c = np.diag([1.0, 2, 2]), np.eye(1, 3)
+    a[1, 2] = a[2, 1] = 2
+    if case == "dependent rows":
+        a, c = chain(3), np.ones((2, 3))
+    elif case == "skew":
+        a, c = np.array([[1e14, 0, 0], [0, 2, 0.4], [0, 0, 3]]), np.eye(1, 3)
+    lower, m = stx.dense(jnp.asarray(c)), len(c)
+
+    def queries(a, d):
+        k = stx.block([[stx.dense(a, PSD), lower.H], [lower, stx.dense(d)]])
+        return stx.solve(k, jnp.ones(3 + m)), stx.slogdet(k), stx.logabsdet(k)
+
+    # Without a limit the elimination is chosen. LU of the whole matrix has no promise to check.
+    limits, point = stx.Limits(), (jnp.asarray(a), jnp.zeros((m, m)))
+    bad = {Status.UNRESOLVED, Status.VIOLATED}
+    assert set(statuses(queries(*point), verify, limits)) <= bad
+
+    def value(a, d, i):
+        answer = queries(a, d)[i]
+        if i == 1:
+            # The sign is constant, so only the magnitude has a derivative.
+            return stx.compute(answer, errors="nan", verify_residuals=verify)[1]
+        return failed_total(answer, verify, limits)
+
+    for i in range(3):
+        for jit in (False, True):
+            assert_every_derivative_fails(functools.partial(value, i=i), point, jit=jit)
+
+
+@pytest.mark.parametrize("complex_", [False, True])
+@pytest.mark.parametrize("corner", ["stored", "none"])
+@pytest.mark.parametrize("limit", [None, 100], ids=["elimination", "whole matrix"])
+def test_derivatives_with_a_stored_corner(complex_, corner, limit):
+    rng = np.random.default_rng(13)
+    z = functools.partial(normal, rng, complex_=complex_)
+    point = chain(5) + 0 * z((5, 5)), z((2, 5)), 0 * z((2, 2)), z(7)
+    change = z((5, 5))
+    direction = change + change.conj().T, z((2, 5)), z((2, 2)) * (corner == "stored"), z(7)
+
+    def exact(step):
+        a, c, d, b = (p + step * v for p, v in zip(point, direction, strict=True))
+        k = np.block([[a, c.conj().T], [c, d]])
+        return np.sum(np.abs(np.linalg.solve(k, b)) ** 2) + np.linalg.slogdet(k)[1]
+
+    def value(a, c, d, b):
+        lower = stx.dense(c)
+        last = stx.dense(d) if corner == "stored" else None
+        k = stx.block([[stx.dense(a, PSD), lower.H], [lower, last]])
+        limits = stx.Limits(max_dense_entries=limit)
+        solution, (_, log) = stx.compute((stx.solve(k, b), stx.slogdet(k)), limits=limits)
+        return jnp.sum(jnp.abs(solution) ** 2) + log
+
+    finite = (exact(1e-6) - exact(-1e-6)) / 2e-6
+    points, changes = (tuple(map(jnp.asarray, v)) for v in (point, direction))
+    for wrap in (lambda f: f, jax.jit):
+        gradient = wrap(jax.grad(value, argnums=(0, 1, 2, 3)))(*points)
+        tangent = wrap(lambda p, v: jax.jvp(value, p, v)[1])(points, changes)
+        reverse = sum(
+            np.sum(np.asarray(g) * v).real for g, v in zip(gradient, direction, strict=True)
+        )
+        np.testing.assert_allclose([reverse, tangent], finite, rtol=1e-6)

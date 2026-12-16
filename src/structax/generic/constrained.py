@@ -24,9 +24,9 @@ from typing import Any, NamedTuple, cast
 
 from .. import checks, kernels
 from ..calculus.derivatives import has_nested_action, operator_variation, pair
+from ..calculus.grounded import anchor_at_coordinates
 from ..calculus.spectral import rank_mask, singular_parts
-from ..calculus.structured import combine_terms, homogeneous_leaf_sum
-from ..calculus.update_parts import lowrank_base, lowrank_choices
+from ..calculus.symmetry import hermitian_statuses
 from ..ir import ask, guard, require, verify_promise
 from ..ir.trace import current
 from ..methods import CG, GMRES, MINRES, Method, iteration_tolerance
@@ -44,7 +44,6 @@ from ..operators.restricted import RestrictedInverse, RestrictedShift
 from ..properties import (
     assume,
     hermitian,
-    invertible,
     positive_definite,
     positive_semidefinite,
 )
@@ -136,17 +135,6 @@ def apply_restricted_shift(a: RestrictedShift, vector):
     )
 
 
-def _coefficient_checks(a):
-    """A stored coefficient has to be finite and Hermitian. The eigenvalues of P A P do
-    not show a skew part, and a factorization reads one triangle."""
-    if not isinstance(a.coefficient, Dense):
-        return ()
-    entries = a.coefficient.matrix
-    finite = kernels.all(kernels.isfinite(entries))
-    matches = kernels.where(finite, checks.hermitian(entries), True)
-    return require(finite), verify_promise(hermitian, a.coefficient, matches)
-
-
 def _positive(values, floor):
     """OK above the floor, VIOLATED below its negative, and UNRESOLVED between them."""
     finite = kernels.all(kernels.isfinite(values))
@@ -169,7 +157,8 @@ def _shifted_spectrum(a, form):
     basis, spectrum = factored_forms.eigen.parts(form)
     values = kernels.real(ask(diagonal(spectrum)))
     floor = checks.pivot_tolerance(a.shape[0], values.dtype) * kernels.max(kernels.abs(values))
-    statuses = *_positive(values, floor), *_coefficient_checks(a)
+    # P A P was formed for its eigenvalues, which do not show a skew part of A.
+    statuses = *_positive(values, floor), *hermitian_statuses(a.coefficient, formed=True)
     return basis, guard(kernels.where(values > floor, values, 1), *statuses)
 
 
@@ -265,8 +254,12 @@ class _Grounded(NamedTuple):
     vectors: Array
 
 
-def _ground(a, ground, anchors, q, scale):
-    """Eliminate the r anchors E from G, then certify what is left of A on ker C."""
+def _ground(a, ground, anchors, q, scale, *statuses):
+    """Eliminate the r anchors E from G, then certify what is left of A on ker C.
+
+    H only decides this for a positive definite G. A null vector of A in ker C that E
+    misses leaves G singular and H equal to I, so `statuses` have to certify G itself.
+    """
     r = a.rank
     both = ask(solve(ground, kernels.concatenate((q, anchors), axis=1)), per_column=True)
     solved, anchored = both[:, :r], both[:, r:]
@@ -280,64 +273,8 @@ def _ground(a, ground, anchors, q, scale):
     # A backward error δ of G moves H by at most ‖Y‖² δ, and δ is about n ε ‖G‖.
     growth = scale * kernels.sum(kernels.sum_squares(correction))
     floor = checks.pivot_tolerance(a.shape[0], values.dtype) * (1 + growth)
-    statuses = *_positive(values, floor), *_coefficient_checks(a)
-    values = guard(kernels.where(values > floor, values, 1), *statuses)
+    values = guard(kernels.where(values > floor, values, 1), *_positive(values, floor), *statuses)
     return _Grounded(ground, q, solved, pivot, correction, values, vectors)
-
-
-def _independent_rows(y, count):
-    """Greedy pivots: each is the longest row of y after removing the earlier ones."""
-    rows = []
-    for _ in range(count):
-        lengths = kernels.sum_squares(y.T)
-        index = kernels.argsort(lengths)[-1:]
-        rows.append(index)
-        row, length = kernels.gather(y, index), kernels.gather(lengths, index)
-        along = kernels.matmul(y, row.conj().T) / kernels.where(length > 0, length, 1)
-        y = y - kernels.matmul(along, row)
-    return kernels.concatenate(tuple(rows))
-
-
-def _anchorable(a):
-    """A in a form whose sum with a few diagonal weights can be factorized.
-
-    A narrow product such as Dᴴ W D would be read as an update of those weights, which
-    are singular on their own. It is formed first, within the limits.
-    """
-    n = int(a.shape[0])
-    anchored = a + diag(kernels.zeros((n,), dtype=working_precision(a)))
-    if all(
-        invertible in properties_of(lowrank_base(anchored, c)) for _, c in lowrank_choices(anchored)
-    ):
-        return a
-    return dense(ask(dense_entries(a)))
-
-
-def _ground_diagonal(a, q):
-    """Anchor A at r coordinates, which keeps its band or sparsity pattern.
-
-    One step of inverse iteration from range(Cᴴ) exposes the null space of A, since no
-    null vector of A is orthogonal to range(Cᴴ) in a solvable problem. It only selects
-    coordinates, so its small shift never enters a value.
-    """
-    coefficient = _anchorable(a.coefficient)
-    n = int(a.shape[0])
-    # The largest diagonal entry of a positive semidefinite A is within a factor n of ‖A‖.
-    entries = kernels.abs(ask(diagonal(coefficient)))
-    scale = kernels.max(entries)
-    scale = kernels.where(scale > 0, scale, 1)
-    nudge = scale * checks.midpoint_tolerance(entries.dtype, rule="frechet")
-    ones = kernels.ones((n,), dtype=entries.dtype)
-    near = assume(coefficient + diag(nudge * ones), positive_definite)
-    index = _independent_rows(ask(solve(near, q)), a.rank)
-    weights = kernels.scatter_add(scale * ones[: a.rank], index, n=n)
-    ground = assume(coefficient + diag(weights), positive_definite)
-    if homogeneous_leaf_sum(ground):
-        # One band has a selected inverse, which the derivative of the determinant reads.
-        ground = combine_terms.body(ground)
-    eye = kernels.eye(n=a.rank, dtype=q.dtype)
-    anchors = kernels.scatter_add(kernels.sqrt(scale) * eye, index, n=n)
-    return _ground(a, ground, anchors, q, scale)
 
 
 def _ground_spectrum(a, form, q):
@@ -361,7 +298,15 @@ def _ground_spectrum(a, form, q):
     ground = assume(basis @ diag(lifted) @ basis.H, positive_definite)
     eye = kernels.eye(n=a.rank, dtype=q.dtype)
     anchors = _act(basis, kernels.scatter_add(kernels.sqrt(scale) * eye, index, n=n))
-    return _ground(a, ground, anchors, q, scale)
+    return _ground(
+        a,
+        ground,
+        anchors,
+        q,
+        scale,
+        require(kernels.all(lifted > floor)),
+        *hermitian_statuses(a.coefficient, formed=isinstance(basis, Dense)),
+    )
 
 
 def _constraint_form(a):
@@ -377,7 +322,12 @@ def _spectral_forms(a):
 
 def _grounded(a, forms):
     q = _row_space(a, forms[0])
-    return _ground_spectrum(a, forms[1], q) if len(forms) == 2 else _ground_diagonal(a, q)
+    if len(forms) == 2:
+        return _ground_spectrum(a, forms[1], q)
+    # A keeps its band or sparsity pattern. No null vector of A is orthogonal to
+    # range(Cᴴ) in a solvable problem, so Q selects the coordinates.
+    ground, anchors, scale, statuses = anchor_at_coordinates(a.coefficient, q)
+    return _ground(a, ground, anchors, q, scale, *statuses)
 
 
 def _grounded_forms(a):
@@ -498,7 +448,7 @@ def _solve_free(a, b, method):
 def _constrained_point(query):
     a, b, d = query.operator, query.vector, query.values
     if d is None:
-        x, image = _solve_free(a, b, query.method), None
+        x, offset, image = _solve_free(a, b, query.method), None, None
     else:
         offset = _act(_right_inverse(a), d)
         image = _act(a.coefficient, offset)
@@ -508,7 +458,8 @@ def _constrained_point(query):
     defect = _act(a.constraints, x)
     x = x + _act(_right_inverse(a), -defect if d is None else d - defect)
     return guard(
-        as_original(x, query.output_spec(frozenset())[1]), *_solution_checks(query, x, image)
+        as_original(x, query.output_spec(frozenset())[1]),
+        *_solution_checks(query, x, offset, image),
     )
 
 
@@ -537,11 +488,12 @@ def iterative_constrained_solution(query: ConstrainedSolve):
     return _constrained_point(query)
 
 
-def _solution_checks(query, x, image):
+def _solution_checks(query, x, offset, image):
     """Check both block rows of [[A, Cᴴ], [C, 0]] [x; λ] = [b; d] for each column.
 
     The first row holds for some λ exactly when b − A x has no component in ker C. The
-    values d have to lie in range(C), which a redundant constraint does not imply.
+    values d have to lie in range(C), which a redundant constraint does not imply. That
+    is decided by C C⁺ d = d alone, since a large b, and so a large x, would hide it.
     """
     a, b, d, method = query.operator, query.vector, query.values, query.method
     n, m = int(a.shape[0]), int(a.constraints.shape[0])
@@ -549,19 +501,13 @@ def _solution_checks(query, x, image):
     statuses = []
     bound = a.constraints.norm_bounds().lower
     if d is not None:
-        finite = kernels.all(kernels.isfinite(d), axis=0)
-        error = checks.backward_error(_act(a.constraints, x), x, d, bound)
-        redundant = m > a.rank
-        statuses.append(require(finite, per_column=True))
-        statuses.append(
-            require(
-                kernels.where(
-                    finite & kernels.all(kernels.isfinite(x), axis=0), error <= defect, True
-                ),
-                Status.VIOLATED if redundant else Status.UNRESOLVED,
-                per_column=True,
-            )
-        )
+        statuses.append(require(kernels.all(kernels.isfinite(d), axis=0), per_column=True))
+        failure = Status.VIOLATED if m > a.rank else Status.UNRESOLVED
+        for point in (offset, x):
+            error = checks.backward_error(_act(a.constraints, point), point, d, bound)
+            # A value that is not finite has failed an earlier check.
+            holds = kernels.where(kernels.isfinite(error), error <= defect, True)
+            statuses.append(require(holds, failure, per_column=True))
     if method is None and not current().verify_residuals:
         return statuses
     residual = _act(_projector(a), b - _act(a.coefficient, x))
@@ -631,17 +577,24 @@ def constrained_solve_pullback(query: ConstrainedSolve, value, cotangent, *, ori
 
 
 def _restricted_logdet_variation(a):
-    """The map (dA, dC) ↦ Re tr(X dA) − 2 Re tr(dC X A C⁺) at constant rank of C."""
+    """The map (dA, dC) ↦ Re tr(X dA) − 2 Re tr(dC X A C⁺) at constant rank of C.
+
+    `Constrained.restricted_det_differential` is the case of independent rows. Redundant
+    rows reduce to it, since Qᴴ C⁺ C has the kernel of C and full row rank for an
+    orthonormal basis Q of range(Cᴴ)."""
     n, m = int(a.shape[0]), int(a.constraints.shape[0])
     dtype = working_precision(a)
     inverse = RestrictedInverse(a.coefficient, a.constraints, a.rank)
     # X A C⁺ is the rate at which ker C turns into the directions that A couples to it.
-    coupling = None
-    if a.free:
-        lifted = _act(_right_inverse(a), kernels.eye(n=m, dtype=dtype))
-        coupling = _act(inverse, _act(a.coefficient, lifted))
+    lifted = _act(_right_inverse(a), kernels.eye(n=m, dtype=dtype))
+    coupling = _act(inverse, _act(a.coefficient, lifted))
 
     def coefficient_change(varied):
+        if not a.free:
+            # X = 0, so its pairing with dA C⁺ is the trace as well. This one carries the
+            # checks of C to every entry of the gradient.
+            image = operator_variation(a.coefficient, varied, lifted)
+            return kernels.sum(kernels.conj(_act(inverse, lifted)) * image)
         if not has_nested_action(varied):
             return ask(trace(inverse @ varied))
 
@@ -653,8 +606,6 @@ def _restricted_logdet_variation(a):
         return kernels.sum(kernels.map(entry, kernels.arange(n=n), count=n, column_loop=True))
 
     def variation(varied):
-        if coupling is None:
-            return kernels.zeros((), dtype=kernels.real(kernels.ones((), dtype=dtype)).dtype)
         turned = operator_variation(a.constraints, varied.constraints, coupling)
         change = coefficient_change(varied.coefficient) - 2 * kernels.sum(kernels.diagonal(turned))
         return kernels.real(change)
@@ -663,7 +614,7 @@ def _restricted_logdet_variation(a):
 
 
 @tangent(
-    RestrictedLogDet, proof="Structax.Constrained.restricted_det_differential", reference=_GMRF
+    RestrictedLogDet, proof="Structax.Constrained.restricted_det_constant_rank", reference=_GMRF
 )
 def restricted_logdet_tangent(query: RestrictedLogDet, value, d, *, original):
     """d log det(Zᴴ A Z) = Re tr(X dA) − 2 Re tr(dC X A C⁺), with the moving kernel of C
@@ -673,7 +624,7 @@ def restricted_logdet_tangent(query: RestrictedLogDet, value, d, *, original):
 
 
 @derivative(
-    RestrictedLogDet, proof="Structax.Constrained.restricted_det_differential", reference=_GMRF
+    RestrictedLogDet, proof="Structax.Constrained.restricted_det_constant_rank", reference=_GMRF
 )
 def restricted_logdet_pullback(query: RestrictedLogDet, value, cotangent, *, original):
     """d log det(Zᴴ A Z) = Re tr(X dA) − 2 Re tr(dC X A C⁺), with the moving kernel of C
