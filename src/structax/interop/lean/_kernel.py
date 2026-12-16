@@ -1,7 +1,7 @@
 """Bind local kernel contracts to a closed SSA graph by operand identity."""
 
 from dataclasses import dataclass
-from math import isnan
+from math import copysign, isnan
 
 import numpy as np
 
@@ -43,6 +43,22 @@ def _nan(ins: Instruction | None, dtype: object) -> bool:
     return type(value) is float and isnan(value) and _static(ins, {"dtype": dtype, "value": value})
 
 
+def _same_literal(x: object, y: object, dtype: object) -> bool:
+    """Both literals store the same bits in this floating dtype.
+
+    Sharing merges 2 and 2.0 of one floating dtype and keeps either spelling. Integer and
+    Boolean storage keep the exact comparison, since it also reads status codes.
+    """
+    if not (isinstance(dtype, np.dtype) and dtype.kind == "f"):
+        return False
+    if not (type(x) in (int, float) and type(y) in (int, float)):
+        return False
+    assert isinstance(x, (int, float)) and isinstance(y, (int, float))
+    if isnan(x) and isnan(y):
+        return True
+    return x == y and (x != 0 or copysign(1, x) == copysign(1, y))
+
+
 def _same_call(a: Instruction, b: Instruction) -> bool:
     if a.op != b.op or len(a.inputs) != len(b.inputs) or len(a.outputs) != len(b.outputs):
         return False
@@ -55,7 +71,7 @@ def _same_call(a: Instruction, b: Instruction) -> bool:
         return False
     other: dict[str, object] = dict(b.static)
     x, y = attrs.pop("value"), other.pop("value")
-    return _exact(attrs, other) and type(x) is float and type(y) is float and isnan(x) and isnan(y)
+    return _exact(attrs, other) and _same_literal(x, y, attrs["dtype"])
 
 
 class Graph:

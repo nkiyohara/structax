@@ -7,7 +7,7 @@ import numpy as np
 import structax as stx
 from structax.families.block_banded import BlockBidiagonal
 from structax.families.displacement import GKOFactor
-from structax.families.hierarchical import HSSULV, HODLRFactor
+from structax.families.hierarchical import HSSULV, HODLRFactor, HODLRWoodbury
 from structax.families.sparse.direct import SparseTriangular
 from structax.operators import Operator, Zero
 
@@ -109,6 +109,12 @@ def operator_cases():
         stx.structures.hodlr((matrix,), ()),
         hss_leaf,
         HODLRFactor((matrix,)),
+        HODLRWoodbury(
+            stx.structures.hodlr((matrix,), ()),
+            (matrix, np.arange(3, dtype=np.int32)),
+            np.array(1.0),
+            np.array(0.0),
+        ),
         HSSULV(
             hss_leaf,
             (),

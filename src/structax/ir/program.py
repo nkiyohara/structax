@@ -1,6 +1,6 @@
 """Values, instructions, regions and programs."""
 
-from collections.abc import Iterator
+from collections.abc import Iterable, Iterator
 from dataclasses import dataclass, field
 from typing import Any
 
@@ -267,7 +267,7 @@ class Program:
         return Work.sum(instruction.work for instruction in self.body)
 
 
-def instructions(body):
+def instructions(body: Iterable[Instruction]) -> Iterator[Instruction]:
     """Walk live instructions including regions and shared bodies at each call site."""
     for instruction in body:
         yield instruction
