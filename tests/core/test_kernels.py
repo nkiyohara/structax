@@ -685,8 +685,13 @@ def test_torch_complex_compiles_batches_and_differentiates(in_dims):
         mapped = torch.func.vmap(backend_of(values).kernels["complex"], in_dims=in_dims)
         expected = torch.complex(*torch.broadcast_tensors(*parts))
         assert torch.equal(mapped(*parts), expected)
-        compiled = torch.compile(mapped, backend="eager", fullgraph=True)
-        assert torch.equal(compiled(*parts), expected)
+        # All compiled vmaps on a worker share one Python code object and its cache limit.
+        torch._dynamo.reset()
+        try:
+            compiled = torch.compile(mapped, backend="eager", fullgraph=True)
+            assert torch.equal(compiled(*parts), expected)
+        finally:
+            torch._dynamo.reset()
         loss = torch.func.grad(lambda re, im: (mapped(re, im) * (2 - 3j)).real.sum(), (0, 1))
         for gradient, dim, weight in zip(loss(*parts), in_dims, (2.0, 3.0)):
             count = 1 if dim == 0 else 2
