@@ -1,26 +1,48 @@
 """Substitution with a saved band factorization, over the whole range of the precision.
 
 `banded_lu` scales a small band up, as A = 2^e A₀ with e ≤ 0, so that no product in the
-factors of A₀ is lost. Then A⁻¹ b = A₀⁻¹ (2^−e b). One large entry of 2^−e b can overflow
-when the solution does not, and one scale for the column would have to lose its small
-entries instead. The solve is linear, so such a column is split into groups of entries
-with scales of their own, and the solutions are added.
+factors of A₀ is lost. Then A⁻¹ b = A₀⁻¹ (2^−e b). The substitutions with L and U can still
+leave the range where the solution does not. Plain arithmetic is used for the columns where
+it cannot have lost a term, and the others carry an exponent with every entry.
 """
+
+from dataclasses import replace
 
 import numpy as np
 
 from ...backends import canonical_dtype
 from ...backends.operations import Operations
 from ...kernels import Kernels, composite_kernel
-from ...kernels import structured as structured_kernels
+from ...operators import BandedLU
+from .pivoted import solve_with_exponents
+
+
+def _substitute(ops, a, rhs):
+    """The result of each of the two substitutions with the factors of A."""
+    n, span, options = a.shape[0], a.lower + a.upper, {"orientation": a.orientation}
+
+    def with_lower(x):
+        options_lower = dict(options, lower=a.lower, upper=a.upper, unit_upper=True)
+        return ops.banded_lu_solve(a.factors, a.pivots, x, **options_lower) if a.lower else x
+
+    def with_upper(x):
+        steps = ops.astype(ops.arange(a.pivots, n=n), dtype=canonical_dtype(a.pivots))
+        return ops.banded_lu_solve(a.factors[: span + 1], steps, x, lower=0, upper=span, **options)
+
+    stages = with_lower, with_upper
+    first, second = stages if a.orientation in ("plain", "conjugate") else stages[::-1]
+    middle = first(rhs)
+    return middle, second(middle)
+
+
+def _flops(factors, pivots, scale, vector, exponent, *, lower, upper, **_):
+    # Columns that need exponents cost more, but they are rare.
+    return factors.shape[1] * (2 * lower + upper + 1) * vector.shape[1]
 
 
 @composite_kernel(
     result=lambda factors, pivots, scale, vector, exponent, **_: (vector.shape, vector.dtype),
-    # A column that stays in the range takes one substitution. The others are rare.
-    flops=lambda factors, pivots, scale, vector, exponent, **band: (
-        structured_kernels.banded_lu_solve.flops(factors, pivots, vector, **band)
-    ),
+    flops=_flops,
     depth=lambda factors, *_, **__: factors.shape[1],
     kernel_class="trsm",
 )
@@ -36,70 +58,53 @@ def scaled_band_solve(
     if not all(vector.shape):
         return vector
     ops, dtype = Operations(backend.kernels), canonical_dtype(vector)
-    precision, unused = np.finfo(dtype), -(2**20)
-    parts = (ops.real(vector), ops.imag(vector)) if dtype.kind == "c" else (vector,)
-    parts = ops.concatenate(tuple(part[None] for part in parts))
+    precision = np.finfo(dtype)
+    a = BandedLU(factors, pivots, lower, upper, orientation=orientation)
+    exponent = exponent - scale
 
-    def solve(*groups, common=0):
-        """2^common A⁻¹ b for each group of entries of b, substituted as 2^(shift − e) b."""
-        scaled = [ops.ldexp(entries, exponent - scale + shift) for entries, shift in groups]
-        scaled = ops.concatenate(tuple(scaled), axis=2)
-        rhs = scaled[0] if scaled.shape[0] == 1 else scaled[0] + 1j * scaled[1]
-        values = ops.banded_lu_solve(
-            factors, pivots, rhs, lower=lower, upper=upper, orientation=orientation
-        )
-        width = vector.shape[1]
-        return [
-            ops.ldexp(values[:, i * width : (i + 1) * width], common - shift)
-            for i, (_, shift) in enumerate(groups)
-        ]
+    def split(x):
+        parts = (ops.real(x), ops.imag(x)) if dtype.kind == "c" else (x,)
+        return ops.concatenate(tuple(part[None] for part in parts))
 
-    # The binary exponent of each entry at the scale of the factors.
-    _, size = ops.frexp(parts)
-    size = size + exponent - scale
-    finite = ops.isfinite(parts)
-    used = finite & (parts != 0)
-    tiny = used & (size <= precision.minexp)
-    (whole,) = solve((ops.where(tiny, 0, parts), 0))
-    in_range = ops.all(ops.isfinite(whole), axis=0)
+    def smallest(parts, axis=(0, 1)):
+        """The size of the smallest nonzero part in each column."""
+        size = ops.abs(parts)
+        return -ops.max(ops.where(size != 0, -size, -precision.max), axis=axis)
 
-    def grouped():
-        def largest(group):
-            return ops.max(ops.where(group, size, unused), axis=(0, 1))
+    def power(size):
+        return ops.frexp(size)[1]
 
-        # The scale of a group leaves room above it for an inverse as large as 1/ε. Large
-        # entries lose the fewest products at the scale of b, so that one comes first.
-        top = precision.maxexp
-        room = top - precision.nmant - 3
-        large = ~finite | (used & (size > room))
-        high, low = largest(finite & ~tiny), largest(tiny)
-        down = -ops.maximum(high - room, 0)
-        as_given = ops.maximum(down, scale - ops.maximum(high + scale - top, 0))
-        up = ops.where(high == unused, 0, ops.maximum(room - high, 0))
-        unit = ops.where(low == unused, 0, -low)
-        # Solutions that are near the bottom of the range are added above it.
-        common = -ops.maximum(-up, -unit)
-        big, lowered, rest, small = solve(
-            (ops.where(large, parts, 0), as_given),
-            (ops.where(large, parts, 0), down),
-            (ops.where(large | tiny, 0, parts), up),
-            (ops.where(tiny, parts, 0), unit),
-            common=common,
-        )
-        big = ops.where(ops.all(ops.isfinite(big), axis=0), big, lowered)
-        # Next to entries below the range, a larger scale also keeps more of the others.
-        raised = (low != unused) & (up > 0) & ops.all(ops.isfinite(rest), axis=0)
-        small = ops.where(ops.isfinite(small), small, 0)
-        return ops.where(
-            in_range & ~raised,
-            whole + ops.ldexp(small, -common),
-            ops.ldexp(big + rest + small, -common),
-        )
+    def substituted(x):
+        """The middle and the last result for x · 2^`exponent` in plain arithmetic."""
+        x = ops.ldexp(split(x), exponent)
+        return _substitute(ops, a, x[0] if x.shape[0] == 1 else x[0] + 1j * x[1])
 
-    again = ~ops.all(in_range) | ~ops.all(~tiny)
-    if backend.is_concrete(again):
-        return grouped() if again else whole
-    return backend.cond(again, grouped, lambda: whole)
+    given, scaled = split(vector), ops.ldexp(split(vector), exponent)
+    middle, value = substituted(vector)
+    middle, found, entries = split(middle), split(value), split(factors)
+    # A product inside the substitutions takes one factor from L or U, and the other from a
+    # column of b, of the middle result or of x. If all of them lie above the range by the
+    # width of the mantissa, so do the differences between them.
+    low = -ops.maximum(-smallest(scaled), ops.maximum(-smallest(middle), -smallest(found)))
+    weak = -ops.maximum(-power(smallest(entries, axis=None)), 0)
+    margin = power(low) + weak - (precision.minexp + precision.nmant + 2)
+    # A quotient by a large pivot can also be lost. It is then a zero after the stage with U.
+    quotients = found if orientation in ("plain", "conjugate") else middle
+    strong = ops.maximum(power(ops.max(ops.abs(entries))), 0)
+    kept = (margin > 0) & (ops.all(quotients != 0, axis=(0, 1)) | (margin > strong))
+    kept = kept & ops.all(ops.isfinite(value), axis=0)
+    kept = kept & ops.all((scaled != 0) | (given == 0), axis=(0, 1))
+
+    def carried():
+        fixed = backend.stop_gradient(vector)
+        factors = replace(a, factors=backend.stop_gradient(a.factors))
+        x = solve_with_exponents(factors, split(fixed), exponent)
+        # The solve is linear, so its derivative is the plain solve of a direction.
+        return ops.where(kept, value, x + substituted(vector - fixed)[1])
+
+    if backend.is_concrete(kept):
+        return value if bool(ops.all(kept)) else carried()
+    return backend.cond(~ops.all(kept), carried, lambda: value)
 
 
 KERNELS = Kernels(scaled_band_solve)

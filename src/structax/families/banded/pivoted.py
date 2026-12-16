@@ -30,6 +30,7 @@ import numpy as np
 
 from ... import kernels as k
 from ...backends import canonical_dtype
+from ...kernels.control import scan
 from ...kernels.scans import semiseparable_scan
 
 
@@ -209,6 +210,20 @@ class _Jets:
         exponent = exponent + k.astype(shift, dtype=self.dtype)
         return self.fixed(mantissa, exponent)
 
+    def ratio(self, x, pivot):
+        """x/p for a pivot p of shape (1, 1), without directions."""
+        c = self.count
+        if self.kinds == 1:
+            mantissa, exponent = x[:c] / pivot[:c], x[c:] - pivot[c:]
+        else:
+            # p̄ x/|p|², where the squares of both parts make one sum.
+            p, size = pivot[:c], pivot[c:]
+            x = self.product(k.concatenate((p[:1], -p[1:], size)), x)
+            square, size = self.sum((p * p)[None, :, 0], 2 * size[None, :, 0])
+            mantissa, exponent = x[:c] / square[:, None], x[c:] - size[:, None]
+        mantissa, shift = k.frexp(mantissa)
+        return k.concatenate((mantissa, exponent + k.astype(shift, dtype=self.dtype)))
+
     def quotient(self, base, numerator, row):
         """Solve q · pivot = numerator by degree, where `base` is q without the directions.
 
@@ -256,6 +271,66 @@ def band_residual(bands, x, vector):
         signed = [-q[j] if i == j == 1 else q[j] for j in order]
         terms.append((p[i] * _stack(signed), size_p[i] + _stack([size_q[j] for j in order])))
     return jets.sum(*(k.concatenate(part, axis=1) for part in zip(*terms, strict=True)))
+
+
+def solve_with_exponents(a, mantissa, exponent):
+    """The solutions of A x = `mantissa` · 2^`exponent`, for a `BandedLU` in any orientation.
+
+    The right-hand sides have shape (parts, rows, columns), with one part for real values and
+    two for complex ones. Every entry of the substitutions carries its own exponent, so an
+    entry of x only leaves the range if its value does. The exponent of `a` is not used.
+    """
+    n, lower = int(a.shape[0]), max(a.lower, 1)
+    jets = _Jets(0, a.dtype, 0)
+    upper, multipliers, swaps = _factor_rows(a, lower)
+    if a.orientation in ("conjugate", "adjoint"):
+        upper, multipliers = k.conj(upper), k.conj(multipliers)
+    mantissa, size = k.frexp(mantissa)
+    exponent = k.astype(size + exponent, dtype=jets.dtype)
+    rhs = k.moveaxis(k.concatenate((mantissa, exponent)), source=1, destination=0)
+
+    def window(rows):
+        shape = (rhs.shape[1], rows, rhs.shape[2])
+        return k.zeros(shape, dtype=jets.dtype, like=rhs)
+
+    def reduced(value, row, others):
+        return jets.subtract(value[:, None], jets.product(jets.constant(row[None]), others))
+
+    def substitute(rows, rhs, *, reverse):
+        def step(solved, inputs):
+            row, value = inputs
+            x = jets.ratio(reduced(value, row[1:], solved), jets.constant(row[None, :1]))
+            return k.concatenate((x, solved[:, :-1]), axis=1), x[:, 0]
+
+        return scan(step, window(rows.shape[1] - 1), (rows, rhs), reverse=reverse)[1]
+
+    def eliminate(active, inputs):
+        pivot, row, incoming = inputs
+        active = _swap_second_axis(active, pivot)
+        first, rest = active[:, :1], active[:, 1:]
+        rest = jets.subtract(rest, jets.product(jets.constant(row[:, None]), first))
+        return k.concatenate((rest, incoming[:, None]), axis=1), first[:, 0]
+
+    def undo(ahead, inputs):
+        pivot, row, value = inputs
+        block = k.concatenate((reduced(value, row, ahead), ahead), axis=1)
+        block = _swap_second_axis(block, pivot)
+        return block[:, :-1], block[:, -1]
+
+    if a.orientation in ("plain", "conjugate"):
+        stream = k.pad(rhs, after=lower + 1)
+        active = k.moveaxis(stream[: lower + 1], source=0, destination=1)
+        _, rhs = scan(eliminate, active, (swaps, multipliers, stream[lower + 1 :]))
+        x = substitute(upper, rhs, reverse=True)
+    else:
+        # Row i of Uᵀ holds U[i − d, i].
+        columns = (
+            k.pad(upper[: max(n - d, 0), d], before=min(d, n)) for d in range(upper.shape[1])
+        )
+        rhs = substitute(k.transpose(_stack(list(columns))), rhs, reverse=False)
+        front, x = scan(undo, window(lower), (swaps, multipliers, rhs), reverse=True)
+        x = k.concatenate((k.moveaxis(front, source=1, destination=0), x))[:n]
+    return jets.results(k.moveaxis(x, source=0, destination=1))[0]
 
 
 def _eliminate_directions(jets, upper, multipliers, swaps, directions):

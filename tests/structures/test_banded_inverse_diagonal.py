@@ -6,9 +6,11 @@ import numpy as np
 import pytest
 
 import structax as stx
+from structax.backends import by_name
 from structax.errors import PlanningError
 from structax.families.banded.direct import _pack
-from structax.families.banded.pivoted import inverse_norm
+from structax.families.banded.pivoted import inverse_norm, solve_with_exponents
+from structax.families.banded.substitution import scaled_band_solve
 from structax.ir.program import column_loops
 from structax.kernels import structured
 from structax.operators import BandedLU
@@ -1036,17 +1038,21 @@ def test_a_large_band_keeps_its_small_entries():
     np.testing.assert_array_equal(actual, [-(2.0**-120), 2.0**20])
 
 
-def lower_coupling(s, dtype, xp=jnp):
-    """s I + s² E₁₀ with b = (s², 0, 1/s), where A⁻¹ b = (s, −s², 1/s²)."""
-    entries = [s * s, 0], [s] * 3, [0, 0]
+def lower_coupling(s, dtype, xp=jnp, pivot=1):
+    """diag(s, `pivot` s, s) + s² E₁₀ with b = (s², 0, 1/s), where A⁻¹ b = (s, −s², 1/s²)
+    for pivot 1."""
+    entries = [s * s, 0], [s, pivot * s, s], [0, 0]
     bands = [xp.asarray(x, dtype=dtype) for x in entries]
-    exact = [s, -(s**2), s**-2]
+    exact = [s, -(s**2) / pivot, s**-2]
     return stx.banded(bands, (-1, 0, 1)), xp.asarray([s * s, 0, 1 / s], dtype=dtype), exact
 
 
 @pytest.mark.parametrize("verify_residuals", [False, True])
-@pytest.mark.parametrize("dtype, power", BELOW)
-def test_a_large_entry_of_a_side_keeps_a_product_of_the_small_ones(dtype, power, verify_residuals):
+@pytest.mark.parametrize("pivot", [1, 2.0**-10])
+@pytest.mark.parametrize("dtype, power", BELOW + LOWEST)
+def test_a_large_entry_of_a_side_keeps_a_product_of_the_small_ones(
+    dtype, power, pivot, verify_residuals
+):
     """The entry 1/s leaves no room for a scale that keeps the product s² · s² of the others."""
     options = {"limits": LIMITS, "verify_residuals": verify_residuals}
 
@@ -1054,7 +1060,7 @@ def test_a_large_entry_of_a_side_keeps_a_product_of_the_small_ones(dtype, power,
         answer = stx.results(stx.inv(a) @ b, **options)
         return answer.value, answer.status
 
-    a, b, exact = lower_coupling(2.0**power, dtype)
+    a, b, exact = lower_coupling(2.0**power, dtype, pivot=pivot)
     for run in (solved, jax.jit(solved)):
         value, status = run(b, a)
         assert status == 0
@@ -1154,6 +1160,208 @@ def test_a_large_real_part_keeps_a_small_imaginary_one(dtype, power):
     x = 3 * 2.0**top + 1j * s
     actual = stx.compute(stx.inv(stx.banded(bands, range(-2, 2))) @ b, limits=LIMITS)
     np.testing.assert_array_equal(actual, [x, x, -2 * s * x])
+
+
+@pytest.mark.parametrize("dtype, power", LOWEST)
+def test_a_mapped_side_keeps_a_product_beside_a_large_entry(dtype, power):
+    s = 2.0**power
+    a, b, exact = lower_coupling(s, dtype)
+
+    def derivatives(b):
+        def solution(b):
+            return stx.compute(stx.inv(a) @ b, limits=LIMITS)
+
+        value, tangent = jax.jvp(solution, (b,), (b,))
+        (weights,) = jax.vjp(solution, b)[1](jnp.asarray([0, 1, 0], dtype))
+        return value, tangent, jnp.sum(weights * b)
+
+    value, tangent, paired = jax.jit(jax.vmap(derivatives))(jnp.stack([b, jnp.zeros_like(b)]))
+    np.testing.assert_array_equal(value, [exact, [0, 0, 0]])
+    np.testing.assert_array_equal(tangent, [exact, [0, 0, 0]])
+    np.testing.assert_array_equal(paired, [-(s**2), 0])
+
+
+def ordinary_coupling(s, dtype, xp=jnp):
+    """Normal entries in A, its factors, b and x, but not in the product s · s/2 between."""
+    bands = [xp.asarray(x, dtype=dtype) for x in ([s / 2, 0], [0.5, 2.0**-12, 0.5], [0, 0])]
+    b = xp.asarray([s / 2, 0, 1], dtype=dtype)
+    return stx.banded(bands, (-1, 0, 1)), b, [s, -(2.0**11) * s**2, 2]
+
+
+@pytest.mark.parametrize("verify_residuals", [False, True])
+@pytest.mark.parametrize("dtype, power", LOWEST)
+def test_a_lost_product_inside_an_ordinary_solve_is_found(dtype, power, verify_residuals):
+    options = {"limits": LIMITS, "verify_residuals": verify_residuals}
+    a, b, exact = ordinary_coupling(2.0**power, dtype)
+
+    def solved(b):
+        return stx.compute(stx.inv(a) @ b, **options)
+
+    for run in (solved, jax.jit(solved)):
+        np.testing.assert_array_equal(run(b), exact)
+
+
+@pytest.mark.parametrize("verify_residuals", [False, True])
+def test_an_ordinary_entry_between_large_and_small_ones_is_kept(verify_residuals):
+    p, h = 2.0**-10, 2.0**120
+    bands = [jnp.asarray(x, jnp.float32) for x in ([p, 0], [1, p, 1], [0, 0])]
+    a, b = stx.banded(bands, (-1, 0, 1)), jnp.asarray([1 / h, 0, h], jnp.float32)
+    options = {"limits": LIMITS, "verify_residuals": verify_residuals}
+
+    def solved(b):
+        return stx.compute(stx.inv(a) @ b, **options)
+
+    for run in (solved, jax.jit(solved)):
+        np.testing.assert_array_equal(run(b), [1 / h, -1 / h, h])
+
+
+@pytest.mark.parametrize("compiled", [False, True])
+@pytest.mark.parametrize("transposed", [False, True])
+def test_a_lost_quotient_by_a_large_pivot_is_found(transposed, compiled):
+    """The quotient 2⁻¹³⁰ is below the range, and the next entry is 2¹⁰⁰/2⁸⁵ times as large.
+
+    The check of the residual is off, since it refuses a solution with a flushed entry.
+    """
+    large, pivot = 2.0**100, 2.0**85
+    d = [large, pivot] if transposed else [pivot, large]
+    bands = [jnp.asarray(x, jnp.float32) for x in ([0], d, [large])]
+    a = stx.banded(bands, (-1, 0, 1))
+    a, b = (a.T, [2.0**-30, 0]) if transposed else (a, [0, 2.0**-30])
+
+    def solved(b):
+        answer = stx.results(stx.inv(a) @ b, limits=LIMITS, verify_residuals=False)
+        return answer.value, answer.status
+
+    actual, status = (jax.jit(solved) if compiled else solved)(jnp.asarray(b, jnp.float32))
+    assert status == 0 and actual[int(transposed)] == -(2.0**-115)
+
+
+def growing_chain(scale, xp, last=0.0):
+    """The bands of `scale` (I − Z − Z²) for the shift Z, whose inverse holds the Fibonacci
+    numbers, and `last` in the last entry above the diagonal."""
+    n = 195
+    entries = [-np.ones(n - 2), -np.ones(n - 1), np.ones(n), np.append(np.zeros(n - 2), last)]
+    return [xp.asarray(np.asarray(scale * x, np.float32)) for x in entries]
+
+
+@pytest.mark.parametrize("verify_residuals", [False, True])
+def test_an_entry_below_the_range_can_grow_into_it(verify_residuals):
+    b = np.zeros(195, np.float32)
+    b[0], b[-1] = 2.0**-127, 1
+    with stx.use_backend("numpy"):
+        bands = growing_chain(1, np, last=2.0**-10)
+        solve = stx.inv(stx.banded(bands, range(-2, 2))) @ b
+        answer = stx.results(solve, limits=LIMITS, verify_residuals=verify_residuals)
+    matrix = assembled([x.astype(np.float64) for x in bands], range(-2, 2))
+    assert answer.ok
+    np.testing.assert_allclose(answer.value[-1], 149.549, rtol=1e-5)
+    np.testing.assert_allclose(answer.value, np.linalg.solve(matrix, b), rtol=1e-4)
+
+
+@pytest.mark.parametrize("compiled", [False, True])
+def test_a_variation_below_the_range_can_grow_into_it(compiled):
+    """The first entry of dA x is 2⁻¹⁸⁹, and that of dx is fib(195) times 2⁻¹²⁹."""
+    lower2, lower1, d, upper = growing_chain(2.0**-60, jnp)
+    b = jnp.zeros(195, jnp.float32).at[1].set(2.0**-123)
+
+    def solution(upper):
+        a = stx.banded([lower2, lower1, d, upper], range(-2, 2))
+        return stx.compute(stx.inv(a) @ b, limits=LIMITS)
+
+    def tangent(upper):
+        return jax.jvp(solution, (upper,), (jnp.zeros_like(upper).at[0].set(2.0**-126),))
+
+    value, change = (jax.jit(tangent) if compiled else tangent)(upper)
+    np.testing.assert_allclose(value[-1], 1.69523e21, rtol=1e-5)
+    np.testing.assert_allclose(change[-1], -37.1737, rtol=1e-5)
+
+
+def graded_system(orientation, complex_values, xp):
+    """A diagonally dominant band with A⁻¹ ≥ 0 and sides of every size, so that no entry of
+    the solution cancels. Complex sides hold another one in their imaginary part."""
+    rng = np.random.default_rng(31)
+    orient, orient_dense = ORIENTATIONS[orientation]
+    n, offsets = 12, (-2, -1, 0, 1)
+    bands = [
+        (4.0 if i == 0 else -1) * 2.0 ** rng.integers(-60 * (i != 0), 1, n - abs(i))
+        for i in offsets
+    ]
+    sides = 2.0 ** rng.integers(-126, 124, (2, n, 6))
+    b = sides[0] + 1j * sides[1] if complex_values else sides[0]
+    dtype = np.complex64 if complex_values else np.float32
+    exact = np.linalg.solve(orient_dense(assembled(bands, offsets)), b)
+    bands = [xp.asarray(np.asarray(x, dtype)) for x in bands]
+    return orient(stx.banded(bands, offsets)), xp.asarray(b.astype(dtype)), exact
+
+
+def assert_parts_close(actual, exact):
+    actual = np.asarray(actual)
+    for part in (np.real, np.imag):
+        x, y = part(actual), part(exact)
+        np.testing.assert_allclose(x, np.where(np.abs(y) < 2.0**-126, x, y), rtol=1e-5)
+
+
+@pytest.mark.parametrize("backend", ["numpy", "jax"])
+@pytest.mark.parametrize("complex_values", [False, True])
+@pytest.mark.parametrize("orientation", ORIENTATIONS)
+def test_sides_of_every_size_are_solved_entry_by_entry(orientation, complex_values, backend):
+    with stx.use_backend(backend):
+        xp = np if backend == "numpy" else jnp
+        a, b, exact = graded_system(orientation, complex_values, xp)
+        answer = stx.results(stx.inv(a) @ b, limits=LIMITS)
+    assert np.all(np.asarray(answer.status) == 0)
+    assert_parts_close(answer.value, exact)
+
+
+@pytest.mark.parametrize("complex_values", [False, True])
+@pytest.mark.parametrize("orientation", ORIENTATIONS)
+@pytest.mark.parametrize("n, lower, upper", [*SHAPES, (1, 0, 0), (5, 0, 2), (5, 2, 0)])
+def test_substitution_with_exponents_matches_a_dense_solve(
+    n, lower, upper, orientation, complex_values
+):
+    rng = np.random.default_rng(n)
+    bands, offsets = random_bands(rng, n, lower, upper, complex_values)
+    factors = structured.banded_lu(
+        _pack(stx.banded(bands, offsets), lower, upper), lower=lower, upper=upper
+    )
+    orient, orient_dense = ORIENTATIONS[orientation]
+    b = rng.normal(size=(1 + complex_values, n, 3))
+    actual = solve_with_exponents(orient(BandedLU(*factors, lower, upper)), b, 0)
+    b = b[0] + 1j * b[1] if complex_values else b[0]
+    exact = np.linalg.solve(orient_dense(assembled(bands, offsets)), b)
+    np.testing.assert_allclose(actual, exact, rtol=1e-10)
+
+
+def direct_derivatives(backend, xp, transforms):
+    """The derivatives of the solve kernel itself along b, with one column for exponents."""
+    rng = np.random.default_rng(17)
+    bands, offsets = random_bands(rng, 6, 1, 1)
+    matrix = assembled(bands, offsets)
+    b, move, seed = rng.normal(size=(3, 6, 2))
+    b[0, 1] = 1e-300
+    with stx.use_backend(backend), stx.default_rules.bind(by_name(backend)).use():
+        a = stx.banded([xp.asarray(x) for x in bands], offsets)
+        factors, pivots = structured.banded_lu(_pack(a, 1, 1), lower=1, upper=1)
+
+        def solution(b):
+            zero = 0 * pivots[0]
+            return scaled_band_solve(factors, pivots, zero, b, zero, lower=1, upper=1)
+
+        b, move, seed = map(xp.asarray, (b, move, seed))
+        tangent = transforms.jvp(solution, (b,), (move,))[1]
+        (weights,) = transforms.vjp(solution, b)[1](seed)
+    np.testing.assert_allclose(tangent, np.linalg.solve(matrix, move), rtol=1e-12)
+    np.testing.assert_allclose(weights, np.linalg.solve(matrix.T, seed), rtol=1e-12)
+
+
+def test_the_solve_kernel_is_differentiable_along_its_side():
+    direct_derivatives("jax", jnp, jax)
+
+
+@pytest.mark.torch
+def test_the_torch_solve_kernel_is_differentiable_along_its_side():
+    torch = pytest.importorskip("torch")
+    direct_derivatives("torch", torch, torch.func)
 
 
 @pytest.mark.parametrize("columns", [3, 5])
@@ -1418,6 +1626,33 @@ def test_torch_solve_keeps_a_small_residual_beside_a_large_one(dtype, power):
         (weights,) = torch.func.vjp(solution, d)[1](seed)
     np.testing.assert_array_equal(tangent, [0, -(s**2), 0, -(s**-2)])
     np.testing.assert_array_equal(weights, [-s, -s, -s, 0])
+
+
+@pytest.mark.torch
+@pytest.mark.parametrize("orientation", ORIENTATIONS)
+def test_torch_sides_of_every_size_are_solved_entry_by_entry(orientation):
+    torch = pytest.importorskip("torch")
+    for complex_values in (False, True):
+        with stx.use_backend("torch"):
+            a, b, exact = graded_system(orientation, complex_values, torch)
+            answer = stx.results(stx.inv(a) @ b, limits=LIMITS)
+        assert (answer.status == 0).all()
+        assert_parts_close(answer.value, exact)
+
+
+@pytest.mark.torch
+def test_torch_solves_keep_what_an_intermediate_entry_loses():
+    torch = pytest.importorskip("torch")
+    with stx.use_backend("torch"):
+        b = torch.zeros(195)
+        b[0], b[-1] = 2.0**-127, 1
+        a = stx.banded(growing_chain(1, torch, last=2.0**-10), range(-2, 2))
+        value = stx.compute(stx.inv(a) @ b, limits=LIMITS)
+        np.testing.assert_allclose(value[-1], 149.549, rtol=1e-5)
+        # An ordinary matrix loses the product below the subnormal numbers of torch.
+        a, b, exact = ordinary_coupling(2.0**-75, torch.float32, torch)
+        value = stx.compute(stx.inv(a) @ b, limits=LIMITS)
+        np.testing.assert_array_equal(value, exact)
 
 
 @pytest.mark.torch

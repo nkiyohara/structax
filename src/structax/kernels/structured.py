@@ -74,8 +74,10 @@ def banded_lu(bands: Array, *, lower: int, upper: int) -> tuple[Array, Array]:
     result=lambda factors, pivots, b, **_: (b.shape, inexact(factors, b)),
     depth=lambda factors, pivots, b, **_: factors.shape[1],
     kernel_class="trsm",
-    flops=lambda factors, pivots, b, *, lower, upper, **_: (
-        factors.shape[1] * (2 * lower + upper + 1) * (b.shape[1] if len(b.shape) > 1 else 1)
+    flops=lambda factors, pivots, b, *, lower, upper, unit_upper=False, **_: (
+        factors.shape[1]
+        * (lower if unit_upper else 2 * lower + upper + 1)
+        * (b.shape[1] if len(b.shape) > 1 else 1)
     ),
 )
 def banded_lu_solve(
@@ -86,8 +88,12 @@ def banded_lu_solve(
     lower: int,
     upper: int,
     orientation: str = "plain",
+    unit_upper: bool = False,
 ) -> Array:
-    """Solve with the result of `banded_lu`, or with its transpose or adjoint."""
+    """Solve with the result of `banded_lu`, or with its transpose or adjoint.
+
+    `unit_upper` takes U as the identity, so that only the eliminations and swaps act.
+    """
 
 
 @kernel(

@@ -22,7 +22,7 @@ def register_adi(backend):
             ("banded_cholesky", ("width",)),
             ("banded_substitution", ("width", "orientation")),
             ("banded_lu", ("lower", "upper")),
-            ("banded_lu_solve", ("lower", "upper", "orientation")),
+            ("banded_lu_solve", ("lower", "upper", "orientation", "unit_upper")),
             ("banded_inverse_diagonal", ("width",)),
         ):
             backend.kernels[op] = jit(backend.kernels[op], static_argnames=options)
