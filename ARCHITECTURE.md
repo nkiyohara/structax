@@ -270,6 +270,16 @@ be inferred. Keep arrays out of layout metadata.
   of the original system on the returned bits through a `Budget`. Never use the residual of
   the core, the success flag or an entry of the Gram as evidence. Keep the premises of exact
   kernels with the exact agreement, since the bound does not need them.
+* **Dyadic checker.** `ErrorBounds.Dyadic` defines Boolean checks on bit patterns and proves
+  that `true` implies bounds on real norms. `interop.lean._dyadic` evaluates the same
+  conditions on Python integers. Keep the two in step, and keep every witness untrusted:
+  code that proposes one may round, and the check alone decides. Never divide in a check.
+  Multiply a proposed quotient by its denominator, as `truncated_reciprocal_alone` shows
+  why a rounded reciprocal is no substitute. `_bounds` and `_budgets` stay on `Fraction` as
+  the independent reference for differential tests, so do not route them through this
+  module. `KernelReplayed` is issued in one place, after the Lean kernel has reduced the
+  check on the literal bits with `decide +kernel` and the axiom audit has passed.
+  `native_decide`, compiled Lean and an external program remain `IndependentlyChecked`.
 * **One status lowering.** `interop.lean._status` lowers the initial status,
   pointwise joins and scalar reduction for the diagonal and Woodbury
   checkers. Each checker names only its observation sites. Static arguments
@@ -316,7 +326,8 @@ floating-point profile, bound direction, exactness, probability, assumptions
 and trust. Use `Diagnostic` for unverified evidence, `IndependentlyChecked` for
 independently checked obligations with explicit trust in the runtime checker,
 and reserve `KernelReplayed` for replay of an individual instance in the Lean
-kernel. The current per-call rational checks run in Python. Diagnostic evidence
+kernel. The per-call rational checks of a `Checked` program run in Python. Only
+`DyadicCertificate.replay` issues `KernelReplayed`. Diagnostic evidence
 satisfies no request.
 
 ### Verification requirements for v0.4.0

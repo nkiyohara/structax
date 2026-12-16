@@ -2,7 +2,7 @@
 
 The six automatic preconditioner proposals of the default rule set are numerical
 heuristics. The other 952 default rules cite [Lean 4](https://lean-lang.org) theorems.
-Of these, 944 cite one of the 767 theorems in the Structax library under `lean/`, and
+Of these, 944 cite one of the 777 theorems in the Structax library under `lean/`, and
 8 cite a lemma of Mathlib directly. The library is built on Mathlib and covers real and
 complex matrices. It contains no `sorry` or `admit` and declares no axioms of its own,
 so its proofs rest only on the standard axioms that Mathlib uses. CI builds the library
@@ -16,7 +16,8 @@ bounds evaluated at run time. Each has its own scope and trust assumptions.
 
 !!! warning "Experimental interfaces"
 
-    `lean.check`, `lean.plan`, `Checked`, `VerifiedPlan`, `Enclosure`, `Budget`, `CheckedPlan`,
+    `lean.check`, `lean.plan`, `Checked`, `VerifiedPlan`, `Enclosure`, `Budget`, `Dyadic`,
+    `DyadicCertificate`, `KernelReplay`, `CheckedPlan`,
     `CheckedDiagonalSolve`, `CheckedActions`, `CheckedWoodburySolve`,
     `CheckedWoodburyPair` and `CheckedBlockSolve`, the typed SSA representation they
     check and the `structax.lean.evidence` record format are experimental. Their scope, signatures and formats may change in later
@@ -294,7 +295,7 @@ print(len(lean.theorems()))
 ```
 
 ```text
-767
+777
 ```
 
 ### Theorems cited by a plan
@@ -421,8 +422,8 @@ the trust tier of the evidence.
 | Tier | Evidence | Satisfies a request |
 |---|---|---|
 | `Diagnostic` | Unverified, such as a residual compared to a tolerance | Never |
-| `IndependentlyChecked` | Obligations checked apart from the computation. The runtime checker is trusted. Every current checker has this tier. | Yes |
-| `KernelReplayed` | An individual instance replayed in the Lean kernel. No current checker issues it. | Yes |
+| `IndependentlyChecked` | Obligations checked apart from the computation. The runtime checker is trusted. Every checker behind `lean.check` has this tier. | Yes |
+| `KernelReplayed` | An individual instance evaluated by the Lean kernel. Only [`DyadicCertificate.replay`](#checks-on-the-stored-bits) issues it. Compiled code, including `native_decide`, never does. | Yes |
 
 Each bound also lists its content as [`Enclosure`](../reference/interop.md#structax.interop.lean.Enclosure)
 records, one per quantity. An enclosure keeps an exact value, a lower bound and an upper
@@ -1149,6 +1150,72 @@ vectors are enclosed by rational square roots, within a relative $2^{-63}$.
 when the lower side exceeds it. Otherwise it returns `UNRESOLVED`, and
 `TwoSided.unresolved_iff` shows that the enclosure then contains values of both kinds. A
 failure certified this way holds for the returned numbers, whatever computed them.
+
+### Checks on the stored bits
+
+[`lean.DyadicCertificate`](../reference/interop.md#structax.interop.lean.DyadicCertificate)
+encloses residuals and solution errors in integer arithmetic. A finite float32 or float64
+number is $m\cdot 2^e$ with integers $m$ and $e$. Sums, products and comparisons of such
+numbers shift an integer, so they avoid the greatest common divisors of `Fraction`.
+`Structax.ErrorBounds.Dyadic` defines each check as a Boolean function of the bit patterns
+and a witness, and proves that the value `true` implies the bounds. Infinities, NaN and
+patterns of the wrong length are refused.
+
+```py
+import numpy as np
+from fractions import Fraction
+from structax.interop import lean
+
+# Lower band storage of a tridiagonal matrix, with one unused entry.
+band = np.array([[4.0, 4.0, 4.0], [1.0, 1.0, 0.0]])
+a = np.array([[4.0, 1.0, 0.0], [1.0, 4.0, 1.0], [0.0, 1.0, 4.0]])
+shift = 2.0
+lower = np.linalg.cholesky(a - shift * np.eye(3))
+factor = np.array([np.diag(lower), [*np.diag(lower, -1), 0.0]])
+certificate = lean.DyadicCertificate.shifted_cholesky(band, factor, shift, banded=True)
+assert certificate.stability.coercivity > Fraction(19, 10)
+
+rhs = np.array([1.0, 2.0, 3.0])
+answer = np.linalg.solve(a, rhs)
+(column,) = certificate.solve_errors(rhs, answer)
+residual, forward = column.enclosures
+assert forward.decide(Fraction(1, 10**14)) is lean.Verdict.PASS
+assert column.tcb_tier is lean.TcbTier.INDEPENDENTLY_CHECKED
+column.verify(band, rhs, answer)
+```
+
+| Method | Established |
+|---|---|
+| `residual(a, b, y)` | $\|b-Ay\|_2$ for each column and a matrix of any shape |
+| `diagonal_solve(d, b, y)` | the residual and $\|y-x\|_2$, from a separate error bound for each row |
+| `shifted_cholesky(a, l, shift)` | $\|A-\sigma I-LL^\top\|_2\leq\delta$, and therefore $A\succeq(\sigma-\delta)I$ |
+| `certificate.solve_errors(b, y)` | the residual and $\|y-x\|_2$ of each column, through the same $\sigma-\delta$ |
+
+The bound $\delta$ is the largest absolute row sum of the defect. For a band of width $w$
+this takes $O(nw^2)$ products. `shifted_coercive` needs no property of $L$, so $L$ may come
+from a rounded factorization and a success flag proves nothing. Pass `defect=` to have a
+bound of your own checked. One that is too small raises a `ValueError`.
+
+Quotients such as $|r_i|/|d_i|$ and $\|r\|_2/(\sigma-\delta)$ are rarely of the form
+$m\cdot 2^e$. The code that proposes a bound rounds them outward to 64 bits. The check does
+not divide. It multiplies the proposal by the denominator and compares. For
+`diagonal_solve` this happens in each row, so the enclosure does not grow with the condition
+number.
+
+A certificate keeps the bit patterns and its witness. `verify` compares arrays with them, and
+each method that uses a certificate evaluates the check again. The `trusted` property lists
+what remains: Python integers, the Python copy of the check and the view of array memory as
+bits. `column.replay("lean")` removes the first two for a small instance. It writes the check
+on the literal bit patterns to a Lean file and proves it with `decide +kernel`, so that the
+Lean kernel reduces it to `true`. The returned
+[`KernelReplay`](../reference/interop.md#structax.interop.lean.KernelReplay) has the tier
+`KernelReplayed`. An audit admits only `propext`, `Classical.choice` and `Quot.sound`, which
+excludes `native_decide`. A replay usually takes 10 to 20 seconds, most of it to load Mathlib, and covers at most 256
+stored numbers.
+
+A certificate binds no program and satisfies no request of `lean.check` or `lean.plan`. Its
+enclosures can enter a `Budget` through `observe`. The `Fraction` arithmetic of `Budget` and
+of the diagonal checker stays separate, and the tests compare the two.
 
 ## Selecting a plan with a proof requirement
 

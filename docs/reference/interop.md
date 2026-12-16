@@ -261,6 +261,16 @@ arithmetic without running Lean or checking a program. See
 | [`SolveErrors`](#structax.interop.lean.SolveErrors) | The residual, forward error and backward error of one column, from both sides |
 | [`Verdict`](#structax.interop.lean.Verdict) | The comparison of an enclosure with a tolerance: pass, fail or unresolved |
 
+Dyadic certificates check bounds in integer arithmetic on the bits of stored arrays. Lean
+proves the checks sound, and its kernel can evaluate a small instance again. See
+[checks on the stored bits](../concepts/lean-proofs.md#checks-on-the-stored-bits).
+
+| Symbol | Role |
+|---|---|
+| [`DyadicCertificate`](#structax.interop.lean.DyadicCertificate) | Checked bounds on a residual, a diagonal solve, the smallest eigenvalue or a symmetric solve |
+| [`KernelReplay`](#structax.interop.lean.KernelReplay) | One certificate whose check the Lean kernel evaluated |
+| [`Dyadic`](#structax.interop.lean.Dyadic) | An integer times a power of two, with exact arithmetic and bit decoding |
+
 Experimental selection under a proof requirement searches for the cheapest program
 whose selected outputs meet the contracts above.
 
@@ -340,6 +350,23 @@ for the exact inequalities.
     options:
       heading_level: 3
       show_root_full_path: false
+
+::: structax.interop.lean.DyadicCertificate
+    options:
+      heading_level: 3
+      show_root_full_path: false
+      members: [residual, diagonal_solve, shifted_cholesky, solve_errors, verify, replay, tcb_tier, trusted]
+
+::: structax.interop.lean.KernelReplay
+    options:
+      heading_level: 3
+      show_root_full_path: false
+
+::: structax.interop.lean.Dyadic
+    options:
+      heading_level: 3
+      show_root_full_path: false
+      members: [of, from_bits, fraction]
 
 ::: structax.interop.lean.plan
     options:
