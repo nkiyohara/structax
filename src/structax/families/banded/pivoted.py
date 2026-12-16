@@ -21,7 +21,10 @@ returns the first and mixed second variations of those entries, as
 from functools import reduce
 from operator import add
 
+import numpy as np
+
 from ... import kernels as k
+from ...backends import canonical_dtype
 from ...kernels.scans import semiseparable_scan
 
 
@@ -84,13 +87,16 @@ def _exponent(x):
     return k.frexp(k.max(k.component_abs(x)))[1]
 
 
-def _toward_one(direction, scale):
-    """The direction over 2^scale if both lie on one side of one, and the exponent taken.
+def _absorb(direction, scale, headroom):
+    """The direction over 2ᵉ and e, the part of `scale` that the direction can take.
 
-    The entries of a direction may have very different sizes. Division by its own scale
-    would push the small ones out of range, so on opposite sides it stays as it is.
+    The entries of a direction may have very different sizes, so it is never divided by
+    more than brings its largest entry to one. A small matrix lifts every entry, until the
+    largest one reaches 2^headroom.
     """
-    taken = k.where(k.gt(_exponent(direction) * scale, 0), scale, 0)
+    largest = _exponent(direction)
+    rise, fall = k.maximum(headroom - largest, 0), k.maximum(largest, 0)
+    taken = -k.maximum(-k.maximum(scale, -rise), -fall)
     return k.ldexp(direction, -taken), taken
 
 
@@ -151,8 +157,9 @@ def inverse_band_rows(a, *directions):
 
     A result of r directions has the scale of A to the power −r − 1 times theirs, and the
     terms of the sweep are smaller still. The sweep therefore runs on A divided by a power
-    of two, which is exact. A direction absorbs that power if this moves it toward one, and
-    each result takes the powers that remain at once at the end.
+    of two, which is exact. Each direction absorbs what it can of that power, within a share
+    of the exponent range that leaves room for the product of all directions. Each result
+    takes the powers that remain at once at the end.
     """
     n = int(a.shape[0])
     # A window without columns has no recurrence. One empty subdiagonal keeps it.
@@ -165,7 +172,8 @@ def inverse_band_rows(a, *directions):
     upper = k.ldexp(upper, -scale)
     absorbed = ()
     if directions:
-        pairs = (_toward_one(direction, scale) for direction in directions)
+        headroom = np.finfo(canonical_dtype(upper)).maxexp // (len(directions) + 1)
+        pairs = (_absorb(direction, scale, headroom) for direction in directions)
         directions, absorbed = zip(*pairs, strict=True)
         directions = tuple(k.transpose(k.pad(k.transpose(d), before=shift)) for d in directions)
         upper, multipliers = _eliminate_directions(upper, multipliers, swaps, directions, count)

@@ -467,6 +467,79 @@ def test_a_large_cotangent_does_not_hide_a_small_one(compiled):
     np.testing.assert_array_equal(actual, [-(2.0**126), -1])
 
 
+@pytest.mark.parametrize("verify_residuals, compiled", [(False, True), (True, False)])
+@pytest.mark.parametrize("read", ["trace", "diagonal"])
+@pytest.mark.parametrize("b", [0.499, 0.5, 1.0])
+@pytest.mark.parametrize("dtype, s", [(np.float32, 1e-18), (np.float64, 1e-153)])
+def test_a_direction_of_order_one_leaves_room_for_a_weak_coupling(
+    dtype, s, b, read, verify_residuals, compiled
+):
+    """B(t) = s [1, c + t b/s; t s, 1] has 1/(s (1 − t (c s + t b))) twice on its inverse diagonal.
+
+    The first derivative is c, from a product c s² that is below the range on its own.
+    """
+    c = 1e-4
+    s, b, zero = (jnp.asarray(x, dtype=dtype) for x in (s, b, 0))
+
+    def value(t):
+        bands = [(t * (s * s))[None], s * jnp.ones(2, dtype), (c * s + t * b)[None]]
+        inner = stx.inv(stx.banded(bands, (-1, 0, 1)))
+        query = stx.trace(inner) if read == "trace" else stx.diagonal(inner)
+        return stx.compute(query, limits=LIMITS, verify_residuals=verify_residuals)
+
+    def derivatives(t):
+        tangent = jax.jvp(value, (t,), (jnp.ones_like(t),))[1]
+        return tangent, jax.grad(lambda t: jnp.sum(value(t)))(t)
+
+    tangent, gradient = (jax.jit(derivatives) if compiled else derivatives)(zero)
+    tolerance = 100 * np.finfo(dtype).eps
+    np.testing.assert_allclose(tangent, 2 * c if read == "trace" else [c, c], rtol=tolerance)
+    np.testing.assert_allclose(gradient, 2 * c, rtol=tolerance)
+
+
+@pytest.mark.parametrize("compiled", [False, True])
+@pytest.mark.parametrize("read", ["trace", "diagonal"])
+def test_a_hessian_product_leaves_room_for_a_weak_coupling(read, compiled):
+    """The trace 2/(s − c x) + 1/y has second derivatives 4c²/s³ and 2/s³ at x = 0, y = s."""
+    c, s, small = 1e-4, 1e-10, 1e-35
+
+    def loss(x, y):
+        bands = [
+            jnp.stack([x, 0 * x]),
+            jnp.stack([jnp.full_like(y, s), jnp.full_like(y, s), y]),
+            jnp.asarray([c * s, 0], x.dtype),
+        ]
+        inner = stx.inv(stx.banded(bands, (-1, 0, 1)))
+        query = stx.trace(inner) if read == "trace" else stx.diagonal(inner)
+        return jnp.sum(stx.compute(query, limits=LIMITS))
+
+    def product(point, direction):
+        return jax.jvp(jax.grad(loss, argnums=(0, 1)), point, direction)[1]
+
+    point, direction = (tuple(map(jnp.float32, pair)) for pair in ((0, s), (small, 0.5)))
+    actual = (jax.jit(product) if compiled else product)(point, direction)
+    np.testing.assert_allclose(actual[0], 4 * c * c * small / s**3, rtol=1e-5)
+    np.testing.assert_allclose(actual[1], 1 / s**3, rtol=1e-5)
+
+
+@pytest.mark.parametrize("compiled", [False, True])
+@pytest.mark.parametrize("seed", [0.25, 0.5, 1.0])
+def test_the_cotangent_of_another_block_leaves_room_for_a_weak_coupling(seed, compiled):
+    c, s = 1e-4, jnp.float32(1e-18)
+    weights = jnp.stack([s * s, s * s, jnp.float32(seed)])
+
+    def pullback(lower):
+        def value(lower):
+            bands = [lower, s * jnp.ones(3, lower.dtype), s * jnp.asarray([c, 0], lower.dtype)]
+            inner = stx.inv(stx.banded(bands, (-1, 0, 1)))
+            return stx.compute(stx.diagonal(inner), limits=LIMITS)
+
+        return jax.vjp(value, lower)[1](weights)[0]
+
+    actual = (jax.jit(pullback) if compiled else pullback)(jnp.zeros(2, jnp.float32))
+    np.testing.assert_allclose(actual, [2 * c, 0], rtol=1e-5)
+
+
 def loss_pair(offsets, orientation, read, weights):
     """The same real loss through Structax and through a dense inverse."""
     orient, orient_dense = ORIENTATIONS[orientation]
