@@ -47,6 +47,7 @@ def operator_cases():
         FixedExpression,
         FunctionVariation,
         MatrixFunction,
+        ProjectorVariation,
         ToeplitzLevinson,
         guard_operator,
     )
@@ -58,6 +59,7 @@ def operator_cases():
     lu = BandedLU(entries[None, :], np.arange(3), 0, 0)
     unknown = stx.linear(lambda x: x, (3, 3), matrix.dtype)
     cauchy = stx.structures.cauchy_like(entries, -entries, 2 * matrix, matrix)
+    projector = stx.spectral_projector(stx.dense(matrix, stx.hermitian), rank=3)
     gko = GKOFactor(cauchy, np.arange(3, dtype=np.int32), 2 * matrix, matrix, entries)
     hss_leaf = stx.structures.hss((matrix,), (entries[:, None],))
     kernel = stx.structures.tiled_kernel(lambda x, y: x[:, None] * y[None, :], entries)
@@ -195,6 +197,15 @@ def operator_cases():
         AppliedFunction(a, MatrixFunction("expm")),
         ActionVariation(FixedExpression(stx.inv(a)), stx.inv(a)),
         FunctionVariation(FixedExpression(stx.expm(a)), stx.expm(a)),
+        projector,
+        ProjectorVariation(FixedExpression(projector), projector),
+        stx.spectral_projector(
+            stx.dense(matrix, stx.hermitian),
+            rank=1,
+            method=stx.LOBPCG(),
+            start=matrix,
+            separation=2.0,
+        ),
         stx.kron(unknown, a),
         stx.mapped_direct_sum(
             lambda m: stx.linear(lambda x, y: y @ x, (3, 3), m.dtype, inputs=(m,)),

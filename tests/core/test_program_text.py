@@ -29,7 +29,7 @@ def plan():
 
 def test_program_text_is_an_ir_export_only():
     assert "ProgramText" in ir.__all__
-    assert len(stx.__all__) == 211
+    assert len(stx.__all__) == 212
     assert "ProgramText" not in stx.__all__
     assert not hasattr(stx, "ProgramText")
 

@@ -462,6 +462,8 @@ def _bound_cases(large, small):
             BandedQ(one[:0], (1, 1), 0),
             Wavelet(2, "haar", 1),
             op.NullSpace(d),
+            op.SpectralProjector(d, rank=1),
+            op.RitzProjector(d, one, stx.LOBPCG(), rank=1, separation=0.0),
             SparseSketch(i, one[0], (1, 1)),
             grid,
             tiled._SelectedKernel(grid, select),
@@ -556,7 +558,8 @@ def test_operator_norm_registry():
     unbounded = set(
         """
         Operator Leaf Entrywise AppliedFunction Inverse Linear Pseudoinverse
-        ActionVariation FunctionVariation SingularValueFunction BandedLU ToeplitzLevinson
+        ActionVariation FunctionVariation ProjectorVariation SingularValueFunction
+        BandedLU ToeplitzLevinson
         _Frames _MetricMap _Pencil _PointKernel _RestrictedKernel _ScipyLinear
     """.split()
     )
