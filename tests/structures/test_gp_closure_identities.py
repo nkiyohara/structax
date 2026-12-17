@@ -187,7 +187,7 @@ def test_precision_sample_keeps_perturb_and_map():
 def test_reverse_woodbury_log_determinant(scaled_noise):
     rng = np.random.default_rng(10)
     # The factors of K and R are checked in O(n²). The saving is O(n³).
-    k, x, r = conditioning(rng, n=200, m=6)
+    k, x, r = conditioning(rng, n=120, m=6)
     prior = stx.dense(jnp.asarray(k), stx.positive_definite)
     basis = stx.dense(jnp.asarray(x))
     if scaled_noise:

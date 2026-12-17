@@ -33,7 +33,6 @@ from ..operators import (
     Sparse,
     Sum,
     Toeplitz,
-    diag,
     operators_in,
     same,
 )
@@ -165,6 +164,8 @@ def resolved_products(a: Operator) -> Array:
     matrix is then harmless, but a row that holds nothing else is not. Products are formed in
     some order, so the products from the left count as well. No factor is formed beyond the
     limit on dense entries."""
+    if (known := _resolved_congruence(a)) is not None:
+        return known
     limit, found = current().dense_entry_limit, []
     room = float("inf") if limit is None else limit
     for size, error in (
@@ -192,25 +193,41 @@ def _chains(a):
     alone = [
         (part,) for part in a.factors if isinstance(part.dtype, np.dtype) and part.dtype != a.dtype
     ]
-    factors = _row_factors(a)
-    return alone + [factors[:stop] for stop in range(2, len(factors))]
+    return alone + [a.factors[:stop] for stop in range(2, len(a.factors))]
 
 
-def _row_factors(a):
-    """The factors of a product, where a stored semidefinite K in B K Bᴴ is only read on its
-    diagonal. As |Kᵢⱼ|² ≤ Kᵢᵢ Kⱼⱼ, a row of the product is zero where its entries in B meet
-    only zeros there."""
-    factors, half = a.factors, len(a.factors) // 2
-    middle, pairs = factors[half], zip(factors[:half], reversed(factors), strict=False)
+def _resolved_congruence(a):
+    """The same for B K Bᴴ with a stored B and a stored semidefinite K, or nothing for another
+    matrix. Its rows are zero where its diagonal is, so each row counts with ∑ⱼ |Bₖⱼ|² Kⱼⱼ.
+
+    If one of these terms and Kⱼⱼ are normal numbers, so is each product that forms the term.
+    A subnormal Bₖⱼ leaves it below four times the smallest normal number."""
+    if not isinstance(a, Product) or len(a.factors) != 3:
+        return None
+    outer, middle, last = a.factors
     if (
-        len(factors) % 2
-        and isinstance(middle, Dense)
-        and positive_semidefinite in properties_of(middle)
-        and all(same(left.H, right) for left, right in pairs)
+        not isinstance(outer, Dense)
+        or not isinstance(middle, Dense)
+        or outer.dtype != middle.dtype
+        or getattr(outer.dtype, "kind", None) not in ("f", "c")
+        or positive_semidefinite not in properties_of(middle)
+        or not same(outer.H, last)
     ):
-        stored = diag(kernels.diagonal(middle.in_orientation(middle.matrix)))
-        return *factors[:half], stored, *factors[half + 1 :]
-    return factors
+        return None
+    main = kernels.real(kernels.diagonal(middle.matrix))
+    tiny, count = float(np.finfo(main.dtype).tiny), int(main.shape[0])
+    root = kernels.sqrt(kernels.where(main >= tiny, main, 0))
+    entries = outer.in_orientation(outer.matrix)
+    parts = (kernels.real(entries), kernels.imag(entries))[: 1 + (entries.dtype.kind == "c")]
+    scaled = [part * root for part in parts]
+    size = reduce(add, (kernels.sum(part * part, axis=1) for part in scaled))
+    zero = reduce(kernels.logical_and, map(kernels.is_zero, parts))
+    stored = (
+        kernels.astype(kernels.logical_not(x), dtype=main.dtype)
+        for x in (zero, kernels.is_zero(main))
+    )
+    terms = reduce(kernels.matmul, stored)
+    return kernels.all(kernels.eq(terms, 0) | (size > 8 * count * tiny))
 
 
 def _row_sizes(factors, vector, room):
@@ -234,7 +251,7 @@ def _rows(a, vector, room):
     if isinstance(a, Factored):
         return _rows(a.operator, vector, room)
     if isinstance(a, Product):
-        return _row_sizes(_row_factors(a), vector, room)
+        return _row_sizes(a.factors, vector, room)
     if isinstance(a, Sum):
         terms = []
         for weight, term in zip(a.weights, a.terms, strict=True):
