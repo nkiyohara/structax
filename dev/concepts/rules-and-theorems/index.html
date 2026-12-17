@@ -2947,6 +2947,28 @@
 </li>
       
         <li class="md-nav__item">
+  <a href="#structaxfunctionsspectralprojectors" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        <code>structax.functions.spectral.projectors</code>
+      </span>
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#structaxfunctionsspectralsubspace_projectors" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        <code>structax.functions.spectral.subspace_projectors</code>
+      </span>
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
   <a href="#structaxfunctionsspectralsvd" class="md-nav__link">
     <span class="md-ellipsis">
       <span class="md-typeset">
@@ -4712,6 +4734,28 @@
 </li>
       
         <li class="md-nav__item">
+  <a href="#structaxfunctionsspectralprojectors" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        <code>structax.functions.spectral.projectors</code>
+      </span>
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#structaxfunctionsspectralsubspace_projectors" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        <code>structax.functions.spectral.subspace_projectors</code>
+      </span>
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
   <a href="#structaxfunctionsspectralsvd" class="md-nav__link">
     <span class="md-ellipsis">
       <span class="md-typeset">
@@ -5092,9 +5136,9 @@
 
 
 <h1 id="rules-and-theorems">Rules and theorems<a class="headerlink" href="#rules-and-theorems" title="Permanent link">&para;</a></h1>
-<p>Structax has 983 default rules. The 6 automatic
+<p>Structax has 1013 default rules. The 6 automatic
 preconditioner proposals are numerical heuristics. The remaining rules cite
-Lean 4 theorems. Of these, 969 cite one of the
+Lean 4 theorems. Of these, 999 cite one of the
 810 theorems in the Structax library under <code>lean/</code>, and 8 cite
 Mathlib directly. These are reference counts. A lemma may assume the
 property the implementation needs. The library has no <code>sorry</code> and
@@ -5127,27 +5171,27 @@ no new axioms. See
 </tr>
 <tr>
 <td><code>factorization</code></td>
-<td>126</td>
+<td>128</td>
 <td>Computes an equal operator of a named form</td>
 </tr>
 <tr>
 <td><code>reduction</code></td>
-<td>463</td>
+<td>471</td>
 <td>Answers a query from smaller queries</td>
 </tr>
 <tr>
 <td><code>fact</code></td>
-<td>139</td>
+<td>141</td>
 <td>Infers a property</td>
 </tr>
 <tr>
 <td><code>derivative</code></td>
-<td>102</td>
+<td>111</td>
 <td>Gives the cotangent of a query</td>
 </tr>
 <tr>
 <td><code>tangent</code></td>
-<td>99</td>
+<td>108</td>
 <td>Gives the tangent of a query</td>
 </tr>
 </tbody>
@@ -10722,6 +10766,212 @@ no new axioms. See
 <td>reduction</td>
 <td>Verify the Lanczos relation and tridiagonal structure on the active basis.</td>
 <td><code>Structax.SpectralExtra.projection</code></td>
+</tr>
+</tbody>
+</table>
+<h2 id="structaxfunctionsspectralprojectors"><code>structax.functions.spectral.projectors</code><a class="headerlink" href="#structaxfunctionsspectralprojectors" title="Permanent link">&para;</a></h2>
+<table>
+<thead>
+<tr>
+<th>Rule</th>
+<th>Kind</th>
+<th>Statement</th>
+<th>Lean theorem</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>projected_product_trace_pullback</code></td>
+<td>derivative</td>
+<td>Contract the projector and coefficient variations in the retained eigenbasis.</td>
+<td><code>Structax.Derivatives.trace_cyclic_function_product</code></td>
+</tr>
+<tr>
+<td><code>projector_diagonal_pullback</code></td>
+<td>derivative</td>
+<td>Pair the cotangent with the diagonal of dP.</td>
+<td><code>Structax.Derivatives.function</code></td>
+</tr>
+<tr>
+<td><code>projector_frobenius_norm_pullback</code></td>
+<td>derivative</td>
+<td>Trace and norm depend only on the rank, constant while its gaps stay open.</td>
+<td><code>Structax.Derivatives.trace_curve</code></td>
+</tr>
+<tr>
+<td><code>projector_spectral_norm_pullback</code></td>
+<td>derivative</td>
+<td>Trace and norm depend only on the rank, constant while its gaps stay open.</td>
+<td><code>Structax.Derivatives.trace_curve</code></td>
+</tr>
+<tr>
+<td><code>projector_trace_pullback</code></td>
+<td>derivative</td>
+<td>Trace and norm depend only on the rank, constant while its gaps stay open.</td>
+<td><code>Structax.Derivatives.trace_curve</code></td>
+</tr>
+<tr>
+<td><code>projector_is_positive_semidefinite</code></td>
+<td>fact</td>
+<td>An orthogonal projector satisfies P = P Pᴴ.</td>
+<td><code>Structax.Algebra.mul_conjTranspose_posSemidef</code></td>
+</tr>
+<tr>
+<td><code>eigen_projector</code></td>
+<td>factorization</td>
+<td>A projector has the operand's eigenbasis and the eigenvalues zero and one.</td>
+<td><code>Structax.Functions.of_eigen</code></td>
+</tr>
+<tr>
+<td><code>apply_projector_variation</code></td>
+<td>reduction</td>
+<td>Apply dP from the Sylvester equation between selected and unselected spaces.</td>
+<td><code>Structax.Derivatives.function</code></td>
+</tr>
+<tr>
+<td><code>diagonal_projector_variation</code></td>
+<td>reduction</td>
+<td>Pair the rows and columns of the two variation factors.</td>
+<td><code>Structax.Derivatives.function</code></td>
+</tr>
+<tr>
+<td><code>projector_query</code></td>
+<td>reduction</td>
+<td>Answer with the indicator of the selected eigenvalues in a retained eigenbasis.</td>
+<td><code>Structax.Functions.of_eigen</code></td>
+</tr>
+<tr>
+<td><code>trace_projected_product</code></td>
+<td>reduction</td>
+<td>tr(P R) is the sum of vᴴ R v over an orthonormal basis of the selected space.</td>
+<td><code>Structax.Derivatives.trace_cyclic_function_product</code></td>
+</tr>
+<tr>
+<td><code>projected_product_trace_tangent</code></td>
+<td>tangent</td>
+<td>Contract the projector and coefficient variations in the retained eigenbasis.</td>
+<td><code>Structax.Derivatives.trace_cyclic_function_product</code></td>
+</tr>
+<tr>
+<td><code>projector_diagonal_tangent</code></td>
+<td>tangent</td>
+<td>Read the diagonal of dP from its two factors.</td>
+<td><code>Structax.Derivatives.function</code></td>
+</tr>
+<tr>
+<td><code>projector_frobenius_norm_tangent</code></td>
+<td>tangent</td>
+<td>Trace and norm depend only on the rank, constant while its gaps stay open.</td>
+<td><code>Structax.Derivatives.trace_curve</code></td>
+</tr>
+<tr>
+<td><code>projector_spectral_norm_tangent</code></td>
+<td>tangent</td>
+<td>Trace and norm depend only on the rank, constant while its gaps stay open.</td>
+<td><code>Structax.Derivatives.trace_curve</code></td>
+</tr>
+<tr>
+<td><code>projector_trace_tangent</code></td>
+<td>tangent</td>
+<td>Trace and norm depend only on the rank, constant while its gaps stay open.</td>
+<td><code>Structax.Derivatives.trace_curve</code></td>
+</tr>
+</tbody>
+</table>
+<h2 id="structaxfunctionsspectralsubspace_projectors"><code>structax.functions.spectral.subspace_projectors</code><a class="headerlink" href="#structaxfunctionsspectralsubspace_projectors" title="Permanent link">&para;</a></h2>
+<table>
+<thead>
+<tr>
+<th>Rule</th>
+<th>Kind</th>
+<th>Statement</th>
+<th>Lean theorem</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>ritz_projector_diagonal_pullback</code></td>
+<td>derivative</td>
+<td>Pair a diagonal or quadratic form of dP = Z Vᴴ + V Zᴴ with its cotangent.</td>
+<td><code>Structax.Derivatives.function</code></td>
+</tr>
+<tr>
+<td><code>ritz_projector_pullback</code></td>
+<td>derivative</td>
+<td>Transpose the factor variations, with one Sylvester solve for each projector.</td>
+<td><code>Structax.Derivatives.function</code></td>
+</tr>
+<tr>
+<td><code>ritz_projector_quadratic_form_pullback</code></td>
+<td>derivative</td>
+<td>Pair a diagonal or quadratic form of dP = Z Vᴴ + V Zᴴ with its cotangent.</td>
+<td><code>Structax.Derivatives.function</code></td>
+</tr>
+<tr>
+<td><code>trace_ritz_product_pullback</code></td>
+<td>derivative</td>
+<td>Transpose d tr(P R) = tr(dP R) + tr(P dR) with one Sylvester solve.</td>
+<td><code>Structax.Derivatives.trace_cyclic_function_product</code></td>
+</tr>
+<tr>
+<td><code>ritz_projector_is_positive_semidefinite</code></td>
+<td>fact</td>
+<td>The orthogonal projector V Vᴴ onto a computed subspace is positive semidefinite.</td>
+<td><code>Structax.Algebra.mul_conjTranspose_posSemidef</code></td>
+</tr>
+<tr>
+<td><code>ritz_projector_basis</code></td>
+<td>factorization</td>
+<td>Accept Ritz vectors V when ‖A V − V Θ‖ is small against the stated separation.</td>
+<td><code>Structax.Spectral.lobpcg_eigenpairs</code></td>
+</tr>
+<tr>
+<td><code>ritz_basis</code></td>
+<td>reduction</td>
+<td>Read the basis that every query on the projector shares.</td>
+<td><code>Structax.Spectral.lobpcg_eigenpairs</code></td>
+</tr>
+<tr>
+<td><code>ritz_evidence</code></td>
+<td>reduction</td>
+<td>Measure the retained basis against the operand and the stated separation.</td>
+<td><code>Structax.Spectral.lobpcg_eigenpairs</code></td>
+</tr>
+<tr>
+<td><code>ritz_projector_query</code></td>
+<td>reduction</td>
+<td>Answer on the thin product V Vᴴ of the accepted Ritz vectors.</td>
+<td><code>Structax.Spectral.lobpcg_eigenpairs</code></td>
+</tr>
+<tr>
+<td><code>trace_ritz_product</code></td>
+<td>reduction</td>
+<td>tr(V Vᴴ R) = tr(Vᴴ R V) needs one action of R on the retained basis.</td>
+<td><code>Structax.Derivatives.trace_cyclic_function_product</code></td>
+</tr>
+<tr>
+<td><code>ritz_projector_diagonal_tangent</code></td>
+<td>tangent</td>
+<td>Contract dP = Z Vᴴ + V Zᴴ with a diagonal or a quadratic form.</td>
+<td><code>Structax.Derivatives.function</code></td>
+</tr>
+<tr>
+<td><code>ritz_projector_quadratic_form_tangent</code></td>
+<td>tangent</td>
+<td>Contract dP = Z Vᴴ + V Zᴴ with a diagonal or a quadratic form.</td>
+<td><code>Structax.Derivatives.function</code></td>
+</tr>
+<tr>
+<td><code>ritz_projector_tangent</code></td>
+<td>tangent</td>
+<td>Vary each factor in turn, solving a Sylvester equation for each projector.</td>
+<td><code>Structax.Derivatives.function</code></td>
+</tr>
+<tr>
+<td><code>trace_ritz_product_tangent</code></td>
+<td>tangent</td>
+<td>d tr(P R) = tr(dP R) + tr(P dR), on the retained basis.</td>
+<td><code>Structax.Derivatives.trace_cyclic_function_product</code></td>
 </tr>
 </tbody>
 </table>
