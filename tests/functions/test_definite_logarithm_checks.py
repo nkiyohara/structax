@@ -1255,7 +1255,7 @@ def test_a_root_keeps_the_rows_of_a_congruence(outer, middle, route):
     assert result.ok
     values, vectors = np.linalg.eigh(outer @ middle @ outer.conj().T)
     expected = abs(vectors) ** 2 @ np.sqrt(np.maximum(values, 0))
-    np.testing.assert_allclose(result.value, expected, rtol=1e-6, atol=1e-6)
+    np.testing.assert_allclose(result.value, expected, rtol=1e-6, atol=1e-7)
 
 
 ONE_ROW = {
