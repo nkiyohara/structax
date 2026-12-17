@@ -86,6 +86,7 @@ from ..rules import forms
 from ..rules.core import Pullback, derivative, properties_of, reduction
 from ..rules.forwarding import as_original
 from . import differentials, second, spectral
+from .blocks import bordered_semidefinite_parts
 from .factorizations import matrix_action, matrix_orientation
 from .named import (
     XTRACE_REFERENCE,
@@ -124,6 +125,9 @@ def operator_variation(fixed, varied, rhs):
         fixed = fixed.operator
     if type(varied).action_variation is not Operator.action_variation:
         if type(fixed) is not type(varied):
+            if not has_nested_action(varied):
+                # (dA) x needs no saved form of A, such as the factors of an assembled grid.
+                return _apply(varied, rhs, columns=True)
             raise Unsupported("A nested variation requires the original operand structure")
         return fixed.action_variation(
             rhs, apply_operand=_apply, vary_operand=operator_variation, storage_tangent=varied
@@ -522,6 +526,8 @@ def diagonal_variation(query, varied):
 
 def jacobi_variation(query, varied, original=None):
     """TensorEntries K₀⁻¹ dK, composing inner inverse variations with their held forms."""
+    if original is not None and bordered_semidefinite_parts(original.operator) is not None:
+        query = original
     fixed = query.operator
     if query.method is None and isinstance(varied, Sum):
         trace = second.woodbury_trace(original.operator if original is not None else fixed, varied)
@@ -606,13 +612,24 @@ def _trace_frechet_product(fixed, varied, i):
     return kernels.sum(kernels.map(entry, kernels.arange(n=n), count=n, column_loop=True))
 
 
-def fixed_solve_operator(a):
+def defining_coefficient(query):
+    """The K of a query on K⁻¹ as the caller wrote it, or None for another operator."""
+    operator = None if query is None else query.operator
+    return operator.operand if isinstance(operator, Inverse) else None
+
+
+def fixed_solve_operator(a, original=None):
     """Recover checked diagonal pivot invertibility after retaining a root form.
 
     A retained S Sᴴ need not carry the original diagonal's promises. A block
     elimination with a structural zero opposite that pivot requires invertibility;
     check its diagonal and attach that fact to the held pivot only.
+
+    A Hermitian bordered matrix keeps its `original` blocks. Retained forms of C and Cᴴ
+    are no longer visibly adjoint, and its leading block may have no inverse to pivot on.
     """
+    if original is not None and bordered_semidefinite_parts(original) is not None:
+        return original
     if isinstance(a, Factored):
         return replace(
             a,
@@ -651,7 +668,7 @@ def apply_pullback(
         coefficient = a.operand
         adjoint = ask(
             Apply(
-                operator=inv(fixed_solve_operator(coefficient.H)),
+                operator=inv(fixed_solve_operator(coefficient.H, defining_coefficient(original))),
                 vector=cotangent,
                 method=query.method,
             ),
@@ -1131,14 +1148,14 @@ def _magnitude_pullback(query, cotangent, original):
 
 
 @derivative(SLogDet, where=uses_jacobi, proof="Structax.Derivatives.slogdet")
-def slogdet_pullback(query: SLogDet, value: Array, cotangent: Array) -> Pullback:
+def slogdet_pullback(query: SLogDet, value: Array, cotangent: Array, *, original=None) -> Pullback:
     """d log |det K| = Re tr(K⁻¹ dK), and the phase turns by Im tr(K⁻¹ dK)."""
     phase, _ = value
     phase_bar, magnitude_bar = cotangent
     angular_weight = -kernels.imag(kernels.conj(phase_bar) * phase)
 
     def scalar(operator):
-        change = jacobi_variation(query, operator)
+        change = jacobi_variation(query, operator, original)
         return magnitude_bar * kernels.real(change) + angular_weight * kernels.imag(change)
 
     return Pullback({}, scalar)

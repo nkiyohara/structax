@@ -1,9 +1,9 @@
 # Rules and theorems
 
-Structax has 1013 default rules. The 6 automatic
+Structax has 1040 default rules. The 6 automatic
 preconditioner proposals are numerical heuristics. The remaining rules cite
-Lean 4 theorems. Of these, 999 cite one of the
-810 theorems in the Structax library under `lean/`, and 8 cite
+Lean 4 theorems. Of these, 1026 cite one of the
+829 theorems in the Structax library under `lean/`, and 8 cite
 Mathlib directly. These are reference counts. A lemma may assume the
 property the implementation needs. The library has no `sorry` and
 no new axioms. See
@@ -17,10 +17,10 @@ This page is generated from `structax.default_rules` and the Lean library.
 | `preconditioner` | 6 | Proposes an approximation whose inverse must have an exact plan |
 | `rewrite` | 31 | Offers an equal expression to choose from |
 | `factorization` | 128 | Computes an equal operator of a named form |
-| `reduction` | 471 | Answers a query from smaller queries |
-| `fact` | 141 | Infers a property |
-| `derivative` | 111 | Gives the cotangent of a query |
-| `tangent` | 108 | Gives the tangent of a query |
+| `reduction` | 490 | Answers a query from smaller queries |
+| `fact` | 145 | Infers a property |
+| `derivative` | 113 | Gives the cotangent of a query |
+| `tangent` | 110 | Gives the tangent of a query |
 
 ## Lean modules
 
@@ -42,6 +42,7 @@ This page is generated from `structax.default_rules` and the Lean library.
 | `Structax.ClosureIdentities` | 7 |
 | `Structax.CompatibleQZ` | 10 |
 | `Structax.ConditionNumber` | 6 |
+| `Structax.Constrained` | 19 |
 | `Structax.ControlGramians` | 3 |
 | `Structax.Dense` | 9 |
 | `Structax.Derivatives` | 26 |
@@ -352,6 +353,7 @@ This page is generated from `structax.default_rules` and the Lean library.
 | `logdet_banded_cyclic` | reduction | Sum positive eliminated pivot logarithms. | `Structax.BandedSpectral.scalar_cyclic_det` |
 | `slogdet_banded_cyclic` | reduction | The determinant multiplies the independent eliminated block pivots. | `Structax.BandedSpectral.scalar_cyclic_det` |
 | `solve_banded_cyclic` | reduction | Group narrow scalar bands and eliminate independent odd block rows. | `Structax.BandedSpectral.scalar_cyclic_solve` |
+| `trace_inverse_band_product` | reduction | tr(K⁻¹ B) pairs the nonzero bands of B with the same entries of K⁻¹ in O(n b²). | `Structax.Constrained.selected_trace` |
 | `banded_inverse_diagonal_tangent` | tangent | diag(−A⁻¹ dA A⁻¹) from one linearized elimination and selected-inverse sweep. | `Structax.BandedTensorTrain.jet_inverse` |
 | `banded_inverse_trace_tangent` | tangent | tr(−A⁻¹ dA A⁻¹) sums the linearized selected inverse over its diagonal. | `Structax.BandedTensorTrain.jet_inverse` |
 | `banded_logdet_tangent` | tangent | Contract the band tangent with a fixed selected inverse. | `Structax.BandedSpectral.selected_logdet_variation` |
@@ -365,6 +367,17 @@ This page is generated from `structax.default_rules` and the Lean library.
 | `mapped_direct_sum_form` | factorization | A direct sum of blocks in the same root, congruence, solvable or eigen form has that form: the block bases and factors are taken in direct sum, and diagonal entries are concatenated. | `Structax.Structured.stack_form` |
 | `blockwise` | reduction | A query on a direct sum of blocks is the same query on each block, combined: a product is a product per block, a determinant a sum of logs, a diagonal a concatenation. | `Structax.Structured.blockwise` |
 | `diagonal_mapped_direct_sum` | reduction | Read diagonals inside the stacked blocks, with zeros between them. | `Matrix.blockDiagonal_apply` |
+
+## `structax.families.block.bordered`
+
+| Rule | Kind | Statement | Lean theorem |
+|---|---|---|---|
+| `logabsdet_bordered_semidefinite` | reduction | log \|det [[A, Cᴴ], [C, 0]]\| = log det(Zᴴ A Z) + log det(C Cᴴ). | `Structax.Constrained.bordered_det` |
+| `logabsdet_bordered_update` | reduction | det [[A, B], [C, D]] = det G · det((D ⊕ I) − V G⁻¹ U) for U = [B, E], V = [C; Eᴴ] and G = A + E Eᴴ. | `Structax.Constrained.anchored_det` |
+| `slogdet_bordered_semidefinite` | reduction | det [[A, Cᴴ], [C, 0]] = (−1)ʳ det(Zᴴ A Z) det(C Cᴴ) for C with r rows. | `Structax.Constrained.bordered_det` |
+| `slogdet_bordered_update` | reduction | det [[A, B], [C, D]] = det G · det((D ⊕ I) − V G⁻¹ U) for U = [B, E], V = [C; Eᴴ] and G = A + E Eᴴ, where det G > 0. | `Structax.Constrained.anchored_det` |
+| `solve_bordered_semidefinite` | reduction | For [[A, Cᴴ], [C, 0]] [x; λ] = [b; d], x minimizes ½ xᴴ A x − Re bᴴ x over C x = d, and then λ = C⁺ᴴ (b − A x). | `Structax.Constrained.bordered_solution` |
+| `solve_bordered_update` | reduction | For [[A, B], [C, D]] [x; y] = [b; d] with U = [B, E], V = [C; Eᴴ] and G = A + E Eᴴ, solve ((D ⊕ I) − V G⁻¹ U) [y; w] = [d; 0] − V G⁻¹ b and x = G⁻¹ (b − U [y; w]). | `Structax.Constrained.anchored_solution` |
 
 ## `structax.families.block.roots`
 
@@ -1386,6 +1399,31 @@ This page is generated from `structax.default_rules` and the Lean library.
 | `cond_kronecker` | reduction | Induced 1- and 2-norm condition numbers multiply across Kronecker factors. | `Structax.ConditionNumber.cond_kronecker_mul` |
 | `cond_spectral` | reduction | The spectral condition number is the ratio of extreme singular values. | `Structax.ConditionNumber.cond_spectral` |
 | `cond_unitary` | reduction | A unitary operator has spectral condition number one. | `Structax.ConditionNumber.cond_unitary_eq_one` |
+
+## `structax.generic.constrained`
+
+| Rule | Kind | Statement | Lean theorem |
+|---|---|---|---|
+| `constrained_solve_pullback` | derivative | One adjoint solve of the same bordered system gives the cotangents b̄ = X x̄ and d̄ = C⁺ᴴ (x̄ − A b̄), which pair with the variations of the two block rows. | `Structax.Constrained.sensitivity` |
+| `restricted_logdet_pullback` | derivative | d log det(Zᴴ A Z) = Re tr(X dA) − 2 Re tr(dC X A C⁺), with the moving kernel of C in the second term. | `Structax.Constrained.restricted_det_constant_rank` |
+| `definite_restricted_shift` | fact | P A P + γ (I − P) is positive definite when A is positive semidefinite and the constraint removes its whole null space. | `Structax.Constrained.definite_shift` |
+| `hermitian_restricted_shift` | fact | P A P + γ (I − P) is Hermitian when A is. | `Structax.Constrained.hermitian_shift` |
+| `hermitian_restriction` | fact | Z (Zᴴ A Z)⁻¹ Zᴴ is Hermitian when A is. | `Structax.Constrained.hermitian_restriction` |
+| `semidefinite_restriction` | fact | Z (Zᴴ A Z)⁻¹ Zᴴ is positive semidefinite when A is. | `Structax.Constrained.semidefinite_restriction` |
+| `apply_restricted_shift` | reduction | Apply the projector on both sides of A, and the shift on what it removes. | `Structax.Constrained.shifted_inverse` |
+| `constrained_solution` | reduction | x = C⁺ d + X (b − A C⁺ d) is the only point with C x = d where A x − b is orthogonal to the kernel of C. | `Structax.Constrained.bordered_solution` |
+| `iterative_constrained_solution` | reduction | Solve P A P y = P (b − A C⁺ d) with the named iteration, which only applies A. | `Structax.Constrained.bordered_solution` |
+| `restricted_inverse_empty` | reduction | A constraint of rank n leaves no free direction, so X = 0. | `Structax.Constrained.empty_kernel` |
+| `restricted_inverse_grounded` | reduction | X b = (G⁻¹ − T S⁻¹ Tᴴ + Y H⁻¹ Yᴴ) b for the positive definite G = A + E Eᴴ. | `Structax.Constrained.grounded_inverse` |
+| `restricted_inverse_projected` | reduction | X b = P (P A P + γ Q Qᴴ)⁻¹ P b. | `Structax.Constrained.shifted_inverse` |
+| `restricted_logdet_added` | reduction | The same volume for a C whose parts are added in the precision of the result. | `Structax.Closure.through_a_form` |
+| `restricted_logdet_empty` | reduction | The determinant on a zero-dimensional kernel is an empty product. | `Structax.Constrained.empty_kernel` |
+| `restricted_logdet_grounded` | reduction | log det(Zᴴ A Z) = log det G + log det S + log det H, without forming Z. | `Structax.Constrained.grounded_det` |
+| `restricted_logdet_projected` | reduction | log det(Zᴴ A Z) = Σ log λᵢ − r log γ over the eigenvalues of P A P + γ Q Qᴴ. | `Structax.Constrained.shifted_det` |
+| `restricted_trace_grounded` | reduction | tr(X B) = tr(G⁻¹ B) − tr(S⁻¹ Tᴴ B T) + tr(H⁻¹ Yᴴ B Y). | `Structax.Constrained.grounded_trace` |
+| `restricted_trace_projected` | reduction | tr(X B) = Σ (P vᵢ)ᴴ B (P vᵢ) / λᵢ for the eigenpairs of P A P + γ Q Qᴴ. | `Structax.Constrained.shifted_inverse` |
+| `constrained_solve_tangent` | tangent | Differentiate both block rows: A dx + Cᴴ dλ = db − dA x − dCᴴ λ and C dx = dd − dC x. | `Structax.Constrained.sensitivity` |
+| `restricted_logdet_tangent` | tangent | d log det(Zᴴ A Z) = Re tr(X dA) − 2 Re tr(dC X A C⁺), with the moving kernel of C in the second term. | `Structax.Constrained.restricted_det_constant_rank` |
 
 ## `structax.generic.factorizations`
 

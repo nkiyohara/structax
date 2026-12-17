@@ -21,6 +21,7 @@ from .expressions import (
     Sum,
 )
 from .leaves import Linear
+from .restricted import RestrictedInverse, RestrictedShift
 
 
 def _operator_text(a, depth, *, top=False):
@@ -70,6 +71,9 @@ def _operator_text(a, depth, *, top=False):
         cutoff = f", rtol={a.rtol}" if a.rtol is not None else ""
         rank = f", rank={a.rank}" if a.rank is not None else ""
         text = f"{name}({child(a.operand)}{cutoff}{rank})"
+    elif isinstance(a, (RestrictedInverse, RestrictedShift)):
+        name = "restricted_inv" if isinstance(a, RestrictedInverse) else "restricted_shift"
+        text = f"{name}({child(a.coefficient)}, {child(a.constraints)}, rank={a.rank})"
     elif isinstance(a, SpectralProjector):
         selection = (
             f"interval={a.interval}" if a.rank is None else f"rank={a.rank}, which={a.which!r}"

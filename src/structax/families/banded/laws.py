@@ -39,6 +39,7 @@ from ...operators import (
     Diagonal,
     Identity,
     Inverse,
+    Product,
     Sum,
     diag,
     orthonormal,
@@ -89,9 +90,13 @@ def narrow(a):
     return a.shape[0] > 0 and max(map(abs, a.offsets)) < a.shape[0]
 
 
-def reblocked(a, dtype):
+def bandwidth(a):
+    return max(1, *map(abs, a.offsets))
+
+
+def reblocked(a, dtype, width=None):
     bands = scalar_bands(a, dtype)
-    width = max(1, max(map(abs, bands)))
+    width = bandwidth(a) if width is None else width
     return reblock_bands(*bands.values(), offsets=tuple(bands), n=int(a.shape[0]), width=width)
 
 
@@ -216,6 +221,46 @@ def banded_logdet_tangent(query, value, d, *, original):
     """Contract the band tangent with a fixed selected inverse."""
     variation = banded_logdet_variation(original.operator, query.operator)
     return d(lambda q: variation(q.operator))
+
+
+def _inverse_band_product(a):
+    """The K and B of a trace tr(K⁻¹ B) with two scalar bands, in either order."""
+    if not isinstance(a, Product) or len(a.factors) != 2:
+        return None
+    inverse, change = a.factors if isinstance(a.factors[0], Inverse) else a.factors[::-1]
+    if not isinstance(inverse, Inverse) or not isinstance(change, Banded) or not narrow(change):
+        return None
+    base = inverse.operand
+    if not isinstance(base, Banded) or not narrow(base):
+        return None
+    return (base, change) if positive_definite in properties_of(base) else None
+
+
+@reduction(
+    Trace,
+    where=lambda a: _inverse_band_product(a) is not None,
+    proof="Structax.Constrained.selected_trace",
+    reference=_CYCLIC,
+)
+def trace_inverse_band_product(a: Product) -> Array:
+    """tr(K⁻¹ B) pairs the nonzero bands of B with the same entries of K⁻¹ in O(n b²)."""
+    base, change = _inverse_band_product(a)
+    dtype = working_precision(a)
+    width = max(bandwidth(base), bandwidth(change))
+    diagonal, lower, upper, valid = block_cyclic_selected(
+        *reblocked(base, dtype, width), positive=True
+    )
+    dl, dd, du = reblocked(change, dtype, width)
+    n, blocks = int(a.shape[0]), int(dd.shape[0])
+    if n % width:
+        # The padding completes the last block of K with an identity, which B does not have.
+        active = k.arange(dd, n=blocks * width) < n
+        dd = dd * k.reshape(active, shape=(blocks, width, 1))
+    value = sum(
+        k.sum(inverse * k.moveaxis(part, source=-1, destination=-2))
+        for inverse, part in ((diagonal, dd), (lower, du), (upper, dl))
+    )
+    return guard(value, require(valid))
 
 
 def _inverse_band_query(query):
@@ -621,6 +666,7 @@ banded_spectral_rules = (
     solve_banded_cyclic,
     slogdet_banded_cyclic,
     logdet_banded_cyclic,
+    trace_inverse_band_product,
     eigvals_hermitian_banded,
     diagonalize_hermitian_banded,
 )

@@ -558,3 +558,45 @@ def test_banded_eigenpairs_across_exponents(autodiff_backend, scale, width):
         np.testing.assert_allclose(expected @ vectors, vectors * (values / scale), atol=1e-12)
     else:
         np.testing.assert_array_equal(values, np.zeros(3))
+
+
+def _band(offsets, n, seed, *, positive=False, complex_=False):
+    """A random band, shifted and symmetrized into a positive definite one on request."""
+    rng = np.random.default_rng(seed)
+    dense = np.zeros((n, n), complex if complex_ else float)
+    for offset in offsets:
+        values = rng.normal(size=n - abs(offset))
+        values = values + 1j * rng.normal(size=values.shape) if complex_ else values
+        dense += np.diag(values, offset)
+    if positive:
+        dense = dense + dense.conj().T
+        dense += np.diag(1 + np.abs(dense).sum(axis=1))
+    return dense
+
+
+@pytest.mark.parametrize("complex_", [False, True])
+@pytest.mark.parametrize(
+    "offsets,change",
+    [((0, 1, -1), (0, 1, -1)), ((0, 2, 1, -1, -2), (0, 1)), ((0, 1, -1), (3, 0, -2)), ((0,), (0,))],
+)
+@pytest.mark.parametrize("reverse", [False, True])
+def test_trace_of_inverse_times_band_reads_selected_entries(
+    backend, offsets, change, reverse, complex_
+):
+    n = 203  # not a multiple of any bandwidth, and too large for a loop over columns
+    k = _band(offsets, n, 1, positive=True, complex_=complex_)
+    b = _band(change, n, 2, complex_=complex_)
+
+    def banded(dense, offsets, *properties):
+        bands = tuple(backend.array(np.diagonal(dense, i).copy()) for i in offsets)
+        return stx.banded(bands, offsets, *properties)
+
+    inverse = stx.inv(banded(k, offsets, stx.positive_definite))
+    product = banded(b, change)
+    query = stx.trace(product @ inverse if reverse else inverse @ product)
+    plan = stx.plan(query, limits=stx.Limits(max_dense_entries=0))
+    if len(offsets) > 1:
+        assert "trace_inverse_band_product" in str(plan.explain())
+    assert "column loop" not in str(plan.explain())
+    expected = np.trace(np.linalg.solve(k, b))
+    np.testing.assert_allclose(to_host_array(plan(query)), expected, rtol=1e-12)

@@ -470,12 +470,13 @@ TOP_LEVEL = [
     "normal",
     "skew_hermitian",
     "symplectic",
-    # 5. Queries (33)
+    # 5. Queries (35)
     "Query",
     "apply",
     "solve",
     "lstsq",
     "compatible_solve",
+    "constrained_solve",
     "shifted_solves",
     "quadratic_form",
     "dense_entries",
@@ -489,6 +490,7 @@ TOP_LEVEL = [
     "logabsdet",
     "slogdet",
     "log_pdet",
+    "restricted_logdet",
     "det_polynomial",
     "inertia",
     "sqrt_factor",
@@ -924,7 +926,7 @@ RETIRED = [
 
 
 def test_top_level_all_is_the_curated_list():
-    assert len(TOP_LEVEL) == len(set(stx.__all__)) == 212
+    assert len(TOP_LEVEL) == len(set(stx.__all__)) == 214
     assert stx.__all__ == TOP_LEVEL
     assert {
         (a, b)
