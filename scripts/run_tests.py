@@ -56,11 +56,12 @@ def targets(suite: str) -> tuple[str, ...]:
     if total == 1:
         return tuple(f"tests/{folder}" for folder in GROUPS[name])
     files = sorted(
-        str(path.relative_to(ROOT))
-        for folder in GROUPS[name]
-        for path in (ROOT / "tests" / folder).rglob("test_*.py")
+        (path for folder in GROUPS[name] for path in (ROOT / "tests" / folder).rglob("test_*.py")),
+        key=lambda path: (-path.stat().st_size, path.relative_to(ROOT).as_posix()),
     )
-    selected = tuple(path for idx, path in enumerate(files) if idx % total == part - 1)
+    selected = tuple(
+        str(path.relative_to(ROOT)) for idx, path in enumerate(files) if idx % total == part - 1
+    )
     if not selected:
         raise ValueError(f"empty shard {suite!r} (only {len(files)} test files)")
     return selected
