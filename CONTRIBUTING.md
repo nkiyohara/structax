@@ -87,7 +87,8 @@ new test directories automatically. A version passes when all its groups pass.
 
 Set `OPENBLAS_NUM_THREADS=1`, `OMP_NUM_THREADS=1` and `MKL_NUM_THREADS=1`
 to avoid nested CPU thread pools. Worker cleanup retains reusable plans and JAX executables
-while resident memory stays below 2 GiB, then clears the caches at module boundaries.
+while resident memory stays below 2 GiB, then clears the caches at module boundaries
+(or after an individual test when a large module crosses the budget on Linux).
 Workers share an ephemeral compilation cache, created empty for each pytest session
 and removed at its end. The dedicated docs job runs all examples with `-m ""`.
 

@@ -28,20 +28,34 @@ def _resident_bytes():
         return float("inf")
 
 
-@pytest.fixture(scope="module", autouse=True)
-def release_plans_and_executables():
-    yield
+_CACHE_BUDGET = 2 * 1024**3
+
+
+def _release():
     gc.collect()
     if _trim is not None:
         _trim(0)
     # Clearing every module forced each worker to compile the same basic kernels
     # repeatedly. Retain them while the worker is below its 2 GiB cache budget.
-    if _resident_bytes() > 2 * 1024**3:
+    if _resident_bytes() > _CACHE_BUDGET:
         clear_plan_caches()
         jax.clear_caches()
         gc.collect()
         if _trim is not None:
             _trim(0)
+
+
+@pytest.fixture(scope="module", autouse=True)
+def release_plans_and_executables():
+    yield
+    _release()
+
+
+@pytest.hookimpl(hookwrapper=True, tryfirst=True)
+def pytest_runtest_protocol(item, nextitem):
+    yield
+    if _CACHE_BUDGET < _resident_bytes() < float("inf"):
+        _release()
 
 
 @pytest.hookimpl(tryfirst=True)
