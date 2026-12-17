@@ -42,6 +42,8 @@ from ..operators.expressions import raw_inverse, retain_factor
 from ..queries import (
     Eigenvalues,
     LeastSquares,
+    LogPDet,
+    ScalarExpression,
     SingularValues,
     dense_entries,
     entry_dtype,
@@ -49,8 +51,9 @@ from ..queries import (
 from ..rules import forms
 from .assemble import Fragments, components
 from .extract import select
-from .goals import Form, Operand, make_query, operand
+from .goals import Form, Operand, answer_call, make_query, operand, uses_auto_method
 from .internal_queries import RightHandSideEntries
+from .scalar import combine, cotangents
 from .search import search, split_guards
 from .structure import bind_inputs, separate_inputs
 
@@ -135,6 +138,30 @@ class Held:
             }
             for group in assembled.held
         )
+
+    def expression(self, root, held, leaf, value, bar=None):
+        """Apply the chain rule to the written query, independent of primal pricing."""
+
+        def visit(goal, args, path, primal, seed):
+            if goal.query is not ScalarExpression:
+                return leaf(goal, args, path, primal, seed)
+            query = make_query(goal, args)
+            _, indices = self.retained[root][path]
+            seeds = (None,) * len(query.children) if seed is None else cotangents(query, seed)
+            terms = []
+            for i, child in enumerate(query.children):
+                subgoal, actuals = answer_call(child, self.graph.structure.backend)
+                if subgoal in self.choice and uses_auto_method(subgoal):
+                    subgoal = replace(subgoal, selected=self.choice[subgoal])
+                # The determinant identity omits both magnitudes. Jacobi's
+                # formula depends only on the operators, never the magnitudes.
+                child_value = held[indices[str(i)]] if indices else None
+                terms.append(visit(subgoal, actuals, (*path, i), child_value, seeds[i]))
+            if seed is None:
+                return combine(query, terms, tangent=True)
+            return sum(terms[1:], terms[0])
+
+        return visit(*self.graph.roots[root], (), value, bar)
 
     def differential(self, kind, query, root, path=()):
         candidate, _ = self.retained[root].get(path, (None, {}))
@@ -303,7 +330,7 @@ class Held:
                 # Keep the defining expression for its variation, and its held form
                 # for solves. Replacing the whole expression loses inner coefficients.
                 return retain_factor(
-                    self._fixed_parts(operator, held),
+                    self._fixed(operator, held),
                     form,
                     kernels.constant(value=0, dtype="int32"),
                     properties=operator.properties,
@@ -340,8 +367,9 @@ class Held:
             if not isinstance(coefficient, TensorNetwork) or has_nested_action(coefficient):
                 coefficient = self._fixed(coefficient, held)
             a = raw_inverse(coefficient)
-        elif isinstance(query, (LeastSquares, SingularValues)):
-            a = self._fixed(a, held, forms.isometric, preserve=isinstance(query, LeastSquares))
+        elif isinstance(query, (LeastSquares, LogPDet, SingularValues)):
+            composed = isinstance(query, (LeastSquares, LogPDet))
+            a = self._fixed(a, held, forms.isometric, preserve=composed)
         elif isinstance(a, TensorNetwork):
             a = self._fixed_parts(a, held)
         elif uses_whole or getattr(a, "variation_basis", None) == "spectral":

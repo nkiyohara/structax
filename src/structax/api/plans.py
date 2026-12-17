@@ -49,12 +49,20 @@ from ..planner.structure import (
 )
 from ..properties import Property, hermitian, symmetric
 from ..queries import Query
-from ..result import Diagnostics, Result, validate_nan_outputs, values
+from ..result import Diagnostics, Result, result_values, validate_nan_outputs
 from ..rules import Rule, Rules
 from ._batch_cost import _batch_work
 from ._derivative_diagram import derivative_graph
 from ._types import _K, _Q, ResultTree, _QueryRoot, _Tree
 from .recording import _inspection, _promises_html
+
+
+def _error_policy(errors):
+    if errors is ...:
+        return None
+    if errors not in ("nan", "raise", "warn"):
+        raise ValueError('errors must be "nan", "raise" or "warn"')
+    return errors
 
 
 def clear_plan_caches():
@@ -309,11 +317,17 @@ class Plan:
             self.rules.bind(self.backend),
             mode=requested_mode(self.rules.mode, "compiled"),
         )
-        return CompiledPlan(
-            self,
-            compile_call(self._call, **kwargs),
-            compile_call(self._batch_records, **kwargs),
-        )
+
+        # A scalar plan can serve different batch layouts. Bind each mapped
+        # pullback before compiler capture, without closing over any tensors.
+        @lru_cache(maxsize=16)
+        def bind(shape, ndims, width, shared):
+            return compile_call(self._bind_batch(shape, ndims, width, shared), **kwargs)
+
+        def batch_call(queries, arrays):
+            return self._batch_records(queries, arrays, bind=bind)
+
+        return CompiledPlan(self, compile_call(self._call, **kwargs), batch_call)
 
     def _primal(self, *arrays):
         """Run the plan: each answer's value, status and diagnostics, then the arrays of
@@ -367,30 +381,25 @@ class Plan:
                 mode=requested_mode(self.rules.mode, "batched"),
             )
 
-    def _batch_records(self, queries, arrays):
+    def _batch_records(self, queries, arrays, *, bind=None):
         # Batch layout belongs to this binding, not the cached scalar plan or
         # checkpoint. Compiled and eager callers both enter here.
         self._validate_batched_target()
         count = prod(queries.shape)
         self._check_batch_work(count)
         width = min(count, getattr(queries, "chunk_size", count))
-        shared = _shared_inputs(queries)
+        if bind is None:
+            bind = self._bind_batch
+        return bind(queries.shape, queries.ndims, width, _shared_inputs(queries))(arrays)
+
+    def _bind_batch(self, shape, ndims, width, shared):
+        count = prod(shape)
         prefix, lanes = _partition(self._program, shared if count else ())
         backend = self.backend
-        fixed = ()
-        if count and prefix.results:
-            inputs = tuple(
-                a.reshape(a.shape[n:])
-                for a, n, keep in zip(arrays, queries.ndims, shared, strict=True)
-                if keep
-            )
-
-            def prepare(*args):
-                return run(prefix, args, backend)[0].value
-
-            fixed = backend.cache_factors(prepare, *inputs).restore()
-
         call = self._mapped_call(lanes, count) if backend.supports_implicit_ad else None
+
+        def prepare(*args):
+            return run(prefix, args, backend)[0].value
 
         def execute(*args):
             if call is not None:
@@ -398,27 +407,39 @@ class Plan:
             outputs = run_batch(lanes, args, backend, count=args[0].shape[0])
             return _records(outputs[: self._root_count])
 
-        records = execute_chunks(
-            backend, execute, arrays, queries.ndims, queries.shape, width, fixed
-        )
-
         def restore(value):
             if isinstance(value, tuple):
                 return tuple(map(restore, value))
-            return value.reshape(queries.shape + tuple(value.shape[1:]))
+            return value.reshape(shape + tuple(value.shape[1:]))
 
-        return restore(records)
+        def evaluate(arrays):
+            fixed = ()
+            if prefix.results:
+                inputs = tuple(
+                    a.reshape(a.shape[n:])
+                    for a, n, keep in zip(arrays, ndims, shared, strict=True)
+                    if keep
+                )
+                fixed = backend.cache_factors(prepare, *inputs).restore()
+            return restore(execute_chunks(backend, execute, arrays, ndims, shape, width, fixed))
 
-    def __call__(self, queries, /, *, errors: Literal["nan", "raise"] = ...):  # type: ignore[assignment]
-        if errors is ...:
-            policy = None
-        elif errors in ("nan", "raise"):
-            policy = errors
-        else:
-            raise ValueError('errors must be "nan" or "raise"')
+        return evaluate
+
+    def __call__(self, queries, /, *, errors: Literal["nan", "raise", "warn"] = ...):  # type: ignore[assignment]
+        """Return values using the failure policy of `stx.compute`."""
+        policy = _error_policy(errors)
         if policy == "nan":
             self._validate_nan_outputs(queries)
-        return values(self.results(queries), errors=policy)
+        return self._values(self.results(queries), policy)
+
+    @cached_property
+    def _solve_tolerances(self):
+        return report.solve_tolerances(self._assembled)
+
+    def _values(self, results, policy):
+        describe = policy in ("raise", "warn") and not self.backend.is_compiling()
+        tolerances = self._solve_tolerances if describe else ()
+        return result_values(results, policy, tolerances)
 
     @overload
     def results(self, queries: Query | TensorNetwork, /) -> Result[Any]: ...
@@ -779,6 +800,7 @@ class Plan:
             stage       | flops | stored entries | depth
             solve(K, y) |    27 |             27 |    15
             checks      |   101 |            100 |    74
+            checks: full (verify_residuals=True) — compute 27 flops vs checks 101 flops; ...
         """
         return self._explain(brief=brief, derivative=derivative)
 
@@ -807,6 +829,7 @@ class Plan:
             brief=brief,
             cancellations=self._cancellations,
             extra_relied_on=self.relied_on,
+            summarize=program is None,
         )
         if label := self._objective_label():
             primal = f"{label}\n{primal}"
@@ -829,7 +852,8 @@ class Plan:
         if count := column_loops(program):
             lines.append(f"Warning: {count} derivative column loop(s), potentially O(n^2) work")
         if not brief:
-            lines.append(str(self._cost(labels=names, derivative=derivative)))
+            stages = self._cost(labels=names, derivative=derivative)
+            lines.extend((str(stages), report.checks_summary(self._assembled, stages)))
         return "\n".join(lines)
 
     def _repr_html_(self) -> str:
@@ -1029,16 +1053,12 @@ class CompiledPlan:
     _call: Callable[..., Any]
     _batch_call: Callable[..., Any]
 
-    def __call__(self, queries, /, *, errors: Literal["nan", "raise"] = ...):  # type: ignore[assignment]
-        if errors is ...:
-            policy = None
-        elif errors in ("nan", "raise"):
-            policy = errors
-        else:
-            raise ValueError('errors must be "nan" or "raise"')
+    def __call__(self, queries, /, *, errors: Literal["nan", "raise", "warn"] = ...):  # type: ignore[assignment]
+        """Return values using the failure policy of `stx.compute`."""
+        policy = _error_policy(errors)
         if policy == "nan":
             self.plan._validate_nan_outputs(queries)
-        return values(self.results(queries), errors=policy)
+        return self.plan._values(self.results(queries), policy)
 
     def results(self, queries, /) -> ResultTree:
         """Answer queries of the plan's structure through the compiled program."""

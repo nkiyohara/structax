@@ -15,15 +15,20 @@ x_{t+1} = F_t x_t + w_t,\; w_t \sim \mathcal N(0, Q_t), \qquad
 y_t = H_t x_t + v_t,\; v_t \sim \mathcal N(0, R_t).
 $$
 
+Set `cross_covariance=S` for $S_t=\operatorname{Cov}(w_t,v_t)$, of shape
+`(d, m)`, `(T-1, d, m)`, or `(T, d, m)` with the first block unused.
+The Schur complement $Q_t-S_t R_t^{-1} S_t^{\mathsf H}$ must be positive
+semidefinite, including at masked steps. The default is independent noise.
+
 ## Summary
 
 | Symbol | Returns |
 |---|---|
-| [`LinearGaussianStateSpace`](#structax.state_space.LinearGaussianStateSpace)`(F, Q, H, R, m0, P0)` | A model; invariant matrices broadcast over time |
+| [`LinearGaussianStateSpace`](#structax.state_space.LinearGaussianStateSpace)`(F, Q, H, R, m0, P0, cross_covariance=None)` | A model; invariant matrices broadcast over time |
 | [`from_continuous`](#structax.state_space.LinearGaussianStateSpace.from_continuous)`(A, Q, times, H, R)` | A model discretized exactly at the sample times by `van_loan_step` |
-| [`filter`](#structax.state_space.LinearGaussianStateSpace.filter)`(y, mask=, parallel=False)` | `FilteringState`: $p(x_t \mid y_{1:t})$ and $\log p(y)$ |
-| [`smooth`](#structax.state_space.LinearGaussianStateSpace.smooth)`(y, mask=)` | `SmoothingState`: $p(x_t \mid y_{1:T})$ and lag-one covariances |
-| [`log_likelihood`](#structax.state_space.LinearGaussianStateSpace.log_likelihood)`(y, mask=)` | $\log p(y_{1:T})$ |
+| [`filter`](#structax.state_space.LinearGaussianStateSpace.filter)`(y, mask=, parallel=False, return_predictions=False)` | `FilteringState`: $p(x_t \mid y_{0:t})$, optional predictions given $y_{0:t-1}$ and $\log p(y)$ |
+| [`smooth`](#structax.state_space.LinearGaussianStateSpace.smooth)`(y, mask=)` | `SmoothingState`: $p(x_t \mid y_{0:T-1})$ and lag-one covariances |
+| [`log_likelihood`](#structax.state_space.LinearGaussianStateSpace.log_likelihood)`(y, mask=)` | $\log p(y_{0:T-1})$ |
 | [`sample`](#structax.state_space.LinearGaussianStateSpace.sample)`(key, num_samples=)` | Draws of `(states, observations)` |
 | [`bridge`](#structax.state_space.LinearGaussianStateSpace.bridge)`(start, end, length=)` | `BridgeState`: the trajectory conditioned on both endpoints |
 | [`FilteringState`](#structax.state_space.FilteringState), [`SmoothingState`](#structax.state_space.SmoothingState), [`BridgeState`](#structax.state_space.BridgeState) | Frozen records of means, covariances and the log density |
@@ -36,8 +41,10 @@ $$
 | [`van_loan_step`](#structax.state_space.van_loan_step) | Exact transition and diffusion covariance of a linear SDE |
 
 A boolean mask of shape `(T,)` or `(T, m)` marks observed entries with `True`; missing
-entries, including NaNs, are marginalized. Covariances must be positive definite; no
-jitter is added. Smoothed cross covariances are $\operatorname{Cov}(x_t, x_{t+1} \mid y)$.
+entries, including NaNs, are marginalized. The discrete marginal noise covariances
+$Q_t$ and $R_t$ and the initial covariance $P_0$ must be positive definite.
+No jitter is added. A singular Schur complement permits sampling with NaN
+sample derivatives. Smoothed cross covariances are $\operatorname{Cov}(x_t, x_{t+1} \mid y)$.
 
 ::: structax.state_space
     options:

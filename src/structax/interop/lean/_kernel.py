@@ -1,13 +1,16 @@
 """Bind local kernel contracts to a closed SSA graph by operand identity."""
 
 from dataclasses import dataclass
-from math import isnan
+from math import copysign, isnan
+from typing import Any
 
 import numpy as np
 
 from ...errors import Unsupported
 from ...ir import Builder, Instruction, Program, Value
 from ...ir.optimize import Rewrite
+from ...ir.program import live
+from ...kernels import Poly
 from ._tensor import _shape
 
 
@@ -35,12 +38,56 @@ def _static(ins: Instruction, attrs: dict[str, object]) -> bool:
     return len(ins.static) == len(attrs) and _exact(dict(ins.static), attrs)
 
 
+def _size(x: object) -> int:
+    """An executable static size: an integer or a symbolic size with an integer value."""
+    if type(x) is int:
+        return x
+    if type(x) is Poly and type(x.value) is int:
+        return x.value
+    raise Unsupported("Expected an integer static size in the checked solve")
+
+
+def _sizes(shape: object) -> tuple[int, ...]:
+    """The executable static shape of a reshape or a filled array."""
+    if type(shape) is not tuple:
+        raise Unsupported("Expected a static shape in the checked solve")
+    return tuple(map(_size, shape))
+
+
+def _stored(value: object, dtype: object) -> bool:
+    """NumPy converts this literal to the dtype. It refuses a complex one for a real dtype."""
+    real = isinstance(dtype, np.dtype) and dtype.kind != "c"
+    return not (real and isinstance(value, (complex, np.complexfloating)))
+
+
+def _all_live(program: Program) -> bool:
+    """Every instruction feeds a result. An execution also runs the ones that do not."""
+    leaves = tuple(v for record in program.results for v in record.leaves())
+    return len(live(program.body, leaves)[0]) == len(program.body)
+
+
 def _nan(ins: Instruction | None, dtype: object) -> bool:
     """A NaN literal of exactly this dtype, with no other static arguments."""
     if ins is None or ins.op != "constant":
         return False
     value = dict(ins.static).get("value")
     return type(value) is float and isnan(value) and _static(ins, {"dtype": dtype, "value": value})
+
+
+def _same_literal(x: object, y: object, dtype: object) -> bool:
+    """Both literals store the same bits in this floating dtype.
+
+    Sharing merges 2 and 2.0 of one floating dtype and keeps either spelling. Integer and
+    Boolean storage keep the exact comparison, since it also reads status codes.
+    """
+    if not (isinstance(dtype, np.dtype) and dtype.kind == "f"):
+        return False
+    if not (type(x) in (int, float) and type(y) in (int, float)):
+        return False
+    assert isinstance(x, (int, float)) and isinstance(y, (int, float))
+    if isnan(x) and isnan(y):
+        return True
+    return x == y and (x != 0 or copysign(1, x) == copysign(1, y))
 
 
 def _same_call(a: Instruction, b: Instruction) -> bool:
@@ -55,13 +102,14 @@ def _same_call(a: Instruction, b: Instruction) -> bool:
         return False
     other: dict[str, object] = dict(b.static)
     x, y = attrs.pop("value"), other.pop("value")
-    return _exact(attrs, other) and type(x) is float and type(y) is float and isnan(x) and isnan(y)
+    return _exact(attrs, other) and _same_literal(x, y, attrs["dtype"])
 
 
 class Graph:
     """Each result has one producer. Keep all uses of a multi-result call together."""
 
     def __init__(self, program: Program):
+        self.program = program
         self.defs = {out: ins for ins in program.body for out in ins.outputs}
         self.used: set[Value] = set()
         self.body = program.body
@@ -92,8 +140,18 @@ class Graph:
             raise Unsupported("Expected a scalar constant in the checked solve")
         x = dict(ins.static)["value"]
         self.read(v, "constant", 0, dtype=dtype, value=x)
-        require(not v.shape and v.dtype == dtype, "a scalar of the declared dtype")
+        require(
+            not v.shape and v.dtype == dtype and _stored(x, dtype),
+            "a scalar of the declared dtype",
+        )
         return x
+
+    def close(self) -> None:
+        """Require that the proof read each instruction and that a result needs it."""
+        require(
+            self.used == self.defs.keys() and _all_live(self.program),
+            "every instruction accounted for",
+        )
 
     def unguard(self, v: Value) -> Value:
         require(v.guards, "a nonempty value guard")
@@ -157,6 +215,48 @@ class Graph:
             pending.extend(zip(op.inputs, call.inputs, strict=True))
         require(all(hole in bound for hole in holes), "all numerical predicate operands")
         return bound
+
+
+def row_slice(graph: Graph, v: Value, whole: Value) -> tuple[int, int]:
+    """The first and last row bound of a static row slice with all columns."""
+    ins = graph.defs.get(v)
+    if ins is None:
+        raise Unsupported("Expected a static row slice in the checked solve")
+    index: tuple[tuple[Any, ...], ...] = dict(ins.static).get("index", ())
+    require(
+        ins.op == "getitem"
+        and ins.inputs == (whole,)
+        and len(ins.static) == 1
+        and type(index) is tuple
+        and len(index) == 1
+        and type(index[0]) is tuple
+        and len(index[0]) == 4
+        and index[0][0] == "slice"
+        and index[0][3] is None,
+        "a static row slice",
+    )
+    _, start, stop, _ = index[0]
+    rows = (_size(start), _size(stop))
+    require(
+        0 <= rows[0] < rows[1] <= _shape(whole)[0]
+        and _shape(v) == (rows[1] - rows[0], *_shape(whole)[1:])
+        and v.dtype == whole.dtype,
+        "a nonempty row slice",
+    )
+    graph.used.add(v)
+    return rows
+
+
+def row_stack(graph: Graph, v: Value) -> tuple[Value, ...]:
+    """The two row blocks that a concatenation holds in order."""
+    parts = graph.read(v, "concatenate", 2, axis=0)
+    require(
+        len({_shape(x)[1:] for x in (v, *parts)}) == 1
+        and sum(_shape(x)[0] for x in parts) == _shape(v)[0]
+        and all(x.dtype == v.dtype for x in parts),
+        "a row concatenation of two blocks",
+    )
+    return parts
 
 
 @dataclass(frozen=True)

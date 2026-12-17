@@ -20,7 +20,7 @@ import numpy as np
 from ...api import Plan
 from ...backends import by_name
 from ...errors import Unsupported
-from ...fields import map_leaves
+from ...fields import array_leaves, map_leaves
 from ...ir import Program, Value, run
 from ...ir.layout import InputLayout, InputSlot, input_slots
 from ...ir.program import Output, live
@@ -43,13 +43,16 @@ from ._product import ProductInputs, Step, product_slots, product_source
 # The frozen specification must also follow through Structax.IR.MBridge, from
 # the status half of the contract and the reciprocal kernel identification.
 # Structax.TightDiagonalBounds adds row-wise consequences and replaces neither.
+# Its statements take any program of the right type. Compare their arguments
+# without unfolding the statements, so that a wrong program is a type mismatch. Lean
+# would otherwise compare the norms inside and can stop at its resource limit.
 _SOLVE = """
 example : entry = ⟨FACTORS, program.eval⟩ := rfl
 example : Structax.CheckedSolve.Solves entry status := checked
 example : Structax.CheckedSolve.Bounds entry status := bounded
 example : Structax.CheckedSolve.Bounds entry status :=
   Structax.IR.MBridge.solve_bounds (Structax.IR.MBridge.Solve.Accepts.of_solves checked) kernel
-example : Structax.TightDiagonalBounds.SolveBounds entry status := tight
+example : Structax.TightDiagonalBounds.SolveBounds entry status := by with_reducible exact tight
 """
 
 _PRODUCT = """
@@ -60,7 +63,7 @@ example : Structax.CheckedProduct.Bounds query program status := bounded
 example : Structax.CheckedProduct.Bounds query program status :=
   Structax.IR.MBridge.product_bounds checked
 example : Structax.TightDiagonalBounds.ProductBounds query program.read program.budget status :=
-  tight
+  by with_reducible exact tight
 """
 
 # A Lean tree must provide the frozen implication, its bridge and the row-wise bounds.
@@ -102,9 +105,9 @@ run_cmd IO.println s!"checked with Lean {Lean.versionString}"
 """
 
 
-def _ir_contract(source: str, required: str) -> str:
-    """Check the separately stated consumer before auditing the IR theorem."""
-    return source + required + _audit("checked") + _CONFIRM
+def _ir_contract(source: str, required: str, *also: str) -> str:
+    """Check the separately stated consumer before auditing the IR theorem and any others."""
+    return source + required + _audit("checked", *also) + _CONFIRM
 
 
 class CheckerProtocolError(ValueError):
@@ -165,6 +168,9 @@ def _check(source: str, environment: _Environment, timeout: float) -> None:
     messages = result.stdout.strip().splitlines()
     if result.returncode or messages != expected or result.stderr:
         log = (result.stdout + result.stderr).replace(str(path), "Check.lean")
+        # Lean's own resource limit gives no verdict on the proof, unlike a failed goal.
+        if ready in messages and re.search(r"\(deterministic\) timeout|deterministic timeout", log):
+            raise TimeoutError(f"Lean stopped at its own resource limit\n{log}")
         if result.returncode == 1 and ready in messages:
             raise ProofRejected(f"Lean verification failed\n{log}")
         raise CheckerProtocolError(f"Missing Lean kernel and dependency confirmation\n{log}")
@@ -243,6 +249,8 @@ def _bindings(program: Program, primitives: frozenset[str] = _PRIMITIVES):
         if fn is not backend.kernels[op]:
             raise Unsupported(f"Unexpected implementation of {op}")
         functions[str(op)] = fn
+        if not ins.outputs:
+            raise Unsupported("Malformed SSA instruction without a result")
         for value in ins.outputs:
             if value in defined or not set(value.guards) <= defined:
                 raise Unsupported("Malformed SSA definition or guard")
@@ -289,6 +297,23 @@ def _groups(program: Program, targets: tuple[Target, ...]) -> tuple[tuple[Target
 
 def _queries(layout: InputLayout) -> tuple[Any, ...]:
     return layout.tree if isinstance(layout.tree, tuple) else (layout.tree,)
+
+
+def checked_slots(layout: InputLayout) -> tuple[InputSlot, ...]:
+    """The input slots in order. A changed layout may spell an index in any way or reuse it."""
+    found: dict[int, InputSlot] = {}
+    for slot in array_leaves(layout.tree):
+        if isinstance(slot, InputSlot) and (
+            type(slot) is not InputSlot
+            or type(slot.index) is not int
+            or type(slot.shape) is not tuple
+            or any(type(size) is not int for size in slot.shape)
+            or found.setdefault(slot.index, slot) != slot
+        ):
+            raise Unsupported("Expected distinct input slots of fixed shape")
+    if set(found) != set(range(len(found))):
+        raise Unsupported("Expected input slots numbered from zero")
+    return tuple(found[i] for i in range(len(found)))
 
 
 def selected_outputs(layout: InputLayout, outputs: Iterable[int] | None) -> tuple[int, ...]:
@@ -439,6 +464,8 @@ class _CheckedExecution:
     _subject: ClassVar[str]
     _guarantee: ClassVar[Guarantee] = Guarantee.EXACT
     _tier: ClassVar[TcbTier] = TcbTier.INDEPENDENTLY_CHECKED
+    # Whether Lean also proves what the program computes. A bound alone can do without it.
+    _agreement: ClassVar[bool] = True
     source: str = field(repr=False)
     _environment: _Environment
     fingerprint: str
@@ -489,6 +516,11 @@ class _CheckedExecution:
         `VerifiedRun.bound_established` says which columns of one call did.
         """
         return tuple(g is Guarantee.BOUND for g in self.guarantees)
+
+    @property
+    def rational_entries(self) -> int:
+        """Entries that each call checks in exact rational arithmetic. Only a bound needs any."""
+        return 0
 
     def program(self) -> Program:
         """A copy of the frozen program that Lean checked and `run` executes."""

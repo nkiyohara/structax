@@ -40,6 +40,7 @@ from . import (
     protocols,
     randnla,
     sampling,
+    scalar,
     schur,
     shifted_spectral,
     spectral,
@@ -53,6 +54,7 @@ RULES = (
     + factorizations.materializations
     + factorizations.joint
     + closure.rules
+    + scalar.rules
     + structured.rules
     + schur.rules
     + spectral.rules

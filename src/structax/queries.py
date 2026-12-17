@@ -78,13 +78,52 @@ class Query(PyTreeNode):
     __array_priority__ = 1000
 
     def _arithmetic(self, *args):
-        raise TypeError("A query is lazy. Use stx.compute(query) for arithmetic.")
+        raise TypeError(
+            "Only scalar queries support sums and scaling by finite real constants. "
+            "Use stx.compute(query) for arithmetic."
+        )
 
-    __add__ = __radd__ = __sub__ = __rsub__ = _arithmetic
-    __mul__ = __rmul__ = __truediv__ = __rtruediv__ = _arithmetic
+    def _expression(self, op, other):
+        children = (self,)
+        constant = None
+        if isinstance(other, Query) and op in ("+", "-"):
+            children += (other,)
+        elif isinstance(other, Real) and not isinstance(other, bool) and isfinite(other):
+            constant = float(other)
+            if op == "/" and constant == 0:
+                raise ZeroDivisionError("scalar query division by zero")
+        else:
+            self._arithmetic()
+        expr = ScalarExpression(operator=self.operator, children=children, op=op, constant=constant)
+        expr.output_spec(frozenset())
+        return expr
+
+    def __add__(self, other):
+        return self._expression("+", other)
+
+    __radd__ = __add__
+
+    def __sub__(self, other):
+        return self._expression("-", other)
+
+    def __rsub__(self, other):
+        return self._expression("r-", other)
+
+    def __neg__(self):
+        return self._expression("*", -1)
+
+    def __mul__(self, other):
+        return self._expression("*", other)
+
+    __rmul__ = __mul__
+
+    def __truediv__(self, other):
+        return self._expression("/", other)
+
+    __rtruediv__ = _arithmetic
     __floordiv__ = __rfloordiv__ = __mod__ = __rmod__ = _arithmetic
     __pow__ = __rpow__ = __divmod__ = __rdivmod__ = _arithmetic
-    __matmul__ = __pos__ = __neg__ = __abs__ = _arithmetic
+    __matmul__ = __pos__ = __abs__ = _arithmetic
 
     def __rmatmul__(self, left):
         if isinstance(left, Operator) and isinstance(self, Apply):
@@ -96,6 +135,32 @@ class Query(PyTreeNode):
         answer has several parts. `properties` are those of the operator, as the planner
         inferred them."""
         raise NotImplementedError
+
+
+@dataclass(frozen=True, repr=False, kw_only=True)
+class ScalarExpression(Query):
+    """One scalar operation. The first child's operator anchors rule matching."""
+
+    children: tuple[Query, ...]
+    op: str = static()
+    constant: float | None = static()
+
+    def output_spec(self, properties):
+        types = []
+        for child in self.children:
+            spec = child.output_spec(frozenset())
+            if len(spec) != 2 or spec[0] != ():
+                self._arithmetic()
+            types.append(spec[1])
+        return (), working_dtype(*types)
+
+
+def scalar_terms(query):
+    if isinstance(query, ScalarExpression):
+        for child in query.children:
+            yield from scalar_terms(child)
+    else:
+        yield query
 
 
 @dataclass(frozen=True, repr=False, kw_only=True)
@@ -210,6 +275,22 @@ class SLogDet(Query):
 
     def output_spec(self, properties: frozenset[Property]):
         return ((), working_precision(self.operator)), ((), real_dtype(self.operator))
+
+
+@dataclass(frozen=True, repr=False, kw_only=True)
+class LogPDet(Query):
+    """The log pseudo-determinant of B Bᴴ for the factor B = `operator` of exact `rank`."""
+
+    rank: int = static()
+
+    def __post_init__(self):
+        super().__post_init__()
+        limit = min(map(int, self.operator.shape))
+        if type(self.rank) is not int or not 0 < self.rank <= limit:
+            raise ValueError("rank must be a positive integer within the factor dimensions")
+
+    def output_spec(self, properties: frozenset[Property]):
+        return (), real_dtype(self.operator)
 
 
 @dataclass(frozen=True, repr=False, kw_only=True)
@@ -477,6 +558,35 @@ def slogdet(a: Operator, *, method: Method | None = None, key: Array | None = No
     require_operator("slogdet", a)
     is_square(a)
     return SLogDet(operator=a, method=method, key=key)
+
+
+def log_pdet(b: Operator, *, rank: int) -> LogPDet:
+    """The log pseudo-determinant of the covariance `b bᴴ`, from its factor `b`.
+
+    This is 2 Σ log σᵢ over the `rank` nonzero singular values of `b`. The
+    covariance is not formed, so its squared condition number does not enter.
+    The answer shares one thin SVD with `pinv(b, rank=rank)`.
+
+    The derivative is 2 Re tr(b⁺ db) while the rank stays constant. Repeated
+    singular values need no separation. Second derivatives are not supported.
+
+    Args:
+        b: An m × k operator.
+        rank: The exact rank of `b`, a positive integer. A factor of higher rank,
+            or with too few nonzero singular values, answers `VIOLATED`. An
+            active singular value within rounding of zero answers `UNRESOLVED`.
+
+    Examples:
+        A redundant factor of a rank-one covariance:
+
+        >>> B = stx.dense(np.array([[3.0, 4.0], [0.0, 0.0]]))
+        >>> print(round(float(stx.compute(stx.log_pdet(B, rank=1))), 4))
+        3.2189
+        >>> print(stx.results(stx.log_pdet(B, rank=2)).status_name)
+        VIOLATED
+    """
+    require_operator("log_pdet", b)
+    return LogPDet(operator=b, rank=rank)
 
 
 def lstsq(
@@ -971,6 +1081,7 @@ def shifted_solves(
 
 
 _QUERY_NAMES = {
+    ScalarExpression: "scalar",
     TensorEntries: "tensor_entries",
     QuadraticForm: "quadratic_form",
     DenseEntries: "dense_entries",
@@ -981,6 +1092,7 @@ _QUERY_NAMES = {
     DetPolynomial: "det_polynomial",
     DiagonalEntries: "diagonal",
     LeastSquares: "lstsq",
+    LogPDet: "log_pdet",
     ShiftedSolve: "shifted_solve",
 }
 
@@ -1000,6 +1112,7 @@ __all__ = [
     "LogDet",
     "LogAbsDet",
     "SLogDet",
+    "LogPDet",
     "LeastSquares",
     "SingularValues",
     "Eigenvalues",
@@ -1015,6 +1128,7 @@ _register_kinds(Query)
 
 PLAN_TYPES = (
     Query,
+    ScalarExpression,
     Apply,
     QuadraticForm,
     DiagonalEntries,
@@ -1026,6 +1140,7 @@ PLAN_TYPES = (
     LogDet,
     LogAbsDet,
     SLogDet,
+    LogPDet,
     LeastSquares,
     SingularValues,
     Eigenvalues,

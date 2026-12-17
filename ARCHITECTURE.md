@@ -128,11 +128,15 @@ be inferred. Keep arrays out of layout metadata.
   distinct keys for forward and empty joint. Keep immutable request metadata
   separate from the shared assembly and validate it on reload.
 * `planner.verification` takes a checker callback. Only an explicit request
-  in `interop.lean` binds the diagonal solve or product obligations. Keep every policy
+  in `interop.lean` binds the diagonal solve, product, Woodbury, Kronecker pencil
+  or mixed tensor obligations. Choose the contract from the query and the requested
+  guarantee, before any program exists, and prove a Woodbury solve and logdet together.
+  Keep every policy
   through final assembly, including equal-price alternatives, and apply
   resource limits before checking. Rank the shared program with its checks
-  and optionally price the selected reverse work. A rejection advances
-  within the budget. An earlier timeout precludes an optimality claim.
+  and optionally price the selected reverse work. Attempt each distinct final
+  program once. Report runtime checks, work saved by sharing and offline checking
+  apart from the price. A rejection advances within the budget. An earlier timeout precludes an optimality claim.
   Bind evidence to the program, input layout and selected outputs. Keep
   ordinary compilation and caches independent of the verifier.
 * Bind each observed product intermediate to its instruction in the final
@@ -186,6 +190,31 @@ be inferred. Keep arrays out of layout metadata.
   block equation and checks that each use reads the checks of its factors.
   A regular pivot factor is a premise. The Schur factor is only used for its
   substitution.
+* `Structax.IR.KroneckerPencil` binds each array cast of a two-term Kronecker
+  pencil as a start register. A `View` states which entry every index reads.
+  The checker compares it with the one that its role fixes: the grid of the
+  operand, the exchange of both axes or the flattened term. A reshape in place
+  of an exchange has the same shape when both axes have equal size, so compare
+  the view and never the shape alone. Decide the views, the arithmetic and the
+  checks in three separate theorems, so that a rejection names its reason.
+  Lower a product and a solve by kind of query inside `lean.check` and
+  `lean.plan`, with no public checker of their own. Read the terms, factors and
+  orientations from the query. State the contract with Mathlib's
+  `Matrix.kroneckerMap` and `finProdFinEquiv`, independently of the module. A
+  product has no kernel premise. A solve assumes the factorizations, the
+  triangular equations and the reciprocal on a successful column. That NumPy
+  moves entries as a view states remains trusted.
+* `Structax.IR.MixedTensorPlan` relates one register to two public outputs, a
+  Kronecker contraction and a block diagonal solve of it. Read the workload, the
+  row regions and the output order from the query before any instruction. Link
+  every use of the shared register, every region and every status edge to its
+  role, and refuse an instruction that no output needs. Keep exact agreement
+  (`Plan.sound`), which assumes exact kernels, apart from error transfer
+  (`Query.transfer`), which holds for any returned array. The bound of a call
+  evaluates the laws of `lean.Budget` on the original operands and the returned
+  arrays. Never read the shared register for it: `intermediate_alone` shows that
+  evidence about the contraction says nothing about the solve. A solve without
+  stability evidence has no bound and reports `UNRESOLVED`.
 * `Structax.IR.DiagonalKernel` binds a reciprocal kernel's result as a
   diagonal register ahead of the inputs. `Expr` gains no pointwise division.
   The kernel equation is a premise only when the divisor check passes, and
@@ -194,7 +223,7 @@ be inferred. Keep arrays out of layout metadata.
   bits. It never takes the test alone as sufficient: the exact entries come
   from `Program.run` on the returned register through `IR.Agrees`, and the
   coefficient and RHS from the original inputs.
-* Preserve the 209 root exports and their order in `test_public_api.py` until
+* Preserve the 211 root exports and their order in `test_public_api.py` until
   a reviewed API change updates the contract. Every detector needs an allowed
   example and a mutation it rejects. Keep old failures distinct from features
   that do not exist yet.
@@ -236,6 +265,40 @@ be inferred. Keep arrays out of layout metadata.
   enters through its frozen `read` and `budget`. Each checked output emits and
   audits its `tight` theorem beside `bounded`. State whether a perturbation
   applies to the composed coefficient or to one of its shared factors.
+* **Error algebra.** `ErrorBounds.Stability`, `ErrorBounds.TwoSided` and
+  `ErrorBounds.Composition` add to the frozen `ErrorBounds` modules and change none of
+  them. Keep `NormBounds` apart from `MinSingular` and `Coercivity`, and from
+  `StabilityBounds` in Python. A lower norm bound may enter only the denominator of a
+  backward error or another norm bound. A rule of `interop.lean._budgets` evaluates one of
+  these laws on the evidence of its operands. It reads no entry of the composite, and it
+  returns no stability evidence when a premise is missing. Add a Lean counterexample for each
+  premise that a rule refuses to drop. Rules are structures and definitions, since a new
+  syntax tree would need an interpreter outside `Structax.IR`. A budget binds no program. A
+  checker that uses one still has to establish the program, its operands and its status.
+* **Positive diagonal plus a Gram.** `interop.lean._gram` reuses the program proof of the
+  low-rank solve and adds `ErrorBounds.WoodburyCertificate.of_query`, audited as `bounded`.
+  Admit it only when both factors of the update read one input slot. Evaluate the residual
+  of the original system on the returned bits through a `Budget`. Never use the residual of
+  the core, the success flag or an entry of the Gram as evidence. Keep the premises of exact
+  kernels with the exact agreement, since the bound does not need them.
+* **Dyadic checker.** `ErrorBounds.Dyadic` defines Boolean checks on bit patterns and proves
+  that `true` implies bounds on real norms. `interop.lean._dyadic` evaluates the same
+  conditions on Python integers. Keep the two in step, and keep every witness untrusted:
+  code that proposes one may round, and the check alone decides. Never divide in a check.
+  Multiply a proposed quotient by its denominator, as `truncated_reciprocal_alone` shows
+  why a rounded reciprocal is no substitute. `_bounds` and `_budgets` stay on `Fraction` as
+  the independent reference for differential tests, so do not route them through this
+  module. `KernelReplayed` is issued in one place, after the Lean kernel has reduced the
+  check on the literal bits with `decide +kernel` and the axiom audit has passed.
+  `native_decide`, compiled Lean and an external program remain `IndependentlyChecked`.
+* **Definite solves.** `interop.lean._shifted_cholesky` applies the dyadic checks to a dense
+  or banded solve. `ErrorBounds.ShiftedCholesky.certifies` is proved for every set of bits
+  before execution, and each call evaluates its checks. The contract covers the returned
+  numbers and not the program, so the checker sets `_agreement = False` and an exact
+  request is refused. Only a positive margin of the shifted defect is evidence of
+  definiteness. Compare both stored triangles by their words, and take the residual from
+  the original matrix, never the shifted one. Beyond `MAX_ORDER` or `MAX_PRODUCTS` a
+  separate checker of tier `Diagnostic` admits the query, so that every request refuses it.
 * **One status lowering.** `interop.lean._status` lowers the initial status,
   pointwise joins and scalar reduction for the diagonal and Woodbury
   checkers. Each checker names only its observation sites. Static arguments
@@ -254,14 +317,15 @@ be inferred. Keep arrays out of layout metadata.
 Each checked object's `guarantees` tuple follows its selected roots in query
 order. `Guarantee.EXACT` covers forward algebra and status wiring under the
 stated assumptions. `Guarantee.BOUND` adds a conditional bound for successful
-results. A bound request cannot silently accept exact agreement alone.
+results. A checker with `_agreement = False` has the bound alone. A bound request cannot silently accept exact agreement alone.
 `explain()` and `repr` show the assumptions and trust per output. Floating-point
 rounding inside the computation and derivatives remain outside these contracts.
 
 `lean.check` is the public entry point for an existing plan. `_dispatch` chooses
-the checker from the query alone and compares its guarantee and tier with
-`require` before lowering or running Lean. `lean.plan` applies the same
-comparison. Both default to a bound and return the `Checked` interface. A new
+the checker from the query and compares its guarantee and tier with
+`require` before lowering or running Lean. If several checkers admit a query, it
+takes the one whose guarantee is the requested one. `lean.plan` applies the same
+choice and comparison. Both default to a bound and return the `Checked` interface. A new
 kind of query adds an internal checker to `_dispatch._CHECKERS`, with its
 guarantee, tier and unmet premises. It adds no public class. The classes in
 `_compat` keep the earlier entry points. Each one refuses a query of another kind,
@@ -281,7 +345,8 @@ floating-point profile, bound direction, exactness, probability, assumptions
 and trust. Use `Diagnostic` for unverified evidence, `IndependentlyChecked` for
 independently checked obligations with explicit trust in the runtime checker,
 and reserve `KernelReplayed` for replay of an individual instance in the Lean
-kernel. The current per-call rational checks run in Python. Diagnostic evidence
+kernel. The per-call rational checks of a `Checked` program run in Python. Only
+`DyadicCertificate.replay` issues `KernelReplayed`. Diagnostic evidence
 satisfies no request.
 
 ### Verification requirements for v0.4.0
@@ -295,9 +360,9 @@ a timeout and exhausted candidates. Never fall back to ordinary execution.
 
 | Path | Required evidence |
 |---|---|
-| Selection with `lean.plan` | Real NumPy diagonal solves and products. Compare against independent enumeration, reject a cheaper invalid program and refuse an empty feasible set under both objectives. |
-| Checking a chosen program | Typed dense actions, a pivoted Woodbury solve, both shared solve/logdet pairs and a 2 × 2 block solve through two shared factorizations. Bind the exact final program, including status, guard and mask for each output. |
-| Conditional numerical bounds | Preserve the solve implications and observed product transfer. Keep repeated uses, cross terms, returned precision, original-system checks and failure isolation. |
+| Selection with `lean.plan` | Real NumPy diagonal solves and products, and a tensor contraction with a structured solve of it. Compare against independent enumeration, reject a cheaper invalid program and refuse an empty feasible set under both objectives. A solve with a positive diagonal plus a Gram also needs both sides of each error to bracket the exact one, and the refusal of every column whose premises fail. Under `require="exact"`, apply the same requirements to the Woodbury solve, the shared solve/logdet pairs and the product and solve of a two-term Kronecker pencil. |
+| Checking a chosen program | Typed dense actions, a pivoted Woodbury solve, both shared solve/logdet pairs, a 2 × 2 block solve through two shared factorizations, and the product and definite solve of a two-term Kronecker pencil, and a contraction shared by its own output and a block diagonal solve. Bind the exact final program, including status, guard and mask for each output. |
+| Conditional numerical bounds | Preserve the solve implications and observed product transfer. Keep repeated uses, cross terms, returned precision, original-system checks and failure isolation. Evidence for an intermediate never certifies a final output. For a definite solve, compare both sides with the exact error in both dtypes and storage formats, and refuse an asymmetric, singular or indefinite matrix, the residual of the shifted matrix and a system beyond the size limit. |
 
 Record one entry per requested public output and verification path. Keep
 internal values separate. Report references, exported obligations, Lean
@@ -305,7 +370,8 @@ acceptance, executable binding, caller premises, runtime evidence, arithmetic,
 error bounds and derivative scope independently. Publish unsupported cases
 with reasons. At the baseline each Woodbury pair passed its dedicated check
 for both outputs. The generic exporter emitted zero complete certificates for
-each pair and the selector did not support the query. Preserve the successful
+each pair and the selector did not support the query. The selector now supports
+both pairs under `require="exact"`. Preserve the successful
 checks and record future improvements on the path that made them.
 
 Track the original query independently of lowering. Preserve input aliases,
@@ -474,6 +540,11 @@ The development version uses a single representation for each extension contract
   differentiation. Keep per-call status and device placement through
   `map_leading`. The PyTorch implementation executes independent lanes
   sequentially when their stopping conditions can differ.
+* Write `Gaussian.from_low_rank(B, mean=mu, rank=r)`. The factor comes first and
+  the mean is a keyword. v0.4.0 took `(mean, factor)`. Both can be 2-D arrays of
+  matching height, so a second positional argument raises `TypeError` and is
+  never reinterpreted. `log_prob` of such a law is now the density on its
+  affine support, where it raised `ValueError` before.
 * A cost model implements `price(cost)`, taking one `ExecutionCost` record.
   Every planning pass rejects negative, nonnumeric and nonfinite prices.
 * Regenerate older saved plans from the original queries. Plan schema 3
@@ -483,13 +554,14 @@ The development version uses a single representation for each extension contract
 
 ### Scope of the five examples
 
-`structax.api.experimental.library` adds the four experimental query and
-method examples. The chain family is independent. These examples exercise
+`structax.api.experimental.library` adds the three experimental query and
+method examples. `log_pdet` has moved to the default library, and the old name
+still imports. The chain family is independent. These examples exercise
 interfaces for the five open feature issues.
 
 | Example | Verified contract | Remaining scope |
 |---|---|---|
-| #5 | `log_pdet(B, rank=r)` describes B Bᴴ. A thin SVD can serve the pseudoinverse too. The fixed-rank variation allows repeated positive singular values. | Distribution support, conditioning and proofs |
+| #5 | `log_pdet(B, rank=r)` describes B Bᴴ and is now a root query with default rules. One thin SVD serves the pseudoinverse and the support projector too. The fixed-rank variation allows repeated positive singular values. `Gaussian.from_low_rank` uses it for densities, conditioning and divergences on an affine support. | Second derivatives, and distances between laws on different supports |
 | #16 | The lazy Hermitian projector selects every eigenvalue in [lo, hi), including complete multiplicities. Its rank is the dimension of the selected subspace. | Separate rank-based selection, gap checks and full projector calculus |
 | #7 | Real dense SPD refinement retains one Cholesky factor. Corrections use at least the requested residual precision and preserve the query output dtype. | General solver policy and precision reports |
 | #12 | `exp_action` returns unweighted exp(t A)b for each time in input order. Compatible requests share one priced Lanczos basis and projected eigensystem. Each time has its own status. A nonzero time requires a resolved invariant subspace. | General approximation bounds, φ-functions and non-Hermitian actions |

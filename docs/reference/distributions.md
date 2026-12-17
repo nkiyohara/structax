@@ -17,7 +17,7 @@ returns values, with failures handled by `errors=`; call `method.results(...)`, 
 
 | Symbol | Returns |
 |---|---|
-| [`Gaussian.from_covariance`](#structax.distributions.Gaussian.from_covariance)`(K, mean)`, [`from_precision`](#structax.distributions.Gaussian.from_precision)`(P, mean=)`, [`from_low_rank`](#structax.distributions.Gaussian.from_low_rank)`(mean, F)` | $\mathcal N(\mu, K)$; $\mathcal N(\mu, P^{-1})$; the law of $\mu + F z$, possibly degenerate |
+| [`Gaussian.from_covariance`](#structax.distributions.Gaussian.from_covariance)`(K, mean)`, [`from_precision`](#structax.distributions.Gaussian.from_precision)`(P, mean=)`, [`from_low_rank`](#structax.distributions.Gaussian.from_low_rank)`(B, mean=, rank=r)` | $\mathcal N(\mu, K)$; $\mathcal N(\mu, P^{-1})$; the law of $\mu + B z$, singular when $r < n$ |
 | [`log_prob`](#structax.distributions.Gaussian.log_prob)`(x)`, [`mean`](#structax.distributions.Gaussian.mean)`()`, [`variance`](#structax.distributions.Gaussian.variance)`()` | Log density of each event; $\mu$; $\operatorname{diag} K$ |
 | [`sample`](#structax.distributions.Gaussian.sample)`(key, num_samples=)` | $\mu + S z$ for the covariance root $S$ the plan chose |
 | [`condition`](#structax.distributions.Gaussian.condition)`(H, y, noise=R)` | The posterior given $y = H x + \varepsilon$, $\varepsilon \sim \mathcal N(0, R)$; with `noise=None`, given $H x = y$ exactly |
@@ -25,7 +25,8 @@ returns values, with failures handled by `errors=`; call `method.results(...)`, 
 | [`pushforward`](#structax.distributions.Gaussian.pushforward)`(A, offset)`, [`marginal`](#structax.distributions.Gaussian.marginal)`(indices)`, [`predict`](#structax.distributions.Gaussian.predict)`(H, noise=)` | The law of $A x + c$; of $x_I$; of $H x + \varepsilon$ |
 | [`cross_covariance`](#structax.distributions.Gaussian.cross_covariance)`(A, B)` | $A K B^{\mathsf H}$ as an operator |
 | [`expected_quadratic_form`](#structax.distributions.Gaussian.expected_quadratic_form)`(Q, linear=A, offset=b)` | $\mathbb E[(Ax - b)^{\mathsf H} Q (Ax - b)]$ |
-| [`kl_divergence`](#structax.distributions.Gaussian.kl_divergence)`(other)` | $\mathrm{KL}(p \,\Vert\, q)$ |
+| [`kl_divergence`](#structax.distributions.Gaussian.kl_divergence)`(other)` | $\mathrm{KL}(p \,\Vert\, q)$; singular laws need equal supports |
+| [`renyi_divergence`](#structax.distributions.Gaussian.renyi_divergence)`(other, alpha)` | $D_\alpha(p\Vert q)$ for positive definite laws, with KL at order one and a checked integrability condition |
 | [`wasserstein2_squared`](#structax.distributions.Gaussian.wasserstein2_squared)`(other)` | $W_2^2 = \lVert \mu_1 - \mu_2 \rVert^2 + \operatorname{tr} K_1 + \operatorname{tr} K_2 - 2 \operatorname{tr}(K_1^{1/2} K_2 K_1^{1/2})^{1/2}$ |
 | [`density_product`](#structax.distributions.Gaussian.density_product)`(other)` | The normalized product of two densities and $\log Z$ |
 | [`whiten`](#structax.distributions.Gaussian.whiten)`(x)`, [`unwhiten`](#structax.distributions.Gaussian.unwhiten)`(z)` | $S^{-1}(x - \mu)$ and $\mu + S z$ |

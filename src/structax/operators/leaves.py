@@ -64,6 +64,13 @@ class Dense(Leaf):
         return canonical_dtype(self.matrix)
 
     def _diagonal_margins(self):
+        """The diagonal and the sum of the other magnitudes in each row.
+
+        With half of the sum from the row and half from the column, the margin bounds the
+        Hermitian part (`Structax.ErrorBounds.Stability.gershgorin_coercive`) and the
+        smallest singular value (`Structax.ErrorBounds.Stability.gershgorin_stable`) from
+        below. Both follow from `Structax.ErrorBounds.Stability.gershgorin_form`.
+        """
         entries = kernels.astype(self.in_orientation(self.matrix), dtype=working_dtype(self.dtype))
         d = kernels.diagonal(entries)
         index = kernels.arange(entries, n=self.shape[0])
@@ -71,6 +78,13 @@ class Dense(Leaf):
         return d, kernels.sum(off, axis=1)
 
     def norm_bounds(self):
+        """Stored entries bound the norm from below, and the Schur test bounds it from above.
+
+        An entry is at most the norm of its column, which
+        `Structax.ErrorBounds.Stability.column_le_norm` bounds by the 2-norm.
+        `Structax.ErrorBounds.Stability.norm_le_schur` is the Schur test. The Frobenius
+        norm is another upper bound (`Structax.ErrorBounds.Stability.norm_le_frobenius`).
+        """
         return NormBounds(stored_matrix_lower_bound(self.matrix, self.shape), self.norm_bound())
 
     def norm_bound(self):
@@ -113,6 +127,12 @@ class Diagonal(Leaf):
         return d, kernels.zeros(d.shape, dtype=kernels.real(d).dtype, like=d)
 
     def norm_bounds(self):
+        """The largest magnitude is the norm.
+
+        The smallest one bounds the singular values from below
+        (`Structax.ErrorBounds.Stability.diagonal_stable`), and the smallest real part
+        bounds the Hermitian part (`Structax.ErrorBounds.Stability.diagonal_coercive`).
+        """
         value = self.norm_bound()
         return NormBounds(value, value)
 

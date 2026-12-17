@@ -228,7 +228,12 @@ def test_nested_constant_rank_smoke(complex_input, deficient, kind):
 @pytest.mark.parametrize("constructor", [stx.pinv, stx.null_space])
 @pytest.mark.parametrize("mode", ["forward", "reverse"])
 def test_nested_cutoff_derivative_is_explicitly_refused(constructor, mode):
+    """Refuse only an unbound variation without the saved singular bases."""
+    from structax.calculus.derivatives import operator_variation
+
     operator = constructor(stx.dense(jnp.diag(jnp.array([2.0, 0.1]))), rtol=0.2)
     plan = stx.plan((operator + stx.identity(2)) @ jnp.ones(2))
     with pytest.raises(stx.Unsupported, match="truncated|cutoff"):
-        _ = plan._forward.program if mode == "forward" else plan._reverse.scalar_program
+        operator_variation(operator, operator, jnp.ones(2))
+    program = plan._forward.program if mode == "forward" else plan._reverse.scalar_program
+    assert program.results

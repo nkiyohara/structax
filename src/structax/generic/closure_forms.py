@@ -35,6 +35,7 @@ from ..rules import core
 from ..rules import forms as factored_forms
 from ..rules.core import reduction
 from ..rules.forwarding import as_original, forward_query
+from .closure_det import guard_dense_logdet
 
 
 @reduction(
@@ -112,6 +113,8 @@ def through_a_form(query: Query, forms: Any) -> Any:
     if isinstance(query.operator, AppliedFunction):
         return forward_query(query, form)
     value = forward_query(query, form if coefficient is None else inv(form))
+    if isinstance(query, LogDet):
+        value = guard_dense_logdet(query.operator, form, value)
     statuses = resolved_form(query.operator if coefficient is None else coefficient, form)
     if not statuses:
         return value
@@ -133,7 +136,9 @@ def eigvals_from_eigen(a: Operator, forms: Any, k: int | None, which: str) -> Ar
     """
     if k is not None:
         raise Unsupported("a partial spectrum needs a named iterative method")
-    _, middle = factored_forms.eigen.parts(forms[0])
+    parts = factored_forms.eigen.parts(forms[0])
+    assert parts is not None
+    _, middle = parts
     properties = core.properties_of(a)
     _, dtype = Eigenvalues(operator=a).output_spec(properties)
     values = as_original(ask(diagonal(middle)), dtype)

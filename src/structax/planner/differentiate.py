@@ -1,8 +1,9 @@
 """Forward and joint pricing. Selected slots affect costs, never gradient semantics."""
 
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from fractions import Fraction
 from numbers import Integral
+from typing import Any
 
 from ..backends import canonical_dtype
 from ..errors import PlanningError, SearchBudgetExceeded, Unsupported
@@ -11,9 +12,9 @@ from ..ir.layout import InputSlot, input_slots
 from ..ir.program import column_loops
 from ..ir.trace import target_time
 from ..kernels.cost import JointCost
-from .assemble import exceeds_work_limits, resource_limit_error
+from .assemble import Assembled, exceeds_work_limits, resource_limit_error
 from .differential import differentiable
-from .extract import _number, feasible_candidates
+from .extract import assemble_feasible, exact_number, extract, feasible_candidates, scalar_proposals
 from .pullback import Reverse
 
 
@@ -280,7 +281,7 @@ def builder_objective(layout, names, selected, paths, dependencies):
     return Objective("joint", tuple(origins), selected, names)
 
 
-def joint_cost(candidate, backend, selected):
+def joint_cost(candidate: Assembled, backend: Any, selected: tuple[int, ...]) -> JointCost:
     """Charge one selected reverse pass and the retained forward program together."""
     graph = candidate.graph
     limits = graph.limits
@@ -302,14 +303,33 @@ def joint_cost(candidate, backend, selected):
     return JointCost(selected, forward.work, backward, seconds)
 
 
-def joint_score(cost):
-    return cost.seconds if cost.seconds is not None else _number(cost.total.flops)
+def joint_score(cost: JointCost) -> int | Fraction:
+    return cost.seconds if cost.seconds is not None else exact_number(cost.total.flops)
+
+
+def _joint_candidates(graph):
+    # Price a shared policy for each route through a scalar identity. Keep
+    # ordinary exhaustive selection for contraction orders and resource caps.
+    limits = graph.limits
+    if (
+        len(graph.roots) == 1
+        and limits.max_flops is None
+        and limits.max_stored_entries is None
+        and limits.max_column_loops is None
+    ):
+        proposals = scalar_proposals(graph)
+        if proposals and all(graph.roots[0][0] in p for p in proposals):
+            for options in proposals:
+                region = replace(graph, candidates=graph.candidates | options)
+                yield replace(assemble_feasible(region, extract(region)), graph=graph)
+            return
+    yield from feasible_candidates(graph)
 
 
 def joint(graph, backend, selected):
     """Price feasible final programs plus the requested reverse work under one cost model."""
     best = refusal = None
-    for candidate in feasible_candidates(graph):
+    for candidate in _joint_candidates(graph):
         try:
             cost = joint_cost(candidate, backend, selected)
         except SearchBudgetExceeded:

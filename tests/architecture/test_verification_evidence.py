@@ -40,7 +40,49 @@ def test_per_output_evidence(rows, tmp_path):
     script["validate"](rows)
     write(tmp_path, rows)
     script["check"](tmp_path, rows)
-    assert len(rows) == 45
+    assert len(rows) == 60
+    for case, work, citation in (
+        ("pencil action", (0, 0), "Action"),
+        ("pencil solve", (2, 4), "Solve"),
+        ("equal pencil solve", (1, 3), "Solve"),
+    ):
+        pencil = row(rows, case, 0, "checked")
+        assert pencil["checker"] == f"CheckedKronecker{citation}" and pencil["accepted"]
+        assert pencil["runtime"]["status"] == [0, 0]
+        assert pencil["citation"] == [f"Structax.IR.KroneckerPencil.{citation}.sound"]
+        size = pencil["certificate"]
+        assert (size["factorizations"], size["substitutions"]) == work
+        # A product assumes nothing of a kernel. Both leave the array casts trusted.
+        assert bool(pencil["gaps"]["numerical_witnesses"]) == (citation == "Solve")
+        assert any("index casts" in item for item in pencil["gaps"]["trusted_lowering"])
+        # This route asks for a bound, which no exact contract supplies.
+        refused = row(rows, case, 0, "lean.plan")
+        assert not refused["accepted"] and "no error bound" in refused["gaps"]["open"]
+    for route in ("checked", "lean.plan"):
+        contraction, solve = (row(rows, "mixed", i, route) for i in range(2))
+        assert contraction["executed_binding"] == solve["executed_binding"]
+        for r in (contraction, solve):
+            assert r["accepted"] and r["runtime"]["status"] == [0, 0]
+            assert len(r["runtime"]["bounds"]) == 2
+            # Agreement and the error of returned numbers stay separate claims.
+            assert r["gaps"]["exact_arithmetic"] == ["Structax.IR.MixedTensorPlan.Plan.sound"]
+        assert contraction["premises"] == contraction["gaps"]["error_transfer"] == []
+        assert solve["gaps"]["error_transfer"] == ["Structax.IR.MixedTensorPlan.Query.transfer"]
+        assert len(solve["premises"]) == 3
+        assert solve["gaps"]["numerical_witnesses"] == solve["premises"]
+    contraction, solve = (row(rows, "mixed", i, "checked") for i in range(2))
+    assert contraction["checker"] == solve["checker"] == "CheckedMixedPlan"
+    first, second = contraction["certificate"], solve["certificate"]
+    for size in (first, second):
+        assert (size["factorizations"], size["substitutions"]) == (1, 1)
+        # The value, its finite test and one region for each block.
+        assert size["shared_uses"] == 4
+        # The 120 entries of the Kronecker product are never stored.
+        assert size["largest_array"] < 120 and size["rational_entries"] > 0
+    assert first["shared_instructions"] == second["shared_instructions"] > 0
+    assert first["output_instructions"] < second["output_instructions"]
+    exported = [row(rows, "mixed", i, "lean.prove") for i in range(2)]
+    assert all(r["executed_binding"] is None and r["reason"] for r in exported)
     block = row(rows, "block", 0, "checked")
     assert block["checker"] == "CheckedBlockSolve" and block["accepted"]
     assert block["runtime"]["status"] == [0, 0, 0]
@@ -160,6 +202,34 @@ def test_require_measured_baseline(rows):
     shared = deepcopy(block["certificate"])
     shared["substitutions"] = 10
     refuse("block", 0, "checked", "share two factorizations", certificate=shared)
+    for changes, message in (
+        ({"factorizations": 1}, "Wrong factorizations of the pencil"),
+        ({"largest_array": 36}, "Formed the Kronecker pencil"),
+    ):
+        formed = dict(row(rows, "pencil solve", 0, "checked")["certificate"], **changes)
+        refuse("pencil solve", 0, "checked", message, certificate=formed)
+    size = row(rows, "mixed", 1, "checked")["certificate"]
+    for changes, message in (
+        ({"factorizations": 2}, "Wrong factorizations of the mixed plan"),
+        ({"shared_uses": 3}, "Wrong uses of the shared contraction"),
+        ({"rational_entries": 0}, "Wrong uses of the shared contraction"),
+        ({"largest_array": 120}, "Formed the Kronecker product"),
+    ):
+        refuse("mixed", 1, "checked", message, certificate=dict(size, **changes))
+    # Evidence for the contraction never stands for the solve of it.
+    contraction = row(rows, "mixed", 0, "checked")
+    solve = row(rows, "mixed", 1, "checked")
+    refuse("mixed", 1, "checked", "Wrong citation", citation=contraction["citation"])
+    refuse("mixed", 1, "checked", "Wrong fields for SolveErrors", runtime=contraction["runtime"])
+    refuse("mixed", 0, "checked", "Wrong fields for Enclosure", runtime=solve["runtime"])
+    refuse("mixed", 1, "lean.plan", "Missing bound", runtime={"status": [0, 0]})
+    diagnostic = deepcopy(contraction["runtime"])
+    diagnostic["bounds"][0]["tcb_tier"] = "Diagnostic"
+    refuse("mixed", 0, "checked", "diagnostic number", runtime=diagnostic)
+    crossed = deepcopy(solve["runtime"])
+    forward = crossed["bounds"][0]["forward"]
+    forward["lower"], forward["upper"] = "1", "1/2"
+    refuse("mixed", 1, "checked", "ordered, nonnegative", runtime=crossed)
     # A timeout or checker error must never be counted as unsupported.
     changed = deepcopy(rows)
     row(changed, "LU", 1, "lean.plan").update(

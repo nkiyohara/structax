@@ -14,17 +14,28 @@ from ...result import Result
 from ._actions import CheckedActions
 from ._block import CheckedBlockSolve
 from ._bounds import VerifiedRun
-from ._checked import _CheckedExecution, _CheckedProgram, selected_outputs
+from ._checked import _CheckedExecution, _CheckedProgram, checked_slots, selected_outputs
+from ._gram import CheckedGramSolve
 from ._guarantees import Guarantee, TcbTier
+from ._kronecker import CheckedKroneckerAction, CheckedKroneckerSolve
+from ._mixed import CheckedMixedPlan
+from ._shifted_cholesky import CheckedDefiniteSolve, LargeDefiniteSolve
 from ._woodbury import CheckedWoodburyPair, CheckedWoodburySolve
 
-# The queries these checkers admit are disjoint, so the order affects only messages.
+# Only the two solves with a low-rank update overlap. `covering` then decides by the
+# request, so the order affects only messages.
 _CHECKERS: tuple[type[_CheckedExecution], ...] = (
     _CheckedProgram,
     CheckedActions,
     CheckedWoodburySolve,
+    CheckedGramSolve,
     CheckedWoodburyPair,
     CheckedBlockSolve,
+    CheckedKroneckerAction,
+    CheckedKroneckerSolve,
+    CheckedMixedPlan,
+    CheckedDefiniteSolve,
+    LargeDefiniteSolve,
 )
 
 
@@ -138,9 +149,16 @@ class Issued(Checked):
         return f"Checked\n{self.explain()}"
 
 
+def require_full_checks(checks: object) -> None:
+    if not isinstance(checks, str) or checks not in ("full", "fast"):
+        raise ValueError('checks must be "full" or "fast"')
+    if checks == "fast":
+        raise Unsupported('Checked execution requires checks="full"')
+
+
 def requirement(require: object) -> Guarantee:
-    """Read the request by type first. Enum lookup alone also accepts any equal object."""
-    if isinstance(require, str) and require in tuple(Guarantee):
+    """Read the request by type first. An equal object, or a subclass of `str`, is no request."""
+    if (type(require) is str or isinstance(require, Guarantee)) and require in tuple(Guarantee):
         return Guarantee(require)
     raise ValueError(f'require must be "bound" or "exact", not {require!r}')
 
@@ -151,7 +169,13 @@ def admit(checker: type[_CheckedExecution], outputs: tuple[int, ...], required: 
     if not checker._tier.verified:
         raise Unsupported(
             f"{where} have only {checker._tier} evidence. require={required.value!r} needs "
-            f"{TcbTier.INDEPENDENTLY_CHECKED} or {TcbTier.KERNEL_REPLAYED}"
+            f"{TcbTier.INDEPENDENTLY_CHECKED} or {TcbTier.KERNEL_REPLAYED}. "
+            f"They form {checker._subject}"
+        )
+    if required is Guarantee.EXACT and not checker._agreement:
+        raise Unsupported(
+            f"{where} form {checker._subject}, which has an error bound and no proof of exact "
+            'agreement. Pass require="bound"'
         )
     if required is Guarantee.BOUND and checker._guarantee is not Guarantee.BOUND:
         raise Unsupported(
@@ -160,16 +184,38 @@ def admit(checker: type[_CheckedExecution], outputs: tuple[int, ...], required: 
         )
 
 
-def _select(layout: InputLayout, outputs: tuple[int, ...]) -> type[_CheckedExecution]:
-    """Choose by the query alone. A program that the checker cannot lower is refused later."""
-    reasons = []
-    for checker in _CHECKERS:
+def covering(
+    checkers: tuple[type[_CheckedExecution], ...],
+    layout: InputLayout,
+    outputs: tuple[int, ...],
+    required: Guarantee,
+) -> tuple[type[_CheckedExecution] | None, tuple[Unsupported, ...]]:
+    """Choose by the query and the request, or return the reason of every checker.
+
+    The program is not read. Prefer the contract that was asked for. Without one, return a
+    checker that admits the query, and let `admit` compare its contract with the request.
+    """
+    admitted, refusals = [], []
+    for checker in checkers:
         try:
             checker._admits(layout, outputs)
         except Unsupported as error:
-            reasons.append(f"As {checker._subject}: {error}")
+            refusals.append(error)
         else:
-            return checker
+            admitted.append(checker)
+    if not admitted:
+        return None, tuple(refusals)
+    return next((c for c in admitted if c._guarantee is required), admitted[0]), ()
+
+
+def _select(
+    layout: InputLayout, outputs: tuple[int, ...], required: Guarantee
+) -> type[_CheckedExecution]:
+    """A program that the chosen checker cannot lower is refused later."""
+    checker, refusals = covering(_CHECKERS, layout, outputs, required)
+    if checker is not None:
+        return checker
+    reasons = (f"As {c._subject}: {e}" for c, e in zip(_CHECKERS, refusals, strict=True))
     raise Unsupported("\n".join((f"No checker covers outputs {list(outputs)}.", *reasons)))
 
 
@@ -177,6 +223,7 @@ def check(
     plan: Plan,
     *,
     lean_root: str | Path,
+    checks: Literal["full", "fast"] = "full",
     outputs: Iterable[int] | None = None,
     require: Guarantee | Literal["bound", "exact"] = "bound",
     evidence: str | Path | None = None,
@@ -184,10 +231,18 @@ def check(
 ) -> Checked:
     """Have Lean check the program of an existing NumPy plan, then run only that program.
 
-    The checker is chosen from the query. Real diagonal solves and products have
-    exact agreement and a conditional error bound. Dense actions, a low-rank
-    update solve, that solve with its logdet, and a 2 × 2 block solve have exact
-    agreement only.
+    The checker is chosen from the query and `require`. Real diagonal solves and
+    products have exact agreement and a conditional error bound. So does one solve of
+    a positive diagonal plus `low_rank(U)`, where each successful column gets both sides
+    of its errors as a `SolveErrors`. So does a product with a Kronecker product beside a
+    solve of that product with a diagonal and a dense block. Its solve has a bound only
+    while the dense block is diagonally dominant. Dense actions, a solve with any other
+    low-rank update, a low-rank solve with its logdet, a 2 × 2 block solve, and a product
+    or definite solve with a two-term Kronecker pencil have exact agreement only. A solve
+    with a dense or banded positive definite matrix has an error bound only, up to a fixed
+    size. A larger one has no verified evidence and is refused.
+
+    Only `checks="full"` is supported. Fast checks raise `Unsupported`.
 
     `require="bound"` needs a bound for every requested output and raises
     `Unsupported` before running Lean if any has none. Pass `require="exact"` to
@@ -195,8 +250,8 @@ def check(
     result's `guarantees` always report the strongest contract that was proved.
 
     `outputs` selects the zero-based query indices that must be covered, all by
-    default. The checkers without a bound always cover the whole tuple, so each of
-    its queries must be supported. `lean_root` is a trusted, built Structax Lean
+    default. Only diagonal solves and products may stand beside unsupported queries.
+    Every other checker proves the whole tuple. `lean_root` is a trusted, built Structax Lean
     project and `timeout` is in seconds. `evidence` is a file from `save_evidence`
     that must match the new check.
 
@@ -207,14 +262,15 @@ def check(
 
     Experimental: the scope, signature and evidence format may change.
     """
+    require_full_checks(checks)
     required = requirement(require)
     layout = plan._layout
     selected = selected_outputs(layout, outputs)
-    checker = _select(layout, selected)
+    # Every checker sorts or indexes the slots.
+    checked_slots(layout)
+    checker = _select(layout, selected, required)
     admit(checker, selected, required)
-    # A bound is published only where the execution's own checks passed. The other
-    # checkers match each of those checks while lowering.
-    if checker._guarantee is Guarantee.BOUND and not plan._assembled.graph.verify_residuals:
+    if not plan._assembled.graph.verify_residuals:
         raise Unsupported("Checked execution requires runtime checks")
     return Issued(
         checker(

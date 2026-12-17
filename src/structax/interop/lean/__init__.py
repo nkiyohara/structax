@@ -14,10 +14,13 @@ evidence, each with its own scope.
    selects one. Both have Lean prove, before execution, that the final program computes
    each requested output of the query in exact arithmetic. Later calls run that frozen
    program.
-3. Conditional runtime error bounds. For diagonal solves and products, `Checked.run`
-   evaluates, in exact rational arithmetic on the inputs and outputs of one call, the
-   premises of an implication that Lean proved before execution. It returns a bound for
-   each successful column or product of that call.
+3. Conditional runtime error bounds. For diagonal solves and products, for a solve of a
+   positive diagonal plus `low_rank(U)`, and for a tensor contraction with a structured
+   solve of it, `Checked.run` evaluates, in exact rational arithmetic on the inputs and
+   outputs of one call, the premises of an implication that Lean proved before execution.
+   It returns a bound for each successful column or product of that call. A solve with a
+   dense or banded positive definite matrix has such a bound too, in integer arithmetic
+   and without exact agreement.
 
 `check` and `plan` require the third kind unless the caller passes `require="exact"`.
 `Checked.guarantees` says what a checked program can establish, and `VerifiedRun.bounds`
@@ -30,9 +33,20 @@ not proved correct in floating point. Each one is listed in `Proof.numerical_spe
 with its statement and literature reference, and its answer is guarded at run time by
 the residual and status checks that `Result.status` reports.
 
-`check`, `plan`, `Checked`, `VerifiedPlan`, `Enclosure`, the entry points for one kind of
-query, the typed SSA they check and the `structax.lean.evidence` record format are
-experimental. Their scope, signatures and formats may change.
+`Budget` derives norm, stability and error evidence for composite matrices from the
+evidence of their parts, and encloses the errors of a returned solution from both sides.
+It evaluates theorems of the Lean library on arrays. A budget that you build binds no program
+and satisfies no request of `check` or `plan`.
+
+`DyadicCertificate` checks bounds on residuals, solution errors and the smallest eigenvalue
+in integer arithmetic on the bits of stored arrays. Lean proves the check sound. For a small
+instance `DyadicCertificate.replay` has the Lean kernel evaluate it again, which gives a
+`KernelReplay`. One that you build binds no program either.
+
+`check`, `plan`, `Checked`, `VerifiedPlan`, `Enclosure`, `Budget`, `Dyadic`, `DyadicCertificate`,
+`KernelReplay`, the entry points for one kind of query, the typed SSA they check and the
+`structax.lean.evidence` record format are experimental. Their scope, signatures and formats
+may change.
 """
 
 import re
@@ -54,6 +68,7 @@ from ...planner.verification import VerificationAttempt, VerificationError, Veri
 from ...queries import Apply
 from ...rules import Rule
 from ._bounds import ColumnBounds, ProductBound, VerifiedRun
+from ._budgets import Budget, NormBounds, SolveErrors, StabilityBounds
 from ._certificates import emit_certificates
 from ._checked import _audit
 from ._checked import bound_obligations as _bound_obligations
@@ -66,7 +81,8 @@ from ._compat import (
     CheckedWoodburySolve,
 )
 from ._dispatch import Checked, check
-from ._enclosures import Enclosure
+from ._dyadic import Dyadic, DyadicCertificate, KernelReplay
+from ._enclosures import Enclosure, Verdict
 from ._guarantees import Guarantee, TcbTier
 from ._index import theorems
 from ._manifest import (
@@ -204,7 +220,7 @@ def _derivative_audit(plan, mode, certificates):
     engine = plan._forward if mode == "forward" else plan._reverse
     agreement = tuple(c.derivative_declaration for c in certificates if c.derivative_declaration)
     theorem = None
-    premises = ()
+    premises: tuple[str, ...] = ()
     roots = plan._assembled.graph.roots
     if len(roots) == 1 and agreement:
         query = primal_query(*roots[0])
@@ -527,6 +543,7 @@ example (d b : ℝ) :
 
 __all__ = [
     "BoundObligation",
+    "Budget",
     "Certificate",
     "CertificateGap",
     "CertificateStep",
@@ -542,15 +559,22 @@ __all__ = [
     "ProductObligation",
     "Composition",
     "Coverage",
+    "Dyadic",
+    "DyadicCertificate",
     "Enclosure",
     "Guarantee",
+    "KernelReplay",
+    "NormBounds",
     "NumericalSpec",
     "Obligation",
     "Premise",
     "Proof",
+    "SolveErrors",
+    "StabilityBounds",
     "TcbTier",
     "UnvalidatedStep",
     "Validation",
+    "Verdict",
     "VerificationAttempt",
     "VerificationError",
     "VerificationReport",

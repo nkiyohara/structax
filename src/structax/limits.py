@@ -146,6 +146,7 @@ class Limits:
     its output. An explicit limit takes precedence.
 
     `max_stored_entries` and `max_flops` cap the plan's cost formula evaluated at the input sizes.
+    Stored entries include the index tables and workspace of a sparse level schedule.
     `max_column_loops` caps matrix-column maps, including derivative maps; zero forbids them.
     `working_dtype` elevates intermediate precision without truncating wider inputs.
     Query values and input derivatives retain their original dtypes. Supported targets

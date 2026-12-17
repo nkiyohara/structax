@@ -1,6 +1,6 @@
 # Results and failures
 
-Every answer carries a status. With the default `verify_residuals=True`, a direct
+Every answer carries a status. With the default `checks="full"`, a direct
 solve is accepted only when its backward-error estimate is at most the tolerance
 $\tau(n, \mathrm{dtype})$ defined [below](#what-a-solve-checks), and a named iteration
 only when it meets its own stopping tolerance. By default a failed floating-point or
@@ -119,6 +119,13 @@ $\|r\|_2 \leq \mathrm{rtol}\,\|b\|_2+\mathrm{atol}$.
 The absolute term matters for a small or zero right-hand side. Least squares
 can additionally apply $A^\mathsf{H}$ to test stationarity.
 
+Use `checks="full"` (the default) or `checks="fast"` on `compute`, `results`,
+`plan`, `explain` and `cost`. These correspond to `verify_residuals=True` and
+`False` respectively. Passing both options raises `ValueError`. For a decorated
+builder, `fast = fn.with_checks("fast")` leaves `fn.checks` unchanged. Compile
+each variant separately with `jax.jit`. Checked execution with Lean requires
+full checks.
+
 `verify_residuals=False` on `stx.compute`, `stx.results` or `stx.plan` skips the
 independent verification actions and their measurements. The solver still
 checks its own stopping condition. Factorization failures, detected promise
@@ -155,15 +162,24 @@ answer built from several parts takes the worst status of its parts.
 | not given | NaN | Raises `stx.NumericalError` |
 | `"nan"` | NaN | Refused before running: NaN cannot be represented |
 | `"raise"` | Raises `stx.NumericalError` | Raises `stx.NumericalError` |
+| `"warn"` | NaN with a warning for concrete failures | Warns on concrete failure and raises `stx.NumericalError` |
 
-The same keyword works on `@stx.compute(errors=...)`, on `Plan.__call__` and on the
-domain functions, such as `Gaussian.log_prob`. Derivatives of a NaN answer are NaN.
+Domain functions such as `Gaussian.log_prob` accept `errors="nan"` or `errors="raise"`.
+
+Use `errors="warn"` on `stx.compute`, decorated builders, plans, compiled plans
+or `stx.values` to get a `RuntimeWarning` for each concrete failed result.
+A plan can report the solve tolerance alongside a finite backward error.
+Standalone `stx.values` lacks that information. During tracing, floating and
+complex outputs use NaN masking without callbacks. Integer and boolean
+outputs keep their runtime failure checks. Derivatives of a NaN answer are NaN.
 
 ```python
+import jax
 import jax.numpy as jnp
 
 import structax as stx
 
+jax.config.update("jax_enable_x64", True)
 D = stx.diag(jnp.array([1.0, 0.0, 2.0]))
 print(stx.compute(stx.inv(D) @ jnp.ones(3)))
 try:
@@ -180,7 +196,7 @@ except ValueError as error:
 
 ```text
 [nan nan nan]
-Structax result failed at output with UNRESOLVED, backward_error=0.211, residual_norm=1, rhs_norm=1.73. Use higher precision or reformulate the operator.
+Structax result failed at output with UNRESOLVED, backward_error=0.211325 > tol=5.32907e-15, residual_norm=1, rhs_norm=1.73. Use higher precision or reformulate the operator.
 output has dtype int32, which cannot represent errors="nan". Use stx.results(...) or errors="raise".
 ```
 
@@ -327,14 +343,18 @@ solve(K, y)
     apply_product  (K)
       solve_triangular  (the square-root factor of K)
       solve_triangular  (the square-root factor of K, adjoint)
-verified  (('K', positive_definite),)
-relied on (('K', hermitian),)
+verified  (('K', hermitian), ('K', positive_definite))
+relied on ()
 ```
 
-The Cholesky factorization confirms definiteness given that the matrix is Hermitian, so
-`positive_definite` is verified and `hermitian` stays relied on. `stx.explain` prints
-the same two lists below the rule tree, and `stx.record_plans()` collects `relied_on`
+The stored dense Cholesky plan checks Hermitian symmetry and positive definiteness
+at both check levels. `stx.explain` lists the verified promises below the rule
+tree, and `stx.record_plans()` collects `relied_on`
 across every plan run inside its block.
+
+If subtraction or inversion leaves a real covariance `K` slightly asymmetric
+due to roundoff (for example, after `P - K @ H @ P`), symmetrize it with
+`(K + K.T) / 2` before passing it as `positive_definite`.
 
 The properties are `hermitian`, `skew_hermitian`, `symmetric`, `normal`, `invertible`,
 `diagonally_dominant`, `positive_diagonal`, `full_column_rank`, `full_row_rank`,

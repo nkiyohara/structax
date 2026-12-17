@@ -153,6 +153,7 @@ def test_reject_unreviewed_lean_checker(monkeypatch):
 def test_lean_interop_declares_all():
     assert set(lean.__all__) == {
         "BoundObligation",
+        "Budget",
         "Certificate",
         "CertificateGap",
         "CertificateStep",
@@ -168,15 +169,22 @@ def test_lean_interop_declares_all():
         "ProductObligation",
         "Composition",
         "Coverage",
+        "Dyadic",
+        "DyadicCertificate",
         "Enclosure",
         "Guarantee",
+        "KernelReplay",
+        "NormBounds",
         "NumericalSpec",
         "Obligation",
         "Premise",
         "Proof",
+        "SolveErrors",
+        "StabilityBounds",
         "TcbTier",
         "UnvalidatedStep",
         "Validation",
+        "Verdict",
         "VerificationAttempt",
         "VerificationError",
         "VerificationReport",
@@ -460,7 +468,7 @@ TOP_LEVEL = [
     "normal",
     "skew_hermitian",
     "symplectic",
-    # 5. Queries (32)
+    # 5. Queries (33)
     "Query",
     "apply",
     "solve",
@@ -478,6 +486,7 @@ TOP_LEVEL = [
     "logdet",
     "logabsdet",
     "slogdet",
+    "log_pdet",
     "det_polynomial",
     "inertia",
     "sqrt_factor",
@@ -752,6 +761,7 @@ CURATED = {
     ],
     "interop.lean": [
         "BoundObligation",
+        "Budget",
         "Certificate",
         "CertificateGap",
         "CertificateStep",
@@ -767,15 +777,22 @@ CURATED = {
         "ProductObligation",
         "Composition",
         "Coverage",
+        "Dyadic",
+        "DyadicCertificate",
         "Enclosure",
         "Guarantee",
+        "KernelReplay",
+        "NormBounds",
         "NumericalSpec",
         "Obligation",
         "Premise",
         "Proof",
+        "SolveErrors",
+        "StabilityBounds",
         "TcbTier",
         "UnvalidatedStep",
         "Validation",
+        "Verdict",
         "VerificationAttempt",
         "VerificationError",
         "VerificationReport",
@@ -905,7 +922,7 @@ RETIRED = [
 
 
 def test_top_level_all_is_the_curated_list():
-    assert len(TOP_LEVEL) == len(set(stx.__all__)) == 210
+    assert len(TOP_LEVEL) == len(set(stx.__all__)) == 211
     assert stx.__all__ == TOP_LEVEL
     assert {
         (a, b)
@@ -1067,6 +1084,7 @@ OPTIONAL_MODULES = {
     "structax.backends.torch_implicit": "torch",
     "structax.backends.torch_lapack": "torch",
     "structax.backends.torch_loops": "torch",
+    "structax.backends.torch_sparse": "torch",
     "structax.interop.equinox": "equinox",
     "structax.interop.flax": "flax",
     "structax.interop.lineax": "lineax",

@@ -1,16 +1,18 @@
 """Choosing one candidate per goal, for the plan as a whole."""
 
 from collections import Counter
+from collections.abc import Callable, Iterator
 from dataclasses import dataclass, replace
 from fractions import Fraction
 from heapq import heappop, heappush
 from math import prod
-from typing import NamedTuple
+from typing import Any, NamedTuple
 
 from ..errors import PlanningError, SearchBudgetExceeded
 from ..ir.program import column_loops, deepest_repeats
 from ..ir.trace import target_time
 from ..kernels import Work
+from ..queries import ScalarExpression
 from .assemble import Assembled, assemble, exceeds_work_limits, resource_limit_error
 from .goals import Candidate, Form, Goal, GoalGraph, with_selected_methods
 from .internal_queries import JointQuery
@@ -73,7 +75,7 @@ def _assembled_cost(graph, trial):
     weight = (
         target_time(target, program.body, work) if target else choice_score(graph, trial.choice)[0]
     )
-    return weight, _number(work.flops), _number(work.stored_entries)
+    return weight, exact_number(work.flops), exact_number(work.stored_entries)
 
 
 def _sharing_choices(graph, choice, proposals):
@@ -92,6 +94,18 @@ def _sharing_choices(graph, choice, proposals):
                 yield alternate
 
 
+def scalar_proposals(graph):
+    # A scalar identity can remove entire subtrees or lose to work already
+    # shared with sibling roots. Compare the assembled alternatives with all
+    # checks, masks, workspace, and any other user of the same factors.
+    return tuple(
+        {goal: (step,)}
+        for goal, steps in graph.candidates.items()
+        if not isinstance(goal, Form) and goal.query is ScalarExpression and len(steps) > 1
+        for step in steps
+    )
+
+
 def assemble_feasible(graph, choice):
     """Compare the ordinary policy with one joint proposal per repeated expression.
 
@@ -99,7 +113,7 @@ def assemble_feasible(graph, choice):
     optimality over all reachable policies.
     """
     limits = graph.limits
-    proposals = repeated_fragments(graph)
+    proposals = repeated_fragments(graph) + scalar_proposals(graph)
     if proposals:
         uncapped = _unbounded(graph)
         best = score = None
@@ -125,7 +139,12 @@ def assemble_feasible(graph, choice):
     return next(feasible_candidates(graph, choice))
 
 
-def feasible_candidates(graph, choice=None, *, checkpoint=None):
+def feasible_candidates(
+    graph: GoalGraph,
+    choice: dict[Goal, Candidate] | None = None,
+    *,
+    checkpoint: Callable[[], object] | None = None,
+) -> Iterator[Assembled]:
     """Yield policies in static cost order, enforcing limits before exposing a program.
 
     Prefix partitions are disjoint. Enumeration is bounded by the same search budget
@@ -172,6 +191,8 @@ def feasible_candidates(graph, choice=None, *, checkpoint=None):
             if (alternate := select(branch)) is not None:
                 heappush(pending, (choice_score(graph, alternate), partitions, branch, alternate))
     if not feasible:
+        # The initial choice is always assembled.
+        assert first is not None
         if (
             limits.max_column_loops is not None
             and column_loops(first.program) > limits.max_column_loops
@@ -192,8 +213,9 @@ def choice_score(graph, choice):
     return _Trial(_Selection(fixed), {}).policy()[1]
 
 
-def _number(poly):
-    value = getattr(poly, "value", poly)
+def exact_number(amount: object) -> int | Fraction:
+    """An amount of work as an exact number, reading the value of a size formula."""
+    value: Any = getattr(amount, "value", amount)
     if isinstance(value, float):
         return int(value) if value.is_integer() else Fraction(value)
     return value
@@ -253,7 +275,12 @@ class _Selection:
                     cost = candidate.cost
                     work = cost.work
                     primary = cost.action_calls if graph.limits.cost_model is None else cost.seconds
-                    score = (primary, _number(work.flops), _number(work.stored_entries), cost.size)
+                    score = (
+                        primary,
+                        exact_number(work.flops),
+                        exact_number(work.stored_entries),
+                        cost.size,
+                    )
                     self.cost[key] = _scale(score, passes)
                 goals[goal] = len(self.goals)
                 self.goals.append(goal)
@@ -508,7 +535,7 @@ class DAGScore(NamedTuple):
     instructions: int
 
 
-def dag_score(graph, trial) -> DAGScore:
+def dag_score(graph: GoalGraph, trial: Assembled) -> DAGScore:
     """Price the final program, including shared work, checks and deterministic ties."""
     primary, flops, stored = _assembled_cost(graph, trial)
     return DAGScore(primary, flops, stored, len(trial.program.body))

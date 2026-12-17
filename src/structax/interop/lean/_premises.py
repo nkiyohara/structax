@@ -13,7 +13,7 @@ from ...planner.goals import query_leaves
 from ...planner.report import locations, questions
 from ._manifest import Premise
 from ._matrix import _matrix
-from ._tensor import _matrix_entries
+from ._tensor import _matrix_entries, _Scalar
 
 
 def _property_statement(matrix, prop):
@@ -54,7 +54,14 @@ def _subject_matrix(subject, context):
     if prod(tensor.shape) > 256:
         raise Unsupported("the premise matrix exceeds the coordinate proof size limit")
     m, n = tensor.shape
-    rows = ("![" + ", ".join(tensor.at((i, j)).text for j in range(n)) + "]" for i in range(m))
+
+    def entry(i: int, j: int) -> str:
+        scalar = tensor.at((i, j))
+        if not isinstance(scalar, _Scalar):
+            raise Unsupported("the premise matrix has an entry without a scalar term")
+        return scalar.text
+
+    rows = ("![" + ", ".join(entry(i, j) for j in range(n)) + "]" for i in range(m))
     return f"(Matrix.of ![{', '.join(rows)}] : {_matrix(tensor.shape)})"
 
 
@@ -92,7 +99,7 @@ class _PlanPremises:
     def subject_roots(self):
         # The planner reports a shared subject at its first path. Every root
         # using that subject must still quantify its promise.
-        roots = {}
+        roots: dict[object, set[str]] = {}
         for path, subject in self.locations.items():
             for root in self.paths:
                 if path == root or path.startswith((root + ".", root + "[")):

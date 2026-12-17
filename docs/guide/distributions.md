@@ -209,6 +209,91 @@ print(np.round(np.asarray(draws.sum(axis=0)), 12), np.round(float(posterior.mean
 [1. 1. 1. 1.] 1.0
 ```
 
+## Singular covariances
+
+`Gaussian.from_low_rank(B, mean=mu, rank=r)` is the law of $\mu + B z$ for a standard
+normal $z$. Its covariance $B B^{\mathsf H}$ has rank $r$, which may be less than the
+dimension $n$, and the law lives on the affine support $\mu + \operatorname{range}(B)$.
+Structax adds no jitter. The density is taken on the support:
+
+$$
+\log p(x) = -\tfrac12 \left( \lVert B^{+}(x - \mu) \rVert^2
+  + \log \operatorname{pdet}(B B^{\mathsf H}) + r \log 2\pi \right).
+$$
+
+The pseudoinverse, the log pseudo-determinant and the membership test share one thin
+SVD of $B$, so neither the $n \times n$ covariance nor $B^{\mathsf H} B$ is formed. The
+columns of $B$ may be redundant and its singular values may repeat. `rank` is a promise
+that `B` has exactly that rank, and it defaults to the smaller dimension of `B`.
+
+```python
+import jax
+import jax.numpy as jnp
+import numpy as np
+
+import structax as stx
+from structax.distributions import Gaussian
+
+jax.config.update("jax_enable_x64", True)
+rng = np.random.default_rng(7)
+n, r = 100, 3
+B = jnp.asarray(rng.standard_normal((n, r)) @ rng.standard_normal((r, 5)))  # 5 columns, rank 3
+law = Gaussian.from_low_rank(B, mean=jnp.ones(n), rank=r)
+
+x = law.sample(jax.random.key(0))
+inside, outside = law.log_prob.results(x), law.log_prob.results(x.at[0].add(1e-3))
+print(inside.status_name, outside.status_name, outside.value)
+
+H = stx.dense(jnp.asarray(rng.standard_normal((4, n))))
+posterior = law.condition(H, jnp.zeros(4), noise=0.1)
+print(posterior.rank, posterior.support_factor.shape)
+```
+
+```text
+OK VIOLATED nan
+3 (100, 3)
+```
+
+??? success "Checked against the density in support coordinates"
+
+    ```python
+    U = np.linalg.svd(np.asarray(B))[0][:, :r]
+    c, S = U.T @ (np.asarray(x) - 1), U.T @ np.asarray(B @ B.T) @ U
+    reference = -0.5 * (c @ np.linalg.solve(S, c) + np.linalg.slogdet(S)[1] + r * np.log(2 * np.pi))
+    np.testing.assert_allclose(inside.value, reference, rtol=1e-10)
+    ```
+
+A point outside the support has density zero. Its log density is not a finite number, so
+the value is NaN with status `VIOLATED`, and so are its gradient and its tangent. Other
+events of the same batch are not affected.
+
+The test compares the part of $x - \mu$ outside the support with the rounding error of
+$x - \mu$ itself, so a large mean does not hide a displacement. Rounding can leave the
+question open when $B$ is ill conditioned, or when $x$ and $\mu$ are stored with few
+digits left for their difference. The status is then `UNRESOLVED`. Center data whose mean
+is far larger than its spread before you store it.
+
+`condition`, `marginal`, `pushforward` and `sample` work on singular laws.
+Conditioning with noise keeps the rank and the support. The posterior is `UNRESOLVED`
+when rounding of $HB$, of $H\mu$ or of a product with the noise precision could change it.
+That happens when large terms of these products cancel, or when an observation is so
+precise that rounding would count as data in the directions it leaves free. The products
+are formed in the widest precision among $B$, $H$, $\mu$, $y$ and the noise. A map given
+only by its action keeps its own precision.
+
+A column of $y$ that fails leaves the means of the other columns unchanged, and gradients
+that depend on the failed mean are NaN. The variance is shared by all columns, so
+`variance()` is NaN as soon as one of them fails.
+
+`kl_divergence` needs two laws on the same support, since it is infinite otherwise.
+Different ranks raise `ValueError`. Supports of equal rank that differ are `VIOLATED`, and
+supports too ill conditioned to compare at the working precision are `UNRESOLVED`.
+`whiten` and `wasserstein2_squared` need a positive definite covariance.
+
+Derivatives hold the rank fixed. The volume term has the differential
+$2 \operatorname{Re} \operatorname{tr}(B^{+}\, dB)$, which is finite at repeated singular
+values. Second derivatives of these densities raise `Unsupported`.
+
 ## Draws
 
 `sample(key, num_samples=m)` returns $m$ draws as columns, or as rows for a model
@@ -242,6 +327,33 @@ print(draws.shape, bool((draws == again).all()))
 ```text
 (3, 100000) True
 ```
+
+## Rényi divergence
+
+For Gaussian laws $P$ and $Q$, `p.renyi_divergence(q, alpha)` computes
+$D_\alpha(P\Vert Q)=\log\int p^\alpha q^{1-\alpha}\,dx/(\alpha-1)$.
+Use a finite positive real order fixed during tracing. At order one the method
+evaluates the KL limit. It returns one value per mean channel.
+
+Write $M=(1-\alpha)\Sigma_P+\alpha\Sigma_Q$ and $d=\mu_P-\mu_Q$.
+For real laws and $\alpha\ne 1$ the result is
+
+$$
+\frac12\left[\alpha d^\mathsf{T} M^{-1}d+
+\frac{\log\det M-(1-\alpha)\log\det\Sigma_P-\alpha\log\det\Sigma_Q}
+{1-\alpha}\right].
+$$
+
+For proper complex laws use the conjugate transpose and omit the factor $1/2$.
+Both covariance and precision inputs are supported. Diagonal pairs stay diagonal.
+Other pairs require dense covariance entries within each law's formation limit.
+The method refuses explicit affine-support laws.
+
+Above order one the integral exists exactly when $M$ is positive definite.
+For instance, at order two, a scalar variance of two under $P$ and one under $Q$
+gives $M=0$. Call `p.renyi_divergence.results(q, 2)` to inspect the failure.
+A nonintegrable or numerically unresolved mixture gives a non-OK status and NaN
+for the value and derivatives.
 
 ## Expectations and distances
 
@@ -363,6 +475,7 @@ threshold gives `VIOLATED`.
 | `factor(for_queries=None)` | A copy that holds the factors of its operator |
 | `condition(H, y, noise=R)` | The posterior `Gaussian` given $y = Hx + \varepsilon$; exact with `noise=None` (Gaussian only) |
 | `expected_quadratic_form(Q, linear=A, offset=b, key=None, method=None)` | $\mathbb E[(Ax - b)^{\mathsf H} Q (Ax - b)]$ (Gaussian only) |
+| `renyi_divergence(other, alpha)` | Rényi divergence for positive definite Gaussians |
 | `kl_divergence(other)`, `wasserstein2_squared(other)` | $\mathrm{KL}(p \Vert q)$; $W_2^2(p, q)$ (Gaussian only) |
 | `condition_on_coordinates(indices, values)` | The conditional of the other coordinates (Student-t only) |
 

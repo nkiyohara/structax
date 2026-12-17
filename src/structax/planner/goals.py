@@ -13,7 +13,7 @@ from ..limits import Limits
 from ..methods import Auto, Method
 from ..operators import Operator
 from ..properties import Property
-from ..queries import Apply, QuadraticForm, Query
+from ..queries import Apply, QuadraticForm, Query, ScalarExpression
 from ..rules import Rule, Rules
 from ..rules.core import RewriteStep as RewriteStep
 from ..rules.forms import FactoredForm
@@ -203,7 +203,12 @@ def answer_call(query, backend):
         if f.name in ("operator", "method"):
             continue
         value = getattr(query, f.name)
-        if isinstance(value, Value):
+        if isinstance(query, ScalarExpression) and f.name == "children":
+            # Keep actual storage identities for sharing across different expression
+            # roots. The anchor is the first operator in this same traversal.
+            value = operand(value, backend)
+            inputs = list(value.values)
+        elif isinstance(value, Value):
             index = len(inputs)
             inputs.append(value)
             value = InputSlot(index, value.shape, value.dtype, value.repeats)
@@ -233,7 +238,9 @@ def make_query(goal, values, *, selected=True):
     operator = bind_inputs(goal.operator.structure, values)
     args = {}
     for name, value in goal.arguments:
-        if isinstance(value, InputSlot):
+        if isinstance(value, Operand):
+            value = bind_inputs(value.structure, values)
+        elif isinstance(value, InputSlot):
             value = values[value.index]
         elif isinstance(value, InputLayout):
             value = bind_inputs(value, values)
