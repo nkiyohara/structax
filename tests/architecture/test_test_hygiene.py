@@ -40,12 +40,29 @@ def test_test_filenames_describe_their_subject():
     ]
 
 
+def _workflow_suite_lists(text: str) -> list[list[str]]:
+    matches = re.findall(r"^\s*suite:\s*\[([^\]]+)\]\s*$", text, flags=re.MULTILINE)
+    return [
+        [item.strip().strip("'\"") for item in match.split(",") if item.strip()]
+        for match in matches
+    ]
+
+
+def _check_workflow_suites(text: str, expected: list[str]) -> None:
+    found = _workflow_suite_lists(text)
+    assert found, "workflow defines no suite matrix"
+    for suites in found:
+        assert suites == expected, f"workflow suites {suites!r} != {expected!r}"
+
+
 def test_python_ci_partitions_the_suite_exactly_once():
     import runpy
 
     root = Path(__file__).resolve().parents[2]
-    targets = runpy.run_path(str(root / "scripts/run_tests.py"))["targets"]
-    includes = [Path(p) for suite in ("rules", "operators") for p in targets(suite)]
+    module = runpy.run_path(str(root / "scripts/run_tests.py"))
+    targets = module["targets"]
+    expected_suites = [*module["GROUPS"], "remaining"]
+    includes = [Path(p) for suite in module["GROUPS"] for p in targets(suite)]
     excludes = {Path(p.removeprefix("--ignore=")) for p in targets("remaining")}
     docs = Path("tests/architecture/test_docs.py")
     assert excludes == {*includes, docs}
@@ -53,6 +70,16 @@ def test_python_ci_partitions_the_suite_exactly_once():
     assert all((root / p).is_dir() for p in includes)
     assert all(p.parent == Path("tests") for p in includes)
     assert (root / docs).is_file()
+    for workflow in ("ci.yml", "ci-full.yml"):
+        _check_workflow_suites((root / ".github/workflows" / workflow).read_text(), expected_suites)
+
+
+def test_workflow_suite_check_rejects_omitted_shard():
+    with pytest.raises(AssertionError, match="workflow suites"):
+        _check_workflow_suites(
+            "    matrix:\n      suite: [rules, operators, remaining]\n",
+            ["rules", "operators", "structures", "remaining"],
+        )
 
 
 @pytest.mark.parametrize(

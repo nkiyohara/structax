@@ -23,7 +23,14 @@ from jax.experimental import io_callback
 from ..errors import Unsupported
 from . import jax_registration
 from .array_api import ArrayAPIBackend
-from .base import Backend, component_abs, inexact_routine, is_torch_array, sum_squares
+from .base import (
+    Backend,
+    complex_parts,
+    component_abs,
+    inexact_routine,
+    is_torch_array,
+    sum_squares,
+)
 from .jax_linear import linear
 from .jax_loops import checkpointed_repeat, conjugate_gradient, map_slices
 from .jax_parallel import banded_substitution
@@ -50,6 +57,10 @@ def _ldexp(x, exponent):
     if x.dtype.kind == "c":
         return jax.lax.complex(jnp.ldexp(x.real, exponent), jnp.ldexp(x.imag, exponent))
     return jnp.ldexp(x, exponent)
+
+
+def _complex(real, imag):
+    return jax.lax.complex(*jnp.broadcast_arrays(*complex_parts(jnp, real, imag)))
 
 
 def _pivots_to_permutation(pivots):
@@ -663,6 +674,7 @@ class JAX(Backend):
         "conj": jnp.conj,
         "frexp": _floating(jnp.frexp),
         "ldexp": _floating(_ldexp, positions=(0,)),
+        "complex": _floating(_complex),
         "component_abs": _floating(partial(component_abs, jnp)),
         "sum_squares": _floating(partial(sum_squares, jnp)),
         "abs": _floating(jnp.abs),

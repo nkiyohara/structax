@@ -424,6 +424,7 @@ def test_kernel_kinds_identify_factorizations_and_iterations():
         "gauss_quadrature": "factorization",
         "banded_cholesky": "factorization",
         "banded_lu": "factorization",
+        "block_circulant_cholesky": "factorization",
         "block_cyclic_solve": "factorization",
         "block_cyclic_slogdet": "factorization",
         "block_cyclic_selected": "factorization",
@@ -622,6 +623,79 @@ def test_binary_scaling_records_an_integer_exponent_and_broadcasts(backend):
     np.testing.assert_array_equal(_reference_array(same.value), data)
     np.testing.assert_array_equal(_reference_array(scaled.value), 4 * data)
     np.testing.assert_array_equal(_reference_array(result), np.ldexp(data, columns))
+
+
+@pytest.mark.parametrize("backend", ["jax", "numpy", "torch"])
+@pytest.mark.parametrize("dtype", [np.float16, np.float32, np.float64])
+def test_complex_pairs_parts_without_arithmetic(backend, dtype):
+    """An infinite part stays beside a finite one. With `real + 1j * imag` it gives NaN."""
+    parts = np.array([[-np.inf, 2, -0.0]], dtype), np.array([[3], [-np.inf]], dtype)
+    shape = ir.Value((1, 3), np.dtype(dtype)), ir.Value((2, 1), np.dtype(dtype))
+    with ir.Builder(shape) as builder:
+        pairs = k.complex(*shape), k.complex(0, shape[1])
+        assert pairs[0].shape == (2, 3)
+        program = builder.finish(pairs)
+    arrays = parts if backend == "numpy" else [_array_on(backend, part) for part in parts]
+    with stx.use_backend(backend):
+        paired, imaginary = ir.run(program, tuple(arrays), backend_of(arrays[0]))
+        results = paired.value, k.complex(*arrays)
+    for result in map(_reference_array, results):
+        assert result.dtype == np.result_type(dtype, 1j)
+        np.testing.assert_array_equal(result.real, np.broadcast_to(parts[0], (2, 3)))
+        np.testing.assert_array_equal(result.imag, np.broadcast_to(parts[1], (2, 3)))
+        assert np.signbit(result.real[:, 2]).all()
+    np.testing.assert_array_equal(_reference_array(imaginary.value).imag, parts[1])
+    np.testing.assert_array_equal(_reference_array(imaginary.value).real, 0)
+    with pytest.raises(TypeError, match="real parts"), ir.Builder((pairs[0],)):
+        k.complex(pairs[0], shape[1])
+
+
+@pytest.mark.parametrize("backend", ["jax", "numpy", "torch"])
+@pytest.mark.parametrize("dtype", [np.complex64, np.complex128])
+def test_complex_rejects_complex_parts(backend, dtype):
+    """Eager calls reject what a plan rejects. Neither drops the imaginary part of an input."""
+    parts = np.array([1 + 2j], dtype), np.array([3], np.zeros(1, dtype).real.dtype)
+    if backend != "numpy":
+        parts = tuple(_array_on(backend, part) for part in parts)
+    with stx.use_backend(backend):
+        for real, imag in (parts, parts[::-1], (1 + 2j, parts[1]), (parts[1], 1 + 2j)):
+            with pytest.raises(TypeError, match="complex needs real parts"):
+                k.complex(real, imag)
+
+
+def test_real_factors_keep_the_parts_of_a_complex_cotangent_apart():
+    """A product with a real factor can be a complex one in JAX, also in its transpose."""
+    from structax.calculus.differentials import times_real
+
+    x = jnp.asarray([1 + 2j, 3j], jnp.complex64)
+    infinite = jnp.asarray([complex(-np.inf, 2), complex(1, np.inf)], jnp.complex64)
+    for run in (lambda f: f, jax.jit):
+        (found,) = run(lambda w: jax.vjp(lambda x: times_real(x, 4.0, 0.5), x)[1](w))(infinite)
+        np.testing.assert_array_equal(found, [complex(-np.inf, 4), complex(2, np.inf)])
+        np.testing.assert_array_equal(run(times_real)(infinite, 2.0), found)
+
+
+@pytest.mark.torch
+@pytest.mark.parametrize("in_dims", [(None, 0), (0, None), (0, 0)])
+def test_torch_complex_compiles_batches_and_differentiates(in_dims):
+    torch = pytest.importorskip("torch")
+    values = torch.tensor([[1.0, -2.0], [3.0, 4.0]], dtype=torch.float64)
+    parts = tuple(values if dim == 0 else values[0] for dim in in_dims)
+    with stx.use_backend("torch"):
+        mapped = torch.func.vmap(backend_of(values).kernels["complex"], in_dims=in_dims)
+        expected = torch.complex(*torch.broadcast_tensors(*parts))
+        assert torch.equal(mapped(*parts), expected)
+        # All compiled vmaps on a worker share one Python code object and its cache limit.
+        torch._dynamo.reset()
+        try:
+            compiled = torch.compile(mapped, backend="eager", fullgraph=True)
+            assert torch.equal(compiled(*parts), expected)
+        finally:
+            torch._dynamo.reset()
+        loss = torch.func.grad(lambda re, im: (mapped(re, im) * (2 - 3j)).real.sum(), (0, 1))
+        for gradient, dim, weight in zip(loss(*parts), in_dims, (2.0, 3.0)):
+            count = 1 if dim == 0 else 2
+            assert torch.equal(gradient, torch.full_like(gradient, weight * count))
 
 
 @pytest.mark.parametrize("backend", ["jax", "numpy", "torch"])

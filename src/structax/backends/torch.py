@@ -35,7 +35,7 @@ from torch.utils._pytree import (
 from ..errors import Unsupported
 from . import torch_lapack
 from .array_api import ArrayAPIBackend
-from .base import Backend, array_namespace, component_abs, sum_squares, working_dtype
+from .base import Backend, array_namespace, complex_parts, component_abs, sum_squares, working_dtype
 from .krylov import Krylov
 from .lapack import sylvester_triangular
 from .pytree import Literal, Registration
@@ -152,6 +152,17 @@ def _floating(function, *, positions=None):
                     args[i], dtype=dtype, device=getattr(like, "device", None)
                 )
         return function(*converted, **options)
+
+    return run
+
+
+def _reads_parts(function):
+    """Resolve a lazy conjugate first. Its imaginary part is a negative view, which
+    `torch.func.vmap` cannot batch."""
+
+    def run(x, *args):
+        lazy = isinstance(x, torch.Tensor) and x.is_complex()
+        return function(x.resolve_conj() if lazy else x, *args)
 
     return run
 
@@ -1325,12 +1336,12 @@ class Torch(Backend):
         "neg": torch.neg,
         "conj": torch.conj,
         "frexp": _floating(_frexp),
-        "ldexp": _binary(_floating(_ldexp, positions=(0,))),
-        "component_abs": _floating(lambda x: component_abs(xp, x.resolve_conj())),
-        "sum_squares": _floating(partial(sum_squares, xp)),
+        "ldexp": _reads_parts(_binary(_floating(_ldexp, positions=(0,)))),
+        "complex": _floating(lambda *parts: torch.complex(*complex_parts(xp, *parts))),
+        "component_abs": _reads_parts(_floating(partial(component_abs, xp))),
+        "sum_squares": _reads_parts(_floating(partial(sum_squares, xp))),
         "abs": _floating(torch.abs),
-        # The imaginary part of a conjugate view is a negative view, which vmap rejects.
-        "imag": lambda x: x.resolve_conj().imag if x.is_complex() else torch.zeros_like(x),
+        "imag": _reads_parts(lambda x: x.imag if x.is_complex() else torch.zeros_like(x)),
         "log": _floating(torch.log),
         "sqrt": _floating(torch.sqrt),
         "cos": _floating(torch.cos),

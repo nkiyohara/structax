@@ -65,6 +65,20 @@ def ldexp(x, exponent):
     """Scale each entry by two to the integer exponent."""
 
 
+def _complex_result(real, imag):
+    dtype = inexact(real, imag)
+    if dtype == "complex" or not isinstance(dtype, str) and dtype.kind == "c":
+        raise TypeError("complex needs real parts")
+    shape = broadcast(getattr(real, "shape", ()), getattr(imag, "shape", ()))
+    return shape, "complex" if isinstance(dtype, str) else np.promote_types(dtype, np.complex64)
+
+
+@kernel(result=_complex_result, flops=lambda real, imag: 0)
+def complex(real, imag):
+    """Pair real and imaginary parts. No arithmetic is done, so an infinite part leaves the
+    other one unchanged, unlike in `real + 1j * imag`."""
+
+
 @kernel(result=lambda x: (x.shape, real_inexact(x)), flops=lambda x: entries(x.shape))
 def component_abs(x):
     """The larger absolute real or imaginary component of each entry."""
@@ -525,6 +539,7 @@ def random_key(seed):
 KERNELS = Kernels(
     frexp,
     ldexp,
+    complex,
     component_abs,
     sum_squares,
     power,

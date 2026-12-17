@@ -36,6 +36,7 @@ def operator_cases():
     from structax.families.sparse.direct.factor import _SparsePermutation
     from structax.families.sparse.direct.selected_inverse import _SelectedSparseTriangular
     from structax.families.tiled.tiled import _PeriodicSpectrum
+    from structax.families.toeplitz import BlockCirculantRoot, SummedBlockCirculant
     from structax.functions.compatible import _KernelShift
     from structax.functions.spectral.queries import _MetricMap, _Pencil
     from structax.functions.subspaces import _Frames
@@ -128,6 +129,8 @@ def operator_cases():
         ToeplitzLevinson(entries, entries),
         stx.structures.block_toeplitz(np.eye(2)[None, :, :]),
         stx.structures.block_circulant(np.eye(2)[None, :, :]),
+        BlockCirculantRoot(np.eye(2)[None] + 0j, True),
+        SummedBlockCirculant(np.eye(2)[None], np.array(1.0)),
         stx.structures.bccb(np.ones((2, 2))),
         stx.structures.bttb(np.ones((3, 3)), shape=(2, 2)),
         stx.state_space.block_causal_state_space(
