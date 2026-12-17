@@ -11,8 +11,8 @@ on:
     types: [opened, reopened, labeled, synchronize]
 
 concurrency:
-  group: ci-full-${{ github.event_name == 'pull_request' && github.ref || format('{0}-{1}', github.event_name, github.sha) }}
-  cancel-in-progress: true
+  group: ci-full-${{ github.event_name == 'pull_request' && github.ref || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 env:
   OPENBLAS_NUM_THREADS: "1"
