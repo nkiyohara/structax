@@ -23,7 +23,15 @@ from jax.experimental import io_callback
 from ..errors import Unsupported
 from . import jax_registration
 from .array_api import ArrayAPIBackend
-from .base import Backend, component_abs, inexact_routine, is_torch_array, is_zero, sum_squares
+from .base import (
+    Backend,
+    complex_parts,
+    component_abs,
+    inexact_routine,
+    is_torch_array,
+    is_zero,
+    sum_squares,
+)
 from .jax_linear import linear
 from .jax_loops import checkpointed_repeat, conjugate_gradient, map_slices
 from .jax_parallel import banded_substitution
@@ -46,10 +54,26 @@ _floating = partial(
 )
 
 
+# XLA 0.12.1 reorders the entries of a transposed constant when it folds their bits, after
+# an elementwise operation such as abs or real. A vector has one layout, so the kernels that
+# read bits take vectors.
+def _frexp(x):
+    mantissa, exponent = jnp.frexp(x.reshape(-1))
+    return mantissa.reshape(x.shape), exponent.reshape(x.shape)
+
+
 def _ldexp(x, exponent):
+    x, exponent = jnp.broadcast_arrays(x, exponent)
+    flat, powers = x.reshape(-1), exponent.reshape(-1)
     if x.dtype.kind == "c":
-        return jax.lax.complex(jnp.ldexp(x.real, exponent), jnp.ldexp(x.imag, exponent))
-    return jnp.ldexp(x, exponent)
+        scaled = jax.lax.complex(jnp.ldexp(flat.real, powers), jnp.ldexp(flat.imag, powers))
+    else:
+        scaled = jnp.ldexp(flat, powers)
+    return scaled.reshape(x.shape)
+
+
+def _complex(real, imag):
+    return jax.lax.complex(*jnp.broadcast_arrays(*complex_parts(jnp, real, imag)))
 
 
 def _bits(x):
@@ -665,8 +689,9 @@ class JAX(Backend):
         "div": _floating(jnp.true_divide),
         "neg": jnp.negative,
         "conj": jnp.conj,
-        "frexp": _floating(jnp.frexp),
+        "frexp": _floating(_frexp),
         "ldexp": _floating(_ldexp, positions=(0,)),
+        "complex": _floating(_complex),
         "component_abs": _floating(partial(component_abs, jnp)),
         "is_zero": partial(is_zero, jnp, _bits),
         "sum_squares": _floating(partial(sum_squares, jnp)),

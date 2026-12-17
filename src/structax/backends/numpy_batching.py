@@ -8,7 +8,8 @@ import numpy as np
 
 _ELEMENTWISE = frozenset(
     "add sub mul div neg conj abs real imag log sqrt cos exp lt le gt ge eq ne "
-    "logical_and isfinite where maximum ldexp frexp power astype component_abs is_zero".split()
+    "logical_and isfinite where maximum ldexp frexp power astype complex component_abs "
+    "is_zero".split()
 )
 
 

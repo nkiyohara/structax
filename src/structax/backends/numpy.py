@@ -10,7 +10,15 @@ from scipy import fft, linalg, special
 from ..errors import Unsupported
 from . import numpy_banded
 from .array_api import ArrayAPIBackend
-from .base import Backend, component_abs, inexact_routine, is_zero, sum_squares, working_dtype
+from .base import (
+    Backend,
+    complex_parts,
+    component_abs,
+    inexact_routine,
+    is_zero,
+    sum_squares,
+    working_dtype,
+)
 from .krylov import Krylov
 from .lapack import sylvester_triangular
 from .numpy_batching import batch_kernel
@@ -43,6 +51,14 @@ def _ldexp(x, exponent):
         np.ldexp(x.imag, exponent, out=result.imag)
         return result
     return np.ldexp(x, exponent)
+
+
+def _complex(real, imag):
+    real, imag = complex_parts(xp, real, imag)
+    shape = np.broadcast_shapes(real.shape, imag.shape)
+    result = np.empty(shape, dtype=np.promote_types(real.dtype, np.complex64))
+    result.real, result.imag = real, imag
+    return result
 
 
 def _lapack(function):
@@ -486,6 +502,7 @@ class NumPy(Backend):
         "conj": lambda x: np.conj(x) if np.iscomplexobj(x) else np.real(x),
         "frexp": _floating(np.frexp),
         "ldexp": _floating(_ldexp, positions=(0,)),
+        "complex": _floating(_complex),
         "component_abs": _floating(partial(component_abs, np)),
         "is_zero": partial(is_zero, np, _bits),
         "sum_squares": _floating(partial(sum_squares, np)),

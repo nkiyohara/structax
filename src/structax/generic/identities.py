@@ -7,6 +7,7 @@ from operator import matmul
 from typing import Any
 
 from .. import kernels
+from ..calculus.blocks import bordered_update_parts
 from ..calculus.closure_parts import Array
 from ..calculus.update_parts import (
     LowRankChoice,
@@ -298,7 +299,8 @@ def eliminate_block(a: Block) -> Iterator[Operator]:
     """[[A, B], [C, D]] = [[I, 0], [C A⁻¹, I]] (A ⊕ (D − C A⁻¹ B)) [[I, A⁻¹ B], [0, I]],
     with adjoint multipliers in the Hermitian case (Structax.BlockCongruence.block_ldl),
     and the same with the roles of A and D exchanged. Structural zero pivots are
-    excluded; a zero opposite diagonal requires a promised invertible pivot.
+    excluded; a zero opposite diagonal requires a promised invertible pivot, and so
+    does a leading block that is only promised to be positive semidefinite.
     When B or C is zero the complement is D itself, so a block-triangular matrix
     factors without a Schur complement, and with both zero the matrix is A ⊕ D."""
     if len(a.rows) != 2 or len(a.rows[0]) != 2 or unit_block(a) is not None:
@@ -364,13 +366,15 @@ def eliminate_block(a: Block) -> Iterator[Operator]:
         and isinstance(last, Block)
         and all(isinstance(p, (Dense, Zero)) for row in last.rows for p in row)
     )
+    unresolved = bordered_update_parts(a) is not None
     for leading in (True,) if partitioned else (True, False):
         base, other, left, right, unit, opposite = (
             (first, last, lower, upper, lower_unit, upper_unit)
             if leading
             else (last, first, upper, lower, upper_unit, lower_unit)
         )
-        if isinstance(base, Zero) or (isinstance(other, Zero) and not _invertible_pivot(base)):
+        promised = not unresolved and not isinstance(other, Zero)
+        if isinstance(base, Zero) or not (promised or _invertible_pivot(base)):
             continue
         if congruent and positive_definite in props:
             base = assume(base, positive_definite)

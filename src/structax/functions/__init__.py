@@ -52,6 +52,7 @@ from .spectral import (
 from .spectral import eigenpairs as eigenpairs
 from .spectral import krylov_projection as krylov_projection
 from .spectral import singular_triplets as singular_triplets
+from .spectral import spectral_projector as spectral_projector
 from .spectral.definite_pencils import KERNELS as definite_pencils_kernels
 from .spectral.krylov import KERNELS as spectral_kernels
 from .subspaces import principal_angles as principal_angles
@@ -106,6 +107,8 @@ CODECS = Codecs(
         compatible.CompatibleSolve,
         pencils.GeneralizedSchur,
         pencils.PencilEigenpairs,
+        spectral.RitzBasis,
+        spectral.RitzEvidence,
         subspaces.PrincipalAngles,
     )
 )

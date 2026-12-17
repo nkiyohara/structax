@@ -63,6 +63,14 @@ def inexact_routine(function, *, dtype_of, cast, default, positions=None):
     return run
 
 
+def complex_parts(xp, real, imag):
+    """The parts of a complex array, widened from half precision, which has no complex dtype."""
+    if xp.isdtype(real.dtype, "complex floating"):
+        raise TypeError("complex needs real parts")
+    dtype = xp.promote_types(real.dtype, xp.float32)
+    return xp.astype(real, dtype, copy=False), xp.astype(imag, dtype, copy=False)
+
+
 def component_abs(xp, x):
     real = xp.abs(x.real)
     if xp.isdtype(x.dtype, "complex floating"):

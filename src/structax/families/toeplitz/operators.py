@@ -6,17 +6,25 @@ flattened in C order, with the block coordinate innermost.
 """
 
 from dataclasses import dataclass
+from functools import reduce
 from math import prod
+from operator import add
 from typing import ClassVar
 
 from ... import kernels as k
 from ...backends import canonical_dtype, register_kinds, working_dtype
 from ...families.fourier import dft
 from ...fields import static
-from ...operators import Array, Leaf, kron
+from ...operators import Array, Identity, Leaf, kron
 from ...operators.helpers import array_input
+from ...operators.traversal import NormBounds
 from ...properties import Property, assume, hermitian, symmetric
-from .convolution import toeplitz_grid_apply, toeplitz_grid_frobenius, toeplitz_grid_spectrum
+from .convolution import (
+    _oriented_lags,
+    toeplitz_grid_apply,
+    toeplitz_grid_frobenius,
+    toeplitz_grid_spectrum,
+)
 
 
 @dataclass(frozen=True, repr=False, eq=False)
@@ -56,6 +64,11 @@ class BCCB(Leaf):
     def norm_bound(self):
         return toeplitz_grid_frobenius(self.coordinates(), grid=self.grid, periodic=True)
 
+    def norm_bounds(self):
+        """Each lag entry is an entry of A, hence at most ‖A‖₂. Without this lower bound
+        an accurate solve with an ill-conditioned matrix could not be recognized."""
+        return NormBounds(lower=k.max(k.abs(self.kernel)), upper=self.norm_bound())
+
     def unitary_basis(self):
         """Scalar periodic grids share a tensor product of DFT bases."""
         if self.block_shape != (1, 1):
@@ -67,6 +80,13 @@ class BCCB(Leaf):
             self.coordinates(), grid=self.grid, orientation=self.orientation
         )
         return self.unitary_basis(), k.reshape(values, shape=(prod(self.grid),))
+
+    def sum_parts(self, a):
+        """The leaf equal to a sum this leaf is a term of, and the size of the terms."""
+        if not same_grid(a.terms):
+            return None
+        lags, magnitude = lag_sum(a)
+        return BCCB(k.reshape(lags, shape=self.grid)), magnitude
 
 
 @dataclass(frozen=True, repr=False, eq=False)
@@ -80,6 +100,56 @@ class BlockCirculant(BCCB):
     @property
     def block_shape(self):
         return tuple(self.kernel.shape[-2:])
+
+
+@dataclass(frozen=True, repr=False, eq=False)
+class SummedBlockCirculant(BlockCirculant):
+    """A block circulant sum whose terms may have cancelled.
+
+    `magnitude` is the sum of the largest entries of the weighted terms. The entries of
+    the sum carry rounding errors relative to it, however small the sum itself is.
+    """
+
+    magnitude: Array
+
+
+def same_grid(parts):
+    """Whether these are periodic leaves on one grid, with identities among them."""
+    nonunit = [a for a in parts if not isinstance(a, Identity)]
+    return (
+        bool(nonunit)
+        and all(isinstance(a, BCCB) for a in nonunit)
+        and all(
+            a.grid == nonunit[0].grid and a.block_shape == nonunit[0].block_shape for a in nonunit
+        )
+    )
+
+
+def lag_sum(a):
+    """The lag blocks of a sum, and the sum of the largest entries of its terms.
+
+    Adding lags keeps an exact cancellation exact. Adding spectra would leave the
+    rounding error of a transform, which can pass for a small positive spectrum.
+    """
+    first = next(term for term in a.terms if isinstance(term, BCCB))
+    n, b = prod(first.grid), first.block_shape[0]
+    lags, magnitudes = [], []
+    for weight, term in zip(a.weights, a.terms, strict=True):
+        if isinstance(term, Identity):
+            # The identity has the block I at lag zero and no other lag.
+            values = k.pad(k.eye(first.kernel, n=b, dtype=a.dtype)[None], after=n - 1)
+            values = weight * k.reshape(values, shape=(*first.grid, b, b))
+        else:
+            values = weight * k.astype(
+                _oriented_lags(k, term.coordinates(), term.grid, term.orientation, True),
+                dtype=a.dtype,
+            )
+        size = k.max(k.abs(values))
+        if isinstance(term, SummedBlockCirculant):
+            size = k.maximum(size, k.abs(weight * term.magnitude))
+        lags.append(values)
+        magnitudes.append(size)
+    return reduce(add, lags), reduce(add, magnitudes)
 
 
 @dataclass(frozen=True, repr=False, eq=False)

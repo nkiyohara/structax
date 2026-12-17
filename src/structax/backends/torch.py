@@ -35,7 +35,15 @@ from torch.utils._pytree import (
 from ..errors import Unsupported
 from . import torch_lapack
 from .array_api import ArrayAPIBackend
-from .base import Backend, array_namespace, component_abs, is_zero, sum_squares, working_dtype
+from .base import (
+    Backend,
+    array_namespace,
+    complex_parts,
+    component_abs,
+    is_zero,
+    sum_squares,
+    working_dtype,
+)
 from .krylov import Krylov
 from .lapack import sylvester_triangular
 from .pytree import Literal, Registration
@@ -49,6 +57,7 @@ from .torch_loops import (
     scan,
     set_at,
     while_loop,
+    with_selection,
 )
 
 register_pytree_node(Literal, lambda literal: ([], literal), lambda _, literal: literal)
@@ -160,6 +169,17 @@ def _floating(function, *, positions=None):
     return run
 
 
+def _reads_parts(function):
+    """Resolve a lazy conjugate first. Its imaginary part is a negative view, which
+    `torch.func.vmap` cannot batch."""
+
+    def run(x, *args):
+        lazy = isinstance(x, torch.Tensor) and x.is_complex()
+        return function(x.resolve_conj() if lazy else x, *args)
+
+    return run
+
+
 @torch.compiler.assume_constant_result
 def _common_dtype(a, b):
     types = numpy_dtype(a), numpy_dtype(b)
@@ -217,6 +237,21 @@ def _ldexp(x, exponent):
         raise TypeError("ldexp needs integer exponents")
     # Native ldexp allocates from x, so an exponent-only batch needs its own rule.
     return _Ldexp.apply(*torch.broadcast_tensors(x, exponent))
+
+
+def _frexp(x):
+    mantissa, exponent = torch.frexp(x)
+    if torch.compiler.is_compiling() and x.dtype == torch.float64:
+        # The compiler for CPUs rejects the integer output of a vectorized frexp. These
+        # are the exponent bits, after a multiplication that makes subnormal numbers normal.
+        small = x.abs() < torch.finfo(x.dtype).tiny
+        bits = (x * torch.where(small, 2.0**54, 1.0)).view(torch.int64)
+        shift = torch.where(small, 1022 + 54, 1022)
+        biased = (bits >> 52) & 2047
+        # An infinite or undefined number has no exponent, and neither has zero.
+        absent = torch.eq(x, 0) | torch.eq(biased, 2047)
+        exponent = torch.where(absent, 0, biased - shift).to(torch.int32)
+    return mantissa, exponent
 
 
 def _matmul(a, b):
@@ -918,6 +953,31 @@ class _Implicit(torch.autograd.Function):
         return None, None, None, *_FirstDerivative.apply(_pullback, *args)
 
 
+def _compiled_tangent(value, jvp, inputs, flat):
+    """The dual outputs under forward AD in a compiled graph, or None without a tangent.
+
+    Dynamo traces the body of a custom Function without its jvp, so forward AD would
+    differentiate the algorithm instead of using the rule.
+    """
+    if jvp is None:
+        return None
+    pairs = [forward_ad.unpack_dual(x) if _differentiable(x) else (x, None) for x in flat]
+    if all(dx is None for _, dx in pairs):
+        return None
+    primals = [x for x, _ in pairs]
+    results, outputs = with_selection(_implicit_forward, value, inputs, primals)
+    directions = tuple(torch.zeros_like(x) if dx is None else dx for x, dx in pairs)
+    count = len(primals)
+    tangents = with_selection(
+        _tangent, jvp, inputs, outputs, count, *primals, *results, *directions
+    )
+    duals = [
+        x if dx is None else forward_ad.make_dual(x, dx)
+        for x, dx in zip(results, tangents, strict=True)
+    ]
+    return tree_unflatten(duals, outputs)
+
+
 class _EagerImplicit(_Implicit):
     # A plain compiled caller can resume at the pullback of an eager domain
     # call. Its saved planning context still belongs to eager execution.
@@ -1288,13 +1348,14 @@ class Torch(Backend):
         "div": _floating(torch.true_divide),
         "neg": torch.neg,
         "conj": torch.conj,
-        "frexp": _floating(torch.frexp),
-        "ldexp": _binary(_floating(_ldexp, positions=(0,))),
-        "component_abs": _floating(partial(component_abs, xp)),
+        "frexp": _floating(_frexp),
+        "ldexp": _reads_parts(_binary(_floating(_ldexp, positions=(0,)))),
+        "complex": _floating(lambda *parts: torch.complex(*complex_parts(xp, *parts))),
+        "component_abs": _reads_parts(_floating(partial(component_abs, xp))),
         "is_zero": partial(is_zero, xp, _bits),
-        "sum_squares": _floating(partial(sum_squares, xp)),
+        "sum_squares": _reads_parts(_floating(partial(sum_squares, xp))),
         "abs": _floating(torch.abs),
-        "imag": lambda x: x.imag if x.is_complex() else torch.zeros_like(x),
+        "imag": _reads_parts(lambda x: x.imag if x.is_complex() else torch.zeros_like(x)),
         "log": _floating(torch.log),
         "sqrt": _floating(torch.sqrt),
         "cos": _floating(torch.cos),
@@ -1378,6 +1439,9 @@ class Torch(Backend):
         def wrapped(*args):
             leaves, inputs = tree_flatten(args)
             if torch.compiler.is_compiling():
+                dual = _compiled_tangent(value, jvp, inputs, leaves)
+                if dual is not None:
+                    return dual
                 *results, outputs = _Implicit.apply(value, compiled_vjp, inputs, *leaves)
             else:
                 *results, outputs = _EagerImplicit.apply(value, (vjp, jvp, second), inputs, *leaves)

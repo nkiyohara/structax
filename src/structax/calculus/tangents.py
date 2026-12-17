@@ -46,6 +46,7 @@ from .derivatives import (
     _is_nested_trace,
     bilinear_variation,
     cutoff_variation,
+    defining_coefficient,
     diagonal_variation,
     fixed_key_slq,
     fixed_solve_operator,
@@ -82,7 +83,7 @@ Differential = Any  # d(f): the derivative of f along the input tangents
     where=lambda query: not isinstance(query.operator, (AppliedFunction, NullSpace, Pseudoinverse)),
     proof="Structax.Derivatives.apply_variation",
 )
-def apply_tangent(query: Apply, value: Array, d: Differential) -> Array:
+def apply_tangent(query: Apply, value: Array, d: Differential, *, original=None) -> Array:
     """d(A b) = dA b + A db. For A = K⁻¹, dx = K₀⁻¹ (db − dK x), solved with K₀'s factors
     held, or by the query's method."""
     if isinstance(query.operator, Inverse):
@@ -94,7 +95,9 @@ def apply_tangent(query: Apply, value: Array, d: Differential) -> Array:
         return ask(
             replace(
                 query,
-                operator=Inverse(fixed_solve_operator(query.operator.operand)),
+                operator=Inverse(
+                    fixed_solve_operator(query.operator.operand, defining_coefficient(original))
+                ),
                 vector=residual,
             ),
             per_column=True,
@@ -322,9 +325,11 @@ def logabsdet_tangent(query: LogAbsDet, value: Array, d: Differential, *, origin
 
 
 @tangent(SLogDet, where=uses_jacobi, proof="Structax.Derivatives.slogdet")
-def slogdet_tangent(query: SLogDet, value: Array, d: Differential) -> tuple[Array, Array]:
+def slogdet_tangent(
+    query: SLogDet, value: Array, d: Differential, *, original=None
+) -> tuple[Array, Array]:
     """With t = tr(K₀⁻¹ dK): d log |det K| = Re t, and the phase φ turns by i φ Im t."""
-    variation = d(lambda q: jacobi_variation(query, q.operator))
+    variation = d(lambda q: jacobi_variation(query, q.operator, original))
     phase, _ = value
     turn = 1j * phase * kernels.imag(variation) if phase.dtype.kind == "c" else phase * 0
     return turn, kernels.real(variation)

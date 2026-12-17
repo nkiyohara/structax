@@ -4,6 +4,7 @@ public import Structax.Algebra
 public import Structax.AlgebraExtra
 public import Structax.AxisPerm
 public import Structax.BandedSpectral
+public import Structax.BandedTensorTrain
 public import Structax.BlockBanded
 public import Structax.BlockBandedDeriv
 public import Structax.BlockCongruence
@@ -15,6 +16,7 @@ public import Structax.Closure
 public import Structax.ClosureIdentities
 public import Structax.CompatibleQZ
 public import Structax.ConditionNumber
+public import Structax.Constrained
 public import Structax.ControlGramians
 public import Structax.Dense
 public import Structax.Derivatives
@@ -87,6 +89,7 @@ public import Structax.TensorTrain
 public import Structax.TightDiagonalBounds
 public import Structax.Tiled
 public import Structax.Toeplitz
+public import Structax.ToeplitzSelection
 public import Structax.Normalization
 public import Structax.Updates
 public import Structax.SymplecticAngles
@@ -105,6 +108,7 @@ The modules group theorems by subject.
 * `Structax.Hypergraph`   open tensor networks, wire fusion and monoidal interchange
 * `Structax.Dense`        factorizations of stored matrices
 * `Structax.Structured`   circulant, banded and Toeplitz matrices
+* `Structax.BandedTensorTrain` pivoted selected inversion and Hadamard traces of trains
 * `Structax.Toeplitz`     prediction, inversion and determinants of Toeplitz matrices
 * `Structax.Separable`    sums of Kronecker products
 * `Structax.Closure`      how queries pass through products, Kronecker products and sums
@@ -133,6 +137,7 @@ The modules group theorems by subject.
 * `Structax.Functions`    matrix functions
 * `Structax.Derivatives`  tangents of queries
 * `Structax.PseudoDet`    log pseudo-determinants and singular Gaussian factors
+* `Structax.Constrained`  solves and determinants on the kernel of a constraint
 * `Structax.Schur`        unitary reductions and Sylvester equations
 * `Structax.Estimators`  held-projector control variates
 * `Structax.Krylov`       batched matrix actions and the connection between CG and Lanczos

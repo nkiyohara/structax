@@ -477,9 +477,9 @@ def test_direct_exports_and_rule_identity():
         *functions.pencils.rules,
     )
     assert len(mf.rules) == 74
-    assert len(spectral.rules) == 25
+    assert len(spectral.rules) == 55
     assert set(functions.subspaces.rules).isdisjoint(spectral.rules)
-    assert len(functions.rules) == 116
+    assert len(functions.rules) == 146
     for rule in functions.rules:
         assert sum(candidate is rule for candidate in stx.default_rules) == 1
     assert set(functions.__all__) <= set(dir(functions))
@@ -500,7 +500,7 @@ module = importlib.import_module("{PACKAGE}.{module}")
 from structax.functions import rules
 from structax import default_rules
 assert importlib.import_module(module.__name__) is module
-assert len(rules) == 116
+assert len(rules) == 146
 assert all(sum(candidate is rule for candidate in default_rules) == 1 for rule in rules)
 """
     result = subprocess.run([sys.executable, "-c", script], capture_output=True, text=True)

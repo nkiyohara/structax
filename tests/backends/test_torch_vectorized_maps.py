@@ -351,3 +351,13 @@ def test_map_never_retries_a_region_error_that_looks_like_a_framework_message():
     with pytest.raises(RuntimeError, match="this application"):
         by_name("torch").kernels["map"](broken, torch.ones((3, 2)), count=3)
     assert calls == [(2,)]
+
+
+@pytest.mark.parametrize("name", ("component_abs", "sum_squares", "imag"))
+def test_parts_of_a_lazy_conjugate_batch(name):
+    """The imaginary part of a conjugate view is a negative view, which vmap cannot batch."""
+    x = torch.complex(torch.arange(6.0).reshape(2, 3), torch.arange(1.0, 7.0).reshape(2, 3))
+    kernel = by_name("torch").kernels[name]
+    actual = torch.func.vmap(lambda row: kernel(torch.conj(row)))(x)
+    expected = torch.stack([kernel(torch.conj(row).resolve_conj()) for row in x])
+    torch.testing.assert_close(actual, expected)

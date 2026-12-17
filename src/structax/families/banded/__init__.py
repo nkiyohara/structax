@@ -8,9 +8,10 @@ from ...operators import banded as banded
 from ...operators import reflective_tridiagonal as reflective_tridiagonal
 from ...rules.codecs import Codecs
 from . import algebra, direct, laws
+from .substitution import KERNELS as substitution_kernels
 
 RULES = algebra.RULES + direct.RULES + laws.rules
-KERNELS = Kernels()
+KERNELS = Kernels.compose(substitution_kernels)
 CODECS = Codecs(
     builtin=(
         Banded,
