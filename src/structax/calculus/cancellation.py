@@ -200,10 +200,10 @@ def _resolved_congruence(a):
     """The same for B K Bᴴ with a stored B and a stored semidefinite K, or nothing for another
     matrix. Its rows are zero where its diagonal is, so each row counts with ∑ⱼ |Bₖⱼ|² Kⱼⱼ.
 
-    If one of these terms and Kⱼⱼ are normal numbers, so is each product that forms the term.
-    A subnormal Bₖⱼ leaves it below four times the smallest normal number. Subnormal entries of
-    K change the row by at most that number times (∑ⱼ |Bₖⱼ|)², which must be below its rounding
-    error."""
+    As |Kᵢⱼ|² ≤ Kᵢᵢ Kⱼⱼ, a change of Bₖⱼ changes the root of this size by at most its product
+    with the root of Kⱼⱼ. The changes below, from what row k itself reads and loses, must be
+    within the rounding error of that root. Where every term is a normal number, a product
+    with an entry beside the diagonal of K can still be lost. This is not tested."""
     if not isinstance(a, Product) or len(a.factors) != 3:
         return None
     outer, middle, last = a.factors
@@ -216,23 +216,37 @@ def _resolved_congruence(a):
         or not same(outer.H, last)
     ):
         return None
-    main = kernels.real(kernels.diagonal(middle.matrix))
-    tiny, count = float(np.finfo(main.dtype).tiny), int(main.shape[0])
-    root = kernels.sqrt(kernels.where(main >= tiny, main, 0))
     entries = outer.in_orientation(outer.matrix)
-    parts = (kernels.real(entries), kernels.imag(entries))[: 1 + (entries.dtype.kind == "c")]
-    scaled = [part * root for part in parts]
-    size = reduce(add, (kernels.sum(part * part, axis=1) for part in scaled))
-    zero = reduce(kernels.logical_and, map(kernels.is_zero, parts))
-    stored = (
-        kernels.astype(kernels.logical_not(x), dtype=main.dtype)
-        for x in (zero, kernels.is_zero(main))
-    )
-    terms = reduce(kernels.matmul, stored)
-    reach = kernels.sum(kernels.abs(entries), axis=1)
-    reach = reach * (tiny / float(np.finfo(main.dtype).eps)) ** 0.5
-    kept = _stored_exactly(middle.matrix) | (size > reach * reach)
-    return kernels.all(kernels.eq(terms, 0) | (size > 8 * count * tiny) & kept)
+    parts, stored = _real_parts(entries), _real_parts(middle.matrix)
+    main = kernels.diagonal(stored[0])
+    info, count = np.finfo(main.dtype), int(main.shape[0])
+    tiny, eps = float(info.tiny), float(info.eps)
+
+    def number(where):
+        return kernels.astype(where, dtype=main.dtype)
+
+    # A subnormal Kⱼⱼ counts with the smallest normal number.
+    root = kernels.sqrt(kernels.where(kernels.is_zero(main), main, kernels.maximum(main, tiny)))
+    terms = [scaled * scaled for scaled in (part * root for part in parts)]
+    size = kernels.sqrt(reduce(add, (kernels.sum(term, axis=1) for term in terms)))
+    # Subnormal entries of K change the product by at most the smallest normal number times
+    # (∑ⱼ |Bₖⱼ|)², over the columns that hold them.
+    rows = (kernels.any_subnormal(part, axis=1) for part in stored)
+    reach = kernels.abs(entries) * number(reduce(kernels.logical_or, rows))
+    lost = kernels.sum(reach, axis=1) * (len(parts) * tiny / eps) ** 0.5
+    for part, term in zip(parts, terms, strict=True):
+        # Subnormal entries of B, and products that are below the smallest normal number.
+        zero = kernels.is_zero(part)
+        small = number((kernels.abs(part) < tiny) & kernels.logical_not(zero)) * root
+        normal = kernels.all(zero | kernels.eq(root, 0) | (term >= tiny), axis=1)
+        lost = lost + kernels.sum(small, axis=1) * (2 * count**0.5 * tiny / eps)
+        lost = lost + number(kernels.logical_not(normal)) * ((2 * count * tiny) ** 0.5 / eps)
+    return kernels.all(kernels.eq(lost, 0) | (size > lost))
+
+
+def _real_parts(x):
+    """The real array X, or the real and the imaginary part of a complex one."""
+    return (kernels.real(x), kernels.imag(x)) if x.dtype.kind == "c" else (x,)
 
 
 def _row_sizes(factors, vector, room):
@@ -511,8 +525,8 @@ def _leaf_rows(a):
 
 def _stored_exactly(x):
     """Whether an array holds no subnormal numbers."""
-    parts = (kernels.real(x), kernels.imag(x)) if x.dtype.kind == "c" else (x,)
-    return kernels.logical_not(reduce(kernels.logical_or, map(kernels.any_subnormal, parts)))
+    found = map(kernels.any_subnormal, _real_parts(x))
+    return kernels.logical_not(reduce(kernels.logical_or, found))
 
 
 def _size(x, error: Any = 0):

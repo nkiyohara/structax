@@ -87,15 +87,15 @@ def is_zero(xp, bits, x):
     return (bits(x) << 1 if xp.isdtype(x.dtype, "real floating") else x) == 0
 
 
-def any_subnormal(xp, bits, x):
+def any_subnormal(xp, bits, x, *, axis=None):
     """Whether any real entry is subnormal, from its bits without the sign. They are below
     those of the smallest normal number, which a compiler cannot turn into a comparison with
-    zero as it can for a single value."""
+    zero as it can for a single value. The reduction is over all axes or over the given ones."""
     if not xp.isdtype(x.dtype, "real floating"):
         raise TypeError("any_subnormal needs real floating entries")
     digits = round(-math.log2(float(xp.finfo(x.dtype).eps)))
     magnitude = bits(x) << 1
-    return xp.any((magnitude > 0) & (magnitude < 2 << digits))
+    return xp.any((magnitude > 0) & (magnitude < 2 << digits), axis=axis)
 
 
 def sum_squares(xp, x):

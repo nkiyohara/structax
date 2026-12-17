@@ -1289,6 +1289,70 @@ def test_a_root_keeps_a_congruence_of_small_numbers(scale, coupling, dtype, rout
     np.testing.assert_allclose(result.value, expected, rtol=8 * np.finfo(dtype).eps)
 
 
+def near_the_limit(name, dtype):
+    """B and K with entries or products beside the smallest normal number."""
+    limits = np.finfo(dtype)
+    tiny, largest = float(limits.tiny), float(limits.max)
+    root, real = tiny**0.5, limits.dtype
+    apart = np.diag([tiny, 1.0, 1.0])
+    apart[1, 2] = apart[2, 1] = tiny / 2
+    outer, middle = {
+        "small normal K": (np.eye(2), 8 * tiny * np.eye(2)),
+        "small normal B": (np.diag([1, 2 * root]), np.eye(2)),
+        "subnormal K in other columns": (np.diag([1 / root, 1, 1]), apart),
+        "negligible subnormal B": ([[1, tiny / 2]], np.eye(2)),
+        "negligible product": ([[1, root / 64]], np.eye(2)),
+        "coupled subnormal B": ([[0.75 * tiny, 1]], [[2 / tiny, 0.5], [0.5, 32 * tiny]]),
+        "subnormal B beside a large K": (
+            [[4.1 * root, 0.99 * tiny]],
+            np.diag([1, 0.99 * largest]),
+        ),
+        "lost product": ([[4.1 * root, 0.99 * root]], np.eye(2)),
+        "lost imaginary part": ([[(4.1 + 0.99j) * root]], np.eye(1)),
+    }[name]
+    wanted = np.result_type(dtype, np.complex64) if np.iscomplexobj(outer) else real
+    return np.asarray(outer, wanted), np.asarray(middle, wanted)
+
+
+@pytest.mark.parametrize("route", ROUTES)
+@pytest.mark.parametrize("dtype", [np.float32, np.float64])
+@pytest.mark.parametrize(
+    "name",
+    [
+        "small normal K",
+        "small normal B",
+        "subnormal K in other columns",
+        "negligible subnormal B",
+        "negligible product",
+    ],
+)
+def test_a_root_keeps_a_congruence_near_the_smallest_normal_number(name, dtype, route):
+    """Each row counts only with the numbers that it reads and loses."""
+    outer, middle = near_the_limit(name, dtype)
+    result = flushed_root(route, congruent, outer, middle, promised=False)
+    assert result.ok
+    expected = np.linalg.norm(outer.astype(float) * np.sqrt(np.diag(middle)), axis=1)
+    np.testing.assert_allclose(result.value, expected, rtol=8 * np.finfo(dtype).eps, atol=0)
+
+
+@pytest.mark.parametrize("route", ROUTES)
+@pytest.mark.parametrize("dtype", [np.float32, np.float64])
+@pytest.mark.parametrize(
+    "name",
+    [
+        "coupled subnormal B",
+        "subnormal B beside a large K",
+        "lost product",
+        "lost imaginary part",
+    ],
+)
+def test_a_root_refuses_a_congruence_that_loses_part_of_a_row(name, dtype, route):
+    """The rest of the row is normal, but the part that is read as zero changes the result."""
+    data = near_the_limit(name, dtype)
+    for promised in (False, True):
+        refused(flushed_root(route, congruent, *data, promised=promised), UNRESOLVED)
+
+
 ONE_ROW = {
     "transposed": (
         lambda d, x: stx.sparsity.static_sparse(d, (0, 1), (0, 1), (2, 2)).T @ stx.diag(x),

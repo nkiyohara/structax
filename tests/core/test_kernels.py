@@ -790,6 +790,27 @@ def test_any_subnormal_finds_only_stored_subnormal_numbers(backend, dtype):
             np.testing.assert_array_equal(mapped, [expected, False])
 
 
+@pytest.mark.parametrize("backend", ["jax", "numpy", "torch"])
+@pytest.mark.parametrize("dtype", [np.float32, np.float64])
+def test_any_subnormal_reduces_along_an_axis(backend, dtype):
+    data = np.array([[0, 1, np.finfo(dtype).tiny / 2], [0, 1, np.finfo(dtype).tiny]], dtype)
+    x = ir.Value(data.shape, np.dtype(dtype))
+    for axis, expected in ((1, [True, False]), (0, [False, False, True]), ((0, 1), True)):
+        with ir.Builder((x,)) as builder:
+            result = k.any_subnormal(x, axis=axis)
+            assert result.dtype == bool and result.shape == np.shape(expected)
+            program = builder.finish(result)
+        array = data if backend == "numpy" else _array_on(backend, data)
+        with stx.use_backend(backend):
+            (found,) = ir.run(program, (array,), backend_of(array))
+            np.testing.assert_array_equal(_reference_array(found.value), expected)
+        if backend == "jax":
+            mapped = jax.vmap(lambda a, axis=axis: k.any_subnormal(a, axis=axis))(
+                jnp.stack([array, array])
+            )
+            np.testing.assert_array_equal(mapped, [expected, expected])
+
+
 @pytest.mark.parametrize("dtype", [int, complex])
 @pytest.mark.parametrize("backend", ["jax", "numpy", "torch"])
 def test_any_subnormal_needs_real_floating_entries(backend, dtype):
