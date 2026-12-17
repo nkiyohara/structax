@@ -12,6 +12,7 @@ from . import numpy_banded
 from .array_api import ArrayAPIBackend
 from .base import (
     Backend,
+    any_subnormal,
     complex_parts,
     component_abs,
     inexact_routine,
@@ -505,6 +506,7 @@ class NumPy(Backend):
         "complex": _floating(_complex),
         "component_abs": _floating(partial(component_abs, np)),
         "is_zero": partial(is_zero, np, _bits),
+        "any_subnormal": partial(any_subnormal, np, _bits),
         "sum_squares": _floating(partial(sum_squares, np)),
         "abs": _floating(np.abs),
         "imag": np.imag,

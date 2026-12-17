@@ -25,6 +25,7 @@ from . import jax_registration
 from .array_api import ArrayAPIBackend
 from .base import (
     Backend,
+    any_subnormal,
     complex_parts,
     component_abs,
     inexact_routine,
@@ -716,6 +717,7 @@ class JAX(Backend):
         "complex": _floating(_complex),
         "component_abs": _floating(partial(component_abs, jnp)),
         "is_zero": _is_zero,
+        "any_subnormal": partial(any_subnormal, jnp, _bits),
         "sum_squares": _floating(partial(sum_squares, jnp)),
         "abs": _floating(jnp.abs),
         "imag": jnp.imag,

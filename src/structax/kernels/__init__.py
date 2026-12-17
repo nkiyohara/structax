@@ -21,9 +21,9 @@ call, call_if, call_adjoint
 - Elementwise — add, sub, mul, div, neg, conj, abs, real, imag, log, sqrt, cos, exp, power, \
 frexp, ldexp, complex, component_abs, is_zero, lt, le, gt, ge, eq, ne, logical_and, isfinite, \
 where, maximum, astype
-- Reductions and shape — all, sum, sum_squares, prod, max, transpose, flip, prefix_sum, sort, \
-argsort, diagonal, tril, triu, gather, scatter_add, inverse_permutation, permutation_sign, \
-getitem, reshape, moveaxis, concatenate, pad, broadcast_to
+- Reductions and shape — all, any_subnormal, sum, sum_squares, prod, max, transpose, flip, \
+prefix_sum, sort, argsort, diagonal, tril, triu, gather, scatter_add, inverse_permutation, \
+permutation_sign, getitem, reshape, moveaxis, concatenate, pad, broadcast_to
 - Creation — constant, zeros, ones, eye, arange, one_hot
 - Randomness — split_key, normal, rademacher
 - Status — guard, check, verify
@@ -43,6 +43,7 @@ from .array import (
     abs,
     add,
     all,
+    any_subnormal,
     arange,
     argsort,
     astype,
@@ -251,6 +252,7 @@ __all__ = [
     "split_key",
     "add",
     "all",
+    "any_subnormal",
     "conj",
     "constant",
     "cos",

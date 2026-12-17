@@ -1,5 +1,6 @@
 """Common Array API operations and arithmetic promotion."""
 
+import math
 from functools import wraps
 
 import numpy as np
@@ -84,6 +85,17 @@ def is_zero(xp, bits, x):
     if xp.isdtype(x.dtype, "complex floating"):
         raise TypeError("is_zero needs real entries")
     return (bits(x) << 1 if xp.isdtype(x.dtype, "real floating") else x) == 0
+
+
+def any_subnormal(xp, bits, x):
+    """Whether any real entry is subnormal, from its bits without the sign. They are below
+    those of the smallest normal number, which a compiler cannot turn into a comparison with
+    zero as it can for a single value."""
+    if not xp.isdtype(x.dtype, "real floating"):
+        raise TypeError("any_subnormal needs real floating entries")
+    digits = round(-math.log2(float(xp.finfo(x.dtype).eps)))
+    magnitude = bits(x) << 1
+    return xp.any((magnitude > 0) & (magnitude < 2 << digits))
 
 
 def sum_squares(xp, x):

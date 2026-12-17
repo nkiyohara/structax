@@ -62,6 +62,18 @@ def is_zero(x):
     subnormal number, where the processor flushes those."""
 
 
+def _any_subnormal_result(x):
+    if array_dtype(x).kind != "f":
+        raise TypeError("any_subnormal needs real floating entries")
+    return (), np.dtype(bool)
+
+
+@kernel(result=_any_subnormal_result, flops=lambda x: entries(x.shape))
+def any_subnormal(x):
+    """Whether a real array stores a subnormal number, also where the processor reads it as
+    zero."""
+
+
 def _ldexp_shape(x, exponent):
     dtype = canonical_dtype(exponent) if hasattr(exponent, "dtype") else np.asarray(exponent).dtype
     if dtype.kind not in "iu":
@@ -549,6 +561,7 @@ def random_key(seed):
 
 
 KERNELS = Kernels(
+    any_subnormal,
     frexp,
     is_zero,
     ldexp,

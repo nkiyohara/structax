@@ -93,6 +93,7 @@ def array_capability(name):
     # differentiation independent of the compiler contract.
     if name in {
         "abs",
+        "any_subnormal",
         "component_abs",
         "astype",
         "broadcast_to",

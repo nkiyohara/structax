@@ -1258,6 +1258,37 @@ def test_a_root_keeps_the_rows_of_a_congruence(outer, middle, route):
     np.testing.assert_allclose(result.value, expected, rtol=1e-6, atol=1e-7)
 
 
+def small_congruence(dtype, scale, coupling):
+    """B K Bᴴ = [[1, c], [c, 1]] for K of some multiple of the smallest normal number. The
+    arrays are made before subnormal numbers are flushed."""
+    size = scale * float(np.finfo(dtype).tiny)
+    middle = np.array([[size, coupling * size], [coupling * size, size]], dtype)
+    return np.asarray(np.eye(2) / np.sqrt(size), dtype), middle
+
+
+@pytest.mark.parametrize("route", ROUTES)
+@pytest.mark.parametrize("dtype", [np.float32, np.float64])
+@pytest.mark.parametrize("scale, coupling", [(1, 0.75), (4, 0.2), (2**10, 0.75 / 2**10)])
+def test_a_root_refuses_a_lost_entry_beside_the_diagonal(scale, coupling, dtype, route):
+    """K is definite with a normal diagonal, but its subnormal coupling is read as zero."""
+    data = small_congruence(dtype, scale, coupling)
+    assert 0 < data[1][0, 1] < np.finfo(dtype).tiny
+    for promised in (False, True):
+        refused(flushed_root(route, congruent, *data, promised=promised), UNRESOLVED)
+
+
+@pytest.mark.parametrize("route", ROUTES)
+@pytest.mark.parametrize("dtype", [np.float32, np.float64])
+@pytest.mark.parametrize("scale, coupling", [(4, 0.75), (2, 0.0), (2.0**60, 0.75 / 2.0**60)])
+def test_a_root_keeps_a_congruence_of_small_numbers(scale, coupling, dtype, route):
+    """The coupling is normal, zero, or below the rounding error of the product."""
+    data = small_congruence(dtype, scale, coupling)
+    result = flushed_root(route, congruent, *data, promised=False)
+    assert result.ok
+    expected = (np.sqrt(1 + coupling) + np.sqrt(1 - coupling)) / 2
+    np.testing.assert_allclose(result.value, expected, rtol=8 * np.finfo(dtype).eps)
+
+
 ONE_ROW = {
     "transposed": (
         lambda d, x: stx.sparsity.static_sparse(d, (0, 1), (0, 1), (2, 2)).T @ stx.diag(x),

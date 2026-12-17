@@ -765,6 +765,40 @@ def test_is_zero_tells_a_stored_subnormal_number_from_zero(backend, dtype):
         np.testing.assert_array_equal(jax.vmap(k.is_zero)(array), expected)
 
 
+@pytest.mark.parametrize("backend", ["jax", "numpy", "torch"])
+@pytest.mark.parametrize("dtype", [np.float16, np.float32, np.float64])
+def test_any_subnormal_finds_only_stored_subnormal_numbers(backend, dtype):
+    """Neither zeros, the smallest normal number nor special values count."""
+    tiny = np.finfo(dtype).tiny
+    smallest, largest = np.nextafter(dtype(0), dtype(1)), np.nextafter(tiny, dtype(0))
+    ordinary = np.array([0, -0.0, tiny, -tiny, 1, np.inf, -np.inf, np.nan], dtype)
+    cases = [(ordinary, False), (np.zeros(0, dtype), False)]
+    cases += [(np.append(ordinary, x), True) for x in (smallest, -smallest, largest, -largest)]
+    for data, expected in cases:
+        x = ir.Value(data.shape, np.dtype(dtype))
+        with ir.Builder((x,)) as builder:
+            result = k.any_subnormal(x)
+            assert result.dtype == bool and result.shape == ()
+            program = builder.finish(result)
+        array = data if backend == "numpy" else _array_on(backend, data)
+        with stx.use_backend(backend):
+            (found,) = ir.run(program, (array,), backend_of(array))
+            assert bool(found.value) == bool(k.any_subnormal(array)) == expected
+        if backend == "jax":
+            assert bool(jax.jit(k.any_subnormal)(array)) == expected
+            mapped = jax.vmap(k.any_subnormal)(jnp.stack([array, jnp.zeros_like(array)]))
+            np.testing.assert_array_equal(mapped, [expected, False])
+
+
+@pytest.mark.parametrize("dtype", [int, complex])
+@pytest.mark.parametrize("backend", ["jax", "numpy", "torch"])
+def test_any_subnormal_needs_real_floating_entries(backend, dtype):
+    array = np.zeros(2, dtype)
+    array = array if backend == "numpy" else _array_on(backend, array)
+    with stx.use_backend(backend), pytest.raises(TypeError, match="real floating entries"):
+        k.any_subnormal(array)
+
+
 def test_is_zero_takes_integers_and_refuses_complex_entries():
     np.testing.assert_array_equal(k.is_zero(np.array([0, 2, -1])), [True, False, False])
     with pytest.raises(TypeError, match="real entries"):

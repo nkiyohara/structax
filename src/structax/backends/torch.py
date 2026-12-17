@@ -37,6 +37,7 @@ from . import torch_lapack
 from .array_api import ArrayAPIBackend
 from .base import (
     Backend,
+    any_subnormal,
     array_namespace,
     complex_parts,
     component_abs,
@@ -1353,6 +1354,7 @@ class Torch(Backend):
         "complex": _floating(lambda *parts: torch.complex(*complex_parts(xp, *parts))),
         "component_abs": _reads_parts(_floating(partial(component_abs, xp))),
         "is_zero": partial(is_zero, xp, _bits),
+        "any_subnormal": partial(any_subnormal, xp, _bits),
         "sum_squares": _reads_parts(_floating(partial(sum_squares, xp))),
         "abs": _floating(torch.abs),
         "imag": _reads_parts(lambda x: x.imag if x.is_complex() else torch.zeros_like(x)),

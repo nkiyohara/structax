@@ -201,7 +201,9 @@ def _resolved_congruence(a):
     matrix. Its rows are zero where its diagonal is, so each row counts with ∑ⱼ |Bₖⱼ|² Kⱼⱼ.
 
     If one of these terms and Kⱼⱼ are normal numbers, so is each product that forms the term.
-    A subnormal Bₖⱼ leaves it below four times the smallest normal number."""
+    A subnormal Bₖⱼ leaves it below four times the smallest normal number. Subnormal entries of
+    K change the row by at most that number times (∑ⱼ |Bₖⱼ|)², which must be below its rounding
+    error."""
     if not isinstance(a, Product) or len(a.factors) != 3:
         return None
     outer, middle, last = a.factors
@@ -227,7 +229,10 @@ def _resolved_congruence(a):
         for x in (zero, kernels.is_zero(main))
     )
     terms = reduce(kernels.matmul, stored)
-    return kernels.all(kernels.eq(terms, 0) | (size > 8 * count * tiny))
+    reach = kernels.sum(kernels.abs(entries), axis=1)
+    reach = reach * (tiny / float(np.finfo(main.dtype).eps)) ** 0.5
+    kept = _stored_exactly(middle.matrix) | (size > reach * reach)
+    return kernels.all(kernels.eq(terms, 0) | (size > 8 * count * tiny) & kept)
 
 
 def _row_sizes(factors, vector, room):
@@ -506,8 +511,8 @@ def _leaf_rows(a):
 
 def _stored_exactly(x):
     """Whether an array holds no subnormal numbers."""
-    zeros = kernels.zeros(x.shape, dtype=np.finfo(x.dtype).dtype)
-    return kernels.all(kernels.eq(_hidden(zeros, x), 0))
+    parts = (kernels.real(x), kernels.imag(x)) if x.dtype.kind == "c" else (x,)
+    return kernels.logical_not(reduce(kernels.logical_or, map(kernels.any_subnormal, parts)))
 
 
 def _size(x, error: Any = 0):
