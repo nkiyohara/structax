@@ -315,6 +315,46 @@ def test_banded_hvp_linear_work():
         assert pads[1] <= 10 * pads[0]
 
 
+def _general_band(d):
+    return stx.banded((jnp.full(d.size - 1, 0.5), d, -jnp.ones(d.size - 1)), (-1, 0, 1))
+
+
+@pytest.mark.parametrize("kind", ["diagonal", "trace"])
+def test_general_band_inverse_hessian(kind):
+    def f(d):
+        inverse = stx.inv(_general_band(d))
+        query = stx.trace(inverse) if kind == "trace" else stx.diagonal(inverse)
+        return jnp.sum(stx.compute(query, limits=LIMITS) ** 2)
+
+    def reference(d):
+        n = d.size
+        inverse = jnp.linalg.inv(jnp.diag(d) + 0.5 * jnp.eye(n, k=-1) - jnp.eye(n, k=1))
+        entries = jnp.trace(inverse) if kind == "trace" else jnp.diag(inverse)
+        return jnp.sum(entries**2)
+
+    with stx.use_backend("jax"):
+        # An indefinite diagonal, so that no positive definite rule applies.
+        d = jnp.array([2.0, -1.5, 0.1, 3.0, -2.0, 1.0])
+        expected = jax.hessian(reference)(d)
+        np.testing.assert_allclose(jax.hessian(f)(d), expected, rtol=1e-9, atol=1e-11)
+        np.testing.assert_allclose(_hvp(f, d, d), expected @ d, rtol=1e-9, atol=1e-11)
+
+
+def test_general_band_inverse_failure_isolation():
+    def f(d):
+        query = stx.diagonal(stx.inv(_general_band(d)))
+        return jnp.sum(stx.compute(query, errors="nan", limits=LIMITS) ** 2)
+
+    with stx.use_backend("jax"):
+        good = jnp.array([2.0, -1.5, 3.0])
+        # det = d₀ d₁ d₂ + (d₀ + d₂) / 2, so a zero diagonal of odd length is singular.
+        points = jnp.stack((good, jnp.zeros(3), jnp.array([1.0, -1.0, 1.0])))
+        gradients = jax.jit(jax.vmap(jax.grad(f)))(points)
+        products = jax.jit(jax.vmap(lambda d: _hvp(f, d, jnp.ones(3))))(points)
+        assert jnp.isfinite(gradients[0]).all() and jnp.isfinite(products[0]).all()
+        assert jnp.isnan(gradients[1:]).all() and jnp.isnan(products[1:]).all()
+
+
 def test_reverse_over_reverse_boundary():
     def loss(x):
         y = stx.compute(stx.solve(stx.dense(jnp.diag(x)), jnp.ones_like(x)))

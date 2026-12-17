@@ -94,7 +94,12 @@ if TYPE_CHECKING:
     )
     from .functions.pencils import generalized_eigenpairs, generalized_schur
     from .functions.singular_values import singular_value_function
-    from .functions.spectral import eigenpairs, krylov_projection, singular_triplets
+    from .functions.spectral import (
+        eigenpairs,
+        krylov_projection,
+        singular_triplets,
+        spectral_projector,
+    )
     from .functions.subspaces import principal_angles
     from .limits import Limits
     from .methods import (
@@ -299,7 +304,7 @@ _EXPORTS = {
             "expm logm sqrtm inv_sqrtm fractional_matrix_power sinm cosm sinhm coshm tanhm "
             "matrix_function singular_value_function compatible_solve eigenpairs "
             "singular_triplets generalized_schur generalized_eigenpairs principal_angles "
-            "krylov_projection phi_action chebyshev_action chebyshev_actions",
+            "krylov_projection phi_action chebyshev_action chebyshev_actions spectral_projector",
         ),
         (lambda: _import_module(".limits", __name__), "Limits"),
         (
@@ -433,7 +438,7 @@ __all__ = [
     "linear",
     "jacobian",
     "hessian",
-    # 3. Matrix functions (17)
+    # 3. Matrix functions (18)
     "inv",
     "pinv",
     "null_space",
@@ -451,6 +456,7 @@ __all__ = [
     "tanhm",
     "matrix_function",
     "singular_value_function",
+    "spectral_projector",
     # 4. Properties (16)
     "Property",
     "assume",

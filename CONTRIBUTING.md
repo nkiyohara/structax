@@ -62,10 +62,12 @@ review notes appear in the workflow summary. For the migration from
 v0.3 the summary separately lists all changes before enforcement began.
 
 Each CI producer checks its mandatory test cases against the candidate list.
-The required `architecture` job requires all slow suites and reads eight JUnit reports on a separate
-runner using the base revision's case list. The five Python versions must each
-run the regular fuzz cases. The other reports cover PyTorch, optional integrations
-and Lineax. Missing, skipped, duplicate and unsuccessful cases fail the check.
+The required `architecture` job reads six JUnit reports on a separate runner using the
+base revision's case list: the regular fuzz cases on Python 3.11 and 3.13, plus PyTorch,
+optional integrations, Lineax and the installed-wheel extension checks. Missing, skipped,
+duplicate and unsuccessful cases fail the check. The extended matrix (Python 3.12, 3.14
+and 3.15) and the `slow` suites run in `ci-full.yml` on `main` pushes, `v*` release tags,
+a daily schedule, manual dispatch, and pull requests labeled `run-full`.
 This establishes what the runner reported. A test still needs an independent
 expected value or a control that would fail if the behavior disappeared.
 
@@ -75,16 +77,18 @@ The smoke tests exercise operator laws, error handling, reuse, JIT and gradients
 extension contracts and an exhaustive planner comparison. Keep the complete
 checks for integration.
 
-Each Python version runs three jobs. Use
+Each Python version runs five jobs. Use
 `uv run --inexact python scripts/run_tests.py rules -n 4 --dist worksteal`
 in an environment without PyTorch to reproduce one. Substitute `operators`
-for the core, algebra, e-graph and structured operator tests, or `remaining`
-for everything else except the documentation job. The last group includes
+for the core, algebra and e-graph tests, `structures` for structured operator tests,
+`functions` for matrix-function, spectral and constrained tests, or
+`remaining` for everything else except the documentation job. The last group includes
 new test directories automatically. A version passes when all its groups pass.
 
 Set `OPENBLAS_NUM_THREADS=1`, `OMP_NUM_THREADS=1` and `MKL_NUM_THREADS=1`
 to avoid nested CPU thread pools. Worker cleanup retains reusable plans and JAX executables
-while resident memory stays below 2 GiB, then clears the caches at module boundaries.
+while resident memory stays below 2 GiB, then clears the caches at module boundaries
+(or after an individual test when a large module crosses the budget on Linux).
 Workers share an ephemeral compilation cache, created empty for each pytest session
 and removed at its end. The dedicated docs job runs all examples with `-m ""`.
 

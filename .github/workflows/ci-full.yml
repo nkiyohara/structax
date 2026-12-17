@@ -1,0 +1,116 @@
+name: CI Full Matrix & Slow
+
+on:
+  push:
+    branches: [main]
+    tags: ['v*']
+  schedule:
+    - cron: '0 3 * * *'
+  workflow_dispatch:
+  pull_request:
+    types: [opened, reopened, labeled, synchronize]
+
+concurrency:
+  group: ci-full-${{ github.event_name == 'pull_request' && github.ref || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+env:
+  OPENBLAS_NUM_THREADS: "1"
+  OMP_NUM_THREADS: "1"
+  MKL_NUM_THREADS: "1"
+  XLA_FLAGS: "--xla_cpu_multi_thread_eigen=false intra_op_parallelism_threads=1"
+
+jobs:
+  py312:
+    if: github.event_name != 'pull_request' || contains(github.event.pull_request.labels.*.name, 'run-full')
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    strategy: &full-matrix
+      fail-fast: false
+      matrix:
+        suite: [rules, operators, structures, functions, remaining]
+    env:
+      UV_PYTHON: "3.12"
+    steps: &full-python-steps
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v5
+        with:
+          enable-cache: true
+      - run: uv sync --locked
+      - run: >-
+          uv run --no-sync python scripts/run_tests.py "${{ matrix.suite }}"
+          -n auto --dist worksteal --durations=10 --junitxml=results.xml
+      - if: matrix.suite == 'rules'
+        run: python3 scripts/check_test_results.py rules results.xml
+
+  py314:
+    if: github.event_name != 'pull_request' || contains(github.event.pull_request.labels.*.name, 'run-full')
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    strategy: *full-matrix
+    env:
+      UV_PYTHON: "3.14"
+    steps: *full-python-steps
+
+  py315:
+    if: github.event_name != 'pull_request' || contains(github.event.pull_request.labels.*.name, 'run-full')
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    strategy: *full-matrix
+    env:
+      UV_PYTHON: "3.15"
+    steps: *full-python-steps
+
+  slow:
+    if: github.event_name != 'pull_request' || contains(github.event.pull_request.labels.*.name, 'run-full')
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    strategy: *full-matrix
+    env:
+      UV_PYTHON: "3.13"
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v5
+        with:
+          enable-cache: true
+      - run: uv sync --locked --extra lineax --extra equinox --extra flax
+      - run: uv pip install 'torch>=2.15' --index https://download.pytorch.org/whl/cpu
+      # Dedicated jobs in ci.yml execute every docs, Lean and Lineax case.
+      - run: >-
+          uv run --no-sync python scripts/run_tests.py "${{ matrix.suite }}"
+          -n auto --dist worksteal --durations=10 -m slow
+          --ignore=tests/architecture/test_readme.py
+          --ignore=tests/architecture/test_lean.py
+          --ignore=tests/architecture/test_lean_boundaries.py
+          --ignore=tests/architecture/test_ssa_interpretation.py
+          --ignore=tests/architecture/test_typed_ir.py
+          --ignore=tests/architecture/test_woodbury_ir.py
+          --ignore=tests/architecture/test_block_factorization_ir.py
+          --ignore=tests/architecture/test_mbridge_diagonal_ir.py
+          --ignore=tests/architecture/test_lean_check.py
+          --ignore=tests/interop/test_diagonal_derivative_proof.py
+          --ignore=tests/interop/test_dyadic_checker.py
+          --ignore=tests/interop/test_shifted_cholesky_certificates.py
+          --ignore=tests/interop/test_verified_woodbury.py
+          --ignore=tests/interop/test_woodbury_certificates.py
+          --ignore=tests/interop/test_verified_kronecker_pencil.py
+          --ignore=tests/interop/test_verified_mixed_plans.py
+          --ignore=tests/architecture/test_checked_solve.py
+          --ignore=tests/architecture/test_error_bounds.py
+          --ignore=tests/architecture/test_product_bounds.py
+          --ignore=tests/architecture/test_verified_planning.py
+          --ignore=tests/architecture/test_verification_evidence.py
+          --ignore=tests/architecture/test_symbolic_solve.py
+          --ignore=tests/backends/test_lineax.py
+
+  full-matrix:
+    name: full matrix & slow
+    needs: [py312, py314, py315, slow]
+    if: always() && (github.event_name != 'pull_request' || contains(github.event.pull_request.labels.*.name, 'run-full'))
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Require all extended Python versions and slow suites
+        env:
+          ALL_PASSED: ${{ !contains(needs.*.result, 'failure') && !contains(needs.*.result, 'cancelled') && !contains(needs.*.result, 'skipped') }}
+        run: test "$ALL_PASSED" = true

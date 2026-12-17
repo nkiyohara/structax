@@ -3,14 +3,17 @@
 from functools import reduce
 from operator import matmul
 
+from .. import kernels
 from ..algebra import TensorNetwork
 from ..calculus.unitary_algebra import adjoints as _adjoints
 from ..calculus.unitary_algebra import (
     sandwich,
+    sum_parts,
     transform_basis,
     transform_diagonal,
 )
-from ..ir import ask
+from ..checks import pivot_tolerance
+from ..ir import ask, guard, require
 from ..operators import (
     Identity,
     Kronecker,
@@ -20,7 +23,7 @@ from ..operators import (
     identity,
     same,
 )
-from ..properties import Property, unitary
+from ..properties import Property, positive_definite, unitary
 from ..queries import Apply, apply
 from ..rules import forms as factored_forms
 from ..rules.core import (
@@ -155,7 +158,12 @@ def factor_shared_unitary_basis(a: Sum | Product, forms):
 def factor_transform_algebra(a: Sum | Product | Kronecker):
     """Compose fixed unitary spectral diagonals, including identity shifts."""
     basis = transform_basis(a)
-    return basis @ diag(transform_diagonal(a)) @ basis.H
+    values = transform_diagonal(a)
+    if (parts := sum_parts(a)) is not None and positive_definite in properties_of(a):
+        # What is left of cancelled terms can be rounding error of either sign.
+        noise = pivot_tolerance(int(a.shape[0]), a.dtype) * parts[1]
+        values = guard(values, require(kernels.all(kernels.abs(values) > noise)))
+    return basis @ diag(values) @ basis.H
 
 
 rules = (

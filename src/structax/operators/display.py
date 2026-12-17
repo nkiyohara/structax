@@ -15,7 +15,9 @@ from .expressions import (
     NullSpace,
     Product,
     Pseudoinverse,
+    RitzProjector,
     SingularValueFunction,
+    SpectralProjector,
     Sum,
 )
 from .leaves import Linear
@@ -72,6 +74,16 @@ def _operator_text(a, depth, *, top=False):
     elif isinstance(a, (RestrictedInverse, RestrictedShift)):
         name = "restricted_inv" if isinstance(a, RestrictedInverse) else "restricted_shift"
         text = f"{name}({child(a.coefficient)}, {child(a.constraints)}, rank={a.rank})"
+    elif isinstance(a, SpectralProjector):
+        selection = (
+            f"interval={a.interval}" if a.rank is None else f"rank={a.rank}, which={a.which!r}"
+        )
+        text = f"spectral_projector({child(a.operand)}, {selection})"
+    elif isinstance(a, RitzProjector):
+        text = (
+            f"spectral_projector({child(a.operand)}, rank={a.rank}, which={a.which!r}, "
+            f"separation={a.separation}, method={a.method.describe()})"
+        )
     elif isinstance(a, AppliedFunction):
         exponent = (
             f", {a.function.exponent}" if a.function.name == "fractional_matrix_power" else ""

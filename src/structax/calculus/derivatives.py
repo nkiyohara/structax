@@ -25,7 +25,7 @@ Forward mode reads the same mathematics the other way, in `tangents.py`.
 """
 
 from dataclasses import replace
-from functools import reduce
+from functools import partial, reduce
 from operator import add, matmul
 from typing import Any
 
@@ -137,7 +137,8 @@ def operator_variation(fixed, varied, rhs):
             raise Unsupported("nested inverse differentiation needs the saved coefficient forms")
         right = _apply(fixed, rhs, columns=True)
         coefficient = fixed.operand if isinstance(fixed, Inverse) else None
-        change = operator_variation(coefficient, varied.operand, right)
+        operand, right = differentials.balanced_action(varied.operand, right)
+        change = operator_variation(coefficient, operand, right)
         return -_apply(fixed, change, columns=True)
     if isinstance(varied, AppliedFunction):
         return _apply(FunctionVariation(FixedExpression(fixed), varied), rhs, columns=True)
@@ -744,7 +745,9 @@ def dense_entries_pullback(
 
 
 @derivative(DiagonalEntries, proof="Structax.Derivatives.selected_entries")
-def diagonal_pullback(query: DiagonalEntries, value: Array, cotangent: Array) -> Pullback:
+def diagonal_pullback(
+    query: DiagonalEntries, value: Array, cotangent: Array, *, original=None
+) -> Pullback:
     """Pair each cotangent with its entry of dA at the query's offset. For a square
     main diagonal, use Re tr(diag(d̄)ᴴ dA), which reaches the factors of a low-rank term without
     forming its diagonal: ten times fewer flops for U Uᴴ with U of 24 × 2. For A = K⁻¹ it is
@@ -754,13 +757,22 @@ def diagonal_pullback(query: DiagonalEntries, value: Array, cotangent: Array) ->
     drew, with dA = −K₀⁻¹ dK K₀⁻¹ in that order for an inverse."""
     if query.offset and not int(value.shape[0]):
         return Pullback({}, lambda _: kernels.real(kernels.sum(cotangent)))
-    if query.method is not None:
-        return Pullback({}, _pair_variation(query, cotangent))
+    if _needs_toeplitz_columns(query, original or query):
+        row, col, length = query.span()
+        index = kernels.arange(n=length)
+        coordinates = index + row, index + col
+        return Pullback({}, inverse_entries_scalar(query, original, *coordinates, cotangent))
+    scalar_of = partial(_pair_variation if query.method is not None else _diagonal_scalar, query)
+    return Pullback({}, differentials.balanced_pullback(original or query, cotangent, scalar_of))
+
+
+def _diagonal_scalar(query, cotangent, size=None):
+    """The exact contraction of the derivative, for a diagonal without a method."""
 
     def scalar(operator):
         # Recognize the varied expression: a retained factorization can have
         # a basis that depends on its data, unlike these fixed transforms.
-        change = differentials.inverse_transform_variation(query, operator)
+        change = differentials.inverse_transform_variation(query, operator, size)
         if change is not None:
             return pair(cotangent, change)
         if needs_composed_variation(query.operator):
@@ -769,7 +781,7 @@ def diagonal_pullback(query: DiagonalEntries, value: Array, cotangent: Array) ->
             return _pair_variation(query, cotangent)(operator)
         return _trace_scalar(query.operator, diag(kernels.conj(cotangent)))(operator)
 
-    return Pullback({}, scalar)
+    return scalar
 
 
 def _is_nested_trace(query):
@@ -783,15 +795,23 @@ def _is_nested_trace(query):
 @derivative(
     Trace, where=lambda query: not _is_nested_trace(query), proof="Structax.Derivatives.trace_curve"
 )
-def trace_pullback(query: Trace, value: Array, cotangent: Array) -> Pullback:
+def trace_pullback(query: Trace, value: Array, cotangent: Array, *, original=None) -> Pullback:
     """For t = tr A, the scalar is Re(t̄ tr A). For A = K⁻¹ it is −Re(t̄ tr(K₀⁻¹ K₀⁻¹ K)),
     with K₀ held fixed.
 
     For a named estimator, t̄ is paired with the same estimate of tr dA, on the probes it
     drew, with dA as for the diagonal."""
-    if query.method is not None:
-        return Pullback({}, _pair_variation(query, cotangent))
-    return Pullback({}, _trace_scalar(query.operator, None, kernels.conj(cotangent)))
+    if _needs_toeplitz_columns(query, original or query):
+        n = query.operator.shape[0]
+        index, weights = kernels.arange(n=n), cotangent * kernels.ones((n,), dtype=cotangent.dtype)
+        return Pullback({}, inverse_entries_scalar(query, original, index, index, weights))
+
+    def scalar_of(cotangent, size=None):
+        if query.method is not None:
+            return _pair_variation(query, cotangent, size)
+        return _trace_scalar(query.operator, None, kernels.conj(cotangent), size)
+
+    return Pullback({}, differentials.balanced_pullback(original or query, cotangent, scalar_of))
 
 
 @derivative(Trace, where=_is_nested_trace, proof="Structax.Derivatives.trace_from_actions")
@@ -801,12 +821,74 @@ def nested_trace_pullback(query: Trace, value: Array, cotangent: Array) -> Pullb
     return Pullback({}, lambda operator: kernels.real(weight * trace_variation(query, operator)))
 
 
-def _trace_scalar(fixed, weights, scale=1):
+def _needs_toeplitz_columns(query, original):
+    """Whether an exact trace or diagonal of a Toeplitz inverse varies one column at a time."""
+    t = differentials.inverted_toeplitz(original)
+    return (
+        t is not None
+        and query.method is None
+        and not differentials.has_toeplitz_diagonal_variation(query.operator.operand, t)
+    )
+
+
+def inverse_entries_scalar(query, original, rows, cols, cotangent, *statuses):
+    """Pair a cotangent w with entries of −T⁻¹ dT T⁻¹, for a Toeplitz T and w of any size.
+
+    Each entry reads its own column of the variation, with the copy of dT scaled for the
+    range of its seed. The real and imaginary parts of a seed have their own copies. They are
+    weighted before the left solve, so they share it. The solves are at unit scale, with
+    T⁻¹ times the size of T on both sides of a copy of dT from `unit_copies`."""
+    fixed, t = query.operator, differentials.inverted_toeplitz(original or query)
+    parts = differentials.real_parts(cotangent)
+    ranges, count = differentials.cotangent_ranges(t, parts), int(parts.shape[0])
+    powers = [[power[i] for _, power in ranges] for i in range(count)]
+    exponents = kernels.stack(tuple(power for part in powers for power in part))
+    low, high = ranges[0][0], ranges[-1][0]
+    group = kernels.where(low, 0, kernels.where(high, 2, 1))
+    group += len(ranges) * kernels.arange(n=count)[:, None]
+    size, dtype = differentials.toeplitz_size(t), entry_dtype(fixed)
+    weights = differentials.times_power(parts, kernels.gather(exponents, group))
+    weights = weights / differentials.power_below(size)
+
+    def scalar(operator):
+        dt = operator.operand
+        copies = differentials.unit_copies(dt, size, powers)
+        columns = kernels.stack(tuple(copy.column for copy in copies))
+        dt_rows = None if dt.row is None else kernels.stack(tuple(copy.row for copy in copies))
+
+        def term(row, col, *selected):
+            right = _apply(fixed, size * kernels.one_hot(col, n=t.n, dtype=dtype), columns=True)
+
+            def change(weight, i):
+                varied = replace(
+                    dt,
+                    column=kernels.gather(columns, i),
+                    row=None if dt_rows is None else kernels.gather(dt_rows, i),
+                )
+                return weight * _apply(varied, right, columns=True)
+
+            # Re(w̄ v) for v = eᵀ T⁻¹ x is the real part of eᵀ T⁻¹ (w̄ x).
+            total = change(*selected[:2])
+            if len(selected) > 2:
+                turned = change(*selected[2:])
+                total = total + kernels.complex(kernels.imag(turned), -kernels.real(turned))
+            return -size * kernels.real(kernels.gather(_apply(fixed, total, columns=True), row))
+
+        selected = [x for i in range(count) for x in (weights[i], group[i])]
+        values = kernels.map(term, (rows, cols, *selected), count=rows.shape[0], column_loop=True)
+        return kernels.sum(guard(values, *statuses))
+
+    return scalar
+
+
+def _trace_scalar(fixed, weights, scale=1, size=None):
     """The exact trace contraction of the derivative, for a query without a method."""
 
     def scalar(operator):
         if weights is None:
-            change = differentials.inverse_transform_variation(Trace(operator=fixed), operator)
+            change = differentials.inverse_transform_variation(
+                Trace(operator=fixed), operator, size
+            )
             if change is not None:
                 return kernels.real(scale * change)
         if weights is None and needs_composed_variation(operator):
@@ -820,8 +902,9 @@ def _trace_scalar(fixed, weights, scale=1):
     return scalar
 
 
-def _pair_variation(query, cotangent):
-    """Re⟨c̄, v⟩ for a cotangent c̄ and a variation v, exact or estimated."""
+def _pair_variation(query, cotangent, size=None):
+    """Re⟨c̄, v⟩ for a cotangent c̄ and a variation v, exact or estimated. With a size, the
+    varied operand of an inverse is a copy of dK from `differentials.unit_copies`."""
     fixed = differentials.inverse_probe_solutions(query)
     if fixed is not None:
         probes, right = fixed
@@ -840,13 +923,17 @@ def _pair_variation(query, cotangent):
             Apply(operator=query.operator.H, vector=weights, method=query.method.inner_method)
         )
 
+        if size is not None:
+            right = size * right * (size / differentials.power_below(size))
+
         def inverse_scalar(operator):
-            return -pair(left, _apply(operator.operand, right)) / query.method.num_probes
+            varied, held = differentials.balanced_action(operator.operand, right)
+            return -pair(left, _apply(varied, held)) / query.method.num_probes
 
         return inverse_scalar
 
     def scalar(operator):
-        return pair(cotangent, differentials.trace_or_diagonal_variation(query, operator))
+        return pair(cotangent, differentials.trace_or_diagonal_variation(query, operator, size))
 
     return scalar
 

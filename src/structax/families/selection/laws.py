@@ -7,11 +7,13 @@ from typing import Any
 from ... import kernels as k
 from ...calculus.lowrank import PROOF, lowrank, thin_parts, thin_requests
 from ...calculus.protocols import coordinates
+from ...calculus.structured import combine_terms
 from ...ir import ask, guard
 from ...operators import (
     Banded,
     Dense,
     Diagonal,
+    Identity,
     Kronecker,
     Operator,
     Product,
@@ -88,47 +90,85 @@ def select_diagonal(a: Product) -> Operator:
     )
 
 
-def _slice(a):
+def _contiguous(a):
     return (
         _principal(a)
-        and a.factors[0].interval is not None
+        and a.factors[0].contiguous is not None
         and (
             isinstance(a.factors[1], (Banded, Toeplitz)) or supports(a.factors[1], principal_slice)
         )
     )
 
 
-@factorization(factored_forms.leaf, where=_slice, proof=PROOF + "slice_entries")
+def _strided(a):
+    return (
+        _principal(a)
+        and a.factors[0].progression is not None
+        and a.factors[0].contiguous is None
+        and isinstance(a.factors[1], (Banded, Toeplitz))
+    )
+
+
+def _slice(a):
+    return _contiguous(a) or _strided(a)
+
+
+def _selected(a):
+    """The middle with the promises every principal submatrix inherits, the selected
+    positions, and the check of the stored indices against them."""
+    left, middle, _ = a.factors
+    inherited = frozenset({hermitian, symmetric, positive_definite, positive_semidefinite})
+    middle = replace(middle, properties=middle.properties & inherited)
+    return middle, left.progression, left.index_status()
+
+
+def _picked_lags(middle, steps, valid):
+    """The stored diagonals of a Toeplitz or banded matrix on evenly spaced positions.
+    Lag k of the result is lag k · step of the source, so it exists only where stored."""
+    start, step, size = steps.start, steps.step, len(steps)
+    if isinstance(middle, Toeplitz):
+        sides = (
+            None if side is None else guard(side[: step * size : step], valid)
+            for side in (middle.column, middle.row)
+        )
+        column, row = sides
+        return replace(middle, column=column, row=row, n=size)
+    bands = {
+        offset // step: band
+        for offset, band in zip(middle.offsets, middle.bands, strict=True)
+        if offset % step == 0 and abs(offset) // step < size
+    }
+    if not bands:
+        return diag(guard(k.zeros((size,), dtype=middle.dtype), valid), *middle.properties)
+    return replace(
+        middle,
+        offsets=tuple(bands),
+        bands=tuple(
+            guard(band[start : start + step * (size - abs(lag)) : step], valid)
+            for lag, band in bands.items()
+        ),
+    )
+
+
+@factorization(factored_forms.leaf, where=_contiguous, proof=PROOF + "slice_entries")
 def select_contiguous(a: Product) -> Operator:
     """A contiguous principal submatrix retains its bands or displacement generators."""
-    left, middle, _ = a.factors
-    middle = replace(
-        middle,
-        properties=middle.properties
-        & frozenset({hermitian, symmetric, positive_definite, positive_semidefinite}),
-    )
-    valid = left.index_status()
-    start, stop = left.interval
-    size = stop - start
+    middle, steps, valid = _selected(a)
+    if isinstance(middle, (Banded, Toeplitz)):
+        return _picked_lags(middle, steps, valid)
+    return principal_slice(middle, steps.start, steps.stop, valid)
 
-    def sliced(x, lo=start, hi=stop):
-        return None if x is None else guard(x[lo:hi], valid)
 
-    if isinstance(middle, Toeplitz):
-        return replace(
-            middle, column=sliced(middle.column, 0, size), row=sliced(middle.row, 0, size), n=size
-        )
-    if isinstance(middle, Banded):
-        pairs = [
-            (offset, sliced(band, start, stop - abs(offset)))
-            for offset, band in zip(middle.offsets, middle.bands, strict=True)
-            if abs(offset) < size
-        ]
-        if not pairs:
-            return diag(guard(k.zeros((size,), dtype=middle.dtype), valid))
-        offsets, bands = zip(*pairs, strict=True)
-        return replace(middle, offsets=offsets, bands=bands)
-    return principal_slice(middle, start, stop, valid)
+@factorization(
+    factored_forms.leaf,
+    where=_strided,
+    proof="Structax.ToeplitzSelection.strided_toeplitz",
+)
+def select_strided(a: Product) -> Operator:
+    """Every s-th row and column of a Toeplitz matrix form the Toeplitz matrix of every
+    s-th lag. A banded matrix keeps the bands whose offset is a multiple of s
+    (Structax.ToeplitzSelection.strided_bands)."""
+    return _picked_lags(*_selected(a))
 
 
 @reduction(
@@ -138,8 +178,45 @@ def select_contiguous(a: Product) -> Operator:
     proof=PROOF + "slice_entries",
 )
 def query_selected_leaf(query: Query, forms: Any):
-    """Queries on a contiguous submatrix use the extracted structured leaf."""
+    """Queries on an evenly spaced principal submatrix use its structured leaf."""
     return ask(replace(query, operator=forms[0]))
+
+
+def _selected_sum(a):
+    """Whether the leaf forms of these terms, one of them selected, add to one leaf."""
+    if not isinstance(a, Sum):
+        return False
+    parts = tuple(p for p in a.terms if not isinstance(p, Identity))
+    selected = tuple(isinstance(p, Product) and _slice(p) for p in parts)
+    kinds = tuple(p.factors[1] if s else p for p, s in zip(parts, selected, strict=True))
+    return any(selected) and (
+        all(isinstance(p, Toeplitz) for p in kinds)
+        or all(isinstance(p, (Banded, Diagonal)) for p in kinds)
+    )
+
+
+@factorization(
+    factored_forms.leaf,
+    where=_selected_sum,
+    forms=lambda a: tuple(factored_forms.FormRequest(p, factored_forms.leaf) for p in a.terms),
+    proof="Structax.Structured.combine_terms",
+)
+def combine_selected_leaves(a: Sum, forms: Any) -> Operator:
+    """Selected submatrices, leaves of their kind and identity shifts add to one leaf."""
+    return combine_terms.body(Sum(a.weights, tuple(forms), properties=a.properties))
+
+
+@factorization(
+    (factored_forms.sqrt_factor, factored_forms.congruence, factored_forms.solvable),
+    where=lambda a: _slice(a) if isinstance(a, Product) else _selected_sum(a),
+    forms=lambda a, *, shape: (
+        factored_forms.FormRequest(factored_forms.FormRequest(a, factored_forms.leaf), shape),
+    ),
+    proof="Structax.Structured.through_combined_leaf",
+)
+def through_selected_leaf(a: Product | Sum, forms: Any) -> Operator:
+    """A selected principal submatrix, also in a sum, has every form its leaf has."""
+    return forms[0]
 
 
 @factorization(
@@ -321,7 +398,10 @@ rules = (
     select_distributes,
     select_diagonal,
     select_contiguous,
+    select_strided,
     query_selected_leaf,
+    combine_selected_leaves,
+    through_selected_leaf,
     select_lowrank,
     query_selected_stored,
     selected_dense_form,

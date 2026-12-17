@@ -8,10 +8,12 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 
 # Keep related tests on the same runner so they can share JAX executables.
-# The third job is the complement, including any newly added domains.
+# The complement job covers every remaining domain, including newly added ones.
 GROUPS = {
     "rules": ("rules",),
-    "operators": ("algebra", "core", "egraph", "structures"),
+    "operators": ("algebra", "core", "egraph"),
+    "structures": ("structures",),
+    "functions": ("functions",),
 }
 SMOKE = (
     "tests/architecture/test_no_staging_left.py",

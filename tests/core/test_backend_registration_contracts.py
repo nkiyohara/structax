@@ -463,6 +463,8 @@ def _bound_cases(large, small):
             BandedQ(one[:0], (1, 1), 0),
             Wavelet(2, "haar", 1),
             op.NullSpace(d),
+            op.SpectralProjector(d, rank=1),
+            op.RitzProjector(d, one, stx.LOBPCG(), rank=1, separation=0.0),
             SparseSketch(i, one[0], (1, 1)),
             grid,
             tiled._SelectedKernel(grid, select),
@@ -498,6 +500,8 @@ def _bound_cases(large, small):
             BoundaryConvolution(x, (1,), "reflect"),
             toeplitz.BCCB(x),
             toeplitz.BlockCirculant(bank),
+            toeplitz.SummedBlockCirculant(bank, x[0]),
+            toeplitz.BlockCirculantRoot(bank.astype(np.complex64), True),
             toeplitz.BTTB(x, (1,)),
             toeplitz.BlockToeplitz(bank, None),
             BlockBanded((bank,), (0,), (1, 1)),
@@ -558,8 +562,8 @@ def test_operator_norm_registry():
     unbounded = set(
         """
         Operator Leaf Entrywise AppliedFunction Inverse Linear Pseudoinverse
-        ActionVariation FunctionVariation SingularValueFunction BandedLU ToeplitzLevinson
-        RestrictedInverse
+        ActionVariation FunctionVariation ProjectorVariation SingularValueFunction
+        BandedLU ToeplitzLevinson RestrictedInverse
         _Frames _MetricMap _Pencil _PointKernel _RestrictedKernel _ScipyLinear
     """.split()
     )

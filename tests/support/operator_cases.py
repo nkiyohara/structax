@@ -36,6 +36,7 @@ def operator_cases():
     from structax.families.sparse.direct.factor import _SparsePermutation
     from structax.families.sparse.direct.selected_inverse import _SelectedSparseTriangular
     from structax.families.tiled.tiled import _PeriodicSpectrum
+    from structax.families.toeplitz import BlockCirculantRoot, SummedBlockCirculant
     from structax.functions.compatible import _KernelShift
     from structax.functions.spectral.queries import _MetricMap, _Pencil
     from structax.functions.subspaces import _Frames
@@ -46,6 +47,7 @@ def operator_cases():
         FixedExpression,
         FunctionVariation,
         MatrixFunction,
+        ProjectorVariation,
         ToeplitzLevinson,
         guard_operator,
     )
@@ -58,6 +60,7 @@ def operator_cases():
     lu = BandedLU(entries[None, :], np.arange(3), 0, 0)
     unknown = stx.linear(lambda x: x, (3, 3), matrix.dtype)
     cauchy = stx.structures.cauchy_like(entries, -entries, 2 * matrix, matrix)
+    projector = stx.spectral_projector(stx.dense(matrix, stx.hermitian), rank=3)
     gko = GKOFactor(cauchy, np.arange(3, dtype=np.int32), 2 * matrix, matrix, entries)
     hss_leaf = stx.structures.hss((matrix,), (entries[:, None],))
     kernel = stx.structures.tiled_kernel(lambda x, y: x[:, None] * y[None, :], entries)
@@ -127,6 +130,8 @@ def operator_cases():
         ToeplitzLevinson(entries, entries),
         stx.structures.block_toeplitz(np.eye(2)[None, :, :]),
         stx.structures.block_circulant(np.eye(2)[None, :, :]),
+        BlockCirculantRoot(np.eye(2)[None] + 0j, True),
+        SummedBlockCirculant(np.eye(2)[None], np.array(1.0)),
         stx.structures.bccb(np.ones((2, 2))),
         stx.structures.bttb(np.ones((3, 3)), shape=(2, 2)),
         stx.state_space.block_causal_state_space(
@@ -195,6 +200,15 @@ def operator_cases():
         AppliedFunction(a, MatrixFunction("expm")),
         ActionVariation(FixedExpression(stx.inv(a)), stx.inv(a)),
         FunctionVariation(FixedExpression(stx.expm(a)), stx.expm(a)),
+        projector,
+        ProjectorVariation(FixedExpression(projector), projector),
+        stx.spectral_projector(
+            stx.dense(matrix, stx.hermitian),
+            rank=1,
+            method=stx.LOBPCG(),
+            start=matrix,
+            separation=2.0,
+        ),
         stx.kron(unknown, a),
         stx.mapped_direct_sum(
             lambda m: stx.linear(lambda x, y: y @ x, (3, 3), m.dtype, inputs=(m,)),

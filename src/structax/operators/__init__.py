@@ -108,13 +108,18 @@ from .expressions import (
     Product,
     Pseudoinverse,
     RealPart,
+    RitzProjector,
     SingularValueFunction,
+    SpectralProjector,
     Sum,
     imag_part,
     real_part,
 )
 from .expressions import (
     FunctionVariation as FunctionVariation,
+)
+from .expressions import (
+    ProjectorVariation as ProjectorVariation,
 )
 from .expressions import (
     operators_in as operators_in,
@@ -166,6 +171,8 @@ __all__ = [
     "RestrictedShift",
     "SymplecticForm",
     "SingularValueFunction",
+    "RitzProjector",
+    "SpectralProjector",
     "PositiveScalar",
     "RealPart",
     "ImagPart",

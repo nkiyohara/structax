@@ -189,7 +189,9 @@ class Recurrences:
         u = xp.where(j >= d, u_rows[self._clip_indices(j - d, n), d], 0)
         return xp.concat((u, multipliers.T)), xp.astype(pivots, xp.int32) + indices
 
-    def banded_lu_solve(self, factors, pivots, b, *, lower, upper, orientation="plain"):
+    def banded_lu_solve(
+        self, factors, pivots, b, *, lower, upper, orientation="plain", unit_upper=False
+    ):
         xp = self.xp
         factors, pivots, b = self._array(factors), self._array(pivots), self._array(b)
         n = pivots.shape[0]
@@ -214,7 +216,7 @@ class Recurrences:
         d = self._indices(span, factors)[:, None]
         col = j[None, :] + d
         ut = xp.where(col < n, factors[span - 1 - d, self._clip_indices(col, n)], 0)
-        if transpose:
+        if transpose and not unit_upper:
             rhs = self.banded_substitution(ut, rhs, width=span - 1)
 
         if lower:
@@ -250,6 +252,6 @@ class Recurrences:
                 _, rhs = self.scan(
                     eliminate, stream[: lower + 1], (offsets, multipliers, stream[lower + 1 :])
                 )
-        if not transpose:
+        if not transpose and not unit_upper:
             rhs = self.banded_substitution(ut, rhs, width=span - 1, orientation="transpose")
         return rhs[:, 0] if b.ndim == 1 else rhs

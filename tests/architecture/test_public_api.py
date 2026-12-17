@@ -248,6 +248,7 @@ def test_vector_queries_reject_non_arrays_cleanly(query_fn):
         ("coshm", ()),
         ("tanhm", ()),
         ("inv_sqrtm", ()),
+        ("spectral_projector", ()),
     ],
 )
 @pytest.mark.parametrize("operand", [np.eye(2), [[1, 0], [0, 1]], "matrix"])
@@ -433,7 +434,7 @@ TOP_LEVEL = [
     "linear",
     "jacobian",
     "hessian",
-    # 3. Matrix functions (17)
+    # 3. Matrix functions (18)
     "inv",
     "pinv",
     "null_space",
@@ -451,6 +452,7 @@ TOP_LEVEL = [
     "tanhm",
     "matrix_function",
     "singular_value_function",
+    "spectral_projector",
     # 4. Properties (16)
     "Property",
     "assume",
@@ -924,7 +926,7 @@ RETIRED = [
 
 
 def test_top_level_all_is_the_curated_list():
-    assert len(TOP_LEVEL) == len(set(stx.__all__)) == 213
+    assert len(TOP_LEVEL) == len(set(stx.__all__)) == 214
     assert stx.__all__ == TOP_LEVEL
     assert {
         (a, b)
