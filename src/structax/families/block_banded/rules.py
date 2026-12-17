@@ -450,8 +450,8 @@ def _selected_inverse_slice(a):
     if not (
         isinstance(left, Selection)
         and isinstance(right, Selection)
-        and left.interval is not None
-        and right.interval is not None
+        and left.contiguous is not None
+        and right.contiguous is not None
         and left.orientation in ("plain", "conjugate")
         and right.orientation in ("adjoint", "transpose")
         and isinstance(middle, Inverse)
@@ -462,8 +462,8 @@ def _selected_inverse_slice(a):
     width = base.bands[0].shape[1]
     if base.shape[0] != base.shape[1] or width != base.bands[0].shape[2]:
         return False
-    i, end_i = left.interval
-    j, end_j = right.interval
+    i, end_i = left.contiguous
+    j, end_j = right.contiguous
     envelope = max(map(abs, base.offsets))
     return (
         i < end_i
@@ -481,14 +481,15 @@ def _selected_inverse_slice(a):
 )
 def selected_inverse_entries(a: Product) -> Array:
     """Read a contiguous inverse slice lying inside the selected block envelope."""
-    left, middle, right = a.factors
+    factors: Any = a.factors
+    left, middle, right = factors
     base = middle.operand
     width = int(base.bands[0].shape[1])
     bands = {}
     rows = []
-    for i in range(*left.interval):
+    for i in range(*left.contiguous):
         entries = []
-        for j in range(*right.interval):
+        for j in range(*right.contiguous):
             bi, ri = divmod(i, width)
             bj, rj = divmod(j, width)
             offset = bj - bi

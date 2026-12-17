@@ -11,6 +11,7 @@ from array_api_compat import array_namespace as compat_namespace
 
 from ..errors import Unsupported
 from ..fields import PyTreeNode, static
+from .array_api import complex_parts as complex_parts
 from .array_api import component_abs as component_abs
 from .array_api import inexact_routine as inexact_routine
 from .array_api import sum_squares as sum_squares

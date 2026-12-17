@@ -62,7 +62,8 @@ structured families such as `stx.structures.block_tridiagonal` on the
 `selection(indices, n, distinct=True)` promises distinct indices; each execution
 checks the promise and reports duplicates or out-of-range indices as `VIOLATED`. A
 `slice` or `range` gives a static contiguous selection, which keeps banded, Toeplitz,
-semiseparable and block-banded storage under principal slicing.
+semiseparable and block-banded storage under principal slicing. With a step above one it
+keeps banded and Toeplitz storage.
 
 ::: structax.dense
     options:

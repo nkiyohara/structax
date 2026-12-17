@@ -97,6 +97,7 @@ def array_capability(name):
         "astype",
         "broadcast_to",
         "cholesky",
+        "complex",
         "concatenate",
         "conjugate_gradient",
         "diagonal",

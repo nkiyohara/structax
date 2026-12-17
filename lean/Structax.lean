@@ -87,6 +87,7 @@ public import Structax.TensorTrain
 public import Structax.TightDiagonalBounds
 public import Structax.Tiled
 public import Structax.Toeplitz
+public import Structax.ToeplitzSelection
 public import Structax.Normalization
 public import Structax.Updates
 public import Structax.SymplecticAngles

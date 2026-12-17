@@ -1,8 +1,8 @@
 # Lean proofs
 
 The six automatic preconditioner proposals of the default rule set are numerical
-heuristics. The other 962 default rules cite [Lean 4](https://lean-lang.org) theorems.
-Of these, 954 cite one of the 800 theorems in the Structax library under `lean/`, and
+heuristics. The other 977 default rules cite [Lean 4](https://lean-lang.org) theorems.
+Of these, 969 cite one of the 810 theorems in the Structax library under `lean/`, and
 8 cite a lemma of Mathlib directly. The library is built on Mathlib and covers real and
 complex matrices. It contains no `sorry` or `admit` and declares no axioms of its own,
 so its proofs rest only on the standard axioms that Mathlib uses. CI builds the library
@@ -302,7 +302,7 @@ print(len(lean.theorems()))
 ```
 
 ```text
-800
+810
 ```
 
 ### Theorems cited by a plan
@@ -341,7 +341,7 @@ logabsdet_leaf     Structax.Closure.logabsdet_leaf
 
 | Question | Evidence | Scope |
 |---|---|---|
-| Does a reference resolve? | 962 of 968 registered rules cite a declaration | A name check only. Source comments never enter this count. |
+| Does a reference resolve? | 977 of 983 registered rules cite a declaration | A name check only. Source comments never enter this count. |
 | Does a theorem prove the specific rule under its advertised premises? | Review the statement and premises for that rule | No verified library-wide count is available. |
 | Is a selected step linked to an expression? | `proof.validations` and `proof.unvalidated` | The exporter records instantiated rewrites and remaining gaps. Compile the emitted goals to check them. |
 | How many outputs have complete exported certificates? | `proof.coverage.certified_roots` out of `proof.coverage.roots` | This plan and derivative mode only. Compilation and execution checks are separate. |
