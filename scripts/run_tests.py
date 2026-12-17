@@ -27,25 +27,59 @@ SMOKE = (
 )
 
 
-def targets(suite):
-    if suite == "smoke":
+def parse_suite(suite: str) -> tuple[str, int, int]:
+    """Parse ``suite`` or ``group:k/n`` (1-indexed file shard of a named group)."""
+    if ":" not in suite:
+        if suite not in ("smoke", *GROUPS, "remaining"):
+            raise ValueError(f"unknown suite {suite!r}")
+        return suite, 1, 1
+    name, shard = suite.split(":", 1)
+    if name not in GROUPS or "/" not in shard:
+        raise ValueError(f"invalid shard specification {suite!r}")
+    part_text, total_text = shard.split("/", 1)
+    part, total = int(part_text), int(total_text)
+    if total < 2 or not (1 <= part <= total):
+        raise ValueError(f"invalid shard range in {suite!r}")
+    return name, part, total
+
+
+def targets(suite: str) -> tuple[str, ...]:
+    name, part, total = parse_suite(suite)
+    if name == "smoke":
         return SMOKE
-    if suite == "remaining":
+    if name == "remaining":
         # The docs job executes all documentation tests, including slow examples.
         return (
             "--ignore=tests/architecture/test_docs.py",
-            *(f"--ignore=tests/{name}" for group in GROUPS.values() for name in group),
+            *(f"--ignore=tests/{folder}" for group in GROUPS.values() for folder in group),
         )
-    return tuple(f"tests/{name}" for name in GROUPS[suite])
+    if total == 1:
+        return tuple(f"tests/{folder}" for folder in GROUPS[name])
+    files = sorted(
+        str(path.relative_to(ROOT))
+        for folder in GROUPS[name]
+        for path in (ROOT / "tests" / folder).rglob("test_*.py")
+    )
+    selected = tuple(path for idx, path in enumerate(files) if idx % total == part - 1)
+    if not selected:
+        raise ValueError(f"empty shard {suite!r} (only {len(files)} test files)")
+    return selected
 
 
-def main():
+def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("suite", choices=("smoke", *GROUPS, "remaining"))
+    parser.add_argument(
+        "suite",
+        help="smoke, remaining, a group name, or group:k/n (1-indexed file shard)",
+    )
     parser.add_argument("pytest_args", nargs=argparse.REMAINDER, help="additional pytest options")
     args = parser.parse_args()
+    try:
+        suite_targets = targets(args.suite)
+    except ValueError as exc:
+        parser.error(str(exc))
     return subprocess.call(
-        [sys.executable, "-m", "pytest", "-q", *targets(args.suite), *args.pytest_args],
+        [sys.executable, "-m", "pytest", "-q", *suite_targets, *args.pytest_args],
         cwd=ROOT,
     )
 
