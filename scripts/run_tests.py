@@ -13,6 +13,7 @@ GROUPS = {
     "rules": ("rules",),
     "operators": ("algebra", "core", "egraph"),
     "structures": ("structures",),
+    "functions": ("functions",),
 }
 SMOKE = (
     "tests/architecture/test_no_staging_left.py",
