@@ -248,6 +248,19 @@ def _prefix_sum_module():
     return _import_module(".algebra.axis_ops", __name__)
 
 
+# `methods` and `queries` import submodules of `operators`. A thread that holds the import
+# lock of a submodule while another thread initializes the package deadlocks with it, so
+# load the package first.
+def _methods_module():
+    _import_module(".operators", __name__)
+    return _import_module(".methods", __name__)
+
+
+def _queries_module():
+    _import_module(".operators", __name__)
+    return _import_module(".queries", __name__)
+
+
 # Keep imports literal so the architecture checks can follow every lazy edge.
 _EXPORTS = {
     name: load
@@ -290,7 +303,7 @@ _EXPORTS = {
         ),
         (lambda: _import_module(".limits", __name__), "Limits"),
         (
-            lambda: _import_module(".methods", __name__),
+            _methods_module,
             "Method Auto CG MINRES GMRES BiCGSTAB LSMR Chebyshev FlexibleCG FlexibleGMRES "
             "BlockCG BlockGMRES ADI CirculantEmbedding QRCholesky IterativeRefinement "
             "Lanczos LOBPCG Arnoldi "
@@ -312,7 +325,7 @@ _EXPORTS = {
             "unitary isometric normal skew_hermitian symplectic",
         ),
         (
-            lambda: _import_module(".queries", __name__),
+            _queries_module,
             "Query apply solve lstsq shifted_solves quadratic_form dense_entries entries "
             "diagonal trace norm cond rcond logdet logabsdet slogdet log_pdet "
             "constrained_solve restricted_logdet det_polynomial inertia "
