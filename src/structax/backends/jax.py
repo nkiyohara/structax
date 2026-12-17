@@ -80,6 +80,28 @@ def _bits(x):
     return jax.lax.bitcast_convert_type(x, f"uint{8 * x.dtype.itemsize}")
 
 
+def _is_zero(x):
+    """Whether each real entry is stored as zero. LLVM may turn a test for zero bits into a
+    comparison with zero, which holds for a flushed subnormal number, but it keeps a test for
+    a range of integers."""
+    if x.dtype.kind != "f":
+        return is_zero(jnp, _bits, x)
+    bits = _bits(x)
+    unsigned = bits.dtype.type
+    normal = int(np.asarray(np.finfo(x.dtype).tiny).view(bits.dtype))
+    subnormal = (bits << unsigned(1)) - unsigned(1) < unsigned(2 * normal - 1)
+    return (x == 0) & ~subnormal
+
+
+def _constant(like=None, *, value, dtype):
+    """A literal that XLA does not combine with other literals. In JAX 0.10 it replaces
+    a (b x) by (a b) x, where a b can underflow, and (x + a) − a by x."""
+    literal = jnp.asarray(value, dtype=dtype, device=getattr(like, "device", None))
+    if literal.ndim or literal.dtype.kind not in "fc" or value in (-1, 0, 1):
+        return literal
+    return jax.lax.optimization_barrier(literal)
+
+
 def _pivots_to_permutation(pivots):
     return jax.lax.linalg.lu_pivots_to_permutation(pivots, pivots.shape[0])
 
@@ -693,7 +715,7 @@ class JAX(Backend):
         "ldexp": _floating(_ldexp, positions=(0,)),
         "complex": _floating(_complex),
         "component_abs": _floating(partial(component_abs, jnp)),
-        "is_zero": partial(is_zero, jnp, _bits),
+        "is_zero": _is_zero,
         "sum_squares": _floating(partial(sum_squares, jnp)),
         "abs": _floating(jnp.abs),
         "imag": jnp.imag,
@@ -748,9 +770,7 @@ class JAX(Backend):
         "inverse_permutation": _inverse_permutation,
         "permutation_sign": _permutation_sign,
         "getitem": _getitem,
-        "constant": lambda like=None, *, value, dtype: jnp.asarray(
-            value, dtype=dtype, device=getattr(like, "device", None)
-        ),
+        "constant": _constant,
         "zeros": partial(_full, 0),
         "ones": partial(_full, 1),
         "random_key": jax.random.key,

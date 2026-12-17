@@ -33,6 +33,7 @@ from ..operators import (
     Sparse,
     Sum,
     Toeplitz,
+    diag,
     operators_in,
     same,
 )
@@ -191,7 +192,25 @@ def _chains(a):
     alone = [
         (part,) for part in a.factors if isinstance(part.dtype, np.dtype) and part.dtype != a.dtype
     ]
-    return alone + [a.factors[:stop] for stop in range(2, len(a.factors))]
+    factors = _row_factors(a)
+    return alone + [factors[:stop] for stop in range(2, len(factors))]
+
+
+def _row_factors(a):
+    """The factors of a product, where a stored semidefinite K in B K Bᴴ is only read on its
+    diagonal. As |Kᵢⱼ|² ≤ Kᵢᵢ Kⱼⱼ, a row of the product is zero where its entries in B meet
+    only zeros there."""
+    factors, half = a.factors, len(a.factors) // 2
+    middle, pairs = factors[half], zip(factors[:half], reversed(factors), strict=False)
+    if (
+        len(factors) % 2
+        and isinstance(middle, Dense)
+        and positive_semidefinite in properties_of(middle)
+        and all(same(left.H, right) for left, right in pairs)
+    ):
+        stored = diag(kernels.diagonal(middle.in_orientation(middle.matrix)))
+        return *factors[:half], stored, *factors[half + 1 :]
+    return factors
 
 
 def _row_sizes(factors, vector, room):
@@ -215,7 +234,7 @@ def _rows(a, vector, room):
     if isinstance(a, Factored):
         return _rows(a.operator, vector, room)
     if isinstance(a, Product):
-        return _row_sizes(a.factors, vector, room)
+        return _row_sizes(_row_factors(a), vector, room)
     if isinstance(a, Sum):
         terms = []
         for weight, term in zip(a.weights, a.terms, strict=True):

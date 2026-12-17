@@ -1211,6 +1211,48 @@ def test_a_root_refuses_one_lost_row_of_a_product(name, wrapper, promised, route
     refused(flushed_root(route, operator, *data, promised=promised), UNRESOLVED)
 
 
+def congruent(outer, middle):
+    return stx.dense(outer) @ dense(middle) @ stx.dense(outer).H
+
+
+COUPLED = np.array([[2.0, 1.0], [1.0, 2.0]])
+
+
+@pytest.mark.parametrize("route", ROUTES)
+@pytest.mark.parametrize(
+    "outer, middle",
+    [
+        (np.diag(BESIDE), COUPLED),
+        (np.diag([SMALL, 1.0]), COUPLED),
+        (np.diag([2.0**500, 1.0]), np.diag(BESIDE)),
+        (np.array([[2.0**500, 0.0], [2.0**500, 1.0]]), np.diag(BESIDE)),
+    ],
+)
+def test_a_root_refuses_a_lost_row_of_a_congruence(outer, middle, route):
+    """The diagonal of K stands for K in B K Bᴴ, and shows each row that is read as zero."""
+    refused(flushed_root(route, congruent, outer, middle, promised=False), UNRESOLVED)
+
+
+@pytest.mark.parametrize("route", ROUTES)
+@pytest.mark.parametrize(
+    "outer, middle",
+    [
+        (np.diag([3.0, 1.0]), COUPLED),
+        (np.array([[0.0, 0.0], [1.0, 1.0]]), COUPLED),
+        (np.array([[1.0, 1.0], [0.0, 2.0]]), np.diag([0.0, 1.0])),
+        (np.diag([2.0**200, 1.0]), np.diag([2.0**-900, 1.0])),
+        (np.eye(2), np.array([[1.0, SUBNORMAL], [SUBNORMAL, 1.0]])),
+    ],
+)
+def test_a_root_keeps_the_rows_of_a_congruence(outer, middle, route):
+    """Zero rows are exact, and so is a row whose entry beside the diagonal is negligible."""
+    result = flushed_root(route, congruent, outer, middle, promised=False)
+    assert result.ok
+    values, vectors = np.linalg.eigh(outer @ middle @ outer.T)
+    expected = vectors**2 @ np.sqrt(np.maximum(values, 0))
+    np.testing.assert_allclose(result.value, expected, rtol=1e-6, atol=1e-7)
+
+
 ONE_ROW = {
     "transposed": (
         lambda d, x: stx.sparsity.static_sparse(d, (0, 1), (0, 1), (2, 2)).T @ stx.diag(x),
