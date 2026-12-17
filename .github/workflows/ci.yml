@@ -158,7 +158,7 @@ jobs:
     strategy: &python-matrix
       fail-fast: false
       matrix:
-        suite: [rules, operators, structures, remaining]
+        suite: [rules, operators, structures, functions, remaining]
     env:
       UV_PYTHON: "3.11"
     steps: &python-steps
@@ -207,7 +207,7 @@ jobs:
       matrix:
         minor: [11, 13]
     steps:
-      - name: Require all four suites
+      - name: Require all five suites
         env:
           RESULT: ${{ needs[format('py3{0}', matrix.minor)].result }}
         run: test "$RESULT" = success

@@ -28,7 +28,7 @@ jobs:
     strategy: &full-matrix
       fail-fast: false
       matrix:
-        suite: [rules, operators, structures, remaining]
+        suite: [rules, operators, structures, functions, remaining]
     env:
       UV_PYTHON: "3.12"
     steps: &full-python-steps
