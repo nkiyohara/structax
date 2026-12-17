@@ -5092,10 +5092,10 @@
 
 
 <h1 id="rules-and-theorems">Rules and theorems<a class="headerlink" href="#rules-and-theorems" title="Permanent link">&para;</a></h1>
-<p>Structax has 973 default rules. The 6 automatic
+<p>Structax has 983 default rules. The 6 automatic
 preconditioner proposals are numerical heuristics. The remaining rules cite
-Lean 4 theorems. Of these, 959 cite one of the
-803 theorems in the Structax library under <code>lean/</code>, and 8 cite
+Lean 4 theorems. Of these, 969 cite one of the
+810 theorems in the Structax library under <code>lean/</code>, and 8 cite
 Mathlib directly. These are reference counts. A lemma may assume the
 property the implementation needs. The library has no <code>sorry</code> and
 no new axioms. See
@@ -5132,7 +5132,7 @@ no new axioms. See
 </tr>
 <tr>
 <td><code>reduction</code></td>
-<td>461</td>
+<td>463</td>
 <td>Answers a query from smaller queries</td>
 </tr>
 <tr>
@@ -5142,12 +5142,12 @@ no new axioms. See
 </tr>
 <tr>
 <td><code>derivative</code></td>
-<td>98</td>
+<td>102</td>
 <td>Gives the cotangent of a query</td>
 </tr>
 <tr>
 <td><code>tangent</code></td>
-<td>95</td>
+<td>99</td>
 <td>Gives the tangent of a query</td>
 </tr>
 </tbody>
@@ -5176,6 +5176,10 @@ no new axioms. See
 <tr>
 <td><code>Structax.BandedSpectral</code></td>
 <td>12</td>
+</tr>
+<tr>
+<td><code>Structax.BandedTensorTrain</code></td>
+<td>7</td>
 </tr>
 <tr>
 <td><code>Structax.BlockBanded</code></td>
@@ -6616,6 +6620,12 @@ no new axioms. See
 <td><code>Structax.Structured.banded_lu</code></td>
 </tr>
 <tr>
+<td><code>diagonal_inverse_banded_lu</code></td>
+<td>reduction</td>
+<td>diag(A⁻¹) for a general band A = P₁L₁ ⋯ PₙLₙ U, by Takahashi's recurrence through the row swaps, in O(n w²).</td>
+<td><code>Structax.BandedTensorTrain.pivoted_takahashi</code></td>
+</tr>
+<tr>
 <td><code>logabsdet_banded_lu</code></td>
 <td>reduction</td>
 <td>log |det A| is the sum of the logs of the magnitudes of the diagonal of U.</td>
@@ -6671,10 +6681,28 @@ no new axioms. See
 </thead>
 <tbody>
 <tr>
+<td><code>banded_inverse_diagonal_pullback</code></td>
+<td>derivative</td>
+<td>−tr(A⁻¹ D A⁻¹ dA) reads A⁻¹ D A⁻¹ on the band of A alone, in O(n w²).</td>
+<td><code>Structax.BandedTensorTrain.selected_pairing</code></td>
+</tr>
+<tr>
+<td><code>banded_inverse_trace_pullback</code></td>
+<td>derivative</td>
+<td>−tr(A⁻² dA) reads A⁻² on the band of A alone, in O(n w²).</td>
+<td><code>Structax.BandedTensorTrain.selected_pairing</code></td>
+</tr>
+<tr>
 <td><code>banded_logdet_pullback</code></td>
 <td>derivative</td>
 <td>Jacobi's trace pairs band directions with selected inverse entries in O(n b²).</td>
 <td><code>Structax.BandedSpectral.selected_logdet_variation</code></td>
+</tr>
+<tr>
+<td><code>banded_solve_pullback</code></td>
+<td>derivative</td>
+<td>The cotangent of a band solve.</td>
+<td><code>Structax.Derivatives.apply_pullback</code></td>
 </tr>
 <tr>
 <td><code>compact_eigvals_pullback</code></td>
@@ -6725,10 +6753,28 @@ no new axioms. See
 <td><code>Structax.BandedSpectral.scalar_cyclic_solve</code></td>
 </tr>
 <tr>
+<td><code>banded_inverse_diagonal_tangent</code></td>
+<td>tangent</td>
+<td>diag(−A⁻¹ dA A⁻¹) from one linearized elimination and selected-inverse sweep.</td>
+<td><code>Structax.BandedTensorTrain.jet_inverse</code></td>
+</tr>
+<tr>
+<td><code>banded_inverse_trace_tangent</code></td>
+<td>tangent</td>
+<td>tr(−A⁻¹ dA A⁻¹) sums the linearized selected inverse over its diagonal.</td>
+<td><code>Structax.BandedTensorTrain.jet_inverse</code></td>
+</tr>
+<tr>
 <td><code>banded_logdet_tangent</code></td>
 <td>tangent</td>
 <td>Contract the band tangent with a fixed selected inverse.</td>
 <td><code>Structax.BandedSpectral.selected_logdet_variation</code></td>
+</tr>
+<tr>
+<td><code>banded_solve_tangent</code></td>
+<td>tangent</td>
+<td>dx = A⁻¹ (db − dA x) with the saved band LU, where each entry of dA x keeps its own exponent.</td>
+<td><code>Structax.Derivatives.apply_variation</code></td>
 </tr>
 <tr>
 <td><code>compact_eigvals_tangent</code></td>
@@ -8698,6 +8744,12 @@ no new axioms. See
 </thead>
 <tbody>
 <tr>
+<td><code>hadamard_train_trace_pullback</code></td>
+<td>derivative</td>
+<td>Differentiate the contraction over the cores, without opening either train.</td>
+<td><code>Structax.Derivatives.trace_curve</code></td>
+</tr>
+<tr>
 <td><code>norm_star_pullback</code></td>
 <td>derivative</td>
 <td>Differentiate the rank-space norm on its positive, resolved stratum.</td>
@@ -8798,6 +8850,12 @@ no new axioms. See
 <td>reduction</td>
 <td>Trace identifies each row wire with its matching column wire and sums the joined wires.</td>
 <td><code>Structax.Hypergraph.spider_trace</code></td>
+</tr>
+<tr>
+<td><code>hadamard_train_trace_tangent</code></td>
+<td>tangent</td>
+<td>Carry the core directions along the bonds with the environments.</td>
+<td><code>Structax.Derivatives.trace_curve</code></td>
 </tr>
 <tr>
 <td><code>norm_star_tangent</code></td>
@@ -9175,6 +9233,12 @@ no new axioms. See
 <td>reduction</td>
 <td>Sum each core over its mode diagonal, then contract the transfer matrices.</td>
 <td><code>Structax.TensorTrain.trace</code></td>
+</tr>
+<tr>
+<td><code>trace_tensor_train_hadamard</code></td>
+<td>reduction</td>
+<td>tr(X ∘ Y) = Σᵢ Xᵢᵢ Yᵢᵢ, carrying one bond of each train from core to core.</td>
+<td><code>Structax.BandedTensorTrain.trace_hadamard</code></td>
 </tr>
 <tr>
 <td><code>trace_tensor_train_product</code></td>
