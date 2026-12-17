@@ -33,9 +33,10 @@ from ..operators import (
     Sparse,
     Sum,
     Toeplitz,
+    operators_in,
     same,
 )
-from ..operators.helpers import weight_value
+from ..operators.helpers import stored_matrix_lower_bound, weight_value
 from ..operators.positive_scalars import PositiveScalar, checked_positive
 from ..properties import hermitian, normal, positive_definite, positive_semidefinite
 from ..queries import apply, dense_entries, diagonal, eigvals, entries, working_precision
@@ -54,7 +55,7 @@ def _weighted(a):
 def term_scale(a: Operator) -> Array:
     """The size of A, with the sizes of terms added where A is a sum.
 
-    For a stored matrix this is a lower bound on ‖A‖, within the root of its order. The
+    For a stored or formed matrix this is a lower bound on ‖A‖, within the root of its order. The
     tolerances on pivots and eigenvalues leave more room than that, and an upper bound
     would refuse large matrices without any cancellation."""
     if isinstance(a, Factored):
@@ -65,7 +66,21 @@ def term_scale(a: Operator) -> Array:
         return reduce(mul, map(term_scale, a.factors))
     bounds = a.norm_bounds()
     size = bounds.upper if bounds.lower is None else bounds.lower
-    return kernels.max(kernels.abs(ask(eigvals(a)))) if size is None else size
+    if size is not None:
+        return size
+    if _reads_as_dense(a):
+        # The bound of a stored matrix, without another eigendecomposition.
+        return stored_matrix_lower_bound(ask(dense_entries(1 * a)), a.shape)
+    return kernels.max(kernels.abs(ask(eigvals(a))))
+
+
+def _reads_as_dense(a):
+    """Whether A may be formed and has as many entries in its dense parts. Its spectrum then
+    takes a dense eigendecomposition. Other structures can show theirs for less."""
+    limit, count = current().dense_entry_limit, int(a.shape[0]) * int(a.shape[1])
+    dense = (part for part in operators_in(a) if isinstance(part, Dense))
+    stored = sum(int(part.shape[0]) * int(part.shape[1]) for part in dense)
+    return count <= stored and (limit is None or count <= limit)
 
 
 def main_diagonal(a: Operator) -> Array:

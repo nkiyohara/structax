@@ -650,6 +650,63 @@ def test_a_root_refuses_digits_lost_beside_large_terms(operator, part, dtype, di
     assert np.isnan(jax.jit(lambda size: stx.compute(query(size), errors="nan"))(size)).all()
 
 
+def decompositions(query):
+    """The eigendecompositions in the plan of a query, and its result."""
+    with stx.use_backend("numpy"):
+        plan = stx.plan(query)
+        return sum(i.op == "eigh" for i in plan._program.body), plan.results(query)
+
+
+@pytest.mark.parametrize("name", ["root", "log", "solve"])
+def test_the_size_of_a_formed_term_takes_no_eigendecomposition(name):
+    """The entries of inv(A) bound its size. Only the sum needs its spectrum."""
+    size = 24
+    lag = np.abs(np.subtract.outer(np.arange(size), np.arange(size)))
+    first, second = 0.5**lag, np.eye(size) + 0.25**lag
+    ones = np.ones(size)
+    if name == "solve":
+        basis = np.random.default_rng(3).normal(size=(size, 2)) / size
+        middle = np.diag([1.0, -0.2])
+        unit = stx.diag(ones, PD)
+        total = unit + stored(basis) @ stx.dense(middle, stx.hermitian) @ stored(basis).H
+        query = stx.solve(total, ones)
+        expected = np.linalg.solve(np.eye(size) + basis @ middle @ basis.T, ones)
+        # One of the middle, and one of the small matrix whose signs it decides.
+        most = 2
+    else:
+        total = stx.assume(stx.inv(definite(first)) + definite(second), PD)
+        values, vectors = np.linalg.eigh(np.linalg.inv(first) + second)
+        function, power = (stx.sqrtm, np.sqrt) if name == "root" else (stx.logm, np.log)
+        query = stx.apply(function(total), ones)
+        expected = vectors @ (power(values) * (vectors.T @ ones))
+        most = 1
+    count, result = decompositions(query)
+    assert result.ok
+    assert count == most
+    np.testing.assert_allclose(result.value, expected, rtol=1e-10)
+
+
+@pytest.mark.parametrize("dtype", DTYPES)
+@pytest.mark.parametrize("function", [stx.sqrtm, stx.logm])
+def test_digits_lost_beside_a_formed_term_are_refused(function, dtype):
+    """inv(A) − inv(A) + s I keeps the digits of s only when s is not tiny beside inv(A)."""
+    entries = rotated(0.5 ** np.abs(np.subtract.outer(np.arange(12), np.arange(12))), dtype)
+    inverse = np.linalg.inv(entries.astype(np.result_type(dtype, np.float64)))
+    eps = np.finfo(dtype).eps
+    for shift, kept in ((eps, False), (1.0, True)):
+        rest = (shift * np.eye(12) - inverse).astype(dtype)
+        rest = stx.dense((rest + rest.conj().T) / 2, stx.hermitian)
+        total = stx.assume(stx.inv(definite(entries)) + rest, PD)
+        result = stx.results(stx.diagonal(function(total)))
+        if kept:
+            assert result.ok
+            np.testing.assert_allclose(
+                result.value, 1.0 if function is stx.sqrtm else 0.0, atol=2000 * eps
+            )
+        else:
+            refused(result, UNRESOLVED, VIOLATED)
+
+
 @pytest.mark.parametrize("weight", [4097, 134217729])
 def test_a_root_refuses_a_rounded_literal_weight(weight):
     dtype = np.float32 if weight == 4097 else np.float64
