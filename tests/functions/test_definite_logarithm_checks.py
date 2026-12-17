@@ -1293,9 +1293,10 @@ def near_the_limit(name, dtype):
     """B and K with entries or products beside the smallest normal number."""
     limits = np.finfo(dtype)
     tiny, largest = float(limits.tiny), float(limits.max)
-    root, real = tiny**0.5, limits.dtype
+    root, real = tiny**0.5, limits.dtype.type
     apart = np.diag([tiny, 1.0, 1.0])
     apart[1, 2] = apart[2, 1] = tiny / 2
+    down, up = real(119) / real(100), real(193 if real == np.float32 else 174) / real(100)
     outer, middle = {
         "small normal K": (np.eye(2), 8 * tiny * np.eye(2)),
         "small normal B": (np.diag([1, 2 * root]), np.eye(2)),
@@ -1307,6 +1308,8 @@ def near_the_limit(name, dtype):
             [[4.1 * root, 0.99 * tiny]],
             np.diag([1, 0.99 * largest]),
         ),
+        "product rounded down": ([[down * root]], [[1 / (down * down)]]),
+        "product above the roundings": ([[up * (2 * tiny) ** 0.5]], [[1 / (up * up)]]),
         "lost product": ([[4.1 * root, 0.99 * root]], np.eye(2)),
         "lost imaginary part": ([[(4.1 + 0.99j) * root]], np.eye(1)),
     }[name]
@@ -1324,6 +1327,7 @@ def near_the_limit(name, dtype):
         "subnormal K in other columns",
         "negligible subnormal B",
         "negligible product",
+        "product above the roundings",
     ],
 )
 def test_a_root_keeps_a_congruence_near_the_smallest_normal_number(name, dtype, route):
@@ -1344,6 +1348,7 @@ def test_a_root_keeps_a_congruence_near_the_smallest_normal_number(name, dtype, 
         "subnormal B beside a large K",
         "lost product",
         "lost imaginary part",
+        "product rounded down",
     ],
 )
 def test_a_root_refuses_a_congruence_that_loses_part_of_a_row(name, dtype, route):

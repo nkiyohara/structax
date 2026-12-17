@@ -235,10 +235,11 @@ def _resolved_congruence(a):
     reach = kernels.abs(entries) * number(reduce(kernels.logical_or, rows))
     lost = kernels.sum(reach, axis=1) * (len(parts) * tiny / eps) ** 0.5
     for part, term in zip(parts, terms, strict=True):
-        # Subnormal entries of B, and products that are below the smallest normal number.
+        # Subnormal entries of B, and products below the smallest normal number. One within a few
+        # roundings of it counts as well, since another order of its factors can round it down.
         zero = kernels.is_zero(part)
         small = number((kernels.abs(part) < tiny) & kernels.logical_not(zero)) * root
-        normal = kernels.all(zero | kernels.eq(root, 0) | (term >= tiny), axis=1)
+        normal = kernels.all(zero | kernels.eq(root, 0) | (term >= (1 + 8 * eps) * tiny), axis=1)
         lost = lost + kernels.sum(small, axis=1) * (2 * count**0.5 * tiny / eps)
         lost = lost + number(kernels.logical_not(normal)) * ((2 * count * tiny) ** 0.5 / eps)
     return kernels.all(kernels.eq(lost, 0) | (size > lost))
