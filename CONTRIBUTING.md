@@ -77,10 +77,11 @@ The smoke tests exercise operator laws, error handling, reuse, JIT and gradients
 extension contracts and an exhaustive planner comparison. Keep the complete
 checks for integration.
 
-Each Python version runs four jobs. Use
+Each Python version runs five jobs. Use
 `uv run --inexact python scripts/run_tests.py rules -n 4 --dist worksteal`
 in an environment without PyTorch to reproduce one. Substitute `operators`
-for the core, algebra and e-graph tests, `structures` for structured operator tests, or
+for the core, algebra and e-graph tests, `structures` for structured operator tests,
+`functions` for matrix-function, spectral and constrained tests, or
 `remaining` for everything else except the documentation job. The last group includes
 new test directories automatically. A version passes when all its groups pass.
 
