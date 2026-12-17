@@ -126,11 +126,16 @@ def banded_lu(lapack, bands, *, lower, upper):
             return factors, pivots.astype(np.int32, copy=False)
 
 
-def banded_lu_solve(lapack, factors, pivots, b, *, lower, upper, orientation="plain"):
+def banded_lu_solve(
+    lapack, factors, pivots, b, *, lower, upper, orientation="plain", unit_upper=False
+):
     diagonal = lower + upper
     if min(lower, upper) < 0 or not _band_shape(factors, lower + diagonal + 1, max(lower, upper)):
         return None
     n = factors.shape[1]
+    if unit_upper:
+        factors = factors.copy()
+        factors[:diagonal], factors[diagonal] = 0, 1
     rhs = _rhs(b, n, orientation)
     if rhs is None or pivots.shape != (n,) or pivots.dtype.kind not in "iu":
         return None

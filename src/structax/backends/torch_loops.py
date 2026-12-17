@@ -304,6 +304,9 @@ def conditional(test, yes, no):
         return torch.cond(
             test, lambda: tree_map(torch.clone, yes()), lambda: tree_map(torch.clone, no())
         )
+    if mapped(test):
+        # The lanes of a map can disagree, so each takes its own result.
+        return tree_map(lambda x, y: torch.where(test, x, y), yes(), no())
     return yes() if test else no()
 
 

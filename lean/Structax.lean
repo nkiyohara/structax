@@ -4,6 +4,7 @@ public import Structax.Algebra
 public import Structax.AlgebraExtra
 public import Structax.AxisPerm
 public import Structax.BandedSpectral
+public import Structax.BandedTensorTrain
 public import Structax.BlockBanded
 public import Structax.BlockBandedDeriv
 public import Structax.BlockCongruence
@@ -105,6 +106,7 @@ The modules group theorems by subject.
 * `Structax.Hypergraph`   open tensor networks, wire fusion and monoidal interchange
 * `Structax.Dense`        factorizations of stored matrices
 * `Structax.Structured`   circulant, banded and Toeplitz matrices
+* `Structax.BandedTensorTrain` pivoted selected inversion and Hadamard traces of trains
 * `Structax.Toeplitz`     prediction, inversion and determinants of Toeplitz matrices
 * `Structax.Separable`    sums of Kronecker products
 * `Structax.Closure`      how queries pass through products, Kronecker products and sums

@@ -1,7 +1,7 @@
 {
   "mathlib_revision": "fc4f59e577feb1a4956671bc04ac18aaaf8cd842",
   "schema": "structax.lean.theorems",
-  "source_sha256": "4ab1794f3ff8585a1702db8402b0194cd49c48455698ad12ed3ffb5bc2bf2b56",
+  "source_sha256": "7cf958e5dd9bfee5581a6a07ca84912c373e5b844efafe130b581093796eeb5f",
   "theorems": [
     "Structax.Algebra.diagonal_symmetric",
     "Structax.Algebra.factored_properties",
@@ -63,6 +63,13 @@
     "Structax.BandedSpectral.selected_logdet_variation",
     "Structax.BandedSpectral.selected_variation",
     "Structax.BandedSpectral.spectral_variation",
+    "Structax.BandedTensorTrain.hadamard_environment",
+    "Structax.BandedTensorTrain.jet_inverse",
+    "Structax.BandedTensorTrain.pivoted_takahashi",
+    "Structax.BandedTensorTrain.selected_pairing",
+    "Structax.BandedTensorTrain.settled_column",
+    "Structax.BandedTensorTrain.trace_hadamard",
+    "Structax.BandedTensorTrain.window_closure",
     "Structax.BlockBanded.banded_lstsq",
     "Structax.BlockBanded.banded_qr",
     "Structax.BlockBanded.bidiagonal_apply",
