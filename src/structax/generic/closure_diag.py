@@ -14,10 +14,11 @@ from ..calculus.cancellation import resolved_modes
 from ..calculus.closure_parts import Array, checked_reciprocal
 from ..calculus.closure_parts import selected_principal as _selected_principal
 from ..calculus.network_facts import diagonal_network
-from ..checks import resolved
+from ..checks import pivot_tolerance, resolved, scaled_length
 from ..fields import map_leaves
 from ..ir import ask, guard, require
 from ..operators import (
+    BandedLU,
     BlockDiagonal,
     Dense,
     Diagonal,
@@ -37,6 +38,7 @@ from ..operators import (
     dense,
     diag,
     inv,
+    inverse_operand,
     kron,
     multi_dot,
     multiply,
@@ -619,19 +621,68 @@ def _column_by_action(a, index, dtype, start):
     return ask(apply(a, kernels.pad(unit, before=start) if start else unit))
 
 
+def _inverse_diagonal_by_columns(a, offset, dtype, scale, exponent, width):
+    """Compare the Frobenius norm of the computed inverse with factorization roundoff.
+
+    Even for a shifted diagonal, an error can be amplified by an unrequested column.
+    Stream all columns, retaining just one entry and a scaled length from each.
+    Combine exponents before restoring the scale so neither norm has to fit on its own.
+    """
+    order = a.shape[0]
+
+    def entry(i):
+        column = _column_by_action(a, i, dtype, 0)
+        # Discard out-of-diagonal entries after the map.
+        row = i
+        if offset:
+            row = kernels.where((i >= offset) & (i < int(order) + offset), i - offset, 0)
+        power, length = scaled_length(column)
+        return kernels.gather(column, row), power, length
+
+    values, powers, lengths = kernels.map(
+        entry, kernels.arange(n=order), count=order, column_loop=True
+    )
+    # Normalize to the largest column exponent before summing squares. The
+    # product is below one iff its final binary exponent is nonpositive.
+    peak = kernels.max(powers)
+    norm = kernels.sqrt(kernels.sum_squares(kernels.ldexp(lengths, powers - peak)))
+    fraction, shift = kernels.frexp(scale)
+    growth = norm * fraction * pivot_tolerance(width, lengths.dtype)
+    _, power = kernels.frexp(growth)
+    valid = (
+        kernels.all(lengths > 0)
+        & kernels.isfinite(growth)
+        & (growth > 0)
+        & (power + peak + shift + exponent <= 0)
+    )
+    return guard(values[max(offset, 0) : order + min(offset, 0)], require(valid))
+
+
 @reduction(
     DiagonalEntries,
     where=lambda a: not factored_forms.diagonal_expression(a),
     proof="Matrix.mulVec_single_one",
 )
 def diagonal_by_columns(a: Operator, offset: int) -> Array:
-    """A[i, j] = eᵢᵀ A eⱼ, one product per entry, as a map over the columns. Exact,
-    with one column of workspace, and costly enough that the planner picks it only when
-    nothing structured applies."""
+    """A[i, j] = eᵢᵀ A eⱼ, with one column of workspace. For an inverse with
+    a known coefficient scale, check growth across the entire inverse."""
     query = diagonal(a, offset)
     (n,), dtype = query.output_spec(frozenset())
     if not int(n):
         return kernels.zeros((n,), dtype=dtype)
+    coefficient = a.operand if isinstance(a, Inverse) else inverse_operand(a)
+    if coefficient is not None:
+        if isinstance(coefficient, BandedLU):
+            # U belongs to A / 2**exponent. Exclude the dimensionless multipliers,
+            # just as in the pivoted selected-inversion check.
+            span = coefficient.lower + coefficient.upper + 1
+            scale = kernels.max(kernels.abs(coefficient.factors[:span]))
+            return _inverse_diagonal_by_columns(
+                a, offset, dtype, scale, coefficient.exponent, span + coefficient.lower
+            )
+        scale = coefficient.norm_bound()
+        if scale is not None:
+            return _inverse_diagonal_by_columns(a, offset, dtype, scale, 0, a.shape[0])
     row, col = max(-offset, 0), max(offset, 0)
 
     def entry(i):
