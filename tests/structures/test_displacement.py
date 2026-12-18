@@ -254,6 +254,20 @@ def _pivot_example():
     return np.array([[0.0, 0.5, 2.0], [3.0, 2.0, -0.2], [0.8, 0.4, 3.0]])
 
 
+def test_gko_bound_respects_generator_scaling():
+    # Each rank-one numerator is unchanged by opposite scalings of its columns.
+    matrix = _pivot_example()
+    omega, lam, u, v = _matrix_generators(matrix)
+    bounds = []
+    for scales in (np.ones(3), np.array([1e-18, 1.0, 1e18])):
+        a = cauchy_like(omega, lam, u * scales, v / scales)
+        factor = stx.factor(a, for_queries=(stx.solve,), rules=RULES, limits=LIMITS)
+        assert isinstance(factor.factorization, GKOFactor)
+        bounds.append(factor.factorization.norm_bound())
+    assert bounds[0] >= np.linalg.norm(matrix)
+    np.testing.assert_allclose(bounds[1], bounds[0], rtol=1e-14)
+
+
 def test_gko_partial_pivoting_and_saved_factor_orientations():
     matrix = _pivot_example() + 0.25j * np.diag([0.0, 1.0, 2.0])
     # Repeated nodes on either side are permitted if the two sides are disjoint.

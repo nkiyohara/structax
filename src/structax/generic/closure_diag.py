@@ -564,24 +564,7 @@ def diagonal_sandwich(query: DiagonalEntries) -> Array:
     entrywise product passes through Kronecker products and direct sums, so only the
     small factors are ever squared.
     """
-    return _checked_diagonal(query, _sandwich)
-
-
-def _sandwich(query, dtype):
-    a = query.operator
-    for i, middle in enumerate(a.factors[1:-1], start=1):
-        if _diagonal_factor(middle):
-            left = reduce(matmul, a.factors[:i])
-            right = reduce(matmul, a.factors[i + 1 :])
-            ones = kernels.ones((middle.shape[0],), dtype=dtype)
-            entries = ask(apply(middle, ones))
-            return ask(apply(_sandwich_hadamard(left, right.T), entries))
-    cut = min(range(1, len(a.factors)), key=lambda i: int(a.factors[i].shape[0]))
-    left = reduce(matmul, a.factors[:cut])
-    right = reduce(matmul, a.factors[cut:])
-    return ask(
-        apply(_sandwich_hadamard(left, right.T), kernels.ones((left.shape[1],), dtype=dtype))
-    )
+    return _checked_product(query)
 
 
 @reduction(
@@ -591,12 +574,17 @@ def _sandwich(query, dtype):
 )
 def diagonal_product_entries(query: DiagonalEntries) -> Array:
     """Contract each selected row and column of a product across one shared dimension."""
-    return _checked_diagonal(query, _product_entries)
+    return _checked_product(query)
 
 
-def _product_entries(query, dtype):
-    a = query.operator
+def _checked_product(query):
     row, col, count = query.span()
+    _, dtype = query.output_spec(frozenset())
+    if not int(count):
+        return kernels.zeros((count,), dtype=dtype)
+    a = _checked_factors(query.operator)
+    if isinstance(a, Dense):
+        return kernels.diagonal(a.matrix, offset=query.offset)
     factors = a.factors
     middle_index = next(
         (i for i, part in enumerate(factors[1:-1], 1) if _diagonal_factor(part)), None
@@ -610,24 +598,22 @@ def _product_entries(query, dtype):
         left = reduce(matmul, factors[:middle_index])
         right = reduce(matmul, factors[middle_index + 1 :])
         weights = ask(apply(middle, kernels.ones((middle.shape[0],), dtype=dtype)))
-    left = left.T
+    if _main_square_product(query):
+        if weights is None:
+            weights = kernels.ones((left.shape[1],), dtype=dtype)
+        return ask(apply(_sandwich_hadamard(left, right.T), weights))
 
-    def entry(i):
-        x = _product_column(left, i, dtype, start=row)
-        y = _product_column(right, i, dtype, start=col)
-        return kernels.sum(x * y if weights is None else x * weights * y)
-
-    return as_original(
-        kernels.map(entry, kernels.arange(n=count), count=count, column_loop=True), dtype
-    )
+    x = cast(Value, ask(dense_entries(left)))[row : row + count]
+    y = kernels.transpose(cast(Value, ask(dense_entries(right)))[:, col : col + count])
+    return as_original(kernels.sum(x * y if weights is None else x * weights * y, axis=1), dtype)
 
 
-def _product_column(a, index, dtype, *, start=0):
+def _product_column(a, index, dtype):
     if isinstance(a, Dense):
         columns = a.matrix if a.orientation in ("transpose", "adjoint") else a.matrix.T
-        values = kernels.gather(columns[start:] if start else columns, index)
+        values = kernels.gather(columns, index)
         return kernels.conj(values) if a.orientation in ("adjoint", "conjugate") else values
-    return _column_by_action(a, index, dtype, start)
+    return _column_by_action(a, index, dtype, 0)
 
 
 def _column_by_action(a, index, dtype, start):
@@ -635,7 +621,16 @@ def _column_by_action(a, index, dtype, start):
     return ask(apply(a, kernels.pad(unit, before=start) if start else unit))
 
 
-def _inverse_scale(coefficient):
+def _inverse_scale(a):
+    """Keep a distributed inverse such as U⁻¹ L⁻¹ P together, but separate
+    independent diagonal multipliers, including checked reciprocals."""
+    if not int(a.shape[0]) or factored_forms.diagonal_expression(a):
+        return None
+    if isinstance(a, Product) and any(_diagonal_factor(p) for p in a.factors):
+        return None
+    coefficient = a.operand if isinstance(a, Inverse) else inverse_operand(a)
+    if coefficient is None:
+        return None
     if isinstance(coefficient, BandedLU):
         # U belongs to A / 2**exponent. Exclude the dimensionless multipliers,
         # just as in the pivoted selected-inversion check.
@@ -688,29 +683,36 @@ def _inverse_diagonal_by_columns(a, offset, dtype, scale):
     )
 
 
-def _inverse_scales(a):
-    """Pair each solve with its coefficient, before other terms can mask growth."""
-    if not int(a.shape[0]) or factored_forms.diagonal_expression(a):
+def _checked_factors(a):
+    """Use the same dense solve for the contraction and the growth check.
+
+    Requesting its entries through the planner enforces the formation limit.
+    Check each inverse before another factor or summand can mask growth.
+    """
+    scale = _inverse_scale(a)
+    if scale is not None:
+        matrix = cast(Value, ask(dense_entries(a)))
+        powers, lengths = scaled_length(matrix)
+        return dense(guard(matrix, _inverse_growth(powers, lengths, *scale)))
+    if isinstance(a, Product):
+        return replace(a, factors=tuple(_checked_factors(p) for p in a.factors))
+    if isinstance(a, Sum):
+        return replace(a, terms=tuple(_checked_factors(p) for p in a.terms))
+    return a
+
+
+def _factor_growth(a):
+    if not isinstance(a, (Product, Sum)):
         return
-    # Keep distributed inverses such as U⁻¹ L⁻¹ P together. A diagonal
-    # multiplier (including a checked reciprocal) is an independent scale.
-    if isinstance(a, Inverse):
-        coefficient = a.operand
-    elif isinstance(a, Product) and any(_diagonal_factor(p) for p in a.factors):
-        coefficient = None
-    else:
-        coefficient = inverse_operand(a)
-    if coefficient is not None:
-        scale = _inverse_scale(coefficient)
-        if scale is not None:
-            yield a, scale
-            return
-    if isinstance(a, (Product, Sum)):
-        for part in a.factors if isinstance(a, Product) else a.terms:
-            yield from _inverse_scales(part)
+    for part in a.factors if isinstance(a, Product) else a.terms:
+        scale = _inverse_scale(part)
+        if scale is None:
+            yield from _factor_growth(part)
+        else:
+            yield _streamed_growth(part, scale)
 
 
-def _factor_growth(a, scale):
+def _streamed_growth(a, scale):
     order = a.shape[0]
     dtype = diagonal(a).output_spec(frozenset())[1]
 
@@ -721,21 +723,6 @@ def _factor_growth(a, scale):
     return _inverse_growth(powers, lengths, *scale)
 
 
-def _checked_diagonal(query, read):
-    a = query.operator
-    (n,), dtype = query.output_spec(frozenset())
-    if not int(n):
-        return kernels.zeros((n,), dtype=dtype)
-    checks = []
-    for inverse, scale in _inverse_scales(a):
-        if inverse is a:
-            # The check already visits every column. Read the entries in that pass.
-            return _inverse_diagonal_by_columns(a, query.offset, dtype, scale)
-        checks.append(_factor_growth(inverse, scale))
-    values = read(query, dtype)
-    return guard(values, *checks) if checks else values
-
-
 @reduction(
     DiagonalEntries,
     where=lambda a: not factored_forms.diagonal_expression(a),
@@ -744,18 +731,22 @@ def _checked_diagonal(query, read):
 def diagonal_by_columns(a: Operator, offset: int) -> Array:
     """A[i, j] = eᵢᵀ A eⱼ, with one column of workspace. For an inverse with
     a known coefficient scale, check growth across the entire inverse."""
-    return _checked_diagonal(diagonal(a, offset), _diagonal_columns)
-
-
-def _diagonal_columns(query, dtype):
-    a = query.operator
+    query = diagonal(a, offset)
     row, col, n = query.span()
+    _, dtype = query.output_spec(frozenset())
+    if not int(n):
+        return kernels.zeros((n,), dtype=dtype)
+    scale = _inverse_scale(a)
+    if scale is not None:
+        return _inverse_diagonal_by_columns(a, offset, dtype, scale)
 
     def entry(i):
         column = _column_by_action(a, i, dtype, col)
         return kernels.gather(column[row:] if row else column, i)
 
-    return kernels.map(entry, kernels.arange(n=n), count=n, column_loop=True)
+    values = kernels.map(entry, kernels.arange(n=n), count=n, column_loop=True)
+    checks = tuple(_factor_growth(a))
+    return guard(values, *checks) if checks else values
 
 
 @reduction(Trace, proof="Structax.Closure.trace_from_diagonal")

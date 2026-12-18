@@ -6,6 +6,7 @@ import numpy as np
 import pytest
 
 import structax as stx
+from structax.ir.program import column_loops
 
 
 def near_singular(dtype):
@@ -174,5 +175,48 @@ def test_dense_inverse_growth(backend, dtype, n, offset, expression):
             expected += np.eye(n, dtype=dtype)
         np.testing.assert_array_equal(result.value, np.diagonal(expected, offset))
         refused = plan.results(bad)
+        assert int(refused.status) == stx.Status.UNRESOLVED
+        assert np.isnan(refused.value).all()
+
+
+@pytest.mark.parametrize("offset", [-1, 0, 1])
+@pytest.mark.parametrize("dtype", [np.float32, np.float64])
+def test_dense_inverse_without_column_loops(offset, dtype):
+    def build(matrix):
+        return stx.diagonal(stx.inv(stx.dense(matrix)), offset)
+
+    with stx.use_backend("numpy"):
+        healthy = np.eye(4, dtype=dtype) + 0.5 * np.eye(4, k=1, dtype=dtype)
+        plan = stx.plan(build(healthy), limits=stx.Limits(max_column_loops=0))
+        assert column_loops(plan._program) == 0
+        result = plan.results(build(healthy))
+        assert result.ok
+        np.testing.assert_array_equal(result.value, np.diagonal(np.linalg.inv(healthy), offset))
+        refused = plan.results(build(near_singular(dtype)))
+        assert int(refused.status) == stx.Status.UNRESOLVED
+        assert np.isnan(refused.value).all()
+
+
+@pytest.mark.parametrize("offset", [0, 1])
+def test_dense_product_reuses_inverse(offset):
+    def build(matrix, right):
+        return stx.diagonal(stx.inv(stx.dense(matrix)) @ stx.dense(right), offset)
+
+    with stx.use_backend("numpy"):
+        rng = np.random.default_rng(128)
+        healthy = 5 * np.eye(4) + rng.normal(size=(4, 4))
+        right = rng.normal(size=(4, 4))
+        q = build(healthy, right)
+        plan = stx.plan(q, limits=stx.Limits(max_column_loops=0))
+        assert column_loops(plan._program) == 0
+        ops = [instruction.op for instruction in plan._program.body]
+        assert ops.count("lu") == 1
+        assert ops.count("solve_triangular") == 2
+        result = plan.results(q)
+        assert result.ok
+        np.testing.assert_allclose(
+            result.value, np.diagonal(np.linalg.solve(healthy, right), offset)
+        )
+        refused = plan.results(build(near_singular(np.float64), np.zeros_like(right)))
         assert int(refused.status) == stx.Status.UNRESOLVED
         assert np.isnan(refused.value).all()
