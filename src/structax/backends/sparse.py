@@ -17,32 +17,146 @@ def _find_slot(rows, ptr, col, row, *, fori, depth, xp):
     return fori(0, depth, search, (ptr[col], ptr[col + 1] - 1))[0]
 
 
-def _run_elimination(values, rows, ptr, upper, *, kind, work, depth, dtype_of, xp, fori, put):
+def _pivot_scales(values, upper, rows, ptr, *, general, xp, fori, put):
+    """Equilibrate rows and columns for the error calculation only."""
+    ones = xp.ones_like(xp.real(values[: ptr.shape[0] - 1]))
+
+    def balance(_, scales):
+        left, right = scales
+
+        def column(j, maxima):
+            def entry(p, maxima):
+                r, c = maxima
+                i = rows[p]
+                below = xp.abs(values[p]) / left[i] / right[j]
+                above = xp.abs(upper[p]) / left[j] / right[i] if general else below
+                r = put(r, i, xp.maximum(r[i], below))
+                r = put(r, j, xp.maximum(r[j], above))
+                if general:
+                    c = put(c, i, xp.maximum(c[i], above))
+                    c = put(c, j, xp.maximum(c[j], below))
+                return r, c
+
+            return fori(ptr[j], ptr[j + 1], entry, maxima)
+
+        r, c = fori(0, len(ones), column, (xp.zeros_like(ones), xp.zeros_like(ones)))
+        left = left * xp.sqrt(xp.where(r > 0, r, 1))
+        right = right * xp.sqrt(xp.where(c > 0, c, 1)) if general else left
+        return left, right
+
+    return fori(0, 3 if general else 1, balance, (ones, ones))
+
+
+def _inherited(factor, rows, ptr, local, scale, *, unit, depth, xp, fori, put):
+    """Diagonal of M diag(local) Mᴴ, with M the inverse scaled unit factor.
+
+    Apply each elimination from both sides, retaining the signed off-diagonal
+    entries in the same filled envelope. Recursing on absolute multipliers
+    instead can amplify errors exponentially even for well-conditioned inputs.
+    """
+    if not unit:
+        # Scale before the loop so the compiler cannot form cross-products
+        # of two large (or two tiny) numbers when normalizing the column.
+        factor = factor / scale[rows]
+
+    def column(j, front):
+        start, stop = ptr[j], ptr[j + 1]
+        corner = xp.maximum(xp.real(front[start]), 0) + local[j]
+        front = put(front, start, corner)
+        head = factor[start]
+        divisor = xp.where(xp.abs(head) > 0, head, 1)
+
+        def tail(p):
+            if unit:
+                return factor[p] * scale[j] / scale[rows[p]]
+            return factor[p] / divisor
+
+        def outer(p, front):
+            left = xp.conj(tail(p))
+            half = xp.conj(front[p]) - left * (corner / 2)
+
+            def inner(q, front):
+                dest = _find_slot(rows, ptr, rows[p], rows[q], fori=fori, depth=depth, xp=xp)
+                right = tail(q)
+                change = (front[q] - right * (corner / 2)) * left + right * half
+                return put(front, dest, front[dest] - change)
+
+            return fori(p, stop, inner, front)
+
+        return fori(start + 1, stop, outer, front)
+
+    front = fori(0, len(local), column, xp.zeros_like(factor))
+    return xp.real(front[ptr[:-1]])
+
+
+def _run_elimination(
+    values, rows, ptr, upper, *, kind, work, depth, dtype_of, xp, fori, put, is_zero
+):
     general = kind == "lu"
     cholesky = kind == "cholesky"
-    eps = np.finfo(dtype_of(values.dtype)).eps * 8
+    eps = np.finfo(dtype_of(values.dtype)).eps
+    rounding = 4 if xp.iscomplexobj(values) else 2
+    good = xp.asarray(True, device=getattr(values, "device", None))
+    if ptr.shape[0] == 1:
+        return values, upper, good
+
+    # A flushed component can remove an entire update before it reaches
+    # the error calculation. Check the stored bits of each real component.
+    for entries in (values, upper) if general else (values,):
+        parts = (entries.real, entries.imag) if xp.iscomplexobj(entries) else (entries,)
+        for part in parts:
+            good = good & xp.all((part != 0) | is_zero(part))
+
+    # As in torch_sparse._PivotErrors, the first-order perturbation of a pivot
+    # is (M E N)ⱼⱼ for inverse unit factors M and N. Accumulate the row and
+    # column sums of |E| in units of epsilon on the equilibrated matrix. Here
+    # every scalar subtraction rounds separately, unlike a level reduction.
+    left, right = _pivot_scales(
+        values, upper, rows, ptr, general=general, xp=xp, fori=fori, put=put
+    )
+
+    def record(errors, i, j, term, result=None):
+        r, c = errors
+        size = xp.abs(term) / left[i] / right[j]
+        lost = rounding * size
+        if result is not None:
+            lost = lost + 0.5 * (xp.abs(result) / left[i] / right[j])
+        r = put(r, i, r[i] + lost)
+        if general:
+            c = put(c, j, c[j] + lost)
+        else:
+            r = put(r, j, r[j] + xp.where(i == j, 0, lost))
+        return r, c
 
     def column(j, state):
-        lower, upper, good = state
+        lower, upper, good, errors = state
         start, stop = ptr[j], ptr[j + 1]
         pivot = lower[start] if general else xp.real(lower[start])
         scale = xp.abs(values[start])
         if not cholesky:
             scale = fori(start + 1, stop, lambda p, s: xp.maximum(s, xp.abs(values[p])), scale)
             scale = xp.maximum(scale, xp.abs(lower[start] - values[start]))
-        valid = xp.isfinite(pivot) & (pivot > 0 if cholesky else xp.abs(pivot) > eps * scale)
+        valid = xp.isfinite(pivot) & (pivot > 0 if cholesky else xp.abs(pivot) > 8 * eps * scale)
         divisor = xp.where(valid, pivot, 1)
         if cholesky:
+            errors = record(errors, j, j, pivot)
             divisor = xp.sqrt(divisor)
         lower = put(lower, start, divisor if cholesky else pivot)
 
-        def divide(p, lower):
-            return put(lower, p, lower[p] / divisor)
+        def divide(p, state):
+            lower, errors, good = state
+            entry = lower[p]
+            errors = record(errors, rows[p], j, entry)
+            quotient = entry / divisor
+            # A multiplier lost to underflow can have an order-one effect
+            # when paired with a large entry in the other factor.
+            accurate = xp.abs(entry - quotient * divisor) <= 8 * eps * xp.abs(entry)
+            return put(lower, p, quotient), errors, good & accurate
 
-        lower = fori(start + 1, stop, divide, lower)
+        lower, errors, good = fori(start + 1, stop, divide, (lower, errors, good))
 
         def update_column(p, state):
-            lower, upper = state
+            lower, upper, errors = state
             col = rows[p]
             if general:
                 multiplier = upper[p]
@@ -50,32 +164,50 @@ def _run_elimination(values, rows, ptr, upper, *, kind, work, depth, dtype_of, x
                 multiplier = xp.conj(lower[p]) if cholesky else xp.conj(lower[p]) * divisor
 
             def update_entry(q, state):
-                lower, upper = state
-                dest = _find_slot(rows, ptr, col, rows[q], fori=fori, depth=depth, xp=xp)
-                lower = put(lower, dest, lower[dest] - lower[q] * multiplier)
+                lower, upper, errors = state
+                row = rows[q]
+                dest = _find_slot(rows, ptr, col, row, fori=fori, depth=depth, xp=xp)
+                term = lower[q] * multiplier
+                lower = put(lower, dest, lower[dest] - term)
+                errors = record(errors, row, col, term, lower[dest])
                 # The duplicate diagonal in upper storage is unused until its pivot.
                 if general:
-                    upper = put(upper, dest, upper[dest] - lower[p] * upper[q])
-                return lower, upper
+                    term = lower[p] * upper[q]
+                    upper = put(upper, dest, upper[dest] - term)
+                    errors = record(
+                        errors,
+                        col,
+                        row,
+                        xp.where(p == q, 0, term),
+                        xp.where(p == q, 0, upper[dest]),
+                    )
+                return lower, upper, errors
 
-            return fori(p, stop, update_entry, (lower, upper))
+            return fori(p, stop, update_entry, (lower, upper, errors))
 
-        lower, upper = fori(start + 1, stop, update_column, (lower, upper))
+        lower, upper, errors = fori(start + 1, stop, update_column, (lower, upper, errors))
         if general:
             upper = put(upper, start, pivot)
-        return lower, upper, good & valid
+        return lower, upper, good & valid, errors
 
-    good = xp.asarray(True, device=getattr(values, "device", None))
-    if ptr.shape[0] == 1:
-        return values, upper, good
     # Eager mutable backends keep a read-only copy of the input for pivot scaling.
-    result = fori(
+    errors = xp.zeros_like(left), xp.zeros_like(right)
+    lower, upper, good, (r, c) = fori(
         0,
         ptr.shape[0] - 1,
         column,
-        (xp.asarray(values, copy=True), xp.asarray(upper, copy=True), good),
+        (xp.asarray(values, copy=True), xp.asarray(upper, copy=True), good, errors),
     )
-    lower, upper, good = result
+    # Cauchy-Schwarz bounds each pivot error by the geometric mean of
+    # diag(M diag(r) Mᴴ) and diag(Nᴴ diag(c) N). For Hermitian inputs they agree.
+    inherit = partial(_inherited, depth=depth, xp=xp, fori=fori, put=put)
+    bound = inherit(lower, rows, ptr, r, left, unit=not cholesky)
+    if general:
+        other = inherit(upper, rows, ptr, c, right, unit=False)
+        bound = xp.sqrt(bound) * xp.sqrt(other)
+    pivots = xp.abs(lower[ptr[:-1]])
+    scaled = (pivots / left) ** 2 if cholesky else pivots / left / right
+    good = good & xp.all(scaled > eps * bound)
     return lower, upper, good & xp.all(xp.isfinite(lower)) & xp.all(xp.isfinite(upper))
 
 
@@ -580,7 +712,11 @@ def register_sparse(backend):
             "_sparse_qr_apply": _torch_qr_apply,
         }
     for kernel, routine, options in (
-        ("_sparse_eliminate", _run_elimination, ("kind", "work", "depth")),
+        (
+            "_sparse_eliminate",
+            partial(_run_elimination, is_zero=backend.kernels["is_zero"]),
+            ("kind", "work", "depth"),
+        ),
         (
             "_sparse_substitute",
             partial(_run_linear_substitution, linear_solve=linear_solve),

@@ -622,6 +622,91 @@ INHERITED = [
 ]
 
 
+@pytest.mark.parametrize("mode", ["numpy", "jax", "jit"])
+@pytest.mark.parametrize(("kind", "dtype", "n"), INHERITED)
+def test_scalar_elimination_inherited_pivot_error(kind, dtype, n, mode):
+    singular, _ = _inherited(kind, dtype, n)
+    healthy, shift = _inherited(kind, dtype, n, hub=0.5)
+    rows, cols = (tuple(v.tolist()) for v in np.nonzero(singular))
+
+    def answer(values):
+        a = _operator(kind, values, rows, cols, n, ordering="natural")
+        result = stx.results(stx.logabsdet(a), limits=LIMITS)
+        return result.status, result.value
+
+    array = np.asarray if mode == "numpy" else jnp.asarray
+    evaluate = jax.jit(answer) if mode == "jit" else answer
+    with stx.use_backend("numpy" if mode == "numpy" else "jax"):
+        status, value = evaluate(array(healthy[rows, cols]))
+        assert int(status) == stx.Status.OK
+        expected = np.log(healthy[0, 0].real) + (n - 2) * np.log(2 * shift) + np.log(shift)
+        np.testing.assert_allclose(value, expected, atol=2e-3)
+        status, value = evaluate(array(singular[rows, cols]))
+        assert int(status) != stx.Status.OK
+        assert np.isnan(value)
+
+
+@pytest.mark.parametrize("kind", PROPERTIES)
+@pytest.mark.parametrize("dtype", ["float32", "float64", "complex64", "complex128"])
+def test_scalar_inherited_failure_under_jax_transforms(kind, dtype):
+    singular, _ = _inherited(kind, dtype, 3)
+    healthy, _ = _inherited(kind, dtype, 3, hub=0.5)
+    rows, cols = (tuple(v.tolist()) for v in np.nonzero(singular))
+
+    def answer(values):
+        a = _operator(kind, values, rows, cols, 3, ordering="natural")
+        return stx.compute(stx.logabsdet(a), limits=LIMITS)
+
+    def derivatives(values):
+        value, tangent = jax.jvp(answer, (values,), (jnp.ones_like(values),))
+        return value, tangent, jax.grad(answer)(values)
+
+    batch = jnp.asarray(np.stack([a[rows, cols] for a in (singular, healthy)]))
+    with stx.use_backend("jax"):
+        for output in derivatives(batch[0]):
+            assert np.isnan(output).all()
+        for output in jax.jit(jax.vmap(derivatives))(batch):
+            assert np.isnan(output[0]).all()
+            assert np.isfinite(output[1]).all()
+
+
+@pytest.mark.parametrize("kind", PROPERTIES)
+@pytest.mark.parametrize("dtype", ["float32", "float64", "complex64", "complex128"])
+def test_scalar_pivot_error_preserves_mixed_scales(kind, dtype):
+    # A single absolute error scale or squaring unscaled bounds loses one block.
+    exponent = 100 if np.finfo(dtype).bits == 32 else 900
+    block = np.array([[4, 1, -1], [1, 4, 1], [-1, 1, 4]], dtype=dtype)
+    if np.iscomplexobj(block):
+        block[1, 0], block[0, 1] = 1 + 1j, 1 - 1j
+    if kind == "ldlt":
+        block[1, 1] *= -1
+    if kind == "lu":
+        block[0, 2] = 2
+    matrix = np.kron(np.diag([2.0**exponent, 2.0**-exponent]), block).astype(dtype)
+    expected = 2 * np.linalg.slogdet(block.astype(np.complex128)).logabsdet
+    for backend, array in (("numpy", np.asarray), ("jax", jnp.asarray)):
+        with stx.use_backend(backend):
+            a = _of_matrix(kind, matrix, array)
+            result = stx.results(stx.logabsdet(a), limits=LIMITS)
+            assert result.ok
+            np.testing.assert_allclose(result.value, expected, rtol=5e-6)
+
+
+@pytest.mark.parametrize("dtype", ["float32", "float64"])
+def test_scalar_lu_cannot_drop_a_subnormal_multiplier(dtype):
+    # The second row is the first times 1/big. That multiplier can be
+    # flushed either on reading the input or on dividing by the pivot.
+    big = 2.0 ** (np.finfo(dtype).maxexp - 1)
+    for x, y in ((1, 1 / big), (big, 1)):
+        matrix = np.array([[x, big], [y, 1]], dtype=dtype)
+        for backend, array in (("numpy", np.asarray), ("jax", jnp.asarray)):
+            with stx.use_backend(backend):
+                a = _of_matrix("lu", matrix, array)
+                result = stx.results(stx.logabsdet(a), limits=LIMITS)
+                assert int(result.status) == stx.Status.UNRESOLVED
+                assert np.isnan(result.value)
+
+
 @pytest.mark.torch
 @pytest.mark.parametrize("verify", [True, False])
 @pytest.mark.parametrize(("kind", "dtype", "n"), INHERITED)
