@@ -145,9 +145,14 @@ def _run_elimination(
         lost = ~is_zero(x) & ~is_zero(y) & (xp.abs(product) < tiny)
         return xp.where(lost, tiny / eps, 0)
 
+    def subtraction_loss(x, y, difference):
+        # A flushed difference looks like exact cancellation unless we compare the operands.
+        return xp.where((x != y) & (xp.abs(difference) < tiny), tiny / eps, 0)
+
     def update(entries, dest, i, j, a, b, errors, *, duplicate=False):
+        entry = entries[dest]
         term = a * b
-        result = entries[dest] - term
+        result = entry - term
         # A separately rounded product may be flushed before subtraction.
         # Check each real product even if the other complex component is large.
         if complex_values:
@@ -156,9 +161,11 @@ def _run_elimination(
                 + product_loss(a.imag, b.imag)
                 + product_loss(a.real, b.imag)
                 + product_loss(a.imag, b.real)
+                + subtraction_loss(entry.real, term.real, result.real)
+                + subtraction_loss(entry.imag, term.imag, result.imag)
             )
         else:
-            loss = product_loss(a, b, term)
+            loss = product_loss(a, b, term) + subtraction_loss(entry, term, result)
         lost = rounding * scaled(xp.abs(term), i, j) + 0.5 * scaled(xp.abs(result), i, j)
         lost = lost + scaled(loss, i, j)
         return put(entries, dest, result), record(errors, i, j, xp.where(duplicate, 0, lost))

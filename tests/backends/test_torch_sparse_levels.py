@@ -768,6 +768,30 @@ def test_scalar_lu_subnormal_upper_update(phase):
     _check_scalar_logabsdet("lu", matrix, None)
 
 
+@pytest.mark.parametrize("phase", [1.0, 1 + 0j, 1j])
+def test_scalar_lu_subnormal_lower_difference(phase):
+    # A difference of 2**-130 in the last row cancels the last pivot.
+    # Rotating the row puts that difference in the imaginary component.
+    b, d = 2.0**-63, 2.0**-125
+    dtype = np.complex64 if isinstance(phase, complex) else np.float32
+    matrix = np.array([[1, b, 0], [0, b, 1], [2 * b, (1 + 2.0**-5) * d, 2.0**-67]], dtype)
+    matrix[2] *= phase
+    _check_scalar_logabsdet("lu", matrix, None)
+
+    # Equal operands cancel exactly, leaving the product of the diagonal entries.
+    matrix[2, 1] = phase * d
+    _check_scalar_logabsdet("lu", matrix, -130 * np.log(2))
+
+
+def test_scalar_lu_subnormal_upper_difference():
+    # The first upper update leaves half the smallest normal number.
+    b, t = 2.0**-63, 2.0**-126
+    matrix = np.array([[1, 0, b], [b, 2 * t, 1.5 * t], [0, 2.0**-120, 2.0**-122]], np.float32)
+    _check_scalar_logabsdet("lu", matrix, None)
+    matrix[1, 2] = t
+    _check_scalar_logabsdet("lu", matrix, -247 * np.log(2))
+
+
 @pytest.mark.parametrize("dtype", ["float32", "float64"])
 def test_scalar_lu_cannot_drop_a_subnormal_multiplier(dtype):
     # The second row is the first times 1/big. That multiplier can be
