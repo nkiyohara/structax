@@ -28,13 +28,13 @@ SMOKE = (
 
 
 def parse_suite(suite: str) -> tuple[str, int, int]:
-    """Parse ``suite`` or ``group:k/n`` (1-indexed file shard of a named group)."""
+    """Parse a suite, a CI item shard, or a named group's file shard."""
     if ":" not in suite:
         if suite not in ("smoke", *GROUPS, "remaining"):
             raise ValueError(f"unknown suite {suite!r}")
         return suite, 1, 1
     name, shard = suite.split(":", 1)
-    if name not in GROUPS or "/" not in shard:
+    if name not in (*GROUPS, "ci") or "/" not in shard:
         raise ValueError(f"invalid shard specification {suite!r}")
     part_text, total_text = shard.split("/", 1)
     part, total = int(part_text), int(total_text)
@@ -47,6 +47,8 @@ def targets(suite: str) -> tuple[str, ...]:
     name, part, total = parse_suite(suite)
     if name == "smoke":
         return SMOKE
+    if name == "ci":
+        return ("tests/", "--ignore=tests/architecture/test_docs.py", "--shard", f"{part}/{total}")
     if name == "remaining":
         # The docs job executes all documentation tests, including slow examples.
         return (
@@ -71,7 +73,7 @@ def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument(
         "suite",
-        help="smoke, remaining, a group name, or group:k/n (1-indexed file shard)",
+        help="smoke, ci:k/n (items), remaining, a group name, or group:k/n (files)",
     )
     parser.add_argument("pytest_args", nargs=argparse.REMAINDER, help="additional pytest options")
     args = parser.parse_args()

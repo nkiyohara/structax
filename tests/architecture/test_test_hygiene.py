@@ -1,10 +1,20 @@
 """Test modules describe the behavior they exercise."""
 
 import ast
+import json
+import os
+import random
 import re
+import runpy
+import subprocess
+import sys
+from collections import Counter
 from pathlib import Path
 
 import pytest
+from support.sharding import DURATIONS, item_weights, shard_indices
+
+ROOT = Path(__file__).resolve().parents[2]
 
 
 def test_no_ticket_identifiers_in_test_modules():
@@ -91,8 +101,6 @@ def _check_workflow_suites(text: str, expected: list[str]) -> None:
 
 
 def test_python_ci_partitions_the_suite_exactly_once():
-    import runpy
-
     root = Path(__file__).resolve().parents[2]
     module = runpy.run_path(str(root / "scripts/run_tests.py"))
     targets = module["targets"]
@@ -106,23 +114,60 @@ def test_python_ci_partitions_the_suite_exactly_once():
     assert all((root / p).is_dir() for p in includes)
     assert all(p.parent == Path("tests") for p in includes)
     assert (root / docs).is_file()
-    for workflow in ("ci.yml", "ci-full.yml"):
+    # The original group file shards remain available to local callers.
+    for name, total in (("structures", 2), ("functions", 4)):
+        expected_files = sorted(
+            str(p.relative_to(root))
+            for folder in groups[name]
+            for p in (root / "tests" / folder).rglob("test_*.py")
+        )
+        entries = [f"{name}:{k}/{total}" for k in range(1, total + 1)]
+        shard_files = [f for entry in entries for f in targets(entry)]
+        assert len(shard_files) == len(set(shard_files))
+        assert sorted(shard_files) == expected_files
+
+    for workflow, minors in (("ci.yml", (11, 13)), ("ci-full.yml", (12, 14, 15))):
         text = (root / ".github/workflows" / workflow).read_text()
-        _check_workflow_suites(text, expected_suites)
-        for suites in _workflow_suite_lists(text):
-            sharded_groups: dict[str, list[str]] = {}
-            for entry in suites:
-                if ":" in entry:
-                    sharded_groups.setdefault(entry.split(":", 1)[0], []).append(entry)
-            for name, entries in sharded_groups.items():
-                expected_files = sorted(
-                    str(p.relative_to(root))
-                    for folder in groups[name]
-                    for p in (root / "tests" / folder).rglob("test_*.py")
+        jobs = dict(re.findall(r"^  ([\w-]+):\n((?:^    .*\n|^\n)*)", text, re.M))
+        assert {key for key in jobs if re.fullmatch(r"py3\d+", key)} == {
+            f"py3{minor}" for minor in minors
+        }
+        for minor in minors:
+            job = jobs[f"py3{minor}"]
+            assert f'UV_PYTHON: "3.{minor}"' in job
+            if "strategy: *full-matrix" in job:
+                assert "strategy: &full-matrix" in jobs["py312"]
+                job = jobs["py312"]
+            total = 12 if minor == 11 else 7
+            _check_ci_shards(job, total)
+            for k in range(1, total + 1):
+                assert targets(f"ci:{k}/{total}") == (
+                    "tests/",
+                    f"--ignore={docs}",
+                    "--shard",
+                    f"{k}/{total}",
                 )
-                shard_files = [f for entry in entries for f in targets(entry)]
-                assert len(shard_files) == len(set(shard_files))
-                assert sorted(shard_files) == expected_files
+        if workflow == "ci-full.yml":
+            _check_workflow_suites(jobs["slow"], expected_suites)
+            assert _workflow_suite_lists(jobs["slow"]) == [expected_suites]
+
+
+def _check_ci_shards(job, total):
+    _check_workflow_suites(job, ["ci"])
+    assert _workflow_suite_lists(job) == [[f"ci:{k}/{total}" for k in range(1, total + 1)]]
+
+
+@pytest.mark.parametrize(
+    "suites,reason",
+    [
+        ("ci:1/3, ci:3/3", "incomplete shards"),
+        ("ci:1/3, ci:2/3, ci:3/3, ci:3/3", "duplicate workflow suite"),
+        ("ci:1/3, ci:2/3, ci:3/4", "mixed shard totals"),
+    ],
+)
+def test_ci_shards_reject_invalid_matrices(suites, reason):
+    with pytest.raises(AssertionError, match=reason):
+        _check_ci_shards(f"    suite: [{suites}]", 3)
 
 
 def test_workflow_suite_check_rejects_omitted_shard():
@@ -176,11 +221,228 @@ def test_backend_selection_ignores_test_names(value, expected):
     ],
 )
 def test_required_case_needs_one_successful_execution(tmp_path, reports, expected):
-    import runpy
-
     root = Path(__file__).resolve().parents[2]
     violations = runpy.run_path(str(root / "scripts/check_test_results.py"))["violations"]
     report = tmp_path / "results.xml"
     report.write_text(f"<testsuites><testsuite>{reports}</testsuite></testsuites>")
     issues = list(violations(report, {("suite", "check")}))
     assert issues == ([] if expected is None else [f"suite::check: {expected}"])
+
+
+def _check_partition(expected, parts):
+    assert all(parts)
+    flat = [item for part in parts for item in part]
+    assert Counter(flat) == Counter(expected)
+    assert len(flat) == len(set(flat))
+    assert flat == expected
+
+
+@pytest.mark.parametrize("total", range(2, 17))
+def test_weighted_shards_keep_order_and_cover_once(total):
+    rng = random.Random(total)
+    size = 101
+    groups = [i // 6 for i in range(size)]
+    for weights in (
+        [rng.random() for _ in range(size)],
+        [1] * 50 + [10**6] + [1] * 50,
+        [0] * size,
+    ):
+        parts = [shard_indices(weights, k, total, groups) for k in range(1, total + 1)]
+        _check_partition(list(range(size)), parts)
+        for k, part in enumerate(parts, 1):
+            assert part == shard_indices(weights, k, total, groups)
+
+
+def test_weight_targets_prefer_only_nearby_function_boundaries():
+    weights = [1] * 40
+    assert shard_indices(weights, 1, 2, [0] * 21 + [1] * 19) == range(21)
+    assert shard_indices(weights, 1, 2, [0] * 22 + [1] * 18) == range(20)
+    assert shard_indices([1, 1, 1, 3], 1, 2) == range(3)
+    for part, total in ((0, 2), (3, 2), (1, 1), (1, 3)):
+        with pytest.raises(pytest.UsageError):
+            shard_indices([1, 2], part, total)
+
+
+@pytest.mark.parametrize("start", [1, 3])
+def test_partition_rejects_duplicated_or_dropped_boundary(start):
+    with pytest.raises(AssertionError):
+        _check_partition(list(range(4)), [range(2), range(start, 4)])
+
+
+def test_weights_use_nearest_minor_then_file_and_global_medians():
+    tables = {"3.13": {"a::x": 8}, "3.11": {"a::x": 1, "a::y": 3, "b::z": 7}}
+    ids = ["a::x", "a::new", "c::new"]
+    assert item_weights(ids, tables, 12) == [1, 2, 3]
+    assert item_weights(ids, tables, 13) == [8, 8, 8]
+    assert item_weights(ids, tables, 15) == [8, 8, 8]
+    assert item_weights(ids, {"3.11": {}}, 11) == [1, 1, 1]
+
+
+def _pytest(directory, *args, **env):
+    return subprocess.run(
+        [sys.executable, "-m", "pytest", "-q", *args],
+        cwd=directory,
+        env={**os.environ, "PYTEST_ADDOPTS": "", "PYTHONPATH": str(ROOT / "tests"), **env},
+        text=True,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.STDOUT,
+        timeout=120,
+    )
+
+
+def test_default_collection_partitions_for_both_ci_sizes(tmp_path):
+    manifest = tmp_path / "collection.json"
+    result = _pytest(
+        ROOT,
+        "tests/",
+        "--ignore=tests/architecture/test_docs.py",
+        "--collect-only",
+        "--shard-manifest",
+        str(manifest),
+    )
+    assert result.returncode == 0, result.stdout
+    ids = json.loads(manifest.read_text())["collected"]
+    weights = item_weights(ids, json.loads(DURATIONS.read_text()))
+    groups = [nodeid.partition("[")[0] for nodeid in ids]
+    for total in (7, 12):
+        parts = [
+            [ids[i] for i in shard_indices(weights, k, total, groups)] for k in range(1, total + 1)
+        ]
+        _check_partition(ids, parts)
+
+
+@pytest.fixture
+def shard_suite(tmp_path):
+    (tmp_path / "test_cases.py").write_text(
+        """import pytest
+
+@pytest.mark.parametrize("n", range(12))
+def test_case(n):
+    if n == 4:
+        pytest.skip("selected item")
+
+def test_filtered():
+    assert False
+
+@pytest.mark.other
+def test_excluded():
+    assert False
+"""
+    )
+    (tmp_path / "test_optional.py").write_text(
+        'import pytest\npytest.skip("absent optional dependency", allow_module_level=True)\n'
+    )
+    (tmp_path / "conftest.py").write_text(
+        """import os
+
+def pytest_sessionfinish(session):
+    config = session.config
+    if getattr(config, "workerinput", {}).get("workerid") == "gw1":
+        fault = os.getenv("SHARD_FAULT")
+        if fault == "missing":
+            del config.workeroutput["shard"]
+        elif fault:
+            config.workeroutput["shard"][fault].pop()
+"""
+    )
+    return ("-k", "not filtered", "-m", "not other")
+
+
+def test_worksteal_shards_match_independent_serial_collection(tmp_path, shard_suite, monkeypatch):
+    serial = _pytest(tmp_path, "--collect-only", *shard_suite)
+    assert serial.returncode == 0, serial.stdout
+    ids = [line for line in serial.stdout.splitlines() if line.startswith("test_cases.py::")]
+    assert len(ids) == 12
+    selections = []
+    for part in range(1, 4):
+        manifest = tmp_path / f"manifest-3.11-{part}/manifest.json"
+        manifest.parent.mkdir()
+        xml = tmp_path / f"junit-3.11-{part}/results.xml"
+        result = _pytest(
+            tmp_path,
+            "-p",
+            "support.sharding",
+            "-n",
+            "2",
+            "--dist",
+            "worksteal",
+            "--shard",
+            f"{part}/3",
+            "--shard-manifest",
+            str(manifest),
+            f"--junitxml={xml}",
+            *shard_suite,
+        )
+        assert result.returncode == 0, result.stdout
+        report = json.loads(manifest.read_text())
+        assert report["collected"] == ids
+        selections.append(report["selected"])
+    _check_partition(ids, selections)
+
+    monkeypatch.syspath_prepend(str(ROOT / "scripts"))
+    from update_test_durations import durations, merge
+
+    collected, suite = merge(tmp_path, "3.11", 3)
+    assert collected == ids
+    assert len(suite.findall("testcase/skipped")) == 1
+    assert set(durations(tmp_path, "3.11", 3)) == set(ids)
+
+
+@pytest.mark.parametrize(
+    "fault,reason",
+    [
+        ("missing", "missing shard"),
+        ("collected", "inconsistent shard"),
+        ("selected", "xdist collection"),
+    ],
+)
+def test_controller_rejects_bad_worker_reports(tmp_path, shard_suite, fault, reason):
+    manifest = tmp_path / "manifest.json"
+    result = _pytest(
+        tmp_path,
+        "-p",
+        "support.sharding",
+        "-n",
+        "2",
+        "--dist",
+        "worksteal",
+        "--shard",
+        "1/2",
+        "--shard-manifest",
+        str(manifest),
+        *shard_suite,
+        SHARD_FAULT=fault,
+    )
+    assert result.returncode == 1, result.stdout
+    assert reason in result.stdout
+    assert not manifest.exists()
+
+
+def test_merge_requires_each_artifact_and_preserves_duplicate_outcomes(tmp_path):
+    merge = runpy.run_path(str(ROOT / "scripts/merge_junit_and_manifests.py"))["merge"]
+    ids = ["test_a.py::test_one", "test_b.py::test_two"]
+    for k, nodeid in enumerate(ids, 1):
+        path = tmp_path / f"manifest-3.11-{k}/manifest.json"
+        path.parent.mkdir()
+        path.write_text(json.dumps({"collected": ids, "selected": [nodeid]}))
+        xml = tmp_path / f"junit-3.11-{k}/results.xml"
+        xml.parent.mkdir()
+        xml.write_text('<testsuite><testcase classname="suite" name="case[a::b]"/></testsuite>')
+
+    _, suite = merge(tmp_path, "3.11", 2)
+    assert [case.attrib for case in suite] == [{"classname": "suite", "name": "case[a::b]"}] * 2
+    for collected, selected, reason in (
+        (ids[::-1], ids[1:], "inconsistent collection"),
+        (ids, ids, "JUnit count"),
+        (ids, ids[:1], "overlapping"),
+        (ids, ["other"], "cover collection"),
+    ):
+        path.write_text(json.dumps({"collected": collected, "selected": selected}))
+        with pytest.raises(ValueError, match=reason):
+            merge(tmp_path, "3.11", 2)
+    xml.unlink()
+    with pytest.raises(FileNotFoundError, match="results.xml"):
+        merge(tmp_path, "3.11", 2)
+    path.unlink()
+    with pytest.raises(FileNotFoundError, match="manifest.json"):
+        merge(tmp_path, "3.11", 2)

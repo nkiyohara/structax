@@ -61,13 +61,21 @@ the two branch revisions to catch changes to newly added tests. The cumulative
 review notes appear in the workflow summary. For the migration from
 v0.3 the summary separately lists all changes before enforcement began.
 
-Each CI producer checks its mandatory test cases against the candidate list.
-The required `architecture` job reads six JUnit reports on a separate runner using the
-base revision's case list: the regular fuzz cases on Python 3.11 and 3.13, plus PyTorch,
-optional integrations, Lineax and the installed-wheel extension checks. Missing, skipped,
-duplicate and unsuccessful cases fail the check. The extended matrix (Python 3.12, 3.14
-and 3.15) and the `slow` suites run in `ci-full.yml` on `main` pushes, `v*` release tags,
-a daily schedule, manual dispatch, and pull requests labeled `run-full`.
+The required `architecture` job checks every regular Python shard from the current
+CI run. Each shard uploads a JUnit report and a manifest of the tests collected
+after filtering and the tests selected for that shard. All shards of a version
+must agree on the collection, select every item exactly once and report one
+JUnit case per selected item, including skips. Module-level skips during
+collection appear in pytest output and have no selected item. The job combines
+the cases for each version and checks the mandatory fuzz cases against both
+the candidate and base lists. Missing, skipped, duplicate and unsuccessful
+mandatory cases fail the check. Separate producers cover PyTorch, optional
+integrations, Lineax and installed-wheel extensions.
+
+The extended matrix (Python 3.12, 3.14 and 3.15) and the `slow` suites run in
+`ci-full.yml` on `main` pushes, `v*` release tags, a daily schedule, manual
+dispatch and pull requests labeled `run-full`. Its `full-matrix` job resolves
+the comparison base and checks the regular shards independently.
 This establishes what the runner reported. A test still needs an independent
 expected value or a control that would fail if the behavior disappeared.
 
@@ -77,14 +85,42 @@ The smoke tests exercise operator laws, error handling, reuse, JIT and gradients
 extension contracts and an exhaustive planner comparison. Keep the complete
 checks for integration.
 
-Each Python version partitions the suite across five disjoint groups (splitting large
-groups across file shards `group:k/n` in CI, such as `structures:1/2` and `functions:1/4`).
-Use `uv run --inexact python scripts/run_tests.py rules -n 4 --dist worksteal`
-in an environment without PyTorch to reproduce one. Substitute `operators`
-for the core, algebra and e-graph tests, `structures` for structured operator tests,
-`functions` for matrix-function, spectral and constrained tests, or
-`remaining` for everything else except the documentation job. The last group includes
-new test directories automatically. A version passes when all its groups pass.
+Python 3.11 runs 12 regular shards. Each other version runs seven. Reproduce
+the first Python 3.11 shard in the default environment with
+
+```sh
+uv run --python 3.11 python scripts/run_tests.py ci:1/12 -n 4 --dist worksteal \
+  --junitxml=results.xml --shard-manifest manifest.json
+```
+
+Each shard takes a contiguous slice of the collected items. Cuts follow cumulative
+duration and favor a function boundary within 5% of the target shard duration.
+`tests/test_durations.json` records seconds per node ID for Python 3.11 and 3.13.
+Other runtimes use the closest minor, preferring the lower one on ties. New items
+use their file's median or the global median for a new file. An empty table gives
+all items equal weight.
+
+Seed both tables from the first successful sharded CI run. For subsequent
+refreshes, use a successful `main` run and update manually. Use a fresh directory
+for each run and commit the resulting JSON. Routine pull requests need no refresh.
+
+```sh
+gh run download RUN_ID --pattern 'junit-3.*' --pattern 'manifest-3.*' --dir reports
+python3 scripts/update_test_durations.py reports
+```
+
+Before merging the initial change, check at least 95% timing coverage per table
+and inspect queue times and peak resident memory on CI. Require all checks to
+pass and each version's slowest shard to take at most 25 minutes and at most
+1.3 times that version's mean shard time.
+
+For local runs and the slow suites, five groups remain available. Use
+`uv run --inexact python scripts/run_tests.py rules -n 4 --dist worksteal`
+in an environment without PyTorch. Substitute `operators` for the core, algebra
+and e-graph tests, `structures` for structured operator tests, `functions` for
+matrix-function, spectral and constrained tests, or `remaining` for everything
+else except the documentation job. The last group includes new test directories
+automatically. Named groups also accept file shards such as `functions:1/4`.
 
 Set `OPENBLAS_NUM_THREADS=1`, `OMP_NUM_THREADS=1` and `MKL_NUM_THREADS=1`
 to avoid nested CPU thread pools. Worker cleanup retains reusable plans and JAX executables
