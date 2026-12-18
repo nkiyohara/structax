@@ -335,10 +335,15 @@ class Poly:
 
 def _partitions(total, parts):
     """Whether the terms of `parts` sum to those of `total`, that is, whether
-    `total - Poly.sum(parts)` has no terms, without building either polynomial."""
+    `total - Poly.sum(parts)` has no terms, without building either polynomial.
+
+    A `total` whose own terms cancel is not a partition: subtracting a zero sum
+    from it keeps those terms, so the caller must take the general path."""
     remainder: dict[tuple, int | Fraction] = {}
     for powers, coefficient in total.terms:
         remainder[powers] = remainder.get(powers, 0) + coefficient
+    if total.terms and not any(remainder.values()):
+        return False
     for part in parts:
         for powers, coefficient in part.terms:
             remainder[powers] = remainder.get(powers, 0) - coefficient
