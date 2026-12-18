@@ -44,7 +44,7 @@ def _pivot_scales(values, upper, rows, ptr, *, general, xp, fori, put):
         right = right * xp.sqrt(xp.where(c > 0, c, 1)) if general else left
         return left, right
 
-    return fori(0, 3 if general else 1, balance, (ones, ones))
+    return fori(0, 3, balance, (ones, ones))
 
 
 def _inherited(factor, rows, ptr, local, scale, *, unit, depth, xp, fori, put):
@@ -68,7 +68,7 @@ def _inherited(factor, rows, ptr, local, scale, *, unit, depth, xp, fori, put):
 
         def tail(p):
             if unit:
-                return factor[p] * scale[j] / scale[rows[p]]
+                return factor[p] * (scale[j] / scale[rows[p]])
             return factor[p] / divisor
 
         def outer(p, front):
@@ -94,18 +94,30 @@ def _run_elimination(
 ):
     general = kind == "lu"
     cholesky = kind == "cholesky"
-    eps = np.finfo(dtype_of(values.dtype)).eps
-    rounding = 4 if xp.iscomplexobj(values) else 2
+    info = np.finfo(dtype_of(values.dtype))
+    eps, tiny = info.eps, info.tiny
+    complex_values = xp.iscomplexobj(values)
+    rounding = 4 if complex_values else 2
     good = xp.asarray(True, device=getattr(values, "device", None))
     if ptr.shape[0] == 1:
         return values, upper, good
 
-    # A flushed component can remove an entire update before it reaches
-    # the error calculation. Check the stored bits of each real component.
-    for entries in (values, upper) if general else (values,):
-        parts = (entries.real, entries.imag) if xp.iscomplexobj(entries) else (entries,)
-        for part in parts:
-            good = good & xp.all((part != 0) | is_zero(part))
+    # A flushed component costs at most one smallest normal number. Inspect
+    # the stored bits since a floating comparison can already see zero.
+    def underflow(original, restored=None):
+        def loss(x, y):
+            # With gradual underflow a stored subnormal is still read exactly.
+            lost = y == 0 if restored is None else xp.abs(y) < tiny
+            return xp.where(~is_zero(x) & lost, tiny / eps, 0)
+
+        computed = original if restored is None else restored
+        if complex_values:
+            return loss(original.real, computed.real) + loss(original.imag, computed.imag)
+        return loss(original, computed)
+
+    lower_loss = underflow(values)
+    if general:
+        upper_loss = underflow(upper)
 
     # As in torch_sparse._PivotErrors, the first-order perturbation of a pivot
     # is (M E N)ⱼⱼ for inverse unit factors M and N. Accumulate the row and
@@ -115,18 +127,41 @@ def _run_elimination(
         values, upper, rows, ptr, general=general, xp=xp, fori=fori, put=put
     )
 
-    def record(errors, i, j, term, result=None):
+    def record(errors, i, j, lost):
         r, c = errors
-        size = xp.abs(term) / left[i] / right[j]
-        lost = rounding * size
-        if result is not None:
-            lost = lost + 0.5 * (xp.abs(result) / left[i] / right[j])
         r = put(r, i, r[i] + lost)
         if general:
             c = put(c, j, c[j] + lost)
         else:
             r = put(r, j, r[j] + xp.where(i == j, 0, lost))
         return r, c
+
+    def scaled(amount, i, j):
+        return amount / left[i] / right[j]
+
+    def product_loss(x, y, product=None):
+        if product is None:
+            product = x * y
+        lost = ~is_zero(x) & ~is_zero(y) & (xp.abs(product) < tiny)
+        return xp.where(lost, tiny / eps, 0)
+
+    def update(entries, dest, i, j, a, b, errors, *, duplicate=False):
+        term = a * b
+        result = entries[dest] - term
+        # A separately rounded product may be flushed before subtraction.
+        # Check each real product even if the other complex component is large.
+        if complex_values:
+            loss = (
+                product_loss(a.real, b.real)
+                + product_loss(a.imag, b.imag)
+                + product_loss(a.real, b.imag)
+                + product_loss(a.imag, b.real)
+            )
+        else:
+            loss = product_loss(a, b, term)
+        lost = rounding * scaled(xp.abs(term), i, j) + 0.5 * scaled(xp.abs(result), i, j)
+        lost = lost + scaled(loss, i, j)
+        return put(entries, dest, result), record(errors, i, j, xp.where(duplicate, 0, lost))
 
     def column(j, state):
         lower, upper, good, errors = state
@@ -138,22 +173,29 @@ def _run_elimination(
             scale = xp.maximum(scale, xp.abs(lower[start] - values[start]))
         valid = xp.isfinite(pivot) & (pivot > 0 if cholesky else xp.abs(pivot) > 8 * eps * scale)
         divisor = xp.where(valid, pivot, 1)
+        diagonal_loss = scaled(lower_loss[start], j, j)
         if cholesky:
-            errors = record(errors, j, j, pivot)
+            diagonal_loss = diagonal_loss + rounding * scaled(xp.abs(pivot), j, j)
             divisor = xp.sqrt(divisor)
+        errors = record(errors, j, j, diagonal_loss)
         lower = put(lower, start, divisor if cholesky else pivot)
 
         def divide(p, state):
-            lower, errors, good = state
+            lower, errors = state
+            i = rows[p]
             entry = lower[p]
-            errors = record(errors, rows[p], j, entry)
             quotient = entry / divisor
-            # A multiplier lost to underflow can have an order-one effect
-            # when paired with a large entry in the other factor.
-            accurate = xp.abs(entry - quotient * divisor) <= 8 * eps * xp.abs(entry)
-            return put(lower, p, quotient), errors, good & accurate
+            # Charge a lost multiplier at the original entry. Its effect on
+            # later pivots depends on the other factor, just like roundoff.
+            restored = quotient * divisor
+            loss = xp.abs(entry - restored) / eps + underflow(entry, restored)
+            lost = rounding * scaled(xp.abs(entry), i, j) + scaled(lower_loss[p] + loss, i, j)
+            errors = record(errors, i, j, lost)
+            if general:
+                errors = record(errors, j, i, scaled(upper_loss[p], j, i))
+            return put(lower, p, quotient), errors
 
-        lower, errors, good = fori(start + 1, stop, divide, (lower, errors, good))
+        lower, errors = fori(start + 1, stop, divide, (lower, errors))
 
         def update_column(p, state):
             lower, upper, errors = state
@@ -167,19 +209,11 @@ def _run_elimination(
                 lower, upper, errors = state
                 row = rows[q]
                 dest = _find_slot(rows, ptr, col, row, fori=fori, depth=depth, xp=xp)
-                term = lower[q] * multiplier
-                lower = put(lower, dest, lower[dest] - term)
-                errors = record(errors, row, col, term, lower[dest])
+                lower, errors = update(lower, dest, row, col, lower[q], multiplier, errors)
                 # The duplicate diagonal in upper storage is unused until its pivot.
                 if general:
-                    term = lower[p] * upper[q]
-                    upper = put(upper, dest, upper[dest] - term)
-                    errors = record(
-                        errors,
-                        col,
-                        row,
-                        xp.where(p == q, 0, term),
-                        xp.where(p == q, 0, upper[dest]),
+                    upper, errors = update(
+                        upper, dest, col, row, lower[p], upper[q], errors, duplicate=p == q
                     )
                 return lower, upper, errors
 
@@ -206,8 +240,8 @@ def _run_elimination(
         other = inherit(upper, rows, ptr, c, right, unit=False)
         bound = xp.sqrt(bound) * xp.sqrt(other)
     pivots = xp.abs(lower[ptr[:-1]])
-    scaled = (pivots / left) ** 2 if cholesky else pivots / left / right
-    good = good & xp.all(scaled > eps * bound)
+    scaled_pivots = (pivots / left) ** 2 if cholesky else pivots / left / right
+    good = good & xp.all(scaled_pivots > eps * bound)
     return lower, upper, good & xp.all(xp.isfinite(lower)) & xp.all(xp.isfinite(upper))
 
 
