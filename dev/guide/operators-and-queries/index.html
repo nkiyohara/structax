@@ -3888,6 +3888,8 @@ planner refuses and says so.</p>
 <a id="__codelineno-31-3" name="__codelineno-31-3" href="#__codelineno-31-3"></a><span class="n">np</span><span class="o">.</span><span class="n">testing</span><span class="o">.</span><span class="n">assert_allclose</span><span class="p">(</span><span class="n">vectors</span><span class="o">.</span><span class="n">T</span> <span class="o">@</span> <span class="p">(</span><span class="n">masses</span><span class="p">[:,</span> <span class="kc">None</span><span class="p">]</span> <span class="o">*</span> <span class="n">vectors</span><span class="p">),</span> <span class="n">np</span><span class="o">.</span><span class="n">eye</span><span class="p">(</span><span class="n">n</span><span class="p">),</span> <span class="n">atol</span><span class="o">=</span><span class="mf">1e-10</span><span class="p">)</span>
 </code></pre></div>
 </details>
+<p>The full spectrum has first derivatives in both <span class="arithmatex">\(K\)</span> and <span class="arithmatex">\(M\)</span>. They are NaN where two
+eigenvalues are too close to separate.</p>
 <p>For a pencil <span class="arithmatex">\((A, B)\)</span> with no definiteness, <code>stx.generalized_schur(A, B)</code> gives the QZ
 decomposition and <code>stx.generalized_eigenpairs(A, B)</code> its eigenvalues
 <span class="arithmatex">\(\alpha / \beta\)</span> and eigenvectors.</p>

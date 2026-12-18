@@ -2859,6 +2859,17 @@
 </li>
       
         <li class="md-nav__item">
+  <a href="#structaxfunctionsmatrix_functionslog_closures" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        <code>structax.functions.matrix_functions.log_closures</code>
+      </span>
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
   <a href="#structaxfunctionsmatrix_functionstaylor" class="md-nav__link">
     <span class="md-ellipsis">
       <span class="md-typeset">
@@ -4668,6 +4679,17 @@
 </li>
       
         <li class="md-nav__item">
+  <a href="#structaxfunctionsmatrix_functionslog_closures" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        <code>structax.functions.matrix_functions.log_closures</code>
+      </span>
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
   <a href="#structaxfunctionsmatrix_functionstaylor" class="md-nav__link">
     <span class="md-ellipsis">
       <span class="md-typeset">
@@ -5180,10 +5202,10 @@
 
 
 <h1 id="rules-and-theorems">Rules and theorems<a class="headerlink" href="#rules-and-theorems" title="Permanent link">&para;</a></h1>
-<p>Structax has 1040 default rules. The 6 automatic
+<p>Structax has 1054 default rules. The 7 automatic
 preconditioner proposals are numerical heuristics. The remaining rules cite
-Lean 4 theorems. Of these, 1026 cite one of the
-829 theorems in the Structax library under <code>lean/</code>, and 8 cite
+Lean 4 theorems. Of these, 1039 cite one of the
+837 theorems in the Structax library under <code>lean/</code>, and 8 cite
 Mathlib directly. These are reference counts. A lemma may assume the
 property the implementation needs. The library has no <code>sorry</code> and
 no new axioms. See
@@ -5205,7 +5227,7 @@ no new axioms. See
 </tr>
 <tr>
 <td><code>preconditioner</code></td>
-<td>6</td>
+<td>7</td>
 <td>Proposes an approximation whose inverse must have an exact plan</td>
 </tr>
 <tr>
@@ -5220,7 +5242,7 @@ no new axioms. See
 </tr>
 <tr>
 <td><code>reduction</code></td>
-<td>490</td>
+<td>493</td>
 <td>Answers a query from smaller queries</td>
 </tr>
 <tr>
@@ -5230,12 +5252,12 @@ no new axioms. See
 </tr>
 <tr>
 <td><code>derivative</code></td>
-<td>113</td>
+<td>118</td>
 <td>Gives the cotangent of a query</td>
 </tr>
 <tr>
 <td><code>tangent</code></td>
-<td>110</td>
+<td>115</td>
 <td>Gives the tangent of a query</td>
 </tr>
 </tbody>
@@ -5404,6 +5426,10 @@ no new axioms. See
 <tr>
 <td><code>Structax.LTI</code></td>
 <td>6</td>
+</tr>
+<tr>
+<td><code>Structax.MatFuncKron</code></td>
+<td>8</td>
 </tr>
 <tr>
 <td><code>Structax.MatrixScaling</code></td>
@@ -7731,7 +7757,7 @@ no new axioms. See
 <tr>
 <td><code>kron_diagonal_to_mapped_direct_sum</code></td>
 <td>factorization</td>
-<td>A diagonal Kronecker axis gives one block per coordinate on that axis.</td>
+<td>Diagonal Kronecker axes give one block per coordinate on those axes.</td>
 <td><code>Structax.KronBlock.diagonal_kron_blockwise</code></td>
 </tr>
 <tr>
@@ -7775,6 +7801,12 @@ no new axioms. See
 <td>reduction</td>
 <td>Schur reduction and tensor back substitution for shifted sums and products.</td>
 <td><code>Structax.KronMulti.solve</code></td>
+</tr>
+<tr>
+<td><code>trace_inverse_kron_multi</code></td>
+<td>reduction</td>
+<td>Sum the reciprocals of the tensor Schur pivots of a nonnormal Kronecker sum.</td>
+<td><code>Structax.MatFuncKron.inverse_kronecker_sum_trace</code></td>
 </tr>
 <tr>
 <td><code>trace_inverse_kron_sum</code></td>
@@ -10395,6 +10427,79 @@ no new axioms. See
 </tr>
 </tbody>
 </table>
+<h2 id="structaxfunctionsmatrix_functionslog_closures"><code>structax.functions.matrix_functions.log_closures</code><a class="headerlink" href="#structaxfunctionsmatrix_functionslog_closures" title="Permanent link">&para;</a></h2>
+<table>
+<thead>
+<tr>
+<th>Rule</th>
+<th>Kind</th>
+<th>Statement</th>
+<th>Lean theorem</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>log_kronecker_apply_pullback</code></td>
+<td>derivative</td>
+<td>Differentiate each logarithm on its own axis and transpose their Kronecker sum.</td>
+<td><code>Structax.MatFuncKron.log_kronecker_differential</code></td>
+</tr>
+<tr>
+<td><code>log_kronecker_diagonal_pullback</code></td>
+<td>derivative</td>
+<td>Differentiate each logarithm on its own axis and transpose their Kronecker sum.</td>
+<td><code>Structax.MatFuncKron.log_kronecker_differential</code></td>
+</tr>
+<tr>
+<td><code>log_kronecker_quadratic_form_pullback</code></td>
+<td>derivative</td>
+<td>Differentiate each logarithm on its own axis and transpose their Kronecker sum.</td>
+<td><code>Structax.MatFuncKron.log_kronecker_differential</code></td>
+</tr>
+<tr>
+<td><code>trace_log_pullback</code></td>
+<td>derivative</td>
+<td>Pair tr(A⁻¹ dA) with the real part of the cotangent.</td>
+<td><code>Structax.MatFuncKron.trace_log_differential</code></td>
+</tr>
+<tr>
+<td><code>log_kronecker</code></td>
+<td>reduction</td>
+<td>The logarithm of a product of positive definite tensor factors is the Kronecker sum of their logarithms.</td>
+<td><code>Structax.MatFuncKron.log_kronecker</code></td>
+</tr>
+<tr>
+<td><code>trace_log</code></td>
+<td>reduction</td>
+<td>The trace of the logarithm of a positive definite matrix is its log determinant.</td>
+<td><code>Structax.MatFuncKron.trace_log</code></td>
+</tr>
+<tr>
+<td><code>log_kronecker_apply_tangent</code></td>
+<td>tangent</td>
+<td>Differentiate each logarithm on its own axis and add the variations.</td>
+<td><code>Structax.MatFuncKron.log_kronecker_differential</code></td>
+</tr>
+<tr>
+<td><code>log_kronecker_diagonal_tangent</code></td>
+<td>tangent</td>
+<td>Differentiate each logarithm on its own axis and add the variations.</td>
+<td><code>Structax.MatFuncKron.log_kronecker_differential</code></td>
+</tr>
+<tr>
+<td><code>log_kronecker_quadratic_form_tangent</code></td>
+<td>tangent</td>
+<td>Differentiate each logarithm on its own axis and add the variations.</td>
+<td><code>Structax.MatFuncKron.log_kronecker_differential</code></td>
+</tr>
+<tr>
+<td><code>trace_log_tangent</code></td>
+<td>tangent</td>
+<td>Differentiate log det A with the factors kept by the determinant.</td>
+<td><code>Structax.MatFuncKron.trace_log_differential</code></td>
+</tr>
+</tbody>
+</table>
 <h2 id="structaxfunctionsmatrix_functionstaylor"><code>structax.functions.matrix_functions.taylor</code><a class="headerlink" href="#structaxfunctionsmatrix_functionstaylor" title="Permanent link">&para;</a></h2>
 <table>
 <thead>
@@ -10773,6 +10878,12 @@ no new axioms. See
 <td><code>Structax.Derivatives.eigenpairs</code></td>
 </tr>
 <tr>
+<td><code>metric_eigenpairs_pullback</code></td>
+<td>derivative</td>
+<td>Transpose the variation of the pencil in the real inner product.</td>
+<td><code>Structax.MatFuncKron.metric_eigenpairs</code></td>
+</tr>
+<tr>
 <td><code>metric_triplets_pullback</code></td>
 <td>derivative</td>
 <td>Pair all three cotangents with the two-sided metric variation.</td>
@@ -10789,6 +10900,12 @@ no new axioms. See
 <td>tangent</td>
 <td>Differentiate the Hermitian eigenpair equations with the eigenbasis held fixed.</td>
 <td><code>Structax.Derivatives.eigenpairs</code></td>
+</tr>
+<tr>
+<td><code>metric_eigenpairs_tangent</code></td>
+<td>tangent</td>
+<td>Differentiate a Hermitian-definite pencil in both members, with the basis held fixed.</td>
+<td><code>Structax.MatFuncKron.metric_eigenpairs</code></td>
 </tr>
 <tr>
 <td><code>metric_triplets_tangent</code></td>
@@ -13084,6 +13201,12 @@ no new axioms. See
 </tr>
 </thead>
 <tbody>
+<tr>
+<td><code>averaged_diagonal</code></td>
+<td>preconditioner</td>
+<td>Kronecker and Toeplitz terms with the mean of a varying diagonal in place of it.</td>
+<td></td>
+</tr>
 <tr>
 <td><code>block_jacobi</code></td>
 <td>preconditioner</td>
