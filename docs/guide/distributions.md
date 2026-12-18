@@ -180,9 +180,13 @@ A scalar noise variance can be a traced array. A negative or non-finite one give
 
 A noise so small that forming $P_{\text{post}}$ rounds away the prior precision it adds
 to gives `UNRESOLVED` and NaN, with NaN derivatives. With a unit prior and $H = [1, 1]$,
-noise $10^{-18}$ cannot keep the variance $1/2$ of $x_1 - x_2$. The posterior is refused
+$x_1 - x_2$ keeps its prior variance $2$ however small the noise, so each marginal
+variance tends to $1/2$. Noise $10^{-18}$ rounds this away. The posterior is refused
 once some coordinate observes more than $1/\sqrt{\varepsilon}$ times its posterior
-precision: about $7 \times 10^7$ in float64 and $3 \times 10^3$ in float32.
+precision: about $7 \times 10^7$ in float64 and $3 \times 10^3$ in float32, whatever
+the scale of a stored $H$. The check reads the diagonal of the posterior covariance
+exactly. Limits that forbid it, as for an operator known only by its action, leave the
+posterior unchecked.
 
 Without `noise` or `noise_precision`, conditioning is exact: the posterior lies on the
 affine subspace $\{x : H x = y\}$, its covariance is singular, and draws satisfy the

@@ -80,6 +80,12 @@ from ._support import AffineSupport
 _STOCHASTIC = (SLQ, Hutchinson, HutchPP, XTrace, XDiag)
 
 
+def _connect(value, ok, *trees):
+    """Give a value NaN derivatives with respect to every floating array of `trees` unless ok."""
+    sources = tuple(a for a in array_leaves(trees) if array_dtype(a).kind in "fc")
+    return guard_derivatives(value, ok, sources)
+
+
 def _checked_stored(operator, evaluate, *, semidefinite=False):
     """Validate stored parameters even when subsequent queries only read some entries."""
     if isinstance(operator, Diagonal):
@@ -445,24 +451,29 @@ class Gaussian(PyTreeNode):
             )
         )
 
-    def _connected(self, answer: Result) -> Result:
+    def _connected(self, answer: Result, *inputs) -> Result:
         """Connect an answer that a stored status fails to every array of the law.
 
         A plan masks the answer of a failed operator after computing it, which leaves a
         zero derivative that reads as a stationary point. The connection gives the answer
-        NaN derivatives instead. A stored status fails every channel together.
+        NaN derivatives instead, also with respect to `inputs` such as the events of a
+        density. A stored status fails every channel together, as does a parameter status
+        shared by all channels. A dense precision state keeps its status only there.
         """
+        if self._support is not None:
+            return answer
         codes = [
             _worst(code) for part in operators_in(self.operator) for code in part.stored_statuses
         ]
-        if self._support is not None or not codes:
+        if isinstance(self._parameter, Result) and not getattr(self._parameter.status, "shape", ()):
+            codes.append(self._parameter.status)
+        if not codes:
             return answer
         status = codes[0]
         for code in codes[1:]:
             status = kernels.maximum(status, code)
-        leaves = array_leaves((self.operator, self._parameter))
-        sources = tuple(a for a in leaves if array_dtype(a).kind in "fc")
-        value = guard_derivatives(answer.value, status == int(Status.OK), sources)
+        ok = status == int(Status.OK)
+        value = _connect(answer.value, ok, self.operator, self._parameter, inputs)
         return replace(answer, value=value)
 
     @domain_function
@@ -645,7 +656,8 @@ class Gaussian(PyTreeNode):
         )
         scale = 1 if complex_ else 0.5
         return self._connected(
-            _density_result(value, parts, batch, scale, nan_derivatives=self._support is not None)
+            _density_result(value, parts, batch, scale, nan_derivatives=self._support is not None),
+            x,
         )
 
     @domain_function
@@ -725,11 +737,20 @@ class Gaussian(PyTreeNode):
             if self._form == "canonical"
             else self._compute(apply(self._precision, parameter.value))
         )
-        linear = _result(linear.value, parameter, linear, status=kernels.max(precision.status))
+        linear = _result(
+            linear.value,
+            parameter,
+            linear,
+            status=kernels.max(precision.status),
+            nan_derivatives=True,
+        )
+        status = kernels.max(linear.status)
+        # The plan masked the entries of a failed precision, so connect them to its law.
+        matrix = _connect(precision.value, status == int(Status.OK), self.operator, self._parameter)
         return _replace(
             self,
-            operator=dense(precision.value, positive_definite),
-            _parameter=Result(linear.value, kernels.max(linear.status), _EMPTY_DIAGNOSTICS),
+            operator=dense(matrix, positive_definite),
+            _parameter=Result(linear.value, status, _EMPTY_DIAGNOSTICS),
             _form="canonical",
         )
 
