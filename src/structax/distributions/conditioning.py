@@ -102,7 +102,10 @@ def _condition_noisy(model: Gaussian, observation, y, noise, noise_precision, pr
         status = prior_status if status is None else kernels.maximum(status, prior_status)
     backproject = observation.H @ weight
     precision = model._precision
-    posterior = precision + backproject @ observation
+    gain = backproject @ observation
+    posterior = precision + gain
+    resolution = _precision_resolution(model, posterior, gain)
+    status = resolution if status is None else kernels.maximum(status, resolution)
     saved = isinstance(model.operator, Factored)
     source = model.operator.factorization if saved else model.operator
     root_parts = forms.sqrt_factor.parts(source) if model._form == "covariance" else None
@@ -111,21 +114,24 @@ def _condition_noisy(model: Gaussian, observation, y, noise, noise_precision, pr
         projected = model._compute(apply(observation, mean.value))
         observed, predicted = _align_outputs(y, projected.value)
         residual = observed - predicted
-        # Keep the noise precision in the defining expression, including at masked zeros.
-        covariance = _positive_operator(inv(posterior))
         if saved:
-            status = (
-                model.operator.status
-                if status is None
-                else kernels.maximum(status, model.operator.status)
-            )
-        if status is not None:
-            covariance = guard_operator(covariance, status, origin="Gaussian conditioning")
+            status = kernels.maximum(status, model.operator.status)
+        # Keep the noise precision in the defining expression, including at masked zeros.
+        covariance = guard_operator(
+            _positive_operator(inv(posterior)), status, origin="Gaussian conditioning"
+        )
         equation = "ij,j->i" if residual.ndim == 1 else "ij,jk->i|k"
         rhs = einsum(equation, backproject, residual)
         correction = model._compute(solve(posterior, rhs))
         prior_mean, delta_mean = _align_outputs(mean.value, correction.value)
-        location = _result(prior_mean + delta_mean, mean, projected, correction, status=status)
+        location = _result(
+            prior_mean + delta_mean,
+            mean,
+            projected,
+            correction,
+            status=status,
+            nan_derivatives=True,
+        )
         return _replace(model, operator=covariance, _parameter=location, _form="covariance")
     parameter = model._parameter_result()
     update = apply(backproject, y)
@@ -135,11 +141,43 @@ def _condition_noisy(model: Gaussian, observation, y, noise, noise_precision, pr
     else:
         prior, correction = model._compute((apply(precision, parameter.value), update))
     prior_value, correction_value = _align_outputs(prior.value, correction.value)
-    linear = _result(prior_value + correction_value, parameter, prior, correction, status=status)
-    operator = _positive_operator(posterior)
-    if status is not None:
-        operator = guard_operator(operator, status, origin="Gaussian conditioning")
+    linear = _result(
+        prior_value + correction_value,
+        parameter,
+        prior,
+        correction,
+        status=status,
+        nan_derivatives=True,
+    )
+    operator = guard_operator(_positive_operator(posterior), status, origin="Gaussian conditioning")
     return _replace(model, operator=operator, _parameter=linear, _form="canonical")
+
+
+def _precision_resolution(model: Gaussian, posterior, gain):
+    """Refuse a posterior precision Σ⁻¹ + Hᴴ W H that cannot hold the prior it adds to.
+
+    Eliminating the other coordinates from the posterior precision leaves 1 / sᵢ² for
+    coordinate i, where sᵢ² is its posterior variance. Its diagonal entry holds the
+    observed precision dᵢ = (Hᴴ W H)ᵢᵢ and is rounded on that scale. That rounding alone
+    moves 1 / sᵢ² by about ε dᵢ, which changes the variance by ε dᵢ sᵢ² relative to
+    itself. A precise observation of a combination that the prior leaves uncertain makes
+    this large: for a unit prior and H = [1, 1], noise 1e-18 gives d = 1e18 while x₁ − x₂
+    keeps the variance 1/2.
+
+    The variance is computed by a plan of its own, so a later query may still use the
+    rounded precision. A variance that rounding has decided is about 1 / (ε dᵢ) itself,
+    so this check refuses it as well. Accept the posterior when half of the digits survive.
+    """
+    spread, observed = model._compute(
+        (diagonal(inv(_positive_operator(posterior))), diagonal(gain))
+    )
+    spread, observed = (
+        kernels.abs(kernels.real(stop_gradient(part.value))) for part in (spread, observed)
+    )
+    unit = _unit(spread)
+    error = unit * _worst(observed * spread)
+    status = kernels.where(error <= sqrt(unit), int(Status.OK), int(Status.UNRESOLVED))
+    return kernels.astype(status, dtype=np.int32)
 
 
 def _condition_coordinates(

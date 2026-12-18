@@ -178,6 +178,12 @@ print(posterior.mean().shape, posterior.variance().shape)
 A scalar noise variance can be a traced array. A negative or non-finite one gives
 `VIOLATED` and NaN at run time rather than an exception.
 
+A noise so small that forming $P_{\text{post}}$ rounds away the prior precision it adds
+to gives `UNRESOLVED` and NaN, with NaN derivatives. With a unit prior and $H = [1, 1]$,
+noise $10^{-18}$ cannot keep the variance $1/2$ of $x_1 - x_2$. The posterior is refused
+once some coordinate observes more than $1/\sqrt{\varepsilon}$ times its posterior
+precision: about $7 \times 10^7$ in float64 and $3 \times 10^3$ in float32.
+
 Without `noise` or `noise_precision`, conditioning is exact: the posterior lies on the
 affine subspace $\{x : H x = y\}$, its covariance is singular, and draws satisfy the
 constraint to rounding. Pass `rank=` when the rows of $H$ are redundant on the prior's
