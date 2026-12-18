@@ -119,3 +119,60 @@ def test_healthy_scaled_bands(dtype):
                 assert result.ok and result.value.dtype == dtype
                 expected = np.diag(np.linalg.inv(a.astype(np.complex128)))
                 np.testing.assert_allclose(result.value, expected, rtol=100 * np.finfo(dtype).eps)
+
+
+@pytest.mark.parametrize("dtype", [np.float32, np.float64])
+@pytest.mark.parametrize("verify_residuals", [False, True])
+@pytest.mark.parametrize("left", [False, True])
+def test_scaled_band_inverse_growth(dtype, verify_residuals, left):
+    def build(matrix, scale):
+        inverse = query(matrix).operator
+        d = stx.diag(np.full(4, scale, dtype=dtype))
+        return stx.diagonal(d @ inverse if left else inverse @ d)
+
+    with stx.use_backend("numpy"):
+        bad = build(near_singular(dtype), 2)
+        plan = stx.plan(bad, verify_residuals=verify_residuals)
+        healthy = np.eye(4, dtype=dtype) + 0.5 * np.eye(4, k=1, dtype=dtype)
+        for scale in (2, 2.0**-32, 2.0**32):
+            result = plan.results(build(healthy, scale))
+            assert result.ok
+            np.testing.assert_array_equal(result.value, np.full(4, scale, dtype=dtype))
+        refused = plan.results(bad)
+        assert int(refused.status) == stx.Status.UNRESOLVED
+        assert np.isnan(refused.value).all()
+
+
+@pytest.mark.parametrize(
+    "backend,dtype", [("numpy", np.float32), ("numpy", np.float64), ("jax", np.float32)]
+)
+@pytest.mark.parametrize("n", [4, 10])
+@pytest.mark.parametrize("offset", [-1, 0, 1])
+@pytest.mark.parametrize("expression", ["inverse", "sum", "product"])
+def test_dense_inverse_growth(backend, dtype, n, offset, expression):
+    xp = jnp if backend == "jax" else np
+
+    def build(matrix):
+        inverse = stx.inv(stx.dense(xp.asarray(matrix)))
+        identity = stx.dense(xp.eye(n, dtype=dtype))
+        if expression == "sum":
+            inverse = inverse + identity
+        elif expression == "product":
+            inverse = inverse @ stx.inv(identity)
+        return stx.diagonal(inverse, offset)
+
+    with stx.use_backend(backend):
+        matrix = np.eye(n, dtype=dtype)
+        matrix[:4, :4] = near_singular(dtype)
+        bad = build(matrix)
+        plan = stx.plan(bad)
+        healthy = np.eye(n, dtype=dtype) + 0.5 * np.eye(n, k=1, dtype=dtype)
+        result = plan.results(build(healthy))
+        assert result.ok
+        expected = np.linalg.inv(healthy)
+        if expression == "sum":
+            expected += np.eye(n, dtype=dtype)
+        np.testing.assert_array_equal(result.value, np.diagonal(expected, offset))
+        refused = plan.results(bad)
+        assert int(refused.status) == stx.Status.UNRESOLVED
+        assert np.isnan(refused.value).all()

@@ -1344,7 +1344,7 @@ This page is generated from `structax.default_rules` and the Lean library.
 |---|---|---|---|
 | `inverse_diagonal_form` | factorization | A reciprocal diagonal form lets diagonal algebra compose through Schur complements. | `Structax.Closure.diagonal_inverse_diagonal` |
 | `diagonal_blocks` | reduction | Read each intersected diagonal block and fill gaps with zeros. | `Matrix.blockDiagonal'_apply` |
-| `diagonal_by_columns` | reduction | A[i, j] = eᵢᵀ A eⱼ, one product per entry, as a map over the columns. | `Matrix.mulVec_single_one` |
+| `diagonal_by_columns` | reduction | A[i, j] = eᵢᵀ A eⱼ, with one column of workspace. | `Matrix.mulVec_single_one` |
 | `diagonal_hadamard` | reduction | An entrywise product is the product of the two diagonals at the same offset. | `Matrix.hadamard_apply` |
 | `diagonal_inverse_diagonal` | reduction | Reciprocate the checked diagonal, including composite diagonal expressions. | `Structax.Closure.diagonal_inverse_diagonal` |
 | `diagonal_inverse_weighted` | reduction | diag((w A)⁻¹) = diag(A⁻¹) / w, retaining the operand's structured diagonal. | `Structax.Closure.solve_weighted` |
