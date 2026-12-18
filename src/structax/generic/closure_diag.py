@@ -10,6 +10,7 @@ import numpy as np
 from .. import kernels
 from ..algebra import TensorNetwork
 from ..calculus.blocks import diagonal_block_parts
+from ..calculus.cancellation import resolved_modes
 from ..calculus.closure_parts import Array, checked_reciprocal
 from ..calculus.closure_parts import selected_principal as _selected_principal
 from ..calculus.network_facts import diagonal_network
@@ -65,7 +66,13 @@ from .closure_updates import cholesky_checks
 )
 def inverse_diagonal_form(a: Inverse) -> Operator:
     """A reciprocal diagonal form lets diagonal algebra compose through Schur complements."""
-    return diag(checked_reciprocal(a.operand, ask(diagonal(a.operand))))
+    return diag(_reciprocal_diagonal(a.operand))
+
+
+def _reciprocal_diagonal(a):
+    values = checked_reciprocal(a, ask(diagonal(a)))
+    statuses = resolved_modes(a)
+    return guard(values, *statuses) if statuses else values
 
 
 @reduction(
@@ -75,7 +82,7 @@ def inverse_diagonal_form(a: Inverse) -> Operator:
 )
 def diagonal_inverse_diagonal(a: Inverse, offset: int) -> Array:
     """Reciprocate the checked diagonal, including composite diagonal expressions."""
-    values = checked_reciprocal(a.operand, ask(diagonal(a.operand)))
+    values = _reciprocal_diagonal(a.operand)
     if offset:
         shape, dtype = diagonal(a, offset).output_spec(frozenset())
         return guard(kernels.zeros(shape, dtype=dtype), *values.guards)

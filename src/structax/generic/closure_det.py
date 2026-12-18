@@ -8,6 +8,7 @@ from typing import Any, cast
 import numpy as np
 
 from .. import checks, kernels
+from ..calculus.cancellation import resolved_form
 from ..calculus.closure_parts import Array, determinant_of_part
 from ..errors import Unsupported
 from ..fields import array_leaves
@@ -529,6 +530,8 @@ def _congruent_logdet(a, forms):
     (form,) = forms
     basis, middle = factored_forms.congruence.parts(form) or factored_forms.blockwise.parts(form)
     magnitude = _magnitude_of_part(basis, a)
+    if statuses := resolved_form(a, form):
+        magnitude = guard(magnitude, *statuses)
     if isinstance(middle, Identity):
         return guard(2 * magnitude, _basis_status(a, magnitude))
     finite = kernels.isfinite(magnitude)

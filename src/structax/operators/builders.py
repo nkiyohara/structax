@@ -14,7 +14,7 @@ import numpy as np
 from .. import kernels
 from ..backends import arithmetic_dtype, array_dtype, backend_of, canonical_dtype
 from ..backends.accuracy import spectral_gap
-from ..fields import ShapeOnlyArray, map_leaves
+from ..fields import ShapeOnlyArray, is_subnormal, literal_zero, map_leaves
 from ..kernels.callbacks import ActionCallback, OperatorFactory
 from ..properties import (
     Property,
@@ -839,10 +839,12 @@ def inv(a: Operator) -> Operator:
         )
     elif isinstance(a, Sum) and not a.properties and len(a.terms) == 1:
         weight = a.weights[0]
-        if type(weight) in (int, float, complex) and weight == 0:
+        if literal_zero(weight):
             if int(a.shape[0]) == 0:
                 return a
             raise ValueError("Cannot invert an operator multiplied by zero")
+        if is_subnormal(weight):
+            return Inverse(a)  # Its reciprocal can overflow.
         if isinstance(a.terms[0], Inverse) or (
             type(weight) in (int, float, complex)
             and np.isfinite(weight)
@@ -967,10 +969,7 @@ def inverse_operand(operator):
         return None
     # A cancelled inverse remains in the expression to check its domain.
     if any(
-        isinstance(part, Sum)
-        and len(part.terms) == 1
-        and type(part.weights[0]) in (int, float, complex)
-        and part.weights[0] == 0
+        isinstance(part, Sum) and len(part.terms) == 1 and literal_zero(part.weights[0])
         for part in parts
     ):
         return None

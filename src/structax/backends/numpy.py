@@ -10,7 +10,16 @@ from scipy import fft, linalg, special
 from ..errors import Unsupported
 from . import numpy_banded
 from .array_api import ArrayAPIBackend
-from .base import Backend, complex_parts, component_abs, inexact_routine, sum_squares, working_dtype
+from .base import (
+    Backend,
+    any_subnormal,
+    complex_parts,
+    component_abs,
+    inexact_routine,
+    is_zero,
+    sum_squares,
+    working_dtype,
+)
 from .krylov import Krylov
 from .lapack import sylvester_triangular
 from .numpy_batching import batch_kernel
@@ -29,6 +38,11 @@ _floating = partial(
     cast=lambda x, dtype, like: np.asarray(x, dtype=dtype),
     default=lambda: _REAL,
 )
+
+
+def _bits(x):
+    # The dtype string keeps the byte order.
+    return x.view(x.dtype.str.replace("f", "u"))
 
 
 def _ldexp(x, exponent):
@@ -491,6 +505,8 @@ class NumPy(Backend):
         "ldexp": _floating(_ldexp, positions=(0,)),
         "complex": _floating(_complex),
         "component_abs": _floating(partial(component_abs, np)),
+        "is_zero": partial(is_zero, np, _bits),
+        "any_subnormal": partial(any_subnormal, np, _bits),
         "sum_squares": _floating(partial(sum_squares, np)),
         "abs": _floating(np.abs),
         "imag": np.imag,

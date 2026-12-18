@@ -16,12 +16,18 @@ from ....fields import static
 from ....kernels.declare import inexact
 from ....operators import Array, Leaf, sparse
 from ....operators.capabilities import (
+    adjoint_defects,
     inverse_diagonal_guards,
     is_directly_solvable,
     is_scalar_triangular,
     stored_frobenius_parts,
 )
-from ....operators.helpers import array_input, static_size
+from ....operators.helpers import (
+    adjoint_pair_defect,
+    array_input,
+    diagonal_defects,
+    static_size,
+)
 from ....properties import Property, assume
 from ....queries import (
     DiagonalEntries,
@@ -277,6 +283,32 @@ def _sparse_triangular_inverse_diagonal_guards(op: SparseTriangular, values, *, 
     rows, _ = _pattern(op)
     pivots = k.gather(values, _indices(rows, entries))
     return (*guards, k.all(k.abs(pivots) > rtol * k.abs(entries)))
+
+
+@adjoint_defects.register
+def _static_sparse_defects(op: StaticSparse):
+    """Compare each stored entry with its mirror image. An absent one is zero."""
+    values = stored_values(op)
+    positions = {pair: p for p, pair in enumerate(zip(op.rows, op.cols, strict=True))}
+    absent = len(positions)
+    padded = k.concatenate((values, k.zeros((1,), dtype=values.dtype, like=values)))
+
+    def read(pairs):
+        return k.gather(padded, _indices([positions.get(pair, absent) for pair in pairs], padded))
+
+    pairs = sorted({(max(i, j), min(i, j)) for i, j in positions if i != j})
+    main = tuple((i, i) for i, j in positions if i == j)
+    found = diagonal_defects(read(main)) if main else ()
+    if pairs:
+        found += (
+            adjoint_pair_defect(
+                read(pairs),
+                read((j, i) for i, j in pairs),
+                read((i, i) for i, _ in pairs),
+                read((j, j) for _, j in pairs),
+            ),
+        )
+    return found
 
 
 @is_scalar_triangular.register

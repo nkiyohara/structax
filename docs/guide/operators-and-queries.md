@@ -623,6 +623,9 @@ print(np.round(np.asarray(values[:3]), 4))
     np.testing.assert_allclose(vectors.T @ (masses[:, None] * vectors), np.eye(n), atol=1e-10)
     ```
 
+The full spectrum has first derivatives in both $K$ and $M$. They are NaN where two
+eigenvalues are too close to separate.
+
 For a pencil $(A, B)$ with no definiteness, `stx.generalized_schur(A, B)` gives the QZ
 decomposition and `stx.generalized_eigenpairs(A, B)` its eigenvalues
 $\alpha / \beta$ and eigenvectors.

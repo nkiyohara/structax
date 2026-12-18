@@ -744,6 +744,119 @@ def test_torch_complex_compiles_batches_and_differentiates(in_dims):
 
 
 @pytest.mark.parametrize("backend", ["jax", "numpy", "torch"])
+@pytest.mark.parametrize("dtype", [np.float16, np.float32, np.float64])
+def test_is_zero_tells_a_stored_subnormal_number_from_zero(backend, dtype):
+    """XLA reads both as zero in a comparison. A negative zero is zero."""
+    smallest = np.nextafter(dtype(0), dtype(1))
+    data = np.array([0, -0.0, smallest, -smallest, 1, np.inf, np.nan], dtype)
+    x = ir.Value(data.shape, np.dtype(dtype))
+    with ir.Builder((x,)) as builder:
+        result = k.is_zero(x)
+        assert result.dtype == bool
+        program = builder.finish(result)
+    array = data if backend == "numpy" else _array_on(backend, data)
+    expected = [True, True, False, False, False, False, False]
+    with stx.use_backend(backend):
+        (found,) = ir.run(program, (array,), backend_of(array))
+        for answer in (found.value, k.is_zero(array)):
+            np.testing.assert_array_equal(_reference_array(answer), expected)
+    if backend == "jax":
+        np.testing.assert_array_equal(jax.jit(k.is_zero)(array), expected)
+        np.testing.assert_array_equal(jax.vmap(k.is_zero)(array), expected)
+
+
+@pytest.mark.parametrize("backend", ["jax", "numpy", "torch"])
+@pytest.mark.parametrize("dtype", [np.float16, np.float32, np.float64])
+def test_any_subnormal_finds_only_stored_subnormal_numbers(backend, dtype):
+    """Neither zeros, the smallest normal number nor special values count."""
+    tiny = np.finfo(dtype).tiny
+    smallest, largest = np.nextafter(dtype(0), dtype(1)), np.nextafter(tiny, dtype(0))
+    ordinary = np.array([0, -0.0, tiny, -tiny, 1, np.inf, -np.inf, np.nan], dtype)
+    cases = [(ordinary, False), (np.zeros(0, dtype), False)]
+    cases += [(np.append(ordinary, x), True) for x in (smallest, -smallest, largest, -largest)]
+    for data, expected in cases:
+        x = ir.Value(data.shape, np.dtype(dtype))
+        with ir.Builder((x,)) as builder:
+            result = k.any_subnormal(x)
+            assert result.dtype == bool and result.shape == ()
+            program = builder.finish(result)
+        array = data if backend == "numpy" else _array_on(backend, data)
+        with stx.use_backend(backend):
+            (found,) = ir.run(program, (array,), backend_of(array))
+            assert bool(found.value) == bool(k.any_subnormal(array)) == expected
+        if backend == "jax":
+            assert bool(jax.jit(k.any_subnormal)(array)) == expected
+            mapped = jax.vmap(k.any_subnormal)(jnp.stack([array, jnp.zeros_like(array)]))
+            np.testing.assert_array_equal(mapped, [expected, False])
+
+
+@pytest.mark.parametrize("backend", ["jax", "numpy", "torch"])
+@pytest.mark.parametrize("dtype", [np.float32, np.float64])
+def test_any_subnormal_reduces_along_an_axis(backend, dtype):
+    data = np.array([[0, 1, np.finfo(dtype).tiny / 2], [0, 1, np.finfo(dtype).tiny]], dtype)
+    x = ir.Value(data.shape, np.dtype(dtype))
+    for axis, expected in ((1, [True, False]), (0, [False, False, True]), ((0, 1), True)):
+        with ir.Builder((x,)) as builder:
+            result = k.any_subnormal(x, axis=axis)
+            assert result.dtype == bool and result.shape == np.shape(expected)
+            program = builder.finish(result)
+        array = data if backend == "numpy" else _array_on(backend, data)
+        with stx.use_backend(backend):
+            (found,) = ir.run(program, (array,), backend_of(array))
+            np.testing.assert_array_equal(_reference_array(found.value), expected)
+        if backend == "jax":
+            mapped = jax.vmap(lambda a, axis=axis: k.any_subnormal(a, axis=axis))(
+                jnp.stack([array, array])
+            )
+            np.testing.assert_array_equal(mapped, [expected, expected])
+
+
+@pytest.mark.parametrize("dtype", [int, complex])
+@pytest.mark.parametrize("backend", ["jax", "numpy", "torch"])
+def test_any_subnormal_needs_real_floating_entries(backend, dtype):
+    array = np.zeros(2, dtype)
+    array = array if backend == "numpy" else _array_on(backend, array)
+    with stx.use_backend(backend), pytest.raises(TypeError, match="real floating entries"):
+        k.any_subnormal(array)
+
+
+def test_is_zero_takes_integers_and_refuses_complex_entries():
+    np.testing.assert_array_equal(k.is_zero(np.array([0, 2, -1])), [True, False, False])
+    with pytest.raises(TypeError, match="real entries"):
+        with ir.Builder((x := ir.Value((2,), np.dtype(complex)),)):
+            k.is_zero(x)
+
+
+@pytest.mark.parametrize("backend", ["jax", "numpy", "torch"])
+def test_is_zero_refuses_complex_arrays(backend):
+    """A call on arrays agrees with one in a program."""
+    array = np.zeros(2, complex)
+    array = array if backend == "numpy" else _array_on(backend, array)
+    with stx.use_backend(backend), pytest.raises(TypeError, match="real entries"):
+        k.is_zero(array)
+
+
+@pytest.mark.parametrize("order", ["<", ">"])
+@pytest.mark.parametrize("size", [2, 4, 8])
+def test_is_zero_reads_both_byte_orders(order, size):
+    # The bits of 0, −0, the two smallest numbers, and one.
+    sign, one = 1 << 8 * size - 1, int(np.ones((), f"f{size}").view(f"u{size}"))
+    data = np.array([0, sign, 1, sign + 1, one], f"{order}u{size}").view(f"{order}f{size}")
+    with stx.use_backend("numpy"):
+        np.testing.assert_array_equal(k.is_zero(data), [True, True, False, False, False])
+
+
+def test_is_zero_reads_the_imaginary_part_of_a_conjugate():
+    """PyTorch keeps the sign of that view pending."""
+    torch = pytest.importorskip("torch")
+    smallest = torch.ones(2, dtype=torch.int32).view(torch.float32)
+    for imaginary, expected in ((torch.zeros(2), True), (smallest, False)):
+        part = torch.complex(torch.ones(2), imaginary).conj().imag
+        assert part.is_neg()
+        np.testing.assert_array_equal(k.is_zero(part), [expected, expected])
+
+
+@pytest.mark.parametrize("backend", ["jax", "numpy", "torch"])
 @pytest.mark.parametrize("dtype", [np.float32, np.float64, np.complex64, np.complex128])
 @pytest.mark.filterwarnings("error::RuntimeWarning")
 def test_backward_error_at_the_largest_finite_column_scales(backend, dtype):

@@ -50,6 +50,30 @@ def frexp(x):
     """The signed mantissa and binary exponent of each real entry."""
 
 
+def _is_zero_result(x):
+    if array_dtype(x).kind == "c":
+        raise TypeError("is_zero needs real entries")
+    return x.shape, np.dtype(bool)
+
+
+@kernel(result=_is_zero_result, flops=lambda x: entries(x.shape))
+def is_zero(x):
+    """Whether each real entry is stored as zero. A comparison with zero can also hold for a
+    subnormal number, where the processor flushes those."""
+
+
+def _any_subnormal_result(x, *, axis=None):
+    if array_dtype(x).kind != "f":
+        raise TypeError("any_subnormal needs real floating entries")
+    return _reduced(x, axis), np.dtype(bool)
+
+
+@kernel(result=_any_subnormal_result, flops=lambda x, **_: entries(x.shape))
+def any_subnormal(x, *, axis=None):
+    """Whether a real array, or each of its slices along some axes, stores a subnormal number,
+    also where the processor reads it as zero."""
+
+
 def _ldexp_shape(x, exponent):
     dtype = canonical_dtype(exponent) if hasattr(exponent, "dtype") else np.asarray(exponent).dtype
     if dtype.kind not in "iu":
@@ -114,20 +138,23 @@ def argsort(x): ...
 def astype(x, *, dtype): ...
 
 
+def _reduced(x, axis):
+    """The shape of X without some axes, or without any."""
+    if axis is None:
+        return ()
+    axes = axis if isinstance(axis, tuple) else (axis,)
+    ndim = len(x.shape)
+    if any(i < -ndim or i >= ndim for i in axes):
+        raise ValueError(f"Axis {axis} outside shape {x.shape}")
+    removed = {i % ndim for i in axes}
+    if len(removed) != len(axes):
+        raise ValueError(f"Duplicate reduction axis {axis}")
+    return tuple(d for i, d in enumerate(x.shape) if i not in removed)
+
+
 def _reduction(name):
     def output(x, *, axis=None):
-        if axis is None:
-            shape = ()
-        else:
-            axes = axis if isinstance(axis, tuple) else (axis,)
-            ndim = len(x.shape)
-            if any(i < -ndim or i >= ndim for i in axes):
-                raise ValueError(f"Axis {axis} outside shape {x.shape}")
-            removed = {i % ndim for i in axes}
-            if len(removed) != len(axes):
-                raise ValueError(f"Duplicate reduction axis {axis}")
-            shape = tuple(d for i, d in enumerate(x.shape) if i not in removed)
-        return shape, np.bool_ if name == "all" else x.dtype
+        return _reduced(x, axis), np.bool_ if name == "all" else x.dtype
 
     def declared(x, *, axis=None):
         pass
@@ -537,7 +564,9 @@ def random_key(seed):
 
 
 KERNELS = Kernels(
+    any_subnormal,
     frexp,
+    is_zero,
     ldexp,
     complex,
     component_abs,

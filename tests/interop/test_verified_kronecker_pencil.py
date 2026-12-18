@@ -173,6 +173,51 @@ def test_equal_axes_share_one_factorization():
         np.testing.assert_allclose(full @ plan.results(query).value, b, atol=1e-11)
 
 
+def _opposed(shift):
+    """K ⊗ I − I ⊗ K up to a shift, with its right-hand side outside the space that cancels.
+
+    Without a shift, three joint eigenvalues are only the last digits of K. No component of
+    the right-hand side reads them, so the residual of a returned answer would be small.
+    """
+    k, unit = np.diag([1.0, 2.0, 3.0]), np.eye(3)
+    terms = [(1, k, unit), (1, unit, shift * unit - (1 + 2.0**-50) * k)]
+    b = (1 - unit).reshape(-1, 1) * [1.0, 2.0]
+    return terms, b
+
+
+def test_solve_refuses_cancelled_joint_eigenvalues():
+    for shift, status in ((0.5, 0), (0, 2)):
+        terms, b = _opposed(shift)
+        query = _solve(terms, b)
+        plan = _plan(query, terms)
+        assert "theorem checked" in _source(plan)
+        result = plan.results(query)
+        np.testing.assert_array_equal(result.status, [status, status])
+        if status:
+            assert np.isnan(result.value).all()
+        else:
+            np.testing.assert_allclose(_reference(terms) @ result.value, b, atol=1e-12)
+
+
+@pytest.mark.parametrize(("weights", "tests"), [((1, 2), 1), ((2, -0.5), 2)])
+def test_definite_factors_need_the_row_check_only_with_a_negative_weight(weights, tests):
+    terms, b = _definite_system(weights)
+    plan = _plan(_solve_definite(terms, b), terms)
+    assert [i.op for i in plan._program.body].count("ge") == tests
+    assert "theorem checked" in _source(plan)
+
+
+def _definite_system(weights=(1, 2)):
+    rng = np.random.default_rng(4)
+    terms = [(w, _definite(rng, 2), _definite(rng, 3)) for w in weights]
+    return terms, rng.standard_normal((6, 2))
+
+
+def _solve_definite(terms, b):
+    wrap = lambda axis, term, x: stx.assume(stx.dense(x), stx.positive_definite)  # noqa: E731
+    return stx.solve(_pencil(terms, wrap), b)
+
+
 # What is refused before Lean starts
 
 
@@ -277,9 +322,9 @@ def _plain_cast(program, at):
 
 
 def _products(program, *matrices):
-    return [
-        next(i for i in program.body if i.op == "matmul" and i.inputs[0] is m) for m in matrices
-    ]
+    """The last product with each matrix. The row check of a solve has earlier ones."""
+    body = program.body[::-1]
+    return [next(i for i in body if i.op == "matmul" and i.inputs[0] is m) for m in matrices]
 
 
 def _action_factors(program):
@@ -410,6 +455,50 @@ def test_a_broken_kernel_chain_is_refused_before_lean(mutate, reason, monkeypatc
     monkeypatch.setattr(_checked, "_check", lambda *args: pytest.fail("reached Lean"))
     plan = _equal_solve()
     bad = _altered(plan, mutate(plan._program))
+    with pytest.raises(Unsupported, match=reason):
+        lean.check(bad, lean_root=LEAN, require="exact")
+
+
+def _strict(program, at):
+    """Compare strictly, which is another predicate."""
+    return _edit(program, _only(program, "ge", at), op="gt")
+
+
+def _one_size(program, at):
+    """Compare with twice the size of the second term instead of both sizes."""
+    product = _producer(program, _only(program, "ge", at).inputs[1])
+    total = _producer(program, product.inputs[1])
+    if total.op == "max":
+        total = _producer(program, total.inputs[0])
+    assert total.op == "add"
+    return _edit(program, total, inputs=(total.inputs[1], total.inputs[1]))
+
+
+def _unreported(program, at):
+    """Leave the check out of the reported status. The answer keeps its guard."""
+    held = _only(program, "ge", at).outputs[0]
+    test = next(i for i in program.body if i.op == "all" and i.inputs[0] is held).outputs[0]
+    check = next(i for i in program.body if i.op == "check" and i.inputs[0] is test).outputs[0]
+    join = next(i for i in program.body if i.op == "maximum" and check in i.inputs)
+    (kept,) = (v for v in join.inputs if v is not check)
+    return _edit(program, join, inputs=(kept, kept))
+
+
+@pytest.mark.parametrize("at", [0, 1], ids=["eigenvalues", "rows"])
+@pytest.mark.parametrize(
+    ("mutate", "reason"),
+    [
+        (_strict, "Expected ge in the numerical predicate"),
+        (_one_size, "numerical predicate|predicate operand"),
+        (_unreported, "joined checks that are read together"),
+    ],
+    ids=["comparison", "size", "status"],
+)
+def test_another_cancellation_check_is_refused_before_lean(mutate, reason, at, monkeypatch):
+    # Lean reads each of these checks and the next one on the same path as one site.
+    monkeypatch.setattr(_checked, "_check", lambda *args: pytest.fail("reached Lean"))
+    plan = _equal_solve()
+    bad = _altered(plan, mutate(plan._program, at))
     with pytest.raises(Unsupported, match=reason):
         lean.check(bad, lean_root=LEAN, require="exact")
 
@@ -704,6 +793,26 @@ def test_checked_solve_of_a_definite_pencil(name, lean_library):
     broken = [(w1, k1, -m2), (w2, m1, k2)]
     with np.errstate(invalid="ignore"):
         assert (checked.results(_solve(broken, np.ones_like(b))).status == 3).all()
+
+
+@pytest.mark.slow
+def test_checked_solve_refuses_cancelled_joint_eigenvalues(lean_library):
+    terms, b = _opposed(0.5)
+    query = _solve(terms, b)
+    checked = lean.check(_plan(query, terms), lean_root=LEAN, require="exact", timeout=600)
+    np.testing.assert_allclose(_reference(terms) @ checked.results(query).value, b, atol=1e-12)
+    # The same frozen program, with data whose joint eigenvalues are rounding errors.
+    failed = checked.results(_solve(*_opposed(0)))
+    np.testing.assert_array_equal(failed.status, [2, 2])
+    assert np.isnan(failed.value).all()
+
+
+@pytest.mark.slow
+def test_checked_solve_with_definite_factors(lean_library):
+    terms, b = _definite_system()
+    query = _solve_definite(terms, b)
+    checked = lean.check(_plan(query, terms), lean_root=LEAN, require="exact", timeout=600)
+    np.testing.assert_allclose(_reference(terms) @ checked.results(query).value, b, atol=1e-11)
 
 
 @pytest.mark.slow

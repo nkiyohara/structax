@@ -3,9 +3,10 @@
 from typing import Any
 
 from .. import kernels
+from ..checks import hermitian_pairs
 from ..ir import ask, guard, require, verify_promise
-from ..operators import Dense, Selection, Sum
-from ..properties import positive_definite
+from ..operators import Dense, Operator, Selection, Sum, same
+from ..properties import hermitian, positive_definite
 from ..queries import slogdet
 from ..rules import core
 
@@ -53,3 +54,22 @@ def weighted_dense_parts(a):
     if isinstance(a, Sum) and len(a.terms) == 1:
         (a,), (weight,) = a.terms, a.weights
     return (a, weight) if isinstance(a, Dense) else None
+
+
+def stored_hermitian(a: Operator, entries: Array) -> Array:
+    """`VIOLATED` where a stored A is not Hermitian. Cholesky reads one triangle."""
+    finite = kernels.all(kernels.isfinite(entries))
+    return verify_promise(hermitian, a, hermitian_pairs(entries) | ~finite)
+
+
+def hermitian_leaves(a: Operator) -> tuple[Dense, ...]:
+    """The stored matrices in A that are promised Hermitian themselves, each once. The
+    promise of a leaf is its own, so it is checked wherever the leaf occurs."""
+    if isinstance(a, Dense):
+        return (a,) if hermitian in core.properties_of(a) else ()
+    leaves: list[Dense] = []
+    for part in a.operands():
+        for leaf in hermitian_leaves(part):
+            if not any(same(leaf, other) for other in leaves):
+                leaves.append(leaf)
+    return tuple(leaves)

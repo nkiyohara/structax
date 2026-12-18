@@ -61,7 +61,7 @@ WORKLOADS = {
     "spatio-temporal Kronecker GP": (
         spatio_temporal_gp,
         (440_000, 98_500, 60_500),
-        (57, 68),
+        (66, 68),
         {"eigh": 2},
     ),
     "sparse variational GP": (
@@ -70,7 +70,7 @@ WORKLOADS = {
         (152, 245),
         {"cholesky": 2},
     ),
-    "Poisson 100 x 100": (poisson, (52_500, 700_000, 300_000), (28, 73), {"dst": 4}),
+    "Poisson 100 x 100": (poisson, (114_500, 855_000, 300_000), (57, 73), {"dst": 4}),
 }
 
 

@@ -278,9 +278,19 @@ def test_cost_aware_selection_and_term_order(backend, model, expected):
     for order in permutations(terms):
         op = sum(order[1:], order[0])
         query = stx.solve(op, rhs, method=stx.CG(max_iterations=20, rtol=1e-11))
-        plan = stx.plan(query, limits=limits, rules=stx.default_rules.without("jacobi"))
+        # The order of the terms leaves the choice alone, also once a circulant built from
+        # the mean of the diagonal is offered. Cheap Fourier transforms make it the cheapest.
+        proposals = stx.default_rules.without("jacobi")
+        plan = stx.plan(query, limits=limits, rules=proposals.without("averaged_diagonal"))
         assert "(leading_terms)" in plan.explain()
         assert _selected_factory(plan) == "leading_terms"
+        np.testing.assert_allclose(
+            to_host_array(plan(query, errors="raise")), combined_reference, rtol=1e-8
+        )
+        plan = stx.plan(query, limits=limits, rules=proposals)
+        assert _selected_factory(plan) == (
+            "leading_terms" if model is None else "averaged_diagonal"
+        )
         np.testing.assert_allclose(
             to_host_array(plan(query, errors="raise")), combined_reference, rtol=1e-8
         )

@@ -3,9 +3,9 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
-from fractions import Fraction
 from functools import reduce
-from operator import index
+from operator import add, index, mul
+from sys import float_info
 from typing import Any
 
 import numpy as np
@@ -23,7 +23,11 @@ from ..backends import (
 from ..backends.accuracy import stored_norm_lower_bound
 from ..fields import (
     array_leaves,
+    exact_float,
+    exact_fraction,
+    is_subnormal,
     literal_one,
+    literal_zero,
 )
 from ..kernels.array import check, guard
 from ..properties import (
@@ -300,11 +304,63 @@ def _square(a):
     return int(a.shape[0]) == int(a.shape[1])
 
 
+def exact_weight(weight):
+    """The exact real and imaginary parts of a finite literal."""
+    return exact_fraction(weight.real), exact_fraction(weight.imag)
+
+
+def multiply_weight(left, right):
+    ar, ai = left
+    br, bi = right
+    return ar * br - ai * bi, ar * bi + ai * br
+
+
+def literal_weight(weight, types, *, subnormal=False):
+    """The literal of the widest of these types that equals an exact weight, or `None`. A
+    subnormal literal has few digits or none, so it has to be asked for."""
+    real, imag = weight
+    if any(abs(part) > float_info.max for part in weight):
+        return None
+    if complex not in types and float not in types:
+        return int(real)
+    left, right = exact_float(real), exact_float(imag)
+    if left is None or right is None:
+        return None
+    value = complex(left, right) if complex in types else left
+    return value if subnormal or not is_subnormal(value) else None
+
+
+def _literals(*weights):
+    types = set(map(type, weights))
+    return types != {int} and types <= {int, float, complex}
+
+
+def _exact_literal(operation, exact, weights):
+    """The exact result of an operation on literals, or `NotImplemented` where it has to be
+    rounded or becomes subnormal. Python gives the sign of a zero, but can flush others."""
+    value = literal_weight(
+        exact, set(map(type, weights)), subnormal=any(map(is_subnormal, weights))
+    )
+    if value is None:
+        return NotImplemented
+    try:
+        rounded = operation(*weights)
+        return rounded if exact_weight(rounded) == exact else value
+    except (ValueError, OverflowError):
+        return value
+
+
 def _weight(weight, value):
     if literal_one(weight):
         return value
     if literal_one(value):
         return weight
+    if _literals(weight, value):
+        try:
+            exact = multiply_weight(exact_weight(weight), exact_weight(value))
+        except (ValueError, OverflowError):
+            return weight * value  # One of them is infinite or not a number.
+        return _exact_literal(mul, exact, (weight, value))
     return weight * value
 
 
@@ -345,21 +401,15 @@ def checked_psd_diagonal(values, properties):
 
 
 def _combined_weight(left, right):
-    literals = (int, float, complex)
-    types = type(left), type(right)
-    if types == (int, int) or not all(kind in literals for kind in types):
+    if not _literals(left, right):
         return left + right
+    # Where the sum is not a literal, the two stay as separate terms. A later cancellation
+    # may make their full sum representable without losing a smaller coefficient.
     try:
-        result = left + right
-        exact_real = Fraction(left.real) + Fraction(right.real)
-        exact_imag = Fraction(left.imag) + Fraction(right.imag)
-        if (Fraction(result.real), Fraction(result.imag)) == (exact_real, exact_imag):
-            return result
+        parts = zip(exact_weight(left), exact_weight(right), strict=True)
+        return _exact_literal(add, tuple(a + b for a, b in parts), (left, right))
     except (ValueError, OverflowError):
-        pass
-    # Keep the two literals as separate terms. A later cancellation may make
-    # their full sum representable without losing a smaller coefficient.
-    return NotImplemented
+        return NotImplemented
 
 
 def coalesce_terms(weights, terms, equal, keep_zero=None):
@@ -379,7 +429,22 @@ def coalesce_terms(weights, terms, equal, keep_zero=None):
     retained = [
         (weight, term)
         for weight, term in zip(combined, unique, strict=True)
-        if not (type(weight) in (int, float, complex) and weight == 0)
-        or (keep_zero is not None and keep_zero(term))
+        if not literal_zero(weight) or (keep_zero is not None and keep_zero(term))
     ]
     return tuple(zip(*retained, strict=True)) if retained else ((), ())
+
+
+def adjoint_pair_defect(above, below, left, right):
+    """The distance between entries aᵢⱼ and the conjugates of aⱼᵢ, with the scale of each:
+    the larger of the two, or the geometric mean of the diagonal entries aᵢᵢ and aⱼⱼ."""
+    scale = kernels.maximum(kernels.component_abs(above), kernels.component_abs(below))
+    # The roots are taken first, so that the product need not be representable.
+    roots = kernels.sqrt(kernels.abs(left)) * kernels.sqrt(kernels.abs(right))
+    return kernels.component_abs(above - kernels.conj(below)), kernels.maximum(scale, roots)
+
+
+def diagonal_defects(values):
+    """The imaginary parts of a diagonal, which are zero in a Hermitian matrix."""
+    if array_dtype(values).kind != "c":
+        return ()
+    return ((kernels.abs(kernels.imag(values)), kernels.abs(values)),)

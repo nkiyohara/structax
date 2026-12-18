@@ -18,7 +18,12 @@ from ..kernels.callbacks import ActionCallback
 from ..properties import Property, unitary
 from ..result import Status
 from .base import Leaf, Operator
-from .capabilities import inverse_diagonal_guards, is_directly_solvable, is_scalar_triangular
+from .capabilities import (
+    adjoint_defects,
+    inverse_diagonal_guards,
+    is_directly_solvable,
+    is_scalar_triangular,
+)
 from .helpers import (
     Array,
     DType,
@@ -26,8 +31,10 @@ from .helpers import (
     _checked_indices,
     _matrix_bound,
     action_input,
+    adjoint_pair_defect,
     checked_index_data,
     checked_psd_diagonal,
+    diagonal_defects,
     promote_dtypes,
     stored_matrix_lower_bound,
 )
@@ -836,6 +843,54 @@ def _banded_inverse_diagonal_guards(op: Banded, values, *, rtol):
         return ()
     scale = reduce(kernels.maximum, (kernels.max(kernels.abs(b)) for b in op.bands))
     return (kernels.all(kernels.abs(values) > (rtol * int(max(values.shape))) * scale),)
+
+
+@adjoint_defects.register
+def _stored_diagonal_defects(op: Diagonal):
+    return diagonal_defects(op.values)
+
+
+@adjoint_defects.register(Identity)
+@adjoint_defects.register(Zero)
+def _no_defects(op):
+    return ()
+
+
+@adjoint_defects.register
+def _circulant_defects(op: Circulant):
+    column = op.column
+    reflected = kernels.concatenate((column[:1], kernels.flip(column[1:])))
+    return (adjoint_pair_defect(column, reflected, column[:1], column[:1]),)
+
+
+@adjoint_defects.register
+def _toeplitz_defects(op: Toeplitz):
+    column, row = op.column, op.row
+    found = diagonal_defects(column[:1])
+    if row is None:
+        return found
+    width = max(int(column.shape[0]), int(row.shape[0]))
+    below = kernels.pad(column[1:], after=width - column.shape[0])
+    above = kernels.pad(row[1:], after=width - row.shape[0])
+    return (*found, adjoint_pair_defect(below, above, column[:1], column[:1]))
+
+
+@adjoint_defects.register
+def _banded_defects(op: Banded):
+    bands: dict[int, Array] = {}
+    for offset, band in zip(op.offsets, op.bands, strict=True):
+        bands[offset] = bands[offset] + band if offset in bands else band
+    n = int(op.shape[0])
+    main = bands.get(0)
+    if main is None:
+        main = kernels.zeros((n,), dtype=array_dtype(op.bands[0]), like=op.bands[0])
+    found = diagonal_defects(main)
+    for offset in sorted({abs(offset) for offset in bands} - {0}):
+        band = bands[offset if offset in bands else -offset]
+        missing = kernels.zeros(band.shape, dtype=array_dtype(band), like=band)
+        above, below = bands.get(offset, missing), bands.get(-offset, missing)
+        found += (adjoint_pair_defect(above, below, main[: n - offset], main[offset:]),)
+    return found
 
 
 @dataclass(frozen=True, repr=False, eq=False)

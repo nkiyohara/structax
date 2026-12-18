@@ -1,7 +1,7 @@
 {
   "mathlib_revision": "fc4f59e577feb1a4956671bc04ac18aaaf8cd842",
   "schema": "structax.lean.theorems",
-  "source_sha256": "02dcedf48c725a8a89766fa814ae5fa29f4cac4ea4033c6cb1aaa32d85df6dad",
+  "source_sha256": "af281407ff6910a2630a4af79b0a6822689a0cd93dffadaa808a00f4b7f51c01",
   "theorems": [
     "Structax.Algebra.diagonal_symmetric",
     "Structax.Algebra.factored_properties",
@@ -509,6 +509,14 @@
     "Structax.LTI.recurrence_toeplitz",
     "Structax.LTI.trace_constant",
     "Structax.LTI.triangular_det",
+    "Structax.MatFuncKron.cyclic_average",
+    "Structax.MatFuncKron.diagonal_axis_blockwise",
+    "Structax.MatFuncKron.inverse_kronecker_sum_trace",
+    "Structax.MatFuncKron.log_kronecker",
+    "Structax.MatFuncKron.log_kronecker_differential",
+    "Structax.MatFuncKron.metric_eigenpairs",
+    "Structax.MatFuncKron.trace_log",
+    "Structax.MatFuncKron.trace_log_differential",
     "Structax.MatrixScaling.anchored_injective",
     "Structax.MatrixScaling.anchored_posDef",
     "Structax.MatrixScaling.gauge",

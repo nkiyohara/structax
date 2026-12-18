@@ -11,6 +11,8 @@ from .definite_pencils import (
 from .derivatives import (
     eigenpairs_pullback,
     eigenpairs_tangent,
+    metric_eigenpairs_pullback,
+    metric_eigenpairs_tangent,
     metric_triplets_pullback,
     metric_triplets_tangent,
     singular_triplets_pullback,
@@ -63,6 +65,8 @@ rules = (
     project_lanczos,
     eigenpairs_tangent,
     eigenpairs_pullback,
+    metric_eigenpairs_tangent,
+    metric_eigenpairs_pullback,
     singular_triplets_tangent,
     singular_triplets_pullback,
     *projector_rules,

@@ -35,7 +35,16 @@ from torch.utils._pytree import (
 from ..errors import Unsupported
 from . import torch_lapack
 from .array_api import ArrayAPIBackend
-from .base import Backend, array_namespace, complex_parts, component_abs, sum_squares, working_dtype
+from .base import (
+    Backend,
+    any_subnormal,
+    array_namespace,
+    complex_parts,
+    component_abs,
+    is_zero,
+    sum_squares,
+    working_dtype,
+)
 from .krylov import Krylov
 from .lapack import sylvester_triangular
 from .pytree import Literal, Registration
@@ -136,6 +145,11 @@ def _working_dtype(types, default):
             else _dtype(np.promote_types(numpy_dtype(default), np.complex64))
         )
     return _dtype(dtype)
+
+
+def _bits(x):
+    # The imaginary part of a conjugate is a view with a pending sign.
+    return x.resolve_neg().view({2: torch.int16, 4: torch.int32, 8: torch.int64}[x.dtype.itemsize])
 
 
 def _floating(function, *, positions=None):
@@ -1339,6 +1353,8 @@ class Torch(Backend):
         "ldexp": _reads_parts(_binary(_floating(_ldexp, positions=(0,)))),
         "complex": _floating(lambda *parts: torch.complex(*complex_parts(xp, *parts))),
         "component_abs": _reads_parts(_floating(partial(component_abs, xp))),
+        "is_zero": partial(is_zero, xp, _bits),
+        "any_subnormal": partial(any_subnormal, xp, _bits),
         "sum_squares": _reads_parts(_floating(partial(sum_squares, xp))),
         "abs": _floating(torch.abs),
         "imag": _reads_parts(lambda x: x.imag if x.is_complex() else torch.zeros_like(x)),
