@@ -151,6 +151,17 @@ def canonical_dtype(dtype, *, key=False) -> np.dtype | str:
     value = dtype
     if not isinstance(dtype, (type, np.dtype)):
         dtype = getattr(dtype, "dtype", dtype)
+        if not key and _jax_ready and isinstance(dtype, np.dtype):
+            # The common case once JAX is loaded: an array or a symbolic value with
+            # a NumPy dtype, never a typed key, a PyTorch dtype or a bare type.
+            host = isinstance(value, (np.ndarray, np.generic))
+            if host and _using_numpy():
+                return dtype
+            if host or is_jax_array(value):
+                from .jax import physical_dtype
+
+                return physical_dtype(dtype)
+            return dtype
     if isinstance(dtype, str) and dtype == "key":
         return "key"
     if not _jax_ready and jax_registration.imported():
