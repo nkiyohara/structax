@@ -5,17 +5,9 @@ import json
 import math
 from pathlib import Path
 
-from merge_junit_and_manifests import merge
+from merge_junit_and_manifests import junit_key, merge
 
 DURATIONS = Path(__file__).resolve().parents[1] / "tests/test_durations.json"
-
-
-def junit_key(nodeid):
-    # Match pytest's JUnit names without interpreting separators inside parameters.
-    path, bracket, params = nodeid.partition("[")
-    file, *classes, name = path.split("::")
-    module = file.removesuffix(".py").replace("/", ".")
-    return ".".join([module, *classes]), name + bracket + params
 
 
 def durations(reports, version, total):

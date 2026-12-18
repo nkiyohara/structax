@@ -7,6 +7,14 @@ from pathlib import Path
 from xml.etree import ElementTree
 
 
+def junit_key(nodeid):
+    # Match pytest's JUnit names without interpreting separators inside parameters.
+    path, bracket, params = nodeid.partition("[")
+    file, *classes, name = path.split("::")
+    module = file.removesuffix(".py").replace("/", ".")
+    return ".".join([module, *classes]), name + bracket + params
+
+
 def merge(reports: Path, version: str, total: int):
     suite = ElementTree.Element("testsuite", name=f"Python {version}")
     collected = None
@@ -24,6 +32,9 @@ def merge(reports: Path, version: str, total: int):
             raise ValueError(f"{suffix}: empty shard or JUnit count differs from selection")
         if selected.keys() & set(ids):
             raise ValueError(f"{suffix}: overlapping selections")
+        actual = Counter((case.get("classname"), case.get("name")) for case in cases)
+        if actual != Counter(map(junit_key, ids)):
+            raise ValueError(f"{suffix}: JUnit cases differ from selection")
         selected.update(ids)
         suite.extend(cases)
     if not isinstance(collected, list) or selected != Counter(collected):

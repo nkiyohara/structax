@@ -420,25 +420,32 @@ def test_controller_rejects_bad_worker_reports(tmp_path, shard_suite, fault, rea
 
 def test_merge_requires_each_artifact_and_preserves_duplicate_outcomes(tmp_path):
     merge = runpy.run_path(str(ROOT / "scripts/merge_junit_and_manifests.py"))["merge"]
-    ids = ["test_a.py::test_one", "test_b.py::test_two"]
+    # Distinct nodeids can produce the same JUnit classname and name.
+    ids = ["mod.py::Test::case[a::b]", "mod/Test.py::case[a::b]"]
     for k, nodeid in enumerate(ids, 1):
         path = tmp_path / f"manifest-3.11-{k}/manifest.json"
         path.parent.mkdir()
         path.write_text(json.dumps({"collected": ids, "selected": [nodeid]}))
         xml = tmp_path / f"junit-3.11-{k}/results.xml"
         xml.parent.mkdir()
-        xml.write_text('<testsuite><testcase classname="suite" name="case[a::b]"/></testsuite>')
+        xml.write_text('<testsuite><testcase classname="mod.Test" name="case[a::b]"/></testsuite>')
 
     _, suite = merge(tmp_path, "3.11", 2)
-    assert [case.attrib for case in suite] == [{"classname": "suite", "name": "case[a::b]"}] * 2
+    assert [case.attrib for case in suite] == [{"classname": "mod.Test", "name": "case[a::b]"}] * 2
     for collected, selected, reason in (
         (ids[::-1], ids[1:], "inconsistent collection"),
         (ids, ids, "JUnit count"),
         (ids, ids[:1], "overlapping"),
-        (ids, ["other"], "cover collection"),
+        (ids, ["mod.Test.py::case[a::b]"], "cover collection"),
     ):
         path.write_text(json.dumps({"collected": collected, "selected": selected}))
         with pytest.raises(ValueError, match=reason):
+            merge(tmp_path, "3.11", 2)
+    path.write_text(json.dumps({"collected": ids, "selected": ids[1:]}))
+    original = xml.read_text()
+    for wrong in (original.replace("a::b", "b::a"), original.replace("mod.Test", "other.Test")):
+        xml.write_text(wrong)
+        with pytest.raises(ValueError, match="3.11-2: JUnit cases"):
             merge(tmp_path, "3.11", 2)
     xml.unlink()
     with pytest.raises(FileNotFoundError, match="results.xml"):
