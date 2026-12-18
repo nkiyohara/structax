@@ -10,7 +10,7 @@ import pytest
 
 from structax.api import clear_plan_caches
 
-pytest_plugins = ("support.backends",)
+pytest_plugins = ("support.backends", "support.sharding")
 
 # Linux CI workers share a small memory budget. Returning unused allocator pages
 # makes resident memory reflect live executable caches, rather than past peaks.
