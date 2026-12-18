@@ -28,10 +28,16 @@ jobs:
     strategy: &full-matrix
       fail-fast: false
       matrix:
-        suite: [rules, operators, "structures:1/2", "structures:2/2", "functions:1/4", "functions:2/4", "functions:3/4", "functions:4/4", remaining]
+        suite: ["ci:1/7", "ci:2/7", "ci:3/7", "ci:4/7", "ci:5/7", "ci:6/7", "ci:7/7"]
     env:
       UV_PYTHON: "3.12"
     steps: &full-python-steps
+      - id: shard
+        env:
+          SUITE: ${{ matrix.suite }}
+        run: |
+          fraction=${SUITE#ci:}
+          echo "part=${fraction%/*}" >> "$GITHUB_OUTPUT"
       - uses: actions/checkout@v4
       - uses: astral-sh/setup-uv@v5
         with:
@@ -40,8 +46,23 @@ jobs:
       - run: >-
           uv run --no-sync python scripts/run_tests.py "${{ matrix.suite }}"
           -n auto --dist worksteal --durations=10 --junitxml=results.xml
-      - if: matrix.suite == 'rules'
-        run: python3 scripts/check_test_results.py rules results.xml
+          --shard-manifest manifest.json
+      - if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: junit-${{ env.UV_PYTHON }}-${{ steps.shard.outputs.part }}
+          path: results.xml
+          if-no-files-found: error
+          retention-days: 7
+          overwrite: true
+      - if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: manifest-${{ env.UV_PYTHON }}-${{ steps.shard.outputs.part }}
+          path: manifest.json
+          if-no-files-found: error
+          retention-days: 7
+          overwrite: true
 
   py314:
     if: github.event_name != 'pull_request' || contains(github.event.pull_request.labels.*.name, 'run-full')
@@ -112,8 +133,50 @@ jobs:
     if: always() && (github.event_name != 'pull_request' || contains(github.event.pull_request.labels.*.name, 'run-full'))
     runs-on: ubuntu-latest
     timeout-minutes: 5
+    permissions:
+      contents: read
     steps:
       - name: Require all extended Python versions and slow suites
         env:
           ALL_PASSED: ${{ !contains(needs.*.result, 'failure') && !contains(needs.*.result, 'cancelled') && !contains(needs.*.result, 'skipped') }}
         run: test "$ALL_PASSED" = true
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+          sparse-checkout: scripts
+      - name: Resolve the comparison base independently of CI
+        shell: bash
+        env:
+          BASE: ${{ github.event.pull_request.base.sha || github.event.before }}
+        run: |
+          if [[ -z "$BASE" || "$BASE" =~ ^0+$ || ( "$GITHUB_EVENT_NAME" == push && "$GITHUB_REF_NAME" != main ) ]]; then
+            BASE=$(git merge-base origin/main "$GITHUB_SHA")
+          fi
+          git cat-file -e "$BASE^{commit}"
+          if ! git cat-file -e "$BASE:scripts/check_test_contracts.py" 2>/dev/null; then
+            introduction=85547a0f1066846646ce29991aabc09654daa900
+            validator=377e1f8a108524057d76693b1135e2c3c758e62d
+            git diff --exit-code "$introduction...$BASE" --
+            git merge-base --is-ancestor "$introduction" "$validator"
+            git merge-base --is-ancestor "$validator" "$GITHUB_SHA"
+            BASE=$introduction
+          fi
+          git show "$BASE:scripts/check_test_results.py" > "$RUNNER_TEMP/base_results.py"
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          pattern: junit-*
+          path: reports
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          pattern: manifest-*
+          path: reports
+      - name: Require every regular shard and both case lists per version
+        shell: bash
+        run: |
+          for version in 3.12 3.14 3.15; do
+            xml="$RUNNER_TEMP/$version.xml"
+            python3 -I scripts/merge_junit_and_manifests.py reports "$version" 7 "$xml"
+            python3 -I "$RUNNER_TEMP/base_results.py" rules "$xml"
+            python3 -I scripts/check_test_results.py rules "$xml"
+          done

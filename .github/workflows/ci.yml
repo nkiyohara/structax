@@ -155,32 +155,45 @@ jobs:
   py311:
     runs-on: ubuntu-latest
     timeout-minutes: 45
-    strategy: &python-matrix
+    strategy:
       fail-fast: false
       matrix:
-        suite: [rules, operators, "structures:1/2", "structures:2/2", "functions:1/4", "functions:2/4", "functions:3/4", "functions:4/4", remaining]
+        suite: ["ci:1/12", "ci:2/12", "ci:3/12", "ci:4/12", "ci:5/12", "ci:6/12", "ci:7/12", "ci:8/12", "ci:9/12", "ci:10/12", "ci:11/12", "ci:12/12"]
     env:
       UV_PYTHON: "3.11"
     steps: &python-steps
+      - id: shard
+        env:
+          SUITE: ${{ matrix.suite }}
+        run: |
+          fraction=${SUITE#ci:}
+          echo "part=${fraction%/*}" >> "$GITHUB_OUTPUT"
       - uses: actions/checkout@v4
       - uses: astral-sh/setup-uv@v5
         with:
           enable-cache: true
       - run: uv sync --locked
-      - if: matrix.suite == 'rules'
+      - if: matrix.suite == 'ci:1/12' || matrix.suite == 'ci:1/7'
         run: |
           uv run --no-sync ruff check .
           uv run --no-sync ruff format --check .
       - run: >-
           uv run --no-sync python scripts/run_tests.py "${{ matrix.suite }}"
           -n auto --dist worksteal --durations=10 --junitxml=results.xml
-      - if: matrix.suite == 'rules'
-        run: python3 scripts/check_test_results.py rules results.xml
-      - if: matrix.suite == 'rules'
+          --shard-manifest manifest.json
+      - if: always()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
-          name: junit-rules-${{ env.UV_PYTHON }}
+          name: junit-${{ env.UV_PYTHON }}-${{ steps.shard.outputs.part }}
           path: results.xml
+          if-no-files-found: error
+          retention-days: 7
+          overwrite: true
+      - if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: manifest-${{ env.UV_PYTHON }}-${{ steps.shard.outputs.part }}
+          path: manifest.json
           if-no-files-found: error
           retention-days: 7
           overwrite: true
@@ -188,7 +201,10 @@ jobs:
   py313:
     runs-on: ubuntu-latest
     timeout-minutes: 45
-    strategy: *python-matrix
+    strategy:
+      fail-fast: false
+      matrix:
+        suite: ["ci:1/7", "ci:2/7", "ci:3/7", "ci:4/7", "ci:5/7", "ci:6/7", "ci:7/7"]
     env:
       UV_PYTHON: "3.13"
     steps: *python-steps
@@ -414,8 +430,7 @@ jobs:
           python3 -I "$RUNNER_TEMP/scripts/comparator/check.py"
           --candidate "$RUNNER_TEMP/generated/StructaxContracts.lean"
 
-  # Keep the required check name. This runner executes only the base revision
-  # of the report checker. Every expected shard is named independently of pytest.
+  # Keep the required check name and a separate checkout of the base checker.
   architecture:
     needs: [contracts, layers, typing, py311, py313, torch, docs, lean, comparator]
     if: always()
@@ -438,12 +453,13 @@ jobs:
         with:
           pattern: junit-*
           path: reports
-      - name: Validate every mandatory result with the base case list
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          pattern: manifest-*
+          path: reports
+      - name: Validate dedicated jobs with the base case list
         shell: bash
         run: |
-          for version in 3.11 3.13; do
-            python3 -I scripts/check_test_results.py rules "reports/junit-rules-$version/results.xml"
-          done
           python3 -I scripts/check_test_results.py torch reports/junit-torch/torch.xml
           python3 -I scripts/check_test_results.py integrations reports/junit-integrations/integrations.xml
           python3 -I scripts/check_test_results.py lineax reports/junit-lineax/lean.xml
@@ -465,3 +481,20 @@ jobs:
           if errors:
               raise SystemExit("\n".join(errors))
           PYTHON
+
+      - uses: actions/checkout@v4
+        with:
+          path: candidate
+          persist-credentials: false
+          sparse-checkout: scripts
+      - name: Require every regular shard and both case lists per version
+        shell: bash
+        run: |
+          for version in 3.11 3.13; do
+            total=7
+            if [[ "$version" == 3.11 ]]; then total=12; fi
+            xml="$RUNNER_TEMP/$version.xml"
+            python3 -I candidate/scripts/merge_junit_and_manifests.py reports "$version" "$total" "$xml"
+            python3 -I scripts/check_test_results.py rules "$xml"
+            python3 -I candidate/scripts/check_test_results.py rules "$xml"
+          done
