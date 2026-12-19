@@ -11,8 +11,10 @@ import numpy as np
 from .. import kernels
 from .._domain import stop_gradient
 from ..algebra import einsum
+from ..api import results as execute_results
 from ..backends import backend_of, canonical_dtype
 from ..checks import column_norm, relation_tolerance
+from ..errors import PlanningError
 from ..operators import (
     Dense,
     Diagonal,
@@ -102,7 +104,11 @@ def _condition_noisy(model: Gaussian, observation, y, noise, noise_precision, pr
         status = prior_status if status is None else kernels.maximum(status, prior_status)
     backproject = observation.H @ weight
     precision = model._precision
-    posterior = precision + backproject @ observation
+    gain = backproject @ observation
+    posterior = precision + gain
+    resolution = _precision_resolution(model, posterior, gain)
+    if resolution is not None:
+        status = resolution if status is None else kernels.maximum(status, resolution)
     saved = isinstance(model.operator, Factored)
     source = model.operator.factorization if saved else model.operator
     root_parts = forms.sqrt_factor.parts(source) if model._form == "covariance" else None
@@ -111,21 +117,23 @@ def _condition_noisy(model: Gaussian, observation, y, noise, noise_precision, pr
         projected = model._compute(apply(observation, mean.value))
         observed, predicted = _align_outputs(y, projected.value)
         residual = observed - predicted
-        # Keep the noise precision in the defining expression, including at masked zeros.
-        covariance = _positive_operator(inv(posterior))
         if saved:
-            status = (
-                model.operator.status
-                if status is None
-                else kernels.maximum(status, model.operator.status)
-            )
-        if status is not None:
-            covariance = guard_operator(covariance, status, origin="Gaussian conditioning")
+            stored = model.operator.status
+            status = stored if status is None else kernels.maximum(status, stored)
+        # Keep the noise precision in the defining expression, including at masked zeros.
+        covariance = _guarded(_positive_operator(inv(posterior)), status)
         equation = "ij,j->i" if residual.ndim == 1 else "ij,jk->i|k"
         rhs = einsum(equation, backproject, residual)
         correction = model._compute(solve(posterior, rhs))
         prior_mean, delta_mean = _align_outputs(mean.value, correction.value)
-        location = _result(prior_mean + delta_mean, mean, projected, correction, status=status)
+        location = _result(
+            prior_mean + delta_mean,
+            mean,
+            projected,
+            correction,
+            status=status,
+            nan_derivatives=True,
+        )
         return _replace(model, operator=covariance, _parameter=location, _form="covariance")
     parameter = model._parameter_result()
     update = apply(backproject, y)
@@ -135,11 +143,59 @@ def _condition_noisy(model: Gaussian, observation, y, noise, noise_precision, pr
     else:
         prior, correction = model._compute((apply(precision, parameter.value), update))
     prior_value, correction_value = _align_outputs(prior.value, correction.value)
-    linear = _result(prior_value + correction_value, parameter, prior, correction, status=status)
-    operator = _positive_operator(posterior)
-    if status is not None:
-        operator = guard_operator(operator, status, origin="Gaussian conditioning")
+    linear = _result(
+        prior_value + correction_value,
+        parameter,
+        prior,
+        correction,
+        status=status,
+        nan_derivatives=True,
+    )
+    operator = _guarded(_positive_operator(posterior), status)
     return _replace(model, operator=operator, _parameter=linear, _form="canonical")
+
+
+def _guarded(operator, status):
+    if status is None:
+        return operator
+    return guard_operator(operator, status, origin="Gaussian conditioning")
+
+
+def _precision_resolution(model: Gaussian, posterior, gain):
+    """Refuse a posterior precision Σ⁻¹ + Hᴴ W H that cannot hold the prior it adds to.
+
+    Eliminating the other coordinates from the posterior precision leaves 1 / sᵢ² for
+    coordinate i, where sᵢ² is its posterior variance. Its diagonal entry holds the
+    observed precision dᵢ = (Hᴴ W H)ᵢᵢ and is rounded on that scale. That rounding alone
+    moves 1 / sᵢ² by about ε dᵢ, which changes the variance by ε dᵢ sᵢ² relative to
+    itself. A precise observation of a combination that the prior leaves uncertain makes
+    this large: for a unit prior and H = [1, 1], noise 1e-18 gives d = 1e18, while the
+    variance 2 of x₁ − x₂ is the prior's and keeps each sᵢ² near 1/2.
+
+    The variance is computed by a plan of its own, so a later query may still use the
+    rounded precision. A variance that rounding has decided is about 1 / (ε dᵢ) itself,
+    so this check refuses it as well. Accept the posterior when half of the digits survive.
+
+    The check reads dᵢ and sᵢ² exactly, whatever estimator the law uses for its own
+    queries. A stored H is weighted before it is squared, so dᵢ sᵢ² then does not depend
+    on the scale of the coordinates. Without a plan for both within the law's limits, as
+    for an operator known only by its action, the posterior is not checked: return None.
+    """
+    queries = (diagonal(inv(_positive_operator(posterior))), diagonal(gain))
+    try:
+        answers = execute_results(
+            queries,
+            rules=model._rules,
+            limits=model.limits,
+            verify_residuals=model.verify_residuals,
+        )
+    except PlanningError:
+        return None
+    spread, observed = (kernels.abs(kernels.real(stop_gradient(part.value))) for part in answers)
+    unit = _unit(spread)
+    error = unit * _worst(observed * spread)
+    status = kernels.where(error <= sqrt(unit), int(Status.OK), int(Status.UNRESOLVED))
+    return kernels.astype(status, dtype=np.int32)
 
 
 def _condition_coordinates(
