@@ -37,7 +37,15 @@ from ..operators import (
 )
 from ..operators.helpers import weight_value
 from ..properties import assume, positive_definite, positive_semidefinite
-from ..queries import apply, dense_entries, diagonal, solve, sqrt_factor, working_precision
+from ..queries import (
+    apply,
+    dense_entries,
+    diagonal,
+    real_dtype,
+    solve,
+    sqrt_factor,
+    working_precision,
+)
 from ..result import Diagnostics, Result, Status
 from ..rules import forms, infer
 from ._common import (
@@ -395,6 +403,8 @@ def _precision_root_lengths(state, covariance, scale=1):
     Direct sums concatenate these vectors and tensor products multiply them
     on the product grid. Only the individual roots need to fit the budget.
     """
+    if not covariance.shape[0]:
+        return _result(kernels.zeros((0,), dtype=real_dtype(covariance), like=state._parameter))
     if isinstance(covariance, Sum) and len(covariance.terms) == 1:
         weight = weight_value(covariance.weights[0], working_precision(covariance))
         return _precision_root_lengths(state, covariance.terms[0], scale * stop_gradient(weight))

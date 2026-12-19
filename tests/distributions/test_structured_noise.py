@@ -122,3 +122,38 @@ def test_scaled_noise(structure, phase):
             assert result.ok
             np.testing.assert_allclose(result.value, [1.1 / 2.21, 0])
             assert not mean(-2 / phase).ok
+
+
+@pytest.mark.parametrize("backend", ["numpy", "jax", "jit"])
+@pytest.mark.parametrize("structure", ["dense", "block", "kron", "identity", "diagonal", "scaled"])
+def test_empty_noise(structure, backend):
+    xp = np if backend == "numpy" else jnp
+
+    def moments(empty):
+        zero = stx.dense(empty)
+        pair = stx.dense(2 * xp.eye(2))
+        noise = {
+            "dense": zero,
+            "block": stx.block_diag(pair, zero),
+            "kron": stx.kron(pair, zero),
+            "identity": stx.identity(0, dtype=empty.dtype),
+            "diagonal": stx.diag(empty.reshape(0)),
+            "scaled": zero * 2,
+        }[structure]
+        size = noise.shape[0]
+        law = Gaussian.from_low_rank(xp.eye(2, 1))
+        posterior = law.condition(
+            stx.dense(xp.ones((size, 2))),
+            xp.ones(size),
+            noise=stx.assume(noise, stx.positive_definite),
+        )
+        return posterior.mean.results(), posterior.variance.results()
+
+    with stx.use_backend("numpy" if backend == "numpy" else "jax"):
+        run = jax.jit(moments) if backend == "jit" else moments
+        mean, variance = run(xp.zeros((0, 0)))
+    assert mean.status == variance.status == stx.Status.OK
+    # Only the direct sum retains observations, each with precision 1/2.
+    gain = 0.5 if structure == "block" else 0.0
+    np.testing.assert_allclose(mean.value, [gain, 0])
+    np.testing.assert_allclose(variance.value, [1 - gain, 0])
