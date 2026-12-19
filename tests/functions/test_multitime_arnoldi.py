@@ -7,6 +7,7 @@ import jax.numpy as jnp
 import numpy as np
 import pytest
 import scipy.linalg as la
+from support.arrays import to_host_array
 
 import structax as stx
 from structax.functions.matrix_functions import exp_action
@@ -47,6 +48,22 @@ def test_time_order(dtype, verify):
         expected = _reference(a, b, 0 if i < len(times) else 3, times[i % len(times)])
         for part in (np.real, np.imag):
             np.testing.assert_allclose(part(result.value), part(expected), atol=tol, rtol=tol)
+
+
+def test_independent_columns(backend):
+    a = stx.dense(backend.array(np.array([[0.0, 1.0], [0.0, 0.0]])))
+    b = backend.array(np.eye(2))
+    queries = exp_action(a, b, times=(1.0,), steps=1)
+    queries += stx.phi_action(a, b, 2, times=(0.0, 1.0), steps=1)
+    exponential, zero, phi = stx.results(queries, limits=LIMITS)
+    np.testing.assert_array_equal(to_host_array(zero.unwrap()), np.eye(2) / 2)
+    for result, factor in ((exponential, 1.0), (phi, 0.5)):
+        np.testing.assert_array_equal(
+            to_host_array(result.status), [stx.Status.OK, stx.Status.NOT_CONVERGED]
+        )
+        values = to_host_array(result.value)
+        np.testing.assert_array_equal(values[:, 0], [factor, 0.0])
+        assert np.isnan(values[:, 1]).all()
 
 
 def test_priced_sharing():

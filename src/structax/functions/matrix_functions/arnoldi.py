@@ -83,6 +83,16 @@ def exp_action(operator, vector, *, times, steps=None, method=None):
     the basis fixed, including at breakdown. Zero time uses the exact identity.
     For width m and order k the projected exponential has size m+k. Only
     the basis and compression are retained for derivatives across times.
+
+    Examples:
+        >>> from structax.functions.matrix_functions import exp_action
+        >>> a = stx.dense(np.array([[0., 1.], [0., 0.]]))
+        >>> b = np.array([0., 1.])
+        >>> queries = exp_action(a, b, times=(2., 0.), steps=2)
+        >>> queries += stx.phi_action(a, b, 1, times=(2.,), steps=2)
+        >>> with stx.use_backend("numpy"):
+        ...     values = stx.compute(queries)
+        >>> np.testing.assert_allclose(values, [[2., 1.], [0., 1.], [1., 1.]])
     """
     return _timed_actions(operator, vector, 0, times=times, steps=steps, method=method)
 
@@ -126,7 +136,9 @@ def _basis(operand, vector, steps):
     rows = kernels.arange(vector, n=n)
     fallback = kernels.astype(kernels.eq(rows, 0), dtype=vector.dtype)
     start = kernels.where(nonzero, vector, fallback)
-    q, h, tail, present = ask(krylov_projection(operand, start, method=Arnoldi(), steps=steps))
+    projection = ask(krylov_projection(operand, start, method=Arnoldi(), steps=steps))
+    assert isinstance(projection, tuple)
+    q, h, tail, present = projection
     valid = finite & kernels.all(kernels.isfinite(h)) & kernels.all(kernels.isfinite(q))
     # Keep invalid data out of Schur and the small exponential.
     q = kernels.where(valid & nonzero, q, 0)
