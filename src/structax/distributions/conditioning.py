@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass, replace
+from functools import reduce
 from math import sqrt
 from typing import TYPE_CHECKING, Any
 
@@ -11,13 +12,17 @@ import numpy as np
 from .. import kernels
 from .._domain import stop_gradient
 from ..algebra import einsum
+from ..api import results as execute_results
 from ..backends import backend_of, canonical_dtype
 from ..checks import column_norm, relation_tolerance
+from ..errors import PlanningError
 from ..operators import (
+    BlockDiagonal,
     Dense,
     Diagonal,
     Factored,
     Inverse,
+    Kronecker,
     Operator,
     Zero,
     dense,
@@ -31,7 +36,7 @@ from ..operators import (
 from ..properties import assume, positive_definite, positive_semidefinite
 from ..queries import apply, dense_entries, diagonal, solve, sqrt_factor, working_precision
 from ..result import Diagnostics, Result, Status
-from ..rules import forms
+from ..rules import forms, infer
 from ._common import (
     _adjoint,
     _align_outputs,
@@ -54,7 +59,7 @@ from ._support import (
     row_lengths,
     underflow_bound,
 )
-from .geometry import _geometry_root
+from .geometry import _geometry_root, _positive_root
 
 if TYPE_CHECKING:
     from ..queries import Apply
@@ -103,7 +108,11 @@ def _condition_noisy(model: Gaussian, observation, y, noise, noise_precision, pr
         status = prior_status if status is None else kernels.maximum(status, prior_status)
     backproject = observation.H @ weight
     precision = model._precision
-    posterior = precision + backproject @ observation
+    gain = backproject @ observation
+    posterior = precision + gain
+    resolution = _precision_resolution(model, posterior, gain)
+    if resolution is not None:
+        status = resolution if status is None else kernels.maximum(status, resolution)
     saved = model.operator if isinstance(model.operator, Factored) else None
     source = saved.factorization if saved is not None else model.operator
     root_parts = forms.sqrt_factor.parts(source) if model._form == "covariance" else None
@@ -112,17 +121,22 @@ def _condition_noisy(model: Gaussian, observation, y, noise, noise_precision, pr
         projected = model._compute(apply(observation, mean.value))
         observed, predicted = _align_outputs(y, projected.value)
         residual = observed - predicted
-        # Keep the noise precision in the defining expression, including at masked zeros.
-        covariance = _positive_operator(inv(posterior))
         if saved is not None:
             status = saved.status if status is None else kernels.maximum(status, saved.status)
-        if status is not None:
-            covariance = guard_operator(covariance, status, origin="Gaussian conditioning")
+        # Keep the noise precision in the defining expression, including at masked zeros.
+        covariance = _guarded(_positive_operator(inv(posterior)), status)
         equation = "ij,j->i" if residual.ndim == 1 else "ij,jk->i|k"
         rhs = einsum(equation, backproject, residual)
         correction = model._compute(solve(posterior, rhs))
         prior_mean, delta_mean = _align_outputs(mean.value, correction.value)
-        location = _result(prior_mean + delta_mean, mean, projected, correction, status=status)
+        location = _result(
+            prior_mean + delta_mean,
+            mean,
+            projected,
+            correction,
+            status=status,
+            nan_derivatives=True,
+        )
         return _replace(model, operator=covariance, _parameter=location, _form="covariance")
     parameter = model._parameter_result()
     update = apply(backproject, y)
@@ -132,11 +146,59 @@ def _condition_noisy(model: Gaussian, observation, y, noise, noise_precision, pr
     else:
         prior, correction = model._compute((apply(precision, parameter.value), update))
     prior_value, correction_value = _align_outputs(prior.value, correction.value)
-    linear = _result(prior_value + correction_value, parameter, prior, correction, status=status)
-    operator = _positive_operator(posterior)
-    if status is not None:
-        operator = guard_operator(operator, status, origin="Gaussian conditioning")
+    linear = _result(
+        prior_value + correction_value,
+        parameter,
+        prior,
+        correction,
+        status=status,
+        nan_derivatives=True,
+    )
+    operator = _guarded(_positive_operator(posterior), status)
     return _replace(model, operator=operator, _parameter=linear, _form="canonical")
+
+
+def _guarded(operator, status):
+    if status is None:
+        return operator
+    return guard_operator(operator, status, origin="Gaussian conditioning")
+
+
+def _precision_resolution(model: Gaussian, posterior, gain):
+    """Refuse a posterior precision Σ⁻¹ + Hᴴ W H that cannot hold the prior it adds to.
+
+    Eliminating the other coordinates from the posterior precision leaves 1 / sᵢ² for
+    coordinate i, where sᵢ² is its posterior variance. Its diagonal entry holds the
+    observed precision dᵢ = (Hᴴ W H)ᵢᵢ and is rounded on that scale. That rounding alone
+    moves 1 / sᵢ² by about ε dᵢ, which changes the variance by ε dᵢ sᵢ² relative to
+    itself. A precise observation of a combination that the prior leaves uncertain makes
+    this large: for a unit prior and H = [1, 1], noise 1e-18 gives d = 1e18, while the
+    variance 2 of x₁ − x₂ is the prior's and keeps each sᵢ² near 1/2.
+
+    The variance is computed by a plan of its own, so a later query may still use the
+    rounded precision. A variance that rounding has decided is about 1 / (ε dᵢ) itself,
+    so this check refuses it as well. Accept the posterior when half of the digits survive.
+
+    The check reads dᵢ and sᵢ² exactly, whatever estimator the law uses for its own
+    queries. A stored H is weighted before it is squared, so dᵢ sᵢ² then does not depend
+    on the scale of the coordinates. Without a plan for both within the law's limits, as
+    for an operator known only by its action, the posterior is not checked: return None.
+    """
+    queries = (diagonal(inv(_positive_operator(posterior))), diagonal(gain))
+    try:
+        answers = execute_results(
+            queries,
+            rules=model._rules,
+            limits=model.limits,
+            verify_residuals=model.verify_residuals,
+        )
+    except PlanningError:
+        return None
+    spread, observed = (kernels.abs(kernels.real(stop_gradient(part.value))) for part in answers)
+    unit = _unit(spread)
+    error = unit * _worst(observed * spread)
+    status = kernels.where(error <= sqrt(unit), int(Status.OK), int(Status.UNRESOLVED))
+    return kernels.astype(status, dtype=np.int32)
 
 
 def _condition_coordinates(
@@ -294,17 +356,15 @@ class _Weighting:
         return max(_unit(like), coarsest_unit(self.covariance))
 
     def deviations(self, state):
-        """Row lengths of a precision root for the observation error bounds."""
-        # For dense covariance R, use the lengths of the rows of L⁻ᴴ directly
-        # (R = L Lᴴ). These are error scales, not requested entries of R⁻¹.
-        budget = state.limits.max_dense_entries
-        if isinstance(self.covariance, Dense) and (
-            budget is None or self.covariance.shape[0] ** 2 <= budget
-        ):
-            root = state._compute(sqrt_factor(self.operator))
-            return column_norm(_adjoint(stop_gradient(root.value))), root
+        """Row norms of a precision root, respecting the law's formation limits."""
+        if self.covariance is not None:
+            try:
+                return _precision_root_lengths(state, self.covariance, self.operator)
+            except PlanningError:
+                # A selected diagonal can still fit when the root cannot be formed.
+                pass
         levels = state._compute(diagonal(self.operator))
-        return kernels.sqrt(kernels.real(stop_gradient(levels.value))), levels
+        return replace(levels, value=kernels.sqrt(kernels.real(stop_gradient(levels.value))))
 
     def terms(self, compute, vectors):
         """W x, and the two nonnegative arrays whose inner products bound the rounding."""
@@ -321,6 +381,45 @@ class _Weighting:
             kernels.concatenate((solved, size)),
             kernels.concatenate((perturbed, solved)),
         )
+
+
+def _precision_root_lengths(state, covariance, precision):
+    """For R = L Lᴴ, the observation error scales are row lengths of L⁻ᴴ.
+
+    Direct sums concatenate these vectors and tensor products multiply them
+    on the product grid. Only the individual roots need to fit the budget.
+    """
+    if isinstance(covariance, Diagonal):
+        return _positive_root(stop_gradient(covariance.values), inverse=True)
+    if isinstance(covariance, (BlockDiagonal, Kronecker)):
+        if isinstance(covariance, BlockDiagonal):
+            parts = covariance.blocks
+        else:
+            parts = covariance.factors
+        lengths = []
+        for part in parts:
+            if (
+                isinstance(covariance, Kronecker)
+                and part.shape[0]
+                and positive_definite not in infer(part, state._rules)
+            ):
+                # A positive tensor product can have factors with opposite
+                # signs or phases. Each phase equals that of its first pivot.
+                pivot = stop_gradient(state._compute(diagonal(part)).value[0])
+                magnitude = kernels.abs(pivot)
+                phase = kernels.conj(pivot) / kernels.where(magnitude > 0, magnitude, 1)
+                part = part * phase
+            axis = _Weighting(inv(_positive_operator(part)), part)
+            lengths.append(axis.deviations(state))
+        values = tuple(item.value for item in lengths)
+        vector = (
+            kernels.concatenate(values)
+            if isinstance(covariance, BlockDiagonal)
+            else reduce(kernels.kron, values)
+        )
+        return _result(vector, *lengths)
+    root = state._compute(sqrt_factor(precision))
+    return replace(root, value=column_norm(_adjoint(stop_gradient(root.value))))
 
 
 def _posterior_resolution(
@@ -365,7 +464,8 @@ def _posterior_resolution(
     weighted, size, reach = weighting.terms(compute, misfit)
     _, image_size, image_reach = weighting.terms(compute, image)
     _, _, residual_reach = weighting.terms(compute, residual)
-    deviations, levels = weighting.deviations(state)
+    levels = weighting.deviations(state)
+    deviations = levels.value
     weight_unit = weighting.unit(image)
     tolerance = sqrt(max(unit, weight_unit))
 

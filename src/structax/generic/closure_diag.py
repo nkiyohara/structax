@@ -501,7 +501,16 @@ def _sandwich_stored(a):
     return None
 
 
-def _sandwich_hadamard(left, right):
+def _sandwich_hadamard(left, right, weights=None):
+    """X ∘ Yᵀ for diag(X D Y), from `left` = X and `right` = Yᵀ, and whether it holds d.
+
+    Pass the weights d only for a Gram sandwich X = Yᴴ. Stored factors then take them
+    into Y before the entrywise product: an entry |Yₖᵢ| dₖ is the geometric mean of dₖ
+    and the term |Yₖᵢ|² dₖ, so it is representable whenever both are, while Hᴴ W H with
+    H = 2⁻⁵⁵⁰ and W = 2⁶¹⁰ has the diagonal 2⁻⁴⁹⁰ and H ∘ H is 2⁻¹¹⁰⁰. Other factors
+    may have reciprocal scales instead, as in m J diag(1/m, 0) J / m, whose weighted
+    J / m is 2⁻¹¹⁰⁰ for m = 2⁵⁵⁰. There X ∘ Yᵀ comes first.
+    """
     left, right = _sandwich_axes(left), _sandwich_axes(right)
     if (
         isinstance(left, Kronecker)
@@ -509,11 +518,14 @@ def _sandwich_hadamard(left, right):
         and len(left.factors) == len(right.factors)
         and all(x.shape == y.shape for x, y in zip(left.factors, right.factors, strict=True))
     ):
-        return kron(
-            *(_sandwich_hadamard(x, y) for x, y in zip(left.factors, right.factors, strict=True))
-        )
+        factors = zip(left.factors, right.factors, strict=True)
+        return kron(*(_sandwich_hadamard(x, y)[0] for x, y in factors)), False
     x, y = _sandwich_stored(left), _sandwich_stored(right)
-    return dense(x * y) if x is not None and y is not None else multiply(left, right)
+    if x is None or y is None:
+        return multiply(left, right), False
+    if weights is None:
+        return dense(x * y), False
+    return dense(x * (y * weights)), True
 
 
 def _main_square_product(query):
@@ -599,9 +611,16 @@ def _checked_product(query):
         right = reduce(matmul, factors[middle_index + 1 :])
         weights = ask(apply(middle, kernels.ones((middle.shape[0],), dtype=dtype)))
     if _main_square_product(query):
-        if weights is None:
+        # Check sharing on the original factors. A guarded solve may have
+        # replaced two views of the same input with distinct dense results.
+        original = query.operator.factors
+        gram = middle_index is not None and factored_forms.adjoint_pair(
+            reduce(matmul, original[:middle_index]), reduce(matmul, original[middle_index + 1 :])
+        )
+        product, held = _sandwich_hadamard(left, right.T, weights if gram else None)
+        if held or weights is None:
             weights = kernels.ones((left.shape[1],), dtype=dtype)
-        return ask(apply(_sandwich_hadamard(left, right.T), weights))
+        return ask(apply(product, weights))
 
     x = cast(Value, ask(dense_entries(left)))[row : row + count]
     y = kernels.transpose(cast(Value, ask(dense_entries(right)))[:, col : col + count])
