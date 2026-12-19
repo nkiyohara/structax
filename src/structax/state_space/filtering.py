@@ -10,7 +10,7 @@ from .._domain import adjoint as _adjoint
 from ..backends import array_dtype, register_kinds
 from ..families.lti_state_space.algorithms import time_scan
 from ..fields import PyTreeNode
-from ._numerics import Observations, _eye, _mv, _pd, _result, variance_status
+from ._numerics import Observations, _eye, _mv, _pd, _result, observed_count, variance_status
 from .parallel import parallel_filter
 
 
@@ -111,7 +111,8 @@ def filter_observations(
         status = variance_status(status, covariances)
         if return_predictions:
             status = variance_status(status, predicted_cov)
-    likelihood = -scale * (xp.sum(terms) + xp.sum(mask) * logbase)
+    total = xp.sum(terms)
+    likelihood = -scale * (total + observed_count(mask, total) * logbase)
     return _result(
         FilteringState(filtered, covariances, likelihood, predicted_mean, predicted_cov), status
     )

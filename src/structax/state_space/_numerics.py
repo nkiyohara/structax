@@ -37,6 +37,16 @@ def _eye(a):
     return eye_like(a.shape[-1], a)
 
 
+def observed_count(mask, like):
+    """The number of observed coordinates, in the real dtype of `like`.
+
+    An integer count would widen a float32 likelihood in NumPy, and PyTorch
+    would round its product with a Python constant to the default dtype.
+    """
+    xp = array_namespace(like)
+    return xp.sum(xp.astype(mask, like.dtype))
+
+
 def _field_array(xp, value, like):
     value = native_backend_of(like).asarray(value, like=like)
     if array_dtype(value).kind == "c" and array_dtype(like).kind != "c":

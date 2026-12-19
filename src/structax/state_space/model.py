@@ -323,6 +323,12 @@ class LinearGaussianStateSpace(PyTreeNode):
             xp.where(good, intervals, 1),
         )
         status = xp.maximum(status, step_status)
+        # The placeholders above carry no derivative to a rejected drift,
+        # diffusion or time. Connect those inputs to the sampled dynamics, so
+        # a failed discretization never reports a finite derivative.
+        valid = status == 0
+        sources = tuple(a for a in (drift, diffusion, grid) if array_dtype(a).kind in "fc")
+        f, q = (guard_derivatives(a, valid, sources) for a in (f, q))
         model = cls(
             f,
             q,
@@ -336,6 +342,12 @@ class LinearGaussianStateSpace(PyTreeNode):
             rules=rules,
             cross_covariance=cross_covariance,
         )
+        # A single time has no intervals, so F and Q are empty and no cotangent
+        # reaches them. Every query reads the never-empty prior, so it carries
+        # the same connection.
+        for name in ("initial_mean", "initial_covariance"):
+            prior = guard_derivatives(getattr(model, name), valid, sources)
+            object.__setattr__(model, name, prior)
         status = xp.astype(xp.maximum(model._time_status, status), xp.int32)
         object.__setattr__(model, "_time_status", status)
         return Result(model, status, Diagnostics())
