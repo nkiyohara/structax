@@ -21,7 +21,7 @@ from ...rules.forwarding import as_original
 from ..spectral.queries import KrylovProjection
 from ._common import Array, _columns, _length
 from .derivatives import matrix_function_pullback, matrix_function_tangent
-from .scalar import _factorial_inverse, _map_nodes, matrix_function
+from .scalar import _factorial_inverse, _map_nodes, coshm, cosm, matrix_function, sinhm, sinm
 from .schur_parlett import atomic_blocks, cluster_labels, hermite, parlett, reorder
 from .taylor import phi_action as _taylor_phi_action
 
@@ -36,18 +36,41 @@ class _TimedPhi:
     time: float
     order: int
 
-    def action(self, h, rhs):
+    def _augmented(self, h, rhs):
         # The last column of exp([[tH, rhs e₁ᵀ], [0, J]]) gives φ_k(tH) rhs.
         # J has ones on its superdiagonal. Only H is scaled by t.
         m, k = int(h.shape[0]), self.order
         if not k:
-            return matrix_exponential(h * self.time) @ rhs
+            return h * self.time
         eye = kernels.eye(n=k, dtype=h.dtype)
         top = kernels.concatenate((h * self.time, rhs[:, None] * eye[:1]), axis=1)
         bottom = kernels.concatenate(
             (kernels.zeros((k, m + 1), dtype=h.dtype, like=h), eye[:, :-1]), axis=1
         )
-        return matrix_exponential(kernels.concatenate((top, bottom)))[:m, -1]
+        return kernels.concatenate((top, bottom))
+
+    def action(self, h, rhs):
+        f = matrix_exponential(self._augmented(h, rhs))
+        return f[: h.shape[0], -1] if self.order else f @ rhs
+
+    def checked_action(self, h, unit, scale):
+        """Check the projected exponential independently of Krylov convergence."""
+        matrix = self._augmented(h, unit)
+        # Once roundoff in a product of two such matrices reaches unit
+        # scale, cancellation can erase the dynamics even in a full basis.
+        limit = checks.relation_tolerance(matrix.shape[0], h.dtype) ** -0.5
+        safe = _length(matrix) <= limit
+        matrix = kernels.where(safe, matrix, 0)
+        column = -1 if self.order else 0
+        direct = matrix_exponential(matrix)[:, column]
+        # A half-step can repeat the very same scaling and squaring. Thirds
+        # change the scaled argument, including the augmentation for φ.
+        third = matrix_exponential(matrix / 3)
+        repeated = third @ (third @ third[:, column])
+        m = h.shape[0]
+        weights = scale * direct[:m]
+        discrepancy = _length(weights - scale * repeated[:m])
+        return weights, discrepancy, safe
 
     def __call__(self, nodes):
         # Scalar callback for the matrix-function descriptor.
@@ -84,8 +107,10 @@ def exp_action(operator, vector, *, times, steps=None, method=None):
     Times are static real scalars. Nonfinite times fail individually. AD holds
     the basis fixed, including at breakdown. Zero time uses the exact identity.
     Primal convergence alone does not certify derivative convergence.
-    For width m and order k the projected exponential has size m+k. Only
-    the basis, compression and diagonal scaling are retained for derivatives.
+    For width m and order k the projected exponential has size m+k. Even
+    at full width, an unsafe scale or disagreement with three shorter
+    steps can prevent convergence. Only the basis, compression and diagonal
+    scaling are retained for derivatives.
 
     Examples:
         >>> from structax.functions.matrix_functions import exp_action
@@ -170,7 +195,11 @@ def _balance(h, links, time):
     shifts = kernels.where(large & (scaled > 0) & (scaled < 1), exponent - 1, 0)
     powers = kernels.pad(kernels.prefix_sum(shifts), before=1)
     powers = kernels.maximum(powers, int(np.finfo(links.dtype).minexp))
-    return kernels.ldexp(kernels.ones(links.shape, dtype=links.dtype), powers)
+    proposal = kernels.ldexp(kernels.ones(links.shape, dtype=links.dtype), powers)
+    # Small subdiagonal entries alone need not imply a useful similarity.
+    # Accept it only if the Frobenius norm does not increase.
+    norm = _length(h * (proposal[None, :] / proposal[:, None]))
+    return kernels.where(kernels.isfinite(norm) & (norm <= _length(h)), proposal, 1)
 
 
 def _cutoff_error(operand, h, links, magnitude, time, order):
@@ -275,10 +304,11 @@ def apply_function_arnoldi(a: AppliedFunction, vector: Array, method: ArnoldiFun
         if timed is not None:
             unit = kernels.eye(n=steps, dtype=dtype)[:, 0]
             hold(f"scale_{i}", scale)
-            weights = scale * timed.action(balanced, unit)
+            weights, discrepancy, safe = timed.checked_action(balanced, unit, scale)
             defined = kernels.isfinite(kernels.constant(value=timed.time, dtype=magnitude.dtype))
             if steps > 1 and steps < n:
-                prior = scale[:-1] * timed.action(balanced[:-1, :-1], unit[:-1])
+                prior_h = kernels.where(safe, balanced[:-1, :-1], 0)
+                prior = scale[:-1] * timed.action(prior_h, unit[:-1])
                 error = magnitude * _length(weights - kernels.pad(prior, after=1))
         else:
             f, nodes, mapped, labels, present, defined = _function(a, balanced, size)
@@ -303,12 +333,28 @@ def apply_function_arnoldi(a: AppliedFunction, vector: Array, method: ArnoldiFun
         if timed is not None:
             at_zero = invariant & kernels.all(kernels.eq(h, 0))
             image = kernels.where(at_zero, columns[:, i] * _factorial_inverse(timed.order), image)
-        if 1 < steps < n and (timed is not None or a.function.name == "expm"):
-            order = timed.order if timed is not None else 0
-            bound = _cutoff_error(a.operand, h, links, magnitude, time, order)
+            discrepancy = kernels.where(at_zero, 0, discrepancy)
+        if 1 < steps < n:
+            # Sine and cosine (ordinary and hyperbolic) combine exponentials
+            # with unit total absolute coefficient. Other functions need
+            # their own bound before we can accept an unresolved small link.
+            bound = unavailable
+            if (
+                timed is not None
+                or a.function.name == "expm"
+                or a.function in (cosm, sinm, coshm, sinhm)
+            ):
+                order = timed.order if timed is not None else 0
+                bound = _cutoff_error(a.operand, h, links, magnitude, time, order)
             error = kernels.where(small & (links[-1] > 0), kernels.maximum(error, bound), error)
         error = kernels.where(invariant, 0, kernels.maximum(error, residual))
-        passed = error <= iteration_tolerance(method, dtype) * _length(image)
+        if timed is not None:
+            error = kernels.where(
+                safe, kernels.maximum(error, magnitude * discrepancy), unavailable
+            )
+        norm = _length(image)
+        passed = kernels.isfinite(norm) & kernels.isfinite(error)
+        passed &= error <= iteration_tolerance(method, dtype) * norm
         values.append(as_original(image, dtype)[:, None])
         passes.append(passed[None])
         domains.append((valid & defined & kernels.all(kernels.isfinite(image)))[None])

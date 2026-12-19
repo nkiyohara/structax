@@ -234,12 +234,96 @@ def test_delayed_amplification(backend, n, full):
     queries += stx.phi_action(a, rhs, 2, times=times, steps=steps)
     results = stx.results(queries, limits=LIMITS)
     for result, (k, time) in zip(results, [(0, 1.0), (0, 0.5), (2, 1.0), (2, 0.5)], strict=True):
-        if full and result.ok:
+        if full:
+            assert result.ok
             expected = scale * _reference(balanced, b, k, time)
             np.testing.assert_allclose(to_host_array(result.value), expected, rtol=1e-12)
         else:
             assert result.status == stx.Status.NOT_CONVERGED
             assert np.isnan(to_host_array(result.value)).all()
+
+
+@pytest.mark.parametrize(
+    "function", [stx.cosm, stx.sinm, stx.coshm, stx.sinhm, stx.sqrtm, stx.logm]
+)
+def test_generic_delayed_amplification(function):
+    with stx.use_backend("numpy"):
+        matrix = np.array([[1.0, 0, 1e19], [1e-18, 0, 0], [0, 1.0, 0]])
+        if function not in (stx.cosm, stx.sinm):
+            matrix += 20 * np.eye(3)
+        query = stx.apply(
+            function(stx.dense(matrix)), np.eye(3)[:, 0], method=stx.ArnoldiFunction(2)
+        )
+        result = stx.results(query, limits=LIMITS)
+        assert result.status == stx.Status.NOT_CONVERGED
+        assert np.isnan(result.value).all()
+
+
+@pytest.mark.parametrize("function", [stx.cosm, stx.sinm, stx.coshm, stx.sinhm])
+def test_bounded_small_link(function):
+    # With no large return entry the exponential bound permits this projection.
+    with stx.use_backend("numpy"):
+        matrix = np.array([[2.0, 0, 0], [1e-18, 1, 0], [0, 1, 3]])
+        b = np.eye(3)[:, 0]
+        query = stx.apply(function(stx.dense(matrix)), b, method=stx.ArnoldiFunction(2))
+        result = stx.results(query, limits=LIMITS)
+        expected = getattr(la, function.name)(matrix) @ b
+        np.testing.assert_allclose(result.unwrap(), expected, atol=1e-14, rtol=1e-13)
+
+
+def _ill_conditioned(r):
+    return np.array([[0, r, 0], [1 / r, 0, 0], [0, 0, -0.5]]), np.array([1.0, 0.3, 1.0])
+
+
+def _timed_query(a, b, order, times):
+    if order:
+        return stx.phi_action(stx.dense(a), b, order, times=times, steps=3)
+    return exp_action(stx.dense(a), b, times=times, steps=3)
+
+
+@pytest.mark.parametrize("r", [1e8, 1e9])
+@pytest.mark.parametrize("order", [0, 1, 2])
+def test_projected_growth(backend, r, order):
+    matrix, b = _ill_conditioned(r)
+    a, rhs = backend.array(matrix), backend.array(b)
+    long, short = stx.results(_timed_query(a, rhs, order, (1.0, 1 / r)), limits=LIMITS)
+    assert long.status == stx.Status.NOT_CONVERGED
+    assert np.isnan(to_host_array(long.value)).all()
+    expected = _reference(matrix, b, order, 1 / r)
+    np.testing.assert_allclose(to_host_array(short.unwrap()), expected, rtol=1e-12)
+
+
+def test_projected_growth_norm_overflow():
+    # Each output entry fits in float64, but the Euclidean norm does not.
+    with stx.use_backend("numpy"), np.errstate(over="ignore"):
+        a = stx.dense(np.eye(2) / 2)
+        query = exp_action(a, np.full(2, 8e307), times=(1.0,), steps=2)
+        (result,) = stx.results(query, limits=LIMITS)
+        assert result.status == stx.Status.NOT_CONVERGED
+        assert np.isnan(result.value).all()
+
+
+@pytest.mark.parametrize("order", [0, 1, 2])
+def test_projected_growth_jax_gradients(order):
+    def loss(x, y):
+        return stx.compute(_timed_query(x, y, order, (1.0,))[0], limits=LIMITS).sum()
+
+    matrices, vectors = zip(*(_ill_conditioned(r) for r in (1e8, 1e9)), strict=True)
+    run = jax.jit(jax.vmap(jax.grad(loss, argnums=(0, 1))))
+    for gradient in run(jnp.asarray(matrices), jnp.asarray(vectors)):
+        assert np.isnan(gradient).all()
+
+
+@pytest.mark.torch
+@pytest.mark.parametrize("order", [0, 1, 2])
+def test_projected_growth_torch_gradients(order):
+    torch = pytest.importorskip("torch")
+    with stx.use_backend("torch"):
+        for r in (1e8, 1e9):
+            a, b = (torch.tensor(x, requires_grad=True) for x in _ill_conditioned(r))
+            value = stx.compute(_timed_query(a, b, order, (1.0,))[0], limits=LIMITS)
+            for gradient in torch.autograd.grad(value.sum(), (a, b)):
+                assert torch.isnan(gradient).all()
 
 
 @pytest.mark.parametrize("n", [6, 20])
