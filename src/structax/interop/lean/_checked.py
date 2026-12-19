@@ -35,6 +35,7 @@ from ...serialization.plans import program_fingerprint
 from ._bounds import Diagonal, VerifiedRun, validate
 from ._diagonal import IMPORTS, SolveInputs, solve_slots, solve_source
 from ._guarantees import Claim, Guarantee, TcbTier, describe
+from ._kernel import _all_live
 from ._manifest import BoundObligation, CertificateGap, ProductObligation
 from ._observations import Observations, steps
 from ._product import ProductInputs, Step, product_slots, product_source
@@ -260,6 +261,15 @@ def _bindings(program: Program, primitives: frozenset[str] = _PRIMITIVES):
     return tuple(functions.items())
 
 
+def require_live(program: Program) -> None:
+    """A proof may read only what an output needs, but every call runs each instruction.
+
+    A lowering that reads the whole program refuses dead code itself, as `Graph.close` does.
+    """
+    if not _all_live(program):
+        raise Unsupported("Every instruction of a checked program must feed one of its results")
+
+
 def _result(
     value: np.ndarray | tuple[np.ndarray, ...], status: np.ndarray, diagnostics: Diagnostics
 ) -> Result[Any]:
@@ -370,7 +380,12 @@ class _Proof:
 
 
 def _proof(layout: InputLayout, program: Program, targets: tuple[Target, ...]) -> _Proof:
-    """Project live definitions for proof only. Execution keeps the entire shared program."""
+    """Project live definitions for proof only. Execution keeps the entire shared program.
+
+    Each instruction must feed some result, so one outside every projection serves an
+    output that was not selected.
+    """
+    require_live(program)
     slots = input_slots(layout)
     count = len(layout.tree) if isinstance(layout.tree, tuple) else 1
     if len(program.inputs) != len(slots) or len(program.results) != count:

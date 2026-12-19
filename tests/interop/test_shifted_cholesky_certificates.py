@@ -17,6 +17,7 @@ import numpy as np
 import pytest
 
 import structax as stx
+from structax.backends import by_name
 from structax.errors import Unsupported
 from structax.interop import lean
 from structax.interop.lean import (
@@ -838,6 +839,25 @@ def test_a_malformed_program_is_refused_before_lean(kind, case, unreachable):
     program = PROGRAMS[case](plan._program)
     wrong = replace(plan, _assembled=replace(plan._assembled, program=program))
     with pytest.raises(Unsupported, match="checked program"):
+        lean.check(wrong, lean_root=LEAN)
+
+
+@pytest.mark.parametrize("failing", [True, False], ids=["failing", "benign"])
+@pytest.mark.parametrize("kind", KINDS)
+def test_a_dead_instruction_is_refused_before_lean(kind, failing, unreachable):
+    """No proof reads the program, but each call would run an instruction no result needs."""
+    query = _query(kind, _matrix(kind), _rhs())
+    plan = stx.plan(query)
+    program = plan._program
+    ins = next(i for i in program.body if i.op == "all") if failing else program.body[0]
+    static = (("axis", (5,)),) if failing else ins.static
+    dead = replace(ins, static=static, outputs=tuple(replace(v) for v in ins.outputs))
+    program = replace(program, body=(*program.body, dead))
+    wrong = replace(plan, _assembled=replace(plan._assembled, program=program))
+    if failing:
+        with pytest.raises(np.exceptions.AxisError):
+            _shifted_cholesky.run(program, _planning.separate_inputs(query)[1], by_name("numpy"))
+    with pytest.raises(Unsupported, match="must feed one of its results"):
         lean.check(wrong, lean_root=LEAN)
 
 
