@@ -323,6 +323,11 @@ class LinearGaussianStateSpace(PyTreeNode):
             xp.where(good, intervals, 1),
         )
         status = xp.maximum(status, step_status)
+        # The placeholders above carry no derivative to a rejected drift,
+        # diffusion or time. Connect those inputs to the sampled dynamics, so
+        # a failed discretization never reports a finite derivative.
+        sources = tuple(a for a in (drift, diffusion, grid) if array_dtype(a).kind in "fc")
+        f, q = (guard_derivatives(a, status == 0, sources) for a in (f, q))
         model = cls(
             f,
             q,
