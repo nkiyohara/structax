@@ -180,6 +180,44 @@ def test_dense_inverse_growth(backend, dtype, n, offset, expression):
 
 
 @pytest.mark.parametrize("offset", [-1, 0, 1])
+def test_diagonal_scale_between_inverses(offset):
+    with stx.use_backend("numpy"):
+        inverse = stx.inv(stx.dense(near_singular(np.float64)))
+        scale = stx.diag(np.full(4, 2.0))
+        identity = stx.inv(stx.dense(np.eye(4)))
+        result = stx.results(stx.diagonal(inverse @ scale @ identity, offset))
+        assert int(result.status) == stx.Status.UNRESOLVED
+        assert np.isnan(result.value).all()
+
+
+@pytest.mark.parametrize("offset", [-1, 1])
+def test_shifted_kronecker_preserves_inverse_growth(offset):
+    with stx.use_backend("numpy"):
+        inverse = stx.inv(stx.dense(near_singular(np.float64)))
+        grid = stx.kron(inverse, stx.dense(np.ones((2, 2))))
+        result = stx.results(stx.diagonal(grid, offset))
+        assert int(result.status) == stx.Status.UNRESOLVED
+        assert np.isnan(result.value).all()
+
+
+@pytest.mark.parametrize("stream", [False, True])
+def test_inverse_projected_onto_resolved_subspace(stream):
+    # R is nearly singular along (1, -1), but R (1, 1)ᵀ = 8 (1, 1)ᵀ.
+    with stx.use_backend("numpy"):
+        pair = np.array([[1.0, -1.0], [-1.0, 1.0]])
+        r = 8 * np.eye(2) - (4 - 2.0**-49) * pair
+        inverse = stx.inv(stx.dense(r, stx.positive_definite))
+        h = np.full((2, 2), 1.1)
+        # Independent inputs exercise the product rule even for equal values.
+        q = stx.diagonal(stx.dense(h.T.copy()) @ inverse @ stx.dense(h))
+        limits = stx.Limits(max_dense_entries=0) if stream else stx.Limits(max_column_loops=0)
+        result = stx.results(q, limits=limits)
+        assert result.ok
+        np.testing.assert_allclose(result.value, np.full(2, 2 * 1.1**2 / 8), rtol=1e-14)
+        assert int(stx.results(stx.diagonal(inverse)).status) == stx.Status.UNRESOLVED
+
+
+@pytest.mark.parametrize("offset", [-1, 0, 1])
 @pytest.mark.parametrize("dtype", [np.float32, np.float64])
 def test_dense_inverse_without_column_loops(offset, dtype):
     def build(matrix):

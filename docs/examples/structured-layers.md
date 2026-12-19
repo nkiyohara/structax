@@ -93,7 +93,7 @@ stage               |    flops | stored entries | depth
 factor              |    92295 |          16898 |    68
 logdet(K[0])        |      257 |            215 |    23
 logdet(K[1])        |       33 |             30 |    14
-diagonal(inv(K[0])) | 78106694 |          25356 |   116
+diagonal(inv(K[0])) | 77871492 |          23979 |    34
 checks              |     6025 |           4028 |    28
 log Pr(S) for the five items: -109.42
 expected subset size, the sum of Pr(i ∈ S): 29.88

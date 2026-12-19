@@ -29,7 +29,7 @@ from ..operators import (
     selection,
 )
 from ..properties import assume, positive_definite, positive_semidefinite
-from ..queries import apply, dense_entries, diagonal, solve, working_precision
+from ..queries import apply, dense_entries, diagonal, solve, sqrt_factor, working_precision
 from ..result import Diagnostics, Result, Status
 from ..rules import forms
 from ._common import (
@@ -57,6 +57,7 @@ from ._support import (
 from .geometry import _geometry_root
 
 if TYPE_CHECKING:
+    from ..queries import Apply
     from .gaussian import Gaussian
 
 
@@ -103,8 +104,8 @@ def _condition_noisy(model: Gaussian, observation, y, noise, noise_precision, pr
     backproject = observation.H @ weight
     precision = model._precision
     posterior = precision + backproject @ observation
-    saved = isinstance(model.operator, Factored)
-    source = model.operator.factorization if saved else model.operator
+    saved = model.operator if isinstance(model.operator, Factored) else None
+    source = saved.factorization if saved is not None else model.operator
     root_parts = forms.sqrt_factor.parts(source) if model._form == "covariance" else None
     if root_parts:
         mean = model.mean.results()
@@ -113,12 +114,8 @@ def _condition_noisy(model: Gaussian, observation, y, noise, noise_precision, pr
         residual = observed - predicted
         # Keep the noise precision in the defining expression, including at masked zeros.
         covariance = _positive_operator(inv(posterior))
-        if saved:
-            status = (
-                model.operator.status
-                if status is None
-                else kernels.maximum(status, model.operator.status)
-            )
+        if saved is not None:
+            status = saved.status if status is None else kernels.maximum(status, saved.status)
         if status is not None:
             covariance = guard_operator(covariance, status, origin="Gaussian conditioning")
         equation = "ij,j->i" if residual.ndim == 1 else "ij,jk->i|k"
@@ -296,6 +293,19 @@ class _Weighting:
         # A covariance can be factored in its own precision before it meets the vectors.
         return max(_unit(like), coarsest_unit(self.covariance))
 
+    def deviations(self, state):
+        """Row lengths of a precision root for the observation error bounds."""
+        # For dense covariance R, use the lengths of the rows of L⁻ᴴ directly
+        # (R = L Lᴴ). These are error scales, not requested entries of R⁻¹.
+        budget = state.limits.max_dense_entries
+        if isinstance(self.covariance, Dense) and (
+            budget is None or self.covariance.shape[0] ** 2 <= budget
+        ):
+            root = state._compute(sqrt_factor(self.operator))
+            return column_norm(_adjoint(stop_gradient(root.value))), root
+        levels = state._compute(diagonal(self.operator))
+        return kernels.sqrt(kernels.real(stop_gradient(levels.value))), levels
+
     def terms(self, compute, vectors):
         """W x, and the two nonnegative arrays whose inner products bound the rounding."""
         weighted = compute(apply(self.operator, vectors))
@@ -355,12 +365,11 @@ def _posterior_resolution(
     weighted, size, reach = weighting.terms(compute, misfit)
     _, image_size, image_reach = weighting.terms(compute, image)
     _, _, residual_reach = weighting.terms(compute, residual)
-    levels = compute(diagonal(weighting.operator))
+    deviations, levels = weighting.deviations(state)
     weight_unit = weighting.unit(image)
     tolerance = sqrt(max(unit, weight_unit))
 
     # Rounding errors of different observations have unrelated signs.
-    deviations = kernels.sqrt(kernels.real(stop_gradient(levels.value)))
     moved = column_norm(deviations * image_error)
     displaced = column_norm(deviations[:, None] * residual_error)
     misfit = kernels.real(kernels.sum(kernels.conj(misfit) * weighted.value, axis=0))
@@ -417,7 +426,7 @@ def _center_exact_prior(model: Gaussian, observation, basis, design, prior, rank
     # them, then return to the model's public precision for the rank checks.
     wider = backend_of(prior).accumulation_dtype(dtype, like=prior)
     prior = kernels.astype(prior, dtype=wider)
-    columns = []
+    columns: list[tuple[Any, Any, Any]] = []
     parts = []
     for _ in range(rank):
         norms = kernels.sum(kernels.abs(rows) ** 2, axis=1)
@@ -529,13 +538,13 @@ def _condition_noiseless(model: Gaussian, observation, value, rank):
 
 def _verify_exact(model: Gaussian, observation, updated, target, design, projector, rtol):
     """Verify the posterior mean and free directions against the original observation."""
-    queries = (apply(observation, updated),)
+    queries: tuple[Apply, ...] = (apply(observation, updated),)
     if projector is not None:
         # Evaluate (H L')ᴴ without forming the square projector or L'.
         adjoint = _adjoint(design)
         queries += (apply(projector.H, adjoint),)
     image, *projected = model._compute(queries)
-    parts = (
+    parts: tuple[Result, ...] = (
         image,
         _residual_result(
             image.value,
