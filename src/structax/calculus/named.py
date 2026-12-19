@@ -10,6 +10,7 @@ from ..errors import MissingQueryKey, Unsupported
 from ..ir import ask, hold, measure
 from ..ir.statistics import sample_mean
 from ..ir.trace import current
+from ..kernels import streams
 from ..methods import (
     Hutchinson,
     HutchPP,
@@ -43,11 +44,11 @@ def apply_preconditioner(method, *, columns=False):
     return action
 
 
-def start_vector(a, key, shape):
+def start_vector(a, key, shape, *, tag=streams.KRYLOV):
     """Draw starting vectors in the operator's working precision; require a key."""
     if key is None:
         raise MissingQueryKey("pass key= for the iteration's starting vectors")
-    return kernels.normal(key, shape=shape, dtype=working_precision(a))
+    return kernels.normal(kernels.fold_in(key, tag=tag), shape=shape, dtype=working_precision(a))
 
 
 def ritz_count(k, dimension):
@@ -105,9 +106,9 @@ def operator_product(a: Operator, method: Any) -> Callable[[Array], Array]:
     return lambda vector: ask(apply(a, vector, method=solver))
 
 
-def sign_probes(a, key, count):
+def sign_probes(a, key, count, *, tag=streams.HUTCHINSON):
     """`count` probe vectors of random signs, as the columns of an n × count block."""
-    key = _probe_key(key)
+    key = kernels.fold_in(_probe_key(key), tag=tag)
     return kernels.rademacher(key, shape=(a.shape[1], count), dtype=working_precision(a))
 
 
@@ -136,10 +137,10 @@ def trace_hutchpp(a: Operator, method: HutchPP, key: Array) -> Array:
     count = method.num_probes // 3
     range_key, remainder_key = kernels.split_key(_probe_key(key), count=2)
     action = operator_product(a, method)
-    basis, _ = kernels.qr(action(sign_probes(a, range_key, count)))
+    basis, _ = kernels.qr(action(sign_probes(a, range_key, count, tag=streams.HUTCH_PP)))
     hold("basis", basis)
     exact = kernels.sum(kernels.conj(basis) * action(basis))
-    probes = sign_probes(a, remainder_key, count)
+    probes = sign_probes(a, remainder_key, count, tag=streams.HUTCH_PP)
     residual = probes - basis @ (kernels.conj(basis).T @ probes)
     samples = kernels.sum(kernels.conj(residual) * action(residual), axis=0)
     return exact + sample_mean(samples)
@@ -183,7 +184,7 @@ def exchangeable_sketch(a, method, key):
     # A forbidden coordinate sweep leaves the original randomized method
     # available. Keep the thin sketch strictly narrower than the operator.
     count = min(method.num_probes // 2, max(1, int(a.shape[1]) - 1))
-    probes = sign_probes(a, key, count)
+    probes = sign_probes(a, key, count, tag=streams.EXCHANGEABLE)
     images = operator_product(a, method)(probes)
     basis, triangular = kernels.qr(images)
     hold("basis", basis)

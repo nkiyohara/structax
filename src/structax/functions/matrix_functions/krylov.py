@@ -6,6 +6,7 @@ from ...checks import pivot_tolerance
 from ...errors import Unsupported
 from ...ir import ask, guard, hold, measure, require
 from ...ir.statistics import sample_mean
+from ...kernels import streams
 from ...methods import SLQ, LanczosFunction, iteration_tolerance
 from ...operators import AppliedFunction
 from ...properties import Property, hermitian, invertible, positive_definite, positive_semidefinite
@@ -83,7 +84,7 @@ def trace_function_slq(a: AppliedFunction, method: SLQ, key: Array) -> Array:
         raise Unsupported(
             'SLQ for a matrix-function trace needs solve=None and derivative="quadrature"'
         )
-    probes = sign_probes(a.operand, key, method.num_probes)
+    probes = sign_probes(a.operand, key, method.num_probes, tag=streams.SLQ)
     n = int(a.shape[0])
     if n == 0:
         samples = kernels.sum(probes, axis=0)

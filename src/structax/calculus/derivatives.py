@@ -37,6 +37,7 @@ from ..checks import structure_tolerance
 from ..errors import Unsupported
 from ..fields import array_leaves
 from ..ir import ask, guard, require, verify_promise
+from ..kernels import streams
 from ..methods import SLQ, CirculantEmbedding, HutchPP
 from ..operators import (
     AppliedFunction,
@@ -945,11 +946,11 @@ def sketch_pairs(query, held, cotangent):
     if isinstance(method, HutchPP):
         count = method.num_probes // 3
         _, key = kernels.split_key(query.key, count=2)
-        probes = sign_probes(query.operator, key, count)
+        probes = sign_probes(query.operator, key, count, tag=streams.HUTCH_PP)
         residual = probes - basis @ (kernels.conj(basis).T @ probes)
         return ((cotangent * basis, basis), (cotangent * residual / count, residual))
     count = int(basis.shape[1])
-    probes = sign_probes(query.operator, query.key, count)
+    probes = sign_probes(query.operator, query.key, count, tag=streams.EXCHANGEABLE)
     projectors = held["leave_one_out"]
     average = kernels.sum(projectors / count, axis=0)
     diagonal = isinstance(query, DiagonalEntries)
@@ -1088,7 +1089,7 @@ def slq_variation(query):
     steps = min(method.num_steps, int(fixed.shape[0]))
     if steps == 0:
         return lambda varied: kernels.constant(value=0, dtype="real")
-    probes = sign_probes(fixed, query.key, method.num_probes)
+    probes = sign_probes(fixed, query.key, method.num_probes, tag=streams.SLQ)
 
     def action(operator, vector):
         return operator_product(operator, method)(vector)

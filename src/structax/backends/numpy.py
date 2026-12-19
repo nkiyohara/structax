@@ -378,8 +378,8 @@ def _call_adjoint(y, *inputs, function, like, adjoint=None):
     return _call(y, *inputs, function=adjoint, shape=shape, dtype=dtype)
 
 
-def _seed(key):
-    return np.random.SeedSequence(int(key) % (1 << 64))
+def _seed(key, *, spawn_key=()):
+    return np.random.SeedSequence(int(key) % (1 << 64), spawn_key=spawn_key)
 
 
 def _normal(key, *, shape, dtype):
@@ -398,6 +398,12 @@ def _normal(key, *, shape, dtype):
 def _rademacher(key, *, shape, dtype):
     bits = np.random.default_rng(_seed(key)).integers(2, size=shape, dtype=np.int8)
     return (2 * bits - 1).astype(dtype)
+
+
+def _fold_in(key, *, tag):
+    # A separate spawn path from the direct children used by split_key.
+    seed = _seed(key, spawn_key=(0xFFFFFFFF, tag))
+    return seed.generate_state(1, dtype=np.uint64)[0]
 
 
 def _split_key(key, *, count):
@@ -444,6 +450,8 @@ class NumPy(Backend):
     def sample_key(self, key, *, like):
         if isinstance(key, np.random.Generator):
             key = key.integers(0, 2**63 - 1)
+        elif isinstance(key, np.random.SeedSequence):
+            key = key.generate_state(1, dtype=np.uint64)[0]
         return self.asarray(key, like=like)
 
     @staticmethod
@@ -563,6 +571,7 @@ class NumPy(Backend):
         "random_key": lambda seed: seed,
         "normal": _normal,
         "rademacher": _rademacher,
+        "fold_in": _fold_in,
         "split_key": _split_key,
         "eye": lambda like=None, *, n, dtype: np.eye(int(n), dtype=dtype),
         "guard": lambda x, *statuses: x,

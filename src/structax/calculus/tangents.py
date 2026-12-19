@@ -19,6 +19,7 @@ from typing import Any
 
 from .. import kernels
 from ..ir import ask, guard
+from ..kernels import streams
 from ..methods import CirculantEmbedding
 from ..operators import AppliedFunction, Dense, Inverse, NullSpace, Product, Pseudoinverse, Sum
 from ..properties import hermitian
@@ -289,7 +290,7 @@ def sketch_diagonal_tangent(
         return _complete_tangent(query, d)
     basis = held["basis"]
     count = int(basis.shape[1])
-    probes = sign_probes(a, query.key, count)
+    probes = sign_probes(a, query.key, count, tag=streams.EXCHANGEABLE)
     images = sketch_action_tangent(a, lambda q: q.operator, d, probes, method)
     adjoint = sketch_action_tangent(a.H, lambda q: q.operator.H, d, basis, method)
     samples = exchangeable_samples(

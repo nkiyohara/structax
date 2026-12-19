@@ -293,6 +293,11 @@ def rademacher(key, *, shape, dtype):
     """Independent signs ±1, each with probability one half, as entries of `dtype`."""
 
 
+@kernel(result=lambda key, *, tag: (key.shape, "key"), flops=lambda key, *, tag: 0)
+def fold_in(key, *, tag):
+    """Derive a deterministic stream from a key and a static uint32 domain tag."""
+
+
 def _key_tuple(operation):
     @wraps(operation)
     def split(key, *, count):
@@ -605,6 +610,7 @@ KERNELS = Kernels(
     one_hot,
     expand_dims,
     pow,
+    fold_in,
     random_key,
     add,
     sub,

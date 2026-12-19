@@ -16,6 +16,7 @@ from ..api.domain_functions import domain_function, validate_errors
 from ..backends import array_dtype, backend_of, native_backend_of, register_kinds
 from ..families.lti_state_space.algorithms import time_scan
 from ..fields import PyTreeNode, array_leaves, map_leaves, static
+from ..kernels import streams
 from ..limits import Limits
 from ..operators import Array, Operator, block_diag, dense
 from ..properties import positive_definite
@@ -645,7 +646,8 @@ class LinearGaussianStateSpace(PyTreeNode):
             device=native_backend_of(self.transitions).device_of(self.transitions),
         )
         f, q, h, r, mean, p, _, _, status, _, regression = self._prepare(y, None, sampling=True)
-        keys = k.split_key(sample_key(key, f), count=2)
+        key = k.fold_in(sample_key(key, f), tag=streams.STATE_SPACE)
+        keys = k.split_key(key, count=2)
         # A block diagonal of independent innovations keeps every root local.
         # Use the same differentiable Cholesky sampler as independent noise
         # for every PD block. Only a singular block needs a separate PSD root.

@@ -11,6 +11,7 @@ from support.arrays import assert_ok_value, to_host_array
 import structax as stx
 from structax import curvature
 from structax.calculus.named import sign_probes
+from structax.kernels import streams
 from structax.kernels.loops import shifted_gmres
 from structax.operators import Dense, operators_in
 
@@ -152,7 +153,7 @@ def test_exchangeable_trace_has_two_residual_projections(backend, complex_, rank
     if rank_deficient:
         matrix = matrix[:, :2] @ matrix[:2]
     a, seed = stx.dense(array(matrix)), key(48)
-    probes = to_host_array(sign_probes(a, seed, 4))
+    probes = to_host_array(sign_probes(a, seed, 4, tag=streams.EXCHANGEABLE))
     images = matrix @ probes
     samples = []
     for i in range(4):

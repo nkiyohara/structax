@@ -7,6 +7,7 @@ from typing import ClassVar
 from ... import kernels as k
 from ...backends import canonical_dtype, register_kinds, working_dtype
 from ...fields import PyTreeNode, static
+from ...kernels import streams
 from ...operators import Array, Leaf
 from ...operators.capabilities import is_directly_solvable
 from ...operators.helpers import array_input, promote_dtypes, static_size
@@ -770,6 +771,7 @@ def hodlr_compress(op, *, splits, rank, key, oversampling=8):
     The key, partition, rank and oversampling determine all random probes.
     """
     spans = _compression_setup(op, splits, rank, oversampling)
+    key = k.fold_in(key, tag=streams.HODLR)
     keys = iter(k.split_key(key, count=max(1, 2 * (len(spans) - 1) + 1)))
     like = k.normal(next(keys), shape=(1, 1), dtype=op.dtype)
     blocks = tuple(_compression_block(op, span, span, like) for span in spans)
@@ -806,6 +808,7 @@ def hss_compress(op, *, splits, rank, key, oversampling=8):
     sibling couplings.
     """
     spans = _compression_setup(op, splits, rank, oversampling)
+    key = k.fold_in(key, tag=streams.HSS)
     keys = iter(k.split_key(key, count=4 * len(spans) + 1))
     like = k.normal(next(keys), shape=(1, 1), dtype=op.dtype)
     blocks = tuple(_compression_block(op, span, span, like) for span in spans)
