@@ -11,6 +11,7 @@ import pytest
 from support.matrices import random_spd
 
 import structax as stx
+from structax.kernels import streams
 
 rng = np.random.default_rng(7)
 
@@ -100,7 +101,7 @@ def test_slq_gradient_is_hutchinson_on_the_same_probes():
         return stx.compute(stx.logdet(structured(a), method=method, key=key))
 
     v = jnp.asarray(random_spd(m, seed=rng)) - m * jnp.eye(m)
-    z = jax.random.rademacher(key, (size, probes), jnp.float64)
+    z = jax.random.rademacher(jax.random.fold_in(key, streams.SLQ), (size, probes), jnp.float64)
     expected = jnp.mean(jnp.sum(z * jnp.linalg.solve(dense(a), jnp.kron(v, b) @ z), axis=0))
     assert np.isclose(jnp.vdot(jax.grad(logdet)(a), v), expected, rtol=1e-8)
     assert np.isclose(jax.jit(lambda a: jnp.vdot(jax.grad(logdet)(a), v))(a), expected, rtol=1e-8)
@@ -116,7 +117,7 @@ def test_one_step_slq_gradient_needs_only_products_of_the_structured_coefficient
 
     # One Gauss node per probe, zᴴ K z / n. Its log slope needs no inverse of K.
     v = jnp.diag(jnp.arange(1.0, m + 1))
-    z = jax.random.rademacher(key, (size, count), jnp.float64)
+    z = jax.random.rademacher(jax.random.fold_in(key, streams.SLQ), (size, count), jnp.float64)
     numerator = jnp.sum(z * (jnp.kron(v, b) @ z), axis=0)
     denominator = jnp.sum(z * (dense(a) @ z), axis=0)
     exact = size * jnp.mean(numerator / denominator)

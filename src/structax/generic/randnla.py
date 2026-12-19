@@ -20,6 +20,7 @@ from ..calculus.tangents import trace_tangent
 from ..errors import Unsupported
 from ..ir import ask, guard, require
 from ..ir.statistics import sample_mean
+from ..kernels import streams
 from ..methods import SLQ, Hutchinson, XDiag, XTrace
 from ..operators import AppliedFunction, Array, Operator
 from ..properties import positive_definite
@@ -185,7 +186,7 @@ def shared_lanczos(a: Operator, queries):
     if positive_definite not in properties_of(a):
         raise Unsupported("SLQ log determinant needs a positive definite operator")
     q = queries[0]
-    probes = sign_probes(a, q.key, q.method.num_probes)
+    probes = sign_probes(a, q.key, q.method.num_probes, tag=streams.SLQ)
     n = int(a.shape[0])
     if n:
         projection = k.lanczos_tridiagonal(

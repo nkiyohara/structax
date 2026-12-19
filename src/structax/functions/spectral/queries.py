@@ -117,8 +117,9 @@ def eigenpairs(
     columns. Hermitian K gives Vᴴ M V = I and also admits named LOBPCG.
 
     For ordinary Hermitian or normal eigenpairs, the columns form an orthonormal
-    basis. First derivatives are available for full exact ordinary Hermitian
-    spectra with separated eigenvalues and a locally fixed column phase.
+    basis. First derivatives are available for full exact Hermitian spectra, also
+    with a metric, whose derivatives include its variation. They need separated
+    eigenvalues and a locally fixed column phase.
 
     Examples:
         >>> K = stx.dense(np.array([[2.0, 1.0], [1.0, 2.0]]), stx.hermitian)

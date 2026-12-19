@@ -1,5 +1,6 @@
 """Common Array API operations and arithmetic promotion."""
 
+import math
 from functools import wraps
 
 import numpy as np
@@ -63,11 +64,38 @@ def inexact_routine(function, *, dtype_of, cast, default, positions=None):
     return run
 
 
+def complex_parts(xp, real, imag):
+    """The parts of a complex array, widened from half precision, which has no complex dtype."""
+    if xp.isdtype(real.dtype, "complex floating"):
+        raise TypeError("complex needs real parts")
+    dtype = xp.promote_types(real.dtype, xp.float32)
+    return xp.astype(real, dtype, copy=False), xp.astype(imag, dtype, copy=False)
+
+
 def component_abs(xp, x):
     real = xp.abs(x.real)
     if xp.isdtype(x.dtype, "complex floating"):
         return xp.maximum(real, xp.abs(x.imag))
     return real
+
+
+def is_zero(xp, bits, x):
+    """Whether each real entry is stored as zero, from its bits without the sign. XLA, or a
+    thread that flushes subnormal numbers, reads those as zero in a comparison."""
+    if xp.isdtype(x.dtype, "complex floating"):
+        raise TypeError("is_zero needs real entries")
+    return (bits(x) << 1 if xp.isdtype(x.dtype, "real floating") else x) == 0
+
+
+def any_subnormal(xp, bits, x, *, axis=None):
+    """Whether any real entry is subnormal, from its bits without the sign. They are below
+    those of the smallest normal number, which a compiler cannot turn into a comparison with
+    zero as it can for a single value. The reduction is over all axes or over the given ones."""
+    if not xp.isdtype(x.dtype, "real floating"):
+        raise TypeError("any_subnormal needs real floating entries")
+    digits = round(-math.log2(float(xp.finfo(x.dtype).eps)))
+    magnitude = bits(x) << 1
+    return xp.any((magnitude > 0) & (magnitude < 2 << digits), axis=axis)
 
 
 def sum_squares(xp, x):

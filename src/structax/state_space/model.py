@@ -16,6 +16,7 @@ from ..api.domain_functions import domain_function, validate_errors
 from ..backends import array_dtype, backend_of, native_backend_of, register_kinds
 from ..families.lti_state_space.algorithms import time_scan
 from ..fields import PyTreeNode, array_leaves, map_leaves, static
+from ..kernels import streams
 from ..limits import Limits
 from ..operators import Array, Operator, block_diag, dense
 from ..properties import positive_definite
@@ -323,6 +324,12 @@ class LinearGaussianStateSpace(PyTreeNode):
             xp.where(good, intervals, 1),
         )
         status = xp.maximum(status, step_status)
+        # The placeholders above carry no derivative to a rejected drift,
+        # diffusion or time. Connect those inputs to the sampled dynamics, so
+        # a failed discretization never reports a finite derivative.
+        valid = status == 0
+        sources = tuple(a for a in (drift, diffusion, grid) if array_dtype(a).kind in "fc")
+        f, q = (guard_derivatives(a, valid, sources) for a in (f, q))
         model = cls(
             f,
             q,
@@ -336,6 +343,12 @@ class LinearGaussianStateSpace(PyTreeNode):
             rules=rules,
             cross_covariance=cross_covariance,
         )
+        # A single time has no intervals, so F and Q are empty and no cotangent
+        # reaches them. Every query reads the never-empty prior, so it carries
+        # the same connection.
+        for name in ("initial_mean", "initial_covariance"):
+            prior = guard_derivatives(getattr(model, name), valid, sources)
+            object.__setattr__(model, name, prior)
         status = xp.astype(xp.maximum(model._time_status, status), xp.int32)
         object.__setattr__(model, "_time_status", status)
         return Result(model, status, Diagnostics())
@@ -645,7 +658,8 @@ class LinearGaussianStateSpace(PyTreeNode):
             device=native_backend_of(self.transitions).device_of(self.transitions),
         )
         f, q, h, r, mean, p, _, _, status, _, regression = self._prepare(y, None, sampling=True)
-        keys = k.split_key(sample_key(key, f), count=2)
+        key = k.fold_in(sample_key(key, f), tag=streams.STATE_SPACE)
+        keys = k.split_key(key, count=2)
         # A block diagonal of independent innovations keeps every root local.
         # Use the same differentiable Cholesky sampler as independent noise
         # for every PD block. Only a singular block needs a separate PSD root.

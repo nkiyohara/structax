@@ -23,7 +23,16 @@ from jax.experimental import io_callback
 from ..errors import Unsupported
 from . import jax_registration
 from .array_api import ArrayAPIBackend
-from .base import Backend, component_abs, inexact_routine, is_torch_array, sum_squares
+from .base import (
+    Backend,
+    any_subnormal,
+    complex_parts,
+    component_abs,
+    inexact_routine,
+    is_torch_array,
+    is_zero,
+    sum_squares,
+)
 from .jax_linear import linear
 from .jax_loops import checkpointed_repeat, conjugate_gradient, map_slices
 from .jax_parallel import banded_substitution
@@ -46,10 +55,52 @@ _floating = partial(
 )
 
 
+# XLA 0.12.1 reorders the entries of a transposed constant when it folds their bits, after
+# an elementwise operation such as abs or real. A vector has one layout, so the kernels that
+# read bits take vectors.
+def _frexp(x):
+    mantissa, exponent = jnp.frexp(x.reshape(-1))
+    return mantissa.reshape(x.shape), exponent.reshape(x.shape)
+
+
 def _ldexp(x, exponent):
+    x, exponent = jnp.broadcast_arrays(x, exponent)
+    flat, powers = x.reshape(-1), exponent.reshape(-1)
     if x.dtype.kind == "c":
-        return jax.lax.complex(jnp.ldexp(x.real, exponent), jnp.ldexp(x.imag, exponent))
-    return jnp.ldexp(x, exponent)
+        scaled = jax.lax.complex(jnp.ldexp(flat.real, powers), jnp.ldexp(flat.imag, powers))
+    else:
+        scaled = jnp.ldexp(flat, powers)
+    return scaled.reshape(x.shape)
+
+
+def _complex(real, imag):
+    return jax.lax.complex(*jnp.broadcast_arrays(*complex_parts(jnp, real, imag)))
+
+
+def _bits(x):
+    return jax.lax.bitcast_convert_type(x, f"uint{8 * x.dtype.itemsize}")
+
+
+def _is_zero(x):
+    """Whether each real entry is stored as zero. LLVM may turn a test for zero bits into a
+    comparison with zero, which holds for a flushed subnormal number, but it keeps a test for
+    a range of integers."""
+    if x.dtype.kind != "f":
+        return is_zero(jnp, _bits, x)
+    bits = _bits(x)
+    unsigned = bits.dtype.type
+    normal = int(np.asarray(np.finfo(x.dtype).tiny).view(bits.dtype))
+    subnormal = (bits << unsigned(1)) - unsigned(1) < unsigned(2 * normal - 1)
+    return (x == 0) & ~subnormal
+
+
+def _constant(like=None, *, value, dtype):
+    """A literal that XLA does not combine with other literals. In JAX 0.10 it replaces
+    a (b x) by (a b) x, where a b can underflow, and (x + a) − a by x."""
+    literal = jnp.asarray(value, dtype=dtype, device=getattr(like, "device", None))
+    if literal.ndim or literal.dtype.kind not in "fc" or value in (-1, 0, 1):
+        return literal
+    return jax.lax.optimization_barrier(literal)
 
 
 def _pivots_to_permutation(pivots):
@@ -661,9 +712,12 @@ class JAX(Backend):
         "div": _floating(jnp.true_divide),
         "neg": jnp.negative,
         "conj": jnp.conj,
-        "frexp": _floating(jnp.frexp),
+        "frexp": _floating(_frexp),
         "ldexp": _floating(_ldexp, positions=(0,)),
+        "complex": _floating(_complex),
         "component_abs": _floating(partial(component_abs, jnp)),
+        "is_zero": _is_zero,
+        "any_subnormal": partial(any_subnormal, jnp, _bits),
         "sum_squares": _floating(partial(sum_squares, jnp)),
         "abs": _floating(jnp.abs),
         "imag": jnp.imag,
@@ -718,9 +772,7 @@ class JAX(Backend):
         "inverse_permutation": _inverse_permutation,
         "permutation_sign": _permutation_sign,
         "getitem": _getitem,
-        "constant": lambda like=None, *, value, dtype: jnp.asarray(
-            value, dtype=dtype, device=getattr(like, "device", None)
-        ),
+        "constant": _constant,
         "zeros": partial(_full, 0),
         "ones": partial(_full, 1),
         "random_key": jax.random.key,
@@ -730,6 +782,7 @@ class JAX(Backend):
         "rademacher": lambda key, *, shape, dtype: jax.random.rademacher(
             key, tuple(map(int, shape)), dtype
         ),
+        "fold_in": lambda key, *, tag: jax.random.fold_in(key, tag),
         "split_key": lambda key, *, count: tuple(jax.random.split(key, count)),
         "eye": lambda like=None, *, n, dtype: jnp.eye(
             int(n),

@@ -13,7 +13,8 @@ import numpy as np
 
 from .. import kernels
 from ..backends import arithmetic_dtype, array_dtype, backend_of, canonical_dtype
-from ..fields import ShapeOnlyArray, map_leaves
+from ..backends.accuracy import spectral_gap
+from ..fields import ShapeOnlyArray, is_subnormal, literal_zero, map_leaves
 from ..kernels.callbacks import ActionCallback, OperatorFactory
 from ..properties import (
     Property,
@@ -220,19 +221,26 @@ def selection(
     dimensions that require 64-bit indexing.
 
     Args:
-        indices: A one-dimensional integer array, or a static ``slice(start, stop)``
-            or ``range(start, stop)`` with step 1. A slice or range records
-            contiguity, so a principal submatrix of a structured operator can keep
-            its structure, without inspecting array values; it also implies
-            `distinct`.
+        indices: A one-dimensional integer array, or a static ``slice`` or ``range``
+            with a positive step. A slice or range records the spacing, so a
+            principal submatrix of a structured operator can keep its structure,
+            without inspecting array values; it also implies `distinct`. Every
+            second row and column of a Toeplitz matrix is again Toeplitz.
         n: The static length of the input vector.
         distinct: Promise pairwise distinct indices. Duplicates report `VIOLATED`.
         like: Optional reference array for index placement. Host coordinates retain
             their original bounds when an execution backend uses narrower indices.
 
     Raises:
-        ValueError: If a slice or range has a step other than 1, or a range leaves
+        ValueError: If a slice or range has a step below 1, or a range leaves
             [0, n].
+
+    Examples:
+        >>> T = stx.toeplitz(np.array([2.0, 1.0, 0.5, 0.25]))
+        >>> R = stx.selection(slice(None, None, 2), 4)
+        >>> print(stx.compute(stx.dense_entries(R @ T @ R.H)))
+        [[2.  0.5]
+         [0.5 2. ]]
     """
     n = static_size(n, "selection size n")
     interval = None
@@ -241,15 +249,17 @@ def selection(
             start, stop, step = indices.indices(n)
         else:
             start, stop, step = indices.start, indices.stop, indices.step
-        if step != 1:
-            raise ValueError("static selection requires a contiguous slice or range with step 1")
+        if step < 1:
+            raise ValueError("static selection requires a slice or range with a positive step")
         stop = max(start, stop)
         if not 0 <= start <= stop <= n:
             raise ValueError("static selection interval must lie in [0, n]")
-        interval = start, stop
-        length = stop - start
+        length = len(range(start, stop, step))
+        # One spelling per index set, so equal selections share a plan.
+        stop = start + step * (length - 1) + 1 if length else start
+        interval = (start, stop) if step == 1 or length < 2 else (start, stop, step)
         offsets = kernels.arange(n=length) if like is None else kernels.arange(like, n=length)
-        indices = offsets + start
+        indices = (offsets if step == 1 else offsets * step) + start
         distinct = True
     else:
         indices = _index_array(indices, "selection indices")
@@ -829,10 +839,12 @@ def inv(a: Operator) -> Operator:
         )
     elif isinstance(a, Sum) and not a.properties and len(a.terms) == 1:
         weight = a.weights[0]
-        if type(weight) in (int, float, complex) and weight == 0:
+        if literal_zero(weight):
             if int(a.shape[0]) == 0:
                 return a
             raise ValueError("Cannot invert an operator multiplied by zero")
+        if is_subnormal(weight):
+            return Inverse(a)  # Its reciprocal can overflow.
         if isinstance(a.terms[0], Inverse) or (
             type(weight) in (int, float, complex)
             and np.isfinite(weight)
@@ -865,21 +877,31 @@ def pinv(a: Operator, *, rtol: float | None = None, rank: int | None = None) -> 
 
     Args:
         a: Any operator.
-        rtol: Discard singular values at or below ``rtol · σ_max``, as in `lstsq`.
+        rtol: Discard singular values below ``rtol · σ_max``. If any singular value
+            is within ``8 * max(m, n) * eps * σ_max`` of the cutoff, the result is
+            `UNRESOLVED` and its value and derivatives are NaN. Here ``eps`` is
+            machine epsilon in the singular values' precision.
         rank: Promise the exact rank, so that zero singular modes can be identified
             to working precision. Exclusive with `rtol`.
     """
     require_operator("pinv", a)
     rank = spectral_rank(a, rtol, rank)
     if rank is None and not a.properties:
-        if isinstance(a, Zero):
+        if isinstance(a, Zero) and rtol is None:
             return a.T
         if min(map(int, a.shape)) == 0:
             return Zero(a.shape[::-1], a.dtype)
         if isinstance(a, Identity) or a.basis_storage is not None:
-            if rtol is None or rtol < 1:
+            if rtol is None:
                 return a.H
-            return Zero(a.shape[::-1], _inexact_kind(a.dtype))
+            # A weak identity can still be bound in single precision.
+            dtype = _inexact_kind(a.dtype)
+            precision = np.finfo(dtype if isinstance(dtype, np.dtype) else np.float32)
+            gap = spectral_gap(max(a.shape, key=int), precision)
+            if rtol < 1 - gap:
+                return a.H
+            if rtol > 1 + gap:
+                return Zero(a.shape[::-1], dtype)
         if rtol is None and isinstance(a, Pseudoinverse) and a.rtol is None and a.rank is None:
             return a.operand
     if (
@@ -903,25 +925,29 @@ def null_space(a: Operator, *, rtol: float | None = None, rank: int | None = Non
 
     Args:
         a: Any operator.
-        rtol: Include right singular directions with singular values at or below
-            ``rtol · σ_max`` in the kernel.
+        rtol: Include right singular directions below ``rtol · σ_max`` in the kernel.
+            If any singular value is within ``8 * max(m, n) * eps * σ_max`` of the
+            cutoff, the result is `UNRESOLVED` and its value and derivatives are NaN.
+            Here ``eps`` is machine epsilon in the singular values' precision.
         rank: Promise the exact rank of `a`. Exclusive with `rtol`.
     """
     require_operator("null_space", a)
     rank = spectral_rank(a, rtol, rank)
+    if rtol is not None:
+        if not min(map(int, a.shape)) and not a.promises:
+            return identity(a.shape[1], dtype=_inexact_kind(a.dtype))
+        return NullSpace(a, rtol=rtol)
     if a.intrinsic_unitary and rank in (None, a.shape[1]) and not a.stored_statuses:
         n = a.shape[1]
         dtype = _inexact_kind(a.dtype)
-        return identity(n, dtype=dtype) if rtol is not None and rtol >= 1 else Zero((n, n), dtype)
+        return Zero((n, n), dtype)
     if not a.promises:
         n = a.shape[1]
         dtype = _inexact_kind(a.dtype)
         if (rank is None or rank == 0) and (isinstance(a, Zero) or not min(map(int, a.shape))):
             return identity(n, dtype=dtype)
         if a.index_storage is not None and a.basis_storage is not None and rank in (None, n):
-            return (
-                identity(n, dtype=dtype) if rtol is not None and rtol >= 1 else Zero((n, n), dtype)
-            )
+            return Zero((n, n), dtype)
     return NullSpace(a, rtol=rtol, rank=rank)
 
 
@@ -943,10 +969,7 @@ def inverse_operand(operator):
         return None
     # A cancelled inverse remains in the expression to check its domain.
     if any(
-        isinstance(part, Sum)
-        and len(part.terms) == 1
-        and type(part.weights[0]) in (int, float, complex)
-        and part.weights[0] == 0
+        isinstance(part, Sum) and len(part.terms) == 1 and literal_zero(part.weights[0])
         for part in parts
     ):
         return None

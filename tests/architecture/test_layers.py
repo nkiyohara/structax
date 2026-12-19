@@ -670,6 +670,8 @@ def test_spectral_modules_follow_their_dependency_order():
         "definite_pencils": {"_common", "queries"},
         "eigen": {"_common", "queries", "krylov"},
         "derivatives": {"_common", "queries", "svd"},
+        "projectors": {"_common", "queries"},
+        "subspace_projectors": {"_common", "projectors"},
     }
     members = {name for name in modules if name.startswith(package + ".")}
     assert members == {f"{package}.{name}" for name in dependencies}

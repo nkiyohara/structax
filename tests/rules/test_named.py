@@ -10,6 +10,7 @@ import structax as stx
 from structax import kernels
 from structax.generic.named import logdet_slq
 from structax.ir import guard, require, run
+from structax.kernels import streams
 from structax.methods import Method
 from structax.operators import Diagonal
 from structax.planner.structure import separate_inputs
@@ -106,7 +107,11 @@ def test_rectangular_hutchinson_diagonal_uses_the_same_probes_in_the_pullback(sh
     a = jnp.asarray(rng.normal(size=shape) + 1j * rng.normal(size=shape))
     weights = rng.normal(size=min(shape)) + 1j * rng.normal(size=min(shape))
     key, method = jax.random.key(17), stx.Hutchinson(9)
-    z = kernels.rademacher(key, shape=(shape[1], method.num_probes), dtype=a.dtype)
+    z = kernels.rademacher(
+        kernels.fold_in(key, tag=streams.HUTCHINSON),
+        shape=(shape[1], method.num_probes),
+        dtype=a.dtype,
+    )
     n = min(shape)
 
     def samples(matrix):
@@ -134,7 +139,9 @@ def test_inverse_estimate_differentiates_the_same_draws_in_their_original_order(
     a = jnp.asarray(4 * np.eye(4) + rng.normal(size=(4, 4)) + 1j * rng.normal(size=(4, 4)))
     weights = 0.6 - 1.2j if query is stx.trace else jnp.asarray([0.5, -0.7j, 1.4, 0.2 + 0.3j])
     key, method = jax.random.key(11), stx.Hutchinson(5)
-    z = kernels.rademacher(key, shape=(4, method.num_probes), dtype=a.dtype)
+    z = kernels.rademacher(
+        kernels.fold_in(key, tag=streams.HUTCHINSON), shape=(4, method.num_probes), dtype=a.dtype
+    )
     rules = stx.default_rules.without("apply_sum")
 
     def estimate(matrix):
@@ -165,7 +172,11 @@ def test_one_probe_returns_the_draw_and_an_undefined_standard_error(query):
 @pytest.mark.parametrize("scale", [1e-200, 1e200])
 def test_hutchinson_standard_error_scales_with_the_matrix(scale):
     key, count = jax.random.key(11), 13
-    z = np.asarray(kernels.rademacher(key, shape=(2, count), dtype=np.float64))
+    z = np.asarray(
+        kernels.rademacher(
+            kernels.fold_in(key, tag=streams.HUTCHINSON), shape=(2, count), dtype=np.float64
+        )
+    )
     matrix = stx.dense(jnp.array([[0.0, scale], [scale, 0.0]]))
     answer = stx.results(stx.trace(matrix, method=stx.Hutchinson(count), key=key))
     expected = np.std(2 * z[0] * z[1], ddof=1) / np.sqrt(count)
@@ -311,8 +322,16 @@ def test_hutchpp_splits_the_draws_and_reports_the_residual_standard_error(backen
     method = stx.HutchPP(11)
     count = method.num_probes // 3
     first, second = kernels.split_key(key, count=2)
-    sketch = np.asarray(kernels.rademacher(first, shape=(7, count), dtype=matrix.dtype))
-    probes = np.asarray(kernels.rademacher(second, shape=(7, count), dtype=matrix.dtype))
+    sketch = np.asarray(
+        kernels.rademacher(
+            kernels.fold_in(first, tag=streams.HUTCH_PP), shape=(7, count), dtype=matrix.dtype
+        )
+    )
+    probes = np.asarray(
+        kernels.rademacher(
+            kernels.fold_in(second, tag=streams.HUTCH_PP), shape=(7, count), dtype=matrix.dtype
+        )
+    )
     basis, _ = np.linalg.qr(matrix @ sketch)
     residual = probes - basis @ (basis.conj().T @ probes)
     exact = np.trace(basis.conj().T @ matrix @ basis)
@@ -381,7 +400,11 @@ def test_slq_matches_each_probe_of_the_exact_matrix_log_at_full_order(backend):
         torch = pytest.importorskip("torch")
         a, key = torch.tensor(matrix), torch.tensor(5)
     method = stx.SLQ(13, num_steps=3)
-    z = np.asarray(kernels.rademacher(key, shape=(3, method.num_probes), dtype=matrix.dtype))
+    z = np.asarray(
+        kernels.rademacher(
+            kernels.fold_in(key, tag=streams.SLQ), shape=(3, method.num_probes), dtype=matrix.dtype
+        )
+    )
     values, basis = np.linalg.eigh(matrix)
     samples = np.log(values) @ np.abs(basis.conj().T @ z) ** 2
     answer = stx.results(stx.logdet(stx.dense(a, stx.positive_definite), method=method, key=key))
@@ -411,7 +434,7 @@ def test_slq_derivative_names_the_identity_for_its_derivative_mode(quantity):
 
 
 def test_slq_distinguishes_the_fixed_key_and_jacobi_derivatives():
-    key = jax.random.key(0)
+    key = jax.random.key(1)
 
     def estimate(t, derivative="quadrature"):
         a = stx.dense(jnp.array([[2.0, t], [t, 2.0]]), stx.positive_definite)
@@ -571,7 +594,7 @@ def test_estimator_routes_a_named_solve_only_to_the_inverse(expression):
     matrix = jnp.array([[3.0, 0.4], [0.4, 2.0]])
     other = jnp.array([[-0.3, 0.7], [1.1, 2.0]])
     inverse = stx.inv(stx.dense(matrix, stx.positive_definite))
-    z = jax.random.rademacher(key, (2, count), jnp.float64)
+    z = jax.random.rademacher(jax.random.fold_in(key, streams.HUTCHINSON), (2, count), jnp.float64)
     inner = stx.CG(rtol=1e-13, preconditioner=None)
     if expression == "product":
         operator = inverse @ stx.dense(other)
@@ -624,7 +647,11 @@ def test_nested_estimator_jvp_and_vjp_pair_the_same_complex_probes(quantity):
     matrix = matrix @ matrix.conj().T + 2 * jnp.eye(4)
     cg = stx.CG(rtol=1e-13, preconditioner=None)
     key, count = jax.random.key(19), 5
-    z = jax.random.rademacher(key, (4, count), jnp.float64).astype(matrix.dtype)
+    z = jax.random.rademacher(
+        jax.random.fold_in(key, streams.SLQ if quantity.endswith("logdet") else streams.HUTCHINSON),
+        (4, count),
+        jnp.float64,
+    ).astype(matrix.dtype)
     solved = jnp.linalg.solve(matrix, z)
 
     def value(a):
@@ -701,7 +728,9 @@ def test_permutation_after_an_inverse_preserves_the_coefficient_of_cg(kronecker)
     indices = jnp.arange(matrix.shape[0] - 1, -1, -1, dtype=jnp.int32)
     key, count = jax.random.key(4), 5
     method = stx.Hutchinson(count, inner_method=stx.CG(rtol=1e-13, preconditioner=None))
-    z = jax.random.rademacher(key, (matrix.shape[0], count), jnp.float64)
+    z = jax.random.rademacher(
+        jax.random.fold_in(key, streams.HUTCHINSON), (matrix.shape[0], count), jnp.float64
+    )
     expected = jnp.sum(z * jnp.linalg.solve(matrix, z[indices]), axis=0).mean()
     for permutation in (stx.permutation(indices), stx.dense(jnp.eye(matrix.shape[0])[indices])):
         query = stx.trace(stx.inv(a) @ permutation, method=method, key=key)
@@ -730,7 +759,9 @@ def test_explicit_inverse_solves_its_coefficient_when_a_term_is_an_inverse(itera
         assert answer.status == stx.Status.NOT_CONVERGED
         assert np.isnan(answer.value)
     else:
-        z = jax.random.rademacher(key, (2, count), jnp.float64)
+        z = jax.random.rademacher(
+            jax.random.fold_in(key, streams.HUTCHINSON), (2, count), jnp.float64
+        )
         expected = jnp.sum(z * jnp.linalg.solve(a + jnp.diag(1 / diagonal), z), axis=0).mean()
         assert answer.ok
         np.testing.assert_allclose(answer.value, expected, rtol=2e-12)
@@ -902,7 +933,7 @@ def test_slq_solver_and_derivative_modes_are_independent(inverse, solver, deriva
     elif solver is None:
         expected = jnp.trace(jnp.linalg.solve(matrix, direction)) * (-1 if inverse else 1)
     else:
-        z = jax.random.rademacher(key, (3, count), jnp.float64)
+        z = jax.random.rademacher(jax.random.fold_in(key, streams.SLQ), (3, count), jnp.float64)
         solved = jnp.linalg.solve(matrix, z)
         expected = jnp.vdot(solved, direction @ z) / count * (-1 if inverse else 1)
     forward = jax.jvp(estimate, (matrix,), (direction,))[1]

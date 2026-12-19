@@ -16,7 +16,8 @@ from ..queries import (
     entry_dtype,
 )
 from ..rules.core import Pullback, derivative, reduction, tangent
-from .derivatives import has_nested_action, operator_variation
+from .derivatives import has_nested_action, inverse_entries_scalar, operator_variation
+from .differentials import inverted_toeplitz
 
 PROOF = "Structax.Protocols."
 
@@ -88,8 +89,14 @@ def _entry_variation(query, varied):
 
 
 @derivative(Entries, proof=PROOF + "entries_pairing")
-def entries_pullback(query: Entries, value: Array, cotangent: Array) -> Pullback:
+def entries_pullback(query: Entries, value: Array, cotangent: Array, *, original=None) -> Pullback:
     """Repeated coordinates add cotangents; inverse variations reuse saved forms."""
+
+    if inverted_toeplitz(original or query) is not None and int(value.shape[0]):
+        rows, cols, statuses = coordinates(query.operator, query.rows, query.cols)
+        return Pullback(
+            {}, inverse_entries_scalar(query, original, rows, cols, cotangent, *statuses)
+        )
     return Pullback({}, lambda a: k.real(k.sum(k.conj(cotangent) * _entry_variation(query, a))))
 
 

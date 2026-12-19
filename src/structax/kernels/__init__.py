@@ -19,12 +19,13 @@ The kernels
 gauss_quadrature, qr, svd, schur, hessenberg, sylvester_triangular, outer, \
 call, call_if, call_adjoint
 - Elementwise — add, sub, mul, div, neg, conj, abs, real, imag, log, sqrt, cos, exp, power, \
-frexp, ldexp, component_abs, lt, le, gt, ge, eq, ne, logical_and, isfinite, where, maximum, astype
-- Reductions and shape — all, sum, sum_squares, prod, max, transpose, flip, prefix_sum, sort, \
-argsort, diagonal, tril, triu, gather, scatter_add, inverse_permutation, permutation_sign, \
-getitem, reshape, moveaxis, concatenate, pad, broadcast_to
+frexp, ldexp, complex, component_abs, is_zero, lt, le, gt, ge, eq, ne, logical_and, isfinite, \
+where, maximum, astype
+- Reductions and shape — all, any_subnormal, sum, sum_squares, prod, max, transpose, flip, \
+prefix_sum, sort, argsort, diagonal, tril, triu, gather, scatter_add, inverse_permutation, \
+permutation_sign, getitem, reshape, moveaxis, concatenate, pad, broadcast_to
 - Creation — constant, zeros, ones, eye, arange, one_hot
-- Randomness — split_key, normal, rademacher
+- Randomness — fold_in, split_key, normal, rademacher
 - Status — guard, check, verify
 - Loops — map, conjugate_gradient, batched_conjugate_gradient, cg_lanczos, gmres, minres, lsmr, \
 lanczos, lobpcg, lanczos_tridiagonal
@@ -42,9 +43,11 @@ from .array import (
     abs,
     add,
     all,
+    any_subnormal,
     arange,
     argsort,
     astype,
+    complex,
     component_abs,
     conj,
     constant,
@@ -53,6 +56,7 @@ from .array import (
     eq,
     exp,
     eye,
+    fold_in,
     frexp,
     gather,
     ge,
@@ -60,6 +64,7 @@ from .array import (
     gt,
     imag,
     inverse_permutation,
+    is_zero,
     isfinite,
     ldexp,
     le,
@@ -241,12 +246,15 @@ __all__ = [
     "banded_lu",
     "banded_lu_solve",
     "banded_substitution",
+    "complex",
     "component_abs",
     "one_hot",
     "split",
+    "fold_in",
     "split_key",
     "add",
     "all",
+    "any_subnormal",
     "conj",
     "constant",
     "cos",
@@ -273,6 +281,7 @@ __all__ = [
     "grid_range",
     "imag",
     "inverse_permutation",
+    "is_zero",
     "isfinite",
     "le",
     "ldexp",

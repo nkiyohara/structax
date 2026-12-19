@@ -1,15 +1,22 @@
 """Bind the solve kernel, original residual, status joins and public masks."""
 
+from collections.abc import Collection, Mapping
 from dataclasses import dataclass
+from functools import reduce
 from math import isnan
+from operator import add
 
 import numpy as np
 
 from ... import checks
 from ... import kernels as k
+from ...calculus.cancellation import survives_cancellation
+from ...calculus.kronecker import aligned_axes
 from ...errors import Unsupported
 from ...ir import Builder, Output, Program, Value
 from ...ir.layout import InputLayout, bind_inputs
+from ...operators import Dense, Kronecker, Operator, Sum
+from ...operators.helpers import weight_value
 from ._kernel import Factors, Graph, _exact, _sizes, require
 from ._status import Site, status_lowering
 from ._templates import let_body
@@ -55,6 +62,14 @@ def _starts_ok(graph: Graph, v: Value, columns: tuple[int, ...]) -> bool:
     return False
 
 
+def read_together(found: Collection[Value], joined: Mapping[Value, Value]) -> None:
+    """A check joined with a site is read exactly where that site is."""
+    require(
+        all((check in found) == (site in found) for check, site in joined.items()),
+        "joined checks that are read together",
+    )
+
+
 @dataclass(frozen=True)
 class ResultGates:
     subject: Value
@@ -64,13 +79,25 @@ class ResultGates:
     reported: Value
     mask: Value
 
-    def wires(self, graph: Graph, sites: dict[str, Value]) -> str:
-        """Flatten only pointwise maxima. Lean compares the four sets of sites."""
+    def wires(
+        self, graph: Graph, sites: dict[str, Value], joined: Mapping[Value, Value] | None = None
+    ) -> str:
+        """Flatten only pointwise maxima. Lean compares the four sets of sites.
+
+        `joined` maps a check to the site whose code also covers it. Each port must read
+        both or neither, so the code of that site is the maximum of the two.
+        """
         labels = {v: name for name, v in sites.items()}
-        require(len(labels) == len(sites), "distinct status observations")
+        partners = dict(joined or {})
+        require(
+            len(labels) == len(sites)
+            and partners.keys().isdisjoint(labels)
+            and set(partners.values()) <= labels.keys(),
+            "distinct status observations",
+        )
         columns = _shape(self.reported)
 
-        def leaves(v: Value) -> list[str]:
+        def leaves(v: Value) -> list[Value]:
             if _starts_ok(graph, v, columns):
                 return []
             require(
@@ -79,8 +106,8 @@ class ResultGates:
                 and v.per_column == (bool(v.shape) or v is self.final),
                 "status joins preserving the observation scope",
             )
-            if v in labels:
-                return ["." + labels[v]]
+            if v in labels or v in partners:
+                return [v]
             ins = graph.defs.get(v)
             if not columns and ins is not None and ins.op == "max":
                 (scalar,) = graph.read(v, "max", 1)
@@ -90,9 +117,13 @@ class ResultGates:
             require(bool(v.shape) == bool(lhs.shape or rhs.shape), "column-preserving joins")
             return leaves(lhs) + leaves(rhs)
 
+        def port(statuses: tuple[Value, ...]) -> str:
+            found = [s for v in statuses for s in leaves(v)]
+            read_together(found, partners)
+            return "[" + ", ".join("." + labels[s] for s in found if s in labels) + "]"
+
         ports = ((self.prior,), self.guarded.guards, (self.reported,), (self.mask,))
-        lists = ["[" + ", ".join(s for v in port for s in leaves(v)) + "]" for port in ports]
-        return "⟨" + ",\n    ".join(lists) + "⟩"
+        return "⟨" + ",\n    ".join(map(port, ports)) + "⟩"
 
 
 def result_gates(graph: Graph, record: Output, shape: tuple[int, ...], dtype) -> ResultGates:
@@ -188,6 +219,47 @@ def divisor_test(graph: Graph, divisor: Value, protected: Value, site: Value) ->
         safe = k.where(nonzero, divisor, 1)
         resolved = trace.emit("check", k.all(nonzero), otherwise=2)[0]
     graph.match(trace, ((safe, protected), (resolved, site)))
+
+
+def cancellation_test(
+    graph: Graph, a: Sum, total: Value, terms: tuple[Value, ...], status: Value
+) -> None:
+    """Every sum of two joint eigenvalues keeps digits beyond the rounding of its terms."""
+    axes = aligned_axes(a)
+    with Builder((total, *terms), default_dtype=total.dtype) as trace:
+        sizes = reduce(add, map(k.abs, terms))
+        holds = survives_cancellation(total, sizes, axes, every=True)
+        expected = trace.emit("check", holds, otherwise=2)[0]
+    graph.match(trace, ((expected, status),))
+
+
+def row_test(graph: Graph, a: Sum, inputs: tuple[Value, ...], status: Value) -> frozenset[Value]:
+    """No row of the pencil cancels, from its products with three vectors on each axis.
+
+    This returns the registers of the predicate, whose reshapes are not casts of the plan.
+    """
+    dtype = a.dtype
+    with Builder(inputs, default_dtype=dtype) as trace:
+        rates = k.constant(value=(1.0, 2**0.5, 3**0.5), dtype=dtype)
+
+        def columns(x: Operator) -> Value:
+            assert isinstance(x, Dense)
+            steps = k.arange(n=int(x.shape[0]))[:, None]
+            return x.matrix @ k.astype(2 + k.cos(steps * rates), dtype=dtype)
+
+        terms = []
+        for weight, term in zip(a.weights, a.terms, strict=True):
+            assert isinstance(term, Kronecker)
+            left, right = map(columns, term.factors)
+            rows = k.reshape(
+                left[:, None] * right[None], shape=(left.shape[0] * right.shape[0], -1)
+            )
+            terms.append(weight_value(weight, dtype) * rows)
+        largest = k.max(k.abs(reduce(add, terms)), axis=1)
+        sizes = k.max(reduce(add, map(k.abs, terms)), axis=1)
+        holds = survives_cancellation(largest, sizes, aligned_axes(a), every=True)
+        expected = trace.emit("check", holds, otherwise=2)[0]
+    return frozenset(graph.match(trace, ((expected, status),)).values())
 
 
 def verify_positive(trace: Builder, holds: Value) -> Value:

@@ -34,6 +34,7 @@ from ..fields import array_leaves
 from ..ir import Builder, ask, guard, hold, measure, norm_witness, require
 from ..ir.statistics import sample_mean
 from ..ir.trace import current
+from ..kernels import streams
 from ..kernels.loops import iterative_solve, shifted_gmres, warm_lsmr
 from ..methods import (
     CG,
@@ -456,7 +457,7 @@ def randomized_singular_values(a: Operator, k: int, method: RandomizedSVD, key: 
     if a.shape[0] < a.shape[1]:
         a = a.H
     adjoint = a.H
-    omega = kernels.normal(key, shape=(a.shape[1], width), dtype=working_precision(a))
+    omega = start_vector(a, key, (a.shape[1], width), tag=streams.RANDOMIZED_SVD)
     basis, _ = kernels.qr(ask(apply(a, omega)))
     for _ in range(method.power_iterations):
         right, _ = kernels.qr(ask(apply(adjoint, basis)))
@@ -550,7 +551,7 @@ def logdet_slq(query: Query) -> Array | tuple[Array, Array]:
     Gauss quadrature from `steps` Lanczos steps started at z. A node θᵢ that is not
     positive leaves the answer `UNRESOLVED`."""
     a, method = query.operator, query.method
-    probes = sign_probes(a, query.key, method.num_probes)
+    probes = sign_probes(a, query.key, method.num_probes, tag=streams.SLQ)
     n = int(a.shape[0])
     if n:
         tridiagonal = kernels.lanczos_tridiagonal(
@@ -669,7 +670,7 @@ def shared_krylov(a: Operator, queries, *, precondition):
         )
     else:
         settings = quadrature.method
-        starts = sign_probes(a, quadrature.key, settings.num_probes)
+        starts = sign_probes(a, quadrature.key, settings.num_probes, tag=streams.SLQ)
         initial_status = current().result(_guard_preconditioner(rhs, method)).status
         result = kernels.cg_lanczos(
             lambda v: ask(apply(a, v), per_column=True),

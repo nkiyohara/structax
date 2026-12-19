@@ -4,12 +4,32 @@ from typing import Any
 
 from ... import kernels
 from ...backends import working_dtype
-from ...checks import structure_tolerance
+from ...calculus.cancellation import (
+    resolved_entries,
+    resolved_products,
+    sums_within,
+    term_scale,
+)
+from ...calculus.closure_parts import hermitian_leaves
+from ...calculus.symmetry import hermitian_evidence
+from ...checks import pivot_tolerance, structure_tolerance
 from ...errors import Unsupported
 from ...ir import ask, guard, hold, require, verify_promise
-from ...operators import AppliedFunction, Dense, Operator, Triangular, diag, orthonormal
-from ...properties import hermitian, normal, unitary
-from ...queries import Apply, DiagonalEntries, QuadraticForm, Query, Trace, diagonal
+from ...operators import (
+    AppliedFunction,
+    BlockDiagonal,
+    Factored,
+    Identity,
+    Inverse,
+    Kronecker,
+    Operator,
+    Sum,
+    Triangular,
+    diag,
+    orthonormal,
+)
+from ...properties import hermitian, normal, positive_definite, unitary
+from ...queries import Apply, DiagonalEntries, QuadraticForm, Query, Trace, diagonal, eigvals
 from ...rules import forms as factored_forms
 from ...rules.core import factorization, properties_of, reduction
 from ._common import Array, _on_basis
@@ -29,23 +49,89 @@ def _eigen_request(a):
     return (factored_forms.FormRequest(a.operand, factored_forms.eigen),)
 
 
+def _resolved_spectra(a, values):
+    """Whether the eigenvalues of each factorized part of a positive definite A exceed the
+    rounding error of its factorization, one status for each.
+
+    That error is relative to the largest eigenvalue of one part. The spectrum of a product
+    or direct sum is therefore read along each axis or block, since it can be spread further
+    than that of any part. The entries of a diagonal and the values of another function are
+    known to their own relative accuracy. Each column of `values` holds eigenvalues of A."""
+    n = int(a.shape[0])
+    if not n or isinstance(a, AppliedFunction) or factored_forms.diagonal_expression(a):
+        return []
+    if isinstance(a, Factored):
+        return _resolved_spectra(a.operator, values)
+    if isinstance(a, Inverse):
+        return _resolved_spectra(a.operand, values)
+    if isinstance(a, Sum) and len(a.terms) == 1:
+        return _resolved_spectra(a.terms[0], values)
+    found = []
+    if isinstance(a, Kronecker):
+        sizes = tuple(int(part.shape[0]) for part in a.factors)
+        grid = kernels.reshape(values, shape=(*sizes, -1))
+        for axis, (part, size) in enumerate(zip(a.factors, sizes, strict=True)):
+            front = kernels.moveaxis(grid, source=axis, destination=0)
+            found += _resolved_spectra(part, kernels.reshape(front, shape=(size, -1)))
+    elif isinstance(a, BlockDiagonal):
+        start = 0
+        for part in a.blocks:
+            stop = start + int(part.shape[0])
+            found += _resolved_spectra(part, values[start:stop])
+            start = stop
+    else:
+        floor = pivot_tolerance(n, values.dtype) * kernels.max(values, axis=0)
+        found.append(kernels.all(values > floor))
+    return found
+
+
+def _resolved_sums(a, function):
+    """Whether the spectrum of each sum in A exceeds the rounding error of its terms before
+    they cancel, and whether every other zero in A is exact. A logarithm or a negative power
+    needs the first of the smallest eigenvalue. A root has no correct digits if not even the
+    largest eigenvalue does, nor has any function of a matrix that is promised to be
+    definite. The root of a zero eigenvalue is zero."""
+    smallest = function.name == "logm" or (
+        function.name == "fractional_matrix_power" and function.exponent < 0
+    )
+    definite = positive_definite in properties_of(a)
+    if not (smallest or definite or _domain(function) in ("positive", "nonnegative", "nonzero")):
+        return []
+    sums = sums_within(a)
+    diagonal_sum = factored_forms.diagonal_expression(a) and any(part is a for part in sums)
+    found = [] if diagonal_sum or not int(a.shape[0]) else [resolved_products(a)]
+    for part in sums:
+        if factored_forms.diagonal_expression(part):
+            found.append(resolved_entries(part))
+            continue
+        values = kernels.abs(ask(eigvals(part)))
+        floor = pivot_tolerance(int(part.shape[0]), values.dtype) * term_scale(part)
+        if smallest:
+            found.append(kernels.all(values > floor))
+        else:
+            largest = kernels.max(values)
+            found.append(largest > floor if definite else largest >= floor)
+    return found
+
+
 def _spectral_parts(a, form):
     basis, middle = factored_forms.eigen.parts(form)
     if unitary not in properties_of(basis):
         raise Unsupported("a matrix function needs a unitary eigenbasis")
     values = ask(diagonal(middle))
     values, mapped = spectrum(a, values)
-    operand = a.operand
-    if hermitian in properties_of(operand) and isinstance(operand, Dense) and int(operand.shape[0]):
-        stored = operand.matrix
-        finite = kernels.isfinite(stored)
-        scale = kernels.max(kernels.where(finite, kernels.abs(stored), 0))
-        error = kernels.abs(stored - kernels.conj(stored).T)
-        matches = error <= structure_tolerance(operand.shape[0], stored.dtype) * scale
-        status = verify_promise(
-            hermitian, operand, kernels.all(kernels.where(finite & finite.T, matches, True))
-        )
-        mapped = guard(mapped, status, require(kernels.all(finite)))
+    # The eigensolver reads one triangle of each stored matrix, also inside a product or sum.
+    finite = (
+        require(kernels.all(kernels.isfinite(leaf.matrix)))
+        for leaf in hermitian_leaves(a.operand)
+        if int(leaf.shape[0])
+    )
+    mapped = guard(mapped, *finite, *hermitian_evidence(a.operand))
+    resolved = _resolved_sums(a.operand, a.function)
+    if a.function.name == "logm" and positive_definite in properties_of(a.operand):
+        # Rounding can leave a zero eigenvalue positive, with a finite logarithm.
+        resolved += _resolved_spectra(a.operand, values[:, None])
+    mapped = guard(mapped, *map(require, resolved))
     return basis, values, mapped
 
 
@@ -63,6 +149,9 @@ def matrix_function_of_eigen(a: AppliedFunction, forms: Any) -> Operator:
         nonzero = kernels.ne(values, 0)
         safe = a.function.scalar(kernels.where(nonzero, values, 1))
         mapped = guard(kernels.where(nonzero, safe, 0), *mapped.guards)
+    if isinstance(basis, Identity):
+        # A real diagonal times a complex identity is not recognized as a diagonal.
+        return diag(kernels.astype(mapped, dtype=a.dtype))
     return basis @ diag(mapped) @ basis.H
 
 
@@ -166,7 +255,7 @@ def _schur_parts(form):
 )
 def matrix_function_schur(query: Query, forms: Any) -> Array:
     """Evaluate f(A) in complex triangular Schur form."""
-    a = query.operator
+    a: Any = query.operator
     core, basis, reverse = _schur_parts(forms[0])
     values, mapped = spectrum(a, kernels.diagonal(core), schur=True)
     if int(a.shape[0]):
@@ -175,7 +264,9 @@ def matrix_function_schur(query: Query, forms: Any) -> Array:
         values, mapped = spectrum(a, kernels.diagonal(core), schur=True)
         atomic = atomic_blocks(a, core, values, mapped, labels)
         matrix = parlett(core, atomic, labels)
-        matrix = guard(matrix, require(kernels.all(kernels.isfinite(matrix))))
+        resolved = tuple(map(require, _resolved_sums(a.operand, a.function)))
+        mapped = guard(mapped, *resolved)
+        matrix = guard(matrix, require(kernels.all(kernels.isfinite(matrix))), *resolved)
         if reverse:
             rotation = kernels.flip(rotation, axis=0)
         basis = basis @ orthonormal(rotation)

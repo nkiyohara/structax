@@ -56,6 +56,14 @@ def stored_frobenius_parts(a: Operator) -> tuple[Any, ...]:
 
 
 @singledispatch
+def adjoint_defects(a: Operator) -> tuple[tuple[Any, Any], ...] | None:
+    """Pairs (error, scale) over the stored entries of `a` and their counterparts in its
+    adjoint, which vanish together where `a` is Hermitian. `None` where a class does not
+    expose its entries. An entry counts on its own scale, see `checks.hermitian_pairs`."""
+    return None
+
+
+@singledispatch
 def supports(a: Operator, capability: Callable[..., Any]) -> bool:
     """Whether the class of `a` registers its own implementation of `capability`."""
     return capability.dispatch(type(a)) is not capability.dispatch(object)
@@ -74,6 +82,7 @@ def register_guarded_capabilities(kind: type[Guarded]) -> None:
         is_scalar_triangular,
         inverse_diagonal_guards,
         stored_frobenius_parts,
+        adjoint_defects,
         supports,
     ):
         capability.register(kind, partial(forward, capability))

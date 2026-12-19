@@ -16,6 +16,7 @@ from ... import kernels as k
 from ...backends import register_kinds
 from ...backends.base import array_namespace
 from ...backends.operations import Operations
+from ...calculus.differentials import generator_products
 from ...kernels.declare import composite_kernel
 from ...kernels.library import Kernels
 from ...operators import Toeplitz
@@ -223,12 +224,20 @@ def toeplitz_grid_precondition(h, *, grid, method, backend):
     return h
 
 
+def _gs_length(first, offset):
+    return first.shape[0] - abs(offset)
+
+
 @composite_kernel(
-    result=lambda first, last: ((first.shape, first.dtype), ((), np.bool_)),
-    flops=lambda first, last: 8 * first.shape[0],
-    memory=lambda first, last: 5 * first.shape[0],
+    result=lambda first, last, *, offset=0: (
+        ((_gs_length(first, offset),), first.dtype),
+        ((), np.bool_),
+    ),
+    flops=lambda first, last, *, offset=0: 8 * _gs_length(first, offset),
+    memory=lambda first, last, *, offset=0: 5 * _gs_length(first, offset),
+    version=2,
 )
-def toeplitz_gs_diagonal(first, last, *, backend):
+def toeplitz_gs_diagonal(first, last, *, offset=0, backend):
     """Linear-time Gohberg–Semencul diagonal from the first and last inverse columns."""
     k = Operations(backend.kernels)
     xp = array_namespace(first)
@@ -238,9 +247,7 @@ def toeplitz_gs_diagonal(first, last, *, backend):
     scale = k.maximum(k.max(k.abs(first)), k.max(k.abs(last)))
     scale = k.where(scale > 0, scale, 1)
     first, last = first / scale, last / scale
-    products = first * k.flip(last)
-    shifted = k.concatenate((first[:1] * 0, last[:-1] * k.flip(first[1:])))
-    cumulative = xp.cumsum(products - shifted, 0)
+    cumulative = xp.cumsum(generator_products(k, first, last, offset), 0)
     # A zero endpoint can acquire roundoff in a DFT-based solve. Refuse an
     # endpoint indistinguishable from zero relative to its inverse column.
     eps = np.finfo(k.dtype_of(first.dtype)).eps

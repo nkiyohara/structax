@@ -126,6 +126,16 @@ def transform_basis(a):
     return None
 
 
+def sum_parts(a):
+    """One leaf equal to this sum, and the size of the terms added to form it, when a leaf
+    among them adds its stored entries. Terms that cancel there cancel exactly, while a sum
+    of spectra would keep the rounding errors of the transforms."""
+    for term in a.terms if isinstance(a, Sum) else ():
+        if callable(getattr(term, "sum_parts", None)):
+            return term.sum_parts(a)
+    return None
+
+
 def transform_diagonal(a):
     """The spectral diagonal in ``transform_basis(a)``, without a column sweep."""
     if isinstance(a, Factored):
@@ -158,5 +168,7 @@ def transform_diagonal(a):
             return ask(DiagonalEntries(operator=parts[1]))
         return reduce(lambda x, y: x * y, (transform_diagonal(p) for p in a.factors))
     if isinstance(a, Sum):
+        if (parts := sum_parts(a)) is not None:
+            return transform_diagonal(parts[0])
         return sum(w * transform_diagonal(p) for w, p in zip(a.weights, a.terms, strict=True))
     return ask(DiagonalEntries(operator=a))

@@ -51,7 +51,7 @@ def test_the_rule_and_theorem_counts_are_current():
     assert f"The other {len(rules) - cited} rules propose numerical preconditioners" in prose
     assert "The counts measure references only" in prose
     assert "small rules" not in README and "img.shields.io/badge/Lean" not in README
-    assert cited == len(rules) - 6 and "915/921" not in README
+    assert cited == len(rules) - 7 and "915/921" not in README
     lean_page = (DOCS / "concepts" / "lean-proofs.md").read_text(encoding="utf-8")
     assert " ".join(lean_page.split()).count(
         f"{local} cite one of the {len(theorems)} theorems in the Structax library under "

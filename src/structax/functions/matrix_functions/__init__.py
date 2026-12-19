@@ -47,6 +47,7 @@ from .krylov import (
     lanczos_positive_domain,
     trace_function_slq,
 )
+from .log_closures import log_rules
 from .scalar import coshm as coshm
 from .scalar import cosm as cosm
 from .scalar import expm as expm
@@ -87,6 +88,7 @@ rules = (
     *arnoldi_rules,
     *exponential_rules,
     *kronecker_rules,
+    *log_rules(_entry_differentials),
     shared_chebyshev,
     read_chebyshev,
     chebyshev_tangent,

@@ -11,6 +11,8 @@ from .definite_pencils import (
 from .derivatives import (
     eigenpairs_pullback,
     eigenpairs_tangent,
+    metric_eigenpairs_pullback,
+    metric_eigenpairs_tangent,
     metric_triplets_pullback,
     metric_triplets_tangent,
     singular_triplets_pullback,
@@ -24,10 +26,14 @@ from .eigen import (
     lobpcg_eigenpairs,
 )
 from .krylov import project_arnoldi, project_lanczos
+from .projectors import rules as projector_rules
+from .projectors import spectral_projector as spectral_projector
 from .queries import Eigenpairs, End, KrylovProjection, SingularTriplets
 from .queries import eigenpairs as eigenpairs
 from .queries import krylov_projection as krylov_projection
 from .queries import singular_triplets as singular_triplets
+from .subspace_projectors import RitzBasis, RitzEvidence
+from .subspace_projectors import rules as subspace_projector_rules
 from .svd import (
     diagonal_metric_triplets,
     exact_singular_triplets,
@@ -59,10 +65,14 @@ rules = (
     project_lanczos,
     eigenpairs_tangent,
     eigenpairs_pullback,
+    metric_eigenpairs_tangent,
+    metric_eigenpairs_pullback,
     singular_triplets_tangent,
     singular_triplets_pullback,
+    *projector_rules,
+    *subspace_projector_rules,
 )
 
 register_kinds()
 
-__all__ = ["End", "Eigenpairs", "SingularTriplets", "KrylovProjection"]
+__all__ = ["End", "Eigenpairs", "SingularTriplets", "KrylovProjection", "RitzBasis", "RitzEvidence"]

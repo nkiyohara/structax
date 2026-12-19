@@ -232,7 +232,16 @@ def _scale(score, n):
 
 
 def _divide(score, n):
-    return score if n == 1 else tuple(Fraction(x, n) for x in score)
+    return score if n == 1 else tuple(_quotient(x, n) for x in score)
+
+
+def _quotient(amount, n):
+    """`amount / n` exactly. A whole quotient is an int, so that the sums of the
+    scores built from it stay in integer arithmetic."""
+    if type(amount) is int and not amount % n:
+        return amount // n
+    quotient = Fraction(amount, n)
+    return quotient.numerator if quotient.denominator == 1 else quotient
 
 
 _ZERO = (0, 0, 0, 0)
