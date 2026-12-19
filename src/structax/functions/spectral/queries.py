@@ -6,6 +6,7 @@ from typing import ClassVar, Literal
 
 from ...backends import working_dtype
 from ...fields import static
+from ...kernels.declare import real_inexact
 from ...methods import LOBPCG, Arnoldi, Auto, Lanczos, Method
 from ...operators import Array, Operator, identity
 from ...properties import Property, hermitian, require_operator
@@ -85,10 +86,15 @@ class KrylovProjection(Query):
 
     vector: Array
     steps: int = static()
+    function_action: bool = static(default=False)
 
     def output_spec(self, properties):
         n, width = self.operator.shape[0], self.steps
         dtype = working_precision(self.operator, self.vector)
+        if self.function_action:
+            # The completed basis has fixed width. Return its recurrence
+            # norms, including the final residual norm, to all consumers.
+            return ((n, width), dtype), ((width, width), dtype), ((width,), real_inexact(dtype))
         return ((n, width), dtype), ((width, width), dtype), ((n,), dtype), ((width,), bool)
 
 

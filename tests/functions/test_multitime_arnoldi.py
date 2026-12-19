@@ -216,6 +216,61 @@ def test_numerical_breakdown(backend, case):
         )
 
 
+@pytest.mark.parametrize("n", [3, 6])
+@pytest.mark.parametrize("full", [False, True])
+def test_delayed_amplification(backend, n, full):
+    # A tiny first link hides a large return to e1 beyond the second step.
+    # Evaluate the reference in coordinates where every link is O(1).
+    balanced = np.diag(np.ones(n - 1), -1)
+    balanced[0, 0], balanced[0, -1] = 1, 10
+    scale = np.full(n, 1e-18)
+    scale[0] = 1
+    matrix = scale[:, None] * balanced / scale[None, :]
+    b = np.eye(n)[:, 0]
+    a, rhs = stx.dense(backend.array(matrix)), backend.array(b)
+    steps = n if full else 2
+    times = (1.0, 0.5)
+    queries = exp_action(a, rhs, times=times, steps=steps)
+    queries += stx.phi_action(a, rhs, 2, times=times, steps=steps)
+    results = stx.results(queries, limits=LIMITS)
+    for result, (k, time) in zip(results, [(0, 1.0), (0, 0.5), (2, 1.0), (2, 0.5)], strict=True):
+        if full and result.ok:
+            expected = scale * _reference(balanced, b, k, time)
+            np.testing.assert_allclose(to_host_array(result.value), expected, rtol=1e-12)
+        else:
+            assert result.status == stx.Status.NOT_CONVERGED
+            assert np.isnan(to_host_array(result.value)).all()
+
+
+@pytest.mark.parametrize("n", [6, 20])
+def test_eigenvector_full_gradients(n):
+    rng = np.random.default_rng(42)
+    a = rng.normal(size=(n, n)) / n
+    a += a.T
+    b = np.linalg.eigh(a)[1][:, -1]
+
+    def loss(x, y):
+        query = exp_action(stx.dense(x), y, times=(1.0,), steps=len(b))[0]
+        return stx.compute(query, limits=LIMITS).sum()
+
+    ga, gb = jax.grad(loss, argnums=(0, 1))(jnp.asarray(a), jnp.asarray(b))
+    expected = la.expm_frechet(a.T, np.outer(np.ones_like(b), b), compute_expm=False)
+    np.testing.assert_allclose(ga, expected, rtol=1e-12, atol=1e-13)
+    np.testing.assert_allclose(gb, la.expm(a.T) @ np.ones_like(b), rtol=1e-12, atol=1e-13)
+
+
+def test_spectral_cutoff_remains_padded():
+    with stx.use_backend("numpy"):
+        matrix = np.array([[1.0, 0, 1e19], [1e-18, 0, 0], [0, 1.0, 0]])
+        b = np.eye(3)[:, 0]
+        query = stx.krylov_projection(stx.dense(matrix), b, method=stx.Arnoldi(), steps=3)
+        q, h, residual, active = stx.compute(query, limits=LIMITS, errors="raise")
+        np.testing.assert_array_equal(active, [True, False, False])
+        np.testing.assert_array_equal(q, np.diag(b))
+        np.testing.assert_array_equal(h, np.diag(b))
+        np.testing.assert_array_equal(residual, [0, 1e-18, 0])
+
+
 def test_early_relative_cutoff_is_not_happy_breakdown():
     with stx.use_backend("numpy"):
         a = stx.dense(np.array([[1.0, 1e18, 0.0], [1e-18, 1.0, 0.0], [0, 0, 0]]))

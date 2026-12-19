@@ -27,18 +27,20 @@ def _projection_regions(action, start, *, width, **options):
 
 
 @kernel(
-    result=lambda action, start, width: (
+    result=lambda action, start, width, function_action=False: (
         ((start.shape[0], width), start.dtype),
         ((start.shape[0], width), start.dtype),
-        ((), "index"),
+        ((width,), "real") if function_action else ((), "index"),
         ((), "index"),
     ),
     regions=_projection_regions,
-    flops=lambda action, start, width: 16 * start.shape[0] * width**2,
-    memory=lambda action, start, width: start.shape[0] * (2 * width + 8) + width,
+    flops=lambda action, start, width, function_action=False: (
+        (48 if function_action else 16) * start.shape[0] * width**2
+    ),
+    memory=lambda action, start, width, **options: start.shape[0] * (2 * width + 8) + width,
     kind="iteration",
 )
-def arnoldi_projection(action, start, *, width): ...
+def arnoldi_projection(action, start, *, width, function_action=False): ...
 
 
 def _restart_regions(action, start, *, width, count, retain, cycles, **options):
@@ -63,10 +65,13 @@ def _restart_regions(action, start, *, width, count, retain, cycles, **options):
 def restarted_arnoldi(action, start, *, width, count, retain, cycles, largest, rtol): ...
 
 
-def _project(a, vector, steps, *, lanczos):
+def _project(a, vector, steps, *, lanczos, function_action=False):
     dtype = working_precision(a, vector)
     vector = kernels.astype(vector, dtype=dtype)
-    q, images, count = arnoldi_projection(lambda x: _action(a, x), vector, width=steps)
+    q, images, info = arnoldi_projection(
+        lambda x: _action(a, x), vector, width=steps, function_action=function_action
+    )
+    count = steps if function_action else info
     rows = kernels.arange(n=steps)
     active = rows < count
     last = kernels.eq(rows + 1, count)
@@ -75,6 +80,10 @@ def _project(a, vector, steps, *, lanczos):
     if lanczos:
         upper = upper & (rows[:, None] + 1 >= rows)
     h = kernels.where(upper, raw, 0)
+    if function_action:
+        # The recurrence norms retain small links that Qᴴ AQ can lose to
+        # cancellation, and give exact zero for a completed direction.
+        h = kernels.where(kernels.eq(rows[:, None], rows + 1), info, h)
     residual = images - q @ h
     tail = kernels.sum(kernels.where(last, residual, 0), axis=1)
     gram_tol = _orthogonality_tolerance(a, q.dtype)
@@ -93,13 +102,15 @@ def _project(a, vector, steps, *, lanczos):
             kernels.abs(_adjoint(q) @ tail) <= gram_tol * kernels.max(checks.column_norm(images))
         )
     )
-    statuses = (require(valid, Status.NOT_CONVERGED),)
+    statuses = [require(valid, Status.NOT_CONVERGED)]
     if lanczos:
         symmetric = kernels.all(
             kernels.abs(raw - _adjoint(raw))
             <= _structure_tolerance(a, q.dtype) * kernels.max(kernels.abs(raw))
         )
-        statuses += (require(symmetric, Status.VIOLATED),)
+        statuses.append(require(symmetric, Status.VIOLATED))
+    if function_action:
+        return guard(q, *statuses), h, info
     measure("iterations", count)
     return guard(q, *statuses), h, tail, active
 
@@ -110,9 +121,9 @@ def _project(a, vector, steps, *, lanczos):
     proof="Structax.SpectralExtra.projection",
     reference=_KRYLOV_SCHUR,
 )
-def project_arnoldi(a: Operator, vector: Array, steps: int):
+def project_arnoldi(a: Operator, vector: Array, steps: int, function_action: bool):
     """Verify the Arnoldi relation on the unrestarted, reorthogonalized basis."""
-    return _project(a, vector, steps, lanczos=False)
+    return _project(a, vector, steps, lanczos=False, function_action=function_action)
 
 
 @reduction(
