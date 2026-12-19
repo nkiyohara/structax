@@ -21,9 +21,11 @@ from ..operators import (
     Dense,
     Diagonal,
     Factored,
+    Identity,
     Inverse,
     Kronecker,
     Operator,
+    Sum,
     Zero,
     dense,
     guard_operator,
@@ -33,6 +35,7 @@ from ..operators import (
     pinv,
     selection,
 )
+from ..operators.helpers import weight_value
 from ..properties import assume, positive_definite, positive_semidefinite
 from ..queries import apply, dense_entries, diagonal, solve, sqrt_factor, working_precision
 from ..result import Diagnostics, Result, Status
@@ -40,6 +43,7 @@ from ..rules import forms, infer
 from ._common import (
     _adjoint,
     _align_outputs,
+    _hermitian_storage,
     _positive_operator,
     _replace,
     _residual_result,
@@ -359,7 +363,9 @@ class _Weighting:
         """Row norms of a precision root, respecting the law's formation limits."""
         if self.covariance is not None:
             try:
-                return _precision_root_lengths(state, self.covariance, self.operator)
+                lengths = _precision_root_lengths(state, self.covariance)
+                if lengths is not None:
+                    return lengths
             except PlanningError:
                 # A selected diagonal can still fit when the root cannot be formed.
                 pass
@@ -383,34 +389,51 @@ class _Weighting:
         )
 
 
-def _precision_root_lengths(state, covariance, precision):
+def _precision_root_lengths(state, covariance, scale=1):
     """For R = L Lᴴ, the observation error scales are row lengths of L⁻ᴴ.
 
     Direct sums concatenate these vectors and tensor products multiply them
     on the product grid. Only the individual roots need to fit the budget.
     """
-    if isinstance(covariance, Diagonal):
-        return _positive_root(stop_gradient(covariance.values), inverse=True)
+    if isinstance(covariance, Sum) and len(covariance.terms) == 1:
+        weight = weight_value(covariance.weights[0], working_precision(covariance))
+        return _precision_root_lengths(state, covariance.terms[0], scale * stop_gradient(weight))
+    if isinstance(covariance, (Identity, Diagonal)):
+        entries = (
+            covariance.in_orientation(covariance.values)
+            if isinstance(covariance, Diagonal)
+            else state._compute(diagonal(covariance)).value
+        )
+        return _positive_root(scale * stop_gradient(entries), inverse=True)
+    if isinstance(covariance, Dense):
+        limit = state.limits.max_dense_entries
+        if limit is not None and covariance.shape[0] ** 2 > limit:
+            return None
+        entries = covariance.in_orientation(covariance.matrix)
+        matrix, status, _ = _hermitian_storage(dense(scale * stop_gradient(entries)))
+        root = state._compute(sqrt_factor(inv(_positive_operator(matrix))))
+        return _result(column_norm(_adjoint(root.value)), root, status=status)
     if isinstance(covariance, (BlockDiagonal, Kronecker)):
         if isinstance(covariance, BlockDiagonal):
             parts = covariance.blocks
         else:
             parts = covariance.factors
         lengths = []
-        for part in parts:
-            if (
-                isinstance(covariance, Kronecker)
-                and part.shape[0]
-                and positive_definite not in infer(part, state._rules)
-            ):
-                # A positive tensor product can have factors with opposite
-                # signs or phases. Each phase equals that of its first pivot.
-                pivot = stop_gradient(state._compute(diagonal(part)).value[0])
-                magnitude = kernels.abs(pivot)
-                phase = kernels.conj(pivot) / kernels.where(magnitude > 0, magnitude, 1)
-                part = part * phase
-            axis = _Weighting(inv(_positive_operator(part)), part)
-            lengths.append(axis.deviations(state))
+        for index, part in enumerate(parts):
+            factor = scale
+            if isinstance(covariance, Kronecker) and index < len(parts) - 1:
+                # Move each axis's phase to the last axis, where the sign
+                # and phase of the complete product are checked.
+                factor = 1
+                if part.shape[0] and positive_definite not in infer(part, state._rules):
+                    pivot = stop_gradient(state._compute(diagonal(part)).value[0])
+                    magnitude = kernels.abs(pivot)
+                    factor = kernels.conj(pivot) / kernels.where(magnitude > 0, magnitude, 1)
+                    scale = scale * kernels.conj(factor)
+            axis = _precision_root_lengths(state, part, factor)
+            if axis is None:
+                return None
+            lengths.append(axis)
         values = tuple(item.value for item in lengths)
         vector = (
             kernels.concatenate(values)
@@ -418,8 +441,7 @@ def _precision_root_lengths(state, covariance, precision):
             else reduce(kernels.kron, values)
         )
         return _result(vector, *lengths)
-    root = state._compute(sqrt_factor(precision))
-    return replace(root, value=column_norm(_adjoint(stop_gradient(root.value))))
+    return None
 
 
 def _posterior_resolution(
