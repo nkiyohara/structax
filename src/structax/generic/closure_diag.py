@@ -3,7 +3,7 @@
 from dataclasses import replace
 from functools import reduce
 from operator import add, matmul, mul
-from typing import Any
+from typing import Any, cast
 
 import numpy as np
 
@@ -14,10 +14,11 @@ from ..calculus.cancellation import resolved_modes
 from ..calculus.closure_parts import Array, checked_reciprocal
 from ..calculus.closure_parts import selected_principal as _selected_principal
 from ..calculus.network_facts import diagonal_network
-from ..checks import resolved
+from ..checks import pivot_tolerance, resolved, scaled_length
 from ..fields import map_leaves
-from ..ir import ask, guard, require
+from ..ir import Value, ask, guard, require
 from ..operators import (
+    BandedLU,
     BlockDiagonal,
     Dense,
     Diagonal,
@@ -37,6 +38,7 @@ from ..operators import (
     dense,
     diag,
     inv,
+    inverse_operand,
     kron,
     multi_dot,
     multiply,
@@ -115,7 +117,7 @@ def diagonal_outer(query: DiagonalEntries) -> Array:
     `Structax.TightDiagonalBounds.of_product` compares the returned vector with
     the query on each row. This error never exceeds the propagated one.
     """
-    parts = list(query.operator.factors)
+    parts = list(cast(Product, query.operator).factors)
     count = query.span()[2]
     scales = []
     while len(parts) > 1 and factored_forms.diagonal_expression(parts[0]):
@@ -153,6 +155,14 @@ def _thin_product_forms(a: Product) -> tuple[factored_forms.FormRequest, ...]:
     return tuple(requests)
 
 
+def _dense_form_matrix(form: Operator) -> Array:
+    parts = factored_forms.dense.parts(form)
+    assert parts is not None
+    (stored,) = parts
+    assert isinstance(stored, Dense)
+    return stored.in_orientation(stored.matrix)
+
+
 @reduction(
     Query,
     where=lambda q: (
@@ -166,17 +176,17 @@ def _thin_product_forms(a: Product) -> tuple[factored_forms.FormRequest, ...]:
 )
 def diagonal_thin_product(query: DiagonalEntries, forms: Any) -> Array:
     """Contract at the narrowest cut using thin r-row factors within Limits.max_dense_entries."""
-    left, right = _thin_product_halves(query.operator)
+    left, right = _thin_product_halves(cast(Product, query.operator))
     formed = iter(forms)
 
     def rows(part: Operator) -> Array:
         if isinstance(part, Dense):
             return part.in_orientation(part.matrix)
-        if _stored_thin_factor(part):
+        if isinstance(part, Product) and _stored_thin_factor(part):
             leaf = part.factors[-1]
+            assert isinstance(leaf, Dense)
             return ask(apply(reduce(matmul, part.factors[:-1]), leaf.in_orientation(leaf.matrix)))
-        stored = factored_forms.dense.parts(next(formed))[0]
-        return stored.in_orientation(stored.matrix)
+        return _dense_form_matrix(next(formed))
 
     return kernels.sum(rows(left.T) * rows(right), axis=0)
 
@@ -193,7 +203,7 @@ def diagonal_thin_product(query: DiagonalEntries, forms: Any) -> Array:
 )
 def diagonal_permutation_conjugate(query: DiagonalEntries) -> Array:
     """A permutation conjugation permutes the diagonal in the same orientation."""
-    first, *middle, _ = query.operator.factors
+    first, *middle, _ = cast(Product, query.operator).factors
     entries = (
         ask(diagonal(reduce(matmul, middle)))
         if middle
@@ -209,7 +219,9 @@ def diagonal_permutation_conjugate(query: DiagonalEntries) -> Array:
 )
 def trace_from_eigen(a: Operator, forms: Any) -> Array:
     """Similarity preserves trace, including eigen forms of inverse operators."""
-    _, middle = factored_forms.eigen.parts(forms[0])
+    parts = factored_forms.eigen.parts(forms[0])
+    assert parts is not None
+    _, middle = parts
     return as_original(kernels.sum(ask(diagonal(middle))), trace(a).output_spec(frozenset())[1])
 
 
@@ -274,7 +286,7 @@ def diagonal_selected_principal(a: Product, offset: int) -> Array:
     (count,), dtype = query.output_spec(frozenset())
     if offset and not int(count):
         return kernels.zeros((count,), dtype=dtype)
-    indices = left.checked_indices()
+    indices = cast(Selection, left).checked_indices()
     if offset:
         row, col, _ = query.span()
         rows, cols = indices[row : row + count], indices[col : col + count]
@@ -301,7 +313,7 @@ def _selected_kron_diagonal(a):
 def diagonal_selected_kronecker(a: Product, offset: int) -> Array:
     """Multiply the axis entries at each paired pick. For a principal selection of
     square axes, gather those entries from the axis diagonals."""
-    left, grid, right = a.factors
+    left, grid, right = cast(tuple[Selection, Kronecker, Selection], a.factors)
     query = diagonal(a, offset)
     (count,), dtype = query.output_spec(frozenset())
     if offset and not int(count):
@@ -356,7 +368,8 @@ def diagonal_sum(a: Sum, offset: int) -> Array:
 )
 def diagonal_inverse_weighted(a: Inverse, offset: int) -> Array:
     """diag((w A)⁻¹) = diag(A⁻¹) / w, retaining the operand's structured diagonal."""
-    (weight,), (part,) = a.operand.weights, a.operand.terms
+    operand = cast(Sum, a.operand)
+    (weight,), (part,) = operand.weights, operand.terms
     values = ask(diagonal(inv(part), offset))
     if isinstance(weight, PositiveScalar):
         # The scalar's kernel protocol already checks finiteness and positivity.
@@ -374,9 +387,8 @@ def diagonal_inverse_weighted(a: Inverse, offset: int) -> Array:
 )
 def diagonal_hadamard(a: TensorNetwork, offset: int) -> Array:
     """An entrywise product is the product of the two diagonals at the same offset."""
-    return ask(diagonal(a._entrywise_operands[0], offset)) * ask(
-        diagonal(a._entrywise_operands[1], offset)
-    )
+    left, right = a._entrywise_operands
+    return cast(Value, ask(diagonal(left, offset))) * cast(Value, ask(diagonal(right, offset)))
 
 
 def _main_diagonal_of_square_parts(query):
@@ -390,7 +402,7 @@ def _main_diagonal_of_square_parts(query):
 @reduction(Query, where=_main_diagonal_of_square_parts, proof="Structax.Closure.diag_kron")
 def diagonal_kron(query: DiagonalEntries) -> Array:
     """For square parts, diag(A ⊗ B) = diag A ⊗ diag B, and diag(A ⊕ B) concatenates."""
-    a = query.operator
+    a = cast(Kronecker | BlockDiagonal, query.operator)
     parts = a.factors if isinstance(a, Kronecker) else a.blocks
     values = tuple(ask(diagonal(part)) for part in parts)
     return reduce(kernels.kron, values) if isinstance(a, Kronecker) else kernels.concatenate(values)
@@ -407,7 +419,7 @@ def diagonal_kron_entries(query: DiagonalEntries) -> Array:
     _, dtype = query.output_spec(frozenset())
     if not int(count):
         return kernels.zeros((count,), dtype=dtype)
-    grid = query.operator
+    grid = _map_exposed_inverses(query.operator, _checked_inverse)
     rows = kernels.grid_range((part.shape[0] for part in grid.factors), start=row, count=count)
     cols = kernels.grid_range((part.shape[1] for part in grid.factors), start=col, count=count)
     return _grid_entries(grid, rows, cols, count, dtype)
@@ -454,7 +466,7 @@ def _sandwich_axes(a):
     """Multiply aligned Kronecker bases before squaring their small factors."""
     if not isinstance(a, Product) or not all(isinstance(p, Kronecker) for p in a.factors):
         return a
-    parts = a.factors
+    parts = cast(tuple[Kronecker, ...], a.factors)
     count = len(parts[0].factors)
     if any(len(p.factors) != count for p in parts):
         return a
@@ -464,7 +476,7 @@ def _sandwich_axes(a):
         for x, y in zip(left.factors, right.factors, strict=True)
     ):
         return a
-    return kron(*(multi_dot((p.factors[i] for p in parts)) for i in range(count)))
+    return kron(*(multi_dot(tuple(p.factors[i] for p in parts)) for i in range(count)))
 
 
 def _sandwich_stored(a):
@@ -548,12 +560,12 @@ def diagonal_retained_product(a: Product, offset: int) -> Array:
         if isinstance(part, Inverse) and isinstance(part.operand, Factored):
             return inv(expose(part.operand))
         if isinstance(part, Product) and not part.properties:
-            return multi_dot((expose(p) for p in part.factors))
+            return multi_dot(tuple(expose(p) for p in part.factors))
         return part
 
-    expanded = multi_dot((expose(p) for p in a.factors))
+    expanded = multi_dot(tuple(expose(p) for p in a.factors))
     expanded = replace(expanded, properties=expanded.properties | a.properties)
-    return guard(ask(diagonal(expanded, offset)), *statuses)
+    return guard(cast(Value, ask(diagonal(expanded, offset))), *statuses)
 
 
 @reduction(Query, where=_main_square_product, proof="Structax.Closure.diag_sandwich")
@@ -564,22 +576,7 @@ def diagonal_sandwich(query: DiagonalEntries) -> Array:
     entrywise product passes through Kronecker products and direct sums, so only the
     small factors are ever squared.
     """
-    a = query.operator
-    _, dtype = query.output_spec(frozenset())
-    for i, middle in enumerate(a.factors[1:-1], start=1):
-        if _diagonal_factor(middle):
-            left = reduce(matmul, a.factors[:i])
-            right = reduce(matmul, a.factors[i + 1 :])
-            ones = kernels.ones((middle.shape[0],), dtype=dtype)
-            entries = ask(apply(middle, ones))
-            gram = factored_forms.adjoint_pair(left, right)
-            product, held = _sandwich_hadamard(left, right.T, entries if gram else None)
-            return ask(apply(product, ones if held else entries))
-    cut = min(range(1, len(a.factors)), key=lambda i: int(a.factors[i].shape[0]))
-    left = reduce(matmul, a.factors[:cut])
-    right = reduce(matmul, a.factors[cut:])
-    product, _ = _sandwich_hadamard(left, right.T)
-    return ask(apply(product, kernels.ones((left.shape[1],), dtype=dtype)))
+    return _checked_product(query)
 
 
 @reduction(
@@ -589,11 +586,17 @@ def diagonal_sandwich(query: DiagonalEntries) -> Array:
 )
 def diagonal_product_entries(query: DiagonalEntries) -> Array:
     """Contract each selected row and column of a product across one shared dimension."""
-    a = query.operator
+    return _checked_product(query)
+
+
+def _checked_product(query):
     row, col, count = query.span()
     _, dtype = query.output_spec(frozenset())
     if not int(count):
         return kernels.zeros((count,), dtype=dtype)
+    a = _map_exposed_inverses(query.operator, _checked_inverse)
+    if isinstance(a, Dense):
+        return kernels.diagonal(a.matrix, offset=query.offset)
     factors = a.factors
     middle_index = next(
         (i for i, part in enumerate(factors[1:-1], 1) if _diagonal_factor(part)), None
@@ -607,29 +610,169 @@ def diagonal_product_entries(query: DiagonalEntries) -> Array:
         left = reduce(matmul, factors[:middle_index])
         right = reduce(matmul, factors[middle_index + 1 :])
         weights = ask(apply(middle, kernels.ones((middle.shape[0],), dtype=dtype)))
-    left = left.T
+    if _main_square_product(query):
+        # Check sharing on the original factors. A guarded solve may have
+        # replaced two views of the same input with distinct dense results.
+        original = query.operator.factors
+        gram = middle_index is not None and factored_forms.adjoint_pair(
+            reduce(matmul, original[:middle_index]), reduce(matmul, original[middle_index + 1 :])
+        )
+        product, held = _sandwich_hadamard(left, right.T, weights if gram else None)
+        if held or weights is None:
+            weights = kernels.ones((left.shape[1],), dtype=dtype)
+        return ask(apply(product, weights))
 
-    def entry(i):
-        x = _product_column(left, i, dtype, start=row)
-        y = _product_column(right, i, dtype, start=col)
-        return kernels.sum(x * y if weights is None else x * weights * y)
-
-    return as_original(
-        kernels.map(entry, kernels.arange(n=count), count=count, column_loop=True), dtype
-    )
+    x = cast(Value, ask(dense_entries(left)))[row : row + count]
+    y = kernels.transpose(cast(Value, ask(dense_entries(right)))[:, col : col + count])
+    return as_original(kernels.sum(x * y if weights is None else x * weights * y, axis=1), dtype)
 
 
-def _product_column(a, index, dtype, *, start=0):
+def _product_column(a, index, dtype):
     if isinstance(a, Dense):
         columns = a.matrix if a.orientation in ("transpose", "adjoint") else a.matrix.T
-        values = kernels.gather(columns[start:] if start else columns, index)
+        values = kernels.gather(columns, index)
         return kernels.conj(values) if a.orientation in ("adjoint", "conjugate") else values
-    return _column_by_action(a, index, dtype, start)
+    return _column_by_action(a, index, dtype, 0)
 
 
 def _column_by_action(a, index, dtype, start):
     unit = kernels.one_hot(index, n=a.shape[1] - start if start else a.shape[1], dtype=dtype)
     return ask(apply(a, kernels.pad(unit, before=start) if start else unit))
+
+
+def _inverse_scale(a):
+    """Keep a distributed inverse such as U⁻¹ L⁻¹ P together, but separate
+    independent diagonal multipliers, including checked reciprocals."""
+    if not int(a.shape[0]) or factored_forms.diagonal_expression(a):
+        return None
+    if isinstance(a, (Sum, Kronecker, BlockDiagonal)):
+        return None
+    if isinstance(a, Product) and any(factored_forms.diagonal_expression(p) for p in a.factors):
+        return None
+    coefficient = a.operand if isinstance(a, Inverse) else inverse_operand(a)
+    if coefficient is None:
+        return None
+    if isinstance(coefficient, BandedLU):
+        # U belongs to A / 2**exponent. Exclude the dimensionless multipliers,
+        # just as in the pivoted selected-inversion check.
+        span = coefficient.lower + coefficient.upper + 1
+        scale = kernels.max(kernels.abs(coefficient.factors[:span]))
+        return scale, coefficient.exponent, span + coefficient.lower
+    scale = coefficient.norm_bound()
+    return None if scale is None else (scale, 0, coefficient.shape[0])
+
+
+def _inverse_growth(powers, lengths, scale, exponent, width, *, multipliers=()):
+    # Normalize to the largest column exponent before summing squares. The
+    # product is below one iff its final binary exponent is nonpositive.
+    peak = kernels.max(powers)
+    norm = kernels.sqrt(kernels.sum_squares(kernels.ldexp(lengths, powers - peak)))
+    fraction, shift = kernels.frexp(scale)
+    growth = norm * fraction * pivot_tolerance(width, lengths.dtype)
+    _, power = kernels.frexp(growth)
+    resolved_growth = (
+        kernels.all(lengths > 0)
+        & kernels.isfinite(growth)
+        & (growth > 0)
+        & (power + peak + shift + exponent <= 0)
+    )
+    # A dense input can be diagonal (even zero) on one execution of a plan
+    # and mix coordinates on the next. Only the former exposes the inverse.
+    for matrix in multipliers:
+        diagonal_only = kernels.all(kernels.eq(kernels.tril(matrix, k=-1), 0)) & kernels.all(
+            kernels.eq(kernels.triu(matrix, k=1), 0)
+        )
+        resolved_growth = resolved_growth | ~diagonal_only
+    return require(resolved_growth)
+
+
+def _inverse_diagonal_by_columns(a, offset, dtype, scale):
+    """Compare the Frobenius norm of the computed inverse with factorization roundoff.
+
+    Even for a shifted diagonal, an error can be amplified by an unrequested column.
+    Stream all columns, retaining just one entry and a scaled length from each.
+    Combine exponents before restoring the scale so neither norm has to fit on its own.
+    """
+    order = a.shape[0]
+
+    def entry(i):
+        column = _column_by_action(a, i, dtype, 0)
+        # Discard out-of-diagonal entries after the map.
+        row = i
+        if offset:
+            row = kernels.where((i >= offset) & (i < int(order) + offset), i - offset, 0)
+        power, length = scaled_length(column)
+        return kernels.gather(column, row), power, length
+
+    values, powers, lengths = kernels.map(
+        entry, kernels.arange(n=order), count=order, column_loop=True
+    )
+    return guard(
+        values[max(offset, 0) : order + min(offset, 0)], _inverse_growth(powers, lengths, *scale)
+    )
+
+
+def _map_exposed_inverses(a, visit, multipliers=()):
+    """Check whole-inverse growth only where inverse entries reach the diagonal
+    without a contraction. Sums, tensor products, direct sums and diagonal
+    scales preserve exposure. A general matrix factor can project away the
+    ill-conditioned directions, so its product needs no whole-inverse bound.
+    """
+    scale = _inverse_scale(a)
+    if scale is not None:
+        return visit(a, scale, multipliers)
+
+    def descend(part):
+        return _map_exposed_inverses(part, visit, multipliers)
+
+    if isinstance(a, Sum):
+        return replace(a, terms=tuple(map(descend, a.terms)))
+    if isinstance(a, Kronecker):
+        return replace(a, factors=tuple(map(descend, a.factors)))
+    if isinstance(a, BlockDiagonal):
+        return replace(a, blocks=tuple(map(descend, a.blocks)))
+    if isinstance(a, Product):
+        positions = [
+            i for i, p in enumerate(a.factors) if not factored_forms.diagonal_expression(p)
+        ]
+        # Keep a sandwich X A⁻¹ Y intact. Applying the solve to Y before
+        # contracting with X avoids cancellation between large inverse entries.
+        factors = list(a.factors)
+        if len(positions) == 1:
+            (i,) = positions
+            factors[i] = descend(factors[i])
+        elif len(positions) == 2:
+            # A nonsingular multiplier is diagonal iff its inverse is.
+            # Inspect the stored coefficient, without solving for it again.
+            left, right = positions
+            for i, j in ((left, right), (right, left)):
+                other = a.factors[j]
+                if isinstance(other, Inverse):
+                    other = other.operand
+                if isinstance(other, Dense) and other.shape[0] == other.shape[1]:
+                    factors[i] = _map_exposed_inverses(
+                        a.factors[i], visit, (*multipliers, other.matrix)
+                    )
+        return replace(a, factors=tuple(factors))
+    return a
+
+
+def _checked_inverse(a, scale, multipliers):
+    # Reuse the same dense solve for the contraction and the growth check.
+    matrix = cast(Value, ask(dense_entries(a)))
+    powers, lengths = scaled_length(matrix)
+    return dense(guard(matrix, _inverse_growth(powers, lengths, *scale, multipliers=multipliers)))
+
+
+def _streamed_growth(a, scale, multipliers):
+    order = a.shape[0]
+    dtype = diagonal(a).output_spec(frozenset())[1]
+
+    def length(i):
+        return scaled_length(_column_by_action(a, i, dtype, 0))
+
+    powers, lengths = kernels.map(length, kernels.arange(n=order), count=order, column_loop=True)
+    return _inverse_growth(powers, lengths, *scale, multipliers=multipliers)
 
 
 @reduction(
@@ -638,20 +781,30 @@ def _column_by_action(a, index, dtype, start):
     proof="Matrix.mulVec_single_one",
 )
 def diagonal_by_columns(a: Operator, offset: int) -> Array:
-    """A[i, j] = eᵢᵀ A eⱼ, one product per entry, as a map over the columns. Exact,
-    with one column of workspace, and costly enough that the planner picks it only when
-    nothing structured applies."""
+    """A[i, j] = eᵢᵀ A eⱼ, with one column of workspace. For an inverse with
+    a known coefficient scale, check growth across the entire inverse."""
     query = diagonal(a, offset)
-    (n,), dtype = query.output_spec(frozenset())
+    row, col, n = query.span()
+    _, dtype = query.output_spec(frozenset())
     if not int(n):
         return kernels.zeros((n,), dtype=dtype)
-    row, col = max(-offset, 0), max(offset, 0)
+    scale = _inverse_scale(a)
+    if scale is not None:
+        return _inverse_diagonal_by_columns(a, offset, dtype, scale)
 
     def entry(i):
         column = _column_by_action(a, i, dtype, col)
         return kernels.gather(column[row:] if row else column, i)
 
-    return kernels.map(entry, kernels.arange(n=n), count=n, column_loop=True)
+    values = kernels.map(entry, kernels.arange(n=n), count=n, column_loop=True)
+    checks = []
+
+    def check(part, scale, multipliers):
+        checks.append(_streamed_growth(part, scale, multipliers))
+        return part
+
+    _map_exposed_inverses(a, check)
+    return guard(values, *checks) if checks else values
 
 
 @reduction(Trace, proof="Structax.Closure.trace_from_diagonal")
@@ -683,8 +836,7 @@ def trace_kron(a: Kronecker) -> Array:
 )
 def trace_distribute(a: Product) -> Array:
     """tr(A (B + C)) = tr(A B) + tr(A C), for a sum among the factors."""
-    i = next(i for i, part in enumerate(a.factors) if isinstance(part, Sum))
-    term = a.factors[i]
+    i, term = next((i, part) for i, part in enumerate(a.factors) if isinstance(part, Sum))
     return reduce(
         add,
         (
@@ -722,10 +874,8 @@ def _cuts(a):
 @reduction(Trace, forms=_cuts, proof="Structax.Closure.trace_mul")
 def trace_of_stored_product(a: Product, forms: Any) -> Array:
     """tr(A B) = Σᵢⱼ Aᵢⱼ Bⱼᵢ for two stored matrices, cut anywhere in the product."""
-    left, right = (factored_forms.dense.parts(form)[0] for form in forms)
-    return kernels.sum(
-        left.in_orientation(left.matrix) * kernels.transpose(right.in_orientation(right.matrix))
-    )
+    left, right = map(_dense_form_matrix, forms)
+    return kernels.sum(left * kernels.transpose(right))
 
 
 @reduction(

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass, replace
+from functools import reduce
 from math import sqrt
 from typing import TYPE_CHECKING, Any
 
@@ -16,11 +17,15 @@ from ..backends import backend_of, canonical_dtype
 from ..checks import column_norm, relation_tolerance
 from ..errors import PlanningError
 from ..operators import (
+    BlockDiagonal,
     Dense,
     Diagonal,
     Factored,
+    Identity,
     Inverse,
+    Kronecker,
     Operator,
+    Sum,
     Zero,
     dense,
     guard_operator,
@@ -30,13 +35,23 @@ from ..operators import (
     pinv,
     selection,
 )
+from ..operators.helpers import weight_value
 from ..properties import assume, positive_definite, positive_semidefinite
-from ..queries import apply, dense_entries, diagonal, solve, working_precision
+from ..queries import (
+    apply,
+    dense_entries,
+    diagonal,
+    real_dtype,
+    solve,
+    sqrt_factor,
+    working_precision,
+)
 from ..result import Diagnostics, Result, Status
-from ..rules import forms
+from ..rules import forms, infer
 from ._common import (
     _adjoint,
     _align_outputs,
+    _hermitian_storage,
     _positive_operator,
     _replace,
     _residual_result,
@@ -56,9 +71,10 @@ from ._support import (
     row_lengths,
     underflow_bound,
 )
-from .geometry import _geometry_root
+from .geometry import _geometry_root, _positive_root
 
 if TYPE_CHECKING:
+    from ..queries import Apply
     from .gaussian import Gaussian
 
 
@@ -109,17 +125,16 @@ def _condition_noisy(model: Gaussian, observation, y, noise, noise_precision, pr
     resolution = _precision_resolution(model, posterior, gain)
     if resolution is not None:
         status = resolution if status is None else kernels.maximum(status, resolution)
-    saved = isinstance(model.operator, Factored)
-    source = model.operator.factorization if saved else model.operator
+    saved = model.operator if isinstance(model.operator, Factored) else None
+    source = saved.factorization if saved is not None else model.operator
     root_parts = forms.sqrt_factor.parts(source) if model._form == "covariance" else None
     if root_parts:
         mean = model.mean.results()
         projected = model._compute(apply(observation, mean.value))
         observed, predicted = _align_outputs(y, projected.value)
         residual = observed - predicted
-        if saved:
-            stored = model.operator.status
-            status = stored if status is None else kernels.maximum(status, stored)
+        if saved is not None:
+            status = saved.status if status is None else kernels.maximum(status, saved.status)
         # Keep the noise precision in the defining expression, including at masked zeros.
         covariance = _guarded(_positive_operator(inv(posterior)), status)
         equation = "ij,j->i" if residual.ndim == 1 else "ij,jk->i|k"
@@ -352,6 +367,19 @@ class _Weighting:
         # A covariance can be factored in its own precision before it meets the vectors.
         return max(_unit(like), coarsest_unit(self.covariance))
 
+    def deviations(self, state):
+        """Row norms of a precision root, respecting the law's formation limits."""
+        if self.covariance is not None:
+            try:
+                lengths = _precision_root_lengths(state, self.covariance)
+                if lengths is not None:
+                    return lengths
+            except PlanningError:
+                # A selected diagonal can still fit when the root cannot be formed.
+                pass
+        levels = state._compute(diagonal(self.operator))
+        return replace(levels, value=kernels.sqrt(kernels.real(stop_gradient(levels.value))))
+
     def terms(self, compute, vectors):
         """W x, and the two nonnegative arrays whose inner products bound the rounding."""
         weighted = compute(apply(self.operator, vectors))
@@ -367,6 +395,63 @@ class _Weighting:
             kernels.concatenate((solved, size)),
             kernels.concatenate((perturbed, solved)),
         )
+
+
+def _precision_root_lengths(state, covariance, scale=1):
+    """For R = L Lᴴ, the observation error scales are row lengths of L⁻ᴴ.
+
+    Direct sums concatenate these vectors and tensor products multiply them
+    on the product grid. Only the individual roots need to fit the budget.
+    """
+    if not covariance.shape[0]:
+        return _result(kernels.zeros((0,), dtype=real_dtype(covariance), like=state._parameter))
+    if isinstance(covariance, Sum) and len(covariance.terms) == 1:
+        weight = weight_value(covariance.weights[0], working_precision(covariance))
+        return _precision_root_lengths(state, covariance.terms[0], scale * stop_gradient(weight))
+    if isinstance(covariance, (Identity, Diagonal)):
+        entries = (
+            covariance.in_orientation(covariance.values)
+            if isinstance(covariance, Diagonal)
+            else state._compute(diagonal(covariance)).value
+        )
+        return _positive_root(scale * stop_gradient(entries), inverse=True)
+    if isinstance(covariance, Dense):
+        limit = state.limits.max_dense_entries
+        if limit is not None and covariance.shape[0] ** 2 > limit:
+            return None
+        entries = covariance.in_orientation(covariance.matrix)
+        matrix, status, _ = _hermitian_storage(dense(scale * stop_gradient(entries)))
+        root = state._compute(sqrt_factor(inv(_positive_operator(matrix))))
+        return _result(column_norm(_adjoint(root.value)), root, status=status)
+    if isinstance(covariance, (BlockDiagonal, Kronecker)):
+        if isinstance(covariance, BlockDiagonal):
+            parts = covariance.blocks
+        else:
+            parts = covariance.factors
+        lengths = []
+        for index, part in enumerate(parts):
+            factor = scale
+            if isinstance(covariance, Kronecker) and index < len(parts) - 1:
+                # Move each axis's phase to the last axis, where the sign
+                # and phase of the complete product are checked.
+                factor = 1
+                if part.shape[0] and positive_definite not in infer(part, state._rules):
+                    pivot = stop_gradient(state._compute(diagonal(part)).value[0])
+                    magnitude = kernels.abs(pivot)
+                    factor = kernels.conj(pivot) / kernels.where(magnitude > 0, magnitude, 1)
+                    scale = scale * kernels.conj(factor)
+            axis = _precision_root_lengths(state, part, factor)
+            if axis is None:
+                return None
+            lengths.append(axis)
+        values = tuple(item.value for item in lengths)
+        vector = (
+            kernels.concatenate(values)
+            if isinstance(covariance, BlockDiagonal)
+            else reduce(kernels.kron, values)
+        )
+        return _result(vector, *lengths)
+    return None
 
 
 def _posterior_resolution(
@@ -411,12 +496,12 @@ def _posterior_resolution(
     weighted, size, reach = weighting.terms(compute, misfit)
     _, image_size, image_reach = weighting.terms(compute, image)
     _, _, residual_reach = weighting.terms(compute, residual)
-    levels = compute(diagonal(weighting.operator))
+    levels = weighting.deviations(state)
+    deviations = levels.value
     weight_unit = weighting.unit(image)
     tolerance = sqrt(max(unit, weight_unit))
 
     # Rounding errors of different observations have unrelated signs.
-    deviations = kernels.sqrt(kernels.real(stop_gradient(levels.value)))
     moved = column_norm(deviations * image_error)
     displaced = column_norm(deviations[:, None] * residual_error)
     misfit = kernels.real(kernels.sum(kernels.conj(misfit) * weighted.value, axis=0))
@@ -473,7 +558,7 @@ def _center_exact_prior(model: Gaussian, observation, basis, design, prior, rank
     # them, then return to the model's public precision for the rank checks.
     wider = backend_of(prior).accumulation_dtype(dtype, like=prior)
     prior = kernels.astype(prior, dtype=wider)
-    columns = []
+    columns: list[tuple[Any, Any, Any]] = []
     parts = []
     for _ in range(rank):
         norms = kernels.sum(kernels.abs(rows) ** 2, axis=1)
@@ -585,13 +670,13 @@ def _condition_noiseless(model: Gaussian, observation, value, rank):
 
 def _verify_exact(model: Gaussian, observation, updated, target, design, projector, rtol):
     """Verify the posterior mean and free directions against the original observation."""
-    queries = (apply(observation, updated),)
+    queries: tuple[Apply, ...] = (apply(observation, updated),)
     if projector is not None:
         # Evaluate (H L')ᴴ without forming the square projector or L'.
         adjoint = _adjoint(design)
         queries += (apply(projector.H, adjoint),)
     image, *projected = model._compute(queries)
-    parts = (
+    parts: tuple[Result, ...] = (
         image,
         _residual_result(
             image.value,
