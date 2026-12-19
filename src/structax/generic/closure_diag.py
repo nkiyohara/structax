@@ -490,12 +490,14 @@ def _sandwich_stored(a):
 
 
 def _sandwich_hadamard(left, right, weights=None):
-    """X ∘ Yᵀ for diag(X D Y), from `left` = X and `right` = Yᵀ, and the weights left to apply.
+    """X ∘ Yᵀ for diag(X D Y), from `left` = X and `right` = Yᵀ, and whether it holds d.
 
-    Stored factors take the weights d into Y before the entrywise product. When X = Yᴴ,
-    an entry |Yₖᵢ| dₖ is the geometric mean of dₖ and the term |Yₖᵢ|² dₖ, so it is
-    representable whenever both are. Squaring first can underflow or overflow instead:
-    Hᴴ W H with H = 2⁻⁵⁵⁰ and W = 2⁶¹⁰ has the diagonal 2⁻⁴⁹⁰, while H ∘ H is 2⁻¹¹⁰⁰.
+    Pass the weights d only for a Gram sandwich X = Yᴴ. Stored factors then take them
+    into Y before the entrywise product: an entry |Yₖᵢ| dₖ is the geometric mean of dₖ
+    and the term |Yₖᵢ|² dₖ, so it is representable whenever both are, while Hᴴ W H with
+    H = 2⁻⁵⁵⁰ and W = 2⁶¹⁰ has the diagonal 2⁻⁴⁹⁰ and H ∘ H is 2⁻¹¹⁰⁰. Other factors
+    may have reciprocal scales instead, as in m J diag(1/m, 0) J / m, whose weighted
+    J / m is 2⁻¹¹⁰⁰ for m = 2⁵⁵⁰. There X ∘ Yᵀ comes first.
     """
     left, right = _sandwich_axes(left), _sandwich_axes(right)
     if (
@@ -505,13 +507,13 @@ def _sandwich_hadamard(left, right, weights=None):
         and all(x.shape == y.shape for x, y in zip(left.factors, right.factors, strict=True))
     ):
         factors = zip(left.factors, right.factors, strict=True)
-        return kron(*(_sandwich_hadamard(x, y)[0] for x, y in factors)), weights
+        return kron(*(_sandwich_hadamard(x, y)[0] for x, y in factors)), False
     x, y = _sandwich_stored(left), _sandwich_stored(right)
     if x is None or y is None:
-        return multiply(left, right), weights
+        return multiply(left, right), False
     if weights is None:
-        return dense(x * y), None
-    return dense(x * (y * weights)), None
+        return dense(x * y), False
+    return dense(x * (y * weights)), True
 
 
 def _main_square_product(query):
@@ -569,8 +571,10 @@ def diagonal_sandwich(query: DiagonalEntries) -> Array:
             left = reduce(matmul, a.factors[:i])
             right = reduce(matmul, a.factors[i + 1 :])
             ones = kernels.ones((middle.shape[0],), dtype=dtype)
-            product, weights = _sandwich_hadamard(left, right.T, ask(apply(middle, ones)))
-            return ask(apply(product, ones if weights is None else weights))
+            entries = ask(apply(middle, ones))
+            gram = factored_forms.adjoint_pair(left, right)
+            product, held = _sandwich_hadamard(left, right.T, entries if gram else None)
+            return ask(apply(product, ones if held else entries))
     cut = min(range(1, len(a.factors)), key=lambda i: int(a.factors[i].shape[0]))
     left = reduce(matmul, a.factors[:cut])
     right = reduce(matmul, a.factors[cut:])

@@ -274,8 +274,8 @@ def test_a_precise_precision_update_is_unresolved():
         updated = state.precision_update(
             stx.dense(jnp.ones((1, 2))), jnp.ones(1), noise=stx.positive_scalar(noise)
         )
-        # The stubs leave PyTreeDef unresolved, so compare its full description.
-        assert str(jax.tree.structure(updated)) == str(jax.tree.structure(state))
+        # PyTreeDef comes from the compiled jaxlib extension, which has no stub for mypy.
+        assert jax.tree.structure(updated) == jax.tree.structure(state)  # type: ignore[operator]
         return updated.mean.results()
 
     assert_ok_value(update(jnp.array(1e-3)), combination(1e-3)[0], rtol=1e-12, atol=0)
@@ -332,6 +332,97 @@ def test_an_observed_precision_is_weighted_before_it_is_squared(dtype, scale):
         observed = stx.results(stx.diagonal(design.H @ weight @ design))
         rtol = 4 * np.finfo(dtype).eps
         assert_ok_value(observed, np.full(2, 1 / scale), rtol=rtol, atol=0)
+
+
+def sandwiches(kind, scale, dtype):
+    """diag(X D Y) with pairwise products out of range, as factors and its diagonal.
+
+    The Gram sandwich Hᴴ diag(a) H, with no X of its own, has H = (1 + i) / a when
+    complex. The others weight a large X and a small Y, or a small X and a large Y, with
+    an imaginary Y when complex.
+    """
+    complex_ = np.dtype(dtype).kind == "c"
+    ones, unit, entry = np.ones((2, 2)), 1j if complex_ else 1.0, 1 + 1j if complex_ else 1.0
+    if kind == "gram":
+        h = np.full((1, 2), entry / scale)
+        return None, np.array([scale]), h, np.full(2, abs(entry) ** 2 / scale)
+    if kind == "large first":
+        return scale * ones, np.array([1 / scale, 0]), unit * ones / scale, np.full(2, unit / scale)
+    return ones / scale, np.array([scale, 0]), unit * scale * ones, np.full(2, unit * scale)
+
+
+@pytest.mark.parametrize("verify", [True, False])
+@pytest.mark.parametrize("kind", ["gram", "large first", "small first"])
+@pytest.mark.parametrize(
+    ("dtype", "scale"),
+    [
+        (np.float32, 2.0**80),
+        (np.float64, 2.0**550),
+        (np.complex64, 2.0**80),
+        (np.complex128, 2.0**550),
+    ],
+)
+def test_a_sandwich_diagonal_has_every_term_at_any_scale(backend, dtype, scale, kind, verify):
+    """Each term Xᵢₖ dₖ Yₖᵢ is formed from mantissas and exponents, never from a pair.
+
+    Weighting Y first gave m J diag(1/m, 0) J / m the diagonal zero with status OK, and
+    J / m diag(m, 0) m J an overflow refused as UNRESOLVED.
+    """
+    left, weights, right, expected = sandwiches(kind, scale, dtype)
+
+    def diagonal(left, weights, right):
+        first = stx.dense(right).H if left is None else stx.dense(left)
+        product = first @ stx.diag(weights) @ stx.dense(right)
+        return stx.results(stx.diagonal(product), verify_residuals=verify)
+
+    arrays = [
+        None if a is None else backend.array(np.asarray(a, dtype=dtype))
+        for a in (left, weights, right)
+    ]
+    runs = [diagonal] + ([jax.jit(diagonal)] if backend.name == "jax" else [])
+    for run in runs:
+        assert_ok_value(run(*arrays), expected, rtol=8 * np.finfo(dtype).eps, atol=0)
+
+
+def test_a_sandwich_diagonal_differentiates_at_any_scale(autodiff_backend):
+    """The derivative of Σᵢ (Hᴴ diag(w) H)ᵢᵢ = Σ wₖ |Hₖᵢ|² is 2 w H, where H ∘ H underflows."""
+    scale = 2.0**550
+    h = np.array([[1.0, -2.0, 0.5], [3.0, 0.25, -1.0]]) / scale
+    w = np.array([2.0, 0.5]) * scale
+
+    def total(h):
+        design = stx.dense(h)
+        weight = stx.diag(autodiff_backend.array(w), stx.positive_definite)
+        return stx.compute(stx.diagonal(design.H @ weight @ design)).sum()
+
+    slope = gradient(autodiff_backend, total, autodiff_backend.array(h))
+    assert_close(slope, 2 * w[:, None] * h, rtol=1e-14, atol=0)
+
+
+@pytest.mark.parametrize(
+    ("dtype", "scale", "noise", "precise"),
+    [
+        (np.float64, 2.0**550, 1e-18, True),
+        (np.float64, 1e-160, 1.0, False),
+        (np.float32, 2.0**80, 1e-7, True),
+        (np.float32, 1e-20, 1.0, False),
+    ],
+)
+def test_every_backend_decides_the_resolution_at_any_scale(backend, dtype, scale, noise, precise):
+    """The scaled unit problem of `test_the_resolution_limit_does_not_depend_on_the_scale`."""
+    array = lambda value: backend.array(np.asarray(value, dtype=dtype))  # noqa: E731
+    prior = Gaussian.from_covariance(stx.dense(array(scale * np.eye(2))))
+    observation = stx.dense(array(np.ones((1, 2)) / scale))
+    posterior = prior.condition(observation, array(np.zeros(1)), noise=array(noise / scale))
+    variance = posterior.variance.results()
+    if precise:
+        # A factorization that breaks down in the rounded precision reports VIOLATED instead.
+        assert int(np.max(to_host_array(variance.status))) != Status.OK
+        assert np.isnan(to_host_array(variance.value)).all()
+    else:
+        expected = scale * np.diag(combination(noise)[1])
+        rtol = 1e-5 if dtype == np.float32 else 1e-12
+        assert_ok_value(variance, expected, rtol=rtol, atol=0)
 
 
 @pytest.mark.parametrize("method", [stx.XDiag(8), stx.Hutchinson(8)])
