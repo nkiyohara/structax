@@ -18,6 +18,7 @@ def test_cold_compiled_sum_derivative(method, mode):
         import numpy as np
         import structax as stx
         from structax.generic.named import sign_probes
+        from structax.kernels import streams
         jax.config.update("jax_enable_x64", True)
         n = 8
         u = jnp.asarray(np.random.default_rng(19).normal(size=(n, 2)))
@@ -50,14 +51,14 @@ def test_cold_compiled_sum_derivative(method, mode):
             change = np.diag(np.asarray(delta)) + (U * np.asarray(dw)) @ U.T
             if method_name == "HutchPP":
                 first, second = jax.random.split(key)
-                probes = np.asarray(sign_probes(operator(point), first, 2))
+                probes = np.asarray(sign_probes(operator(point), first, 2, tag=streams.HUTCH_PP))
                 basis, _ = np.linalg.qr(a @ probes)
-                residual = np.array(sign_probes(operator(point), second, 2))
+                residual = np.array(sign_probes(operator(point), second, 2, tag=streams.HUTCH_PP))
                 residual -= basis @ (basis.T @ residual)
                 expected = np.trace(basis.T @ change @ basis)
                 expected += np.sum(residual * (change @ residual)) / 2
             else:
-                probes = np.asarray(sign_probes(operator(point), key, 3))
+                probes = np.asarray(sign_probes(operator(point), key, 3, tag=streams.EXCHANGEABLE))
                 expected = 0.
                 for i in range(3):
                     basis, _ = np.linalg.qr(a @ np.delete(probes, i, axis=1))

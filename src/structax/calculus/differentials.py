@@ -13,6 +13,7 @@ from ..backends import canonical_dtype
 from ..checks import gap_tolerance, midpoint_tolerance, pivot_tolerance
 from ..errors import Unsupported
 from ..ir import ask, guard, require
+from ..kernels import streams
 from ..methods import SLQ, Hutchinson, Lanczos, iteration_tolerance
 from ..operators import (
     BlockDiagonal,
@@ -127,7 +128,7 @@ def jacobi_variation(query, operator):
         )
     if isinstance(query.method, SLQ) and query.method.inner_method is not None:
         method = query.method
-        probes = sign_probes(fixed, query.key, method.num_probes)
+        probes = sign_probes(fixed, query.key, method.num_probes, tag=streams.SLQ)
         if isinstance(fixed, Inverse):
             right = ask(solve(fixed.operand, probes, method=method.inner_method))
             left, image = probes, -ask(apply(operator.operand, right))

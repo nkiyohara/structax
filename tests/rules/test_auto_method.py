@@ -7,6 +7,7 @@ import pytest
 from support.cases import representative_cases
 
 import structax as stx
+from structax.kernels import streams
 
 no_form = stx.Limits(max_dense_entries=0)
 
@@ -289,7 +290,9 @@ def test_slq_derivatives_estimate_the_exact_derivative_on_the_same_probes():
         query = stx.logdet(operator, method=method, key=key)
         return stx.compute(query, limits=no_form)
 
-    z = jax.random.rademacher(key, (4, method.num_probes), dtype=matrix.dtype)
+    z = jax.random.rademacher(
+        jax.random.fold_in(key, streams.SLQ), (4, method.num_probes), dtype=matrix.dtype
+    )
     variation = jnp.kron(direction, left) + jnp.kron(right, direction)
     dense = dense_sum(matrix, left, right, extra=True, kron=jnp.kron)
     expected = jnp.mean(jnp.sum(z * jnp.linalg.solve(dense, variation @ z), axis=0))

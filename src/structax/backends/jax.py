@@ -782,6 +782,7 @@ class JAX(Backend):
         "rademacher": lambda key, *, shape, dtype: jax.random.rademacher(
             key, tuple(map(int, shape)), dtype
         ),
+        "fold_in": lambda key, *, tag: jax.random.fold_in(key, tag),
         "split_key": lambda key, *, count: tuple(jax.random.split(key, count)),
         "eye": lambda like=None, *, n, dtype: jnp.eye(
             int(n),

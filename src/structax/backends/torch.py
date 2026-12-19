@@ -603,17 +603,26 @@ def _rademacher(key, *, shape, dtype):
     return _seeded_random(key, list(map(int, shape)), _dtype(dtype), False)
 
 
-def _split_key(key, *, count):
+def _mix_key(key, counters):
     # SplitMix64 (Steele, Lea and Flood, 2014; Vigna's fixed-increment variant).
     # Signed int64 multiplication wraps; mask each shift to get unsigned high bits.
     def xor_shift(x, shift):
         return x ^ ((x >> shift) & ((1 << (64 - shift)) - 1))
 
-    counters = torch.arange(1, count + 1, dtype=torch.int64, device=key.device)
     words = key.to(torch.int64) + counters * (0x9E3779B97F4A7C15 - (1 << 64))
     words = xor_shift(words, 30) * (0xBF58476D1CE4E5B9 - (1 << 64))
     words = xor_shift(words, 27) * (0x94D049BB133111EB - (1 << 64))
-    return xor_shift(words, 31).unbind()
+    return xor_shift(words, 31)
+
+
+def _split_key(key, *, count):
+    counters = torch.arange(1, count + 1, dtype=torch.int64, device=key.device)
+    return _mix_key(key, counters).unbind()
+
+
+def _fold_in(key, *, tag):
+    # Negative counters cannot overlap the positive split counters.
+    return _mix_key(key, key.new_full((), -1 - tag, dtype=torch.int64))
 
 
 class _RequiresScalarMap(Exception):
@@ -1415,6 +1424,7 @@ class Torch(Backend):
         "random_key": lambda seed: seed,
         "normal": _normal,
         "rademacher": _rademacher,
+        "fold_in": _fold_in,
         "split_key": _split_key,
         "ones": partial(_full, 1),
         "eye": lambda like=None, *, n, dtype: torch.eye(

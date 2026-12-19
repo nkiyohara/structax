@@ -22,6 +22,7 @@ from structax.backends import (
     providing,
     register_kinds,
 )
+from structax.kernels import streams
 from structax.operators import Dense
 from structax.planner.structure import separate_inputs
 from structax.preconditioning import solve_adi
@@ -255,6 +256,7 @@ def test_using_only_jax_leaves_torch_unimported():
             "-c",
             """import sys
 import structax as stx
+from structax.kernels import streams
 from structax.backends import by_name, providing
 stx.identity(1)
 assert providing('matmul') == (by_name('jax'),)
@@ -875,10 +877,13 @@ def test_nested_estimator_plan_batches_keys_and_preconditioner_values(estimator,
         batch = jax.tree.map(lambda x, y: jnp.stack((x, y)), *queries)
         answers = jax.jit(jax.vmap(lambda q: plan.results(q)))(batch)
         assert single.ok and jnp.all(answers.ok)
+        tag = streams.SLQ if estimator is stx.SLQ else streams.HUTCHINSON
         samples = np.stack(
             [
                 _probe_values(
-                    estimator, np.asarray(a), np.asarray(jax.random.rademacher(k, (3, 7), a.dtype))
+                    estimator,
+                    np.asarray(a),
+                    np.asarray(jax.random.rademacher(jax.random.fold_in(k, tag), (3, 7), a.dtype)),
                 )
                 for a, _, k in inputs
             ]
@@ -909,7 +914,13 @@ def test_torch_nested_estimator_and_gradient_use_the_seeded_probes(estimator):
     (gradient,) = torch.autograd.grad(answer.value, matrix)
     assert torch.equal(rng_state, torch.get_rng_state())
 
-    bits = torch.randint(2, (3, 7), dtype=torch.int8, generator=torch.Generator().manual_seed(9))
+    tag = streams.SLQ if estimator is stx.SLQ else streams.HUTCHINSON
+    bits = torch.randint(
+        2,
+        (3, 7),
+        dtype=torch.int8,
+        generator=torch.Generator().manual_seed(int(kernels.fold_in(key, tag=tag))),
+    )
     signs = (2 * bits - 1).to(matrix.dtype)
     samples = _probe_values(estimator, matrix.detach().numpy(), signs.numpy())
     np.testing.assert_allclose(answer.value.detach(), samples.mean(), rtol=1e-11)
@@ -961,6 +972,7 @@ import sys
 import numpy as np
 import torch
 import structax as stx
+from structax.kernels import streams
 from structax.backends import by_name, use_backend
 
 classes = {"numpy": "NumPy", "jax": "JAX", "torch": "Torch"}

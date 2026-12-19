@@ -25,7 +25,7 @@ where, maximum, astype
 prefix_sum, sort, argsort, diagonal, tril, triu, gather, scatter_add, inverse_permutation, \
 permutation_sign, getitem, reshape, moveaxis, concatenate, pad, broadcast_to
 - Creation — constant, zeros, ones, eye, arange, one_hot
-- Randomness — split_key, normal, rademacher
+- Randomness — fold_in, split_key, normal, rademacher
 - Status — guard, check, verify
 - Loops — map, conjugate_gradient, batched_conjugate_gradient, cg_lanczos, gmres, minres, lsmr, \
 lanczos, lobpcg, lanczos_tridiagonal
@@ -56,6 +56,7 @@ from .array import (
     eq,
     exp,
     eye,
+    fold_in,
     frexp,
     gather,
     ge,
@@ -249,6 +250,7 @@ __all__ = [
     "component_abs",
     "one_hot",
     "split",
+    "fold_in",
     "split_key",
     "add",
     "all",

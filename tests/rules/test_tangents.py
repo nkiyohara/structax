@@ -8,6 +8,7 @@ import structax as stx
 from structax import kernels
 from structax.ir import Region, run
 from structax.ir.trace import variation
+from structax.kernels import streams
 from structax.queries import logabsdet
 
 
@@ -278,7 +279,9 @@ def test_trace_and_diagonal_jvps_of_the_same_complex_inverse(estimate):
     a, da = _complex(rng, (3, 3)) + 4 * jnp.eye(3), _complex(rng, (3, 3))
     key = jax.random.key(73)
     method = stx.Hutchinson(5) if estimate else None
-    z = kernels.rademacher(key, shape=(3, 5), dtype=a.dtype)
+    z = kernels.rademacher(
+        kernels.fold_in(key, tag=streams.HUTCHINSON), shape=(3, 5), dtype=a.dtype
+    )
 
     def structured(m):
         inverse = stx.inv(stx.dense(m))

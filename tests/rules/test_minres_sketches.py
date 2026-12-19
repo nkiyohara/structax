@@ -11,6 +11,7 @@ from support.cases import representative_cases
 import structax as stx
 from structax import kernels
 from structax.ir.trace import variation
+from structax.kernels import streams
 from structax.planner.structure import separate_inputs
 
 
@@ -237,8 +238,10 @@ def test_complete_sketch_uses_the_coordinate_basis(backend, count):
 
 def test_dependent_signs_cannot_certify_a_sampling_error():
     with stx.use_backend("numpy"):
-        key = np.array(8)
-        probes = stx.kernels.rademacher(key, shape=(4, 2), dtype=np.dtype("float64"))
+        key = np.array(9)
+        probes = stx.kernels.rademacher(
+            kernels.fold_in(key, tag=streams.EXCHANGEABLE), shape=(4, 2), dtype=np.dtype("float64")
+        )
         np.testing.assert_array_equal(probes[:, 0], -probes[:, 1])
         d = np.arange(1.0, 5.0)
         a = stx.diag(d)
@@ -281,7 +284,11 @@ def test_xdiag_inverse_cg_without_forming():
     plan = stx.plan(query, limits=stx.Limits(max_dense_entries=0))
     result = plan.results(query)
     # Independently project each held-out inverse action using an SVD.
-    probes = np.asarray(kernels.rademacher(key, shape=(20, 10), dtype=d.dtype))
+    probes = np.asarray(
+        kernels.rademacher(
+            kernels.fold_in(key, tag=streams.EXCHANGEABLE), shape=(20, 10), dtype=d.dtype
+        )
+    )
     inverse = np.diag(1 / np.asarray(d))
     images = inverse @ probes
     samples = []
@@ -538,9 +545,11 @@ def test_minres_jax_transformations_smoke(preconditioned):
 
 def test_equal_correlated_samples_do_not_establish_zero_error():
     with stx.use_backend("numpy"):
-        key = np.array(0)
+        key = np.array(4)
         a = stx.dense(np.eye(4))
-        probes = stx.kernels.rademacher(key, shape=(4, 2), dtype=np.dtype("float64"))
+        probes = stx.kernels.rademacher(
+            kernels.fold_in(key, tag=streams.EXCHANGEABLE), shape=(4, 2), dtype=np.dtype("float64")
+        )
         assert np.linalg.matrix_rank(probes) == 2
         qs = (
             stx.trace(a, method=stx.XTrace(4), key=key),
@@ -568,7 +577,11 @@ def test_no_column_loops_preserves_the_randomized_route(n):
             result = plan.results(q)
             # For I, each leave-one-out sample is diag(P) + z * (z - Pz).
             width = min(count // 2, max(1, n - 1))
-            z = stx.kernels.rademacher(key, shape=(n, width), dtype=np.dtype("float64"))
+            z = stx.kernels.rademacher(
+                kernels.fold_in(key, tag=streams.EXCHANGEABLE),
+                shape=(n, width),
+                dtype=np.dtype("float64"),
+            )
             samples = []
             for i, column in enumerate(z.T):
                 other = np.delete(z, i, axis=1)
