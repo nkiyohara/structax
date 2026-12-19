@@ -830,7 +830,7 @@ def torch_default_single():
     previous = torch.get_default_dtype()
     torch.set_default_dtype(torch.float32)
     try:
-        yield torch
+        yield
     finally:
         torch.set_default_dtype(previous)
 
@@ -845,10 +845,11 @@ def _likelihoods(model, y, mask):
 
 
 @pytest.mark.torch
+@pytest.mark.usefixtures("torch_default_single")
 @pytest.mark.parametrize("complex", [False, True])
 @pytest.mark.parametrize("missing", [False, True])
-def test_torch_double_likelihood_matches_exact_density(torch_default_single, complex, missing):
-    torch = torch_default_single
+def test_torch_double_likelihood_matches_exact_density(complex, missing):
+    torch = pytest.importorskip("torch")
     args, y = problem(n=7, complex=complex)
     mask = np.random.default_rng(7).random(y.shape) > 0.35 if missing else None
     expected = dense_reference(args, y, mask)[3]
@@ -891,13 +892,12 @@ def _hermitian(a):
 
 
 @pytest.mark.torch
+@pytest.mark.usefixtures("torch_default_single")
 @pytest.mark.parametrize("n", [1, 2, 3, 4, 5, 6, 7, 8, 16])
 @pytest.mark.parametrize("dtype", ["complex64", "complex128"])
 @pytest.mark.parametrize("missing", [False, True])
-def test_torch_complex_parallel_filter_matches_sequential_and_exact(
-    torch_default_single, n, dtype, missing
-):
-    torch = torch_default_single
+def test_torch_complex_parallel_filter_matches_sequential_and_exact(n, dtype, missing):
+    torch = pytest.importorskip("torch")
     args, y = problem(n=n, complex=True)
     mask = np.random.default_rng(n).random(y.shape) > 0.35 if missing else None
     reference = dense_reference(args, y, mask)
