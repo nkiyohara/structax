@@ -183,6 +183,39 @@ def test_complex_projected_derivative():
     np.testing.assert_allclose(pairing, jnp.real(tangent.sum()), atol=1e-12)
 
 
+@pytest.mark.parametrize("case", ["eigenvector", "two_modes", "invariant_block", "singular"])
+def test_numerical_breakdown(backend, case):
+    rng = np.random.default_rng(42)
+    n = 6
+    matrix = rng.normal(size=(n, n)) / n
+    if case == "eigenvector":
+        matrix += matrix.T
+        b = np.linalg.eigh(matrix)[1][:, -1]
+    elif case == "two_modes":
+        matrix = np.diag(np.linspace(0.1, 0.9, n))
+        b = np.array([1.0, 1.0, 0.0, 0.0, 0.0, 0.0])
+    elif case == "invariant_block":
+        u = la.qr(matrix)[0]
+        block = np.array([[0.1, 0.0, 0.3], [1.0, -0.2, 0.0], [0.0, 0.8, 0.5]])
+        matrix = u @ la.block_diag(block, np.eye(n - 3)) @ u.T
+        b = u[:, 0]
+    else:
+        matrix[:, :3] = 0
+        b = rng.normal(size=n)
+
+    a, rhs = stx.dense(backend.array(matrix)), backend.array(b)
+    steps = n if case == "singular" else 4
+    queries = (stx.apply(stx.expm(a), rhs, method=stx.ArnoldiFunction(steps)),)
+    queries += exp_action(a, rhs, times=(0.75,), steps=steps)
+    queries += stx.phi_action(a, rhs, 2, times=(-0.5,), steps=steps)
+    results = stx.results(queries, limits=LIMITS)
+    assert all(r.ok for r in results), results
+    for r, (k, t) in zip(results, [(0, 1.0), (0, 0.75), (2, -0.5)], strict=True):
+        np.testing.assert_allclose(
+            to_host_array(r.value), _reference(matrix, b, k, t), rtol=2e-12, atol=2e-13
+        )
+
+
 def test_early_relative_cutoff_is_not_happy_breakdown():
     with stx.use_backend("numpy"):
         a = stx.dense(np.array([[1.0, 1e18, 0.0], [1e-18, 1.0, 0.0], [0, 0, 0]]))
@@ -190,6 +223,23 @@ def test_early_relative_cutoff_is_not_happy_breakdown():
         (r,) = stx.results(q, limits=LIMITS)
         assert r.status == stx.Status.NOT_CONVERGED
         assert np.isnan(r.value).all()
+
+
+@pytest.mark.parametrize("scale", [1e-170, 1e170])
+def test_scaled_cutoff_amplification(scale):
+    # The same tA must give the same decision even when A @ tail would
+    # underflow or overflow. The much shorter time is safe on this basis.
+    with stx.use_backend("numpy"):
+        a = stx.dense(scale * np.array([[1.0, 1e18, 0.0], [1e-18, 1.0, 0.0], [0, 0, 0]]))
+        b = np.eye(3)[:, 0]
+        times = (1 / scale, 1e-6 / scale)
+        queries = exp_action(a, b, times=times, steps=2)
+        queries += stx.phi_action(a, b, 2, times=times, steps=2)
+        long_exp, short_exp, long_phi, short_phi = stx.results(queries, limits=LIMITS)
+        for r in (long_exp, long_phi):
+            assert r.status == stx.Status.NOT_CONVERGED
+            assert np.isnan(r.value).all()
+        assert short_exp.ok and short_phi.ok
 
 
 def test_restart_boundary():

@@ -81,6 +81,7 @@ def exp_action(operator, vector, *, times, steps=None, method=None):
     basis per RHS column, operator, working dtype and effective step count.
     Times are static real scalars. Nonfinite times fail individually. AD holds
     the basis fixed, including at breakdown. Zero time uses the exact identity.
+    Primal convergence alone does not certify derivative convergence.
     For width m and order k the projected exponential has size m+k. Only
     the basis and compression are retained for derivatives across times.
 
@@ -103,7 +104,9 @@ def phi_action(a, *rhs, method=None, times=None, steps=None, k=None):
     With no times, pass B₀, …, Bₚ and method=TaylorExp(...) for the original
     sum Σ φⱼ(A) Bⱼ. With times, pass b and a nonnegative integer k, either
     positionally or by keyword. Here φₖ(z) = Σ zʲ/(k+j)! so the value at
-    zero is b/k!. Sharing, static times and held-basis AD follow exp_action.
+    zero is b/k!. Sharing and static times follow exp_action. AD holds the
+    basis fixed, including at breakdown.
+    Primal convergence alone does not certify derivative convergence.
     """
     if times is None:
         if steps is not None or k is not None:
@@ -144,13 +147,11 @@ def _basis(operand, vector, steps):
     q = kernels.where(valid & nonzero, q, 0)
     h = kernels.where(valid & nonzero, h, 0)
     count = kernels.sum(kernels.astype(present & nonzero, dtype="index"))
-    last = kernels.eq(kernels.arange(vector, n=steps) + 1, count)
-    defect = kernels.where(last, tail[:, None], 0)
     # A relative cutoff in the spectral iteration alone does not certify
     # invariance for nonnormal A. Check the second orthogonalization pass.
-    tail -= q @ (q.conj().T @ tail)
-    invariant = kernels.eq(count, n) | kernels.eq(count, 0) | kernels.all(kernels.eq(tail, 0))
-    return q, h, defect, magnitude, count, invariant, valid
+    orthogonal = tail - q @ (q.conj().T @ tail)
+    invariant = kernels.eq(count, n) | kernels.eq(count, 0) | kernels.all(kernels.eq(orthogonal, 0))
+    return q, h, tail, magnitude, count, invariant, valid
 
 
 def _function(a, h, size):
@@ -210,7 +211,7 @@ def apply_function_arnoldi(a: AppliedFunction, vector: Array, method: ArnoldiFun
     # CPU Schur is not batch-transformable on every backend. Each RHS has
     # independent Ritz data and status, including the zero column.
     for i in range(count):
-        q, h, defect, magnitude, size, invariant, valid = _basis(a.operand, columns[:, i], steps)
+        q, h, tail, magnitude, size, invariant, valid = _basis(a.operand, columns[:, i], steps)
         hold(f"basis_{i}", q)
         hold(f"core_{i}", h)
         unavailable = kernels.constant(value=float("inf"), dtype=magnitude.dtype)
@@ -239,14 +240,23 @@ def apply_function_arnoldi(a: AppliedFunction, vector: Array, method: ArnoldiFun
                 error = magnitude * _length(weights - kernels.pad(previous[:, 0], after=1))
                 defined &= kernels.where(invariant, True, prior_ok)
         image = magnitude * (q @ weights)
-        residual = magnitude * _length(defect @ weights)
+        last = kernels.eq(kernels.arange(vector, n=steps) + 1, size)
+        time = abs(timed.time) if timed is not None else 1.0
+        weight = kernels.abs(kernels.sum(kernels.where(last, weights, 0)))
+        length = _length(tail)
+        residual = magnitude * weight * (time * length)
         if timed is not None:
-            residual *= abs(timed.time)
             at_zero = invariant & kernels.all(kernels.eq(h, 0))
             image = kernels.where(at_zero, columns[:, i] * _factorial_inverse(timed.order), image)
-        # A truncated spectral iteration leaves zero padding. Comparing two
-        # padded copies would report false convergence without a new step.
-        error = kernels.where(kernels.eq(size, steps), error, unavailable)
+        # At a relative cutoff the two padded projections coincide. Check
+        # both the weighted defect and its propagation by tA instead. One
+        # shared matvec on a unit direction detects immediate nonnormal
+        # amplification without underflowing A @ tail for small A.
+        if steps > 1:
+            direction = tail / kernels.where(length > 0, length, 1)
+            probe = kernels.where((size < steps) & ~invariant, direction, 0)
+            propagated = ask(apply(a.operand, probe))
+            error = kernels.where(size < steps, residual * (time * _length(propagated)), error)
         error = kernels.where(invariant, 0, kernels.maximum(error, residual))
         passed = error <= iteration_tolerance(method, dtype) * _length(image)
         values.append(as_original(image, dtype)[:, None])
