@@ -3295,6 +3295,15 @@ h_{\text{post}} = h + H^\mathsf{T} R^{-1} y .
 </details>
 <p>A scalar noise variance can be a traced array. A negative or non-finite one gives
 <code>VIOLATED</code> and NaN at run time rather than an exception.</p>
+<p>A noise so small that forming <span class="arithmatex">\(P_{\text{post}}\)</span> rounds away the prior precision it adds
+to gives <code>UNRESOLVED</code> and NaN, with NaN derivatives. With a unit prior and <span class="arithmatex">\(H = [1, 1]\)</span>,
+<span class="arithmatex">\(x_1 - x_2\)</span> keeps its prior variance <span class="arithmatex">\(2\)</span> however small the noise, so each marginal
+variance tends to <span class="arithmatex">\(1/2\)</span>. Noise <span class="arithmatex">\(10^{-18}\)</span> rounds this away. The posterior is refused
+once some coordinate observes more than <span class="arithmatex">\(1/\sqrt{\varepsilon}\)</span> times its posterior
+precision: about <span class="arithmatex">\(7 \times 10^7\)</span> in float64 and <span class="arithmatex">\(3 \times 10^3\)</span> in float32, whatever
+the scale of a stored <span class="arithmatex">\(H\)</span>. The check reads the diagonal of the posterior covariance
+exactly. Limits that forbid it, as for an operator known only by its action, leave the
+posterior unchecked.</p>
 <p>Without <code>noise</code> or <code>noise_precision</code>, conditioning is exact: the posterior lies on the
 affine subspace <span class="arithmatex">\(\{x : H x = y\}\)</span>, its covariance is singular, and draws satisfy the
 constraint to rounding. Pass <code>rank=</code> when the rows of <span class="arithmatex">\(H\)</span> are redundant on the prior's
