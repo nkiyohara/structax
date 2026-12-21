@@ -388,11 +388,19 @@ def test_second_and_partial_metric_derivatives_are_refused():
         jax.grad(largest)(stiffness)
 
     def general(entries):
-        query = stx.eigenpairs(stx.dense(entries), metric=definite(metric))
+        query = stx.eigenpairs(stx.dense(entries))
         return stx.compute(query)[0].real.sum()
 
     with pytest.raises(stx.Unsupported, match="Hermitian spectrum"):
         jax.grad(general)(stiffness)
+
+    # Without the Hermitian promise, the general pencil rules answer. The eigenvalues sum to
+    # tr(M⁻¹ K), whose gradient in K is M⁻ᵀ.
+    def general_pencil(entries):
+        query = stx.eigenpairs(stx.dense(entries), metric=definite(metric))
+        return stx.compute(query)[0].real.sum()
+
+    np.testing.assert_allclose(jax.grad(general_pencil)(stiffness), np.linalg.inv(metric).T)
 
 
 # The trace of the inverse of a nonnormal Kronecker sum.

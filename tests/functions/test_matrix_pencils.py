@@ -109,9 +109,9 @@ def test_metric_eigenvalues_match_eigenpairs(backend, hermitian):
     arr = backend.array
     a = stx.dense(arr(k), *((stx.hermitian,) if hermitian else ()))
     metric = stx.dense(arr(m), stx.positive_definite)
-    for options in ({}, {"k": 2}):
-        values = stx.compute(stx.eigvals(a, metric=metric, **options), errors="raise")
-        pairs, _ = stx.compute(stx.eigenpairs(a, metric=metric, **options), errors="raise")
+    for k in (None, 2):
+        values = stx.compute(stx.eigvals(a, metric=metric, k=k), errors="raise")
+        pairs, _ = stx.compute(stx.eigenpairs(a, metric=metric, k=k), errors="raise")
         np.testing.assert_array_equal(np.asarray(values), np.asarray(pairs))
     reference = linalg.eigvals(k, m)
     full = np.asarray(stx.compute(stx.eigvals(a, metric=metric)))
@@ -598,8 +598,8 @@ def test_derivative_at_the_phase_switch():
     for actual, reference in zip(change, expected, strict=True):
         np.testing.assert_allclose(actual, reference, atol=1e-8)
     # A complex perturbation turns the pair, so each side has its own derivative.
-    inputs = tuple(x.astype(complex) for x in inputs)
-    _, change = _jax_jvp(_homogeneous, inputs, tuple(x * (1 + 1j) for x in real), False)
+    complex_inputs = tuple(x.astype(complex) for x in inputs)
+    _, change = _jax_jvp(_homogeneous, complex_inputs, tuple(x * (1 + 1j) for x in real), False)
     assert all(np.isnan(x).all() for x in change)
 
 
@@ -717,7 +717,9 @@ def test_derivative_work_is_cubic():
 
         with jax.enable_x64():
             lowered = jax.jit(jax.grad(loss, (0, 1))).lower(a, a)
-            return lowered.compile().cost_analysis()["flops"]
+            cost = lowered.compile().cost_analysis()
+            assert cost is not None
+            return cost["flops"]
 
     assert work(128) / work(64) < 9
 
