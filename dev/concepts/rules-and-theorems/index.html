@@ -2881,6 +2881,17 @@
 </li>
       
         <li class="md-nav__item">
+  <a href="#structaxfunctionspencil_derivatives" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        <code>structax.functions.pencil_derivatives</code>
+      </span>
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
   <a href="#structaxfunctionspencils" class="md-nav__link">
     <span class="md-ellipsis">
       <span class="md-typeset">
@@ -4701,6 +4712,17 @@
 </li>
       
         <li class="md-nav__item">
+  <a href="#structaxfunctionspencil_derivatives" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        <code>structax.functions.pencil_derivatives</code>
+      </span>
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
   <a href="#structaxfunctionspencils" class="md-nav__link">
     <span class="md-ellipsis">
       <span class="md-typeset">
@@ -5202,10 +5224,10 @@
 
 
 <h1 id="rules-and-theorems">Rules and theorems<a class="headerlink" href="#rules-and-theorems" title="Permanent link">&para;</a></h1>
-<p>Structax has 1054 default rules. The 7 automatic
+<p>Structax has 1066 default rules. The 7 automatic
 preconditioner proposals are numerical heuristics. The remaining rules cite
-Lean 4 theorems. Of these, 1039 cite one of the
-837 theorems in the Structax library under <code>lean/</code>, and 8 cite
+Lean 4 theorems. Of these, 1051 cite one of the
+843 theorems in the Structax library under <code>lean/</code>, and 8 cite
 Mathlib directly. These are reference counts. A lemma may assume the
 property the implementation needs. The library has no <code>sorry</code> and
 no new axioms. See
@@ -5242,7 +5264,7 @@ no new axioms. See
 </tr>
 <tr>
 <td><code>reduction</code></td>
-<td>493</td>
+<td>497</td>
 <td>Answers a query from smaller queries</td>
 </tr>
 <tr>
@@ -5252,12 +5274,12 @@ no new axioms. See
 </tr>
 <tr>
 <td><code>derivative</code></td>
-<td>118</td>
+<td>122</td>
 <td>Gives the cotangent of a query</td>
 </tr>
 <tr>
 <td><code>tangent</code></td>
-<td>115</td>
+<td>119</td>
 <td>Gives the tangent of a query</td>
 </tr>
 </tbody>
@@ -5430,6 +5452,10 @@ no new axioms. See
 <tr>
 <td><code>Structax.MatFuncKron</code></td>
 <td>8</td>
+</tr>
+<tr>
+<td><code>Structax.MatrixPencils</code></td>
+<td>6</td>
 </tr>
 <tr>
 <td><code>Structax.MatrixScaling</code></td>
@@ -10537,6 +10563,67 @@ no new axioms. See
 </tr>
 </tbody>
 </table>
+<h2 id="structaxfunctionspencil_derivatives"><code>structax.functions.pencil_derivatives</code><a class="headerlink" href="#structaxfunctionspencil_derivatives" title="Permanent link">&para;</a></h2>
+<table>
+<thead>
+<tr>
+<th>Rule</th>
+<th>Kind</th>
+<th>Statement</th>
+<th>Lean theorem</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>general_metric_eigenpairs_pullback</code></td>
+<td>derivative</td>
+<td>Transpose the metric eigenpair variation in the real inner product.</td>
+<td><code>Structax.MatrixPencils.metric_velocity</code></td>
+</tr>
+<tr>
+<td><code>homogeneous_eigenpairs_pullback</code></td>
+<td>derivative</td>
+<td>Transpose the projective eigenpair variation in the real inner product.</td>
+<td><code>Structax.MatrixPencils.homogeneous_velocity</code></td>
+</tr>
+<tr>
+<td><code>homogeneous_eigenvalues_pullback</code></td>
+<td>derivative</td>
+<td>Transpose the variation of (α, β) with the held eigenvectors.</td>
+<td><code>Structax.MatrixPencils.homogeneous_velocity</code></td>
+</tr>
+<tr>
+<td><code>metric_eigenvalues_pullback</code></td>
+<td>derivative</td>
+<td>Transpose dλ = wᴴ (dK − λ dM) v with the held eigenvectors.</td>
+<td><code>Structax.MatrixPencils.metric_velocity</code></td>
+</tr>
+<tr>
+<td><code>general_metric_eigenpairs_tangent</code></td>
+<td>tangent</td>
+<td>Differentiate K v = λ M v and vᴴ M v = 1 together.</td>
+<td><code>Structax.MatrixPencils.metric_velocity</code></td>
+</tr>
+<tr>
+<td><code>homogeneous_eigenpairs_tangent</code></td>
+<td>tangent</td>
+<td>Differentiate β A v = α B v, also at an infinite eigenvalue.</td>
+<td><code>Structax.MatrixPencils.homogeneous_velocity</code></td>
+</tr>
+<tr>
+<td><code>homogeneous_eigenvalues_tangent</code></td>
+<td>tangent</td>
+<td>Differentiate (α, β) with the held eigenvectors.</td>
+<td><code>Structax.MatrixPencils.homogeneous_velocity</code></td>
+</tr>
+<tr>
+<td><code>metric_eigenvalues_tangent</code></td>
+<td>tangent</td>
+<td>dλ = wᴴ (dK − λ dM) v for the left eigenvector w with wᴴ M v = 1.</td>
+<td><code>Structax.MatrixPencils.metric_velocity</code></td>
+</tr>
+</tbody>
+</table>
 <h2 id="structaxfunctionspencils"><code>structax.functions.pencils</code><a class="headerlink" href="#structaxfunctionspencils" title="Permanent link">&para;</a></h2>
 <table>
 <thead>
@@ -10569,14 +10656,38 @@ no new axioms. See
 <tr>
 <td><code>homogeneous_eigenpairs</code></td>
 <td>reduction</td>
-<td>Check β A v − α B v on the original operators, including infinite roots.</td>
-<td><code>Structax.CompatibleQZ.pencil</code></td>
+<td>Certify one nonsingular member, then check β A v = α B v on the original pencil.</td>
+<td><code>Structax.MatrixPencils.homogeneous_eigenpairs</code></td>
+</tr>
+<tr>
+<td><code>homogeneous_eigenvalues</code></td>
+<td>reduction</td>
+<td>The eigenvectors fix the scale of each pair and serve its derivative.</td>
+<td><code>Structax.MatrixPencils.homogeneous_eigenpairs</code></td>
 </tr>
 <tr>
 <td><code>metric_eigenpairs</code></td>
 <td>reduction</td>
 <td>Whiten with the structured metric factor, then back-solve for right eigenvectors.</td>
 <td><code>Structax.CompatibleQZ.metric</code></td>
+</tr>
+<tr>
+<td><code>metric_eigenvalues</code></td>
+<td>reduction</td>
+<td>The eigenvalues of a definite pencil come with its checked eigenvectors.</td>
+<td><code>Structax.CompatibleQZ.metric</code></td>
+</tr>
+<tr>
+<td><code>triangular_qz</code></td>
+<td>reduction</td>
+<td>Two triangles of one orientation need only a reversal and the phases of B.</td>
+<td><code>Structax.MatrixPencils.triangular_qz</code></td>
+</tr>
+<tr>
+<td><code>unitary_metric_qz</code></td>
+<td>reduction</td>
+<td>For unitary B, the Schur form Bᴴ A = Z S Zᴴ gives A = (B Z) S Zᴴ and B = (B Z) Zᴴ.</td>
+<td><code>Structax.MatrixPencils.unitary_metric</code></td>
 </tr>
 </tbody>
 </table>

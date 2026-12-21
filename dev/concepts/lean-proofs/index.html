@@ -3623,8 +3623,8 @@
 
 <h1 id="lean-proofs">Lean proofs<a class="headerlink" href="#lean-proofs" title="Permanent link">&para;</a></h1>
 <p>The seven automatic preconditioner proposals of the default rule set are numerical
-heuristics. The other 1047 default rules cite <a href="https://lean-lang.org">Lean 4</a> theorems.
-Of these, 1039 cite one of the 837 theorems in the Structax library under <code>lean/</code>, and
+heuristics. The other 1059 default rules cite <a href="https://lean-lang.org">Lean 4</a> theorems.
+Of these, 1051 cite one of the 843 theorems in the Structax library under <code>lean/</code>, and
 8 cite a lemma of Mathlib directly. The library is built on Mathlib and covers real and
 complex matrices. It contains no <code>sorry</code> or <code>admit</code> and declares no axioms of its own,
 so its proofs rest only on the standard axioms that Mathlib uses. CI builds the library
@@ -4044,7 +4044,7 @@ checkout to check the proof.</p>
 <a id="__codelineno-5-2" name="__codelineno-5-2" href="#__codelineno-5-2"></a>
 <a id="__codelineno-5-3" name="__codelineno-5-3" href="#__codelineno-5-3"></a><span class="nb">print</span><span class="p">(</span><span class="nb">len</span><span class="p">(</span><span class="n">lean</span><span class="o">.</span><span class="n">theorems</span><span class="p">()))</span>
 </code></pre></div>
-<div class="language-text highlight"><pre><span></span><code><a id="__codelineno-6-1" name="__codelineno-6-1" href="#__codelineno-6-1"></a>837
+<div class="language-text highlight"><pre><span></span><code><a id="__codelineno-6-1" name="__codelineno-6-1" href="#__codelineno-6-1"></a>843
 </code></pre></div>
 <h3 id="theorems-cited-by-a-plan">Theorems cited by a plan<a class="headerlink" href="#theorems-cited-by-a-plan" title="Permanent link">&para;</a></h3>
 <p><code>plan.rules_used</code> gives each rule of a plan with its theorem and its published source.
@@ -4084,7 +4084,7 @@ checkout to check the proof.</p>
 <tbody>
 <tr>
 <td>Does a reference resolve?</td>
-<td>1047 of 1054 registered rules cite a declaration</td>
+<td>1059 of 1066 registered rules cite a declaration</td>
 <td>A name check only. Source comments never enter this count.</td>
 </tr>
 <tr>
@@ -4137,6 +4137,15 @@ They do not establish the soundness of that Python match.</p>
 trip. The exporter classifies this as a coordinate definition. A recurrence
 identity such as <code>Structax.RandNLA.ic0_entry</code> alone cannot establish the accuracy
 of incomplete Cholesky.</p>
+<p>The theorems in <code>Structax.MatrixPencils</code> cover the spectrum of a pencil <span class="arithmatex">\((A, B)\)</span> with a
+general <span class="arithmatex">\(B\)</span>. <code>singular_pencil</code> proves that some triangular pair
+<span class="arithmatex">\((S_{ii}, T_{ii})\)</span> is <span class="arithmatex">\((0, 0)\)</span> exactly when every <span class="arithmatex">\(c S - d T\)</span> is singular. So one
+nonsingular member shows that every eigenvalue is a valid pair, and
+<code>homogeneous_eigenpairs</code> then gives each pair a nonzero eigenvector, also when
+<span class="arithmatex">\(T_{ii} = 0\)</span>. <code>homogeneous_velocity</code> and <code>metric_velocity</code> derive the first derivatives
+from the linearized eigenvalue equations. They assume an exact decomposition. Whether a
+computed <span class="arithmatex">\(c S - d T\)</span> is far enough from singular, and whether two computed eigenvalues are
+separated, are floating-point tests that no theorem covers.</p>
 <h2 id="exact-agreement-of-a-frozen-program">Exact agreement of a frozen program<a class="headerlink" href="#exact-agreement-of-a-frozen-program" title="Permanent link">&para;</a></h2>
 <p>The checkers in this section run Lean when they are constructed. Lean checks that the
 selected final program, frozen as SSA, computes the requested outputs of the original
