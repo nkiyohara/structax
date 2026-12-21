@@ -14,6 +14,8 @@ concurrency:
 env:
   # Review the challenge independently before updating this revision.
   COMPARATOR: b0b4b6cb1cd6e44211e78516b5dc33cc62316261
+  # Pin the Python emitter separately so API migrations leave the challenge intact.
+  COMPARATOR_EMITTER: 21817ff1c9e164dff70d543f5c7a2c5da0a4d33f
   # Keep the original execution requirements even when the PR base predates them.
   LEAN_BASELINE: ca243bb16162fa1fbd478f66cc566301c556836f
   OPENBLAS_NUM_THREADS: "1"
@@ -362,7 +364,7 @@ jobs:
       - name: Emit the pinned queries using the candidate Python library
         shell: bash
         run: |
-          git show "$COMPARATOR:scripts/comparator/emit.py" |
+          git cat-file blob "$COMPARATOR_EMITTER" |
             uv run --no-sync python -I - > "$RUNNER_TEMP/StructaxContracts.lean"
           (cd lean && lake env lean -DwarningAsError=true "$RUNNER_TEMP/StructaxContracts.lean")
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
@@ -410,8 +412,10 @@ jobs:
       - name: Check the pinned Lake project and extract the trusted comparator
         shell: bash
         run: |
-          git diff --exit-code "$COMPARATOR" HEAD -- scripts/comparator lean/lakefile.lean \
-            lean/lakefile.toml lean/lean-toolchain lean/lake-manifest.json
+          test "$(git rev-parse HEAD:scripts/comparator/emit.py)" = "$COMPARATOR_EMITTER"
+          git diff --exit-code "$COMPARATOR" HEAD -- scripts/comparator \
+            ':(exclude)scripts/comparator/emit.py' lean/lakefile.lean lean/lakefile.toml \
+            lean/lean-toolchain lean/lake-manifest.json
           test ! -e lean/.lake
           git archive "$COMPARATOR" scripts/comparator | tar -C "$RUNNER_TEMP" -xf -
       - name: Install the sandbox and Lean toolchain

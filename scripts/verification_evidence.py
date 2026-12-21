@@ -2,7 +2,6 @@
 
 import argparse
 import json
-from collections.abc import Callable
 from dataclasses import asdict, dataclass, fields
 from fractions import Fraction
 from hashlib import sha256
@@ -104,7 +103,6 @@ class Case:
     name: str
     inputs: str
     query: object
-    checker: Callable
     limits: stx.Limits = stx.Limits()
     assumptions: tuple = ()
 
@@ -119,14 +117,13 @@ class Case:
 
 def cases():
     """Mirror scripts/comparator/emit.py without importing or modifying the pinned driver."""
-    d = stx.diag(np.array([3.0, 7.0]))
+    diagonal = stx.diag(np.array([3.0, 7.0]))
     e = stx.diag(np.array([5.0, 8.0]))
     b = np.array([[2.0, 3.0], [4.0, 5.0]])
     yield Case(
         "diagonal",
         "D=diag(3,7), E=diag(5,8), B=[[2,3],[4,5]]",
-        (stx.solve(d, b), stx.diagonal(stx.inv(d @ e))),
-        lean.CheckedPlan,
+        (stx.solve(diagonal, b), stx.diagonal(stx.inv(diagonal @ e))),
     )
     yield Case(
         "actions",
@@ -135,32 +132,29 @@ def cases():
             stx.apply(stx.dense(np.eye(2)) @ stx.dense(np.eye(2)), np.ones(2)),
             stx.apply(stx.dense(np.eye(20)), np.ones(20)),
         ),
-        lean.CheckedActions,
     )
     base = stx.diag(np.arange(1.0, 9.0))
     u = stx.dense(np.arange(16.0).reshape(8, 2))
     rhs = np.ones((8, 3))
     inputs = "D=diag(1..8), U=arange(16).reshape(8,2), B=ones(8,3)"
-    w = stx.dense(np.arange(16.0).reshape(2, 8))
+    factor = stx.dense(np.arange(16.0).reshape(2, 8))
     yield Case(
         "update",
         inputs + ", W=arange(16).reshape(2,8)",
-        stx.solve(base + u @ w, rhs),
-        lean.CheckedWoodburySolve,
+        stx.solve(base + u @ factor, rhs),
         LIMIT,
     )
     right = stx.dense(np.arange(16.0).reshape(8, 2).T.copy())
     full = stx.assume(base + u @ right, stx.positive_definite)
     gram = stx.assume(base, stx.positive_definite) + stx.low_rank(np.arange(16.0).reshape(8, 2))
-    for name, a, w, promise in (
+    for name, a, description, promise in (
         ("LU", full, "independent copy of Uᵀ", "D + UW positive definite"),
         ("Cholesky", gram, "Uᵀ (shared Gram factor)", "D positive definite"),
     ):
         yield Case(
             "Comparator " + name,
-            inputs + ", W=" + w,
+            inputs + ", W=" + description,
             (stx.solve(a, rhs), stx.logdet(a)),
-            lean.CheckedWoodburyPair,
             LIMIT,
             (promise,),
         )
@@ -177,7 +171,6 @@ def cases():
         "D=diag(-1,1,3..8), U=eye(8,2), W=[[2,2],[2,5]] padded with zeros, "
         "B=arange(24).reshape(8,3)",
         (stx.solve(a, b), stx.logdet(a)),
-        lean.CheckedWoodburyPair,
         LIMIT,
         ("D + UW positive definite",),
     )
@@ -188,7 +181,6 @@ def cases():
         "Cholesky",
         "D=diag(1..8), U=(arange(16).reshape(8,2) % 7)/8, W=Uᵀ, B=arange(24).reshape(8,3)",
         (stx.solve(a, b), stx.logdet(a)),
-        lean.CheckedWoodburyPair,
         LIMIT,
         ("D positive definite",),
     )
@@ -203,7 +195,6 @@ def cases():
         "D=I6, U=eye(6,2), W=[[-1,1,1],[2,0,0]] padded with zeros, "
         "B=arange(18).reshape(6,3) with B[0,1]=NaN",
         stx.solve(a, b),
-        lean.CheckedWoodburySolve,
         LIMIT,
     )
 
@@ -213,7 +204,6 @@ def cases():
         "A=4I+arange(16).reshape(4,4)/16, B=ones(4,2)/2, C=arange(8).reshape(2,4)/8, D=3I, "
         "R=arange(18).reshape(6,3)",
         block_query(*block_arrays()),
-        lean.CheckedBlockSolve,
         BLOCK_LIMIT,
     )
 
@@ -223,7 +213,6 @@ def cases():
         "(A⊗B + 2 C⊗D) X with A=arange(6).reshape(2,3)/4, B=arange(20).reshape(4,5)/8, "
         "C=1-A, D=2-B, X=arange(30).reshape(15,2)/16",
         pencil_action(),
-        unified,
         stx.Limits(max_dense_entries=PENCIL_LIMITS["pencil action"]),
     )
     yield Case(
@@ -231,7 +220,6 @@ def cases():
         "(K₁⊗M₂ + M₁⊗K₂) X = B with K=tridiag(-1,2,-1), M=tridiag(1,4,1)/6 of 2 and 3 rows, "
         "B=arange(12).reshape(6,2)",
         pencil_solve(2, 3),
-        unified,
         stx.Limits(max_dense_entries=PENCIL_LIMITS["pencil solve"]),
         ("M₁ and M₂ positive definite, K₁ and K₂ symmetric",),
     )
@@ -240,7 +228,6 @@ def cases():
         "(K⊗M + M⊗K) X = B with K=tridiag(-1,2,-1), M=tridiag(1,4,1)/6 of 3 rows on both axes, "
         "B=arange(18).reshape(9,2)",
         pencil_solve(3, 3),
-        unified,
         stx.Limits(max_dense_entries=PENCIL_LIMITS["equal pencil solve"]),
         ("M positive definite, K symmetric",),
     )
@@ -252,24 +239,15 @@ def cases():
         "B=arange(20).reshape(4,5)/8, X=arange(30).reshape(15,2)/16, "
         "T=4I+arange(16).reshape(4,4)/16",
         mixed_queries(),
-        bounded,
     )
 
 
-def unified(plan, lean_root):
-    """Kinds of query without an entry point of their own go through `lean.check`."""
-    return lean.check(plan, lean_root=lean_root, require="exact")
-
-
-def bounded(plan, lean_root):
-    """The default request. It never settles for exact agreement."""
-    return lean.check(plan, lean_root=lean_root)
-
-
 def checker_name(checked):
-    """The checker that read the program, also behind the unified interface."""
-    issued = type(checked).__name__ == "Issued"
-    return type(checked._execution if issued else checked).__name__
+    """Keep the benchmark's historical labels independent of the public entry point."""
+    if isinstance(checked, lean.VerifiedPlan):
+        return "VerifiedPlan"
+    name = type(checked._execution).__name__
+    return "CheckedPlan" if name == "_CheckedProgram" else name
 
 
 def pencil_action():
@@ -324,11 +302,7 @@ def block_query(a, b, c, d, rhs):
 def observations(result, bounds):
     status = np.asarray(result.status)
     value = np.asarray(result.value)
-    finite = np.isfinite(value)
-    if status.ndim:
-        finite = finite.all(axis=0)
-    else:
-        finite = finite.all()
+    finite = np.isfinite(value).all(axis=0 if status.ndim else None)
     np.testing.assert_array_equal(finite, status == 0)
     if not np.all(np.isnan(value) == (status != 0)):
         raise ValueError("Missing NaN mask")
@@ -349,7 +323,7 @@ def observations(result, bounds):
             if (code == 0) != (bound is not None):
                 raise ValueError("Bound and status disagree")
             record = asdict(bound) if bound is not None else None
-            if isinstance(bound, lean.ColumnBounds):
+            if record is not None and isinstance(bound, lean.ColumnBounds):
                 record["forward_squared"] = bound.forward_squared
                 record["forward_squared_exact"] = bound.forward_squared_exact
             runtime["bounds"].append(record)
@@ -359,24 +333,18 @@ def observations(result, bounds):
 def execute(checked, case):
     """Only a successfully constructed checker can reach this point."""
     outputs = case.outputs
-    has_bounds = isinstance(checked, (lean.VerifiedPlan, lean.CheckedPlan)) or case.name == "mixed"
-    if has_bounds:
+    with np.errstate(invalid="ignore"):
         run = checked.run(case.query)
-        if run.fingerprint != checked.fingerprint:
-            raise ValueError("Wrong execution binding")
-        results, bounds = run.results, run.bounds
-    else:
-        with np.errstate(invalid="ignore"):
-            result = checked.results(case.query)
-        results = result if isinstance(result, tuple) else (result,)
-        bounds = [None] * len(results)
+    if run.fingerprint != checked.fingerprint:
+        raise ValueError("Wrong execution binding")
+    results, bounds = run.results, run.bounds
+    checker = checker_name(checked)
     trust = ["Python translation, SSA binding, NumPy kernels, status and mask observations"]
-    if has_bounds:
+    if case.name in BOUNDED:
         trust.append("Python extraction of returned bits and Fraction arithmetic")
-    if isinstance(checked, (lean.CheckedWoodburySolve, lean.CheckedWoodburyPair)):
+    if checker in ("CheckedWoodburySolve", "CheckedWoodburyPair", "CheckedBlockSolve"):
         trust.append("Residual metrics and tolerance share the execution implementation")
-    if isinstance(checked, lean.CheckedBlockSolve):
-        trust.append("Residual metrics and tolerance share the execution implementation")
+    if checker == "CheckedBlockSolve":
         trust.append("Trusted lowering: RHS row blocks, zero padding and identity as start slots")
     if case.name in PENCIL_WORK:
         trust.append("Trusted lowering: reshape and moveaxis in row-major order as index casts")
@@ -385,7 +353,7 @@ def execute(checked, case):
     if case.name == "mixed":
         trust.append("Trusted lowering: reshape and moveaxis in row-major order as index casts")
         trust.append("Trusted lowering: row slices and concatenation as start slots")
-    if isinstance(checked, lean.CheckedWoodburyPair):
+    if checker == "CheckedWoodburyPair":
         method = ".lu" if case.name.endswith("LU") else ".chol"
         if f"def method : Method := {method}" not in checked.source:
             raise ValueError("Wrong shared factorization")
@@ -398,7 +366,7 @@ def execute(checked, case):
             raise ValueError(f"Guarantee mismatch for {output}")
         premises = []
         source = checked.source
-        citations = ()
+        citations: tuple[str, ...] = ()
         if bound is not None:
             if case.name == "mixed":
                 citations, bound_type = MIXED_EVIDENCE[output]
@@ -417,9 +385,9 @@ def execute(checked, case):
         elif bound is not None:
             # The other root's proof cannot supply this citation.
             source = source.partition(f"namespace Output{i}\n")[2].partition(f"end Output{i}")[0]
-        elif isinstance(checked, lean.CheckedActions):
+        elif checker == "CheckedActions":
             citation = "Structax.IR.sound"
-        elif isinstance(checked, lean.CheckedBlockSolve):
+        elif checker == "CheckedBlockSolve":
             side = "Lower" if "Lower.sound query plan" in source else "Upper"
             citation = f"Structax.IR.Block.{side}.sound"
             premises = [
@@ -438,7 +406,7 @@ def execute(checked, case):
                     "Exact triangular equations in both orientations per successful column",
                 ]
         else:
-            pair = isinstance(checked, lean.CheckedWoodburyPair)
+            pair = checker == "CheckedWoodburyPair"
             citation = "Structax.IR.Woodbury." + ("Joint." if pair else "") + "sound"
             premises = ["On success, nonzero base diagonal and exact factorization"]
             if output == "solve":
@@ -448,7 +416,7 @@ def execute(checked, case):
             if citation.rsplit(".", 1)[-1] + " " not in source:
                 raise ValueError(f"Missing citation {citation}")
         yield dict(
-            checker=checker_name(checked),
+            checker=checker,
             citation=list(citations),
             generated=bool(checked.source),
             # The public constructors issue an executable only after Lean acceptance.
@@ -581,7 +549,6 @@ def certificate(plan, checked, root):
     others = set().union(*(x for i, x in enumerate(needed) if i != root))
     shared = needed[root] & others
     stored = {v for ins in shared for v in ins.outputs if len(v.shape) == 2}
-    execution = getattr(checked, "_execution", checked)
     return dict(
         source_bytes=len(checked.source.encode()),
         instructions=len(body),
@@ -592,7 +559,7 @@ def certificate(plan, checked, root):
         output_instructions=len(needed[root]),
         shared_instructions=len(shared),
         shared_uses=max((sum(v in ins.inputs for ins in body) for v in stored), default=0),
-        rational_entries=execution.rational_entries,
+        rational_entries=checked.rational_entries,
     )
 
 
@@ -614,7 +581,8 @@ def measure():
         for case in cases():
             outputs = case.outputs
             plan = stx.plan(case.query, limits=case.limits)
-            checked = case.checker(plan, lean_root=LEAN)
+            require = lean.Guarantee.BOUND if case.name in BOUNDED else lean.Guarantee.EXACT
+            checked = lean.check(plan, lean_root=LEAN, require=require)
             routes = {
                 "lean.plan": selection(case),
                 "checked": execute(checked, case),

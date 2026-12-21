@@ -10,7 +10,7 @@ import pytest
 import structax as stx
 from structax.generic.closure_diag import diagonal_outer
 from structax.interop import lean
-from structax.interop.lean import _checked, _observations
+from structax.interop.lean import _checked, _dispatch, _observations
 from structax.ir import ask, run
 from structax.queries import DiagonalEntries
 
@@ -37,7 +37,7 @@ def test_product_of_two_rounded_values_after_reload(dtype, lean_library, tmp_pat
         (obligation,) = lean.prove(plan).coverage.bounds
         assert isinstance(obligation, lean.ProductObligation)
         assert obligation.factor_slots == (0, 1) and obligation.inverse == (True, True)
-        checked = lean.CheckedPlan(plan, lean_root=ROOT)
+        checked = lean.check(plan, lean_root=ROOT)
         assert checked.source == obligation.source
         assert checked.rational_entries == 5 * d.size
         answer = checked.run(query)
@@ -104,7 +104,7 @@ def test_mixed_outputs_share_observations_but_keep_every_edge(lean_library, monk
             a @ b,
         )
         plan = stx.plan(queries)
-        checked = lean.CheckedPlan(plan, lean_root=ROOT, outputs=range(6))
+        checked = lean.check(plan, lean_root=ROOT, outputs=range(6))
         assert "namespace Output1_3" in checked.source
         assert checked.rational_entries == b.size + 9 * d.size
         measured = []
@@ -171,7 +171,7 @@ def test_cheaper_product_missing_a_factor_is_rejected(lean_library):
 def test_missing_or_changed_observations_cannot_pass(lean_library, monkeypatch):
     with stx.use_backend("numpy"):
         query = _inverse_product(np.array([3.0]), np.array([5.0]))
-        checked = lean.CheckedPlan(stx.plan(query), lean_root=ROOT)
+        checked = lean.check(stx.plan(query), lean_root=ROOT)
         product = checked.run(query).bounds[0][0]
 
         def missing(program, arrays, backend, *, observe):
@@ -201,8 +201,12 @@ def test_missing_or_changed_observations_cannot_pass(lean_library, monkeypatch):
         with pytest.raises(ValueError, match="product output type"):
             checked.run(exact)
 
-        root, step = checked._products[0]
-        object.__setattr__(checked, "_products", ((root, replace(step, index=product.index + 1)),))
+        assert isinstance(checked, _dispatch.Issued)
+        execution = checked._execution
+        assert isinstance(execution, _checked._CheckedProgram)
+        root, step = execution._products[0]
+        changed = replace(step, index=product.index + 1)
+        object.__setattr__(execution, "_products", ((root, changed),))
         with pytest.raises(ValueError, match="changed"):
             checked.run(query)
 
@@ -229,7 +233,7 @@ def test_lean_requires_original_product_and_observation_sites(lean_library, monk
         q = _inverse_product(np.array([3.0]), np.array([5.0]))
         failure = "False → Bounds query program status" if part == "premise" else "rfl"
         with pytest.raises(_checked.ProofRejected, match=failure):
-            lean.CheckedPlan(stx.plan(q), lean_root=ROOT)
+            lean.check(stx.plan(q), lean_root=ROOT)
 
 
 @pytest.mark.parametrize("part", ["slice", "mask", "finite", "unit"])
@@ -258,7 +262,7 @@ def test_unbound_product_is_refused_before_lean(monkeypatch, part):
             _checked, "_check", lambda *a: pytest.fail("unbound proof reached Lean")
         )
         with pytest.raises(stx.Unsupported):
-            lean.CheckedPlan(changed, lean_root=ROOT)
+            lean.check(changed, lean_root=ROOT)
 
 
 def test_product_gaps_and_correlated_probes_stay_explicit():
@@ -268,7 +272,7 @@ def test_product_gaps_and_correlated_probes_stay_explicit():
         coverage = lean.prove(disabled).coverage
         assert not coverage.bounds and "runtime checks" in coverage.bound_gaps[0].reason
         with pytest.raises(stx.Unsupported, match="runtime checks"):
-            lean.CheckedPlan(disabled, lean_root=ROOT)
+            lean.check(disabled, lean_root=ROOT)
         x = stx.dense(np.eye(4))
         trace = stx.trace(x, method=stx.XTrace(4), key=np.array(0))
         coverage = lean.prove(stx.plan(trace)).coverage
@@ -295,7 +299,7 @@ def test_surrogate_residual_cannot_certify_the_original_solve(lean_library, monk
         a = stx.diag(np.array([2.0, 4.0])) @ stx.diag(np.array([2.0, 2.0]))
         b = np.eye(2)
         query = stx.solve(a, b)
-        checked = lean.CheckedPlan(stx.plan(query), lean_root=ROOT)
+        checked = lean.check(stx.plan(query), lean_root=ROOT)
 
         def compressed(program, arrays, backend):
             (record,) = run(program, arrays, backend)

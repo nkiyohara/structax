@@ -11,7 +11,7 @@ import pytest
 import structax as stx
 from structax.errors import Unsupported
 from structax.interop import lean
-from structax.interop.lean import _actions, _checked
+from structax.interop.lean import _actions, _checked, _dispatch
 from structax.planner.verification import ProofRejected
 
 ROOT = Path(__file__).resolve().parents[2] / "lean"
@@ -58,7 +58,7 @@ def test_dense_action_example(lean_library, monkeypatch):
     example = block.split("```py\n", 1)[1].split("```", 1)[0]
     scope = {}
     exec(compile(example, str(page), "exec"), scope)
-    assert isinstance(scope["checked"], lean.CheckedActions)
+    assert isinstance(scope["checked"]._execution, _actions.CheckedActions)
     assert scope["checked"].source.count(".bind (.mul") == 2
 
 
@@ -70,7 +70,7 @@ def test_reloaded_shared_program_preserves_column_failures(lean_library, tmp_pat
     plan = stx.plan(_shared(a, b, x))
     stx.serialization.save_plan(plan, tmp_path / "plan.json")
     restored = stx.serialization.load_plan(tmp_path / "plan.json")
-    checked = lean.CheckedActions(restored, lean_root=ROOT)
+    checked = lean.check(restored, lean_root=ROOT, require="exact")
     assert checked.source.count(".bind (.mul") == 2
     assert "sound program query outputs" in checked.source
     assert "sorry" not in checked.source and "native_decide" not in checked.source
@@ -84,7 +84,8 @@ def test_reloaded_shared_program_preserves_column_failures(lean_library, tmp_pat
     monkeypatch.setattr(_actions, "run", observe)
     a[0, 0] = 4.0
     left, right = checked.results(_shared(a, b, x))
-    assert len(calls) == 1 and calls[0] is checked._program
+    assert isinstance(checked, _dispatch.Issued)
+    assert len(calls) == 1 and calls[0] is checked._execution._program
     np.testing.assert_array_equal(left.value, (a @ b) @ x)
     np.testing.assert_array_equal(right.value, b @ x)
     np.testing.assert_array_equal(left.status, [0, 0, 0])
@@ -108,9 +109,9 @@ def test_complex_orientation_and_rounded_weight(lean_library):
     b = np.array([[1, 2, 4j], [3j, 4, 1]], dtype=np.complex64)
     x = np.array([1 + 1j, 3, 2], dtype=np.complex64)
     q = stx.apply(0.1 * stx.dense(a).H + stx.dense(b), x)
-    checked = lean.CheckedActions(stx.plan(q), lean_root=ROOT)
+    checked = lean.check(stx.plan(q), lean_root=ROOT, require="exact")
     assert "(13421773 / 134217728)" in checked.source
-    (result,) = checked.results(q)
+    result = checked.results(q)
     assert result.value.dtype == np.complex64 and result.status == 0
     np.testing.assert_array_equal(result.value, np.float32(0.1) * (a.conj().T @ x) + b @ x)
 
@@ -120,14 +121,15 @@ def test_symbolic_size_needs_no_coordinate_expansion(lean_library):
     a = np.arange(400.0).reshape(20, 20)
     x = np.arange(20.0)
     query = stx.apply(stx.dense(a), x)
-    checked = lean.CheckedActions(stx.plan(query), lean_root=ROOT)
+    checked = lean.check(stx.plan(query), lean_root=ROOT, require="exact")
     assert checked.source.count(".bind (.mul") == 1
     assert "Agrees program" in checked.source
     assert "fin_cases" not in checked.source
-    (result,) = checked.results(query)
+    result = checked.results(query)
     np.testing.assert_array_equal(result.value, a @ x)
     assert result.status == 0
-    p = checked._program
+    assert isinstance(checked, _dispatch.Issued)
+    p = checked._execution._program
     object.__setattr__(p, "body", p.body[:-1])
     with pytest.raises(ValueError, match="changed|unbound"):
         checked.results(query)
@@ -203,7 +205,7 @@ def test_lean_decides_false_on_modified_final_programs(lean_library, tmp_path):
         "double",
     }
     for name, candidate, expected in cases:
-        _checked._bindings(candidate, lean.CheckedActions._primitives)
+        _checked._bindings(candidate, _actions.CheckedActions._primitives)
         source = _actions._source(plan._layout, candidate)
         definitions = source.split("open Structax.IR\n", 1)[1].split("theorem checked", 1)[0]
         query = definitions.partition("def scope")[0]
@@ -223,7 +225,7 @@ def test_wrong_output_order_cannot_issue_an_executable(lean_library):
     plan = _two_roots()
     swapped = replace(plan._program, results=plan._program.results[::-1])
     with pytest.raises(ProofRejected, match="check program query outputs"):
-        lean.CheckedActions(_alter(plan, swapped), lean_root=ROOT)
+        lean.check(_alter(plan, swapped), lean_root=ROOT, require="exact")
 
 
 @pytest.mark.parametrize("mutation", ["column", "nan", "guard", "constant", "dtype", "scope"])
@@ -262,14 +264,14 @@ def test_malformed_boundary_is_rejected_before_lean(mutation, monkeypatch):
         op = next(i for i in p.body if i.op == "matmul")
         object.__setattr__(op.outputs[0], "dtype", np.dtype("float32"))
     with pytest.raises(Unsupported):
-        lean.CheckedActions(_alter(plan, p), lean_root=ROOT)
+        lean.check(_alter(plan, p), lean_root=ROOT, require="exact")
 
 
 def test_unsupported_input_contracts_have_no_fallback():
     x = np.ones(3)
     for q in (stx.apply(stx.diag(x), x), stx.apply(stx.dense(np.eye(3)), x.astype(np.float32))):
         with pytest.raises(Unsupported):
-            lean.CheckedActions(stx.plan(q), lean_root=ROOT)
+            lean.check(stx.plan(q), lean_root=ROOT, require="exact")
 
 
 @pytest.mark.slow

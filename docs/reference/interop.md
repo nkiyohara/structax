@@ -191,64 +191,54 @@ Install `structax[lineax]`.
 
 ## Lean
 
-The [verification paths](../concepts/lean-proofs.md#verification-paths)
-describe three kinds of evidence. The tables below group the module by them.
-Save the ordinary plan and check it again after loading.
+Use `lean.check` when you already have a NumPy plan, including a plan loaded
+from disk. Use `lean.plan` when the guarantee should guide the search for a
+program. Both require a trusted, built Lean project at `lean_root`. See the
+[verification paths](../concepts/lean-proofs.md#verification-paths) for the
+assumptions behind each guarantee.
 
 !!! warning "Experimental"
 
-    The checked-execution and selection interfaces below, the typed SSA
-    representation they check and the evidence record format are experimental in
-    v0.4.0 and may change in later releases.
+    The checked execution and selection interfaces, the typed SSA representation
+    and the evidence format may change. Save the ordinary plan and check it
+    again after loading.
 
-The offline audit exports Lean source for a plan without executing it.
-
-| Symbol | Role |
-|---|---|
-| [`prove`](#structax.interop.lean.prove)`(plan, lean_root=None)` | Lean source for the exact steps of a plan, with certificates, premises and gaps |
-| [`Proof`](#structax.interop.lean.Proof), [`Coverage`](#structax.interop.lean.Coverage) | The exported source and the classification of each step and output |
-| [`Certificate`](#structax.interop.lean.Certificate), [`CertificateStep`](#structax.interop.lean.CertificateStep), [`CertificateGap`](#structax.interop.lean.CertificateGap) | A certified query, one of its steps, or the reason a query has no certificate |
-| [`Obligation`](#structax.interop.lean.Obligation), [`NumericalSpec`](#structax.interop.lean.NumericalSpec), [`Premise`](#structax.interop.lean.Premise) | A cited theorem, a numerical method's specification, or a condition of a certificate |
-| [`BoundObligation`](#structax.interop.lean.BoundObligation), [`ProductObligation`](#structax.interop.lean.ProductObligation) | The exported conditional bound theorem for a solve or a diagonal product |
-| [`theorems`](#structax.interop.lean.theorems)`(root)` | The theorems of a Lean library |
-
-One experimental function checks an existing plan. Lean checks the selected program
-against the query before execution, and each call runs that program. The request fails
-unless every requested output meets the requested guarantee.
+### Checked execution and selection
 
 | Symbol | Role |
 |---|---|
 | [`check`](#structax.interop.lean.check)`(plan, *, lean_root, outputs=None, require="bound", ...)` | Check the program of a plan for any supported query |
+| [`plan`](#structax.interop.lean.plan)`(query, *, lean_root, outputs=None, require="bound", ...)` | Select a program under a forward proof requirement. Woodbury queries and Kronecker pencils need `require="exact"`, except a single solve with a positive diagonal plus `low_rank(U)` |
+| [`VerifiedPlan`](#structax.interop.lean.VerifiedPlan) | Run the selected program on new inputs of the same layout |
+| [`VerificationReport`](#structax.interop.lean.VerificationReport), [`VerificationAttempt`](#structax.interop.lean.VerificationAttempt) | The objective, candidate counts and optimality; the cost, outcome and reason for one proposal |
+| [`VerificationError`](#structax.interop.lean.VerificationError) | The reason and report when selection fails |
 | [`Checked`](#structax.interop.lean.Checked) | The interface of a checked program: its guarantees, its frozen program and its calls |
 | [`Guarantee`](#structax.interop.lean.Guarantee), [`TcbTier`](#structax.interop.lean.TcbTier) | The requested and proved contract, and what must be trusted to accept its evidence |
 
-The following entry points call `check` for one kind of query each. These have exact
-agreement only.
+Both functions default to `require="bound"`. Each requested output must
+support a conditional error bound. Use `require="exact"` for exact agreement
+of the forward program under the stated premises. A request fails if any
+selected output lacks the requested guarantee.
+
+| Query | Request |
+|---|---|
+| Diagonal solves and products, [positive diagonal plus a Gram](../concepts/lean-proofs.md#bounding-the-errors-of-a-woodbury-solve), [tensor contraction with a structured solve](../concepts/lean-proofs.md#checking-a-tensor-contraction-and-a-solve-of-it) | The default checks agreement and a conditional bound |
+| Dense or banded [positive definite solve](../concepts/lean-proofs.md#bounding-the-errors-of-a-definite-solve) within the size limits | The default checks a bound only |
+| General Woodbury solve, shared solve and logdet, [two-term Kronecker pencil](../concepts/lean-proofs.md#checking-a-kronecker-pencil) | Pass `require="exact"` |
+| Dense actions and 2 × 2 block solves | Use `lean.check` with `require="exact"` on an existing plan |
+
+In v0.5.0, replace per-query constructors with `lean.check(plan, lean_root=..., require=...)`.
+For a single query, including a dense action, `checked.results(query)` returns
+one `Result`. A tuple of queries returns a tuple in query order.
+`checked.rational_entries` reports how many entries a call can check with exact arithmetic.
+
+### Runtime bounds
+
+Lean proves an implication before execution. Each call evaluates its premises
+on the inputs and returned values.
 
 | Symbol | Role |
 |---|---|
-| [`CheckedActions`](#structax.interop.lean.CheckedActions) | NumPy dense actions and their column masks |
-| [`CheckedWoodburySolve`](#structax.interop.lean.CheckedWoodburySolve) | A NumPy low-rank solve and its residual action across a pivoted LU |
-| [`CheckedWoodburyPair`](#structax.interop.lean.CheckedWoodburyPair) | A solve and logdet that share one small LU or Cholesky factorization |
-| [`CheckedBlockSolve`](#structax.interop.lean.CheckedBlockSolve) | A NumPy 2 × 2 block solve through the LU factors of one block and its Schur complement |
-
-Products and definite solves with a [sum of two Kronecker
-products](../concepts/lean-proofs.md#checking-a-kronecker-pencil) have no entry point
-of their own. Use `check` with `require="exact"`. A [tensor contraction returned with a
-structured solve of it](../concepts/lean-proofs.md#checking-a-tensor-contraction-and-a-solve-of-it)
-has none either. Use `check` with its default, which requires an error bound. Nor do
-solves with a dense or banded [positive definite
-matrix](../concepts/lean-proofs.md#bounding-the-errors-of-a-definite-solve). `check` and
-`plan` give them a bound without exact agreement.
-
-The following entry points and records also concern conditional runtime error bounds.
-Lean proves an implication before execution, and each call evaluates its premises in
-exact rational arithmetic.
-
-| Symbol | Role |
-|---|---|
-| [`CheckedDiagonalSolve`](#structax.interop.lean.CheckedDiagonalSolve)`(plan, *, lean_root, timeout=120)` | A real NumPy diagonal solve with several right-hand-side columns |
-| [`CheckedPlan`](#structax.interop.lean.CheckedPlan) | An existing program for one query or a flat tuple of supported solves and products |
 | [`VerifiedRun`](#structax.interop.lean.VerifiedRun) | The results and bounds of one call, for each output and column |
 | [`ColumnBounds`](#structax.interop.lean.ColumnBounds), [`ProductBound`](#structax.interop.lean.ProductBound) | The exact bounds for one solve column or one diagonal product |
 | [`SolveErrors`](#structax.interop.lean.SolveErrors) | Both sides of the residual, forward error and backward error of one column of a solve with a [positive diagonal plus a Gram](../concepts/lean-proofs.md#bounding-the-errors-of-a-woodbury-solve) or with a dense or banded [positive definite matrix](../concepts/lean-proofs.md#bounding-the-errors-of-a-definite-solve) |
@@ -278,22 +268,31 @@ proves the checks sound, and its kernel can evaluate a small instance again. See
 | [`KernelReplay`](#structax.interop.lean.KernelReplay) | One certificate whose check the Lean kernel evaluated |
 | [`Dyadic`](#structax.interop.lean.Dyadic) | An integer times a power of two, with exact arithmetic and bit decoding |
 
-Experimental selection under a proof requirement searches for the cheapest program
-whose selected outputs meet the contracts above.
-
-| Symbol | Role |
-|---|---|
-| [`plan`](#structax.interop.lean.plan)`(query, *, lean_root, outputs=None, require="bound", ...)` | Select a program under a forward proof requirement. Woodbury queries and Kronecker pencils need `require="exact"`, except a single solve with a positive diagonal plus `low_rank(U)` |
-| [`VerifiedPlan`](#structax.interop.lean.VerifiedPlan) | Run the selected program on new inputs of the same layout |
-| [`VerificationReport`](#structax.interop.lean.VerificationReport), [`VerificationAttempt`](#structax.interop.lean.VerificationAttempt) | The objective, candidate counts and optimality; the cost, outcome and reason for one proposal |
-| [`VerificationError`](#structax.interop.lean.VerificationError) | The reason and report when selection fails |
-
 Use [`Checked.run`](#structax.interop.lean.Checked.run) to retrieve the results and
 error bounds from the same call. In `run.bounds[i][j]`, `i` is the output index and `j` is the right-hand side column. A product
 has one bound at `run.bounds[i][0]` for its whole diagonal. Check
 `run.bounds[i]` first if some outputs were excluded from verification.
 See [reading the bounds](../concepts/lean-proofs.md#reading-the-bounds)
 for the exact inequalities.
+
+### Offline coverage and gap auditing
+
+`lean.prove(plan)` exports Lean source and reports certificate coverage and
+gaps by output. `Proof.check(lean_root)` compiles that source. Neither step
+binds an executable or establishes an error bound for a call. Retirement of
+`lean.prove` is tracked in [#138](https://github.com/nkiyohara/structax/issues/138)
+for v0.6.0.
+
+| Symbol | Role |
+|---|---|
+| [`prove`](#structax.interop.lean.prove)`(plan, lean_root=None)` | Lean source for the exact steps of a plan, with certificates, premises and gaps |
+| [`Proof`](#structax.interop.lean.Proof), [`Coverage`](#structax.interop.lean.Coverage) | The exported source and the classification of each step and output |
+| [`Certificate`](#structax.interop.lean.Certificate), [`CertificateStep`](#structax.interop.lean.CertificateStep), [`CertificateGap`](#structax.interop.lean.CertificateGap) | A certified query, one of its steps, or the reason a query has no certificate |
+| [`Obligation`](#structax.interop.lean.Obligation), [`NumericalSpec`](#structax.interop.lean.NumericalSpec), [`Premise`](#structax.interop.lean.Premise) | A cited theorem, a numerical method's specification, or a condition of a certificate |
+| [`BoundObligation`](#structax.interop.lean.BoundObligation), [`ProductObligation`](#structax.interop.lean.ProductObligation) | The exported conditional bound theorem for a solve or a diagonal product |
+| [`theorems`](#structax.interop.lean.theorems)`(root)` | The theorems of a Lean library |
+
+### API details
 
 ::: structax.interop.lean
     options:
@@ -391,37 +390,6 @@ for the exact inequalities.
       heading_level: 3
       show_root_full_path: false
 
-::: structax.interop.lean.CheckedActions
-    options:
-      heading_level: 3
-      show_root_full_path: false
-      members: [results]
-
-::: structax.interop.lean.CheckedBlockSolve
-    options:
-      heading_level: 3
-      show_root_full_path: false
-      members: [results]
-
-::: structax.interop.lean.CheckedWoodburyPair
-    options:
-      heading_level: 3
-      show_root_full_path: false
-      members: [results]
-
-::: structax.interop.lean.CheckedWoodburySolve
-    options:
-      heading_level: 3
-      show_root_full_path: false
-      members: [results]
-
-::: structax.interop.lean.CheckedPlan
-    options:
-      heading_level: 3
-      show_root_full_path: false
-      inherited_members: [run, rational_entries]
-      members: [run, results, rational_entries]
-
 ::: structax.interop.lean.ProductObligation
     options:
       heading_level: 3
@@ -458,13 +426,6 @@ for the exact inequalities.
     options:
       heading_level: 3
       show_root_full_path: false
-
-::: structax.interop.lean.CheckedDiagonalSolve
-    options:
-      heading_level: 3
-      show_root_full_path: false
-      members: [run, results]
-      inherited_members: [run, results]
 
 ::: structax.interop.lean.Proof
     options:

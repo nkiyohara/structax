@@ -41,7 +41,7 @@ def test_returned_bits_bound_the_actual_error_after_reload(dtype, lean_library, 
         stx.serialization.save_plan(stx.plan(query), path)
         restored = stx.serialization.load_plan(path)
         (obligation,) = lean.prove(restored).coverage.bounds
-        checked = lean.CheckedDiagonalSolve(restored, lean_root=ROOT)
+        checked = lean.check(restored, lean_root=ROOT)
         assert checked.source == obligation.source
         assert "theorem bounded : Bounds entry status" in checked.source
         first = checked.run(query)
@@ -128,7 +128,7 @@ def test_lean_rejects_broken_term_or_implication(
     with stx.use_backend("numpy"):
         q = stx.solve(stx.diag(np.array([2.0, 3.0])), np.ones((2, 2)))
         with pytest.raises(_checked.ProofRejected, match=failure):
-            lean.CheckedDiagonalSolve(stx.plan(q), lean_root=ROOT)
+            lean.check(stx.plan(q), lean_root=ROOT)
 
 
 @pytest.mark.slow
@@ -197,7 +197,7 @@ def test_query_factors_and_guards_are_bound_independently(
         d, e = stx.diag(np.array([3.0])), stx.diag(np.array([2.0]))
         q = stx.solve(d @ e @ d, np.ones((1, 1)))
         with pytest.raises(_checked.ProofRejected, match=f"(?i){failure}"):
-            lean.CheckedDiagonalSolve(stx.plan(q), lean_root=ROOT)
+            lean.check(stx.plan(q), lean_root=ROOT)
 
 
 def test_bound_coverage_records_emission_and_per_root_gaps(monkeypatch):
@@ -407,7 +407,7 @@ def test_flushed_diagonal_solve_has_no_false_zero_residual(dtype, accepting):
     tiny = np.array([1], word).view(dtype)
     with stx.use_backend("numpy"):
         query = stx.solve(stx.diag(np.ones(1, dtype)), np.stack([tiny, 1 + tiny], axis=1))
-        checked = lean.CheckedDiagonalSolve(stx.plan(query), lean_root=ROOT)
+        checked = lean.check(stx.plan(query), lean_root=ROOT)
         with flushed():
             run = checked.run(query)
             factors = _bounds.Diagonal.products((tiny,), {(0,)})

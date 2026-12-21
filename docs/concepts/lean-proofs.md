@@ -17,11 +17,9 @@ bounds evaluated at run time. Each has its own scope and trust assumptions.
 !!! warning "Experimental interfaces"
 
     `lean.check`, `lean.plan`, `Checked`, `VerifiedPlan`, `Enclosure`, `Budget`, `Dyadic`,
-    `DyadicCertificate`, `KernelReplay`, `CheckedPlan`,
-    `CheckedDiagonalSolve`, `CheckedActions`, `CheckedWoodburySolve`,
-    `CheckedWoodburyPair` and `CheckedBlockSolve`, the typed SSA representation they
-    check and the `structax.lean.evidence` record format are experimental. Their scope, signatures and formats may change in later
-    releases.
+    `DyadicCertificate` and `KernelReplay` are experimental. Their interfaces,
+    the typed SSA representation and the `structax.lean.evidence` record format
+    may change in later releases.
 
 - Leonardo de Moura and Sebastian Ullrich, *The Lean 4 Theorem Prover and Programming
   Language*, CADE 2021. [doi:10.1007/978-3-030-79876-5_37](https://doi.org/10.1007/978-3-030-79876-5_37)
@@ -39,20 +37,19 @@ the caller.
 | Exact agreement of a frozen SSA program | `lean.check(plan, require="exact")`, and the exact part of `lean.check(plan)` and `lean.plan` | Before execution, Lean proves that the selected final program computes each requested output of the query in exact arithmetic, including its guard, status and failure mask. Each later call runs that frozen program. | Floating-point accuracy. The Woodbury, block, Kronecker pencil and mixed solves assume exact kernel equations for the factorizations and substitutions on successful columns. |
 | Conditional runtime error bounds | `Checked.run`, after `lean.check(plan)` or `lean.plan(query)` | Lean proves an implication from numerical tests to an error bound before execution. Each call evaluates the tests in exact rational arithmetic on the actual inputs and outputs, and returns a bound for each successful column or product. | Bounds for other operations. A bound applies only to the call that produced it. |
 
-The supported programs are narrow. [`lean.check`](#checking-an-existing-plan) covers
-every row that names a checker.
+Use [`lean.check`](#checking-an-existing-plan) for a plan you already have.
+Use `lean.plan` to search for one under a proof requirement. Both need a trusted,
+built Lean project at `lean_root`. The default request is `require="bound"`.
 
-| Entry point | Supported programs |
-|---|---|
-| `lean.prove(plan)` | Supported exact expressions; other steps become numerical specifications or gaps |
-| `lean.plan(query, ...)` | Real NumPy diagonal solves with matrix right-hand sides, diagonals of products of diagonals, solves with a [positive diagonal plus a Gram](#bounding-the-errors-of-a-woodbury-solve), and a [tensor contraction with a structured solve of it](#checking-a-tensor-contraction-and-a-solve-of-it). With `require="exact"`, also the Woodbury solves and solve/logdet pairs and the Kronecker pencils below |
-| `CheckedDiagonalSolve`, `CheckedPlan` | The same operations in an existing plan |
-| `CheckedActions` | NumPy dense actions, including shared intermediate values |
-| `CheckedWoodburySolve`, `CheckedWoodburyPair` | Real NumPy diagonal bases with supported low-rank updates |
-| `CheckedBlockSolve` | Real NumPy 2 × 2 block solves of four plain dense blocks, eliminated through one LU of a diagonal block and one of its Schur complement |
-| `lean.check(plan)` alone | A real NumPy product with $A\otimes B$, returned together with its solution by a diagonal and a dense block. See [a contraction and a solve of it](#checking-a-tensor-contraction-and-a-solve-of-it) |
-| `lean.check(plan, require="exact")` alone | NumPy products with a sum of two Kronecker products, and real solves with such a sum when each axis has a definite and a symmetric factor. See [Kronecker pencils](#checking-a-kronecker-pencil) |
-| `lean.check(plan)` and `lean.plan(query)` alone | Real NumPy solves with a dense or banded positive definite matrix, for a bound without exact agreement. See [definite solves](#bounding-the-errors-of-a-definite-solve) |
+| NumPy query | Entry points | Request |
+|---|---|---|
+| Real diagonal solves with matrix right-hand sides and diagonals of products of diagonals | `lean.check` and `lean.plan` | Default for agreement and a conditional bound |
+| [Positive diagonal plus a Gram](#bounding-the-errors-of-a-woodbury-solve) | `lean.check` and `lean.plan` | Default for both sides of the errors, or `require="exact"` for agreement alone |
+| [Tensor contraction and a structured solve of it](#checking-a-tensor-contraction-and-a-solve-of-it) | `lean.check` and `lean.plan` | Default for bounds on both outputs |
+| Dense or banded [positive definite solves](#bounding-the-errors-of-a-definite-solve) within the size limits | `lean.check` and `lean.plan` | Default for a bound without exact agreement |
+| General [Woodbury solves](#checking-a-woodbury-solve) and [solve/logdet pairs](#checking-a-woodbury-solve-and-logdet-together) | `lean.check` and `lean.plan` | `require="exact"` |
+| Products and solves with [Kronecker pencils](#checking-a-kronecker-pencil) | `lean.check` and `lean.plan` | `require="exact"` |
+| [Dense actions](#checking-dense-actions-before-execution) and [2 × 2 block solves](#checking-a-block-solve) | `lean.check` | `require="exact"` |
 
 Evidence belongs to one requested output on one path. For example, in the
 [two reference Woodbury pairs](https://github.com/nkiyohara/structax/blob/ca243bb/tests/architecture/test_woodbury_ir.py),
@@ -87,7 +84,7 @@ of [a contraction and a solve of it](#checking-a-tensor-contraction-and-a-solve-
 | Column | Meaning |
 |---|---|
 | Case, Root, Output | The workload, the zero-based position of the public output and its operation |
-| Route | `lean.plan` (selection under the joint objective), `checked` (the dedicated checker) or `lean.prove` (the generic exporter) |
+| Route | `lean.plan` (selection under the joint objective), `checked` (`lean.check` on an existing plan) or `lean.prove` (offline audit) |
 | Checker | The checker or exporter that produced the row |
 | Generated, Accepted | Whether a complete proof was generated, and whether Lean accepted it |
 | Bound SSA | Whether the accepted proof is bound to the frozen program that was executed |
@@ -143,9 +140,12 @@ the Python execution and its Lean encoding.
 
 ## Offline audit with `lean.prove`
 
-`lean.prove(plan)` exports Lean source for the exact steps of a plan. It runs no Lean
-process and executes nothing. Compiling the source establishes the certificates it
-contains.
+Use `lean.prove(plan)` for offline coverage and gap auditing. It exports Lean
+source for the exact steps without running Lean or executing the plan.
+Compiling the source establishes the certificates it contains. This audit
+cannot bind an executable or establish a bound on a call.
+[#138](https://github.com/nkiyohara/structax/issues/138) tracks its retirement
+in v0.6.0.
 
 ### A certificate for a plan
 
@@ -451,13 +451,15 @@ records, one per quantity. An enclosure keeps an exact value, a lower bound and 
 bound apart from the threshold of the test that was passed. A threshold alone is not an
 enclosure.
 
-The classes named in the following sections predate `lean.check`. Each accepts one kind
-of query, calls `lean.check` with the guarantee of that kind and keeps its own result
-shape. They remain available.
+In v0.5.0, replace per-query constructors with `lean.check` and choose the
+guarantee from the [table above](#verification-paths). For a single query,
+`checked.results(query)` returns one `Result`, including for a dense action.
+For a tuple it returns a tuple in query order. Use `checked.run(query)` to
+keep the results and bounds of the same call.
 
 ## Checking dense actions before execution
 
-`lean.CheckedActions` checks a NumPy plan against the original query using
+`lean.check` with `require="exact"` checks a NumPy plan against the original query using
 the [typed SSA semantics](https://github.com/nkiyohara/structax/blob/47b1191/lean/Structax/IR.lean).
 Run the following example from the repository root. The second output
 reuses the intermediate `B x` of the first.
@@ -473,7 +475,7 @@ with stx.use_backend("numpy"):
     x = np.array([[1.0, 2.0], [3.0, 4.0]])
     A, B = stx.dense(a), stx.dense(b)
     queries = stx.apply(A @ B, x), stx.apply(B, x)
-    checked = lean.CheckedActions(stx.plan(queries), lean_root="lean")
+    checked = lean.check(stx.plan(queries), lean_root="lean", require="exact")
     first, second = checked.results(queries)
     np.testing.assert_array_equal(first.value, (a @ b) @ x)
     np.testing.assert_array_equal(second.value, b @ x)
@@ -502,7 +504,7 @@ with one common float32, float64, complex64 or complex128 dtype. Static real
 weights denote their exact values after storage rounding. Construction checks
 the complete program for one query or a flat tuple and runs Lean. Unsupported
 instructions and failed proofs stop construction. Reuse `results` with new
-arrays of the same layout and sharing pattern. It always returns a tuple.
+arrays of the same layout and sharing pattern. The result shape follows the query.
 
 The Python lowering, binding of kernels, and the actual numerical observations
 remain trusted. No floating-point accuracy bound follows from equality in
@@ -512,7 +514,7 @@ keeps its own coverage accounting.
 
 ## Checking a Woodbury solve
 
-Use `lean.CheckedWoodburySolve` to check a selected NumPy solve with coefficient
+Use `lean.check` with `require="exact"` for a selected NumPy solve with coefficient
 $D + U W$, where $D$ is diagonal. The following rank-two example has a zero
 first pivot in the small system. Its LU decomposition must exchange rows.
 The dense reference in the last assertion is outside the plan.
@@ -529,7 +531,7 @@ with stx.use_backend("numpy"):
     b = np.arange(18.0).reshape(6, 3)
     q = stx.solve(stx.diag(d) + stx.dense(u) @ stx.dense(w), b)
     plan = stx.plan(q, limits=stx.Limits(max_dense_entries=4))
-    checked = lean.CheckedWoodburySolve(plan, lean_root="lean")
+    checked = lean.check(plan, lean_root="lean", require="exact")
     answer = checked.results(q)
     np.testing.assert_array_equal(answer.status, [0, 0, 0])
     np.testing.assert_array_equal(answer.value, np.linalg.solve(np.diag(d) + u @ w, b))
@@ -574,7 +576,7 @@ passes, use [`lean.plan`](#selecting-a-woodbury-solve-and-logdet).
 
 ## Checking a Woodbury solve and logdet together
 
-Use `lean.CheckedWoodburyPair` on the tuple in either order. Both queries
+Use `lean.check` with `require="exact"` on the tuple in either order. Both queries
 must have the same coefficient, including its array identities and promises.
 This example uses a positive diagonal and a Gram update. Only the small
 Cholesky factor is needed, and the two results share it.
@@ -591,7 +593,7 @@ with stx.use_backend("numpy"):
     a = stx.assume(stx.diag(d), stx.positive_definite) + stx.low_rank(u)
     queries = stx.solve(a, b), stx.logdet(a)
     plan = stx.plan(queries, limits=stx.Limits(max_dense_entries=4))
-    checked = lean.CheckedWoodburyPair(plan, lean_root="lean")
+    checked = lean.check(plan, lean_root="lean", require="exact")
     solution, logdet = checked.results(queries)
     assert solution.ok and logdet.ok
     reference = np.diag(d) + u @ u.T
@@ -637,7 +639,7 @@ definitions and their floating-point evaluation remain trusted.
 
 With `max_dense_entries` below the size of a 2 × 2 block system, a plan
 eliminates one diagonal block, the pivot, and factors the Schur complement of
-the other. `lean.CheckedBlockSolve(plan, lean_root="lean")` checks that program
+the other. `lean.check(plan, lean_root="lean", require="exact")` checks that program
 for a real NumPy solve of four plain dense blocks with a matrix RHS. Two LU
 factorizations serve five substitutions: the coupling block, the pivot rows
 twice, the remaining rows through the Schur complement and the back
@@ -836,18 +838,16 @@ given a NumPy diagonal solve plan and a trusted, built Lean project, use
 the same checker before and after loading.
 
 ```py
-checked = lean.CheckedDiagonalSolve(plan, lean_root="lean")
+checked = lean.check(plan, lean_root="lean")
 stx.serialization.save_plan(plan, "plan.json")
 checked.save_evidence("evidence.json")
 
 restored = stx.serialization.load_plan("plan.json")
-fresh = lean.CheckedDiagonalSolve(restored, lean_root="lean", evidence="evidence.json")
+fresh = lean.check(restored, lean_root="lean", evidence="evidence.json")
 answer = fresh.results(query)
 ```
 
-The same `save_evidence` and `evidence=` interface applies to `lean.check` and to every
-other checker. A record saved by one matches the other for the same plan. Supply the
-same selected `outputs` on both calls. The experimental
+Use the same `outputs` and `require` on both calls to `lean.check`. The experimental
 `structax.lean.evidence` version 1 record binds the frozen SSA and input layout,
 kernel contracts, proof source and witnesses to the full Lean toolchain,
 Lean version, Mathlib revision and permitted axioms (`propext`,
@@ -874,7 +874,7 @@ and product checkers and selection under a proof requirement.
 
 ## Checking a solve before execution
 
-`lean.CheckedDiagonalSolve(plan, lean_root="lean")` runs Lean during construction.
+`lean.check(plan, lean_root="lean")` runs Lean during construction.
 It accepts one NumPy solve whose coefficient is a diagonal or a product
 of plain diagonals. Each diagonal has shape `(n,)` and the right-hand side
 has shape `(n, m)`. All arrays must have the same real float32
@@ -891,7 +891,7 @@ with stx.use_backend("numpy"):
     d = np.array([2.0, -4.0])
     b = np.array([[6.0, 2.0], [4.0, 8.0]])
     query = stx.solve(stx.diag(d), b)
-    checked = lean.CheckedDiagonalSolve(stx.plan(query), lean_root="lean")
+    checked = lean.check(stx.plan(query), lean_root="lean")
     run = checked.run(query)
     (result,) = run.results
     (columns,) = run.bounds
@@ -1037,7 +1037,7 @@ a relative matrix change of $1/7$ for $A=b=1$ and $y=7/8$.
 
 ### Products of rounded factors
 
-Use `lean.CheckedPlan` to verify an existing program. It accepts a single query
+Use `lean.check` to verify an existing program. It accepts a single query
 or a flat tuple, including mixed solves and products. Check a saved plan again
 after loading. This checks the supplied implementation and makes no claim
 about cheaper alternatives.
@@ -1052,7 +1052,7 @@ with stx.use_backend("numpy"):
     d = stx.diag(np.array([3.0, 7.0]))
     e = stx.diag(np.array([5.0, 9.0]))
     query = stx.diagonal(stx.inv(d @ e))
-    checked = lean.CheckedPlan(stx.plan(query), lean_root="lean")
+    checked = lean.check(stx.plan(query), lean_root="lean")
     run = checked.run(query)
     (bound,) = run.bounds[0]
     assert bound is not None
@@ -1565,7 +1565,7 @@ the determinant from the proof. The promises in the query are part of the finger
 definiteness of a full matrix that the program never factors.
 
 The contract assumes exact kernel equations for the factorization and substitutions,
-as in [`lean.CheckedWoodburyPair`](#checking-a-woodbury-solve-and-logdet-together).
+as in [checking an existing solve and logdet pair](#checking-a-woodbury-solve-and-logdet-together).
 It makes no claim about rounding or about the reverse pass, even when
 `optimize="joint"` includes that pass in the price. Selection is also separate from
 [`lean.prove`](#verification-paths), which exports obligations without accepting a
@@ -1604,8 +1604,7 @@ and `Update.checked`. The two joint cases add
 `Structax.IR.Woodbury.Joint.logdet`, `Structax.IR.Woodbury.Joint.sound`,
 `LUPair.checked` and `GramPair.checked`.
 For the 20 by 20 action, the open equation from `lean.prove` still requires a
-witness. The separate `CheckedActions` proof uses the checker directly for both
-outputs. The Python translator, input binding and floating-point kernel
+witness. The separate proof from `lean.check` covers both outputs. The Python translator, input binding and floating-point kernel
 implementations still need separate validation.
 
 The coordinate and symbolic forms now share one interpreter for live SSA operands,
@@ -1634,5 +1633,6 @@ from its guarantee and must be rejected even though its proof still compiles.
 The sixth requires a valid factorization even for a failed Gram logdet.
 A build failure or missing sandbox fails the check.
 CI runs the comparator in a separate job that receives Lean source from the
-Python job. Review the [challenge](https://github.com/nkiyohara/structax/blob/b0b4b6c/scripts/comparator/Challenge.lean)
+Python job. CI pins the Python emitter separately from the comparator so that
+an API migration can preserve the emitted source byte for byte. Review the [challenge](https://github.com/nkiyohara/structax/blob/b0b4b6c/scripts/comparator/Challenge.lean)
 and the reference definitions before changing the pinned revision.

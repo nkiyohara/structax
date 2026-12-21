@@ -9,7 +9,7 @@ import pytest
 import structax as stx
 from structax.errors import Unsupported
 from structax.interop import lean
-from structax.interop.lean import _checked, _diagonal, _woodbury
+from structax.interop.lean import _checked, _diagonal, _dispatch, _woodbury
 from structax.planner.verification import ProofRejected
 
 ROOT = Path(__file__).resolve().parents[2] / "lean"
@@ -87,11 +87,11 @@ def test_pivoted_example_and_column_failures(lean_library, monkeypatch):
     scope = {}
     exec(compile(block.split("```py\n", 1)[1].split("```", 1)[0], str(page), "exec"), scope)
     checked = scope["checked"]
-    assert isinstance(checked, lean.CheckedWoodburySolve)
+    assert isinstance(checked._execution, _woodbury.CheckedWoodburySolve)
     assert "Woodbury.sound query program (by decide +kernel)" in checked.source
     d, u, w, b = (scope[k] for k in ("d", "u", "w", "b"))
     np.testing.assert_array_equal(np.eye(2) + w @ (u / d[:, None]), [[0, 1], [2, 1]])
-    ops = [ins.op for ins in checked._program.body]
+    ops = [ins.op for ins in checked._execution._program.body]
     assert ops.count("lu") == 1 and ops.count("solve_triangular") == 2
     assert ops.count("gather") == 1
     calls = []
@@ -105,7 +105,7 @@ def test_pivoted_example_and_column_failures(lean_library, monkeypatch):
     b[0, 1] = np.nan
     with np.errstate(invalid="ignore"):
         out = checked.results(_solve(d, u, w, b))
-    assert len(calls) == 1 and calls[0] is checked._program
+    assert len(calls) == 1 and calls[0] is checked._execution._program
     assert out.status_axes == ("column",)
     np.testing.assert_array_equal(out.status, [0, 2, 0])
     assert np.isnan(out.value[:, 1]).all()
@@ -137,7 +137,7 @@ def test_shared_transpose_after_reload(lean_library, tmp_path):
     path = tmp_path / "plan.json"
     stx.serialization.save_plan(stx.plan(q, limits=LIMIT), path)
     restored = stx.serialization.load_plan(path)
-    checked = lean.CheckedWoodburySolve(restored, lean_root=ROOT)
+    checked = lean.check(restored, lean_root=ROOT, require="exact")
     assert checked.source.count(".bind (.trans") == 1
     d[1] = 4
     out = checked.results(stx.solve(stx.diag(d) + stx.low_rank(u), b))
@@ -147,7 +147,8 @@ def test_shared_transpose_after_reload(lean_library, tmp_path):
     np.testing.assert_array_equal(out.status, [0, 0, 0])
     with pytest.raises(ValueError, match="query differs"):
         checked.results(stx.solve(stx.diag(d) + stx.dense(u) @ stx.dense(u.copy()).T, b))
-    object.__setattr__(checked, "_program", _wrong_sign(checked._program))
+    assert isinstance(checked, _dispatch.Issued)
+    object.__setattr__(checked._execution, "_program", _wrong_sign(checked._execution._program))
     with pytest.raises(ValueError, match="changed"):
         checked.results(q)
 
@@ -187,7 +188,7 @@ def test_lean_refuses_well_typed_woodbury_mutations(lean_library):
     altered = dict(_mutations(plan._program))
     assert set(altered) == {"correction", "exchanged", "residual", "mask", "reported"}
     for name, program in {"baseline": plan._program, **altered}.items():
-        _checked._bindings(program, lean.CheckedWoodburySolve._primitives)
+        _checked._bindings(program, _woodbury.CheckedWoodburySolve._primitives)
         source = _woodbury._source(plan._layout, program)
         body = source.split("open Structax.IR\n", 1)[1].split("theorem checked", 1)[0]
         query = body.partition("def start")[0]
@@ -205,7 +206,7 @@ end Case_{name}
     _checked._check("".join(bodies) + _checked._CONFIRM, _checked._environment(ROOT), 120)
     wrong = _alter(plan, altered["correction"])
     with pytest.raises(ProofRejected, match="Woodbury.check query program"):
-        lean.CheckedWoodburySolve(wrong, lean_root=ROOT)
+        lean.check(wrong, lean_root=ROOT, require="exact")
 
 
 @pytest.mark.parametrize(
@@ -280,7 +281,7 @@ def test_malformed_solve_cannot_reach_checker(fault, monkeypatch):
     monkeypatch.setattr(_checked, "_check", unexpected)
     match = "returned solve register" if fault == "recomputed" else None
     with pytest.raises(Unsupported, match=match):
-        lean.CheckedWoodburySolve(_alter(plan, bad), lean_root=ROOT)
+        lean.check(_alter(plan, bad), lean_root=ROOT, require="exact")
 
 
 @pytest.mark.slow
@@ -356,7 +357,7 @@ def test_pair_rebinds_factors_and_checks_aliases(chol, lean_library):
     d, u, w, b = _pair_inputs(chol)
     queries = _pair(d, u, w, b)
     plan = stx.plan(queries, limits=LIMIT)
-    checked = lean.CheckedWoodburyPair(plan, lean_root=ROOT)
+    checked = lean.check(plan, lean_root=ROOT, require="exact")
     # Change the coefficient and RHS in the same buffers. The checked program
     # can be reused, but neither the old factors nor old observations can.
     for shift in (0.0, 0.5):
@@ -404,7 +405,7 @@ def test_changed_residual_failure_code_is_rejected(monkeypatch):
 
     monkeypatch.setattr(_checked, "_check", unexpected)
     with pytest.raises(Unsupported, match="Expected check with 1 operands"):
-        lean.CheckedWoodburyPair(_alter(plan, changed), lean_root=ROOT)
+        lean.check(_alter(plan, changed), lean_root=ROOT, require="exact")
 
 
 @pytest.mark.slow
@@ -415,8 +416,8 @@ def test_joint_gram_example_and_independent_failures(lean_library, monkeypatch):
     scope = {}
     exec(compile(block.split("```py\n", 1)[1].split("```", 1)[0], str(page), "exec"), scope)
     checked = scope["checked"]
-    assert isinstance(checked, lean.CheckedWoodburyPair)
-    ops = [i.op for i in checked._program.body]
+    assert isinstance(checked._execution, _woodbury.CheckedWoodburyPair)
+    ops = [i.op for i in checked.program().body]
     assert ops.count("cholesky") == 1 and ops.count("solve_triangular") == 2
     assert (
         "lu" not in ops and "Joint.sound method query program (by decide +kernel)" in checked.source
@@ -433,7 +434,7 @@ def test_joint_gram_example_and_independent_failures(lean_library, monkeypatch):
     b[0, 1] = np.nan
     with np.errstate(invalid="ignore"):
         solved, log = checked.results(_pair(d, u, None, b))
-    assert len(calls) == 1 and calls[0] is checked._program
+    assert len(calls) == 1 and calls[0] is checked._execution._program
     assert solved.status_axes == ("column",) and log.status_axes == ()
     np.testing.assert_array_equal(solved.status, [0, 2, 0])
     np.testing.assert_array_equal(solved.value[:, ::2], scope["solution"].value[:, ::2])
@@ -453,8 +454,8 @@ def test_joint_lu_parity_reversed_after_reload(lean_library, tmp_path):
     queries = _pair(d, u, w, b)[::-1]
     path = tmp_path / "pair.json"
     stx.serialization.save_plan(stx.plan(queries, limits=LIMIT), path)
-    checked = lean.CheckedWoodburyPair(stx.serialization.load_plan(path), lean_root=ROOT)
-    ops = [i.op for i in checked._program.body]
+    checked = lean.check(stx.serialization.load_plan(path), lean_root=ROOT, require="exact")
+    ops = [i.op for i in checked.program().body]
     assert ops.count("lu") == ops.count("permutation_sign") == ops.count("gather") == 1
     assert ops.count("solve_triangular") == 2
     np.testing.assert_array_equal(np.eye(2) + w @ (u / d[:, None]), [[-1, 2], [-2, 6]])
@@ -525,7 +526,7 @@ def test_lean_rejects_joint_arithmetic_and_status_mutations(lean_library):
         scalar = {"scale"} if chol else {"sign", "logProduct"}
         assert set(changes) == scalar | {"status", "mask", "correction"}
         for name, p in {"baseline": plan._program, **changes}.items():
-            _checked._bindings(p, lean.CheckedWoodburyPair._primitives)
+            _checked._bindings(p, _woodbury.CheckedWoodburyPair._primitives)
             source = _woodbury._source(plan._layout, p, joint=True)
             body = source.split("open Structax.IR\n", 1)[1].split("theorem checked", 1)[0]
             query = body.partition("def start")[0]
@@ -542,7 +543,7 @@ end Case_{chol}_{name}
 """)
     _checked._check("".join(cases) + _checked._CONFIRM, _checked._environment(ROOT), 120)
     with pytest.raises(ProofRejected, match="Joint.check method query program"):
-        lean.CheckedWoodburyPair(_alter(plan, changes["sign"]), lean_root=ROOT)
+        lean.check(_alter(plan, changes["sign"]), lean_root=ROOT, require="exact")
 
 
 @pytest.mark.slow
@@ -627,7 +628,7 @@ def test_malformed_pair_cannot_reach_checker(fault, monkeypatch):
         _, other = _pair(d, u.copy(), None, b)
         unrelated = stx.plan((first, other), limits=LIMIT)
         with pytest.raises(Unsupported, match="same coefficient"):
-            lean.CheckedWoodburyPair(unrelated, lean_root=ROOT)
+            lean.check(unrelated, lean_root=ROOT, require="exact")
         return
     if fault == "factor":
         # The diagonal of the unfactored core has exactly the right shape.
@@ -670,7 +671,7 @@ def test_malformed_pair_cannot_reach_checker(fault, monkeypatch):
         else:
             bad = _edit(p, adjoint, static=lower.static)
     with pytest.raises(Unsupported):
-        lean.CheckedWoodburyPair(_alter(plan, bad), lean_root=ROOT)
+        lean.check(_alter(plan, bad), lean_root=ROOT, require="exact")
 
 
 def test_exchanged_failure_codes():

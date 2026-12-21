@@ -149,14 +149,14 @@ be inferred. Keep arrays out of layout metadata.
   result type and axes before choosing a representation. Keep query semantics
   independent. A symbolic equation without a proof remains a gap. The checked
   diagonal contracts also require evidence about status and observation sites.
-* `CheckedActions` lowers the input layout and the frozen final program
+* The dense action checker lowers the input layout and the frozen final program
   independently. `Structax.IR` owns the dense operator laws, register types,
   normalization and soundness proof. Keep the tested arithmetic register
   explicit on every guard, status and output mask. The checker quantifies over
   the column observations. Python still validates their SSA encoding, the
   NaN sentinel, the common dtype and core kernel identity. Only a successful
   kernel check can issue an executable. Recheck the binding before every run.
-* `CheckedWoodburySolve` reuses the same scoped registers in two regions.
+* The Woodbury solve checker reuses the same scoped registers in two regions.
   The first computes the small system and its projected RHS. One pivoted
   solve binds the additional result available to the second. Require a
   single packed LU, the same row map for the RHS and two linked triangular
@@ -166,7 +166,7 @@ be inferred. Keep arrays out of layout metadata.
   returned register and match the numerical predicates and their SSA inputs
   before interpreting the status joins. A numerical success code alone cannot
   certify exact kernel equations or a floating-point bound.
-* `CheckedWoodburyPair` binds a solve and logdet to the same coefficient,
+* The joint Woodbury checker binds a solve and logdet to the same coefficient,
   including the identities of its input slots. One factorization witness
   interprets both regions and the scalar reductions. Bind the permutation
   sign to the actual LU gather. For Cholesky require a positive diagonal,
@@ -180,7 +180,7 @@ be inferred. Keep arrays out of layout metadata.
   two triangular factors, from each substitution that reads it. The frozen
   `PivotedSolve` splits definitionally into one of each, so the Woodbury
   solve and both pairs consume the shared contract unchanged.
-* `CheckedBlockSolve` lowers a 2 × 2 block solve into one frozen program over
+* The block checker lowers a 2 × 2 block solve into one frozen program over
   a start scope. The scope holds the five substitution results, the RHS row
   blocks, zero padding and the identity. Bind each substitution to the guarded
   copy and row map of its own LU, recover concatenated blocks only through
@@ -303,8 +303,9 @@ be inferred. Keep arrays out of layout metadata.
   pointwise joins and scalar reduction for the diagonal and Woodbury
   checkers. Each checker names only its observation sites. Static arguments
   are compared by type and value.
-* **`lean.prove(plan)`** generates source for offline audit and reports
-  gaps by root. `Proof.check(lean_root)` compiles trusted source and returns
+* **`lean.prove(plan)`** exports source for offline coverage and gap auditing
+  by root. [#138](https://github.com/nkiyohara/structax/issues/138) tracks
+  retirement in v0.6.0. `Proof.check(lean_root)` compiles trusted source and returns
   accepted theorem names by root. A successful audit neither binds an
   executable nor establishes a numerical bound.
 * **ErrorBounds** proves implications under explicit numerical assumptions.
@@ -321,16 +322,17 @@ results. A checker with `_agreement = False` has the bound alone. A bound reques
 `explain()` and `repr` show the assumptions and trust per output. Floating-point
 rounding inside the computation and derivatives remain outside these contracts.
 
-`lean.check` is the public entry point for an existing plan. `_dispatch` chooses
-the checker from the query and compares its guarantee and tier with
-`require` before lowering or running Lean. If several checkers admit a query, it
-takes the one whose guarantee is the requested one. `lean.plan` applies the same
-choice and comparison. Both default to a bound and return the `Checked` interface. A new
-kind of query adds an internal checker to `_dispatch._CHECKERS`, with its
-guarantee, tier and unmet premises. It adds no public class. The classes in
-`_compat` keep the earlier entry points. Each one refuses a query of another kind,
-calls `lean.check` with its own guarantee and takes the accepted execution. They
-emit no deprecation warning.
+`lean.check` checks an existing plan. `lean.plan` searches for a plan under the
+same proof requirement. Both default to `require="bound"` and return the
+`Checked` interface. Before lowering or running Lean, `_dispatch` chooses
+a checker from the query and compares its guarantee and trust tier with the
+request. When several checkers admit the query, prefer the requested guarantee.
+
+Register new checkers in `_dispatch._CHECKERS`. State the guarantee, tier and
+unmet premises. Add a checker to `_planning._SELECTABLE` when selection supports
+it. Keep per-query classes internal. The Gram checker must consume the same
+exact agreement theorem as the general Woodbury solve and separately check
+uniqueness and both sides of the forward and backward errors.
 
 Keep capability apart from establishment. `guarantees` and `bound_available`
 describe the program. `VerifiedRun.bounds` and `bound_established` describe one
@@ -380,7 +382,7 @@ of each status. An unchecked saved value needs an explicit premise before it
 can support a conclusion. Recheck restored programs against the verification
 environment, including Lean, Mathlib and the permitted axioms. Re-evaluate
 value-dependent conditions on every call. Never persist an execution's
-success as evidence for new data. The IR, specialized checker APIs and
+success as evidence for new data. The IR, checked execution interfaces and
 evidence formats remain experimental. A checked execution freezes its own
 program. Future derivative programs can choose different methods or recompute
 values without inheriting forward proofs.
@@ -587,8 +589,10 @@ base case list. These checks still rely on the workflow definition and the
 accuracy of the producers' reports. Review changes to both.
 
 When the comparison base predates the verification cases, CI also compares
-test obligations against `ca243bb`. The Lean job emits source for the pinned
-queries. A fresh `comparator` runner checks the JUnit results with the case
+test obligations against `ca243bb`. The Lean job runs the emitter pinned by Git blob
+in `COMPARATOR_EMITTER`. When migrating the Python API, compare its output
+byte for byte with the previous emitter on its original library. Keep the
+independent `COMPARATOR` revision fixed. A fresh `comparator` runner checks the JUnit results with the case
 list at `ca243bb`. It uses the reviewed driver, challenges and Lake
 configuration. Publication checks the current
 mandatory Lean cases in its own report before building. Keep all eight

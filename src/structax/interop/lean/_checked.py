@@ -571,10 +571,13 @@ class _CheckedExecution:
         object.__setattr__(self, "_kernels", _bindings(frozen, self._primitives))
         return deadline
 
-    def _unbounded(self, records: tuple[Any, ...]) -> VerifiedRun:
-        """Keep statuses and diagnostics. Exact agreement alone never supplies a bound."""
+    def _require_outputs(self, records: tuple[Any, ...]) -> None:
         if len(records) != len(self._program.results):
             raise ValueError("The checked program did not return every output")
+
+    def _unbounded(self, records: tuple[Any, ...]) -> VerifiedRun:
+        """Keep statuses and diagnostics. Exact agreement alone never supplies a bound."""
+        self._require_outputs(records)
         # Records past the queries hold shared factors.
         answers = tuple(
             _result(record.value, record.status, Diagnostics(**dict(record.diagnostics)))
@@ -737,8 +740,7 @@ class _CheckedProgram(_CheckedExecution):
             records = run(self._program, inputs, backend, observe=observations.observe)
         else:
             records = run(self._program, inputs, backend)
-        if len(records) != len(self._program.results):
-            raise ValueError("The checked program did not return every output")
+        self._require_outputs(records)
         answers = []
         evidence = []
         uses = {t.factors for t in self.targets if isinstance(t.spec, SolveInputs)}

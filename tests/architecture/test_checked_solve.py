@@ -14,7 +14,7 @@ import structax as stx
 from structax.backends import by_name
 from structax.errors import Unsupported
 from structax.interop import lean
-from structax.interop.lean import _checked
+from structax.interop.lean import _checked, _dispatch
 from structax.ir import run
 from structax.planner.structure import separate_inputs
 
@@ -43,10 +43,11 @@ def test_checked_solve_runs_the_verified_program_after_loading(
     path = tmp_path / "plan.json"
     stx.serialization.save_plan(planned, path)
     restored = stx.serialization.load_plan(path)
-    checked = lean.CheckedDiagonalSolve(restored, lean_root=ROOT)
+    checked = lean.check(restored, lean_root=ROOT)
+    assert isinstance(checked, _dispatch.Issued)
     assert "theorem checked : Solves entry status" in checked.source
     assert "set_option" not in checked.source
-    assert checked.lean_version in (ROOT / "lean-toolchain").read_text()
+    assert checked._execution.lean_version in (ROOT / "lean-toolchain").read_text()
     calls = []
 
     def observe(program, arrays, backend):
@@ -57,7 +58,7 @@ def test_checked_solve_runs_the_verified_program_after_loading(
     matrix = stx.diag(np.array([3.0, -2.0]))
     query = stx.solve(matrix, np.array([[9.0, 3.0, 12.0], [-6.0, 5.0, 0.0]]))
     result = checked.results(query)
-    assert len(calls) == 1 and calls[0] is checked._program
+    assert len(calls) == 1 and calls[0] is checked._execution._program
     np.testing.assert_array_equal(result.status, [0, 0, 0])
     np.testing.assert_array_equal(result.value, [[3.0, 1.0, 4.0], [3.0, -2.5, 0.0]])
     assert result.status_axes == ("column",)
@@ -85,7 +86,7 @@ def test_checked_solve_runs_the_verified_program_after_loading(
         )
         with pytest.raises(Unsupported, match="Unexpected implementation of div"):
             checked.results(query)
-    body = checked._program.body
+    body = checked._execution._program.body
     # Swap rows without changing names, shapes, kernel bindings or the graph topology.
     reversed_rows = tuple(
         replace(ins, static=(("index", (("slice", None, None, -1), None)),))
@@ -93,10 +94,10 @@ def test_checked_solve_runs_the_verified_program_after_loading(
         else ins
         for ins in body
     )
-    object.__setattr__(checked._program, "body", reversed_rows)
+    object.__setattr__(checked._execution._program, "body", reversed_rows)
     with pytest.raises(ValueError, match="changed"):
         checked.results(query)
-    object.__setattr__(checked._program, "body", body[:-1])
+    object.__setattr__(checked._execution._program, "body", body[:-1])
     with pytest.raises(ValueError, match="changed"):
         checked.results(query)
     assert len(calls) == 3
@@ -115,14 +116,14 @@ def test_doubled_solve_with_original_theorem_is_rejected(planned, lean_library):
     )
     changed = stx.plan(_query(), rules=rules)
     with pytest.raises(ValueError, match="unsolved goals") as caught:
-        lean.CheckedDiagonalSolve(changed, lean_root=ROOT)
+        lean.check(changed, lean_root=ROOT)
     assert "b * (1 + 1) = b" in str(caught.value)
 
 
 @pytest.mark.slow
 def test_checked_column_recomputes_error_from_returned_bits(planned, lean_library, monkeypatch):
     q = stx.solve(stx.diag(np.array([1e30], np.float32)), np.array([[1e-20, 1e30]], np.float32))
-    checked = lean.CheckedDiagonalSolve(stx.plan(q), lean_root=ROOT)
+    checked = lean.check(stx.plan(q), lean_root=ROOT)
 
     def dishonest(program, arrays, backend):
         (record,) = run(program, arrays, backend)
@@ -169,7 +170,7 @@ def test_invalid_solve_cannot_reach_the_checker(planned, mutation, monkeypatch):
         _checked, "_check", lambda *args: pytest.fail("unbound program reached Lean")
     )
     with pytest.raises(Unsupported):
-        lean.CheckedDiagonalSolve(altered, lean_root=ROOT)
+        lean.check(altered, lean_root=ROOT)
 
 
 def _product_query():
@@ -211,7 +212,7 @@ def test_dead_instruction_cannot_reach_the_checker(kind, mutation, require, monk
     with pytest.raises(Unsupported, match=DEAD):
         lean.check(altered, lean_root=ROOT, require=require)
     with pytest.raises(Unsupported, match=DEAD):
-        lean.CheckedPlan(altered, lean_root=ROOT)
+        lean.check(altered, lean_root=ROOT)
     # Nor is it exported as a checked execution contract, even with every bridge declared.
     declared = frozenset(name for names in _checked._BRIDGES.values() for name in names)
     obligations, gaps = _checked.bound_obligations(altered, declared)
@@ -238,14 +239,19 @@ def test_live_planned_program_still_reaches_the_checker(kind, require, monkeypat
 
 
 def test_unsupported_scopes_cannot_get_a_checked_solve(planned):
+    # A tuple can be checked as a plan but is never a single solve.
+    from structax.interop.lean._diagonal import solve_slots
+
+    pair = stx.plan((_query(), _query()))
+    with pytest.raises(Unsupported):
+        solve_slots(pair._layout)
     for plan in (
         stx.plan(_query(), verify_residuals=False),
-        stx.plan((_query(), _query())),
         stx.plan(_query(np.complex128)),
         stx.plan(stx.solve(stx.diag(np.ones(2)), np.ones(2))),
     ):
         with pytest.raises(Unsupported):
-            lean.CheckedDiagonalSolve(plan, lean_root=ROOT)
+            lean.check(plan, lean_root=ROOT)
 
 
 @pytest.mark.parametrize("failure", ["missing", "timeout", "empty", "rejected"])
@@ -267,7 +273,7 @@ def test_checker_failure_cannot_issue_an_executable(planned, monkeypatch, failur
         "rejected": ValueError,
     }
     with pytest.raises(error[failure]):
-        lean.CheckedDiagonalSolve(planned, lean_root=ROOT)
+        lean.check(planned, lean_root=ROOT)
 
 
 def test_symbolic_and_expanded_reductions_keep_the_same_surviving_index():
@@ -309,7 +315,7 @@ def test_checked_theorem_may_not_add_premises(planned, lean_library, monkeypatch
 
     monkeypatch.setattr(_checked, "solve_source", conditional)
     with pytest.raises(ValueError, match="False → Solves entry status"):
-        lean.CheckedDiagonalSolve(planned, lean_root=ROOT)
+        lean.check(planned, lean_root=ROOT)
 
 
 @pytest.mark.slow
@@ -331,7 +337,7 @@ def test_checked_alternative_reciprocal_uses_original_equation(planned, lean_lib
     )
     query = _query()
     changed = stx.plan(query, rules=rules)
-    checked = lean.CheckedDiagonalSolve(changed, lean_root=ROOT)
+    checked = lean.check(changed, lean_root=ROOT)
     assert " * b" in checked.source.split("def status")[0]
     result = checked.results(query)
     np.testing.assert_array_equal(result.status, [0, 0, 0])
@@ -347,23 +353,21 @@ def test_example_with_a_built_lean_project(lean_library, monkeypatch):
     example = block.split("```py\n", 1)[1].split("```", 1)[0]
     scope = {}
     exec(compile(example, str(path), "exec"), scope)
-    assert isinstance(scope["checked"], lean.CheckedDiagonalSolve)
+    assert isinstance(scope["checked"]._execution, _checked._CheckedProgram)
 
 
 @pytest.mark.slow
 def test_saved_binding_requires_fresh_verification(planned, lean_library, tmp_path, monkeypatch):
     path = tmp_path / "plan.json"
     evidence = tmp_path / "evidence.json"
-    checked = lean.CheckedDiagonalSolve(planned, lean_root=ROOT)
+    checked = lean.check(planned, lean_root=ROOT)
     stx.serialization.save_plan(planned, path)
     checked.save_evidence(evidence)
     restored = stx.serialization.load_plan(path)
     record = json.loads(evidence.read_bytes())
     assert record["allowed_axioms"] == ["propext", "Classical.choice", "Quot.sound"]
-    assert record["lean_version"] == checked.lean_version
-
-    def reload():
-        return lean.CheckedDiagonalSolve(restored, lean_root=ROOT, evidence=evidence)
+    assert isinstance(checked, _dispatch.Issued)
+    assert record["lean_version"] == checked._execution.lean_version
 
     with monkeypatch.context() as patch:
 
@@ -372,7 +376,7 @@ def test_saved_binding_requires_fresh_verification(planned, lean_library, tmp_pa
 
         patch.setattr(_checked, "_check", unavailable)
         with pytest.raises(Unsupported, match="offline"):
-            reload()
+            lean.check(restored, lean_root=ROOT, evidence=evidence)
         # A dead definition would leave the projected proof intact, yet every call runs it.
         # It is refused before the evidence is read.
         program = restored._program
@@ -380,7 +384,7 @@ def test_saved_binding_requires_fresh_verification(planned, lean_library, tmp_pa
         extra = replace(first, outputs=tuple(replace(v) for v in first.outputs))
         changed_plan = _change(restored, replace(program, body=(*program.body, extra)))
         with pytest.raises(Unsupported, match=DEAD):
-            lean.CheckedDiagonalSolve(changed_plan, lean_root=ROOT, evidence=evidence)
+            lean.check(changed_plan, lean_root=ROOT, evidence=evidence)
         # Exchanging independent definitions changes the whole SSA but not the projected proof.
         body = list(program.body)
         i = next(i for i in range(len(body) - 1) if not {*body[i].outputs} & {*body[i + 1].inputs})
@@ -392,11 +396,11 @@ def test_saved_binding_requires_fresh_verification(planned, lean_library, tmp_pa
             == _checked._proof(restored._layout, program, targets).source
         )
         with pytest.raises(ValueError, match="Saved evidence"):
-            lean.CheckedDiagonalSolve(changed_plan, lean_root=ROOT, evidence=evidence)
+            lean.check(changed_plan, lean_root=ROOT, evidence=evidence)
 
         for key, value in (
             ("ssa_sha256", "0" * 64),
-            ("toolchain", "other:v" + checked.lean_version),
+            ("toolchain", "other:v" + checked._execution.lean_version),
             ("lean_version", "0.0.0"),
             ("mathlib_revision", "0" * 40),
             ("allowed_axioms", [*record["allowed_axioms"], "sorryAx"]),
@@ -405,10 +409,10 @@ def test_saved_binding_requires_fresh_verification(planned, lean_library, tmp_pa
             changed = {**record, key: value}
             evidence.write_text(json.dumps(changed, sort_keys=True, indent=2) + "\n")
             with pytest.raises(ValueError, match="Saved evidence"):
-                reload()
+                lean.check(restored, lean_root=ROOT, evidence=evidence)
 
     checked.save_evidence(evidence)
-    fresh = reload()
+    fresh = lean.check(restored, lean_root=ROOT, evidence=evidence)
     assert fresh.fingerprint == checked.fingerprint
     q = _query()
     q.vector[0, 0] = 10
@@ -422,12 +426,12 @@ def test_reload_reads_current_pins_and_scope(planned, lean_library, tmp_path, mo
     q = _query()
     plan = stx.plan((q, q))
     evidence = tmp_path / "binding.json"
-    lean.CheckedPlan(plan, outputs=(0,), lean_root=ROOT).save_evidence(evidence)
+    lean.check(plan, outputs=(0,), lean_root=ROOT).save_evidence(evidence)
     monkeypatch.setattr(_checked, "_check", lambda *args: pytest.fail("stale binding"))
 
     def refuse(outputs=(0,)):
         with pytest.raises(ValueError, match="Saved evidence"):
-            lean.CheckedPlan(plan, outputs=outputs, lean_root=tmp_path, evidence=evidence)
+            lean.check(plan, outputs=outputs, lean_root=tmp_path, evidence=evidence)
 
     toolchain = tmp_path / "lean-toolchain"
     manifest = tmp_path / "lake-manifest.json"
@@ -444,7 +448,7 @@ def test_reload_reads_current_pins_and_scope(planned, lean_library, tmp_path, mo
     packages["packages"].append(mathlib)
     manifest.write_text(json.dumps(packages))
     with pytest.raises(Unsupported, match="Mathlib pins"):
-        lean.CheckedPlan(plan, outputs=(0,), lean_root=tmp_path, evidence=evidence)
+        lean.check(plan, outputs=(0,), lean_root=tmp_path, evidence=evidence)
     manifest.write_bytes((ROOT / manifest.name).read_bytes())
     monkeypatch.setattr(_checked, "_ALLOWED_AXIOMS", ("propext",))
     refuse()
@@ -460,16 +464,12 @@ def test_evidence_round_trip_for_frozen_programs(case, lean_library, tmp_path):
         base = stx.diag(d)
         update = base + stx.dense(u) @ stx.dense(u.T.copy())
         if case == "actions":
-            checker = lean.CheckedActions
             query = stx.apply(stx.dense(u), b[:2])
         elif case == "solve":
-            checker = lean.CheckedWoodburySolve
             query = stx.solve(update, b)
         elif case == "product":
-            checker = lean.CheckedPlan
             query = stx.diagonal(stx.inv(base @ stx.diag(d.copy())))
         else:
-            checker = lean.CheckedWoodburyPair
             if case == "cholesky":
                 matrix = stx.assume(base, stx.positive_definite) + stx.low_rank(u)
             else:
@@ -478,15 +478,16 @@ def test_evidence_round_trip_for_frozen_programs(case, lean_library, tmp_path):
         plan = stx.plan(query, limits=stx.Limits(max_dense_entries=4))
         path = tmp_path / "plan.json"
         evidence = tmp_path / "binding.json"
-        checked = checker(plan, lean_root=ROOT)
+        require = lean.Guarantee.BOUND if case == "product" else lean.Guarantee.EXACT
+        checked = lean.check(plan, lean_root=ROOT, require=require)
         checked.save_evidence(evidence)
         stx.serialization.save_plan(plan, path)
         restored = stx.serialization.load_plan(path)
-        fresh = checker(restored, lean_root=ROOT, evidence=evidence)
+        fresh = lean.check(restored, lean_root=ROOT, require=require, evidence=evidence)
         assert fresh.fingerprint == checked.fingerprint
         evidence.write_bytes(b"{}")
         with pytest.raises(ValueError, match="Saved evidence"):
-            checker(restored, lean_root=ROOT, evidence=evidence)
+            lean.check(restored, lean_root=ROOT, require=require, evidence=evidence)
         if case == "product":
             d[0] = 2
             assert fresh.run(query).results[0].value[0] == 0.5
@@ -503,6 +504,7 @@ def test_evidence_round_trip_for_frozen_programs(case, lean_library, tmp_path):
             reference = u @ b[:2] if case == "actions" else np.linalg.solve(np.diag(d) + u @ u.T, b)
             np.testing.assert_allclose(answer.value, reference, rtol=1e-15)
             if case in ("lu", "cholesky"):
+                assert isinstance(result, tuple)
                 assert result[1].ok
                 np.testing.assert_allclose(
                     result[1].value, np.linalg.slogdet(np.diag(d) + u @ u.T)[1], rtol=1e-15
@@ -527,7 +529,7 @@ def test_mathlib_checkout_must_match_manifest(planned, monkeypatch):
 
     monkeypatch.setattr(_checked.subprocess, "run", mismatched)
     with pytest.raises(_checked.CheckerProtocolError, match="Mathlib checkout"):
-        lean.CheckedDiagonalSolve(planned, lean_root=ROOT)
+        lean.check(planned, lean_root=ROOT)
 
 
 def test_environment_must_stay_fixed_during_verification(planned, monkeypatch):
@@ -536,7 +538,7 @@ def test_environment_must_stay_fixed_during_verification(planned, monkeypatch):
 
     monkeypatch.setattr(_checked, "_check", changed)
     with pytest.raises(_checked.CheckerProtocolError, match="environment changed"):
-        lean.CheckedDiagonalSolve(planned, lean_root=ROOT)
+        lean.check(planned, lean_root=ROOT)
 
 
 @pytest.mark.parametrize(
@@ -565,12 +567,12 @@ def test_checker_cannot_certify_b_under_a_after_environment_switch(
 
     monkeypatch.setattr(_checked.subprocess, "run", run_under_b)
     with pytest.raises(_checked.CheckerProtocolError, match=reason):
-        lean.CheckedDiagonalSolve(planned, lean_root=ROOT)
+        lean.check(planned, lean_root=ROOT)
 
 
 @pytest.mark.slow
 def test_evidence_reload_in_fresh_process(planned, lean_library, tmp_path):
-    checked = lean.CheckedDiagonalSolve(planned, lean_root=ROOT)
+    checked = lean.check(planned, lean_root=ROOT)
     stx.serialization.save_plan(planned, tmp_path / "plan.json")
     checked.save_evidence(tmp_path / "evidence.json")
     script = """
@@ -582,7 +584,7 @@ from structax.interop import lean
 
 with stx.use_backend("numpy"):
     restored = stx.serialization.load_plan("plan.json")
-    fresh = lean.CheckedDiagonalSolve(restored, lean_root=sys.argv[1], evidence="evidence.json")
+    fresh = lean.check(restored, lean_root=sys.argv[1], evidence="evidence.json")
     assert fresh.fingerprint == sys.argv[2]
     rhs = np.array([[9., 3., 12.], [-6., 5., 0.]])
     query = stx.solve(stx.diag(np.array([3., -2.])), rhs)

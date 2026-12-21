@@ -11,9 +11,9 @@ evidence, each with its own scope.
    execution. `Proof.coverage` says which roots are certified and which steps rest on
    a rule's theorem alone.
 2. Exact agreement of a frozen SSA program. `check` takes an existing plan and `plan`
-   selects one. Both have Lean prove, before execution, that the final program computes
-   each requested output of the query in exact arithmetic. Later calls run that frozen
-   program.
+   selects one. With `require="exact"`, Lean proves before execution that the program
+   computes each requested output in exact arithmetic under the stated premises.
+   Later calls run that frozen program.
 3. Conditional runtime error bounds. For diagonal solves and products, for a solve of a
    positive diagonal plus `low_rank(U)`, and for a tensor contraction with a structured
    solve of it, `Checked.run` evaluates, in exact rational arithmetic on the inputs and
@@ -24,9 +24,7 @@ evidence, each with its own scope.
 
 `check` and `plan` require the third kind unless the caller passes `require="exact"`.
 `Checked.guarantees` says what a checked program can establish, and `VerifiedRun.bounds`
-what one call did. `CheckedPlan`, `CheckedDiagonalSolve`, `CheckedActions`,
-`CheckedWoodburySolve`, `CheckedWoodburyPair` and `CheckedBlockSolve` are entry points
-to `check` for one kind of query each, with the guarantee of that kind.
+what one call did.
 
 The second and third kinds cover the forward result only. Numerical algorithms are
 not proved correct in floating point. Each one is listed in `Proof.numerical_specs`
@@ -44,9 +42,8 @@ instance `DyadicCertificate.replay` has the Lean kernel evaluate it again, which
 `KernelReplay`. One that you build binds no program either.
 
 `check`, `plan`, `Checked`, `VerifiedPlan`, `Enclosure`, `Budget`, `Dyadic`, `DyadicCertificate`,
-`KernelReplay`, the entry points for one kind of query, the typed SSA they check and the
-`structax.lean.evidence` record format are experimental. Their scope, signatures and formats
-may change.
+`KernelReplay`, the typed SSA they check and the `structax.lean.evidence` record format
+are experimental. Their scope, signatures and formats may change.
 """
 
 import re
@@ -72,14 +69,6 @@ from ._budgets import Budget, NormBounds, SolveErrors, StabilityBounds
 from ._certificates import emit_certificates
 from ._checked import _audit
 from ._checked import bound_obligations as _bound_obligations
-from ._compat import (
-    CheckedActions,
-    CheckedBlockSolve,
-    CheckedDiagonalSolve,
-    CheckedPlan,
-    CheckedWoodburyPair,
-    CheckedWoodburySolve,
-)
 from ._dispatch import Checked, check
 from ._dyadic import Dyadic, DyadicCertificate, KernelReplay
 from ._enclosures import Enclosure, Verdict
@@ -548,12 +537,6 @@ __all__ = [
     "CertificateGap",
     "CertificateStep",
     "Checked",
-    "CheckedActions",
-    "CheckedBlockSolve",
-    "CheckedDiagonalSolve",
-    "CheckedPlan",
-    "CheckedWoodburyPair",
-    "CheckedWoodburySolve",
     "ColumnBounds",
     "ProductBound",
     "ProductObligation",
