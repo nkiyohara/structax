@@ -469,6 +469,32 @@ def test_weights_outside_the_range_of_the_dtype_are_not_flushed(backend, dtype):
         np.testing.assert_allclose(to_host_array(result.value), (w + weight) * scale, rtol=1e-6)
 
 
+@pytest.mark.parametrize("dtype", [np.float32, np.float64])
+@pytest.mark.parametrize("jit", [False, True])
+def test_a_normal_weight_keeps_the_smallest_normal_numbers(dtype, jit):
+    # Halving the vector before doubling it would flush it to zero on JAX.
+    tiny = np.finfo(dtype).tiny
+    r = PartialFraction((0.0,), (2.0,))
+    wrap = jax.jit if jit else (lambda f: f)
+    result = wrap(lambda a, b: stx.results(rational_action(stx.dense(a), b, r)))(
+        jnp.eye(2, dtype=dtype), jnp.full(2, tiny, dtype)
+    )
+    assert int(result.status) == OK
+    np.testing.assert_array_equal(np.asarray(result.value), np.full(2, 2 * tiny, dtype))
+
+
+def test_each_part_of_a_complex_weight_keeps_its_own_scale(backend):
+    # One exponent for both parts would flush 2⁻⁸⁰ / 2⁸⁰ in single precision.
+    weight = complex(2.0**80, 2.0**-80)
+    a = stx.dense(backend.array(np.eye(2, dtype=np.float32)))
+    b = backend.array(np.ones(2, np.float32))
+    result = stx.results(rational_action(a, b, PartialFraction((0.0,), (weight,))))
+    assert result.ok
+    value = to_host_array(result.value)
+    assert value.dtype == np.complex64
+    np.testing.assert_array_equal(value, np.full(2, weight, np.complex64))
+
+
 @pytest.mark.parametrize("kind", APPROXIMANTS)
 @pytest.mark.parametrize("dtype", [np.float32, np.float64])
 @pytest.mark.parametrize("verify", [True, False])
@@ -498,6 +524,28 @@ def test_a_pole_at_an_eigenvalue_that_b_does_not_excite():
     gmres = stx.results(stx.solve(a - stx.identity(2), b, method=stx.GMRES(preconditioner=None)))
     assert gmres.ok
     np.testing.assert_allclose(gmres.value, [0.0, 1.0], atol=1e-14)
+
+
+@pytest.mark.parametrize("verify", [True, False])
+def test_iterative_methods_hold_a_singular_system_to_its_residual(verify):
+    # A − I is singular. GMRES keeps the null-space part of its start, and accepts a part
+    # of b along that eigenspace below its tolerance, exactly as stx.solve does.
+    a, r = stx.diag(np.array([1.0, 2.0])), PartialFraction((1.0,), (1.0,))
+    cases = (
+        (np.array([0.0, 1.0]), stx.GMRES(preconditioner=None, x0=np.array([7.0, 0.0]))),
+        (np.array([1e-10, 1.0]), stx.GMRES(preconditioner=None)),
+    )
+    for b, method in cases:
+        result = stx.results(rational_action(a, b, r, method=method), verify_residuals=verify)
+        solved = stx.results(
+            stx.solve(a - stx.identity(2), b, method=method), verify_residuals=verify
+        )
+        assert result.ok and solved.ok
+        np.testing.assert_allclose(result.value, solved.value, rtol=1e-12)
+        residual = np.linalg.norm(np.array([0.0, 1.0]) * np.asarray(result.value) - b)
+        assert residual <= 1e-8 * np.linalg.norm(b)
+    first = stx.compute(rational_action(a, cases[0][0], r, method=cases[0][1]))
+    np.testing.assert_allclose(first, [7.0, 1.0], rtol=1e-12)
 
 
 # Failures. Each case gives the entries of a symmetric matrix and the expected status.
@@ -668,6 +716,48 @@ def test_derivatives_match_dense_reference(kinds, fraction, method):
 
     for actual, expected in zip(jax.jit(lambda: derivatives(f))(), derivatives(dense), strict=True):
         assert actual.dtype == expected.dtype and relative(actual, expected) < 1e-9
+
+
+# Weights outside the range of the dtype, and vectors that bring every answer back into it.
+EXTREME_WEIGHTS = {
+    "single-small": (np.float32, 2.0**-160, 2.0**80),
+    "single-large": (np.float32, 2.0**160, 2.0**-80),
+    "double-small": (np.float64, 2.0**-1060, 2.0**1000),
+}
+
+
+@pytest.mark.parametrize("case", EXTREME_WEIGHTS)
+@pytest.mark.parametrize("jit", [False, True])
+def test_reverse_derivative_of_an_extreme_weight_matches_the_forward(case, jit):
+    # ∂/∂A Σ w A⁻¹ b = −w 1 (A⁻¹ b)ᵀ is representable, though w times the adjoint
+    # solution is not.
+    dtype, weight, scale = EXTREME_WEIGHTS[case]
+    r, b = PartialFraction((0.0,), (weight,)), np.array([1.0, 1.5]) * scale
+
+    def f(a):
+        return stx.compute(rational_action(stx.dense(a), jnp.asarray(b, dtype), r)).sum()
+
+    wrap = jax.jit if jit else (lambda g: g)
+    a, da = jnp.eye(2, dtype=dtype), jnp.asarray([[1.0, 2.0], [3.0, 4.0]], dtype)
+    gradient = wrap(jax.grad(f))(a)
+    np.testing.assert_allclose(gradient, -weight * np.outer(np.ones(2), b), rtol=1e-6)
+    _, tangent = wrap(lambda a, da: jax.jvp(f, (a,), (da,)))(a, da)
+    assert float(tangent) == pytest.approx(float(jnp.sum(gradient * da)), rel=1e-6)
+    assert float(tangent) == pytest.approx(-weight * float(np.sum(np.asarray(da) @ b)), rel=1e-6)
+
+
+@pytest.mark.torch
+@pytest.mark.parametrize("case", EXTREME_WEIGHTS)
+def test_torch_reverse_derivative_of_an_extreme_weight(case):
+    torch = pytest.importorskip("torch")
+    dtype, weight, scale = EXTREME_WEIGHTS[case]
+    b = np.array([1.0, 1.5]) * scale
+    a = torch.eye(2, dtype=getattr(torch, np.dtype(dtype).name)).requires_grad_()
+    r = PartialFraction((0.0,), (weight,))
+    vector = torch.from_numpy(b.astype(dtype))
+    stx.compute(rational_action(stx.dense(a), vector, r)).sum().backward()
+    assert a.grad is not None
+    np.testing.assert_allclose(a.grad.numpy(), -weight * np.outer(np.ones(2), b), rtol=1e-6)
 
 
 @pytest.mark.torch

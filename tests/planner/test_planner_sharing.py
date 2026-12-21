@@ -542,3 +542,40 @@ def test_independent_choices_are_decided_apart(monkeypatch):
     clear_plan_caches()
     assert split._program.work == whole._program.work
     assert counts(split._program) == counts(whole._program)
+
+
+def test_selection_keeps_large_repeat_counts_compressed():
+    # A root asks one subproblem 2**63 times. A list with one entry per use cannot exist.
+    from structax.planner.extract import _Selection
+
+    nothing, form = (0, 0, 0, 0), (5, 0, 0, 0)
+    candidates = {  # name: (goal, cost, needs as (child, pin, times))
+        "form": (0, form, []),
+        "per use": (1, (1, 0, 0, 0), []),
+        "through the form": (1, nothing, [(0, None, 1)]),
+        "other form": (2, form, []),
+        "other per use": (3, (1, 0, 0, 0), []),
+        "other through the form": (3, nothing, [(2, None, 1)]),
+        "root": (4, nothing, [(1, None, 2**63), (3, None, 1)]),
+    }
+    selection = object.__new__(_Selection)
+    selection.limit, selection.assignments = 1000, 0
+    selection.best = selection.score = selection.max_uses = None
+    # Each goal is numbered after the goals it needs.
+    selection.goals = ["form", "answer", "other form", "other answer", "root"]
+    selection.indices = {goal: i for i, goal in enumerate(selection.goals)}
+    selection.shared = [True, False, True, False, False]
+    selection.groups = [
+        tuple(name for name, (goal, _, _) in candidates.items() if goal == g) for g in range(5)
+    ]
+    selection.cost = {name: cost for name, (_, cost, _) in candidates.items()}
+    selection.needs = {name: needs for name, (_, _, needs) in candidates.items()}
+    selection.original = {name: name for name in candidates}
+    selection.agreements = {}
+    selection.roots = Counter({4: 1})
+    assert selection.run() == {
+        "root": "root",
+        "answer": "through the form",
+        "form": "form",
+        "other answer": "other per use",
+    }

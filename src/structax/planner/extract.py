@@ -300,8 +300,9 @@ class _Selection:
             return goals[goal]
 
         self.indices = goals
-        self.roots = tuple(visit(g) for g, _ in graph.roots) + tuple(
-            map(visit, graph.residuals.values())
+        # How often each root is asked. The counts stay compressed, however large.
+        self.roots = Counter(
+            (*(visit(g) for g, _ in graph.roots), *map(visit, graph.residuals.values()))
         )
 
         self.agreements = {
@@ -393,12 +394,12 @@ class _Selection:
                         if h not in seen:
                             seen.add(h)
                             stack.append(h)
-        components: dict[int, list[int]] = {}
+        components: dict[int, Counter[int]] = {}
         for i, (goal, uses) in enumerate(frontier.items()):
-            components.setdefault(find(i), []).extend([goal] * uses)
+            components.setdefault(find(i), Counter())[goal] = uses
         if len(components) < 2:
             return None
-        return fixed, [tuple(roots) for roots in components.values()]
+        return fixed, list(components.values())
 
     def _alternative_demand(self, demand):
         """Bound uses of each shared goal by summing child uses within a candidate and
@@ -418,9 +419,10 @@ class _Selection:
             if self.shared[goal] and demand[goal] > 1:
                 maximum[goal] = 1
             below.append(maximum)
-        total = Counter()
-        for root in self.roots:
-            total.update(below[root])
+        total: Counter[int] = Counter()
+        for root, asked in self.roots.items():
+            for form, n in below[root].items():
+                total[form] += asked * n
         return total
 
     def _explore(self, assigned):
@@ -515,10 +517,10 @@ class _Trial:
 
     def bound(self):
         score = _ZERO
-        for g in self.selection.roots:
+        for g, asked in self.selection.roots.items():
             if g not in self.cheapest:
                 return None
-            score = _add(score, self.price[self.cheapest[g]])
+            score = _add(score, _scale(self.price[self.cheapest[g]], asked))
         for g, c in self.assigned.items():
             if c is not None and self.selection.shared[g]:
                 if c not in self.work:
@@ -540,8 +542,8 @@ class _Trial:
                 conflict = g
             uses[g] += n
 
-        for g in self.selection.roots:
-            require(g, None, 1)
+        for g, asked in self.selection.roots.items():
+            require(g, None, asked)
         score = _ZERO
         for g in reversed(range(len(self.allowed))):
             if g not in chosen:

@@ -7,7 +7,7 @@ separate from anything measured while the shifted systems are solved.
 
 from collections.abc import Sequence
 from dataclasses import KW_ONLY, dataclass, replace
-from math import exp, expm1, frexp, hypot, inf, isfinite, isnan, ldexp, log, pi, sin, sqrt, ulp
+from math import exp, expm1, frexp, hypot, inf, isfinite, isnan, log, pi, sin, sqrt, ulp
 from numbers import Real
 from typing import Any, NamedTuple
 
@@ -501,10 +501,11 @@ def rational_action(
     one within rounding of an eigenvalue, fails the answer. A real problem solves one
     system for each exact conjugate pair of poles and weights.
 
-    A pole at an eigenvalue that b does not excite leaves a singular but consistent
-    system. The default direct solves refuse it as `UNRESOLVED`. An iterative method, or
-    `stx.RationalKrylov` with poles of its own, works in the Krylov space of b as
-    `stx.solve` does with the same method, and answers r on that space.
+    A pole at an eigenvalue makes its system singular. The default direct solves refuse
+    it as `UNRESOLVED`. An iterative method, or `stx.RationalKrylov` with poles of its own,
+    holds each system to its residual tolerance, as `stx.solve` does with the same
+    method. It can then accept a solution with the null-space part of a start `x0`, or a
+    part of b along that eigenspace that is below the tolerance.
 
     Forward and reverse derivatives solve with the same fixed poles.
 
@@ -665,15 +666,44 @@ def _project_systems(a, b, poles, query):
     return tuple(solutions)
 
 
-def _scaled(factor, x):
-    """factor · x with the binary exponent of the factor applied by `ldexp`, so a factor
-    outside the range of the dtype of x is not rounded to zero or infinity first."""
+def _scaled(factor, x, exponent=0):
+    """factor · 2^exponent · x, with the real and imaginary parts of the factor applied
+    apart, so that neither is rounded to zero or infinity before it meets x.
+
+    The exponent may be traced. Each part is then applied as a mantissa and a binary
+    exponent, and x should be scaled so that its largest entry is near one.
+    """
     factor = complex(factor)
-    if factor == 1 or factor == 0:
-        return x * factor.real
-    _, power = frexp(abs(factor))
-    mantissa = complex(ldexp(factor.real, -power), ldexp(factor.imag, -power))
-    return kernels.ldexp(x * (mantissa.real if mantissa.imag == 0 else mantissa), power)
+    if factor.imag == 0:
+        return _scaled_part(factor.real, x, exponent)
+    a, b = factor.real, factor.imag
+    if np.dtype(x.dtype).kind != "c":
+        return kernels.complex(_scaled_part(a, x, exponent), _scaled_part(b, x, exponent))
+    u, v = kernels.real(x), kernels.imag(x)
+    return kernels.complex(
+        _scaled_part(a, u, exponent) - _scaled_part(b, v, exponent),
+        _scaled_part(a, v, exponent) + _scaled_part(b, u, exponent),
+    )
+
+
+def _scaled_part(factor, x, exponent):
+    """factor · 2^exponent · x for a real factor. A factor in the normal range of the
+    dtype of x multiplies x directly. Otherwise x meets the mantissa first when the
+    product is smaller than x, and last when it is larger, so every intermediate lies
+    between x and the product."""
+    if factor == 0:
+        return x * 0.0
+    if not isinstance(exponent, int):
+        mantissa, power = frexp(factor)
+        return kernels.ldexp(x * mantissa, power + exponent)
+    info = np.finfo(x.dtype)
+    if exponent == 0 and float(info.tiny) <= abs(factor) <= float(info.max):
+        return x * factor
+    mantissa, power = frexp(factor)
+    power += exponent
+    if power > 0:
+        return kernels.ldexp(x * (2 * mantissa), power - 1)
+    return kernels.ldexp(x * mantissa, power)
 
 
 def _image(a, x, pole):
@@ -860,24 +890,26 @@ def rational_pullback(query, value, cotangent, *, held):
         if chosen:
             solved = _solve_systems(query.operator.H, target, poles, adjoint)
             for (i, (_, weight, _)), x in zip(chosen.items(), solved, strict=True):
-                responses[i] = _scaled((2 if group else 1) * weight.conjugate(), x)
-    first, *others = responses.values()
+                responses[i] = (2 if group else 1) * weight.conjugate(), x
+    first, *others = (_scaled(c, x) for c, x in responses.values())
     vector = sum(others, first)
     if query.constant:
         vector = vector + _scaled(query.constant.conjugate(), cotangent)
     # A column with a zero cotangent leaves the gradient of A alone even where it failed.
     active = ~kernels.all(kernels.eq(cotangent, 0), axis=0)
 
+    def pairing(a, i, coefficient, x):
+        """Re ⟨c x, A xⱼ⟩ as Re ⟨x̂, A (c̄ 2^(eₓ+eⱼ) x̂ⱼ)⟩ with x̂ = 2^(−eₓ) x and
+        x̂ⱼ = 2^(−eⱼ) xⱼ, so that neither c x nor c̄ xⱼ needs to be representable."""
+        solution = kernels.where(active, held[f"pole_{i}"], 0)
+        exponent, _ = checks.scaled_length(x)
+        own, _ = checks.scaled_length(solution)
+        left = kernels.where(active, kernels.ldexp(x, -exponent), 0)
+        right = _scaled(coefficient.conjugate(), kernels.ldexp(solution, -own), exponent + own)
+        return kernels.real(kernels.sum(kernels.conj(left) * ask(apply(a, right))))
+
     def scalar(a):
-        pairings = [
-            kernels.real(
-                kernels.sum(
-                    kernels.conj(response)
-                    * ask(apply(a, kernels.where(active, held[f"pole_{i}"], 0)))
-                )
-            )
-            for i, response in responses.items()
-        ]
+        pairings = [pairing(a, i, c, x) for i, (c, x) in responses.items()]
         return -sum(pairings[1:], pairings[0])
 
     return Pullback({"vector": as_original(vector, b.dtype)}, scalar)
