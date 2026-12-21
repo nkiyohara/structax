@@ -11,7 +11,7 @@ from ..backends import array_dtype, register_kinds
 from ..families.lti_state_space.algorithms import time_scan
 from ..fields import PyTreeNode
 from ..result import Diagnostics
-from ._numerics import Observations, _eye, _mv, _pd, _result, variance_status
+from ._numerics import Observations, _eye, _mv, _pd, _result, observed_count, variance_status
 from .filtering import filter_observations
 from .posterior import _posterior
 
@@ -83,7 +83,11 @@ def smooth_observations(data: Observations, *, limits, rules, verify_residuals):
     complex = array_dtype(f).kind == "c"
     scale, logbase = (1, log(pi)) if complex else (0.5, log(2 * pi))
     likelihood = -scale * (
-        constant - xp.real(xp.sum(linear.conj() * mu)) + normalization + ld + xp.sum(mask) * logbase
+        constant
+        - xp.real(xp.sum(linear.conj() * mu))
+        + normalization
+        + ld
+        + observed_count(mask, normalization) * logbase
     )
     return _result(
         SmoothingState(mu, cov, cross, likelihood),

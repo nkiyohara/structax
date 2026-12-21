@@ -10,7 +10,16 @@ from scipy import fft, linalg, special
 from ..errors import Unsupported
 from . import numpy_banded
 from .array_api import ArrayAPIBackend
-from .base import Backend, component_abs, inexact_routine, sum_squares, working_dtype
+from .base import (
+    Backend,
+    any_subnormal,
+    complex_parts,
+    component_abs,
+    inexact_routine,
+    is_zero,
+    sum_squares,
+    working_dtype,
+)
 from .krylov import Krylov
 from .lapack import sylvester_triangular
 from .numpy_batching import batch_kernel
@@ -31,6 +40,11 @@ _floating = partial(
 )
 
 
+def _bits(x):
+    # The dtype string keeps the byte order.
+    return x.view(x.dtype.str.replace("f", "u"))
+
+
 def _ldexp(x, exponent):
     if x.dtype.kind == "c":
         result = np.empty(np.broadcast_shapes(x.shape, np.shape(exponent)), dtype=x.dtype)
@@ -38,6 +52,14 @@ def _ldexp(x, exponent):
         np.ldexp(x.imag, exponent, out=result.imag)
         return result
     return np.ldexp(x, exponent)
+
+
+def _complex(real, imag):
+    real, imag = complex_parts(xp, real, imag)
+    shape = np.broadcast_shapes(real.shape, imag.shape)
+    result = np.empty(shape, dtype=np.promote_types(real.dtype, np.complex64))
+    result.real, result.imag = real, imag
+    return result
 
 
 def _lapack(function):
@@ -356,8 +378,8 @@ def _call_adjoint(y, *inputs, function, like, adjoint=None):
     return _call(y, *inputs, function=adjoint, shape=shape, dtype=dtype)
 
 
-def _seed(key):
-    return np.random.SeedSequence(int(key) % (1 << 64))
+def _seed(key, *, spawn_key=()):
+    return np.random.SeedSequence(int(key) % (1 << 64), spawn_key=spawn_key)
 
 
 def _normal(key, *, shape, dtype):
@@ -376,6 +398,12 @@ def _normal(key, *, shape, dtype):
 def _rademacher(key, *, shape, dtype):
     bits = np.random.default_rng(_seed(key)).integers(2, size=shape, dtype=np.int8)
     return (2 * bits - 1).astype(dtype)
+
+
+def _fold_in(key, *, tag):
+    # A separate spawn path from the direct children used by split_key.
+    seed = _seed(key, spawn_key=(0xFFFFFFFF, tag))
+    return seed.generate_state(1, dtype=np.uint64)[0]
 
 
 def _split_key(key, *, count):
@@ -422,6 +450,8 @@ class NumPy(Backend):
     def sample_key(self, key, *, like):
         if isinstance(key, np.random.Generator):
             key = key.integers(0, 2**63 - 1)
+        elif isinstance(key, np.random.SeedSequence):
+            key = key.generate_state(1, dtype=np.uint64)[0]
         return self.asarray(key, like=like)
 
     @staticmethod
@@ -481,7 +511,10 @@ class NumPy(Backend):
         "conj": lambda x: np.conj(x) if np.iscomplexobj(x) else np.real(x),
         "frexp": _floating(np.frexp),
         "ldexp": _floating(_ldexp, positions=(0,)),
+        "complex": _floating(_complex),
         "component_abs": _floating(partial(component_abs, np)),
+        "is_zero": partial(is_zero, np, _bits),
+        "any_subnormal": partial(any_subnormal, np, _bits),
         "sum_squares": _floating(partial(sum_squares, np)),
         "abs": _floating(np.abs),
         "imag": np.imag,
@@ -538,6 +571,7 @@ class NumPy(Backend):
         "random_key": lambda seed: seed,
         "normal": _normal,
         "rademacher": _rademacher,
+        "fold_in": _fold_in,
         "split_key": _split_key,
         "eye": lambda like=None, *, n, dtype: np.eye(int(n), dtype=dtype),
         "guard": lambda x, *statuses: x,

@@ -2,17 +2,26 @@
 
 from collections.abc import Iterator
 from functools import reduce
+from math import prod
 from operator import add, matmul
 from typing import Any
 
 import numpy as np
 
 from ... import kernels
+from ...calculus.cancellation import (
+    axis_tolerance,
+    resolved_diagonal,
+    resolved_modes,
+    term_scale,
+)
 from ...calculus.factorizations import diagonal_values as _diagonal_values
 from ...calculus.kronecker import kron_axes
 from ...calculus.schur import triangular_schur as _triangular_schur
 from ...calculus.schur import upper_core as _upper_core
 from ...calculus.schur_values import magnitude_order
+from ...calculus.symmetry import hermitian_evidence
+from ...checks import column_norm, pivot_tolerance, resolved
 from ...errors import Unsupported
 from ...fields import map_leaves
 from ...ir import ask, guard, require, verify_promise
@@ -33,7 +42,13 @@ from ...operators import (
     same,
 )
 from ...operators.builders import permutation_from_bijection
-from ...properties import hermitian, positive_definite, positive_semidefinite, unitary
+from ...properties import (
+    hermitian,
+    implied,
+    positive_definite,
+    positive_semidefinite,
+    unitary,
+)
 from ...queries import (
     Apply,
     DiagonalEntries,
@@ -48,7 +63,6 @@ from ...queries import (
     diagonal,
     sample,
     slogdet,
-    trace,
     working_precision,
 )
 from ...rules import core
@@ -60,6 +74,7 @@ _DIAGONAL = (Diagonal, Identity)
 
 
 def _grid(a):
+    """The axes that are diagonal in every Kronecker term, and the width of every axis."""
     if not isinstance(a, Sum):
         return None
     terms = a.terms
@@ -67,22 +82,35 @@ def _grid(a):
     if not products or any(not isinstance(term, (*_DIAGONAL, Kronecker)) for term in terms):
         return None
     factors = products[0].factors
-    if len(factors) != 2 or any(
+    if len(factors) < 2 or any(
         int(part.shape[0]) != int(part.shape[1]) or not int(part.shape[0]) for part in factors
     ):
         return None
     sizes = tuple(part.shape for part in factors)
     if any(tuple(part.shape for part in term.factors) != sizes for term in products):
         return None
-    for axis in (0, 1):
-        if all(isinstance(term.factors[axis], _DIAGONAL) for term in products):
-            return axis, tuple(rows for rows, _ in sizes)
-    return None
+    if len(factors) > 2 and kron_axes(a) is not None:
+        # A shifted sum or product of three or more axes is solved axis by axis.
+        return None
+    axes = tuple(
+        axis
+        for axis in range(len(sizes))
+        if all(isinstance(term.factors[axis], _DIAGONAL) for term in products)
+    )
+    if not axes:
+        return None
+    # One axis always stays inside the blocks.
+    return axes[: len(sizes) - 1], tuple(rows for rows, _ in sizes)
 
 
-def _block_entries(values, widths, axis):
+def _block_entries(values, widths, axes):
+    """Arrange grid entries with one row per block: the given axes move to the front."""
     values = kernels.reshape(values, shape=widths)
-    return kernels.transpose(values) if axis else values
+    for position, axis in enumerate(axes):
+        if axis != position:
+            values = kernels.moveaxis(values, source=axis, destination=position)
+    count = prod(widths[axis] for axis in axes)
+    return kernels.reshape(values, shape=(count, -1))
 
 
 def _weighted(left, right):
@@ -95,17 +123,29 @@ def _on_axis(axis, selected, remaining):
     return kron(remaining, selected) if axis else kron(selected, remaining)
 
 
+def _tensor(parts):
+    return parts[0] if len(parts) == 1 else kron(*parts)
+
+
+def _tensor_values(parts):
+    return reduce(kernels.kron, (_diagonal_values(part) for part in parts))
+
+
 @factorization(
     factored_forms.blockwise,
     where=lambda a: _grid(a) is not None,
     proof="Structax.KronBlock.diagonal_kron_blockwise",
 )
 def kron_diagonal_to_mapped_direct_sum(a: Sum) -> Operator:
-    """A diagonal Kronecker axis gives one block per coordinate on that axis.
-    A full-grid diagonal contributes its matching entries to each block."""
-    axis, widths = _grid(a)
-    count = widths[axis]
-    weights, terms = (a.weights, a.terms) if isinstance(a, Sum) else ((1,), (a,))
+    """Diagonal Kronecker axes give one block per coordinate on those axes.
+    A full-grid diagonal contributes its matching entries to each block.
+
+    The diagonal axes can stand anywhere among three or more, and the other axes stay a
+    Kronecker product inside each block (`Structax.MatFuncKron.diagonal_axis_blockwise`).
+    A definite sum is `UNRESOLVED` where its diagonal cancels to the rounding of its terms."""
+    axes, widths = _grid(a)
+    count = prod(widths[axis] for axis in axes)
+    others = tuple(axis for axis in range(len(widths)) if axis not in axes)
     batched_weights, batched_terms = [], []
     diagonal_weights, diagonal_terms, diagonal_values = [], [], []
     arrays = {}
@@ -120,46 +160,57 @@ def kron_diagonal_to_mapped_direct_sum(a: Sum) -> Operator:
         diagonal_terms.append(term)
         diagonal_values.append(_weighted(weight, values))
 
-    for weight, term in zip(weights, terms, strict=True):
+    for weight, term in zip(a.weights, a.terms, strict=True):
         if isinstance(term, Kronecker):
-            selected, remaining = term.factors[axis], term.factors[1 - axis]
-            entries = None if isinstance(selected, Identity) else _diagonal_values(selected)
-            if isinstance(remaining, Sum) and not remaining.properties:
-                parts = zip(remaining.weights, remaining.terms, strict=True)
+            selected = tuple(term.factors[axis] for axis in axes)
+            remaining = tuple(term.factors[axis] for axis in others)
+            identities = all(isinstance(part, Identity) for part in selected)
+            entries = None if identities else _tensor_values(selected)
+            (first, *more) = remaining
+            parts: tuple[tuple[Any, tuple[Operator, ...]], ...]
+            if not more and isinstance(first, Sum) and not first.properties:
+                parts = tuple(
+                    (w, (part,)) for w, part in zip(first.weights, first.terms, strict=True)
+                )
             else:
                 parts = ((1, remaining),)
             for w, part in parts:
                 w = _weighted(weight, w)
-                if isinstance(part, _DIAGONAL):
-                    values = _diagonal_values(part)
+                if all(isinstance(factor, _DIAGONAL) for factor in part):
+                    values = _tensor_values(part)
                     values = broadcast(values) if entries is None else entries[:, None] * values
-                    add_diagonal(w, _on_axis(axis, selected, part), values)
+                    factors = dict(zip((*axes, *others), (*selected, *part), strict=True))
+                    add_diagonal(w, kron(*(factors[axis] for axis in range(len(widths)))), values)
                 else:
                     if entries is not None:
                         w = _weighted(w, entries)
                     elif hasattr(w, "shape"):
                         w = broadcast(w)
                     batched_weights.append(w)
-                    batched_terms.append(map_leaves(part, lambda _, v: broadcast(v)))
+                    batched_terms.append(map_leaves(_tensor(part), lambda _, v: broadcast(v)))
         else:
-            add_diagonal(weight, term, _block_entries(_diagonal_values(term), widths, axis))
+            add_diagonal(weight, term, _block_entries(_diagonal_values(term), widths, axes))
 
     definiteness = (hermitian, positive_semidefinite, positive_definite)
     if diagonal_terms:
         original = Sum(tuple(diagonal_weights), tuple(diagonal_terms))
         properties = core.properties_of(original).intersection(definiteness)
+        values = reduce(add, diagonal_values)
+        if len(a.terms) > 1 and int(a.shape[0]) and positive_definite in properties_of(a):
+            values = guard(values, require(resolved_diagonal(a)))
         batched_weights.append(1)
-        batched_terms.append(Diagonal(reduce(add, diagonal_values), properties=properties))
+        batched_terms.append(Diagonal(values, properties=properties))
     properties = core.properties_of(a).intersection(definiteness)
     body = Sum(tuple(batched_weights), tuple(batched_terms), properties=properties)
     if body.dtype != a.dtype:
-        batched_terms[0] = identity(widths[1 - axis], dtype=a.dtype) @ batched_terms[0]
+        width = prod(widths[axis] for axis in others)
+        batched_terms[0] = identity(width, dtype=a.dtype) @ batched_terms[0]
         body = Sum(tuple(batched_weights), tuple(batched_terms), properties=properties)
     blocks = MappedDirectSum(body, count)
-    if axis == 0:
+    if axes == tuple(range(len(axes))):
         return blocks
     size = a.shape[0]
-    indices = _block_entries(kernels.arange(n=size), widths, axis)
+    indices = _block_entries(kernels.arange(n=size), widths, axes)
     basis = permutation_from_bijection(kernels.reshape(indices, shape=(size,))).H
     return basis @ blocks @ basis.H
 
@@ -188,13 +239,16 @@ def query_kron_blocks(query: Query, forms: Any):
     if not isinstance(basis, (Identity, Permutation)):
         raise Unsupported("the block basis must be a permutation")
     if isinstance(query, SLogDet):
-        return ask(slogdet(blocks))
+        statuses = resolved_modes(query.operator)
+        parts: Any = ask(slogdet(blocks))
+        return tuple(guard(part, *statuses) for part in parts)
     if isinstance(query, Sample):
         return ask(
             apply(basis, ask(sample(blocks, query.key, num_samples=query.num_samples))),
             per_column=True,
         )
-    return ask(apply(basis, ask(diagonal(inv(blocks)))))
+    values: Any = ask(apply(basis, ask(diagonal(inv(blocks)))))
+    return guard(values, *resolved_modes(query.operator))
 
 
 def _split(factor):
@@ -295,7 +349,10 @@ def _multi_spectrum(coefficient, forms):
         bound = kernels.max(kernels.abs(triangular_core))
         scale = scale * bound if product else scale + bound
     shift = shift + kernels.constant(value=0, dtype=values.dtype)
-    return values + shift, scale + kernels.abs(shift)
+    values = values + shift
+    # The tolerance follows the dtype of the pivots, and a core can be less precise.
+    widest = max(float(np.finfo(core.dtype).eps) for core in cores)
+    return values, (scale + kernels.abs(shift)) * (widest / float(np.finfo(values.dtype).eps))
 
 
 def _solve_multi(a, forms, vector):
@@ -335,8 +392,6 @@ def solve_kron_multi(a: Inverse, forms: Any, vector):
 )
 def slogdet_kron_multi(a: Sum, forms: Any):
     """Multiply phases and add log magnitudes of the tensor Schur pivots."""
-    from ...checks import resolved
-
     values, scale = _multi_spectrum(a, forms)
     magnitude = kernels.abs(values)
     valid = require(resolved(values, scale))
@@ -355,12 +410,11 @@ def slogdet_kron_multi(a: Sum, forms: Any):
 )
 def logdet_kron_multi(a: Sum, forms: Any):
     """Read a positive-definite tensor determinant from the Schur diagonal."""
-    from ...checks import resolved
-
     values, scale = _multi_spectrum(a, forms)
     valid = require(resolved(values, scale))
     positive = verify_promise(positive_definite, a, kernels.all(kernels.real(values) > 0))
-    return guard(kernels.sum(kernels.log(kernels.abs(values))), valid, positive)
+    total = kernels.sum(kernels.log(kernels.abs(values)))
+    return guard(total, valid, positive, *_promise_evidence(a))
 
 
 @reduction(
@@ -457,7 +511,9 @@ def diagonal_inverse_kron_sum(a: Inverse, forms: Any, offset: int, *, requests: 
     q = ask(dense_entries(basis))
     values = (kernels.real(q * kernels.conj(q))) @ entries
     values = kernels.reshape(values, shape=(sizes[axis], *sizes[:axis], *sizes[axis + 1 :]))
-    return kernels.reshape(kernels.moveaxis(values, source=0, destination=axis), shape=(-1,))
+    values = kernels.reshape(kernels.moveaxis(values, source=0, destination=axis), shape=(-1,))
+    statuses = _separated_blocks(a.operand, entries)
+    return guard(values, *statuses, *_promise_evidence(a.operand))
 
 
 @reduction(
@@ -468,11 +524,89 @@ def diagonal_inverse_kron_sum(a: Inverse, forms: Any, offset: int, *, requests: 
 )
 def trace_inverse_kron_sum(a: Inverse, forms: Any, *, requests: Any):
     """Unitary similarity preserves the sum of the shifted block inverse traces."""
-    _, _, blocks, _ = _inverse_sum_blocks(a, forms, requests)
-    return ask(trace(inv(blocks)))
+    _, basis, blocks, _ = _inverse_sum_blocks(a, forms, requests)
+    entries = kernels.reshape(ask(diagonal(inv(blocks))), shape=(basis.shape[0], -1))
+    statuses = _separated_blocks(a.operand, entries)
+    return guard(kernels.sum(entries), *statuses, *_promise_evidence(a.operand))
+
+
+def _separated_blocks(a, entries):
+    """Whether the inverse of a Kronecker sum A stays bounded under the rounding error of its
+    axes. Their spectra can cancel, and each block only shows what is left. The trace of a
+    definite inverse block, from a row of its diagonal entries, bounds its norm. Entries of
+    an indefinite one can cancel, so the largest is only a lower bound."""
+    rounding = axis_tolerance(kron_axes(a)[0])
+    if positive_definite in properties_of(a):
+        growth = kernels.max(kernels.sum(kernels.abs(entries), axis=1))
+        return (require(growth * term_scale(a) * rounding < 1),)
+    growth = kernels.max(kernels.abs(entries))
+    return require(growth * term_scale(a) * rounding < 1), *resolved_modes(a)
+
+
+def _promise_evidence(a):
+    """Compare a sum promised Hermitian as a whole with its adjoint. The spectra of its
+    axes cannot show the promise to be false."""
+    return hermitian_evidence(a) if hermitian in implied(a.properties) else ()
+
+
+def _nonnormal_inverse_sum(a):
+    parts = kron_axes(a.operand)
+    return (
+        parts is not None
+        and not parts[3]
+        and any(hermitian not in properties_of(axis) for axis in parts[0])
+    )
+
+
+def _inverse_growth(cores, shift):
+    """A lower estimate of ‖C⁻¹‖ for C = shift I + a sum of triangular cores, from one
+    solve with C and one with Cᴴ. Both use the tensor substitution, in linear storage."""
+    total = reduce(lambda rows, core: rows * core.shape[0], cores, 1)
+    dtype = np.result_type(*(core.dtype for core in cores))
+    probe = kernels.astype(1 + kernels.cos(kernels.arange(n=total) * 1.0), dtype=dtype)
+    forward, _ = kron_multi_triangular(probe, shift, *cores)
+    adjoint = tuple(
+        kernels.flip(kernels.conj(kernels.transpose(core)), axis=(0, 1)) for core in cores
+    )
+    # Reversing every axis makes each adjoint core upper triangular again.
+    backward, _ = kron_multi_triangular(
+        kernels.flip(forward, axis=0), kernels.conj(shift), *adjoint
+    )
+    lengths = [column_norm(vector[:, None])[0] for vector in (probe, forward, backward)]
+    return kernels.maximum(lengths[1] / lengths[0], lengths[2] / lengths[1])
+
+
+@reduction(
+    Trace,
+    where=_nonnormal_inverse_sum,
+    forms=_multi_forms,
+    proof="Structax.MatFuncKron.inverse_kronecker_sum_trace",
+    reference="R. H. Bartels and G. W. Stewart, CACM 15 (1972), doi:10.1145/361573.361582",
+)
+def trace_inverse_kron_multi(a: Inverse, forms: Any):
+    """Sum the reciprocals of the tensor Schur pivots of a nonnormal Kronecker sum.
+
+    The pivots alone can hide a nearly singular nonnormal sum, so two triangular tensor
+    solves estimate the inverse. Where a perturbation of rounding size could make the sum
+    singular the trace is `UNRESOLVED`. A sum promised Hermitian is compared with its
+    adjoint on each axis, since a nonnormal sum can have positive pivots."""
+    _, cores, shift, _ = _multi_parts(a.operand, forms)
+    values, scale = _multi_spectrum(a.operand, forms)
+    shift = shift + kernels.constant(value=0, dtype=values.dtype)
+    pivots = resolved(values, scale)
+    order = max(int(core.shape[0]) for core in cores)
+    growth = _inverse_growth(cores, shift)
+    separated = growth * scale * pivot_tolerance(order, growth.dtype, c=64) < 1
+    statuses = [require(pivots & separated), *_promise_evidence(a.operand)]
+    if positive_definite in properties_of(a.operand):
+        positive = kernels.all(kernels.real(values) > 0)
+        statuses.append(verify_promise(positive_definite, a.operand, positive))
+    total = kernels.sum(1 / kernels.where(kernels.abs(values) > 0, values, 1))
+    return as_original(guard(total, *statuses), working_precision(a))
 
 
 rules = (
+    trace_inverse_kron_multi,
     diagonal_inverse_kron_sum,
     trace_inverse_kron_sum,
     solve_kron_multi,

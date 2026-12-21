@@ -19,6 +19,7 @@ from typing import Any
 
 from .. import kernels
 from ..ir import ask, guard
+from ..kernels import streams
 from ..methods import CirculantEmbedding
 from ..operators import AppliedFunction, Dense, Inverse, NullSpace, Product, Pseudoinverse, Sum
 from ..properties import hermitian
@@ -45,6 +46,8 @@ from .derivatives import (
     SLQ_VARIATION_REFERENCE,
     _is_nested_trace,
     bilinear_variation,
+    cutoff_variation,
+    defining_coefficient,
     diagonal_variation,
     fixed_key_slq,
     fixed_solve_operator,
@@ -81,10 +84,9 @@ Differential = Any  # d(f): the derivative of f along the input tangents
     where=lambda query: not isinstance(query.operator, (AppliedFunction, NullSpace, Pseudoinverse)),
     proof="Structax.Derivatives.apply_variation",
 )
-def apply_tangent(query: Apply, value: Array, d: Differential) -> Array:
+def apply_tangent(query: Apply, value: Array, d: Differential, *, original=None) -> Array:
     """d(A b) = dA b + A db. For A = K⁻¹, dx = K₀⁻¹ (db − dK x), solved with K₀'s factors
     held, or by the query's method."""
-    differentials.require_apply(query.operator)
     if isinstance(query.operator, Inverse):
 
         def rhs(q):
@@ -94,7 +96,9 @@ def apply_tangent(query: Apply, value: Array, d: Differential) -> Array:
         return ask(
             replace(
                 query,
-                operator=Inverse(fixed_solve_operator(query.operator.operand)),
+                operator=Inverse(
+                    fixed_solve_operator(query.operator.operand, defining_coefficient(original))
+                ),
                 vector=residual,
             ),
             per_column=True,
@@ -115,7 +119,6 @@ def quadratic_form_tangent(query: QuadraticForm, value: Array, d: Differential, 
     """d(bᴴ A b) = dbᴴ A b + bᴴ dA b + bᴴ A db. For A = K⁻¹, with x = K₀⁻¹ b and
     z = K₀⁻ᴴ b, dq = dbᴴ x − zᴴ dK x + zᴴ db."""
     a = query.operator
-    differentials.require_apply(a)
     if not isinstance(a, Inverse) and not has_nested_action(a):
         return d(lambda q: ask(q, per_column=True))
     product = Apply(operator=a, vector=query.vector, method=query.method, key=query.key)
@@ -171,12 +174,10 @@ def trace_tangent(query: Trace, value: Array, d: Differential) -> Array:
 @tangent(Trace, where=_is_nested_trace, proof="Structax.Derivatives.trace_from_actions")
 def nested_trace_tangent(query: Trace, value: Array, d: Differential) -> Array:
     """d tr A for an expression containing a nested inverse or matrix function."""
-    differentials.require_apply(query.operator)
     return d(lambda q: trace_variation(query, q.operator))
 
 
 def _trace_or_diagonal_tangent(query, d):
-    differentials.require_apply(query.operator)
     if query.method is None and needs_composed_variation(query.operator):
         variation = diagonal_variation if isinstance(query, DiagonalEntries) else trace_variation
         return d(lambda q: variation(query, q.operator))
@@ -289,7 +290,7 @@ def sketch_diagonal_tangent(
         return _complete_tangent(query, d)
     basis = held["basis"]
     count = int(basis.shape[1])
-    probes = sign_probes(a, query.key, count)
+    probes = sign_probes(a, query.key, count, tag=streams.EXCHANGEABLE)
     images = sketch_action_tangent(a, lambda q: q.operator, d, probes, method)
     adjoint = sketch_action_tangent(a.H, lambda q: q.operator.H, d, basis, method)
     samples = exchangeable_samples(
@@ -325,9 +326,11 @@ def logabsdet_tangent(query: LogAbsDet, value: Array, d: Differential, *, origin
 
 
 @tangent(SLogDet, where=uses_jacobi, proof="Structax.Derivatives.slogdet")
-def slogdet_tangent(query: SLogDet, value: Array, d: Differential) -> tuple[Array, Array]:
+def slogdet_tangent(
+    query: SLogDet, value: Array, d: Differential, *, original=None
+) -> tuple[Array, Array]:
     """With t = tr(K₀⁻¹ dK): d log |det K| = Re t, and the phase φ turns by i φ Im t."""
-    variation = d(lambda q: jacobi_variation(query, q.operator))
+    variation = d(lambda q: jacobi_variation(query, q.operator, original))
     phase, _ = value
     turn = 1j * phase * kernels.imag(variation) if phase.dtype.kind == "c" else phase * 0
     return turn, kernels.real(variation)
@@ -352,9 +355,8 @@ def lstsq_tangent(query: LeastSquares, value: Array, d: Differential) -> Array:
     fixed. The formula requires full rank or an explicit constant rank. With `rtol`,
     the tangent is that of the truncated problem, and an answer
     whose kept and dropped singular values are not separated is `UNRESOLVED`."""
-    differentials.require_apply(query.operator)
     if query.rtol is not None:
-        return _truncated_lstsq(query, value, d)
+        return _truncated_lstsq(query, d)
     a = query.operator
     checks = differentials.least_squares_rank_checks(query)
 
@@ -378,14 +380,7 @@ def lstsq_tangent(query: LeastSquares, value: Array, d: Differential) -> Array:
 def pseudoinverse_tangent(query: Apply, value: Array, d: Differential) -> Array:
     """Use the least-squares variation of A⁺ b at constant rank or a resolved cutoff."""
     a = query.operator
-    if a.rtol is None:
-        return d(lambda q: _product(a, q.vector) + operator_variation(a, q.operator, query.vector))
-    fit = spectral.pseudoinverse_fit(a, query.vector)
-
-    def varied_fit(f):
-        return d(lambda q: f(spectral.pseudoinverse_fit(q.operator, q.vector)))
-
-    return lstsq_tangent.body(fit, value, varied_fit)
+    return d(lambda q: _product(a, q.vector) + operator_variation(a, q.operator, query.vector))
 
 
 @tangent(
@@ -395,67 +390,25 @@ def pseudoinverse_tangent(query: Apply, value: Array, d: Differential) -> Array:
     reference=differentials.PSEUDOINVERSE_DERIVATIVE,
 )
 def null_space_tangent(query: Apply, value: Array, d: Differential) -> Array:
-    """For Q = I − A⁺ A, d(Q b) = Q db − A⁺ dA (Q b) − Q dAᴴ (A⁺ᴴ b).
+    """For Q = I − A⁺ A at constant rank, d(Q b) = Q db − A⁺ dA (Q b) − Q dAᴴ (A⁺ᴴ b).
 
-    With a cutoff, differentiate the truncated product A⁺ A instead.
+    With a cutoff, use the rotations from Structax.Derivatives.singular_triplets.
     """
     a = query.operator
-    if a.rtol is None:
-        return d(lambda q: _product(a, q.vector) + operator_variation(a, q.operator, query.vector))
-    differentials.require_apply(a.operand)
-    fit = differentials.projection_fit(a, query.vector)
-
-    def varied_fit(f):
-        return d(lambda q: f(differentials.projection_fit(q.operator, q.vector)))
-
-    return d(lambda q: q.vector) - _truncated_lstsq(fit, value, varied_fit)
+    return d(lambda q: _product(a, q.vector) + operator_variation(a, q.operator, query.vector))
 
 
 def _product(operator, rhs):
     return ask(Apply(operator=operator, vector=rhs), per_column=True)
 
 
-def _columns(array):
-    return array[:, None] if array.ndim == 1 else array
-
-
-def _truncated_lstsq(query, value, d):
-    if query.rtol >= 1:
-        return kernels.zeros(value.shape, dtype=value.dtype)
-    left, sigma, right = spectral.singular_parts(query.operator)
-    count = sigma.shape[0]
-    if not int(count):
-        return kernels.zeros(value.shape, dtype=value.dtype)
-    keep, reciprocal, status = differentials.truncation(
-        sigma, query.rtol, max(query.operator.shape, key=int)
-    )
-    b = _columns(query.vector)
-    u = _product(left.H, b)
-    left_null = b - _product(left, u)
-    square = (reciprocal * reciprocal)[:, None]
-    dual = _product(left, square * u)
-
-    def solution(q):
-        def row(index, s, active, h):
-            direct, adjoint = differentials.truncated_coefficients(
-                sigma, keep, reciprocal, s, active, h
-            )
-            column = differentials.projected_column(left, q.operator, right, index)
-            adjoint_column = differentials.projected_column(right, q.operator.H, left, index)
-            mixed = direct * kernels.conj(column) + adjoint * kernels.conj(adjoint_column)
-            return kernels.sum(mixed[:, None] * u, axis=0)
-
-        rotations = kernels.map(
-            row, (kernels.arange(n=count), sigma, keep, reciprocal), count=count, column_loop=True
+def _truncated_lstsq(query, d):
+    return d(
+        lambda q: (
+            ask(replace(query, vector=q.vector), per_column=True)
+            + cutoff_variation(query.operator, q.operator, query.vector, query.rtol)
         )
-        rhs = reciprocal[:, None] * _product(left.H, _columns(q.vector))
-        null_change = _product(q.operator.H, dual)
-        left_change = square * _product(right.H, _product(q.operator.H, left_null))
-        coordinates = rhs + rotations + left_change - _product(right.H, null_change)
-        return _product(right, coordinates) + null_change
-
-    result = d(solution)
-    return guard(result[:, 0] if value.ndim == 1 else result, status)
+    )
 
 
 @tangent(

@@ -554,3 +554,56 @@ def test_second_order_transforms_are_refused(transform):
         else:
             _, derivative = _jvp(run, (d,), (dd,), "dual")
             torch.autograd.grad(derivative.sum(), d)
+
+
+def test_a_compiled_forward_derivative_uses_the_given_tangent():
+    """A compiled graph cannot differentiate the algorithm of a function with its own rule."""
+    function = by_name("torch").implicit(
+        lambda x: x.clone(),
+        jvp=lambda arguments, directions, result: 3 * directions[0],
+        vjp=lambda arguments, result, cotangent: (3 * cotangent,),
+    )
+    x, dx = torch.tensor([1.0, 2.0]), torch.tensor([1.0, -1.0])
+
+    def forward(x, dx):
+        return torch.func.jvp(function, (x,), (dx,))
+
+    for call in (forward, torch.compile(forward, backend="eager")):
+        value, change = call(x, dx)
+        torch.testing.assert_close(value, x)
+        torch.testing.assert_close(change, 3 * dx)
+
+
+@pytest.mark.parametrize("dtype", [torch.float32, torch.float64])
+def test_compiled_exponents_equal_those_of_an_eager_graph(dtype):
+    info, frexp = torch.finfo(dtype), by_name("torch").kernels["frexp"]
+    small = [0.0, -0.0, info.smallest_normal, info.smallest_normal / 8, -info.smallest_normal / 3]
+    x = torch.tensor([*small, 1.0, -0.5, 3.0, info.max, info.min, torch.inf], dtype=dtype)
+    mantissa, exponent = torch.compile(frexp, backend="eager")(x)
+    torch.testing.assert_close(mantissa, torch.frexp(x).mantissa, rtol=0, atol=0)
+    torch.testing.assert_close(exponent, torch.frexp(x).exponent, rtol=0, atol=0)
+
+
+def test_vmap_reads_the_components_of_a_conjugate_view():
+    kernels = by_name("torch").kernels
+    x = torch.tensor([[1 + 2j, -3 - 4j], [5j, 6.0]])
+    for name, expected in (
+        ("imag", -x.imag),
+        ("component_abs", x.real.abs().maximum(x.imag.abs())),
+    ):
+        torch.testing.assert_close(torch.vmap(lambda y, f=kernels[name]: f(y.conj()))(x), expected)
+
+
+@pytest.mark.parametrize("dtype", [torch.float32, torch.float64])
+def test_scaling_crosses_the_whole_exponent_range(dtype):
+    """The power of two itself need not be representable."""
+    info, ldexp = torch.finfo(dtype), by_name("torch").kernels["ldexp"]
+    least, largest = info.smallest_normal, 2 / info.smallest_normal
+    width = int(torch.log2(torch.tensor(largest / 2, dtype=torch.float64))) * 2 + 1
+    x = torch.tensor([least, largest, 0.0, 0.0, 1.0, 1.0], dtype=dtype)
+    exponent = torch.tensor([width, -width, width, -width, 4 * width, -4 * width])
+    expected = torch.tensor([largest, least, 0.0, 0.0, torch.inf, 0.0], dtype=dtype)
+    value, pullback = torch.func.vjp(lambda y: ldexp(y, exponent), x)
+    _, change = torch.func.jvp(lambda y: ldexp(y, exponent), (x,), (x,))
+    for result in (value, change, *pullback(x)):
+        torch.testing.assert_close(result, expected, rtol=0, atol=0)

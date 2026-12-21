@@ -18,7 +18,12 @@ from ..kernels.callbacks import ActionCallback
 from ..properties import Property, unitary
 from ..result import Status
 from .base import Leaf, Operator
-from .capabilities import inverse_diagonal_guards, is_directly_solvable, is_scalar_triangular
+from .capabilities import (
+    adjoint_defects,
+    inverse_diagonal_guards,
+    is_directly_solvable,
+    is_scalar_triangular,
+)
 from .helpers import (
     Array,
     DType,
@@ -26,8 +31,10 @@ from .helpers import (
     _checked_indices,
     _matrix_bound,
     action_input,
+    adjoint_pair_defect,
     checked_index_data,
     checked_psd_diagonal,
+    diagonal_defects,
     promote_dtypes,
     stored_matrix_lower_bound,
 )
@@ -360,7 +367,11 @@ class Selection(Leaf):
     """`x ↦ x[indices]`, picking k of n entries, repeats allowed: a k × n matrix of
     zeros and ones with one 1 per row. Its adjoint adds each entry back to where it was
     picked from. The indices are an array, so one plan serves new indices of the same
-    length."""
+    length.
+
+    `interval` is a static promise about them: `(start, stop)` for consecutive indices,
+    or `(start, stop, step)` with a step above one for evenly spaced ones. Every
+    execution checks it against the stored indices."""
 
     _serializable: ClassVar[bool] = True
     implicit_coefficients = True
@@ -376,16 +387,33 @@ class Selection(Leaf):
     indices: Array = coordinate_field(lambda op: op.n)
     n: int = static()
     distinct: bool = static(default=False, kw_only=True)
-    interval: tuple[int, int] | None = static(default=None, kw_only=True)
+    interval: tuple[int, int] | tuple[int, int, int] | None = static(default=None, kw_only=True)
     scalar_type: DType = static(default=None, kw_only=True)
 
     def __post_init__(self):
         if type(self.distinct) is not bool:
             raise TypeError("distinct must be a static boolean promise")
         if self.interval is not None:
-            start, stop = self.interval
-            if not 0 <= start <= stop <= self.n or stop - start != int(self.indices.shape[0]):
+            start, stop, step = (*self.interval, 1)[:3]
+            if len(self.interval) == 3 and step < 2:
+                raise ValueError(
+                    "a selection step must exceed one; omit it for consecutive indices"
+                )
+            if not 0 <= start <= stop <= self.n or len(range(start, stop, step)) != int(
+                self.indices.shape[0]
+            ):
                 raise ValueError("selection interval must match its index count and lie in [0, n]")
+
+    @property
+    def progression(self) -> range | None:
+        """The promised indices as a range with a positive step, or None without a promise."""
+        return None if self.interval is None else range(*self.interval)
+
+    @property
+    def contiguous(self) -> tuple[int, int] | None:
+        """The promised `(start, stop)` of consecutive indices, or None, also for a step."""
+        steps = self.progression
+        return None if steps is None or steps.step != 1 else (steps.start, steps.stop)
 
     @property
     def shape(self):
@@ -404,9 +432,11 @@ class Selection(Leaf):
         if self.distinct and int(indices.shape[0]) > 1:
             ordered = kernels.sort(indices)
             valid = valid & kernels.all(kernels.ne(ordered[1:], ordered[:-1]))
-        if self.interval is not None:
-            start, stop = self.interval
-            expected = kernels.arange(indices, n=stop - start) + start
+        if (steps := self.progression) is not None:
+            expected = kernels.arange(indices, n=len(steps))
+            if steps.step != 1:
+                expected = expected * steps.step
+            expected = expected + steps.start
             valid = valid & kernels.all(kernels.eq(indices, expected))
         return kernels.maximum(status, check(valid, otherwise=int(Status.VIOLATED)))
 
@@ -634,6 +664,11 @@ class Circulant(Leaf):
         )
 
 
+# A side with at most this many stored entries costs less as a stencil than as an FFT
+# embedding of twice the order, and its action rounds each entry independently.
+_STENCIL_ENTRIES = 8
+
+
 @dataclass(frozen=True, repr=False, eq=False)
 class Toeplitz(Leaf):
     """The Toeplitz matrix of order `n` with first column `column` and first row `row`.
@@ -666,8 +701,36 @@ class Toeplitz(Leaf):
         upper = self.column if self.row is None else self.row
         return kernels.sum(kernels.abs(self.column)) + kernels.sum(kernels.abs(upper[1:]))
 
+    def _stencil(self, upper, x):
+        """(T x)ᵢ = Σₖ cₖ xᵢ₋ₖ over the stored lags alone."""
+        transposed = self.orientation in ("transpose", "adjoint")
+        diagonals = [(0, self.column[0])]
+        for offset, side in ((-1, self.column[1:]), (1, upper)):
+            offset = -offset if transposed else offset
+            diagonals += [(offset * (i + 1), side[i]) for i in range(int(side.shape[0]))]
+        pieces = []
+        for offset, entry in diagonals:
+            if self.orientation in ("adjoint", "conjugate"):
+                entry = kernels.conj(entry)
+            # Multiplying whole columns, the main diagonal first, keeps the order symbolic in
+            # the cost. A slice alone would have a numeric length.
+            before, after = max(-offset, 0), max(offset, 0)
+            scaled = entry * x
+            if offset:
+                kept = scaled[after : self.n - before]
+                scaled = kernels.pad(kept, before=before, after=after)
+            pieces.append(scaled)
+        return reduce(add, pieces)
+
     def matvec(self, x):
+        """Apply a stencil when every stored side is short, and a circulant embedding by
+        FFT otherwise. The lengths are static, so the choice never depends on entries.
+
+        `Structax.ToeplitzSelection.stencil_action` sums over the stored lags."""
         upper = kernels.conj(self.column[1:]) if self.row is None else self.row[1:]
+        sides = (self.column,) if self.row is None else (self.column, self.row)
+        if max(int(side.shape[0]) for side in sides) <= _STENCIL_ENTRIES:
+            return self._stencil(upper, x)
         # The column and reversed upper diagonals meet across the zero-padded gap.
         embedding = kernels.concatenate(
             (
@@ -782,6 +845,54 @@ def _banded_inverse_diagonal_guards(op: Banded, values, *, rtol):
     return (kernels.all(kernels.abs(values) > (rtol * int(max(values.shape))) * scale),)
 
 
+@adjoint_defects.register
+def _stored_diagonal_defects(op: Diagonal):
+    return diagonal_defects(op.values)
+
+
+@adjoint_defects.register(Identity)
+@adjoint_defects.register(Zero)
+def _no_defects(op):
+    return ()
+
+
+@adjoint_defects.register
+def _circulant_defects(op: Circulant):
+    column = op.column
+    reflected = kernels.concatenate((column[:1], kernels.flip(column[1:])))
+    return (adjoint_pair_defect(column, reflected, column[:1], column[:1]),)
+
+
+@adjoint_defects.register
+def _toeplitz_defects(op: Toeplitz):
+    column, row = op.column, op.row
+    found = diagonal_defects(column[:1])
+    if row is None:
+        return found
+    width = max(int(column.shape[0]), int(row.shape[0]))
+    below = kernels.pad(column[1:], after=width - column.shape[0])
+    above = kernels.pad(row[1:], after=width - row.shape[0])
+    return (*found, adjoint_pair_defect(below, above, column[:1], column[:1]))
+
+
+@adjoint_defects.register
+def _banded_defects(op: Banded):
+    bands: dict[int, Array] = {}
+    for offset, band in zip(op.offsets, op.bands, strict=True):
+        bands[offset] = bands[offset] + band if offset in bands else band
+    n = int(op.shape[0])
+    main = bands.get(0)
+    if main is None:
+        main = kernels.zeros((n,), dtype=array_dtype(op.bands[0]), like=op.bands[0])
+    found = diagonal_defects(main)
+    for offset in sorted({abs(offset) for offset in bands} - {0}):
+        band = bands[offset if offset in bands else -offset]
+        missing = kernels.zeros(band.shape, dtype=array_dtype(band), like=band)
+        above, below = bands.get(offset, missing), bands.get(-offset, missing)
+        found += (adjoint_pair_defect(above, below, main[: n - offset], main[offset:]),)
+    return found
+
+
 @dataclass(frozen=True, repr=False, eq=False)
 class ToeplitzLevinson(Leaf):
     """A Hermitian positive definite Toeplitz matrix held as its Levinson–Durbin
@@ -809,8 +920,9 @@ class ToeplitzLevinson(Leaf):
 class BandedLU(Leaf):
     """A banded matrix held as its LU factorization with partial pivoting, in LAPACK
     band storage. The factors interleave row swaps and eliminations, which no product
-    of a permutation and banded triangles expresses. It has no `matvec`; it is what the
-    banded LU factorization returns, and is solved with directly."""
+    of a permutation and banded triangles expresses. They are the factors of A/2^exponent,
+    so that products of small entries of A stay in range. It has no `matvec`; it is what
+    the banded LU factorization returns, and is solved with directly."""
 
     _serializable: ClassVar[bool] = True
     fixed_precision = True
@@ -821,6 +933,7 @@ class BandedLU(Leaf):
     pivots: Array
     lower: int = static()
     upper: int = static()
+    exponent: Array | int = 0
 
     @property
     def shape(self):

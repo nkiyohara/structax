@@ -65,7 +65,9 @@ def _level_depth(dispatches, schedule, *, default=1):
 
 def _elimination_flops(values, rows, ptr, upper, *, kind, work, depth, schedule=None):
     if schedule is None:
-        return 8 * values.shape[0] + (8 + 3 * depth) * work * (2 if kind == "lu" else 1)
+        # Equilibration and local roundoff, then one congruence per unit factor.
+        sides = 2 if kind == "lu" else 1
+        return sides * (32 * values.shape[0] + (26 + 6 * depth) * work)
     # The pivot test sweeps over the fronts once more for each factor.
     sweeps = 3 if kind == "lu" else 2
     return _ELIMINATION_FLOPS * sweeps * schedule.front_entries + 60 * (
@@ -74,6 +76,7 @@ def _elimination_flops(values, rows, ptr, upper, *, kind, work, depth, schedule=
 
 
 @k.kernel(
+    version=2,
     result=lambda values, rows, ptr, upper, **_: (
         (values.shape, values.dtype),
         (upper.shape, upper.dtype),
@@ -83,7 +86,11 @@ def _elimination_flops(values, rows, ptr, upper, *, kind, work, depth, schedule=
     memory=lambda values, rows, ptr, upper, *, kind, work, depth, schedule=None: (
         2 * (values.shape[0] + upper.shape[0])
         + 1
-        + (0 if schedule is None else schedule.workspace() + schedule.pivot_entries)
+        + (
+            2 * values.shape[0] + 6 * (ptr.shape[0] - 1)
+            if schedule is None
+            else schedule.workspace() + schedule.pivot_entries
+        )
     ),
     depth=lambda values, rows, ptr, upper, *, kind, work, depth, schedule=None: _level_depth(
         _LU_DISPATCHES if kind == "lu" else _ELIMINATION_DISPATCHES, schedule

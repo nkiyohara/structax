@@ -240,7 +240,10 @@ those indices. With `distinct=True` the indices are promised pairwise distinct, 
 principal submatrix of a diagonal is again diagonal; each execution checks the promise,
 and duplicate or out-of-range indices give `VIOLATED`. A static `slice(start, stop)` or
 `range(start, stop)` selects a contiguous block, and principal slices of banded,
-Toeplitz and semiseparable operators keep their storage.
+Toeplitz and semiseparable operators keep their storage. With a step above one, as in
+`slice(None, None, 2)`, a principal submatrix of a Toeplitz operator is again Toeplitz
+on the lags that are multiples of the step, and one of a banded operator is again
+banded. A saved plan keeps the spacing.
 
 [`stx.axis_permutation(shape, axes)`](../reference/operators.md) transposes the axes of
 a tensor flattened in row-major order: for `shape=(m, n)` and `axes=(1, 0)` it is the
@@ -501,6 +504,85 @@ sample(K)
     np.testing.assert_allclose(np.cov(np.asarray(draws)), covariance, atol=0.05)
     ```
 
+## Linear constraints on a singular operator
+
+The precision of an intrinsic Gaussian field and an elliptic operator with Neumann
+boundary conditions are singular. Both are solved under an exact constraint $C x = d$,
+such as a zero sum. `stx.constrained_solve` answers the leading part $x$ of
+
+$$
+\begin{bmatrix} A & C^{\mathsf H} \\ C & 0 \end{bmatrix}
+\begin{bmatrix} x \\ \lambda \end{bmatrix} =
+\begin{bmatrix} b \\ d \end{bmatrix},
+$$
+
+and `stx.restricted_logdet` the $\log\det(Z^{\mathsf H} A Z)$ that normalizes the density
+on the constraint, where $Z$ is an orthonormal basis of $\ker C$. $A$ only has to be
+positive definite on $\ker C$, so no jitter is added. Here $-\tau u'' = f$ with zero flux
+at both ends keeps its band on 100,000 cells:
+
+```python
+import jax
+import jax.numpy as jnp
+import numpy as np
+
+import structax as stx
+
+jax.config.update("jax_enable_x64", True)
+n = 100_000
+main = jnp.full(n, 2.0).at[jnp.array([0, n - 1])].set(1.0)
+off = -jnp.ones(n - 1)
+exact = jnp.cos(jnp.pi * (jnp.arange(n) + 0.5) / n)
+f = (jnp.pi / n) ** 2 * exact
+mean = stx.dense(jnp.full((1, n), 1 / n))
+
+
+def problem(tau):
+    A = stx.banded((tau * main, tau * off, tau * off), (0, 1, -1), stx.positive_semidefinite)
+    u = stx.constrained_solve(A, f, constraints=mean, values=jnp.array([3.0]))
+    return u, stx.restricted_logdet(A, constraints=mean)
+
+
+u, volume = stx.results(problem(1.0))
+print(u.status_name, bool(jnp.max(jnp.abs(u.value - exact - 3)) < 1e-8))
+print(abs(float(u.value.mean()) - 3) < 1e-12, round(float(volume.value), 6))
+print(round(float(jax.grad(lambda tau: stx.compute(problem(tau)[1]))(2.0)), 3))
+
+# Without one edge there are two chains, and a fixed mean leaves a null direction.
+cut = off.at[n // 2].set(0.0)
+ends = main.at[jnp.array([n // 2, n // 2 + 1])].set(1.0)
+A = stx.banded((ends, cut, cut), (0, 1, -1), stx.positive_semidefinite)
+broken = stx.results(stx.constrained_solve(A, f, constraints=mean))
+print(bool(broken.ok), broken.value[:2])
+```
+
+```text
+OK True
+True 11.512925
+49999.5
+False [nan nan]
+```
+
+The two queries share one banded factorization. The nonzero eigenvalues of this chain
+multiply to $n$, so `volume` is $\log n$, and its derivative is $(n - 1) / \tau$. A null
+direction that the constraint does not remove is reported instead of regularized.
+
+* The number of rows of $C$ is its promised rank. Pass `rank=r` for redundant rows.
+  Values `d` outside the range of $C$, an $A$ that is indefinite on $\ker C$ and stored
+  entries of $A$ that differ from their conjugates answer `VIOLATED`.
+* With `stx.positive_semidefinite`, banded, sparse and block-diagonal operators keep
+  their structure, and Kronecker products and sums use their factors. With only
+  `stx.hermitian`, the dense matrix is formed within `max_dense_entries`.
+* `method=stx.CG()`, `stx.MINRES()` or `stx.GMRES()` only applies $A$. That $A$ is
+  positive definite on $\ker C$ is then a promise.
+* `stx.solve` and `stx.slogdet` of `stx.block([[A, C.H], [C, None]])` use the same rules
+  when $A$ is declared positive semidefinite. Write the zero block as `None`. A stored
+  block there can have any values, and $A$ is then eliminated without assuming that it is
+  invertible.
+* First derivatives in $A$, $C$, $b$ and $d$ hold the rank of $C$ fixed. Second
+  derivatives raise `stx.Unsupported`. The gradient of `restricted_logdet` in the
+  entries of a sparse $A$ applies one solve for each column.
+
 ## Generalized eigenpairs
 
 With `metric=M`, [`stx.eigenpairs`](../reference/queries.md) solves
@@ -541,9 +623,111 @@ print(np.round(np.asarray(values[:3]), 4))
     np.testing.assert_allclose(vectors.T @ (masses[:, None] * vectors), np.eye(n), atol=1e-10)
     ```
 
-For a pencil $(A, B)$ with no definiteness, `stx.generalized_schur(A, B)` gives the QZ
-decomposition and `stx.generalized_eigenpairs(A, B)` its eigenvalues
-$\alpha / \beta$ and eigenvectors.
+The full spectrum has first derivatives in both $K$ and $M$, also when $K$ is not
+Hermitian. They are NaN where two eigenvalues are too close to separate.
+
+The metric above is positive definite. With `homogeneous=True` it can be any square
+matrix, also a singular one, and each eigenvalue is a pair $(\alpha, \beta)$ with
+$\beta A v = \alpha B v$, so that $\lambda = \alpha / \beta$. An infinite eigenvalue is
+the finite pair with $\beta = 0$:
+
+```python
+import jax
+import numpy as np
+
+import structax as stx
+
+jax.config.update("jax_enable_x64", True)
+A = stx.dense(np.array([[2.0, 1.0], [0.0, 3.0]]))
+B = stx.dense(np.array([[1.0, 1.0], [0.0, 0.0]]))
+pairs, V = stx.compute(stx.eigenpairs(A, metric=B, homogeneous=True))
+alpha, beta = np.asarray(pairs)
+finite = beta != 0
+print("infinite eigenvalues:", np.sum(~finite))
+print("finite eigenvalues:", np.round((alpha[finite] / beta[finite]).real, 4))
+```
+
+```text
+infinite eigenvalues: 1
+finite eigenvalues: [2.]
+```
+
+The columns of $V$ have unit norm, $\lvert\alpha\rvert = \lVert A v \rVert$ and
+$\lvert\beta\rvert = \lVert B v \rVert$. If $\det(A - \lambda B) = 0$ for every
+$\lambda$, some pair would be $(0, 0)$. The pencil is singular, and the answer is NaN with
+status `UNRESOLVED`. That test is relative to the sizes of $A$ and $B$, so rescaling either
+one does not change it.
+
+`stx.generalized_schur(A, metric=B)` is the QZ decomposition behind these pairs. It runs
+in SciPy on the CPU, through a host callback under JAX and only eagerly in PyTorch. Two
+triangular matrices of one orientation, two diagonal ones and a unitary $B$ do not need
+it. Homogeneous pairs have first derivatives at separated eigenvalues, also at an
+infinite eigenvalue. At a repeated eigenvalue the derivatives are NaN. The Schur factors
+are not unique and have no derivative rules.
+
+## Spectral projectors
+
+[`stx.spectral_projector`](../reference/functions.md#structax.spectral_projector) is the
+orthogonal projector $P$ onto selected eigenspaces of a Hermitian operator. An interval
+$(a, b)$ selects the eigenvalues with $a \le \lambda < b$, and `rank=k` selects the $k$
+largest, or the $k$ smallest with `which="smallest"`. $P$ is an operator, so it composes,
+and its queries share one eigendecomposition. The Hamiltonian below has the eigenvalue 1
+three times. The four lowest states are occupied, and their projector and energy are
+differentiable although those eigenvectors are not unique.
+
+```python
+import jax
+import jax.numpy as jnp
+import numpy as np
+
+import structax as stx
+
+jax.config.update("jax_enable_x64", True)
+rng = np.random.default_rng(6)
+Q, _ = np.linalg.qr(rng.standard_normal((6, 6)))
+H = jnp.asarray((Q * np.array([0.0, 1.0, 1.0, 1.0, 3.0, 5.0])) @ Q.T)
+B = rng.standard_normal((6, 6))
+x = rng.standard_normal(6)
+
+
+def energy(H):
+    H = stx.dense((H + H.T) / 2, stx.hermitian)
+    P = stx.spectral_projector(H, rank=4, which="smallest")
+    return stx.compute(stx.trace(P @ H))
+
+
+P = stx.spectral_projector(stx.dense(H, stx.hermitian), interval=(-1.0, 2.0))
+occupied, count, response = stx.compute(
+    (P @ x, stx.trace(P), (P @ stx.dense(B) @ P) @ x), limits=stx.Limits(max_dense_entries=0)
+)
+gradient = jax.grad(energy)(H)
+print(float(count), np.allclose(gradient, stx.to_dense(P)))
+split = stx.results(stx.spectral_projector(stx.dense(H, stx.hermitian), rank=4) @ x)
+print(split.status_name)
+```
+
+```text
+4.0 True
+UNRESOLVED
+```
+
+The last query asks for the four largest eigenvalues, which would divide the triple
+eigenvalue. No such projector is determined by $H$, so its value and derivatives are
+NaN. The same happens when an eigenvalue coincides with a finite endpoint of an interval.
+
+??? success "Checked against the dense projector"
+
+    ```python
+    V = Q[:, :4]
+    np.testing.assert_allclose(occupied, V @ (V.T @ x), atol=1e-12)
+    np.testing.assert_allclose(response, V @ (V.T @ B @ V) @ (V.T @ x), atol=1e-12)
+    ```
+
+With `method=stx.LOBPCG()` or `method=stx.Arnoldi()`, the projector onto $k$ extreme
+eigenspaces needs only products with the operator. Pass a starting block with more than
+$k$ columns and `separation`, a number that at most $k$ eigenvalues exceed. The
+[functions reference](../reference/functions.md#spectral-subspaces) states what each
+route establishes.
 
 ## Exponential integrators
 
@@ -593,17 +777,20 @@ diagnostics instead of the bare array; see
 |---|---|
 | `inv(A) @ b`, `solve(A, b)`, `lstsq(A, b)` | $A^{-1} b$; minimum-norm least squares $A^{+} b$ |
 | `compatible_solve(A, b, kernel=N)` | The solution of $A x = b$ with $N^{\mathsf H} x = 0$, for Hermitian $A$ with kernel basis $N$ |
+| `constrained_solve(A, b, constraints=C, values=d)` | The $x$ with $C x = d$ that solves $A x = b$ up to a force $C^{\mathsf H} \lambda$, for Hermitian $A$ |
 | `logdet(A)`, `logabsdet(A)`, `slogdet(A)` | $\log\det A$; $\log\lvert\det A\rvert$; phase and $\log\lvert\det A\rvert$ |
 | `log_pdet(B, rank=r)` | The log pseudo-determinant of $B B^{\mathsf H}$ for a factor $B$ of exact rank $r$ |
+| `restricted_logdet(A, constraints=C)` | $\log\det(Z^{\mathsf H} A Z)$ for an orthonormal basis $Z$ of $\ker C$ |
 | `diagonal(A)`, `trace(A)` | Diagonal and trace of any expression, such as `diagonal(inv(K))` |
 | `dense_entries(A)`, `entries(A, rows, cols)` | All entries of $A$, within the plan's limits; selected entries |
 | `quadratic_form(A, b)` | $b^{\mathsf H} A b$, such as `quadratic_form(inv(K), y)` |
 | `norm(A, ord)`, `cond(A, ord=2)`, `rcond(A)` | Frobenius or spectral norm; condition number, in the 2-norm by default |
 | `inertia(A)` | Numbers of positive, negative and zero eigenvalues of Hermitian $A$ |
 | `sqrt_factor(A)`, `sample(A, key, num_samples=None)` | A square $S$ with $A = S S^{\mathsf H}$; draws $S z$ from $\mathcal N(0, A)$ |
-| `eigvals(A)`, `eigenpairs(A, k=None, metric=None)` | Eigenvalues; eigenvalues and eigenvectors, orthonormal in `metric` when given |
+| `eigvals(A, k=None, metric=None)`, `eigenpairs(A, k=None, metric=None)` | Eigenvalues; eigenvalues and eigenvectors, with unit norm in `metric` when given |
+| `eigvals(A, metric=B, homogeneous=True)`, `eigenpairs(A, metric=B, homogeneous=True)` | The pairs $(\alpha, \beta)$ with $\beta A v = \alpha B v$ for any square $B$, including infinite eigenvalues |
 | `svdvals(A)`, `singular_triplets(A, k=None, left_metric=M, right_metric=N)` | Singular values; a thin SVD $(U, \sigma, V)$ with $U^{\mathsf H} M U = V^{\mathsf H} N V = I$ |
-| `generalized_schur(A, B)`, `generalized_eigenpairs(A, B)` | The QZ decomposition of the pencil $(A, B)$; its eigenvalues $\alpha / \beta$ and eigenvectors |
+| `generalized_schur(A, metric=B)` | The QZ decomposition of the pencil $(A, B)$ |
 | `principal_angles(U, V)` | The angles between the ranges of two orthonormal bases |
 | `krylov_projection(A, b, method=...)` | $Q$, $H$ and $r$ with $A Q = Q H + r e_k^{\mathsf H}$, from Arnoldi or Lanczos |
 | `shifted_solves(A, b, shifts, method=...)` | $(A + \sigma_i I)^{-1} b$ for several shifts, from one Krylov space |
@@ -633,8 +820,8 @@ probe estimator reports its sampling error as `diagnostics.standard_error`.
 | `GMRES` | `solve` with any invertible operator | [Saad and Schultz, 1986](https://doi.org/10.1137/0907058) |
 | `LSMR` | `lstsq` | [Fong and Saunders, 2011](https://doi.org/10.1137/10079687X) |
 | `Lanczos` | `eigvals`, `svdvals`, `eigenpairs`, `krylov_projection` | [Lanczos, 1950](https://doi.org/10.6028/jres.045.026) |
-| `Arnoldi` | `eigenpairs`, `krylov_projection` | |
-| `LOBPCG` | `eigvals`, `eigenpairs` | [Knyazev, 2001](https://doi.org/10.1137/S1064827500366124) |
+| `Arnoldi` | `eigenpairs`, `krylov_projection`, `spectral_projector` | |
+| `LOBPCG` | `eigvals`, `eigenpairs`, `spectral_projector` | [Knyazev, 2001](https://doi.org/10.1137/S1064827500366124) |
 | `LanczosFunction`, `ArnoldiFunction` | Matrix-function actions $f(A)\,b$, Hermitian and general | |
 | `RationalKrylov` | `rational_action`, with every pole in one space | [Ruhe, 1984](https://doi.org/10.1016/0024-3795(84)90221-0) |
 | `ADI` | Sylvester and Lyapunov solves on Kronecker sums | [Peaceman and Rachford, 1955](https://doi.org/10.1137/0103003) |
@@ -864,7 +1051,7 @@ promise to any expression.
 | Banded and displacement | `banded(bands, offsets)`, `toeplitz(c, row=)`, `circulant(c)`, `hankel(c, row=)`, `tridiagonal_toeplitz(n, d, off)`, `reflective_tridiagonal(n, d, off)`; in `stx.structures`: `block_banded`, `block_tridiagonal`, `block_bidiagonal`, `block_toeplitz`, `bttb`, `bccb`, `cauchy_like` |
 | Transforms and stencils | `dft(n)`, `dst(n)`, `dct(n)`, `wavelet(n)`, `symplectic_form(m)`; the size builders `reversal(n)`, `cyclic_shift(n, k)`, `zero_padding(n, before, after)`, `finite_difference(n)`, `prefix_sum(n)` |
 | Composites | `A + B`, `A @ B`, `c * A`, `A.H`, `A.T`, `A[rows, cols]`, `kron(A, B, ...)`, `kron_sum(A, B, ...)`, `block([[A, B], [C, D]])`, `block_diag(A, B)`, `mapped_direct_sum(f, *arrays)`, `multi_dot([A, B, C])`, `rowwise_kron(L, R)` |
-| Functions | `inv`, `pinv`, `null_space`, `orth_complement`, `polar`, `expm`, `logm`, `sqrtm`, `inv_sqrtm`, `fractional_matrix_power`, `sinm`, `cosm`, `sinhm`, `coshm`, `tanhm`, `matrix_function`, `singular_value_function` |
+| Functions | `inv`, `pinv`, `null_space`, `orth_complement`, `polar`, `expm`, `logm`, `sqrtm`, `inv_sqrtm`, `fractional_matrix_power`, `sinm`, `cosm`, `sinhm`, `coshm`, `tanhm`, `matrix_function`, `singular_value_function`, `spectral_projector` |
 | Tensors | `einsum`, `as_operator`, `partial_trace`, `axis_permutation`, `cp_unfold`, `tucker_unfold`; see [Tensors and networks](tensors-and-networks.md) |
 | Sparse, hierarchical, state space | `stx.sparsity.static_sparse`, `stx.structures.hodlr`, `stx.structures.hss`, `stx.structures.tensor_train`, `stx.state_space.causal_state_space`, `stx.state_space.lti_state_space` |
 | Matrix-free | `linear(f, shape, dtype)`, `jacobian(f, x)`, `hessian(f, x)`, `stx.structures.tiled_kernel(k, X, Y)`, `stx.structures.convolution(kernel, input_shape)`, `stx.randomized.sparse_sketch(shape, key=)` |

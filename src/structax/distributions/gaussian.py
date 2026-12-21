@@ -10,12 +10,12 @@ from typing import Any, Literal, Self, cast
 import numpy as np
 
 from .. import kernels
-from .._domain import sample_key, stop_gradient
+from .._domain import guard_derivatives, sample_key, stop_gradient
 from ..api import factor
 from ..api import results as execute_results
 from ..api.defaults import default_rules
 from ..api.domain_functions import domain_function, validate_errors
-from ..backends import register_kinds
+from ..backends import array_dtype, register_kinds
 from ..fields import PyTreeNode, array_leaves, static
 from ..functions.matrix_functions import fractional_matrix_power, sqrtm
 from ..limits import Limits
@@ -78,6 +78,12 @@ from ._common import (
 from ._support import AffineSupport
 
 _STOCHASTIC = (SLQ, Hutchinson, HutchPP, XTrace, XDiag)
+
+
+def _connect(value, ok, *trees):
+    """Give a value NaN derivatives with respect to every floating array of `trees` unless ok."""
+    sources = tuple(a for a in array_leaves(trees) if array_dtype(a).kind in "fc")
+    return guard_derivatives(value, ok, sources)
 
 
 def _checked_stored(operator, evaluate, *, semidefinite=False):
@@ -431,17 +437,44 @@ class Gaussian(PyTreeNode):
         parameter = self._parameter_result()
         if self._form == "canonical":
             answer = self._compute(self._mean_query(parameter))
-            return _result(answer.value, answer, parameter)
+            return self._connected(_result(answer.value, answer, parameter))
         status = parameter.status
         for operator in operators_in(self.operator):
             for code in operator.stored_statuses:
                 status = kernels.maximum(status, _worst(code))
-        return _result(
-            parameter.value,
-            parameter,
-            status=status,
-            nan_derivatives=self._support is not None,
+        return self._connected(
+            _result(
+                parameter.value,
+                parameter,
+                status=status,
+                nan_derivatives=self._support is not None,
+            )
         )
+
+    def _connected(self, answer: Result, *inputs) -> Result:
+        """Connect an answer that a stored status fails to every array of the law.
+
+        A plan masks the answer of a failed operator after computing it, which leaves a
+        zero derivative that reads as a stationary point. The connection gives the answer
+        NaN derivatives instead, also with respect to `inputs` such as the events of a
+        density. A stored status fails every channel together, as does a parameter status
+        shared by all channels. A dense precision state keeps its status only there.
+        """
+        if self._support is not None:
+            return answer
+        codes = [
+            _worst(code) for part in operators_in(self.operator) for code in part.stored_statuses
+        ]
+        if isinstance(self._parameter, Result) and not getattr(self._parameter.status, "shape", ()):
+            codes.append(self._parameter.status)
+        if not codes:
+            return answer
+        status = codes[0]
+        for code in codes[1:]:
+            status = kernels.maximum(status, code)
+        ok = status == int(Status.OK)
+        value = _connect(answer.value, ok, self.operator, self._parameter, inputs)
+        return replace(answer, value=value)
 
     @domain_function
     def variance(self, *, key=None) -> Result[Any]:
@@ -460,12 +493,14 @@ class Gaussian(PyTreeNode):
         # The covariance belongs to all channels of the mean. A status for each channel must
         # not be read as one for each coordinate, even when there are equally many.
         parts = (_collapsed(self._parameter),) if isinstance(self._parameter, Result) else ()
-        return _result(
-            kernels.real(answer.value),
-            answer,
-            *parts,
-            status=status,
-            nan_derivatives=self._support is not None,
+        return self._connected(
+            _result(
+                kernels.real(answer.value),
+                answer,
+                *parts,
+                status=status,
+                nan_derivatives=self._support is not None,
+            )
         )
 
     @domain_function
@@ -620,8 +655,9 @@ class Gaussian(PyTreeNode):
             quadratic + magnitude + self.rank * log(pi if complex_ else 2 * pi)
         )
         scale = 1 if complex_ else 0.5
-        return _density_result(
-            value, parts, batch, scale, nan_derivatives=self._support is not None
+        return self._connected(
+            _density_result(value, parts, batch, scale, nan_derivatives=self._support is not None),
+            x,
         )
 
     @domain_function
@@ -649,7 +685,7 @@ class Gaussian(PyTreeNode):
             The draws.
         """
         mean, draw, parts = self._sample(key, num_samples, method)
-        return self._sample_result(mean, draw, parts, num_samples)
+        return self._connected(self._sample_result(mean, draw, parts, num_samples))
 
     def _checked_prior(self):
         if self._support is None:
@@ -701,11 +737,20 @@ class Gaussian(PyTreeNode):
             if self._form == "canonical"
             else self._compute(apply(self._precision, parameter.value))
         )
-        linear = _result(linear.value, parameter, linear, status=kernels.max(precision.status))
+        linear = _result(
+            linear.value,
+            parameter,
+            linear,
+            status=kernels.max(precision.status),
+            nan_derivatives=True,
+        )
+        status = kernels.max(linear.status)
+        # The plan masked the entries of a failed precision, so connect them to its law.
+        matrix = _connect(precision.value, status == int(Status.OK), self.operator, self._parameter)
         return _replace(
             self,
-            operator=dense(precision.value, positive_definite),
-            _parameter=Result(linear.value, kernels.max(linear.status), _EMPTY_DIAGNOSTICS),
+            operator=dense(matrix, positive_definite),
+            _parameter=Result(linear.value, status, _EMPTY_DIAGNOSTICS),
             _form="canonical",
         )
 
@@ -783,7 +828,8 @@ class Gaussian(PyTreeNode):
         answer = _result(draw.value, *collapsed, status=status)
         final = _result(shifted + value, status=kernels.max(answer.status))
         placed = _place_events(final.value, self.event_axis)
-        return Result(placed, final.status, answer.diagnostics)
+        # The value is already masked. Masking it again with a where would zero its derivative.
+        return Result(placed, final.status, answer.diagnostics, _masked=True)
 
     def condition(
         self,

@@ -125,11 +125,17 @@ solve(K, y)
       apply_kron  (the eigenvectors of K)
         apply_leaf  (the common basis of K.terms[0].factors[1] and K.terms[0].factors[0])
       solve_diagonal  (the eigenvalues of K)
+    eigvals_from_eigen  (K.terms[0].factors[0])
+      diagonalize_tridiagonal_toeplitz  (K.terms[0].factors[0])  [shared]
+      diagonal_stored  (the diagonal factor of K.terms[0].factors[0])
 logdet(K)
   through_a_form  (K)
     separate_eigen_axes  (K)  [shared]
     logdet_congruent  (K)
       logabsdet_unitary  (the eigenvectors of K)
+    eigvals_from_eigen  (K.terms[0].factors[0])
+      diagonalize_tridiagonal_toeplitz  (K.terms[0].factors[0])  [shared]
+      diagonal_stored  (the diagonal factor of K.terms[0].factors[0])
 (('K', positive_definite),)
 ```
 

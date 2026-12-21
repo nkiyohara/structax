@@ -23,7 +23,16 @@ from jax.experimental import io_callback
 from ..errors import Unsupported
 from . import jax_registration
 from .array_api import ArrayAPIBackend
-from .base import Backend, component_abs, inexact_routine, is_torch_array, sum_squares
+from .base import (
+    Backend,
+    any_subnormal,
+    complex_parts,
+    component_abs,
+    inexact_routine,
+    is_torch_array,
+    is_zero,
+    sum_squares,
+)
 from .jax_linear import linear
 from .jax_loops import checkpointed_repeat, conjugate_gradient, map_slices
 from .jax_parallel import banded_substitution
@@ -31,7 +40,7 @@ from .krylov import Krylov
 from .registration import initialize_kernels
 from .sketches import leave_one_out
 from .structured import Recurrences
-from .table import Capability, array_capability
+from .table import HOST_PENCILS, Capability, array_capability
 
 
 def physical_dtype(dtype):
@@ -46,10 +55,98 @@ _floating = partial(
 )
 
 
+# XLA 0.12.1 reorders the entries of a transposed constant when it folds their bits, after
+# an elementwise operation such as abs or real. A vector has one layout, so the kernels that
+# read bits take vectors.
+def _frexp(x):
+    mantissa, exponent = jnp.frexp(x.reshape(-1))
+    return mantissa.reshape(x.shape), exponent.reshape(x.shape)
+
+
+@jax.custom_jvp
+def _scale_by_powers(flat, powers):
+    if flat.dtype.kind == "c":
+        return jax.lax.complex(jnp.ldexp(flat.real, powers), jnp.ldexp(flat.imag, powers))
+    return jnp.ldexp(flat, powers)
+
+
+@_scale_by_powers.defjvp
+def _scale_by_powers_jvp(primals, tangents):
+    """Scale the tangent by 2ⁿ with up to three normal powers of two.
+
+    JAX 0.10 differentiates jnp.ldexp through its own value, which passes zeros through
+    unscaled, so its transpose is wrong wherever the cotangent meets a zero. Each factor
+    is a normal power of two written from its exponent bits, so a zero tangent or
+    cotangent stays zero for every n. The barrier keeps XLA from multiplying the factors
+    together first, which can overflow to infinity and give 0 · ∞. An exponent within
+    the normal range takes one exact factor. Three factors move any finite number past
+    the whole range, as ldexp does. The parts of a complex tangent scale apart: JAX 0.10
+    multiplies it by a real factor as by a complex one, which gives ∞ · 0 in the
+    imaginary part once the real part overflows.
+    """
+    flat, powers = primals
+    change = tangents[0]
+    real = flat.real.dtype
+    info = jnp.finfo(real)
+    bits = jnp.dtype(f"int{info.bits}")
+    factors = []
+    for _ in range(3):
+        part = jnp.clip(powers, info.minexp, info.maxexp - 1)
+        biased = (part.astype(bits) + (info.maxexp - 1)) << info.nmant
+        factors.append(jax.lax.bitcast_convert_type(biased, real))
+        powers = powers - part
+    parts = (change.real, change.imag) if change.dtype.kind == "c" else (change,)
+    for factor in jax.lax.optimization_barrier(factors):
+        parts = tuple(x * factor for x in parts)
+    change = jax.lax.complex(*parts) if len(parts) == 2 else parts[0]
+    return _scale_by_powers(*primals), change
+
+
+def _exponents(exponent):
+    """Signed 32-bit exponents. Those beyond ±2¹² move every finite number past the range
+    of its dtype, so they saturate there, in their own dtype, without wrapping."""
+    exponent = jnp.asarray(exponent)
+    info, bound = jnp.iinfo(exponent.dtype), 1 << 12
+    if info.max > bound:
+        exponent = jnp.minimum(exponent, bound)
+    if info.min < -bound:
+        exponent = jnp.maximum(exponent, -bound)
+    return exponent.astype(jnp.int32)
+
+
 def _ldexp(x, exponent):
-    if x.dtype.kind == "c":
-        return jax.lax.complex(jnp.ldexp(x.real, exponent), jnp.ldexp(x.imag, exponent))
-    return jnp.ldexp(x, exponent)
+    x, exponent = jnp.broadcast_arrays(x, _exponents(exponent))
+    return _scale_by_powers(x.reshape(-1), exponent.reshape(-1)).reshape(x.shape)
+
+
+def _complex(real, imag):
+    return jax.lax.complex(*jnp.broadcast_arrays(*complex_parts(jnp, real, imag)))
+
+
+def _bits(x):
+    return jax.lax.bitcast_convert_type(x, f"uint{8 * x.dtype.itemsize}")
+
+
+def _is_zero(x):
+    """Whether each real entry is stored as zero. LLVM may turn a test for zero bits into a
+    comparison with zero, which holds for a flushed subnormal number, but it keeps a test for
+    a range of integers."""
+    if x.dtype.kind != "f":
+        return is_zero(jnp, _bits, x)
+    bits = _bits(x)
+    unsigned = bits.dtype.type
+    normal = int(np.asarray(np.finfo(x.dtype).tiny).view(bits.dtype))
+    subnormal = (bits << unsigned(1)) - unsigned(1) < unsigned(2 * normal - 1)
+    return (x == 0) & ~subnormal
+
+
+def _constant(like=None, *, value, dtype):
+    """A literal that XLA does not combine with other literals. In JAX 0.10 it replaces
+    a (b x) by (a b) x, where a b can underflow, and (x + a) − a by x."""
+    literal = jnp.asarray(value, dtype=dtype, device=getattr(like, "device", None))
+    if literal.ndim or literal.dtype.kind not in "fc" or value in (-1, 0, 1):
+        return literal
+    return jax.lax.optimization_barrier(literal)
 
 
 def _pivots_to_permutation(pivots):
@@ -500,6 +597,18 @@ class JAX(Backend):
     def native_capability(name):
         if name == "_semiseparable_associative_scan":
             return Capability("primitive", True, True, None, None)
+        if name in HOST_PENCILS:
+            # A pure callback moves its operands to the host and its results back.
+            return Capability(
+                "callback",
+                True,
+                True,
+                True,
+                None,
+                frozenset({"cpu"}),
+                False,
+                frozenset({("compiled", "batched")}),
+            )
         capability = array_capability(name)
         if name == "sum" or (capability.batched and capability.differentiated):
             return replace(
@@ -661,9 +770,12 @@ class JAX(Backend):
         "div": _floating(jnp.true_divide),
         "neg": jnp.negative,
         "conj": jnp.conj,
-        "frexp": _floating(jnp.frexp),
+        "frexp": _floating(_frexp),
         "ldexp": _floating(_ldexp, positions=(0,)),
+        "complex": _floating(_complex),
         "component_abs": _floating(partial(component_abs, jnp)),
+        "is_zero": _is_zero,
+        "any_subnormal": partial(any_subnormal, jnp, _bits),
         "sum_squares": _floating(partial(sum_squares, jnp)),
         "abs": _floating(jnp.abs),
         "imag": jnp.imag,
@@ -718,9 +830,7 @@ class JAX(Backend):
         "inverse_permutation": _inverse_permutation,
         "permutation_sign": _permutation_sign,
         "getitem": _getitem,
-        "constant": lambda like=None, *, value, dtype: jnp.asarray(
-            value, dtype=dtype, device=getattr(like, "device", None)
-        ),
+        "constant": _constant,
         "zeros": partial(_full, 0),
         "ones": partial(_full, 1),
         "random_key": jax.random.key,
@@ -730,6 +840,7 @@ class JAX(Backend):
         "rademacher": lambda key, *, shape, dtype: jax.random.rademacher(
             key, tuple(map(int, shape)), dtype
         ),
+        "fold_in": lambda key, *, tag: jax.random.fold_in(key, tag),
         "split_key": lambda key, *, count: tuple(jax.random.split(key, count)),
         "eye": lambda like=None, *, n, dtype: jnp.eye(
             int(n),

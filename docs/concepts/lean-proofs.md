@@ -1,8 +1,8 @@
 # Lean proofs
 
-The six automatic preconditioner proposals of the default rule set are numerical
-heuristics. The other 956 default rules cite [Lean 4](https://lean-lang.org) theorems.
-Of these, 948 cite one of the 793 theorems in the Structax library under `lean/`, and
+The seven automatic preconditioner proposals of the default rule set are numerical
+heuristics. The other 1063 default rules cite [Lean 4](https://lean-lang.org) theorems.
+Of these, 1055 cite one of the 843 theorems in the Structax library under `lean/`, and
 8 cite a lemma of Mathlib directly. The library is built on Mathlib and covers real and
 complex matrices. It contains no `sorry` or `admit` and declares no axioms of its own,
 so its proofs rest only on the standard axioms that Mathlib uses. CI builds the library
@@ -302,7 +302,7 @@ print(len(lean.theorems()))
 ```
 
 ```text
-793
+843
 ```
 
 ### Theorems cited by a plan
@@ -341,7 +341,7 @@ logabsdet_leaf     Structax.Closure.logabsdet_leaf
 
 | Question | Evidence | Scope |
 |---|---|---|
-| Does a reference resolve? | 956 of 962 registered rules cite a declaration | A name check only. Source comments never enter this count. |
+| Does a reference resolve? | 1063 of 1070 registered rules cite a declaration | A name check only. Source comments never enter this count. |
 | Does a theorem prove the specific rule under its advertised premises? | Review the statement and premises for that rule | No verified library-wide count is available. |
 | Is a selected step linked to an expression? | `proof.validations` and `proof.unvalidated` | The exporter records instantiated rewrites and remaining gaps. Compile the emitted goals to check them. |
 | How many outputs have complete exported certificates? | `proof.coverage.certified_roots` out of `proof.coverage.roots` | This plan and derivative mode only. Compilation and execution checks are separate. |
@@ -364,6 +364,16 @@ Two further rules reshape between the tensor and matrix coordinates.
 trip. The exporter classifies this as a coordinate definition. A recurrence
 identity such as `Structax.RandNLA.ic0_entry` alone cannot establish the accuracy
 of incomplete Cholesky.
+
+The theorems in `Structax.MatrixPencils` cover the spectrum of a pencil $(A, B)$ with a
+general $B$. `singular_pencil` proves that some triangular pair
+$(S_{ii}, T_{ii})$ is $(0, 0)$ exactly when every $c S - d T$ is singular. So one
+nonsingular member shows that every eigenvalue is a valid pair, and
+`homogeneous_eigenpairs` then gives each pair a nonzero eigenvector, also when
+$T_{ii} = 0$. `homogeneous_velocity` and `metric_velocity` derive the first derivatives
+from the linearized eigenvalue equations. They assume an exact decomposition. Whether a
+computed $c S - d T$ is far enough from singular, and whether two computed eigenvalues are
+separated, are floating-point tests that no theorem covers.
 
 ## Exact agreement of a frozen program
 
@@ -687,6 +697,14 @@ between the casts and, for a solve, that every answer reads the checks of the fa
 it depends on. These are three theorems, `casts_accepted`, `arithmetic_accepted` and
 `gates_accepted`, so a rejected program names the one that failed.
 
+A solve divides by sums of two eigenvalues, one from each axis. It is `UNRESOLVED` if one
+of these sums cancels to the rounding of its terms, or, for a pencil that is not
+definite, if one of its rows does. The second check multiplies each factor by three
+vectors. Lean reads the first check together with the test for a zero divisor, and the
+second together with the residual. Before Lean runs, the exporter matches both checks
+exactly and requires that every guard and status that reads one check of a pair also
+reads the other.
+
 `Structax.IR.KroneckerPencil.Action.sound` and
 `Structax.IR.KroneckerPencil.Solve.sound` relate the accepted program to the original
 pencil. The generated source states that relation a second time with Mathlib's
@@ -696,7 +714,7 @@ fails.
 
 The plan forms no array of the size of the pencil when `max_dense_entries` is below
 it. With axes of 2 and 3 rows and two right-hand sides, the solve factors one matrix
-for each axis and its largest array has 12 entries, where the pencil has 36. When both
+for each axis and its largest array has 18 entries, where the pencil has 36. When both
 axes have the same pair of factors, one factorization serves both. The
 [evidence file](#evidence-for-each-output-and-path) records the size of the proof
 source, the instructions, the factorizations and substitutions, and the largest array
@@ -704,9 +722,9 @@ of each case. It records no times, so that a second run can be compared with it.
 
 | Case | Factorizations, substitutions | Largest array | Pencil | Ordinary call | Checked call |
 |---|---|---|---|---|---|
-| Product, 2 × 3 and 4 × 5 factors | 0, 0 | 30 | 120 | 0.3 ms | 1.2 ms |
-| Solve, axes of 2 and 3 rows | 2, 4 | 12 | 36 | 2.9 ms | 9.0 ms |
-| Solve, two axes of 3 rows with the same factors | 1, 3 | 18 | 81 | 1.7 ms | 5.2 ms |
+| Product, 2 × 3 and 4 × 5 factors | 0, 0 | 30 | 120 | 0.3 ms | 1.1 ms |
+| Solve, axes of 2 and 3 rows | 2, 4 | 18 | 36 | 2.7 ms | 8.4 ms |
+| Solve, two axes of 3 rows with the same factors | 1, 3 | 27 | 81 | 2.0 ms | 6.3 ms |
 
 The times are medians of 300 calls on one Slurm CPU node, with two right-hand sides.
 Lean accepted each program once, before these calls. That took 12 to 17 seconds with

@@ -1,9 +1,12 @@
 """Direct reductions for banded operators."""
 
+from math import log
 from typing import Any
 
+import numpy as np
+
 from ... import kernels
-from ...checks import resolved
+from ...checks import pivot_tolerance, resolved
 from ...ir import ask, guard, require, verify_promise
 from ...kernels import structured as structured_kernels
 from ...operators import (
@@ -25,9 +28,12 @@ from ...queries import (
     diagonal,
     logabsdet,
     slogdet,
+    working_precision,
 )
 from ...rules import forms as factored_forms
 from ...rules.core import factorization, reduction
+from .pivoted import inverse_band_rows, inverse_norm
+from .substitution import scaled_band_solve
 
 Array = Any
 
@@ -80,13 +86,20 @@ def banded_cholesky(a: Banded) -> Operator:
 )
 def banded_lu(a: Banded) -> Operator:
     """A banded matrix as its pivoted LU factorization, of bandwidth lower + upper above
-    the diagonal."""
+    the diagonal. A band with small entries is first scaled up by a power of two, which is
+    exact, since a product of them could underflow in U. A large band keeps its scale,
+    where a smaller one could only lose entries."""
     lower, upper = max(0, -min(a.offsets)), max(0, max(a.offsets))
     packed = _pack(a, lower, upper)
+    largest = kernels.max(kernels.abs(packed))
+    _, exponent = kernels.frexp(largest)
+    exponent = kernels.where(kernels.lt(exponent, 0), exponent, 0)
+    packed, largest = (kernels.ldexp(x, -exponent) for x in (packed, largest))
     factors, pivots = structured_kernels.banded_lu(packed, lower=lower, upper=upper)
     pivot = factors[lower + upper]
-    valid = require(resolved(pivot, kernels.max(kernels.abs(packed))))
-    return BandedLU(guard(factors, valid), pivots, lower, upper, orientation=a.orientation)
+    valid = require(resolved(pivot, largest))
+    factors = guard(factors, valid)
+    return BandedLU(factors, pivots, lower, upper, exponent, orientation=a.orientation)
 
 
 def _banded_triangle(a: Inverse) -> bool:
@@ -120,15 +133,42 @@ def _inverse_of_banded_lu(a: Inverse) -> bool:
     return isinstance(a.operand, BandedLU)
 
 
+def solve_saved(f, vector, exponent=0):
+    """A⁻¹ b for the columns b = `vector` · 2^`exponent` and the pivoted factors `f` of A."""
+    columns = vector if len(vector.shape) == 2 else vector[:, None]
+
+    def integer(x):
+        # A literal would take the precision of the other operands.
+        return kernels.constant(vector, value=x, dtype=np.int32) if isinstance(x, int) else x
+
+    value = scaled_band_solve(
+        f.factors,
+        f.pivots,
+        integer(f.exponent),
+        columns,
+        integer(exponent),
+        lower=f.lower,
+        upper=f.upper,
+        orientation=f.orientation,
+    )
+    return kernels.reshape(value, shape=vector.shape)
+
+
 @reduction(
     Apply, batchable=True, where=_inverse_of_banded_lu, proof="Structax.Structured.banded_lu_solve"
 )
 def solve_banded_lu(a: Inverse, vector: Array) -> Array:
     """A⁻¹ x from the pivoted banded LU factorization of A, in its orientation."""
-    f = a.operand
-    return structured_kernels.banded_lu_solve(
-        f.factors, f.pivots, vector, lower=f.lower, upper=f.upper, orientation=f.orientation
-    )
+    f: Any = a.operand
+    return solve_saved(f, kernels.astype(vector, dtype=working_precision(f, vector)))
+
+
+def _scaled_back(a, magnitude):
+    """Add log |det| of the common scale 2^exponent of the factors."""
+    exponent = a.exponent
+    if not isinstance(exponent, int):
+        exponent = kernels.astype(exponent, dtype=magnitude.dtype)
+    return magnitude + exponent * (int(a.shape[0]) * log(2))
 
 
 @reduction(SLogDet, proof="Structax.Structured.pivoted_banded_lu_det")
@@ -140,13 +180,14 @@ def slogdet_banded_lu(a: BandedLU) -> tuple[Array, Array]:
         phase = kernels.conj(phase)
     swaps = kernels.ne(kernels.arange(n=a.shape[0]), a.pivots)
     parity = kernels.prod(kernels.where(swaps, -1, 1))
-    return phase * kernels.astype(parity, dtype=phase.dtype), magnitude
+    phase = phase * kernels.astype(parity, dtype=phase.dtype)
+    return phase, _scaled_back(a, magnitude)
 
 
 @reduction(LogAbsDet, proof="Structax.Structured.banded_lu_det")
 def logabsdet_banded_lu(a: BandedLU) -> Array:
     """log |det A| is the sum of the logs of the magnitudes of the diagonal of U."""
-    return ask(logabsdet(diag(a.factors[a.lower + a.upper])))
+    return _scaled_back(a, ask(logabsdet(diag(a.factors[a.lower + a.upper]))))
 
 
 @reduction(SLogDet, where=_one_sided, proof="Structax.Structured.banded_triangular_det")
@@ -197,6 +238,54 @@ def selected_inversion(query: DiagonalEntries) -> Array:
     return guard(kernels.astype(values, dtype=a.dtype), valid)
 
 
+def stored_offset(a, offset):
+    """The diagonal of the stored matrix that an oriented diagonal reads."""
+    return -offset if a.orientation in ("transpose", "adjoint") else offset
+
+
+def inverted_banded_lu(query):
+    """The pivoted factor of A in a query of A⁻¹, when the diagonal it reads is in the band."""
+    inverse = query.operator
+    if not isinstance(inverse, Inverse) or not isinstance(inverse.operand, BandedLU):
+        return None
+    a = inverse.operand
+    offset = stored_offset(a, getattr(query, "offset", 0))
+    return a if int(a.shape[0]) > 0 and -a.upper <= offset <= a.lower else None
+
+
+def _inverse_is_resolved(a):
+    """Whether A is away from a singular matrix by more than the rounding of its factors.
+
+    Small pivots miss an ill-conditioned matrix whose growth is spread over many steps,
+    and so can the image of any chosen vector. An upper bound on ‖A⁻¹‖ is compared with
+    the backward error of a band factorization relative to its largest pivot row entry.
+    """
+    width = 2 * a.lower + a.upper + 1
+    scale = kernels.max(kernels.abs(a.factors[: a.lower + a.upper + 1]))
+    return inverse_norm(a, scale) * pivot_tolerance(width, scale.dtype) < 1
+
+
+@reduction(
+    Query,
+    where=lambda q: inverted_banded_lu(q) is not None,
+    proof="Structax.BandedTensorTrain.pivoted_takahashi",
+    reference="A. M. Erisman and W. F. Tinney, Communications of the ACM 18 (1975)",
+)
+def diagonal_inverse_banded_lu(query: DiagonalEntries) -> Array:
+    """diag(A⁻¹) for a general band A = P₁L₁ ⋯ PₙLₙ U, by Takahashi's recurrence through
+    the row swaps, in O(n w²). Only the entries of A⁻¹ on the transposed band are formed,
+    which gives every diagonal there. A numerically singular A is `UNRESOLVED`."""
+    a = inverted_banded_lu(query)
+    (entries,) = inverse_band_rows(a)
+    offset = stored_offset(a, query.offset)
+    n = int(a.shape[0])
+    values = entries[max(offset, 0) : n + min(offset, 0), a.lower - offset]
+    if a.orientation in ("conjugate", "adjoint"):
+        values = kernels.conj(values)
+    valid = kernels.all(kernels.isfinite(values)) & _inverse_is_resolved(a)
+    return guard(values, require(valid))
+
+
 RULES = (
     banded_cholesky,
     banded_lu,
@@ -207,4 +296,5 @@ RULES = (
     slogdet_banded_triangular,
     logabsdet_banded_triangular,
     selected_inversion,
+    diagonal_inverse_banded_lu,
 )

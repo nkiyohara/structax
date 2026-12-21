@@ -424,6 +424,7 @@ def test_kernel_kinds_identify_factorizations_and_iterations():
         "gauss_quadrature": "factorization",
         "banded_cholesky": "factorization",
         "banded_lu": "factorization",
+        "block_circulant_cholesky": "factorization",
         "block_cyclic_solve": "factorization",
         "block_cyclic_slogdet": "factorization",
         "block_cyclic_selected": "factorization",
@@ -622,6 +623,336 @@ def test_binary_scaling_records_an_integer_exponent_and_broadcasts(backend):
     np.testing.assert_array_equal(_reference_array(same.value), data)
     np.testing.assert_array_equal(_reference_array(scaled.value), 4 * data)
     np.testing.assert_array_equal(_reference_array(result), np.ldexp(data, columns))
+
+
+@pytest.mark.parametrize(
+    "backend", ["jax", "numpy", pytest.param("torch", marks=pytest.mark.torch)]
+)
+@pytest.mark.parametrize("dtype", [np.float32, np.float64, np.complex64, np.complex128])
+def test_binary_scaling_beyond_the_largest_exponent(backend, dtype):
+    # These powers of two leave the range of the dtype, but the results do not.
+    largest = np.finfo(dtype).maxexp
+    start = np.array([0, 3 - largest, 3 - largest, largest - 1, largest - 1], dtype=np.int32)
+    end = np.array([0, largest // 3, largest - 1, -largest // 3, 3 - largest], dtype=np.int32)
+    powers = end - start
+    ones = np.ldexp(np.ones(5, np.finfo(dtype).dtype), start)
+    data = (ones * (1 - 0.5j) if np.issubdtype(dtype, np.complexfloating) else ones).astype(dtype)
+    arrays = [x if backend == "numpy" else _array_on(backend, x) for x in (data, powers)]
+    with stx.use_backend(backend):
+        result = _reference_array(k.ldexp(*arrays))
+    for part in (np.real, np.imag):
+        np.testing.assert_array_equal(part(result), np.ldexp(part(data), powers))
+
+
+@pytest.mark.parametrize("dtype", [np.float32, np.float64, np.complex64, np.complex128])
+def test_binary_scaling_differentiates_at_zero(dtype):
+    # JAX 0.10 passes a zero through jnp.ldexp unscaled, also in its derivative.
+    largest = np.finfo(dtype).maxexp
+    powers = jnp.asarray([3, -3, 0, largest - 1, 3 - largest], dtype=jnp.int32)
+    data = jnp.asarray([0, 0, 0, 0, 1], dtype=dtype)
+    scale = np.ldexp(np.ones(5), np.asarray(powers))
+    with jax.enable_x64(), stx.use_backend("jax"):
+        directions = jnp.ones(5, dtype)
+        _, change = jax.jvp(lambda x: k.ldexp(x, powers), (data,), (directions,))
+        (gradient,) = jax.vjp(lambda x: k.ldexp(x, powers), data)[1](directions)
+    for derivative in (change, gradient):
+        np.testing.assert_array_equal(np.asarray(derivative).real, scale)
+
+
+@pytest.mark.parametrize("dtype", [np.float32, np.float64, np.complex64, np.complex128])
+@pytest.mark.parametrize("compiled", [False, True])
+def test_binary_scaling_beyond_the_range_keeps_zero_derivatives(dtype, compiled):
+    # A power of two of 4096 overflows every dtype, but a zero derivative stays zero.
+    data = jnp.asarray([0, 1], dtype=dtype)
+
+    def scaled(power):
+        def entries(x):
+            return k.ldexp(x, jnp.asarray([power, 0], dtype=jnp.int32))
+
+        return jax.jit(entries) if compiled else entries
+
+    def entry(power, i):
+        return lambda x: jnp.real(scaled(power)(x)[i])
+
+    def gradient(f):
+        # A complex input pairs its cotangent with the conjugate of the change.
+        return jax.vjp(f, data)[1](jnp.ones((), np.finfo(dtype).dtype))[0]
+
+    with jax.enable_x64(), stx.use_backend("jax"):
+        for power in (4096, -4096):
+            _, change = jax.jvp(scaled(power), (data,), (jnp.zeros_like(data),))
+            np.testing.assert_array_equal(np.asarray(change), [0, 0])
+            np.testing.assert_array_equal(np.asarray(gradient(entry(power, 1))), [0, 1])
+        np.testing.assert_array_equal(np.asarray(gradient(entry(-4096, 0))), [0, 0])
+
+
+def _exponent_cases(exponent_dtype):
+    """Small, extreme and huge exponents that the integer dtype can hold."""
+    info = np.iinfo(exponent_dtype)
+    cases = [1, 0, -1, 4096, -4096, 2**31, 2**63, int(info.max), int(info.min)]
+    return np.array(sorted({p for p in cases if info.min <= p <= info.max}), exponent_dtype)
+
+
+_INTEGERS = [np.int8, np.int16, np.int32, np.int64, np.uint8, np.uint16, np.uint32, np.uint64]
+
+
+@pytest.mark.parametrize("exponent_dtype", _INTEGERS)
+@pytest.mark.parametrize("dtype", [np.float32, np.float64, np.complex64, np.complex128])
+@pytest.mark.parametrize("compiled", [False, True])
+def test_binary_scaling_differentiates_with_any_integer_exponent(dtype, exponent_dtype, compiled):
+    # A narrow or unsigned exponent must neither wrap nor overflow where the derivative
+    # splits it into powers of two. The derivative in x of ldexp(x, n) is 2ⁿ.
+    exponents = _exponent_cases(exponent_dtype)
+    real = np.finfo(dtype).dtype
+    with np.errstate(over="ignore", under="ignore"):
+        wide = np.ldexp(1.0, np.clip(exponents.astype(np.float64), -1100, 1100).astype(int))
+        expected = wide.astype(real)
+    # XLA may flush a subnormal power, so those are left out.
+    normal = ~((wide > 0) & (wide < np.finfo(real).tiny))
+    with jax.enable_x64(), stx.use_backend("jax"):
+        powers = jnp.asarray(exponents)
+        data = jnp.ones(powers.shape, dtype)
+
+        def scaled(x):
+            return k.ldexp(x, powers)
+
+        run = jax.jit(scaled) if compiled else scaled
+        value, change = jax.jvp(run, (data,), (jnp.ones_like(data),))
+        (gradient,) = jax.vjp(run, data)[1](jnp.ones_like(data))
+    for result in (value, change, gradient):
+        np.testing.assert_array_equal(np.asarray(result).real[normal], expected[normal])
+        np.testing.assert_array_equal(np.asarray(result).imag, 0)
+
+
+@pytest.mark.parametrize("exponent_dtype", [np.int16, np.int32, np.int64, np.uint16, np.uint32])
+@pytest.mark.parametrize("dtype", [np.float32, np.float64, np.complex64, np.complex128])
+@pytest.mark.parametrize("compiled", [False, True])
+def test_binary_scaling_beyond_the_range_with_any_integer_exponent(dtype, exponent_dtype, compiled):
+    # 0 · 2⁴⁰⁹⁶ has a zero derivative, and 1 · 2⁰ a unit one.
+    powers = np.array([4096, 0], exponent_dtype)
+
+    def scaled(x):
+        return k.ldexp(x, jnp.asarray(powers))
+
+    with jax.enable_x64(), stx.use_backend("jax"):
+        run = jax.jit(scaled) if compiled else scaled
+        data = jnp.asarray([0, 1], dtype)
+        _, change = jax.jvp(run, (data,), (jnp.asarray([0, 1], dtype),))
+        (gradient,) = jax.vjp(run, data)[1](jnp.asarray([0, 1], dtype))
+    for derivative in (change, gradient):
+        np.testing.assert_array_equal(np.asarray(derivative), [0, 1])
+
+
+@pytest.mark.parametrize("dtype", [np.complex64, np.complex128])
+def test_binary_scaling_of_a_transposed_constant_keeps_its_entries_in_place(dtype):
+    data = np.arange(6).reshape(3, 2) + 1j * np.arange(6, 12).reshape(3, 2)
+    constant, powers = jnp.asarray(data, dtype=dtype), np.array([-1, 0, 2])
+    with stx.use_backend("jax"):
+        # The compiler folds these operands, so the scaling runs on a constant.
+        by_column = jax.jit(lambda: k.ldexp(constant.T, jnp.asarray(powers)))()
+        by_one = jax.jit(lambda: k.ldexp(constant.T, 1))()
+    np.testing.assert_array_equal(by_column, data.T * 2.0**powers)
+    np.testing.assert_array_equal(by_one, 2 * data.T)
+
+
+@pytest.mark.parametrize("part", [k.component_abs, k.real, k.imag])
+@pytest.mark.parametrize("dtype", [np.complex64, np.complex128])
+def test_exponents_of_a_transposed_constant_stay_in_place(dtype, part):
+    data = 2.0 ** np.arange(6).reshape(3, 2) + 1j * 2.0 ** np.arange(6, 12).reshape(3, 2)
+    constant = jnp.asarray(data, dtype=dtype)
+    with stx.use_backend("jax"):
+        mantissa, exponent = jax.jit(lambda: k.frexp(part(constant.T)))()
+        scaled = jax.jit(lambda: k.ldexp(part(constant.T), -1))()
+        values = np.asarray(part(constant)).T
+    np.testing.assert_array_equal(mantissa, np.full((2, 3), 0.5))
+    np.testing.assert_array_equal(exponent, np.frexp(values)[1])
+    np.testing.assert_array_equal(scaled, values / 2)
+
+
+@pytest.mark.parametrize("backend", ["jax", "numpy", "torch"])
+@pytest.mark.parametrize("dtype", [np.float16, np.float32, np.float64])
+def test_complex_pairs_parts_without_arithmetic(backend, dtype):
+    """An infinite part stays beside a finite one. With `real + 1j * imag` it gives NaN."""
+    parts = np.array([[-np.inf, 2, -0.0]], dtype), np.array([[3], [-np.inf]], dtype)
+    shape = ir.Value((1, 3), np.dtype(dtype)), ir.Value((2, 1), np.dtype(dtype))
+    with ir.Builder(shape) as builder:
+        pairs = k.complex(*shape), k.complex(0, shape[1])
+        assert pairs[0].shape == (2, 3)
+        program = builder.finish(pairs)
+    arrays = parts if backend == "numpy" else [_array_on(backend, part) for part in parts]
+    with stx.use_backend(backend):
+        paired, imaginary = ir.run(program, tuple(arrays), backend_of(arrays[0]))
+        results = paired.value, k.complex(*arrays)
+    for result in map(_reference_array, results):
+        assert result.dtype == np.result_type(dtype, 1j)
+        np.testing.assert_array_equal(result.real, np.broadcast_to(parts[0], (2, 3)))
+        np.testing.assert_array_equal(result.imag, np.broadcast_to(parts[1], (2, 3)))
+        assert np.signbit(result.real[:, 2]).all()
+    np.testing.assert_array_equal(_reference_array(imaginary.value).imag, parts[1])
+    np.testing.assert_array_equal(_reference_array(imaginary.value).real, 0)
+    with pytest.raises(TypeError, match="real parts"), ir.Builder((pairs[0],)):
+        k.complex(pairs[0], shape[1])
+
+
+@pytest.mark.parametrize("backend", ["jax", "numpy", "torch"])
+@pytest.mark.parametrize("dtype", [np.complex64, np.complex128])
+def test_complex_rejects_complex_parts(backend, dtype):
+    """Eager calls reject what a plan rejects. Neither drops the imaginary part of an input."""
+    parts = np.array([1 + 2j], dtype), np.array([3], np.zeros(1, dtype).real.dtype)
+    if backend != "numpy":
+        parts = tuple(_array_on(backend, part) for part in parts)
+    with stx.use_backend(backend):
+        for real, imag in (parts, parts[::-1], (1 + 2j, parts[1]), (parts[1], 1 + 2j)):
+            with pytest.raises(TypeError, match="complex needs real parts"):
+                k.complex(real, imag)
+
+
+def test_real_factors_keep_the_parts_of_a_complex_cotangent_apart():
+    """A product with a real factor can be a complex one in JAX, also in its transpose."""
+    from structax.calculus.differentials import times_real
+
+    x = jnp.asarray([1 + 2j, 3j], jnp.complex64)
+    infinite = jnp.asarray([complex(-np.inf, 2), complex(1, np.inf)], jnp.complex64)
+    for run in (lambda f: f, jax.jit):
+        (found,) = run(lambda w: jax.vjp(lambda x: times_real(x, 4.0, 0.5), x)[1](w))(infinite)
+        np.testing.assert_array_equal(found, [complex(-np.inf, 4), complex(2, np.inf)])
+        np.testing.assert_array_equal(run(times_real)(infinite, 2.0), found)
+
+
+@pytest.mark.torch
+@pytest.mark.parametrize("in_dims", [(None, 0), (0, None), (0, 0)])
+def test_torch_complex_compiles_batches_and_differentiates(in_dims):
+    torch = pytest.importorskip("torch")
+    values = torch.tensor([[1.0, -2.0], [3.0, 4.0]], dtype=torch.float64)
+    parts = tuple(values if dim == 0 else values[0] for dim in in_dims)
+    with stx.use_backend("torch"):
+        mapped = torch.func.vmap(backend_of(values).kernels["complex"], in_dims=in_dims)
+        expected = torch.complex(*torch.broadcast_tensors(*parts))
+        assert torch.equal(mapped(*parts), expected)
+        # All compiled vmaps on a worker share one Python code object and its cache limit.
+        torch._dynamo.reset()
+        try:
+            compiled = torch.compile(mapped, backend="eager", fullgraph=True)
+            assert torch.equal(compiled(*parts), expected)
+        finally:
+            torch._dynamo.reset()
+        loss = torch.func.grad(lambda re, im: (mapped(re, im) * (2 - 3j)).real.sum(), (0, 1))
+        for gradient, dim, weight in zip(loss(*parts), in_dims, (2.0, 3.0)):
+            count = 1 if dim == 0 else 2
+            assert torch.equal(gradient, torch.full_like(gradient, weight * count))
+
+
+@pytest.mark.parametrize("backend", ["jax", "numpy", "torch"])
+@pytest.mark.parametrize("dtype", [np.float16, np.float32, np.float64])
+def test_is_zero_tells_a_stored_subnormal_number_from_zero(backend, dtype):
+    """XLA reads both as zero in a comparison. A negative zero is zero."""
+    smallest = np.nextafter(dtype(0), dtype(1))
+    data = np.array([0, -0.0, smallest, -smallest, 1, np.inf, np.nan], dtype)
+    x = ir.Value(data.shape, np.dtype(dtype))
+    with ir.Builder((x,)) as builder:
+        result = k.is_zero(x)
+        assert result.dtype == bool
+        program = builder.finish(result)
+    array = data if backend == "numpy" else _array_on(backend, data)
+    expected = [True, True, False, False, False, False, False]
+    with stx.use_backend(backend):
+        (found,) = ir.run(program, (array,), backend_of(array))
+        for answer in (found.value, k.is_zero(array)):
+            np.testing.assert_array_equal(_reference_array(answer), expected)
+    if backend == "jax":
+        np.testing.assert_array_equal(jax.jit(k.is_zero)(array), expected)
+        np.testing.assert_array_equal(jax.vmap(k.is_zero)(array), expected)
+
+
+@pytest.mark.parametrize("backend", ["jax", "numpy", "torch"])
+@pytest.mark.parametrize("dtype", [np.float16, np.float32, np.float64])
+def test_any_subnormal_finds_only_stored_subnormal_numbers(backend, dtype):
+    """Neither zeros, the smallest normal number nor special values count."""
+    tiny = np.finfo(dtype).tiny
+    smallest, largest = np.nextafter(dtype(0), dtype(1)), np.nextafter(tiny, dtype(0))
+    ordinary = np.array([0, -0.0, tiny, -tiny, 1, np.inf, -np.inf, np.nan], dtype)
+    cases = [(ordinary, False), (np.zeros(0, dtype), False)]
+    cases += [(np.append(ordinary, x), True) for x in (smallest, -smallest, largest, -largest)]
+    for data, expected in cases:
+        x = ir.Value(data.shape, np.dtype(dtype))
+        with ir.Builder((x,)) as builder:
+            result = k.any_subnormal(x)
+            assert result.dtype == bool and result.shape == ()
+            program = builder.finish(result)
+        array = data if backend == "numpy" else _array_on(backend, data)
+        with stx.use_backend(backend):
+            (found,) = ir.run(program, (array,), backend_of(array))
+            assert bool(found.value) == bool(k.any_subnormal(array)) == expected
+        if backend == "jax":
+            assert bool(jax.jit(k.any_subnormal)(array)) == expected
+            mapped = jax.vmap(k.any_subnormal)(jnp.stack([array, jnp.zeros_like(array)]))
+            np.testing.assert_array_equal(mapped, [expected, False])
+
+
+@pytest.mark.parametrize("backend", ["jax", "numpy", "torch"])
+@pytest.mark.parametrize("dtype", [np.float32, np.float64])
+def test_any_subnormal_reduces_along_an_axis(backend, dtype):
+    data = np.array([[0, 1, np.finfo(dtype).tiny / 2], [0, 1, np.finfo(dtype).tiny]], dtype)
+    x = ir.Value(data.shape, np.dtype(dtype))
+    for axis, expected in ((1, [True, False]), (0, [False, False, True]), ((0, 1), True)):
+        with ir.Builder((x,)) as builder:
+            result = k.any_subnormal(x, axis=axis)
+            assert result.dtype == bool and result.shape == np.shape(expected)
+            program = builder.finish(result)
+        array = data if backend == "numpy" else _array_on(backend, data)
+        with stx.use_backend(backend):
+            (found,) = ir.run(program, (array,), backend_of(array))
+            np.testing.assert_array_equal(_reference_array(found.value), expected)
+        if backend == "jax":
+            mapped = jax.vmap(lambda a, axis=axis: k.any_subnormal(a, axis=axis))(
+                jnp.stack([array, array])
+            )
+            np.testing.assert_array_equal(mapped, [expected, expected])
+
+
+@pytest.mark.parametrize("dtype", [int, complex])
+@pytest.mark.parametrize("backend", ["jax", "numpy", "torch"])
+def test_any_subnormal_needs_real_floating_entries(backend, dtype):
+    array = np.zeros(2, dtype)
+    array = array if backend == "numpy" else _array_on(backend, array)
+    with stx.use_backend(backend), pytest.raises(TypeError, match="real floating entries"):
+        k.any_subnormal(array)
+
+
+def test_is_zero_takes_integers_and_refuses_complex_entries():
+    np.testing.assert_array_equal(k.is_zero(np.array([0, 2, -1])), [True, False, False])
+    with pytest.raises(TypeError, match="real entries"):
+        with ir.Builder((x := ir.Value((2,), np.dtype(complex)),)):
+            k.is_zero(x)
+
+
+@pytest.mark.parametrize("backend", ["jax", "numpy", "torch"])
+def test_is_zero_refuses_complex_arrays(backend):
+    """A call on arrays agrees with one in a program."""
+    array = np.zeros(2, complex)
+    array = array if backend == "numpy" else _array_on(backend, array)
+    with stx.use_backend(backend), pytest.raises(TypeError, match="real entries"):
+        k.is_zero(array)
+
+
+@pytest.mark.parametrize("order", ["<", ">"])
+@pytest.mark.parametrize("size", [2, 4, 8])
+def test_is_zero_reads_both_byte_orders(order, size):
+    # The bits of 0, −0, the two smallest numbers, and one.
+    sign, one = 1 << 8 * size - 1, int(np.ones((), f"f{size}").view(f"u{size}"))
+    data = np.array([0, sign, 1, sign + 1, one], f"{order}u{size}").view(f"{order}f{size}")
+    with stx.use_backend("numpy"):
+        np.testing.assert_array_equal(k.is_zero(data), [True, True, False, False, False])
+
+
+def test_is_zero_reads_the_imaginary_part_of_a_conjugate():
+    """PyTorch keeps the sign of that view pending."""
+    torch = pytest.importorskip("torch")
+    smallest = torch.ones(2, dtype=torch.int32).view(torch.float32)
+    for imaginary, expected in ((torch.zeros(2), True), (smallest, False)):
+        part = torch.complex(torch.ones(2), imaginary).conj().imag
+        assert part.is_neg()
+        np.testing.assert_array_equal(k.is_zero(part), [expected, expected])
 
 
 @pytest.mark.parametrize("backend", ["jax", "numpy", "torch"])

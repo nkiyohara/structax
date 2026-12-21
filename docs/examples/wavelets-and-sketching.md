@@ -234,7 +234,7 @@ print(f"singular values of S U in [{singular_values.min():.2f}, {singular_values
 
 ```text
 SparseSketch(600×20000, real) stores (20000, 4) row indices and as many signs
-singular values of S U in [0.80, 1.18]
+singular values of S U in [0.77, 1.22]
 ```
 
 Solve the sketched problem as written. The plan forms $SA$, a $600 \times 30$
@@ -264,7 +264,7 @@ lstsq(K, y)
       apply_leaf  (the left basis of K, adjoint)
       apply_leaf  (intermediate of K)
     apply_leaf  (the right basis of K)
-‖A x̃ - b‖ / ‖A x* - b‖ = 1.0146
+‖A x̃ - b‖ / ‖A x* - b‖ = 1.0370
 within (1 + ε)/(1 - ε): True
 ```
 
@@ -343,9 +343,9 @@ print(
 ```
 
 ```text
-Hutchinson: relative error 0.0132 at m = 96, error ∝ m^-0.4
-   Hutch++: relative error 0.0078 at m = 96, error ∝ m^-0.8
-    XTrace: relative error 0.0051 at m = 96, error ∝ m^-1.1
+Hutchinson: relative error 0.0122 at m = 96, error ∝ m^-0.5
+   Hutch++: relative error 0.0059 at m = 96, error ∝ m^-1.0
+    XTrace: relative error 0.0050 at m = 96, error ∝ m^-1.0
 XTrace < Hutch++ < Hutchinson at m = 96: True
 ```
 

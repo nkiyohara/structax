@@ -8,6 +8,7 @@ from support.cases import representative_cases
 
 import structax as stx
 from structax import kernels
+from structax.kernels import streams
 from structax.operators import Zero
 from structax.queries import DiagonalEntries
 
@@ -200,7 +201,11 @@ def test_hutchinson_uses_the_paired_probe_columns():
     a = jnp.asarray(matrix((5, 7)))
     key, method = jax.random.key(14), stx.Hutchinson(4096)
     op = stx.dense(a)
-    z = kernels.rademacher(key, shape=(a.shape[1], method.num_probes), dtype=a.dtype)
+    z = kernels.rademacher(
+        kernels.fold_in(key, tag=streams.HUTCHINSON),
+        shape=(a.shape[1], method.num_probes),
+        dtype=a.dtype,
+    )
     images = a @ z
     offsets = (-3, 0, 2, 100)
     answers = stx.results(tuple(stx.diagonal(op, k, method=method, key=key) for k in offsets))
@@ -249,7 +254,11 @@ def test_jax_offset_diagonal_differentiation(complex_values, estimated, offset):
             return jnp.diagonal(a, offset=offset)
         r, c = max(-offset, 0), max(offset, 0)
         n = max(0, min(a.shape[0] - r, a.shape[1] - c))
-        probes = kernels.rademacher(key, shape=(a.shape[1], method.num_probes), dtype=a.dtype)
+        probes = kernels.rademacher(
+            kernels.fold_in(key, tag=streams.HUTCHINSON),
+            shape=(a.shape[1], method.num_probes),
+            dtype=a.dtype,
+        )
         return (probes[c : c + n].conj() * (a @ probes)[r : r + n]).mean(axis=1)
 
     actual, tangent = jax.jit(lambda a, da: jax.jvp(value, (a,), (da,)))(data, change)
@@ -279,7 +288,11 @@ def test_inverse_hutchinson_offset_differentiates_the_same_solves(offset):
         change = jnp.asarray(matrix(a.shape, 12), dtype=a.dtype)
         key = jax.random.key(15)
         method = stx.Hutchinson(7, inner_method=stx.CG(rtol=1e-12, preconditioner=None))
-        probes = kernels.rademacher(key, shape=(4, method.num_probes), dtype=a.dtype)
+        probes = kernels.rademacher(
+            kernels.fold_in(key, tag=streams.HUTCHINSON),
+            shape=(4, method.num_probes),
+            dtype=a.dtype,
+        )
         row, col = max(-offset, 0), max(offset, 0)
         count = 4 - abs(offset)
 

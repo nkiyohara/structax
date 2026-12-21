@@ -22,6 +22,7 @@ Guide → [Operators and queries](../guide/operators-and-queries.md) ·
 | [`sinm`](#structax.sinm), [`cosm`](#structax.cosm), [`sinhm`](#structax.sinhm), [`coshm`](#structax.coshm), [`tanhm`](#structax.tanhm) | Trigonometric and hyperbolic functions of $A$ |
 | [`matrix_function`](#structax.matrix_function)`(name, fn, derivative=...)` | A new $f$, callable on operators, with an optional derivative and domain |
 | [`singular_value_function`](#structax.singular_value_function)`(A, f)` | $U \operatorname{diag}(f(\sigma)) V^{\mathsf H}$; needs $f(0) = 0$ for singular or rectangular $A$ |
+| [`spectral_projector`](#structax.spectral_projector)`(A, interval=(a, b))`, `(A, rank=k)` | The orthogonal projector onto the eigenspaces of Hermitian $A$ with $a \le \lambda < b$, or of its $k$ largest or smallest eigenvalues |
 | [`chebyshev_action`](#structax.chebyshev_action)`(A, b, c, interval=)` | $\sum_k c_k T_k(\hat A)\, b$, where $\hat A$ maps `interval` affinely onto $[-1, 1]$ |
 | [`chebyshev_actions`](#structax.chebyshev_actions) | Several Chebyshev series sharing one three-term recurrence |
 | [`rational_action`](#structax.rational_action)`(A, b, r)` | $r(A)\,b = c\,b + \sum_j w_j (A - \sigma_j I)^{-1} b$ with fixed simple poles |
@@ -94,6 +95,23 @@ are on the [methods page](methods.md).
 ## Functions of singular values
 
 ::: structax.singular_value_function
+    options:
+      heading_level: 3
+      show_root_full_path: false
+
+## Spectral subspaces
+
+The derivative of a spectral projector $P$ solves $A\,dP - dP\,A = P\,dA - dA\,P$
+between the selected and unselected eigenspaces. It exists while the gap at the boundary
+of the selection is open, and repeated eigenvalues on either side do not affect it.
+
+| Evidence | Without a method | With `stx.LOBPCG` or `stx.Arnoldi` |
+|---|---|---|
+| Realization | The complete spectrum of $A$, or of its compression to the range of a low-rank $A$ | $k$ Ritz vectors, from products with $A$ |
+| Selection | Read from the spectrum, with a resolved gap at every cut | Supported by `separation`, a bound on the other eigenvalues that you state |
+| Accuracy | Exact up to rounding | $\lVert A V - V \Theta \rVert / \delta$, reported as `diagnostics.error_indicator` |
+
+::: structax.spectral_projector
     options:
       heading_level: 3
       show_root_full_path: false

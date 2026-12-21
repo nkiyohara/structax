@@ -2,6 +2,7 @@
 
 from dataclasses import FrozenInstanceError
 from types import SimpleNamespace
+from typing import Any
 
 import jax
 import jax.numpy as jnp
@@ -663,3 +664,407 @@ def test_continuous_matern_smoother_scales_block_hermitian_check():
         np.testing.assert_allclose(
             np.asarray(jax_smoothed.value.means), smoothed.value.means, rtol=1e-10, atol=1e-10
         )
+
+
+def _continuous_problem():
+    """Drift, diffusion, times, H, R and m₀ of a stable two-state SDE, with y."""
+    return (
+        np.array([[-0.9, 0.3], [-0.2, -0.6]]),
+        np.array([[0.5, 0.1], [0.1, 0.4]]),
+        np.array([0.0, 0.3, 0.7, 1.2]),
+        np.array([[1.0, 0.2]]),
+        np.array([[0.3]]),
+        np.array([0.1, -0.2]),
+    ), np.array([[0.2], [0.1], [-0.1], [0.3]])
+
+
+def _replace(args, position, value):
+    return tuple(value if i == position else a for i, a in enumerate(args))
+
+
+_UNSTABLE = np.array([[0.4, 0.3], [-0.2, -0.6]])
+FAILED_DISCRETIZATIONS = {
+    # name: (argument position, replacement, keyword options, status)
+    "indefinite diffusion": (1, -np.eye(2), {}, stx.Status.VIOLATED),
+    "nonfinite drift": (0, np.array([[-0.9, np.nan], [-0.2, -0.6]]), {}, stx.Status.UNRESOLVED),
+    "nonfinite diffusion": (1, np.array([[np.nan, 0.1], [0.1, 0.4]]), {}, stx.Status.UNRESOLVED),
+    "repeated time": (2, np.array([0.0, 0.3, 0.3, 1.2]), {}, stx.Status.VIOLATED),
+    "decreasing time": (2, np.array([0.0, 0.7, 0.3, 1.2]), {}, stx.Status.VIOLATED),
+    "nonfinite time": (2, np.array([0.0, np.nan, 0.7, 1.2]), {}, stx.Status.UNRESOLVED),
+    "overflowing step": (0, 2000 * np.eye(2), {}, stx.Status.UNRESOLVED),
+    "unstable stationary prior": (
+        0,
+        _UNSTABLE,
+        {"initial_covariance": "stationary"},
+        stx.Status.VIOLATED,
+    ),
+}
+
+
+def _continuous_likelihood(y, options):
+    def run(drift, diffusion, times, h, r, mean):
+        model = LinearGaussianStateSpace.from_continuous(
+            drift, diffusion, times, h, r, mean, **options
+        )
+        return model.log_likelihood.results(y)
+
+    return run
+
+
+@pytest.mark.parametrize("case", list(FAILED_DISCRETIZATIONS))
+def test_failed_discretization_has_no_finite_jax_derivative(case):
+    position, value, options, status = FAILED_DISCRETIZATIONS[case]
+    healthy, y = _continuous_problem()
+    failed = _replace(healthy, position, value)
+    run = _continuous_likelihood(jnp.asarray(y), options)
+
+    def fn(*args):
+        return run(*args).value
+
+    inputs = tuple(map(jnp.asarray, failed))
+    argnums = tuple(range(len(inputs)))
+    result = run(*inputs)
+    assert result.status == status, result
+    assert np.isnan(result.value)
+    for gradients in (
+        jax.grad(fn, argnums)(*inputs),
+        jax.jit(jax.grad(fn, argnums))(*inputs),
+    ):
+        for name, gradient in zip(("A", "Q", "times", "H", "R", "m0"), gradients, strict=True):
+            assert np.isnan(gradient).all(), (name, gradient)
+    # A tangent in any one argument, including a time, has no finite derivative.
+    _, tangent = jax.jvp(fn, inputs, (jnp.ones_like(inputs[0]), *map(jnp.zeros_like, inputs[1:])))
+    assert np.isnan(tangent)
+    count = len(inputs)
+    directions = tuple(
+        jnp.stack([jnp.full_like(a, float(i == j)) for j in range(count)])
+        for i, a in enumerate(inputs)
+    )
+    _, tangents = jax.jit(jax.vmap(lambda d: jax.jvp(fn, inputs, d)))(directions)
+    assert np.isnan(tangents).all(), tangents
+
+
+@pytest.mark.parametrize("case", list(FAILED_DISCRETIZATIONS))
+def test_failed_discretization_lane_leaves_healthy_lane_derivatives(case):
+    position, value, options, _ = FAILED_DISCRETIZATIONS[case]
+    healthy, y = _continuous_problem()
+    run = _continuous_likelihood(jnp.asarray(y), options)
+
+    def fn(*args):
+        return run(*args).value
+
+    argnums = tuple(range(len(healthy)))
+    lanes = tuple(
+        jnp.stack((jnp.asarray(a), jnp.asarray(b)))
+        for a, b in zip(healthy, _replace(healthy, position, value), strict=True)
+    )
+    values, gradients = jax.jit(jax.vmap(jax.value_and_grad(fn, argnums)))(*lanes)
+    expected_value, expected = jax.value_and_grad(fn, argnums)(*map(jnp.asarray, healthy))
+    assert np.isfinite(expected_value)
+    np.testing.assert_allclose(values[0], expected_value, rtol=1e-13, atol=0)
+    assert np.isnan(values[1])
+    for actual, reference in zip(gradients, expected, strict=True):
+        assert np.isfinite(reference).all()
+        np.testing.assert_allclose(actual[0], reference, rtol=1e-12, atol=1e-14)
+        assert np.isnan(actual[1]).all()
+    directions = tuple(jnp.stack((jnp.ones_like(a[0]), jnp.ones_like(a[0]))) for a in lanes)
+    _, tangents = jax.jit(jax.vmap(lambda a, d: jax.jvp(fn, a, d)))(lanes, directions)
+    reverse = sum(jnp.sum(g) for g in expected)
+    np.testing.assert_allclose(tangents[0], reverse, rtol=1e-12)
+    assert np.isnan(tangents[1])
+
+
+def test_healthy_continuous_derivatives_match_finite_differences():
+    healthy, y = _continuous_problem()
+    run = _continuous_likelihood(jnp.asarray(y), {})
+
+    def fn(*args):
+        return run(*args).value
+
+    inputs = tuple(map(jnp.asarray, healthy))
+    rng = np.random.default_rng(136)
+    directions = [rng.normal(size=a.shape) * 0.1 for a in healthy]
+    directions[1] = (directions[1] + directions[1].T) / 2
+    gradients = jax.jit(jax.grad(fn, tuple(range(len(inputs)))))(*inputs)
+    _, tangent = jax.jit(jax.jvp, static_argnums=0)(fn, inputs, tuple(map(jnp.asarray, directions)))
+    reverse = sum(np.sum(g * d) for g, d in zip(gradients, directions, strict=True))
+    np.testing.assert_allclose(tangent, reverse, rtol=1e-12)
+    step = 1e-6
+    with stx.use_backend("numpy"):
+        numpy_run = _continuous_likelihood(y, {})
+        plus = numpy_run(*(a + step * d for a, d in zip(healthy, directions, strict=True)))
+        minus = numpy_run(*(a - step * d for a, d in zip(healthy, directions, strict=True)))
+    np.testing.assert_allclose(tangent, (plus.value - minus.value) / (2 * step), rtol=1e-7)
+
+
+@pytest.mark.torch
+@pytest.mark.parametrize("case", [None, *FAILED_DISCRETIZATIONS])
+def test_failed_discretization_has_no_finite_torch_gradient(case):
+    torch = pytest.importorskip("torch")
+    healthy, y = _continuous_problem()
+    options: dict[str, Any] = {}
+    args = healthy
+    if case is not None:
+        position, value, options, status = FAILED_DISCRETIZATIONS[case]
+        args = _replace(healthy, position, value)
+    tensors = tuple(torch.tensor(a, requires_grad=True) for a in args)
+    with stx.use_backend("torch"):
+        result = _continuous_likelihood(torch.tensor(y), options)(*tensors)
+        gradients = torch.autograd.grad(result.value, tensors)
+    if case is not None:
+        assert result.status == status, result
+        assert torch.isnan(result.value)
+        for gradient in gradients:
+            assert torch.isnan(gradient).all(), (case, gradient)
+        return
+    assert result.ok
+    run = _continuous_likelihood(jnp.asarray(y), {})
+    expected = jax.grad(lambda *a: run(*a).value, tuple(range(len(args))))(*map(jnp.asarray, args))
+    for actual, reference in zip(gradients, expected, strict=True):
+        np.testing.assert_allclose(actual.numpy(), reference, rtol=1e-12, atol=1e-14)
+
+
+SINGLE_TIME_FAILURES = {
+    # name: (argument position, replacement, keyword options)
+    "indefinite diffusion": (1, -np.eye(2), {}),
+    "nonfinite drift": (0, np.array([[-0.9, np.nan], [-0.2, -0.6]]), {}),
+    "nonfinite time": (2, np.array([np.nan]), {}),
+    "unstable stationary prior": (0, _UNSTABLE, {"initial_covariance": "stationary"}),
+}
+SINGLE_TIME_QUERIES = ["log_likelihood", "filter", "parallel", "smooth", "sample"]
+
+
+def _single_time_problem(case=None):
+    """One observation time, where the sampled transitions are empty."""
+    args, y = _continuous_problem()
+    args = _replace(args, 2, args[2][:1])
+    options: dict[str, Any] = {}
+    if case is not None:
+        position, value, options = SINGLE_TIME_FAILURES[case]
+        args = _replace(args, position, value)
+    return args, y[:1], options
+
+
+def _single_time_query(query, y, options):
+    def run(*args):
+        model = LinearGaussianStateSpace.from_continuous(*args, **options)
+        if query == "sample":
+            result = model.sample.results(3)
+            return sum(x.sum() for x in result.value), result.status
+        if query == "log_likelihood":
+            result = model.log_likelihood.results(y)
+            return result.value, result.status
+        if query == "smooth":
+            result = model.smooth.results(y)
+        else:
+            result = model.filter.results(y, parallel=query == "parallel")
+        return result.value.log_likelihood + result.value.means.sum(), result.status
+
+    return run
+
+
+@pytest.mark.parametrize("query", SINGLE_TIME_QUERIES)
+@pytest.mark.parametrize("case", list(SINGLE_TIME_FAILURES))
+def test_failed_single_time_discretization_has_no_finite_jax_derivative(case, query):
+    healthy, y, _ = _single_time_problem()
+    failed, _, options = _single_time_problem(case)
+    run = _single_time_query(query, jnp.asarray(y), options)
+
+    def fn(*args):
+        return run(*args)[0]
+
+    argnums = tuple(range(len(failed)))
+    inputs = tuple(map(jnp.asarray, failed))
+    value, status = run(*inputs)
+    assert status != stx.Status.OK
+    assert np.isnan(value)
+    for gradients in (jax.grad(fn, argnums)(*inputs), jax.jit(jax.grad(fn, argnums))(*inputs)):
+        for name, gradient in zip(("A", "Q", "times", "H", "R", "m0"), gradients, strict=True):
+            assert np.isnan(gradient).all(), (name, gradient)
+    lanes = tuple(
+        jnp.stack((jnp.asarray(a), jnp.asarray(b))) for a, b in zip(healthy, failed, strict=True)
+    )
+    values, gradients = jax.jit(jax.vmap(jax.value_and_grad(fn, argnums)))(*lanes)
+    expected_value, expected = jax.value_and_grad(fn, argnums)(*map(jnp.asarray, healthy))
+    np.testing.assert_allclose(values[0], expected_value, rtol=1e-13, atol=0)
+    assert np.isnan(values[1])
+    for actual, reference in zip(gradients, expected, strict=True):
+        assert np.isfinite(reference).all()
+        np.testing.assert_allclose(actual[0], reference, rtol=1e-12, atol=1e-14)
+        assert np.isnan(actual[1]).all()
+
+
+@pytest.mark.parametrize("query", SINGLE_TIME_QUERIES)
+def test_healthy_single_time_derivatives_ignore_the_dynamics(query):
+    args, y, _ = _single_time_problem()
+    run = _single_time_query(query, jnp.asarray(y), {})
+
+    def fn(*a):
+        return run(*a)[0]
+
+    inputs = tuple(map(jnp.asarray, args))
+    value, status = run(*inputs)
+    assert status == stx.Status.OK
+    gradients = jax.jit(jax.grad(fn, tuple(range(len(inputs)))))(*inputs)
+    # One time has no interval, so the density never reads A, Q or the time.
+    for gradient in gradients[:3]:
+        np.testing.assert_array_equal(gradient, 0)
+    assert all(np.isfinite(g).all() and np.any(g != 0) for g in gradients[3:])
+    rng = np.random.default_rng(1)
+    directions = [rng.normal(size=a.shape) * 0.1 for a in args]
+    directions[1] = (directions[1] + directions[1].T) / 2
+    _, tangent = jax.jvp(fn, inputs, tuple(map(jnp.asarray, directions)))
+    reverse = sum(np.sum(g * d) for g, d in zip(gradients, directions, strict=True))
+    np.testing.assert_allclose(tangent, reverse, rtol=1e-12)
+    if query == "sample":
+        return  # NumPy draws a different trajectory from the same key.
+    step = 1e-6
+    with stx.use_backend("numpy"):
+        numpy_run = _single_time_query(query, y, {})
+        plus = numpy_run(*(a + step * d for a, d in zip(args, directions, strict=True)))[0]
+        minus = numpy_run(*(a - step * d for a, d in zip(args, directions, strict=True)))[0]
+    np.testing.assert_allclose(tangent, (plus - minus) / (2 * step), rtol=1e-7)
+
+
+@pytest.mark.torch
+@pytest.mark.parametrize("query", SINGLE_TIME_QUERIES)
+@pytest.mark.parametrize("case", [None, *SINGLE_TIME_FAILURES])
+def test_failed_single_time_discretization_has_no_finite_torch_gradient(case, query):
+    torch = pytest.importorskip("torch")
+    args, y, options = _single_time_problem(case)
+    tensors = tuple(torch.tensor(a, requires_grad=True) for a in args)
+    with stx.use_backend("torch"):
+        value, status = _single_time_query(query, torch.tensor(y), options)(*tensors)
+        gradients = torch.autograd.grad(value, tensors)
+    if case is not None:
+        assert status != stx.Status.OK
+        assert torch.isnan(value)
+        for gradient in gradients:
+            assert torch.isnan(gradient).all(), (case, gradient)
+        return
+    assert status == stx.Status.OK
+    for gradient in gradients[:3]:
+        assert (gradient == 0).all()
+    if query == "sample":
+        assert all(torch.isfinite(g).all() for g in gradients)
+        return  # JAX draws a different trajectory from the same key.
+    run = _single_time_query(query, jnp.asarray(y), {})
+    expected = jax.grad(lambda *a: run(*a)[0], tuple(range(len(args))))(*map(jnp.asarray, args))
+    for actual, reference in zip(gradients, expected, strict=True):
+        np.testing.assert_allclose(actual.numpy(), reference, rtol=1e-12, atol=1e-14)
+
+
+@pytest.fixture
+def torch_default_single():
+    """PyTorch's own default dtype, under which Python constants become float32."""
+    torch = pytest.importorskip("torch")
+    previous = torch.get_default_dtype()
+    torch.set_default_dtype(torch.float32)
+    try:
+        yield
+    finally:
+        torch.set_default_dtype(previous)
+
+
+def _likelihoods(model, y, mask):
+    return {
+        "log_likelihood": model.log_likelihood.results(y, mask=mask),
+        "filter": model.filter.results(y, mask=mask),
+        "parallel": model.filter.results(y, mask=mask, parallel=True),
+        "smooth": model.smooth.results(y, mask=mask),
+    }
+
+
+@pytest.mark.torch
+@pytest.mark.usefixtures("torch_default_single")
+@pytest.mark.parametrize("complex", [False, True])
+@pytest.mark.parametrize("missing", [False, True])
+def test_torch_double_likelihood_matches_exact_density(complex, missing):
+    torch = pytest.importorskip("torch")
+    args, y = problem(n=7, complex=complex)
+    mask = np.random.default_rng(7).random(y.shape) > 0.35 if missing else None
+    expected = dense_reference(args, y, mask)[3]
+    with stx.use_backend("torch"):
+        model = LinearGaussianStateSpace(*map(torch.tensor, args))
+        answers = _likelihoods(model, torch.tensor(y), None if mask is None else torch.tensor(mask))
+    jax_model = LinearGaussianStateSpace(*map(jnp.asarray, args))
+    jax_answers = _likelihoods(
+        jax_model, jnp.asarray(y), None if mask is None else jnp.asarray(mask)
+    )
+    for name, result in answers.items():
+        assert result.ok, (name, result)
+        value = result.value if name == "log_likelihood" else result.value.log_likelihood
+        assert value.dtype == torch.float64, name
+        np.testing.assert_allclose(value.numpy(), expected, rtol=1e-12, atol=0, err_msg=name)
+        jax_value = jax_answers[name].value
+        jax_value = jax_value if name == "log_likelihood" else jax_value.log_likelihood
+        np.testing.assert_allclose(value.numpy(), jax_value, rtol=1e-13, atol=0, err_msg=name)
+
+
+@pytest.mark.parametrize("dtype", [np.float32, np.complex64])
+def test_single_precision_likelihood_keeps_its_dtype(backend, dtype):
+    complex = np.dtype(dtype).kind == "c"
+    args, y = problem(n=5, complex=complex)
+    mask = np.array([[1, 0], [0, 0], [1, 1], [0, 1], [1, 0]], bool)
+    expected = dense_reference(args, y, mask)[3]
+    model = LinearGaussianStateSpace(*(backend.array(a.astype(dtype)) for a in args))
+    answers = _likelihoods(model, backend.array(y.astype(dtype)), backend.array(mask))
+    for name, result in answers.items():
+        assert result.ok, (name, result)
+        value = to_host_array(
+            result.value if name == "log_likelihood" else result.value.log_likelihood
+        )
+        assert value.dtype == np.float32, (name, value.dtype)
+        np.testing.assert_allclose(value, expected, rtol=2e-5, err_msg=name)
+
+
+def _hermitian(a):
+    return (a + a.conj().swapaxes(-1, -2)) / 2
+
+
+@pytest.mark.torch
+@pytest.mark.usefixtures("torch_default_single")
+@pytest.mark.parametrize("n", [1, 2, 3, 4, 5, 6, 7, 8, 16])
+@pytest.mark.parametrize("dtype", ["complex64", "complex128"])
+@pytest.mark.parametrize("missing", [False, True])
+def test_torch_complex_parallel_filter_matches_sequential_and_exact(n, dtype, missing):
+    torch = pytest.importorskip("torch")
+    args, y = problem(n=n, complex=True)
+    mask = np.random.default_rng(n).random(y.shape) > 0.35 if missing else None
+    reference = dense_reference(args, y, mask)
+    single = dtype == "complex64"
+    tolerance = 2e-5 if single else 1e-12
+    tensors = tuple(
+        torch.tensor(a).to(getattr(torch, dtype)).requires_grad_(True) for a in (*args, y)
+    )
+    answers = []
+    with stx.use_backend("torch"):
+        model = LinearGaussianStateSpace(*tensors[:-1])
+        for parallel in (True, False):
+            result = model.filter.results(
+                tensors[-1], mask=None if mask is None else torch.tensor(mask), parallel=parallel
+            )
+            assert result.ok, (parallel, result)
+            assert result.value.log_likelihood.dtype == (torch.float32 if single else torch.float64)
+            gradients = torch.autograd.grad(result.value.log_likelihood, tensors)
+            answers.append((result.value, gradients))
+    (parallel, parallel_gradients), (sequential, sequential_gradients) = answers
+    for state in (parallel, sequential):
+        np.testing.assert_allclose(
+            state.log_likelihood.detach(), reference[3], rtol=tolerance, atol=tolerance
+        )
+        np.testing.assert_allclose(
+            state.means[-1].detach(), reference[0][-1], rtol=tolerance, atol=tolerance
+        )
+        np.testing.assert_allclose(
+            state.covariances[-1].detach(), reference[1][-1], rtol=tolerance, atol=tolerance
+        )
+    for a, b in zip(jax.tree.leaves(parallel), jax.tree.leaves(sequential), strict=True):
+        np.testing.assert_allclose(a.detach(), b.detach(), rtol=tolerance, atol=tolerance)
+    # Both methods agree on Hermitian covariances, so compare those gradients' Hermitian parts.
+    for i, (a, b) in enumerate(zip(parallel_gradients, sequential_gradients, strict=True)):
+        a, b = a.numpy(), b.numpy()
+        if i in (1, 3, 5):
+            a, b = _hermitian(a), _hermitian(b)
+        scale = max(1.0, np.abs(b).max(initial=0))
+        np.testing.assert_allclose(a, b, rtol=0, atol=(5e-4 if single else 1e-10) * scale)

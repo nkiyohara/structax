@@ -280,11 +280,33 @@ def _capture_scope():
         _capturing.reset(token)
 
 
+_select = False
+
+
+def with_selection(function, *args):
+    """Call a function whose conditionals evaluate both branches and select a result.
+
+    `torch.cond` returns wrong values inside `torch.func.jvp` in a compiled graph that a
+    backend runs operation by operation.
+    """
+    global _select
+    previous, _select = _select, True
+    try:
+        return function(*args)
+    finally:
+        _select = previous
+
+
 def conditional(test, yes, no):
     if torch.compiler.is_compiling():
+        if _select:
+            return tree_map(lambda a, b: torch.where(test, a, b), yes(), no())
         return torch.cond(
             test, lambda: tree_map(torch.clone, yes()), lambda: tree_map(torch.clone, no())
         )
+    if mapped(test):
+        # The lanes of a map can disagree, so each takes its own result.
+        return tree_map(lambda x, y: torch.where(test, x, y), yes(), no())
     return yes() if test else no()
 
 

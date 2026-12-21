@@ -12,6 +12,7 @@ from structax.families import dense as dense_rules
 from structax.families.block.algebra import mapped_direct_sum_form
 from structax.generic import closure, factorizations
 from structax.ir import Builder, Value, run
+from structax.kernels import streams
 from structax.operators import Inverse, Product, Sum, Zero, same
 from structax.planner.structure import bind_inputs, input_path, input_slots, separate_inputs
 from structax.properties import implied
@@ -1266,7 +1267,9 @@ def test_a_rectangular_product_keeps_the_named_solve_on_its_square_factor():
     plan = stx.plan(query)
     assert "conjugate_gradients" in plan.explain()
     answer = plan.results(query)
-    probes = jax.random.rademacher(key, (2, method.num_probes), np.float64)
+    probes = jax.random.rademacher(
+        jax.random.fold_in(key, streams.HUTCHINSON), (2, method.num_probes), np.float64
+    )
     images = matrix @ np.linalg.solve(coefficient, probes)
     assert answer.ok
     np.testing.assert_allclose(answer.value, np.mean(probes * images[:2], axis=1))

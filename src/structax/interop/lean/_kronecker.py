@@ -17,7 +17,7 @@ from ... import kernels as k
 from ...backends import by_name
 from ...errors import Unsupported
 from ...ir import Builder, Instruction, Output, Program, Value, run
-from ...ir.layout import InputLayout, InputSlot, input_slots
+from ...ir.layout import InputLayout, InputSlot, bind_inputs, input_slots
 from ...kernels.cost import Poly
 from ...operators import Dense, Inverse, Kronecker, Sum
 from ...properties import hermitian, positive_definite
@@ -35,7 +35,15 @@ from ._registers import (
     shape_type,
     unchanged_inputs,
 )
-from ._solve_gates import _metrics, divisor_test, result_gates, verify_positive
+from ._solve_gates import (
+    _metrics,
+    cancellation_test,
+    divisor_test,
+    read_together,
+    result_gates,
+    row_test,
+    verify_positive,
+)
 from ._tensor import _shape
 
 _MOVES = frozenset({"reshape", "moveaxis"})
@@ -170,6 +178,15 @@ def _metric(parts: tuple[Dense, Dense]) -> int:
     raise Unsupported("Expected a definite and a symmetric factor on each axis")
 
 
+def _definite(a: Sum) -> bool:
+    """Positive multiples of products with definite factors only."""
+    return all(w > 0 for w in a.weights) and all(
+        isinstance(term, Kronecker)
+        and all(x.properties == {positive_definite} for x in term.factors)
+        for term in a.terms
+    )
+
+
 def _system(layout: InputLayout) -> tuple[_Pencil, tuple[int, int]]:
     """A solve with a square pencil that the promises reduce on each axis."""
     tree = layout.tree
@@ -206,13 +223,17 @@ class _Cast:
     steps: tuple[Value, ...]
 
 
-def _cast(defs: Mapping[Value, Instruction], v: Value) -> _Cast:
-    """Compose the moves that produce v. Every static argument decides where entries go."""
+def _cast(defs: Mapping[Value, Instruction], v: Value, guarded: Mapping[Value, Value]) -> _Cast:
+    """Compose the moves that produce v. Every static argument decides where entries go.
+
+    `guarded` maps the result of a verified guard to its operand, which has the same entries.
+    """
     chain: list[Instruction] = []
-    x = v
+    x = guarded.get(v, v)
     while (ins := defs.get(x)) is not None and ins.op in _MOVES:
         chain.append(ins)
         (x,) = ins.inputs
+        x = guarded.get(x, x)
     source, exchange = x, None
     for ins in reversed(chain):
         (x,), (y,) = ins.inputs, ins.outputs
@@ -243,12 +264,20 @@ def _cast(defs: Mapping[Value, Instruction], v: Value) -> _Cast:
     return _Cast(source, view, tuple(ins.outputs[0] for ins in chain))
 
 
-def _casts(program: Program) -> dict[Value, _Cast]:
-    """Every cast that something other than another cast reads, in execution order."""
+def _casts(
+    program: Program,
+    *,
+    guarded: Mapping[Value, Value] | None = None,
+    matched: frozenset[Value] = frozenset(),
+) -> dict[Value, _Cast]:
+    """Every cast that something other than another cast reads, in execution order.
+
+    A move inside a numerical predicate that is already `matched` is no cast of the plan.
+    """
     defs = {out: ins for ins in program.body for out in ins.outputs}
     moved = [ins.outputs[0] for ins in program.body if ins.op in _MOVES]
     read = {x for ins in program.body if ins.op not in _MOVES for x in ins.inputs}
-    return {v: _cast(defs, v) for v in moved if v in read}
+    return {v: _cast(defs, v, guarded or {}) for v in moved if v in read and v not in matched}
 
 
 def _moved(casts: Mapping[Value, _Cast]) -> set[Value]:
@@ -474,15 +503,29 @@ class _Solve:
         self.casts = casts
         self.dtype = dtype
         self.sites: dict[str, Value] = {}
+        self.joined: dict[Value, Value] = {}
 
     def site(self, v: Value) -> None:
         if v not in self.sites.values():
             self.sites[f"mk {len(self.sites)}"] = v
 
+    def join(self, v: Value, site: Value) -> None:
+        """Let the code of a site be the maximum of its own check and v."""
+        require(
+            site in self.sites.values() and v not in self.checks,
+            "a separate check beside a named site",
+        )
+        self.joined[v] = site
+
+    @property
+    def checks(self) -> frozenset[Value]:
+        return frozenset((*self.sites.values(), *self.joined))
+
     def named(self, guards: tuple[Value, ...]) -> str:
         names = {v: name for name, v in self.sites.items()}
-        require(all(g in names for g in guards), "checked guards")
-        return "[" + ", ".join("." + names[g] for g in guards) + "]"
+        require(self.checks.issuperset(guards), "checked guards")
+        read_together(guards, self.joined)
+        return "[" + ", ".join("." + names[g] for g in guards if g in names) + "]"
 
     def outputs(self, op: str, inputs: tuple[Value, ...], **attrs) -> tuple[Value, ...]:
         """The results of the only call of this kernel on these operands."""
@@ -629,11 +672,24 @@ def _solve_source(layout: InputLayout, program: Program) -> str:
         ),
         "a straight-line program",
     )
-    casts = _casts(program)
-    require(casts.keys().isdisjoint(program.inputs), "stored casts")
-    solve = _Solve(graph, casts, dtype)
     inputs = program.inputs
     b = inputs[spec.operand.index]
+    pencil = bind_inputs(layout, inputs).operator.operand
+
+    # The rows of an indefinite pencil are checked too. The answer then has its own guard.
+    record = program.results[0]
+    output = result_gates(graph, record, (m * n, r), dtype)
+    returned = answer = graph.unguard(output.subject)
+    matched: frozenset[Value] = frozenset()
+    row_sites: tuple[Value, ...] = ()
+    if not _definite(pencil):
+        answer = graph.unguard(returned)
+        row_sites = tuple(g for g in returned.guards if g not in answer.guards)
+        require(len(row_sites) == 1, "one check of the rows on the answer")
+        matched = row_test(graph, pencil, inputs, *row_sites)
+    casts = _casts(program, guarded={returned: answer}, matched=matched)
+    require(casts.keys().isdisjoint(program.inputs), "stored casts")
+    solve = _Solve(graph, casts, dtype)
 
     axes = []
     for i, metric in enumerate(metrics):
@@ -642,9 +698,6 @@ def _solve_source(layout: InputLayout, program: Program) -> str:
     leading, trailing = axes
 
     # The answer, backwards through both sweeps to the right-hand side.
-    record = program.results[0]
-    output = result_gates(graph, record, (m * n, r), dtype)
-    answer = graph.unguard(output.subject)
     last = solve.moved(answer)
     last_raw, last_rhs, last_site = solve.substitution(last, trailing, "adjoint")
     turn_back = solve.rotated(last_rhs, trailing.basis, adjoint=False)
@@ -663,15 +716,20 @@ def _solve_source(layout: InputLayout, program: Program) -> str:
 
     # The divisor is the pencil in the joint basis.
     _, divisor, _ = graph.read(protected, "where", 3)
-    fresh = [v for v in quotient.guards if v not in second.guards]
-    require(len(fresh) == 1, "one check of the divisor")
-    (divisor_site,) = fresh
+    total = graph.unguard(divisor)
+    own = [v for v in divisor.guards if v not in total.guards]
+    fresh = [v for v in quotient.guards if v not in (*second.guards, *own)]
+    require(len(own) == len(fresh) == 1, "two checks of the divisor")
+    (cancellation_site,), (divisor_site,) = own, fresh
     divisor_test(graph, divisor, protected, divisor_site)
     solve.site(divisor_site)
+    weighted = graph.read(total, "add", 2)
+    cancellation_test(graph, pencil, total, weighted, cancellation_site)
+    solve.join(cancellation_site, divisor_site)
     require(_shape(row) == (m * n, 1), "a divisor for each row")
 
     grids: list[tuple[Value, Value]] = []
-    for part in graph.read(divisor, "add", 2):
+    for part in weighted:
         _, grid = graph.read(part, "mul", 2)
         outer = solve.moved(grid)
         alpha, beta = graph.read(outer, "outer", 2)
@@ -697,23 +755,25 @@ def _solve_source(layout: InputLayout, program: Program) -> str:
         residual_site.per_column and _shape(residual_site) == (r,), "a per-column residual check"
     )
     (holds,) = graph.read(residual_site, "check", 1, otherwise=2)
-    reapplied = _metrics(graph, program, layout, answer, b, record, holds)
+    reapplied = _metrics(graph, program, layout, returned, b, record, holds)
     branches = _branches(graph.defs, casts, reapplied)
     again = branches[0].lead
     require(solve.moved(again) is last, "a residual that reads the returned answer")
     solve.site(residual_site)
     solve.site(finite_site)
-    require(set(output.guarded.guards) == set(solve.sites.values()), "every check on the answer")
-    wires = output.wires(graph, solve.sites)
+    for v in row_sites:
+        solve.join(v, residual_site)
+    require(set(output.guarded.guards) == solve.checks, "every check on the answer")
+    wires = output.wires(graph, solve.sites, solve.joined)
 
     # The factor records expose each diagonal and basis under the checks of its axis.
     ready = {v: frozenset(a.kernels) for a in axes for v in (a.lower, a.basis, a.spectrum)}
     expected = {
         **ready,
         **{v: frozenset() for v in units.values()},
-        divisor: frozenset((*leading.kernels, *trailing.kernels)),
+        divisor: frozenset((*leading.kernels, *trailing.kernels, cancellation_site)),
     }
-    known = frozenset(solve.sites.values())
+    known = solve.checks
     for kept in program.results[1:]:
         require(
             type(kept) is Output
@@ -881,10 +941,13 @@ class CheckedKroneckerSolve(_CheckedExecution):
 
     __slots__ = ()
     _primitives = _PRIMITIVES | {
+        "arange",
         "cholesky",
         "component_abs",
+        "cos",
         "diagonal",
         "eigh",
+        "ge",
         "gt",
         "logical_not",
         "logical_or",

@@ -11,12 +11,15 @@ import numpy as np
 import pytest
 
 import structax as stx
+from structax.backends import by_name
 from structax.errors import Unsupported
 from structax.interop import lean
 from structax.interop.lean import _checked
 from structax.ir import run
+from structax.planner.structure import separate_inputs
 
 ROOT = Path(__file__).resolve().parents[2] / "lean"
+DEAD = "must feed one of its results"
 
 
 def _query(dtype=np.float64):
@@ -169,6 +172,71 @@ def test_invalid_solve_cannot_reach_the_checker(planned, mutation, monkeypatch):
         lean.CheckedDiagonalSolve(altered, lean_root=ROOT)
 
 
+def _product_query():
+    d = np.arange(1.0, 9.0)
+    return stx.diagonal(stx.inv(stx.diag(d) @ stx.diag(d.copy())))
+
+
+def _dead(program, mutation):
+    """Append instructions that no result reads. The projected proof stays the same."""
+
+    def copy(ins, **changes):
+        return replace(ins, outputs=tuple(replace(v) for v in ins.outputs), **changes)
+
+    if mutation == "failing":
+        # NumPy raises AxisError on every call. Only execution would reach it.
+        reduction = next(ins for ins in program.body if ins.op == "all")
+        extra = (copy(reduction, static=(("axis", (5,)),)),)
+    elif mutation == "duplicate":
+        extra = (copy(program.body[0]),)
+    else:
+        # A status check that reaches neither a guard nor the reported status.
+        check = next(ins for ins in reversed(program.body) if ins.op == "check")
+        extra = (copy(check),)
+    return replace(program, body=(*program.body, *extra))
+
+
+@pytest.mark.parametrize("require", ["bound", "exact"])
+@pytest.mark.parametrize("mutation", ["failing", "duplicate", "status"])
+@pytest.mark.parametrize("kind", ["solve", "product"])
+def test_dead_instruction_cannot_reach_the_checker(kind, mutation, require, monkeypatch):
+    with stx.use_backend("numpy"):
+        query = _query() if kind == "solve" else _product_query()
+        plan = stx.plan(query)
+    altered = _change(plan, _dead(plan._program, mutation))
+    if mutation == "failing":
+        with np.errstate(all="ignore"), pytest.raises(np.exceptions.AxisError):
+            run(altered._program, separate_inputs(query)[1], by_name("numpy"))
+    monkeypatch.setattr(_checked, "_check", lambda *args: pytest.fail("dead code reached Lean"))
+    with pytest.raises(Unsupported, match=DEAD):
+        lean.check(altered, lean_root=ROOT, require=require)
+    with pytest.raises(Unsupported, match=DEAD):
+        lean.CheckedPlan(altered, lean_root=ROOT)
+    # Nor is it exported as a checked execution contract, even with every bridge declared.
+    declared = frozenset(name for names in _checked._BRIDGES.values() for name in names)
+    obligations, gaps = _checked.bound_obligations(altered, declared)
+    assert not obligations
+    assert len(gaps) == 1 and DEAD in gaps[0].reason
+
+
+@pytest.mark.parametrize("require", ["bound", "exact"])
+@pytest.mark.parametrize("kind", ["solve", "product"])
+def test_live_planned_program_still_reaches_the_checker(kind, require, monkeypatch):
+    sources = []
+    monkeypatch.setattr(_checked, "_check", lambda source, *args: sources.append(source))
+    with stx.use_backend("numpy"):
+        query = _query() if kind == "solve" else _product_query()
+        plan = stx.plan(query)
+        checked = lean.check(plan, lean_root=ROOT, require=require)
+        (established,) = checked.run(query).bound_established
+    assert sources == [checked.source]
+    assert checked.guarantees == (lean.Guarantee.BOUND,)
+    assert established and all(established)
+    declared = frozenset(name for names in _checked._BRIDGES.values() for name in names)
+    obligations, gaps = _checked.bound_obligations(plan, declared)
+    assert len(obligations) == 1 and not gaps
+
+
 def test_unsupported_scopes_cannot_get_a_checked_solve(planned):
     for plan in (
         stx.plan(_query(), verify_residuals=False),
@@ -305,11 +373,24 @@ def test_saved_binding_requires_fresh_verification(planned, lean_library, tmp_pa
         patch.setattr(_checked, "_check", unavailable)
         with pytest.raises(Unsupported, match="offline"):
             reload()
-        # A dead definition changes the whole SSA but leaves the projected proof intact.
+        # A dead definition would leave the projected proof intact, yet every call runs it.
+        # It is refused before the evidence is read.
         program = restored._program
         first = program.body[0]
         extra = replace(first, outputs=tuple(replace(v) for v in first.outputs))
         changed_plan = _change(restored, replace(program, body=(*program.body, extra)))
+        with pytest.raises(Unsupported, match=DEAD):
+            lean.CheckedDiagonalSolve(changed_plan, lean_root=ROOT, evidence=evidence)
+        # Exchanging independent definitions changes the whole SSA but not the projected proof.
+        body = list(program.body)
+        i = next(i for i in range(len(body) - 1) if not {*body[i].outputs} & {*body[i + 1].inputs})
+        body[i : i + 2] = body[i + 1], body[i]
+        changed_plan = _change(restored, replace(program, body=tuple(body)))
+        targets = _checked.checked_targets(restored._layout, None)
+        assert (
+            _checked._proof(restored._layout, changed_plan._program, targets).source
+            == _checked._proof(restored._layout, program, targets).source
+        )
         with pytest.raises(ValueError, match="Saved evidence"):
             lean.CheckedDiagonalSolve(changed_plan, lean_root=ROOT, evidence=evidence)
 

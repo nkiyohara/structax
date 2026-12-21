@@ -92,6 +92,7 @@ from .functions.pencils import generalized_eigenpairs as generalized_eigenpairs
 from .functions.pencils import generalized_schur as generalized_schur
 from .functions.singular_values import singular_value_function as singular_value_function
 from .functions.spectral import eigenpairs as eigenpairs
+from .functions.spectral import eigvals as eigvals
 from .functions.spectral import krylov_projection as krylov_projection
 from .functions.spectral import singular_triplets as singular_triplets
 from .functions.subspaces import principal_angles as principal_angles
@@ -181,10 +182,10 @@ from .properties import unitary as unitary
 from .queries import Query as Query
 from .queries import apply as apply
 from .queries import cond as cond
+from .queries import constrained_solve as constrained_solve
 from .queries import dense_entries as dense_entries
 from .queries import det_polynomial as det_polynomial
 from .queries import diagonal as diagonal
-from .queries import eigvals as eigvals
 from .queries import entries as entries
 from .queries import inertia as inertia
 from .queries import log_pdet as log_pdet
@@ -194,6 +195,7 @@ from .queries import lstsq as lstsq
 from .queries import norm as norm
 from .queries import quadratic_form as quadratic_form
 from .queries import rcond as rcond
+from .queries import restricted_logdet as restricted_logdet
 from .queries import sample as sample
 from .queries import shifted_solves as shifted_solves
 from .queries import slogdet as slogdet

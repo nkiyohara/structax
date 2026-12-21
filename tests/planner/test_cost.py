@@ -72,3 +72,27 @@ def test_cost_symbols_cannot_name_operand_dimensions(name):
         stx.cost(query, names={operator: name})
     with pytest.raises(ValueError, match="reserved for a cost symbol"):
         format_program(stx.plan(query)._program, names=[name])
+
+
+def test_kernel_partition_keeps_cancelling_flop_terms_like_general_subtraction():
+    x = Poly.symbol("x", 4)
+    cancelling = Poly(x.terms + (-x).terms, 0)
+    # A zero class does not partition flops whose own terms cancel, so the
+    # remainder is kept and summed work renders those terms as addition does.
+    work = Work(cancelling, kernel_flops=(("apply", Poly.constant(0)),))
+    assert str(Work.sum([work]).flops) == "x - x"
+    assert str((Work() + work).flops) == "x - x"
+    # Classes that cancel each other still route the remainder through "other".
+    doubled = Poly(x.terms + x.terms, 8)
+    work = Work(cancelling, kernel_flops=(("other", doubled), ("apply", -doubled)))
+    assert {name: str(amount) for name, amount in work.kernel_flops} == {
+        "apply": "-x - x",
+        "other": "2 x",
+    }
+    # Classes that already partition collected flops are kept as given.
+    work = Work(x + x, kernel_flops=(("apply", x), ("other", x)))
+    assert {name: str(amount) for name, amount in work.kernel_flops} == {
+        "apply": "x",
+        "other": "x",
+    }
+    assert str(Work.sum([work]).flops) == "2 x"

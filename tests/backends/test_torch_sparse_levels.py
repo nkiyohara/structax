@@ -622,6 +622,191 @@ INHERITED = [
 ]
 
 
+@pytest.mark.parametrize("mode", ["numpy", "jax", "jit"])
+@pytest.mark.parametrize(("kind", "dtype", "n"), INHERITED)
+def test_scalar_elimination_inherited_pivot_error(kind, dtype, n, mode):
+    singular, _ = _inherited(kind, dtype, n)
+    healthy, shift = _inherited(kind, dtype, n, hub=0.5)
+    rows, cols = (tuple(v.tolist()) for v in np.nonzero(singular))
+
+    def answer(values):
+        a = _operator(kind, values, rows, cols, n, ordering="natural")
+        result = stx.results(stx.logabsdet(a), limits=LIMITS)
+        return result.status, result.value
+
+    array = np.asarray if mode == "numpy" else jnp.asarray
+    evaluate = jax.jit(answer) if mode == "jit" else answer
+    with stx.use_backend("numpy" if mode == "numpy" else "jax"):
+        status, value = evaluate(array(healthy[rows, cols]))
+        assert int(status) == stx.Status.OK
+        expected = np.log(healthy[0, 0].real) + (n - 2) * np.log(2 * shift) + np.log(shift)
+        np.testing.assert_allclose(value, expected, atol=2e-3)
+        status, value = evaluate(array(singular[rows, cols]))
+        assert int(status) != stx.Status.OK
+        assert np.isnan(value)
+
+
+@pytest.mark.parametrize("kind", PROPERTIES)
+@pytest.mark.parametrize("dtype", ["float32", "float64", "complex64", "complex128"])
+def test_scalar_inherited_failure_under_jax_transforms(kind, dtype):
+    singular, _ = _inherited(kind, dtype, 3)
+    healthy, _ = _inherited(kind, dtype, 3, hub=0.5)
+    rows, cols = (tuple(v.tolist()) for v in np.nonzero(singular))
+
+    def answer(values):
+        a = _operator(kind, values, rows, cols, 3, ordering="natural")
+        return stx.compute(stx.logabsdet(a), limits=LIMITS)
+
+    def derivatives(values):
+        value, tangent = jax.jvp(answer, (values,), (jnp.ones_like(values),))
+        return value, tangent, jax.grad(answer)(values)
+
+    batch = jnp.asarray(np.stack([a[rows, cols] for a in (singular, healthy)]))
+    with stx.use_backend("jax"):
+        for output in derivatives(batch[0]):
+            assert np.isnan(output).all()
+        for output in jax.jit(jax.vmap(derivatives))(batch):
+            assert np.isnan(output[0]).all()
+            assert np.isfinite(output[1]).all()
+
+
+@pytest.mark.parametrize("kind", PROPERTIES)
+@pytest.mark.parametrize("dtype", ["float32", "float64", "complex64", "complex128"])
+def test_scalar_pivot_error_preserves_mixed_scales(kind, dtype):
+    # A single absolute error scale or squaring unscaled bounds loses one block.
+    exponent = 100 if np.finfo(dtype).bits == 32 else 900
+    block = np.array([[4, 1, -1], [1, 4, 1], [-1, 1, 4]], dtype=dtype)
+    if np.iscomplexobj(block):
+        block[1, 0], block[0, 1] = 1 + 1j, 1 - 1j
+    if kind == "ldlt":
+        block[1, 1] *= -1
+    if kind == "lu":
+        block[0, 2] = 2
+    matrix = np.kron(np.diag([2.0**exponent, 2.0**-exponent]), block).astype(dtype)
+    expected = 2 * np.linalg.slogdet(block.astype(np.complex128)).logabsdet
+    for backend, array in (("numpy", np.asarray), ("jax", jnp.asarray)):
+        with stx.use_backend(backend):
+            a = _of_matrix(kind, matrix, array)
+            result = stx.results(stx.logabsdet(a), limits=LIMITS)
+            assert result.ok
+            np.testing.assert_allclose(result.value, expected, rtol=5e-6)
+
+
+def _check_scalar_logabsdet(kind, matrix, expected):
+    rows, cols = (tuple(v.tolist()) for v in np.nonzero(matrix))
+
+    def answer(values):
+        a = _operator(kind, values, rows, cols, len(matrix), ordering="natural")
+        result = stx.results(stx.logabsdet(a), limits=LIMITS)
+        return result.status, result.value
+
+    for backend, array, evaluate in (
+        ("numpy", np.asarray, answer),
+        ("jax", jnp.asarray, answer),
+        ("jax", jnp.asarray, jax.jit(answer)),
+    ):
+        with stx.use_backend(backend):
+            status, value = evaluate(array(matrix[rows, cols]))
+        if expected is None:
+            assert int(status) == stx.Status.UNRESOLVED
+            assert np.isnan(value)
+        else:
+            assert int(status) == stx.Status.OK
+            np.testing.assert_allclose(value, expected, rtol=3e-6, atol=1e-7)
+
+
+@pytest.mark.parametrize("kind", PROPERTIES)
+@pytest.mark.parametrize("dtype", ["float32", "float64", "complex64", "complex128"])
+def test_scalar_negligible_subnormal_input(kind, dtype):
+    t = np.finfo(dtype).tiny / 4
+    _check_scalar_logabsdet(kind, np.array([[1, t], [t, 1]], dtype), 0)
+    if np.dtype(dtype).kind == "c":
+        _check_scalar_logabsdet(kind, np.array([[1, -1j * t], [1j * t, 1]], dtype), 0)
+
+
+@pytest.mark.parametrize("kind", PROPERTIES)
+@pytest.mark.parametrize("dtype", ["float32", "float64"])
+def test_scalar_negligible_multiplier(kind, dtype):
+    # Normal entries can give a subnormal multiplier without affecting the determinant.
+    x, y = (1e4, 1e-37) if dtype == "float32" else (1e20, 1e-300)
+    matrix = np.array([[x, 1 if kind == "lu" else y], [y, -1 if kind == "ldlt" else 1]], dtype)
+    _check_scalar_logabsdet(kind, matrix, np.log(x))
+
+
+def test_scalar_negligible_multipliers_across_columns():
+    matrix = np.full((20, 20), 1e-37, dtype=np.float32)
+    np.fill_diagonal(matrix, [1e4, 1] * 10)
+    _check_scalar_logabsdet("ldlt", matrix, 10 * np.log(1e4))
+
+
+@pytest.mark.parametrize("kind", PROPERTIES)
+@pytest.mark.parametrize("dtype", ["float32", "float64"])
+def test_scalar_scaled_pivots(kind, dtype):
+    # A diagonal congruence of [[4, 1], [1, 4]] needs repeated equilibration.
+    s = 1e16 if dtype == "float32" else 1e34
+    _check_scalar_logabsdet(kind, np.array([[4 * s, 1], [1, 4 / s]], dtype), np.log(15))
+
+
+@pytest.mark.parametrize("dtype", ["float32", "float64"])
+def test_scalar_lu_subnormal_schur_update(dtype):
+    if dtype == "float32":
+        b, d, e = 2.0**-65, 2.0**-125, 2.0**-120
+    else:
+        b, d, e = 2.0**-515, 2.0**-1020, 2.0**-1015
+    # Choose the last pivot to vanish, dividing before multiplying to avoid
+    # underflow in the reference. Flushing b² leaves a spurious finite pivot.
+    f = b * b + (e - b * b) * ((e - b * b) / (d - b * b))
+    _check_scalar_logabsdet("lu", np.array([[1, b, b], [b, d, e], [b, e, f]], dtype), None)
+
+
+@pytest.mark.parametrize("phase", [1.0, 1j])
+def test_scalar_lu_subnormal_upper_update(phase):
+    # The update to the initially zero (1, 2) entry cancels the final pivot.
+    b, d, e = 2.0**-65, 2.0**-125, 2.0**-120
+    dtype = np.complex64 if phase == 1j else np.float32
+    matrix = np.array([[1, 0, b * phase], [b, d, 0], [0, e, -d * phase]], dtype)
+    _check_scalar_logabsdet("lu", matrix, None)
+
+
+@pytest.mark.parametrize("phase", [1.0, 1 + 0j, 1j])
+def test_scalar_lu_subnormal_lower_difference(phase):
+    # A difference of 2**-130 in the last row cancels the last pivot.
+    # Rotating the row puts that difference in the imaginary component.
+    b, d = 2.0**-63, 2.0**-125
+    dtype = np.complex64 if isinstance(phase, complex) else np.float32
+    matrix = np.array([[1, b, 0], [0, b, 1], [2 * b, (1 + 2.0**-5) * d, 2.0**-67]], dtype)
+    matrix[2] *= phase
+    _check_scalar_logabsdet("lu", matrix, None)
+
+    # Equal operands cancel exactly, leaving the product of the diagonal entries.
+    matrix[2, 1] = phase * d
+    _check_scalar_logabsdet("lu", matrix, -130 * np.log(2))
+
+
+def test_scalar_lu_subnormal_upper_difference():
+    # The first upper update leaves half the smallest normal number.
+    b, t = 2.0**-63, 2.0**-126
+    matrix = np.array([[1, 0, b], [b, 2 * t, 1.5 * t], [0, 2.0**-120, 2.0**-122]], np.float32)
+    _check_scalar_logabsdet("lu", matrix, None)
+    matrix[1, 2] = t
+    _check_scalar_logabsdet("lu", matrix, -247 * np.log(2))
+
+
+@pytest.mark.parametrize("dtype", ["float32", "float64"])
+def test_scalar_lu_cannot_drop_a_subnormal_multiplier(dtype):
+    # The second row is the first times 1/big. That multiplier can be
+    # flushed either on reading the input or on dividing by the pivot.
+    big = 2.0 ** (np.finfo(dtype).maxexp - 1)
+    for x, y in ((1, 1 / big), (big, 1)):
+        matrix = np.array([[x, big], [y, 1]], dtype=dtype)
+        for backend, array in (("numpy", np.asarray), ("jax", jnp.asarray)):
+            with stx.use_backend(backend):
+                a = _of_matrix("lu", matrix, array)
+                result = stx.results(stx.logabsdet(a), limits=LIMITS)
+                assert int(result.status) == stx.Status.UNRESOLVED
+                assert np.isnan(result.value)
+
+
 @pytest.mark.torch
 @pytest.mark.parametrize("verify", [True, False])
 @pytest.mark.parametrize(("kind", "dtype", "n"), INHERITED)

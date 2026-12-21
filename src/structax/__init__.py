@@ -97,7 +97,13 @@ if TYPE_CHECKING:
     )
     from .functions.pencils import generalized_eigenpairs, generalized_schur
     from .functions.singular_values import singular_value_function
-    from .functions.spectral import eigenpairs, krylov_projection, singular_triplets
+    from .functions.spectral import (
+        eigenpairs,
+        eigvals,
+        krylov_projection,
+        singular_triplets,
+        spectral_projector,
+    )
     from .functions.subspaces import principal_angles
     from .limits import Limits
     from .methods import (
@@ -192,10 +198,10 @@ if TYPE_CHECKING:
         Query,
         apply,
         cond,
+        constrained_solve,
         dense_entries,
         det_polynomial,
         diagonal,
-        eigvals,
         entries,
         inertia,
         log_pdet,
@@ -205,6 +211,7 @@ if TYPE_CHECKING:
         norm,
         quadratic_form,
         rcond,
+        restricted_logdet,
         sample,
         shifted_solves,
         slogdet,
@@ -250,6 +257,19 @@ def _prefix_sum_module():
     return _import_module(".algebra.axis_ops", __name__)
 
 
+# `methods` and `queries` import submodules of `operators`. A thread that holds the import
+# lock of a submodule while another thread initializes the package deadlocks with it, so
+# load the package first.
+def _methods_module():
+    _import_module(".operators", __name__)
+    return _import_module(".methods", __name__)
+
+
+def _queries_module():
+    _import_module(".operators", __name__)
+    return _import_module(".queries", __name__)
+
+
 # Keep imports literal so the architecture checks can follow every lazy edge.
 _EXPORTS = {
     name: load
@@ -286,14 +306,14 @@ _EXPORTS = {
         (
             lambda: _import_module(".functions", __name__),
             "expm logm sqrtm inv_sqrtm fractional_matrix_power sinm cosm sinhm coshm tanhm "
-            "matrix_function singular_value_function compatible_solve eigenpairs "
+            "matrix_function singular_value_function compatible_solve eigvals eigenpairs "
             "singular_triplets generalized_schur generalized_eigenpairs principal_angles "
-            "krylov_projection phi_action chebyshev_action chebyshev_actions rational_action "
-            "rational_residuals PartialFraction",
+            "krylov_projection phi_action chebyshev_action chebyshev_actions spectral_projector "
+            "rational_action rational_residuals PartialFraction",
         ),
         (lambda: _import_module(".limits", __name__), "Limits"),
         (
-            lambda: _import_module(".methods", __name__),
+            _methods_module,
             "Method Auto CG MINRES GMRES BiCGSTAB LSMR Chebyshev FlexibleCG FlexibleGMRES "
             "BlockCG BlockGMRES ADI CirculantEmbedding QRCholesky IterativeRefinement "
             "Lanczos LOBPCG Arnoldi "
@@ -315,11 +335,11 @@ _EXPORTS = {
             "unitary isometric normal skew_hermitian symplectic",
         ),
         (
-            lambda: _import_module(".queries", __name__),
+            _queries_module,
             "Query apply solve lstsq shifted_solves quadratic_form dense_entries entries "
             "diagonal trace norm cond rcond logdet logabsdet slogdet log_pdet "
-            "det_polynomial inertia "
-            "sqrt_factor sample eigvals svdvals",
+            "constrained_solve restricted_logdet det_polynomial inertia "
+            "sqrt_factor sample svdvals",
         ),
         (lambda: _import_module(".result", __name__), "Status"),
         (_result_module, "values Result Diagnostics"),
@@ -423,7 +443,7 @@ __all__ = [
     "linear",
     "jacobian",
     "hessian",
-    # 3. Matrix functions (17)
+    # 3. Matrix functions (18)
     "inv",
     "pinv",
     "null_space",
@@ -441,6 +461,7 @@ __all__ = [
     "tanhm",
     "matrix_function",
     "singular_value_function",
+    "spectral_projector",
     # 4. Properties (16)
     "Property",
     "assume",
@@ -458,12 +479,13 @@ __all__ = [
     "normal",
     "skew_hermitian",
     "symplectic",
-    # 5. Queries (36)
+    # 5. Queries (38)
     "Query",
     "apply",
     "solve",
     "lstsq",
     "compatible_solve",
+    "constrained_solve",
     "shifted_solves",
     "quadratic_form",
     "dense_entries",
@@ -477,6 +499,7 @@ __all__ = [
     "logabsdet",
     "slogdet",
     "log_pdet",
+    "restricted_logdet",
     "det_polynomial",
     "inertia",
     "sqrt_factor",

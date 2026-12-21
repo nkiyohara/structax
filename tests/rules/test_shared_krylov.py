@@ -13,6 +13,7 @@ from structax import kernels
 from structax.errors import Unsupported
 from structax.generic.named import conjugate_gradients, logdet_slq, shared_krylov
 from structax.ir import guard, require
+from structax.kernels import streams
 from structax.methods import PivotedCholesky
 from structax.operators import Diagonal
 from structax.queries import Apply, Trace
@@ -432,7 +433,9 @@ def test_shared_lanczos_reorthogonalizes_on_an_ill_conditioned_positive_matrix()
     _, draw = joint.results((stx.solve(a, jnp.ones(n), method=cg), estimate))
     standalone = stx.results(estimate, limits=NO_FORM)
     assert draw.ok and standalone.ok
-    starts = kernels.rademacher(key, shape=(n, 4), dtype=np.float64)
+    starts = kernels.rademacher(
+        kernels.fold_in(key, tag=streams.SLQ), shape=(n, 4), dtype=np.float64
+    )
     samples = np.log(spectrum) @ np.abs(basis.T @ starts) ** 2
     np.testing.assert_allclose(draw.value, np.mean(samples), rtol=1e-9)
     np.testing.assert_allclose(draw.value, standalone.value, rtol=1e-9)
