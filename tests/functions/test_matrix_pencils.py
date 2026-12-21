@@ -339,6 +339,43 @@ def test_extreme_independent_scales(backend, dtype, parts):
         )  # fmt: skip
 
 
+def _wide(dtype):
+    """H and 1 / H, with H² beyond the range of the dtype."""
+    big = 2.0 ** (80 if np.finfo(dtype).dtype == np.float32 else 550)
+    return big, 1 / big
+
+
+@pytest.mark.parametrize("verify", [False, True])
+@pytest.mark.parametrize("dtype", [np.float32, np.float64, np.complex64, np.complex128])
+def test_small_coordinates_survive_a_large_entry(backend, dtype, verify):
+    # Scaling by the largest entry H would flush 1 / H to zero, and so (t, 2 t) to (0, 0).
+    big, small = _wide(dtype)
+
+    def answer(query):
+        result = stx.results(query, verify_residuals=verify)
+        assert int(result.status) == OK
+        return result.value
+
+    diagonal = stx.diag(backend.array(np.array([big, small], dtype)))
+    doubled = stx.diag(backend.array(np.array([big, 2 * small], dtype)))
+    pairs, _ = answer(stx.generalized_eigenpairs(diagonal, doubled))
+    np.testing.assert_allclose(np.asarray(pairs), [[big, small], [big, 2 * small]], rtol=1e-6)
+
+    eye = stx.dense(backend.array(np.eye(2, dtype=dtype)))
+    wide = stx.dense(backend.array(np.diag(np.array([big, small], dtype))))
+    pairs, _ = answer(stx.eigenpairs(eye, metric=wide, homogeneous=True))
+    alpha, beta = np.asarray(pairs)
+    order = np.argsort(np.abs(beta))
+    np.testing.assert_allclose(alpha[order], [1, 1], rtol=1e-6)
+    np.testing.assert_allclose(beta[order], [small, big], rtol=1e-6)
+    s, t, _, _ = answer(stx.generalized_schur(eye, metric=wide))
+    np.testing.assert_allclose(np.sort(np.abs(np.diag(np.asarray(t)))), [small, big], rtol=1e-6)
+
+    unitary = stx.dense(backend.array(np.eye(2, dtype=dtype)), stx.unitary)
+    s, t, _, _ = answer(stx.generalized_schur(wide, metric=unitary))
+    np.testing.assert_allclose(np.sort(np.abs(np.diag(np.asarray(s)))), [small, big], rtol=1e-6)
+
+
 def test_scaling_a_member_scales_its_coordinate(backend):
     rng = np.random.default_rng(7)
     a, b = (rng.normal(size=(4, 4)) for _ in range(2))
@@ -533,6 +570,69 @@ def test_failed_metric_spectra_have_nan_derivatives(case, hermitian, vectors):
             assert np.isnan(x).all() if fails else np.isfinite(x).all()
     for x in _torch_vjp(query, (a, b), bars):
         assert np.isnan(x).all() if fails else np.isfinite(x).all()
+
+
+@pytest.mark.parametrize("library", ["jax", "torch"])
+@pytest.mark.parametrize("vectors", [False, True])
+@pytest.mark.parametrize("complex_data", [False, True])
+def test_pairs_without_a_largest_coordinate_have_nan_derivatives(complex_data, vectors, library):
+    # With B = [[b]], the pair is (2, b) for b > 0 and (−2, −b) for b < 0. At b = 0 every β
+    # vanishes, and the sign or phase of α jumps with the direction of the change.
+    if library == "torch":
+        pytest.importorskip("torch")
+    dtype = complex if complex_data else float
+    directions = (np.zeros((1, 1), dtype), np.ones((1, 1), dtype))
+
+    def query(x, y):
+        return _homogeneous(x, y, vectors=vectors)
+
+    for b, fails in ((0.0, True), (0.5, False), (-0.5, False)):
+        inputs = (np.full((1, 1), 2.0, dtype), np.full((1, 1), b, dtype))
+        value, _ = _jax_jvp(query, inputs, directions, False)
+        bars = tuple(np.ones_like(x) for x in value)
+        if library == "torch":
+            changes = _torch_vjp(query, inputs, bars)
+        else:
+            changes = tuple(
+                x
+                for compiled in (False, True)
+                for x in (
+                    *_jax_jvp(query, inputs, directions, compiled)[1],
+                    *_jax_vjp(query, inputs, bars, compiled),
+                )
+            )
+        for x in changes:
+            assert np.isnan(x).all() if fails else np.isfinite(x).all()
+
+
+@pytest.mark.parametrize("library", ["jax", "torch"])
+def test_metric_eigenvalues_need_a_gap_above_the_metric_rounding(library):
+    # Unit M-norm makes the second eigenvector 10⁶ long, so rounding of size 10⁻¹⁶ moves
+    # its eigenvalue by 10⁻⁴, and the gap of 10⁻⁸ is noise. The eigenpairs refuse too.
+    if library == "torch":
+        pytest.importorskip("torch")
+    q = np.array([[1.0, 1.0], [1.0, -1.0]]) / np.sqrt(2)
+    k = q @ np.diag([1.0, (1 + 1e-8) * 1e-12]) @ q.T
+    m = q @ np.diag([1.0, 1e-12]) @ q.T
+
+    def values(x, y):
+        return _metric_query(x, y, vectors=False, hermitian=True)
+
+    def pairs(x, y):
+        return _metric_query(x, y, vectors=True, hermitian=True)
+
+    for query in (values, pairs):
+        value, _ = _jax_jvp(query, (k, m), (np.eye(2), np.zeros((2, 2))), False)
+        bars = tuple(np.ones_like(x) for x in value)
+        if library == "torch":
+            changes = _torch_vjp(query, (k, m), bars)
+        else:
+            changes = (
+                *_jax_jvp(query, (k, m), (np.eye(2), np.zeros((2, 2))), False)[1],
+                *_jax_vjp(query, (k, m), bars, False),
+                *_jax_vjp(query, (k, m), bars, True),
+            )
+        assert all(np.isnan(x).all() for x in changes)
 
 
 def test_batched_lanes_fail_separately():

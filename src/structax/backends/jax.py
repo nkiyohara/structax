@@ -72,19 +72,30 @@ def _scale_by_powers(flat, powers):
 
 @_scale_by_powers.defjvp
 def _scale_by_powers_jvp(primals, tangents):
-    """Scale the tangent by 2ⁿ as three exact factors of one sign.
+    """Scale the tangent by 2ⁿ with up to three normal powers of two.
 
     JAX 0.10 differentiates jnp.ldexp through its own value, which passes zeros through
     unscaled, so its transpose is wrong wherever the cotangent meets a zero. Each factor
-    stays finite for every exponent that scales a finite number to a finite one.
+    is a normal power of two written from its exponent bits, so a zero tangent or
+    cotangent stays zero for every n. The barrier keeps XLA from multiplying the factors
+    together first, which can overflow to infinity and give 0 · ∞. An exponent within
+    the normal range takes one exact factor. Three factors move any finite number past
+    the whole range, as ldexp does.
     """
     flat, powers = primals
     change = tangents[0]
-    third = jnp.sign(powers) * (jnp.abs(powers) // 3)
-    unit = jnp.ones_like(flat.real)
-    for part in (third, third, powers - 2 * third):
-        change = change * jnp.ldexp(unit, part)
-    return _scale_by_powers(flat, powers), change
+    real = flat.real.dtype
+    info = jnp.finfo(real)
+    bits = jnp.dtype(f"int{info.bits}")
+    factors = []
+    for _ in range(3):
+        part = jnp.clip(powers, info.minexp, info.maxexp - 1)
+        biased = (part.astype(bits) + (info.maxexp - 1)) << info.nmant
+        factors.append(jax.lax.bitcast_convert_type(biased, real))
+        powers = powers - part
+    for factor in jax.lax.optimization_barrier(factors):
+        change = change * factor
+    return _scale_by_powers(*primals), change
 
 
 def _ldexp(x, exponent):

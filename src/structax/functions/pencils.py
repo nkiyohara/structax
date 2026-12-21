@@ -1,6 +1,7 @@
 """Definite metric reductions and homogeneous spectra of general square pencils."""
 
 from dataclasses import dataclass
+from typing import cast
 
 from .. import checks, kernels
 from ..backends import register_kinds
@@ -14,7 +15,7 @@ from ..queries import Query, apply, complex_dtype, diagonal, solve, working_prec
 from ..rules import forms as factored_forms
 from ..rules.core import properties_of, reduction
 from .spectral._common import _finite, _nonzero, _phase, _positive_metric, matrix_array
-from .spectral.eigen import _scaled_schur, _upper_core
+from .spectral.eigen import _complex_schur, _scaled_schur, _upper_core
 from .spectral.queries import (
     Eigenpairs,
     End,
@@ -188,6 +189,12 @@ def balanced(x):
     return kernels.ldexp(x, -exponent), exponent
 
 
+def _mantissas(x):
+    """Each entry divided by the power of two above its larger part, with that exponent."""
+    exponent = kernels.frexp(kernels.component_abs(x))[1]
+    return kernels.ldexp(x, -exponent), exponent
+
+
 def unit_phase(x):
     """The conjugate phase of each entry, or one at zero."""
     unit = kernels.ldexp(x, -kernels.frexp(kernels.component_abs(x))[1])
@@ -201,15 +208,34 @@ def relative_sizes(alpha, beta):
 
 
 def _pairs(alpha, beta):
-    """Homogeneous pairs with β real and positive, or α near an infinite eigenvalue."""
-    (a, power_a), (b, power_b) = balanced(alpha), balanced(beta)
-    size_a, size_b = relative_sizes(a, b)
+    """Homogeneous pairs with β real and positive, or α near an infinite eigenvalue.
+
+    Each entry keeps its own power of two, so no pair loses a small nonzero coordinate.
+    """
+    (a, power_a), (b, power_b) = _mantissas(alpha), _mantissas(beta)
+    size_a, size_b = relative_sizes(alpha, beta)
     finite = size_b >= size_a / 2
-    phase = unit_phase(kernels.where(finite, b, a))
+    phase = unit_phase(kernels.where(finite, beta, alpha))
     a = kernels.where(finite, a * phase, kernels.abs(a))
     b = kernels.where(finite, kernels.abs(b), b * phase)
     return kernels.concatenate(
         (kernels.ldexp(a, power_a)[None, :], kernels.ldexp(b, power_b)[None, :])
+    )
+
+
+def _image_pairs(alpha, beta, images, by_alpha):
+    """Scale each Schur pair by ‖A v‖ / |α| where `by_alpha` holds, else by ‖B v‖ / |β|.
+
+    `images` holds A v or B v to match. Each pair and each image keeps its own powers of
+    two, so a coordinate is zero only where its Schur diagonal is.
+    """
+    (a, power_a), (b, power_b) = _mantissas(alpha), _mantissas(beta)
+    pivot, power = kernels.where(by_alpha, a, b), kernels.where(by_alpha, power_a, power_b)
+    exponent, length = checks.scaled_length(images)
+    ratio = length / _nonzero(kernels.abs(pivot))
+    return (
+        kernels.ldexp(a * ratio, power_a - power + exponent),
+        kernels.ldexp(b * ratio, power_b - power + exponent),
     )
 
 
@@ -288,6 +314,24 @@ def _unitary(base):
     return kernels.all(kernels.abs(base.conj().T @ base - eye) <= tol)
 
 
+def _complex_core(core, basis):
+    """The complex Schur form of a real or complex Schur core.
+
+    Real 2 × 2 blocks are rotated at the scale of the largest entry. Where that scale would
+    flush a nonzero entry to zero, the rotation runs on the entries as they are.
+    """
+    if core.dtype.kind == "c":
+        return core, basis
+    upper, rotated, scale = _scaled_schur(core, basis)
+    flushed = kernels.eq(core / scale, 0) & kernels.ne(core, 0)
+    intact = kernels.all(kernels.eq(flushed, False))
+    direct, direct_basis = _complex_schur(core, basis)
+    return (
+        kernels.where(intact, kernels.triu(upper * scale), kernels.triu(direct)),
+        kernels.where(intact, rotated, direct_basis),
+    )
+
+
 def _unitary_metric(a):
     return unitary in properties_of(a.b) and not _both_diagonal(a)
 
@@ -305,8 +349,7 @@ def unitary_metric_qz(a: _Pencil, forms):
     if not int(a.shape[0]):
         empty = kernels.zeros(a.shape, dtype=dtype)
         return (empty,) * 4
-    s, z, scale = _scaled_schur(s, z)
-    s = kernels.triu(s * scale)
+    s, z = _complex_core(s, z)
     q = ask(apply(a.b, z))
     t = kernels.eye(n=a.shape[0], dtype=dtype)
     # Z is unitary by itself, so a defect of B Z refutes the promise about B.
@@ -357,28 +400,37 @@ def homogeneous_eigenpairs(a: _Pencil):
     these pencils, because rounding can move such a pair as far as √ε from zero.
     Structax.CompatibleQZ.pencil carries an eigenvector of (S, T) back to (A, B).
     """
-    s, t, _, z = ask(GeneralizedSchur(operator=a))
+    s, t, _, z = cast(tuple[Array, ...], ask(GeneralizedSchur(operator=a)))
     if not int(a.shape[0]):
         return kernels.zeros((2, 0), dtype=complex_dtype(a)), z
     w, regular, status = pencil_vectors(s, t)
     v = z @ w
     v = v * _phase(v)
-    av, bv = (ask(apply(x, v)) for x in (a.a, a.b))
-    # Separate powers of two for A and B keep every product below in range.
+    images = av, bv = tuple(ask(apply(x, v)) for x in (a.a, a.b))
+    schur_alpha, schur_beta = kernels.diagonal(s), kernels.diagonal(t)
+    # Separate powers of two for A and B keep every product of the check in range. They
+    # can flush coordinates far below ‖A‖ or ‖B‖, which the check can ignore.
     (s, power_a), (t, power_b) = balanced(s), balanced(t)
     av, bv = kernels.ldexp(av, -power_a), kernels.ldexp(bv, -power_b)
     alpha, beta = kernels.diagonal(s), kernels.diagonal(t)
     size_a, size_b = kernels.abs(alpha), kernels.abs(beta)
     # The Schur diagonals fix the ratio, with exact zeros. The larger image fixes the size.
+    by_alpha = kernels.where(
+        kernels.eq(size_a, size_b), kernels.ne(schur_alpha, 0), size_a > size_b
+    )
     scale = kernels.where(
-        size_a >= size_b,
+        by_alpha,
         checks.column_norm(av) / _nonzero(size_a),
         checks.column_norm(bv) / _nonzero(size_b),
     )
     alpha, beta = alpha * scale, beta * scale
     length = checks.column_norm(kernels.concatenate((alpha[None, :], beta[None, :])))
     residual = av * (beta / _nonzero(length)) - bv * (alpha / _nonzero(length))
-    pairs = _pairs(kernels.ldexp(alpha, power_a), kernels.ldexp(beta, power_b))
+    pairs = _pairs(
+        *_image_pairs(
+            schur_alpha, schur_beta, kernels.where(by_alpha, images[0], images[1]), by_alpha
+        )
+    )
     unit = kernels.abs(checks.column_norm(v) - 1)
     n, dtype = a.shape[0], v.dtype
     valid = (

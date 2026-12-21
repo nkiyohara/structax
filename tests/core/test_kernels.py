@@ -659,6 +659,33 @@ def test_binary_scaling_differentiates_at_zero(dtype):
         np.testing.assert_array_equal(np.asarray(derivative).real, scale)
 
 
+@pytest.mark.parametrize("dtype", [np.float32, np.float64, np.complex64, np.complex128])
+@pytest.mark.parametrize("compiled", [False, True])
+def test_binary_scaling_beyond_the_range_keeps_zero_derivatives(dtype, compiled):
+    # A power of two of 4096 overflows every dtype, but a zero derivative stays zero.
+    data = jnp.asarray([0, 1], dtype=dtype)
+
+    def scaled(power):
+        def entries(x):
+            return k.ldexp(x, jnp.asarray([power, 0], dtype=jnp.int32))
+
+        return jax.jit(entries) if compiled else entries
+
+    def entry(power, i):
+        return lambda x: jnp.real(scaled(power)(x)[i])
+
+    def gradient(f):
+        # A complex input pairs its cotangent with the conjugate of the change.
+        return jax.vjp(f, data)[1](jnp.ones((), np.finfo(dtype).dtype))[0]
+
+    with jax.enable_x64(), stx.use_backend("jax"):
+        for power in (4096, -4096):
+            _, change = jax.jvp(scaled(power), (data,), (jnp.zeros_like(data),))
+            np.testing.assert_array_equal(np.asarray(change), [0, 0])
+            np.testing.assert_array_equal(np.asarray(gradient(entry(power, 1))), [0, 1])
+        np.testing.assert_array_equal(np.asarray(gradient(entry(-4096, 0))), [0, 0])
+
+
 @pytest.mark.parametrize("dtype", [np.complex64, np.complex128])
 def test_binary_scaling_of_a_transposed_constant_keeps_its_entries_in_place(dtype):
     data = np.arange(6).reshape(3, 2) + 1j * np.arange(6, 12).reshape(3, 2)

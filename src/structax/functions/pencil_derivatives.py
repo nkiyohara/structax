@@ -13,7 +13,13 @@ from ..queries import norm, solve, working_precision
 from ..rules.core import Pullback, derivative, properties_of, tangent
 from .pencils import relative_sizes
 from .spectral._common import _action, _adjoint, _nonzero
-from .spectral.derivatives import _exact, _off_diagonal_gap, _pair, _phase_variation
+from .spectral.derivatives import (
+    _exact,
+    _off_diagonal_gap,
+    _pair,
+    _pencil_separation,
+    _phase_variation,
+)
 from .spectral.queries import (
     Eigenpairs,
     MetricEigenvalues,
@@ -87,6 +93,17 @@ def _homogeneous_change(query, pairs, vectors, *, basis):
         ratio = p * q.conj()
         switch = switch & (kernels.abs(ratio - kernels.abs(ratio)) > 0)
     statuses.append(require(kernels.all(kernels.eq(switch, False))))
+    # The relative sizes need a largest |α| and |β| above zero. Where every β vanishes, a
+    # change of B makes some β the largest and turns its pair to a real positive β, which
+    # flips the sign or phase of α. Where every α vanishes, a change of A turns each pair
+    # whose β is below half of the largest one to a real positive α.
+    largest_a, largest_b = (kernels.max(kernels.abs(x)) for x in (pairs[0], pairs[1]))
+    turns = kernels.where(
+        kernels.eq(largest_b, 0),
+        True,
+        kernels.eq(largest_a, 0) & kernels.eq(kernels.all(size_b >= 1 / 2), False),
+    )
+    statuses.append(require(kernels.eq(turns, False)))
     overlap = _adjoint(vectors) @ vectors
     if basis:
         _, fixed = _phase_variation(vectors, vectors)
@@ -133,7 +150,11 @@ def _metric_change(query, values, vectors, *, basis):
     normalized, gaps, diagonal, scale, separated = _off_diagonal_gap(values, n)
     statuses = [require(separated)]
     gram = _adjoint(vectors) @ image
-    if not real:
+    if real:
+        # As for the Hermitian-definite eigenpairs: an ill-conditioned metric widens the
+        # gap that rounding can close.
+        statuses.append(require(_pencil_separation(a, values, vectors)))
+    else:
         # With M = L Lᴴ, the matrix C = L⁻¹ K L⁻ᴴ has the eigenvectors W = Lᴴ V. The rows of
         # W⁻¹ give the condition numbers, and ‖C‖² = tr((Wᴴ W)⁻¹ Λᴴ Wᴴ W Λ).
         inverse_gram = inverse @ _action(a.b, _adjoint(inverse))
