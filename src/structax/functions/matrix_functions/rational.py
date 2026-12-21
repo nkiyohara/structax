@@ -712,10 +712,10 @@ def _normal(factor, dtype):
     )
 
 
-def _binades(x):
-    """The binary exponents, as frexp gives them, of the smallest and the largest nonzero
-    real or imaginary part in each column of x. A zero column gives the exponents of the
-    largest finite number and of zero, so that it bounds no scaling."""
+def _extremes(x):
+    """The smallest and the largest nonzero real or imaginary part in each column of x,
+    in magnitude. A zero column gives the largest finite number and zero, so that it
+    bounds no scaling."""
     biggest = float(np.finfo(x.dtype).max)
     parts = (kernels.real(x), kernels.imag(x)) if np.dtype(x.dtype).kind == "c" else (x,)
     sizes = [kernels.abs(part) for part in parts]
@@ -723,28 +723,32 @@ def _binades(x):
     lows = [kernels.max(-kernels.where(kernels.eq(s, 0), biggest, s), axis=0) for s in sizes]
     highs = [kernels.max(s, axis=0) for s in sizes]
     low, high = (s[0] if len(s) == 1 else kernels.maximum(*s) for s in (lows, highs))
-    return kernels.frexp(-low)[1], kernels.frexp(high)[1]
+    return -low, high
 
 
 def _split(size, dtype, x, held):
     """The power t of two, per column, in Re ⟨x, A (q xⱼ)⟩ = Re ⟨2^t x, A (q 2^(−t) xⱼ)⟩
-    for a real or imaginary part of size q. x and held give the _binades of x and xⱼ.
+    for a real or imaginary part of size q. x and held give the _extremes of x and xⱼ.
 
     t = 0 wherever it keeps every nonzero part of both sides a normal number. Otherwise t
     is the middle of the powers that do, or, if none does, the largest parts of both
     sides at least stay finite."""
     info = np.finfo(dtype)
-    if size:
-        mantissa, exponent = frexp(size)
-        exponent, grows = exponent - 1, int(mantissa != 0.5)  # q = m 2^exponent, 1 ≤ m < 2
-    else:
-        exponent, grows = 0, 0
-    (x_low, x_high), (held_low, held_high) = x, held
+    mantissa, exponent = (2 * frexp(size)[0], frexp(size)[1] - 1) if size else (0.0, 0)
+    (_, x_low), (_, x_high) = (kernels.frexp(end) for end in x)
+
+    def binade(end):
+        """The exponent of q times a part of xⱼ, with the carry of m times its mantissa,
+        for q = m 2^exponent and 1 ≤ m < 2."""
+        fraction, power = kernels.frexp(end)
+        return power + exponent + kernels.where(kernels.ge(fraction * mantissa, 1), 1, 0)
+
+    held_low, held_high = (binade(end) for end in held)
     # 2^t x spans the exponents [x_low + t, x_high + t], and q 2^(−t) xⱼ spans
-    # [held_low + exponent − t, held_high + exponent − t + grows].
-    finite = held_high + (exponent + grows - info.maxexp), info.maxexp - x_high
+    # [held_low − t, held_high − t].
+    finite = held_high - info.maxexp, info.maxexp - x_high
     low = kernels.maximum(finite[0], info.minexp + 1 - x_low)
-    high = -kernels.maximum(-finite[1], info.minexp + 1 - exponent - held_low)
+    high = -kernels.maximum(-finite[1], info.minexp + 1 - held_low)
     middle = kernels.astype(kernels.astype(low + high, dtype=info.dtype) * 0.5, dtype=low.dtype)
     keep = kernels.logical_and(kernels.le(low, 0), kernels.ge(high, 0))
     shift = kernels.where(keep, 0, middle)
@@ -950,7 +954,7 @@ def rational_pullback(query, value, cotangent, *, held):
         representable, and no column is rescaled unless one of its nonzero parts would
         otherwise leave the normal range of the dtype."""
         solution = kernels.where(active, held[f"pole_{i}"], 0)
-        bounds = _binades(x), _binades(solution)
+        bounds = _extremes(x), _extremes(solution)
         coefficient = coefficient.conjugate()
         parts = [part for part in (coefficient.real, 1j * coefficient.imag) if part] or [0.0]
         terms = []

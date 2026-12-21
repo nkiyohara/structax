@@ -763,7 +763,9 @@ def test_torch_reverse_derivative_of_an_extreme_weight(case):
 
 # Gradients −w c bᵀ with representable entries, from columns that span the whole range of
 # the dtype. Rescaling a whole column would flush or overflow some of its entries. A
-# constant can hide a weighted term w b that is not representable on its own.
+# constant can hide a weighted term w b that is not representable on its own. With
+# w = 1.5, w b stays finite at the largest binade and normal at the smallest normal number.
+TINY = {dtype: float(np.finfo(dtype).tiny) for dtype in (np.float32, np.float64)}
 SPREAD = {  # dtype, weight, constant, b, cotangent c
     "single-spread-b": (np.float32, 1.0, 0.0, [2.0**80, 2.0**-80], [1.0, 1.0]),
     "single-spread-c": (np.float32, 1.0, 0.0, [1.0, 1.0], [2.0**80, 2.0**-80]),
@@ -776,6 +778,8 @@ SPREAD = {  # dtype, weight, constant, b, cotangent c
     "small-weight-spread-c": (np.float32, 2.0**-160, 0.0, [2.0**120] * 2, [2.0**-80, 2.0**120]),
     "single-hidden-term": (np.float32, 2.0**-80, 1.0, [2.0**-80, 0.0], [2.0**80, 0.0]),
     "double-hidden-term": (np.float64, 2.0**-550, 1.0, [2.0**-550, 0.0], [2.0**550, 0.0]),
+    "single-no-carry": (np.float32, 1.5, 0.0, [2.0**127, TINY[np.float32]], [0.0, 1.0]),
+    "double-no-carry": (np.float64, 1.5, 0.0, [2.0**1023, TINY[np.float64]], [0.0, 1.0]),
 }
 
 
