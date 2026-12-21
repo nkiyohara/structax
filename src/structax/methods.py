@@ -895,6 +895,14 @@ class RationalKrylov(_Iteration):
             factorizations when the fraction has many poles.
         steps: The number of solves per right-hand side, by default the number of
             distinct pole solves of the fraction.
+
+    Examples:
+        >>> a = stx.diag(np.array([1., 3.]))
+        >>> r = stx.PartialFraction(poles=(-1., 0.), weights=(1., 1.))
+        >>> method = stx.RationalKrylov(poles=(-1.,), steps=1)
+        >>> with stx.use_backend("numpy"):
+        ...     x = stx.compute(stx.rational_action(a, np.ones(2), r, method=method))
+        >>> np.testing.assert_allclose(x, [1.5, 7 / 12])
     """
 
     poles: tuple[complex, ...] = static(default=())

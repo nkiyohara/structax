@@ -28,6 +28,8 @@ Guide → [Operators and queries](../guide/operators-and-queries.md) ·
 | [`rational_action`](#structax.rational_action)`(A, b, r)` | $r(A)\,b = c\,b + \sum_j w_j (A - \sigma_j I)^{-1} b$ with fixed simple poles |
 | [`rational_residuals`](#structax.rational_residuals)`(A, b, r)` | The residual norm of each shifted system |
 | [`PartialFraction`](#structax.PartialFraction) | The poles and weights of $r$, prescribed or chosen for $z^{-1/2}$, $z^{p}$ or $\log z$ |
+| [`exp_action`](#structax.functions.matrix_functions.exp_action)`(A, b, times=ts, steps=m)` | One $e^{tA}b$ query per time in `ts` |
+| [`phi_action`](#structax.phi_action)`(A, b, k, times=ts, steps=m)` | One $\varphi_k(tA)b$ query per time in `ts` |
 | [`phi_action`](#structax.phi_action)`(A, B0, ..., Bp, method=TaylorExp())` | $\sum_{j=0}^{p} \varphi_j(A) B_j$ with $\varphi_j(z) = \sum_k z^k / (k+j)!$ |
 
 `stx.polar(A)` returns the polar factor $U_r V_r^{\mathsf H}$ and is on the
@@ -118,10 +120,12 @@ of the selection is open, and repeated eigenvalues on either side do not affect 
 
 ## Polynomial and exponential actions
 
-The derivative of `phi_action` uses the block Fréchet identity at the Taylor degree and
-scaling of the primal, with operator actions only; adaptive stopping choices are held
-fixed. Raise `max_terms` or `scale` when the derivative needs more accuracy than the
-value.
+With `times`, the derivatives of `exp_action` and `stx.phi_action` hold the Arnoldi
+basis fixed. Import `exp_action` from `structax.functions.matrix_functions`.
+
+With `stx.TaylorExp`, the derivative of `stx.phi_action` uses the block Fréchet identity
+at the Taylor degree and scaling of the primal, with adaptive stopping choices held
+fixed. Raise `max_terms` or `num_substeps` when the derivative needs more accuracy.
 
 ::: structax.chebyshev_action
     options:
@@ -144,6 +148,11 @@ value.
       show_root_full_path: false
 
 ::: structax.PartialFraction
+    options:
+      heading_level: 3
+      show_root_full_path: false
+
+::: structax.functions.matrix_functions.exp_action
     options:
       heading_level: 3
       show_root_full_path: false

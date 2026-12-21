@@ -183,6 +183,14 @@ def phi_action(a, *rhs, method=None, times=None, steps=None, k=None):
     zero is b/k!. Sharing and static times follow exp_action. AD holds the
     basis fixed, including at breakdown.
     Primal convergence alone does not certify derivative convergence.
+
+    Examples:
+        >>> a = stx.dense(np.array([[0., 1.], [0., 0.]]))
+        >>> b = np.array([0., 1.])
+        >>> queries = stx.phi_action(a, b, k=2, times=(0., 3.), steps=2)
+        >>> with stx.use_backend("numpy"):
+        ...     values = stx.compute(queries)
+        >>> np.testing.assert_allclose(values, [[0., 0.5], [0.5, 0.5]])
     """
     if times is None:
         if steps is not None or k is not None:

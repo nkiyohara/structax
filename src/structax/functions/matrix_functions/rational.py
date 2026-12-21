@@ -523,10 +523,18 @@ def rational_residuals(
 ) -> RationalResiduals:
     """The residual norm of every shifted system behind `rational_action`.
 
-    The answer has one row per pole, and one column per right-hand side. Plan it
-    together with the action to measure the same solves:
-    ``stx.results((rational_action(A, b, r), rational_residuals(A, b, r)))``.
+    The answer has one row per pole and one column per right-hand side. Plan it
+    together with the action to measure the same solves.
     `PartialFraction.error_bounds` turns it into a bound on the solve error.
+
+    Examples:
+        >>> a = stx.diag(np.array([1., 3.]))
+        >>> b = np.ones((2, 1))
+        >>> r = stx.PartialFraction(poles=(-1., 0.), weights=(1., 1.))
+        >>> queries = stx.rational_action(a, b, r), stx.rational_residuals(a, b, r)
+        >>> with stx.use_backend("numpy"):
+        ...     value, residuals = stx.compute(queries)
+        >>> np.testing.assert_allclose(residuals, np.zeros((2, 1)), atol=1e-14)
     """
     return _rational_query(RationalResiduals, a, b, fraction, method)
 

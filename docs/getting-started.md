@@ -6,7 +6,8 @@ inspects the plan that Structax chose.
 
 ## Install
 
-Structax needs Python 3.11 or later and JAX.
+Structax needs Python 3.11 or later. The base install includes JAX, NumPy 2.0
+or later, SciPy 1.15 or later and `array-api-compat`.
 
 ```sh
 pip install structax

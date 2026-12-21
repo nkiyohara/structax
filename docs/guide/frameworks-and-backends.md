@@ -199,7 +199,7 @@ plan during capture. Use `plan.compile()` when you already have a plan and
 want to pass new queries with that structure. Different plans can have identical
 tensor signatures and still execute different code.
 
-In v0.4, give each separately compiled builder its own compilation budget.
+Give each separately compiled builder its own compilation budget.
 PyTorch shares a cache by Python code object. Without
 [`isolate_recompiles=True`](https://docs.pytorch.org/docs/stable/generated/torch.compile.html),
 different builders can exhaust the same limit and a full-graph call can fail.
@@ -233,8 +233,8 @@ fields again, including nested tensors. Keep class definitions, helper functions
 and enum members fixed. Avoid relying on the identity of a Python container or
 on side effects during planning.
 
-In v0.4, a cyclic record or an opaque argument such as an unregistered class
-with slots fails during capture. To migrate, use a dataclass, register a PyTree
+A cyclic record or an opaque argument such as an unregistered class
+with slots fails during capture. Use a dataclass, register a PyTree
 with its tensor fields as leaves, or build queries outside the compiled region
 and use `plan.compile()`. The decorated builder keeps no table of previous
 arguments. Its own defaults and closure still have their usual Python lifetime.
@@ -706,8 +706,9 @@ solves the same system with both libraries.
 
 Plans compile to standard JAX and PyTorch array primitives, so the same code runs on
 CPU or GPU once a CUDA-enabled JAX or PyTorch build is installed (for JAX,
-`pip install "jax[cuda12]" structax`). Structax depends only on `jax` and does not
-replace an existing GPU or TPU installation.
+`pip install "jax[cuda12]" structax`). The base dependencies are `jax>=0.4.38`,
+`numpy>=2.0`, `scipy>=1.15` and `array-api-compat>=1.16.0`. Structax requests no
+JAX accelerator extra, so pip keeps a compatible GPU or TPU installation.
 
 Two properties of structured plans matter most on a GPU. Device memory limits the
 size of a dense matrix: a float64 matrix of order $n \approx 75{,}000$ fills 48 GB.
@@ -741,12 +742,12 @@ sparse factorizations, parallel scans, sampling and derivatives run on the GPU.
 and ordinary planning and execution do not use it. It provides three kinds of
 evidence, described in [verification paths](../concepts/lean-proofs.md#verification-paths).
 
-| Evidence | Entry points | Status in v0.4.0 |
+| Evidence | Entry points | Scope |
 |---|---|---|
 | Offline audit of a plan's proof obligations | `lean.prove(plan)` | Exports Lean source; compiling it checks the certificates |
-| Exact agreement of a frozen program with its query | `lean.check(plan, require="exact")`, `lean.plan(query, require="exact")` | Experimental; NumPy dense actions, real Woodbury solves, 2 × 2 block solves, and products and definite solves with two-term Kronecker pencils. Selection covers the Woodbury and Kronecker queries |
-| Conditional error bounds evaluated at run time | `lean.check(plan)`, `lean.plan(query)` | Experimental; real NumPy diagonal solves, diagonal products, and a tensor contraction with a structured solve of it |
+| Exact agreement of a frozen program with its query | `lean.check` and `lean.plan` with `require="exact"` | Woodbury solves and solve/logdet pairs, products and definite solves with two-term Kronecker pencils. Only `lean.check` covers dense actions and 2 × 2 block solves. |
+| Conditional error bounds evaluated at run time | `lean.check` and `lean.plan` with the default `require="bound"` | Diagonal solves and products, solves with a positive diagonal plus `low_rank(U)`, and a tensor contraction with its structured solve also have exact agreement. Dense or banded positive definite solves within the size limits have a bound alone. |
 
-The checkers run Lean when they are constructed and require a built Lean project.
+Both experimental checkers require NumPy inputs and a built Lean project at `lean_root`.
 Their results rest on the trust assumptions listed in
 [Lean proofs](../concepts/lean-proofs.md#trust-assumptions).
