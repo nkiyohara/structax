@@ -3639,6 +3639,10 @@ dependencies = [
     { name = "array-api-compat" },
     { name = "jax", version = "0.10.2", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version < '3.12'" },
     { name = "jax", version = "0.12.1", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version >= '3.12'" },
+    { name = "numpy", version = "2.4.6", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version < '3.12'" },
+    { name = "numpy", version = "2.5.5", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version >= '3.12'" },
+    { name = "scipy", version = "1.17.1", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version < '3.12'" },
+    { name = "scipy", version = "1.18.1", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version >= '3.12'" },
 ]
 
 [package.optional-dependencies]
@@ -3682,6 +3686,8 @@ requires-dist = [
     { name = "flax", marker = "extra == 'flax'", specifier = ">=0.10" },
     { name = "jax", specifier = ">=0.4.38" },
     { name = "lineax", marker = "extra == 'lineax'", specifier = ">=0.1.1" },
+    { name = "numpy", specifier = ">=2.0" },
+    { name = "scipy", specifier = ">=1.15" },
     { name = "torch", marker = "extra == 'torch'", specifier = ">=2.15" },
 ]
 provides-extras = ["torch", "lineax", "equinox", "flax"]
