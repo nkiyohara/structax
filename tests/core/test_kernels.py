@@ -644,6 +644,21 @@ def test_binary_scaling_beyond_the_largest_exponent(backend, dtype):
         np.testing.assert_array_equal(part(result), np.ldexp(part(data), powers))
 
 
+@pytest.mark.parametrize("dtype", [np.float32, np.float64, np.complex64, np.complex128])
+def test_binary_scaling_differentiates_at_zero(dtype):
+    # JAX 0.10 passes a zero through jnp.ldexp unscaled, also in its derivative.
+    largest = np.finfo(dtype).maxexp
+    powers = jnp.asarray([3, -3, 0, largest - 1, 3 - largest], dtype=jnp.int32)
+    data = jnp.asarray([0, 0, 0, 0, 1], dtype=dtype)
+    scale = np.ldexp(np.ones(5), np.asarray(powers))
+    with jax.enable_x64(), stx.use_backend("jax"):
+        directions = jnp.ones(5, dtype)
+        _, change = jax.jvp(lambda x: k.ldexp(x, powers), (data,), (directions,))
+        (gradient,) = jax.vjp(lambda x: k.ldexp(x, powers), data)[1](directions)
+    for derivative in (change, gradient):
+        np.testing.assert_array_equal(np.asarray(derivative).real, scale)
+
+
 @pytest.mark.parametrize("dtype", [np.complex64, np.complex128])
 def test_binary_scaling_of_a_transposed_constant_keeps_its_entries_in_place(dtype):
     data = np.arange(6).reshape(3, 2) + 1j * np.arange(6, 12).reshape(3, 2)

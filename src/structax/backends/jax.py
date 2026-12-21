@@ -63,14 +63,33 @@ def _frexp(x):
     return mantissa.reshape(x.shape), exponent.reshape(x.shape)
 
 
+@jax.custom_jvp
+def _scale_by_powers(flat, powers):
+    if flat.dtype.kind == "c":
+        return jax.lax.complex(jnp.ldexp(flat.real, powers), jnp.ldexp(flat.imag, powers))
+    return jnp.ldexp(flat, powers)
+
+
+@_scale_by_powers.defjvp
+def _scale_by_powers_jvp(primals, tangents):
+    """Scale the tangent by 2ⁿ as three exact factors of one sign.
+
+    JAX 0.10 differentiates jnp.ldexp through its own value, which passes zeros through
+    unscaled, so its transpose is wrong wherever the cotangent meets a zero. Each factor
+    stays finite for every exponent that scales a finite number to a finite one.
+    """
+    flat, powers = primals
+    change = tangents[0]
+    third = jnp.sign(powers) * (jnp.abs(powers) // 3)
+    unit = jnp.ones_like(flat.real)
+    for part in (third, third, powers - 2 * third):
+        change = change * jnp.ldexp(unit, part)
+    return _scale_by_powers(flat, powers), change
+
+
 def _ldexp(x, exponent):
     x, exponent = jnp.broadcast_arrays(x, exponent)
-    flat, powers = x.reshape(-1), exponent.reshape(-1)
-    if x.dtype.kind == "c":
-        scaled = jax.lax.complex(jnp.ldexp(flat.real, powers), jnp.ldexp(flat.imag, powers))
-    else:
-        scaled = jnp.ldexp(flat, powers)
-    return scaled.reshape(x.shape)
+    return _scale_by_powers(x.reshape(-1), exponent.reshape(-1)).reshape(x.shape)
 
 
 def _complex(real, imag):
