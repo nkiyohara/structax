@@ -11,6 +11,7 @@ from . import (
     determinant,
     kronecker_exponential,
     matrix_functions,
+    pencil_derivatives,
     pencils,
     polar_wy,
     positivity,
@@ -47,14 +48,19 @@ from .singular_values import singular_value_function as singular_value_function
 from .spectral import (
     Eigenpairs,
     KrylovProjection,
+    MetricEigenvalues,
+    PencilEigenpairs,
+    PencilEigenvalues,
     SingularTriplets,
 )
 from .spectral import eigenpairs as eigenpairs
+from .spectral import eigvals as eigvals
 from .spectral import krylov_projection as krylov_projection
 from .spectral import singular_triplets as singular_triplets
 from .spectral import spectral_projector as spectral_projector
 from .spectral.definite_pencils import KERNELS as definite_pencils_kernels
 from .spectral.krylov import KERNELS as spectral_kernels
+from .spectral.queries import _Pencil
 from .subspaces import principal_angles as principal_angles
 
 rules = (
@@ -63,6 +69,7 @@ rules = (
     *matrix_functions.rules,
     *compatible.rules,
     *pencils.rules,
+    *pencil_derivatives.rules,
 )
 
 __all__ = [
@@ -106,7 +113,10 @@ CODECS = Codecs(
         SingularTriplets,
         compatible.CompatibleSolve,
         pencils.GeneralizedSchur,
-        pencils.PencilEigenpairs,
+        MetricEigenvalues,
+        PencilEigenpairs,
+        PencilEigenvalues,
+        _Pencil,
         spectral.RitzBasis,
         spectral.RitzEvidence,
         subspaces.PrincipalAngles,

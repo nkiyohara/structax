@@ -96,6 +96,7 @@ if TYPE_CHECKING:
     from .functions.singular_values import singular_value_function
     from .functions.spectral import (
         eigenpairs,
+        eigvals,
         krylov_projection,
         singular_triplets,
         spectral_projector,
@@ -197,7 +198,6 @@ if TYPE_CHECKING:
         dense_entries,
         det_polynomial,
         diagonal,
-        eigvals,
         entries,
         inertia,
         log_pdet,
@@ -302,7 +302,7 @@ _EXPORTS = {
         (
             lambda: _import_module(".functions", __name__),
             "expm logm sqrtm inv_sqrtm fractional_matrix_power sinm cosm sinhm coshm tanhm "
-            "matrix_function singular_value_function compatible_solve eigenpairs "
+            "matrix_function singular_value_function compatible_solve eigvals eigenpairs "
             "singular_triplets generalized_schur generalized_eigenpairs principal_angles "
             "krylov_projection phi_action chebyshev_action chebyshev_actions spectral_projector",
         ),
@@ -334,7 +334,7 @@ _EXPORTS = {
             "Query apply solve lstsq shifted_solves quadratic_form dense_entries entries "
             "diagonal trace norm cond rcond logdet logabsdet slogdet log_pdet "
             "constrained_solve restricted_logdet det_polynomial inertia "
-            "sqrt_factor sample eigvals svdvals",
+            "sqrt_factor sample svdvals",
         ),
         (lambda: _import_module(".result", __name__), "Status"),
         (_result_module, "values Result Diagnostics"),

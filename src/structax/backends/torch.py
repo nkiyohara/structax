@@ -51,7 +51,7 @@ from .pytree import Literal, Registration
 from .registration import initialize_kernels
 from .sketches import leave_one_out
 from .structured import Recurrences
-from .table import Capability, array_capability
+from .table import HOST_PENCILS, Capability, array_capability
 from .torch_loops import (
     conditional,
     conjugate_gradient,
@@ -1131,6 +1131,8 @@ class Torch(Backend):
     def native_capability(name):
         if name in {"schur", "hessenberg"}:
             return Capability("primitive", True, False, False, False, frozenset({"cpu"}), False)
+        if name in HOST_PENCILS:
+            return Capability("callback", True, False, False, False, frozenset({"cpu"}), False)
         if name == "_semiseparable_associative_scan":
             return Capability("primitive", True, True, None, None)
         if name in _COMPILED_SPARSE:

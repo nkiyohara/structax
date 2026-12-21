@@ -1,8 +1,8 @@
 # Lean proofs
 
 The seven automatic preconditioner proposals of the default rule set are numerical
-heuristics. The other 1047 default rules cite [Lean 4](https://lean-lang.org) theorems.
-Of these, 1039 cite one of the 837 theorems in the Structax library under `lean/`, and
+heuristics. The other 1059 default rules cite [Lean 4](https://lean-lang.org) theorems.
+Of these, 1051 cite one of the 843 theorems in the Structax library under `lean/`, and
 8 cite a lemma of Mathlib directly. The library is built on Mathlib and covers real and
 complex matrices. It contains no `sorry` or `admit` and declares no axioms of its own,
 so its proofs rest only on the standard axioms that Mathlib uses. CI builds the library
@@ -302,7 +302,7 @@ print(len(lean.theorems()))
 ```
 
 ```text
-837
+843
 ```
 
 ### Theorems cited by a plan
@@ -341,7 +341,7 @@ logabsdet_leaf     Structax.Closure.logabsdet_leaf
 
 | Question | Evidence | Scope |
 |---|---|---|
-| Does a reference resolve? | 1047 of 1054 registered rules cite a declaration | A name check only. Source comments never enter this count. |
+| Does a reference resolve? | 1059 of 1066 registered rules cite a declaration | A name check only. Source comments never enter this count. |
 | Does a theorem prove the specific rule under its advertised premises? | Review the statement and premises for that rule | No verified library-wide count is available. |
 | Is a selected step linked to an expression? | `proof.validations` and `proof.unvalidated` | The exporter records instantiated rewrites and remaining gaps. Compile the emitted goals to check them. |
 | How many outputs have complete exported certificates? | `proof.coverage.certified_roots` out of `proof.coverage.roots` | This plan and derivative mode only. Compilation and execution checks are separate. |
@@ -364,6 +364,16 @@ Two further rules reshape between the tensor and matrix coordinates.
 trip. The exporter classifies this as a coordinate definition. A recurrence
 identity such as `Structax.RandNLA.ic0_entry` alone cannot establish the accuracy
 of incomplete Cholesky.
+
+The theorems in `Structax.MatrixPencils` cover the spectrum of a pencil $(A, B)$ with a
+general $B$. `singular_pencil` proves that some triangular pair
+$(S_{ii}, T_{ii})$ is $(0, 0)$ exactly when every $c S - d T$ is singular. So one
+nonsingular member shows that every eigenvalue is a valid pair, and
+`homogeneous_eigenpairs` then gives each pair a nonzero eigenvector, also when
+$T_{ii} = 0$. `homogeneous_velocity` and `metric_velocity` derive the first derivatives
+from the linearized eigenvalue equations. They assume an exact decomposition. Whether a
+computed $c S - d T$ is far enough from singular, and whether two computed eigenvalues are
+separated, are floating-point tests that no theorem covers.
 
 ## Exact agreement of a frozen program
 

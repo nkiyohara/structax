@@ -4,8 +4,9 @@ from ... import checks, kernels
 from ...calculus.derivatives import operator_variation
 from ...errors import Unsupported
 from ...ir import ask, guard, require
+from ...properties import hermitian
 from ...queries import solve
-from ...rules.core import Pullback, derivative, tangent
+from ...rules.core import Pullback, derivative, properties_of, tangent
 from ._common import _action, _adjoint, _at_pivot, _nonzero, _phase_pivot
 from .queries import Eigenpairs, SingularTriplets
 from .svd import diagonal_metric_triplets, metric_singular_triplets
@@ -234,7 +235,13 @@ def _pencil_change(projections, fixed, values, vectors):
 
 
 def _full_pencil(query):
-    return query.method is None and query.k is None and query.metric is not None
+    """A full exact Hermitian-definite spectrum. Other pencils have their own rules."""
+    return (
+        query.method is None
+        and query.k is None
+        and query.metric is not None
+        and hermitian in properties_of(query.operator)
+    )
 
 
 @tangent(
