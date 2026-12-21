@@ -760,6 +760,52 @@ def test_torch_reverse_derivative_of_an_extreme_weight(case):
     np.testing.assert_allclose(a.grad.numpy(), -weight * np.outer(np.ones(2), b), rtol=1e-6)
 
 
+# Gradients −w c bᵀ with representable entries, from columns that span the whole range of
+# the dtype. Rescaling a whole column would flush or overflow some of its entries.
+SPREAD = {  # dtype, weight, b, cotangent c
+    "single-spread-b": (np.float32, 1.0, [2.0**80, 2.0**-80], [1.0, 1.0]),
+    "single-spread-c": (np.float32, 1.0, [1.0, 1.0], [2.0**80, 2.0**-80]),
+    "double-spread-b": (np.float64, 1.0, [2.0**550, 2.0**-550], [1.0, 1.0]),
+    "double-spread-c": (np.float64, 1.0, [1.0, 1.0], [2.0**550, 2.0**-550]),
+    "single-largest": (np.float32, 1.0, [2.0**127, 0.0], [1.0, 0.0]),
+    "double-largest": (np.float64, 1.0, [2.0**1023, 0.0], [1.0, 0.0]),
+    "single-small-weight": (np.float32, 2.0**-160, [1.0, 1.5], [2.0**80, 2.0**80]),
+}
+
+
+@pytest.mark.parametrize("case", SPREAD)
+@pytest.mark.parametrize("jit", [False, True])
+def test_reverse_derivative_keeps_every_entry_of_a_spread_column(case, jit):
+    dtype, weight, b, c = SPREAD[case]
+    r = PartialFraction((0.0,), (weight,))
+
+    def f(a):
+        value = stx.compute(rational_action(stx.dense(a), jnp.asarray(b, dtype), r))
+        return jnp.sum(jnp.asarray(c, dtype) * value)
+
+    wrap = jax.jit if jit else (lambda g: g)
+    a = jnp.eye(2, dtype=dtype)
+    gradient = np.asarray(wrap(jax.grad(f))(a))
+    np.testing.assert_allclose(gradient, -weight * np.outer(c, b), rtol=1e-6, atol=0)
+    jvp = wrap(lambda a, da: jax.jvp(f, (a,), (da,))[1])
+    for j, k in np.ndindex(2, 2):
+        direction = jnp.zeros((2, 2), dtype).at[j, k].set(1)
+        assert float(jvp(a, direction)) == pytest.approx(float(gradient[j, k]), rel=1e-6)
+
+
+@pytest.mark.torch
+@pytest.mark.parametrize("case", SPREAD)
+def test_torch_reverse_derivative_keeps_every_entry_of_a_spread_column(case):
+    torch = pytest.importorskip("torch")
+    dtype, weight, b, c = SPREAD[case]
+    a = torch.eye(2, dtype=getattr(torch, np.dtype(dtype).name)).requires_grad_()
+    vector = torch.from_numpy(np.asarray(b, dtype))
+    value = stx.compute(rational_action(stx.dense(a), vector, PartialFraction((0.0,), (weight,))))
+    (torch.from_numpy(np.asarray(c, dtype)) * value).sum().backward()
+    assert a.grad is not None
+    np.testing.assert_allclose(a.grad.numpy(), -weight * np.outer(c, b), rtol=1e-6, atol=0)
+
+
 @pytest.mark.torch
 def test_torch_gradient_matches_jax():
     torch = pytest.importorskip("torch")

@@ -670,8 +670,7 @@ def _scaled(factor, x, exponent=0):
     """factor · 2^exponent · x, with the real and imaginary parts of the factor applied
     apart, so that neither is rounded to zero or infinity before it meets x.
 
-    The exponent may be traced. Each part is then applied as a mantissa and a binary
-    exponent, and x should be scaled so that its largest entry is near one.
+    The exponent may be traced, as an integer for each column of x.
     """
     factor = complex(factor)
     if factor.imag == 0:
@@ -693,17 +692,24 @@ def _scaled_part(factor, x, exponent):
     between x and the product."""
     if factor == 0:
         return x * 0.0
-    if not isinstance(exponent, int):
-        mantissa, power = frexp(factor)
-        return kernels.ldexp(x * mantissa, power + exponent)
-    info = np.finfo(x.dtype)
-    if exponent == 0 and float(info.tiny) <= abs(factor) <= float(info.max):
+    if isinstance(exponent, int) and exponent == 0 and _normal(factor, x.dtype):
         return x * factor
     mantissa, power = frexp(factor)
-    power += exponent
-    if power > 0:
-        return kernels.ldexp(x * (2 * mantissa), power - 1)
-    return kernels.ldexp(x * mantissa, power)
+    power = power + exponent
+    growing = kernels.ldexp(x * (2 * mantissa), power - 1)
+    if isinstance(power, int):
+        return growing if power > 0 else kernels.ldexp(x * mantissa, power)
+    return kernels.where(power > 0, growing, kernels.ldexp(x * mantissa, power))
+
+
+def _normal(factor, dtype):
+    """Whether each nonzero part of a factor is a normal number of the dtype."""
+    info, factor = np.finfo(dtype), complex(factor)
+    return all(
+        float(info.tiny) <= abs(part) <= float(info.max)
+        for part in (factor.real, factor.imag)
+        if part
+    )
 
 
 def _image(a, x, pole):
@@ -899,13 +905,25 @@ def rational_pullback(query, value, cotangent, *, held):
     active = ~kernels.all(kernels.eq(cotangent, 0), axis=0)
 
     def pairing(a, i, coefficient, x):
-        """Re ⟨c x, A xⱼ⟩ as Re ⟨x̂, A (c̄ 2^(eₓ+eⱼ) x̂ⱼ)⟩ with x̂ = 2^(−eₓ) x and
-        x̂ⱼ = 2^(−eⱼ) xⱼ, so that neither c x nor c̄ xⱼ needs to be representable."""
+        """Re ⟨c x, A xⱼ⟩ = Re ⟨x, A (c̄ xⱼ)⟩. A coefficient outside the normal range
+        of the dtype is split as 2^s on x and c̄ 2^(−s) on xⱼ, with s per column so that
+        both sides are near the square root of the size of the gradient. Neither c x nor
+        c̄ xⱼ then needs to be representable. No column is rescaled otherwise, since that
+        would flush its small entries."""
         solution = kernels.where(active, held[f"pole_{i}"], 0)
-        exponent, _ = checks.scaled_length(x)
-        own, _ = checks.scaled_length(solution)
-        left = kernels.where(active, kernels.ldexp(x, -exponent), 0)
-        right = _scaled(coefficient.conjugate(), kernels.ldexp(solution, -own), exponent + own)
+        coefficient = coefficient.conjugate()
+        if _normal(coefficient, x.dtype):
+            left, right = x, _scaled(coefficient, solution)
+        else:
+            _, power = frexp(abs(coefficient))
+            exponent, _ = checks.scaled_length(x)
+            own, _ = checks.scaled_length(solution)
+            # Half of the exponent of the gradient over that of x, truncated.
+            gap = kernels.astype(power + own - exponent, dtype=np.finfo(x.dtype).dtype)
+            shift = kernels.astype(gap * 0.5, dtype=exponent.dtype)
+            left = kernels.ldexp(x, shift)
+            right = _scaled(coefficient, solution, -shift)
+        left = kernels.where(active, left, 0)
         return kernels.real(kernels.sum(kernels.conj(left) * ask(apply(a, right))))
 
     def scalar(a):
