@@ -2817,6 +2817,17 @@
 </li>
         
           <li class="md-nav__item">
+  <a href="#structax.RationalKrylov" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        <code class="doc-symbol doc-symbol-toc doc-symbol-class"></code>&nbsp;RationalKrylov
+      </span>
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
   <a href="#structax.TaylorExp" class="md-nav__link">
     <span class="md-ellipsis">
       <span class="md-typeset">
@@ -3859,6 +3870,17 @@
 </li>
         
           <li class="md-nav__item">
+  <a href="#structax.RationalKrylov" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        <code class="doc-symbol doc-symbol-toc doc-symbol-class"></code>&nbsp;RationalKrylov
+      </span>
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
   <a href="#structax.TaylorExp" class="md-nav__link">
     <span class="md-ellipsis">
       <span class="md-typeset">
@@ -4399,6 +4421,11 @@ written, or its status is <code>NOT_CONVERGED</code>.</p>
 <td><a href="#structax.LanczosFunction"><code>LanczosFunction</code></a>, <a href="#structax.ArnoldiFunction"><code>ArnoldiFunction</code></a></td>
 <td><span class="arithmatex">\(f(A)\,b\)</span></td>
 <td><span class="arithmatex">\(Q f(Q^{\mathsf H} A Q) Q^{\mathsf H} b\)</span> on a Krylov basis</td>
+</tr>
+<tr>
+<td><a href="#structax.RationalKrylov"><code>RationalKrylov</code></a></td>
+<td><code>rational_action</code></td>
+<td>Galerkin projection of every pole onto one rational Krylov space</td>
 </tr>
 <tr>
 <td><a href="#structax.TaylorExp"><code>TaylorExp</code></a></td>
@@ -6154,6 +6181,118 @@ computes Ritz pairs and cannot supply a function-action basis.</p>
             </td>
             <td>
                   <code><span title="structax.fields.static">static</span>(<span title="structax.fields.static(default)">default</span>=1)</code>
+            </td>
+          </tr>
+      </tbody>
+    </table>
+
+
+
+
+
+
+
+
+
+
+
+<div class="doc doc-children">
+
+
+
+
+
+
+
+
+
+
+
+
+  </div>
+
+    </div>
+
+</div>
+
+<div class="doc doc-object doc-class">
+
+
+
+<h3 id="structax.RationalKrylov" class="doc doc-heading">
+<code class="doc-symbol doc-symbol-heading doc-symbol-class"></code>            <span class="doc doc-object-name doc-class-name">RationalKrylov</span>
+
+
+  <span class="doc doc-labels">
+      <small class="doc doc-label doc-label-dataclass"><code>dataclass</code></small>
+  </span>
+
+<a href="#structax.RationalKrylov" class="headerlink" title="Permanent link">&para;</a></h3>
+<div class="language-python doc-signature highlight"><pre><span></span><code><a id="__codelineno-0-1" name="__codelineno-0-1" href="#__codelineno-0-1"></a><span class="nf">RationalKrylov</span><span class="p">(</span>
+<a id="__codelineno-0-2" name="__codelineno-0-2" href="#__codelineno-0-2"></a>    <span class="n">poles</span><span class="p">:</span> <span class="n"><span title="tuple">tuple</span></span><span class="p">[</span><span class="n"><span title="complex">complex</span></span><span class="p">,</span> <span class="o">...</span><span class="p">]</span> <span class="o">=</span> <span class="n"><span title="structax.fields.static">static</span></span><span class="p">(</span><span class="n"><span title="structax.fields.static(default)">default</span></span><span class="o">=</span><span class="p">()),</span>
+<a id="__codelineno-0-3" name="__codelineno-0-3" href="#__codelineno-0-3"></a>    <span class="n">steps</span><span class="p">:</span> <span class="n"><span title="int">int</span></span> <span class="o">|</span> <span class="kc">None</span> <span class="o">=</span> <span class="n"><span title="structax.fields.static">static</span></span><span class="p">(</span><span class="n"><span title="structax.fields.static(default)">default</span></span><span class="o">=</span><span class="kc">None</span><span class="p">),</span>
+<a id="__codelineno-0-4" name="__codelineno-0-4" href="#__codelineno-0-4"></a>    <span class="n">rtol</span><span class="p">:</span> <span class="n"><span title="float">float</span></span> <span class="o">|</span> <span class="kc">None</span> <span class="o">=</span> <span class="n"><span title="structax.fields.static">static</span></span><span class="p">(</span><span class="n"><span title="structax.fields.static(default)">default</span></span><span class="o">=</span><span class="kc">None</span><span class="p">),</span>
+<a id="__codelineno-0-5" name="__codelineno-0-5" href="#__codelineno-0-5"></a>    <span class="n">atol</span><span class="p">:</span> <span class="n"><span title="float">float</span></span> <span class="o">=</span> <span class="n"><span title="structax.fields.static">static</span></span><span class="p">(</span><span class="n"><span title="structax.fields.static(default)">default</span></span><span class="o">=</span><span class="mf">0.0</span><span class="p">),</span>
+<a id="__codelineno-0-6" name="__codelineno-0-6" href="#__codelineno-0-6"></a><span class="p">)</span>
+</code></pre></div>
+
+    <div class="doc doc-contents first">
+            <p class="doc doc-class-bases">
+              Bases: <code><span title="structax.methods._Iteration">_Iteration</span></code></p>
+
+
+
+        <p>Project every pole of a <code>stx.PartialFraction</code> onto one rational Krylov space.</p>
+<p>The basis of each right-hand side starts with b and continues with direct
+solves of (A − ξI) w = v, cycling through <code>poles</code>. One factorization per distinct
+ξ serves all of its steps. Each shifted system is then solved by Galerkin
+projection and its residual is checked on A against <code>rtol · ‖b‖ + atol</code>.</p>
+
+
+<p><span class="doc-section-title">Parameters:</span></p>
+    <table>
+      <thead>
+        <tr>
+          <th>Name</th>
+          <th>Type</th>
+          <th>Description</th>
+          <th>Default</th>
+        </tr>
+      </thead>
+      <tbody>
+          <tr class="doc-section-item">
+            <td>
+                <code>poles</code>
+            </td>
+            <td>
+                  <code><span title="tuple">tuple</span>[<span title="complex">complex</span>, ...]</code>
+            </td>
+            <td>
+              <div class="doc-md-description">
+                <p>The fixed shifts ξ. By default each pole of the fraction is used once,
+which spans the exact answer. A few shared shifts with more <code>steps</code> save
+factorizations when the fraction has many poles.</p>
+              </div>
+            </td>
+            <td>
+                  <code><span title="structax.fields.static">static</span>(<span title="structax.fields.static(default)">default</span>=())</code>
+            </td>
+          </tr>
+          <tr class="doc-section-item">
+            <td>
+                <code>steps</code>
+            </td>
+            <td>
+                  <code><span title="int">int</span> | None</code>
+            </td>
+            <td>
+              <div class="doc-md-description">
+                <p>The number of solves per right-hand side, by default the number of
+distinct pole solves of the fraction.</p>
+              </div>
+            </td>
+            <td>
+                  <code><span title="structax.fields.static">static</span>(<span title="structax.fields.static(default)">default</span>=None)</code>
             </td>
           </tr>
       </tbody>

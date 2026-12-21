@@ -2870,6 +2870,17 @@
 </li>
       
         <li class="md-nav__item">
+  <a href="#structaxfunctionsmatrix_functionsrational" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        <code>structax.functions.matrix_functions.rational</code>
+      </span>
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
   <a href="#structaxfunctionsmatrix_functionstaylor" class="md-nav__link">
     <span class="md-ellipsis">
       <span class="md-typeset">
@@ -4701,6 +4712,17 @@
 </li>
       
         <li class="md-nav__item">
+  <a href="#structaxfunctionsmatrix_functionsrational" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        <code>structax.functions.matrix_functions.rational</code>
+      </span>
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
   <a href="#structaxfunctionsmatrix_functionstaylor" class="md-nav__link">
     <span class="md-ellipsis">
       <span class="md-typeset">
@@ -5224,9 +5246,9 @@
 
 
 <h1 id="rules-and-theorems">Rules and theorems<a class="headerlink" href="#rules-and-theorems" title="Permanent link">&para;</a></h1>
-<p>Structax has 1066 default rules. The 7 automatic
+<p>Structax has 1070 default rules. The 7 automatic
 preconditioner proposals are numerical heuristics. The remaining rules cite
-Lean 4 theorems. Of these, 1051 cite one of the
+Lean 4 theorems. Of these, 1055 cite one of the
 843 theorems in the Structax library under <code>lean/</code>, and 8 cite
 Mathlib directly. These are reference counts. A lemma may assume the
 property the implementation needs. The library has no <code>sorry</code> and
@@ -5264,7 +5286,7 @@ no new axioms. See
 </tr>
 <tr>
 <td><code>reduction</code></td>
-<td>497</td>
+<td>499</td>
 <td>Answers a query from smaller queries</td>
 </tr>
 <tr>
@@ -5274,12 +5296,12 @@ no new axioms. See
 </tr>
 <tr>
 <td><code>derivative</code></td>
-<td>122</td>
+<td>123</td>
 <td>Gives the cotangent of a query</td>
 </tr>
 <tr>
 <td><code>tangent</code></td>
-<td>119</td>
+<td>120</td>
 <td>Gives the tangent of a query</td>
 </tr>
 </tbody>
@@ -10523,6 +10545,43 @@ no new axioms. See
 <td>tangent</td>
 <td>Differentiate log det A with the factors kept by the determinant.</td>
 <td><code>Structax.MatFuncKron.trace_log_differential</code></td>
+</tr>
+</tbody>
+</table>
+<h2 id="structaxfunctionsmatrix_functionsrational"><code>structax.functions.matrix_functions.rational</code><a class="headerlink" href="#structaxfunctionsmatrix_functionsrational" title="Permanent link">&para;</a></h2>
+<table>
+<thead>
+<tr>
+<th>Rule</th>
+<th>Kind</th>
+<th>Statement</th>
+<th>Lean theorem</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>rational_pullback</code></td>
+<td>derivative</td>
+<td>Solve the adjoint systems for one cotangent and transpose each residual variation.</td>
+<td><code>Structax.SpectralExtra.shifted_variation</code></td>
+</tr>
+<tr>
+<td><code>rational_by_projection</code></td>
+<td>reduction</td>
+<td>Solve every shifted system in one rational Krylov space, checking each on A itself.</td>
+<td><code>Structax.SpectralExtra.shifted_projection</code></td>
+</tr>
+<tr>
+<td><code>rational_by_solves</code></td>
+<td>reduction</td>
+<td>Add weighted solutions of the shifted systems, checking each on A itself.</td>
+<td><code>Structax.KrylovSolvers.shifted_operator_identity</code></td>
+</tr>
+<tr>
+<td><code>rational_tangent</code></td>
+<td>tangent</td>
+<td>Solve each shifted system against db − dA xⱼ with the poles held fixed.</td>
+<td><code>Structax.SpectralExtra.shifted_variation</code></td>
 </tr>
 </tbody>
 </table>
