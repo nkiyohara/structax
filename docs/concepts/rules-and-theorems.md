@@ -1,8 +1,8 @@
 # Rules and theorems
 
-Structax has 1066 default rules. The 7 automatic
+Structax has 1070 default rules. The 7 automatic
 preconditioner proposals are numerical heuristics. The remaining rules cite
-Lean 4 theorems. Of these, 1051 cite one of the
+Lean 4 theorems. Of these, 1055 cite one of the
 843 theorems in the Structax library under `lean/`, and 8 cite
 Mathlib directly. These are reference counts. A lemma may assume the
 property the implementation needs. The library has no `sorry` and
@@ -17,10 +17,10 @@ This page is generated from `structax.default_rules` and the Lean library.
 | `preconditioner` | 7 | Proposes an approximation whose inverse must have an exact plan |
 | `rewrite` | 31 | Offers an equal expression to choose from |
 | `factorization` | 128 | Computes an equal operator of a named form |
-| `reduction` | 497 | Answers a query from smaller queries |
+| `reduction` | 499 | Answers a query from smaller queries |
 | `fact` | 145 | Infers a property |
-| `derivative` | 122 | Gives the cotangent of a query |
-| `tangent` | 119 | Gives the tangent of a query |
+| `derivative` | 123 | Gives the cotangent of a query |
+| `tangent` | 120 | Gives the tangent of a query |
 
 ## Lean modules
 
@@ -1107,6 +1107,15 @@ This page is generated from `structax.default_rules` and the Lean library.
 | `log_kronecker_diagonal_tangent` | tangent | Differentiate each logarithm on its own axis and add the variations. | `Structax.MatFuncKron.log_kronecker_differential` |
 | `log_kronecker_quadratic_form_tangent` | tangent | Differentiate each logarithm on its own axis and add the variations. | `Structax.MatFuncKron.log_kronecker_differential` |
 | `trace_log_tangent` | tangent | Differentiate log det A with the factors kept by the determinant. | `Structax.MatFuncKron.trace_log_differential` |
+
+## `structax.functions.matrix_functions.rational`
+
+| Rule | Kind | Statement | Lean theorem |
+|---|---|---|---|
+| `rational_pullback` | derivative | Solve the adjoint systems for one cotangent and transpose each residual variation. | `Structax.SpectralExtra.shifted_variation` |
+| `rational_by_projection` | reduction | Solve every shifted system in one rational Krylov space, checking each on A itself. | `Structax.SpectralExtra.shifted_projection` |
+| `rational_by_solves` | reduction | Add weighted solutions of the shifted systems, checking each on A itself. | `Structax.KrylovSolvers.shifted_operator_identity` |
+| `rational_tangent` | tangent | Solve each shifted system against db − dA xⱼ with the poles held fixed. | `Structax.SpectralExtra.shifted_variation` |
 
 ## `structax.functions.matrix_functions.taylor`
 

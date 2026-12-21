@@ -23,8 +23,11 @@ from .compatible import compatible_solve as compatible_solve
 from .matrix_functions import (
     ChebyshevAction,
     PhiAction,
+    RationalAction,
+    RationalResiduals,
     taylor_exp_action,
 )
+from .matrix_functions import PartialFraction as PartialFraction
 from .matrix_functions import chebyshev_action as chebyshev_action
 from .matrix_functions import chebyshev_actions as chebyshev_actions
 from .matrix_functions import coshm as coshm
@@ -35,6 +38,8 @@ from .matrix_functions import inv_sqrtm as inv_sqrtm
 from .matrix_functions import logm as logm
 from .matrix_functions import matrix_function as matrix_function
 from .matrix_functions import phi_action as phi_action
+from .matrix_functions import rational_action as rational_action
+from .matrix_functions import rational_residuals as rational_residuals
 from .matrix_functions import sinhm as sinhm
 from .matrix_functions import sinm as sinm
 from .matrix_functions import sqrtm as sqrtm
@@ -85,6 +90,8 @@ __all__ = [
     "Eigenpairs",
     "KrylovProjection",
     "PhiAction",
+    "RationalAction",
+    "RationalResiduals",
     "SingularTriplets",
     "matrix_functions",
     "spectral",
@@ -108,6 +115,8 @@ CODECS = Codecs(
     plan_types=(
         ChebyshevAction,
         PhiAction,
+        RationalAction,
+        RationalResiduals,
         Eigenpairs,
         KrylovProjection,
         SingularTriplets,

@@ -71,6 +71,7 @@ from .families.tensor_network.tensor_ops import partial_trace as partial_trace
 from .families.tensor_network.tensor_ops import tucker_unfold as tucker_unfold
 from .families.wavelet.operators import wavelet as wavelet
 from .functions.compatible import compatible_solve as compatible_solve
+from .functions.matrix_functions import PartialFraction as PartialFraction
 from .functions.matrix_functions import chebyshev_action as chebyshev_action
 from .functions.matrix_functions import chebyshev_actions as chebyshev_actions
 from .functions.matrix_functions import coshm as coshm
@@ -81,6 +82,8 @@ from .functions.matrix_functions import inv_sqrtm as inv_sqrtm
 from .functions.matrix_functions import logm as logm
 from .functions.matrix_functions import matrix_function as matrix_function
 from .functions.matrix_functions import phi_action as phi_action
+from .functions.matrix_functions import rational_action as rational_action
+from .functions.matrix_functions import rational_residuals as rational_residuals
 from .functions.matrix_functions import sinhm as sinhm
 from .functions.matrix_functions import sinm as sinm
 from .functions.matrix_functions import sqrtm as sqrtm
@@ -120,6 +123,7 @@ from .methods import LanczosFunction as LanczosFunction
 from .methods import Method as Method
 from .methods import QRCholesky as QRCholesky
 from .methods import RandomizedSVD as RandomizedSVD
+from .methods import RationalKrylov as RationalKrylov
 from .methods import TaylorExp as TaylorExp
 from .methods import XDiag as XDiag
 from .methods import XTrace as XTrace
