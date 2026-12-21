@@ -29,6 +29,32 @@ _PROOF = "Structax.ExpClosures.arnoldi_function_exact"
 _REFERENCE = "Y. Saad, SIAM J. Numer. Anal. 29 (1992), https://doi.org/10.1137/0729014"
 
 
+def _normal_projection(h):
+    """Check the commutator at unit scale, before balancing or φ augmentation."""
+    peak = kernels.max(kernels.abs(h))
+    x = h / kernels.where(peak > 0, peak, 1)
+    adjoint = x.conj().T
+    return _length(x @ adjoint - adjoint @ x) <= checks.relation_tolerance(h.shape[0], h.dtype)
+
+
+def _projected_exp(matrix):
+    """Extend the native squaring range and reduce single-precision phase error."""
+    norm = kernels.max(kernels.sum(kernels.abs(matrix), axis=0))
+    # Use two power-of-two stages so the squaring count stays static
+    # under tracing. Start earlier in single precision for oscillatory H.
+    single = np.finfo(matrix.dtype).bits == 32
+    factor = 2**7 if single else 2**14
+    threshold = 8 if single else 2**10
+    first = norm > threshold
+    second = norm > threshold * factor
+    reduced = kernels.where(first, matrix / factor, matrix)
+    f = matrix_exponential(kernels.where(second, reduced / factor, reduced))
+    for active in (first, second):
+        powered = kernels.matrix_power(kernels.where(active, f, 0), exponent=factor)
+        f = kernels.where(active, powered, f)
+    return f
+
+
 @dataclass(frozen=True)
 class _TimedPhi:
     """The entire scalar function z ↦ φ_order(time z), with φ₀ = exp."""
@@ -50,27 +76,31 @@ class _TimedPhi:
         return kernels.concatenate((top, bottom))
 
     def action(self, h, rhs):
-        f = matrix_exponential(self._augmented(h, rhs))
+        f = _projected_exp(self._augmented(h, rhs))
         return f[: h.shape[0], -1] if self.order else f @ rhs
 
-    def checked_action(self, h, unit, scale):
+    def checked_action(self, h, unit, scale, normal):
         """Check the projected exponential independently of Krylov convergence."""
         matrix = self._augmented(h, unit)
-        # Once roundoff in a product of two such matrices reaches unit
-        # scale, cancellation can erase the dynamics even in a full basis.
+        # A large nonnormal compression can lose the dynamics to cancellation
+        # in a single product. Large normal compressions retain the independent
+        # consistency check below, with rounding proportional to |t| ||H||.
         limit = checks.relation_tolerance(matrix.shape[0], h.dtype) ** -0.5
-        safe = _length(matrix) <= limit
+        norm = _length(matrix)
+        rounding = checks.relation_tolerance(1, h.dtype) * norm
+        safe = kernels.isfinite(norm) & ((normal & (rounding < 1)) | (norm <= limit))
         matrix = kernels.where(safe, matrix, 0)
         column = -1 if self.order else 0
-        direct = matrix_exponential(matrix)[:, column]
+        direct = _projected_exp(matrix)[:, column]
         # A half-step can repeat the very same scaling and squaring. Thirds
         # change the scaled argument, including the augmentation for φ.
-        third = matrix_exponential(matrix / 3)
+        third = _projected_exp(matrix / 3)
         repeated = third @ (third @ third[:, column])
         m = h.shape[0]
         weights = scale * direct[:m]
         discrepancy = _length(weights - scale * repeated[:m])
-        return weights, discrepancy, safe
+        consistent = normal & (discrepancy <= rounding * _length(weights))
+        return weights, kernels.where(consistent, 0, discrepancy), safe
 
     def __call__(self, nodes):
         # Scalar callback for the matrix-function descriptor.
@@ -202,6 +232,29 @@ def _balance(h, links, time):
     return kernels.where(kernels.isfinite(norm) & (norm <= _length(h)), proposal, 1)
 
 
+def _contractive_error(operand, links, magnitude, time, order, fallback):
+    """Use a contraction bound only when the full operator certifies it.
+
+    Gershgorin on the Hermitian part of tA also bounds every compression.
+    In variation of constants each subdiagonal crossing costs at most
+    |t| βⱼ. We can omit any crossing by bounding the remaining projected
+    evolution by one. Integrating the φ kernel contributes 1/k!.
+    """
+    rows = operand.diagonal_margins()
+    if rows is None:
+        return fallback
+    columns = operand.H.diagonal_margins()
+    if columns is None:
+        return fallback
+    diagonal, off = rows
+    sign = 1 if time > 0 else -1
+    contractive = kernels.all(sign * kernels.real(diagonal) + off / 2 + columns[1] / 2 <= 0)
+    factors = abs(time) * links
+    clipped = kernels.where((factors > 0) & (factors < 1), factors, 1)
+    bound = magnitude * kernels.exp(kernels.sum(kernels.log(clipped))) * _factorial_inverse(order)
+    return kernels.where(contractive & (bound < fallback), bound, fallback)
+
+
 def _cutoff_error(operand, h, links, magnitude, time, order):
     """Bound delayed growth after an unresolved link in a partial projection.
 
@@ -297,14 +350,15 @@ def apply_function_arnoldi(a: AppliedFunction, vector: Array, method: ArnoldiFun
             # If the last step closes the subspace across a tiny internal
             # link, still require agreement with the preceding projection.
             invariant &= ~small | zero
-        scale = _balance(h, links, time)
+        normal = _normal_projection(h)
+        scale = kernels.where(normal, 1, _balance(h, links, time))
         balanced = kernels.where(zero, 0, h) * (scale[None, :] / scale[:, None])
         unavailable = kernels.constant(value=float("inf"), dtype=magnitude.dtype)
         error = unavailable
         if timed is not None:
             unit = kernels.eye(n=steps, dtype=dtype)[:, 0]
             hold(f"scale_{i}", scale)
-            weights, discrepancy, safe = timed.checked_action(balanced, unit, scale)
+            weights, discrepancy, safe = timed.checked_action(balanced, unit, scale, normal)
             defined = kernels.isfinite(kernels.constant(value=timed.time, dtype=magnitude.dtype))
             if steps > 1 and steps < n:
                 prior_h = kernels.where(safe, balanced[:-1, :-1], 0)
@@ -346,6 +400,11 @@ def apply_function_arnoldi(a: AppliedFunction, vector: Array, method: ArnoldiFun
             ):
                 order = timed.order if timed is not None else 0
                 bound = _cutoff_error(a.operand, h, links, magnitude, time, order)
+                if timed is not None or a.function.name == "expm":
+                    signed_time = timed.time if timed is not None else 1.0
+                    bound = _contractive_error(
+                        a.operand, links, magnitude, signed_time, order, bound
+                    )
             error = kernels.where(small & (links[-1] > 0), kernels.maximum(error, bound), error)
         error = kernels.where(invariant, 0, kernels.maximum(error, residual))
         if timed is not None:

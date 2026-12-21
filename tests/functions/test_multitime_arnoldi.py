@@ -271,6 +271,57 @@ def test_bounded_small_link(function):
         np.testing.assert_allclose(result.unwrap(), expected, atol=1e-14, rtol=1e-13)
 
 
+@pytest.mark.parametrize("backend", ["numpy", "jax"], indirect=True)
+@pytest.mark.parametrize(
+    "case,scale", [("diagonal", 100), ("skew", 10), ("skew", 12), ("skew", 100), ("laplacian", 1e6)]
+)
+def test_normal_projection(backend, case, scale):
+    rng = np.random.default_rng(0)
+    n = 40 if case == "laplacian" else 20
+    dtype = np.float64 if case == "laplacian" else np.float32
+    if case == "laplacian":
+        difference = np.diff(np.eye(n), axis=0)
+        matrix = -difference.T @ difference
+    elif case == "diagonal":
+        matrix = -np.diag(np.linspace(0, 1, n))
+    else:
+        matrix = rng.normal(size=(n, n))
+        matrix -= matrix.T
+    matrix = (matrix * (scale / la.norm(matrix, 2))).astype(dtype)
+    b = rng.normal(size=n).astype(dtype)
+    a, rhs = stx.dense(backend.array(matrix)), backend.array(b)
+    queries = exp_action(a, rhs, times=(1.0,), steps=n)
+    queries += stx.phi_action(a, rhs, 1, times=(1.0,), steps=n)
+    results = stx.results(queries, limits=LIMITS)
+    assert all(result.ok for result in results), results
+    # The extra column gives φ₁(A)b without inverting the singular Laplacian.
+    augmented = np.zeros((n + 1, n + 1))
+    augmented[:n, :n], augmented[:n, n] = matrix, b
+    reference = la.expm(augmented)
+    targets = (reference[:n, :n] @ b.astype(np.float64), reference[:n, n])
+    for result, expected in zip(results, targets, strict=True):
+        tol = 2e-9 if dtype == np.float64 else 1e-4
+        assert la.norm(to_host_array(result.value) - expected) <= tol * la.norm(expected)
+
+
+@pytest.mark.parametrize("backend", ["numpy", "jax"], indirect=True)
+@pytest.mark.parametrize("dtype,scale", [(np.float32, 100), (np.float64, 1e3), (np.float64, 1e6)])
+def test_stiff_breakdown(backend, dtype, scale):
+    diagonal = np.repeat([-scale, -1.0, 0.0], 10).astype(dtype)
+    b = np.random.default_rng(42).normal(size=30).astype(dtype)
+    a, rhs = stx.dense(backend.array(np.diag(diagonal))), backend.array(b)
+    queries = (stx.apply(stx.expm(a), rhs, method=stx.ArnoldiFunction(10)),)
+    queries += exp_action(a, rhs, times=(1.0,), steps=10)
+    queries += stx.phi_action(a, rhs, 1, times=(1.0,), steps=10)
+    results = stx.results(queries, limits=LIMITS)
+    assert all(result.ok for result in results), results
+    x = diagonal.astype(np.float64)
+    phi = np.divide(np.expm1(x), x, out=np.ones_like(x), where=x != 0)
+    for result, weights in zip(results, (np.exp(x), np.exp(x), phi), strict=True):
+        tol = 2e-9 if dtype == np.float64 else 3e-5
+        assert la.norm(to_host_array(result.value) - weights * b) <= tol * la.norm(weights * b)
+
+
 def _ill_conditioned(r):
     return np.array([[0, r, 0], [1 / r, 0, 0], [0, 0, -0.5]]), np.array([1.0, 0.3, 1.0])
 
