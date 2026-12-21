@@ -429,11 +429,14 @@ def _infinite_pencil(complex_data, rng):
     return a, b
 
 
-@pytest.mark.parametrize("compiled", [False, True])
+@pytest.mark.parametrize("mode", ["eager", "compiled", "torch"])
 @pytest.mark.parametrize("vectors", [False, True])
 @pytest.mark.parametrize("complex_data", [False, True])
 @pytest.mark.parametrize("kind", ["regular", "infinite", "hermitian metric", "metric"])
-def test_derivatives_match_differences(kind, complex_data, vectors, compiled):
+def test_derivatives_match_differences(kind, complex_data, vectors, mode):
+    if mode == "torch":
+        pytest.importorskip("torch")
+    compiled = mode == "compiled"
     rng = np.random.default_rng(8)
     shape = (4, 4)
     a, b = (_draw(rng, shape, complex_data) for _ in range(2))
@@ -456,20 +459,21 @@ def test_derivatives_match_differences(kind, complex_data, vectors, compiled):
         def query(x, y):
             return _homogeneous(x, y, vectors=vectors)
 
-    expected = _difference(query, (a, b), directions)
     value, change = _jax_jvp(query, (a, b), directions, compiled)
-    if kind == "infinite":
-        assert np.sum(np.abs(value[0][1]) < 1e-12) == 1
-    for actual, reference in zip(change, expected, strict=True):
-        np.testing.assert_allclose(actual, reference, rtol=1e-6, atol=1e-6)
+    if mode != "torch":
+        expected = _difference(query, (a, b), directions)
+        if kind == "infinite":
+            assert np.sum(np.abs(value[0][1]) < 1e-12) == 1
+        for actual, reference in zip(change, expected, strict=True):
+            np.testing.assert_allclose(actual, reference, rtol=1e-6, atol=1e-6)
     bars = tuple(_draw(rng, x.shape, np.iscomplexobj(x)) for x in value)
     paired = sum(np.vdot(w, dx).real for w, dx in zip(bars, change, strict=True))
-    grads = [_jax_vjp(query, (a, b), bars, compiled)]
-    if not compiled:
-        grads.append(_torch_vjp(query, (a, b), bars))
-    for grad in grads:
-        total = sum(np.vdot(g, d).real for g, d in zip(grad, directions, strict=True))
-        np.testing.assert_allclose(total, paired, rtol=1e-9)
+    if mode == "torch":
+        grad = _torch_vjp(query, (a, b), bars)
+    else:
+        grad = _jax_vjp(query, (a, b), bars, compiled)
+    total = sum(np.vdot(g, d).real for g, d in zip(grad, directions, strict=True))
+    np.testing.assert_allclose(total, paired, rtol=1e-9)
 
 
 def _jordan(complex_data=False):
@@ -488,9 +492,12 @@ _NOT_DIFFERENTIABLE = {
 }
 
 
+@pytest.mark.parametrize("library", ["jax", "torch"])
 @pytest.mark.parametrize("vectors", [False, True])
 @pytest.mark.parametrize("name", _NOT_DIFFERENTIABLE)
-def test_failed_pencils_have_nan_derivatives(name, vectors):
+def test_failed_pencils_have_nan_derivatives(name, vectors, library):
+    if library == "torch":
+        pytest.importorskip("torch")
     a, b = _NOT_DIFFERENTIABLE[name]
     n = len(a)
     inputs, directions = (a, b), (np.ones((n, n)), np.eye(n))
@@ -498,18 +505,25 @@ def test_failed_pencils_have_nan_derivatives(name, vectors):
     def query(x, y):
         return _homogeneous(x, y, vectors=vectors)
 
+    if library == "torch":
+        value, _ = _jax_jvp(query, inputs, directions, False)
+        bars = tuple(np.ones_like(x) for x in value)
+        assert all(np.isnan(g).all() for g in _torch_vjp(query, inputs, bars))
+        return
     for compiled in (False, True):
         value, change = _jax_jvp(query, inputs, directions, compiled)
         assert all(np.isnan(x).all() for x in change)
         bars = tuple(np.ones_like(x) for x in value)
         assert all(np.isnan(g).all() for g in _jax_vjp(query, inputs, bars, compiled))
-    assert all(np.isnan(g).all() for g in _torch_vjp(query, inputs, bars))
 
 
+@pytest.mark.parametrize("library", ["jax", "torch"])
 @pytest.mark.parametrize("vectors", [False, True])
 @pytest.mark.parametrize("hermitian", [False, True])
 @pytest.mark.parametrize("case", ["repeated", "indefinite metric", "nan", "opposite"])
-def test_failed_metric_spectra_have_nan_derivatives(case, hermitian, vectors):
+def test_failed_metric_spectra_have_nan_derivatives(case, hermitian, vectors, library):
+    if library == "torch":
+        pytest.importorskip("torch")
     a, b = np.diag([1.0, 3.0, 5.0]), np.diag([1.0, 2.0, 4.0])
     if case == "repeated":
         a[0, 0] = 1.5
@@ -526,13 +540,17 @@ def test_failed_metric_spectra_have_nan_derivatives(case, hermitian, vectors):
         return _metric_query(x, y, vectors=vectors, hermitian=hermitian)
 
     fails = case != "opposite" or not hermitian
+    if library == "torch":
+        value, _ = _jax_jvp(query, (a, b), directions, False)
+        bars = tuple(np.ones_like(x) for x in value)
+        for x in _torch_vjp(query, (a, b), bars):
+            assert np.isnan(x).all() if fails else np.isfinite(x).all()
+        return
     for compiled in (False, True):
         value, change = _jax_jvp(query, (a, b), directions, compiled)
         bars = tuple(np.ones_like(x) for x in value)
         for x in (*change, *_jax_vjp(query, (a, b), bars, compiled)):
             assert np.isnan(x).all() if fails else np.isfinite(x).all()
-    for x in _torch_vjp(query, (a, b), bars):
-        assert np.isnan(x).all() if fails else np.isfinite(x).all()
 
 
 def test_batched_lanes_fail_separately():
