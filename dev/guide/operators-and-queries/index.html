@@ -4033,6 +4033,10 @@ matrix scaled by <span class="arithmatex">\(t\)</span>; the scaling is part of t
 <p><a href="../../reference/planning/"><code>stx.results</code></a> returns each answer with its status and
 diagnostics instead of the bare array; see
 <a href="../results-and-failures/">results and failures</a>.</p>
+<p>For several times, import <code>exp_action</code> from <code>structax.functions.matrix_functions</code>.
+Both <code>exp_action(A, b, times=ts, steps=m)</code> and <code>stx.phi_action(A, b, k, times=ts, steps=m)</code>
+return a tuple of queries in the order of <code>ts</code>, one per time with its own status.
+Plan the tuples together to share an Arnoldi basis for the same inputs and step count.</p>
 <h2 id="queries">Queries<a class="headerlink" href="#queries" title="Permanent link">&para;</a></h2>
 <table>
 <thead>
@@ -4133,6 +4137,10 @@ diagnostics instead of the bare array; see
 <tr>
 <td><code>phi_action(A, B0, ..., Bp, method=TaylorExp())</code></td>
 <td><span class="arithmatex">\(\varphi_0(A) B_0 + \dots + \varphi_p(A) B_p\)</span></td>
+</tr>
+<tr>
+<td><code>exp_action(A, b, times=ts, steps=m)</code>, <code>phi_action(A, b, k, times=ts, steps=m)</code></td>
+<td><span class="arithmatex">\(e^{tA} b\)</span> or <span class="arithmatex">\(\varphi_k(tA)b\)</span> for each <span class="arithmatex">\(t\)</span> in <code>ts</code></td>
 </tr>
 <tr>
 <td><code>det_polynomial(A, degree)</code></td>

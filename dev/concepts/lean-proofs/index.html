@@ -3622,8 +3622,8 @@
 
 
 <h1 id="lean-proofs">Lean proofs<a class="headerlink" href="#lean-proofs" title="Permanent link">&para;</a></h1>
-<p>The seven automatic preconditioner proposals of the default rule set are numerical
-heuristics. The other 1063 default rules cite <a href="https://lean-lang.org">Lean 4</a> theorems.
+<p>Of the 1070 default rules, seven propose preconditioners using numerical heuristics.
+The other 1063 cite <a href="https://lean-lang.org">Lean 4</a> theorems.
 Of these, 1055 cite one of the 843 theorems in the Structax library under <code>lean/</code>, and
 8 cite a lemma of Mathlib directly. The library is built on Mathlib and covers real and
 complex matrices. It contains no <code>sorry</code> or <code>admit</code> and declares no axioms of its own,
@@ -3648,8 +3648,17 @@ may change in later releases.</p>
   <a href="https://doi.org/10.1145/3372885.3373824">doi:10.1145/3372885.3373824</a></li>
 </ul>
 <h2 id="verification-paths">Verification paths<a class="headerlink" href="#verification-paths" title="Permanent link">&para;</a></h2>
-<p>The three kinds of evidence differ in what they establish and in what they leave to
-the caller.</p>
+<p>Rule citations alone answer neither of the following questions about an output.</p>
+<ul>
+<li>(P) Algorithmic and structural correctness. Does the frozen program implement
+  the query in exact arithmetic under the stated premises, including its guards,
+  status and failure mask?</li>
+<li>(N) Numerical error bounds. How far can the returned floating-point value be
+  from the exact answer on this call? A conditional bound applies only to columns
+  or products whose numerical checks pass.</li>
+</ul>
+<p>A dense action can have (P) alone. A dense positive definite solve can have (N)
+alone. A real diagonal solve can have both.</p>
 <table>
 <thead>
 <tr>
@@ -3683,6 +3692,10 @@ the caller.</p>
 <p>Use <a href="#checking-an-existing-plan"><code>lean.check</code></a> for a plan you already have.
 Use <code>lean.plan</code> to search for one under a proof requirement. Both need a trusted,
 built Lean project at <code>lean_root</code>. The default request is <code>require="bound"</code>.</p>
+<p>For diagonal solves and dense or banded positive definite solves, both <code>lean.check</code>
+and <code>lean.plan</code> require a two-dimensional right-hand side of shape <code>(n, m)</code>.
+For a single vector <code>b</code> of shape <code>(n,)</code>, build the query with
+<code>stx.solve(a, b[:, None])</code> so the one column has shape <code>(n, 1)</code>.</p>
 <table>
 <thead>
 <tr>
@@ -3789,6 +3802,26 @@ of <a href="#checking-a-tensor-contraction-and-a-solve-of-it">a contraction and 
 <tr>
 <td>Error evidence or gap</td>
 <td>The exact arithmetic contract and any rational error bound, or the reason for a gap</td>
+</tr>
+<tr>
+<td><code>requested_guarantee</code></td>
+<td>The requirement set before checking. The offline audit has none.</td>
+</tr>
+<tr>
+<td><code>exact_accepted</code>, <code>execution_bound</code></td>
+<td>Whether Lean accepted the proof and whether it applies to the frozen execution. An offline certificate has no execution binding.</td>
+</tr>
+<tr>
+<td><code>bound_available</code>, <code>bound_established</code></td>
+<td>An available bound can be an offline obligation. Establishment requires a runtime bound for every column of that output in the sample.</td>
+</tr>
+<tr>
+<td><code>assumptions</code>, <code>tcb_tier</code>, <code>trust</code></td>
+<td>Caller promises and premises, the level of checking and the components trusted by the proof</td>
+</tr>
+<tr>
+<td><code>fp_profile</code>, <code>bound_direction</code>, <code>exactness</code>, <code>probability</code></td>
+<td>The backend and dtype, which sides of the error are bounded, the arithmetic used and any probability claim</td>
 </tr>
 </tbody>
 </table>
