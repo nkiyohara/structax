@@ -17,7 +17,7 @@ from dataclasses import field as dataclass_field
 from decimal import ROUND_CEILING, Context, Decimal, localcontext
 from inspect import isroutine
 from math import isfinite
-from numbers import Integral, Number, Real
+from numbers import Complex, Integral, Number, Real
 from operator import index
 from sys import modules
 from typing import Any, ClassVar, Literal
@@ -865,7 +865,7 @@ def fixed_numbers(values, name):
     """
     result = []
     for value in tuple(values):
-        if isinstance(value, (bool, np.bool_)) or not isinstance(value, Number):
+        if isinstance(value, (bool, np.bool_)) or not isinstance(value, Complex):
             if hasattr(value, "dtype") or hasattr(value, "shape"):
                 raise Unsupported(
                     f"{name} are fixed static numbers. Structax does not differentiate an "

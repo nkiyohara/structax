@@ -1,5 +1,9 @@
 """Rational matrix actions with fixed poles, per-pole evidence and shared solves."""
 
+from collections import Counter
+from collections.abc import Callable
+from typing import Any, TypeVar
+
 import jax
 import jax.numpy as jnp
 import numpy as np
@@ -47,6 +51,15 @@ def reference(a, b, fraction, xp=np):
         for p, w in zip(fraction.poles, fraction.weights, strict=True)
     )
     return fraction.constant * wide + sum(terms)
+
+
+T = TypeVar("T")
+
+
+def known(value: T | None) -> T:
+    """A value the test expects to be present."""
+    assert value is not None
+    return value
 
 
 def relative(actual, expected):
@@ -109,7 +122,8 @@ def test_empty_right_hand_sides():
 
 # Chosen approximants and their error bounds.
 
-APPROXIMANTS = {
+Approximant = Callable[[tuple[float, float], int], PartialFraction]
+APPROXIMANTS: dict[str, tuple[Approximant, Callable[[Any], Any]]] = {
     "inv_sqrt": (PartialFraction.inv_sqrt, lambda x: x**-0.5),
     "power": (lambda interval, n: PartialFraction.power(interval, -0.3, n), lambda x: x**-0.3),
     "log": (PartialFraction.log, np.log),
@@ -122,26 +136,41 @@ APPROXIMANTS = {
 )
 def test_approximation_bound_covers_the_whole_interval(kind, interval):
     make, function = APPROXIMANTS[kind]
-    x = np.geomspace(*interval, 3001)
+    x = np.geomspace(interval[0], interval[1], 3001)
     x[0], x[-1] = interval
     for count in (2, 5, 12, 40):
         r = make(interval, count)
         assert r.interval == interval and r.branch == "principal" and not r.prescribed
-        assert len(r.poles) == len(r.weights) == count and max(r.poles) < 0
+        assert len(r.poles) == len(r.weights) == count and max(p.real for p in r.poles) < 0
         value = r.constant + sum(w / (x - p) for p, w in zip(r.poles, r.weights, strict=True))
         # The bound assumes exact poles and weights, so allow their rounding here.
         rounding = 1e-13 * (1 + np.abs(function(x)).max())
-        assert np.abs(value - function(x)).max() <= r.error_bound + rounding
+        assert np.abs(value - function(x)).max() <= known(r.error_bound) + rounding
 
 
 def test_approximants_converge_and_the_bound_is_not_vacuous():
     interval = (1.0, 100.0)
-    assert PartialFraction.inv_sqrt(interval, 14).error_bound < 1e-13
-    assert PartialFraction.log(interval, 60).error_bound < 1e-8
-    x = np.geomspace(*interval, 4001)
+    assert known(PartialFraction.inv_sqrt(interval, 14).error_bound) < 1e-13
+    assert known(PartialFraction.log(interval, 60).error_bound) < 1e-8
+    x = np.geomspace(interval[0], interval[1], 4001)
     r = PartialFraction.inv_sqrt(interval, 6)
     error = np.abs(sum(w / (x - p) for p, w in zip(r.poles, r.weights, strict=True)) - x**-0.5)
-    assert error.max() > 0.5 * r.error_bound
+    assert error.max() > 0.5 * known(r.error_bound)
+
+
+@pytest.mark.parametrize("kind", APPROXIMANTS)
+@pytest.mark.parametrize("interval", [(1e-300, 2e-300), (1e300, 2e300)])
+def test_approximation_bounds_do_not_underflow_at_extreme_scales(kind, interval):
+    # Each bound is a product whose factors may leave the range of a float apart.
+    make, function = APPROXIMANTS[kind]
+    x = np.linspace(interval[0], interval[1], 1001)
+    # More poles of power and log would lie beyond the largest float near 1e300.
+    for count in (6, 40, 130) if kind == "inv_sqrt" else (6,):
+        r = make(interval, count)
+        assert 0 < known(r.error_bound) < np.inf
+        value = r.constant + sum(w / (x - p) for p, w in zip(r.poles, r.weights, strict=True))
+        rounding = 1e-13 * (1 + np.abs(function(x)).max())
+        assert np.abs(value - function(x)).max() <= known(r.error_bound) + rounding
 
 
 @pytest.mark.parametrize("method", [None, stx.CG(rtol=1e-12), RationalKrylov()])
@@ -159,7 +188,7 @@ def test_matrix_functions_of_a_positive_definite_operator(method):
         )
         exact = (q * function(spectrum)) @ (q.conj().T @ b)
         columns = np.linalg.norm(value - exact, axis=0)
-        assert (columns <= (r.error_bound + 1e-10) * np.linalg.norm(b, axis=0)).all()
+        assert (columns <= (known(r.error_bound) + 1e-10) * np.linalg.norm(b, axis=0)).all()
 
 
 @pytest.mark.parametrize("interval", [(0.0, 1.0), (-1.0, 2.0), (1.0, np.inf)])
@@ -172,7 +201,7 @@ def test_the_principal_branch_needs_a_positive_interval(interval):
 def test_invalid_fractions_are_rejected():
     for interval in ((2.0, 1.0), (np.nan, 1.0), (1.0,), (np.inf, np.inf)):
         with pytest.raises(ValueError, match="interval"):
-            PartialFraction((-1.0,), (1.0,), interval=interval)
+            PartialFraction((-1.0,), (1.0,), interval=interval)  # type: ignore[arg-type]
     with pytest.raises(ValueError, match="a pole lies in the spectral interval"):
         PartialFraction((1.5,), (1.0,), interval=(1.0, 2.0))
     with pytest.raises(ValueError, match="distinct"):
@@ -305,12 +334,46 @@ def test_action_and_residuals_share_their_solves():
     assert operations(stx.plan(pair), "lu") == 3
 
 
+def kernel_counts(plan):
+    def count(program, total):
+        for ins in program.body:
+            total[str(ins.op)] += 1
+            for value in ins.inputs:
+                if hasattr(value, "body"):
+                    count(value, total)
+        return total
+
+    return count(plan._program, Counter())
+
+
+@pytest.mark.parametrize(("kind", "count"), [("diagonal", 12), ("diagonal", 24), ("banded", 24)])
+def test_residuals_of_many_poles_plan_one_solve_for_each(kind, count):
+    # Each pole offers its own forms to both answers. Choosing them for all poles at once
+    # doubled the search with every pole, and twelve poles exhausted the default budget.
+    n, spectrum = 20, np.linspace(1.0, 1e6, 20)
+    if kind == "diagonal":
+        a = stx.diag(spectrum, stx.positive_definite)
+    else:
+        off = -0.1 * np.ones(n - 1)
+        a = stx.banded((spectrum, off, off), (0, 1, -1), stx.positive_definite)
+    b, r = np.ones(n), PartialFraction.inv_sqrt((1.0, 1e6), count)
+    pair = rational_action(a, b, r), rational_residuals(a, b, r)
+    together, alone = kernel_counts(stx.plan(pair)), kernel_counts(stx.plan(pair[0]))
+    solve = "div" if kind == "diagonal" else "banded_cholesky"
+    assert together[solve] == alone[solve]
+    if kind == "banded":
+        assert together[solve] == count
+    value, residuals = stx.compute(pair)
+    np.testing.assert_allclose(value, stx.compute(pair[0]), rtol=1e-6)
+    assert np.asarray(residuals).shape == (count,) and (np.asarray(residuals) < 1e-4).all()
+
+
 def test_method_types_are_validated():
     a, b = stx.identity(2), np.ones(2)
     with pytest.raises(TypeError, match="does not solve"):
         rational_action(a, b, PAIRED, method=stx.Lanczos())
     with pytest.raises(TypeError, match="PartialFraction"):
-        rational_action(a, b, (1.0, 2.0))
+        rational_action(a, b, (1.0, 2.0))  # type: ignore[arg-type]
     with pytest.raises(ValueError, match="square|rows"):
         rational_action(a, np.ones(3), PAIRED)
     with pytest.raises(ValueError, match="steps"):
@@ -340,10 +403,10 @@ def test_solve_error_bound_weights_each_residual_before_adding():
         abs(w) * np.asarray(residuals.value)[j] / (0.99 - p)
         for j, (p, w) in enumerate(zip(r.poles, r.weights, strict=True))
     )
-    np.testing.assert_allclose(evidence.solve_error, expected, rtol=1e-12)
+    np.testing.assert_allclose(known(evidence.solve_error), expected, rtol=1e-12)
     error = np.linalg.norm(answer.value - reference(matrix, b, r), axis=0)
     assert (error > 1e-9).all() and (error <= evidence.solve_error).all()
-    assert r.error_bound < 1e-9 * evidence.solve_error.min() / 1e-3
+    assert known(r.error_bound) < 1e-9 * known(evidence.solve_error).min() / 1e-3
 
 
 def test_missing_resolvent_bounds_are_named():
@@ -357,10 +420,10 @@ def test_missing_resolvent_bounds_are_named():
     assert partial.solve_error is None and partial.pole_errors[0] is not None
     assert "-0.7" in partial.missing[0] and len(partial.missing) == 2
     full = PAIRED.error_bounds(residuals, resolvent_bounds=(100.0,) * 4)
-    assert np.isfinite(full.solve_error)
+    assert np.isfinite(known(full.solve_error))
     for invalid in (np.nan, np.inf, -1.0, 0.0):
         bounds = (invalid, 100.0, 100.0, 100.0)
-        assert np.isnan(PAIRED.error_bounds(residuals, resolvent_bounds=bounds).solve_error)
+        assert np.isnan(known(PAIRED.error_bounds(residuals, resolvent_bounds=bounds).solve_error))
     with pytest.raises(ValueError, match="one resolvent bound"):
         PAIRED.error_bounds(residuals, resolvent_bounds=(1.0,))
 
@@ -370,7 +433,71 @@ def test_failed_residuals_give_no_finite_bound():
     r = PartialFraction((2.0, -1.0), (1.0, 1.0))
     residuals = stx.results(rational_residuals(a, np.ones(3), r))
     assert int(residuals.status) == UNRESOLVED and np.isnan(residuals.value).all()
-    assert np.isnan(r.error_bounds(residuals, resolvent_bounds=(1.0, 1.0)).solve_error)
+    assert np.isnan(known(r.error_bounds(residuals, resolvent_bounds=(1.0, 1.0)).solve_error))
+
+
+@pytest.mark.parametrize(
+    ("dtype", "scale", "size"), [(np.float64, 2.0**500, 2.0**-500), (np.float32, 2.0**80, 2.0**-40)]
+)
+def test_solve_error_bound_does_not_underflow(backend, dtype, scale, size):
+    # |w| ‖rⱼ‖ / dist(σⱼ, interval) = ‖rⱼ‖ / 3, though ‖rⱼ‖ / dist(σⱼ, interval) underflows.
+    # The solution itself is a normal number.
+    a = stx.dense(backend.array(3 * scale * np.eye(2, dtype=dtype)), stx.hermitian)
+    b = backend.array(np.array([size, size / 3], dtype))
+    r = PartialFraction((0.0,), (scale,), interval=(3 * scale, 3 * scale))
+    residuals = stx.results(rational_residuals(a, b, r))
+    assert residuals.ok
+    norm = float(to_host_array(residuals.value)[0])
+    assert norm > 0
+    evidence = r.error_bounds(residuals)
+    assert float(to_host_array(evidence.solve_error)) == pytest.approx(norm / 3, rel=1e-6)
+    assert float(to_host_array(evidence.pole_errors[0])) >= norm / (3 * scale) > 0
+
+
+@pytest.mark.parametrize("dtype", [np.float32, np.float64, np.complex64, np.complex128])
+def test_weights_outside_the_range_of_the_dtype_are_not_flushed(backend, dtype):
+    # Each weight and the constant are below the smallest normal number of the dtype, and
+    # the vector is so large that every term is a normal number.
+    single = np.finfo(dtype).bits < 64
+    scale, weight = (2.0**80, 2.0**-160) if single else (2.0**1000, 2.0**-1060)
+    a = stx.dense(backend.array(np.eye(2, dtype=dtype)))
+    b = backend.array(np.full(2, scale, dtype))
+    for w in (weight, weight * (1 + 1j)):
+        r = PartialFraction((0.0,), (w,), constant=weight)
+        result = stx.results(rational_action(a, b, r))
+        assert result.ok
+        np.testing.assert_allclose(to_host_array(result.value), (w + weight) * scale, rtol=1e-6)
+
+
+@pytest.mark.parametrize("kind", APPROXIMANTS)
+@pytest.mark.parametrize("dtype", [np.float32, np.float64])
+@pytest.mark.parametrize("verify", [True, False])
+def test_a_rayleigh_quotient_below_a_positive_interval_refutes_it(backend, kind, dtype, verify):
+    # The upper endpoint must not widen the test at the lower one.
+    r = APPROXIMANTS[kind][0]((1.0, 1e6), 12)
+    b = backend.array(np.array([1.0, 0.0], dtype))
+    for spectrum, status in (([0.0, 1e6], VIOLATED), ([1e-3, 1e6], VIOLATED), ([1.0, 1e6], OK)):
+        a = stx.dense(backend.array(np.diag(spectrum).astype(dtype)), stx.hermitian)
+        result = stx.results(rational_action(a, b, r), verify_residuals=verify)
+        assert int(result.status) == status
+        assert np.isnan(to_host_array(result.value)).all() == (status == VIOLATED)
+
+
+def test_a_pole_at_an_eigenvalue_that_b_does_not_excite():
+    # A − I is singular, but b lies in the eigenspace of 2, so each Krylov method answers
+    # r on the Krylov space of b, as stx.solve does with the same method.
+    a, b = stx.diag(np.array([1.0, 2.0])), np.array([0.0, 1.0])
+    r = PartialFraction((1.0,), (1.0,))
+    direct = stx.results(rational_action(a, b, r))
+    assert int(direct.status) == UNRESOLVED and np.isnan(direct.value).all()
+    assert int(stx.results(stx.solve(a - stx.identity(2), b)).status) != OK
+    for method in (stx.GMRES(preconditioner=None), RationalKrylov(poles=(-1.0,))):
+        result = stx.results(rational_action(a, b, r, method=method))
+        assert result.ok
+        np.testing.assert_allclose(result.value, [0.0, 1.0], atol=1e-14)
+    gmres = stx.results(stx.solve(a - stx.identity(2), b, method=stx.GMRES(preconditioner=None)))
+    assert gmres.ok
+    np.testing.assert_allclose(gmres.value, [0.0, 1.0], atol=1e-14)
 
 
 # Failures. Each case gives the entries of a symmetric matrix and the expected status.

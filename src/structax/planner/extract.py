@@ -2,6 +2,7 @@
 
 from collections import Counter
 from collections.abc import Callable, Iterator
+from copy import copy
 from dataclasses import dataclass, replace
 from fractions import Fraction
 from heapq import heappop, heappush
@@ -40,6 +41,7 @@ def extract(graph: GoalGraph) -> dict[Goal, Candidate]:
     Other answers are counted each time they are asked. Goals that several
     others may need are decided together, each as unused or as one of its candidates,
     within the budget; given those, every other goal is chosen on its own, bottom-up.
+    Roots that can reach no such goal in common are decided apart.
     Instructions that two different goals happen to share are merged when the program
     is assembled, which selection does not anticipate.
 
@@ -307,8 +309,96 @@ class _Selection:
         }
 
     def run(self):
+        parts = None if self.agreements else self._independent()
+        if parts is not None:
+            fixed, components = parts
+            best, consistent = dict(fixed), True
+            for roots in components:
+                part = copy(self)
+                part.roots, part.best, part.score, part.max_uses = roots, None, None, None
+                part._explore({})
+                self.assignments = part.assignments
+                if part.best is None:
+                    return None
+                consistent = consistent and all(
+                    best.setdefault(goal, candidate) is candidate
+                    for goal, candidate in part.best.items()
+                )
+            if consistent:
+                self.best = best
+                return best
+            # Subproblems meet only where every choice agrees. Otherwise search jointly.
         self._explore({})
         return self.best
+
+    def _independent(self):
+        """Split the roots into subproblems that decide nothing in common.
+
+        A goal that is not shared and has one candidate is evaluated as often as it is
+        asked, so its children are asked that many times more, whatever else is chosen.
+        Below those goals, two subproblems interact only through a goal that both may
+        reach where a decision is made or a shared cost is paid. Every other goal has
+        the same cheapest choice and price wherever it is used, and the lexicographic
+        sum of independent minima is the minimum of the sum. Returns None unless there
+        are at least two subproblems.
+        """
+        fixed: dict[Goal, Candidate] = {}
+        frontier: Counter[int] = Counter()
+        pending = Counter(self.roots)
+        while pending:
+            goal, uses = pending.popitem()
+            group = self.groups[goal]
+            if self.shared[goal] or len(group) != 1:
+                frontier[goal] += uses
+                continue
+            (candidate,) = group
+            needs = self.needs[candidate]
+            if any(pin is not None or times < 1 for _, pin, times in needs):
+                return None
+            fixed[self.goals[goal]] = self.original[candidate]
+            for child, _, times in needs:
+                pending[child] += uses * times
+        # Children have smaller indices, since each goal is numbered after its needs. A
+        # shared goal is paid once for all of its uses, with everything below it, so it
+        # links them unless it has one candidate and nothing below it costs anything.
+        free: list[bool] = []
+        trivial: list[bool] = []
+        for goal, group in enumerate(self.groups):
+            children = [h for c in group for h, _, _ in self.needs[c]]
+            free.append(
+                all(self.cost[c] == _ZERO for c in group) and all(free[h] for h in children)
+            )
+            if self.shared[goal]:
+                trivial.append(len(group) == 1 and free[goal])
+            else:
+                trivial.append(all(trivial[h] for h in children))
+        owner: dict[int, int] = {}
+        links = list(range(len(frontier)))
+
+        def find(i):
+            while links[i] != i:
+                links[i] = links[links[i]]
+                i = links[i]
+            return i
+
+        for i, goal in enumerate(frontier):
+            stack, seen = [goal], {goal}
+            while stack:
+                g = stack.pop()
+                if not trivial[g]:
+                    j = owner.setdefault(g, i)
+                    links[find(j)] = find(i)
+                for c in self.groups[g]:
+                    for h, _, _ in self.needs[c]:
+                        if h not in seen:
+                            seen.add(h)
+                            stack.append(h)
+        components: dict[int, list[int]] = {}
+        for i, (goal, uses) in enumerate(frontier.items()):
+            components.setdefault(find(i), []).extend([goal] * uses)
+        if len(components) < 2:
+            return None
+        return fixed, [tuple(roots) for roots in components.values()]
 
     def _alternative_demand(self, demand):
         """Bound uses of each shared goal by summing child uses within a candidate and

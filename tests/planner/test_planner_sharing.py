@@ -508,3 +508,37 @@ def test_derivative_lookup_is_independent_of_the_cached_forward_graph():
         owner = ref(reverse)
         del reverse
         assert owner() is None
+
+
+def _shifted_queries(count):
+    a = stx.diag(np.linspace(1.0, 1e6, 20), stx.positive_definite)
+    shifted = [a + float(2**s) * stx.identity(20) for s in range(count)]
+    return (
+        *(stx.solve(c, np.ones(20)) for c in shifted),
+        *(stx.logdet(c) for c in shifted),
+    )
+
+
+def test_independent_choices_are_decided_apart(monkeypatch):
+    # Each shifted operator offers its own forms to its solve and its log-determinant.
+    # Deciding them jointly doubled the search with every operator, so twelve exhausted
+    # the default budget.
+    queries = _shifted_queries(12)
+    shifted = [np.linspace(1.0, 1e6, 20) + 2**s for s in range(12)]
+    expected = [*(1 / d for d in shifted), *(np.log(d).sum() for d in shifted)]
+    for value, reference in zip(stx.compute(queries), expected, strict=True):
+        np.testing.assert_allclose(value, reference, rtol=1e-12)
+
+    # Splitting the search proves the same optimum as the joint search.
+    from structax.api import clear_plan_caches
+    from structax.planner import extract
+
+    small = _shifted_queries(4)
+    clear_plan_caches()
+    split = stx.plan(small)
+    monkeypatch.setattr(extract._Selection, "_independent", lambda self: None)
+    clear_plan_caches()
+    whole = stx.plan(small)
+    clear_plan_caches()
+    assert split._program.work == whole._program.work
+    assert counts(split._program) == counts(whole._program)

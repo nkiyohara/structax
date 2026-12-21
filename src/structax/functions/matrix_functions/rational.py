@@ -7,13 +7,14 @@ separate from anything measured while the shifted systems are solved.
 
 from collections.abc import Sequence
 from dataclasses import KW_ONLY, dataclass, replace
-from math import exp, expm1, hypot, inf, isfinite, isnan, log, pi, sin, sqrt
+from math import exp, expm1, frexp, hypot, inf, isfinite, isnan, ldexp, log, pi, sin, sqrt, ulp
+from numbers import Real
 from typing import Any, NamedTuple
 
 import numpy as np
 
 from ... import checks, kernels
-from ...backends import working_dtype
+from ...backends import canonical_dtype, working_dtype
 from ...backends.table import CapabilityRefusal
 from ...errors import Unsupported
 from ...fields import static
@@ -150,9 +151,9 @@ class PartialFraction:
         scale = 2 * conjugate * sqrt(lower) / (pi * count)
         poles = tuple(-lower * t * t for t in tangents)
         weights = tuple(scale * hypot(1, t) * hypot(1, modulus * t) for t in tangents)
-        decay = exp(-2 * pi * count * quarter / conjugate)
-        relative = 4 * decay / (1 - decay)
-        return cls._chosen("inv_sqrt", poles, weights, 0.0, interval, relative / sqrt(lower))
+        decay = -2 * pi * count * quarter / conjugate
+        bound = _exp_bound(log(4) + decay - log(-expm1(decay)) - log(lower) / 2)
+        return cls._chosen("inv_sqrt", poles, weights, 0.0, interval, bound)
 
     @classmethod
     def power(
@@ -184,16 +185,16 @@ class PartialFraction:
         try:
             poles = tuple(-exp(y) for y in nodes)
             weights = tuple(factor * exp((1 - p) * y) for y in nodes)
-            scale = lower**exponent
         except OverflowError:
             raise ValueError("the poles of this interval are not representable") from None
-        relative = (
-            2 * sin(pi * p) * _alternating_tail(margin)
-            + factor * _geometric(margin, (1 - p) * step)
-            + factor * _geometric(p * (nodes[-1] - log(upper)), p * step)
+        terms = (
+            log(2 * sin(pi * p)) + _log_alternating_tail(margin),
+            log(factor) + _log_geometric(margin, (1 - p) * step),
+            log(factor) + _log_geometric(p * (nodes[-1] - log(upper)), p * step),
         )
+        bound = _exp_bound(_log_sum(terms) + exponent * log(lower))
         name = f"power({exponent!r})"
-        return cls._chosen(name, poles, weights, 0.0, interval, relative * scale)
+        return cls._chosen(name, poles, weights, 0.0, interval, bound)
 
     @classmethod
     def log(cls, interval: tuple[float, float], num_poles: int) -> "PartialFraction":
@@ -215,8 +216,11 @@ class PartialFraction:
             raise ValueError("the poles of this interval are not representable") from None
         weights = tuple(step * pole for pole in poles)
         constant = log(center) + step * sum(1 / (1 + exp(-y)) for y in nodes)
-        bound = 4 * pi * _alternating_tail(margin) + 2 * step * _geometric(margin, step)
-        return cls._chosen("log", poles, weights, constant, interval, bound)
+        terms = (
+            log(4 * pi) + _log_alternating_tail(margin),
+            log(2 * step) + _log_geometric(margin, step),
+        )
+        return cls._chosen("log", poles, weights, constant, interval, _exp_bound(_log_sum(terms)))
 
     @classmethod
     def _chosen(cls, function, poles, weights, constant, interval, bound):
@@ -254,8 +258,10 @@ class PartialFraction:
                 where none is known. The default uses `interval`.
 
         Each residual norm is multiplied by its resolvent bound and by |wⱼ| before the
-        terms are added. Without all of these bounds, `solve_error` is None and `missing`
-        names the gap. A failed column or an invalid bound gives NaN.
+        terms are added. Each product is formed in binary exponents so that no partial
+        product underflows, and a positive bound below the smallest normal number of the
+        residuals is rounded up to it. Without all of these bounds, `solve_error` is None
+        and `missing` names the gap. A failed column or an invalid bound gives NaN.
         """
         norms = residuals.value
         count = len(self.poles)
@@ -272,13 +278,14 @@ class PartialFraction:
         ]
         passed = kernels.eq(residuals.status, 0)
         errors = tuple(
-            None if upper is None else _scaled_bound(norms[j], upper, passed)
+            None if upper is None else _product_bound(norms[j], passed, upper)
             for j, upper in enumerate(uppers)
         )
         total = None
         if not missing:
             first, *rest = (
-                abs(w) * e for w, e in zip(self.weights, errors, strict=True) if e is not None
+                _product_bound(norms[j], passed, upper, abs(weight))
+                for j, (upper, weight) in enumerate(zip(uppers, self.weights, strict=True))
             )
             total = sum(rest, first)
         if self.prescribed:
@@ -286,10 +293,30 @@ class PartialFraction:
         return RationalErrorBounds(self.error_bound, norms, errors, total, tuple(missing))
 
 
-def _scaled_bound(norm, upper, passed):
-    upper = kernels.where(passed, upper, float("nan"))
-    valid = kernels.isfinite(upper) & (upper > 0)
-    return kernels.where(valid, norm * kernels.where(valid, upper, 1), float("nan"))
+def _product_bound(norm, passed, *factors):
+    """norm · Π factors, or NaN where a column failed or a factor is not positive and finite.
+
+    The mantissas and the binary exponents are multiplied and added apart, so no partial
+    product underflows, and a positive result is never rounded down below the smallest
+    normal number, which a processor may flush to zero.
+    """
+    valid, mantissa, exponent = passed, 1.0, 0
+    for factor in factors:
+        if isinstance(factor, Real):
+            number = float(factor)
+            usable = isfinite(number) and number > 0
+            valid = valid & usable
+            fraction, power = frexp(number if usable else 1.0)
+        else:
+            usable = kernels.isfinite(factor) & (factor > 0)
+            valid = valid & usable
+            fraction, power = kernels.frexp(kernels.where(usable, factor, 1))
+        mantissa, exponent = mantissa * fraction, exponent + power
+    fraction, power = kernels.frexp(norm)
+    value = kernels.ldexp(fraction * mantissa, power + exponent)
+    smallest = float(np.finfo(canonical_dtype(norm.dtype)).tiny)
+    value = kernels.where(norm > 0, kernels.maximum(value, smallest), value)
+    return kernels.where(valid, value, float("nan"))
 
 
 def _distance(pole, interval):
@@ -302,11 +329,14 @@ def _interval(interval):
     values = tuple(interval)
     if len(values) != 2:
         raise ValueError("the spectral interval needs two endpoints")
-    ends = []
+    ends: list[float] = []
     for value in values:
         infinite = isinstance(value, float) and value in (-inf, inf)
-        ends.extend((value,) if infinite else fixed_numbers((value,), "interval endpoints"))
-    if any(isinstance(x, complex) or isnan(x) for x in ends) or not ends[0] <= ends[1]:
+        (end,) = (value,) if infinite else fixed_numbers((value,), "interval endpoints")
+        if isinstance(end, complex) or isnan(end):
+            raise ValueError("the spectral interval needs increasing real endpoints")
+        ends.append(end)
+    if not ends[0] <= ends[1]:
         raise ValueError("the spectral interval needs increasing real endpoints")
     if ends[0] == inf or ends[1] == -inf:
         raise ValueError("the spectral interval must contain a real number")
@@ -349,14 +379,27 @@ def _elliptic_tangent(u, modulus, quarter, conjugate):
     return 2 * top / (bottom * sqrt(modulus))
 
 
-def _alternating_tail(x):
-    """An upper bound on Σ_{l ≥ 1} 1 / sinh(l x)."""
-    return 2 * exp(-x) / ((1 - exp(-x)) * (1 - exp(-2 * x)))
+def _log_alternating_tail(x):
+    """The logarithm of an upper bound on Σ_{l ≥ 1} 1 / sinh(l x)."""
+    return log(2) - x - log(-expm1(-x)) - log(-expm1(-2 * x))
 
 
-def _geometric(margin, step):
-    """e^{−margin} Σ_{i ≥ 1} e^{−i step}."""
-    return exp(-margin - step) / (1 - exp(-step))
+def _log_geometric(margin, step):
+    """The logarithm of e^{−margin} Σ_{i ≥ 1} e^{−i step}."""
+    return -margin - step - log(-expm1(-step))
+
+
+def _log_sum(logs):
+    largest = max(logs)
+    return largest + log(sum(exp(x - largest) for x in logs))
+
+
+def _exp_bound(value):
+    """e^value, never rounded down to zero. An overflow is left to `_chosen` to reject."""
+    try:
+        return max(exp(value), ulp(0.0))
+    except OverflowError:
+        return inf
 
 
 @dataclass(frozen=True, repr=False, kw_only=True)
@@ -457,6 +500,11 @@ def rational_action(
     Each system is checked against A by its own residual. An unresolved pole, such as
     one within rounding of an eigenvalue, fails the answer. A real problem solves one
     system for each exact conjugate pair of poles and weights.
+
+    A pole at an eigenvalue that b does not excite leaves a singular but consistent
+    system. The default direct solves refuse it as `UNRESOLVED`. An iterative method, or
+    `stx.RationalKrylov` with poles of its own, works in the Krylov space of b as
+    `stx.solve` does with the same method, and answers r on that space.
 
     Forward and reverse derivatives solve with the same fixed poles.
 
@@ -617,10 +665,21 @@ def _project_systems(a, b, poles, query):
     return tuple(solutions)
 
 
+def _scaled(factor, x):
+    """factor · x with the binary exponent of the factor applied by `ldexp`, so a factor
+    outside the range of the dtype of x is not rounded to zero or infinity first."""
+    factor = complex(factor)
+    if factor == 1 or factor == 0:
+        return x * factor.real
+    _, power = frexp(abs(factor))
+    mantissa = complex(ldexp(factor.real, -power), ldexp(factor.imag, -power))
+    return kernels.ldexp(x * (mantissa.real if mantissa.imag == 0 else mantissa), power)
+
+
 def _image(a, x, pole):
     """(A − σI) x from the operator as written, and A x."""
     image = ask(ResidualAction(operator=a, vector=x), per_column=True)
-    return image if pole == 0 else image - pole * x, image
+    return image if pole == 0 else image - _scaled(pole, x), image
 
 
 def _residual(a, b, pole, x, query):
@@ -662,14 +721,20 @@ def _within(v, image, interval, n):
     image = kernels.ldexp(image, -exponent) / length
     quotient = kernels.sum(kernels.real(kernels.conj(v) * image), axis=0)
     weight = kernels.sum(kernels.real(kernels.conj(v) * v), axis=0)
-    magnitude = max((abs(x) for x in interval if isfinite(x)), default=0.0)
-    margin = checks.relation_tolerance(n, v.dtype) * (checks.column_norm(image) + magnitude)
+    # Each endpoint is held to the rounding of the quotient and of that endpoint alone, so a
+    # wide interval does not widen the test at its other end.
+    tolerance = checks.relation_tolerance(n, v.dtype)
+    action = checks.column_norm(image)
     lower, upper = interval
     refuted = kernels.constant(value=False, dtype=bool)
     if isfinite(lower):
-        refuted = refuted | (quotient < lower * weight - margin)
+        refuted = refuted | (quotient < lower * weight - tolerance * (action + abs(lower)))
+        if lower > 0:
+            # A positive promise is refuted by any quotient of a nonzero vector that is not
+            # positive, whatever the width of the interval.
+            refuted = refuted | ((quotient <= 0) & (weight > 0))
     if isfinite(upper):
-        refuted = refuted | (quotient > upper * weight + margin)
+        refuted = refuted | (quotient > upper * weight + tolerance * (action + abs(upper)))
     return kernels.eq(refuted, False)
 
 
@@ -707,7 +772,7 @@ def _accumulate(query, values, dtype):
     """Add the weighted terms, with twice the real part for each folded pair."""
     total = None
     for (_, weight, folded), value in zip(query._terms().values(), values, strict=True):
-        term = weight * value
+        term = _scaled(weight, value)
         term = 2 * kernels.real(term) if folded else term
         total = term if total is None else total + term
     return as_original(total, dtype)
@@ -731,7 +796,7 @@ def _answer(query):
         hold(f"pole_{i}", x)
     value = _accumulate(query, [x for x, _ in results.values()], dtype)
     if query.constant:
-        value = value + query.constant * as_original(query.vector, dtype)
+        value = value + _scaled(query.constant, as_original(query.vector, dtype))
     return guard(value, *region)
 
 
@@ -771,7 +836,7 @@ def rational_tangent(query, value, d, *, held):
         changes.extend(_solve_systems(query.operator, residual, (pole,), query))
     total = _accumulate(query, changes, value.dtype)
     if query.constant:
-        total = total + d(lambda q: query.constant * as_original(q.vector, value.dtype))
+        total = total + d(lambda q: _scaled(query.constant, as_original(q.vector, value.dtype)))
     return total
 
 
@@ -795,11 +860,11 @@ def rational_pullback(query, value, cotangent, *, held):
         if chosen:
             solved = _solve_systems(query.operator.H, target, poles, adjoint)
             for (i, (_, weight, _)), x in zip(chosen.items(), solved, strict=True):
-                responses[i] = (2 if group else 1) * weight.conjugate() * x
+                responses[i] = _scaled((2 if group else 1) * weight.conjugate(), x)
     first, *others = responses.values()
     vector = sum(others, first)
     if query.constant:
-        vector = vector + query.constant.conjugate() * cotangent
+        vector = vector + _scaled(query.constant.conjugate(), cotangent)
     # A column with a zero cotangent leaves the gradient of A alone even where it failed.
     active = ~kernels.all(kernels.eq(cotangent, 0), axis=0)
 
