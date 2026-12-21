@@ -178,6 +178,7 @@ from .properties import unitary as unitary
 from .queries import Query as Query
 from .queries import apply as apply
 from .queries import cond as cond
+from .queries import constrained_solve as constrained_solve
 from .queries import dense_entries as dense_entries
 from .queries import det_polynomial as det_polynomial
 from .queries import diagonal as diagonal
@@ -190,6 +191,7 @@ from .queries import lstsq as lstsq
 from .queries import norm as norm
 from .queries import quadratic_form as quadratic_form
 from .queries import rcond as rcond
+from .queries import restricted_logdet as restricted_logdet
 from .queries import sample as sample
 from .queries import shifted_solves as shifted_solves
 from .queries import slogdet as slogdet

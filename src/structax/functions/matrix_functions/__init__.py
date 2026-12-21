@@ -5,6 +5,8 @@ this facade assembles the rule registry in its established order."""
 
 from ...backends import register_kinds
 from ...methods import ArnoldiFunction, LanczosFunction, TaylorExp
+from .arnoldi import exp_action as exp_action
+from .arnoldi import phi_action as phi_action
 from .arnoldi import rules as arnoldi_rules
 from .chebyshev import (
     ChebyshevAction,
@@ -45,6 +47,7 @@ from .krylov import (
     lanczos_positive_domain,
     trace_function_slq,
 )
+from .log_closures import log_rules
 from .scalar import coshm as coshm
 from .scalar import cosm as cosm
 from .scalar import expm as expm
@@ -73,7 +76,6 @@ from .taylor import (
     PhiAction,
     apply_taylor_exp,
     augmented_phi_action,
-    phi_action,
     phi_action_pullback,
     phi_action_tangent,
     taylor_exp_action,
@@ -86,6 +88,7 @@ rules = (
     *arnoldi_rules,
     *exponential_rules,
     *kronecker_rules,
+    *log_rules(_entry_differentials),
     shared_chebyshev,
     read_chebyshev,
     chebyshev_tangent,
@@ -141,6 +144,7 @@ __all__ = [
     "coshm",
     "function_result",
     "hermite",
+    "exp_action",
     "expm",
     "fractional_matrix_power",
     "inv_sqrtm",

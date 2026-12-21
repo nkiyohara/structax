@@ -6,6 +6,7 @@ from typing import ClassVar, Literal
 
 from ...backends import working_dtype
 from ...fields import static
+from ...kernels.declare import real_inexact
 from ...methods import LOBPCG, Arnoldi, Auto, Lanczos, Method
 from ...operators import Array, Operator, identity
 from ...properties import Property, hermitian, require_operator
@@ -116,10 +117,15 @@ class KrylovProjection(Query):
 
     vector: Array
     steps: int = static()
+    function_action: bool = static(default=False)
 
     def output_spec(self, properties):
         n, width = self.operator.shape[0], self.steps
         dtype = working_precision(self.operator, self.vector)
+        if self.function_action:
+            # The completed basis has fixed width. Return its recurrence
+            # norms, including the final residual norm, to all consumers.
+            return ((n, width), dtype), ((width, width), dtype), ((width,), real_inexact(dtype))
         return ((n, width), dtype), ((width, width), dtype), ((n,), dtype), ((width,), bool)
 
 
@@ -236,9 +242,10 @@ def eigenpairs(
     columns. Hermitian K gives Vᴴ M V = I and also admits named LOBPCG.
 
     For ordinary Hermitian or normal eigenpairs, the columns form an orthonormal
-    basis. First derivatives are available for full exact ordinary Hermitian spectra
-    and full exact spectra with a metric. They need separated eigenvalues and a locally
-    fixed column phase.
+    basis. First derivatives are available for full exact Hermitian spectra, also
+    with a metric, whose derivatives include its variation, and for full exact general
+    spectra with a metric. They need separated eigenvalues and a locally fixed column
+    phase.
 
     With ``homogeneous=True`` the metric B can be any square operator, also a singular
     one, and the value is ``(pairs, V)`` for the whole spectrum. Column i of `pairs`

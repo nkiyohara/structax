@@ -8,8 +8,9 @@ from .. import checks, kernels
 from ..calculus.derivatives import operator_variation
 from ..ir import ask, guard, require
 from ..operators import Dense
+from ..properties import hermitian
 from ..queries import norm, solve, working_precision
-from ..rules.core import Pullback, derivative, tangent
+from ..rules.core import Pullback, derivative, properties_of, tangent
 from .pencils import relative_sizes
 from .spectral._common import _action, _adjoint, _nonzero
 from .spectral.derivatives import _exact, _off_diagonal_gap, _pair, _phase_variation
@@ -176,6 +177,13 @@ def _full_metric(query):
     return _exact(query) and query.k is None and getattr(query, "metric", True) is not None
 
 
+def _general_metric(query):
+    """A full exact spectrum with a metric whose coefficient is not Hermitian.
+
+    The Hermitian-definite eigenpairs have their own rules in the spectral package."""
+    return _full_metric(query) and hermitian not in properties_of(query.operator)
+
+
 def _empty(query):
     return not int(query.operator.shape[0])
 
@@ -236,15 +244,15 @@ def homogeneous_eigenvalues_pullback(query: PencilEigenvalues, value, cotangent,
     return _pullback(query, _homogeneous(query, value, vectors, basis=False), vectors, (cotangent,))
 
 
-@tangent(Eigenpairs, where=_full_metric, proof=_METRIC, reference=_REFERENCE)
-def metric_eigenpairs_tangent(query: Eigenpairs, value, d):
+@tangent(Eigenpairs, where=_general_metric, proof=_METRIC, reference=_REFERENCE)
+def general_metric_eigenpairs_tangent(query: Eigenpairs, value, d):
     """Differentiate K v = λ M v and vᴴ M v = 1 together."""
     values, vectors = value
     return _tangent(query, _metric(query, values, vectors, basis=True), vectors, d)
 
 
-@derivative(Eigenpairs, where=_full_metric, proof=_METRIC, reference=_REFERENCE)
-def metric_eigenpairs_pullback(query: Eigenpairs, value, cotangent):
+@derivative(Eigenpairs, where=_general_metric, proof=_METRIC, reference=_REFERENCE)
+def general_metric_eigenpairs_pullback(query: Eigenpairs, value, cotangent):
     """Transpose the metric eigenpair variation in the real inner product."""
     values, vectors = value
     return _pullback(query, _metric(query, values, vectors, basis=True), vectors, cotangent)
@@ -269,8 +277,8 @@ rules = (
     homogeneous_eigenpairs_pullback,
     homogeneous_eigenvalues_tangent,
     homogeneous_eigenvalues_pullback,
-    metric_eigenpairs_tangent,
-    metric_eigenpairs_pullback,
+    general_metric_eigenpairs_tangent,
+    general_metric_eigenpairs_pullback,
     metric_eigenvalues_tangent,
     metric_eigenvalues_pullback,
 )

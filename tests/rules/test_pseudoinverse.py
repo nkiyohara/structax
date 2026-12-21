@@ -144,7 +144,7 @@ def test_null_space_and_range_complement_are_fixed_shape_projectors():
 
 
 def test_joint_planning_shares_svd_and_keeps_cutoff_global():
-    a = stx.dense(jnp.array([[3.0, 0, 0], [0, 1.0, 0]]))
+    a = stx.dense(jnp.array([[3.0, 0, 0], [0, 0.9, 0]]))
     b = jnp.array([7.0, 11.0])
     x = jnp.ones(3)
     queries = pinv(a, rtol=1 / 3) @ b, stx.lstsq(a, b, rtol=1 / 3), null_space(a, rtol=1 / 3) @ x
@@ -247,7 +247,8 @@ def test_rank_boundary_tangents_and_cotangents_are_nan(cutoff):
     def value(a):
         return stx.compute(pinv(stx.dense(a), rtol=cutoff) @ b)
 
-    assert np.isfinite(value(matrix)).all()
+    expected = np.isfinite if cutoff is None else np.isnan
+    assert expected(value(matrix)).all()
     assert np.isnan(jax.jvp(value, (matrix,), (jnp.eye(2),))[1]).all()
     assert np.isnan(jax.grad(lambda a: jnp.sum(value(a)))(matrix)).all()
     query = pinv(stx.diag(jnp.array([2.0, 1e-20]))) @ b

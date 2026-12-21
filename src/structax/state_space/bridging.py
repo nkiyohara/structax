@@ -12,6 +12,7 @@ from ..api import results as execute_results
 from ..backends import register_kinds
 from ..families.block_banded import block_tridiagonal
 from ..fields import PyTreeNode
+from ..kernels import fold_in, streams
 from ..operators import inv
 from ..properties import positive_definite
 from ..queries import sample
@@ -136,7 +137,7 @@ def condition_endpoints(
 
     draws = None
     if key is not None:
-        key = sample_key(key, f)
+        key = fold_in(sample_key(key, f), tag=streams.BRIDGE)
         columns = index(num_samples)
         if first < stop and columns:
             precision = block_tridiagonal(diagonal, lower_free, None, positive_definite)

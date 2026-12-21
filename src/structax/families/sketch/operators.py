@@ -16,6 +16,7 @@ from ...backends import (
 )
 from ...backends.arrays import concrete_seed, place_sketch
 from ...fields import static
+from ...kernels import streams
 from ...operators import Array, DType, Leaf, Operator
 from ...operators.helpers import action_input, static_size
 
@@ -105,7 +106,8 @@ def sparse_sketch(
 
     seed = concrete_seed(key)
     backend = backend_of(key) if is_device_array(key) else backend_of()
-    bucket_seed, sign_seed = np.random.SeedSequence(seed).spawn(2)
+    sequence = np.random.SeedSequence(seed, spawn_key=(streams.SPARSE_SKETCH,))
+    bucket_seed, sign_seed = sequence.spawn(2)
     bucket_rng = np.random.default_rng(bucket_seed)
     index_type = np.int32 if rows - 1 <= np.iinfo(np.int32).max else np.int64
     if num_nonzeros_per_column == 1:

@@ -5,6 +5,7 @@ from ...calculus.named import start_vector
 from ...calculus.spectral import singular_parts
 from ...errors import Unsupported
 from ...ir import ask, guard, hold, require, verify_promise
+from ...kernels import streams
 from ...methods import RandomizedSVD
 from ...operators import DFT, Array, Dense, Diagonal, Identity, Operator, inv
 from ...properties import hermitian, positive_definite
@@ -246,7 +247,7 @@ def randomized_singular_triplets(a: Operator, k: int, method: RandomizedSVD, key
     wide = a.shape[0] < a.shape[1]
     if wide:
         a = a.H
-    omega = start_vector(a, key, (a.shape[1], width))
+    omega = start_vector(a, key, (a.shape[1], width), tag=streams.RANDOMIZED_SVD)
     basis, _ = kernels.qr(_action(a, omega))
     for _ in range(method.power_iterations):
         right, _ = kernels.qr(_action(a.H, basis))

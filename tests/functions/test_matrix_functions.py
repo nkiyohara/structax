@@ -477,10 +477,10 @@ def test_direct_exports_and_rule_identity():
         *functions.pencils.rules,
         *functions.pencil_derivatives.rules,
     )
-    assert len(mf.rules) == 64
-    assert len(spectral.rules) == 23
+    assert len(mf.rules) == 74
+    assert len(spectral.rules) == 55
     assert set(functions.subspaces.rules).isdisjoint(spectral.rules)
-    assert len(functions.rules) == 116
+    assert len(functions.rules) == 158
     for rule in functions.rules:
         assert sum(candidate is rule for candidate in stx.default_rules) == 1
     assert set(functions.__all__) <= set(dir(functions))
@@ -501,7 +501,7 @@ module = importlib.import_module("{PACKAGE}.{module}")
 from structax.functions import rules
 from structax import default_rules
 assert importlib.import_module(module.__name__) is module
-assert len(rules) == 116
+assert len(rules) == 158
 assert all(sum(candidate is rule for candidate in default_rules) == 1 for rule in rules)
 """
     result = subprocess.run([sys.executable, "-c", script], capture_output=True, text=True)
@@ -582,6 +582,16 @@ EXPECTED_RULES = (
     ("power_kronecker", "Structax.SpectralDeriv.power_kronecker"),
     ("power_kronecker_pullback", "Structax.SpectralDeriv.power_kronecker"),
     ("power_kronecker_tangent", "Structax.SpectralDeriv.power_kronecker"),
+    ("trace_log", "Structax.MatFuncKron.trace_log"),
+    ("trace_log_tangent", "Structax.MatFuncKron.trace_log_differential"),
+    ("trace_log_pullback", "Structax.MatFuncKron.trace_log_differential"),
+    ("log_kronecker", "Structax.MatFuncKron.log_kronecker"),
+    ("log_kronecker_apply_tangent", "Structax.MatFuncKron.log_kronecker_differential"),
+    ("log_kronecker_apply_pullback", "Structax.MatFuncKron.log_kronecker_differential"),
+    ("log_kronecker_diagonal_tangent", "Structax.MatFuncKron.log_kronecker_differential"),
+    ("log_kronecker_diagonal_pullback", "Structax.MatFuncKron.log_kronecker_differential"),
+    ("log_kronecker_quadratic_form_tangent", "Structax.MatFuncKron.log_kronecker_differential"),
+    ("log_kronecker_quadratic_form_pullback", "Structax.MatFuncKron.log_kronecker_differential"),
     ("shared_chebyshev", "Structax.SpectralExtra.chebyshev"),
     ("read_chebyshev", "Structax.SpectralExtra.chebyshev"),
     ("chebyshev_tangent", "Structax.SpectralExtra.chebyshev"),
@@ -630,7 +640,8 @@ EXPORT_MODULES = {
     "chebyshev_action": "chebyshev",
     "chebyshev_actions": "chebyshev",
     "ChebyshevAction": "chebyshev",
-    "phi_action": "taylor",
+    "phi_action": "arnoldi",
+    "exp_action": "arnoldi",
     "PhiAction": "taylor",
     "TaylorExp": "taylor",
     "taylor_exp_action": "taylor",
@@ -691,7 +702,7 @@ import importlib
 first = importlib.import_module("structax.functions.matrix_functions.{module}")
 from structax.functions import matrix_functions
 from structax import default_rules
-assert len(matrix_functions.rules) == 64
+assert len(matrix_functions.rules) == 74
 assert all(rule in default_rules.rules for rule in matrix_functions.rules)
 assert importlib.import_module(first.__name__) is first
 """

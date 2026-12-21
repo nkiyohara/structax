@@ -3,11 +3,12 @@
 from typing import Any
 
 from .. import kernels
+from ..calculus.cancellation import resolved_form
 from ..calculus.closure_parts import Array
 from ..calculus.schur_values import magnitude_order
 from ..calculus.structured import homogeneous_leaf_sum
 from ..errors import Unsupported
-from ..ir import ask
+from ..ir import ask, guard
 from ..operators import (
     AppliedFunction,
     Block,
@@ -108,11 +109,20 @@ def through_a_form(query: Query, forms: Any) -> Any:
     part, which is exact. A log determinant is answered on the form only by a rule that
     shows the form's definiteness."""
     (form,) = forms
-    operator = inv(form) if _coefficient(query.operator) is not None else form
-    value = forward_query(query, operator)
+    coefficient = _coefficient(query.operator)
+    if isinstance(query.operator, AppliedFunction):
+        return forward_query(query, form)
+    value = forward_query(query, form if coefficient is None else inv(form))
     if isinstance(query, LogDet):
-        return guard_dense_logdet(query.operator, form, value)
-    return value
+        value = guard_dense_logdet(query.operator, form, value)
+    statuses = resolved_form(query.operator if coefficient is None else coefficient, form)
+    if not statuses:
+        return value
+    return (
+        tuple(guard(v, *statuses) for v in value)
+        if isinstance(value, tuple)
+        else guard(value, *statuses)
+    )
 
 
 @reduction(

@@ -4,8 +4,9 @@ from ... import checks, kernels
 from ...calculus.derivatives import operator_variation
 from ...errors import Unsupported
 from ...ir import ask, guard, require
+from ...properties import hermitian
 from ...queries import solve
-from ...rules.core import Pullback, derivative, tangent
+from ...rules.core import Pullback, derivative, properties_of, tangent
 from ._common import _action, _adjoint, _at_pivot, _nonzero, _phase_pivot
 from .queries import Eigenpairs, SingularTriplets
 from .svd import diagonal_metric_triplets, metric_singular_triplets
@@ -177,6 +178,102 @@ def eigenpairs_pullback(query: Eigenpairs, value, cotangent):
     def scalar(operator):
         projected = _adjoint(vectors) @ _action(operator, vectors)
         return _pair(cotangent, _eigenpair_change(projected, values, vectors))
+
+    return Pullback({}, scalar)
+
+
+def _operator_size(a, vectors):
+    """A bound on ‖A‖, or its largest action on the eigenvectors when A gives none."""
+    bound = a.norm_bound()
+    if bound is not None:
+        return bound
+    return kernels.max(checks.column_norm(_action(a, vectors)) / checks.column_norm(vectors))
+
+
+def _pencil_separation(fixed, values, vectors):
+    """Whether each gap exceeds the rounding error of its two eigenvalues.
+
+    The eigenvalue of K v = λ M v moves by at most ‖v‖² (‖δK‖ + |λ| ‖δM‖) with unit vᴴ M v.
+    An ill-conditioned metric makes ‖v‖ large, where a gap that is clear relative to the
+    largest eigenvalue can still be noise."""
+    lengths = checks.column_norm(vectors)
+    size = _operator_size(fixed.a, vectors) + kernels.abs(values) * _operator_size(fixed.b, vectors)
+    radius = checks.gap_tolerance(vectors.shape[0], values.dtype) * size * lengths * lengths
+    distance = kernels.abs(values[None, :] - values[:, None])
+    index = kernels.arange(values, n=values.shape[0])
+    diagonal = kernels.eq(index[:, None], index)
+    return kernels.all(kernels.where(diagonal, True, distance > radius[None, :] + radius[:, None]))
+
+
+def _pencil_projections(a, fixed, vectors):
+    """Vᴴ dK V and Vᴴ dM V for the variations of the two members."""
+    return tuple(
+        _adjoint(vectors) @ operator_variation(member, varied, vectors)
+        for member, varied in ((fixed.a, a.a), (fixed.b, a.b))
+    )
+
+
+def _pencil_change(projections, fixed, values, vectors):
+    """Differentiate K V = M V Λ and Vᴴ M V = I with respect to both members.
+
+    With P = Vᴴ dK V and Q = Vᴴ dM V, dλᵢ = Pᵢᵢ − λᵢ Qᵢᵢ and dV = V R, where
+    Rᵢⱼ = (Pᵢⱼ − λⱼ Qᵢⱼ) / (λⱼ − λᵢ) and Rᵢᵢ = −Qᵢᵢ / 2 up to the column phase."""
+    if not int(values.shape[0]):
+        return values * 0, vectors * 0
+    # The projection onto Hermitian directions is also used in the pullback.
+    stiffness, metric = ((x + _adjoint(x)) / 2 for x in projections)
+    _, gaps, diagonal, scale, separated = _off_diagonal_gap(values, vectors.shape[0])
+    core = stiffness - metric * values
+    rotation = kernels.where(diagonal, -metric / 2, (core / scale) / gaps)
+    change = vectors @ rotation
+    phase, fixed_phase = _phase_variation(vectors, change)
+    valid = require(separated & _pencil_separation(fixed, values, vectors))
+    return (
+        guard(kernels.diagonal(core).real, valid, fixed_phase),
+        change + vectors * phase,
+    )
+
+
+def _full_pencil(query):
+    """A full exact Hermitian-definite spectrum. Other pencils have their own rules."""
+    return (
+        query.method is None
+        and query.k is None
+        and query.metric is not None
+        and hermitian in properties_of(query.operator)
+    )
+
+
+@tangent(
+    Eigenpairs,
+    where=_full_pencil,
+    proof="Structax.MatFuncKron.metric_eigenpairs",
+    reference=_KATO,
+)
+def metric_eigenpairs_tangent(query: Eigenpairs, value, d):
+    """Differentiate a Hermitian-definite pencil in both members, with the basis held fixed."""
+    fixed, (values, vectors) = query.operator, value
+    _require_hermitian(values)
+    projections = tuple(
+        d(lambda q: _pencil_projections(q.operator, fixed, vectors)[i]) for i in (0, 1)
+    )
+    return _pencil_change(projections, fixed, values, vectors)
+
+
+@derivative(
+    Eigenpairs,
+    where=_full_pencil,
+    proof="Structax.MatFuncKron.metric_eigenpairs",
+    reference=_KATO,
+)
+def metric_eigenpairs_pullback(query: Eigenpairs, value, cotangent):
+    """Transpose the variation of the pencil in the real inner product."""
+    fixed, (values, vectors) = query.operator, value
+    _require_hermitian(values)
+
+    def scalar(a):
+        projections = _pencil_projections(a, fixed, vectors)
+        return _pair(cotangent, _pencil_change(projections, fixed, values, vectors))
 
     return Pullback({}, scalar)
 

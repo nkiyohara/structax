@@ -15,7 +15,7 @@ from support.cases import representative_cases
 import structax as stx
 from structax import default_rules
 from structax.distributions import Gaussian, StudentT
-from structax.kernels import kernel_kind
+from structax.kernels import kernel_kind, streams
 from structax.queries import Apply, DiagonalEntries, LogDet
 
 
@@ -464,7 +464,7 @@ def test_student_t_sample_uses_one_independent_chi_square_per_event():
     df = 6.0
     student = StudentT(df, loc, K)
     key = jax.random.key(12)
-    normal, mixing = jax.random.split(key)
+    normal, mixing = jax.random.split(jax.random.fold_in(key, streams.STUDENT_T))
     gaussian = Gaussian.from_covariance(K, jnp.zeros(2))
     for count in (None, 4, 0):
         centered = gaussian.sample.results(normal, num_samples=count).unwrap()

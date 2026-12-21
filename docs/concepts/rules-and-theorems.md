@@ -1,9 +1,9 @@
 # Rules and theorems
 
-Structax has 970 default rules. The 6 automatic
+Structax has 1066 default rules. The 7 automatic
 preconditioner proposals are numerical heuristics. The remaining rules cite
-Lean 4 theorems. Of these, 956 cite one of the
-799 theorems in the Structax library under `lean/`, and 8 cite
+Lean 4 theorems. Of these, 1051 cite one of the
+843 theorems in the Structax library under `lean/`, and 8 cite
 Mathlib directly. These are reference counts. A lemma may assume the
 property the implementation needs. The library has no `sorry` and
 no new axioms. See
@@ -14,13 +14,13 @@ This page is generated from `structax.default_rules` and the Lean library.
 | Kind | Rules | Meaning |
 |---|---|---|
 | `equivalence` | 17 | Equates two storage-preserving operator representations |
-| `preconditioner` | 6 | Proposes an approximation whose inverse must have an exact plan |
+| `preconditioner` | 7 | Proposes an approximation whose inverse must have an exact plan |
 | `rewrite` | 31 | Offers an equal expression to choose from |
-| `factorization` | 122 | Computes an equal operator of a named form |
-| `reduction` | 458 | Answers a query from smaller queries |
-| `fact` | 139 | Infers a property |
-| `derivative` | 100 | Gives the cotangent of a query |
-| `tangent` | 97 | Gives the tangent of a query |
+| `factorization` | 128 | Computes an equal operator of a named form |
+| `reduction` | 497 | Answers a query from smaller queries |
+| `fact` | 145 | Infers a property |
+| `derivative` | 122 | Gives the cotangent of a query |
+| `tangent` | 119 | Gives the tangent of a query |
 
 ## Lean modules
 
@@ -30,6 +30,7 @@ This page is generated from `structax.default_rules` and the Lean library.
 | `Structax.AlgebraExtra` | 7 |
 | `Structax.AxisPerm` | 7 |
 | `Structax.BandedSpectral` | 12 |
+| `Structax.BandedTensorTrain` | 7 |
 | `Structax.BlockBanded` | 21 |
 | `Structax.BlockBandedDeriv` | 4 |
 | `Structax.BlockCongruence` | 6 |
@@ -41,6 +42,7 @@ This page is generated from `structax.default_rules` and the Lean library.
 | `Structax.ClosureIdentities` | 7 |
 | `Structax.CompatibleQZ` | 10 |
 | `Structax.ConditionNumber` | 6 |
+| `Structax.Constrained` | 19 |
 | `Structax.ControlGramians` | 3 |
 | `Structax.Dense` | 9 |
 | `Structax.Derivatives` | 26 |
@@ -63,6 +65,7 @@ This page is generated from `structax.default_rules` and the Lean library.
 | `Structax.Krylov` | 6 |
 | `Structax.KrylovSolvers` | 8 |
 | `Structax.LTI` | 6 |
+| `Structax.MatFuncKron` | 8 |
 | `Structax.MatrixPencils` | 6 |
 | `Structax.MatrixScaling` | 3 |
 | `Structax.OneSidedSchur` | 2 |
@@ -94,6 +97,7 @@ This page is generated from `structax.default_rules` and the Lean library.
 | `Structax.TensorTrain` | 5 |
 | `Structax.TightDiagonalBounds` | 10 |
 | `Structax.Tiled` | 5 |
+| `Structax.ToeplitzSelection` | 10 |
 | `Structax.Updates` | 8 |
 | `Structax.WaveletSketch` | 2 |
 | `Structax.WhiteningQR` | 5 |
@@ -111,7 +115,7 @@ This page is generated from `structax.default_rules` and the Lean library.
 | `logabsdet_pullback` | derivative | d log \|det K\| = Re tr(K⁻¹ dK) for nonsingular real or complex K. | `Structax.Derivatives.slogdet` |
 | `logdet_pullback` | derivative | d log det K = tr(K⁻¹ dK), so the scalar is ℓ̄ · Re tr(K₀⁻¹ K) with K₀ the operator at the current values, its factors held fixed. | `Structax.Derivatives.logdet` |
 | `nested_trace_pullback` | derivative | Contract the composed entrywise variation of a trace containing an inverse or function. | `Structax.Derivatives.trace_from_actions` |
-| `null_space_pullback` | derivative | For Q = I − A⁺ A, the cotangent pairs with dQ = −A⁺ dA Q − Q dAᴴ A⁺ᴴ. | `Structax.Derivatives.null_projector` |
+| `null_space_pullback` | derivative | For Q = I − A⁺ A at constant rank, pair with dQ = −A⁺ dA Q − Q dAᴴ A⁺ᴴ. | `Structax.Derivatives.null_projector` |
 | `pseudoinverse_pullback` | derivative | Transpose the least-squares variation of A⁺ b at constant rank or a resolved cutoff. | `Structax.Derivatives.lstsq` |
 | `quadratic_form_pullback` | derivative | For q = bᴴ A b, with x = A b and z = Aᴴ b: b̄ = conj(q̄) x + q̄ z, and the scalar is Re(conj(q̄) bᴴ A b). | `Structax.Derivatives.quad_pullback` |
 | `sample_pullback` | derivative | For x = S z, the scalar is Re⟨x̄, S z⟩ with z fixed by the key and S the factor with A = S Sᴴ that the plan chose, recomputed from A: the reparameterization gradient. | `Structax.Derivatives.sample` |
@@ -301,7 +305,7 @@ This page is generated from `structax.default_rules` and the Lean library.
 | `logdet_tangent` | tangent | d log det K = tr(K₀⁻¹ dK), with K₀'s factors held. | `Structax.Derivatives.logdet` |
 | `lstsq_tangent` | tangent | For x = A⁺ b with r = b − A x: dx = A⁺ (db − dA x) + (Aᴴ A)⁺ dAᴴ r + (I − A⁺ A) dAᴴ A⁺ᴴ x (Golub and Pereyra), as least-squares queries with A held fixed. | `Structax.Derivatives.lstsq` |
 | `nested_trace_tangent` | tangent | d tr A for an expression containing a nested inverse or matrix function. | `Structax.Derivatives.trace_from_actions` |
-| `null_space_tangent` | tangent | For Q = I − A⁺ A, d(Q b) = Q db − A⁺ dA (Q b) − Q dAᴴ (A⁺ᴴ b). | `Structax.Derivatives.null_projector` |
+| `null_space_tangent` | tangent | For Q = I − A⁺ A at constant rank, d(Q b) = Q db − A⁺ dA (Q b) − Q dAᴴ (A⁺ᴴ b). | `Structax.Derivatives.null_projector` |
 | `pseudoinverse_tangent` | tangent | Use the least-squares variation of A⁺ b at constant rank or a resolved cutoff. | `Structax.Derivatives.lstsq` |
 | `quadratic_form_tangent` | tangent | d(bᴴ A b) = dbᴴ A b + bᴴ dA b + bᴴ A db. | `Structax.Derivatives.quad` |
 | `sample_tangent` | tangent | For x = S z, dx = dS z with z fixed by the key and S the factor the plan chose, recomputed from A, as for the derivative of a sample. | `Structax.Derivatives.sample` |
@@ -326,6 +330,7 @@ This page is generated from `structax.default_rules` and the Lean library.
 |---|---|---|---|
 | `banded_cholesky` | factorization | A = L Lᴴ with L lower triangular and of the same bandwidth. | `Structax.Structured.banded_cholesky` |
 | `banded_lu` | factorization | A banded matrix as its pivoted LU factorization, of bandwidth lower + upper above the diagonal. | `Structax.Structured.banded_lu` |
+| `diagonal_inverse_banded_lu` | reduction | diag(A⁻¹) for a general band A = P₁L₁ ⋯ PₙLₙ U, by Takahashi's recurrence through the row swaps, in O(n w²). | `Structax.BandedTensorTrain.pivoted_takahashi` |
 | `logabsdet_banded_lu` | reduction | log \|det A\| is the sum of the logs of the magnitudes of the diagonal of U. | `Structax.Structured.banded_lu_det` |
 | `logabsdet_banded_triangular` | reduction | The log \|det\| of a banded triangle is the sum of the logs of the magnitudes of its diagonal. | `Structax.Structured.banded_triangular_det` |
 | `selected_inversion` | reduction | diag((L Lᴴ)⁻¹) for a banded lower triangular L, from the entries of the inverse within the band alone, in O(n w²). | `Structax.Structured.selected_inversion` |
@@ -338,7 +343,10 @@ This page is generated from `structax.default_rules` and the Lean library.
 
 | Rule | Kind | Statement | Lean theorem |
 |---|---|---|---|
+| `banded_inverse_diagonal_pullback` | derivative | −tr(A⁻¹ D A⁻¹ dA) reads A⁻¹ D A⁻¹ on the band of A alone, in O(n w²). | `Structax.BandedTensorTrain.selected_pairing` |
+| `banded_inverse_trace_pullback` | derivative | −tr(A⁻² dA) reads A⁻² on the band of A alone, in O(n w²). | `Structax.BandedTensorTrain.selected_pairing` |
 | `banded_logdet_pullback` | derivative | Jacobi's trace pairs band directions with selected inverse entries in O(n b²). | `Structax.BandedSpectral.selected_logdet_variation` |
+| `banded_solve_pullback` | derivative | The cotangent of a band solve. | `Structax.Derivatives.apply_pullback` |
 | `compact_eigvals_pullback` | derivative | Recompute fixed directions and differentiate the spectral equation. | `Structax.BandedSpectral.spectral_variation` |
 | `diagonalize_hermitian_banded` | factorization | Expose the unitary eigenbasis for eigenpairs and spectral equation derivatives. | `Structax.BandedSpectral.banded_eigenbasis` |
 | `diagonalize_secular` | factorization | Retain the secular eigenbasis for equation-based spectral derivatives. | `Structax.BandedSpectral.secular_eigenbasis` |
@@ -347,7 +355,11 @@ This page is generated from `structax.default_rules` and the Lean library.
 | `logdet_banded_cyclic` | reduction | Sum positive eliminated pivot logarithms. | `Structax.BandedSpectral.scalar_cyclic_det` |
 | `slogdet_banded_cyclic` | reduction | The determinant multiplies the independent eliminated block pivots. | `Structax.BandedSpectral.scalar_cyclic_det` |
 | `solve_banded_cyclic` | reduction | Group narrow scalar bands and eliminate independent odd block rows. | `Structax.BandedSpectral.scalar_cyclic_solve` |
+| `trace_inverse_band_product` | reduction | tr(K⁻¹ B) pairs the nonzero bands of B with the same entries of K⁻¹ in O(n b²). | `Structax.Constrained.selected_trace` |
+| `banded_inverse_diagonal_tangent` | tangent | diag(−A⁻¹ dA A⁻¹) from one linearized elimination and selected-inverse sweep. | `Structax.BandedTensorTrain.jet_inverse` |
+| `banded_inverse_trace_tangent` | tangent | tr(−A⁻¹ dA A⁻¹) sums the linearized selected inverse over its diagonal. | `Structax.BandedTensorTrain.jet_inverse` |
 | `banded_logdet_tangent` | tangent | Contract the band tangent with a fixed selected inverse. | `Structax.BandedSpectral.selected_logdet_variation` |
+| `banded_solve_tangent` | tangent | dx = A⁻¹ (db − dA x) with the saved band LU, where each entry of dA x keeps its own exponent. | `Structax.Derivatives.apply_variation` |
 | `compact_eigvals_tangent` | tangent | Use qᴴ dA q with the compact solver's eigenvectors held fixed. | `Structax.BandedSpectral.spectral_variation` |
 
 ## `structax.families.block.algebra`
@@ -357,6 +369,17 @@ This page is generated from `structax.default_rules` and the Lean library.
 | `mapped_direct_sum_form` | factorization | A direct sum of blocks in the same root, congruence, solvable or eigen form has that form: the block bases and factors are taken in direct sum, and diagonal entries are concatenated. | `Structax.Structured.stack_form` |
 | `blockwise` | reduction | A query on a direct sum of blocks is the same query on each block, combined: a product is a product per block, a determinant a sum of logs, a diagonal a concatenation. | `Structax.Structured.blockwise` |
 | `diagonal_mapped_direct_sum` | reduction | Read diagonals inside the stacked blocks, with zeros between them. | `Matrix.blockDiagonal_apply` |
+
+## `structax.families.block.bordered`
+
+| Rule | Kind | Statement | Lean theorem |
+|---|---|---|---|
+| `logabsdet_bordered_semidefinite` | reduction | log \|det [[A, Cᴴ], [C, 0]]\| = log det(Zᴴ A Z) + log det(C Cᴴ). | `Structax.Constrained.bordered_det` |
+| `logabsdet_bordered_update` | reduction | det [[A, B], [C, D]] = det G · det((D ⊕ I) − V G⁻¹ U) for U = [B, E], V = [C; Eᴴ] and G = A + E Eᴴ. | `Structax.Constrained.anchored_det` |
+| `slogdet_bordered_semidefinite` | reduction | det [[A, Cᴴ], [C, 0]] = (−1)ʳ det(Zᴴ A Z) det(C Cᴴ) for C with r rows. | `Structax.Constrained.bordered_det` |
+| `slogdet_bordered_update` | reduction | det [[A, B], [C, D]] = det G · det((D ⊕ I) − V G⁻¹ U) for U = [B, E], V = [C; Eᴴ] and G = A + E Eᴴ, where det G > 0. | `Structax.Constrained.anchored_det` |
+| `solve_bordered_semidefinite` | reduction | For [[A, Cᴴ], [C, 0]] [x; λ] = [b; d], x minimizes ½ xᴴ A x − Re bᴴ x over C x = d, and then λ = C⁺ᴴ (b − A x). | `Structax.Constrained.bordered_solution` |
+| `solve_bordered_update` | reduction | For [[A, B], [C, D]] [x; y] = [b; d] with U = [B, E], V = [C; Eᴴ] and G = A + E Eᴴ, solve ((D ⊕ I) − V G⁻¹ U) [y; w] = [d; 0] − V G⁻¹ b and x = G⁻¹ (b − U [y; w]). | `Structax.Constrained.anchored_solution` |
 
 ## `structax.families.block.roots`
 
@@ -519,7 +542,7 @@ This page is generated from `structax.default_rules` and the Lean library.
 
 | Rule | Kind | Statement | Lean theorem |
 |---|---|---|---|
-| `kron_diagonal_to_mapped_direct_sum` | factorization | A diagonal Kronecker axis gives one block per coordinate on that axis. | `Structax.KronBlock.diagonal_kron_blockwise` |
+| `kron_diagonal_to_mapped_direct_sum` | factorization | Diagonal Kronecker axes give one block per coordinate on those axes. | `Structax.KronBlock.diagonal_kron_blockwise` |
 | `diagonal_inverse_kron_multi` | reduction | Extract inverse entries one column at a time with linear workspace. | `Structax.KronMulti.inverse_diagonal` |
 | `diagonal_inverse_kron_sum` | reduction | Mix shifted inverse diagonals by squared unitary eigenvector magnitudes. | `Structax.KronMulti.unitary_block_diagonal` |
 | `eigvals_kron_multi` | reduction | The outer sum or product of the scalar Schur diagonals is the spectrum. | `Structax.KronMulti.spectrum` |
@@ -527,6 +550,7 @@ This page is generated from `structax.default_rules` and the Lean library.
 | `query_kron_blocks` | reduction | A permutation preserves determinants and moves the samples and diagonal entries of the direct sum back to the original order. | `Structax.KronBlock.permute_kron_diagonal_blockwise` |
 | `slogdet_kron_multi` | reduction | Multiply phases and add log magnitudes of the tensor Schur pivots. | `Structax.KronMulti.spectrum` |
 | `solve_kron_multi` | reduction | Schur reduction and tensor back substitution for shifted sums and products. | `Structax.KronMulti.solve` |
+| `trace_inverse_kron_multi` | reduction | Sum the reciprocals of the tensor Schur pivots of a nonnormal Kronecker sum. | `Structax.MatFuncKron.inverse_kronecker_sum_trace` |
 | `trace_inverse_kron_sum` | reduction | Unitary similarity preserves the sum of the shifted block inverse traces. | `Structax.KronMulti.unitary_block_trace` |
 | `distribute_kron_lowrank_over_diagonal` | rewrite | Distribute one axis into a diagonal Kronecker term and explicit low-rank products. | `Structax.KronBlock.split_axis_lowrank` |
 
@@ -605,14 +629,17 @@ This page is generated from `structax.default_rules` and the Lean library.
 
 | Rule | Kind | Statement | Lean theorem |
 |---|---|---|---|
+| `combine_selected_leaves` | factorization | Selected submatrices, leaves of their kind and identity shifts add to one leaf. | `Structax.Structured.combine_terms` |
 | `select_contiguous` | factorization | A contiguous principal submatrix retains its bands or displacement generators. | `Structax.SelectionLowRank.slice_entries` |
 | `select_diagonal` | factorization | Distinct principal selection of a diagonal is the selected diagonal. | `Structax.SelectionLowRank.select_diagonal` |
 | `select_lowrank` | factorization | R U C Vᴴ Sᴴ = (R U) C (S V)ᴴ; only thin selected factors are stored. | `Structax.SelectionLowRank.select_lowrank` |
+| `select_strided` | factorization | Every s-th row and column of a Toeplitz matrix form the Toeplitz matrix of every s-th lag. | `Structax.ToeplitzSelection.strided_toeplitz` |
 | `selected_dense_form` | factorization | Store only selected rows/columns; a Kronecker slice reads factor entries. | `Structax.AxisPerm.select_dense` |
+| `through_selected_leaf` | factorization | A selected principal submatrix, also in a sum, has every form its leaf has. | `Structax.Structured.through_combined_leaf` |
 | `apply_sliced_kronecker` | reduction | Contract only selected Kronecker entries, with one row of workspace. | `Structax.AxisPerm.select_kronecker` |
 | `entries_selected` | reduction | Map requested entries through checked selections before reading the source. | `Structax.AxisPerm.select_entries` |
 | `query_selected_dense` | reduction | Use a selected dense form without applying the unsliced source. | `Structax.AxisPerm.select_dense` |
-| `query_selected_leaf` | reduction | Queries on a contiguous submatrix use the extracted structured leaf. | `Structax.SelectionLowRank.slice_entries` |
+| `query_selected_leaf` | reduction | Queries on an evenly spaced principal submatrix use its structured leaf. | `Structax.SelectionLowRank.slice_entries` |
 | `query_selected_stored` | reduction | Gather stored rows and columns before applying dense or thin low-rank factors. | `Structax.AxisPerm.select_dense` |
 | `select_distributes` | rewrite | Selection distributes over weighted sums on either side. | `Structax.SelectionLowRank.select_distributes` |
 
@@ -755,6 +782,7 @@ This page is generated from `structax.default_rules` and the Lean library.
 
 | Rule | Kind | Statement | Lean theorem |
 |---|---|---|---|
+| `hadamard_train_trace_pullback` | derivative | Differentiate the contraction over the cores, without opening either train. | `Structax.Derivatives.trace_curve` |
 | `norm_star_pullback` | derivative | Differentiate the rank-space norm on its positive, resolved stratum. | `Structax.SelectionLowRank.frobenius_differential` |
 | `rowwise_gram_diagonal_pullback` | derivative | Pair the cotangent with the weighted mode contraction before differentiating. | `Structax.Protocols.entries_pairing` |
 | `stored_tensor_slice` | factorization | Read the matrix at one fixed coordinate for a factorization of that slice. | `Structax.AxisPerm.select_entries` |
@@ -772,6 +800,7 @@ This page is generated from `structax.default_rules` and the Lean library.
 | `sample_tensor_gram` | reduction | Apply a Gram factor to standard normal draws in its latent coordinates. | `Structax.Algebra.mul_conjTranspose_posSemidef` |
 | `trace_star_gram` | reduction | Evaluate the trace of a star's normal map in the same coordinates as its norm. | `Structax.Hypergraph.network_wire_gram` |
 | `trace_tensor_network` | reduction | Trace identifies each row wire with its matching column wire and sums the joined wires. | `Structax.Hypergraph.spider_trace` |
+| `hadamard_train_trace_tangent` | tangent | Carry the core directions along the bonds with the environments. | `Structax.Derivatives.trace_curve` |
 | `norm_star_tangent` | tangent | Differentiate the same rank-space contraction in the forward direction. | `Structax.SelectionLowRank.frobenius_differential` |
 | `rowwise_gram_diagonal_tangent` | tangent | Differentiate the weighted mode contraction without forming its basis matrix. | `Structax.Derivatives.diag` |
 
@@ -849,6 +878,7 @@ This page is generated from `structax.default_rules` and the Lean library.
 | `norm_tensor_train` | reduction | Thin QR preserves the Gram at each bond and leaves the Frobenius norm in the final core. | `Structax.SelectionLowRank.qr_root` |
 | `through_tensor_train_closure` | reduction | Contract an exact tensor-train closure when cheaper than its separate actions. | `Structax.Closure.through_a_form` |
 | `trace_tensor_train` | reduction | Sum each core over its mode diagonal, then contract the transfer matrices. | `Structax.TensorTrain.trace` |
+| `trace_tensor_train_hadamard` | reduction | tr(X ∘ Y) = Σᵢ Xᵢᵢ Yᵢᵢ, carrying one bond of each train from core to core. | `Structax.BandedTensorTrain.trace_hadamard` |
 | `trace_tensor_train_product` | reduction | Contract a two-train trace through a two-bond environment without forming product cores. | `Structax.TensorTrain.trace_product` |
 
 ## `structax.families.tiled.boundary`
@@ -892,14 +922,19 @@ This page is generated from `structax.default_rules` and the Lean library.
 
 | Rule | Kind | Statement | Lean theorem |
 |---|---|---|---|
+| `diagonal_inverse_block_pullback` | derivative | d A⁻¹ = −A⁻¹ dA A⁻¹ stays block circulant, so its lags hold d diag(A⁻¹). | `Structax.ToeplitzSelection.inverse_variation` |
+| `trace_inverse_block_pullback` | derivative | d tr A⁻¹ = −tr(A⁻¹ dA A⁻¹) sums the zero lag of a block circulant matrix. | `Structax.ToeplitzSelection.inverse_variation` |
 | `hermitian_hadamard_toeplitz` | fact | Entrywise products of Hermitian lag matrices remain Hermitian. | `Matrix.IsHermitian.hadamard` |
 | `positive_hadamard_toeplitz` | fact | The Schur product of two positive definite matrices is positive definite. | `Structax.BlockToeplitz.hadamard_posDef` |
 | `semidefinite_hadamard_toeplitz` | fact | The Schur product of two positive semidefinite matrices is positive semidefinite. | `Structax.BlockToeplitz.hadamard_posSemidef` |
 | `symmetric_hadamard_toeplitz` | fact | Entrywise products of symmetric lag matrices remain symmetric. | `Structax.BlockToeplitz.hadamard_symmetric` |
+| `block_circulant_root` | factorization | A = R Rᴴ with R block circulant and lower triangular at each frequency. | `Structax.BlockToeplitz.fourier_covariance` |
 | `diagonal_grid` | reduction | The diagonal reads the corresponding signed or periodic lag entries. | `Structax.BlockToeplitz.lag_diagonal` |
 | `diagonal_inverse_bccb` | reduction | Each inverse diagonal block is the average of the inverse DFT blocks. | `Structax.BlockToeplitz.fourier_inverse_diagonal` |
-| `diagonal_inverse_toeplitz` | reduction | Two endpoint solves and linear prefix sums give the main inverse diagonal. | `Structax.BlockToeplitz.inverse_diagonal` |
+| `diagonal_inverse_block_circulant` | reduction | A⁻¹ is block circulant with frequency blocks Lₖ⁻ᴴ Lₖ⁻¹, so its lags hold each diagonal. | `Structax.ToeplitzSelection.frequency_solve` |
+| `diagonal_inverse_toeplitz` | reduction | Two endpoint solves and linear prefix sums give any diagonal of the inverse. | `Structax.ToeplitzSelection.inverse_entry` |
 | `eigvals_bccb` | reduction | The multiset of eigenvalues is the union of the DFT block spectra. | `Structax.BlockToeplitz.fourier_eigenvalues` |
+| `entries_inverse_toeplitz` | reduction | Each entry of the inverse is a sum of at most 2n products of its end columns. | `Structax.ToeplitzSelection.inverse_entry` |
 | `logdet_bccb` | reduction | Positive DFT blocks give log determinant as a sum of log eigenvalues. | `Structax.BlockToeplitz.fourier_det` |
 | `norm_grid` | reduction | The Frobenius norm counts the multiplicity of every lag. | `Structax.BlockToeplitz.lag_frobenius` |
 | `sample_bccb` | reduction | Apply Hermitian positive DFT block square roots to isotropic noise. | `Structax.BlockToeplitz.fourier_covariance` |
@@ -907,15 +942,22 @@ This page is generated from `structax.default_rules` and the Lean library.
 | `sample_inverse_embedding` | reduction | A checked solve maps a covariance sample to an inverse-covariance sample. | `Structax.BlockToeplitz.precision_covariance` |
 | `sample_toeplitz` | reduction | Apply the exact innovations root or adjoint whitening root, without a dense factor. | `Structax.BlockToeplitz.innovations_covariance` |
 | `slogdet_bccb` | reduction | The determinant is the product of the DFT block determinants. | `Structax.BlockToeplitz.fourier_det` |
+| `slogdet_block_circulant_root` | reduction | Triangular blocks with positive diagonals give log det R as a sum of logs. | `Structax.ToeplitzSelection.frequency_logdet` |
 | `solve_bccb` | reduction | Solve independent DFT blocks and transform back to grid coordinates. | `Structax.BlockToeplitz.fourier_solve` |
+| `solve_block_circulant_gram` | reduction | Both triangular sweeps of A⁻¹ = R⁻ᴴ R⁻¹ share one FFT pair. | `Structax.ToeplitzSelection.frequency_solve` |
+| `solve_block_circulant_root` | reduction | Substitute through the triangular block of every frequency. | `Structax.BlockToeplitz.fourier_solve` |
 | `svdvals_bccb` | reduction | The singular values are the sorted union of the DFT block singular values. | `Structax.BlockToeplitz.fourier_singular_values` |
 | `trace_grid` | reduction | The trace sums the zero-lag block diagonal once per grid point. | `Structax.BlockToeplitz.lag_trace` |
 | `trace_inverse_bccb` | reduction | Sum the repeated inverse diagonal blocks. | `Structax.BlockToeplitz.inverse_trace` |
+| `trace_inverse_block_circulant` | reduction | Sum the repeated diagonal of the zero lag of A⁻¹. | `Structax.BlockToeplitz.inverse_trace` |
+| `trace_inverse_block_product` | reduction | tr(A⁻¹ B) = N Σ ⟨Vₕ, Bₕ⟩ over the lag blocks V of the Hermitian A⁻¹. | `Structax.ToeplitzSelection.inverse_lag_trace` |
 | `trace_inverse_toeplitz` | reduction | Sum the linear-time Gohberg–Semencul diagonal. | `Structax.BlockToeplitz.inverse_trace` |
-| `add_bccb` | rewrite | Sums of matching periodic grids and scalar identities preserve DFT blocks. | `Structax.BlockToeplitz.fourier_add` |
+| `add_bccb` | rewrite | Sums of matching periodic grids and scalar identities add their lag blocks. | `Structax.BlockToeplitz.fourier_add` |
 | `hadamard_grid` | rewrite | Matching signed or periodic lag grids close under entrywise products. | `Structax.BlockToeplitz.hadamard_lags` |
 | `hadamard_toeplitz` | rewrite | Multiply the oriented first columns and rows without forming either matrix. | `Structax.BlockToeplitz.hadamard_toeplitz` |
 | `multiply_bccb` | rewrite | Matching periodic grids multiply their DFT blocks in order. | `Structax.BlockToeplitz.fourier_product` |
+| `diagonal_inverse_block_tangent` | tangent | Read the diagonal of −A⁻¹ dA A⁻¹ from its lag blocks. | `Structax.ToeplitzSelection.inverse_variation` |
+| `trace_inverse_block_tangent` | tangent | Sum the zero lag of −A⁻¹ dA A⁻¹ over the grid. | `Structax.ToeplitzSelection.inverse_variation` |
 
 ## `structax.families.triangular.algebra`
 
@@ -1051,6 +1093,21 @@ This page is generated from `structax.default_rules` and the Lean library.
 | `apply_function_lanczos` | reduction | Use a Lanczos projection of f(A) with an indicator from successive projections. | `Structax.Functions.lanczos_action` |
 | `trace_function_slq` | reduction | Estimate tr f(A) by Gauss quadrature of independent sign probes. | `Structax.Functions.slq_trace` |
 
+## `structax.functions.matrix_functions.log_closures`
+
+| Rule | Kind | Statement | Lean theorem |
+|---|---|---|---|
+| `log_kronecker_apply_pullback` | derivative | Differentiate each logarithm on its own axis and transpose their Kronecker sum. | `Structax.MatFuncKron.log_kronecker_differential` |
+| `log_kronecker_diagonal_pullback` | derivative | Differentiate each logarithm on its own axis and transpose their Kronecker sum. | `Structax.MatFuncKron.log_kronecker_differential` |
+| `log_kronecker_quadratic_form_pullback` | derivative | Differentiate each logarithm on its own axis and transpose their Kronecker sum. | `Structax.MatFuncKron.log_kronecker_differential` |
+| `trace_log_pullback` | derivative | Pair tr(A⁻¹ dA) with the real part of the cotangent. | `Structax.MatFuncKron.trace_log_differential` |
+| `log_kronecker` | reduction | The logarithm of a product of positive definite tensor factors is the Kronecker sum of their logarithms. | `Structax.MatFuncKron.log_kronecker` |
+| `trace_log` | reduction | The trace of the logarithm of a positive definite matrix is its log determinant. | `Structax.MatFuncKron.trace_log` |
+| `log_kronecker_apply_tangent` | tangent | Differentiate each logarithm on its own axis and add the variations. | `Structax.MatFuncKron.log_kronecker_differential` |
+| `log_kronecker_diagonal_tangent` | tangent | Differentiate each logarithm on its own axis and add the variations. | `Structax.MatFuncKron.log_kronecker_differential` |
+| `log_kronecker_quadratic_form_tangent` | tangent | Differentiate each logarithm on its own axis and add the variations. | `Structax.MatFuncKron.log_kronecker_differential` |
+| `trace_log_tangent` | tangent | Differentiate log det A with the factors kept by the determinant. | `Structax.MatFuncKron.trace_log_differential` |
+
 ## `structax.functions.matrix_functions.taylor`
 
 | Rule | Kind | Statement | Lean theorem |
@@ -1064,13 +1121,13 @@ This page is generated from `structax.default_rules` and the Lean library.
 
 | Rule | Kind | Statement | Lean theorem |
 |---|---|---|---|
+| `general_metric_eigenpairs_pullback` | derivative | Transpose the metric eigenpair variation in the real inner product. | `Structax.MatrixPencils.metric_velocity` |
 | `homogeneous_eigenpairs_pullback` | derivative | Transpose the projective eigenpair variation in the real inner product. | `Structax.MatrixPencils.homogeneous_velocity` |
 | `homogeneous_eigenvalues_pullback` | derivative | Transpose the variation of (α, β) with the held eigenvectors. | `Structax.MatrixPencils.homogeneous_velocity` |
-| `metric_eigenpairs_pullback` | derivative | Transpose the metric eigenpair variation in the real inner product. | `Structax.MatrixPencils.metric_velocity` |
 | `metric_eigenvalues_pullback` | derivative | Transpose dλ = wᴴ (dK − λ dM) v with the held eigenvectors. | `Structax.MatrixPencils.metric_velocity` |
+| `general_metric_eigenpairs_tangent` | tangent | Differentiate K v = λ M v and vᴴ M v = 1 together. | `Structax.MatrixPencils.metric_velocity` |
 | `homogeneous_eigenpairs_tangent` | tangent | Differentiate β A v = α B v, also at an infinite eigenvalue. | `Structax.MatrixPencils.homogeneous_velocity` |
 | `homogeneous_eigenvalues_tangent` | tangent | Differentiate (α, β) with the held eigenvectors. | `Structax.MatrixPencils.homogeneous_velocity` |
-| `metric_eigenpairs_tangent` | tangent | Differentiate K v = λ M v and vᴴ M v = 1 together. | `Structax.MatrixPencils.metric_velocity` |
 | `metric_eigenvalues_tangent` | tangent | dλ = wᴴ (dK − λ dM) v for the left eigenvector w with wᴴ M v = 1. | `Structax.MatrixPencils.metric_velocity` |
 
 ## `structax.functions.pencils`
@@ -1150,9 +1207,11 @@ This page is generated from `structax.default_rules` and the Lean library.
 | Rule | Kind | Statement | Lean theorem |
 |---|---|---|---|
 | `eigenpairs_pullback` | derivative | Transpose the Hermitian eigenpair variation in the real inner product. | `Structax.Derivatives.eigenpairs` |
+| `metric_eigenpairs_pullback` | derivative | Transpose the variation of the pencil in the real inner product. | `Structax.MatFuncKron.metric_eigenpairs` |
 | `metric_triplets_pullback` | derivative | Pair all three cotangents with the two-sided metric variation. | `Structax.PolarSVD.metric_velocity` |
 | `singular_triplets_pullback` | derivative | Transpose the thin SVD variation in the real inner product. | `Structax.Derivatives.singular_triplets` |
 | `eigenpairs_tangent` | tangent | Differentiate the Hermitian eigenpair equations with the eigenbasis held fixed. | `Structax.Derivatives.eigenpairs` |
+| `metric_eigenpairs_tangent` | tangent | Differentiate a Hermitian-definite pencil in both members, with the basis held fixed. | `Structax.MatFuncKron.metric_eigenpairs` |
 | `metric_triplets_tangent` | tangent | Differentiate the paired singular equations and metric normalizations together. | `Structax.PolarSVD.metric_velocity` |
 | `singular_triplets_tangent` | tangent | Differentiate the two singular-vector equations with both bases held fixed. | `Structax.Derivatives.singular_triplets` |
 
@@ -1172,6 +1231,46 @@ This page is generated from `structax.default_rules` and the Lean library.
 |---|---|---|---|
 | `project_arnoldi` | reduction | Verify the Arnoldi relation on the unrestarted, reorthogonalized basis. | `Structax.SpectralExtra.projection` |
 | `project_lanczos` | reduction | Verify the Lanczos relation and tridiagonal structure on the active basis. | `Structax.SpectralExtra.projection` |
+
+## `structax.functions.spectral.projectors`
+
+| Rule | Kind | Statement | Lean theorem |
+|---|---|---|---|
+| `projected_product_trace_pullback` | derivative | Contract the projector and coefficient variations in the retained eigenbasis. | `Structax.Derivatives.trace_cyclic_function_product` |
+| `projector_diagonal_pullback` | derivative | Pair the cotangent with the diagonal of dP. | `Structax.Derivatives.function` |
+| `projector_frobenius_norm_pullback` | derivative | Trace and norm depend only on the rank, constant while its gaps stay open. | `Structax.Derivatives.trace_curve` |
+| `projector_spectral_norm_pullback` | derivative | Trace and norm depend only on the rank, constant while its gaps stay open. | `Structax.Derivatives.trace_curve` |
+| `projector_trace_pullback` | derivative | Trace and norm depend only on the rank, constant while its gaps stay open. | `Structax.Derivatives.trace_curve` |
+| `projector_is_positive_semidefinite` | fact | An orthogonal projector satisfies P = P Pᴴ. | `Structax.Algebra.mul_conjTranspose_posSemidef` |
+| `eigen_projector` | factorization | A projector has the operand's eigenbasis and the eigenvalues zero and one. | `Structax.Functions.of_eigen` |
+| `apply_projector_variation` | reduction | Apply dP from the Sylvester equation between selected and unselected spaces. | `Structax.Derivatives.function` |
+| `diagonal_projector_variation` | reduction | Pair the rows and columns of the two variation factors. | `Structax.Derivatives.function` |
+| `projector_query` | reduction | Answer with the indicator of the selected eigenvalues in a retained eigenbasis. | `Structax.Functions.of_eigen` |
+| `trace_projected_product` | reduction | tr(P R) is the sum of vᴴ R v over an orthonormal basis of the selected space. | `Structax.Derivatives.trace_cyclic_function_product` |
+| `projected_product_trace_tangent` | tangent | Contract the projector and coefficient variations in the retained eigenbasis. | `Structax.Derivatives.trace_cyclic_function_product` |
+| `projector_diagonal_tangent` | tangent | Read the diagonal of dP from its two factors. | `Structax.Derivatives.function` |
+| `projector_frobenius_norm_tangent` | tangent | Trace and norm depend only on the rank, constant while its gaps stay open. | `Structax.Derivatives.trace_curve` |
+| `projector_spectral_norm_tangent` | tangent | Trace and norm depend only on the rank, constant while its gaps stay open. | `Structax.Derivatives.trace_curve` |
+| `projector_trace_tangent` | tangent | Trace and norm depend only on the rank, constant while its gaps stay open. | `Structax.Derivatives.trace_curve` |
+
+## `structax.functions.spectral.subspace_projectors`
+
+| Rule | Kind | Statement | Lean theorem |
+|---|---|---|---|
+| `ritz_projector_diagonal_pullback` | derivative | Pair a diagonal or quadratic form of dP = Z Vᴴ + V Zᴴ with its cotangent. | `Structax.Derivatives.function` |
+| `ritz_projector_pullback` | derivative | Transpose the factor variations, with one Sylvester solve for each projector. | `Structax.Derivatives.function` |
+| `ritz_projector_quadratic_form_pullback` | derivative | Pair a diagonal or quadratic form of dP = Z Vᴴ + V Zᴴ with its cotangent. | `Structax.Derivatives.function` |
+| `trace_ritz_product_pullback` | derivative | Transpose d tr(P R) = tr(dP R) + tr(P dR) with one Sylvester solve. | `Structax.Derivatives.trace_cyclic_function_product` |
+| `ritz_projector_is_positive_semidefinite` | fact | The orthogonal projector V Vᴴ onto a computed subspace is positive semidefinite. | `Structax.Algebra.mul_conjTranspose_posSemidef` |
+| `ritz_projector_basis` | factorization | Accept Ritz vectors V when ‖A V − V Θ‖ is small against the stated separation. | `Structax.Spectral.lobpcg_eigenpairs` |
+| `ritz_basis` | reduction | Read the basis that every query on the projector shares. | `Structax.Spectral.lobpcg_eigenpairs` |
+| `ritz_evidence` | reduction | Measure the retained basis against the operand and the stated separation. | `Structax.Spectral.lobpcg_eigenpairs` |
+| `ritz_projector_query` | reduction | Answer on the thin product V Vᴴ of the accepted Ritz vectors. | `Structax.Spectral.lobpcg_eigenpairs` |
+| `trace_ritz_product` | reduction | tr(V Vᴴ R) = tr(Vᴴ R V) needs one action of R on the retained basis. | `Structax.Derivatives.trace_cyclic_function_product` |
+| `ritz_projector_diagonal_tangent` | tangent | Contract dP = Z Vᴴ + V Zᴴ with a diagonal or a quadratic form. | `Structax.Derivatives.function` |
+| `ritz_projector_quadratic_form_tangent` | tangent | Contract dP = Z Vᴴ + V Zᴴ with a diagonal or a quadratic form. | `Structax.Derivatives.function` |
+| `ritz_projector_tangent` | tangent | Vary each factor in turn, solving a Sylvester equation for each projector. | `Structax.Derivatives.function` |
+| `trace_ritz_product_tangent` | tangent | d tr(P R) = tr(dP R) + tr(P dR), on the retained basis. | `Structax.Derivatives.trace_cyclic_function_product` |
 
 ## `structax.functions.spectral.svd`
 
@@ -1263,7 +1362,7 @@ This page is generated from `structax.default_rules` and the Lean library.
 |---|---|---|---|
 | `inverse_diagonal_form` | factorization | A reciprocal diagonal form lets diagonal algebra compose through Schur complements. | `Structax.Closure.diagonal_inverse_diagonal` |
 | `diagonal_blocks` | reduction | Read each intersected diagonal block and fill gaps with zeros. | `Matrix.blockDiagonal'_apply` |
-| `diagonal_by_columns` | reduction | A[i, j] = eᵢᵀ A eⱼ, one product per entry, as a map over the columns. | `Matrix.mulVec_single_one` |
+| `diagonal_by_columns` | reduction | A[i, j] = eᵢᵀ A eⱼ, with one column of workspace. | `Matrix.mulVec_single_one` |
 | `diagonal_hadamard` | reduction | An entrywise product is the product of the two diagonals at the same offset. | `Matrix.hadamard_apply` |
 | `diagonal_inverse_diagonal` | reduction | Reciprocate the checked diagonal, including composite diagonal expressions. | `Structax.Closure.diagonal_inverse_diagonal` |
 | `diagonal_inverse_weighted` | reduction | diag((w A)⁻¹) = diag(A⁻¹) / w, retaining the operand's structured diagonal. | `Structax.Closure.solve_weighted` |
@@ -1337,6 +1436,31 @@ This page is generated from `structax.default_rules` and the Lean library.
 | `cond_kronecker` | reduction | Induced 1- and 2-norm condition numbers multiply across Kronecker factors. | `Structax.ConditionNumber.cond_kronecker_mul` |
 | `cond_spectral` | reduction | The spectral condition number is the ratio of extreme singular values. | `Structax.ConditionNumber.cond_spectral` |
 | `cond_unitary` | reduction | A unitary operator has spectral condition number one. | `Structax.ConditionNumber.cond_unitary_eq_one` |
+
+## `structax.generic.constrained`
+
+| Rule | Kind | Statement | Lean theorem |
+|---|---|---|---|
+| `constrained_solve_pullback` | derivative | One adjoint solve of the same bordered system gives the cotangents b̄ = X x̄ and d̄ = C⁺ᴴ (x̄ − A b̄), which pair with the variations of the two block rows. | `Structax.Constrained.sensitivity` |
+| `restricted_logdet_pullback` | derivative | d log det(Zᴴ A Z) = Re tr(X dA) − 2 Re tr(dC X A C⁺), with the moving kernel of C in the second term. | `Structax.Constrained.restricted_det_constant_rank` |
+| `definite_restricted_shift` | fact | P A P + γ (I − P) is positive definite when A is positive semidefinite and the constraint removes its whole null space. | `Structax.Constrained.definite_shift` |
+| `hermitian_restricted_shift` | fact | P A P + γ (I − P) is Hermitian when A is. | `Structax.Constrained.hermitian_shift` |
+| `hermitian_restriction` | fact | Z (Zᴴ A Z)⁻¹ Zᴴ is Hermitian when A is. | `Structax.Constrained.hermitian_restriction` |
+| `semidefinite_restriction` | fact | Z (Zᴴ A Z)⁻¹ Zᴴ is positive semidefinite when A is. | `Structax.Constrained.semidefinite_restriction` |
+| `apply_restricted_shift` | reduction | Apply the projector on both sides of A, and the shift on what it removes. | `Structax.Constrained.shifted_inverse` |
+| `constrained_solution` | reduction | x = C⁺ d + X (b − A C⁺ d) is the only point with C x = d where A x − b is orthogonal to the kernel of C. | `Structax.Constrained.bordered_solution` |
+| `iterative_constrained_solution` | reduction | Solve P A P y = P (b − A C⁺ d) with the named iteration, which only applies A. | `Structax.Constrained.bordered_solution` |
+| `restricted_inverse_empty` | reduction | A constraint of rank n leaves no free direction, so X = 0. | `Structax.Constrained.empty_kernel` |
+| `restricted_inverse_grounded` | reduction | X b = (G⁻¹ − T S⁻¹ Tᴴ + Y H⁻¹ Yᴴ) b for the positive definite G = A + E Eᴴ. | `Structax.Constrained.grounded_inverse` |
+| `restricted_inverse_projected` | reduction | X b = P (P A P + γ Q Qᴴ)⁻¹ P b. | `Structax.Constrained.shifted_inverse` |
+| `restricted_logdet_added` | reduction | The same volume for a C whose parts are added in the precision of the result. | `Structax.Closure.through_a_form` |
+| `restricted_logdet_empty` | reduction | The determinant on a zero-dimensional kernel is an empty product. | `Structax.Constrained.empty_kernel` |
+| `restricted_logdet_grounded` | reduction | log det(Zᴴ A Z) = log det G + log det S + log det H, without forming Z. | `Structax.Constrained.grounded_det` |
+| `restricted_logdet_projected` | reduction | log det(Zᴴ A Z) = Σ log λᵢ − r log γ over the eigenvalues of P A P + γ Q Qᴴ. | `Structax.Constrained.shifted_det` |
+| `restricted_trace_grounded` | reduction | tr(X B) = tr(G⁻¹ B) − tr(S⁻¹ Tᴴ B T) + tr(H⁻¹ Yᴴ B Y). | `Structax.Constrained.grounded_trace` |
+| `restricted_trace_projected` | reduction | tr(X B) = Σ (P vᵢ)ᴴ B (P vᵢ) / λᵢ for the eigenpairs of P A P + γ Q Qᴴ. | `Structax.Constrained.shifted_inverse` |
+| `constrained_solve_tangent` | tangent | Differentiate both block rows: A dx + Cᴴ dλ = db − dA x − dCᴴ λ and C dx = dd − dC x. | `Structax.Constrained.sensitivity` |
+| `restricted_logdet_tangent` | tangent | d log det(Zᴴ A Z) = Re tr(X dA) − 2 Re tr(dC X A C⁺), with the moving kernel of C in the second term. | `Structax.Constrained.restricted_det_constant_rank` |
 
 ## `structax.generic.factorizations`
 
@@ -1561,6 +1685,7 @@ This page is generated from `structax.default_rules` and the Lean library.
 
 | Rule | Kind | Statement | Lean theorem |
 |---|---|---|---|
+| `averaged_diagonal` | preconditioner | Kronecker and Toeplitz terms with the mean of a varying diagonal in place of it. |  |
 | `block_jacobi` | preconditioner | Stored diagonal blocks, with inherited positive-definite promises. |  |
 | `chan` | preconditioner | For a Toeplitz matrix, the circulant nearest in the Frobenius norm (T. |  |
 | `incomplete_cholesky` | preconditioner | Zero-fill factorization on a declared positive-definite sparse pattern. |  |

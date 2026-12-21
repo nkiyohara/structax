@@ -27,7 +27,7 @@ from ...properties import positive_definite
 from ...queries import Apply
 from ._bounds import VerifiedRun, publish
 from ._budgets import SolveErrors
-from ._checked import _PRIMITIVES, _CheckedExecution, _ir_contract, checked_slots
+from ._checked import _PRIMITIVES, _CheckedExecution, _ir_contract, checked_slots, require_live
 from ._dyadic import (
     Dyadic,
     DyadicCertificate,
@@ -529,6 +529,8 @@ class CheckedDefiniteSolve(_CheckedExecution):
         self._admits(layout, outputs)
         _validate_records(layout, program)
         deadline = self._freeze(layout, program, outputs, timeout)
+        # No proof reads the program, yet each call runs all of it.
+        require_live(self._program)
         source, required = _source(_system(self._layout))
         self._certify(_ir_contract(source, required), lean_root, deadline, evidence)
 

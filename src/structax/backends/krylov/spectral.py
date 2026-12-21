@@ -1,9 +1,19 @@
 """Krylov eigenproblems and low-rank factorizations."""
 
+from collections.abc import Callable
+from typing import Any
+
 from .base import Recurrence
 
 
 class Spectral(Recurrence):
+    # Backend operations supplied by Krylov.
+    xp: Any
+    asarray: Callable
+    cond: Callable
+    set_at: Callable
+    while_loop: Callable
+
     def pivoted_cholesky(self, action, diagonal, *, rank):
         xp = self.xp
         diagonal = self.asarray(diagonal)
@@ -192,15 +202,18 @@ class Spectral(Recurrence):
         status = xp.maximum(status, final_status)
         return values, x, passed & valid & (status == 0), steps, status
 
-    def _arnoldi_expand(self, action, basis, images, seed, first, *, complete):
+    def _arnoldi_expand(
+        self, action, basis, images, seed, first, *, complete, function_action=False
+    ):
         xp = self.xp
         width, n = basis.shape
         eps = xp.finfo(xp.real(seed).dtype).eps
         ok = self.zeros((), seed, xp.int32)
-        initial = (first, basis, images, seed, xp.isfinite(self.norm(seed)), ok)
+        links = self.zeros((width if function_action else 0,), xp.real(seed))
+        initial = (first, basis, images, seed, xp.isfinite(self.norm(seed)), ok, links)
 
         def extend(state):
-            j, basis, images, seed, _, status = state
+            j, basis, images, seed, _, status, links = state
             basis = self.set_at(basis, j, seed)
             image, outcome = action(seed)
             images = self.set_at(images, j, image)
@@ -214,6 +227,23 @@ class Spectral(Recurrence):
             length = self.norm(residual)
             resolved = length > 4 * eps * n * self.norm(image)
             direction = residual / self.unit(length)
+            if function_action:
+                # Iterate reorthogonalization if normalization exposes
+                # cancellation along Q. The norm ratio triggers another
+                # pass, never truncation of a small nonzero link.
+                def refine(state):
+                    vector, size, _ = state
+                    fresh = orthogonal(vector)
+                    ratio = self.norm(fresh)
+                    size = size * ratio
+                    return fresh / self.unit(ratio), size, (size > 0) & (ratio < 0.5)
+
+                refine_next = ~resolved & (length > 0) & (j + 1 < width)
+                direction, length, _ = self.while_loop(
+                    lambda state: state[2], refine, (direction, length, refine_next)
+                )
+                resolved = length > 0
+                links = self.set_at(links, j, length)
             if complete:
 
                 def complement():
@@ -224,22 +254,36 @@ class Spectral(Recurrence):
 
                 direction = self.cond(resolved | (j + 1 == width), lambda: direction, complement)
             seed = xp.where(j + 1 == width, residual, direction)
-            return j + 1, basis, images, seed, resolved | complete, xp.maximum(status, outcome)
+            return (
+                j + 1,
+                basis,
+                images,
+                seed,
+                resolved | complete,
+                xp.maximum(status, outcome),
+                links,
+            )
 
         return self.while_loop(
             lambda state: (state[0] < width) & state[4] & (state[5] == 0), extend, initial
         )
 
-    def arnoldi_projection(self, action, start, *, width):
+    def arnoldi_projection(self, action, start, *, width, function_action=False):
         xp = self.xp
         basis = self.zeros((width, start.shape[0]), start)
         ok = self.zeros((), start, xp.int32)
         norm = self.norm(start)
         seed = xp.where(norm > 0, start / self.unit(norm), float("nan"))
-        count, basis, images, _, _, status = self._arnoldi_expand(
-            action, basis, self.zeros(basis.shape, basis), seed, ok, complete=False
+        count, basis, images, _, _, status, links = self._arnoldi_expand(
+            action,
+            basis,
+            self.zeros(basis.shape, basis),
+            seed,
+            ok,
+            complete=function_action,
+            function_action=function_action,
         )
-        return basis.T, images.T, count, status
+        return basis.T, images.T, links if function_action else count, status
 
     def _schur_order(self, values, largest):
         xp = self.xp
@@ -334,7 +378,7 @@ class Spectral(Recurrence):
         def cycle(state):
             j, steps, basis, images, seed, _, _, _, status = state
             begin = xp.where(j == 0, zero, retain)
-            length, basis, images, residual, _, outcome = self._arnoldi_expand(
+            length, basis, images, residual, _, outcome, _ = self._arnoldi_expand(
                 action, basis, images, seed, begin, complete=True
             )
             projected = xp.conj(basis) @ images.T

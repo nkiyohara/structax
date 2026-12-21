@@ -8,6 +8,7 @@ from typing import Any, ClassVar
 from .... import kernels as k
 from ....backends import canonical_dtype
 from ....calculus.derivatives import pseudoinverse_pullback
+from ....calculus.symmetry import assembled_around
 from ....calculus.tangents import pseudoinverse_tangent
 from ....checks import structure_tolerance
 from ....errors import Unsupported
@@ -265,6 +266,11 @@ def _assembled(a):
         ordering=base.ordering,
         max_nnz=min(limits, default=None),
     )
+
+
+@assembled_around.register
+def _sparse_around(leaf: StaticSparse, a: Operator) -> Operator | None:
+    return _assembled(a) if _can_assemble(a) else None
 
 
 @rewrite(where=_can_assemble, proof="Structax.Sparse.assemble_structures")

@@ -1,82 +1,307 @@
 """Arnoldi function actions and held-subspace Fréchet derivatives."""
 
-from ... import kernels
+from dataclasses import dataclass
+from math import isfinite, lgamma, log, prod
+from numbers import Integral
+
+import numpy as np
+
+from ... import checks, kernels
 from ...backends import working_dtype
 from ...calculus.derivatives import operator_variation
-from ...checks import orthogonality_tolerance, relation_tolerance
+from ...errors import Unsupported
 from ...ir import ask, guard, hold, measure, require
-from ...methods import ArnoldiFunction, iteration_tolerance
+from ...kernels.linalg import semisep_matrix_exponential as matrix_exponential
+from ...methods import Arnoldi, ArnoldiFunction, iteration_tolerance
 from ...operators import AppliedFunction
 from ...queries import Apply, apply, working_precision
 from ...result import Status
 from ...rules.core import Pullback, derivative, reduction, tangent
 from ...rules.forwarding import as_original
+from ..spectral.queries import KrylovProjection
 from ._common import Array, _columns, _length
 from .derivatives import matrix_function_pullback, matrix_function_tangent
-from .scalar import _map_nodes
+from .scalar import _factorial_inverse, _map_nodes, coshm, cosm, matrix_function, sinhm, sinm
 from .schur_parlett import atomic_blocks, cluster_labels, hermite, parlett, reorder
+from .taylor import phi_action as _taylor_phi_action
 
 _PROOF = "Structax.ExpClosures.arnoldi_function_exact"
 _REFERENCE = "Y. Saad, SIAM J. Numer. Anal. 29 (1992), https://doi.org/10.1137/0729014"
 
 
-def _basis(action, vector, steps):
-    """Fixed-shape Arnoldi with two orthogonalization passes and safe breakdown."""
+def _normal_projection(h):
+    """Check the commutator at unit scale, before balancing or φ augmentation."""
+    peak = kernels.max(kernels.abs(h))
+    x = h / kernels.where(peak > 0, peak, 1)
+    adjoint = x.conj().T
+    return _length(x @ adjoint - adjoint @ x) <= checks.relation_tolerance(h.shape[0], h.dtype)
+
+
+def _projected_exp(matrix):
+    """Extend the native squaring range and reduce single-precision phase error."""
+    norm = kernels.max(kernels.sum(kernels.abs(matrix), axis=0))
+    # Use two power-of-two stages so the squaring count stays static
+    # under tracing. Start earlier in single precision for oscillatory H.
+    single = np.finfo(matrix.dtype).bits == 32
+    factor = 2**7 if single else 2**14
+    threshold = 8 if single else 2**10
+    first = norm > threshold
+    second = norm > threshold * factor
+    reduced = kernels.where(first, matrix / factor, matrix)
+    f = matrix_exponential(kernels.where(second, reduced / factor, reduced))
+    for active in (first, second):
+        powered = kernels.matrix_power(kernels.where(active, f, 0), exponent=factor)
+        f = kernels.where(active, powered, f)
+    return f
+
+
+def _phi_one(x):
+    """Evaluate (exp(x) - 1) / x without cancellation near zero."""
+    small = kernels.abs(x) < np.finfo(x.dtype).eps ** (1 / 4)
+    ratio = (kernels.exp(x) - 1) / kernels.where(small, 1, x)
+    return kernels.where(small, 1 + x * (0.5 + x * (1 / 6 + x / 24)), ratio)
+
+
+@dataclass(frozen=True)
+class _TimedPhi:
+    """The entire scalar function z ↦ φ_order(time z), with φ₀ = exp."""
+
+    time: float
+    order: int
+
+    def _augmented(self, h, rhs):
+        # The last column of exp([[tH, rhs e₁ᵀ], [0, J]]) gives φ_k(tH) rhs.
+        # J has ones on its superdiagonal. Only H is scaled by t.
+        m, k = int(h.shape[0]), self.order
+        if not k:
+            return h * self.time
+        eye = kernels.eye(n=k, dtype=h.dtype)
+        top = kernels.concatenate((h * self.time, rhs[:, None] * eye[:1]), axis=1)
+        bottom = kernels.concatenate(
+            (kernels.zeros((k, m + 1), dtype=h.dtype, like=h), eye[:, :-1]), axis=1
+        )
+        return kernels.concatenate((top, bottom))
+
+    def action(self, h, rhs):
+        f = _projected_exp(self._augmented(h, rhs))
+        return f[: h.shape[0], -1] if self.order else f @ rhs
+
+    def checked_action(self, h, unit, scale, normal):
+        """Check the projected exponential independently of Krylov convergence."""
+        matrix = self._augmented(h, unit)
+        # A large nonnormal compression can lose the dynamics to cancellation
+        # in a single product. Normality only relaxes this scale guard,
+        # never the tolerance on the independent consistency check below.
+        limit = checks.relation_tolerance(matrix.shape[0], h.dtype) ** -0.5
+        norm = _length(matrix)
+        rounding = checks.relation_tolerance(1, h.dtype) * norm
+        safe = kernels.isfinite(norm) & ((normal & (rounding < 1)) | (norm <= limit))
+        matrix = kernels.where(safe, matrix, 0)
+        column = -1 if self.order else 0
+        direct = _projected_exp(matrix)[:, column]
+        # A half-step can repeat the very same scaling and squaring. Thirds
+        # change the scaled argument, including the augmentation for φ.
+        third = _projected_exp(matrix / 3)
+        repeated = third @ (third @ third[:, column])
+        m = h.shape[0]
+        direct, repeated = direct[:m], repeated[:m]
+        if self.order <= 1:
+            # Squaring a stiff Hermitian compression can lose the slow modes.
+            # Compare one step with three in orthonormal spectral coordinates.
+            spectral = safe & normal & checks.hermitian_pairs(h) & (norm > 8)
+            z, u = kernels.eigh(kernels.where(spectral, matrix[:m, :m], 0))
+            d = kernels.exp(z / 3)
+            if self.order:
+                whole, thirds = _phi_one(z), _phi_one(z / 3) * (1 + d + d * d) / 3
+            else:
+                whole, thirds = kernels.exp(z), d * d * d
+            direct = kernels.where(spectral, u @ (whole * u[0].conj()), direct)
+            repeated = kernels.where(spectral, u @ (thirds * u[0].conj()), repeated)
+        weights = scale * direct
+        discrepancy = _length(weights - scale * repeated)
+        return weights, discrepancy, safe
+
+    def __call__(self, nodes):
+        # Scalar callback for the matrix-function descriptor.
+        flat = kernels.reshape(nodes, shape=(prod(nodes.shape),))
+        eye = kernels.eye(n=flat.shape[0], dtype=nodes.dtype)
+        values = self.action(eye * flat, kernels.ones(flat.shape, dtype=nodes.dtype, like=nodes))
+        return kernels.reshape(values, shape=nodes.shape)
+
+
+def _timed_actions(operator, vector, order, *, times, steps=None, method=None):
+    """One independent query per static real time, in input order."""
+    if isinstance(order, bool) or not isinstance(order, Integral) or order < 0:
+        raise ValueError("k must be a nonnegative integer")
+    if method is None:
+        method = ArnoldiFunction() if steps is None else ArnoldiFunction(steps)
+    elif not isinstance(method, ArnoldiFunction) or steps is not None:
+        raise TypeError("supply either steps or method=ArnoldiFunction(...)")
+    times = tuple(float(t) for t in times)
+    if not times:
+        raise ValueError("expected nonempty times")
+    return tuple(
+        apply(
+            matrix_function("timed_phi", _TimedPhi(t, int(order)))(operator), vector, method=method
+        )
+        for t in times
+    )
+
+
+def exp_action(operator, vector, *, times, steps=None, method=None):
+    """Return unweighted exp(t A)b queries in input order, each with its own status.
+
+    Submit the tuple together with timed φ queries to share one priced Arnoldi
+    basis per RHS column, operator, working dtype and effective step count.
+    Times are static real scalars. Nonfinite times fail individually. AD holds
+    the basis fixed, including at breakdown. Zero time uses the exact identity.
+    Primal convergence alone does not certify derivative convergence.
+    For width m and order k the projected exponential has size m+k. Even
+    at full width, an unsafe scale or disagreement with three shorter
+    steps can prevent convergence. Only the basis, compression and diagonal
+    scaling are retained for derivatives.
+
+    Examples:
+        >>> from structax.functions.matrix_functions import exp_action
+        >>> a = stx.dense(np.array([[0., 1.], [0., 0.]]))
+        >>> b = np.array([0., 1.])
+        >>> queries = exp_action(a, b, times=(2., 0.), steps=2)
+        >>> queries += stx.phi_action(a, b, 1, times=(2.,), steps=2)
+        >>> with stx.use_backend("numpy"):
+        ...     values = stx.compute(queries)
+        >>> np.testing.assert_allclose(values, [[2., 1.], [0., 1.], [1., 1.]])
+    """
+    return _timed_actions(operator, vector, 0, times=times, steps=steps, method=method)
+
+
+def phi_action(a, *rhs, method=None, times=None, steps=None, k=None):
+    """Build a Taylor φ sum or return unweighted φ_k(t A)b queries in time order.
+
+    With no times, pass B₀, …, Bₚ and method=TaylorExp(...) for the original
+    sum Σ φⱼ(A) Bⱼ. With times, pass b and a nonnegative integer k, either
+    positionally or by keyword. Here φₖ(z) = Σ zʲ/(k+j)! so the value at
+    zero is b/k!. Sharing and static times follow exp_action. AD holds the
+    basis fixed, including at breakdown.
+    Primal convergence alone does not certify derivative convergence.
+    """
+    if times is None:
+        if steps is not None or k is not None:
+            raise TypeError("k and steps require times")
+        return _taylor_phi_action(a, *rhs, method=method)
+    if len(rhs) == 2 and k is None:
+        vector, k = rhs
+    elif len(rhs) == 1 and k is not None:
+        vector = rhs[0]
+    else:
+        raise TypeError("timed phi_action needs one RHS and one order k")
+    return _timed_actions(a, vector, k, times=times, steps=steps, method=method)
+
+
+def _timed(a):
+    fn = getattr(a.function, "fn", None)
+    return fn if isinstance(fn, _TimedPhi) else None
+
+
+def _basis(operand, vector, steps):
+    """Share the spectral Arnoldi region, including its priced operator captures.
+
+    Only the start, operator and width enter this region. Time, function and
+    stopping tolerance belong to each consumer of the resulting Q and AQ.
+    """
     n = int(vector.shape[0])
     magnitude = _length(vector)
-    active = magnitude > 0
-    direction = vector / kernels.where(active, magnitude, 1)
-    basis, images, active_columns = [], [], []
-    threshold = orthogonality_tolerance(n, vector.dtype)
-    for step in range(steps):
-        basis.append(direction[:, None])
-        active_columns.append(active[None])
-        q = kernels.concatenate(tuple(basis), axis=1)
-        image = action(direction)
-        images.append(image[:, None])
-        residual = image - q @ (q.conj().T @ image)
-        residual -= q @ (q.conj().T @ residual)
-        length = _length(residual)
-        # A tiny residual can reach a large nonnormal direction on the next step.
-        # Only an exact zero is a happy breakdown; relative cutoffs can return a
-        # completely wrong function value while the projection defect is tiny.
-        active &= length > 0
-        candidate = residual / kernels.where(active, length, 1)
-        if step + 1 < steps:
-            # At numerical breakdown, normalization can magnify the component
-            # along Q. Complete deterministically instead of accepting duplicate
-            # columns or declaring the tiny residual an invariant subspace.
-            overlaps = _length(q.conj().T @ candidate)
-            squares = kernels.abs(q) * kernels.abs(q)
-            leverage = kernels.sum(squares, axis=1)
-            rows = kernels.arange(vector, n=n)
-            smallest = -kernels.max(-leverage)
-            pivot = -kernels.max(kernels.where(kernels.eq(leverage, smallest), -rows, -n))
-            fresh = kernels.one_hot(pivot, n=n, dtype=vector.dtype)
-            fresh -= q @ (q.conj().T @ fresh)
-            fresh -= q @ (q.conj().T @ fresh)
-            fresh_length = _length(fresh)
-            fresh /= kernels.where(fresh_length > 0, fresh_length, 1)
-            candidate = kernels.where(overlaps <= threshold / (4 * steps), candidate, fresh)
-        direction = kernels.where(active, candidate, 0)
-    images = kernels.concatenate(tuple(images), axis=1)
-    present = kernels.concatenate(tuple(active_columns))
-    h = q.conj().T @ images
-    # Inactive padded modes are decoupled, and placed at 1 for log/root domains.
-    identity = kernels.eye(n=steps, dtype=h.dtype)
-    h += identity * kernels.where(present, 0, 1)
-    defect = images - q @ h
-    orthogonal = _length(q.conj().T @ q - identity * kernels.astype(present, dtype=h.dtype))
-    valid = kernels.all(kernels.isfinite(images)) & (orthogonal <= threshold)
-    count = kernels.sum(kernels.astype(present, dtype="index"))
-    complete = kernels.where(kernels.eq(count, n), True, kernels.eq(active, False))
-    invariant = complete & (
-        _length(defect) <= relation_tolerance(n, vector.dtype) * _length(images)
+    finite = kernels.isfinite(magnitude)
+    nonzero = finite & (magnitude > 0)
+    rows = kernels.arange(vector, n=n)
+    fallback = kernels.astype(kernels.eq(rows, 0), dtype=vector.dtype)
+    start = kernels.where(nonzero, vector, fallback)
+    projection = ask(
+        KrylovProjection(
+            operator=operand, vector=start, method=Arnoldi(), steps=steps, function_action=True
+        )
     )
-    return q, h, defect, magnitude, count, invariant, valid
+    assert isinstance(projection, tuple)
+    q, h, links = projection
+    valid = finite & kernels.all(kernels.isfinite(h)) & kernels.all(kernels.isfinite(q))
+    valid &= kernels.all(kernels.isfinite(links))
+    # Keep invalid data out of Schur and the small exponential.
+    q = kernels.where(valid, q, 0)
+    h = kernels.where(valid, h, 0)
+    size = kernels.where(nonzero, steps, 0)
+    return q, h, links, magnitude, size, valid
+
+
+def _balance(h, links, time):
+    """Scale tiny Hessenberg links before exponentiating a large compression.
+
+    D[0] = 1. Across a small link, reduce D by a power of two so the
+    subdiagonal of D⁻¹(tH)D is O(1). This also shrinks large return entries
+    that would force excessive squaring in the projected exponential.
+    """
+    large = kernels.max(kernels.abs(h)) * time > 1 / checks.relation_tolerance(1, h.dtype) ** 0.5
+    scaled = links[:-1] * time
+    _, exponent = kernels.frexp(scaled)
+    shifts = kernels.where(large & (scaled > 0) & (scaled < 1), exponent - 1, 0)
+    powers = kernels.pad(kernels.prefix_sum(shifts), before=1)
+    powers = kernels.maximum(powers, int(np.finfo(links.dtype).minexp))
+    proposal = kernels.ldexp(kernels.ones(links.shape, dtype=links.dtype), powers)
+    # Small subdiagonal entries alone need not imply a useful similarity.
+    # Accept it only if the Frobenius norm does not increase.
+    norm = _length(h * (proposal[None, :] / proposal[:, None]))
+    return kernels.where(kernels.isfinite(norm) & (norm <= _length(h)), proposal, 1)
+
+
+def _contractive_error(operand, links, magnitude, time, order, fallback):
+    """Use a contraction bound only when the full operator certifies it.
+
+    Gershgorin on the Hermitian part of tA also bounds every compression.
+    In variation of constants each subdiagonal crossing costs at most
+    |t| βⱼ. We can omit any crossing by bounding the remaining projected
+    evolution by one. Integrating the φ kernel contributes 1/k!.
+    """
+    rows = operand.diagonal_margins()
+    if rows is None:
+        return fallback
+    columns = operand.H.diagonal_margins()
+    if columns is None:
+        return fallback
+    diagonal, off = rows
+    sign = 1 if time > 0 else -1
+    contractive = kernels.all(sign * kernels.real(diagonal) + off / 2 + columns[1] / 2 <= 0)
+    factors = abs(time) * links
+    clipped = kernels.where((factors > 0) & (factors < 1), factors, 1)
+    bound = magnitude * kernels.exp(kernels.sum(kernels.log(clipped))) * _factorial_inverse(order)
+    return kernels.where(contractive & (bound < fallback), bound, fallback)
+
+
+def _cutoff_error(operand, h, links, magnitude, time, order):
+    """Bound delayed growth after an unresolved link in a partial projection.
+
+    Iterating variation of constants across the Hessenberg subdiagonal
+    bounds the omitted action by ||b|| exp(|t| ||A||) ∏ |t| βⱼ / (m+k)!.
+    For a tighter estimate, each interval spent in a leading compression
+    costs at most exp(s ||H||) instead of exp(s ||A||). Extending the
+    resulting simplex integral to the positive orthant gives gap^-(m+k).
+    """
+    bound = operand.norm_bound()
+    if bound is None:
+        return kernels.constant(value=float("inf"), dtype=magnitude.dtype)
+    degree = int(links.shape[0]) + order
+    entries = kernels.abs(h)
+    projected = kernels.sqrt(kernels.max(kernels.sum(entries, axis=0))) * kernels.sqrt(
+        kernels.max(kernels.sum(entries, axis=1))
+    )
+    gap = kernels.maximum(time * (bound - projected), 1)
+    divisor = kernels.maximum(degree * kernels.log(gap), lgamma(degree + 1))
+    log_product = kernels.sum(kernels.log(kernels.where(links > 0, links, 1)) + log(time))
+    exponent = time * bound + log_product - divisor
+    overflow = exponent >= log(np.finfo(magnitude.dtype).max)
+    return magnitude * kernels.exp(kernels.where(overflow, float("inf"), exponent))
 
 
 def _function(a, h, size):
+    # Place inactive modes at 1 for log/root domains.
+    h += kernels.eye(n=h.shape[0], dtype=h.dtype) * (kernels.arange(n=h.shape[0]) >= size)
     core, rotation, status = kernels.schur(
         kernels.astype(h, dtype=working_dtype(h.dtype, "complex"))
     )
@@ -101,46 +326,116 @@ def _function(a, h, size):
     )
 
 
+def _constant_action(timed, operand, vector):
+    """Keep the operator dependency for failed VJPs even at a constant time."""
+    zero = kernels.zeros(vector.shape, dtype=vector.dtype, like=vector)
+    # Probe A·0 to propagate nonfinite inputs without forming A or a basis.
+    probe = ask(apply(operand, zero), per_column=True)
+    return vector * _factorial_inverse(timed.order) + probe
+
+
 @reduction(Apply, batchable=False, method=ArnoldiFunction, proof=_PROOF, reference=_REFERENCE)
 def apply_function_arnoldi(a: AppliedFunction, vector: Array, method: ArnoldiFunction):
     """Evaluate f on the small Hessenberg projection for each RHS."""
+    if method.num_restarts != 1:
+        raise Unsupported("ArnoldiFunction supports only one unrestarted projection")
+    timed = _timed(a)
     dtype = working_precision(a, vector)
     columns = _columns(as_original(vector, dtype))
     n, count = map(int, columns.shape)
     if not n or not count:
         return kernels.zeros(vector.shape, dtype=dtype, like=vector)
+    if timed is not None and (not timed.time or not isfinite(timed.time)):
+        result = _constant_action(timed, a.operand, as_original(vector, dtype))
+        valid = kernels.all(kernels.isfinite(result), axis=0)
+        if not isfinite(timed.time):
+            valid &= kernels.constant(value=False, dtype=bool)
+        return guard(result, require(valid, per_column=vector.ndim == 2))
     steps = min(n, method.num_steps)
-    values, passes, checks, errors, residuals, iterations = [], [], [], [], [], []
+    values, passes, domains, errors, residuals, iterations = [], [], [], [], [], []
     # CPU Schur is not batch-transformable on every backend. Each RHS has
     # independent Ritz data and status, including the zero column.
     for i in range(count):
-        q, h, defect, magnitude, size, invariant, valid = _basis(
-            lambda x: ask(apply(a.operand, x)), columns[:, i], steps
-        )
-        f, nodes, mapped, labels, present, defined = _function(a, h, size)
-        for name, item in (
-            ("basis", q),
-            ("core", h),
-            ("function", f),
-            ("nodes", nodes),
-            ("mapped", mapped),
-            ("labels", labels),
-            ("present", present),
-            ("size", size),
-        ):
-            hold(f"{name}_{i}", item)
-        image = magnitude * (q @ f[:, 0])
-        residual = magnitude * _length(defect @ f[:, 0])
-        error = kernels.constant(value=float("inf"), dtype=magnitude.dtype)
-        if steps > 1 and steps < n:
-            previous, _, _, _, _, prior_ok = _function(a, h[:-1, :-1], size)
-            error = magnitude * _length(f[:, 0] - kernels.pad(previous[:, 0], after=1))
-            defined &= kernels.where(invariant, True, prior_ok)
+        q, h, links, magnitude, size, valid = _basis(a.operand, columns[:, i], steps)
+        hold(f"basis_{i}", q)
+        hold(f"core_{i}", h)
+        time = abs(timed.time) if timed is not None else 1.0
+        zero = kernels.eq(size, 0)
+        invariant = zero | ~kernels.all(links > 0) | (steps == n)
+        if 1 < steps < n:
+            threshold = checks.relation_tolerance(n, dtype, c=4) * checks.column_norm(h)
+            small = ~kernels.all((links > threshold) | kernels.eq(links, 0))
+            small &= kernels.all(links[:-1] > 0)
+            # If the last step closes the subspace across a tiny internal
+            # link, still require agreement with the preceding projection.
+            invariant &= ~small | zero
+        normal = _normal_projection(h)
+        scale = kernels.where(normal, 1, _balance(h, links, time))
+        balanced = kernels.where(zero, 0, h) * (scale[None, :] / scale[:, None])
+        unavailable = kernels.constant(value=float("inf"), dtype=magnitude.dtype)
+        error = unavailable
+        if timed is not None:
+            unit = kernels.eye(n=steps, dtype=dtype)[:, 0]
+            hold(f"scale_{i}", scale)
+            weights, discrepancy, safe = timed.checked_action(balanced, unit, scale, normal)
+            defined = kernels.isfinite(kernels.constant(value=timed.time, dtype=magnitude.dtype))
+            if steps > 1 and steps < n:
+                prior_h = kernels.where(safe, balanced[:-1, :-1], 0)
+                prior = scale[:-1] * timed.action(prior_h, unit[:-1])
+                error = magnitude * _length(weights - kernels.pad(prior, after=1))
+        else:
+            f, nodes, mapped, labels, present, defined = _function(a, balanced, size)
+            f *= scale[:, None] / scale[None, :]
+            for name, item in (
+                ("function", f),
+                ("nodes", nodes),
+                ("mapped", mapped),
+                ("labels", labels),
+                ("present", present),
+                ("size", size),
+            ):
+                hold(f"{name}_{i}", item)
+            weights = f[:, 0]
+            if steps > 1 and steps < n:
+                previous, _, _, _, _, prior_ok = _function(a, balanced[:-1, :-1], size)
+                prior = scale[:-1] * previous[:, 0]
+                error = magnitude * _length(weights - kernels.pad(prior, after=1))
+                defined &= kernels.where(invariant, True, prior_ok)
+        image = magnitude * (q @ weights)
+        residual = magnitude * kernels.abs(weights[-1]) * (time * links[-1])
+        if timed is not None:
+            at_zero = invariant & kernels.all(kernels.eq(h, 0))
+            image = kernels.where(at_zero, columns[:, i] * _factorial_inverse(timed.order), image)
+            discrepancy = kernels.where(at_zero, 0, discrepancy)
+        if 1 < steps < n:
+            # Sine and cosine (ordinary and hyperbolic) combine exponentials
+            # with unit total absolute coefficient. Other functions need
+            # their own bound before we can accept an unresolved small link.
+            bound = unavailable
+            if (
+                timed is not None
+                or a.function.name == "expm"
+                or a.function in (cosm, sinm, coshm, sinhm)
+            ):
+                order = timed.order if timed is not None else 0
+                bound = _cutoff_error(a.operand, h, links, magnitude, time, order)
+                if timed is not None or a.function.name == "expm":
+                    signed_time = timed.time if timed is not None else 1.0
+                    bound = _contractive_error(
+                        a.operand, links, magnitude, signed_time, order, bound
+                    )
+            error = kernels.where(small & (links[-1] > 0), kernels.maximum(error, bound), error)
         error = kernels.where(invariant, 0, kernels.maximum(error, residual))
-        passed = error <= iteration_tolerance(method, dtype) * _length(image)
+        if timed is not None:
+            error = kernels.where(
+                safe, kernels.maximum(error, magnitude * discrepancy), unavailable
+            )
+        norm = _length(image)
+        passed = kernels.isfinite(norm) & kernels.isfinite(error)
+        passed &= error <= iteration_tolerance(method, dtype) * norm
         values.append(as_original(image, dtype)[:, None])
         passes.append(passed[None])
-        checks.append((valid & defined & kernels.all(kernels.isfinite(image)))[None])
+        domains.append((valid & defined & kernels.all(kernels.isfinite(image)))[None])
         errors.append(error[None])
         residuals.append(residual[None])
         iterations.append(size[None])
@@ -154,16 +449,35 @@ def apply_function_arnoldi(a: AppliedFunction, vector: Array, method: ArnoldiFun
     return guard(
         values[0][:, 0] if vector.ndim == 1 else kernels.concatenate(tuple(values), axis=1),
         require(per_rhs(passes), Status.NOT_CONVERGED, per_column=vector.ndim == 2),
-        require(per_rhs(checks), per_column=vector.ndim == 2),
+        require(per_rhs(domains), per_column=vector.ndim == 2),
     )
 
 
 def _projected(query, varied, vector, held, *, adjoint=False):
+    timed = _timed(query.operator)
+    if timed is not None and (not timed.time or not isfinite(timed.time)):
+        if adjoint:
+            return as_original(vector * _factorial_inverse(timed.order), query.vector.dtype)
+        return _constant_action(timed, varied.operand, vector)
     columns = _columns(vector)
     output = []
     for i in range(int(columns.shape[1])):
-        q, h, f = (held[f"{name}_{i}"] for name in ("basis", "core", "function"))
+        q, h = held[f"basis_{i}"], held[f"core_{i}"]
         coordinates = q.conj().T @ columns[:, i]
+        if timed is not None:
+            # Differentiate only the small exponential with Q held fixed.
+            core = (
+                h.conj().T
+                if adjoint
+                else q.conj().T @ ask(apply(varied.operand, q), per_column=True)
+            )
+            scale = held[f"scale_{i}"]
+            if adjoint:
+                scale = 1 / scale
+            balanced = core * (scale[None, :] / scale[:, None])
+            output.append((q @ (scale * timed.action(balanced, coordinates / scale)))[:, None])
+            continue
+        f = held[f"function_{i}"]
         if adjoint:
             result = f.conj().T @ coordinates
         else:
@@ -219,7 +533,9 @@ def arnoldi_function_pullback(query, value, cotangent, *, held):
         return Pullback({"vector": value * 0}, lambda _: kernels.real(kernels.sum(value * 0)))
 
     def scalar(operator):
-        change = _projected(query, operator, query.vector * 0, held)
+        change = _projected(
+            query, operator, query.vector if _timed(query.operator) else query.vector * 0, held
+        )
         return kernels.real(kernels.sum(kernels.conj(cotangent) * change))
 
     return Pullback({"vector": _projected(query, None, cotangent, held, adjoint=True)}, scalar)

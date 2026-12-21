@@ -16,6 +16,7 @@ from ..api.defaults import default_rules
 from ..api.domain_functions import domain_function, validate_errors
 from ..backends import array_dtype, backend_of, canonical_dtype, register_kinds
 from ..fields import PyTreeNode, array_leaves, static
+from ..kernels import streams
 from ..limits import Limits
 from ..methods import Method
 from ..operators import Array, Operator, inv, selection
@@ -252,7 +253,7 @@ class StudentT(PyTreeNode):
         """
         gaussian = self._gaussian()
         like = gaussian._parameter_result().value
-        key = sample_key(key, like)
+        key = kernels.fold_in(sample_key(key, like), tag=streams.STUDENT_T)
         normal, mixing = kernels.split_key(key, count=2)
         loc, draw, parts = gaussian._sample(normal, num_samples, None)
         df, status = self._degrees()

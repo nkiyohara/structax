@@ -89,6 +89,9 @@ class CauchyLike(Leaf):
         return NormBounds(lower, self.norm_bound())
 
     def norm_bound(self):
+        return self._generator_bound(paired=False)
+
+    def _generator_bound(self, *, paired):
         m, n = map(int, self.shape)
         omega, lam, u, v = self._generators()
         if not m or not n:
@@ -100,8 +103,14 @@ class CauchyLike(Leaf):
 
         nearest = k.map(nearest_to_row, k.arange(omega, n=m), count=m)
         separation = -k.max(-nearest)
-        generators = (k.reshape(x, shape=(prod(x.shape),)) for x in (u, v))
-        bound = column_norm_product(generators, divisor=k.where(separation > 0, separation, 1))
+        divisor = k.where(separation > 0, separation, 1)
+        if paired:
+            # Sum the bounds of the rank-one terms. Separate Frobenius norms
+            # mix unrelated generators and lose the common scale of a Toeplitz input.
+            bound = k.sum(column_norm_product((u, v), divisor=divisor))
+        else:
+            generators = (k.reshape(x, shape=(prod(x.shape),)) for x in (u, v))
+            bound = column_norm_product(generators, divisor=divisor)
         valid = (separation > 0) & k.isfinite(separation) & k.isfinite(bound)
         return k.where(valid, bound, float("inf"))
 
@@ -163,7 +172,7 @@ class GKOFactor(Leaf):
         return self.in_orientation(self.source).matvec(x)
 
     def norm_bound(self):
-        return self.source.norm_bound()
+        return self.source._generator_bound(paired=True)
 
 
 @is_directly_solvable.register

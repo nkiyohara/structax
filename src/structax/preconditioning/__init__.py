@@ -25,6 +25,7 @@ from ..fields import array_leaves
 from ..generic.schur import schur_axes
 from ..ir import ask, guard, measure, require
 from ..ir.trace import current
+from ..kernels import streams
 from ..kernels.library import Kernels
 from ..methods import ADI, Nystrom, PivotedCholesky, iteration_tolerance, shift_sequence_length
 from ..operators import (
@@ -261,7 +262,8 @@ def adaptive_nystrom_preconditioner(
         )
 
     sizes = tuple(min(block_size, rank - i) for i in range(0, rank, block_size))
-    keys = kernels.split_key(settings.key, count=len(sizes))
+    key = kernels.fold_in(settings.key, tag=streams.ADAPTIVE_NYSTROM)
+    keys = kernels.split_key(key, count=len(sizes))
     draws = tuple(
         kernels.normal(k, shape=(n, size), dtype=working_precision(a))
         for k, size in zip(keys, sizes, strict=True)

@@ -826,14 +826,18 @@ class ArnoldiFunction(_Iteration):
         rtol: The stopping tolerance on the indicator, which compares successive
             projections and the projection defect. It estimates convergence
             without bounding forward error for nonnormal operators.
+        num_restarts: Only one cycle is supported. Restarted spectral Arnoldi
+            computes Ritz pairs and cannot supply a function-action basis.
     """
 
     num_steps: int = static(default=30)
     rtol: float | None = static(default=None)
+    num_restarts: int = static(default=1)
 
     def __post_init__(self):
         super().__post_init__()
         self._count("num_steps")
+        self._count("num_restarts")
 
 
 @dataclass(frozen=True)

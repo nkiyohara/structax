@@ -57,6 +57,7 @@ from .spectral import eigenpairs as eigenpairs
 from .spectral import eigvals as eigvals
 from .spectral import krylov_projection as krylov_projection
 from .spectral import singular_triplets as singular_triplets
+from .spectral import spectral_projector as spectral_projector
 from .spectral.definite_pencils import KERNELS as definite_pencils_kernels
 from .spectral.krylov import KERNELS as spectral_kernels
 from .spectral.queries import _Pencil
@@ -116,6 +117,8 @@ CODECS = Codecs(
         PencilEigenpairs,
         PencilEigenvalues,
         _Pencil,
+        spectral.RitzBasis,
+        spectral.RitzEvidence,
         subspaces.PrincipalAngles,
     )
 )

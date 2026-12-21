@@ -22,13 +22,13 @@ from ...rules.core import factorization, properties_of
 Array = Any
 
 
-def _banded_expression(a):
+def banded_expression(a):
     if isinstance(a, (Banded, Diagonal, Identity)):
         return True
     if isinstance(a, Product):
-        return all(_banded_expression(p) for p in a.factors)
+        return all(banded_expression(p) for p in a.factors)
     if isinstance(a, Sum):
-        return all(_banded_expression(p) for p in a.terms)
+        return all(banded_expression(p) for p in a.terms)
     return False
 
 
@@ -45,7 +45,7 @@ def _bands(a):
 
 @factorization(
     factored_forms.leaf,
-    where=_banded_expression,
+    where=banded_expression,
     forms=lambda a: tuple(factored_forms.FormRequest(p, factored_forms.leaf) for p in a.factors),
     proof="Structax.Structured.multiply_banded",
 )
@@ -76,7 +76,7 @@ def multiply_banded(a: Product, forms: Any) -> Operator:
 
 @factorization(
     factored_forms.leaf,
-    where=lambda a: _banded_expression(a) and not homogeneous_leaf_sum(a),
+    where=lambda a: banded_expression(a) and not homogeneous_leaf_sum(a),
     forms=lambda a: tuple(factored_forms.FormRequest(p, factored_forms.leaf) for p in a.terms),
     proof="Structax.Structured.combine_terms",
 )
@@ -87,7 +87,7 @@ def combine_banded_expressions(a: Sum, forms: Any) -> Operator:
 
 @factorization(
     (factored_forms.solvable, factored_forms.congruence, factored_forms.sqrt_factor),
-    where=_banded_expression,
+    where=banded_expression,
     forms=lambda a, *, shape: (
         factored_forms.FormRequest(factored_forms.FormRequest(a, factored_forms.leaf), shape),
     ),

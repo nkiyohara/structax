@@ -1,37 +1,57 @@
 """Planning rules for Toeplitz inverse statistics, sampling, and DFT blocks."""
 
 from math import prod
+from typing import Any
 
 from ... import kernels as k
 from ...algebra import TensorNetwork
+from ...calculus.derivatives import diagonal_pullback, pair, trace_pullback
+from ...calculus.differentials import inverse_endpoints, trace_or_diagonal_variation
+from ...calculus.protocols import coordinates, zero_entries
+from ...calculus.tangents import diagonal_tangent, trace_tangent
+from ...checks import backward_error, column_norm, pivot_tolerance, solve_tolerance
 from ...errors import Unsupported
 from ...ir import ask, guard, require, verify_promise
 from ...methods import CirculantEmbedding
 from ...operators import (
     Array,
-    Identity,
+    Factored,
     Inverse,
+    Operator,
     Product,
     Sum,
     Toeplitz,
     ToeplitzLevinson,
+    same,
 )
 from ...properties import assume, hermitian, positive_definite, positive_semidefinite, symmetric
 from ...queries import (
     Apply,
     DiagonalEntries,
     Eigenvalues,
+    Entries,
     LogDet,
     Norm,
     Sample,
     SingularValues,
     SLogDet,
     Trace,
+    apply,
     diagonal,
     sample,
     solve,
 )
-from ...rules.core import fact, properties_of, reduction, rewrite
+from ...rules import forms as factored_forms
+from ...rules.core import (
+    Pullback,
+    derivative,
+    fact,
+    factorization,
+    properties_of,
+    reduction,
+    rewrite,
+    tangent,
+)
 from .algorithms import (
     from_spectrum,
     toeplitz_coordinates,
@@ -45,7 +65,21 @@ from .algorithms import (
     toeplitz_innovations,
 )
 from .convolution import toeplitz_grid_frobenius, toeplitz_grid_spectrum
-from .operators import BCCB, BTTB, BlockCirculant, BlockToeplitz
+from .frequency import (
+    BlockCirculantRoot,
+    block_circulant_cholesky,
+    block_circulant_inverse_lags,
+    block_circulant_inverse_variation,
+)
+from .operators import (
+    BCCB,
+    BTTB,
+    BlockCirculant,
+    BlockToeplitz,
+    SummedBlockCirculant,
+    lag_sum,
+    same_grid,
+)
 
 _GS = "I. Gohberg and A. Semencul, Matematicheskie Issledovaniya 7 (1972), 201–223"
 _DURBIN = (
@@ -63,31 +97,88 @@ def _toeplitz_inverse(a):
     return isinstance(a.operand, (Toeplitz, ToeplitzLevinson))
 
 
+def _inverse_generators(t):
+    """The first and last columns x, y of T⁻¹, with statuses for the two failures of the
+    Gohberg–Semencul formula: a column that does not solve its system, and rounding
+    amplified by ‖T‖ ‖x‖ ‖y‖ / |x₀|, which bounds the conditioning up to a factor 2√n."""
+    # Both columns carry the error of their own solve, hence the wider allowance.
+    tolerance = pivot_tolerance(t.shape[0], t.dtype, c=64.0)
+    statuses = []
+    if isinstance(t, ToeplitzLevinson):
+        first, last = inverse_endpoints(t)
+        # No column entry of a positive definite T exceeds its diagonal, the first variance.
+        norm = t.variances[0] * int(t.shape[0]) ** 0.5
+    else:
+        indices = k.arange(t.column, n=t.n)
+        units = tuple(k.astype(k.eq(indices, i), dtype=t.dtype) for i in (0, t.n - 1))
+        first = ask(solve(t, units[0]))
+        reflected = hermitian in properties_of(t)
+        last = k.conj(k.flip(first)) if reflected else ask(solve(t, units[1]))
+        column, row = toeplitz_coordinates(t)
+        lower = k.maximum(column_norm(column), column_norm(row))
+        norm = t.norm_bound()
+        for x, unit in ((first, units[0]), (last, units[1])):
+            error = backward_error(ask(apply(t, x)), x, unit, lower)
+            statuses.append(require(error <= solve_tolerance(t.n, t.dtype)))
+    pivot = k.abs(first[0])
+    ratio = column_norm(last) / k.where(pivot > 0, pivot, 1)
+    amplification = norm * column_norm(first) * ratio
+    statuses.append(require((pivot > 0) & (tolerance * amplification < 1)))
+    return first, last, statuses
+
+
 @reduction(
     DiagonalEntries,
     where=_toeplitz_inverse,
-    proof="Structax.BlockToeplitz.inverse_diagonal",
+    proof="Structax.ToeplitzSelection.inverse_entry",
     reference=_GS,
 )
 def diagonal_inverse_toeplitz(a: Inverse, offset: int) -> Array:
-    """Two endpoint solves and linear prefix sums give the main inverse diagonal."""
-    if offset:
-        raise Unsupported("Gohberg–Semencul diagonal rule requires offset zero")
-    t = a.operand
-    if isinstance(t, ToeplitzLevinson):
-        last = t.last / t.variances[-1]
-        if t.orientation in ("transpose", "conjugate"):
-            last = k.conj(last)
-        first = k.conj(k.flip(last))
-    else:
-        indices = k.arange(t.column, n=t.n)
-        first = ask(solve(t, k.astype(k.eq(indices, 0), dtype=t.dtype)))
-        if hermitian in properties_of(t):
-            last = k.conj(k.flip(first))
-        else:
-            last = ask(solve(t, k.astype(k.eq(indices, t.n - 1), dtype=t.dtype)))
-    values, valid = toeplitz_gs_diagonal(first, last)
-    return guard(values, require(valid))
+    """Two endpoint solves and linear prefix sums give any diagonal of the inverse.
+
+    `Structax.ToeplitzSelection.inverse_lag_step` is the step along a diagonal, and
+    `Structax.BlockToeplitz.inverse_diagonal` is the main diagonal in factored form."""
+    n = int(a.shape[0])
+    if abs(offset) >= n:
+        return k.zeros((0,), dtype=a.dtype)
+    first, last, statuses = _inverse_generators(a.operand)
+    values, valid = toeplitz_gs_diagonal(first, last, offset=offset)
+    return guard(values, require(valid), *statuses)
+
+
+@reduction(
+    Entries,
+    where=_toeplitz_inverse,
+    proof="Structax.ToeplitzSelection.inverse_entry",
+    reference=_GS,
+)
+def entries_inverse_toeplitz(a: Inverse, rows: Array, cols: Array) -> Array:
+    """Each entry of the inverse is a sum of at most 2n products of its end columns."""
+    rows, cols, coordinate_statuses = coordinates(a, rows, cols)
+    if not int(a.shape[0]) or not int(rows.shape[0]):
+        return guard(zero_entries(a, rows), *coordinate_statuses)
+    first, last, statuses = _inverse_generators(a.operand)
+    n = int(a.shape[0])
+    scale = k.maximum(k.max(k.abs(first)), k.max(k.abs(last)))
+    scale = k.where(scale > 0, scale, 1)
+    x, y = first / scale, last / scale
+    steps = k.arange(x, n=n)
+
+    def entry(row, col):
+        below, above = k.maximum(row - col, 0), k.maximum(col - row, 0)
+        active = steps <= row - below
+        later = active & (steps > 0)
+
+        def pick(values, indices, present):
+            return k.where(present, k.gather(values, k.where(present, indices, 0)), 0)
+
+        products = pick(x, steps + below, active) * pick(y, n - 1 - above - steps, active)
+        shifted = pick(y, steps + below - 1, later) * pick(x, n - above - steps, later)
+        return k.sum(products - shifted)
+
+    values = k.map(entry, (rows, cols), count=rows.shape[0])
+    values = values / k.where(k.eq(x[0], 0), 1, x[0]) * scale
+    return guard(values, require(k.all(k.isfinite(values))), *coordinate_statuses, *statuses)
 
 
 @reduction(
@@ -215,10 +306,17 @@ def norm_grid(a: BCCB | BTTB | BlockToeplitz, ord: str | int) -> Array:
     return toeplitz_grid_frobenius(a.coordinates(), grid=a.grid, periodic=isinstance(a, BCCB))
 
 
+def _definite_blocks(a):
+    """Whether one Cholesky factor per frequency answers the queries on A."""
+    return isinstance(a, BlockCirculant) and {hermitian, positive_definite} <= properties_of(a)
+
+
 @reduction(
     Apply,
     batchable=True,
-    where=lambda a: isinstance(a.operand, BCCB) and a.shape[0] == a.shape[1],
+    where=lambda a: (
+        isinstance(a.operand, BCCB) and a.shape[0] == a.shape[1] and not _definite_blocks(a.operand)
+    ),
     proof="Structax.BlockToeplitz.fourier_solve",
     reference=_FOURIER,
 )
@@ -242,6 +340,7 @@ def slogdet_bccb(a: BCCB) -> tuple[Array, Array]:
 @reduction(
     LogDet,
     when=(hermitian, positive_definite),
+    where=lambda a: not _definite_blocks(a),
     proof="Structax.BlockToeplitz.fourier_det",
     reference=_FOURIER,
 )
@@ -258,7 +357,7 @@ def logdet_bccb(a: BCCB) -> Array:
 
 @reduction(
     DiagonalEntries,
-    where=lambda a: isinstance(a.operand, BCCB),
+    where=lambda a: isinstance(a.operand, BCCB) and not _definite_blocks(a.operand),
     proof="Structax.BlockToeplitz.fourier_inverse_diagonal",
     reference=_FOURIER,
 )
@@ -274,7 +373,9 @@ def diagonal_inverse_bccb(a: Inverse, offset: int) -> Array:
 
 
 @reduction(
-    Trace, where=lambda a: isinstance(a.operand, BCCB), proof="Structax.BlockToeplitz.inverse_trace"
+    Trace,
+    where=lambda a: isinstance(a.operand, BCCB) and not _definite_blocks(a.operand),
+    proof="Structax.BlockToeplitz.inverse_trace",
 )
 def trace_inverse_bccb(a: Inverse) -> Array:
     """Sum the repeated inverse diagonal blocks."""
@@ -284,7 +385,9 @@ def trace_inverse_bccb(a: Inverse) -> Array:
 @reduction(
     Sample,
     when=(hermitian, positive_definite),
-    where=lambda a: isinstance(_sampling_operator(a), BCCB),
+    where=lambda a: (
+        isinstance(_sampling_operator(a), BCCB) and not _definite_blocks(_sampling_operator(a))
+    ),
     proof="Structax.BlockToeplitz.fourier_covariance",
     reference=_FOURIER,
 )
@@ -304,6 +407,243 @@ def sample_bccb(a: BCCB | Inverse, key: Array, num_samples: int | None) -> Array
         verify_promise(positive_definite, t, k.eq(refuted, False)),
         require(resolved),
     )
+
+
+@factorization(
+    factored_forms.sqrt_factor,
+    where=_definite_blocks,
+    when=(hermitian, positive_definite),
+    proof="Structax.BlockToeplitz.fourier_covariance",
+    reference=_FOURIER,
+)
+def block_circulant_root(a: BlockCirculant) -> Operator:
+    """A = R Rᴴ with R block circulant and lower triangular at each frequency. The factor
+    serves solves, determinants, samples and inverse entries."""
+    terms = (a.magnitude,) if isinstance(a, SummedBlockCirculant) else ()
+    lower, herm, refuted, resolved = block_circulant_cholesky(
+        a.coordinates(), *terms, grid=a.grid, orientation=a.orientation
+    )
+    statuses = (
+        verify_promise(hermitian, a, herm),
+        verify_promise(positive_definite, a, k.eq(refuted, False)),
+        require(resolved),
+    )
+    root = BlockCirculantRoot(guard(lower, *statuses), a.dtype.kind != "c")
+    return root @ root.H
+
+
+def _plain_root(a):
+    return isinstance(a, BlockCirculantRoot) and a.orientation in ("plain", "conjugate")
+
+
+def _held_root(a):
+    """The frequency root R when `a` is R Rᴴ, also when a plan holds it as a factor."""
+    while isinstance(a, Factored):
+        a = a.factorization
+    if isinstance(a, Product) and len(a.factors) == 2:
+        left, right = a.factors
+        if _plain_root(left) and same(left.H, right):
+            return left
+    return None
+
+
+def _inverse_root(factors):
+    """The frequency root R when these factors multiply to (R Rᴴ)⁻¹."""
+    if not all(isinstance(p, Inverse) for p in factors):
+        return None
+    if len(factors) == 1:
+        return _held_root(factors[0].operand)
+    if len(factors) == 2:
+        left, right = (p.operand for p in factors)
+        if _plain_root(right) and same(right.H, left):
+            return right
+    return None
+
+
+def _inverse_gram(a):
+    factors = a.factors if isinstance(a, Product) else (a,)
+    return _inverse_root(factors)
+
+
+@reduction(
+    Apply,
+    batchable=True,
+    where=lambda a: isinstance(a.operand, BlockCirculantRoot),
+    proof="Structax.BlockToeplitz.fourier_solve",
+    reference=_FOURIER,
+)
+def solve_block_circulant_root(a: Inverse, vector: Array) -> Array:
+    """Substitute through the triangular block of every frequency."""
+    root: Any = a.operand
+    return root.solve(vector)
+
+
+@reduction(
+    Apply,
+    batchable=True,
+    where=lambda a: _inverse_gram(a) is not None,
+    proof="Structax.ToeplitzSelection.frequency_solve",
+    reference=_FOURIER,
+)
+def solve_block_circulant_gram(a: Product, vector: Array) -> Array:
+    """Both triangular sweeps of A⁻¹ = R⁻ᴴ R⁻¹ share one FFT pair."""
+    return _inverse_gram(a).solve_gram(vector)
+
+
+@reduction(SLogDet, proof="Structax.ToeplitzSelection.frequency_logdet", reference=_FOURIER)
+def slogdet_block_circulant_root(a: BlockCirculantRoot) -> tuple[Array, Array]:
+    """Triangular blocks with positive diagonals give log det R as a sum of logs."""
+    value = a.log_pivots()
+    return k.ones((), dtype=a.dtype, like=value), value
+
+
+def _inverse_lags(root):
+    lags = block_circulant_inverse_lags(root.factor, grid=root.grid, real=root.real_valued)
+    return k.conj(lags) if root.orientation == "conjugate" else lags
+
+
+def _lag_diagonal(lags, root, offset):
+    return toeplitz_grid_diagonal(
+        lags, grid=root.grid, orientation="plain", periodic=True, offset=offset
+    )
+
+
+@reduction(
+    DiagonalEntries,
+    where=lambda a: _inverse_gram(a) is not None,
+    proof="Structax.ToeplitzSelection.frequency_solve",
+    reference=_FOURIER,
+)
+def diagonal_inverse_block_circulant(a: Product, offset: int) -> Array:
+    """A⁻¹ is block circulant with frequency blocks Lₖ⁻ᴴ Lₖ⁻¹, so its lags hold each diagonal."""
+    root = _inverse_gram(a)
+    return _lag_diagonal(_inverse_lags(root), root, offset)
+
+
+@reduction(
+    Trace,
+    where=lambda a: _inverse_gram(a) is not None,
+    proof="Structax.BlockToeplitz.inverse_trace",
+)
+def trace_inverse_block_circulant(a: Product) -> Array:
+    """Sum the repeated diagonal of the zero lag of A⁻¹."""
+    return k.sum(ask(diagonal(a)))
+
+
+def _inverse_times_blocks(a):
+    if len(a.factors) not in (2, 3) or not isinstance(a.factors[-1], BlockCirculant):
+        return None
+    root, varied = _inverse_root(a.factors[:-1]), a.factors[-1]
+    if root is None or root.grid != varied.grid or root.shape != varied.shape:
+        return None
+    return root, varied
+
+
+@reduction(
+    Trace,
+    where=lambda a: _inverse_times_blocks(a) is not None,
+    proof="Structax.ToeplitzSelection.inverse_lag_trace",
+    reference=_FOURIER,
+)
+def trace_inverse_block_product(a: Product) -> Array:
+    """tr(A⁻¹ B) = N Σ ⟨Vₕ, Bₕ⟩ over the lag blocks V of the Hermitian A⁻¹."""
+    root, varied = _inverse_times_blocks(a)
+    lags = _inverse_lags(root)
+    if varied.orientation in ("transpose", "adjoint"):
+        # A⁻¹ is Hermitian, so lag −h of Bᵀ against V is lag h of B against V̄.
+        lags = k.conj(lags)
+    values = varied.coordinates()
+    if varied.orientation in ("conjugate", "adjoint"):
+        values = k.conj(values)
+    return int(prod(root.grid)) * k.sum(k.conj(lags) * values)
+
+
+def _varied_blocks(a):
+    """The block circulant leaf of this expression, with any shifts by multiples of I added."""
+    return a if isinstance(a, BlockCirculant) else BlockCirculant(lag_sum(a)[0])
+
+
+def _varied_inverse_blocks(query):
+    """Whether the query asks for entries of A⁻¹ with A definite and block circulant."""
+    if query.method is not None or not isinstance(query.operator, Inverse):
+        return False
+    a = query.operator.operand
+    return _definite_blocks(a) or (
+        isinstance(a, Sum)
+        and same_grid(a.terms)
+        and any(isinstance(term, BlockCirculant) for term in a.terms)
+        and {hermitian, positive_definite} <= properties_of(a)
+    )
+
+
+def _inverse_variation(query, operator):
+    """The requested diagonal of −A⁻¹ dA A⁻¹, or its sum for a trace. A plan that holds no
+    frequency root of A uses the general variation."""
+    root = _inverse_gram(query.operator)
+    if root is None:
+        return trace_or_diagonal_variation(query, operator)
+    varied = _varied_blocks(operator.operand)
+    conjugate = root.orientation == "conjugate"
+    varied = varied.H.T if conjugate else varied
+    lags = block_circulant_inverse_variation(
+        root.factor,
+        varied.coordinates(),
+        grid=root.grid,
+        orientation=varied.orientation,
+        real=root.real_valued,
+    )
+    lags = k.conj(lags) if conjugate else lags
+    if isinstance(query, Trace):
+        return -k.sum(_lag_diagonal(lags, root, 0))
+    return -_lag_diagonal(lags, root, query.offset)
+
+
+@derivative(
+    DiagonalEntries,
+    specializes=diagonal_pullback,
+    where=_varied_inverse_blocks,
+    proof="Structax.ToeplitzSelection.inverse_variation",
+    reference=_FOURIER,
+)
+def diagonal_inverse_block_pullback(query, value, cotangent) -> Pullback:
+    """d A⁻¹ = −A⁻¹ dA A⁻¹ stays block circulant, so its lags hold d diag(A⁻¹)."""
+    return Pullback({}, lambda operator: pair(cotangent, _inverse_variation(query, operator)))
+
+
+@tangent(
+    DiagonalEntries,
+    specializes=diagonal_tangent,
+    where=_varied_inverse_blocks,
+    proof="Structax.ToeplitzSelection.inverse_variation",
+    reference=_FOURIER,
+)
+def diagonal_inverse_block_tangent(query, value, d) -> Array:
+    """Read the diagonal of −A⁻¹ dA A⁻¹ from its lag blocks."""
+    return d(lambda q: _inverse_variation(query, q.operator))
+
+
+@derivative(
+    Trace,
+    specializes=trace_pullback,
+    where=_varied_inverse_blocks,
+    proof="Structax.ToeplitzSelection.inverse_variation",
+    reference=_FOURIER,
+)
+def trace_inverse_block_pullback(query, value, cotangent) -> Pullback:
+    """d tr A⁻¹ = −tr(A⁻¹ dA A⁻¹) sums the zero lag of a block circulant matrix."""
+    return Pullback({}, lambda operator: pair(cotangent, _inverse_variation(query, operator)))
+
+
+@tangent(
+    Trace,
+    specializes=trace_tangent,
+    where=_varied_inverse_blocks,
+    proof="Structax.ToeplitzSelection.inverse_variation",
+    reference=_FOURIER,
+)
+def trace_inverse_block_tangent(query, value, d) -> Array:
+    """Sum the zero lag of −A⁻¹ dA A⁻¹ over the grid."""
+    return d(lambda q: _inverse_variation(query, q.operator))
 
 
 @reduction(Eigenvalues, proof="Structax.BlockToeplitz.fourier_eigenvalues", reference=_FOURIER)
@@ -336,47 +676,30 @@ def svdvals_bccb(a: BCCB, k: int | None) -> Array:
     return values if k is None else values[:k]
 
 
-def _same_grid(parts):
-    nonunit = [a for a in parts if not isinstance(a, Identity)]
-    return (
-        bool(nonunit)
-        and all(isinstance(a, BCCB) for a in nonunit)
-        and all(
-            a.grid == nonunit[0].grid and a.block_shape == nonunit[0].block_shape for a in nonunit
-        )
-    )
-
-
 def _spectrum(a):
     return toeplitz_grid_spectrum(a.coordinates(), grid=a.grid, orientation=a.orientation)
 
 
 @rewrite(
-    where=lambda a: _same_grid(a.terms),
+    where=lambda a: same_grid(a.terms),
     proof="Structax.BlockToeplitz.fourier_add",
     reference=_FOURIER,
 )
 def add_bccb(a: Sum):
-    """Sums of matching periodic grids and scalar identities preserve DFT blocks."""
-    first = next(t for t in a.terms if isinstance(t, BCCB))
-    values = None
-    for weight, term in zip(a.weights, a.terms, strict=True):
-        if isinstance(term, Identity):
-            b = first.block_shape[0]
-            indices = k.arange(first.kernel, n=b)
-            v = k.astype(k.eq(indices[:, None], indices[None, :]), dtype=first.dtype)
-            v = k.broadcast_to(v, shape=(*first.grid, b, b))
-        else:
-            v = _spectrum(term)
-        values = weight * v if values is None else values + weight * v
-    yield assume(from_spectrum(values, first, dtype=a.dtype), *properties_of(a))
+    """Sums of matching periodic grids and scalar identities add their lag blocks."""
+    lags, magnitude = lag_sum(a)
+    result: BCCB
+    if any(isinstance(term, BlockCirculant) for term in a.terms):
+        result = SummedBlockCirculant(lags, magnitude)
+    else:
+        grid = next(term.grid for term in a.terms if isinstance(term, BCCB))
+        result = BCCB(k.reshape(lags, shape=grid))
+    yield assume(result, *properties_of(a))
 
 
 @rewrite(
     where=lambda a: (
-        len(a.factors) == 2
-        and _same_grid(a.factors)
-        and all(isinstance(t, BCCB) for t in a.factors)
+        len(a.factors) == 2 and same_grid(a.factors) and all(isinstance(t, BCCB) for t in a.factors)
     ),
     proof="Structax.BlockToeplitz.fourier_product",
     reference=_FOURIER,
@@ -401,8 +724,11 @@ def multiply_bccb(a: Product):
 def _hadamard_grid(a):
     left, right = a._entrywise_operands
     return (
-        type(left) is type(right)
-        and isinstance(left, (BCCB, BTTB, BlockToeplitz))
+        isinstance(left, (BCCB, BTTB, BlockToeplitz))
+        and all(
+            isinstance(left, kind) == isinstance(right, kind)
+            for kind in (BCCB, BlockCirculant, BTTB, BlockToeplitz)
+        )
         and left.grid == right.grid
         and left.shape == right.shape
     )
@@ -520,6 +846,7 @@ rules = (
     positive_hadamard_toeplitz,
     semidefinite_hadamard_toeplitz,
     diagonal_inverse_toeplitz,
+    entries_inverse_toeplitz,
     trace_inverse_toeplitz,
     sample_toeplitz,
     sample_embedding,
@@ -532,6 +859,17 @@ rules = (
     logdet_bccb,
     diagonal_inverse_bccb,
     trace_inverse_bccb,
+    block_circulant_root,
+    solve_block_circulant_root,
+    solve_block_circulant_gram,
+    slogdet_block_circulant_root,
+    diagonal_inverse_block_circulant,
+    trace_inverse_block_circulant,
+    trace_inverse_block_product,
+    diagonal_inverse_block_pullback,
+    diagonal_inverse_block_tangent,
+    trace_inverse_block_pullback,
+    trace_inverse_block_tangent,
     sample_bccb,
     eigvals_bccb,
     svdvals_bccb,

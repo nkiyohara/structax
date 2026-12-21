@@ -53,12 +53,15 @@ from ...queries import (
 from ...rules import forms
 from ...rules.core import Pullback, Rule, derivative, factorization, reduction, tangent
 from ...rules.forwarding import as_original
+from ..tensor_train.tensor_trains import trace_tensor_train_hadamard
 from .axis_permutation import rules as permutation_rules
 from .tensor_network_ad import (
     network_diagonal_pullback,
     network_diagonal_tangent,
     network_frobenius_pullback,
     network_norm_tangent,
+    network_trace_pullback,
+    network_trace_tangent,
 )
 
 
@@ -214,6 +217,28 @@ def rowwise_gram_diagonal_pullback(query, value, cotangent):
 def rowwise_gram_diagonal_tangent(query, value, d):
     """Differentiate the weighted mode contraction without forming its basis matrix."""
     return d(lambda q: diagonal_rowwise_gram.body(q.operator, q.offset))
+
+
+@derivative(
+    Trace,
+    producers=(trace_tensor_train_hadamard,),
+    specializes=network_trace_pullback,
+    proof="Structax.Derivatives.trace_curve",
+)
+def hadamard_train_trace_pullback(query, value, cotangent):
+    """Differentiate the contraction over the cores, without opening either train."""
+    return Pullback({}, lambda a: k.real(k.conj(cotangent) * trace_tensor_train_hadamard.body(a)))
+
+
+@tangent(
+    Trace,
+    producers=(trace_tensor_train_hadamard,),
+    specializes=network_trace_tangent,
+    proof="Structax.Derivatives.trace_curve",
+)
+def hadamard_train_trace_tangent(query, value, d):
+    """Carry the core directions along the bonds with the environments."""
+    return d(lambda q: trace_tensor_train_hadamard.body(q.operator))
 
 
 def _spider_map(a):
@@ -694,6 +719,8 @@ rules: tuple[Rule, ...] = (
     diagonal_rowwise_gram,
     rowwise_gram_diagonal_pullback,
     rowwise_gram_diagonal_tangent,
+    hadamard_train_trace_pullback,
+    hadamard_train_trace_tangent,
     norm_star_wires,
     trace_star_gram,
     norm_star_pullback,

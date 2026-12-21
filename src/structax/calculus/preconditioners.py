@@ -9,6 +9,7 @@ from ..checks import structure_tolerance
 from ..errors import Unsupported
 from ..fields import map_nodes
 from ..ir import ask, guard, require
+from ..kernels import streams
 from ..methods import Nystrom, PivotedCholesky
 from ..operators import (
     Operator,
@@ -35,7 +36,8 @@ def nystrom(a: Operator, method: Nystrom, *, source_properties: frozenset[Proper
     if positive_semidefinite not in source_properties:
         raise Unsupported("Nystrom needs a positive semidefinite coefficient")
 
-    omega, _ = kernels.qr(kernels.normal(method.key, shape=(n, rank), dtype=working_precision(a)))
+    key = kernels.fold_in(method.key, tag=streams.PRECONDITIONER)
+    omega, _ = kernels.qr(kernels.normal(key, shape=(n, rank), dtype=working_precision(a)))
     sketch = ask(apply(a, omega))
     scale = kernels.max(kernels.abs(sketch))
     scale = kernels.where(scale > 0, scale, 1)

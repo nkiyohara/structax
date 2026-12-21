@@ -387,7 +387,7 @@ print(f"log det K ≈ {logdet_2d.value:.0f} ± {logdet_2d.diagnostics.standard_e
 ```text
 statuses: OK OK
 CG converged in under 200 iterations: True
-log det K ≈ -2149 ± 7
+log det K ≈ -2145 ± 7
 ```
 
 One shared Krylov pass applies $K$ to the CG direction and all

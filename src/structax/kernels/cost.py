@@ -333,6 +333,23 @@ class Poly:
         return "".join(parts) or "0"
 
 
+def _partitions(total, parts):
+    """Whether the terms of `parts` sum to those of `total`, that is, whether
+    `total - Poly.sum(parts)` has no terms, without building either polynomial.
+
+    A `total` whose own terms cancel is not a partition: subtracting a zero sum
+    from it keeps those terms, so the caller must take the general path."""
+    remainder: dict[tuple, int | Fraction] = {}
+    for powers, coefficient in total.terms:
+        remainder[powers] = remainder.get(powers, 0) + coefficient
+    if total.terms and not any(remainder.values()):
+        return False
+    for part in parts:
+        for powers, coefficient in part.terms:
+            remainder[powers] = remainder.get(powers, 0) - coefficient
+    return not any(remainder.values())
+
+
 class _PolySum:
     """A local mutable accumulator; only the final canonical polynomial escapes."""
 
@@ -385,8 +402,8 @@ class Work:
         zero = Poly.constant(0)
         for name, amount in kernel_flops:
             classes[name] = classes.get(name, zero) + amount
-        remainder = self.flops - Poly.sum(classes.values())
-        if remainder.terms:
+        if not _partitions(self.flops, classes.values()):
+            remainder = self.flops - Poly.sum(classes.values())
             classes["other"] = classes.get("other", Poly.constant(0)) + remainder
         self._set_classes(classes)
 

@@ -17,6 +17,7 @@ Guide → [Operators and queries](../guide/operators-and-queries.md) ·
 | [`solve`](#structax.solve)`(A, b)` | $A^{-1} b$; the same query as `stx.inv(A) @ b` |
 | [`lstsq`](#structax.lstsq)`(A, b)` | $A^{+} b$, the minimum-norm least-squares solution |
 | [`compatible_solve`](#structax.compatible_solve)`(A, b, kernel=N)` | $x$ with $A x = b$ and $N^{\mathsf H} x = 0$, for Hermitian singular $A$ |
+| [`constrained_solve`](#structax.constrained_solve)`(A, b, constraints=C, values=d)` | $x$ with $C x = d$ and $A x + C^{\mathsf H} \lambda = b$ for some $\lambda$, for Hermitian $A$ |
 | [`shifted_solves`](#structax.shifted_solves)`(A, b, shifts)` | $(A + \sigma_i I)^{-1} b$ for each shift, from one Krylov space |
 | [`quadratic_form`](#structax.quadratic_form)`(A, b)` | $b^{\mathsf H} A b$ |
 | [`dense_entries`](#structax.dense_entries)`(A)`, [`entries`](#structax.entries)`(A, rows, cols)` | All entries, within the formation limit; selected entries $A_{r_i c_i}$ |
@@ -24,6 +25,7 @@ Guide → [Operators and queries](../guide/operators-and-queries.md) ·
 | [`logdet`](#structax.logdet)`(A)` | $\log\det A$ for positive definite $A$ |
 | [`logabsdet`](#structax.logabsdet)`(A)`, [`slogdet`](#structax.slogdet)`(A)` | $\log\lvert\det A\rvert$; the phase and $\log\lvert\det A\rvert$ |
 | [`log_pdet`](#structax.log_pdet)`(B, rank=r)` | $\log \operatorname{pdet}(B B^{\mathsf H})$, the sum of the logs of its $r$ nonzero eigenvalues |
+| [`restricted_logdet`](#structax.restricted_logdet)`(A, constraints=C)` | $\log\det(Z^{\mathsf H} A Z)$ for an orthonormal basis $Z$ of $\ker C$ |
 | [`det_polynomial`](#structax.det_polynomial)`(A, degree)` | Coefficients $e_0, \ldots, e_d$ of $\det(I + tA)$ |
 | [`norm`](#structax.norm)`(A, ord="fro")` | $\lVert A \rVert_F$ or $\lVert A \rVert_2$ |
 | [`cond`](#structax.cond)`(A)`, [`rcond`](#structax.rcond)`(A)` | $\kappa_2(A)$, or $\kappa_1(A)$ with `HagerHigham`; its reciprocal |
@@ -79,6 +81,11 @@ choose an approximate method when no exact one fits.
       heading_level: 3
       show_root_full_path: false
 
+::: structax.constrained_solve
+    options:
+      heading_level: 3
+      show_root_full_path: false
+
 ::: structax.shifted_solves
     options:
       heading_level: 3
@@ -127,6 +134,11 @@ choose an approximate method when no exact one fits.
       show_root_full_path: false
 
 ::: structax.log_pdet
+    options:
+      heading_level: 3
+      show_root_full_path: false
+
+::: structax.restricted_logdet
     options:
       heading_level: 3
       show_root_full_path: false

@@ -98,10 +98,12 @@ def array_capability(name):
     # differentiation independent of the compiler contract.
     if name in {
         "abs",
+        "any_subnormal",
         "component_abs",
         "astype",
         "broadcast_to",
         "cholesky",
+        "complex",
         "concatenate",
         "conjugate_gradient",
         "diagonal",
@@ -114,6 +116,7 @@ def array_capability(name):
         "getitem",
         "gt",
         "imag",
+        "is_zero",
         "ldexp",
         "le",
         "log",
