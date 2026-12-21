@@ -1,5 +1,7 @@
 """Homogeneous spectra, Schur fast paths and derivatives of matrix pencils."""
 
+from functools import partial
+
 import jax
 import jax.numpy as jnp
 import numpy as np
@@ -456,6 +458,37 @@ def test_schur_forms_keep_stored_subnormal_entries(backend):
     result = stx.results(stx.generalized_schur(a, metric=b))
     assert int(result.status) == OK
     np.testing.assert_array_equal(np.diag(np.asarray(result.value[0])), [1, _TINY])
+
+
+@pytest.mark.parametrize("verify", [False, True])
+@pytest.mark.parametrize("dtype", [np.float32, np.float64])
+def test_small_pencils_keep_stored_subnormal_entries(backend, dtype, verify):
+    # The largest entry would move up by one power of two, which flushes tiny / 2 where
+    # JAX 0.10 runs the host QZ. The pairs are exact, or refused where XLA flushes them.
+    tiny = np.finfo(dtype).tiny / 2
+    diagonal = np.array([2.0 ** (-40 if dtype is np.float32 else -459), tiny], dtype)
+    a, b = (backend.array(x) for x in (np.diag(diagonal), np.eye(2, dtype=dtype)))
+    modes = (False, True) if backend.name == "jax" else (False,)
+
+    def answers(query):
+        def run(x, y):
+            return stx.results(query(stx.dense(x), metric=stx.dense(y)), verify_residuals=verify)
+
+        for compiled in modes:
+            result = (jax.jit(run) if compiled else run)(a, b)
+            yield int(result.status), result.value
+
+    for status, (s, *_) in answers(stx.generalized_schur):
+        assert status == OK
+        np.testing.assert_array_equal(np.diag(np.asarray(s)), diagonal)
+    for status, (pairs, _) in answers(partial(stx.eigenpairs, homogeneous=True)):
+        if backend.name == "jax":
+            assert status != OK
+            assert np.isnan(np.asarray(pairs)).all()
+        else:
+            assert status == OK
+            expected = np.stack((diagonal, np.ones_like(diagonal)))
+            np.testing.assert_allclose(np.asarray(pairs), expected, rtol=1e-6, atol=0)
 
 
 def test_scaling_a_member_scales_its_coordinate(backend):

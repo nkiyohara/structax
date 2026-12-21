@@ -54,9 +54,10 @@ def _in_range(x):
     just under the size 2^39 or 2^458 above which LAPACK scales a matrix by itself in
     single or double precision, so that a matrix and its scaled copies give the same
     result. A move down that brings the smallest nonzero part within 1 / ε of the
-    smallest normal number, or that moves a subnormal one, does not happen: LAPACK sets
-    a diagonal entry of T no larger than that number to zero. LAPACK then scales the
-    matrix as it would by itself.
+    smallest normal number does not happen: LAPACK sets a diagonal entry of T no larger
+    than that number to zero. LAPACK then scales the matrix as it would by itself. A
+    matrix with a subnormal part does not move either way, since JAX 0.10 runs this on
+    a thread that flushes it in the product.
     """
     info = np.finfo(x.real.dtype)
     limit = -info.minexp // 2 - info.nmant - 2
@@ -66,7 +67,7 @@ def _in_range(x):
         return x, 0
     largest, smallest = (int(np.frexp(v)[1]) for v in (nonzero.max(), nonzero.min()))
     shift = int(np.clip(largest, -limit, limit)) - largest
-    if shift < 0 and (_any_subnormal(parts) or smallest - 1 + shift < info.minexp + info.nmant + 1):
+    if _any_subnormal(parts) or (shift < 0 and smallest - 1 + shift < info.minexp + info.nmant + 1):
         shift = 0
     return _ldexp(x, shift), -shift
 
