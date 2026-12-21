@@ -268,6 +268,53 @@ def test_nonfinite_pencils_are_unresolved(backend, bad, member):
         assert all(np.isnan(np.asarray(v)).all() for v in parts)
 
 
+def _empty_queries(a, b):
+    return {
+        "homogeneous values": stx.eigvals(a, metric=b, homogeneous=True),
+        "homogeneous pairs": stx.eigenpairs(a, metric=b, homogeneous=True),
+        "metric values": stx.eigvals(a, metric=stx.dense(b.matrix, stx.positive_definite)),
+        "metric pairs": stx.eigenpairs(a, metric=stx.dense(b.matrix, stx.positive_definite)),
+        "schur": stx.generalized_schur(a, metric=b),
+    }
+
+
+@pytest.mark.parametrize("complex_data", [False, True])
+def test_empty_pencils(backend, complex_data):
+    dtype = np.complex128 if complex_data else np.float64
+    shapes = {
+        "homogeneous values": [(2, 0)],
+        "homogeneous pairs": [(2, 0), (0, 0)],
+        "metric values": [(0,)],
+        "metric pairs": [(0,), (0, 0)],
+        "schur": [(0, 0)] * 4,
+    }
+    empty = backend.array(np.zeros((0, 0), dtype))
+    for name, query in _empty_queries(stx.dense(empty), stx.dense(empty)).items():
+        result = stx.results(query)
+        assert int(result.status) == OK, name
+        parts = result.value if isinstance(result.value, tuple) else (result.value,)
+        assert [tuple(np.shape(x)) for x in parts] == shapes[name], name
+
+
+def test_empty_pencils_have_empty_derivatives():
+    def loss(name):
+        def run(x, y):
+            value = stx.compute(_empty_queries(stx.dense(x), stx.dense(y))[name])
+            return sum(jnp.sum(jnp.abs(v) ** 2) for v in _outputs(value))
+
+        return run
+
+    with jax.enable_x64():
+        empty = jnp.zeros((0, 0))
+        for name in ("homogeneous values", "homogeneous pairs", "metric values", "metric pairs"):
+            for compiled in (False, True):
+                grad = jax.grad(loss(name), (0, 1))
+                for g in (jax.jit(grad) if compiled else grad)(empty, empty):
+                    assert g.shape == (0, 0)
+                _, change = jax.jvp(loss(name), (empty, empty), (empty, empty))
+                assert np.asarray(change) == 0
+
+
 @pytest.mark.parametrize("dtype", [np.float32, np.float64])
 @pytest.mark.parametrize("parts", [(1, 1), (1, 0), (0, 1), (-1, 1), (1, -1)])
 def test_extreme_independent_scales(backend, dtype, parts):
