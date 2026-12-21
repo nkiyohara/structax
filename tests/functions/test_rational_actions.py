@@ -742,8 +742,9 @@ def test_reverse_derivative_of_an_extreme_weight_matches_the_forward(case, jit):
     gradient = wrap(jax.grad(f))(a)
     np.testing.assert_allclose(gradient, -weight * np.outer(np.ones(2), b), rtol=1e-6)
     _, tangent = wrap(lambda a, da: jax.jvp(f, (a,), (da,)))(a, da)
-    assert float(tangent) == pytest.approx(float(jnp.sum(gradient * da)), rel=1e-6)
-    assert float(tangent) == pytest.approx(-weight * float(np.sum(np.asarray(da) @ b)), rel=1e-6)
+    expected = -weight * float(np.sum(np.asarray(da) @ b))
+    assert float(tangent) == pytest.approx(float(jnp.sum(gradient * da)), rel=1e-6, abs=0)
+    assert float(tangent) == pytest.approx(expected, rel=1e-6, abs=0)
 
 
 @pytest.mark.torch
@@ -761,23 +762,43 @@ def test_torch_reverse_derivative_of_an_extreme_weight(case):
 
 
 # Gradients −w c bᵀ with representable entries, from columns that span the whole range of
-# the dtype. Rescaling a whole column would flush or overflow some of its entries.
-SPREAD = {  # dtype, weight, b, cotangent c
-    "single-spread-b": (np.float32, 1.0, [2.0**80, 2.0**-80], [1.0, 1.0]),
-    "single-spread-c": (np.float32, 1.0, [1.0, 1.0], [2.0**80, 2.0**-80]),
-    "double-spread-b": (np.float64, 1.0, [2.0**550, 2.0**-550], [1.0, 1.0]),
-    "double-spread-c": (np.float64, 1.0, [1.0, 1.0], [2.0**550, 2.0**-550]),
-    "single-largest": (np.float32, 1.0, [2.0**127, 0.0], [1.0, 0.0]),
-    "double-largest": (np.float64, 1.0, [2.0**1023, 0.0], [1.0, 0.0]),
-    "single-small-weight": (np.float32, 2.0**-160, [1.0, 1.5], [2.0**80, 2.0**80]),
+# the dtype. Rescaling a whole column would flush or overflow some of its entries. A
+# constant can hide a weighted term w b that is not representable on its own.
+SPREAD = {  # dtype, weight, constant, b, cotangent c
+    "single-spread-b": (np.float32, 1.0, 0.0, [2.0**80, 2.0**-80], [1.0, 1.0]),
+    "single-spread-c": (np.float32, 1.0, 0.0, [1.0, 1.0], [2.0**80, 2.0**-80]),
+    "double-spread-b": (np.float64, 1.0, 0.0, [2.0**550, 2.0**-550], [1.0, 1.0]),
+    "double-spread-c": (np.float64, 1.0, 0.0, [1.0, 1.0], [2.0**550, 2.0**-550]),
+    "single-largest": (np.float32, 1.0, 0.0, [2.0**127, 0.0], [1.0, 0.0]),
+    "double-largest": (np.float64, 1.0, 0.0, [2.0**1023, 0.0], [1.0, 0.0]),
+    "single-small-weight": (np.float32, 2.0**-160, 0.0, [1.0, 1.5], [2.0**80, 2.0**80]),
+    "small-weight-spread-b": (np.float32, 2.0**-160, 0.0, [2.0**-80, 2.0**120], [2.0**120] * 2),
+    "small-weight-spread-c": (np.float32, 2.0**-160, 0.0, [2.0**120] * 2, [2.0**-80, 2.0**120]),
+    "single-hidden-term": (np.float32, 2.0**-80, 1.0, [2.0**-80, 0.0], [2.0**80, 0.0]),
+    "double-hidden-term": (np.float64, 2.0**-550, 1.0, [2.0**-550, 0.0], [2.0**550, 0.0]),
 }
+
+
+def _direction_scale(dtype, *factors):
+    """The power of two nearest one that keeps itself and its products with each leading
+    run of the factors two binades inside the normal range of the dtype. The products
+    are taken in logarithms, since they need not be representable in float64."""
+    if not all(factors):
+        return 1.0
+    info = np.finfo(dtype)
+    logs = np.cumsum([np.log2(abs(factor)) for factor in factors])
+    exponents = [1, *(int(np.floor(size)) + 1 for size in logs)]
+    low = max(info.minexp + 3 - e for e in exponents)
+    high = min(info.maxexp - 2 - e for e in exponents)
+    assert low <= high
+    return 2.0 ** min(max(0, low), high)
 
 
 @pytest.mark.parametrize("case", SPREAD)
 @pytest.mark.parametrize("jit", [False, True])
 def test_reverse_derivative_keeps_every_entry_of_a_spread_column(case, jit):
-    dtype, weight, b, c = SPREAD[case]
-    r = PartialFraction((0.0,), (weight,))
+    dtype, weight, constant, b, c = SPREAD[case]
+    r = PartialFraction((0.0,), (weight,), constant=constant)
 
     def f(a):
         value = stx.compute(rational_action(stx.dense(a), jnp.asarray(b, dtype), r))
@@ -787,20 +808,25 @@ def test_reverse_derivative_keeps_every_entry_of_a_spread_column(case, jit):
     a = jnp.eye(2, dtype=dtype)
     gradient = np.asarray(wrap(jax.grad(f))(a))
     np.testing.assert_allclose(gradient, -weight * np.outer(c, b), rtol=1e-6, atol=0)
+    # The tangent of the action along s Eⱼₖ is −w s bₖ eⱼ, with s, s bₖ, w s bₖ and the
+    # tangent of the loss each representable.
     jvp = wrap(lambda a, da: jax.jvp(f, (a,), (da,))[1])
     for j, k in np.ndindex(2, 2):
-        direction = jnp.zeros((2, 2), dtype).at[j, k].set(1)
-        assert float(jvp(a, direction)) == pytest.approx(float(gradient[j, k]), rel=1e-6)
+        scale = _direction_scale(dtype, b[k], weight, c[j])
+        direction = jnp.zeros((2, 2), dtype).at[j, k].set(scale)
+        expected = scale * float(gradient[j, k])
+        assert float(jvp(a, direction)) == pytest.approx(expected, rel=1e-6, abs=0)
 
 
 @pytest.mark.torch
 @pytest.mark.parametrize("case", SPREAD)
 def test_torch_reverse_derivative_keeps_every_entry_of_a_spread_column(case):
     torch = pytest.importorskip("torch")
-    dtype, weight, b, c = SPREAD[case]
+    dtype, weight, constant, b, c = SPREAD[case]
     a = torch.eye(2, dtype=getattr(torch, np.dtype(dtype).name)).requires_grad_()
     vector = torch.from_numpy(np.asarray(b, dtype))
-    value = stx.compute(rational_action(stx.dense(a), vector, PartialFraction((0.0,), (weight,))))
+    r = PartialFraction((0.0,), (weight,), constant=constant)
+    value = stx.compute(rational_action(stx.dense(a), vector, r))
     (torch.from_numpy(np.asarray(c, dtype)) * value).sum().backward()
     assert a.grad is not None
     np.testing.assert_allclose(a.grad.numpy(), -weight * np.outer(c, b), rtol=1e-6, atol=0)

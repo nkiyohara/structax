@@ -712,6 +712,46 @@ def _normal(factor, dtype):
     )
 
 
+def _binades(x):
+    """The binary exponents, as frexp gives them, of the smallest and the largest nonzero
+    real or imaginary part in each column of x. A zero column gives the exponents of the
+    largest finite number and of zero, so that it bounds no scaling."""
+    biggest = float(np.finfo(x.dtype).max)
+    parts = (kernels.real(x), kernels.imag(x)) if np.dtype(x.dtype).kind == "c" else (x,)
+    sizes = [kernels.abs(part) for part in parts]
+    # The negated smallest nonzero size, as max is the only reduction.
+    lows = [kernels.max(-kernels.where(kernels.eq(s, 0), biggest, s), axis=0) for s in sizes]
+    highs = [kernels.max(s, axis=0) for s in sizes]
+    low, high = (s[0] if len(s) == 1 else kernels.maximum(*s) for s in (lows, highs))
+    return kernels.frexp(-low)[1], kernels.frexp(high)[1]
+
+
+def _split(size, dtype, x, held):
+    """The power t of two, per column, in Re ⟨x, A (q xⱼ)⟩ = Re ⟨2^t x, A (q 2^(−t) xⱼ)⟩
+    for a real or imaginary part of size q. x and held give the _binades of x and xⱼ.
+
+    t = 0 wherever it keeps every nonzero part of both sides a normal number. Otherwise t
+    is the middle of the powers that do, or, if none does, the largest parts of both
+    sides at least stay finite."""
+    info = np.finfo(dtype)
+    if size:
+        mantissa, exponent = frexp(size)
+        exponent, grows = exponent - 1, int(mantissa != 0.5)  # q = m 2^exponent, 1 ≤ m < 2
+    else:
+        exponent, grows = 0, 0
+    (x_low, x_high), (held_low, held_high) = x, held
+    # 2^t x spans the exponents [x_low + t, x_high + t], and q 2^(−t) xⱼ spans
+    # [held_low + exponent − t, held_high + exponent − t + grows].
+    finite = held_high + (exponent + grows - info.maxexp), info.maxexp - x_high
+    low = kernels.maximum(finite[0], info.minexp + 1 - x_low)
+    high = -kernels.maximum(-finite[1], info.minexp + 1 - exponent - held_low)
+    middle = kernels.astype(kernels.astype(low + high, dtype=info.dtype) * 0.5, dtype=low.dtype)
+    keep = kernels.logical_and(kernels.le(low, 0), kernels.ge(high, 0))
+    shift = kernels.where(keep, 0, middle)
+    shift = kernels.where(kernels.lt(shift, finite[0]), finite[0], shift)
+    return kernels.where(kernels.gt(shift, finite[1]), finite[1], shift)
+
+
 def _image(a, x, pole):
     """(A − σI) x from the operator as written, and A x."""
     image = ask(ResidualAction(operator=a, vector=x), per_column=True)
@@ -905,26 +945,21 @@ def rational_pullback(query, value, cotangent, *, held):
     active = ~kernels.all(kernels.eq(cotangent, 0), axis=0)
 
     def pairing(a, i, coefficient, x):
-        """Re ⟨c x, A xⱼ⟩ = Re ⟨x, A (c̄ xⱼ)⟩. A coefficient outside the normal range
-        of the dtype is split as 2^s on x and c̄ 2^(−s) on xⱼ, with s per column so that
-        both sides are near the square root of the size of the gradient. Neither c x nor
-        c̄ xⱼ then needs to be representable. No column is rescaled otherwise, since that
-        would flush its small entries."""
+        """Re ⟨c x, A xⱼ⟩ = Σ Re ⟨2^t x, A (q 2^(−t) xⱼ)⟩ over the real and the imaginary
+        part q of c̄, with t per column from _split. Neither c x nor c̄ xⱼ needs to be
+        representable, and no column is rescaled unless one of its nonzero parts would
+        otherwise leave the normal range of the dtype."""
         solution = kernels.where(active, held[f"pole_{i}"], 0)
+        bounds = _binades(x), _binades(solution)
         coefficient = coefficient.conjugate()
-        if _normal(coefficient, x.dtype):
-            left, right = x, _scaled(coefficient, solution)
-        else:
-            _, power = frexp(abs(coefficient))
-            exponent, _ = checks.scaled_length(x)
-            own, _ = checks.scaled_length(solution)
-            # Half of the exponent of the gradient over that of x, truncated.
-            gap = kernels.astype(power + own - exponent, dtype=np.finfo(x.dtype).dtype)
-            shift = kernels.astype(gap * 0.5, dtype=exponent.dtype)
-            left = kernels.ldexp(x, shift)
-            right = _scaled(coefficient, solution, -shift)
-        left = kernels.where(active, left, 0)
-        return kernels.real(kernels.sum(kernels.conj(left) * ask(apply(a, right))))
+        parts = [part for part in (coefficient.real, 1j * coefficient.imag) if part] or [0.0]
+        terms = []
+        for part in parts:
+            shift = _split(abs(part), x.dtype, *bounds)
+            left = kernels.where(active, kernels.ldexp(x, shift), 0)
+            right = _scaled(part, solution, -shift)
+            terms.append(kernels.real(kernels.sum(kernels.conj(left) * ask(apply(a, right)))))
+        return sum(terms[1:], terms[0])
 
     def scalar(a):
         pairings = [pairing(a, i, c, x) for i, (c, x) in responses.items()]
