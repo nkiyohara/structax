@@ -3637,11 +3637,9 @@ bounds evaluated at run time. Each has its own scope and trust assumptions.</p>
 <div class="admonition warning">
 <p class="admonition-title">Experimental interfaces</p>
 <p><code>lean.check</code>, <code>lean.plan</code>, <code>Checked</code>, <code>VerifiedPlan</code>, <code>Enclosure</code>, <code>Budget</code>, <code>Dyadic</code>,
-<code>DyadicCertificate</code>, <code>KernelReplay</code>, <code>CheckedPlan</code>,
-<code>CheckedDiagonalSolve</code>, <code>CheckedActions</code>, <code>CheckedWoodburySolve</code>,
-<code>CheckedWoodburyPair</code> and <code>CheckedBlockSolve</code>, the typed SSA representation they
-check and the <code>structax.lean.evidence</code> record format are experimental. Their scope, signatures and formats may change in later
-releases.</p>
+<code>DyadicCertificate</code> and <code>KernelReplay</code> are experimental. Their interfaces,
+the typed SSA representation and the <code>structax.lean.evidence</code> record format
+may change in later releases.</p>
 </div>
 <ul>
 <li>Leonardo de Moura and Sebastian Ullrich, <em>The Lean 4 Theorem Prover and Programming
@@ -3682,51 +3680,52 @@ the caller.</p>
 </tr>
 </tbody>
 </table>
-<p>The supported programs are narrow. <a href="#checking-an-existing-plan"><code>lean.check</code></a> covers
-every row that names a checker.</p>
+<p>Use <a href="#checking-an-existing-plan"><code>lean.check</code></a> for a plan you already have.
+Use <code>lean.plan</code> to search for one under a proof requirement. Both need a trusted,
+built Lean project at <code>lean_root</code>. The default request is <code>require="bound"</code>.</p>
 <table>
 <thead>
 <tr>
-<th>Entry point</th>
-<th>Supported programs</th>
+<th>NumPy query</th>
+<th>Entry points</th>
+<th>Request</th>
 </tr>
 </thead>
 <tbody>
 <tr>
-<td><code>lean.prove(plan)</code></td>
-<td>Supported exact expressions; other steps become numerical specifications or gaps</td>
+<td>Real diagonal solves with matrix right-hand sides and diagonals of products of diagonals</td>
+<td><code>lean.check</code> and <code>lean.plan</code></td>
+<td>Default for agreement and a conditional bound</td>
 </tr>
 <tr>
-<td><code>lean.plan(query, ...)</code></td>
-<td>Real NumPy diagonal solves with matrix right-hand sides, diagonals of products of diagonals, solves with a <a href="#bounding-the-errors-of-a-woodbury-solve">positive diagonal plus a Gram</a>, and a <a href="#checking-a-tensor-contraction-and-a-solve-of-it">tensor contraction with a structured solve of it</a>. With <code>require="exact"</code>, also the Woodbury solves and solve/logdet pairs and the Kronecker pencils below</td>
+<td><a href="#bounding-the-errors-of-a-woodbury-solve">Positive diagonal plus a Gram</a></td>
+<td><code>lean.check</code> and <code>lean.plan</code></td>
+<td>Default for both sides of the errors, or <code>require="exact"</code> for agreement alone</td>
 </tr>
 <tr>
-<td><code>CheckedDiagonalSolve</code>, <code>CheckedPlan</code></td>
-<td>The same operations in an existing plan</td>
+<td><a href="#checking-a-tensor-contraction-and-a-solve-of-it">Tensor contraction and a structured solve of it</a></td>
+<td><code>lean.check</code> and <code>lean.plan</code></td>
+<td>Default for bounds on both outputs</td>
 </tr>
 <tr>
-<td><code>CheckedActions</code></td>
-<td>NumPy dense actions, including shared intermediate values</td>
+<td>Dense or banded <a href="#bounding-the-errors-of-a-definite-solve">positive definite solves</a> within the size limits</td>
+<td><code>lean.check</code> and <code>lean.plan</code></td>
+<td>Default for a bound without exact agreement</td>
 </tr>
 <tr>
-<td><code>CheckedWoodburySolve</code>, <code>CheckedWoodburyPair</code></td>
-<td>Real NumPy diagonal bases with supported low-rank updates</td>
+<td>General <a href="#checking-a-woodbury-solve">Woodbury solves</a> and <a href="#checking-a-woodbury-solve-and-logdet-together">solve/logdet pairs</a></td>
+<td><code>lean.check</code> and <code>lean.plan</code></td>
+<td><code>require="exact"</code></td>
 </tr>
 <tr>
-<td><code>CheckedBlockSolve</code></td>
-<td>Real NumPy 2 × 2 block solves of four plain dense blocks, eliminated through one LU of a diagonal block and one of its Schur complement</td>
+<td>Products and solves with <a href="#checking-a-kronecker-pencil">Kronecker pencils</a></td>
+<td><code>lean.check</code> and <code>lean.plan</code></td>
+<td><code>require="exact"</code></td>
 </tr>
 <tr>
-<td><code>lean.check(plan)</code> alone</td>
-<td>A real NumPy product with <span class="arithmatex">\(A\otimes B\)</span>, returned together with its solution by a diagonal and a dense block. See <a href="#checking-a-tensor-contraction-and-a-solve-of-it">a contraction and a solve of it</a></td>
-</tr>
-<tr>
-<td><code>lean.check(plan, require="exact")</code> alone</td>
-<td>NumPy products with a sum of two Kronecker products, and real solves with such a sum when each axis has a definite and a symmetric factor. See <a href="#checking-a-kronecker-pencil">Kronecker pencils</a></td>
-</tr>
-<tr>
-<td><code>lean.check(plan)</code> and <code>lean.plan(query)</code> alone</td>
-<td>Real NumPy solves with a dense or banded positive definite matrix, for a bound without exact agreement. See <a href="#bounding-the-errors-of-a-definite-solve">definite solves</a></td>
+<td><a href="#checking-dense-actions-before-execution">Dense actions</a> and <a href="#checking-a-block-solve">2 × 2 block solves</a></td>
+<td><code>lean.check</code></td>
+<td><code>require="exact"</code></td>
 </tr>
 </tbody>
 </table>
@@ -3769,7 +3768,7 @@ of <a href="#checking-a-tensor-contraction-and-a-solve-of-it">a contraction and 
 </tr>
 <tr>
 <td>Route</td>
-<td><code>lean.plan</code> (selection under the joint objective), <code>checked</code> (the dedicated checker) or <code>lean.prove</code> (the generic exporter)</td>
+<td><code>lean.plan</code> (selection under the joint objective), <code>checked</code> (<code>lean.check</code> on an existing plan) or <code>lean.prove</code> (offline audit)</td>
 </tr>
 <tr>
 <td>Checker</td>
@@ -3861,9 +3860,12 @@ JUnit tracks execution of the required tests separately.</p>
 guards the generated statements against weakening, but not the correspondence between
 the Python execution and its Lean encoding.</p>
 <h2 id="offline-audit-with-leanprove">Offline audit with <code>lean.prove</code><a class="headerlink" href="#offline-audit-with-leanprove" title="Permanent link">&para;</a></h2>
-<p><code>lean.prove(plan)</code> exports Lean source for the exact steps of a plan. It runs no Lean
-process and executes nothing. Compiling the source establishes the certificates it
-contains.</p>
+<p>Use <code>lean.prove(plan)</code> for offline coverage and gap auditing. It exports Lean
+source for the exact steps without running Lean or executing the plan.
+Compiling the source establishes the certificates it contains. This audit
+cannot bind an executable or establish a bound on a call.
+<a href="https://github.com/nkiyohara/structax/issues/138">#138</a> tracks its retirement
+in v0.6.0.</p>
 <h3 id="a-certificate-for-a-plan">A certificate for a plan<a class="headerlink" href="#a-certificate-for-a-plan" title="Permanent link">&para;</a></h3>
 <p><code>lean.prove(plan)</code> returns a <code>Proof</code>. For each query whose steps are all
 exact and have a symbolic meaning, it emits one theorem, a <em>plan certificate</em>, that
@@ -4231,11 +4233,13 @@ the trust tier of the evidence.</p>
 records, one per quantity. An enclosure keeps an exact value, a lower bound and an upper
 bound apart from the threshold of the test that was passed. A threshold alone is not an
 enclosure.</p>
-<p>The classes named in the following sections predate <code>lean.check</code>. Each accepts one kind
-of query, calls <code>lean.check</code> with the guarantee of that kind and keeps its own result
-shape. They remain available.</p>
+<p>In v0.5.0, replace per-query constructors with <code>lean.check</code> and choose the
+guarantee from the <a href="#verification-paths">table above</a>. For a single query,
+<code>checked.results(query)</code> returns one <code>Result</code>, including for a dense action.
+For a tuple it returns a tuple in query order. Use <code>checked.run(query)</code> to
+keep the results and bounds of the same call.</p>
 <h2 id="checking-dense-actions-before-execution">Checking dense actions before execution<a class="headerlink" href="#checking-dense-actions-before-execution" title="Permanent link">&para;</a></h2>
-<p><code>lean.CheckedActions</code> checks a NumPy plan against the original query using
+<p><code>lean.check</code> with <code>require="exact"</code> checks a NumPy plan against the original query using
 the <a href="https://github.com/nkiyohara/structax/blob/47b1191/lean/Structax/IR.lean">typed SSA semantics</a>.
 Run the following example from the repository root. The second output
 reuses the intermediate <code>B x</code> of the first.</p>
@@ -4249,7 +4253,7 @@ reuses the intermediate <code>B x</code> of the first.</p>
 <a id="__codelineno-10-8" name="__codelineno-10-8" href="#__codelineno-10-8"></a>    <span class="n">x</span> <span class="o">=</span> <span class="n">np</span><span class="o">.</span><span class="n">array</span><span class="p">([[</span><span class="mf">1.0</span><span class="p">,</span> <span class="mf">2.0</span><span class="p">],</span> <span class="p">[</span><span class="mf">3.0</span><span class="p">,</span> <span class="mf">4.0</span><span class="p">]])</span>
 <a id="__codelineno-10-9" name="__codelineno-10-9" href="#__codelineno-10-9"></a>    <span class="n">A</span><span class="p">,</span> <span class="n">B</span> <span class="o">=</span> <span class="n">stx</span><span class="o">.</span><span class="n">dense</span><span class="p">(</span><span class="n">a</span><span class="p">),</span> <span class="n">stx</span><span class="o">.</span><span class="n">dense</span><span class="p">(</span><span class="n">b</span><span class="p">)</span>
 <a id="__codelineno-10-10" name="__codelineno-10-10" href="#__codelineno-10-10"></a>    <span class="n">queries</span> <span class="o">=</span> <span class="n">stx</span><span class="o">.</span><span class="n">apply</span><span class="p">(</span><span class="n">A</span> <span class="o">@</span> <span class="n">B</span><span class="p">,</span> <span class="n">x</span><span class="p">),</span> <span class="n">stx</span><span class="o">.</span><span class="n">apply</span><span class="p">(</span><span class="n">B</span><span class="p">,</span> <span class="n">x</span><span class="p">)</span>
-<a id="__codelineno-10-11" name="__codelineno-10-11" href="#__codelineno-10-11"></a>    <span class="n">checked</span> <span class="o">=</span> <span class="n">lean</span><span class="o">.</span><span class="n">CheckedActions</span><span class="p">(</span><span class="n">stx</span><span class="o">.</span><span class="n">plan</span><span class="p">(</span><span class="n">queries</span><span class="p">),</span> <span class="n">lean_root</span><span class="o">=</span><span class="s2">"lean"</span><span class="p">)</span>
+<a id="__codelineno-10-11" name="__codelineno-10-11" href="#__codelineno-10-11"></a>    <span class="n">checked</span> <span class="o">=</span> <span class="n">lean</span><span class="o">.</span><span class="n">check</span><span class="p">(</span><span class="n">stx</span><span class="o">.</span><span class="n">plan</span><span class="p">(</span><span class="n">queries</span><span class="p">),</span> <span class="n">lean_root</span><span class="o">=</span><span class="s2">"lean"</span><span class="p">,</span> <span class="n">require</span><span class="o">=</span><span class="s2">"exact"</span><span class="p">)</span>
 <a id="__codelineno-10-12" name="__codelineno-10-12" href="#__codelineno-10-12"></a>    <span class="n">first</span><span class="p">,</span> <span class="n">second</span> <span class="o">=</span> <span class="n">checked</span><span class="o">.</span><span class="n">results</span><span class="p">(</span><span class="n">queries</span><span class="p">)</span>
 <a id="__codelineno-10-13" name="__codelineno-10-13" href="#__codelineno-10-13"></a>    <span class="n">np</span><span class="o">.</span><span class="n">testing</span><span class="o">.</span><span class="n">assert_array_equal</span><span class="p">(</span><span class="n">first</span><span class="o">.</span><span class="n">value</span><span class="p">,</span> <span class="p">(</span><span class="n">a</span> <span class="o">@</span> <span class="n">b</span><span class="p">)</span> <span class="o">@</span> <span class="n">x</span><span class="p">)</span>
 <a id="__codelineno-10-14" name="__codelineno-10-14" href="#__codelineno-10-14"></a>    <span class="n">np</span><span class="o">.</span><span class="n">testing</span><span class="o">.</span><span class="n">assert_array_equal</span><span class="p">(</span><span class="n">second</span><span class="o">.</span><span class="n">value</span><span class="p">,</span> <span class="n">b</span> <span class="o">@</span> <span class="n">x</span><span class="p">)</span>
@@ -4276,14 +4280,14 @@ with one common float32, float64, complex64 or complex128 dtype. Static real
 weights denote their exact values after storage rounding. Construction checks
 the complete program for one query or a flat tuple and runs Lean. Unsupported
 instructions and failed proofs stop construction. Reuse <code>results</code> with new
-arrays of the same layout and sharing pattern. It always returns a tuple.</p>
+arrays of the same layout and sharing pattern. The result shape follows the query.</p>
 <p>The Python lowering, binding of kernels, and the actual numerical observations
 remain trusted. No floating-point accuracy bound follows from equality in
 exact arithmetic. The separate diagonal contracts below can provide such
 bounds after checking the returned values. The generic <code>lean.prove</code> exporter
 keeps its own coverage accounting.</p>
 <h2 id="checking-a-woodbury-solve">Checking a Woodbury solve<a class="headerlink" href="#checking-a-woodbury-solve" title="Permanent link">&para;</a></h2>
-<p>Use <code>lean.CheckedWoodburySolve</code> to check a selected NumPy solve with coefficient
+<p>Use <code>lean.check</code> with <code>require="exact"</code> for a selected NumPy solve with coefficient
 <span class="arithmatex">\(D + U W\)</span>, where <span class="arithmatex">\(D\)</span> is diagonal. The following rank-two example has a zero
 first pivot in the small system. Its LU decomposition must exchange rows.
 The dense reference in the last assertion is outside the plan.</p>
@@ -4298,7 +4302,7 @@ The dense reference in the last assertion is outside the plan.</p>
 <a id="__codelineno-11-9" name="__codelineno-11-9" href="#__codelineno-11-9"></a>    <span class="n">b</span> <span class="o">=</span> <span class="n">np</span><span class="o">.</span><span class="n">arange</span><span class="p">(</span><span class="mf">18.0</span><span class="p">)</span><span class="o">.</span><span class="n">reshape</span><span class="p">(</span><span class="mi">6</span><span class="p">,</span> <span class="mi">3</span><span class="p">)</span>
 <a id="__codelineno-11-10" name="__codelineno-11-10" href="#__codelineno-11-10"></a>    <span class="n">q</span> <span class="o">=</span> <span class="n">stx</span><span class="o">.</span><span class="n">solve</span><span class="p">(</span><span class="n">stx</span><span class="o">.</span><span class="n">diag</span><span class="p">(</span><span class="n">d</span><span class="p">)</span> <span class="o">+</span> <span class="n">stx</span><span class="o">.</span><span class="n">dense</span><span class="p">(</span><span class="n">u</span><span class="p">)</span> <span class="o">@</span> <span class="n">stx</span><span class="o">.</span><span class="n">dense</span><span class="p">(</span><span class="n">w</span><span class="p">),</span> <span class="n">b</span><span class="p">)</span>
 <a id="__codelineno-11-11" name="__codelineno-11-11" href="#__codelineno-11-11"></a>    <span class="n">plan</span> <span class="o">=</span> <span class="n">stx</span><span class="o">.</span><span class="n">plan</span><span class="p">(</span><span class="n">q</span><span class="p">,</span> <span class="n">limits</span><span class="o">=</span><span class="n">stx</span><span class="o">.</span><span class="n">Limits</span><span class="p">(</span><span class="n">max_dense_entries</span><span class="o">=</span><span class="mi">4</span><span class="p">))</span>
-<a id="__codelineno-11-12" name="__codelineno-11-12" href="#__codelineno-11-12"></a>    <span class="n">checked</span> <span class="o">=</span> <span class="n">lean</span><span class="o">.</span><span class="n">CheckedWoodburySolve</span><span class="p">(</span><span class="n">plan</span><span class="p">,</span> <span class="n">lean_root</span><span class="o">=</span><span class="s2">"lean"</span><span class="p">)</span>
+<a id="__codelineno-11-12" name="__codelineno-11-12" href="#__codelineno-11-12"></a>    <span class="n">checked</span> <span class="o">=</span> <span class="n">lean</span><span class="o">.</span><span class="n">check</span><span class="p">(</span><span class="n">plan</span><span class="p">,</span> <span class="n">lean_root</span><span class="o">=</span><span class="s2">"lean"</span><span class="p">,</span> <span class="n">require</span><span class="o">=</span><span class="s2">"exact"</span><span class="p">)</span>
 <a id="__codelineno-11-13" name="__codelineno-11-13" href="#__codelineno-11-13"></a>    <span class="n">answer</span> <span class="o">=</span> <span class="n">checked</span><span class="o">.</span><span class="n">results</span><span class="p">(</span><span class="n">q</span><span class="p">)</span>
 <a id="__codelineno-11-14" name="__codelineno-11-14" href="#__codelineno-11-14"></a>    <span class="n">np</span><span class="o">.</span><span class="n">testing</span><span class="o">.</span><span class="n">assert_array_equal</span><span class="p">(</span><span class="n">answer</span><span class="o">.</span><span class="n">status</span><span class="p">,</span> <span class="p">[</span><span class="mi">0</span><span class="p">,</span> <span class="mi">0</span><span class="p">,</span> <span class="mi">0</span><span class="p">])</span>
 <a id="__codelineno-11-15" name="__codelineno-11-15" href="#__codelineno-11-15"></a>    <span class="n">np</span><span class="o">.</span><span class="n">testing</span><span class="o">.</span><span class="n">assert_array_equal</span><span class="p">(</span><span class="n">answer</span><span class="o">.</span><span class="n">value</span><span class="p">,</span> <span class="n">np</span><span class="o">.</span><span class="n">linalg</span><span class="o">.</span><span class="n">solve</span><span class="p">(</span><span class="n">np</span><span class="o">.</span><span class="n">diag</span><span class="p">(</span><span class="n">d</span><span class="p">)</span> <span class="o">+</span> <span class="n">u</span> <span class="o">@</span> <span class="n">w</span><span class="p">,</span> <span class="n">b</span><span class="p">))</span>
@@ -4335,7 +4339,7 @@ floating-point error bound. This path checks an already selected plan and
 does not change <code>lean.prove</code> coverage. To let the planner look for a program that
 passes, use <a href="#selecting-a-woodbury-solve-and-logdet"><code>lean.plan</code></a>.</p>
 <h2 id="checking-a-woodbury-solve-and-logdet-together">Checking a Woodbury solve and logdet together<a class="headerlink" href="#checking-a-woodbury-solve-and-logdet-together" title="Permanent link">&para;</a></h2>
-<p>Use <code>lean.CheckedWoodburyPair</code> on the tuple in either order. Both queries
+<p>Use <code>lean.check</code> with <code>require="exact"</code> on the tuple in either order. Both queries
 must have the same coefficient, including its array identities and promises.
 This example uses a positive diagonal and a Gram update. Only the small
 Cholesky factor is needed, and the two results share it.</p>
@@ -4350,7 +4354,7 @@ Cholesky factor is needed, and the two results share it.</p>
 <a id="__codelineno-12-9" name="__codelineno-12-9" href="#__codelineno-12-9"></a>    <span class="n">a</span> <span class="o">=</span> <span class="n">stx</span><span class="o">.</span><span class="n">assume</span><span class="p">(</span><span class="n">stx</span><span class="o">.</span><span class="n">diag</span><span class="p">(</span><span class="n">d</span><span class="p">),</span> <span class="n">stx</span><span class="o">.</span><span class="n">positive_definite</span><span class="p">)</span> <span class="o">+</span> <span class="n">stx</span><span class="o">.</span><span class="n">low_rank</span><span class="p">(</span><span class="n">u</span><span class="p">)</span>
 <a id="__codelineno-12-10" name="__codelineno-12-10" href="#__codelineno-12-10"></a>    <span class="n">queries</span> <span class="o">=</span> <span class="n">stx</span><span class="o">.</span><span class="n">solve</span><span class="p">(</span><span class="n">a</span><span class="p">,</span> <span class="n">b</span><span class="p">),</span> <span class="n">stx</span><span class="o">.</span><span class="n">logdet</span><span class="p">(</span><span class="n">a</span><span class="p">)</span>
 <a id="__codelineno-12-11" name="__codelineno-12-11" href="#__codelineno-12-11"></a>    <span class="n">plan</span> <span class="o">=</span> <span class="n">stx</span><span class="o">.</span><span class="n">plan</span><span class="p">(</span><span class="n">queries</span><span class="p">,</span> <span class="n">limits</span><span class="o">=</span><span class="n">stx</span><span class="o">.</span><span class="n">Limits</span><span class="p">(</span><span class="n">max_dense_entries</span><span class="o">=</span><span class="mi">4</span><span class="p">))</span>
-<a id="__codelineno-12-12" name="__codelineno-12-12" href="#__codelineno-12-12"></a>    <span class="n">checked</span> <span class="o">=</span> <span class="n">lean</span><span class="o">.</span><span class="n">CheckedWoodburyPair</span><span class="p">(</span><span class="n">plan</span><span class="p">,</span> <span class="n">lean_root</span><span class="o">=</span><span class="s2">"lean"</span><span class="p">)</span>
+<a id="__codelineno-12-12" name="__codelineno-12-12" href="#__codelineno-12-12"></a>    <span class="n">checked</span> <span class="o">=</span> <span class="n">lean</span><span class="o">.</span><span class="n">check</span><span class="p">(</span><span class="n">plan</span><span class="p">,</span> <span class="n">lean_root</span><span class="o">=</span><span class="s2">"lean"</span><span class="p">,</span> <span class="n">require</span><span class="o">=</span><span class="s2">"exact"</span><span class="p">)</span>
 <a id="__codelineno-12-13" name="__codelineno-12-13" href="#__codelineno-12-13"></a>    <span class="n">solution</span><span class="p">,</span> <span class="n">logdet</span> <span class="o">=</span> <span class="n">checked</span><span class="o">.</span><span class="n">results</span><span class="p">(</span><span class="n">queries</span><span class="p">)</span>
 <a id="__codelineno-12-14" name="__codelineno-12-14" href="#__codelineno-12-14"></a>    <span class="k">assert</span> <span class="n">solution</span><span class="o">.</span><span class="n">ok</span> <span class="ow">and</span> <span class="n">logdet</span><span class="o">.</span><span class="n">ok</span>
 <a id="__codelineno-12-15" name="__codelineno-12-15" href="#__codelineno-12-15"></a>    <span class="n">reference</span> <span class="o">=</span> <span class="n">np</span><span class="o">.</span><span class="n">diag</span><span class="p">(</span><span class="n">d</span><span class="p">)</span> <span class="o">+</span> <span class="n">u</span> <span class="o">@</span> <span class="n">u</span><span class="o">.</span><span class="n">T</span>
@@ -4391,7 +4395,7 @@ definitions and their floating-point evaluation remain trusted.</p>
 <h2 id="checking-a-block-solve">Checking a block solve<a class="headerlink" href="#checking-a-block-solve" title="Permanent link">&para;</a></h2>
 <p>With <code>max_dense_entries</code> below the size of a 2 × 2 block system, a plan
 eliminates one diagonal block, the pivot, and factors the Schur complement of
-the other. <code>lean.CheckedBlockSolve(plan, lean_root="lean")</code> checks that program
+the other. <code>lean.check(plan, lean_root="lean", require="exact")</code> checks that program
 for a real NumPy solve of four plain dense blocks with a matrix RHS. Two LU
 factorizations serve five substitutions: the coupling block, the pivot rows
 twice, the remaining rows through the Schur complement and the back
@@ -4658,17 +4662,15 @@ both. Derivatives have no proof.</p>
 <p>Save the ordinary plan and its verification record separately. For example,
 given a NumPy diagonal solve plan and a trusted, built Lean project, use
 the same checker before and after loading.</p>
-<div class="language-py highlight"><pre><span></span><code><a id="__codelineno-15-1" name="__codelineno-15-1" href="#__codelineno-15-1"></a><span class="n">checked</span> <span class="o">=</span> <span class="n">lean</span><span class="o">.</span><span class="n">CheckedDiagonalSolve</span><span class="p">(</span><span class="n">plan</span><span class="p">,</span> <span class="n">lean_root</span><span class="o">=</span><span class="s2">"lean"</span><span class="p">)</span>
+<div class="language-py highlight"><pre><span></span><code><a id="__codelineno-15-1" name="__codelineno-15-1" href="#__codelineno-15-1"></a><span class="n">checked</span> <span class="o">=</span> <span class="n">lean</span><span class="o">.</span><span class="n">check</span><span class="p">(</span><span class="n">plan</span><span class="p">,</span> <span class="n">lean_root</span><span class="o">=</span><span class="s2">"lean"</span><span class="p">)</span>
 <a id="__codelineno-15-2" name="__codelineno-15-2" href="#__codelineno-15-2"></a><span class="n">stx</span><span class="o">.</span><span class="n">serialization</span><span class="o">.</span><span class="n">save_plan</span><span class="p">(</span><span class="n">plan</span><span class="p">,</span> <span class="s2">"plan.json"</span><span class="p">)</span>
 <a id="__codelineno-15-3" name="__codelineno-15-3" href="#__codelineno-15-3"></a><span class="n">checked</span><span class="o">.</span><span class="n">save_evidence</span><span class="p">(</span><span class="s2">"evidence.json"</span><span class="p">)</span>
 <a id="__codelineno-15-4" name="__codelineno-15-4" href="#__codelineno-15-4"></a>
 <a id="__codelineno-15-5" name="__codelineno-15-5" href="#__codelineno-15-5"></a><span class="n">restored</span> <span class="o">=</span> <span class="n">stx</span><span class="o">.</span><span class="n">serialization</span><span class="o">.</span><span class="n">load_plan</span><span class="p">(</span><span class="s2">"plan.json"</span><span class="p">)</span>
-<a id="__codelineno-15-6" name="__codelineno-15-6" href="#__codelineno-15-6"></a><span class="n">fresh</span> <span class="o">=</span> <span class="n">lean</span><span class="o">.</span><span class="n">CheckedDiagonalSolve</span><span class="p">(</span><span class="n">restored</span><span class="p">,</span> <span class="n">lean_root</span><span class="o">=</span><span class="s2">"lean"</span><span class="p">,</span> <span class="n">evidence</span><span class="o">=</span><span class="s2">"evidence.json"</span><span class="p">)</span>
+<a id="__codelineno-15-6" name="__codelineno-15-6" href="#__codelineno-15-6"></a><span class="n">fresh</span> <span class="o">=</span> <span class="n">lean</span><span class="o">.</span><span class="n">check</span><span class="p">(</span><span class="n">restored</span><span class="p">,</span> <span class="n">lean_root</span><span class="o">=</span><span class="s2">"lean"</span><span class="p">,</span> <span class="n">evidence</span><span class="o">=</span><span class="s2">"evidence.json"</span><span class="p">)</span>
 <a id="__codelineno-15-7" name="__codelineno-15-7" href="#__codelineno-15-7"></a><span class="n">answer</span> <span class="o">=</span> <span class="n">fresh</span><span class="o">.</span><span class="n">results</span><span class="p">(</span><span class="n">query</span><span class="p">)</span>
 </code></pre></div>
-<p>The same <code>save_evidence</code> and <code>evidence=</code> interface applies to <code>lean.check</code> and to every
-other checker. A record saved by one matches the other for the same plan. Supply the
-same selected <code>outputs</code> on both calls. The experimental
+<p>Use the same <code>outputs</code> and <code>require</code> on both calls to <code>lean.check</code>. The experimental
 <code>structax.lean.evidence</code> version 1 record binds the frozen SSA and input layout,
 kernel contracts, proof source and witnesses to the full Lean toolchain,
 Lean version, Mathlib revision and permitted axioms (<code>propext</code>,
@@ -4690,7 +4692,7 @@ exact rational arithmetic on the actual inputs and returned values, and reports 
 resulting bound with the result. The following sections describe the diagonal solve
 and product checkers and selection under a proof requirement.</p>
 <h2 id="checking-a-solve-before-execution">Checking a solve before execution<a class="headerlink" href="#checking-a-solve-before-execution" title="Permanent link">&para;</a></h2>
-<p><code>lean.CheckedDiagonalSolve(plan, lean_root="lean")</code> runs Lean during construction.
+<p><code>lean.check(plan, lean_root="lean")</code> runs Lean during construction.
 It accepts one NumPy solve whose coefficient is a diagonal or a product
 of plain diagonals. Each diagonal has shape <code>(n,)</code> and the right-hand side
 has shape <code>(n, m)</code>. All arrays must have the same real float32
@@ -4705,7 +4707,7 @@ use the following example.</p>
 <a id="__codelineno-16-6" name="__codelineno-16-6" href="#__codelineno-16-6"></a>    <span class="n">d</span> <span class="o">=</span> <span class="n">np</span><span class="o">.</span><span class="n">array</span><span class="p">([</span><span class="mf">2.0</span><span class="p">,</span> <span class="o">-</span><span class="mf">4.0</span><span class="p">])</span>
 <a id="__codelineno-16-7" name="__codelineno-16-7" href="#__codelineno-16-7"></a>    <span class="n">b</span> <span class="o">=</span> <span class="n">np</span><span class="o">.</span><span class="n">array</span><span class="p">([[</span><span class="mf">6.0</span><span class="p">,</span> <span class="mf">2.0</span><span class="p">],</span> <span class="p">[</span><span class="mf">4.0</span><span class="p">,</span> <span class="mf">8.0</span><span class="p">]])</span>
 <a id="__codelineno-16-8" name="__codelineno-16-8" href="#__codelineno-16-8"></a>    <span class="n">query</span> <span class="o">=</span> <span class="n">stx</span><span class="o">.</span><span class="n">solve</span><span class="p">(</span><span class="n">stx</span><span class="o">.</span><span class="n">diag</span><span class="p">(</span><span class="n">d</span><span class="p">),</span> <span class="n">b</span><span class="p">)</span>
-<a id="__codelineno-16-9" name="__codelineno-16-9" href="#__codelineno-16-9"></a>    <span class="n">checked</span> <span class="o">=</span> <span class="n">lean</span><span class="o">.</span><span class="n">CheckedDiagonalSolve</span><span class="p">(</span><span class="n">stx</span><span class="o">.</span><span class="n">plan</span><span class="p">(</span><span class="n">query</span><span class="p">),</span> <span class="n">lean_root</span><span class="o">=</span><span class="s2">"lean"</span><span class="p">)</span>
+<a id="__codelineno-16-9" name="__codelineno-16-9" href="#__codelineno-16-9"></a>    <span class="n">checked</span> <span class="o">=</span> <span class="n">lean</span><span class="o">.</span><span class="n">check</span><span class="p">(</span><span class="n">stx</span><span class="o">.</span><span class="n">plan</span><span class="p">(</span><span class="n">query</span><span class="p">),</span> <span class="n">lean_root</span><span class="o">=</span><span class="s2">"lean"</span><span class="p">)</span>
 <a id="__codelineno-16-10" name="__codelineno-16-10" href="#__codelineno-16-10"></a>    <span class="n">run</span> <span class="o">=</span> <span class="n">checked</span><span class="o">.</span><span class="n">run</span><span class="p">(</span><span class="n">query</span><span class="p">)</span>
 <a id="__codelineno-16-11" name="__codelineno-16-11" href="#__codelineno-16-11"></a>    <span class="p">(</span><span class="n">result</span><span class="p">,)</span> <span class="o">=</span> <span class="n">run</span><span class="o">.</span><span class="n">results</span>
 <a id="__codelineno-16-12" name="__codelineno-16-12" href="#__codelineno-16-12"></a>    <span class="p">(</span><span class="n">columns</span><span class="p">,)</span> <span class="o">=</span> <span class="n">run</span><span class="o">.</span><span class="n">bounds</span>
@@ -4836,7 +4838,7 @@ the kernel contract.</p>
 and matrix-only changes. A relative RHS tolerance of <span class="arithmatex">\(1/8\)</span> can require
 a relative matrix change of <span class="arithmatex">\(1/7\)</span> for <span class="arithmatex">\(A=b=1\)</span> and <span class="arithmatex">\(y=7/8\)</span>.</p>
 <h3 id="products-of-rounded-factors">Products of rounded factors<a class="headerlink" href="#products-of-rounded-factors" title="Permanent link">&para;</a></h3>
-<p>Use <code>lean.CheckedPlan</code> to verify an existing program. It accepts a single query
+<p>Use <code>lean.check</code> to verify an existing program. It accepts a single query
 or a flat tuple, including mixed solves and products. Check a saved plan again
 after loading. This checks the supplied implementation and makes no claim
 about cheaper alternatives.</p>
@@ -4849,7 +4851,7 @@ about cheaper alternatives.</p>
 <a id="__codelineno-18-7" name="__codelineno-18-7" href="#__codelineno-18-7"></a>    <span class="n">d</span> <span class="o">=</span> <span class="n">stx</span><span class="o">.</span><span class="n">diag</span><span class="p">(</span><span class="n">np</span><span class="o">.</span><span class="n">array</span><span class="p">([</span><span class="mf">3.0</span><span class="p">,</span> <span class="mf">7.0</span><span class="p">]))</span>
 <a id="__codelineno-18-8" name="__codelineno-18-8" href="#__codelineno-18-8"></a>    <span class="n">e</span> <span class="o">=</span> <span class="n">stx</span><span class="o">.</span><span class="n">diag</span><span class="p">(</span><span class="n">np</span><span class="o">.</span><span class="n">array</span><span class="p">([</span><span class="mf">5.0</span><span class="p">,</span> <span class="mf">9.0</span><span class="p">]))</span>
 <a id="__codelineno-18-9" name="__codelineno-18-9" href="#__codelineno-18-9"></a>    <span class="n">query</span> <span class="o">=</span> <span class="n">stx</span><span class="o">.</span><span class="n">diagonal</span><span class="p">(</span><span class="n">stx</span><span class="o">.</span><span class="n">inv</span><span class="p">(</span><span class="n">d</span> <span class="o">@</span> <span class="n">e</span><span class="p">))</span>
-<a id="__codelineno-18-10" name="__codelineno-18-10" href="#__codelineno-18-10"></a>    <span class="n">checked</span> <span class="o">=</span> <span class="n">lean</span><span class="o">.</span><span class="n">CheckedPlan</span><span class="p">(</span><span class="n">stx</span><span class="o">.</span><span class="n">plan</span><span class="p">(</span><span class="n">query</span><span class="p">),</span> <span class="n">lean_root</span><span class="o">=</span><span class="s2">"lean"</span><span class="p">)</span>
+<a id="__codelineno-18-10" name="__codelineno-18-10" href="#__codelineno-18-10"></a>    <span class="n">checked</span> <span class="o">=</span> <span class="n">lean</span><span class="o">.</span><span class="n">check</span><span class="p">(</span><span class="n">stx</span><span class="o">.</span><span class="n">plan</span><span class="p">(</span><span class="n">query</span><span class="p">),</span> <span class="n">lean_root</span><span class="o">=</span><span class="s2">"lean"</span><span class="p">)</span>
 <a id="__codelineno-18-11" name="__codelineno-18-11" href="#__codelineno-18-11"></a>    <span class="n">run</span> <span class="o">=</span> <span class="n">checked</span><span class="o">.</span><span class="n">run</span><span class="p">(</span><span class="n">query</span><span class="p">)</span>
 <a id="__codelineno-18-12" name="__codelineno-18-12" href="#__codelineno-18-12"></a>    <span class="p">(</span><span class="n">bound</span><span class="p">,)</span> <span class="o">=</span> <span class="n">run</span><span class="o">.</span><span class="n">bounds</span><span class="p">[</span><span class="mi">0</span><span class="p">]</span>
 <a id="__codelineno-18-13" name="__codelineno-18-13" href="#__codelineno-18-13"></a>    <span class="k">assert</span> <span class="n">bound</span> <span class="ow">is</span> <span class="ow">not</span> <span class="kc">None</span>
@@ -5383,7 +5385,7 @@ the determinant from the proof. The promises in the query are part of the finger
 <code>selected.explain()</code> lists each promise that no call can establish, such as positive
 definiteness of a full matrix that the program never factors.</p>
 <p>The contract assumes exact kernel equations for the factorization and substitutions,
-as in <a href="#checking-a-woodbury-solve-and-logdet-together"><code>lean.CheckedWoodburyPair</code></a>.
+as in <a href="#checking-a-woodbury-solve-and-logdet-together">checking an existing solve and logdet pair</a>.
 It makes no claim about rounding or about the reverse pass, even when
 <code>optimize="joint"</code> includes that pass in the price. Selection is also separate from
 <a href="#verification-paths"><code>lean.prove</code></a>, which exports obligations without accepting a
@@ -5450,8 +5452,7 @@ and <code>Update.checked</code>. The two joint cases add
 <code>Structax.IR.Woodbury.Joint.logdet</code>, <code>Structax.IR.Woodbury.Joint.sound</code>,
 <code>LUPair.checked</code> and <code>GramPair.checked</code>.
 For the 20 by 20 action, the open equation from <code>lean.prove</code> still requires a
-witness. The separate <code>CheckedActions</code> proof uses the checker directly for both
-outputs. The Python translator, input binding and floating-point kernel
+witness. The separate proof from <code>lean.check</code> covers both outputs. The Python translator, input binding and floating-point kernel
 implementations still need separate validation.</p>
 <p>The coordinate and symbolic forms now share one interpreter for live SSA operands,
 shape checks, reductions and scalar operations. A scalar literal is interpreted
@@ -5475,7 +5476,8 @@ from its guarantee and must be rejected even though its proof still compiles.
 The sixth requires a valid factorization even for a failed Gram logdet.
 A build failure or missing sandbox fails the check.
 CI runs the comparator in a separate job that receives Lean source from the
-Python job. Review the <a href="https://github.com/nkiyohara/structax/blob/b0b4b6c/scripts/comparator/Challenge.lean">challenge</a>
+Python job. CI pins the Python emitter separately from the comparator so that
+an API migration can preserve the emitted source byte for byte. Review the <a href="https://github.com/nkiyohara/structax/blob/b0b4b6c/scripts/comparator/Challenge.lean">challenge</a>
 and the reference definitions before changing the pinned revision.</p>
 
 
