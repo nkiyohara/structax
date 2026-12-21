@@ -80,7 +80,7 @@ def _identity(layout: InputLayout, program: Program) -> Hashable:
 class VerifiedPlan(Issued):
     """A checked executable and the observations that determined its selection.
 
-    Experimental in v0.4.0: the scope, signature and evidence format may change.
+    Experimental: the scope, signature and evidence format may change.
 
     `outputs` lists the certified roots in query order. `report` describes the
     policies tried, their prices and offline checker time. `rational_entries` counts
@@ -173,7 +173,7 @@ def plan(
     `VerificationError` reason and report. Expansion and resource limits keep
     their usual planning errors.
 
-    Experimental in v0.4.0: the scope, signature and evidence format may change.
+    Experimental: the scope, signature and evidence format may change.
     The returned `VerifiedPlan` can carry two kinds of evidence. Before execution, Lean
     proves that the frozen program computes the selected outputs in exact arithmetic,
     and `VerifiedPlan.run` evaluates conditional error bounds on each call for the
@@ -181,6 +181,19 @@ def plan(
     kind: Lean proves what its runtime checks imply, whatever the program computes.
     `explain` lists the premises that remain, such as exact triangular solves or a
     promise on a whole matrix. Derivatives are not certified.
+
+    Examples:
+        A dense positive definite solve supports a bound only. Asking for
+        exact agreement fails before the search starts.
+
+        >>> from structax.interop import lean
+        >>> a = stx.dense(np.eye(2), stx.positive_definite)
+        >>> query = stx.solve(a, np.ones((2, 1)))
+        >>> with stx.use_backend("numpy"):
+        ...     lean.plan(query, lean_root="lean", require="exact")
+        Traceback (most recent call last):
+            ...
+        structax.errors.Unsupported: ...no proof of exact agreement. Pass require="bound"
     """
     require_full_checks(checks)
     required = requirement(require)

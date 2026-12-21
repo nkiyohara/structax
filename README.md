@@ -40,7 +40,9 @@ pip install structax
 pip install "jax[cuda12]" structax
 ```
 
-Structax is in pre-1.0 development. APIs may change between minor versions.
+The base install requires `array-api-compat>=1.16.0`, `jax>=0.4.38`, `numpy>=2.0`
+and `scipy>=1.15`. Structax is in pre-1.0 development. APIs may change between
+minor versions.
 
 ## Example
 

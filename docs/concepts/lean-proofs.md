@@ -1,7 +1,8 @@
 # Lean proofs
 
-The seven automatic preconditioner proposals of the default rule set are numerical
-heuristics. The other 1063 default rules cite [Lean 4](https://lean-lang.org) theorems.
+At `d908de4d`, `structax.__all__` lists 218 names and
+`structax.interop.lean.__all__` lists 36. Of the 1070 default rules, seven propose
+preconditioners using numerical heuristics. The other 1063 cite [Lean 4](https://lean-lang.org) theorems.
 Of these, 1055 cite one of the 843 theorems in the Structax library under `lean/`, and
 8 cite a lemma of Mathlib directly. The library is built on Mathlib and covers real and
 complex matrices. It contains no `sorry` or `admit` and declares no axioms of its own,
@@ -28,8 +29,17 @@ bounds evaluated at run time. Each has its own scope and trust assumptions.
 
 ## Verification paths
 
-The three kinds of evidence differ in what they establish and in what they leave to
-the caller.
+Rule citations alone answer neither of the following questions about an output.
+
+- (P) Algorithmic and structural correctness. Does the frozen program implement
+  the query in exact arithmetic under the stated premises, including its guards,
+  status and failure mask?
+- (N) Numerical error bounds. How far can the returned floating-point value be
+  from the exact answer on this call? A conditional bound applies only to columns
+  or products whose numerical checks pass.
+
+A dense action can have (P) alone. A dense positive definite solve can have (N)
+alone. A real diagonal solve can have both.
 
 | Guarantee | Entry points | Established | Not established |
 |---|---|---|---|
@@ -40,6 +50,11 @@ the caller.
 Use [`lean.check`](#checking-an-existing-plan) for a plan you already have.
 Use `lean.plan` to search for one under a proof requirement. Both need a trusted,
 built Lean project at `lean_root`. The default request is `require="bound"`.
+
+For diagonal solves and dense or banded positive definite solves, both `lean.check`
+and `lean.plan` require a two-dimensional right-hand side of shape `(n, m)`.
+For a single vector `b` of shape `(n,)`, build the query with
+`stx.solve(a, b[:, None])` so the one column has shape `(n, 1)`.
 
 | NumPy query | Entry points | Request |
 |---|---|---|
@@ -90,6 +105,11 @@ of [a contraction and a solve of it](#checking-a-tensor-contraction-and-a-solve-
 | Bound SSA | Whether the accepted proof is bound to the frozen program that was executed |
 | Status | The status of each column in that execution: 0 is `OK` and 2 is `UNRESOLVED` |
 | Error evidence or gap | The exact arithmetic contract and any rational error bound, or the reason for a gap |
+| `requested_guarantee` | The requirement set before checking. The offline audit has none. |
+| `exact_accepted`, `execution_bound` | Whether Lean accepted the proof and whether it applies to the frozen execution. An offline certificate has no execution binding. |
+| `bound_available`, `bound_established` | An available bound can be an offline obligation. Establishment requires a runtime bound for every column of that output in the sample. |
+| `assumptions`, `tcb_tier`, `trust` | Caller promises and premises, the level of checking and the components trusted by the proof |
+| `fp_profile`, `bound_direction`, `exactness`, `probability` | The backend and dtype, which sides of the error are bounded, the arithmetic used and any probability claim |
 
 The job publishes the table in its summary and uploads `verification.json` and
 `verification.md` in the `verification-evidence` artifact. The JSON also records

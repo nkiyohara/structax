@@ -270,6 +270,18 @@ def check(
     computation and derivatives are not covered.
 
     Experimental: the scope, signature and evidence format may change.
+
+    Examples:
+        Dense actions support only `require="exact"`. The default request for
+        a bound fails before Lean runs.
+
+        >>> from structax.interop import lean
+        >>> with stx.use_backend("numpy"):
+        ...     plan = stx.plan(stx.apply(stx.dense(np.eye(2)), np.ones(2)))
+        >>> lean.check(plan, lean_root="lean")
+        Traceback (most recent call last):
+            ...
+        structax.errors.Unsupported: ...no error bound. Pass require="exact"...
     """
     require_full_checks(checks)
     required = requirement(require)

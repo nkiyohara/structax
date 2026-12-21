@@ -300,7 +300,7 @@ Write for people: short sentences, plain names, and no claim that something work
 
 ## Roadmap
 
-- In v0.5.0, add checked queries through `lean.check` and `lean.plan`. Keep the
+- Extend `lean.check` and `lean.plan` to more queries. Keep each
   checker internal and test both the supported guarantee and its refusal cases.
 - In v0.6.0, retire the offline coverage and gap audit in `lean.prove`
   ([#138](https://github.com/nkiyohara/structax/issues/138)).

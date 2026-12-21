@@ -771,6 +771,11 @@ OK
 diagnostics instead of the bare array; see
 [results and failures](results-and-failures.md).
 
+For several times, import `exp_action` from `structax.functions.matrix_functions`.
+Both `exp_action(A, b, times=ts, steps=m)` and `stx.phi_action(A, b, k, times=ts, steps=m)`
+return a tuple of queries in time order, one per time with its own status.
+Plan the tuples together to share an Arnoldi basis for the same inputs and step count.
+
 ## Queries
 
 | Query | Quantity |
@@ -798,6 +803,7 @@ diagnostics instead of the bare array; see
 | `rational_action(A, b, r)` | $c\,b + \sum_j w_j (A - \sigma_j I)^{-1} b$ for a `PartialFraction` $r$ with fixed poles |
 | `rational_residuals(A, b, r)` | The residual norm of each shifted system in `rational_action` |
 | `phi_action(A, B0, ..., Bp, method=TaylorExp())` | $\varphi_0(A) B_0 + \dots + \varphi_p(A) B_p$ |
+| `exp_action(A, b, times=ts, steps=m)`, `phi_action(A, b, k, times=ts, steps=m)` | $e^{tA} b$ or $\varphi_k(tA)b$ for each $t$ in `ts` |
 | `det_polynomial(A, degree)` | The coefficients of $\det(I + tA)$ through `degree` |
 
 A query is written for an operator expression in the form the mathematics states it:
