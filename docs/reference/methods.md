@@ -32,6 +32,7 @@ Guide → [Operators and queries](../guide/operators-and-queries.md) ·
 | [`Arnoldi`](#structax.Arnoldi) | `eigenpairs`, `krylov_projection` | Keyed, thick-restarted Arnoldi |
 | [`RandomizedSVD`](#structax.RandomizedSVD) | `svdvals`, `singular_triplets` | Range sketch with subspace iteration |
 | [`LanczosFunction`](#structax.LanczosFunction), [`ArnoldiFunction`](#structax.ArnoldiFunction) | $f(A)\,b$ | $Q f(Q^{\mathsf H} A Q) Q^{\mathsf H} b$ on a Krylov basis |
+| [`RationalKrylov`](#structax.RationalKrylov) | `rational_action` | Galerkin projection of every pole onto one rational Krylov space |
 | [`TaylorExp`](#structax.TaylorExp) | `expm(A) @ b`, `phi_action` | Scaled truncated Taylor series |
 | [`Hutchinson`](#structax.Hutchinson), [`HutchPP`](#structax.HutchPP) | `trace`, `diagonal` | $\tfrac1m \sum_i z_i^{\mathsf H} A z_i$; with a low-rank deflation |
 | [`XTrace`](#structax.XTrace), [`XDiag`](#structax.XDiag) | `trace`; main `diagonal` | Exchangeable leave-one-out sketches |
@@ -174,6 +175,11 @@ otherwise; primal convergence alone does not certify derivative convergence.
       show_root_full_path: false
 
 ::: structax.ArnoldiFunction
+    options:
+      heading_level: 3
+      show_root_full_path: false
+
+::: structax.RationalKrylov
     options:
       heading_level: 3
       show_root_full_path: false

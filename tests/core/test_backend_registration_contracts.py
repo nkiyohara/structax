@@ -775,6 +775,9 @@ def _method_queries(rtol, atol, iterations):
     band = stx.banded((b[:2],), (0,))
     adi = stx.ADI(shifts=(-1.0, 2.0), rtol=rtol, atol=atol, max_iterations=iterations)
     yield stx.ADI, stx.solve(stx.kron_sum(band, band), b, method=adi)
+    rational = stx.RationalKrylov(rtol=rtol, atol=atol)
+    fraction = stx.PartialFraction(poles=(-1.0,), weights=(1.0,))
+    yield stx.RationalKrylov, stx.rational_action(dense, b, fraction, method=rational)
 
 
 def test_method_controls():

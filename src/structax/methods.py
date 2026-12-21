@@ -17,7 +17,7 @@ from dataclasses import field as dataclass_field
 from decimal import ROUND_CEILING, Context, Decimal, localcontext
 from inspect import isroutine
 from math import isfinite
-from numbers import Integral, Number, Real
+from numbers import Complex, Integral, Number, Real
 from operator import index
 from sys import modules
 from typing import Any, ClassVar, Literal
@@ -27,6 +27,7 @@ import numpy as np
 from . import kernels
 from .backends import array_dtype, canonical_dtype
 from .backends import register_kinds as _register_kinds
+from .errors import Unsupported
 from .fields import PyTreeNode, array_leaves, key_field, static
 from .operators.base import Operator
 from .properties import Property, invertible, positive_definite
@@ -856,6 +857,58 @@ class LanczosFunction(_Iteration):
         self._count("num_steps")
 
 
+def fixed_numbers(values, name):
+    """Read finite static scalars as Python numbers, with real values as floats.
+
+    A traced value or an array of a differentiable framework could carry a
+    derivative that the static field would drop, so it is refused.
+    """
+    result = []
+    for value in tuple(values):
+        if isinstance(value, (bool, np.bool_)) or not isinstance(value, Complex):
+            if hasattr(value, "dtype") or hasattr(value, "shape"):
+                raise Unsupported(
+                    f"{name} are fixed static numbers. Structax does not differentiate an "
+                    "adaptive choice of them. Convert a concrete value with float() or "
+                    "complex() to hold it fixed"
+                )
+            raise TypeError(f"{name} must be real or complex numbers")
+        number = complex(value)
+        if not (isfinite(number.real) and isfinite(number.imag)):
+            raise ValueError(f"{name} must be finite")
+        result.append(number if number.imag else number.real)
+    return tuple(result)
+
+
+@dataclass(frozen=True)
+class RationalKrylov(_Iteration):
+    """Project every pole of a `stx.PartialFraction` onto one rational Krylov space.
+
+    The basis of each right-hand side starts with b and continues with direct
+    solves of (A − ξI) w = v, cycling through `poles`. One factorization per distinct
+    ξ serves all of its steps. Each shifted system is then solved by Galerkin
+    projection and its residual is checked on A against `rtol · ‖b‖ + atol`.
+
+    Args:
+        poles: The fixed shifts ξ. By default each pole of the fraction is used once,
+            which spans the exact answer. A few shared shifts with more `steps` save
+            factorizations when the fraction has many poles.
+        steps: The number of solves per right-hand side, by default the number of
+            distinct pole solves of the fraction.
+    """
+
+    poles: tuple[complex, ...] = static(default=())
+    steps: int | None = static(default=None)
+    rtol: float | None = static(default=None)
+    atol: float = static(default=0.0)
+
+    def __post_init__(self):
+        super().__post_init__()
+        object.__setattr__(self, "poles", fixed_numbers(self.poles, "RationalKrylov poles"))
+        if self.steps is not None:
+            self._count("steps")
+
+
 @dataclass(frozen=True)
 class TaylorExp(_Iteration):
     """Scaled Taylor action with at most max_terms terms at each of num_substeps substeps.
@@ -972,6 +1025,7 @@ PLAN_TYPES = (
     Arnoldi,
     ArnoldiFunction,
     LanczosFunction,
+    RationalKrylov,
     TaylorExp,
     CyclicReduction,
     CirculantEmbedding,
