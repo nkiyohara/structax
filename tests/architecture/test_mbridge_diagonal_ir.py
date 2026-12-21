@@ -226,7 +226,7 @@ def test_malformed_diagonal_status_cannot_reach_lean(kind, monkeypatch):
         _checked, "_check", lambda *args: pytest.fail("unbound program reached Lean")
     )
     with pytest.raises(Unsupported):
-        lean.CheckedDiagonalSolve(altered, lean_root=LEAN)
+        lean.check(altered, lean_root=LEAN)
 
 
 def test_woodbury_sites_share_strict_static_matching(monkeypatch):
@@ -247,7 +247,7 @@ def test_woodbury_sites_share_strict_static_matching(monkeypatch):
             _checked, "_check", lambda *args: pytest.fail("unbound program reached Lean")
         )
         with pytest.raises(Unsupported):
-            lean.CheckedWoodburySolve(_alter(plan, replace(program, body=body)), lean_root=LEAN)
+            lean.check(_alter(plan, replace(program, body=body)), lean_root=LEAN, require="exact")
 
 
 def _product_plan():
@@ -290,7 +290,7 @@ def test_loose_static_arguments_cannot_reach_lean(path, kind, monkeypatch):
         _checked, "_check", lambda *args: pytest.fail("unbound program reached Lean")
     )
     with pytest.raises(Unsupported):
-        lean.CheckedPlan(altered, lean_root=LEAN)
+        lean.check(altered, lean_root=LEAN)
 
 
 @pytest.mark.parametrize("stop", [2.5, 2.0, True], ids=["fraction", "float", "bool"])
@@ -309,7 +309,7 @@ def test_product_identity_slice_needs_exact_bounds(stop, monkeypatch):
         _checked, "_check", lambda *args: pytest.fail("unbound program reached Lean")
     )
     with pytest.raises(Unsupported):
-        lean.CheckedPlan(altered, lean_root=LEAN)
+        lean.check(altered, lean_root=LEAN)
 
 
 # A diagonal solve in Structax.IR. The kernel register R precedes d, b and c.
@@ -395,7 +395,7 @@ def test_lean_refuses_ir_diagonal_mutations(change, failure, lean_library):
 @pytest.mark.slow
 def test_checked_plan_derives_both_specifications(lean_library):
     queries = _pinned_queries()
-    checked = lean.CheckedPlan(stx.plan(queries), lean_root=LEAN)
+    checked = lean.check(stx.plan(queries), lean_root=LEAN)
     assert checked.source.count(SOLVE_BRIDGE) == 1
     assert checked.source.count(PRODUCT_BRIDGE) == 1
     run = checked.run(queries)
@@ -421,7 +421,7 @@ def test_bridge_cannot_derive_another_specification(path, lean_library, monkeypa
     assert mutated != original
     monkeypatch.setattr(_checked, template, mutated)
     with pytest.raises(ProofRejected):
-        lean.CheckedPlan(stx.plan(_pinned_queries()), lean_root=LEAN)
+        lean.check(stx.plan(_pinned_queries()), lean_root=LEAN)
 
 
 # Print every Structax constant reachable from a root through types and values.
@@ -506,4 +506,4 @@ def test_swapped_product_observations_are_rejected(lean_library):
     swapped = replace(mul, inputs=mul.inputs[::-1])
     body = tuple(swapped if ins is mul else ins for ins in program.body)
     with pytest.raises(ProofRejected):
-        lean.CheckedPlan(_alter(plan, replace(program, body=body)), lean_root=LEAN)
+        lean.check(_alter(plan, replace(program, body=body)), lean_root=LEAN)

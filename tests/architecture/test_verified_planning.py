@@ -77,12 +77,12 @@ def test_selection_matches_individually_checked_programs(system, lean_library, o
         prices[body.__name__] = int(plan._program.work.flops), reverse
         if body is wrong:
             with pytest.raises(ValueError, match="unsolved goals"):
-                lean.CheckedDiagonalSolve(plan, lean_root=ROOT)
+                lean.check(plan, lean_root=ROOT)
         elif body is unprotected:
             with pytest.raises(Unsupported, match="nonzero diagonal mask"):
-                lean.CheckedDiagonalSolve(plan, lean_root=ROOT)
+                lean.check(plan, lean_root=ROOT)
         else:
-            checked = lean.CheckedDiagonalSolve(plan, lean_root=ROOT)
+            checked = lean.check(plan, lean_root=ROOT)
             np.testing.assert_array_equal(checked.results(query).value, b / d[:, None])
             eligible[body.__name__] = sum(prices[body.__name__])
 

@@ -30,7 +30,7 @@ def compare():
     stx.api.clear_plan_caches()
     checked, checked_seconds = timed(lambda: lean.plan(query, lean_root="lean"))
 
-    program = checked._execution._program
+    program = checked.program()
     assert program_fingerprint(program) == program_fingerprint(baseline._program)
     assert [i.op for i in program.body] == [i.op for i in baseline._program.body]
     assert checked.report.attempts[-1].forward_flops == int(baseline._program.work.flops)
@@ -75,12 +75,16 @@ def sharing():
         queries = tuple(stx.solve(a, b if shared else b.copy()) for _ in range(outputs))
         selected = lean.plan(queries, lean_root="lean")
         run = selected.run(queries)
-        program = selected._execution._program
+        program = selected.program()
         edges = sum(len(ins.inputs) for ins in program.body)
         slots = 1 if shared else outputs
         assert all(np.all(result.ok) for result in run.results)
-        assert all(col is not None for bounds in run.bounds for col in bounds)
-        assert len({bounds[0].rhs_slot for bounds in run.bounds}) == slots
+        rhs_slots = set()
+        for bounds in run.bounds:
+            assert bounds and isinstance(bounds[0], lean.ColumnBounds)
+            assert all(col is not None for col in bounds)
+            rhs_slots.add(bounds[0].rhs_slot)
+        assert len(rhs_slots) == slots
         assert selected.rational_entries == slots * b.size
         print(
             f"| {outputs} | {slots} | {len(program.body)} | {edges} | "
@@ -99,14 +103,17 @@ def products():
     for other in (d, e):
         query = stx.diagonal(stx.inv(stx.diag(d) @ stx.diag(other)))
         plan = stx.plan(query)
-        checked = lean.CheckedPlan(plan, lean_root="lean")
+        checked = lean.check(plan, lean_root="lean")
         first = checked.run(query)
+        assert first.bounds[0] is not None
         (bound,) = first.bounds[0]
+        assert isinstance(bound, lean.ProductBound)
         assert bound.local_error > 0 and all(f.error > 0 for f in bound.operands)
         np.testing.assert_array_equal(first.results[0].value, plan.results(query).value)
         distinct = 1 if other is d else 2
         assert (bound.operands[0] is bound.operands[1]) == (distinct == 1)
         (proof,) = lean.prove(plan).coverage.bounds
+        assert isinstance(proof, lean.ProductObligation)
         assert len(proof.instructions) == distinct + 1
         assert checked.rational_entries == (distinct + len(proof.instructions)) * len(d)
         ordinary, verified = [], []

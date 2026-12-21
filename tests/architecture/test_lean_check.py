@@ -18,7 +18,10 @@ import pytest
 import structax as stx
 from structax.errors import Unsupported
 from structax.interop import lean
-from structax.interop.lean import _checked, _compat, _dispatch
+from structax.interop.lean import _checked, _dispatch, _woodbury
+from structax.interop.lean._actions import CheckedActions
+from structax.interop.lean._block import CheckedBlockSolve
+from structax.interop.lean._diagonal import solve_slots
 from structax.planner.verification import ProofRejected
 from structax.serialization.plans import program_fingerprint
 
@@ -107,15 +110,15 @@ def _tensor_and_solve():
     return stx.apply(contraction, x), stx.apply(stx.inv(system) @ contraction, x)
 
 
-# Query, limits, strongest guarantee and the entry point for this kind of query alone.
-# A kind added after these entry points has none and is reached through `lean.check`.
+# Query, limits, strongest guarantee and expected internal checker for the six
+# former entry points. Both diagonal cases now use the same checker.
 KINDS = {
-    "diagonal": (_diagonal_solve, stx.Limits(), "bound", lean.CheckedDiagonalSolve),
-    "diagonal pair": (_diagonal_pair, stx.Limits(), "bound", lean.CheckedPlan),
-    "actions": (_actions, stx.Limits(), "exact", lean.CheckedActions),
-    "update": (_update, SMALL, "exact", lean.CheckedWoodburySolve),
-    "update pair": (_update_pair, SMALL, "exact", lean.CheckedWoodburyPair),
-    "block": (_block, BLOCKS, "exact", lean.CheckedBlockSolve),
+    "diagonal": (_diagonal_solve, stx.Limits(), "bound", _checked._CheckedProgram),
+    "diagonal pair": (_diagonal_pair, stx.Limits(), "bound", _checked._CheckedProgram),
+    "actions": (_actions, stx.Limits(), "exact", CheckedActions),
+    "update": (_update, SMALL, "exact", _woodbury.CheckedWoodburySolve),
+    "update pair": (_update_pair, SMALL, "exact", _woodbury.CheckedWoodburyPair),
+    "block": (_block, BLOCKS, "exact", CheckedBlockSolve),
     "pencil": (_pencil, stx.Limits(), "exact", None),
     "pencil solve": (_pencil_solve, stx.Limits(max_dense_entries=9), "exact", None),
     "tensor and solve": (_tensor_and_solve, stx.Limits(), "bound", None),
@@ -292,7 +295,7 @@ def test_scope_is_always_displayed(kind, accepted):
     query, plan, guarantee, entry = _planned(kind)
     issued = [lean.check(plan, lean_root=LEAN, require="exact")]
     if entry is not None:
-        issued.append(entry(plan, lean_root=LEAN))
+        issued.append(lean.check(plan, lean_root=LEAN, require=guarantee))
     if guarantee is lean.Guarantee.BOUND:
         issued.append(lean.plan(query, lean_root=LEAN))
     for checked in issued:
@@ -329,25 +332,27 @@ def test_earlier_entry_points_delegate_with_their_guarantees(kind, accepted, mon
     query, plan, guarantee, entry = _planned(kind)
     requests = []
 
-    def observe(plan, **options):
-        requests.append(options["require"])
-        return lean.check(plan, **options)
+    admit = _dispatch.admit
 
-    monkeypatch.setattr(_compat, "check", observe)
+    def observe(checker, outputs, required):
+        requests.append(required)
+        admit(checker, outputs, required)
+
+    monkeypatch.setattr(_dispatch, "admit", observe)
     with warnings.catch_warnings():
         warnings.simplefilter("error")
-        checked = entry(plan, lean_root=LEAN)
-        unified = lean.check(plan, lean_root=LEAN, require=guarantee)
+        checked = lean.check(plan, lean_root=LEAN, require=guarantee)
         results = checked.results(query)
-    assert requests == [guarantee] and type(checked) is entry
+    assert isinstance(checked, _dispatch.Issued)
+    assert requests == [guarantee] and type(checked._execution) is entry
+    unified = lean.check(plan, lean_root=LEAN, require=guarantee.value)
     assert isinstance(checked, lean.Checked)
     assert set(checked.guarantees) == {guarantee}
     # The same program, proof and binding, so saved evidence moves between them.
     assert (checked.source, checked.fingerprint) == (unified.source, unified.fingerprint)
     unified.save_evidence(tmp_path / "evidence.json")
-    entry(plan, lean_root=LEAN, evidence=tmp_path / "evidence.json")
-    # Actions always returned a tuple. The others follow the query.
-    assert isinstance(results, tuple) == (kind == "actions" or isinstance(query, tuple))
+    lean.check(plan, lean_root=LEAN, require=guarantee, evidence=tmp_path / "evidence.json")
+    assert isinstance(results, tuple) == isinstance(query, tuple)
     for x, y in zip(
         results if isinstance(results, tuple) else (results,),
         unified.run(query).results,
@@ -360,12 +365,16 @@ def test_earlier_entry_points_never_switch_to_another_checker(unreachable):
     plans = {name: _planned(name)[1] for name in KINDS}
     for name in DEDICATED:
         entry = KINDS[name][3]
+        assert entry is not None
         for other, plan in plans.items():
-            # CheckedPlan has always covered the single diagonal solve as well.
+            # The general diagonal checker covers a single solve as well.
             if other == name or (name, other) == ("diagonal pair", "diagonal"):
                 continue
             with pytest.raises(Unsupported) as refusal:
-                entry(plan, lean_root=LEAN)
+                if name == "diagonal":
+                    solve_slots(plan._layout)
+                else:
+                    entry._admits(plan._layout, _checked.selected_outputs(plan._layout, None))
             assert "No checker covers" not in str(refusal.value)
             assert "require=" not in str(refusal.value)
 

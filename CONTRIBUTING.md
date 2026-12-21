@@ -300,8 +300,10 @@ Write for people: short sentences, plain names, and no claim that something work
 
 ## Roadmap
 
-- Plan certificates for more queries, such as log determinants and inverses, and for
-  more kernels, so that fewer plans have gaps.
+- In v0.5.0, add checked queries through `lean.check` and `lean.plan`. Keep the
+  checker internal and test both the supported guarantee and its refusal cases.
+- In v0.6.0, retire the offline coverage and gap audit in `lean.prove`
+  ([#138](https://github.com/nkiyohara/structax/issues/138)).
 - A proved translation from operators to Lean matrices, in place of the trusted one.
 - Second derivatives of a plan.
 - Nested matrix-function derivatives beyond a saved unitary eigenbasis.

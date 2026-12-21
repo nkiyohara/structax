@@ -547,8 +547,7 @@ class CheckedDefiniteSolve(_CheckedExecution):
         original = tuple(x.copy() for x in inputs)
         system = _system(self._layout)
         records = run(self._program, inputs, by_name("numpy"))
-        if len(records) != len(self._program.results):
-            raise ValueError("The checked program did not return every output")
+        self._require_outputs(records)
         b = original[system.rhs.index]
         answer, bounds = publish(
             records[0],

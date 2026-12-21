@@ -92,10 +92,6 @@ class VerifiedPlan(Issued):
 
     report: VerificationReport
 
-    @property
-    def rational_entries(self) -> int:
-        return self._execution.rational_entries
-
     def __repr__(self) -> str:
         return f"VerifiedPlan\n{self.explain()}"
 

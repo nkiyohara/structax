@@ -600,14 +600,6 @@ def test_reviewed_emission_paths():
         ("_kronecker", "CheckedKroneckerSolve"),
         ("_mixed", "CheckedMixedPlan"),
         ("_checked", "_CheckedProgram"),
-        # Each entry point for one kind of query delegates to lean.check. It
-        # issues nothing itself, so it adds no call below.
-        ("_compat", "CheckedPlan"),
-        ("_compat", "CheckedDiagonalSolve"),
-        ("_compat", "CheckedActions"),
-        ("_compat", "CheckedWoodburySolve"),
-        ("_compat", "CheckedWoodburyPair"),
-        ("_compat", "CheckedBlockSolve"),
         ("_checked", "_CheckedExecution._certify", "_check"),
         ("_checked", "_CheckedProgram.__init__", "_certify"),
         # Replays one instance and returns a KernelReplay. It accepts no program.

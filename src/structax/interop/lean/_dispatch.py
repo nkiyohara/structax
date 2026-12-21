@@ -70,6 +70,11 @@ class Checked(Protocol):
         ...
 
     @property
+    def rational_entries(self) -> int:
+        """Number of entries subject to exact checks per call, zero for exact agreement alone."""
+        ...
+
+    @property
     def source(self) -> str:
         """The Lean file that was accepted."""
         ...
@@ -124,6 +129,10 @@ class Issued(Checked):
     @property
     def bound_available(self) -> tuple[bool, ...]:
         return self._execution.bound_available
+
+    @property
+    def rational_entries(self) -> int:
+        return self._execution.rational_entries
 
     @property
     def source(self) -> str:

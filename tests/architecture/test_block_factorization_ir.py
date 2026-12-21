@@ -116,7 +116,7 @@ def _check(source):
 def test_block_solve_shares_two_factorizations(p, q, lean_library):
     a, b, c, d, rhs = _arrays(p, q)
     plan = _plan(p, q)
-    checked = lean.CheckedBlockSolve(plan, lean_root=ROOT, timeout=600)
+    checked = lean.check(plan, lean_root=ROOT, require="exact", timeout=600)
     full = np.block([[a, b], [c, d]])
     out = checked.results(_query(a, b, c, d, rhs))
     np.testing.assert_array_equal(out.status, [0, 0, 0])
@@ -129,7 +129,7 @@ def test_block_solve_shares_two_factorizations(p, q, lean_library):
     np.testing.assert_allclose(np.block([[a2, b2], [c2, d2]]) @ changed.value, rhs2, atol=1e-12)
     assert not np.allclose(changed.value, out.value)
     fresh = stx.plan(_query(a2, b2, c2, d2, rhs2), limits=LIMIT)
-    again = lean.CheckedBlockSolve(fresh, lean_root=ROOT, timeout=600)
+    again = lean.check(fresh, lean_root=ROOT, require="exact", timeout=600)
     assert again.source == checked.source and again.fingerprint == checked.fingerprint
     # A failed column keeps its own status and mask.
     rhs2[0, 1] = np.nan
@@ -214,7 +214,7 @@ def test_lean_refuses_well_typed_block_mutations(lean_library):
     ]
     for name, mutate in {"baseline": None, **LEAN_MUTATIONS}.items():
         program = plan._program if mutate is None else mutate(plan._program)
-        _checked._bindings(program, lean.CheckedBlockSolve._primitives)
+        _checked._bindings(program, _block.CheckedBlockSolve._primitives)
         source = _block._source(plan._layout, program)
         body = source.split("open Structax.IR.Block\n", 1)[1].split("theorem checked", 1)[0]
         side = "Lower" if "Lower.sound" in source else "Upper"
@@ -228,7 +228,7 @@ end Case_{name}
 """)
     _check("".join(cases))
     with pytest.raises(ProofRejected, match="check query plan"):
-        lean.CheckedBlockSolve(_alter(plan, _schur_sign(plan._program)), lean_root=ROOT)
+        lean.check(_alter(plan, _schur_sign(plan._program)), lean_root=ROOT, require="exact")
 
 
 def _swapped_factor(p):
@@ -407,7 +407,7 @@ def test_malformed_block_solve_cannot_reach_checker(fault, monkeypatch):
         "predicate_dtype": "constant",
     }.get(fault)
     with pytest.raises((Unsupported, ValueError), match=match):
-        lean.CheckedBlockSolve(_alter(plan, bad), lean_root=ROOT)
+        lean.check(_alter(plan, bad), lean_root=ROOT, require="exact")
 
 
 @pytest.mark.slow

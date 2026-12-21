@@ -173,12 +173,12 @@ def test_request_selects_the_contract(accepted):
         assert "tier IndependentlyChecked" in checked.explain()
     assert chosen.rational_entries == b.size and "Exact rational checks" in chosen.explain()
     for checked in (exact, weaker):
-        # The exact contract, its source and its evidence are those of the older entry point.
+        # Both routes select the same exact contract.
         assert checked.guarantees == (Guarantee.EXACT,)
         assert checked.run(query).bounds == (None,)
         assert "bounded" not in checked.source
     assert weaker.rational_entries == 0
-    assert lean.CheckedWoodburySolve(plan, lean_root=LEAN).source == exact.source
+    assert weaker.source == exact.source
     assert bound.fingerprint != exact.fingerprint
     np.testing.assert_array_equal(
         bound.run(query).results[0].value, exact.run(query).results[0].value
@@ -522,6 +522,38 @@ def test_lean_accepts_the_bound_of_the_selected_program(transposed, lean_library
     checked = lean.plan(query, lean_root=LEAN, limits=LIMIT)
     assert checked.guarantees == (Guarantee.BOUND,)
     assert checked.run(query).bound_established == ((True,) * 3,)
+
+
+@pytest.mark.slow
+@pytest.mark.parametrize("claim", ["agreement", "backward"])
+def test_gram_requires_both_theorems(lean_library, monkeypatch, claim):
+    plan = stx.plan(_query(*_arrays()), limits=LIMIT)
+    if claim == "agreement":
+        emit = _gram._source
+
+        def conditional(*args, **kwargs):
+            source = emit(*args, **kwargs)
+            return source.replace("theorem checked ", "theorem checked (_extra : False) ")
+
+        monkeypatch.setattr(_gram, "_source", conditional)
+    else:
+        bounded = _gram._bounded
+
+        def forward_only(layout):
+            theorem, required = bounded(layout)
+            # Keep uniqueness and the forward enclosure. Drop just the backward claim.
+            original = theorem.replace("theorem bounded ", "theorem fullBound ")
+            forward, _ = required.split("    (0 <")
+            weaker = forward.replace("example ", "theorem bounded ")
+            weaker += """    True := by
+  have h := fullBound ρ j y e
+  exact ⟨h.1, h.2.1, trivial⟩
+"""
+            return original + weaker, required
+
+        monkeypatch.setattr(_gram, "_bounded", forward_only)
+    with pytest.raises(ProofRejected, match="False" if claim == "agreement" else "True"):
+        lean.check(plan, lean_root=LEAN)
 
 
 @pytest.mark.slow

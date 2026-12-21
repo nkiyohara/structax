@@ -383,15 +383,19 @@ def test_guarantee_reporting(monkeypatch):
         diagonal, actions, update, pair, *_ = script["cases"]()
         plan = stx.plan(diagonal.query)
         selected = lean.plan(diagonal.query, outputs=[1], lean_root=script["LEAN"])
-        single = lean.CheckedDiagonalSolve(stx.plan(diagonal.query[0]), lean_root=script["LEAN"])
-        checked = lean.CheckedPlan(plan, lean_root=script["LEAN"])
+        single = lean.check(stx.plan(diagonal.query[0]), lean_root=script["LEAN"])
+        checked = lean.check(plan, lean_root=script["LEAN"])
         for obj, roots, guarantee in [
             (selected, [1], lean.Guarantee.BOUND),
             (single, [0], lean.Guarantee.BOUND),
             (checked, [0, 1], lean.Guarantee.BOUND),
             *(
                 (
-                    c.checker(stx.plan(c.query, limits=c.limits), lean_root=script["LEAN"]),
+                    lean.check(
+                        stx.plan(c.query, limits=c.limits),
+                        lean_root=script["LEAN"],
+                        require="exact",
+                    ),
                     list(range(len(c.outputs))),
                     lean.Guarantee.EXACT,
                 )
@@ -407,6 +411,6 @@ def test_guarantee_reporting(monkeypatch):
                     "Not covered: floating-point rounding inside the computation; derivatives"
                 )
                 assert disclaimer in report
-        monkeypatch.setattr(lean.CheckedPlan, "guarantees", (lean.Guarantee.EXACT,) * 2)
+        monkeypatch.setattr(type(checked), "guarantees", (lean.Guarantee.EXACT,) * 2)
         with pytest.raises(ValueError, match="Guarantee mismatch"):
             list(script["execute"](checked, diagonal))

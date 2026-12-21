@@ -297,6 +297,13 @@ theorem checked {{K : Type}} [RCLike K] (ρ : Env (Val K) inputs)
     )
 
 
+_SOLVE_AGREEMENT = """
+example {K : Type} [RCLike K] (ρ : Env (Val K) inputs) (w : PivotedSolve _ _ K)
+    (t : Tests) (j : Fin _) (h : t.code = 0 → Premises query program ρ w j) :
+    Woodbury.Agrees query program ρ w t j := checked ρ w t j h
+"""
+
+
 class CheckedWoodburySolve(_CheckedExecution):
     """Prove the two SSA regions around one pivoted low-rank solve.
 
@@ -331,12 +338,7 @@ class CheckedWoodburySolve(_CheckedExecution):
     ):
         deadline = self._freeze(layout, program, outputs, timeout)
         source = _source(self._layout, self._program)
-        required = """
-example {K : Type} [RCLike K] (ρ : Env (Val K) inputs) (w : PivotedSolve _ _ K)
-    (t : Tests) (j : Fin _) (h : t.code = 0 → Premises query program ρ w j) :
-    Woodbury.Agrees query program ρ w t j := checked ρ w t j h
-"""
-        self._certify(_ir_contract(source, required), lean_root, deadline, evidence)
+        self._certify(_ir_contract(source, _SOLVE_AGREEMENT), lean_root, deadline, evidence)
 
     def run(self, query: Apply, /) -> VerifiedRun:
         """Run the frozen program once. No output of this checker has a bound."""

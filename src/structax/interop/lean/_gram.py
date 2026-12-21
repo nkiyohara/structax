@@ -24,7 +24,7 @@ from ._checked import _CheckedExecution, _ir_contract
 from ._enclosures import Verdict
 from ._guarantees import Guarantee
 from ._rationals import _finite, _fractions
-from ._woodbury import _ALLOWED, _source, _system
+from ._woodbury import _ALLOWED, _SOLVE_AGREEMENT, _source, _system
 
 _CERTIFICATE = "ErrorBounds.WoodburyCertificate"
 
@@ -70,10 +70,14 @@ theorem bounded {given}
 {opened}
 example {given}
     (∃! x, Stability.op (Woodbury.coefficient query ρ) x = rhsColumn query ρ j) ∧
-    ∀ x, Stability.op (Woodbury.coefficient query ρ) x = rhsColumn query ρ j →
+    (∀ x, Stability.op (Woodbury.coefficient query ρ) x = rhsColumn query ρ j →
       e.residual.1 / (e.diagonal + e.factor * e.factor) ≤ ‖y - x‖ ∧
-      ‖y - x‖ ≤ 1 / e.coercivity * e.residual.2 :=
-  ⟨(bounded ρ j y e).1, (bounded ρ j y e).2.1⟩
+      ‖y - x‖ ≤ 1 / e.coercivity * e.residual.2) ∧
+    (0 < e.coercivity * e.answer.1 + e.rhs.1 →
+      TwoSided.backwardError (Stability.op (Woodbury.coefficient query ρ)) (rhsColumn query ρ j) y ∈
+        Set.Icc (e.residual.1 / ((e.diagonal + e.factor * e.factor) * e.answer.2 + e.rhs.2))
+          (e.residual.2 / (e.coercivity * e.answer.1 + e.rhs.1))) :=
+  bounded ρ j y e
 """
     return theorem, required
 
@@ -140,7 +144,7 @@ class CheckedGramSolve(_CheckedExecution):
         deadline = self._freeze(layout, program, outputs, timeout)
         theorem, required = _bounded(self._layout)
         source = _source(self._layout, self._program, also=(_CERTIFICATE,)) + theorem
-        contract = _ir_contract(source, required, "bounded")
+        contract = _ir_contract(source, _SOLVE_AGREEMENT + required, "bounded")
         self._certify(contract, lean_root, deadline, evidence)
 
     @property
@@ -158,8 +162,7 @@ class CheckedGramSolve(_CheckedExecution):
         d, b = original[system.diagonal.index], original[system.rhs.index]
         u = original[factor.matrix.index]
         records = run(self._program, inputs, by_name("numpy"))
-        if len(records) != len(self._program.results):
-            raise ValueError("The checked program did not return every output")
+        self._require_outputs(records)
         answer, bounds = publish(
             records[0],
             b.shape,
