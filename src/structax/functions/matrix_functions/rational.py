@@ -800,10 +800,17 @@ def rational_pullback(query, value, cotangent, *, held):
     vector = sum(others, first)
     if query.constant:
         vector = vector + query.constant.conjugate() * cotangent
+    # A column with a zero cotangent leaves the gradient of A alone even where it failed.
+    active = ~kernels.all(kernels.eq(cotangent, 0), axis=0)
 
     def scalar(a):
         pairings = [
-            kernels.real(kernels.sum(kernels.conj(response) * ask(apply(a, held[f"pole_{i}"]))))
+            kernels.real(
+                kernels.sum(
+                    kernels.conj(response)
+                    * ask(apply(a, kernels.where(active, held[f"pole_{i}"], 0)))
+                )
+            )
             for i, response in responses.items()
         ]
         return -sum(pairings[1:], pairings[0])

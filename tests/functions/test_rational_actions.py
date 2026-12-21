@@ -479,6 +479,16 @@ def test_columns_fail_independently():
     _, tangent = jax.jvp(lambda b: stx.compute(query(a, b)), (b,), (b,))
     np.testing.assert_allclose(tangent[:, 0], expected, atol=1e-13)
     assert np.isnan(tangent[:, 1]).all()
+    # A zero cotangent on the failed column keeps it out of both gradients.
+    pullback = jax.vjp(lambda a, b: stx.compute(query(a, b)), a, b)[1]
+    seed = jnp.zeros((4, 2)).at[0, 0].set(1.0)
+    gradients = pullback(seed)
+    single = jax.vjp(lambda a, b: stx.compute(query(a, b)), a, b[:, :1])[1](seed[:, :1])
+    np.testing.assert_allclose(gradients[0], single[0], atol=1e-13)
+    np.testing.assert_allclose(gradients[1][:, :1], single[1], atol=1e-13)
+    assert np.isfinite(gradients[0]).all() and not np.any(gradients[1][:, 1])
+    gradients = pullback(seed.at[1, 1].set(1.0))
+    assert np.isnan(gradients[0]).all() and np.isnan(gradients[1][:, 1]).all()
 
 
 def test_interval_needs_a_hermitian_operator():
@@ -533,6 +543,7 @@ def test_derivatives_match_dense_reference(kinds, fraction, method):
         assert actual.dtype == expected.dtype and relative(actual, expected) < 1e-9
 
 
+@pytest.mark.torch
 def test_torch_gradient_matches_jax():
     torch = pytest.importorskip("torch")
     rng = np.random.default_rng(15)
