@@ -55,6 +55,13 @@ def _projected_exp(matrix):
     return f
 
 
+def _phi_one(x):
+    """Evaluate (exp(x) - 1) / x without cancellation near zero."""
+    small = kernels.abs(x) < np.finfo(x.dtype).eps ** (1 / 4)
+    ratio = (kernels.exp(x) - 1) / kernels.where(small, 1, x)
+    return kernels.where(small, 1 + x * (0.5 + x * (1 / 6 + x / 24)), ratio)
+
+
 @dataclass(frozen=True)
 class _TimedPhi:
     """The entire scalar function z ↦ φ_order(time z), with φ₀ = exp."""
@@ -83,8 +90,8 @@ class _TimedPhi:
         """Check the projected exponential independently of Krylov convergence."""
         matrix = self._augmented(h, unit)
         # A large nonnormal compression can lose the dynamics to cancellation
-        # in a single product. Large normal compressions retain the independent
-        # consistency check below, with rounding proportional to |t| ||H||.
+        # in a single product. Normality only relaxes this scale guard,
+        # never the tolerance on the independent consistency check below.
         limit = checks.relation_tolerance(matrix.shape[0], h.dtype) ** -0.5
         norm = _length(matrix)
         rounding = checks.relation_tolerance(1, h.dtype) * norm
@@ -97,10 +104,22 @@ class _TimedPhi:
         third = _projected_exp(matrix / 3)
         repeated = third @ (third @ third[:, column])
         m = h.shape[0]
-        weights = scale * direct[:m]
-        discrepancy = _length(weights - scale * repeated[:m])
-        consistent = normal & (discrepancy <= rounding * _length(weights))
-        return weights, kernels.where(consistent, 0, discrepancy), safe
+        direct, repeated = direct[:m], repeated[:m]
+        if self.order <= 1:
+            # Squaring a stiff Hermitian compression can lose the slow modes.
+            # Compare one step with three in orthonormal spectral coordinates.
+            spectral = safe & normal & checks.hermitian_pairs(h) & (norm > 8)
+            z, u = kernels.eigh(kernels.where(spectral, matrix[:m, :m], 0))
+            d = kernels.exp(z / 3)
+            if self.order:
+                whole, thirds = _phi_one(z), _phi_one(z / 3) * (1 + d + d * d) / 3
+            else:
+                whole, thirds = kernels.exp(z), d * d * d
+            direct = kernels.where(spectral, u @ (whole * u[0].conj()), direct)
+            repeated = kernels.where(spectral, u @ (thirds * u[0].conj()), repeated)
+        weights = scale * direct
+        discrepancy = _length(weights - scale * repeated)
+        return weights, discrepancy, safe
 
     def __call__(self, nodes):
         # Scalar callback for the matrix-function descriptor.

@@ -305,6 +305,29 @@ def test_normal_projection(backend, case, scale):
 
 
 @pytest.mark.parametrize("backend", ["numpy", "jax"], indirect=True)
+@pytest.mark.parametrize("dtype,scale", [(np.float32, 1e4), (np.float32, 2e5), (np.float64, 4e13)])
+def test_large_skew_phase_error(backend, dtype, scale):
+    # A full normal projection still has to resolve the phase of the rotation.
+    a = backend.array(np.array([[0, scale], [-scale, 0]], dtype=dtype))
+    b = backend.array(np.array([1, 0], dtype=dtype))
+
+    def query(x, y):
+        return exp_action(stx.dense(x), y, times=(1.0,), steps=2)[0]
+
+    result = stx.results(query(a, b), limits=LIMITS)
+    assert result.status == stx.Status.NOT_CONVERGED
+    assert result.diagnostics.error_indicator > 0
+    assert np.isnan(to_host_array(result.value)).all()
+    if backend.name == "jax":
+
+        def loss(x, y):
+            return stx.compute(query(x, y), limits=LIMITS).sum()
+
+        for gradient in jax.jit(jax.grad(loss, argnums=(0, 1)))(a, b):
+            assert np.isnan(gradient).all()
+
+
+@pytest.mark.parametrize("backend", ["numpy", "jax"], indirect=True)
 @pytest.mark.parametrize("dtype,scale", [(np.float32, 100), (np.float64, 1e3), (np.float64, 1e6)])
 def test_stiff_breakdown(backend, dtype, scale):
     diagonal = np.repeat([-scale, -1.0, 0.0], 10).astype(dtype)
