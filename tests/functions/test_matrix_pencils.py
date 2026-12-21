@@ -91,12 +91,12 @@ def test_homogeneous_query_validation():
         with pytest.raises(ValueError, match="same square shape"):
             query(a, metric=b, homogeneous=True)
         with pytest.raises(TypeError):
-            query(a, metric=np.eye(3), homogeneous=True)
+            query(a, metric=np.eye(3), homogeneous=True)  # type: ignore[arg-type]
     with pytest.raises(TypeError, match="second matrix"):
         stx.generalized_schur(a)
     with pytest.raises(TypeError, match="second matrix"):
         stx.generalized_schur(a, a, metric=a)
-    assert stx.generalized_schur(a, metric=a).operator.b is a
+    assert stx.generalized_schur(a, metric=a).operator.b is a  # type: ignore[attr-defined]
 
 
 @pytest.mark.parametrize("hermitian", [False, True])
@@ -109,9 +109,9 @@ def test_metric_eigenvalues_match_eigenpairs(backend, hermitian):
     arr = backend.array
     a = stx.dense(arr(k), *((stx.hermitian,) if hermitian else ()))
     metric = stx.dense(arr(m), stx.positive_definite)
-    for k in (None, 2):
-        values = stx.compute(stx.eigvals(a, metric=metric, k=k), errors="raise")
-        pairs, _ = stx.compute(stx.eigenpairs(a, metric=metric, k=k), errors="raise")
+    for count in (None, 2):
+        values = stx.compute(stx.eigvals(a, metric=metric, k=count), errors="raise")
+        pairs, _ = stx.compute(stx.eigenpairs(a, metric=metric, k=count), errors="raise")
         np.testing.assert_array_equal(np.asarray(values), np.asarray(pairs))
     reference = linalg.eigvals(k, m)
     full = np.asarray(stx.compute(stx.eigvals(a, metric=metric)))
