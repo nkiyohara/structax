@@ -773,7 +773,7 @@ diagnostics instead of the bare array; see
 
 For several times, import `exp_action` from `structax.functions.matrix_functions`.
 Both `exp_action(A, b, times=ts, steps=m)` and `stx.phi_action(A, b, k, times=ts, steps=m)`
-return a tuple of queries in time order, one per time with its own status.
+return a tuple of queries in the order of `ts`, one per time with its own status.
 Plan the tuples together to share an Arnoldi basis for the same inputs and step count.
 
 ## Queries

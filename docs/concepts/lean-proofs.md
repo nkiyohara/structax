@@ -1,8 +1,7 @@
 # Lean proofs
 
-At `d908de4d`, `structax.__all__` lists 218 names and
-`structax.interop.lean.__all__` lists 36. Of the 1070 default rules, seven propose
-preconditioners using numerical heuristics. The other 1063 cite [Lean 4](https://lean-lang.org) theorems.
+Of the 1070 default rules, seven propose preconditioners using numerical heuristics.
+The other 1063 cite [Lean 4](https://lean-lang.org) theorems.
 Of these, 1055 cite one of the 843 theorems in the Structax library under `lean/`, and
 8 cite a lemma of Mathlib directly. The library is built on Mathlib and covers real and
 complex matrices. It contains no `sorry` or `admit` and declares no axioms of its own,
