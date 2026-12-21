@@ -80,7 +80,9 @@ def _scale_by_powers_jvp(primals, tangents):
     cotangent stays zero for every n. The barrier keeps XLA from multiplying the factors
     together first, which can overflow to infinity and give 0 · ∞. An exponent within
     the normal range takes one exact factor. Three factors move any finite number past
-    the whole range, as ldexp does.
+    the whole range, as ldexp does. The parts of a complex tangent scale apart: JAX 0.10
+    multiplies it by a real factor as by a complex one, which gives ∞ · 0 in the
+    imaginary part once the real part overflows.
     """
     flat, powers = primals
     change = tangents[0]
@@ -93,13 +95,27 @@ def _scale_by_powers_jvp(primals, tangents):
         biased = (part.astype(bits) + (info.maxexp - 1)) << info.nmant
         factors.append(jax.lax.bitcast_convert_type(biased, real))
         powers = powers - part
+    parts = (change.real, change.imag) if change.dtype.kind == "c" else (change,)
     for factor in jax.lax.optimization_barrier(factors):
-        change = change * factor
+        parts = tuple(x * factor for x in parts)
+    change = jax.lax.complex(*parts) if len(parts) == 2 else parts[0]
     return _scale_by_powers(*primals), change
 
 
+def _exponents(exponent):
+    """Signed 32-bit exponents. Those beyond ±2¹² move every finite number past the range
+    of its dtype, so they saturate there, in their own dtype, without wrapping."""
+    exponent = jnp.asarray(exponent)
+    info, bound = jnp.iinfo(exponent.dtype), 1 << 12
+    if info.max > bound:
+        exponent = jnp.minimum(exponent, bound)
+    if info.min < -bound:
+        exponent = jnp.maximum(exponent, -bound)
+    return exponent.astype(jnp.int32)
+
+
 def _ldexp(x, exponent):
-    x, exponent = jnp.broadcast_arrays(x, exponent)
+    x, exponent = jnp.broadcast_arrays(x, _exponents(exponent))
     return _scale_by_powers(x.reshape(-1), exponent.reshape(-1)).reshape(x.shape)
 
 

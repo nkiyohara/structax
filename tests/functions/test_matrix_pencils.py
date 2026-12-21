@@ -376,6 +376,88 @@ def test_small_coordinates_survive_a_large_entry(backend, dtype, verify):
     np.testing.assert_allclose(np.sort(np.abs(np.diag(np.asarray(s)))), [small, big], rtol=1e-6)
 
 
+@pytest.mark.parametrize("corner", [0.0, 1.0])
+@pytest.mark.parametrize("verify", [False, True])
+@pytest.mark.parametrize("dtype", [np.float32, np.float64, np.complex64, np.complex128])
+def test_scaling_makes_no_subnormal_entry(backend, dtype, verify, corner):
+    # LAPACK keeps 1 / H normal for these H, but a move of H further down makes it
+    # subnormal, which LAPACK flushes to zero.
+    big = 2.0 ** (82 if np.finfo(dtype).dtype == np.float32 else 740)
+    small = 1 / big
+
+    def answer(query):
+        result = stx.results(query, verify_residuals=verify)
+        assert int(result.status) == OK
+        return result.value
+
+    eye = stx.dense(backend.array(np.eye(2, dtype=dtype)))
+    upper = stx.dense(backend.array(np.array([[big, corner], [0, small]], dtype)))
+    _, t, _, _ = answer(stx.generalized_schur(eye, metric=upper))
+    np.testing.assert_allclose(np.sort(np.abs(np.diag(np.asarray(t)))), [small, big], rtol=1e-6)
+    pairs, _ = answer(stx.eigenpairs(eye, metric=upper, homogeneous=True))
+    alpha, beta = np.abs(np.asarray(pairs))
+    order = np.argsort(beta)
+    np.testing.assert_allclose(alpha[order], [1, 1], rtol=1e-6)
+    np.testing.assert_allclose(beta[order], [small, big], rtol=1e-6)
+
+
+@pytest.mark.parametrize("dtype", [np.float32, np.float64, np.complex64, np.complex128])
+def test_stored_subnormal_coordinates_are_kept(backend, dtype):
+    # XLA flushes a subnormal number in a product, also with ±1, so a real pivot keeps
+    # the stored entries or flips their signs.
+    big = 2.0 ** (80 if np.finfo(dtype).dtype == np.float32 else 550)
+    tiny = np.finfo(dtype).tiny / 2
+    a, b = np.array([big, tiny], dtype), np.array([big, 1], dtype)
+    for sign in (1, -1):
+        pencil = (stx.diag(backend.array(x)) for x in (a, sign * b))
+        result = stx.results(stx.generalized_eigenpairs(*pencil))
+        assert int(result.status) == OK
+        np.testing.assert_array_equal(np.asarray(result.value[0]), np.stack([sign * a, b]))
+
+
+_TINY = np.finfo(np.float64).tiny / 2
+
+# Diagonal pencils, stored as dense or not, whose pairs XLA flushes, with the pairs that
+# the other libraries give.
+_FLUSHED = {
+    # A complex pivot turns α = tiny / 2 by a product.
+    "complex pivot": (False, [1, _TINY], [1, 1j], [[1, -1j * _TINY], [1, 1]]),
+    # A negative subnormal pivot reads as zero, which has the phase one.
+    "subnormal pivot": (False, [1, 0], [1, -_TINY], [[1, 0], [1, _TINY]]),
+    # The Schur diagonal holds tiny / 2, which the scaling by the images flushes.
+    "schur diagonal": (True, [1, _TINY], [1, 1], [[1, _TINY], [1, 1]]),
+}
+
+
+@pytest.mark.parametrize("case", _FLUSHED)
+def test_flushed_coordinates_are_refused(backend, case):
+    dense, a, b, expected = _FLUSHED[case]
+
+    def member(x):
+        x = np.array(x, complex)
+        return stx.dense(backend.array(np.diag(x))) if dense else stx.diag(backend.array(x))
+
+    result = stx.results(stx.generalized_eigenpairs(member(a), member(b)))
+    if backend.name == "jax":
+        assert int(result.status) != OK
+        assert np.isnan(np.asarray(result.value[0])).all()
+    else:
+        assert int(result.status) == OK
+        np.testing.assert_allclose(
+            np.asarray(result.value[0]), np.array(expected, complex), rtol=1e-12, atol=0
+        )
+
+
+def test_schur_forms_keep_stored_subnormal_entries(backend):
+    # LAPACK only permutes a diagonal pencil, so its Schur form holds the stored entries,
+    # also where JAX runs it on a thread that flushes subnormal numbers in a product.
+    members = (np.diag(np.array(x, complex)) for x in ([1, _TINY], [1, 1]))
+    a, b = (stx.dense(backend.array(x)) for x in members)
+    result = stx.results(stx.generalized_schur(a, metric=b))
+    assert int(result.status) == OK
+    np.testing.assert_array_equal(np.diag(np.asarray(result.value[0])), [1, _TINY])
+
+
 def test_scaling_a_member_scales_its_coordinate(backend):
     rng = np.random.default_rng(7)
     a, b = (rng.normal(size=(4, 4)) for _ in range(2))
@@ -570,6 +652,126 @@ def test_failed_metric_spectra_have_nan_derivatives(case, hermitian, vectors):
             assert np.isnan(x).all() if fails else np.isfinite(x).all()
     for x in _torch_vjp(query, (a, b), bars):
         assert np.isnan(x).all() if fails else np.isfinite(x).all()
+
+
+def _differentiable_case(kind, complex_data, vectors):
+    """The query, inputs, directions and generator of one pencil with a derivative."""
+    rng = np.random.default_rng(8)
+    shape = (4, 4)
+    a, b = (_draw(rng, shape, complex_data) for _ in range(2))
+    directions = [_draw(rng, shape, complex_data) for _ in range(2)]
+    if kind == "infinite":
+        a, b = _infinite_pencil(complex_data, rng)
+    if "metric" in kind:
+        b = b @ b.conj().T + 4 * np.eye(4)
+        directions[1] = directions[1] + directions[1].conj().T
+        if kind == "hermitian metric":
+            a, directions[0] = a + a.conj().T, directions[0] + directions[0].conj().T
+        elif not complex_data:
+            a = b @ (np.diag([4.0, -3.0, 2.0, 1.0]) + np.triu(a, 1) / 2)
+
+        def query(x, y):
+            return _metric_query(x, y, vectors=vectors, hermitian=kind == "hermitian metric")
+    else:
+
+        def query(x, y):
+            return _homogeneous(x, y, vectors=vectors)
+
+    return query, (a, b), tuple(directions), rng
+
+
+@pytest.mark.parametrize("library", ["jax", "torch"])
+@pytest.mark.parametrize("vectors", [False, True])
+@pytest.mark.parametrize("complex_data", [False, True])
+@pytest.mark.parametrize("kind", ["regular", "infinite", "hermitian metric", "metric"])
+def test_gradients_pair_with_differences(kind, complex_data, vectors, library):
+    # Every library pairs its gradient with central differences, without the others.
+    if library == "torch":
+        pytest.importorskip("torch")
+    query, inputs, directions, rng = _differentiable_case(kind, complex_data, vectors)
+    expected = _difference(query, inputs, directions)
+    bars = tuple(_draw(rng, x.shape, np.iscomplexobj(x)) for x in expected)
+    paired = sum(np.vdot(w, dx).real for w, dx in zip(bars, expected, strict=True))
+    if library == "torch":
+        grads = [_torch_vjp(query, inputs, bars)]
+    else:
+        grads = []
+        for compiled in (False, True):
+            _, change = _jax_jvp(query, inputs, directions, compiled)
+            for actual, reference in zip(change, expected, strict=True):
+                np.testing.assert_allclose(actual, reference, rtol=1e-6, atol=1e-6)
+            grads.append(_jax_vjp(query, inputs, bars, compiled))
+    assert len(grads) == (1 if library == "torch" else 2)
+    for grad in grads:
+        total = sum(np.vdot(g, d).real for g, d in zip(grad, directions, strict=True))
+        np.testing.assert_allclose(total, paired, rtol=1e-6, atol=1e-6)
+
+
+def _derivative_count(library, vectors):
+    """Two gradients, or per mode one tangent for each output and two gradients."""
+    return 2 if library == "torch" else 2 * ((2 if vectors else 1) + 2)
+
+
+def _all_derivatives(library, query, inputs, directions):
+    """Every tangent and gradient of one library, with ones as the cotangents."""
+    bars = tuple(np.ones_like(x) for x in _outputs(stx.compute(query(*inputs))))
+    if library == "torch":
+        return _torch_vjp(query, inputs, bars)
+    return tuple(
+        x
+        for compiled in (False, True)
+        for x in (
+            *_jax_jvp(query, inputs, directions, compiled)[1],
+            *_jax_vjp(query, inputs, bars, compiled),
+        )
+    )
+
+
+@pytest.mark.parametrize("library", ["jax", "torch"])
+@pytest.mark.parametrize("vectors", [False, True])
+@pytest.mark.parametrize("name", _NOT_DIFFERENTIABLE)
+def test_failed_pencils_have_nan_gradients(name, vectors, library):
+    if library == "torch":
+        pytest.importorskip("torch")
+    a, b = _NOT_DIFFERENTIABLE[name]
+    n = len(a)
+
+    def query(x, y):
+        return _homogeneous(x, y, vectors=vectors)
+
+    derivatives = _all_derivatives(library, query, (a, b), (np.ones((n, n)), np.eye(n)))
+    assert len(derivatives) == _derivative_count(library, vectors)
+    for x in derivatives:
+        assert np.isnan(x).all()
+
+
+@pytest.mark.parametrize("library", ["jax", "torch"])
+@pytest.mark.parametrize("vectors", [False, True])
+@pytest.mark.parametrize("hermitian", [False, True])
+@pytest.mark.parametrize("case", ["repeated", "indefinite metric", "nan", "opposite"])
+def test_failed_metric_spectra_have_nan_gradients(case, hermitian, vectors, library):
+    if library == "torch":
+        pytest.importorskip("torch")
+    a, b = np.diag([1.0, 3.0, 5.0]), np.diag([1.0, 2.0, 4.0])
+    if case == "repeated":
+        a[0, 0] = 1.5
+    elif case == "indefinite metric":
+        b[2, 2] = -4.0
+    elif case == "nan":
+        a[0, 0] = np.nan
+    else:
+        # Magnitude ties leave a Hermitian spectrum ordered, but not a general one.
+        a[0, 0] = -1.5
+
+    def query(x, y):
+        return _metric_query(x, y, vectors=vectors, hermitian=hermitian)
+
+    directions = (np.diag([1.0, 2.0, -1.0]), np.eye(3))
+    expected = np.isfinite if case == "opposite" and hermitian else np.isnan
+    derivatives = _all_derivatives(library, query, (a, b), directions)
+    assert len(derivatives) == _derivative_count(library, vectors)
+    for x in derivatives:
+        assert expected(x).all()
 
 
 @pytest.mark.parametrize("library", ["jax", "torch"])

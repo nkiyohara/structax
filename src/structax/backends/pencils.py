@@ -21,6 +21,10 @@ def _component_max(x):
 
 
 def _ldexp(x, exponent):
+    # JAX 0.10 runs host callbacks on a thread that flushes subnormal numbers, also in a
+    # product with one, so a zero exponent leaves the entries as they are.
+    if not exponent:
+        return x
     if not np.iscomplexobj(x):
         return np.ldexp(x, exponent)
     result = np.empty_like(x)
@@ -34,22 +38,37 @@ def _balanced(x):
     return _ldexp(x, -exponent), exponent
 
 
+def _any_subnormal(parts):
+    """Whether a real array stores a subnormal number, from its bits, which a thread that
+    flushes those reads as zero in a comparison."""
+    unsigned = f"u{parts.dtype.itemsize}"
+    magnitude = parts.view(unsigned) << 1
+    normal = np.asarray(np.finfo(parts.dtype).tiny, parts.dtype).view(unsigned) << 1
+    return bool(np.any((magnitude > 0) & (magnitude < normal)))
+
+
 def _in_range(x):
     """The matrix moved by a power of two only as far as its largest entry needs.
 
     The largest real or imaginary part ends below 2^L, with L = -minexp / 2 - nmant - 2,
     just under the size 2^39 or 2^458 above which LAPACK scales a matrix by itself in
-    single or double precision. Scaling to order one would instead turn entries more
-    than 2^126 below the largest one into subnormals in single precision, which LAPACK
-    may flush. The third result tells whether a nonzero entry still vanished.
+    single or double precision, so that a matrix and its scaled copies give the same
+    result. A move down that brings the smallest nonzero part within 1 / ε of the
+    smallest normal number, or that moves a subnormal one, does not happen: LAPACK sets
+    a diagonal entry of T no larger than that number to zero. LAPACK then scales the
+    matrix as it would by itself.
     """
     info = np.finfo(x.real.dtype)
     limit = -info.minexp // 2 - info.nmant - 2
-    exponent = int(np.frexp(_component_max(x))[1])
-    shift = int(np.clip(exponent, -limit, limit)) - exponent
-    with np.errstate(under="ignore"):
-        moved = _ldexp(x, shift)
-    return moved, -shift, bool(np.any((moved == 0) & (x != 0)))
+    parts = np.abs(np.concatenate((x.real.ravel(), x.imag.ravel())))
+    nonzero = parts[parts > 0]
+    if not len(nonzero):
+        return x, 0
+    largest, smallest = (int(np.frexp(v)[1]) for v in (nonzero.max(), nonzero.min()))
+    shift = int(np.clip(largest, -limit, limit)) - largest
+    if shift < 0 and (_any_subnormal(parts) or smallest - 1 + shift < info.minexp + info.nmant + 1):
+        shift = 0
+    return _ldexp(x, shift), -shift
 
 
 def qz(a, b):
@@ -62,9 +81,7 @@ def qz(a, b):
         return _unresolved(dtype, *(a.shape,) * 4)
     if not len(a):
         return *(np.empty(a.shape, dtype=dtype) for _ in range(4)), np.int32(0)
-    (a, power_a, lost_a), (b, power_b, lost_b) = _in_range(a), _in_range(b)
-    if lost_a or lost_b:
-        return _unresolved(dtype, *(a.shape,) * 4)
+    (a, power_a), (b, power_b) = _in_range(a), _in_range(b)
     try:
         s, t, q, z = linalg.qz(a, b, output="complex", check_finite=False)
     except np.linalg.LinAlgError:

@@ -686,6 +686,63 @@ def test_binary_scaling_beyond_the_range_keeps_zero_derivatives(dtype, compiled)
         np.testing.assert_array_equal(np.asarray(gradient(entry(-4096, 0))), [0, 0])
 
 
+def _exponent_cases(exponent_dtype):
+    """Small, extreme and huge exponents that the integer dtype can hold."""
+    info = np.iinfo(exponent_dtype)
+    cases = [1, 0, -1, 4096, -4096, 2**31, 2**63, int(info.max), int(info.min)]
+    return np.array(sorted({p for p in cases if info.min <= p <= info.max}), exponent_dtype)
+
+
+_INTEGERS = [np.int8, np.int16, np.int32, np.int64, np.uint8, np.uint16, np.uint32, np.uint64]
+
+
+@pytest.mark.parametrize("exponent_dtype", _INTEGERS)
+@pytest.mark.parametrize("dtype", [np.float32, np.float64, np.complex64, np.complex128])
+@pytest.mark.parametrize("compiled", [False, True])
+def test_binary_scaling_differentiates_with_any_integer_exponent(dtype, exponent_dtype, compiled):
+    # A narrow or unsigned exponent must neither wrap nor overflow where the derivative
+    # splits it into powers of two. The derivative in x of ldexp(x, n) is 2ⁿ.
+    exponents = _exponent_cases(exponent_dtype)
+    real = np.finfo(dtype).dtype
+    with np.errstate(over="ignore", under="ignore"):
+        wide = np.ldexp(1.0, np.clip(exponents.astype(np.float64), -1100, 1100).astype(int))
+        expected = wide.astype(real)
+    # XLA may flush a subnormal power, so those are left out.
+    normal = ~((wide > 0) & (wide < np.finfo(real).tiny))
+    with jax.enable_x64(), stx.use_backend("jax"):
+        powers = jnp.asarray(exponents)
+        data = jnp.ones(powers.shape, dtype)
+
+        def scaled(x):
+            return k.ldexp(x, powers)
+
+        run = jax.jit(scaled) if compiled else scaled
+        value, change = jax.jvp(run, (data,), (jnp.ones_like(data),))
+        (gradient,) = jax.vjp(run, data)[1](jnp.ones_like(data))
+    for result in (value, change, gradient):
+        np.testing.assert_array_equal(np.asarray(result).real[normal], expected[normal])
+        np.testing.assert_array_equal(np.asarray(result).imag, 0)
+
+
+@pytest.mark.parametrize("exponent_dtype", [np.int16, np.int32, np.int64, np.uint16, np.uint32])
+@pytest.mark.parametrize("dtype", [np.float32, np.float64, np.complex64, np.complex128])
+@pytest.mark.parametrize("compiled", [False, True])
+def test_binary_scaling_beyond_the_range_with_any_integer_exponent(dtype, exponent_dtype, compiled):
+    # 0 · 2⁴⁰⁹⁶ has a zero derivative, and 1 · 2⁰ a unit one.
+    powers = np.array([4096, 0], exponent_dtype)
+
+    def scaled(x):
+        return k.ldexp(x, jnp.asarray(powers))
+
+    with jax.enable_x64(), stx.use_backend("jax"):
+        run = jax.jit(scaled) if compiled else scaled
+        data = jnp.asarray([0, 1], dtype)
+        _, change = jax.jvp(run, (data,), (jnp.asarray([0, 1], dtype),))
+        (gradient,) = jax.vjp(run, data)[1](jnp.asarray([0, 1], dtype))
+    for derivative in (change, gradient):
+        np.testing.assert_array_equal(np.asarray(derivative), [0, 1])
+
+
 @pytest.mark.parametrize("dtype", [np.complex64, np.complex128])
 def test_binary_scaling_of_a_transposed_constant_keeps_its_entries_in_place(dtype):
     data = np.arange(6).reshape(3, 2) + 1j * np.arange(6, 12).reshape(3, 2)

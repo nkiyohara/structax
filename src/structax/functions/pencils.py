@@ -207,20 +207,42 @@ def relative_sizes(alpha, beta):
     return tuple(x / _nonzero(kernels.max(x)) for x in (kernels.abs(alpha), kernels.abs(beta)))
 
 
-def _pairs(alpha, beta):
-    """Homogeneous pairs with β real and positive, or α near an infinite eigenvalue.
+def _stored_zero(x):
+    """Whether each entry is stored as zero, from its bits, where a comparison would also
+    take a subnormal number that the processor flushes."""
+    return kernels.is_zero(kernels.real(x)) & kernels.is_zero(kernels.imag(x))
 
-    Each entry keeps its own power of two, so no pair loses a small nonzero coordinate.
+
+def _keeps_nonzero(before, after):
+    """Whether every entry stored as nonzero before is still stored as nonzero after."""
+    return kernels.all(kernels.where(_stored_zero(before), True, ~_stored_zero(after)))
+
+
+def _pairs(alpha, beta):
+    """Homogeneous pairs with β real and positive, or α near an infinite eigenvalue, and
+    whether they are exact up to the phase.
+
+    Each entry keeps its own power of two, so no pair loses a small nonzero coordinate. A
+    real pivot only flips the sign of a pair, which keeps the entries as stored: XLA flushes
+    a subnormal number in a product, also with ±1, but not in a negation. Where it flushes
+    a nonzero pivot, or a nonzero coordinate, the pairs are not exact.
     """
     (a, power_a), (b, power_b) = _mantissas(alpha), _mantissas(beta)
     size_a, size_b = relative_sizes(alpha, beta)
     finite = size_b >= size_a / 2
-    phase = unit_phase(kernels.where(finite, beta, alpha))
+    pivot = kernels.where(finite, beta, alpha)
+    phase = unit_phase(pivot)
     a = kernels.where(finite, a * phase, kernels.abs(a))
     b = kernels.where(finite, kernels.abs(b), b * phase)
-    return kernels.concatenate(
+    turned = kernels.concatenate(
         (kernels.ldexp(a, power_a)[None, :], kernels.ldexp(b, power_b)[None, :])
     )
+    stored = kernels.concatenate((alpha[None, :], beta[None, :]))
+    pairs = kernels.where(
+        kernels.eq(phase, 1), stored, kernels.where(kernels.eq(phase, -1), -stored, turned)
+    )
+    readable = kernels.where(_stored_zero(pivot), True, kernels.component_abs(pivot) > 0)
+    return pairs, kernels.all(readable) & _keeps_nonzero(stored, pairs)
 
 
 def _image_pairs(alpha, beta, images, by_alpha):
@@ -382,11 +404,13 @@ def diagonal_pencil_eigenpairs(a: _Pencil):
     if not int(a.shape[0]):
         return kernels.zeros((2, 0), dtype=dtype), eye
     alpha, beta = (kernels.astype(ask(diagonal(op)), dtype=dtype) for op in (a.a, a.b))
-    pairs = _pairs(alpha, beta)
+    pairs, exact = _pairs(alpha, beta)
     # The entries are exact. The determinant ∏ (αᵢ − λ βᵢ) vanishes identically only if
     # some pair is exactly (0, 0), at any scale.
-    valid = _finite(alpha, beta, pairs) & kernels.all(
-        kernels.where(kernels.eq(alpha, 0), kernels.ne(beta, 0), True)
+    valid = (
+        exact
+        & _finite(alpha, beta, pairs)
+        & kernels.all(kernels.where(kernels.eq(alpha, 0), kernels.ne(beta, 0), True))
     )
     return guard(pairs, require(valid)), eye
 
@@ -426,15 +450,18 @@ def homogeneous_eigenpairs(a: _Pencil):
     alpha, beta = alpha * scale, beta * scale
     length = checks.column_norm(kernels.concatenate((alpha[None, :], beta[None, :])))
     residual = av * (beta / _nonzero(length)) - bv * (alpha / _nonzero(length))
-    pairs = _pairs(
+    pairs, exact = _pairs(
         *_image_pairs(
             schur_alpha, schur_beta, kernels.where(by_alpha, images[0], images[1]), by_alpha
         )
     )
+    schur = kernels.concatenate((schur_alpha[None, :], schur_beta[None, :]))
     unit = kernels.abs(checks.column_norm(v) - 1)
     n, dtype = a.shape[0], v.dtype
     valid = (
         _finite(pairs, v, av, bv)
+        & exact
+        & _keeps_nonzero(schur, pairs)
         # A singular pencil measures about ε for every n, and an ordinary one measures less
         # as n grows. So this threshold has no factor n.
         & (regular > checks.pivot_tolerance(1, dtype, c=16))
