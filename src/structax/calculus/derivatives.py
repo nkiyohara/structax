@@ -57,6 +57,7 @@ from ..operators import (
     Product,
     Pseudoinverse,
     Sum,
+    Toeplitz,
     Zero,
     diag,
     guard_operator,
@@ -652,6 +653,12 @@ def fixed_solve_operator(a, original=None):
     return replace(a, rows=((pivot, upper), (lower, last)))
 
 
+def balances_columns(varied, value):
+    """Whether −Re⟨λ, dK x⟩ for K⁻¹ pairs each column at unit scale: for a Toeplitz K, in
+    any orientation, and columns that are not empty. See `differentials.balanced_pairing`."""
+    return isinstance(varied, Toeplitz) and all(map(int, value.shape))
+
+
 @derivative(
     Apply,
     where=lambda query: not isinstance(query.operator, (AppliedFunction, NullSpace, Pseudoinverse)),
@@ -677,6 +684,10 @@ def apply_pullback(
         )
 
         def scalar(operator):
+            if balances_columns(operator.operand, value):
+                return -differentials.balanced_pairing(
+                    operator.operand, adjoint, value, partial(operator_variation, coefficient)
+                )
             product = operator_variation(coefficient, operator.operand, value)
             return -kernels.real(kernels.sum(kernels.conj(adjoint) * product))
     else:
@@ -710,6 +721,9 @@ def quadratic_form_pullback(
     if isinstance(a, Inverse):
 
         def scalar(operator):
+            if balances_columns(operator.operand, x):
+                action = partial(operator_variation, a.operand)
+                return -differentials.balanced_pairing(operator.operand, z, x, action, cotangent)
             y = operator_variation(a.operand, operator.operand, x)
             return -kernels.real(kernels.sum(weight * kernels.conj(z) * y))
     else:

@@ -518,6 +518,202 @@ def times_power(x, exponent):
     return times_real(x, kernels.ldexp(one, first), kernels.ldexp(one, exponent - first))
 
 
+def toeplitz_times_power(t: Toeplitz, exponent):
+    """The Toeplitz matrix with its stored entries multiplied by 2ᵉ, by `times_power`."""
+    row = None if t.row is None else times_power(t.row, exponent)
+    return replace(t, column=times_power(t.column, exponent), row=row)
+
+
+def part_size(x, axis=None):
+    """The largest modulus of a real or imaginary part of x, over an axis or entrywise. Unlike
+    |x| it does not overflow for a finite complex x."""
+    if x.dtype.kind == "c":
+        x = kernels.maximum(kernels.abs(kernels.real(x)), kernels.abs(kernels.imag(x)))
+    else:
+        x = kernels.abs(x)
+    return x if axis is None else kernels.max(x, axis=axis)
+
+
+def _least_part(x, axis=None):
+    """The smallest nonzero modulus of a real or imaginary part of x, over an axis or
+    entrywise, or infinity where there is none."""
+    parts = (kernels.real(x), kernels.imag(x)) if x.dtype.kind == "c" else (x,)
+    nonzero = (kernels.where(kernels.abs(p) > 0, kernels.abs(p), float("inf")) for p in parts)
+    least = -reduce(kernels.maximum, (-p for p in nonzero))
+    return least if axis is None else -kernels.max(-least, axis=axis)
+
+
+def exponent_range(x, axis=None):
+    """The top exponent e of x, with 2ᵉ ≤ size < 2ᵉ⁺¹ for its `part_size`, or 0 where that is
+    zero or not finite; the exponent of its smallest nonzero part less the least normal
+    one, or 0 where it has none; |Re| + |Im| of each entry of x times 2⁻ᵉ, below 4; and
+    whether x is not zero. NaN and infinity count as not zero."""
+    real = np.empty((), dtype=canonical_dtype(x.dtype)).real.dtype
+    size, least = part_size(x, axis), _least_part(x, axis)
+    top = kernels.frexp(kernels.where((size > 0) & kernels.isfinite(size), size, 1))[1] - 1
+    usable = kernels.isfinite(least)
+    bottom = kernels.frexp(kernels.where(usable, least, 1))[1] - 1
+    room = kernels.where(usable, bottom - np.finfo(real).minexp, 0)
+    scaled = times_power(x, -top)
+    if x.dtype.kind == "c":
+        scaled = kernels.abs(kernels.real(scaled)) + kernels.abs(kernels.imag(scaled))
+    else:
+        scaled = kernels.abs(scaled)
+    return top, room, scaled, kernels.ne(size, 0)
+
+
+def _least(a, b):
+    return -kernels.maximum(-a, -b)
+
+
+def _bound_exponent(first, second, delta):
+    """The exponent b with (1 + δ) times the product of two sizes below 2ᵇ, for sizes that
+    are 1 where they are zero or not finite."""
+    sizes = (kernels.where(kernels.isfinite(s) & (s > 0), s, 1) for s in (first, second))
+    return kernels.frexp(reduce(mul, sizes) * (1 + delta))[1]
+
+
+def pair_shifts(first, second, bound, real, growth=0, margin=0, raised=0):
+    """Exponents for two factors, each given by its top exponent and room from
+    `exponent_range`, whose products, and the sums the pullback forms of them, are below
+    2ᵇ for the bound b of the factors as they are. The first factor may come raised
+    already, by `raised` bits, which count as raised here too.
+
+    A factor whose top is below 2⁰ is raised to it, which never rounds an entry. Only what
+    the bound, raised and with `growth` bits for the transforms of an action, passes the
+    largest exponent by is lowered, and as little of it as overflow allows. A factor may
+    be lowered by what it was raised, which leaves it as it was. Without growth, by a
+    stencil or an entrywise product, that is all: a sum that cancels in part, such as
+    a² − 1.25 a², is formed at the scale of its terms, and with any factor below its own
+    scale it can flush where it is a normal number. With growth, a factor may also be
+    lowered until its smallest nonzero part is `margin` bits above the least normal
+    number. That allowance is taken first from the factor with more of it, until both
+    have the same, and the rest is split between them, never past it. Nor is the pair
+    lowered further than the product of their smallest nonzero parts, at least 2 to the
+    sum of their exponents, allows by the same rule. So a part that is a normal number
+    stays one, and so does a product of two parts, and the products are lowered at least
+    as far as they were raised, so an action overflows only where it would unscaled. The
+    bound can be far above the largest sum, so lowering past the allowance could flush a
+    normal part where nothing overflows."""
+    finfo = np.finfo(real)
+    (first_top, first_room), (second_top, second_room) = first, second
+    first_raise, second_raise = kernels.maximum(-first_top, 0), kernels.maximum(-second_top, 0)
+    excess = kernels.maximum(bound + growth + first_raise + second_raise - finfo.maxexp, 0)
+    # The rooms are exponents above the least normal one, so the product of the smallest
+    # parts has the sum of the rooms less |minexp| above it.
+    product_room = kernels.maximum(first_room + second_room + finfo.minexp - margin, 0)
+    product_room = first_raise + second_raise + product_room
+    undone = first_raise + raised
+    product_room = kernels.maximum(product_room, undone + second_raise)
+    first_room = kernels.maximum(undone, first_room + first_raise - margin)
+    second_room = kernels.maximum(second_raise, second_room + second_raise - margin)
+    if not growth:
+        first_room, second_room = undone, second_raise
+    excess = _least(excess, _least(first_room + second_room, product_room))
+    gap = first_room - second_room
+    first_lower = _least(excess, kernels.maximum(gap, 0))
+    second_lower = _least(excess, kernels.maximum(-gap, 0))
+    rest = excess - first_lower - second_lower
+    # Half the rest, rounded down. It is a small integer, exact in floating point.
+    half = kernels.astype(kernels.astype(rest, dtype=real) * 0.5, dtype=rest.dtype)
+    return (
+        first_raise - first_lower - (rest - half),
+        second_raise - second_lower - half,
+    )
+
+
+def _action_growth(varied: Toeplitz):
+    """Bits of growth over ‖λ‖₁ ‖x‖₁ in the reverse pass of the action of dT, and the bits
+    a part of λ or x needs above the least normal number to stay normal through it.
+
+    An entry of the gradient by the stencil is a sum of λᵢ x̄ⱼ over the pairs with i − j
+    equal to a lag or its negative. The pairs are distinct, so it and its partial sums are
+    at most ‖λ‖₁ ‖x‖₁. A circulant embedding of order m = 2n transforms λ and x, each to at
+    most its 1-norm, multiplies them and transforms again, at most m ‖λ‖₁ ‖x‖₁ before a
+    division by m; two more bits allow for the complex product and the algorithm of the
+    transform. The division by m, at most 2ᵒ for o = ⌈log₂ m⌉, needs o + 1 bits."""
+    if varied.acts_by_stencil:
+        return 0, 0
+    order = (2 * int(varied.n) - 1).bit_length()
+    return order + 2, order + 1
+
+
+def balanced_pairing(varied: Toeplitz, adjoint, value, action, weight=None):
+    """Re Σ conj(λ) ⊙ (dT x) over the columns of λ and x, for a Toeplitz dT. With a
+    weight w, one entry for each column, λ is w z for the columns z of `adjoint`.
+
+    The gradient with respect to dT adds products of λ and x. For a solve with T of size t,
+    both have the size 1/t, so in float32 at t = 1e18 those products and the sums of the
+    transposed action underflow, though the gradient, of size 1/t², does not. Each column
+    of λ and of x is multiplied by a power of two by `pair_shifts`, which raises a small
+    column, and lowers the pair only as far as ‖λ‖₁ ‖x‖₁ and the growth of the transposed
+    action would overflow, taking that from the factor whose smallest parts have the most
+    room. The 1-norms are measured at the scale of the largest part of each column, so they
+    do not overflow and a sparse column counts once. The column pairs with its own copy of
+    dT times 2⁻ˢ for its total shift s, so the pairing is unchanged and only the scale of
+    its sums is. The exponents are integers, and `times_power` applies each as two
+    representable factors one after the other, so no product of scales over- or underflows.
+
+    The copies share dT times 2⁻ʳ, where r is the least total shift of a column less the
+    bits of the number c of columns, or zero if that is negative, and each takes 2ʳ⁻ˢ on
+    its own. So the reverse pass adds columns at 2ʳ times the size of the gradient, which is
+    never below it: an entry of the gradient that is a normal number is one while the
+    columns are added, also where one column cancels another. Where r is above zero, each
+    column is lowered by more than log₂ c bits, so their sum does not overflow either. A
+    column where λ or x is zero adds nothing, and takes no shift of its own, and the shifts
+    of a column do not depend on the others.
+
+    A weight and z are shifted by the same rule before they multiply, with the largest
+    entry of z in place of its 1-norm, and the larger of the parts of a complex number
+    gives its top, so neither overflows for finite entries."""
+    real = np.empty((), dtype=canonical_dtype(varied.dtype)).real.dtype
+    count = int(value.shape[1]) if len(value.shape) == 2 else 1
+    # Rounding of the 1-norms and of the sums the pullback forms of λ and x.
+    delta = (8 * int(varied.n) + 16) * float(np.finfo(real).eps)
+    lam_top, lam_room, lam_sizes, lam_active = exponent_range(adjoint, 0)
+    lam, lam_shift = adjoint, 0
+    if weight is not None:
+        weight_top, weight_room, weight_size, _ = exponent_range(weight)
+        bound = _bound_exponent(weight_size, kernels.max(lam_sizes, axis=0), delta)
+        weight_shift, lam_shift = pair_shifts(
+            (weight_top, weight_room), (lam_top, lam_room), bound + weight_top + lam_top, real
+        )
+        lam = times_power(weight, weight_shift) * times_power(adjoint, lam_shift)
+        lam_shift = weight_shift + lam_shift
+        lam_top, lam_room, lam_sizes, lam_active = exponent_range(lam, 0)
+    x_top, x_room, x_sizes, x_active = exponent_range(value, 0)
+    bound = _bound_exponent(kernels.sum(lam_sizes, axis=0), kernels.sum(x_sizes, axis=0), delta)
+    growth, margin = _action_growth(varied)
+    # λ = w z is lowered back at most to its own scale, which stage one may have raised.
+    shifts = pair_shifts(
+        (lam_top, lam_room),
+        (x_top, x_room),
+        bound + lam_top + x_top,
+        real,
+        growth,
+        margin,
+        raised=kernels.maximum(lam_shift, 0) if weight is not None else 0,
+    )
+    lam, x = times_power(lam, shifts[0]), times_power(value, shifts[1])
+    active = lam_active & x_active
+    total = lam_shift + shifts[0] + shifts[1]
+    absent = 2**24
+    least = -kernels.max(kernels.where(active, -total, -absent))
+    common = kernels.maximum(least - count.bit_length(), 0)
+    common = kernels.where(kernels.eq(least, absent), 0, common)
+    relative = kernels.where(active, common - total, 0)
+    shared = toeplitz_times_power(varied, -common)
+
+    def pairing(lam, x, relative):
+        product = action(toeplitz_times_power(shared, relative), x)
+        return kernels.real(kernels.sum(kernels.conj(lam) * product))
+
+    if count == 1:
+        return pairing(lam, x, relative)
+    columns = kernels.transpose(lam), kernels.transpose(x), relative
+    return kernels.sum(kernels.map(pairing, columns, count=count))
+
+
 def unit_copies(varied: Toeplitz, size, powers):
     """p dT/s² for the size s of T and the power of two p below it, once for each group of a
     cotangent, with the factor 2⁻ᵉ that undoes the factor 2ᵉ of its group. Each part of the
@@ -537,16 +733,12 @@ def unit_copies(varied: Toeplitz, size, powers):
     power, ratio = power_below(size), power_below(size) / size
     below, above = kernels.where(power < 1, power, 1), kernels.where(power > 1, power, 1)
 
-    def times(t, exponent):
-        row = None if t.row is None else times_power(t.row, exponent)
-        return replace(t, column=times_power(t.column, exponent), row=row)
-
     def copies(exponents):
         shared, held = scaled_toeplitz(varied, ratio * ratio / below), 0
         for exponent in exponents:
             lowered = kernels.where(exponent < 0, exponent, 0)
-            shared, held = times(shared, held - lowered), lowered
-            yield scaled_toeplitz(times(shared, lowered - exponent), 1 / above)
+            shared, held = toeplitz_times_power(shared, held - lowered), lowered
+            yield scaled_toeplitz(toeplitz_times_power(shared, lowered - exponent), 1 / above)
 
     return tuple(copy for exponents in powers for copy in copies(exponents))
 
