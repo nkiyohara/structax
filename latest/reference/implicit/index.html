@@ -12,7 +12,7 @@
       
       
       
-        <link rel="canonical" href="https://nkiyohara.github.io/structax/0.4/reference/implicit/">
+        <link rel="canonical" href="https://nkiyohara.github.io/structax/0.5/reference/implicit/">
       
       
       
@@ -3298,7 +3298,12 @@ these real coordinates. Returned values retain the original shapes/dtypes.</p>
 one state at a time. Arguments are shared unless <code>in_axes=0</code> maps every
 argument, or a tuple of None/0 selects mapped arguments. Mapped argument
 leaves share the state batch shape. Status and diagnostics have that shape.
-JAX maps solves with vmap; PyTorch executes the batch sequentially.</p>
+JAX maps solves with vmap. Eager PyTorch ndims batches execute sequentially.
+Native torch.func.vmap and torch.compile use masked dense iterations for
+float32 or float64 tensor states of 1–256 coordinates with default direct
+solvers and pure tensor callbacks. For compiled batches, use ndims and
+in_axes. Compiled reverse mode uses autograd.grad. Apply torch.func
+transforms to the eager function.</p>
 <p>Success requires a finite state and residual norm &lt;= <code>atol</code>. Failures
 return NaN values and first derivatives with the failure status. Derivatives
 with respect to <code>args</code> use the implicit equation at the returned point;

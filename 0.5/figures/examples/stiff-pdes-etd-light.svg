@@ -1,0 +1,80 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 760 360" width="760" height="360" role="img" font-family="system-ui, -apple-system, Segoe UI, sans-serif" aria-label="Advection–diffusion–reaction to t = 0.4: error against step size">
+<style>
+  .surface { fill: #ffffff; stroke: #e3e3e3; }
+  .title { fill: #191919; font-weight: 600; font-size: 15px; }
+  .subtitle, .tick { fill: #666666; font-size: 12px; }
+  .axis-label { fill: #666666; font-size: 12px; }
+  .legend { fill: #191919; font-size: 12px; }
+  .legend-box { fill: #ffffff; fill-opacity: 0.85; stroke: #e3e3e3; }
+  .grid { stroke: #ececec; stroke-width: 1; }
+  .frame { stroke: #c4c4c4; stroke-width: 1; fill: none; }
+  .ref { stroke: #666666; stroke-width: 1; stroke-dasharray: 4 3; fill: none; }
+  .line { fill: none; stroke-width: 2; stroke-linejoin: round; stroke-linecap: round; }
+  .thin { stroke-width: 1.2; }
+  .dashed { stroke-dasharray: 6 4; }
+  .band { stroke: none; fill-opacity: 0.18; }
+  .dot { stroke: #ffffff; stroke-width: 1.5; }
+  .s-blue { stroke: #257de0; } .f-blue { fill: #257de0; }
+  .s-orange { stroke: #f47230; } .f-orange { fill: #f47230; }
+  .s-green { stroke: #0f9d58; } .f-green { fill: #0f9d58; }
+  .s-violet { stroke: #7c3aed; } .f-violet { fill: #7c3aed; }
+  .s-fg { stroke: #191919; } .f-fg { fill: #191919; }
+  .s-muted { stroke: #666666; } .f-muted { fill: #666666; }
+</style>
+<rect class="surface" x="0.5" y="0.5" width="759" height="359" rx="8"/>
+<text class="title" x="24" y="32">Advection–diffusion–reaction to t = 0.4: error against step size</text>
+<text class="subtitle" x="24" y="52">r = 10, ν = 0.005, b = (1.0, 0.5); explicit Euler is stable only for τ &lt; 0.024</text>
+<line class="grid" x1="72.0" x2="740.0" y1="308.0" y2="308.0"/>
+<text class="tick" x="64.0" y="312.0" text-anchor="end">10⁻⁴</text>
+<line class="grid" x1="72.0" x2="740.0" y1="257.3" y2="257.3"/>
+<text class="tick" x="64.0" y="261.3" text-anchor="end">10⁻²</text>
+<line class="grid" x1="72.0" x2="740.0" y1="206.7" y2="206.7"/>
+<text class="tick" x="64.0" y="210.7" text-anchor="end">1</text>
+<line class="grid" x1="72.0" x2="740.0" y1="156.0" y2="156.0"/>
+<text class="tick" x="64.0" y="160.0" text-anchor="end">10²</text>
+<line class="grid" x1="72.0" x2="740.0" y1="105.3" y2="105.3"/>
+<text class="tick" x="64.0" y="109.3" text-anchor="end">10⁴</text>
+<line class="grid" x1="72.0" x2="72.0" y1="80.0" y2="308.0"/>
+<text class="tick" x="72.0" y="326.0" text-anchor="middle">10⁻³</text>
+<line class="grid" x1="406.0" x2="406.0" y1="80.0" y2="308.0"/>
+<text class="tick" x="406.0" y="326.0" text-anchor="middle">10⁻²</text>
+<line class="grid" x1="740.0" x2="740.0" y1="80.0" y2="308.0"/>
+<text class="tick" x="740.0" y="326.0" text-anchor="middle">10⁻¹</text>
+<rect class="frame" x="72.0" y="80.0" width="668.0" height="228.0"/>
+<text class="axis-label" x="406.0" y="346.0" text-anchor="middle">step size τ</text>
+<text class="axis-label" x="22.0" y="194.0" text-anchor="middle" transform="rotate(-90 22.0 194.0)">relative error at t = 0.4</text>
+<clipPath id="stiff-pdes-etd-clip-0"><rect x="72.0" y="80.0" width="668.0" height="228.0"/></clipPath>
+<g clip-path="url(#stiff-pdes-etd-clip-0)">
+<polyline class="line s-muted" points="740.0,181.9 639.5,192.1 538.9,218.8 438.4,227.8 337.8,236.2 237.3,244.2"/>
+<circle class="dot f-muted" cx="740.0" cy="181.9" r="3.5"/>
+<circle class="dot f-muted" cx="639.5" cy="192.1" r="3.5"/>
+<circle class="dot f-muted" cx="538.9" cy="218.8" r="3.5"/>
+<circle class="dot f-muted" cx="438.4" cy="227.8" r="3.5"/>
+<circle class="dot f-muted" cx="337.8" cy="236.2" r="3.5"/>
+<circle class="dot f-muted" cx="237.3" cy="244.2" r="3.5"/>
+<polyline class="line s-orange" points="740.0,218.4 639.5,224.1 538.9,230.8 438.4,237.9 337.8,245.3 237.3,252.8"/>
+<circle class="dot f-orange" cx="740.0" cy="218.4" r="3.5"/>
+<circle class="dot f-orange" cx="639.5" cy="224.1" r="3.5"/>
+<circle class="dot f-orange" cx="538.9" cy="230.8" r="3.5"/>
+<circle class="dot f-orange" cx="438.4" cy="237.9" r="3.5"/>
+<circle class="dot f-orange" cx="337.8" cy="245.3" r="3.5"/>
+<circle class="dot f-orange" cx="237.3" cy="252.8" r="3.5"/>
+<polyline class="line s-blue" points="740.0,221.5 639.5,232.2 538.9,245.1 438.4,259.3 337.8,274.0 237.3,289.1"/>
+<circle class="dot f-blue" cx="740.0" cy="221.5" r="3.5"/>
+<circle class="dot f-blue" cx="639.5" cy="232.2" r="3.5"/>
+<circle class="dot f-blue" cx="538.9" cy="245.1" r="3.5"/>
+<circle class="dot f-blue" cx="438.4" cy="259.3" r="3.5"/>
+<circle class="dot f-blue" cx="337.8" cy="274.0" r="3.5"/>
+<circle class="dot f-blue" cx="237.3" cy="289.1" r="3.5"/>
+<line class="ref" x1="534.5" x2="534.5" y1="80.0" y2="308.0"/>
+</g>
+<rect class="legend-box" x="571.0" y="86.0" width="163.0" height="76.0" rx="4"/>
+<text class="legend" x="605.0" y="102.0">explicit Euler</text>
+<line class="line s-muted" x1="579.0" x2="597.0" y1="98.0" y2="98.0"/>
+<text class="legend" x="605.0" y="119.0">ETD1 (φ₀, φ₁)</text>
+<line class="line s-orange" x1="579.0" x2="597.0" y1="115.0" y2="115.0"/>
+<text class="legend" x="605.0" y="136.0">ETD2 (φ₀, φ₁, φ₂)</text>
+<line class="line s-blue" x1="579.0" x2="597.0" y1="132.0" y2="132.0"/>
+<text class="legend" x="605.0" y="153.0">2 / ρ(A)</text>
+<line class="ref" x1="579.0" x2="597.0" y1="149.0" y2="149.0"/>
+</svg>

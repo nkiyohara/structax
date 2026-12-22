@@ -12,7 +12,7 @@
       
       
       
-        <link rel="canonical" href="https://nkiyohara.github.io/structax/0.4/guide/derivatives/">
+        <link rel="canonical" href="https://nkiyohara.github.io/structax/0.5/guide/derivatives/">
       
       
       
@@ -1843,6 +1843,17 @@
 </li>
       
         <li class="md-nav__item">
+  <a href="#hessian-products-and-materialized-hessians" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        Hessian products and materialized Hessians
+      </span>
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
   <a href="#inverses-and-matrix-functions-inside-an-expression" class="md-nav__link">
     <span class="md-ellipsis">
       <span class="md-typeset">
@@ -2903,6 +2914,17 @@
 </li>
       
         <li class="md-nav__item">
+  <a href="#hessian-products-and-materialized-hessians" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        Hessian products and materialized Hessians
+      </span>
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
   <a href="#inverses-and-matrix-functions-inside-an-expression" class="md-nav__link">
     <span class="md-ellipsis">
       <span class="md-typeset">
@@ -3147,15 +3169,89 @@ derivatives, and <code>stx.compute</code> can sit inside <code>jax.jit</code>. <
 <a id="__codelineno-2-3" name="__codelineno-2-3" href="#__codelineno-2-3"></a>  quadratic_form_pullback  (K)
 <a id="__codelineno-2-4" name="__codelineno-2-4" href="#__codelineno-2-4"></a>logdet(K)
 <a id="__codelineno-2-5" name="__codelineno-2-5" href="#__codelineno-2-5"></a>  logdet_pullback  (K)
-<a id="__codelineno-2-6" name="__codelineno-2-6" href="#__codelineno-2-6"></a>Reused from the forward plan: Cholesky factor
-<a id="__codelineno-2-7" name="__codelineno-2-7" href="#__codelineno-2-7"></a>Reused tensor contractions: product
+<a id="__codelineno-2-6" name="__codelineno-2-6" href="#__codelineno-2-6"></a>Reused tensor contractions: product
 </code></pre></div>
-<p>Each query has one pullback rule, and the reverse pass runs on the Cholesky factor of
-the <span class="arithmatex">\(5 \times 5\)</span> core that the primal already computed. A weight written as a Python
-number, as in <code>2.0 * A</code>, is part of the structure; pass a weight you differentiate
-with respect to as an array.</p>
+<p>The quadratic form pullback reuses the saved product <span class="arithmatex">\(K^{-1}y\)</span>. The log determinant
+pullback solves a separate <span class="arithmatex">\(10 \times 10\)</span> bordered system to avoid cancellation at
+small diagonal entries. Both pullbacks take linear work at fixed rank.</p>
+<p>A weight written as a Python number, as in <code>2.0 * A</code>, is part of the structure.
+Pass a weight you differentiate with respect to as an array.</p>
 <p>A failed answer stays failed under differentiation. When a result is not <code>OK</code>, its
 value is NaN, and so are its tangent and its cotangent.</p>
+<h2 id="hessian-products-and-materialized-hessians">Hessian products and materialized Hessians<a class="headerlink" href="#hessian-products-and-materialized-hessians" title="Permanent link">&para;</a></h2>
+<p>For a scalar loss <code>f</code>, use <code>jax.jvp(jax.grad(f), (x,), (v,))[1]</code> for a
+Hessian-vector product (HVP) and <code>jax.hessian(f)(x)</code> for all columns.
+For instance, the positive diagonal log determinant has gradient <span class="arithmatex">\(1/d\)</span>
+and product <span class="arithmatex">\(-v/d^2\)</span>. The HVP takes linear work and storage.</p>
+<p>The mixed pullback receives the original input direction independently of
+the saved numerical factors. For a solve <span class="arithmatex">\(Ax=b\)</span> with output seed <span class="arithmatex">\(c\)</span>, it
+solves <span class="arithmatex">\(A\,dx=db-dA\,x\)</span> and <span class="arithmatex">\(A^*d\lambda=-dA^*\lambda\)</span> at fixed <span class="arithmatex">\(c\)</span>,
+where <span class="arithmatex">\(A^*\lambda=c\)</span>. A changing seed contributes its own pullback.
+The derivative of a selected inverse comes from <span class="arithmatex">\(-A^{-1}dA A^{-1}\)</span>
+on the required support. No derivative of a pivot decision is needed.</p>
+<p>Supported real examples include diagonal and dense solves, positive diagonal
+and dense log determinants (including repeated positive eigenvalues),
+Kronecker products of such factors, and a diagonal plus a thin update
+<span class="arithmatex">\(UV^T\)</span>. For a rank-<span class="arithmatex">\(r\)</span> update, the Woodbury variation keeps the <span class="arithmatex">\(r\)</span>
+smallest diagonal magnitudes in a bordered system of order at most <span class="arithmatex">\(2r\)</span>.
+This avoids cancellation from dividing by those pivots and takes linear
+work and storage at fixed rank.
+Kronecker log determinants sum the individual factor variations with their
+multiplicities. Positive scalar bands in plain orientation and positive block
+tridiagonals use saved Cholesky roots. Static sparse determinants require
+a compatible Hermitian factor and filled pattern. Methods, gauge-dependent
+spectral coordinates, precision conversions and rules without a mixed
+variation raise <code>stx.Unsupported</code>. A failed active output contributes NaNs.
+An unseeded output contributes nothing.</p>
+<p>Both planning objectives use these derivatives. Builder <code>argnums</code> and bound
+<code>wrt</code> price the joint objective only. Use <code>cost</code> or <code>explain</code> with
+<code>derivative="hvp"</code> for one scalar contraction over all differentiable
+query slots. The estimate includes a gradient, a tangent, a mixed pullback,
+a pullback of the seed change and their accumulation. Backend fusion and
+zero seeds can reduce this work. For <span class="arithmatex">\(p\)</span> stored input coordinates,
+<code>derivative="hessian"</code> charges <span class="arithmatex">\(p\)</span> batched sweeps and a separate <span class="arithmatex">\(p^2\)</span>
+output. For <code>stx.batch</code>, <span class="arithmatex">\(p\)</span> counts the original coordinates before
+broadcasting. The full output includes cross-lane blocks, even when zero.
+For example, summing three independent length-four diagonal log determinants
+gives a Hessian of shape <code>(3, 4, 3, 4)</code> with 144 entries.
+Costs exclude transformations in the caller outside the query.</p>
+<p>For vector outputs such as solves, use forward over reverse in JAX.
+Reverse over reverse raises <code>stx.Unsupported</code> for these outputs and for
+variations whose status depends on the direction, including the selected
+inverse sweep for a banded log determinant. Use <code>jax.hessian</code> for those
+Hessians. On supported scalar queries, a failed active primal gives NaNs
+under reverse over reverse as well.
+Scalar diagonal log determinants also support <code>jax.jacrev(jax.grad(f))</code>.</p>
+<table>
+<thead>
+<tr>
+<th>Interface</th>
+<th>Second-order protocol</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>JAX eager and JIT</td>
+<td>Forward over reverse, including <code>jax.hessian</code>. A single real scalar tangent with no other floating outputs also supports nested JVP.</td>
+</tr>
+<tr>
+<td>PyTorch eager, one real scalar result</td>
+<td>Call <code>torch.autograd.grad(loss, x, create_graph=True)</code>, then <code>torch.autograd.grad(gradient, x, grad_outputs=v)</code>. Use basis directions to obtain individual columns.</td>
+</tr>
+<tr>
+<td>PyTorch eager vector results, nested <code>torch.func</code>, or building a third graph as in <code>torch.autograd.functional.hvp</code></td>
+<td><code>stx.Unsupported</code> at the higher-order boundary.</td>
+</tr>
+<tr>
+<td>PyTorch <code>Plan.compile()</code></td>
+<td>Ordinary backward only. Graph-building backward and outer <code>torch.func</code> transforms raise <code>stx.Unsupported</code>. Direct external <code>torch.compile</code> capture has no higher-order contract.</td>
+</tr>
+<tr>
+<td>NumPy</td>
+<td>Symbolic cost inspection only.</td>
+</tr>
+</tbody>
+</table>
 <h2 id="inverses-and-matrix-functions-inside-an-expression">Inverses and matrix functions inside an expression<a class="headerlink" href="#inverses-and-matrix-functions-inside-an-expression" title="Permanent link">&para;</a></h2>
 <p>An inverse may sit inside a larger expression, such as <span class="arithmatex">\(A B^{-1}\)</span>. Its derivative uses
 <span class="arithmatex">\(\mathrm{d}(B^{-1}) = -B^{-1}\,\mathrm{d}B\,B^{-1}\)</span>, with the one LU factorization of
@@ -3293,8 +3389,7 @@ transposes on any direction.</p>
 <a id="__codelineno-6-32" name="__codelineno-6-32" href="#__codelineno-6-32"></a><span class="n">np</span><span class="o">.</span><span class="n">testing</span><span class="o">.</span><span class="n">assert_allclose</span><span class="p">(</span><span class="n">general_gradient</span><span class="p">,</span> <span class="n">jax</span><span class="o">.</span><span class="n">grad</span><span class="p">(</span><span class="k">lambda</span> <span class="n">s</span><span class="p">:</span> <span class="n">dense</span><span class="p">(</span><span class="n">s</span><span class="p">,</span> <span class="n">c</span><span class="p">)</span><span class="o">.</span><span class="n">sum</span><span class="p">())(</span><span class="n">s</span><span class="p">),</span> <span class="n">rtol</span><span class="o">=</span><span class="mf">1e-9</span><span class="p">)</span>
 </code></pre></div>
 <p>The derivative is planned before execution and reuses the saved eigen or Schur form.
-Only first derivatives are available; a second derivative of a plan raises
-<code>stx.Unsupported</code>.</p>
+A second derivative of this spectral action raises <code>stx.Unsupported</code>.</p>
 <p>Least-squares solutions and pseudoinverses are differentiated with the three-term
 formula of <a href="https://doi.org/10.1137/0710036">Golub and Pereyra, <em>The Differentiation of Pseudo-Inverses and Nonlinear
 Least Squares Problems Whose Variables Separate</em>, SIAM J. Numer. Anal. 1973</a>,
@@ -3313,6 +3408,11 @@ zero right-hand side, whose held subspace is empty, that loss can be large. Prim
 convergence alone does not certify that the derivative has converged: when you need
 derivatives in more directions, take more steps. The small projection may be formed
 under <code>Limits(max_dense_entries=0)</code>; <span class="arithmatex">\(A\)</span> is not formed.</p>
+<p><code>stx.rational_action</code> holds the poles and weights fixed. Its derivative is exact for that
+rational function: <span class="arithmatex">\(x_j = (A - \sigma_j I)^{-1} b\)</span> changes by
+<span class="arithmatex">\((A - \sigma_j I)^{-1} (\mathrm{d}b - \mathrm{d}A\, x_j)\)</span>, and the reverse mode solves one
+adjoint system for each pole. It says nothing about the derivative of the approximation
+error. A pole that depends on a traced value is refused.</p>
 <p><code>stx.phi_action(A, B0, ..., Bp, method=stx.TaylorExp(...))</code> differentiates through the
 block Fréchet identity</p>
 <div class="arithmatex">\[

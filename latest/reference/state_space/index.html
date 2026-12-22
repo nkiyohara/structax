@@ -12,7 +12,7 @@
       
       
       
-        <link rel="canonical" href="https://nkiyohara.github.io/structax/0.4/reference/state_space/">
+        <link rel="canonical" href="https://nkiyohara.github.io/structax/0.5/reference/state_space/">
       
       
       
@@ -3603,6 +3603,10 @@ x_0 \sim \mathcal N(m_0, P_0), \qquad
 x_{t+1} = F_t x_t + w_t,\; w_t \sim \mathcal N(0, Q_t), \qquad
 y_t = H_t x_t + v_t,\; v_t \sim \mathcal N(0, R_t).
 \]</div>
+<p>Set <code>cross_covariance=S</code> for <span class="arithmatex">\(S_t=\operatorname{Cov}(w_t,v_t)\)</span>, of shape
+<code>(d, m)</code>, <code>(T-1, d, m)</code>, or <code>(T, d, m)</code> with the first block unused.
+The Schur complement <span class="arithmatex">\(Q_t-S_t R_t^{-1} S_t^{\mathsf H}\)</span> must be positive
+semidefinite, including at masked steps. The default is independent noise.</p>
 <h2 id="summary">Summary<a class="headerlink" href="#summary" title="Permanent link">&para;</a></h2>
 <table>
 <thead>
@@ -3613,7 +3617,7 @@ y_t = H_t x_t + v_t,\; v_t \sim \mathcal N(0, R_t).
 </thead>
 <tbody>
 <tr>
-<td><a href="#structax.state_space.LinearGaussianStateSpace"><code>LinearGaussianStateSpace</code></a><code>(F, Q, H, R, m0, P0)</code></td>
+<td><a href="#structax.state_space.LinearGaussianStateSpace"><code>LinearGaussianStateSpace</code></a><code>(F, Q, H, R, m0, P0, cross_covariance=None)</code></td>
 <td>A model; invariant matrices broadcast over time</td>
 </tr>
 <tr>
@@ -3621,16 +3625,16 @@ y_t = H_t x_t + v_t,\; v_t \sim \mathcal N(0, R_t).
 <td>A model discretized exactly at the sample times by <code>van_loan_step</code></td>
 </tr>
 <tr>
-<td><a href="#structax.state_space.LinearGaussianStateSpace.filter"><code>filter</code></a><code>(y, mask=, parallel=False)</code></td>
-<td><code>FilteringState</code>: <span class="arithmatex">\(p(x_t \mid y_{1:t})\)</span> and <span class="arithmatex">\(\log p(y)\)</span></td>
+<td><a href="#structax.state_space.LinearGaussianStateSpace.filter"><code>filter</code></a><code>(y, mask=, parallel=False, return_predictions=False)</code></td>
+<td><code>FilteringState</code>: <span class="arithmatex">\(p(x_t \mid y_{0:t})\)</span>, optional predictions given <span class="arithmatex">\(y_{0:t-1}\)</span> and <span class="arithmatex">\(\log p(y)\)</span></td>
 </tr>
 <tr>
 <td><a href="#structax.state_space.LinearGaussianStateSpace.smooth"><code>smooth</code></a><code>(y, mask=)</code></td>
-<td><code>SmoothingState</code>: <span class="arithmatex">\(p(x_t \mid y_{1:T})\)</span> and lag-one covariances</td>
+<td><code>SmoothingState</code>: <span class="arithmatex">\(p(x_t \mid y_{0:T-1})\)</span> and lag-one covariances</td>
 </tr>
 <tr>
 <td><a href="#structax.state_space.LinearGaussianStateSpace.log_likelihood"><code>log_likelihood</code></a><code>(y, mask=)</code></td>
-<td><span class="arithmatex">\(\log p(y_{1:T})\)</span></td>
+<td><span class="arithmatex">\(\log p(y_{0:T-1})\)</span></td>
 </tr>
 <tr>
 <td><a href="#structax.state_space.LinearGaussianStateSpace.sample"><code>sample</code></a><code>(key, num_samples=)</code></td>
@@ -3675,8 +3679,10 @@ y_t = H_t x_t + v_t,\; v_t \sim \mathcal N(0, R_t).
 </tbody>
 </table>
 <p>A boolean mask of shape <code>(T,)</code> or <code>(T, m)</code> marks observed entries with <code>True</code>; missing
-entries, including NaNs, are marginalized. Covariances must be positive definite; no
-jitter is added. Smoothed cross covariances are <span class="arithmatex">\(\operatorname{Cov}(x_t, x_{t+1} \mid y)\)</span>.</p>
+entries, including NaNs, are marginalized. The discrete marginal noise covariances
+<span class="arithmatex">\(Q_t\)</span> and <span class="arithmatex">\(R_t\)</span> and the initial covariance <span class="arithmatex">\(P_0\)</span> must be positive definite.
+No jitter is added. A singular Schur complement permits sampling with NaN
+sample derivatives. Smoothed cross covariances are <span class="arithmatex">\(\operatorname{Cov}(x_t, x_{t+1} \mid y)\)</span>.</p>
 
 
 <div class="doc doc-object doc-module">
@@ -3775,21 +3781,30 @@ are marginalized, including when the observation noise has correlations.</p>
 <a id="__codelineno-0-9" name="__codelineno-0-9" href="#__codelineno-0-9"></a>    <span class="o">|</span> <span class="n"><span title="typing.Literal">Literal</span></span><span class="p">[</span><span class="s2">"stationary"</span><span class="p">]</span>
 <a id="__codelineno-0-10" name="__codelineno-0-10" href="#__codelineno-0-10"></a>    <span class="o">|</span> <span class="kc">None</span> <span class="o">=</span> <span class="kc">None</span><span class="p">,</span>
 <a id="__codelineno-0-11" name="__codelineno-0-11" href="#__codelineno-0-11"></a>    <span class="o">*</span><span class="p">,</span>
-<a id="__codelineno-0-12" name="__codelineno-0-12" href="#__codelineno-0-12"></a>    <span class="n">limits</span><span class="p">:</span> <span class="n"><a class="autorefs autorefs-internal" title="            Limits
+<a id="__codelineno-0-12" name="__codelineno-0-12" href="#__codelineno-0-12"></a>    <span class="n">cross_covariance</span><span class="p">:</span> <span class="n"><span title="structax.operators.Array">Array</span></span>
+<a id="__codelineno-0-13" name="__codelineno-0-13" href="#__codelineno-0-13"></a>    <span class="o">|</span> <span class="n"><a class="autorefs autorefs-internal" title="            Operator
+
+
+  
+      dataclass
+   (structax.operators.Operator)" href="../operators/#structax.Operator">Operator</a></span>
+<a id="__codelineno-0-14" name="__codelineno-0-14" href="#__codelineno-0-14"></a>    <span class="o">|</span> <span class="n"><span title="typing.Literal">Literal</span></span><span class="p">[</span><span class="mi">0</span><span class="p">]</span>
+<a id="__codelineno-0-15" name="__codelineno-0-15" href="#__codelineno-0-15"></a>    <span class="o">|</span> <span class="kc">None</span> <span class="o">=</span> <span class="kc">None</span><span class="p">,</span>
+<a id="__codelineno-0-16" name="__codelineno-0-16" href="#__codelineno-0-16"></a>    <span class="n">limits</span><span class="p">:</span> <span class="n"><a class="autorefs autorefs-internal" title="            Limits
 
 
   
       dataclass
    (structax.limits.Limits)" href="../planning/#structax.Limits">Limits</a></span> <span class="o">|</span> <span class="kc">None</span> <span class="o">=</span> <span class="kc">None</span><span class="p">,</span>
-<a id="__codelineno-0-13" name="__codelineno-0-13" href="#__codelineno-0-13"></a>    <span class="n">rules</span><span class="p">:</span> <span class="n"><a class="autorefs autorefs-internal" title="            Rules
+<a id="__codelineno-0-17" name="__codelineno-0-17" href="#__codelineno-0-17"></a>    <span class="n">rules</span><span class="p">:</span> <span class="n"><a class="autorefs autorefs-internal" title="            Rules
 
 
   
       dataclass
    (structax.rules.Rules)" href="../planning/#structax.Rules">Rules</a></span> <span class="o">|</span> <span class="kc">None</span> <span class="o">=</span> <span class="kc">None</span><span class="p">,</span>
-<a id="__codelineno-0-14" name="__codelineno-0-14" href="#__codelineno-0-14"></a>    <span class="n">errors</span><span class="p">:</span> <span class="n"><span title="typing.Literal">Literal</span></span><span class="p">[</span><span class="s2">"nan"</span><span class="p">,</span> <span class="s2">"raise"</span><span class="p">]</span> <span class="o">=</span> <span class="s2">"nan"</span><span class="p">,</span>
-<a id="__codelineno-0-15" name="__codelineno-0-15" href="#__codelineno-0-15"></a>    <span class="n">verify_residuals</span><span class="p">:</span> <span class="n"><span title="bool">bool</span></span> <span class="o">=</span> <span class="kc">True</span><span class="p">,</span>
-<a id="__codelineno-0-16" name="__codelineno-0-16" href="#__codelineno-0-16"></a><span class="p">)</span>
+<a id="__codelineno-0-18" name="__codelineno-0-18" href="#__codelineno-0-18"></a>    <span class="n">errors</span><span class="p">:</span> <span class="n"><span title="typing.Literal">Literal</span></span><span class="p">[</span><span class="s2">"nan"</span><span class="p">,</span> <span class="s2">"raise"</span><span class="p">]</span> <span class="o">=</span> <span class="s2">"nan"</span><span class="p">,</span>
+<a id="__codelineno-0-19" name="__codelineno-0-19" href="#__codelineno-0-19"></a>    <span class="n">verify_residuals</span><span class="p">:</span> <span class="n"><span title="bool">bool</span></span> <span class="o">=</span> <span class="kc">True</span><span class="p">,</span>
+<a id="__codelineno-0-20" name="__codelineno-0-20" href="#__codelineno-0-20"></a><span class="p">)</span>
 </code></pre></div>
 
     <div class="doc doc-contents first">
@@ -3946,6 +3961,28 @@ infinite-time covariance.</p>
           </tr>
           <tr class="doc-section-item">
             <td>
+                <code>cross_covariance</code>
+            </td>
+            <td>
+                  <code><span title="structax.operators.Array">Array</span> | <a class="autorefs autorefs-internal" title="            Operator
+
+
+  
+      dataclass
+   (structax.operators.Operator)" href="../operators/#structax.Operator">Operator</a> | <span title="typing.Literal">Literal</span>[0] | None</code>
+            </td>
+            <td>
+              <div class="doc-md-description">
+                <p>Cov(w[t], v[t]), shape <code>(d, m)</code> or with the transition
+time axis. For continuous models w is the discretized increment.</p>
+              </div>
+            </td>
+            <td>
+                  <code>None</code>
+            </td>
+          </tr>
+          <tr class="doc-section-item">
+            <td>
                 <code>limits</code>
             </td>
             <td>
@@ -4045,21 +4082,30 @@ infinite-time covariance.</p>
 <a id="__codelineno-0-9" name="__codelineno-0-9" href="#__codelineno-0-9"></a>    <span class="o">|</span> <span class="n"><span title="typing.Literal">Literal</span></span><span class="p">[</span><span class="s2">"stationary"</span><span class="p">]</span>
 <a id="__codelineno-0-10" name="__codelineno-0-10" href="#__codelineno-0-10"></a>    <span class="o">|</span> <span class="kc">None</span> <span class="o">=</span> <span class="kc">None</span><span class="p">,</span>
 <a id="__codelineno-0-11" name="__codelineno-0-11" href="#__codelineno-0-11"></a>    <span class="o">*</span><span class="p">,</span>
-<a id="__codelineno-0-12" name="__codelineno-0-12" href="#__codelineno-0-12"></a>    <span class="n">limits</span><span class="p">:</span> <span class="n"><a class="autorefs autorefs-internal" title="            Limits
+<a id="__codelineno-0-12" name="__codelineno-0-12" href="#__codelineno-0-12"></a>    <span class="n">cross_covariance</span><span class="p">:</span> <span class="n"><span title="structax.operators.Array">Array</span></span>
+<a id="__codelineno-0-13" name="__codelineno-0-13" href="#__codelineno-0-13"></a>    <span class="o">|</span> <span class="n"><a class="autorefs autorefs-internal" title="            Operator
+
+
+  
+      dataclass
+   (structax.operators.Operator)" href="../operators/#structax.Operator">Operator</a></span>
+<a id="__codelineno-0-14" name="__codelineno-0-14" href="#__codelineno-0-14"></a>    <span class="o">|</span> <span class="n"><span title="typing.Literal">Literal</span></span><span class="p">[</span><span class="mi">0</span><span class="p">]</span>
+<a id="__codelineno-0-15" name="__codelineno-0-15" href="#__codelineno-0-15"></a>    <span class="o">|</span> <span class="kc">None</span> <span class="o">=</span> <span class="kc">None</span><span class="p">,</span>
+<a id="__codelineno-0-16" name="__codelineno-0-16" href="#__codelineno-0-16"></a>    <span class="n">limits</span><span class="p">:</span> <span class="n"><a class="autorefs autorefs-internal" title="            Limits
 
 
   
       dataclass
    (structax.limits.Limits)" href="../planning/#structax.Limits">Limits</a></span> <span class="o">|</span> <span class="kc">None</span> <span class="o">=</span> <span class="kc">None</span><span class="p">,</span>
-<a id="__codelineno-0-13" name="__codelineno-0-13" href="#__codelineno-0-13"></a>    <span class="n">rules</span><span class="p">:</span> <span class="n"><a class="autorefs autorefs-internal" title="            Rules
+<a id="__codelineno-0-17" name="__codelineno-0-17" href="#__codelineno-0-17"></a>    <span class="n">rules</span><span class="p">:</span> <span class="n"><a class="autorefs autorefs-internal" title="            Rules
 
 
   
       dataclass
    (structax.rules.Rules)" href="../planning/#structax.Rules">Rules</a></span> <span class="o">|</span> <span class="kc">None</span> <span class="o">=</span> <span class="kc">None</span><span class="p">,</span>
-<a id="__codelineno-0-14" name="__codelineno-0-14" href="#__codelineno-0-14"></a>    <span class="n">errors</span><span class="p">:</span> <span class="n"><span title="typing.Literal">Literal</span></span><span class="p">[</span><span class="s2">"nan"</span><span class="p">,</span> <span class="s2">"raise"</span><span class="p">]</span> <span class="o">=</span> <span class="s2">"nan"</span><span class="p">,</span>
-<a id="__codelineno-0-15" name="__codelineno-0-15" href="#__codelineno-0-15"></a>    <span class="n">verify_residuals</span><span class="p">:</span> <span class="n"><span title="bool">bool</span></span> <span class="o">=</span> <span class="kc">True</span><span class="p">,</span>
-<a id="__codelineno-0-16" name="__codelineno-0-16" href="#__codelineno-0-16"></a><span class="p">)</span> <span class="o">-&gt;</span> <span class="n"><a class="autorefs autorefs-internal" title="            Result
+<a id="__codelineno-0-18" name="__codelineno-0-18" href="#__codelineno-0-18"></a>    <span class="n">errors</span><span class="p">:</span> <span class="n"><span title="typing.Literal">Literal</span></span><span class="p">[</span><span class="s2">"nan"</span><span class="p">,</span> <span class="s2">"raise"</span><span class="p">]</span> <span class="o">=</span> <span class="s2">"nan"</span><span class="p">,</span>
+<a id="__codelineno-0-19" name="__codelineno-0-19" href="#__codelineno-0-19"></a>    <span class="n">verify_residuals</span><span class="p">:</span> <span class="n"><span title="bool">bool</span></span> <span class="o">=</span> <span class="kc">True</span><span class="p">,</span>
+<a id="__codelineno-0-20" name="__codelineno-0-20" href="#__codelineno-0-20"></a><span class="p">)</span> <span class="o">-&gt;</span> <span class="n"><a class="autorefs autorefs-internal" title="            Result
 
 
   
@@ -4163,6 +4209,28 @@ the interval between consecutive times.</p>
             </td>
             <td>
                 <em>required</em>
+            </td>
+          </tr>
+          <tr class="doc-section-item">
+            <td>
+                <code>cross_covariance</code>
+            </td>
+            <td>
+                  <code><span title="structax.operators.Array">Array</span> | <a class="autorefs autorefs-internal" title="            Operator
+
+
+  
+      dataclass
+   (structax.operators.Operator)" href="../operators/#structax.Operator">Operator</a> | <span title="typing.Literal">Literal</span>[0] | None</code>
+            </td>
+            <td>
+              <div class="doc-md-description">
+                <p>Covariance of the interval increment with observation
+noise at its left endpoint, as for the discrete constructor.</p>
+              </div>
+            </td>
+            <td>
+                  <code>None</code>
             </td>
           </tr>
           <tr class="doc-section-item">
@@ -4300,8 +4368,9 @@ the interval between consecutive times.</p>
 
     <div class="doc doc-contents ">
 
-        <p>Exact smoothed moments and log p(y), from one joint precision plan.</p>
-<p>The states' joint precision given y is block tridiagonal, so one planned
+        <p>Exact smoothed moments and log p(y).</p>
+<p>Correlated models use a backward information scan. Otherwise,
+the states' joint precision given y is block tridiagonal, so one planned
 factorization of it gives every marginal, the lag-one covariances and the
 log likelihood. Forward and reverse derivatives use work and storage
 linear in T, through block inverse identities rather than a differentiated
@@ -4509,7 +4578,8 @@ observed. Missing coordinates are marginalized.</p>
 <a id="__codelineno-0-3" name="__codelineno-0-3" href="#__codelineno-0-3"></a>    <span class="o">*</span><span class="p">,</span>
 <a id="__codelineno-0-4" name="__codelineno-0-4" href="#__codelineno-0-4"></a>    <span class="n">mask</span><span class="p">:</span> <span class="n"><span title="structax.operators.Array">Array</span></span> <span class="o">|</span> <span class="kc">None</span> <span class="o">=</span> <span class="kc">None</span><span class="p">,</span>
 <a id="__codelineno-0-5" name="__codelineno-0-5" href="#__codelineno-0-5"></a>    <span class="n">parallel</span><span class="p">:</span> <span class="n"><span title="bool">bool</span></span> <span class="o">=</span> <span class="kc">False</span><span class="p">,</span>
-<a id="__codelineno-0-6" name="__codelineno-0-6" href="#__codelineno-0-6"></a><span class="p">)</span> <span class="o">-&gt;</span> <span class="n"><a class="autorefs autorefs-internal" title="            Result
+<a id="__codelineno-0-6" name="__codelineno-0-6" href="#__codelineno-0-6"></a>    <span class="n">return_predictions</span><span class="p">:</span> <span class="n"><span title="bool">bool</span></span> <span class="o">=</span> <span class="kc">False</span><span class="p">,</span>
+<a id="__codelineno-0-7" name="__codelineno-0-7" href="#__codelineno-0-7"></a><span class="p">)</span> <span class="o">-&gt;</span> <span class="n"><a class="autorefs autorefs-internal" title="            Result
 
 
   
@@ -4570,6 +4640,22 @@ observed. Missing coordinates are marginalized.</p>
             </td>
             <td>
                   <code>None</code>
+            </td>
+          </tr>
+          <tr class="doc-section-item">
+            <td>
+                <code>return_predictions</code>
+            </td>
+            <td>
+                  <code><span title="bool">bool</span></code>
+            </td>
+            <td>
+              <div class="doc-md-description">
+                <p>Include state moments before each observation.</p>
+              </div>
+            </td>
+            <td>
+                  <code>False</code>
             </td>
           </tr>
           <tr class="doc-section-item">
@@ -4877,6 +4963,9 @@ fix the last state exactly.</p>
     <div class="doc doc-contents ">
 
         <p>Draw states and observations from the model.</p>
+<p>At singular conditional process noise, the draw is defined but the
+unrestricted covariance derivative is not. Sample derivatives are NaN
+on that boundary.</p>
 
 
 <p><span class="doc-section-title">Parameters:</span></p>
@@ -4996,8 +5085,12 @@ fix the last state exactly.</p>
 
 <a href="#structax.state_space.FilteringState" class="headerlink" title="Permanent link">&para;</a></h3>
 <div class="language-python doc-signature highlight"><pre><span></span><code><a id="__codelineno-0-1" name="__codelineno-0-1" href="#__codelineno-0-1"></a><span class="nf">FilteringState</span><span class="p">(</span>
-<a id="__codelineno-0-2" name="__codelineno-0-2" href="#__codelineno-0-2"></a>    <span class="n">means</span><span class="p">:</span> <span class="n"><span title="typing.Any">Any</span></span><span class="p">,</span> <span class="n">covariances</span><span class="p">:</span> <span class="n"><span title="typing.Any">Any</span></span><span class="p">,</span> <span class="n">log_likelihood</span><span class="p">:</span> <span class="n"><span title="typing.Any">Any</span></span>
-<a id="__codelineno-0-3" name="__codelineno-0-3" href="#__codelineno-0-3"></a><span class="p">)</span>
+<a id="__codelineno-0-2" name="__codelineno-0-2" href="#__codelineno-0-2"></a>    <span class="n">means</span><span class="p">:</span> <span class="n"><span title="typing.Any">Any</span></span><span class="p">,</span>
+<a id="__codelineno-0-3" name="__codelineno-0-3" href="#__codelineno-0-3"></a>    <span class="n">covariances</span><span class="p">:</span> <span class="n"><span title="typing.Any">Any</span></span><span class="p">,</span>
+<a id="__codelineno-0-4" name="__codelineno-0-4" href="#__codelineno-0-4"></a>    <span class="n">log_likelihood</span><span class="p">:</span> <span class="n"><span title="typing.Any">Any</span></span><span class="p">,</span>
+<a id="__codelineno-0-5" name="__codelineno-0-5" href="#__codelineno-0-5"></a>    <span class="n">predicted_means</span><span class="p">:</span> <span class="n"><span title="typing.Any">Any</span></span> <span class="o">=</span> <span class="kc">None</span><span class="p">,</span>
+<a id="__codelineno-0-6" name="__codelineno-0-6" href="#__codelineno-0-6"></a>    <span class="n">predicted_covariances</span><span class="p">:</span> <span class="n"><span title="typing.Any">Any</span></span> <span class="o">=</span> <span class="kc">None</span><span class="p">,</span>
+<a id="__codelineno-0-7" name="__codelineno-0-7" href="#__codelineno-0-7"></a><span class="p">)</span>
 </code></pre></div>
 
     <div class="doc doc-contents first">
@@ -5038,6 +5131,28 @@ fix the last state exactly.</p>
             <td>
               <div class="doc-md-description">
                 <p>Cov(x[t] | y[0..t]), of shape <code>(T, d, d)</code>.</p>
+              </div>
+            </td>
+          </tr>
+          <tr class="doc-section-item">
+            <td><code><span title="structax.state_space.FilteringState.predicted_means">predicted_means</span></code></td>
+            <td>
+                  <code><span title="typing.Any">Any</span></code>
+            </td>
+            <td>
+              <div class="doc-md-description">
+                <p>Optional E[x[t] | y[:t]], including the prior.</p>
+              </div>
+            </td>
+          </tr>
+          <tr class="doc-section-item">
+            <td><code><span title="structax.state_space.FilteringState.predicted_covariances">predicted_covariances</span></code></td>
+            <td>
+                  <code><span title="typing.Any">Any</span></code>
+            </td>
+            <td>
+              <div class="doc-md-description">
+                <p>Optional Cov(x[t] | y[:t]).</p>
               </div>
             </td>
           </tr>

@@ -12,7 +12,7 @@
       
       
       
-        <link rel="canonical" href="https://nkiyohara.github.io/structax/0.4/guide/state-space-and-control/">
+        <link rel="canonical" href="https://nkiyohara.github.io/structax/0.5/guide/state-space-and-control/">
       
       
       
@@ -1954,6 +1954,23 @@
     </span>
   </a>
   
+    <nav class="md-nav" aria-label="Linear-Gaussian state-space models">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#correlated-process-and-observation-noise" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        Correlated process and observation noise
+      </span>
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
 </li>
       
         <li class="md-nav__item">
@@ -2916,6 +2933,23 @@
     </span>
   </a>
   
+    <nav class="md-nav" aria-label="Linear-Gaussian state-space models">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#correlated-process-and-observation-noise" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        Correlated process and observation noise
+      </span>
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
 </li>
       
         <li class="md-nav__item">
@@ -3152,12 +3186,12 @@ x_0 \sim \mathcal N(m_0, P_0), \qquad
 x_{t+1} = F_t x_t + w_t,\; w_t \sim \mathcal N(0, Q_t), \qquad
 y_t = H_t x_t + v_t,\; v_t \sim \mathcal N(0, R_t).
 \]</div>
-<p>Matrices without a leading time axis are shared by every step; observation arrays have
-<span class="arithmatex">\(T\)</span> entries and transitions <span class="arithmatex">\(T - 1\)</span> (or <span class="arithmatex">\(T\)</span>, with the first unused). The initial mean
-and covariance default to zero and the identity, and every covariance must be positive
-definite: no jitter is added. Here a random walk observed in noise is filtered and
-smoothed, and its log likelihood is checked against the same model written as one
-dense Gaussian over <span class="arithmatex">\(y\)</span>:</p>
+<p>Matrices without a leading time axis are shared by every step. Observation arrays
+have <span class="arithmatex">\(T\)</span> entries and transitions <span class="arithmatex">\(T - 1\)</span> (or <span class="arithmatex">\(T\)</span>, with the first unused). The initial mean
+and covariance default to zero and the identity. The discrete covariances <span class="arithmatex">\(P_0\)</span>,
+<span class="arithmatex">\(Q_t\)</span> and <span class="arithmatex">\(R_t\)</span> must each be positive definite. No jitter is added.</p>
+<p>This example filters and smooths a random walk observed in noise. It checks
+the log likelihood against the same model written as one dense Gaussian over <span class="arithmatex">\(y\)</span>.</p>
 <div class="language-python highlight"><pre><span></span><code><a id="__codelineno-5-1" name="__codelineno-5-1" href="#__codelineno-5-1"></a><span class="kn">import</span><span class="w"> </span><span class="nn">jax</span>
 <a id="__codelineno-5-2" name="__codelineno-5-2" href="#__codelineno-5-2"></a><span class="kn">import</span><span class="w"> </span><span class="nn">jax.numpy</span><span class="w"> </span><span class="k">as</span><span class="w"> </span><span class="nn">jnp</span>
 <a id="__codelineno-5-3" name="__codelineno-5-3" href="#__codelineno-5-3"></a><span class="kn">import</span><span class="w"> </span><span class="nn">numpy</span><span class="w"> </span><span class="k">as</span><span class="w"> </span><span class="nn">np</span>
@@ -3203,6 +3237,30 @@ marginalized. <code>sample(key, num_samples=None)</code> draws <code>(states, ob
 at strictly increasing sample times with <code>van_loan_step</code>. Every plan inside honors the
 model's <code>limits</code> and <code>rules</code>. The <a href="../../examples/kalman-smoothing/">Kalman smoothing example</a>
 works through a larger model.</p>
+<h3 id="correlated-process-and-observation-noise">Correlated process and observation noise<a class="headerlink" href="#correlated-process-and-observation-noise" title="Permanent link">&para;</a></h3>
+<p>Pass <code>cross_covariance=S</code> to pair the noise in <span class="arithmatex">\(y_t\)</span> with the increment leading
+to <span class="arithmatex">\(x_{t+1}\)</span>. The block <span class="arithmatex">\(S_t=\mathbb E[w_t v_t^{\mathsf H}]\)</span> has shape <code>(d, m)</code>
+and follows the time convention for <span class="arithmatex">\(F\)</span>. Different times remain independent.
+For <code>from_continuous</code>, supply the covariance of each discretized increment with
+the measurement noise at the start of its interval.</p>
+<p>Conditioning on <span class="arithmatex">\(y_t\)</span> gives the next state an affine transition. With
+<span class="arithmatex">\(B_t=S_t R_t^{-1}\)</span>, its mean given <span class="arithmatex">\(x_t,y_t\)</span> and its covariance are</p>
+<div class="arithmatex">\[
+(F_t-B_t H_t)x_t+B_t y_t,\qquad Q_t-B_t S_t^{\mathsf H}.
+\]</div>
+<p>Both filters use this transition. The backward information scan can smooth even
+when the conditional process noise is singular. For missing data, only observed
+coordinates enter the regression. The joint covariance of <span class="arithmatex">\((w_t,v_t)\)</span> must be
+positive semidefinite. Its Schur complement may be singular even though <span class="arithmatex">\(Q_t\)</span> and <span class="arithmatex">\(R_t\)</span>
+must each be positive definite. In that case exact samples remain available,
+but sample derivatives return NaN because the covariance root has no unrestricted
+derivative at the boundary. A failed model check gives a non-OK status and NaNs
+for the result and its derivatives. Omitting <code>cross_covariance</code> or passing the
+literal <code>0</code> keeps the independent-noise computation.</p>
+<p>Use <code>filter(y, return_predictions=True)</code> to get <code>predicted_means</code> and
+<code>predicted_covariances</code> conditional on <code>y[:t]</code> at each index <code>t</code>. The first
+prediction is the initial law. The usual <code>means</code> and <code>covariances</code> include
+the observation at that index.</p>
 <h2 id="lyapunov-and-riccati-equations">Lyapunov and Riccati equations<a class="headerlink" href="#lyapunov-and-riccati-equations" title="Permanent link">&para;</a></h2>
 <p><code>structax.riccati</code> solves the matrix equations of linear control. The residual of each
 answer is measured against the equation as written, and first derivatives come from

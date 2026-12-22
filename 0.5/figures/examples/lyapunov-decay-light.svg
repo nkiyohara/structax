@@ -1,0 +1,147 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 760 360" width="760" height="360" role="img" font-family="system-ui, -apple-system, Segoe UI, sans-serif" aria-label="The Gramian&#x27;s eigenvalues fall geometrically">
+<style>
+  .surface { fill: #ffffff; stroke: #e3e3e3; }
+  .title { fill: #191919; font-weight: 600; font-size: 15px; }
+  .subtitle, .tick { fill: #666666; font-size: 12px; }
+  .axis-label { fill: #666666; font-size: 12px; }
+  .legend { fill: #191919; font-size: 12px; }
+  .legend-box { fill: #ffffff; fill-opacity: 0.85; stroke: #e3e3e3; }
+  .grid { stroke: #ececec; stroke-width: 1; }
+  .frame { stroke: #c4c4c4; stroke-width: 1; fill: none; }
+  .ref { stroke: #666666; stroke-width: 1; stroke-dasharray: 4 3; fill: none; }
+  .line { fill: none; stroke-width: 2; stroke-linejoin: round; stroke-linecap: round; }
+  .thin { stroke-width: 1.2; }
+  .dashed { stroke-dasharray: 6 4; }
+  .band { stroke: none; fill-opacity: 0.18; }
+  .dot { stroke: #ffffff; stroke-width: 1.5; }
+  .s-blue { stroke: #257de0; } .f-blue { fill: #257de0; }
+  .s-orange { stroke: #f47230; } .f-orange { fill: #f47230; }
+  .s-green { stroke: #0f9d58; } .f-green { fill: #0f9d58; }
+  .s-violet { stroke: #7c3aed; } .f-violet { fill: #7c3aed; }
+  .s-fg { stroke: #191919; } .f-fg { fill: #191919; }
+  .s-muted { stroke: #666666; } .f-muted { fill: #666666; }
+</style>
+<rect class="surface" x="0.5" y="0.5" width="759" height="359" rx="8"/>
+<text class="title" x="24" y="32">The Gramian&#x27;s eigenvalues fall geometrically</text>
+<text class="subtitle" x="24" y="52">eigenvalues of the controllability Gramian X, relative to the largest; two inputs</text>
+<line class="grid" x1="72.0" x2="740.0" y1="308.0" y2="308.0"/>
+<text class="tick" x="64.0" y="312.0" text-anchor="end">10⁻¹⁸</text>
+<line class="grid" x1="72.0" x2="740.0" y1="273.8" y2="273.8"/>
+<text class="tick" x="64.0" y="277.8" text-anchor="end">10⁻¹⁵</text>
+<line class="grid" x1="72.0" x2="740.0" y1="239.6" y2="239.6"/>
+<text class="tick" x="64.0" y="243.6" text-anchor="end">10⁻¹²</text>
+<line class="grid" x1="72.0" x2="740.0" y1="205.4" y2="205.4"/>
+<text class="tick" x="64.0" y="209.4" text-anchor="end">10⁻⁹</text>
+<line class="grid" x1="72.0" x2="740.0" y1="171.2" y2="171.2"/>
+<text class="tick" x="64.0" y="175.2" text-anchor="end">10⁻⁶</text>
+<line class="grid" x1="72.0" x2="740.0" y1="137.0" y2="137.0"/>
+<text class="tick" x="64.0" y="141.0" text-anchor="end">10⁻³</text>
+<line class="grid" x1="72.0" x2="740.0" y1="102.8" y2="102.8"/>
+<text class="tick" x="64.0" y="106.8" text-anchor="end">1</text>
+<line class="grid" x1="72.0" x2="72.0" y1="80.0" y2="308.0"/>
+<text class="tick" x="72.0" y="326.0" text-anchor="middle">0</text>
+<line class="grid" x1="239.0" x2="239.0" y1="80.0" y2="308.0"/>
+<text class="tick" x="239.0" y="326.0" text-anchor="middle">10</text>
+<line class="grid" x1="406.0" x2="406.0" y1="80.0" y2="308.0"/>
+<text class="tick" x="406.0" y="326.0" text-anchor="middle">20</text>
+<line class="grid" x1="573.0" x2="573.0" y1="80.0" y2="308.0"/>
+<text class="tick" x="573.0" y="326.0" text-anchor="middle">30</text>
+<line class="grid" x1="740.0" x2="740.0" y1="80.0" y2="308.0"/>
+<text class="tick" x="740.0" y="326.0" text-anchor="middle">40</text>
+<rect class="frame" x="72.0" y="80.0" width="668.0" height="228.0"/>
+<text class="axis-label" x="406.0" y="346.0" text-anchor="middle">index k</text>
+<text class="axis-label" x="22.0" y="194.0" text-anchor="middle" transform="rotate(-90 22.0 194.0)">λₖ(X) / λ₁(X)</text>
+<clipPath id="lyapunov-decay-clip-0"><rect x="72.0" y="80.0" width="668.0" height="228.0"/></clipPath>
+<g clip-path="url(#lyapunov-decay-clip-0)">
+<polyline class="line s-blue" points="88.7,102.8 105.4,103.9 122.1,115.1 138.8,117.4 155.5,128.4 172.2,131.0 188.9,141.1 205.6,143.8 222.3,154.0 239.0,156.5 255.7,168.0 272.4,171.4 289.1,181.4 305.8,184.6 322.5,194.9 339.2,198.6 355.9,207.8 372.6,213.1 389.3,221.9 406.0,227.4 422.7,235.8 439.4,241.4 456.1,250.2 472.8,255.5 489.5,264.1 506.2,270.9 522.9,278.2 539.6,279.9 556.3,280.5 573.0,281.7 589.7,282.2 606.4,282.3 623.1,282.6 639.8,282.8 656.5,283.0 673.2,283.2 689.9,283.4 706.6,283.5 723.3,283.6 740.0,283.7"/>
+<circle class="dot f-blue" cx="88.7" cy="102.8" r="3.5"/>
+<circle class="dot f-blue" cx="105.4" cy="103.9" r="3.5"/>
+<circle class="dot f-blue" cx="122.1" cy="115.1" r="3.5"/>
+<circle class="dot f-blue" cx="138.8" cy="117.4" r="3.5"/>
+<circle class="dot f-blue" cx="155.5" cy="128.4" r="3.5"/>
+<circle class="dot f-blue" cx="172.2" cy="131.0" r="3.5"/>
+<circle class="dot f-blue" cx="188.9" cy="141.1" r="3.5"/>
+<circle class="dot f-blue" cx="205.6" cy="143.8" r="3.5"/>
+<circle class="dot f-blue" cx="222.3" cy="154.0" r="3.5"/>
+<circle class="dot f-blue" cx="239.0" cy="156.5" r="3.5"/>
+<circle class="dot f-blue" cx="255.7" cy="168.0" r="3.5"/>
+<circle class="dot f-blue" cx="272.4" cy="171.4" r="3.5"/>
+<circle class="dot f-blue" cx="289.1" cy="181.4" r="3.5"/>
+<circle class="dot f-blue" cx="305.8" cy="184.6" r="3.5"/>
+<circle class="dot f-blue" cx="322.5" cy="194.9" r="3.5"/>
+<circle class="dot f-blue" cx="339.2" cy="198.6" r="3.5"/>
+<circle class="dot f-blue" cx="355.9" cy="207.8" r="3.5"/>
+<circle class="dot f-blue" cx="372.6" cy="213.1" r="3.5"/>
+<circle class="dot f-blue" cx="389.3" cy="221.9" r="3.5"/>
+<circle class="dot f-blue" cx="406.0" cy="227.4" r="3.5"/>
+<circle class="dot f-blue" cx="422.7" cy="235.8" r="3.5"/>
+<circle class="dot f-blue" cx="439.4" cy="241.4" r="3.5"/>
+<circle class="dot f-blue" cx="456.1" cy="250.2" r="3.5"/>
+<circle class="dot f-blue" cx="472.8" cy="255.5" r="3.5"/>
+<circle class="dot f-blue" cx="489.5" cy="264.1" r="3.5"/>
+<circle class="dot f-blue" cx="506.2" cy="270.9" r="3.5"/>
+<circle class="dot f-blue" cx="522.9" cy="278.2" r="3.5"/>
+<circle class="dot f-blue" cx="539.6" cy="279.9" r="3.5"/>
+<circle class="dot f-blue" cx="556.3" cy="280.5" r="3.5"/>
+<circle class="dot f-blue" cx="573.0" cy="281.7" r="3.5"/>
+<circle class="dot f-blue" cx="589.7" cy="282.2" r="3.5"/>
+<circle class="dot f-blue" cx="606.4" cy="282.3" r="3.5"/>
+<circle class="dot f-blue" cx="623.1" cy="282.6" r="3.5"/>
+<circle class="dot f-blue" cx="639.8" cy="282.8" r="3.5"/>
+<circle class="dot f-blue" cx="656.5" cy="283.0" r="3.5"/>
+<circle class="dot f-blue" cx="673.2" cy="283.2" r="3.5"/>
+<circle class="dot f-blue" cx="689.9" cy="283.4" r="3.5"/>
+<circle class="dot f-blue" cx="706.6" cy="283.5" r="3.5"/>
+<circle class="dot f-blue" cx="723.3" cy="283.6" r="3.5"/>
+<circle class="dot f-blue" cx="740.0" cy="283.7" r="3.5"/>
+<polyline class="line s-orange" points="88.7,102.8 105.4,103.1 122.1,119.4 138.8,119.8 155.5,139.5 172.2,139.7 188.9,159.2 205.6,159.5 222.3,179.5 239.0,179.6 255.7,199.0 272.4,199.2 289.1,219.1 305.8,219.6 322.5,238.7 339.2,238.9 355.9,277.9 372.6,278.2 389.3,279.6 406.0,280.0 422.7,281.6 439.4,282.6 456.1,283.7 472.8,284.3 489.5,285.1 506.2,286.0 522.9,286.4 539.6,286.8 556.3,287.3 573.0,287.5 589.7,288.3 606.4,288.5 623.1,289.0 639.8,289.5 656.5,289.7 673.2,290.1 689.9,290.3 706.6,290.9 723.3,290.9 740.0,291.0"/>
+<circle class="dot f-orange" cx="88.7" cy="102.8" r="3.5"/>
+<circle class="dot f-orange" cx="105.4" cy="103.1" r="3.5"/>
+<circle class="dot f-orange" cx="122.1" cy="119.4" r="3.5"/>
+<circle class="dot f-orange" cx="138.8" cy="119.8" r="3.5"/>
+<circle class="dot f-orange" cx="155.5" cy="139.5" r="3.5"/>
+<circle class="dot f-orange" cx="172.2" cy="139.7" r="3.5"/>
+<circle class="dot f-orange" cx="188.9" cy="159.2" r="3.5"/>
+<circle class="dot f-orange" cx="205.6" cy="159.5" r="3.5"/>
+<circle class="dot f-orange" cx="222.3" cy="179.5" r="3.5"/>
+<circle class="dot f-orange" cx="239.0" cy="179.6" r="3.5"/>
+<circle class="dot f-orange" cx="255.7" cy="199.0" r="3.5"/>
+<circle class="dot f-orange" cx="272.4" cy="199.2" r="3.5"/>
+<circle class="dot f-orange" cx="289.1" cy="219.1" r="3.5"/>
+<circle class="dot f-orange" cx="305.8" cy="219.6" r="3.5"/>
+<circle class="dot f-orange" cx="322.5" cy="238.7" r="3.5"/>
+<circle class="dot f-orange" cx="339.2" cy="238.9" r="3.5"/>
+<circle class="dot f-orange" cx="355.9" cy="277.9" r="3.5"/>
+<circle class="dot f-orange" cx="372.6" cy="278.2" r="3.5"/>
+<circle class="dot f-orange" cx="389.3" cy="279.6" r="3.5"/>
+<circle class="dot f-orange" cx="406.0" cy="280.0" r="3.5"/>
+<circle class="dot f-orange" cx="422.7" cy="281.6" r="3.5"/>
+<circle class="dot f-orange" cx="439.4" cy="282.6" r="3.5"/>
+<circle class="dot f-orange" cx="456.1" cy="283.7" r="3.5"/>
+<circle class="dot f-orange" cx="472.8" cy="284.3" r="3.5"/>
+<circle class="dot f-orange" cx="489.5" cy="285.1" r="3.5"/>
+<circle class="dot f-orange" cx="506.2" cy="286.0" r="3.5"/>
+<circle class="dot f-orange" cx="522.9" cy="286.4" r="3.5"/>
+<circle class="dot f-orange" cx="539.6" cy="286.8" r="3.5"/>
+<circle class="dot f-orange" cx="556.3" cy="287.3" r="3.5"/>
+<circle class="dot f-orange" cx="573.0" cy="287.5" r="3.5"/>
+<circle class="dot f-orange" cx="589.7" cy="288.3" r="3.5"/>
+<circle class="dot f-orange" cx="606.4" cy="288.5" r="3.5"/>
+<circle class="dot f-orange" cx="623.1" cy="289.0" r="3.5"/>
+<circle class="dot f-orange" cx="639.8" cy="289.5" r="3.5"/>
+<circle class="dot f-orange" cx="656.5" cy="289.7" r="3.5"/>
+<circle class="dot f-orange" cx="673.2" cy="290.1" r="3.5"/>
+<circle class="dot f-orange" cx="689.9" cy="290.3" r="3.5"/>
+<circle class="dot f-orange" cx="706.6" cy="290.9" r="3.5"/>
+<circle class="dot f-orange" cx="723.3" cy="290.9" r="3.5"/>
+<circle class="dot f-orange" cx="740.0" cy="291.0" r="3.5"/>
+<line class="ref" x1="72.0" x2="740.0" y1="281.3" y2="281.3"/>
+</g>
+<rect class="legend-box" x="529.0" y="86.0" width="205.0" height="59.0" rx="4"/>
+<text class="legend" x="563.0" y="102.0">dense A, n = 200</text>
+<line class="line s-blue" x1="537.0" x2="555.0" y1="98.0" y2="98.0"/>
+<text class="legend" x="563.0" y="119.0">tridiagonal A, n = 1000</text>
+<line class="line s-orange" x1="537.0" x2="555.0" y1="115.0" y2="115.0"/>
+<text class="legend" x="563.0" y="136.0">machine precision</text>
+<line class="ref" x1="537.0" x2="555.0" y1="132.0" y2="132.0"/>
+</svg>

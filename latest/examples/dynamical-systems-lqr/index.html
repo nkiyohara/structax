@@ -12,7 +12,7 @@
       
       
       
-        <link rel="canonical" href="https://nkiyohara.github.io/structax/0.4/examples/dynamical-systems-lqr/">
+        <link rel="canonical" href="https://nkiyohara.github.io/structax/0.5/examples/dynamical-systems-lqr/">
       
       
       
@@ -3185,8 +3185,9 @@ the third mode has a near node there and is the least damped.</p>
 <p>The eigenvalues are the diagonal ratios of a generalized Schur form. <code>stx.generalized_schur</code>
 returns the complex QZ decomposition <span class="arithmatex">\(A = QSZ^\mathsf{H}\)</span>, <span class="arithmatex">\(E = QTZ^\mathsf{H}\)</span> with
 <span class="arithmatex">\(S, T\)</span> upper triangular and <span class="arithmatex">\(Q, Z\)</span> unitary, and checks both reconstructions before it
-answers. Both pencil queries run through LAPACK on the CPU and have no derivative
-rules.</p>
+answers. Both pencil queries run through LAPACK on the CPU. The eigenvalues and
+eigenvectors are differentiable where the eigenvalues are separated. The Schur factors
+are not unique and have no derivative rules.</p>
 <div class="language-python highlight"><pre><span></span><code><a id="__codelineno-3-1" name="__codelineno-3-1" href="#__codelineno-3-1"></a><span class="nd">@jax</span><span class="o">.</span><span class="n">jit</span>
 <a id="__codelineno-3-2" name="__codelineno-3-2" href="#__codelineno-3-2"></a><span class="nd">@stx</span><span class="o">.</span><span class="n">compute</span>
 <a id="__codelineno-3-3" name="__codelineno-3-3" href="#__codelineno-3-3"></a><span class="k">def</span><span class="w"> </span><span class="nf">schur</span><span class="p">(</span><span class="n">A</span><span class="p">,</span> <span class="n">E</span><span class="p">):</span>

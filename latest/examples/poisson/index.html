@@ -12,7 +12,7 @@
       
       
       
-        <link rel="canonical" href="https://nkiyohara.github.io/structax/0.4/examples/poisson/">
+        <link rel="canonical" href="https://nkiyohara.github.io/structax/0.5/examples/poisson/">
       
       
       
@@ -3208,12 +3208,18 @@ coefficients, and <code>stx.kron_sum</code> stores <span class="arithmatex">\(K\
 <a id="__codelineno-2-9" name="__codelineno-2-9" href="#__codelineno-2-9"></a>      apply_kron  (the eigenvectors of K)
 <a id="__codelineno-2-10" name="__codelineno-2-10" href="#__codelineno-2-10"></a>        apply_leaf  (the common basis of K.terms[0].factors[1] and K.terms[0].factors[0])
 <a id="__codelineno-2-11" name="__codelineno-2-11" href="#__codelineno-2-11"></a>      solve_diagonal  (the eigenvalues of K)
-<a id="__codelineno-2-12" name="__codelineno-2-12" href="#__codelineno-2-12"></a>logdet(K)
-<a id="__codelineno-2-13" name="__codelineno-2-13" href="#__codelineno-2-13"></a>  through_a_form  (K)
-<a id="__codelineno-2-14" name="__codelineno-2-14" href="#__codelineno-2-14"></a>    separate_eigen_axes  (K)  [shared]
-<a id="__codelineno-2-15" name="__codelineno-2-15" href="#__codelineno-2-15"></a>    logdet_congruent  (K)
-<a id="__codelineno-2-16" name="__codelineno-2-16" href="#__codelineno-2-16"></a>      logabsdet_unitary  (the eigenvectors of K)
-<a id="__codelineno-2-17" name="__codelineno-2-17" href="#__codelineno-2-17"></a>(('K', positive_definite),)
+<a id="__codelineno-2-12" name="__codelineno-2-12" href="#__codelineno-2-12"></a>    eigvals_from_eigen  (K.terms[0].factors[0])
+<a id="__codelineno-2-13" name="__codelineno-2-13" href="#__codelineno-2-13"></a>      diagonalize_tridiagonal_toeplitz  (K.terms[0].factors[0])  [shared]
+<a id="__codelineno-2-14" name="__codelineno-2-14" href="#__codelineno-2-14"></a>      diagonal_stored  (the diagonal factor of K.terms[0].factors[0])
+<a id="__codelineno-2-15" name="__codelineno-2-15" href="#__codelineno-2-15"></a>logdet(K)
+<a id="__codelineno-2-16" name="__codelineno-2-16" href="#__codelineno-2-16"></a>  through_a_form  (K)
+<a id="__codelineno-2-17" name="__codelineno-2-17" href="#__codelineno-2-17"></a>    separate_eigen_axes  (K)  [shared]
+<a id="__codelineno-2-18" name="__codelineno-2-18" href="#__codelineno-2-18"></a>    logdet_congruent  (K)
+<a id="__codelineno-2-19" name="__codelineno-2-19" href="#__codelineno-2-19"></a>      logabsdet_unitary  (the eigenvectors of K)
+<a id="__codelineno-2-20" name="__codelineno-2-20" href="#__codelineno-2-20"></a>    eigvals_from_eigen  (K.terms[0].factors[0])
+<a id="__codelineno-2-21" name="__codelineno-2-21" href="#__codelineno-2-21"></a>      diagonalize_tridiagonal_toeplitz  (K.terms[0].factors[0])  [shared]
+<a id="__codelineno-2-22" name="__codelineno-2-22" href="#__codelineno-2-22"></a>      diagonal_stored  (the diagonal factor of K.terms[0].factors[0])
+<a id="__codelineno-2-23" name="__codelineno-2-23" href="#__codelineno-2-23"></a>(('K', positive_definite),)
 </code></pre></div>
 <p>The planner recognized that both terms of the Kronecker sum are diagonalized by the same
 sine basis (<code>separate_eigen_axes</code>), so <span class="arithmatex">\(K = (S \otimes S)\,\Lambda\,(S \otimes S)^{-1}\)</span>

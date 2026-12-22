@@ -53,23 +53,23 @@
 <text class="axis-label" x="22.0" y="194.0" text-anchor="middle" transform="rotate(-90 22.0 194.0)">relative error</text>
 <clipPath id="trace-estimators-clip-0"><rect x="72.0" y="80.0" width="668.0" height="228.0"/></clipPath>
 <g clip-path="url(#trace-estimators-clip-0)">
-<polyline class="line s-muted dashed thin" points="124.9,134.2 326.0,151.4 527.1,168.6 728.2,185.7"/>
-<polyline class="line s-fg dashed thin" points="124.9,119.1 326.0,153.4 527.1,187.7 728.2,222.0"/>
-<polyline class="line s-orange" points="124.9,134.2 326.0,149.9 527.1,165.7 728.2,180.1"/>
-<circle class="dot f-orange" cx="124.9" cy="134.2" r="3.5"/>
-<circle class="dot f-orange" cx="326.0" cy="149.9" r="3.5"/>
-<circle class="dot f-orange" cx="527.1" cy="165.7" r="3.5"/>
-<circle class="dot f-orange" cx="728.2" cy="180.1" r="3.5"/>
-<polyline class="line s-green" points="124.9,125.0 326.0,156.3 527.1,200.3 728.2,206.3"/>
-<circle class="dot f-green" cx="124.9" cy="125.0" r="3.5"/>
-<circle class="dot f-green" cx="326.0" cy="156.3" r="3.5"/>
-<circle class="dot f-green" cx="527.1" cy="200.3" r="3.5"/>
-<circle class="dot f-green" cx="728.2" cy="206.3" r="3.5"/>
-<polyline class="line s-blue" points="124.9,119.1 326.0,140.1 527.1,192.0 728.2,226.9"/>
-<circle class="dot f-blue" cx="124.9" cy="119.1" r="3.5"/>
-<circle class="dot f-blue" cx="326.0" cy="140.1" r="3.5"/>
-<circle class="dot f-blue" cx="527.1" cy="192.0" r="3.5"/>
-<circle class="dot f-blue" cx="728.2" cy="226.9" r="3.5"/>
+<polyline class="line s-muted dashed thin" points="124.9,128.8 326.0,146.0 527.1,163.2 728.2,180.3"/>
+<polyline class="line s-fg dashed thin" points="124.9,122.9 326.0,157.3 527.1,191.6 728.2,225.9"/>
+<polyline class="line s-orange" points="124.9,128.8 326.0,145.5 527.1,156.7 728.2,184.3"/>
+<circle class="dot f-orange" cx="124.9" cy="128.8" r="3.5"/>
+<circle class="dot f-orange" cx="326.0" cy="145.5" r="3.5"/>
+<circle class="dot f-orange" cx="527.1" cy="156.7" r="3.5"/>
+<circle class="dot f-orange" cx="728.2" cy="184.3" r="3.5"/>
+<polyline class="line s-green" points="124.9,119.3 326.0,146.3 527.1,184.4 728.2,220.0"/>
+<circle class="dot f-green" cx="124.9" cy="119.3" r="3.5"/>
+<circle class="dot f-green" cx="326.0" cy="146.3" r="3.5"/>
+<circle class="dot f-green" cx="527.1" cy="184.4" r="3.5"/>
+<circle class="dot f-green" cx="728.2" cy="220.0" r="3.5"/>
+<polyline class="line s-blue" points="124.9,122.9 326.0,166.2 527.1,188.0 728.2,228.4"/>
+<circle class="dot f-blue" cx="124.9" cy="122.9" r="3.5"/>
+<circle class="dot f-blue" cx="326.0" cy="166.2" r="3.5"/>
+<circle class="dot f-blue" cx="527.1" cy="188.0" r="3.5"/>
+<circle class="dot f-blue" cx="728.2" cy="228.4" r="3.5"/>
 </g>
 <rect class="legend-box" x="78.0" y="209.0" width="114.0" height="93.0" rx="4"/>
 <text class="legend" x="112.0" y="225.0">slope −1/2</text>

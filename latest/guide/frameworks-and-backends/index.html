@@ -12,7 +12,7 @@
       
       
       
-        <link rel="canonical" href="https://nkiyohara.github.io/structax/0.4/guide/frameworks-and-backends/">
+        <link rel="canonical" href="https://nkiyohara.github.io/structax/0.5/guide/frameworks-and-backends/">
       
       
       
@@ -3432,12 +3432,25 @@ tensors or module parameters and the function builds queries. A cold call can
 plan during capture. Use <code>plan.compile()</code> when you already have a plan and
 want to pass new queries with that structure. Different plans can have identical
 tensor signatures and still execute different code.</p>
-<p>In v0.4, give each separately compiled builder its own compilation budget.
+<p>Give each separately compiled builder its own compilation budget.
 PyTorch shares a cache by Python code object. Without
 <a href="https://docs.pytorch.org/docs/stable/generated/torch.compile.html"><code>isolate_recompiles=True</code></a>,
 different builders can exhaust the same limit and a full-graph call can fail.
 <code>plan.compile()</code> supplies that option by default. The limit still applies to
 changes in shape and configuration within a single compilation.</p>
+<p>A <code>static_sparse</code> pattern is part of the structure. On PyTorch its Cholesky, LDL and
+LU factorizations, triangular solves and selected inversion run one level of the
+elimination tree at a time, and they compile with <code>fullgraph=True</code>. Each pattern gets
+its own graph, even when two patterns have the same tensor shapes, and later calls with
+the same pattern reuse it. The graph grows with the number of levels, so prefer eager
+execution for a large pattern with a deep tree.</p>
+<p>These factorizations bound the error of each pivot, including the error it inherits from
+earlier pivots, and fail when the pivot is not larger. The bound holds to first order in
+the roundoff and for the worst case of every rounding. A positive definite matrix with n
+dense rows can therefore fail once its condition number nears 1 / (n ε), with ε the machine
+epsilon. Use <code>float64</code>, or add a larger diagonal shift. NumPy and JAX test a pivot only
+against its own updates, so they still factor some nearly singular matrices that PyTorch
+refuses.</p>
 <p>A decorated method on a module defined at module scope follows the parameters of
 its receiver after <code>copy.deepcopy</code>, a pickle round trip or <code>torch.save</code> and reload.
 This holds before and after its first call. Standard Python serialization rules
@@ -3448,8 +3461,8 @@ with instance attributes and <code>SimpleNamespace</code> also work. Each call r
 fields again, including nested tensors. Keep class definitions, helper functions
 and enum members fixed. Avoid relying on the identity of a Python container or
 on side effects during planning.</p>
-<p>In v0.4, a cyclic record or an opaque argument such as an unregistered class
-with slots fails during capture. To migrate, use a dataclass, register a PyTree
+<p>A cyclic record or an opaque argument such as an unregistered class
+with slots fails during capture. Use a dataclass, register a PyTree
 with its tensor fields as leaves, or build queries outside the compiled region
 and use <code>plan.compile()</code>. The decorated builder keeps no table of previous
 arguments. Its own defaults and closure still have their usual Python lifetime.</p>
@@ -3476,10 +3489,30 @@ arguments. Its own defaults and closure still have their usual Python lifetime.<
 <tr>
 <td>PyTorch compiled</td>
 <td><code>torch.while_loop</code> for captured data-dependent loops</td>
-<td>The domain function can run outside capture under plain <code>torch.compile</code>. Full-graph and batched implicit loops are tracked in <a href="https://github.com/nkiyohara/structax/issues/10">#10</a>.</td>
+<td>Plain <code>torch.compile</code> runs the solver eagerly. <code>fullgraph=True</code> captures masked <code>torch.while_loop</code> iterations.</td>
 </tr>
 </tbody>
 </table>
+<p>For <code>implicit.find_root</code>, <code>implicit.minimize</code> and <code>implicit.fixed_point</code>, use
+<code>torch.compile(..., fullgraph=True)</code> to capture Newton steps, line search or
+fixed-point iteration with optional Anderson acceleration. Pass a float32 or
+float64 tensor state with 1–256 coordinates per solve, a pure tensor callback
+and the default direct linear solver. Use <code>ndims</code> and <code>in_axes</code> for compiled
+batches and <code>torch.autograd.grad</code> for reverse mode. Each lane keeps its own
+stopping time and status. A failed lane returns NaNs in its value and first
+derivatives. Vectorized and full-graph solves use a conservative pivot check
+that can reject a nearly singular final Jacobian. In that case derivatives
+are NaN even when the primal converged.</p>
+<p>For native <code>torch.func.vmap</code>, apply the transform to the eager solver. It
+supports <code>grad</code>, <code>vjp</code> and <code>jvp</code> on the same dense problems. Only first
+derivatives are supported. Pass differentiable parameters explicitly.</p>
+<p>Plain <code>torch.compile</code> always takes a graph break at the implicit solver
+boundary. The eager path supports nested solves, helper functions with
+tensor-dependent Python branches, PyTree or complex states, custom Jacobians
+or Hessians, explicit limits, iterative linear methods, quasi-Newton methods,
+constraints and wrapping the solve in <code>torch.func.jvp</code> or <code>torch.func.vjp</code>.
+Full-graph capture rejects unsupported calls. Callbacks may use static Python
+branches and fixed-length loops that Dynamo can trace.</p>
 <p>Full-graph tests with <code>aot_eager</code> cover CG, FlexibleCG, MINRES, BiCGSTAB, GMRES
 and LSMR on small dense inputs. Inductor tests compile CG, BiCGSTAB and GMRES
 in sequence. A user callback must itself support the requested transformation.</p>
@@ -3912,8 +3945,9 @@ solves the same system with both libraries.</p>
 <h2 id="gpu-execution">GPU execution<a class="headerlink" href="#gpu-execution" title="Permanent link">&para;</a></h2>
 <p>Plans compile to standard JAX and PyTorch array primitives, so the same code runs on
 CPU or GPU once a CUDA-enabled JAX or PyTorch build is installed (for JAX,
-<code>pip install "jax[cuda12]" structax</code>). Structax depends only on <code>jax</code> and does not
-replace an existing GPU or TPU installation.</p>
+<code>pip install "jax[cuda12]" structax</code>). The base dependencies are <code>jax&gt;=0.4.38</code>,
+<code>numpy&gt;=2.0</code>, <code>scipy&gt;=1.15</code> and <code>array-api-compat&gt;=1.16.0</code>. Structax requests no
+JAX accelerator extra, so pip keeps a compatible GPU or TPU installation.</p>
 <p>Two properties of structured plans matter most on a GPU. Device memory limits the
 size of a dense matrix: a float64 matrix of order <span class="arithmatex">\(n \approx 75{,}000\)</span> fills 48 GB.
 With <code>Limits(max_dense_entries=0)</code> or a small cap, the plan does not form the full
@@ -3985,7 +4019,7 @@ evidence, described in <a href="../../concepts/lean-proofs/#verification-paths">
 <tr>
 <th>Evidence</th>
 <th>Entry points</th>
-<th>Status in v0.4.0</th>
+<th>Scope</th>
 </tr>
 </thead>
 <tbody>
@@ -3996,17 +4030,17 @@ evidence, described in <a href="../../concepts/lean-proofs/#verification-paths">
 </tr>
 <tr>
 <td>Exact agreement of a frozen program with its query</td>
-<td><code>CheckedActions</code>, <code>CheckedWoodburySolve</code>, <code>CheckedWoodburyPair</code></td>
-<td>Experimental; NumPy dense actions and real Woodbury solves</td>
+<td><code>lean.check</code> and <code>lean.plan</code> with <code>require="exact"</code></td>
+<td>Woodbury solves and solve/logdet pairs, products and definite solves with two-term Kronecker pencils. Only <code>lean.check</code> covers dense actions and 2 × 2 block solves.</td>
 </tr>
 <tr>
 <td>Conditional error bounds evaluated at run time</td>
-<td><code>CheckedDiagonalSolve</code>, <code>CheckedPlan</code>, <code>lean.plan</code></td>
-<td>Experimental; real NumPy diagonal solves and diagonal products</td>
+<td><code>lean.check</code> and <code>lean.plan</code> with the default <code>require="bound"</code></td>
+<td>Diagonal solves and products, solves with a positive diagonal plus <code>low_rank(U)</code>, and a tensor contraction with its structured solve also have exact agreement. Dense or banded positive definite solves within the size limits have a bound alone.</td>
 </tr>
 </tbody>
 </table>
-<p>The checkers run Lean when they are constructed and require a built Lean project.
+<p>Both experimental checkers require NumPy inputs and a built Lean project at <code>lean_root</code>.
 Their results rest on the trust assumptions listed in
 <a href="../../concepts/lean-proofs/#trust-assumptions">Lean proofs</a>.</p>
 

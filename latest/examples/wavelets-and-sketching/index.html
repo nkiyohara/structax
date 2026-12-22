@@ -12,7 +12,7 @@
       
       
       
-        <link rel="canonical" href="https://nkiyohara.github.io/structax/0.4/examples/wavelets-and-sketching/">
+        <link rel="canonical" href="https://nkiyohara.github.io/structax/0.5/examples/wavelets-and-sketching/">
       
       
       
@@ -3250,7 +3250,7 @@ problem <span class="arithmatex">\(\min \lVert S(Ax - b) \rVert\)</span> has a r
 <a id="__codelineno-9-10" name="__codelineno-9-10" href="#__codelineno-9-10"></a><span class="nb">print</span><span class="p">(</span><span class="sa">f</span><span class="s2">"singular values of S U in [</span><span class="si">{</span><span class="n">singular_values</span><span class="o">.</span><span class="n">min</span><span class="p">()</span><span class="si">:</span><span class="s2">.2f</span><span class="si">}</span><span class="s2">, </span><span class="si">{</span><span class="n">singular_values</span><span class="o">.</span><span class="n">max</span><span class="p">()</span><span class="si">:</span><span class="s2">.2f</span><span class="si">}</span><span class="s2">]"</span><span class="p">)</span>
 </code></pre></div>
 <div class="language-text highlight"><pre><span></span><code><a id="__codelineno-10-1" name="__codelineno-10-1" href="#__codelineno-10-1"></a>SparseSketch(600×20000, real) stores (20000, 4) row indices and as many signs
-<a id="__codelineno-10-2" name="__codelineno-10-2" href="#__codelineno-10-2"></a>singular values of S U in [0.80, 1.18]
+<a id="__codelineno-10-2" name="__codelineno-10-2" href="#__codelineno-10-2"></a>singular values of S U in [0.77, 1.22]
 </code></pre></div>
 <p>Solve the sketched problem as written. The plan forms <span class="arithmatex">\(SA\)</span>, a <span class="arithmatex">\(600 \times 30\)</span>
 matrix, by applying <span class="arithmatex">\(S\)</span> to the columns of <span class="arithmatex">\(A\)</span>, and never forms <span class="arithmatex">\(S\)</span>.</p>
@@ -3275,7 +3275,7 @@ matrix, by applying <span class="arithmatex">\(S\)</span> to the columns of <spa
 <a id="__codelineno-12-9" name="__codelineno-12-9" href="#__codelineno-12-9"></a>      apply_leaf  (the left basis of K, adjoint)
 <a id="__codelineno-12-10" name="__codelineno-12-10" href="#__codelineno-12-10"></a>      apply_leaf  (intermediate of K)
 <a id="__codelineno-12-11" name="__codelineno-12-11" href="#__codelineno-12-11"></a>    apply_leaf  (the right basis of K)
-<a id="__codelineno-12-12" name="__codelineno-12-12" href="#__codelineno-12-12"></a>‖A x̃ - b‖ / ‖A x* - b‖ = 1.0146
+<a id="__codelineno-12-12" name="__codelineno-12-12" href="#__codelineno-12-12"></a>‖A x̃ - b‖ / ‖A x* - b‖ = 1.0370
 <a id="__codelineno-12-13" name="__codelineno-12-13" href="#__codelineno-12-13"></a>within (1 + ε)/(1 - ε): True
 </code></pre></div>
 <h2 id="randomized-trace-estimation">Randomized trace estimation<a class="headerlink" href="#randomized-trace-estimation" title="Permanent link">&para;</a></h2>
@@ -3341,9 +3341,9 @@ over seeds, and raise <code>p</code>.</p>
 <a id="__codelineno-15-25" name="__codelineno-15-25" href="#__codelineno-15-25"></a>    <span class="nb">bool</span><span class="p">(</span><span class="n">errors</span><span class="p">[</span><span class="s2">"XTrace"</span><span class="p">][</span><span class="o">-</span><span class="mi">1</span><span class="p">]</span> <span class="o">&lt;</span> <span class="n">errors</span><span class="p">[</span><span class="s2">"Hutch++"</span><span class="p">][</span><span class="o">-</span><span class="mi">1</span><span class="p">]</span> <span class="o">&lt;</span> <span class="n">errors</span><span class="p">[</span><span class="s2">"Hutchinson"</span><span class="p">][</span><span class="o">-</span><span class="mi">1</span><span class="p">]),</span>
 <a id="__codelineno-15-26" name="__codelineno-15-26" href="#__codelineno-15-26"></a><span class="p">)</span>
 </code></pre></div>
-<div class="language-text highlight"><pre><span></span><code><a id="__codelineno-16-1" name="__codelineno-16-1" href="#__codelineno-16-1"></a>Hutchinson: relative error 0.0132 at m = 96, error ∝ m^-0.4
-<a id="__codelineno-16-2" name="__codelineno-16-2" href="#__codelineno-16-2"></a>   Hutch++: relative error 0.0078 at m = 96, error ∝ m^-0.8
-<a id="__codelineno-16-3" name="__codelineno-16-3" href="#__codelineno-16-3"></a>    XTrace: relative error 0.0051 at m = 96, error ∝ m^-1.1
+<div class="language-text highlight"><pre><span></span><code><a id="__codelineno-16-1" name="__codelineno-16-1" href="#__codelineno-16-1"></a>Hutchinson: relative error 0.0122 at m = 96, error ∝ m^-0.5
+<a id="__codelineno-16-2" name="__codelineno-16-2" href="#__codelineno-16-2"></a>   Hutch++: relative error 0.0059 at m = 96, error ∝ m^-1.0
+<a id="__codelineno-16-3" name="__codelineno-16-3" href="#__codelineno-16-3"></a>    XTrace: relative error 0.0050 at m = 96, error ∝ m^-1.0
 <a id="__codelineno-16-4" name="__codelineno-16-4" href="#__codelineno-16-4"></a>XTrace &lt; Hutch++ &lt; Hutchinson at m = 96: True
 </code></pre></div>
 <p>The exponents are fitted to root-mean-square errors over 32 seeds, so they carry a
