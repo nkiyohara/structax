@@ -684,12 +684,13 @@ def recover(candidate: T, fallback: T, /) -> T:
             if len(a) != len(b):
                 raise TypeError(mismatch)
             if statuses:
+                names = getattr(type(a), "_fields", ())
                 return type(a)(
                     *(
                         select(_status_array(x), _status_array(y), sharing)
                         if name in statuses
                         else select(x, y, sharing)
-                        for name, x, y in zip(a._fields, a, b, strict=True)
+                        for name, x, y in zip(names, a, b, strict=True)
                     )
                 )
             return map_container(a, lambda i, child: select(child, b[i], sharing))
