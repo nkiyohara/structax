@@ -20,7 +20,7 @@ from typing import Any
 from .. import kernels
 from ..ir import ask, guard
 from ..kernels import streams
-from ..methods import CirculantEmbedding
+from ..methods import SLQ, CirculantEmbedding
 from ..operators import AppliedFunction, Dense, Inverse, NullSpace, Product, Pseudoinverse, Sum
 from ..properties import hermitian
 from ..queries import (
@@ -241,6 +241,7 @@ def sketch_action_tangent(fixed, get_operator, d, vector, method):
     specializes=trace_tangent,
     proof="Structax.Derivatives.held_probe_contraction",
     reference=XTRACE_REFERENCE,
+    derivative_kind="target",
 )
 def sketch_trace_tangent(query: Trace, value: Array, d: Differential, *, held) -> Array:
     """Estimate tr dA on the same fixed sketch bases as the reverse mode."""
@@ -280,6 +281,7 @@ def _complete_tangent(query, d):
     specializes=diagonal_tangent,
     proof="Structax.Derivatives.held_probe_contraction",
     reference=XTRACE_REFERENCE,
+    derivative_kind="target",
 )
 def sketch_diagonal_tangent(
     query: DiagonalEntries, value: Array, d: Differential, *, held
@@ -300,7 +302,12 @@ def sketch_diagonal_tangent(
 
 
 @tangent(
-    SLQ_QUERIES, where=fixed_key_slq, proof=SLQ_VARIATION_PROOF, reference=SLQ_VARIATION_REFERENCE
+    SLQ_QUERIES,
+    where=fixed_key_slq,
+    proof=SLQ_VARIATION_PROOF,
+    reference=SLQ_VARIATION_REFERENCE,
+    method=SLQ,
+    derivative_kind="approximation",
 )
 def slq_quadrature_tangent(query, value, d: Differential):
     """The variation of finite log quadrature pairs the fixed probe factors with dK."""

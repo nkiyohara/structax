@@ -29,6 +29,7 @@ from ..ir.runtime import validate_execution
 from ..ir.trace import project, variation
 from ..operators import Operator
 from ..rules import infer
+from . import report
 from .assemble import cast_precision, check_limits, components, working_arguments, working_results
 from .diagnose import derivative_error, trial_program
 from .differential import (
@@ -43,6 +44,7 @@ from .differential import (
     varied_query,
 )
 from .goals import make_query
+from .semantics import derivative_semantics, second_order_refusal
 
 
 def _fresh(value):
@@ -76,6 +78,7 @@ class Reverse:
         )
         self.restricted = wrt is not None
         self.saved = Held(assembled)
+        self.assembled = assembled
         # Keep the bounded caches per plan without retaining their owner.
         self._partition = lru_cache(maxsize=16)(partial(type(self)._split_fixed, proxy(self)))
         self._directional_status = lru_cache(maxsize=16)(
@@ -111,7 +114,25 @@ class Reverse:
         rules_used = {}
         return self._program_for((True,) * self.count, rules_used), rules_used
 
+    @cached_property
+    def semantics(self):
+        """What the first derivative of each output computes."""
+        return derivative_semantics(self.assembled)
+
+    def second_order_refusal(self, seeded=None):
+        """Why the seeded outputs, all by default, have no second derivative, or None."""
+        seeded = (True,) * self.count if seeded is None else seeded
+        for index, semantics in enumerate(self.semantics):
+            if seeded[index] and not semantics.exact:
+                label = tuple(report.questions(self.graph))[index][3]
+                return second_order_refusal(semantics, label)
+        return None
+
     def _program_for(self, seeded, rules_used=None):
+        # Refuse before any mixed rule runs, naming the estimator, and only for the
+        # outputs whose cotangents are seeded, so an exact sibling stays differentiable.
+        if self.second and (refusal := self.second_order_refusal(seeded)) is not None:
+            raise refusal
         try:
             return self._compile(seeded, rules_used)
         except Unsupported as error:

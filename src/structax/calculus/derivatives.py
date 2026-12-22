@@ -1007,6 +1007,7 @@ def sketch_pullback(query, cotangent, held):
     specializes=trace_pullback,
     proof="Structax.Derivatives.held_probe_contraction",
     reference=XTRACE_REFERENCE,
+    derivative_kind="target",
 )
 def sketch_trace_pullback(query: Trace, value: Array, cotangent: Array, *, held) -> Pullback:
     """Pair the cotangent with tr dA estimated on the held sketch and probes."""
@@ -1019,6 +1020,7 @@ def sketch_trace_pullback(query: Trace, value: Array, cotangent: Array, *, held)
     specializes=diagonal_pullback,
     proof="Structax.Derivatives.held_probe_contraction",
     reference=XTRACE_REFERENCE,
+    derivative_kind="target",
 )
 def sketch_diagonal_pullback(
     query: DiagonalEntries, value: Array, cotangent: Array, *, held
@@ -1107,7 +1109,12 @@ def slq_variation(query):
 
 
 @derivative(
-    SLQ_QUERIES, where=fixed_key_slq, proof=SLQ_VARIATION_PROOF, reference=SLQ_VARIATION_REFERENCE
+    SLQ_QUERIES,
+    where=fixed_key_slq,
+    proof=SLQ_VARIATION_PROOF,
+    reference=SLQ_VARIATION_REFERENCE,
+    method=SLQ,
+    derivative_kind="approximation",
 )
 def slq_quadrature_pullback(query, value, cotangent) -> Pullback:
     """The variation of finite log quadrature pairs the fixed probe factors with dK."""

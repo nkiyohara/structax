@@ -1,0 +1,280 @@
+"""What the derivative of a stochastic or iterative estimate computes.
+
+Differential rules declare a derivative kind, every rule for an approximate method must
+declare a kind other than exact, and plans resolve the kind of each output from its
+selected method, through scalar expressions, Auto selections, fusion and reloading.
+"""
+
+import jax
+import jax.numpy as jnp
+import numpy as np
+import pytest
+
+import structax as stx
+from structax.calculus.derivatives import (
+    logdet_pullback,
+    sketch_diagonal_pullback,
+    sketch_trace_pullback,
+    slq_quadrature_pullback,
+    trace_pullback,
+)
+from structax.calculus.named import trace_hutchpp
+from structax.calculus.tangents import sketch_trace_tangent, slq_quadrature_tangent
+from structax.errors import RuleDefinitionError
+from structax.generic.named import shared_krylov
+from structax.methods import CG, SLQ, Hutchinson, HutchPP, XDiag, XTrace
+from structax.queries import LogDet, Trace
+from structax.rules import Pullback, derivative, tangent, variation
+from structax.rules.core import DERIVATIVE_KINDS, Rule, unclassified_differentials
+from structax.serialization.plans import load_plan, save_plan
+
+jax.config.update("jax_enable_x64", True)
+
+KEY = jax.random.key(0)
+MATRIX = jnp.array([[3.0, 0.2, 0.1], [0.2, 4.0, 0.3], [0.1, 0.3, 2.0]])
+NO_FORM = stx.Limits(max_dense_entries=0)
+
+
+def operator(matrix=MATRIX):
+    return stx.dense(matrix, stx.positive_definite)
+
+
+def kinds(queries, **options):
+    return tuple(entry.kind for entry in stx.plan(queries, **options).derivative_semantics)
+
+
+def test_installed_differentials_for_approximate_methods_declare_their_kind():
+    assert unclassified_differentials(stx.default_rules) == ()
+    assert unclassified_differentials(stx.default_library.rules) == ()
+    assert sketch_trace_pullback.derivative_kind == "target"
+    assert sketch_trace_tangent.derivative_kind == "target"
+    assert sketch_diagonal_pullback.derivative_kind == "target"
+    for rule in (slq_quadrature_pullback, slq_quadrature_tangent):
+        assert rule.derivative_kind == "approximation" and rule.method is SLQ
+    # Jacobi's formula serves exact and SLQ queries; plans resolve each output.
+    assert logdet_pullback.derivative_kind == "exact" and logdet_pullback.method is None
+    assert all(type(rule.derivative_kind) is str for rule in stx.default_rules)
+
+
+def _body(query, value, cotangent):
+    return Pullback({})
+
+
+@pytest.mark.parametrize(
+    "declare",
+    [
+        lambda kind: derivative(Trace, producers=(trace_hutchpp,), derivative_kind=kind),
+        lambda kind: tangent(LogDet, method=SLQ, derivative_kind=kind),
+        lambda kind: variation(Trace, method=CG, derivative_kind=kind),
+    ],
+)
+def test_an_approximate_differential_without_a_kind_fails_the_check(declare):
+    unclassified = declare("exact")(_body)
+    classified = declare("target")(_body)
+    assert unclassified_differentials((unclassified, classified, trace_pullback)) == (unclassified,)
+    extended = stx.default_rules.extend(unclassified)
+    assert unclassified_differentials(extended) == (unclassified,)
+
+
+def test_a_derivative_kind_is_one_plain_string_of_a_differential():
+    with pytest.raises(RuleDefinitionError, match="derivative_kind must be one of"):
+        derivative(Trace, derivative_kind="biased")(_body)
+    with pytest.raises(RuleDefinitionError, match="derivative_kind must be one of"):
+        derivative(Trace, derivative_kind=None)(_body)
+    with pytest.raises(RuleDefinitionError, match="only a differential rule"):
+        Rule(kind="reduction", name="r", statement="", body=_body, derivative_kind="target")
+    assert DERIVATIVE_KINDS == ("exact", "approximation", "target", "surrogate")
+
+
+@pytest.mark.parametrize(
+    ("query", "expected", "phrase"),
+    [
+        (lambda: stx.logdet(operator()), "exact", None),
+        (lambda: stx.logdet(operator(), method=SLQ(4), key=KEY), "approximation", "key"),
+        (
+            lambda: stx.logdet(operator(), method=SLQ(4, inner_method=CG()), key=KEY),
+            "surrogate",
+            "target up to inner solver tolerance",
+        ),
+        (
+            lambda: stx.logdet(operator(), method=SLQ(4, derivative="logdet"), key=KEY),
+            "target",
+            "deterministic exact target",
+        ),
+        (
+            lambda: stx.logdet(
+                operator(), method=SLQ(4, derivative="logdet", inner_method=CG()), key=KEY
+            ),
+            "surrogate",
+            "target up to inner solver tolerance",
+        ),
+        (lambda: stx.trace(operator(), method=Hutchinson(4), key=KEY), "approximation", "key"),
+        (lambda: stx.diagonal(operator(), method=Hutchinson(4), key=KEY), "approximation", "key"),
+        (
+            lambda: stx.trace(
+                stx.inv(operator()), method=Hutchinson(4, inner_method=CG()), key=KEY
+            ),
+            "surrogate",
+            "target up to inner solver tolerance",
+        ),
+        (
+            lambda: stx.trace(operator(), method=HutchPP(6), key=KEY),
+            "target",
+            "unbiased stochastic estimate",
+        ),
+        (
+            lambda: stx.trace(operator(), method=XTrace(4), key=KEY),
+            "target",
+            "unbiased stochastic estimate",
+        ),
+        (
+            lambda: stx.diagonal(operator(), method=XDiag(4), key=KEY),
+            "target",
+            "unbiased stochastic estimate",
+        ),
+        (lambda: stx.trace(operator(), method=XTrace(8), key=KEY), "exact", None),
+        (
+            lambda: stx.solve(operator(), jnp.ones(3), method=CG()),
+            "surrogate",
+            "tolerance of stx.CG()",
+        ),
+    ],
+)
+def test_each_output_reports_what_its_derivative_computes(query, expected, phrase):
+    plan = stx.plan(query())
+    (entry,) = plan.derivative_semantics
+    assert entry.kind == expected and type(entry.kind) is str
+    assert entry.order == (None if expected == "exact" else 1)
+    text = plan.explain()
+    if phrase is None:
+        assert "Derivatives" not in text
+        return
+    section = text.split("\nDerivatives\n")[1]
+    assert section.splitlines()[0].endswith(f"  {expected}")
+    assert phrase in section
+    assert "first derivatives only" in section
+    assert ("nonconservative" in section) == (expected in ("target", "surrogate"))
+    assert "Derivatives" not in plan.explain(brief=True)
+    assert phrase in plan.explain(derivative="reverse").split("Reverse mode")[1]
+
+
+def test_a_complete_sweep_is_exact_only_when_column_loops_are_allowed():
+    query = stx.trace(operator(), method=XTrace(8), key=KEY)
+    assert kinds(query) == ("exact",)
+    assert kinds(query, limits=stx.Limits(max_column_loops=0)) == ("target",)
+
+
+def test_scalar_expressions_join_the_kinds_of_their_parts():
+    exact = stx.logdet(operator())
+    target = stx.logdet(operator(), method=SLQ(4, derivative="logdet"), key=KEY)
+    approximation = stx.trace(operator(), method=Hutchinson(4), key=KEY)
+    assert kinds(0.5 * target + exact) == ("target",)
+    assert kinds(2.0 * approximation + exact) == ("approximation",)
+    # Neither the derivative of the estimate nor of the target.
+    entry = stx.plan(approximation + target).derivative_semantics[0]
+    assert entry.kind == "surrogate"
+    assert sorted(kind for _, kind, _ in entry.parts) == ["approximation", "target"]
+
+
+def test_auto_reports_the_selected_slq_and_its_inner_policy():
+    a, b, c = (
+        stx.dense(jnp.asarray(m), stx.positive_definite)
+        for m in ([[2.0, 0.3], [0.3, 4.0]], [[3.0, 0.5], [0.5, 2.0]], [[3.0, -0.9], [-0.9, 2.0]])
+    )
+    operator = stx.kron(a, b) + stx.kron(b, c) + stx.kron(c, a)
+    plan = stx.plan(stx.logdet(operator, method=stx.Auto(num_probes=8), key=KEY), limits=NO_FORM)
+    assert plan.methods == (SLQ,)
+    (entry,) = plan.derivative_semantics
+    assert entry.kind == "surrogate"
+    ((label, _, _),) = entry.parts
+    assert "derivative='logdet'" in label and "inner_method=stx.Auto" in label
+    solve = stx.plan(stx.solve(operator, jnp.ones(4), method=stx.Auto()), limits=NO_FORM)
+    assert solve.methods == (CG,)
+    assert [e.kind for e in solve.derivative_semantics] == ["surrogate"]
+    assert kinds(stx.logdet(stx.kron(a, b), method=stx.Auto())) == ("exact",)
+
+
+def test_fused_and_joint_outputs_keep_their_own_kinds(tmp_path):
+    matrix = jnp.asarray(np.diag([1.5, 2.5, 3.5, 4.5]) + 0.1)
+    a = stx.dense(matrix, stx.positive_definite)
+    queries = (
+        stx.solve(a, jnp.ones(4), method=CG()),
+        stx.logdet(a, method=SLQ(3, num_steps=2), key=KEY),
+    )
+    fused = stx.plan(queries, limits=NO_FORM)
+    assert shared_krylov in fused.rules_used
+    assert [e.kind for e in fused.derivative_semantics] == ["surrogate", "approximation"]
+
+    joint = stx.plan(
+        (stx.solve(a, jnp.ones(4)), stx.logdet(a, method=SLQ(3, derivative="logdet"), key=KEY))
+    )
+    assert [e.kind for e in joint.derivative_semantics] == ["exact", "target"]
+    section = joint.explain().split("\nDerivatives\n")[1]
+    assert section.startswith("solve(K, y)  exact\n")
+
+    path = tmp_path / "plan.json"
+    save_plan(joint, path)
+    restored = load_plan(path)
+    assert restored.derivative_semantics == joint.derivative_semantics
+    assert restored.explain() == joint.explain()
+
+
+def test_factored_operators_report_the_estimator_of_each_query():
+    factored = stx.factor(operator(), for_queries=(stx.solve, stx.logdet))
+    assert kinds(stx.logdet(factored)) == ("exact",)
+    estimate = stx.logdet(factored, method=SLQ(4, derivative="logdet"), key=KEY)
+    assert kinds(estimate) == ("target",)
+
+
+def test_first_derivatives_of_every_kind_stay_available_under_vmap_and_jit():
+    def estimate(matrix, method):
+        return stx.compute(stx.logdet(operator(matrix), method=method, key=KEY))
+
+    stack = jnp.stack([MATRIX, MATRIX + jnp.eye(3)])
+    for method in (SLQ(4), SLQ(4, derivative="logdet"), SLQ(4, inner_method=CG(rtol=1e-12))):
+        gradients = jax.jit(jax.vmap(jax.grad(lambda m, method=method: estimate(m, method))))(stack)
+        for matrix, gradient in zip(stack, gradients, strict=True):
+            np.testing.assert_allclose(
+                gradient, jax.grad(estimate)(matrix, method), rtol=1e-8, atol=1e-12
+            )
+    exact = jax.grad(estimate)(MATRIX, SLQ(4, derivative="logdet"))
+    np.testing.assert_allclose(exact, jnp.linalg.inv(MATRIX).T, rtol=1e-12)
+
+
+def test_the_square_of_a_target_estimate_has_a_nonconservative_gradient():
+    """0.5 * SLQ(K, derivative="logdet")**2 is differentiable but has no potential."""
+    key = jax.random.key(4)
+
+    def logdet(theta, derivative):
+        a = jnp.array([[2.0 + theta[0], theta[1]], [theta[1], 3.0]])
+        method = SLQ(1, num_steps=1, derivative=derivative)
+        return stx.logdet(stx.dense(a, stx.positive_definite), method=method, key=key)
+
+    def gradient(derivative):
+        return jax.grad(lambda t: 0.5 * stx.compute(logdet(t, derivative)) ** 2)
+
+    def curl(derivative, theta, h=1e-5):
+        g = gradient(derivative)
+        e1, e2 = jnp.array([h, 0.0]), jnp.array([0.0, h])
+        return ((g(theta + e2) - g(theta - e2))[0] - (g(theta + e1) - g(theta - e1))[1]) / (2 * h)
+
+    theta = jnp.array([0.3, 0.4])
+    plan = stx.plan(logdet(theta, "logdet"))
+    (entry,) = plan.derivative_semantics
+    assert entry.kind == "target" and entry.order == 1
+    text = plan.explain()
+    assert "deterministic exact target" in text
+    assert "nonconservative" in text and "affine consumer" in text
+    assert "0.5 * logdet(K, method=stx.SLQ(..., derivative='logdet'))**2" in text
+
+    # First order is not refused: the chain rule multiplies Jacobi's gradient by the estimate.
+    estimate = stx.compute(logdet(theta, "logdet"))
+    a = jnp.array([[2.3, 0.4], [0.4, 3.0]])
+    jacobi = jnp.linalg.inv(a)
+    expected = estimate * jnp.array([jacobi[0, 0], 2 * jacobi[0, 1]])
+    np.testing.assert_allclose(gradient("logdet")(theta), expected, rtol=1e-10)
+    assert abs(curl("logdet", theta)) > 0.1
+    # The fixed-key quadrature differentiates the returned estimate, a potential field.
+    (fixed,) = stx.plan(logdet(theta, "quadrature")).derivative_semantics
+    assert fixed.kind == "approximation"
+    assert abs(curl("quadrature", theta)) < 1e-6
