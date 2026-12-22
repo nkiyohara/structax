@@ -16,6 +16,7 @@ Guide → [Planning and limits](../guide/planning-and-limits.md) ·
 |---|---|
 | [`compute`](#structax.compute) | Answer queries together, sharing every common factorization; or decorate a query builder |
 | [`results`](#structax.results), [`values`](#structax.values) | Answers with their status and diagnostics; the values of such a tree |
+| [`recover`](#structax.recover) | Keep successful columns or batch lanes and take failed ones from a matching fallback |
 | [`batch`](#structax.batch) | Independent queries over leading array axes, with one scalar plan |
 | [`plan`](#structax.plan), [`Plan`](#structax.api.Plan), [`CompiledPlan`](#structax.api.CompiledPlan) | A reusable plan made without reading values; the same, compiled once |
 | [`factor`](#structax.factor) | An operator factored once, reusable across later queries and expressions |
@@ -73,6 +74,11 @@ See [check levels](../guide/results-and-failures.md#what-a-solve-checks) for
       show_root_full_path: false
 
 ::: structax.values
+    options:
+      heading_level: 3
+      show_root_full_path: false
+
+::: structax.recover
     options:
       heading_level: 3
       show_root_full_path: false
