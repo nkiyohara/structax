@@ -156,3 +156,67 @@ def test_linear_module_action_and_adjoint():
     np.testing.assert_allclose(stx.compute(operator.H @ y), module.weight.T @ y, atol=1e-6)
     gradient = eqx.filter_grad(lambda m: jnp.vdot(y, apply(m, x)))(module)
     np.testing.assert_allclose(gradient.weight, jnp.outer(y, x), atol=1e-6)
+
+
+class Scale(eqx.Module):
+    weight: jax.Array
+
+    @stx.compute(optimize="joint", argnums=0)
+    def __call__(self, x):
+        return stx.diag(self.weight * x) @ x
+
+
+class OverreachingScale(eqx.Module):
+    weight: jax.Array
+
+    @stx.compute(optimize="joint", argnums=1)
+    def __call__(self, x):
+        return stx.diag(self.weight * x) @ x
+
+
+CALLS = {
+    "implicit": lambda module, x: module(x),
+    "instance": lambda module, x: module.__call__(x),
+    "class": lambda module, x: type(module).__call__(module, x),
+}
+
+
+@pytest.mark.parametrize("call", CALLS.values(), ids=CALLS)
+def test_compute_call_follows_changing_weights_under_filter_jit(call):
+    traces = []
+
+    def traced(module, x):
+        traces.append(None)
+        return call(module, x)
+
+    run = eqx.filter_jit(traced)
+    gradient = eqx.filter_jit(eqx.filter_grad(lambda module, x: call(module, x).sum()))
+    x = jnp.array([2.0, -3.0])
+    for weight in (jnp.array([1.0, 2.0]), jnp.array([5.0, 7.0])):
+        module = Scale(weight)
+        np.testing.assert_allclose(run(module, x), weight * x * x)
+        np.testing.assert_allclose(gradient(module, x).weight, x * x)
+        np.testing.assert_allclose(jax.grad(lambda x: call(module, x).sum())(x), 2 * weight * x)
+    assert len(traces) == 1
+    module = Scale(jnp.array([1.0, 2.0]))
+    assert module.__call__.plan(x) is Scale.__call__.plan(module, x)
+    assert module.__call__.plan(x).objective.names == ("x",)
+    with pytest.raises(ValueError, match="argnums index 1 is outside the bound signature"):
+        eqx.filter_jit(call)(OverreachingScale(module.weight), x)
+
+
+@stx.compute(optimize="joint", argnums=0)
+def scale_by(weight, x):
+    return stx.diag(weight) @ x
+
+
+class Solver(eqx.Module):
+    solve: object = scale_by
+
+
+def test_compute_function_as_a_module_field_default_stays_a_function():
+    weight, x = jnp.array([2.0, 3.0]), jnp.array([1.0, -1.0])
+    for call in (scale_by, Solver().solve, eqx.filter_jit(Solver().solve)):
+        np.testing.assert_allclose(call(weight, x), weight * x)
+    assert scale_by.plan(weight, x).objective.names == ("weight", "x")
+    assert Solver().solve.plan(weight, x).objective.argnums == (0,)

@@ -1,6 +1,8 @@
 """The same query builder can run eagerly, under transforms, or as a fixed plan."""
 
+import copy
 import inspect
+import pickle
 from collections import namedtuple
 from dataclasses import dataclass
 from functools import partial
@@ -504,3 +506,220 @@ def test_compute_diagram_forwards_builder_keywords():
         graph = build.diagram(checks=np.ones(2), format=np.zeros(2)).source
         assert "checks: " in graph and "format: " in graph
         assert repr(build) == "<compute function build(*, checks, format)>"
+
+
+# A compute function defined as `__call__` is a method like any other.
+
+
+class CallableScale:
+    def __init__(self, weight):
+        self.weight = weight
+
+    @stx.compute(optimize="joint", argnums=0)
+    def __call__(self, x, shift=0.0):
+        return stx.diag(self.weight + shift) @ x
+
+    @stx.compute
+    def apply(self, x: jax.Array):
+        return stx.diag(self.weight) @ x
+
+
+class InheritedScale(CallableScale):
+    pass
+
+
+@stx.compute(optimize="joint", argnums=0)
+def standalone(a, x):
+    return stx.diag(a) @ x
+
+
+@dataclass
+class RunConfig:
+    solver: object = standalone
+
+
+class StandaloneHolder:
+    f = standalone
+
+
+class CallAlias:
+    g = CallableScale.__call__
+
+
+@dataclass(slots=True)
+class SlottedScale:
+    weight: jax.Array
+
+    @stx.compute
+    def f(self, x):
+        return stx.diag(self.weight) @ x
+
+
+class OverreachingScale:
+    def __init__(self, weight):
+        self.weight = weight
+
+    @stx.compute(optimize="joint", argnums=1)
+    def __call__(self, x):
+        return stx.diag(self.weight) @ x
+
+
+class Pairing:
+    def __init__(self, weight):
+        self.weight = weight
+
+    @stx.compute(optimize="joint")
+    def __call__(self, other):
+        return stx.diag(self.weight) @ other.weight
+
+
+def _entry_points(model):
+    """Each spelling of one call: implicit, through the instance and through the class."""
+    return {
+        "implicit": lambda *args, **kwargs: model(*args, **kwargs),
+        "instance": model.__call__,
+        "class": partial(type(model).__call__, model),
+    }
+
+
+@pytest.mark.parametrize("kind", [CallableScale, InheritedScale])
+def test_compute_call_gives_every_entry_point_one_receiver(kind):
+    weight, x = jnp.array([2.0, 3.0]), jnp.array([1.0, -1.0])
+    model = kind(weight)
+    names = []
+    for name, call in _entry_points(model).items():
+        np.testing.assert_allclose(call(x), weight * x)
+        np.testing.assert_allclose(call(x, 1.0), (weight + 1) * x)
+        np.testing.assert_allclose(call(x, shift=2.0), (weight + 2) * x)
+        gradient = jax.grad(lambda w, call=call: call(x * w).sum())(jnp.array([1.0, 1.0]))
+        np.testing.assert_allclose(gradient, weight * x)
+        changed = jax.jit(lambda w, x, name=name: _entry_points(kind(w))[name](x))
+        for current in (weight, 2 * weight):
+            np.testing.assert_allclose(changed(current, x), current * x)
+        names.append(name)
+    assert names == ["implicit", "instance", "class"]
+    # Inspection binds the receiver the same way: `argnums=0` selects `x`, never `self`.
+    bound, unbound = model.__call__, kind.__call__
+    planned = bound.plan(x)
+    assert unbound.plan(model, x) is planned
+    assert planned.objective.names == ("x", "shift")
+    assert planned.objective.argnums == (0,)
+    assert bound.explain(x) == unbound.explain(model, x)
+    assert bound.cost(x) == unbound.cost(model, x)
+    np.testing.assert_allclose(bound.results(x).unwrap(), unbound.results(model, x).unwrap())
+    assert str(bound.program(x)) == str(unbound.program(model, x))
+    fast, class_fast = bound.with_checks("fast"), unbound.with_checks("fast")
+    assert fast.checks == class_fast.checks == "fast" and bound.checks == "full"
+    assert fast.plan(x) is class_fast.plan(model, x) is not planned
+    np.testing.assert_allclose(fast(x), class_fast(model, x))
+    assert inspect.signature(bound) == inspect.signature(lambda x, shift=0.0: None)
+    assert repr(bound) == "<compute function __call__(x, shift=0.0)>"
+    assert bound.__name__ == "__call__"
+
+
+def test_compute_call_rejects_argnums_beyond_its_receiver_free_signature():
+    model, x = OverreachingScale(jnp.array([2.0, 3.0])), jnp.array([1.0, -1.0])
+    calls = [*_entry_points(model).values(), model.__call__.plan]
+    calls.append(partial(OverreachingScale.__call__.plan, model))
+    for call in calls:
+        with pytest.raises(ValueError, match="argnums index 1 is outside the bound signature"):
+            call(x)
+
+
+def test_compute_call_on_another_instance_binds_only_its_receiver():
+    first, second = Pairing(jnp.array([2.0, 3.0])), Pairing(jnp.array([5.0, 7.0]))
+    for name, call in _entry_points(first).items():
+        np.testing.assert_allclose(call(second), [10.0, 21.0], err_msg=name)
+    np.testing.assert_allclose(second(first), [10.0, 21.0])
+    np.testing.assert_allclose(second(second), [25.0, 49.0])
+    assert first.__call__.plan(second).objective.names == ("other",)
+
+    class Holder:
+        held = first.__call__
+
+    # A bound compute function is not a descriptor: a class attribute stays bound.
+    np.testing.assert_allclose(Holder().held(second), [10.0, 21.0])
+    np.testing.assert_allclose(Holder.held(second), [10.0, 21.0])
+
+
+def test_bound_compute_call_copies_and_pickles_without_touching_its_receiver():
+    model, x = CallableScale(jnp.array([2.0, 3.0])), jnp.array([1.0, -1.0])
+    state = dict(vars(model))
+    bound = model.__call__
+    assert not any(hasattr(bound, name) for name in ("__self__", "__func__", "__dict__"))
+    assert copy.copy(bound) is bound
+    assert pickle.loads(pickle.dumps(CallableScale.__call__)) is CallableScale.__call__
+    fast = bound.with_checks("fast")
+    twins = [copy.deepcopy(bound), pickle.loads(pickle.dumps(bound))]
+    twins += [copy.deepcopy(fast), pickle.loads(pickle.dumps(fast))]
+    model.weight = jnp.array([4.0, 5.0])
+    # Copies own a copy of the receiver; the original follows its own receiver.
+    for twin in twins:
+        np.testing.assert_allclose(twin(x), [2.0, -3.0])
+    assert [twin.checks for twin in twins] == ["full", "full", "fast", "fast"]
+    np.testing.assert_allclose(bound(x), [4.0, -5.0])
+    for call in _entry_points(model).values():
+        call(x)
+    assert vars(model).keys() == state.keys()
+
+
+def test_bound_compute_functions_transform_directly_under_jax_jit():
+    model, x = CallableScale(jnp.array([2.0, 3.0])), jnp.array([1.0, -1.0])
+    for bound in (model.apply, model.__call__, model.apply.with_checks("fast")):
+        np.testing.assert_allclose(jax.jit(bound)(x), model.weight * x)
+        np.testing.assert_allclose(jax.grad(lambda x, f=bound: f(x).sum())(x), model.weight)
+
+
+def test_bound_compute_function_reports_its_definition_metadata():
+    model = CallableScale(jnp.array([2.0, 3.0]))
+    bound, definition = model.apply, CallableScale.apply
+    assert bound.__qualname__ == definition.__qualname__ == "CallableScale.apply"
+    assert bound.__module__ == definition.__module__ == __name__
+    assert bound.__annotations__ == definition.__annotations__ == {"x": jax.Array}
+    assert (bound.__name__, bound.__doc__) == ("apply", None)
+    assert type(bound).__module__ == "structax.api.entry"
+
+
+def test_class_level_compute_call_takes_its_receiver_by_keyword():
+    model, x = CallableScale(jnp.array([2.0, 3.0])), jnp.array([1.0, -1.0])
+    np.testing.assert_allclose(CallableScale.__call__(self=model, x=x), model.weight * x)
+    np.testing.assert_allclose(CallableScale.apply(self=model, x=x), model.weight * x)
+    assert CallableScale.__call__.plan(self=model, x=x) is model.__call__.plan(x)
+    with pytest.raises(TypeError, match="missing its receiver"):
+        CallableScale.__call__(x=x)
+
+
+def test_storing_a_compute_function_on_a_class_leaves_it_unchanged():
+    a, x = jnp.array([2.0, 3.0]), jnp.array([1.0, -1.0])
+    # `standalone` is a field default and a class attribute elsewhere; `a` stays argument 0.
+    for call in (standalone, RunConfig().solver, StandaloneHolder.f):
+        np.testing.assert_allclose(call(a, x), a * x)
+        assert call.plan(a, x).objective.names == ("a", "x")
+        assert call.plan(a, x).objective.argnums == (0,)
+    assert pickle.loads(pickle.dumps(standalone)) is standalone
+    # An alias in another class does not take `__call__` from its defining class.
+    assert CallAlias.g is CallableScale.__call__
+    model = CallableScale(a)
+    assert pickle.loads(pickle.dumps(CallableScale.__call__)) is CallableScale.__call__
+    assert model.__call__.__reduce__() == (getattr, (model, "__call__"))
+    assert CallAlias.g.plan(model, x).objective.names == ("x", "shift")
+
+
+def test_compute_method_of_a_slotted_dataclass_pickles_and_switches_checks():
+    model, x = SlottedScale(jnp.array([2.0, 3.0])), jnp.array([1.0, -1.0])
+    assert pickle.loads(pickle.dumps(SlottedScale.f)) is SlottedScale.f
+    np.testing.assert_allclose(SlottedScale.f(model, x), model.weight * x)
+    fast = model.f.with_checks("fast")
+    assert fast.checks == "fast"
+    for bound in (model.f, fast):
+        restored = pickle.loads(pickle.dumps(bound))
+        assert restored.checks == bound.checks
+        np.testing.assert_allclose(restored(x), model.weight * x)
+        np.testing.assert_allclose(bound(x), model.weight * x)
+
+
+def test_bound_compute_function_type_pickles_by_reference():
+    kind = type(CallableScale(jnp.array([2.0, 3.0])).apply)
+    assert type(kind.__module__) is str
+    for protocol in range(pickle.HIGHEST_PROTOCOL + 1):
+        assert pickle.loads(pickle.dumps(kind, protocol=protocol)) is kind

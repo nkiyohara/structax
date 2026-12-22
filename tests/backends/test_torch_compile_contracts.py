@@ -1067,6 +1067,130 @@ def test_argnums_excludes_the_bound_receiver_in_eager_and_compiled_calls():
     torch.testing.assert_close(compiled(theta, rhs), rhs / (torch.exp(theta) + model.shift))
 
 
+class _CallableDiagonal:
+    def __init__(self, weight):
+        self.weight = weight
+
+    @stx.compute(optimize="joint", argnums=0)
+    def __call__(self, x):
+        return stx.diag(self.weight * x) @ x
+
+
+class _OverreachingDiagonal(_CallableDiagonal):
+    @stx.compute(optimize="joint", argnums=1)
+    def __call__(self, x):
+        return stx.diag(self.weight * x) @ x
+
+
+class _ForwardingDiagonal(_CallableDiagonal):
+    def __call__(self, x):
+        return self.apply(x)
+
+    @stx.compute(optimize="joint", argnums=0)
+    def apply(self, x):
+        return stx.diag(self.weight * x) @ x
+
+
+class _HookedDiagonal(Module):
+    def __init__(self):
+        super().__init__()
+        self.weight = torch.nn.Parameter(tensor([1.0, 1.0]))
+
+    @stx.compute(optimize="joint", argnums=0)
+    def forward(self, x):
+        return stx.diag(self.weight * x) @ x
+
+
+def _fullgraph(function):
+    return torch.compile(function, fullgraph=True, isolate_recompiles=True, backend="aot_eager")
+
+
+def _check_diagonal_call(run, model, transform=lambda x: x, scale=1.0):
+    """Values, both gradients and in-place receiver updates, with no recompilation."""
+    x = tensor([2.0, 3.0], requires_grad=True)
+    value = run(x)
+    torch.testing.assert_close(value, scale * model.weight * transform(x) ** 2)
+    x_grad, weight_grad = torch.autograd.grad(value.sum(), (x, model.weight))
+    torch.testing.assert_close(x_grad, scale * 2 * model.weight * transform(x))
+    torch.testing.assert_close(weight_grad, scale * transform(x).detach() ** 2)
+    with torch.compiler.set_stance("fail_on_recompile"):
+        with torch.no_grad():
+            model.weight.mul_(3)
+        torch.testing.assert_close(run(x), scale * model.weight * transform(x) ** 2)
+        with torch.no_grad():
+            model.weight.div_(3)
+        torch.testing.assert_close(run(2 * x), scale * model.weight * transform(2 * x) ** 2)
+
+
+def test_compute_call_compiles_through_the_instance_and_the_class():
+    model = _CallableDiagonal(tensor([1.0, 1.0], requires_grad=True))
+    state = dict(vars(model))
+    entries = {
+        "instance": lambda x: model.__call__(x),
+        "class": lambda x: _CallableDiagonal.__call__(model, x),
+        "bound": model.__call__,
+    }
+    for run in entries.values():
+        _check_diagonal_call(_fullgraph(run), model)
+    assert model.__call__.plan(tensor([2.0, 3.0])).objective.names == ("x",)
+    with pytest.raises(Exception, match="argnums index 1 is outside the bound signature"):
+        _fullgraph(_OverreachingDiagonal(model.weight).__call__)(tensor([2.0, 3.0]))
+    assert vars(model) == state
+
+
+def test_implicit_compute_call_breaks_a_full_graph_until_dynamo_binds_descriptors():
+    # Dynamo inlines `model(x)` only when `type(model).__call__` is a Python function.
+    # A compiled `model.__call__(x)` captures the same boundary in one graph.
+    model = _CallableDiagonal(tensor([1.0, 1.0], requires_grad=True))
+    with pytest.raises(torch._dynamo.exc.Unsupported, match="no traceable __call__"):
+        _fullgraph(lambda x: model(x))(tensor([2.0, 3.0]))
+    implicit = torch.compile(lambda x: model(x), isolate_recompiles=True, backend="aot_eager")
+    x = tensor([2.0, 3.0], requires_grad=True)
+    value = implicit(x)
+    torch.testing.assert_close(value, x * x)
+    torch.testing.assert_close(torch.autograd.grad(value.sum(), x)[0], 2 * x)
+    # A plain `__call__` that calls the decorated method compiles in one graph.
+    forwarding = _ForwardingDiagonal(model.weight)
+    _check_diagonal_call(_fullgraph(lambda x: forwarding(x)), forwarding)
+
+
+class _Inspecting(Module):
+    def __init__(self, model):
+        super().__init__()
+        self.model = model
+        self.fast = model.__call__.with_checks("fast")
+
+    def forward(self, x):
+        call = self.model.__call__
+        names = ("plan", "explain", "results", "cost", "diagram", "program", "with_checks")
+        assert all(callable(getattr(call, name)) for name in names)
+        assert (call.checks, self.fast.checks) == ("full", "fast")
+        return call.with_checks("full")(x), self.fast(x), self.fast.with_checks("full")(x)
+
+
+def test_bound_compute_call_keeps_its_inspection_api_under_capture():
+    # Inside the captured frame the bound callable still has its inspection
+    # attributes. Only calls that create nothing during capture work there: the
+    # variant is bound before compiling, and switching back reaches the existing one.
+    model = _CallableDiagonal(tensor([1.0, 1.0], requires_grad=True))
+    x = tensor([2.0, 3.0], requires_grad=True)
+    for value in _fullgraph(_Inspecting(model))(x):
+        torch.testing.assert_close(value, x * x)
+        torch.testing.assert_close(torch.autograd.grad(value.sum(), x, retain_graph=True)[0], 2 * x)
+
+
+def test_compute_forward_compiles_with_module_hooks():
+    model = _HookedDiagonal()
+    shifted = model.register_forward_pre_hook(lambda module, args: (args[0] + 1,))
+    doubled = model.register_forward_hook(lambda module, args, output: 2 * output)
+    _check_diagonal_call(_fullgraph(model), model, transform=lambda x: x + 1, scale=2.0)
+    shifted.remove()
+    doubled.remove()
+    for run in (model, model.forward, lambda x: _HookedDiagonal.forward(model, x)):
+        _check_diagonal_call(_fullgraph(run), model)
+    assert not any("structax" in name for name in vars(model))
+
+
 @pytest.mark.parametrize("name", ["tensor branch", "custom jacobian", "pytree"])
 def test_fullgraph_rejects_eager_implicit_options(name):
     function, args = _domain_case(name)
