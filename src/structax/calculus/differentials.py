@@ -524,14 +524,19 @@ def toeplitz_times_power(t: Toeplitz, exponent):
     return replace(t, column=times_power(t.column, exponent), row=row)
 
 
-def unit_columns(x):
-    """x with each column divided by the power of two 2ᵉ at or below its largest modulus,
-    and the exponents e. A column that is zero or not finite keeps its scale, so its zeros
-    and NaNs are passed on as they are. A vector is one column."""
-    size = kernels.max(kernels.abs(x), axis=0)
+def unit_entries(x, size):
+    """x divided by the power of two 2ᵉ at or below a size, and the exponents e. Where the
+    size is zero or not finite, x keeps its scale, so zeros and NaNs are passed on."""
     size = kernels.where((size > 0) & kernels.isfinite(size), size, 1)
     exponent = kernels.frexp(size)[1] - 1
     return times_power(x, -exponent), exponent
+
+
+def unit_columns(x):
+    """x with each column at unit scale by `unit_entries`, the exponents, and whether each
+    column is not zero. A NaN or infinite column counts as not zero. A vector is one column."""
+    size = kernels.max(kernels.abs(x), axis=0)
+    return *unit_entries(x, size), kernels.ne(size, 0)
 
 
 def balanced_pairing(varied: Toeplitz, adjoint, value, action, weight=None):
@@ -542,22 +547,28 @@ def balanced_pairing(varied: Toeplitz, adjoint, value, action, weight=None):
     both have the size 1/t, so in float32 at t = 1e18 those products and the sums of the
     transposed action can underflow, though the gradient, of size 1/t², does not. Each
     column of λ and of x is divided by a power of two 2ᵃ and 2ᵇ, which does not round, and
-    pairs with its own copy of dT times 2ᵃ⁺ᵇ. The pairing forms its sums at unit scale.
+    pairs with its own copy of dT times 2ᵃ⁺ᵇ. The pairing forms its sums at unit scale. The
+    exponents are integers, and `times_power` applies each as two representable factors one
+    after the other, so no product of scales over- or underflows unless the gradient does.
 
-    The copies share dT times 2ᵐ for the largest exponent m of a column, and each takes
-    the rest, 2ᵃ⁺ᵇ⁻ᵐ ≤ 1, on its own. So the reverse pass adds the columns at the scale of
-    the largest one, where a column that cancels to a small part of the total is still a
-    normal number, and only their sum takes the size of λ xᴴ. The exponents are integers,
-    and `times_power` applies each as two representable factors one after the other, so no
-    product of scales over- or underflows unless the gradient does. A weight is applied
-    after z is at unit scale, and its own power of two joins the sum."""
-    lam, lam_exponent = unit_columns(adjoint)
+    A column within half the exponent range of the largest one, m, takes its copy from one
+    shared copy times 2ᵐ, by the factor 2ᵃ⁺ᵇ⁻ᵐ ≤ 1. The reverse pass adds those columns at
+    the scale of the largest one, where a column that cancels to a small part of a total is
+    still a normal number. A column farther below takes 2ᵃ⁺ᵇ alone, since its share of an
+    entry fed by the largest one is below the precision of that entry, while an entry it
+    feeds alone keeps its own scale. A column of λ or x that is zero adds nothing and does
+    not set m. A weight is brought to unit scale by itself before it multiplies z."""
+    lam, lam_exponent, lam_active = unit_columns(adjoint)
     if weight is not None:
-        lam, weight_exponent = unit_columns(weight * lam)
-        lam_exponent = lam_exponent + weight_exponent
-    x, x_exponent = unit_columns(value)
+        weight, weight_exponent = unit_entries(weight, kernels.abs(weight))
+        lam, renormalized, lam_active = unit_columns(weight * lam)
+        lam_exponent = lam_exponent + weight_exponent + renormalized
+    x, x_exponent, x_active = unit_columns(value)
     exponents = lam_exponent + x_exponent
-    top = kernels.max(exponents)
+    active = lam_active & x_active
+    absent = -(2**24)
+    top = kernels.max(kernels.where(active, exponents, absent))
+    top = kernels.where(kernels.eq(top, absent), 0, top)
     shared = toeplitz_times_power(varied, top)
 
     def pairing(lam, x, copy):
@@ -565,11 +576,21 @@ def balanced_pairing(varied: Toeplitz, adjoint, value, action, weight=None):
 
     if len(value.shape) == 1 or int(value.shape[1]) == 1:
         return pairing(lam, x, shared)
+    real = np.empty((), dtype=canonical_dtype(varied.dtype)).real.dtype
+    gap = (np.finfo(real).maxexp - 2) // 2
 
-    def column(lam, x, exponent):
-        return pairing(lam, x, toeplitz_times_power(shared, exponent - top))
+    def column(lam, x, exponent, active):
+        near = kernels.logical_not(active) | (exponent - top >= -gap)
+        relative, own = kernels.where(near, exponent - top, 0), kernels.where(near, 0, exponent)
 
-    columns = kernels.transpose(lam), kernels.transpose(x), exponents
+        def scaled(common, alone):
+            return kernels.where(near, times_power(common, relative), times_power(alone, own))
+
+        row = None if varied.row is None else scaled(shared.row, varied.row)
+        copy = replace(varied, column=scaled(shared.column, varied.column), row=row)
+        return pairing(lam, x, copy)
+
+    columns = kernels.transpose(lam), kernels.transpose(x), exponents, active
     return kernels.sum(kernels.map(column, columns, count=value.shape[1]))
 
 

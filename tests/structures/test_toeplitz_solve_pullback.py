@@ -161,6 +161,97 @@ def test_columns_of_opposite_sizes(definite, complex_data, kind, scale, dtype, s
     check(kind, definite, complex_data, scale, dtype, b, w)
 
 
+def each_lag(kind, definite, scale, dtype, b, w):
+    """The gradients for T = t I, each entry compared with its own size.
+
+    With T a multiple of the identity, each lag of the gradient is a short sum without
+    cancellation, so an entry that is lost, or scaled by the wrong power, fails on its own.
+    The reference is the dense complex128 gradient at the same scale."""
+    stored = np.dtype(np.result_type(dtype, 1j))
+    column = np.zeros(N, complex)
+    column[0] = scale
+    arrays = [column, None if definite else column.copy(), np.asarray(b), np.asarray(w)]
+    actual = [None if a is None else jnp.asarray(a.astype(stored)) for a in arrays]
+    wide = [None if a is None else jnp.asarray(np.asarray(a, complex)) for a in actual]
+    argnums = (0, 2) if definite else (0, 1, 2)
+    found = jax.grad(loss(kind, "plain", False), argnums=argnums)(*actual)
+    expected = jax.grad(loss(kind, "plain", True), argnums=argnums)(*wide)
+    finfo = np.finfo(dtype)
+    checked = 0
+    for i, (g, e) in enumerate(zip(found, expected, strict=True)):
+        g, e = np.array(g, complex).ravel(), np.array(e, complex).ravel()
+        if definite and i == 0:
+            # The promise makes the diagonal real, so only that part is defined.
+            g[0], e[0] = g[0].real, e[0].real
+        for found_part, wanted in ((g.real, e.real), (g.imag, e.imag)):
+            normal = (np.abs(wanted) > 4 * float(finfo.tiny)) & (np.abs(wanted) < float(finfo.max))
+            checked += normal.sum()
+            np.testing.assert_allclose(found_part[normal], wanted[normal], rtol=64 * finfo.eps)
+    assert checked
+    return found
+
+
+def unit(k, scale=1.0):
+    return scale * np.eye(N)[k]
+
+
+# A Hermitian T: its solve with T = I is exact. The general solve leaves rounding of eps
+# times x in the other entries, which the large column carries to every lag at 2¹⁰⁰ eps.
+def test_columns_far_apart_keep_their_own_lags():
+    """The columns pair at 2¹⁰⁰ and 2⁻¹⁰⁰, on different lags. A shared scale for both
+    would flush the lag that only the small column feeds, though −2⁻¹⁰⁰ is normal."""
+    b = np.stack((unit(0, 2.0**50), unit(1, 2.0**-50)), axis=1)
+    w = np.stack((unit(0, 2.0**50), unit(0, 2.0**-50)), axis=1)
+    each_lag("solve", True, 1.0, "f4", b, w)
+
+
+def test_quadratic_columns_far_apart_keep_their_own_lags():
+    b = np.stack((unit(0, 2.0**50), (unit(0) + unit(1)) * 2.0**-25), axis=1)
+    each_lag("quadratic", True, 1.0, "f4", b, np.ones(2))
+
+
+@pytest.mark.parametrize("definite", (True, False))
+@pytest.mark.parametrize("seed", (1e20, 1e25, 1e30, 1e35))
+def test_a_zero_column_does_not_set_the_scale(seed, definite):
+    """A column of b that is zero adds nothing, whatever its seed. Its seed must not set
+    the scale at which the other columns are added."""
+    b = np.stack((np.zeros(N), unit(0, 1.5)), axis=1)
+    w = np.stack((unit(0, seed), unit(0)), axis=1)
+    (column, *_) = each_lag("solve", definite, 1e18, "f4", b, w)
+    np.testing.assert_allclose(np.asarray(column)[0].real, -1.5e-36, rtol=1e-6)
+
+
+@pytest.mark.parametrize(
+    "scale,dtype,seed,size",
+    ((1e18, "f4", 1e20, 1.0), (1e18, "f4", 1e35, 1.0), (1.0, "f4", 1e35, 1e-18)),
+)
+@pytest.mark.parametrize("complex_data", (False, True))
+@pytest.mark.parametrize("definite", (True, False))
+def test_zero_columns_with_large_seeds(definite, complex_data, scale, dtype, seed, size):
+    b = draws(complex_data, (N, 2)) * size
+    w = draws(complex_data, (N, 2), seed=1) * size
+    b[:, 0], w[:, 0] = 0, seed
+    check("solve", definite, complex_data, scale, dtype, b, w)
+
+
+def test_zero_columns_with_large_seeds_in_double_precision():
+    b, w = draws(True, (N, 2)), draws(True, (N, 2), seed=1)
+    b[:, 0], w[:, 0] = 0, 1e300
+    for definite in (True, False):
+        check("solve", definite, True, 1e150, "f8", b, w)
+
+
+@pytest.mark.parametrize("definite", (True, False))
+def test_quadratic_weights_near_overflow(definite):
+    """A weight near the largest float32 times z at unit scale would overflow, so the weight
+    is brought to unit scale by itself first."""
+    (column, *_) = each_lag("quadratic", definite, 1e18, "f4", unit(0, 1.5), np.array(3e38))
+    np.testing.assert_allclose(np.asarray(column)[0].real, -675, rtol=1e-6)
+    b = draws(True, (N, 2))
+    w = np.array([1 + 0.5j, -0.8 + 0.6j]) * 2.5e38
+    check("quadratic", definite, True, 1e18, "f4", b, w)
+
+
 @pytest.mark.parametrize("kind", ("solve", "quadratic"))
 def test_compiled_and_mapped_gradients(kind):
     """Under jit, and under vmap over matrices at t = 1e18 and t = 1e-18."""
@@ -296,3 +387,29 @@ def test_torch_gradients_at_extreme_scales(kind, definite):
     powers = (2, 1) if definite else (2, 2, 1)
     for i, (g, e, p) in enumerate(zip(found, expected, powers, strict=True)):
         compare(g.numpy(), e.numpy(), scale, "f4", p, hermitian_diagonal=definite and i == 0)
+
+
+@pytest.mark.torch
+def test_torch_far_columns_and_large_weights():
+    """The cases above that a shared scale or an unscaled weight lose, by PyTorch autograd."""
+    torch = pytest.importorskip("torch")
+
+    def gradient(kind, scale, b, w):
+        column = torch.zeros(N, dtype=torch.complex64)
+        column[0] = scale
+        column.requires_grad_()
+        with stx.use_backend("torch"):
+            a = stx.toeplitz(column, PD)
+            b = torch.tensor(b, dtype=torch.complex64)
+            y = stx.compute(
+                stx.solve(a, b) if kind == "solve" else stx.quadratic_form(stx.inv(a), b)
+            )
+            value = torch.sum(torch.real(torch.tensor(w, dtype=torch.complex64).conj() * y))
+            return torch.autograd.grad(value, column)[0].numpy()
+
+    b = np.stack((unit(0, 2.0**50), unit(1, 2.0**-50)), axis=1)
+    w = np.stack((unit(0, 2.0**50), unit(0, 2.0**-50)), axis=1)
+    found = gradient("solve", 1.0, b, w)
+    np.testing.assert_allclose(found[:2].real, [-(2.0**100), -(2.0**-100)], rtol=1e-6)
+    found = gradient("quadratic", 1e18, unit(0, 1.5), np.array(3e38))
+    np.testing.assert_allclose(found[0].real, -675, rtol=1e-6)
