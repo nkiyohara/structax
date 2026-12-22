@@ -1265,7 +1265,7 @@ class _Search:
         def answers(query):
             # A retained factor cannot recover precision lost during assembly.
             # Keep its status and use the original storage for a wider request.
-            source = getattr(query.operator, "inverse_source", query.operator)
+            source = query.operator.inverse_source or query.operator
             if (
                 getattr(source, "retained_factor", None) is not None
                 and _wider_storage(source.operator, query) is not None
@@ -1521,7 +1521,7 @@ class _Search:
         )
         # A numerical rewrite could assemble entries before the action or
         # solve rule has widened them for this right-hand side.
-        source = getattr(matrix, "inverse_source", matrix)
+        source = matrix.inverse_source or matrix
         preserve_storage = query.method is None and _wider_storage(source, query) is not None
         if query.method is None and not (preserve_grid or preserve_storage):
             expressions = self._expressions(goal, matrix, original=original)

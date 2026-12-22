@@ -1115,3 +1115,61 @@ def test_duplicate_precision_invalid_prebuilt_ic0():
     method = CG(preconditioner=incomplete_cholesky_preconditioner(a))
     result = stx.results(stx.solve(a, np.ones(2), method=method), limits=LIMITS)
     assert result.status == stx.Status.UNRESOLVED
+
+
+@pytest.mark.parametrize(
+    "build, expected",
+    [
+        pytest.param(lambda a: a @ a, [4, 1], id="square"),
+        pytest.param(lambda a: a.T @ a, [4, 1], id="gram"),
+        pytest.param(lambda a: a + a, [4, 2], id="sum"),
+        pytest.param(lambda a: a @ _reference(np.eye(2, dtype=np.float32)), [2, 1], id="eye"),
+        pytest.param(lambda a: a @ stx.identity(2, dtype=np.float32), [2, 1], id="identity"),
+        pytest.param(lambda a: stx.block_diag(a, a), [2, 1, 2, 1], id="block-diagonal"),
+        pytest.param(lambda a: stx.block([[a, None], [None, a]]), [2, 1, 2, 1], id="block"),
+    ],
+)
+def test_composite_sparse_apply(build, expected):
+    a = static_sparse(_CANCEL_VALUES, _CANCEL, _CANCEL, (2, 2), stx.positive_definite)
+    op = build(a)
+    result = stx.results(stx.apply(op, np.ones(op.shape[1])), limits=LIMITS)
+    assert result.ok and result.value.dtype == np.float64
+    np.testing.assert_array_equal(result.value, expected)
+
+
+def test_composite_sparse_apply_round_trip():
+    a = static_sparse(_CANCEL_VALUES, _CANCEL, _CANCEL, (2, 2), stx.positive_definite)
+    op = stx.block_diag(a, a)
+    rhs = np.ones(4)
+    solution = stx.results(stx.solve(op, rhs), limits=LIMITS)
+    assert solution.ok
+    np.testing.assert_allclose(solution.value, [0.5, 1, 0.5, 1], rtol=1e-14)
+    np.testing.assert_allclose(stx.compute(op @ solution.value, limits=LIMITS), rhs, rtol=1e-14)
+
+
+def test_composite_sparse_apply_jvp():
+    def square(v):
+        a = static_sparse(v, _CANCEL, _CANCEL, (2, 2), stx.positive_definite)
+        return stx.compute(stx.apply(a @ a, jnp.ones(2)), limits=LIMITS)
+
+    v = jnp.asarray(_CANCEL_VALUES)
+    np.testing.assert_array_equal(jax.jvp(square, (v,), (v,)), [[4, 1], [8, 2]])
+
+
+@pytest.mark.torch
+def test_composite_sparse_apply_torch():
+    torch = pytest.importorskip("torch")
+    v = torch.tensor(_CANCEL_VALUES, requires_grad=True)
+    a = static_sparse(v, _CANCEL, _CANCEL, (2, 2), stx.positive_definite)
+    b = torch.ones(2, dtype=torch.float64)
+    value = stx.compute(stx.apply(a @ a, b), limits=LIMITS)
+    torch.testing.assert_close(value, b.new_tensor([4, 1]))
+    (gradient,) = torch.autograd.grad(value.sum(), v)
+    torch.testing.assert_close(gradient, v.new_tensor([4, 2, 2, 2]))
+
+
+def test_composite_sparse_apply_native_precision():
+    a = static_sparse(_CANCEL_VALUES, _CANCEL, _CANCEL, (2, 2), stx.positive_definite)
+    value = stx.compute(stx.apply(a @ a, np.ones(2, np.float32)), limits=LIMITS)
+    assert value.dtype == np.float32
+    np.testing.assert_array_equal(value, [4, 0])

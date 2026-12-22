@@ -1,9 +1,11 @@
 """Jacobi contractions on fixed sparse supports, sharing the primal factors."""
 
+from typing import cast
+
 from ... import kernels
 from ...calculus import derivatives, tangents
 from ...errors import Unsupported
-from ...ir import ask
+from ...ir import Value, ask
 from ...queries import LogAbsDet, LogDet, SLogDet
 from ...rules.core import Pullback, derivative, tangent
 from .direct.analysis import StaticSparse, stored_values
@@ -18,7 +20,7 @@ def _variation(fixed, varied):
     rows, cols = varied.rows, varied.cols
     if varied.orientation in ("transpose", "adjoint"):
         rows, cols = cols, rows
-    entries = ask(selected_inverse_entries(fixed, cols, rows))
+    entries = cast(Value, ask(selected_inverse_entries(fixed, cols, rows)))
     return kernels.sum(entries * stored_values(varied, dtype=entries.dtype))
 
 
