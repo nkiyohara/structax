@@ -81,14 +81,17 @@ import jax
 import jax.numpy as jnp
 import structax as stx
 
+
 def solve(scale):
     matrix = stx.diag(scale[None], stx.positive_definite)
     return stx.results(stx.solve(matrix, jnp.ones(1)))
+
 
 def step(previous, scale):
     trial = solve(scale)
     saved = stx.recover(trial, previous)
     return saved, (saved.value[0], trial.status)
+
 
 initial = solve(jnp.array(1.0))
 last, (values, codes) = jax.lax.scan(step, initial, jnp.array([2.0, -1.0, 4.0]))
