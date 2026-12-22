@@ -1,0 +1,298 @@
+"""Reverse-mode gradients of solve(T, b) and bᴴ T⁻¹ b for a Toeplitz T at extreme scales.
+
+With T of size t, x = T⁻¹ b and the adjoint λ both have the size 1/t, and the gradient by
+the stored entries of T, a sum of products of λ and x, has the size 1/t². In float32 at
+t = 1e18 that is 1e-36, so the products and the sums that form it can underflow, though
+the gradient does not. Each case compares the real and imaginary parts separately with
+a complex128 gradient at unit scale, rescaled one factor of t at a time.
+"""
+
+from functools import partial
+
+import jax
+import jax.numpy as jnp
+import numpy as np
+import pytest
+
+import structax as stx
+
+PD = stx.positive_definite
+N = 8
+LAG = np.arange(N)[:, None] - np.arange(N)
+TURNS = {
+    "plain": (lambda a: a, lambda m: m),
+    "transpose": (lambda a: a.T, lambda m: m.T),
+    "adjoint": (lambda a: a.H, lambda m: jnp.conj(m).T),
+    "conjugate": (lambda a: a.conj(), lambda m: jnp.conj(m)),
+}
+EXTREMES = ((1e18, "f4"), (1e-18, "f4"), (1e150, "f8"), (1e-150, "f8"))
+
+
+def entries(definite, complex_data):
+    """The stored column and row of a well conditioned T at unit scale."""
+    column, row = np.zeros(N, complex), np.zeros(N, complex)
+    column[:3], row[:3] = (2, 0.5, 0.25), (2, -0.375, 0.125)
+    if complex_data:
+        column[1:3] += (0.3j, -0.2j)
+        row[1:3] += (0.25j, 0.1j)
+    if definite:
+        row = column.conj()
+    return column, row
+
+
+def dense(column, row):
+    upper = jnp.conj(column) if row is None else row
+    return jnp.where(LAG >= 0, column[np.abs(LAG)], upper[np.abs(LAG)])
+
+
+def loss(kind, turn, reference):
+    """Re Σ conj(w) ⊙ y for y = solve(T, b), or for the quadratic forms y = bᴴ T⁻¹ b."""
+    structured, matrix = TURNS[turn]
+
+    def f(column, row, b, w):
+        if reference:
+            inverse_b = jnp.linalg.solve(matrix(dense(column, row)), b)
+        else:
+            a = stx.toeplitz(column, PD) if row is None else stx.toeplitz(column, row=row)
+            a = structured(a)
+        if kind == "solve":
+            y = inverse_b if reference else stx.compute(stx.solve(a, b))
+        elif reference:
+            y = jnp.sum(jnp.conj(b) * inverse_b, axis=0)
+        else:
+            y = stx.compute(stx.quadratic_form(stx.inv(a), b))
+        return jnp.sum(jnp.real(jnp.conj(w) * y))
+
+    return f
+
+
+def arguments(definite, complex_data, scale, dtype, b, w):
+    """The stored arrays at scale t, and the complex128 ones at unit scale."""
+    column, row = entries(definite, complex_data)
+    stored = np.result_type(dtype, 1j) if complex_data else np.dtype(dtype)
+
+    def at(values, factor=1.0, kind=stored):
+        values = values if complex_data else values.real
+        return jnp.asarray((values * factor).astype(kind))
+
+    wide = np.complex128 if complex_data else np.float64
+    actual = (at(column, scale), None if definite else at(row, scale), at(b), at(w))
+    unit = (at(column, 1, wide), None if definite else at(row, 1, wide), at(b, 1, wide))
+    return actual, (*unit, at(w, 1, wide))
+
+
+def compare(actual, expected, scale, dtype, power, hermitian_diagonal=False):
+    """Compare a gradient at scale t with t⁻ᵖ times the one at unit scale."""
+    actual, expected = np.array(actual, complex), np.array(expected, complex)
+    for _ in range(power):
+        # Rescale in double precision, one factor at a time.
+        actual = actual * scale
+    if hermitian_diagonal:
+        # The promise makes the diagonal real, so only that part is defined.
+        actual[0], expected[0] = actual[0].real, expected[0].real
+    finfo = np.finfo(dtype)
+    parts = np.stack((actual.real, actual.imag)), np.stack((expected.real, expected.imag))
+    # Each part is compared where it is a normal number at scale t.
+    size = np.abs(parts[1]) / scale**power
+    representable = (size > 4 * float(finfo.tiny)) & (size < float(finfo.max) / 4)
+    assert representable.sum() >= 2
+    tolerance = 200 * float(finfo.eps) * np.max(np.abs(parts[1][representable]))
+    for found, wanted, kept in zip(*parts, representable, strict=True):
+        np.testing.assert_allclose(found[kept], wanted[kept], rtol=0, atol=tolerance)
+
+
+def check(kind, definite, complex_data, scale, dtype, b, w, *, turn="plain", run=None):
+    actual, unit = arguments(definite, complex_data, scale, dtype, b, w)
+    argnums = (0, 2) if definite else (0, 1, 2)
+    differentiate = run or (lambda f, *a: jax.grad(f, argnums=argnums)(*a))
+    found = differentiate(loss(kind, turn, False), *actual)
+    expected = jax.grad(loss(kind, turn, True), argnums=argnums)(*unit)
+    powers = (2, 1) if definite else (2, 2, 1)
+    for i, (g, e, p) in enumerate(zip(found, expected, powers, strict=True)):
+        compare(g, e, scale, dtype, p, hermitian_diagonal=definite and complex_data and i == 0)
+
+
+def draws(complex_data, shape, *, seed=0):
+    rng = np.random.default_rng(seed)
+    values = rng.normal(size=shape)
+    return values + 1j * rng.normal(size=shape) if complex_data else values + 0j
+
+
+@pytest.mark.parametrize("scale,dtype", EXTREMES)
+@pytest.mark.parametrize("complex_data", (False, True))
+@pytest.mark.parametrize("definite", (True, False))
+@pytest.mark.parametrize("kind", ("solve", "quadratic"))
+def test_gradients_at_extreme_scales(kind, definite, complex_data, scale, dtype):
+    """Issue #129. In float32 at t = 1e18 these were off by 0.05% to 1%, real T as well."""
+    b = draws(complex_data, (N,))
+    w = draws(complex_data, (N,) if kind == "solve" else (), seed=1)
+    check(kind, definite, complex_data, scale, dtype, b, w)
+
+
+@pytest.mark.parametrize("turn", TURNS)
+@pytest.mark.parametrize("definite", (True, False))
+@pytest.mark.parametrize("kind", ("solve", "quadratic"))
+def test_gradients_of_turned_matrices(kind, definite, turn):
+    """The transpose, adjoint and conjugate of a complex T at t = 1e18 in float32."""
+    b, w = draws(True, (N, 2)), draws(True, (N, 2) if kind == "solve" else (2,), seed=1)
+    check(kind, definite, True, 1e18, "f4", b, w, turn=turn)
+
+
+# Columns of b and w of very different sizes. Their products have one size, so each column
+# adds as much to the gradient. Scaling all columns by one factor would leave the small
+# columns of x times the small ones of λ below the range.
+MIXED = (
+    ("solve", 1e18, "f4", (1e12, 1.0, 1e-12), (1e-12, 1.0, 1e12)),
+    ("solve", 1.0, "f4", (1e20, 1.0, 1e-20), (1e-20, 1.0, 1e20)),
+    ("solve", 1.0, "f8", (1e155, 1.0, 1e-155), (1e-155, 1.0, 1e155)),
+    ("solve", 1e150, "f8", (1e100, 1.0, 1e-100), (1e-100, 1.0, 1e100)),
+    ("quadratic", 1e18, "f4", (1e9, 1.0, 1e-9), (1e-18, 1.0, 1e18)),
+    ("quadratic", 1.0, "f4", (1e10, 1.0, 1e-10), (1e-20, 1.0, 1e20)),
+    ("quadratic", 1e150, "f8", (1e50, 1.0, 1e-50), (1e-100, 1.0, 1e100)),
+)
+
+
+@pytest.mark.parametrize("kind,scale,dtype,sizes,weights", MIXED)
+@pytest.mark.parametrize("complex_data", (False, True))
+@pytest.mark.parametrize("definite", (True, False))
+def test_columns_of_opposite_sizes(definite, complex_data, kind, scale, dtype, sizes, weights):
+    b = draws(complex_data, (N, 3)) * np.array(sizes)
+    w = draws(complex_data, (N, 3) if kind == "solve" else (3,), seed=1) * np.array(weights)
+    check(kind, definite, complex_data, scale, dtype, b, w)
+
+
+@pytest.mark.parametrize("kind", ("solve", "quadratic"))
+def test_compiled_and_mapped_gradients(kind):
+    """Under jit, and under vmap over matrices at t = 1e18 and t = 1e-18."""
+    b, w = draws(True, (N, 2)), draws(True, (N, 2) if kind == "solve" else (2,), seed=1)
+
+    def compiled(f, *a):
+        return jax.jit(jax.grad(f, argnums=(0, 1, 2)))(*a)
+
+    check(kind, False, True, 1e18, "f4", b, w, run=compiled)
+
+    actual = []
+    for scale in (1e18, 1e-18):
+        args, unit = arguments(False, True, scale, "f4", b, w)
+        actual.append(args)
+    stacked = jax.tree.map(lambda *x: jnp.stack(x), *actual)
+    mapped = jax.jit(jax.vmap(jax.grad(loss(kind, "plain", False), argnums=(0, 1, 2))))
+    found = mapped(*stacked)
+    expected = jax.grad(loss(kind, "plain", True), argnums=(0, 1, 2))(*unit)
+    for i, scale in enumerate((1e18, 1e-18)):
+        for g, e, p in zip(found, expected, (2, 2, 1), strict=True):
+            compare(g[i], e, scale, "f4", p)
+
+
+@pytest.mark.parametrize("definite", (True, False))
+@pytest.mark.parametrize("kind", ("solve", "quadratic"))
+def test_zero_columns(kind, definite):
+    """A zero column of b, or of w, keeps its scale and adds nothing. A zero w gives zero."""
+    b = draws(True, (N, 3)) * np.array([1e3, 0.0, 1e-3])
+    w = draws(True, (N, 3) if kind == "solve" else (3,), seed=1)
+    w[..., 2] = 0
+    check(kind, definite, True, 1e18, "f4", b, w)
+    actual, _ = arguments(definite, True, 1e18, "f4", b, w)
+    zeros = jnp.zeros_like(actual[3])
+    argnums = (0, 2) if definite else (0, 1, 2)
+    for g in jax.grad(loss(kind, "plain", False), argnums=argnums)(*actual[:3], zeros):
+        assert not np.any(np.asarray(g))
+
+
+@pytest.mark.parametrize("definite", (True, False))
+@pytest.mark.parametrize("kind", ("solve", "quadratic"))
+def test_nonfinite_columns_reach_the_gradient(kind, definite):
+    """A NaN or infinite column of b with a seed is not hidden by the scaling."""
+    for bad in (np.nan, np.inf):
+        b = draws(True, (N, 2))
+        w = draws(True, (N, 2) if kind == "solve" else (2,), seed=1)
+        column, row, b, w = arguments(definite, True, 1e18, "f4", b, w)[0]
+        column = jax.grad(loss(kind, "plain", False))(column, row, b.at[3, 1].set(bad), w)
+        assert np.all(np.isnan(np.asarray(column)))
+
+
+@pytest.mark.parametrize("kind", ("solve", "quadratic"))
+def test_failed_solves_give_nan_gradients(kind):
+    """A singular T fails, and the gradient is NaN, not a gradient at some other scale."""
+    zero = jnp.zeros(N, jnp.complex64)
+    b = jnp.asarray(draws(True, (N, 2)), jnp.complex64)
+    w = jnp.asarray(draws(True, (N, 2) if kind == "solve" else (2,), seed=1), jnp.complex64)
+    a = stx.toeplitz(zero, row=zero)
+    query = stx.solve(a, b) if kind == "solve" else stx.quadratic_form(stx.inv(a), b)
+    assert not stx.results(query).ok
+    for g in jax.grad(loss(kind, "plain", False), argnums=(0, 1, 2))(zero, zero, b, w):
+        assert np.all(np.isnan(np.asarray(g)))
+
+
+@pytest.mark.parametrize(
+    "structure,scale,dtype",
+    (
+        ("dense", 1.0, "f4"),
+        ("dense", 1e150, "f8"),
+        ("circulant", 1.0, "f4"),
+        ("circulant", 1e150, "f8"),
+    ),
+)
+def test_other_structures_keep_their_pullback(structure, scale, dtype):
+    """Solves with other operators are controls: their pullback is not the Toeplitz one."""
+    column, row = entries(False, True)
+    if structure == "dense":
+        source, build = np.asarray(dense(jnp.asarray(column), jnp.asarray(row))), stx.dense
+    else:
+        source, build = column, stx.circulant
+    index = (np.arange(N)[:, None] - np.arange(N)) % N
+
+    def f(a, b, w, reference=False):
+        if reference:
+            y = jnp.linalg.solve(a if structure == "dense" else a[index], b)
+        else:
+            y = stx.compute(stx.solve(build(a), b))
+        return jnp.sum(jnp.real(jnp.conj(w) * y))
+
+    stored = np.result_type(dtype, 1j)
+    b, w = draws(True, (N, 2)), draws(True, (N, 2), seed=1)
+    found = jax.grad(f, argnums=(0, 1))(*(jnp.asarray(v, stored) for v in (source * scale, b, w)))
+    unit = (jnp.asarray(v) for v in (source, b, w))
+    expected = jax.grad(partial(f, reference=True), argnums=(0, 1))(*unit)
+    for g, e, p in zip(found, expected, (2, 1), strict=True):
+        compare(g, e, scale, dtype, p)
+
+
+@pytest.mark.torch
+@pytest.mark.parametrize("definite", (True, False))
+@pytest.mark.parametrize("kind", ("solve", "quadratic"))
+def test_torch_gradients_at_extreme_scales(kind, definite):
+    torch = pytest.importorskip("torch")
+    scale = 1e18
+    column, row = (torch.tensor(v, dtype=torch.complex128) for v in entries(definite, True))
+    b = torch.tensor(draws(True, (N, 2)), dtype=torch.complex128)
+    w = torch.tensor(draws(True, (N, 2) if kind == "solve" else (2,), seed=1))
+    index = torch.tensor(np.abs(LAG))
+    lower = torch.tensor(LAG >= 0)
+
+    def value(column, row, b, w, structured):
+        if structured:
+            a = stx.toeplitz(column, PD) if definite else stx.toeplitz(column, row=row)
+            y = stx.compute(
+                stx.solve(a, b) if kind == "solve" else stx.quadratic_form(stx.inv(a), b)
+            )
+        else:
+            upper = column.conj() if definite else row
+            x = torch.linalg.solve(torch.where(lower, column[index], upper[index]), b)
+            y = x if kind == "solve" else torch.sum(b.conj() * x, dim=0)
+        return torch.sum(torch.real(w.conj() * y))
+
+    def gradients(arrays, structured):
+        leaves = [a.detach().requires_grad_() for a in arrays]
+        column, row, b, w = leaves[0], None if definite else leaves[1], leaves[-2], leaves[-1]
+        inputs = (column, b) if definite else (column, row, b)
+        return torch.autograd.grad(value(column, row, b, w, structured), inputs)
+
+    with stx.use_backend("torch"):
+        sides = (column,) if definite else (column, row)
+        stored = [*(s * scale for s in sides), b, w]
+        found = gradients([a.to(torch.complex64) for a in stored], True)
+    expected = gradients([*sides, b, w], False)
+    powers = (2, 1) if definite else (2, 2, 1)
+    for i, (g, e, p) in enumerate(zip(found, expected, powers, strict=True)):
+        compare(g.numpy(), e.numpy(), scale, "f4", p, hermitian_diagonal=definite and i == 0)

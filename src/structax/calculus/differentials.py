@@ -518,6 +518,61 @@ def times_power(x, exponent):
     return times_real(x, kernels.ldexp(one, first), kernels.ldexp(one, exponent - first))
 
 
+def toeplitz_times_power(t: Toeplitz, exponent):
+    """The Toeplitz matrix with its stored entries multiplied by 2ᵉ, by `times_power`."""
+    row = None if t.row is None else times_power(t.row, exponent)
+    return replace(t, column=times_power(t.column, exponent), row=row)
+
+
+def unit_columns(x):
+    """x with each column divided by the power of two 2ᵉ at or below its largest modulus,
+    and the exponents e. A column that is zero or not finite keeps its scale, so its zeros
+    and NaNs are passed on as they are. A vector is one column."""
+    size = kernels.max(kernels.abs(x), axis=0)
+    size = kernels.where((size > 0) & kernels.isfinite(size), size, 1)
+    exponent = kernels.frexp(size)[1] - 1
+    return times_power(x, -exponent), exponent
+
+
+def balanced_pairing(varied: Toeplitz, adjoint, value, action, weight=None):
+    """Re Σ conj(λ) ⊙ (dT x) over the columns of λ and x, for a Toeplitz dT. With a
+    weight w, one entry for each column, λ is w z for the columns z of `adjoint`.
+
+    The gradient with respect to dT adds products of λ and x. For a solve with T of size t,
+    both have the size 1/t, so in float32 at t = 1e18 those products and the sums of the
+    transposed action can underflow, though the gradient, of size 1/t², does not. Each
+    column of λ and of x is divided by a power of two 2ᵃ and 2ᵇ, which does not round, and
+    pairs with its own copy of dT times 2ᵃ⁺ᵇ. The pairing forms its sums at unit scale.
+
+    The copies share dT times 2ᵐ for the largest exponent m of a column, and each takes
+    the rest, 2ᵃ⁺ᵇ⁻ᵐ ≤ 1, on its own. So the reverse pass adds the columns at the scale of
+    the largest one, where a column that cancels to a small part of the total is still a
+    normal number, and only their sum takes the size of λ xᴴ. The exponents are integers,
+    and `times_power` applies each as two representable factors one after the other, so no
+    product of scales over- or underflows unless the gradient does. A weight is applied
+    after z is at unit scale, and its own power of two joins the sum."""
+    lam, lam_exponent = unit_columns(adjoint)
+    if weight is not None:
+        lam, weight_exponent = unit_columns(weight * lam)
+        lam_exponent = lam_exponent + weight_exponent
+    x, x_exponent = unit_columns(value)
+    exponents = lam_exponent + x_exponent
+    top = kernels.max(exponents)
+    shared = toeplitz_times_power(varied, top)
+
+    def pairing(lam, x, copy):
+        return kernels.real(kernels.sum(kernels.conj(lam) * action(copy, x)))
+
+    if len(value.shape) == 1 or int(value.shape[1]) == 1:
+        return pairing(lam, x, shared)
+
+    def column(lam, x, exponent):
+        return pairing(lam, x, toeplitz_times_power(shared, exponent - top))
+
+    columns = kernels.transpose(lam), kernels.transpose(x), exponents
+    return kernels.sum(kernels.map(column, columns, count=value.shape[1]))
+
+
 def unit_copies(varied: Toeplitz, size, powers):
     """p dT/s² for the size s of T and the power of two p below it, once for each group of a
     cotangent, with the factor 2⁻ᵉ that undoes the factor 2ᵉ of its group. Each part of the
@@ -537,16 +592,12 @@ def unit_copies(varied: Toeplitz, size, powers):
     power, ratio = power_below(size), power_below(size) / size
     below, above = kernels.where(power < 1, power, 1), kernels.where(power > 1, power, 1)
 
-    def times(t, exponent):
-        row = None if t.row is None else times_power(t.row, exponent)
-        return replace(t, column=times_power(t.column, exponent), row=row)
-
     def copies(exponents):
         shared, held = scaled_toeplitz(varied, ratio * ratio / below), 0
         for exponent in exponents:
             lowered = kernels.where(exponent < 0, exponent, 0)
-            shared, held = times(shared, held - lowered), lowered
-            yield scaled_toeplitz(times(shared, lowered - exponent), 1 / above)
+            shared, held = toeplitz_times_power(shared, held - lowered), lowered
+            yield scaled_toeplitz(toeplitz_times_power(shared, lowered - exponent), 1 / above)
 
     return tuple(copy for exponents in powers for copy in copies(exponents))
 
