@@ -7,11 +7,12 @@ from math import isnan, prod
 import numpy as np
 
 from .. import kernels
+from .._domain import guard_derivatives
 from ..api.defaults import default_rules
 from ..backends import array_dtype, backend_of, canonical_dtype, working_dtype
 from ..backends.base import array_namespace
 from ..checks import backward_error_metrics, structure_tolerance
-from ..fields import copy_structure
+from ..fields import array_leaves, copy_structure
 from ..methods import SLQ, Hutchinson, HutchPP, Lanczos, LanczosFunction, Method, XDiag, XTrace
 from ..operators import Operator
 from ..properties import assume, positive_definite
@@ -372,3 +373,9 @@ def _result(value, *parts, status=None, batch=None, event_shape=(), nan_derivati
     if uncertain > 1:
         diagnostics = replace(diagnostics, standard_error=None)
     return Result(value, status, diagnostics, _masked=True)
+
+
+def _connect(value, ok, *trees):
+    """Give a value NaN derivatives with respect to every floating array of `trees` unless ok."""
+    sources = tuple(a for a in array_leaves(trees) if array_dtype(a).kind in "fc")
+    return guard_derivatives(value, ok, sources)

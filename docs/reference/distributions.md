@@ -21,7 +21,9 @@ returns values, with failures handled by `errors=`; call `method.results(...)`, 
 | [`log_prob`](#structax.distributions.Gaussian.log_prob)`(x)`, [`mean`](#structax.distributions.Gaussian.mean)`()`, [`variance`](#structax.distributions.Gaussian.variance)`()` | Log density of each event; $\mu$; $\operatorname{diag} K$ |
 | [`sample`](#structax.distributions.Gaussian.sample)`(key, num_samples=)` | $\mu + S z$ for the covariance root $S$ the plan chose |
 | [`condition`](#structax.distributions.Gaussian.condition)`(H, y, noise=R)` | The posterior given $y = H x + \varepsilon$, $\varepsilon \sim \mathcal N(0, R)$; with `noise=None`, given $H x = y$ exactly |
-| [`precision_update`](#structax.distributions.Gaussian.precision_update), [`to_dense_precision`](#structax.distributions.Gaussian.to_dense_precision) | One fixed-shape update inside `lax.scan`, and the dense state it carries |
+| [`Gaussian.online`](#structax.distributions.Gaussian.online)`(observation_like=)` | An immutable [`OnlineGaussian`](#structax.distributions.OnlineGaussian) with a fixed storage layout |
+| [`OnlineGaussian.condition`](#structax.distributions.OnlineGaussian.condition)`(H, y, noise=R)` | The updated state, with one stored `status` for all channels |
+| [`OnlineGaussian.predict`](#structax.distributions.OnlineGaussian.predict)`(H, noise=R)`, [`as_gaussian`](#structax.distributions.OnlineGaussian.as_gaussian)`()` | The observation law or the current state as a precision-form Gaussian |
 | [`pushforward`](#structax.distributions.Gaussian.pushforward)`(A, offset)`, [`marginal`](#structax.distributions.Gaussian.marginal)`(indices)`, [`predict`](#structax.distributions.Gaussian.predict)`(H, noise=)` | The law of $A x + c$; of $x_I$; of $H x + \varepsilon$ |
 | [`cross_covariance`](#structax.distributions.Gaussian.cross_covariance)`(A, B)` | $A K B^{\mathsf H}$ as an operator |
 | [`expected_quadratic_form`](#structax.distributions.Gaussian.expected_quadratic_form)`(Q, linear=A, offset=b)` | $\mathbb E[(Ax - b)^{\mathsf H} Q (Ax - b)]$ |
@@ -44,6 +46,13 @@ returns values, with failures handled by `errors=`; call `method.results(...)`, 
 ## Gaussian
 
 ::: structax.distributions.Gaussian
+    options:
+      heading_level: 3
+      show_root_full_path: false
+
+## Online Gaussian
+
+::: structax.distributions.OnlineGaussian
     options:
       heading_level: 3
       show_root_full_path: false

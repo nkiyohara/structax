@@ -715,16 +715,6 @@ def _pushforward_mean(model: Gaussian, operator, offset):
     return _result(value, mean, mapped, nan_derivatives=model._support is not None)
 
 
-def precision_update(
-    model: Gaussian, observation: Operator, y, *, noise=None, noise_precision=None
-) -> Gaussian:
-    if model._form != "canonical" or not hasattr(model.operator, "matrix"):
-        raise ValueError("call to_dense_precision before precision_update")
-    return condition(
-        model, observation, y, noise=noise, noise_precision=noise_precision
-    ).to_dense_precision()
-
-
 def pushforward(
     model: Gaussian, operator: Operator, offset=None, *, rank: int | None = None
 ) -> Gaussian:

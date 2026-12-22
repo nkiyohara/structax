@@ -808,20 +808,20 @@ def test_fixed_structure_scan_and_grad():
             stx.diag(jnp.array([1.0, 2.0, 3.0]) * scale),
             jnp.asarray(MU),
             limits=stx.Limits(max_dense_entries=9),
-        ).to_dense_precision()
+        ).online()
         h = jnp.arange(18.0).reshape(6, 1, 3) / 20
         y = jnp.linspace(-0.2, 0.4, 6)[:, None]
 
         def step(state, values):
             row, observed = values
-            updated = state.precision_update(
+            updated = state.condition(
                 stx.dense(row), observed, noise=stx.positive_scalar(jnp.array(0.4))
             )
             assert jax.tree.structure(updated) == jax.tree.structure(initial)
             return updated, updated.mean()
 
         final, means = jax.lax.scan(step, initial, (h, y))
-        batch = initial.condition(stx.dense(h[:, 0]), y[:, 0], noise=0.4)
+        batch = initial.as_gaussian().condition(stx.dense(h[:, 0]), y[:, 0], noise=0.4)
         return final.mean(), final.variance(), batch.mean(), means
 
     mean, variance, reference, means = jax.jit(run)(1.0)
@@ -1062,13 +1062,13 @@ def test_masked_condition_jit_gradient_and_fixed_failure_status():
     assert_close(
         derivative, (loss(0.5 + step) - loss(0.5 - step)) / (2 * step), rtol=2e-9, atol=1e-7
     )
-    initial = Gaussian.from_covariance(stx.dense(jnp.asarray(K))).to_dense_precision()
+    initial = Gaussian.from_covariance(stx.dense(jnp.asarray(K))).online()
 
-    @jax.jit
-    def failed(noise):
-        return initial.precision_update(
+    failed = jax.jit(
+        lambda noise: initial.condition(
             stx.identity(3), jnp.ones(3), noise=stx.positive_scalar(noise)
         ).mean.results()
+    )
 
     result = failed(-1.0)
     assert np.all(result.status == stx.Status.VIOLATED) and np.isnan(result.value).all()

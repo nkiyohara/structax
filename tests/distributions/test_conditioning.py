@@ -191,8 +191,8 @@ def posterior_of(array, form, y, noise):
     noise = stx.positive_scalar(noise)
     prior = Gaussian.from_covariance(stx.dense(array(np.eye(2))))
     if form == "precision update":
-        state = prior.to_dense_precision()
-        return state.precision_update(stx.dense(array(np.ones((1, 2)))), y, noise=noise)
+        state = prior.online()
+        return state.condition(stx.dense(array(np.ones((1, 2)))), y, noise=noise)
     return observe_combination(array, noise, y, prior.factor() if form == "factored" else prior)
 
 
@@ -267,11 +267,11 @@ def test_an_unresolved_posterior_has_nan_tangents(compiled, form):
 
 
 def test_a_precise_precision_update_is_unresolved():
-    state = Gaussian.from_covariance(stx.dense(jnp.eye(2))).to_dense_precision()
+    state = Gaussian.from_covariance(stx.dense(jnp.eye(2))).online()
 
     @jax.jit
     def update(noise):
-        updated = state.precision_update(
+        updated = state.condition(
             stx.dense(jnp.ones((1, 2))), jnp.ones(1), noise=stx.positive_scalar(noise)
         )
         # PyTreeDef comes from the compiled jaxlib extension, which has no stub for mypy.

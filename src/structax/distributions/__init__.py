@@ -14,6 +14,7 @@ queries. `StudentT` does the same for a scale or inverse-scale operator. Call a 
 """
 
 from .gaussian import Gaussian
+from .online import OnlineGaussian
 from .student_t import StudentT
 
-__all__ = ["Gaussian", "StudentT"]
+__all__ = ["Gaussian", "OnlineGaussian", "StudentT"]
