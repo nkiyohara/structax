@@ -700,7 +700,9 @@ SUBNORMAL_QUOTIENTS = {
 
 # The reverse transform of PyTorch overflows to NaN for this product as it is, on bac9cd91
 # as well. Lowering it past its room would flush the imaginary lag in JAX, which keeps it.
-TORCH_TRANSFORM_OVERFLOW = {"an imaginary lag at 2⁻⁵⁵ beside a 1-norm bound past the largest number"}
+TORCH_TRANSFORM_OVERFLOW = {
+    "an imaginary lag at 2⁻⁵⁵ beside a 1-norm bound past the largest number",
+}
 
 
 @pytest.mark.torch
