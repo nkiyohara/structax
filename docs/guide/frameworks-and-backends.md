@@ -226,6 +226,18 @@ its receiver after `copy.deepcopy`, a pickle round trip or `torch.save` and relo
 This holds before and after its first call. Standard Python serialization rules
 for the surrounding class and any captured functions still apply.
 
+A decorated method binds like a function. `model.f(x)`, `Model.f(model, x)` and,
+for a decorated `__call__`, `model(x)` give the builder the same receiver, and
+`argnums` counts only the arguments after it: `argnums=0` selects `x`. The bound
+`model.f` keeps `.plan`, `.explain`, `.results` and `.with_checks`, also inside a
+compiled region, and stores nothing on `model`. A `torch.nn.Module` with a decorated
+`forward` compiles `model(x)` with its hooks in one graph. For a plain class with a
+decorated `__call__`, PyTorch 2.15 and 2.16 compile `model.__call__(x)` and
+`Model.__call__(model, x)` in one graph but break the graph at `model(x)`, because
+Dynamo inlines an implicit call only when `type(model).__call__` is a Python
+function. Call `model.__call__(x)` there, or define a plain `__call__` that calls a
+decorated method.
+
 Keep compiled builders pure. Pass changing values as tensors, module parameters
 or buffers, dataclass fields, or entries of a registered PyTree. Plain records
 with instance attributes and `SimpleNamespace` also work. Each call reads the

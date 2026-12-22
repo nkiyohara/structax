@@ -470,3 +470,51 @@ def test_linear_rejects_invalid_modules_and_inputs():
     for invalid in ({}, jnp.ones(2, dtype=jnp.int32), 1.0, {"x": "text"}):
         with pytest.raises(TypeError, match="inexact array"):
             sxf.linear(DenseEntries(jnp.eye(2)), invalid)
+
+
+class Scale(nnx.Module):
+    def __init__(self, weight):
+        self.weight = nnx.Param(weight)
+
+    @stx.compute(optimize="joint", argnums=0)
+    def __call__(self, x):
+        return stx.diag(self.weight[...] * x) @ x
+
+
+class OverreachingScale(Scale):
+    @stx.compute(optimize="joint", argnums=1)
+    def __call__(self, x):
+        return stx.diag(self.weight[...] * x) @ x
+
+
+CALLS = {
+    "implicit": lambda module, x: module(x),
+    "instance": lambda module, x: module.__call__(x),
+    "class": lambda module, x: type(module).__call__(module, x),
+}
+
+
+@pytest.mark.parametrize("call", CALLS.values(), ids=CALLS)
+def test_compute_call_follows_changing_weights_under_nnx_jit(call):
+    traces = []
+
+    def traced(module, x):
+        traces.append(None)
+        return call(module, x)
+
+    run = nnx.jit(traced)
+    gradient = nnx.jit(nnx.grad(lambda module, x: call(module, x).sum()))
+    x = jnp.array([2.0, -3.0])
+    module = Scale(jnp.array([1.0, 2.0]))
+    state = set(vars(module))
+    for weight in (jnp.array([1.0, 2.0]), jnp.array([5.0, 7.0])):
+        nnx.update(module, nnx.state(Scale(weight), nnx.Param))
+        np.testing.assert_allclose(run(module, x), weight * x * x)
+        np.testing.assert_allclose(gradient(module, x).weight[...], x * x)
+        np.testing.assert_allclose(jax.grad(lambda x: call(module, x).sum())(x), 2 * weight * x)
+    assert len(traces) == 1
+    assert set(vars(module)) == state
+    assert module.__call__.plan(x) is Scale.__call__.plan(module, x)
+    assert module.__call__.plan(x).objective.names == ("x",)
+    with pytest.raises(ValueError, match="argnums index 1 is outside the bound signature"):
+        nnx.jit(call)(OverreachingScale(module.weight[...]), x)
