@@ -575,11 +575,11 @@ import structax as stx
 from structax.distributions import Gaussian
 
 state = Gaussian.from_covariance(stx.dense(np.eye(2))).online()
-H = stx.dense(np.array([[1., 1.]]))
-for y in (3., np.nan, 2.):
-    candidate = state.condition(H, np.array([y]), noise=1.)
+H = stx.dense(np.array([[1.0, 1.0]]))
+for y in (3.0, np.nan, 2.0):
+    candidate = state.condition(H, np.array([y]), noise=1.0)
     state = stx.recover(candidate, state)
-prediction = state.predict(H, noise=1.)
+prediction = state.predict(H, noise=1.0)
 ```
 
 Supply exactly one of `noise=` and `noise_precision=` when conditioning.
