@@ -1,0 +1,337 @@
+"""Acceptance workloads for the fixed-shape Gaussian stream."""
+
+import jax
+import jax.numpy as jnp
+import numpy as np
+import pytest
+from support.arrays import assert_close, to_host_array
+
+import structax as stx
+from structax.distributions import Gaussian, OnlineGaussian
+from structax.result import worst_status
+
+pytestmark = pytest.mark.parametrize("dtype", [np.float32, np.float64])
+
+
+def arrays(backend, dtype):
+    return lambda x: backend.array(np.asarray(x, dtype=dtype))
+
+
+def check(actual, expected):
+    assert_close(actual, expected, rtol=5e-5, atol=3e-6)
+
+
+def grad(backend, function, x):
+    if backend.name == "jax":
+        return jax.jit(jax.grad(function))(x)
+    import torch
+
+    return torch.func.grad(function)(x)
+
+
+def test_dense_regression(backend, dtype):
+    a = arrays(backend, dtype)
+    prior = Gaussian.from_covariance(stx.dense(a([[1, 0.25], [0.25, 2]])), a([0.1, 0.3]))
+    initial = prior.online()
+    assert isinstance(initial, OnlineGaussian)
+    h = a([[1.0, 2.0], [0.3, -1.0], [0.4, 0.2]])
+    y = a([1.0, 2.0, 3.0])
+    noise = a([[1.0, 0.0, 0.0], [0.0, 0.8, 0.2], [0.0, 0.2, 0.4]])
+
+    def run(y):
+        first = initial.condition(stx.dense(h[:1]), y[:1], noise=1.0)
+        return first.condition(stx.dense(h[1:]), y[1:], noise=stx.dense(noise[1:, 1:]))
+
+    def batch(y):
+        return prior.condition(stx.dense(h), y, noise=stx.dense(noise))
+
+    state, reference = run(y), batch(y)
+    assert state.status == stx.Status.OK
+    event = a([0.2, 0.4])
+    for law in (state, state.as_gaussian()):
+        check(law.mean(), reference.mean())
+        check(law.variance(), reference.variance())
+        check(law.log_prob(event), reference.log_prob(event))
+        prediction = law.predict(stx.dense(h[:1]), noise=0.2, offset=a([0.1]))
+        expected = reference.predict(stx.dense(h[:1]), noise=0.2, offset=a([0.1]))
+        check(prediction.mean(), expected.mean())
+        check(prediction.variance(), expected.variance())
+    draws = state.sample(backend.key(11), num_samples=4096)
+    assert draws.shape == (2, 4096)
+    assert_close(to_host_array(draws).mean(axis=1), reference.mean(), rtol=0, atol=0.06)
+    assert_close(to_host_array(draws).var(axis=1), reference.variance(), rtol=0, atol=0.06)
+    r = to_host_array(state._factor)
+    assert np.all(r.diagonal() > 0) and abs(r[0, 1]) > 0.1
+    check(state.variance(), np.sum(np.linalg.inv(r) ** 2, axis=1))
+    if backend.name != "numpy":
+        check(
+            grad(backend, lambda y: run(y).mean().sum(), y),
+            grad(backend, lambda y: batch(y).mean().sum(), y),
+        )
+
+
+def test_exact_fit_and_channels(backend, dtype):
+    a = arrays(backend, dtype)
+    h = stx.dense(a([[1, 1]]))
+
+    def initial(mean):
+        return Gaussian.from_precision(stx.dense(a(np.eye(2))), mean=mean).online()
+
+    state = initial(a(np.zeros((2, 3))))
+    check(state.condition(h, a([[0, 3, 6]]), noise=1.0).mean(), [[0, 1, 2], [0, 1, 2]])
+    with pytest.raises(ValueError, match="channel"):
+        state.condition(h, a([0]), noise=1.0)
+    if backend.name != "numpy":
+        single = initial(a([0, 0]))
+        check(
+            grad(backend, lambda y: single.condition(h, y, noise=1.0).mean().sum(), a([0])), [2 / 3]
+        )
+
+
+def band_prior(a, n):
+    off = a(-0.2 * np.ones(n - 1))
+    return Gaussian.from_precision(
+        stx.banded((a(2 * np.ones(n)), off, off), (0, -1, 1)),
+        limits=stx.Limits(max_dense_entries=0),
+    )
+
+
+def test_local(backend, dtype):
+    a = arrays(backend, dtype)
+
+    def select(i, n):
+        return stx.selection(backend.array(i), n)
+
+    n = 256
+    prior = Gaussian.from_covariance(
+        stx.diag(a(np.ones(n))), limits=stx.Limits(max_dense_entries=0)
+    )
+    state = prior.online(observation_like=stx.diag(a([np.nan] * n)))
+    assert state.status == stx.Status.OK
+    check(state.mean(), np.zeros(n))
+    template = stx.dense(a([[np.nan]])) @ select([0], n)
+    scaled = prior.online(observation_like=template)
+    assert scaled.status == stx.Status.OK
+    row = stx.dense(a([[2.0]])) @ select([7], n)
+    check(scaled.condition(row, a([1]), noise=1.0).mean()[7], 0.4)
+    for i in (0, 17):
+        state = state.condition(select([i, i], n), a([1, 2]), noise=1.0)
+        check(state.mean()[i], 1.0)
+        check(state.variance()[i], 1 / 3)
+    assert state.condition(select([n], n), a([1]), noise=1.0).status == stx.Status.VIOLATED
+    with pytest.raises(ValueError):
+        state.condition(select([0, 1], n), a([1, 1]), noise=stx.dense(a(np.eye(2))))
+    n = 12
+
+    def local(indices):
+        return stx.dense(a([[1, 2]])) @ stx.selection(indices, n)
+
+    state = band_prior(a, n).online(observation_like=local(backend.array([0, 1])))
+
+    def update(state, indices):
+        return state.condition(local(indices), a([1]), noise=1.0)
+
+    if backend.name == "jax":
+        update = jax.jit(update)
+    valid = update(state, backend.array([1, 2]))
+    assert valid.status == stx.Status.OK
+    h = np.eye(n)[1] + 2 * np.eye(n)[2]
+    precision = 2 * np.eye(n) - 0.2 * (np.eye(n, k=1) + np.eye(n, k=-1)) + np.outer(h, h)
+    check(valid.mean(), np.linalg.solve(precision, h))
+    check(valid.variance(), np.diag(np.linalg.inv(precision)))
+    failed = update(valid, backend.array([1, 3]))
+    assert failed.status == stx.Status.VIOLATED
+    assert np.isnan(to_host_array(failed.mean())).all()
+    assert update(failed, backend.array([2, 3])).status == stx.Status.VIOLATED
+    remote = select([0, 10], n)
+    assert (
+        valid.condition(remote, a([1, 1]), noise_precision=stx.diag(a([1, 2]))).status
+        == stx.Status.OK
+    )
+    coupled = valid.condition(remote, a([1, 1]), noise_precision=stx.dense(a([[1, 0.2], [0.2, 1]])))
+    assert coupled.status == stx.Status.VIOLATED
+    assert np.isnan(to_host_array(coupled._factor)).all()
+    if backend.name == "jax":
+        assert jax.tree.structure(valid) == jax.tree.structure(failed) == jax.tree.structure(state)
+
+
+@pytest.mark.parametrize("local", [False, True])
+def test_missing(backend, dtype, local):
+    a = arrays(backend, dtype)
+    h = stx.diag(a([1, 1]))
+    prior = Gaussian.from_precision(
+        stx.diag(a([1, 1])), mean=a([1, 2]), limits=stx.Limits(max_dense_entries=4)
+    )
+    state = prior.online(observation_like=h if local else None)
+    for zero in (0, 0.0, a(0.0)):
+        skipped = state.condition(h, a([np.nan, np.nan]), noise_precision=zero)
+        assert skipped.status == stx.Status.OK
+        check(skipped.mean(), state.mean())
+        check(skipped.variance(), state.variance())
+    y, w = a([np.nan, 3]), a([0, 2])
+
+    def step(y, w):
+        return state.condition(h, y, noise_precision=stx.diag(w))
+
+    assert step(y, w).status == stx.Status.OK
+    check(step(y, w).mean(), [1, 8 / 3])
+    if backend.name != "numpy":
+        slope = grad(backend, lambda y: step(y, w).mean().sum(), y)
+        assert slope[0] == 0
+        check(slope, [0, 2 / 3])
+        assert np.isfinite(
+            to_host_array(grad(backend, lambda w: step(a([1, 3]), w).mean().sum(), w))
+        ).all()
+
+
+@pytest.mark.parametrize("kind", ["dense", "diagonal", "banded"])
+def test_recover_stream(backend, dtype, kind):
+    a = arrays(backend, dtype)
+    n = 4
+
+    def observation(indices):
+        selected = stx.selection(indices, n)
+        if kind == "banded":
+            return stx.dense(a([[1, 2]])) @ selected
+        return selected
+
+    indices = backend.array(
+        [[0, 1], [1, 2], [1, 2], [1, 3], [2, 3]] if kind == "banded" else [[0], [1], [1], [5], [2]]
+    )
+    h = observation(indices[0])
+    if kind == "banded":
+        prior = band_prior(a, n)
+    elif kind == "diagonal":
+        prior = Gaussian.from_precision(stx.diag(a(np.ones(n))))
+    else:
+        prior = Gaussian.from_precision(stx.dense(a(np.eye(n))))
+    initial = prior.online(observation_like=None if kind == "dense" else h)
+    y = a([[1], [2], [np.nan], [4], [5]])
+    noise = a([1, -1, 1, 1, 1])
+
+    def step(state, inputs):
+        i, v, r = inputs
+        candidate = state.condition(observation(i), v, noise=r)
+        return stx.recover(candidate, state), candidate.status
+
+    def run(values):
+        inputs = (indices, values, noise)
+        if backend.name == "jax":
+            return jax.lax.scan(step, initial, inputs)
+        current = initial
+        statuses = []
+        for row in zip(*inputs, strict=True):
+            current, code = step(current, row)
+            statuses.append(code)
+        return current, statuses
+
+    def accepted(values):
+        first = initial.condition(h, values[0], noise=noise[0])
+        return first.condition(observation(indices[-1]), values[-1], noise=noise[-1])
+
+    result, codes = (jax.jit(run) if backend.name == "jax" else run)(y)
+    assert list(map(int, codes)) == [0, 3, 2, 3, 0]
+    assert worst_status(result) == stx.Status.OK
+    expected = accepted(y)
+    check(result.mean(), expected.mean())
+    check(result.variance(), expected.variance())
+    failed = initial.condition(h, y[2], noise=1.0)
+    assert failed.condition(h, y[0], noise=1.0).status == stx.Status.UNRESOLVED
+    assert failed.condition(h, y[0], noise=-1.0).status == stx.Status.VIOLATED
+    for before, after in zip(
+        (initial._factor, initial._rhs, initial.status),
+        (result._factor, result._rhs, result.status),
+        strict=True,
+    ):
+        assert before.shape == after.shape and before.dtype == after.dtype
+    if backend.name != "numpy":
+        gradient = grad(backend, lambda y: run(y)[0].mean().sum(), y)
+        check(gradient, grad(backend, lambda y: accepted(y).mean().sum(), y))
+        assert np.all(to_host_array(gradient)[1:4] == 0)
+        assert np.isnan(
+            to_host_array(
+                grad(backend, lambda y: initial.condition(h, y, noise=-1.0).mean().sum(), y[0])
+            )
+        ).all()
+
+
+def test_contract_and_factorization(dtype):
+    assert not hasattr(Gaussian, "precision_update")
+    assert not hasattr(Gaussian, "to_dense_precision")
+    assert not hasattr(OnlineGaussian, "discount")
+    eye = jnp.eye(2, dtype=dtype)
+    h = stx.dense(eye[:1])
+    state = Gaussian.from_covariance(stx.dense(eye)).online()
+    y = jnp.ones(1, dtype=dtype)
+    with pytest.raises(ValueError):
+        Gaussian.from_low_rank(eye[:, :1]).online()
+    with pytest.raises(ValueError):
+        state.condition(h, y)
+    with pytest.raises(ValueError):
+        state.condition(h, y, noise=1.0, noise_precision=1.0)
+    with pytest.raises(TypeError):
+        state.condition(h, y, rank=1)
+    with pytest.raises(ValueError):
+        state.predict(h, noise_precision=0)
+    for limits in (stx.Limits(max_dense_entries=3), stx.Limits(max_stored_entries=3)):
+        with pytest.raises(stx.PlanningError, match="observation_like="):
+            Gaussian.from_covariance(stx.dense(eye), limits=limits).online()
+    for w in (1.0, stx.diag(y)):
+        trace = jax.make_jaxpr(lambda s: s.condition(h, y, noise_precision=w))(state)
+        names = [eqn.primitive.name for eqn in trace.jaxpr.eqns]
+        assert str(trace).count(" = qr[") == 1 and "cholesky" not in str(trace)
+        assert "svd" not in names
+
+    def lane(r):
+        return stx.recover(state.condition(h, y, noise=r), state).mean()
+
+    check(jax.jit(jax.vmap(lane))(jnp.array([1.0, -1.0], dtype=dtype)), [[0.5, 0], [0, 0]])
+
+
+def test_prediction_and_failure_contract(dtype):
+    eye = jnp.eye(2, dtype=dtype)
+    h = stx.dense(eye[:1])
+    prior = Gaussian.from_precision(
+        stx.dense(eye), errors="raise", event_axis=-1, verify_residuals=False
+    )
+    state = prior.online()
+    assert state.status.shape == () and state.status.dtype == jnp.int32
+    assert len(jax.tree.leaves(state)) == 3
+    law = state.as_gaussian()
+    assert law.limits == prior.limits and law.event_axis == -1
+    assert law.errors == "raise" and not law.verify_residuals
+    check(state.predict(h).variance(), [1.0])
+    check(state.predict(h, noise_precision=2.0).variance(), [1.5])
+    status = jax.jit(lambda p: state.predict(h, noise_precision=p).status)
+    assert status(jnp.array(0.0, dtype=dtype)) == stx.Status.VIOLATED
+    failed = state.condition(h, eye[0, :1], noise=-1.0)
+    assert failed.as_gaussian().status == stx.Status.VIOLATED
+    assert jnp.isnan(failed.mean(errors="nan")).all()
+    assert failed.variance.results().status == stx.Status.VIOLATED
+    limited = Gaussian.from_precision(stx.dense(eye), limits=stx.Limits(max_stored_entries=12))
+    with pytest.raises(stx.PlanningError, match="observation_like="):
+        limited.online().condition(h, eye[0, :1], noise=1.0)
+
+
+def test_scan_rejects_invalid_arithmetic(dtype):
+    state = Gaussian.from_precision(stx.dense(jnp.eye(2, dtype=dtype))).online()
+    rows = jnp.array([[1, 0], [1, 1], [jnp.nan, 1], [1, 0]], dtype=dtype)
+    noise = jnp.array([1, -1, 1, 2], dtype=dtype)
+    y = jnp.ones((4, 1), dtype=dtype)
+
+    def loss(rows, noise):
+        def step(s, data):
+            row, r, v = data
+            candidate = s.condition(stx.dense(row[None, :]), v, noise=r)
+            return stx.recover(candidate, s), candidate.status
+
+        final, _ = jax.lax.scan(step, state, (rows, noise, y[: rows.shape[0]]))
+        return final.mean().sum()
+
+    derivative = jax.jit(jax.grad(loss, argnums=(0, 1)))
+    keep = jnp.array([0, 3])
+    actual = derivative(rows, noise)
+    expected = derivative(rows[keep], noise[keep])
+    for full, accepted in zip(actual, expected, strict=True):
+        check(full[keep], accepted)
+        assert jnp.all(full[1:3] == 0)

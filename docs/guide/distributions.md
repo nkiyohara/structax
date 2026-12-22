@@ -562,10 +562,47 @@ diagonal weights to omit observations. When the covariance exposes a square-root
 factor `L`, conditioning uses `L @ inv(I + (H @ L).H @ W @ (H @ L)) @ L.H`; other cases
 retain the structured information-form update. The limits apply to every query.
 
-For sequential JAX updates, call `state = prior.to_dense_precision()` before
-`jax.lax.scan`, then use `state.precision_update(H, y, noise=R)` inside its body. This
-explicit materialization respects `limits.max_dense_entries` and keeps a fixed dense
-precision and linear-term shape throughout the scan.
+### Sequential observations
+
+Call `prior.online()` once on a full-rank Gaussian. Each `condition` returns a
+new state. The mean keeps its original shape, either `(n,)` or `(n, D)`, so a
+block of m observations needs data of shape `(m,)` or `(m, D)` respectively.
+The same code works in an eager loop or inside a JAX scan.
+
+```python
+import numpy as np
+import structax as stx
+from structax.distributions import Gaussian
+
+state = Gaussian.from_covariance(stx.dense(np.eye(2))).online()
+H = stx.dense(np.array([[1., 1.]]))
+for y in (3., np.nan, 2.):
+    candidate = state.condition(H, np.array([y]), noise=1.)
+    state = stx.recover(candidate, state)
+prediction = state.predict(H, noise=1.)
+```
+
+Supply exactly one of `noise=` and `noise_precision=` when conditioning.
+Use zero precision for a missing observation, or `stx.diag(weights)` with zeros
+for missing rows. Their data can be NaN. A failed update stays failed unless
+you roll it back. The stored scalar `state.status` covers all D channels together.
+Use `vmap` over separate streams for independent rollback.
+
+By default the state stores a dense triangular precision root and updates it
+by QR. This requires room for n² entries under the prior's limits. For a
+diagonal prior, pass `observation_like=stx.selection(indices, n)` to use linear
+storage with independent noise. A banded precision also supports local rows
+such as `stx.dense(coefficients) @ stx.selection(indices, n)`. Only the template's
+structure matters. Indices can move, but a coupling outside the band, including
+one introduced by correlated noise, gives `VIOLATED`.
+
+`predict` returns an observation law and leaves the state unchanged. Omit both
+noise arguments for a noiseless pushforward, or supply strictly positive
+definite noise or precision. There is no time transition. Use `mean`,
+`variance`, `log_prob` and `sample` directly, or call `as_gaussian()` for the
+other Gaussian queries.
+
+### Student-t conditioning
 
 `StudentT.marginal(indices)` preserves the degrees of freedom.
 `StudentT.condition_on_coordinates(indices, values)` conditions on those coordinates

@@ -726,7 +726,7 @@ CURATED = {
         "plan_summary",
         "save_plan_metadata",
     ],
-    "distributions": ["Gaussian", "StudentT"],
+    "distributions": ["Gaussian", "OnlineGaussian", "StudentT"],
     "riccati": [
         "solve_continuous_are",
         "solve_discrete_are",

@@ -10,12 +10,12 @@ from typing import Any, Literal, Self, cast
 import numpy as np
 
 from .. import kernels
-from .._domain import guard_derivatives, sample_key, stop_gradient
+from .._domain import sample_key, stop_gradient
 from ..api import factor
 from ..api import results as execute_results
 from ..api.defaults import default_rules
 from ..api.domain_functions import domain_function, validate_errors
-from ..backends import array_dtype, register_kinds
+from ..backends import register_kinds
 from ..fields import PyTreeNode, array_leaves, static
 from ..functions.matrix_functions import fractional_matrix_power, sqrtm
 from ..limits import Limits
@@ -43,7 +43,6 @@ from ..queries import (
     Query,
     Sample,
     apply,
-    dense_entries,
     diagonal,
     logdet,
     quadratic_form,
@@ -57,11 +56,11 @@ from ..result import Result, Status
 from ..rules import Rules, infer
 from . import conditioning, geometry
 from ._common import (
-    _EMPTY_DIAGNOSTICS,
     _align_outputs,
     _array,
     _collapsed,
     _columns,
+    _connect,
     _density_result,
     _hermitian_storage,
     _method_kinds,
@@ -76,14 +75,9 @@ from ._common import (
     _worst,
 )
 from ._support import AffineSupport
+from .online import OnlineGaussian
 
 _STOCHASTIC = (SLQ, Hutchinson, HutchPP, XTrace, XDiag)
-
-
-def _connect(value, ok, *trees):
-    """Give a value NaN derivatives with respect to every floating array of `trees` unless ok."""
-    sources = tuple(a for a in array_leaves(trees) if array_dtype(a).kind in "fc")
-    return guard_derivatives(value, ok, sources)
 
 
 def _checked_stored(operator, evaluate, *, semidefinite=False):
@@ -725,34 +719,14 @@ class Gaussian(PyTreeNode):
         promise = positive_definite if strict else positive_semidefinite
         return diag(weight * kernels.ones((rows,), dtype=value.dtype, like=like), promise), status
 
-    def to_dense_precision(self) -> Self:
-        """Materialize a fixed precision state, subject to this model's form limit.
+    def online(self, *, observation_like: Operator | None = None) -> OnlineGaussian:
+        """Start a fixed-shape stream of noisy observations from this full-rank law.
 
-        Call once before a scan; precision_update retains its exact PyTree structure.
+        The default state stores a dense square root of the precision. Pass a
+        representative selection or local observation to preserve a diagonal
+        prior or banded precision. Only its structure is inspected.
         """
-        parameter = self._parameter_result()
-        precision = self._compute(dense_entries(self._precision))
-        linear = (
-            parameter
-            if self._form == "canonical"
-            else self._compute(apply(self._precision, parameter.value))
-        )
-        linear = _result(
-            linear.value,
-            parameter,
-            linear,
-            status=kernels.max(precision.status),
-            nan_derivatives=True,
-        )
-        status = kernels.max(linear.status)
-        # The plan masked the entries of a failed precision, so connect them to its law.
-        matrix = _connect(precision.value, status == int(Status.OK), self.operator, self._parameter)
-        return _replace(
-            self,
-            operator=dense(matrix, positive_definite),
-            _parameter=Result(linear.value, status, _EMPTY_DIAGNOSTICS),
-            _form="canonical",
-        )
+        return OnlineGaussian._from_prior(self, observation_like)
 
     def _lanczos_method(self, policy):
         if isinstance(policy, LanczosFunction):
@@ -870,17 +844,6 @@ class Gaussian(PyTreeNode):
             Self,
             conditioning.condition(
                 self, observation, y, noise=noise, noise_precision=noise_precision, rank=rank
-            ),
-        )
-
-    def precision_update(
-        self, observation: Operator, y, *, noise=None, noise_precision=None
-    ) -> Self:
-        """Update a state produced by to_dense_precision, preserving array shapes."""
-        return cast(
-            Self,
-            conditioning.precision_update(
-                self, observation, y, noise=noise, noise_precision=noise_precision
             ),
         )
 
