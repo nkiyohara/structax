@@ -35,6 +35,7 @@ from ....operators import (
     same,
 )
 from ....operators.builders import permutation_from_bijection
+from ....operators.capabilities import wider_storage_dtype
 from ....properties import hermitian, positive_definite
 from ....queries import (
     Apply,
@@ -69,6 +70,7 @@ from .analysis import (
     _inverse_order,
     _ordering,
     _pattern,
+    _sparse_storage_dtype,
     _stack,
     analyze_sparse,
     analyze_sparse_qr,
@@ -115,6 +117,14 @@ def _can_assemble(a):
     return getattr(a.dtype, "kind", None) in ("f", "c") and all(_has_sparse_parts(a))
 
 
+@wider_storage_dtype.register
+def _assembly_dtype(a: Sum | Product | Block | BlockDiagonal, dtype):
+    """Widen an assemblable expression before its sparse rewrite reduces the entries."""
+    if a.dtype != dtype and _can_assemble(a):
+        return _sparse_storage_dtype(a, dtype)
+    return None
+
+
 def _background(a):
     """Take the first sparse ordering and the strictest explicit fill limit."""
     if isinstance(a, StaticSparse):
@@ -149,6 +159,8 @@ def _product_support(left, right):
 
 
 def _assemble_part(a, dtype, like):
+    if isinstance(a, StaticSparse):
+        a = replace(a, values=guard(a.values, require(k.all(k.isfinite(a.values)))))
     values, pairs = _assemble_values(a, dtype, like)
     # Guard each operand before gathering its participating coordinates: a
     # nonfinite entry outside the product support still invalidates the input.
@@ -367,7 +379,7 @@ def _ldlt_analysis(a):
 def _factor_columns(a, *, cholesky):
     analysis = analyze_sparse(a) if cholesky else _ldlt_analysis(a)
     dtype = working_precision(a)
-    values = k.astype(stored_values(a, dtype=dtype), dtype=dtype)
+    values = k.astype(stored_values(a, dtype=dtype, check_finite=True), dtype=dtype)
     pattern = _factor_pattern(a, analysis)
     padded, hermitian_status = _verify_hermitian(a, values, pattern)
     padded = k.astype(padded, dtype=dtype)
@@ -489,7 +501,7 @@ def sparse_lu(a: StaticSparse) -> Operator:
     row_order, col_order, analysis = _lu_pattern(a.size[0], rows, cols, a.ordering, a.max_nnz)
     row_position, col_position = _inverse_order(row_order), _inverse_order(col_order)
     dtype = working_precision(a)
-    values = k.astype(stored_values(a, dtype=dtype), dtype=dtype)
+    values = k.astype(stored_values(a, dtype=dtype, check_finite=True), dtype=dtype)
     padded = k.concatenate((values, k.zeros((1,), dtype=dtype, like=values)))
     positions = {
         (row_position[i], col_position[j]): p
@@ -585,7 +597,7 @@ def slogdet_sparse_triangular(a: SparseTriangular) -> tuple[Array, Array]:
     phase_dtype = working_precision(a)
     values = k.astype(ask(diagonal(a)), dtype=phase_dtype)
     absolute = k.abs(values)
-    status = require(k.all(k.isfinite(stored_values(a))))
+    status = require(k.all(k.isfinite(a.values)))
     phase = k.prod(k.div(values, k.where(absolute > 0, absolute, 1)))
     return guard(phase, status), guard(k.sum(k.log(absolute)), status)
 
@@ -761,7 +773,7 @@ def sparse_qr(a: StaticSparse) -> Operator:
     design = a.H if wide else a
     analysis = analyze_sparse_qr(design)
     dtype = working_precision(design)
-    values = k.astype(stored_values(design, dtype=dtype), dtype=dtype)
+    values = k.astype(stored_values(design, dtype=dtype, check_finite=True), dtype=dtype)
     # Ensure lazy NumPy and Torch registrations precede this private kernel.
     _indices((), values)
     upper, cosine, sine, valid = _sparse_qr_factor(values, analysis=analysis)
@@ -786,17 +798,8 @@ def lstsq_sparse_qr(
     """Solve with R and apply Q directly, retaining the same QR for adjoint queries."""
     if rtol is not None or (rank is not None and rank != min(a.shape)):
         raise Unsupported("sparse QR supports full rank without a singular-value cutoff")
-    dtype = working_precision(a, vector)
-    factor_dtype = working_precision(a)
-
-    def width(d):
-        return d.itemsize // (2 if d.kind == "c" else 1)
-
-    if isinstance(a, StaticSparse) and width(dtype) > width(factor_dtype):
-        # A wider RHS requires wider factor arithmetic too: otherwise the
-        # optimality check is evaluated more accurately than the saved QR.
-        promoted = replace(a, values=k.astype(a.values, dtype=dtype))
-        return ask(lstsq(promoted, vector, rank=rank), per_column=True)
+    if (target := wider_storage_dtype(a, working_precision(a, vector))) is not None:
+        return ask(lstsq(a.astype(target), vector, rank=rank), per_column=True)
     (form,) = forms
     conjugate = form.orientation in ("conjugate", "transpose")
     vector = k.conj(vector) if conjugate else vector

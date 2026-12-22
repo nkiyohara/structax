@@ -8,11 +8,14 @@ from heapq import heapify, heappop, heappush
 from operator import index
 from typing import ClassVar
 
+import numpy as np
+
 from .... import kernels as k
 from ....backends import canonical_dtype, working_dtype
 from ....calculus.symmetry import entries_match, stored_pairs
 from ....errors import Unsupported
 from ....fields import static
+from ....ir import guard, require
 from ....kernels.declare import inexact
 from ....operators import Array, Leaf, sparse
 from ....operators.capabilities import (
@@ -21,6 +24,7 @@ from ....operators.capabilities import (
     is_directly_solvable,
     is_scalar_triangular,
     stored_frobenius_parts,
+    wider_storage_dtype,
 )
 from ....operators.helpers import (
     adjoint_pair_defect,
@@ -33,6 +37,7 @@ from ....queries import (
     DiagonalEntries,
     action_dtype,
     diagonal,
+    entry_dtype,
     working_precision,
 )
 from ....rules.core import reduction
@@ -78,13 +83,17 @@ def _pattern(a):
     return (a.cols, a.rows) if a.orientation in ("transpose", "adjoint") else (a.rows, a.cols)
 
 
-def stored_values(a, *, dtype=None):
+def stored_values(a, *, dtype=None, check_finite=False):
     """Oriented entries with static duplicates coalesced, or the effective triangular storage."""
     values = a.values
-    if isinstance(a, StaticSparse) and a.coalesce is not None:
-        if a.dtype.kind in "iu" and dtype is not None and dtype != a.dtype:
-            values = k.astype(values, dtype=dtype)
-        values = k.scatter_add(values, _indices(a.coalesce, values), n=len(a.rows))
+    if check_finite:
+        values = guard(values, require(k.all(k.isfinite(values))))
+    if isinstance(a, StaticSparse):
+        target = dtype if a.dtype.kind in "iu" else wider_storage_dtype(a, dtype)
+        if target is not None and target != a.dtype:
+            values = k.astype(values, dtype=target)
+        if a.coalesce is not None:
+            values = k.scatter_add(values, _indices(a.coalesce, values), n=len(a.rows))
     if isinstance(a, SparseTriangular) and a.unit:
         off_diagonal = tuple(int(i != j) for i, j in zip(a.rows, a.cols, strict=True))
         values = k.where(k.ne(_indices(off_diagonal, values), 0), values, 0)
@@ -155,16 +164,26 @@ class StaticSparse(Leaf):
     def to_sparse(self):
         """Convert to ordinary COO with array coordinates."""
         rows, cols = _pattern(self)
-        if self.dtype.kind in "iu" and self.coalesce is not None:
-            # Keep integer contributions separate until the action dtype is known.
+        if self.coalesce is not None:
+            # Keep every contribution until the action dtype is known.
             rows = tuple(rows[i] for i in self.coalesce)
             cols = tuple(cols[i] for i in self.coalesce)
-            values = self.values
-        else:
-            values = stored_values(self)
+        values = (
+            k.conj(self.values) if self.orientation in ("adjoint", "conjugate") else self.values
+        )
         return sparse(
             values, _indices(rows, values), _indices(cols, values), self.shape, *self.properties
         )
+
+
+@wider_storage_dtype.register(StaticSparse)
+def _sparse_storage_dtype(a, dtype):
+    """Keep real coefficients real even when the right-hand side is complex."""
+    if dtype is None or isinstance(dtype, str) or dtype == a.dtype or a.dtype.kind not in "fc":
+        return None
+    real = np.empty((), dtype=dtype).real.dtype
+    target = np.promote_types(a.dtype, real)
+    return target if target != a.dtype else None
 
 
 @stored_frobenius_parts.register
@@ -174,7 +193,8 @@ def _coalesced_frobenius_parts(op: StaticSparse):
 
 @stored_pairs.register
 def _static_sparse_pairs(op: StaticSparse):
-    values = k.concatenate((stored_values(op), k.zeros((1,), dtype=op.dtype, like=op.values)))
+    values = stored_values(op, dtype=working_precision(op))
+    values = k.concatenate((values, k.zeros((1,), dtype=values.dtype, like=values)))
     missing = len(op.rows)
     position = {pair: i for i, pair in enumerate(zip(op.rows, op.cols, strict=True))}
 
@@ -198,7 +218,8 @@ def static_sparse(
 ) -> StaticSparse:
     """A sparse matrix whose pattern is fixed when the operator is built.
 
-    Repeated coordinates add, and missing entries are zero. Because the pattern is
+    Repeated coordinates add, and missing entries are zero. A wider right-hand
+    side promotes the entries before summation and factorization. Because the pattern is
     static, the fill-reducing ordering and the symbolic factorization are computed
     once per pattern, and solves, `logdet`, selected entries of the inverse and
     samples cost what the sparse factor costs: O(n) for a banded pattern, never the
@@ -288,7 +309,7 @@ def _sparse_triangular_inverse_diagonal_guards(op: SparseTriangular, values, *, 
 @adjoint_defects.register
 def _static_sparse_defects(op: StaticSparse):
     """Compare each stored entry with its mirror image. An absent one is zero."""
-    values = stored_values(op)
+    values = stored_values(op, dtype=working_precision(op))
     positions = {pair: p for p, pair in enumerate(zip(op.rows, op.cols, strict=True))}
     absent = len(positions)
     padded = k.concatenate((values, k.zeros((1,), dtype=values.dtype, like=values)))
@@ -321,7 +342,7 @@ def _has_scalar_triangular_solve(op: SparseTriangular) -> bool:
 def diagonal_static_sparse(a: StaticSparse | SparseTriangular, offset: int) -> Array:
     """Gather the stored diagonal and fill absent entries with zeros."""
     row, _, length = diagonal(a, offset).span()
-    values = stored_values(a)
+    values = stored_values(a, dtype=entry_dtype(a))
     if isinstance(a, SparseTriangular) and a.unit and offset == 0:
         return k.ones((length,), dtype=a.dtype, like=values)
     rows, cols = _pattern(a)

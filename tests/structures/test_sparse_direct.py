@@ -920,3 +920,198 @@ def test_permuted_solve_and_selected_inverse_smoke(ordering):
 @pytest.mark.parametrize(*representative_cases(("alpha", [0.5, -0.15])))
 def test_batched_sparse_cholesky_update_with_fill_and_permutation_smoke(alpha):
     test_batched_sparse_cholesky_update_with_fill_and_permutation(alpha)
+
+
+_CANCEL = (0, 1, 1, 1)
+_CANCEL_VALUES = np.array([2, 2**27, 1, -(2**27)], np.float32)
+
+
+@pytest.mark.parametrize("properties", [(), (stx.positive_definite,)])
+@pytest.mark.parametrize("operation, expected", [(stx.apply, [2, 1]), (stx.solve, [0.5, 1])])
+def test_duplicate_precision_cancellation(properties, operation, expected):
+    a = static_sparse(_CANCEL_VALUES, _CANCEL, _CANCEL, (2, 2), *properties)
+    result = stx.results(operation(a, np.ones(2)), limits=LIMITS)
+    assert result.status == stx.Status.OK
+    np.testing.assert_allclose(result.value, expected, rtol=1e-14)
+
+
+def test_duplicate_precision_action_jvp():
+    def action(v):
+        a = static_sparse(v, _CANCEL, _CANCEL, (2, 2))
+        return stx.compute(stx.apply(a, jnp.ones(2)), limits=LIMITS)
+
+    v = jnp.asarray(_CANCEL_VALUES)
+    np.testing.assert_array_equal(jax.jvp(action, (v,), (v,)), [[2, 1], [2, 1]])
+
+
+def test_duplicate_precision_constrained():
+    def joint(v):
+        a = static_sparse(v, _CANCEL, _CANCEL, (2, 2), stx.positive_definite)
+        c = stx.dense(jnp.array([[1.0, 0.0]]))
+        return stx.compute(
+            (
+                stx.constrained_solve(a, jnp.ones(2), constraints=c),
+                stx.restricted_logdet(a, constraints=c),
+            )
+        )
+
+    v = jnp.asarray(_CANCEL_VALUES)
+    (x, volume), (dx, change) = jax.jvp(joint, (v,), (v,))
+    np.testing.assert_allclose([x, dx], [[0, 1], [0, -1]], atol=1e-14)
+    np.testing.assert_allclose([volume, change], [0, 1], atol=1e-14)
+
+
+def test_duplicate_precision_overflow():
+    i = (0, 0, 1, 1)
+    a = static_sparse(np.full(4, 2.0**127, np.float32), i, i, (2, 2), stx.positive_definite)
+    b = np.full(2, 2.0**128)
+    result = stx.results(stx.solve(a, b), limits=LIMITS)
+    assert result.status == stx.Status.OK
+    np.testing.assert_array_equal(result.value, [1, 1])
+    np.testing.assert_array_equal(stx.compute(a @ result.value) - b, 0)
+
+
+@pytest.mark.parametrize("operation", [stx.apply, stx.solve])
+def test_duplicate_precision_sub_ulp(operation):
+    def evaluate(v, b):
+        a = static_sparse(v, (0, 0), (0, 0), (1, 1), stx.positive_definite)
+        return stx.compute(operation(a, b), limits=LIMITS)
+
+    v, b = jnp.array([1, 2.0**-25], jnp.float32), jnp.ones(1)
+    coefficient = 1 + 2.0**-25
+    expected = coefficient if operation is stx.apply else 1 / coefficient
+    sign = 1 if operation is stx.apply else -1
+    y, dy = jax.jvp(lambda x: evaluate(x, b), (v,), (v,))
+    np.testing.assert_allclose([y, dy], [[expected], [sign * expected]], rtol=1e-14)
+    dv, db = jax.grad(lambda x, r: evaluate(x, r).sum(), (0, 1))(v, b)
+    assert dv.dtype == v.dtype
+    np.testing.assert_array_equal(dv, np.full(2, sign * expected / coefficient, np.float32))
+    np.testing.assert_allclose(db, [expected], rtol=1e-14)
+
+
+def test_duplicate_precision_joint_factors():
+    v = np.array([1, 2.0**-25], np.float32)
+    a = static_sparse(v, (0, 0), (0, 0), (1, 1), stx.positive_definite)
+    narrow = np.ones(1, np.float32)
+    wide = np.ones(1)
+    with stx.use_backend("numpy"):
+        queries = stx.solve(a, narrow), stx.solve(a, wide), stx.diagonal(a)
+        low, high, diagonal = stx.results(queries, limits=LIMITS)
+        assert low.ok and high.ok and diagonal.ok
+        assert low.value.dtype == diagonal.value.dtype == np.float32
+        np.testing.assert_array_equal([low.value, diagonal.value], [[1], [1]])
+        cached = stx.factor(a, limits=LIMITS)
+        for result in (high, stx.results(stx.solve(cached, wide), limits=LIMITS)):
+            assert result.ok and result.value.dtype == np.float64
+            np.testing.assert_allclose(result.value, [1 / (1 + 2.0**-25)], rtol=1e-14)
+
+
+@pytest.mark.parametrize("operation", [stx.solve, stx.lstsq])
+def test_duplicate_precision_batched(operation):
+    def solve(v, b):
+        a = static_sparse(v, _CANCEL, _CANCEL, (2, 2), stx.positive_definite)
+        return stx.compute(operation(a, b), limits=LIMITS)
+
+    v = jnp.asarray(_CANCEL_VALUES)
+    b = jnp.array([[1 + 2j, 2], [3, 4j]], dtype=jnp.complex128)
+    expected = b / jnp.array([[2], [1]])
+    result = jax.jit(jax.vmap(solve, in_axes=(0, None)))(jnp.stack([v, 2 * v]), b)
+    assert result.dtype == np.complex128
+    np.testing.assert_allclose(result, [expected, expected / 2], rtol=1e-14)
+
+
+@pytest.mark.parametrize("dtype", [np.float16, np.float32, np.complex64])
+def test_duplicate_precision_orientation(dtype):
+    big = 2**12 if dtype == np.float16 else 2**27
+    unit = 1 + 1j if dtype == np.complex64 else 1
+    v = np.array([big * unit, unit, -big * unit, 2], dtype=dtype)
+    a = static_sparse(v, (1, 1, 1, 0), (0, 0, 0, 1), (2, 2))
+    b = np.ones(2)
+    matrix = np.array([[0, 2], [unit, 0]])
+    for op, ref in [(a, matrix), (a.T, matrix.T), (a.H, matrix.conj().T)]:
+        np.testing.assert_array_equal(op.matvec(b), ref @ b)
+        np.testing.assert_array_equal(op.to_sparse().matvec(b), ref @ b)
+        np.testing.assert_array_equal(stx.compute(op @ b, limits=LIMITS), ref @ b)
+
+
+@pytest.mark.parametrize("i", [(0, 1), (1, 0), (0, 0, 1)])
+def test_duplicate_precision_independent_of_pattern(i):
+    v = np.array([3 if j == 1 else 5 / i.count(0) for j in i], np.float32)
+    a = static_sparse(v, i, i, (2, 2), stx.positive_definite)
+    result = stx.results(stx.solve(a, np.ones(2)), limits=LIMITS)
+    assert result.ok
+    np.testing.assert_allclose(result.value, [1 / 5, 1 / 3], rtol=1e-14)
+
+
+@pytest.mark.parametrize("bad", [[np.inf, -np.inf], [np.nan, 1]])
+def test_duplicate_precision_nonfinite(bad):
+    a = static_sparse(np.array(bad, np.float32), (0, 0), (0, 0), (1, 1))
+    with np.errstate(invalid="ignore"):
+        result = stx.results(stx.solve(a, np.ones(1)), limits=LIMITS, verify_residuals=False)
+    assert not result.ok
+
+
+@pytest.mark.torch
+def test_duplicate_precision_torch():
+    torch = pytest.importorskip("torch")
+    v = torch.tensor(_CANCEL_VALUES, requires_grad=True)
+    b = torch.ones(2, dtype=torch.float64, requires_grad=True)
+    a = static_sparse(v, _CANCEL, _CANCEL, (2, 2), stx.positive_definite)
+    applied, solved = stx.compute((a @ b, stx.solve(a, b)), limits=LIMITS)
+    torch.testing.assert_close(applied, b.new_tensor([2, 1]))
+    torch.testing.assert_close(solved, b.new_tensor([0.5, 1]))
+    dv, db = torch.autograd.grad(solved.sum(), (v, b))
+    torch.testing.assert_close(dv, v.new_tensor([-0.25, -1, -1, -1]))
+    torch.testing.assert_close(db, solved)
+
+
+def test_duplicate_precision_checkpoint(tmp_path):
+    from structax.serialization import load_plan, save_plan
+
+    a = static_sparse(_CANCEL_VALUES, _CANCEL, _CANCEL, (2, 2), stx.positive_definite)
+    b = np.ones(2)
+    query = (a @ b, stx.solve(a, b))
+    path = tmp_path / "sparse.json"
+    save_plan(stx.plan(query, limits=LIMITS), path)
+    applied, solved = load_plan(path).results(query)
+    assert applied.ok and solved.ok
+    np.testing.assert_allclose([applied.value, solved.value], [[2, 1], [0.5, 1]], rtol=1e-14)
+
+
+def test_duplicate_precision_preconditioner():
+    from structax.methods import CG
+    from structax.preconditioning import incomplete_cholesky_preconditioner
+
+    a = static_sparse(_CANCEL_VALUES, _CANCEL, _CANCEL, (2, 2), stx.positive_definite)
+    method = CG(preconditioner=incomplete_cholesky_preconditioner)
+    result = stx.results(stx.solve(a, np.ones(2), method=method), limits=LIMITS)
+    assert result.ok
+    np.testing.assert_allclose(result.value, [0.5, 1], rtol=1e-14)
+
+
+def test_duplicate_precision_sandwich():
+    a = static_sparse(_CANCEL_VALUES, _CANCEL, _CANCEL, (2, 2), stx.positive_definite)
+    b = _reference(np.eye(2))
+    result = stx.results(stx.diagonal(b @ stx.inv(a) @ b.H), limits=LIMITS)
+    assert result.ok
+    np.testing.assert_allclose(result.value, [0.5, 1], rtol=1e-14)
+
+
+def test_duplicate_precision_assembly_and_column_status():
+    a = static_sparse(_CANCEL_VALUES, _CANCEL, _CANCEL, (2, 2), stx.positive_definite)
+    shifted = a + stx.diag(np.ones(2, np.float32))
+    b = np.array([[1.0, np.nan], [1.0, 1.0]])
+    result = stx.results(stx.solve(shifted, b), limits=LIMITS)
+    np.testing.assert_array_equal(result.status, [stx.Status.OK, stx.Status.UNRESOLVED])
+    np.testing.assert_allclose(result.value[:, 0], [1 / 3, 1 / 2], rtol=1e-14)
+    assert np.isnan(np.asarray(result.value[:, 1])).all()
+
+
+def test_duplicate_precision_invalid_prebuilt_ic0():
+    from structax.methods import CG
+    from structax.preconditioning import incomplete_cholesky_preconditioner
+
+    a = static_sparse(_CANCEL_VALUES, _CANCEL, _CANCEL, (2, 2), stx.positive_definite)
+    method = CG(preconditioner=incomplete_cholesky_preconditioner(a))
+    result = stx.results(stx.solve(a, np.ones(2), method=method), limits=LIMITS)
+    assert result.status == stx.Status.UNRESOLVED

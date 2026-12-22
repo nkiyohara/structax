@@ -14,6 +14,12 @@ if TYPE_CHECKING:
 
 
 @singledispatch
+def wider_storage_dtype(a: Operator, dtype: Any) -> Any:
+    """A wider entry dtype required before reducing storage or factoring, if any."""
+    return None
+
+
+@singledispatch
 def is_directly_solvable(a: Operator) -> bool:
     """Whether a direct solve rule can use the operator without factorization."""
     return False
@@ -76,6 +82,7 @@ def register_guarded_capabilities(kind: type[Guarded]) -> None:
         return capability(wrapper.operator, *args, **kwargs)
 
     for capability in (
+        wider_storage_dtype,
         is_directly_solvable,
         is_structured_block_bidiagonal,
         has_specialized_apply,

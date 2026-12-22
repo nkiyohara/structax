@@ -61,7 +61,7 @@ from ..operators import (
     operators_in,
     pinv,
 )
-from ..operators.capabilities import stored_frobenius_parts, supports
+from ..operators.capabilities import stored_frobenius_parts, supports, wider_storage_dtype
 from ..operators.helpers import weight_value
 from ..operators.restricted import RestrictedInverse, RestrictedShift
 from ..properties import (
@@ -484,7 +484,7 @@ def restricted_logdet_empty(a: RestrictedInverse, forms):
     proof="Structax.Closure.through_a_form",
 )
 def restricted_logdet_added(a: RestrictedInverse):
-    """The same volume for a C whose parts are added in the precision of the result."""
+    """The same volume after accumulating A and C in the precision of the result."""
     return ask(RestrictedLogDet(operator=_with_exact_sums(a, working_precision(a))))
 
 
@@ -575,17 +575,22 @@ def _rounded(a, dtype) -> Operator:
 
 
 def _is_added(a):
-    """Whether the parts of C need no sum in a higher precision before its kernel."""
+    """Whether A and C are ready for factorization at the requested precision."""
     c = a.constraints
-    return a.added or isinstance(c, Dense) or not _is_lower(c, working_precision(a))
+    dtype = working_precision(a)
+    return wider_storage_dtype(a.coefficient, dtype) is None and (
+        a.added or isinstance(c, Dense) or not _is_lower(c, dtype)
+    )
 
 
 def _with_exact_sums(a, dtype) -> RestrictedInverse:
-    """The restricted inverse for a C whose parts are added in the precision of x.
+    """Accumulate the entries of A and C in the precision of x before factoring.
 
     A kernel of the sum in a lower precision can belong to another matrix. The result
     returns to the precision of C, whose rounding decides its rank.
     """
+    if (target := wider_storage_dtype(a.coefficient, dtype)) is not None:
+        a = replace(a, coefficient=_promoted(a.coefficient, target))
     c = a.constraints
     if isinstance(c, Dense) or not _is_lower(c, dtype):
         return a
@@ -827,7 +832,7 @@ def _restricted_logdet_variation(a):
     n, m = int(a.shape[0]), int(a.constraints.shape[0])
     dtype = working_precision(a)
     exact = _with_exact_sums(a, dtype)
-    inverse = RestrictedInverse(a.coefficient, exact.constraints, a.rank)
+    inverse = RestrictedInverse(exact.coefficient, exact.constraints, a.rank)
     # X A C⁺ is the rate at which ker C turns into the directions that A couples to it.
     lifted = _act(_right_inverse(exact), kernels.eye(n=m, dtype=dtype))
     coupling = _act(inverse, _act(a.coefficient, lifted))

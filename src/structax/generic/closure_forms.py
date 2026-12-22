@@ -19,6 +19,7 @@ from ..operators import (
     inv,
     inverse_operand,
 )
+from ..operators.capabilities import supports, wider_storage_dtype
 from ..properties import hermitian, positive_definite
 from ..queries import (
     Apply,
@@ -30,6 +31,7 @@ from ..queries import (
     Query,
     SLogDet,
     diagonal,
+    working_precision,
 )
 from ..rules import core
 from ..rules import forms as factored_forms
@@ -78,6 +80,27 @@ def _to_solve_with(a: Operator) -> Any:
     return tuple(options)
 
 
+def _wider_coefficient(query):
+    if isinstance(query, Apply) and isinstance(query.operator, Inverse):
+        a = query.operator.operand
+        if supports(a, wider_storage_dtype):
+            return wider_storage_dtype(a, working_precision(a, query.vector))
+    return None
+
+
+@reduction(
+    Apply,
+    batchable=True,
+    where=lambda query: _wider_coefficient(query) is not None,
+    proof="Structax.Closure.through_a_form",
+)
+def solve_in_working_precision(query: Apply) -> Array:
+    """Request a separate form on widened storage before any entries are combined."""
+    assert isinstance(query.operator, Inverse)
+    a = query.operator.operand
+    return forward_query(query, inv(a.astype(_wider_coefficient(query))))
+
+
 @reduction(
     Query,
     batchable=True,
@@ -96,6 +119,7 @@ def _to_solve_with(a: Operator) -> Any:
             and isinstance(query.operator, Block)
             and positive_definite in query.operator.promises
         )
+        and _wider_coefficient(query) is None
         and bool(_to_solve_with(query.operator))
     ),
     forms=_to_solve_with,
@@ -151,6 +175,7 @@ def eigvals_from_eigen(a: Operator, forms: Any, k: int | None, which: str) -> Ar
 
 rules = (
     dense_entries_from_dense,
+    solve_in_working_precision,
     through_a_form,
     eigvals_from_eigen,
 )

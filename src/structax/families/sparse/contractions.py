@@ -19,7 +19,7 @@ def _variation(fixed, varied):
     if varied.orientation in ("transpose", "adjoint"):
         rows, cols = cols, rows
     entries = ask(selected_inverse_entries(fixed, cols, rows))
-    return kernels.sum(entries * stored_values(varied))
+    return kernels.sum(entries * stored_values(varied, dtype=entries.dtype))
 
 
 def _pullback(query, value, cotangent):
@@ -63,7 +63,12 @@ def _rules():
                     )
                     return Pullback(
                         {},
-                        lambda op: argument * kernels.real(kernels.sum(delta * stored_values(op))),
+                        lambda op: (
+                            argument
+                            * kernels.real(
+                                kernels.sum(delta * stored_values(op, dtype=delta.dtype))
+                            )
+                        ),
                     )
                 return body(query, value, argument)
 

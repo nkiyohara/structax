@@ -231,7 +231,7 @@ def update_sparse_cholesky_columns(
         rows, cols = _pattern(vector)
         size = vector.shape[1]
         dtype = inexact(lower.values, vector.values, alpha)
-        w = k.astype(stored_values(vector, dtype=dtype), dtype=dtype)
+        w = k.astype(stored_values(vector, dtype=dtype, check_finite=True), dtype=dtype)
         slots = tuple(i * size + j for i, j in zip(rows, cols, strict=True))
         w = k.reshape(k.scatter_add(w, _indices(slots, w), n=n * size), shape=(n, size))
     else:
