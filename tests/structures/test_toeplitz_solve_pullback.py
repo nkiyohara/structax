@@ -588,8 +588,10 @@ def test_torch_far_columns_and_large_weights():
 # though those are normal numbers. Each is (kind, t, b, w) for T = t I in float32, of the
 # order of b, with T Hermitian: the entries spread over the whole range. A T of order 16
 # acts by circulant embedding, whose transforms grow more than a stencil does, so the
-# ceiling is lower there, and a gradient near the largest number must not overflow on the
-# way. Its transforms mix the lags, so they cannot keep lags 2¹⁰⁰ apart in any scaling.
+# growth is larger there, and a gradient near the largest number must not overflow on the
+# way. Its transforms mix the lags, so they cannot keep lags 2¹⁰⁰ apart in general; with
+# one entry in each of b and w they are exact, and so must be their pullback. None of
+# these products overflows as it is, so no part that is a normal number may be flushed.
 ROOM = {
     "a zero column beside a lag at 2⁻⁷⁰": (
         "solve",
@@ -615,6 +617,27 @@ ROOM = {
         unit(0, B**64, 4) + unit(1, (1 + B**-11) * B**-126, 4),
         unit(0, B**62, 4),
     ),
+    "a lag at 2⁻⁶² beside one at 2¹²⁶ for t = 1e18": (
+        "solve",
+        1e18,
+        1e18 * (unit(0, B**63, 4) + unit(1, B**-125, 4)),
+        1e18 * (unit(0, B**63, 4) + unit(2, B**-125, 4)),
+    ),
+    "a quadratic lag at 2⁻⁶³ beside one at 2¹²⁴": (
+        "quadratic",
+        1.0,
+        unit(0, B**62, 4) + unit(1, B**-126, 4),
+        Q(1.0),
+    ),
+    **{
+        f"an imaginary lag at 2⁻⁵¹ through a circulant embedding of order {n}": (
+            "solve",
+            1.0,
+            unit(n // 2, B**62 + 1j * B**-114, n),
+            unit(0, B**62 - 1j * B**-114, n),
+        )
+        for n in (16, 32, 64)
+    },
     "a lag near the largest number by stencil": (
         "solve",
         1.0,
@@ -640,8 +663,35 @@ def test_lags_at_the_bottom_of_the_range_keep_their_scale(case, turn, mode):
     each_lag(kind, True, scale, "f4", b, w, turn=turn, mode=mode)
 
 
+# Parts at the least normal number, which a circulant embedding divides by its order. XLA
+# flushes the quotient to zero, on bac9cd91 as well; PyTorch keeps it as a subnormal number,
+# so no shift may lower such a part.
+SUBNORMAL_QUOTIENTS = {
+    "an imaginary lag at (1 + 2⁻¹²) 2⁻⁶³ through a circulant embedding": (
+        "solve",
+        1.0,
+        unit(16, B**62 + 1j * (1 + B**-12) * B**-126, 32),
+        unit(0, B**62 - 1j * (1 + B**-12) * B**-126, 32),
+    ),
+}
+
+
 @pytest.mark.torch
-@pytest.mark.parametrize("case", ROOM)
+@pytest.mark.parametrize("case", {**ROOM, **SUBNORMAL_QUOTIENTS})
 def test_torch_lags_at_the_bottom_of_the_range_keep_their_scale(case):
-    kind, scale, b, w = ROOM[case]
+    kind, scale, b, w = {**ROOM, **SUBNORMAL_QUOTIENTS}[case]
     torch_each_lag(kind, True, scale, "f4", b, w)
+
+
+@pytest.mark.parametrize("definite", (True, False))
+@pytest.mark.parametrize("n", (16, 32))
+def test_dense_columns_past_the_largest_number_are_lowered(n, definite):
+    """At t = 1e-18, x and λ of ones have 1-norms whose product passes the largest number
+    in float32 through a circulant embedding, though the gradient, about 2n 10³⁶, does not."""
+    each_lag("solve", definite, 1e-18, "f4", np.ones(n), np.ones(n))
+
+
+@pytest.mark.torch
+@pytest.mark.parametrize("n", (16, 32))
+def test_torch_dense_columns_past_the_largest_number_are_lowered(n):
+    torch_each_lag("solve", True, 1e-18, "f4", np.ones(n), np.ones(n))
