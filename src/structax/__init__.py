@@ -220,7 +220,7 @@ if TYPE_CHECKING:
         svdvals,
         trace,
     )
-    from .result import Diagnostics, Result, Status, values
+    from .result import Diagnostics, Result, Status, recover, values
     from .rules import Rules
     from .structure_suggestion import suggest_structure
 
@@ -231,7 +231,9 @@ except _PackageNotFoundError:
 
 
 def _prepare_results() -> None:
-    _import_module(".backends", __name__).prepare_results()
+    from . import backends
+
+    backends.prepare_results()
 
 
 def _result_module():
@@ -342,7 +344,7 @@ _EXPORTS = {
             "sqrt_factor sample svdvals",
         ),
         (lambda: _import_module(".result", __name__), "Status"),
-        (_result_module, "values Result Diagnostics"),
+        (_result_module, "values recover Result Diagnostics"),
         (lambda: _import_module(".rules", __name__), "Rules"),
         (lambda: _import_module(".structure_suggestion", __name__), "suggest_structure"),
     )
@@ -553,6 +555,7 @@ __all__ = [
     "compute",
     "results",
     "values",
+    "recover",
     "plan",
     "explain",
     "cost",

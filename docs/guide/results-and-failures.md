@@ -35,13 +35,13 @@ print(x.shape, logdet.shape)
 
 x, logdet = stx.results((K_inv @ y, stx.logdet(K)))
 print(x.status_name, x.ok, bool(x.diagnostics.backward_error < 1e-13))
-print(x)
+print(bool(x.diagnostics.residual_norm < 1e-12), f"{x.diagnostics.rhs_norm:.3g}")
 ```
 
 ```text
 (200,) ()
 OK True True
-Result(value=(200,) float64, status=OK, backward_error=4.33e-17, residual_norm=1e-13, rhs_norm=15.1)
+True 15.1
 ```
 
 `result.ok` is true when every entry of the status is `OK`, and `result.status_name`
@@ -49,6 +49,55 @@ gives the name of a concrete scalar status. `result.unwrap()` returns the value,
 raises `stx.NumericalError` with the status, the diagnostics and a remedy.
 `stx.values(results)` turns a tree of results into the tree of arrays that
 `stx.compute` would have returned.
+
+### Keeping the last successful step
+
+Use `stx.recover(candidate, fallback)` to keep a proposed step wherever its
+stored status is `OK`. A failed proposal returns the corresponding fallback
+value, status and diagnostics. If the fallback also failed, its failure and
+any NaNs remain visible. Recovery reads stored checks, including those on
+factored and guarded operators. It never evaluates a computed `status`
+property such as the one on a Gaussian.
+
+For a single result with a final `"column"` role in `status_axes`, recovery
+selects each right-hand side independently. Every dynamic leaf, including
+each measured diagnostic, must have the same leading batch dimensions and
+a final column dimension. To accept or reject all columns together, wrap
+the result in a tuple. For example, `stx.recover((trial, x), (old, x_old))`
+also rolls the position back when any column fails. For a composite carry
+all stored checks must pass in a batch lane before **any** array in that
+lane changes. Every array must start with the same batch dimensions.
+Use `vmap` over individual steps if the batch axes need rearranging.
+
+Both arguments must have the same PyTree definition, static metadata,
+sharing pattern, shapes, dtypes, backend and device. In a `jax.lax.scan`,
+initialize the carry with the **same producer** as the step and use array
+statuses. The Python literals in a hand-built `stx.Diagnostics()` are static.
+They give a different PyTree definition from a solve's array diagnostics,
+even when both display NaN.
+
+```python
+import jax
+import jax.numpy as jnp
+import structax as stx
+
+def solve(scale):
+    matrix = stx.diag(scale[None], stx.positive_definite)
+    return stx.results(stx.solve(matrix, jnp.ones(1)))
+
+def step(previous, scale):
+    trial = solve(scale)
+    saved = stx.recover(trial, previous)
+    return saved, (saved.value[0], trial.status)
+
+initial = solve(jnp.array(1.0))
+last, (values, codes) = jax.lax.scan(step, initial, jnp.array([2.0, -1.0, 4.0]))
+print(values.tolist(), (codes != 0).tolist())
+```
+
+```text
+[0.5, 0.5, 0.25] [False, True, False]
+```
 
 ### What a solve checks
 

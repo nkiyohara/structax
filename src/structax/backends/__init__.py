@@ -63,6 +63,7 @@ def _install_jax_trees() -> None:
                 status_reference,
                 tree_util,
                 _checkify,
+                _result_flatten,
             )
         )
         prng_key = dtypes.prng_key
@@ -377,6 +378,27 @@ def native_backend_of(x) -> type[Backend]:
     return NumPy
 
 
+def _result_flatten(node):
+    """Expose foreign PyTree children, preserving native sharing maps and metadata."""
+
+    def child(value):
+        return value is not node
+
+    if modules.get("torch") is not None:
+        from torch.utils._pytree import tree_flatten
+
+        leaves, spec = tree_flatten(node, is_leaf=child)
+        if not (len(leaves) == 1 and leaves[0] is node):
+            return leaves, spec
+    if prng_key is not None:
+        from jax import tree_util
+
+        leaves, spec = tree_util.tree_flatten(node, is_leaf=child)
+        if not (len(leaves) == 1 and leaves[0] is node):
+            return leaves, spec
+    return None
+
+
 def tree_backend(tree):
     """Choose a native PyTree registry before interpreting user-defined containers.
 
@@ -467,7 +489,13 @@ def _checkify(status, message):
 
 
 install_result_runtime(
-    ResultRuntime(native_backend_of, array_namespace, canonical_dtype, status_reference)
+    ResultRuntime(
+        native_backend_of,
+        array_namespace,
+        canonical_dtype,
+        status_reference,
+        flatten=_result_flatten,
+    )
 )
 register_kinds(Result, Diagnostics, CachedFactors)
 jax_registration.when_imported(_install_jax_trees)
