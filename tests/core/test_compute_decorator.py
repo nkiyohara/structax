@@ -519,9 +519,31 @@ class CallableScale:
     def __call__(self, x, shift=0.0):
         return stx.diag(self.weight + shift) @ x
 
+    @stx.compute
+    def apply(self, x: jax.Array):
+        return stx.diag(self.weight) @ x
+
 
 class InheritedScale(CallableScale):
     pass
+
+
+@stx.compute(optimize="joint", argnums=0)
+def standalone(a, x):
+    return stx.diag(a) @ x
+
+
+@dataclass
+class RunConfig:
+    solver: object = standalone
+
+
+class StandaloneHolder:
+    f = standalone
+
+
+class CallAlias:
+    g = CallableScale.__call__
 
 
 class OverreachingScale:
@@ -630,3 +652,44 @@ def test_bound_compute_call_copies_and_pickles_without_touching_its_receiver():
     for call in _entry_points(model).values():
         call(x)
     assert vars(model).keys() == state.keys()
+
+
+def test_bound_compute_functions_transform_directly_under_jax_jit():
+    model, x = CallableScale(jnp.array([2.0, 3.0])), jnp.array([1.0, -1.0])
+    for bound in (model.apply, model.__call__, model.apply.with_checks("fast")):
+        np.testing.assert_allclose(jax.jit(bound)(x), model.weight * x)
+        np.testing.assert_allclose(jax.grad(lambda x, f=bound: f(x).sum())(x), model.weight)
+
+
+def test_bound_compute_function_reports_its_definition_metadata():
+    model = CallableScale(jnp.array([2.0, 3.0]))
+    bound, definition = model.apply, CallableScale.apply
+    assert bound.__qualname__ == definition.__qualname__ == "CallableScale.apply"
+    assert bound.__module__ == definition.__module__ == __name__
+    assert bound.__annotations__ == definition.__annotations__ == {"x": jax.Array}
+    assert (bound.__name__, bound.__doc__) == ("apply", None)
+    assert type(bound).__module__ == "structax.api.entry"
+
+
+def test_class_level_compute_call_takes_its_receiver_by_keyword():
+    model, x = CallableScale(jnp.array([2.0, 3.0])), jnp.array([1.0, -1.0])
+    np.testing.assert_allclose(CallableScale.__call__(self=model, x=x), model.weight * x)
+    np.testing.assert_allclose(CallableScale.apply(self=model, x=x), model.weight * x)
+    assert CallableScale.__call__.plan(self=model, x=x) is model.__call__.plan(x)
+    with pytest.raises(TypeError, match="missing its receiver"):
+        CallableScale.__call__(x=x)
+
+
+def test_storing_a_compute_function_on_a_class_leaves_it_unchanged():
+    a, x = jnp.array([2.0, 3.0]), jnp.array([1.0, -1.0])
+    # `standalone` is a field default and a class attribute elsewhere; `a` stays argument 0.
+    for call in (standalone, RunConfig().solver, StandaloneHolder.f):
+        np.testing.assert_allclose(call(a, x), a * x)
+        assert call.plan(a, x).objective.names == ("a", "x")
+        assert call.plan(a, x).objective.argnums == (0,)
+    assert pickle.loads(pickle.dumps(standalone)) is standalone
+    # An alias in another class does not take `__call__` from its defining class.
+    assert CallAlias.g is CallableScale.__call__
+    assert CallableScale.__call__.__reduce__() == (getattr, (CallableScale, "__call__"))
+    model = CallableScale(a)
+    assert CallAlias.g.plan(model, x).objective.names == ("x", "shift")

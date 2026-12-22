@@ -1169,6 +1169,9 @@ class _Inspecting(Module):
 
 
 def test_bound_compute_call_keeps_its_inspection_api_under_capture():
+    # Inside the captured frame the bound callable still has its inspection
+    # attributes. Only calls that create nothing during capture work there: the
+    # variant is bound before compiling, and switching back reaches the existing one.
     model = _CallableDiagonal(tensor([1.0, 1.0], requires_grad=True))
     x = tensor([2.0, 3.0], requires_grad=True)
     for value in _fullgraph(_Inspecting(model))(x):

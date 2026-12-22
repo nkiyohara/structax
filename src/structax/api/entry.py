@@ -5,7 +5,7 @@ from collections.abc import Callable, Mapping, Sequence
 from copy import deepcopy
 from dataclasses import dataclass
 from functools import partial
-from inspect import signature
+from inspect import Parameter, signature
 from math import prod
 from pathlib import Path
 from types import MethodType
@@ -224,22 +224,22 @@ class _ComputePolicy(Generic[_P]):
         """The `Plan` of the builder's queries for these arguments, without running it."""
         return self._build_and_plan(args, kwargs)[1]
 
-    def _builder(self, args):
+    def _builder(self, args, kwargs):
         """The builder that receives these arguments, and the arguments it receives."""
-        return self.build_queries, args
+        return self.build_queries, args, kwargs
 
     def _captured(self, args, kwargs):
         return run_captured(self._capture, None, args, kwargs)
 
     def _arguments(self, args, kwargs):
-        build, args = self._builder(args)
+        build, args, kwargs = self._builder(args, kwargs)
         bound = signature(build).bind(*args, **kwargs)
         return [(value, name) for name, value in bound.arguments.items()]
 
     def _build_and_plan(self, args, kwargs):
-        build, arguments = self._builder(args)
+        build, arguments, keywords = self._builder(args, kwargs)
         query, layout, arrays, objective = build_request(
-            build, arguments, kwargs, self.optimize, self.argnums
+            build, arguments, keywords, self.optimize, self.argnums
         )
         return query, _choose(
             query,
@@ -331,12 +331,6 @@ def _restore(function, options):
     return ComputeFunction(function, **options)
 
 
-def _receiver(function, args):
-    if not args:
-        raise TypeError(f"{function.__name__}() missing its receiver, the first argument")
-    return args[0], args[1:]
-
-
 @dataclass(frozen=True, eq=False, init=False, repr=False)
 class ComputeFunction(_ComputePolicy[_P]):
     """A query builder that runs its queries when called.
@@ -345,10 +339,12 @@ class ComputeFunction(_ComputePolicy[_P]):
     builder's results, plan, explanation, cost, diagram and program for the same arguments.
     Use `fn.with_checks("fast")` for a separate callable that skips residual verification.
     The original callable retains its check level and failure policy.
-    Defined in a class body, it is a method: `model.f(x)`, `Model.f(model, x)` and,
-    for `__call__`, `model(x)` give the builder its receiver first, and `argnums`
-    counts only the arguments after it. It copies and pickles like a function: by name
-    where it is defined in a module or class, and with its instance when bound.
+    Decorating a function in a class body makes it a method: `model.f(x)`,
+    `Model.f(model, x)` and, for `__call__`, `model(x)` give the builder its receiver
+    first, and `argnums` counts only the arguments after it. Storing an existing
+    compute function on a class, as an alias or a field default, leaves it unchanged.
+    It copies and pickles like a function: by name where it is defined in a module or
+    class, and with its instance when bound.
     """
 
     _original: "ComputeFunction | None"
@@ -377,8 +373,7 @@ class ComputeFunction(_ComputePolicy[_P]):
             argnums=argnums,
         )
         object.__setattr__(self, "_original", _original)
-        # A variant of a method is a method of the same class.
-        object.__setattr__(self, "_owner", None if _original is None else _original._owner)
+        object.__setattr__(self, "_owner", None)
 
     @property
     def checks(self) -> Literal["full", "fast"]:
@@ -406,23 +401,44 @@ class ComputeFunction(_ComputePolicy[_P]):
     def __call__(self, /, *args: _P.args, **kwargs: _P.kwargs) -> Any:
         return self._execute(*args, **kwargs)
 
-    def _builder(self, args):
-        if self._owner is None:
-            return self.build_queries, args
-        receiver, args = _receiver(self, args)
-        return MethodType(self.build_queries, receiver), args
+    @property
+    def _is_method(self) -> bool:
+        """Whether a class body defined this builder, or the one this variant switches."""
+        definition = self if self._original is None else self._original
+        return self._owner is not None or definition._owner is not None
+
+    def _receiver(self, args, kwargs):
+        """Separate the receiver, given first or by its parameter name, from the rest."""
+        if args:
+            return args[0], args[1:], kwargs
+        first = next(iter(signature(self.build_queries).parameters.values()), None)
+        if first is not None and first.kind is Parameter.POSITIONAL_OR_KEYWORD:
+            if first.name in kwargs:
+                rest = dict(kwargs)
+                return rest.pop(first.name), args, rest
+        raise TypeError(f"{self.__name__}() missing its receiver, the first argument")
+
+    def _builder(self, args, kwargs):
+        if not self._is_method:
+            return self.build_queries, args, kwargs
+        receiver, args, kwargs = self._receiver(args, kwargs)
+        return MethodType(self.build_queries, receiver), args, kwargs
 
     def _captured(self, args, kwargs):
-        if self._owner is None:
+        if not self._is_method:
             return super()._captured(args, kwargs)
-        return self._bound(*_receiver(self, args), **kwargs)
+        receiver, args, kwargs = self._receiver(args, kwargs)
+        return self._bound(receiver, args, **kwargs)
 
     def _bound(self, instance, args, /, **kwargs):
         return run_captured(self._capture, instance, args, kwargs)
 
     def __set_name__(self, owner, name):
-        object.__setattr__(self, "_owner", owner)
-        object.__setattr__(self, "_attribute", name)
+        # Only the class body that defines the builder owns it. An alias in another
+        # class, or a field default, must not turn a function into a method.
+        if self._owner is None and self.__qualname__.rpartition(".")[0] == owner.__qualname__:
+            object.__setattr__(self, "_owner", owner)
+            object.__setattr__(self, "_attribute", name)
 
     def __get__(self, instance, owner=None):
         if instance is None:
@@ -465,6 +481,22 @@ def _definition_option(name):
     return property(lambda self: getattr(self._definition, name))
 
 
+class _ModuleName(str):
+    """A class's module, while each of its instances reports its definition's module.
+
+    `type.__module__` reads the class dictionary without binding, so the class keeps
+    this string, and instance lookup binds it as a data descriptor.
+    """
+
+    __slots__ = ()
+
+    def __get__(self, instance, owner=None):
+        return str(self) if instance is None else instance._definition.__module__
+
+    def __set__(self, instance, value):
+        raise AttributeError("__module__ of a bound compute function is read-only")
+
+
 class _BoundComputeFunction(Generic[_P]):
     """A compute function bound to an instance, as `model.f` or `model.__call__`.
 
@@ -474,10 +506,9 @@ class _BoundComputeFunction(Generic[_P]):
     same captured boundary as `Model.f(model, x)`.
     """
 
-    __slots__ = ("_definition", "_instance")
-
-    _definition: ComputeFunction[_P]
-    _instance: Any
+    # JAX transformations keep weak references to the functions they transform.
+    __slots__ = ("_definition", "_instance", "__weakref__")
+    __module__ = _ModuleName(__module__)
 
     def __init__(self, definition: ComputeFunction[_P], instance: Any):
         self._definition = definition
@@ -507,6 +538,13 @@ class _BoundComputeFunction(Generic[_P]):
     _values_errors = _definition_option("_values_errors")
     __name__ = _definition_option("__name__")
     __doc__ = _definition_option("__doc__")
+    __annotations__ = _definition_option("__annotations__")
+
+    def __getattr__(self, name):
+        # A class body cannot hold a `__qualname__` descriptor, so forward it here.
+        if name == "__qualname__":
+            return self._definition.__qualname__
+        raise AttributeError(f"{type(self).__name__!r} object has no attribute {name!r}")
 
     @property
     def build_queries(self) -> Callable[_P, Any]:
@@ -515,8 +553,8 @@ class _BoundComputeFunction(Generic[_P]):
 
     __wrapped__ = build_queries
 
-    def _builder(self, args):
-        return self.build_queries, args
+    def _builder(self, args, kwargs):
+        return self.build_queries, args, kwargs
 
     def _captured(self, args, kwargs):
         return self._definition._bound(self._instance, args, **kwargs)

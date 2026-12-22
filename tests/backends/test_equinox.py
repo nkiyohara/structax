@@ -203,3 +203,20 @@ def test_compute_call_follows_changing_weights_under_filter_jit(call):
     assert module.__call__.plan(x).objective.names == ("x",)
     with pytest.raises(ValueError, match="argnums index 1 is outside the bound signature"):
         eqx.filter_jit(call)(OverreachingScale(module.weight), x)
+
+
+@stx.compute(optimize="joint", argnums=0)
+def scale_by(weight, x):
+    return stx.diag(weight) @ x
+
+
+class Solver(eqx.Module):
+    solve: object = scale_by
+
+
+def test_compute_function_as_a_module_field_default_stays_a_function():
+    weight, x = jnp.array([2.0, 3.0]), jnp.array([1.0, -1.0])
+    for call in (scale_by, Solver().solve, eqx.filter_jit(Solver().solve)):
+        np.testing.assert_allclose(call(weight, x), weight * x)
+    assert scale_by.plan(weight, x).objective.names == ("weight", "x")
+    assert Solver().solve.plan(weight, x).objective.argnums == (0,)
