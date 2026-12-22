@@ -1977,6 +1977,34 @@
     </span>
   </a>
   
+    <nav class="md-nav" aria-label="Transformations and fusion">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#sequential-observations" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        Sequential observations
+      </span>
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#student-t-conditioning" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        Student-t conditioning
+      </span>
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
 </li>
       
     </ul>
@@ -3048,6 +3076,34 @@
     </span>
   </a>
   
+    <nav class="md-nav" aria-label="Transformations and fusion">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#sequential-observations" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        Sequential observations
+      </span>
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#student-t-conditioning" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        Student-t conditioning
+      </span>
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
 </li>
       
     </ul>
@@ -3653,10 +3709,40 @@ positive scalar, or <code>stx.positive_scalar(s)</code>. A precision operator ma
 diagonal weights to omit observations. When the covariance exposes a square-root
 factor <code>L</code>, conditioning uses <code>L @ inv(I + (H @ L).H @ W @ (H @ L)) @ L.H</code>; other cases
 retain the structured information-form update. The limits apply to every query.</p>
-<p>For sequential JAX updates, call <code>state = prior.to_dense_precision()</code> before
-<code>jax.lax.scan</code>, then use <code>state.precision_update(H, y, noise=R)</code> inside its body. This
-explicit materialization respects <code>limits.max_dense_entries</code> and keeps a fixed dense
-precision and linear-term shape throughout the scan.</p>
+<h3 id="sequential-observations">Sequential observations<a class="headerlink" href="#sequential-observations" title="Permanent link">&para;</a></h3>
+<p>Call <code>prior.online()</code> once on a full-rank Gaussian. Each <code>condition</code> returns a
+new state. The mean keeps its original shape, either <code>(n,)</code> or <code>(n, D)</code>, so a
+block of m observations needs data of shape <code>(m,)</code> or <code>(m, D)</code> respectively.
+The same code works in an eager loop or inside a JAX scan.</p>
+<div class="language-python highlight"><pre><span></span><code><a id="__codelineno-22-1" name="__codelineno-22-1" href="#__codelineno-22-1"></a><span class="kn">import</span><span class="w"> </span><span class="nn">numpy</span><span class="w"> </span><span class="k">as</span><span class="w"> </span><span class="nn">np</span>
+<a id="__codelineno-22-2" name="__codelineno-22-2" href="#__codelineno-22-2"></a><span class="kn">import</span><span class="w"> </span><span class="nn">structax</span><span class="w"> </span><span class="k">as</span><span class="w"> </span><span class="nn">stx</span>
+<a id="__codelineno-22-3" name="__codelineno-22-3" href="#__codelineno-22-3"></a><span class="kn">from</span><span class="w"> </span><span class="nn">structax.distributions</span><span class="w"> </span><span class="kn">import</span> <span class="n">Gaussian</span>
+<a id="__codelineno-22-4" name="__codelineno-22-4" href="#__codelineno-22-4"></a>
+<a id="__codelineno-22-5" name="__codelineno-22-5" href="#__codelineno-22-5"></a><span class="n">state</span> <span class="o">=</span> <span class="n">Gaussian</span><span class="o">.</span><span class="n">from_covariance</span><span class="p">(</span><span class="n">stx</span><span class="o">.</span><span class="n">dense</span><span class="p">(</span><span class="n">np</span><span class="o">.</span><span class="n">eye</span><span class="p">(</span><span class="mi">2</span><span class="p">)))</span><span class="o">.</span><span class="n">online</span><span class="p">()</span>
+<a id="__codelineno-22-6" name="__codelineno-22-6" href="#__codelineno-22-6"></a><span class="n">H</span> <span class="o">=</span> <span class="n">stx</span><span class="o">.</span><span class="n">dense</span><span class="p">(</span><span class="n">np</span><span class="o">.</span><span class="n">array</span><span class="p">([[</span><span class="mf">1.0</span><span class="p">,</span> <span class="mf">1.0</span><span class="p">]]))</span>
+<a id="__codelineno-22-7" name="__codelineno-22-7" href="#__codelineno-22-7"></a><span class="k">for</span> <span class="n">y</span> <span class="ow">in</span> <span class="p">(</span><span class="mf">3.0</span><span class="p">,</span> <span class="n">np</span><span class="o">.</span><span class="n">nan</span><span class="p">,</span> <span class="mf">2.0</span><span class="p">):</span>
+<a id="__codelineno-22-8" name="__codelineno-22-8" href="#__codelineno-22-8"></a>    <span class="n">candidate</span> <span class="o">=</span> <span class="n">state</span><span class="o">.</span><span class="n">condition</span><span class="p">(</span><span class="n">H</span><span class="p">,</span> <span class="n">np</span><span class="o">.</span><span class="n">array</span><span class="p">([</span><span class="n">y</span><span class="p">]),</span> <span class="n">noise</span><span class="o">=</span><span class="mf">1.0</span><span class="p">)</span>
+<a id="__codelineno-22-9" name="__codelineno-22-9" href="#__codelineno-22-9"></a>    <span class="n">state</span> <span class="o">=</span> <span class="n">stx</span><span class="o">.</span><span class="n">recover</span><span class="p">(</span><span class="n">candidate</span><span class="p">,</span> <span class="n">state</span><span class="p">)</span>
+<a id="__codelineno-22-10" name="__codelineno-22-10" href="#__codelineno-22-10"></a><span class="n">prediction</span> <span class="o">=</span> <span class="n">state</span><span class="o">.</span><span class="n">predict</span><span class="p">(</span><span class="n">H</span><span class="p">,</span> <span class="n">noise</span><span class="o">=</span><span class="mf">1.0</span><span class="p">)</span>
+</code></pre></div>
+<p>Supply exactly one of <code>noise=</code> and <code>noise_precision=</code> when conditioning.
+Use zero precision for a missing observation, or <code>stx.diag(weights)</code> with zeros
+for missing rows. Their data can be NaN. A failed update stays failed unless
+you roll it back. The stored scalar <code>state.status</code> covers all D channels together.
+Use <code>vmap</code> over separate streams for independent rollback.</p>
+<p>By default the state stores a dense triangular precision root and updates it
+by QR. This requires room for n² entries under the prior's limits. For a
+diagonal prior, pass <code>observation_like=stx.selection(indices, n)</code> to use linear
+storage with independent noise. A banded precision also supports local rows
+such as <code>stx.dense(coefficients) @ stx.selection(indices, n)</code>. Only the template's
+structure matters. Indices can move, but a coupling outside the band, including
+one introduced by correlated noise, gives <code>VIOLATED</code>.</p>
+<p><code>predict</code> returns an observation law and leaves the state unchanged. Omit both
+noise arguments for a noiseless pushforward, or supply strictly positive
+definite noise or precision. There is no time transition. Use <code>mean</code>,
+<code>variance</code>, <code>log_prob</code> and <code>sample</code> directly, or call <code>as_gaussian()</code> for the
+other Gaussian queries.</p>
+<h3 id="student-t-conditioning">Student-t conditioning<a class="headerlink" href="#student-t-conditioning" title="Permanent link">&para;</a></h3>
 <p><code>StudentT.marginal(indices)</code> preserves the degrees of freedom.
 <code>StudentT.condition_on_coordinates(indices, values)</code> conditions on those coordinates
 and returns the remaining coordinates in ascending order. It adds the observed
