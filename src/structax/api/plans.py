@@ -4,7 +4,7 @@ from collections.abc import Callable, Mapping, Sequence
 from contextlib import contextmanager
 from copy import copy, deepcopy
 from dataclasses import dataclass, field, fields, is_dataclass, replace
-from functools import cached_property, lru_cache
+from functools import cached_property, lru_cache, partial
 from html import escape
 from math import prod
 from types import MappingProxyType
@@ -39,6 +39,7 @@ from ..planner.forward import Forward
 from ..planner.goals import Candidate, Goal, GoalGraph, RewriteStep, operand
 from ..planner.pullback import Reverse
 from ..planner.search import search
+from ..planner.semantics import DerivativeSemantics
 from ..planner.structure import (
     Batch,
     InputLayout,
@@ -252,7 +253,7 @@ class Plan:
             self,
             "_call",
             backend.implicit(
-                self._primal, vjp=self._backward, jvp=self._tangent, second=self._mixed
+                self._primal, vjp=self._backward, jvp=self._tangent, second=self._mixed_rule
             ),
         )
         self._prepare_binding()
@@ -713,6 +714,13 @@ class Plan:
         with _diagnose_limits(self._assembled.graph):
             return self._second.mixed(*args)
 
+    @property
+    def _mixed_rule(self):
+        """The mixed rule, with the refusal a backend raises before any outer transform."""
+        rule = partial(self._mixed)
+        rule.refusal = self._reverse.second_order_refusal
+        return rule
+
     def _backward(self, *args):
         with _diagnose_limits(self._assembled.graph):
             return self._reverse.backward(*args)
@@ -764,7 +772,7 @@ class Plan:
             primal,
             self._backward,
             self._tangent,
-            self._mixed,
+            self._mixed_rule,
             input_count=len(self._program.inputs),
             validate=validate,
             empty=self._empty_batch,
@@ -830,6 +838,7 @@ class Plan:
             cancellations=self._cancellations,
             extra_relied_on=self.relied_on,
             summarize=program is None,
+            derivatives=program is None,
         )
         if label := self._objective_label():
             primal = f"{label}\n{primal}"
@@ -847,6 +856,7 @@ class Plan:
         lines = ["Primal", primal, "", heading]
         assembled = self._assembled.working or self._assembled
         lines.extend(report.derivative_tree(assembled, program, engine.rules_used, names))
+        lines.extend(report.derivative_lines(self._assembled, names))
         from ..ir.program import column_loops
 
         if count := column_loops(program):
@@ -954,6 +964,18 @@ class Plan:
     def precision(self) -> tuple[report.Precision, ...]:
         """Arithmetic and residual evidence per query, in public output order."""
         return report.precision(self._assembled)
+
+    @property
+    def derivative_semantics(self) -> tuple[DerivativeSemantics, ...]:
+        """What the first derivative of each output computes, in public output order.
+
+        Each entry has a `kind`: `"exact"`; `"approximation"`, the derivative of a
+        returned random estimate with its key fixed; `"target"`, the derivative of the
+        estimated quantity rather than of the estimate; or `"surrogate"`, that target
+        only up to an inner tolerance. Its `order` is 1 when second derivatives are
+        refused, and `parts` names the estimator behind each non-exact kind.
+        """
+        return self._reverse.semantics
 
     @property
     def exact(self) -> bool:

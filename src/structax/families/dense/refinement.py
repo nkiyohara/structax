@@ -65,6 +65,7 @@ def refine(a: Dense, vector, method: IterativeRefinement):
     specializes=apply_tangent,
     producers=(refine,),
     proof="Structax.Derivatives.apply_variation",
+    derivative_kind="surrogate",
 )
 def refinement_change(query, value, d, *, held):
     """Solve A dx = db - dA x without differentiating rounding or Cholesky."""
@@ -81,6 +82,7 @@ def refinement_change(query, value, d, *, held):
     specializes=apply_pullback,
     producers=(refine,),
     proof="Structax.Derivatives.apply_pullback",
+    derivative_kind="surrogate",
 )
 def refinement_pullback(query, value, cotangent, *, held):
     """Solve the adjoint equation and check convergence for each cotangent column."""

@@ -73,6 +73,16 @@ class Method(PyTreeNode):
             raise ValueError(message)
         object.__setattr__(self, name, number)
 
+    def _derivative_semantics(self, columns: int, limits: Any) -> tuple[str, str] | None:
+        """What the differential rules for this method compute, as `(kind, note)`.
+
+        `columns` is the operator's column count and `limits` the plan's limits. The
+        kinds are those of `structax.rules.core.derivative`. None defers to the
+        selected rule's declaration, which must not be `"exact"` for a method
+        without `exact`.
+        """
+        return None
+
     def describe(self) -> str:
         """This method as code you can paste, the way `explain` and failures print it:
         Structax's own methods as `stx.CG(...)`, nested methods alike, and only the
@@ -580,6 +590,39 @@ def _check_solver(method):
     raise ValueError(f"{type(method).__name__} inner_method must be a method or None")
 
 
+def _exact_inner(method):
+    return method.inner_method is None or type(method.inner_method).exact
+
+
+INNER_SURROGATE = (
+    "a surrogate gradient: the target up to inner solver tolerance, with inverse actions "
+    "solved by inner_method and any inner trace sampled on the same probes"
+)
+FIXED_KEY = "the derivative of the returned estimate, with the key and probes fixed"
+HELD_SKETCH = (
+    "an unbiased stochastic estimate of the target's derivative: with the sketch basis Q "
+    "held, tr(Qᴴ dA Q) + E[gᴴ P dA P g] = tr dA for P = I − Q Qᴴ, not the derivative of "
+    "the returned estimate"
+)
+HELD_DIAGONAL = (
+    "an unbiased stochastic estimate of the target's derivative: with each leave-one-out "
+    "basis Q held, diag(Q Qᴴ dA) + E[z̄ ⊙ (I − Q Qᴴ) dA z] = diag dA, not the derivative "
+    "of the returned estimate"
+)
+SAMPLED_JACOBI = (
+    "a surrogate gradient: Jacobi's trace tr(A⁻¹ dA) sampled on the same probes, with "
+    "the solves of inner_method, an estimate of the target up to inner solver tolerance"
+)
+
+
+def complete_sweep(method, columns, limits):
+    """Whether an exchangeable sketch visits every coordinate deterministically: its
+    budget covers each of `columns` coordinates and `limits` allow a column loop."""
+    return method.num_probes // 2 >= columns and (
+        not columns or limits is None or limits.max_column_loops != 0
+    )
+
+
 @dataclass(frozen=True)
 class Hutchinson(Method):
     """Hutchinson's estimator of a trace or a diagonal, from `num_probes` products with
@@ -590,6 +633,11 @@ class Hutchinson(Method):
     With `inner_method`, a product with an inverse is a solve by that method, as in
     `stx.trace(stx.inv(K) @ dK, method=stx.Hutchinson(32, inner_method=stx.CG()), key=key)`;
     without it, such a solve is exact.
+
+    The derivative is that of the returned estimate on the same probes, an
+    `"approximation"` in `Plan.derivative_semantics`. With an iterative `inner_method` it
+    is a `"surrogate"`, exact only up to the inner tolerance. Second derivatives are
+    refused.
     """
 
     probe_arguments: ClassVar[tuple[str, ...]] = ("key",)
@@ -600,6 +648,11 @@ class Hutchinson(Method):
         self._count("num_probes")
         _check_solver(self)
 
+    def _derivative_semantics(self, columns, limits):
+        if _exact_inner(self):
+            return "approximation", FIXED_KEY
+        return "surrogate", INNER_SURROGATE
+
 
 @dataclass(frozen=True)
 class HutchPP(Method):
@@ -607,7 +660,11 @@ class HutchPP(Method):
     basis, `k` to evaluate its projected trace, and `k` to estimate the residual trace.
     Requires `num_probes >= 3`. R. A. Meyer, C. Musco, C. Musco and D. P. Woodruff,
     SOSA (2021). `inner_method` is as for `Hutchinson`.
-    The derivative holds the sketch basis fixed and estimates tr(dA).
+
+    The derivative holds the sketch basis Q fixed and estimates tr(dA) without bias,
+    since tr(Qᴴ dA Q) + E[gᴴ P dA P g] = tr(dA) for P = I − Q Qᴴ. It is the derivative of
+    the target, not of the returned estimate: a `"target"`, or a `"surrogate"` with an
+    iterative `inner_method`. Second derivatives are refused.
     """
 
     probe_arguments: ClassVar[tuple[str, ...]] = ("key",)
@@ -617,6 +674,11 @@ class HutchPP(Method):
     def __post_init__(self):
         self._count("num_probes", 3)
         _check_solver(self)
+
+    def _derivative_semantics(self, columns, limits):
+        if _exact_inner(self):
+            return "target", HELD_SKETCH
+        return "surrogate", INNER_SURROGATE
 
 
 @dataclass(frozen=True)
@@ -631,6 +693,9 @@ class XTrace(Method):
     normalized columns of `R⁻ᴴ` when the sketch is full rank and a small SVD when
     rank-deficient. Epperly, Tropp and Webber, SIMAX 45(1), 1–23 (2024).
     The derivative holds the sketch bases fixed. `inner_method` is as for `Hutchinson`.
+    It is an unbiased estimate of the target's derivative rather than the derivative of
+    the returned estimate: a `"target"`, `"exact"` for a complete coordinate sweep and a
+    `"surrogate"` with an iterative `inner_method`. Second derivatives are refused.
     """
 
     probe_arguments: ClassVar[tuple[str, ...]] = ("key",)
@@ -640,6 +705,13 @@ class XTrace(Method):
     def __post_init__(self):
         self._count("num_probes", minimum=4)
         _check_solver(self)
+
+    def _derivative_semantics(self, columns, limits):
+        if not _exact_inner(self):
+            return "surrogate", INNER_SURROGATE
+        if complete_sweep(self, columns, limits):
+            return "exact", "a complete coordinate sweep, with no sampling error"
+        return "target", HELD_SKETCH
 
 
 @dataclass(frozen=True)
@@ -653,7 +725,12 @@ class XDiag(Method):
     Each leave-one-out range basis is formed from the QR factor of `A Ω`, using
     normalized columns of `R⁻ᴴ` when the sketch is full rank and a small SVD when
     rank-deficient. Epperly, Tropp and Webber, SIMAX 45(1), 1–23 (2024).
-    The derivative holds the sketch bases fixed. `inner_method` is as for `Hutchinson`.
+    The derivative holds each leave-one-out basis Q fixed, and since
+    diag(Q Qᴴ dA) + E[z̄ ⊙ (I − Q Qᴴ) dA z] = diag(dA) for sign probes z, it is an
+    unbiased estimate of the target's derivative rather than the derivative of the
+    returned estimate: a `"target"`, `"exact"` for a complete coordinate sweep and a
+    `"surrogate"` with an iterative `inner_method`. `inner_method` is as for
+    `Hutchinson`. Second derivatives are refused.
     """
 
     probe_arguments: ClassVar[tuple[str, ...]] = ("key",)
@@ -663,6 +740,13 @@ class XDiag(Method):
     def __post_init__(self):
         self._count("num_probes", minimum=4)
         _check_solver(self)
+
+    def _derivative_semantics(self, columns, limits):
+        if not _exact_inner(self):
+            return "surrogate", INNER_SURROGATE
+        if complete_sweep(self, columns, limits):
+            return "exact", "a complete coordinate sweep, with no sampling error"
+        return "target", HELD_DIAGONAL
 
 
 @dataclass(frozen=True)
@@ -679,6 +763,15 @@ class SLQ(Method):
     Independently, `inner_method` evaluates inverse terms in the primal action, as in
     `logdet(inv(K))`. It has no effect on products without inverse terms and never
     selects the derivative. Without a solve method, inverse actions are exact.
+
+    `Plan.derivative_semantics` reports the fixed-key quadrature derivative as an
+    `"approximation"` of the returned estimate and exact Jacobi with `inner_method=None`
+    as the deterministic `"target"`. Jacobi's trace sampled with any `inner_method`, and
+    the quadrature with an iterative one, are reported as a `"surrogate"`. A target
+    or surrogate derivative of a nonlinear function of the estimate, such as
+    `0.5 * logdet**2`, multiplies the target's derivative by the estimate and can be a
+    nonconservative field; use `derivative="quadrature"` there. Second derivatives
+    are refused.
     """
 
     probe_arguments: ClassVar[tuple[str, ...]] = ("key",)
@@ -693,6 +786,19 @@ class SLQ(Method):
         _check_solver(self)
         if not isinstance(self.derivative, str) or self.derivative not in ("quadrature", "logdet"):
             raise ValueError('SLQ derivative must be "quadrature" or "logdet"')
+
+    def _derivative_semantics(self, columns, limits):
+        if self.derivative == "logdet" and self.inner_method is not None:
+            # Any inner method, exact or not, samples Jacobi's trace on the probes.
+            return "surrogate", SAMPLED_JACOBI
+        if not _exact_inner(self):
+            return "surrogate", INNER_SURROGATE
+        if self.derivative == "quadrature":
+            return "approximation", FIXED_KEY
+        return "target", (
+            "the deterministic exact target: Jacobi's formula tr(A⁻¹ dA), the derivative of "
+            "log det A rather than of the returned estimate"
+        )
 
 
 @dataclass(frozen=True)

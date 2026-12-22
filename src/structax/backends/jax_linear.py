@@ -55,6 +55,7 @@ def _batch(arguments, axes, *, residual_count, tangent, transpose, results):
     size = next(x.shape[d] for x, d in zip(arguments, axes, strict=True) if d is not None)
     residual_axes, tangent_axes = tuple(axes[:residual_count]), tuple(axes[residual_count:])
     batched_tangent = jax.vmap(tangent, in_axes=(residual_axes, tangent_axes), axis_size=size)
+    batched_tangent.refusal = getattr(tangent, "refusal", None)
     mapped_transpose = jax.vmap(transpose, in_axes=(residual_axes, 0), axis_size=size)
 
     def batched_transpose(residuals, cotangents):
@@ -87,6 +88,11 @@ def _batch(arguments, axes, *, residual_count, tangent, transpose, results):
 
 def _linear_jvp(primals, directions, *, residual_count, tangent, transpose, results):
     """For a scalar tangent contract its mixed gradient with the inner direction."""
+    # Which outputs an outer transform of a tangent differentiates is unknown here. A
+    # plan refuses by name only when its refusal holds for every output.
+    refusal = getattr(tangent, "refusal", None)
+    if refusal is not None and (error := refusal()) is not None:
+        raise error
     rule = getattr(tangent, "mixed", None)
     if rule is None or len(results) != 1 or results[0].shape or results[0].dtype.kind != "f":
         raise Unsupported("second derivatives of a plan require a scalar mixed variation")

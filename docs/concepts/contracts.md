@@ -127,15 +127,24 @@ factorization or iteration is differentiated, with one exception. The value of
 `sample` is defined by the square root the plan chose, so its derivative
 differentiates that factorization.
 
-Linear estimators such as `Hutchinson` differentiate their own draw from the same key.
+The derivative of a named estimator is one of three quantities, and
+`Plan.derivative_semantics` and `Plan.explain()` report which one for each output. An
+`"approximation"` is the derivative of the returned estimate with the key fixed:
+`Hutchinson` differentiates its own draw, and an `SLQ` log determinant differentiates
+the finite Gauss quadrature for its probes. A `"target"` is the derivative of the
+estimated quantity rather than of the estimate: `SLQ(derivative="logdet")` with
+`inner_method=None` uses Jacobi's formula exactly, a deterministic exact target, and
 `HutchPP`, `XTrace` and `XDiag` hold their random orthonormal sketch bases fixed and do
-not differentiate QR; their derivatives are unbiased estimates of the mathematical
-derivative on the same key and basis. An `SLQ` log determinant differentiates the
-finite Gauss quadrature for its probes; with `derivative="logdet"`,
-`inner_method=None` uses Jacobi's formula exactly and `inner_method=method` estimates
-it on the same probes. A direction that breaks a promise is outside the contract, but
-forward and reverse mode remain transposes on every direction. See
-[derivatives](../guide/derivatives.md).
+not differentiate QR, giving unbiased estimates of the mathematical derivative on the
+same key and basis. A `"surrogate"` is that target only up to inner solver tolerance,
+for an iterative `inner_method`, for `SLQ(derivative="logdet", inner_method=method)`,
+which estimates Jacobi's trace on the same probes, and for iterative solves. A target or
+surrogate derivative composed with a nonlinear function, such as
+`0.5 * stx.compute(stx.logdet(K, method=stx.SLQ(..., derivative="logdet"), key=key)) ** 2`,
+can give a nonconservative gradient field; it is unbiased only for an affine consumer.
+Second derivatives are refused for every output whose derivative is not exact. A
+direction that breaks a promise is outside the contract, but forward and reverse mode
+remain transposes on every direction. See [derivatives](../guide/derivatives.md).
 
 ## 6. Explanations and planning errors
 

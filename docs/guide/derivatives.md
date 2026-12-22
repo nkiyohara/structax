@@ -405,12 +405,106 @@ sample(K)
 The same key gives the same $z$ in the primal and in both derivatives, which is the
 reparameterization gradient.
 
-A named estimator likewise gives the derivative of its own estimate from the same key.
-`stx.Hutchinson` differentiates its probe average. HutchPP, XTrace and XDiag hold their
-sketch bases fixed, so their derivatives estimate $\operatorname{tr}(\mathrm{d}A)$ or
-$\operatorname{diag}(\mathrm{d}A)$ without differentiating a QR factorization or an
-inverse iteration. These estimates are unbiased, and forward and reverse mode are
-transposes on every direction.
+### What an estimator's derivative computes
+
+A named estimator returns a random estimate $\hat f(A; z)$ of a target $f(A)$, such as
+$\operatorname{tr} A$ or $\log\det A$, from the probes $z$ its key draws. Its
+derivative is one of three different quantities, and `plan.derivative_semantics` and
+`plan.explain()` report which one for each output.
+
+1. The derivative of the stochastic approximation, reported as `"approximation"`:
+   $\partial_A \hat f(A; z)$ with the key and probes fixed. `stx.Hutchinson`
+   differentiates its probe average, and `stx.SLQ` by default differentiates its finite
+   Gauss quadrature. This is the gradient of the function the plan returns for that key,
+   so it composes with any consumer.
+2. The derivative of the mathematical target, reported as `"target"`: an estimate of
+   $\partial_A f(A)$ that is not the derivative of the returned value.
+   `SLQ(derivative="logdet")` with `inner_method=None` gives the deterministic exact
+   target $\operatorname{tr}(K^{-1}\,\mathrm{d}K)$. With exact actions, HutchPP, XTrace
+   and XDiag hold their sketch basis $Q$ fixed and do not differentiate a QR
+   factorization. With $P = I - QQ^H$ and $g$ the residual probes,
+   $\operatorname{tr}(Q^H\,\mathrm{d}A\,Q) + \mathbb{E}[g^H P\,\mathrm{d}A\,P g] =
+   \operatorname{tr}(\mathrm{d}A)$ for a trace, and with each leave-one-out basis $Q$ and
+   sign probe $z$,
+   $\operatorname{diag}(QQ^H\,\mathrm{d}A) + \mathbb{E}[\bar z \odot (I - QQ^H)\,\mathrm{d}A\,z]
+   = \operatorname{diag}(\mathrm{d}A)$ for XDiag's diagonal, so their derivative is a
+   stochastic unbiased estimate of the target's derivative. When XTrace or XDiag sweep
+   every coordinate, the estimate and its derivative are exact and reported as
+   `"exact"`.
+3. A surrogate gradient, reported as `"surrogate"`: the target up to inner solver
+   tolerance. A named `inner_method` solves the inverse actions by an iteration, and
+   `SLQ(derivative="logdet", inner_method=...)` also samples Jacobi's trace on the same
+   probes, as `stx.Auto()` does when it selects SLQ. A solve by an iterative method such
+   as `stx.CG` is reported the same way, since its derivative solves to the same
+   tolerance.
+
+Forward and reverse mode are transposes on every direction for all three.
+
+The difference matters as soon as the estimate enters a nonlinear function. Write
+$\hat\ell(\theta)$ for the SLQ estimate of $\ell(\theta) = \log\det K(\theta)$. With
+`derivative="logdet"`, the chain rule gives $\hat\ell\,\nabla\ell$ as the gradient of
+$\tfrac12\hat\ell^2$: the estimate multiplies the target's gradient. Its Jacobian has
+the antisymmetric part
+$\tfrac12(\nabla\ell\,\nabla\hat\ell^{T} - \nabla\hat\ell\,\nabla\ell^{T})$, which is
+nonzero whenever the two gradients are not parallel, so the field is the gradient of no
+function. A `"target"` or `"surrogate"` derivative is consistent, and unbiased for a
+stochastic target, only through an affine consumer, such as the log marginal likelihood
+of a Gaussian process. For a nonlinear consumer, the default fixed-key
+`SLQ(derivative="quadrature")` gives the gradient of $\tfrac12\hat\ell^2$ for that key.
+The block measures the curl $\partial_2 g_1 - \partial_1 g_2$ of both gradient fields
+from first derivatives.
+
+```python
+import jax
+import jax.numpy as jnp
+
+import structax as stx
+
+jax.config.update("jax_enable_x64", True)
+key = jax.random.key(4)
+
+
+def logdet(theta, derivative):
+    a = jnp.array([[2.0 + theta[0], theta[1]], [theta[1], 3.0]])
+    method = stx.SLQ(1, num_steps=1, derivative=derivative)
+    return stx.logdet(stx.dense(a, stx.positive_definite), method=method, key=key)
+
+
+def curl(derivative, theta, h=1e-5):
+    """∂g₁/∂θ₂ − ∂g₂/∂θ₁ for g, the gradient of ½ ℓ̂², by central differences."""
+    g = jax.grad(lambda t: 0.5 * stx.compute(logdet(t, derivative)) ** 2)
+    e1, e2 = jnp.array([h, 0.0]), jnp.array([0.0, h])
+    return ((g(theta + e2) - g(theta - e2))[0] - (g(theta + e1) - g(theta - e1))[1]) / (2 * h)
+
+
+theta = jnp.array([0.3, 0.4])
+for derivative in ("logdet", "quadrature"):
+    (entry,) = stx.plan(logdet(theta, derivative)).derivative_semantics
+    print(f"{derivative}: {entry.kind}, |curl| = {abs(float(curl(derivative, theta))):.3f}")
+```
+
+```text
+logdet: target, |curl| = 0.331
+quadrature: approximation, |curl| = 0.000
+```
+
+Second derivatives need an exact first derivative. An output's kind is not `"exact"`
+when its own method, or a method or numerical rule selected below it, approximates, even
+if its own derivative rule is exact. A Hessian, a
+Hessian-vector product, `jax.hessian`, `jax.jvp` over `jax.grad`, a PyTorch double
+backward and `explain` or `cost` with `derivative="hvp"` or `"hessian"` raise
+`stx.Unsupported` naming the estimator of each differentiated output whose kind is not
+`"exact"`, before any second derivative rule runs. Another output of the same plan with
+an exact derivative keeps these second derivatives when the estimated output is not
+differentiated. PyTorch double backward is available only through a plan with a single
+scalar output, so in PyTorch such an exact sibling has no second derivative either;
+JAX's `jax.jvp` over `jax.grad` gives it one.
+
+`jax.grad` over `jax.jvp` and nested `jax.jvp` differentiate the plan's tangent, which
+does not show which outputs are used afterwards. A plan with several floating outputs
+refuses them with `second derivatives of a plan require a scalar mixed variation`, and
+names its estimators only when every floating output has a non-exact kind. For
+exact second derivatives of one output of such a plan, use `jax.jvp` over `jax.grad`.
 
 ### SLQ log determinants
 
@@ -445,12 +539,12 @@ sets `derivative="logdet"` and supplies the inner method.
 
 The inner method and the derivative mode are independent:
 
-| SLQ settings | Derivative | Inverse actions in the primal |
-|---|---|---|
-| Defaults | Finite fixed-key quadrature | Exact solves |
-| `inner_method=cg` | Finite fixed-key quadrature | CG solves |
-| `derivative="logdet"` | Exact Jacobi trace | Exact solves |
-| `derivative="logdet", inner_method=cg` | Jacobi trace estimated on the same probes | CG solves |
+| SLQ settings | Derivative | Kind | Inverse actions in the primal |
+|---|---|---|---|
+| Defaults | Finite fixed-key quadrature | `"approximation"` | Exact solves |
+| `inner_method=cg` | Finite fixed-key quadrature, with CG solves | `"surrogate"` | CG solves |
+| `derivative="logdet"` | Exact Jacobi trace | `"target"` | Exact solves |
+| `derivative="logdet", inner_method=cg` | Jacobi trace estimated on the same probes | `"surrogate"` | CG solves |
 
 When K has no inverse terms, `inner_method` does no work in the primal `logdet(K)`.
 For `logdet(inv(K))`, it evaluates the inverse actions used by Lanczos. In either derivative mode,

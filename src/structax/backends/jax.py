@@ -978,6 +978,7 @@ class JAX(Backend):
                 return transpose(*primals), values
 
             tangent.mixed = curvature_at if second is not None else None
+            tangent.refusal = getattr(second, "refusal", None)
             transpose.linearize_pullback = mixed if second is not None else linearize_pullback
             active = domain.pack(directions)
             avals = tuple(a for a in codomain.avals if a.dtype != jax.dtypes.float0)

@@ -521,6 +521,7 @@ def _projected(query, varied, vector, held, *, adjoint=False):
     specializes=matrix_function_tangent,
     producers=(apply_function_arnoldi,),
     proof="Structax.PhiDeriv.projected_frechet",
+    derivative_kind="surrogate",
 )
 def arnoldi_function_tangent(query, value, d, *, held):
     """Apply the Fréchet derivative of the held compression."""
@@ -534,6 +535,7 @@ def arnoldi_function_tangent(query, value, d, *, held):
     specializes=matrix_function_pullback,
     producers=(apply_function_arnoldi,),
     proof="Structax.PhiDeriv.projected_frechet",
+    derivative_kind="surrogate",
 )
 def arnoldi_function_pullback(query, value, cotangent, *, held):
     """Transpose the held compression in the real inner product."""

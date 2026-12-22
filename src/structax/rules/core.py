@@ -58,6 +58,14 @@ RuleKind = Literal[
     "tangent",
     "variation",
 ]
+# What a derivative or tangent rule differentiates, as a plain string so that it
+# round-trips unchanged. "exact" is the derivative of the returned map;
+# "approximation" the fixed-key derivative of a returned random estimate;
+# "target" the derivative of the mathematical quantity it estimates; and
+# "surrogate" that target only up to an inner tolerance or a sampled inner term.
+DerivativeKind = Literal["exact", "approximation", "target", "surrogate"]
+DERIVATIVE_KINDS: tuple[str, ...] = ("exact", "approximation", "target", "surrogate")
+DIFFERENTIALS = ("derivative", "tangent", "variation")
 Properties = Property | tuple[Property, ...]
 QueryTypes = type[Query] | tuple[type[Query], ...]
 Choices = Callable[[Operator], Iterable[tuple[tuple[str, Operator], Any]]]
@@ -175,6 +183,8 @@ class Rule:
     `squares_condition` marks a route whose forward error grows with κ² of the operand
     it reduces, such as normal equations or a Cholesky factor of AᴴA. The default
     planner still ranks it by cost. `Limits(stability="unsquared")` refuses it.
+    `derivative_kind` says what a derivative, tangent or variation computes, as
+    `derivative` explains.
     """
 
     kind: RuleKind
@@ -208,6 +218,7 @@ class Rule:
 
     gauge: str | None = None
     guarantee: str = "exact"
+    derivative_kind: DerivativeKind = "exact"
     squares_condition: bool = False
     pattern: Any = None
     shares: bool = False
@@ -230,6 +241,12 @@ class Rule:
             raise RuleDefinitionError("differentiates_forms must be a boolean")
         if type(self.squares_condition) is not bool:
             raise RuleDefinitionError("squares_condition must be a boolean")
+        if type(self.derivative_kind) is not str or self.derivative_kind not in DERIVATIVE_KINDS:
+            raise RuleDefinitionError(
+                "derivative_kind must be one of " + ", ".join(map(repr, DERIVATIVE_KINDS))
+            )
+        if self.derivative_kind != "exact" and self.kind not in DIFFERENTIALS:
+            raise RuleDefinitionError("only a differential rule declares a derivative_kind")
         if (
             isinstance(self.pattern, Pattern)
             and self.where is not None
@@ -616,6 +633,8 @@ def derivative(
     proof: str | None = None,
     theorem: str | None = None,
     reference: str | None = None,
+    method: type[Method] | None = None,
+    derivative_kind: DerivativeKind = "exact",
 ) -> Callable[[Callable], Rule]:
     """The cotangent of a `query`, for reverse mode.
 
@@ -637,6 +656,15 @@ def derivative(
     backend differentiates the factorization that gives them. That is right only for a
     quantity defined by the factor itself, which is the case of `sample` alone; an
     iteration is never differentiated either way.
+
+    `method` names the method class a rule selected by `where` serves, as producers
+    do through theirs. `derivative_kind` says what the rule computes: `"exact"`, the
+    derivative of the returned map; `"approximation"`, the derivative of a returned
+    random estimate with its key fixed; `"target"`, the derivative of the quantity it
+    estimates rather than of the estimate; or `"surrogate"`, that target only up to an
+    inner solver tolerance or a sampled inner term. A rule for a method without
+    `exact` must declare one of the last three. Plans resolve the kind of each output
+    from its selected method, so one rule can serve exact and estimated queries.
     """
     return _declare(
         "derivative",
@@ -649,15 +677,27 @@ def derivative(
         via=via,
         proof=theorem or proof,
         reference=reference,
+        method=method,
+        derivative_kind=derivative_kind,
     )
 
 
-def variation(query: QueryTypes, *, tangent_space="real", producers=(), theorem=None, where=None):
+def variation(
+    query: QueryTypes,
+    *,
+    tangent_space="real",
+    producers=(),
+    theorem=None,
+    where=None,
+    method: type[Method] | None = None,
+    derivative_kind: DerivativeKind = "exact",
+):
     """Define a real-linear map (primal query, answer, direction query) -> change.
 
     Its transpose is evaluated in the real Hilbert pairing. The direction has
     the original layout, including repeated slots. Discrete fields are fixed.
     Scope a rule to its producers when the result depends on a chosen gauge.
+    `method` and `derivative_kind` are as for `derivative`.
     """
     if tangent_space != "real":
         raise RuleDefinitionError("variation requires a real tangent space")
@@ -668,6 +708,8 @@ def variation(query: QueryTypes, *, tangent_space="real", producers=(), theorem=
         proof=theorem,
         where=where,
         structured_rhs=True,
+        method=method,
+        derivative_kind=derivative_kind,
     )
 
 
@@ -682,6 +724,8 @@ def tangent(
     proof: str | None = None,
     theorem: str | None = None,
     reference: str | None = None,
+    method: type[Method] | None = None,
+    derivative_kind: DerivativeKind = "exact",
 ) -> Callable[[Callable], Rule]:
     """The tangent of a `query`, for forward mode: the reverse of `derivative`.
 
@@ -694,6 +738,7 @@ def tangent(
     factors held, or by the query's method. A tangent body that names a `held` parameter
     receives the same immutable named mapping as a derivative body. With `via`,
     `delegate(value, d)` runs the indicated child query's tangent with its retained values.
+    `method` and `derivative_kind` are as for `derivative`.
     """
     return _declare(
         "tangent",
@@ -705,6 +750,35 @@ def tangent(
         via=via,
         proof=theorem or proof,
         reference=reference,
+        method=method,
+        derivative_kind=derivative_kind,
+    )
+
+
+def approximate_methods_of(rule: Rule) -> tuple[type[Method], ...]:
+    """The method classes without `exact` that a rule or one of its producers serves."""
+    declared = (rule.method, *(producer.method for producer in rule.producers))
+    return tuple(
+        dict.fromkeys(
+            m
+            for m in declared
+            if isinstance(m, type) and issubclass(m, Method) and m is not Method and not m.exact
+        )
+    )
+
+
+def unclassified_differentials(rules: Iterable[Rule]) -> tuple[Rule, ...]:
+    """Differential rules for an approximate method that still claim an exact derivative.
+
+    Plans fail closed on such a rule and report its outputs as `"surrogate"`. The
+    installed rules must have none.
+    """
+    return tuple(
+        rule
+        for rule in rules
+        if rule.kind in DIFFERENTIALS
+        and rule.derivative_kind == "exact"
+        and approximate_methods_of(rule)
     )
 
 

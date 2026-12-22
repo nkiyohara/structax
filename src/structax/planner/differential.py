@@ -178,7 +178,14 @@ class Held:
         parameters = signature(rule.body).parameters
         extra = {}
         if direction is not None:
-            if "direction" not in parameters or rule.via or query.method is not None:
+            if query.method is not None:
+                # Plans refuse a non-exact estimator before reaching a rule. An exact
+                # named method has no mixed variation of its own either.
+                raise Unsupported(
+                    f"second derivatives of a plan are unsupported for {rule.name} with "
+                    f"{query.method.describe()}: a named method has no mixed variation"
+                )
+            if "direction" not in parameters or rule.via:
                 raise Unsupported(
                     f"second derivatives of a plan require a mixed variation for {rule.name}"
                 )

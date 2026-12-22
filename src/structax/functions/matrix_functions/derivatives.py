@@ -332,6 +332,7 @@ def _lanczos_linearization(query, varied, vector, held):
     producers=(apply_function_lanczos,),
     proof="Structax.PhiDeriv.projected_frechet",
     reference=FRECHET,
+    derivative_kind="surrogate",
 )
 def lanczos_function_tangent(query, value, d, *, held):
     """Differentiate the analytic action on the held Krylov subspace."""
@@ -346,6 +347,7 @@ def lanczos_function_tangent(query, value, d, *, held):
     producers=(apply_function_lanczos,),
     proof="Structax.PhiDeriv.projected_frechet",
     reference=FRECHET,
+    derivative_kind="surrogate",
 )
 def lanczos_function_pullback(query, value, cotangent, *, held):
     """Transpose the held-subspace Fréchet action in the real Hilbert pairing."""

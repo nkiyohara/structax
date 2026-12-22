@@ -40,6 +40,7 @@ from .goals import (
     uses_auto_method,
 )
 from .internal_queries import JointQuery
+from .semantics import derivative_semantics
 from .structure import InputSlot
 
 
@@ -614,6 +615,18 @@ def derivative_tree(assembled, program, rules_used, names):
     return lines
 
 
+def derivative_lines(assembled, names=None):
+    """What the first derivative of each output computes, when it is not exact."""
+    semantics = derivative_semantics(assembled)
+    if all(s.exact for s in semantics):
+        return []
+    lines = ["Derivatives"]
+    for (_, _, _, label), entry in zip(questions(assembled.graph, names), semantics, strict=True):
+        lines.append(f"{label}  {entry.kind}")
+        lines.extend(f"  {line}" for line in entry.describe().splitlines())
+    return lines
+
+
 def solve_tolerances(assembled: Assembled) -> tuple[float | None, ...]:
     """Direct root cutoffs use the original coefficient and public output dtype."""
     graph = assembled.graph
@@ -660,8 +673,10 @@ def explain(
     cancellations=(),
     extra_relied_on=(),
     summarize=True,
+    derivatives=True,
 ) -> str:
-    """The chosen rules as a tree, with shared steps, followed by their statements and sources."""
+    """The chosen rules as a tree, with shared steps, followed by their statements and
+    sources, and what the derivative of each output computes when it is not exact."""
     graph, choice = assembled.graph, assembled.choice
     places = locations(graph)
     forms = _FormPaths(assembled, places, names)
@@ -782,6 +797,8 @@ def explain(
             entries.append(entry)
         if entries:
             lines.append(f"{label}  " + ", ".join(entries))
+    if derivatives:
+        lines.extend(derivative_lines(assembled, names))
     if graph.limits.cost_model is not None:
         from .extract import choice_score
 

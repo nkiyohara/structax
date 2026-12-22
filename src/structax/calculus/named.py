@@ -16,6 +16,7 @@ from ..methods import (
     HutchPP,
     XDiag,
     XTrace,
+    complete_sweep,
 )
 from ..operators import Operator, Product, Sum, coefficient
 from ..properties import hermitian
@@ -151,9 +152,7 @@ XTRACE_REFERENCE = "E. N. Epperly, J. A. Tropp and R. J. Webber, SIMAX 45(1), 1â
 
 def complete_sketch(a, method):
     """A sketch as wide as the domain can visit every coordinate deterministically."""
-    n = int(a.shape[1])
-    limits = current().limits
-    return method.num_probes // 2 >= n and (not n or limits is None or limits.max_column_loops != 0)
+    return complete_sweep(method, int(a.shape[1]), current().limits)
 
 
 def on_coordinates(a, evaluate):

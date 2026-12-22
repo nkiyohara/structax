@@ -1,5 +1,7 @@
 """Second variations of real scalar objectives at the public query boundary."""
 
+import re
+
 import jax
 import jax.numpy as jnp
 import numpy as np
@@ -548,3 +550,172 @@ def test_shared_gram_two_small_pivots(pivot, compiled):
         np.testing.assert_allclose(hvp, h @ v, rtol=1e-12, atol=1e-13)
         np.testing.assert_allclose(forward, h, rtol=1e-12, atol=1e-13)
         np.testing.assert_allclose(reverse, h, rtol=1e-12, atol=1e-13)
+
+
+STOCHASTIC = {
+    "slq logdet": (lambda: stx.SLQ(4, derivative="logdet"), "logdet", "target"),
+    "slq quadrature": (lambda: stx.SLQ(4), "logdet", "approximation"),
+    "hutchinson trace": (lambda: stx.Hutchinson(4), "trace", "approximation"),
+    "hutchinson diagonal": (lambda: stx.Hutchinson(4), "diagonal", "approximation"),
+    "hutchpp": (lambda: stx.HutchPP(6), "trace", "target"),
+    "xtrace": (lambda: stx.XTrace(4), "trace", "target"),
+    "xdiag": (lambda: stx.XDiag(4), "diagonal", "target"),
+    "slq with cg": (
+        lambda: stx.SLQ(4, derivative="logdet", inner_method=stx.CG()),
+        "logdet",
+        "surrogate",
+    ),
+}
+SECOND = {
+    "forward over reverse": lambda f, x, v: _hvp(f, x, v),
+    "reverse over forward": lambda f, x, v: jax.grad(lambda y: jax.jvp(f, (y,), (v,))[1])(x),
+    "forward over forward": lambda f, x, v: jax.jvp(
+        lambda y: jax.jvp(f, (y,), (v,))[1], (x,), (v,)
+    )[1],
+    "hessian": lambda f, x, v: jax.hessian(f)(x),
+    "jit forward over reverse": lambda f, x, v: jax.jit(_hvp, static_argnums=0)(f, x, v),
+    "vmap forward over reverse": lambda f, x, v: jax.vmap(lambda y: _hvp(f, y, v))(
+        jnp.stack((x, 2 * x))
+    ),
+}
+ESTIMATED = jnp.array([[3.0, 0.2, 0.1], [0.2, 4.0, 0.3], [0.1, 0.3, 2.0]])
+
+
+def _estimate(name, matrix):
+    method, quantity, _ = STOCHASTIC[name]
+    a = stx.dense(matrix, PD)
+    return getattr(stx, quantity)(a, method=method(), key=jax.random.key(7))
+
+
+def _refusal(name):
+    method, _, kind = STOCHASTIC[name]
+    return (
+        rf"second derivatives of .*are unsupported: its first derivative is '{kind}'"
+        rf".*{re.escape(method().describe())}"
+    )
+
+
+@pytest.mark.parametrize("transform", SECOND)
+@pytest.mark.parametrize("name", STOCHASTIC)
+def test_stochastic_estimators_refuse_second_derivatives(name, transform):
+    def f(x):
+        return jnp.sum(stx.compute(_estimate(name, ESTIMATED + jnp.diag(x))))
+
+    x = jnp.zeros(3)
+    first = jax.grad(f)(x)
+    assert jnp.all(jnp.isfinite(first))
+    with pytest.raises(stx.Unsupported, match=_refusal(name)):
+        SECOND[transform](f, x, jnp.cos(x))
+
+
+@pytest.mark.parametrize("derivative", ["hvp", "hessian"])
+@pytest.mark.parametrize("name", STOCHASTIC)
+def test_estimator_hessian_reports_are_refused(name, derivative):
+    plan = stx.plan(_estimate(name, ESTIMATED))
+    assert not plan.derivative_semantics[0].exact
+    assert "first derivatives only" in plan.explain()
+    for report in (plan.explain, plan.cost):
+        with pytest.raises(stx.Unsupported, match=_refusal(name)):
+            report(derivative=derivative)
+    with pytest.raises(stx.Unsupported, match=_refusal(name)):
+        stx.explain(_estimate(name, ESTIMATED), derivative=derivative)
+
+
+def test_auto_selecting_slq_refuses_second_derivatives():
+    left, middle, right = (
+        jnp.array([[2.0, 0.3], [0.3, 4.0]]),
+        jnp.array([[3.0, 0.5], [0.5, 2.0]]),
+        jnp.array([[3.0, -0.9], [-0.9, 2.0]]),
+    )
+    no_form = stx.Limits(max_dense_entries=0)
+
+    def query(x):
+        a, b, c = (stx.dense(m, PD) for m in (x, middle, right))
+        operator = stx.kron(a, b) + stx.kron(b, c) + stx.kron(c, a)
+        return stx.logdet(operator, method=stx.Auto(num_probes=8), key=jax.random.key(3))
+
+    def f(x):
+        return stx.compute(query(x), limits=no_form)
+
+    assert stx.plan(query(left), limits=no_form).methods == (stx.SLQ,)
+    assert jnp.all(jnp.isfinite(jax.grad(f)(left)))
+    pattern = r"logdet\(K, method=stx.Auto\(num_probes=8\)\).*'surrogate'.*stx.SLQ\(num_probes=8"
+    for transform in ("forward over reverse", "reverse over forward", "hessian"):
+        with pytest.raises(stx.Unsupported, match=pattern):
+            SECOND[transform](f, left, jnp.eye(2))
+
+
+def test_an_exact_sibling_keeps_second_derivatives_beside_an_unseeded_estimator():
+    b = jnp.array([1.0, -2.0, 0.5])
+    key = jax.random.key(7)
+
+    def joint(m):
+        a = stx.dense(m, PD)
+        method = stx.SLQ(4, derivative="logdet")
+        return stx.compute((stx.solve(a, b), stx.logdet(a, method=method, key=key)))
+
+    def exact(m):
+        x, _ = joint(m)
+        return jnp.sum(x**2)
+
+    def estimated(m):
+        _, value = joint(m)
+        return value
+
+    direction = jnp.cos(ESTIMATED)
+    plan = stx.plan(
+        (
+            stx.solve(stx.dense(ESTIMATED, PD), b),
+            stx.logdet(stx.dense(ESTIMATED, PD), method=stx.SLQ(4, derivative="logdet"), key=key),
+        )
+    )
+    assert [entry.kind for entry in plan.derivative_semantics] == ["exact", "target"]
+    expected = _hvp(lambda m: jnp.sum(jnp.linalg.solve(m, b) ** 2), ESTIMATED, direction)
+    for run in (_hvp, jax.jit(_hvp, static_argnums=0)):
+        np.testing.assert_allclose(run(exact, ESTIMATED, direction), expected, rtol=1e-10)
+    np.testing.assert_allclose(jax.grad(estimated)(ESTIMATED), jnp.linalg.inv(ESTIMATED).T)
+    for run in (_hvp, jax.jit(_hvp, static_argnums=0)):
+        with pytest.raises(stx.Unsupported, match=r"logdet\(K, method=stx.SLQ.*'target'"):
+            run(estimated, ESTIMATED, direction)
+        with pytest.raises(stx.Unsupported, match=r"logdet\(K, method=stx.SLQ.*'target'"):
+            run(lambda m: exact(m) + estimated(m), ESTIMATED, direction)
+
+
+def test_fused_and_factored_estimators_refuse_second_derivatives():
+    rhs = jnp.ones(3)
+    key = jax.random.key(7)
+    no_form = stx.Limits(max_dense_entries=0)
+
+    def fused(m):
+        a = stx.dense(m, PD)
+        x, value = stx.compute(
+            (stx.solve(a, rhs, method=stx.CG()), stx.logdet(a, method=stx.SLQ(3), key=key)),
+            limits=no_form,
+        )
+        return value
+
+    assert jnp.all(jnp.isfinite(jax.grad(fused)(ESTIMATED)))
+    with pytest.raises(stx.Unsupported, match=r"'approximation'.*stx.SLQ\(num_probes=3\)"):
+        _hvp(fused, ESTIMATED, jnp.eye(3))
+
+    def factored(m):
+        f = stx.factor(stx.dense(m, PD), for_queries=(stx.solve, stx.logdet))
+        return stx.compute(stx.trace(f, method=stx.HutchPP(6), key=key))
+
+    assert jnp.all(jnp.isfinite(jax.grad(factored)(ESTIMATED)))
+    with pytest.raises(stx.Unsupported, match=r"'target'.*stx.HutchPP\(num_probes=6\)"):
+        _hvp(factored, ESTIMATED, jnp.eye(3))
+
+
+@pytest.mark.torch
+@pytest.mark.parametrize("name", ["slq logdet", "slq quadrature", "hutchpp"])
+def test_torch_double_backward_through_an_estimator_is_refused(name):
+    torch = pytest.importorskip("torch")
+    method, quantity, _ = STOCHASTIC[name]
+    with stx.use_backend("torch"):
+        x = torch.tensor(np.asarray(ESTIMATED), requires_grad=True)
+        query = getattr(stx, quantity)(stx.dense(x, PD), method=method(), key=torch.tensor(7))
+        (g,) = torch.autograd.grad(stx.compute(query), x, create_graph=True)
+        assert torch.isfinite(g).all()
+        with pytest.raises(stx.Unsupported, match=_refusal(name)):
+            torch.autograd.grad(g.sum(), x)

@@ -860,11 +860,12 @@ class _FirstDerivative(torch.autograd.Function):
 
     @staticmethod
     def setup_context(ctx, inputs, output):
-        pass
+        ctx.refusal = getattr(inputs[0], "refusal", None)
 
     @staticmethod
     def backward(ctx, *bars):
-        raise Unsupported("second derivatives of a Structax plan are not supported")
+        refusal = ctx.refusal() if ctx.refusal is not None else None
+        raise refusal or Unsupported("second derivatives of a Structax plan are not supported")
 
     jvp = backward
 
@@ -960,7 +961,12 @@ class _Implicit(torch.autograd.Function):
             and all(bar is None for bar in bars[1:])
         ):
             return None, None, None, *_ScalarPullback.apply(ctx.second, ctx.tangent, *args)
-        return None, None, None, *_FirstDerivative.apply(_pullback, *args)
+        pullback = _pullback
+        if (refusal := getattr(getattr(ctx, "second", None), "refusal", None)) is not None:
+            # A plan names the estimator of each output these cotangents differentiate.
+            pullback = partial(_pullback)
+            pullback.refusal = partial(refusal, cotangent=tree_unflatten(list(bars), ctx.outputs))
+        return None, None, None, *_FirstDerivative.apply(pullback, *args)
 
 
 def _compiled_tangent(value, jvp, inputs, flat):
