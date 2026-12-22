@@ -584,17 +584,23 @@ def pair_shifts(first, second, bound, real, growth=0, margin=0):
     be lowered by what it was raised, which leaves it as it was, or until its smallest
     nonzero part is `margin` bits above the least normal number. That allowance is taken
     first from the factor with more of it, until both have the same, and the rest is split
-    between them, never past it. So a part that is a normal number stays one, and the
-    products are lowered at least as far as they were raised, so an action overflows only
-    where it would unscaled. The bound can be far above the largest sum, so lowering past
-    the allowance could flush a normal part where nothing overflows."""
-    maxexp = np.finfo(real).maxexp
+    between them, never past it. Nor is the pair lowered further than the product of their
+    smallest nonzero parts, at least 2 to the sum of their exponents, allows by the same
+    rule. So a part that is a normal number stays one, and so does a product of two parts,
+    and the products are lowered at least as far as they were raised, so an action
+    overflows only where it would unscaled. The bound can be far above the largest sum, so
+    lowering past the allowance could flush a normal part where nothing overflows."""
+    finfo = np.finfo(real)
     (first_top, first_room), (second_top, second_room) = first, second
     first_raise, second_raise = kernels.maximum(-first_top, 0), kernels.maximum(-second_top, 0)
-    excess = kernels.maximum(bound + growth + first_raise + second_raise - maxexp, 0)
+    excess = kernels.maximum(bound + growth + first_raise + second_raise - finfo.maxexp, 0)
+    # The rooms are exponents above the least normal one, so the product of the smallest
+    # parts has the sum of the rooms less |minexp| above it.
+    product_room = kernels.maximum(first_room + second_room + finfo.minexp - margin, 0)
+    product_room = first_raise + second_raise + product_room
     first_room = kernels.maximum(first_raise, first_room + first_raise - margin)
     second_room = kernels.maximum(second_raise, second_room + second_raise - margin)
-    excess = _least(excess, first_room + second_room)
+    excess = _least(excess, _least(first_room + second_room, product_room))
     gap = first_room - second_room
     first_lower = _least(excess, kernels.maximum(gap, 0))
     second_lower = _least(excess, kernels.maximum(-gap, 0))

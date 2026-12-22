@@ -181,15 +181,15 @@ def differentiated(f, argnums, mode, column, row, b, w):
     return tuple(g[0] for g in found)
 
 
-def each_lag(kind, definite, scale, dtype, b, w, turn="plain", mode="eager"):
+def each_lag(kind, definite, scale, dtype, b, w, turn="plain", mode="eager", real=False):
     """The gradients for T = t I, each entry compared with its own size. The order of T is
-    the length of b.
+    the length of b, and its entries, b and w are complex unless `real`.
 
     With T a multiple of the identity, each lag of the gradient is a short sum without
     cancellation, so an entry that is lost, or scaled by the wrong power, fails on its own.
     The reference is the dense complex128 gradient at the same scale."""
-    stored = np.dtype(np.result_type(dtype, 1j))
-    column = np.zeros(len(b), complex)
+    stored = np.dtype(dtype if real else np.result_type(dtype, 1j))
+    column = np.zeros(len(b), stored)
     column[0] = scale
     arrays = [column, None if definite else column.copy(), np.asarray(b), np.asarray(w)]
     actual = [None if a is None else jnp.asarray(a.astype(stored)) for a in arrays]
@@ -201,6 +201,9 @@ def each_lag(kind, definite, scale, dtype, b, w, turn="plain", mode="eager"):
     checked = 0
     for i, (g, e) in enumerate(zip(found, expected, strict=True)):
         g, e = np.array(g, complex).ravel(), np.array(e, complex).ravel()
+        if real:
+            # The gradient by a real entry is the real part of the complex one.
+            e = e.real + 0j
         if definite and i == 0:
             # The promise makes the diagonal real, so only that part is defined.
             g[0], e[0] = g[0].real, e[0].real
@@ -660,6 +663,21 @@ ROOM = {
         unit(16, (2 - B**-17) * B**63 + 1j * B**-120, 32),
         unit(0, (2 - B**-17) * B**63 - 1j * B**-120, 32),
     ),
+    **{
+        f"products at the least normal number for t = {t:g}": (
+            "solve",
+            t,
+            t * np.array([B**-63, B**63, B**63, B**-63]),
+            t * np.array([B**-63, B**63, B**63, B**-63]),
+        )
+        for t in (1.0, 1e18)
+    },
+    "quadratic products at the least normal number": (
+        "quadratic",
+        1.0,
+        np.array([B**-63, B**63, B**63, B**-63]),
+        Q(1.0),
+    ),
     "a lag near the largest number by stencil": (
         "solve",
         1.0,
@@ -726,3 +744,35 @@ def test_dense_columns_past_the_largest_number_are_lowered(n, definite):
 @pytest.mark.parametrize("n", (16, 32))
 def test_torch_dense_columns_past_the_largest_number_are_lowered(n):
     torch_each_lag("solve", True, 1e-18, "f4", np.ones(n), np.ones(n))
+
+
+# Each part of [2⁻ᵉ, 2ᵉ, 2ᵉ, 2⁻ᵉ] has room, but the product of its smallest parts is the least
+# normal number, 2⁻¹²⁶ in float32 and 2⁻¹⁰²² in float64, and feeds the lag of order 3.
+PRODUCTS = {
+    "solve at t = 1": ("solve", 1.0),
+    "solve at t = 1e18": ("solve", 1e18),
+    "quadratic": ("quadratic", 1.0),
+}
+
+
+@pytest.mark.parametrize("mode", ("eager", "jit", "vmap"))
+@pytest.mark.parametrize("turn", ("plain", "factored"))
+@pytest.mark.parametrize("dtype,real", (("f4", True), ("f8", False), ("f8", True)))
+@pytest.mark.parametrize("case", PRODUCTS)
+def test_products_at_the_least_normal_number(case, dtype, real, turn, mode):
+    """With complex float32 in `ROOM`. The pair is not lowered past the room of that
+    product, though the 1-norm bound of the pair passes the largest number."""
+    kind, scale = PRODUCTS[case]
+    e = 63 if dtype == "f4" else 511
+    u = np.array([B**-e, B**e, B**e, B**-e])
+    b, w = (scale * u, scale * u) if kind == "solve" else (u, Q(1.0))
+    each_lag(kind, True, scale, dtype, b, w, turn=turn, mode=mode, real=real)
+
+
+@pytest.mark.torch
+@pytest.mark.parametrize("case", PRODUCTS)
+def test_torch_products_at_the_least_normal_number_in_double_precision(case):
+    kind, scale = PRODUCTS[case]
+    u = np.array([B**-511, B**511, B**511, B**-511])
+    b, w = (scale * u, scale * u) if kind == "solve" else (u, Q(1.0))
+    torch_each_lag(kind, True, scale, "f8", b, w)
