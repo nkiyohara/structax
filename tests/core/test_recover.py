@@ -302,3 +302,117 @@ def test_invalid_status_cannot_be_hidden_by_an_ok_lane():
     assert worst_status(Filter(np.ones(2), np.array([-1, 0]))) == stx.Status.VIOLATED
     result = stx.recover(Filter(np.array(2), 99), Filter(np.array(3), stx.Status.OK))
     assert result.estimate == 3 and result.status == 0
+
+
+@pytest.mark.parametrize("name", ["jax", "torch"])
+def test_python_status_on_device(name):
+    xp = jnp if name == "jax" else pytest.importorskip("torch")
+    trial = answer(xp.asarray(3.0), stx.Status.VIOLATED)
+    old = answer(xp.asarray(2.0), stx.Status.OK)
+    saved = stx.recover(trial, old)
+    assert saved.value == 2 and saved.status == 0
+    assert type(saved.value) is type(old.value)
+    pair = stx.recover((trial, trial.value), (old, old.value))
+    assert pair[1] == 2
+    with pytest.raises(TypeError, match="backend"):
+        stx.recover(trial, answer(np.array(2.0), stx.Status.OK))
+
+
+def test_recover_numpy_input_factor_with_native_storage():
+    def factor(x):
+        return stx.factor(stx.dense(x * np.eye(2), stx.positive_definite))
+
+    old = factor(2.0)
+    trial = factor(-1.0)
+    assert trial.status != 0
+    saved = stx.recover(trial, old)
+    assert saved.status == 0
+    for actual, expected in zip(jax.tree.leaves(saved), jax.tree.leaves(old), strict=True):
+        assert type(actual) is type(expected)
+        np.testing.assert_equal(np.asarray(actual), np.asarray(expected))
+
+
+@pytest.mark.torch
+def test_dual_registry_factor_scan():
+    pytest.importorskip("torch")
+    from structax.backends import by_name
+
+    by_name("torch")
+
+    def factor(x):
+        return stx.factor(stx.dense(x * jnp.eye(2), stx.positive_definite))
+
+    def step(previous, x):
+        saved = stx.recover(factor(x), previous)
+        assert isinstance(saved.tree_layout.tree, jax.tree_util.PyTreeDef)
+        return saved, stx.compute(stx.solve(saved, jnp.ones(2)))
+
+    initial = factor(1.0)
+    last, history = jax.lax.scan(step, initial, jnp.array([2.0, -1.0, 4.0]))
+    assert jax.tree.structure(last) == jax.tree.structure(initial)
+    np.testing.assert_allclose(history, [[0.5, 0.5], [0.5, 0.5], [0.25, 0.25]])
+
+
+@pytest.mark.parametrize("kind", ["gaussian", "computed"])
+def test_reject_nested_computed_status(kind, monkeypatch):
+    from structax.distributions import Gaussian
+
+    def forbidden(self):
+        pytest.fail("evaluated a computed status")
+
+    @dataclass
+    class Computed:
+        value: object
+        status = property(forbidden)
+
+    if kind == "gaussian":
+        monkeypatch.setattr(Gaussian, "status", property(forbidden))
+        obj = Gaussian.from_covariance(stx.diag(np.ones(2), stx.positive_definite), np.zeros(2))
+    else:
+        obj = Computed(np.ones(2))
+    carry = (answer(np.array(1.0), np.array(0)), obj)
+    with pytest.raises(TypeError, match="computed"):
+        stx.recover(carry, carry)
+
+
+def test_opaque_gaussian_exposes_stored_checks_to_worst_status(monkeypatch):
+    from structax.distributions import Gaussian
+
+    def forbidden(self):
+        pytest.fail("evaluated Gaussian.status")
+
+    monkeypatch.setattr(Gaussian, "status", property(forbidden))
+    matrix = jnp.array([[1.0, 2.0], [2.0, 1.0]])
+    failed = stx.factor(stx.dense(matrix, stx.positive_definite))
+    assert failed.status == stx.Status.VIOLATED
+    gaussian = Gaussian.from_covariance(failed, mean=jnp.ones(2))
+    assert worst_status(gaussian) == stx.Status.VIOLATED
+    assert worst_status({"g": gaussian}) == stx.Status.VIOLATED
+
+
+def test_foreign_text_status_is_ignored_only_by_worst_status():
+    @dataclass
+    class Message:
+        status: str = "ok"
+
+    for record in (Message(), Filter(np.array(1), "ok")):
+        assert worst_status(record) == stx.Status.OK
+        assert worst_status((record, Filter(np.array(1), np.array(2)))) == stx.Status.UNRESOLVED
+        with pytest.raises(TypeError, match="integer"):
+            stx.recover(record, record)
+
+    with pytest.raises(TypeError, match="integer"):
+        worst_status(Carry(np.array(1), "ok"))
+
+
+def test_traced_check_combines_with_python_status():
+    @jax.jit
+    def recover(code):
+        trial = (answer(jnp.array(1.0), stx.Status.OK), Filter(jnp.array(2.0), code))
+        old = (answer(jnp.array(3.0), stx.Status.UNRESOLVED), Filter(jnp.array(4.0), jnp.int32(0)))
+        return stx.recover(trial, old)
+
+    saved, state = recover(jnp.int32(1))
+    assert saved.value == 3 and saved.status == 2 and state.estimate == 4
+    saved, state = recover(jnp.int32(0))
+    assert saved.value == 1 and saved.status == 0 and state.estimate == 2

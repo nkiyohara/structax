@@ -242,7 +242,8 @@ def test_worst_status_includes_stored_checks_and_respects_opaque_boundaries():
         assert worst_status(failed) == failed.status != stx.Status.OK
         assert worst_status(result(Estimate(np.array(2)))) == stx.Status.UNRESOLVED
         assert worst_status((guarded, Step(np.array([0, 3])))) == stx.Status.VIOLATED
-        assert worst_status(Opaque(failed)) == worst_status({}) == stx.Status.OK
+        assert worst_status(Opaque(failed)) == failed.status
+        assert worst_status({}) == stx.Status.OK
 
 
 def test_foreign_computed_descriptor_is_not_a_check():

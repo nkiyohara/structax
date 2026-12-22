@@ -16,6 +16,7 @@ import numpy as np
 from array_api_compat import is_jax_array
 
 from ..errors import Unsupported as Unsupported
+from ..fields import PyTreeNode, array_leaves
 from ..result import Diagnostics, Result, ResultRuntime, install_result_runtime
 from . import jax_registration
 from .base import Backend, CachedFactors, array_namespace, is_torch_array, working_dtype
@@ -384,18 +385,25 @@ def _result_flatten(node):
     def child(value):
         return value is not node
 
-    if modules.get("torch") is not None:
-        from torch.utils._pytree import tree_flatten
-
-        leaves, spec = tree_flatten(node, is_leaf=child)
-        if not (len(leaves) == 1 and leaves[0] is node):
-            return leaves, spec
+    registries = []
     if prng_key is not None:
         from jax import tree_util
 
-        leaves, spec = tree_util.tree_flatten(node, is_leaf=child)
-        if not (len(leaves) == 1 and leaves[0] is node):
-            return leaves, spec
+        registries.append(tree_util.tree_flatten)
+    if modules.get("torch") is not None:
+        from torch.utils._pytree import tree_flatten, tree_leaves
+
+        # Probe Structax storage directly. Flattening a shared handle with
+        # the wrong registry would translate its layout before selection.
+        leaves = array_leaves(node) if isinstance(node, PyTreeNode) else tree_leaves(node)
+        if any(is_torch_array(x) for x in leaves):
+            registries.insert(0, tree_flatten)
+        else:
+            registries.append(tree_flatten)
+    for flatten in registries:
+        children, spec = flatten(node, is_leaf=child)
+        if not (len(children) == 1 and children[0] is node):
+            return children, spec
     return None
 
 
