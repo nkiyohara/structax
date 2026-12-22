@@ -179,27 +179,81 @@ def _variance(r):
     return k.sum(k.abs(inverse) ** 2, axis=1)
 
 
+def _guard_band_weights(factor, rhs, weight, keep):
+    """A missing wide row is valid only at zero weight, with no weight derivative."""
+
+    def tangent(inputs, directions, outputs):
+        df, dh, dw, _ = directions
+        if dw is None:
+            return df, dh
+        valid = k.all(inputs[3] | (dw == 0))
+        # Even a structurally zero tangent is invalid in a forbidden direction.
+        return tuple(
+            k.where(
+                valid,
+                dx if dx is not None else k.zeros(x.shape, dtype=x.dtype, like=x),
+                float("nan"),
+            )
+            for x, dx in zip(outputs, (df, dh), strict=True)
+        )
+
+    def pullback(inputs, outputs, seeds):
+        _, _, w, allowed = inputs
+        # A rejected candidate sends zero seeds through both outputs. In that
+        # case even its unavailable weight derivatives must leave recovery alone.
+        used = k.zeros((), dtype="bool", like=w)
+        for seed in seeds:
+            if seed is not None:
+                used = used | ~k.all(seed == 0)
+        zero = k.zeros(w.shape, dtype=w.dtype, like=w)
+        return *seeds, k.where(used & ~allowed, float("nan"), zero), None
+
+    guard = backend_of(factor).implicit(
+        lambda f, h, w, allowed: (f, h),
+        jvp=tangent,
+        vjp=pullback,
+        second=lambda *_: (None,) * 4,
+    )
+    return guard(factor, rhs, weight, keep)
+
+
 def _zero_weight_rows(r, z, design, observed, weight):
-    """Supply the missing differential of the rows omitted by sqrt whitening."""
+    """Restore the differential of the rows omitted by square-root whitening."""
 
     def value(r, z, h, y, w):
-        # Autograd saves both inputs and outputs and requires distinct tensors.
+        # All weights reaching this rule are zero. Autograd needs distinct outputs.
         return r * 1, z * 1
 
     def tangent(inputs, directions, outputs):
         r, z, h, y, w = inputs
-        dr, dz, _, _, dw = directions
-        # For V = H R⁻¹, differentiating Rᴴ R and Rᴴ z gives
-        # U + Uᴴ = Vᴴ dW V and dz = Vᴴ dW y - Uᴴ z, where U = dR R⁻¹
-        # is upper triangular with real diagonal. QR handles all positive rows.
-        omitted = k.where((w == 0)[:, None], h, 0)
-        vh = k.solve_triangular(r, _adjoint(omitted), lower=False, orientation="adjoint")
-        weighted = vh * dw[None, :]
-        change = weighted @ _adjoint(vh)
-        u = k.triu(change, k=1) + 0.5 * k.diag(k.real(k.diagonal(change)))
-        return dr + u @ r, dz + weighted @ y - _adjoint(u) @ z
+        dr, dz, dh, dy, dw = directions
+        upper, projected = outputs
 
-    return backend_of(r).apply_jvp(value, tangent, r, z, design, observed, weight)
+        # For A = [r; h], B = [z; y], W = diag(1, w), the outputs R, Z
+        # satisfy Rᴴ R = Aᴴ W A and Rᴴ Z = Aᴴ W B. Use the same output R
+        # for every row so mixed derivatives include changes in earlier steps.
+        a, da = k.concatenate((r, h)), k.concatenate((dr, dh))
+        b, db = k.concatenate((z, y)), k.concatenate((dz, dy))
+        weights = k.concatenate((k.ones((r.shape[0],), dtype=w.dtype, like=w), w))
+        changes = k.concatenate((k.zeros((r.shape[0],), dtype=w.dtype, like=w), dw))
+        # V = A R⁻¹, D = dA R⁻¹. U = dR R⁻¹ is upper triangular with
+        # real diagonal, hence determined by U + Uᴴ = R⁻ᴴ d(Aᴴ W A) R⁻¹.
+        vh = k.solve_triangular(upper, _adjoint(a), lower=False, orientation="adjoint")
+        direction_h = k.solve_triangular(upper, _adjoint(da), lower=False, orientation="adjoint")
+        weighted = vh * weights[None, :]
+        cross = weighted @ _adjoint(direction_h)
+        change = cross + _adjoint(cross) + (vh * changes[None, :]) @ _adjoint(vh)
+        u = k.triu(change, k=1) + 0.5 * k.diag(k.real(k.diagonal(change)))
+        linear = (direction_h * weights[None, :] + vh * changes[None, :]) @ b + weighted @ db
+        return u @ upper, linear - _adjoint(u) @ projected
+
+    def restore():
+        omitted = k.where(weight == 0, weight, 0)
+        return backend_of(r).apply_jvp(value, tangent, r, z, design, observed, omitted)
+
+    # The branch also preserves the custom rule under scan linearization on
+    # JAX 0.10.2. Positive rows already contributed through QR.
+    return k.branch(k.all(weight > 0), lambda: (r, z), restore)
 
 
 def _srif(r, z, design, observed, status):
@@ -449,22 +503,25 @@ class OnlineGaussian(PyTreeNode):
         status = _finite(status, gram)
         fits = k.all(~outside | (gram == 0) | ~k.isfinite(gram))
         status = k.maximum(status, k.where(fits, 0, int(Status.VIOLATED)))
-        linear = k.scatter_add(weighted @ y, indices, n=n)
         # Keep zero-weight columns for the signed update's weight derivative.
         # Only a missing row outside the envelope must be removed entirely.
         first = -k.max(k.where(design != 0, -indices[None, :], -n), axis=1)
         last = k.max(k.where(design != 0, indices[None, :], -1), axis=1)
         keep = (weight > 0) | (last - first <= width)
         columns = k.where(keep[None, :] & (status == 0), _adjoint(design), 0)
+        linear = k.scatter_add((columns * weight[None, :]) @ y, indices, n=n)
         u = k.scatter_add(columns, indices, n=n)
         factor, code = cholesky_update(factor, u, weight, bandwidth=width)
-        return factor, rhs + linear, k.maximum(status, code)
+        factor, rhs = _guard_band_weights(factor, rhs + linear, weight, keep)
+        return factor, rhs, k.maximum(status, code)
 
     def condition(self, H: Operator, y, *, noise=None, noise_precision=None) -> OnlineGaussian:
         """Assimilate y = H x + ε, preserving the prior's channel count.
 
         Supply exactly one noise covariance or precision. Zero scalar or
         diagonal precision omits the corresponding rows, including NaN data.
+        In a banded state, a missing row that would widen the band has a NaN
+        precision derivative because no positive weight is admissible.
         A failed update poisons the entire state until explicitly recovered.
         """
         m, n = H.shape

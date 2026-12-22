@@ -447,3 +447,87 @@ def test_indefinite_banded_prior(backend, dtype):
     assert np.isnan(to_host_array(invalid.mean())).all()
     assert initialize(np.nan).status == stx.Status.UNRESOLVED
     assert initialize(0.5).status == stx.Status.OK
+
+
+@pytest.mark.parametrize("complex_data", [False, True])
+@pytest.mark.parametrize("stream", [False, True])
+def test_zero_weight_hessian(dtype, complex_data, stream):
+    rng = np.random.default_rng(108)
+
+    def draw(shape):
+        real = rng.normal(size=shape).astype(dtype)
+        if complex_data:
+            return jnp.asarray(real + 1j * rng.normal(size=shape).astype(dtype))
+        return jnp.asarray(real)
+
+    root, h, y = draw((3, 3)), draw((2, 3)), 3 * draw((2,))
+    precision = root.conj().T @ root + jnp.eye(3, dtype=dtype)
+    initial = Gaussian.from_precision(stx.dense(precision)).online()
+
+    def online(w):
+        def step(state, inputs):
+            row, obs, weight = inputs
+            return state.condition(stx.dense(row[None, :]), obs[None], noise_precision=weight), None
+
+        if stream:
+            final, _ = jax.lax.scan(step, initial, (h, y, w))
+        else:
+            final = initial.condition(stx.dense(h), y, noise_precision=stx.diag(w))
+        return final.mean().real.sum()
+
+    def batch(w):
+        # Independent batch information equations, including at zero precision.
+        weighted = h.conj().T * w
+        return jnp.linalg.solve(precision + weighted @ h, weighted @ y).real.sum()
+
+    hessian = jax.jit(jax.hessian(online))
+    reference = jax.jit(jax.hessian(batch))
+    tol = 100 * np.finfo(dtype).eps
+    for weights in ([0, 0], [0, 0.8], [0.8, 0]):
+        w = jnp.array(weights, dtype=dtype)
+        actual = hessian(w)
+        assert_close(actual, reference(w), rtol=tol, atol=tol)
+        assert_close(actual, actual.T, rtol=tol, atol=tol)
+
+
+def test_banded_weight_boundary(autodiff_backend, dtype):
+    backend = autodiff_backend
+    a = arrays(backend, dtype)
+    n = 6
+    off = -0.3 * np.ones(n - 1)
+    prior = Gaussian.from_precision(stx.banded((a(2 * np.ones(n)), a(off), a(off)), (0, -1, 1)))
+    h = stx.dense(a([[1, 1], [1, 0]])) @ stx.selection(backend.array([0, 4]), n)
+    initial = prior.online(observation_like=h)
+
+    def update(weights):
+        return initial.condition(h, a([2, 1]), noise_precision=stx.diag(weights))
+
+    w = a([0, 1])
+    final = update(w)
+    assert final.status == stx.Status.OK
+    assert update(a([0.1, 1])).status == stx.Status.VIOLATED
+    precision = 2 * np.eye(n) + np.diag(off, 1) + np.diag(off, -1)
+    precision[0, 0] += 1
+    covariance = np.linalg.inv(precision)
+    mean = covariance[:, 0]
+    check(final.mean(), mean)
+    check(final.variance(), np.diag(covariance))
+    expected = mean.sum() * (1 - mean[0])
+
+    def loss(weights):
+        return update(weights).mean().sum()
+
+    slope = to_host_array(grad(backend, loss, w))
+    assert np.isnan(slope[0])
+    check(slope[1], expected)
+    variance_slope = to_host_array(grad(backend, lambda w: update(w).variance().sum(), w))
+    assert np.isnan(variance_slope[0])
+    check(variance_slope[1], -(mean**2).sum())
+    if backend.name == "jax":
+        jvp = jax.jvp
+    else:
+        import torch
+
+        jvp = torch.func.jvp
+    check(jvp(loss, (w,), (a([0, 1]),))[1], expected)
+    assert np.isnan(to_host_array(jvp(loss, (w,), (a([1, 0]),))[1]))
