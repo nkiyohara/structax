@@ -349,6 +349,7 @@ class ComputeFunction(_ComputePolicy[_P]):
 
     _original: "ComputeFunction | None"
     _owner: type | None
+    _receives: bool
 
     def __init__(
         self,
@@ -373,7 +374,10 @@ class ComputeFunction(_ComputePolicy[_P]):
             argnums=argnums,
         )
         object.__setattr__(self, "_original", _original)
+        # Where pickling finds this function, and whether a class-level call
+        # takes a receiver. Only `__set_name__` changes them.
         object.__setattr__(self, "_owner", None)
+        object.__setattr__(self, "_receives", False)
 
     @property
     def checks(self) -> Literal["full", "fast"]:
@@ -405,7 +409,7 @@ class ComputeFunction(_ComputePolicy[_P]):
     def _is_method(self) -> bool:
         """Whether a class body defined this builder, or the one this variant switches."""
         definition = self if self._original is None else self._original
-        return self._owner is not None or definition._owner is not None
+        return self._receives or definition._receives
 
     def _receiver(self, args, kwargs):
         """Separate the receiver, given first or by its parameter name, from the rest."""
@@ -434,11 +438,19 @@ class ComputeFunction(_ComputePolicy[_P]):
         return run_captured(self._capture, instance, args, kwargs)
 
     def __set_name__(self, owner, name):
-        # Only the class body that defines the builder owns it. An alias in another
-        # class, or a field default, must not turn a function into a method.
-        if self._owner is None and self.__qualname__.rpartition(".")[0] == owner.__qualname__:
+        # Pickling looks the function up where a class first stored it, or in the
+        # class that `@dataclass(slots=True)` builds in place of that class.
+        current = self._owner
+        if current is None or (current.__module__, current.__qualname__) == (
+            owner.__module__,
+            owner.__qualname__,
+        ):
             object.__setattr__(self, "_owner", owner)
             object.__setattr__(self, "_attribute", name)
+        # Only a builder defined in this class body is a method. An alias in another
+        # class, or a field default, must not shift its arguments.
+        if self.__qualname__.rpartition(".")[0] == owner.__qualname__:
+            object.__setattr__(self, "_receives", True)
 
     def __get__(self, instance, owner=None):
         if instance is None:
@@ -459,15 +471,15 @@ class ComputeFunction(_ComputePolicy[_P]):
     def __reduce__(self):
         if self._original is not None:
             return self._original.with_checks, (self.checks,)
-        # Aliases and lambdas may only be addressable through their class.
-        owner = self._owner
-        if owner is not None and getattr(owner, self._attribute, None) is self:
-            return getattr, (owner, self._attribute)
         found = sys.modules.get(self.__module__)
         for part in self.__qualname__.split("."):
             found = getattr(found, part, None)
         if found is self:
             return self.__qualname__
+        # Aliases and lambdas may only be addressable through their class.
+        owner = self._owner
+        if owner is not None and getattr(owner, self._attribute, None) is self:
+            return getattr, (owner, self._attribute)
         return _restore, (self.build_queries, self._options)
 
     def __copy__(self):
@@ -481,23 +493,30 @@ def _definition_option(name):
     return property(lambda self: getattr(self._definition, name))
 
 
-class _ModuleName(str):
-    """A class's module, while each of its instances reports its definition's module.
+class _DefinitionModule:
+    """`__module__` of a class, while each of its instances reports its definition's."""
 
-    `type.__module__` reads the class dictionary without binding, so the class keeps
-    this string, and instance lookup binds it as a data descriptor.
-    """
+    __slots__ = ("module",)
 
-    __slots__ = ()
+    def __init__(self, module: str):
+        self.module = module
 
     def __get__(self, instance, owner=None):
-        return str(self) if instance is None else instance._definition.__module__
+        return self.module if instance is None else instance._definition.__module__
 
     def __set__(self, instance, value):
         raise AttributeError("__module__ of a bound compute function is read-only")
 
 
-class _BoundComputeFunction(Generic[_P]):
+class _BoundComputeType(type):
+    """A metaclass whose own `__module__` string hides `type.__module__`.
+
+    `cls.__module__` then binds the entry in the class dictionary like any class
+    attribute, so the class reports an exact `str` and pickles by reference.
+    """
+
+
+class _BoundComputeFunction(Generic[_P], metaclass=_BoundComputeType):
     """A compute function bound to an instance, as `model.f` or `model.__call__`.
 
     It calls and inspects the definition with the receiver given first, like a
@@ -508,7 +527,7 @@ class _BoundComputeFunction(Generic[_P]):
 
     # JAX transformations keep weak references to the functions they transform.
     __slots__ = ("_definition", "_instance", "__weakref__")
-    __module__ = _ModuleName(__module__)
+    __module__ = _DefinitionModule(__module__)  # type: ignore[assignment]
 
     def __init__(self, definition: ComputeFunction[_P], instance: Any):
         self._definition = definition

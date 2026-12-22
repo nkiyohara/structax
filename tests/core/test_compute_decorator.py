@@ -546,6 +546,15 @@ class CallAlias:
     g = CallableScale.__call__
 
 
+@dataclass(slots=True)
+class SlottedScale:
+    weight: jax.Array
+
+    @stx.compute
+    def f(self, x):
+        return stx.diag(self.weight) @ x
+
+
 class OverreachingScale:
     def __init__(self, weight):
         self.weight = weight
@@ -690,6 +699,27 @@ def test_storing_a_compute_function_on_a_class_leaves_it_unchanged():
     assert pickle.loads(pickle.dumps(standalone)) is standalone
     # An alias in another class does not take `__call__` from its defining class.
     assert CallAlias.g is CallableScale.__call__
-    assert CallableScale.__call__.__reduce__() == (getattr, (CallableScale, "__call__"))
     model = CallableScale(a)
+    assert pickle.loads(pickle.dumps(CallableScale.__call__)) is CallableScale.__call__
+    assert model.__call__.__reduce__() == (getattr, (model, "__call__"))
     assert CallAlias.g.plan(model, x).objective.names == ("x", "shift")
+
+
+def test_compute_method_of_a_slotted_dataclass_pickles_and_switches_checks():
+    model, x = SlottedScale(jnp.array([2.0, 3.0])), jnp.array([1.0, -1.0])
+    assert pickle.loads(pickle.dumps(SlottedScale.f)) is SlottedScale.f
+    np.testing.assert_allclose(SlottedScale.f(model, x), model.weight * x)
+    fast = model.f.with_checks("fast")
+    assert fast.checks == "fast"
+    for bound in (model.f, fast):
+        restored = pickle.loads(pickle.dumps(bound))
+        assert restored.checks == bound.checks
+        np.testing.assert_allclose(restored(x), model.weight * x)
+        np.testing.assert_allclose(bound(x), model.weight * x)
+
+
+def test_bound_compute_function_type_pickles_by_reference():
+    kind = type(CallableScale(jnp.array([2.0, 3.0])).apply)
+    assert type(kind.__module__) is str
+    for protocol in range(pickle.HIGHEST_PROTOCOL + 1):
+        assert pickle.loads(pickle.dumps(kind, protocol=protocol)) is kind
