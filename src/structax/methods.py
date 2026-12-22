@@ -725,10 +725,12 @@ class XDiag(Method):
     Each leave-one-out range basis is formed from the QR factor of `A Ω`, using
     normalized columns of `R⁻ᴴ` when the sketch is full rank and a small SVD when
     rank-deficient. Epperly, Tropp and Webber, SIMAX 45(1), 1–23 (2024).
-    The derivative holds the sketch bases fixed. `inner_method` is as for `Hutchinson`.
-    It is an unbiased estimate of the target's derivative rather than the derivative of
-    the returned estimate: a `"target"`, `"exact"` for a complete coordinate sweep and a
-    `"surrogate"` with an iterative `inner_method`. Second derivatives are refused.
+    The derivative holds each leave-one-out basis Q fixed, and since
+    diag(Q Qᴴ dA) + E[z̄ ⊙ (I − Q Qᴴ) dA z] = diag(dA) for sign probes z, it is an
+    unbiased estimate of the target's derivative rather than the derivative of the
+    returned estimate: a `"target"`, `"exact"` for a complete coordinate sweep and a
+    `"surrogate"` with an iterative `inner_method`. `inner_method` is as for
+    `Hutchinson`. Second derivatives are refused.
     """
 
     probe_arguments: ClassVar[tuple[str, ...]] = ("key",)

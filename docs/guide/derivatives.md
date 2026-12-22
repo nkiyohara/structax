@@ -424,9 +424,13 @@ derivative is one of three different quantities, and `plan.derivative_semantics`
    and XDiag hold their sketch basis $Q$ fixed and do not differentiate a QR
    factorization. With $P = I - QQ^H$ and $g$ the residual probes,
    $\operatorname{tr}(Q^H\,\mathrm{d}A\,Q) + \mathbb{E}[g^H P\,\mathrm{d}A\,P g] =
-   \operatorname{tr}(\mathrm{d}A)$, so their derivative is a stochastic unbiased estimate
-   of the target's derivative. When XTrace or XDiag sweep every coordinate, the estimate
-   and its derivative are exact and reported as `"exact"`.
+   \operatorname{tr}(\mathrm{d}A)$ for a trace, and with each leave-one-out basis $Q$ and
+   sign probe $z$,
+   $\operatorname{diag}(QQ^H\,\mathrm{d}A) + \mathbb{E}[\bar z \odot (I - QQ^H)\,\mathrm{d}A\,z]
+   = \operatorname{diag}(\mathrm{d}A)$ for XDiag's diagonal, so their derivative is a
+   stochastic unbiased estimate of the target's derivative. When XTrace or XDiag sweep
+   every coordinate, the estimate and its derivative are exact and reported as
+   `"exact"`.
 3. A surrogate gradient, reported as `"surrogate"`: the target up to inner solver
    tolerance. A named `inner_method` solves the inverse actions by an iteration, and
    `SLQ(derivative="logdet", inner_method=...)` also samples Jacobi's trace on the same
@@ -492,7 +496,9 @@ backward and `explain` or `cost` with `derivative="hvp"` or `"hessian"` raise
 `stx.Unsupported` naming the estimator of each differentiated output whose kind is not
 `"exact"`, before any second derivative rule runs. Another output of the same plan with
 an exact derivative keeps these second derivatives when the estimated output is not
-differentiated.
+differentiated. PyTorch double backward is available only through a plan with a single
+scalar output, so in PyTorch such an exact sibling has no second derivative either;
+JAX's `jax.jvp` over `jax.grad` gives it one.
 
 `jax.grad` over `jax.jvp` and nested `jax.jvp` differentiate the plan's tangent, which
 does not show which outputs are used afterwards. A plan with several floating outputs

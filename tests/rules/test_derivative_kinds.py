@@ -22,8 +22,13 @@ from structax.calculus.derivatives import (
     slq_quadrature_pullback,
     trace_pullback,
 )
-from structax.calculus.named import trace_hutchpp
-from structax.calculus.tangents import logdet_tangent, sketch_trace_tangent, slq_quadrature_tangent
+from structax.calculus.named import trace_hutchpp, trace_xtrace
+from structax.calculus.tangents import (
+    logdet_tangent,
+    sketch_trace_tangent,
+    slq_quadrature_tangent,
+    trace_tangent,
+)
 from structax.errors import RuleDefinitionError
 from structax.generic.named import shared_krylov
 from structax.ir import ask
@@ -435,3 +440,69 @@ def test_a_torch_double_backward_names_the_estimator_it_differentiates():
     message = str(refused.value)
     assert re.search(r"second derivatives of logdet\(K, .*'approximation'.*stx\.SLQ", message)
     assert "solve" not in message and "CG" not in message
+
+
+@dataclass(frozen=True)
+class Draw(Method):
+    """A provider's method without its own derivative report."""
+
+
+@reduction(Trace, method=Draw)
+def draw_trace(a: Dense, method: Draw):
+    """A draw that here returns the trace itself."""
+    return ask(stx.trace(a))
+
+
+@derivative(
+    Trace, producers=(draw_trace,), specializes=trace_pullback, derivative_kind="approximation"
+)
+def draw_pullback(query, value, cotangent):
+    """The derivative of the returned draw."""
+    return trace_pullback.body(query, value, cotangent)
+
+
+@tangent(Trace, producers=(draw_trace,), specializes=trace_tangent, derivative_kind="approximation")
+def draw_tangent(query, value, d):
+    """The derivative of the returned draw."""
+    return trace_tangent.body(query, value, d)
+
+
+def test_a_provider_method_keeps_the_kind_its_rules_declare():
+    rules = stx.default_rules.extend(draw_trace, draw_pullback, draw_tangent)
+    query = stx.trace(operator(), method=Draw())
+    plan = stx.plan(query, rules=rules)
+    assert draw_trace in plan.rules_used
+    assert unclassified_differentials(rules) == ()
+    (entry,) = plan.derivative_semantics
+    assert entry.kind == "approximation"
+    with pytest.raises(stx.Unsupported, match=r"'approximation'.*Draw"):
+        plan.cost(derivative="hvp")
+
+    def f(matrix):
+        return stx.compute(stx.trace(operator(matrix), method=Draw()), rules=rules)
+
+    np.testing.assert_allclose(jax.grad(f)(MATRIX), jnp.eye(3))
+    # Without a declaration the same method fails closed.
+    unclassified = stx.default_rules.extend(draw_trace)
+    assert kinds(query, rules=unclassified) == ("surrogate",)
+
+
+@derivative(Trace, producers=(trace_xtrace,), specializes=trace_pullback, derivative_kind="target")
+def coarse_sketch_pullback(query, value, cotangent, *, held):
+    """A provider's held sketch derivative, declared as a target."""
+    return sketch_trace_pullback.body(query, value, cotangent, held=held)
+
+
+def test_a_complete_sweep_does_not_make_another_sketch_rule_exact():
+    query = stx.trace(operator(), method=XTrace(8), key=KEY)
+    assert kinds(query) == ("exact",)
+    rules = stx.default_rules.without("sketch_trace_pullback").extend(coarse_sketch_pullback)
+    plan = stx.plan(query, rules=rules)
+    (entry,) = plan.derivative_semantics
+    assert entry.kind == "target"
+    gradient = jax.grad(
+        lambda m: stx.compute(stx.trace(operator(m), method=XTrace(8), key=KEY), rules=rules)
+    )(MATRIX)
+    np.testing.assert_allclose(gradient, jnp.eye(3), atol=1e-12)
+    with pytest.raises(stx.Unsupported, match=r"'target'.*stx\.XTrace\(num_probes=8\)"):
+        plan.cost(derivative="hvp")

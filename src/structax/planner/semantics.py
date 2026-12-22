@@ -2,23 +2,27 @@
 
 Each derivative, tangent or variation rule declares a `derivative_kind`. One rule can
 serve an exact query and an estimated one, as Jacobi's formula serves `logdet(K)` and
-`logdet(K, method=stx.SLQ(..., derivative="logdet"))`, so the kind of an output is
-resolved from its selected method first and from the selected rule otherwise. A method
-without `exact` whose rule still claims an exact derivative fails closed as
-`"surrogate"`. An output that combines several queries in a scalar expression joins
-their kinds: an exact part never changes the kind, and parts of different non-exact
-kinds give `"surrogate"`, since the result is then neither the derivative of the
-estimate nor of the target.
+`logdet(K, method=stx.SLQ(..., derivative="logdet"))`, so the kind of an output joins
+what its selected method reports with what its selected rules declare. Only the held
+sketch rules of XTrace and XDiag defer to their method, which makes them exact for a
+complete sweep. A method without `exact` that reports nothing, and whose rules all claim
+an exact derivative, fails closed as `"surrogate"`.
+
+An output that combines several queries in a scalar expression joins their kinds: an
+exact part never changes the kind, and parts of different non-exact kinds give
+`"surrogate"`, since the result is then neither the derivative of the estimate nor of
+the target.
 
 Only an output whose kind is `"exact"` can have a second derivative.
 """
 
 from dataclasses import dataclass, replace
 
+from ..calculus.derivatives import sketch_diagonal_pullback, sketch_trace_pullback
+from ..calculus.tangents import sketch_diagonal_tangent, sketch_trace_tangent
 from ..errors import Unsupported
 from ..ir import Builder
 from ..queries import ScalarExpression
-from ..rules.core import approximate_methods_of
 from .goals import Answer, answer_call, make_query, uses_auto_method
 from .search import split_guards
 
@@ -73,18 +77,24 @@ def join(kinds):
     return found.pop() if len(found) == 1 else "surrogate"
 
 
-def _owned(rule, method):
-    """Whether `method`'s own semantics already describe `rule`, a rule for that method."""
-    return rule is not None and type(method) in approximate_methods_of(rule)
+# The held sketch rules of XTrace and XDiag declare `"target"` for a sketch that misses
+# coordinates. Their method reports them, and a complete sweep makes them exact. Every
+# other rule keeps its declared kind, whatever its method reports.
+DEFERRING = (
+    sketch_trace_pullback,
+    sketch_trace_tangent,
+    sketch_diagonal_pullback,
+    sketch_diagonal_tangent,
+)
 
 
 def resolve(query, rules, limits):
     """The kind of the derivative of `query` by its selected differential `rules`, and a
     note explaining it.
 
-    A named method resolves its kind, and any other selected rule that is not that
-    method's own can only make it less exact. A method without `exact` whose rules claim
-    an exact derivative fails closed as `"surrogate"`.
+    A named method's report joins the kinds its selected rules declare, so neither can
+    make the other more exact. A method without `exact` that reports nothing, and whose
+    rules all claim an exact derivative, fails closed as `"surrogate"`.
     """
     method = query.method
     found = []
@@ -92,10 +102,14 @@ def resolve(query, rules, limits):
         columns = int(query.operator.shape[-1])
         if (semantics := method._derivative_semantics(columns, limits)) is not None:
             found.append(semantics)
-    declared = join(r.derivative_kind for r in rules if r is not None and not _owned(r, method))
+    declared = join(
+        rule.derivative_kind
+        for rule in rules
+        if rule is not None and not (found and any(rule is d for d in DEFERRING))
+    )
     if not found and method is not None and not type(method).exact and declared == "exact":
         declared = "surrogate"
-    if declared != "exact" or not found:
+    if not found or declared not in ("exact", found[0][0]):
         name = method.describe() if method is not None else "an inner iteration"
         found.append((declared, NOTES[declared].format(method=name) if declared != "exact" else ""))
     kind = join(k for k, _ in found)
