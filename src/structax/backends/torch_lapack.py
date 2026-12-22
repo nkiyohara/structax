@@ -122,6 +122,13 @@ def banded_lu(lapack, bands, *, lower, upper):
     factors, pivots, info = gbtrf(storage, lower, upper, overwrite_ab=1)
     if info == 0:
         _zero_padding(factors, diagonal=lower + upper)
+        # gbtrf hides the numerator. A zero in L can be exact or flushed,
+        # even when every original entry was well scaled. Replay ambiguous
+        # divisions in the checked recurrence, ignoring the unused corners.
+        tiny = np.finfo(bands.dtype).tiny
+        for offset, row in enumerate(factors[lower + upper + 1 :], 1):
+            if np.any(np.abs(row[:-offset]) <= tiny):
+                return None
         if np.isfinite(factors).all():
             return factors, pivots.astype(np.int32, copy=False)
 
