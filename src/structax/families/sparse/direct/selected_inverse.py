@@ -21,6 +21,7 @@ from ....operators import (
     inverse_operand,
     same,
 )
+from ....operators.capabilities import wider_storage_dtype
 from ....queries import (
     DiagonalEntries,
     Entries,
@@ -340,14 +341,15 @@ def _sandwich_parts(a):
 
 
 def _sandwich_requests(a):
-    return _selected_request(_sandwich_parts(a)[1])
+    coefficient = _sandwich_parts(a)[1]
+    if wider_storage_dtype(coefficient, working_precision(a)) is not None:
+        # The widened operand is built inside the reduction, after tracing starts.
+        return ()
+    return _selected_request(coefficient)
 
 
 def _contract_entries(a, forms, output_pairs):
-    left, _, right = _sandwich_parts(a)
-    parts = _inverse_storage(forms[0])
-    if parts is None:
-        raise Unsupported("the sandwich needs a sparse direct factor for selected inversion")
+    left, coefficient, right = _sandwich_parts(a)
     left_rows = _rows_of_triangle(*_pattern(left), left.shape[0])
     right_rows = _rows_of_triangle(*_pattern(right), right.shape[0])
     inverse_pairs = {}
@@ -362,7 +364,14 @@ def _contract_entries(a, forms, output_pairs):
     dtype = working_precision(a)
     left_values, right_values = stored_values(left, dtype=dtype), stored_values(right, dtype=dtype)
     rows, cols = zip(*inverse_pairs, strict=True) if inverse_pairs else ((), ())
-    selected = _read_entries(parts, rows, cols)
+    if forms:
+        parts = _inverse_storage(forms[0])
+        if parts is None:
+            raise Unsupported("the sandwich needs a sparse direct factor for selected inversion")
+        selected = _read_entries(parts, rows, cols)
+    else:
+        wide = coefficient.astype(wider_storage_dtype(coefficient, dtype))
+        selected = ask(selected_inverse_entries(wide, rows, cols))
     products = (
         k.gather(left_values, _indices(tuple(left_slots), left_values))
         * k.gather(selected, _indices(tuple(positions), selected))

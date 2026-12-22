@@ -682,7 +682,7 @@ def incomplete_cholesky_preconditioner(a: Operator) -> Operator:
                 if i >= j:
                     entries[i, j] = band[p]
     elif isinstance(a, StaticSparse):
-        values = stored_values(a)
+        values = stored_values(a, dtype=working_precision(a))
         rows, cols = (
             (a.cols, a.rows) if a.orientation in ("transpose", "adjoint") else (a.rows, a.cols)
         )
@@ -695,6 +695,8 @@ def incomplete_cholesky_preconditioner(a: Operator) -> Operator:
         raise ValueError("IC(0) requires a nonempty stored diagonal")
     factor = {}
     valid = kernels.ones((), dtype="bool", like=_source(a))
+    if isinstance(a, StaticSparse):
+        valid = valid & kernels.all(kernels.isfinite(a.values))
     for i in range(n):
         columns = sorted(j for row, j in entries if row == i)
         for j in columns:

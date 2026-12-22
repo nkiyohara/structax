@@ -38,6 +38,7 @@ from ..methods import (
     PivotedCholesky,
 )
 from ..operators import Operator, inv
+from ..operators.capabilities import supports, wider_storage_dtype
 from ..properties import implied, positive_definite, positive_semidefinite
 from ..queries import (
     Apply,
@@ -54,6 +55,7 @@ from ..queries import (
     promoted_working_dtype,
     query_name,
     scalar_terms,
+    working_precision,
 )
 from ..rules import Rules, forms
 from ..rules.forms import FormRequest, in_entry_template, working_dense
@@ -85,6 +87,12 @@ from .scalar import scalar_arithmetic
 from .share import SharedInputs, discover
 from .structure import InputLayout, InputSlot, bind_inputs, input_slots, separate_inputs
 from .trials import automatic_preconditioner
+
+
+def _wider_storage(a, query):
+    if isinstance(query, (Apply, LeastSquares)) and supports(a, wider_storage_dtype):
+        return wider_storage_dtype(a, working_precision(a, query.vector))
+    return None
 
 
 def split_guards(query):
@@ -1255,6 +1263,15 @@ class _Search:
         query = make_query(goal, params)
 
         def answers(query):
+            # A retained factor cannot recover precision lost during assembly.
+            # Keep its status and use the original storage for a wider request.
+            source = query.operator.inverse_source or query.operator
+            if (
+                getattr(source, "retained_factor", None) is not None
+                and _wider_storage(source.operator, query) is not None
+            ):
+                yield from self._answer_with_method(goal, params, query, original=True)
+                return
             candidates = tuple(self._answer_with_method(goal, params, query))
             if (
                 not candidates
@@ -1472,7 +1489,9 @@ class _Search:
         if method is not None and setting is not None and not isinstance(setting, Operator):
             try:
                 with prefix_builder:
-                    prepared, factory_choice = self._preconditioner(matrix, method, prefix_builder)
+                    target = _wider_storage(matrix, query)
+                    source = matrix if target is None else matrix.astype(target)
+                    prepared, factory_choice = self._preconditioner(source, method, prefix_builder)
                 # The concrete method supplies this field, including external methods.
                 updates = {"preconditioner": prepared}
                 query = replace(query, method=replace(method, **updates))
@@ -1500,9 +1519,13 @@ class _Search:
             and getattr(matrix, "preserve_logdet_operand", False)
             and positive_definite in matrix.promises
         )
-        if query.method is None and not preserve_grid:
+        # A numerical rewrite could assemble entries before the action or
+        # solve rule has widened them for this right-hand side.
+        source = matrix.inverse_source or matrix
+        preserve_storage = query.method is None and _wider_storage(source, query) is not None
+        if query.method is None and not (preserve_grid or preserve_storage):
             expressions = self._expressions(goal, matrix, original=original)
-        elif preserve_grid:
+        elif preserve_grid or preserve_storage:
             expressions = ((matrix, (), (), False),)
         else:
             expressions = ((op, path, (), False) for op, path in self._equivalents(matrix))

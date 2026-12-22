@@ -1370,6 +1370,9 @@ class Torch(Backend):
         "ldexp": _reads_parts(_binary(_floating(_ldexp, positions=(0,)))),
         "complex": _floating(lambda *parts: torch.complex(*complex_parts(xp, *parts))),
         "component_abs": _reads_parts(_floating(partial(component_abs, xp))),
+        # Complex isfinite reads component views. Detach this boolean check from
+        # a CSR/CSC values view whose sparse autograd base has no strides.
+        "isfinite": _reads_parts(lambda x: torch.isfinite(x.detach() if x.is_complex() else x)),
         "is_zero": partial(is_zero, xp, _bits),
         "any_subnormal": partial(any_subnormal, xp, _bits),
         "sum_squares": _reads_parts(_floating(partial(sum_squares, xp))),
