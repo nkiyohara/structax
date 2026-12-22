@@ -1,8 +1,8 @@
 # Rules and theorems
 
-Structax has 1070 default rules. The 7 automatic
+Structax has 1071 default rules. The 7 automatic
 preconditioner proposals are numerical heuristics. The remaining rules cite
-Lean 4 theorems. Of these, 1055 cite one of the
+Lean 4 theorems. Of these, 1056 cite one of the
 843 theorems in the Structax library under `lean/`, and 8 cite
 Mathlib directly. These are reference counts. A lemma may assume the
 property the implementation needs. The library has no `sorry` and
@@ -17,7 +17,7 @@ This page is generated from `structax.default_rules` and the Lean library.
 | `preconditioner` | 7 | Proposes an approximation whose inverse must have an exact plan |
 | `rewrite` | 31 | Offers an equal expression to choose from |
 | `factorization` | 128 | Computes an equal operator of a named form |
-| `reduction` | 499 | Answers a query from smaller queries |
+| `reduction` | 500 | Answers a query from smaller queries |
 | `fact` | 145 | Infers a property |
 | `derivative` | 123 | Gives the cotangent of a query |
 | `tangent` | 120 | Gives the tangent of a query |
@@ -1406,6 +1406,7 @@ This page is generated from `structax.default_rules` and the Lean library.
 |---|---|---|---|
 | `dense_entries_from_dense` | reduction | A stored matrix gives all entries in its declared orientation. | `Structax.Closure.matrix_from_dense` |
 | `eigvals_from_eigen` | reduction | The eigenvalues of A = X Λ X⁻¹ are the entries of Λ. | `Structax.Spectral.eigvals_from_eigen` |
+| `solve_in_working_precision` | reduction | Request a separate form on widened storage before any entries are combined. | `Structax.Closure.through_a_form` |
 | `through_a_form` | reduction | A query on A is the same query on any operator equal to A. | `Structax.Closure.through_a_form` |
 
 ## `structax.generic.closure_sample`
@@ -1462,7 +1463,7 @@ This page is generated from `structax.default_rules` and the Lean library.
 | `restricted_inverse_empty` | reduction | A constraint of rank n leaves no free direction, so X = 0. | `Structax.Constrained.empty_kernel` |
 | `restricted_inverse_grounded` | reduction | X b = (G⁻¹ − T S⁻¹ Tᴴ + Y H⁻¹ Yᴴ) b for the positive definite G = A + E Eᴴ. | `Structax.Constrained.grounded_inverse` |
 | `restricted_inverse_projected` | reduction | X b = P (P A P + γ Q Qᴴ)⁻¹ P b. | `Structax.Constrained.shifted_inverse` |
-| `restricted_logdet_added` | reduction | The same volume for a C whose parts are added in the precision of the result. | `Structax.Closure.through_a_form` |
+| `restricted_logdet_added` | reduction | The same volume after accumulating A and C in the precision of the result. | `Structax.Closure.through_a_form` |
 | `restricted_logdet_empty` | reduction | The determinant on a zero-dimensional kernel is an empty product. | `Structax.Constrained.empty_kernel` |
 | `restricted_logdet_grounded` | reduction | log det(Zᴴ A Z) = log det G + log det S + log det H, without forming Z. | `Structax.Constrained.grounded_det` |
 | `restricted_logdet_projected` | reduction | log det(Zᴴ A Z) = Σ log λᵢ − r log γ over the eigenvalues of P A P + γ Q Qᴴ. | `Structax.Constrained.shifted_det` |

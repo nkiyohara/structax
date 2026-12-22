@@ -1522,10 +1522,11 @@ class _Search:
         # A numerical rewrite could assemble entries before the action or
         # solve rule has widened them for this right-hand side.
         source = getattr(matrix, "inverse_source", matrix)
-        if preserve_grid or query.method is None and _wider_storage(source, query) is not None:
-            expressions = ((matrix, (), (), False),)
-        elif query.method is None:
+        preserve_storage = query.method is None and _wider_storage(source, query) is not None
+        if query.method is None and not (preserve_grid or preserve_storage):
             expressions = self._expressions(goal, matrix, original=original)
+        elif preserve_grid or preserve_storage:
+            expressions = ((matrix, (), (), False),)
         else:
             expressions = ((op, path, (), False) for op, path in self._equivalents(matrix))
         for operator, rewrites, prefix, from_saved_form in expressions:
