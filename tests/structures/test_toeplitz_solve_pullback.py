@@ -24,6 +24,7 @@ TURNS = {
     "transpose": (lambda a: a.T, lambda m: m.T),
     "adjoint": (lambda a: a.H, lambda m: jnp.conj(m).T),
     "conjugate": (lambda a: a.conj(), lambda m: jnp.conj(m)),
+    "factored": (lambda a: stx.factor(a), lambda m: m),
 }
 EXTREMES = ((1e18, "f4"), (1e-18, "f4"), (1e150, "f8"), (1e-150, "f8"))
 
@@ -161,7 +162,7 @@ def test_columns_of_opposite_sizes(definite, complex_data, kind, scale, dtype, s
     check(kind, definite, complex_data, scale, dtype, b, w)
 
 
-def each_lag(kind, definite, scale, dtype, b, w):
+def each_lag(kind, definite, scale, dtype, b, w, turn="plain"):
     """The gradients for T = t I, each entry compared with its own size.
 
     With T a multiple of the identity, each lag of the gradient is a short sum without
@@ -174,8 +175,8 @@ def each_lag(kind, definite, scale, dtype, b, w):
     actual = [None if a is None else jnp.asarray(a.astype(stored)) for a in arrays]
     wide = [None if a is None else jnp.asarray(np.asarray(a, complex)) for a in actual]
     argnums = (0, 2) if definite else (0, 1, 2)
-    found = jax.grad(loss(kind, "plain", False), argnums=argnums)(*actual)
-    expected = jax.grad(loss(kind, "plain", True), argnums=argnums)(*wide)
+    found = jax.grad(loss(kind, turn, False), argnums=argnums)(*actual)
+    expected = jax.grad(loss(kind, turn, True), argnums=argnums)(*wide)
     finfo = np.finfo(dtype)
     checked = 0
     for i, (g, e) in enumerate(zip(found, expected, strict=True)):
@@ -184,7 +185,9 @@ def each_lag(kind, definite, scale, dtype, b, w):
             # The promise makes the diagonal real, so only that part is defined.
             g[0], e[0] = g[0].real, e[0].real
         for found_part, wanted in ((g.real, e.real), (g.imag, e.imag)):
-            normal = (np.abs(wanted) > 4 * float(finfo.tiny)) & (np.abs(wanted) < float(finfo.max))
+            # A NaN anywhere is a failure, also where the gradient is zero.
+            assert np.all(np.isfinite(found_part[np.isfinite(wanted)]))
+            normal = (np.abs(wanted) >= float(finfo.tiny)) & (np.abs(wanted) <= float(finfo.max))
             checked += normal.sum()
             np.testing.assert_allclose(found_part[normal], wanted[normal], rtol=64 * finfo.eps)
     assert checked
@@ -387,6 +390,156 @@ def test_torch_gradients_at_extreme_scales(kind, definite):
     powers = (2, 1) if definite else (2, 2, 1)
     for i, (g, e, p) in enumerate(zip(found, expected, powers, strict=True)):
         compare(g.numpy(), e.numpy(), scale, "f4", p, hermitian_diagonal=definite and i == 0)
+
+
+# Cases where a scale chosen for one column, or for the largest entry of a column, would
+# lose a lag that is a normal number. Each is (kind, t, dtype, b, w), for T = t I. Entries
+# of b and w spread far apart are checked on a Hermitian T only: the general solve leaves
+# rounding of eps times the largest entry of x in the others, which is not in the pullback.
+B, Q = 2.0, np.array
+LAGS = {
+    "zero column beside a seed of 2¹²⁷": (
+        "solve",
+        1.0,
+        "f4",
+        np.stack((0 * unit(0), unit(0, 1.5 * B**-64)), axis=1),
+        np.stack((unit(0, B**127), unit(0, 1.5 * B**-63)), axis=1),
+    ),
+    "zero column beside a seed of 2¹⁰²³": (
+        "solve",
+        1.0,
+        "f8",
+        np.stack((0 * unit(0), unit(0, 1.5 * B**-512)), axis=1),
+        np.stack((unit(0, B**1023), unit(0, 1.5 * B**-509)), axis=1),
+    ),
+    "zero quadratic column beside a weight of 2¹²⁷": (
+        "quadratic",
+        1.0,
+        "f4",
+        np.stack((0 * unit(0), unit(0, 1.5 * B**-63)), axis=1),
+        Q([B**127, 1.0]),
+    ),
+    "complex weight past the largest modulus": (
+        "quadratic",
+        1e18,
+        "f4",
+        unit(0, 1.5),
+        Q(3e38 + 2.5e38j),
+    ),
+    "one column from 2⁸⁰ to 2⁻⁸⁰": ("solve", 1.0, "f4", unit(0, B**80) + unit(1, B**-80), unit(0)),
+    "one quadratic column from 2⁶⁰ to 2⁻¹⁰⁰": (
+        "quadratic",
+        1.0,
+        "f4",
+        unit(0, B**60) + unit(1, B**-100),
+        Q(1.0),
+    ),
+    "two columns 63 bits apart": (
+        "solve",
+        1.0,
+        "f4",
+        np.stack((unit(0, B**50), (unit(0) + unit(1, B**-90)) * B**20), axis=1),
+        np.stack((unit(0, B**50), unit(0, B**17)), axis=1),
+    ),
+    "three columns at 2¹⁰⁰, 2⁰ and 2⁻¹⁰⁰": (
+        "solve",
+        1.0,
+        "f4",
+        np.stack((unit(0, B**50), unit(1), unit(2, B**-50)), axis=1),
+        np.stack((unit(0, B**50), unit(0), unit(0, B**-50)), axis=1),
+    ),
+    "two columns at t = 1e18": (
+        "solve",
+        1e18,
+        "f4",
+        np.stack((unit(0, 1.5), unit(1, 3.0)), axis=1),
+        np.stack((unit(0), unit(0, 0.5)), axis=1),
+    ),
+}
+SPREAD = {
+    "one column from 2⁸⁰ to 2⁻⁸⁰",
+    "one quadratic column from 2⁶⁰ to 2⁻¹⁰⁰",
+    "two columns 63 bits apart",
+    "three columns at 2¹⁰⁰, 2⁰ and 2⁻¹⁰⁰",
+}
+# The general solve of T⁻ᴴ w with a seed near the largest number fails, and so does the
+# PyTorch solve in float32. Their gradients are NaN before this pullback, as on bac9cd91.
+SEEDS_NEAR_OVERFLOW = {"zero column beside a seed of 2¹²⁷", "zero column beside a seed of 2¹⁰²³"}
+TORCH_FLOAT32_OVERFLOW = {
+    "zero column beside a seed of 2¹²⁷",
+    "zero quadratic column beside a weight of 2¹²⁷",
+}
+LAG_CASES = [
+    (case, definite)
+    for case in LAGS
+    for definite in (True, False)
+    if definite or case not in SPREAD | SEEDS_NEAR_OVERFLOW
+]
+TORCH_LAG_CASES = [(c, d) for c, d in LAG_CASES if c not in TORCH_FLOAT32_OVERFLOW]
+
+
+@pytest.mark.parametrize("turn", ("plain", "factored"))
+@pytest.mark.parametrize("case,definite", LAG_CASES)
+def test_each_lag_keeps_its_scale(case, definite, turn):
+    """No shift of a column, and no scale shared by columns, may lose a lag that the base
+    gradient has: zero columns beside large seeds, weights whose modulus overflows, single
+    columns with a span of 160 bits, and columns of different sizes."""
+    kind, scale, dtype, b, w = LAGS[case]
+    each_lag(kind, definite, scale, dtype, b, w, turn=turn)
+
+
+def test_complex_weight_past_the_largest_modulus_on_a_general_matrix():
+    b = draws(True, (N, 2))
+    w = np.array([3e38 + 2.5e38j, -2.5e38 + 3e38j])
+    check("quadratic", False, True, 1e18, "f4", b, w)
+
+
+def torch_each_lag(kind, definite, scale, dtype, b, w):
+    """`each_lag` by PyTorch autograd, against a dense complex128 reference."""
+    torch = pytest.importorskip("torch")
+    stored = torch.complex64 if dtype == "f4" else torch.complex128
+    lower = torch.tensor(LAG >= 0)
+    index = torch.tensor(np.abs(LAG))
+
+    def gradients(dtype, structured):
+        column = torch.zeros(N, dtype=dtype)
+        column[0] = scale
+        column.requires_grad_()
+        row = None if definite else column
+        rhs, seed = (torch.tensor(np.asarray(v), dtype=dtype) for v in (b, w))
+        if structured:
+            a = stx.toeplitz(column, PD) if definite else stx.toeplitz(column, row=row)
+            query = stx.solve(a, rhs) if kind == "solve" else stx.quadratic_form(stx.inv(a), rhs)
+            y = stx.compute(query)
+        else:
+            upper = column.conj() if definite else row
+            x = torch.linalg.solve(torch.where(lower, column[index], upper[index]), rhs)
+            y = x if kind == "solve" else torch.sum(rhs.conj() * x, dim=0)
+        value = torch.sum(torch.real(seed.conj() * y))
+        return torch.autograd.grad(value, column)[0].numpy()
+
+    with stx.use_backend("torch"):
+        found = gradients(stored, True)
+    expected = gradients(torch.complex128, False)
+    finfo = np.finfo(dtype)
+    if definite:
+        found, expected = found.copy(), expected.copy()
+        found[0], expected[0] = found[0].real, expected[0].real
+    checked = 0
+    for part in (np.real, np.imag):
+        wanted = part(expected)
+        assert np.all(np.isfinite(part(found)[np.isfinite(wanted)]))
+        normal = (np.abs(wanted) >= float(finfo.tiny)) & (np.abs(wanted) <= float(finfo.max))
+        checked += normal.sum()
+        np.testing.assert_allclose(part(found)[normal], wanted[normal], rtol=64 * finfo.eps)
+    assert checked
+
+
+@pytest.mark.torch
+@pytest.mark.parametrize("case,definite", TORCH_LAG_CASES)
+def test_torch_each_lag_keeps_its_scale(case, definite):
+    kind, scale, dtype, b, w = LAGS[case]
+    torch_each_lag(kind, definite, scale, dtype, b, w)
 
 
 @pytest.mark.torch
