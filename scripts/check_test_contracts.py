@@ -272,22 +272,35 @@ def compare(path, before, after, base=None, head=None):
         while prefix in contents:
             prefix += "_"
         tokens = {}
-        left = References(base, tokens, prefix)
-        right = References(head, tokens, prefix, base)
+        left = References(base, tokens, prefix, promoted=head)
+        right = References(head, tokens, prefix, left)
         left.visit(old["<module>"])
         right.visit(new["<module>"])
+        # Preserve unchanged public paths even if their implementation moved.
+        # A local binding change or a shadow is a different spelling.
+        for spelling in left.sites.keys() & right.sites.keys():
+            if left.sites[spelling].keys() != right.sites[spelling].keys():
+                for side in (left, right):
+                    for token, nodes in side.sites[spelling].items():
+                        side.spellings[token].discard(spelling)
+                        for node in nodes:
+                            side.replacements.pop(id(node))
+        right.align_literals(rewritten)
         render_old, render_new = left.render, right.render
         for (module, symbol), token in tokens.items():
-            display[token] = f"{module}.{symbol}"
-            if module.startswith("?") or left.spellings[token] != right.spellings[token]:
+            display[token] = symbol if module.startswith("?") else f"{module}.{symbol}"
+            # A new symbol in an additional assertion is not an import rewrite.
+            if left.spellings[token] and left.spellings[token] != right.spellings[token]:
                 rewritten.add(token)
         common = [
             f"{m}.{s}"
             for (m, s), t in tokens.items()
             if t in rewritten and left.spellings[t] and right.spellings[t]
         ]
-        if right.spellings["match"]:
-            common.append("pytest.raises match")
+        if right.literal_moves:
+            common.append("string literals")
+            for text, marker in right.literal_moves.items():
+                display.setdefault(repr(marker), repr(text))
         if common:
             yield Finding(path, "<file>", "equivalent import rewrite: " + ", ".join(common), False)
     old_globals = bindings(old["<module>"], {})
@@ -377,14 +390,11 @@ def writes(node):
             yield from writes(node)
         return
     elif isinstance(node, ast.Call) and isinstance(node.func, ast.Name):
-        if node.func.id in {"exec", "eval", "globals", "locals"}:
+        if node.func.id in {"exec", "eval", "globals", "locals", "vars"}:
             yield "*"
         if node.func.id in {"setattr", "delattr"} and node.args:
             target = node.args[0]
-            while isinstance(target, ast.Attribute):
-                target = target.value
-            if isinstance(target, ast.Name):
-                yield target.id
+            yield target.id if isinstance(target, ast.Name) else "*"
     elif isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute):
         if isinstance(node.func.value, ast.Name) and node.func.value.id in {
             "_EXPORTS",
@@ -542,9 +552,17 @@ class Catalog:
                     tables[target.id] = stmt.value
                 elif target.id == "__all__" and isinstance(stmt.value, (ast.List, ast.Tuple)):
                     public = {literal(item) for item in stmt.value.elts}
-                elif module == "structax.properties" and isinstance(stmt.value, ast.Call):
-                    if ast.unparse(stmt.value.func) == "Property":
-                        exports[target.id] = (module, target.id)
+                elif (
+                    isinstance(stmt.value, ast.Call)
+                    and isinstance(stmt.value.func, ast.Name)
+                    and stmt.value.func.id in {"Property", "matrix_function"}
+                    and exports.get(stmt.value.func.id) == (module, stmt.value.func.id)
+                    and counts[stmt.value.func.id] == 1
+                    and stmt.value.args
+                    and literal(stmt.value.args[0]) == target.id
+                ):
+                    # These factories declare a named value at this module's binding.
+                    exports[target.id] = (module, target.id)
                 elif module == "structax.api.defaults":
                     if (
                         isinstance(stmt.value, ast.Call)
@@ -604,16 +622,20 @@ QUALIFIED = re.compile(r"\bstx(\\?\.)(\w+)\1(\w+)\b")
 class References(ast.NodeVisitor):
     """Index substitutions without modifying the AST used by the detectors."""
 
-    def __init__(self, catalog, tokens, prefix, base=None):
+    def __init__(self, catalog, tokens, prefix, base=None, promoted=None):
         self.catalog = catalog
         self.tokens = tokens
         self.prefix = prefix
         self.base = base
+        self.promoted = promoted
         self.names = {}
         self.enclosing = {}
         self.declarations = {}
         self.replacements = {}
         self.spellings = defaultdict(set)
+        self.sites = defaultdict(lambda: defaultdict(list))
+        self.literals = defaultdict(list)
+        self.literal_moves = {}
 
     def scope(self, node):
         outer, enclosing = self.names, self.enclosing
@@ -647,10 +669,23 @@ class References(ast.NodeVisitor):
     visit_Module = visit_ClassDef = visit_Lambda = scope
     visit_FunctionDef = visit_AsyncFunctionDef = scope
 
-    def substitute(self, node, key):
+    def substitute(self, node, key, binding):
         token = self.tokens.setdefault(key, f"{self.prefix}{len(self.tokens)}_")
+        spelling = binding, ast.unparse(node)
+        self.spellings[token].add(spelling)
+        self.sites[spelling][token].append(node)
         self.replacements[id(node)] = ast.Name(id=token, ctx=ast.Load())
-        return token
+
+    def resolve(self, module, symbol):
+        key = self.catalog.resolve(module, symbol)
+        # Existing package submodules can be imported before promotion into
+        # _NAMESPACES. Never infer a new namespace on the candidate side.
+        if self.base is None and not key and module == "structax" and symbol:
+            child = f"{module}.{symbol}"
+            promoted = self.promoted.resolve(module, symbol)
+            if promoted == (child, None) and self.catalog.exports(child):
+                return child, None
+        return key
 
     def visit_Attribute(self, node):
         root = node
@@ -661,46 +696,78 @@ class References(ast.NodeVisitor):
         if isinstance(root, ast.Name) and root.id in self.names and isinstance(node.ctx, ast.Load):
             target, line = self.names[root.id]
             if line < node.lineno and target[0].split(".")[0] == "structax":
-                key = self.catalog.resolve(*target)
+                key = self.resolve(*target)
                 for part in reversed(parts):
                     if not key or key[1] is not None:
                         break
-                    key = self.catalog.resolve(key[0], part)
+                    key = self.resolve(key[0], part)
                 else:
                     if key and key[1] is not None:
-                        token = self.substitute(node, key)
-                        self.spellings[token].add((target, ast.unparse(node)))
+                        self.substitute(node, key, target)
                         return
         if isinstance(node, ast.Name) and node.id in self.declarations:
             # Preserve both spelling and import source when identity is unknown.
             # An unchanged local name must not hide an unprovable provider swap.
-            self.substitute(node, (f"?{self.declarations[node.id]}", node.id))
+            target = self.declarations[node.id]
+            self.substitute(node, (f"?{target}", node.id), (target, "unresolved"))
         self.generic_visit(node)
 
     visit_Name = visit_Attribute
 
-    def visit_Call(self, node):
+    def visit_keyword(self, node):
+        if node.arg == "match" and literal(node.value):
+            if "pytest" not in self.names or self.names["pytest"][0] != ("pytest", None):
+                return
         self.generic_visit(node)
-        if self.base is None or ast.unparse(node.func) != "pytest.raises":
-            return
-        if "pytest" not in self.names or self.names["pytest"][0] != ("pytest", None):
-            return
+
+    def visit_Constant(self, node):
+        if isinstance(node.value, str) and "stx" in node.value:
+            self.literals[node.value].append(node)
+
+    def visit_JoinedStr(self, node):
+        # Literal fragments of f-strings are not standalone string literals.
+        for part in node.values:
+            if isinstance(part, ast.FormattedValue):
+                self.visit(part)
+
+    def align_literals(self, rewritten):
+        """Pair whole literals, preserving existing qualified names on either side."""
 
         def shorten(match):
             dot, namespace, symbol = match.groups()
-            old = self.base.resolve("structax", symbol)
+            old = self.base.catalog.resolve("structax", symbol)
             module = self.catalog.resolve("structax", namespace)
             if old and old[1] and module and module[1] is None:
                 if self.catalog.resolve(module[0], symbol) == old:
                     return "stx" + dot + symbol
             return match[0]
 
-        for arg in node.keywords:
-            if arg.arg == "match" and (pattern := literal(arg.value)):
-                result = QUALIFIED.sub(shorten, pattern)
-                if pattern != result:
-                    self.replacements[id(arg.value)] = ast.Constant(value=result)
-                    self.spellings["match"].add(pattern)
+        # Match identical literals first. Use a shared, fresh marker for the whole
+        # string only when removing proven insertions recovers a base literal.
+        for text in self.literals.keys() - self.base.literals.keys():
+            if not QUALIFIED.search(text):
+                continue
+            original = QUALIFIED.sub(shorten, text)
+            if original == text or original not in self.base.literals:
+                rewritten.add(repr(text))
+                continue
+            marker = self.literal_moves.setdefault(
+                original, f"{self.prefix}literal_{len(self.literal_moves)}_"
+            )
+            self.literal_moves[text] = marker
+            rewritten.add(marker)
+        # A removed mention must not evade comparison by dropping the name entirely.
+        for text in self.base.literals.keys() - self.literals.keys() - self.literal_moves.keys():
+            for name in re.findall(r"\bstx\\?\.(\w+)", text):
+                if self.base.catalog.resolve("structax", name) and not self.catalog.resolve(
+                    "structax", name
+                ):
+                    rewritten.add(repr(text))
+                    break
+        for side in (self.base, self):
+            for text, marker in self.literal_moves.items():
+                for node in side.literals.get(text, ()):
+                    side.replacements[id(node)] = ast.Constant(value=marker)
 
     def render(self, node):
         return ast.unparse(deepcopy(node, self.replacements.copy()))

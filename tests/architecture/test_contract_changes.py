@@ -215,8 +215,10 @@ def migration(tmp_path):
     (package / "functions.py").write_text("def logm(x): pass")
     (package / "other.py").write_text(METHODS)
 
-    def check(before, after, *, methods=METHODS, root=HEAD_ROOT):
-        commit(BASE_ROOT, METHODS, before)
+    def check(
+        before, after, *, methods=METHODS, root=HEAD_ROOT, base=BASE_ROOT, old_methods=METHODS
+    ):
+        commit(base, old_methods, before)
         (package / "linalg.py").write_text(
             "raise RuntimeError('must never execute')\nfrom .functions import logm\n"
             "__all__ = ['logm']\n"
@@ -382,3 +384,90 @@ def test_unresolved_or_shadowed_local_spelling_cannot_prove_a_move(migration, be
     if " as Unknown" in before:
         test = test.replace("action()", "action(Unknown)")
     assert "BLOCK" in migration(before + test, after + test)
+
+
+def test_unchanged_unresolved_reference_does_not_turn_review_into_block(migration):
+    before = "import structax as stx\n" + body_source(
+        "assert len(TOP_LEVEL) == len(set(stx.__all__)) == 212"
+    )
+    report = migration(before, before.replace("212", "214"))
+    assert "changed assertion" in report and "BLOCK" not in report
+
+
+def test_unchanged_public_path_survives_internal_move(migration):
+    before = "import structax as stx\n" + body_source("assert stx.CG().shape == (10, 10)")
+    report = migration(
+        before,
+        before + "\n# unrelated edit",
+        root=BASE_ROOT,
+        methods="from .other import CG, GMRES",
+    )
+    assert "BLOCK" not in report
+
+
+@pytest.mark.parametrize(
+    "statement",
+    [
+        "vars()['CG'] = fake",
+        "setattr(sys.modules[__name__], 'CG', fake)",
+        "delattr(sys.module, 'CG')",
+    ],
+)
+def test_dynamic_write_invalidates_import(migration, statement):
+    before = "from structax import CG\n" + body_source("assert CG()")
+    after = "from structax.methods import CG\n" + statement + "\n" + body_source("assert CG()")
+    assert "BLOCK" in migration(before, after)
+
+
+def test_existing_submodule_import_survives_namespace_promotion(migration):
+    before = "from structax import methods\n" + body_source("assert methods.CG()")
+    assert "BLOCK" not in migration(before, before + "\n# unrelated edit")
+
+
+def test_named_factory_export(migration):
+    factory = 'def matrix_function(name, fn): pass\nsinm = matrix_function("sinm", f)\n'
+    before = "import structax as stx\n" + body_source("assert ok\nreturn stx.sinm(x)")
+    base = BASE_ROOT.replace("CG GMRES", "CG GMRES sinm")
+    after = before.replace("stx.sinm", "stx.methods.sinm")
+    # The declaration exists on both sides of the move.
+    report = migration(
+        before, after, base=base, methods=METHODS + factory, old_methods=METHODS + factory
+    )
+    assert "equivalent import" in report and "BLOCK" not in report
+
+
+def test_qualified_match_is_unchanged_when_root_and_namespace_coexist(migration):
+    before = "import pytest\n" + body_source(
+        r'with pytest.raises(Error, match=r"stx\.methods\.CG"): f()'
+    )
+    root = BASE_ROOT + HEAD_ROOT
+    assert "BLOCK" not in migration(before, before + "\n# unrelated edit", base=root, root=root)
+
+
+@pytest.mark.parametrize(
+    "expected,blocked",
+    [
+        ("inner=stx.methods.CG()", False),
+        ("inner=stx.methods.GMRES()", True),
+        ("inner=stx.methods.CG", True),
+        ("xinner=stx.methods.CG()", True),
+        ("inner=anything", True),
+    ],
+)
+def test_description_literals_only_allow_proven_insertions(migration, expected, blocked):
+    before = body_source("assert describe() == 'inner=stx.CG()'")
+    report = migration(before, before.replace("inner=stx.CG()", expected))
+    assert ("BLOCK" in report) is blocked
+    if not blocked:
+        assert "equivalent import" in report
+
+
+def test_literal_rewrite_does_not_hide_a_changed_comparison(migration):
+    before = body_source("assert describe() == 'inner=stx.CG()'")
+    after = body_source("assert describe() != 'inner=stx.methods.CG()'")
+    assert "BLOCK" in migration(before, after)
+
+
+def test_existing_qualified_access_survives_namespace_promotion(migration):
+    before = "import structax as stx\n" + body_source("assert stx.methods.CG()")
+    assert "BLOCK" not in migration(before, before + "\n# unrelated edit")
