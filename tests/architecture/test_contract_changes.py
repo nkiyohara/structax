@@ -157,3 +157,228 @@ def test_parameter_range_coverage(old, new, blocked):
     before = f"@pytest.mark.parametrize('i', {old})\ndef test_sample(i): assert run(i)"
     after = before.replace(old, new)
     assert any(f.blocking for f in compare("tests/sample.py", before, after)) is blocked
+
+
+BASE_ROOT = """
+def _methods_module():
+    _import_module(".operators", __name__)
+    return _import_module(".methods", __name__)
+
+_EXPORTS = {
+    name: load
+    for load, names in (
+        (_methods_module, "CG GMRES"),
+        (lambda: _import_module(".functions", __name__), "logm"),
+    )
+    for name in names.split()
+}
+"""
+HEAD_ROOT = """
+_NAMESPACES = {
+    "methods": lambda: _import_module(".methods", __name__),
+    "linalg": lambda: _import_module(".linalg", __name__),
+}
+"""
+METHODS = "class CG: pass\nclass GMRES: pass\n"
+OLD_CASES = """import structax as stx
+import pytest
+
+@pytest.mark.parametrize("method", [stx.CG(), stx.CG(), stx.GMRES()])
+def test_solver(method):
+    assert stx.CG().error < 1e-6
+    assert_close(method, stx.CG(), rtol=1e-6)
+    with pytest.raises(ValueError, match=r"inner_method=stx\\.CG\\(\\)"):
+        solve(method)
+    return stx.CG(1, rtol=1e-6)
+"""
+NEW_CASES = OLD_CASES.replace("stx.", "stx.methods.").replace("stx\\.", "stx\\.methods\\.")
+
+
+@pytest.fixture
+def migration(tmp_path):
+    """Run the trusted script on two commits, including an unexecutable catalog."""
+
+    def git(*args):
+        subprocess.run(["git", *args], cwd=tmp_path, check=True)
+
+    def commit(root, methods, test):
+        (package / "__init__.py").write_text(root)
+        (package / "methods.py").write_text(methods)
+        (tmp_path / "tests/test_solver.py").write_text(test)
+        git("add", ".")
+        git("-c", "user.name=Test", "-c", "user.email=test@example.org", "commit", "-qm", "tree")
+
+    git("init", "-q")
+    package = tmp_path / "src/structax"
+    package.mkdir(parents=True)
+    (tmp_path / "tests").mkdir()
+    (package / "functions.py").write_text("def logm(x): pass")
+    (package / "other.py").write_text(METHODS)
+
+    def check(before, after, *, methods=METHODS, root=HEAD_ROOT):
+        commit(BASE_ROOT, METHODS, before)
+        (package / "linalg.py").write_text(
+            "raise RuntimeError('must never execute')\nfrom .functions import logm\n"
+            "__all__ = ['logm']\n"
+        )
+        commit(root, methods, after)
+        result = subprocess.run(
+            [sys.executable, "-I", CHECKER, "HEAD^", "HEAD"],
+            cwd=tmp_path,
+            text=True,
+            capture_output=True,
+        )
+        assert result.returncode in {0, 1} and not result.stderr, result.stderr
+        return result.stdout
+
+    return check
+
+
+@pytest.mark.parametrize(
+    "before,after",
+    [
+        (OLD_CASES, NEW_CASES),
+        (OLD_CASES.replace(r"stx\.", "stx."), NEW_CASES.replace(r"stx\.methods\.", "stx.methods.")),
+        (
+            OLD_CASES.replace("import structax as stx", "from structax import CG, GMRES").replace(
+                "stx.", ""
+            ),
+            NEW_CASES.replace(
+                "import structax as stx", "from structax.methods import CG, GMRES"
+            ).replace("stx.methods.", ""),
+        ),
+        (
+            body_source("from structax import CG\nassert CG()\nreturn CG"),
+            body_source("import structax.methods as m\nassert m.CG()\nreturn m.CG"),
+        ),
+        (
+            "import structax as stx\n" + body_source("assert ok\nreturn stx.logm(x)"),
+            "import structax as stx\n" + body_source("assert ok\nreturn stx.linalg.logm(x)"),
+        ),
+    ],
+)
+def test_equivalent_imports_are_review_only(migration, before, after):
+    report = migration(before, after)
+    assert "BLOCK" not in report
+    assert "REVIEW" in report and "equivalent import" in report
+
+
+@pytest.mark.parametrize(
+    "original,mutation,reason",
+    [
+        ("[stx.methods.CG()", "[stx.methods.GMRES()", "removed parameter case"),
+        ("stx.methods.CG(), stx.methods.CG()", "stx.methods.CG()", "removed parameter case"),
+        (", stx.methods.GMRES()", "", "removed parameter case"),
+        ("CG(1,", "CG(2,", "new return path"),
+        ("CG(1, rtol=1e-6)", "CG(1, rtol=1e-4)", "increased rtol"),
+        ("CG().error", "GMRES().error", "changed assertion"),
+        ("error <", "error <=", "increased upper bound"),
+        ("assert stx.methods.CG().error < 1e-6", "pass", "fewer assertions"),
+        ("assert_close(method,", "assert_close(None,", "changed assertion calls"),
+        ("ValueError", "Exception", "removed exception"),
+        ("pytest.raises", "other", "removed exception"),
+        ("inner_method=", "method=", "removed exception"),
+        (r"CG\(\)", "CG", "removed exception"),
+        (r"methods\.CG", "methods.CG", "removed exception"),
+        (r"methods\.CG", r"methods\.GMRES", "removed exception"),
+        ("assert stx", "if method: return None\n    assert stx", "new return path"),
+        ("assert stx", "stx = fake\n    assert stx", "changed assertion"),
+    ],
+)
+def test_import_rewrite_cannot_hide_regression(migration, original, mutation, reason):
+    report = migration(OLD_CASES, NEW_CASES.replace(original, mutation))
+    assert any(line.startswith("BLOCK") and reason in line for line in report.splitlines())
+
+
+@pytest.mark.parametrize(
+    "methods",
+    [
+        "from .other import CG, GMRES",
+        "from .methods import CG, GMRES",
+        "from .other import GMRES as CG",
+        "CG = get_solver()",
+        METHODS + "CG = fake_cg",
+        METHODS + "if condition: CG = fake_cg",
+    ],
+)
+def test_new_catalog_must_prove_provider_even_for_unchanged_local_name(migration, methods):
+    before = "from structax import CG\n" + body_source("assert CG()")
+    after = before.replace("from structax", "from structax.methods")
+    assert "BLOCK" in migration(before, after, methods=methods)
+
+
+@pytest.mark.parametrize("shadow", ["CG = fake_cg", "from other import CG", "if ok: CG = fake_cg"])
+def test_local_binding_invalidates_import_identity(migration, shadow):
+    before = "from structax import CG\n" + body_source("assert CG()")
+    after = "from structax.methods import CG\n" + body_source(shadow + "\nassert CG()")
+    assert "BLOCK" in migration(before, after)
+
+
+def test_match_needs_a_proven_namespace(migration):
+    before = "import pytest\n" + body_source(
+        r'with pytest.raises(ValueError, match=r"stx\.CG"): solve()'
+    )
+    after = before.replace(r"stx\.", r"stx\.methods\.")
+    assert "BLOCK" in migration(before, after, root=HEAD_ROOT.replace('".methods"', '".other"'))
+
+
+@pytest.mark.parametrize(
+    "mutation",
+    [
+        "stx = fake",
+        "stx.methods.CG = fake",
+        "setattr(stx.methods, 'CG', fake)",
+        "from other import *",
+        "if ok: import other as stx",
+    ],
+)
+def test_ambiguous_module_cannot_authorize_a_case(migration, mutation):
+    after = NEW_CASES.replace("import pytest", "import pytest\n" + mutation)
+    assert "removed parameter case" in migration(OLD_CASES, after)
+
+
+@pytest.mark.parametrize(
+    "mutation",
+    [
+        "_NAMESPACES['methods'] = fake",
+        "_NAMESPACES.update(load_more())",
+        "_import_module = unknown",
+    ],
+)
+def test_dynamic_namespace_is_not_proof(migration, mutation):
+    report = migration(OLD_CASES, NEW_CASES, root=HEAD_ROOT + mutation)
+    assert "BLOCK" in report and "removed exception" in report
+
+
+def test_method_body_ignores_class_import(migration):
+    before = """from structax import CG
+class TestMethods:
+    def test_action(self):
+        assert CG()
+"""
+    after = before.replace("from structax import CG", "from other import CG").replace(
+        "    def", "    from structax.methods import CG\n    def"
+    )
+    assert "BLOCK" in migration(before, after)
+
+
+def test_function_parameter_shadows_direct_import(migration):
+    before = "from structax import CG\n" + body_source("assert CG()")
+    after = before.replace("from structax", "from structax.methods").replace(
+        "action()", "action(CG)"
+    )
+    assert "BLOCK" in migration(before, after)
+
+
+@pytest.mark.parametrize(
+    "before,after",
+    [
+        ("from structax import Unknown", "from structax.methods import Unknown"),
+        ("from structax import CG as Unknown", "from structax.methods import CG as Unknown"),
+    ],
+)
+def test_unresolved_or_shadowed_local_spelling_cannot_prove_a_move(migration, before, after):
+    test = "\n" + body_source("assert Unknown()")
+    if " as Unknown" in before:
+        test = test.replace("action()", "action(Unknown)")
+    assert "BLOCK" in migration(before + test, after + test)
