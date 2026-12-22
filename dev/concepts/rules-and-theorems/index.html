@@ -5246,9 +5246,9 @@
 
 
 <h1 id="rules-and-theorems">Rules and theorems<a class="headerlink" href="#rules-and-theorems" title="Permanent link">&para;</a></h1>
-<p>Structax has 1070 default rules. The 7 automatic
+<p>Structax has 1071 default rules. The 7 automatic
 preconditioner proposals are numerical heuristics. The remaining rules cite
-Lean 4 theorems. Of these, 1055 cite one of the
+Lean 4 theorems. Of these, 1056 cite one of the
 843 theorems in the Structax library under <code>lean/</code>, and 8 cite
 Mathlib directly. These are reference counts. A lemma may assume the
 property the implementation needs. The library has no <code>sorry</code> and
@@ -5286,7 +5286,7 @@ no new axioms. See
 </tr>
 <tr>
 <td><code>reduction</code></td>
-<td>499</td>
+<td>500</td>
 <td>Answers a query from smaller queries</td>
 </tr>
 <tr>
@@ -12001,6 +12001,12 @@ no new axioms. See
 <td><code>Structax.Spectral.eigvals_from_eigen</code></td>
 </tr>
 <tr>
+<td><code>solve_in_working_precision</code></td>
+<td>reduction</td>
+<td>Request a separate form on widened storage before any entries are combined.</td>
+<td><code>Structax.Closure.through_a_form</code></td>
+</tr>
+<tr>
 <td><code>through_a_form</code></td>
 <td>reduction</td>
 <td>A query on A is the same query on any operator equal to A.</td>
@@ -12271,7 +12277,7 @@ no new axioms. See
 <tr>
 <td><code>restricted_logdet_added</code></td>
 <td>reduction</td>
-<td>The same volume for a C whose parts are added in the precision of the result.</td>
+<td>The same volume after accumulating A and C in the precision of the result.</td>
 <td><code>Structax.Closure.through_a_form</code></td>
 </tr>
 <tr>

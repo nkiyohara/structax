@@ -5019,7 +5019,8 @@ the symbolic factorization are computed once and reused for every set of values.
     <div class="doc doc-contents first">
 
         <p>A sparse matrix whose pattern is fixed when the operator is built.</p>
-<p>Repeated coordinates add, and missing entries are zero. Because the pattern is
+<p>Repeated coordinates add, and missing entries are zero. A wider right-hand
+side promotes the entries before summation and factorization. Because the pattern is
 static, the fill-reducing ordering and the symbolic factorization are computed
 once per pattern, and solves, <code>logdet</code>, selected entries of the inverse and
 samples cost what the sparse factor costs: O(n) for a banded pattern, never the
