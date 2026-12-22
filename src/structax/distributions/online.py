@@ -12,7 +12,7 @@ from .. import kernels as k
 from .._domain import eye_like, pd_status, stop_gradient
 from ..api import results
 from ..api.domain_functions import domain_function
-from ..backends import canonical_dtype, register_kinds
+from ..backends import array_dtype, backend_of, canonical_dtype, register_kinds
 from ..errors import PlanningError
 from ..fields import PyTreeNode, array_leaves, static, status_field
 from ..kernels.factor_updates import cholesky_update
@@ -67,9 +67,19 @@ def _rows(weights, values):
 
 
 def _cast(value, like):
-    if canonical_dtype(value).kind == "c" and canonical_dtype(like).kind != "c":
+    if array_dtype(value).kind == "c" and array_dtype(like).kind != "c":
         raise ValueError("complex observations require a complex online prior")
-    return k.astype(value, dtype=canonical_dtype(like))
+    return k.astype(value, dtype=array_dtype(like))
+
+
+def _diagonal_values(operator, like):
+    entries = _cast(operator.values, like)
+    return k.conj(entries) if operator.orientation in ("adjoint", "conjugate") else entries
+
+
+def _mask_missing(weight, values):
+    # Finite entries still contribute to the derivative with respect to w at zero.
+    return k.where((_rows(weight, values) == 0) & ~k.isfinite(values), 0, values)
 
 
 def _local(H, n):
@@ -81,7 +91,9 @@ def _local(H, n):
         mix, H = H.factors
         if not isinstance(mix, (Dense, Diagonal)) or not isinstance(H, Selection):
             return None
-    if isinstance(H, (Selection, Diagonal, Identity)) and H.orientation == "plain":
+    if isinstance(H, (Diagonal, Identity)) or (
+        isinstance(H, Selection) and H.orientation in ("plain", "conjugate")
+    ):
         return H, mix
     return None
 
@@ -106,7 +118,9 @@ def _band_factor(operator, like, status):
     status = _finite(status, packed)
     identity = k.astype(k.arange(like, n=b + 1)[:, None] == 0, dtype=like.dtype)
     lower = k.banded_cholesky(k.where(status == 0, packed, identity), width=b)
-    return lower, _finite(status, lower)
+    # A breakdown on finite Hermitian storage refutes positive definiteness.
+    failed = (status == 0) & ~k.all(k.isfinite(lower))
+    return lower, k.where(failed, int(Status.VIOLATED), status)
 
 
 def _dense_factor(prior, like, status):
@@ -163,6 +177,29 @@ def _variance(r):
     # P = Rᴴ R, so diag(P⁻¹) consists of row norms, not column norms.
     inverse = k.solve_triangular(r, eye_like(r.shape[0], r), lower=False)
     return k.sum(k.abs(inverse) ** 2, axis=1)
+
+
+def _zero_weight_rows(r, z, design, observed, weight):
+    """Supply the missing differential of the rows omitted by sqrt whitening."""
+
+    def value(r, z, h, y, w):
+        # Autograd saves both inputs and outputs and requires distinct tensors.
+        return r * 1, z * 1
+
+    def tangent(inputs, directions, outputs):
+        r, z, h, y, w = inputs
+        dr, dz, _, _, dw = directions
+        # For V = H R⁻¹, differentiating Rᴴ R and Rᴴ z gives
+        # U + Uᴴ = Vᴴ dW V and dz = Vᴴ dW y - Uᴴ z, where U = dR R⁻¹
+        # is upper triangular with real diagonal. QR handles all positive rows.
+        omitted = k.where((w == 0)[:, None], h, 0)
+        vh = k.solve_triangular(r, _adjoint(omitted), lower=False, orientation="adjoint")
+        weighted = vh * dw[None, :]
+        change = weighted @ _adjoint(vh)
+        u = k.triu(change, k=1) + 0.5 * k.diag(k.real(k.diagonal(change)))
+        return dr + u @ r, dz + weighted @ y - _adjoint(u) @ z
+
+    return backend_of(r).apply_jvp(value, tangent, r, z, design, observed, weight)
 
 
 def _srif(r, z, design, observed, status):
@@ -252,7 +289,7 @@ class OnlineGaussian(PyTreeNode):
             workspace=width * n + prod(rhs.shape) + 1,
         )
         if kind == "diagonal":
-            values, code = _checked_entries(_cast(operator.values, rhs))
+            values, code = _checked_entries(_diagonal_values(operator, rhs))
             status = k.maximum(status, code)
             factor = 1 / values if prior._form == "covariance" else values
             if not canonical:
@@ -324,7 +361,7 @@ class OnlineGaussian(PyTreeNode):
             if value.shape != (rows, rows):
                 raise ValueError("noise shape must match observation rows")
             if isinstance(value, Diagonal):
-                value = _cast(value.values, like)
+                value = _diagonal_values(value, like)
             elif isinstance(value, Identity):
                 value = 1.0
             else:
@@ -365,11 +402,11 @@ class OnlineGaussian(PyTreeNode):
                 indices = indices + k.zeros((m,), like=indices, dtype=indices.dtype)
                 design = design[:, 0]
         elif isinstance(selection, Diagonal) or isinstance(mix, Diagonal):
-            design = _cast((mix if mix is not None else selection).values, rhs)
+            design = _diagonal_values(mix if mix is not None else selection, rhs)
         else:
             design = k.ones((m,), dtype=rhs.dtype, like=rhs)
         if weight.ndim == 1:
-            design = k.where(_rows(weight, design) == 0, 0, design)
+            design = _mask_missing(weight, design)
         status = _finite(status, design)
         design = k.where(status == 0, design, 0)
         if self._kind == "diagonal":
@@ -413,7 +450,12 @@ class OnlineGaussian(PyTreeNode):
         fits = k.all(~outside | (gram == 0) | ~k.isfinite(gram))
         status = k.maximum(status, k.where(fits, 0, int(Status.VIOLATED)))
         linear = k.scatter_add(weighted @ y, indices, n=n)
-        columns = k.where((weight > 0)[None, :] & (status == 0), _adjoint(design), 0)
+        # Keep zero-weight columns for the signed update's weight derivative.
+        # Only a missing row outside the envelope must be removed entirely.
+        first = -k.max(k.where(design != 0, -indices[None, :], -n), axis=1)
+        last = k.max(k.where(design != 0, indices[None, :], -1), axis=1)
+        keep = (weight > 0) | (last - first <= width)
+        columns = k.where(keep[None, :] & (status == 0), _adjoint(design), 0)
         u = k.scatter_add(columns, indices, n=n)
         factor, code = cholesky_update(factor, u, weight, bandwidth=width)
         return factor, rhs + linear, k.maximum(status, code)
@@ -454,7 +496,7 @@ class OnlineGaussian(PyTreeNode):
         factor, rhs = self._safe()
         observed = _cast(y, rhs)
         if weight.ndim == 1:
-            observed = k.where(_rows(weight, observed) == 0, 0, observed)
+            observed = _mask_missing(weight, observed)
         status = _finite(status, observed, weight)
         observed = k.where(status == 0, observed, 0)
         weight = k.where(status == 0, weight, 0)
@@ -463,16 +505,20 @@ class OnlineGaussian(PyTreeNode):
             status = k.maximum(status, code)
             if weight.ndim == 1:
                 active = weight > 0
-                design = k.where(active[:, None], design, 0)
+                design = _mask_missing(weight, design)
                 root = k.where(active, k.sqrt(k.where(active, weight, 1)), 0)
                 status = _finite(status, design)
-                design = root[:, None] * k.where(status == 0, design, 0)
-                observed = _rows(root, observed) * observed
+                design = k.where(status == 0, design, 0)
+                factor, rhs, status = _srif(
+                    factor, rhs, root[:, None] * design, _rows(root, observed) * observed, status
+                )
+                if noise_precision is not None:
+                    factor, rhs = _zero_weight_rows(factor, rhs, design, observed, weight)
             else:
                 status = _finite(status, design)
                 design = weight @ k.where(status == 0, design, 0)
                 observed = weight @ observed
-            factor, rhs, status = _srif(factor, rhs, design, observed, status)
+                factor, rhs, status = _srif(factor, rhs, design, observed, status)
         else:
             factor, rhs, status = self._local_update(factor, rhs, H, observed, weight, status)
         return self._commit(factor, rhs, status, self, H, y, noise, noise_precision)

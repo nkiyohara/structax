@@ -335,3 +335,115 @@ def test_scan_rejects_invalid_arithmetic(dtype):
     for full, accepted in zip(actual, expected, strict=True):
         check(full[keep], accepted)
         assert jnp.all(full[1:3] == 0)
+
+
+def _identity_prior(a, kind, mean):
+    if kind == "banded":
+        precision = stx.banded((a([1, 1]), a([0]), a([0])), (0, -1, 1))
+    elif kind == "diagonal":
+        precision = stx.diag(a([1, 1]))
+    else:
+        precision = stx.dense(a(np.eye(2)))
+    return Gaussian.from_precision(precision, mean=mean)
+
+
+@pytest.mark.parametrize("kind", ["dense", "diagonal", "banded"])
+def test_zero_precision_derivative(autodiff_backend, dtype, kind):
+    backend = autodiff_backend
+    a = arrays(backend, dtype)
+    h = stx.diag(a([1, 1]))
+    state = _identity_prior(a, kind, a([1, 2])).online(observation_like=h)
+    w, y = a([0, 2]), a([5, 3])
+
+    def update(weights):
+        return state.condition(h, y, noise_precision=stx.diag(weights))
+
+    def mean(weights):
+        return update(weights).mean()
+
+    # mu_i = (prior_i + w_i y_i)/(1+w_i), var_i = 1/(1+w_i).
+    check(grad(backend, lambda w: mean(w).sum(), w), [4, 1 / 9])
+    check(grad(backend, lambda w: update(w).variance().sum(), w), [-1, -1 / 9])
+    if backend.name == "jax":
+        check(jax.grad(lambda w: mean(w).sum())(w), [4, 1 / 9])
+        jvp, vjp = jax.jvp, jax.vjp
+    else:
+        import torch
+
+        leaf = w.clone().requires_grad_()
+        check(torch.autograd.grad(mean(leaf).sum(), leaf)[0], [4, 1 / 9])
+        jvp, vjp = torch.func.jvp, torch.func.vjp
+    _, forward = jvp(mean, (w,), (a([2, -3]),))
+    _, pullback = vjp(mean, w)
+    check(forward, [8, -1 / 3])
+    check(pullback(a([2, -3]))[0], forward)
+    missing = a([np.nan, 3])
+    slope = grad(
+        backend,
+        lambda v: state.condition(h, v, noise_precision=stx.diag(w)).mean().sum(),
+        missing,
+    )
+    assert slope[0] == 0
+    check(slope, [0, 2 / 3])
+
+
+@pytest.mark.parametrize("kind", ["dense", "banded"])
+def test_zero_precision_local_row(autodiff_backend, dtype, kind):
+    backend = autodiff_backend
+    a = arrays(backend, dtype)
+    row = stx.dense(a([[1, 1]]))
+    h = row if kind == "dense" else row @ stx.selection(backend.array([0, 1]), 2)
+    state = _identity_prior(a, kind, a([1, 2])).online(observation_like=h)
+
+    def loss(w):
+        return state.condition(h, a([4]), noise_precision=w).mean().sum()
+
+    check(grad(backend, loss, a(0)), 2)
+
+
+def test_zero_precision_scan(dtype):
+    state = Gaussian.from_precision(stx.dense(jnp.eye(2, dtype=dtype))).online()
+    h = stx.dense(jnp.ones((1, 2), dtype=dtype))
+    y = jnp.ones(1, dtype=dtype)
+
+    def loss(w):
+        def step(s, weight):
+            return s.condition(h, y, noise_precision=weight), None
+
+        final, _ = jax.lax.scan(step, state, w)
+        return final.mean().sum()
+
+    # The final sum is 2 sum(w) / (1 + 2 sum(w)).
+    weights = jnp.array([[0, 0], [0, 1], [1, 0]], dtype=dtype)
+    check(jax.jit(jax.vmap(jax.grad(loss)))(weights), [[2, 2], [2 / 9, 2 / 9], [2 / 9, 2 / 9]])
+
+
+@pytest.mark.parametrize("kind", ["diagonal", "banded"])
+def test_oriented_diagonal(backend, dtype, kind):
+    a = arrays(backend, np.complex64 if dtype == np.float32 else np.complex128)
+    prior = _identity_prior(a, kind, a([0, 0]))
+    selection = stx.selection(backend.array([0]), 2)
+    scale = stx.diag(a([1 + 2j]))
+    state = prior.online(observation_like=selection)
+    for op in (scale.H, scale.conj()):
+        posterior = state.condition(op @ selection, a([1]), noise=2.0)
+        assert posterior.status == stx.Status.OK
+        check(posterior.mean(), [(1 + 2j) / 7, 0])
+    check(state.condition(scale.T @ selection, a([1]), noise=2.0).mean(), [(1 - 2j) / 7, 0])
+    direct = stx.diag(a([1 + 2j, 1])).H
+    state = prior.online(observation_like=direct)
+    check(state.condition(direct, a([1, 0]), noise=2.0).mean(), [(1 + 2j) / 7, 0])
+
+
+def test_indefinite_banded_prior(backend, dtype):
+    a = arrays(backend, dtype)
+
+    def initialize(off):
+        precision = stx.banded((a([1, 1]), a([off]), a([off])), (0, -1, 1))
+        return Gaussian.from_precision(precision).online(observation_like=stx.identity(2))
+
+    invalid = initialize(2)
+    assert invalid.status == stx.Status.VIOLATED
+    assert np.isnan(to_host_array(invalid.mean())).all()
+    assert initialize(np.nan).status == stx.Status.UNRESOLVED
+    assert initialize(0.5).status == stx.Status.OK
