@@ -776,3 +776,41 @@ def test_torch_products_at_the_least_normal_number_in_double_precision(case):
     u = np.array([B**-511, B**511, B**511, B**-511])
     b, w = (scale * u, scale * u) if kind == "solve" else (u, Q(1.0))
     torch_each_lag(kind, True, scale, "f8", b, w)
+
+
+def cancelling(kind, scale, dtype):
+    """b and w for a lag a² − 1.25 a² at the least normal number, beside products at 2²ᴬ
+    whose 1-norm bound passes the largest number."""
+    e = 63 if dtype == "f4" else 511
+    a, big = B ** (1 - e), B**e
+    if kind == "solve":
+        return scale * np.array([a, big, big, a]), scale * np.array([a, big, big, -1.25 * a])
+    return np.array([a, a, big, big, -a, 1.25 * a]), Q(1.0)
+
+
+CANCELLATIONS = {
+    "solve at t = 1": ("solve", 1.0),
+    "solve at t = 1e18": ("solve", 1e18),
+    "quadratic": ("quadratic", 1.0),
+}
+
+
+@pytest.mark.parametrize("mode", ("eager", "jit", "vmap"))
+@pytest.mark.parametrize("turn", ("plain", "factored"))
+@pytest.mark.parametrize("dtype,real", [(d, r) for d in ("f4", "f8") for r in (False, True)])
+@pytest.mark.parametrize("case", CANCELLATIONS)
+def test_partial_cancellations_by_stencil_keep_their_scale(case, dtype, real, turn, mode):
+    """A stencil adds the products of a lag at the scale of its factors, so lowering either
+    factor below its own scale flushes a lag that cancels in part, though it is normal."""
+    kind, scale = CANCELLATIONS[case]
+    b, w = cancelling(kind, scale, dtype)
+    each_lag(kind, True, scale, dtype, b, w, turn=turn, mode=mode, real=real)
+
+
+@pytest.mark.torch
+@pytest.mark.parametrize("dtype", ("f4", "f8"))
+@pytest.mark.parametrize("case", CANCELLATIONS)
+def test_torch_partial_cancellations_by_stencil_keep_their_scale(case, dtype):
+    kind, scale = CANCELLATIONS[case]
+    b, w = cancelling(kind, scale, dtype)
+    torch_each_lag(kind, True, scale, dtype, b, w)

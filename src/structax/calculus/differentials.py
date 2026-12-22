@@ -581,15 +581,19 @@ def pair_shifts(first, second, bound, real, growth=0, margin=0):
     A factor whose top is below 2⁰ is raised to it, which never rounds an entry. Only what
     the bound, raised and with `growth` bits for the transforms of an action, passes the
     largest exponent by is lowered, and as little of it as overflow allows. A factor may
-    be lowered by what it was raised, which leaves it as it was, or until its smallest
-    nonzero part is `margin` bits above the least normal number. That allowance is taken
-    first from the factor with more of it, until both have the same, and the rest is split
-    between them, never past it. Nor is the pair lowered further than the product of their
-    smallest nonzero parts, at least 2 to the sum of their exponents, allows by the same
-    rule. So a part that is a normal number stays one, and so does a product of two parts,
-    and the products are lowered at least as far as they were raised, so an action
-    overflows only where it would unscaled. The bound can be far above the largest sum, so
-    lowering past the allowance could flush a normal part where nothing overflows."""
+    be lowered by what it was raised, which leaves it as it was. Without growth, by a
+    stencil or an entrywise product, that is all: a sum that cancels in part, such as
+    a² − 1.25 a², is formed at the scale of its terms, and with any factor below its own
+    scale it can flush where it is a normal number. With growth, a factor may also be
+    lowered until its smallest nonzero part is `margin` bits above the least normal
+    number. That allowance is taken first from the factor with more of it, until both
+    have the same, and the rest is split between them, never past it. Nor is the pair
+    lowered further than the product of their smallest nonzero parts, at least 2 to the
+    sum of their exponents, allows by the same rule. So a part that is a normal number
+    stays one, and so does a product of two parts, and the products are lowered at least
+    as far as they were raised, so an action overflows only where it would unscaled. The
+    bound can be far above the largest sum, so lowering past the allowance could flush a
+    normal part where nothing overflows."""
     finfo = np.finfo(real)
     (first_top, first_room), (second_top, second_room) = first, second
     first_raise, second_raise = kernels.maximum(-first_top, 0), kernels.maximum(-second_top, 0)
@@ -600,6 +604,8 @@ def pair_shifts(first, second, bound, real, growth=0, margin=0):
     product_room = first_raise + second_raise + product_room
     first_room = kernels.maximum(first_raise, first_room + first_raise - margin)
     second_room = kernels.maximum(second_raise, second_room + second_raise - margin)
+    if not growth:
+        first_room, second_room = first_raise, second_raise
     excess = _least(excess, _least(first_room + second_room, product_room))
     gap = first_room - second_room
     first_lower = _least(excess, kernels.maximum(gap, 0))
