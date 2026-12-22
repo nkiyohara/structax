@@ -10093,9 +10093,8 @@ plan's inspection methods and properties are available here by the same names.</
    (structax.limits.Limits)" href="./#structax.Limits">Limits</a></span><span class="p">(),</span>
 <a id="__codelineno-0-9" name="__codelineno-0-9" href="#__codelineno-0-9"></a>    <span class="n">optimize</span><span class="p">:</span> <span class="n"><span title="typing.Literal">Literal</span></span><span class="p">[</span><span class="s2">"forward"</span><span class="p">,</span> <span class="s2">"joint"</span><span class="p">]</span> <span class="o">=</span> <span class="s2">"forward"</span><span class="p">,</span>
 <a id="__codelineno-0-10" name="__codelineno-0-10" href="#__codelineno-0-10"></a>    <span class="n">argnums</span><span class="o">=</span><span class="kc">None</span><span class="p">,</span>
-<a id="__codelineno-0-11" name="__codelineno-0-11" href="#__codelineno-0-11"></a>    <span class="n">_method</span><span class="o">=</span><span class="kc">None</span><span class="p">,</span>
-<a id="__codelineno-0-12" name="__codelineno-0-12" href="#__codelineno-0-12"></a>    <span class="n">_original</span><span class="o">=</span><span class="kc">None</span><span class="p">,</span>
-<a id="__codelineno-0-13" name="__codelineno-0-13" href="#__codelineno-0-13"></a><span class="p">)</span>
+<a id="__codelineno-0-11" name="__codelineno-0-11" href="#__codelineno-0-11"></a>    <span class="n">_original</span><span class="o">=</span><span class="kc">None</span><span class="p">,</span>
+<a id="__codelineno-0-12" name="__codelineno-0-12" href="#__codelineno-0-12"></a><span class="p">)</span>
 </code></pre></div>
 
     <div class="doc doc-contents first">
@@ -10109,9 +10108,12 @@ plan's inspection methods and properties are available here by the same names.</
 builder's results, plan, explanation, cost, diagram and program for the same arguments.
 Use <code>fn.with_checks("fast")</code> for a separate callable that skips residual verification.
 The original callable retains its check level and failure policy.
-In a class it binds to an instance like a function. It copies and pickles
-like one as well: by name where it is defined in a module or class, and
-with its instance when bound.</p>
+Decorating a function in a class body makes it a method: <code>model.f(x)</code>,
+<code>Model.f(model, x)</code> and, for <code>__call__</code>, <code>model(x)</code> give the builder its receiver
+first, and <code>argnums</code> counts only the arguments after it. Storing an existing
+compute function on a class, as an alias or a field default, leaves it unchanged.
+It copies and pickles like a function: by name where it is defined in a module or
+class, and with its instance when bound.</p>
 
 
 
