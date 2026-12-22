@@ -220,3 +220,51 @@ def test_numerical_rule_without_a_named_method_is_not_exact():
     exact = stx.plan(query)
     assert exact.exact
     np.testing.assert_equal(np.asarray(exact(query)), 10.0)
+
+
+def test_worst_status_includes_stored_checks_and_respects_opaque_boundaries():
+    from typing import NamedTuple
+
+    from structax.operators import Guarded
+    from structax.result import worst_status
+
+    @dataclass(frozen=True, slots=True)
+    class Estimate:
+        status: object
+
+    class Step(NamedTuple):
+        status: object
+
+    with stx.use_backend("numpy"):
+        guarded = Guarded(stx.diag(np.ones(2)), np.array(1))
+        failed = stx.factor(stx.dense(-np.eye(2), stx.positive_definite))
+        assert worst_status(guarded) == stx.Status.NOT_CONVERGED
+        assert worst_status(failed) == failed.status != stx.Status.OK
+        assert worst_status(result(Estimate(np.array(2)))) == stx.Status.UNRESOLVED
+        assert worst_status((guarded, Step(np.array([0, 3])))) == stx.Status.VIOLATED
+        assert worst_status(Opaque(failed)) == failed.status
+        assert worst_status({}) == stx.Status.OK
+
+
+def test_foreign_computed_descriptor_is_not_a_check():
+    import jax
+
+    from structax.result import worst_status
+
+    class Computed:
+        def __get__(self, obj, owner):
+            pytest.fail("evaluated computed status")
+
+        def __set__(self, obj, value):
+            pass
+
+    @jax.tree_util.register_dataclass
+    @dataclass
+    class State:
+        status: object
+
+    State.status = Computed()
+    state = State(np.array(3))
+    assert worst_status(state) == stx.Status.OK
+    with pytest.raises(TypeError, match="stored status"):
+        stx.recover(state, state)

@@ -206,6 +206,7 @@ from .queries import trace as trace
 from .result import Diagnostics as Diagnostics
 from .result import Result as Result
 from .result import Status as Status
+from .result import recover as recover
 from .result import values as values
 from .rules import Rules as Rules
 from .structure_suggestion import suggest_structure as suggest_structure

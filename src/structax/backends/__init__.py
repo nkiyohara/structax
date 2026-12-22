@@ -16,6 +16,7 @@ import numpy as np
 from array_api_compat import is_jax_array
 
 from ..errors import Unsupported as Unsupported
+from ..fields import PyTreeNode, array_leaves
 from ..result import Diagnostics, Result, ResultRuntime, install_result_runtime
 from . import jax_registration
 from .base import Backend, CachedFactors, array_namespace, is_torch_array, working_dtype
@@ -63,6 +64,7 @@ def _install_jax_trees() -> None:
                 status_reference,
                 tree_util,
                 _checkify,
+                _result_flatten,
             )
         )
         prng_key = dtypes.prng_key
@@ -377,6 +379,34 @@ def native_backend_of(x) -> type[Backend]:
     return NumPy
 
 
+def _result_flatten(node):
+    """Expose foreign PyTree children, preserving native sharing maps and metadata."""
+
+    def child(value):
+        return value is not node
+
+    registries = []
+    if prng_key is not None:
+        from jax import tree_util
+
+        registries.append(tree_util.tree_flatten)
+    if modules.get("torch") is not None:
+        from torch.utils._pytree import tree_flatten, tree_leaves
+
+        # Probe Structax storage directly. Flattening a shared handle with
+        # the wrong registry would translate its layout before selection.
+        leaves = array_leaves(node) if isinstance(node, PyTreeNode) else tree_leaves(node)
+        if any(is_torch_array(x) for x in leaves):
+            registries.insert(0, tree_flatten)
+        else:
+            registries.append(tree_flatten)
+    for flatten in registries:
+        children, spec = flatten(node, is_leaf=child)
+        if not (len(children) == 1 and children[0] is node):
+            return children, spec
+    return None
+
+
 def tree_backend(tree):
     """Choose a native PyTree registry before interpreting user-defined containers.
 
@@ -467,7 +497,13 @@ def _checkify(status, message):
 
 
 install_result_runtime(
-    ResultRuntime(native_backend_of, array_namespace, canonical_dtype, status_reference)
+    ResultRuntime(
+        native_backend_of,
+        array_namespace,
+        canonical_dtype,
+        status_reference,
+        flatten=_result_flatten,
+    )
 )
 register_kinds(Result, Diagnostics, CachedFactors)
 jax_registration.when_imported(_install_jax_trees)

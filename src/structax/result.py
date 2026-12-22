@@ -26,11 +26,13 @@ What `OK` never means is that Structax changed the problem to make it solvable.
 """
 
 import enum
+import inspect
 import warnings
 from collections.abc import Callable, Mapping
-from dataclasses import dataclass, fields
+from dataclasses import dataclass, fields, is_dataclass
 from dataclasses import field as dataclass_field
-from typing import Any, Generic, Literal, Protocol, TypeVar
+from types import MemberDescriptorType
+from typing import Any, Generic, Literal, NamedTuple, Protocol, TypeVar
 
 import numpy as np
 from array_api_compat import numpy as np_api
@@ -41,6 +43,7 @@ from .fields import (
     copy_structure,
     dataclass_fields,
     is_structure,
+    literal_key,
     map_container,
     static,
     status_metadata,
@@ -95,6 +98,7 @@ class ResultRuntime:
     status_reference: Callable[[Any], Any] = lambda codes: None
     tree: _Trees | None = None
     checkify: Callable[[Any, str], None] = _no_checkify
+    flatten: Callable[[Any], Any] = lambda node: None
 
 
 _runtime = ResultRuntime()
@@ -479,48 +483,298 @@ class Result(PyTreeNode, Generic[T]):
         return self.value
 
 
-def worst_status(tree, /):
-    """Worst status among all results in a tree. An empty tree has status OK.
+class _Check(NamedTuple):
+    status: Any
+    column: bool
+    root: bool
 
-    Result values may themselves contain results. Structured static fields and
-    ordinary array leaves are ignored. Reductions stay on the array's backend.
-    """
-    codes = []
+
+def _stored_field(kind, name):
+    # Never read a computed attribute to decide whether a record is checked.
+    descriptor = inspect.getattr_static(kind, name, None)
+    return not hasattr(descriptor, "__get__") or isinstance(
+        descriptor, (MemberDescriptorType, type(_Check.status))
+    )
+
+
+def _status_fields(node, *, recovering=True):
+    """A foreign field named status can also hold unrelated application data."""
+    if isinstance(node, Result):
+        return ("status",)
+    kind = type(node)
+    names: tuple[str, ...] = ()
+    if is_dataclass(node):
+        names = tuple(
+            item.name
+            for item in fields(node)
+            if not item.metadata.get("static")
+            and (item.metadata.get("status") or item.name == "status")
+            and _stored_field(kind, item.name)
+            and (
+                item.metadata.get("status")
+                or recovering
+                or _integer_status(getattr(node, item.name))
+            )
+        )
+    elif isinstance(node, tuple) and "status" in getattr(kind, "_fields", ()):
+        if _stored_field(kind, "status") and (
+            recovering or _integer_status(getattr(node, "status"))
+        ):
+            names = ("status",)
+    return names
+
+
+def _children(node, computed):
+    """Status inspection also sees storage inside opaque value projections."""
+    if isinstance(node, Mapping):
+        return node.values()
+    if isinstance(node, (tuple, list)):
+        return node
+    # A native dataclass flattener could itself evaluate a computed descriptor.
+    if not isinstance(node, PyTreeNode) and not computed:
+        native = _runtime.flatten(node)
+        if native is not None:
+            return native[0]
+    if is_dataclass(node):
+        return [
+            getattr(node, f.name)
+            for f in fields(node)
+            if not f.metadata.get("static") and (not computed or f.name != "status")
+        ]
+    return ()
+
+
+def _stored_checks(tree, *, recovering=False):
+    if _runtime.tree is None and _prepare is not None:
+        _prepare()
+    checks: list[_Check] = []
 
     def visit(node):
-        if isinstance(node, Result):
-            code = node.status
-            if 0 not in getattr(code, "shape", ()):
-                codes.append(code.max() if getattr(code, "shape", ()) else code)
-            visit(node.value)
-        elif isinstance(node, PyTreeNode):
-            for item in dataclass_fields(type(node)):
-                if not item.metadata.get("static"):
-                    visit(getattr(node, item.name))
-        elif isinstance(node, Mapping):
-            for child in node.values():
-                visit(child)
-        elif isinstance(node, (tuple, list)):
-            for child in node:
-                visit(child)
-        elif not is_structure(node) and not hasattr(node, "shape"):
-            # Honor user-defined JAX pytree containers as well as Structured records.
-            if _runtime.tree is None:
-                return
-
-            for child in _runtime.tree.tree_leaves(
-                node, is_leaf=lambda value: isinstance(value, Result)
-            ):
-                if child is not node:
-                    visit(child)
+        if node is None or isinstance(node, (bool, int, float, complex, str, bytes)):
+            return
+        # A foreign record may also expose a dtype. Only skip native arrays.
+        if isinstance(node, (np.ndarray, np.generic)) or (
+            not is_dataclass(node)
+            and hasattr(node, "dtype")
+            and _runtime.status_reference((node,)) is node
+        ):
+            return
+        # Graph capture can fail on a missing class attribute. These exact
+        # types have known layouts, but subclasses still need inspection.
+        kind = type(node)
+        computed = kind not in (Result, Diagnostics, tuple, list, dict) and not _stored_field(
+            kind, "status"
+        )
+        if recovering and computed:
+            raise TypeError("recover requires stored statuses and cannot read a computed status")
+        if is_structure(node):
+            return
+        names = _status_fields(node, recovering=recovering)
+        codes = [getattr(node, name) for name in names]
+        for code in getattr(node, "stored_statuses", ()):
+            if all(code is not other for other in codes):
+                codes.append(code)
+        if codes:
+            column = getattr(node, "status_axes", ())[-1:] == ("column",)
+            checks.extend(_Check(code, column, node is tree) for code in codes)
+        for child in _children(node, computed):
+            visit(child)
 
     visit(tree)
+    return checks
+
+
+def worst_status(tree, /):
+    """Worst stored status in a tree, or OK when there are no checks.
+
+    Includes stored checks inside opaque records and nested results. Static
+    fields, computed properties and noninteger foreign status labels are
+    ignored. Explicit checks require integers. Reductions stay on the array's
+    backend.
+    """
+    codes: list[Any] = []
+    for check in _stored_checks(tree):
+        code = _status_array(check.status)
+        if 0 in code.shape:
+            continue
+        # A negative invalid code must not disappear behind a successful lane.
+        xp = _runtime.array_namespace(code)
+        valid = (code >= 0) & (code <= int(Status.VIOLATED))
+        codes.append(xp.max(xp.where(valid, code, int(Status.VIOLATED))))
     like = _runtime.status_reference(codes)
     if like is not None:
         xp = _runtime.array_namespace(like)
         backend = _runtime.native_backend_of(like)
         return xp.max(xp.stack([backend.asarray(c, like=like) for c in codes]))
     return Status(max((int(c) for c in codes), default=int(Status.OK)))
+
+
+def _integer_status(code):
+    if isinstance(code, int):
+        return not isinstance(code, bool)
+    return hasattr(code, "dtype") and _runtime.array_namespace(code).isdtype(code.dtype, "integral")
+
+
+def _status_array(code):
+    if not _integer_status(code):
+        raise TypeError("stored checks require integer status codes")
+    return np.asarray(int(code)) if isinstance(code, int) else code
+
+
+def _compatible(a, b):
+    if a.shape != b.shape:
+        raise ValueError("recover requires matching leaf shapes")
+    if _runtime.native_backend_of(a) is not _runtime.native_backend_of(b):
+        raise TypeError("recover requires matching array backends")
+    if a.dtype != b.dtype:
+        raise TypeError("recover requires matching leaf dtypes")
+    left, right = getattr(a, "device", None), getattr(b, "device", None)
+    if left is not None and right is not None and left != right:
+        raise ValueError("recover requires matching devices")
+
+
+def _host_scalar(value):
+    return not value.shape and isinstance(value, (np.ndarray, np.generic))
+
+
+def _acceptance(candidate, fallback):
+    checks = _stored_checks(candidate, recovering=True)
+    previous = _stored_checks(fallback, recovering=True)
+    if not checks or len(checks) != len(previous):
+        raise TypeError("recover requires matching trees with stored statuses")
+    columns = len(checks) == 1 and checks[0].column and checks[0].root
+    ok = None
+    for (code, column, root), (other, axis, top) in zip(checks, previous, strict=True):
+        if (column, root) != (axis, top):
+            raise ValueError("recover requires matching status axes and structure")
+        status = _status_array(code)
+        _compatible(status, _status_array(other))
+        xp = _runtime.array_namespace(status)
+        accepted = status == int(Status.OK)
+        if column and not columns:
+            accepted = xp.all(accepted, axis=-1)
+        if ok is not None:
+            if _host_scalar(ok):
+                ok = _runtime.native_backend_of(accepted).asarray(ok, like=accepted)
+            elif _host_scalar(accepted):
+                accepted = _runtime.native_backend_of(ok).asarray(accepted, like=ok)
+            _compatible(accepted, ok)
+            accepted = accepted & ok
+        ok = accepted
+    return ok, columns
+
+
+def recover(candidate: T, fallback: T, /) -> T:
+    """Keep successful candidate lanes and take failed lanes from fallback.
+
+    A single checked record with a final column status selects each column
+    independently. A composite carry accepts a batch lane only when every
+    stored check in that lane succeeds. Both inputs must have identical
+    structure, static metadata, array shapes, dtypes, backends and devices.
+    A computed status anywhere in the carry raises TypeError without evaluation.
+
+    Examples:
+        >>> old = stx.Result(np.array(2.0), np.array(0), stx.Diagnostics())
+        >>> trial = stx.Result(np.array(np.nan), np.array(3), stx.Diagnostics())
+        >>> print(stx.recover(trial, old).unwrap())
+        2.0
+    """
+    ok, columns = _acceptance(candidate, fallback)
+    batch = tuple(ok.shape[:-1] if columns else ok.shape)
+    mismatch = "recover requires identical PyTree structure and static metadata"
+
+    def select(a, b, sharing=None):
+        if not is_dataclass(a) and not isinstance(a, tuple) and hasattr(a, "dtype"):
+            if not hasattr(b, "dtype") or is_dataclass(b):
+                raise TypeError(mismatch)
+            _compatible(a, b)
+            if a.shape[: len(batch)] != batch:
+                raise ValueError("every leaf must have the batch prefix; try vmap over recover")
+            if columns and (a.ndim <= len(batch) or a.shape[-1] != ok.shape[-1]):
+                raise ValueError("every dynamic leaf needs a matching final column axis")
+            # A host status or a factor with host inputs and native storage
+            # can have a scalar predicate on a different backend from this pair.
+            mask = ok
+            if _host_scalar(ok):
+                mask = _runtime.native_backend_of(a).asarray(ok, like=a)
+            elif not ok.shape and isinstance(a, (np.ndarray, np.generic)):
+                if _is_concrete(ok):
+                    mask = _runtime.native_backend_of(a).asarray(ok, like=a)
+                else:
+                    # A traced predicate cannot be copied back to the host.
+                    backend = _runtime.native_backend_of(ok)
+                    a, b = backend.asarray(a, like=ok), backend.asarray(b, like=ok)
+            xp = _runtime.array_namespace(a, mask)
+            shape = (*batch, *((1,) * (a.ndim - ok.ndim)), *ok.shape[len(batch) :])
+            if sharing is None:
+                return xp.where(xp.reshape(mask, shape), a, b)
+            # Without a native registry, enforce the same alias bijection as
+            # a sharing-preserving node's flattened slot map.
+            left, right, selected = sharing
+            if left.setdefault(id(a), b) is not b or right.setdefault(id(b), a) is not a:
+                raise ValueError(mismatch)
+            if id(a) not in selected:
+                selected[id(a)] = xp.where(xp.reshape(mask, shape), a, b)
+            return selected[id(a)]
+        if type(a) is not type(b):
+            raise TypeError(mismatch)
+        if is_structure(a):
+            if a is not b and literal_key(a) != literal_key(b):
+                raise ValueError(mismatch)
+            return a
+        if isinstance(a, Mapping):
+            if a.keys() != b.keys():
+                raise TypeError(mismatch)
+            return map_container(a, lambda key, child: select(child, b[key], sharing))
+        statuses = _status_fields(a)
+        if isinstance(a, (tuple, list)):
+            if len(a) != len(b):
+                raise TypeError(mismatch)
+            if statuses:
+                names = getattr(type(a), "_fields", ())
+                return type(a)(
+                    *(
+                        select(_status_array(x), _status_array(y), sharing)
+                        if name in statuses
+                        else select(x, y, sharing)
+                        for name, x, y in zip(names, a, b, strict=True)
+                    )
+                )
+            return map_container(a, lambda i, child: select(child, b[i], sharing))
+        shared = getattr(type(a), "_preserve_sharing", False)
+        if not isinstance(a, PyTreeNode) or shared:
+            native = _runtime.flatten(a)
+            if native is not None:
+                other = _runtime.flatten(b)
+                leaves, spec = native
+                if other is None or spec != other[1]:
+                    raise ValueError(mismatch)
+                return spec.unflatten([select(x, y) for x, y in zip(leaves, other[0], strict=True)])
+            if shared and sharing is None:
+                sharing = ({}, {}, {})
+        if not is_dataclass(a):
+            raise TypeError(mismatch)
+        values = {}
+        for f in fields(a):
+            x, y = getattr(a, f.name), getattr(b, f.name)
+            if f.metadata.get("static"):
+                if x is not y and literal_key(x) != literal_key(y):
+                    raise ValueError(mismatch)
+                values[f.name] = x
+            else:
+                if f.name in statuses:
+                    x, y = _status_array(x), _status_array(y)
+                values[f.name] = select(x, y, sharing)
+        # Graph capture needs ordinary constructors to return frozen records.
+        # Operator constructors, conversely, may perform numerical checks.
+        if isinstance(a, (Result, Diagnostics)):
+            return type(a)(**values)
+        result = object.__new__(type(a))
+        for name, value in values.items():
+            object.__setattr__(result, name, value)
+        return result
+
+    return select(candidate, fallback)
 
 
 def values(results, /, *, errors: Literal["nan", "raise", "warn"] | None = None):
