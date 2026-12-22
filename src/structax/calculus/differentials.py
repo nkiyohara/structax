@@ -584,17 +584,17 @@ def pair_shifts(first, second, bound, real, growth=0, margin=0):
     be lowered by what it was raised, which leaves it as it was, or until its smallest
     nonzero part is `margin` bits above the least normal number. That allowance is taken
     first from the factor with more of it, until both have the same, and the rest is split
-    between them. Where the bound itself passes the largest exponent the products could
-    overflow as they are, so all of it is lowered, past the allowance if need be. Where it
-    does not, a part that is a normal number stays one, and the products are lowered at
-    least as far as they were raised, so an action overflows only where it would unscaled."""
+    between them, never past it. So a part that is a normal number stays one, and the
+    products are lowered at least as far as they were raised, so an action overflows only
+    where it would unscaled. The bound can be far above the largest sum, so lowering past
+    the allowance could flush a normal part where nothing overflows."""
     maxexp = np.finfo(real).maxexp
     (first_top, first_room), (second_top, second_room) = first, second
     first_raise, second_raise = kernels.maximum(-first_top, 0), kernels.maximum(-second_top, 0)
     excess = kernels.maximum(bound + growth + first_raise + second_raise - maxexp, 0)
     first_room = kernels.maximum(first_raise, first_room + first_raise - margin)
     second_room = kernels.maximum(second_raise, second_room + second_raise - margin)
-    excess = kernels.where(bound > maxexp, excess, _least(excess, first_room + second_room))
+    excess = _least(excess, first_room + second_room)
     gap = first_room - second_room
     first_lower = _least(excess, kernels.maximum(gap, 0))
     second_lower = _least(excess, kernels.maximum(-gap, 0))

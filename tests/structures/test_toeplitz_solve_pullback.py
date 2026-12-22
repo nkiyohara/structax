@@ -591,7 +591,8 @@ def test_torch_far_columns_and_large_weights():
 # growth is larger there, and a gradient near the largest number must not overflow on the
 # way. Its transforms mix the lags, so they cannot keep lags 2¹⁰⁰ apart in general; with
 # one entry in each of b and w they are exact, and so must be their pullback. None of
-# these products overflows as it is, so no part that is a normal number may be flushed.
+# these products overflows as it is, so no part that is a normal number may be flushed,
+# also where ‖λ‖₁ ‖x‖₁ passes the largest number though no sum of the pullback does.
 ROOM = {
     "a zero column beside a lag at 2⁻⁷⁰": (
         "solve",
@@ -638,6 +639,27 @@ ROOM = {
         )
         for n in (16, 32, 64)
     },
+    **{
+        f"lags at 2⁻⁶² beside a 1-norm bound past the largest number for t = {t:g}": (
+            "solve",
+            t,
+            t * (B**63 * (unit(0, 1, 4) + unit(1, 1, 4)) + unit(3, B**-126, 4)),
+            t * (B**63 * (unit(0, 1, 4) + unit(1, 1, 4)) + unit(3, B**-126, 4)),
+        )
+        for t in (1.0, 1e18)
+    },
+    "quadratic lags at 2⁻⁶² beside a 1-norm bound past the largest number": (
+        "quadratic",
+        1.0,
+        B**63 * (unit(0, 1, 4) + unit(1, 1, 4)) + unit(3, B**-126, 4),
+        Q(1.0),
+    ),
+    "an imaginary lag at 2⁻⁵⁵ beside a 1-norm bound past the largest number": (
+        "solve",
+        1.0,
+        unit(16, (2 - B**-17) * B**63 + 1j * B**-120, 32),
+        unit(0, (2 - B**-17) * B**63 - 1j * B**-120, 32),
+    ),
     "a lag near the largest number by stencil": (
         "solve",
         1.0,
@@ -676,8 +698,15 @@ SUBNORMAL_QUOTIENTS = {
 }
 
 
+# The reverse transform of PyTorch overflows to NaN for this product as it is, on bac9cd91
+# as well. Lowering it past its room would flush the imaginary lag in JAX, which keeps it.
+TORCH_TRANSFORM_OVERFLOW = {"an imaginary lag at 2⁻⁵⁵ beside a 1-norm bound past the largest number"}
+
+
 @pytest.mark.torch
-@pytest.mark.parametrize("case", {**ROOM, **SUBNORMAL_QUOTIENTS})
+@pytest.mark.parametrize(
+    "case", [c for c in {**ROOM, **SUBNORMAL_QUOTIENTS} if c not in TORCH_TRANSFORM_OVERFLOW]
+)
 def test_torch_lags_at_the_bottom_of_the_range_keep_their_scale(case):
     kind, scale, b, w = {**ROOM, **SUBNORMAL_QUOTIENTS}[case]
     torch_each_lag(kind, True, scale, "f4", b, w)
