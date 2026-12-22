@@ -335,6 +335,23 @@ def test_breakdown_preserves_factors_status_and_nan(problem, status, routine, la
             assert all(np.isnan(np.asarray(part)).all() for part in parts)
 
 
+@pytest.mark.parametrize("dtype", DTYPES)
+def test_gbtrf_cannot_hide_a_small_multiplier(lapack_calls, dtype):
+    tiny = np.finfo(dtype).tiny
+    phase = 1j if np.dtype(dtype).kind == "c" else 1
+    # The first column swaps. The old diagonal becomes the numerator.
+    for entry, expected in ((0, 0), (2 * tiny, tiny), (tiny, None)):
+        matrix = np.array([[phase * entry, 2], [2, 0]], dtype=dtype)
+        bands = torch.from_numpy(_pack(matrix, 1, 1))
+        factors, pivots = by_name("torch").kernels["banded_lu"](bands, lower=1, upper=1)
+        assert pivots[0] == 1
+        if expected is None:
+            assert torch.isnan(factors).all()
+        else:
+            assert factors[3, 0].item() == phase * expected
+    assert lapack_calls == ["gbtrf"] * 3
+
+
 @pytest.mark.parametrize("failure", ["singular", "nonfinite_rhs"])
 def test_triangular_and_lu_solve_breakdown(failure, lapack_calls):
     kernels = by_name("torch").kernels

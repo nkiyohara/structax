@@ -22,8 +22,8 @@ scale of A and of the directions keeps them all in range. Each real or imaginary
 therefore carries its own exponent through a sweep along a direction. A sum is taken relative
 to its largest term, so it only has the rounding errors of the precision, and a result only
 leaves the range if its own value does. The factors of A are plain numbers of the working
-precision, so a term of U or of the multipliers that underflows next to the largest entry
-of A is zero here, as it is in a dense factorization.
+precision. The factorization rejects a nonzero pivot-column entry whose multiplier
+falls below the normal range. A term already flushed to zero is lost to the sweep.
 """
 
 import numpy as np

@@ -168,6 +168,7 @@ class Recurrences:
         slot = offsets + 2 * lower - active_row
         window = xp.where(slot < span, padded[active_row, self._clip_indices(slot, span)], 0)
         zeros = self._zeros((lower, 1), bands)
+        tiny = xp.finfo(bands.dtype).smallest_normal
 
         def eliminate(active, new_row):
             column = active[:, 0]
@@ -178,16 +179,25 @@ class Recurrences:
             top = xp.take(active, pivot[None], axis=0)[0]
             swapped = xp.where(active_row == pivot, active[0], active)
             den = xp.where(top[0] != 0, top[0], 1)
-            multipliers = swapped[1:, 0] / den
+            # Only the live column after the swap determines the multipliers.
+            # Compare before rounding at tiny, and catch a flushed quotient even
+            # when scaling the threshold down would itself underflow.
+            entries = swapped[1:, 0]
+            small = xp.abs(entries) < tiny * xp.abs(den)
+            multipliers = entries / den
+            lost = xp.any((entries != 0) & (small | (xp.abs(multipliers) < tiny)))
             rest = swapped[1:, 1:] - multipliers[:, None] * top[None, 1:]
             shifted = xp.concat((rest, zeros), axis=1)
-            return xp.concat((shifted, new_row[None])), (pivot, top, multipliers)
+            return xp.concat((shifted, new_row[None])), (pivot, top, multipliers, lost)
 
-        _, (pivots, u_rows, multipliers) = self.scan(eliminate, window, padded[lower + 1 :])
+        _, (pivots, u_rows, multipliers, lost) = self.scan(eliminate, window, padded[lower + 1 :])
         d = (span - 1 - self._indices(span, bands))[:, None]
         j = indices[None, :]
         u = xp.where(j >= d, u_rows[self._clip_indices(j - d, n), d], 0)
-        return xp.concat((u, multipliers.T)), xp.astype(pivots, xp.int32) + indices
+        # The factorization rule rejects nonfinite pivots. Keep NaNs out of the
+        # elimination itself so the remaining pivot indices stay usable.
+        factors = xp.where(xp.any(lost), float("nan"), xp.concat((u, multipliers.T)))
+        return factors, xp.astype(pivots, xp.int32) + indices
 
     def banded_lu_solve(
         self, factors, pivots, b, *, lower, upper, orientation="plain", unit_upper=False

@@ -193,6 +193,25 @@ that column in its batch item. A scalar failure applies to the whole answer.
 For accuracy-sensitive float32 inputs, see
 [working precision](planning-and-limits.md#precision-and-search-limits).
 
+### Small multipliers and subnormal inputs
+
+Pivoted band LU divides each entry below the pivot by the pivot after
+the row swap. If a nonzero entry would give a multiplier smaller in
+magnitude than the smallest normal number of the working precision,
+the factor and answers that use it report `UNRESOLVED`. This check also
+applies to entries created during elimination. For example, in float32
+the ratio $2^{-120}/2^{40}$ rounds to zero even though both inputs are
+normal. An exact zero entry and a multiplier of $2^{-126}$ both pass
+this check. The default failure value and its active derivatives are NaN.
+
+On CPUs, flush-to-zero (FTZ) discards subnormal results and
+denormals-are-zero (DAZ) treats subnormal inputs as zero. JAX on XLA CPU
+and PyTorch with `torch.set_flush_denormal(True)` can therefore read a
+subnormal tangent or cotangent as zero before arithmetic. The band
+inverse sweep cannot recover a direction already lost on input. Scale
+the direction into the normal range before passing it to the backend,
+then undo the scale on the derivative.
+
 ## Status
 
 [`stx.Status`](../reference/planning.md) has four values, ordered by severity. An
