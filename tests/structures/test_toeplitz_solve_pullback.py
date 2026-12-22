@@ -814,3 +814,40 @@ def test_torch_partial_cancellations_by_stencil_keep_their_scale(case, dtype):
     kind, scale = CANCELLATIONS[case]
     b, w = cancelling(kind, scale, dtype)
     torch_each_lag(kind, True, scale, dtype, b, w)
+
+
+# bᴴ T⁻¹ b / 1024 for T = t I and b = 32 e₀, with t small enough that x b̄ / t, about 2¹²⁹ in
+# float32 at t = 1e-18, overflows unless the weight 2⁻¹⁰ is applied first. The pullback
+# raises the weight to 2⁰ before it multiplies z; the pair must then be lowered back.
+RAISED_WEIGHTS = {
+    "by stencil": (4, 32.0),
+    "through a circulant embedding": (32, 32 + 1j * B**-120),
+}
+
+
+@pytest.mark.parametrize("mode", ("eager", "jit", "vmap"))
+@pytest.mark.parametrize("turn", ("plain", "factored"))
+@pytest.mark.parametrize("dtype,real", [(d, r) for d in ("f4", "f8") for r in (False, True)])
+def test_a_raised_weight_is_lowered_back_by_stencil(dtype, real, turn, mode):
+    n, entry = RAISED_WEIGHTS["by stencil"]
+    scale = 1e-18 if dtype == "f4" else B**-510
+    b, w = unit(0, entry, n), Q(1 / 1024)
+    each_lag("quadratic", True, scale, dtype, b, w, turn=turn, mode=mode, real=real)
+
+
+@pytest.mark.parametrize("mode", ("eager", "jit", "vmap"))
+@pytest.mark.parametrize("turn", ("plain", "factored"))
+def test_a_raised_weight_is_lowered_back_through_a_circulant_embedding(turn, mode):
+    n, entry = RAISED_WEIGHTS["through a circulant embedding"]
+    each_lag("quadratic", True, 1e-18, "f4", unit(0, entry, n), Q(1 / 1024), turn=turn, mode=mode)
+
+
+@pytest.mark.torch
+@pytest.mark.parametrize(
+    "case,dtype",
+    [("by stencil", "f4"), ("by stencil", "f8"), ("through a circulant embedding", "f4")],
+)
+def test_torch_a_raised_weight_is_lowered_back(case, dtype):
+    n, entry = RAISED_WEIGHTS[case]
+    scale = 1e-18 if dtype == "f4" else B**-510
+    torch_each_lag("quadratic", True, scale, dtype, unit(0, entry, n), Q(1 / 1024))

@@ -573,10 +573,11 @@ def _bound_exponent(first, second, delta):
     return kernels.frexp(reduce(mul, sizes) * (1 + delta))[1]
 
 
-def pair_shifts(first, second, bound, real, growth=0, margin=0):
+def pair_shifts(first, second, bound, real, growth=0, margin=0, raised=0):
     """Exponents for two factors, each given by its top exponent and room from
     `exponent_range`, whose products, and the sums the pullback forms of them, are below
-    2ᵇ for the bound b of the factors as they are.
+    2ᵇ for the bound b of the factors as they are. The first factor may come raised
+    already, by `raised` bits, which count as raised here too.
 
     A factor whose top is below 2⁰ is raised to it, which never rounds an entry. Only what
     the bound, raised and with `growth` bits for the transforms of an action, passes the
@@ -602,10 +603,12 @@ def pair_shifts(first, second, bound, real, growth=0, margin=0):
     # parts has the sum of the rooms less |minexp| above it.
     product_room = kernels.maximum(first_room + second_room + finfo.minexp - margin, 0)
     product_room = first_raise + second_raise + product_room
-    first_room = kernels.maximum(first_raise, first_room + first_raise - margin)
+    undone = first_raise + raised
+    product_room = kernels.maximum(product_room, undone + second_raise)
+    first_room = kernels.maximum(undone, first_room + first_raise - margin)
     second_room = kernels.maximum(second_raise, second_room + second_raise - margin)
     if not growth:
-        first_room, second_room = first_raise, second_raise
+        first_room, second_room = undone, second_raise
     excess = _least(excess, _least(first_room + second_room, product_room))
     gap = first_room - second_room
     first_lower = _least(excess, kernels.maximum(gap, 0))
@@ -681,8 +684,15 @@ def balanced_pairing(varied: Toeplitz, adjoint, value, action, weight=None):
     x_top, x_room, x_sizes, x_active = exponent_range(value, 0)
     bound = _bound_exponent(kernels.sum(lam_sizes, axis=0), kernels.sum(x_sizes, axis=0), delta)
     growth, margin = _action_growth(varied)
+    # λ = w z is lowered back at most to its own scale, which stage one may have raised.
     shifts = pair_shifts(
-        (lam_top, lam_room), (x_top, x_room), bound + lam_top + x_top, real, growth, margin
+        (lam_top, lam_room),
+        (x_top, x_room),
+        bound + lam_top + x_top,
+        real,
+        growth,
+        margin,
+        raised=kernels.maximum(lam_shift, 0) if weight is not None else 0,
     )
     lam, x = times_power(lam, shifts[0]), times_power(value, shifts[1])
     active = lam_active & x_active
