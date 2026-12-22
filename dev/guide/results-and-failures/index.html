@@ -1811,6 +1811,17 @@
   
 </li>
         
+          <li class="md-nav__item">
+  <a href="#small-multipliers-and-subnormal-inputs" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        Small multipliers and subnormal inputs
+      </span>
+    </span>
+  </a>
+  
+</li>
+        
       </ul>
     </nav>
   
@@ -3014,6 +3025,17 @@
   
 </li>
         
+          <li class="md-nav__item">
+  <a href="#small-multipliers-and-subnormal-inputs" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        Small multipliers and subnormal inputs
+      </span>
+    </span>
+  </a>
+  
+</li>
+        
       </ul>
     </nav>
   
@@ -3412,6 +3434,22 @@ has shape <code>(*batch_shape, k)</code>. With <code>errors="nan"</code> a faile
 that column in its batch item. A scalar failure applies to the whole answer.
 For accuracy-sensitive float32 inputs, see
 <a href="../planning-and-limits/#precision-and-search-limits">working precision</a>.</p>
+<h3 id="small-multipliers-and-subnormal-inputs">Small multipliers and subnormal inputs<a class="headerlink" href="#small-multipliers-and-subnormal-inputs" title="Permanent link">&para;</a></h3>
+<p>Pivoted band LU divides each entry below the pivot by the pivot after
+the row swap. If a nonzero entry would give a multiplier smaller in
+magnitude than the smallest normal number of the working precision,
+the factor and answers that use it report <code>UNRESOLVED</code>. This check also
+applies to entries created during elimination. For example, in float32
+the ratio <span class="arithmatex">\(2^{-120}/2^{40}\)</span> rounds to zero even though both inputs are
+normal. An exact zero entry and a multiplier of <span class="arithmatex">\(2^{-126}\)</span> both pass
+this check. The default failure value and its active derivatives are NaN.</p>
+<p>On CPUs, flush-to-zero (FTZ) discards subnormal results and
+denormals-are-zero (DAZ) treats subnormal inputs as zero. JAX on XLA CPU
+and PyTorch with <code>torch.set_flush_denormal(True)</code> can therefore read a
+subnormal tangent or cotangent as zero before arithmetic. The band
+inverse sweep cannot recover a direction already lost on input. Scale
+the direction into the normal range before passing it to the backend,
+then undo the scale on the derivative.</p>
 <h2 id="status">Status<a class="headerlink" href="#status" title="Permanent link">&para;</a></h2>
 <p><a href="../../reference/planning/"><code>stx.Status</code></a> has four values, ordered by severity. An
 answer built from several parts takes the worst status of its parts.</p>
