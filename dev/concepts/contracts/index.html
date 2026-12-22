@@ -3228,15 +3228,24 @@ further queries: the derivative of a solve is another solve with the same factor
 factorization or iteration is differentiated, with one exception. The value of
 <code>sample</code> is defined by the square root the plan chose, so its derivative
 differentiates that factorization.</p>
-<p>Linear estimators such as <code>Hutchinson</code> differentiate their own draw from the same key.
+<p>The derivative of a named estimator is one of three quantities, and
+<code>Plan.derivative_semantics</code> and <code>Plan.explain()</code> report which one for each output. An
+<code>"approximation"</code> is the derivative of the returned estimate with the key fixed:
+<code>Hutchinson</code> differentiates its own draw, and an <code>SLQ</code> log determinant differentiates
+the finite Gauss quadrature for its probes. A <code>"target"</code> is the derivative of the
+estimated quantity rather than of the estimate: <code>SLQ(derivative="logdet")</code> with
+<code>inner_method=None</code> uses Jacobi's formula exactly, a deterministic exact target, and
 <code>HutchPP</code>, <code>XTrace</code> and <code>XDiag</code> hold their random orthonormal sketch bases fixed and do
-not differentiate QR; their derivatives are unbiased estimates of the mathematical
-derivative on the same key and basis. An <code>SLQ</code> log determinant differentiates the
-finite Gauss quadrature for its probes; with <code>derivative="logdet"</code>,
-<code>inner_method=None</code> uses Jacobi's formula exactly and <code>inner_method=method</code> estimates
-it on the same probes. A direction that breaks a promise is outside the contract, but
-forward and reverse mode remain transposes on every direction. See
-<a href="../../guide/derivatives/">derivatives</a>.</p>
+not differentiate QR, giving unbiased estimates of the mathematical derivative on the
+same key and basis. A <code>"surrogate"</code> is that target only up to inner solver tolerance,
+for an iterative <code>inner_method</code>, for <code>SLQ(derivative="logdet", inner_method=method)</code>,
+which estimates Jacobi's trace on the same probes, and for iterative solves. A target or
+surrogate derivative composed with a nonlinear function, such as
+<code>0.5 * stx.compute(stx.logdet(K, method=stx.SLQ(..., derivative="logdet"), key=key)) ** 2</code>,
+can give a nonconservative gradient field; it is unbiased only for an affine consumer.
+Second derivatives are refused for every output whose derivative is not exact. A
+direction that breaks a promise is outside the contract, but forward and reverse mode
+remain transposes on every direction. See <a href="../../guide/derivatives/">derivatives</a>.</p>
 <h2 id="6-explanations-and-planning-errors">6. Explanations and planning errors<a class="headerlink" href="#6-explanations-and-planning-errors" title="Permanent link">&para;</a></h2>
 <p><code>stx.explain</code> prints the rule tree, the statement of each rule, its published source
 and its Lean theorem, and the promises verified and relied on. <code>Plan.diagram()</code> draws

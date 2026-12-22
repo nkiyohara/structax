@@ -2516,6 +2516,17 @@
 </li>
         
           <li class="md-nav__item">
+  <a href="#structax.api.Plan.derivative_semantics" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        <code class="doc-symbol doc-symbol-toc doc-symbol-attribute"></code>&nbsp;derivative_semantics
+      </span>
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
   <a href="#structax.api.Plan.exact" class="md-nav__link">
     <span class="md-ellipsis">
       <span class="md-typeset">
@@ -4877,6 +4888,17 @@
     <span class="md-ellipsis">
       <span class="md-typeset">
         <code class="doc-symbol doc-symbol-toc doc-symbol-attribute"></code>&nbsp;precision
+      </span>
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#structax.api.Plan.derivative_semantics" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        <code class="doc-symbol doc-symbol-toc doc-symbol-attribute"></code>&nbsp;derivative_semantics
       </span>
     </span>
   </a>
@@ -8942,6 +8964,35 @@ pairs such as <code>("K.terms[0].factors[1]", positive_definite)</code>.</p>
     <div class="doc doc-contents ">
 
         <p>Arithmetic and residual evidence per query, in public output order.</p>
+
+    </div>
+
+</div>
+
+<div class="doc doc-object doc-attribute">
+
+
+
+<h4 id="structax.api.Plan.derivative_semantics" class="doc doc-heading">
+<code class="doc-symbol doc-symbol-heading doc-symbol-attribute"></code>            <span class="doc doc-object-name doc-attribute-name">derivative_semantics</span>
+
+
+  <span class="doc doc-labels">
+      <small class="doc doc-label doc-label-property"><code>property</code></small>
+  </span>
+
+<a href="#structax.api.Plan.derivative_semantics" class="headerlink" title="Permanent link">&para;</a></h4>
+<div class="language-python doc-signature highlight"><pre><span></span><code><a id="__codelineno-0-1" name="__codelineno-0-1" href="#__codelineno-0-1"></a><span class="n">derivative_semantics</span><span class="p">:</span> <span class="n"><span title="tuple">tuple</span></span><span class="p">[</span><span class="n"><span title="structax.planner.semantics.DerivativeSemantics">DerivativeSemantics</span></span><span class="p">,</span> <span class="o">...</span><span class="p">]</span>
+</code></pre></div>
+
+    <div class="doc doc-contents ">
+
+        <p>What the first derivative of each output computes, in public output order.</p>
+<p>Each entry has a <code>kind</code>: <code>"exact"</code>; <code>"approximation"</code>, the derivative of a
+returned random estimate with its key fixed; <code>"target"</code>, the derivative of the
+estimated quantity rather than of the estimate; or <code>"surrogate"</code>, that target
+only up to an inner tolerance. Its <code>order</code> is 1 when second derivatives are
+refused, and <code>parts</code> names the estimator behind each non-exact kind.</p>
 
     </div>
 
@@ -14219,11 +14270,12 @@ and codecs together.</p>
 <a id="__codelineno-0-32" name="__codelineno-0-32" href="#__codelineno-0-32"></a>    <span class="n">equivalent_when</span><span class="p">:</span> <span class="n"><span title="collections.abc.Callable">Callable</span></span><span class="p">[</span><span class="o">...</span><span class="p">,</span> <span class="n"><span title="bool">bool</span></span><span class="p">]</span> <span class="o">|</span> <span class="kc">None</span> <span class="o">=</span> <span class="kc">None</span><span class="p">,</span>
 <a id="__codelineno-0-33" name="__codelineno-0-33" href="#__codelineno-0-33"></a>    <span class="n">gauge</span><span class="p">:</span> <span class="n"><span title="str">str</span></span> <span class="o">|</span> <span class="kc">None</span> <span class="o">=</span> <span class="kc">None</span><span class="p">,</span>
 <a id="__codelineno-0-34" name="__codelineno-0-34" href="#__codelineno-0-34"></a>    <span class="n">guarantee</span><span class="p">:</span> <span class="n"><span title="str">str</span></span> <span class="o">=</span> <span class="s2">"exact"</span><span class="p">,</span>
-<a id="__codelineno-0-35" name="__codelineno-0-35" href="#__codelineno-0-35"></a>    <span class="n">squares_condition</span><span class="p">:</span> <span class="n"><span title="bool">bool</span></span> <span class="o">=</span> <span class="kc">False</span><span class="p">,</span>
-<a id="__codelineno-0-36" name="__codelineno-0-36" href="#__codelineno-0-36"></a>    <span class="n">pattern</span><span class="p">:</span> <span class="n"><span title="typing.Any">Any</span></span> <span class="o">=</span> <span class="kc">None</span><span class="p">,</span>
-<a id="__codelineno-0-37" name="__codelineno-0-37" href="#__codelineno-0-37"></a>    <span class="n">shares</span><span class="p">:</span> <span class="n"><span title="bool">bool</span></span> <span class="o">=</span> <span class="kc">False</span><span class="p">,</span>
-<a id="__codelineno-0-38" name="__codelineno-0-38" href="#__codelineno-0-38"></a>    <span class="n">matrix_cut</span><span class="p">:</span> <span class="n"><span title="bool">bool</span></span> <span class="o">=</span> <span class="kc">False</span><span class="p">,</span>
-<a id="__codelineno-0-39" name="__codelineno-0-39" href="#__codelineno-0-39"></a><span class="p">)</span>
+<a id="__codelineno-0-35" name="__codelineno-0-35" href="#__codelineno-0-35"></a>    <span class="n">derivative_kind</span><span class="p">:</span> <span class="n"><span title="structax.rules.core.DerivativeKind">DerivativeKind</span></span> <span class="o">=</span> <span class="s2">"exact"</span><span class="p">,</span>
+<a id="__codelineno-0-36" name="__codelineno-0-36" href="#__codelineno-0-36"></a>    <span class="n">squares_condition</span><span class="p">:</span> <span class="n"><span title="bool">bool</span></span> <span class="o">=</span> <span class="kc">False</span><span class="p">,</span>
+<a id="__codelineno-0-37" name="__codelineno-0-37" href="#__codelineno-0-37"></a>    <span class="n">pattern</span><span class="p">:</span> <span class="n"><span title="typing.Any">Any</span></span> <span class="o">=</span> <span class="kc">None</span><span class="p">,</span>
+<a id="__codelineno-0-38" name="__codelineno-0-38" href="#__codelineno-0-38"></a>    <span class="n">shares</span><span class="p">:</span> <span class="n"><span title="bool">bool</span></span> <span class="o">=</span> <span class="kc">False</span><span class="p">,</span>
+<a id="__codelineno-0-39" name="__codelineno-0-39" href="#__codelineno-0-39"></a>    <span class="n">matrix_cut</span><span class="p">:</span> <span class="n"><span title="bool">bool</span></span> <span class="o">=</span> <span class="kc">False</span><span class="p">,</span>
+<a id="__codelineno-0-40" name="__codelineno-0-40" href="#__codelineno-0-40"></a><span class="p">)</span>
 </code></pre></div>
 
     <div class="doc doc-contents first">
@@ -14242,7 +14294,9 @@ where that rule, in the same rules and limits, can give its form, unless a flop 
 memory limit is set, when both are tried and the limit decides.
 <code>squares_condition</code> marks a route whose forward error grows with κ² of the operand
 it reduces, such as normal equations or a Cholesky factor of AᴴA. The default
-planner still ranks it by cost. <code>Limits(stability="unsquared")</code> refuses it.</p>
+planner still ranks it by cost. <code>Limits(stability="unsquared")</code> refuses it.
+<code>derivative_kind</code> says what a derivative, tangent or variation computes, as
+<code>derivative</code> explains.</p>
 
 
 
@@ -14742,7 +14796,14 @@ every property of that part, including properties supplied by callers.</p>
 <a id="__codelineno-0-10" name="__codelineno-0-10" href="#__codelineno-0-10"></a>    <span class="n">proof</span><span class="p">:</span> <span class="n"><span title="str">str</span></span> <span class="o">|</span> <span class="kc">None</span> <span class="o">=</span> <span class="kc">None</span><span class="p">,</span>
 <a id="__codelineno-0-11" name="__codelineno-0-11" href="#__codelineno-0-11"></a>    <span class="n">theorem</span><span class="p">:</span> <span class="n"><span title="str">str</span></span> <span class="o">|</span> <span class="kc">None</span> <span class="o">=</span> <span class="kc">None</span><span class="p">,</span>
 <a id="__codelineno-0-12" name="__codelineno-0-12" href="#__codelineno-0-12"></a>    <span class="n">reference</span><span class="p">:</span> <span class="n"><span title="str">str</span></span> <span class="o">|</span> <span class="kc">None</span> <span class="o">=</span> <span class="kc">None</span><span class="p">,</span>
-<a id="__codelineno-0-13" name="__codelineno-0-13" href="#__codelineno-0-13"></a><span class="p">)</span> <span class="o">-&gt;</span> <span class="n"><span title="collections.abc.Callable">Callable</span></span><span class="p">[[</span><span class="n"><span title="collections.abc.Callable">Callable</span></span><span class="p">],</span> <span class="n"><a class="autorefs autorefs-internal" title="            Rule
+<a id="__codelineno-0-13" name="__codelineno-0-13" href="#__codelineno-0-13"></a>    <span class="n">method</span><span class="p">:</span> <span class="n"><span title="type">type</span></span><span class="p">[</span><span class="n"><a class="autorefs autorefs-internal" title="            Method
+
+
+  
+      dataclass
+   (structax.methods.Method)" href="../methods/#structax.Method">Method</a></span><span class="p">]</span> <span class="o">|</span> <span class="kc">None</span> <span class="o">=</span> <span class="kc">None</span><span class="p">,</span>
+<a id="__codelineno-0-14" name="__codelineno-0-14" href="#__codelineno-0-14"></a>    <span class="n">derivative_kind</span><span class="p">:</span> <span class="n"><span title="structax.rules.core.DerivativeKind">DerivativeKind</span></span> <span class="o">=</span> <span class="s2">"exact"</span><span class="p">,</span>
+<a id="__codelineno-0-15" name="__codelineno-0-15" href="#__codelineno-0-15"></a><span class="p">)</span> <span class="o">-&gt;</span> <span class="n"><span title="collections.abc.Callable">Callable</span></span><span class="p">[[</span><span class="n"><span title="collections.abc.Callable">Callable</span></span><span class="p">],</span> <span class="n"><a class="autorefs autorefs-internal" title="            Rule
 
 
   
@@ -14769,6 +14830,14 @@ With <code>differentiates_forms=True</code> they are instead recomputed from the
 backend differentiates the factorization that gives them. That is right only for a
 quantity defined by the factor itself, which is the case of <code>sample</code> alone; an
 iteration is never differentiated either way.</p>
+<p><code>method</code> names the method class a rule selected by <code>where</code> serves, as producers
+do through theirs. <code>derivative_kind</code> says what the rule computes: <code>"exact"</code>, the
+derivative of the returned map; <code>"approximation"</code>, the derivative of a returned
+random estimate with its key fixed; <code>"target"</code>, the derivative of the quantity it
+estimates rather than of the estimate; or <code>"surrogate"</code>, that target only up to an
+inner solver tolerance or a sampled inner term. A rule for a method without
+<code>exact</code> must declare one of the last three. Plans resolve the kind of each output
+from its selected method, so one rule can serve exact and estimated queries.</p>
 
 
     </div>
@@ -14819,7 +14888,14 @@ iteration is never differentiated either way.</p>
 <a id="__codelineno-0-9" name="__codelineno-0-9" href="#__codelineno-0-9"></a>    <span class="n">proof</span><span class="p">:</span> <span class="n"><span title="str">str</span></span> <span class="o">|</span> <span class="kc">None</span> <span class="o">=</span> <span class="kc">None</span><span class="p">,</span>
 <a id="__codelineno-0-10" name="__codelineno-0-10" href="#__codelineno-0-10"></a>    <span class="n">theorem</span><span class="p">:</span> <span class="n"><span title="str">str</span></span> <span class="o">|</span> <span class="kc">None</span> <span class="o">=</span> <span class="kc">None</span><span class="p">,</span>
 <a id="__codelineno-0-11" name="__codelineno-0-11" href="#__codelineno-0-11"></a>    <span class="n">reference</span><span class="p">:</span> <span class="n"><span title="str">str</span></span> <span class="o">|</span> <span class="kc">None</span> <span class="o">=</span> <span class="kc">None</span><span class="p">,</span>
-<a id="__codelineno-0-12" name="__codelineno-0-12" href="#__codelineno-0-12"></a><span class="p">)</span> <span class="o">-&gt;</span> <span class="n"><span title="collections.abc.Callable">Callable</span></span><span class="p">[[</span><span class="n"><span title="collections.abc.Callable">Callable</span></span><span class="p">],</span> <span class="n"><a class="autorefs autorefs-internal" title="            Rule
+<a id="__codelineno-0-12" name="__codelineno-0-12" href="#__codelineno-0-12"></a>    <span class="n">method</span><span class="p">:</span> <span class="n"><span title="type">type</span></span><span class="p">[</span><span class="n"><a class="autorefs autorefs-internal" title="            Method
+
+
+  
+      dataclass
+   (structax.methods.Method)" href="../methods/#structax.Method">Method</a></span><span class="p">]</span> <span class="o">|</span> <span class="kc">None</span> <span class="o">=</span> <span class="kc">None</span><span class="p">,</span>
+<a id="__codelineno-0-13" name="__codelineno-0-13" href="#__codelineno-0-13"></a>    <span class="n">derivative_kind</span><span class="p">:</span> <span class="n"><span title="structax.rules.core.DerivativeKind">DerivativeKind</span></span> <span class="o">=</span> <span class="s2">"exact"</span><span class="p">,</span>
+<a id="__codelineno-0-14" name="__codelineno-0-14" href="#__codelineno-0-14"></a><span class="p">)</span> <span class="o">-&gt;</span> <span class="n"><span title="collections.abc.Callable">Callable</span></span><span class="p">[[</span><span class="n"><span title="collections.abc.Callable">Callable</span></span><span class="p">],</span> <span class="n"><a class="autorefs autorefs-internal" title="            Rule
 
 
   
@@ -14838,7 +14914,8 @@ iterates on a varied input. What the body does with <code>d(f)</code> is planned
 tangent of a solve is <code>d(f)</code> for <code>f(q) = q.vector − K x</code>, followed by a solve with K's
 factors held, or by the query's method. A tangent body that names a <code>held</code> parameter
 receives the same immutable named mapping as a derivative body. With <code>via</code>,
-<code>delegate(value, d)</code> runs the indicated child query's tangent with its retained values.</p>
+<code>delegate(value, d)</code> runs the indicated child query's tangent with its retained values.
+<code>method</code> and <code>derivative_kind</code> are as for <code>derivative</code>.</p>
 
 
     </div>

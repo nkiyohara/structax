@@ -6441,6 +6441,10 @@ C. Bekas, E. Kokiopoulou and Y. Saad, Appl. Numer. Math. 57 (2007).</p>
 <p>With <code>inner_method</code>, a product with an inverse is a solve by that method, as in
 <code>stx.trace(stx.inv(K) @ dK, method=stx.Hutchinson(32, inner_method=stx.CG()), key=key)</code>;
 without it, such a solve is exact.</p>
+<p>The derivative is that of the returned estimate on the same probes, an
+<code>"approximation"</code> in <code>Plan.derivative_semantics</code>. With an iterative <code>inner_method</code> it
+is a <code>"surrogate"</code>, exact only up to the inner tolerance. Second derivatives are
+refused.</p>
 
 
 
@@ -6509,8 +6513,11 @@ without it, such a solve is exact.</p>
         <p>Hutch++ for a trace: with <code>k = num_probes // 3</code>, uses <code>k</code> products to build a range
 basis, <code>k</code> to evaluate its projected trace, and <code>k</code> to estimate the residual trace.
 Requires <code>num_probes &gt;= 3</code>. R. A. Meyer, C. Musco, C. Musco and D. P. Woodruff,
-SOSA (2021). <code>inner_method</code> is as for <code>Hutchinson</code>.
-The derivative holds the sketch basis fixed and estimates tr(dA).</p>
+SOSA (2021). <code>inner_method</code> is as for <code>Hutchinson</code>.</p>
+<p>The derivative holds the sketch basis Q fixed and estimates tr(dA) without bias,
+since tr(Qᴴ dA Q) + E[gᴴ P dA P g] = tr(dA) for P = I − Q Qᴴ. It is the derivative of
+the target, not of the returned estimate: a <code>"target"</code>, or a <code>"surrogate"</code> with an
+iterative <code>inner_method</code>. Second derivatives are refused.</p>
 
 
 
@@ -6584,7 +6591,10 @@ no independent standard error estimate, so the diagnostic is NaN.
 Each leave-one-out range basis is formed from the QR factor of <code>A Ω</code>, using
 normalized columns of <code>R⁻ᴴ</code> when the sketch is full rank and a small SVD when
 rank-deficient. Epperly, Tropp and Webber, SIMAX 45(1), 1–23 (2024).
-The derivative holds the sketch bases fixed. <code>inner_method</code> is as for <code>Hutchinson</code>.</p>
+The derivative holds the sketch bases fixed. <code>inner_method</code> is as for <code>Hutchinson</code>.
+It is an unbiased estimate of the target's derivative rather than the derivative of
+the returned estimate: a <code>"target"</code>, <code>"exact"</code> for a complete coordinate sweep and a
+<code>"surrogate"</code> with an iterative <code>inner_method</code>. Second derivatives are refused.</p>
 
 
 
@@ -6658,7 +6668,12 @@ no independent standard error estimate, so the diagnostic is NaN.
 Each leave-one-out range basis is formed from the QR factor of <code>A Ω</code>, using
 normalized columns of <code>R⁻ᴴ</code> when the sketch is full rank and a small SVD when
 rank-deficient. Epperly, Tropp and Webber, SIMAX 45(1), 1–23 (2024).
-The derivative holds the sketch bases fixed. <code>inner_method</code> is as for <code>Hutchinson</code>.</p>
+The derivative holds each leave-one-out basis Q fixed, and since
+diag(Q Qᴴ dA) + E[z̄ ⊙ (I − Q Qᴴ) dA z] = diag(dA) for sign probes z, it is an
+unbiased estimate of the target's derivative rather than the derivative of the
+returned estimate: a <code>"target"</code>, <code>"exact"</code> for a complete coordinate sweep and a
+<code>"surrogate"</code> with an iterative <code>inner_method</code>. <code>inner_method</code> is as for
+<code>Hutchinson</code>. Second derivatives are refused.</p>
 
 
 
@@ -6738,6 +6753,14 @@ exactly with <code>inner_method=None</code>, or estimated on the same probes wit
 <p>Independently, <code>inner_method</code> evaluates inverse terms in the primal action, as in
 <code>logdet(inv(K))</code>. It has no effect on products without inverse terms and never
 selects the derivative. Without a solve method, inverse actions are exact.</p>
+<p><code>Plan.derivative_semantics</code> reports the fixed-key quadrature derivative as an
+<code>"approximation"</code> of the returned estimate and exact Jacobi with <code>inner_method=None</code>
+as the deterministic <code>"target"</code>. Jacobi's trace sampled with any <code>inner_method</code>, and
+the quadrature with an iterative one, are reported as a <code>"surrogate"</code>. A target
+or surrogate derivative of a nonlinear function of the estimate, such as
+<code>0.5 * logdet**2</code>, multiplies the target's derivative by the estimate and can be a
+nonconservative field; use <code>derivative="quadrature"</code> there. Second derivatives
+are refused.</p>
 
 
 
