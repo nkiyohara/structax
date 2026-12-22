@@ -534,30 +534,75 @@ def part_size(x, axis=None):
     return x if axis is None else kernels.max(x, axis=axis)
 
 
-def top_exponent(size):
-    """The exponent e with 2ᵉ ≤ size < 2ᵉ⁺¹, or 0 where the size is zero or not finite, and
-    whether the size is not zero. NaN and infinity count as not zero."""
-    usable = (size > 0) & kernels.isfinite(size)
-    exponent = kernels.frexp(kernels.where(usable, size, 1))[1] - 1
-    return exponent, kernels.ne(size, 0)
+def _least_part(x, axis=None):
+    """The smallest nonzero modulus of a real or imaginary part of x, over an axis or
+    entrywise, or infinity where there is none."""
+    parts = (kernels.real(x), kernels.imag(x)) if x.dtype.kind == "c" else (x,)
+    nonzero = (kernels.where(kernels.abs(p) > 0, kernels.abs(p), float("inf")) for p in parts)
+    least = -reduce(kernels.maximum, (-p for p in nonzero))
+    return least if axis is None else -kernels.max(-least, axis=axis)
 
 
-def raising_shifts(first, second, ceiling):
-    """Exponents for two factors with these top exponents, so that their product has its
-    sums away from underflow and stays below 2 to the ceiling.
+def exponent_range(x, axis=None):
+    """The top exponent e of x, with 2ᵉ ≤ size < 2ᵉ⁺¹ for its `part_size`, or 0 where that is
+    zero or not finite; how far x can be lowered before its smallest nonzero part leaves the
+    normal numbers, or 0 where it has none; and whether x is not zero. NaN and infinity count
+    as not zero."""
+    real = np.empty((), dtype=canonical_dtype(x.dtype)).real.dtype
+    size, least = part_size(x, axis), _least_part(x, axis)
+    top = kernels.frexp(kernels.where((size > 0) & kernels.isfinite(size), size, 1))[1] - 1
+    usable = kernels.isfinite(least)
+    bottom = kernels.frexp(kernels.where(usable, least, 1))[1] - 1
+    room = kernels.where(usable, kernels.maximum(bottom - np.finfo(real).minexp, 0), 0)
+    return top, room, kernels.ne(size, 0)
+
+
+def _least(a, b):
+    return -kernels.maximum(-a, -b)
+
+
+def raising_shifts(first, second, ceiling, real):
+    """Exponents for two factors, each given by its top exponent and the room below it from
+    `exponent_range`, so that their product has its sums away from underflow and stays below
+    2 to the ceiling.
 
     A factor whose top is below 2⁰ is raised to it, which moves its small entries away from
-    the subnormal range and never rounds one. Nothing is lowered unless the two tops would
-    pass the ceiling, and then only the larger factor, by the excess. So the small entries
-    of a large factor keep the range they have in the factor itself."""
-    raised_first = first + kernels.maximum(-first, 0)
-    raised_second = second + kernels.maximum(-second, 0)
-    excess = kernels.maximum(raised_first + raised_second - ceiling, 0)
-    larger = raised_first >= raised_second
+    the subnormal range, never rounds one, and adds to its room. Nothing is lowered unless
+    the two tops would pass the ceiling. Then the excess is taken first from the factor with
+    more room, until both have the same, and the rest is split between them. So no nonzero
+    part of either factor leaves the normal numbers unless the excess is more than their
+    rooms together. A large factor whose small parts are near the bottom of the range keeps
+    them, where lowering it by its top alone would flush them."""
+    (first_top, first_room), (second_top, second_room) = first, second
+    first_raise, second_raise = kernels.maximum(-first_top, 0), kernels.maximum(-second_top, 0)
+    excess = kernels.maximum(first_top + first_raise + second_top + second_raise - ceiling, 0)
+    gap = (first_room + first_raise) - (second_room + second_raise)
+    first_lower = _least(excess, kernels.maximum(gap, 0))
+    second_lower = _least(excess, kernels.maximum(-gap, 0))
+    rest = excess - first_lower - second_lower
+    # Half the rest, rounded down. It is a small integer, exact in floating point.
+    half = kernels.astype(kernels.astype(rest, dtype=real) * 0.5, dtype=rest.dtype)
     return (
-        raised_first - first - kernels.where(larger, excess, 0),
-        raised_second - second - kernels.where(larger, 0, excess),
+        first_raise - first_lower - (rest - half),
+        second_raise - second_lower - half,
     )
+
+
+def _pairing_ceiling(varied: Toeplitz, real):
+    """The largest sum of the top exponents of λ and x for which the reverse pass of the
+    action of dT, by stencil or by circulant embedding, stays below overflow.
+
+    A part of an entry is below 2ᵉ⁺¹ for its top e, so a part of a complex product of λ and
+    x is below 2ᶠ⁺ᵍ⁺³. The stencil gives each stored entry two sums of n such products at
+    most, for a lower and an upper lag, below 2ᶠ⁺ᵍ⁺³ · 2n. The embedding of order m = 2n
+    takes the transforms of λ and x, each with parts below m 2ᵉ⁺², multiplies them and
+    transforms again, below m³ 2ᶠ⁺ᵍ⁺⁴, and adds two sides for each stored entry. One more
+    bit is kept for rounding. The number of columns does not enter: `balanced_pairing` adds
+    them at a scale lowered by its own count."""
+    maxexp, order = np.finfo(real).maxexp, (2 * int(varied.n) - 1).bit_length()
+    if varied.acts_by_stencil:
+        return maxexp - 4 - order
+    return maxexp - 6 - 3 * order
 
 
 def balanced_pairing(varied: Toeplitz, adjoint, value, action, weight=None):
@@ -568,42 +613,48 @@ def balanced_pairing(varied: Toeplitz, adjoint, value, action, weight=None):
     both have the size 1/t, so in float32 at t = 1e18 those products and the sums of the
     transposed action underflow, though the gradient, of size 1/t², does not. Each column
     of λ and of x is multiplied by a power of two by `raising_shifts`, which raises a small
-    column and lowers a large one only as far as the product would overflow, allowing for
-    the growth of the transposed action. The column pairs with its own copy of dT times
-    2⁻ˢ for its total shift s, so the pairing is unchanged and only the scale of its sums
-    is. The exponents are integers, and `times_power` applies each as two representable
-    factors one after the other, so no product of scales over- or underflows.
+    column and lowers the pair only as far as the product would overflow, allowing for the
+    growth of the transposed action, and takes that from the factor whose smallest parts
+    have the most room. The column pairs with its own copy of dT times 2⁻ˢ for its total
+    shift s, so the pairing is unchanged and only the scale of its sums is. The exponents
+    are integers, and `times_power` applies each as two representable factors one after
+    the other, so no product of scales over- or underflows.
 
-    The copies share dT times 2⁻ʳ, where r is the least total shift of a column, or zero
-    if that is negative, and each takes 2ʳ⁻ˢ on its own. So the reverse pass adds columns at
-    2ʳ times the size of the gradient, which is never below it: an entry of the gradient that
-    is a normal number is one while the columns are added, also where one column cancels
-    another. A column where λ or x is zero adds nothing, and takes no shift of its own.
+    The copies share dT times 2⁻ʳ, where r is the least total shift of a column less
+    ⌈log₂ c⌉ for c columns, or zero if that is negative, and each takes 2ʳ⁻ˢ on its own. So
+    the reverse pass adds columns at 2ʳ times the size of the gradient, which is never below
+    it: an entry of the gradient that is a normal number is one while the columns are added,
+    also where one column cancels another. Where r is above zero, each column is lowered by
+    ⌈log₂ c⌉ bits at least, so their sum does not overflow either. A column where λ or x is
+    zero adds nothing, and takes no shift of its own, and the ceiling of a column does not
+    depend on the others.
 
     A weight and z are shifted by the same rule before they multiply, and the larger of the
     parts of a complex number gives its size, so neither overflows for finite entries."""
     real = np.empty((), dtype=canonical_dtype(varied.dtype)).real.dtype
-    most = np.finfo(real).maxexp - 2
     count = int(value.shape[1]) if len(value.shape) == 2 else 1
-    # A part is below 2ᵉ⁺¹, a complex product below 2ᵉ⁺ᶠ⁺³, and the sums of a transposed
-    # action by circulant embedding, of order 2n, below (2n)² times that.
-    ceiling = most - 2 * (2 * int(varied.n)).bit_length() - count.bit_length() - 4
-    lam_top, lam_active = top_exponent(part_size(adjoint, 0))
+    lam_top, lam_room, lam_active = exponent_range(adjoint, 0)
     lam, lam_shift = adjoint, 0
     if weight is not None:
-        weight_top, _ = top_exponent(part_size(weight))
-        weight_shift, lam_shift = raising_shifts(weight_top, lam_top, most - 4)
+        weight_top, weight_room, _ = exponent_range(weight)
+        # A part of the complex product w z is below 2ᶠ⁺ᵍ⁺³; one more bit for rounding.
+        weight_shift, lam_shift = raising_shifts(
+            (weight_top, weight_room), (lam_top, lam_room), np.finfo(real).maxexp - 4, real
+        )
         lam = times_power(weight, weight_shift) * times_power(adjoint, lam_shift)
         lam_shift = weight_shift + lam_shift
-        lam_top, lam_active = top_exponent(part_size(lam, 0))
-    x_top, x_active = top_exponent(part_size(value, 0))
-    shifts = raising_shifts(lam_top, x_top, ceiling)
+        lam_top, lam_room, lam_active = exponent_range(lam, 0)
+    x_top, x_room, x_active = exponent_range(value, 0)
+    shifts = raising_shifts(
+        (lam_top, lam_room), (x_top, x_room), _pairing_ceiling(varied, real), real
+    )
     lam, x = times_power(lam, shifts[0]), times_power(value, shifts[1])
     active = lam_active & x_active
     total = lam_shift + shifts[0] + shifts[1]
     absent = 2**24
     least = -kernels.max(kernels.where(active, -total, -absent))
-    common = kernels.where(kernels.eq(least, absent), 0, kernels.maximum(least, 0))
+    common = kernels.maximum(least - (count - 1).bit_length(), 0)
+    common = kernels.where(kernels.eq(least, absent), 0, common)
     relative = kernels.where(active, common - total, 0)
     shared = toeplitz_times_power(varied, -common)
 

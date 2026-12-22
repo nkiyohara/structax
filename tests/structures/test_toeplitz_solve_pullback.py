@@ -18,7 +18,6 @@ import structax as stx
 
 PD = stx.positive_definite
 N = 8
-LAG = np.arange(N)[:, None] - np.arange(N)
 TURNS = {
     "plain": (lambda a: a, lambda m: m),
     "transpose": (lambda a: a.T, lambda m: m.T),
@@ -41,9 +40,14 @@ def entries(definite, complex_data):
     return column, row
 
 
+def lags(n):
+    return np.arange(n)[:, None] - np.arange(n)
+
+
 def dense(column, row):
     upper = jnp.conj(column) if row is None else row
-    return jnp.where(LAG >= 0, column[np.abs(LAG)], upper[np.abs(LAG)])
+    lag = lags(column.shape[0])
+    return jnp.where(lag >= 0, column[np.abs(lag)], upper[np.abs(lag)])
 
 
 def loss(kind, turn, reference):
@@ -162,20 +166,36 @@ def test_columns_of_opposite_sizes(definite, complex_data, kind, scale, dtype, s
     check(kind, definite, complex_data, scale, dtype, b, w)
 
 
-def each_lag(kind, definite, scale, dtype, b, w, turn="plain"):
-    """The gradients for T = t I, each entry compared with its own size.
+def differentiated(f, argnums, mode, column, row, b, w):
+    """The gradient of f eagerly, compiled, or mapped over two copies of b and w, which
+    must agree."""
+    gradient = jax.grad(f, argnums=argnums)
+    if mode == "jit":
+        return jax.jit(gradient)(column, row, b, w)
+    if mode == "eager":
+        return gradient(column, row, b, w)
+    copies = (jnp.stack((v, v)) for v in (b, w))
+    found = jax.vmap(gradient, in_axes=(None, None, 0, 0))(column, row, *copies)
+    for g in found:
+        np.testing.assert_array_equal(g[0], g[1])
+    return tuple(g[0] for g in found)
+
+
+def each_lag(kind, definite, scale, dtype, b, w, turn="plain", mode="eager"):
+    """The gradients for T = t I, each entry compared with its own size. The order of T is
+    the length of b.
 
     With T a multiple of the identity, each lag of the gradient is a short sum without
     cancellation, so an entry that is lost, or scaled by the wrong power, fails on its own.
     The reference is the dense complex128 gradient at the same scale."""
     stored = np.dtype(np.result_type(dtype, 1j))
-    column = np.zeros(N, complex)
+    column = np.zeros(len(b), complex)
     column[0] = scale
     arrays = [column, None if definite else column.copy(), np.asarray(b), np.asarray(w)]
     actual = [None if a is None else jnp.asarray(a.astype(stored)) for a in arrays]
     wide = [None if a is None else jnp.asarray(np.asarray(a, complex)) for a in actual]
     argnums = (0, 2) if definite else (0, 1, 2)
-    found = jax.grad(loss(kind, turn, False), argnums=argnums)(*actual)
+    found = differentiated(loss(kind, turn, False), argnums, mode, *actual)
     expected = jax.grad(loss(kind, turn, True), argnums=argnums)(*wide)
     finfo = np.finfo(dtype)
     checked = 0
@@ -194,8 +214,8 @@ def each_lag(kind, definite, scale, dtype, b, w, turn="plain"):
     return found
 
 
-def unit(k, scale=1.0):
-    return scale * np.eye(N)[k]
+def unit(k, scale=1.0, n=N):
+    return scale * np.eye(n)[k]
 
 
 # A Hermitian T: its solve with T = I is exact. The general solve leaves rounding of eps
@@ -361,8 +381,8 @@ def test_torch_gradients_at_extreme_scales(kind, definite):
     column, row = (torch.tensor(v, dtype=torch.complex128) for v in entries(definite, True))
     b = torch.tensor(draws(True, (N, 2)), dtype=torch.complex128)
     w = torch.tensor(draws(True, (N, 2) if kind == "solve" else (2,), seed=1))
-    index = torch.tensor(np.abs(LAG))
-    lower = torch.tensor(LAG >= 0)
+    index = torch.tensor(np.abs(lags(N)))
+    lower = torch.tensor(lags(N) >= 0)
 
     def value(column, row, b, w, structured):
         if structured:
@@ -462,20 +482,15 @@ SPREAD = {
     "two columns 63 bits apart",
     "three columns at 2¹⁰⁰, 2⁰ and 2⁻¹⁰⁰",
 }
-# The general solve of T⁻ᴴ w with a seed near the largest number fails, and so does the
-# PyTorch solve in float32. Their gradients are NaN before this pullback, as on bac9cd91.
+# The general solve of T⁻ᴴ w with a seed near the largest number fails. Its gradients are
+# NaN before this pullback, as on bac9cd91.
 SEEDS_NEAR_OVERFLOW = {"zero column beside a seed of 2¹²⁷", "zero column beside a seed of 2¹⁰²³"}
-TORCH_FLOAT32_OVERFLOW = {
-    "zero column beside a seed of 2¹²⁷",
-    "zero quadratic column beside a weight of 2¹²⁷",
-}
 LAG_CASES = [
     (case, definite)
     for case in LAGS
     for definite in (True, False)
     if definite or case not in SPREAD | SEEDS_NEAR_OVERFLOW
 ]
-TORCH_LAG_CASES = [(c, d) for c, d in LAG_CASES if c not in TORCH_FLOAT32_OVERFLOW]
 
 
 @pytest.mark.parametrize("turn", ("plain", "factored"))
@@ -498,11 +513,11 @@ def torch_each_lag(kind, definite, scale, dtype, b, w):
     """`each_lag` by PyTorch autograd, against a dense complex128 reference."""
     torch = pytest.importorskip("torch")
     stored = torch.complex64 if dtype == "f4" else torch.complex128
-    lower = torch.tensor(LAG >= 0)
-    index = torch.tensor(np.abs(LAG))
+    lower = torch.tensor(lags(len(b)) >= 0)
+    index = torch.tensor(np.abs(lags(len(b))))
 
     def gradients(dtype, structured):
-        column = torch.zeros(N, dtype=dtype)
+        column = torch.zeros(len(b), dtype=dtype)
         column[0] = scale
         column.requires_grad_()
         row = None if definite else column
@@ -536,7 +551,7 @@ def torch_each_lag(kind, definite, scale, dtype, b, w):
 
 
 @pytest.mark.torch
-@pytest.mark.parametrize("case,definite", TORCH_LAG_CASES)
+@pytest.mark.parametrize("case,definite", LAG_CASES)
 def test_torch_each_lag_keeps_its_scale(case, definite):
     kind, scale, dtype, b, w = LAGS[case]
     torch_each_lag(kind, definite, scale, dtype, b, w)
@@ -566,3 +581,67 @@ def test_torch_far_columns_and_large_weights():
     np.testing.assert_allclose(found[:2].real, [-(2.0**100), -(2.0**-100)], rtol=1e-6)
     found = gradient("quadratic", 1e18, unit(0, 1.5), np.array(3e38))
     np.testing.assert_allclose(found[0].real, -675, rtol=1e-6)
+
+
+# A factor whose largest part is near the ceiling may have small parts near the bottom of
+# the range. Lowering it by its top alone flushes them, and the lags that only they feed,
+# though those are normal numbers. Each is (kind, t, b, w) for T = t I in float32, of the
+# order of b, with T Hermitian: the entries spread over the whole range. A T of order 16
+# acts by circulant embedding, whose transforms grow more than a stencil does, so the
+# ceiling is lower there, and a gradient near the largest number must not overflow on the
+# way. Its transforms mix the lags, so they cannot keep lags 2¹⁰⁰ apart in any scaling.
+ROOM = {
+    "a zero column beside a lag at 2⁻⁷⁰": (
+        "solve",
+        1.0,
+        np.stack((unit(0, B**57, 4) + unit(1, B**-126, 4), np.zeros(4)), axis=1),
+        np.stack((unit(0, B**56, 4), np.zeros(4)), axis=1),
+    ),
+    "a quadratic lag at 2⁻⁶³": (
+        "quadratic",
+        1.0,
+        unit(0, B**60, 4) + unit(1, B**-124, 4),
+        Q(1.0),
+    ),
+    "a lag at 2⁻⁶² for t = 1e18": (
+        "solve",
+        1e18,
+        1e18 * (unit(0, B**62, 4) + unit(1, B**-122, 4)),
+        1e18 * unit(0, B**60, 4),
+    ),
+    "a lag at (1 + 2⁻¹¹) 2⁻⁶⁴": (
+        "solve",
+        1.0,
+        unit(0, B**64, 4) + unit(1, (1 + B**-11) * B**-126, 4),
+        unit(0, B**62, 4),
+    ),
+    "a lag near the largest number by stencil": (
+        "solve",
+        1.0,
+        unit(0, 1.5 * B**63, 4),
+        unit(0, 1.25 * B**63, 4),
+    ),
+    "a lag near the largest number through a circulant embedding": (
+        "solve",
+        1.0,
+        unit(0, 1.5 * B**63, 16),
+        unit(0, 1.25 * B**63, 16),
+    ),
+}
+
+
+@pytest.mark.parametrize("mode", ("eager", "jit", "vmap"))
+@pytest.mark.parametrize("turn", ("plain", "factored"))
+@pytest.mark.parametrize("case", ROOM)
+def test_lags_at_the_bottom_of_the_range_keep_their_scale(case, turn, mode):
+    """The excess over the ceiling comes from the factor with room below its smallest part,
+    and a zero column does not lower the ceiling."""
+    kind, scale, b, w = ROOM[case]
+    each_lag(kind, True, scale, "f4", b, w, turn=turn, mode=mode)
+
+
+@pytest.mark.torch
+@pytest.mark.parametrize("case", ROOM)
+def test_torch_lags_at_the_bottom_of_the_range_keep_their_scale(case):
+    kind, scale, b, w = ROOM[case]
+    torch_each_lag(kind, True, scale, "f4", b, w)

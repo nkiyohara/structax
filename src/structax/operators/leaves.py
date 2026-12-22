@@ -701,6 +701,13 @@ class Toeplitz(Leaf):
         upper = self.column if self.row is None else self.row
         return kernels.sum(kernels.abs(self.column)) + kernels.sum(kernels.abs(upper[1:]))
 
+    @property
+    def acts_by_stencil(self):
+        """Whether `matvec` sums over the stored lags, rather than by a circulant embedding
+        of order 2n. The lengths are static, so the choice never depends on entries."""
+        sides = (self.column,) if self.row is None else (self.column, self.row)
+        return max(int(side.shape[0]) for side in sides) <= _STENCIL_ENTRIES
+
     def _stencil(self, upper, x):
         """(T x)ᵢ = Σₖ cₖ xᵢ₋ₖ over the stored lags alone."""
         transposed = self.orientation in ("transpose", "adjoint")
@@ -728,8 +735,7 @@ class Toeplitz(Leaf):
 
         `Structax.ToeplitzSelection.stencil_action` sums over the stored lags."""
         upper = kernels.conj(self.column[1:]) if self.row is None else self.row[1:]
-        sides = (self.column,) if self.row is None else (self.column, self.row)
-        if max(int(side.shape[0]) for side in sides) <= _STENCIL_ENTRIES:
+        if self.acts_by_stencil:
             return self._stencil(upper, x)
         # The column and reversed upper diagonals meet across the zero-padded gap.
         embedding = kernels.concatenate(
