@@ -550,12 +550,24 @@ def _stored_checks(tree, *, recovering=False):
     checks: list[_Check] = []
 
     def visit(node):
-        computed = not _stored_field(type(node), "status")
+        if node is None or isinstance(node, (bool, int, float, complex, str, bytes)):
+            return
+        # A foreign record may also expose a dtype. Only skip native arrays.
+        if isinstance(node, (np.ndarray, np.generic)) or (
+            not is_dataclass(node)
+            and hasattr(node, "dtype")
+            and _runtime.status_reference((node,)) is node
+        ):
+            return
+        # Graph capture can fail on a missing class attribute. These exact
+        # types have known layouts, but subclasses still need inspection.
+        kind = type(node)
+        computed = kind not in (Result, Diagnostics, tuple, list, dict) and not _stored_field(
+            kind, "status"
+        )
         if recovering and computed:
             raise TypeError("recover requires stored statuses and cannot read a computed status")
-        if is_structure(node) or (
-            not is_dataclass(node) and hasattr(node, "dtype") and not isinstance(node, tuple)
-        ):
+        if is_structure(node):
             return
         names = _status_fields(node, recovering=recovering)
         codes = [getattr(node, name) for name in names]

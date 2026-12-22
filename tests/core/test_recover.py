@@ -375,6 +375,21 @@ def test_reject_nested_computed_status(kind, monkeypatch):
         stx.recover(carry, carry)
 
 
+@pytest.mark.parametrize("with_dtype", [False, True])
+def test_reject_computed_status_on_plain_object(with_dtype):
+    class ComputedStatusObj:
+        @property
+        def status(self):
+            pytest.fail("evaluated a computed status")
+
+    obj = ComputedStatusObj()
+    if with_dtype:
+        obj.dtype = np.dtype(float)
+    carry = (answer(np.array(1.0), np.array(0)), obj)
+    with pytest.raises(TypeError, match="computed"):
+        stx.recover(carry, carry)
+
+
 def test_opaque_gaussian_exposes_stored_checks_to_worst_status(monkeypatch):
     from structax.distributions import Gaussian
 
