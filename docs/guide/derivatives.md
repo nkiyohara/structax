@@ -484,12 +484,21 @@ logdet: target, |curl| = 0.331
 quadrature: approximation, |curl| = 0.000
 ```
 
-Second derivatives need an exact first derivative. A Hessian, a Hessian-vector product,
-`jax.hessian`, either nesting of `jax.jvp` and `jax.grad`, a PyTorch double backward and
-`explain` or `cost` with `derivative="hvp"` or `"hessian"` raise `stx.Unsupported`
-naming the estimator for every output whose kind is not `"exact"`, before any second
-derivative rule runs. Another output of the same plan with an exact derivative keeps its
-second derivatives when the estimated output is not differentiated.
+Second derivatives need an exact first derivative. An output's kind is not `"exact"`
+when its own method, or a method or numerical rule selected below it, approximates, even
+if its own derivative rule is exact. A Hessian, a
+Hessian-vector product, `jax.hessian`, `jax.jvp` over `jax.grad`, a PyTorch double
+backward and `explain` or `cost` with `derivative="hvp"` or `"hessian"` raise
+`stx.Unsupported` naming the estimator of each differentiated output whose kind is not
+`"exact"`, before any second derivative rule runs. Another output of the same plan with
+an exact derivative keeps these second derivatives when the estimated output is not
+differentiated.
+
+`jax.grad` over `jax.jvp` and nested `jax.jvp` differentiate the plan's tangent, which
+does not show which outputs are used afterwards. A plan with several floating outputs
+refuses them with `second derivatives of a plan require a scalar mixed variation`, and
+names its estimators only when every floating output has a non-exact kind. For
+exact second derivatives of one output of such a plan, use `jax.jvp` over `jax.grad`.
 
 ### SLQ log determinants
 

@@ -604,6 +604,15 @@ HELD_SKETCH = (
     "held, tr(Qᴴ dA Q) + E[gᴴ P dA P g] = tr dA for P = I − Q Qᴴ, not the derivative of "
     "the returned estimate"
 )
+HELD_DIAGONAL = (
+    "an unbiased stochastic estimate of the target's derivative: with each leave-one-out "
+    "basis Q held, diag(Q Qᴴ dA) + E[z̄ ⊙ (I − Q Qᴴ) dA z] = diag dA, not the derivative "
+    "of the returned estimate"
+)
+SAMPLED_JACOBI = (
+    "a surrogate gradient: Jacobi's trace tr(A⁻¹ dA) sampled on the same probes, with "
+    "the solves of inner_method, an estimate of the target up to inner solver tolerance"
+)
 
 
 def complete_sweep(method, columns, limits):
@@ -735,7 +744,7 @@ class XDiag(Method):
             return "surrogate", INNER_SURROGATE
         if complete_sweep(self, columns, limits):
             return "exact", "a complete coordinate sweep, with no sampling error"
-        return "target", HELD_SKETCH
+        return "target", HELD_DIAGONAL
 
 
 @dataclass(frozen=True)
@@ -754,8 +763,9 @@ class SLQ(Method):
     selects the derivative. Without a solve method, inverse actions are exact.
 
     `Plan.derivative_semantics` reports the fixed-key quadrature derivative as an
-    `"approximation"` of the returned estimate, exact Jacobi as the deterministic
-    `"target"`, and either with an iterative `inner_method` as a `"surrogate"`. A target
+    `"approximation"` of the returned estimate and exact Jacobi with `inner_method=None`
+    as the deterministic `"target"`. Jacobi's trace sampled with any `inner_method`, and
+    the quadrature with an iterative one, are reported as a `"surrogate"`. A target
     or surrogate derivative of a nonlinear function of the estimate, such as
     `0.5 * logdet**2`, multiplies the target's derivative by the estimate and can be a
     nonconservative field; use `derivative="quadrature"` there. Second derivatives
@@ -776,6 +786,9 @@ class SLQ(Method):
             raise ValueError('SLQ derivative must be "quadrature" or "logdet"')
 
     def _derivative_semantics(self, columns, limits):
+        if self.derivative == "logdet" and self.inner_method is not None:
+            # Any inner method, exact or not, samples Jacobi's trace on the probes.
+            return "surrogate", SAMPLED_JACOBI
         if not _exact_inner(self):
             return "surrogate", INNER_SURROGATE
         if self.derivative == "quadrature":

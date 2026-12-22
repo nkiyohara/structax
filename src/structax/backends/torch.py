@@ -963,9 +963,9 @@ class _Implicit(torch.autograd.Function):
             return None, None, None, *_ScalarPullback.apply(ctx.second, ctx.tangent, *args)
         pullback = _pullback
         if (refusal := getattr(getattr(ctx, "second", None), "refusal", None)) is not None:
-            # A plan names the estimator that has no second derivative.
+            # A plan names the estimator of each output these cotangents differentiate.
             pullback = partial(_pullback)
-            pullback.refusal = refusal
+            pullback.refusal = partial(refusal, cotangent=tree_unflatten(list(bars), ctx.outputs))
         return None, None, None, *_FirstDerivative.apply(pullback, *args)
 
 

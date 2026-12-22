@@ -119,14 +119,38 @@ class Reverse:
         """What the first derivative of each output computes."""
         return derivative_semantics(self.assembled)
 
-    def second_order_refusal(self, seeded=None):
-        """Why the seeded outputs, all by default, have no second derivative, or None."""
-        seeded = (True,) * self.count if seeded is None else seeded
-        for index, semantics in enumerate(self.semantics):
-            if seeded[index] and not semantics.exact:
-                label = tuple(report.questions(self.graph))[index][3]
-                return second_order_refusal(semantics, label)
-        return None
+    def second_order_refusal(self, seeded=None, cotangent=None):
+        """Why the differentiated outputs have no second derivative, or None.
+
+        `seeded` marks the differentiated outputs, or `cotangent` gives the plan's
+        output cotangents, None for an output that is not differentiated. Without
+        either, the differentiated outputs are unknown, and the refusal is returned only
+        when it holds for any of them: when every output with a floating value has a
+        non-exact first derivative.
+        """
+        if cotangent is not None:
+            answers, _ = cotangent
+            seeded = tuple(
+                bar is not None and any(c is not None for c in components(bar[0]))
+                for bar in answers
+            )
+        floating = tuple(
+            any(map(differentiable, components(r.value)))
+            for r in self.program.results[: self.count]
+        )
+        if seeded is None:
+            if not any(floating) or any(
+                f and s.exact for f, s in zip(floating, self.semantics, strict=True)
+            ):
+                return None
+            seeded = floating
+        labels = tuple(report.questions(self.graph))
+        failed = [
+            (semantics, labels[index][3])
+            for index, semantics in enumerate(self.semantics)
+            if seeded[index] and not semantics.exact
+        ]
+        return second_order_refusal(failed) if failed else None
 
     def _program_for(self, seeded, rules_used=None):
         # Refuse before any mixed rule runs, naming the estimator, and only for the

@@ -18,7 +18,8 @@ from dataclasses import dataclass, replace
 from ..errors import Unsupported
 from ..ir import Builder
 from ..queries import ScalarExpression
-from .goals import answer_call, make_query, uses_auto_method
+from ..rules.core import approximate_methods_of
+from .goals import Answer, answer_call, make_query, uses_auto_method
 from .search import split_guards
 
 NOTES = {
@@ -72,21 +73,88 @@ def join(kinds):
     return found.pop() if len(found) == 1 else "surrogate"
 
 
-def resolve(query, rule, limits):
-    """The kind of the derivative of `query` by `rule`, and a note explaining it."""
+def _owned(rule, method):
+    """Whether `method`'s own semantics already describe `rule`, a rule for that method."""
+    return rule is not None and type(method) in approximate_methods_of(rule)
+
+
+def resolve(query, rules, limits):
+    """The kind of the derivative of `query` by its selected differential `rules`, and a
+    note explaining it.
+
+    A named method resolves its kind, and any other selected rule that is not that
+    method's own can only make it less exact. A method without `exact` whose rules claim
+    an exact derivative fails closed as `"surrogate"`.
+    """
     method = query.method
+    found = []
     if method is not None:
         columns = int(query.operator.shape[-1])
-        semantics = method._derivative_semantics(columns, limits)
-        if semantics is not None:
-            return semantics
-    declared = rule.derivative_kind if rule is not None else "exact"
-    if method is not None and not type(method).exact and declared == "exact":
+        if (semantics := method._derivative_semantics(columns, limits)) is not None:
+            found.append(semantics)
+    declared = join(r.derivative_kind for r in rules if r is not None and not _owned(r, method))
+    if not found and method is not None and not type(method).exact and declared == "exact":
         declared = "surrogate"
-    if declared == "exact":
-        return declared, ""
-    name = method.describe() if method is not None else "its inner iteration"
-    return declared, NOTES[declared].format(method=name)
+    if declared != "exact" or not found:
+        name = method.describe() if method is not None else "an inner iteration"
+        found.append((declared, NOTES[declared].format(method=name) if declared != "exact" else ""))
+    kind = join(k for k, _ in found)
+    return kind, "; ".join(note for k, note in found if k != "exact")
+
+
+def _selected_method(goal, candidate):
+    if not isinstance(goal, Answer) or goal.method is None:
+        return None
+    if uses_auto_method(goal):
+        settings = candidate.settings
+        return settings.read() if settings is not None else None
+    return goal.method.read()
+
+
+def _contribution(goal, candidate, limits):
+    """What a selected sub-goal adds to the derivative of an output that reads it, as
+    `(source, description)`, or None when it is exact.
+
+    A named method or a rule without an exact guarantee below the output makes its value
+    approximate whatever the output's own differential computes, so it fails closed.
+    """
+    method = _selected_method(goal, candidate)
+    if method is not None:
+        columns = int(goal.operator.read().shape[-1])
+        if (semantics := method._derivative_semantics(columns, limits)) is not None:
+            kind = semantics[0]
+        else:
+            kind = "exact" if type(method).exact else "surrogate"
+        if kind == "exact":
+            return None
+        return method.describe(), f"a method whose own derivative is {kind!r}"
+    rule = candidate.rule
+    if rule is not None and rule.guarantee not in ("exact", "definitional"):
+        return rule.name, f"a rule with a {rule.guarantee} guarantee"
+    return None
+
+
+def selected_parts(choice, goal, limits, *, own):
+    """Non-exact contributions of the selected candidates reachable from `goal`. `own`
+    includes the goal's own candidate, which a query with a named method resolves itself."""
+    parts = []
+    stack, seen = [goal], set()
+    while stack:
+        current = stack.pop()
+        if current in seen or current not in choice:
+            continue
+        seen.add(current)
+        candidate = choice[current]
+        if current != goal or own:
+            if (found := _contribution(current, candidate, limits)) is not None:
+                source, description = found
+                note = (
+                    f"a surrogate: the output reads {description}, selected below it, and "
+                    "its derivative does not differentiate that approximation"
+                )
+                parts.append((source, "surrogate", note))
+        stack.extend(candidate.needs)
+    return parts
 
 
 def label(query):
@@ -95,7 +163,8 @@ def label(query):
 
 
 def output_semantics(graph, choice, held, index):
-    """The derivative semantics of root `index`, through scalar expressions."""
+    """The derivative semantics of root `index`, through scalar expressions and every
+    selected sub-goal, with the selected derivative and tangent rules."""
     parts = []
 
     def visit(goal, args, path):
@@ -103,14 +172,19 @@ def output_semantics(graph, choice, held, index):
         if goal.query is not ScalarExpression:
             query = split_guards(query)[0]
             candidate, _ = held[index].get(path, (None, {})) if index < len(held) else (None, {})
-            try:
-                rule = graph.rules.differential(
-                    "derivative", query, producer=candidate.rule if candidate else None
-                )
-            except Unsupported:
-                rule = None
-            kind, note = resolve(query, rule, graph.limits)
+            rules = []
+            for kind in ("derivative", "tangent"):
+                try:
+                    rules.append(
+                        graph.rules.differential(
+                            kind, query, producer=candidate.rule if candidate else None
+                        )
+                    )
+                except Unsupported:
+                    rules.append(None)
+            kind, note = resolve(query, rules, graph.limits)
             parts.append((label(query), kind, note))
+            parts.extend(selected_parts(choice, goal, graph.limits, own=query.method is None))
             return
         for i, child in enumerate(query.children):
             subgoal, actuals = answer_call(child, graph.structure.backend)
@@ -137,15 +211,29 @@ def derivative_semantics(assembled):
     )
 
 
-def second_order_refusal(semantics, name):
-    """The refusal of a second derivative through a non-exact first derivative."""
-    estimators = ", ".join(
-        f"{label} ({kind})" for label, kind, _ in semantics.parts if kind != "exact"
-    )
+def _through(semantics):
+    return ", ".join(f"{label} ({kind})" for label, kind, _ in semantics.parts if kind != "exact")
+
+
+def second_order_refusal(outputs):
+    """The refusal of second derivatives through non-exact first derivatives, for
+    `(semantics, name)` pairs of the differentiated outputs."""
+    if len(outputs) == 1:
+        ((semantics, name),) = outputs
+        reason = (
+            f"second derivatives of {name} are unsupported: its first derivative is "
+            f"{semantics.kind!r}, not exact, through {_through(semantics)}"
+        )
+    else:
+        reason = (
+            "second derivatives of "
+            + " and ".join(name for _, name in outputs)
+            + " are unsupported: their first derivatives are not exact: "
+            + "; ".join(f"{name} is {s.kind!r} through {_through(s)}" for s, name in outputs)
+        )
     return Unsupported(
-        f"second derivatives of {name} are unsupported: its first derivative is "
-        f"{semantics.kind!r}, not exact, through {estimators}. Differentiating an "
-        "estimator's derivative again would differentiate a fixed-key approximation, a "
-        "sampled target or an inner tolerance, so a Hessian or Hessian-vector product "
-        "would have no stated meaning. Use an exact method for second derivatives"
+        f"{reason}. Differentiating an estimator's derivative again would differentiate a "
+        "fixed-key approximation, a sampled target or an inner tolerance, so a Hessian or "
+        "Hessian-vector product would have no stated meaning. Use an exact method for "
+        "second derivatives"
     )

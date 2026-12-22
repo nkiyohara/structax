@@ -5,6 +5,10 @@ declare a kind other than exact, and plans resolve the kind of each output from 
 selected method, through scalar expressions, Auto selections, fusion and reloading.
 """
 
+import re
+from dataclasses import dataclass
+from typing import ClassVar
+
 import jax
 import jax.numpy as jnp
 import numpy as np
@@ -19,12 +23,14 @@ from structax.calculus.derivatives import (
     trace_pullback,
 )
 from structax.calculus.named import trace_hutchpp
-from structax.calculus.tangents import sketch_trace_tangent, slq_quadrature_tangent
+from structax.calculus.tangents import logdet_tangent, sketch_trace_tangent, slq_quadrature_tangent
 from structax.errors import RuleDefinitionError
 from structax.generic.named import shared_krylov
-from structax.methods import CG, SLQ, Hutchinson, HutchPP, XDiag, XTrace
+from structax.ir import ask
+from structax.methods import CG, SLQ, Hutchinson, HutchPP, Method, XDiag, XTrace
+from structax.operators import Dense
 from structax.queries import LogDet, Trace
-from structax.rules import Pullback, derivative, tangent, variation
+from structax.rules import Pullback, derivative, reduction, tangent, variation
 from structax.rules.core import DERIVATIVE_KINDS, Rule, unclassified_differentials
 from structax.serialization.plans import load_plan, save_plan
 
@@ -41,6 +47,10 @@ def operator(matrix=MATRIX):
 
 def kinds(queries, **options):
     return tuple(entry.kind for entry in stx.plan(queries, **options).derivative_semantics)
+
+
+def hvp(f, x, v):
+    return jax.jvp(jax.grad(f), (x,), (v,))[1]
 
 
 def test_installed_differentials_for_approximate_methods_declare_their_kind():
@@ -278,3 +288,150 @@ def test_the_square_of_a_target_estimate_has_a_nonconservative_gradient():
     (fixed,) = stx.plan(logdet(theta, "quadrature")).derivative_semantics
     assert fixed.kind == "approximation"
     assert abs(curl("quadrature", theta)) < 1e-6
+
+
+@reduction(LogDet, guarantee="numerical")
+def estimated_logdet(a: Dense, key):
+    """log det A by one SLQ probe of one Lanczos step."""
+    return ask(stx.logdet(a, method=SLQ(1, num_steps=1), key=key))
+
+
+@tangent(LogDet, specializes=logdet_tangent, derivative_kind="surrogate")
+def rough_logdet_tangent(query, value, direction):
+    """Jacobi's formula, declared as a surrogate."""
+    return logdet_tangent.body(query, value, direction)
+
+
+@dataclass(frozen=True)
+class Direct(Method):
+    """An exact method, to show that SLQ samples Jacobi's trace whatever its inner method."""
+
+    exact: ClassVar[bool] = True
+
+
+def test_an_unnamed_query_reading_a_selected_estimator_is_not_exact():
+    rules = stx.default_rules.without("cholesky").extend(estimated_logdet)
+
+    def query(matrix):
+        return stx.logdet(operator(matrix), key=KEY)
+
+    plan = stx.plan(query(MATRIX), rules=rules)
+    assert estimated_logdet in plan.rules_used
+    (entry,) = plan.derivative_semantics
+    assert entry.kind == "surrogate"
+    sources = [source for source, _, _ in entry.parts]
+    assert "estimated_logdet" in sources
+    assert "stx.SLQ(num_probes=1, num_steps=1)" in sources
+    assert "first derivatives only" in plan.explain()
+    pattern = r"second derivatives of logdet\(K\) .*'surrogate'.*stx\.SLQ\(num_probes=1"
+    for mode in ("hvp", "hessian"):
+        with pytest.raises(stx.Unsupported, match=pattern):
+            plan.cost(derivative=mode)
+
+    def f(matrix):
+        return 0.5 * stx.compute(query(matrix), rules=rules) ** 2
+
+    assert jnp.all(jnp.isfinite(jax.grad(f)(MATRIX)))
+    with pytest.raises(stx.Unsupported, match=pattern):
+        hvp(f, MATRIX, jnp.eye(3))
+    # Without the estimator below it the same query keeps its second derivatives.
+    assert kinds(query(MATRIX)) == ("exact",)
+
+
+def test_a_selected_surrogate_tangent_makes_its_output_a_surrogate():
+    rules = stx.default_rules.extend(rough_logdet_tangent)
+    query = stx.logdet(operator(), key=KEY)
+    plan = stx.plan(query, rules=rules)
+    (entry,) = plan.derivative_semantics
+    assert entry.kind == "surrogate"
+    with pytest.raises(stx.Unsupported, match=r"logdet\(K\) .*'surrogate'"):
+        plan.cost(derivative="hvp")
+
+    def f(matrix):
+        return stx.compute(stx.logdet(operator(matrix), key=KEY), rules=rules)
+
+    with pytest.raises(stx.Unsupported, match=r"logdet\(K\) .*'surrogate'"):
+        hvp(f, MATRIX, jnp.eye(3))
+
+
+def test_slq_samples_jacobis_trace_with_any_inner_method():
+    method = SLQ(4, derivative="logdet", inner_method=Direct())
+    query = stx.logdet(operator(), method=method, key=KEY)
+    plan = stx.plan(query)
+    (entry,) = plan.derivative_semantics
+    assert entry.kind == "surrogate"
+    assert "sampled" in plan.explain().split("\nDerivatives\n")[1]
+    pattern = rf"'surrogate'.*{re.escape(method.describe())}"
+    for mode in ("hvp", "hessian"):
+        with pytest.raises(stx.Unsupported, match=pattern):
+            plan.cost(derivative=mode)
+        with pytest.raises(stx.Unsupported, match=pattern):
+            plan.explain(derivative=mode)
+
+
+def _fused(matrix, limits=NO_FORM):
+    a = stx.dense(matrix, stx.positive_definite)
+    return stx.compute(
+        (stx.solve(a, jnp.ones(3), method=CG()), stx.logdet(a, method=SLQ(3), key=KEY)),
+        limits=limits,
+    )
+
+
+def test_a_fused_plan_names_the_estimator_of_the_differentiated_output():
+    def solved(matrix):
+        return jnp.sum(_fused(matrix)[0])
+
+    def estimated(matrix):
+        return _fused(matrix)[1]
+
+    direction = jnp.eye(3)
+    with pytest.raises(stx.Unsupported) as refused:
+        hvp(estimated, MATRIX, direction)
+    message = str(refused.value)
+    assert re.search(r"second derivatives of logdet\(K, .*'approximation'.*stx\.SLQ", message)
+    assert "solve" not in message and "CG" not in message
+    with pytest.raises(stx.Unsupported) as refused:
+        hvp(solved, MATRIX, direction)
+    assert "second derivatives of solve" in str(refused.value)
+    assert "SLQ" not in str(refused.value)
+
+    # Reverse over forward cannot see which output is differentiated: every one is named.
+    with pytest.raises(stx.Unsupported) as refused:
+        jax.grad(lambda m: jax.jvp(estimated, (m,), (direction,))[1])(MATRIX)
+    message = str(refused.value)
+    assert "solve" in message and "stx.SLQ" in message and "their first derivatives" in message
+
+
+def test_reverse_over_forward_through_an_exact_sibling_does_not_blame_an_estimator():
+    def solved(matrix):
+        a = stx.dense(matrix, stx.positive_definite)
+        method = SLQ(4, derivative="logdet")
+        x, _ = stx.compute((stx.solve(a, jnp.ones(3)), stx.logdet(a, method=method, key=KEY)))
+        return jnp.sum(x**2)
+
+    direction = jnp.eye(3)
+    with pytest.raises(stx.Unsupported, match="require a scalar mixed variation"):
+        jax.grad(lambda m: jax.jvp(solved, (m,), (direction,))[1])(MATRIX)
+    # Forward over reverse differentiates the exact output alone.
+    assert jnp.all(jnp.isfinite(hvp(solved, MATRIX, direction)))
+
+
+@pytest.mark.torch
+def test_a_torch_double_backward_names_the_estimator_it_differentiates():
+    torch = pytest.importorskip("torch")
+    with stx.use_backend("torch"):
+        x = torch.tensor(np.asarray(MATRIX), requires_grad=True)
+        a = stx.dense(x, stx.positive_definite)
+        _, value = stx.compute(
+            (
+                stx.solve(a, torch.ones(3, dtype=x.dtype), method=CG()),
+                stx.logdet(a, method=SLQ(3), key=torch.tensor(0)),
+            ),
+            limits=NO_FORM,
+        )
+        (g,) = torch.autograd.grad(value, x, create_graph=True)
+        with pytest.raises(stx.Unsupported) as refused:
+            torch.autograd.grad(g.sum(), x)
+    message = str(refused.value)
+    assert re.search(r"second derivatives of logdet\(K, .*'approximation'.*stx\.SLQ", message)
+    assert "solve" not in message and "CG" not in message

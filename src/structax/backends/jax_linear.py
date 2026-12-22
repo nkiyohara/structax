@@ -88,6 +88,8 @@ def _batch(arguments, axes, *, residual_count, tangent, transpose, results):
 
 def _linear_jvp(primals, directions, *, residual_count, tangent, transpose, results):
     """For a scalar tangent contract its mixed gradient with the inner direction."""
+    # Which outputs an outer transform of a tangent differentiates is unknown here. A
+    # plan refuses by name only when its refusal holds for every output.
     refusal = getattr(tangent, "refusal", None)
     if refusal is not None and (error := refusal()) is not None:
         raise error
