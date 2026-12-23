@@ -20,7 +20,7 @@ from ..calculus.derivatives import apply_pullback
 from ..calculus.structured import circulant_column
 from ..checks import within_tolerance
 from ..errors import Unsupported
-from ..families.toeplitz.algorithms import bccb_preconditioner
+from ..families.toeplitz import bccb_preconditioner
 from ..fields import array_leaves
 from ..generic.schur import schur_axes
 from ..ir import ask, guard, measure, require

@@ -1,7 +1,8 @@
 # Migrating to Structax v0.6.0
 
-The root now exports 85 names, down from 219. Four new namespaces join the
-15 existing ones. All 138 relocated objects have a single public home.
+Structax v0.5.0 exported 218 names at the root. Adding `stx.recover` brought
+the count to 219. Moving 138 names and adding four namespaces brings the
+v0.6.0 root to 85 names, including 19 namespaces.
 Accessing a former root name raises `AttributeError`.
 
 With `import structax as stx`, change `stx.CG()` to `stx.methods.CG()`.

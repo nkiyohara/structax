@@ -28,7 +28,7 @@ from .backends import array_dtype, canonical_dtype
 from .backends import register_kinds as _register_kinds
 from .errors import Unsupported
 from .fields import PyTreeNode, array_leaves, key_field, static
-from .operators.base import Operator
+from .operators import base
 from .properties import Property, invertible, positive_definite
 
 
@@ -96,7 +96,7 @@ class Method(PyTreeNode):
         settings = []
         for field in fields(self):
             value = getattr(self, field.name)
-            if isinstance(value, Operator):
+            if isinstance(value, base.Operator):
                 settings.append(f"{field.name}=<operator>")
             elif isinstance(value, Method):
                 settings.append(f"{field.name}={value.describe()}")
@@ -211,7 +211,7 @@ class PivotedCholesky(_LowRankPreconditioner):
     """
 
 
-Preconditioner = Operator | Callable[[Operator], Operator] | Literal["auto"] | None
+Preconditioner = base.Operator | Callable[[base.Operator], base.Operator] | Literal["auto"] | None
 """An operator close to the coefficient and easy to invert, a function that builds one,
 `"auto"` to let the planner choose, or `None`."""
 
@@ -220,8 +220,8 @@ def _check_preconditioner(method, *extra):
     setting = method.preconditioner
     if setting is None or isinstance(setting, str) and setting == "auto":
         return
-    if not isinstance(setting, (Operator, *extra)):
-        choices = ", ".join(kind.__name__ for kind in (Operator, *extra))
+    if not isinstance(setting, (base.Operator, *extra)):
+        choices = ", ".join(kind.__name__ for kind in (base.Operator, *extra))
         raise ValueError(
             f'{type(method).__name__} preconditioner must be {choices}, "auto", or None'
         )
@@ -256,7 +256,7 @@ class Auto(_Iteration):
     max_iterations: int | None = static(default=None)
     num_probes: int = static(default=32)
     num_steps: int = static(default=30)
-    preconditioner: Operator | Literal["auto"] | None = "auto"
+    preconditioner: base.Operator | Literal["auto"] | None = "auto"
     restart: int = static(default=30)
 
     def __post_init__(self):
@@ -355,7 +355,7 @@ class CG(_Krylov):
     @classmethod
     def from_spectrum(
         cls,
-        operator: Operator,
+        operator: base.Operator,
         interval: tuple[float, float],
         *,
         rtol: float,

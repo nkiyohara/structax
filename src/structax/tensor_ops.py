@@ -36,7 +36,7 @@ from .algebra.numpy_ops import multiply
 
 # Register the triangular prefix-sum kernel even on direct submodule import.
 from .families import semiseparable as _semiseparable  # noqa: F401
-from .families.tensor_network.tensor_ops import cp_unfold, partial_trace, tucker_unfold
+from .families.tensor_network import cp_unfold, partial_trace, tucker_unfold
 
 __all__ = [
     "Axis",

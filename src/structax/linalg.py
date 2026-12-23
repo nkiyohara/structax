@@ -4,29 +4,31 @@
 from .operators import null_space, orth_complement, polar
 
 # isort: split
-from .functions.compatible import compatible_solve
-from .functions.matrix_functions import (
+from .functions import (
     PartialFraction,
     chebyshev_action,
     chebyshev_actions,
+    compatible_solve,
     coshm,
     cosm,
     fractional_matrix_power,
+    generalized_eigenpairs,
+    generalized_schur,
     inv_sqrtm,
+    krylov_projection,
     logm,
     matrix_function,
     phi_action,
+    principal_angles,
     rational_action,
     rational_residuals,
+    singular_value_function,
     sinhm,
     sinm,
+    spectral_projector,
     sqrtm,
     tanhm,
 )
-from .functions.pencils import generalized_eigenpairs, generalized_schur
-from .functions.singular_values import singular_value_function
-from .functions.spectral import krylov_projection, spectral_projector
-from .functions.subspaces import principal_angles
 from .queries import (
     cond,
     constrained_solve,

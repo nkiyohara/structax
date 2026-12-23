@@ -755,3 +755,16 @@ def test_method_remedies_use_public_query_and_property_paths():
     assert diagnose._describe(declarations, {"A": "K"}) == (
         "stx.assume(K, stx.hermitian, stx.properties.positive_diagonal)"
     )
+
+
+def test_method_remedies_translate_query_class_names_to_public_builders():
+    a = stx.diag(np.ones(3))
+    method = stx.methods.Arnoldi()
+    projection = stx.linalg.krylov_projection(a, np.ones(3), method=method)
+    for query, expected in (
+        (projection, "stx.linalg.krylov_projection"),
+        (stx.linalg.generalized_schur(a, a), "stx.linalg.generalized_schur"),
+        (stx.singular_triplets(a), "stx.singular_triplets"),
+    ):
+        call = report.QueryCall(report.query_name(type(query)), ("A",), None)
+        assert call.remedy(method.describe()).startswith(expected + "(")

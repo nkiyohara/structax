@@ -34,6 +34,11 @@ def test_every_public_name_is_in_the_reference():
     members = " ".join(re.findall(r"members: \[([^\]]*)\]", reference))
     listed = {*re.findall(r"\w+", members), *re.findall(r"^::: [\w.]*?(\w+)$", reference, re.M)}
     assert [name for name in stx.__all__ if name not in listed] == []
+    catalogs = (stx.tensor_ops, stx.linalg, stx.methods, stx.properties, stx.structures, stx.api)
+    for catalog in catalogs:
+        assert set(catalog.__all__) <= listed
+    # These three rule types moved from the root alongside the numerical catalogs.
+    assert {"Rules", "Library", "Provider"} <= listed
 
 
 def test_the_rule_and_theorem_counts_are_current():

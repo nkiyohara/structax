@@ -13,8 +13,8 @@ from ..limits import CostModel, HardwareProfile
 from ..planner.structure import Batch
 from ..queries import Query
 from ..result import worst_status
-from ..rules.library import Library as Library
-from ..rules.library import Provider as Provider
+from ..rules import Library as Library
+from ..rules import Provider as Provider
 from ..structure_suggestion import StructureSuggestion, suggest_structure
 from ._types import QueryTree, ResultTree
 from .calibrate import calibrate_hardware as calibrate_hardware

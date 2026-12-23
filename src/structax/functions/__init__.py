@@ -4,8 +4,8 @@ from ..kernels import Kernels
 from ..methods import Arnoldi as Arnoldi
 from ..methods import LanczosFunction as LanczosFunction
 from ..methods import TaylorExp as TaylorExp
-from ..operators.builders import polar as polar
-from ..rules.codecs import Codecs
+from ..operators import polar as polar
+from ..rules import codecs
 from . import (
     compatible,
     determinant,
@@ -104,7 +104,7 @@ RULES = (
 KERNELS = Kernels.compose(
     chebyshev_kernels, taylor_kernels, definite_pencils_kernels, spectral_kernels, pencils_kernels
 )
-CODECS = Codecs(
+CODECS = codecs.Codecs(
     plan_types=(
         ChebyshevAction,
         PhiAction,

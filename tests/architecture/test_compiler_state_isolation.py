@@ -151,8 +151,9 @@ def test_root_methods_have_a_single_core_home():
     methods = importlib.import_module("structax.methods")
     for name in stx.methods.__all__:
         value = getattr(stx.methods, name)
-        if inspect.isclass(value) and issubclass(value, stx.methods.Method):
-            assert getattr(methods, name) is value
+        assert inspect.isclass(value) and issubclass(value, methods.Method)
+        assert value.__module__ == methods.__name__ and value.__name__ == name
+        assert getattr(methods, name) is value
 
 
 def test_custom_rule_defaults_invalidate_fingerprint():
