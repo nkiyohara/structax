@@ -41,8 +41,8 @@ pip install "jax[cuda12]" structax
 ```
 
 The base install requires `array-api-compat>=1.16.0`, `jax>=0.4.38`, `numpy>=2.0`
-and `scipy>=1.15`. Structax is in pre-1.0 development. APIs may change between
-minor versions.
+and `scipy>=1.15`.
+Structax is in pre-1.0 development. APIs may change between minor versions.
 
 ## Example
 
@@ -107,17 +107,23 @@ decorators work under `torch.compile` for PyTorch tensors, and `@stx.compute` wi
 
 ## Performance
 
-Measured with Structax 0.2.0 (commit `dacbd63`) on one NVIDIA RTX 6000 Ada (48 GB),
-JAX with CUDA, in float64. Each time is the median of 15 calls after compilation, with
-the residual checks of that version enabled. Version 0.4 adds work to the residual
-checks, and these times have not been remeasured.
+One NVIDIA GeForce RTX 3090 (24 GB), float64. Each pair gives **Structax / baseline**
+in milliseconds (median of 15 synchronized warm calls) or lines of Python.
+JAX uses JIT. PyTorch uses eager CUDA for both sides because full-graph
+Inductor failed on Structax with the tested 2.14.1 wheel, below the supported minimum.
 
-| Problem | Size | Structax | Baseline |
-|---|---|---|---|
-| Diagonal + rank-50 solve and log determinant | n = 1,000,000 | 36 ms | Dense JAX: out of memory, the matrix needs 8 TB |
-| Sum of two Kronecker products, solve and log determinant | n = 16,384 | 11 ms | Dense JAX: 1,351 ms |
-| 2D five-point Laplacian solve, by sine transforms | n = 1,000,000 | 3.5 ms | Matrix-free CG: 141 ms |
-| Kalman filter, 4 states, `parallel=True` | T = 32,768 | 9.0 ms | Sequential scan: 3,891 ms |
+| Problem | Strong baseline | JAX CUDA | PyTorch CUDA | LOC |
+|---|---|---:|---:|---:|
+| Kronecker product + noise + rank 8, order 1,024 | Preconditioned CG + exact determinant | 6.545 / 7.607 | 13.186 / 4.573 | 3 / 26 |
+| Kronecker sum, order 1,024 | Two eigendecompositions | 5.904 / 5.768 | 9.455 / 1.688 | 2 / 6 |
+| Scalar Kalman filter, 64 steps | Parallel scan | 1.702 / 0.200 | 300.733 / 0.860 | 2 / 20 |
+| Online Gaussian, 8 updates in 32 dimensions | Rank-one covariance update | 8.117 / 0.101 | 45.727 / 0.878 | 6 / 9 |
+
+**Structax lost to the hand-written parallel filter on both backends.**
+The baseline specializes the recurrence to a scalar state. The two Kronecker
+problems return both a solve and a log determinant. See the
+[full measurements](docs/guide/frameworks-and-backends.md#rtx-3090-benchmarks) for formation limits, compile attempts, memory,
+accuracy and additional baselines, and the [benchmark code](benchmarks/gpu_strong_baselines.py).
 
 The figure below was generated for Structax 0.1.0 by
 `uv run python -m benchmarks.scaling`. It shows the solve and log determinant of a
