@@ -85,6 +85,7 @@ def batch_implicit(backend, value, vjp, jvp, second, *, input_count, validate, e
         return tuple(grads) + (None,) * (len(args) - input_count)
 
     mixed.refusal = getattr(second, "refusal", None)
+    mixed.estimated = getattr(second, "estimated", False)
     return backend.implicit(
         lambda *args: empty(*args) if args[0].shape[0] == 0 else map_batch(value, args, backend),
         vjp=reverse,

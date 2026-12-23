@@ -719,6 +719,7 @@ class Plan:
         """The mixed rule, with the refusal a backend raises before any outer transform."""
         rule = partial(self._mixed)
         rule.refusal = self._reverse.second_order_refusal
+        rule.estimated = self._reverse.estimated()
         return rule
 
     def _backward(self, *args):

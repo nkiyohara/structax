@@ -529,10 +529,11 @@ class _TangentTree:
             avals.append(ShapedArray(jnp.shape(leaf), dtype))
         return tuple(leaves), cls(structure, tuple(avals))
 
-    def pack(self, tree):
+    def pack(self, tree, *, sparse=False):
+        """The inexact leaves. A sparse pack keeps None for a structural zero."""
         leaves = self.structure.flatten_up_to(tree)
         return tuple(
-            jnp.zeros(a.shape, a.dtype) if v is None else v
+            jnp.zeros(a.shape, a.dtype) if v is None and not sparse else v
             for a, v in zip(self.avals, leaves, strict=True)
             if a.dtype != jax.dtypes.float0
         )
@@ -921,21 +922,36 @@ class JAX(Backend):
                 args, result = unpack(residuals)
                 return codomain.pack(jvp(args, domain.unpack(active), result))
 
-            def transpose(residuals, active):
+            def transpose(residuals, active, *, sparse=False):
                 args, result = unpack(residuals)
                 cotangent = _conjugate_cotangents(codomain.unpack(active))
-                return domain.pack(_conjugate_cotangents(vjp(args, result, cotangent)))
+                bars = _conjugate_cotangents(vjp(args, result, cotangent))
+                return domain.pack(bars, sparse=sparse)
 
-            def curvature_at(residuals, changes, seeds):
+            def cotangents(residuals, active):
+                # An input the pullback never reaches gets a symbolic zero, so an
+                # outer transform never transposes its storage, such as the
+                # factors of a failed factorization that recover set aside.
+                return transpose(residuals, active, sparse=True)
+
+            def curvature_along(residuals, direction, seeds):
+                # Symmetric in the direction: H(ȳ) applied to an input direction,
+                # in the layout of the tangent inputs.
                 args, result = unpack(residuals)
-                dx, _ = unpack(changes)
                 bars = _conjugate_cotangents(codomain.unpack(seeds))
-                return domain.pack(_conjugate_cotangents(second(args, result, bars, dx)))
+                dx = domain.unpack(direction)
+                curvature = _conjugate_cotangents(second(args, result, bars, dx))
+                return domain.pack(curvature, sparse=True)
+
+            # Each tangent input varies the input residual at the same position.
+            slots = tuple(i for i, a in enumerate(domain.avals) if a.dtype != jax.dtypes.float0)
 
             def mixed(primals, directions):
                 residuals, seeds = primals
                 changes, dseeds = directions
-                curvature = curvature_at(residuals, changes, seeds)
+                along = tuple(changes[i] for i in slots)
+                bars = cotangents(residuals, seeds)
+                curvature = curvature_along(residuals, along, seeds)
                 # The incoming cotangent can itself vary, even at a zero seed.
                 # The seed mask is a numerical zero test. Never transpose
                 # that predicate: the transpose of the pullback is the JVP.
@@ -959,7 +975,16 @@ class JAX(Backend):
                     transpose=seed_bar,
                     results=tuple(a for a in domain.avals if a.dtype != jax.dtypes.float0),
                 )
-                values = tuple(a + b for a, b in zip(curvature, propagated, strict=True))
+                # The varied seeds are among the seeds, so an input the pullback
+                # never reaches has neither a propagated change nor a curvature.
+                values = tuple(
+                    None if bar is None and c is None else b if c is None else c + b
+                    for bar, c, b in zip(bars, curvature, propagated, strict=True)
+                )
+                bars = tuple(
+                    jnp.zeros_like(v) if bar is None and v is not None else bar
+                    for bar, v in zip(bars, values, strict=True)
+                )
                 if any(seed is not None and seed.ndim for seed in seeds):
                     # The status masks of a vector pullback cannot themselves
                     # be transposed. Keep forward batching for jax.hessian.
@@ -968,18 +993,24 @@ class JAX(Backend):
                             "Unsupported reverse-over-reverse for vector queries. Use jax.hessian"
                         )
 
-                    values = linear(
-                        (),
-                        values,
-                        tangent=lambda _, active: active,
-                        transpose=refuse,
-                        results=tuple(a for a in domain.avals if a.dtype != jax.dtypes.float0),
+                    reached = tuple(v for v in values if v is not None)
+                    guarded = iter(
+                        linear(
+                            (),
+                            reached,
+                            tangent=lambda _, active: active,
+                            transpose=refuse,
+                            results=tuple(ShapedArray(v.shape, v.dtype) for v in reached),
+                        )
                     )
-                return transpose(*primals), values
+                    values = tuple(None if v is None else next(guarded) for v in values)
+                return bars, values
 
-            tangent.mixed = curvature_at if second is not None else None
+            tangent.curvature = curvature_along if second is not None else None
+            tangent.positions = slots
             tangent.refusal = getattr(second, "refusal", None)
-            transpose.linearize_pullback = mixed if second is not None else linearize_pullback
+            tangent.estimated = getattr(second, "estimated", False)
+            cotangents.linearize_pullback = mixed if second is not None else linearize_pullback
             active = domain.pack(directions)
             avals = tuple(a for a in codomain.avals if a.dtype != jax.dtypes.float0)
             derivatives = (
@@ -987,7 +1018,7 @@ class JAX(Backend):
                     (*inputs, *outputs),
                     active,
                     tangent=tangent,
-                    transpose=transpose,
+                    transpose=cotangents,
                     results=avals,
                 )
                 if active and avals

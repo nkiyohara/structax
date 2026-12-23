@@ -783,7 +783,12 @@ def _pullback(vjp, inputs, outputs, count, *flat):
     bars = tree_unflatten(list(flat[start:]), outputs)
     with DeviceContext(flat[0].device if count else torch.get_default_device()):
         gradients = vjp(actual, results, bars)
-    return tuple(tree_flatten(gradients)[0])
+    # An input the plan never reaches has a structural zero (None). Autograd
+    # expects a zero tensor for a differentiable input.
+    return tuple(
+        torch.zeros_like(x) if g is None and _differentiable(x) else g
+        for x, g in zip(flat[:count], tree_flatten(gradients)[0], strict=True)
+    )
 
 
 def _tangent(jvp, inputs, outputs, count, *flat):

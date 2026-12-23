@@ -119,6 +119,13 @@ class Reverse:
         """What the first derivative of each output computes."""
         return derivative_semantics(self.assembled)
 
+    def estimated(self):
+        """Whether an output with a floating value has a non-exact first derivative."""
+        return any(
+            not semantics.exact and any(map(differentiable, components(r.value)))
+            for r, semantics in zip(self.program.results[: self.count], self.semantics)
+        )
+
     def second_order_refusal(self, seeded=None, cotangent=None):
         """Why the differentiated outputs have no second derivative, or None.
 
@@ -519,9 +526,8 @@ class Reverse:
             valid = (status == 0) & (records[i][1] == 0)
             failed = active[i] & ~valid
             for slot, (j, g) in enumerate(zip(self.floating, gradients, strict=True)):
+                # An input no seeded scalar reads keeps a structural zero (None).
                 if j not in depends or g is None:
-                    if totals[j] is None:
-                        totals[j] = g
                     continue
                 seeded = active[i] if j == rhs else ~table["all"](~active[i])
                 invalid = failed if j == rhs else ~table["all"](~failed)
