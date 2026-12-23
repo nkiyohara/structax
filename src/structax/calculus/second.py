@@ -208,68 +208,41 @@ def woodbury_trace(source, varied):
         shared = _gram_trace(source, d, u, e, f, g, retained)
         if shared is not None:
             return shared
-    shift, u, v, (moving,) = _equilibrated(u, v, moving)
     if isinstance(core := _capacitance(source, retained), Factored):
+        d, u, v, (moving,) = _congruent(d, u, v, moving)
         return _retained(
-            core, d, u, v, lambda inverse: _trace(_times(inverse, _linear(moving, u, v))), 1, shift
+            core, d, u, v, lambda inverse: _trace(_times(inverse, _linear(moving, u, v))), 1
         )
     return _bordered_trace(d, u, v, moving)
 
 
-def _equilibrated(u, v, *changes):
-    """U 2ˢ and 2⁻ˢ V toward like binary exponents, with one power of two per update term,
-    and each variation (e, f, g) to match.
+def _congruent(d, u, v, *changes):
+    """D + U V as S (D₀ + U₀ V₀) S for S = diag(2ᵏ), with each variation (e, f, g) to match.
 
-    D + U V is unchanged exactly. A term held as U 2ᵐ and 2⁻ᵐ V would otherwise carry
-    products such as H U out of range long before A leaves it. A term with a zero
-    column of U or row of V keeps s = 0. Otherwise |s| is at most a quarter q of the
-    exponent range, and s stops where a nonzero real or imaginary part of an entry of
-    U or V would leave the middle half of the range, keeping a quarter on either side
-    for the products a contraction forms with it. A part already outside the middle
-    half moves no further out. The variations only follow s: a contraction stays
-    linear in them.
+    kᵢ = ⌊eᵢ / 2⌋ for 2^(eᵢ−1) ≤ |dᵢ| < 2^eᵢ, so ½ ≤ |D₀| < 2, and kᵢ = 0 where dᵢ is zero
+    or not finite. D₀ = S⁻¹ D S⁻¹, U₀ = S⁻¹ U and V₀ = V S⁻¹ are exact powers of two away,
+    and C = I + V₀ D₀⁻¹ U₀ is C = I + V D⁻¹ U itself. A⁻¹ = S⁻¹ A₀⁻¹ S⁻¹, so a trace of
+    inverses and variations is the same trace of their scaled forms. k follows the primal
+    D alone: a contraction stays linear in the variations.
     """
-    info = np.finfo(u.dtype)
-    q = (info.maxexp - info.minexp) // 4
-    largest_u = k.max(k.component_abs(u), axis=0)
-    largest_v = k.max(k.component_abs(v), axis=1)
-    _, up = k.frexp(k.sqrt(largest_v))
-    _, down = k.frexp(k.sqrt(largest_u))
-    shift = k.where((largest_u > 0) & (largest_v > 0), up - down, 0)
-    shift = k.maximum(-k.maximum(-shift, -q), -q)
-    # U moves by 2ˢ and V by 2⁻ˢ, each within the room of its parts.
-    lower_u, upper_u = _room(u, 0, info, q)
-    lower_v, upper_v = _room(v, 1, info, q)
-    least = k.maximum(lower_u, -upper_v)
-    most = -k.maximum(-upper_u, lower_v)
-    shift = k.maximum(-k.maximum(-shift, -k.maximum(most, 0)), -k.maximum(-least, 0))
-    shifted = tuple(_shifted(change, shift) for change in changes)
-    return shift, k.ldexp(u, shift), k.ldexp(v, -shift[:, None]), shifted
+    size = k.abs(d)
+    _, e = k.frexp(size)
+    # The exponent of √|dᵢ| is ⌈eᵢ / 2⌉ unless the square root rounds up to a power of two.
+    _, root = k.frexp(k.sqrt(size))
+    half = e - root
+    rest = e - half - half
+    half = k.where(rest > 1, half + 1, k.where(rest < 0, half - 1, half))
+    half = k.where((size > 0) & k.isfinite(size), half, 0)
+    scaled = tuple(_scaled(change, half) for change in changes)
+    return (*_scaled((d, u, v), half), scaled)
 
 
-def _room(x, axis, info, q):
-    """The least and the most σ that keep each nonzero part 2ᵉ⁻¹ ≤ |x| < 2ᵉ of x 2^σ,
-    along `axis`, within the middle half minexp + q < e + σ ≤ maxexp − q of the range.
-
-    A part outside it bounds σ past zero, so it moves no further out."""
-    inner, outer = info.minexp + q + 1, info.maxexp - q
-    far = 1 << 16
-    lower = upper = None
-    parts = (k.real(x), k.imag(x)) if np.dtype(x.dtype).kind == "c" else (x,)
-    for part in parts:
-        _, e = k.frexp(part)
-        stored = (k.abs(part) > 0) & k.isfinite(part)
-        low = k.max(k.where(stored, inner - e, -far), axis=axis)
-        high = -k.max(k.where(stored, e - outer, -far), axis=axis)
-        lower = low if lower is None else k.maximum(lower, low)
-        upper = high if upper is None else -k.maximum(-upper, -high)
-    return lower, upper
-
-
-def _shifted(change, shift):
-    """The variation (e, f, g) of D + U V, for U 2ˢ and 2⁻ˢ V."""
+def _scaled(change, half):
+    """The variation (e, f, g) of D + U V, as that of S⁻¹ (D + U V) S⁻¹."""
     e, f, g = change
-    return e, k.ldexp(f, shift), k.ldexp(g, -shift[:, None])
+    # Two steps of 2⁻ᵏ, where one step of 2⁻²ᵏ could leave the range of the exponent.
+    e = k.ldexp(k.ldexp(e, -half), -half)
+    return e, k.ldexp(f, -half[:, None]), k.ldexp(g, -half[None, :])
 
 
 def _bordered_trace(d, u, v, moving):
@@ -306,7 +279,7 @@ def _linear(change, u, v):
     return e, _horizontal(f, u), k.concatenate((v, g))
 
 
-def _retained(core, d, u, v, contract, order, shift):
+def _retained(core, d, u, v, contract, order):
     """Contract A⁻¹ = H − H U C⁻¹ V H, H = D⁻¹, held as a diagonal plus thin term.
 
     The retained factor of C = I + V H U supplies C⁻¹, and products of such terms
@@ -323,10 +296,9 @@ def _retained(core, d, u, v, contract, order, shift):
     A rank-one update borders its row of least cancellation in closed form, which
     loses nothing there. Its other rows are checked as above.
 
-    U and V arrive as U 2ˢ and 2⁻ˢ V, so the factor of C supplies 2⁻ˢ C⁻¹ 2ˢ exactly.
+    D, U and V arrive as D₀, U₀ and V₀ of `_congruent`, whose C is that of the factor.
     """
     c = ask(solve(core, k.eye(n=u.shape[1], dtype=core.dtype)))
-    c = k.ldexp(c, shift[None, :] - shift[:, None])
     h = 1 / d
     hu = h[:, None] * u
     ell = k.sum((hu @ c) * v.T, axis=1)
@@ -343,10 +315,7 @@ def _retained(core, d, u, v, contract, order, shift):
     if int(u.shape[1]) == 1:
         bordered = _least(cancel)
         resolved = k.all(kept | (bordered & k.isfinite(ell)))
-        h, left, right = _bordered_rank_one(d, u, v, bordered)
-        # The thin term of A⁻¹ is balanced as U and V are. Its product is unchanged.
-        _, left, right, _ = _equilibrated(left, right)
-        return contract((h, left, right)) * _failed_unless(resolved)
+        return contract(_bordered_rank_one(d, u, v, bordered)) * _failed_unless(resolved)
     return contract((h, -hu @ c, v * h)) * _failed_unless(k.all(kept))
 
 
@@ -408,9 +377,9 @@ def _woodbury(source, direction, varied, retained=None):
     moving = _update(varied)
     if not int(u.shape[1]) or not int(d.shape[0]):
         return -k.sum((change[0] / d) * (moving[0] / d))
-    shift, u, v, (change, moving) = _equilibrated(u, v, change, moving)
     if not isinstance(core := _capacitance(source, retained), Factored):
         return _bordered_woodbury(d, u, v, change, moving)
+    d, u, v, (change, moving) = _congruent(d, u, v, change, moving)
     e, f, g = moving
     _, du, dv = change
 
@@ -423,7 +392,7 @@ def _woodbury(source, direction, varied, retained=None):
             _times(step, _times(inverse, _linear(moving, u, v)))
         )
 
-    return _retained(core, d, u, v, contract, 2, shift)
+    return _retained(core, d, u, v, contract, 2)
 
 
 def _bordered_woodbury(d, u, v, change, moving):

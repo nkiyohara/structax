@@ -747,12 +747,14 @@ EDGES += (("float64", -520), ("float64", -767))
 MIXED = {"float32": (40, -65, 10), "float64": (400, -520, 32)}
 
 
-def _outlying_case(dtype, t, xp, e=None):
-    """The unbalanced update of the small scale at k = 0, with a fifth row D₅ = S, U₅ = 2ᵉ
-    below the middle half of the range and V₅ = 0: still 7/9 and −49/81 at t = 1."""
+def _outlying_case(dtype, t, xp, e=None, unit=False):
+    """The unbalanced update of the small scale at k = 0, with a fifth row D₅ = S, or 1 if
+    `unit`, U₅ = 2ᵉ below the middle half of the range and V₅ = 0: still 7/9 and −49/81
+    at t = 1."""
     skew, outlying = OUTLYING[dtype]
     e = outlying if e is None else e
     z = 2.0 ** SCALES[dtype, "small"] * np.array([1 / 64, 1 / 64, 1 / 64, 1, 1])
+    z[-1] = 1 if unit else z[-1]
     u = np.sqrt(2 * z[:4])[:, None]
     left = np.vstack((u * 2.0**skew, [[2.0**e]]))
     right = np.hstack((u.T * 2.0**-skew, [[0.0]]))
@@ -841,6 +843,54 @@ def test_a_small_entry_of_u_keeps_its_mixed_term(dtype):
         return _mixed_case(dtype, t, jnp)
 
     _assert_jax(loss, dtype, 0, *_mixed_derivatives(dtype))
+
+
+@pytest.mark.parametrize("dtype", ("float32", "float64"))
+def test_a_unit_row_beside_an_unbalanced_update_keeps_the_derivatives(dtype):
+    def loss(t):
+        return _outlying_case(dtype, t, jnp, unit=True)
+
+    _assert_jax(loss, dtype, 1, 7 / 9, -49 / 81)
+
+
+def _wide_case(t, xp):
+    """log |det(2⁶⁴ I + U V)| = 256 log 2 + log(2 + 2⁻⁴⁸ t) in float32, for U = (2⁹⁶, 1, 0,
+    0)ᵀ and V = (2⁻³², 2¹⁶ t, 0, 0): 2⁻⁴⁹ and −2⁻⁹⁸ at t = 0."""
+    arrays = ([[2.0**96], [1], [0], [0]], [[2.0**-32, 0, 0, 0]], [[0, 2.0**16, 0, 0]])
+    u, v, dv = (xp.asarray(x, dtype=xp.float32) for x in arrays)
+    wide = stx.diag(xp.full((4,), 2.0**64, dtype=xp.float32))
+    return stx.compute(stx.logabsdet(stx.factor(wide + stx.dense(u) @ stx.dense(v + t * dv))))
+
+
+def test_a_wide_diagonal_keeps_the_mixed_term_of_its_update():
+    _assert_jax(lambda t: _wide_case(t, jnp), "float32", 0, 2.0**-49, -(2.0**-98))
+
+
+def _envelope_case(a, t, xp):
+    """log |det(I + U V)| = log(2 + 2¹⁰ t) in float32, for U = (2ᵃ, 2²⁰, 0, 0)ᵀ and V = (2⁻ᵃ,
+    2⁻¹⁰ t, 0, 0): 2⁹ and −2¹⁸ at t = 0."""
+    arrays = ([[2.0**a], [2.0**20], [0], [0]], [[2.0**-a, 0, 0, 0]], [[0, 2.0**-10, 0, 0]])
+    u, v, dv = (xp.asarray(x, dtype=xp.float32) for x in arrays)
+    identity = stx.diag(xp.ones(4, dtype=xp.float32))
+    return stx.compute(stx.logabsdet(stx.factor(identity + stx.dense(u) @ stx.dense(v + t * dv))))
+
+
+def test_an_update_within_the_envelope_keeps_its_curvature():
+    _assert_jax(lambda t: _envelope_case(60, t, jnp), "float32", 0, 2.0**9, -(2.0**18))
+
+
+def test_an_update_past_the_envelope_has_no_curvature():
+    def loss(t):
+        return _envelope_case(120, t, jnp)
+
+    point, one, close = jnp.zeros((), "float32"), jnp.ones((), "float32"), _closeness("float32")
+    with stx.use_backend("jax"):
+        close(jax.grad(loss)(point), 2.0**9)
+        close(jax.jvp(loss, (point,), (one,))[1], 2.0**9)
+        for order in ORDERS.values():
+            assert np.isnan(order(loss, point, one))
+        assert np.isnan(jax.jit(jax.hessian(loss))(point))
+        assert np.isnan(jax.vmap(jax.hessian(loss))(jnp.stack((point, point)))).all()
 
 
 @pytest.mark.parametrize("definite", (True, False))
@@ -1178,3 +1228,36 @@ def test_torch_small_entry_of_u_keeps_its_mixed_term(dtype):
         return _mixed_case(dtype, t, torch)
 
     _assert_torch(make, dtype, 0, *_mixed_derivatives(dtype))
+
+
+@pytest.mark.torch
+@pytest.mark.parametrize("dtype", ("float32", "float64"))
+def test_torch_unit_row_beside_an_unbalanced_update_keeps_the_derivatives(dtype):
+    def make(t, torch):
+        return _outlying_case(dtype, t, torch, unit=True)
+
+    _assert_torch(make, dtype, 1, 7 / 9, -49 / 81)
+
+
+@pytest.mark.torch
+def test_torch_wide_diagonal_keeps_the_mixed_term_of_its_update():
+    _assert_torch(lambda t, torch: _wide_case(t, torch), "float32", 0, 2.0**-49, -(2.0**-98))
+
+
+@pytest.mark.torch
+def test_torch_update_within_the_envelope_keeps_its_curvature():
+    def make(t, torch):
+        return _envelope_case(60, t, torch)
+
+    _assert_torch(make, "float32", 0, 2.0**9, -(2.0**18))
+
+
+@pytest.mark.torch
+def test_torch_update_past_the_envelope_has_no_curvature():
+    torch = pytest.importorskip("torch")
+    t = torch.zeros((), dtype=torch.float32, requires_grad=True)
+    with stx.use_backend("torch"):
+        (first,) = torch.autograd.grad(_envelope_case(120, t, torch), t, create_graph=True)
+        (second,) = torch.autograd.grad(first, t)
+    _closeness("float32")(first.detach().numpy(), 2.0**9)
+    assert torch.isnan(second)
