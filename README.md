@@ -107,23 +107,27 @@ decorators work under `torch.compile` for PyTorch tensors, and `@stx.compute` wi
 
 ## Performance
 
-One NVIDIA GeForce RTX 3090 (24 GB), float64. Each pair gives **Structax / baseline**
-in milliseconds (median of 15 synchronized warm calls) or lines of Python.
-JAX uses JIT. PyTorch uses eager CUDA for both sides because full-graph
-Inductor failed on Structax with the tested 2.14.1 wheel, below the supported minimum.
+On one NVIDIA GeForce RTX 3090 (24 GB), each pair gives **Structax / baseline**
+in milliseconds (median of 15 synchronized warm calls, float64) or lines of Python.
+Both Kronecker cases solve and compute a log determinant without forming the
+full matrix.
 
-| Problem | Strong baseline | JAX CUDA | PyTorch CUDA | LOC |
+| Problem | Strong baseline | JAX CUDA (JIT) | PyTorch CUDA (eager) | LOC |
 |---|---|---:|---:|---:|
-| Kronecker product + noise + rank 8, order 1,024 | Preconditioned CG + exact determinant | 6.545 / 7.607 | 13.186 / 4.573 | 3 / 26 |
-| Kronecker sum, order 1,024 | Two eigendecompositions | 5.904 / 5.768 | 9.455 / 1.688 | 2 / 6 |
-| Scalar Kalman filter, 64 steps | Parallel scan | 1.702 / 0.200 | 300.733 / 0.860 | 2 / 20 |
-| Online Gaussian, 8 updates in 32 dimensions | Rank-one covariance update | 8.117 / 0.101 | 45.727 / 0.878 | 6 / 9 |
+| Kronecker product + noise + rank 16, order 16,384 | Preconditioned CG + SLQ | 12.297 / 31.895 | 23.353 / 35.339 | 3 / 41 |
+| Kronecker sum, order 16,384 | Two eigendecompositions | 12.996 / 12.395 | 19.725 / 11.408 | 2 / 6 |
+| Four-state Kalman filter, 16,384 steps | Parallel scan | 21.508 / 9.864 | 732.409 / 49.281 | 2 / 42 |
+| Online Gaussian, 128 updates in 256 dimensions | Covariance root update | 491.021 / 4.980 | 693.894 / 21.662 | 12 / 17 |
 
-**Structax lost to the hand-written parallel filter on both backends.**
-The baseline specializes the recurrence to a scalar state. The two Kronecker
-problems return both a solve and a log determinant. See the
-[full measurements](docs/guide/frameworks-and-backends.md#rtx-3090-benchmarks) for formation limits, compile attempts, memory,
-accuracy and additional baselines, and the [benchmark code](benchmarks/gpu_strong_baselines.py).
+**The hand-written parallel filter beat Structax on both backends.**
+Structax was faster on the product and computed the exact log determinant.
+Stochastic Lanczos quadrature (SLQ) had 0.0394% relative error.
+
+The host driver reports CUDA 12.2, so we used PyTorch 2.14.1+cu126,
+below the project's 2.15 minimum. Full-graph compilation failed for the four
+Structax calls. See the [full measurements](docs/guide/frameworks-and-backends.md#rtx-3090-benchmarks),
+[Inductor command for newer GPUs and drivers](docs/guide/frameworks-and-backends.md#reproduce-the-measurements)
+and [benchmark code](benchmarks/gpu_strong_baselines.py).
 
 The figure below was generated for Structax 0.1.0 by
 `uv run python -m benchmarks.scaling`. It shows the solve and log determinant of a

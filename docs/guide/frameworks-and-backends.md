@@ -791,11 +791,12 @@ sparse factorizations, parallel scans, sampling and derivatives run on the GPU.
 ### RTX 3090 benchmarks
 
 These forward calls use float64 on one NVIDIA GeForce RTX 3090 (24 GB),
-driver 535.183.01, CUDA toolkit 12.6.68 and Python 3.12.10. The checkout at
+driver 535.183.01 (CUDA 12.2), CUDA toolkit 12.6.68 and Python 3.12.10. The checkout at
 `fec293f3109c9a4daa7e0e3ac0c4e703a821d9fc` reports Structax 0.5.0.
-The two environments use JAX 0.5.3 with CUDA 12 and PyTorch 2.14.1+cu126
+The two environments use JAX 0.8.2 with CUDA runtime 12.9 and PyTorch 2.14.1+cu126
 respectively. This PyTorch wheel is **below the project's 2.15 minimum**.
-Treat its results as measurements of this configuration only.
+The CUDA 13.2 build needs a newer driver. We used the CUDA 12.6 wheel
+for these eager timings. Treat them as measurements of this configuration only.
 The [raw JSON lines](https://github.com/nkiyohara/structax/blob/main/benchmarks/rtx3090.jsonl)
 use index zero for Structax and number the baselines in table order.
 
@@ -812,91 +813,96 @@ reports `max_memory_allocated()` over warm calls. Both include live inputs.
 The counters cover different intervals and exclude some driver and library
 allocations. Compare memory within a backend.
 
-Error is the relative Euclidean norm of the difference from the reference,
-using all returned means for a stream. Solve rows give solution error followed
-by relative log determinant error against a dense solve and `slogdet`.
-The sequential filter and prefix rebuild serve as references for their own
-groups, so zero in those rows is by construction.
+The Kronecker error columns give the relative residual
+$\lVert Kx-b\rVert_2/\lVert b\rVert_2$ followed by relative log determinant
+error. We apply the operator without assembling it. The product reference
+uses the determinant lemma in the shifted eigenbasis for Structax and the
+exact Structax answer for SLQ. The sum reference uses eigenvalues alone.
+Filter and stream errors compare the entire array of means in relative
+Frobenius norm with the sequential filter and prefix rebuild, respectively.
+These references score zero by construction.
 
 #### JAX CUDA with `jax.jit`
 
 | Method | Warm ms | First ms | Peak MiB | Relative error | LOC |
 |---|---:|---:|---:|---|---:|
-| Product, Structax | 6.545 | 26305.3 | 32.102 | 1.21e-15, 0 | 3 |
-| Product, PCG | 7.607 | 1280.9 | 0.380 | 1.40e-15, 4.42e-15 | 26 |
-| Sum, Structax | 5.904 | 1799.1 | 0.107 | 1.35e-14, 3.18e-15 | 2 |
-| Sum, eigh | 5.768 | 280.3 | 0.096 | 1.35e-14, 3.18e-15 | 6 |
-| Filter, Structax | 1.702 | 17724.3 | 0.046 | 2.24e-16 | 2 |
-| Filter, sequential | 0.890 | 144.6 | 0.003 | 0 | 14 |
-| Filter, parallel | 0.200 | 690.3 | 0.021 | 2.55e-16 | 20 |
-| Stream, Structax | 8.117 | 2793.3 | 2.000 | 1.82e-15 | 6 |
-| Stream, incremental | 0.101 | 602.5 | 0.024 | 4.65e-16 | 9 |
-| Stream, rebuild | 0.647 | 753.9 | 0.057 | 0 | 7 |
+| Product, Structax | 12.297 | 4124.3 | 86.500 | 3.04e-15, 0 | 3 |
+| Product, PCG + SLQ | 31.895 | 3829.4 | 110.376 | 9.11e-16, 3.94e-4 | 41 |
+| Sum, Structax | 12.996 | 2646.5 | 80.625 | 2.53e-15, 0 | 2 |
+| Sum, eigh | 12.395 | 424.0 | 32.625 | 2.53e-15, 0 | 6 |
+| Filter, Structax | 21.508 | 161098.5 | 256.220 | 5.43e-16 | 2 |
+| Filter, sequential | 413.906 | 964.4 | 64.126 | 0 | 15 |
+| Filter, parallel | 9.864 | 13097.3 | 176.130 | 5.11e-16 | 42 |
+| Stream, Structax | 491.021 | 3189.3 | 64.755 | 2.48e-15 | 12 |
+| Stream, incremental | 4.980 | 823.3 | 66.000 | 1.17e-15 | 17 |
+| Stream, rebuild | 59.899 | 416.1 | 64.755 | 0 | 13 |
 
 #### PyTorch CUDA eager
 
 | Method | Warm ms | First ms | Peak MiB | Relative error | LOC |
 |---|---:|---:|---:|---|---:|
-| Product, Structax | 13.186 | 4978.4 | 48.280 | 1.21e-15, 0 | 3 |
-| Product, PCG | 4.573 | 313.9 | 8.550 | 1.37e-15, 1.70e-16 | 26 |
-| Sum, Structax | 9.455 | 2169.4 | 8.540 | 1.98e-15, 1.67e-16 | 2 |
-| Sum, eigh | 1.688 | 144.7 | 8.479 | 1.98e-15, 1.67e-16 | 6 |
-| Filter, Structax | 300.733 | 5456.3 | 8.396 | 2.24e-16 | 2 |
-| Filter, sequential | 7.540 | 62.1 | 0.037 | 0 | 14 |
-| Filter, parallel | 0.860 | 144.7 | 8.151 | 2.51e-16 | 20 |
-| Stream, Structax | 45.727 | 1597.8 | 9.758 | 1.46e-15 | 6 |
-| Stream, incremental | 0.878 | 93.6 | 8.164 | 4.38e-16 | 9 |
-| Stream, rebuild | 1.900 | 131.8 | 8.145 | 0 | 7 |
+| Product, Structax | 23.353 | 4876.5 | 15.536 | 3.04e-15, 0 | 3 |
+| Product, PCG + SLQ | 35.339 | 282.6 | 43.522 | 9.66e-16, 3.94e-4 | 41 |
+| Sum, Structax | 19.725 | 1688.3 | 10.393 | 2.53e-15, 0 | 2 |
+| Sum, eigh | 11.408 | 142.0 | 9.628 | 2.53e-15, 0 | 6 |
+| Filter, Structax | 732.409 | 4187.9 | 52.273 | 5.39e-16 | 2 |
+| Filter, sequential | 2494.651 | 2604.7 | 16.753 | 0 | 15 |
+| Filter, parallel | 49.281 | 1477.3 | 45.127 | 5.12e-16 | 42 |
+| Stream, Structax | 693.894 | 2160.0 | 18.622 | 2.56e-15 | 12 |
+| Stream, incremental | 21.662 | 222.4 | 10.631 | 1.18e-15 | 17 |
+| Stream, rebuild | 49.217 | 184.7 | 9.753 | 0 | 13 |
 
-#### PyTorch CUDA with `torch.compile`
+#### PyTorch CUDA full-graph attempts on Structax
 
 | Method | Warm ms | First ms | Peak MiB | Relative error | LOC |
 |---|---:|---:|---:|---|---:|
-| Product, Structax | failed | 2598.1 | n/a | n/a | n/a |
-| Product, PCG | 3.171 | 11112.3 | 8.550 | 1.36e-15, 1.70e-16 | 26 |
-| Sum, Structax | failed | 2016.2 | n/a | n/a | n/a |
-| Sum, eigh | 1.791 | 4333.0 | 8.479 | 1.98e-15, 3.34e-16 | 6 |
-| Filter, Structax | failed | 1519.9 | n/a | n/a | n/a |
-| Filter, sequential | 0.369 | 21137.8 | 0.032 | 1.23e-16 | 14 |
-| Filter, parallel | 0.228 | 7708.2 | 8.141 | 1.88e-16 | 20 |
-| Stream, Structax | failed | 1748.1 | n/a | n/a | n/a |
-| Stream, incremental | 0.175 | 10706.6 | 0.022 | 4.30e-16 | 9 |
-| Stream, rebuild | 1.894 | 6658.8 | 8.144 | 0 | 7 |
+| Product, Structax | failed | 2469.4 | n/a | n/a | n/a |
+| Sum, Structax | failed | 1945.6 | n/a | n/a | n/a |
+| Filter, Structax | failed | 1395.2 | n/a | n/a | n/a |
+| Stream, Structax | failed | 1468.8 | n/a | n/a | n/a |
 
-Inductor ran all six baselines with `fullgraph=True`. With the tested wheel,
-Dynamo rejected inputs to `nonstrict_trace` for both Structax solves, an
-`RLock` in the filter and dataclass field access on `Dense` in the online
-update. First call for a failed row measures time to failure. The eager table
-uses separate runs for every method, without compilation.
+On this wheel, Dynamo rejected inputs to `nonstrict_trace` for both Structax
+solves, an `RLock` in the filter and dataclass field access on `Dense` in the
+online update. First call here measures time to failure. Both sides of the
+PyTorch timing comparison ran in eager mode in separate processes.
 
-**The specialized parallel filter beat Structax** on JAX (0.200 versus
-1.702 ms) and eager PyTorch (0.860 versus 300.733 ms). At this short horizon
-the scalar recurrence needs only small matrix products. Structax runs the
-general checked filter. These measurements do not isolate the cost of checks.
-For the product, Structax took less warm time than PCG on JAX and used
-32.102 MiB against 0.380 MiB. The same timing advantage did not hold on
-eager PyTorch.
+**The hand-written parallel filter was faster on both backends.** On JAX,
+Structax took 21.508 ms against 9.864 ms for the parallel baseline and
+413.906 ms for the sequential filter. Its first call took 161 seconds.
+The hand-written parallel scan specializes to scalar observations and omits
+the general filter's status handling. These timings do not isolate check costs.
+The covariance root update also beat the QR update on both backends.
+Structax won the product comparison with an exact determinant, while SLQ
+had 0.0394% relative error.
 
 ### What the algorithms compute
 
-- Product uses two 32 by 32 positive definite factors, constant diagonal noise
-  0.5 and a rank-eight update. The diagonal array carries no promise that its
-  entries are equal. We allow Structax to form the full 1,024 by 1,024 matrix
-  with `Limits(max_dense_entries=1024**2)`. The matrix-free baseline exploits
-  the constant noise. It diagonalizes the shifted product for preconditioning,
-  runs nine CG steps (rank plus one) and uses the determinant lemma for the
-  exact log determinant.
-- Sum uses two 32 by 32 factors. The baseline divides in the joint eigenbasis
-  and sums the logarithms of the pairwise eigenvalue sums.
-- Filter returns all 64 filtered means for a scalar linear Gaussian model.
-  The sequential recurrence uses `lax.scan` or a PyTorch loop. The parallel
-  baseline represents the mean and variance update by a three by three
-  matrix in homogeneous coordinates. It composes normalized products with
-  `lax.associative_scan` or iterative doubling in PyTorch.
-- Stream returns each posterior mean after eight successive scalar observations
-  of a 32-dimensional Gaussian with unit observation noise. Structax updates a
-  precision root by QR. The incremental baseline updates the covariance by
-  rank one. Rebuild solves the observation system anew for each prefix.
+- Both Kronecker problems use two 128 by 128 positive definite factors and
+  return a solve and a log determinant at order 16,384. A full matrix would
+  take 2 GiB. Neither plan forms it. The product adds isotropic noise 0.5 and
+  a rank-16 update. Its plan shares the factor eigendecompositions and uses
+  Woodbury. The planner counts the dense 16 by 16 correction, so a zero
+  formation cap rejects the query. We set `max_dense_entries=256` for that
+  core. The sum uses `max_dense_entries=0`. The hand-written sum divides in
+  the joint eigenbasis and sums the logs of pairwise eigenvalue sums.
+- The matrix-free product baseline preconditions CG with the shifted
+  Kronecker product. It takes 17 steps (rank plus one) and estimates the
+  log determinant by stochastic Lanczos quadrature (SLQ) with 32 fixed
+  Rademacher probes and 20 steps per probe. Probe generation precedes timing.
+  The estimate has sampling error even when the solve is accurate.
+- The filter returns all 16,384 posterior means of a four-state system with
+  scalar observations. The sequential baseline runs a Kalman recurrence.
+  The parallel baseline composes the five filtering elements of Särkkä and
+  García-Fernández with `jax.lax.associative_scan` or PyTorch iterative
+  doubling. Both parallel methods work with four by four matrices.
+- The online comparison returns all 128 posterior means for a 256-dimensional
+  Gaussian with scalar observations and unit noise. Structax updates a
+  precision root by QR. The incremental baseline updates a covariance root
+  with a rank-one inverse square root. Rebuild solves the observation
+  system from scratch at each prefix. JAX uses `lax.scan` for all three
+  methods and the sequential filter. To keep fixed shapes, the JAX rebuild
+  zeros future design rows in a 128-row system. PyTorch uses Python loops
+  and rebuilds only the observed prefix.
 
 The [benchmark source](https://github.com/nkiyohara/structax/blob/main/benchmarks/gpu_strong_baselines.py)
 counts nonblank physical lines in each function body, including nested helpers,
@@ -923,18 +929,29 @@ uv venv --python 3.12.10 /tmp/stx-torch
   . /tmp/stx-jax/bin/activate
   uv pip install -r benchmarks/gpu-jax-cu12.txt
   uv pip install --no-deps -e .
-  python -m benchmarks.gpu_strong_baselines jax
+  python -m benchmarks.gpu_strong_baselines --mode jax
 )
 (
   . /tmp/stx-torch/bin/activate
   uv pip install torch==2.14.1+cu126 --extra-index-url https://download.pytorch.org/whl/cu126 \
     jax==0.12.2 numpy==2.5.5 scipy==1.18.1 array-api-compat==1.16.0
   uv pip install --no-deps -e .
-  python -m benchmarks.gpu_strong_baselines eager
-  python -m benchmarks.gpu_strong_baselines inductor
+  python -m benchmarks.gpu_strong_baselines --mode eager
+  for case in product sum filter stream; do
+    python -m benchmarks.gpu_strong_baselines --mode inductor "$case" 0
+  done
 )
 ```
 
+For a PyTorch 2.15 or newer installation with CUDA 13.2 on a compatible
+driver, run the following from the benchmark checkout. The sequential
+PyTorch filter has a 16,384-step Python loop, so full-graph tracing may
+require substantial time and memory. Append a case and index to restrict
+the attempt to one method, for example `filter 0` for Structax.
+
+```sh
+CUDA_VISIBLE_DEVICES=0 python -m benchmarks.gpu_strong_baselines --mode inductor
+```
 
 ## Lean
 
