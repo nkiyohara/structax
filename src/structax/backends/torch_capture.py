@@ -17,7 +17,7 @@ from enum import Enum
 from inspect import isroutine
 from sys import stdlib_module_names
 from types import CodeType, FunctionType, MethodType, ModuleType, SimpleNamespace
-from typing import Any
+from typing import Any, Generic, TypeVar
 
 import numpy as np
 from torch import SymBool, SymFloat, SymInt
@@ -183,11 +183,14 @@ def _raise_failure():
     return True
 
 
-@dataclass(frozen=True)
-class _Record:
-    """A record type and the graph inputs needed to reconstruct one instance."""
+_Context = TypeVar("_Context")
 
-    kind: type | Enum
+
+@dataclass(frozen=True)
+class _Record(Generic[_Context]):
+    """Static context and the graph inputs needed to reconstruct one instance."""
+
+    kind: _Context
     attributes: dict[str, Any] | tuple[Any, ...] | None
     module: Module | None = None
 
@@ -315,21 +318,6 @@ def compiled_compute(computed, receiver, args, kwargs, select_backend):
         _raise_failure()
 
 
-@dataclass(frozen=True)
-class _HandleCall:
-    """Fixed operation and planning policy. All data travels separately in args."""
-
-    function: Any
-    policy: tuple
-
-
-register_pytree_node(
-    _HandleCall,
-    lambda call: ([], (call.function, call.policy)),
-    lambda _, context: _HandleCall(*context),
-)
-
-
 @assume_constant_result
 def _setup(select_backend):
     select_backend("torch")
@@ -339,21 +327,6 @@ def _setup(select_backend):
 @dataclass(frozen=True)
 class _Slot:
     index: int
-
-
-@dataclass(frozen=True)
-class _Output:
-    """One tensor per storage slot, plus a tensor-free recipe for Dynamo."""
-
-    arrays: Any
-    layout: Any
-
-
-register_pytree_node(
-    _Output,
-    lambda output: (output.arrays, output.layout),
-    lambda arrays, layout: _Output(arrays, layout),
-)
 
 
 def _layout(value):
@@ -392,14 +365,17 @@ def _restore(layout, arrays):
 
 
 @nonstrict_trace
-def _handle(call, args):
+def _handle(call):
     try:
-        positional = tuple(_received(value) for value in args)
-        result = call.function(*positional, *call.policy)
+        function, policy = call.kind
+        assert isinstance(call.attributes, tuple)
+        positional = tuple(_received(value) for value in call.attributes)
+        result = function(*positional, *policy)
         # Let the native registration establish sharing before replacing
         # arrays with indices. Repeated uses then read the same graph output.
         arrays, layout = tree_flatten(result)
-        return _Output(arrays, _layout(layout.unflatten([_Slot(i) for i in range(len(arrays))])))
+        template = layout.unflatten([_Slot(i) for i in range(len(arrays))])
+        return _Record(_layout(template), tuple(arrays))
     except Exception as error:
         trial = _trial.get()
         if trial is None or not is_compiling():
@@ -411,12 +387,11 @@ def _handle(call, args):
 def compiled_handle(function, args, policy, select_backend):
     """Capture factor construction or recovery and expose its fields to later builders."""
     _setup(select_backend)
-    call = _HandleCall(function, policy)
-    args = _hand(args)
+    call = _Record((function, policy), tuple(_hand(value) for value in args))
     _begin_trial()
     try:
-        result = _handle(call, args)
+        result = _handle(call)
     finally:
         _raise_failure()
     assert result is not None  # _raise_failure has propagated any trial exception.
-    return _restore(result.layout, result.arrays)
+    return _restore(result.kind, result.attributes)
