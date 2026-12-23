@@ -64,6 +64,7 @@ def test_import_during_operator_initialization_does_not_deadlock(paused, name):
         ("algebra", ("tensor_ops", "structures")),
         ("families.toeplitz", ("structures", "api")),
         ("families.tensor_train", ("structures", "tensor_ops")),
+        pytest.param("rules", ("rules", "serialization"), id="serialization"),
     ],
 )
 @pytest.mark.parametrize("direct", [False, True], ids=["root", "direct"])
@@ -89,6 +90,9 @@ def resolve(name):
     if name == "api":
         from structax.api import Query
         return Query
+    if name == "serialization":
+        from structax.serialization import Codecs
+        return Codecs
     assert name == "structures"
     from structax.structures import dft
     return dft
