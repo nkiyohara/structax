@@ -12,10 +12,11 @@ description. Never save an argument or a trace on the decorated function.
 from contextvars import ContextVar, Token
 from copy import copy
 from dataclasses import dataclass, fields, is_dataclass
+from dis import get_instructions
 from enum import Enum
-from inspect import getclosurevars, isroutine
+from inspect import isroutine
 from sys import stdlib_module_names
-from types import CellType, CodeType, FunctionType, MethodType, ModuleType, SimpleNamespace
+from types import CodeType, FunctionType, MethodType, ModuleType, SimpleNamespace
 from typing import Any
 
 import numpy as np
@@ -65,13 +66,16 @@ def _graphable(value):
 
 
 def _global_names(code: CodeType, scope: dict[str, Any]) -> set[str]:
-    """Resolve globals with Python's own name lookup, including nested functions.
+    """Find global reads, including those in nested functions.
 
-    Nested code has no live function until the builder runs. Empty cells must
-    not prevent inspection of globals. The temporary functions are never called.
+    On Python 3.11 getclosurevars also reports attribute names. In a builder
+    called solve, stx.solve would then capture the compiled wrapper itself.
     """
-    cells = tuple(CellType(None) for _ in code.co_freevars)
-    names = set(getclosurevars(FunctionType(code, scope, closure=cells)).globals)
+    names = {
+        ins.argval
+        for ins in get_instructions(code)
+        if ins.opname in ("LOAD_GLOBAL", "LOAD_NAME") and ins.argval in scope
+    }
     for constant in code.co_consts:
         if isinstance(constant, CodeType):
             names.update(_global_names(constant, scope))
