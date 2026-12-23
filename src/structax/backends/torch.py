@@ -704,6 +704,10 @@ def _differentiable(x):
     return x.is_floating_point() or x.is_complex()
 
 
+def _requested_leaf(x):
+    return x.is_leaf and x.requires_grad and _differentiable(x)
+
+
 @dataclass(frozen=True)
 class _Inputs:
     tree: TreeSpec
@@ -776,7 +780,7 @@ def _directional(function, *arrays):
     return (*(tangents if isinstance(tangents, tuple) else (tangents,)), status)
 
 
-def _pullback(vjp, inputs, outputs, count, *flat, zeros=True):
+def _pullback(vjp, inputs, outputs, count, *flat, zeros=_differentiable):
     start = count + outputs.num_leaves
     actual = tree_unflatten(list(flat[:count]), inputs)
     results = tree_unflatten(list(flat[count:start]), outputs)
@@ -786,7 +790,7 @@ def _pullback(vjp, inputs, outputs, count, *flat, zeros=True):
     # An input the plan never reaches has a structural zero (None). Autograd
     # expects a zero tensor for a differentiable input.
     return tuple(
-        torch.zeros_like(x) if g is None and zeros and _differentiable(x) else g
+        torch.zeros_like(x) if g is None and zeros(x) else g
         for x, g in zip(flat[:count], tree_flatten(gradients)[0], strict=True)
     )
 
@@ -894,10 +898,11 @@ class _ScalarPullback(torch.autograd.Function):
         ctx.second, ctx.tangent = second, tangent
         ctx.inputs, ctx.outputs, ctx.count = inputs, outputs, count
         ctx.save_for_backward(*flat)
-        # A structural zero, such as the bar of a handle's unused storage, stays None. A
-        # zero tensor would be differentiated through the arrays that formed the handle,
-        # where 0 · ∞ from a division by a tiny entry gives NaN.
-        return _pullback(vjp, inputs, outputs, count, *flat, zeros=False)
+        # A structural zero, such as the bar of a handle's unused storage, is a zero
+        # tensor only for a leaf the caller differentiates in. Formed storage keeps None:
+        # a zero tensor would be differentiated through the arrays that formed it, where
+        # 0 · ∞ from a division by a tiny entry gives NaN.
+        return _pullback(vjp, inputs, outputs, count, *flat, zeros=_requested_leaf)
 
     @staticmethod
     def backward(ctx, *directions):

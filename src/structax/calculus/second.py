@@ -208,8 +208,7 @@ def woodbury_trace(source, varied):
         shared = _gram_trace(source, d, u, e, f, g, retained)
         if shared is not None:
             return shared
-    shift, u, v = _equilibrated(u, v)
-    moving = _shifted(moving, shift)
+    shift, u, v, (moving,) = _equilibrated(u, v, moving)
     if isinstance(core := _capacitance(source, retained), Factored):
         return _retained(
             core, d, u, v, lambda inverse: _trace(_times(inverse, _linear(moving, u, v))), 1, shift
@@ -217,16 +216,40 @@ def woodbury_trace(source, varied):
     return _bordered_trace(d, u, v, moving)
 
 
-def _equilibrated(u, v):
-    """U 2ˢ and 2⁻ˢ V of like binary exponents, with one power of two per update term.
+def _equilibrated(u, v, *changes):
+    """U 2ˢ and 2⁻ˢ V toward like binary exponents, with one power of two per update term,
+    and each variation (e, f, g) to match.
 
     D + U V is unchanged exactly. A term held as U 2ᵐ and 2⁻ᵐ V would otherwise carry
-    products such as H U out of range long before A leaves it.
+    products such as H U out of range long before A leaves it. A term with a zero
+    column of U or row of V keeps s = 0. Otherwise s stops where a nonzero entry of U
+    or V would leave the middle half of the exponent range, keeping a quarter of it on
+    either side for the products a contraction forms with that entry. The variations
+    only follow s: a contraction stays linear in them.
     """
-    _, up = k.frexp(k.sqrt(k.max(k.component_abs(v), axis=1)))
-    _, down = k.frexp(k.sqrt(k.max(k.component_abs(u), axis=0)))
-    shift = up - down
-    return shift, k.ldexp(u, shift), k.ldexp(v, -shift[:, None])
+    info = np.finfo(u.dtype)
+    top, low = _binades(u, axis=0)
+    above, below = _binades(v, axis=1)
+    largest_u = k.max(k.component_abs(u), axis=0)
+    largest_v = k.max(k.component_abs(v), axis=1)
+    _, up = k.frexp(k.sqrt(largest_v))
+    _, down = k.frexp(k.sqrt(largest_u))
+    shift = k.where((largest_u > 0) & (largest_v > 0), up - down, 0)
+    # An entry 2ᵉ⁻¹ ≤ |x| < 2ᵉ stays in the middle half for minexp + q < e + s ≤ maxexp − q.
+    q = (info.maxexp - info.minexp) // 4
+    least = k.maximum(info.minexp + q + 1 - low, above - info.maxexp + q)
+    most = -k.maximum(top - info.maxexp + q, info.minexp + q + 1 - below)
+    shift = k.maximum(-k.maximum(-shift, -k.maximum(most, 0)), -k.maximum(-least, 0))
+    shifted = tuple(_shifted(change, shift) for change in changes)
+    return shift, k.ldexp(u, shift), k.ldexp(v, -shift[:, None]), shifted
+
+
+def _binades(x, axis):
+    """The exponents e of the largest and the smallest nonzero entry, 2ᵉ⁻¹ ≤ |x| < 2ᵉ,
+    along `axis`."""
+    size = k.component_abs(x)
+    smallest = -k.max(k.where(size > 0, -size, -np.inf), axis=axis)
+    return k.frexp(k.max(size, axis=axis))[1], k.frexp(smallest)[1]
 
 
 def _shifted(change, shift):
@@ -368,8 +391,7 @@ def _woodbury(source, direction, varied, retained=None):
     moving = _update(varied)
     if not int(u.shape[1]) or not int(d.shape[0]):
         return -k.sum((change[0] / d) * (moving[0] / d))
-    shift, u, v = _equilibrated(u, v)
-    change, moving = _shifted(change, shift), _shifted(moving, shift)
+    shift, u, v, (change, moving) = _equilibrated(u, v, change, moving)
     if not isinstance(core := _capacitance(source, retained), Factored):
         return _bordered_woodbury(d, u, v, change, moving)
     e, f, g = moving

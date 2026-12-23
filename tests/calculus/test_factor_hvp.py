@@ -701,6 +701,41 @@ def test_a_bordered_row_cancels_without_rounding(dtype):
     _assert_jax(lambda t: _cancelled_case(dtype, t, jnp), dtype, 0, 1, -1)
 
 
+# Exponents (a, b) of U = (2ᵃ, 2ᵇ, 0, 0)ᵀ in I + U V, whose terms cannot be balanced fully.
+TERMS = {
+    "zero row": {"float32": (100, -104), "float64": (900, -800)},
+    "wide column": {"float32": (100, -60), "float64": (900, -500)},
+}
+
+
+def _term_case(dtype, case, t, xp):
+    """log |det(I + U V)| = log(1 + V U) for U = (2ᵃ, 2ᵇ, 0, 0)ᵀ.
+
+    A zero row V = (0, 2⁻ᵇ t, 0, 0) gives log(1 + t): 1 and −1 at t = 0. A wide column,
+    V = (2⁻ᵃ, t, 0, 0), gives log(2 + 2ᵇ t): 2ᵇ⁻¹ and −2²ᵇ⁻² at t = 0.
+    """
+    a, b = TERMS[case][dtype]
+    first, step = (0.0, 2.0**-b) if case == "zero row" else (2.0**-a, 1.0)
+    arrays = ([[2.0**a], [2.0**b], [0.0], [0.0]], [[first, 0, 0, 0]], [[0, step, 0, 0]])
+    u, v, dv = (xp.asarray(x, dtype=getattr(xp, dtype)) for x in arrays)
+    identity = stx.diag(xp.ones(4, dtype=getattr(xp, dtype)))
+    return stx.compute(stx.logabsdet(stx.factor(identity + stx.dense(u) @ stx.dense(v + t * dv))))
+
+
+def _term_derivatives(dtype, case):
+    b = TERMS[case][dtype][1]
+    return (1.0, -1.0) if case == "zero row" else (2.0 ** (b - 1), -(2.0 ** (2 * b - 2)))
+
+
+@pytest.mark.parametrize("case", tuple(TERMS))
+@pytest.mark.parametrize("dtype", ("float32", "float64"))
+def test_a_term_balanced_within_its_room_keeps_its_derivatives(dtype, case):
+    def loss(t):
+        return _term_case(dtype, case, t, jnp)
+
+    _assert_jax(loss, dtype, 0, *_term_derivatives(dtype, case))
+
+
 @pytest.mark.parametrize("definite", (True, False))
 def test_nested_maps_differentiate_each_lane(definite):
     def lane(t):
@@ -951,3 +986,31 @@ def test_torch_update_held_unbalanced_keeps_its_derivatives(dtype, size, index, 
 @pytest.mark.parametrize("dtype", ("float32", "float64"))
 def test_torch_bordered_row_cancels_without_rounding(dtype):
     _assert_torch(lambda t, torch: _cancelled_case(dtype, t, torch), dtype, 0, 1, -1)
+
+
+@pytest.mark.torch
+@pytest.mark.parametrize("case", tuple(TERMS))
+@pytest.mark.parametrize("dtype", ("float32", "float64"))
+def test_torch_term_balanced_within_its_room_keeps_its_derivatives(dtype, case):
+    def make(t, torch):
+        return _term_case(dtype, case, t, torch)
+
+    _assert_torch(make, dtype, 0, *_term_derivatives(dtype, case))
+
+
+@pytest.mark.torch
+def test_torch_leaf_storage_of_a_rebuilt_handle_has_a_zero_bar():
+    torch = pytest.importorskip("torch")
+    from torch.utils._pytree import tree_flatten, tree_unflatten
+
+    with stx.use_backend("torch"):
+        handle = stx.factor(stx.dense(2 * torch.eye(3, dtype=torch.float64), PD))
+        leaves, tree = tree_flatten(handle)
+        leaves = [x.detach().clone().requires_grad_(x.is_floating_point()) for x in leaves]
+        floating = [x for x in leaves if x.requires_grad]
+        value = stx.compute(stx.logdet(tree_unflatten(leaves, tree)))
+        bars = torch.autograd.grad(value, floating, create_graph=True)
+    # The operator's own array comes first: d log det A / dA = A⁻ᵀ = I / 2.
+    torch.testing.assert_close(bars[0], torch.eye(3, dtype=torch.float64) / 2)
+    assert len(bars) > 1
+    assert all(not bar.any() for bar in bars[1:])
