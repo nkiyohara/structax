@@ -68,8 +68,20 @@ def numpy_dtype(dtype):
     return np.dtype(str(dtype).removeprefix("torch."))
 
 
-@torch.compiler.disable
+@torch.compiler.assume_constant_result
+def fullgraph():
+    # Only the root translator knows the caller's fullgraph policy. Inlined
+    # frames can forbid graph breaks even when the outer call permits them.
+    from torch._dynamo.symbolic_convert import InstructionTranslator
+
+    return InstructionTranslator.current_tx().output.root_tx.one_graph
+
+
 def static_union(existing, additions):
+    # Dynamo 2.15 cannot reconstruct a fresh frozenset in a resumed frame.
+    # In a full graph the operator is consumed before any such break.
+    if torch.compiler.is_dynamo_compiling() and not fullgraph():
+        return outside_compiler(frozenset.union, (existing, additions), {})
     return existing.union(additions)
 
 

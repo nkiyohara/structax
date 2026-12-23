@@ -14,7 +14,7 @@ from ..errors import Unsupported
 from ..result import Diagnostics, Result, Status
 from .accuracy import Accuracy
 from .base import CachedFactors
-from .torch import _FirstDerivative, numpy_dtype
+from .torch import _FirstDerivative, fullgraph, numpy_dtype
 from .torch_loops import masked_loop
 
 
@@ -203,17 +203,8 @@ def _fixed(evaluate, state, active, history, damping, ridge):
     return masked_loop(active, advance, (*state, storage, storage))[:5]
 
 
-@torch.compiler.assume_constant_result
-def _fullgraph():
-    # Only the root translator knows the caller's fullgraph policy. Inlined
-    # frames can forbid graph breaks even when the outer call permits them.
-    from torch._dynamo.symbolic_convert import InstructionTranslator
-
-    return InstructionTranslator.current_tx().output.root_tx.one_graph
-
-
 def eligible(initial, options):
-    if not _fullgraph():
+    if not fullgraph():
         return False
     if torch._C._are_functorch_transforms_active():
         torch._dynamo.graph_break("Use ndims and in_axes for compiled implicit batches")

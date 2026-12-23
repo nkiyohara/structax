@@ -12,13 +12,15 @@ description. Never save an argument or a trace on the decorated function.
 from contextvars import ContextVar, Token
 from copy import copy
 from dataclasses import dataclass, fields, is_dataclass
+from dis import get_instructions
 from enum import Enum
-from inspect import getclosurevars, isroutine
+from inspect import isroutine
 from sys import stdlib_module_names
-from types import CellType, CodeType, FunctionType, MethodType, ModuleType, SimpleNamespace
-from typing import Any
+from types import CodeType, FunctionType, MethodType, ModuleType, SimpleNamespace
+from typing import Any, Generic, TypeVar
 
-from torch import SymBool, SymFloat, SymInt
+import numpy as np
+from torch import SymBool, SymFloat, SymInt, Tensor
 from torch.compiler import assume_constant_result, is_compiling, nonstrict_trace
 from torch.fx.experimental.symbolic_shapes import guard_scalar
 from torch.fx.node import base_types
@@ -64,13 +66,16 @@ def _graphable(value):
 
 
 def _global_names(code: CodeType, scope: dict[str, Any]) -> set[str]:
-    """Resolve globals with Python's own name lookup, including nested functions.
+    """Find global reads, including those in nested functions.
 
-    Nested code has no live function until the builder runs. Empty cells must
-    not prevent inspection of globals. The temporary functions are never called.
+    On Python 3.11 getclosurevars also reports attribute names. In a builder
+    called solve, stx.solve would then capture the compiled wrapper itself.
     """
-    cells = tuple(CellType(None) for _ in code.co_freevars)
-    names = set(getclosurevars(FunctionType(code, scope, closure=cells)).globals)
+    names = {
+        ins.argval
+        for ins in get_instructions(code)
+        if ins.opname in ("LOAD_GLOBAL", "LOAD_NAME") and ins.argval in scope
+    }
     for constant in code.co_consts:
         if isinstance(constant, CodeType):
             names.update(_global_names(constant, scope))
@@ -178,11 +183,14 @@ def _raise_failure():
     return True
 
 
-@dataclass(frozen=True)
-class _Record:
-    """A record type and the graph inputs needed to reconstruct one instance."""
+_Context = TypeVar("_Context")
 
-    kind: type | Enum
+
+@dataclass(frozen=True)
+class _Record(Generic[_Context]):
+    """Static context and the graph inputs needed to reconstruct one instance."""
+
+    kind: _Context
     attributes: dict[str, Any] | tuple[Any, ...] | None
     module: Module | None = None
 
@@ -222,8 +230,27 @@ def _cyclic_input():
     raise ValueError("Cyclic inputs cannot be captured in a compiled query builder")
 
 
+def contains_shared(value):
+    """Check both recovery trees before ordinary status inspection starts."""
+    if getattr(type(value), "_preserve_sharing", False):
+        return True
+    if isinstance(value, dict):
+        return any(contains_shared(x) for x in value.values())
+    if isinstance(value, (tuple, list)):
+        return any(contains_shared(x) for x in value)
+    if is_dataclass(value):
+        return any(
+            contains_shared(getattr(value, f.name))
+            for f in fields(value)
+            if not f.metadata.get("static")
+        )
+    return False
+
+
 def _hand(value, path=()):
     """Expose fields to Dynamo without keeping the source object as a constant."""
+    if isinstance(value, np.dtype):
+        return _Record(np.dtype, (value.str,))
     if isinstance(value, (Enum, type)):
         return _Record(value, None)
     if isinstance(value, _LEAVES):
@@ -244,8 +271,8 @@ def _hand(value, path=()):
             if name not in _MODULE_STATE
         }
         return _Record(type(value), attributes, value)
-    if type(value) is frozenset:
-        return _Record(frozenset, tuple(_hand(child, nested) for child in value))
+    if type(value) is frozenset or (isinstance(value, tuple) and hasattr(type(value), "_fields")):
+        return _Record(type(value), tuple(_hand(child, nested) for child in value))
     # The native registry keeps static fields in tree metadata. FX cannot
     # represent arbitrary dataclasses there, so expose our record fields here.
     if not isinstance(value, PyTreeNode) and _graphable(value):
@@ -278,7 +305,10 @@ def _received(item, *, structural=False):
     if item.attributes is None or isinstance(item.kind, Enum):
         return item.kind
     if isinstance(item.attributes, tuple):
-        return item.kind(_received(x, structural=structural) for x in item.attributes)
+        if item.kind is np.dtype:
+            return np.dtype(item.attributes[0])
+        values = tuple(_received(x, structural=structural) for x in item.attributes)
+        return item.kind(*values) if issubclass(item.kind, tuple) else item.kind(values)
     node: Any
     if item.module is not None:
         node = copy(item.module)
@@ -304,3 +334,92 @@ def compiled_compute(computed, receiver, args, kwargs, select_backend):
         return _evaluate(computed, args, kwargs, state, receiver is not None)
     finally:
         _raise_failure()
+
+
+@assume_constant_result
+def _setup(select_backend):
+    select_backend("torch")
+    return True
+
+
+@dataclass(frozen=True)
+class _Slot:
+    index: int
+
+
+def _layout(value, arrays=None):
+    # Dynamo rebuilds nonstrict outputs without a Python source. It cannot
+    # rebuild the native registry's Literal records or nested TreeSpecs there.
+    # Reduce the template to classes, field names, literals and slot indices.
+    if arrays is not None and isinstance(value, (PyTreeNode, Tensor)):
+        # Use the native storage map for each handle, including those nested
+        # in an application dataclass that has no PyTree registration.
+        leaves, spec = tree_flatten(value)
+        slots = [_Slot(len(arrays) + i) for i in range(len(leaves))]
+        arrays.extend(leaves)
+        return _layout(spec.unflatten(slots))
+    if isinstance(value, np.dtype):
+        return np.dtype, value.str
+    if isinstance(value, _Slot):
+        return _Slot, value.index
+    if isinstance(value, (tuple, list, frozenset)):
+        return type(value), tuple(_layout(x, arrays) for x in value)
+    if type(value) is dict:
+        return dict, tuple((key, _layout(v, arrays)) for key, v in value.items())
+    if not is_dataclass(value):
+        return None, value
+    return type(value), tuple(
+        (f.name, _layout(getattr(value, f.name), arrays)) for f in fields(value)
+    )
+
+
+def _restore(layout, arrays):
+    kind, value = layout
+    if kind is np.dtype:
+        return np.dtype(value)
+    if kind is _Slot:
+        return arrays[value]
+    if kind in (tuple, list, frozenset):
+        return kind(_restore(x, arrays) for x in value)
+    if kind is dict:
+        return {key: _restore(item, arrays) for key, item in value}
+    if kind is None:
+        return value
+    if issubclass(kind, tuple):
+        return kind(*(_restore(x, arrays) for x in value))
+    node = object.__new__(kind)
+    for name, item in value:
+        object.__setattr__(node, name, _restore(item, arrays))
+    return node
+
+
+@nonstrict_trace
+def _handle(call):
+    try:
+        function, policy = call.kind
+        assert isinstance(call.attributes, tuple)
+        # Limits participate in plan keys even though they aren't PyTreeNodes.
+        positional = tuple(_received(value, structural=True) for value in call.attributes)
+        result = function(*positional, *policy)
+        arrays: list[Tensor] = []
+        layout = _layout(result, arrays)
+        return _Record(layout, tuple(arrays))
+    except Exception as error:
+        trial = _trial.get()
+        if trial is None or not is_compiling():
+            raise
+        trial.error = error
+        return None
+
+
+def compiled_handle(function, args, policy, select_backend):
+    """Capture factor construction or recovery and expose its fields to later builders."""
+    _setup(select_backend)
+    call = _Record((function, policy), tuple(_hand(value) for value in args))
+    _begin_trial()
+    try:
+        result = _handle(call)
+    finally:
+        _raise_failure()
+    assert result is not None  # _raise_failure has propagated any trial exception.
+    return _restore(result.kind, result.attributes)

@@ -206,6 +206,51 @@ different builders can exhaust the same limit and a full-graph call can fail.
 `plan.compile()` supplies that option by default. The limit still applies to
 changes in shape and configuration within a single compilation.
 
+You can pass a prebuilt `stx.factor` handle to a compiled `@stx.compute` function,
+including one that queries an update such as `F + stx.low_rank(U)`. The handle
+keeps a snapshot of its inputs. To differentiate a loss with respect to the
+current matrix on every step, build the factor inside the query builder or
+in the compiled caller. The latter lets several builders share one factor.
+
+```python
+import torch
+import structax as stx
+
+
+@stx.compute
+def solve(F, b):
+    return stx.solve(F, b)
+
+
+@stx.compute
+def logdet(F):
+    return stx.logdet(F)
+
+
+@torch.compile(fullgraph=True, isolate_recompiles=True)
+def loss(A, b):
+    K = stx.dense(A, stx.positive_definite)
+    F = stx.factor(K, for_queries=(stx.solve, stx.logdet))
+    return b @ solve(F, b) + logdet(F)
+```
+
+The same pattern works for a diagonal, a Kronecker product or a diagonal
+plus a low-rank update. A failed positive-definiteness check sets
+`F.status` to `stx.Status.VIOLATED`. The solve and log determinant propagate
+NaNs. To roll back before querying, use `F = stx.recover(F, previous)` with a
+previous handle of the same structure and static metadata. You can roll back
+other state at the same time with
+`F, x = stx.recover((F, x), (previous, previous_x))`.
+
+Consume a handle created inside a full graph before returning from the
+compiled function. Return tensors such as the solve, log determinant or
+status. PyTorch 2.15 and 2.16 cannot reconstruct a newly created `Factored`
+as a graph output. Put scalar-weighted expressions such as
+`stx.diag(d) + 2.5 * stx.low_rank(U)` inside the `@stx.compute` builder.
+Their dtype promotion can break capture in the outer compiled caller.
+With `fullgraph=False`, factor construction and recovery of handles can
+run eagerly so that the handle remains usable after a graph break.
+
 A `static_sparse` pattern is part of the structure. On PyTorch its Cholesky, LDL and
 LU factorizations, triangular solves and selected inversion run one level of the
 elimination tree at a time, and they compile with `fullgraph=True`. Each pattern gets

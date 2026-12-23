@@ -8,7 +8,7 @@ from inspect import signature
 from typing import Any, Literal, Protocol, runtime_checkable
 
 from .. import kernels
-from ..backends import by_name, snapshot
+from ..backends import by_name, run_handle, snapshot
 from ..errors import PlanningError, SearchBudgetExceeded
 from ..ir import Region, Value, run
 from ..ir.trace import project
@@ -70,6 +70,13 @@ def factor(
         >>> print(round(float(stx.compute(stx.logdet(F))), 4))
         1.3863
     """
+    # The compiler reads this policy as PyTree context before planning.
+    if isinstance(for_queries, Sequence) and not callable(for_queries):
+        for_queries = tuple(for_queries)
+    return run_handle(_factor, (a, limits), (for_queries, rules, library))
+
+
+def _factor(a, limits, for_queries, rules, library):
     rules, _ = select(library, rules, None, default_rules)
     if not isinstance(a, Operator):
         raise TypeError(
@@ -107,7 +114,7 @@ def factor(
             or "exceeded" in error.details()
         ):
             raise
-        return factor(a, for_queries=solve, rules=rules, limits=limits)
+        return _factor(a, limits, solve, rules, None)
     # Factor and verify the same values even if the caller later mutates its array.
     arrays = tuple(map(snapshot, strong_arrays(inputs, backend, structure)))
     a = bind_inputs(structure, arrays)

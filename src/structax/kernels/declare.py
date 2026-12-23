@@ -84,6 +84,8 @@ def resolve_dtype(token, operands, default_dtype):
         return np.dtype(np.int32)
     if token is not None and not (isinstance(token, str) and token in ("real", "complex")):
         return canonical_dtype(token)
+    if default_dtype is None:
+        default_dtype = backend_of(*operands).default_dtype
     types = []
     for operand in operands:
         if isinstance(operand, type) and issubclass(operand, (Number, np.generic)):
@@ -114,8 +116,7 @@ def describe(declared, op: str, *inputs, default_dtype=None, **static):
     # A single result is (shape, dtype); multiple results are a tuple of such pairs.
     if len(outputs) == 2 and not isinstance(outputs[1], tuple):
         outputs = (outputs,)
-    if default_dtype is None:
-        default_dtype = backend_of(*inputs).default_dtype
+
     types = tuple(
         (tuple(map(Poly.constant, shape)), resolve_dtype(dtype, inputs, default_dtype))
         for shape, dtype in outputs
