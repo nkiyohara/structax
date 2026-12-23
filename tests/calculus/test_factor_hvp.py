@@ -736,6 +736,76 @@ def test_a_term_balanced_within_its_room_keeps_its_derivatives(dtype, case):
     _assert_jax(loss, dtype, 0, *_term_derivatives(dtype, case))
 
 
+# (m, e): the unbalanced update of S = SCALES[dtype, "small"] beside a row U₅ = 2ᵉ.
+OUTLYING = {"float32": (61, -65), "float64": (518, -520)}
+# (a, b, c): U = (2ᵃ, 2⁻ᶜ t, 0, 0)ᵀ and V = (2ᵇ, 2ᶜ t, 0, 0), balanced past q unless capped.
+CAPPED = {"float32": (60, -120, 55), "float64": (500, -1000, 480)}
+
+
+def _outlying_case(dtype, t, xp):
+    """The unbalanced update of the small scale at k = 0, with a fifth row D₅ = S, U₅ = 2ᵉ
+    below the middle half of the range and V₅ = 0: still 7/9 and −49/81 at t = 1."""
+    skew, e = OUTLYING[dtype]
+    z = 2.0 ** SCALES[dtype, "small"] * np.array([1 / 64, 1 / 64, 1 / 64, 1, 1])
+    u = np.sqrt(2 * z[:4])[:, None]
+    left = np.vstack((u * 2.0**skew, [[2.0**e]]))
+    right = np.hstack((u.T * 2.0**-skew, [[0.0]]))
+    base, left, right = (xp.asarray(x, dtype=getattr(xp, dtype)) for x in (z, left, right))
+    scale = xp.where(xp.arange(5) == 0, t, xp.ones((), dtype=base.dtype))
+    f = stx.factor(stx.diag(base * scale) + stx.dense(left) @ stx.dense(right))
+    return stx.compute(stx.logabsdet(f))
+
+
+def _complex_case(t, xp):
+    """log |det(I + U V)| = log |2 + (2⁻¹⁰⁰ − i) t| in complex64, for U = (2¹⁰⁰, 1 + 2⁻¹⁰⁰ i,
+    0, 0)ᵀ and V = (2⁻¹⁰⁰, −i t, 0, 0): 2⁻¹⁰¹ and 1/4 at t = 0, as 2⁻²⁰² underflows."""
+    arrays = ([[2.0**100], [1 + 2.0**-100 * 1j], [0], [0]], [[2.0**-100, 0, 0, 0]])
+    arrays += ([[0, -1j, 0, 0]],)
+    u, v, dv = (xp.asarray(x, dtype=xp.complex64) for x in arrays)
+    identity = stx.diag(xp.ones(4, dtype=xp.complex64))
+    return stx.compute(stx.logabsdet(stx.factor(identity + stx.dense(u) @ stx.dense(v + t * dv))))
+
+
+def _capped_case(dtype, t, xp):
+    """log |det(I + U V)| = log(1 + 2ᵃ⁺ᵇ + t²) for U = (2ᵃ, 2⁻ᶜ t, 0, 0)ᵀ and V = (2ᵇ, 2ᶜ t,
+    0, 0): 0 and 2 / (1 + 2ᵃ⁺ᵇ) at t = 0."""
+    a, b, c = CAPPED[dtype]
+    arrays = ([[2.0**a], [0], [0], [0]], [[0], [2.0**-c], [0], [0]])
+    arrays += ([[2.0**b, 0, 0, 0]], [[0, 2.0**c, 0, 0]])
+    u, du, v, dv = (xp.asarray(x, dtype=getattr(xp, dtype)) for x in arrays)
+    identity = stx.diag(xp.ones(4, dtype=getattr(xp, dtype)))
+    f = stx.factor(identity + stx.dense(u + t * du) @ stx.dense(v + t * dv))
+    return stx.compute(stx.logabsdet(f))
+
+
+def _capped_curvature(dtype):
+    a, b, _ = CAPPED[dtype]
+    return 2 / (1 + 2.0 ** (a + b))
+
+
+@pytest.mark.parametrize("dtype", ("float32", "float64"))
+def test_a_part_outside_the_middle_half_keeps_the_balance(dtype):
+    def loss(t):
+        return _outlying_case(dtype, t, jnp)
+
+    _assert_jax(loss, dtype, 1, 7 / 9, -49 / 81)
+
+
+def test_a_small_imaginary_part_bounds_the_balance():
+    def loss(t):
+        return _complex_case(t, jnp)
+
+    _assert_jax(loss, "float32", 0, 2.0**-101, 0.25)
+
+
+@pytest.mark.parametrize("dtype", ("float32", "float64"))
+def test_the_balance_stops_at_a_quarter_of_the_range(dtype):
+    def loss(t):
+        return _capped_case(dtype, t, jnp)
+
+    _assert_jax(loss, dtype, 0, 0.0, _capped_curvature(dtype))
+
+
 @pytest.mark.parametrize("definite", (True, False))
 def test_nested_maps_differentiate_each_lane(definite):
     def lane(t):
@@ -1014,3 +1084,42 @@ def test_torch_leaf_storage_of_a_rebuilt_handle_has_a_zero_bar():
     torch.testing.assert_close(bars[0], torch.eye(3, dtype=torch.float64) / 2)
     assert len(bars) > 1
     assert all(not bar.any() for bar in bars[1:])
+
+
+@pytest.mark.torch
+@pytest.mark.parametrize("dtype", ("float32", "float64"))
+def test_torch_part_outside_the_middle_half_keeps_the_balance(dtype):
+    _assert_torch(lambda t, torch: _outlying_case(dtype, t, torch), dtype, 1, 7 / 9, -49 / 81)
+
+
+@pytest.mark.torch
+def test_torch_small_imaginary_part_bounds_the_balance():
+    _assert_torch(lambda t, torch: _complex_case(t, torch), "float32", 0, 2.0**-101, 0.25)
+
+
+@pytest.mark.torch
+@pytest.mark.parametrize("dtype", ("float32", "float64"))
+def test_torch_balance_stops_at_a_quarter_of_the_range(dtype):
+    def make(t, torch):
+        return _capped_case(dtype, t, torch)
+
+    _assert_torch(make, dtype, 0, 0.0, _capped_curvature(dtype))
+
+
+@pytest.mark.torch
+def test_torch_leaf_storage_of_a_rebuilt_handle_has_a_zero_mixed_term():
+    torch = pytest.importorskip("torch")
+    from torch.utils._pytree import tree_flatten, tree_unflatten
+
+    with stx.use_backend("torch"):
+        handle = stx.factor(stx.dense(2 * torch.eye(3, dtype=torch.float64), PD))
+        leaves, tree = tree_flatten(handle)
+        leaves = [x.detach().clone().requires_grad_(x.is_floating_point()) for x in leaves]
+        floating = [x for x in leaves if x.requires_grad]
+        value = stx.compute(stx.logdet(tree_unflatten(leaves, tree)))
+        (bar, *_) = torch.autograd.grad(value, floating, create_graph=True)
+        mixed = torch.autograd.grad(bar.sum(), floating)
+    # The sum of A⁻ᵀ varies as −A⁻ᵀ 1 1ᵀ A⁻ᵀ, which is −1/4 in every entry at A = 2 I.
+    torch.testing.assert_close(mixed[0], -torch.ones(3, 3, dtype=torch.float64) / 4)
+    assert len(mixed) > 1
+    assert all(not m.any() for m in mixed[1:])

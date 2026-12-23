@@ -901,7 +901,8 @@ class _ScalarPullback(torch.autograd.Function):
         # A structural zero, such as the bar of a handle's unused storage, is a zero
         # tensor only for a leaf the caller differentiates in. Formed storage keeps None:
         # a zero tensor would be differentiated through the arrays that formed it, where
-        # 0 · ∞ from a division by a tiny entry gives NaN.
+        # 0 · ∞ from a division by a tiny entry gives NaN. Its mixed term follows suit.
+        ctx.leaves = tuple(_requested_leaf(x) for x in flat[:count])
         return _pullback(vjp, inputs, outputs, count, *flat, zeros=_requested_leaf)
 
     @staticmethod
@@ -923,9 +924,14 @@ class _ScalarPullback(torch.autograd.Function):
         with DeviceContext(saved[0].device):
             hvp = ctx.second(arrays, result, seeds, dx)
             changes = ctx.tangent(arrays, dx, result)
+        mixed = ctx.inputs.flatten_up_to(hvp)
+        mixed = (
+            torch.zeros_like(x) if h is None and leaf else h
+            for x, h, leaf in zip(saved[:n], mixed, ctx.leaves, strict=True)
+        )
         return (
             (None,) * 6
-            + tuple(ctx.inputs.flatten_up_to(hvp))
+            + tuple(mixed)
             + (None,) * ctx.outputs.num_leaves
             + tuple(ctx.outputs.flatten_up_to(changes))
         )

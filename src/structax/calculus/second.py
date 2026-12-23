@@ -222,34 +222,55 @@ def _equilibrated(u, v, *changes):
 
     D + U V is unchanged exactly. A term held as U 2ᵐ and 2⁻ᵐ V would otherwise carry
     products such as H U out of range long before A leaves it. A term with a zero
-    column of U or row of V keeps s = 0. Otherwise s stops where a nonzero entry of U
-    or V would leave the middle half of the exponent range, keeping a quarter of it on
-    either side for the products a contraction forms with that entry. The variations
-    only follow s: a contraction stays linear in them.
+    column of U or row of V keeps s = 0. Otherwise |s| is at most a quarter q of the
+    exponent range, and s stops where a nonzero real or imaginary part of an entry of
+    U or V would leave the middle half of the range, keeping a quarter on either side
+    for the products a contraction forms with it. A part already outside the middle
+    half stays within the middle three quarters, keeping an eighth on either side, and
+    one outside those moves no further out. The variations only follow s: a contraction
+    stays linear in them.
     """
     info = np.finfo(u.dtype)
-    top, low = _binades(u, axis=0)
-    above, below = _binades(v, axis=1)
+    q = (info.maxexp - info.minexp) // 4
     largest_u = k.max(k.component_abs(u), axis=0)
     largest_v = k.max(k.component_abs(v), axis=1)
     _, up = k.frexp(k.sqrt(largest_v))
     _, down = k.frexp(k.sqrt(largest_u))
     shift = k.where((largest_u > 0) & (largest_v > 0), up - down, 0)
-    # An entry 2ᵉ⁻¹ ≤ |x| < 2ᵉ stays in the middle half for minexp + q < e + s ≤ maxexp − q.
-    q = (info.maxexp - info.minexp) // 4
-    least = k.maximum(info.minexp + q + 1 - low, above - info.maxexp + q)
-    most = -k.maximum(top - info.maxexp + q, info.minexp + q + 1 - below)
+    shift = k.maximum(-k.maximum(-shift, -q), -q)
+    # U moves by 2ˢ and V by 2⁻ˢ, each within the room of its parts.
+    lower_u, upper_u = _room(u, 0, info, q)
+    lower_v, upper_v = _room(v, 1, info, q)
+    least = k.maximum(lower_u, -upper_v)
+    most = -k.maximum(-upper_u, lower_v)
     shift = k.maximum(-k.maximum(-shift, -k.maximum(most, 0)), -k.maximum(-least, 0))
     shifted = tuple(_shifted(change, shift) for change in changes)
     return shift, k.ldexp(u, shift), k.ldexp(v, -shift[:, None]), shifted
 
 
-def _binades(x, axis):
-    """The exponents e of the largest and the smallest nonzero entry, 2ᵉ⁻¹ ≤ |x| < 2ᵉ,
-    along `axis`."""
-    size = k.component_abs(x)
-    smallest = -k.max(k.where(size > 0, -size, -np.inf), axis=axis)
-    return k.frexp(k.max(size, axis=axis))[1], k.frexp(smallest)[1]
+def _room(x, axis, info, q):
+    """The least and the most σ that keep each nonzero part 2ᵉ⁻¹ ≤ |x| < 2ᵉ of x 2^σ,
+    along `axis`, within the middle half minexp + q < e + σ ≤ maxexp − q of the range,
+    or within the middle three quarters, with q / 2 for q, if it starts outside it.
+
+    A part outside both bounds σ past zero, so it moves no further out."""
+    inner, outer = info.minexp + q + 1, info.maxexp - q
+    # Under flush to zero, a part at the edge of the normal range would lose its
+    # product with any entry below one.
+    near, wide = info.minexp + q // 2 + 1, info.maxexp - q // 2
+    far = 1 << 16
+    lower = upper = None
+    parts = (k.real(x), k.imag(x)) if np.dtype(x.dtype).kind == "c" else (x,)
+    for part in parts:
+        _, e = k.frexp(part)
+        stored = (k.abs(part) > 0) & k.isfinite(part)
+        floor = k.where(e >= inner, inner - e, near - e)
+        ceiling = k.where(e <= outer, e - outer, e - wide)
+        low = k.max(k.where(stored, floor, -far), axis=axis)
+        high = -k.max(k.where(stored, ceiling, -far), axis=axis)
+        lower = low if lower is None else k.maximum(lower, low)
+        upper = high if upper is None else -k.maximum(-upper, -high)
+    return lower, upper
 
 
 def _shifted(change, shift):
