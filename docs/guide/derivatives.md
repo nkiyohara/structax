@@ -169,15 +169,22 @@ The mixed pullback varies the operator the handle holds and solves with the
 held factors, so `jax.jvp` over `jax.grad`, `jax.grad` over `jax.jvp`,
 `jax.hessian` and `jax.jacrev(jax.jacfwd(f))` add no factorization to the
 primal one. This holds for dense, diagonal, Kronecker and diagonal plus thin
-update operands. A Woodbury handle reuses its retained capacitance factor in
-place of the bordered system, and a Kronecker handle reuses the factor of each
-part. Solves, log determinants, `quadratic_form(stx.inv(F), b)`, `apply` and
-several queries on one handle differentiate in the operator, the right-hand side
-or both. The handle can be built inside the differentiated function or passed
-in. A passed handle varies with the arrays of its operator. Its stored factors
-receive no variation and a zero gradient. In PyTorch, double backward covers the
-queries on a handle with one real scalar result, such as `logdet` and
-`quadratic_form`.
+update operands. A Kronecker handle reuses the factor of each part. A Woodbury
+handle reuses its retained capacitance factor in place of the bordered system,
+for Gram and general updates of any rank, and varies its thin factors as well
+as its diagonal. That factor resolves a pivot while the update cancels at most
+a share 1 − ε^¼ of its diagonal entry of A⁻¹, about 1 − 10⁻⁴ in double
+precision. A smaller pivot would lose more than half the digits, so its
+derivatives are NaN, except where a closed form borders the pivot: both orders
+for a rank-one update, and first derivatives for a Gram update of rank one or
+two. Solves, log determinants, `quadratic_form(stx.inv(F), b)`, `apply` and
+several queries on one handle differentiate in the operator, the right-hand
+side or both. The handle can be built inside the differentiated function or
+passed in. A passed handle varies with the arrays of its operator. Its stored
+factors receive no variation and a zero gradient. In PyTorch, double backward
+covers a plan on a handle with one floating output, a real scalar such as
+`logdet` or `quadratic_form`. A plan with a sibling output raises
+`stx.Unsupported`.
 
 ```python
 import jax

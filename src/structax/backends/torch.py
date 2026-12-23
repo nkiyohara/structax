@@ -964,6 +964,8 @@ class _Implicit(torch.autograd.Function):
             and bars[0] is not None
             and bars[0].ndim == 0
             and all(bar is None for bar in bars[1:])
+            # Only a plan with one floating output has this scalar mixed rule.
+            and getattr(ctx.second, "floating_outputs", 1) == 1
         ):
             return None, None, None, *_ScalarPullback.apply(ctx.second, ctx.tangent, *args)
         pullback = _pullback

@@ -86,6 +86,7 @@ def batch_implicit(backend, value, vjp, jvp, second, *, input_count, validate, e
 
     mixed.refusal = getattr(second, "refusal", None)
     mixed.estimated = getattr(second, "estimated", False)
+    mixed.floating_outputs = getattr(second, "floating_outputs", 1)
     return backend.implicit(
         lambda *args: empty(*args) if args[0].shape[0] == 0 else map_batch(value, args, backend),
         vjp=reverse,

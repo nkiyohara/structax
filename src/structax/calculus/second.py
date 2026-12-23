@@ -1,5 +1,7 @@
 """Mixed variations of actions and Jacobi contractions over held solves."""
 
+import numpy as np
+
 from .. import kernels as k
 from ..errors import Unsupported
 from ..fields import literal_one
@@ -168,7 +170,8 @@ def _gram_trace(source, d, u, e, f, g, retained=None):
     """Share the positive capacitance factor for rank-one and rank-two Grams.
 
     For a row of high leverage compute the diagonal and thin action from
-    the row-deleted capacitance Cᵢ. Higher orders use the bordered solve.
+    the row-deleted capacitance Cᵢ. Higher orders contract the retained factor
+    or solve the bordered system.
     """
     index = 0 if isinstance(source.terms[0], Diagonal) else 1
     base = source.terms[index]
@@ -205,6 +208,15 @@ def woodbury_trace(source, varied):
         shared = _gram_trace(source, d, u, e, f, g, retained)
         if shared is not None:
             return shared
+    if isinstance(core := _capacitance(source, retained), Factored):
+        return _retained(
+            core, d, u, v, lambda inverse: _trace(_times(inverse, _linear(moving, u, v)))
+        )
+    return _bordered_trace(d, u, v, moving)
+
+
+def _bordered_trace(d, u, v, moving):
+    e, f, g = moving
     select, h, hu, inverse = _bordered_inverse(d, u, v)
     cut = select.shape[1]
     # Write B⁻¹ in blocks P,Q,R,S. Since H E = 0, the only diagonal
@@ -231,18 +243,52 @@ def _trace(a):
     return k.sum(p) + k.sum(s * t.T)
 
 
-def _retained_woodbury(core, d, u, v, change, varied):
-    """−tr(A⁻¹ dA A⁻¹ E) from a retained capacitance factor, for A = D + U V.
+def _linear(change, u, v):
+    """diag(e) + f V + U g, the coefficient variation (e, f, g) of D + U V."""
+    e, f, g = change
+    return e, _horizontal(f, u), k.concatenate((v, g))
 
-    A⁻¹ = H − H U C⁻¹ V H with H = D⁻¹ and C = I + V H U. A diagonal plus thin
-    term times another is one of a rank at most their sum: O(n r²) work.
+
+def _retained(core, d, u, v, contract):
+    """Contract A⁻¹ = H − H U C⁻¹ V H, H = D⁻¹, held as a diagonal plus thin term.
+
+    The retained factor of C = I + V H U supplies C⁻¹, and products of such terms
+    cost O(n r²) with no other factorization. Row i of the thin term cancels the
+    share ℓᵢ = hᵢ uᵢ C⁻¹ vᵢ of its diagonal entry, so a second variation loses
+    about ε / (1 − |ℓᵢ|)² relatively. A rank-one update borders its smallest pivot
+    in closed form instead and loses nothing. Above rank one, a row with
+    1 − |ℓᵢ| < ε^¼ would lose more than half the digits; the contraction is NaN.
     """
-    h = 1 / d
     c = ask(solve(core, k.eye(n=u.shape[1], dtype=core.dtype)))
-    inverse = (h, -(h[:, None] * u) @ c, v * h)
-    dd, du, dv = change
-    step = (dd, _horizontal(du, u), k.concatenate((v, dv)))
-    return -_trace(_times(_times(_times(inverse, step), inverse), varied))
+    # A contraction is linear in what it contracts. A factor scaled by NaN keeps
+    # NaN in its derivatives, where a selected NaN would leave zeros.
+    if int(u.shape[1]) == 1:
+        # A failed factor fails its contraction too.
+        return contract(_bordered_rank_one(d, u, v)) * _failed_unless(k.all(k.isfinite(c)))
+    h = 1 / d
+    hu = h[:, None] * u
+    leverage = k.abs(k.sum((hu @ c) * v.T, axis=1))
+    # A failed factor's NaN leverages fail the contraction as well.
+    resolved = k.all(~(1 - leverage < float(np.finfo(leverage.dtype).eps) ** 0.25))
+    return contract((h, -hu @ c, v * h)) * _failed_unless(resolved)
+
+
+def _failed_unless(holds):
+    return k.where(holds, 1.0, float("nan"))
+
+
+def _bordered_rank_one(d, u, v):
+    """A⁻¹ = H + [e, −H u] B⁻¹ [eᵀ; v H] in closed form, bordering the smallest pivot."""
+    select, h, _ = _border(d, 1)
+    pivot = k.sum(d[:, None] * select, axis=0)
+    left = k.sum(select * u, axis=0)
+    right = k.sum(v.T * select, axis=0)
+    rest = 1 + k.sum((v * h) @ u, axis=0)
+    determinant = pivot * rest + left * right
+    top = _horizontal(rest[:, None], -left[:, None])
+    bottom = _horizontal(right[:, None], pivot[:, None])
+    middle = k.concatenate((top, bottom)) / determinant
+    return h, _horizontal(select, -(h[:, None] * u)), middle @ k.concatenate((select.T, v * h))
 
 
 def _woodbury(source, direction, varied, retained=None):
@@ -254,12 +300,30 @@ def _woodbury(source, direction, varied, retained=None):
     if fixed is None:
         raise Unsupported("second derivatives require a diagonal plus a thin two-factor update")
     d, u, v = fixed
-    dd, du, dv = _update(direction)
-    e, f, g = _update(varied)
+    change = _update(direction)
+    moving = _update(varied)
     if not int(u.shape[1]) or not int(d.shape[0]):
-        return -k.sum((dd / d) * (e / d))
-    if isinstance(core := _capacitance(source, retained), Factored):
-        return _retained_woodbury(core, d, u, v, (dd, du, dv), (e, f, g))
+        return -k.sum((change[0] / d) * (moving[0] / d))
+    if not isinstance(core := _capacitance(source, retained), Factored):
+        return _bordered_woodbury(d, u, v, change, moving)
+    e, f, g = moving
+    _, du, dv = change
+
+    def contract(inverse):
+        # E = diag(e) + f V + U g moves with U and V along the direction, so
+        # −tr(A⁻¹ dA A⁻¹ E) gains tr(A⁻¹ (f dV + dU g)).
+        moved = (e * 0, _horizontal(f, du), k.concatenate((dv, g)))
+        step = _times(inverse, _linear(change, u, v))
+        return _trace(_times(inverse, moved)) - _trace(
+            _times(step, _times(inverse, _linear(moving, u, v)))
+        )
+
+    return _retained(core, d, u, v, contract)
+
+
+def _bordered_woodbury(d, u, v, change, moving):
+    dd, du, dv = change
+    e, f, g = moving
     select, h, hu, inverse = _bordered_inverse(d, u, v)
     dh = -(dd * h) * h
     dhu = dh[:, None] * u + h[:, None] * du

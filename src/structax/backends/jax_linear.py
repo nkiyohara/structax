@@ -55,7 +55,13 @@ def _transpose(cotangents, *arguments, residual_count, tangent, transpose, resul
 def _batch(arguments, axes, *, residual_count, tangent, transpose, results):
     size = next(x.shape[d] for x, d in zip(arguments, axes, strict=True) if d is not None)
     residual_axes, tangent_axes = tuple(axes[:residual_count]), tuple(axes[residual_count:])
-    batched_tangent = jax.vmap(tangent, in_axes=(residual_axes, tangent_axes), axis_size=size)
+    mapped_tangent = jax.vmap(tangent, in_axes=(residual_axes, tangent_axes), axis_size=size)
+
+    def batched_tangent(residuals, tangents):
+        # A fresh function: jax.vmap copies the attributes of the map it wraps,
+        # and the curvature of one lane is no curvature of the mapped map.
+        return mapped_tangent(residuals, tangents)
+
     batched_tangent.refusal = getattr(tangent, "refusal", None)
     batched_tangent.estimated = getattr(tangent, "estimated", False)
     # An outer derivative of the mapped map differentiates each lane.
@@ -110,6 +116,11 @@ def _linear_jvp(primals, directions, *, residual_count, tangent, transpose, resu
             "variation. Use jax.jvp over jax.grad for its exact outputs"
         )
     changes = tuple(None if isinstance(d, ad.Zero) else d for d in directions)
+    return _vary_lanes(primals, changes, residual_count, tangent, results)
+
+
+def _vary_lanes(primals, changes, residual_count, tangent, results):
+    """The JVP of a tangent map, mapped over each of its nested lanes."""
     if (lanes := getattr(tangent, "lanes", None)) is not None:
         return _mapped_jvp(primals, changes, residual_count, *lanes)
     return _vary(primals, changes, residual_count, tangent, results)
@@ -189,7 +200,7 @@ def _mapped_jvp(primals, changes, residual_count, tangent, results, *mapping):
     def lane(values, active):
         found = dict(zip(present, active, strict=True))
         lane_changes = tuple(found.get(i) for i in range(len(values)))
-        return _vary(values, lane_changes, residual_count, tangent, results)
+        return _vary_lanes(values, lane_changes, residual_count, tangent, results)
 
     in_axes = (axes, tuple(axes[i] for i in present))
     active = tuple(changes[i] for i in present)

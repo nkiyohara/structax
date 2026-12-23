@@ -126,6 +126,11 @@ class Reverse:
             for r, semantics in zip(self.program.results[: self.count], self.semantics)
         )
 
+    def floating_outputs(self):
+        """How many outputs have a floating value."""
+        results = self.program.results[: self.count]
+        return sum(any(map(differentiable, components(r.value))) for r in results)
+
     def second_order_refusal(self, seeded=None, cotangent=None):
         """Why the differentiated outputs have no second derivative, or None.
 

@@ -365,6 +365,155 @@ def test_complex_hermitian_and_general_update_handles():
             _close(order(update, d, jnp.cos(d)), _hvp(dense_update, d, jnp.cos(d)))
 
 
+RHS5 = jnp.array([1.0, -2.0, 0.5, 0.3, -0.7])
+
+
+def _update_case(kind, rank):
+    """Parameters (d, L, R), a direction, the handle and the dense matrix of D + U V."""
+    rng = np.random.default_rng(rank)
+    n = 5
+    params = (
+        jnp.asarray(rng.uniform(1.0, 2.0, n)),
+        jnp.asarray(rng.normal(size=(n, rank))),
+        jnp.asarray(rng.normal(size=(rank, n)) * 0.3),
+    )
+    direction = tuple(jnp.asarray(rng.normal(size=x.shape)) for x in params)
+
+    def parts(q):
+        d, left, right = q
+        if kind == "general":
+            return stx.diag(d) + stx.dense(left) @ stx.dense(right), left @ right
+        # A complex Gram takes its imaginary part from the second array.
+        u = left if kind == "gram" else left + 1j * right.T
+        return stx.diag(d, PD) + stx.low_rank(u), u @ u.conj().T
+
+    def loss(q):
+        f = stx.factor(parts(q)[0])
+        value = stx.logabsdet(f) if kind == "general" else stx.logdet(f)
+        x, value = stx.compute((stx.solve(f, RHS5 + 0j * (kind == "complex")), value))
+        return 0.5 * jnp.sum(jnp.abs(x) ** 2) + jnp.real(value)
+
+    def reference(q):
+        a = jnp.diag(q[0]) + parts(q)[1]
+        x = jnp.linalg.solve(a, RHS5 + 0j * (kind == "complex"))
+        return 0.5 * jnp.sum(jnp.abs(x) ** 2) + jnp.linalg.slogdet(a)[1]
+
+    return params, direction, loss, reference
+
+
+@pytest.mark.parametrize("rank", (1, 2, 3))
+@pytest.mark.parametrize("kind", ("gram", "complex", "general"))
+def test_an_update_handle_varies_its_thin_factors(kind, rank):
+    params, direction, loss, reference = _update_case(kind, rank)
+    with stx.use_backend("jax"):
+        expected = _hvp(reference, params, direction)
+        for order in ORDERS.values():
+            _close(order(loss, params, direction), expected)
+        # The capacitance factor of order r is the only one, at every order.
+        primal = _factorizations(jax.make_jaxpr(loss)(params).jaxpr)
+        name = "lu" if kind == "general" else "cholesky"
+        assert primal == {(name, (rank, rank)): 1}
+        graphs = [
+            jax.make_jaxpr(lambda q, v, order=order: order(loss, q, v))(params, direction)
+            for order in (_hvp, _reverse_hvp)
+        ]
+        graphs += [jax.make_jaxpr(t(loss))(params) for t in (jax.hessian, jax.grad)]
+        for graph in graphs:
+            assert _factorizations(graph.jaxpr) == primal
+
+
+def test_a_thin_factor_alone_varies_the_determinant():
+    def loss(t):
+        f = _factor(stx.diag(jnp.ones(4), PD) + stx.low_rank(t * jnp.eye(4)[:, :1]))
+        return stx.compute(stx.logdet(f))
+
+    # log det = log(1 + t²), whose second derivative is 2 (1 − t²) / (1 + t²)².
+    with stx.use_backend("jax"):
+        for t, expected in ((1.0, 0.0), (0.0, 2.0), (0.5, 0.96)):
+            t = jnp.asarray(t)
+            for order in ORDERS.values():
+                _close(order(loss, t, jnp.ones(())), jnp.asarray(expected))
+            _close(jax.hessian(loss)(t), jnp.asarray(expected))
+
+
+def _pivot_case(kind, rank, pivot):
+    """log |det(D + U V)| with D = diag(pivot, 1, 2, 3, 4), well conditioned for any pivot."""
+    rng = np.random.default_rng(rank)
+    left = jnp.eye(5)[:, :rank] + 0.1 * jnp.asarray(rng.normal(size=(5, rank)))
+    right = left.T if kind == "gram" else left.T + 0.1 * jnp.asarray(rng.normal(size=(rank, 5)))
+
+    def loss(d):
+        if kind == "gram":
+            return stx.compute(stx.logdet(_factor(stx.diag(d, PD) + stx.low_rank(left))))
+        f = stx.factor(stx.diag(d) + stx.dense(left) @ stx.dense(right))
+        return stx.compute(stx.logabsdet(f))
+
+    def reference(d):
+        return jnp.linalg.slogdet(jnp.diag(d) + left @ right)[1]
+
+    return jnp.array([pivot, 1.0, 2.0, 3.0, 4.0]), loss, reference
+
+
+PIVOT_DIRECTION = jnp.array([1.0, 0.5, -0.3, 0.2, 0.1])
+
+
+@pytest.mark.parametrize("kind", ("gram", "general"))
+def test_a_rank_one_update_keeps_a_small_pivot_exact(kind):
+    # The capacitance of the pivot 1e-9 is about 1e9, but bordering that pivot
+    # in closed form needs neither it nor another factorization.
+    d, loss, reference = _pivot_case(kind, 1, 1e-9)
+    with stx.use_backend("jax"):
+        _close(jax.grad(loss)(d), jax.grad(reference)(d))
+        expected = _hvp(reference, d, PIVOT_DIRECTION)
+        for order in ORDERS.values():
+            _close(order(loss, d, PIVOT_DIRECTION), expected)
+
+
+@pytest.mark.parametrize(("kind", "rank"), (("gram", 2), ("gram", 3), ("general", 2)))
+def test_a_pivot_the_retained_factor_cannot_resolve_gives_nan(kind, rank):
+    with stx.use_backend("jax"):
+        # At 1e-3 its leverage leaves 1 − |ℓ| ≈ 1e-3 ≥ ε^¼, with about ε / 1e-6 lost.
+        d, loss, reference = _pivot_case(kind, rank, 1e-3)
+        expected = _hvp(reference, d, PIVOT_DIRECTION)
+        for order in ORDERS.values():
+            np.testing.assert_allclose(order(loss, d, PIVOT_DIRECTION), expected, rtol=1e-8)
+        # At 1e-9 the retained factor would lose every digit, so no value is guessed.
+        d, loss, reference = _pivot_case(kind, rank, 1e-9)
+        for order in ORDERS.values():
+            assert jnp.isnan(order(loss, d, PIVOT_DIRECTION)).all()
+        if kind == "gram" and rank == 2:
+            # The first variation of a rank-two Gram deletes the row in closed form.
+            np.testing.assert_allclose(jax.grad(loss)(d), jax.grad(reference)(d), rtol=1e-8)
+        else:
+            assert jnp.isnan(jax.grad(loss)(d)).all()
+
+
+@pytest.mark.parametrize("definite", (True, False))
+def test_nested_maps_differentiate_each_lane(definite):
+    def lane(t):
+        a = (1 + t) * jnp.eye(2)
+        f = stx.factor(stx.dense(a, PD) if definite else stx.dense(a))
+        return jnp.sum(stx.compute(stx.solve(f, jnp.ones(2))))
+
+    # Each lane is 2 / (1 + t), with second derivative 4 / (1 + t)³.
+    def curvature(t):
+        return 4 / (1 + t) ** 3
+
+    with stx.use_backend("jax"):
+        for size in (2, 3):
+            p = jnp.linspace(0.5, 1.0, size)
+            hessian = jax.jacrev(jax.jacfwd(lambda q: jax.vmap(lane)(q).sum()))(p)
+            _close(hessian, jnp.diag(curvature(p)))
+        for shape in ((2, 4), (3, 2)):
+            grid = jnp.linspace(0.2, 1.0, shape[0] * shape[1]).reshape(shape)
+
+            def total(q):
+                return jax.vmap(jax.vmap(lane))(q).sum()
+
+            for order in ORDERS.values():
+                _close(order(total, grid, jnp.cos(grid)), curvature(grid) * jnp.cos(grid))
+
+
 def test_banded_handles_solve_and_refuse_determinants():
     off = jnp.full(3, 0.2)
     d = jnp.arange(2.0, 6.0)
@@ -441,3 +590,64 @@ def test_torch_double_backward_through_a_handle(structure):
         (gradient,) = torch.autograd.grad((x**2).sum(), q, create_graph=True)
         with pytest.raises(stx.Unsupported, match="second derivatives of a Structax plan"):
             torch.autograd.grad(gradient, q, dp)
+
+
+@pytest.mark.torch
+@pytest.mark.parametrize("rank", (1, 2, 3))
+def test_torch_update_handles_vary_their_thin_factors(rank):
+    torch = pytest.importorskip("torch")
+    params, direction, _, _ = _update_case("gram", rank)
+    (d, u, _), (dd, du, _) = (
+        tuple(torch.tensor(np.asarray(x)) for x in xs) for xs in (params, direction)
+    )
+
+    def loss(d, u):
+        return stx.compute(stx.logdet(_factor(stx.diag(d, PD) + stx.low_rank(u))))
+
+    def reference(d, u):
+        return torch.linalg.slogdet(torch.diag(d) + u @ u.T)[1]
+
+    def double_backward(f):
+        q = (d.clone().requires_grad_(), u.clone().requires_grad_())
+        gradients = torch.autograd.grad(f(*q), q, create_graph=True)
+        return torch.autograd.grad(gradients, q, (dd, du))
+
+    with stx.use_backend("torch"):
+        for a, e in zip(double_backward(loss), double_backward(reference), strict=True):
+            torch.testing.assert_close(a, e, rtol=1e-10, atol=1e-12)
+
+
+@pytest.mark.torch
+def test_torch_small_pivot_keeps_its_second_derivative():
+    torch = pytest.importorskip("torch")
+    s = torch.zeros((), dtype=torch.float64, requires_grad=True)
+    d = torch.cat(((1e-9 + s)[None], torch.ones(3, dtype=torch.float64)))
+    update = torch.eye(4, dtype=torch.float64)[:, :1]
+    with stx.use_backend("torch"):
+        value = stx.compute(stx.logdet(_factor(stx.diag(d, PD) + stx.low_rank(update))))
+        (gradient,) = torch.autograd.grad(value, s, create_graph=True)
+        (curvature,) = torch.autograd.grad(gradient, s)
+    # log det = log(1e-9 + s + 1) in s.
+    torch.testing.assert_close(
+        curvature, torch.tensor(-1 / (1 + 1e-9) ** 2, dtype=torch.float64), rtol=1e-12, atol=0
+    )
+
+
+@pytest.mark.torch
+@pytest.mark.parametrize("sibling", ("exact", "estimated"))
+def test_torch_refuses_double_backward_beside_a_sibling_output(sibling):
+    torch = pytest.importorskip("torch")
+    update = torch.tensor(np.asarray(U))
+    rhs = torch.tensor(np.asarray(B))
+    q = torch.tensor(np.asarray(D)).requires_grad_()
+    with stx.use_backend("torch"):
+        f = _factor(stx.diag(q, PD) + stx.low_rank(update))
+        other = (
+            stx.logdet(f)
+            if sibling == "exact"
+            else stx.logdet(f, method=stx.SLQ(4, derivative="logdet"), key=torch.tensor(0))
+        )
+        fit = stx.compute((stx.quadratic_form(stx.inv(f), rhs), other))[0]
+        (gradient,) = torch.autograd.grad(fit, q, create_graph=True)
+        with pytest.raises(stx.Unsupported, match="second derivatives"):
+            torch.autograd.grad(gradient.sum(), q)
