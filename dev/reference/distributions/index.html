@@ -312,6 +312,8 @@
       
         
       
+        
+      
     
     
     
@@ -1609,6 +1611,8 @@
       
         
       
+        
+      
     
     
     
@@ -1923,6 +1927,33 @@
 
                 
               
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../guide/migration/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Migrating to Structax v0.6.0
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
             </ul>
           </nav>
         
@@ -2206,6 +2237,10 @@
       
         
       
+        
+      
+        
+      
     
     
     
@@ -2295,6 +2330,60 @@
     
   
   Operators
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../tensor_ops/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Tensor operations
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../linalg/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Linear algebra
 
     
   </span>
@@ -4643,10 +4732,16 @@ on the affine support μ + range(B), and is <code>VIOLATED</code> at an event ou
                 <code>factor</code>
             </td>
             <td>
+                  <code>array or <a class="autorefs autorefs-internal" title="            Operator
+
+
+  
+      dataclass
+   (structax.operators.Operator)" href="../operators/#structax.Operator">Operator</a></code>
             </td>
             <td>
               <div class="doc-md-description">
-                <p>The n × k factor B, an array or an operator. Its columns may be
+                <p>The n × k factor B. Its columns may be
 redundant. An empty factor gives a point mass.</p>
               </div>
             </td>
@@ -4659,6 +4754,7 @@ redundant. An empty factor gives a point mass.</p>
                 <code>mean</code>
             </td>
             <td>
+                  <code>array or None</code>
             </td>
             <td>
               <div class="doc-md-description">
@@ -4717,6 +4813,7 @@ numerical rank is <code>VIOLATED</code>, or <code>UNRESOLVED</code> when roundin
                 <code>errors</code>
             </td>
             <td>
+                  <code><span title="str">str</span></code>
             </td>
             <td>
               <div class="doc-md-description">
@@ -4732,6 +4829,7 @@ numerical rank is <code>VIOLATED</code>, or <code>UNRESOLVED</code> when roundin
                 <code>verify_residuals</code>
             </td>
             <td>
+                  <code><span title="bool">bool</span></code>
             </td>
             <td>
               <div class="doc-md-description">
@@ -4747,6 +4845,7 @@ numerical rank is <code>VIOLATED</code>, or <code>UNRESOLVED</code> when roundin
                 <code>working_dtype</code>
             </td>
             <td>
+                  <code>dtype or None</code>
             </td>
             <td>
               <div class="doc-md-description">
@@ -4778,6 +4877,12 @@ numerical rank is <code>VIOLATED</code>, or <code>UNRESOLVED</code> when roundin
                 <code>rules</code>
             </td>
             <td>
+                  <code><a class="autorefs autorefs-internal" title="            Rules
+
+
+  
+      dataclass
+   (structax.rules.Rules)" href="../planning/#structax.rules.Rules">Rules</a> or None</code>
             </td>
             <td>
               <div class="doc-md-description">
@@ -4850,7 +4955,7 @@ numerical rank is <code>VIOLATED</code>, or <code>UNRESOLVED</code> when roundin
 
   
       dataclass
-   (structax.rules.Rules)" href="../planning/#structax.Rules">Rules</a></span> <span class="o">|</span> <span class="kc">None</span> <span class="o">=</span> <span class="kc">None</span><span class="p">,</span>
+   (structax.rules.Rules)" href="../planning/#structax.rules.Rules">Rules</a></span> <span class="o">|</span> <span class="kc">None</span> <span class="o">=</span> <span class="kc">None</span><span class="p">,</span>
 <a id="__codelineno-0-5" name="__codelineno-0-5" href="#__codelineno-0-5"></a>    <span class="n">limits</span><span class="o">=</span><span class="kc">None</span><span class="p">,</span>
 <a id="__codelineno-0-6" name="__codelineno-0-6" href="#__codelineno-0-6"></a><span class="p">)</span> <span class="o">-&gt;</span> <span class="n"><a class="autorefs autorefs-internal" title="            Gaussian
 
@@ -4950,7 +5055,7 @@ systems, such as the small system in a low-rank update.</p>
 
   
       dataclass
-   (structax.methods.Method)" href="../methods/#structax.Method">Method</a></span> <span class="o">|</span> <span class="kc">None</span> <span class="o">=</span> <span class="kc">None</span><span class="p">,</span>
+   (structax.methods.Method)" href="../methods/#structax.methods.Method">Method</a></span> <span class="o">|</span> <span class="kc">None</span> <span class="o">=</span> <span class="kc">None</span><span class="p">,</span>
 <a id="__codelineno-0-8" name="__codelineno-0-8" href="#__codelineno-0-8"></a><span class="p">)</span> <span class="o">-&gt;</span> <span class="n"><a class="autorefs autorefs-internal" title="            Result
 
 
@@ -5062,11 +5167,11 @@ inner products.</p>
 
   
       dataclass
-   (structax.methods.Method)" href="../methods/#structax.Method">Method</a> | None</code>
+   (structax.methods.Method)" href="../methods/#structax.methods.Method">Method</a> | None</code>
             </td>
             <td>
               <div class="doc-md-description">
-                <p>A <code>stx.Method</code> for the trace term, such as <code>stx.Hutchinson()</code>.
+                <p>A <code>stx.methods.Method</code> for the trace term, such as <code>stx.methods.Hutchinson()</code>.
 By default the trace is exact.</p>
               </div>
             </td>
@@ -5125,7 +5230,7 @@ By default the trace is exact.</p>
 
   
       dataclass
-   (structax.queries.Query)" href="../queries/#structax.Query">Query</a></span><span class="p">,</span> <span class="o">...</span><span class="p">]</span>
+   (structax.queries.Query)" href="../queries/#structax.api.Query">Query</a></span><span class="p">,</span> <span class="o">...</span><span class="p">]</span>
 </code></pre></div>
 
     <div class="doc doc-contents ">
@@ -5303,7 +5408,7 @@ distribution's own <code>event_axis</code>, which is 0 unless set.</p>
 
   
       dataclass
-   (structax.methods.Method)" href="../methods/#structax.Method">Method</a></span> <span class="o">|</span> <span class="kc">None</span> <span class="o">=</span> <span class="kc">None</span><span class="p">,</span>
+   (structax.methods.Method)" href="../methods/#structax.methods.Method">Method</a></span> <span class="o">|</span> <span class="kc">None</span> <span class="o">=</span> <span class="kc">None</span><span class="p">,</span>
 <a id="__codelineno-0-6" name="__codelineno-0-6" href="#__codelineno-0-6"></a><span class="p">)</span> <span class="o">-&gt;</span> <span class="n"><a class="autorefs autorefs-internal" title="            Result
 
 
@@ -5378,12 +5483,12 @@ without a sample axis.</p>
 
   
       dataclass
-   (structax.methods.Method)" href="../methods/#structax.Method">Method</a> | None</code>
+   (structax.methods.Method)" href="../methods/#structax.methods.Method">Method</a> | None</code>
             </td>
             <td>
               <div class="doc-md-description">
-                <p>A <code>stx.Method</code> for the covariance root, such as
-<code>stx.QRCholesky()</code>.</p>
+                <p>A <code>stx.methods.Method</code> for the covariance root, such as
+<code>stx.methods.QRCholesky()</code>.</p>
               </div>
             </td>
             <td>
@@ -6098,7 +6203,7 @@ event sizes differ.</p>
 
   
       dataclass
-   (structax.rules.Rules)" href="../planning/#structax.Rules">Rules</a></span> <span class="o">=</span> <span class="n"><span title="structax.fields.static">static</span></span><span class="p">(),</span>
+   (structax.rules.Rules)" href="../planning/#structax.rules.Rules">Rules</a></span> <span class="o">=</span> <span class="n"><span title="structax.fields.static">static</span></span><span class="p">(),</span>
 <a id="__codelineno-0-12" name="__codelineno-0-12" href="#__codelineno-0-12"></a><span class="p">)</span>
 </code></pre></div>
 
@@ -6399,7 +6504,7 @@ With both noise arguments omitted it is a noiseless pushforward.</p>
 
   
       dataclass
-   (structax.rules.Rules)" href="../planning/#structax.Rules">Rules</a></span> <span class="o">|</span> <span class="kc">None</span> <span class="o">=</span> <span class="n"><span title="structax.fields.static">static</span></span><span class="p">(</span>
+   (structax.rules.Rules)" href="../planning/#structax.rules.Rules">Rules</a></span> <span class="o">|</span> <span class="kc">None</span> <span class="o">=</span> <span class="n"><span title="structax.fields.static">static</span></span><span class="p">(</span>
 <a id="__codelineno-0-10" name="__codelineno-0-10" href="#__codelineno-0-10"></a>        <span class="n"><span title="structax.fields.static(kw_only)">kw_only</span></span><span class="o">=</span><span class="kc">True</span><span class="p">,</span> <span class="n"><span title="structax.fields.static(default)">default</span></span><span class="o">=</span><span class="kc">None</span><span class="p">,</span> <span class="n"><span title="structax.fields.static(repr)">repr</span></span><span class="o">=</span><span class="kc">False</span>
 <a id="__codelineno-0-11" name="__codelineno-0-11" href="#__codelineno-0-11"></a>    <span class="p">),</span>
 <a id="__codelineno-0-12" name="__codelineno-0-12" href="#__codelineno-0-12"></a>    <span class="n">errors</span><span class="p">:</span> <span class="n"><span title="typing.Literal">Literal</span></span><span class="p">[</span><span class="s2">"nan"</span><span class="p">,</span> <span class="s2">"raise"</span><span class="p">]</span> <span class="o">=</span> <span class="n"><span title="structax.fields.static">static</span></span><span class="p">(</span>
@@ -6413,18 +6518,18 @@ With both noise arguments omitted it is a noiseless pushforward.</p>
 
   
       dataclass
-   (structax.methods.Method)" href="../methods/#structax.Method">Method</a></span>
+   (structax.methods.Method)" href="../methods/#structax.methods.Method">Method</a></span>
 <a id="__codelineno-0-19" name="__codelineno-0-19" href="#__codelineno-0-19"></a>    <span class="o">|</span> <span class="n"><span title="collections.abc.Mapping">Mapping</span></span><span class="p">[</span><span class="n"><span title="type">type</span></span><span class="p">[</span><span class="n"><a class="autorefs autorefs-internal" title="            Query
 
 
   
       dataclass
-   (structax.queries.Query)" href="../queries/#structax.Query">Query</a></span><span class="p">],</span> <span class="n"><a class="autorefs autorefs-internal" title="            Method
+   (structax.queries.Query)" href="../queries/#structax.api.Query">Query</a></span><span class="p">],</span> <span class="n"><a class="autorefs autorefs-internal" title="            Method
 
 
   
       dataclass
-   (structax.methods.Method)" href="../methods/#structax.Method">Method</a></span><span class="p">]</span>
+   (structax.methods.Method)" href="../methods/#structax.methods.Method">Method</a></span><span class="p">]</span>
 <a id="__codelineno-0-20" name="__codelineno-0-20" href="#__codelineno-0-20"></a>    <span class="o">|</span> <span class="kc">None</span> <span class="o">=</span> <span class="kc">None</span><span class="p">,</span>
 <a id="__codelineno-0-21" name="__codelineno-0-21" href="#__codelineno-0-21"></a>    <span class="n">event_axis</span><span class="p">:</span> <span class="n"><span title="int">int</span></span> <span class="o">=</span> <span class="n"><span title="structax.fields.static">static</span></span><span class="p">(</span><span class="n"><span title="structax.fields.static(kw_only)">kw_only</span></span><span class="o">=</span><span class="kc">True</span><span class="p">,</span> <span class="n"><span title="structax.fields.static(default)">default</span></span><span class="o">=</span><span class="mi">0</span><span class="p">),</span>
 <a id="__codelineno-0-22" name="__codelineno-0-22" href="#__codelineno-0-22"></a><span class="p">)</span>
@@ -6601,7 +6706,7 @@ each draw as one event.</p>
 
   
       dataclass
-   (structax.rules.Rules)" href="../planning/#structax.Rules">Rules</a></span> <span class="o">|</span> <span class="kc">None</span> <span class="o">=</span> <span class="kc">None</span><span class="p">,</span>
+   (structax.rules.Rules)" href="../planning/#structax.rules.Rules">Rules</a></span> <span class="o">|</span> <span class="kc">None</span> <span class="o">=</span> <span class="kc">None</span><span class="p">,</span>
 <a id="__codelineno-0-5" name="__codelineno-0-5" href="#__codelineno-0-5"></a>    <span class="n">limits</span><span class="o">=</span><span class="kc">None</span><span class="p">,</span>
 <a id="__codelineno-0-6" name="__codelineno-0-6" href="#__codelineno-0-6"></a><span class="p">)</span> <span class="o">-&gt;</span> <span class="n"><a class="autorefs autorefs-internal" title="            StudentT
 
@@ -6685,7 +6790,7 @@ each draw as one event.</p>
 
   
       dataclass
-   (structax.queries.Query)" href="../queries/#structax.Query">Query</a></span><span class="p">,</span> <span class="o">...</span><span class="p">]</span>
+   (structax.queries.Query)" href="../queries/#structax.api.Query">Query</a></span><span class="p">,</span> <span class="o">...</span><span class="p">]</span>
 </code></pre></div>
 
     <div class="doc doc-contents ">

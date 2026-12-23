@@ -312,6 +312,8 @@
       
         
       
+        
+      
     
     
     
@@ -1609,6 +1611,8 @@
       
         
       
+        
+      
     
     
     
@@ -1923,6 +1927,33 @@
 
                 
               
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../guide/migration/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Migrating to Structax v0.6.0
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
             </ul>
           </nav>
         
@@ -2206,6 +2237,10 @@
       
         
       
+        
+      
+        
+      
     
     
     
@@ -2295,6 +2330,60 @@
     
   
   Operators
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../tensor_ops/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Tensor operations
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../linalg/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Linear algebra
 
     
   </span>
@@ -3244,7 +3333,7 @@ Call the function’s <code>.results(...)</code> method to retain status and dia
 
   
       dataclass
-   (structax.methods.Method)" href="../methods/#structax.Method">Method</a></span> <span class="o">|</span> <span class="kc">None</span> <span class="o">=</span> <span class="kc">None</span><span class="p">,</span>
+   (structax.methods.Method)" href="../methods/#structax.methods.Method">Method</a></span> <span class="o">|</span> <span class="kc">None</span> <span class="o">=</span> <span class="kc">None</span><span class="p">,</span>
 <a id="__codelineno-0-7" name="__codelineno-0-7" href="#__codelineno-0-7"></a>    <span class="n">limits</span><span class="p">:</span> <span class="n"><a class="autorefs autorefs-internal" title="            Limits
 
 
@@ -3258,13 +3347,13 @@ Call the function’s <code>.results(...)</code> method to retain status and dia
 
   
       dataclass
-   (structax.rules.Rules)" href="../planning/#structax.Rules">Rules</a></span> <span class="o">|</span> <span class="kc">None</span> <span class="o">=</span> <span class="kc">None</span><span class="p">,</span>
+   (structax.rules.Rules)" href="../planning/#structax.rules.Rules">Rules</a></span> <span class="o">|</span> <span class="kc">None</span> <span class="o">=</span> <span class="kc">None</span><span class="p">,</span>
 <a id="__codelineno-0-11" name="__codelineno-0-11" href="#__codelineno-0-11"></a>    <span class="n">derivative_method</span><span class="p">:</span> <span class="n"><a class="autorefs autorefs-internal" title="            Method
 
 
   
       dataclass
-   (structax.methods.Method)" href="../methods/#structax.Method">Method</a></span>
+   (structax.methods.Method)" href="../methods/#structax.methods.Method">Method</a></span>
 <a id="__codelineno-0-12" name="__codelineno-0-12" href="#__codelineno-0-12"></a>    <span class="o">|</span> <span class="n"><span title="typing.Literal">Literal</span></span><span class="p">[</span><span class="s2">"direct"</span><span class="p">]</span>
 <a id="__codelineno-0-13" name="__codelineno-0-13" href="#__codelineno-0-13"></a>    <span class="o">|</span> <span class="kc">None</span> <span class="o">=</span> <span class="kc">None</span><span class="p">,</span>
 <a id="__codelineno-0-14" name="__codelineno-0-14" href="#__codelineno-0-14"></a>    <span class="n">derivative_rtol</span><span class="p">:</span> <span class="n"><span title="float">float</span></span> <span class="o">|</span> <span class="kc">None</span> <span class="o">=</span> <span class="kc">None</span><span class="p">,</span>
@@ -3373,7 +3462,7 @@ Only first derivatives are supported.</p>
 
   
       dataclass
-   (structax.methods.Method)" href="../methods/#structax.Method">Method</a></span> <span class="o">|</span> <span class="kc">None</span> <span class="o">=</span> <span class="kc">None</span><span class="p">,</span>
+   (structax.methods.Method)" href="../methods/#structax.methods.Method">Method</a></span> <span class="o">|</span> <span class="kc">None</span> <span class="o">=</span> <span class="kc">None</span><span class="p">,</span>
 <a id="__codelineno-0-8" name="__codelineno-0-8" href="#__codelineno-0-8"></a>    <span class="n">constraints</span><span class="p">:</span> <span class="n"><span title="tuple">tuple</span></span><span class="p">[</span><span class="n"><a class="autorefs autorefs-internal" title="            Operator
 
 
@@ -3394,13 +3483,13 @@ Only first derivatives are supported.</p>
 
   
       dataclass
-   (structax.rules.Rules)" href="../planning/#structax.Rules">Rules</a></span> <span class="o">|</span> <span class="kc">None</span> <span class="o">=</span> <span class="kc">None</span><span class="p">,</span>
+   (structax.rules.Rules)" href="../planning/#structax.rules.Rules">Rules</a></span> <span class="o">|</span> <span class="kc">None</span> <span class="o">=</span> <span class="kc">None</span><span class="p">,</span>
 <a id="__codelineno-0-14" name="__codelineno-0-14" href="#__codelineno-0-14"></a>    <span class="n">derivative_method</span><span class="p">:</span> <span class="n"><a class="autorefs autorefs-internal" title="            Method
 
 
   
       dataclass
-   (structax.methods.Method)" href="../methods/#structax.Method">Method</a></span>
+   (structax.methods.Method)" href="../methods/#structax.methods.Method">Method</a></span>
 <a id="__codelineno-0-15" name="__codelineno-0-15" href="#__codelineno-0-15"></a>    <span class="o">|</span> <span class="n"><span title="typing.Literal">Literal</span></span><span class="p">[</span><span class="s2">"direct"</span><span class="p">]</span>
 <a id="__codelineno-0-16" name="__codelineno-0-16" href="#__codelineno-0-16"></a>    <span class="o">|</span> <span class="kc">None</span> <span class="o">=</span> <span class="kc">None</span><span class="p">,</span>
 <a id="__codelineno-0-17" name="__codelineno-0-17" href="#__codelineno-0-17"></a>    <span class="n">derivative_rtol</span><span class="p">:</span> <span class="n"><span title="float">float</span></span> <span class="o">|</span> <span class="kc">None</span> <span class="o">=</span> <span class="kc">None</span><span class="p">,</span>
@@ -3475,7 +3564,7 @@ value is UNRESOLVED, even when its gradient and Hessian are finite.</p>
 
   
       dataclass
-   (structax.methods.Method)" href="../methods/#structax.Method">Method</a></span>
+   (structax.methods.Method)" href="../methods/#structax.methods.Method">Method</a></span>
 <a id="__codelineno-0-13" name="__codelineno-0-13" href="#__codelineno-0-13"></a>    <span class="o">|</span> <span class="n"><span title="typing.Literal">Literal</span></span><span class="p">[</span><span class="s2">"direct"</span><span class="p">]</span>
 <a id="__codelineno-0-14" name="__codelineno-0-14" href="#__codelineno-0-14"></a>    <span class="o">|</span> <span class="kc">None</span> <span class="o">=</span> <span class="kc">None</span><span class="p">,</span>
 <a id="__codelineno-0-15" name="__codelineno-0-15" href="#__codelineno-0-15"></a>    <span class="n">derivative_rtol</span><span class="p">:</span> <span class="n"><span title="float">float</span></span> <span class="o">|</span> <span class="kc">None</span> <span class="o">=</span> <span class="kc">None</span><span class="p">,</span>
@@ -3490,7 +3579,7 @@ value is UNRESOLVED, even when its gradient and Hessian are finite.</p>
 
   
       dataclass
-   (structax.rules.Rules)" href="../planning/#structax.Rules">Rules</a></span> <span class="o">|</span> <span class="kc">None</span> <span class="o">=</span> <span class="kc">None</span><span class="p">,</span>
+   (structax.rules.Rules)" href="../planning/#structax.rules.Rules">Rules</a></span> <span class="o">|</span> <span class="kc">None</span> <span class="o">=</span> <span class="kc">None</span><span class="p">,</span>
 <a id="__codelineno-0-18" name="__codelineno-0-18" href="#__codelineno-0-18"></a>    <span class="n">holomorphic</span><span class="p">:</span> <span class="n"><span title="bool">bool</span></span> <span class="o">=</span> <span class="kc">True</span><span class="p">,</span>
 <a id="__codelineno-0-19" name="__codelineno-0-19" href="#__codelineno-0-19"></a>    <span class="n">ndims</span><span class="p">:</span> <span class="n"><span title="int">int</span></span> <span class="o">=</span> <span class="mi">0</span><span class="p">,</span>
 <a id="__codelineno-0-20" name="__codelineno-0-20" href="#__codelineno-0-20"></a>    <span class="n">in_axes</span><span class="p">:</span> <span class="n"><span title="int">int</span></span> <span class="o">|</span> <span class="kc">None</span> <span class="o">|</span> <span class="n"><span title="tuple">tuple</span></span><span class="p">[</span><span class="n"><span title="int">int</span></span> <span class="o">|</span> <span class="kc">None</span><span class="p">,</span> <span class="o">...</span><span class="p">]</span> <span class="o">=</span> <span class="kc">None</span><span class="p">,</span>
@@ -3554,7 +3643,7 @@ DOI: 10.1145/321296.321305.</p>
 
   
       dataclass
-   (structax.methods.Method)" href="../methods/#structax.Method">Method</a></span> <span class="o">|</span> <span class="kc">None</span> <span class="o">=</span> <span class="kc">None</span><span class="p">,</span>
+   (structax.methods.Method)" href="../methods/#structax.methods.Method">Method</a></span> <span class="o">|</span> <span class="kc">None</span> <span class="o">=</span> <span class="kc">None</span><span class="p">,</span>
 <a id="__codelineno-0-4" name="__codelineno-0-4" href="#__codelineno-0-4"></a><span class="p">)</span>
 </code></pre></div>
 
@@ -3565,13 +3654,13 @@ DOI: 10.1145/321296.321305.</p>
 
   
       dataclass
-   (structax.methods.Method)" href="../methods/#structax.Method">Method</a></code></p>
+   (structax.methods.Method)" href="../methods/#structax.methods.Method">Method</a></code></p>
 
 
 
         <p>BFGS forward iterations with implicit derivatives of the exact final Hessian.</p>
 <p><code>scale</code> is the positive initial inverse-Hessian scale. <code>inner_method</code> optionally
-names the linear method used for implicit derivatives, such as <code>stx.CG()</code>.
+names the linear method used for implicit derivatives, such as <code>stx.methods.CG()</code>.
 The full history is retained, bounded by <code>max_iterations</code>.</p>
 
 
@@ -3623,7 +3712,7 @@ The full history is retained, bounded by <code>max_iterations</code>.</p>
 
   
       dataclass
-   (structax.methods.Method)" href="../methods/#structax.Method">Method</a></span> <span class="o">|</span> <span class="kc">None</span> <span class="o">=</span> <span class="kc">None</span><span class="p">,</span>
+   (structax.methods.Method)" href="../methods/#structax.methods.Method">Method</a></span> <span class="o">|</span> <span class="kc">None</span> <span class="o">=</span> <span class="kc">None</span><span class="p">,</span>
 <a id="__codelineno-0-4" name="__codelineno-0-4" href="#__codelineno-0-4"></a>    <span class="n">history_size</span><span class="p">:</span> <span class="n"><span title="int">int</span></span> <span class="o">=</span> <span class="n"><span title="structax.fields.static">static</span></span><span class="p">(</span><span class="n"><span title="structax.fields.static(default)">default</span></span><span class="o">=</span><span class="mi">10</span><span class="p">),</span>
 <a id="__codelineno-0-5" name="__codelineno-0-5" href="#__codelineno-0-5"></a><span class="p">)</span>
 </code></pre></div>

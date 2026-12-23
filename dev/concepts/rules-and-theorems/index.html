@@ -312,6 +312,8 @@
       
         
       
+        
+      
     
     
     
@@ -1609,6 +1611,8 @@
       
         
       
+        
+      
     
     
     
@@ -1911,6 +1915,33 @@
     
   
   Extending Structax
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../guide/migration/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Migrating to Structax v0.6.0
 
     
   </span>
@@ -3430,6 +3461,10 @@
       
         
       
+        
+      
+        
+      
     
     
     
@@ -3516,6 +3551,60 @@
     
   
   Operators
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../reference/tensor_ops/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Tensor operations
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../reference/linalg/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Linear algebra
 
     
   </span>
@@ -5254,7 +5343,7 @@ Mathlib directly. These are reference counts. A lemma may assume the
 property the implementation needs. The library has no <code>sorry</code> and
 no new axioms. See
 <a href="../lean-proofs/">Lean proofs</a>.</p>
-<p>This page is generated from <code>structax.default_rules</code> and the Lean library.</p>
+<p>This page is generated from <code>structax.api.default_rules</code> and the Lean library.</p>
 <table>
 <thead>
 <tr>
@@ -7025,13 +7114,13 @@ no new axioms. See
 <tr>
 <td><code>solve_bordered_semidefinite</code></td>
 <td>reduction</td>
-<td>For [[A, Cᴴ], [C, 0]][x; λ] = [b; d], x minimizes ½ xᴴ A x − Re bᴴ x over C x = d, and then λ = C⁺ᴴ (b − A x).</td>
+<td>For [[A, Cᴴ], [C, 0]] [x; λ] = [b; d], x minimizes ½ xᴴ A x − Re bᴴ x over C x = d, and then λ = C⁺ᴴ (b − A x).</td>
 <td><code>Structax.Constrained.bordered_solution</code></td>
 </tr>
 <tr>
 <td><code>solve_bordered_update</code></td>
 <td>reduction</td>
-<td>For [[A, B], [C, D]][x; y] = [b; d] with U = [B, E], V = [C; Eᴴ] and G = A + E Eᴴ, solve ((D ⊕ I) − V G⁻¹ U) [y; w] = [d; 0] − V G⁻¹ b and x = G⁻¹ (b − U [y; w]).</td>
+<td>For [[A, B], [C, D]] [x; y] = [b; d] with U = [B, E], V = [C; Eᴴ] and G = A + E Eᴴ, solve ((D ⊕ I) − V G⁻¹ U) [y; w] = [d; 0] − V G⁻¹ b and x = G⁻¹ (b − U [y; w]).</td>
 <td><code>Structax.Constrained.anchored_solution</code></td>
 </tr>
 </tbody>
@@ -7081,7 +7170,7 @@ no new axioms. See
 <tr>
 <td><code>solve_square_constraints</code></td>
 <td>reduction</td>
-<td>For [[A, C], [B, 0]][x₁; x₂] = [b₁; b₂], solve B x₁ = b₂ and then C x₂ = b₁ − A x₁.</td>
+<td>For [[A, C], [B, 0]] [x₁; x₂] = [b₁; b₂], solve B x₁ = b₂ and then C x₂ = b₁ − A x₁.</td>
 <td><code>Structax.KktHodlr.square_constraint_solve</code></td>
 </tr>
 </tbody>

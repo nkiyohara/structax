@@ -109,6 +109,9 @@
         <loc>https://nkiyohara.github.io/structax/dev/guide/frameworks-and-backends/</loc>
       </url>
       <url>
+        <loc>https://nkiyohara.github.io/structax/dev/guide/migration/</loc>
+      </url>
+      <url>
         <loc>https://nkiyohara.github.io/structax/dev/guide/operators-and-queries/</loc>
       </url>
       <url>
@@ -142,6 +145,9 @@
         <loc>https://nkiyohara.github.io/structax/dev/reference/interop/</loc>
       </url>
       <url>
+        <loc>https://nkiyohara.github.io/structax/dev/reference/linalg/</loc>
+      </url>
+      <url>
         <loc>https://nkiyohara.github.io/structax/dev/reference/methods/</loc>
       </url>
       <url>
@@ -167,5 +173,8 @@
       </url>
       <url>
         <loc>https://nkiyohara.github.io/structax/dev/reference/structures/</loc>
+      </url>
+      <url>
+        <loc>https://nkiyohara.github.io/structax/dev/reference/tensor_ops/</loc>
       </url>
 </urlset>

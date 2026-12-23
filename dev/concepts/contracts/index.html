@@ -312,6 +312,8 @@
       
         
       
+        
+      
     
     
     
@@ -1609,6 +1611,8 @@
       
         
       
+        
+      
     
     
     
@@ -1911,6 +1915,33 @@
     
   
   Extending Structax
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../guide/migration/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Migrating to Structax v0.6.0
 
     
   </span>
@@ -2369,6 +2400,10 @@
       
         
       
+        
+      
+        
+      
     
     
     
@@ -2455,6 +2490,60 @@
     
   
   Operators
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../reference/tensor_ops/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Tensor operations
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../reference/linalg/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Linear algebra
 
     
   </span>
@@ -3132,7 +3221,7 @@ in each section give examples.</p>
 expression or of a named method. It adds no jitter, truncation or symmetrization.
 Iterative and randomized methods (<code>CG</code>, <code>MINRES</code>, <code>GMRES</code>, <code>Lanczos</code>, <code>Hutchinson</code>,
 <code>HutchPP</code>, <code>XTrace</code>, <code>XDiag</code>, <code>SLQ</code>) run only when a query names one or permits one
-with an explicit <code>stx.Auto()</code>. Damping in <code>structax.curvature</code> is added only when
+with an explicit <code>stx.methods.Auto()</code>. Damping in <code>structax.curvature</code> is added only when
 <code>damping</code> is passed.</p>
 <h3 id="scalar-queries">Scalar queries<a class="headerlink" href="#scalar-queries" title="Permanent link">&para;</a></h3>
 <p>Write <code>0.5 * (stx.logdet(K) + stx.quadratic_form(stx.inv(K), y))</code> to plan
@@ -3241,7 +3330,7 @@ same key and basis. A <code>"surrogate"</code> is that target only up to inner s
 for an iterative <code>inner_method</code>, for <code>SLQ(derivative="logdet", inner_method=method)</code>,
 which estimates Jacobi's trace on the same probes, and for iterative solves. A target or
 surrogate derivative composed with a nonlinear function, such as
-<code>0.5 * stx.compute(stx.logdet(K, method=stx.SLQ(..., derivative="logdet"), key=key)) ** 2</code>,
+<code>0.5 * stx.compute(stx.logdet(K, method=stx.methods.SLQ(..., derivative="logdet"), key=key)) ** 2</code>,
 can give a nonconservative gradient field; it is unbiased only for an affine consumer.
 Second derivatives are refused for every output whose derivative is not exact. A
 direction that breaks a promise is outside the contract, but forward and reverse mode
@@ -3265,15 +3354,15 @@ its cache. Tune outside compiled or differentiated functions.</p>
 numerical proposals. <a href="../lean-proofs/#verification-paths">Lean proofs</a> describes which
 outputs can be checked against their executed programs and which assumptions remain.</p>
 <h2 id="consequences-in-the-api">Consequences in the API<a class="headerlink" href="#consequences-in-the-api" title="Permanent link">&para;</a></h2>
-<p><code>stx.cond(A)</code> is the exact 2-norm condition number, computed from singular values.
-<code>cond(A, method=stx.HagerHigham())</code> requests a deterministic 1-norm estimate, which the
+<p><code>stx.linalg.cond(A)</code> is the exact 2-norm condition number, computed from singular values.
+<code>cond(A, method=stx.methods.HagerHigham())</code> requests a deterministic 1-norm estimate, which the
 plan names. Exact 1-norm condition numbers exist for supported structures; other
 structures are refused with the estimator among the options.</p>
 <p><code>stx.values(results, errors="raise")</code> checks every nested <code>Result</code> of a tree and
 returns the values; <code>Result.unwrap()</code> checks only that result. A failure raises
 <code>NumericalError</code> with its <code>status</code> and <code>diagnostics</code>, and every planning and numerical
 error derives from <code>StructaxError</code>.</p>
-<p><code>stx.mapped_direct_sum(fn, *arrays)</code> builds one operator from blocks along a leading
+<p><code>stx.structures.mapped_direct_sum(fn, *arrays)</code> builds one operator from blocks along a leading
 axis, and <code>stx.batch(fn, *arrays, ndims=1)</code> builds independent batches of queries. Both
 callbacks receive shape-only slices and must arrange them without reading or computing
 their values.</p>

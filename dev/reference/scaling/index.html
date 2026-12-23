@@ -312,6 +312,8 @@
       
         
       
+        
+      
     
     
     
@@ -1609,6 +1611,8 @@
       
         
       
+        
+      
     
     
     
@@ -1923,6 +1927,33 @@
 
                 
               
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../guide/migration/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Migrating to Structax v0.6.0
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
             </ul>
           </nav>
         
@@ -2206,6 +2237,10 @@
       
         
       
+        
+      
+        
+      
     
     
     
@@ -2295,6 +2330,60 @@
     
   
   Operators
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../tensor_ops/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Tensor operations
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../linalg/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Linear algebra
 
     
   </span>
@@ -3269,13 +3358,13 @@ is a <code>ScalingSolution</code> with implicit first derivatives.</p>
 
   
       dataclass
-   (structax.rules.Rules)" href="../planning/#structax.Rules">Rules</a></span> <span class="o">|</span> <span class="kc">None</span> <span class="o">=</span> <span class="kc">None</span><span class="p">,</span>
+   (structax.rules.Rules)" href="../planning/#structax.rules.Rules">Rules</a></span> <span class="o">|</span> <span class="kc">None</span> <span class="o">=</span> <span class="kc">None</span><span class="p">,</span>
 <a id="__codelineno-0-12" name="__codelineno-0-12" href="#__codelineno-0-12"></a>    <span class="n">derivative_method</span><span class="p">:</span> <span class="n"><a class="autorefs autorefs-internal" title="            Method
 
 
   
       dataclass
-   (structax.methods.Method)" href="../methods/#structax.Method">Method</a></span>
+   (structax.methods.Method)" href="../methods/#structax.methods.Method">Method</a></span>
 <a id="__codelineno-0-13" name="__codelineno-0-13" href="#__codelineno-0-13"></a>    <span class="o">|</span> <span class="n"><span title="typing.Literal">Literal</span></span><span class="p">[</span><span class="s2">"direct"</span><span class="p">]</span>
 <a id="__codelineno-0-14" name="__codelineno-0-14" href="#__codelineno-0-14"></a>    <span class="o">|</span> <span class="kc">None</span> <span class="o">=</span> <span class="kc">None</span><span class="p">,</span>
 <a id="__codelineno-0-15" name="__codelineno-0-15" href="#__codelineno-0-15"></a>    <span class="n">derivative_rtol</span><span class="p">:</span> <span class="n"><span title="float">float</span></span> <span class="o">|</span> <span class="kc">None</span> <span class="o">=</span> <span class="kc">None</span><span class="p">,</span>
@@ -3469,7 +3558,7 @@ through.</p>
 
   
       dataclass
-   (structax.rules.Rules)" href="../planning/#structax.Rules">Rules</a> | None</code>
+   (structax.rules.Rules)" href="../planning/#structax.rules.Rules">Rules</a> | None</code>
             </td>
             <td>
               <div class="doc-md-description">
@@ -3490,12 +3579,12 @@ through.</p>
 
   
       dataclass
-   (structax.methods.Method)" href="../methods/#structax.Method">Method</a> | <span title="typing.Literal">Literal</span>[&#39;direct&#39;] | None</code>
+   (structax.methods.Method)" href="../methods/#structax.methods.Method">Method</a> | <span title="typing.Literal">Literal</span>[&#39;direct&#39;] | None</code>
             </td>
             <td>
               <div class="doc-md-description">
                 <p>The method for the implicit derivative's solve, or
-<code>"direct"</code>. Defaults to unpreconditioned <code>stx.CG</code>.</p>
+<code>"direct"</code>. Defaults to unpreconditioned <code>stx.methods.CG</code>.</p>
               </div>
             </td>
             <td>
@@ -3631,7 +3720,7 @@ the shapes disagree.</p>
 
   
       dataclass
-   (structax.methods.Method)" href="../methods/#structax.Method">Method</a></span> <span class="o">|</span> <span class="kc">None</span><span class="p">,</span>
+   (structax.methods.Method)" href="../methods/#structax.methods.Method">Method</a></span> <span class="o">|</span> <span class="kc">None</span><span class="p">,</span>
 <a id="__codelineno-0-11" name="__codelineno-0-11" href="#__codelineno-0-11"></a>    <span class="n">limits</span><span class="p">:</span> <span class="n"><a class="autorefs autorefs-internal" title="            Limits
 
 
@@ -3643,7 +3732,7 @@ the shapes disagree.</p>
 
   
       dataclass
-   (structax.rules.Rules)" href="../planning/#structax.Rules">Rules</a></span> <span class="o">=</span> <span class="n"><span title="structax.fields.static">static</span></span><span class="p">(),</span>
+   (structax.rules.Rules)" href="../planning/#structax.rules.Rules">Rules</a></span> <span class="o">=</span> <span class="n"><span title="structax.fields.static">static</span></span><span class="p">(),</span>
 <a id="__codelineno-0-13" name="__codelineno-0-13" href="#__codelineno-0-13"></a><span class="p">)</span>
 </code></pre></div>
 

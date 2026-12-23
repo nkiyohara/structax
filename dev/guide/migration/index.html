@@ -1,0 +1,3987 @@
+
+
+
+<!doctype html>
+<html lang="en" class="no-js">
+  <head>
+    
+      <meta charset="utf-8">
+      <meta name="viewport" content="width=device-width,initial-scale=1">
+      
+        <meta name="description" content="Solves, log determinants and derivatives of structured linear operators in JAX, PyTorch, and NumPy.">
+      
+      
+      
+        <link rel="canonical" href="https://nkiyohara.github.io/structax/dev/guide/migration/">
+      
+      
+      
+      
+        <link rel="prev" href="../extending/">
+      
+      
+        <link rel="next" href="../../concepts/how-it-works/">
+      
+      
+        
+      
+      
+      <link rel="icon" href="../../assets/icon-light.svg">
+      <meta name="generator" content="zensical-0.1.5">
+    
+    
+      
+        <title>Migrating to Structax v0.6.0 - Structax</title>
+      
+    
+    
+      
+        
+      
+      <link rel="stylesheet" href="../../assets/stylesheets/modern/main.5cb9f1ba.min.css">
+      
+        
+          
+        
+        <link rel="stylesheet" href="../../assets/stylesheets/modern/palette.b60ce83d.min.css">
+      
+      
+      
+
+
+    
+    
+      
+    
+    
+      
+        
+        
+        <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+        <link rel="stylesheet" href="https://fonts.googleapis.com/css?family=Inter:300,300i,400,400i,500,500i,700,700i%7CJetBrains+Mono:400,400i,700,700i&amp;display=fallback">
+        <style>:root{--md-text-font:"Inter";--md-code-font:"JetBrains Mono"}</style>
+      
+    
+    
+      <link rel="stylesheet" href="../../stylesheets/versions.css">
+    
+      <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.css">
+    
+      <link rel="stylesheet" href="../../stylesheets/extra.css">
+    
+    <script>__md_scope=new URL("../..",location),__md_scope.pathname.endsWith("/")||(__md_scope=new URL(__md_scope.pathname+"/",location)),__md_hash=e=>[...e].reduce(((e,t)=>(e<<5)-e+t.charCodeAt(0)),0),__md_get=(e,t=localStorage,_=__md_scope)=>JSON.parse(t.getItem(_.pathname+"."+e)),__md_set=(e,t,_=localStorage,a=__md_scope)=>{try{_.setItem(a.pathname+"."+e,JSON.stringify(t))}catch(e){}},document.documentElement.setAttribute("data-platform",navigator.platform)</script>
+    
+      
+
+    
+    
+  </head>
+  
+  
+    
+    
+      
+    
+    
+    
+    
+    <body dir="ltr" data-md-color-scheme="default" data-md-color-primary="indigo" data-md-color-accent="indigo">
+  
+    
+    <input class="md-toggle" data-md-toggle="drawer" type="checkbox" id="__drawer" autocomplete="off">
+    <input class="md-toggle" data-md-toggle="search" type="checkbox" id="__search" autocomplete="off">
+    <label class="md-overlay" for="__drawer" aria-hidden="true"></label>
+    <div data-md-component="skip">
+      <a href="#__skip" class="md-skip">
+        Skip to content
+      </a>
+    </div>
+    <div data-md-component="announce">
+      
+    </div>
+    
+    
+      
+
+<header class="md-header" data-md-component="header">
+  <nav class="md-header__inner md-grid" aria-label="Header">
+    <a href="../.." title="Structax" class="md-header__button md-logo" aria-label="Structax" data-md-component="logo">
+      
+  <img src="../../assets/icon-light.svg" alt="Structax">
+
+    </a>
+    <label class="md-header__button md-icon" for="__drawer">
+      
+      <svg xmlns="http://www.w3.org/2000/svg" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="2" class="lucide lucide-menu" viewBox="0 0 24 24"><path d="M4 5h16M4 12h16M4 19h16"/></svg>
+      <span class="md-visually-hidden">Navigation</span>
+    </label>
+    <div class="md-header__title" data-md-component="header-title">
+      <div class="md-header__ellipsis">
+        <div class="md-header__topic">
+          <span class="md-ellipsis">
+            Structax
+          </span>
+        </div>
+        <div class="md-header__topic" data-md-component="header-topic">
+          <span class="md-ellipsis">
+            
+              Migrating to Structax v0.6.0
+            
+          </span>
+        </div>
+      </div>
+    </div>
+    
+      
+        <form class="md-header__option" data-md-component="palette">
+  
+    
+    
+    
+    <input class="md-option" data-md-color-media="(prefers-color-scheme)" data-md-color-scheme="default" data-md-color-primary="indigo" data-md-color-accent="indigo"  aria-label="Switch to light mode"  type="radio" name="__palette" id="__palette_0">
+    
+      <label class="md-header__button md-icon" title="Switch to light mode" for="__palette_1" hidden>
+        <svg xmlns="http://www.w3.org/2000/svg" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="2" class="lucide lucide-sun-moon" viewBox="0 0 24 24"><path d="M12 2v2M14.837 16.385a6 6 0 1 1-7.223-7.222c.624-.147.97.66.715 1.248a4 4 0 0 0 5.26 5.259c.589-.255 1.396.09 1.248.715M16 12a4 4 0 0 0-4-4M19 5l-1.256 1.256M20 12h2"/></svg>
+      </label>
+    
+  
+    
+    
+    
+    <input class="md-option" data-md-color-media="(prefers-color-scheme: light)" data-md-color-scheme="default" data-md-color-primary="indigo" data-md-color-accent="indigo"  aria-label="Switch to dark mode"  type="radio" name="__palette" id="__palette_1">
+    
+      <label class="md-header__button md-icon" title="Switch to dark mode" for="__palette_2" hidden>
+        <svg xmlns="http://www.w3.org/2000/svg" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="2" class="lucide lucide-sun" viewBox="0 0 24 24"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M6.34 17.66l-1.41 1.41M19.07 4.93l-1.41 1.41"/></svg>
+      </label>
+    
+  
+    
+    
+    
+    <input class="md-option" data-md-color-media="(prefers-color-scheme: dark)" data-md-color-scheme="slate" data-md-color-primary="indigo" data-md-color-accent="indigo"  aria-label="Switch to system preference"  type="radio" name="__palette" id="__palette_2">
+    
+      <label class="md-header__button md-icon" title="Switch to system preference" for="__palette_0" hidden>
+        <svg xmlns="http://www.w3.org/2000/svg" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="2" class="lucide lucide-moon" viewBox="0 0 24 24"><path d="M20.985 12.486a9 9 0 1 1-9.473-9.472c.405-.022.617.46.402.803a6 6 0 0 0 8.268 8.268c.344-.215.825-.004.803.401"/></svg>
+      </label>
+    
+  
+</form>
+      
+    
+    
+      <script>var palette=__md_get("__palette");if(palette&&palette.color){if("(prefers-color-scheme)"===palette.color.media){var media=matchMedia("(prefers-color-scheme: light)"),input=document.querySelector(media.matches?"[data-md-color-media='(prefers-color-scheme: light)']":"[data-md-color-media='(prefers-color-scheme: dark)']");palette.color.media=input.getAttribute("data-md-color-media"),palette.color.scheme=input.getAttribute("data-md-color-scheme"),palette.color.primary=input.getAttribute("data-md-color-primary"),palette.color.accent=input.getAttribute("data-md-color-accent")}for(var[key,value]of Object.entries(palette.color))document.body.setAttribute("data-md-color-"+key,value)}</script>
+    
+    
+    
+      
+      
+        <label class="md-header__button md-icon" for="__search">
+          
+          <svg xmlns="http://www.w3.org/2000/svg" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="2" class="lucide lucide-search" viewBox="0 0 24 24"><path d="m21 21-4.34-4.34"/><circle cx="11" cy="11" r="8"/></svg>
+          <span class="md-visually-hidden">Search</span>
+        </label>
+        <div class="md-search" data-md-component="search" role="dialog" aria-label="Search">
+  <button type="button" class="md-search__button">
+    Search
+  </button>
+</div>
+      
+    
+    <div class="md-header__source">
+      
+        <a href="https://github.com/nkiyohara/structax" title="Go to repository" class="md-source" data-md-component="source">
+  <div class="md-source__icon md-icon">
+    
+    <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 448 512"><!--! Font Awesome Free 7.3.1 by @fontawesome - https://fontawesome.com License - https://fontawesome.com/license/free (Icons: CC BY 4.0, Fonts: SIL OFL 1.1, Code: MIT License) Copyright 2026 Fonticons, Inc.--><path fill="currentColor" d="M439.6 236.1 244 40.5c-5.4-5.5-12.8-8.5-20.4-8.5s-15 3-20.4 8.4L162.5 81l51.5 51.5c27.1-9.1 52.7 16.8 43.4 43.7l49.7 49.7c34.2-11.8 61.2 31 35.5 56.7-26.5 26.5-70.2-2.9-56-37.3L240.3 199v121.9c25.3 12.5 22.3 41.8 9.1 55-6.4 6.4-15.2 10.1-24.3 10.1s-17.8-3.6-24.3-10.1c-17.6-17.6-11.1-46.9 11.2-56v-123c-20.8-8.5-24.6-30.7-18.6-45L142.6 101 8.5 235.1C3 240.6 0 247.9 0 255.5s3 15 8.5 20.4l195.6 195.7c5.4 5.4 12.7 8.4 20.4 8.4s15-3 20.4-8.4l194.7-194.7c5.4-5.4 8.4-12.8 8.4-20.4s-3-15-8.4-20.4"/></svg>
+  </div>
+  <div class="md-source__repository">
+    nkiyohara/structax
+  </div>
+</a>
+      
+    </div>
+  </nav>
+  
+</header>
+    
+    <div class="md-container" data-md-component="container">
+      
+      
+        
+          
+            
+<nav class="md-tabs" aria-label="Tabs" data-md-component="tabs">
+  <div class="md-grid">
+    <ul class="md-tabs__list">
+      
+        
+  
+  
+  
+  
+    <li class="md-tabs__item">
+      <a href="../.." class="md-tabs__link">
+        
+  
+  Home
+
+      </a>
+    </li>
+  
+
+      
+        
+  
+  
+  
+  
+    <li class="md-tabs__item">
+      <a href="../../getting-started/" class="md-tabs__link">
+        
+  
+  Get started
+
+      </a>
+    </li>
+  
+
+      
+        
+  
+  
+  
+  
+    
+      
+      
+        
+          
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+    
+    
+    
+    
+      <li class="md-tabs__item">
+        <a href="../../examples/" class="md-tabs__link">
+          
+  
+  Examples
+
+        </a>
+      </li>
+    
+  
+
+      
+        
+  
+  
+  
+    
+  
+  
+    
+      
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+    
+    
+    
+    
+      <li class="md-tabs__item md-tabs__item--active">
+        <a href="../operators-and-queries/" class="md-tabs__link">
+          
+  
+  Guides
+
+        </a>
+      </li>
+    
+  
+
+      
+        
+  
+  
+  
+  
+    
+      
+      
+        
+      
+        
+      
+        
+      
+        
+      
+    
+    
+    
+    
+      <li class="md-tabs__item">
+        <a href="../../concepts/how-it-works/" class="md-tabs__link">
+          
+  
+  Concepts
+
+        </a>
+      </li>
+    
+  
+
+      
+        
+  
+  
+  
+  
+    
+      
+      
+        
+          
+        
+      
+        
+      
+        
+      
+    
+    
+    
+    
+      <li class="md-tabs__item">
+        <a href="../../reference/" class="md-tabs__link">
+          
+  
+  API reference
+
+        </a>
+      </li>
+    
+  
+
+      
+    </ul>
+  </div>
+</nav>
+          
+        
+      
+      <main class="md-main" data-md-component="main">
+        <div class="md-main__inner md-grid">
+          
+            
+              
+              <div class="md-sidebar md-sidebar--primary" data-md-component="sidebar" data-md-type="navigation" >
+                <div class="md-sidebar__scrollwrap">
+                  <div class="md-sidebar__inner">
+                    
+
+
+  
+
+
+<nav class="md-nav md-nav--primary md-nav--lifted" aria-label="Navigation" data-md-level="0">
+  <label class="md-nav__title" for="__drawer">
+    <a href="../.." title="Structax" class="md-nav__button md-logo" aria-label="Structax" data-md-component="logo">
+      
+  <img src="../../assets/icon-light.svg" alt="Structax">
+
+    </a>
+    Structax
+  </label>
+  
+    <div class="md-nav__source">
+      <a href="https://github.com/nkiyohara/structax" title="Go to repository" class="md-source" data-md-component="source">
+  <div class="md-source__icon md-icon">
+    
+    <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 448 512"><!--! Font Awesome Free 7.3.1 by @fontawesome - https://fontawesome.com License - https://fontawesome.com/license/free (Icons: CC BY 4.0, Fonts: SIL OFL 1.1, Code: MIT License) Copyright 2026 Fonticons, Inc.--><path fill="currentColor" d="M439.6 236.1 244 40.5c-5.4-5.5-12.8-8.5-20.4-8.5s-15 3-20.4 8.4L162.5 81l51.5 51.5c27.1-9.1 52.7 16.8 43.4 43.7l49.7 49.7c34.2-11.8 61.2 31 35.5 56.7-26.5 26.5-70.2-2.9-56-37.3L240.3 199v121.9c25.3 12.5 22.3 41.8 9.1 55-6.4 6.4-15.2 10.1-24.3 10.1s-17.8-3.6-24.3-10.1c-17.6-17.6-11.1-46.9 11.2-56v-123c-20.8-8.5-24.6-30.7-18.6-45L142.6 101 8.5 235.1C3 240.6 0 247.9 0 255.5s3 15 8.5 20.4l195.6 195.7c5.4 5.4 12.7 8.4 20.4 8.4s15-3 20.4-8.4l194.7-194.7c5.4-5.4 8.4-12.8 8.4-20.4s-3-15-8.4-20.4"/></svg>
+  </div>
+  <div class="md-source__repository">
+    nkiyohara/structax
+  </div>
+</a>
+    </div>
+  
+  <ul class="md-nav__list" data-md-scrollfix>
+    
+      
+      
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../.." class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Home
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../getting-started/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Get started
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    
+    
+      
+        
+          
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+    
+    
+    
+      
+      
+        
+      
+    
+    
+    <li class="md-nav__item md-nav__item--nested">
+      
+        
+        
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_3" >
+        
+          
+          <div class="md-nav__link md-nav__container">
+            <a href="../../examples/" class="md-nav__link ">
+              
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Examples
+
+    
+  </span>
+  
+  
+
+            </a>
+            
+              
+              <label class="md-nav__link " for="__nav_3" id="__nav_3_label" tabindex="0">
+                <span class="md-nav__icon md-icon"></span>
+              </label>
+            
+          </div>
+        
+        
+          <nav class="md-nav" data-md-level="1" aria-labelledby="__nav_3_label" aria-expanded="false">
+            <label class="md-nav__title" for="__nav_3">
+              <span class="md-nav__icon md-icon"></span>
+              
+  
+  Examples
+
+            </label>
+            <ul class="md-nav__list" data-md-scrollfix>
+              
+                
+              
+                
+                  
+  
+  
+  
+  
+    
+    
+      
+        
+      
+        
+      
+        
+      
+        
+      
+    
+    
+    
+      
+      
+        
+      
+    
+    
+    <li class="md-nav__item md-nav__item--nested">
+      
+        
+        
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_3_2" >
+        
+          
+          <label class="md-nav__link" for="__nav_3_2" id="__nav_3_2_label" tabindex="0">
+            
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Gaussian processes & state-space
+
+    
+  </span>
+  
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        
+          <nav class="md-nav" data-md-level="2" aria-labelledby="__nav_3_2_label" aria-expanded="false">
+            <label class="md-nav__title" for="__nav_3_2">
+              <span class="md-nav__icon md-icon"></span>
+              
+  
+  Gaussian processes & state-space
+
+            </label>
+            <ul class="md-nav__list" data-md-scrollfix>
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../examples/state-space-gp/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  State-space GPs
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../examples/gaussian-processes/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Gaussian processes
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../examples/gaussian-models/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Gaussian models
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../examples/kalman-smoothing/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Kalman smoothing
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+            </ul>
+          </nav>
+        
+      
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    
+    
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+    
+    
+    
+      
+      
+        
+      
+    
+    
+    <li class="md-nav__item md-nav__item--nested">
+      
+        
+        
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_3_3" >
+        
+          
+          <label class="md-nav__link" for="__nav_3_3" id="__nav_3_3_label" tabindex="0">
+            
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Differential equations & dynamics
+
+    
+  </span>
+  
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        
+          <nav class="md-nav" data-md-level="2" aria-labelledby="__nav_3_3_label" aria-expanded="false">
+            <label class="md-nav__title" for="__nav_3_3">
+              <span class="md-nav__icon md-icon"></span>
+              
+  
+  Differential equations & dynamics
+
+            </label>
+            <ul class="md-nav__list" data-md-scrollfix>
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../examples/stiff-pdes/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Stiff PDEs
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../examples/poisson/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Poisson equation
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../examples/dynamical-systems-lqr/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Dynamical systems & LQR
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../examples/lyapunov/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Lyapunov & Gramians
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../examples/graphs/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Graphs
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+            </ul>
+          </nav>
+        
+      
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    
+    
+      
+        
+      
+        
+      
+        
+      
+        
+      
+    
+    
+    
+      
+      
+        
+      
+    
+    
+    <li class="md-nav__item md-nav__item--nested">
+      
+        
+        
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_3_4" >
+        
+          
+          <label class="md-nav__link" for="__nav_3_4" id="__nav_3_4_label" tabindex="0">
+            
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Optimization, transport & ML
+
+    
+  </span>
+  
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        
+          <nav class="md-nav" data-md-level="2" aria-labelledby="__nav_3_4_label" aria-expanded="false">
+            <label class="md-nav__title" for="__nav_3_4">
+              <span class="md-nav__icon md-icon"></span>
+              
+  
+  Optimization, transport & ML
+
+            </label>
+            <ul class="md-nav__list" data-md-scrollfix>
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../examples/structured-optimization/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Polar & Kronecker curvature
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../examples/optimal-transport-bures/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Optimal transport & Bures
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../examples/structured-layers/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Structured layers
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../examples/implicit-differentiation/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Implicit differentiation
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+            </ul>
+          </nav>
+        
+      
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    
+    
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+    
+    
+    
+      
+      
+        
+      
+    
+    
+    <li class="md-nav__item md-nav__item--nested">
+      
+        
+        
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_3_5" >
+        
+          
+          <label class="md-nav__link" for="__nav_3_5" id="__nav_3_5_label" tabindex="0">
+            
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Signals, tensors & sketching
+
+    
+  </span>
+  
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        
+          <nav class="md-nav" data-md-level="2" aria-labelledby="__nav_3_5_label" aria-expanded="false">
+            <label class="md-nav__title" for="__nav_3_5">
+              <span class="md-nav__icon md-icon"></span>
+              
+  
+  Signals, tensors & sketching
+
+            </label>
+            <ul class="md-nav__list" data-md-scrollfix>
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../examples/deblurring/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Deblurring
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../examples/signals/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Signals
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../examples/wavelets-and-sketching/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Wavelets & sketching
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../examples/tensor-contractions/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Tensor contractions
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../examples/tensor-trains/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Tensor trains
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+            </ul>
+          </nav>
+        
+      
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    
+    
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+    
+    
+    
+      
+      
+        
+      
+    
+    
+    <li class="md-nav__item md-nav__item--nested">
+      
+        
+        
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_3_6" >
+        
+          
+          <label class="md-nav__link" for="__nav_3_6" id="__nav_3_6_label" tabindex="0">
+            
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Framework integrations
+
+    
+  </span>
+  
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        
+          <nav class="md-nav" data-md-level="2" aria-labelledby="__nav_3_6_label" aria-expanded="false">
+            <label class="md-nav__title" for="__nav_3_6">
+              <span class="md-nav__icon md-icon"></span>
+              
+  
+  Framework integrations
+
+            </label>
+            <ul class="md-nav__list" data-md-scrollfix>
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../examples/gp-hyperparameters/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  GP hyperparameters
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../examples/second-order-training/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Second-order training
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../examples/laplace-uncertainty/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Laplace uncertainty
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../examples/state-space-layers/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  State-space layers
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../examples/sparse-matrices/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Sparse matrices
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../examples/lineax/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Lineax
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+            </ul>
+          </nav>
+        
+      
+    </li>
+  
+
+                
+              
+            </ul>
+          </nav>
+        
+      
+    </li>
+  
+
+    
+      
+      
+  
+  
+    
+  
+  
+  
+    
+    
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+    
+    
+    
+      
+        
+        
+      
+      
+        
+      
+    
+    
+    <li class="md-nav__item md-nav__item--active md-nav__item--section md-nav__item--nested">
+      
+        
+        
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_4" checked>
+        
+          
+          <label class="md-nav__link" for="__nav_4" id="__nav_4_label" tabindex="">
+            
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Guides
+
+    
+  </span>
+  
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        
+          <nav class="md-nav" data-md-level="1" aria-labelledby="__nav_4_label" aria-expanded="true">
+            <label class="md-nav__title" for="__nav_4">
+              <span class="md-nav__icon md-icon"></span>
+              
+  
+  Guides
+
+            </label>
+            <ul class="md-nav__list" data-md-scrollfix>
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../operators-and-queries/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Operators and queries
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../tensors-and-networks/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Tensors and networks
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../results-and-failures/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Results and failures
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../planning-and-limits/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Planning and limits
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../derivatives/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Derivatives
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../distributions/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Distributions
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../curvature/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Curvature
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../state-space-and-control/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  State space and control
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../frameworks-and-backends/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Frameworks and backends
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../extending/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Extending Structax
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+    
+  
+  
+  
+    <li class="md-nav__item md-nav__item--active">
+      
+      
+      
+      
+        
+      
+      
+        <label class="md-nav__link md-nav__link--active" for="__toc">
+          
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Migrating to Structax v0.6.0
+
+    
+  </span>
+  
+  
+
+          <span class="md-nav__icon md-icon"></span>
+        </label>
+      
+      <a href="././" class="md-nav__link md-nav__link--active">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Migrating to Structax v0.6.0
+
+    
+  </span>
+  
+  
+
+      </a>
+      
+        
+
+
+<nav class="md-nav md-nav--secondary" aria-label="On this page">
+  
+  
+  
+    
+  
+  
+    <label class="md-nav__title" for="__toc">
+      <span class="md-nav__icon md-icon"></span>
+      On this page
+    </label>
+    <ul class="md-nav__list" data-md-component="toc" data-md-scrollfix>
+      
+        <li class="md-nav__item">
+  <a href="#freeze-boundary" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        Freeze boundary
+      </span>
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#migration-table" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        Migration table
+      </span>
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="Migration table">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#tensor-operations-35" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        Tensor operations (35)
+      </span>
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#linear-algebra-37" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        Linear algebra (37)
+      </span>
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#methods-30" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        Methods (30)
+      </span>
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#properties-10" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        Properties (10)
+      </span>
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#structured-operators-16" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        Structured operators (16)
+      </span>
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#planning-and-execution-7" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        Planning and execution (7)
+      </span>
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#rules-3" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        Rules (3)
+      </span>
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+      
+    </ul>
+  
+</nav>
+      
+    </li>
+  
+
+                
+              
+            </ul>
+          </nav>
+        
+      
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    
+    
+      
+        
+      
+        
+      
+        
+      
+        
+      
+    
+    
+    
+      
+      
+        
+      
+    
+    
+    <li class="md-nav__item md-nav__item--nested">
+      
+        
+        
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_5" >
+        
+          
+          <label class="md-nav__link" for="__nav_5" id="__nav_5_label" tabindex="0">
+            
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Concepts
+
+    
+  </span>
+  
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        
+          <nav class="md-nav" data-md-level="1" aria-labelledby="__nav_5_label" aria-expanded="false">
+            <label class="md-nav__title" for="__nav_5">
+              <span class="md-nav__icon md-icon"></span>
+              
+  
+  Concepts
+
+            </label>
+            <ul class="md-nav__list" data-md-scrollfix>
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../concepts/how-it-works/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  How it works
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../concepts/contracts/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Contracts
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../concepts/lean-proofs/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Lean proofs
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../concepts/rules-and-theorems/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Rules and theorems
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+            </ul>
+          </nav>
+        
+      
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    
+    
+      
+        
+          
+        
+      
+        
+      
+        
+      
+    
+    
+    
+      
+      
+        
+      
+    
+    
+    <li class="md-nav__item md-nav__item--nested">
+      
+        
+        
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_6" >
+        
+          
+          <div class="md-nav__link md-nav__container">
+            <a href="../../reference/" class="md-nav__link ">
+              
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  API reference
+
+    
+  </span>
+  
+  
+
+            </a>
+            
+              
+              <label class="md-nav__link " for="__nav_6" id="__nav_6_label" tabindex="0">
+                <span class="md-nav__icon md-icon"></span>
+              </label>
+            
+          </div>
+        
+        
+          <nav class="md-nav" data-md-level="1" aria-labelledby="__nav_6_label" aria-expanded="false">
+            <label class="md-nav__title" for="__nav_6">
+              <span class="md-nav__icon md-icon"></span>
+              
+  
+  API reference
+
+            </label>
+            <ul class="md-nav__list" data-md-scrollfix>
+              
+                
+              
+                
+                  
+  
+  
+  
+  
+    
+    
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+    
+    
+    
+      
+      
+        
+      
+    
+    
+    <li class="md-nav__item md-nav__item--nested">
+      
+        
+        
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_6_2" >
+        
+          
+          <label class="md-nav__link" for="__nav_6_2" id="__nav_6_2_label" tabindex="0">
+            
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Core
+
+    
+  </span>
+  
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        
+          <nav class="md-nav" data-md-level="2" aria-labelledby="__nav_6_2_label" aria-expanded="false">
+            <label class="md-nav__title" for="__nav_6_2">
+              <span class="md-nav__icon md-icon"></span>
+              
+  
+  Core
+
+            </label>
+            <ul class="md-nav__list" data-md-scrollfix>
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../reference/planning/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Planning and execution
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../reference/operators/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Operators
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../reference/tensor_ops/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Tensor operations
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../reference/linalg/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Linear algebra
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../reference/structures/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Structured families
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../reference/functions/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Matrix functions
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../reference/queries/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Queries
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../reference/methods/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Methods and preconditioners
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../reference/properties/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Properties
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+            </ul>
+          </nav>
+        
+      
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    
+    
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+    
+    
+    
+      
+      
+        
+      
+    
+    
+    <li class="md-nav__item md-nav__item--nested">
+      
+        
+        
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_6_3" >
+        
+          
+          <label class="md-nav__link" for="__nav_6_3" id="__nav_6_3_label" tabindex="0">
+            
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Domain modules
+
+    
+  </span>
+  
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        
+          <nav class="md-nav" data-md-level="2" aria-labelledby="__nav_6_3_label" aria-expanded="false">
+            <label class="md-nav__title" for="__nav_6_3">
+              <span class="md-nav__icon md-icon"></span>
+              
+  
+  Domain modules
+
+            </label>
+            <ul class="md-nav__list" data-md-scrollfix>
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../reference/distributions/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Distributions
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../reference/curvature/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Curvature
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../reference/implicit/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Implicit functions
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../reference/state_space/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  State-space models
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../reference/riccati/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Riccati and Lyapunov
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../reference/scaling/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Matrix scaling
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../reference/interop/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Interop
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+            </ul>
+          </nav>
+        
+      
+    </li>
+  
+
+                
+              
+            </ul>
+          </nav>
+        
+      
+    </li>
+  
+
+    
+  </ul>
+</nav>
+                  </div>
+                </div>
+              </div>
+            
+            
+              
+              <div class="md-sidebar md-sidebar--secondary" data-md-component="sidebar" data-md-type="toc" >
+                <div class="md-sidebar__scrollwrap">
+                  
+                    
+                    
+                    
+                      
+                    
+                    
+                      <input class="md-nav__toggle md-toggle" type="checkbox" id="__toc">
+                      <div class="md-sidebar-button__wrapper">
+                        <label class="md-sidebar-button" for="__toc"></label>
+                      </div>
+                    
+                  
+                  <div class="md-sidebar__inner">
+                    
+
+
+<nav class="md-nav md-nav--secondary" aria-label="On this page">
+  
+  
+  
+    
+  
+  
+    <label class="md-nav__title" for="__toc">
+      <span class="md-nav__icon md-icon"></span>
+      On this page
+    </label>
+    <ul class="md-nav__list" data-md-component="toc" data-md-scrollfix>
+      
+        <li class="md-nav__item">
+  <a href="#freeze-boundary" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        Freeze boundary
+      </span>
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#migration-table" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        Migration table
+      </span>
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="Migration table">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#tensor-operations-35" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        Tensor operations (35)
+      </span>
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#linear-algebra-37" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        Linear algebra (37)
+      </span>
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#methods-30" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        Methods (30)
+      </span>
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#properties-10" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        Properties (10)
+      </span>
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#structured-operators-16" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        Structured operators (16)
+      </span>
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#planning-and-execution-7" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        Planning and execution (7)
+      </span>
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#rules-3" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        Rules (3)
+      </span>
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+      
+    </ul>
+  
+</nav>
+                  </div>
+                </div>
+              </div>
+            
+          
+          
+            <div class="md-content" data-md-component="content">
+              
+                
+
+
+
+  
+
+
+  <nav class="md-path" aria-label="Navigation" >
+    <ol class="md-path__list">
+      
+        
+  
+  
+    <li class="md-path__item">
+      <a href="../.." class="md-path__link">
+        
+  
+  <span class="md-ellipsis">
+    Home
+  </span>
+
+      </a>
+    </li>
+  
+
+      
+      
+        
+  
+  
+    
+    
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+    
+    
+    
+    
+      <li class="md-path__item">
+        <a href="../operators-and-queries/" class="md-path__link">
+          
+  
+  <span class="md-ellipsis">
+    Guides
+  </span>
+
+        </a>
+      </li>
+    
+  
+
+      
+    </ol>
+  </nav>
+
+              
+              <article class="md-content__inner md-typeset">
+                <a id="__skip" tabindex="-1"></a>
+                
+                  
+
+  
+  
+
+
+<h1 id="migrating-to-structax-v060">Migrating to Structax v0.6.0<a class="headerlink" href="#migrating-to-structax-v060" title="Permanent link">&para;</a></h1>
+<p>Structax v0.5.0 exported 218 names at the root. Adding <code>stx.recover</code> brought
+the count to 219. Moving 138 names and adding four namespaces brings the
+v0.6.0 root to 85 names, including 19 namespaces.
+Accessing a former root name raises <code>AttributeError</code>.</p>
+<p>With <code>import structax as stx</code>, change <code>stx.CG()</code> to <code>stx.methods.CG()</code>.
+For a direct import, change <code>from structax import CG</code> to
+<code>from structax.methods import CG</code>. The constructor arguments stay the same.</p>
+<h2 id="freeze-boundary">Freeze boundary<a class="headerlink" href="#freeze-boundary" title="Permanent link">&para;</a></h2>
+<p>Starting in v0.6.0, Structax commits to keeping the following numerical API
+compatible through v1.0.</p>
+<ul>
+<li>The 85 names in <code>structax.__all__</code>, the <code>__all__</code> lists of the 19 public
+  namespaces and the signatures of public functions and constructors.</li>
+<li>The integer codes, meanings and masking behavior of <code>Status</code>, including
+  per-column failure isolation.</li>
+<li>The semantics of <code>stx.recover</code>. A single checked record can recover individual
+  columns. A composite carry accepts a batch lane only if every stored check in
+  that lane succeeds. The fallback must match the candidate's structure,
+  metadata, shapes, dtypes, backends and devices.</li>
+<li>The <code>PyTreeDef</code> of an <code>OnlineGaussian</code> stays invariant for its lifetime after
+  initialization, including across updates.</li>
+</ul>
+<p>The planner may choose different plans. Cost estimates, the wording of
+<code>explain()</code>, the saved plan format and the internal leaf layout of
+<code>OnlineGaussian</code> may change between releases. Rebuild saved plans from their
+queries when upgrading. The experimental APIs in <code>stx.interop.lean</code> and
+<code>stx.api.experimental</code> and the <code>__all__</code> lists of extension modules such as
+<code>structax.operators</code>, <code>structax.queries</code> and <code>structax.functions</code> remain outside
+the freeze.</p>
+<h2 id="migration-table">Migration table<a class="headerlink" href="#migration-table" title="Permanent link">&para;</a></h2>
+<p>Use the right column for new code. Each section links to the relevant reference.</p>
+<h3 id="tensor-operations-35"><a href="../../reference/tensor_ops/">Tensor operations</a> (35)<a class="headerlink" href="#tensor-operations-35" title="Permanent link">&para;</a></h3>
+<table>
+<thead>
+<tr>
+<th>Through v0.5</th>
+<th>From v0.6</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>stx.as_operator</code></td>
+<td><code>stx.tensor_ops.as_operator</code></td>
+</tr>
+<tr>
+<td><code>stx.Axis</code></td>
+<td><code>stx.tensor_ops.Axis</code></td>
+</tr>
+<tr>
+<td><code>stx.axis_permutation</code></td>
+<td><code>stx.tensor_ops.axis_permutation</code></td>
+</tr>
+<tr>
+<td><code>stx.broadcast_to</code></td>
+<td><code>stx.tensor_ops.broadcast_to</code></td>
+</tr>
+<tr>
+<td><code>stx.concatenate</code></td>
+<td><code>stx.tensor_ops.concatenate</code></td>
+</tr>
+<tr>
+<td><code>stx.cp_unfold</code></td>
+<td><code>stx.tensor_ops.cp_unfold</code></td>
+</tr>
+<tr>
+<td><code>stx.cumsum</code></td>
+<td><code>stx.tensor_ops.cumsum</code></td>
+</tr>
+<tr>
+<td><code>stx.diff</code></td>
+<td><code>stx.tensor_ops.diff</code></td>
+</tr>
+<tr>
+<td><code>stx.expand_dims</code></td>
+<td><code>stx.tensor_ops.expand_dims</code></td>
+</tr>
+<tr>
+<td><code>stx.flip</code></td>
+<td><code>stx.tensor_ops.flip</code></td>
+</tr>
+<tr>
+<td><code>stx.inner</code></td>
+<td><code>stx.tensor_ops.inner</code></td>
+</tr>
+<tr>
+<td><code>stx.mean</code></td>
+<td><code>stx.tensor_ops.mean</code></td>
+</tr>
+<tr>
+<td><code>stx.moveaxis</code></td>
+<td><code>stx.tensor_ops.moveaxis</code></td>
+</tr>
+<tr>
+<td><code>stx.multiply</code></td>
+<td><code>stx.tensor_ops.multiply</code></td>
+</tr>
+<tr>
+<td><code>stx.ones</code></td>
+<td><code>stx.tensor_ops.ones</code></td>
+</tr>
+<tr>
+<td><code>stx.ones_like</code></td>
+<td><code>stx.tensor_ops.ones_like</code></td>
+</tr>
+<tr>
+<td><code>stx.outer</code></td>
+<td><code>stx.tensor_ops.outer</code></td>
+</tr>
+<tr>
+<td><code>stx.pad</code></td>
+<td><code>stx.tensor_ops.pad</code></td>
+</tr>
+<tr>
+<td><code>stx.partial_trace</code></td>
+<td><code>stx.tensor_ops.partial_trace</code></td>
+</tr>
+<tr>
+<td><code>stx.repeat</code></td>
+<td><code>stx.tensor_ops.repeat</code></td>
+</tr>
+<tr>
+<td><code>stx.reshape</code></td>
+<td><code>stx.tensor_ops.reshape</code></td>
+</tr>
+<tr>
+<td><code>stx.roll</code></td>
+<td><code>stx.tensor_ops.roll</code></td>
+</tr>
+<tr>
+<td><code>stx.rowwise_kron</code></td>
+<td><code>stx.tensor_ops.rowwise_kron</code></td>
+</tr>
+<tr>
+<td><code>stx.Signature</code></td>
+<td><code>stx.tensor_ops.Signature</code></td>
+</tr>
+<tr>
+<td><code>stx.squeeze</code></td>
+<td><code>stx.tensor_ops.squeeze</code></td>
+</tr>
+<tr>
+<td><code>stx.stack</code></td>
+<td><code>stx.tensor_ops.stack</code></td>
+</tr>
+<tr>
+<td><code>stx.sum</code></td>
+<td><code>stx.tensor_ops.sum</code></td>
+</tr>
+<tr>
+<td><code>stx.swapaxes</code></td>
+<td><code>stx.tensor_ops.swapaxes</code></td>
+</tr>
+<tr>
+<td><code>stx.tensordot</code></td>
+<td><code>stx.tensor_ops.tensordot</code></td>
+</tr>
+<tr>
+<td><code>stx.TensorNetwork</code></td>
+<td><code>stx.tensor_ops.TensorNetwork</code></td>
+</tr>
+<tr>
+<td><code>stx.TensorSpace</code></td>
+<td><code>stx.tensor_ops.TensorSpace</code></td>
+</tr>
+<tr>
+<td><code>stx.tile</code></td>
+<td><code>stx.tensor_ops.tile</code></td>
+</tr>
+<tr>
+<td><code>stx.tucker_unfold</code></td>
+<td><code>stx.tensor_ops.tucker_unfold</code></td>
+</tr>
+<tr>
+<td><code>stx.zeros</code></td>
+<td><code>stx.tensor_ops.zeros</code></td>
+</tr>
+<tr>
+<td><code>stx.zeros_like</code></td>
+<td><code>stx.tensor_ops.zeros_like</code></td>
+</tr>
+</tbody>
+</table>
+<h3 id="linear-algebra-37"><a href="../../reference/linalg/">Linear algebra</a> (37)<a class="headerlink" href="#linear-algebra-37" title="Permanent link">&para;</a></h3>
+<table>
+<thead>
+<tr>
+<th>Through v0.5</th>
+<th>From v0.6</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>stx.chebyshev_action</code></td>
+<td><code>stx.linalg.chebyshev_action</code></td>
+</tr>
+<tr>
+<td><code>stx.chebyshev_actions</code></td>
+<td><code>stx.linalg.chebyshev_actions</code></td>
+</tr>
+<tr>
+<td><code>stx.compatible_solve</code></td>
+<td><code>stx.linalg.compatible_solve</code></td>
+</tr>
+<tr>
+<td><code>stx.cond</code></td>
+<td><code>stx.linalg.cond</code></td>
+</tr>
+<tr>
+<td><code>stx.constrained_solve</code></td>
+<td><code>stx.linalg.constrained_solve</code></td>
+</tr>
+<tr>
+<td><code>stx.coshm</code></td>
+<td><code>stx.linalg.coshm</code></td>
+</tr>
+<tr>
+<td><code>stx.cosm</code></td>
+<td><code>stx.linalg.cosm</code></td>
+</tr>
+<tr>
+<td><code>stx.dense_entries</code></td>
+<td><code>stx.linalg.dense_entries</code></td>
+</tr>
+<tr>
+<td><code>stx.det_polynomial</code></td>
+<td><code>stx.linalg.det_polynomial</code></td>
+</tr>
+<tr>
+<td><code>stx.entries</code></td>
+<td><code>stx.linalg.entries</code></td>
+</tr>
+<tr>
+<td><code>stx.fractional_matrix_power</code></td>
+<td><code>stx.linalg.fractional_matrix_power</code></td>
+</tr>
+<tr>
+<td><code>stx.generalized_eigenpairs</code></td>
+<td><code>stx.linalg.generalized_eigenpairs</code></td>
+</tr>
+<tr>
+<td><code>stx.generalized_schur</code></td>
+<td><code>stx.linalg.generalized_schur</code></td>
+</tr>
+<tr>
+<td><code>stx.inertia</code></td>
+<td><code>stx.linalg.inertia</code></td>
+</tr>
+<tr>
+<td><code>stx.inv_sqrtm</code></td>
+<td><code>stx.linalg.inv_sqrtm</code></td>
+</tr>
+<tr>
+<td><code>stx.krylov_projection</code></td>
+<td><code>stx.linalg.krylov_projection</code></td>
+</tr>
+<tr>
+<td><code>stx.log_pdet</code></td>
+<td><code>stx.linalg.log_pdet</code></td>
+</tr>
+<tr>
+<td><code>stx.logm</code></td>
+<td><code>stx.linalg.logm</code></td>
+</tr>
+<tr>
+<td><code>stx.matrix_function</code></td>
+<td><code>stx.linalg.matrix_function</code></td>
+</tr>
+<tr>
+<td><code>stx.null_space</code></td>
+<td><code>stx.linalg.null_space</code></td>
+</tr>
+<tr>
+<td><code>stx.orth_complement</code></td>
+<td><code>stx.linalg.orth_complement</code></td>
+</tr>
+<tr>
+<td><code>stx.PartialFraction</code></td>
+<td><code>stx.linalg.PartialFraction</code></td>
+</tr>
+<tr>
+<td><code>stx.phi_action</code></td>
+<td><code>stx.linalg.phi_action</code></td>
+</tr>
+<tr>
+<td><code>stx.polar</code></td>
+<td><code>stx.linalg.polar</code></td>
+</tr>
+<tr>
+<td><code>stx.principal_angles</code></td>
+<td><code>stx.linalg.principal_angles</code></td>
+</tr>
+<tr>
+<td><code>stx.rational_action</code></td>
+<td><code>stx.linalg.rational_action</code></td>
+</tr>
+<tr>
+<td><code>stx.rational_residuals</code></td>
+<td><code>stx.linalg.rational_residuals</code></td>
+</tr>
+<tr>
+<td><code>stx.rcond</code></td>
+<td><code>stx.linalg.rcond</code></td>
+</tr>
+<tr>
+<td><code>stx.restricted_logdet</code></td>
+<td><code>stx.linalg.restricted_logdet</code></td>
+</tr>
+<tr>
+<td><code>stx.shifted_solves</code></td>
+<td><code>stx.linalg.shifted_solves</code></td>
+</tr>
+<tr>
+<td><code>stx.singular_value_function</code></td>
+<td><code>stx.linalg.singular_value_function</code></td>
+</tr>
+<tr>
+<td><code>stx.sinhm</code></td>
+<td><code>stx.linalg.sinhm</code></td>
+</tr>
+<tr>
+<td><code>stx.sinm</code></td>
+<td><code>stx.linalg.sinm</code></td>
+</tr>
+<tr>
+<td><code>stx.spectral_projector</code></td>
+<td><code>stx.linalg.spectral_projector</code></td>
+</tr>
+<tr>
+<td><code>stx.sqrt_factor</code></td>
+<td><code>stx.linalg.sqrt_factor</code></td>
+</tr>
+<tr>
+<td><code>stx.sqrtm</code></td>
+<td><code>stx.linalg.sqrtm</code></td>
+</tr>
+<tr>
+<td><code>stx.tanhm</code></td>
+<td><code>stx.linalg.tanhm</code></td>
+</tr>
+</tbody>
+</table>
+<h3 id="methods-30"><a href="../../reference/methods/">Methods</a> (30)<a class="headerlink" href="#methods-30" title="Permanent link">&para;</a></h3>
+<table>
+<thead>
+<tr>
+<th>Through v0.5</th>
+<th>From v0.6</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>stx.ADI</code></td>
+<td><code>stx.methods.ADI</code></td>
+</tr>
+<tr>
+<td><code>stx.Arnoldi</code></td>
+<td><code>stx.methods.Arnoldi</code></td>
+</tr>
+<tr>
+<td><code>stx.ArnoldiFunction</code></td>
+<td><code>stx.methods.ArnoldiFunction</code></td>
+</tr>
+<tr>
+<td><code>stx.Auto</code></td>
+<td><code>stx.methods.Auto</code></td>
+</tr>
+<tr>
+<td><code>stx.BiCGSTAB</code></td>
+<td><code>stx.methods.BiCGSTAB</code></td>
+</tr>
+<tr>
+<td><code>stx.BlockCG</code></td>
+<td><code>stx.methods.BlockCG</code></td>
+</tr>
+<tr>
+<td><code>stx.BlockGMRES</code></td>
+<td><code>stx.methods.BlockGMRES</code></td>
+</tr>
+<tr>
+<td><code>stx.CG</code></td>
+<td><code>stx.methods.CG</code></td>
+</tr>
+<tr>
+<td><code>stx.Chebyshev</code></td>
+<td><code>stx.methods.Chebyshev</code></td>
+</tr>
+<tr>
+<td><code>stx.CirculantEmbedding</code></td>
+<td><code>stx.methods.CirculantEmbedding</code></td>
+</tr>
+<tr>
+<td><code>stx.FlexibleCG</code></td>
+<td><code>stx.methods.FlexibleCG</code></td>
+</tr>
+<tr>
+<td><code>stx.FlexibleGMRES</code></td>
+<td><code>stx.methods.FlexibleGMRES</code></td>
+</tr>
+<tr>
+<td><code>stx.GMRES</code></td>
+<td><code>stx.methods.GMRES</code></td>
+</tr>
+<tr>
+<td><code>stx.HagerHigham</code></td>
+<td><code>stx.methods.HagerHigham</code></td>
+</tr>
+<tr>
+<td><code>stx.Hutchinson</code></td>
+<td><code>stx.methods.Hutchinson</code></td>
+</tr>
+<tr>
+<td><code>stx.HutchPP</code></td>
+<td><code>stx.methods.HutchPP</code></td>
+</tr>
+<tr>
+<td><code>stx.IterativeRefinement</code></td>
+<td><code>stx.methods.IterativeRefinement</code></td>
+</tr>
+<tr>
+<td><code>stx.Lanczos</code></td>
+<td><code>stx.methods.Lanczos</code></td>
+</tr>
+<tr>
+<td><code>stx.LanczosFunction</code></td>
+<td><code>stx.methods.LanczosFunction</code></td>
+</tr>
+<tr>
+<td><code>stx.LOBPCG</code></td>
+<td><code>stx.methods.LOBPCG</code></td>
+</tr>
+<tr>
+<td><code>stx.LSMR</code></td>
+<td><code>stx.methods.LSMR</code></td>
+</tr>
+<tr>
+<td><code>stx.Method</code></td>
+<td><code>stx.methods.Method</code></td>
+</tr>
+<tr>
+<td><code>stx.MINRES</code></td>
+<td><code>stx.methods.MINRES</code></td>
+</tr>
+<tr>
+<td><code>stx.QRCholesky</code></td>
+<td><code>stx.methods.QRCholesky</code></td>
+</tr>
+<tr>
+<td><code>stx.RandomizedSVD</code></td>
+<td><code>stx.methods.RandomizedSVD</code></td>
+</tr>
+<tr>
+<td><code>stx.RationalKrylov</code></td>
+<td><code>stx.methods.RationalKrylov</code></td>
+</tr>
+<tr>
+<td><code>stx.SLQ</code></td>
+<td><code>stx.methods.SLQ</code></td>
+</tr>
+<tr>
+<td><code>stx.TaylorExp</code></td>
+<td><code>stx.methods.TaylorExp</code></td>
+</tr>
+<tr>
+<td><code>stx.XDiag</code></td>
+<td><code>stx.methods.XDiag</code></td>
+</tr>
+<tr>
+<td><code>stx.XTrace</code></td>
+<td><code>stx.methods.XTrace</code></td>
+</tr>
+</tbody>
+</table>
+<h3 id="properties-10"><a href="../../reference/properties/">Properties</a> (10)<a class="headerlink" href="#properties-10" title="Permanent link">&para;</a></h3>
+<table>
+<thead>
+<tr>
+<th>Through v0.5</th>
+<th>From v0.6</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>stx.diagonally_dominant</code></td>
+<td><code>stx.properties.diagonally_dominant</code></td>
+</tr>
+<tr>
+<td><code>stx.full_column_rank</code></td>
+<td><code>stx.properties.full_column_rank</code></td>
+</tr>
+<tr>
+<td><code>stx.full_row_rank</code></td>
+<td><code>stx.properties.full_row_rank</code></td>
+</tr>
+<tr>
+<td><code>stx.isometric</code></td>
+<td><code>stx.properties.isometric</code></td>
+</tr>
+<tr>
+<td><code>stx.normal</code></td>
+<td><code>stx.properties.normal</code></td>
+</tr>
+<tr>
+<td><code>stx.positive_diagonal</code></td>
+<td><code>stx.properties.positive_diagonal</code></td>
+</tr>
+<tr>
+<td><code>stx.Property</code></td>
+<td><code>stx.properties.Property</code></td>
+</tr>
+<tr>
+<td><code>stx.skew_hermitian</code></td>
+<td><code>stx.properties.skew_hermitian</code></td>
+</tr>
+<tr>
+<td><code>stx.symplectic</code></td>
+<td><code>stx.properties.symplectic</code></td>
+</tr>
+<tr>
+<td><code>stx.unitary</code></td>
+<td><code>stx.properties.unitary</code></td>
+</tr>
+</tbody>
+</table>
+<h3 id="structured-operators-16"><a href="../../reference/operators/">Structured operators</a> (16)<a class="headerlink" href="#structured-operators-16" title="Permanent link">&para;</a></h3>
+<table>
+<thead>
+<tr>
+<th>Through v0.5</th>
+<th>From v0.6</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>stx.cyclic_shift</code></td>
+<td><code>stx.structures.cyclic_shift</code></td>
+</tr>
+<tr>
+<td><code>stx.dct</code></td>
+<td><code>stx.structures.dct</code></td>
+</tr>
+<tr>
+<td><code>stx.dft</code></td>
+<td><code>stx.structures.dft</code></td>
+</tr>
+<tr>
+<td><code>stx.dst</code></td>
+<td><code>stx.structures.dst</code></td>
+</tr>
+<tr>
+<td><code>stx.finite_difference</code></td>
+<td><code>stx.structures.finite_difference</code></td>
+</tr>
+<tr>
+<td><code>stx.hankel</code></td>
+<td><code>stx.structures.hankel</code></td>
+</tr>
+<tr>
+<td><code>stx.identity_like</code></td>
+<td><code>stx.structures.identity_like</code></td>
+</tr>
+<tr>
+<td><code>stx.mapped_direct_sum</code></td>
+<td><code>stx.structures.mapped_direct_sum</code></td>
+</tr>
+<tr>
+<td><code>stx.multi_dot</code></td>
+<td><code>stx.structures.multi_dot</code></td>
+</tr>
+<tr>
+<td><code>stx.prefix_sum</code></td>
+<td><code>stx.structures.prefix_sum</code></td>
+</tr>
+<tr>
+<td><code>stx.reflective_tridiagonal</code></td>
+<td><code>stx.structures.reflective_tridiagonal</code></td>
+</tr>
+<tr>
+<td><code>stx.reversal</code></td>
+<td><code>stx.structures.reversal</code></td>
+</tr>
+<tr>
+<td><code>stx.symplectic_form</code></td>
+<td><code>stx.structures.symplectic_form</code></td>
+</tr>
+<tr>
+<td><code>stx.tridiagonal_toeplitz</code></td>
+<td><code>stx.structures.tridiagonal_toeplitz</code></td>
+</tr>
+<tr>
+<td><code>stx.wavelet</code></td>
+<td><code>stx.structures.wavelet</code></td>
+</tr>
+<tr>
+<td><code>stx.zero_padding</code></td>
+<td><code>stx.structures.zero_padding</code></td>
+</tr>
+</tbody>
+</table>
+<h3 id="planning-and-execution-7"><a href="../../reference/planning/">Planning and execution</a> (7)<a class="headerlink" href="#planning-and-execution-7" title="Permanent link">&para;</a></h3>
+<table>
+<thead>
+<tr>
+<th>Through v0.5</th>
+<th>From v0.6</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>stx.calibrate_hardware</code></td>
+<td><code>stx.api.calibrate_hardware</code></td>
+</tr>
+<tr>
+<td><code>stx.default_codecs</code></td>
+<td><code>stx.api.default_codecs</code></td>
+</tr>
+<tr>
+<td><code>stx.default_library</code></td>
+<td><code>stx.api.default_library</code></td>
+</tr>
+<tr>
+<td><code>stx.default_rules</code></td>
+<td><code>stx.api.default_rules</code></td>
+</tr>
+<tr>
+<td><code>stx.Query</code></td>
+<td><code>stx.api.Query</code></td>
+</tr>
+<tr>
+<td><code>stx.record_plans</code></td>
+<td><code>stx.api.record_plans</code></td>
+</tr>
+<tr>
+<td><code>stx.suggest_structure</code></td>
+<td><code>stx.api.suggest_structure</code></td>
+</tr>
+</tbody>
+</table>
+<h3 id="rules-3"><a href="../../reference/planning/">Rules</a> (3)<a class="headerlink" href="#rules-3" title="Permanent link">&para;</a></h3>
+<table>
+<thead>
+<tr>
+<th>Through v0.5</th>
+<th>From v0.6</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>stx.Library</code></td>
+<td><code>stx.rules.Library</code></td>
+</tr>
+<tr>
+<td><code>stx.Provider</code></td>
+<td><code>stx.rules.Provider</code></td>
+</tr>
+<tr>
+<td><code>stx.Rules</code></td>
+<td><code>stx.rules.Rules</code></td>
+</tr>
+</tbody>
+</table>
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+                
+              </article>
+            </div>
+          
+          
+  <script>var tabs=__md_get("__tabs");if(Array.isArray(tabs))e:for(var set of document.querySelectorAll(".tabbed-set")){var labels=set.querySelector(".tabbed-labels");for(var tab of tabs)for(var label of labels.getElementsByTagName("label"))if(label.innerText.trim()===tab){var input=document.getElementById(label.htmlFor);input.checked=!0;continue e}}</script>
+
+<script>var target=document.getElementById(location.hash.slice(1));target&&target.name&&(target.checked=target.name.startsWith("__tabbed_"))</script>
+        </div>
+        
+          <button type="button" class="md-top md-icon" data-md-component="top" hidden>
+  
+  <svg xmlns="http://www.w3.org/2000/svg" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="2" class="lucide lucide-circle-arrow-up" viewBox="0 0 24 24"><circle cx="12" cy="12" r="10"/><path d="m16 12-4-4-4 4M12 16V8"/></svg>
+  Back to top
+</button>
+        
+      </main>
+      
+        <footer class="md-footer">
+  
+    
+      
+      <nav class="md-footer__inner md-grid" aria-label="Footer" >
+        
+          
+          <a href="../extending/" class="md-footer__link md-footer__link--prev" aria-label="Previous: Extending Structax">
+            <div class="md-footer__button md-icon">
+              
+              <svg xmlns="http://www.w3.org/2000/svg" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="2" class="lucide lucide-arrow-left" viewBox="0 0 24 24"><path d="m12 19-7-7 7-7M19 12H5"/></svg>
+            </div>
+            <div class="md-footer__title">
+              <span class="md-footer__direction">
+                Previous
+              </span>
+              <div class="md-ellipsis">
+                Extending Structax
+              </div>
+            </div>
+          </a>
+        
+        
+          
+          <a href="../../concepts/how-it-works/" class="md-footer__link md-footer__link--next" aria-label="Next: How it works">
+            <div class="md-footer__title">
+              <span class="md-footer__direction">
+                Next
+              </span>
+              <div class="md-ellipsis">
+                How it works
+              </div>
+            </div>
+            <div class="md-footer__button md-icon">
+              
+              <svg xmlns="http://www.w3.org/2000/svg" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="2" class="lucide lucide-arrow-right" viewBox="0 0 24 24"><path d="M5 12h14M12 5l7 7-7 7"/></svg>
+            </div>
+          </a>
+        
+      </nav>
+    
+  
+  <div class="md-footer-meta md-typeset">
+    <div class="md-footer-meta__inner md-grid">
+      <div class="md-copyright">
+  
+  
+    Made with
+    <a href="https://zensical.org/" target="_blank" rel="noopener">
+      Zensical
+    </a>
+  
+</div>
+      
+    </div>
+  </div>
+</footer>
+      
+    </div>
+    <div class="md-dialog" data-md-component="dialog" role="status" aria-atomic="true">
+      <div class="md-dialog__inner md-typeset"></div>
+    </div>
+    
+    
+    
+      
+      
+      
+      
+        
+        
+      <script id="__config" type="application/json">{"annotate":null,"base":"../..","features":["content.code.annotate","content.code.copy","content.code.select","content.tabs.link","navigation.footer","navigation.indexes","navigation.instant","navigation.path","navigation.sections","navigation.tabs","navigation.top","navigation.tracking","search.highlight","toc.follow"],"redirect":null,"search":"../../assets/javascripts/workers/search.719e0d91.min.js","tags":null,"translations":{"clipboard.copied":"Copied to clipboard","clipboard.copy":"Copy to clipboard","clipboard.error":"Could not copy to clipboard","search.result.more.one":"1 more on this page","search.result.more.other":"# more on this page","search.result.none":"No matching documents","search.result.one":"1 matching document","search.result.other":"# matching documents","search.result.placeholder":"Type to start searching","search.result.term.missing":"Missing","select.version":"Select version"},"version":null}</script>
+    
+    
+      <script src="../../assets/javascripts/bundle.ef37db6d.min.js"></script>
+      
+      
+        <script src="../../javascripts/versions.js"></script>
+      
+        <script src="../../javascripts/katex.js"></script>
+      
+        <script src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.js"></script>
+      
+        <script src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/contrib/auto-render.min.js"></script>
+      
+    
+  </body>
+</html>

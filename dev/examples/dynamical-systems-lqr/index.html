@@ -314,6 +314,8 @@
       
         
       
+        
+      
     
     
     
@@ -1744,6 +1746,8 @@
       
         
       
+        
+      
     
     
     
@@ -2058,6 +2062,33 @@
 
                 
               
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../guide/migration/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Migrating to Structax v0.6.0
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
             </ul>
           </nav>
         
@@ -2336,6 +2367,10 @@
       
         
       
+        
+      
+        
+      
     
     
     
@@ -2422,6 +2457,60 @@
     
   
   Operators
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../reference/tensor_ops/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Tensor operations
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../reference/linalg/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Linear algebra
 
     
   </span>
@@ -3096,8 +3185,9 @@ computation, and each is checked against SciPy or against a finite difference.</
 <p>The notebook runs on a CPU. A GPU is optional: JAX runs the QZ and Schur steps on the
 CPU in any case, and the LQR rollout and weight tuning on the GPU when one is
 available.</p>
-<p>It uses <code>stx.generalized_eigenpairs</code>, <code>stx.generalized_schur</code>,
-<code>stx.principal_angles</code>, <code>stx.symplectic_form</code>, the <code>stx.symplectic</code> property,
+<p>It uses <code>stx.linalg.generalized_eigenpairs</code>, <code>stx.linalg.generalized_schur</code>,
+<code>stx.linalg.principal_angles</code>, <code>stx.structures.symplectic_form</code>,
+the <code>stx.properties.symplectic</code> property,
 <code>stx.riccati.solve_lyapunov_factor</code> and <code>stx.riccati.finite_horizon_lqr</code>
 (<a href="../../reference/riccati/">Riccati equations and control</a>,
 <a href="../../reference/queries/">Queries</a>, <a href="../../reference/properties/">Properties</a>).</p>
@@ -3125,7 +3215,7 @@ A = \begin{bmatrix} 0 &amp; I \\ -K &amp; -C \end{bmatrix},
 E = \begin{bmatrix} I &amp; 0 \\ 0 &amp; M \end{bmatrix}.
 \]</div>
 <p>The modes are the eigenpairs of the pencil <span class="arithmatex">\((A, E)\)</span>: <span class="arithmatex">\(\beta A v = \alpha E v\)</span> with
-<span class="arithmatex">\(\lambda = \alpha/\beta\)</span>. <code>stx.generalized_eigenpairs</code> returns the homogeneous pairs
+<span class="arithmatex">\(\lambda = \alpha/\beta\)</span>. <code>stx.linalg.generalized_eigenpairs</code> returns the homogeneous pairs
 <span class="arithmatex">\((\alpha, \beta)\)</span> and the right eigenvectors without inverting <span class="arithmatex">\(E\)</span>.</p>
 <div class="language-python highlight"><pre><span></span><code><a id="__codelineno-1-1" name="__codelineno-1-1" href="#__codelineno-1-1"></a><span class="n">n</span> <span class="o">=</span> <span class="mi">6</span>
 <a id="__codelineno-1-2" name="__codelineno-1-2" href="#__codelineno-1-2"></a><span class="n">masses</span> <span class="o">=</span> <span class="n">np</span><span class="o">.</span><span class="n">linspace</span><span class="p">(</span><span class="mf">1.0</span><span class="p">,</span> <span class="mf">2.0</span><span class="p">,</span> <span class="n">n</span><span class="p">)</span>
@@ -3153,7 +3243,7 @@ E = \begin{bmatrix} I &amp; 0 \\ 0 &amp; M \end{bmatrix}.
 <a id="__codelineno-1-24" name="__codelineno-1-24" href="#__codelineno-1-24"></a><span class="nd">@jax</span><span class="o">.</span><span class="n">jit</span>
 <a id="__codelineno-1-25" name="__codelineno-1-25" href="#__codelineno-1-25"></a><span class="nd">@stx</span><span class="o">.</span><span class="n">compute</span>
 <a id="__codelineno-1-26" name="__codelineno-1-26" href="#__codelineno-1-26"></a><span class="k">def</span><span class="w"> </span><span class="nf">modes</span><span class="p">(</span><span class="n">A</span><span class="p">,</span> <span class="n">E</span><span class="p">):</span>
-<a id="__codelineno-1-27" name="__codelineno-1-27" href="#__codelineno-1-27"></a>    <span class="k">return</span> <span class="n">stx</span><span class="o">.</span><span class="n">generalized_eigenpairs</span><span class="p">(</span><span class="n">stx</span><span class="o">.</span><span class="n">dense</span><span class="p">(</span><span class="n">A</span><span class="p">),</span> <span class="n">stx</span><span class="o">.</span><span class="n">dense</span><span class="p">(</span><span class="n">E</span><span class="p">))</span>
+<a id="__codelineno-1-27" name="__codelineno-1-27" href="#__codelineno-1-27"></a>    <span class="k">return</span> <span class="n">stx</span><span class="o">.</span><span class="n">linalg</span><span class="o">.</span><span class="n">generalized_eigenpairs</span><span class="p">(</span><span class="n">stx</span><span class="o">.</span><span class="n">dense</span><span class="p">(</span><span class="n">A</span><span class="p">),</span> <span class="n">stx</span><span class="o">.</span><span class="n">dense</span><span class="p">(</span><span class="n">E</span><span class="p">))</span>
 <a id="__codelineno-1-28" name="__codelineno-1-28" href="#__codelineno-1-28"></a>
 <a id="__codelineno-1-29" name="__codelineno-1-29" href="#__codelineno-1-29"></a>
 <a id="__codelineno-1-30" name="__codelineno-1-30" href="#__codelineno-1-30"></a><span class="n">alpha_beta</span><span class="p">,</span> <span class="n">V</span> <span class="o">=</span> <span class="p">(</span><span class="n">np</span><span class="o">.</span><span class="n">asarray</span><span class="p">(</span><span class="n">x</span><span class="p">)</span> <span class="k">for</span> <span class="n">x</span> <span class="ow">in</span> <span class="n">modes</span><span class="p">(</span><span class="n">A</span><span class="p">,</span> <span class="n">E</span><span class="p">))</span>
@@ -3182,7 +3272,8 @@ E = \begin{bmatrix} I &amp; 0 \\ 0 &amp; M \end{bmatrix}.
 <p>The eigenvalues come in conjugate pairs, one pair per mode; the listing keeps one of
 each. The dashpot on the third mass damps each mode by how much that mass moves in it;
 the third mode has a near node there and is the least damped.</p>
-<p>The eigenvalues are the diagonal ratios of a generalized Schur form. <code>stx.generalized_schur</code>
+<p>The eigenvalues are the diagonal ratios of a generalized Schur form.
+<code>stx.linalg.generalized_schur</code>
 returns the complex QZ decomposition <span class="arithmatex">\(A = QSZ^\mathsf{H}\)</span>, <span class="arithmatex">\(E = QTZ^\mathsf{H}\)</span> with
 <span class="arithmatex">\(S, T\)</span> upper triangular and <span class="arithmatex">\(Q, Z\)</span> unitary, and checks both reconstructions before it
 answers. Both pencil queries run through LAPACK on the CPU. The eigenvalues and
@@ -3191,7 +3282,7 @@ are not unique and have no derivative rules.</p>
 <div class="language-python highlight"><pre><span></span><code><a id="__codelineno-3-1" name="__codelineno-3-1" href="#__codelineno-3-1"></a><span class="nd">@jax</span><span class="o">.</span><span class="n">jit</span>
 <a id="__codelineno-3-2" name="__codelineno-3-2" href="#__codelineno-3-2"></a><span class="nd">@stx</span><span class="o">.</span><span class="n">compute</span>
 <a id="__codelineno-3-3" name="__codelineno-3-3" href="#__codelineno-3-3"></a><span class="k">def</span><span class="w"> </span><span class="nf">schur</span><span class="p">(</span><span class="n">A</span><span class="p">,</span> <span class="n">E</span><span class="p">):</span>
-<a id="__codelineno-3-4" name="__codelineno-3-4" href="#__codelineno-3-4"></a>    <span class="k">return</span> <span class="n">stx</span><span class="o">.</span><span class="n">generalized_schur</span><span class="p">(</span><span class="n">stx</span><span class="o">.</span><span class="n">dense</span><span class="p">(</span><span class="n">A</span><span class="p">),</span> <span class="n">stx</span><span class="o">.</span><span class="n">dense</span><span class="p">(</span><span class="n">E</span><span class="p">))</span>
+<a id="__codelineno-3-4" name="__codelineno-3-4" href="#__codelineno-3-4"></a>    <span class="k">return</span> <span class="n">stx</span><span class="o">.</span><span class="n">linalg</span><span class="o">.</span><span class="n">generalized_schur</span><span class="p">(</span><span class="n">stx</span><span class="o">.</span><span class="n">dense</span><span class="p">(</span><span class="n">A</span><span class="p">),</span> <span class="n">stx</span><span class="o">.</span><span class="n">dense</span><span class="p">(</span><span class="n">E</span><span class="p">))</span>
 <a id="__codelineno-3-5" name="__codelineno-3-5" href="#__codelineno-3-5"></a>
 <a id="__codelineno-3-6" name="__codelineno-3-6" href="#__codelineno-3-6"></a>
 <a id="__codelineno-3-7" name="__codelineno-3-7" href="#__codelineno-3-7"></a><span class="n">S</span><span class="p">,</span> <span class="n">T</span><span class="p">,</span> <span class="n">Q</span><span class="p">,</span> <span class="n">Z</span> <span class="o">=</span> <span class="p">(</span><span class="n">np</span><span class="o">.</span><span class="n">asarray</span><span class="p">(</span><span class="n">x</span><span class="p">)</span> <span class="k">for</span> <span class="n">x</span> <span class="ow">in</span> <span class="n">schur</span><span class="p">(</span><span class="n">A</span><span class="p">,</span> <span class="n">E</span><span class="p">))</span>
@@ -3230,7 +3321,7 @@ angle between them vanishes.</p>
 <a id="__codelineno-5-7" name="__codelineno-5-7" href="#__codelineno-5-7"></a><span class="o">*</span><span class="n">_</span><span class="p">,</span> <span class="n">ordered</span> <span class="o">=</span> <span class="n">scipy</span><span class="o">.</span><span class="n">linalg</span><span class="o">.</span><span class="n">ordqz</span><span class="p">(</span><span class="n">A</span><span class="p">,</span> <span class="n">E</span><span class="p">,</span> <span class="n">sort</span><span class="o">=</span><span class="k">lambda</span> <span class="n">a</span><span class="p">,</span> <span class="n">b</span><span class="p">:</span> <span class="n">np</span><span class="o">.</span><span class="n">abs</span><span class="p">(</span><span class="n">a</span><span class="p">)</span> <span class="o">&lt;</span> <span class="n">threshold</span> <span class="o">*</span> <span class="n">np</span><span class="o">.</span><span class="n">abs</span><span class="p">(</span><span class="n">b</span><span class="p">))</span>
 <a id="__codelineno-5-8" name="__codelineno-5-8" href="#__codelineno-5-8"></a><span class="n">frame</span> <span class="o">=</span> <span class="n">slow_frame</span><span class="p">(</span><span class="n">lam</span><span class="p">,</span> <span class="n">V</span><span class="p">)</span>
 <a id="__codelineno-5-9" name="__codelineno-5-9" href="#__codelineno-5-9"></a>
-<a id="__codelineno-5-10" name="__codelineno-5-10" href="#__codelineno-5-10"></a><span class="n">principal_angles</span> <span class="o">=</span> <span class="n">jax</span><span class="o">.</span><span class="n">jit</span><span class="p">(</span><span class="n">stx</span><span class="o">.</span><span class="n">compute</span><span class="p">(</span><span class="n">stx</span><span class="o">.</span><span class="n">principal_angles</span><span class="p">))</span>
+<a id="__codelineno-5-10" name="__codelineno-5-10" href="#__codelineno-5-10"></a><span class="n">principal_angles</span> <span class="o">=</span> <span class="n">jax</span><span class="o">.</span><span class="n">jit</span><span class="p">(</span><span class="n">stx</span><span class="o">.</span><span class="n">compute</span><span class="p">(</span><span class="n">stx</span><span class="o">.</span><span class="n">linalg</span><span class="o">.</span><span class="n">principal_angles</span><span class="p">))</span>
 <a id="__codelineno-5-11" name="__codelineno-5-11" href="#__codelineno-5-11"></a><span class="n">angles</span> <span class="o">=</span> <span class="n">principal_angles</span><span class="p">(</span><span class="n">frame</span><span class="p">,</span> <span class="n">ordered</span><span class="p">[:,</span> <span class="p">:</span><span class="mi">4</span><span class="p">])</span>
 <a id="__codelineno-5-12" name="__codelineno-5-12" href="#__codelineno-5-12"></a><span class="nb">print</span><span class="p">(</span><span class="s2">"angles to the ordqz basis &lt; 1e-10:"</span><span class="p">,</span> <span class="nb">bool</span><span class="p">(</span><span class="n">np</span><span class="o">.</span><span class="n">max</span><span class="p">(</span><span class="n">angles</span><span class="p">)</span> <span class="o">&lt;</span> <span class="mf">1e-10</span><span class="p">))</span>
 </code></pre></div>
@@ -3262,14 +3353,14 @@ several degrees.</p>
 In <span class="arithmatex">\(z = (q, p)\)</span> the motion is Hamiltonian, <span class="arithmatex">\(\dot z = J \nabla H = J H_z z\)</span>, with
 <span class="arithmatex">\(H_z = \operatorname{diag}(K, M^{-1})\)</span> and the canonical form
 <span class="arithmatex">\(J = \left[\begin{smallmatrix} 0 &amp; I \\ -I &amp; 0 \end{smallmatrix}\right]\)</span> from
-<code>stx.symplectic_form</code>. A matrix <span class="arithmatex">\(\Phi\)</span> is symplectic when <span class="arithmatex">\(\Phi^\top J \Phi = J\)</span>; it
+<code>stx.structures.symplectic_form</code>. A matrix <span class="arithmatex">\(\Phi\)</span> is symplectic when <span class="arithmatex">\(\Phi^\top J \Phi = J\)</span>; it
 then has determinant one and preserves phase-space volume.</p>
 <p>The exact flow <span class="arithmatex">\(\Phi_t = e^{tJH_z}\)</span> is symplectic. Structax answers
 <span class="arithmatex">\(\log\lvert\det \Phi_t\rvert\)</span> without forming <span class="arithmatex">\(\Phi_t\)</span>: it reduces
 <span class="arithmatex">\(\log\lvert\det e^{X}\rvert\)</span> to <span class="arithmatex">\(\operatorname{Re} \operatorname{tr} X\)</span>, and
 <span class="arithmatex">\(\operatorname{tr}(JH_z) = 0\)</span> for symmetric <span class="arithmatex">\(H_z\)</span>. SciPy's <code>expm</code> forms <span class="arithmatex">\(\Phi_t\)</span>
 independently to confirm the defining identity.</p>
-<div class="language-python highlight"><pre><span></span><code><a id="__codelineno-9-1" name="__codelineno-9-1" href="#__codelineno-9-1"></a><span class="n">J</span> <span class="o">=</span> <span class="n">stx</span><span class="o">.</span><span class="n">symplectic_form</span><span class="p">(</span><span class="n">n</span><span class="p">)</span>
+<div class="language-python highlight"><pre><span></span><code><a id="__codelineno-9-1" name="__codelineno-9-1" href="#__codelineno-9-1"></a><span class="n">J</span> <span class="o">=</span> <span class="n">stx</span><span class="o">.</span><span class="n">structures</span><span class="o">.</span><span class="n">symplectic_form</span><span class="p">(</span><span class="n">n</span><span class="p">)</span>
 <a id="__codelineno-9-2" name="__codelineno-9-2" href="#__codelineno-9-2"></a><span class="n">H</span> <span class="o">=</span> <span class="n">scipy</span><span class="o">.</span><span class="n">linalg</span><span class="o">.</span><span class="n">block_diag</span><span class="p">(</span><span class="n">K</span><span class="p">,</span> <span class="n">np</span><span class="o">.</span><span class="n">diag</span><span class="p">(</span><span class="mi">1</span> <span class="o">/</span> <span class="n">masses</span><span class="p">))</span>
 <a id="__codelineno-9-3" name="__codelineno-9-3" href="#__codelineno-9-3"></a><span class="n">flow</span> <span class="o">=</span> <span class="n">stx</span><span class="o">.</span><span class="n">expm</span><span class="p">(</span><span class="mf">0.5</span> <span class="o">*</span> <span class="p">(</span><span class="n">J</span> <span class="o">@</span> <span class="n">stx</span><span class="o">.</span><span class="n">dense</span><span class="p">(</span><span class="n">jnp</span><span class="o">.</span><span class="n">asarray</span><span class="p">(</span><span class="n">H</span><span class="p">),</span> <span class="n">stx</span><span class="o">.</span><span class="n">hermitian</span><span class="p">)))</span>
 <a id="__codelineno-9-4" name="__codelineno-9-4" href="#__codelineno-9-4"></a><span class="nb">print</span><span class="p">(</span><span class="s2">"log|det Φ| ="</span><span class="p">,</span> <span class="nb">float</span><span class="p">(</span><span class="n">stx</span><span class="o">.</span><span class="n">compute</span><span class="p">(</span><span class="n">stx</span><span class="o">.</span><span class="n">logabsdet</span><span class="p">(</span><span class="n">flow</span><span class="p">))))</span>
@@ -3283,7 +3374,7 @@ independently to confirm the defining identity.</p>
 </code></pre></div>
 <p>A symplectic integrator inherits the structure step by step. The Störmer–Verlet step
 of length <span class="arithmatex">\(h\)</span> is a half kick, a drift and a half kick, each a shear with a symmetric
-block and so each symplectic. Promise <code>stx.symplectic</code> on the three factors: their
+block and so each symplectic. Promise <code>stx.properties.symplectic</code> on the three factors: their
 product is symplectic by a rule of Structax, and <code>logabsdet</code> of a symplectic operator
 is exactly zero, with no factorization. Structax verifies each promise on the stored
 entries when the query runs.</p>
@@ -3291,7 +3382,7 @@ entries when the query runs.</p>
 <a id="__codelineno-11-2" name="__codelineno-11-2" href="#__codelineno-11-2"></a><span class="n">eye</span><span class="p">,</span> <span class="n">zero</span> <span class="o">=</span> <span class="n">np</span><span class="o">.</span><span class="n">eye</span><span class="p">(</span><span class="n">n</span><span class="p">),</span> <span class="n">np</span><span class="o">.</span><span class="n">zeros</span><span class="p">((</span><span class="n">n</span><span class="p">,</span> <span class="n">n</span><span class="p">))</span>
 <a id="__codelineno-11-3" name="__codelineno-11-3" href="#__codelineno-11-3"></a><span class="n">kick</span> <span class="o">=</span> <span class="n">np</span><span class="o">.</span><span class="n">block</span><span class="p">([[</span><span class="n">eye</span><span class="p">,</span> <span class="n">zero</span><span class="p">],</span> <span class="p">[</span><span class="o">-</span><span class="mf">0.5</span> <span class="o">*</span> <span class="n">h</span> <span class="o">*</span> <span class="n">K</span><span class="p">,</span> <span class="n">eye</span><span class="p">]])</span>
 <a id="__codelineno-11-4" name="__codelineno-11-4" href="#__codelineno-11-4"></a><span class="n">drift</span> <span class="o">=</span> <span class="n">np</span><span class="o">.</span><span class="n">block</span><span class="p">([[</span><span class="n">eye</span><span class="p">,</span> <span class="n">h</span> <span class="o">*</span> <span class="n">np</span><span class="o">.</span><span class="n">diag</span><span class="p">(</span><span class="mi">1</span> <span class="o">/</span> <span class="n">masses</span><span class="p">)],</span> <span class="p">[</span><span class="n">zero</span><span class="p">,</span> <span class="n">eye</span><span class="p">]])</span>
-<a id="__codelineno-11-5" name="__codelineno-11-5" href="#__codelineno-11-5"></a><span class="n">k_</span><span class="p">,</span> <span class="n">d_</span> <span class="o">=</span> <span class="p">(</span><span class="n">stx</span><span class="o">.</span><span class="n">dense</span><span class="p">(</span><span class="n">jnp</span><span class="o">.</span><span class="n">asarray</span><span class="p">(</span><span class="n">x</span><span class="p">),</span> <span class="n">stx</span><span class="o">.</span><span class="n">symplectic</span><span class="p">)</span> <span class="k">for</span> <span class="n">x</span> <span class="ow">in</span> <span class="p">(</span><span class="n">kick</span><span class="p">,</span> <span class="n">drift</span><span class="p">))</span>
+<a id="__codelineno-11-5" name="__codelineno-11-5" href="#__codelineno-11-5"></a><span class="n">k_</span><span class="p">,</span> <span class="n">d_</span> <span class="o">=</span> <span class="p">(</span><span class="n">stx</span><span class="o">.</span><span class="n">dense</span><span class="p">(</span><span class="n">jnp</span><span class="o">.</span><span class="n">asarray</span><span class="p">(</span><span class="n">x</span><span class="p">),</span> <span class="n">stx</span><span class="o">.</span><span class="n">properties</span><span class="o">.</span><span class="n">symplectic</span><span class="p">)</span> <span class="k">for</span> <span class="n">x</span> <span class="ow">in</span> <span class="p">(</span><span class="n">kick</span><span class="p">,</span> <span class="n">drift</span><span class="p">))</span>
 <a id="__codelineno-11-6" name="__codelineno-11-6" href="#__codelineno-11-6"></a><span class="n">verlet</span> <span class="o">=</span> <span class="n">k_</span> <span class="o">@</span> <span class="n">d_</span> <span class="o">@</span> <span class="n">k_</span>
 <a id="__codelineno-11-7" name="__codelineno-11-7" href="#__codelineno-11-7"></a>
 <a id="__codelineno-11-8" name="__codelineno-11-8" href="#__codelineno-11-8"></a><span class="n">query</span> <span class="o">=</span> <span class="n">stx</span><span class="o">.</span><span class="n">logabsdet</span><span class="p">(</span><span class="n">verlet</span><span class="p">)</span>
@@ -3315,7 +3406,7 @@ promise that the entries do not keep is reported: perturb one entry of the kick 
 <a id="__codelineno-13-4" name="__codelineno-13-4" href="#__codelineno-13-4"></a><span class="n">broken</span> <span class="o">=</span> <span class="n">kick</span><span class="o">.</span><span class="n">copy</span><span class="p">()</span>
 <a id="__codelineno-13-5" name="__codelineno-13-5" href="#__codelineno-13-5"></a><span class="n">broken</span><span class="p">[</span><span class="mi">0</span><span class="p">,</span> <span class="mi">0</span><span class="p">]</span> <span class="o">+=</span> <span class="mf">1e-3</span>
 <a id="__codelineno-13-6" name="__codelineno-13-6" href="#__codelineno-13-6"></a><span class="c1"># The status is the answer here, so ask for the checked result rather than the value.</span>
-<a id="__codelineno-13-7" name="__codelineno-13-7" href="#__codelineno-13-7"></a><span class="n">answer</span> <span class="o">=</span> <span class="n">stx</span><span class="o">.</span><span class="n">results</span><span class="p">(</span><span class="n">stx</span><span class="o">.</span><span class="n">logabsdet</span><span class="p">(</span><span class="n">stx</span><span class="o">.</span><span class="n">dense</span><span class="p">(</span><span class="n">jnp</span><span class="o">.</span><span class="n">asarray</span><span class="p">(</span><span class="n">broken</span><span class="p">),</span> <span class="n">stx</span><span class="o">.</span><span class="n">symplectic</span><span class="p">)))</span>
+<a id="__codelineno-13-7" name="__codelineno-13-7" href="#__codelineno-13-7"></a><span class="n">answer</span> <span class="o">=</span> <span class="n">stx</span><span class="o">.</span><span class="n">results</span><span class="p">(</span><span class="n">stx</span><span class="o">.</span><span class="n">logabsdet</span><span class="p">(</span><span class="n">stx</span><span class="o">.</span><span class="n">dense</span><span class="p">(</span><span class="n">jnp</span><span class="o">.</span><span class="n">asarray</span><span class="p">(</span><span class="n">broken</span><span class="p">),</span> <span class="n">stx</span><span class="o">.</span><span class="n">properties</span><span class="o">.</span><span class="n">symplectic</span><span class="p">)))</span>
 <a id="__codelineno-13-8" name="__codelineno-13-8" href="#__codelineno-13-8"></a><span class="nb">print</span><span class="p">(</span><span class="s2">"broken promise:"</span><span class="p">,</span> <span class="n">answer</span><span class="o">.</span><span class="n">status_name</span><span class="p">)</span>
 </code></pre></div>
 <div class="language-text highlight"><pre><span></span><code><a id="__codelineno-14-1" name="__codelineno-14-1" href="#__codelineno-14-1"></a>explicit Euler: log|det| &gt; 0: True
@@ -3344,7 +3435,7 @@ A_s^\top Q_o + Q_o A_s + cc^\top = 0 .
 \]</div>
 <p><code>stx.riccati.solve_lyapunov_factor</code> returns a factor <span class="arithmatex">\(L\)</span> with <span class="arithmatex">\(P = LL^\top\)</span> without
 forming <span class="arithmatex">\(P\)</span>. For a stored dense <span class="arithmatex">\(A_s\)</span> it uses a Schur-based square-root (Hammarling)
-solve; <code>method=stx.ADI()</code> selects low-rank ADI instead, which pays off for large
+solve; <code>method=stx.methods.ADI()</code> selects low-rank ADI instead, which pays off for large
 structured operators whose Gramians have rapidly decaying spectra. The Hankel singular
 values, the singular values of <span class="arithmatex">\(L_o^\top L_c\)</span>, measure how strongly each direction of
 a balanced realization couples input to output; balanced truncation keeps the largest.</p>

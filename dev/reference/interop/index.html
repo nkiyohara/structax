@@ -310,6 +310,8 @@
       
         
       
+        
+      
     
     
     
@@ -1607,6 +1609,8 @@
       
         
       
+        
+      
     
     
     
@@ -1921,6 +1925,33 @@
 
                 
               
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../guide/migration/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Migrating to Structax v0.6.0
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
             </ul>
           </nav>
         
@@ -2204,6 +2235,10 @@
       
         
       
+        
+      
+        
+      
     
     
     
@@ -2293,6 +2328,60 @@
     
   
   Operators
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../tensor_ops/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Tensor operations
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../linalg/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Linear algebra
 
     
   </span>
@@ -7656,7 +7745,7 @@ As in <code>space</code>, <code>resource_copies</code> supplies independent repl
 
   
       dataclass
-   (structax.properties.Property)" href="../properties/#structax.Property">Property</a></span><span class="p">,</span>
+   (structax.properties.Property)" href="../properties/#structax.properties.Property">Property</a></span><span class="p">,</span>
 <a id="__codelineno-0-4" name="__codelineno-0-4" href="#__codelineno-0-4"></a>    <span class="n">static_pattern</span><span class="p">:</span> <span class="n"><span title="bool">bool</span></span> <span class="o">=</span> <span class="kc">False</span><span class="p">,</span>
 <a id="__codelineno-0-5" name="__codelineno-0-5" href="#__codelineno-0-5"></a><span class="p">)</span> <span class="o">-&gt;</span> <span class="n"><a class="autorefs autorefs-internal" title="            Operator
 
@@ -7737,7 +7826,7 @@ JAX-traceable nor differentiable; explicit converters can copy their outputs to 
 
   
       dataclass
-   (structax.properties.Property)" href="../properties/#structax.Property">Property</a></span><span class="p">,</span>
+   (structax.properties.Property)" href="../properties/#structax.properties.Property">Property</a></span><span class="p">,</span>
 <a id="__codelineno-0-4" name="__codelineno-0-4" href="#__codelineno-0-4"></a>    <span class="n">asarray</span><span class="p">:</span> <span class="n"><span title="collections.abc.Callable">Callable</span></span> <span class="o">|</span> <span class="kc">None</span> <span class="o">=</span> <span class="kc">None</span><span class="p">,</span>
 <a id="__codelineno-0-5" name="__codelineno-0-5" href="#__codelineno-0-5"></a>    <span class="n">static_pattern</span><span class="p">:</span> <span class="n"><span title="bool">bool</span></span> <span class="o">=</span> <span class="kc">False</span><span class="p">,</span>
 <a id="__codelineno-0-6" name="__codelineno-0-6" href="#__codelineno-0-6"></a><span class="p">)</span> <span class="o">-&gt;</span> <span class="n"><a class="autorefs autorefs-internal" title="            Operator
@@ -7808,7 +7897,7 @@ detached and copied to the CPU. <code>format</code> is "coo", "csr" or "csc".</p
 
   
       dataclass
-   (structax.properties.Property)" href="../properties/#structax.Property">Property</a></span><span class="p">,</span>
+   (structax.properties.Property)" href="../properties/#structax.properties.Property">Property</a></span><span class="p">,</span>
 <a id="__codelineno-0-4" name="__codelineno-0-4" href="#__codelineno-0-4"></a>    <span class="n">asarray</span><span class="p">:</span> <span class="n"><span title="collections.abc.Callable">Callable</span></span> <span class="o">|</span> <span class="kc">None</span> <span class="o">=</span> <span class="kc">None</span><span class="p">,</span>
 <a id="__codelineno-0-5" name="__codelineno-0-5" href="#__codelineno-0-5"></a><span class="p">)</span> <span class="o">-&gt;</span> <span class="n"><span title="structax.operators.Linear">Linear</span></span>
 </code></pre></div>
@@ -8628,12 +8717,12 @@ established and is computed again each time. A failed column has no bound, and a
 
   
       dataclass
-   (structax.queries.Query)" href="../queries/#structax.Query">Query</a></span> <span class="o">|</span> <span class="n"><span title="tuple">tuple</span></span><span class="p">[</span><span class="n"><a class="autorefs autorefs-internal" title="            Query
+   (structax.queries.Query)" href="../queries/#structax.api.Query">Query</a></span> <span class="o">|</span> <span class="n"><span title="tuple">tuple</span></span><span class="p">[</span><span class="n"><a class="autorefs autorefs-internal" title="            Query
 
 
   
       dataclass
-   (structax.queries.Query)" href="../queries/#structax.Query">Query</a></span><span class="p">,</span> <span class="o">...</span><span class="p">])</span> <span class="o">-&gt;</span> <span class="n"><a class="autorefs autorefs-internal" title="            VerifiedRun
+   (structax.queries.Query)" href="../queries/#structax.api.Query">Query</a></span><span class="p">,</span> <span class="o">...</span><span class="p">])</span> <span class="o">-&gt;</span> <span class="n"><a class="autorefs autorefs-internal" title="            VerifiedRun
 
 
   
@@ -8664,7 +8753,7 @@ established and is computed again each time. A failed column has no bound, and a
 
   
       dataclass
-   (structax.queries.Query)" href="../queries/#structax.Query">Query</a></span><span class="p">)</span> <span class="o">-&gt;</span> <span class="n"><a class="autorefs autorefs-internal" title="            Result
+   (structax.queries.Query)" href="../queries/#structax.api.Query">Query</a></span><span class="p">)</span> <span class="o">-&gt;</span> <span class="n"><a class="autorefs autorefs-internal" title="            Result
 
 
   
@@ -8676,7 +8765,7 @@ established and is computed again each time. A failed column has no bound, and a
 
   
       dataclass
-   (structax.queries.Query)" href="../queries/#structax.Query">Query</a></span><span class="p">,</span> <span class="o">...</span><span class="p">],</span>
+   (structax.queries.Query)" href="../queries/#structax.api.Query">Query</a></span><span class="p">,</span> <span class="o">...</span><span class="p">],</span>
 <a id="__codelineno-0-3" name="__codelineno-0-3" href="#__codelineno-0-3"></a><span class="p">)</span> <span class="o">-&gt;</span> <span class="n"><span title="tuple">tuple</span></span><span class="p">[</span><span class="n"><a class="autorefs autorefs-internal" title="            Result
 
 
@@ -8690,12 +8779,12 @@ established and is computed again each time. A failed column has no bound, and a
 
   
       dataclass
-   (structax.queries.Query)" href="../queries/#structax.Query">Query</a></span> <span class="o">|</span> <span class="n"><span title="tuple">tuple</span></span><span class="p">[</span><span class="n"><a class="autorefs autorefs-internal" title="            Query
+   (structax.queries.Query)" href="../queries/#structax.api.Query">Query</a></span> <span class="o">|</span> <span class="n"><span title="tuple">tuple</span></span><span class="p">[</span><span class="n"><a class="autorefs autorefs-internal" title="            Query
 
 
   
       dataclass
-   (structax.queries.Query)" href="../queries/#structax.Query">Query</a></span><span class="p">,</span> <span class="o">...</span><span class="p">],</span>
+   (structax.queries.Query)" href="../queries/#structax.api.Query">Query</a></span><span class="p">,</span> <span class="o">...</span><span class="p">],</span>
 <a id="__codelineno-0-3" name="__codelineno-0-3" href="#__codelineno-0-3"></a><span class="p">)</span> <span class="o">-&gt;</span> <span class="n"><a class="autorefs autorefs-internal" title="            Result
 
 
@@ -10264,12 +10353,12 @@ Different fields can denote equal numbers.</p>
 
   
       dataclass
-   (structax.queries.Query)" href="../queries/#structax.Query">Query</a></span> <span class="o">|</span> <span class="n"><span title="tuple">tuple</span></span><span class="p">[</span><span class="n"><a class="autorefs autorefs-internal" title="            Query
+   (structax.queries.Query)" href="../queries/#structax.api.Query">Query</a></span> <span class="o">|</span> <span class="n"><span title="tuple">tuple</span></span><span class="p">[</span><span class="n"><a class="autorefs autorefs-internal" title="            Query
 
 
   
       dataclass
-   (structax.queries.Query)" href="../queries/#structax.Query">Query</a></span><span class="p">,</span> <span class="o">...</span><span class="p">],</span>
+   (structax.queries.Query)" href="../queries/#structax.api.Query">Query</a></span><span class="p">,</span> <span class="o">...</span><span class="p">],</span>
 <a id="__codelineno-0-3" name="__codelineno-0-3" href="#__codelineno-0-3"></a>    <span class="o">/</span><span class="p">,</span>
 <a id="__codelineno-0-4" name="__codelineno-0-4" href="#__codelineno-0-4"></a>    <span class="o">*</span><span class="p">,</span>
 <a id="__codelineno-0-5" name="__codelineno-0-5" href="#__codelineno-0-5"></a>    <span class="n">lean_root</span><span class="p">:</span> <span class="n"><span title="str">str</span></span> <span class="o">|</span> <span class="n"><span title="pathlib.Path">Path</span></span><span class="p">,</span>
@@ -10297,13 +10386,13 @@ Different fields can denote equal numbers.</p>
 
   
       dataclass
-   (structax.rules.Rules)" href="../planning/#structax.Rules">Rules</a></span> <span class="o">|</span> <span class="kc">None</span> <span class="o">=</span> <span class="kc">None</span><span class="p">,</span>
+   (structax.rules.Rules)" href="../planning/#structax.rules.Rules">Rules</a></span> <span class="o">|</span> <span class="kc">None</span> <span class="o">=</span> <span class="kc">None</span><span class="p">,</span>
 <a id="__codelineno-0-16" name="__codelineno-0-16" href="#__codelineno-0-16"></a>    <span class="n">library</span><span class="p">:</span> <span class="n"><a class="autorefs autorefs-internal" title="            Library
 
 
   
       dataclass
-   (structax.api.Library)" href="../planning/#structax.Library">Library</a></span> <span class="o">|</span> <span class="kc">None</span> <span class="o">=</span> <span class="kc">None</span><span class="p">,</span>
+   (structax.api.Library)" href="../planning/#structax.rules.Library">Library</a></span> <span class="o">|</span> <span class="kc">None</span> <span class="o">=</span> <span class="kc">None</span><span class="p">,</span>
 <a id="__codelineno-0-17" name="__codelineno-0-17" href="#__codelineno-0-17"></a>    <span class="n">max_attempts</span><span class="p">:</span> <span class="n"><span title="int">int</span></span> <span class="o">=</span> <span class="mi">16</span><span class="p">,</span>
 <a id="__codelineno-0-18" name="__codelineno-0-18" href="#__codelineno-0-18"></a>    <span class="n">timeout</span><span class="p">:</span> <span class="n"><span title="float">float</span></span> <span class="o">=</span> <span class="mi">120</span><span class="p">,</span>
 <a id="__codelineno-0-19" name="__codelineno-0-19" href="#__codelineno-0-19"></a>    <span class="n">attempt_timeout</span><span class="p">:</span> <span class="n"><span title="float">float</span></span> <span class="o">|</span> <span class="kc">None</span> <span class="o">=</span> <span class="kc">None</span><span class="p">,</span>
@@ -11925,7 +12014,7 @@ are tracked separately in <code>Proof.validations</code> and <code>Proof.unvalid
 
   
       dataclass
-   (structax.methods.Method)" href="../methods/#structax.Method">Method</a></span><span class="p">],</span> <span class="o">...</span><span class="p">],</span>
+   (structax.methods.Method)" href="../methods/#structax.methods.Method">Method</a></span><span class="p">],</span> <span class="o">...</span><span class="p">],</span>
 <a id="__codelineno-0-4" name="__codelineno-0-4" href="#__codelineno-0-4"></a>    <span class="n">supporting_theorem</span><span class="p">:</span> <span class="n"><span title="str">str</span></span> <span class="o">|</span> <span class="kc">None</span><span class="p">,</span>
 <a id="__codelineno-0-5" name="__codelineno-0-5" href="#__codelineno-0-5"></a><span class="p">)</span>
 </code></pre></div>

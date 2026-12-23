@@ -314,6 +314,8 @@
       
         
       
+        
+      
     
     
     
@@ -1611,6 +1613,8 @@
       
         
       
+        
+      
     
     
     
@@ -2158,6 +2162,33 @@
 
                 
               
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../migration/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Migrating to Structax v0.6.0
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
             </ul>
           </nav>
         
@@ -2436,6 +2467,10 @@
       
         
       
+        
+      
+        
+      
     
     
     
@@ -2522,6 +2557,60 @@
     
   
   Operators
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../reference/tensor_ops/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Tensor operations
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../reference/linalg/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Linear algebra
 
     
   </span>
@@ -3238,6 +3327,8 @@
       
         
       
+        
+      
     
     
     
@@ -3539,7 +3630,7 @@ outputs keep their runtime failure checks. Derivatives of a NaN answer are NaN.<
 <a id="__codelineno-4-13" name="__codelineno-4-13" href="#__codelineno-4-13"></a>
 <a id="__codelineno-4-14" name="__codelineno-4-14" href="#__codelineno-4-14"></a><span class="n">H</span> <span class="o">=</span> <span class="n">stx</span><span class="o">.</span><span class="n">dense</span><span class="p">(</span><span class="n">jnp</span><span class="o">.</span><span class="n">array</span><span class="p">([[</span><span class="mf">2.0</span><span class="p">,</span> <span class="mf">0.0</span><span class="p">],</span> <span class="p">[</span><span class="mf">0.0</span><span class="p">,</span> <span class="o">-</span><span class="mf">1.0</span><span class="p">]]),</span> <span class="n">stx</span><span class="o">.</span><span class="n">hermitian</span><span class="p">)</span>
 <a id="__codelineno-4-15" name="__codelineno-4-15" href="#__codelineno-4-15"></a><span class="k">try</span><span class="p">:</span>
-<a id="__codelineno-4-16" name="__codelineno-4-16" href="#__codelineno-4-16"></a>    <span class="n">stx</span><span class="o">.</span><span class="n">compute</span><span class="p">(</span><span class="n">stx</span><span class="o">.</span><span class="n">inertia</span><span class="p">(</span><span class="n">H</span><span class="p">),</span> <span class="n">errors</span><span class="o">=</span><span class="s2">"nan"</span><span class="p">)</span>
+<a id="__codelineno-4-16" name="__codelineno-4-16" href="#__codelineno-4-16"></a>    <span class="n">stx</span><span class="o">.</span><span class="n">compute</span><span class="p">(</span><span class="n">stx</span><span class="o">.</span><span class="n">linalg</span><span class="o">.</span><span class="n">inertia</span><span class="p">(</span><span class="n">H</span><span class="p">),</span> <span class="n">errors</span><span class="o">=</span><span class="s2">"nan"</span><span class="p">)</span>
 <a id="__codelineno-4-17" name="__codelineno-4-17" href="#__codelineno-4-17"></a><span class="k">except</span> <span class="ne">ValueError</span> <span class="k">as</span> <span class="n">error</span><span class="p">:</span>
 <a id="__codelineno-4-18" name="__codelineno-4-18" href="#__codelineno-4-18"></a>    <span class="nb">print</span><span class="p">(</span><span class="n">error</span><span class="p">)</span>
 </code></pre></div>
@@ -3551,7 +3642,7 @@ outputs keep their runtime failure checks. Derivatives of a NaN answer are NaN.<
 the checks. The residual and backward error describe that trial vector
 against the original matrix. The zero still makes the solve <code>UNRESOLVED</code>,
 so the returned value is NaN even if the residual happens to be zero.</p>
-<p><code>stx.inertia</code> counts eigenvalues, so its answer is integral. An explicit
+<p><code>stx.linalg.inertia</code> counts eigenvalues, so its answer is integral. An explicit
 <code>errors="nan"</code> on it is refused before anything runs, since an integer cannot be NaN.</p>
 <h2 id="inside-jit-vmap-and-grad">Inside <code>jit</code>, <code>vmap</code> and <code>grad</code><a class="headerlink" href="#inside-jit-vmap-and-grad" title="Permanent link">&para;</a></h2>
 <p>Inside <code>jax.jit</code> a status is an array. Return it from the compiled function, or decide
@@ -3621,7 +3712,7 @@ conjugate gradients on a 20 × 20 system does not reach the default tolerance.</
 <a id="__codelineno-12-9" name="__codelineno-12-9" href="#__codelineno-12-9"></a><span class="n">a</span> <span class="o">=</span> <span class="n">rng</span><span class="o">.</span><span class="n">standard_normal</span><span class="p">((</span><span class="mi">20</span><span class="p">,</span> <span class="mi">20</span><span class="p">))</span>
 <a id="__codelineno-12-10" name="__codelineno-12-10" href="#__codelineno-12-10"></a><span class="n">A</span> <span class="o">=</span> <span class="n">stx</span><span class="o">.</span><span class="n">dense</span><span class="p">(</span><span class="n">jnp</span><span class="o">.</span><span class="n">asarray</span><span class="p">(</span><span class="n">a</span> <span class="o">@</span> <span class="n">a</span><span class="o">.</span><span class="n">T</span> <span class="o">+</span> <span class="n">np</span><span class="o">.</span><span class="n">eye</span><span class="p">(</span><span class="mi">20</span><span class="p">)),</span> <span class="n">stx</span><span class="o">.</span><span class="n">positive_definite</span><span class="p">)</span>
 <a id="__codelineno-12-11" name="__codelineno-12-11" href="#__codelineno-12-11"></a>
-<a id="__codelineno-12-12" name="__codelineno-12-12" href="#__codelineno-12-12"></a><span class="n">x</span> <span class="o">=</span> <span class="n">stx</span><span class="o">.</span><span class="n">results</span><span class="p">(</span><span class="n">stx</span><span class="o">.</span><span class="n">solve</span><span class="p">(</span><span class="n">A</span><span class="p">,</span> <span class="n">jnp</span><span class="o">.</span><span class="n">ones</span><span class="p">(</span><span class="mi">20</span><span class="p">),</span> <span class="n">method</span><span class="o">=</span><span class="n">stx</span><span class="o">.</span><span class="n">CG</span><span class="p">(</span><span class="n">max_iterations</span><span class="o">=</span><span class="mi">1</span><span class="p">)))</span>
+<a id="__codelineno-12-12" name="__codelineno-12-12" href="#__codelineno-12-12"></a><span class="n">x</span> <span class="o">=</span> <span class="n">stx</span><span class="o">.</span><span class="n">results</span><span class="p">(</span><span class="n">stx</span><span class="o">.</span><span class="n">solve</span><span class="p">(</span><span class="n">A</span><span class="p">,</span> <span class="n">jnp</span><span class="o">.</span><span class="n">ones</span><span class="p">(</span><span class="mi">20</span><span class="p">),</span> <span class="n">method</span><span class="o">=</span><span class="n">stx</span><span class="o">.</span><span class="n">methods</span><span class="o">.</span><span class="n">CG</span><span class="p">(</span><span class="n">max_iterations</span><span class="o">=</span><span class="mi">1</span><span class="p">)))</span>
 <a id="__codelineno-12-13" name="__codelineno-12-13" href="#__codelineno-12-13"></a><span class="nb">print</span><span class="p">(</span><span class="n">x</span><span class="o">.</span><span class="n">status_name</span><span class="p">,</span> <span class="nb">int</span><span class="p">(</span><span class="n">x</span><span class="o">.</span><span class="n">diagnostics</span><span class="o">.</span><span class="n">iterations</span><span class="p">))</span>
 </code></pre></div>
 <div class="language-text highlight"><pre><span></span><code><a id="__codelineno-13-1" name="__codelineno-13-1" href="#__codelineno-13-1"></a>NOT_CONVERGED 1
@@ -3661,7 +3752,7 @@ checks and which it uses unchecked: <code>plan.verified</code> and <code>plan.re
 </code></pre></div>
 <p>The stored dense Cholesky plan checks Hermitian symmetry and positive definiteness
 at both check levels. <code>stx.explain</code> lists the verified promises below the rule
-tree, and <code>stx.record_plans()</code> collects <code>relied_on</code>
+tree, and <code>stx.api.record_plans()</code> collects <code>relied_on</code>
 across every plan run inside its block.</p>
 <p>If subtraction or inversion leaves a real covariance <code>K</code> slightly asymmetric
 due to roundoff (for example, after <code>P - K @ H @ P</code>), symmetrize it with
@@ -3679,7 +3770,7 @@ is not known to be positive definite. Write such a term as
 <a href="../curvature/#differentiable-damping">Differentiable damping</a> shows the refusal
 this avoids.</p>
 <p>To find which structure and promises fit an existing dense array,
-<code>stx.suggest_structure(array)</code> inspects its entries and suggests builders to check;
+<code>stx.api.suggest_structure(array)</code> inspects its entries and suggests builders to check;
 see <a href="../planning-and-limits/#starting-from-an-array">starting from an array</a>.
 The planner itself does not inspect entries.</p>
 <h2 id="types">Types<a class="headerlink" href="#types" title="Permanent link">&para;</a></h2>
