@@ -226,9 +226,8 @@ def _equilibrated(u, v, *changes):
     exponent range, and s stops where a nonzero real or imaginary part of an entry of
     U or V would leave the middle half of the range, keeping a quarter on either side
     for the products a contraction forms with it. A part already outside the middle
-    half stays within the middle three quarters, keeping an eighth on either side, and
-    one outside those moves no further out. The variations only follow s: a contraction
-    stays linear in them.
+    half moves no further out. The variations only follow s: a contraction stays
+    linear in them.
     """
     info = np.finfo(u.dtype)
     q = (info.maxexp - info.minexp) // 4
@@ -250,24 +249,18 @@ def _equilibrated(u, v, *changes):
 
 def _room(x, axis, info, q):
     """The least and the most σ that keep each nonzero part 2ᵉ⁻¹ ≤ |x| < 2ᵉ of x 2^σ,
-    along `axis`, within the middle half minexp + q < e + σ ≤ maxexp − q of the range,
-    or within the middle three quarters, with q / 2 for q, if it starts outside it.
+    along `axis`, within the middle half minexp + q < e + σ ≤ maxexp − q of the range.
 
-    A part outside both bounds σ past zero, so it moves no further out."""
+    A part outside it bounds σ past zero, so it moves no further out."""
     inner, outer = info.minexp + q + 1, info.maxexp - q
-    # Under flush to zero, a part at the edge of the normal range would lose its
-    # product with any entry below one.
-    near, wide = info.minexp + q // 2 + 1, info.maxexp - q // 2
     far = 1 << 16
     lower = upper = None
     parts = (k.real(x), k.imag(x)) if np.dtype(x.dtype).kind == "c" else (x,)
     for part in parts:
         _, e = k.frexp(part)
         stored = (k.abs(part) > 0) & k.isfinite(part)
-        floor = k.where(e >= inner, inner - e, near - e)
-        ceiling = k.where(e <= outer, e - outer, e - wide)
-        low = k.max(k.where(stored, floor, -far), axis=axis)
-        high = -k.max(k.where(stored, ceiling, -far), axis=axis)
+        low = k.max(k.where(stored, inner - e, -far), axis=axis)
+        high = -k.max(k.where(stored, e - outer, -far), axis=axis)
         lower = low if lower is None else k.maximum(lower, low)
         upper = high if upper is None else -k.maximum(-upper, -high)
     return lower, upper
@@ -350,7 +343,10 @@ def _retained(core, d, u, v, contract, order, shift):
     if int(u.shape[1]) == 1:
         bordered = _least(cancel)
         resolved = k.all(kept | (bordered & k.isfinite(ell)))
-        return contract(_bordered_rank_one(d, u, v, bordered)) * _failed_unless(resolved)
+        h, left, right = _bordered_rank_one(d, u, v, bordered)
+        # The thin term of A⁻¹ is balanced as U and V are. Its product is unchanged.
+        _, left, right, _ = _equilibrated(left, right)
+        return contract((h, left, right)) * _failed_unless(resolved)
     return contract((h, -hu @ c, v * h)) * _failed_unless(k.all(kept))
 
 

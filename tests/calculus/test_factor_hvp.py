@@ -740,12 +740,18 @@ def test_a_term_balanced_within_its_room_keeps_its_derivatives(dtype, case):
 OUTLYING = {"float32": (61, -65), "float64": (518, -520)}
 # (a, b, c): U = (2ᵃ, 2⁻ᶜ t, 0, 0)ᵀ and V = (2ᵇ, 2ᶜ t, 0, 0), balanced past q unless capped.
 CAPPED = {"float32": (60, -120, 55), "float64": (500, -1000, 480)}
+# (dtype, e): rows U₅ = 2ᵉ inside the middle half, at its edge, and outside it.
+EDGES = (("float32", -63), ("float32", -65), ("float32", -95))
+EDGES += (("float64", -520), ("float64", -767))
+# (a, b, c): U = (2ᵃ, 2ᵇ, 0, 0)ᵀ and V = (2⁻ᵃ, 2ᶜ t, 0, 0), a small entry of U that varies.
+MIXED = {"float32": (40, -65, 10), "float64": (400, -520, 32)}
 
 
-def _outlying_case(dtype, t, xp):
+def _outlying_case(dtype, t, xp, e=None):
     """The unbalanced update of the small scale at k = 0, with a fifth row D₅ = S, U₅ = 2ᵉ
     below the middle half of the range and V₅ = 0: still 7/9 and −49/81 at t = 1."""
-    skew, e = OUTLYING[dtype]
+    skew, outlying = OUTLYING[dtype]
+    e = outlying if e is None else e
     z = 2.0 ** SCALES[dtype, "small"] * np.array([1 / 64, 1 / 64, 1 / 64, 1, 1])
     u = np.sqrt(2 * z[:4])[:, None]
     left = np.vstack((u * 2.0**skew, [[2.0**e]]))
@@ -804,6 +810,37 @@ def test_the_balance_stops_at_a_quarter_of_the_range(dtype):
         return _capped_case(dtype, t, jnp)
 
     _assert_jax(loss, dtype, 0, 0.0, _capped_curvature(dtype))
+
+
+@pytest.mark.parametrize(("dtype", "e"), EDGES)
+def test_a_part_near_the_middle_half_keeps_the_derivatives(dtype, e):
+    def loss(t):
+        return _outlying_case(dtype, t, jnp, e)
+
+    _assert_jax(loss, dtype, 1, 7 / 9, -49 / 81)
+
+
+def _mixed_case(dtype, t, xp):
+    """log |det(I + U V)| = log(2 + 2ᵇ⁺ᶜ t) for U = (2ᵃ, 2ᵇ, 0, 0)ᵀ and V = (2⁻ᵃ, 2ᶜ t,
+    0, 0): 2ᵇ⁺ᶜ⁻¹ and −2²⁽ᵇ⁺ᶜ⁻¹⁾ at t = 0."""
+    a, b, c = MIXED[dtype]
+    arrays = ([[2.0**a], [2.0**b], [0], [0]], [[2.0**-a, 0, 0, 0]], [[0, 2.0**c, 0, 0]])
+    u, v, dv = (xp.asarray(x, dtype=getattr(xp, dtype)) for x in arrays)
+    identity = stx.diag(xp.ones(4, dtype=getattr(xp, dtype)))
+    return stx.compute(stx.logabsdet(stx.factor(identity + stx.dense(u) @ stx.dense(v + t * dv))))
+
+
+def _mixed_derivatives(dtype):
+    _, b, c = MIXED[dtype]
+    return 2.0 ** (b + c - 1), -(2.0 ** (2 * (b + c - 1)))
+
+
+@pytest.mark.parametrize("dtype", ("float32", "float64"))
+def test_a_small_entry_of_u_keeps_its_mixed_term(dtype):
+    def loss(t):
+        return _mixed_case(dtype, t, jnp)
+
+    _assert_jax(loss, dtype, 0, *_mixed_derivatives(dtype))
 
 
 @pytest.mark.parametrize("definite", (True, False))
@@ -1123,3 +1160,21 @@ def test_torch_leaf_storage_of_a_rebuilt_handle_has_a_zero_mixed_term():
     torch.testing.assert_close(mixed[0], -torch.ones(3, 3, dtype=torch.float64) / 4)
     assert len(mixed) > 1
     assert all(not m.any() for m in mixed[1:])
+
+
+@pytest.mark.torch
+@pytest.mark.parametrize(("dtype", "e"), EDGES)
+def test_torch_part_near_the_middle_half_keeps_the_derivatives(dtype, e):
+    def make(t, torch):
+        return _outlying_case(dtype, t, torch, e)
+
+    _assert_torch(make, dtype, 1, 7 / 9, -49 / 81)
+
+
+@pytest.mark.torch
+@pytest.mark.parametrize("dtype", ("float32", "float64"))
+def test_torch_small_entry_of_u_keeps_its_mixed_term(dtype):
+    def make(t, torch):
+        return _mixed_case(dtype, t, torch)
+
+    _assert_torch(make, dtype, 0, *_mixed_derivatives(dtype))

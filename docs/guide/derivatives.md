@@ -190,17 +190,18 @@ one in magnitude. At any rank, powers of two also move each column of U and the
 matching row of V toward like scales, unless either is zero, by at most a
 quarter of the exponent range. A nonzero real or imaginary part of their entries
 that starts in the middle half of the range stays there. One that starts outside
-it stays in the middle three quarters, or moves no further out. The variations
-of U and V follow the same powers of two and can round. Neither scaling guards
-other products, which can still leave the range of the dtype. Solves and their
-derivatives use the handle's own solves and none of these checks. Solves, log
-determinants, `quadratic_form(stx.inv(F), b)`, `apply` and several queries on
-one handle differentiate in the operator, the right-hand side or both. The
-handle can be built inside the differentiated function or passed in. A passed
-handle varies with the arrays of its operator. Its stored factors receive no
-variation and a zero gradient. In PyTorch, double backward covers a plan on a
-handle with one floating output, a real scalar such as `logdet` or
-`quadratic_form`. A plan with a sibling output raises `stx.Unsupported`.
+it moves no further out. A rank-one update balances the two thin factors of its
+bordered inverse in the same way. The variations of U and V follow the same
+powers of two and can round. No scaling guards other products, which can still
+leave the range of the dtype. Solves and their derivatives use the handle's own
+solves and none of these checks. Solves, log determinants,
+`quadratic_form(stx.inv(F), b)`, `apply` and several queries on one handle
+differentiate in the operator, the right-hand side or both. The handle can be
+built inside the differentiated function or passed in. A passed handle varies
+with the arrays of its operator. Its stored factors receive no variation and a
+zero gradient. In PyTorch, double backward covers a plan on a handle with one
+floating output, a real scalar such as `logdet` or `quadratic_form`. A plan with
+a sibling output raises `stx.Unsupported`.
 
 ```python
 import jax
