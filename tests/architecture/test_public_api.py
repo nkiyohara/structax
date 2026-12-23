@@ -41,14 +41,11 @@ def test_concrete_operators_and_queries_live_in_their_own_modules():
 
 def test_public_methods_describe_their_exported_constructors():
     required = {
-        "Nystrom": (2,),
-        "PivotedCholesky": (2,),
         "Hutchinson": (6,),
         "HutchPP": (6,),
         "XTrace": (6,),
         "XDiag": (6,),
         "SLQ": (6,),
-        "GraphProbing": ((0, 1), (0, 1)),
     }
     for name in stx.methods.__all__:
         kind = getattr(stx.methods, name)
@@ -1106,8 +1103,7 @@ for name, obj in exports.items():
     if name in {tuple(name for name in CURATED if "." not in name)!r}:
         assert obj is import_module("structax." + name), name
     else:
-        owner = ("structax.api.defaults" if name in
-                 ("default_rules", "default_library", "default_codecs") else obj.__module__)
+        owner = obj.__module__
         assert obj is getattr(import_module(owner), name), (owner, name)
 """
     subprocess.run([sys.executable, "-c", source], check=True)

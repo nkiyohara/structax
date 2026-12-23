@@ -83,6 +83,12 @@ class Method(PyTreeNode):
         """
         return None
 
+    @classmethod
+    def _constructor_name(cls) -> str:
+        if cls.__module__ == __name__:
+            return f"stx.{cls._public_namespace}.{cls.__name__}"
+        return cls.__name__
+
     def describe(self) -> str:
         """This method as code you can paste, the way `explain` and failures print it:
         Structax's own methods as `stx.methods.CG(...)`, nested methods alike, and only the
@@ -105,9 +111,7 @@ class Method(PyTreeNode):
                 settings.append(f"{field.name}=<array tuple>")
             elif value != field.default:
                 settings.append(f"{field.name}={value!r}")
-        kind = type(self)
-        prefix = f"stx.{kind._public_namespace}." if kind.__module__ == __name__ else ""
-        return f"{prefix}{kind.__name__}({', '.join(settings)})"
+        return f"{self._constructor_name()}({', '.join(settings)})"
 
 
 @dataclass(frozen=True, kw_only=True)

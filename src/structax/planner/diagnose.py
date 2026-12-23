@@ -231,7 +231,7 @@ class _RequiredMethod:
 
     def describe(self):
         args = ", ".join(f"{name}=..." for name in self.parameters)
-        return f"stx.{self.kind._public_namespace}.{self.kind.__name__}({args})"
+        return f"{self.kind._constructor_name()}({args})"
 
 
 def method_probes(rules, *query_kinds):

@@ -122,7 +122,32 @@ class QueryCall:
         return f"{self.name}({', '.join(args)}){suffix}"
 
     def remedy(self, method: str, suffix: str = "") -> str:
-        return f"stx.{self.name}({', '.join(self.arguments)}, method={method}{suffix})"
+        # Keep the short query label in reports, but qualify runnable suggestions.
+        specialized = self.name in {
+            "compatible_solve",
+            "constrained_solve",
+            "shifted_solves",
+            "dense_entries",
+            "entries",
+            "cond",
+            "rcond",
+            "log_pdet",
+            "restricted_logdet",
+            "det_polynomial",
+            "inertia",
+            "sqrt_factor",
+            "generalized_schur",
+            "generalized_eigenpairs",
+            "principal_angles",
+            "krylov_projection",
+            "phi_action",
+            "chebyshev_action",
+            "chebyshev_actions",
+            "rational_action",
+            "rational_residuals",
+        }
+        prefix = "stx.linalg" if specialized else "stx"
+        return f"{prefix}.{self.name}({', '.join(self.arguments)}, method={method}{suffix})"
 
 
 def questions(graph, names=None):

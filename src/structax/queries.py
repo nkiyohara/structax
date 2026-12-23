@@ -35,10 +35,7 @@ def require_method(name: str, method: object) -> None:
     if method is None or isinstance(method, Method):
         return
     if isinstance(method, type) and issubclass(method, Method):
-        raise TypeError(
-            f"{name} needs a Method instance. "
-            f"Pass stx.{method._public_namespace}.{method.__name__}()."
-        )
+        raise TypeError(f"{name} needs a Method instance. Pass {method._constructor_name()}().")
     raise TypeError(
         f"{name} method must be a Method instance or None, got {type(method).__name__}."
     )

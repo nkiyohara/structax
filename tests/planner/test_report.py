@@ -742,3 +742,16 @@ def test_work_bindings_come_from_symbolic_cost_even_with_custom_format(monkeypat
     assert error.missing == (
         f"the plan needs custom cost = {value} flops (n = 4); Limits.max_flops is 0",
     )
+
+
+def test_method_remedies_use_public_query_and_property_paths():
+    from structax.planner import diagnose
+
+    call = report.QueryCall("cond", ("A",), None)
+    assert call.remedy(stx.methods.HagerHigham().describe()) == (
+        "stx.linalg.cond(A, method=stx.methods.HagerHigham())"
+    )
+    declarations = (("A", (stx.hermitian, stx.properties.positive_diagonal)),)
+    assert diagnose._describe(declarations, {"A": "K"}) == (
+        "stx.assume(K, stx.hermitian, stx.properties.positive_diagonal)"
+    )
