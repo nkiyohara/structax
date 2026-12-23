@@ -9,7 +9,7 @@ from typing import TYPE_CHECKING, Any
 import numpy as np
 
 from .. import kernels as k
-from .._domain import eye_like, pd_status
+from .._domain import eye_like, pd_status, stop_gradient
 from ..api import results
 from ..api.domain_functions import domain_function
 from ..backends import array_dtype, backend_of, canonical_dtype, register_kinds
@@ -208,7 +208,7 @@ def _guard_band_weights(factor, rhs, weight, keep):
 
 
 def _potter_row(carry, data):
-    """Assimilate one row with covariance S Sᴴ, without taking sqrt(weight)."""
+    """Assimilate one row with covariance S Sᴴ and smooth updates at zero weight."""
     root, mean, status = carry
     row, observed, weight = data
     u = k.conj(row @ root)
@@ -220,8 +220,8 @@ def _potter_row(carry, data):
     gain = k.where(spread_ok, weight, 0) * k.where(spread_ok, spread, 0)
     # The root contracts by alpha = sqrt(1 + gain) along u. Allow diffuse
     # priors but leave a margin below 1/eps for forming S Sᴴ in as_gaussian.
-    limit = np.finfo(canonical_dtype(spread)).eps ** -0.75
-    valid = spread_ok & k.isfinite(gain) & (gain <= limit)
+    eps = np.finfo(canonical_dtype(spread)).eps
+    valid = spread_ok & k.isfinite(gain) & (gain <= eps**-0.75)
     weight = k.where(valid, weight, 0)
     status = k.maximum(status, k.where(valid, 0, int(Status.UNRESOLVED)))
     alpha = k.sqrt(1 + k.where(valid, gain, 0))
@@ -231,6 +231,15 @@ def _potter_row(carry, data):
     # S' = S - c (S u) uᴴ gives 2c - c² ||u||² = weight / alpha².
     scaled = (weight / (alpha * (alpha + 1))) * column
     root = root - scaled[:, None] * k.conj(u)[None, :]
+
+    # As in batch conditioning, a precise combination can leave individual
+    # coordinates uncertain. Require half the digits to survive rounding
+    # their observed precisions. The updated root gives each variance directly.
+    detached = stop_gradient(root)
+    variance = k.sum(k.real(detached * k.conj(detached)), axis=1)
+    weighted = k.sqrt(stop_gradient(weight)) * stop_gradient(row)
+    resolved = k.all(k.abs(weighted) ** 2 * variance <= eps**-0.5)
+    status = k.maximum(status, k.where(resolved, 0, int(Status.UNRESOLVED)))
     return (root, mean, k.astype(status, dtype=np.int32)), status
 
 
