@@ -28,10 +28,12 @@ the tensor is stored in factored form, both can be carried out on the factors. T
 notebook checks each result against a dense `einsum` on a small instance, and then
 repeats it at sizes where the dense object could not be stored.
 
-The notebook uses `stx.einsum`, `stx.partial_trace`, `stx.kron`, `stx.cp_unfold`,
-`stx.tucker_unfold`, `stx.axis_permutation`, `stx.batch`, `stx.Limits` and the
+We use `stx.einsum` and `stx.kron` with `stx.tensor_ops.partial_trace`,
+`stx.tensor_ops.cp_unfold`, `stx.tensor_ops.tucker_unfold` and
+`stx.tensor_ops.axis_permutation`. We also use `stx.batch`, `stx.Limits` and the
 `@stx.compute` decorator with its `plan`, `cost` and `diagram` (see the
-[operator](../reference/operators.md), [structure](../reference/structures.md),
+[tensor operations](../reference/tensor_ops.md), [operator](../reference/operators.md),
+[structure](../reference/structures.md), [linear algebra](../reference/linalg.md),
 [query](../reference/queries.md) and [planning](../reference/planning.md)
 references).
 
@@ -318,7 +320,7 @@ $$
 
 On a tensor train the sum over a traced site replaces its core by the $4 \times 4$
 matrix $\sum_i W[:, i, i, :]$, so tracing out $L - \ell$ sites costs a product of
-small matrices. `stx.partial_trace(op, shape=..., axes=...)` takes the sizes of the
+small matrices. `stx.tensor_ops.partial_trace(op, shape=..., axes=...)` takes the sizes of the
 factors and the factors to trace out, which need not be contiguous. With $L = 8$
 the state vector has $3^8 = 6561$ entries, and $\rho_K$ for $K = \{1, 2, 5\}$ (sites
 numbered from 0) can be
@@ -337,7 +339,9 @@ reference = moved @ moved.conj().T
 @stx.compute(limits=stx.Limits(max_dense_entries=27**2))
 def reduced_small():
     rho = density_operator(small)
-    return stx.dense_entries(stx.partial_trace(rho, shape=(3,) * small, axes=traced))
+    return stx.linalg.dense_entries(
+        stx.tensor_ops.partial_trace(rho, shape=(3,) * small, axes=traced)
+    )
 
 
 print("ambient order:", density_operator(small).shape[0])
@@ -387,7 +391,8 @@ def chain_norm():
 def block_spectra(scale):
     rho = scale * density_operator(length)
     return [
-        stx.eigvals(stx.partial_trace(rho, shape=(3,) * length, axes=middle(ell))) for ell in blocks
+        stx.eigvals(stx.tensor_ops.partial_trace(rho, shape=(3,) * length, axes=middle(ell)))
+        for ell in blocks
     ]
 
 
@@ -451,7 +456,7 @@ eigenvalues match the closed form to 1e-8: True
 
 Mixing in white noise gives $\rho_p = (1 - p)\,\hat\rho + p\,(I_3/3)^{\otimes L}$,
 where $\hat\rho = \rho / \operatorname{tr}\rho$. The second term is a Kronecker
-product of 40 small matrices, and `stx.partial_trace` maps a sum to the sum of the
+product of 40 small matrices, and `stx.tensor_ops.partial_trace` maps a sum to the sum of the
 traced terms, each in its own structure. For $p > 0$ the reduced state has full rank,
 and its entropy grows with $\ell$ instead of saturating: it now counts the noise in
 the block as well as its entanglement.
@@ -470,7 +475,8 @@ def mixed_state(scale, p):
 def mixed_spectra(scale):
     rho = mixed_state(scale, noise)
     return [
-        stx.eigvals(stx.partial_trace(rho, shape=(3,) * length, axes=middle(ell))) for ell in blocks
+        stx.eigvals(stx.tensor_ops.partial_trace(rho, shape=(3,) * length, axes=middle(ell)))
+        for ell in blocks
     ]
 
 
@@ -507,9 +513,9 @@ b = jnp.asarray(rng.standard_normal(3**ell))
 @jax.jit
 def mixed_solve(scale, b):
     rho = mixed_state(scale, noise)
-    reduced = stx.partial_trace(rho, shape=(3,) * length, axes=middle(ell))
+    reduced = stx.tensor_ops.partial_trace(rho, shape=(3,) * length, axes=middle(ell))
     reduced = stx.assume(reduced, stx.positive_definite)
-    method = stx.CG(rtol=1e-10, preconditioner=None)
+    method = stx.methods.CG(rtol=1e-10, preconditioner=None)
     # The plan cannot yet re-apply ρ₈ independently for its own backward-error check,
     # so the residual is measured here instead.
     solve = stx.solve(reduced, b, method=method)
@@ -541,7 +547,7 @@ $$
 M = (A \odot B)\, \operatorname{diag}(w)\, (C \odot D)^{\top},
 $$
 
-where $\odot$ is the column-wise Kronecker (Khatri–Rao) product. `stx.cp_unfold`
+where $\odot$ is the column-wise Kronecker (Khatri–Rao) product. `stx.tensor_ops.cp_unfold`
 keeps $M$ as the factors. Its action passes through the $R$-dimensional coefficient
 space, its Frobenius norm is
 $\lVert M \rVert_F^2 = w^{\mathsf H} \big(A^{\mathsf H}A \ast B^{\mathsf H}B \ast
@@ -562,16 +568,16 @@ y = jnp.asarray(rng.standard_normal(120))
 
 @jax.jit
 def cp_queries(factors, weights, x, y):
-    m = stx.cp_unfold(factors, weights, row_modes=(0, 1))
+    m = stx.tensor_ops.cp_unfold(factors, weights, row_modes=(0, 1))
     gram = m.H @ m
     rhs = stx.compute(m.H @ y, limits=MATRIX_FREE)
-    cg = stx.CG(rtol=1e-12, preconditioner=None)
+    cg = stx.methods.CG(rtol=1e-12, preconditioner=None)
     queries = (
         m @ x,
         stx.norm(m),
         stx.diagonal(gram),
         stx.solve(gram + ridge * stx.identity(300), rhs, method=cg),
-        stx.lstsq(m, y, method=stx.LSMR(rtol=1e-12)),
+        stx.lstsq(m, y, method=stx.methods.LSMR(rtol=1e-12)),
     )
     return stx.compute(queries, limits=MATRIX_FREE)
 
@@ -609,7 +615,7 @@ with the gradient of the same loss written with a dense `einsum`.
 
 ```python
 def loss(factors):
-    m = stx.cp_unfold(factors, weights, row_modes=(0, 1))
+    m = stx.tensor_ops.cp_unfold(factors, weights, row_modes=(0, 1))
     residual = stx.compute(m @ x, limits=MATRIX_FREE) - y
     return 0.5 * jnp.sum(residual**2)
 
@@ -638,7 +644,7 @@ stacked = [jnp.asarray(rng.standard_normal((count, n, 3))) for n in (6, 7, 8)]
 
 
 def unfolded_norm(a, b, c):
-    return stx.norm(stx.cp_unfold((a, b, c), row_modes=(2, 0)))
+    return stx.norm(stx.tensor_ops.cp_unfold((a, b, c), row_modes=(2, 0)))
 
 
 @jax.jit
@@ -675,14 +681,14 @@ y = jnp.asarray(rng.standard_normal(300 * 400))
 
 @jax.jit
 def large_cp(factors, weights, x, y):
-    m = stx.cp_unfold(factors, weights, row_modes=(0, 1))
+    m = stx.tensor_ops.cp_unfold(factors, weights, row_modes=(0, 1))
     rhs = stx.compute(m.H @ y, limits=MATRIX_FREE)
-    cg = stx.CG(rtol=1e-10, preconditioner=None)
+    cg = stx.methods.CG(rtol=1e-10, preconditioner=None)
     queries = (
         m @ x,
         stx.norm(m),
         stx.solve(m.H @ m + ridge * stx.identity(m.shape[1]), rhs, method=cg),
-        stx.lstsq(m, y, method=stx.LSMR(rtol=1e-10)),
+        stx.lstsq(m, y, method=stx.methods.LSMR(rtol=1e-10)),
     )
     results = stx.results(queries, limits=MATRIX_FREE)
     return [r.value for r in results], [r.ok for r in results]
@@ -707,7 +713,7 @@ ridge fit length: 300000 | least-squares fit length: 300000
 
 A Tucker tensor $T = G \times_1 U_1 \times_2 U_2 \times_3 U_3$ has a small core $G$
 and one factor per mode. Its unfolding with mode 2 as rows is
-$U_2\, G_{(2)}\, (U_1 \otimes U_3)^{\top}$, which `stx.tucker_unfold` keeps as that
+$U_2\, G_{(2)}\, (U_1 \otimes U_3)^{\top}$, which `stx.tensor_ops.tucker_unfold` keeps as that
 product. When the factors have orthonormal columns, as in a higher-order SVD, they
 leave the singular values unchanged, so the singular values of the unfolding are
 those of the $6 \times 35$ core unfolding $G_{(2)}$. Passing the factors through
@@ -725,7 +731,7 @@ core = jnp.asarray(rng.standard_normal(core_shape))
 @jax.jit
 @stx.compute(limits=MATRIX_FREE)
 def tucker_queries(core, bases):
-    m = stx.tucker_unfold(core, [stx.orthonormal(u) for u in bases], row_modes=1)
+    m = stx.tensor_ops.tucker_unfold(core, [stx.orthonormal(u) for u in bases], row_modes=1)
     return stx.svdvals(m), stx.norm(m)
 
 
@@ -751,7 +757,7 @@ remaining singular values are zero: True
 ## Reordering axes
 
 Unfoldings that differ only in the order of their row modes differ by a permutation of
-rows. `stx.axis_permutation(shape, axes)` is the operator taking a vector, reshaped
+rows. `stx.tensor_ops.axis_permutation(shape, axes)` is the operator taking a vector, reshaped
 to `shape`, to its transpose by `axes`, flattened again; it is applied by a reshape
 and a transpose, with no index array. For two axes it is the commutation matrix
 $K$ with $K \operatorname{vec}(X) = \operatorname{vec}(X^{\top})$, which also swaps
@@ -759,13 +765,13 @@ Kronecker factors: $K (A \otimes B) K^{\top} = B \otimes A$.
 
 ```python
 a_small, b_small = rng.standard_normal((4, 4)), rng.standard_normal((5, 5))
-commutation = stx.axis_permutation((4, 5), (1, 0))
+commutation = stx.tensor_ops.axis_permutation((4, 5), (1, 0))
 swapped = commutation @ stx.kron(stx.dense(a_small), stx.dense(b_small)) @ commutation.T
 
 f = [jnp.asarray(rng.standard_normal((n, 3))) for n in (6, 7, 8)]
-rows_02 = stx.cp_unfold(f, row_modes=(0, 2))
-rows_20 = stx.cp_unfold(f, row_modes=(2, 0))
-reorder = stx.axis_permutation((6, 8), (1, 0))
+rows_02 = stx.tensor_ops.cp_unfold(f, row_modes=(0, 2))
+rows_20 = stx.tensor_ops.cp_unfold(f, row_modes=(2, 0))
+reorder = stx.tensor_ops.axis_permutation((6, 8), (1, 0))
 v, w = rng.standard_normal(20), rng.standard_normal(7)
 swapped_v, permuted, direct = stx.compute(
     (swapped @ v, reorder @ rows_02 @ w, rows_20 @ w), limits=MATRIX_FREE

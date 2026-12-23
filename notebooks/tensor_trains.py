@@ -57,7 +57,7 @@
 # The notebook runs on a CPU. A GPU is optional, for larger grids or higher dimensions.
 #
 # It uses `tensor_train` and `tensor_train_round` from `stx.structures`
-# ([Structures](../reference/structures.md)), `stx.CG`
+# ([Structures](../reference/structures.md)), `stx.methods.CG`
 # ([Methods](../reference/methods.md)), `stx.solve` and `stx.trace`
 # ([Queries](../reference/queries.md)), and the `@stx.compute` decorator with its
 # `cost`, `explain` and `results` ([Planning](../reference/planning.md)).
@@ -185,7 +185,7 @@ def cg_solver(d):
 
     @stx.compute(limits=NO_FORM)
     def solve(b):
-        return stx.solve(L, b, method=stx.CG(rtol=1e-10))
+        return stx.solve(L, b, method=stx.methods.CG(rtol=1e-10))
 
     return jax.jit(solve.results)
 
@@ -211,7 +211,7 @@ print(
 # most as many steps as the matrix has distinct eigenvalues; in finite precision, it
 # is also bounded by the condition number, through
 # $2\sqrt{\kappa}\,\bigl((\sqrt{\kappa}-1)/(\sqrt{\kappa}+1)\bigr)^k \le 10^{-10}$.
-# `stx.CG.from_spectrum` evaluates that bound.
+# `stx.methods.CG.from_spectrum` evaluates that bound.
 
 # %%
 mu = np.linalg.eigvalsh(t)
@@ -222,7 +222,7 @@ for d in dimensions:
     iterations.append(int(cg_solver(d)(rhs).diagnostics.iterations))
     sums = reduce(lambda s, _: np.unique(np.round(s[:, None] + mu, 9)), range(d - 1), mu)
     distinct.append(sums.size)
-bound = stx.CG.from_spectrum(
+bound = stx.methods.CG.from_spectrum(
     laplacian(10), (10 * float(mu[0]), 10 * float(mu[-1])), rtol=1e-10
 ).max_iterations
 print(f"κ = {mu[-1] / mu[0]:.2f} at every d; the bound allows {bound} iterations")

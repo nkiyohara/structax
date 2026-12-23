@@ -34,8 +34,8 @@
 #
 # The notebook runs on a CPU. A GPU is optional, for longer signals.
 #
-# It uses `stx.toeplitz`, `stx.hankel` and `stx.assume`
-# ([Operators](../reference/operators.md)), `stx.RandomizedSVD`
+# It uses `stx.toeplitz`, `stx.structures.hankel` and `stx.assume`
+# ([Operators](../reference/operators.md)), `stx.methods.RandomizedSVD`
 # ([Methods](../reference/methods.md)), `stx.inv` and `stx.singular_triplets`
 # ([Queries](../reference/queries.md)), and `@stx.compute` and `stx.explain`
 # ([Planning](../reference/planning.md)).
@@ -214,7 +214,7 @@ show(figure)
 # $1200 \times 800$ Hankel matrix has rank two up to the noise. This is the first step
 # of singular spectrum analysis and of subspace methods such as ESPRIT.
 #
-# `stx.hankel(column, row=row)` takes the first column and the last row. Internally a
+# `stx.structures.hankel(column, row=row)` takes the first column and the last row. Internally a
 # Hankel matrix is a Toeplitz matrix with its rows reversed, so a product with it, or
 # with its adjoint, is one FFT-based Toeplitz product, $O(p \log p)$ for
 # $p = 1200$. The randomized SVD sketches the range of $H$ with ten random vectors and
@@ -226,13 +226,13 @@ k = np.arange(m + n_cols - 1)
 z1, z2 = 0.999 * np.exp(0.37j), 0.998 * np.exp(-1.2j)
 noise = 1e-3 * (rng.normal(size=k.size) + 1j * rng.normal(size=k.size)) / np.sqrt(2)
 h = z1**k + (0.5 + 0.4j) * z2**k + noise
-H = stx.hankel(jnp.asarray(h[:m]), row=jnp.asarray(h[m - 1 :]))
+H = stx.structures.hankel(jnp.asarray(h[:m]), row=jnp.asarray(h[m - 1 :]))
 
 
 @jax.jit
 @stx.compute(limits=NO_FORM)
 def top_triplets(key):
-    return stx.singular_triplets(H, k=2, method=stx.RandomizedSVD(oversampling=8), key=key)
+    return stx.singular_triplets(H, k=2, method=stx.methods.RandomizedSVD(oversampling=8), key=key)
 
 
 left, values, right = top_triplets(jax.random.key(2))

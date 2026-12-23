@@ -37,7 +37,7 @@ It uses `static_sparse` from `stx.sparsity` with a fixed pattern, or
 [`from_scipy_sparse`](../reference/interop.md#structax.interop.scipy.from_scipy_sparse);
 three queries in one `stx.compute`, written as $Q^{-1} y$, $\log\det Q$ and
 $\operatorname{diag}(Q^{-1})$; `jax.grad` of a log determinant; `analyze_sparse`
-and `stx.CG`.
+and `stx.methods.CG`.
 
 ## The precision of a field on a 20 × 20 grid
 
@@ -281,14 +281,14 @@ fine = (sp.kronsum(line, line) + 0.1 * sp.eye_array(side * side)).tocsr()
 Q = from_scipy_sparse(fine, stx.positive_definite)
 rhs = np.random.default_rng(0).standard_normal(side * side)
 
-cg = stx.CG(rtol=1e-10, max_iterations=1000)
+cg = stx.methods.CG(rtol=1e-10, max_iterations=1000)
 solution = stx.results(stx.solve(Q, rhs, method=cg), limits=MATRIX_FREE)
 print(solution.status_name)
 
 tolerances = [10.0**-e for e in range(1, 11)]
 cg_iterations, cg_residuals = [], []
 for rtol in tolerances:
-    method = stx.CG(rtol=rtol, max_iterations=1000)
+    method = stx.methods.CG(rtol=rtol, max_iterations=1000)
     result = stx.results(stx.solve(Q, rhs, method=method), limits=MATRIX_FREE)
     cg_iterations.append(int(result.diagnostics.iterations))
     cg_residuals.append(np.linalg.norm(fine @ result.value - rhs) / np.linalg.norm(rhs))

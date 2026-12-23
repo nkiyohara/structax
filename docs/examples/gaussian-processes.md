@@ -371,8 +371,8 @@ def scattered_gp(x, y, key):
         rbf, x, None, stx.positive_semidefinite, parameters=(lengthscale_2d,), tile_size=256
     )
     K = stx.diag(jnp.full(x.shape[0], noise), stx.positive_definite) + kernel
-    cg = stx.CG(rtol=1e-10, preconditioner=None)
-    slq = stx.SLQ(num_probes=32, num_steps=30, inner_method=cg, derivative="logdet")
+    cg = stx.methods.CG(rtol=1e-10, preconditioner=None)
+    slq = stx.methods.SLQ(num_probes=32, num_steps=30, inner_method=cg, derivative="logdet")
     return stx.solve(K, y, method=cg), stx.logdet(K, method=slq, key=key)
 
 

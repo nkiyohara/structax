@@ -67,7 +67,7 @@
 <text class="axis-label" x="22.0" y="194.0" text-anchor="middle" transform="rotate(-90 22.0 194.0)">relative error of exp(tM) u₀</text>
 <clipPath id="stiff-pdes-krylov-clip-0"><rect x="72.0" y="80.0" width="668.0" height="228.0"/></clipPath>
 <g clip-path="url(#stiff-pdes-krylov-clip-0)">
-<polyline class="line s-blue" points="138.8,144.3 205.6,165.0 272.4,186.2 339.2,208.4 406.0,231.8 472.8,256.3 539.6,281.6 606.4,296.3"/>
+<polyline class="line s-blue" points="138.8,144.3 205.6,165.0 272.4,186.2 339.2,208.4 406.0,231.8 472.8,256.3 539.6,281.6 606.4,298.1"/>
 <circle class="dot f-blue" cx="138.8" cy="144.3" r="3.5"/>
 <circle class="dot f-blue" cx="205.6" cy="165.0" r="3.5"/>
 <circle class="dot f-blue" cx="272.4" cy="186.2" r="3.5"/>
@@ -75,7 +75,7 @@
 <circle class="dot f-blue" cx="406.0" cy="231.8" r="3.5"/>
 <circle class="dot f-blue" cx="472.8" cy="256.3" r="3.5"/>
 <circle class="dot f-blue" cx="539.6" cy="281.6" r="3.5"/>
-<circle class="dot f-blue" cx="606.4" cy="296.3" r="3.5"/>
+<circle class="dot f-blue" cx="606.4" cy="298.1" r="3.5"/>
 <polyline class="line s-orange" points="138.8,125.9 205.6,128.3 272.4,132.0 339.2,137.1 406.0,143.3 472.8,150.4 539.6,158.6 606.4,167.8"/>
 <circle class="dot f-orange" cx="138.8" cy="125.9" r="3.5"/>
 <circle class="dot f-orange" cx="205.6" cy="128.3" r="3.5"/>

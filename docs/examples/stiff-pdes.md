@@ -26,9 +26,9 @@ formed: each step needs only their action on a few vectors. This notebook builds
 operator of an advection–diffusion–reaction problem on the unit square, evaluates
 those actions, and checks the results against dense SciPy computations.
 
-The notebook uses `stx.tridiagonal_toeplitz`, `stx.banded`, `stx.kron_sum`,
-`stx.expm`, `stx.inv`, `stx.phi_action` with `stx.TaylorExp`, and
-`stx.LanczosFunction` and `stx.ArnoldiFunction`.
+The notebook uses `stx.structures.tridiagonal_toeplitz`, `stx.banded`, `stx.kron_sum`,
+`stx.expm`, `stx.inv`, `stx.linalg.phi_action` with `stx.methods.TaylorExp`, and
+`stx.methods.LanczosFunction` and `stx.methods.ArnoldiFunction`.
 
 The problem sizes are chosen to run in seconds on a CPU. A GPU is optional: on a
 Colab GPU runtime (*Runtime → Change runtime type*), raise `n` below and every
@@ -62,7 +62,7 @@ superdiagonal. On the row-major grid the two-dimensional operator is the Kroneck
 $A = L_x \oplus L_y = L_x \otimes I + I \otimes L_y$. `stx.kron_sum` stores the two
 $n \times n$ factors, not the $n^2 \times n^2$ matrix. The pure diffusion operator
 $D = T \oplus T$, with $T = L(\nu, 0)$, is the same construction with a symmetric
-`stx.tridiagonal_toeplitz` factor.
+`stx.structures.tridiagonal_toeplitz` factor.
 
 ```python
 n = 24
@@ -83,7 +83,7 @@ def advection_diffusion(nu, bx, by, xp=jnp):
 
 
 A = advection_diffusion(nu, bx, by)
-D = stx.kron_sum(*2 * [stx.tridiagonal_toeplitz(n, -2 * nu / h**2, nu / h**2)])
+D = stx.kron_sum(*2 * [stx.structures.tridiagonal_toeplitz(n, -2 * nu / h**2, nu / h**2)])
 
 
 def dense_upwind(nu, b):
@@ -210,19 +210,19 @@ amplification of the backward flow below e^(8νt/h²) ≈ 148
 ## The non-normal flow from Taylor actions
 
 The advection–diffusion operator $A$ has no fast eigenbasis, and its eigenvectors
-are too ill-conditioned to use. `stx.phi_action` evaluates
+are too ill-conditioned to use. `stx.linalg.phi_action` evaluates
 $\varphi_0(M)B_0 + \varphi_1(M)B_1 + \cdots + \varphi_p(M)B_p$ by a scaled Taylor
 series that touches $M$ only through products with vectors. With a single right-hand
 side it is the exponential action $e^{tA}u_0$.
 
 ```python
-taylor = stx.TaylorExp(rtol=1e-12, max_terms=40, num_substeps=16)
+taylor = stx.methods.TaylorExp(rtol=1e-12, max_terms=40, num_substeps=16)
 
 
 @jax.jit
 @stx.compute
 def advect(u):
-    return stx.phi_action(t * A, u, method=taylor)
+    return stx.linalg.phi_action(t * A, u, method=taylor)
 
 
 advected = advect(u0)
@@ -239,8 +239,8 @@ e^{tA} u0 matches SciPy expm to 1e-12: True
 
 A Krylov method projects onto $\mathcal{K}_m = \operatorname{span}\{b, Mb, \ldots,
 M^{m-1}b\}$ and returns $\|b\|\, Q_m f(H_m) e_1$, where $H_m = Q_m^* M Q_m$ is small.
-For the symmetric $D$, $H_m$ is tridiagonal and `stx.LanczosFunction` builds it by a
-three-term recurrence; for the non-normal $A$, `stx.ArnoldiFunction` orthogonalizes
+For the symmetric $D$, $H_m$ is tridiagonal and `stx.methods.LanczosFunction` builds it by a
+three-term recurrence; for the non-normal $A$, `stx.methods.ArnoldiFunction` orthogonalizes
 against the whole basis and $H_m$ is upper Hessenberg.
 
 Run each with a fixed number of steps $m$ and compare with the dense exponential.
@@ -255,12 +255,12 @@ the $t$ that gives $tA$ the norm of $tD$.
 steps = list(range(2, 17, 2))
 start = np.asarray(u0)
 with stx.use_backend("numpy"):
-    D_np = stx.kron_sum(*2 * [stx.tridiagonal_toeplitz(n, -2 * nu / h**2, nu / h**2)])
+    D_np = stx.kron_sum(*2 * [stx.structures.tridiagonal_toeplitz(n, -2 * nu / h**2, nu / h**2)])
     A_np = advection_diffusion(nu, bx, by, np)
     runs = {
-        "Lanczos, t D": (D_np, D_dense, np.asarray(t), stx.LanczosFunction),
-        "Arnoldi, t A": (A_np, A_dense, np.asarray(t), stx.ArnoldiFunction),
-        "Arnoldi, (t/4) A": (A_np, A_dense, np.asarray(t / 4), stx.ArnoldiFunction),
+        "Lanczos, t D": (D_np, D_dense, np.asarray(t), stx.methods.LanczosFunction),
+        "Arnoldi, t A": (A_np, A_dense, np.asarray(t), stx.methods.ArnoldiFunction),
+        "Arnoldi, (t/4) A": (A_np, A_dense, np.asarray(t / 4), stx.methods.ArnoldiFunction),
     }
     krylov = {}
     for label, (op, dense, span, Method) in runs.items():
@@ -313,13 +313,13 @@ $$
 \end{aligned}
 $$
 
-Each step is one call to `stx.phi_action` with two or three right-hand sides; the
+Each step is one call to `stx.linalg.phi_action` with two or three right-hand sides; the
 three $\varphi$ functions share one Taylor recurrence. ETD2 is a two-step method,
 started here with one ETD1 step.
 
 ```python
 rate, final = 10.0, 0.4
-stepper = stx.TaylorExp(rtol=1e-12, max_terms=30, num_substeps=8)
+stepper = stx.methods.TaylorExp(rtol=1e-12, max_terms=30, num_substeps=8)
 
 
 def etd(op, rate, u, count, order):
@@ -334,11 +334,11 @@ def etd(op, rate, u, count, order):
         u, previous = carry
         now = reaction(u)
         sides = (u, tau * now) if order == 1 else (u, tau * now, tau * (now - previous))
-        return stx.compute(stx.phi_action(M, *sides, method=stepper)), now
+        return stx.compute(stx.linalg.phi_action(M, *sides, method=stepper)), now
 
     previous = reaction(u)
     if order == 2:  # one ETD1 step supplies N_{k-1}
-        u = stx.compute(stx.phi_action(M, u, tau * previous, method=stepper))
+        u = stx.compute(stx.linalg.phi_action(M, u, tau * previous, method=stepper))
     return jax.lax.fori_loop(order - 1, count, step, (u, previous))[0]
 
 
@@ -404,7 +404,7 @@ guess = jnp.array([0.008, 0.8, 0.7])
 
 def misfit(params):
     op = advection_diffusion(*params)
-    u = stx.compute(stx.phi_action(t * op, u0, method=taylor))
+    u = stx.compute(stx.linalg.phi_action(t * op, u0, method=taylor))
     return 0.5 * jnp.sum((u - observed) ** 2)
 
 

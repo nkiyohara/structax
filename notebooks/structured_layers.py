@@ -26,8 +26,8 @@
 # determinants of normalizing flows; and the Gram matrix of a Khatri–Rao product. Each
 # result is checked against a dense computation.
 #
-# The notebook uses `stx.low_rank`, `stx.kron`, `stx.mapped_direct_sum`,
-# `stx.permutation`, `stx.selection` and the entrywise product `stx.multiply`
+# The notebook uses `stx.low_rank`, `stx.kron`, `stx.structures.mapped_direct_sum`,
+# `stx.permutation`, `stx.selection` and the entrywise product `stx.tensor_ops.multiply`
 # ([Operators](../reference/operators.md));
 # `stx.logdet`, `stx.logabsdet` and `stx.diagonal` ([Queries](../reference/queries.md));
 # `stx.cost`, `stx.explain` and `stx.Limits`
@@ -227,7 +227,10 @@ def monarch_layer(left, right):
     blocks = left.shape[0]
     P = stx.permutation(np.arange(blocks**2).reshape(blocks, blocks).T.ravel())
     return (
-        P.H @ stx.mapped_direct_sum(stx.dense, left) @ P @ stx.mapped_direct_sum(stx.dense, right)
+        P.H
+        @ stx.structures.mapped_direct_sum(stx.dense, left)
+        @ P
+        @ stx.structures.mapped_direct_sum(stx.dense, right)
     )
 
 
@@ -239,7 +242,7 @@ def walsh_layer(levels):
 def rope_layer(angles):
     cos, sin = np.cos(angles), np.sin(angles)
     rotations = np.stack([np.stack([cos, -sin], -1), np.stack([sin, cos], -1)], -2)
-    return stx.mapped_direct_sum(stx.dense, rotations)
+    return stx.structures.mapped_direct_sum(stx.dense, rotations)
 
 
 left, right = rng.normal(size=(2, k, k, k))
@@ -482,7 +485,7 @@ Z = stx.kron(A, B) @ stx.selection((R + 1) * np.arange(R), R * R).H
 print(Z.shape)
 
 identity = np.eye(R)
-for gram in (Z.H @ Z, stx.multiply(A.H @ A, B.H @ B)):
+for gram in (Z.H @ Z, stx.tensor_ops.multiply(A.H @ A, B.H @ B)):
     query = gram @ identity
     gram_matrix = stx.compute(query, limits=stx.Limits(max_dense_entries=R * R))
     print(stx.cost(query, limits=stx.Limits(max_dense_entries=R * R)))
