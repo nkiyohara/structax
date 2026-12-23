@@ -65,6 +65,7 @@ def _install_jax_trees() -> None:
                 tree_util,
                 _checkify,
                 _result_flatten,
+                run_handle,
             )
         )
         prng_key = dtypes.prng_key
@@ -190,7 +191,7 @@ def canonical_dtype(dtype, *, key=False) -> np.dtype | str:
         return dtype
     host = isinstance(value, (np.ndarray, np.generic))
     bare = isinstance(value, (type, np.dtype))
-    if _using_numpy() and (host or bare):
+    if (host or bare) and _using_numpy():
         return _key_dtype(value, dtype, "numpy") if key else dtype
     if (host or is_jax_array(value)) and "jax" in _backends:
         from .jax import physical_dtype
@@ -266,6 +267,15 @@ def static_union(existing, additions):
 
         return build(existing, additions)
     return existing.union(additions)
+
+
+def run_handle(function, args, policy=()):
+    """Capture operations on shared handles with the same storage contract as eager calls."""
+    if capturing_graph():
+        from .torch_capture import compiled_handle
+
+        return compiled_handle(function, args, policy, by_name)
+    return function(*args, *policy)
 
 
 def run_captured(boundary, receiver, args, kwargs):
@@ -435,7 +445,6 @@ def _using_numpy():
 def backend_key(*arrays: Any) -> str:
     """Resolve the storage identity for layouts, even before a kernel table is loaded."""
     selected = _selected.get()
-    default = _default_backend()
     families = set()
     pending = list(arrays)
     while pending:
@@ -446,7 +455,7 @@ def backend_key(*arrays: Any) -> str:
             pending.extend(x.values())
         elif is_torch_array(x):
             families.add("torch")
-        elif (selected or default) == "numpy" and isinstance(x, (np.ndarray, np.generic)):
+        elif isinstance(x, (np.ndarray, np.generic)) and _using_numpy():
             families.add("numpy")
         elif hasattr(x, "__dlpack__") or hasattr(x, "__jax_array__"):
             module = type(x).__module__.split(".")[0]
@@ -465,7 +474,9 @@ def backend_key(*arrays: Any) -> str:
                 )
             raise TypeError(f"The {selected} backend cannot use {next(iter(families))} arrays")
         return selected
-    family = next(iter(families), default)
+    family = next(iter(families)) if families else _default_backend()
+    if family == "jax":
+        _ensure_jax()
     if family not in _backends and family not in ("torch", "numpy"):
         raise Unsupported(f"No backend for {family} arrays")
     return family
@@ -503,6 +514,7 @@ install_result_runtime(
         canonical_dtype,
         status_reference,
         flatten=_result_flatten,
+        run_handle=run_handle,
     )
 )
 register_kinds(Result, Diagnostics, CachedFactors)

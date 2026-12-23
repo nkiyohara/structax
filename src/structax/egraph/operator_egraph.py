@@ -12,7 +12,7 @@ from typing import TypeVar
 
 from ..algebra import TensorNetwork
 from ..algebra.canonical import incidence_order
-from ..backends import backend_key
+from ..backends import backend_key, by_name
 from ..backends.table import CapabilityRefusal
 from ..calculus.facts import stack_facts
 from ..calculus.literal_sums import (
@@ -890,7 +890,9 @@ class OperatorEGraph:
                     map_leaves(candidate, lambda _, a: placeholders[id(a)])
                     for candidate in candidates
                 )
-                with Builder(tuple(placeholders.values())) as trial:
+                with Builder(
+                    tuple(placeholders.values()), default_dtype=by_name(self.backend).default_dtype
+                ) as trial:
                     self._canonical_constructor(
                         symbolic.with_operands(replacements), term, opaque=opaque
                     )
@@ -898,7 +900,7 @@ class OperatorEGraph:
                     return None
 
             # Structured fields can require a particular representation.
-            with Builder(inputs) as trace:
+            with Builder(inputs, default_dtype=by_name(self.backend).default_dtype) as trace:
                 raw = term.operator.with_operands(candidates)
                 other = self._canonical_constructor(raw, term, opaque=opaque)
                 same_type = (other.shape, other.dtype) == (term.operator.shape, term.operator.dtype)
@@ -964,7 +966,11 @@ class OperatorEGraph:
                 return node
             return map_leaves(node, lambda _, v: bound[id(v)])
 
-        trace = Builder(values, properties=lambda a: infer(a, self.rules, memo=self._memo))
+        trace = Builder(
+            values,
+            default_dtype=by_name(self.backend).default_dtype,
+            properties=lambda a: infer(a, self.rules, memo=self._memo),
+        )
         with trace:
             if not rule.matches(subject, budget=self._remaining):
                 return

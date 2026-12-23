@@ -254,6 +254,13 @@ def _same_dtype(left, right):
 def promote_dtypes(*types):
     """Find a common dtype, preserving weak kinds and ignoring unspecified types."""
     typed = tuple(dtype for dtype in types if dtype is not None)
+    if (
+        typed
+        and isinstance(typed[0], np.dtype)
+        and typed[0].isnative
+        and all(_same_dtype(typed[0], other) for other in typed[1:])
+    ):
+        return typed[0]
     if any(isinstance(t, str) or np.result_type(t).kind in "fc" for t in typed):
         return working_dtype(*typed)
     return np.result_type(*typed) if typed else None

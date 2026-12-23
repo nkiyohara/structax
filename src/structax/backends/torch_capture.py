@@ -18,6 +18,7 @@ from sys import stdlib_module_names
 from types import CellType, CodeType, FunctionType, MethodType, ModuleType, SimpleNamespace
 from typing import Any
 
+import numpy as np
 from torch import SymBool, SymFloat, SymInt
 from torch.compiler import assume_constant_result, is_compiling, nonstrict_trace
 from torch.fx.experimental.symbolic_shapes import guard_scalar
@@ -224,6 +225,8 @@ def _cyclic_input():
 
 def _hand(value, path=()):
     """Expose fields to Dynamo without keeping the source object as a constant."""
+    if isinstance(value, np.dtype):
+        return _Record(np.dtype, (value.str,))
     if isinstance(value, (Enum, type)):
         return _Record(value, None)
     if isinstance(value, _LEAVES):
@@ -278,6 +281,8 @@ def _received(item, *, structural=False):
     if item.attributes is None or isinstance(item.kind, Enum):
         return item.kind
     if isinstance(item.attributes, tuple):
+        if item.kind is np.dtype:
+            return np.dtype(item.attributes[0])
         return item.kind(_received(x, structural=structural) for x in item.attributes)
     node: Any
     if item.module is not None:
@@ -304,3 +309,110 @@ def compiled_compute(computed, receiver, args, kwargs, select_backend):
         return _evaluate(computed, args, kwargs, state, receiver is not None)
     finally:
         _raise_failure()
+
+
+@dataclass(frozen=True)
+class _HandleCall:
+    """Fixed operation and planning policy. All data travels separately in args."""
+
+    function: Any
+    policy: tuple
+
+
+register_pytree_node(
+    _HandleCall,
+    lambda call: ([], (call.function, call.policy)),
+    lambda _, context: _HandleCall(*context),
+)
+
+
+@assume_constant_result
+def _setup(select_backend):
+    select_backend("torch")
+    return True
+
+
+@dataclass(frozen=True)
+class _Slot:
+    index: int
+
+
+@dataclass(frozen=True)
+class _Output:
+    """One tensor per storage slot, plus a tensor-free recipe for Dynamo."""
+
+    arrays: Any
+    layout: Any
+
+
+register_pytree_node(
+    _Output,
+    lambda output: (output.arrays, output.layout),
+    lambda arrays, layout: _Output(arrays, layout),
+)
+
+
+def _layout(value):
+    # Dynamo rebuilds nonstrict outputs without a Python source. It cannot
+    # rebuild the native registry's Literal records or nested TreeSpecs there.
+    # Reduce the template to classes, field names, literals and slot indices.
+    if isinstance(value, np.dtype):
+        return np.dtype, value.str
+    if isinstance(value, _Slot):
+        return _Slot, value.index
+    if type(value) in (tuple, list, frozenset):
+        return type(value), tuple(map(_layout, value))
+    if type(value) is dict:
+        return dict, tuple((key, _layout(v)) for key, v in value.items())
+    if not is_dataclass(value):
+        return None, value
+    return type(value), tuple((f.name, _layout(getattr(value, f.name))) for f in fields(value))
+
+
+def _restore(layout, arrays):
+    kind, value = layout
+    if kind is np.dtype:
+        return np.dtype(value)
+    if kind is _Slot:
+        return arrays[value]
+    if kind in (tuple, list, frozenset):
+        return kind(_restore(x, arrays) for x in value)
+    if kind is dict:
+        return {key: _restore(item, arrays) for key, item in value}
+    if kind is None:
+        return value
+    node = object.__new__(kind)
+    for name, item in value:
+        object.__setattr__(node, name, _restore(item, arrays))
+    return node
+
+
+@nonstrict_trace
+def _handle(call, args):
+    try:
+        positional = tuple(_received(value) for value in args)
+        result = call.function(*positional, *call.policy)
+        # Let the native registration establish sharing before replacing
+        # arrays with indices. Repeated uses then read the same graph output.
+        arrays, layout = tree_flatten(result)
+        return _Output(arrays, _layout(layout.unflatten([_Slot(i) for i in range(len(arrays))])))
+    except Exception as error:
+        trial = _trial.get()
+        if trial is None or not is_compiling():
+            raise
+        trial.error = error
+        return None
+
+
+def compiled_handle(function, args, policy, select_backend):
+    """Capture factor construction or recovery and expose its fields to later builders."""
+    _setup(select_backend)
+    call = _HandleCall(function, policy)
+    args = _hand(args)
+    _begin_trial()
+    try:
+        result = _handle(call, args)
+    finally:
+        _raise_failure()
+    assert result is not None  # _raise_failure has propagated any trial exception.
+    return _restore(result.layout, result.arrays)

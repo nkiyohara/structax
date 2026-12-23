@@ -99,6 +99,7 @@ class ResultRuntime:
     tree: _Trees | None = None
     checkify: Callable[[Any, str], None] = _no_checkify
     flatten: Callable[[Any], Any] = lambda node: None
+    run_handle: Callable = lambda function, args: function(*args)
 
 
 _runtime = ResultRuntime()
@@ -679,6 +680,12 @@ def recover(candidate: T, fallback: T, /) -> T:
         >>> print(stx.recover(trial, old).unwrap())
         2.0
     """
+    if getattr(type(candidate), "_preserve_sharing", False):
+        return _runtime.run_handle(_recover, (candidate, fallback))
+    return _recover(candidate, fallback)
+
+
+def _recover(candidate, fallback):
     ok, columns = _acceptance(candidate, fallback)
     batch = tuple(ok.shape[:-1] if columns else ok.shape)
     mismatch = "recover requires identical PyTree structure and static metadata"
