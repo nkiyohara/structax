@@ -9,7 +9,7 @@ from support.cases import representative_cases
 from support.toeplitz import dense_grid, dense_toeplitz
 
 import structax as stx
-from structax import default_rules
+from structax.api import default_rules
 from structax.backends import use_backend
 from structax.families.toeplitz import (
     bccb,
@@ -108,7 +108,9 @@ def test_block_toeplitz_implicit_row(backend, complex_entries):
     )
     pre = bccb_preconditioner(a)
     q = stx.solve(
-        a, convert(np.arange(6.0)), method=stx.CG(preconditioner=pre, rtol=1e-10, max_iterations=30)
+        a,
+        convert(np.arange(6.0)),
+        method=stx.methods.CG(preconditioner=pre, rtol=1e-10, max_iterations=30),
     )
     assert_ok_value(
         stx.results(q, limits=LIMITS),

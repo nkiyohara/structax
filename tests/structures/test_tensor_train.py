@@ -20,7 +20,7 @@ from structax.structures import (
     tensor_train_round,
 )
 
-RULES = stx.default_rules
+RULES = stx.api.default_rules
 
 DTYPES = (np.float32, np.float64, np.complex64, np.complex128)
 
@@ -193,7 +193,9 @@ def test_large_train_stays_matrix_free():
         (stx.trace(a), np.trace(matrix) * 4**5, "trace_tensor_train"),
         (stx.diagonal(a), np.repeat(np.diag(matrix), 4**5), "diagonal_tensor_train"),
         (
-            stx.solve(a, rhs, method=stx.CG(rtol=1e-13, max_iterations=5, preconditioner=None)),
+            stx.solve(
+                a, rhs, method=stx.methods.CG(rtol=1e-13, max_iterations=5, preconditioner=None)
+            ),
             solution,
             "conjugate_gradients",
         ),
@@ -201,7 +203,9 @@ def test_large_train_stays_matrix_free():
             stx.solve(
                 a,
                 rhs,
-                method=stx.GMRES(rtol=1e-13, max_iterations=5, restart=4, preconditioner=None),
+                method=stx.methods.GMRES(
+                    rtol=1e-13, max_iterations=5, restart=4, preconditioner=None
+                ),
             ),
             solution,
             "generalized_minimal_residual",
@@ -509,7 +513,10 @@ def test_tensor_train_composes_with_ergonomics_and_randomized_methods():
     # Structure-preserving cast, identity_like, indexing, and left vector matmul (#41)
     cast = a.astype(np.float32)
     assert isinstance(cast, TensorTrain) and cast.dtype == np.float32
-    assert stx.identity_like(a).shape == (16, 16) and stx.identity_like(a).dtype == np.float64
+    assert (
+        stx.structures.identity_like(a).shape == (16, 16)
+        and stx.structures.identity_like(a).dtype == np.float64
+    )
 
     rows, cols = [0, 3, 7, 15], [1, 4, 9]
     x = jnp.asarray(rng.standard_normal(3))
@@ -525,19 +532,21 @@ def test_tensor_train_composes_with_ergonomics_and_randomized_methods():
     # Randomized SVD and Nystrom-preconditioned CG (#21) without forming the 16x16 matrix
     key = jax.random.key(3)
     s = stx.results(
-        stx.svdvals(a, k=3, method=stx.RandomizedSVD(oversampling=4), key=key),
+        stx.svdvals(a, k=3, method=stx.methods.RandomizedSVD(oversampling=4), key=key),
         limits=stx.Limits(max_dense_entries=0),
     )
     assert s.ok
     expected_s = np.linalg.svd(dense, compute_uv=False)[:3]
     np.testing.assert_allclose(s.value, expected_s, rtol=1e-2)
 
-    spd = stx.assume(a.H @ a + stx.identity_like(a), stx.positive_definite)
+    spd = stx.assume(a.H @ a + stx.structures.identity_like(a), stx.positive_definite)
     sol = stx.results(
         stx.solve(
             spd,
             v,
-            method=stx.CG(rtol=1e-10, preconditioner=stx.preconditioning.Nystrom(6, key=key)),
+            method=stx.methods.CG(
+                rtol=1e-10, preconditioner=stx.preconditioning.Nystrom(6, key=key)
+            ),
         ),
         limits=stx.Limits(max_dense_entries=0),
     )

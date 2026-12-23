@@ -16,9 +16,9 @@ LIMITS = stx.Limits(max_dense_entries=0)
 
 def stencil(kind, n, shift):
     if kind == "dst":
-        return stx.tridiagonal_toeplitz(n, shift, -0.2)
+        return stx.structures.tridiagonal_toeplitz(n, shift, -0.2)
     if kind == "dct":
-        return stx.reflective_tridiagonal(n, shift, -0.2)
+        return stx.structures.reflective_tridiagonal(n, shift, -0.2)
     if kind == "circulant":
         return stx.circulant(jnp.full(n, -0.2).at[0].set(shift), stx.hermitian)
     return stx.dense(shift * jnp.eye(n) + 0.1, stx.hermitian)
@@ -26,7 +26,7 @@ def stencil(kind, n, shift):
 
 def check_axis_separation(query, expected):
     # Isolate the congruence reduction from the transform and eigenbasis routes.
-    rules = stx.default_rules.without("factor_transform_algebra", "separate_eigen_axes")
+    rules = stx.api.default_rules.without("factor_transform_algebra", "separate_eigen_axes")
     plan = stx.plan(query, rules=rules, limits=LIMITS)
     assert "separate_axes" in {r.name for r in plan.rules_used}
     assert_close(plan.results(query).unwrap(), expected, rtol=3e-11, atol=3e-11)
@@ -82,7 +82,7 @@ def test_joint_weighted_identities_and_repeated_pencil():
     from structax.rules.core import reduction
 
     @dataclass(frozen=True, repr=False, kw_only=True)
-    class JointTrace(stx.Query):
+    class JointTrace(stx.api.Query):
         def output_spec(self, properties):
             return (), working_precision(self.operator)
 
@@ -101,7 +101,7 @@ def test_joint_weighted_identities_and_repeated_pencil():
     for family in ((2 * stx.identity(2), a, a, 3 * stx.identity(2)), (a, b, a, b)):
         query = JointTrace(operator=stx.kron(*family))
         # Only the root trace uses the joint family; its factors use ordinary trace rules.
-        rules = stx.default_rules.extend(joint_trace)
+        rules = stx.api.default_rules.extend(joint_trace)
         plan = stx.plan(query, rules=rules, limits=LIMITS)
         result = plan.results(query)
         assert result.ok
@@ -156,15 +156,17 @@ def test_builders_validate_structure():
         stx.kron_sum(stx.identity(2), stx.dense(np.ones((2, 3))))
     for n in (0, -1):
         with pytest.raises(ValueError, match="positive order"):
-            stx.tridiagonal_toeplitz(n)
+            stx.structures.tridiagonal_toeplitz(n)
     with pytest.raises(ValueError, match="rank 0"):
-        stx.tridiagonal_toeplitz(3, np.ones(2), -1.0)
+        stx.structures.tridiagonal_toeplitz(3, np.ones(2), -1.0)
     with pytest.raises(ValueError, match="real coefficients"):
-        stx.tridiagonal_toeplitz(3, 2.0, 1j)
-    assert isinstance(stx.tridiagonal_toeplitz(1), Operator)
-    assert_close(stx.tridiagonal_toeplitz(1).matvec(jnp.ones(1)), [2.0], rtol=3e-11, atol=3e-11)
+        stx.structures.tridiagonal_toeplitz(3, 2.0, 1j)
+    assert isinstance(stx.structures.tridiagonal_toeplitz(1), Operator)
     assert_close(
-        stx.compute(stx.solve(stx.tridiagonal_toeplitz(1), jnp.ones(1)), limits=LIMITS),
+        stx.structures.tridiagonal_toeplitz(1).matvec(jnp.ones(1)), [2.0], rtol=3e-11, atol=3e-11
+    )
+    assert_close(
+        stx.compute(stx.solve(stx.structures.tridiagonal_toeplitz(1), jnp.ones(1)), limits=LIMITS),
         [0.5],
         rtol=3e-11,
         atol=3e-11,
@@ -187,7 +189,8 @@ def test_tridiagonal_scalar_literals_match_backend(backend, variable, x64):
     rhs = eye[:, 0]
     with jax.enable_x64(x64), stx.use_backend(backend):
         a = stx.kron_sum(
-            stx.tridiagonal_toeplitz(3, *coefficients), stx.tridiagonal_toeplitz(2, 2.0, -0.1)
+            stx.structures.tridiagonal_toeplitz(3, *coefficients),
+            stx.structures.tridiagonal_toeplitz(2, 2.0, -0.1),
         ) + 0.4 * stx.identity(6)
         solution, result = stx.results((stx.solve(a, rhs), stx.logdet(a)), limits=LIMITS)
         matrix = a.matvec(eye)
@@ -279,7 +282,9 @@ def test_two_axis_builder_uses_schur_adi_and_exponential():
     a = stx.banded((jnp.full(2, -0.2), jnp.full(3, 2.0), jnp.full(2, -0.2)), (-1, 0, 1))
     operator = stx.kron_sum(a, a)
     rhs = jnp.arange(9.0)
-    query = stx.solve(operator, rhs, method=stx.ADI(bounds=((1.5, 2.5), (1.5, 2.5)), rtol=1e-10))
+    query = stx.solve(
+        operator, rhs, method=stx.methods.ADI(bounds=((1.5, 2.5), (1.5, 2.5)), rtol=1e-10)
+    )
     plan = stx.plan(query, limits=LIMITS)
     assert "solve_adi" in plan.explain()
     answer = plan.results(query)

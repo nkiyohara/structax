@@ -113,8 +113,8 @@ def compatible_solve(
             kernel of `a`, such as ``stx.orthonormal(N)``. Completeness of the basis
             is a promise for matrix-free iterations. An empty basis, r = 0, gives
             the ordinary solve.
-        method: `stx.CG()`, `stx.MINRES()` or `stx.GMRES()`, or a direct method by
-            default. CG also requires `a` to be positive semidefinite.
+        method: `stx.methods.CG()`, `stx.methods.MINRES()` or `stx.methods.GMRES()`
+            or a direct method by default. CG also requires `a` to be positive semidefinite.
 
     Returns:
         A lazy query whose value has the shape of `b`.

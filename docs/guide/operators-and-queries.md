@@ -245,7 +245,7 @@ Toeplitz and semiseparable operators keep their storage. With a step above one, 
 on the lags that are multiples of the step, and one of a banded operator is again
 banded. A saved plan keeps the spacing.
 
-[`stx.axis_permutation(shape, axes)`](../reference/operators.md) transposes the axes of
+[`stx.tensor_ops.axis_permutation(shape, axes)`](../reference/operators.md) transposes the axes of
 a tensor flattened in row-major order: for `shape=(m, n)` and `axes=(1, 0)` it is the
 commutation matrix, $\operatorname{vec}(X) \mapsto \operatorname{vec}(X^{\mathsf T})$.
 It stores the dimensions only and is orthogonal, so its log absolute determinant is
@@ -267,7 +267,7 @@ B = S @ D @ S.H  # a principal submatrix of a diagonal is diagonal
 no_dense = stx.Limits(max_dense_entries=0)
 x = stx.compute(stx.inv(B) @ jnp.ones(3), limits=no_dense)
 
-P = stx.axis_permutation((3, 4), (1, 0))  # vec(X) to vec(Xᵀ), row-major
+P = stx.tensor_ops.axis_permutation((3, 4), (1, 0))  # vec(X) to vec(Xᵀ), row-major
 X = rng.standard_normal((3, 4))
 y = stx.compute(P @ jnp.asarray(X.ravel()), limits=no_dense)
 print(np.allclose(x, 1 / d[[1, 4, 6]]), np.allclose(y, X.T.ravel()))
@@ -289,7 +289,7 @@ backend; for PyTorch, build them inside `with stx.use_backend("torch"):`.
 
 ## Row-wise Kronecker products
 
-[`stx.rowwise_kron(L, R)`](../reference/operators.md) stores two arrays with $N$ rows
+[`stx.tensor_ops.rowwise_kron(L, R)`](../reference/operators.md) stores two arrays with $N$ rows
 and represents the $N \times d_1 d_2$ matrix whose row $i$ is
 $L_{i,:} \otimes R_{i,:}$, with the right index varying fastest (the face-splitting
 product). Its actions contract the reshaped argument with both factors and do not form
@@ -307,7 +307,9 @@ jax.config.update("jax_enable_x64", True)
 rng = np.random.default_rng(10)
 N, p, q = 1000, 3, 4
 left, right = rng.standard_normal((N, p)), rng.standard_normal((N, q))
-R = stx.rowwise_kron(jnp.asarray(left), jnp.asarray(right))  # row i is left[i] ⊗ right[i]
+R = stx.tensor_ops.rowwise_kron(
+    jnp.asarray(left), jnp.asarray(right)
+)  # row i is left[i] ⊗ right[i]
 w = jnp.asarray(rng.uniform(1.0, 2.0, N))
 W = stx.diag(w, stx.positive_definite)
 queries = (stx.diagonal(R @ R.H), stx.diagonal(R.H @ W @ R))
@@ -337,7 +339,7 @@ asking for `op.norm_bound()`, a structural upper bound on the spectral norm.
 The bound may be loose.
 
 `op.properties` contains promises attached directly to this node. Ask
-`stx.rules.infer(op, stx.default_rules)` for all facts derivable with the default
+`stx.rules.infer(op, stx.api.default_rules)` for all facts derivable with the default
 rules. Here the diagonal carries the positive-definite promise. Adding a Gram
 matrix preserves it, so the sum needs no extra promise.
 
@@ -353,10 +355,10 @@ with stx.use_backend("numpy"):
     assert K.shape == K.tensor_shape == (8, 8)
     assert K.bounded and K.norm_bound() >= 9
     assert stx.positive_definite not in K.properties
-    facts = stx.rules.infer(K, stx.default_rules)
+    facts = stx.rules.infer(K, stx.api.default_rules)
     assert stx.positive_definite in facts
     for op in (K, D + stx.dense(U) @ stx.dense(U).T):
-        assert stx.rules.infer(op, stx.default_rules) == facts
+        assert stx.rules.infer(op, stx.api.default_rules) == facts
         query = stx.solve(op, np.ones(8))
         plan = stx.plan(query, limits=stx.Limits(max_dense_entries=1))
         assert "woodbury" in {rule.name for rule in plan.rules_used}
@@ -508,7 +510,7 @@ sample(K)
 
 The precision of an intrinsic Gaussian field and an elliptic operator with Neumann
 boundary conditions are singular. Both are solved under an exact constraint $C x = d$,
-such as a zero sum. `stx.constrained_solve` answers the leading part $x$ of
+such as a zero sum. `stx.linalg.constrained_solve` answers the leading part $x$ of
 
 $$
 \begin{bmatrix} A & C^{\mathsf H} \\ C & 0 \end{bmatrix}
@@ -516,7 +518,7 @@ $$
 \begin{bmatrix} b \\ d \end{bmatrix},
 $$
 
-and `stx.restricted_logdet` the $\log\det(Z^{\mathsf H} A Z)$ that normalizes the density
+and `stx.linalg.restricted_logdet` the $\log\det(Z^{\mathsf H} A Z)$ that normalizes the density
 on the constraint, where $Z$ is an orthonormal basis of $\ker C$. $A$ only has to be
 positive definite on $\ker C$, so no jitter is added. Here $-\tau u'' = f$ with zero flux
 at both ends keeps its band on 100,000 cells:
@@ -539,8 +541,8 @@ mean = stx.dense(jnp.full((1, n), 1 / n))
 
 def problem(tau):
     A = stx.banded((tau * main, tau * off, tau * off), (0, 1, -1), stx.positive_semidefinite)
-    u = stx.constrained_solve(A, f, constraints=mean, values=jnp.array([3.0]))
-    return u, stx.restricted_logdet(A, constraints=mean)
+    u = stx.linalg.constrained_solve(A, f, constraints=mean, values=jnp.array([3.0]))
+    return u, stx.linalg.restricted_logdet(A, constraints=mean)
 
 
 u, volume = stx.results(problem(1.0))
@@ -552,7 +554,7 @@ print(round(float(jax.grad(lambda tau: stx.compute(problem(tau)[1]))(2.0)), 3))
 cut = off.at[n // 2].set(0.0)
 ends = main.at[jnp.array([n // 2, n // 2 + 1])].set(1.0)
 A = stx.banded((ends, cut, cut), (0, 1, -1), stx.positive_semidefinite)
-broken = stx.results(stx.constrained_solve(A, f, constraints=mean))
+broken = stx.results(stx.linalg.constrained_solve(A, f, constraints=mean))
 print(bool(broken.ok), broken.value[:2])
 ```
 
@@ -573,7 +575,7 @@ direction that the constraint does not remove is reported instead of regularized
 * With `stx.positive_semidefinite`, banded, sparse and block-diagonal operators keep
   their structure, and Kronecker products and sums use their factors. With only
   `stx.hermitian`, the dense matrix is formed within `max_dense_entries`.
-* `method=stx.CG()`, `stx.MINRES()` or `stx.GMRES()` only applies $A$. That $A$ is
+* `method=stx.methods.CG()`, `stx.methods.MINRES()` or `stx.methods.GMRES()` only applies $A$. That $A$ is
   positive definite on $\ker C$ is then a promise.
 * `stx.solve` and `stx.slogdet` of `stx.block([[A, C.H], [C, None]])` use the same rules
   when $A$ is declared positive semidefinite. Write the zero block as `None`. A stored
@@ -658,7 +660,7 @@ $\lambda$, some pair would be $(0, 0)$. The pencil is singular, and the answer i
 status `UNRESOLVED`. That test is relative to the sizes of $A$ and $B$, so rescaling either
 one does not change it.
 
-`stx.generalized_schur(A, metric=B)` is the QZ decomposition behind these pairs. It runs
+`stx.linalg.generalized_schur(A, metric=B)` is the QZ decomposition behind these pairs. It runs
 in SciPy on the CPU, through a host callback under JAX and only eagerly in PyTorch. Two
 triangular matrices of one orientation, two diagonal ones and a unitary $B$ do not need
 it. Homogeneous pairs have first derivatives at separated eigenvalues, also at an
@@ -667,7 +669,7 @@ are not unique and have no derivative rules.
 
 ## Spectral projectors
 
-[`stx.spectral_projector`](../reference/functions.md#structax.spectral_projector) is the
+[`stx.linalg.spectral_projector`](../reference/functions.md#structax.linalg.spectral_projector) is the
 orthogonal projector $P$ onto selected eigenspaces of a Hermitian operator. An interval
 $(a, b)$ selects the eigenvalues with $a \le \lambda < b$, and `rank=k` selects the $k$
 largest, or the $k$ smallest with `which="smallest"`. $P$ is an operator, so it composes,
@@ -692,17 +694,17 @@ x = rng.standard_normal(6)
 
 def energy(H):
     H = stx.dense((H + H.T) / 2, stx.hermitian)
-    P = stx.spectral_projector(H, rank=4, which="smallest")
+    P = stx.linalg.spectral_projector(H, rank=4, which="smallest")
     return stx.compute(stx.trace(P @ H))
 
 
-P = stx.spectral_projector(stx.dense(H, stx.hermitian), interval=(-1.0, 2.0))
+P = stx.linalg.spectral_projector(stx.dense(H, stx.hermitian), interval=(-1.0, 2.0))
 occupied, count, response = stx.compute(
     (P @ x, stx.trace(P), (P @ stx.dense(B) @ P) @ x), limits=stx.Limits(max_dense_entries=0)
 )
 gradient = jax.grad(energy)(H)
 print(float(count), np.allclose(gradient, stx.to_dense(P)))
-split = stx.results(stx.spectral_projector(stx.dense(H, stx.hermitian), rank=4) @ x)
+split = stx.results(stx.linalg.spectral_projector(stx.dense(H, stx.hermitian), rank=4) @ x)
 print(split.status_name)
 ```
 
@@ -723,7 +725,7 @@ NaN. The same happens when an eigenvalue coincides with a finite endpoint of an 
     np.testing.assert_allclose(response, V @ (V.T @ B @ V) @ (V.T @ x), atol=1e-12)
     ```
 
-With `method=stx.LOBPCG()` or `method=stx.Arnoldi()`, the projector onto $k$ extreme
+With `method=stx.methods.LOBPCG()` or `method=stx.methods.Arnoldi()`, the projector onto $k$ extreme
 eigenspaces needs only products with the operator. Pass a starting block with more than
 $k$ columns and `separation`, a number that at most $k$ eigenvalues exceed. The
 [functions reference](../reference/functions.md#spectral-subspaces) states what each
@@ -731,7 +733,7 @@ route establishes.
 
 ## Exponential integrators
 
-[`stx.phi_action`](../reference/functions.md) evaluates
+[`stx.linalg.phi_action`](../reference/functions.md) evaluates
 $\varphi_0(tA) u_0 + \varphi_1(tA)(t f)$, one step of the exponential Euler method for
 $u' = A u + f$, from products with $A$ only. Here $A$ is a banded second-difference
 matrix scaled by $t$; the scaling is part of the expression.
@@ -750,7 +752,9 @@ ones = np.ones(n - 1)
 A = stx.banded((ones, -2 * np.ones(n), ones), (-1, 0, 1))
 u0 = jnp.asarray(np.sin(np.pi * np.arange(1, n + 1) / (n + 1)))
 f = jnp.asarray(rng.standard_normal(n))
-step = stx.results(stx.phi_action(t * A, u0, t * f, method=stx.TaylorExp(rtol=1e-12)))
+step = stx.results(
+    stx.linalg.phi_action(t * A, u0, t * f, method=stx.methods.TaylorExp(rtol=1e-12))
+)
 print(step.status_name)
 ```
 
@@ -772,7 +776,7 @@ diagnostics instead of the bare array; see
 [results and failures](results-and-failures.md).
 
 For several times, import `exp_action` from `structax.functions.matrix_functions`.
-Both `exp_action(A, b, times=ts, steps=m)` and `stx.phi_action(A, b, k, times=ts, steps=m)`
+Both `exp_action(A, b, times=ts, steps=m)` and `stx.linalg.phi_action(A, b, k, times=ts, steps=m)`
 return a tuple of queries in the order of `ts`, one per time with its own status.
 Plan the tuples together to share an Arnoldi basis for the same inputs and step count.
 
@@ -815,7 +819,7 @@ every signature.
 ## Named methods
 
 Iterative and randomized methods run only when you name one on a query, or when
-`method=stx.Auto()` permits the planner to choose one. A named iteration must meet its
+`method=stx.methods.Auto()` permits the planner to choose one. A named iteration must meet its
 own stopping tolerance on the operator as written, or its status is `NOT_CONVERGED`; a
 probe estimator reports its sampling error as `diagnostics.standard_error`.
 
@@ -839,7 +843,7 @@ probe estimator reports its sampling error as `diagnostics.standard_error`.
 
 Counts are spelled `num_probes=` and `num_steps=`; a method that uses another for its
 inner solves takes it as `inner_method=`, as in
-`stx.SLQ(num_probes=64, inner_method=stx.CG())`. The
+`stx.methods.SLQ(num_probes=64, inner_method=stx.methods.CG())`. The
 [methods reference](../reference/methods.md) lists every method, preconditioner and
 randomized approximation with its settings.
 
@@ -865,7 +869,7 @@ J = stx.dense(jnp.asarray(rng.standard_normal((5, 200))))
 kkt = stx.assume(stx.block([[H, J.H], [J, None]]), stx.hermitian)
 rhs = jnp.asarray(rng.standard_normal(205))
 
-query = stx.solve(kkt, rhs, method=stx.MINRES(rtol=1e-11))
+query = stx.solve(kkt, rhs, method=stx.methods.MINRES(rtol=1e-11))
 x = stx.results(query, limits=stx.Limits(max_dense_entries=0))
 print(x.status_name, int(x.diagnostics.iterations) <= 205)
 ```
@@ -920,7 +924,7 @@ def outputs(theta):
 
 
 J = stx.jacobian(outputs, theta)  # 10 × 300, known only by its products
-query = stx.diagonal(J.H @ J, method=stx.XDiag(num_probes=32), key=jax.random.key(0))
+query = stx.diagonal(J.H @ J, method=stx.methods.XDiag(num_probes=32), key=jax.random.key(0))
 estimate = stx.compute(query, limits=stx.Limits(max_dense_entries=0))
 print(estimate.shape)
 ```
@@ -938,9 +942,9 @@ print(estimate.shape)
 
 ### An inverse square root by shifted solves
 
-`stx.PartialFraction.inv_sqrt` chooses a rational function
+`stx.linalg.PartialFraction.inv_sqrt` chooses a rational function
 $r(z) = \sum_j w_j / (z - \sigma_j)$ with $r(z) \approx z^{-1/2}$ on a positive interval.
-`stx.rational_action` then needs only solves with $A - \sigma_j I$, here from one shared
+`stx.linalg.rational_action` then needs only solves with $A - \sigma_j I$, here from one shared
 CG basis. Two errors are reported separately: a bound on $|z^{-1/2} - r(z)|$ in exact
 arithmetic, known before any solve, and a bound on the error of the solves, from each
 residual.
@@ -954,13 +958,16 @@ import structax as stx
 
 jax.config.update("jax_enable_x64", True)
 n = 400
-A = stx.assume(stx.tridiagonal_toeplitz(n, 2.1, -1.0), stx.positive_definite)
+A = stx.assume(stx.structures.tridiagonal_toeplitz(n, 2.1, -1.0), stx.positive_definite)
 b = jnp.ones(n)
 
-r = stx.PartialFraction.inv_sqrt((0.1, 4.1), num_poles=12)
-method = stx.CG(rtol=1e-10, preconditioner=None)
+r = stx.linalg.PartialFraction.inv_sqrt((0.1, 4.1), num_poles=12)
+method = stx.methods.CG(rtol=1e-10, preconditioner=None)
 action, residuals = stx.results(
-    (stx.rational_action(A, b, r, method=method), stx.rational_residuals(A, b, r, method=method))
+    (
+        stx.linalg.rational_action(A, b, r, method=method),
+        stx.linalg.rational_residuals(A, b, r, method=method),
+    )
 )
 evidence = r.error_bounds(residuals)
 print(action.status_name, r.error_bound < 1e-12, float(evidence.solve_error) < 1e-7)
@@ -972,8 +979,8 @@ OK True True
 
 The interval is a promise about the spectrum. A Rayleigh quotient or a Cholesky pivot
 that refutes it gives the status `VIOLATED`, but passing those checks does not prove it.
-With `method=None` each system has its own exact plan, and `stx.RationalKrylov` projects
-all of them onto one space. A prescribed `stx.PartialFraction(poles, weights)` applies to
+With `method=None` each system has its own exact plan, and `stx.methods.RationalKrylov` projects
+all of them onto one space. A prescribed `stx.linalg.PartialFraction(poles, weights)` applies to
 any square operator. If no resolvent bound is known for a pole, `error_bounds` gives no
 solve error and names the missing bound in `missing`.
 
@@ -1015,8 +1022,8 @@ K = stx.assume(kernel + stx.diag(jnp.full(n, 0.5)), stx.positive_definite)
 y = jnp.asarray(rng.standard_normal(n))
 x, logdet = stx.results(
     (
-        stx.solve(K, y, method=stx.CG(rtol=1e-10, preconditioner=None)),
-        stx.logdet(K, method=stx.SLQ(num_probes=64, num_steps=40), key=jax.random.key(0)),
+        stx.solve(K, y, method=stx.methods.CG(rtol=1e-10, preconditioner=None)),
+        stx.logdet(K, method=stx.methods.SLQ(num_probes=64, num_steps=40), key=jax.random.key(0)),
     )
 )
 print(x.status_name, logdet.status_name)

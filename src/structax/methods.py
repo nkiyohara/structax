@@ -2,8 +2,8 @@
 
 By default Structax answers a query exactly, up to rounding. A method from this module
 is used only when you attach it to a query: an iteration, as in
-`stx.solve(K, b, method=stx.CG())`, answers to a tolerance you give; an estimator, as in
-`stx.trace(K, method=stx.Hutchinson(100), key=key)`, answers from random probes drawn from
+`stx.solve(K, b, method=stx.methods.CG())`, answers to a tolerance you give; an estimator, as in
+`stx.trace(K, method=stx.methods.Hutchinson(100), key=key)`, answers from random probes drawn from
 your key. Inspect the result's diagnostics for sampling uncertainty. Randomized XTrace
 and XDiag report sample spread and leave the standard error unknown (NaN).
 
@@ -19,7 +19,6 @@ from inspect import isroutine
 from math import isfinite
 from numbers import Complex, Integral, Number, Real
 from operator import index
-from sys import modules
 from typing import Any, ClassVar, Literal
 
 import numpy as np
@@ -29,7 +28,7 @@ from .backends import array_dtype, canonical_dtype
 from .backends import register_kinds as _register_kinds
 from .errors import Unsupported
 from .fields import PyTreeNode, array_leaves, key_field, static
-from .operators.base import Operator
+from .operators import base
 from .properties import Property, invertible, positive_definite
 
 
@@ -37,6 +36,7 @@ from .properties import Property, invertible, positive_definite
 class Method(PyTreeNode):
     """A named algorithm, usually approximate unless its class declares ``exact``."""
 
+    _public_namespace: ClassVar[str] = "methods"
     exact: ClassVar[bool] = False
     # Extra query arguments needed to try this method when explaining a refusal.
     probe_arguments: ClassVar[tuple[str, ...]] = ()
@@ -83,14 +83,20 @@ class Method(PyTreeNode):
         """
         return None
 
+    @classmethod
+    def _constructor_name(cls) -> str:
+        if cls.__module__ == __name__:
+            return f"stx.{cls._public_namespace}.{cls.__name__}"
+        return cls.__name__
+
     def describe(self) -> str:
         """This method as code you can paste, the way `explain` and failures print it:
-        Structax's own methods as `stx.CG(...)`, nested methods alike, and only the
+        Structax's own methods as `stx.methods.CG(...)`, nested methods alike, and only the
         settings that differ from their defaults."""
         settings = []
         for field in fields(self):
             value = getattr(self, field.name)
-            if isinstance(value, Operator):
+            if isinstance(value, base.Operator):
                 settings.append(f"{field.name}=<operator>")
             elif isinstance(value, Method):
                 settings.append(f"{field.name}={value.describe()}")
@@ -105,13 +111,7 @@ class Method(PyTreeNode):
                 settings.append(f"{field.name}=<array tuple>")
             elif value != field.default:
                 settings.append(f"{field.name}={value!r}")
-        kind = type(self)
-        package = modules[__package__]
-        public = kind.__name__ in package.__all__
-        prefix = "stx." if public and getattr(package, kind.__name__) is kind else ""
-        if kind.__module__ == __name__ and (domain := getattr(kind, "_public_namespace", None)):
-            prefix = f"stx.{domain}."
-        return f"{prefix}{kind.__name__}({', '.join(settings)})"
+        return f"{self._constructor_name()}({', '.join(settings)})"
 
 
 @dataclass(frozen=True, kw_only=True)
@@ -211,7 +211,7 @@ class PivotedCholesky(_LowRankPreconditioner):
     """
 
 
-Preconditioner = Operator | Callable[[Operator], Operator] | Literal["auto"] | None
+Preconditioner = base.Operator | Callable[[base.Operator], base.Operator] | Literal["auto"] | None
 """An operator close to the coefficient and easy to invert, a function that builds one,
 `"auto"` to let the planner choose, or `None`."""
 
@@ -220,8 +220,8 @@ def _check_preconditioner(method, *extra):
     setting = method.preconditioner
     if setting is None or isinstance(setting, str) and setting == "auto":
         return
-    if not isinstance(setting, (Operator, *extra)):
-        choices = ", ".join(kind.__name__ for kind in (Operator, *extra))
+    if not isinstance(setting, (base.Operator, *extra)):
+        choices = ", ".join(kind.__name__ for kind in (base.Operator, *extra))
         raise ValueError(
             f'{type(method).__name__} preconditioner must be {choices}, "auto", or None'
         )
@@ -256,7 +256,7 @@ class Auto(_Iteration):
     max_iterations: int | None = static(default=None)
     num_probes: int = static(default=32)
     num_steps: int = static(default=30)
-    preconditioner: Operator | Literal["auto"] | None = "auto"
+    preconditioner: base.Operator | Literal["auto"] | None = "auto"
     restart: int = static(default=30)
 
     def __post_init__(self):
@@ -335,17 +335,17 @@ class CG(_Krylov):
 
     Examples:
         >>> A = stx.toeplitz(np.array([2.0, -1.0, 0.0, 0.0]), stx.positive_definite)
-        >>> answer = stx.results(stx.solve(A, np.ones(4), method=stx.CG(rtol=1e-6)))
+        >>> answer = stx.results(stx.solve(A, np.ones(4), method=stx.methods.CG(rtol=1e-6)))
         >>> print(answer.status_name, np.round(answer.value, 4))
         OK [2. 3. 3. 2.]
 
         A Jacobi preconditioner given as an operator, and an iteration cap that is
         too small:
 
-        >>> jacobi = stx.CG(rtol=1e-6, preconditioner=stx.diag(np.full(4, 2.0)))
+        >>> jacobi = stx.methods.CG(rtol=1e-6, preconditioner=stx.diag(np.full(4, 2.0)))
         >>> print(stx.results(stx.solve(A, np.ones(4), method=jacobi)).status_name)
         OK
-        >>> short = stx.CG(rtol=1e-6, max_iterations=1)
+        >>> short = stx.methods.CG(rtol=1e-6, max_iterations=1)
         >>> print(stx.results(stx.solve(A, np.ones(4), method=short)).status_name)
         NOT_CONVERGED
     """
@@ -355,7 +355,7 @@ class CG(_Krylov):
     @classmethod
     def from_spectrum(
         cls,
-        operator: Operator,
+        operator: base.Operator,
         interval: tuple[float, float],
         *,
         rtol: float,
@@ -415,7 +415,7 @@ class GMRES(_Krylov):
 
     Examples:
         >>> A = stx.dense(np.array([[3.0, 1.0], [0.0, 2.0]]))
-        >>> gmres = stx.GMRES(rtol=1e-6)
+        >>> gmres = stx.methods.GMRES(rtol=1e-6)
         >>> answer = stx.results(stx.solve(A, np.array([4.0, 2.0]), method=gmres))
         >>> print(answer.status_name, np.round(answer.value, 4))
         OK [1. 1.]
@@ -631,7 +631,8 @@ class Hutchinson(Method):
     C. Bekas, E. Kokiopoulou and Y. Saad, Appl. Numer. Math. 57 (2007).
 
     With `inner_method`, a product with an inverse is a solve by that method, as in
-    `stx.trace(stx.inv(K) @ dK, method=stx.Hutchinson(32, inner_method=stx.CG()), key=key)`;
+    `stx.trace(stx.inv(K) @ dK, method=stx.methods.Hutchinson(32,
+    inner_method=stx.methods.CG()), key=key)`;
     without it, such a solve is exact.
 
     The derivative is that of the returned estimate on the same probes, an
@@ -921,7 +922,7 @@ class ArnoldiFunction(_Iteration):
     Builds an unrestarted, twice-orthogonalized Krylov basis Q for each
     right-hand side and returns Q f(Qᴴ A Q) Qᴴ b. Use it with a matrix function
     of a non-Hermitian operator, as in ``stx.apply(stx.expm(A), b,
-    method=stx.ArnoldiFunction())``; `stx.LanczosFunction` is the Hermitian
+    method=stx.methods.ArnoldiFunction())``; `stx.methods.LanczosFunction` is the Hermitian
     counterpart.
 
     Derivatives hold each basis Q fixed and differentiate Q f(Qᴴ A Q) Qᴴ b. This
@@ -988,7 +989,7 @@ def fixed_numbers(values, name):
 
 @dataclass(frozen=True)
 class RationalKrylov(_Iteration):
-    """Project every pole of a `stx.PartialFraction` onto one rational Krylov space.
+    """Project every pole of a `stx.linalg.PartialFraction` onto one rational Krylov space.
 
     The basis of each right-hand side starts with b and continues with direct
     solves of (A − ξI) w = v, cycling through `poles`. One factorization per distinct
@@ -1004,10 +1005,10 @@ class RationalKrylov(_Iteration):
 
     Examples:
         >>> a = stx.diag(np.array([1., 3.]))
-        >>> r = stx.PartialFraction(poles=(-1., 0.), weights=(1., 1.))
-        >>> method = stx.RationalKrylov(poles=(-1.,), steps=1)
+        >>> r = stx.linalg.PartialFraction(poles=(-1., 0.), weights=(1., 1.))
+        >>> method = stx.methods.RationalKrylov(poles=(-1.,), steps=1)
         >>> with stx.use_backend("numpy"):
-        ...     x = stx.compute(stx.rational_action(a, np.ones(2), r, method=method))
+        ...     x = stx.compute(stx.linalg.rational_action(a, np.ones(2), r, method=method))
         >>> np.testing.assert_allclose(x, [1.5, 7 / 12])
     """
 
@@ -1105,7 +1106,38 @@ class GraphProbing(Method):
         return f"stx.sparsity.GraphProbing(rows=..., cols=..., distance={self.distance}{solve})"
 
 
-__all__ = []
+__all__ = [
+    "Method",
+    "Auto",
+    "CG",
+    "MINRES",
+    "GMRES",
+    "BiCGSTAB",
+    "LSMR",
+    "Chebyshev",
+    "FlexibleCG",
+    "FlexibleGMRES",
+    "BlockCG",
+    "BlockGMRES",
+    "ADI",
+    "CirculantEmbedding",
+    "QRCholesky",
+    "IterativeRefinement",
+    "Lanczos",
+    "LOBPCG",
+    "Arnoldi",
+    "RandomizedSVD",
+    "LanczosFunction",
+    "ArnoldiFunction",
+    "RationalKrylov",
+    "TaylorExp",
+    "Hutchinson",
+    "HutchPP",
+    "XTrace",
+    "XDiag",
+    "SLQ",
+    "HagerHigham",
+]
 
 _register_kinds(Method)
 

@@ -25,7 +25,7 @@ def _sample(shape, dtype):
 
 @pytest.mark.parametrize("shape", [(3, 3), (5, 3), (3, 5)])
 @pytest.mark.parametrize("dtype", [np.float32, np.float64, np.complex64, np.complex128])
-@pytest.mark.parametrize("constructor", [stx.pinv, stx.null_space])
+@pytest.mark.parametrize("constructor", [stx.pinv, stx.linalg.null_space])
 def test_repeated_cluster(shape, dtype, constructor):
     a, da, c, seed = _sample(shape, dtype)
     m, n = shape
@@ -60,7 +60,7 @@ def test_repeated_cluster(shape, dtype, constructor):
     )
 
 
-@pytest.mark.parametrize("constructor", [stx.pinv, stx.null_space])
+@pytest.mark.parametrize("constructor", [stx.pinv, stx.linalg.null_space])
 @pytest.mark.parametrize("verify", [True, False])
 def test_cutoff_failures(constructor, verify):
     def evaluate(x, b):
@@ -93,7 +93,7 @@ def test_cutoff_failures(constructor, verify):
         assert np.isnan(array[1:-1]).all()
 
 
-@pytest.mark.parametrize("constructor", [stx.pinv, stx.null_space])
+@pytest.mark.parametrize("constructor", [stx.pinv, stx.linalg.null_space])
 @pytest.mark.parametrize("dtype,exponent", [(jnp.complex64, 60), (jnp.complex128, 500)])
 def test_binary_scales(constructor, dtype, exponent):
     a = jnp.diag(jnp.array([1j, 0.1, 0], dtype=dtype))
@@ -118,7 +118,7 @@ def test_binary_scales(constructor, dtype, exponent):
             np.testing.assert_allclose(actual, expected, rtol=1e-5, atol=1e-6, equal_nan=False)
 
 
-@pytest.mark.parametrize("constructor", [stx.pinv, stx.null_space])
+@pytest.mark.parametrize("constructor", [stx.pinv, stx.linalg.null_space])
 @pytest.mark.parametrize("cutoff", [0.1, 1.25])
 def test_constant_clusters(constructor, cutoff):
     x = jnp.array([4.0, 2.0, 2.0])
@@ -132,13 +132,13 @@ def test_constant_clusters(constructor, cutoff):
     inverse = constructor is stx.pinv and cutoff < 1
     expected = -1 / x**2 if inverse else jnp.zeros_like(x)
     np.testing.assert_allclose(
-        y, 1 + (1 / x if inverse else int(constructor is stx.null_space and cutoff > 1))
+        y, 1 + (1 / x if inverse else int(constructor is stx.linalg.null_space and cutoff > 1))
     )
     np.testing.assert_allclose(dy, expected)
     np.testing.assert_allclose(g, expected)
 
 
-@pytest.mark.parametrize("constructor", [stx.pinv, stx.null_space])
+@pytest.mark.parametrize("constructor", [stx.pinv, stx.linalg.null_space])
 def test_failed_input_status(constructor):
     from structax.operators import guard_operator
 
@@ -169,7 +169,7 @@ def test_nested_range_projector():
 
     def value(x):
         inverse = stx.pinv(stx.dense(x), rtol=0.25)
-        op = stx.identity(5) - stx.null_space(inverse, rtol=0.25)
+        op = stx.identity(5) - stx.linalg.null_space(inverse, rtol=0.25)
         return stx.compute(op @ b)
 
     def reference(t):
@@ -185,7 +185,7 @@ def test_nested_range_projector():
 
 
 @pytest.mark.torch
-@pytest.mark.parametrize("constructor", [stx.pinv, stx.null_space])
+@pytest.mark.parametrize("constructor", [stx.pinv, stx.linalg.null_space])
 def test_torch_cluster(constructor):
     torch = pytest.importorskip("torch")
     a, da, c, _ = _sample((3, 3), np.complex128)
@@ -216,7 +216,7 @@ def test_torch_cluster(constructor):
                     assert torch.isnan(array).all()
 
 
-@pytest.mark.parametrize("constructor", [stx.pinv, stx.null_space])
+@pytest.mark.parametrize("constructor", [stx.pinv, stx.linalg.null_space])
 def test_cutoff_at_maximum(constructor):
     def value(x):
         op = constructor(stx.dense(x), rtol=1.0) + stx.identity(2)
@@ -257,7 +257,7 @@ def test_mixed_columns():
     assert np.isnan(gb[:, 1]).all()
 
 
-@pytest.mark.parametrize("constructor", [stx.pinv, stx.null_space])
+@pytest.mark.parametrize("constructor", [stx.pinv, stx.linalg.null_space])
 def test_empty_cutoff(constructor):
     def value(x):
         op = constructor(stx.dense(x), rtol=0.25)
@@ -265,12 +265,12 @@ def test_empty_cutoff(constructor):
 
     a = jnp.empty((0, 3))
     y, dy = jax.jvp(value, (a,), (a,))
-    np.testing.assert_array_equal(y, np.full(3, int(constructor is stx.null_space)))
+    np.testing.assert_array_equal(y, np.full(3, int(constructor is stx.linalg.null_space)))
     np.testing.assert_array_equal(dy, np.zeros(3))
     assert jax.grad(lambda x: value(x).sum())(a).shape == a.shape
 
 
-@pytest.mark.parametrize("constructor", [stx.pinv, stx.null_space])
+@pytest.mark.parametrize("constructor", [stx.pinv, stx.linalg.null_space])
 def test_implicit_zero_spectrum(constructor):
     from structax.operators import Zero
 
@@ -317,7 +317,7 @@ def test_scaled_rectangular_complements(shape, dtype, exponent):
 @pytest.mark.parametrize("spectrum", [[4, 1, 0.1], [0, 0, 0], [4, np.nan, 0.1]])
 def test_cancelled_projector_domain(form, spectrum):
     def evaluate(x):
-        null = stx.null_space(stx.dense(x), rtol=0.25)
+        null = stx.linalg.null_space(stx.dense(x), rtol=0.25)
         eye = stx.identity(3)
         if form == "zero":
             op = 0 * null + eye

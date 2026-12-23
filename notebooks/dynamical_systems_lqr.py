@@ -25,8 +25,9 @@
 # CPU in any case, and the LQR rollout and weight tuning on the GPU when one is
 # available.
 #
-# It uses `stx.generalized_eigenpairs`, `stx.generalized_schur`,
-# `stx.principal_angles`, `stx.symplectic_form`, the `stx.symplectic` property,
+# It uses `stx.linalg.generalized_eigenpairs`, `stx.linalg.generalized_schur`,
+# `stx.linalg.principal_angles`, `stx.structures.symplectic_form`,
+# the `stx.properties.symplectic` property,
 # `stx.riccati.solve_lyapunov_factor` and `stx.riccati.finite_horizon_lqr`
 # ([Riccati equations and control](../reference/riccati.md),
 # [Queries](../reference/queries.md), [Properties](../reference/properties.md)).
@@ -61,7 +62,7 @@ jax.config.update("jax_enable_x64", True)
 # $$
 #
 # The modes are the eigenpairs of the pencil $(A, E)$: $\beta A v = \alpha E v$ with
-# $\lambda = \alpha/\beta$. `stx.generalized_eigenpairs` returns the homogeneous pairs
+# $\lambda = \alpha/\beta$. `stx.linalg.generalized_eigenpairs` returns the homogeneous pairs
 # $(\alpha, \beta)$ and the right eigenvectors without inverting $E$.
 
 # %%
@@ -91,7 +92,7 @@ A, E = pencil(K, C)
 @jax.jit
 @stx.compute
 def modes(A, E):
-    return stx.generalized_eigenpairs(stx.dense(A), stx.dense(E))
+    return stx.linalg.generalized_eigenpairs(stx.dense(A), stx.dense(E))
 
 
 alpha_beta, V = (np.asarray(x) for x in modes(A, E))
@@ -113,7 +114,8 @@ for i, value in enumerate(lam[order], start=1):
 # each. The dashpot on the third mass damps each mode by how much that mass moves in it;
 # the third mode has a near node there and is the least damped.
 #
-# The eigenvalues are the diagonal ratios of a generalized Schur form. `stx.generalized_schur`
+# The eigenvalues are the diagonal ratios of a generalized Schur form.
+# `stx.linalg.generalized_schur`
 # returns the complex QZ decomposition $A = QSZ^\mathsf{H}$, $E = QTZ^\mathsf{H}$ with
 # $S, T$ upper triangular and $Q, Z$ unitary, and checks both reconstructions before it
 # answers. Both pencil queries run through LAPACK on the CPU. The eigenvalues and
@@ -125,7 +127,7 @@ for i, value in enumerate(lam[order], start=1):
 @jax.jit
 @stx.compute
 def schur(A, E):
-    return stx.generalized_schur(stx.dense(A), stx.dense(E))
+    return stx.linalg.generalized_schur(stx.dense(A), stx.dense(E))
 
 
 S, T, Q, Z = (np.asarray(x) for x in schur(A, E))
@@ -165,7 +167,7 @@ threshold = np.sort(np.abs(lam))[3:5].mean()
 *_, ordered = scipy.linalg.ordqz(A, E, sort=lambda a, b: np.abs(a) < threshold * np.abs(b))
 frame = slow_frame(lam, V)
 
-principal_angles = jax.jit(stx.compute(stx.principal_angles))
+principal_angles = jax.jit(stx.compute(stx.linalg.principal_angles))
 angles = principal_angles(frame, ordered[:, :4])
 print("angles to the ordqz basis < 1e-10:", bool(np.max(angles) < 1e-10))
 
@@ -193,7 +195,7 @@ from svgplot import Figure, show  # noqa: E402
 figure = Figure(
     "dynamical-pencil-spectrum",
     title="Eigenvalues of the damped chain's pencil (A, E)",
-    subtitle="From stx.generalized_eigenpairs; the fourth spring stiffened by 30% moves every mode",
+    subtitle="Stiffening the fourth spring by 30% shifts every generalized eigenvalue",
 )
 panel = figure.panel(
     xlabel="Re λ (1/s)", ylabel="Im λ (rad/s)", xlim=(-0.8, 0.0), legend="upper right"
@@ -211,7 +213,7 @@ show(figure)
 # In $z = (q, p)$ the motion is Hamiltonian, $\dot z = J \nabla H = J H_z z$, with
 # $H_z = \operatorname{diag}(K, M^{-1})$ and the canonical form
 # $J = \left[\begin{smallmatrix} 0 & I \\ -I & 0 \end{smallmatrix}\right]$ from
-# `stx.symplectic_form`. A matrix $\Phi$ is symplectic when $\Phi^\top J \Phi = J$; it
+# `stx.structures.symplectic_form`. A matrix $\Phi$ is symplectic when $\Phi^\top J \Phi = J$; it
 # then has determinant one and preserves phase-space volume.
 #
 # The exact flow $\Phi_t = e^{tJH_z}$ is symplectic. Structax answers
@@ -221,7 +223,7 @@ show(figure)
 # independently to confirm the defining identity.
 
 # %%
-J = stx.symplectic_form(n)
+J = stx.structures.symplectic_form(n)
 H = scipy.linalg.block_diag(K, np.diag(1 / masses))
 flow = stx.expm(0.5 * (J @ stx.dense(jnp.asarray(H), stx.hermitian)))
 print("log|det Φ| =", float(stx.compute(stx.logabsdet(flow))))
@@ -233,7 +235,7 @@ print("SciPy's Φ satisfies Φᵀ J Φ = J to 1e-12:", bool(np.abs(Phi.T @ Jm @ 
 # %% [markdown]
 # A symplectic integrator inherits the structure step by step. The Störmer–Verlet step
 # of length $h$ is a half kick, a drift and a half kick, each a shear with a symmetric
-# block and so each symplectic. Promise `stx.symplectic` on the three factors: their
+# block and so each symplectic. Promise `stx.properties.symplectic` on the three factors: their
 # product is symplectic by a rule of Structax, and `logabsdet` of a symplectic operator
 # is exactly zero, with no factorization. Structax verifies each promise on the stored
 # entries when the query runs.
@@ -243,7 +245,7 @@ h = 0.05
 eye, zero = np.eye(n), np.zeros((n, n))
 kick = np.block([[eye, zero], [-0.5 * h * K, eye]])
 drift = np.block([[eye, h * np.diag(1 / masses)], [zero, eye]])
-k_, d_ = (stx.dense(jnp.asarray(x), stx.symplectic) for x in (kick, drift))
+k_, d_ = (stx.dense(jnp.asarray(x), stx.properties.symplectic) for x in (kick, drift))
 verlet = k_ @ d_ @ k_
 
 query = stx.logabsdet(verlet)
@@ -265,7 +267,7 @@ print("explicit Euler: log|det| > 0:", bool(stx.compute(stx.logabsdet(stx.dense(
 broken = kick.copy()
 broken[0, 0] += 1e-3
 # The status is the answer here, so ask for the checked result rather than the value.
-answer = stx.results(stx.logabsdet(stx.dense(jnp.asarray(broken), stx.symplectic)))
+answer = stx.results(stx.logabsdet(stx.dense(jnp.asarray(broken), stx.properties.symplectic)))
 print("broken promise:", answer.status_name)
 
 # %% [markdown]
@@ -296,7 +298,7 @@ print("log|det e^{tA}| = -t tr(M⁻¹C) to 1e-12:", bool(abs(damped - expected) 
 #
 # `stx.riccati.solve_lyapunov_factor` returns a factor $L$ with $P = LL^\top$ without
 # forming $P$. For a stored dense $A_s$ it uses a Schur-based square-root (Hammarling)
-# solve; `method=stx.ADI()` selects low-rank ADI instead, which pays off for large
+# solve; `method=stx.methods.ADI()` selects low-rank ADI instead, which pays off for large
 # structured operators whose Gramians have rapidly decaying spectra. The Hankel singular
 # values, the singular values of $L_o^\top L_c$, measure how strongly each direction of
 # a balanced realization couples input to output; balanced truncation keeps the largest.

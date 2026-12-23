@@ -49,10 +49,10 @@ QUERIES = {
     "upper": lambda a: stx.diagonal(a, 1),
     "lower": lambda a: stx.diagonal(a, -2),
     "trace": lambda a: stx.trace(a),
-    "entries": lambda a, rows, cols: stx.entries(a, rows, cols),
-    "estimate": lambda a: stx.diagonal(a, method=stx.Hutchinson(1), key=jax.random.key(0)),
+    "entries": lambda a, rows, cols: stx.linalg.entries(a, rows, cols),
+    "estimate": lambda a: stx.diagonal(a, method=stx.methods.Hutchinson(1), key=jax.random.key(0)),
     "estimate by CG": lambda a: stx.diagonal(
-        a, method=stx.Hutchinson(1, inner_method=stx.CG()), key=jax.random.key(0)
+        a, method=stx.methods.Hutchinson(1, inner_method=stx.methods.CG()), key=jax.random.key(0)
     ),
 }
 MAIN = np.arange(8), np.arange(8)
@@ -263,7 +263,7 @@ def check_lags(backend, n, dtype, definite, turn, *, together=False):
     offsets = sorted({0, 1, -2, n - 1, 1 - n, n, -n - 1})
     rows, cols = (index.ravel() for index in np.indices((n, n)))
     queries = [stx.diagonal(inverse, offset) for offset in offsets]
-    queries.append(stx.entries(inverse, convert(rows), convert(cols)))
+    queries.append(stx.linalg.entries(inverse, convert(rows), convert(cols)))
     if together:
         *lags, result = stx.results(tuple(queries), limits=NO_DENSE)
     else:
@@ -327,7 +327,7 @@ def statuses(column, row, definite, convert):
         stx.diagonal(inverse),
         stx.diagonal(inverse, 1),
         stx.diagonal(inverse, -2),
-        stx.entries(inverse, *index),
+        stx.linalg.entries(inverse, *index),
     )
     for result in stx.results(queries, limits=NO_DENSE):
         code = int(np.max(to_host_array(result.status)))
@@ -393,7 +393,7 @@ def test_valid_answers_are_accurate():
 def test_out_of_range_coordinates_are_refused(float64_backend):
     convert = float64_backend.array
     column, row, _ = problem(5, float, True)
-    query = stx.entries(
+    query = stx.linalg.entries(
         stx.inv(build(convert(column), convert(row), True)),
         convert(np.array([0, 5])),
         convert(np.array([1, 1])),

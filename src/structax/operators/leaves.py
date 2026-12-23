@@ -758,7 +758,7 @@ class Toeplitz(Leaf):
     def preconditioner_hint(self, path):
         return (
             "consider Chan circulant preconditioning with "
-            "stx.CG(preconditioner="
+            "stx.methods.CG(preconditioner="
             f"stx.preconditioning.chan_preconditioner({path})); "
             f"stx.preconditioning.strang_preconditioner({path}) "
             "is also an option when "

@@ -44,7 +44,7 @@ def test_expected_quad_dense_reference(backend, form, complex_, affine):
                     )
                 },
             )
-        with stx.record_plans() as report:
+        with stx.api.record_plans() as report:
             answer = law.expected_quadratic_form.results(
                 stx.dense(array(quadratic)),
                 linear=stx.dense(array(linear)) if affine else None,
@@ -193,7 +193,7 @@ def test_expected_quad_complex_autodiff(backend):
             )
 
 
-@pytest.mark.parametrize("method", [stx.HutchPP(12), stx.XTrace(8)])
+@pytest.mark.parametrize("method", [stx.methods.HutchPP(12), stx.methods.XTrace(8)])
 def test_expected_quad_matrix_free_trace(method):
     with stx.use_backend("numpy"):
         op = stx.linear(lambda x: 2 * x, (4, 4), np.float64, adjoint=lambda x: 2 * x)

@@ -79,9 +79,9 @@ def test_orientation_and_reconstruction_laws():
         ops = (
             a,
             stx.diag(x[0]),
-            stx.dct(3),
-            stx.dft(3),
-            stx.dst(3),
+            stx.structures.dct(3),
+            stx.structures.dft(3),
+            stx.structures.dst(3),
             a + a.H,
             a @ a,
             stx.kron(a, a),
@@ -94,9 +94,9 @@ def test_orientation_and_reconstruction_laws():
             assert same(op.with_operands(op.operands()), op)
             for by in ("plain", "transpose", "adjoint", "conjugate"):
                 assert same(op.oriented(by).oriented(by), op)
-        q = stx.dct(3)
+        q = stx.structures.dct(3)
         assert isinstance(q @ q.H, type(stx.identity(3)))
-        assert isinstance(stx.null_space(q), Zero)
+        assert isinstance(stx.linalg.null_space(q), Zero)
 
 
 def test_bounds_and_checked_columns():
@@ -133,7 +133,7 @@ def test_loose_upper_cannot_hide_a_bad_answer_in_an_executable_solve():
         b[:, 1] = 0
         r = stx.results(
             stx.solve(a, b),
-            rules=stx.default_rules.extend(inaccurate),
+            rules=stx.api.default_rules.extend(inaccurate),
             limits=stx.Limits(max_dense_entries=0, max_column_loops=0),
         )
         np.testing.assert_allclose(r.diagnostics.backward_error, [1 / 3, 0])

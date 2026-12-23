@@ -54,7 +54,7 @@ def test_nested_square_root_derivatives_at_a_scaled_identity():
     seed = jnp.array([0.5, -1.0])
 
     def value(a):
-        root = stx.sqrtm(stx.dense(a, stx.positive_definite))
+        root = stx.linalg.sqrtm(stx.dense(a, stx.positive_definite))
         return stx.compute(stx.apply(root @ stx.dense(factor), vector))
 
     _, tangent = jax.jvp(value, (matrix,), (direction,))
@@ -138,7 +138,7 @@ def test_explicit_cg_preconditioner_is_factored_once_and_status_is_per_column():
     preconditioner = stx.dense(jnp.diag(jnp.array([4.0, 1.0, 1.0])), stx.positive_definite)
     b = jnp.array([[1.0, 1.0], [0.0, 1.0], [0.0, 1.0]])
     query = stx.solve(
-        a, b, method=stx.CG(rtol=1e-12, max_iterations=1, preconditioner=preconditioner)
+        a, b, method=stx.methods.CG(rtol=1e-12, max_iterations=1, preconditioner=preconditioner)
     )
     planned = stx.plan(query)
     root, _ = planned._graph.roots[0]
@@ -181,7 +181,7 @@ def test_pullback_programs_keep_factorizations_and_loops_independent_of_varied_i
             queries = stx.solve(
                 stx.assume(a, stx.positive_definite),
                 rhs,
-                method=stx.CG(rtol=1e-12, preconditioner=None),
+                method=stx.methods.CG(rtol=1e-12, preconditioner=None),
             )
         else:
             queries = (stx.quadratic_form(stx.inv(a), rhs), stx.logdet(a))
@@ -319,7 +319,9 @@ def test_hadamard_pullbacks_use_linear_form_producers(quantity):
     weight = jnp.array([-0.6, 0.8])
 
     def structured(x, y):
-        operator = stx.assume(stx.multiply(stx.dense(x), stx.dense(y)), stx.positive_definite)
+        operator = stx.assume(
+            stx.tensor_ops.multiply(stx.dense(x), stx.dense(y)), stx.positive_definite
+        )
         if quantity == "logdet":
             return stx.compute(stx.logdet(operator))
         query = stx.solve(operator, rhs) if quantity == "solve" else stx.apply(operator, rhs)

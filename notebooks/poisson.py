@@ -47,9 +47,9 @@
 #
 # The notebook runs on a CPU. A GPU is optional, for larger problem sizes.
 #
-# It uses `stx.tridiagonal_toeplitz`, `stx.kron_sum`, `stx.banded`,
+# It uses `stx.structures.tridiagonal_toeplitz`, `stx.kron_sum`, `stx.banded`,
 # `static_sparse` and `analyze_sparse` from `stx.sparsity`, `stx.inv`, `stx.logdet`
-# and `stx.diagonal`, with `stx.CG`, `stx.Limits` and the `@stx.compute` decorator
+# and `stx.diagonal`, with `stx.methods.CG`, `stx.Limits` and the `@stx.compute` decorator
 # ([Operators](../reference/operators.md), [Structures](../reference/structures.md),
 # [Queries](../reference/queries.md), [Methods](../reference/methods.md),
 # [Planning](../reference/planning.md)).
@@ -80,7 +80,7 @@ jax.config.update("jax_enable_x64", True)
 # = e^{x+y}\bigl[(2\pi^2 - 2)\, s - 2\pi\,(\cos\pi x \sin\pi y + \sin\pi x \cos\pi y)\bigr],
 # $$
 #
-# with $s = \sin(\pi x)\sin(\pi y)$. `stx.tridiagonal_toeplitz` stores $T$ as its two
+# with $s = \sin(\pi x)\sin(\pi y)$. `stx.structures.tridiagonal_toeplitz` stores $T$ as its two
 # coefficients, and `stx.kron_sum` stores $K$ as the pair of factors.
 
 
@@ -103,7 +103,7 @@ def grid(n):
 
 def laplacian(n):
     h = 1.0 / (n + 1)
-    T = stx.tridiagonal_toeplitz(n, 2.0 / h**2, -1.0 / h**2)
+    T = stx.structures.tridiagonal_toeplitz(n, 2.0 / h**2, -1.0 / h**2)
     return stx.kron_sum(T, T)
 
 
@@ -239,7 +239,7 @@ def stencil(u, size):
 @functools.partial(jax.jit, static_argnames="rtol")
 def conjugate_gradients(f, rtol):
     K = stx.assume(laplacian(int(round(f.shape[0] ** 0.5))), stx.positive_definite)
-    return stx.results(stx.solve(K, f, method=stx.CG(rtol=rtol)), limits=MATRIX_FREE)
+    return stx.results(stx.solve(K, f, method=stx.methods.CG(rtol=rtol)), limits=MATRIX_FREE)
 
 
 tolerances = [1e-2, 1e-4, 1e-6, 1e-8, 1e-10]
@@ -349,7 +349,7 @@ print("status with Limits(max_dense_entries=k * k):", u_band.status_name)
 # right-hand side to a $k \times k$ array, applies $V^\top$ along each axis, divides by
 # the eigenvalues of $K$ and applies $V$ along each axis: four dense $k \times k$ products,
 # $O(k^3)$ in all, far from the $O(k^6)$ of a dense solve. Storing $T$ with
-# `stx.tridiagonal_toeplitz`, as above, skips the eigendecomposition entirely.
+# `stx.structures.tridiagonal_toeplitz`, as above, skips the eigendecomposition entirely.
 
 # %% check="The same as the sine-transform solve"
 u_sine, _ = poisson(f_band)

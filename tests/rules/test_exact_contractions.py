@@ -77,8 +77,8 @@ def _structured(kind, t, convert):
         )
         return getattr(stx, kind)(c, stx.positive_definite)
     if kind == "kron_sum":
-        a = stx.tridiagonal_toeplitz(3, 2.0 + t, -0.2)
-        b = stx.reflective_tridiagonal(4, 3.0 + 0.3 * t, convert(np.array(-0.1)))
+        a = stx.structures.tridiagonal_toeplitz(3, 2.0 + t, -0.2)
+        b = stx.structures.reflective_tridiagonal(4, 3.0 + 0.3 * t, convert(np.array(-0.1)))
         return stx.assume(
             stx.kron(a, stx.identity(4)) + stx.kron(stx.identity(3), b), stx.positive_definite
         )
@@ -142,7 +142,9 @@ def test_determinants_contract_each_factor_or_sparse_support(backend, quantity, 
         def operator(t):
             blocks = convert(base) + t * convert(np.eye(2)[None, :, :])
             if family == "stack":
-                return stx.mapped_direct_sum(lambda m: stx.dense(m, stx.positive_definite), blocks)
+                return stx.structures.mapped_direct_sum(
+                    lambda m: stx.dense(m, stx.positive_definite), blocks
+                )
             if family == "sparse":
                 rows, cols = np.nonzero(matrix(0.0))
                 values = convert(matrix(0.0)[rows, cols]) + t * convert(
@@ -192,7 +194,7 @@ def test_normal_equation_closure_and_preconditioner(backend, family):
             stx.solve(
                 stx.assume(p, stx.positive_definite),
                 rhs,
-                method=stx.CG(preconditioner=p, rtol=1e-10, max_iterations=10),
+                method=stx.methods.CG(preconditioner=p, rtol=1e-10, max_iterations=10),
             ),
             limits=LIMITS,
         )
@@ -242,7 +244,7 @@ def test_exact_embedding_sample_derivatives(backend):
                 stx.sample(
                     stx.toeplitz(column, stx.positive_definite),
                     key,
-                    method=stx.CirculantEmbedding(),
+                    method=stx.methods.CirculantEmbedding(),
                 ),
                 limits=LIMITS,
             ).sum()
@@ -344,7 +346,9 @@ def test_direct_sum_derivative_cost_grows_with_block_count(family, mode):
         for count in (4, 8):
             matrices = np.array([[[2.0 + i, 0.1], [0.1, 3.0 + i]] for i in range(count)])
             if family == "stack":
-                a = stx.mapped_direct_sum(lambda m: stx.dense(m, stx.positive_definite), matrices)
+                a = stx.structures.mapped_direct_sum(
+                    lambda m: stx.dense(m, stx.positive_definite), matrices
+                )
             else:
                 a = stx.block_diag(*(stx.dense(m, stx.positive_definite) for m in matrices))
             if family == "product":

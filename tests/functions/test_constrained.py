@@ -49,8 +49,8 @@ def normal(rng, shape, complex_=False):
 
 def answers(a, c, b, d=None, *, rank=None, limits=None, method=None):
     query = (
-        stx.constrained_solve(a, b, constraints=c, values=d, rank=rank, method=method),
-        stx.restricted_logdet(a, constraints=c, rank=rank),
+        stx.linalg.constrained_solve(a, b, constraints=c, values=d, rank=rank, method=method),
+        stx.linalg.restricted_logdet(a, constraints=c, rank=rank),
     )
     return stx.results(query, limits=limits or stx.Limits())
 
@@ -85,7 +85,7 @@ def test_the_constrained_point_minimizes_the_energy(backend):
     b, d = np.arange(5.0), np.array([2.0])
     x = to_host_array(
         stx.compute(
-            stx.constrained_solve(
+            stx.linalg.constrained_solve(
                 stx.dense(backend.array(a), PSD),
                 backend.array(b),
                 constraints=stx.dense(backend.array(total)),
@@ -148,11 +148,11 @@ def test_removing_exactly_the_null_space_gives_the_pseudo_determinant():
     with stx.use_backend("numpy"):
         step = np.diff(np.eye(7), axis=0)
         volume = stx.compute(
-            stx.restricted_logdet(
+            stx.linalg.restricted_logdet(
                 stx.dense(chain(7), PSD), constraints=stx.dense(3 * np.ones((1, 7)))
             )
         )
-        factor = stx.compute(stx.log_pdet(stx.dense(step.T), rank=6))
+        factor = stx.compute(stx.linalg.log_pdet(stx.dense(step.T), rank=6))
         # The nonzero eigenvalues of a path of n nodes multiply to n.
         np.testing.assert_allclose([volume, factor], np.log(7), rtol=1e-13)
 
@@ -214,7 +214,7 @@ def test_formation_limit_is_respected():
         n = 40
         total, b = stx.dense(np.ones((1, n))), np.ones(n)
         a = stx.assume(stx.dense(chain(n)), stx.hermitian)
-        query = stx.constrained_solve(a, b, constraints=total)
+        query = stx.linalg.constrained_solve(a, b, constraints=total)
         with pytest.raises(stx.PlanningError):
             stx.plan(query, limits=stx.Limits(max_dense_entries=n * n - 1))
         stx.plan(query, limits=stx.Limits(max_dense_entries=n * n))
@@ -232,11 +232,11 @@ def test_solution_and_volume_share_one_large_factorization(kind, factorization):
     with stx.use_backend("numpy"):
         a, total = stx.dense(chain(n), kind), stx.dense(np.ones((1, n)))
         b = np.arange(float(n))
-        solve = stx.constrained_solve(a, b, constraints=total)
-        volume = stx.restricted_logdet(a, constraints=total)
+        solve = stx.linalg.constrained_solve(a, b, constraints=total)
+        volume = stx.linalg.restricted_logdet(a, constraints=total)
         assert large((solve, volume)) == max(large(solve), large(volume))
         # The count detects a second factorization, as for an equal but separate matrix.
-        other = stx.restricted_logdet(stx.dense(chain(n), kind), constraints=total)
+        other = stx.linalg.restricted_logdet(stx.dense(chain(n), kind), constraints=total)
         assert large((solve, other)) > large(solve)
 
 
@@ -251,21 +251,21 @@ def test_long_chain_keeps_the_accuracy_of_its_band():
         assert_ok_value(volume, np.log(n), rtol=0, atol=1e-8)
 
 
-@pytest.mark.parametrize("method", [stx.CG, stx.MINRES, stx.GMRES])
+@pytest.mark.parametrize("method", [stx.methods.CG, stx.methods.MINRES, stx.methods.GMRES])
 def test_iterative_methods_only_apply_the_matrix(method):
     n = 20
     a, total = chain(n), np.ones((1, n))
     rng = np.random.default_rng(5)
     b, d = jnp.asarray(normal(rng, (n, 2))), jnp.ones((1, 2))
     operator = stx.linear(lambda v: jnp.asarray(a) @ v, (n, n), jnp.float64, PSD)
-    query = stx.constrained_solve(
+    query = stx.linalg.constrained_solve(
         operator, b, constraints=stx.dense(jnp.asarray(total)), values=d, method=method(rtol=1e-12)
     )
     answer = stx.results(query, limits=stx.Limits(max_dense_entries=n))
     assert_ok_value(
         answer, reference(a, total, np.asarray(b), np.ones((1, 2)))[0], rtol=0, atol=1e-8
     )
-    few = stx.constrained_solve(
+    few = stx.linalg.constrained_solve(
         operator, b, constraints=stx.dense(jnp.asarray(total)), method=method(max_iterations=1)
     )
     answer = stx.results(few, limits=stx.Limits(max_dense_entries=n))
@@ -342,12 +342,12 @@ def test_failures_mask_values_and_derivatives(autodiff_backend, name, status, ki
     b, values = array(np.arange(6.0)), None if d is None else array(d)
 
     def solve(x, c):
-        return stx.constrained_solve(
+        return stx.linalg.constrained_solve(
             stx.dense(x, kind), b, constraints=stx.dense(c), values=values, rank=rank
         )
 
     def volume(x, c):
-        return stx.restricted_logdet(stx.dense(x, kind), constraints=stx.dense(c), rank=rank)
+        return stx.linalg.restricted_logdet(stx.dense(x, kind), constraints=stx.dense(c), rank=rank)
 
     # The determinant does not depend on the values of the constraint.
     for query in (solve,) if name == "incompatible values" else (solve, volume):
@@ -443,7 +443,9 @@ def test_null_vector_inside_the_kernel_is_never_a_rounded_pivot(name, dtype, ver
 
     def queries(entries, kind=PSD):
         a = stored(entries, kind, name)
-        return stx.constrained_solve(a, b, constraints=c), stx.restricted_logdet(a, constraints=c)
+        return stx.linalg.constrained_solve(a, b, constraints=c), stx.linalg.restricted_logdet(
+            a, constraints=c
+        )
 
     bad = {Status.UNRESOLVED, Status.VIOLATED}
     for kind in (PSD, stx.hermitian):
@@ -466,8 +468,8 @@ def test_null_vector_inside_the_kernel_has_no_derivative(dtype, verify, jit):
     def value(main, off, b, name="point"):
         a = stx.banded((main, off, off), (0, 1, -1), PSD)
         if name == "volume":
-            return failed_total(stx.restricted_logdet(a, constraints=c), verify)
-        return failed_total(stx.constrained_solve(a, b, constraints=c), verify)
+            return failed_total(stx.linalg.restricted_logdet(a, constraints=c), verify)
+        return failed_total(stx.linalg.constrained_solve(a, b, constraints=c), verify)
 
     main, off = jnp.array([1, 2, 2], dtype), jnp.array([0, 2], dtype)
     assert_every_derivative_fails(value, (main, off, b), jit=jit)
@@ -487,7 +489,9 @@ def test_skew_part_is_found_next_to_a_large_entry(name, dtype, kind, verify):
 
     def queries(entries):
         a = stored(entries.astype(dtype), kind, name)
-        return stx.constrained_solve(a, b, constraints=c), stx.restricted_logdet(a, constraints=c)
+        return stx.linalg.constrained_solve(a, b, constraints=c), stx.linalg.restricted_logdet(
+            a, constraints=c
+        )
 
     phase = 1j if np.issubdtype(dtype, np.complexfloating) else 1
     good = np.array([[large, 0, 0], [0, 2, 0.4 * phase], [0, 0.4 * np.conj(phase), 3]])
@@ -509,8 +513,8 @@ def test_complex_diagonal_is_not_hermitian(verify):
         for change, expected in ((0, Status.OK), (0.4j, Status.VIOLATED)):
             a = stx.assume(stx.diag(jnp.array([1e14, 2 + change, 3])), kind)
             queries = (
-                stx.constrained_solve(a, b, constraints=c),
-                stx.restricted_logdet(a, constraints=c),
+                stx.linalg.constrained_solve(a, b, constraints=c),
+                stx.linalg.restricted_logdet(a, constraints=c),
             )
             assert statuses(queries, verify) == [expected, expected]
 
@@ -527,7 +531,10 @@ def test_skew_part_has_no_derivative(name, verify, jit):
         else:
             a = stx.dense(jnp.diag(main) + jnp.diag(upper, 1) + jnp.diag(lower, -1), PSD)
         return failed_total(
-            (stx.constrained_solve(a, b, constraints=c), stx.restricted_logdet(a, constraints=c)),
+            (
+                stx.linalg.constrained_solve(a, b, constraints=c),
+                stx.linalg.restricted_logdet(a, constraints=c),
+            ),
             verify,
         )
 
@@ -545,7 +552,7 @@ def test_incompatible_values_are_found_next_to_a_large_load(dtype, kind, verify)
     b = jnp.asarray(load * np.eye(3, dtype=dtype)[:, [1, 1, 2]])
     d = jnp.asarray(np.array([[1, 1, 2], [-1, 1, 2]], dtype))
     a = stx.dense(jnp.eye(3, dtype=dtype), kind)
-    query = stx.constrained_solve(a, b, constraints=c, values=d, rank=1)
+    query = stx.linalg.constrained_solve(a, b, constraints=c, values=d, rank=1)
     answer = stx.results(query, verify_residuals=verify)
     assert np.asarray(answer.status).tolist() == [Status.VIOLATED, Status.OK, Status.OK]
     assert np.isnan(np.asarray(answer.value)[:, 0]).all()
@@ -561,7 +568,7 @@ def test_incompatible_values_have_no_derivative(dtype, verify, jit):
 
     def value(a, c, b, d):
         a = stx.dense(a, PSD)
-        query = stx.constrained_solve(a, b, constraints=stx.dense(c), values=d, rank=1)
+        query = stx.linalg.constrained_solve(a, b, constraints=stx.dense(c), values=d, rank=1)
         return failed_total(query, verify)
 
     eye = jnp.eye(3, dtype=dtype)
@@ -655,7 +662,7 @@ def test_incompatible_values_are_found_next_to_a_long_row(turned, form, dtype, v
 
     def queries():
         b = jnp.zeros((4, 4), dtype)
-        return (stx.constrained_solve(a, b, constraints=c, values=d, rank=2),)
+        return (stx.linalg.constrained_solve(a, b, constraints=c, values=d, rank=2),)
 
     ((status, value),) = answered(queries, verify, jit)
     assert np.asarray(status).tolist() == [Status.OK, Status.VIOLATED, Status.VIOLATED, Status.OK]
@@ -676,7 +683,7 @@ def test_incompatible_values_are_found_next_to_a_large_value(dtype, verify, jit)
     d = jnp.asarray(np.array([[large, large], [1, 1], [1, 1.0625]], dtype))
 
     def queries():
-        return (stx.constrained_solve(a, b, constraints=c, values=d, rank=2),)
+        return (stx.linalg.constrained_solve(a, b, constraints=c, values=d, rank=2),)
 
     ((status, value),) = answered(queries, verify, jit)
     assert np.asarray(status).tolist() == [Status.OK, Status.VIOLATED]
@@ -690,7 +697,7 @@ def assert_difference_is_found(c, d, x, rank, verify, jit):
     d = jnp.asarray(np.stack((d, d + 0.0625 * np.eye(len(d), dtype=d.dtype)[-1]), axis=1))
 
     def queries():
-        return (stx.constrained_solve(a, b, constraints=c, values=d, rank=rank),)
+        return (stx.linalg.constrained_solve(a, b, constraints=c, values=d, rank=rank),)
 
     ((status, value),) = answered(queries, verify, jit)
     assert np.asarray(status).tolist() == [Status.OK, Status.VIOLATED]
@@ -763,8 +770,10 @@ def test_transform_rounding_does_not_decide_a_constraint(form, dtype, verify, ji
         "circulant": lambda: stx.circulant(column),
         "toeplitz": lambda: symmetric_toeplitz(column),
         "product": lambda: stx.diag(jnp.ones(4, dtype)) @ symmetric_toeplitz(column),
-        "mapped circulant": lambda: stx.mapped_direct_sum(stx.circulant, column[None]),
-        "mapped toeplitz": lambda: stx.mapped_direct_sum(symmetric_toeplitz, column[None]),
+        "mapped circulant": lambda: stx.structures.mapped_direct_sum(stx.circulant, column[None]),
+        "mapped toeplitz": lambda: stx.structures.mapped_direct_sum(
+            symmetric_toeplitz, column[None]
+        ),
     }[form]()
     d, x = np.array([large, 1, large, 1], dtype), np.array([large, 1, large, 1]) / 2
     assert_difference_is_found(c, d, x, 2, verify, jit)
@@ -778,12 +787,12 @@ def symmetric_toeplitz(column):
 def test_mapped_blocks_are_formed_one_at_a_time(build):
     """A limit that admits one block also admits the check of every block."""
     large, columns = 2.0**52, jnp.array([[1.0, 0, 1, 0], [2.0, 0, 2, 0]])
-    c = stx.mapped_direct_sum(build, columns)
+    c = stx.structures.mapped_direct_sum(build, columns)
     good = jnp.array([large, 1, large, 1, 2, 2, 2, 2])
     d = jnp.stack((good, good.at[3].set(1.0625)), axis=1)
     a = stx.dense(jnp.eye(8), PSD)
-    query = stx.constrained_solve(
-        a, jnp.zeros((8, 2)), constraints=c, values=d, rank=4, method=stx.CG()
+    query = stx.linalg.constrained_solve(
+        a, jnp.zeros((8, 2)), constraints=c, values=d, rank=4, method=stx.methods.CG()
     )
     answer = stx.results(query, limits=stx.Limits(max_dense_entries=16))
     assert np.asarray(answer.status).tolist() == [Status.OK, Status.VIOLATED]
@@ -801,7 +810,7 @@ def test_incompatible_values_of_a_cancelling_or_mapped_constraint_have_no_deriva
     if form == "sum":
         build, entries, d = cancelling_sum, jnp.eye(4)[jnp.array([0, 1, 1])], [large, 1, 1.0625]
     else:
-        build = functools.partial(stx.mapped_direct_sum, stx.circulant)
+        build = functools.partial(stx.structures.mapped_direct_sum, stx.circulant)
         entries, d = (
             jnp.array([[1.0, 0, 1, 0]] * 2),
             [large, 1, large, 1] + [large, 1, large, 1.0625],
@@ -811,7 +820,7 @@ def test_incompatible_values_of_a_cancelling_or_mapped_constraint_have_no_deriva
         c = build(c)
         a = stx.dense(jnp.eye(len(b)), PSD)
         rank = 2 if form == "sum" else 4
-        query = stx.constrained_solve(a, b, constraints=c, values=d, rank=rank)
+        query = stx.linalg.constrained_solve(a, b, constraints=c, values=d, rank=rank)
         return failed_total(query, verify)
 
     point = entries, jnp.zeros(4 if form == "sum" else 8), jnp.array(d)
@@ -823,7 +832,9 @@ def test_constraint_is_not_formed_beyond_the_limit(form):
     """The check of C x = d does not form a matrix that the limit excludes."""
     c = row_constraint(np.eye(4)[[0, 1, 1]], form)
     a, b, d = stx.dense(jnp.eye(4), PSD), jnp.zeros(4), jnp.ones(3)
-    query = stx.constrained_solve(a, b, constraints=c, values=d, rank=2, method=stx.CG())
+    query = stx.linalg.constrained_solve(
+        a, b, constraints=c, values=d, rank=2, method=stx.methods.CG()
+    )
     with pytest.raises(stx.PlanningError, match="max_dense_entries is 0"):
         stx.results(query, limits=stx.Limits(max_dense_entries=0))
     assert stx.results(query, limits=stx.Limits(max_dense_entries=12)).ok
@@ -836,10 +847,12 @@ def test_matrix_free_constraint_needs_no_formation(build):
     c = {
         "dense": lambda: stx.dense(jnp.eye(4)[jnp.array([0, 1, 0, 1])] * 2),
         "circulant": lambda: stx.circulant(column),
-        "mapped": lambda: stx.mapped_direct_sum(stx.circulant, column[None]),
+        "mapped": lambda: stx.structures.mapped_direct_sum(stx.circulant, column[None]),
     }[build]()
     a, b, d = stx.dense(jnp.eye(4), PSD), jnp.zeros(4), jnp.array([4.0, 1, 4, 1])
-    query = stx.constrained_solve(a, b, constraints=c, values=d, rank=2, method=stx.CG())
+    query = stx.linalg.constrained_solve(
+        a, b, constraints=c, values=d, rank=2, method=stx.methods.CG()
+    )
     answer = stx.results(query, limits=stx.Limits(max_dense_entries=0))
     x = [2, 0.5, 0, 0] if build == "dense" else [2, 0.5, 2, 0.5]
     assert_ok_value(answer, np.array(x), rtol=0, atol=1e-12)
@@ -871,7 +884,7 @@ def summed_constraint(values, form):
         return stx.linear(lambda v: weighted @ (ones @ v), (2, 2), values.dtype)
     if form == "mapped":
         build = lambda a, b: stx.dense(a) @ stx.dense(b)  # noqa: E731
-        return stx.mapped_direct_sum(build, weighted[None], ones[None])
+        return stx.structures.mapped_direct_sum(build, weighted[None], ones[None])
     return stx.dense(weighted) @ stx.dense(ones)
 
 
@@ -886,7 +899,7 @@ def test_constraint_is_added_in_the_precision_of_the_values(form, kind, verify, 
 
     def queries():
         a, b = stx.dense(jnp.eye(2), PSD), jnp.zeros((2, 2))
-        return (stx.constrained_solve(a, b, constraints=c, values=d, rank=1),)
+        return (stx.linalg.constrained_solve(a, b, constraints=c, values=d, rank=1),)
 
     ((status, value),) = answered(queries, verify, jit)
     assert np.asarray(status).tolist() == [Status.VIOLATED, Status.OK]
@@ -902,7 +915,7 @@ def test_kernel_belongs_to_the_sum_in_the_precision_of_the_values(values, jit):
     def total(entries, b, d, a, dtype):
         rows, columns = np.zeros(4, int), np.array([0, 1, 1, 1])
         c = stx.sparse(entries.astype(dtype), rows, columns, (1, 2))
-        query = stx.constrained_solve(
+        query = stx.linalg.constrained_solve(
             stx.dense(a, PSD), b, constraints=c, values=d if values else None, rank=1
         )
         return weight @ stx.compute(query, verify_residuals=False)
@@ -934,7 +947,7 @@ def summed_row(values, form):
         return stx.sparsity.static_sparse(values, columns, rows, (2, 1)).H
     if form == "mapped":
         build = lambda v: stx.sparsity.static_sparse(v, rows, columns, (1, 2))  # noqa: E731
-        return stx.mapped_direct_sum(build, values[None])
+        return stx.structures.mapped_direct_sum(build, values[None])
     ones, places = jnp.ones((1, 4), values.dtype), jnp.eye(2, dtype=values.dtype)[np.array(columns)]
     weighted = values[:, None] * places
     if form == "sum":
@@ -956,7 +969,7 @@ def test_volume_belongs_to_the_sum_in_the_precision_of_the_result(form, verify, 
     a = jnp.diag(jnp.array([2.0, 3.0]))
 
     def queries():
-        volume = functools.partial(stx.restricted_logdet, stx.dense(a, PSD))
+        volume = functools.partial(stx.linalg.restricted_logdet, stx.dense(a, PSD))
         return (
             volume(constraints=c, rank=1),
             volume(constraints=above, rank=2),
@@ -1013,7 +1026,7 @@ def test_volume_derivatives_add_the_constraint_in_the_precision_of_the_result(
 
     def volume(entries, a, dtype):
         c = summed_row(entries.astype(dtype), form)
-        query = stx.restricted_logdet(stx.dense(a, PSD), constraints=c, rank=1)
+        query = stx.linalg.restricted_logdet(stx.dense(a, PSD), constraints=c, rank=1)
         return stx.compute(query, verify_residuals=verify)
 
     point = jnp.asarray(entries), jnp.array([[2.0, 1.0], [1.0, 3.0]])
@@ -1033,7 +1046,7 @@ def test_change_of_the_constraint_is_added_in_the_precision_of_the_values(
 
     def point_of(entries, b, d, dtype):
         c, d = summed_row(entries.astype(dtype), form), d if values else None
-        query = stx.constrained_solve(
+        query = stx.linalg.constrained_solve(
             stx.dense(jnp.eye(2), PSD), b, constraints=c, values=d, rank=1
         )
         return stx.compute(query, verify_residuals=verify)
@@ -1062,9 +1075,9 @@ def test_change_of_the_coefficient_is_added_in_the_precision_of_the_values(kind,
         a = stx.sparsity.static_sparse(entries.astype(dtype), *pattern, (2, 2), PSD)
         c = stx.dense(jnp.ones((1, 2)))
         if kind == "solve":
-            query = stx.constrained_solve(a, b, constraints=c)
+            query = stx.linalg.constrained_solve(a, b, constraints=c)
         else:
-            query = stx.restricted_logdet(a, constraints=c)
+            query = stx.linalg.restricted_logdet(a, constraints=c)
         return stx.compute(query, verify_residuals=verify)
 
     lower, exact = (functools.partial(answer, dtype=t) for t in (jnp.float32, jnp.float64))
@@ -1135,7 +1148,7 @@ def test_incompatible_values_next_to_a_long_row_have_no_derivative(last, dtype, 
 
     def value(a, c, b, d):
         a, c = stx.dense(a, PSD), stx.dense(c)
-        query = stx.constrained_solve(a, b, constraints=c, values=d, rank=2)
+        query = stx.linalg.constrained_solve(a, b, constraints=c, values=d, rank=2)
         return failed_total(query, verify)
 
     c = np.array([long, 1, 1], dtype)[:, None] * eye[[0, 1, 1]]
@@ -1153,7 +1166,7 @@ def test_failed_rank_of_a_square_constraint_masks_the_constant_volume(dtype, ver
     good = jnp.asarray(np.array([[1, 0, 0], [0, 1, 0], [1, 1, 1]], dtype))
 
     def volume(a, c):
-        query = stx.restricted_logdet(stx.dense(a, PSD), constraints=stx.dense(c), rank=3)
+        query = stx.linalg.restricted_logdet(stx.dense(a, PSD), constraints=stx.dense(c), rank=3)
         return failed_total(query, verify)
 
     wrap = jax.jit if jit else lambda f: f
@@ -1253,8 +1266,8 @@ def test_derivatives_match_finite_differences(autodiff_backend, kind, redundant,
 
     def value(a, c, b, d):
         a, c = stx.dense(a, kind), stx.dense(c)
-        x = stx.constrained_solve(a, b, constraints=c, values=d, rank=2)
-        solution, volume = stx.compute((x, stx.restricted_logdet(a, constraints=c, rank=2)))
+        x = stx.linalg.constrained_solve(a, b, constraints=c, values=d, rank=2)
+        solution, volume = stx.compute((x, stx.linalg.restricted_logdet(a, constraints=c, rank=2)))
         if autodiff_backend.name == "jax":
             return scalar(solution, volume, jnp)
         import torch
@@ -1297,8 +1310,8 @@ def test_derivative_through_the_weights_of_a_chain(kind):
             a = stx.dense(step).H @ stx.diag(w, stx.positive_definite) @ stx.dense(step)
             a = stx.assume(a, PSD)
         query = (
-            stx.constrained_solve(a, b, constraints=total, values=d),
-            stx.restricted_logdet(a, constraints=total),
+            stx.linalg.constrained_solve(a, b, constraints=total, values=d),
+            stx.linalg.restricted_logdet(a, constraints=total),
         )
         x, volume = stx.compute(query, limits=stx.Limits(max_dense_entries=n * n))
         return jnp.sum(x**2) + volume
@@ -1327,7 +1340,7 @@ def test_gradient_of_a_long_chain_does_not_visit_every_column():
 
     def volume(tau):
         a = stx.banded((tau * main, tau * off, tau * off), (0, 1, -1), PSD)
-        return stx.compute(stx.restricted_logdet(a, constraints=total))
+        return stx.compute(stx.linalg.restricted_logdet(a, constraints=total))
 
     np.testing.assert_allclose(jax.grad(volume)(2.0), (n - 1) / 2, rtol=1e-9)
     np.testing.assert_allclose(jax.jvp(volume, (2.0,), (1.0,))[1], (n - 1) / 2, rtol=1e-9)
@@ -1338,7 +1351,7 @@ def test_redundant_constraint_meets_the_premises_of_the_cited_theorem(complex_):
     """C Cᴴ of a redundant constraint is singular, so a theorem for full row rank does not
     apply. The cited one takes a basis Q of the row space and P = C⁺ instead."""
     (a, c, _, _), (da, dc, _, _), _ = derivative_problem(complex_, True)
-    names = {rule.name: rule.proof for rule in stx.default_rules}
+    names = {rule.name: rule.proof for rule in stx.api.default_rules}
     for rule in ("restricted_logdet_tangent", "restricted_logdet_pullback"):
         assert names[rule] == "Structax.Constrained.restricted_det_constant_rank"
     assert np.linalg.matrix_rank(c @ c.conj().T) == 2 < len(c)
@@ -1351,7 +1364,7 @@ def test_redundant_constraint_meets_the_premises_of_the_cited_theorem(complex_):
     formula = np.trace(x @ da).real - 2 * np.trace(dc @ x @ a @ p).real
 
     def volume(a, c):
-        query = stx.restricted_logdet(stx.dense(a, PSD), constraints=stx.dense(c), rank=2)
+        query = stx.linalg.restricted_logdet(stx.dense(a, PSD), constraints=stx.dense(c), rank=2)
         return stx.compute(query)
 
     tangent = jax.jvp(volume, tuple(map(jnp.asarray, (a, c))), tuple(map(jnp.asarray, (da, dc))))
@@ -1363,7 +1376,9 @@ def test_volume_gradient_is_invariant_to_the_rows_of_the_constraint():
     a, c = map(jnp.asarray, point[:2])
 
     def volume(c):
-        return stx.compute(stx.restricted_logdet(stx.dense(a, PSD), constraints=stx.dense(c)))
+        return stx.compute(
+            stx.linalg.restricted_logdet(stx.dense(a, PSD), constraints=stx.dense(c))
+        )
 
     gradient = jax.grad(volume)(c)
     assert jnp.linalg.norm(gradient) > 0.1
@@ -1376,11 +1391,13 @@ def test_second_derivatives_are_refused():
     a, c, b, d = map(jnp.asarray, point)
 
     def solve(a):
-        x = stx.constrained_solve(stx.dense(a, PSD), b, constraints=stx.dense(c), values=d)
+        x = stx.linalg.constrained_solve(stx.dense(a, PSD), b, constraints=stx.dense(c), values=d)
         return jnp.sum(stx.compute(x) ** 2)
 
     def volume(a):
-        return stx.compute(stx.restricted_logdet(stx.dense(a, PSD), constraints=stx.dense(c)))
+        return stx.compute(
+            stx.linalg.restricted_logdet(stx.dense(a, PSD), constraints=stx.dense(c))
+        )
 
     for value in (solve, volume):
         assert jnp.isfinite(jax.grad(value)(a)).all()
@@ -1396,8 +1413,8 @@ def test_batched_problems_fail_independently():
 
     def solve(a):
         a = stx.dense(a, PSD)
-        x = stx.constrained_solve(a, jnp.arange(6.0), constraints=total)
-        return stx.results((x, stx.restricted_logdet(a, constraints=total)))
+        x = stx.linalg.constrained_solve(a, jnp.arange(6.0), constraints=total)
+        return stx.results((x, stx.linalg.restricted_logdet(a, constraints=total)))
 
     solution, volume = jax.vmap(solve)(jnp.stack([good, bad]))
     expected = reference(good, np.ones((1, 6)), np.arange(6.0))
@@ -1415,21 +1432,21 @@ def test_inputs_are_checked_before_planning():
         a, c, b = stx.dense(chain(4), PSD), stx.dense(np.ones((1, 4))), np.ones(4)
         for rank in (0, -1, 2, True, 1.0):
             with pytest.raises((TypeError, ValueError), match="rank"):
-                stx.constrained_solve(a, b, constraints=c, rank=rank)
+                stx.linalg.constrained_solve(a, b, constraints=c, rank=rank)
             with pytest.raises((TypeError, ValueError), match="rank"):
-                stx.restricted_logdet(a, constraints=c, rank=rank)
+                stx.linalg.restricted_logdet(a, constraints=c, rank=rank)
         with pytest.raises(ValueError, match="columns"):
-            stx.restricted_logdet(a, constraints=stx.dense(np.ones((1, 3))))
+            stx.linalg.restricted_logdet(a, constraints=stx.dense(np.ones((1, 3))))
         with pytest.raises(ValueError, match="values"):
-            stx.constrained_solve(a, b, constraints=c, values=np.ones(2))
+            stx.linalg.constrained_solve(a, b, constraints=c, values=np.ones(2))
         with pytest.raises(ValueError, match="values"):
-            stx.constrained_solve(a, np.ones((4, 2)), constraints=c, values=np.ones(1))
+            stx.linalg.constrained_solve(a, np.ones((4, 2)), constraints=c, values=np.ones(1))
         with pytest.raises(ValueError, match="CG, MINRES and GMRES"):
-            stx.constrained_solve(a, b, constraints=c, method=stx.LSMR())
+            stx.linalg.constrained_solve(a, b, constraints=c, method=stx.methods.LSMR())
         with pytest.raises(TypeError):
-            stx.restricted_logdet(a, constraints=np.ones((1, 4)))
+            stx.linalg.restricted_logdet(a, constraints=np.ones((1, 4)))
         with pytest.raises(stx.PlanningError, match="hermitian"):
-            stx.compute(stx.constrained_solve(stx.dense(chain(4)), b, constraints=c))
+            stx.compute(stx.linalg.constrained_solve(stx.dense(chain(4)), b, constraints=c))
 
 
 # --- Bordered matrices ---------------------------------------------------------------------

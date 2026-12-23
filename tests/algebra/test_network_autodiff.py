@@ -174,7 +174,7 @@ def test_structured_seed_cancellation_and_fixed_seed_hvp():
     q = np.array([[1, 0], [0, 1j], [0, 0]], np.complex64)
     x = np.array([2j, 3], np.complex64)
     sig = Signature(inputs=TensorSpace((Axis(2),)), outputs=TensorSpace((Axis(3),)))
-    Q = TensorNetwork.from_array(q, sig, properties=(stx.isometric,))
+    Q = TensorNetwork.from_array(q, sig, properties=(stx.properties.isometric,))
     X = TensorNetwork.from_array(x)
     g, seed = Q @ X, Q @ X
     ix = next(i for i, f in enumerate(g.nodes) if f.value is x)
@@ -210,7 +210,9 @@ def test_eclass_sharing_of_primal_subcontraction():
     fs, _ = network_vjp(g, swap, nodes=[idx])
     assert_close(evaluate_dense(fs[idx]), evaluate_dense(a @ b), rtol=2e-05, atol=2e-05)
     with stx.use_backend("numpy"):
-        graph = saturate_operators((g, fs[idx]), stx.default_rules, stx.Limits(), backend="numpy")
+        graph = saturate_operators(
+            (g, fs[idx]), stx.api.default_rules, stx.Limits(), backend="numpy"
+        )
         reverse = graph.add(fs[idx])
         assert any(
             graph.add(factor) == reverse

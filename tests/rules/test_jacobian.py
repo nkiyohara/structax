@@ -23,7 +23,7 @@ theta = jnp.asarray(0.1 * rng.standard_normal(n))
 
 damping = 0.5
 
-cg = stx.CG(rtol=1e-12)
+cg = stx.methods.CG(rtol=1e-12)
 
 
 def residual(theta, inputs, targets):
@@ -64,7 +64,7 @@ def test_gauss_newton_step_by_cg_without_forming():
 def test_an_exact_gauss_newton_solve_says_what_would_work():
     J = stx.jacobian(residual, theta, inputs, targets)
     G = stx.assume(J.H @ J + damping * stx.identity(n), stx.positive_definite)
-    with pytest.raises(stx.PlanningError, match=r"method=stx\.CG\(\)"):
+    with pytest.raises(stx.PlanningError, match=r"method=stx\.methods\.CG\(\)"):
         stx.plan(stx.solve(G, jnp.ones(n)), limits=stx.Limits(max_dense_entries=0))
 
 
@@ -77,8 +77,8 @@ def test_hessian_solve_logdet_and_trace():
     step, logdet, trace = stx.results(
         (
             stx.solve(H, g, method=cg),
-            stx.logdet(H, method=stx.SLQ(num_probes=200, num_steps=n), key=key),
-            stx.trace(H, method=stx.Hutchinson(400), key=key),
+            stx.logdet(H, method=stx.methods.SLQ(num_probes=200, num_steps=n), key=key),
+            stx.trace(H, method=stx.methods.Hutchinson(400), key=key),
         ),
     )
     assert step.ok
@@ -90,7 +90,7 @@ def test_hessian_solve_logdet_and_trace():
 
 def test_hessian_is_promised_hermitian():
     H = stx.hessian(loss, theta, inputs, targets)
-    assert stx.hermitian in stx.rules.infer(H, stx.default_rules)
+    assert stx.hermitian in stx.rules.infer(H, stx.api.default_rules)
 
 
 def test_gradient_with_respect_to_model_parameters():

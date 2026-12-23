@@ -73,7 +73,7 @@ def test_implicit_upper_mapped_constructors(backend):
         *map(array, (ds, ls, rhs)),
     )
     assert_close(value(query), expected, rtol=2e-11, atol=2e-11)
-    op = stx.mapped_direct_sum(
+    op = stx.structures.mapped_direct_sum(
         lambda d, lower: stx.structures.block_tridiagonal(d, lower, None, stx.positive_definite),
         array(ds),
         array(ls),
@@ -164,7 +164,9 @@ def test_triangular_mapped_ad_and_determinants(backend, complex_):
     direction = array(np.ones_like(d) * (1 + 0.3j if complex_ else 1))
 
     def action(diagonal):
-        op = stx.mapped_direct_sum(stx.state_space.semiseparable_triangular, diagonal, u, v)
+        op = stx.structures.mapped_direct_sum(
+            stx.state_space.semiseparable_triangular, diagonal, u, v
+        )
         return value(stx.apply(op, rhs)).real.sum()
 
     point = array(d)
@@ -286,7 +288,7 @@ def test_periodic_mapped_construction(backend, n):
     inputs = tuple(
         array(np.stack((x, x))) for x in (diagonal, lower, upper, corner_lower, corner_upper)
     )
-    op = stx.mapped_direct_sum(stx.structures.periodic_block_tridiagonal, *inputs)
+    op = stx.structures.mapped_direct_sum(stx.structures.periodic_block_tridiagonal, *inputs)
     rhs = array(np.arange(4 * n, dtype=float))
     expected = np.concatenate(
         (matrix @ to_host_array(rhs)[: 2 * n], matrix @ to_host_array(rhs)[2 * n :])

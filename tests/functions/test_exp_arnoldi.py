@@ -8,7 +8,7 @@ import scipy.linalg as la
 from support.arrays import to_host_array
 
 import structax as stx
-from structax import default_rules
+from structax.api import default_rules
 from structax.rules import infer
 
 LIMITS = stx.Limits(max_dense_entries=0, max_column_loops=0)
@@ -44,7 +44,7 @@ def _query(kind, a, b):
     if kind == "apply":
         return stx.apply(a, b)
     if kind == "entries":
-        return stx.entries(a, (0, 1, 1), (1, 0, 0))
+        return stx.linalg.entries(a, (0, 1, 1), (1, 0, 0))
     if kind == "diagonal":
         return stx.diagonal(a, 1)
     if kind == "trace":
@@ -142,16 +142,19 @@ def test_low_rank_differentials():
 
 _FUNCTIONS = (
     (stx.expm, la.expm),
-    (stx.logm, la.logm),
-    (stx.sqrtm, la.sqrtm),
-    (lambda a: stx.fractional_matrix_power(a, 0.3), lambda a: la.fractional_matrix_power(a, 0.3)),
-    (stx.sinm, la.sinm),
-    (stx.cosm, la.cosm),
-    (stx.sinhm, la.sinhm),
-    (stx.coshm, la.coshm),
-    (stx.tanhm, la.tanhm),
+    (stx.linalg.logm, la.logm),
+    (stx.linalg.sqrtm, la.sqrtm),
     (
-        stx.matrix_function("cubic", lambda x: x * x * x, derivative=lambda x: 3 * x * x),
+        lambda a: stx.linalg.fractional_matrix_power(a, 0.3),
+        lambda a: la.fractional_matrix_power(a, 0.3),
+    ),
+    (stx.linalg.sinm, la.sinm),
+    (stx.linalg.cosm, la.cosm),
+    (stx.linalg.sinhm, la.sinhm),
+    (stx.linalg.coshm, la.coshm),
+    (stx.linalg.tanhm, la.tanhm),
+    (
+        stx.linalg.matrix_function("cubic", lambda x: x * x * x, derivative=lambda x: 3 * x * x),
         lambda a: np.linalg.matrix_power(a, 3),
     ),
 )
@@ -166,7 +169,7 @@ def test_arnoldi_analytic_functions(function, reference):
     a = np.array([[1.1, 1.3j], [0.0, 1.6]], dtype=complex)
     b = np.array([[1.0, 0.0], [0.3j, 1.0]])
     with stx.use_backend("numpy"):
-        q = stx.apply(function(stx.dense(a)), b, method=stx.ArnoldiFunction(2))
+        q = stx.apply(function(stx.dense(a)), b, method=stx.methods.ArnoldiFunction(2))
         result = stx.results(q, limits=LIMITS)
     assert np.all(result.status == stx.Status.OK)
     np.testing.assert_allclose(result.value, reference(a) @ b, atol=2e-12, rtol=2e-12)
@@ -183,7 +186,7 @@ def test_arnoldi_jordan_and_breakdown(backend):
             stx.apply(
                 stx.expm(stx.dense(array(a))),
                 array(b),
-                method=stx.ArnoldiFunction(m, rtol=1e-12),
+                method=stx.methods.ArnoldiFunction(m, rtol=1e-12),
             ),
             limits=LIMITS,
         )
@@ -200,7 +203,8 @@ def test_arnoldi_full_derivatives():
     b = np.array([[1.0, 0.3j], [0.5, 0.7]])
     _check_jax(
         lambda x, b: stx.compute(
-            stx.apply(stx.sinm(stx.dense(x)), b, method=stx.ArnoldiFunction(2)), limits=LIMITS
+            stx.apply(stx.linalg.sinm(stx.dense(x)), b, method=stx.methods.ArnoldiFunction(2)),
+            limits=LIMITS,
         ),
         lambda x, b: la.sinm(x) @ b,
         (a, b),
@@ -216,7 +220,8 @@ def test_arnoldi_held_invariant_subspace():
 
     def action(x, rhs):
         return stx.compute(
-            stx.apply(stx.expm(stx.dense(x)), rhs, method=stx.ArnoldiFunction(2)), limits=LIMITS
+            stx.apply(stx.expm(stx.dense(x)), rhs, method=stx.methods.ArnoldiFunction(2)),
+            limits=LIMITS,
         )
 
     def held(x, rhs):
@@ -247,7 +252,7 @@ def test_torch_frechet(method):
         tangents = tuple(torch.tensor(d) for d in directions)
 
         def run(x, y, z):
-            opt = stx.ArnoldiFunction(2) if method == "arnoldi" else None
+            opt = stx.methods.ArnoldiFunction(2) if method == "arnoldi" else None
             return stx.compute(
                 stx.apply(stx.expm(stx.low_rank(x, y)), z, method=opt), limits=LIMITS
             )
@@ -269,7 +274,7 @@ def test_torch_frechet(method):
 
 
 def test_arnoldi_padding_respects_scalar_domain():
-    function = stx.matrix_function(
+    function = stx.linalg.matrix_function(
         "resolvent",
         lambda z: 1 / (2 - z),
         derivative=lambda z: 1 / ((2 - z) * (2 - z)),
@@ -279,7 +284,7 @@ def test_arnoldi_padding_respects_scalar_domain():
         a = stx.diag(np.array([0.25, 0.5, 0.75]))
         b = np.column_stack([np.eye(3)[:, 0], np.zeros(3)])
         result = stx.results(
-            stx.apply(function(a), b, method=stx.ArnoldiFunction(3)), limits=LIMITS
+            stx.apply(function(a), b, method=stx.methods.ArnoldiFunction(3)), limits=LIMITS
         )
         assert result.ok
         np.testing.assert_allclose(result.value, b / 1.75)
@@ -309,7 +314,7 @@ def test_matrix_free_projection_and_core_memory():
     with stx.use_backend("numpy"):
         a = stx.banded((np.ones(n - 1),), (1,))
         b = np.eye(n)[:, 3]
-        q = stx.apply(stx.expm(a), b, method=stx.ArnoldiFunction(4))
+        q = stx.apply(stx.expm(a), b, method=stx.methods.ArnoldiFunction(4))
         result = stx.results(q, limits=LIMITS)
         assert result.ok
         np.testing.assert_allclose(result.value, la.expm(np.diag(np.ones(n - 1), 1)) @ b)
@@ -339,7 +344,7 @@ def test_original_solve_promise_and_incoming_status():
 def test_shifted_hermitian_exponential_backward_error(backend, shift):
     array = backend.array
     a = stx.dense(array(np.array([[shift, 0.2], [0.2, shift]])), stx.positive_definite)
-    traced = stx.partial_trace(
+    traced = stx.tensor_ops.partial_trace(
         stx.kron(a, stx.diag(array(np.array([0.4, 0.6])))), shape=(2, 2), axes=1
     )
     b = array(np.array([1.0, 2.0]))

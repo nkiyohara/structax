@@ -32,18 +32,18 @@ def action(matrix, *properties):
 
 def test_gmres_solves_a_nonsymmetric_system():
     y = rng.standard_normal(n)
-    x = stx.results(stx.solve(action(general), y, method=stx.GMRES(rtol=1e-12)))
+    x = stx.results(stx.solve(action(general), y, method=stx.methods.GMRES(rtol=1e-12)))
     assert x.ok and np.allclose(x.value, np.linalg.solve(general, y))
 
 
 def test_lsmr_solves_least_squares():
     b = rng.standard_normal(60)
-    x = stx.results(lstsq(action(tall), b, method=stx.LSMR(rtol=1e-12, max_iterations=400)))
+    x = stx.results(lstsq(action(tall), b, method=stx.methods.LSMR(rtol=1e-12, max_iterations=400)))
     assert x.ok and np.allclose(x.value, np.linalg.lstsq(tall, b, rcond=None)[0], atol=1e-8)
 
 
 @pytest.mark.slow
-@pytest.mark.parametrize("method", [stx.Lanczos(rtol=1e-10), stx.LOBPCG(rtol=1e-8)])
+@pytest.mark.parametrize("method", [stx.methods.Lanczos(rtol=1e-10), stx.methods.LOBPCG(rtol=1e-8)])
 def test_extreme_eigenvalues(method):
     values = stx.compute(
         stx.eigvals(action(symmetric, stx.hermitian), k=3, method=method, key=jax.random.key(0))
@@ -53,7 +53,7 @@ def test_extreme_eigenvalues(method):
 
 def test_largest_singular_values_by_lanczos():
     values = stx.compute(
-        svdvals(action(tall), k=2, method=stx.Lanczos(rtol=1e-10), key=jax.random.key(1))
+        svdvals(action(tall), k=2, method=stx.methods.Lanczos(rtol=1e-10), key=jax.random.key(1))
     )
     assert np.allclose(values, np.linalg.svd(tall, compute_uv=False)[:2], rtol=1e-6)
 
@@ -79,7 +79,7 @@ def test_jacobian_gram_spectrum_uses_singular_values_and_lanczos_respects_the_fo
     for query in (full, stx.svdvals(j)):
         with pytest.raises(stx.PlanningError):
             stx.plan(query, limits=matrix_free)
-    method = stx.Lanczos(rtol=1e-10)
+    method = stx.methods.Lanczos(rtol=1e-10)
     key = jax.random.key(5)
     queries = (
         stx.eigvals(gram, k=2, method=method, key=key),
@@ -99,15 +99,17 @@ def test_automatic_preconditioner_for_a_toeplitz_system():
     column[0] += 1.0
     T = toeplitz(column, stx.positive_definite)
     y = rng.standard_normal(64)
-    query = stx.solve(T, y, method=stx.CG(rtol=1e-12))
+    query = stx.solve(T, y, method=stx.methods.CG(rtol=1e-12))
     x = stx.results(query)
     assert x.ok and np.allclose(x.value, np.linalg.solve(sla.toeplitz(column), y))
     assert "preconditioner: Diagonal (jacobi)" in stx.explain(query)
-    chan = stx.plan(query, rules=stx.default_rules.without("jacobi"))
+    chan = stx.plan(query, rules=stx.api.default_rules.without("jacobi"))
     assert "preconditioner: Circulant (chan)" in chan.explain()
     accelerated = chan.results(query)
     np.testing.assert_allclose(accelerated.unwrap(), np.linalg.solve(sla.toeplitz(column), y))
-    unpreconditioned = stx.results(stx.solve(T, y, method=stx.CG(rtol=1e-12, preconditioner=None)))
+    unpreconditioned = stx.results(
+        stx.solve(T, y, method=stx.methods.CG(rtol=1e-12, preconditioner=None))
+    )
     assert accelerated.diagnostics.iterations.max() < unpreconditioned.diagnostics.iterations.max()
 
 
@@ -116,7 +118,7 @@ def test_gradient_through_gmres():
 
     def loss(scale):
         operator = stx.dense(general) + scale * stx.identity(n)
-        return y @ stx.compute(stx.solve(operator, y, method=stx.GMRES(rtol=1e-12)))
+        return y @ stx.compute(stx.solve(operator, y, method=stx.methods.GMRES(rtol=1e-12)))
 
     def dense_loss(scale):
         return y @ np.linalg.solve(general + scale * np.eye(n), y)
@@ -127,7 +129,9 @@ def test_gradient_through_gmres():
 
 
 @pytest.mark.parametrize(
-    *representative_cases(("method", [stx.Lanczos(rtol=1e-10), stx.LOBPCG(rtol=1e-8)]))
+    *representative_cases(
+        ("method", [stx.methods.Lanczos(rtol=1e-10), stx.methods.LOBPCG(rtol=1e-8)])
+    )
 )
 def test_extreme_eigenvalues_smoke(method):
     test_extreme_eigenvalues(method)

@@ -63,7 +63,7 @@ def measure(name, args):
     operator, action, arrays = problem(name, args.size, args.dtype)
     parameters, b = arrays[:-1], arrays[-1]
     for mode in ("off", "auto"):
-        method = stx.CG(
+        method = stx.methods.CG(
             rtol=args.rtol,
             atol=0.0,
             max_iterations=args.steps,

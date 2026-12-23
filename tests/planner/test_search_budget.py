@@ -20,7 +20,7 @@ def readouts():
     with stx.use_backend("numpy"):
         slot = Value((3,), np.dtype("float64"))
         diagonal = stx.diag(slot)
-        yield stx.dense_entries(Product((diagonal,))), stx.dense_entries(diagonal)
+        yield stx.linalg.dense_entries(Product((diagonal,))), stx.linalg.dense_entries(diagonal)
 
 
 def _engine(readout, *rules):
@@ -48,7 +48,7 @@ def test_recursive_readout_does_not_inherit_parent_allowance(readouts):
     @reduction(DenseEntries)
     def delegate(a: Product):
         seen.append((current().dense_entry_limit, engine.builder().dense_entry_limit))
-        return ask(stx.dense_entries(a.factors[0]))
+        return ask(stx.linalg.dense_entries(a.factors[0]))
 
     @reduction(DenseEntries)
     def form(a: Diagonal):

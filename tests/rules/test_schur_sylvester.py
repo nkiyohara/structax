@@ -10,7 +10,7 @@ from support.cases import representative_cases
 import structax as stx
 from structax import kernels
 
-RULES = stx.default_rules
+RULES = stx.api.default_rules
 
 BARTELS_STEWART = RULES.without("solve_sylvester_hessenberg_schur")
 

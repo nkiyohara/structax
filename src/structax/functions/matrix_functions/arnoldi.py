@@ -166,7 +166,7 @@ def exp_action(operator, vector, *, times, steps=None, method=None):
         >>> a = stx.dense(np.array([[0., 1.], [0., 0.]]))
         >>> b = np.array([0., 1.])
         >>> queries = exp_action(a, b, times=(2., 0.), steps=2)
-        >>> queries += stx.phi_action(a, b, 1, times=(2.,), steps=2)
+        >>> queries += stx.linalg.phi_action(a, b, 1, times=(2.,), steps=2)
         >>> with stx.use_backend("numpy"):
         ...     values = stx.compute(queries)
         >>> np.testing.assert_allclose(values, [[2., 1.], [0., 1.], [1., 1.]])
@@ -187,7 +187,7 @@ def phi_action(a, *rhs, method=None, times=None, steps=None, k=None):
     Examples:
         >>> a = stx.dense(np.array([[0., 1.], [0., 0.]]))
         >>> b = np.array([0., 1.])
-        >>> queries = stx.phi_action(a, b, k=2, times=(0., 3.), steps=2)
+        >>> queries = stx.linalg.phi_action(a, b, k=2, times=(0., 3.), steps=2)
         >>> with stx.use_backend("numpy"):
         ...     values = stx.compute(queries)
         >>> np.testing.assert_allclose(values, [[0., 0.5], [0.5, 0.5]])

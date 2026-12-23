@@ -80,7 +80,7 @@ class DuplicateFactorization:
 
 
 class PlanRecording:
-    """The calls observed by one `stx.record_plans()` block, in execution order."""
+    """The calls observed by one `stx.api.record_plans()` block, in execution order."""
 
     def __init__(self):
         self._runs: list[tuple[RecordedCall, tuple[object, ...]]] = []
@@ -258,7 +258,7 @@ def record_plans() -> Iterator[PlanRecording]:
         Three eager calls of the same structure share one plan:
 
         >>> log_volume = stx.compute(lambda d: stx.logdet(stx.diag(d, stx.positive_definite)))
-        >>> with stx.record_plans() as recording:
+        >>> with stx.api.record_plans() as recording:
         ...     for scale in (1.0, 2.0, 3.0):
         ...         _ = log_volume(np.full(3, scale))
         >>> print(len(recording.plans), len(recording.calls))

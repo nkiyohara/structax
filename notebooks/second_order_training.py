@@ -49,7 +49,7 @@
 # It uses `module_coordinates(model).jacobian` and `pytree_coordinates` from
 # [`structax.interop`](../reference/interop.md),
 # [`curvature.gauss_newton`](../reference/curvature.md), a named
-# [`stx.CG`](../reference/methods.md),
+# [`stx.methods.CG`](../reference/methods.md),
 # [`stx.Limits(max_dense_entries=0)`](../reference/planning.md), which forbids forming
 # any matrix, and `stx.results`, which returns each step with its
 # status and CG iteration count.
@@ -150,7 +150,7 @@ def loss(params):
     return residual(params) @ residual(params) / 2
 
 
-cg = stx.CG(rtol=1e-8, max_iterations=200)
+cg = stx.methods.CG(rtol=1e-8, max_iterations=200)
 
 
 @jax.jit
@@ -261,7 +261,7 @@ def loss(model):
     return residual(model) @ residual(model) / 2
 
 
-cg = stx.CG(rtol=1e-8, max_iterations=200)
+cg = stx.methods.CG(rtol=1e-8, max_iterations=200)
 
 
 @nnx.jit
@@ -323,7 +323,7 @@ def loss(params):
     return residual(params) @ residual(params) / 2
 
 
-cg = stx.CG(rtol=1e-8, max_iterations=200)
+cg = stx.methods.CG(rtol=1e-8, max_iterations=200)
 
 
 @jax.jit
@@ -373,7 +373,7 @@ def loss(model):
     return residual(model) @ residual(model) / 2
 
 
-cg = stx.CG(rtol=1e-8, max_iterations=200)
+cg = stx.methods.CG(rtol=1e-8, max_iterations=200)
 
 
 @eqx.filter_jit
@@ -433,7 +433,7 @@ def loss(model):
     return residual(model, x_t) @ residual(model, x_t) / 2
 
 
-cg = stx.CG(rtol=1e-8, max_iterations=200)
+cg = stx.methods.CG(rtol=1e-8, max_iterations=200)
 
 
 def gauss_newton_step(model):

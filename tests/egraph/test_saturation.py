@@ -39,7 +39,7 @@ def matrix(n, m=None):
 
 
 def test_typed_congruence_through_network_and_sum():
-    graph = OperatorEGraph(stx.default_rules)
+    graph = OperatorEGraph(stx.api.default_rules)
     a, b, c = matrix(3), matrix(3), matrix(3)
     products = a @ c, b @ c
     sums = tuple(product + 2 * c for product in products)
@@ -64,10 +64,12 @@ def test_property_union_is_order_independent_and_propagates_through_parents():
     x = stx.dense(entries.copy())
     proven = (
         stx.dense(entries, stx.positive_definite),
-        stx.dense(entries.copy(), stx.unitary),
+        stx.dense(entries.copy(), stx.properties.unitary),
         stx.dense(entries.copy(), stx.symmetric),
     )
-    expected = stx.properties.implied({stx.positive_definite, stx.unitary, stx.symmetric})
+    expected = stx.properties.implied(
+        {stx.positive_definite, stx.properties.unitary, stx.symmetric}
+    )
     y = stx.dense(2 * entries, stx.positive_definite)
 
     def parents(a):
@@ -79,7 +81,7 @@ def test_property_union_is_order_independent_and_propagates_through_parents():
     original = parents(x)
     alternative = parents(proven[0])
     for order in permutations(proven):
-        graph = OperatorEGraph(stx.default_rules)
+        graph = OperatorEGraph(stx.api.default_rules)
         for operator in (*original, *alternative):
             graph.add(operator)
         root = graph.add(x)
@@ -94,15 +96,15 @@ def test_property_union_is_order_independent_and_propagates_through_parents():
 def test_sum_normal_form_and_saturation_caps():
     a, b = stx.dense(np.ones((4, 4))), stx.dense(np.eye(4))
     value = a + 2 * b
-    np.testing.assert_allclose(stx.compute(stx.dense_entries(value - 2 * b)), a.matrix)
-    zero = stx.dense_entries(1j * a - 1j * a)
+    np.testing.assert_allclose(stx.compute(stx.linalg.dense_entries(value - 2 * b)), a.matrix)
+    zero = stx.linalg.dense_entries(1j * a - 1j * a)
     np.testing.assert_array_equal(stx.compute(zero, limits=Limits(max_dense_entries=16)), 0)
     for _ in range(12):
         value = value + b
-    graph = saturate_operators(value, stx.default_rules, Limits(), backend="numpy")
+    graph = saturate_operators(value, stx.api.default_rules, Limits(), backend="numpy")
     assert graph.complete
     members = graph.equivalents(value)
-    graph.saturate(stx.default_rules, Limits())
+    graph.saturate(stx.api.default_rules, Limits())
     assert graph.complete and graph.equivalents(value) == members
 
     @equivalence(statement="Left multiplication by identity preserves a map.", proof="Test.")
@@ -135,7 +137,9 @@ def test_shared_rectangular_basis_on_lifted_contractions():
     a = TensorNetwork.from_array(stx.dense(np.diag([1.0, 2.0, 3.0])))
     b = TensorNetwork.from_array(stx.dense(np.diag([4.0, 5.0, 6.0])))
     total = q @ a @ q.H + q @ b @ q.H
-    rules = Rules((*stx.default_rules.of_kind("fact"), peel_boundary_isometric, factor_out_product))
+    rules = Rules(
+        (*stx.api.default_rules.of_kind("fact"), peel_boundary_isometric, factor_out_product)
+    )
     graph = saturate_operators(total, rules, Limits(search_budget=200), backend="numpy")
     assert graph.complete
     left, rest = next(
@@ -159,7 +163,7 @@ def test_kron_parts_and_determinant_powers():
     a, b = (np.diag(np.arange(2.0, n + 2)) for n in (3, 5))
     left, right = (TensorNetwork.from_array(stx.dense(p, stx.positive_definite)) for p in (a, b))
     op = left.tensor_product(right)
-    graph = saturate_operators(op, stx.default_rules, Limits(), backend="numpy")
+    graph = saturate_operators(op, stx.api.default_rules, Limits(), backend="numpy")
     assert stx.positive_definite in graph.properties(op)
     (kron,) = [member for member, _ in graph.equivalents(op) if isinstance(member, Kronecker)]
     assert [p.shape for p in kron.factors] == [(3, 3), (5, 5)]
@@ -183,7 +187,7 @@ def test_kronecker_logdet_keeps_phase_checks_and_retained_precision(tmp_path):
     right = -1j * np.diag(np.array([4, 5, 6], dtype=np.float32))
     determinant = query(left, right)
     limits = Limits(max_dense_entries=0)
-    graph = saturate_operators(determinant.operator, stx.default_rules, limits, backend="numpy")
+    graph = saturate_operators(determinant.operator, stx.api.default_rules, limits, backend="numpy")
     (factors,) = [
         member.factors
         for member, _ in graph.equivalents(determinant.operator)
@@ -271,14 +275,14 @@ def test_checked_kronecker_logdet_keeps_analytical_derivatives():
 def compound_update(n=64, b=2, r=3):
     rng = np.random.default_rng(28)
     a = rng.normal(size=(b, n, r)) + 1j * rng.normal(size=(b, n, r))
-    u = stx.as_operator(a, out_axes=(0, 1), in_axes=(2,)).expose_as_input()
+    u = stx.tensor_ops.as_operator(a, out_axes=(0, 1), in_axes=(2,)).expose_as_input()
     return (u @ u.H).diagonal(0, 0).sum(0), a
 
 
 def test_compound_bond_woodbury_and_determinant_share_capacitance():
     n, rank = 64, 6
     update, a = compound_update(n)
-    graph = saturate_operators(update, stx.default_rules, Limits(), backend="numpy")
+    graph = saturate_operators(update, stx.api.default_rules, Limits(), backend="numpy")
     cuts = [
         thin_parts(op)
         for op, path in graph.equivalents(update)
@@ -310,10 +314,10 @@ def test_compound_bond_woodbury_and_determinant_share_capacitance():
 
 
 def test_interior_bridge_that_does_not_separate_outputs_is_not_a_rank_bound():
-    a = stx.as_operator(np.ones((7, 7, 2)), out_axes=(0, 1), in_axes=(2,))
+    a = stx.tensor_ops.as_operator(np.ones((7, 7, 2)), out_axes=(0, 1), in_axes=(2,))
     v = TensorNetwork.from_array(np.ones(2))
-    h = stx.as_operator(a @ v, out_axes=(0,), in_axes=(1,))
-    graph = saturate_operators(h, stx.default_rules, Limits(), backend="numpy")
+    h = stx.tensor_ops.as_operator(a @ v, out_axes=(0,), in_axes=(1,))
+    graph = saturate_operators(h, stx.api.default_rules, Limits(), backend="numpy")
     assert h.connected_components().bonds
     assert all(thin_parts(op) is None for op, _ in graph.equivalents(h))
 
@@ -374,7 +378,7 @@ def test_matrix_free_iterative_solve_and_dense_rejection(positive):
         op = stx.assume(op, stx.positive_definite)
     rhs = np.arange(float(n))
     limits = Limits(max_dense_entries=0)
-    method = stx.CG(rtol=1e-12) if positive else stx.GMRES(rtol=1e-12)
+    method = stx.methods.CG(rtol=1e-12) if positive else stx.methods.GMRES(rtol=1e-12)
     query = stx.solve(op, rhs, method=method)
     plan = stx.plan(query, limits=limits)
     assert type(method) in plan.methods
@@ -382,7 +386,7 @@ def test_matrix_free_iterative_solve_and_dense_rejection(positive):
 
     # Exercise the network's determinant route without exposing already stored square factors.
     rules = Rules(
-        tuple(rule for rule in stx.default_rules.rules if rule is not tensor_matrix_chain)
+        tuple(rule for rule in stx.api.default_rules.rules if rule is not tensor_matrix_chain)
     )
     with pytest.raises(stx.PlanningError, match="forming the matrix"):
         stx.plan(stx.logdet(op), rules=rules, limits=limits)
@@ -412,7 +416,7 @@ def test_greedy_and_target_cost():
     assert tree.flops == 10 * 27 and len(tree.factors) == 11
     query = TensorEntries(operator=h)
     rules = Rules(
-        tuple(rule for rule in stx.default_rules.rules if rule is not tensor_matrix_chain)
+        tuple(rule for rule in stx.api.default_rules.rules if rule is not tensor_matrix_chain)
     )
     plan = stx.plan(query, rules=rules, limits=Limits(cost_model=target))
     assert sum(i.work.flops for i in plan._program.body if i.op == "einsum") == tree.flops
@@ -420,7 +424,7 @@ def test_greedy_and_target_cost():
 
 
 def test_congruence_after_factor_reordering_and_late_sum_definition():
-    graph = OperatorEGraph(stx.default_rules)
+    graph = OperatorEGraph(stx.api.default_rules)
     a, b, c = (stx.dense(np.ones((3, 3))) for _ in range(3))
     network = stx.einsum("ij,jk->i|k", a, b)
     reversed_order = stx.einsum("jk,ij->i|k", c, a)
@@ -507,13 +511,18 @@ def test_diagonal_of_inverse_shares_solve_and_determinant_factor():
 
 @pytest.mark.parametrize(
     "prop",
-    [p for name in stx.__all__ if isinstance(p := getattr(stx, name), stx.Property)],
+    [
+        p
+        for module in (stx, stx.properties)
+        for name in module.__all__
+        if isinstance(p := getattr(module, name), stx.properties.Property)
+    ],
     ids=lambda p: p.name,
 )
 def test_exported_property_survives_interning(prop):
     op = stx.assume(stx.dense(np.eye(2)), prop)
     for operator in (op, TensorNetwork.from_array(op), stx.assume(matrix(2), prop)):
-        graph = OperatorEGraph(stx.default_rules)
+        graph = OperatorEGraph(stx.api.default_rules)
         assert stx.properties.implied({prop}) <= graph.properties(operator)
 
 

@@ -36,7 +36,7 @@ def test_nystrom_cg_converges_in_fewer_iterations(operator):
     rtol = 1e-10
 
     def query(key):
-        method = stx.CG(rtol=rtol, preconditioner=Nystrom(18, shift=0.1, key=key))
+        method = stx.methods.CG(rtol=rtol, preconditioner=Nystrom(18, shift=0.1, key=key))
         return stx.solve(a, rhs, method=method)
 
     first = query(jax.random.key(3))
@@ -45,7 +45,7 @@ def test_nystrom_cg_converges_in_fewer_iterations(operator):
     answer = plan.results(first)
     repeated = plan.results(query(jax.random.key(3)))
     unpreconditioned = stx.results(
-        stx.solve(a, rhs, method=stx.CG(rtol=rtol, preconditioner=None)),
+        stx.solve(a, rhs, method=stx.methods.CG(rtol=rtol, preconditioner=None)),
         limits=no_form,
     )
 
@@ -63,7 +63,7 @@ def test_nystrom_cg_jit_grad_and_vmap():
 
     def solve(shift, key):
         a = linear(matrix + shift * eye, stx.positive_definite)
-        method = stx.CG(rtol=1e-10, preconditioner=Nystrom(18, key=key))
+        method = stx.methods.CG(rtol=1e-10, preconditioner=Nystrom(18, key=key))
         return jnp.sum(stx.compute(stx.solve(a, rhs, method=method), limits=no_form))
 
     def exact(shift):
@@ -80,7 +80,7 @@ def test_nystrom_does_not_bypass_cg_residual_check():
     matrix, rhs = decaying_spectrum_system()
     a = linear(matrix, stx.positive_definite)
     preconditioner = Nystrom(18, shift=0.1, key=jax.random.key(3))
-    method = stx.CG(rtol=1e-10, max_iterations=1, preconditioner=preconditioner)
+    method = stx.methods.CG(rtol=1e-10, max_iterations=1, preconditioner=preconditioner)
     answer = stx.results(stx.solve(a, rhs, method=method), limits=no_form)
     assert answer.status == stx.Status.NOT_CONVERGED
     assert np.isnan(answer.value).all()
@@ -89,7 +89,7 @@ def test_nystrom_does_not_bypass_cg_residual_check():
 def test_nystrom_reports_a_false_promise_seen_in_the_sketch():
     a = linear(-np.eye(10), stx.positive_definite)
     preconditioner = Nystrom(3, key=jax.random.key(2))
-    query = stx.solve(a, np.ones(10), method=stx.CG(preconditioner=preconditioner))
+    query = stx.solve(a, np.ones(10), method=stx.methods.CG(preconditioner=preconditioner))
     answer = stx.results(query, limits=no_form)
     assert answer.status == stx.Status.VIOLATED
     assert np.isnan(answer.value).all()
@@ -108,7 +108,7 @@ def test_nystrom_cg_uses_structured_actions(storage):
         rows, cols = matrix.nonzero()
         a = stx.sparse(matrix[rows, cols], rows, cols, matrix.shape, stx.positive_definite)
     rhs = np.linspace(-1, 1, len(matrix))
-    method = stx.CG(rtol=1e-9, preconditioner=Nystrom(8, key=jax.random.key(2)))
+    method = stx.methods.CG(rtol=1e-9, preconditioner=Nystrom(8, key=jax.random.key(2)))
     answer = stx.results(stx.solve(a, rhs, method=method), limits=no_form)
     assert answer.ok
     assert np.linalg.norm(matrix @ answer.value - rhs) <= method.rtol * np.linalg.norm(rhs)
@@ -118,7 +118,7 @@ def test_nystrom_lobpcg_on_semidefinite_operator():
     entries = np.r_[np.geomspace(10.0, 1.0, 5), np.zeros(25)]
     a = linear(np.diag(entries), stx.positive_semidefinite)
     key, sketch_key = jax.random.split(jax.random.key(2))
-    method = stx.LOBPCG(
+    method = stx.methods.LOBPCG(
         rtol=1e-8, max_iterations=60, preconditioner=Nystrom(8, shift=0.1, key=sketch_key)
     )
     query = stx.eigvals(a, k=2, method=method, key=key)
@@ -150,7 +150,7 @@ def test_nystrom_validates_shift(shift):
 )
 def test_nystrom_planning_errors(preconditioner, message):
     a = linear(np.eye(4), stx.positive_definite)
-    query = stx.solve(a, np.ones(4), method=stx.CG(preconditioner=preconditioner))
+    query = stx.solve(a, np.ones(4), method=stx.methods.CG(preconditioner=preconditioner))
     with pytest.raises(stx.PlanningError, match=message):
         stx.plan(query, limits=no_form)
 
@@ -213,11 +213,11 @@ def test_randomized_svd_approx_jit_and_vmap():
     matrix = jnp.asarray(rectangular(True, (40, 60)))
 
     def spectrum(matrix, key):
-        query = stx.svdvals(linear(matrix), k=4, method=stx.Auto(), key=key)
+        query = stx.svdvals(linear(matrix), k=4, method=stx.methods.Auto(), key=key)
         return stx.compute(query, limits=no_form)
 
     key = jax.random.key(7)
-    query = stx.svdvals(linear(matrix), k=4, method=stx.Auto(), key=key)
+    query = stx.svdvals(linear(matrix), k=4, method=stx.methods.Auto(), key=key)
     assert stx.plan(query, limits=no_form).methods == (RandomizedSVD,)
     expected = np.linalg.svdvals(matrix)[:4]
     np.testing.assert_allclose(jax.jit(spectrum)(matrix, key), expected, rtol=1e-6)
@@ -248,7 +248,7 @@ def test_randomized_svd_limits_oversampling_and_checks_k():
         stx.plan(query, limits=no_form)
 
 
-@pytest.mark.parametrize("method", [RandomizedSVD(), stx.Auto()])
+@pytest.mark.parametrize("method", [RandomizedSVD(), stx.methods.Auto()])
 def test_randomized_svd_requires_key(method):
     a = linear(np.eye(20))
     query = stx.svdvals(a, k=4, method=method)
@@ -288,7 +288,7 @@ def test_nystrom_cg_torch():
     torch = pytest.importorskip("torch")
     matrix, rhs = map(torch.as_tensor, decaying_spectrum_system())
     a = linear(matrix, stx.positive_definite)
-    method = stx.CG(rtol=1e-10, preconditioner=Nystrom(18, key=torch.tensor(3)))
+    method = stx.methods.CG(rtol=1e-10, preconditioner=Nystrom(18, key=torch.tensor(3)))
     result = stx.results(stx.solve(a, rhs, method=method), limits=no_form)
     assert result.ok
     assert torch.linalg.norm(matrix @ result.value - rhs) <= method.rtol * torch.linalg.norm(rhs)

@@ -84,7 +84,7 @@ def test_explicit_nan_allows_inexact_results_and_ignores_static_metadata():
 @pytest.mark.parametrize("kind", ["inertia", "einsum"])
 def test_explicit_nan_validator_finds_exact_query_roots_in_mixed_trees(kind):
     a = stx.diag(np.array([1.0, -2.0]), stx.hermitian)
-    query = stx.inertia(a) if kind == "inertia" else stx.einsum("i->i", np.arange(3))
+    query = stx.linalg.inertia(a) if kind == "inertia" else stx.einsum("i->i", np.arange(3))
     answers = stx.results({"trace": stx.trace(a), "exact": query})
     with pytest.raises(ValueError, match=r"output\['exact'\].*cannot represent"):
         validate_nan_outputs(answers)
@@ -187,7 +187,7 @@ def test_reject_integer_output_before_executing_a_sibling_callback():
 
         @stx.compute(errors="nan")
         def mixed(x):
-            return {"action": matrix @ x, "counts": stx.inertia(a)}
+            return {"action": matrix @ x, "counts": stx.linalg.inertia(a)}
 
         b = np.arange(2.0)
         queries = mixed.build_queries(b)

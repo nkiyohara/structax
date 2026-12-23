@@ -53,9 +53,9 @@ def test_compound_update_reuses_the_plan_when_values_change():
         no_formation = stx.Limits(max_dense_entries=0)
         with pytest.raises(stx.PlanningError, match="Limits.max_dense_entries is 0"):
             stx.plan(q[0], limits=no_formation)
-        auto, _ = compound_update_queries(*args, solve_method=stx.Auto())
+        auto, _ = compound_update_queries(*args, solve_method=stx.methods.Auto())
         matrix_free = stx.plan(auto, limits=no_formation)
-        assert matrix_free.methods == (stx.GMRES,) and not matrix_free.exact
+        assert matrix_free.methods == (stx.methods.GMRES,) and not matrix_free.exact
         iterative = matrix_free.results(auto)
         assert_ok_value(iterative, dense_compound_update_answers(*args)[0], rtol=2e-05, atol=2e-05)
         assert iterative.diagnostics.iterations > 0
@@ -101,7 +101,10 @@ def test_reductions_and_views(dtype):
             a = np.arange(3**rank, dtype=dtype).reshape((3,) * rank)
             t = stx.einsum("abcd"[:rank] + "->" + "abcd"[:rank], a)
             for axis in (None, -1, (0, -1) if rank > 1 else ()):
-                for fn, method, ref in [(stx.sum, t.sum, a.sum), (stx.mean, t.mean, a.mean)]:
+                for fn, method, ref in [
+                    (stx.tensor_ops.sum, t.sum, a.sum),
+                    (stx.tensor_ops.mean, t.mean, a.mean),
+                ]:
                     first, second = stx.results((fn(a, axis=axis), method(axis=axis)))
                     assert_ok_value(first, ref(axis=axis), rtol=2e-05, atol=2e-05)
                     assert_ok_value(second, ref(axis=axis), rtol=2e-05, atol=2e-05)
@@ -115,19 +118,21 @@ def test_reductions_and_views(dtype):
             )
         integers = np.array([100, 100, 100], dtype=np.int8)
         assert_ok_value(
-            stx.results(stx.sum(integers)),
+            stx.results(stx.tensor_ops.sum(integers)),
             np.sum(integers),
             rtol=2e-05,
             atol=2e-05,
         )
         assert_ok_value(
-            stx.results(stx.mean(integers)),
+            stx.results(stx.tensor_ops.mean(integers)),
             np.mean(integers),
             rtol=2e-05,
             atol=2e-05,
         )
         a = np.stack((2 * np.eye(3), 3 * np.eye(3))).astype(dtype)
-        op = stx.as_operator(stx.mean(a, axis=0), out_axes=(0,), in_axes=(-1,))
+        op = stx.tensor_ops.as_operator(
+            stx.tensor_ops.mean(a, axis=0), out_axes=(0,), in_axes=(-1,)
+        )
         k = op + stx.diag(np.ones(3, dtype=dtype))
         x, ld = stx.results((stx.solve(k, np.ones(3, dtype=dtype)), stx.logdet(k)))
         assert_ok_value(x, np.ones(3) / 3.5, rtol=2e-05, atol=2e-05)
@@ -143,7 +148,7 @@ def test_reductions_and_views(dtype):
         assert_ok_value(stx.results(dense.transpose((1, 0))), a[0].T, rtol=2e-05, atol=2e-05)
     with jax.enable_x64():
         z = jnp.arange(9, dtype=dtype).reshape((3, 3))
-        result = jax.jit(lambda a: stx.results(stx.mean(a, axis=-1)))(z)
+        result = jax.jit(lambda a: stx.results(stx.tensor_ops.mean(a, axis=-1)))(z)
         assert_ok_value(result, jnp.mean(z, axis=-1), rtol=2e-05, atol=2e-05)
         assert result.value.dtype == dtype
 
@@ -188,7 +193,7 @@ def test_trace_diagonal_and_operator_arithmetic():
             stx.diagonal(t),
             stx.apply(stx.diag(d), y),
             tr * t,
-            stx.dense_entries(stx.inv(t)),
+            stx.linalg.dense_entries(stx.inv(t)),
             (t - t.T / 2) @ y,
             stx.slogdet(t),
             stx.eigvals(t),
@@ -248,12 +253,12 @@ def test_stored_factor_status_survives_extraction_and_cancellation(check, code):
         g = TensorNetwork.from_array(factor)
         iso = TensorNetwork.from_array(
             stx.operators.Factored(stx.identity(2), stx.identity(2), np.int32(code)),
-            properties=(stx.isometric,),
+            properties=(stx.properties.isometric,),
         )
         rhs = np.ones(2)
         for query, expected in (
             (g @ rhs, [2, 3]),
-            (stx.dense_entries((g + g) - (g + g)), np.zeros((2, 2))),
+            (stx.linalg.dense_entries((g + g) - (g + g)), np.zeros((2, 2))),
             (0 * g, np.zeros((2, 2))),
             (iso.H @ iso, np.eye(2)),
             (stx.solve(g, rhs), [0.5, 1 / 3]),
@@ -315,7 +320,9 @@ def test_shared_spider_reduces_only_requested_boundary_positions():
     from structax.algebra import Axis
 
     with stx.use_backend("numpy"):
-        g = stx.TensorNetwork.from_wire(Axis(2), outputs=2, inputs=1, weight=np.array([2.0, 3.0]))
+        g = stx.tensor_ops.TensorNetwork.from_wire(
+            Axis(2), outputs=2, inputs=1, weight=np.array([2.0, 3.0])
+        )
         entries = stx.compute(g)
         for size in range(4):
             for positions in combinations(range(3), size):
@@ -329,11 +336,11 @@ def test_square_queries_on_differently_factored_boundaries(permutation):
 
     with stx.use_backend("numpy"):
         if permutation:
-            op = stx.axis_permutation((2, 3), (1, 0))
+            op = stx.tensor_ops.axis_permutation((2, 3), (1, 0))
             matrix = np.eye(6).reshape(2, 3, 6).transpose(1, 0, 2).reshape(6, 6)
         else:
             matrix = np.diag(np.arange(1.0, 7.0)) + np.diag(np.arange(1.0, 6.0), 1)
-            op = stx.as_operator(matrix.reshape(2, 3, 6), out_axes=(0, 1), in_axes=(2,))
+            op = stx.tensor_ops.as_operator(matrix.reshape(2, 3, 6), out_axes=(0, 1), in_axes=(2,))
         np.testing.assert_allclose(stx.compute(stx.trace(op)), matrix.trace())
         for offset in (-1, 0, 1):
             np.testing.assert_allclose(
@@ -348,12 +355,14 @@ def test_square_queries_on_differently_factored_boundaries(permutation):
         rhs = np.arange(6.0)
         np.testing.assert_allclose(stx.compute(stx.solve(op, rhs)), np.linalg.solve(matrix, rhs))
         np.testing.assert_allclose(
-            stx.compute(stx.dense_entries(stx.inv(op))).reshape(6, 6),
+            stx.compute(stx.linalg.dense_entries(stx.inv(op))).reshape(6, 6),
             np.linalg.inv(matrix),
             atol=1e-12,
         )
         np.testing.assert_allclose(
-            stx.compute(stx.dense_entries(stx.expm(op))).reshape(6, 6), expm(matrix), atol=1e-10
+            stx.compute(stx.linalg.dense_entries(stx.expm(op))).reshape(6, 6),
+            expm(matrix),
+            atol=1e-10,
         )
 
 

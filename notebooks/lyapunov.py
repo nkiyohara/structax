@@ -48,7 +48,7 @@
 # Bartels–Stewart Schur step on the CPU, while ADI's banded solves run on the GPU.
 #
 # It uses `stx.kron_sum`, `stx.dense`, `stx.banded`, `stx.block`,
-# `stx.selection`, `stx.expm`, `stx.ADI`, `stx.state_space.van_loan_step`,
+# `stx.selection`, `stx.expm`, `stx.methods.ADI`, `stx.state_space.van_loan_step`,
 # `stx.explain`, `stx.cost` and `stx.results` ([Operators](../reference/operators.md),
 # [Structures](../reference/structures.md), [Methods](../reference/methods.md),
 # [Riccati equations and control](../reference/riccati.md),
@@ -158,7 +158,7 @@ rhs = jnp.asarray(-B_banded @ B_banded.T).reshape(-1)
 @functools.partial(jax.jit, static_argnames=("bounds", "rtol"))
 def banded_gramian(c, bounds=(-6.0, -2.0), rtol=1e-10):
     """The ADI solve with its status and diagnostics, which this section reads."""
-    adi = stx.ADI(bounds=(bounds, bounds), rtol=rtol)
+    adi = stx.methods.ADI(bounds=(bounds, bounds), rtol=rtol)
     K = stx.kron_sum(a_banded, a_banded)
     return stx.results(stx.solve(K, c, method=adi), limits=no_dense)
 

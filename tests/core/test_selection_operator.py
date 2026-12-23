@@ -164,25 +164,25 @@ def test_the_gram_trace_propagates_an_invalid_selection_index(adjoint_first):
 def test_repeated_indices_give_a_semidefinite_gram_and_damped_cg_uses_its_action():
     picks = np.array([2, 2, 0, 0])
     r = stx.selection(jnp.asarray(picks), 4)
-    facts = stx.rules.infer(r, stx.default_rules)
+    facts = stx.rules.infer(r, stx.api.default_rules)
     rank_properties = {
-        stx.unitary,
-        stx.isometric,
+        stx.properties.unitary,
+        stx.properties.isometric,
         stx.invertible,
-        stx.full_row_rank,
-        stx.full_column_rank,
+        stx.properties.full_row_rank,
+        stx.properties.full_column_rank,
     }
     assert facts.isdisjoint(rank_properties)
     for gram in (r.H @ r, r @ r.H):
-        facts = stx.rules.infer(gram, stx.default_rules)
+        facts = stx.rules.infer(gram, stx.api.default_rules)
         assert stx.positive_semidefinite in facts and stx.positive_definite not in facts
 
     matrix = np.random.default_rng(91).standard_normal((4, 3))
     selected = r @ stx.dense(jnp.asarray(matrix))
     damped = selected.H @ selected + stx.identity(3)
-    assert stx.positive_definite in stx.rules.infer(damped, stx.default_rules)
+    assert stx.positive_definite in stx.rules.infer(damped, stx.api.default_rules)
     rhs = jnp.array([2.0, 0.5, -1.0])
-    query = stx.solve(damped, rhs, method=stx.CG(rtol=1e-12, preconditioner=None))
+    query = stx.solve(damped, rhs, method=stx.methods.CG(rtol=1e-12, preconditioner=None))
     answer = stx.results(query, limits=stx.Limits(max_dense_entries=0))
     reference = matrix[picks].T @ matrix[picks] + np.eye(3)
     assert answer.ok
@@ -195,7 +195,7 @@ def test_composes_with_a_dense_matrix_and_a_solve():
     R = stx.selection(indices, n)
     G = stx.assume(R.H @ R + 0.5 * stx.identity(n), stx.positive_definite)
     b = jnp.asarray(rng.standard_normal(n))
-    answer = stx.results(stx.solve(G, b, method=stx.CG(rtol=1e-12)))
+    answer = stx.results(stx.solve(G, b, method=stx.methods.CG(rtol=1e-12)))
     expected = jnp.linalg.solve(dense.T @ dense + 0.5 * jnp.eye(n), b)
     assert answer.ok
     np.testing.assert_allclose(answer.value, expected, rtol=1e-10)

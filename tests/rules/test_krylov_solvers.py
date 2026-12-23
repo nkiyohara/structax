@@ -198,7 +198,7 @@ def test_shifted_nonsymmetric_shared_basis(backend):
     right = np.tile(a, (250, 1))
     operator = stx.dense(convert(left)) @ stx.dense(convert(right))
     m = GMRES(rtol=1e-10, max_iterations=4, restart=4, preconditioner=None)
-    queries = stx.shifted_solves(operator, convert(b), (0.0, 1.0, 2.0), method=m)
+    queries = stx.linalg.shifted_solves(operator, convert(b), (0.0, 1.0, 2.0), method=m)
     plan = stx.plan(queries)
     assert "shared_shifted_gmres" in plan.explain()
     answers = plan.results(queries)

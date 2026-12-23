@@ -76,7 +76,7 @@ def test_kkt_primal_dual_derivatives(backend, representation):
 
     with stx.use_backend(backend):
         inputs = tuple(map(convert, parameters))
-        with stx.record_plans() as report:
+        with stx.api.record_plans() as report:
             answer = jax.jit(solve)(*inputs) if backend == "jax" else solve(*inputs)
         assert answer.ok
         if representation == "static_sparse":
@@ -110,7 +110,11 @@ def test_kkt_primal_dual_derivatives(backend, representation):
 
 @pytest.mark.parametrize(
     "method",
-    [None, stx.MINRES(rtol=1e-12, preconditioner=None), stx.GMRES(rtol=1e-12, preconditioner=None)],
+    [
+        None,
+        stx.methods.MINRES(rtol=1e-12, preconditioner=None),
+        stx.methods.GMRES(rtol=1e-12, preconditioner=None),
+    ],
     ids=["direct", "minres", "gmres"],
 )
 def test_default_hessian_kkt_solvers(method):

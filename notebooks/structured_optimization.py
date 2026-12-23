@@ -21,8 +21,8 @@
 # once, so its state is carried from one chunk to the next. Each is a structured
 # operator, and each is checked here against a dense computation.
 #
-# The notebook uses `stx.polar` and `stx.singular_value_function`
-# ([Matrix functions](../reference/functions.md)), `stx.rowwise_kron` and `stx.kron`
+# The notebook uses `stx.linalg.polar` and `stx.linalg.singular_value_function`
+# ([Matrix functions](../reference/functions.md)), `stx.tensor_ops.rowwise_kron` and `stx.kron`
 # ([Operators](../reference/operators.md)), and `causal_state_space` with
 # `state_response` from [`stx.state_space`](../reference/state_space.md).
 #
@@ -56,7 +56,7 @@ right = np.linalg.qr(rng.standard_normal((n, n)))[0]
 sigma = np.geomspace(1.0, 1e-3, n)
 G = left @ np.diag(sigma) @ right.T
 
-polar = stx.to_dense(stx.polar(stx.dense(jnp.asarray(G))))
+polar = stx.to_dense(stx.linalg.polar(stx.dense(jnp.asarray(G))))
 U, s, Vt = np.linalg.svd(G, full_matrices=False)
 print("max |polar - U Vᵀ| < 1e-12:", bool(np.abs(polar - U @ Vt).max() < 1e-12))
 print("max |Qᵀ Q - I| < 1e-12:", bool(np.abs(polar.T @ polar - np.eye(n)).max() < 1e-12))
@@ -84,13 +84,15 @@ print(f"polar factor singular values in [{exact.min():.6f}, {exact.max():.6f}]")
 
 # %% [markdown]
 # Between the raw gradient and the polar factor lie spectral maps $U f(\Sigma) V^\top$.
-# `stx.singular_value_function` applies any $f$ with $f(0) = 0$; here a soft clip
+# `stx.linalg.singular_value_function` applies any $f$ with $f(0) = 0$; here a soft clip
 # $f(\sigma) = \sigma\tau/(\sigma+\tau)$ that leaves small singular values alone and caps
 # the large ones at $\tau$.
 
 # %%
 tau = 0.05
-shaped = stx.singular_value_function(stx.dense(jnp.asarray(G)), lambda x: x * tau / (x + tau))
+shaped = stx.linalg.singular_value_function(
+    stx.dense(jnp.asarray(G)), lambda x: x * tau / (x + tau)
+)
 clipped = stx.to_dense(shaped)
 expected = U @ np.diag(s * tau / (s + tau)) @ Vt
 print("max |U f(Σ) Vᵀ - reference| < 1e-12:", bool(np.abs(clipped - expected).max() < 1e-12))
@@ -102,8 +104,8 @@ clipped_values = np.linalg.svd(np.asarray(clipped), compute_uv=False)
 figure = Figure(
     "polar-spectrum",
     title="Singular values of a gradient and of three updates built from it",
-    subtitle="A 96 × 48 gradient; the polar factor from stx.polar, the soft clip from "
-    "stx.singular_value_function",
+    subtitle="A 96 × 48 gradient; the polar factor from stx.linalg.polar, the soft clip from "
+    "stx.linalg.singular_value_function",
 )
 panel = figure.panel(
     xlabel="index of the singular value",
@@ -136,7 +138,7 @@ E = rng.standard_normal((m, n))
 
 @stx.compute
 def polar_factor(g):
-    return stx.dense_entries(stx.polar(stx.dense(g)))
+    return stx.linalg.dense_entries(stx.linalg.polar(stx.dense(g)))
 
 
 def alignment(g):
@@ -171,7 +173,7 @@ print("relative error of the directional derivative < 1e-7:", bool(error < 1e-7)
 # F = \tfrac{1}{N} J^\top J .
 # $$
 #
-# $F$ is the empirical Fisher. `stx.rowwise_kron` stores $J$ as its two factors, and
+# $F$ is the empirical Fisher. `stx.tensor_ops.rowwise_kron` stores $J$ as its two factors, and
 # the damped natural-gradient step $(F + \lambda I)^{-1} g$ is a solve with that
 # expression. Kronecker-factored curvature replaces $F$ by
 # $\tfrac{1}{N}A^\top A \otimes \tfrac{1}{N}E^\top E$, whose solve takes two small
@@ -202,7 +204,7 @@ def direction(metric, gradient):
 def natural_step(w):
     e = residuals(w)
     g = (A.T @ e).reshape(-1) / N
-    J = stx.rowwise_kron(jnp.asarray(A), e)
+    J = stx.tensor_ops.rowwise_kron(jnp.asarray(A), e)
     fisher = J.H @ J / N + damping * stx.identity(d * c)
     return direction(fisher, g).reshape(d, c)
 

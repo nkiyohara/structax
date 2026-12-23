@@ -8,20 +8,20 @@ from scipy.linalg import expm, expm_frechet
 from support.cases import representative_cases
 
 import structax as stx
-from structax import default_rules
+from structax.api import default_rules
 from structax.families.fourier import periodic_circulant
 from structax.families.low_rank import lowrank_complement
 from structax.functions import kronecker_exponential
 from structax.generic import least_squares, sampling, shifted_spectral, unitary_algebra
 from structax.generic.catalog import core_rules
 
-rules = stx.default_rules
+rules = stx.api.default_rules
 
 
 def test_promised_unitary_cancellation():
     rng = np.random.default_rng(1)
     q, _ = np.linalg.qr(rng.normal(size=(8, 8)) + 1j * rng.normal(size=(8, 8)))
-    u = stx.dense(q, stx.unitary)
+    u = stx.dense(q, stx.properties.unitary)
     rhs = np.linspace(0, 1, len(q))
     for pair in (u @ u.H, u.H @ u):
         query = pair @ rhs
@@ -44,7 +44,7 @@ def test_promised_unitary_cancellation():
 def test_shift_and_product_share_a_promised_unitary_basis():
     rng = np.random.default_rng(13)
     q, _ = np.linalg.qr(rng.normal(size=(8, 8)) + 1j * rng.normal(size=(8, 8)))
-    u = stx.dense(q, stx.unitary)
+    u = stx.dense(q, stx.properties.unitary)
     left = rng.normal(size=8) + 0.3j
     right = rng.normal(size=8)
     coefficient = (0.4 + 0.2j) * (u @ stx.diag(left) @ u.H @ u @ stx.diag(right) @ u.H)
@@ -141,7 +141,7 @@ def test_kronecker_exponential_matrix_uses_its_selected_action_derivative(axis_p
     active = rules if axis_producer else rules.without("exponential_kronecker_sum")
 
     def query(a, b):
-        return stx.dense_entries(stx.expm(_kron_sum(a, b)))
+        return stx.linalg.dense_entries(stx.expm(_kron_sum(a, b)))
 
     plan = stx.plan(query(a, b), rules=active, limits=stx.Limits(max_dense_entries=16))
     expected_rule = "exponential_kronecker_sum" if axis_producer else "matrix_function_schur"
@@ -324,7 +324,7 @@ def test_exact_core_registry_and_proofs_preserved():
                 lowrank_complement: "families.low_rank",
             }
             owner = owners.get(module, "structax.generic")
-            assert [p.id for p in stx.default_library.providers if rule in p.rules] == [owner]
+            assert [p.id for p in stx.api.default_library.providers if rule in p.rules] == [owner]
             assert sum(candidate is rule for candidate in core_rules) == int(
                 owner == "structax.generic"
             )
@@ -338,9 +338,9 @@ def test_cosine_reflective_solve_and_determinant_polynomial():
     basis[0] /= np.sqrt(2)
     rhs = np.arange(1.0, n + 1)
     np.testing.assert_allclose(
-        stx.compute(stx.dct(n) @ rhs, errors="raise"), basis @ rhs, atol=1e-12
+        stx.compute(stx.structures.dct(n) @ rhs, errors="raise"), basis @ rhs, atol=1e-12
     )
-    operator = stx.reflective_tridiagonal(n, diagonal=3.0, off_diagonal=-1.0)
+    operator = stx.structures.reflective_tridiagonal(n, diagonal=3.0, off_diagonal=-1.0)
     matrix = np.diag([2.0, 3.0, 3.0, 3.0, 2.0]) - np.eye(n, k=1) - np.eye(n, k=-1)
     query = stx.solve(operator, rhs)
     plan = stx.plan(query, limits=stx.Limits(max_dense_entries=0))
@@ -349,7 +349,9 @@ def test_cosine_reflective_solve_and_determinant_polynomial():
         plan(query, errors="raise"), np.linalg.solve(matrix, rhs), atol=1e-12
     )
     coefficients = stx.compute(
-        stx.det_polynomial(operator, n), limits=stx.Limits(max_dense_entries=0), errors="raise"
+        stx.linalg.det_polynomial(operator, n),
+        limits=stx.Limits(max_dense_entries=0),
+        errors="raise",
     )
     for shift in (0.0, 0.5, 2.0):
         np.testing.assert_allclose(
@@ -361,7 +363,7 @@ def test_cosine_reflective_solve_and_determinant_polynomial():
 
 def test_unitary_cancellation_and_lowrank_complement():
     basis, _ = np.linalg.qr(np.random.default_rng(3).normal(size=(6, 6)))
-    unitary = stx.dense(basis, stx.unitary)
+    unitary = stx.dense(basis, stx.properties.unitary)
     rhs = np.arange(1.0, 7.0)
     query = (unitary @ unitary.H) @ rhs
     plan = stx.plan(query, limits=stx.Limits(max_dense_entries=0))

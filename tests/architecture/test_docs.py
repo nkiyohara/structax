@@ -116,7 +116,7 @@ def rules_page():
     import structax as stx
     from structax.interop import lean
 
-    rules = list(stx.default_rules)
+    rules = list(stx.api.default_rules)
     theorems = lean.theorems(ROOT / "lean")
     local = sum(rule.proof in theorems for rule in rules)
     mathlib = sum(bool(rule.proof) and not rule.proof.startswith("Structax.") for rule in rules)
@@ -138,7 +138,7 @@ def rules_page():
         "no new axioms. See",
         "[Lean proofs](lean-proofs.md).",
         "",
-        "This page is generated from `structax.default_rules` and the Lean library.",
+        "This page is generated from `structax.api.default_rules` and the Lean library.",
         "",
         "| Kind | Rules | Meaning |",
         "|---|---|---|",
@@ -167,6 +167,8 @@ def rules_page():
             if rule.proof and rule.proof.startswith("Structax.") and rule.proof not in theorems:
                 proof += " (not yet proved)"
             statement = _first_sentence(rule.statement or "")
+            # Adjacent bracketed factors otherwise parse as a Markdown reference.
+            statement = statement.replace("] [", r"] \[")
             lines.append(f"| `{rule.name}` | {rule.kind} | {statement} | {proof} |")
     return "\n".join(lines) + "\n"
 

@@ -19,7 +19,7 @@ class BFGS(Method):
     """BFGS forward iterations with implicit derivatives of the exact final Hessian.
 
     ``scale`` is the positive initial inverse-Hessian scale. ``inner_method`` optionally
-    names the linear method used for implicit derivatives, such as ``stx.CG()``.
+    names the linear method used for implicit derivatives, such as ``stx.methods.CG()``.
     The full history is retained, bounded by ``max_iterations``.
     """
 

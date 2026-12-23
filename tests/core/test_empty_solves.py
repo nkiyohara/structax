@@ -14,7 +14,7 @@ def test_empty_triangular_solve(adjoint):
 
 def test_empty_cg_solve_with_automatic_preconditioner():
     a = stx.diag(np.empty(0), stx.positive_definite)
-    result = stx.results(stx.solve(a, np.empty(0), method=stx.CG(preconditioner="auto")))
+    result = stx.results(stx.solve(a, np.empty(0), method=stx.methods.CG(preconditioner="auto")))
     assert result.ok
     assert result.value.shape == (0,)
 

@@ -55,7 +55,7 @@ def _hermitian(matrix):
 
 
 def _projector(matrix):
-    return stx.spectral_projector(_hermitian(matrix), interval=INTERVAL)
+    return stx.linalg.spectral_projector(_hermitian(matrix), interval=INTERVAL)
 
 
 def _difference(function, step=1e-4):
@@ -119,7 +119,7 @@ def test_interval_queries_match_the_dense_projector(backend, complex_input):
 )
 def test_selection_conventions(complex_input, options, select):
     matrix, _, x, _, _ = _problem(complex_input)
-    p = stx.spectral_projector(_hermitian(matrix), **options)
+    p = stx.linalg.spectral_projector(_hermitian(matrix), **options)
     expected = _dense(matrix, select)
     np.testing.assert_allclose(stx.to_dense(p), expected, atol=1e-13)
     np.testing.assert_allclose(stx.compute(p @ x), expected @ x, atol=1e-13)
@@ -155,7 +155,7 @@ def test_projector_is_invariant_under_rotations_of_a_repeated_eigenspace():
         # The stored eigenbasis itself supplies the spectrum, in a different gauge.
         q = stx.orthonormal(vectors)
         a = stx.assume(q @ stx.diag(spectrum) @ q.H, stx.hermitian)
-        answers.append(stx.to_dense(stx.spectral_projector(a, interval=(1.0, 3.0))))
+        answers.append(stx.to_dense(stx.linalg.spectral_projector(a, interval=(1.0, 3.0))))
     np.testing.assert_allclose(*answers, atol=1e-14)
     np.testing.assert_allclose(answers[0], basis[:, :3] @ basis[:, :3].T, atol=1e-14)
 
@@ -193,7 +193,7 @@ READOUTS = {
         lambda p: stx.quadratic_form(p, x),
         lambda p: np.sum(x.conj() * (p @ x), axis=0).real,
     ),
-    "dense entries": lambda x, b: (stx.dense_entries, lambda p: p),
+    "dense entries": lambda x, b: (stx.linalg.dense_entries, lambda p: p),
 }
 
 
@@ -237,7 +237,7 @@ def test_low_rank_operand_uses_only_its_range(complex_input, options, select):
         query, reference = READOUTS[readout](x, b)
 
         def function(u, query=query):
-            p = stx.spectral_projector(stx.low_rank(u), **options)
+            p = stx.linalg.spectral_projector(stx.low_rank(u), **options)
             return stx.compute(query(p), limits=NO_FORMATION)
 
         def dense(u, reference=reference):
@@ -266,7 +266,9 @@ def test_structured_eigenbasis_is_never_assembled():
 
     def function(left):
         a = stx.kron(_hermitian(left), _hermitian(right))
-        return stx.compute(stx.spectral_projector(a, interval=(3.0, 10.0)) @ x, limits=NO_FORMATION)
+        return stx.compute(
+            stx.linalg.spectral_projector(a, interval=(3.0, 10.0)) @ x, limits=NO_FORMATION
+        )
 
     def reference(left):
         return _dense(np.kron(left, right), lambda w: (w > 3) & (w < 10)) @ x
@@ -298,9 +300,11 @@ def test_ambiguous_or_invalid_selections_refuse_values_and_derivatives(
     query, _ = READOUTS[readout](x, b)
 
     def function(matrix):
-        return stx.results(query(stx.spectral_projector(_hermitian(matrix), **options))).value
+        return stx.results(
+            query(stx.linalg.spectral_projector(_hermitian(matrix), **options))
+        ).value
 
-    result = stx.results(query(stx.spectral_projector(_hermitian(matrix), **options)))
+    result = stx.results(query(stx.linalg.spectral_projector(_hermitian(matrix), **options)))
     assert np.all(np.asarray(result.status) == status)
     value, tangent = jax.jvp(function, (jnp.asarray(matrix),), (jnp.asarray(direction),))
     gradient = jax.grad(lambda a: jnp.sum(function(a)))(jnp.asarray(matrix))
@@ -312,15 +316,17 @@ def test_false_symmetry_of_a_composite_is_refuted():
     matrix, _, x, _, _ = _problem(False)
     matrix[0, 3] += 1
     a = stx.assume(stx.dense(matrix) @ stx.dense(np.eye(9)), stx.hermitian)
-    assert np.all(stx.results(stx.spectral_projector(a, rank=2) @ x).status == Status.VIOLATED)
+    assert np.all(
+        stx.results(stx.linalg.spectral_projector(a, rank=2) @ x).status == Status.VIOLATED
+    )
     thin = stx.dense(np.eye(9)[:, :2]) @ stx.dense(np.ones((2, 9)))
-    result = stx.results(stx.spectral_projector(stx.assume(thin, stx.hermitian), rank=1) @ x)
+    result = stx.results(stx.linalg.spectral_projector(stx.assume(thin, stx.hermitian), rank=1) @ x)
     assert np.all(result.status == Status.VIOLATED)
 
 
 def test_undeclared_symmetry_is_an_error_at_planning():
     with pytest.raises(stx.Unsupported, match=r"stx.assume\(A, stx.hermitian\)"):
-        stx.compute(stx.spectral_projector(stx.dense(np.eye(3)), rank=1) @ np.ones(3))
+        stx.compute(stx.linalg.spectral_projector(stx.dense(np.eye(3)), rank=1) @ np.ones(3))
 
 
 @pytest.mark.parametrize(
@@ -336,38 +342,44 @@ def test_undeclared_symmetry_is_an_error_at_planning():
         (dict(rank=True), "integer"),
         (dict(rank=1, which="middle"), "largest"),
         (dict(rank=1, start=np.eye(3)), "apply to a method"),
-        (dict(interval=(0, 1), method=stx.LOBPCG()), "needs rank"),
-        (dict(rank=1, method=stx.CG()), "LOBPCG"),
-        (dict(rank=1, method=stx.LOBPCG(), start=np.eye(3)), "separation="),
-        (dict(rank=1, method=stx.LOBPCG(), start=np.eye(3)[:, :1], separation=1.0), "2 to 3"),
-        (dict(rank=3, method=stx.LOBPCG(), start=np.eye(3), separation=1.0), "between 1 and 2"),
-        (dict(rank=1, method=stx.LOBPCG(), start=np.eye(3), separation=np.inf), "finite"),
+        (dict(interval=(0, 1), method=stx.methods.LOBPCG()), "needs rank"),
+        (dict(rank=1, method=stx.methods.CG()), "LOBPCG"),
+        (dict(rank=1, method=stx.methods.LOBPCG(), start=np.eye(3)), "separation="),
+        (
+            dict(rank=1, method=stx.methods.LOBPCG(), start=np.eye(3)[:, :1], separation=1.0),
+            "2 to 3",
+        ),
+        (
+            dict(rank=3, method=stx.methods.LOBPCG(), start=np.eye(3), separation=1.0),
+            "between 1 and 2",
+        ),
+        (dict(rank=1, method=stx.methods.LOBPCG(), start=np.eye(3), separation=np.inf), "finite"),
     ],
 )
 def test_constructor_rejects_incomplete_selections(options, message):
     with pytest.raises(ValueError, match=message):
-        stx.spectral_projector(_hermitian(np.eye(3)), **options)
+        stx.linalg.spectral_projector(_hermitian(np.eye(3)), **options)
 
 
 def test_constructor_rejects_wrong_types_and_shapes():
     with pytest.raises(TypeError, match="spectral_projector expects a Structax operator"):
-        stx.spectral_projector(np.eye(3), rank=1)
+        stx.linalg.spectral_projector(np.eye(3), rank=1)
     with pytest.raises(TypeError, match="real numbers"):
-        stx.spectral_projector(_hermitian(np.eye(3)), interval=(0, 1j))
+        stx.linalg.spectral_projector(_hermitian(np.eye(3)), interval=(0, 1j))
     with pytest.raises(ValueError, match="square"):
-        stx.spectral_projector(stx.dense(np.ones((3, 2))), rank=1)
+        stx.linalg.spectral_projector(stx.dense(np.ones((3, 2))), rank=1)
 
 
 # Matrix-free realizations. The five selected eigenvalues include a triple one.
 LARGE = np.concatenate((np.linspace(0.0, 3.0, 25), [5.0, 5.0, 5.0, 6.0, 7.0]))
 METHODS = {
-    "lobpcg": stx.LOBPCG(rtol=1e-9),
-    "arnoldi": stx.Arnoldi(rtol=1e-9, subspace_dim=21, num_restarts=8),
+    "lobpcg": stx.methods.LOBPCG(rtol=1e-9),
+    "arnoldi": stx.methods.Arnoldi(rtol=1e-9, subspace_dim=21, num_restarts=8),
 }
 
 
 def _iterative(matrix, start, *, method=METHODS["lobpcg"], separation=4.0, **options):
-    return stx.spectral_projector(
+    return stx.linalg.spectral_projector(
         _hermitian(matrix),
         method=method,
         start=start,
@@ -398,8 +410,8 @@ def test_iterative_projector_matches_the_dense_projector(method, which, sign, co
 def test_iterative_projector_needs_only_actions():
     matrix, _, x, _, rng = _problem(False, LARGE)
     a = stx.assume(stx.linear(lambda v: matrix @ v, (30, 30), matrix.dtype), stx.hermitian)
-    p = stx.spectral_projector(
-        a, rank=5, method=stx.LOBPCG(), start=rng.standard_normal((30, 7)), separation=4.0
+    p = stx.linalg.spectral_projector(
+        a, rank=5, method=stx.methods.LOBPCG(), start=rng.standard_normal((30, 7)), separation=4.0
     )
     expected = _dense(matrix, lambda w: w > 4) @ x
     np.testing.assert_allclose(stx.compute(p @ x), expected, atol=1e-7)
@@ -439,8 +451,8 @@ def test_iterative_gradients_reuse_the_retained_basis():
     [
         (dict(separation=2.5), Status.VIOLATED),
         (dict(separation=5.5), Status.UNRESOLVED),
-        (dict(method=stx.LOBPCG(max_iterations=1)), Status.NOT_CONVERGED),
-        (dict(method=stx.Arnoldi(subspace_dim=14)), Status.NOT_CONVERGED),
+        (dict(method=stx.methods.LOBPCG(max_iterations=1)), Status.NOT_CONVERGED),
+        (dict(method=stx.methods.Arnoldi(subspace_dim=14)), Status.NOT_CONVERGED),
         (dict(start=np.full((30, 7), np.nan)), Status.NOT_CONVERGED),
     ],
     ids=["refuted premise", "too few selected", "lobpcg budget", "arnoldi budget", "start"],
@@ -489,7 +501,7 @@ def _outcome(operand, matrix, vector, *, verify=True, direction=None, **options)
     """The status, value, tangent and gradient of P x, where `operand(matrix)` gives A."""
 
     def result(matrix):
-        p = stx.spectral_projector(operand(matrix), **options)
+        p = stx.linalg.spectral_projector(operand(matrix), **options)
         return stx.results(
             p @ vector, verify_residuals=verify, limits=stx.Limits(max_dense_entries=4096)
         )
@@ -564,7 +576,7 @@ def test_an_imaginary_part_of_a_small_diagonal_entry_is_refuted(precision, verif
 
 
 SMALLEST = dict(rank=1, which="smallest", separation=5.0)
-ITERATIONS = {"lobpcg": stx.LOBPCG(), "arnoldi": stx.Arnoldi(subspace_dim=4)}
+ITERATIONS = {"lobpcg": stx.methods.LOBPCG(), "arnoldi": stx.methods.Arnoldi(subspace_dim=4)}
 
 
 @pytest.mark.parametrize("verify", [True, False])
@@ -620,7 +632,7 @@ def test_iterative_projector_finds_a_skew_part_outside_its_subspace(
         verify=verify,
         rank=1,
         separation=2.0,
-        method=stx.LOBPCG() if method == "lobpcg" else stx.Arnoldi(),
+        method=stx.methods.LOBPCG() if method == "lobpcg" else stx.methods.Arnoldi(),
         start=start,
     )
     _check_refused(outcome, Status.VIOLATED)
@@ -630,8 +642,8 @@ def test_iterative_projector_finds_a_skew_part_between_unselected_directions():
     matrix = np.diag([5.0, 1.0, 0.5, 1.0])
     matrix[1, 2] = 0.25
     a = stx.assume(stx.dense(matrix) + stx.diag(np.ones(4)), stx.hermitian)
-    p = stx.spectral_projector(
-        a, rank=1, method=stx.LOBPCG(), start=np.eye(4)[:, [0, 3]], separation=4.0
+    p = stx.linalg.spectral_projector(
+        a, rank=1, method=stx.methods.LOBPCG(), start=np.eye(4)[:, [0, 3]], separation=4.0
     )
     assert np.all(stx.results(p @ np.ones(4)).status == Status.VIOLATED)
 
@@ -652,12 +664,12 @@ def test_a_hermitian_operator_of_wide_range_is_accepted(form, precision, complex
     shift = 1.0 if form == "sum" else 0.0
     expected = _dense(matrix.astype(complex), lambda w: w < 10) @ x
     iterative = dict(
-        method=stx.LOBPCG(rtol=1e-3 if dtype == np.float32 else 1e-8),
+        method=stx.methods.LOBPCG(rtol=1e-3 if dtype == np.float32 else 1e-8),
         start=start[:, :5],
         separation=20.0 + shift,
     )
     for options in ({}, iterative) if form in ("dense", "sum") else (iterative,):
-        p = stx.spectral_projector(operand(matrix), rank=3, which="smallest", **options)
+        p = stx.linalg.spectral_projector(operand(matrix), rank=3, which="smallest", **options)
         result = stx.results(p @ x)
         assert np.all(result.status == Status.OK), result
         np.testing.assert_allclose(result.value, expected, atol=5e3 * np.finfo(dtype).eps)
@@ -697,14 +709,14 @@ def test_cancelled_terms_are_unresolved_for_every_realization(precision):
     uncertain = stx.assume(stx.dense(one + rest) - stx.dense(one), stx.hermitian)
     thin = stx.dense(unit[:, :2]) @ stx.diag(np.full(2, large, dtype=dtype))
     thin = thin @ stx.dense(unit[:, :2].T) - stx.diag(np.full(4, large, dtype=dtype))
-    iterative = dict(method=stx.LOBPCG(), start=unit[:, 1:] + unit[:, :3], separation=0.0)
+    iterative = dict(method=stx.methods.LOBPCG(), start=unit[:, 1:] + unit[:, :3], separation=0.0)
     for a, options in (
         (uncertain, dict(rank=1)),
         (cancelled, dict(rank=2)),
         (stx.assume(thin + stx.identity(4, dtype=dtype), stx.hermitian), dict(interval=(0.5, 2))),
         (cancelled, dict(iterative, rank=2)),
     ):
-        p = stx.spectral_projector(a, **options)
+        p = stx.linalg.spectral_projector(a, **options)
         result = stx.results(p @ unit[1], limits=stx.Limits(max_dense_entries=4096))
         assert np.all(result.status != Status.OK), (options, result)
         assert np.all(np.isnan(result.value))
@@ -726,7 +738,7 @@ def test_derivatives_where_the_gap_is_not_representable(form, dtype, large, comp
     def function(matrix):
         a = _hermitian(matrix)
         a = stx.kron(a, stx.identity(2, dtype=swap.dtype)) if form == "kronecker" else a
-        p = stx.spectral_projector(a, rank=size // 2)
+        p = stx.linalg.spectral_projector(a, rank=size // 2)
         return stx.compute(p @ first, verify_residuals=verify)
 
     value, tangent = jax.jvp(function, (jnp.asarray(matrix),), (jnp.asarray(large * swap),))
@@ -747,8 +759,8 @@ def test_iterative_derivatives_at_a_large_scale(dtype, large):
     start = np.array([[1, 0.1], [0.2, 1], [1, 1]], dtype=dtype)
 
     def function(matrix):
-        p = stx.spectral_projector(
-            _hermitian(matrix), rank=1, method=stx.LOBPCG(), start=start, separation=0.0
+        p = stx.linalg.spectral_projector(
+            _hermitian(matrix), rank=1, method=stx.methods.LOBPCG(), start=start, separation=0.0
         )
         return stx.compute(p @ np.eye(3, dtype=dtype)[0])
 
@@ -774,14 +786,14 @@ def _wide_problem(form, dtype, large, complex_input, verify, jit):
     copies = 2 if form == "kronecker" else 1
     options = dict(rank=copies, which="smallest")
     if form in ITERATIONS:
-        method = stx.LOBPCG() if form == "lobpcg" else stx.Arnoldi()
+        method = stx.methods.LOBPCG() if form == "lobpcg" else stx.methods.Arnoldi()
         start = np.eye(4, dtype=dtype)[:, :2]
         options.update(method=method, start=start, separation=large / 8192)
 
     def projector(matrix):
         a = _hermitian(matrix)
         a = stx.kron(a, stx.identity(2, dtype=dtype)) if form == "kronecker" else a
-        return stx.spectral_projector(a, **options)
+        return stx.linalg.spectral_projector(a, **options)
 
     def function(matrix, vector):
         return stx.compute(projector(matrix) @ vector, verify_residuals=verify)
@@ -854,7 +866,7 @@ def test_low_rank_derivatives_combine_the_scales_of_factor_and_vector(dtype, lar
 
     def function(factor):
         product = stx.dense(factor) @ stx.diag(values) @ stx.dense(factor.T)
-        p = stx.spectral_projector(
+        p = stx.linalg.spectral_projector(
             stx.assume(product, stx.hermitian), interval=(large / 8192, large / 2)
         )
         return stx.compute(p @ (large * first))
@@ -921,12 +933,12 @@ def test_a_forward_only_map_never_verifies_its_symmetry(method, readout, dtype, 
     matrix = _probe_blind_matrix(dtype)
     options = {}
     if method:
-        method = stx.LOBPCG() if method == "lobpcg" else stx.Arnoldi()
+        method = stx.methods.LOBPCG() if method == "lobpcg" else stx.methods.Arnoldi()
         start = np.eye(4, dtype=dtype)[:, :2]
         options = dict(method=method, start=start, separation=2)
     for stored in (matrix, np.diag(np.diagonal(matrix))):
         a = stx.linear(lambda v, stored=stored: stored @ v, shape=(4, 4), dtype=dtype)
-        p = stx.spectral_projector(stx.assume(a, stx.hermitian), rank=1, **options)
+        p = stx.linalg.spectral_projector(stx.assume(a, stx.hermitian), rank=1, **options)
         query = {
             "apply": lambda p=p: p @ np.ones(4, dtype=dtype),
             "trace": lambda p=p: stx.trace(p),
@@ -946,9 +958,9 @@ def test_products_on_a_subspace_rely_on_the_declared_symmetry(method):
     linear = stx.linear(
         lambda v: matrix @ v, shape=(4, 4), dtype=np.float64, adjoint=lambda v: matrix @ v
     )
-    method = stx.LOBPCG() if method == "lobpcg" else stx.Arnoldi()
+    method = stx.methods.LOBPCG() if method == "lobpcg" else stx.methods.Arnoldi()
     for a, stored in ((linear, False), (stx.dense(matrix), True)):
-        p = stx.spectral_projector(
+        p = stx.linalg.spectral_projector(
             stx.assume(a, stx.hermitian),
             rank=1,
             separation=2,
@@ -964,7 +976,9 @@ def test_a_low_rank_projector_needs_the_adjoint_of_each_factor():
     def query(**adjoint):
         middle = stx.linear(lambda v: matrix @ v, shape=(4, 4), dtype=np.float64, **adjoint)
         product = stx.dense(basis) @ middle @ stx.dense(basis.T)
-        return stx.spectral_projector(stx.assume(product, stx.hermitian), rank=1) @ np.ones(8)
+        return stx.linalg.spectral_projector(stx.assume(product, stx.hermitian), rank=1) @ np.ones(
+            8
+        )
 
     with pytest.raises(stx.Unsupported, match="Supply adjoint"):
         stx.compute(query())
@@ -983,13 +997,13 @@ def _mixed_problem(form, dtype, complex_input, verify):
     swap[1, 0], swap[0, 1] = phase, np.conj(phase)
     options = dict(rank=1, which="smallest")
     if form in ITERATIONS:
-        method = stx.LOBPCG() if form == "lobpcg" else stx.Arnoldi()
+        method = stx.methods.LOBPCG() if form == "lobpcg" else stx.methods.Arnoldi()
         options.update(method=method, start=np.eye(4, dtype=dtype)[:, :2], separation=0.5)
 
     def function(matrix, vectors):
         a = _hermitian(matrix)
         a = stx.kron(a, stx.identity(1, dtype=dtype)) if form == "kronecker" else a
-        p = stx.spectral_projector(a, **options)
+        p = stx.linalg.spectral_projector(a, **options)
         return stx.compute(p @ vectors, verify_residuals=verify)
 
     return function, jnp.asarray(matrix), swap, np.eye(4, dtype=dtype), phase
@@ -1050,11 +1064,13 @@ def test_scalar_readouts_keep_the_derivative_from_a_small_term(form, dtype, larg
     direction = jnp.asarray(swap * 2**20)
     options = {}
     if form in ITERATIONS:
-        method = stx.LOBPCG() if form == "lobpcg" else stx.Arnoldi()
+        method = stx.methods.LOBPCG() if form == "lobpcg" else stx.methods.Arnoldi()
         options = dict(method=method, start=unit[:, :2], separation=0.5)
 
     def projector(matrix):
-        return stx.spectral_projector(_hermitian(matrix), rank=1, which="smallest", **options)
+        return stx.linalg.spectral_projector(
+            _hermitian(matrix), rank=1, which="smallest", **options
+        )
 
     def forms(matrix):
         return jnp.sum(stx.compute(stx.quadratic_form(projector(matrix), x)))
@@ -1117,7 +1133,7 @@ def test_every_term_of_a_derivative_keeps_its_own_scale(dtype, limit, columns):
 
         @jax.jit
         def function(matrix, block=block):
-            p = stx.spectral_projector(_hermitian(matrix), rank=2)
+            p = stx.linalg.spectral_projector(_hermitian(matrix), rank=2)
             return stx.compute(p @ block)
 
         point = jnp.asarray(np.diag(values))
@@ -1239,7 +1255,7 @@ def test_columns_of_a_wide_block_do_not_share_a_range(
     point = jnp.asarray(np.diag([0, two**-gap, 1, 1]).astype(dtype))
 
     def function(matrix, vectors):
-        p = stx.spectral_projector(_hermitian(matrix), rank=1, which="smallest")
+        p = stx.linalg.spectral_projector(_hermitian(matrix), rank=1, which="smallest")
         return stx.compute(p @ vectors)
 
     def coupling(first, second):
@@ -1323,13 +1339,13 @@ def test_an_oblique_eigenbasis_keeps_the_least_normal_numbers(
     if form in ITERATIONS:
         start = np.zeros((4, 2), dtype=dtype)
         start[:2] = np.array([[1, 1], [1, -1]]) / np.sqrt(two)
-        method = stx.LOBPCG() if form == "lobpcg" else stx.Arnoldi()
+        method = stx.methods.LOBPCG() if form == "lobpcg" else stx.methods.Arnoldi()
         options.update(method=method, start=start, separation=0.5)
 
     def function(matrix, vectors):
         a = _hermitian(matrix)
         a = stx.kron(a, stx.identity(1, dtype=dtype)) if form == "kronecker" else a
-        return stx.compute(stx.spectral_projector(a, **options) @ vectors)
+        return stx.compute(stx.linalg.spectral_projector(a, **options) @ vectors)
 
     forward, reverse = _derivative_maps(function, jnp.asarray(matrix), jit)
     unit, swap = np.eye(4, dtype=dtype), _coupled(matrix, np.conj(phase), 0)
@@ -1356,13 +1372,13 @@ def _check_scaled_operator(form, dtype, powers, rank, complex_input, jit, verify
     if form.split()[-1] in ITERATIONS:
         start = np.zeros((4, 2), dtype=dtype)
         start[:2] = np.array([[1, 1], [1, -1]]) / np.sqrt(two)
-        method = stx.LOBPCG() if form.endswith("lobpcg") else stx.Arnoldi()
+        method = stx.methods.LOBPCG() if form.endswith("lobpcg") else stx.methods.Arnoldi()
         options.update(method=method, start=start, separation=float(two ** (size - 1)))
 
     def function(matrix, vectors):
         a = _hermitian(matrix)
         a = stx.kron(a, stx.identity(1, dtype=dtype)) if "kronecker" in form else a
-        p = stx.spectral_projector(a, **options)
+        p = stx.linalg.spectral_projector(a, **options)
         return stx.compute(p @ vectors, verify_residuals=verify)
 
     forward, reverse = _derivative_maps(function, jnp.asarray(matrix * two**size), jit)
@@ -1456,11 +1472,11 @@ def test_an_iteration_resolves_a_small_entry_beside_a_large_one(
     dtype = np.result_type(dtype, np.complex64) if complex_input else np.dtype(dtype)
     two, phase = np.finfo(dtype).dtype.type(2), dtype.type(1j if complex_input else 1)
     unit = np.eye(4, dtype=dtype)
-    method = stx.LOBPCG() if form == "lobpcg" else stx.Arnoldi()
+    method = stx.methods.LOBPCG() if form == "lobpcg" else stx.methods.Arnoldi()
     options = dict(method=method, start=unit[:, :2], separation=float(two ** -(gap + 1)))
 
     def function(matrix, vectors):
-        p = stx.spectral_projector(_hermitian(matrix), rank=1, which="smallest", **options)
+        p = stx.linalg.spectral_projector(_hermitian(matrix), rank=1, which="smallest", **options)
         return stx.compute(p @ vectors)
 
     point = jnp.asarray(np.diag([0, two**-gap, 1, 1]).astype(dtype))
@@ -1488,7 +1504,7 @@ def test_torch_backward_of_a_complex_block_does_not_depend_on_its_width(form, dt
     a = stx.kron(a, stx.identity(1, dtype=dtype)) if form == "kronecker" else a
     vectors, weight = (torch.zeros((4, columns), dtype=matrix.dtype) for _ in range(2))
     vectors[0, 0], weight[1, 0] = 1, 1j
-    y = stx.compute(stx.spectral_projector(a, rank=1, which="smallest") @ vectors)
+    y = stx.compute(stx.linalg.spectral_projector(a, rank=1, which="smallest") @ vectors)
     y.backward(weight)
     gradient = matrix.grad.numpy()
     # PyTorch pairs a gradient G with dA as Re Σ conj(G) dA. Only D₁₀ + conj(D₀₁) is read.
@@ -1507,7 +1523,7 @@ def test_torch_compiles_the_derivatives_of_extreme_factors(columns):
     vectors[0, 0] = 2.0**900
 
     def function(matrix):
-        p = stx.spectral_projector(_hermitian(matrix), rank=1, which="smallest")
+        p = stx.linalg.spectral_projector(_hermitian(matrix), rank=1, which="smallest")
         return stx.compute(p @ vectors)
 
     def forward(matrix, direction):
@@ -1534,7 +1550,7 @@ def test_torch_compiles_the_derivatives_of_a_wide_block(power):
     vectors[0, 0] = 1
 
     def function(matrix):
-        p = stx.spectral_projector(_hermitian(matrix), rank=1, which="smallest")
+        p = stx.linalg.spectral_projector(_hermitian(matrix), rank=1, which="smallest")
         return stx.compute(p @ vectors)
 
     def forward(matrix, change):

@@ -260,7 +260,7 @@ except stx.NumericalError as error:
 
 H = stx.dense(jnp.array([[2.0, 0.0], [0.0, -1.0]]), stx.hermitian)
 try:
-    stx.compute(stx.inertia(H), errors="nan")
+    stx.compute(stx.linalg.inertia(H), errors="nan")
 except ValueError as error:
     print(error)
 ```
@@ -276,7 +276,7 @@ the checks. The residual and backward error describe that trial vector
 against the original matrix. The zero still makes the solve `UNRESOLVED`,
 so the returned value is NaN even if the residual happens to be zero.
 
-`stx.inertia` counts eigenvalues, so its answer is integral. An explicit
+`stx.linalg.inertia` counts eigenvalues, so its answer is integral. An explicit
 `errors="nan"` on it is refused before anything runs, since an integer cannot be NaN.
 
 ## Inside `jit`, `vmap` and `grad`
@@ -370,7 +370,7 @@ rng = np.random.default_rng(0)
 a = rng.standard_normal((20, 20))
 A = stx.dense(jnp.asarray(a @ a.T + np.eye(20)), stx.positive_definite)
 
-x = stx.results(stx.solve(A, jnp.ones(20), method=stx.CG(max_iterations=1)))
+x = stx.results(stx.solve(A, jnp.ones(20), method=stx.methods.CG(max_iterations=1)))
 print(x.status_name, int(x.diagnostics.iterations))
 ```
 
@@ -420,7 +420,7 @@ relied on ()
 
 The stored dense Cholesky plan checks Hermitian symmetry and positive definiteness
 at both check levels. `stx.explain` lists the verified promises below the rule
-tree, and `stx.record_plans()` collects `relied_on`
+tree, and `stx.api.record_plans()` collects `relied_on`
 across every plan run inside its block.
 
 If subtraction or inversion leaves a real covariance `K` slightly asymmetric
@@ -442,7 +442,7 @@ is not known to be positive definite. Write such a term as
 this avoids.
 
 To find which structure and promises fit an existing dense array,
-`stx.suggest_structure(array)` inspects its entries and suggests builders to check;
+`stx.api.suggest_structure(array)` inspects its entries and suggests builders to check;
 see [starting from an array](planning-and-limits.md#starting-from-an-array).
 The planner itself does not inspect entries.
 

@@ -71,7 +71,7 @@ def wire_entries(network):
 
 
 def wire_rules():
-    rules = stx.default_rules
+    rules = stx.api.default_rules
     contract_rules = (
         *(
             rule

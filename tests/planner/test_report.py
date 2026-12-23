@@ -23,16 +23,18 @@ from structax.rules import forms as factored_forms
 def test_brief_explain_labels_shared_krylov_and_right_hand_sides():
     a = stx.dense(np.diag([2.0, 3.0, 5.0]), stx.positive_definite)
     b = np.ones(3)
-    cg = stx.CG(rtol=1e-12, max_iterations=5, preconditioner=None)
+    cg = stx.methods.CG(rtol=1e-12, max_iterations=5, preconditioner=None)
     queries = (
         stx.solve(a, b, method=cg),
-        stx.logdet(a, method=stx.SLQ(5, num_steps=3, inner_method=cg), key=jax.random.key(1)),
+        stx.logdet(
+            a, method=stx.methods.SLQ(5, num_steps=3, inner_method=cg), key=jax.random.key(1)
+        ),
     )
     tree = stx.explain(queries, names=[(a, "P"), (b, "b")], brief=True)
-    assert tree.startswith("solve(P, b, method=stx.CG(")
+    assert tree.startswith("solve(P, b, method=stx.methods.CG(")
     assert all(heading not in tree for heading in ("\nRules", "\nrelied on", "\nstage"))
     first, second = (line for line in tree.splitlines() if "shared_krylov" in line)
-    assert "[shared by solve(P, b, method=stx.CG(" in first
+    assert "[shared by solve(P, b, method=stx.methods.CG(" in first
     assert second.endswith("[shared]")
     plan = stx.plan(queries)
     assert plan.explain(brief=True) == plan.explain().split("\n\nRules\n")[0]
@@ -58,8 +60,8 @@ def test_planning_error_names_operands_in_the_message_and_task():
         stx.plan(query, names=[(a, "P"), (b, "b")], limits=stx.Limits(max_dense_entries=0))
     error = failed.value
     assert (error.query, error.where) == ("solve(P, b)", "P")
-    assert error.options[0] == "stx.solve(P, b, method=stx.Auto())"
-    assert "stx.solve(P, b, method=stx.GMRES())" in error.options
+    assert error.options[0] == "stx.solve(P, b, method=stx.methods.Auto())"
+    assert "stx.solve(P, b, method=stx.methods.GMRES())" in error.options
     assert str(error).count("stx.solve(P, b, method=") == 2
     assert "BiCGSTAB" in str(error) and "FlexibleGMRES" in str(error)
     assert error.details()["query"] == "solve(P, b)"
@@ -93,7 +95,7 @@ def test_failure_identifies_the_missing_promise_on_the_original_factor():
     def hermitian_apply(a: Dense, vector):
         return a.matrix @ vector
 
-    @reduction(Apply, method=stx.CG)
+    @reduction(Apply, method=stx.methods.CG)
     def declined_iteration(a: Dense, vector, method):
         raise stx.Unsupported("iteration unavailable")
 
@@ -176,17 +178,17 @@ def test_explain_places_an_unnamed_intermediate_within_its_source():
 
 def test_nested_solve_remedy_tries_gmres_and_keeps_the_estimator_and_limits():
     operator = stx.linear(lambda x: 2 * x, (4, 4), np.float64)
-    query = stx.trace(stx.inv(operator), method=stx.HutchPP(12), key=jax.random.key(3))
+    query = stx.trace(stx.inv(operator), method=stx.methods.HutchPP(12), key=jax.random.key(3))
     with pytest.raises(stx.PlanningError) as missing:
         stx.plan(query, limits=stx.Limits(max_dense_entries=0))
     assert any(
         option in missing.value.options
         for option in (
-            "method=stx.HutchPP(num_probes=12, inner_method=stx.GMRES())",
-            "method=stx.HutchPP(num_probes=12, inner_method=stx.BiCGSTAB())",
+            "method=stx.methods.HutchPP(num_probes=12, inner_method=stx.methods.GMRES())",
+            "method=stx.methods.HutchPP(num_probes=12, inner_method=stx.methods.BiCGSTAB())",
         )
     )
-    assert not any("inner_method=stx.CG" in text for text in missing.value.options)
+    assert not any("inner_method=stx.methods.CG" in text for text in missing.value.options)
     with pytest.raises(stx.PlanningError) as over_limit:
         stx.plan(query, limits=stx.Limits(max_dense_entries=0, max_flops=1))
     assert not any("inner_method=" in text for text in over_limit.value.options)
@@ -194,7 +196,7 @@ def test_nested_solve_remedy_tries_gmres_and_keeps_the_estimator_and_limits():
 
 @pytest.mark.parametrize("operator", [stx.identity(2), stx.permutation(np.array([1, 0]))])
 def test_an_already_exact_inverse_explains_why_a_named_solver_cannot_run(operator):
-    query = stx.solve(operator, np.ones(2), method=stx.CG())
+    query = stx.solve(operator, np.ones(2), method=stx.methods.CG())
     with pytest.raises(stx.PlanningError) as failed:
         stx.plan(query)
     assert failed.value.where == "K"
@@ -217,19 +219,24 @@ def test_slq_solve_remedy_needs_a_plan_for_the_derivative_itself(mode):
         inputs=(np.ones(4),),
     )
     query = stx.logdet(
-        a, method=stx.SLQ(num_probes=5, num_steps=2, derivative="logdet"), key=jax.random.key(3)
+        a,
+        method=stx.methods.SLQ(num_probes=5, num_steps=2, derivative="logdet"),
+        key=jax.random.key(3),
     )
-    option = "method=stx.SLQ(num_probes=5, num_steps=2, inner_method=stx.CG(), derivative='logdet')"
+    option = (
+        "method=stx.methods.SLQ(num_probes=5, num_steps=2, "
+        "inner_method=stx.methods.CG(), derivative='logdet')"
+    )
     limits = stx.Limits(max_dense_entries=0)
     primal_flops = int(stx.plan(query, limits=limits)._program.work.flops)
     for rules, budget, viable in (
-        (stx.default_rules, limits, True),
+        (stx.api.default_rules, limits, True),
         (
-            stx.default_rules.without("conjugate_gradients", "generalized_minimal_residual"),
+            stx.api.default_rules.without("conjugate_gradients", "generalized_minimal_residual"),
             limits,
             False,
         ),
-        (stx.default_rules, stx.Limits(max_dense_entries=0, max_flops=primal_flops), False),
+        (stx.api.default_rules, stx.Limits(max_dense_entries=0, max_flops=primal_flops), False),
     ):
         plan = stx.plan(query, rules=rules, limits=budget)
         with pytest.raises(stx.Unsupported) as failed:
@@ -298,7 +305,7 @@ def test_missing_promise_can_reveal_a_formation_limit(size):
 
 def test_missing_key_remedy_keeps_the_estimator_settings():
     operator = stx.diag(np.arange(1.0, 5.0))
-    method = stx.Hutchinson(11)
+    method = stx.methods.Hutchinson(11)
     rules = Rules((named.trace_hutchinson, closure.apply_leaf))
     with pytest.raises(stx.PlanningError) as failed:
         stx.plan(stx.trace(operator, method=method), rules=rules)
@@ -314,8 +321,10 @@ def test_key_remedy_also_fits_when_the_exact_route_exceeds_memory():
     operator = stx.diag(np.arange(1.0, 65.0))
     key = jax.random.key(0)
     rules = Rules((trace_formed_diagonal, named.trace_hutchinson, closure.apply_leaf))
-    method = stx.Auto(num_probes=2)
-    approximate = stx.plan(stx.trace(operator, method=stx.Hutchinson(2), key=key), rules=rules)
+    method = stx.methods.Auto(num_probes=2)
+    approximate = stx.plan(
+        stx.trace(operator, method=stx.methods.Hutchinson(2), key=key), rules=rules
+    )
     limits = stx.Limits(max_stored_entries=int(approximate._program.work.stored_entries))
     with pytest.raises(stx.PlanningError) as failed:
         stx.plan(stx.trace(operator, method=method), limits=limits, rules=rules)
@@ -325,7 +334,9 @@ def test_key_remedy_also_fits_when_the_exact_route_exceeds_memory():
 
 def test_report_includes_cancelled_generators_and_extra_promises():
     signature = Signature(outputs=TensorSpace((Axis(3),)), inputs=TensorSpace((Axis(2),)))
-    generator = TensorNetwork.from_array(np.eye(3, 2), signature, properties=(stx.isometric,))
+    generator = TensorNetwork.from_array(
+        np.eye(3, 2), signature, properties=(stx.properties.isometric,)
+    )
     plan = stx.plan(generator.H @ generator)
     explanation = report.explain(
         plan._assembled, cancellations=plan._cancellations, extra_relied_on=plan.relied_on
@@ -376,18 +387,18 @@ def test_solve_offers_the_missing_factor_promise_a_named_iteration_and_a_form_li
     assert failed.value.where == "K.terms[0].factors[0], K.terms[1].factors[0]"
     assert failed.value.missing == ("pencil: requires positive_definite on K.terms[0].factors[0]",)
     assert set(failed.value.options) == {
-        "stx.solve(K, y, method=stx.Auto())",
+        "stx.solve(K, y, method=stx.methods.Auto())",
         "stx.assume(K.terms[0].factors[0], stx.positive_definite)",
         "stx.assume(K.terms[0].factors[1], stx.positive_definite)",
-        "stx.assume(K, stx.positive_definite) with method=stx.CG()",
-        "stx.assume(K, stx.positive_definite) with method=stx.Chebyshev()",
-        "stx.assume(K, stx.positive_definite) with method=stx.FlexibleCG()",
-        "stx.assume(K, stx.positive_definite) with method=stx.BlockCG()",
-        "stx.assume(K, stx.hermitian) with method=stx.MINRES()",
-        "stx.solve(K, y, method=stx.GMRES())",
-        "stx.solve(K, y, method=stx.BiCGSTAB())",
-        "stx.solve(K, y, method=stx.FlexibleGMRES())",
-        "stx.solve(K, y, method=stx.BlockGMRES())",
+        "stx.assume(K, stx.positive_definite) with method=stx.methods.CG()",
+        "stx.assume(K, stx.positive_definite) with method=stx.methods.Chebyshev()",
+        "stx.assume(K, stx.positive_definite) with method=stx.methods.FlexibleCG()",
+        "stx.assume(K, stx.positive_definite) with method=stx.methods.BlockCG()",
+        "stx.assume(K, stx.hermitian) with method=stx.methods.MINRES()",
+        "stx.solve(K, y, method=stx.methods.GMRES())",
+        "stx.solve(K, y, method=stx.methods.BiCGSTAB())",
+        "stx.solve(K, y, method=stx.methods.FlexibleGMRES())",
+        "stx.solve(K, y, method=stx.methods.BlockGMRES())",
         "limits=stx.Limits(max_dense_entries=36)",
     }
 
@@ -434,7 +445,9 @@ def test_factor_cost_and_verification_come_from_chosen_instructions():
 
 def test_a_stack_names_its_block_size_and_reports_promises_on_the_sliced_operator():
     blocks = np.broadcast_to(np.eye(3), (4, 3, 3))
-    operator = stx.mapped_direct_sum(lambda a: stx.dense(a, stx.positive_definite), blocks)
+    operator = stx.structures.mapped_direct_sum(
+        lambda a: stx.dense(a, stx.positive_definite), blocks
+    )
     plan = stx.plan(stx.solve(operator, np.ones(12)))
     assert ("K.operand", stx.positive_definite) in plan.verified
     assert ("K.operand", stx.hermitian) in plan.verified
@@ -450,9 +463,9 @@ def test_cg_explains_the_preconditioner_chosen_for_a_matrix_free_solve():
     operator = stx.linear(lambda x: 2 * x, (3, 3), np.float64, stx.positive_definite)
     rhs = np.ones(3)
     for preconditioner in (None, "auto"):
-        query = stx.solve(operator, rhs, method=stx.CG(preconditioner=preconditioner))
+        query = stx.solve(operator, rhs, method=stx.methods.CG(preconditioner=preconditioner))
         assert "no preconditioner" in stx.explain(query)
-    method = stx.CG(preconditioner=stx.diag(np.arange(1.0, 4.0)))
+    method = stx.methods.CG(preconditioner=stx.diag(np.arange(1.0, 4.0)))
     plan = stx.plan(stx.solve(operator, rhs, method=method))
     assert "preconditioner: Diagonal" in plan.explain()
     assert "method.preconditioner" in report.locations(plan._graph)
@@ -489,8 +502,8 @@ def test_cg_reports_the_cached_preconditioner_factor_and_original_paths(factor_p
     c, d, e, f = (part(n, stx.positive_semidefinite) for n in (3, 2, 3, 2))
     m = stx.kron(a, b)
     plan = stx.plan(
-        stx.solve(m + stx.kron(c, d) + stx.kron(e, f), np.ones(6), method=stx.CG()),
-        rules=stx.default_rules.without("jacobi"),
+        stx.solve(m + stx.kron(c, d) + stx.kron(e, f), np.ones(6), method=stx.methods.CG()),
+        rules=stx.api.default_rules.without("jacobi"),
     )
     tree = plan.explain().split("Rules")[0]
     assert "preconditioner: Kronecker (leading_terms)" in tree
@@ -515,7 +528,9 @@ def test_chan_factor_cost_includes_its_column_and_hermitian_verification(factor_
     column = 0.5 ** np.arange(32)
     a = stx.toeplitz(column, stx.positive_definite)
     rhs = np.ones(32)
-    cg = stx.plan(stx.solve(a, rhs, method=stx.CG()), rules=stx.default_rules.without("jacobi"))
+    cg = stx.plan(
+        stx.solve(a, rhs, method=stx.methods.CG()), rules=stx.api.default_rules.without("jacobi")
+    )
     approximation = chan(a)
     stx.factor(approximation, for_queries=(stx.solve,))
     stx.factor(stx.assume(approximation, stx.positive_definite), for_queries=(stx.solve,))
@@ -550,7 +565,7 @@ def test_cg_reports_the_promise_used_to_prove_its_sum_positive_definite():
     limits = stx.Limits(max_dense_entries=0)
 
     def plan(a):
-        return stx.plan(stx.solve(a, np.ones(2), method=stx.CG()), limits=limits)
+        return stx.plan(stx.solve(a, np.ones(2), method=stx.methods.CG()), limits=limits)
 
     derived = plan(matrix)
     assert derived.relied_on == (("K.terms[0]", stx.positive_semidefinite),)
@@ -566,7 +581,7 @@ def test_cg_reports_the_promise_used_to_prove_its_sum_positive_definite():
     # The joint plan checks the sum's definiteness by Cholesky, given Hermitian symmetry.
     matrix = stx.assume(matrix, stx.hermitian)
     checked = stx.plan(
-        (stx.solve(matrix, np.ones(2), method=stx.CG()), stx.logdet(matrix)),
+        (stx.solve(matrix, np.ones(2), method=stx.methods.CG()), stx.logdet(matrix)),
         limits=stx.Limits(max_dense_entries=4),
     )
     # Structural ordering selects the identity term as the preconditioner.
@@ -582,7 +597,9 @@ def test_an_existential_fact_names_the_first_witness_in_either_term_order():
     b = stx.dense(2 * np.eye(2), psd, pd)
     c = stx.dense(3 * np.eye(2), psd, pd)
     for terms, first in (((a, b, c), 1), ((c, a, b), 0)):
-        query = stx.solve(sum(terms[1:], terms[0]), np.ones(2), method=stx.CG(preconditioner=None))
+        query = stx.solve(
+            sum(terms[1:], terms[0]), np.ones(2), method=stx.methods.CG(preconditioner=None)
+        )
         plan = stx.plan(query, limits=stx.Limits(max_dense_entries=0))
         assert {path for path, prop in plan.relied_on if prop == pd} == {f"K.terms[{first}]"}
         assert {path for path, prop in plan.relied_on if prop == psd} == {
@@ -594,7 +611,9 @@ def test_an_existential_fact_names_the_first_witness_in_either_term_order():
 def test_a_gram_with_an_array_weight_needs_no_user_promise():
     column = np.ones((2, 1))
     x = stx.dense(column) * np.array(1.5) + stx.dense(2 * column)
-    query = stx.solve(x @ x.T + stx.identity(2), np.ones(2), method=stx.CG(preconditioner=None))
+    query = stx.solve(
+        x @ x.T + stx.identity(2), np.ones(2), method=stx.methods.CG(preconditioner=None)
+    )
     plan = stx.plan(query, limits=stx.Limits(max_dense_entries=0))
     assert plan.relied_on == ()
     assert "relied on" not in plan.explain()
@@ -602,8 +621,12 @@ def test_a_gram_with_an_array_weight_needs_no_user_promise():
 
 def test_a_stack_fact_traces_the_promise_to_its_block_template():
     matrices = np.stack((2 * np.eye(2), 3 * np.eye(2)))
-    stack = stx.mapped_direct_sum(lambda a: stx.dense(a, stx.positive_definite), matrices)
-    query = stx.solve(stack + stx.identity(4), np.ones(4), method=stx.CG(preconditioner=None))
+    stack = stx.structures.mapped_direct_sum(
+        lambda a: stx.dense(a, stx.positive_definite), matrices
+    )
+    query = stx.solve(
+        stack + stx.identity(4), np.ones(4), method=stx.methods.CG(preconditioner=None)
+    )
     plan = stx.plan(query, limits=stx.Limits(max_dense_entries=0))
     assert plan.relied_on == (("K.terms[0].operand", stx.positive_definite),)
 
@@ -634,7 +657,7 @@ def test_key_remedy_uses_structured_refusal_and_method_contract():
     )
 
 
-@pytest.mark.parametrize("method", [None, stx.CG()])
+@pytest.mark.parametrize("method", [None, stx.methods.CG()])
 def test_method_remedies_keep_operand_names_and_output_keys(method):
     a = stx.linear(lambda x: 2 * x, (4, 4), np.float64)
     b = np.ones(4)
@@ -650,11 +673,13 @@ def test_method_remedies_keep_operand_names_and_output_keys(method):
     assert not hasattr(error, "_graph") and not hasattr(error, "_work")
     if method is None:
         assert error.query == "solve(A, method=custom(), rhs[0])"
-        assert error.options[0] == "stx.solve(A, method=custom(), rhs[0], method=stx.Auto())"
+        assert (
+            error.options[0] == "stx.solve(A, method=custom(), rhs[0], method=stx.methods.Auto())"
+        )
     else:
-        assert error.query == "solve(A, method=custom(), rhs[0], method=stx.CG())"
+        assert error.query == "solve(A, method=custom(), rhs[0], method=stx.methods.CG())"
         assert error.options[0] == "stx.assume(A, method=custom(), stx.positive_definite)"
-    assert "stx.solve(A, method=custom(), rhs[0], method=stx.GMRES())" in error.options
+    assert "stx.solve(A, method=custom(), rhs[0], method=stx.methods.GMRES())" in error.options
     task = json.loads(json.dumps(error.details()))
     assert task["output"] == "solve(K, y)"
     assert task["options"] == list(error.options)
@@ -673,8 +698,8 @@ def test_method_remedies_do_not_parse_the_query_label(monkeypatch):
         solve.plan(a, np.ones(4))
     error = failed.value
     assert error.query == error.details()["query"] == "custom display"
-    assert error.options[0] == "stx.solve(matrix, rhs, method=stx.Auto())"
-    assert "stx.solve(matrix, rhs, method=stx.GMRES())" in error.options
+    assert error.options[0] == "stx.solve(matrix, rhs, method=stx.methods.Auto())"
+    assert "stx.solve(matrix, rhs, method=stx.methods.GMRES())" in error.options
 
 
 @pytest.mark.parametrize("entry", ["named", "compute"])
@@ -717,3 +742,29 @@ def test_work_bindings_come_from_symbolic_cost_even_with_custom_format(monkeypat
     assert error.missing == (
         f"the plan needs custom cost = {value} flops (n = 4); Limits.max_flops is 0",
     )
+
+
+def test_method_remedies_use_public_query_and_property_paths():
+    from structax.planner import diagnose
+
+    call = report.QueryCall("cond", ("A",), None)
+    assert call.remedy(stx.methods.HagerHigham().describe()) == (
+        "stx.linalg.cond(A, method=stx.methods.HagerHigham())"
+    )
+    declarations = (("A", (stx.hermitian, stx.properties.positive_diagonal)),)
+    assert diagnose._describe(declarations, {"A": "K"}) == (
+        "stx.assume(K, stx.hermitian, stx.properties.positive_diagonal)"
+    )
+
+
+def test_method_remedies_translate_query_class_names_to_public_builders():
+    a = stx.diag(np.ones(3))
+    method = stx.methods.Arnoldi()
+    projection = stx.linalg.krylov_projection(a, np.ones(3), method=method)
+    for query, expected in (
+        (projection, "stx.linalg.krylov_projection"),
+        (stx.linalg.generalized_schur(a, a), "stx.linalg.generalized_schur"),
+        (stx.singular_triplets(a), "stx.singular_triplets"),
+    ):
+        call = report.QueryCall(report.query_name(type(query)), ("A",), None)
+        assert call.remedy(method.describe()).startswith(expected + "(")

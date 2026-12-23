@@ -208,7 +208,7 @@ def test_kronecker_solve_and_tensor_network_text():
     def programs():
         a, b = np.diag([2.0, 4.0]), np.diag([1.0, 3.0, 5.0])
         kron = stx.kron(stx.dense(a, stx.positive_definite), stx.dense(b, stx.positive_definite))
-        rules = stx.default_rules.without("lu")
+        rules = stx.api.default_rules.without("lu")
         return (
             stx.plan(stx.solve(kron, np.arange(6.0)), rules=rules)._program,
             stx.plan(stx.einsum("ab,bc->ac", a, np.ones((2, 3))))._program,
@@ -411,7 +411,7 @@ def test_fused_reshape_preserves_order_and_guard():
 def test_square_solve_dimensions_without_residual_matmul():
     with stx.use_backend("numpy"):
         matrix = stx.dense(np.eye(6), stx.positive_definite)
-        rules = stx.default_rules.without("lu")
+        rules = stx.api.default_rules.without("lu")
         plan = stx.plan(stx.solve(matrix, np.ones(6)), rules=rules, verify_residuals=False)
     assert str(plan._program).startswith("program(x0: f64[n, n], x1: f64[n]) {  # n=6\n")
 

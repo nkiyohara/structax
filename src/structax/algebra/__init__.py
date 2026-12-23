@@ -7,6 +7,11 @@ from .autodiff import network_vjp as network_vjp
 from .autodiff import node_cotangent as node_cotangent
 from .autodiff import wire_cotangent as wire_cotangent
 from .axis_ops import concatenate, cumsum, diff, flip, pad, roll, stack
+from .axis_ops import cyclic_shift as cyclic_shift
+from .axis_ops import finite_difference as finite_difference
+from .axis_ops import prefix_sum as prefix_sum
+from .axis_ops import reversal as reversal
+from .axis_ops import zero_padding as zero_padding
 from .einsum_ops import as_operator, einsum, mean, sum
 from .evaluate import evaluate_dense as evaluate_dense
 from .network import TensorNetwork

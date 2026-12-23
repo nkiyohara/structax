@@ -23,14 +23,14 @@ def numpy_backend():
 
 def test_explicit_dense_readout_allows_its_output_only():
     d = np.arange(1.0, 10)
-    readout = stx.dense_entries(stx.kron(stx.diag(d[:3]), stx.diag(d[:3])))
+    readout = stx.linalg.dense_entries(stx.kron(stx.diag(d[:3]), stx.diag(d[:3])))
     np.testing.assert_array_equal(stx.compute(readout), np.diag(np.kron(d[:3], d[:3])))
     with pytest.raises(stx.PlanningError, match="limit"):
         stx.plan(readout, limits=stx.Limits(max_dense_entries=80))
-    large = stx.dense_entries(stx.kron(stx.diag(np.ones(32)), stx.diag(np.ones(32))))
+    large = stx.linalg.dense_entries(stx.kron(stx.diag(np.ones(32)), stx.diag(np.ones(32))))
     with pytest.raises(stx.PlanningError, match=r"Limits\.max_dense_entries is 1,000,000"):
         stx.plan(large)
-    solve = stx.solve(stx.multiply(stx.toeplitz(d), stx.circulant(d)), d)
+    solve = stx.solve(stx.tensor_ops.multiply(stx.toeplitz(d), stx.circulant(d)), d)
     for questions in ((readout, solve), (solve, readout)):
         with pytest.raises(stx.PlanningError, match="Limits.max_dense_entries is 9"):
             stx.plan(questions, verify_residuals=False)
@@ -157,4 +157,6 @@ def test_wrapped_tucker_action_uses_registered_mode_equality():
     failed = stx.apply(wrapped, guard_operator(rhs, stx.Status.VIOLATED))
     assert plan.results(failed).status == stx.Status.VIOLATED
     with pytest.raises(stx.PlanningError, match="limit"):
-        stx.plan(query, limits=limits, rules=stx.default_rules.without("disconnected_kronecker"))
+        stx.plan(
+            query, limits=limits, rules=stx.api.default_rules.without("disconnected_kronecker")
+        )

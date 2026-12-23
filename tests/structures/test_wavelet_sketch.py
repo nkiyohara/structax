@@ -63,10 +63,10 @@ def _sketch_matrix(operator):
     ("family", "size", "levels"), [("haar", 12, 2), ("db2", 24, 2), ("db4", 32, 2)]
 )
 def test_periodic_wavelet_reconstruction(backend, family, size, levels):
-    w = stx.wavelet(size, family=family, dtype=np.float64)
+    w = stx.structures.wavelet(size, family=family, dtype=np.float64)
     assert isinstance(w, Wavelet)
     assert w.levels == levels
-    assert {stx.unitary, stx.invertible, stx.normal} <= implied(w.properties)
+    assert {stx.properties.unitary, stx.invertible, stx.properties.normal} <= implied(w.properties)
     expected = _wavelet_matrix(size, family, levels)
     identity = np.eye(size)
     x = identity + 0.25j * np.roll(identity, 1, axis=0)
@@ -85,7 +85,7 @@ def test_periodic_wavelet_reconstruction(backend, family, size, levels):
 
 
 def test_wavelet_diagonal_sandwich(backend):
-    w = stx.wavelet(16, family="db4")
+    w = stx.structures.wavelet(16, family="db4")
     basis = _wavelet_matrix(16, "db4", 1)
     eigenvalues = np.linspace(0.2, 1.2, 16)
     a = w @ stx.diag(backend.array(eigenvalues)) @ w.H
@@ -93,7 +93,7 @@ def test_wavelet_diagonal_sandwich(backend):
     b = backend.array(x)
     for query, transform in (
         (stx.solve(a, b), np.reciprocal),
-        (stx.apply(stx.sqrtm(a), b), np.sqrt),
+        (stx.apply(stx.linalg.sqrtm(a), b), np.sqrt),
         (stx.apply(stx.expm(a), b), np.exp),
     ):
         expected = basis @ (transform(eigenvalues) * (basis.T @ x))
@@ -116,7 +116,7 @@ def test_wavelet_diagonal_sandwich(backend):
 
 
 def test_separable_wavelet(backend):
-    w1, w2 = stx.wavelet(4), stx.wavelet(8, family="db2")
+    w1, w2 = stx.structures.wavelet(4), stx.structures.wavelet(8, family="db2")
     w = stx.kron(w1, w2)
     expected = np.kron(_wavelet_matrix(4, "haar", 1), _wavelet_matrix(8, "db2", 1))
     x = np.arange(32, dtype=np.float64) / 10
@@ -126,7 +126,7 @@ def test_separable_wavelet(backend):
 
 
 def test_wavelet_levels_and_dtype(backend):
-    w = stx.wavelet(9, family="db4", dtype=np.float32)
+    w = stx.structures.wavelet(9, family="db4", dtype=np.float32)
     assert w.levels == 0
     x = np.arange(9, dtype=np.int32)
     for operator in (w, w.H):
@@ -134,15 +134,15 @@ def test_wavelet_levels_and_dtype(backend):
         assert actual.dtype == np.float32
         np.testing.assert_array_equal(actual, x)
     with pytest.raises(ValueError, match="family"):
-        stx.wavelet(16, family="db3")
+        stx.structures.wavelet(16, family="db3")
     with pytest.raises(TypeError, match="boundary"):
-        stx.wavelet(16, boundary="reflect")
+        stx.structures.wavelet(16, boundary="reflect")
     with pytest.raises(ValueError, match="filter length"):
-        stx.wavelet(7, family="db4")
+        stx.structures.wavelet(7, family="db4")
     with pytest.raises(ValueError, match="at most 1"):
-        stx.wavelet(18, levels=2)
+        stx.structures.wavelet(18, levels=2)
     with pytest.raises(ValueError, match="at most 1"):
-        stx.wavelet(16, family="db4", levels=2)
+        stx.structures.wavelet(16, family="db4", levels=2)
 
 
 @pytest.mark.parametrize("sparsity", [1, 2, 4])
@@ -215,8 +215,11 @@ def test_sparse_sketch_composite_queries(backend):
     for query, reference in (
         (stx.trace(composite), np.trace(expected)),
         (stx.quadratic_form(composite, backend.array(x)), x @ expected @ x),
-        (stx.entries(composite, backend.array(rows), backend.array(cols)), expected[rows, cols]),
-        (stx.entries(s.H, backend.array(rows), backend.array(cols)), matrix.T[rows, cols]),
+        (
+            stx.linalg.entries(composite, backend.array(rows), backend.array(cols)),
+            expected[rows, cols],
+        ),
+        (stx.linalg.entries(s.H, backend.array(rows), backend.array(cols)), matrix.T[rows, cols]),
     ):
         np.testing.assert_allclose(
             to_host_array(stx.compute(query, limits=NO_FORM, errors="raise")), reference, atol=2e-14
@@ -231,7 +234,7 @@ def test_sparse_sketch_randomized_svd(backend):
     compressed = s @ stx.dense(backend.array(a))
     key = backend.key(18)
     expected = np.linalg.svd(matrix @ a, compute_uv=False)[:3]
-    q = stx.svdvals(compressed, k=3, method=stx.RandomizedSVD(oversampling=2), key=key)
+    q = stx.svdvals(compressed, k=3, method=stx.methods.RandomizedSVD(oversampling=2), key=key)
     np.testing.assert_allclose(
         to_host_array(stx.compute(q, limits=NO_FORM, errors="raise")), expected, rtol=2e-13
     )
@@ -243,7 +246,7 @@ def test_sparse_sketch_randomized_svd(backend):
 @pytest.mark.parametrize("kind", ["wavelet", "countsketch", "osnap2", "osnap4"])
 def test_wavelet_and_sketch_input_derivatives(backend, kind):
     if kind == "wavelet":
-        operator = stx.wavelet(16, family="db2")
+        operator = stx.structures.wavelet(16, family="db2")
         matrix = _wavelet_matrix(16, "db2", 2)
     else:
         sparsity = {"countsketch": 1, "osnap2": 2, "osnap4": 4}[kind]
@@ -320,9 +323,9 @@ def test_sparse_sketch_composite_derivatives(autodiff_backend):
 
 
 def test_haar_pair_and_transform_determinants(backend):
-    pair = stx.wavelet(n=2, levels=1)
+    pair = stx.structures.wavelet(n=2, levels=1)
     np.testing.assert_allclose(to_host_array(stx.to_dense(pair)), _wavelet_matrix(2, "haar", 1))
-    for op in (pair, stx.wavelet(4), stx.dct(5)):
+    for op in (pair, stx.structures.wavelet(4), stx.structures.dct(5)):
         phase, magnitude = stx.compute(
             stx.slogdet(op), limits=stx.Limits(max_dense_entries=25), errors="raise"
         )
@@ -333,6 +336,6 @@ def test_haar_pair_and_transform_determinants(backend):
 
 def test_batched_axis_permutation(backend):
     values = np.arange(8.0).reshape(2, 4)
-    op = stx.axis_permutation((2, 2), (1, 0))
+    op = stx.tensor_ops.axis_permutation((2, 2), (1, 0))
     result = stx.results(stx.batch(lambda x: stx.apply(op, x), backend.array(values)))
     np.testing.assert_array_equal(to_host_array(result.unwrap()), values[:, [0, 2, 1, 3]])

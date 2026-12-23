@@ -139,7 +139,7 @@ def three_kronecker_terms(n: int, rng: np.random.Generator) -> Built:
 
     def queries(a, b, c, d, e, f, rhs):
         operator = _term(a, b) + _term(c, d) + _term(e, f)
-        return (stx.solve(operator, rhs, method=stx.CG(rtol=1e-10, max_iterations=40)),)
+        return (stx.solve(operator, rhs, method=stx.methods.CG(rtol=1e-10, max_iterations=40)),)
 
     def dense(a, b, c, d, e, f, rhs):
         matrix = jnp.kron(a, b) + jnp.kron(c, d) + jnp.kron(e, f)
@@ -215,7 +215,7 @@ def sparse_laplacian(n: int, rng: np.random.Generator) -> Built:
     cols = np.concatenate((diagonal, right, left, bottom, top))
     values = np.full(rows.shape, -1.0)
     values[:n] = 4.0
-    method = stx.CG(rtol=1e-8, max_iterations=100)
+    method = stx.methods.CG(rtol=1e-8, max_iterations=100)
 
     def queries(values, rows, cols, rhs):
         laplacian = stx.sparse(values, rows, cols, (n, n), stx.positive_semidefinite)
@@ -280,7 +280,7 @@ def block_stack(n: int, rng: np.random.Generator) -> Built:
     blocks = _spd(rng, side, (n // side,))
 
     def queries(values, rhs):
-        operator = stx.mapped_direct_sum(_positive, values)
+        operator = stx.structures.mapped_direct_sum(_positive, values)
         return stx.solve(operator, rhs), stx.logdet(operator)
 
     def dense(values, rhs):
@@ -309,8 +309,10 @@ def estimators(n: int, rng: np.random.Generator) -> Built:
             _diagonal_rank_one, (n, n), np.float64, stx.positive_definite, inputs=(d, u)
         )
         return (
-            stx.trace(operator, method=stx.Hutchinson(num_probes=16), key=key),
-            stx.logdet(operator, method=stx.SLQ(num_probes=16, num_steps=min(n, 12)), key=key),
+            stx.trace(operator, method=stx.methods.Hutchinson(num_probes=16), key=key),
+            stx.logdet(
+                operator, method=stx.methods.SLQ(num_probes=16, num_steps=min(n, 12)), key=key
+            ),
         )
 
     def dense(d, u, key):
@@ -366,7 +368,7 @@ def gauss_newton(n: int, rng: np.random.Generator) -> Built:
     design /= np.sqrt(n)
     arrays = (0.1 * rng.standard_normal(n), design, rng.standard_normal(m))
     damping = 0.5
-    method = stx.CG(rtol=1e-12, max_iterations=100, preconditioner=None)
+    method = stx.methods.CG(rtol=1e-12, max_iterations=100, preconditioner=None)
 
     def queries(theta, design, targets):
         jacobian = stx.jacobian(_residual, theta, design, targets)

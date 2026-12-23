@@ -176,7 +176,7 @@ def test_conjugate_gradients_on_tensors():
         stx.positive_definite,
     )
     y = torch.tensor(rng.standard_normal(m * n))
-    x = stx.results(stx.solve(operator, y, method=stx.CG(rtol=1e-12, preconditioner=None)))
+    x = stx.results(stx.solve(operator, y, method=stx.methods.CG(rtol=1e-12, preconditioner=None)))
     assert bool(x.ok) and torch.allclose(x.value, torch.linalg.solve(torch.kron(a, b), y))
 
 

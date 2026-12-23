@@ -17,7 +17,8 @@ import pytest
 from support.matrices import random_spd
 
 import structax as stx
-from structax import default_rules, kernels
+from structax import kernels
+from structax.api import default_rules
 from structax.calculus.closure_parts import weighted_dense_parts
 from structax.generic.closure_apply import (
     _column_choices,
@@ -108,7 +109,7 @@ def test_tangents_of_a_kronecker_sum(quantity):
 def test_tangent_of_conjugate_gradients_reruns_the_iteration():
     def solve(k):
         A = stx.linear(lambda x, m: m @ x, k.shape, k.dtype, stx.positive_definite, inputs=(k,))
-        return stx.compute(stx.solve(A, y[:5], method=stx.CG(rtol=1e-12)))
+        return stx.compute(stx.solve(A, y[:5], method=stx.methods.CG(rtol=1e-12)))
 
     k = jnp.asarray(random_spd(5, seed=rng))
     tangent, tangents = jvp(solve, k)
@@ -160,7 +161,7 @@ def test_tangents_of_spectra_least_squares_and_functions():
         return stx.compute(stx.lstsq(stx.dense(t), v))
 
     def square_root(k):
-        return stx.compute(stx.apply(stx.sqrtm(stx.dense(k, stx.positive_definite)), v[:5]))
+        return stx.compute(stx.apply(stx.linalg.sqrtm(stx.dense(k, stx.positive_definite)), v[:5]))
 
     def dense_root(k):
         values, vectors = jnp.linalg.eigh(k)
@@ -196,7 +197,7 @@ def test_tangent_of_an_estimate_is_the_estimate_of_the_tangent():
     key = jax.random.key(1)
 
     def estimate(k):
-        return stx.compute(stx.trace(stx.dense(k), method=stx.Hutchinson(20), key=key))
+        return stx.compute(stx.trace(stx.dense(k), method=stx.methods.Hutchinson(20), key=key))
 
     k = jnp.asarray(random_spd(6, seed=rng))
     tangent, (dk,) = jvp(estimate, k)
@@ -204,7 +205,7 @@ def test_tangent_of_an_estimate_is_the_estimate_of_the_tangent():
 
 
 def test_a_query_without_a_tangent_rule_still_has_a_gradient():
-    rules = stx.default_rules.without("logdet_tangent")
+    rules = stx.api.default_rules.without("logdet_tangent")
 
     def logdet(k):
         return stx.compute(stx.logdet(stx.dense(k, stx.positive_definite)), rules=rules)
@@ -219,10 +220,10 @@ def test_forward_mode_refuses_a_factorization_of_a_varied_input():
     """Without the held-basis tangent rule, varied QR remains forbidden."""
     key = jax.random.key(2)
 
-    rules = stx.default_rules.without("sketch_trace_tangent")
+    rules = stx.api.default_rules.without("sketch_trace_tangent")
 
     def estimate(k):
-        query = stx.trace(stx.dense(k), method=stx.HutchPP(9), key=key)
+        query = stx.trace(stx.dense(k), method=stx.methods.HutchPP(9), key=key)
         return stx.compute(query, rules=rules)
 
     k = jnp.asarray(random_spd(6, seed=rng))
@@ -424,7 +425,7 @@ def test_fresh_imports_resolve_lazy_rule_registry(first):
     code = f"""
 import importlib
 importlib.import_module({first!r})
-from structax import default_rules
+from structax.api import default_rules
 from structax.generic import closure
 from structax.generic.closure_apply import apply_product
 assert closure.apply_product is apply_product

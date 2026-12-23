@@ -19,7 +19,7 @@ from structax.families.lti_state_space import (
 from structax.families.semiseparable import causal_state_space
 from structax.operators import Diagonal, Sum, bounded, operators_in
 
-RULES = stx.default_rules
+RULES = stx.api.default_rules
 
 FFT_RULES = RULES.without("apply_lti_scan", "lti_impulse_to_toeplitz")
 
@@ -437,14 +437,14 @@ def _check_solves_and_shared_spectral_kernel(length, rank):
         assert_close(phase, expected_phase, rtol=5e-13, atol=5e-13)
         assert_close(logabs, expected_logabs, rtol=5e-13, atol=5e-13)
     assert_close(
-        apply(stx.lstsq(t, y, method=stx.LSMR(rtol=1e-13))),
+        apply(stx.lstsq(t, y, method=stx.methods.LSMR(rtol=1e-13))),
         np.linalg.solve(dense, y),
         rtol=5e-13,
         atol=5e-13,
     )
     regularization = 0.1
     system = t.H @ t + regularization * stx.identity(length)
-    recovered = apply(stx.solve(system, apply(t.H @ y), method=stx.CG(rtol=1e-13)))
+    recovered = apply(stx.solve(system, apply(t.H @ y), method=stx.methods.CG(rtol=1e-13)))
     assert_close(
         recovered,
         np.linalg.solve(dense.T @ dense + regularization * np.eye(length), dense.T @ y),

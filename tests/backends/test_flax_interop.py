@@ -262,7 +262,7 @@ def test_damped_gauss_newton_cg_without_forming_a_matrix():
                 jacobian.H @ jacobian + 0.5 * stx.identity(p.size), stx.positive_definite
             )
             return stx.results(
-                stx.solve(operator, b, method=stx.CG(rtol=1e-12, preconditioner=None)),
+                stx.solve(operator, b, method=stx.methods.CG(rtol=1e-12, preconditioner=None)),
                 limits=stx.Limits(max_dense_entries=0),
             )
 
@@ -397,15 +397,15 @@ def test_linear_pytree_inputs_and_outputs_with_dynamic_nonparam_state():
     )
 
 
-@pytest.mark.parametrize("method", [stx.CG, stx.GMRES])
+@pytest.mark.parametrize("method", [stx.methods.CG, stx.methods.GMRES])
 def test_linear_iterative_solves_and_parameter_gradients(method):
     with jax.enable_x64(True):
-        matrix = jnp.array([[4.0, 1.0], [1.0 if method is stx.CG else -2.0, 3.0]])
+        matrix = jnp.array([[4.0, 1.0], [1.0 if method is stx.methods.CG else -2.0, 3.0]])
         rhs = jnp.array([1.0, 2.0])
 
         def solve(a, b):
             operator = sxf.linear(DenseEntries(a), b)
-            if method is stx.CG:
+            if method is stx.methods.CG:
                 operator = stx.assume(operator, stx.positive_definite)
             return stx.results(
                 stx.solve(operator, b, method=method(rtol=1e-12, preconditioner=None)),

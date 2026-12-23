@@ -95,7 +95,9 @@ def test_network_jax_jit_grad_and_jvp():
     np.testing.assert_allclose(derivative, a.shape[0] * b.sum())
 
 
-@pytest.mark.parametrize("method", [stx.CG(max_iterations=4), stx.GMRES(max_iterations=4)])
+@pytest.mark.parametrize(
+    "method", [stx.methods.CG(max_iterations=4), stx.methods.GMRES(max_iterations=4)]
+)
 def test_network_iterative_solve_differentiates_the_equation(method):
     a = jnp.array([[3.0, 1.0], [1.0, 2.0]])
     b = jnp.eye(2)

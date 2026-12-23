@@ -33,7 +33,7 @@ from structax.queries import Trace
 from structax.rules import Rules, reduction
 from structax.structures import CyclicReduction
 
-RULES = stx.default_rules.extend(*(rule for rule in rules if rule not in stx.default_rules))
+RULES = stx.api.default_rules.extend(*(rule for rule in rules if rule not in stx.api.default_rules))
 
 NO_FORM = stx.Limits(max_dense_entries=0)
 
@@ -336,7 +336,7 @@ def test_declarative_entries_and_diagonals_use_selected_inverse_blocks(backend, 
         return values
 
     rows, cols = (2, 0, 3, 6, 2), (0, 3, 3, 5, 0)
-    queries = stx.entries(inv_a, rows, cols), stx.diagonal(inv_a), stx.diagonal(inv_a, 1)
+    queries = stx.linalg.entries(inv_a, rows, cols), stx.diagonal(inv_a), stx.diagonal(inv_a, 1)
     planned = stx.plan(queries, limits=stx.Limits(max_dense_entries=0, max_column_loops=0))
     assert "selected_inverse_block_cyclic" in names(planned)
     assert ("inverse_blocks_from_sqrt_factor" if positive else "selected_inverse_blocks") in names(
@@ -357,7 +357,7 @@ def test_declarative_entries_and_diagonals_use_selected_inverse_blocks(backend, 
     assert np.isnan(to_host_array(result.value)).all()
 
     for indices in (((0, 3), (n - 1, 3)), (array([0, 3]), array([n - 1, 3]))):
-        fallback = stx.entries(inv_a, *indices)
+        fallback = stx.linalg.entries(inv_a, *indices)
         fallback_plan = plan(fallback)
         assert "entries_apply" in names(fallback_plan)
         np.testing.assert_allclose(
@@ -764,7 +764,7 @@ def test_exports_and_rule_inventory_are_preserved():
         "derivative": 4,
         "rewrite": 1,
     }
-    assert all(rule in stx.default_rules for rule in rules)
+    assert all(rule in stx.api.default_rules for rule in rules)
 
 
 @pytest.mark.parametrize("backend", ("numpy", "jax"))

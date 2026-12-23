@@ -18,7 +18,7 @@ from structax.operators import bounded
 
 NO_FORM = stx.Limits(max_dense_entries=0)
 
-RULES = stx.default_rules
+RULES = stx.api.default_rules
 
 
 def plan(query):
@@ -162,7 +162,7 @@ def test_tiled_selected_points_and_sparse_entries_only():
         operator @ stx.selection(jnp.array(cols), len(y)).H,
     ):
         assert plan(part @ jnp.ones(part.shape[1]))
-    one_column = stx.multi_dot(
+    one_column = stx.structures.multi_dot(
         (operator, stx.identity(len(y)), stx.selection(jnp.array([1]), len(y)).H)
     )
     np.testing.assert_allclose(one_column.matvec(jnp.ones(1))[3], matrix[1, 1])
@@ -184,8 +184,8 @@ def test_tiled_selected_points_and_sparse_entries_only():
     entries = np.log(x[sparse_rows]) + np.sqrt(y[sparse_cols])
     np.add.at(expected, (sparse_rows, sparse_cols), entries * weights)
     for a, ref in (
-        (stx.multiply(operator, sparse), expected),
-        (stx.multiply(sparse.H, operator.H), expected.T),
+        (stx.tensor_ops.multiply(operator, sparse), expected),
+        (stx.tensor_ops.multiply(sparse.H, operator.H), expected.T),
     ):
         query = a @ jnp.arange(a.shape[1], dtype=x.dtype)
         p = plan(query)
@@ -214,13 +214,13 @@ def test_principal_point_restriction_preserves_facts_and_obeys_formation_limits(
         base @ stx.selection(jnp.array([1]), 4).H
 
     with pytest.raises(stx.PlanningError):
-        stx.plan(stx.dense_entries(selected), limits=NO_FORM)
+        stx.plan(stx.linalg.dense_entries(selected), limits=NO_FORM)
     formed = stx.compute(
-        stx.dense_entries(selected), limits=stx.Limits(max_dense_entries=16), errors="raise"
+        stx.linalg.dense_entries(selected), limits=stx.Limits(max_dense_entries=16), errors="raise"
     )
     kept = np.array([2.0, 3.0, 2.0, 3.0])
     np.testing.assert_allclose(formed, np.outer(kept, kept))
-    query = stx.solve(selected + stx.identity(4), jnp.ones(4), method=stx.CG())
+    query = stx.solve(selected + stx.identity(4), jnp.ones(4), method=stx.methods.CG())
     np.testing.assert_allclose(
         value(query), np.linalg.solve(formed + np.eye(4), np.ones(4)), atol=2e-5
     )
@@ -232,8 +232,8 @@ def test_typed_identity_on_either_side_of_a_pick_preserves_the_restricted_domain
     identity = stx.identity(2, dtype=np.complex64)
     pick = stx.selection(jnp.array([1]), 2)
     for op in (
-        stx.multi_dot((pick, identity, kernel, pick.H)),
-        stx.multi_dot((pick, kernel, identity, pick.H)),
+        stx.structures.multi_dot((pick, identity, kernel, pick.H)),
+        stx.structures.multi_dot((pick, kernel, identity, pick.H)),
     ):
         result = stx.compute(op @ jnp.ones(1, dtype=jnp.float32), limits=NO_FORM, errors="raise")
         assert result.dtype == op.dtype == np.complex64
@@ -243,7 +243,7 @@ def test_typed_identity_on_either_side_of_a_pick_preserves_the_restricted_domain
 def test_typed_identity_preserves_index_map_promises_and_accumulates_at_product_precision():
     with jax.enable_x64():
         indices = jnp.array([0, 0, 0])
-        pick = stx.assume(stx.selection(indices, 1), stx.full_column_rank)
+        pick = stx.assume(stx.selection(indices, 1), stx.properties.full_column_rank)
         identity = stx.identity(3, dtype=np.float64)
         promoted = identity @ pick
         assert promoted.properties == pick.properties
@@ -260,8 +260,8 @@ def test_typed_identity_preserves_index_map_promises_and_accumulates_at_product_
 
 
 def test_restricted_kernel_repr_uses_the_original_operations_in_both_orientations():
-    from structax import TensorNetwork
     from structax.operators import Product
+    from structax.tensor_ops import TensorNetwork
 
     def entrywise(a, b):
         return TensorNetwork.from_array(a).multiply(TensorNetwork.from_array(b))
@@ -269,7 +269,7 @@ def test_restricted_kernel_repr_uses_the_original_operations_in_both_orientation
     kernel = tiled_kernel(_gram, jnp.ones((3, 2)), jnp.ones((4, 2)))
     mask = stx.sparse(jnp.ones(2), jnp.array([1, 2]), jnp.array([2, 3]), (3, 4))
     pick = stx.selection(jnp.array([0, 2]), 3)
-    weighted = stx.multiply(kernel, mask)
+    weighted = stx.tensor_ops.multiply(kernel, mask)
     for restricted, reference in (
         (weighted, entrywise(kernel, mask)),
         (weighted.H, entrywise(kernel.H, mask.H)),
@@ -292,7 +292,9 @@ def test_kernel_restrictions_differentiate_on_their_domains():
         kernel = tiled_kernel(lambda x, y: kernels.sqrt(x[:, None]) * kernels.sqrt(y[None, :]), p)
         return (
             stx.compute((picks @ kernel @ picks.H) @ jnp.ones(3), limits=NO_FORM, errors="raise"),
-            stx.compute(stx.multiply(mask, kernel) @ jnp.ones(3), limits=NO_FORM, errors="raise"),
+            stx.compute(
+                stx.tensor_ops.multiply(mask, kernel) @ jnp.ones(3), limits=NO_FORM, errors="raise"
+            ),
         )
 
     def reference(p):
@@ -318,9 +320,12 @@ def test_nested_coordinate_support_keeps_only_common_entries_and_their_derivativ
             lambda x, y: kernels.sqrt(x[:, None]) * kernels.sqrt(y[None, :]), points
         )
         mask = stx.sparse(weights, jnp.array([1, 1, 1]), jnp.array([0, 1, 1]), (3, 3))
-        masked = stx.multiply(base, mask)
+        masked = stx.tensor_ops.multiply(base, mask)
         return stx.results(
-            (stx.multiply(masked, outer) @ jnp.ones(3), (r @ masked @ r.H) @ jnp.ones(2)),
+            (
+                stx.tensor_ops.multiply(masked, outer) @ jnp.ones(3),
+                (r @ masked @ r.H) @ jnp.ones(2),
+            ),
             limits=NO_FORM,
         )
 
@@ -357,10 +362,10 @@ def test_disjoint_empty_and_invalid_sparse_supports(backend):
                 weights, make(rows, dtype=xp.int32), make(cols, dtype=xp.int32), (3, 3)
             )
 
-        first = stx.multiply(kernel, masked([1], [0]))
+        first = stx.tensor_ops.multiply(kernel, masked([1], [0]))
 
         def query(rows):
-            return stx.multiply(first, masked(rows, [2] * len(rows))) @ xp.ones(3)
+            return stx.tensor_ops.multiply(first, masked(rows, [2] * len(rows))) @ xp.ones(3)
 
         q = query([0])
         plan = stx.plan(q, limits=NO_FORM)
@@ -382,7 +387,7 @@ def test_sparse_coordinate_intersection_does_not_pack_indices_into_an_int32_key(
         return stx.sparse(jnp.ones(1), jnp.array([i]), jnp.array([3]), (rows, cols))
 
     # Both flattened addresses are 3 modulo 2**32.
-    masked = stx.multiply(stx.multiply(kernel, mask(0)), mask(65536))
+    masked = stx.tensor_ops.multiply(stx.tensor_ops.multiply(kernel, mask(0)), mask(65536))
     result = stx.results(masked @ jnp.ones(cols), limits=NO_FORM)
     np.testing.assert_array_equal(result.unwrap(), np.zeros(rows))
 
@@ -405,7 +410,7 @@ def test_tiled_coordinate_checks_and_plan_reuse():
     assert np.isnan(invalid.value).all()
 
     sparse = stx.sparse(jnp.ones(2), jnp.array([1, 7]), jnp.array([2, 1]), operator.shape)
-    query = stx.multiply(operator, sparse) @ rhs
+    query = stx.tensor_ops.multiply(operator, sparse) @ rhs
     assert plan(query).results(query).status == stx.Status.VIOLATED
 
 
@@ -425,7 +430,7 @@ def test_tiled_cg_nystrom_and_randomized_svd():
         rhs = jnp.linspace(-1.0, 1.0, 11)
         expected = np.linalg.solve(points @ points.T + 0.75 * np.eye(11), rhs)
         for preconditioner in (None, stx.preconditioning.Nystrom(4, key=jax.random.key(2))):
-            method = stx.CG(rtol=1e-10, max_iterations=40, preconditioner=preconditioner)
+            method = stx.methods.CG(rtol=1e-10, max_iterations=40, preconditioner=preconditioner)
             query = stx.solve(a, rhs, method=method)
             p = plan(query)
             if preconditioner is not None:
@@ -437,10 +442,13 @@ def test_tiled_cg_nystrom_and_randomized_svd():
         others = jnp.asarray(rng.normal(size=(9, 3)))
         rectangular = tiled_kernel(_gram, points, others, tile_size=3)
         query = stx.svdvals(
-            rectangular, k=3, method=stx.RandomizedSVD(oversampling=2), key=jax.random.key(3)
+            rectangular,
+            k=3,
+            method=stx.methods.RandomizedSVD(oversampling=2),
+            key=jax.random.key(3),
         )
         p = plan(query)
-        assert p.methods == (stx.RandomizedSVD,)
+        assert p.methods == (stx.methods.RandomizedSVD,)
         answer = p.results(query)
         assert answer.ok
         np.testing.assert_allclose(
@@ -540,11 +548,11 @@ def test_finite_convolution_lsmr_and_cg():
         x = jnp.linspace(-1, 1, 9)
         full = convolution(weights, (9,), boundary="full")
         y = value(full @ x)
-        method = stx.LSMR(rtol=1e-11, max_iterations=30)
+        method = stx.methods.LSMR(rtol=1e-11, max_iterations=30)
         np.testing.assert_allclose(value(stx.lstsq(full, y, method=method)), x, atol=2e-10)
 
         same = convolution(weights, (9,), stx.positive_definite, boundary="same")
-        method = stx.CG(rtol=1e-11, max_iterations=30, preconditioner=None)
+        method = stx.methods.CG(rtol=1e-11, max_iterations=30, preconditioner=None)
         np.testing.assert_allclose(
             value(stx.solve(same, value(same @ x), method=method)), x, atol=2e-10
         )
@@ -675,7 +683,9 @@ def test_cross_lane_default_rules_and_scipy_static_pattern():
         stx.solve(
             k_tiled,
             b,
-            method=stx.CG(rtol=1e-10, preconditioner=stx.preconditioning.PivotedCholesky(rank=5)),
+            method=stx.methods.CG(
+                rtol=1e-10, preconditioner=stx.preconditioning.PivotedCholesky(rank=5)
+            ),
         ),
         limits=NO_FORM,
     )

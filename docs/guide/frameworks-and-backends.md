@@ -452,7 +452,7 @@ b = np.random.default_rng(0).standard_normal(n * n)
 
 iterative = from_scipy_sparse(L, stx.positive_definite)
 direct = from_scipy_sparse(L, stx.positive_definite, static_pattern=True)
-x_cg = stx.results(stx.solve(iterative, b, method=stx.CG(rtol=1e-10)))
+x_cg = stx.results(stx.solve(iterative, b, method=stx.methods.CG(rtol=1e-10)))
 x_chol, logdet = stx.results((stx.inv(direct) @ b, stx.logdet(direct)))
 print(x_cg.status_name, x_chol.status_name, logdet.status_name)
 ```
@@ -533,7 +533,9 @@ target = jnp.array([1.0, 2.0])
 H = stx.assume(coords.hessian(loss, target), stx.positive_definite)
 g = jax.grad(lambda v: loss(coords.unravel(v), target))(coords.vector)
 limits = stx.Limits(max_dense_entries=0)
-step = stx.compute(stx.solve(H, g, method=stx.CG(rtol=1e-12)), limits=limits, errors="raise")
+step = stx.compute(
+    stx.solve(H, g, method=stx.methods.CG(rtol=1e-12)), limits=limits, errors="raise"
+)
 updated = coords.unravel(coords.vector - step)
 
 A = linear(
@@ -541,7 +543,7 @@ A = linear(
     {"a": jnp.zeros(2), "b": jnp.zeros(2)},
     jnp.array(2.0),
 )
-y = stx.results(stx.solve(A, jnp.ones(4), method=stx.GMRES(rtol=1e-12)), limits=limits)
+y = stx.results(stx.solve(A, jnp.ones(4), method=stx.methods.GMRES(rtol=1e-12)), limits=limits)
 print(updated["tag"], y.status_name)
 ```
 
@@ -596,7 +598,9 @@ J = coords.jacobian(lambda m, X: m(X), X)  # 40 x 81, known only by its products
 H = curvature.gauss_newton(J, damping=1.0)
 g = coords.ravel(nnx.grad(loss)(model, X, y))
 limits = stx.Limits(max_dense_entries=0)
-step = stx.compute(stx.solve(H, g, method=stx.CG(rtol=1e-10)), limits=limits, errors="raise")
+step = stx.compute(
+    stx.solve(H, g, method=stx.methods.CG(rtol=1e-10)), limits=limits, errors="raise"
+)
 
 before = loss(model, X, y)
 nnx.update(model, coords.state(coords.vector - step))
@@ -642,7 +646,7 @@ layer = eqx.tree_at(lambda m: m.weight, layer, jnp.array([[[-1.0, 4.0, -1.0]]]))
 C = linear(layer, jnp.zeros((1, 20)))  # 20 x 20, applied by the layer
 b = jnp.asarray(np.random.default_rng(0).standard_normal(20))
 
-x = stx.results(stx.solve(C, b, method=stx.GMRES(rtol=1e-12)))
+x = stx.results(stx.solve(C, b, method=stx.methods.GMRES(rtol=1e-12)))
 np.testing.assert_allclose(layer(x.value.reshape(1, 20)).ravel(), b, rtol=1e-10)
 print(C.shape, x.status_name)
 ```
@@ -677,7 +681,7 @@ with torch.no_grad():
 C = linear(layer, torch.zeros(1, 20, dtype=torch.float64))  # 20 x 20, applied by the layer
 b = torch.randn(20, dtype=torch.float64)
 
-x = stx.results(stx.solve(C, b, method=stx.GMRES(rtol=1e-12)))
+x = stx.results(stx.solve(C, b, method=stx.methods.GMRES(rtol=1e-12)))
 torch.testing.assert_close(layer(x.value.reshape(1, 20)).ravel(), b)
 print(C.shape, x.status_name)
 ```

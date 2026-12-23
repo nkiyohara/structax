@@ -182,8 +182,8 @@ def eigvals(
         k: The number of eigenvalues at one end of a Hermitian spectrum. Defaults to
             all of them.
         which: ``"largest"`` or ``"smallest"``, for `k`.
-        method: An iterative method for a few of them, such as `stx.Lanczos()` or
-            `stx.LOBPCG()`.
+        method: An iterative method for a few of them, such as `stx.methods.Lanczos()` or
+            `stx.methods.LOBPCG()`.
         key: A random key for the iterative method's start.
         metric: A square operator of the same shape. It must carry or imply the
             `stx.positive_definite` promise unless `homogeneous` is true.
@@ -302,7 +302,7 @@ def singular_triplets(
 
     Exact triplets have first derivatives at separated, positive singular values
     with a locally fixed column phase. Metric derivatives include variations of
-    both inner products. `stx.RandomizedSVD` triplets have no derivative rules.
+    both inner products. `stx.methods.RandomizedSVD` triplets have no derivative rules.
 
     Args:
         a: An m × n operator.
@@ -313,7 +313,7 @@ def singular_triplets(
         right_metric: An n × n metric N, which must carry or imply the
             `stx.positive_definite` promise.
         method: An iterative method for a few triplets, such as
-            `stx.RandomizedSVD()`.
+            `stx.methods.RandomizedSVD()`.
         key: A random key for the iterative method's start.
 
     Returns:
@@ -343,13 +343,13 @@ def krylov_projection(
     """The Krylov decomposition A Q = Q H + r eᴴ started from the vector b.
 
     Q has orthonormal columns spanning the Krylov space of b, H is upper Hessenberg
-    (tridiagonal for `stx.Lanczos`), and r is the residual at the last active
+    (tridiagonal for `stx.methods.Lanczos`), and r is the residual at the last active
     column. Unused columns and rows are zero after breakdown.
 
     Args:
         a: A square operator.
         b: The starting vector, of shape ``(n,)``.
-        method: Unrestarted `stx.Arnoldi()` or `stx.Lanczos()`. Restarted Arnoldi
+        method: Unrestarted `stx.methods.Arnoldi()` or `stx.methods.Lanczos()`. Restarted Arnoldi
             returns Ritz pairs rather than this projection.
         steps: The number of Krylov steps. Defaults to the method's subspace size
             or iteration count.

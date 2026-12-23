@@ -84,7 +84,7 @@ BAD = tuple(outside_the_cone(np.random.default_rng(0)))
 def test_trace_log_reads_one_cholesky_factor(complex_data):
     rng = np.random.default_rng(1)
     a = spd(rng, 6, complex_data)
-    query = stx.trace(stx.logm(definite(a)))
+    query = stx.trace(stx.linalg.logm(definite(a)))
     plan = stx.plan(query)
     assert trace_log in plan.rules_used
     assert plan.relied_on == ()
@@ -94,7 +94,7 @@ def test_trace_log_reads_one_cholesky_factor(complex_data):
     np.testing.assert_allclose(answer.value, np.trace(scipy.linalg.logm(a)), rtol=1e-13)
 
     def value(entries):
-        return stx.compute(stx.trace(stx.logm(definite(entries)))).real
+        return stx.compute(stx.trace(stx.linalg.logm(definite(entries)))).real
 
     np.testing.assert_allclose(jax.grad(value)(a), np.linalg.inv(a).conj(), rtol=1e-12, atol=1e-14)
     direction = hermitian(rng, 6, complex_data)
@@ -110,12 +110,12 @@ def test_trace_log_refuses_matrices_outside_the_definite_cone(name, product):
     operator = definite(entries)
     if product:
         operator = stx.kron(definite(spd(rng, 3)), operator)
-    query = stx.trace(stx.logm(operator))
+    query = stx.trace(stx.linalg.logm(operator))
     assert trace_log in stx.plan(query).rules_used
     refused(stx.results(query), *statuses)
-    tangents = jax.grad(lambda x: stx.compute(stx.trace(stx.logm(definite(x))), errors="nan"))(
-        entries
-    )
+    tangents = jax.grad(
+        lambda x: stx.compute(stx.trace(stx.linalg.logm(definite(x))), errors="nan")
+    )(entries)
     assert not np.isfinite(tangents).any()
 
 
@@ -124,21 +124,21 @@ def test_trace_log_tests_the_symmetry_of_a_promised_sum():
     a, skew = spd(rng, 5), np.triu(np.ones((5, 5)), 1)
     good = stx.assume(stx.dense(a) + stx.dense(skew + skew.T + 5 * np.eye(5)), PD)
     bad = stx.assume(stx.dense(a) + stx.dense(skew + 5 * np.eye(5)), PD)
-    assert stx.results(stx.trace(stx.logm(good))).ok
-    refused(stx.results(stx.trace(stx.logm(bad))), VIOLATED)
+    assert stx.results(stx.trace(stx.linalg.logm(good))).ok
+    refused(stx.results(stx.trace(stx.linalg.logm(bad))), VIOLATED)
     # A low-rank correction has no stored square matrix to compare with its adjoint.
     u = rng.normal(size=(30, 2))
     shifted = u + np.eye(30, 2)
     for right, status in ((u, OK), (shifted, VIOLATED)):
         update = stx.assume(stx.identity(30) + stx.dense(u) @ stx.dense(right.T), PD)
-        result = stx.results(stx.trace(stx.logm(update)))
+        result = stx.results(stx.trace(stx.linalg.logm(update)))
         assert int(result.status) == int(status)
     assert np.isnan(result.value)
 
 
 def test_trace_log_needs_the_promise():
     a = spd(np.random.default_rng(3), 4)
-    query = stx.trace(stx.logm(stx.dense(a)))
+    query = stx.trace(stx.linalg.logm(stx.dense(a)))
     assert trace_log not in stx.plan(query).rules_used
     np.testing.assert_allclose(stx.compute(query), np.trace(scipy.linalg.logm(a)), rtol=1e-12)
 
@@ -146,7 +146,7 @@ def test_trace_log_needs_the_promise():
 def test_trace_log_has_no_wrong_second_derivative():
     a = spd(np.random.default_rng(4), 3)
     with pytest.raises(stx.Unsupported, match="mixed variation"):
-        jax.hessian(lambda x: stx.compute(stx.trace(stx.logm(definite(x)))))(a)
+        jax.hessian(lambda x: stx.compute(stx.trace(stx.linalg.logm(definite(x)))))(a)
 
 
 # The logarithm of a Kronecker product.
@@ -176,7 +176,7 @@ def test_log_kronecker_matches_the_dense_logarithm(kind, complex_data):
         return jnp.sum(weights[: value.size].conj() * value.reshape(-1)).real
 
     def value(first, second):
-        log = stx.logm(stx.kron(definite(first), definite(second)))
+        log = stx.linalg.logm(stx.kron(definite(first), definite(second)))
         return seeded(stx.compute(queries[kind](log)))
 
     def reference(first, second):
@@ -196,7 +196,7 @@ def test_log_kronecker_distributes_over_three_factors():
     rng = np.random.default_rng(6)
     parts = [spd(rng, n) for n in (2, 3, 4)]
     x = rng.normal(size=24)
-    query = stx.logm(stx.kron(*map(definite, parts))) @ x
+    query = stx.linalg.logm(stx.kron(*map(definite, parts))) @ x
     plan = stx.plan(query, limits=stx.Limits(max_dense_entries=16))
     assert log_kronecker in plan.rules_used
     assert plan.relied_on == ()
@@ -212,7 +212,7 @@ def test_log_kronecker_refuses_a_factor_outside_the_definite_cone(name, columns)
     eigenbasis. Neither may answer."""
     rng = np.random.default_rng(0)
     entries, statuses = outside_the_cone(rng)[name]
-    operator = stx.logm(stx.kron(definite(spd(rng, 3)), definite(entries)))
+    operator = stx.linalg.logm(stx.kron(definite(spd(rng, 3)), definite(entries)))
     query = operator @ np.ones((12, columns))
     if columns == 1:
         assert log_kronecker in stx.plan(query).rules_used
@@ -225,12 +225,12 @@ def test_two_negative_definite_factors_do_not_distribute():
     rng = np.random.default_rng(7)
     a, b, x = -spd(rng, 3), -spd(rng, 2), rng.normal(size=6)
     product = stx.kron(stx.dense(a, stx.hermitian), stx.dense(b, stx.hermitian))
-    query = stx.logm(stx.assume(product, PD)) @ x
+    query = stx.linalg.logm(stx.assume(product, PD)) @ x
     plan = stx.plan(query)
     assert log_kronecker not in plan.rules_used
     expected = scipy.linalg.logm(np.kron(a, b)) @ x
     np.testing.assert_allclose(plan(query), expected, rtol=1e-12)
-    refused(stx.results(stx.logm(stx.kron(definite(a), definite(b))) @ x), VIOLATED)
+    refused(stx.results(stx.linalg.logm(stx.kron(definite(a), definite(b))) @ x), VIOLATED)
 
 
 @pytest.mark.parametrize("query", ["trace", "apply"])
@@ -243,7 +243,7 @@ def test_a_singular_block_inside_a_product_is_refused(nested, query):
         operator = stx.block_diag(definite(1e-20 * spd(rng, 2)), 2 * definite(bad))
         if nested:
             operator = stx.kron(definite(spd(rng, 2)), operator)
-        log = stx.logm(operator)
+        log = stx.linalg.logm(operator)
         ask = stx.trace(log) if query == "trace" else log @ np.ones(log.shape[0])
         results.append(stx.results(ask))
     good, bad = results
@@ -275,7 +275,7 @@ def test_a_singular_structured_factor_is_refused(structure, product):
         a = operator(shift)
         if product:
             a = stx.kron(a, stx.identity(2))
-        log = stx.logm(a)
+        log = stx.linalg.logm(a)
         result = stx.results(log @ np.arange(1.0, log.shape[0] + 1), limits=limits)
         if resolved:
             assert result.ok
@@ -288,7 +288,7 @@ def test_wide_product_spectra_stay_resolved():
     matrix to be, so the check is relative to each factor."""
     rng = np.random.default_rng(8)
     factor = with_spectrum(rng, [1e-9, 1, 2])
-    operator = stx.logm(stx.kron(definite(factor), definite(factor)))
+    operator = stx.linalg.logm(stx.kron(definite(factor), definite(factor)))
     result = stx.results(stx.quadratic_form(operator, np.eye(9)))
     log = scipy.linalg.logm(factor)
     expected = np.diag(np.kron(log, np.eye(3)) + np.kron(np.eye(3), log))

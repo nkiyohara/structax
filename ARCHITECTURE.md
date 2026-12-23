@@ -41,6 +41,34 @@ and `CyclicReduction` from `methods`. Extension code should use
 `structax.structures.sparse_direct` with `structax.families.sparse.direct`.
 The catalog is a leaf of the import graph and has no implementation submodules.
 
+## Freeze boundary
+
+Starting in v0.6.0, Structax commits to keeping the following numerical API
+compatible through v1.0.
+
+- The 85 names in `structax.__all__`, the `__all__` lists of the 19 public
+  namespaces and the signatures of public functions and constructors.
+- The integer codes, meanings and masking behavior of `Status`, including
+  per-column failure isolation.
+- The semantics of `stx.recover`. A single checked record can recover individual
+  columns. A composite carry accepts a batch lane only if every stored check in
+  that lane succeeds. The fallback must match the candidate's structure,
+  metadata, shapes, dtypes, backends and devices.
+- The `PyTreeDef` of an `OnlineGaussian` stays invariant for its lifetime after
+  initialization, including across updates.
+
+The planner may choose different plans. Cost estimates, the wording of
+`explain()`, the saved plan format and the internal leaf layout of
+`OnlineGaussian` may change between releases. Rebuild saved plans from their
+queries when upgrading. The experimental APIs in `stx.interop.lean` and
+`stx.api.experimental` and the `__all__` lists of extension modules such as
+`structax.operators`, `structax.queries` and `structax.functions` remain outside
+the freeze.
+
+See the [migration table](docs/guide/migration.md) for all 138 moves. The leaf
+catalogs in `structures.py`, `tensor_ops.py` and `linalg.py` re-export the
+original definitions. Keep dispatch registration available on direct imports.
+
 ## Search state
 
 A fusion proposal owns an independent expansion, including the equality graph,
@@ -223,7 +251,7 @@ be inferred. Keep arrays out of layout metadata.
   bits. It never takes the test alone as sufficient: the exact entries come
   from `Program.run` on the returned register through `IR.Agrees`, and the
   coefficient and RHS from the original inputs.
-* Preserve the 218 root exports and their order in `test_public_api.py` until
+* Preserve the 85 root exports and their order in `test_public_api.py` until
   a reviewed API change updates the contract. Every detector needs an allowed
   example and a mutation it rejects. Keep old failures distinct from features
   that do not exist yet.
@@ -429,8 +457,8 @@ def double(x):
 
 
 KERNELS = k.Kernels(double)
-library = k.Kernels.compose(stx.default_rules.kernels, KERNELS)
-rules = stx.default_rules.with_kernels(library)
+library = k.Kernels.compose(stx.api.default_rules.kernels, KERNELS)
+rules = stx.api.default_rules.with_kernels(library)
 binding = rules.bind(by_name("numpy"))
 with stx.use_backend("numpy"), binding.use():
     x = np.array([3.0])
@@ -516,8 +544,8 @@ selection explicit in every execution environment.
   belongs in `integrations/selected_diagonal.py`. Only the default assembly
   and explicit integration requests enable it.
 - Replace imports of the former internal registry and rule bundles with
-  `structax.default_library`, `structax.default_rules` or
-  `structax.default_codecs`. Rebuild executable plans made against an older
+  `structax.api.default_library`, `structax.api.default_rules` or
+  `structax.api.default_codecs`. Rebuild executable plans made against an older
   implementation. Only the chosen codecs authorize record constructors. Adding a class to a
   module or importing it cannot authorize checkpoint loading.
 
@@ -557,14 +585,14 @@ The development version uses a single representation for each extension contract
 ### Scope of the five examples
 
 `structax.api.experimental.library` adds the three experimental query and
-method examples. `log_pdet` has moved to the default library, and the old name
-still imports. The chain family is independent. These examples exercise
+method examples. `log_pdet` has moved to the default library, and is public
+as `stx.linalg.log_pdet`. The chain family is independent. These examples exercise
 interfaces for the five open feature issues.
 
 | Example | Verified contract | Remaining scope |
 |---|---|---|
-| #5 | `log_pdet(B, rank=r)` describes B Bᴴ and is now a root query with default rules. One thin SVD serves the pseudoinverse and the support projector too. The fixed-rank variation allows repeated positive singular values. `Gaussian.from_low_rank` uses it for densities, conditioning and divergences on an affine support. | Second derivatives, and distances between laws on different supports |
-| #16 | The lazy Hermitian projector selects every eigenvalue in [lo, hi), including complete multiplicities. Its rank is the dimension of the selected subspace. | `stx.spectral_projector` adds rank selection, gap checks and first derivatives. Second derivatives remain. |
+| #5 | `log_pdet(B, rank=r)` describes B Bᴴ and is available as `stx.linalg.log_pdet` with default rules. One thin SVD serves the pseudoinverse and the support projector too. The fixed-rank variation allows repeated positive singular values. `Gaussian.from_low_rank` uses it for densities, conditioning and divergences on an affine support. | Second derivatives, and distances between laws on different supports |
+| #16 | The lazy Hermitian projector selects every eigenvalue in [lo, hi), including complete multiplicities. Its rank is the dimension of the selected subspace. | `stx.linalg.spectral_projector` adds rank selection, gap checks and first derivatives. Second derivatives remain. |
 | #7 | Real dense SPD refinement retains one Cholesky factor. Corrections use at least the requested residual precision and preserve the query output dtype. | General solver policy and precision reports |
 | #12 | `exp_action` returns unweighted exp(t A)b for each time in input order. Compatible requests share one priced Lanczos basis and projected eigensystem. Each time has its own status. A nonzero time requires a resolved invariant subspace. | General approximation bounds, φ-functions and non-Hermitian actions |
 | #19 | A triangle supplies signed incidence data with an exact zero boundary composition and adjoint actions. | Weighted complexes, Hodge projectors and proofs |

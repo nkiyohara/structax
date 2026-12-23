@@ -242,7 +242,9 @@ def sparse_backend(request):
     return jnp.asarray, jax.random.key
 
 
-@pytest.mark.parametrize("method", [stx.CG(rtol=1e-10), stx.GMRES(rtol=1e-10)], ids=["CG", "GMRES"])
+@pytest.mark.parametrize(
+    "method", [stx.methods.CG(rtol=1e-10), stx.methods.GMRES(rtol=1e-10)], ids=["CG", "GMRES"]
+)
 def test_iterative_solves_without_forming(sparse_backend, method):
     array, _ = sparse_backend
     v, r, c, shape = square(array=array)
@@ -259,7 +261,7 @@ def test_least_squares_with_lsmr(sparse_backend):
         array(np.asarray(values)), array(np.asarray(rows)), array(np.asarray(cols)), (m, n)
     )
     y = array(np.random.default_rng(42).standard_normal(m))
-    query = stx.lstsq(A, y, method=stx.LSMR(rtol=1e-12, max_iterations=400))
+    query = stx.lstsq(A, y, method=stx.methods.LSMR(rtol=1e-12, max_iterations=400))
     x = stx.results(query, limits=stx.Limits(max_dense_entries=0))
     assert x.ok
     np.testing.assert_allclose(x.value, np.linalg.lstsq(reference, y, rcond=None)[0], atol=1e-8)
@@ -272,14 +274,15 @@ def test_estimators_without_forming(sparse_backend):
     key = make_key(3)
     matrix = dense(v, r, c, shape)
     logdet = stx.results(
-        stx.logdet(B, method=stx.SLQ(num_probes=64, num_steps=30), key=key),
+        stx.logdet(B, method=stx.methods.SLQ(num_probes=64, num_steps=30), key=key),
         limits=stx.Limits(max_dense_entries=0),
     )
     assert logdet.ok
     exact_logdet = np.linalg.slogdet(matrix)[1]
     assert abs(logdet.value - exact_logdet) < 4 * logdet.diagnostics.standard_error + 1e-8
     trace = stx.results(
-        stx.trace(B, method=stx.HutchPP(30), key=key), limits=stx.Limits(max_dense_entries=0)
+        stx.trace(B, method=stx.methods.HutchPP(30), key=key),
+        limits=stx.Limits(max_dense_entries=0),
     )
     assert trace.ok
     assert abs(trace.value - np.trace(matrix)) < 4 * trace.diagnostics.standard_error + 1e-8
@@ -289,7 +292,7 @@ def test_lanczos_finds_the_largest_eigenvalue(sparse_backend):
     array, make_key = sparse_backend
     v, r, c, shape = square(size=30, entries=60, array=array)
     B = stx.sparse(v, r, c, shape, stx.hermitian)
-    query = stx.eigvals(B, k=1, method=stx.Lanczos(rtol=1e-10), key=make_key(4))
+    query = stx.eigvals(B, k=1, method=stx.methods.Lanczos(rtol=1e-10), key=make_key(4))
     top = stx.results(query, limits=stx.Limits(max_dense_entries=0))
     assert top.ok
     largest = np.linalg.eigvalsh(dense(v, r, c, shape))[-1:]
@@ -391,7 +394,9 @@ def test_forming_a_failed_matrix_preserves_its_status(dtype):
     indices = jnp.array([2])
     with pytest.raises(RuntimeError, match="VIOLATED"):
         stx.to_dense(matrix(indices), limits=limits)
-    result = jax.jit(lambda r: stx.results(stx.dense_entries(matrix(r)), limits=limits))(indices)
+    result = jax.jit(lambda r: stx.results(stx.linalg.dense_entries(matrix(r)), limits=limits))(
+        indices
+    )
     assert result.status == stx.Status.VIOLATED
     assert result.value.shape == (2, 3)
     assert result.value.dtype == dtype

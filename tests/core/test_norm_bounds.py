@@ -56,7 +56,7 @@ def test_stored_lower_bounds_for_structured_dense_blocks(backend):
     for op in (
         stx.block_diag(d, d),
         stx.block([[d, None], [None, d]]),
-        stx.mapped_direct_sum(stx.dense, blocks),
+        stx.structures.mapped_direct_sum(stx.dense, blocks),
         block_banded((blocks,), (0,)),
         stx.kron(d, stx.identity(2)),
         stx.einsum("ij,kl->ik|jl", a, stx.identity(2)),
@@ -159,9 +159,9 @@ def _operators(scale, vector):
     factors = (vector * 1e30 * scale, vector * 1e10, vector * 1e-10)
     diagonal = tuple(map(stx.diag, factors))
     return (
-        stx.rowwise_kron(large[:, None], small[:, None]),
+        stx.tensor_ops.rowwise_kron(large[:, None], small[:, None]),
         cp_unfold((large[:, None], small[:, None]), row_modes=0),
-        stx.multi_dot(diagonal),
+        stx.structures.multi_dot(diagonal),
         stx.kron(*diagonal),
         TensorTrain(tuple(f.reshape(1, 1, 1, 1) for f in factors)),
         cauchy_like(vector * 1e-10, vector * 0, factors[0][:, None], factors[2][:, None]),
@@ -232,7 +232,7 @@ def test_inverse_coefficient_uses_original_frobenius_lower_bound(backend):
     np.testing.assert_allclose(checked.diagnostics.backward_error, expected, rtol=2e-6)
     assert np.isnan(stx.results(query, verify_residuals=False).diagnostics.backward_error)
 
-    iterative = stx.solve(op, rhs, method=stx.GMRES(rtol=0.1, preconditioner=None))
+    iterative = stx.solve(op, rhs, method=stx.methods.GMRES(rtol=0.1, preconditioner=None))
     plan = stx.plan(iterative, limits=stx.Limits(max_dense_entries=0))
     assert "norm_fallback" not in {rule.name for rule in plan.rules_used}
     result = plan.results(iterative)
@@ -248,7 +248,7 @@ def test_optional_norm_respects_total_work_budget():
         op = stx.inv(stx.dense(2 * eye)) + stx.dense(0.5 * eye)
         query = stx.solve(op, np.ones(3, np.float32))
         baseline = stx.plan(
-            query, rules=stx.default_rules.without("norm_fallback", "norm_by_actions")
+            query, rules=stx.api.default_rules.without("norm_fallback", "norm_by_actions")
         )
         budget = int(baseline._program.work.flops)
         assert int(stx.plan(query)._program.work.flops) > budget
@@ -271,7 +271,7 @@ def test_zero_row_preserves_other_norm_derivatives(lib):
     with stx.use_backend(lib):
         matrix = array(np.array([[0, 0], [0, 1]], np.float32))
         right = array(np.ones((2, 2), np.float32))
-        gradient = grad(lambda left: stx.rowwise_kron(left, right).norm_bound())(matrix)
+        gradient = grad(lambda left: stx.tensor_ops.rowwise_kron(left, right).norm_bound())(matrix)
         np.testing.assert_allclose(gradient, [[0, 0], [0, np.sqrt(2)]], rtol=2e-6)
 
 
@@ -280,7 +280,7 @@ def test_unrepresentable_complex_factor_norms_cancel(backend):
     small = backend.array(np.array([[1e-30]], dtype=np.complex64))
     expected = np.hypot(3e38, 3e38) * 1e-30
     operators = (
-        stx.rowwise_kron(large, small),
+        stx.tensor_ops.rowwise_kron(large, small),
         cp_unfold((small,), weights=large[0], row_modes=0),
         TensorTrain(tuple(f.reshape(1, 1, 1, 1) for f in (large, small))),
     )

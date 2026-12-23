@@ -188,7 +188,7 @@ def _solve_case(case, dtype):
         data, prepare = torch.stack((general, 2 * general.mT)), None
 
         def operator(x):
-            return stx.mapped_direct_sum(stx.dense, x)
+            return stx.structures.mapped_direct_sum(stx.dense, x)
 
         def dense(x):
             return torch.block_diag(*x.unbind())
@@ -318,13 +318,13 @@ def test_krylov_jvp(mode, dtype, method, monkeypatch):
     rtol = 16 * torch.finfo(a.real.dtype).eps
     if method == "cg":
         a, da = hermitian_part(a), hermitian_part(da)
-        options, kernel = stx.CG(rtol=rtol, max_iterations=30), "conjugate_gradient"
+        options, kernel = stx.methods.CG(rtol=rtol, max_iterations=30), "conjugate_gradient"
     elif method == "gmres":
-        options = stx.GMRES(rtol=rtol, max_iterations=30, restart=5, preconditioner=None)
+        options = stx.methods.GMRES(rtol=rtol, max_iterations=30, restart=5, preconditioner=None)
         kernel = "gmres"
     else:
         a, da = a[:, :3], da[:, :3]
-        options, kernel = stx.LSMR(rtol=rtol, max_iterations=30), "lsmr"
+        options, kernel = stx.methods.LSMR(rtol=rtol, max_iterations=30), "lsmr"
 
     def query(a, b):
         properties = (stx.positive_definite,) if method == "cg" else ()
@@ -452,7 +452,9 @@ def test_failure_masks_tangents(mode, dtype, failure, status):
         if failure == "repeated_eigenvalues":
             return stx.results(stx.eigvals(op))
         method = (
-            stx.GMRES(max_iterations=0, preconditioner=None) if failure == "no_iterations" else None
+            stx.methods.GMRES(max_iterations=0, preconditioner=None)
+            if failure == "no_iterations"
+            else None
         )
         return stx.results(stx.solve(op, b, method=method))
 
@@ -523,7 +525,7 @@ def test_forward_holds_the_hutchpp_sketch_basis(mode):
     a = _random((6, 6), torch.float64, 48)
 
     def run(a):
-        return stx.compute(stx.trace(stx.dense(a), method=stx.HutchPP(9), key=key))
+        return stx.compute(stx.trace(stx.dense(a), method=stx.methods.HutchPP(9), key=key))
 
     direction = torch.ones_like(a)
     value, tangent = _jvp(run, (a,), (direction,), mode)

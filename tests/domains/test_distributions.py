@@ -13,7 +13,7 @@ from support.arrays import assert_close, to_host_array
 from support.cases import representative_cases
 
 import structax as stx
-from structax import default_rules
+from structax.api import default_rules
 from structax.distributions import Gaussian, StudentT
 from structax.kernels import kernel_kind, streams
 from structax.queries import Apply, DiagonalEntries, LogDet
@@ -62,7 +62,7 @@ def test_gaussian_density_moments_and_batches(form):
         reference.logpdf(positions[0]),
     )
 
-    with stx.record_plans() as inspection:
+    with stx.api.record_plans() as inspection:
         density = distribution.log_prob.results(positions, event_axis=-1)
     np.testing.assert_allclose(density.unwrap(), reference.logpdf(positions))
     assert len(_factorizations(inspection)) == 1
@@ -84,7 +84,7 @@ def test_factor_is_immutable_and_reused_for_all_queries(form):
         if form == "covariance"
         else Gaussian.from_precision(operator, linear, limits=limits)
     )
-    with stx.record_plans() as initial:
+    with stx.api.record_plans() as initial:
         saved = distribution.factor()
     assert _factorizations(initial) == ["cholesky"]
     assert isinstance(saved.operator, stx.operators.Factored)
@@ -92,7 +92,7 @@ def test_factor_is_immutable_and_reused_for_all_queries(form):
     with pytest.raises(FrozenInstanceError):
         saved.limits = stx.Limits()
     key = jax.random.key(23)
-    with stx.record_plans() as reused:
+    with stx.api.record_plans() as reused:
         mean = saved.mean.results().unwrap()
         variance = saved.variance.results().unwrap()
         log_prob = saved.log_prob.results(linear).unwrap()
@@ -118,13 +118,13 @@ def test_structured_factor_reuse_under_a_zero_form_limit():
     inverse_scale = stx.kron(block, diagonal)
     limits = stx.Limits(max_dense_entries=0)
     student = StudentT.from_inverse_scale(5.0, inverse_scale, limits=limits)
-    with stx.record_plans() as initial:
+    with stx.api.record_plans() as initial:
         saved = student.factor()
     assert _factorizations(initial) == ["cholesky"]
 
     x = jnp.arange(6.0) / 4
     key = jax.random.key(5)
-    with stx.record_plans() as reused:
+    with stx.api.record_plans() as reused:
         variance = saved.variance.results().unwrap()
         value = saved.log_prob.results(x).unwrap()
         draws = saved.sample.results(key, num_samples=3).unwrap()
@@ -356,7 +356,7 @@ def test_gaussian_statuses_and_input_validation():
     distribution = Gaussian.from_precision(precision, limits=stx.Limits(max_dense_entries=0))
     np.testing.assert_array_equal(distribution.mean.results().unwrap(), np.zeros(3))
     fit = distribution.sample.results(
-        jax.random.key(1), method=stx.CG(rtol=1e-12, max_iterations=1)
+        jax.random.key(1), method=stx.methods.CG(rtol=1e-12, max_iterations=1)
     )
     assert fit.status == stx.Status.NOT_CONVERGED and np.isnan(fit.value).all()
 
@@ -602,13 +602,13 @@ def test_algebra_three_backends(backend, precision):
     assert_close(marginal.mean.results().unwrap(), MU[[2, 0]], rtol=2e-9, atol=2e-9)
     assert_close(marginal.variance.results().unwrap(), np.diag(K)[[2, 0]], rtol=2e-9, atol=2e-9)
     assert_close(
-        stx.compute(stx.dense_entries(g.cross_covariance(A)), errors="raise"),
+        stx.compute(stx.linalg.dense_entries(g.cross_covariance(A)), errors="raise"),
         H @ K,
         rtol=2e-9,
         atol=2e-9,
     )
     assert_close(
-        stx.compute(stx.dense_entries(g.cross_covariance(A, A)), errors="raise"),
+        stx.compute(stx.linalg.dense_entries(g.cross_covariance(A, A)), errors="raise"),
         H @ K @ H.T,
         rtol=2e-9,
         atol=2e-9,
@@ -896,9 +896,9 @@ def test_method_configuration_precision_and_statuses(backend):
         atol=2e-9,
     )
     methods = {
-        Apply: stx.CG(rtol=1e-10),
-        LogDet: stx.SLQ(16, num_steps=3),
-        DiagonalEntries: stx.XDiag(8),
+        Apply: stx.methods.CG(rtol=1e-10),
+        LogDet: stx.methods.SLQ(16, num_steps=3),
+        DiagonalEntries: stx.methods.XDiag(8),
     }
     model = Gaussian.from_covariance(
         stx.diag(a([1.0, 2.0, 3.0])), method=methods, verify_residuals=False
@@ -914,7 +914,7 @@ def test_method_configuration_precision_and_statuses(backend):
         assert_close(estimate.unwrap(), [1.0, 2.0, 3.0], rtol=2e-9, atol=2e-9)
         np.testing.assert_array_equal(to_host_array(estimate.diagnostics.standard_error), 0)
     cg = Gaussian.from_precision(
-        stx.diag(a([1.0, 2.0, 3.0])), a([1.0, 1.0, 1.0]), method=stx.CG(rtol=1e-10)
+        stx.diag(a([1.0, 2.0, 3.0])), a([1.0, 1.0, 1.0]), method=stx.methods.CG(rtol=1e-10)
     )
     assert_close(cg.mean.results().unwrap(), [1.0, 0.5, 1 / 3], rtol=2e-9, atol=2e-9)
     with pytest.raises(ValueError, match="exactly one"):
@@ -1001,7 +1001,7 @@ def test_factored_diagonal_zero_form_and_default_sample_reuse():
     dense = Gaussian.from_covariance(
         stx.dense(jnp.asarray(K)), limits=stx.Limits(max_dense_entries=0)
     ).factor()
-    with stx.record_plans() as report:
+    with stx.api.record_plans() as report:
         dense.sample.results(12).unwrap()
         dense.log_prob.results(jnp.ones(3)).unwrap()
     assert not report.duplicate_factorizations
@@ -1017,7 +1017,7 @@ def test_lanczos_sampling_and_whitening(backend, precision):
     g = build(
         operator,
         **kwargs,
-        method=stx.Lanczos(rtol=1e-9, max_iterations=3),
+        method=stx.methods.Lanczos(rtol=1e-9, max_iterations=3),
         limits=stx.Limits(max_dense_entries=0),
     )
     x = a(np.array([0.5, -0.8, 0.3]))
@@ -1038,7 +1038,7 @@ def test_lanczos_sampling_and_whitening(backend, precision):
     short = build(
         operator,
         **kwargs,
-        method=stx.Lanczos(rtol=1e-14, max_iterations=1),
+        method=stx.methods.Lanczos(rtol=1e-14, max_iterations=1),
         limits=stx.Limits(max_dense_entries=0),
     )
     failed = short.sample.results(73)
@@ -1075,7 +1075,7 @@ def test_masked_condition_jit_gradient_and_fixed_failure_status():
 
 
 def test_jit_method_mapping_and_single_estimator():
-    method = {Apply: stx.CG(rtol=1e-10), LogDet: stx.SLQ(8, num_steps=3)}
+    method = {Apply: stx.methods.CG(rtol=1e-10), LogDet: stx.methods.SLQ(8, num_steps=3)}
 
     @jax.jit
     def evaluate(diagonal):
@@ -1091,7 +1091,7 @@ def test_jit_method_mapping_and_single_estimator():
         atol=2e-9,
     )
     g = Gaussian.from_covariance(
-        stx.diag(jnp.array([1.0, 2.0, 3.0])), method=stx.SLQ(8, num_steps=3)
+        stx.diag(jnp.array([1.0, 2.0, 3.0])), method=stx.methods.SLQ(8, num_steps=3)
     )
     assert_close(
         g.log_prob.results(jnp.ones(3), key=jax.random.key(0)).unwrap(),
@@ -1209,9 +1209,9 @@ def test_large_scale_methods_without_formation():
     with stx.use_backend("numpy"):
         n = 100_000
         methods = {
-            Apply: stx.CG(rtol=1e-10),
-            LogDet: stx.SLQ(2, num_steps=2),
-            DiagonalEntries: stx.XDiag(4),
+            Apply: stx.methods.CG(rtol=1e-10),
+            LogDet: stx.methods.SLQ(2, num_steps=2),
+            DiagonalEntries: stx.methods.XDiag(4),
         }
         model = Gaussian.from_covariance(
             stx.diag(np.full(n, 2.0)), method=methods, limits=stx.Limits(max_dense_entries=0)
@@ -1684,7 +1684,7 @@ def test_dense_root_psd_tolerance_tracks_spectral_scale(backend):
     for scale in (1e-12, 1e12):
         for negative, expected in ((1e-8, stx.Status.OK), (1e-3, stx.Status.VIOLATED)):
             values = np.array([-negative, 1], dtype=np.float32) * scale
-            root = stx.sqrtm(stx.dense(array(np.diag(values)), stx.positive_semidefinite))
+            root = stx.linalg.sqrtm(stx.dense(array(np.diag(values)), stx.positive_semidefinite))
             answer = stx.results(stx.apply(root, array(np.ones(2, dtype=np.float32))))
             assert answer.status == expected
             if expected == stx.Status.OK:
@@ -1705,7 +1705,8 @@ def test_gaussian_normalizes_integer_result_mean(code):
 
 
 @pytest.mark.parametrize(
-    "method", [None, pytest.param(stx.CG(rtol=1e-12, max_iterations=16), marks=pytest.mark.slow)]
+    "method",
+    [None, pytest.param(stx.methods.CG(rtol=1e-12, max_iterations=16), marks=pytest.mark.slow)],
 )
 def test_perturb_and_map_uses_the_same_key_and_original_precision(method):
     d = jnp.arange(2.0, 10.0)
@@ -1714,7 +1715,9 @@ def test_perturb_and_map_uses_the_same_key_and_original_precision(method):
     matrix = np.diag(d) + np.asarray(u @ u.T)
     key = jax.random.key(5)
     query = stx.sample(stx.inv(p), key, num_samples=3, method=method)
-    selected = stx.default_rules.without("sqrt_factor_inverse", "sample_inverse_whitened_update")
+    selected = stx.api.default_rules.without(
+        "sqrt_factor_inverse", "sample_inverse_whitened_update"
+    )
     plan = stx.plan(query, rules=selected, limits=stx.Limits(max_dense_entries=2))
     assert "sample_precision" in plan.explain(brief=True)
     assert all(tuple(ins.outputs[0].shape) != p.shape for ins in plan._program.body if ins.outputs)
@@ -1730,8 +1733,8 @@ def test_perturb_and_map_propagates_a_failed_precision_solve():
     query = stx.sample(
         stx.inv(p),
         jax.random.key(1),
-        method=stx.CG(rtol=1e-12, max_iterations=1),
+        method=stx.methods.CG(rtol=1e-12, max_iterations=1),
     )
-    result = stx.results(query, rules=stx.default_rules, limits=stx.Limits(max_dense_entries=0))
+    result = stx.results(query, rules=stx.api.default_rules, limits=stx.Limits(max_dense_entries=0))
     assert result.status == stx.Status.NOT_CONVERGED
     assert np.isnan(result.value).all()

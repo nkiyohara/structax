@@ -157,7 +157,7 @@ def multiplied(a: Sum, *, choice: LowRankChoice):
 
 
 def _rules(solves, determinants):
-    kept = stx.default_rules.without(woodbury.name, logdet_factored_update.name)
+    kept = stx.api.default_rules.without(woodbury.name, logdet_factored_update.name)
     return kept.extend(
         *(replace(woodbury, name=f.__name__, body=f) for f in solves),
         *(replace(logdet_factored_update, name=f.__name__, body=f) for f in determinants),
@@ -228,10 +228,10 @@ def _enumerate(queries, limits):
     layout, _ = separate_inputs(queries)
     backend = by_name("numpy")
     programs = {}
-    with stx.default_rules.bind(backend).use():
+    with stx.api.default_rules.bind(backend).use():
         graph = search(
             layout,
-            stx.default_rules,
+            stx.api.default_rules,
             limits,
             verify_residuals=True,
             default_dtype=backend.default_dtype,
@@ -516,7 +516,7 @@ def test_disabled_verifier_issues_nothing(monkeypatch, tmp_path, never_executed)
     with pytest.raises(TypeError, match="must return evidence"):
         verification.select_verified(
             layout,
-            stx.default_rules,
+            stx.api.default_rules,
             LIMIT,
             stx.plan(queries, limits=LIMIT).objective,
             lambda assembled, remaining: None,

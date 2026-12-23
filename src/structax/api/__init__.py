@@ -3,7 +3,7 @@
 Most programs need only `stx.compute` and `stx.results`. Reach for this namespace to
 keep a `Plan` and run it on new arrays, to `compile` it once for a fixed backend, to
 price plans with a `CostModel`, or to find repeated factorizations with
-`stx.record_plans`. `Plan.diagram()` and `ComputeFunction.diagram()` draw a plan.
+`stx.api.record_plans`. `Plan.diagram()` and `ComputeFunction.diagram()` draw a plan.
 """
 
 from ..backends import register_kinds as _register_kinds
@@ -11,10 +11,11 @@ from ..ir import Diagram
 from ..kernels.cost import Cost
 from ..limits import CostModel, HardwareProfile
 from ..planner.structure import Batch
+from ..queries import Query
 from ..result import worst_status
-from ..rules.library import Library as Library
-from ..rules.library import Provider as Provider
-from ..structure_suggestion import StructureSuggestion
+from ..rules import Library as Library
+from ..rules import Provider as Provider
+from ..structure_suggestion import StructureSuggestion, suggest_structure
 from ._types import QueryTree, ResultTree
 from .calibrate import calibrate_hardware as calibrate_hardware
 from .defaults import default_codecs as default_codecs
@@ -42,6 +43,13 @@ from .recording import (
 from .recording import record_plans as record_plans
 
 __all__ = [
+    "Query",
+    "record_plans",
+    "suggest_structure",
+    "calibrate_hardware",
+    "default_rules",
+    "default_library",
+    "default_codecs",
     "Plan",
     "Diagram",
     "ComputeFunction",

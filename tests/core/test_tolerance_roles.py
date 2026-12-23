@@ -34,7 +34,7 @@ def test_direct_residual_budget_is_inclusive_per_column(least_squares):
     rhs[0] = np.ldexp([974.0, 975.0, 976.0], -24)
     with stx.use_backend("numpy"):
         if least_squares:
-            query = stx.lstsq(stx.dense(np.diag(diagonal), stx.full_column_rank), rhs)
+            query = stx.lstsq(stx.dense(np.diag(diagonal), stx.properties.full_column_rank), rhs)
         else:
             query = stx.solve(stx.diag(diagonal), rhs)
         result = stx.results(query, limits=stx.Limits(working_dtype="float32"))
@@ -93,9 +93,11 @@ def test_singular_rank_and_spacing_can_be_tuned_independently(monkeypatch):
 
 
 def test_iteration_honours_explicit_zero_and_working_precision():
-    assert methods.iteration_tolerance(stx.CG(rtol=0), np.float32) == 0
-    assert methods.iteration_tolerance(stx.CG(), np.float32) == 100 * np.finfo(np.float32).eps
-    assert methods.iteration_tolerance(stx.CG(), np.float64) == 1e-8
+    assert methods.iteration_tolerance(stx.methods.CG(rtol=0), np.float32) == 0
+    assert (
+        methods.iteration_tolerance(stx.methods.CG(), np.float32) == 100 * np.finfo(np.float32).eps
+    )
+    assert methods.iteration_tolerance(stx.methods.CG(), np.float64) == 1e-8
 
 
 def test_polar_rank_and_mask_use_the_pivot_floor(monkeypatch):
@@ -105,7 +107,7 @@ def test_polar_rank_and_mask_use_the_pivot_floor(monkeypatch):
     monkeypatch.setattr(checks, "pivot_tolerance", lambda n, dtype: 0.125)
     values = np.array([1.0, 0.1875])
     with stx.use_backend("numpy"):
-        polar = stx.polar(stx.diag(values), rank=1)
+        polar = stx.linalg.polar(stx.diag(values), rank=1)
         result = stx.results(polar @ np.ones(2))
         assert result.status == Status.VIOLATED
         # Inspect the mask before the failing rank promise hides it.
@@ -123,7 +125,7 @@ def test_midpoint_switch_is_independent_of_spectral_separation(monkeypatch, sing
 
     from structax.functions.matrix_functions.derivatives import _divided_difference
 
-    cubic = stx.matrix_function("cubic", lambda x: x * x * x, derivative=lambda x: 3 * x * x)
+    cubic = stx.linalg.matrix_function("cubic", lambda x: x * x * x, derivative=lambda x: 3 * x * x)
     monkeypatch.setattr(checks, "gap_tolerance", lambda n, dtype: 0.0)
     monkeypatch.setattr(checks, "midpoint_tolerance", lambda dtype, **kwargs: 0.125)
     # A cubic distinguishes the midpoint slope from the secant at the boundary.
@@ -131,7 +133,9 @@ def test_midpoint_switch_is_independent_of_spectral_separation(monkeypatch, sing
     if singular:
 
         def action(x):
-            return stx.compute(stx.singular_value_function(stx.dense(x), cubic) @ jnp.ones(2))
+            return stx.compute(
+                stx.linalg.singular_value_function(stx.dense(x), cubic) @ jnp.ones(2)
+            )
 
         direction = jnp.array([[0.0, 1.0], [1.0, 0.0]])
         _, slope = jax.jvp(action, (jnp.diag(nodes),), (direction,))
@@ -159,5 +163,5 @@ def test_polar_needs_both_resolved_retained_values_and_a_gap(monkeypatch, values
     monkeypatch.setattr(checks, "pivot_tolerance", lambda n, dtype: pivot)
     monkeypatch.setattr(checks, "gap_tolerance", lambda n, dtype: gap)
     with stx.use_backend("numpy"):
-        polar = stx.polar(stx.diag(np.array(values)), rank=rank)
+        polar = stx.linalg.polar(stx.diag(np.array(values)), rank=rank)
         assert stx.results(polar @ np.ones(len(values))).status == Status.UNRESOLVED

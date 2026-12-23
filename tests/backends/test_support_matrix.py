@@ -157,7 +157,7 @@ def test_failed_solves_mask_every_rhs(cpu_backend, dtype, case, expected):
         operator = stx.triangular(cpu_backend.array(matrix, dtype))
     else:
         operator = stx.dense(cpu_backend.array(_band_matrix(d, lower, upper), dtype))
-        method = stx.GMRES(max_iterations=0, preconditioner=None)
+        method = stx.methods.GMRES(max_iterations=0, preconditioner=None)
     rhs = _rhs(dtype, len(d))
     query = stx.solve(
         operator, cpu_backend.array(np.column_stack((rhs, 2 * rhs)), dtype), method=method

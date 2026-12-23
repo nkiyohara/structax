@@ -94,7 +94,7 @@ def test_exponential_queries(backend, axes):
         (stx.solve(exponential, backend.array(rhs)), np.linalg.solve(matrix, rhs)),
         (stx.diagonal(exponential), np.diag(matrix)),
         (stx.trace(exponential), np.trace(matrix)),
-        (stx.dense_entries(exponential), matrix),
+        (stx.linalg.dense_entries(exponential), matrix),
     ):
         limit = matrix.size if isinstance(query, DenseEntries) else 4
         inverse = isinstance(query.operator, Inverse)
@@ -116,7 +116,7 @@ def test_global_cutoff(backend, structure):
         op, matrix = stx.block_diag(*operators), block_diag(*arrays)
     else:
         op, matrix = (
-            stx.mapped_direct_sum(stx.dense, backend.array(np.stack(arrays))),
+            stx.structures.mapped_direct_sum(stx.dense, backend.array(np.stack(arrays))),
             block_diag(*arrays),
         )
     rhs = np.arange(matrix.shape[0] * 2, dtype=float).reshape(-1, 2)
@@ -351,7 +351,7 @@ def test_global_cutoff_rotated_complex(backend, structure, wide):
         op = stx.block_diag(*(stx.dense(backend.array(a)) for a in arrays))
         matrix = block_diag(*arrays)
     else:
-        op = stx.mapped_direct_sum(stx.dense, backend.array(np.stack(arrays)))
+        op = stx.structures.mapped_direct_sum(stx.dense, backend.array(np.stack(arrays)))
         matrix = block_diag(*arrays)
     cutoff = 0.02
     rhs = np.arange(matrix.shape[0] * 2).reshape(-1, 2) * (1 + 0.3j)

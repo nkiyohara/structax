@@ -246,7 +246,7 @@ def test_noisy_conditioning_keeps_the_support(backend, shape, rank, complex_, no
     expected = mean[:, None] + gain @ (y - (h @ mean)[:, None])
     assert posterior.rank == rank and (to_host_array(posterior.status) == Status.OK).all()
     assert_close(posterior.mean(), expected, rtol=0, atol=1e-10)
-    spread = stx.compute(stx.dense_entries(posterior.covariance), errors="raise")
+    spread = stx.compute(stx.linalg.dense_entries(posterior.covariance), errors="raise")
     assert_close(spread, covariance - gain @ h @ covariance, rtol=0, atol=1e-10)
     # The posterior is again a law on the prior support.
     assert_close(law.log_prob.results(posterior.mean()).ok, [True, True], rtol=0, atol=0)

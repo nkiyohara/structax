@@ -12,7 +12,7 @@ from structax.ir import Region
 from structax.ir.trace import variation
 
 LIMITS = stx.Limits(max_dense_entries=0)
-TAYLOR = stx.TaylorExp(max_terms=36, num_substeps=2, rtol=2e-15)
+TAYLOR = stx.methods.TaylorExp(max_terms=36, num_substeps=2, rtol=2e-15)
 
 
 def _phi_matrices(a, order):
@@ -51,7 +51,7 @@ def _phi_data(order, complex_):
 
 
 def _phi(a, sides):
-    return stx.compute(stx.phi_action(stx.dense(a), *sides, method=TAYLOR), limits=LIMITS)
+    return stx.compute(stx.linalg.phi_action(stx.dense(a), *sides, method=TAYLOR), limits=LIMITS)
 
 
 @pytest.mark.parametrize("order", range(4))
@@ -124,11 +124,11 @@ def test_phi_torch_autograd(order, complex_):
 
 FUNCTIONS = [
     ("exp", stx.expm, sla.expm),
-    ("sqrt", stx.sqrtm, sla.sqrtm),
-    ("inv_sqrtm", stx.inv_sqrtm, lambda a: np.linalg.inv(sla.sqrtm(a))),
-    ("log", stx.logm, sla.logm),
-    ("cos", stx.cosm, sla.cosm),
-    ("sin", stx.sinm, sla.sinm),
+    ("sqrt", stx.linalg.sqrtm, sla.sqrtm),
+    ("inv_sqrtm", stx.linalg.inv_sqrtm, lambda a: np.linalg.inv(sla.sqrtm(a))),
+    ("log", stx.linalg.logm, sla.logm),
+    ("cos", stx.linalg.cosm, sla.cosm),
+    ("sin", stx.linalg.sinm, sla.sinm),
 ]
 
 
@@ -149,7 +149,7 @@ def _lanczos(function, a, b, steps=4):
     query = stx.apply(
         function(stx.dense(a, stx.positive_definite)),
         b,
-        method=stx.LanczosFunction(num_steps=steps, rtol=2e-14),
+        method=stx.methods.LanczosFunction(num_steps=steps, rtol=2e-14),
     )
     return stx.compute(query, limits=LIMITS)
 
@@ -245,7 +245,7 @@ def test_sparse_graph_heat_action_derivative_and_no_varied_factorization():
 
     def query(t):
         op = stx.assume(stx.sparse(entries, rows, cols, (n, n)), stx.hermitian)
-        return stx.apply(stx.expm(-t * op), b, method=stx.LanczosFunction(num_steps=n))
+        return stx.apply(stx.expm(-t * op), b, method=stx.methods.LanczosFunction(num_steps=n))
 
     def f(t):
         return stx.compute(query(t), limits=LIMITS)
@@ -273,7 +273,7 @@ def test_phi_matrix_free_nested_operator_and_empty_inputs():
 
     def query(w):
         a = stx.diag(w) - stx.dense(left) @ stx.dense(left).H
-        return stx.phi_action(a, b, b / 3, method=TAYLOR)
+        return stx.linalg.phi_action(a, b, b / 3, method=TAYLOR)
 
     plan = stx.plan(query(diagonal), limits=LIMITS)
     result = jax.jit(
@@ -320,7 +320,7 @@ def test_lanczos_truncated_held_projection_finite_difference(complex_):
         query = stx.apply(
             stx.expm(stx.dense(x, stx.hermitian)),
             rhs,
-            method=stx.LanczosFunction(num_steps=2, rtol=1.0),
+            method=stx.methods.LanczosFunction(num_steps=2, rtol=1.0),
         )
         return stx.compute(query, limits=LIMITS)
 
@@ -363,7 +363,7 @@ def test_phi_zero_rhs_still_has_nonzero_rhs_derivative():
 
 @pytest.mark.parametrize(
     "function,reference",
-    [(stx.sqrtm, sla.sqrtm), (stx.inv_sqrtm, lambda x: np.linalg.inv(sla.sqrtm(x)))],
+    [(stx.linalg.sqrtm, sla.sqrtm), (stx.linalg.inv_sqrtm, lambda x: np.linalg.inv(sla.sqrtm(x)))],
 )
 def test_sparse_shifted_laplacian_root_derivatives(function, reference):
     n = 5
@@ -377,7 +377,8 @@ def test_sparse_shifted_laplacian_root_derivatives(function, reference):
     def f(entries):
         op = stx.assume(stx.sparse(entries, rows, cols, (n, n)), stx.positive_definite)
         return stx.compute(
-            stx.apply(function(op), b, method=stx.LanczosFunction(num_steps=n)), limits=LIMITS
+            stx.apply(function(op), b, method=stx.methods.LanczosFunction(num_steps=n)),
+            limits=LIMITS,
         )
 
     block = reference(np.block([[a, e], [np.zeros_like(a), a]]))

@@ -298,9 +298,9 @@ def test_matrix_free_inner_gmres(backend, kind):
     j = stx.linear(action, (8, 8), diagonal.dtype, inputs=(array(diagonal),))
     a = _small(2)
     coefficient = _coefficient(stx.dense(array(a)), j, kind, False)
-    method = stx.GMRES(rtol=1e-12, max_iterations=16, restart=16, preconditioner=None)
+    method = stx.methods.GMRES(rtol=1e-12, max_iterations=16, restart=16, preconditioner=None)
     q = stx.solve(coefficient, array(np.ones(16)), method=method)
-    plan = stx.plan(q, limits=stx.Limits(max_dense_entries=0), rules=stx.default_rules)
+    plan = stx.plan(q, limits=stx.Limits(max_dense_entries=0), rules=stx.api.default_rules)
     assert "solve_one_sided_schur" in plan.explain()
     answer = plan.results(q)
     assert answer.status == stx.Status.OK

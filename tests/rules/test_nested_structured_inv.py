@@ -259,7 +259,7 @@ def test_joint_factorization(kind, determinant, nested):
     action = a @ stx.inv(b) @ rhs if nested else stx.solve(b, rhs)
     queries = action, getattr(stx, determinant)(b)
     plan = stx.plan(queries, limits=LIMITS)
-    with stx.record_plans() as report:
+    with stx.api.record_plans() as report:
         results = plan.results(queries)
     assert report.duplicate_factorizations == ()
     assert all(np.all(result.ok) for result in results)
@@ -318,7 +318,7 @@ def test_mixed_sum_inverse_and_joint_derivatives(base):
 
     t = jnp.array(0.2)
     plan = stx.plan(query(t), limits=LIMITS)
-    with stx.record_plans() as report:
+    with stx.api.record_plans() as report:
         results = plan.results(query(t))
     assert all(np.all(result.ok) for result in results)
     assert report.duplicate_factorizations == ()

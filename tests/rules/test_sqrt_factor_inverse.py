@@ -52,7 +52,7 @@ def test_the_sample_is_the_adjoint_solve_with_the_cholesky_factor():
 def test_explain_distinguishes_the_inverse_root_from_its_triangular_coefficient():
     solve, sample = queries(p)
     roots = (solve, sample, stx.logdet(sample.operator))
-    rules = stx.default_rules.without("logdet_inverse")
+    rules = stx.api.default_rules.without("logdet_inverse")
     tree = stx.explain(roots, rules=rules).split("\n\nRules")[0]
     assert "logabsdet_inverse  (the square-root factor of inv(K))" in tree
     assert "logabsdet_leaf  (the square-root factor of K, adjoint)" in tree

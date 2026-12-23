@@ -238,7 +238,7 @@ def selection(
     Examples:
         >>> T = stx.toeplitz(np.array([2.0, 1.0, 0.5, 0.25]))
         >>> R = stx.selection(slice(None, None, 2), 4)
-        >>> print(stx.compute(stx.dense_entries(R @ T @ R.H)))
+        >>> print(stx.compute(stx.linalg.dense_entries(R @ T @ R.H)))
         [[2.  0.5]
          [0.5 2. ]]
     """
@@ -776,7 +776,9 @@ def mapped_direct_sum(function: OperatorFactory[Operator], *arrays: Array) -> Op
         Two 2 × 2 blocks from a stack of shape ``(2, 2, 2)``:
 
         >>> blocks = np.array([4.0 * np.eye(2), 16.0 * np.eye(2)])
-        >>> M = stx.mapped_direct_sum(lambda b: stx.dense(b, stx.positive_definite), blocks)
+        >>> M = stx.structures.mapped_direct_sum(
+        ...     lambda b: stx.dense(b, stx.positive_definite), blocks
+        ... )
         >>> print(M.shape, stx.compute(stx.solve(M, np.ones(4))))
         (4, 4) [0.25   0.25   0.0625 0.0625]
     """
@@ -1048,7 +1050,7 @@ def symplectic_form(m: int, *, dtype: DType = None) -> Operator:
     """The canonical symplectic form J = [[0, I], [−I, 0]] of order 2m.
 
     J maps (q, p) to (p, −q). It is real, orthogonal and skew-symmetric, with
-    J² = −I. A matrix S is symplectic when Sᵀ J S = J; see `stx.symplectic`.
+    J² = −I. A matrix S is symplectic when Sᵀ J S = J; see `stx.properties.symplectic`.
 
     Args:
         m: The static half-order.

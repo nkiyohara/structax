@@ -41,8 +41,8 @@ def test_joint_covariance(promised):
     if promised:
         m = stx.assume(m, PD)
     else:
-        assert stx.hermitian in infer(m, stx.default_rules)
-        assert PD not in infer(m, stx.default_rules)
+        assert stx.hermitian in infer(m, stx.api.default_rules)
+        assert PD not in infer(m, stx.api.default_rules)
     full = np.block([[h, c.T], [c, d]])
     value, rules = _run(stx.logdet(m))
     assert {"eliminate_block", "logdet_congruent"} <= rules
@@ -64,13 +64,13 @@ def test_joint_covariance(promised):
 def test_kkt(complex_data, regularized):
     h, c, d = _blocks(complex_data)
     c, d = c[:1], d[:1, :1]
-    lower = stx.dense(c, stx.full_row_rank)
+    lower = stx.dense(c, stx.properties.full_row_rank)
     upper = lower.H if complex_data else lower.T
     last = -stx.dense(d, PD) if regularized else None
     m = stx.block([[stx.dense(h, PD), upper], [lower, last]])
-    assert stx.hermitian in infer(m, stx.default_rules)
+    assert stx.hermitian in infer(m, stx.api.default_rules)
     full = np.block([[h, c.conj().T], [c, -d if regularized else d * 0]])
-    counts, rules = _run(stx.inertia(m))
+    counts, rules = _run(stx.linalg.inertia(m))
     np.testing.assert_array_equal(counts, [4, 1, 0])
     assert {"inertia_congruence", "inertia_scale"} <= rules
     assert not {"lu", "eigh"} & rules
@@ -90,7 +90,7 @@ def test_block_requires_adjoint_pairs():
     lower = stx.dense(c)
     for upper in (lower.T, stx.dense(c.conj().T)):
         m = stx.block([[stx.dense(h, PD), upper], [lower, stx.dense(d, PD)]])
-        assert stx.hermitian not in infer(m, stx.default_rules)
+        assert stx.hermitian not in infer(m, stx.api.default_rules)
 
 
 def test_partition_preserves_original_coordinates():
@@ -109,16 +109,16 @@ def test_partition_preserves_original_coordinates():
 @pytest.mark.parametrize("case", ["gram", "congruence", "inverse", "hadamard"])
 def test_strict_positivity(case):
     h, c, d = _blocks()
-    a = stx.dense(c, stx.full_row_rank)
-    x = stx.dense(c.T, stx.full_column_rank)
+    a = stx.dense(c, stx.properties.full_row_rank)
+    x = stx.dense(c.T, stx.properties.full_column_rank)
     base = stx.dense(h, PD)
     op, expected = {
         "gram": (x.T @ x, c @ c.T),
         "congruence": (a @ base @ a.T, c @ h @ c.T),
         "inverse": (a @ stx.inv(base) @ a.T, c @ np.linalg.inv(h) @ c.T),
-        "hadamard": (stx.multiply(stx.dense(d, PD), stx.dense(d + 1, PD)), d * (d + 1)),
+        "hadamard": (stx.tensor_ops.multiply(stx.dense(d, PD), stx.dense(d + 1, PD)), d * (d + 1)),
     }[case]
-    assert PD in infer(op, stx.default_rules)
+    assert PD in infer(op, stx.api.default_rules)
     rhs = np.ones(2)
     for query, reference in (
         (stx.solve(op, rhs), np.linalg.solve(expected, rhs)),
@@ -135,16 +135,18 @@ def test_missing_promises():
     for op in (
         a @ a.T,
         a @ stx.dense(h, PD) @ a.T,
-        stx.dense(c, stx.full_row_rank) @ stx.dense(h) @ stx.dense(c, stx.full_row_rank).T,
-        stx.multiply(stx.dense(d), stx.dense(d, PD)),
+        stx.dense(c, stx.properties.full_row_rank)
+        @ stx.dense(h)
+        @ stx.dense(c, stx.properties.full_row_rank).T,
+        stx.tensor_ops.multiply(stx.dense(d), stx.dense(d, PD)),
     ):
-        assert PD not in infer(op, stx.default_rules)
+        assert PD not in infer(op, stx.api.default_rules)
 
 
 def test_false_promises_fail():
-    x = stx.dense(np.array([[1.0, 0.0], [0.0, 0.0], [1.0, 0.0]]), stx.full_column_rank)
+    x = stx.dense(np.array([[1.0, 0.0], [0.0, 0.0], [1.0, 0.0]]), stx.properties.full_column_rank)
     bad = stx.dense(np.diag([1.0, -1.0]), PD)
-    for op in (x.T @ x, stx.multiply(bad, stx.dense(np.eye(2), PD))):
+    for op in (x.T @ x, stx.tensor_ops.multiply(bad, stx.dense(np.eye(2), PD))):
         for query in (stx.solve(op, np.ones(2)), stx.logdet(op)):
             result = stx.plan(query, limits=LIMITS).results(query)
             assert not result.ok
@@ -198,7 +200,7 @@ def test_mismatched_cross_blocks(promise):
         upper = lower.T * 2
     m = stx.assume(stx.block([[first, stx.dense(upper)], [stx.dense(lower), last]]), promise)
     limits = stx.Limits(max_dense_entries=first.shape[0] ** 2, max_column_loops=0)
-    for query in (stx.diagonal(stx.inv(m)), stx.inertia(m)):
+    for query in (stx.diagonal(stx.inv(m)), stx.linalg.inertia(m)):
         plan = stx.plan(query, limits=limits)
         result = plan.results(query)
         assert result.status == stx.Status.VIOLATED, plan.explain()
@@ -208,7 +210,7 @@ def test_mismatched_cross_blocks(promise):
 def test_nonhermitian_schur_product():
     a = stx.dense(np.array([[3.0, 1j], [1j, 2.0]]), PD)
     c = stx.dense(np.array([[3.0, 1.0], [1.0, 2.0]]), PD)
-    query = stx.logdet(stx.multiply(a, c))
+    query = stx.logdet(stx.tensor_ops.multiply(a, c))
     result = stx.plan(query).results(query)
     assert result.status == stx.Status.VIOLATED
     assert np.isnan(result.value)
@@ -219,14 +221,14 @@ def test_nonhermitian_schur_product():
 def test_congruence_off_diagonal_cancellation(backend, dtype):
     a = np.array([[1, 1, 0], [1, -2, 0]], dtype=dtype)
     h = np.array([[2.1, 0.1, 0], [0.1, 1, 0], [0, 0, 1]], dtype=dtype)
-    basis = stx.dense(backend.array(a), stx.full_row_rank)
+    basis = stx.dense(backend.array(a), stx.properties.full_row_rank)
     matrix = basis @ stx.dense(backend.array(h), PD) @ basis.T
     expected = a @ h @ a.T
     rhs = np.array([1, -2], dtype=dtype)
     for query, reference in (
         (stx.logdet(matrix), np.linalg.slogdet(expected)[1]),
         (stx.solve(matrix, backend.array(rhs)), np.linalg.solve(expected, rhs)),
-        (stx.inertia(matrix), [2, 0, 0]),
+        (stx.linalg.inertia(matrix), [2, 0, 0]),
     ):
         value, _ = _run(query)
         np.testing.assert_allclose(value, reference, rtol=16 * np.finfo(dtype).eps)
@@ -234,7 +236,7 @@ def test_congruence_off_diagonal_cancellation(backend, dtype):
 
 @pytest.mark.parametrize("backend", ["numpy", "jax"], indirect=True)
 def test_rectangular_congruence_symmetry(backend):
-    a = stx.dense(backend.array(np.eye(2, 3)), stx.full_row_rank)
+    a = stx.dense(backend.array(np.eye(2, 3)), stx.properties.full_row_rank)
     h = stx.dense(backend.array([[3.0, 1j, 0.0], [1j, 2.0, 0.0], [0.0, 0.0, 1.0]]), PD)
     query = stx.logdet(a @ h @ a.T)
     assert stx.plan(query).results(query).status == stx.Status.VIOLATED
@@ -247,7 +249,7 @@ def test_scaled_schur_product(backend, valid):
     lower = -1j if valid else 1j
     a = stx.dense(backend.array([[3 * t, 1j], [lower, 2 / t]]), PD)
     c = stx.dense(backend.array([[3.0, 1.0], [1.0, 2.0]]), PD)
-    query = stx.logdet(stx.multiply(a, c))
+    query = stx.logdet(stx.tensor_ops.multiply(a, c))
     result = stx.plan(query).results(query)
     if valid:
         assert result.ok
@@ -262,7 +264,7 @@ def test_scaled_schur_product(backend, valid):
 def test_nonhermitian_schur_inertia(backend, cross, cap):
     a = stx.dense(backend.array([[3.0, cross], [-np.conj(cross), 2.0]]), PD)
     c = stx.dense(backend.array([[3.0, 1.0], [1.0, 2.0]]), PD)
-    query = stx.inertia(stx.multiply(a, c))
+    query = stx.linalg.inertia(stx.tensor_ops.multiply(a, c))
     plan = stx.plan(query, limits=stx.Limits(max_dense_entries=cap))
     assert plan.results(query).status == stx.Status.VIOLATED, plan.explain()
 
@@ -275,13 +277,13 @@ def test_shifted_sparse_laplacian_inertia(backend):
     matrix = stx.sparsity.static_sparse(
         backend.array(shifted[row, col]), row, col, shifted.shape, stx.hermitian
     )
-    counts, rules = _run(stx.inertia(matrix), stx.Limits(max_dense_entries=0))
+    counts, rules = _run(stx.linalg.inertia(matrix), stx.Limits(max_dense_entries=0))
     assert "sparse_ldlt" in rules and "sparse_ldlt_sqrt_factor" not in rules
     np.testing.assert_array_equal(counts, [5, 1, 0])
 
 
 def test_roundoff_pivot_in_singular_gram():
-    x = stx.dense(np.array([[1.0, 1.0], [1.0, 1.0], [0.0, 0.0]]), stx.full_column_rank)
+    x = stx.dense(np.array([[1.0, 1.0], [1.0, 1.0], [0.0, 0.0]]), stx.properties.full_column_rank)
     query = stx.solve(x.T @ x, np.ones(2))
     result = stx.plan(query).results(query)
     assert result.status in (stx.Status.UNRESOLVED, stx.Status.VIOLATED)

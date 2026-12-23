@@ -68,7 +68,7 @@ def test_hodlr_positive_weighted_sum(backend, shift, orientation):
         diagonal = np.linspace(0.1, 0.4, len(matrix))
         op += stx.diag(backend.array(diagonal), stx.positive_definite)
         matrix += np.diag(diagonal)
-    assert stx.positive_definite in infer(op, stx.default_rules)
+    assert stx.positive_definite in infer(op, stx.api.default_rules)
     rhs = np.ones((len(matrix), 2), dtype=complex)
     q = queries(op, backend.array(rhs))
     plan = stx.plan(q, limits=LIMITS)
@@ -174,7 +174,7 @@ def test_toeplitz_hadamard_orientations(backend, orientations, implicit):
     expected = orient(dense_toeplitz(padded(c), padded(r)), orientations[0], dense=True) * orient(
         dense_toeplitz(padded(d), padded(e)), orientations[1], dense=True
     )
-    op = stx.multiply(orient(a, orientations[0]), orient(b, orientations[1]))
+    op = stx.tensor_ops.multiply(orient(a, orientations[0]), orient(b, orientations[1]))
     q = stx.apply(op, backend.array(np.eye(5, dtype=complex)))
     assert_ok_value(stx.results(q, limits=LIMITS), expected, rtol=2e-10, atol=2e-10)
 
@@ -186,8 +186,8 @@ def test_toeplitz_schur_positive_queries(backend, orientation):
     d = np.array([2, 0.2 - 0.3j, 0.1 + 0.05j, -0.1j])
     a = stx.toeplitz(backend.array(c), stx.positive_definite)
     b = stx.toeplitz(backend.array(d), stx.positive_definite)
-    op = stx.multiply(a, orient(b, orientation))
-    props = infer(op, stx.default_rules)
+    op = stx.tensor_ops.multiply(a, orient(b, orientation))
+    props = infer(op, stx.api.default_rules)
     assert {stx.hermitian, stx.positive_definite, stx.positive_semidefinite} <= props
     matrix = dense_toeplitz(c) * orient(dense_toeplitz(d), orientation, dense=True)
     rhs = np.ones(4, dtype=complex)
@@ -205,7 +205,7 @@ def test_toeplitz_schur_positive_queries(backend, orientation):
 def test_toeplitz_hadamard_checked_solve():
     with stx.use_backend("numpy"):
         a = stx.toeplitz(np.array([2.0, 0.2, 0.1]), stx.positive_definite)
-        op = stx.multiply(a, a)
+        op = stx.tensor_ops.multiply(a, a)
         assert_ok_value(
             stx.results(stx.solve(op, np.ones(3)), limits=LIMITS),
             np.linalg.solve(dense_toeplitz(a.column) ** 2, np.ones(3)),
@@ -218,12 +218,12 @@ def test_toeplitz_hadamard_checked_solve():
 def test_toeplitz_schur_properties(positive):
     prop = stx.positive_definite if positive else stx.positive_semidefinite
     a = stx.toeplitz(np.ones(3), prop, stx.symmetric)
-    op = stx.multiply(a, a)
-    props = infer(op, stx.default_rules)
+    op = stx.tensor_ops.multiply(a, a)
+    props = infer(op, stx.api.default_rules)
     assert {stx.hermitian, stx.symmetric, stx.positive_semidefinite} <= props
     assert (stx.positive_definite in props) == positive
-    unpromised = stx.multiply(stx.toeplitz(np.ones(3)), stx.toeplitz(np.ones(3)))
-    assert stx.positive_definite not in infer(unpromised, stx.default_rules)
+    unpromised = stx.tensor_ops.multiply(stx.toeplitz(np.ones(3)), stx.toeplitz(np.ones(3)))
+    assert stx.positive_definite not in infer(unpromised, stx.api.default_rules)
 
 
 @pytest.mark.slow
@@ -271,7 +271,7 @@ def test_grid_hadamard_orientations(backend, kind, orientations):
     expected = orient(matrices[0], orientations[0], dense=True) * orient(
         matrices[1], orientations[1], dense=True
     )
-    op = stx.multiply(orient(a, orientations[0]), orient(b, orientations[1]))
+    op = stx.tensor_ops.multiply(orient(a, orientations[0]), orient(b, orientations[1]))
     assert_ok_value(
         stx.results(
             stx.apply(op, backend.array(np.eye(len(expected), dtype=complex))),
@@ -285,7 +285,7 @@ def test_grid_hadamard_orientations(backend, kind, orientations):
 
 def test_grid_partition_mismatch():
     a, b = bccb(np.ones((2, 3))), bccb(np.ones((3, 2)))
-    assert not _hadamard_grid(stx.multiply(a, b))
+    assert not _hadamard_grid(stx.tensor_ops.multiply(a, b))
 
 
 @pytest.mark.slow
@@ -310,7 +310,7 @@ def test_closure_jax_derivatives(kind):
                 op = stx.positive_scalar(weight) * a + b
             else:
                 a = stx.toeplitz(c.at[0].set(c[0] + weight), stx.positive_definite)
-                op = stx.multiply(a, stx.toeplitz(d, stx.positive_definite))
+                op = stx.tensor_ops.multiply(a, stx.toeplitz(d, stx.positive_definite))
             return stx.compute(stx.logdet(op), limits=LIMITS)
 
         other = jnp.asarray(
@@ -370,7 +370,7 @@ def test_block_toeplitz_implicit_and_rectangular(backend, orientation):
             backend.array(column.copy()), row=None if implicit else backend.array(row.copy())
         )
         matrix = dense_grid(np.concatenate((row[:0:-1], column)), (3,), False)
-        op = stx.multiply(orient(left, orientation), orient(right, orientation))
+        op = stx.tensor_ops.multiply(orient(left, orientation), orient(right, orientation))
         matrix = orient(matrix, orientation, dense=True) ** 2
         assert_ok_value(
             stx.results(
@@ -396,7 +396,7 @@ def test_periodic_schur_positive_queries(backend, kind):
             block_circulant(backend.array(kernel.copy()), stx.positive_definite) for _ in range(2)
         )
         matrix = dense_grid(kernel, (2,), True) ** 2
-    op = stx.multiply(a, b)
+    op = stx.tensor_ops.multiply(a, b)
     rhs = np.ones(len(matrix))
     result = stx.results(queries(op, backend.array(rhs)), limits=LIMITS, verify_residuals=False)
     for actual, expected in zip(result, references(matrix, rhs), strict=True):

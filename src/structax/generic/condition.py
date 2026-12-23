@@ -138,7 +138,8 @@ def cond_spectral(a: Operator, ord: int, reciprocal: bool) -> Any:
     """The spectral condition number is the ratio of extreme singular values."""
     if ord != 2:
         raise Unsupported(
-            "exact general condition numbers require ord=2; use method=stx.HagerHigham() for ord=1"
+            "exact general condition numbers require ord=2; "
+            "use method=stx.methods.HagerHigham() for ord=1"
         )
     values = ask(svdvals(a))
     ratio = k.where(

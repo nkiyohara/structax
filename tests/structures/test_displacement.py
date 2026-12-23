@@ -10,7 +10,7 @@ import pytest
 from support.cases import representative_cases
 
 import structax as stx
-from structax import default_rules
+from structax.api import default_rules
 from structax.backends import use_backend
 from structax.families.displacement import (
     CauchyLike,
@@ -217,7 +217,7 @@ def test_heinig_transform_is_exact(n, complex_entries):
     matrix = _toeplitz_matrix(column, row, n=n)
     indices = np.arange(n)
     phase = np.exp(-1j * np.pi * indices / n)
-    fourier = stx.dft(n)
+    fourier = stx.structures.dft(n)
     for operator, target in ((t, matrix), (t.T, matrix.T), (t.H, matrix.conj().T)):
         c = toeplitz_to_cauchy_like(operator)
         assert c.u.shape == c.v.shape == (n, 2)
@@ -233,7 +233,7 @@ def test_heinig_transform_is_exact(n, complex_entries):
 
 @pytest.mark.parametrize("n", [1, 2, 3, 4, 5])
 def test_fourier_determinant_phase(n):
-    transform = stx.dft(n)
+    transform = stx.structures.dft(n)
     index = np.arange(n)
     matrix = np.exp((-2j * np.pi / n) * index[:, None] * index[None, :]) / np.sqrt(n)
     determinant = stx.results(stx.slogdet(transform.H), limits=LIMITS, rules=RULES)
@@ -474,7 +474,7 @@ def test_direct_builders_solve_and_logdet_against_numpy(kind, orientation):
         rhs = np.arange(1.0, 2 * len(matrix) + 1).reshape(len(matrix), 2) + 0.1j
         np.testing.assert_allclose(operator.matvec(rhs), matrix @ rhs, rtol=2e-12, atol=2e-12)
         queries = stx.solve(operator, rhs), stx.slogdet(operator), stx.logabsdet(operator)
-        rules = stx.default_rules
+        rules = stx.api.default_rules
         if kind == "lti_scan":
             rules = rules.without("query_lti_toeplitz")
         plan = stx.plan(queries, limits=stx.Limits(max_dense_entries=0), rules=rules)

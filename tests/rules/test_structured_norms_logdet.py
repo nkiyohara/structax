@@ -73,7 +73,7 @@ def test_inverse_kronecker_residual(case):
 def test_eigen_length(scale):
     a = _pd(np.diag(np.array([1.0, 2.0, 3.0]) / scale))
     query = stx.norm(stx.inv(a))
-    rules = stx.default_rules.without("norm_fallback", "norm_by_actions")
+    rules = stx.api.default_rules.without("norm_fallback", "norm_by_actions")
     plan = stx.plan(query, rules=rules)
     assert "norm_unitary_eigen" in plan.explain()
     np.testing.assert_allclose(plan(query, errors="raise") / scale, 7 / 6)

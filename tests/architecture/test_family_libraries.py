@@ -54,7 +54,7 @@ def test_family_library(name, tmp_path):
         op = example(name)
         x = jnp.arange(1.0, op.shape[1] + 1)
         expected = jnp.array([5.0, 8.0, 11.0]) if name == "tiled" else op.matvec(x)
-        for lib in (family_library(name), s.default_library):
+        for lib in (family_library(name), s.api.default_library):
             path = tmp_path / "operator.npz"
             s.serialization.save_operator(op.H, path, library=lib)
             restored = s.serialization.load_operator(path, library=lib, backend="jax").H
@@ -141,7 +141,7 @@ def test_complex_sparse_phase_on_transposed_support(orientation):
             phase, y = jnp.linalg.slogdet(orient(m))
             return phase.real + 2 * phase.imag + 2 * y
 
-        for lib in (family_library("sparse"), s.default_library):
+        for lib in (family_library("sparse"), s.api.default_library):
             np.testing.assert_allclose(
                 jax.jvp(loss, (v,), (dx,)), jax.jvp(ref, (v,), (dx,)), atol=1e-12
             )

@@ -36,7 +36,7 @@ def test_single_generator_keeps_storage_orientation_and_coefficient(coefficient)
     column = np.arange(1, 6, dtype=np.float32)
     matrix = stx.circulant(column)
     network = coefficient * stx.einsum("ij->ji", matrix)
-    rules = stx.default_rules
+    rules = stx.api.default_rules
     graph = saturate_operators(network, rules, stx.Limits(search_budget=500))
     assert graph.complete
     ((other, path),) = [(op, path) for op, path in graph.equivalents(network) if path]
@@ -72,9 +72,9 @@ def test_single_generator_exposes_fourier_solve():
 def test_matrix_chain_multiplication_retains_factor_order():
     rng = np.random.default_rng(145)
     arrays = [rng.normal(size=(4, 4)) + 1j * rng.normal(size=(4, 4)) for _ in range(3)]
-    a, b, c = map(stx.TensorNetwork.from_array, map(stx.dense, arrays))
+    a, b, c = map(stx.tensor_ops.TensorNetwork.from_array, map(stx.dense, arrays))
     network = a @ b.H @ c
-    graph = saturate_operators(network, stx.default_rules, stx.Limits(search_budget=500))
+    graph = saturate_operators(network, stx.api.default_rules, stx.Limits(search_budget=500))
     assert graph.complete
     ((op, (step,)),) = [
         (op, path)
@@ -93,7 +93,7 @@ def test_matrix_chain_multiplication_retains_factor_order():
 @pytest.mark.parametrize("first, status", [(2.0, stx.Status.OK), (-2.0, stx.Status.VIOLATED)])
 def test_stored_promise_is_checked_after_exposing_the_generator(first, status):
     values = np.array([first, 3], dtype=np.float32)
-    network = stx.TensorNetwork.from_array(stx.diag(values, stx.positive_definite))
+    network = stx.tensor_ops.TensorNetwork.from_array(stx.diag(values, stx.positive_definite))
     query = stx.solve(network, np.ones_like(values))
     with stx.use_backend("numpy"):
         plan = stx.plan(query, limits=stx.Limits(max_dense_entries=0), verify_residuals=False)
@@ -105,7 +105,7 @@ def test_stored_promise_is_checked_after_exposing_the_generator(first, status):
 
 def test_congruence_lifts_the_child_proof_and_saturation_is_idempotent():
     leaf = stx.circulant(np.arange(4, dtype=np.float32))
-    network = stx.TensorNetwork.from_array(leaf)
+    network = stx.tensor_ops.TensorNetwork.from_array(leaf)
     base = stx.diag(np.arange(4, dtype=np.float32))
     total = base + network
     rules = Rules(tensor_network_rewrites)
@@ -138,7 +138,8 @@ def test_rule_statements_and_lean_declarations():
 
 def test_many_network_summands_do_not_enumerate_subsets():
     networks = tuple(
-        stx.TensorNetwork.from_array(stx.circulant(np.array([float(i), 1]))) for i in range(12)
+        stx.tensor_ops.TensorNetwork.from_array(stx.circulant(np.array([float(i), 1])))
+        for i in range(12)
     )
     total = Sum((1,) * len(networks), networks)
     graph = saturate_operators(total, Rules(tensor_network_rewrites), stx.Limits(search_budget=500))
@@ -211,7 +212,7 @@ def test_disconnected_kronecker_arbitrary_components_soundness(order):
     w = np.array([1.0, -2.0, 3.0])
     network = 2.5 * stx.einsum(f"ikr,rs,sac,jlbd->{order}", a, TensorNetwork.from_diagonal(w), b, c)
     expected = 2.5 * np.einsum(f"ikr,r,rac,jlbd->{order.replace('|', '')}", a, w, b, c)
-    rules = stx.default_rules
+    rules = stx.api.default_rules
     graph = saturate_operators(network, rules, stx.Limits(search_budget=500))
     assert graph.complete
     ((witness, path),) = [
@@ -260,7 +261,7 @@ def test_scaled_disconnected_kronecker_solve_and_positive_logdet(interleaved):
 
 
 def _cut_results(network):
-    rules = Rules((*stx.default_rules.of_kind("fact"), separating_bond_product))
+    rules = Rules((*stx.api.default_rules.of_kind("fact"), separating_bond_product))
     graph = saturate_operators(network, rules, stx.Limits(), backend="numpy")
     assert graph.complete
     return tuple(
@@ -290,7 +291,7 @@ def test_separating_cut_only_recognizes_structural_gram(relation):
     gram = relation in {"adjoint", "real-transpose"}
     assert same(left.H, right_factor) == gram
     assert (forms.gram_factor(product) is not None) == gram
-    assert (stx.positive_semidefinite in infer(product, stx.default_rules)) == gram
+    assert (stx.positive_semidefinite in infer(product, stx.api.default_rules)) == gram
     expected_right = values.T if relation == "transpose" else values.conj().T
     with stx.use_backend("numpy"):
         np.testing.assert_allclose(product.matvec(np.eye(6)), values @ expected_right)
@@ -313,7 +314,7 @@ def test_separating_cuts_keep_flat_congruence_center(center_kind):
     assert lowrank.parts(product) is not None
     assert middle.shape == (3, 3)
     assert forms.gram_factor(product) is None
-    assert stx.hermitian not in infer(product, stx.default_rules)
+    assert stx.hermitian not in infer(product, stx.api.default_rules)
     with stx.use_backend("numpy"):
         np.testing.assert_allclose(middle.matvec(np.eye(3)), np.diag(weights.conj()))
         np.testing.assert_allclose(
@@ -395,7 +396,9 @@ def test_separating_cut_plans_woodbury_under_a_weighted_sum(adjoint):
     u, v = (TensorNetwork.from_array(stx.dense(factor)) for factor in (left, right))
     weight = 0.03 + 0.02j
     coefficient = 0.75
-    matrix = Sum((1, weight), (stx.diag(diagonal, stx.positive_diagonal), coefficient * (u @ v.H)))
+    matrix = Sum(
+        (1, weight), (stx.diag(diagonal, stx.properties.positive_diagonal), coefficient * (u @ v.H))
+    )
     expected_matrix = np.diag(diagonal) + (weight * coefficient) * left @ right.conj().T
     if adjoint:
         matrix, expected_matrix = matrix.H, expected_matrix.conj().T
@@ -411,7 +414,7 @@ def test_separating_cut_plans_woodbury_under_a_weighted_sum(adjoint):
 
 
 def _topology_alternatives(network, rule):
-    rules = Rules((*stx.default_rules.of_kind("fact"), rule))
+    rules = Rules((*stx.api.default_rules.of_kind("fact"), rule))
     graph = saturate_operators(network, rules, stx.Limits(search_budget=2000))
     assert graph.complete
     return tuple(
@@ -493,7 +496,7 @@ def test_topology_peels_complex_isometric_in_its_stored_orientation():
 def test_topology_rowwise_factors_share_the_row_coordinate(transposed):
     first = _topology_data(84, (5, 2))
     second = _topology_data(85, (5, 3))
-    network = stx.rowwise_kron(first, second)
+    network = stx.tensor_ops.rowwise_kron(first, second)
     if transposed:
         network = network.H
     with stx.use_backend("numpy"):
@@ -507,7 +510,7 @@ def test_topology_rowwise_factors_share_the_row_coordinate(transposed):
 
 @pytest.mark.parametrize("adjoint_first", [False, True])
 def test_topology_rowwise_gram_recovers_the_shared_factor(adjoint_first):
-    rowwise = stx.rowwise_kron(_topology_data(86, (7, 2)), _topology_data(87, (7, 3)))
+    rowwise = stx.tensor_ops.rowwise_kron(_topology_data(86, (7, 2)), _topology_data(87, (7, 3)))
     factor = rowwise if adjoint_first else rowwise.H
     with stx.use_backend("numpy"):
         left, right = _check_topology(factor.H @ factor, expose_star_gram).factors
@@ -525,7 +528,7 @@ def test_topology_wire_gram_requires_an_unweighted_summed_wire():
 def test_topology_cp_cut_and_rank_gram_keep_the_weights_and_both_mode_groups():
     values = tuple(_topology_data(86 + i, (n, 2)) for i, n in enumerate((5, 4, 3, 2)))
     weight = _topology_data(90, (2,))
-    network = stx.cp_unfold(values, weight, row_modes=(2, 0))
+    network = stx.tensor_ops.cp_unfold(values, weight, row_modes=(2, 0))
     with stx.use_backend("numpy"):
         left, diagonal, right = _check_topology(network, expose_star_factors).factors
         gram = _check_topology(network.H @ network, expose_star_gram)
@@ -566,7 +569,7 @@ def test_topology_tucker_unfolding_recuts_the_core_in_requested_mode_order():
         stx.dense(_topology_data(93 + i, (n, k)))
         for i, (n, k) in enumerate(zip((4, 5, 6), values.shape, strict=True))
     )
-    network = stx.tucker_unfold(values, modes, row_modes=(2, 0))
+    network = stx.tensor_ops.tucker_unfold(values, modes, row_modes=(2, 0))
     with stx.use_backend("numpy"):
         left, core, right = _check_topology(network, expose_tucker_modes).factors
     assert same(left.factors[0], modes[2])
@@ -583,7 +586,7 @@ def test_topology_tucker_gram_retains_cancelled_complex_field():
         for i, (n, k) in enumerate(((5, 2), (7, 3)))
     )
     col = stx.dense(np.arange(24, dtype=np.float32).reshape(6, 4) / 10)
-    network = stx.tucker_unfold(core, (*row, col), row_modes=(0, 1))
+    network = stx.tensor_ops.tucker_unfold(core, (*row, col), row_modes=(0, 1))
     with stx.use_backend("numpy"):
         gram = network.H @ network
         form = _check_topology(gram, expose_tucker_gram)
@@ -619,7 +622,7 @@ def test_topology_plan_applies_cp_gram_in_rank_coordinates():
     modes = tuple(_topology_data(108 + i, (n, 2)) for i, n in enumerate((5, 4, 3, 2)))
     weights = _topology_data(112, (2,))
     rhs = _topology_data(113, (6, 2))
-    network = stx.cp_unfold(modes, weights, row_modes=(0, 1))
+    network = stx.tensor_ops.cp_unfold(modes, weights, row_modes=(0, 1))
     query = (network.H @ network) @ rhs
     with stx.use_backend("numpy"):
         matrix = evaluate_dense(network).reshape(network.shape)
@@ -635,7 +638,7 @@ def test_topology_plan_applies_a_recut_tucker_core():
     modes = tuple(
         stx.dense(_topology_data(101 + i, (k + 2, k))) for i, k in enumerate(values.shape)
     )
-    network = stx.tucker_unfold(values, modes, row_modes=(2, 0))
+    network = stx.tensor_ops.tucker_unfold(values, modes, row_modes=(2, 0))
     vector = _topology_data(104, (5,))
     query = network @ vector
     with stx.use_backend("numpy"):
@@ -647,7 +650,7 @@ def test_topology_plan_applies_a_recut_tucker_core():
 def test_typed_boundary_permutation_matches_the_axis_permutation_constructor():
     wire = TensorNetwork.from_wire
     network = wire(Axis(2, "row")).tensor_product(wire(Axis(3, "col"))).transpose((1, 0, 2, 3))
-    expected = stx.axis_permutation((2, 3), (1, 0))
+    expected = stx.tensor_ops.axis_permutation((2, 3), (1, 0))
     graph = saturate_operators(
         network, Rules(tensor_network_rewrites), stx.Limits(search_budget=100)
     )

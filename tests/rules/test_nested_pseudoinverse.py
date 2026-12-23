@@ -63,7 +63,7 @@ def test_nested_constant_rank_jax(complex_input, deficient, kind):
         matrix = stx.dense(left_factor @ right_factor)
         options = {"rank": 2} if deficient else {}
         if kind == "projector":
-            operator = stx.dense(c) @ stx.null_space(matrix, **options) + 2 * stx.identity(3)
+            operator = stx.dense(c) @ stx.linalg.null_space(matrix, **options) + 2 * stx.identity(3)
         else:
             inverse = stx.pinv(matrix, **options)
             operator = inverse @ inverse.H + stx.identity(3)
@@ -74,7 +74,7 @@ def test_nested_constant_rank_jax(complex_input, deficient, kind):
             "trace": lambda: stx.trace(operator),
             "diagonal": lambda: stx.diagonal(operator, 1),
             "quad": lambda: stx.quadratic_form(operator, b),
-            "matrix": lambda: stx.dense_entries(operator),
+            "matrix": lambda: stx.linalg.dense_entries(operator),
         }[kind]()
         return stx.compute(query)
 
@@ -108,7 +108,7 @@ def test_nested_constant_rank_jax(complex_input, deficient, kind):
 
 
 @pytest.mark.torch
-@pytest.mark.parametrize("constructor", [stx.pinv, stx.null_space])
+@pytest.mark.parametrize("constructor", [stx.pinv, stx.linalg.null_space])
 @pytest.mark.parametrize("complex_input", [False, True])
 @pytest.mark.parametrize("deficient", [False, True])
 def test_nested_constant_rank_torch(constructor, complex_input, deficient):
@@ -134,7 +134,7 @@ def test_nested_constant_rank_torch(constructor, complex_input, deficient):
     np.testing.assert_allclose(actual.detach(), expected, rtol=3e-11, atol=8e-13)
 
 
-@pytest.mark.parametrize("constructor", [stx.pinv, stx.null_space])
+@pytest.mark.parametrize("constructor", [stx.pinv, stx.linalg.null_space])
 def test_nested_rank_jump_masks_both_directions(constructor):
     def evaluate(x):
         operator = constructor(stx.diag(x), rank=1) + stx.identity(2)
@@ -150,7 +150,7 @@ def test_nested_rank_jump_masks_both_directions(constructor):
     assert np.isnan(jax.jit(jax.grad(lambda x: jnp.sum(evaluate(x).value)))(bad)).all()
 
 
-@pytest.mark.parametrize("constructor", [stx.pinv, stx.null_space])
+@pytest.mark.parametrize("constructor", [stx.pinv, stx.linalg.null_space])
 def test_nested_unpromised_rank_deficiency_has_no_derivative(constructor):
     def evaluate(x):
         return stx.compute((constructor(stx.diag(x)) + stx.identity(2)) @ jnp.ones(2))
@@ -193,9 +193,9 @@ def test_mixed_nested_spectral_operators(kind):
         elif kind == "pinv_function":
             query = stx.pinv(stx.expm(operator)) @ b
         elif kind == "null_pinv":
-            query = stx.null_space(stx.pinv(operator, rank=2), rank=2) @ b
+            query = stx.linalg.null_space(stx.pinv(operator, rank=2), rank=2) @ b
         elif kind == "pinv_null":
-            query = stx.pinv(stx.null_space(operator, rank=2), rank=1) @ b
+            query = stx.pinv(stx.linalg.null_space(operator, rank=2), rank=1) @ b
         else:
             query = stx.lstsq(stx.expm(operator), b)
         # Matrix functions have no independent residual action for LeastSquares.
@@ -225,7 +225,7 @@ def test_nested_constant_rank_smoke(complex_input, deficient, kind):
     test_nested_constant_rank_jax(complex_input, deficient, kind)
 
 
-@pytest.mark.parametrize("constructor", [stx.pinv, stx.null_space])
+@pytest.mark.parametrize("constructor", [stx.pinv, stx.linalg.null_space])
 @pytest.mark.parametrize("mode", ["forward", "reverse"])
 def test_nested_cutoff_derivative_is_explicitly_refused(constructor, mode):
     """Refuse only an unbound variation without the saved singular bases."""

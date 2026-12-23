@@ -112,7 +112,7 @@ def test_ratio_pricing(complex_values):
         p = stx.plan(q)
         assert "logdet_ratio" in p.explain()
         assert "Structax.Updates.logdet_update" in p.explain()
-        separate = stx.plan(q, rules=stx.default_rules.without("logdet_ratio"))
+        separate = stx.plan(q, rules=stx.api.default_rules.without("logdet_ratio"))
         assert int(p._program.work.flops) < int(separate._program.work.flops)
         assert int(p._program.work.stored_entries) > 0
         assert not any(v.shape == (32, 32) for ins in p._program.body for v in ins.outputs)
@@ -176,7 +176,7 @@ def test_estimators_keep_keys_and_measurements():
         b = stx.dense(np.array([[2.0, 0.25], [0.25, 1.5]]), stx.positive_definite)
         u = stx.dense(np.ones((2, 1)))
         x, y = (
-            stx.logdet(a, method=stx.SLQ(6, 2), key=np.array(i))
+            stx.logdet(a, method=stx.methods.SLQ(6, 2), key=np.array(i))
             for i, a in enumerate((b + u @ u.H, b))
         )
         assert "logdet_ratio" not in stx.plan(x - y).explain()

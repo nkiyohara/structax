@@ -163,7 +163,7 @@ def test_failed_solves_agree(cpu, dtype, entries, properties, status):
 def test_iteration_budget_status_agrees(cpu):
     a = stx.diag(cpu.array([2, 4], "float64"), stx.positive_definite)
     rhs = cpu.array([1, 2], "float64")
-    method = stx.CG(max_iterations=0, preconditioner=None)
+    method = stx.methods.CG(max_iterations=0, preconditioner=None)
     result = stx.results(stx.solve(a, rhs, method=method))
     assert result.status == stx.Status.NOT_CONVERGED
     assert np.isnan(cpu.host(result.value)).all()
@@ -206,7 +206,7 @@ def _pseudoinverse(array, data):
 def _null_space(array, data):
     matrix = data([[3, 2, 1], [-1, 4, 2]], [[1, 0, 0], [0, -1, 0]])
     return Case(
-        stx.null_space(stx.dense(array(matrix))),
+        stx.linalg.null_space(stx.dense(array(matrix))),
         np.eye(3) - np.linalg.pinv(matrix) @ matrix,
         form=6,
     )
@@ -287,7 +287,7 @@ def _adi(array, data, dtype):
     a, b = data([2, 2]), data([1, 1.5, 2])
     operator = stx.kron(stx.diag(array(a)), stx.identity(3))
     operator += stx.kron(stx.identity(2), stx.diag(array(b)))
-    method = stx.ADI(bounds=((2, 2), (1, 2)), rtol=32 * np.finfo(dtype).eps)
+    method = stx.methods.ADI(bounds=((2, 2), (1, 2)), rtol=32 * np.finfo(dtype).eps)
     return Case(operator, np.diag((a[:, None] + b).ravel()), "solve", method)
 
 
@@ -301,7 +301,7 @@ def _matrix_function(array, data):
     a = data([[3, 1], [1, 2]], [[0, -0.25], [0.25, 0]])
     values, vectors = np.linalg.eigh(a)
     return Case(
-        stx.sqrtm(stx.dense(array(a), stx.positive_definite)),
+        stx.linalg.sqrtm(stx.dense(array(a), stx.positive_definite)),
         (vectors * np.sqrt(values)) @ vectors.conj().T,
     )
 
@@ -375,7 +375,9 @@ def test_eigenpair_residuals(cpu, dtype, method):
         {}
         if method == "exact"
         else {
-            "method": {"lanczos": stx.Lanczos, "lobpcg": stx.LOBPCG}[method](rtol=tolerance),
+            "method": {"lanczos": stx.methods.Lanczos, "lobpcg": stx.methods.LOBPCG}[method](
+                rtol=tolerance
+            ),
             "k": 2,
             "which": "largest",
             "key": cpu.key(7),
@@ -417,7 +419,7 @@ def test_keyed_preconditioners(cpu, dtype, preconditioner):
     vector = np.linspace(1, 2, len(matrix), dtype=np.empty((), dtype=dtype).real.dtype)
     rhs, a = cpu.array(vector, dtype), stx.dense(cpu.array(matrix, dtype), stx.positive_definite)
     options = {"key": cpu.key(9)} if preconditioner is stx.preconditioning.Nystrom else {}
-    method = stx.CG(
+    method = stx.methods.CG(
         rtol=32 * np.finfo(dtype).eps,
         max_iterations=24,
         preconditioner=preconditioner(2, **options),
@@ -435,16 +437,16 @@ def test_keyed_preconditioners(cpu, dtype, preconditioner):
 def test_numpy_keyed_krylov_quadrature_and_lsmr(numpy_cpu, dtype):
     matrix = np.array([[3, 0], [0, 5], [0, 0]], dtype=dtype)
     b = np.array([1, -2, 3], dtype=dtype)
-    answer = stx.results(stx.lstsq(stx.dense(matrix), b, method=stx.LSMR()))
+    answer = stx.results(stx.lstsq(stx.dense(matrix), b, method=stx.methods.LSMR()))
     assert answer.ok
     assert_within_roundoff(answer.value, np.linalg.lstsq(matrix, b, rcond=None)[0], dtype)
 
     d = np.arange(2, 6, dtype=np.empty((), dtype=dtype).real.dtype)
     a = stx.diag(d.astype(dtype), stx.positive_definite)
     key = numpy_cpu.key(11)
-    for solve in (None, stx.CG(preconditioner=None)):
+    for solve in (None, stx.methods.CG(preconditioner=None)):
         answer = stx.results(
-            stx.logdet(a, method=stx.SLQ(3, num_steps=len(d), inner_method=solve), key=key)
+            stx.logdet(a, method=stx.methods.SLQ(3, num_steps=len(d), inner_method=solve), key=key)
         )
         assert answer.ok
         assert_within_roundoff(answer.value, np.log(d).sum(), dtype)

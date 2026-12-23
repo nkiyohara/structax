@@ -9,7 +9,7 @@ import pytest
 from support.cases import representative_cases
 
 import structax as stx
-from structax import default_rules
+from structax.api import default_rules
 from structax.generic import cancellation
 from structax.ir import Builder, Value
 from structax.operators import Factored, Inverse, Product, same

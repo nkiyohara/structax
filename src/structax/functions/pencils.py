@@ -127,7 +127,7 @@ def generalized_schur(
     Examples:
         >>> A = stx.triangular(np.array([[6.0, 1.0], [0.0, 5.0]]), lower=False)
         >>> B = stx.diag(np.array([2.0, 0.0]))
-        >>> S, T, Q, Z = stx.compute(stx.generalized_schur(A, metric=B))
+        >>> S, T, Q, Z = stx.compute(stx.linalg.generalized_schur(A, metric=B))
         >>> print(np.diag(S).real, np.diag(T).real)
         [6. 5.] [2. 0.]
     """

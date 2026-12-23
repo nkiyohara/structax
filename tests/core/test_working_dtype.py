@@ -432,7 +432,7 @@ def test_least_squares_checks_only_the_residual_in_the_range(rows, rtol):
     b[0, :2] = [1024, 2**-13]
     b[1, 2] = 1  # Orthogonal to the range. Zero is the correct minimizer.
     with stx.use_backend("numpy"):
-        q = stx.lstsq(stx.dense(a, stx.full_column_rank), b, rtol=rtol)
+        q = stx.lstsq(stx.dense(a, stx.properties.full_column_rank), b, rtol=rtol)
         result = stx.results(q, limits=stx.Limits(working_dtype="float32"))
 
     np.testing.assert_array_equal(

@@ -48,11 +48,11 @@ def _queries():
     yield "cyclic", stx.solve(blocks, rhs, method=CyclicReduction())
     yield (
         "compatible",
-        stx.compatible_solve(
+        stx.linalg.compatible_solve(
             stx.diag(rhs - 1, stx.hermitian), rhs - 1, kernel=stx.dense(eye[:, :1])
         ),
     )
-    for method in (stx.CG, stx.GMRES, stx.MINRES):
+    for method in (stx.methods.CG, stx.methods.GMRES, stx.methods.MINRES):
         yield method.__name__, stx.solve(a, rhs, method=method(preconditioner=None))
 
 
@@ -76,7 +76,7 @@ def test_unchecked_plans():
     }
     with stx.use_backend("numpy"):
         for name, query in _queries():
-            rules = stx.default_rules
+            rules = stx.api.default_rules
             if name == "precision_sample":
                 rules = rules.without("sqrt_factor_inverse")  # Exercise the perturb-and-solve rule.
             plan = stx.plan(query, verify_residuals=False, rules=rules)
@@ -313,7 +313,7 @@ def test_custom_pytree_registry():
 
 @contextmanager
 def _unchecked_subplans():
-    with stx.record_plans() as report:
+    with stx.api.record_plans() as report:
         yield
     assert report.plans
     assert all(
@@ -452,7 +452,7 @@ def _bound_cases(large, small):
         (
             op.Identity(1),
             op.Orthonormal(one),
-            stx.axis_permutation((1,), (0,)),
+            stx.tensor_ops.axis_permutation((1,), (0,)),
             op.Permutation(i),
             _SparsePermutation(i, (0,)),
             select,
@@ -464,7 +464,7 @@ def _bound_cases(large, small):
             Wavelet(2, "haar", 1),
             op.NullSpace(d),
             op.SpectralProjector(d, rank=1),
-            op.RitzProjector(d, one, stx.LOBPCG(), rank=1, separation=0.0),
+            op.RitzProjector(d, one, stx.methods.LOBPCG(), rank=1, separation=0.0),
             SparseSketch(i, one[0], (1, 1)),
             grid,
             tiled._SelectedKernel(grid, select),
@@ -527,9 +527,9 @@ def _bound_cases(large, small):
     yield (
         product,
         (
-            stx.multiply(d, e),
+            stx.tensor_ops.multiply(d, e),
             op.Sum((y[0],), (d,)),
-            stx.rowwise_kron(m, n),
+            stx.tensor_ops.rowwise_kron(m, n),
             tensor_ops.cp_unfold((m, n)),
             cauchy,
             GKOFactor(cauchy, i, x, x, x),
@@ -738,29 +738,33 @@ def _method_queries(rtol, atol, iterations):
         ),
     )
     for cls in (
-        stx.CG,
-        stx.GMRES,
-        stx.MINRES,
-        stx.BiCGSTAB,
-        stx.BlockCG,
-        stx.BlockGMRES,
-        stx.FlexibleGMRES,
-        stx.FlexibleCG,
-        stx.Chebyshev,
-        stx.LSMR,
-        stx.Auto,
+        stx.methods.CG,
+        stx.methods.GMRES,
+        stx.methods.MINRES,
+        stx.methods.BiCGSTAB,
+        stx.methods.BlockCG,
+        stx.methods.BlockGMRES,
+        stx.methods.FlexibleGMRES,
+        stx.methods.FlexibleCG,
+        stx.methods.Chebyshev,
+        stx.methods.LSMR,
+        stx.methods.Auto,
     ):
         method = cls(rtol=rtol, atol=atol, max_iterations=iterations, preconditioner=None)
         # Auto may choose a direct solve unless the operator is matrix-free.
         coefficient = (
             stx.linear(lambda x: x, (4, 4), b.dtype, adjoint=lambda x: x)
-            if cls is stx.Auto
+            if cls is stx.methods.Auto
             else dense
         )
-        rhs = np.stack((b, 2 * b), axis=1) if cls in (stx.BlockCG, stx.BlockGMRES) else b
-        query = stx.lstsq if cls is stx.LSMR else stx.solve
+        rhs = (
+            np.stack((b, 2 * b), axis=1)
+            if cls in (stx.methods.BlockCG, stx.methods.BlockGMRES)
+            else b
+        )
+        query = stx.lstsq if cls is stx.methods.LSMR else stx.solve
         yield cls, query(coefficient, rhs, method=method)
-    for cls in (stx.Lanczos, stx.LOBPCG, methods.Arnoldi):
+    for cls in (stx.methods.Lanczos, stx.methods.LOBPCG, methods.Arnoldi):
         options = {} if cls is methods.Arnoldi else {"max_iterations": iterations}
         coefficient = stx.dense(np.diag(b)) if cls is methods.Arnoldi else dense
         yield (
@@ -773,11 +777,14 @@ def _method_queries(rtol, atol, iterations):
     blocks = block_tridiagonal(b[:, None, None], b[:3, None, None] * 0.1)
     yield CyclicReduction, stx.solve(blocks, b, method=CyclicReduction(rtol=rtol, atol=atol))
     band = stx.banded((b[:2],), (0,))
-    adi = stx.ADI(shifts=(-1.0, 2.0), rtol=rtol, atol=atol, max_iterations=iterations)
-    yield stx.ADI, stx.solve(stx.kron_sum(band, band), b, method=adi)
-    rational = stx.RationalKrylov(rtol=rtol, atol=atol)
-    fraction = stx.PartialFraction(poles=(-1.0,), weights=(1.0,))
-    yield stx.RationalKrylov, stx.rational_action(dense, b, fraction, method=rational)
+    adi = stx.methods.ADI(shifts=(-1.0, 2.0), rtol=rtol, atol=atol, max_iterations=iterations)
+    yield stx.methods.ADI, stx.solve(stx.kron_sum(band, band), b, method=adi)
+    rational = stx.methods.RationalKrylov(rtol=rtol, atol=atol)
+    fraction = stx.linalg.PartialFraction(poles=(-1.0,), weights=(1.0,))
+    yield (
+        stx.methods.RationalKrylov,
+        stx.linalg.rational_action(dense, b, fraction, method=rational),
+    )
 
 
 def test_method_controls():
@@ -788,8 +795,10 @@ def test_method_controls():
             covered = set()
             for cls, q in _method_queries(rtol, atol, count):
                 covered.add(cls)
-                limits = stx.Limits(max_dense_entries=0) if cls is stx.Auto else stx.Limits()
-                library = ex.library if cls is ex.IterativeRefinement else stx.default_library
+                limits = (
+                    stx.Limits(max_dense_entries=0) if cls is stx.methods.Auto else stx.Limits()
+                )
+                library = ex.library if cls is ex.IterativeRefinement else stx.api.default_library
                 p = stx.plan(
                     q, limits=limits, verify_residuals=cls is CyclicReduction, library=library
                 )
@@ -803,7 +812,7 @@ def test_method_controls():
                 for name, value in (("rtol", rtol), ("atol", atol), ("max_iterations", count)):
                     if not hasattr(q.method, name):
                         continue
-                    if cls is stx.ADI and name == "max_iterations":
+                    if cls is stx.methods.ADI and name == "max_iterations":
                         scan = next(ins for ins in body if ins.op == "_adi_scan")
                         assert int(scan.inputs[-1].shape[0]) == count
                     else:
@@ -812,7 +821,7 @@ def test_method_controls():
                         ), (cls, name)
             assert covered == {
                 cls
-                for cls in _descendants(stx.Method)
+                for cls in _descendants(stx.methods.Method)
                 if cls.__module__.startswith("structax.")
                 and cls.__name__ != "_Krylov"
                 and {"rtol", "atol", "max_iterations"} & {f.name for f in fields(cls)}

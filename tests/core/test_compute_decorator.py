@@ -97,7 +97,7 @@ def test_cache_under_jit_and_grad():
     diagonal = jnp.array([2.0, 4.0, 5.0])
     K, y = stx.diag(diagonal), jnp.ones_like(diagonal)
     clear_plan_caches()
-    with stx.record_plans() as recording:
+    with stx.api.record_plans() as recording:
         np.testing.assert_allclose(solve(K, y), y / diagonal)
         np.testing.assert_allclose(solve(K, 2 * y), 2 * y / diagonal)
         grad = jax.grad(lambda d: solve(stx.diag(d), y).sum())(diagonal)
@@ -133,7 +133,7 @@ def test_shapes_and_operator_structures_have_independent_plans():
         for other in ops[1:]:
             with pytest.raises(ValueError, match="structure"):
                 plans[0](gp_terms.build_queries(other, np.ones(other.shape[0])))
-        with stx.record_plans() as rejected, pytest.raises(ValueError):
+        with stx.api.record_plans() as rejected, pytest.raises(ValueError):
             gp_terms(ops[0], np.ones(3))
         assert not rejected.calls
         assert gp_terms.plan(ops[0], y) is plans[0]
@@ -288,7 +288,7 @@ def test_torch_compile_contraction_and_fixed_plan():
 def test_raw_exact_failure_reports_numerical_error():
     @stx.compute
     def counts(a):
-        return stx.inertia(stx.dense(a, stx.hermitian))
+        return stx.linalg.inertia(stx.dense(a, stx.hermitian))
 
     with stx.use_backend("numpy"):
         a = np.diag([np.nan, 1.0])

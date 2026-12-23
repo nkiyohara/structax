@@ -66,7 +66,7 @@ def test_joint_queries(single_threaded_backend, family, columns):
         compiled = jax.jit(plan)(batch)
         assert_close(compiled[0], result[0].value, rtol=2e-10, atol=2e-11)
     flat = tuple(a.reshape((6, *a.shape[2:])) for a in arrays)
-    mapped_direct_sum = stx.mapped_direct_sum(operator, *flat[:-1])
+    mapped_direct_sum = stx.structures.mapped_direct_sum(operator, *flat[:-1])
     stacked_rhs = flat[-1].reshape((-1, columns) if columns is not None else (-1,))
     stacked = stx.compute(
         (stx.solve(mapped_direct_sum, stacked_rhs), stx.logdet(mapped_direct_sum))
@@ -97,13 +97,13 @@ def test_broadcasting_cache(single_threaded_backend):
     plan = stx.plan(batch)
     other = stx.batch(query, d.reshape(4), convert(np.ones((7, 4))), ndims=(0, 1))
     assert stx.plan(other) is plan
-    with stx.record_plans() as recording:
+    with stx.api.record_plans() as recording:
         first, second = stx.compute(batch), stx.compute(other)
     assert tuple(call.plan for call in recording.calls) == (plan, plan)
     assert_close(first, np.ones((2, 3, 4)) / np.arange(1.0, 5), rtol=2e-10, atol=2e-11)
     assert_close(second, np.ones((7, 4)) / np.arange(1.0, 5), rtol=2e-10, atol=2e-11)
     assert not isinstance(batch, stx.Operator)
-    assert stx.mapped_direct_sum(stx.dense, convert(np.ones((2, 4, 4)))).shape == (8, 8)
+    assert stx.structures.mapped_direct_sum(stx.dense, convert(np.ones((2, 4, 4)))).shape == (8, 8)
 
 
 def test_failure_locality(single_threaded_backend):
@@ -125,7 +125,7 @@ def test_failure_locality(single_threaded_backend):
         result[0].value[0, 0], np.linalg.solve(matrix[0, 0], b[0, 0]), rtol=2e-10, atol=2e-11
     )
     assert np.isfinite(to_host_array(result[0].diagnostics.backward_error[0, 0])).all()
-    mapped_direct_sum = stx.mapped_direct_sum(
+    mapped_direct_sum = stx.structures.mapped_direct_sum(
         lambda matrix: stx.dense(matrix, stx.positive_definite), convert(a.reshape(6, 4, 4))
     )
     total = stx.results(stx.logdet(mapped_direct_sum))
@@ -236,7 +236,7 @@ def test_batch_resource_limits(single_threaded_backend):
         stx.cost(scalar).queries["logdet(K)"].flops
     )
     assert "Leading batch shape (20,)" in stx.explain(queries)
-    with stx.record_plans() as inspection:
+    with stx.api.record_plans() as inspection:
         stx.compute(queries)
     assert inspection.calls[0].batch_shape == (20,)
     assert inspection.calls[0].cost == stx.cost(queries)

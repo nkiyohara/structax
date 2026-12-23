@@ -85,8 +85,17 @@ from types import SimpleNamespace
 import structax as stx
 
 def check(name, owner):
-    obj = getattr(stx, name)
-    assert vars(stx)[name] is obj is getattr(stx, name), name
+    # Keep checking the lightweight definition modules independently of the
+    # public catalogs that also load providers (tensor_ops) or defaults (api).
+    public = {"Property": "properties", "Method": "methods", "CG": "methods",
+              "Library": "rules", "Provider": "rules", "Query": "queries",
+              "Axis": "algebra", "TensorNetwork": "algebra"}
+    if owner in ("queries", "algebra") and name in public:
+        module = import_module("structax." + owner)
+    else:
+        module = getattr(stx, public[name]) if name in public else stx
+    obj = getattr(module, name)
+    assert vars(module)[name] is obj is getattr(module, name), name
     assert obj is getattr(import_module("structax." + owner), name), name
     forbidden = (
         "jax", "jaxlib", "torch", "scipy", "structax.facade", "structax.api",
@@ -170,7 +179,8 @@ start = Barrier(len(names))
 
 def resolve(name):
     start.wait()
-    return getattr(stx, name)
+    module = stx.methods if name == "CG" else stx.rules if name == "Provider" else stx
+    return getattr(module, name)
 
 with ThreadPoolExecutor(len(names)) as pool:
     objects = list(pool.map(resolve, names))
@@ -178,7 +188,8 @@ with ThreadPoolExecutor(len(names)) as pool:
 assert "structax.facade" not in sys.modules
 assert "structax.families" not in sys.modules
 for name, obj in zip(names, objects, strict=True):
-    assert obj is vars(stx)[name] is getattr(sys.modules[obj.__module__], name), name
+    module = stx.methods if name == "CG" else stx.rules if name == "Provider" else stx
+    assert obj is vars(module)[name] is getattr(sys.modules[obj.__module__], name), name
 """,
         ],
         check=True,
@@ -220,8 +231,8 @@ import structax as stx
 from structax.methods import CG, Method
 
 assert "CG" not in vars(stx)
-assert CG().describe() == "stx.CG()"
-assert stx.CG is CG
+assert CG().describe() == "stx.methods.CG()"
+assert stx.methods.CG is CG
 
 class GMRES(Method):
     pass
@@ -237,7 +248,7 @@ assert GMRES().describe() == "GMRES()"
     "case",
     [
         """
-method = stx.CG()
+method = stx.methods.CG()
 answer = stx.Result(np.ones(2), stx.Status.OK, stx.Diagnostics())
 assert "jax" not in sys.modules
 import jax
@@ -311,7 +322,7 @@ class Unavailable:
 blocker = Unavailable()
 sys.meta_path.insert(0, blocker)
 import structax as stx
-method = stx.CG()
+method = stx.methods.CG()
 from structax.backends import by_name, register_kinds
 
 try:
@@ -329,7 +340,7 @@ def use_jax(i):
         by_name("jax")
     import jax
     assert jax.tree.leaves(method) == []
-    register_kinds(stx.Method)
+    register_kinds(stx.methods.Method)
     return by_name("jax")
 
 with ThreadPoolExecutor(4) as pool:
@@ -387,7 +398,7 @@ with ThreadPoolExecutor(1) as pool:
     future = pool.submit(__import__, "jax")
     assert started.wait(30)
     try:
-        method = stx.CG()
+        method = stx.methods.CG()
         if phase.endswith("_with_probe"):
             assert find_spec("jax") is not None
     finally:
@@ -445,7 +456,7 @@ def test_registration_failure_warns_without_breaking_jax_import():
 import sys
 import warnings
 import structax as stx
-method = stx.CG()
+method = stx.methods.CG()
 from structax import backends
 
 register = backends._register
@@ -472,20 +483,39 @@ assert jax.tree.leaves(method) == []
 @pytest.mark.parametrize(
     "expression, expected",
     [
-        ("stx.cumsum(x)", "[1., 4., 11.]"),
-        ("stx.prefix_sum(3) @ x", "[1., 4., 11.]"),
-        ("stx.flip(x)", "[7., 3., 1.]"),
-        ("stx.roll(x, 1)", "[7., 1., 3.]"),
-        ("stx.diff(x)", "[2., 4.]"),
-        ("stx.pad(x, 1)", "[0., 1., 3., 7., 0.]"),
+        ("stx.tensor_ops.cumsum(x)", "[1., 4., 11.]"),
+        ("stx.structures.prefix_sum(3) @ x", "[1., 4., 11.]"),
+        ("stx.tensor_ops.flip(x)", "[7., 3., 1.]"),
+        ("stx.tensor_ops.roll(x, 1)", "[7., 1., 3.]"),
+        ("stx.tensor_ops.diff(x)", "[2., 4.]"),
+        ("stx.tensor_ops.pad(x, 1)", "[0., 1., 3., 7., 0.]"),
         ("stx.dense(a).sum(axis=0)", "a.sum(axis=0)"),
         ("stx.diag(x).mean(axis=1)", "np.diag(x).mean(axis=1)"),
         ("stx.dense(a).transpose((1, 0))", "a.T"),
     ],
 )
 def test_first_builder_call_has_its_dispatch_implementations(expression, expected):
-    prefix = expression.startswith(("stx.cumsum(", "stx.prefix_sum("))
-    expected_families = {"semiseparable"} if prefix else set()
+    expected_families = set()
+    if expression.startswith("stx.tensor_ops."):
+        expected_families = {"semiseparable", "tensor_network", "tensor_train"}
+    elif expression.startswith("stx.structures."):
+        expected_families = {
+            "banded",
+            "block_banded",
+            "dense",
+            "diagonal",
+            "displacement",
+            "fourier",
+            "hierarchical",
+            "orthonormal",
+            "permutation",
+            "semiseparable",
+            "tensor_train",
+            "tiled",
+            "toeplitz",
+            "triangular",
+            "wavelet",
+        }
     source = f"""
 import sys
 import numpy as np
@@ -506,8 +536,8 @@ np.testing.assert_allclose(stx.compute(query), {expected}, rtol=1e-6)
 @pytest.mark.parametrize(
     "imports, builder, expected",
     [
-        ("", "stx.wavelet(4)", "()"),
-        ("", "stx.principal_angles(u, v)", "(u, v)"),
+        ("", "stx.structures.wavelet(4)", "()"),
+        ("", "stx.linalg.principal_angles(u, v)", "(u, v)"),
         (
             "from structax.families.block_banded import block_banded",
             "block_banded((band,), (0,))",

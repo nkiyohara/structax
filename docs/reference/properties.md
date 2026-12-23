@@ -11,21 +11,28 @@ with `stx.assume`.
 Guide → [Results and failures](../guide/results-and-failures.md) ·
 [Contracts](../concepts/contracts.md)
 
+::: structax.properties
+    options:
+      show_root_heading: false
+      show_root_toc_entry: false
+      heading_level: 3
+      members: false
+
 ## Summary
 
 | Property | Promise | Implies |
 |---|---|---|
 | [`hermitian`](#structax.hermitian) | $A^{\mathsf H} = A$ | `normal` |
-| [`skew_hermitian`](#structax.skew_hermitian) | $A^{\mathsf H} = -A$ | `normal` |
+| [`properties.skew_hermitian`](#structax.properties.skew_hermitian) | $A^{\mathsf H} = -A$ | `normal` |
 | [`symmetric`](#structax.symmetric) | $A^{\mathsf T} = A$ | |
-| [`normal`](#structax.normal) | $A^{\mathsf H} A = A A^{\mathsf H}$ | |
+| [`properties.normal`](#structax.properties.normal) | $A^{\mathsf H} A = A A^{\mathsf H}$ | |
 | [`invertible`](#structax.invertible) | $A$ is square and nonsingular | |
-| [`diagonally_dominant`](#structax.diagonally_dominant) | $\lvert a_{ii} \rvert > \sum_{j \ne i} \lvert a_{ij} \rvert$ for every row | `invertible` |
-| [`positive_diagonal`](#structax.positive_diagonal) | Every $a_{ii}$ is real and strictly positive | |
-| [`full_column_rank`](#structax.full_column_rank), [`full_row_rank`](#structax.full_row_rank) | $\operatorname{rank} A$ equals the number of columns; of rows | |
-| [`isometric`](#structax.isometric) | $A^{\mathsf H} A = I$ | `full_column_rank` |
-| [`unitary`](#structax.unitary) | $A^{\mathsf H} A = A A^{\mathsf H} = I$ | `isometric`, `invertible`, `normal` |
-| [`symplectic`](#structax.symplectic) | Real, even order, $A^{\mathsf T} J A = J$ | |
+| [`properties.diagonally_dominant`](#structax.properties.diagonally_dominant) | $\lvert a_{ii} \rvert > \sum_{j \ne i} \lvert a_{ij} \rvert$ for every row | `invertible` |
+| [`properties.positive_diagonal`](#structax.properties.positive_diagonal) | Every $a_{ii}$ is real and strictly positive | |
+| [`properties.full_column_rank`](#structax.properties.full_column_rank), [`properties.full_row_rank`](#structax.properties.full_row_rank) | $\operatorname{rank} A$ equals the number of columns; of rows | |
+| [`properties.isometric`](#structax.properties.isometric) | $A^{\mathsf H} A = I$ | `full_column_rank` |
+| [`properties.unitary`](#structax.properties.unitary) | $A^{\mathsf H} A = A A^{\mathsf H} = I$ | `isometric`, `invertible`, `normal` |
+| [`properties.symplectic`](#structax.properties.symplectic) | Real, even order, $A^{\mathsf T} J A = J$ | |
 | [`positive_semidefinite`](#structax.positive_semidefinite) | Hermitian with $x^{\mathsf H} A x \ge 0$ | `hermitian`, `normal` |
 | [`positive_definite`](#structax.positive_definite) | Hermitian with $x^{\mathsf H} A x > 0$ for $x \ne 0$ | `positive_semidefinite`, `invertible` |
 
@@ -43,7 +50,7 @@ to: `stx.assume(A + B, stx.positive_definite)` says nothing about `A` or `B`.
       heading_level: 3
       show_root_full_path: false
 
-::: structax.Property
+::: structax.properties.Property
     options:
       heading_level: 3
       show_root_full_path: false
@@ -55,7 +62,7 @@ to: `stx.assume(A + B, stx.positive_definite)` says nothing about `A` or `B`.
       heading_level: 3
       show_root_full_path: false
 
-::: structax.skew_hermitian
+::: structax.properties.skew_hermitian
     options:
       heading_level: 3
       show_root_full_path: false
@@ -65,7 +72,7 @@ to: `stx.assume(A + B, stx.positive_definite)` says nothing about `A` or `B`.
       heading_level: 3
       show_root_full_path: false
 
-::: structax.normal
+::: structax.properties.normal
     options:
       heading_level: 3
       show_root_full_path: false
@@ -75,37 +82,37 @@ to: `stx.assume(A + B, stx.positive_definite)` says nothing about `A` or `B`.
       heading_level: 3
       show_root_full_path: false
 
-::: structax.diagonally_dominant
+::: structax.properties.diagonally_dominant
     options:
       heading_level: 3
       show_root_full_path: false
 
-::: structax.positive_diagonal
+::: structax.properties.positive_diagonal
     options:
       heading_level: 3
       show_root_full_path: false
 
-::: structax.full_column_rank
+::: structax.properties.full_column_rank
     options:
       heading_level: 3
       show_root_full_path: false
 
-::: structax.full_row_rank
+::: structax.properties.full_row_rank
     options:
       heading_level: 3
       show_root_full_path: false
 
-::: structax.isometric
+::: structax.properties.isometric
     options:
       heading_level: 3
       show_root_full_path: false
 
-::: structax.unitary
+::: structax.properties.unitary
     options:
       heading_level: 3
       show_root_full_path: false
 
-::: structax.symplectic
+::: structax.properties.symplectic
     options:
       heading_level: 3
       show_root_full_path: false

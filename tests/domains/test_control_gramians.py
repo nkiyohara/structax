@@ -73,7 +73,7 @@ def test_matrix_free_low_rank_residual_and_stability(continuous):
     n = 256
     d = -np.linspace(0.7, 1.3, n) if continuous else np.linspace(0.1, 0.55, n)
     b = np.linspace(0.1, 1, n)[:, None]
-    method = stx.ADI() if continuous else None
+    method = stx.methods.ADI() if continuous else None
     with stx.use_backend("numpy"):
 
         def run(d, **kw):
@@ -449,11 +449,13 @@ def test_adi_requires_explicit_iterative_inner_method():
     with stx.use_backend("numpy"):
         a = stx.linear(lambda x: -x, (2, 2), np.float64, adjoint=lambda x: -x)
         b = np.eye(2)
-        options = dict(method=stx.ADI(), max_iterations=1, limits=stx.Limits(max_dense_entries=0))
+        options = dict(
+            method=stx.methods.ADI(), max_iterations=1, limits=stx.Limits(max_dense_entries=0)
+        )
         with pytest.raises(stx.PlanningError):
             solve_lyapunov_factor(a, b, **options)
         result = solve_lyapunov_factor.results(
-            a, b, inner_method=stx.GMRES(preconditioner=None), **options
+            a, b, inner_method=stx.methods.GMRES(preconditioner=None), **options
         )
         assert result.ok
         np.testing.assert_allclose(result.value @ result.value.T, b / 2, atol=1e-14)
@@ -465,4 +467,4 @@ def test_lqr_requires_separate_terminal_linear_term_and_respects_rules():
         with pytest.raises(ValueError):
             finite_horizon_lqr(unit, unit, unit, unit, horizon=2, linear_state=np.zeros((3, 1)))
         with pytest.raises(stx.PlanningError):
-            finite_horizon_lqr(unit, unit, unit, unit, rules=stx.Rules(()))
+            finite_horizon_lqr(unit, unit, unit, unit, rules=stx.rules.Rules(()))

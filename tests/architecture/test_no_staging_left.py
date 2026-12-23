@@ -48,9 +48,9 @@ def _catalog_imports(root):
         match node:
             case ast.Expr(value=ast.Constant(value=str())):
                 continue
-            case ast.ImportFrom(level=1, module=str(module), names=names) if (
-                module.startswith("families.") or module == "methods"
-            ):
+            case ast.ImportFrom(level=1, module=str(module), names=names) if module.startswith(
+                "families."
+            ) or module in {"methods", "operators", "algebra"}:
                 yield from (name.name for name in names)
             case ast.Assign(targets=[ast.Name(id="__all__")]) | ast.FunctionDef(name="__dir__"):
                 continue

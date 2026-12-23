@@ -42,7 +42,7 @@ def test_constant_rank_high_precision_finite_difference(
         left, right, dl, dr, b, c = map(jnp.asarray, (left, right, dl, dr, b, c))
 
         def evaluate(x, y):
-            constructor = stx.null_space if projector else stx.pinv
+            constructor = stx.linalg.null_space if projector else stx.pinv
             options = {"rank": rank} if deficient else {}
             operator = stx.dense(c) @ constructor(stx.dense(x @ y), **options)
             return stx.compute(operator @ b)

@@ -71,7 +71,7 @@ def test_exact_normal_form_and_truncated_double_pseudoinverse():
 def test_isometric_unitary_and_empty_pseudoinverses():
     q, _ = np.linalg.qr(_complex_samples(np.random.default_rng(99), (5, 3)))
     tall = stx.orthonormal(jnp.asarray(q))
-    for operator in (tall, tall.H, stx.dft(5)):
+    for operator in (tall, tall.H, stx.structures.dft(5)):
         assert same(pinv(operator), operator.H)
         np.testing.assert_allclose(_matrix(pinv(operator)), _matrix(operator).conj().T)
     a = stx.dense(jnp.empty((0, 4)))

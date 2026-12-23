@@ -53,7 +53,7 @@ from ...queries import (
 from ...rules import forms
 from ...rules.core import Pullback, Rule, derivative, factorization, reduction, tangent
 from ...rules.forwarding import as_original
-from ..tensor_train.tensor_trains import trace_tensor_train_hadamard
+from ..tensor_train import trace_tensor_train_hadamard
 from .axis_permutation import rules as permutation_rules
 from .tensor_network_ad import (
     network_diagonal_pullback,

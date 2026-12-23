@@ -10,7 +10,7 @@ import numpy as np
 import pytest
 
 import structax as stx
-from structax import default_rules
+from structax.api import default_rules
 from structax.families.hierarchical import hss
 from structax.fields import LiteralFields, dataclass_fields
 from structax.kernels import Poly, Work

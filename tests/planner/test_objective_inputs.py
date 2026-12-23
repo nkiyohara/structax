@@ -211,7 +211,7 @@ def test_verification_ranking_changes_with_the_requested_reverse_work():
             target = objective(layout, arrays, arguments=(a, b, xs), optimize=optimize, wrt=wrt)
             program, report = select_verified(
                 layout,
-                stx.default_rules,
+                stx.api.default_rules,
                 limits,
                 target,
                 check_products,

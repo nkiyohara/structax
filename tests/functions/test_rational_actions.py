@@ -11,7 +11,8 @@ import pytest
 from support.arrays import to_host_array
 
 import structax as stx
-from structax import PartialFraction, RationalKrylov, rational_action, rational_residuals
+from structax.linalg import PartialFraction, rational_action, rational_residuals
+from structax.methods import RationalKrylov
 
 N = 6
 OK, NOT_CONVERGED, UNRESOLVED, VIOLATED = map(int, stx.Status)
@@ -25,7 +26,7 @@ MIXED = PartialFraction((-1.5 + 2j, -1.5 - 2j, -3j), (1 + 1j, 1 - 1j, -0.5))
 
 METHODS = {
     "independent": None,
-    "gmres": stx.GMRES(preconditioner=None),
+    "gmres": stx.methods.GMRES(preconditioner=None),
     "rational": RationalKrylov(),
     "one-shift": RationalKrylov(poles=(-1.0,), steps=N),
 }
@@ -173,7 +174,7 @@ def test_approximation_bounds_do_not_underflow_at_extreme_scales(kind, interval)
         assert np.abs(value - function(x)).max() <= known(r.error_bound) + rounding
 
 
-@pytest.mark.parametrize("method", [None, stx.CG(rtol=1e-12), RationalKrylov()])
+@pytest.mark.parametrize("method", [None, stx.methods.CG(rtol=1e-12), RationalKrylov()])
 def test_matrix_functions_of_a_positive_definite_operator(method):
     rng = np.random.default_rng(5)
     q = np.linalg.qr(draw(rng, (N, N), complex))[0]
@@ -264,7 +265,7 @@ def test_gmres_shares_one_basis_only_for_compatible_systems():
 
     def gmres(**options):
         options = {"preconditioner": None, "max_iterations": N, "restart": N, **options}
-        return stx.GMRES(rtol=1e-12, **options)
+        return stx.methods.GMRES(rtol=1e-12, **options)
 
     real = PartialFraction((-1.0, -2.0, -3.0), (1.0, 1.0, 1.0))
     assert shared(gmres(), fraction=real)
@@ -277,7 +278,7 @@ def test_gmres_shares_one_basis_only_for_compatible_systems():
 def test_shared_gmres_keeps_complex_shifts_of_a_real_operator():
     rng = np.random.default_rng(8)
     matrix, b = rng.normal(size=(N, N)) + 4 * np.eye(N), rng.normal(size=N)
-    method = stx.GMRES(preconditioner=None, max_iterations=N, restart=N, rtol=1e-12)
+    method = stx.methods.GMRES(preconditioner=None, max_iterations=N, restart=N, rtol=1e-12)
     shifts = (1 + 2j, 2 - 3j)
     a = rectangular_product(matrix)
     queries = tuple(stx.solve(a + s * stx.identity(N), b, method=method) for s in shifts)
@@ -294,12 +295,14 @@ def test_cg_shares_one_lanczos_basis_without_a_preconditioner():
     a, b = stx.dense(g @ g.T + np.eye(N), stx.positive_definite), rng.normal(size=N)
     r = PartialFraction((-1.0, -2.0, -5.0), (1.0, 2.0, 3.0))
     for preconditioner, shares in ((None, True), (stx.identity(N), False)):
-        query = rational_action(a, b, r, method=stx.CG(preconditioner=preconditioner, rtol=1e-13))
+        query = rational_action(
+            a, b, r, method=stx.methods.CG(preconditioner=preconditioner, rtol=1e-13)
+        )
         plan = stx.plan(query, limits=stx.Limits(max_dense_entries=0))
         assert ("shared_shifted_lanczos" in plan.explain()) is shares
         assert relative(plan(query), reference(to_host_array(g @ g.T + np.eye(N)), b, r)) < 1e-11
     with pytest.raises(stx.errors.PlanningError, match="CG needs real poles"):
-        stx.plan(rational_action(a, b, PAIRED, method=stx.CG()))
+        stx.plan(rational_action(a, b, PAIRED, method=stx.methods.CG()))
 
 
 def test_plans_price_the_work_of_each_strategy():
@@ -371,7 +374,7 @@ def test_residuals_of_many_poles_plan_one_solve_for_each(kind, count):
 def test_method_types_are_validated():
     a, b = stx.identity(2), np.ones(2)
     with pytest.raises(TypeError, match="does not solve"):
-        rational_action(a, b, PAIRED, method=stx.Lanczos())
+        rational_action(a, b, PAIRED, method=stx.methods.Lanczos())
     with pytest.raises(TypeError, match="PartialFraction"):
         rational_action(a, b, (1.0, 2.0))  # type: ignore[arg-type]
     with pytest.raises(ValueError, match="square|rows"):
@@ -391,7 +394,7 @@ def test_solve_error_bound_weights_each_residual_before_adding():
     matrix = (matrix + matrix.T) / 2
     a, b = stx.dense(matrix, stx.positive_definite), rng.normal(size=(N, 2))
     r = PartialFraction.inv_sqrt((0.99, 9.01), 10)
-    loose = stx.CG(rtol=1e-3, preconditioner=None)
+    loose = stx.methods.CG(rtol=1e-3, preconditioner=None)
     queries = (
         rational_action(a, b, r, method=loose),
         rational_residuals(a, b, r, method=loose),
@@ -517,11 +520,13 @@ def test_a_pole_at_an_eigenvalue_that_b_does_not_excite():
     direct = stx.results(rational_action(a, b, r))
     assert int(direct.status) == UNRESOLVED and np.isnan(direct.value).all()
     assert int(stx.results(stx.solve(a - stx.identity(2), b)).status) != OK
-    for method in (stx.GMRES(preconditioner=None), RationalKrylov(poles=(-1.0,))):
+    for method in (stx.methods.GMRES(preconditioner=None), RationalKrylov(poles=(-1.0,))):
         result = stx.results(rational_action(a, b, r, method=method))
         assert result.ok
         np.testing.assert_allclose(result.value, [0.0, 1.0], atol=1e-14)
-    gmres = stx.results(stx.solve(a - stx.identity(2), b, method=stx.GMRES(preconditioner=None)))
+    gmres = stx.results(
+        stx.solve(a - stx.identity(2), b, method=stx.methods.GMRES(preconditioner=None))
+    )
     assert gmres.ok
     np.testing.assert_allclose(gmres.value, [0.0, 1.0], atol=1e-14)
 
@@ -532,8 +537,8 @@ def test_iterative_methods_hold_a_singular_system_to_its_residual(verify):
     # of b along that eigenspace below its tolerance, exactly as stx.solve does.
     a, r = stx.diag(np.array([1.0, 2.0])), PartialFraction((1.0,), (1.0,))
     cases = (
-        (np.array([0.0, 1.0]), stx.GMRES(preconditioner=None, x0=np.array([7.0, 0.0]))),
-        (np.array([1e-10, 1.0]), stx.GMRES(preconditioner=None)),
+        (np.array([0.0, 1.0]), stx.methods.GMRES(preconditioner=None, x0=np.array([7.0, 0.0]))),
+        (np.array([1e-10, 1.0]), stx.methods.GMRES(preconditioner=None)),
     )
     for b, method in cases:
         result = stx.results(rational_action(a, b, r, method=method), verify_residuals=verify)
@@ -570,7 +575,7 @@ FAILURES = {
     "iterations": (
         rotated([5.0, 7.0, 9.0]),
         POLE,
-        stx.GMRES(max_iterations=1, restart=1, preconditioner=None),
+        stx.methods.GMRES(max_iterations=1, restart=1, preconditioner=None),
         {NOT_CONVERGED},
     ),
     "steps": (rotated([5.0, 7.0, 9.0]), POLE, RationalKrylov(steps=1), {NOT_CONVERGED}),
@@ -606,7 +611,7 @@ def test_failures_are_reported_in_values_and_derivatives(case, jit):
 def test_nonfinite_right_hand_side_fails(backend, bad):
     b = np.array([1.0, bad, 2.0])
     a = stx.dense(backend.array(rotated([1.0, 2.0, 3.0])))
-    for method in (None, stx.GMRES(preconditioner=None), RationalKrylov()):
+    for method in (None, stx.methods.GMRES(preconditioner=None), RationalKrylov()):
         result = stx.results(rational_action(a, backend.array(b), PAIRED, method=method))
         assert int(result.status) != OK and np.isnan(to_host_array(result.value)).all()
 
@@ -641,7 +646,7 @@ def test_vmap_isolates_failed_lanes():
 def test_columns_fail_independently():
     a = jnp.diag(jnp.array([1.0, 4.0, 5.0, 7.0]))
     b = jnp.stack((jnp.array([1.0, 0.0, 0.0, 0.0]), jnp.ones(4)), axis=1)
-    method = stx.GMRES(max_iterations=1, restart=1, preconditioner=None)
+    method = stx.methods.GMRES(max_iterations=1, restart=1, preconditioner=None)
 
     def query(a, b):
         return rational_action(stx.dense(a), b, POLE, method=method)
@@ -860,7 +865,7 @@ def test_matrix_free_operator_keeps_its_promise_to_form_nothing():
         a = stx.linear(
             lambda x, d: d * x, (n, n), entries.dtype, stx.positive_definite, inputs=(entries,)
         )
-        method = stx.CG(preconditioner=None, rtol=1e-12)
+        method = stx.methods.CG(preconditioner=None, rtol=1e-12)
         return stx.compute(rational_action(a, b, r, method=method), limits=limits)
 
     b = jnp.ones(n)

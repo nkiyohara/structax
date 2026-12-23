@@ -37,7 +37,7 @@ def test_array_damping_cg_keeps_status_dtype(backend):
         stx.positive_definite,
     )
     assert to_host_array(a.status).dtype == np.int32
-    query = stx.solve(a, array(np.ones(2)), method=stx.CG(preconditioner=None, rtol=1e-12))
+    query = stx.solve(a, array(np.ones(2)), method=stx.methods.CG(preconditioner=None, rtol=1e-12))
     assert_ok_value(
         stx.results(query, limits=stx.Limits(max_dense_entries=0)),
         np.linalg.solve(matrix.T @ matrix + 0.2 * np.eye(2), np.ones(2)),
@@ -53,7 +53,7 @@ def test_array_damping_cg_jit():
             jacobian = stx.jacobian(jnp.sin, jnp.ones(2))
             a = stx.assume(curvature.gauss_newton(jacobian, damping=damping), stx.positive_definite)
             return stx.results(
-                stx.solve(a, jnp.ones(2), method=stx.CG(preconditioner=None)),
+                stx.solve(a, jnp.ones(2), method=stx.methods.CG(preconditioner=None)),
                 limits=stx.Limits(max_dense_entries=0),
             )
 
@@ -87,7 +87,7 @@ def test_saved_implicit_gram_keeps_shared_leaves():
     with jax.enable_x64():
         basis = jnp.asarray(np.random.default_rng(8).normal(size=(6, 2)))
         rhs = jnp.arange(1.0, 7.0)
-        method = stx.CG(preconditioner=None, rtol=1e-12, max_iterations=30)
+        method = stx.methods.CG(preconditioner=None, rtol=1e-12, max_iterations=30)
 
         def residual(x, theta):
             return jnp.exp(theta) * x + basis @ (basis.T @ x) - rhs
@@ -165,7 +165,7 @@ def test_exchangeable_trace_has_two_residual_projections(backend, complex_, rank
             np.trace(basis.conj().T @ matrix @ basis) + residual.conj() @ matrix @ residual
         )
     result = stx.results(
-        stx.trace(a, method=stx.XTrace(8), key=seed), limits=stx.Limits(max_dense_entries=0)
+        stx.trace(a, method=stx.methods.XTrace(8), key=seed), limits=stx.Limits(max_dense_entries=0)
     )
     assert_ok_value(result, np.mean(samples), rtol=2e-10, atol=2e-11)
     assert np.isnan(to_host_array(result.diagnostics.standard_error))
@@ -244,7 +244,7 @@ def test_selected_factor_actions_retain_only_thin_arrays(backend, builder):
 def test_dynamic_entry_fallback_obeys_column_limit(backend):
     array = backend.array
     a = chain(array, 7)
-    query = stx.entries(stx.inv(a), array(np.array([0, 1])), array(np.array([6, 5])))
+    query = stx.linalg.entries(stx.inv(a), array(np.array([0, 1])), array(np.array([6, 5])))
     with pytest.raises(stx.PlanningError, match="column_loops"):
         stx.plan(query, limits=stx.Limits(max_dense_entries=0, max_column_loops=0))
 
@@ -256,7 +256,7 @@ def test_static_inverse_entries_use_selected_factors(backend):
         a = chain(array, n)
         rows = tuple(range(n)) + tuple(range(n - 1))
         cols = tuple(range(n)) + tuple(range(1, n))
-        query = stx.entries(stx.inv(a), rows, cols)
+        query = stx.linalg.entries(stx.inv(a), rows, cols)
         plan = stx.plan(query, limits=stx.Limits(max_dense_entries=0, max_column_loops=0))
         assert "read_selected_inverse_entries" in plan.explain()
         reference = np.linalg.inv(3 * np.eye(n) - np.eye(n, k=1) - np.eye(n, k=-1))
@@ -270,7 +270,7 @@ def test_static_inverse_entries_use_selected_factors(backend):
 def test_static_entries_outside_fill_keep_column_fallback(backend):
     array = backend.array
     a = chain(array, 6)
-    query = stx.entries(stx.inv(a), (0,), (5,))
+    query = stx.linalg.entries(stx.inv(a), (0,), (5,))
     assert_ok_value(
         stx.results(query, limits=stx.Limits(max_dense_entries=0)),
         np.linalg.inv(3 * np.eye(6) - np.eye(6, k=1) - np.eye(6, k=-1))[[0], [5]],
@@ -314,7 +314,7 @@ def test_updated_root_has_quadratic_extraction_cost(backend):
         lower = stx.triangular(array(np.eye(n)))
         base = stx.operators.Factored(stx.identity(n), lower @ lower.H, array(np.int32(0)))
         update = np.cos(np.arange(n, dtype=float))[:, None] / n
-        query = stx.sqrt_factor(base + stx.low_rank(array(update)))
+        query = stx.linalg.sqrt_factor(base + stx.low_rank(array(update)))
         plan = stx.plan(query)
         result = plan.results(query)
         assert_ok_value(

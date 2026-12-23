@@ -95,7 +95,9 @@ def test_ekfac_queries_use_supplied_basis_at_form_zero(factors):
     qg = jnp.linalg.eigh(g)[1]
     scale = jnp.array([[0.0, 0.7, 1.4], [0.6, 1.8, 2.4]])
     damping = 0.4
-    h = cx.ekfac(stx.assume(stx.dense(qa.conj().T).H, stx.unitary), qg, scale, damping=damping)
+    h = cx.ekfac(
+        stx.assume(stx.dense(qa.conj().T).H, stx.properties.unitary), qg, scale, damping=damping
+    )
     basis = jnp.kron(qa, qg)
     eigenvalues = scale.ravel() + damping
     expected = (basis * eigenvalues) @ basis.conj().T
@@ -145,7 +147,7 @@ def test_gauss_newton_jacobian_and_fisher_with_cg():
     expected = j.T @ (jnp.diag(p) - jnp.outer(p, p)) @ j + 0.2 * jnp.eye(x.size)
     rhs = jnp.linspace(0.1, 0.5, x.size)
     solution = stx.results(
-        stx.solve(h, rhs, method=stx.CG(rtol=1e-13)), limits=stx.Limits(max_dense_entries=0)
+        stx.solve(h, rhs, method=stx.methods.CG(rtol=1e-13)), limits=stx.Limits(max_dense_entries=0)
     )
     assert_ok_value(solution, jnp.linalg.solve(expected, rhs), rtol=1e-12, atol=1e-12)
 
@@ -205,7 +207,7 @@ def test_softmax_jacobian_and_fisher_have_constant_null_vector():
 
     h = cx.softmax_fisher(probs)
     rhs = logits - logits.mean()
-    damped = h + 0.2 * stx.identity_like(h)
+    damped = h + 0.2 * stx.structures.identity_like(h)
     assert_ok_value(
         stx.results(stx.solve(damped, rhs), limits=stx.Limits(max_dense_entries=16)),
         jnp.linalg.solve(expected + 0.2 * jnp.eye(4), rhs),

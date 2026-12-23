@@ -71,7 +71,7 @@ A rule is a function whose docstring states the mathematics. The decorators in
 `when=` lists the properties the rule assumes. Use `theorem=` to name the
 Lean theorem for an identity. Existing `proof=` declarations remain valid. Rules are
 values: a `Rules` set is passed to `stx.plan` or `stx.compute`, and no rule is
-registered globally. `stx.default_rules.extend(rule)` adds a rule, and
+registered globally. `stx.api.default_rules.extend(rule)` adds a rule, and
 `.without("name")` removes one. `Rules.of_kind(...)`, `Rules.equivalences` and
 `Rules.fusion_rules` list the rules of a set by kind.
 
@@ -81,7 +81,7 @@ registered globally. `stx.default_rules.extend(rule)` adds a rule, and
 | `measure(name, value)` | `structax.ir` | Records a diagnostic, such as `iterations`, on the answer |
 | `@fusion(groups, producers=...)` | `structax.rules` | Answers several queries with one computation |
 | `@reduction(..., batchable=True)` | `structax.rules` | Lets independent vector actions be packed into one |
-| `@reduction(..., offer=...)` | `structax.rules` | Proposes a named method to `stx.Auto` |
+| `@reduction(..., offer=...)` | `structax.rules` | Proposes a named method to `stx.methods.Auto` |
 | `hold(name, value)`, `held` | `structax.ir`, derivative bodies | Keeps forward values for a derivative or tangent |
 | `producers=`, `via=`, `delegate` | `@derivative`, `@tangent` | Reuses what a specific reduction saved |
 | `FactoredForm(name, parts)` | `structax.rules.forms` | Names the form a `factorization` produces, so that queries can be answered from its parts |
@@ -104,7 +104,7 @@ two occurrences of one operand. Use static predicates such as `u.square` as
 pattern guards. A keyword-only `bindings` argument receives the named matches.
 
 A library selects rules, kernels and checkpoint codecs together. Use
-`stx.Library.compose(stx.default_library, provider)` to extend the installed
+`stx.rules.Library.compose(stx.api.default_library, provider)` to extend the installed
 defaults. A provider can contribute only one of these collections. Here the
 operator supplies its own action and the provider supplies its wire identity.
 
@@ -134,10 +134,10 @@ class Stored(stx.Operator):
         return self.entries @ x
 
 
-provider = stx.Provider(
+provider = stx.rules.Provider(
     "vendor.stored", 1, codecs=Codecs(codec(Stored, id="vendor.Stored", version=1))
 )
-library = stx.Library.compose(stx.default_library, provider)
+library = stx.rules.Library.compose(stx.api.default_library, provider)
 with stx.use_backend("numpy"), TemporaryDirectory() as directory:
     path = Path(directory) / "plan.json"
     query = Stored(np.arange(6.0).reshape(2, 3)) @ np.ones(3)
@@ -197,7 +197,7 @@ storage. The planner adds every yielded form to the same e-graph class as the
 original and may use the equality in either direction, so the queries asked of one
 representation can be answered through the other; see
 [Tensors and networks](tensors-and-networks.md). The default set holds the built-in
-ones in `stx.default_rules.equivalences`. This one restates the built-in
+ones in `stx.api.default_rules.equivalences`. This one restates the built-in
 `inverse_kronecker`:
 
 ```python
@@ -222,7 +222,7 @@ def inverse_of_kron(a: Inverse):
         yield stx.kron(*(stx.inv(f) for f in source.factors))
 
 
-own = stx.default_rules.without("inverse_kronecker").extend(inverse_of_kron)
+own = stx.api.default_rules.without("inverse_kronecker").extend(inverse_of_kron)
 rng = np.random.default_rng(0)
 a = rng.standard_normal((3, 3)) + 3 * np.eye(3)
 b = rng.standard_normal((4, 4)) + 3 * np.eye(4)
@@ -264,7 +264,7 @@ def trace_of_kron(a: Kronecker):
     return reduce(mul, (ask(stx.trace(factor)) for factor in a.factors))
 
 
-own = stx.default_rules.without("trace_kron").extend(trace_of_kron)
+own = stx.api.default_rules.without("trace_kron").extend(trace_of_kron)
 rng = np.random.default_rng(3)
 a, b = rng.standard_normal((3, 3)), rng.standard_normal((4, 4))
 query = stx.trace(stx.kron(stx.dense(jnp.asarray(a)), stx.dense(jnp.asarray(b))))
@@ -350,7 +350,7 @@ jax.config.update("jax_enable_x64", True)
 matrix = jnp.asarray(np.random.default_rng(0).standard_normal((300, 400)))
 A = stx.dense(matrix)
 queries = (A @ jnp.ones(400), A @ jnp.arange(400.0))
-rules = stx.default_rules.extend(stacked_products)
+rules = stx.api.default_rules.extend(stacked_products)
 limits = stx.Limits(cost_model=MemoryBound(1e10))
 
 first, second = stx.compute(queries, rules=rules, limits=limits)
@@ -385,9 +385,9 @@ including in their subqueries. When several producers can implement an action, t
 planner compares the shared plans with the independent ones, and only the calls that
 run count toward the cost.
 
-## Offering a method to `stx.Auto`
+## Offering a method to `stx.methods.Auto`
 
-A reduction for a named method can declare `offer=f`. When a caller uses `stx.Auto()`,
+A reduction for a named method can declare `offer=f`. When a caller uses `stx.methods.Auto()`,
 the planner calls `f(query)`, which reads only shapes, promises and policy settings and
 returns a method with settings for this query, or `None` outside its domain. A reduction
 that forwards its method to a child query can return that child query instead, to offer
@@ -420,7 +420,7 @@ bound its norm from below. Renaming or replacing a reduction keeps that check.
 ## A custom cost model
 
 `stx.api.HardwareProfile` estimates seconds from arithmetic rates, bandwidth and
-latency, and `stx.calibrate_hardware()` measures one (see
+latency, and `stx.api.calibrate_hardware()` measures one (see
 [ranking by estimated time](planning-and-limits.md#ranking-by-estimated-time)). Any
 object with a `name` and a method `price(cost)` that
 returns a nonnegative duration can take its place in `stx.Limits(cost_model=...)`, as
@@ -485,14 +485,13 @@ how to propose a rule for the library.
 
 ## Migrating extensions to v0.4
 
-The top-level API now lists `stx.Library`, `stx.Provider`, `stx.default_library`
-and `stx.default_codecs` in `__all__` and in the reference. They used to be
-available only by attribute lookup.
+In v0.6, import `Library` and `Provider` from `structax.rules`. The installed
+defaults live in `structax.api`. See the [migration table](migration.md).
 
 | Earlier code or area | v0.4 |
 |---|---|
-| `stx.serialization.default_codecs` | Use `stx.default_codecs` or `library.codecs`. |
-| `structax.rules.core_rules` | Use `stx.default_rules` for the installed selection. For isolated extensions compose the required providers with `stx.Library.compose` and use the resulting `.rules`. |
+| `stx.serialization.default_codecs` | Use `stx.api.default_codecs` or `library.codecs`. |
+| `structax.rules.core_rules` | Use `stx.api.default_rules` for the installed selection. For isolated extensions compose the required providers with `stx.rules.Library.compose` and use the resulting `.rules`. |
 | `EGraph()` or `OperatorEGraph()` | Pass `rules=library.rules` explicitly so the graph sees the same providers as planning. |
 | `@factorization(..., verifies=...)` | Call `verify_promise` with the measured predicate in the rule body. An unused declaration never checked a promise. |
 | Traversal records | Derive from `structax.fields.PyTreeNode`. Expose status inputs through `stored_statuses` or `status_field`. |

@@ -19,7 +19,7 @@ from structax.generic.identities import factor_out_kronecker
 from structax.ir.program import Region
 from structax.operators import Product
 
-RULES = stx.default_rules
+RULES = stx.api.default_rules
 
 PD = stx.positive_definite
 

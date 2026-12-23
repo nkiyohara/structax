@@ -33,7 +33,7 @@ def test_distinct_promise_is_runtime_checked(float64_backend):
     assert np.isnan(to_host_array(result.value)).all()
     repeated = stx.selection(xp([4, 1, 4]), 6)
     reference = np.eye(6)[[4, 1, 4]] @ np.diag(d) @ np.eye(6)[[4, 1, 4]].T
-    answer(stx.dense_entries(repeated @ stx.diag(xp(d)) @ repeated.H), reference, form=9)
+    answer(stx.linalg.dense_entries(repeated @ stx.diag(xp(d)) @ repeated.H), reference, form=9)
 
 
 @pytest.mark.slow
@@ -136,7 +136,7 @@ def test_thin_lowrank_spectral_queries(float64_backend, complex_values):
         (stx.svdvals(a), np.linalg.svd(reference, compute_uv=False)),
         (stx.lstsq(a, xp(y), rtol=1e-12), pinv @ y),
         (stx.pinv(a, rtol=1e-12) @ xp(y), pinv @ y),
-        (stx.null_space(a, rtol=1e-12) @ xp(x), (np.eye(11) - pinv @ reference) @ x),
+        (stx.linalg.null_space(a, rtol=1e-12) @ xp(x), (np.eye(11) - pinv @ reference) @ x),
         (stx.norm(a), np.linalg.norm(reference)),
         (stx.norm(a, ord=2), np.linalg.norm(reference, ord=2)),
     ]
@@ -166,7 +166,7 @@ def test_ridge_and_right_diagonal_lstsq(float64_backend, scaled):
     rng = np.random.default_rng(70)
     a = rng.normal(size=(9, 4))
     d = np.arange(1.0, 5.0)
-    operator = stx.dense(xp(a), stx.full_column_rank)
+    operator = stx.dense(xp(a), stx.properties.full_column_rank)
     if scaled:
         operator = operator @ stx.diag(xp(d), stx.invertible)
         reference, y, form = a @ np.diag(d), rng.normal(size=9), 0
@@ -190,11 +190,11 @@ def test_qr_root(float64_backend, complex_values):
         u = u + 0.3j * u[::-1]
     d = np.linspace(0.5, 1.0, 8)
     a = stx.diag(xp(d), stx.positive_definite) + stx.low_rank(xp(u))
-    query = stx.sqrt_factor(a, method=stx.QRCholesky())
+    query = stx.linalg.sqrt_factor(a, method=stx.methods.QRCholesky())
     plan = stx.plan(query, limits=stx.Limits(max_dense_entries=64))
     result = plan.results(query)
     assert result.ok and "qr_lowrank_sqrt_factor" in plan.explain()
-    assert plan.exact and plan.methods == (stx.QRCholesky,)
+    assert plan.exact and plan.methods == (stx.methods.QRCholesky,)
     root = to_host_array(result.value)
     np.testing.assert_allclose(root @ root.conj().T, np.diag(d) + u @ u.conj().T, atol=2e-14)
     assert not any(ins.op == "cholesky" for ins in plan._program.body)
@@ -210,7 +210,8 @@ def test_qr_root_ill_conditioned(float64_backend):
     d = np.full(2, 1e-12)
     a = stx.diag(xp(d), stx.positive_definite) + stx.low_rank(xp(u))
     result = stx.results(
-        stx.sqrt_factor(a, method=stx.QRCholesky()), limits=stx.Limits(max_dense_entries=4)
+        stx.linalg.sqrt_factor(a, method=stx.methods.QRCholesky()),
+        limits=stx.Limits(max_dense_entries=4),
     )
     assert result.ok
     root = to_host_array(result.value)
@@ -263,7 +264,7 @@ def test_structural_frobenius_norm(float64_backend, kind):
     elif kind == "selection":
         operator, reference = stx.selection(xp([2, 0, 2]), 4), np.eye(4)[[2, 0, 2]]
     elif kind == "fourier":
-        operator, reference = stx.dft(3), np.fft.fft(np.eye(3), axis=0, norm="ortho")
+        operator, reference = stx.structures.dft(3), np.fft.fft(np.eye(3), axis=0, norm="ortho")
     elif kind == "kron":
         operator, reference = stx.kron(stx.dense(xp(a)), stx.dense(xp(a))), np.kron(a, a)
     elif kind == "block_diag":
@@ -396,7 +397,7 @@ def test_qr_root_general_core(float64_backend):
     c = np.array([[2.0, 0.2], [0.2, 1.0]])
     U = stx.dense(xp(u))
     operator = 0.3 * stx.identity(8) + U @ stx.dense(xp(c), stx.positive_definite) @ U.H
-    query = stx.sqrt_factor(operator, method=stx.QRCholesky())
+    query = stx.linalg.sqrt_factor(operator, method=stx.methods.QRCholesky())
     result = stx.results(query, limits=stx.Limits(max_dense_entries=64))
     assert result.ok
     r = to_host_array(result.value)
@@ -452,7 +453,7 @@ def test_retained_qr_factor_serves_solves(float64_backend):
     a = stx.diag(xp(np.ones(6)), stx.positive_definite) + stx.low_rank(xp(u))
     retained = stx.factor(
         a,
-        for_queries=lambda K: stx.sqrt_factor(K, method=stx.QRCholesky()),
+        for_queries=lambda K: stx.linalg.sqrt_factor(K, method=stx.methods.QRCholesky()),
         limits=stx.Limits(max_dense_entries=36),
     )
     assert retained.status == stx.Status.OK
@@ -504,7 +505,7 @@ def test_qr_root_positive_term_weights(float64_backend, identity_base, dynamic):
     base = stx.identity(8) if identity_base else stx.diag(xp(d), stx.positive_definite)
     update = stx.low_rank(xp(u))
     w1, w2 = (xp(0.7), xp(1.3)) if dynamic else (0.7, 1.3)
-    query = stx.sqrt_factor(update * w1 + base * w2, method=stx.QRCholesky())
+    query = stx.linalg.sqrt_factor(update * w1 + base * w2, method=stx.methods.QRCholesky())
     plan = stx.plan(query, limits=stx.Limits(max_dense_entries=64))
     result = plan.results(query)
     assert result.ok
@@ -514,7 +515,9 @@ def test_qr_root_positive_term_weights(float64_backend, identity_base, dynamic):
     assert "qr_lowrank_sqrt_factor" in plan.explain()
     if dynamic:
         for bad in (-0.7, 0.0, np.nan):
-            q = stx.sqrt_factor(update * xp(bad) + base * w2, method=stx.QRCholesky())
+            q = stx.linalg.sqrt_factor(
+                update * xp(bad) + base * w2, method=stx.methods.QRCholesky()
+            )
             assert plan.results(q).status == stx.Status.VIOLATED
 
 
@@ -524,7 +527,8 @@ def test_qr_root_dynamic_weight_derivatives():
     def f(w):
         a = stx.low_rank(u) * w[0] + stx.identity(6) * w[1]
         r = stx.compute(
-            stx.sqrt_factor(a, method=stx.QRCholesky()), limits=stx.Limits(max_dense_entries=36)
+            stx.linalg.sqrt_factor(a, method=stx.methods.QRCholesky()),
+            limits=stx.Limits(max_dense_entries=36),
         )
         return jnp.sum(r * r)
 
@@ -561,7 +565,8 @@ def test_qr_root_zero_mask_analytic_jax_derivatives():
         U = stx.dense(u)
         a = stx.identity(4) + U @ stx.diag(w, stx.positive_semidefinite) @ U.H
         r = stx.compute(
-            stx.sqrt_factor(a, method=stx.QRCholesky()), limits=stx.Limits(max_dense_entries=16)
+            stx.linalg.sqrt_factor(a, method=stx.methods.QRCholesky()),
+            limits=stx.Limits(max_dense_entries=16),
         )
         return jnp.sum(r)
 
@@ -584,7 +589,8 @@ def test_qr_root_zero_mask_analytic_torch_derivatives():
         U = stx.dense(u)
         a = stx.identity(4) + U @ stx.diag(w, stx.positive_semidefinite) @ U.H
         r = stx.compute(
-            stx.sqrt_factor(a, method=stx.QRCholesky()), limits=stx.Limits(max_dense_entries=16)
+            stx.linalg.sqrt_factor(a, method=stx.methods.QRCholesky()),
+            limits=stx.Limits(max_dense_entries=16),
         )
         return torch.sum(r)
 
@@ -605,7 +611,8 @@ def test_qr_root_allows_semidefinite_diagonal_base(float64_backend):
     d = np.array([0.0, 1.0, 2.0])
     a = stx.diag(xp(d), stx.positive_semidefinite) + stx.low_rank(xp(u))
     result = stx.results(
-        stx.sqrt_factor(a, method=stx.QRCholesky()), limits=stx.Limits(max_dense_entries=9)
+        stx.linalg.sqrt_factor(a, method=stx.methods.QRCholesky()),
+        limits=stx.Limits(max_dense_entries=9),
     )
     assert result.ok
     root = to_host_array(result.value)

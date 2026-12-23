@@ -65,7 +65,7 @@ def test_dense_generator_tensor_contraction_derivatives():
     rhs = jnp.array([[1.0, 3.0], [2.0, -1.0]])
 
     def graph(a, b):
-        return stx.einsum("ij,jk->ik", stx.dense(a, stx.full_column_rank), b)
+        return stx.einsum("ij,jk->ik", stx.dense(a, stx.properties.full_column_rank), b)
 
     assert any(isinstance(node.value, Dense) for node in graph(matrix, rhs).nodes)
     _agree_in_both_modes(lambda a, b: stx.compute(graph(a, b)), jnp.matmul, (matrix, rhs))
@@ -202,7 +202,7 @@ def test_structured_rhs_solve_excludes_inactive_columns_from_factor_gradients(re
         else:
             rhs = stx.einsum("ir,rc->i|c", left, right)
             if representation == "wrapped":
-                rhs = stx.TensorNetwork.from_array(rhs, rhs.signature)
+                rhs = stx.tensor_ops.TensorNetwork.from_array(rhs, rhs.signature)
         return stx.compute(stx.solve(stx.diag(diagonal), rhs))[:, 0].sum()
 
     def expected(diagonal, left, right):

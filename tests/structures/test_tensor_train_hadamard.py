@@ -66,7 +66,7 @@ def test_every_orientation_matches_the_dense_trace(backend, left, right):
         wrap = jnp.asarray if backend == "jax" else np.asarray
         a = ORIENTATIONS[left][0](tensor_train([wrap(core) for core in x]))
         b = ORIENTATIONS[right][0](tensor_train([wrap(core) for core in y]))
-        query = stx.trace(stx.multiply(a, b))
+        query = stx.trace(stx.tensor_ops.multiply(a, b))
         plan = stx.plan(query, limits=LIMITS)
         assert RULE in {rule.name for rule in plan.rules_used}
         answer = plan.results(query)
@@ -82,7 +82,7 @@ def test_real_trains_of_any_length(modes):
     rng = np.random.default_rng(2)
     x = random_cores(rng, modes, (3,) * (len(modes) - 1))
     y = random_cores(rng, modes, (2,) * (len(modes) - 1))
-    query = stx.trace(stx.multiply(tensor_train(x), tensor_train(y)))
+    query = stx.trace(stx.tensor_ops.multiply(tensor_train(x), tensor_train(y)))
     plan = stx.plan(query, limits=LIMITS)
     # The diagonal of a single core is already stored, so its entries are summed directly.
     assert (RULE in {rule.name for rule in plan.rules_used}) is (len(modes) > 1)
@@ -95,7 +95,9 @@ def test_mixed_core_dtypes():
     rng = np.random.default_rng(3)
     x = [core.astype(np.float32) for core in random_cores(rng, (2, 3), (2,))]
     y = random_cores(rng, (2, 3), (3,), complex_values=True)
-    value = stx.compute(stx.trace(stx.multiply(tensor_train(x), tensor_train(y))), limits=LIMITS)
+    value = stx.compute(
+        stx.trace(stx.tensor_ops.multiply(tensor_train(x), tensor_train(y))), limits=LIMITS
+    )
     assert value.dtype == np.complex128
     expected = np.sum(np.diag(dense([c.astype(float) for c in x])) * np.diag(dense(y)))
     np.testing.assert_allclose(value, expected, rtol=1e-12)
@@ -104,14 +106,14 @@ def test_mixed_core_dtypes():
 def test_an_empty_mode_has_zero_trace():
     x, y = [np.ones((1, 2, 2, 2)), np.ones((2, 0, 0, 1))], [np.ones((1, 2, 2, 1))] * 1
     y.append(np.ones((1, 0, 0, 1)))
-    assert stx.compute(stx.trace(stx.multiply(tensor_train(x), tensor_train(y)))) == 0
+    assert stx.compute(stx.trace(stx.tensor_ops.multiply(tensor_train(x), tensor_train(y)))) == 0
 
 
 def test_the_entrywise_product_is_not_the_matrix_product():
     rng = np.random.default_rng(4)
     x, y = random_cores(rng, (2, 3), (2,)), random_cores(rng, (2, 3), (3,))
     a, b = tensor_train(x), tensor_train(y)
-    entrywise, product = stx.compute((stx.trace(stx.multiply(a, b)), stx.trace(a @ b)))
+    entrywise, product = stx.compute((stx.trace(stx.tensor_ops.multiply(a, b)), stx.trace(a @ b)))
     np.testing.assert_allclose(entrywise, np.trace(dense(x) * dense(y)), rtol=1e-12)
     np.testing.assert_allclose(product, np.trace(dense(x) @ dense(y)), rtol=1e-12)
     assert abs(entrywise - product) > 1e-3
@@ -121,15 +123,15 @@ def test_trains_that_do_not_share_square_modes():
     rng = np.random.default_rng(5)
     a = tensor_train(random_cores(rng, (2, 3), (2,)))
     with pytest.raises(ValueError):
-        stx.multiply(a, tensor_train(random_cores(rng, (2, 2), (2,))))
+        stx.tensor_ops.multiply(a, tensor_train(random_cores(rng, (2, 2), (2,))))
     wide = tensor_train(random_cores(rng, ((2, 3), (3, 4)), (2,)))
     with pytest.raises(ValueError):
-        stx.trace(stx.multiply(wide, wide))
+        stx.trace(stx.tensor_ops.multiply(wide, wide))
     # These have one 6 × 6 shape, but their diagonals do not factor over a common grid.
     split = random_cores(rng, ((2, 3), (3, 2)), (2,))
     swapped = random_cores(rng, (3, 2), (2,))
     for other in (split, swapped):
-        query = stx.trace(stx.multiply(a, tensor_train(other)))
+        query = stx.trace(stx.tensor_ops.multiply(a, tensor_train(other)))
         plan = stx.plan(query)
         assert RULE not in {rule.name for rule in plan.rules_used}
         cores = [np.asarray(core) for core in a.cores]
@@ -146,7 +148,7 @@ def test_the_planned_cost_counts_both_products_at_every_core():
     ):
         a = tensor_train(random_cores(rng, modes, left))
         b = tensor_train(random_cores(rng, modes, right))
-        plan = stx.plan(stx.trace(stx.multiply(a, b)), limits=LIMITS)
+        plan = stx.plan(stx.trace(stx.tensor_ops.multiply(a, b)), limits=LIMITS)
         products = [ins for ins in plan._program.body if ins.op == "matmul"]
         assert len(products) == 2 * len(modes)
         assert sum(int(ins.work.flops) for ins in products) == core_flops(modes, left, right)
@@ -167,7 +169,7 @@ def test_the_cost_is_linear_in_the_number_of_cores():
             y = [jnp.asarray(core) for core in random_cores(rng, (3,) * d, (3,) * (d - 1))]
 
             def f(x, y):
-                query = stx.trace(stx.multiply(tensor_train(x), tensor_train(y)))
+                query = stx.trace(stx.tensor_ops.multiply(tensor_train(x), tensor_train(y)))
                 return stx.compute(query, limits=LIMITS)
 
             graph = jax.make_jaxpr(jax.grad(f, (0, 1)))(x, y).jaxpr
@@ -175,7 +177,7 @@ def test_the_cost_is_linear_in_the_number_of_cores():
             largest.append(max(np.prod(o.aval.shape) for eq in graph.eqns for o in eq.outvars))
             compiled = jax.jit(jax.grad(f, (0, 1))).lower(x, y).compile()
             flops.append(compiled.cost_analysis()["flops"])
-            plan = stx.plan(stx.trace(stx.multiply(tensor_train(x), tensor_train(y))))
+            plan = stx.plan(stx.trace(stx.tensor_ops.multiply(tensor_train(x), tensor_train(y))))
             assert column_loops(plan._program) == 0
     assert 3 < flops[1] / flops[0] < 6
     assert largest[0] == largest[1]
@@ -193,7 +195,7 @@ def test_derivatives_match_the_dense_trace(complex_values):
     )
 
     def structured(x, y):
-        query = stx.trace(stx.multiply(tensor_train(x).H, tensor_train(y)))
+        query = stx.trace(stx.tensor_ops.multiply(tensor_train(x).H, tensor_train(y)))
         return jnp.real((1 - 2j) * stx.compute(query, limits=LIMITS))
 
     def reference(x, y):
@@ -218,7 +220,7 @@ def test_a_train_squared_shares_its_cores():
 
     def structured(cores):
         a = tensor_train(cores)
-        return stx.compute(stx.trace(stx.multiply(a, a)), limits=LIMITS)
+        return stx.compute(stx.trace(stx.tensor_ops.multiply(a, a)), limits=LIMITS)
 
     with stx.use_backend("jax"):
         actual = jax.grad(structured)(cores)
@@ -235,7 +237,9 @@ def test_torch_values_and_gradients():
     with stx.use_backend("torch"):
         leaves = [torch.tensor(core, requires_grad=True) for core in x]
         b = tensor_train([torch.tensor(core) for core in y])
-        value = stx.compute(stx.trace(stx.multiply(tensor_train(leaves), b)), limits=LIMITS)
+        value = stx.compute(
+            stx.trace(stx.tensor_ops.multiply(tensor_train(leaves), b)), limits=LIMITS
+        )
         np.testing.assert_allclose(value.item(), np.trace(dense(x) * dense(y)), rtol=1e-12)
         gradients = torch.autograd.grad(value, leaves)
     expected = jax.grad(

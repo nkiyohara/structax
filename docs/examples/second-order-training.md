@@ -42,7 +42,7 @@ The notebook runs on a CPU. A GPU is optional, for larger networks or datasets.
 It uses `module_coordinates(model).jacobian` and `pytree_coordinates` from
 [`structax.interop`](../reference/interop.md),
 [`curvature.gauss_newton`](../reference/curvature.md), a named
-[`stx.CG`](../reference/methods.md),
+[`stx.methods.CG`](../reference/methods.md),
 [`stx.Limits(max_dense_entries=0)`](../reference/planning.md), which forbids forming
 any matrix, and `stx.results`, which returns each step with its
 status and CG iteration count.
@@ -96,10 +96,10 @@ cannot answer  solve(H, y)
   at       H
   missing  lu: forming the matrix needs 64 entries; Limits.max_dense_entries is 0
            woodbury [update: H.terms[0]]: needs apply(…)
-  options  stx.solve(H, y, method=stx.Auto())
+  options  stx.solve(H, y, method=stx.methods.Auto())
            limits=stx.Limits(max_dense_entries=64)
            limits=stx.Limits(max_dense_entries=16384)
-           stx.solve(H, y, method=stx.CG()) (also BiCGSTAB, Chebyshev, FlexibleCG, FlexibleGMRES, BlockCG, BlockGMRES, MINRES, GMRES)
+           stx.solve(H, y, method=stx.methods.CG()) (also BiCGSTAB, Chebyshev, FlexibleCG, FlexibleGMRES, BlockCG, BlockGMRES, MINRES, GMRES)
 ```
 
 `curvature.gauss_newton(J, damping=1.0)` is the operator $J^{\mathsf T} J + \lambda I$
@@ -158,7 +158,7 @@ detail.
         return residual(params) @ residual(params) / 2
 
 
-    cg = stx.CG(rtol=1e-8, max_iterations=200)
+    cg = stx.methods.CG(rtol=1e-8, max_iterations=200)
 
 
     @jax.jit
@@ -292,7 +292,7 @@ detail.
         return residual(model) @ residual(model) / 2
 
 
-    cg = stx.CG(rtol=1e-8, max_iterations=200)
+    cg = stx.methods.CG(rtol=1e-8, max_iterations=200)
 
 
     @nnx.jit
@@ -371,7 +371,7 @@ detail.
         return residual(params) @ residual(params) / 2
 
 
-    cg = stx.CG(rtol=1e-8, max_iterations=200)
+    cg = stx.methods.CG(rtol=1e-8, max_iterations=200)
 
 
     @jax.jit
@@ -438,7 +438,7 @@ detail.
         return residual(model) @ residual(model) / 2
 
 
-    cg = stx.CG(rtol=1e-8, max_iterations=200)
+    cg = stx.methods.CG(rtol=1e-8, max_iterations=200)
 
 
     @eqx.filter_jit
@@ -515,7 +515,7 @@ detail.
         return residual(model, x_t) @ residual(model, x_t) / 2
 
 
-    cg = stx.CG(rtol=1e-8, max_iterations=200)
+    cg = stx.methods.CG(rtol=1e-8, max_iterations=200)
 
 
     def gauss_newton_step(model):

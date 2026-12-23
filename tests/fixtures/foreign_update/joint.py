@@ -93,7 +93,9 @@ def exercise(mode, integrated):
     route = "integrated" if integrated else "generic"
     lib = library()
     if not integrated:
-        lib = stx.Library(*(p for p in lib.providers if query_selected_diagonal not in p.rules))
+        lib = stx.rules.Library(
+            *(p for p in lib.providers if query_selected_diagonal not in p.rules)
+        )
         assert query_selected_diagonal not in lib.rules
     theta = jnp.linspace(-1.0, 1.0, 6)
     u = jnp.arange(12.0).reshape(6, 2) / 30
@@ -122,7 +124,7 @@ def exercise(mode, integrated):
         print(f"completed save {route}")
         return
 
-    without_kernel = stx.Library(
+    without_kernel = stx.rules.Library(
         *(
             replace(p, kernels=kernels.Kernels()) if p.id == "foreign.update" else p
             for p in lib.providers

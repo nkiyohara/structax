@@ -152,7 +152,7 @@ def test_kronecker_of_strided_selections():
         selected = stx.kron(r, s)
         sub = selected @ stx.kron(left, right) @ selected.H
         value = stx.compute(stx.solve(sub, np.arange(12.0)), limits=NO_DENSE)
-        dense = [np.asarray(stx.compute(stx.dense_entries(a))) for a in (left, right)]
+        dense = [np.asarray(stx.compute(stx.linalg.dense_entries(a))) for a in (left, right)]
     expected = np.kron(dense[0][::2, ::2], dense[1][1::3, 1::3])
     np.testing.assert_allclose(value, np.linalg.solve(expected, np.arange(12.0)), rtol=1e-11)
 

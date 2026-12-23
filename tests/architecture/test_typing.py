@@ -15,7 +15,7 @@ import structax as stx
 
 
 def _assert_same_tree(queries, answers):
-    if isinstance(queries, stx.Query):
+    if isinstance(queries, stx.api.Query):
         assert isinstance(answers, stx.Result)
         np.testing.assert_array_equal(answers.value, stx.compute(queries))
         return
@@ -70,13 +70,13 @@ def test_consumer_static_result_types(tmp_path, tool):
             ActionCallback, OperatorFactory, TileCallback, TreeCallback,
         )
 
-        assert_type(stx.default_library, Library)
-        assert_type(stx.default_codecs, Codecs)
-        custom = assert_type(stx.Provider("test.extension", 1), Provider)
-        library = assert_type(stx.Library.compose(stx.default_library, custom), Library)
+        assert_type(stx.api.default_library, Library)
+        assert_type(stx.api.default_codecs, Codecs)
+        custom = assert_type(stx.rules.Provider("test.extension", 1), Provider)
+        library = assert_type(stx.rules.Library.compose(stx.api.default_library, custom), Library)
         K = stx.diag(jnp.array([2.0, 3.0]))
         b = jnp.ones(2)
-        def product(left: stx.Operator, right: stx.Operator, vector: jax.Array) -> stx.Query:
+        def product(left: stx.Operator, right: stx.Operator, vector: jax.Array) -> stx.api.Query:
             matrix = assert_type(left @ right, stx.Operator)
             return matrix @ vector
 
@@ -91,7 +91,7 @@ def test_consumer_static_result_types(tmp_path, tool):
         assert_type(stx.results(rhs, optimize="joint", wrt=(b,)), stx.Result[Any])
 
         @stx.compute(optimize="joint", argnums=0)
-        def scaled(theta: jax.Array, y: jax.Array) -> stx.Query:
+        def scaled(theta: jax.Array, y: jax.Array) -> stx.api.Query:
             return stx.solve(stx.diag(jnp.exp(theta)), y)
 
         assert_type(scaled.plan(b, b), stx.api.Plan)
@@ -110,11 +110,11 @@ def test_consumer_static_result_types(tmp_path, tool):
         homogeneous = [rhs, rhs]
         assert_type(stx.results(homogeneous), list[stx.Result[Any]])
 
-        def variable(queries: tuple[stx.Query, ...]) -> tuple[stx.Result[Any], ...]:
+        def variable(queries: tuple[stx.api.Query, ...]) -> tuple[stx.Result[Any], ...]:
             return assert_type(stx.results(queries),
                                tuple[stx.Result[Any], ...])
 
-        def lookup(queries: Mapping[str, stx.Query]) -> stx.Result[Any]:
+        def lookup(queries: Mapping[str, stx.api.Query]) -> stx.Result[Any]:
             return assert_type(stx.results(queries)["rhs"], stx.Result[Any])
 
         assert_type(stx.results({"rhs": rhs})["rhs"], stx.Result[Any])
@@ -142,7 +142,7 @@ def test_consumer_static_result_types(tmp_path, tool):
     assert positive.returncode == 0, positive.stdout + positive.stderr
     invalid = [
         "answer.stauts",
-        "stx.Library.compose(7)",
+        "stx.rules.Library.compose(7)",
         'stx.compute(optimize="joint", wrt=(0,))',
         'stx.compute(optimize="joint", argnums=("theta",))',
         'stx.compute(rhs, optimize="joint", argnums=0)',

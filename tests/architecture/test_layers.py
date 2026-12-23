@@ -34,8 +34,8 @@ LAYERS = (
         ("planner", "functions", "integrations", "preconditioning"),
     ),
     (DOMAINS, ("api",)),
-    (("structures", "facade"), ("api",)),
-    (("structax",), ("structures", "facade", *DOMAINS)),
+    (("structures", "tensor_ops", "linalg", "facade"), ("api",)),
+    (("structax",), ("structures", "tensor_ops", "linalg", "facade", *DOMAINS)),
 )
 LEAN = "structax.interop.lean"
 _LEAN_PATH = re.compile(r"\.*((structax\.)?interop\.)?lean(\.\w+)*")

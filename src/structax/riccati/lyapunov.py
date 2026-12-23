@@ -201,7 +201,7 @@ def solve_lyapunov_factor(
         b: The n × m array B.
         continuous: Solve the continuous Lyapunov equation if true, the discrete
             Stein equation otherwise.
-        method: ``stx.ADI()`` to select low-rank ADI for a stored dense input.
+        method: ``stx.methods.ADI()`` to select low-rank ADI for a stored dense input.
         inner_method: The method for ADI's shifted solves.
         rtol: The relative residual tolerance.
         max_iterations: The largest number of ADI or Smith steps.

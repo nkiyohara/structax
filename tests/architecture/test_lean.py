@@ -13,7 +13,8 @@ import numpy as np
 import pytest
 
 import structax as stx
-from structax import default_rules, kernels
+from structax import kernels
+from structax.api import default_rules
 from structax.calculus import facts as structural_facts
 from structax.families.tensor_network import tensor_network_rewrites
 from structax.generic.closure_apply import (
@@ -380,9 +381,11 @@ def test_default_rule_theorem_references_resolve():
 
 def _hypergraph_cancellation_plans():
     with stx.use_backend("numpy"):
-        q = stx.TensorNetwork.from_array(stx.dense(np.eye(3, 2)), properties=(stx.isometric,))
-        u = stx.TensorNetwork.from_array(
-            stx.dense(np.array([[0.0, 1.0], [-1.0, 0.0]])), properties=(stx.unitary,)
+        q = stx.tensor_ops.TensorNetwork.from_array(
+            stx.dense(np.eye(3, 2)), properties=(stx.properties.isometric,)
+        )
+        u = stx.tensor_ops.TensorNetwork.from_array(
+            stx.dense(np.array([[0.0, 1.0], [-1.0, 0.0]])), properties=(stx.properties.unitary,)
         )
         return stx.plan(q.H @ q), stx.plan(u @ u.H)
 
@@ -650,7 +653,7 @@ def test_factoring_past_an_unrelated_summand(lean_library, tmp_path, product):
 
 
 def test_a_rewrite_with_an_unsupported_operator_stays_unvalidated():
-    a = stx.dst(4)
+    a = stx.structures.dst(4)
     b = stx.dense(np.ones((3, 3), dtype=np.float32))
     c = stx.dense(np.full((3, 3), 2, dtype=np.float32))
     operator = stx.kron(a, b) + stx.kron(a, c)
@@ -1053,7 +1056,7 @@ example (w : Fin 3 → ℝ) :
 
 @pytest.mark.slow
 def test_lean_checks_the_proof_of_a_plan(lean_library, tmp_path):
-    factors = stx.rowwise_kron(np.ones((5, 2)), np.ones((5, 3)))
+    factors = stx.tensor_ops.rowwise_kron(np.ones((5, 2)), np.ones((5, 3)))
     cases = (
         (
             "Woodbury.lean",
@@ -1155,7 +1158,7 @@ def congruence_plan(rules=default_rules):
     d = stx.diag(jnp.array([1.0, 2.0]), stx.positive_semidefinite)
     matrix = x @ d @ x.H + stx.identity(3)
     return stx.plan(
-        stx.solve(matrix, jnp.ones(3), method=stx.CG(preconditioner=None)),
+        stx.solve(matrix, jnp.ones(3), method=stx.methods.CG(preconditioner=None)),
         limits=stx.Limits(max_dense_entries=0),
         rules=rules,
     )
@@ -1186,7 +1189,7 @@ def test_the_proof_includes_the_entire_relied_on_derivation(reverse_facts, monke
     monkeypatch.setattr("structax.planner.report.infer", reject_inference)
     generated = lean().prove(plan, LEAN)
     (cg,) = generated.numerical_specs
-    assert cg.methods == (stx.CG,)
+    assert cg.methods == (stx.methods.CG,)
     assert cg.rule.name == "conjugate_gradients"
     assert cg.supporting_theorem == cg.rule.proof
     assert cg.supporting_theorem not in generated.source
@@ -1206,12 +1209,12 @@ def test_the_proof_includes_the_entire_relied_on_derivation(reverse_facts, monke
 
 def test_a_fused_estimator_retains_its_method_and_exact_dependencies():
     a = stx.dense(jnp.eye(5))
-    options = dict(method=stx.Hutchinson(4), key=jax.random.key(7))
+    options = dict(method=stx.methods.Hutchinson(4), key=jax.random.key(7))
     plan = stx.plan((stx.trace(a, **options), stx.diagonal(a, **options)))
     proof = lean().prove(plan, LEAN)
     (spec,) = proof.numerical_specs
     assert spec.rule.name == "shared_probes"
-    assert spec.methods == (stx.Hutchinson,)
+    assert spec.methods == (stx.methods.Hutchinson,)
     assert spec.supporting_theorem == spec.rule.proof
     assert spec.supporting_theorem not in proof.source
     assert {o.rule for o in proof.obligations} == set(plan.rules_used) - {spec.rule}
@@ -1222,11 +1225,13 @@ def test_estimator_without_a_supporting_identity_exports_its_numerical_specifica
     original = next(r for r in default_rules if r.name == "trace_hutchinson")
     estimator = replace(original, proof=None)
     rules = default_rules.without(original.name).extend(estimator)
-    query = stx.trace(stx.dense(jnp.eye(3)), method=stx.Hutchinson(2), key=jax.random.key(0))
+    query = stx.trace(
+        stx.dense(jnp.eye(3)), method=stx.methods.Hutchinson(2), key=jax.random.key(0)
+    )
     proof = lean().prove(stx.plan(query, rules=rules), LEAN)
     (spec,) = proof.numerical_specs
     assert spec.rule is estimator
-    assert spec.methods == (stx.Hutchinson,)
+    assert spec.methods == (stx.methods.Hutchinson,)
     assert spec.supporting_theorem is None
     assert proof.missing == ()
 
@@ -1248,12 +1253,12 @@ def test_mixed_plan_exports_the_selected_structured_rewrite():
 
 def test_network_solve_records_the_numerical_rule_selected_in_the_unified_plan():
     operator = stx.assume(stx.einsum("ij->ij", np.eye(7)), stx.positive_definite)
-    query = stx.solve(operator, np.ones(7), method=stx.CG(preconditioner=None))
+    query = stx.solve(operator, np.ones(7), method=stx.methods.CG(preconditioner=None))
     plan = stx.plan(query, limits=stx.Limits(max_dense_entries=0))
     proof = lean().prove(plan, LEAN)
     (spec,) = proof.numerical_specs
     assert spec.rule.name == "conjugate_gradients"
-    assert spec.methods == (stx.CG,)
+    assert spec.methods == (stx.methods.CG,)
     assert spec.supporting_theorem == spec.rule.proof
     assert "-- Numerical specification for conjugate_gradients" in proof.source
     assert proof.gaps[0].reason == "conjugate_gradients has a numerical specification"
@@ -1376,15 +1381,15 @@ def test_erased_generators_leave_conditional_certificates_and_gaps(lean_library,
 def test_retained_rule_premise_binds_the_actual_matrix(lean_library, tmp_path):
     from structax.queries import Trace
 
-    @reduction(Trace, when=stx.unitary, proof="Structax.Closure.trace_from_diagonal")
+    @reduction(Trace, when=stx.properties.unitary, proof="Structax.Closure.trace_from_diagonal")
     def promised_trace(a: Dense):
         return kernels.sum(kernels.diagonal(a.matrix))
 
     with stx.use_backend("numpy"):
-        query = stx.trace(stx.dense(np.eye(2), stx.unitary))
+        query = stx.trace(stx.dense(np.eye(2), stx.properties.unitary))
         plan = stx.plan(query, rules=Rules((promised_trace,)))
         proof = lean().prove(plan, LEAN)
-    assert plan.relied_on == (("K", stx.unitary),)
+    assert plan.relied_on == (("K", stx.properties.unitary),)
     (certificate,) = proof.coverage.end_to_end
     (premise,) = certificate.premises
     assert premise.origin == "K unitary"
@@ -1445,7 +1450,7 @@ def test_unified_exact_certificates_follow_each_root_and_its_rewrites(mode, lean
             "apply": stx.apply(stx.dense(a), b),
             "network": {
                 "product": stx.einsum("ij,j->i", a, b),
-                "diagonal": stx.TensorNetwork.from_diagonal(w),
+                "diagonal": stx.tensor_ops.TensorNetwork.from_diagonal(w),
             },
         }
         pure = [stx.plan(queries["apply"]), stx.plan(queries["network"])]
@@ -1481,7 +1486,7 @@ def test_unified_exact_certificates_follow_each_root_and_its_rewrites(mode, lean
 def test_a_wrong_network_body_fails_the_exact_root_equality(lean_library, tmp_path):
     from structax.families.tensor_network.tensor_network import contract_network
 
-    def doubled(a: stx.TensorNetwork, choice):
+    def doubled(a: stx.tensor_ops.TensorNetwork, choice):
         return 2 * contract_network.body(a, choice)
 
     changed = replace(contract_network, body=doubled)
@@ -1595,7 +1600,7 @@ def test_lean_checks_the_reverse_certificate_for_a_complex_scalar(lean_library, 
     a = np.array([1 + 2j, 3 - 4j])
     b = np.array([2.0, 3.0])
     with stx.use_backend("numpy"):
-        left = stx.TensorNetwork.from_array(a).conj()
+        left = stx.tensor_ops.TensorNetwork.from_array(a).conj()
         query = (0.25 + 0.5j) * stx.einsum("i,i->", left, b)
         proof = lean().prove(stx.plan(query), LEAN, derivative="reverse")
     assert proof.full_plan, proof.gaps
@@ -1732,7 +1737,7 @@ def test_lean_rejects_a_different_property_or_the_wrong_rank_direction(lean_libr
     facts = {r.when.name: r for r in structural_facts.tensor_transposed_node_facts}
     wrong = (
         replace(facts["positive_definite"], proof=facts["hermitian"].proof),
-        replace(facts["full_row_rank"], implies=(stx.full_row_rank,)),
+        replace(facts["full_row_rank"], implies=(stx.properties.full_row_rank,)),
     )
     for i, rule in enumerate(wrong):
         goal = _cut_goal(rule, "Aᵀ", ".2.1")
@@ -1773,7 +1778,10 @@ def test_documentation_comments_are_not_rule_or_kernel_references(tmp_path):
 def test_root_coverage_counts_partial_export_and_unvalidated_steps():
     with stx.use_backend("numpy"):
         a = stx.diag(np.arange(1.0, 4.0))
-        queries = stx.solve(a, np.ones(3)), stx.trace(a, method=stx.Hutchinson(5), key=np.array(2))
+        queries = (
+            stx.solve(a, np.ones(3)),
+            stx.trace(a, method=stx.methods.Hutchinson(5), key=np.array(2)),
+        )
         proof = lean().prove(stx.plan(queries))
     assert (proof.coverage.certified_roots, proof.coverage.roots) == (1, 2)
     assert proof.coverage.unvalidated == proof.unvalidated

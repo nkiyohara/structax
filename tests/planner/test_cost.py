@@ -52,7 +52,7 @@ def test_stage_work_matches_program_for_fractional_flops():
 
 def test_iteration_and_callback_bounds_appear_in_cost_and_ir_legends():
     operator = stx.linear(lambda x: 2 * x, (4, 4), np.float64, stx.positive_definite)
-    query = stx.solve(operator, np.ones(4), method=stx.CG(max_iterations=6))
+    query = stx.solve(operator, np.ones(4), method=stx.methods.CG(max_iterations=6))
     plan = stx.plan(query)
     cost = plan.cost()
     (work,) = cost.queries.values()

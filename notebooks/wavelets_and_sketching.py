@@ -21,9 +21,9 @@
 # randomized trace estimator reads the trace of an operator from a handful of products
 # with it. Each is an operator here, and each is checked against an exact answer.
 #
-# The notebook uses `stx.wavelet`, `sparse_sketch` from `stx.randomized`, `stx.kron_sum`
-# and `stx.Limits` ([Operators](../reference/operators.md)), `stx.Hutchinson`,
-# `stx.HutchPP` and `stx.XTrace` ([Methods](../reference/methods.md)), `stx.inv`,
+# The notebook uses `stx.structures.wavelet`, `sparse_sketch` from `stx.randomized`, `stx.kron_sum`
+# and `stx.Limits` ([Operators](../reference/operators.md)), `stx.methods.Hutchinson`,
+# `stx.methods.HutchPP` and `stx.methods.XTrace` ([Methods](../reference/methods.md)), `stx.inv`,
 # `stx.trace` and `stx.lstsq` ([Queries](../reference/queries.md)), and the
 # `@stx.compute` decorator with `stx.explain` ([Planning](../reference/planning.md)).
 #
@@ -46,7 +46,7 @@ rng = np.random.default_rng(0)
 # %% [markdown]
 # ## An orthogonal transform in $O(n)$
 #
-# `stx.wavelet(n, family="db4")` is the periodic discrete wavelet transform with
+# `stx.structures.wavelet(n, family="db4")` is the periodic discrete wavelet transform with
 # Daubechies' eight-tap filters. Each level splits the current approximation into a
 # half-length approximation and a half-length detail band, so the cascade costs
 # $O(n)$ and the coefficients are packed from the coarsest band to the finest. The
@@ -59,7 +59,7 @@ rng = np.random.default_rng(0)
 
 # %%
 n = 1024
-W = stx.wavelet(n, family="db4")
+W = stx.structures.wavelet(n, family="db4")
 t = np.arange(n) / n
 signal = (
     np.sin(4 * np.pi * t) * (t < 0.5)
@@ -269,7 +269,9 @@ print("within (1 + ε)/(1 - ε):", bool(ratio <= singular_values.max() / singula
 # %%
 p, kappa2 = 32, 0.01
 grid = p * p
-precision = stx.kron_sum(stx.tridiagonal_toeplitz(p), stx.tridiagonal_toeplitz(p))
+precision = stx.kron_sum(
+    stx.structures.tridiagonal_toeplitz(p), stx.structures.tridiagonal_toeplitz(p)
+)
 precision = precision + kappa2 * stx.identity(grid)
 exact = float(stx.compute(stx.trace(stx.inv(precision)), limits=NO_FORM))
 
@@ -291,10 +293,14 @@ print("matches Σ 1/(μᵢ + μⱼ + κ²) to 1e-10:", bool(abs(exact - referenc
 # %%
 budgets = [12, 24, 48, 96]
 seeds = 32
-estimators = {"Hutchinson": stx.Hutchinson, "Hutch++": stx.HutchPP, "XTrace": stx.XTrace}
+estimators = {
+    "Hutchinson": stx.methods.Hutchinson,
+    "Hutch++": stx.methods.HutchPP,
+    "XTrace": stx.methods.XTrace,
+}
 errors = {}
 with stx.use_backend("numpy"):
-    L = stx.tridiagonal_toeplitz(p)
+    L = stx.structures.tridiagonal_toeplitz(p)
     covariance = stx.inv(stx.kron_sum(L, L) + kappa2 * stx.identity(grid))
     for name, method in estimators.items():
         errors[name] = []

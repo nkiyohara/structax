@@ -198,12 +198,12 @@ def test_linear_actions_exact_transposes_and_parameter_gradients(complex_values)
         assert stx.plan(operator @ x) is stx.plan(sxj.linear(action, {"x": x}, 2 * matrix) @ x)
 
 
-@pytest.mark.parametrize("method", [stx.CG, stx.MINRES])
+@pytest.mark.parametrize("method", [stx.methods.CG, stx.methods.MINRES])
 def test_linear_iterative_solves_and_gradients(method):
     with jax.enable_x64(True):
-        matrix = jnp.array([[4.0, 1.0], [1.0, 3.0 if method is stx.CG else -3.0]])
+        matrix = jnp.array([[4.0, 1.0], [1.0, 3.0 if method is stx.methods.CG else -3.0]])
         rhs = jnp.array([1.0, 2.0])
-        promise = stx.positive_definite if method is stx.CG else stx.hermitian
+        promise = stx.positive_definite if method is stx.methods.CG else stx.hermitian
 
         def solve(a, b):
             operator = stx.assume(sxj.linear(action, {"x": b}, a), promise)

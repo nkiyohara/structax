@@ -12,7 +12,7 @@ from structax.ir import format_program
 ROOT = Path(__file__).resolve().parents[2] / "lean"
 
 
-def _action(rules=stx.default_rules):
+def _action(rules=stx.api.default_rules):
     d = np.array([2.0, 3.0])
     return stx.plan(stx.diag(d) @ np.ones(2), optimize="joint", wrt=(d,), rules=rules)
 
@@ -43,7 +43,7 @@ def test_diagonal_derivative_rejects_wrong_tangent():
         return 2 * apply_tangent.body(query, value, d)
 
     changed = replace(apply_tangent, body=doubled)
-    rules = stx.default_rules.without(changed.name).extend(changed)
+    rules = stx.api.default_rules.without(changed.name).extend(changed)
     with stx.use_backend("numpy"):
         good = _action()
         bad = _action(rules)

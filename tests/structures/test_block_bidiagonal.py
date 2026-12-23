@@ -122,11 +122,11 @@ def test_jax_transforms(kind, parallel, monkeypatch):
 
 @pytest.mark.parametrize("batched", [False, True])
 def test_stacked_blocks(batched):
-    d = stx.mapped_direct_sum(stx.diag, jnp.full((5, 3), 2.0))
+    d = stx.structures.mapped_direct_sum(stx.diag, jnp.full((5, 3), 2.0))
     off = (
-        stx.mapped_direct_sum(stx.dense, jnp.tile(jnp.eye(3)[None] / 10, (4, 1, 1)))
+        stx.structures.mapped_direct_sum(stx.dense, jnp.tile(jnp.eye(3)[None] / 10, (4, 1, 1)))
         if batched
-        else stx.mapped_direct_sum(
+        else stx.structures.mapped_direct_sum(
             lambda a, u: stx.diag(a) + stx.low_rank(u),
             jnp.full((4, 3), 0.1),
             jnp.full((4, 3, 1), 0.02),
@@ -174,7 +174,8 @@ def test_range_fallback(monkeypatch):
     _, valid = jax_parallel._structured_candidate(d, off, u, v, rhs)
     assert not valid
     a = BlockBidiagonal(
-        stx.mapped_direct_sum(stx.diag, d), stx.mapped_direct_sum(stx.diag, off[1:])
+        stx.structures.mapped_direct_sum(stx.diag, d),
+        stx.structures.mapped_direct_sum(stx.diag, off[1:]),
     )
     result = stx.results(stx.solve(a, rhs.reshape(-1)), limits=NO_FORM)
     assert result.ok
@@ -242,7 +243,9 @@ def test_implicit_root(kind):
         return coupling.matvec(x) + 0.1 * x**3 - t * target
 
     def jacobian(x, t):
-        return BlockBidiagonal(stx.mapped_direct_sum(stx.diag, (1 + 0.3 * x**2).reshape(3, 4)), off)
+        return BlockBidiagonal(
+            stx.structures.mapped_direct_sum(stx.diag, (1 + 0.3 * x**2).reshape(3, 4)), off
+        )
 
     def solution(t):
         return find_root.results(
@@ -275,7 +278,7 @@ def test_implicit_minimize():
 
     def hessian(x, t):
         return BlockBidiagonal(
-            stx.mapped_direct_sum(stx.diag, (1 + 0.3 * x**2).reshape(3, 2)),
+            stx.structures.mapped_direct_sum(stx.diag, (1 + 0.3 * x**2).reshape(3, 2)),
             tuple(stx.diag(jnp.zeros(2)) for _ in range(2)),
         )
 
@@ -319,7 +322,7 @@ def test_logdet_derivatives(lower):
 def test_identity_pivots_and_arbitrary_dense_pivots():
     for d in (
         tuple(stx.identity(2) for _ in range(3)),
-        stx.mapped_direct_sum(
+        stx.structures.mapped_direct_sum(
             stx.dense, jnp.tile(jnp.array([[[2.0, 0.3], [-0.2, 1.5]]]), (3, 1, 1))
         ),
     ):
@@ -390,8 +393,8 @@ def test_dplr_range_fallback(monkeypatch, ratio):
     if ratio > 1:
         assert not valid
     operator = BlockBidiagonal(
-        stx.mapped_direct_sum(stx.diag, d),
-        stx.mapped_direct_sum(
+        stx.structures.mapped_direct_sum(stx.diag, d),
+        stx.structures.mapped_direct_sum(
             lambda a, u, v: stx.diag(a) + stx.low_rank(u, v), a[1:], u[1:], v[1:].swapaxes(1, 2)
         ),
     )
@@ -452,7 +455,10 @@ def test_public_builder(storage, lower):
     elif storage == "block_diagonal":
         bands = stx.block_diag(*diagonal_blocks), stx.block_diag(*off_blocks)
     elif storage == "stack":
-        bands = stx.mapped_direct_sum(stx.dense, diagonal), stx.mapped_direct_sum(stx.dense, off)
+        bands = (
+            stx.structures.mapped_direct_sum(stx.dense, diagonal),
+            stx.structures.mapped_direct_sum(stx.dense, off),
+        )
     else:
         bands = (diagonal, off) if storage == "array" else (diagonal.tolist(), off.tolist())
         diagonal = np.tril(diagonal) if lower else np.triu(diagonal)

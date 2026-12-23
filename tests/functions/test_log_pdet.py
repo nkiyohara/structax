@@ -36,7 +36,7 @@ def reference(factor, rank):
 @pytest.mark.parametrize("shape,rank", [((6, 2), 2), ((6, 4), 2), ((3, 5), 3), ((5, 5), 1)])
 def test_value_of_full_and_redundant_factors(backend, shape, rank, complex_):
     b = factor_of_rank(*shape, rank, complex_=complex_)
-    answer = stx.results(stx.log_pdet(stx.dense(backend.array(b)), rank=rank))
+    answer = stx.results(stx.linalg.log_pdet(stx.dense(backend.array(b)), rank=rank))
     assert_ok_value(answer, reference(b, rank), rtol=1e-12, atol=1e-12)
     eigenvalues = np.linalg.eigvalsh(b @ b.conj().T)[-rank:]
     assert_ok_value(answer, np.sum(np.log(eigenvalues)), rtol=1e-10, atol=1e-10)
@@ -46,7 +46,7 @@ def test_value_does_not_square_the_condition_number(backend):
     """The Gram matrix of this factor has condition number 1e24 and loses the rank."""
     values = np.array([1.0, 1e-6, 1e-12])
     b = factor_of_rank(8, 3, 3, values=values)
-    answer = stx.results(stx.log_pdet(stx.dense(backend.array(b)), rank=3))
+    answer = stx.results(stx.linalg.log_pdet(stx.dense(backend.array(b)), rank=3))
     assert_ok_value(answer, 2 * np.sum(np.log(values)), rtol=1e-5, atol=0)
 
 
@@ -56,9 +56,9 @@ def test_pseudoinverse_and_log_pdet_share_one_thin_svd():
         v = np.arange(17.0)
         factor = stx.dense(b)
         query = {
-            "volume": stx.log_pdet(factor, rank=2),
+            "volume": stx.linalg.log_pdet(factor, rank=2),
             "fit": stx.pinv(factor, rank=2) @ v,
-            "outside": stx.null_space(factor.H, rank=2) @ v,
+            "outside": stx.linalg.null_space(factor.H, rank=2) @ v,
         }
         plan = stx.plan(query, limits=stx.Limits(max_dense_entries=b.size))
         assert count_svd(plan) == 1
@@ -68,7 +68,7 @@ def test_pseudoinverse_and_log_pdet_share_one_thin_svd():
         np.testing.assert_allclose(answer["outside"], v - b @ np.linalg.pinv(b) @ v)
         # The count detects a second factorization, as two separate plans need.
         other = stx.dense(b.copy())
-        apart = stx.log_pdet(factor, rank=2), stx.pinv(other, rank=2) @ v
+        apart = stx.linalg.log_pdet(factor, rank=2), stx.pinv(other, rank=2) @ v
         assert count_svd(stx.plan(apart)) == 2
 
 
@@ -76,13 +76,15 @@ def test_structured_factors_keep_their_structure(backend):
     left, right = factor_of_rank(4, 2, 2, seed=1), factor_of_rank(3, 3, 2, seed=2)
     kron = stx.kron(stx.dense(backend.array(left)), stx.dense(backend.array(right)))
     limits = stx.Limits(max_dense_entries=9)
-    answer = stx.results(stx.log_pdet(kron, rank=4), limits=limits)
+    answer = stx.results(stx.linalg.log_pdet(kron, rank=4), limits=limits)
     assert_ok_value(answer, reference(np.kron(left, right), 4), rtol=1e-11, atol=1e-11)
     entries = np.array([3.0, 0.0, -2.0, 1e-200])
     diagonal = stx.diag(backend.array(entries))
-    answer = stx.results(stx.log_pdet(diagonal, rank=3), limits=stx.Limits(max_dense_entries=0))
+    answer = stx.results(
+        stx.linalg.log_pdet(diagonal, rank=3), limits=stx.Limits(max_dense_entries=0)
+    )
     assert answer.status == Status.UNRESOLVED
-    assert stx.results(stx.log_pdet(diagonal, rank=2)).status == Status.VIOLATED
+    assert stx.results(stx.linalg.log_pdet(diagonal, rank=2)).status == Status.VIOLATED
 
 
 @pytest.mark.parametrize(
@@ -110,12 +112,12 @@ def test_failures_mask_values_and_derivatives(autodiff_backend, case, status):
     else:
         b[1, 2] = float(case)
     array = autodiff_backend.array(b)
-    answer = stx.results(stx.log_pdet(stx.dense(array), rank=rank))
+    answer = stx.results(stx.linalg.log_pdet(stx.dense(array), rank=rank))
     assert int(answer.status) in {int(code) for code in status}
     assert np.isnan(to_host_array(answer.value))
 
     def value(x):
-        return stx.compute(stx.log_pdet(stx.dense(x), rank=rank))
+        return stx.compute(stx.linalg.log_pdet(stx.dense(x), rank=rank))
 
     if autodiff_backend.name == "jax":
         gradient = jax.grad(value)(array)
@@ -142,7 +144,7 @@ def test_derivative_with_repeated_active_values(autodiff_backend, shape, rank, c
     start, direction = autodiff_backend.array(b), autodiff_backend.array(change)
 
     def value(x):
-        return stx.compute(stx.log_pdet(stx.dense(x), rank=rank), errors="nan")
+        return stx.compute(stx.linalg.log_pdet(stx.dense(x), rank=rank), errors="nan")
 
     if autodiff_backend.name == "jax":
         gradient = jax.jit(jax.grad(value))(start)
@@ -164,7 +166,7 @@ def test_derivative_with_repeated_active_values(autodiff_backend, shape, rank, c
 def test_derivative_through_a_structured_factor():
     def value(scales):
         b = stx.dense(jnp.asarray(factor_of_rank(6, 3, 3))) @ stx.diag(scales)
-        return stx.compute(stx.log_pdet(b, rank=3))
+        return stx.compute(stx.linalg.log_pdet(b, rank=3))
 
     scales = jnp.array([0.5, 2.0, 2.0])
     # log pdet(B D²Bᴴ) adds 2 Σ log dᵢ for an invertible column scale D.
@@ -174,7 +176,7 @@ def test_derivative_through_a_structured_factor():
 def test_batched_factors_fail_independently():
     good, bad = factor_of_rank(5, 3, 2), factor_of_rank(5, 3, 1)
     batch = jnp.stack([jnp.asarray(good), jnp.asarray(bad)])
-    answer = jax.vmap(lambda x: stx.results(stx.log_pdet(stx.dense(x), rank=2)))(batch)
+    answer = jax.vmap(lambda x: stx.results(stx.linalg.log_pdet(stx.dense(x), rank=2)))(batch)
     assert int(answer.status[0]) == Status.OK and int(answer.status[1]) != Status.OK
     np.testing.assert_allclose(answer.value[0], reference(good, 2), rtol=1e-12)
     assert np.isnan(answer.value[1])
@@ -185,10 +187,10 @@ def test_rank_is_a_static_integer_within_the_factor():
         factor = stx.dense(np.eye(4, 3))
         for rank in (0, -1, True, 4, 1.0):
             with pytest.raises(ValueError, match="rank"):
-                stx.log_pdet(factor, rank=rank)
+                stx.linalg.log_pdet(factor, rank=rank)
         with pytest.raises(TypeError):
-            stx.log_pdet(np.eye(4, 3), rank=3)
+            stx.linalg.log_pdet(np.eye(4, 3), rank=3)
 
 
 def test_experimental_name_is_the_public_query():
-    assert experimental.log_pdet is stx.log_pdet
+    assert experimental.log_pdet is stx.linalg.log_pdet

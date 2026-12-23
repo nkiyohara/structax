@@ -48,7 +48,7 @@
 # The notebook runs on a CPU. A GPU is optional, for larger problem sizes.
 #
 # It uses `stx.sparsity.static_sparse`, `stx.expm` with
-# `stx.LanczosFunction`, `stx.sparsity.selected_inverse_entries`, `stx.inertia`, and
+# `stx.methods.LanczosFunction`, `stx.sparsity.selected_inverse_entries`, `stx.linalg.inertia`, and
 # `stx.results` where a status is read
 # ([Operators](../reference/operators.md), [Structures](../reference/structures.md),
 # [Queries](../reference/queries.md), [Methods](../reference/methods.md)).
@@ -100,7 +100,7 @@ graphs = {
 }
 b = np.zeros(n)
 b[n // 2 + w // 2] = 1.0  # row 50, column 50
-lanczos = stx.LanczosFunction(num_steps=60, rtol=1e-10)
+lanczos = stx.methods.LanczosFunction(num_steps=60, rtol=1e-10)
 no_dense = stx.Limits(max_dense_entries=0)  # never form an n × n matrix
 
 
@@ -258,7 +258,7 @@ print("resistances match the dense inverse: True")
 # how long the slowest pattern lingers. Counting the eigenvalues below $\sigma$
 # counts the patterns that survive past time $1/\sigma$.
 #
-# `stx.inertia` returns the numbers of positive, negative and zero eigenvalues of a
+# `stx.linalg.inertia` returns the numbers of positive, negative and zero eigenvalues of a
 # Hermitian operator from the signs of the diagonal factor of a sparse $LDL^\top$
 # factorization; by Sylvester's law of inertia these are the signs of the
 # eigenvalues. For $L - \sigma I$, the negative count is the number of eigenvalues of
@@ -283,7 +283,7 @@ def eigenvalue_counter(laplacian):
         K = stx.sparsity.static_sparse(
             values, laplacian.row, laplacian.col, (n_small, n_small), stx.hermitian
         )
-        counts = stx.results(stx.inertia(K), limits=no_dense)
+        counts = stx.results(stx.linalg.inertia(K), limits=no_dense)
         return counts.value, counts.status
 
     return count_below

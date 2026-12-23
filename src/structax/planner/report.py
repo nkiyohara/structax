@@ -122,7 +122,45 @@ class QueryCall:
         return f"{self.name}({', '.join(args)}){suffix}"
 
     def remedy(self, method: str, suffix: str = "") -> str:
-        return f"stx.{self.name}({', '.join(self.arguments)}, method={method}{suffix})"
+        # query_name can return a lowercased class name. Translate it only for
+        # suggestions so that labels and saved query descriptions stay stable.
+        name = {
+            "compatiblesolve": "compatible_solve",
+            "shifted_solve": "shifted_solves",
+            "generalizedschur": "generalized_schur",
+            "pencileigenpairs": "generalized_eigenpairs",
+            "principalangles": "principal_angles",
+            "krylovprojection": "krylov_projection",
+            "phiaction": "phi_action",
+            "chebyshevaction": "chebyshev_action",
+            "_chebyshevactions": "chebyshev_actions",
+            "singulartriplets": "singular_triplets",
+        }.get(self.name, self.name)
+        specialized = name in {
+            "compatible_solve",
+            "constrained_solve",
+            "shifted_solves",
+            "dense_entries",
+            "entries",
+            "cond",
+            "rcond",
+            "log_pdet",
+            "restricted_logdet",
+            "det_polynomial",
+            "inertia",
+            "sqrt_factor",
+            "generalized_schur",
+            "generalized_eigenpairs",
+            "principal_angles",
+            "krylov_projection",
+            "phi_action",
+            "chebyshev_action",
+            "chebyshev_actions",
+            "rational_action",
+            "rational_residuals",
+        }
+        prefix = "stx.linalg" if specialized else "stx"
+        return f"{prefix}.{name}({', '.join(self.arguments)}, method={method}{suffix})"
 
 
 def questions(graph, names=None):

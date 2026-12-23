@@ -73,7 +73,7 @@ gives `VIOLATED` and NaN where a Cholesky factorization checks it.
 `Gaussian.from_precision(P, h)` the canonical form with linear term $h = P\mu$.
 `factor()` factors the operator once and returns a new `Gaussian` that holds the
 factors. The variances, densities and draws that follow use them instead of factoring
-again, as `stx.record_plans()` shows.
+again, as `stx.api.record_plans()` shows.
 
 ```python
 import jax
@@ -96,7 +96,7 @@ x = jnp.asarray(rng.standard_normal(24))
 model = Gaussian.from_precision(P, mean=mean, limits=stx.Limits(max_dense_entries=0))
 saved = model.factor()
 for gaussian in (model, saved):
-    with stx.record_plans() as recording:
+    with stx.api.record_plans() as recording:
         variance = gaussian.variance()
         density = gaussian.log_prob(x)
         draws = gaussian.sample(jax.random.key(0), num_samples=4)
@@ -120,7 +120,7 @@ print(draws.shape)
     ```
 
 Without `factor()`, each of the three calls computes the same square-root factor of the
-precision, and `stx.record_plans()` reports the repeat with a remedy. With it, they
+precision, and `stx.api.record_plans()` reports the repeat with a remedy. With it, they
 share the kept factors. `factor(for_queries=...)` names the kinds of query to keep
 factors for, as in core `stx.factor`.
 
@@ -375,7 +375,7 @@ $$
 $$
 
 asked as one bundle of queries that shares its factors. Pass `key=` and `method=`,
-such as `method=stx.Hutchinson(num_probes=64)`, to estimate the trace instead.
+such as `method=stx.methods.Hutchinson(num_probes=64)`, to estimate the trace instead.
 `wasserstein2_squared(other)` is the squared 2-Wasserstein distance between real
 positive definite Gaussians,
 
@@ -517,8 +517,8 @@ Without `num_samples`, sampling returns the same shape as the mean. Marginal var
 is reported once as `(n,)`, since every channel shares it.
 
 `method` accepts a method or a mapping from query classes to methods, for example
-`{stx.queries.Apply: stx.CG(), stx.queries.LogDet: stx.SLQ(num_probes=32),
-stx.queries.DiagonalEntries: stx.XDiag(num_probes=32)}`. Solves use the application
+`{stx.queries.Apply: stx.methods.CG(), stx.queries.LogDet: stx.methods.SLQ(num_probes=32),
+stx.queries.DiagonalEntries: stx.methods.XDiag(num_probes=32)}`. Solves use the application
 policy, determinants the determinant policy, and variances the diagonal policy.
 Randomized query policies need an explicit `key=` on `log_prob`, `log_prob_terms`,
 `variance` and `kl_divergence`; sampling always needs a key. Reusing a key reproduces

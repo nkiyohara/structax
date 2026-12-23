@@ -18,7 +18,7 @@ def test_factor_cache_tracks_the_selected_kernel_table(monkeypatch):
         calls.append("cholesky")
         return original["cholesky"](*args, **kwargs)
 
-    with stx.use_backend("numpy"), stx.record_plans() as recorded:
+    with stx.use_backend("numpy"), stx.api.record_plans() as recorded:
         op = stx.dense(np.array([[4.0, 1.0], [1.0, 2.0]]), stx.positive_definite)
         assert stx.factor(op).ok
         updated = KernelTable(backend, {**original, "cholesky": cholesky})
@@ -39,7 +39,7 @@ def test_default_positive_definite_factor_serves_later_queries():
     rhs = jnp.array([1.0, 3.0])
     key = jax.random.key(0)
     queries = stx.solve(f, rhs), stx.logdet(f), stx.diagonal(inverse), stx.sample(inverse, key)
-    plan = stx.plan(queries, rules=stx.default_rules, limits=stx.Limits(max_dense_entries=0))
+    plan = stx.plan(queries, rules=stx.api.default_rules, limits=stx.Limits(max_dense_entries=0))
     assert all(ins.op not in {"cholesky", "lu", "eigh"} for ins in plan._program.body)
     solved, determinant, diagonal, sampled = (result.unwrap() for result in plan.results(queries))
     np.testing.assert_allclose(solved, np.linalg.solve(matrix, rhs))

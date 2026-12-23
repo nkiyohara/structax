@@ -27,7 +27,7 @@ p, q = random_spd(4, seed=rng), random_spd(3, seed=rng)
 
 
 def test_least_squares_of_a_tall_matrix():
-    A = stx.dense(tall, stx.full_column_rank)
+    A = stx.dense(tall, stx.properties.full_column_rank)
     b = rng.standard_normal(9)
     x = stx.results(lstsq(A, b))
     assert x.ok and np.allclose(x.value, np.linalg.lstsq(tall, b, rcond=None)[0])
@@ -35,7 +35,7 @@ def test_least_squares_of_a_tall_matrix():
 
 
 def test_minimum_norm_solution_of_a_wide_matrix():
-    A = stx.dense(wide, stx.full_row_rank)
+    A = stx.dense(wide, stx.properties.full_row_rank)
     b = rng.standard_normal((3, 2))
     x = stx.results(lstsq(A, b))
     assert x.ok and np.allclose(x.value, np.linalg.pinv(wide) @ b)
@@ -48,14 +48,16 @@ def test_rank_deficient_least_squares_with_a_stated_truncation():
 
 
 def test_least_squares_through_a_kronecker_product():
-    A = stx.kron(stx.dense(tall, stx.full_column_rank), stx.dense(p, stx.positive_definite))
+    A = stx.kron(
+        stx.dense(tall, stx.properties.full_column_rank), stx.dense(p, stx.positive_definite)
+    )
     b = rng.standard_normal(36)
     x = stx.results(lstsq(A, b))
     assert x.ok and np.allclose(x.value, np.linalg.lstsq(np.kron(tall, p), b, rcond=None)[0])
 
 
 def test_a_least_squares_residual_is_checked_for_orthogonality():
-    x = stx.results(lstsq(stx.dense(tall, stx.full_column_rank), rng.standard_normal(9)))
+    x = stx.results(lstsq(stx.dense(tall, stx.properties.full_column_rank), rng.standard_normal(9)))
     assert x.diagnostics.backward_error < 1e-14
 
 
@@ -106,7 +108,7 @@ def test_gradients_of_least_squares_and_of_a_matrix_function():
     y = jnp.asarray(rng.standard_normal(4))
 
     def fit(m):
-        return jnp.sum(stx.compute(lstsq(stx.dense(m, stx.full_column_rank), b)) ** 2)
+        return jnp.sum(stx.compute(lstsq(stx.dense(m, stx.properties.full_column_rank), b)) ** 2)
 
     def dense_fit(m):
         return jnp.sum(jnp.linalg.lstsq(m, b)[0] ** 2)

@@ -361,13 +361,13 @@ def test_spider_reduction():
 
 def test_cancellation_requires_same_generator_and_private_wires():
     q = np.array([[0, 1j], [1, 0], [0, 0]], np.complex64)
-    Q = matrix(q, properties=(stx.isometric,))
+    Q = matrix(q, properties=(stx.properties.isometric,))
     assert (Q.H @ Q).structural_key == TensorNetwork.from_wire(Axis(2)).structural_key
     assert len((Q @ Q.H).nodes) == 2
-    assert len((Q.H @ matrix(q.copy(), properties=(stx.isometric,))).nodes) == 2
+    assert len((Q.H @ matrix(q.copy(), properties=(stx.properties.isometric,))).nodes) == 2
     assert len((Q.H @ TensorNetwork.from_diagonal(np.arange(3)) @ Q).nodes) == 2
     assert len(Q.multiply(Q.H.T).nodes) == 2
-    u = matrix(q[:2], properties=(stx.unitary,))
+    u = matrix(q[:2], properties=(stx.properties.unitary,))
     assert (
         (u @ u.H).structural_key
         == (u.H @ u).structural_key
@@ -494,17 +494,17 @@ def test_storage_roundtrip(backend):
 
 def test_transformed_isometries_and_consumed_premises():
     with stx.use_backend("numpy"):
-        q = stx.assume(matrix(np.eye(3, 2)), stx.isometric)
+        q = stx.assume(matrix(np.eye(3, 2)), stx.properties.isometric)
         for transpose in (q.T, q.H):
-            assert stx.full_row_rank in transpose.properties
-            assert stx.isometric not in transpose.properties
-        u = stx.assume(matrix(np.eye(2)), stx.unitary)
-        assert all(stx.unitary in transposed.properties for transposed in (u.T, u.H))
-        operand = matrix(np.eye(3, 2), properties=(stx.isometric,))
+            assert stx.properties.full_row_rank in transpose.properties
+            assert stx.properties.isometric not in transpose.properties
+        u = stx.assume(matrix(np.eye(2)), stx.properties.unitary)
+        assert all(stx.properties.unitary in transposed.properties for transposed in (u.T, u.H))
+        operand = matrix(np.eye(3, 2), properties=(stx.properties.isometric,))
         product = operand.H @ operand
         plan = stx.plan(product)
         np.testing.assert_allclose(plan(product), np.eye(2))
-        assert any(prop == stx.isometric for _, prop in plan.relied_on)
+        assert any(prop == stx.properties.isometric for _, prop in plan.relied_on)
         assert any(
             step.rule.proof == "Structax.Hypergraph.isometry_cancel" for step in plan.rewrite_steps
         )

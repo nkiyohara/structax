@@ -18,19 +18,19 @@ Guide → [Planning and limits](../guide/planning-and-limits.md) ·
 | [`results`](#structax.results), [`values`](#structax.values) | Answers with their status and diagnostics; the values of such a tree |
 | [`recover`](#structax.recover) | Keep successful columns or batch lanes and take failed ones from a matching fallback |
 | [`batch`](#structax.batch) | Independent queries over leading array axes, with one scalar plan |
-| [`plan`](#structax.plan), [`Plan`](#structax.api.Plan), [`CompiledPlan`](#structax.api.CompiledPlan) | A reusable plan made without reading values; the same, compiled once |
+| [`plan`](#structax.plan), [`api.Plan`](#structax.api.Plan), [`api.CompiledPlan`](#structax.api.CompiledPlan) | A reusable plan made without reading values; the same, compiled once |
 | [`factor`](#structax.factor) | An operator factored once, reusable across later queries and expressions |
 | [`to_dense`](#structax.to_dense) | The checked matrix of an operator, within a formation limit |
-| [`explain`](#structax.explain), [`cost`](#structax.cost), [`Diagram`](#structax.api.Diagram) | The rule tree a plan chose; its flops, storage and depth; a drawing of its program |
+| [`explain`](#structax.explain), [`cost`](#structax.cost), [`api.Diagram`](#structax.api.Diagram) | The rule tree a plan chose; its flops, storage and depth; a drawing of its program |
 | [`Plan.program`](#structax.api.Plan.program), [`ProgramText`](#structax.ir.ProgramText) | The program as experimental, display-only SSA text |
-| [`record_plans`](#structax.record_plans) | Every plan run inside a block, with repeated factorizations flagged |
-| [`suggest_structure`](#structax.suggest_structure) | Builders and promises that fit a concrete dense array |
+| [`api.record_plans`](#structax.api.record_plans) | Every plan run inside a block, with repeated factorizations flagged |
+| [`api.suggest_structure`](#structax.api.suggest_structure) | Builders and promises that fit a concrete dense array |
 | [`Result`](#structax.Result), [`Status`](#structax.Status), [`Diagnostics`](#structax.Diagnostics) | One answer; `OK` < `NOT_CONVERGED` < `UNRESOLVED` < `VIOLATED`; what was measured |
 | [`Limits`](#structax.Limits) | Caps on formed entries, storage, flops, column loops and search |
-| [`CostModel`](#structax.api.CostModel), [`HardwareProfile`](#structax.api.HardwareProfile), [`calibrate_hardware`](#structax.calibrate_hardware) | Rank plans by estimated seconds on a measured device |
+| [`api.CostModel`](#structax.api.CostModel), [`api.HardwareProfile`](#structax.api.HardwareProfile), [`api.calibrate_hardware`](#structax.api.calibrate_hardware) | Rank plans by estimated seconds on a measured device |
 | [`use_backend`](#structax.use_backend) | Select the JAX, PyTorch or NumPy backend for a block |
 | [`StructaxError`](#structax.StructaxError), [`PlanningError`](#structax.PlanningError), [`NumericalError`](#structax.NumericalError) | Errors: no plan within the limits; a failed answer you asked to raise |
-| [`Rules`](#structax.Rules), [`default_rules`](#structax.default_rules), [`rewrite`](#structax.rules.rewrite), [`factorization`](#structax.rules.factorization), [`reduction`](#structax.rules.reduction) | Rule sets and the decorators that declare a rule |
+| [`rules.Rules`](#structax.rules.Rules), [`api.default_rules`](#structax.api.default_rules), [`rules.rewrite`](#structax.rules.rewrite), [`rules.factorization`](#structax.rules.factorization), [`rules.reduction`](#structax.rules.reduction) | Rule sets and the decorators that declare a rule |
 | [`save_plan`](#structax.serialization.save_plan), [`load_plan`](#structax.serialization.load_plan) | A plan on disk, restored without searching again |
 
 ## Optimization objective
@@ -106,6 +106,9 @@ See [check levels](../guide/results-and-failures.md#what-a-solve-checks) for
     options:
       heading_level: 3
       show_root_full_path: false
+
+Use the advanced `for_queries` argument to `stx.factor` when the retained
+factorization must serve a particular set of queries.
 
 ::: structax.factor
     options:
@@ -204,7 +207,7 @@ experimental, display-only SSA text; `ProgramText` below states what it promises
       heading_level: 3
       show_root_full_path: false
 
-::: structax.record_plans
+::: structax.api.record_plans
     options:
       heading_level: 3
       show_root_full_path: false
@@ -224,7 +227,7 @@ experimental, display-only SSA text; `ProgramText` below states what it promises
       heading_level: 3
       show_root_full_path: false
 
-::: structax.suggest_structure
+::: structax.api.suggest_structure
     options:
       heading_level: 3
       show_root_full_path: false
@@ -276,7 +279,7 @@ NaN, and so are its derivatives. The worst status in a tree wins.
       heading_level: 3
       show_root_full_path: false
 
-::: structax.calibrate_hardware
+::: structax.api.calibrate_hardware
     options:
       heading_level: 3
       show_root_full_path: false
@@ -328,36 +331,36 @@ with `errors="raise"` or `Result.unwrap()`, or for a failed integer or boolean a
       heading_level: 3
       members: false
 
-::: structax.Rules
+::: structax.rules.Rules
     options:
       heading_level: 3
       show_root_full_path: false
 
-::: structax.default_rules
+::: structax.api.default_rules
     options:
       heading_level: 3
       show_root_full_path: false
 
-Use `structax.default_rules` for the installed selection. [Compose a
+Use `structax.api.default_rules` for the installed selection. [Compose a
 library](../guide/extending.md) to bind a smaller set of rules, kernels
 and codecs together.
 
-::: structax.default_library
+::: structax.api.default_library
     options:
       heading_level: 3
       show_root_full_path: false
 
-::: structax.default_codecs
+::: structax.api.default_codecs
     options:
       heading_level: 3
       show_root_full_path: false
 
-::: structax.Library
+::: structax.rules.Library
     options:
       heading_level: 3
       show_root_full_path: false
 
-::: structax.Provider
+::: structax.rules.Provider
     options:
       heading_level: 3
       show_root_full_path: false

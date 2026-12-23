@@ -20,31 +20,31 @@ Every operator has `shape`, `dtype`, `A.H` (adjoint), `A.T` (transpose), `A.conj
 |---|---|
 | [`dense`](#structax.dense)`(M)` | A stored array |
 | [`diag`](#structax.diag)`(d)` | $\operatorname{diag}(d)$ |
-| [`identity`](#structax.identity)`(n)`, [`identity_like`](#structax.identity_like)`(A)` | $I_n$; the identity matching a square operator |
+| [`identity`](#structax.identity)`(n)`, [`structures.identity_like`](#structax.structures.identity_like)`(A)` | $I_n$; the identity matching a square operator |
 | [`triangular`](#structax.triangular)`(M, lower=True)` | One triangle of $M$ |
 | [`orthonormal`](#structax.orthonormal)`(Q)` | $Q$ with $Q^{\mathsf H} Q = I$ promised |
 | [`permutation`](#structax.permutation)`(p)`, [`selection`](#structax.selection)`(indices, n)` | $x \mapsto x[p]$; a $k \times n$ selection of entries |
 | [`sparse`](#structax.sparse)`(values, rows, cols, shape)` | Coordinate sparse; repeated coordinates add |
 | [`low_rank`](#structax.low_rank)`(U, V=None)` | $U V^{\mathsf H}$, or $U U^{\mathsf H}$ |
 | [`positive_scalar`](#structax.positive_scalar)`(s)` | A scalar promised real, finite and strictly positive |
-| [`reversal`](#structax.reversal), [`cyclic_shift`](#structax.cyclic_shift), [`zero_padding`](#structax.zero_padding), [`finite_difference`](#structax.finite_difference), [`prefix_sum`](#structax.prefix_sum) | Index maps and stencils on $n$ coordinates |
+| [`structures.reversal`](#structax.structures.reversal), [`structures.cyclic_shift`](#structax.structures.cyclic_shift), [`structures.zero_padding`](#structax.structures.zero_padding), [`structures.finite_difference`](#structax.structures.finite_difference), [`structures.prefix_sum`](#structax.structures.prefix_sum) | Index maps and stencils on $n$ coordinates |
 | [`banded`](#structax.banded)`(bands, offsets)` | Square banded |
-| [`toeplitz`](#structax.toeplitz)`(c, row=None)`, [`circulant`](#structax.circulant)`(c)`, [`hankel`](#structax.hankel)`(c, row=)` | $T_{ij} = t_{i-j}$; $C_{ij} = c_{(i-j) \bmod n}$; $H_{ij} = h_{i+j}$ |
-| [`tridiagonal_toeplitz`](#structax.tridiagonal_toeplitz)`(n, d, off)`, [`reflective_tridiagonal`](#structax.reflective_tridiagonal) | Tridiagonal stencils, diagonalized by the DST-I and the DCT-II |
-| [`dft`](#structax.dft)`(n)`, [`dst`](#structax.dst)`(n)`, [`dct`](#structax.dct)`(n)`, [`wavelet`](#structax.wavelet)`(n)` | Unitary DFT, DST-I, DCT-II and periodic discrete wavelet transforms |
-| [`symplectic_form`](#structax.symplectic_form)`(m)` | $J = \begin{bmatrix} 0 & I_m \\ -I_m & 0 \end{bmatrix}$ |
+| [`toeplitz`](#structax.toeplitz)`(c, row=None)`, [`circulant`](#structax.circulant)`(c)`, [`structures.hankel`](#structax.structures.hankel)`(c, row=)` | $T_{ij} = t_{i-j}$; $C_{ij} = c_{(i-j) \bmod n}$; $H_{ij} = h_{i+j}$ |
+| [`structures.tridiagonal_toeplitz`](#structax.structures.tridiagonal_toeplitz)`(n, d, off)`, [`structures.reflective_tridiagonal`](#structax.structures.reflective_tridiagonal) | Tridiagonal stencils, diagonalized by the DST-I and the DCT-II |
+| [`structures.dft`](#structax.structures.dft)`(n)`, [`structures.dst`](#structax.structures.dst)`(n)`, [`structures.dct`](#structax.structures.dct)`(n)`, [`structures.wavelet`](#structax.structures.wavelet)`(n)` | Unitary DFT, DST-I, DCT-II and periodic discrete wavelet transforms |
+| [`structures.symplectic_form`](#structax.structures.symplectic_form)`(m)` | $J = \begin{bmatrix} 0 & I_m \\ -I_m & 0 \end{bmatrix}$ |
 | [`kron`](#structax.kron)`(A, B, ...)`, [`kron_sum`](#structax.kron_sum)`(A, B, ...)` | $A \otimes B \otimes \cdots$; $A \oplus B = A \otimes I + I \otimes B$ |
-| [`multi_dot`](#structax.multi_dot)`((A, B, ...))` | $A B \cdots$ |
+| [`structures.multi_dot`](#structax.structures.multi_dot)`((A, B, ...))` | $A B \cdots$ |
 | [`block`](#structax.block)`(rows)`, [`block_diag`](#structax.block_diag)`(A, B, ...)` | A block matrix (`None` is zero); a direct sum |
-| [`mapped_direct_sum`](#structax.mapped_direct_sum)`(f, *arrays)` | $\bigoplus_i f(a_0[i], a_1[i], \ldots)$ with one block structure |
-| [`rowwise_kron`](#structax.rowwise_kron)`(L, R)` | Row $i$ is $L_{i,:} \otimes R_{i,:}$ (the face-splitting product) |
+| [`structures.mapped_direct_sum`](#structax.structures.mapped_direct_sum)`(f, *arrays)` | $\bigoplus_i f(a_0[i], a_1[i], \ldots)$ with one block structure |
+| [`rowwise_kron`](tensor_ops.md#structax.tensor_ops.rowwise_kron)`(L, R)` | Row $i$ is $L_{i,:} \otimes R_{i,:}$ (the face-splitting product) |
 | [`inv`](#structax.inv)`(A)`, [`pinv`](#structax.pinv)`(A)` | $A^{-1}$; $A^{+}$ |
-| [`null_space`](#structax.null_space)`(A)`, [`orth_complement`](#structax.orth_complement)`(A)` | Orthogonal projectors onto $\ker A$ and $(\operatorname{ran} A)^{\perp}$ |
-| [`polar`](#structax.polar)`(A)` | $U_r V_r^{\mathsf H}$ from the resolved singular subspace |
+| [`linalg.null_space`](#structax.linalg.null_space)`(A)`, [`linalg.orth_complement`](#structax.linalg.orth_complement)`(A)` | Orthogonal projectors onto $\ker A$ and $(\operatorname{ran} A)^{\perp}$ |
+| [`linalg.polar`](#structax.linalg.polar)`(A)` | $U_r V_r^{\mathsf H}$ from the resolved singular subspace |
 | [`linear`](#structax.linear)`(f, shape, dtype)` | A map known only by its action |
 | [`jacobian`](#structax.jacobian)`(f, x)`, [`hessian`](#structax.hessian)`(f, x)` | $\partial f(x)$ and $\nabla^2 f(x)$, by forward and reverse mode |
 | [`einsum`](#structax.einsum)`(subscripts, *operands)` | A tensor contraction, kept as a network until a query asks |
-| [`partial_trace`](#structax.partial_trace), [`cp_unfold`](#structax.cp_unfold), [`tucker_unfold`](#structax.tucker_unfold), [`axis_permutation`](#structax.axis_permutation) | Partial traces, CP and Tucker unfoldings, and axis transpositions |
+| [`partial_trace`](tensor_ops.md#structax.tensor_ops.partial_trace), [`cp_unfold`](tensor_ops.md#structax.tensor_ops.cp_unfold), [`tucker_unfold`](tensor_ops.md#structax.tensor_ops.tucker_unfold), [`axis_permutation`](tensor_ops.md#structax.tensor_ops.axis_permutation) | Partial traces, CP and Tucker unfoldings, and axis transpositions |
 
 Matrix functions such as `stx.expm` are on the [functions page](functions.md);
 structured families such as `stx.structures.block_tridiagonal` on the
@@ -80,7 +80,7 @@ keeps banded and Toeplitz storage.
       heading_level: 3
       show_root_full_path: false
 
-::: structax.identity_like
+::: structax.structures.identity_like
     options:
       heading_level: 3
       show_root_full_path: false
@@ -122,27 +122,27 @@ keeps banded and Toeplitz storage.
 
 ## Index maps and stencils
 
-::: structax.reversal
+::: structax.structures.reversal
     options:
       heading_level: 3
       show_root_full_path: false
 
-::: structax.cyclic_shift
+::: structax.structures.cyclic_shift
     options:
       heading_level: 3
       show_root_full_path: false
 
-::: structax.zero_padding
+::: structax.structures.zero_padding
     options:
       heading_level: 3
       show_root_full_path: false
 
-::: structax.finite_difference
+::: structax.structures.finite_difference
     options:
       heading_level: 3
       show_root_full_path: false
 
-::: structax.prefix_sum
+::: structax.structures.prefix_sum
     options:
       heading_level: 3
       show_root_full_path: false
@@ -164,42 +164,42 @@ keeps banded and Toeplitz storage.
       heading_level: 3
       show_root_full_path: false
 
-::: structax.hankel
+::: structax.structures.hankel
     options:
       heading_level: 3
       show_root_full_path: false
 
-::: structax.tridiagonal_toeplitz
+::: structax.structures.tridiagonal_toeplitz
     options:
       heading_level: 3
       show_root_full_path: false
 
-::: structax.reflective_tridiagonal
+::: structax.structures.reflective_tridiagonal
     options:
       heading_level: 3
       show_root_full_path: false
 
-::: structax.symplectic_form
+::: structax.structures.symplectic_form
     options:
       heading_level: 3
       show_root_full_path: false
 
-::: structax.dft
+::: structax.structures.dft
     options:
       heading_level: 3
       show_root_full_path: false
 
-::: structax.dct
+::: structax.structures.dct
     options:
       heading_level: 3
       show_root_full_path: false
 
-::: structax.dst
+::: structax.structures.dst
     options:
       heading_level: 3
       show_root_full_path: false
 
-::: structax.wavelet
+::: structax.structures.wavelet
     options:
       heading_level: 3
       show_root_full_path: false
@@ -221,7 +221,7 @@ $R^{\mathsf H} W R$ with diagonal $W$, without forming the score matrix.
       heading_level: 3
       show_root_full_path: false
 
-::: structax.multi_dot
+::: structax.structures.multi_dot
     options:
       heading_level: 3
       show_root_full_path: false
@@ -236,12 +236,7 @@ $R^{\mathsf H} W R$ with diagonal $W$, without forming the score matrix.
       heading_level: 3
       show_root_full_path: false
 
-::: structax.mapped_direct_sum
-    options:
-      heading_level: 3
-      show_root_full_path: false
-
-::: structax.rowwise_kron
+::: structax.structures.mapped_direct_sum
     options:
       heading_level: 3
       show_root_full_path: false
@@ -258,17 +253,17 @@ $R^{\mathsf H} W R$ with diagonal $W$, without forming the score matrix.
       heading_level: 3
       show_root_full_path: false
 
-::: structax.null_space
+::: structax.linalg.null_space
     options:
       heading_level: 3
       show_root_full_path: false
 
-::: structax.orth_complement
+::: structax.linalg.orth_complement
     options:
       heading_level: 3
       show_root_full_path: false
 
-::: structax.polar
+::: structax.linalg.polar
     options:
       heading_level: 3
       show_root_full_path: false
@@ -292,188 +287,13 @@ $R^{\mathsf H} W R$ with diagonal $W$, without forming the score matrix.
 
 ## Tensor algebra
 
-`stx.einsum` and the NumPy-style functions below build a `TensorNetwork`: a
+`stx.einsum` and the [tensor operations](tensor_ops.md) build a `TensorNetwork`: a
 contraction that keeps its factors, so a query on it contracts in the cheapest order
 the plan finds and forms the dense tensor only when a query asks for it. A network is
 an operator once its axes are split into outputs and inputs, with `|` in the
 subscripts or with `as_operator`.
 
 ::: structax.einsum
-    options:
-      heading_level: 3
-      show_root_full_path: false
-
-::: structax.as_operator
-    options:
-      heading_level: 3
-      show_root_full_path: false
-
-::: structax.TensorNetwork
-    options:
-      heading_level: 3
-      show_root_full_path: false
-
-::: structax.Axis
-    options:
-      heading_level: 3
-      show_root_full_path: false
-
-::: structax.TensorSpace
-    options:
-      heading_level: 3
-      show_root_full_path: false
-
-::: structax.Signature
-    options:
-      heading_level: 3
-      show_root_full_path: false
-
-::: structax.sum
-    options:
-      heading_level: 3
-      show_root_full_path: false
-
-::: structax.mean
-    options:
-      heading_level: 3
-      show_root_full_path: false
-
-::: structax.multiply
-    options:
-      heading_level: 3
-      show_root_full_path: false
-
-::: structax.tensordot
-    options:
-      heading_level: 3
-      show_root_full_path: false
-
-::: structax.inner
-    options:
-      heading_level: 3
-      show_root_full_path: false
-
-::: structax.outer
-    options:
-      heading_level: 3
-      show_root_full_path: false
-
-::: structax.broadcast_to
-    options:
-      heading_level: 3
-      show_root_full_path: false
-
-::: structax.concatenate
-    options:
-      heading_level: 3
-      show_root_full_path: false
-
-::: structax.stack
-    options:
-      heading_level: 3
-      show_root_full_path: false
-
-::: structax.expand_dims
-    options:
-      heading_level: 3
-      show_root_full_path: false
-
-::: structax.squeeze
-    options:
-      heading_level: 3
-      show_root_full_path: false
-
-::: structax.moveaxis
-    options:
-      heading_level: 3
-      show_root_full_path: false
-
-::: structax.swapaxes
-    options:
-      heading_level: 3
-      show_root_full_path: false
-
-::: structax.reshape
-    options:
-      heading_level: 3
-      show_root_full_path: false
-
-::: structax.repeat
-    options:
-      heading_level: 3
-      show_root_full_path: false
-
-::: structax.tile
-    options:
-      heading_level: 3
-      show_root_full_path: false
-
-::: structax.flip
-    options:
-      heading_level: 3
-      show_root_full_path: false
-
-::: structax.roll
-    options:
-      heading_level: 3
-      show_root_full_path: false
-
-::: structax.pad
-    options:
-      heading_level: 3
-      show_root_full_path: false
-
-::: structax.diff
-    options:
-      heading_level: 3
-      show_root_full_path: false
-
-::: structax.cumsum
-    options:
-      heading_level: 3
-      show_root_full_path: false
-
-::: structax.ones
-    options:
-      heading_level: 3
-      show_root_full_path: false
-
-::: structax.ones_like
-    options:
-      heading_level: 3
-      show_root_full_path: false
-
-::: structax.zeros
-    options:
-      heading_level: 3
-      show_root_full_path: false
-
-::: structax.zeros_like
-    options:
-      heading_level: 3
-      show_root_full_path: false
-
-## Tensor contractions and unfoldings
-
-`row_modes` names the tensor modes that index the rows of an unfolding; the remaining
-modes index the columns, in row-major order.
-
-::: structax.axis_permutation
-    options:
-      heading_level: 3
-      show_root_full_path: false
-
-::: structax.partial_trace
-    options:
-      heading_level: 3
-      show_root_full_path: false
-
-::: structax.cp_unfold
-    options:
-      heading_level: 3
-      show_root_full_path: false
-
-::: structax.tucker_unfold
     options:
       heading_level: 3
       show_root_full_path: false

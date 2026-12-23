@@ -26,13 +26,15 @@ def test_polar_and_procrustes(backend, shape):
     rank = (
         stx.invertible
         if shape[0] == shape[1]
-        else (stx.full_column_rank if shape[0] > shape[1] else stx.full_row_rank)
+        else (
+            stx.properties.full_column_rank if shape[0] > shape[1] else stx.properties.full_row_rank
+        )
     )
-    op = stx.polar(stx.dense(backend.array(a), rank))
-    p = np.asarray(stx.compute(stx.dense_entries(op), errors="raise"))
-    prop = stx.rules.infer(op, stx.default_rules)
-    assert (stx.unitary in prop) == (shape[0] == shape[1])
-    assert (stx.isometric in prop) == (shape[0] >= shape[1])
+    op = stx.linalg.polar(stx.dense(backend.array(a), rank))
+    p = np.asarray(stx.compute(stx.linalg.dense_entries(op), errors="raise"))
+    prop = stx.rules.infer(op, stx.api.default_rules)
+    assert (stx.properties.unitary in prop) == (shape[0] == shape[1])
+    assert (stx.properties.isometric in prop) == (shape[0] >= shape[1])
     np.testing.assert_allclose(p, _reference(a, np.ones_like), atol=1e-12)
     # Polar attains the Procrustes trace bound and the corresponding distance.
     s = np.linalg.svd(a, compute_uv=False)
@@ -54,7 +56,7 @@ def test_polar_and_procrustes(backend, shape):
 )
 def test_polar_rank_contract(rank, s, status):
     with stx.use_backend("numpy"):
-        op = stx.polar(stx.dense(np.diag(s).astype(float)), rank=rank)
+        op = stx.linalg.polar(stx.dense(np.diag(s).astype(float)), rank=rank)
         ans = stx.results(op @ np.ones(2))
         assert ans.status == status
         if status == stx.Status.OK:
@@ -65,12 +67,12 @@ def test_polar_rank_contract(rank, s, status):
 
 def test_polar_compositions_preserve_the_rank_check():
     with stx.use_backend("numpy"):
-        p = stx.polar(stx.dense(np.diag([2.0, 0.0])))
+        p = stx.linalg.polar(stx.dense(np.diag([2.0, 0.0])))
         queries = (
             stx.norm(p),
             stx.quadratic_form(p, np.ones(2)),
             stx.trace(p),
-            stx.entries(p, (0,), (0,)),
+            stx.linalg.entries(p, (0,), (0,)),
             (p.H @ p) @ np.ones(2),
         )
         for result in stx.results(queries):
@@ -80,7 +82,7 @@ def test_polar_compositions_preserve_the_rank_check():
 @pytest.mark.parametrize("rank", [-1, 4, 1.5, True])
 def test_rank_is_static_and_in_range(rank):
     with pytest.raises((TypeError, ValueError)):
-        stx.polar(stx.dense(np.ones((3, 4))), rank=rank)
+        stx.linalg.polar(stx.dense(np.ones((3, 4))), rank=rank)
 
 
 def test_compact_factor_gauge_and_gram_identities():
@@ -92,40 +94,40 @@ def test_compact_factor_gauge_and_gram_identities():
     with stx.use_backend("numpy"):
         for left, right in ((basis, dual), (basis @ q, dual @ q)):
             op = stx.low_rank(left, right)
-            query = stx.polar(op, rank=2) @ np.eye(17)
+            query = stx.linalg.polar(op, rank=2) @ np.eye(17)
             plan = stx.plan(query, limits=stx.Limits(max_dense_entries=4))
             assert "thin_lowrank_svd" in {rule.name for rule in plan.rules_used}
             p = plan(query, errors="raise")
             np.testing.assert_allclose(p @ (vh.conj().T * s) @ vh, a, atol=2e-13)
             np.testing.assert_allclose(p.conj().T @ p, vh.conj().T @ vh, atol=2e-13)
             np.testing.assert_allclose(p @ p.conj().T, u @ u.conj().T, atol=2e-13)
-            assert stx.results(stx.polar(op) @ np.ones(17)).status == stx.Status.VIOLATED
+            assert stx.results(stx.linalg.polar(op) @ np.ones(17)).status == stx.Status.VIOLATED
 
 
 @pytest.mark.parametrize(
     "fn,scalar,shape",
     [
         (stx.expm, np.exp, (3, 3)),
-        (stx.logm, np.log, (3, 3)),
-        (stx.sqrtm, np.sqrt, (4, 3)),
-        (stx.inv_sqrtm, lambda x: x**-0.5, (3, 3)),
-        (partial(stx.fractional_matrix_power, p=2), np.square, (3, 5)),
-        (stx.cosm, np.cos, (3, 3)),
+        (stx.linalg.logm, np.log, (3, 3)),
+        (stx.linalg.sqrtm, np.sqrt, (4, 3)),
+        (stx.linalg.inv_sqrtm, lambda x: x**-0.5, (3, 3)),
+        (partial(stx.linalg.fractional_matrix_power, p=2), np.square, (3, 5)),
+        (stx.linalg.cosm, np.cos, (3, 3)),
         (np.sin, np.sin, (4, 3)),
-        (stx.sinm, np.sin, (3, 5)),
-        (stx.tanhm, np.tanh, (4, 3)),
+        (stx.linalg.sinm, np.sin, (3, 5)),
+        (stx.linalg.tanhm, np.tanh, (4, 3)),
     ],
 )
 def test_scalar_maps_and_readouts(backend, fn, scalar, shape):
     a = _complex(7, shape)
     b = _complex(8, shape[1])
     expected = _reference(a, scalar)
-    op = stx.singular_value_function(stx.dense(backend.array(a)), fn)
+    op = stx.linalg.singular_value_function(stx.dense(backend.array(a)), fn)
     queries = [
         op @ backend.array(b),
         stx.norm(op),
         stx.norm(op, 2),
-        stx.entries(op, (2, 0), (1, 2)),
+        stx.linalg.entries(op, (2, 0), (1, 2)),
     ]
     wanted = [
         expected @ b,
@@ -143,12 +145,14 @@ def test_scalar_maps_and_readouts(backend, fn, scalar, shape):
 def test_scalar_zero_domain():
     with stx.use_backend("numpy"):
         for a in (np.diag([2.0, 0]), np.eye(3, 2)):
-            for fn in (stx.expm, stx.logm, stx.inv_sqrtm, stx.cosm):
-                result = stx.results(stx.singular_value_function(stx.dense(a), fn) @ np.ones(2))
+            for fn in (stx.expm, stx.linalg.logm, stx.linalg.inv_sqrtm, stx.linalg.cosm):
+                result = stx.results(
+                    stx.linalg.singular_value_function(stx.dense(a), fn) @ np.ones(2)
+                )
                 assert result.status == stx.Status.VIOLATED
-            op = stx.singular_value_function(stx.dense(a), stx.sinm)
+            op = stx.linalg.singular_value_function(stx.dense(a), stx.linalg.sinm)
             np.testing.assert_allclose(
-                stx.compute(stx.dense_entries(op), errors="raise"), _reference(a, np.sin)
+                stx.compute(stx.linalg.dense_entries(op), errors="raise"), _reference(a, np.sin)
             )
 
 
@@ -186,7 +190,8 @@ def test_jax_rectangular_differential(kind):
 
             def f(basis):
                 return stx.compute(
-                    stx.polar(stx.low_rank(basis, jnp.asarray(right)), rank=2) @ jnp.asarray(b)
+                    stx.linalg.polar(stx.low_rank(basis, jnp.asarray(right)), rank=2)
+                    @ jnp.asarray(b)
                 )
 
             def ref(basis):
@@ -198,9 +203,9 @@ def test_jax_rectangular_differential(kind):
             def make(x):
                 op = stx.dense(0 * x if kind == "zero" else x)
                 if kind in ("polar", "zero"):
-                    return stx.polar(op, rank=0 if kind == "zero" else None)
-                return stx.singular_value_function(
-                    op, stx.sinm if kind == "scalar" else lambda s: s * s
+                    return stx.linalg.polar(op, rank=0 if kind == "zero" else None)
+                return stx.linalg.singular_value_function(
+                    op, stx.linalg.sinm if kind == "scalar" else lambda s: s * s
                 )
 
             scalar = {
@@ -222,7 +227,7 @@ def test_polar_of_an_inverse():
     b = _complex(40, 2)
 
     def f(x):
-        op = stx.polar(stx.inv(stx.dense(x)))
+        op = stx.linalg.polar(stx.inv(stx.dense(x)))
         return stx.compute(op @ jnp.asarray(b))
 
     with jax.enable_x64():
@@ -236,10 +241,10 @@ def test_readout_differentials():
     b = _complex(92, 3)
 
     def function(x):
-        op = stx.singular_value_function(stx.dense(x), stx.tanhm)
+        op = stx.linalg.singular_value_function(stx.dense(x), stx.linalg.tanhm)
         qs = (
             stx.quadratic_form(op, jnp.asarray(b)),
-            stx.entries(op, (0, 1), (1, 2)),
+            stx.linalg.entries(op, (0, 1), (1, 2)),
             stx.trace(op),
             stx.norm(op),
             stx.norm(op, 2),
@@ -359,7 +364,7 @@ def test_keyed_metric_triplets():
             stx.dense(a),
             k=1,
             left_metric=stx.diag(np.arange(9) + 1.0, stx.positive_definite),
-            method=stx.RandomizedSVD(oversampling=1),
+            method=stx.methods.RandomizedSVD(oversampling=1),
             key=np.asarray(7),
         )
         u, s, v = stx.compute(query, limits=stx.Limits(max_dense_entries=0), errors="raise")
@@ -393,9 +398,9 @@ def test_torch_real_pairing(kind):
     def compute(x):
         op = stx.low_rank(x, right)
         if kind == "compact":
-            return stx.compute(stx.polar(op, rank=2) @ b)
+            return stx.compute(stx.linalg.polar(op, rank=2) @ b)
         if kind == "scalar":
-            return stx.compute(stx.singular_value_function(op, stx.sinm) @ b)
+            return stx.compute(stx.linalg.singular_value_function(op, stx.linalg.sinm) @ b)
         metric = stx.dense(x.mH @ x + torch.eye(2), stx.positive_definite)
         return stx.compute(stx.singular_triplets(stx.dense(x), right_metric=metric))[1]
 
@@ -423,16 +428,18 @@ def test_real_circulant_singular_vectors(backend, column):
         np.testing.assert_allclose(basis.T @ basis, np.eye(len(s)), atol=1e-13)
 
 
-@pytest.mark.parametrize("solver", [None, stx.GMRES(), stx.BiCGSTAB(), stx.LSMR()])
+@pytest.mark.parametrize(
+    "solver", [None, stx.methods.GMRES(), stx.methods.BiCGSTAB(), stx.methods.LSMR()]
+)
 def test_checked_singular_map_solves(backend, solver):
     a = np.array([[1.0, 0.2], [0.1, 2.0]])
     b = backend.array(np.array([1.0, 2.0]))
     op = stx.dense(backend.array(a), stx.invertible)
     for mapped, values in (
-        (stx.polar(op), np.ones_like),
-        (stx.singular_value_function(op, stx.sinm), np.sin),
+        (stx.linalg.polar(op), np.ones_like),
+        (stx.linalg.singular_value_function(op, stx.linalg.sinm), np.sin),
     ):
-        query = stx.lstsq if isinstance(solver, stx.LSMR) else stx.solve
+        query = stx.lstsq if isinstance(solver, stx.methods.LSMR) else stx.solve
         x = stx.compute(query(mapped, b, method=solver), errors="raise")
         np.testing.assert_allclose(_reference(a, values) @ np.asarray(x), b, atol=1e-8)
         if solver is None:
@@ -444,9 +451,9 @@ def test_diagonal_singular_operations_without_formation(backend):
     b = backend.array(np.ones(3))
     strict = stx.Limits(max_dense_entries=0, max_column_loops=0)
     for op, expected in (
-        (stx.polar(a), [-1, 1, 1]),
-        (stx.polar(a, rtol=0.1), [-1, 0, 1]),
-        (stx.singular_value_function(a, stx.sinm), np.sin([-2.0, 0.1, 3.0])),
+        (stx.linalg.polar(a), [-1, 1, 1]),
+        (stx.linalg.polar(a, rtol=0.1), [-1, 0, 1]),
+        (stx.linalg.singular_value_function(a, stx.linalg.sinm), np.sin([-2.0, 0.1, 3.0])),
     ):
         np.testing.assert_allclose(stx.compute(op @ b, limits=strict, errors="raise"), expected)
     metric = stx.diag(backend.array(np.array([4.0, 2.0, 1.0])), stx.positive_definite)
@@ -464,7 +471,9 @@ def test_rank_deficient_stored_gram_root(backend, width):
     u = np.array([[1.0], [2.0]]) * np.ones((1, width))
     gram = stx.assume(stx.low_rank(backend.array(u)), stx.positive_semidefinite)
     root = np.asarray(
-        stx.compute(stx.sqrt_factor(gram), limits=stx.Limits(max_dense_entries=4), errors="raise")
+        stx.compute(
+            stx.linalg.sqrt_factor(gram), limits=stx.Limits(max_dense_entries=4), errors="raise"
+        )
     )
     np.testing.assert_allclose(root @ root.T, u @ u.T)
     assert root.shape == (2, 2)
@@ -484,7 +493,7 @@ def test_fixed_polar_in_composed_derivatives(name, product):
         return stx.compute(stx.trace(op), limits=stx.Limits(max_dense_entries=16))
 
     with stx.use_backend(name), jax.enable_x64():
-        fixed = stx.polar(stx.dense(array(matrix), stx.invertible))
+        fixed = stx.linalg.polar(stx.dense(array(matrix), stx.invertible))
         point, direction = array(np.array(0.5)), array(np.array(1.0))
         if torch:
             reverse = torch.func.grad(f)(point)
@@ -505,7 +514,7 @@ def test_varying_nested_polar_derivative(name):
 
     def f(t):
         varied = stx.dense(array(a) + t * array(change), stx.invertible)
-        return stx.compute(stx.trace(stx.polar(varied) + stx.identity(2)))
+        return stx.compute(stx.trace(stx.linalg.polar(varied) + stx.identity(2)))
 
     with stx.use_backend(name), jax.enable_x64():
         point, direction = array(np.array(0.5)), array(np.array(1.0))

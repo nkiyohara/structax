@@ -274,32 +274,32 @@ def test_unconstrained_array_shift_gets_positive_guidance():
     a = stx.toeplitz(jnp.exp(-jnp.arange(5.0)), PD)
     with pytest.raises(stx.PlanningError) as error:
         stx.plan(
-            stx.solve(a + jnp.asarray(0.7) * stx.identity(5), jnp.ones(5), method=stx.CG()),
+            stx.solve(a + jnp.asarray(0.7) * stx.identity(5), jnp.ones(5), method=stx.methods.CG()),
             limits=stx.Limits(max_dense_entries=0),
         )
     assert any("stx.positive_scalar(s)" in option for option in error.value.options)
     constrained = a + stx.positive_scalar(jnp.asarray(0.7)) * stx.identity(5)
-    assert PD in infer(constrained, stx.default_rules)
+    assert PD in infer(constrained, stx.api.default_rules)
     assert stx.results(
-        stx.solve(constrained, jnp.ones(5), method=stx.CG()),
+        stx.solve(constrained, jnp.ones(5), method=stx.methods.CG()),
         limits=stx.Limits(max_dense_entries=0),
     ).ok
 
 
 def test_toeplitz_diagonal_sum_infers_pd_and_suggests_cg_and_circulants():
     a = stx.toeplitz(jnp.exp(-jnp.arange(5.0)), PD) + stx.diag(jnp.arange(1.0, 6.0), PD)
-    assert PD in infer(a, stx.default_rules)
+    assert PD in infer(a, stx.api.default_rules)
     with pytest.raises(stx.PlanningError) as error:
         stx.plan(stx.solve(a, jnp.ones(5)), limits=stx.Limits(max_dense_entries=0))
     options = " ".join(error.value.options)
-    assert "stx.CG()" in options
+    assert "stx.methods.CG()" in options
     assert (
         "stx.preconditioning.chan_preconditioner" in options
         and "stx.preconditioning.strang_preconditioner" in options
     )
     preconditioner = stx.preconditioning.chan_preconditioner(a.terms[0])
     assert stx.results(
-        stx.solve(a, jnp.ones(5), method=stx.CG(preconditioner=preconditioner)),
+        stx.solve(a, jnp.ones(5), method=stx.methods.CG(preconditioner=preconditioner)),
         limits=stx.Limits(max_dense_entries=0),
     ).ok
 

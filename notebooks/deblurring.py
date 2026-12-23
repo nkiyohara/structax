@@ -46,7 +46,7 @@
 # `stx.inv(H.H @ H + lam * stx.identity(N)) @ H.H @ y`
 # ([Operators](../reference/operators.md)), `@stx.compute` and its plan
 # ([Planning and limits](../guide/planning-and-limits.md)), and `stx.solve` with
-# `stx.CG` and a structured preconditioner, read through `stx.results`
+# `stx.methods.CG` and a structured preconditioner, read through `stx.results`
 # ([Methods](../reference/methods.md), [Queries](../reference/queries.md)).
 
 # %%
@@ -221,7 +221,7 @@ periodic = stx.assume(normal_operator(lam), stx.positive_definite)
 
 
 def cg_solver(rtol, preconditioner):
-    method = stx.CG(rtol=rtol, max_iterations=2000, preconditioner=preconditioner)
+    method = stx.methods.CG(rtol=rtol, max_iterations=2000, preconditioner=preconditioner)
 
     @jax.jit
     def solve(y):
@@ -319,4 +319,4 @@ show(figure)
 # - [Signals](signals.md): Toeplitz and Hankel operators from Fourier sums.
 # - [Poisson equation](poisson.md): another operator diagonalized by a fast transform.
 # - [Planning and limits](../guide/planning-and-limits.md): named methods such as
-#   `stx.CG`, and what `Limits(max_dense_entries=0)` forbids.
+#   `stx.methods.CG`, and what `Limits(max_dense_entries=0)` forbids.

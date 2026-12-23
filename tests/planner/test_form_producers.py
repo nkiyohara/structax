@@ -23,7 +23,7 @@ def chain(count, offset=0):
         r = stx.selection(indices, n)
         grams.append(r.H @ r)
         expected = expected * np.bincount(indices, minlength=n)
-    return stx.multi_dot(grams), expected
+    return stx.structures.multi_dot(grams), expected
 
 
 def candidates(plan):
@@ -128,7 +128,7 @@ def test_dense_forms_are_unchanged():
     queries = stx.solve(K, b), stx.logdet(K)
     plan = stx.plan(queries)
     assert sum(step.op == "cholesky" for step in plan._program.body) == 1
-    entrywise = stx.multiply(K, K)  # solved only by forming it
+    entrywise = stx.tensor_ops.multiply(K, K)  # solved only by forming it
     with pytest.raises(stx.PlanningError):
         stx.plan(stx.solve(entrywise, b), limits=stx.Limits(max_dense_entries=24))
     assert stx.results(stx.solve(entrywise, b), limits=stx.Limits(max_dense_entries=25)).ok
@@ -171,7 +171,7 @@ def test_gram_chain_preserves_shared_and_constrained_splits():
 
     with stx.use_backend("numpy"):
         product, _ = chain(4)
-        prefix = stx.multi_dot(product.factors[:4])
+        prefix = stx.structures.multi_dot(product.factors[:4])
         q = stx.diagonal(product)
         assert widths(q) == {4}
         assert widths((q, stx.diagonal(prefix))) == {2}

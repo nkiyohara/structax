@@ -49,7 +49,7 @@ def test_repeated_boundary_ports_embed_a_weighted_copy():
     reference = np.zeros((3, 3, 3), dtype=w.dtype)
     i = np.arange(3)
     reference[i, i, i] = w.conj()
-    queries = TensorEntries(operator=net), stx.dense_entries(net)
+    queries = TensorEntries(operator=net), stx.linalg.dense_entries(net)
     tensor, matrix = plan(queries, max_dense_entries=27).results(queries)
     assert_value(tensor, reference)
     assert_value(matrix, reference.reshape(net.shape))
@@ -179,7 +179,7 @@ def test_high_rank_boundary_exceeds_the_einsum_alphabet():
 
 @pytest.mark.parametrize("columns", [(), (1,), (3,)])
 def test_permutation_typed_rhs_and_quadratic_form(columns):
-    net = stx.axis_permutation((2, 3), (1, 0))
+    net = stx.tensor_ops.axis_permutation((2, 3), (1, 0))
     x = np.arange(6 * prod(columns), dtype=np.float64).reshape((2, 3, *columns))
     queries = stx.apply(net, x), stx.quadratic_form(net, x)
     action, quadratic = plan(queries, max_dense_entries=0).results(queries)
@@ -190,7 +190,7 @@ def test_permutation_typed_rhs_and_quadratic_form(columns):
 
 
 def test_flat_diagonal_with_different_tensor_boundaries():
-    net = stx.axis_permutation((2, 3), (1, 0))
+    net = stx.tensor_ops.axis_permutation((2, 3), (1, 0))
     matrix = np.eye(6).reshape(2, 3, 6).transpose(1, 0, 2).reshape(6, 6)
     queries = (stx.trace(net), *(stx.diagonal(net, k) for k in (-2, 0, 1)))
     results = plan(queries, max_column_loops=0, max_dense_entries=1).results(queries)
@@ -206,14 +206,14 @@ def test_low_rank_unfoldings_apply_to_multiple_columns(kind):
     u, v, w = (rng.normal(size=(m, 2)) for m in (7, 3, 4))
     if kind == "cp":
         weights = np.array([0.75, -0.5])
-        net = stx.cp_unfold((u, v, w), weights)
+        net = stx.tensor_ops.cp_unfold((u, v, w), weights)
         matrix = np.einsum("ir,jr,kr,r->ijk", u, v, w, weights).reshape(net.shape)
     elif kind == "tucker":
         core = rng.normal(size=(2, 2, 2))
-        net = stx.tucker_unfold(core, (u, v, w), row_modes=0)
+        net = stx.tensor_ops.tucker_unfold(core, (u, v, w), row_modes=0)
         matrix = np.einsum("abc,ia,jb,kc->ijk", core, u, v, w).reshape(net.shape)
     else:
-        net = stx.rowwise_kron(u, u[:, ::-1])
+        net = stx.tensor_ops.rowwise_kron(u, u[:, ::-1])
         matrix = np.stack([np.kron(row, row[::-1]) for row in u])
     x = rng.normal(size=(net.inputs.size, 3))
     query = stx.apply(net, x)
@@ -224,7 +224,7 @@ def test_low_rank_unfoldings_apply_to_multiple_columns(kind):
 
 def test_gram_and_diagonal_covariance_sample_in_latent_coordinates():
     root = np.random.default_rng(21).normal(size=(8, 2))
-    basis = stx.as_operator(root, out_axes=(0,), in_axes=(1,))
+    basis = stx.tensor_ops.as_operator(root, out_axes=(0,), in_axes=(1,))
     scales = np.arange(1.0, 9.0)
     key = np.array(65)
     for covariance, factor in (
@@ -250,7 +250,7 @@ def test_norm_of_composed_structured_leaves_under_formation_limit():
     )
 
 
-@pytest.mark.parametrize("query", [lambda a: TensorEntries(operator=a), stx.dense_entries])
+@pytest.mark.parametrize("query", [lambda a: TensorEntries(operator=a), stx.linalg.dense_entries])
 def test_implicit_formation_allowance_includes_requested_output(query):
     data = np.arange(6.0).reshape(3, 2)
     result = query(stx.einsum("ir,jr->ij", data, data))
@@ -260,7 +260,7 @@ def test_implicit_formation_allowance_includes_requested_output(query):
 
 
 def test_structured_rhs_rebinds_all_of_its_generator_slots():
-    net = stx.axis_permutation((2, 3), (1, 0))
+    net = stx.tensor_ops.axis_permutation((2, 3), (1, 0))
 
     def query(left, right):
         state = TensorNetwork.from_array(left).tensor_product(TensorNetwork.from_array(right))

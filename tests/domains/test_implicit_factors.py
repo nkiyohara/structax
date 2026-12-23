@@ -42,29 +42,29 @@ def test_final_factor_reused_for_derivatives(autodiff_backend, at_root):
             return result.value, result.diagnostics.iterations
 
         # Eager control flow records every Newton step, including the final factor at the root.
-        with jax.disable_jit(), stx.record_plans() as primal:
+        with jax.disable_jit(), stx.api.record_plans() as primal:
             eager = solve(rhs)
         value, pullback, iterations = jax.vjp(with_aux, rhs, has_aux=True)
         np.testing.assert_allclose(value, eager.value)
         assert iterations == eager.diagnostics.iterations
-        with stx.record_plans() as reverse:
+        with stx.api.record_plans() as reverse:
             first, second = (pullback(seed)[0] for seed in (jnp.ones(2), jnp.array([2.0, -1.0])))
         _, pushforward = jax.linearize(lambda p: solve(p).value, rhs)
-        with stx.record_plans() as repeated:
+        with stx.api.record_plans() as repeated:
             push = jax.jit(pushforward)
             dx, dy = push(jnp.ones(2)), push(jnp.array([2.0, -1.0]))
         assert all(call.cost.factor.flops == 0 for call in repeated.calls)
         assert repeated.calls
     else:
         rhs.requires_grad_()
-        with stx.record_plans() as primal:
+        with stx.api.record_plans() as primal:
             answer = solve(rhs)
         iterations = answer.diagnostics.iterations
         seeds = torch.ones_like(rhs), rhs.new_tensor([2.0, -1.0])
-        with stx.record_plans() as reverse:
+        with stx.api.record_plans() as reverse:
             first = torch.autograd.grad(answer.value, rhs, seeds[0], retain_graph=True)[0]
             second = torch.autograd.grad(answer.value, rhs, seeds[1])[0]
-        with stx.record_plans() as tangent:
+        with stx.api.record_plans() as tangent:
             _, dx = torch.func.jvp(lambda p: solve(p).value, (rhs,), (seeds[0],))
         assert len(tangent.calls) == len(primal.calls) + 1
         assert [call.cost for call in tangent.calls[:-1]] == [call.cost for call in primal.calls]
@@ -101,7 +101,7 @@ def test_derivative_method_tolerance_is_independent(monkeypatch, backend):
     monkeypatch.setattr(roots, "linear_solve", solve_query)
     diagonal = array([2.0, 3.0, 5.0])
     p = array([1.0, 2.0, 3.0])
-    derivative_method = stx.GMRES(rtol=0.5, preconditioner=None)
+    derivative_method = stx.methods.GMRES(rtol=0.5, preconditioner=None)
 
     def solve(p):
         return find_root(
@@ -132,7 +132,7 @@ def test_derivative_method_tolerance_is_independent(monkeypatch, backend):
     assert forward_methods and all(method is None for method in forward_methods)
     selected = [method for method in observed if method is not None]
     assert selected and all(
-        isinstance(method, stx.GMRES) and method.rtol == 1e-12 for method in selected
+        isinstance(method, stx.methods.GMRES) and method.rtol == 1e-12 for method in selected
     )
     assert derivative_method.rtol == 0.5  # The caller's method is immutable.
 
@@ -153,7 +153,7 @@ def test_derivative_failure_preserves_primal_status(backend):
             array([1.0, 1.0, 1.0]),
             p,
             unused,
-            derivative_method=stx.GMRES(max_iterations=1, restart=1, preconditioner=None),
+            derivative_method=stx.methods.GMRES(max_iterations=1, restart=1, preconditioner=None),
             derivative_rtol=1e-14,
         )
 
@@ -200,7 +200,7 @@ def test_direct_derivatives_override_iterative_newton(monkeypatch, backend):
     monkeypatch.setattr(roots, "linear_solve", solve_query)
     diagonal = array([2.0, 3.0])
     parameter = array([1.0, -2.0])
-    forward_method = stx.GMRES(rtol=1e-12, preconditioner=None)
+    forward_method = stx.methods.GMRES(rtol=1e-12, preconditioner=None)
 
     def solve(p):
         return find_root(

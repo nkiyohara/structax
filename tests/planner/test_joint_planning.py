@@ -326,8 +326,8 @@ def test_joint_keeps_contraction_orders_until_pricing_and_reports_exhaustion():
 def test_joint_refuses_when_no_reverse_is_available_for_requested_slots():
     with stx.use_backend("numpy"):
         d, b, q = _system()
-        rules = stx.default_rules.without(
-            *(r.name for r in stx.default_rules.of_kind("derivative"))
+        rules = stx.api.default_rules.without(
+            *(r.name for r in stx.api.default_rules.of_kind("derivative"))
         )
         with pytest.raises(stx.PlanningError, match="No feasible joint plan"):
             stx.plan(q, rules=rules, optimize="joint", wrt=(b,))

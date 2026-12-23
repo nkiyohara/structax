@@ -91,7 +91,7 @@ def cheap_eager(a: Diagonal, vector):
     return eager_scale(vector) * (a.values * 0.5)
 
 
-ROUTES = stx.Rules((cheap_nested, dear_certified))
+ROUTES = stx.rules.Rules((cheap_nested, dear_certified))
 
 
 def _jax():
@@ -171,7 +171,7 @@ def test_compile_validates_frozen_choices_without_replanning():
 
     with stx.use_backend("jax"):
         query = _diagonal_query(jnp)
-        alternatives = stx.Rules((cheap_eager, dear_certified)).with_kernels(LIBRARY)
+        alternatives = stx.rules.Rules((cheap_eager, dear_certified)).with_kernels(LIBRARY)
         eager = stx.plan(query, rules=alternatives)
         assert cheap_eager in eager.rules_used
         before = (eager.rules_used, str(eager.cost()), eager._program)
@@ -261,7 +261,7 @@ def test_compile_refuses_precision_the_target_cannot_provide():
 def test_numpy_compile_keeps_its_eager_wrapper():
     with stx.use_backend("numpy"):
         query = _diagonal_query(np)
-        rules = stx.Rules((cheap_eager,)).with_kernels(LIBRARY)
+        rules = stx.rules.Rules((cheap_eager,)).with_kernels(LIBRARY)
         plan = stx.plan(query, rules=rules)
         np.testing.assert_array_equal(plan.compile()(query), [2.0, 8.0])
 
@@ -290,7 +290,7 @@ def test_stability_tier_is_opt_in_and_validated():
 
 
 def test_unsquared_tier_refuses_kappa_squared_routes_during_search():
-    rules = stx.Rules((squaring_route, unsquared_route)).with_kernels(k.CORE)
+    rules = stx.rules.Rules((squaring_route, unsquared_route)).with_kernels(k.CORE)
     with stx.use_backend("numpy"):
         query = _diagonal_query(np)
         # Allowed: the default tier ranks by cost alone, with no stability penalty.
@@ -316,13 +316,13 @@ def test_unsquared_tier_reaches_factorizations():
     with stx.use_backend("numpy"):
         a = np.array([[4.0, 1.0], [1.0, 3.0]])
         query = stx.solve(stx.assume(stx.dense(a), stx.positive_definite), np.ones(2))
-        rules = stx.default_rules
+        rules = stx.api.default_rules
         cholesky = next(rule for rule in rules if rule.name == "cholesky")
         assert not cholesky.squares_condition
         marked = replace(cholesky, squares_condition=True)
-        squared = stx.Rules(tuple(marked if r is cholesky else r for r in rules)).with_kernels(
-            rules.kernels
-        )
+        squared = stx.rules.Rules(
+            tuple(marked if r is cholesky else r for r in rules)
+        ).with_kernels(rules.kernels)
         assert marked in stx.plan(query, rules=squared).rules_used
         stable = stx.plan(query, rules=squared, limits=stx.Limits(stability="unsquared"))
         assert marked not in stable.rules_used
@@ -330,7 +330,7 @@ def test_unsquared_tier_reaches_factorizations():
 
 
 # Rewrites, optional norm bounds and public diagnostics under a refused target.
-DEFAULT_LIBRARY = k.Kernels.compose(stx.default_rules.kernels, k.Kernels(eager_scale))
+DEFAULT_LIBRARY = k.Kernels.compose(stx.api.default_rules.kernels, k.Kernels(eager_scale))
 
 
 @rewrite(Product)
@@ -377,7 +377,7 @@ def test_refused_rewrite_kernel_leaves_direct_routes_searchable():
         query = (stx.diag(jnp.asarray([2.0, 4.0])) @ stx.diag(jnp.asarray([3.0, 5.0]))) @ (
             jnp.ones(2)
         )
-        only = stx.Rules((scaled_diagonal_product, closure.apply_leaf))
+        only = stx.rules.Rules((scaled_diagonal_product, closure.apply_leaf))
         # Allowed: the rewrite is the eager route.
         eager = stx.plan(query, rules=only.with_kernels(DEFAULT_LIBRARY))
         assert scaled_diagonal_product in eager.rules_used
@@ -389,7 +389,7 @@ def test_refused_rewrite_kernel_leaves_direct_routes_searchable():
         ):
             stx.plan(query, rules=only.with_kernels(DEFAULT_LIBRARY, mode="compiled"))
         # A valid direct product reduction still wins without an aborted search.
-        both = stx.Rules((scaled_diagonal_product, closure.apply_leaf, closure.apply_product))
+        both = stx.rules.Rules((scaled_diagonal_product, closure.apply_leaf, closure.apply_product))
         compiled = stx.plan(query, rules=both.with_kernels(DEFAULT_LIBRARY, mode="compiled"))
         assert closure.apply_product in compiled.rules_used
         assert scaled_diagonal_product not in compiled.rules_used
@@ -403,10 +403,10 @@ def test_refused_norm_bound_falls_back_to_the_planned_helper():
     with stx.use_backend("jax"):
         query = stx.solve(MyDiagonal(jnp.asarray([2.0, 4.0])), jnp.ones(2))
         # Allowed: eager execution uses the operator's own bound.
-        eager = stx.plan(query, rules=stx.default_rules.with_kernels(DEFAULT_LIBRARY))
+        eager = stx.plan(query, rules=stx.api.default_rules.with_kernels(DEFAULT_LIBRARY))
         np.testing.assert_array_equal(eager(query), [0.5, 0.25])
         # Control: compiled search and assembly both fall back to the stored norm.
-        rules = stx.default_rules.with_kernels(DEFAULT_LIBRARY, mode="compiled")
+        rules = stx.api.default_rules.with_kernels(DEFAULT_LIBRARY, mode="compiled")
         compiled = stx.plan(query, rules=rules, verify_residuals=True)
         assert "norm_stored" in {rule.name for rule in compiled.rules_used}
         np.testing.assert_array_equal(compiled(query), [0.5, 0.25])
@@ -419,7 +419,7 @@ def test_planner_errors_keep_capability_reasons():
 
     with stx.use_backend("jax"):
         query = _diagonal_query(jnp)
-        rules = stx.Rules((cheap_eager,))
+        rules = stx.rules.Rules((cheap_eager,))
         reasons = {}
         for target, expected in (
             ({"device": "cuda"}, "eager_scale has no verified support on device 'cuda'"),
@@ -433,7 +433,7 @@ def test_planner_errors_keep_capability_reasons():
         assert len(set(reasons.values())) == 3
     with stx.use_backend("numpy"):
         a = np.array([[4.0, 1.0], [1.0, 3.0]])
-        factored = stx.Rules((apply_through_factor,)).with_kernels(
+        factored = stx.rules.Rules((apply_through_factor,)).with_kernels(
             k.Kernels.compose(k.CORE, k.Kernels(lower_factor))
         )
         # Allowed: float32 factors through the nested Cholesky.
@@ -458,7 +458,7 @@ def test_unsquared_tier_refuses_kappa_squared_rewrites():
         assert rewrite(Product, squares_condition=True)(
             fold_diagonal_product.body
         ).squares_condition
-        rules = stx.default_rules.extend(marked)
+        rules = stx.api.default_rules.extend(marked)
         # Allowed: the default tier selects the marked rewrite by cost.
         default = stx.plan(query, rules=rules)
         assert marked in default.rules_used
@@ -505,7 +505,7 @@ def test_refused_rewrite_never_shadows_a_permitted_path(order):
     with stx.use_backend("numpy"):
         a, b = (stx.dense(np.array([[v]])) for v in (2.0, 3.0))
         query = stx.trace(BlockDiagonal((Product((BlockDiagonal((a,)),)), b)))
-        rules = stx.Rules((*order, scalar_blocks))
+        rules = stx.rules.Rules((*order, scalar_blocks))
         unsquared = stx.Limits(stability="unsquared")
         # Saturation skips the marked rule in every registration order.
         plan = stx.plan(query, rules=rules, limits=unsquared)
@@ -530,7 +530,7 @@ def test_narrower_tier_rebuilds_a_reused_egraph(reuse):
     with stx.use_backend("numpy"):
         a = stx.dense(np.array([[2.0]]))
         root = Product((BlockDiagonal((a,)),))
-        rules = stx.Rules((marked_unwrap, single_factor, single_block, scalar_blocks))
+        rules = stx.rules.Rules((marked_unwrap, single_factor, single_block, scalar_blocks))
         unsquared = stx.Limits(stability="unsquared")
         permissive = saturate_operators(root, rules, stx.Limits())
         # Allowed: the default tier proves the block through the marked rewrite.
@@ -558,7 +558,7 @@ def test_narrower_tier_rechecks_premises_of_rebuilt_equalities(reuse):
         a = stx.dense(np.array([[2.0]]), stx.positive_definite)
         root = Product((BlockDiagonal((a,)),))
         conditional = replace(single_factor, when=stx.positive_definite)
-        rules = stx.Rules((marked_unwrap, conditional))
+        rules = stx.rules.Rules((marked_unwrap, conditional))
         unsquared = stx.Limits(stability="unsquared")
         permissive = saturate_operators(root, rules, stx.Limits())
         # Allowed: the marked union proves the premise of the conditional rewrite.
@@ -633,7 +633,7 @@ def test_rejected_union_is_not_replayed_by_a_rebuild():
     with stx.use_backend("numpy"):
         a = stx.dense(np.array([[2.0]]))
         root = Product((BlockDiagonal((a,)),))
-        rules = stx.Rules((marked_unwrap, single_factor, single_block, scalar_blocks))
+        rules = stx.rules.Rules((marked_unwrap, single_factor, single_block, scalar_blocks))
         graph = saturate_operators(root, rules, stx.Limits())
         wide = graph.add(stx.dense(np.ones((1, 2))))
         with pytest.raises(ValueError, match="different matrix shapes"):

@@ -23,7 +23,7 @@
 </style>
 <rect class="surface" x="0.5" y="0.5" width="759" height="359" rx="8"/>
 <text class="title" x="24" y="32">Singular values of a gradient and of three updates built from it</text>
-<text class="subtitle" x="24" y="52">A 96 × 48 gradient; the polar factor from stx.polar, the soft clip from stx.singular_value_function</text>
+<text class="subtitle" x="24" y="52">A 96 × 48 gradient; the polar factor from stx.linalg.polar, the soft clip from stx.linalg.singular_value_function</text>
 <line class="grid" x1="72.0" x2="740.0" y1="308.0" y2="308.0"/>
 <text class="tick" x="64.0" y="312.0" text-anchor="end">10⁻⁴</text>
 <line class="grid" x1="72.0" x2="740.0" y1="262.4" y2="262.4"/>
