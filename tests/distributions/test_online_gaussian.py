@@ -103,11 +103,112 @@ def test_dense_stream_accuracy(dtype, complex_data):
 
 def test_dense_high_gain(dtype):
     eye = np.eye(2, dtype=dtype)
+    diffuse, noise = (1e4, 1e-8) if dtype == np.float32 else (1e8, 1e-14)
+    h, y = stx.dense(eye[:1]), eye[0, :1]
+    prior = Gaussian.from_covariance(stx.dense(diffuse * eye))
+    accepted = prior.online().condition(h, y, noise=1.0)
+    assert accepted.status == stx.Status.OK
+    v = diffuse / (1 + diffuse)
+    check(accepted.mean(), [v, 0])
+    check(accepted.variance(), [v, diffuse])
+    log_density = -np.log(2 * np.pi) - (np.log(v * diffuse) + (1 - v) ** 2 / v) / 2
+    check(accepted.log_prob(eye[0]), log_density)
+
     state = Gaussian.from_covariance(stx.dense(eye)).online()
-    failed = state.condition(stx.dense(eye[:1]), eye[0, :1], noise=1e-12)
+    failed = state.condition(h, y, noise=noise)
     assert failed.status == stx.Status.UNRESOLVED
     assert np.isnan(failed.mean()).all()
     assert np.isnan(failed.variance()).all()
+
+
+def test_dense_toeplitz_prior(backend, dtype):
+    rho = 1 - (1e-3 if dtype == np.float32 else 1e-7)
+    column = np.array([rho**i for i in range(4)], dtype=dtype)
+    indices = np.arange(4)
+    a = arrays(backend, dtype)
+    dense = stx.dense(a(column[np.abs(indices[:, None] - indices)]))
+    structured = stx.toeplitz(a(column), stx.positive_definite)
+    limits = stx.Limits(max_dense_entries=16)
+    actual = Gaussian.from_covariance(structured, limits=limits).online()
+    reference = Gaussian.from_covariance(dense).online()
+    assert actual.status == stx.Status.OK
+    assert_close(actual.variance(), reference.variance(), rtol=5 * np.finfo(dtype).eps, atol=0)
+
+
+def test_recover_overflowing_spread(dtype):
+    initial = Gaussian.from_covariance(stx.dense(jnp.eye(2, dtype=dtype))).online()
+    huge = 1e23 if dtype == np.float32 else 1e185
+    rows = jnp.array([[1, 0], [huge, 1], [1, 1]], dtype=dtype)
+    y = jnp.ones(1, dtype=dtype)
+
+    def loss(noise, rows):
+        def step(state, row):
+            update = state.condition(stx.dense(row[None, :]), y, noise=noise)
+            return stx.recover(update, state), update.status
+
+        final, codes = jax.lax.scan(step, initial, rows)
+        return final.mean().sum(), codes
+
+    evaluate = jax.jit(jax.value_and_grad(loss, has_aux=True))
+    noise = jnp.array(1, dtype=dtype)
+    (value, codes), slope = evaluate(noise, rows)
+    (expected, _), reference = evaluate(noise, rows[::2])
+    check(codes, [0, 2, 0])
+    check(value, expected)
+    check(slope, reference)
+
+
+def test_recover_high_gain_block(dtype):
+    eye = jnp.eye(2, dtype=dtype)
+    initial = Gaussian.from_covariance(stx.dense(eye)).online()
+    huge = 1e20 if dtype == np.float32 else 1e150
+    rows = jnp.stack((eye, jnp.ones_like(eye)))
+    y = jnp.ones((2, 2), dtype=dtype)
+    weights = jnp.array([1, huge], dtype=dtype)
+
+    def loss(h, y, weights):
+        def step(state, data):
+            block, obs, w = data
+            update = state.condition(stx.dense(block), obs, noise_precision=w)
+            return stx.recover(update, state), update.status
+
+        final, codes = jax.lax.scan(step, initial, (h, y, weights))
+        return final.mean().sum(), codes
+
+    evaluate = jax.jit(jax.grad(loss, argnums=(0, 1, 2), has_aux=True))
+    actual, codes = evaluate(rows, y, weights)
+    expected, _ = evaluate(rows[:1], y[:1], weights[:1])
+    check(codes, [0, 2])
+    for full, healthy in zip(actual, expected, strict=True):
+        check(full[:1], healthy)
+        check(full[1], 0)
+
+
+@pytest.mark.parametrize("mode", ["single", "block", "scan"])
+def test_complex_variance_hessian(dtype, mode):
+    h = jnp.array([[1, 1j], [1j, 2]], dtype=np.result_type(dtype, 1j))
+    if mode == "single":
+        h = h[:1]
+    eye = jnp.eye(2, dtype=h.dtype)
+    initial = Gaussian.from_covariance(stx.dense(eye)).online()
+    y = jnp.ones(h.shape[0], dtype=h.dtype)
+
+    def variance(w):
+        def step(state, data):
+            row, obs, weight = data
+            return state.condition(stx.dense(row[None]), obs[None], noise_precision=weight), None
+
+        if mode == "scan":
+            final, _ = jax.lax.scan(step, initial, (h, y, w))
+        else:
+            final = initial.condition(stx.dense(h), y, noise_precision=stx.diag(w))
+        return final.variance()
+
+    def reference(w):
+        return jnp.diag(jnp.linalg.inv(eye + (h.conj().T * w) @ h)).real
+
+    w = jnp.zeros(h.shape[0], dtype=dtype)
+    check(jax.jit(jax.hessian(variance))(w), jax.hessian(reference)(w))
 
 
 def test_dense_missing_design(dtype):

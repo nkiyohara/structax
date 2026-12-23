@@ -588,11 +588,21 @@ for missing rows. Their data can be NaN. A failed update stays failed unless
 you roll it back. The stored scalar `state.status` covers all D channels together.
 Use `vmap` over separate streams for independent rollback.
 
-By default the state stores the mean and a dense covariance root. Potter’s
-square-root update takes O(n²) work per independent row and requires room
-for n² entries under the prior's limits. For a diagonal prior, pass
-`observation_like=stx.selection(indices, n)` to use linear
-storage with independent noise. A banded precision also supports local rows
+By default the state stores the mean and a dense covariance root, which needs
+room for n² entries under the prior's limits. Potter’s square-root update takes
+O(m n²) work for m independent rows and requires no factorization per row.
+It works best for small increments (m ≪ n). For dense blocks with roughly n
+rows or more, prefer batch `Gaussian.condition`. Correlated noise also requires
+a factorization of the m × m noise matrix.
+
+For each independent or whitened row, the gain is its predicted signal
+variance times its noise precision. A diffuse prior can give a large gain.
+The dense update accepts finite gains up to `eps ** -0.75`, where `eps` is
+machine epsilon for the working precision. Larger gains give `UNRESOLVED`
+to limit roundoff when reconstructing the covariance from its root.
+
+For a diagonal prior, pass `observation_like=stx.selection(indices, n)` to use
+linear storage with independent noise. A banded precision also supports local rows
 such as `stx.dense(coefficients) @ stx.selection(indices, n)`. Only the template's
 structure matters. Indices can move, but a coupling outside the band, including
 one introduced by correlated noise, gives `VIOLATED`.

@@ -129,7 +129,7 @@ def _dense_factor(prior, like, status):
         matrix = _cast(operator.in_orientation(operator.matrix), like)
     else:
         try:
-            entries = prior._compute(dense_entries(prior._precision))
+            entries = prior._compute(dense_entries(operator))
         except PlanningError as error:
             raise PlanningError(
                 error.query,
@@ -145,10 +145,9 @@ def _dense_factor(prior, like, status):
     eye = eye_like(matrix.shape[0], like)
     safe = k.where(status == 0, matrix, eye)
     lower = k.cholesky(safe)
-    if isinstance(operator, Dense) and prior._form == "covariance":
+    if prior._form == "covariance":
         return lower, status
-    # For P = L Lᴴ, the covariance root is L⁻ᴴ. Non-dense operators
-    # above were materialized in precision form regardless of prior form.
+    # For P = L Lᴴ, the covariance root is L⁻ᴴ.
     return _adjoint(k.solve_triangular(lower, eye, lower=True)), status
 
 
@@ -215,9 +214,15 @@ def _potter_row(carry, data):
     u = k.conj(row @ root)
     column = root @ u
     spread = k.sum(k.real(u * k.conj(u)))
-    gain = weight * spread
-    # Require half the working digits to survive the rank-one downdate.
-    valid = k.isfinite(gain) & (gain <= np.finfo(canonical_dtype(spread)).eps ** -0.5)
+    # Mask both operands before multiplying. A zero cotangent from recover
+    # would otherwise multiply an overflowing spread in the weight pullback.
+    spread_ok = (status == 0) & k.isfinite(spread)
+    gain = k.where(spread_ok, weight, 0) * k.where(spread_ok, spread, 0)
+    # The root contracts by alpha = sqrt(1 + gain) along u. Allow diffuse
+    # priors but leave a margin below 1/eps for forming S Sᴴ in as_gaussian.
+    limit = np.finfo(canonical_dtype(spread)).eps ** -0.75
+    valid = spread_ok & k.isfinite(gain) & (gain <= limit)
+    weight = k.where(valid, weight, 0)
     status = k.maximum(status, k.where(valid, 0, int(Status.UNRESOLVED)))
     alpha = k.sqrt(1 + k.where(valid, gain, 0))
 
@@ -546,7 +551,7 @@ class OnlineGaussian(PyTreeNode):
         """Return marginal variances shared by every channel."""
         f, _ = self._safe()
         if self._kind == "dense":
-            value = k.sum(k.abs(f) ** 2, axis=1)
+            value = k.sum(k.real(f * k.conj(f)), axis=1)
         elif self._kind == "diagonal":
             value = 1 / k.real(f)
         else:
