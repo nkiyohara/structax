@@ -1,0 +1,443 @@
+"""Second derivatives through factor handles reuse the factorization they hold."""
+
+import jax
+import jax.numpy as jnp
+import numpy as np
+import pytest
+
+import structax as stx
+
+PD = stx.positive_definite
+TOL = {"rtol": 1e-10, "atol": 1e-12}
+RNG = np.random.default_rng(150)
+N = 4
+_M = RNG.normal(size=(N, N))
+MATRIX = jnp.asarray(_M @ _M.T + N * np.eye(N))
+B = jnp.asarray(RNG.normal(size=N))
+DB = jnp.asarray(RNG.normal(size=N))
+_V = RNG.normal(size=(N, N))
+D = jnp.arange(2.0, N + 2.0)
+U = jnp.asarray(RNG.normal(size=(N, 2))) * 0.3
+KEY = jax.random.key(7)
+SMALL = jnp.array([[2.0, 0.3], [0.3, 1.5]])
+OTHER = SMALL + jnp.eye(2)
+
+# A parameter, a direction, the operator and its dense matrix.
+STRUCTURES = {
+    "dense": (MATRIX, jnp.asarray(_V + _V.T), lambda a: stx.dense(a, PD), lambda a: a),
+    "diagonal": (D, jnp.cos(D), lambda d: stx.diag(d, PD), jnp.diag),
+    "kronecker": (
+        SMALL,
+        jnp.array([[0.3, 0.1], [0.1, -0.2]]),
+        lambda s: stx.kron(stx.dense(s, PD), stx.dense(OTHER, PD)),
+        lambda s: jnp.kron(s, OTHER),
+    ),
+    "woodbury": (
+        D,
+        jnp.cos(D),
+        lambda d: stx.diag(d, PD) + stx.low_rank(U),
+        lambda d: jnp.diag(d) + U @ U.T,
+    ),
+}
+
+
+def _losses(solve, logdet, quadratic, apply):
+    return {
+        "solve": lambda a, b: 0.5 * jnp.sum(solve(a, b) ** 2),
+        "sin": lambda a, b: jnp.sum(jnp.sin(solve(a, b))),
+        "logdet": lambda a, b: logdet(a) + 0.0 * jnp.sum(b),
+        "quadratic": quadratic,
+        "apply": lambda a, b: jnp.sum(jnp.sin(apply(a, b))),
+    }
+
+
+def _joint(f, b):
+    x, value = stx.compute((stx.solve(f, b), stx.logdet(f)))
+    return 0.5 * jnp.sum(x**2) + value
+
+
+def _dense_joint(a, b):
+    return 0.5 * jnp.sum(jnp.linalg.solve(a, b) ** 2) + jnp.linalg.slogdet(a)[1]
+
+
+LOSSES = {
+    **_losses(
+        lambda f, b: stx.compute(stx.solve(f, b)),
+        lambda f: stx.compute(stx.logdet(f)),
+        lambda f, b: stx.compute(stx.quadratic_form(stx.inv(f), b)),
+        lambda f, b: stx.compute(stx.apply(f, b)),
+    ),
+    "joint": _joint,
+}
+REFERENCES = {
+    **_losses(
+        jnp.linalg.solve,
+        lambda a: jnp.linalg.slogdet(a)[1],
+        lambda a, b: b @ jnp.linalg.solve(a, b),
+        lambda a, b: a @ b,
+    ),
+    "joint": _dense_joint,
+}
+
+
+def _hvp(f, x, v):
+    return jax.jvp(jax.grad(f), (x,), (v,))[1]
+
+
+def _reverse_hvp(f, x, v):
+    return jax.grad(lambda y: jax.jvp(f, (y,), (v,))[1])(x)
+
+
+ORDERS = {
+    "forward over reverse": _hvp,
+    "reverse over forward": _reverse_hvp,
+    "jit forward over reverse": jax.jit(_hvp, static_argnums=0),
+    "jit reverse over forward": jax.jit(_reverse_hvp, static_argnums=0),
+}
+
+
+def _factor(operator):
+    return stx.factor(operator, for_queries=(stx.solve, stx.logdet))
+
+
+def _close(actual, expected):
+    for a, e in zip(jax.tree.leaves(actual), jax.tree.leaves(expected), strict=True):
+        np.testing.assert_allclose(a, e, **TOL)
+
+
+@pytest.mark.parametrize("query", LOSSES)
+@pytest.mark.parametrize("structure", STRUCTURES)
+def test_both_orders_match_the_dense_hessian(structure, query):
+    p, dp, build, matrix = STRUCTURES[structure]
+
+    def loss(q, b):
+        return LOSSES[query](_factor(build(q)), b)
+
+    def reference(q, b):
+        return REFERENCES[query](matrix(q), b)
+
+    with stx.use_backend("jax"):
+        for order in ORDERS.values():
+            _close(order(lambda q: loss(q, B), p, dp), _hvp(lambda q: reference(q, B), p, dp))
+            _close(order(lambda b: loss(p, b), B, DB), _hvp(lambda b: reference(p, b), B, DB))
+            _close(
+                order(lambda pb: loss(*pb), (p, B), (dp, DB)),
+                _hvp(lambda pb: reference(*pb), (p, B), (dp, DB)),
+            )
+
+
+@pytest.mark.parametrize("structure", STRUCTURES)
+def test_hessians_cross_derivatives_and_maps(structure):
+    p, dp, build, matrix = STRUCTURES[structure]
+
+    def loss(q, b):
+        return _joint(_factor(build(q)), b)
+
+    def reference(q, b):
+        return _dense_joint(matrix(q), b)
+
+    with stx.use_backend("jax"):
+        for argnums in (0, 1):
+            expected = jax.hessian(reference, argnums)(p, B)
+            _close(jax.hessian(loss, argnums)(p, B), expected)
+            _close(jax.jit(jax.hessian(loss, argnums))(p, B), expected)
+            _close(jax.jacrev(jax.jacfwd(loss, argnums), argnums)(p, B), expected)
+        for transform in (jax.jacrev(jax.jacfwd(loss, 1), 0), jax.jacfwd(jax.jacrev(loss, 1), 0)):
+            _close(transform(p, B), jax.jacfwd(jax.jacrev(reference, 1), 0)(p, B))
+        points, directions = jnp.stack((p, 1.1 * p)), jnp.stack((dp, -dp))
+        expected = jax.vmap(lambda q, v: _hvp(lambda r: reference(r, B), q, v))(points, directions)
+        for order in (_hvp, _reverse_hvp):
+            mapped = jax.vmap(lambda q, v, order=order: order(lambda r: loss(r, B), q, v))
+            _close(jax.jit(mapped)(points, directions), expected)
+        _close(
+            jax.jvp(lambda q: jax.jvp(lambda r: loss(r, B), (q,), (dp,))[1], (p,), (dp,))[1],
+            jax.jvp(lambda q: jax.jvp(lambda r: reference(r, B), (q,), (dp,))[1], (p,), (dp,))[1],
+        )
+        _close(
+            jax.jacfwd(jax.jacfwd(lambda q: stx.compute(stx.solve(_factor(build(q)), B))))(p),
+            jax.jacfwd(jax.jacfwd(lambda q: jnp.linalg.solve(matrix(q), B)))(p),
+        )
+
+
+@pytest.mark.parametrize("structure", STRUCTURES)
+def test_a_handle_passed_in_varies_with_its_operator(structure):
+    p, dp, build, matrix = STRUCTURES[structure]
+    with stx.use_backend("jax"):
+        handle = _factor(build(p))
+        leaves, tree = jax.tree.flatten(handle)
+        inexact = [i for i, x in enumerate(leaves) if jnp.issubdtype(x.dtype, jnp.inexact)]
+        # The operator's own leaves come first. The direction of the stored factors
+        # is ignored: a factorization supplies solves, never a variation of its own.
+        operator = [x.shape for x in jax.tree.leaves(build(p))]
+        assert [leaves[i].shape for i in inexact[: len(operator)]] == operator
+        along = jax.jvp(lambda q: jax.tree.leaves(build(q)), (p,), (dp,))[1]
+        count = len(along)
+        point = [leaves[i] for i in inexact]
+        direction = along + [jnp.ones_like(x) for x in point[count:]]
+
+        def rebuild(values):
+            merged = list(leaves)
+            for i, x in zip(inexact, values, strict=True):
+                merged[i] = x
+            return jax.tree.unflatten(tree, merged)
+
+        def project(bars):
+            return jax.vjp(lambda q: jax.tree.leaves(build(q)), p)[1](bars[:count])[0]
+
+        expected = _hvp(lambda q: _dense_joint(matrix(q), B), p, dp)
+        joint = _hvp(lambda pb: _dense_joint(matrix(pb[0]), pb[1]), (p, B), (dp, DB))
+        for order in (_hvp, _reverse_hvp):
+            bars = order(lambda values: _joint(rebuild(values), B), point, direction)
+            _close(project(bars), expected)
+            assert all(not jnp.any(bar) for bar in bars[count:])
+            _close(
+                order(lambda b: _joint(handle, b), B, DB),
+                _hvp(lambda b: _dense_joint(matrix(p), b), B, DB),
+            )
+            bars, rhs = order(lambda vb: _joint(rebuild(vb[0]), vb[1]), (point, B), (direction, DB))
+            _close((project(bars), rhs), joint)
+        gradient = jax.grad(lambda f: _joint(f, B), allow_int=True)(handle)
+        assert jax.tree.structure(gradient) == tree
+
+
+FACTORIZATIONS = {"cholesky", "lu", "qr", "eig", "eigh", "svd", "schur", "geqrf", "potrf", "getrf"}
+
+
+def _factorizations(jaxpr, counts=None):
+    counts = {} if counts is None else counts
+    for equation in jaxpr.eqns:
+        if equation.primitive.name in FACTORIZATIONS:
+            key = (equation.primitive.name, tuple(equation.invars[0].aval.shape))
+            counts[key] = counts.get(key, 0) + 1
+        for parameter in equation.params.values():
+            for inner in parameter if isinstance(parameter, (tuple, list)) else (parameter,):
+                inner = getattr(inner, "jaxpr", inner)
+                if hasattr(inner, "eqns"):
+                    _factorizations(inner, counts)
+    return counts
+
+
+# The one primal factorization: of A, of each Kronecker factor, or of the capacitance.
+PRIMAL = {
+    "dense": {("cholesky", (N, N)): 1},
+    "diagonal": {},
+    "kronecker": {("cholesky", (2, 2)): 2},
+    "woodbury": {("cholesky", (2, 2)): 1},
+}
+
+
+@pytest.mark.parametrize("structure", STRUCTURES)
+def test_second_derivatives_never_refactor(structure):
+    p, dp, build, _ = STRUCTURES[structure]
+
+    def loss(q):
+        return _joint(_factor(build(q)), B)
+
+    with stx.use_backend("jax"):
+        primal = _factorizations(jax.make_jaxpr(loss)(p).jaxpr)
+        assert primal == PRIMAL[structure]
+        for order in (_hvp, _reverse_hvp):
+            graph = jax.make_jaxpr(lambda q, v, order=order: order(loss, q, v))(p, dp).jaxpr
+            assert _factorizations(graph) == primal
+        assert _factorizations(jax.make_jaxpr(jax.hessian(loss))(p).jaxpr) == primal
+
+
+INDEFINITE = jnp.array([[1.0, 2.0, 0.0], [2.0, 1.0, 0.0], [0.0, 0.0, 1.0]])
+DEFINITE = jnp.array([[3.0, 0.2, 0.1], [0.2, 4.0, 0.3], [0.1, 0.3, 2.0]])
+RHS = jnp.array([1.0, -2.0, 0.5])
+
+
+def _guarded(query):
+    def loss(a):
+        f = _factor(stx.dense(a, PD))
+        if query == "logdet":
+            return stx.compute(stx.logdet(f), errors="nan")
+        x = stx.compute(stx.solve(f, RHS), errors="nan")
+        return jnp.sum(jnp.sin(x)) if query == "solve" else _joint(f, RHS) + 0 * x[0]
+
+    return loss
+
+
+@pytest.mark.parametrize("query", ["solve", "logdet", "joint"])
+def test_a_failed_factorization_gives_nan_second_derivatives(query):
+    loss = _guarded(query)
+    with stx.use_backend("jax"):
+        assert int(_factor(stx.dense(INDEFINITE, PD)).status) == int(stx.Status.VIOLATED)
+        for order in (_hvp, _reverse_hvp):
+            assert jnp.isnan(order(loss, INDEFINITE, jnp.eye(3))).all()
+            lanes = jax.jit(jax.vmap(lambda a, order=order: order(loss, a, jnp.ones((3, 3)))))(
+                jnp.stack((DEFINITE, INDEFINITE))
+            )
+            assert jnp.isfinite(lanes[0]).all() and jnp.isnan(lanes[1]).all()
+
+
+def test_unseeded_and_unchanged_parts_contribute_no_nan():
+    def masked(a):
+        rhs = jnp.stack((RHS, jnp.array([jnp.nan, 1.0, 1.0])), axis=1)
+        return jnp.sum(stx.compute(stx.solve(_factor(stx.dense(a, PD)), rhs), errors="nan")[:, 0])
+
+    def sibling(a):
+        f = _factor(stx.dense(a, PD))
+        _, value = stx.compute((stx.solve(f, RHS), stx.logdet(f)))
+        return value
+
+    direction = jnp.cos(DEFINITE)
+    inverse = jnp.linalg.inv(DEFINITE)
+    with stx.use_backend("jax"):
+        for order in (_hvp, _reverse_hvp):
+            expected = _hvp(lambda a: jnp.sum(jnp.linalg.solve(a, RHS)), DEFINITE, direction)
+            _close(order(masked, DEFINITE, direction), expected)
+            _close(order(sibling, DEFINITE, direction), -inverse.T @ direction.T @ inverse.T)
+            zero = order(lambda a: _joint(_factor(stx.dense(a, PD)), RHS), DEFINITE, 0 * direction)
+            np.testing.assert_array_equal(zero, 0)
+
+
+def test_recover_differentiates_the_lane_it_keeps():
+    def loss(a):
+        trial = _factor(stx.dense(a, PD))
+        fallback = _factor(stx.dense(a + 10 * jnp.eye(3), PD))
+        return _joint(stx.recover(trial, fallback), RHS)
+
+    direction = jnp.cos(DEFINITE)
+    with stx.use_backend("jax"):
+        for a, kept in ((DEFINITE, DEFINITE), (INDEFINITE, INDEFINITE + 10 * jnp.eye(3))):
+            # The factors of a failed trial are never transposed.
+            _close(jax.grad(loss)(a), jax.grad(_dense_joint)(kept, RHS))
+            for order in (_hvp, _reverse_hvp):
+                expected = _hvp(lambda m: _dense_joint(m, RHS), kept, direction)
+                _close(order(loss, a, direction), expected)
+
+
+def test_a_sample_still_differentiates_its_factor():
+    def draw(a, factored):
+        k = stx.dense(a, PD)
+        return jnp.sum(stx.compute(stx.sample(stx.factor(k) if factored else k, KEY)) ** 2)
+
+    with stx.use_backend("jax"):
+        gradient = jax.grad(draw)(DEFINITE, True)
+        assert jnp.any(gradient != 0) and jnp.isfinite(gradient).all()
+        np.testing.assert_allclose(gradient, jax.grad(draw)(DEFINITE, False), rtol=1e-12)
+
+
+def test_an_estimator_on_a_handle_refuses_second_derivatives():
+    def loss(a):
+        f = _factor(stx.dense(a, PD))
+        method = stx.SLQ(4, derivative="logdet")
+        x, value = stx.compute((stx.solve(f, RHS), stx.logdet(f, method=method, key=KEY)))
+        return jnp.sum(x**2) + value
+
+    with stx.use_backend("jax"):
+        assert jnp.isfinite(jax.grad(loss)(DEFINITE)).all()
+        for order in (_hvp, lambda f, x, v: jax.hessian(f)(x)):
+            with pytest.raises(stx.Unsupported, match=r"logdet\(K, method=stx\.SLQ.*'target'"):
+                order(loss, DEFINITE, jnp.eye(3))
+        with pytest.raises(stx.Unsupported, match="with an estimated output"):
+            _reverse_hvp(loss, DEFINITE, jnp.eye(3))
+
+
+def test_complex_hermitian_and_general_update_handles():
+    skew = jnp.array([[0.0, 1.0, 0.0], [-1.0, 0.0, 0.5], [0.0, -0.5, 0.0]])
+    a = DEFINITE + 0.1j * skew
+    rhs = RHS + 0.3j
+    direction = jnp.ones((3, 3)) + 0.5j * jnp.eye(3)
+
+    def loss(m):
+        return jnp.sum(jnp.abs(stx.compute(stx.solve(_factor(stx.dense(m, PD)), rhs))) ** 2)
+
+    def reference(m):
+        return jnp.sum(jnp.abs(jnp.linalg.solve(m, rhs)) ** 2)
+
+    left = jnp.array([[0.3, 0.1], [0.2, -0.4], [0.1, 0.2]])
+    right = jnp.array([[0.2, 0.1, -0.3], [0.1, 0.3, 0.2]])
+
+    def update(d):
+        f = stx.factor(stx.diag(d) + stx.dense(left) @ stx.dense(right))
+        x, value = stx.compute((stx.solve(f, RHS), stx.logabsdet(f)))
+        return 0.5 * jnp.sum(x**2) + value
+
+    def dense_update(d):
+        return _dense_joint(jnp.diag(d) + left @ right, RHS)
+
+    d = jnp.array([2.0, 3.0, 4.0])
+    with stx.use_backend("jax"):
+        for order in (_hvp, _reverse_hvp):
+            _close(order(loss, a, direction), _hvp(reference, a, direction))
+            _close(order(update, d, jnp.cos(d)), _hvp(dense_update, d, jnp.cos(d)))
+
+
+def test_banded_handles_solve_and_refuse_determinants():
+    off = jnp.full(3, 0.2)
+    d = jnp.arange(2.0, 6.0)
+
+    def solve(x):
+        f = stx.factor(stx.banded((x, off, off), (0, -1, 1), PD))
+        return jnp.sum(jnp.sin(stx.compute(stx.solve(f, jnp.ones(4)))))
+
+    def reference(x):
+        a = jnp.diag(x) + jnp.diag(off, 1) + jnp.diag(off, -1)
+        return jnp.sum(jnp.sin(jnp.linalg.solve(a, jnp.ones(4))))
+
+    def logdet(x):
+        f = _factor(stx.banded((x, off, off), (0, -1, 1), PD))
+        return stx.compute(stx.logdet(f))
+
+    with stx.use_backend("jax"):
+        for order in (_hvp, _reverse_hvp):
+            _close(order(solve, d, jnp.cos(d)), _hvp(reference, d, jnp.cos(d)))
+            with pytest.raises(stx.Unsupported, match="structured Jacobi variation"):
+                order(logdet, d, jnp.cos(d))
+
+
+@pytest.mark.torch
+@pytest.mark.parametrize("structure", STRUCTURES)
+def test_torch_double_backward_through_a_handle(structure):
+    torch = pytest.importorskip("torch")
+    p, dp = (torch.tensor(np.asarray(x)) for x in STRUCTURES[structure][:2])
+    b, db = (torch.tensor(np.asarray(x)) for x in (B, DB))
+    other, update = (torch.tensor(np.asarray(x)) for x in (OTHER, U))
+    build, matrix = {
+        "dense": (lambda a: stx.dense(a, PD), lambda a: a),
+        "diagonal": (lambda d: stx.diag(d, PD), torch.diag),
+        "kronecker": (
+            lambda s: stx.kron(stx.dense(s, PD), stx.dense(other, PD)),
+            lambda s: torch.kron(s, other),
+        ),
+        "woodbury": (
+            lambda d: stx.diag(d, PD) + stx.low_rank(update),
+            lambda d: torch.diag(d) + update @ update.T,
+        ),
+    }[structure]
+
+    # Each query is a plan with one scalar output.
+    def loss(q, rhs):
+        f = _factor(build(q))
+        fit = stx.compute(stx.quadratic_form(stx.inv(f), rhs))
+        return torch.sin(fit) + stx.compute(stx.logdet(f))
+
+    def reference(q, rhs):
+        a = matrix(q)
+        return torch.sin(rhs @ torch.linalg.solve(a, rhs)) + torch.linalg.slogdet(a)[1]
+
+    def double_backward(f):
+        q, rhs = p.clone().requires_grad_(), b.clone().requires_grad_()
+        gradients = torch.autograd.grad(f(q, rhs), (q, rhs), create_graph=True)
+        return torch.autograd.grad(gradients, (q, rhs), (dp, db))
+
+    with stx.use_backend("torch"):
+        expected = double_backward(reference)
+        for actual in (
+            double_backward(loss),
+            torch.autograd.functional.vhp(loss, (p, b), (dp, db))[1],
+        ):
+            for a, e in zip(actual, expected, strict=True):
+                torch.testing.assert_close(a, e, rtol=1e-10, atol=1e-12)
+        with pytest.raises(stx.Unsupported, match="third graph"):
+            torch.autograd.functional.hvp(loss, (p, b), (dp, db))
+        with pytest.raises(stx.Unsupported, match="second derivatives"):
+            torch.func.jvp(torch.func.grad(lambda q: loss(q, b)), (p,), (dp,))
+        # A solve has a vector result. PyTorch withholds its second derivatives.
+        q = p.clone().requires_grad_()
+        x = stx.compute(stx.solve(_factor(build(q)), b))
+        (gradient,) = torch.autograd.grad((x**2).sum(), q, create_graph=True)
+        with pytest.raises(stx.Unsupported, match="second derivatives of a Structax plan"):
+            torch.autograd.grad(gradient, q, dp)

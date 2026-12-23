@@ -144,21 +144,83 @@ For example, summing three independent length-four diagonal log determinants
 gives a Hessian of shape `(3, 4, 3, 4)` with 144 entries.
 Costs exclude transformations in the caller outside the query.
 
-For vector outputs such as solves, use forward over reverse in JAX.
-Reverse over reverse raises `stx.Unsupported` for these outputs and for
-variations whose status depends on the direction, including the selected
-inverse sweep for a banded log determinant. Use `jax.hessian` for those
-Hessians. On supported scalar queries, a failed active primal gives NaNs
+For outputs of any shape, such as solves, JAX supports forward over reverse
+and reverse over forward. Reverse over forward transposes the mixed pullback,
+which is symmetric, with one sweep per cotangent. Nested JVPs take one sweep
+per output entry. Reverse over reverse raises `stx.Unsupported` for vector
+outputs and for variations whose status depends on the direction, including
+the selected inverse sweep for a banded log determinant. Use `jax.hessian`
+for those Hessians. On supported scalar queries, a failed active primal gives NaNs
 under reverse over reverse as well.
 Scalar diagonal log determinants also support `jax.jacrev(jax.grad(f))`.
 
 | Interface | Second-order protocol |
 |---|---|
-| JAX eager and JIT | Forward over reverse, including `jax.hessian`. A single real scalar tangent with no other floating outputs also supports nested JVP. |
-| PyTorch eager, one real scalar result | Call `torch.autograd.grad(loss, x, create_graph=True)`, then `torch.autograd.grad(gradient, x, grad_outputs=v)`. Use basis directions to obtain individual columns. |
+| JAX eager, JIT and `vmap` | Forward over reverse, reverse over forward and nested JVPs, including `jax.hessian` and `jax.jacrev(jax.jacfwd(f))`, for results of any shape. A plan with an estimated output keeps forward over reverse alone. |
+| PyTorch eager, one real scalar result | Call `torch.autograd.grad(loss, x, create_graph=True)`, then `torch.autograd.grad(gradient, x, grad_outputs=v)`, or use `torch.autograd.functional.vhp`. Factor handles are included. Use basis directions to obtain individual columns. |
 | PyTorch eager vector results, nested `torch.func`, or building a third graph as in `torch.autograd.functional.hvp` | `stx.Unsupported` at the higher-order boundary. |
 | PyTorch `Plan.compile()` | Ordinary backward only. Graph-building backward and outer `torch.func` transforms raise `stx.Unsupported`. Direct external `torch.compile` capture has no higher-order contract. |
 | NumPy | Symbolic cost inspection only. |
+
+### Factor handles
+
+A handle from `stx.factor` keeps its factorization under second derivatives.
+The mixed pullback varies the operator the handle holds and solves with the
+held factors, so `jax.jvp` over `jax.grad`, `jax.grad` over `jax.jvp`,
+`jax.hessian` and `jax.jacrev(jax.jacfwd(f))` add no factorization to the
+primal one. This holds for dense, diagonal, Kronecker and diagonal plus thin
+update operands. A Woodbury handle reuses its retained capacitance factor in
+place of the bordered system, and a Kronecker handle reuses the factor of each
+part. Solves, log determinants, `quadratic_form(stx.inv(F), b)`, `apply` and
+several queries on one handle differentiate in the operator, the right-hand side
+or both. The handle can be built inside the differentiated function or passed
+in. A passed handle varies with the arrays of its operator. Its stored factors
+receive no variation and a zero gradient. In PyTorch, double backward covers the
+queries on a handle with one real scalar result, such as `logdet` and
+`quadratic_form`.
+
+```python
+import jax
+import jax.numpy as jnp
+import numpy as np
+
+import structax as stx
+
+jax.config.update("jax_enable_x64", True)
+a = jnp.array([[4.0, 1.0, 0.5], [1.0, 3.0, 0.2], [0.5, 0.2, 2.0]])
+b = jnp.array([1.0, -2.0, 0.5])
+
+
+def loss(m, rhs):
+    f = stx.factor(stx.dense(m, stx.positive_definite), for_queries=(stx.solve, stx.logdet))
+    x, value = stx.compute((stx.solve(f, rhs), stx.logdet(f)))
+    return jnp.sum(jnp.sin(x)) + value
+
+
+def dense(m, rhs):
+    return jnp.sum(jnp.sin(jnp.linalg.solve(m, rhs))) + jnp.linalg.slogdet(m)[1]
+
+
+v = (jnp.ones((3, 3)), jnp.cos(b))
+forward = jax.jvp(jax.grad(lambda p: loss(*p)), ((a, b),), (v,))[1]
+reverse = jax.grad(lambda p: jax.jvp(lambda q: loss(*q), (p,), (v,))[1])((a, b))
+expected = jax.jvp(jax.grad(lambda p: dense(*p)), ((a, b),), (v,))[1]
+for got in (forward, reverse):
+    for x, y in zip(got, expected):
+        np.testing.assert_allclose(x, y, rtol=1e-12, atol=1e-14)
+graph = jax.make_jaxpr(lambda p: jax.jvp(jax.grad(lambda q: loss(*q)), (p,), (v,))[1])((a, b))
+print(str(graph).count("cholesky"))
+```
+
+```text
+1
+```
+
+A handle whose factorization failed gives NaN second derivatives. In JAX, after
+`stx.recover`, the stored factors of a failed trial receive no cotangent, so the
+kept lane differentiates as if it were the only one. A banded handle supports
+solves. Its log determinant raises `stx.Unsupported`. A draw from `stx.sample`
+on a handle still differentiates its factor to first order.
 
 ## Inverses and matrix functions inside an expression
 
@@ -501,10 +563,11 @@ scalar output, so in PyTorch such an exact sibling has no second derivative eith
 JAX's `jax.jvp` over `jax.grad` gives it one.
 
 `jax.grad` over `jax.jvp` and nested `jax.jvp` differentiate the plan's tangent, which
-does not show which outputs are used afterwards. A plan with several floating outputs
-refuses them with `second derivatives of a plan require a scalar mixed variation`, and
-names its estimators only when every floating output has a non-exact kind. For
-exact second derivatives of one output of such a plan, use `jax.jvp` over `jax.grad`.
+does not show which outputs are used afterwards. A plan with an estimated floating output
+refuses them with `second derivatives of a plan with an estimated output require a scalar
+mixed variation`, and names its estimators when every floating output has a non-exact
+kind. For exact second derivatives of one output of such a plan, use `jax.jvp` over
+`jax.grad`.
 
 ### SLQ log determinants
 
