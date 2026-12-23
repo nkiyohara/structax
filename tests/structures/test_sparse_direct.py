@@ -26,7 +26,7 @@ from structax.sparsity import update_sparse_cholesky
 
 LIMITS = stx.Limits(max_dense_entries=0)
 
-RULES = stx.default_rules.extend(*(rule for rule in rules if rule not in stx.default_rules))
+RULES = stx.api.default_rules.extend(*(rule for rule in rules if rule not in stx.api.default_rules))
 
 
 @pytest.fixture(autouse=False)
@@ -687,7 +687,7 @@ def test_sparse_lu_distinct_row_and_column_permutations():
     queries = (
         stx.solve(a, rhs),
         selected_inverse_entries(a, rows, cols),
-        stx.entries(stx.inv(a), rows, cols),
+        stx.linalg.entries(stx.inv(a), rows, cols),
     )
     p = _plan(queries, stx.Limits(max_dense_entries=0, max_column_loops=0))
     assert "sparse_lu" in p.explain()
@@ -739,7 +739,7 @@ def test_selected_inverse_from_supplied_triangular_root(unit):
     rows, cols = (0, 1, 1, 0), (1, 0, 1, 1)
     queries = (
         selected_inverse_entries(a, rows, cols),
-        stx.entries(inv_a, rows, cols),
+        stx.linalg.entries(inv_a, rows, cols),
         stx.diagonal(inv_a),
         stx.diagonal(inv_a, -1),
     )
@@ -783,7 +783,7 @@ def test_selected_inverse_divides_within_the_number_range(name, corner, pivot):
         rows, cols = (1, 1, 0), (1, 0, 0)
         queries = (
             selected_inverse_entries(a, rows, cols),
-            stx.entries(inv_a, rows, cols),
+            stx.linalg.entries(inv_a, rows, cols),
             stx.diagonal(inv_a),
         )
         p = _plan(queries, stx.Limits(max_dense_entries=0, max_column_loops=0))
@@ -816,7 +816,7 @@ def test_inverse_entries_outside_fill_and_runtime_indices():
         expected.append(factor.solve(rhs)[i])
         rhs[j] = 0
     for indices in ((rows, cols), (np.array(rows), np.array(cols))):
-        query = stx.entries(inv_a, *indices)
+        query = stx.linalg.entries(inv_a, *indices)
         planned = _plan(query)
         assert "entries_apply" in planned.explain()
         result = planned.results(query)
@@ -950,8 +950,8 @@ def test_duplicate_precision_constrained():
         c = stx.dense(jnp.array([[1.0, 0.0]]))
         return stx.compute(
             (
-                stx.constrained_solve(a, jnp.ones(2), constraints=c),
-                stx.restricted_logdet(a, constraints=c),
+                stx.linalg.constrained_solve(a, jnp.ones(2), constraints=c),
+                stx.linalg.restricted_logdet(a, constraints=c),
             )
         )
 

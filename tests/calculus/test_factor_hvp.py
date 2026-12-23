@@ -324,14 +324,16 @@ def test_a_sample_still_differentiates_its_factor():
 def test_an_estimator_on_a_handle_refuses_second_derivatives():
     def loss(a):
         f = _factor(stx.dense(a, PD))
-        method = stx.SLQ(4, derivative="logdet")
+        method = stx.methods.SLQ(4, derivative="logdet")
         x, value = stx.compute((stx.solve(f, RHS), stx.logdet(f, method=method, key=KEY)))
         return jnp.sum(x**2) + value
 
     with stx.use_backend("jax"):
         assert jnp.isfinite(jax.grad(loss)(DEFINITE)).all()
         for order in (_hvp, lambda f, x, v: jax.hessian(f)(x)):
-            with pytest.raises(stx.Unsupported, match=r"logdet\(K, method=stx\.SLQ.*'target'"):
+            with pytest.raises(
+                stx.Unsupported, match=r"logdet\(K, method=stx\.methods\.SLQ.*'target'"
+            ):
                 order(loss, DEFINITE, jnp.eye(3))
         with pytest.raises(stx.Unsupported, match="with an estimated output"):
             _reverse_hvp(loss, DEFINITE, jnp.eye(3))
@@ -1102,7 +1104,7 @@ def test_torch_refuses_double_backward_beside_a_sibling_output(sibling):
         other = (
             stx.logdet(f)
             if sibling == "exact"
-            else stx.logdet(f, method=stx.SLQ(4, derivative="logdet"), key=torch.tensor(0))
+            else stx.logdet(f, method=stx.methods.SLQ(4, derivative="logdet"), key=torch.tensor(0))
         )
         fit = stx.compute((stx.quadratic_form(stx.inv(f), rhs), other))[0]
         (gradient,) = torch.autograd.grad(fit, q, create_graph=True)

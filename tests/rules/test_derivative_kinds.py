@@ -59,8 +59,8 @@ def hvp(f, x, v):
 
 
 def test_installed_differentials_for_approximate_methods_declare_their_kind():
-    assert unclassified_differentials(stx.default_rules) == ()
-    assert unclassified_differentials(stx.default_library.rules) == ()
+    assert unclassified_differentials(stx.api.default_rules) == ()
+    assert unclassified_differentials(stx.api.default_library.rules) == ()
     assert sketch_trace_pullback.derivative_kind == "target"
     assert sketch_trace_tangent.derivative_kind == "target"
     assert sketch_diagonal_pullback.derivative_kind == "target"
@@ -68,7 +68,7 @@ def test_installed_differentials_for_approximate_methods_declare_their_kind():
         assert rule.derivative_kind == "approximation" and rule.method is SLQ
     # Jacobi's formula serves exact and SLQ queries; plans resolve each output.
     assert logdet_pullback.derivative_kind == "exact" and logdet_pullback.method is None
-    assert all(type(rule.derivative_kind) is str for rule in stx.default_rules)
+    assert all(type(rule.derivative_kind) is str for rule in stx.api.default_rules)
 
 
 def _body(query, value, cotangent):
@@ -87,7 +87,7 @@ def test_an_approximate_differential_without_a_kind_fails_the_check(declare):
     unclassified = declare("exact")(_body)
     classified = declare("target")(_body)
     assert unclassified_differentials((unclassified, classified, trace_pullback)) == (unclassified,)
-    extended = stx.default_rules.extend(unclassified)
+    extended = stx.api.default_rules.extend(unclassified)
     assert unclassified_differentials(extended) == (unclassified,)
 
 
@@ -151,7 +151,7 @@ def test_a_derivative_kind_is_one_plain_string_of_a_differential():
         (
             lambda: stx.solve(operator(), jnp.ones(3), method=CG()),
             "surrogate",
-            "tolerance of stx.CG()",
+            "tolerance of stx.methods.CG()",
         ),
     ],
 )
@@ -197,16 +197,18 @@ def test_auto_reports_the_selected_slq_and_its_inner_policy():
         for m in ([[2.0, 0.3], [0.3, 4.0]], [[3.0, 0.5], [0.5, 2.0]], [[3.0, -0.9], [-0.9, 2.0]])
     )
     operator = stx.kron(a, b) + stx.kron(b, c) + stx.kron(c, a)
-    plan = stx.plan(stx.logdet(operator, method=stx.Auto(num_probes=8), key=KEY), limits=NO_FORM)
+    plan = stx.plan(
+        stx.logdet(operator, method=stx.methods.Auto(num_probes=8), key=KEY), limits=NO_FORM
+    )
     assert plan.methods == (SLQ,)
     (entry,) = plan.derivative_semantics
     assert entry.kind == "surrogate"
     ((label, _, _),) = entry.parts
-    assert "derivative='logdet'" in label and "inner_method=stx.Auto" in label
-    solve = stx.plan(stx.solve(operator, jnp.ones(4), method=stx.Auto()), limits=NO_FORM)
+    assert "derivative='logdet'" in label and "inner_method=stx.methods.Auto" in label
+    solve = stx.plan(stx.solve(operator, jnp.ones(4), method=stx.methods.Auto()), limits=NO_FORM)
     assert solve.methods == (CG,)
     assert [e.kind for e in solve.derivative_semantics] == ["surrogate"]
-    assert kinds(stx.logdet(stx.kron(a, b), method=stx.Auto())) == ("exact",)
+    assert kinds(stx.logdet(stx.kron(a, b), method=stx.methods.Auto())) == ("exact",)
 
 
 def test_fused_and_joint_outputs_keep_their_own_kinds(tmp_path):
@@ -280,7 +282,7 @@ def test_the_square_of_a_target_estimate_has_a_nonconservative_gradient():
     text = plan.explain()
     assert "deterministic exact target" in text
     assert "nonconservative" in text and "affine consumer" in text
-    assert "0.5 * logdet(K, method=stx.SLQ(..., derivative='logdet'))**2" in text
+    assert "0.5 * logdet(K, method=stx.methods.SLQ(..., derivative='logdet'))**2" in text
 
     # First order is not refused: the chain rule multiplies Jacobi's gradient by the estimate.
     estimate = stx.compute(logdet(theta, "logdet"))
@@ -315,7 +317,7 @@ class Direct(Method):
 
 
 def test_an_unnamed_query_reading_a_selected_estimator_is_not_exact():
-    rules = stx.default_rules.without("cholesky").extend(estimated_logdet)
+    rules = stx.api.default_rules.without("cholesky").extend(estimated_logdet)
 
     def query(matrix):
         return stx.logdet(operator(matrix), key=KEY)
@@ -326,9 +328,9 @@ def test_an_unnamed_query_reading_a_selected_estimator_is_not_exact():
     assert entry.kind == "surrogate"
     sources = [source for source, _, _ in entry.parts]
     assert "estimated_logdet" in sources
-    assert "stx.SLQ(num_probes=1, num_steps=1)" in sources
+    assert "stx.methods.SLQ(num_probes=1, num_steps=1)" in sources
     assert "first derivatives only" in plan.explain()
-    pattern = r"second derivatives of logdet\(K\) .*'surrogate'.*stx\.SLQ\(num_probes=1"
+    pattern = r"second derivatives of logdet\(K\) .*'surrogate'.*stx\.methods\.SLQ\(num_probes=1"
     for mode in ("hvp", "hessian"):
         with pytest.raises(stx.Unsupported, match=pattern):
             plan.cost(derivative=mode)
@@ -344,7 +346,7 @@ def test_an_unnamed_query_reading_a_selected_estimator_is_not_exact():
 
 
 def test_a_selected_surrogate_tangent_makes_its_output_a_surrogate():
-    rules = stx.default_rules.extend(rough_logdet_tangent)
+    rules = stx.api.default_rules.extend(rough_logdet_tangent)
     query = stx.logdet(operator(), key=KEY)
     plan = stx.plan(query, rules=rules)
     (entry,) = plan.derivative_semantics
@@ -393,7 +395,9 @@ def test_a_fused_plan_names_the_estimator_of_the_differentiated_output():
     with pytest.raises(stx.Unsupported) as refused:
         hvp(estimated, MATRIX, direction)
     message = str(refused.value)
-    assert re.search(r"second derivatives of logdet\(K, .*'approximation'.*stx\.SLQ", message)
+    assert re.search(
+        r"second derivatives of logdet\(K, .*'approximation'.*stx\.methods\.SLQ", message
+    )
     assert "solve" not in message and "CG" not in message
     with pytest.raises(stx.Unsupported) as refused:
         hvp(solved, MATRIX, direction)
@@ -404,7 +408,9 @@ def test_a_fused_plan_names_the_estimator_of_the_differentiated_output():
     with pytest.raises(stx.Unsupported) as refused:
         jax.grad(lambda m: jax.jvp(estimated, (m,), (direction,))[1])(MATRIX)
     message = str(refused.value)
-    assert "solve" in message and "stx.SLQ" in message and "their first derivatives" in message
+    assert (
+        "solve" in message and "stx.methods.SLQ" in message and "their first derivatives" in message
+    )
 
 
 def test_reverse_over_forward_through_an_exact_sibling_does_not_blame_an_estimator():
@@ -438,7 +444,9 @@ def test_a_torch_double_backward_names_the_estimator_it_differentiates():
         with pytest.raises(stx.Unsupported) as refused:
             torch.autograd.grad(g.sum(), x)
     message = str(refused.value)
-    assert re.search(r"second derivatives of logdet\(K, .*'approximation'.*stx\.SLQ", message)
+    assert re.search(
+        r"second derivatives of logdet\(K, .*'approximation'.*stx\.methods\.SLQ", message
+    )
     assert "solve" not in message and "CG" not in message
 
 
@@ -468,7 +476,7 @@ def draw_tangent(query, value, d):
 
 
 def test_a_provider_method_keeps_the_kind_its_rules_declare():
-    rules = stx.default_rules.extend(draw_trace, draw_pullback, draw_tangent)
+    rules = stx.api.default_rules.extend(draw_trace, draw_pullback, draw_tangent)
     query = stx.trace(operator(), method=Draw())
     plan = stx.plan(query, rules=rules)
     assert draw_trace in plan.rules_used
@@ -483,7 +491,7 @@ def test_a_provider_method_keeps_the_kind_its_rules_declare():
 
     np.testing.assert_allclose(jax.grad(f)(MATRIX), jnp.eye(3))
     # Without a declaration the same method fails closed.
-    unclassified = stx.default_rules.extend(draw_trace)
+    unclassified = stx.api.default_rules.extend(draw_trace)
     assert kinds(query, rules=unclassified) == ("surrogate",)
 
 
@@ -496,7 +504,7 @@ def coarse_sketch_pullback(query, value, cotangent, *, held):
 def test_a_complete_sweep_does_not_make_another_sketch_rule_exact():
     query = stx.trace(operator(), method=XTrace(8), key=KEY)
     assert kinds(query) == ("exact",)
-    rules = stx.default_rules.without("sketch_trace_pullback").extend(coarse_sketch_pullback)
+    rules = stx.api.default_rules.without("sketch_trace_pullback").extend(coarse_sketch_pullback)
     plan = stx.plan(query, rules=rules)
     (entry,) = plan.derivative_semantics
     assert entry.kind == "target"
@@ -504,5 +512,5 @@ def test_a_complete_sweep_does_not_make_another_sketch_rule_exact():
         lambda m: stx.compute(stx.trace(operator(m), method=XTrace(8), key=KEY), rules=rules)
     )(MATRIX)
     np.testing.assert_allclose(gradient, jnp.eye(3), atol=1e-12)
-    with pytest.raises(stx.Unsupported, match=r"'target'.*stx\.XTrace\(num_probes=8\)"):
+    with pytest.raises(stx.Unsupported, match=r"'target'.*stx\.methods\.XTrace\(num_probes=8\)"):
         plan.cost(derivative="hvp")

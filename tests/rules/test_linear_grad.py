@@ -303,7 +303,7 @@ def test_banded_logdet_keeps_quadrature_derivative():
         edge = jnp.full(3, 0.15)
         a = stx.banded((x, edge, edge), (0, -1, 1), stx.positive_definite)
         return stx.compute(
-            stx.logdet(a, method=stx.SLQ(3, num_steps=2), key=key),
+            stx.logdet(a, method=stx.methods.SLQ(3, num_steps=2), key=key),
             limits=stx.Limits(max_dense_entries=0),
         )
 

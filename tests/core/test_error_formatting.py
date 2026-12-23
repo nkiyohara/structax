@@ -40,7 +40,7 @@ dense = jnp.kron(a, b) + jnp.kron(c, d)
 
 def test_an_operator_times_an_array_is_a_lazy_query():
     q = K @ y
-    assert isinstance(q, stx.Query)
+    assert isinstance(q, stx.api.Query)
     np.testing.assert_allclose(stx.compute(q), dense @ y)
     np.testing.assert_allclose(stx.compute(stx.inv(K) @ y), jnp.linalg.solve(dense, y))
 
@@ -149,14 +149,16 @@ def test_operator_and_query_repr_show_structure_and_settings_without_reading_val
     assert "scalar[float64]" in repr(scaled)
     q = stx.lstsq(scaled, jax.ShapeDtypeStruct((2,), np.float64), rtol=0.002)
     assert "vector=(2,) float64" in repr(q) and "rtol=0.002" in repr(q)
-    estimated = stx.trace(stx.identity(3), method=stx.Hutchinson(8), key=jax.random.key(12345))
-    assert "stx.Hutchinson(num_probes=8)" in str(estimated)
+    estimated = stx.trace(
+        stx.identity(3), method=stx.methods.Hutchinson(8), key=jax.random.key(12345)
+    )
+    assert "stx.methods.Hutchinson(num_probes=8)" in str(estimated)
     assert "key=() key" in str(estimated) and "12345" not in str(estimated)
     wide = stx.kron(*(stx.diag(np.ones(2)) for _ in range(20)))
     assert "…" in repr(wide) and len(repr(wide)) < 240
     deep = stx.dense(np.eye(2))
     for _ in range(12):
-        deep = stx.sqrtm(deep)
+        deep = stx.linalg.sqrtm(deep)
     assert "…" in repr(deep) and len(repr(deep)) < 240
 
 
@@ -165,11 +167,11 @@ def test_preconditioner_factory_repr_does_not_show_its_captured_array():
         return stx.diag(weights)
 
     captured = partial(factory, weights=np.arange(1000.0))
-    query = stx.solve(stx.identity(2), np.ones(2), method=stx.CG(preconditioner=captured))
+    query = stx.solve(stx.identity(2), np.ones(2), method=stx.methods.CG(preconditioner=captured))
     text = repr(query)
     assert len(text) < 160 and "preconditioner=<factory>" in text
     assert "array(" not in text
-    named = stx.Hutchinson(8, inner_method=stx.CG(preconditioner=factory))
+    named = stx.methods.Hutchinson(8, inner_method=stx.methods.CG(preconditioner=factory))
     assert f"preconditioner={factory.__qualname__}" in named.describe()
 
 
@@ -301,8 +303,8 @@ def test_unwrap_after_a_mapped_conditional_checks_only_selected_branches():
     def choose(enabled, indices):
         return jax.lax.cond(
             enabled,
-            lambda i: stx.results(stx.dense_entries(stx.selection(i, 2)), limits=limits),
-            lambda _: stx.results(stx.dense_entries(stx.identity(2)), limits=limits),
+            lambda i: stx.results(stx.linalg.dense_entries(stx.selection(i, 2)), limits=limits),
+            lambda _: stx.results(stx.linalg.dense_entries(stx.identity(2)), limits=limits),
             indices,
         )
 

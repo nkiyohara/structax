@@ -79,13 +79,6 @@ rules = (
 
 __all__ = [
     "expm",
-    "logm",
-    "sqrtm",
-    "inv_sqrtm",
-    "fractional_matrix_power",
-    "matrix_function",
-    "singular_value_function",
-    "polar",
     "ChebyshevAction",
     "Eigenpairs",
     "KrylovProjection",

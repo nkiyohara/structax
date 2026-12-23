@@ -2,7 +2,7 @@
 
 Each derivative, tangent or variation rule declares a `derivative_kind`. One rule can
 serve an exact query and an estimated one, as Jacobi's formula serves `logdet(K)` and
-`logdet(K, method=stx.SLQ(..., derivative="logdet"))`, so the kind of an output joins
+`logdet(K, method=stx.methods.SLQ(..., derivative="logdet"))`, so the kind of an output joins
 what its selected method reports with what its selected rules declare. Only the held
 sketch rules of XTrace and XDiag defer to their method, which makes them exact for a
 complete sweep. A method without `exact` that reports nothing, and whose rules all claim
@@ -34,7 +34,7 @@ NOTES = {
 }
 NONLINEAR = (
     "the gradient of a nonlinear function of the returned estimate, such as "
-    "0.5 * logdet(K, method=stx.SLQ(..., derivative='logdet'))**2, multiplies this "
+    "0.5 * logdet(K, method=stx.methods.SLQ(..., derivative='logdet'))**2, multiplies this "
     "derivative by the estimate itself and can be a nonconservative field. It is "
     "consistent, and unbiased for a stochastic target, only for an affine consumer such as "
     "the log marginal likelihood of a Gaussian process"

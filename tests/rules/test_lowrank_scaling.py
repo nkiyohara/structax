@@ -8,7 +8,7 @@ from support.cases import representative_cases
 from support.lowrank import low_rank_problem, operator
 
 import structax as stx
-from structax import default_rules
+from structax.api import default_rules
 from structax.calculus.update_parts import lowrank_choices, weighted_lowrank_parts
 from structax.generic.closure import logdet_lowrank_update
 from structax.generic.identities import woodbury

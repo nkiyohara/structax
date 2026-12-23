@@ -49,23 +49,23 @@ def _operator_tree():
         stx.circulant(a[:, 0]).H.T,
         stx.toeplitz(a[:, 0], row=a[:, 1], n=3).H,
         stx.banded((d, d[:1]), (0, -1)),
-        stx.dft(2).H,
-        stx.dst(3),
-        stx.dct(3),
-        stx.reflective_tridiagonal(3, np.float32(2), np.float32(-1)),
+        stx.structures.dft(2).H,
+        stx.structures.dst(3),
+        stx.structures.dct(3),
+        stx.structures.reflective_tridiagonal(3, np.float32(2), np.float32(-1)),
         stx.assume(x + np.asarray(1 + 0.25j, np.complex64) * y, stx.invertible),
         x @ y,
         stx.kron(stx.identity(2), x),
         stx.block([[x, None], [y, x.H]]),
         stx.inv(x),
-        stx.multiply(x, y),
+        stx.tensor_ops.multiply(x, y),
         stx.structures.tensor_train((core, core)),
         semiseparable,
         block_banded,
         static,
         stx.pinv(x, rank=2),
-        stx.null_space(x, rank=2),
-        stx.sqrtm(y),
+        stx.linalg.null_space(x, rank=2),
+        stx.linalg.sqrtm(y),
     )
 
 
@@ -99,7 +99,7 @@ def test_operator_tree_preserves_structure_and_arrays(tmp_path, target):
 
 def test_custom_properties_and_python_complex_weights(tmp_path):
     a = np.diag([3, 2]).astype(np.complex64)
-    prop = stx.Property("custom", (stx.hermitian, stx.invertible))
+    prop = stx.properties.Property("custom", (stx.hermitian, stx.invertible))
     with use_backend("numpy"):
         original = stx.assume(stx.dense(a) + (3 + 0.125j) * stx.diag(a.diagonal()), prop)
         path = tmp_path / "operator.npz"
@@ -116,7 +116,7 @@ def test_stored_banded_qr_round_trips_and_solves_without_refactoring(tmp_path):
     )
     rhs = np.arange(1.0, 6.0)
     limits = stx.Limits(max_dense_entries=0)
-    rules = stx.default_rules.without("banded_lu")
+    rules = stx.api.default_rules.without("banded_lu")
     path = tmp_path / "qr.npz"
     with use_backend("numpy"):
         operator = stx.banded(bands, (-2, 0, 1))
@@ -353,7 +353,7 @@ def test_every_public_operator_kind_has_a_checkpoint_policy():
     assert {kind for kind in concrete if not kind._serializable} == {Linear, TiledKernel}
     public_operators = {
         kind
-        for kind in stx.default_codecs.records.values()
+        for kind in stx.api.default_codecs.records.values()
         if issubclass(kind, stx.Operator) and not kind.__name__.startswith("_")
     }
     assert public_operators == {kind for kind in concrete if kind._serializable}
@@ -454,10 +454,10 @@ def test_stored_factors_and_unfoldings_roundtrip(tmp_path, target):
             stx.factor(a, for_queries=stx.lstsq, limits=strict),
             stx.factor(h, for_queries=stx.solve, limits=strict),
             stx.factor(stx.assume(h, stx.positive_definite), limits=strict),
-            stx.axis_permutation((2, 3), (1, 0)),
-            stx.rowwise_kron(np.arange(6.0).reshape(3, 2), np.eye(3)),
-            stx.cp_unfold((np.ones((2, 1)),) * 3, np.ones(1), row_modes=(0,)),
-            stx.tucker_unfold(np.eye(2), (np.eye(2), np.eye(2)), row_modes=(0,)),
+            stx.tensor_ops.axis_permutation((2, 3), (1, 0)),
+            stx.tensor_ops.rowwise_kron(np.arange(6.0).reshape(3, 2), np.eye(3)),
+            stx.tensor_ops.cp_unfold((np.ones((2, 1)),) * 3, np.ones(1), row_modes=(0,)),
+            stx.tensor_ops.tucker_unfold(np.eye(2), (np.eye(2), np.eye(2)), row_modes=(0,)),
         )
     with jax.enable_x64():
         for op in cases:
@@ -475,18 +475,28 @@ def test_stored_factors_and_unfoldings_roundtrip(tmp_path, target):
                 np.testing.assert_allclose(stx.to_dense(restored), expected, atol=1e-15)
 
 
-@pytest.mark.parametrize("fn", [stx.sinm, stx.cosm, stx.sinhm, stx.coshm, stx.tanhm, stx.inv_sqrtm])
+@pytest.mark.parametrize(
+    "fn",
+    [
+        stx.linalg.sinm,
+        stx.linalg.cosm,
+        stx.linalg.sinhm,
+        stx.linalg.coshm,
+        stx.linalg.tanhm,
+        stx.linalg.inv_sqrtm,
+    ],
+)
 def test_builtin_function_identity_roundtrip(tmp_path, fn):
     with use_backend("numpy"):
         a = stx.diag(np.array([1.0, 2.0]), stx.positive_definite)
         path = tmp_path / "scalar.npz"
-        for op in (fn(a), stx.singular_value_function(a, fn)):
+        for op in (fn(a), stx.linalg.singular_value_function(a, fn)):
             save_operator(op, path)
             restored = load_operator(path, backend="numpy")
             assert restored.function is fn
             np.testing.assert_allclose(stx.to_dense(restored), stx.to_dense(op))
         with pytest.raises(stx.Unsupported, match="Cannot checkpoint"):
-            save_operator(stx.matrix_function(fn.name, lambda x: x)(a), path)
+            save_operator(stx.linalg.matrix_function(fn.name, lambda x: x)(a), path)
 
 
 def test_checkpoint_preserves_failed_typed_zero_and_requires_scalar_storage(tmp_path):
@@ -519,7 +529,7 @@ def test_sparse_ordering_uses_provider_identity(tmp_path):
     from structax.families.sparse import SparseOrdering, static_sparse
 
     wire_name = "structax.families.sparse.direct.analysis.SparseOrdering"
-    assert stx.default_codecs.records[wire_name] is SparseOrdering
+    assert stx.api.default_codecs.records[wire_name] is SparseOrdering
     op = static_sparse(np.array([3.0, 5.0]), (0, 1), (0, 1), (2, 2), ordering="natural")
     path = tmp_path / "sparse.npz"
     save_operator(op, path)

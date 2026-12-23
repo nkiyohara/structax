@@ -140,12 +140,12 @@ def test_generator_closure(arrays):
     for expression, rank in ((2 * a.H - 0.3 * b.T, 3), (a + update, 2)):
         matrix = to_host_array(expression.matvec(array(np.eye(n))))
         query = stx.apply(expression, array(np.eye(n)))
-        planned = stx.plan(query, rules=stx.default_rules.without("apply_sum"), limits=LIMITS)
+        planned = stx.plan(query, rules=stx.api.default_rules.without("apply_sum"), limits=LIMITS)
         assert "combine_semiseparable_generators" in {r.name for r in planned.rules_used}
         saved = stx.factor(
             expression,
             for_queries=stx.apply,
-            rules=stx.default_rules.without("apply_sum"),
+            rules=stx.api.default_rules.without("apply_sum"),
             limits=LIMITS,
         )
         assert saved.factorization.u.shape == (n, rank)
@@ -302,7 +302,7 @@ def test_parallel_inverse_uses_logarithmic_depth(arrays):
         length=n,
         d=2,
     )
-    rules = stx.default_rules.without("solve_lti_scan", "query_lti_toeplitz")
+    rules = stx.api.default_rules.without("solve_lti_scan", "query_lti_toeplitz")
     query = stx.solve(op, array(np.ones(n)))
     planned = stx.plan(query, limits=LIMITS, rules=rules)
     assert "solve_lti_parallel" in {r.name for r in planned.rules_used}
@@ -400,7 +400,7 @@ def test_parallel_triangular_solve(arrays):
     matrix = generator_matrix(d, u, v, t, zero, zero, t)
     op = semiseparable_triangular(*map(array, (d, u, v, t)))
     rhs = np.arange(n, dtype=float)
-    rules = stx.default_rules.without(
+    rules = stx.api.default_rules.without(
         "solve_semiseparable_triangular", "substitute_semiseparable_triangular"
     )
     for current, reference in ((op, matrix), (op.T, matrix.T)):

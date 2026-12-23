@@ -270,7 +270,7 @@ def test_failed_solves_guard_derivatives(backend):
                 dict(max_iterations=1)
                 if short
                 else dict(
-                    derivative_method=stx.CG(max_iterations=1, preconditioner=None),
+                    derivative_method=stx.methods.CG(max_iterations=1, preconditioner=None),
                     derivative_rtol=1e-14,
                 )
             )
@@ -309,7 +309,7 @@ def test_cold_kernel_crossing_and_gmres_derivative():
                 log_kernel=-scale * cost / 1e-3,
                 rtol=3e-13,
                 max_iterations=4000,
-                derivative_method=stx.GMRES(preconditioner=None, restart=3),
+                derivative_method=stx.methods.GMRES(preconditioner=None, restart=3),
                 derivative_rtol=1e-12,
             )
 
@@ -429,7 +429,9 @@ def test_float32_default_and_direct_marginal_sensitivities():
             sol.potential_jvp(dr, dc)
 
 
-@pytest.mark.parametrize("options", [{"rules": stx.Rules(())}, {"limits": stx.Limits(max_flops=0)}])
+@pytest.mark.parametrize(
+    "options", [{"rules": stx.rules.Rules(())}, {"limits": stx.Limits(max_flops=0)}]
+)
 def test_scaling_uses_caller_planning_options(options):
     with arrays("numpy"), pytest.raises(stx.PlanningError):
         matrix_scaling(R, C, kernel=stx.dense(P), **options)

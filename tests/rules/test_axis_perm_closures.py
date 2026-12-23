@@ -45,13 +45,13 @@ def permutation_matrix(shape, axes):
 )
 def test_axis_permutation_actions_and_determinants(float64_backend, shape, axes):
     xp = float64_backend.array
-    op = stx.axis_permutation(shape, axes)
+    op = stx.tensor_ops.axis_permutation(shape, axes)
     n = prod(shape)
     expected = permutation_matrix(shape, axes)
-    assert isinstance(op, stx.TensorNetwork) and not op.nodes
-    assert {stx.unitary, stx.invertible} <= infer(op, stx.default_rules)
+    assert isinstance(op, stx.tensor_ops.TensorNetwork) and not op.nodes
+    assert {stx.properties.unitary, stx.invertible} <= infer(op, stx.api.default_rules)
     inverse_axes = tuple(axes.index(i) for i in range(len(axes)))
-    assert same(op.H, stx.axis_permutation(tuple(shape[i] for i in axes), inverse_axes))
+    assert same(op.H, stx.tensor_ops.axis_permutation(tuple(shape[i] for i in axes), inverse_axes))
     assert same(op.H.H, op) and same(stx.inv(op), op.H)
     assert (op.H @ op).output_ports == (op.H @ op).input_ports
     assert op.norm_bound() == 1
@@ -77,7 +77,7 @@ def test_axis_sign_all_small_axis_orders():
                     picks[:, None] > picks[None, :],
                     where=np.triu(np.ones((len(picks), len(picks)), dtype=bool), 1),
                 )
-                op = stx.axis_permutation(shape, axes)
+                op = stx.tensor_ops.axis_permutation(shape, axes)
                 assert permutation_sign(op.inputs.shape, op.as_axis_permutation()) == (-1) ** int(
                     inversions
                 )
@@ -88,12 +88,15 @@ def test_axis_sign_all_small_axis_orders():
 )
 def test_axis_permutation_rejects_invalid_static_metadata(shape, axes):
     with pytest.raises((TypeError, ValueError)):
-        stx.axis_permutation(shape, axes)
-    assert same(stx.axis_permutation((2, 3), (-1, -2)), stx.axis_permutation((2, 3), (1, 0)))
+        stx.tensor_ops.axis_permutation(shape, axes)
+    assert same(
+        stx.tensor_ops.axis_permutation((2, 3), (-1, -2)),
+        stx.tensor_ops.axis_permutation((2, 3), (1, 0)),
+    )
 
 
 def test_axis_permutation_jax_transformations():
-    op = stx.axis_permutation((2, 3, 2), (2, 0, 1))
+    op = stx.tensor_ops.axis_permutation((2, 3, 2), (2, 0, 1))
     matrix = permutation_matrix((2, 3, 2), (2, 0, 1))
     with stx.use_backend("jax"):
 
@@ -116,7 +119,7 @@ def test_axis_permutation_torch_autograd():
     torch = pytest.importorskip("torch")
     with stx.use_backend("torch"):
         x = torch.arange(24, dtype=torch.float64, requires_grad=True)
-        p = stx.axis_permutation((2, 3, 4), (2, 0, 1))
+        p = stx.tensor_ops.axis_permutation((2, 3, 4), (2, 0, 1))
         y = stx.compute(p @ x, limits=LIMITS)
         np.testing.assert_array_equal(
             to_host_array(y), permutation_matrix((2, 3, 4), (2, 0, 1)) @ to_host_array(x)
@@ -140,7 +143,7 @@ def test_factored_sandwich_status_and_no_column_loops(float64_backend, spectral,
     if failed:
         values[0] = -1
     if spectral:
-        u = stx.kron(stx.dst(3), stx.dst(2))
+        u = stx.kron(stx.structures.dst(3), stx.structures.dst(2))
         c = u @ stx.diag(xp(values), stx.positive_definite) @ u.H
         basis = to_host_array(u.matvec(xp(np.eye(6))))
         reference = basis @ np.diag(values) @ basis.T
@@ -208,9 +211,9 @@ def test_selection_slices_apply_entries_and_matrix(float64_backend, kind, sides)
     rhs = np.arange(op.shape[1] * 2.0).reshape(op.shape[1], 2)
     checked(op @ xp(rhs), ref @ rhs)
     ii, jj = np.array([0, 1, 0]), np.array([1, 0, 1])
-    checked(stx.entries(op, xp(ii), xp(jj)), ref[ii, jj])
+    checked(stx.linalg.entries(op, xp(ii), xp(jj)), ref[ii, jj])
     checked(
-        stx.dense_entries(op),
+        stx.linalg.dense_entries(op),
         ref,
         limits=stx.Limits(max_dense_entries=ref.size, max_column_loops=0),
     )
@@ -226,7 +229,7 @@ def test_selection_invalid_status_is_preserved(float64_backend, kind, indices, d
     a, _ = selected_source(kind, xp)
     r = stx.selection(xp(indices), 12, distinct=distinct)
     op = r @ a if side == "left" else a @ r.H if side == "right" else r @ a @ r.H
-    for query in (op @ xp(np.ones(op.shape[1])), stx.entries(op, xp([0]), xp([0]))):
+    for query in (op @ xp(np.ones(op.shape[1])), stx.linalg.entries(op, xp([0]), xp([0]))):
         result = stx.results(query, limits=LIMITS)
         assert result.status == stx.Status.VIOLATED
         assert np.isnan(to_host_array(result.value)).all()
@@ -286,7 +289,7 @@ def test_empty_selection_entries_remain_guarded(float64_backend, kind):
     source, _ = selected_source(kind, xp)
     r = stx.selection(xp(np.array([], dtype=int)), 12)
     checked((r @ source) @ xp(np.ones(12)), np.empty(0))
-    query = stx.entries(r @ source, xp([0]), xp([0]))
+    query = stx.linalg.entries(r @ source, xp([0]), xp([0]))
     answer = stx.results(query, limits=LIMITS)
     assert answer.status == stx.Status.VIOLATED and np.isnan(to_host_array(answer.value)).all()
 
@@ -297,7 +300,7 @@ def test_complex_factored_spectral_sandwich(float64_backend):
     a = rng.normal(size=(4, 3)) + 1j * rng.normal(size=(4, 3))
     b = rng.normal(size=(3, 2)) - 1j * rng.normal(size=(3, 2))
     cross = stx.kron(stx.dense(xp(a)), stx.dense(xp(b)))
-    u = stx.kron(stx.dft(3), stx.dft(2))
+    u = stx.kron(stx.structures.dft(3), stx.structures.dft(2))
     values = np.arange(1.0, 7.0)
     c = u @ stx.diag(xp(values), stx.positive_definite) @ u.H
     f = stx.factor(c, for_queries=(stx.solve, stx.logdet))
@@ -310,9 +313,9 @@ def test_complex_factored_spectral_sandwich(float64_backend):
 
 def test_axis_wiring_composes_with_structured_maps(float64_backend):
     convert = float64_backend.array
-    p = stx.axis_permutation((2, 3), (1, 0))
+    p = stx.tensor_ops.axis_permutation((2, 3), (1, 0))
     perm = permutation_matrix((2, 3), (1, 0))
-    f = stx.dft(3)
+    f = stx.structures.dft(3)
     fft = np.fft.fft(np.eye(3), axis=0, norm="ortho")
     d = np.diag([1.0, 3.0])
     k = stx.kron(stx.dense(convert(d)), f)

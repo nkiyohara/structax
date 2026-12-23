@@ -35,12 +35,12 @@ sys.meta_path.insert(0, PausedImport())
 with ThreadPoolExecutor(2) as pool:
     operator = pool.submit(getattr, stx, "Operator")
     assert started.wait(60)
-    other = pool.submit(getattr, stx, name)
+    other = pool.submit(lambda: stx.methods.CG if name == "CG" else getattr(stx, name))
     # Let the second import run until it waits for the first.
     time.sleep(1)
     resume.set()
     assert operator.result() is sys.modules["structax.operators"].Operator
-    assert other.result() is vars(stx)[name]
+    assert other.result() is vars(stx.methods if name == "CG" else stx)[name]
 """
 
 

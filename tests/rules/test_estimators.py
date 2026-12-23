@@ -40,7 +40,7 @@ decaying = decaying_spectrum(n, decay=0.7)
 
 def test_hutchinson_trace_within_its_standard_error():
     t = stx.results(
-        stx.trace(action(symmetric), method=stx.Hutchinson(200), key=jax.random.key(0)),
+        stx.trace(action(symmetric), method=stx.methods.Hutchinson(200), key=jax.random.key(0)),
     )
     assert np.isfinite(t.diagnostics.standard_error) and t.diagnostics.standard_error > 0
     assert within(t, np.trace(symmetric))
@@ -48,7 +48,7 @@ def test_hutchinson_trace_within_its_standard_error():
 
 def test_hutchinson_diagonal_within_its_standard_error():
     d = stx.results(
-        stx.diagonal(action(symmetric), method=stx.Hutchinson(400), key=jax.random.key(1)),
+        stx.diagonal(action(symmetric), method=stx.methods.Hutchinson(400), key=jax.random.key(1)),
     )
     assert d.diagnostics.standard_error.shape == (n,)
     assert within(d, np.diag(symmetric))
@@ -56,8 +56,8 @@ def test_hutchinson_diagonal_within_its_standard_error():
 
 def test_hutchpp_beats_hutchinson_on_a_decaying_spectrum():
     key = jax.random.key(2)
-    plain = stx.results(stx.trace(action(decaying), method=stx.Hutchinson(30), key=key))
-    better = stx.results(stx.trace(action(decaying), method=stx.HutchPP(30), key=key))
+    plain = stx.results(stx.trace(action(decaying), method=stx.methods.Hutchinson(30), key=key))
+    better = stx.results(stx.trace(action(decaying), method=stx.methods.HutchPP(30), key=key))
     assert within(better, np.trace(decaying))
     assert better.diagnostics.standard_error < plain.diagnostics.standard_error
 
@@ -65,14 +65,16 @@ def test_hutchpp_beats_hutchinson_on_a_decaying_spectrum():
 def test_slq_log_determinant_within_its_standard_error():
     a = action(symmetric, stx.positive_definite)
     estimate = stx.results(
-        stx.logdet(a, method=stx.SLQ(num_probes=100, num_steps=n), key=jax.random.key(3)),
+        stx.logdet(a, method=stx.methods.SLQ(num_probes=100, num_steps=n), key=jax.random.key(3)),
     )
     assert within(estimate, np.linalg.slogdet(symmetric)[1])
 
 
 def test_the_same_key_gives_the_same_estimate():
     def estimate(seed):
-        query = stx.trace(action(symmetric), method=stx.Hutchinson(10), key=jax.random.key(seed))
+        query = stx.trace(
+            action(symmetric), method=stx.methods.Hutchinson(10), key=jax.random.key(seed)
+        )
         return stx.compute(query)
 
     assert estimate(4) == estimate(4)
@@ -81,13 +83,15 @@ def test_the_same_key_gives_the_same_estimate():
 
 def test_an_estimator_without_a_key_says_so():
     with pytest.raises(stx.PlanningError, match="pass key="):
-        stx.plan(stx.trace(action(symmetric), method=stx.Hutchinson(10)))
+        stx.plan(stx.trace(action(symmetric), method=stx.methods.Hutchinson(10)))
 
 
 def test_an_estimate_is_costed_before_it_runs():
-    small = stx.cost(stx.trace(action(symmetric), method=stx.Hutchinson(10), key=jax.random.key(0)))
+    small = stx.cost(
+        stx.trace(action(symmetric), method=stx.methods.Hutchinson(10), key=jax.random.key(0))
+    )
     large = stx.cost(
-        stx.trace(action(symmetric), method=stx.Hutchinson(100), key=jax.random.key(0))
+        stx.trace(action(symmetric), method=stx.methods.Hutchinson(100), key=jax.random.key(0))
     )
 
     def work(cost):
@@ -99,7 +103,7 @@ def test_an_estimate_is_costed_before_it_runs():
 
 def test_explain_names_the_estimator_and_its_source():
     text = stx.explain(
-        stx.trace(action(symmetric), method=stx.Hutchinson(10), key=jax.random.key(0))
+        stx.trace(action(symmetric), method=stx.methods.Hutchinson(10), key=jax.random.key(0))
     )
     assert "trace_hutchinson" in text and "Hutchinson" in text and "1989" in text
 
@@ -148,7 +152,7 @@ def test_hutchinson_gradient_is_the_derivative_of_the_estimate():
     key = jax.random.key(10)
 
     def estimate(m):
-        return stx.compute(stx.trace(stx.dense(m), method=stx.Hutchinson(20), key=key))
+        return stx.compute(stx.trace(stx.dense(m), method=stx.methods.Hutchinson(20), key=key))
 
     assert np.isclose(estimate(m), jnp.vdot(jax.grad(estimate)(m), m))
 
@@ -157,7 +161,7 @@ def test_hutchpp_has_a_held_basis_derivative():
     key = jax.random.key(11)
 
     def estimate(m):
-        return stx.compute(stx.trace(stx.dense(m), method=stx.HutchPP(9), key=key))
+        return stx.compute(stx.trace(stx.dense(m), method=stx.methods.HutchPP(9), key=key))
 
     matrix = jnp.asarray(symmetric)
     value, tangent = jax.jvp(estimate, (matrix,), (matrix,))
@@ -175,7 +179,7 @@ def test_torch_sample_and_estimate_from_an_integer_key():
     key = torch.tensor(12)
     first = stx.compute(stx.sample(A, key))
     assert torch.equal(first, stx.compute(stx.sample(A, key)))
-    t = stx.results(stx.trace(A, method=stx.Hutchinson(400), key=key))
+    t = stx.results(stx.trace(A, method=stx.methods.Hutchinson(400), key=key))
     assert within(t, float(torch.trace(a)))
 
 

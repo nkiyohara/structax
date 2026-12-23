@@ -142,7 +142,7 @@ def test_root_reproduces_the_matrix(float64_backend, dtype):
     assert [bool(to_host_array(flag)) for flag in flags] == [True, False, True]
     root = BlockCirculantRoot(lower, dtype is float)
     assert root.dtype == np.dtype(dtype)
-    entries = to_host_array(stx.compute(stx.dense_entries(root)))
+    entries = to_host_array(stx.compute(stx.linalg.dense_entries(root)))
     assert entries.dtype == np.dtype(dtype)
     np.testing.assert_allclose(entries @ entries.conj().T, matrix, rtol=1e-12, atol=1e-13)
     identity = convert(np.eye(12))

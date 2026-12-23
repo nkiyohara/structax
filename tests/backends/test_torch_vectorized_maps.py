@@ -27,7 +27,7 @@ def test_mapped_lu_solve_and_nested_vmap(dtype):
     matrices[:, 1, 0] = 1.5 * diagonal[:, 0]  # Require a pivot swap.
     matrices.requires_grad_()
     rhs = torch.arange(1, 7, dtype=diagonal.real.dtype).to(diagonal.dtype).view(3, 2)
-    query = stx.solve(stx.mapped_direct_sum(stx.dense, matrices), rhs.flatten())
+    query = stx.solve(stx.structures.mapped_direct_sum(stx.dense, matrices), rhs.flatten())
     plan = stx.plan(query)
     assert any(ins.op == "map" for ins in plan._program.body)
     answer = plan.results(query)
@@ -37,7 +37,8 @@ def test_mapped_lu_solve_and_nested_vmap(dtype):
     with jax.enable_x64():
         reference = stx.compute(
             stx.solve(
-                stx.mapped_direct_sum(stx.dense, matrices.detach().numpy()), rhs.flatten().numpy()
+                stx.structures.mapped_direct_sum(stx.dense, matrices.detach().numpy()),
+                rhs.flatten().numpy(),
             )
         )
     np.testing.assert_allclose(answer.value.detach(), reference, rtol=1e-5, atol=1e-6)
@@ -183,7 +184,7 @@ def test_compiled_direct_solve(name):
     elif name == "stack":
         entries = torch.stack((a, 2 * a))
         b, exact = b.repeat(2), torch.block_diag(*entries)
-        queries = stx.solve(stx.mapped_direct_sum(stx.dense, entries), b)
+        queries = stx.solve(stx.structures.mapped_direct_sum(stx.dense, entries), b)
     elif name == "woodbury":
         u = off.new_tensor([[1.0], [-0.5], [0.25]])
         operator = stx.diag(d, stx.positive_definite) + stx.low_rank(u)
@@ -258,11 +259,11 @@ def test_compiled_structured_and_iterative_solves(name):
     a, b, d, off = _problem()
     if name == "cg":
         matrix = a @ a.T
-        method = stx.CG(rtol=1e-10, max_iterations=6, preconditioner=None)
+        method = stx.methods.CG(rtol=1e-10, max_iterations=6, preconditioner=None)
         query = stx.solve(stx.dense(matrix, stx.positive_definite), b, method=method)
     elif name == "gmres":
         matrix = a
-        method = stx.GMRES(rtol=1e-10, max_iterations=6, restart=3, preconditioner=None)
+        method = stx.methods.GMRES(rtol=1e-10, max_iterations=6, restart=3, preconditioner=None)
         query = stx.solve(
             stx.dense(matrix), torch.stack((b, torch.zeros_like(b)), dim=1), method=method
         )
@@ -307,7 +308,7 @@ def test_compiled_status_and_nan_on_failure(name):
         query = stx.selection(torch.tensor([1, -1]), 3) @ b
         expected = stx.Status.VIOLATED
     else:
-        method = stx.GMRES(max_iterations=0, preconditioner=None)
+        method = stx.methods.GMRES(max_iterations=0, preconditioner=None)
         query = stx.solve(stx.dense(a), b, method=method)
         expected = stx.Status.NOT_CONVERGED
     _, ((value, status, _),) = _compiled_answers(query)

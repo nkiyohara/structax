@@ -567,9 +567,9 @@ def test_a_work_cap_can_select_independent_cg_calls_instead_of_one_batch(resourc
     n = 5
     diagonal = np.arange(1.0, n + 1)
     matrix = stx.dense(np.diag(diagonal), stx.positive_definite)
-    method = stx.CG(max_iterations=n + 1, preconditioner=None)
+    method = stx.methods.CG(max_iterations=n + 1, preconditioner=None)
     questions = tuple(stx.solve(matrix, b, method=method) for b in (diagonal, np.ones(n)))
-    independent = stx.plan(questions, rules=stx.default_rules.without("shared_krylov"))
+    independent = stx.plan(questions, rules=stx.api.default_rules.without("shared_krylov"))
     batched = stx.plan(questions)
     assert any(step.op == "batched_conjugate_gradient" for step in batched._program.body)
     cap = int(getattr(independent._program.work, resource))

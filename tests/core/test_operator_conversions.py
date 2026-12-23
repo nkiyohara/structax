@@ -139,8 +139,8 @@ def test_native_cpu_move_preserves_properties_coordinates_and_aliases(family):
 def test_cast_transform_precision_without_forming_a_matrix(family):
     make, cpu = family
     rhs = make(np.arange(1, 5, dtype=np.float32))
-    fourier = stx.assume(stx.dft(4).H, stx.unitary)
-    sine = stx.assume(stx.dst(4), stx.hermitian)
+    fourier = stx.assume(stx.structures.dft(4).H, stx.properties.unitary)
+    sine = stx.assume(stx.structures.dst(4), stx.hermitian)
     cast_fourier = fourier.to(cpu, dtype="complex128")
     cast_sine = sine.astype("float64")
     assert cast_fourier.orientation == fourier.orientation
@@ -190,7 +190,9 @@ def test_action_only_device_moves_keep_model_dtype(family):
 def test_stack_cast_and_saved_factorization(family):
     make, _ = family
     entries = make(np.array([[2.0, 3.0], [4.0, 5.0]], dtype=np.float32))
-    stacked = stx.mapped_direct_sum(lambda row: stx.diag(row, stx.positive_definite), entries)
+    stacked = stx.structures.mapped_direct_sum(
+        lambda row: stx.diag(row, stx.positive_definite), entries
+    )
     cast = stacked.astype("complex128")
     assert cast.dtype == np.dtype("complex128") and cast.num_blocks == 2
     assert cast.bind_block().properties == stacked.bind_block().properties
@@ -290,7 +292,7 @@ def test_left_and_right_vector_actions_are_lazy_and_use_transpose(family, dtype)
     right = array_values(np.array([3, 4, 5]), dtype, [0, 2, 1])
     op = stx.dense(make(matrix))
     for vector, operator in [(make(left) @ op, op.T), (op @ make(right), op)]:
-        assert isinstance(vector, stx.Query)
+        assert isinstance(vector, stx.api.Query)
         assert same(vector.operator, operator)
     actual_left, actual_right = stx.results((make(left) @ op, op @ make(right)))
     np.testing.assert_allclose(actual_left.unwrap(), left @ matrix)
@@ -312,7 +314,7 @@ def test_numpy_left_action():
     op = stx.dense(np.array([[1j, 2], [3, 4j]]))
     vector = np.array([2, 3j])
     query = vector @ op
-    assert isinstance(query, stx.Query)
+    assert isinstance(query, stx.api.Query)
     np.testing.assert_allclose(stx.compute(query, errors="raise"), vector @ np.asarray(op.matrix))
 
 
@@ -324,6 +326,6 @@ def test_identity_like_respects_the_operator_dtype(family):
         assert identity.shape == (3, 3) and identity.dtype == np.dtype(dtype)
         assert identity_like(operator, dtype="int32").dtype == np.dtype("int32")
     assert identity_like(stx.permutation(make(np.arange(3)))).dtype is None
-    assert identity_like(stx.dft(3)).dtype == "complex"
+    assert identity_like(stx.structures.dft(3)).dtype == "complex"
     with pytest.raises(ValueError, match="square"):
         identity_like(stx.dense(make(np.ones((2, 3)))))

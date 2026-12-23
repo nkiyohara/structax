@@ -53,7 +53,7 @@ def test_gauss_newton_cg_quadratic_has_transposed_tangents_for_point_parameters_
     rhs = jnp.asarray(rng.normal(size=(3, 2)))
     primals = (point, features, rhs)
     directions = tuple(jnp.asarray(rng.normal(size=x.shape)) for x in primals)
-    method = stx.CG(rtol=1e-12, preconditioner=None)
+    method = stx.methods.CG(rtol=1e-12, preconditioner=None)
 
     def residual(x, weights):
         return jnp.tanh(weights @ x)
@@ -278,7 +278,7 @@ def test_trace_and_diagonal_jvps_of_the_same_complex_inverse(estimate):
     rng = np.random.default_rng(33)
     a, da = _complex(rng, (3, 3)) + 4 * jnp.eye(3), _complex(rng, (3, 3))
     key = jax.random.key(73)
-    method = stx.Hutchinson(5) if estimate else None
+    method = stx.methods.Hutchinson(5) if estimate else None
     z = kernels.rademacher(
         kernels.fold_in(key, tag=streams.HUTCHINSON), shape=(3, 5), dtype=a.dtype
     )
@@ -375,7 +375,7 @@ def test_lstsq_derivatives_require_full_rank_or_an_explicit_rank_promise(rank, m
     def fit(x, b):
         if matrix_free:
             a = stx.linear(lambda v, d: d * v, (2, 2), x.dtype, inputs=(x,))
-            method = stx.LSMR(rtol=1e-12, max_iterations=10)
+            method = stx.methods.LSMR(rtol=1e-12, max_iterations=10)
             return stx.compute(
                 stx.lstsq(a, b, method=method), limits=stx.Limits(max_dense_entries=0)
             )
@@ -453,7 +453,11 @@ def _operations(body):
 
 @pytest.mark.parametrize(
     "query,method",
-    [(stx.eigvals, stx.Lanczos), (stx.eigvals, stx.LOBPCG), (stx.svdvals, stx.Lanczos)],
+    [
+        (stx.eigvals, stx.methods.Lanczos),
+        (stx.eigvals, stx.methods.LOBPCG),
+        (stx.svdvals, stx.methods.Lanczos),
+    ],
 )
 def test_partial_spectral_tangent_uses_the_held_vectors(query, method):
     rng = np.random.default_rng(49)
@@ -488,7 +492,7 @@ def test_square_root_tangent_for_a_nonsymmetric_direction_and_multiple_rhs():
     da = _complex(rng, a.shape)
 
     def apply(m, rhs):
-        return stx.compute(stx.apply(stx.sqrtm(stx.dense(m, stx.positive_definite)), rhs))
+        return stx.compute(stx.apply(stx.linalg.sqrtm(stx.dense(m, stx.positive_definite)), rhs))
 
     _, tangent = jax.jvp(apply, (a, b), (da, db))
     expected = solve_sylvester(root, root, da) @ b + root @ db
@@ -524,7 +528,7 @@ def test_exponential_tangent_against_dense_expm():
         pytest.param(lambda a, b: stx.lstsq(a, b, rtol=0.3), id="truncated-lstsq"),
         pytest.param(lambda a, b: stx.svdvals(a), id="svdvals"),
         pytest.param(lambda a, b: stx.eigvals(a), id="eigvals"),
-        pytest.param(lambda a, b: stx.apply(stx.sqrtm(a), b), id="function"),
+        pytest.param(lambda a, b: stx.apply(stx.linalg.sqrtm(a), b), id="function"),
     ],
 )
 def test_complex_jvp_and_vjp_are_dual_for_every_query(query):
@@ -589,7 +593,7 @@ def test_matrix_exponential_uses_its_schur_action_in_both_directions():
         return stx.to_dense(stx.expm(stx.dense(a)))
 
     _compare(form, jax.scipy.linalg.expm, (a,), (direction,))
-    plan = stx.plan(stx.dense_entries(stx.expm(stx.dense(a))))
+    plan = stx.plan(stx.linalg.dense_entries(stx.expm(stx.dense(a))))
     for derivative in (plan._forward.program, plan._reverse.scalar_program):
         assert "schur" not in _operations(derivative.body)
     _, back = jax.vjp(form, a)
@@ -670,7 +674,9 @@ def test_matrix_uses_the_residuals_of_the_action_on_its_own_basis_columns(keep):
     def requests(d):
         a = stx.diag(d)
         matrix, action = stx.compute(
-            (stx.dense_entries(a), a @ rhs), rules=rules, limits=stx.Limits(max_dense_entries=4)
+            (stx.linalg.dense_entries(a), a @ rhs),
+            rules=rules,
+            limits=stx.Limits(max_dense_entries=4),
         )
         return matrix, action
 

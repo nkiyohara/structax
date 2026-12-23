@@ -349,7 +349,7 @@ def test_compiled_plans_match_eager_and_jax(kind):
         elif kind == "cg":
             op = stx.dense(array(np.diag([4.0, 5.0, 6.0])), stx.positive_definite)
             return stx.solve(
-                op, b, method=stx.CG(rtol=1e-12, max_iterations=6, preconditioner=None)
+                op, b, method=stx.methods.CG(rtol=1e-12, max_iterations=6, preconditioner=None)
             )
         elif kind == "kronecker":
             op = stx.kron(stx.diag(d), stx.dense(array(np.array([[2.0, 0.1], [0.1, 3.0]]))))
@@ -381,7 +381,11 @@ def test_compiled_plans_match_eager_and_jax(kind):
         if kind in ("semiseparable", "lti")
         else stx.Limits()
     )
-    rules = stx.default_rules.without("query_lti_toeplitz") if kind == "lti" else stx.default_rules
+    rules = (
+        stx.api.default_rules.without("query_lti_toeplitz")
+        if kind == "lti"
+        else stx.api.default_rules
+    )
     plan = stx.plan(q, limits=limits, rules=rules)
     if kind in ("semiseparable", "lti"):
         assert any(ins.op == "_semiseparable_associative_scan" for ins in plan._program.body)
@@ -493,7 +497,7 @@ def test_compiled_multi_rhs_cg_plan_gradient():
     query = stx.solve(
         stx.dense(matrix, stx.positive_definite),
         rhs,
-        method=stx.CG(rtol=1e-12, max_iterations=8, preconditioner=None),
+        method=stx.methods.CG(rtol=1e-12, max_iterations=8, preconditioner=None),
     )
     plan = stx.plan(query)
     _, arrays = separate_inputs(query)

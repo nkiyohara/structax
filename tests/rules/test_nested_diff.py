@@ -105,7 +105,7 @@ def test_nested_normal_function_chain(kind):
         if kind == "apply":
             return chain @ x
         if kind == "matrix":
-            return stx.dense_entries(chain)
+            return stx.linalg.dense_entries(chain)
         if kind == "sum":
             return stx.apply(chain + operand, x)
         if kind == "product":

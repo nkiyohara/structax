@@ -86,7 +86,7 @@ def _operator(family, array):
     if family == "block_diag":
         return stx.block_diag(small, small)
     if family == "stack":
-        return stx.mapped_direct_sum(
+        return stx.structures.mapped_direct_sum(
             lambda matrix: stx.dense(matrix, stx.positive_definite),
             array(np.stack((matrix[:2, :2], matrix[:2, :2]))),
         )
@@ -136,7 +136,7 @@ def _operator(family, array):
         return stx.structures.tensor_train((array(matrix[:2, :2].reshape(1, 2, 2, 1)),) * 2)
     if family == "polar":
         x = stx.dense(array(np.eye(4) + raw))
-        return x @ stx.inv_sqrtm(x.H @ x)
+        return x @ stx.linalg.inv_sqrtm(x.H @ x)
     if family == "wy":
         return reduce(
             matmul, (stx.identity(4) - stx.low_rank(array(raw[:, j : j + 1])) for j in range(3))
@@ -150,7 +150,7 @@ def _operator(family, array):
     if family == "product":
         return dense @ diagonal
     if family == "multiply":
-        return stx.multiply(dense, diagonal)
+        return stx.tensor_ops.multiply(dense, diagonal)
     raise AssertionError(family)
 
 
@@ -180,11 +180,11 @@ def _query(kind, op, rhs):
 
 
 def test_batchable_rule_inventory():
-    assert len(stx.default_rules.rules) >= 504
-    assert sum(rule.batchable for rule in stx.default_rules) >= 45
-    assert len({rule.name for rule in stx.default_rules}) == len(stx.default_rules.rules)
-    assert all(rule.proof for rule in stx.default_rules if rule.batchable)
-    rules = {rule.name: rule for rule in stx.default_rules}
+    assert len(stx.api.default_rules.rules) >= 504
+    assert sum(rule.batchable for rule in stx.api.default_rules) >= 45
+    assert len({rule.name for rule in stx.api.default_rules}) == len(stx.api.default_rules.rules)
+    assert all(rule.proof for rule in stx.api.default_rules if rule.batchable)
+    rules = {rule.name: rule for rule in stx.api.default_rules}
     for name in (
         "apply_taylor_exp",
         "augmented_phi_action",
@@ -290,7 +290,7 @@ def test_packed_equals_independent_smoke(backend, family, kind):
 @pytest.mark.parametrize("kind", ("solve", "quad"))
 def test_fusion_reduces_solver_calls_and_keeps_failures_local(backend, kind):
     op = stx.diag(backend.array([2.0, 3.0, 5.0]), stx.positive_definite)
-    method = stx.CG(max_iterations=1, preconditioner=None)
+    method = stx.methods.CG(max_iterations=1, preconditioner=None)
     rhs = np.array(
         [[0.0, 1.0, 1.0, np.nan, np.inf], [0.0, 0.0, 1.0, 0.0, 0.0], [0.0, 0.0, 1.0, 0.0, 0.0]]
     )
@@ -348,7 +348,7 @@ SPECIALIZATIONS = (
 def _specialization(name, array):
     from structax.structures import CyclicReduction
 
-    rules = stx.default_rules
+    rules = stx.api.default_rules
     kind, method, limit = "apply", None, 0
     dense = _operator("dense", array)
     if name == "solve_permutation":
@@ -357,19 +357,19 @@ def _specialization(name, array):
         op = Inverse(stx.permutation(kernels.astype(array([2, 0, 3, 1]), dtype=np.int64)))
     elif name in ("apply_pseudoinverse", "apply_null_space"):
         unpromised = stx.dense(array(np.eye(4)[:, :3]))
-        op = stx.pinv(unpromised) if name == "apply_pseudoinverse" else stx.null_space(dense)
+        op = stx.pinv(unpromised) if name == "apply_pseudoinverse" else stx.linalg.null_space(dense)
     elif name.startswith("apply_unitary") or name == "apply_product_with_unitary_pair":
         q, _ = np.linalg.qr(np.random.default_rng(42).normal(size=(4, 4)))
-        u = stx.dense(array(q), stx.unitary)
+        u = stx.dense(array(q), stx.properties.unitary)
         op = u @ u.H
         if name == "apply_product_with_unitary_pair":
             op = dense @ u @ u.H @ dense
     elif name == "apply_hadamard":
-        op = stx.multiply(dense, dense)
+        op = stx.tensor_ops.multiply(dense, dense)
         limit = 16
     elif name == "hadamard_lowrank":
         u = array(np.arange(8.0).reshape(4, 2) / 8)
-        op = stx.multiply(stx.low_rank(u), stx.low_rank(u))
+        op = stx.tensor_ops.multiply(stx.low_rank(u), stx.low_rank(u))
     elif name in (
         "solve_sylvester_schur",
         "solve_sylvester_hessenberg_schur",
@@ -394,7 +394,7 @@ def _specialization(name, array):
     elif name == "matrix_function_schur":
         op = stx.expm(stx.dense(array([[0.2, 0.1], [0.0, 0.3]])))
     elif name == "solve_reflective":
-        op, kind = stx.reflective_tridiagonal(4, array(3.0), array(-0.2)), "solve"
+        op, kind = stx.structures.reflective_tridiagonal(4, array(3.0), array(-0.2)), "solve"
         rules = rules.without("through_a_form")
     elif name in ("solve_gko", "solve_hss_ulv", "solve_sparse_triangular", "solve_toeplitz"):
         family = {

@@ -85,10 +85,10 @@ from structax.queries import Apply
 from structax.rules import reduction
 
 if sys.argv[1] == "base-first":
-    initial = stx.default_rules.bind(by_name("numpy"))
+    initial = stx.api.default_rules.bind(by_name("numpy"))
     assert "double" not in initial.table
 from foreign_scale import KERNELS, apply_double, double
-rules = stx.Rules((apply_double,)).with_kernels(k.Kernels.compose(k.CORE, KERNELS))
+rules = stx.rules.Rules((apply_double,)).with_kernels(k.Kernels.compose(k.CORE, KERNELS))
 base = rules.with_kernels(k.CORE)
 
 @k.composite_kernel(
@@ -107,7 +107,7 @@ def cheaper(a: Diagonal, vector):
 
 library = k.Kernels.compose(rules.kernels, k.Kernels(eager_gain))
 if sys.argv[1] == "base-first":
-    assert stx.default_rules.bind(by_name("numpy")) is initial
+    assert stx.api.default_rules.bind(by_name("numpy")) is initial
     assert not initial.supports("double")
 
 def exercise(name):
@@ -122,7 +122,7 @@ def exercise(name):
         assert extended.supports("double")
         assert extended.supports("double", mode="compiled") == (name != "numpy")
         assert "double" not in backend.kernels
-        assert "double" not in stx.default_rules.bind(backend).table
+        assert "double" not in stx.api.default_rules.bind(backend).table
         with pytest.raises(Unsupported):
             double(array)
         with pytest.raises(stx.PlanningError):
@@ -148,7 +148,7 @@ def exercise(name):
             with pytest.raises(Unsupported):
                 run(program, (array,), backend)
         # The cheap eager-only path cannot win a request for another mode.
-        alternatives = stx.Rules((cheaper, apply_double))
+        alternatives = stx.rules.Rules((cheaper, apply_double))
         eager = stx.plan(query, rules=alternatives.with_kernels(library))
         assert cheaper in eager.rules_used
         if name == "numpy":
@@ -239,7 +239,7 @@ with s.use_backend(backend):
         loaded=load_operator("op.npz",backend="numpy",codecs=CODECS)
         portable=load_plan("library.json",library=lib)
         with pytest.raises(ValueError,match="fingerprint"):
-            load_plan("library.json",library=s.default_library)
+            load_plan("library.json",library=s.api.default_library)
         np.testing.assert_allclose(portable(q(d,u,b)),exact(d,u,b),rtol=2e-5)
         np.testing.assert_allclose(p(s.solve(loaded,b*2)),exact(d,u,b*2),rtol=2e-5)
     elif mode=="save":
@@ -252,7 +252,7 @@ with s.use_backend(backend):
         portable=s.plan(query,library=lib,limits=limits)
         save_plan(portable,"library.json",library=lib)
         with pytest.raises((Unsupported,s.PlanningError)):
-            s.plan(query,rules=s.default_rules.extend(*RULES),limits=limits)
+            s.plan(query,rules=s.api.default_rules.extend(*RULES),limits=limits)
     else:
         def f(d,u,b): return s.compute(q(d,u,b),library=lib,limits=limits)
         args=d,u,b

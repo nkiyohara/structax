@@ -42,7 +42,7 @@ def test_sparse_import_actions_solves_round_trips_and_gradients(
     rhs = tensor([1, 2, -1], dtype=dtype)
     product = stx.results(operator @ rhs, limits=stx.Limits(max_dense_entries=0))
     torch.testing.assert_close(product.unwrap(), matrix @ rhs)
-    method = None if static_pattern else stx.CG(preconditioner=None, rtol=1e-12)
+    method = None if static_pattern else stx.methods.CG(preconditioner=None, rtol=1e-12)
     answer = stx.results(
         stx.solve(operator, rhs, method=method), limits=stx.Limits(max_dense_entries=0)
     )
@@ -164,7 +164,7 @@ def test_gauss_newton_solve_and_gradient_with_tied_weights():
     torch.testing.assert_close(diag.value, jac_dense.diag())
 
     precision = jac.H @ jac + stx.identity(params.size)
-    method = stx.CG(preconditioner=None, rtol=1e-12)
+    method = stx.methods.CG(preconditioner=None, rtol=1e-12)
     solve = stx.results(
         stx.solve(precision, g, method=method), limits=stx.Limits(max_dense_entries=0)
     )
@@ -200,7 +200,7 @@ def test_hessian_solve_diagonal_and_gradients():
     hess = stx.assume(hess, stx.positive_definite)
     dense = scale * (x.mT @ x + torch.eye(2, dtype=x.dtype))
     direct, diag = stx.results((stx.solve(hess, rhs), stx.diagonal(hess)))
-    method = stx.GMRES(preconditioner=None, rtol=1e-12, restart=2)
+    method = stx.methods.GMRES(preconditioner=None, rtol=1e-12, restart=2)
     iterative = stx.results(
         stx.solve(hess, rhs, method=method), limits=stx.Limits(max_dense_entries=0)
     )

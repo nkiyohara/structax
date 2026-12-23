@@ -143,7 +143,7 @@ def test_column_loop_limit_and_inspection(backend):
     plan = stx.plan(query)
     assert column_loops(plan._program) == 1
     assert "O(n^2)" in plan.explain()
-    with stx.record_plans() as report:
+    with stx.api.record_plans() as report:
         answer = plan(query)
     assert np.all(np.isfinite(to_host_array(answer)))
     assert any("column loop" in message for message in report.warnings)
@@ -256,7 +256,7 @@ def test_auto_preconditioning_is_term_order_independent():
 
 def test_required_parameter_methods_are_not_silently_skipped():
     methods = tuple(
-        method_probes(stx.default_rules, Apply, Trace, DiagonalEntries, LogDet, Eigenvalues)
+        method_probes(stx.api.default_rules, Apply, Trace, DiagonalEntries, LogDet, Eigenvalues)
     )
     names = {type(method).__name__ for method in methods}
     assert {
@@ -313,7 +313,7 @@ def test_duplicate_factorization_warning_uses_assembled_ir(backend):
     plan = stx.plan(queries)
     assert counts(plan._program)["cholesky"] == counts(plan._program)["eigh"] == 1
     assert "duplicate factorization of the same core" in plan.explain()
-    with stx.record_plans() as inspection:
+    with stx.api.record_plans() as inspection:
         plan(queries)
     assert any("duplicate factorization" in warning for warning in inspection.warnings)
     assert "Warnings" in inspection._repr_html_()
@@ -337,9 +337,12 @@ def test_inverse_estimator_remedies_include_keys_and_inner_solvers(quantity, met
     a = a + stx.diag(np.arange(1.0, 13), stx.positive_definite)
     with pytest.raises(stx.PlanningError) as failure:
         stx.plan(quantity(stx.inv(a)), limits=stx.Limits(max_dense_entries=0, max_column_loops=0))
-    for method in methods:
+    for estimator in methods:
+        method = f"methods.{estimator}"
         assert any(
-            f"stx.{method}(" in option and "inner_method=stx.CG(" in option and "key=..." in option
+            f"stx.{method}(" in option
+            and "inner_method=stx.methods.CG(" in option
+            and "key=..." in option
             for option in failure.value.options
         )
 
@@ -459,7 +462,9 @@ def test_fixed_random_key_derivative_reports(mode):
 
     a = stx.diag(jnp.array([1.1, 2.1, 1.7]), stx.positive_definite)
     b = stx.diag(jnp.array([1.5, 3.0, 2.5]), stx.positive_definite)
-    query = stx.logdet(stx.inv(a) + b, method=stx.SLQ(4, num_steps=2), key=jax.random.key(13))
+    query = stx.logdet(
+        stx.inv(a) + b, method=stx.methods.SLQ(4, num_steps=2), key=jax.random.key(13)
+    )
     plan = stx.plan(query, limits=stx.Limits(max_dense_entries=0))
     assert f"{mode.capitalize()} mode" in plan.explain(derivative=mode)
     assert any(mode in label for label in plan.cost(derivative=mode).queries)

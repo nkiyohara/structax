@@ -154,7 +154,7 @@ def test_cheaper_product_missing_a_factor_is_rejected(lean_library):
         # The shortcut agrees on these values. It lacks the required second witness.
         query = _inverse_product(np.ones(2), np.array([3.0, 7.0]))
         bad = replace(diagonal_outer, name="drop_factor", body=_drop_factor)
-        selected = lean.plan(query, lean_root=ROOT, rules=stx.default_rules.extend(bad))
+        selected = lean.plan(query, lean_root=ROOT, rules=stx.api.default_rules.extend(bad))
         refused, accepted = selected.report.attempts
         assert refused.rules[0] == bad.name and refused.outcome == "unsupported"
         assert "observed multiplication" in refused.reason
@@ -274,7 +274,7 @@ def test_product_gaps_and_correlated_probes_stay_explicit():
         with pytest.raises(stx.Unsupported, match="runtime checks"):
             lean.check(disabled, lean_root=ROOT)
         x = stx.dense(np.eye(4))
-        trace = stx.trace(x, method=stx.XTrace(4), key=np.array(0))
+        trace = stx.trace(x, method=stx.methods.XTrace(4), key=np.array(0))
         coverage = lean.prove(stx.plan(trace)).coverage
         assert coverage.numerical and coverage.bounds == () and coverage.bound_gaps[0].root == 0
         with pytest.raises(stx.Unsupported, match="Output 0"):

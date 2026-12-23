@@ -87,7 +87,7 @@ def test_local_fragment_substitution_and_explicit_search_outcomes():
 
     with stx.use_backend("numpy"):
         queries, _, expected = _case("product")
-        rules = stx.default_rules.without("apply_shared_product", "form_dense_product").extend(
+        rules = stx.api.default_rules.without("apply_shared_product", "form_dense_product").extend(
             local
         )
         plan = stx.plan(queries, rules=rules)

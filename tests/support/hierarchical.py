@@ -108,6 +108,6 @@ def make_hss(levels, dtype, *, general=False, nonuniform=False, leaf_size=3):
 
 LIMITS = stx.Limits(max_dense_entries=0)
 
-RULES = stx.default_rules.extend(
-    *(rule for rule in hierarchical_rules if rule not in stx.default_rules.rules)
+RULES = stx.api.default_rules.extend(
+    *(rule for rule in hierarchical_rules if rule not in stx.api.default_rules.rules)
 )

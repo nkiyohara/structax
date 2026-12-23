@@ -223,7 +223,7 @@ def test_bound_coverage_records_emission_and_per_root_gaps(monkeypatch):
         unchecked = lean.prove(stx.plan(q, verify_residuals=False)).coverage
         assert unchecked.bounds == ()
         assert "per-column solve diagnostics" in unchecked.bound_gaps[0].reason
-        randomized = stx.trace(d, method=stx.Hutchinson(3), key=np.array(1))
+        randomized = stx.trace(d, method=stx.methods.Hutchinson(3), key=np.array(1))
         stochastic = lean.prove(stx.plan(randomized)).coverage
         assert stochastic.bounds == () and stochastic.numerical
         assert stochastic.bound_gaps[0].root == 0

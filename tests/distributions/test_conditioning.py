@@ -39,7 +39,7 @@ def test_noisy_conditioning_covariance_carries_parameter_failures(invalid):
             else {"noise": np.array(-1.0 if invalid == "noise" else 1.0)}
         )
         posterior = prior.condition(observation, np.array([0.5]), **options)
-        answer = stx.results(stx.dense_entries(posterior.covariance))
+        answer = stx.results(stx.linalg.dense_entries(posterior.covariance))
         assert posterior.status == stx.Status.VIOLATED
         assert answer.status == stx.Status.VIOLATED
         assert np.isnan(answer.value).all()
@@ -52,7 +52,7 @@ def test_factored_prior_returns_a_guarded_posterior_covariance():
         design = np.array([[1.0, 0.0]])
         posterior = prior.condition(stx.dense(design), np.array([2.0]), noise=1.0)
         assert isinstance(posterior.operator, Guarded)
-        answer = stx.compute(stx.dense_entries(posterior.covariance))
+        answer = stx.compute(stx.linalg.dense_entries(posterior.covariance))
         np.testing.assert_allclose(answer, np.linalg.inv(np.linalg.inv(matrix) + design.T @ design))
 
 
@@ -73,7 +73,7 @@ def answers(law, event):
         law.variance.results(),
         law.log_prob.results(event),
         law.sample.results(0),
-        stx.results(stx.dense_entries(law.covariance)),
+        stx.results(stx.linalg.dense_entries(law.covariance)),
     )
 
 
@@ -87,7 +87,7 @@ def test_an_observed_combination_keeps_the_prior_along_its_free_direction(backen
     assert_ok_value(posterior.mean.results(), mean, rtol=rtol, atol=0)
     assert_ok_value(posterior.variance.results(), np.diag(covariance), rtol=rtol, atol=0)
     assert_ok_value(
-        stx.results(stx.dense_entries(posterior.covariance)), covariance, rtol=rtol, atol=0
+        stx.results(stx.linalg.dense_entries(posterior.covariance)), covariance, rtol=rtol, atol=0
     )
     event = backend.array(np.array([0.3, 0.2]))
     for answer in answers(posterior, event)[2:4]:
@@ -144,7 +144,7 @@ def structured(array):
 @pytest.mark.parametrize("structure", ["dense", "diagonal", "banded", "kronecker", "low rank"])
 def test_structured_priors_refuse_only_a_precise_observation(backend, structure):
     covariance = structured(backend.array)[structure]
-    matrix = to_host_array(stx.compute(stx.dense_entries(covariance)))
+    matrix = to_host_array(stx.compute(stx.linalg.dense_entries(covariance)))
     design = np.array([[1.0, 1.0, 0.0, 0.0], [0.5, -1.0, 2.0, 1.0]])
     y = backend.array(np.array([0.4, -1.0]))
     prior = Gaussian.from_covariance(covariance)
@@ -425,7 +425,7 @@ def test_every_backend_decides_the_resolution_at_any_scale(backend, dtype, scale
         assert_ok_value(variance, expected, rtol=rtol, atol=0)
 
 
-@pytest.mark.parametrize("method", [stx.XDiag(8), stx.Hutchinson(8)])
+@pytest.mark.parametrize("method", [stx.methods.XDiag(8), stx.methods.Hutchinson(8)])
 def test_the_resolution_check_is_exact_under_a_stochastic_method(method):
     """The check reads exact diagonals, so conditioning needs no key for the law's estimator."""
     prior = Gaussian.from_covariance(stx.diag(jnp.ones(2)), method=method)
@@ -476,13 +476,13 @@ def test_limits_without_the_check_still_condition(form):
     a solve by conjugate gradients respects.
     """
     covariance, design, matrix = matrix_free(form)
-    dense_covariance = to_host_array(stx.compute(stx.dense_entries(covariance)))
+    dense_covariance = to_host_array(stx.compute(stx.linalg.dense_entries(covariance)))
     expected = (
         dense_covariance
         @ matrix.T
         @ np.linalg.solve(matrix @ dense_covariance @ matrix.T + np.eye(2), np.ones(2))
     )
-    method = stx.CG(rtol=1e-12)
+    method = stx.methods.CG(rtol=1e-12)
     limits = stx.Limits(max_dense_entries=0, max_column_loops=0)
     prior = Gaussian.from_covariance(covariance, limits=limits, method=method)
     posterior = prior.condition(design, jnp.ones(2), noise=1.0)

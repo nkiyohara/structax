@@ -8,15 +8,14 @@ import pytest
 import structax as stx
 
 
-def _power(a, function):
-    return (
-        stx.fractional_matrix_power(a, -0.25) if function == "power" else getattr(stx, function)(a)
-    )
-
-
 @pytest.mark.parametrize("backend", ["numpy", "jax", "torch"])
 @pytest.mark.parametrize("function", ["power", "sqrtm", "inv_sqrtm"])
 def test_positive_tensor_power(backend, function):
+    power = {
+        "power": lambda a: stx.linalg.fractional_matrix_power(a, -0.25),
+        "sqrtm": stx.linalg.sqrtm,
+        "inv_sqrtm": stx.linalg.inv_sqrtm,
+    }[function]
     convert = np.asarray if backend == "numpy" else jnp.asarray
     if backend == "torch":
         convert = pytest.importorskip("torch").as_tensor
@@ -29,11 +28,7 @@ def test_positive_tensor_power(backend, function):
         def action(t, distributed=False):
             a = stx.dense(first + t * eye, stx.positive_definite)
             b = stx.dense(second + 0.3 * t * eye, stx.positive_definite)
-            operator = (
-                stx.kron(_power(a, function), _power(b, function))
-                if distributed
-                else _power(stx.kron(a, b), function)
-            )
+            operator = stx.kron(power(a), power(b)) if distributed else power(stx.kron(a, b))
             return stx.compute(operator @ rhs, limits=stx.Limits(max_dense_entries=4)).sum()
 
         def reference(t):
@@ -72,7 +67,7 @@ def test_tensor_power_derivative_cost_scales_with_factor_cubes():
         for n in (8, 16):
             a = stx.dense(np.diag(np.arange(n) + 1.0) + 0.01, stx.positive_definite)
             b = stx.dense(np.diag(np.arange(n) + 2.0) + 0.02, stx.positive_definite)
-            q = stx.fractional_matrix_power(stx.kron(a, b), -0.25) @ np.ones(n * n)
+            q = stx.linalg.fractional_matrix_power(stx.kron(a, b), -0.25) @ np.ones(n * n)
             cost = stx.cost(q, derivative="forward")
             costs.append(sum(float(work.flops) for work in cost.queries.values()))
         assert costs[1] / costs[0] < 9

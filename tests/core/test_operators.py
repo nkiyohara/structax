@@ -25,17 +25,17 @@ def test_product_normalizes_factors_and_checks_dimensions_before_cancellation():
     a = stx.dense(np.ones((2, 3)))
     b = stx.diag(np.arange(3.0))
     c = stx.dense(np.ones((3, 2)))
-    assert stx.multi_dot((a,)) is a
+    assert stx.structures.multi_dot((a,)) is a
     assert same(
-        stx.multi_dot((a, stx.identity(3), b @ c)),
+        stx.structures.multi_dot((a, stx.identity(3), b @ c)),
         a @ b @ c,
     )
     promised = stx.assume(a @ c, stx.invertible)
-    assert stx.multi_dot((promised, a)).factors[0] is promised
+    assert stx.structures.multi_dot((promised, a)).factors[0] is promised
     with pytest.raises(ValueError, match="at least one factor"):
-        stx.multi_dot(())
+        stx.structures.multi_dot(())
     with pytest.raises(ValueError, match="incompatible product"):
-        stx.multi_dot((a, stx.identity(2), c))
+        stx.structures.multi_dot((a, stx.identity(2), c))
 
 
 @pytest.mark.parametrize("kind", ["toeplitz", "circulant", "diagonal", "banded"])
@@ -254,17 +254,19 @@ def test_integer_inverse_and_matrix_function_entries_have_working_precision():
     np.testing.assert_allclose(result[0], [0.5, 0.25])
     np.testing.assert_allclose(result[1], 0.75)
     for operator, expected in (
-        (stx.sqrtm(a), np.sqrt(entries.astype(float))),
-        (stx.logm(a), np.log(entries.astype(float))),
+        (stx.linalg.sqrtm(a), np.sqrt(entries.astype(float))),
+        (stx.linalg.logm(a), np.log(entries.astype(float))),
         (stx.expm(a), np.exp(entries.astype(float))),
-        (stx.fractional_matrix_power(a, -1), 1.0 / entries),
-        (stx.fractional_matrix_power(a, 0.5), np.sqrt(entries.astype(float))),
+        (stx.linalg.fractional_matrix_power(a, -1), 1.0 / entries),
+        (stx.linalg.fractional_matrix_power(a, 0.5), np.sqrt(entries.astype(float))),
     ):
         answer = stx.results(stx.apply(operator, np.ones(2, dtype=np.int16)))
         assert answer.ok and answer.value.dtype == backend_of(entries).default_dtype
         np.testing.assert_allclose(answer.value, expected)
     a = stx.diag(np.array([100], dtype=np.int8), stx.positive_definite)
-    squared = stx.results(stx.apply(stx.fractional_matrix_power(a, 2), np.ones(1, dtype=np.int8)))
+    squared = stx.results(
+        stx.apply(stx.linalg.fractional_matrix_power(a, 2), np.ones(1, dtype=np.int8))
+    )
     assert squared.ok
     np.testing.assert_allclose(squared.value, [10000.0])
 
@@ -353,7 +355,7 @@ def test_implied_properties_include_transitive_consequences():
         stx.positive_semidefinite,
         stx.invertible,
         stx.hermitian,
-        stx.normal,
+        stx.properties.normal,
     }
 
 
@@ -407,9 +409,9 @@ def test_slots_facts_and_shapes():
     assert same(factored_forms.eigen.parts(spectral)[0], basis)
     assert same(factored_forms.congruence.parts(spectral)[1], diagonal)
     a = stx.dense(values, stx.positive_definite)
-    assert stx.hermitian in infer(a, stx.default_rules)
-    assert stx.positive_definite in infer(a + a, stx.default_rules)
-    assert stx.positive_definite not in infer(np.array(-1.0) * a, stx.default_rules)
+    assert stx.hermitian in infer(a, stx.api.default_rules)
+    assert stx.positive_definite in infer(a + a, stx.api.default_rules)
+    assert stx.positive_definite not in infer(np.array(-1.0) * a, stx.api.default_rules)
     b = np.ones(2)
     structure, arrays = separate_inputs({"quantities": [stx.apply(root, b), stx.slogdet(root)]})
     assert len(input_slots(structure)) == len(arrays) == 2
@@ -522,7 +524,7 @@ def test_shared_complex_pencils_preserve_term_order_on_each_axis():
     weights = (1.5, -0.25)
     expression = weights[0] * stx.kron(a, b) + weights[1] * stx.kron(b, a)
     eye = Value((4, 4), first.dtype)
-    with Builder((*specs, eye), properties=lambda op: infer(op, stx.default_rules)) as builder:
+    with Builder((*specs, eye), properties=lambda op: infer(op, stx.api.default_rules)) as builder:
         requests = factorizations.separate_axes.forms(expression)
         forms = tuple(factorizations.pencil.body(req.operators, req.operators) for req in requests)
         factored = factorizations.separate_axes.body(expression, forms)
@@ -555,7 +557,7 @@ def test_partial_separation_preserves_tensor_order_on_equal_sized_axes(axis):
     symbols = tuple(Value(v.shape, v.dtype) for v in arrays)
     rhs = np.arange(1, 9, dtype=np.float64).reshape(8, 1)
     vector = Value(rhs.shape, rhs.dtype)
-    with Builder((*symbols, vector), properties=lambda op: infer(op, stx.default_rules)) as ir:
+    with Builder((*symbols, vector), properties=lambda op: infer(op, stx.api.default_rules)) as ir:
         operator = bind_inputs(structure, symbols)
         rule = factorizations.separate_one_axis
         requests = rule.forms(operator)[axis]
@@ -636,8 +638,8 @@ def test_stack_form_lifts_the_block_factors_and_the_oriented_diagonal(shape):
             return basis @ basis.H
         return basis @ stx.diag(d).H @ basis.H
 
-    blocks = stx.mapped_direct_sum(block, bases, entries)
-    with Builder(properties=lambda op: infer(op, stx.default_rules)):
+    blocks = stx.structures.mapped_direct_sum(block, bases, entries)
+    with Builder(properties=lambda op: infer(op, stx.api.default_rules)):
         form = mapped_direct_sum_form.body(
             blocks, (blocks,), requests=mapped_direct_sum_form.forms(blocks, shape=shape)
         )
@@ -651,8 +653,8 @@ def test_stack_form_lifts_the_block_factors_and_the_oriented_diagonal(shape):
 
 
 def test_stack_eigen_form_of_identities_has_no_array_inputs():
-    blocks = stx.mapped_direct_sum(lambda _: stx.identity(2), np.empty((3, 0)))
-    with Builder(properties=lambda op: infer(op, stx.default_rules)):
+    blocks = stx.structures.mapped_direct_sum(lambda _: stx.identity(2), np.empty((3, 0)))
+    with Builder(properties=lambda op: infer(op, stx.api.default_rules)):
         requests = mapped_direct_sum_form.forms(blocks, shape=factored_forms.eigen)
         form = mapped_direct_sum_form.body(blocks, (blocks,), requests=requests)
     assert same(form, stx.identity(6))
@@ -675,8 +677,8 @@ def test_block_actions_and_low_rank_recognition():
     assert unit_block(lower.H) == "upper"
     original = stx.identity(3, dtype=a.dtype)
     update = stx.low_rank(a)
-    assert stx.positive_semidefinite in infer(update, stx.default_rules)
-    assert stx.positive_definite in infer(original + update, stx.default_rules)
+    assert stx.positive_semidefinite in infer(update, stx.api.default_rules)
+    assert stx.positive_definite in infer(original + update, stx.api.default_rules)
     _, left, middle, right = lowrank_split(original + update, 1)
     assert same(left, right)
     assert middle.shape == (2, 2)
@@ -756,7 +758,7 @@ def test_actions_and_bounds_record_the_original_operator_in_every_orientation():
         (stx.kron(left, right), np.kron(a, b)),
         (stx.block_diag(left, right), np.block([[a, zero], [zero, b]])),
         (stx.block(((left, None), (right, left))), np.block([[a, zero], [b, a]])),
-        (stx.multiply(left, right), a * b),
+        (stx.tensor_ops.multiply(left, right), a * b),
         (stx.structures.tensor_train((a[None, :, :, None], b[None, :, :, None])), np.kron(a, b)),
         (linear, a),
         (factored, a),
@@ -825,7 +827,7 @@ def test_congruences_request_only_the_magnitude_of_their_basis():
 
 @pytest.mark.parametrize("last_basis,last_block", [(1.0, 4.0), (0.0, 4.0), (1.0, -4.0)])
 def test_block_congruence_logdet_checks_basis_and_blocks(last_basis, last_block):
-    blocks = stx.mapped_direct_sum(
+    blocks = stx.structures.mapped_direct_sum(
         lambda d: stx.diag(d, stx.positive_definite), np.array([[1.0, 2.0], [3.0, last_block]])
     )
     basis = stx.diag(np.array([2.0, 1.0, 1.0, last_basis]))
@@ -917,7 +919,7 @@ def test_plan_reuses_the_structure_and_reads_new_preconditioner_values():
         return stx.solve(
             operator,
             rhs,
-            method=stx.CG(
+            method=stx.methods.CG(
                 rtol=1e-12,
                 max_iterations=1,
                 preconditioner=stx.diag(entries, stx.positive_definite),
@@ -961,19 +963,19 @@ def test_psd_congruence_distinguishes_complex_transposes_and_adjoints():
     middle = stx.diag(np.array([1.0, 0.0]), stx.positive_semidefinite)
     real = np.arange(6.0).reshape(3, 2)
     for x in (stx.dense(real), stx.dense(real + 1j)):
-        assert stx.positive_semidefinite in infer(x @ middle @ x.H, stx.default_rules)
-        facts = infer(x @ middle @ x.T, stx.default_rules)
+        assert stx.positive_semidefinite in infer(x @ middle @ x.H, stx.api.default_rules)
+        facts = infer(x @ middle @ x.T, stx.api.default_rules)
         assert (stx.positive_semidefinite in facts) == (x.dtype.kind != "c")
 
 
 def test_only_positive_literal_weights_infer_definiteness_of_a_sum():
     part = stx.diag(np.array([1.0, 0.0]), stx.positive_semidefinite)
     positive = stx.identity(2)
-    semidefinite = infer(0.5 * part + 2 * part, stx.default_rules)
+    semidefinite = infer(0.5 * part + 2 * part, stx.api.default_rules)
     assert stx.positive_semidefinite in semidefinite and stx.positive_definite not in semidefinite
-    assert stx.positive_definite in infer(part + 0.5 * positive, stx.default_rules)
+    assert stx.positive_definite in infer(part + 0.5 * positive, stx.api.default_rules)
     for weight in (-0.5, 1j, np.array(0.5)):
-        facts = infer(part + weight * positive, stx.default_rules)
+        facts = infer(part + weight * positive, stx.api.default_rules)
         assert stx.positive_semidefinite not in facts and stx.positive_definite not in facts
 
 
@@ -1218,20 +1220,23 @@ def test_positive_update_can_repair_an_indefinite_base():
 
 
 def test_method_description_shows_only_nondefault_settings():
-    assert stx.CG().describe() == "stx.CG()"
+    assert stx.methods.CG().describe() == "stx.methods.CG()"
     assert (
-        stx.CG(rtol=1e-12, preconditioner=None).describe()
-        == "stx.CG(rtol=1e-12, preconditioner=None)"
+        stx.methods.CG(rtol=1e-12, preconditioner=None).describe()
+        == "stx.methods.CG(rtol=1e-12, preconditioner=None)"
     )
-    assert stx.CG(preconditioner=stx.identity(3)).describe() == "stx.CG(preconditioner=<operator>)"
+    assert (
+        stx.methods.CG(preconditioner=stx.identity(3)).describe()
+        == "stx.methods.CG(preconditioner=<operator>)"
+    )
 
 
 def test_double_inverse_transports_the_promises_its_operand_inherits():
     a = stx.dense(np.eye(3), stx.symmetric)
     positive = stx.inv(stx.assume(stx.inv(a), stx.positive_definite))
     assert same(positive, stx.assume(a, stx.positive_definite))
-    unitary = stx.inv(stx.assume(stx.inv(a), stx.unitary, stx.isometric))
-    assert same(unitary, stx.assume(a, stx.unitary))
+    unitary = stx.inv(stx.assume(stx.inv(a), stx.properties.unitary, stx.properties.isometric))
+    assert same(unitary, stx.assume(a, stx.properties.unitary))
     assert stx.inv(stx.inv(a)) is a
 
 
@@ -1242,18 +1247,22 @@ def test_inverse_distributes_the_whole_expressions_invariant_promises(combine):
     invariant = (
         stx.hermitian,
         stx.symmetric,
-        stx.normal,
+        stx.properties.normal,
         stx.invertible,
         stx.positive_semidefinite,
         stx.positive_definite,
     )
     promised = stx.assume(
-        original, *invariant, stx.isometric, stx.full_column_rank, stx.full_row_rank
+        original,
+        *invariant,
+        stx.properties.isometric,
+        stx.properties.full_column_rank,
+        stx.properties.full_row_rank,
     )
     expected = stx.assume(stx.inv(original), *invariant)
     assert same(stx.inv(promised), expected)
     assert same(stx.inv(stx.inv(promised)), stx.assume(original, *invariant))
-    unitary = stx.assume(original, stx.unitary)
+    unitary = stx.assume(original, stx.properties.unitary)
     assert same(stx.inv(unitary), unitary.H)
 
 
@@ -1262,7 +1271,7 @@ def test_a_rectangular_product_keeps_the_named_solve_on_its_square_factor():
     coefficient = np.array([[2.0, 0.5], [0.5, 3.0]])
     product = stx.dense(matrix) @ stx.inv(stx.dense(coefficient, stx.positive_definite))
     key = jax.random.key(3)
-    method = stx.Hutchinson(4, inner_method=stx.CG(rtol=1e-12))
+    method = stx.methods.Hutchinson(4, inner_method=stx.methods.CG(rtol=1e-12))
     query = stx.diagonal(product, method=method, key=key)
     plan = stx.plan(query)
     assert "conjugate_gradients" in plan.explain()
@@ -1283,7 +1292,7 @@ def test_named_cg_checks_the_residual_of_a_coefficient_containing_an_inverse():
     rhs = np.ones(2)
     reference = matrix + np.diag(1 / diagonal)
     for iterations in (0, 2):
-        cg = stx.CG(max_iterations=iterations, rtol=1e-12, preconditioner=None)
+        cg = stx.methods.CG(max_iterations=iterations, rtol=1e-12, preconditioner=None)
         query = stx.solve(k, rhs, method=cg)
         plan = stx.plan(query)
         assert any(i.op == "conjugate_gradient" for i in plan._program.body)
@@ -1324,7 +1333,7 @@ def test_bound_availability_for_every_operator_kind():
 def test_fourier_precision_and_circulant_form(dtype):
     n = 5
     x = np.arange(n, dtype=dtype)
-    f = stx.dft(n)
+    f = stx.structures.dft(n)
     complex_type = np.promote_types(dtype, np.complex64)
     for transform in (f, f.T, stx.inv(f) @ f):
         value = stx.results(stx.apply(transform, x))
@@ -1383,7 +1392,7 @@ def test_stack_requires_unchanged_slices_and_preserves_aliases():
         calls.append(a.shape)
         return stx.dense(a) @ stx.dense(a)
 
-    stacked = stx.mapped_direct_sum(blocks, matrices)
+    stacked = stx.structures.mapped_direct_sum(blocks, matrices)
     assert stacked.arrays()[0] is matrices
     assert len(stacked.arrays()) == 1
     for original in (stacked, stacked.H, stx.inv(stacked)):
@@ -1391,7 +1400,7 @@ def test_stack_requires_unchanged_slices_and_preserves_aliases():
         assert parts.shape == (2, 2)
     assert calls == [(2, 2)]
     with pytest.raises(TypeError, match="ShapeOnlyArray"):
-        stx.mapped_direct_sum(lambda m: stx.dense(2 * m), matrices)
+        stx.structures.mapped_direct_sum(lambda m: stx.dense(2 * m), matrices)
 
 
 def test_mixed_bands_keep_the_promoted_diagonal_and_guard_singular_inverse():
@@ -1410,7 +1419,7 @@ def test_mixed_bands_keep_the_promoted_diagonal_and_guard_singular_inverse():
 def test_stack_adjoint_and_inverse_keep_complex_weights_in_their_slots():
     matrices = np.array([[[2.0, 1.0], [0.0, 3.0]], [[1.0, 0.0], [-1.0, 2.0]]])
     weights = np.array([2 + 1j, 1 - 2j])
-    a = stx.mapped_direct_sum(lambda w, m: stx.dense(m) * w, weights, matrices)
+    a = stx.structures.mapped_direct_sum(lambda w, m: stx.dense(m) * w, weights, matrices)
     _, inputs = separate_inputs((a, a.H, stx.inv(a.H)))
     assert len(inputs) == 2
     assert a.H.shape == (4, 4)
@@ -1429,8 +1438,8 @@ def test_stack_adjoint_and_inverse_keep_complex_weights_in_their_slots():
 def test_keys_share_slots_only_with_other_keys():
     for key in (jax.random.key(1), jax.random.PRNGKey(1)):
         operator = stx.identity(3)
-        eigen = stx.eigvals(operator, k=2, method=stx.Lanczos(), key=key)
-        singular = stx.svdvals(operator, k=2, method=stx.Lanczos(), key=key)
+        eigen = stx.eigvals(operator, k=2, method=stx.methods.Lanczos(), key=key)
+        singular = stx.svdvals(operator, k=2, method=stx.methods.Lanczos(), key=key)
         tree, arrays = separate_inputs((eigen, singular))
         assert tree.tree[0].key is tree.tree[1].key
         assert tree.tree[0].key.dtype == "key" and arrays[0] is key
@@ -1528,13 +1537,17 @@ def test_kronecker_singular_triplets_and_global_cutoff():
 def test_matrix_power_domain_depends_on_the_exponent():
     a = stx.diag(np.array([-2.0, 4.0]))
     vector = np.array([1.0, 1.0])
-    reciprocal = stx.results(stx.apply(stx.fractional_matrix_power(a, -1), vector))
+    reciprocal = stx.results(stx.apply(stx.linalg.fractional_matrix_power(a, -1), vector))
     assert reciprocal.ok
     np.testing.assert_allclose(reciprocal.value, [-0.5, 0.25])
     for operator, exponent in [(a, 0.5), (stx.diag(np.array([0.0, 2.0])), -2)]:
-        answer = stx.results(stx.apply(stx.fractional_matrix_power(operator, exponent), vector))
+        answer = stx.results(
+            stx.apply(stx.linalg.fractional_matrix_power(operator, exponent), vector)
+        )
         assert answer.status == stx.Status.VIOLATED and np.isnan(answer.value).all()
-    constant = stx.results(stx.apply(stx.fractional_matrix_power(stx.diag(np.zeros(2)), 0), vector))
+    constant = stx.results(
+        stx.apply(stx.linalg.fractional_matrix_power(stx.diag(np.zeros(2)), 0), vector)
+    )
     assert constant.ok
     np.testing.assert_array_equal(constant.value, vector)
 
@@ -1586,8 +1599,8 @@ def test_default_limit_refuses_to_form_a_gauss_newton_matrix_and_offers_cg():
     with pytest.raises(stx.PlanningError) as error:
         stx.plan(stx.solve(gram, rhs))
     assert "64 entries" in str(error.value)
-    assert "stx.solve(K, y, method=stx.CG())" in error.value.options
-    answer = stx.results(stx.solve(gram, rhs, method=stx.CG()))
+    assert "stx.solve(K, y, method=stx.methods.CG())" in error.value.options
+    answer = stx.results(stx.solve(gram, rhs, method=stx.methods.CG()))
     assert answer.ok
     np.testing.assert_allclose(answer.value, 1 / (1 + np.cos(x) ** 2))
 
@@ -1640,13 +1653,15 @@ def test_differential_operator_reuses_a_callable_with_new_inputs(constructor, bo
     np.testing.assert_allclose(plan(second), expected * (2 * scale))
 
 
-@pytest.mark.parametrize("prop", [stx.hermitian, stx.symmetric, stx.unitary, stx.positive_definite])
+@pytest.mark.parametrize(
+    "prop", [stx.hermitian, stx.symmetric, stx.properties.unitary, stx.positive_definite]
+)
 def test_a_promise_must_fit_the_shape(prop):
     with pytest.raises(ValueError, match="requires a square operator"):
         stx.dense(np.ones((2, 3)), prop)
-    assert stx.dense(np.ones((3, 2)), stx.isometric).H.shape == (2, 3)
+    assert stx.dense(np.ones((3, 2)), stx.properties.isometric).H.shape == (2, 3)
     with pytest.raises(ValueError, match="full column rank"):
-        stx.assume(stx.dense(np.ones((2, 3))), stx.isometric)
+        stx.assume(stx.dense(np.ones((2, 3))), stx.properties.isometric)
 
 
 def test_literal_zero_multiple_has_no_inverse():

@@ -272,17 +272,17 @@ class Gaussian(PyTreeNode):
         on the affine support μ + range(B), and is `VIOLATED` at an event outside it.
 
         Args:
-            factor: The n × k factor B, an array or an operator. Its columns may be
+            factor (array or Operator): The n × k factor B. Its columns may be
                 redundant. An empty factor gives a point mass.
-            mean: The mean μ, of length n. Defaults to zero.
+            mean (array or None): The mean μ, of length n. Defaults to zero.
             rank: The exact rank of B. Defaults to min(n, k). A factor of any other
                 numerical rank is `VIOLATED`, or `UNRESOLVED` when rounding hides it.
             limits: Resource limits for the plans of this law.
-            errors: ``"nan"`` or ``"raise"``.
-            verify_residuals: Whether to measure residuals.
-            working_dtype: A working dtype for the plans.
+            errors (str): ``"nan"`` or ``"raise"``.
+            verify_residuals (bool): Whether to measure residuals.
+            working_dtype (dtype or None): A working dtype for the plans.
             event_axis: The axis that holds each event.
-            rules: A rule library. Defaults to the built-in one.
+            rules (Rules or None): A rule library. Defaults to the built-in one.
 
         Returns:
             The `Gaussian`.
@@ -518,7 +518,7 @@ class Gaussian(PyTreeNode):
             linear: The m × n operator A. Defaults to the identity.
             offset: The vector b, of length m. Defaults to zero.
             key: A random key, for a stochastic trace `method`.
-            method: A `stx.Method` for the trace term, such as `stx.Hutchinson()`.
+            method: A `stx.methods.Method` for the trace term, such as `stx.methods.Hutchinson()`.
                 By default the trace is exact.
 
         Returns:
@@ -672,8 +672,8 @@ class Gaussian(PyTreeNode):
             key: A random key.
             num_samples: The number of independent draws. By default, one draw
                 without a sample axis.
-            method: A `stx.Method` for the covariance root, such as
-                `stx.QRCholesky()`.
+            method: A `stx.methods.Method` for the covariance root, such as
+                `stx.methods.QRCholesky()`.
 
         Returns:
             The draws.

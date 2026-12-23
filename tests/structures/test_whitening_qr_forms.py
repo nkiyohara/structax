@@ -97,7 +97,10 @@ def test_unsquared_ridge_route(backend):
     x = _design()
     penalty = np.full(3, 1e-10)
     design = stx.block(
-        [[stx.dense(backend.array(x), stx.full_column_rank)], [stx.diag(backend.array(penalty))]]
+        [
+            [stx.dense(backend.array(x), stx.properties.full_column_rank)],
+            [stx.diag(backend.array(penalty))],
+        ]
     )
     exact = np.array([2.0, -3.0, 1.0])
     rhs = np.vstack((x, np.diag(penalty))) @ exact
@@ -106,7 +109,7 @@ def test_unsquared_ridge_route(backend):
     limits = stx.Limits(stability="unsquared", max_dense_entries=9)
     stable = stx.plan(query, limits=limits)
     with pytest.raises(stx.PlanningError):
-        stx.plan(query, rules=stx.default_rules.without("stacked_qr_ridge"), limits=limits)
+        stx.plan(query, rules=stx.api.default_rules.without("stacked_qr_ridge"), limits=limits)
     assert lstsq_ridge.squares_condition
     assert "lstsq_ridge" in default.explain()
     assert "lstsq_ridge" not in stable.explain()
@@ -138,7 +141,7 @@ def test_rank_deficient_ridge(backend):
 @pytest.mark.parametrize("penalized", [True, False])
 def test_unsquared_gram_solve(backend, penalized):
     x = _design()
-    design = stx.dense(backend.array(x), stx.full_column_rank)
+    design = stx.dense(backend.array(x), stx.properties.full_column_rank)
     a = design.H @ design
     if penalized:
         a = a + stx.diag(backend.array(np.full(3, 1e-18)), stx.positive_definite)
@@ -154,7 +157,7 @@ def test_unsquared_gram_solve(backend, penalized):
 def test_condition_from_design(backend):
     x = _design()
     design = stx.dense(backend.array(x))
-    query = stx.cond(design.H @ design)
+    query = stx.linalg.cond(design.H @ design)
     plan = stx.plan(query, limits=stx.Limits(stability="unsquared"))
     assert "eigen_stored_gram" in plan.explain()
     result = plan.results(query)
@@ -165,7 +168,7 @@ def test_condition_from_design(backend):
 def test_no_identity_for_thin_update(backend):
     u = backend.array(np.arange(48.0).reshape(24, 2) / 24)
     a = stx.identity(24) + stx.low_rank(u)
-    query = stx.sqrt_factor(a, method=stx.QRCholesky())
+    query = stx.linalg.sqrt_factor(a, method=stx.methods.QRCholesky())
     plan = stx.plan(query, limits=stx.Limits(max_dense_entries=576))
     assert {"eye", "diag"}.isdisjoint(step.op for step in plan._program.body)
     result = plan.results(query)
@@ -248,7 +251,7 @@ def test_whitening_local_checks(backend, kind, dtype):
 def test_stacked_qr_duplicate_columns(backend):
     x = np.random.default_rng(0).normal(size=(10, 2))
     x[:, 1] = x[:, 0]
-    design = stx.dense(backend.array(x), stx.full_column_rank)
+    design = stx.dense(backend.array(x), stx.properties.full_column_rank)
 
     def query(penalty):
         d = stx.diag(backend.array(np.full(2, penalty)), stx.positive_semidefinite)
@@ -279,7 +282,7 @@ def test_stacked_ridge_derivatives(backend):
     limits = stx.Limits(stability="unsquared", max_dense_entries=169)
 
     def fit(x, d, b):
-        a = stx.block([[stx.dense(x, stx.full_column_rank)], [stx.diag(d)]])
+        a = stx.block([[stx.dense(x, stx.properties.full_column_rank)], [stx.diag(d)]])
         return weights @ stx.compute(stx.lstsq(a, b), limits=limits)
 
     def reference(x, d, b):

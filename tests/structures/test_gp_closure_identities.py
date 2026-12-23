@@ -90,7 +90,8 @@ def test_pathwise_sample_avoids_the_dense_eigendecomposition():
     query = stx.sample(downdate(k, x, r), jax.random.key(0), num_samples=4)
     plan = stx.plan(query)
     baseline = stx.plan(
-        query, rules=stx.default_rules.without("sample_pathwise_conditioning", "reverse_woodbury")
+        query,
+        rules=stx.api.default_rules.without("sample_pathwise_conditioning", "reverse_woodbury"),
     )
     assert "eigh" in factorizations(baseline)
     assert "eigh" not in factorizations(plan)
@@ -176,7 +177,7 @@ def test_precision_sample_keeps_perturb_and_map():
     # precision so it keeps the key of a draw from D + U Uᴴ.
     d, u = jnp.arange(2.0, 10.0), jnp.linspace(0.0, 1.0, 8)[:, None]
     precision = stx.diag(d, stx.positive_definite) + stx.low_rank(u)
-    rules = stx.default_rules.without("sqrt_factor_inverse", "sample_inverse_whitened_update")
+    rules = stx.api.default_rules.without("sqrt_factor_inverse", "sample_inverse_whitened_update")
     query = stx.sample(stx.inv(precision), jax.random.key(5), num_samples=3)
     explanation = stx.plan(query, rules=rules, limits=stx.Limits(max_dense_entries=2)).explain()
     assert "sample_precision" in explanation
@@ -203,7 +204,7 @@ def test_reverse_woodbury_log_determinant(scaled_noise):
     answer = plan.results(query)
     assert answer.ok
     np.testing.assert_allclose(answer.value, np.linalg.slogdet(dense_downdate(k, x, r))[1])
-    baseline = stx.plan(query, rules=stx.default_rules.without("reverse_woodbury"))
+    baseline = stx.plan(query, rules=stx.api.default_rules.without("reverse_woodbury"))
     assert "lu" in factorizations(baseline)
     assert total_flops(plan) * 2 < total_flops(baseline)
 
@@ -367,7 +368,7 @@ def test_laplace_core_replaces_the_dense_lu():
     query = stx.slogdet(stx.identity(n) + kernel @ weight)
     plan = stx.plan(query, limits=laplace_limits(n))
     baseline = stx.plan(
-        query, limits=laplace_limits(n), rules=stx.default_rules.without("slogdet_laplace")
+        query, limits=laplace_limits(n), rules=stx.api.default_rules.without("slogdet_laplace")
     )
     assert factorizations(plan) == ["cholesky"]
     assert factorizations(baseline) == ["lu"]
@@ -388,7 +389,7 @@ def test_laplace_with_a_factored_weight(complex_values):
     queries = stx.slogdet(matrix), stx.solve(matrix, y)
     # With a dense kernel the shared LU of the formed matrix is priced lower. Check the
     # factored root on its own.
-    plan = stx.plan(queries, limits=laplace_limits(n), rules=stx.default_rules.without("lu"))
+    plan = stx.plan(queries, limits=laplace_limits(n), rules=stx.api.default_rules.without("lu"))
     assert "slogdet_laplace" in plan.explain()
     assert "sqrt_factor_kron" in plan.explain()
     signed, solution = plan.results(queries)
@@ -445,7 +446,7 @@ def test_laplace_relies_on_the_kernel_promises(structured):
     n = kernel.shape[0]
     weight = stx.diag(jnp.asarray(rng.uniform(0.1, 1.0, size=n)), stx.positive_semidefinite)
     queries = laplace_queries(stx.identity(n) + kernel @ weight, n)
-    plan = stx.plan(queries, limits=laplace_limits(n), rules=stx.default_rules.without("lu"))
+    plan = stx.plan(queries, limits=laplace_limits(n), rules=stx.api.default_rules.without("lu"))
     assert laplace_names(plan) == ["logabsdet", "slogdet", "solve"]
     # The core is inferred positive definite from the promises on K, not assumed.
     assert [prop for _, prop in plan.relied_on] == [stx.positive_definite] * leaves
@@ -596,7 +597,7 @@ def test_kronecker_trace_in_the_eigenbasis(complex_values):
 def test_kronecker_trace_avoids_the_column_loop():
     query, _ = kronecker_trace(np.random.default_rng(31))
     plan = stx.plan(query)
-    baseline = stx.plan(query, rules=stx.default_rules.without("trace_in_eigenbasis"))
+    baseline = stx.plan(query, rules=stx.api.default_rules.without("trace_in_eigenbasis"))
     assert "column loop" in baseline.explain()
     assert total_flops(plan) < 200_000
     assert total_flops(plan) * 50 < total_flops(baseline)
@@ -701,9 +702,9 @@ def test_eigenbasis_trace_reads_a_network_that_is_not_diagonal(wiring):
     right = np.random.default_rng(39).normal(size=(4, 4))
     query = stx.trace(stx.inv(stx.assume(network, stx.hermitian)) @ stx.dense(jnp.asarray(right)))
     # No other rule for a trace, so the plan exists only if this one applies.
-    others = [rule.name for rule in stx.default_rules.reductions_for(Trace)]
+    others = [rule.name for rule in stx.api.default_rules.reductions_for(Trace)]
     others.remove("trace_in_eigenbasis")
-    answer = stx.results(query, rules=stx.default_rules.without(*others))
+    answer = stx.results(query, rules=stx.api.default_rules.without(*others))
     assert answer.ok
     reference = np.trace(np.linalg.solve(dense.reshape(4, 4), right))
     np.testing.assert_allclose(answer.value, reference, rtol=1e-12)
@@ -724,7 +725,7 @@ def test_cholesky_gram_trace(complex_values):
     np.testing.assert_allclose(answer.value, np.trace(np.linalg.solve(k, u @ u.conj().T)))
     # The baseline goes through an LU. The stored A is checked to be Hermitian, which
     # the baseline relies on, so the saving in the trace itself is spent on the check.
-    baseline = stx.plan(query, rules=stx.default_rules.without("trace_cholesky_gram"))
+    baseline = stx.plan(query, rules=stx.api.default_rules.without("trace_cholesky_gram"))
     assert factorizations(plan) == ["cholesky"]
     assert "lu" in factorizations(baseline)
     # One Cholesky factor in place of the factor, a triangular solve and an LU.

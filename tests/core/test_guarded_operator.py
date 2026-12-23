@@ -61,10 +61,10 @@ def test_guarded_orientations_and_tensor_network(backend, code):
         (checked.T, matrix.T),
         (checked.H, matrix.conj().T),
         (checked.conj(), matrix.conj()),
-        (stx.TensorNetwork.from_array(checked), matrix),
+        (stx.tensor_ops.TensorNetwork.from_array(checked), matrix),
     ):
         assert view.shape == expected.shape
-        answer = stx.results(stx.dense_entries(view), limits=stx.Limits(max_dense_entries=6))
+        answer = stx.results(stx.linalg.dense_entries(view), limits=stx.Limits(max_dense_entries=6))
         assert np.all(to_host_array(answer.status) == int(code))
         if code == stx.Status.OK:
             assert_close(answer.value, expected, atol=0, rtol=0)

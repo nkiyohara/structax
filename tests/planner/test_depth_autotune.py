@@ -88,7 +88,7 @@ def test_target_class_rates_are_immutable_and_canonical():
 def test_explicit_cpu_calibration(backend):
     if backend == "torch":
         pytest.importorskip("torch")
-    profile = stx.calibrate_hardware(
+    profile = stx.api.calibrate_hardware(
         backend=backend, device="cpu", dtype=np.float32, size=16, repeats=2
     )
     assert profile.device is not None and "cpu" in profile.device.lower()
@@ -111,17 +111,17 @@ def test_calibration_device_objects_and_active_default():
 
     # A meta default distinguishes inheritance from an explicit CPU override on CPU-only CI.
     with torch.device("meta"):
-        default = stx.calibrate_hardware(backend="torch", size=8, repeats=1)
-        explicit = stx.calibrate_hardware(
+        default = stx.api.calibrate_hardware(backend="torch", size=8, repeats=1)
+        explicit = stx.api.calibrate_hardware(
             backend="torch", device=torch.device("cpu"), size=8, repeats=1
         )
     assert (default.device, explicit.device) == ("meta", "cpu")
     with jax.default_device(jax.devices("cpu")[0]):
-        profile = stx.calibrate_hardware(backend="jax", size=8, repeats=1)
+        profile = stx.api.calibrate_hardware(backend="jax", size=8, repeats=1)
     assert profile.device == str(jax.devices("cpu")[0])
-    stx.calibrate_hardware(backend="jax", device=jax.devices("cpu")[0], size=8, repeats=1)
+    stx.api.calibrate_hardware(backend="jax", device=jax.devices("cpu")[0], size=8, repeats=1)
     with pytest.raises(ValueError, match="NumPy"):
-        stx.calibrate_hardware(backend="numpy", device="cuda", size=8)
+        stx.api.calibrate_hardware(backend="numpy", device="cuda", size=8)
 
 
 @pytest.mark.torch
@@ -130,10 +130,10 @@ def test_torch_cuda_calibration_and_tuning():
 
     if not torch.cuda.is_available():
         pytest.skip("CUDA is unavailable or disabled for this CPU test run")
-    profile = stx.calibrate_hardware(backend="torch", device="cuda:0", size=16, repeats=2)
+    profile = stx.api.calibrate_hardware(backend="torch", device="cuda:0", size=16, repeats=2)
     assert profile.device == "cuda:0"
     with stx.use_backend("torch"), torch.device("cuda:0"):
-        default = stx.calibrate_hardware(backend="torch", size=16, repeats=1)
+        default = stx.api.calibrate_hardware(backend="torch", size=16, repeats=1)
         assert default.device == "cuda:0"
         q = stx.solve(stx.diag(torch.arange(1.0, 9.0)), torch.ones(8))
         p = stx.plan(q, tune=True, tune_repeats=2, limits=stx.Limits(cost_model=profile))
@@ -154,7 +154,7 @@ def test_tuning_selects_measured_fastest_feasible_policy(backend, record_propert
         elif backend == "torch":
             values, update, rhs = map(torch.as_tensor, (values, update, rhs))
         query = stx.solve(stx.diag(values, stx.positive_definite) + stx.low_rank(update), rhs)
-        target = stx.calibrate_hardware(
+        target = stx.api.calibrate_hardware(
             backend=backend, device="cpu", dtype=np.float32, size=16, repeats=2
         )
         limits = stx.Limits(
@@ -247,7 +247,7 @@ def test_fft_calibration_prices_the_transform_it_executes(monkeypatch):
     monkeypatch.setattr(calibrate, "measure", clock)
     size = 24
     with stx.use_backend("numpy"):
-        target = stx.calibrate_hardware(backend="numpy", size=size)
+        target = stx.api.calibrate_hardware(backend="numpy", size=size)
         assert transforms == [(size**2,)]
         x = Value(transforms[0], np.dtype("float64"))
         with Builder((x,)) as builder:
@@ -261,7 +261,7 @@ def test_fft_calibration_prices_the_transform_it_executes(monkeypatch):
 def test_calibrated_cost_rank_correlation(record_property):
     predicted, observed = [], []
     with stx.use_backend("numpy"):
-        target = stx.calibrate_hardware(backend="numpy", device="cpu", size=128, repeats=5)
+        target = stx.api.calibrate_hardware(backend="numpy", device="cpu", size=128, repeats=5)
         cases = []
         for family in ("diagonal", "circulant"):
             for size in (128, 8192, 131072):

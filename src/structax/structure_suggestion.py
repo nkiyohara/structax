@@ -60,7 +60,7 @@ def suggest_structure(matrix: Any, /, *, rtol: float = 1e-8) -> StructureSuggest
 
     Examples:
         >>> a = 4 * np.eye(4) - np.eye(4, k=1) - np.eye(4, k=-1)
-        >>> print(stx.suggest_structure(a))
+        >>> print(stx.api.suggest_structure(a))
         StructureSuggestion(shape=(4, 4), dtype=float64, density=62.5%, bandwidth=(1, 1))
         Observed: symmetric, hermitian, positive_definite
         Suggestions (check before promising):
@@ -116,7 +116,7 @@ def suggest_structure(matrix: Any, /, *, rtol: float = 1e-8) -> StructureSuggest
     promise = (
         ", stx.positive_definite"
         if positive
-        else ", stx.unitary"
+        else ", stx.properties.unitary"
         if unitary
         else ", stx.hermitian"
         if hermitian

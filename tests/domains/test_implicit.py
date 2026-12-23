@@ -140,7 +140,10 @@ def test_nonsymmetric_banded_root_and_transpose_under_jit():
 @pytest.mark.slow
 @pytest.mark.parametrize(
     "method",
-    [stx.CG(rtol=1e-13, preconditioner=None), stx.GMRES(rtol=1e-13, preconditioner=None)],
+    [
+        stx.methods.CG(rtol=1e-13, preconditioner=None),
+        stx.methods.GMRES(rtol=1e-13, preconditioner=None),
+    ],
     ids=["cg", "gmres"],
 )
 def test_sparse_root_uses_named_iteration_under_form_limit(method):
@@ -357,7 +360,7 @@ def test_torch_nonsymmetric_banded_root_and_adjoint(torch):
         return stx.banded((diagonal + 3 * alpha * x**2, lower, upper), (0, -1, 1))
 
     cotangent = torch.linspace(-2.0, 0.4, target.numel(), dtype=target.dtype)
-    with stx.record_plans() as report:
+    with stx.api.record_plans() as report:
         answer = find_root.results(
             residual,
             torch.zeros_like(target),
@@ -385,7 +388,10 @@ def test_torch_nonsymmetric_banded_root_and_adjoint(torch):
 @pytest.mark.torch
 @pytest.mark.parametrize(
     "method",
-    [stx.CG(rtol=1e-13, preconditioner=None), stx.GMRES(rtol=1e-13, preconditioner=None)],
+    [
+        stx.methods.CG(rtol=1e-13, preconditioner=None),
+        stx.methods.GMRES(rtol=1e-13, preconditioner=None),
+    ],
     ids=["cg", "gmres"],
 )
 def test_torch_sparse_root_uses_named_iteration_under_form_limit(torch, method):
@@ -407,7 +413,7 @@ def test_torch_sparse_root_uses_named_iteration_under_form_limit(torch, method):
 
     rhs = residual(target, torch.zeros_like(target)).requires_grad_()
     seed = torch.linspace(1.0, 2.0, n, dtype=target.dtype)
-    with stx.record_plans() as report:
+    with stx.api.record_plans() as report:
         answer = find_root.results(
             residual,
             torch.zeros_like(rhs),
@@ -444,7 +450,7 @@ def test_torch_minimize_hyperparameter_gradient(torch, structured):
         return stx.banded(bands, (0, -1, 1), stx.positive_definite)
 
     weights = torch.linspace(1.0, 2.0, target.numel(), dtype=target.dtype)
-    with stx.record_plans() as report:
+    with stx.api.record_plans() as report:
         answer = minimize.results(
             objective,
             torch.zeros_like(target),
@@ -557,7 +563,7 @@ def test_equinox_space_minimize_and_data_gradients():
             labels,
             strength,
             hessian=hessian,
-            inner_method=stx.CG(preconditioner=None, rtol=1e-13),
+            inner_method=stx.methods.CG(preconditioner=None, rtol=1e-13),
             verify_minimum=False,
             limits=stx.Limits(max_dense_entries=0),
         )
@@ -598,7 +604,7 @@ def test_torch_space_minimize_and_data_gradients(torch):
         labels,
         strength,
         hessian=hessian,
-        inner_method=stx.CG(preconditioner=None, rtol=1e-13),
+        inner_method=stx.methods.CG(preconditioner=None, rtol=1e-13),
         verify_minimum=False,
         limits=stx.Limits(max_dense_entries=0),
     )
@@ -776,7 +782,7 @@ def test_implicit_default_budget_respects_explicit_controls(backend, kind):
     assert solve.results(
         function,
         x,
-        inner_method=stx.GMRES(preconditioner=None),
+        inner_method=stx.methods.GMRES(preconditioner=None),
         limits=stx.Limits(max_dense_entries=0),
         **options,
     ).ok
@@ -824,7 +830,10 @@ def test_default_vector_root_jax_smoke(n, complex_values):
     *representative_cases(
         (
             "method",
-            [stx.CG(rtol=1e-13, preconditioner=None), stx.GMRES(rtol=1e-13, preconditioner=None)],
+            [
+                stx.methods.CG(rtol=1e-13, preconditioner=None),
+                stx.methods.GMRES(rtol=1e-13, preconditioner=None),
+            ],
         )
     )
 )

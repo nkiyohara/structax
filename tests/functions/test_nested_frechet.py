@@ -10,7 +10,7 @@ from support.cases import representative_cases
 import structax as stx
 from structax import kernels
 
-_CUBIC = stx.matrix_function(
+_CUBIC = stx.linalg.matrix_function(
     "cubic_polynomial",
     lambda x: x * x * x + x,
     derivative=lambda x: 3 * x * x + 1,
@@ -29,18 +29,18 @@ _CUBIC = stx.matrix_function(
 
 FUNCTIONS = [
     ("exp", stx.expm, sla.expm),
-    ("log", stx.logm, sla.logm),
-    ("sqrt", stx.sqrtm, sla.sqrtm),
+    ("log", stx.linalg.logm, sla.logm),
+    ("sqrt", stx.linalg.sqrtm, sla.sqrtm),
     (
         "power",
-        lambda a: stx.fractional_matrix_power(a, 1.5),
+        lambda a: stx.linalg.fractional_matrix_power(a, 1.5),
         lambda a: sla.fractional_matrix_power(a, 1.5),
     ),
-    ("sin", stx.sinm, sla.sinm),
-    ("cos", stx.cosm, sla.cosm),
-    ("sinh", stx.sinhm, sla.sinhm),
-    ("cosh", stx.coshm, sla.coshm),
-    ("tanh", stx.tanhm, sla.tanhm),
+    ("sin", stx.linalg.sinm, sla.sinm),
+    ("cos", stx.linalg.cosm, sla.cosm),
+    ("sinh", stx.linalg.sinhm, sla.sinhm),
+    ("cosh", stx.linalg.coshm, sla.coshm),
+    ("tanh", stx.linalg.tanhm, sla.tanhm),
     ("scalar", _CUBIC, lambda a: a @ a @ a + a),
 ]
 
@@ -110,14 +110,14 @@ def test_nested_function_chain_quantities(normal, kind):
     a, e, b, c = map(jnp.asarray, (a, e, b, c))
 
     def evaluate(x):
-        f = stx.expm(stx.expm(stx.dense(x, *((stx.normal,) if normal else ()))))
+        f = stx.expm(stx.expm(stx.dense(x, *((stx.properties.normal,) if normal else ()))))
         operator = stx.dense(c) @ f + 2 * stx.identity(3)
         query = {
             "apply": lambda: operator @ b,
             "trace": lambda: stx.trace(operator),
             "diagonal": lambda: stx.diagonal(operator, 1),
             "quad": lambda: stx.quadratic_form(operator, b),
-            "matrix": lambda: stx.dense_entries(operator),
+            "matrix": lambda: stx.linalg.dense_entries(operator),
             "solve": lambda: stx.solve(operator, b),
         }[kind]()
         return stx.compute(query)
@@ -159,7 +159,7 @@ def test_nested_block_frechet_torch(name, function, reference, complex_input, no
 
 
 def test_scalar_callback_requires_enough_taylor_data_for_defective_derivative():
-    function = stx.matrix_function("only_first_order", kernels.exp, derivative=kernels.exp)
+    function = stx.linalg.matrix_function("only_first_order", kernels.exp, derivative=kernels.exp)
     a, e, b, _ = map(jnp.asarray, _data(False))
 
     def evaluate(x):
@@ -170,7 +170,7 @@ def test_scalar_callback_requires_enough_taylor_data_for_defective_derivative():
 
 @pytest.mark.parametrize(
     "function,reference",
-    [(stx.expm, sla.expm), (stx.logm, sla.logm), (_CUBIC, lambda a: a @ a @ a + a)],
+    [(stx.expm, sla.expm), (stx.linalg.logm, sla.logm), (_CUBIC, lambda a: a @ a @ a + a)],
 )
 def test_complex_frobenius_adjoint(function, reference):
     a, _, _, g = _data(True)
@@ -178,7 +178,7 @@ def test_complex_frobenius_adjoint(function, reference):
     a, g = map(jnp.asarray, (a, g))
 
     def loss(x):
-        value = stx.compute(stx.dense_entries(function(stx.dense(x)) + stx.identity(3)))
+        value = stx.compute(stx.linalg.dense_entries(function(stx.dense(x)) + stx.identity(3)))
         return jnp.real(jnp.vdot(g, value))
 
     gradient = jax.jit(jax.grad(loss))(a)
@@ -210,7 +210,7 @@ def test_frechet_factorizations_use_fixed_bounded_inputs():
 
 def test_nested_function_domain_failure_masks_derivatives():
     def evaluate(x):
-        return stx.results((stx.logm(stx.dense(x)) + stx.identity(2)) @ jnp.ones(2))
+        return stx.results((stx.linalg.logm(stx.dense(x)) + stx.identity(2)) @ jnp.ones(2))
 
     a = jnp.diag(jnp.array([-1.0, 2.0]))
     assert jax.jit(evaluate)(a).status == stx.Status.VIOLATED
@@ -285,7 +285,7 @@ def test_saved_expression_rebinds_both_primal_and_factors(normal):
     direction = jnp.asarray(e)
 
     def evaluate(x):
-        operand = stx.dense(x, *((stx.normal,) if normal else ()))
+        operand = stx.dense(x, *((stx.properties.normal,) if normal else ()))
         operator = stx.dense(jnp.asarray(c)) @ stx.expm(stx.inv(operand))
         return stx.compute(operator @ jnp.asarray(rhs))
 

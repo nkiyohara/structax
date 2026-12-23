@@ -158,7 +158,7 @@ def test_shifted_thin_queries_without_matrix_formation(backend, promised, comple
     if complex_:
         u = u + 1j * rng.normal(size=u.shape)
     u = np.linalg.qr(u)[0]
-    basis = stx.dense(array(u), stx.isometric) if promised else stx.orthonormal(array(u))
+    basis = stx.dense(array(u), stx.properties.isometric) if promised else stx.orthonormal(array(u))
     d, sigma = np.array([-0.4, 0.0, 2.0]), 0.8
     coefficient = array(np.array(sigma)) * stx.identity(13) + basis @ stx.diag(array(d)) @ basis.H
     matrix = sigma * np.eye(13) + (u * d) @ u.conj().T
@@ -231,7 +231,7 @@ def test_rowwise_kron_actions_and_gram_closures(backend, complex_, columns):
         left = left + 1j * rng.normal(size=left.shape)
         right = right + 1j * rng.normal(size=right.shape)
     score = (left[:, :, None] * right[:, None, :]).reshape(7, 6)
-    a = stx.rowwise_kron(array(left), array(right))
+    a = stx.tensor_ops.rowwise_kron(array(left), array(right))
     limits = stx.Limits(max_dense_entries=0)
     for operator, matrix in (
         (a, score),
@@ -301,7 +301,7 @@ def test_jax_jit_grad_jvp(feature):
             ref = jnp.linalg.solve(jnp.diag(diagonal) + u @ u.T, u @ jnp.ones(2))
         elif feature == "rowwise_kron":
             left, right = u * t, jnp.reshape(jnp.arange(21.0), (7, 3)) / 10
-            kr = stx.rowwise_kron(left, right)
+            kr = stx.tensor_ops.rowwise_kron(left, right)
             query = stx.diagonal(kr.H @ kr)
             ref = jnp.sum(jnp.reshape(left[:, :, None] * right[:, None, :], (7, 6)) ** 2, axis=0)
         elif feature == "sample":
@@ -347,7 +347,7 @@ def test_torch_autograd(feature):
     u = torch.linalg.qr(torch.arange(14.0, dtype=torch.float64).reshape(7, 2) + torch.eye(7, 2))[0]
     with stx.use_backend("torch"):
         if feature == "rowwise_kron":
-            a = stx.rowwise_kron(t * u, u)
+            a = stx.tensor_ops.rowwise_kron(t * u, u)
             actual = stx.compute(
                 stx.diagonal(a.H @ a), limits=stx.Limits(max_dense_entries=0)
             ).sum()
@@ -391,7 +391,7 @@ def test_rowwise_kron_contractions_do_not_allocate_score_matrix():
     rng = np.random.default_rng(5)
     left, right = rng.normal(size=(17, 3)), rng.normal(size=(17, 4))
     weights = np.arange(1.0, 18)
-    a = stx.rowwise_kron(left, right)
+    a = stx.tensor_ops.rowwise_kron(left, right)
     q = stx.kron(stx.orthonormal(np.eye(3)), stx.orthonormal(np.eye(4)))
     gram = q.H @ a.H @ stx.diag(weights) @ a @ q
     queries = gram @ np.ones(12), stx.diagonal(gram)
@@ -424,7 +424,7 @@ def test_rowwise_kron_complex_basis_change_jax_grad():
     weights = jnp.array([1.0, -0.2, 2.0])
 
     def actual(t):
-        a = stx.rowwise_kron(left * t, right)
+        a = stx.tensor_ops.rowwise_kron(left * t, right)
         q = stx.kron(stx.orthonormal(q1), stx.identity(2, dtype=left.dtype))
         answer = stx.compute(
             stx.diagonal(q.H @ a.H @ stx.diag(weights) @ a @ q),
@@ -572,7 +572,7 @@ def test_rowwise_woodbury_streams_the_compound_bond():
     with stx.use_backend("numpy"):
         rng = np.random.default_rng(18)
         left, right = (rng.normal(size=(47, d)) for d in (2, 3))
-        basis = stx.rowwise_kron(left, right)
+        basis = stx.tensor_ops.rowwise_kron(left, right)
         term = stx.low_rank(basis)
         diagonal = np.linspace(1, 2, 47)
         coefficient = stx.diag(diagonal, stx.positive_definite) + term
@@ -600,7 +600,7 @@ def test_multiple_rhs_keep_rowwise_factors_implicit():
         rng = np.random.default_rng(64)
         left, right = rng.normal(size=(7, 2)), rng.normal(size=(7, 3))
         rhs = rng.normal(size=(6, 16))
-        query = stx.rowwise_kron(left, right) @ rhs
+        query = stx.tensor_ops.rowwise_kron(left, right) @ rhs
         plan = stx.plan(query, limits=stx.Limits(max_dense_entries=0))
         assert_ok_value(
             plan.results(query),

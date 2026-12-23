@@ -26,7 +26,7 @@ def test_parallel_composition_preserves_independent_solve_status(backend):
             x,
             y,
             limits=stx.Limits(max_dense_entries=0),
-            rules=stx.default_rules,
+            rules=stx.api.default_rules,
             verify_residuals=True,
         )
 

@@ -5,7 +5,8 @@ import numpy as np
 import pytest
 
 import structax as stx
-from structax import default_rules, kernels
+from structax import kernels
+from structax.api import default_rules
 from structax.generic import closure, factorizations
 from structax.planner.assemble import assemble
 from structax.planner.extract import extract
@@ -97,7 +98,7 @@ def test_diagnostics_only_suggest_alternatives_that_compile():
 def test_auto_preconditioner_trials_fall_back_and_solve(excluded, factory):
     a = stx.toeplitz(np.array([6.0, 1.0, 0.5]), stx.positive_definite, n=7)
     rhs = np.arange(1.0, 8.0)
-    query = stx.solve(a, rhs, method=stx.CG(preconditioner="auto", rtol=1e-12))
+    query = stx.solve(a, rhs, method=stx.methods.CG(preconditioner="auto", rtol=1e-12))
     plan = stx.plan(
         query, rules=default_rules.without(*excluded), limits=stx.Limits(max_dense_entries=7)
     )
@@ -120,7 +121,7 @@ def test_automatic_prefix_choice_is_invariant_under_term_order():
     choices = []
     expected = np.linalg.solve(sum(a.matvec(np.eye(5)) for a in terms), rhs)
     for first, second, third in permutations(terms):
-        query = stx.solve(first + second + third, rhs, method=stx.CG(rtol=1e-12))
+        query = stx.solve(first + second + third, rhs, method=stx.methods.CG(rtol=1e-12))
         plan = stx.plan(query, limits=stx.Limits(max_dense_entries=0))
         choices.append(
             tuple(
@@ -159,7 +160,7 @@ def test_auto_chan_matches_explicit_factory_solve():
     rhs = np.arange(1.0, 8.0)
     answers = []
     for preconditioner in ("auto", stx.preconditioning.chan_preconditioner):
-        query = stx.solve(a, rhs, method=stx.CG(preconditioner=preconditioner, rtol=1e-12))
+        query = stx.solve(a, rhs, method=stx.methods.CG(preconditioner=preconditioner, rtol=1e-12))
         answers.append(stx.results(query, rules=default_rules.without("jacobi")))
     assert all(answer.ok for answer in answers)
     assert answers[0].diagnostics.iterations == answers[1].diagnostics.iterations
@@ -190,7 +191,7 @@ def test_auto_trial_budget_exhaustion_is_not_a_fallback(monkeypatch):
 
     monkeypatch.setattr(trials, "select", exhausted)
     a = stx.toeplitz(np.array([7.0, 0.2]), stx.positive_definite, n=4)
-    query = stx.solve(a, np.ones(4), method=stx.CG(preconditioner="auto"))
+    query = stx.solve(a, np.ones(4), method=stx.methods.CG(preconditioner="auto"))
     with pytest.raises(stx.SearchBudgetExceeded, match="budget exhausted"):
         stx.plan(query)
 

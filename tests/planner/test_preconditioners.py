@@ -4,7 +4,7 @@ from scipy.linalg import circulant, toeplitz
 from support.cases import representative_cases
 
 import structax as stx
-from structax import default_rules
+from structax.api import default_rules
 from structax.backends import backend_of
 from structax.ir import Builder, Value, run
 from structax.operators import Circulant, Sum
@@ -111,7 +111,7 @@ def test_choice_checks_structural_prefixes_and_preserves_weights():
 
 def test_preconditioner_trials_keep_only_the_winning_factory_trace():
     matrix = stx.toeplitz(np.array([3.0, 0.2]), stx.positive_definite, n=5)
-    query = stx.solve(matrix, np.arange(5.0), method=stx.CG())
+    query = stx.solve(matrix, np.arange(5.0), method=stx.methods.CG())
     normal = stx.plan(query)
     jacobi = stx.plan(query, rules=default_rules.without("chan"))
     chan_plan = stx.plan(query, rules=default_rules.without("jacobi"))
@@ -137,7 +137,7 @@ def test_cg_skips_a_singular_selection_gram_prefix_and_uses_damped_jacobi(backen
     array = np.asarray if backend == "jax" else pytest.importorskip("torch").as_tensor
     selection = stx.selection(array([0]), 2)
     matrix = stx.assume(selection.H @ selection + 0.5 * stx.identity(2), stx.positive_definite)
-    query = stx.solve(matrix, array(np.ones(2)), method=stx.CG(rtol=1e-12))
+    query = stx.solve(matrix, array(np.ones(2)), method=stx.methods.CG(rtol=1e-12))
     plan = stx.plan(query, limits=stx.Limits(max_dense_entries=0))
     explanation = plan.explain()
     assert "skipped leading_terms: CG requires positive_definite" in explanation
@@ -155,13 +155,13 @@ def test_automatic_chan_and_jacobi_preserve_positive_definiteness_only_when_prov
     column = np.array([3.0, 0.25])
     rhs = np.arange(1.0, 6.0)
     coefficient = stx.toeplitz(column, stx.positive_definite, n=5)
-    query = stx.solve(coefficient, rhs, method=stx.CG(rtol=1e-12))
+    query = stx.solve(coefficient, rhs, method=stx.methods.CG(rtol=1e-12))
     plan = stx.plan(query, rules=default_rules.without("jacobi"))
     assert "preconditioner: Circulant (chan)" in plan.explain()
     assert plan.results(query).ok
 
     coefficient = stx.toeplitz(column, stx.invertible, n=5)
-    query = stx.solve(coefficient, rhs, method=stx.GMRES(rtol=1e-12))
+    query = stx.solve(coefficient, rhs, method=stx.methods.GMRES(rtol=1e-12))
     plan = stx.plan(query)
     explanation = plan.explain()
     assert "skipped chan: GMRES requires invertible" in explanation
@@ -178,7 +178,7 @@ def test_cg_reports_a_nonhermitian_toeplitz_through_its_chan_preconditioner(back
     column = array([3.0, 1.0])
     row = array([3.0, 0.0])
     coefficient = stx.toeplitz(column, stx.positive_definite, row=row, n=3)
-    query = stx.solve(coefficient, array([1.0, 1.0, 1.0]), method=stx.CG())
+    query = stx.solve(coefficient, array([1.0, 1.0, 1.0]), method=stx.methods.CG())
     plan = stx.plan(query, rules=default_rules.without("jacobi"))
     assert "preconditioner: Circulant (chan)" in plan.explain()
     assert ("M", stx.hermitian) in plan.verified
@@ -195,7 +195,7 @@ def test_explicit_chan_factory_runs_in_the_plan_backend(backend):
     column[0] += 1
     rhs = np.random.default_rng(2).normal(size=len(column))
     a = stx.toeplitz(cast(column), stx.positive_definite)
-    query = stx.solve(a, cast(rhs), method=stx.CG(preconditioner=chan, rtol=1e-12))
+    query = stx.solve(a, cast(rhs), method=stx.methods.CG(preconditioner=chan, rtol=1e-12))
     answer = stx.results(query)
     assert answer.ok
     np.testing.assert_allclose(answer.value, np.linalg.solve(toeplitz(column), rhs), atol=1e-12)
@@ -212,7 +212,7 @@ def test_auto_falls_back_only_to_structured_diagonals(excluded, description):
     n = 7
     matrix = stx.toeplitz(np.array([6.0, 1.0, 0.5]), stx.positive_definite, n=n)
     rhs = np.arange(1.0, n + 1)
-    query = stx.solve(matrix, rhs, method=stx.CG(rtol=1e-12))
+    query = stx.solve(matrix, rhs, method=stx.methods.CG(rtol=1e-12))
     plan = stx.plan(
         query, rules=default_rules.without(*excluded), limits=stx.Limits(max_dense_entries=n)
     )
@@ -229,7 +229,9 @@ def test_explicit_factory_without_an_inverse_plan_is_refused():
     def by_action(a):
         return stx.linear(lambda v: v, a.shape, dtype=a.dtype)
 
-    query = stx.solve(matrix, np.arange(1.0, n + 1), method=stx.CG(preconditioner=by_action))
+    query = stx.solve(
+        matrix, np.arange(1.0, n + 1), method=stx.methods.CG(preconditioner=by_action)
+    )
     with pytest.raises(stx.PlanningError):
         stx.plan(query, limits=stx.Limits(max_dense_entries=n))
 
@@ -282,7 +284,9 @@ def test_the_averaged_diagonal_preconditions_a_varying_noise_term(structure):
         noise = rng.uniform(0.5, 1.5, 48)
     matrix = matrix + np.diag(noise)
     rhs = rng.normal(size=48)
-    query = stx.solve(term + stx.diag(noise, stx.positive_definite), rhs, method=stx.CG(rtol=1e-10))
+    query = stx.solve(
+        term + stx.diag(noise, stx.positive_definite), rhs, method=stx.methods.CG(rtol=1e-10)
+    )
     limits = stx.Limits(max_dense_entries=64)
     others = [
         rule.name
@@ -325,7 +329,7 @@ def test_the_averaged_diagonal_is_definite_only_when_proved():
     averaged = np.diag([1.0, 1.0, -1.0, -1.0]) + noise.mean() * np.eye(4)
     assert np.linalg.eigvalsh(averaged).min() < 0
     others = ("jacobi", "leading_terms", "block_jacobi", "nearest_kronecker")
-    query = stx.solve(coefficient, np.ones(4), method=stx.CG(rtol=1e-12))
+    query = stx.solve(coefficient, np.ones(4), method=stx.methods.CG(rtol=1e-12))
     plan = stx.plan(query, rules=default_rules.without(*others))
     assert "skipped averaged_diagonal: CG requires positive_definite" in plan.explain()
     np.testing.assert_allclose(plan(query), 1 / (np.array([1, 1, -1, -1]) + noise), rtol=1e-10)

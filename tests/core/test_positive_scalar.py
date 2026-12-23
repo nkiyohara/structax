@@ -35,7 +35,7 @@ def query_for(a, b, kind):
         return stx.logdet(a)
     if kind == "quad":
         return stx.quadratic_form(stx.inv(a), b)
-    return stx.sqrt_factor(a, method=stx.QRCholesky() if kind == "qr" else None)
+    return stx.linalg.sqrt_factor(a, method=stx.methods.QRCholesky() if kind == "qr" else None)
 
 
 @pytest.mark.parametrize("value", [0, -1, -0.5, float("nan"), float("inf"), -float("inf")])
@@ -125,7 +125,7 @@ def test_lowrank_queries_and_invalid_promises(backend, kind, diagonal):
     convert = backend.array
     a = operator(convert, diagonal=diagonal)
     assert {stx.positive_definite, stx.positive_semidefinite, stx.hermitian} <= infer(
-        a, stx.default_rules
+        a, stx.api.default_rules
     )
     query = query_for(a, convert(B), kind)
     plan = stx.plan(query, limits=stx.Limits(max_dense_entries=25 if kind in ("root", "qr") else 4))
@@ -184,7 +184,7 @@ def test_jax_transformations_and_static_inference():
         a = positive_scalar(s) * stx.low_rank(jnp.asarray(U)) + positive_scalar(eps) * stx.identity(
             5
         )
-        assert stx.positive_definite in infer(a, stx.default_rules)
+        assert stx.positive_definite in infer(a, stx.api.default_rules)
         return stx.results(stx.logdet(a), limits=stx.Limits(max_dense_entries=4))
 
     assert run(jnp.asarray(1.3), jnp.asarray(0.7)).ok
@@ -260,7 +260,7 @@ def test_unweighted_diagonal_base(backend):
     a = positive_scalar(convert(1.3)) * stx.low_rank(convert(U)) + stx.diag(
         convert(D), stx.positive_definite
     )
-    result = stx.results(stx.sqrt_factor(a), limits=stx.Limits(max_dense_entries=25))
+    result = stx.results(stx.linalg.sqrt_factor(a), limits=stx.Limits(max_dense_entries=25))
     assert result.ok
     np.testing.assert_allclose(
         to_host_array(result.value),
@@ -275,7 +275,7 @@ def test_lowrank_lstsq_column_status_is_independent(backend, ridge):
     convert = backend.array
     from structax.families.low_rank.lowrank import lstsq_ridge, lstsq_right_diagonal
 
-    a = stx.dense(convert(U), stx.full_column_rank)
+    a = stx.dense(convert(U), stx.properties.full_column_rank)
     scaling = np.array([0.7, 1.2])
     if ridge:
         a = stx.block([[a], [stx.diag(convert(scaling))]])
@@ -308,7 +308,7 @@ def test_default_root_preserves_unpromised_update_signs(backend):
     a = stx.assume(
         convert(-0.1) * stx.low_rank(convert(U)) + stx.identity(5), stx.positive_definite
     )
-    result = stx.results(stx.sqrt_factor(a), limits=stx.Limits(max_dense_entries=25))
+    result = stx.results(stx.linalg.sqrt_factor(a), limits=stx.Limits(max_dense_entries=25))
     assert result.ok
     root = to_host_array(result.value)
     np.testing.assert_allclose(root @ root.T, np.eye(5) - 0.1 * U @ U.T, atol=3e-14)

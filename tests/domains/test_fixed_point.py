@@ -174,7 +174,7 @@ def test_fixed_point_matrix_free_derivatives(arrays):
             lambda x, p: 0.4 * x + p,
             array([0.0, 0.0]),
             p,
-            derivative_method=stx.GMRES(preconditioner=None),
+            derivative_method=stx.methods.GMRES(preconditioner=None),
             derivative_rtol=1e-12,
             limits=stx.Limits(max_dense_entries=0),
         )

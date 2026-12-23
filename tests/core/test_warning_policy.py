@@ -128,7 +128,7 @@ def test_zero_backward_error_never_implies_a_violated_tolerance():
 
 def test_exact_query_warns_then_raises():
     with stx.use_backend("numpy"):
-        q = stx.inertia(stx.dense(np.diag([np.nan, 1.0]), stx.hermitian))
+        q = stx.linalg.inertia(stx.dense(np.diag([np.nan, 1.0]), stx.hermitian))
         with pytest.warns(RuntimeWarning, match="UNRESOLVED"), pytest.raises(stx.NumericalError):
             stx.compute(q, errors="warn")
 

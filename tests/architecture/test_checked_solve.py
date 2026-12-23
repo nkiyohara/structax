@@ -111,7 +111,7 @@ def test_doubled_solve_with_original_theorem_is_rejected(planned, lean_library):
         x = solve_diagonal.body(a, vector)
         return x + x
 
-    rules = stx.default_rules.without(solve_diagonal.name).extend(
+    rules = stx.api.default_rules.without(solve_diagonal.name).extend(
         replace(solve_diagonal, body=doubled)
     )
     changed = stx.plan(_query(), rules=rules)
@@ -332,7 +332,7 @@ def test_checked_alternative_reciprocal_uses_original_equation(planned, lean_lib
         reciprocal = 1 / checked_input(d, usable)
         return guard(reciprocal[:, None] * vector, valid)
 
-    rules = stx.default_rules.without(solve_diagonal.name).extend(
+    rules = stx.api.default_rules.without(solve_diagonal.name).extend(
         replace(solve_diagonal, body=reciprocal)
     )
     query = _query()

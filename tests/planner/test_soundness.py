@@ -12,7 +12,7 @@ from scipy.stats import multivariate_t
 from support.cases import representative_cases
 
 import structax as stx
-from structax import default_rules
+from structax.api import default_rules
 from structax.backends import backend_of, canonical_dtype, use_backend
 from structax.distributions import Gaussian, StudentT
 from structax.families.sparse.direct import static_sparse
@@ -31,7 +31,7 @@ def test_nonfinite_outputs_are_never_ok(backend, checked, query):
     q = (
         getattr(stx, query)(a, backend.array(np.ones(2)))
         if query in ("apply", "quadratic_form")
-        else getattr(stx, query)(a)
+        else getattr(stx.linalg if query == "dense_entries" else stx, query)(a)
     )
     answer = stx.results(q, verify_residuals=checked, limits=stx.Limits(max_dense_entries=4))
     assert np.all(np.asarray(answer.status) != stx.Status.OK)
@@ -176,14 +176,14 @@ def test_ssa_dead_intermediates_released_before_last_step(backend, monkeypatch):
 
 def test_skew_hermitian_facts_and_actions(backend):
     entries = np.array([[1j, 2.0 + 1j], [-2.0 + 1j, -3j]])
-    s = stx.dense(backend.array(entries), stx.skew_hermitian)
+    s = stx.dense(backend.array(entries), stx.properties.skew_hermitian)
     one = stx.identity(2)
     assert same(s.H, -s)
-    assert stx.normal in infer(s, default_rules)
+    assert stx.properties.normal in infer(s, default_rules)
     for expression in (-s, 2 * s):
-        assert stx.skew_hermitian in infer(expression, default_rules)
+        assert stx.properties.skew_hermitian in infer(expression, default_rules)
     basis = stx.dense(backend.array(np.array([[1.0, 2.0], [3.0, 1.0]])))
-    assert stx.skew_hermitian in infer(basis @ s @ basis.H, default_rules)
+    assert stx.properties.skew_hermitian in infer(basis @ s @ basis.H, default_rules)
     assert stx.hermitian in infer(1j * s, default_rules)
     for shifted in (one + s, one - s, one + 2 * s, one - 2 * s):
         assert stx.invertible in infer(shifted, default_rules)
@@ -196,8 +196,8 @@ def test_skew_hermitian_facts_and_actions(backend):
             np.linalg.solve(np.eye(2) - 2 * entries, np.eye(2) + 2 * entries),
         ),
     ):
-        assert stx.unitary in infer(expression, default_rules)
-        value = np.asarray(stx.compute(stx.dense_entries(expression), errors="raise"))
+        assert stx.properties.unitary in infer(expression, default_rules)
+        value = np.asarray(stx.compute(stx.linalg.dense_entries(expression), errors="raise"))
         np.testing.assert_allclose(value, expected, atol=1e-10)
         np.testing.assert_allclose(value.conj().T @ value, np.eye(2), atol=1e-10)
 
@@ -239,7 +239,7 @@ def test_operator_components_and_conjugation(backend, kind):
             operator.matvec(backend.array(vector)), reference @ vector, atol=1e-10
         )
         answer = stx.compute(
-            stx.dense_entries(operator),
+            stx.linalg.dense_entries(operator),
             limits=stx.Limits(max_dense_entries=expected.size),
             errors="raise",
         )
@@ -273,11 +273,15 @@ def test_diagonal_congruence_and_root_thin_solves(backend, normalized):
     expression = basis.H @ stx.inv(covariance) @ basis
     expected = b.conj().T @ np.linalg.solve(k, b)
     answer = stx.compute(
-        stx.dense_entries(expression), limits=stx.Limits(max_dense_entries=r * r), errors="raise"
+        stx.linalg.dense_entries(expression),
+        limits=stx.Limits(max_dense_entries=r * r),
+        errors="raise",
     )
     np.testing.assert_allclose(answer, expected, rtol=1e-10, atol=1e-10)
     assert "congruence_through_sqrt_factor" in str(
-        stx.explain(stx.dense_entries(expression), limits=stx.Limits(max_dense_entries=r * r))
+        stx.explain(
+            stx.linalg.dense_entries(expression), limits=stx.Limits(max_dense_entries=r * r)
+        )
     )
     diagonal = stx.compute(
         stx.diagonal(basis.H @ (root @ root.H) @ basis),
@@ -285,13 +289,17 @@ def test_diagonal_congruence_and_root_thin_solves(backend, normalized):
         limits=stx.Limits(max_dense_entries=0),
     )
     np.testing.assert_allclose(diagonal, np.diag(b.conj().T @ k @ b), rtol=1e-10, atol=1e-10)
-    cost = stx.cost(stx.dense_entries(expression), limits=stx.Limits(max_dense_entries=r * r))
+    cost = stx.cost(
+        stx.linalg.dense_entries(expression), limits=stx.Limits(max_dense_entries=r * r)
+    )
     assert (
         int(cost.factor.flops + sum(w.flops for w in cost.queries.values()) + cost.checks.flops)
         < 4 * n**3
     )
     with pytest.raises(stx.PlanningError):
-        stx.plan(stx.dense_entries(expression), limits=stx.Limits(max_dense_entries=r * r - 1))
+        stx.plan(
+            stx.linalg.dense_entries(expression), limits=stx.Limits(max_dense_entries=r * r - 1)
+        )
 
 
 @pytest.mark.parametrize("kind", ["dense", "diagonal", "banded", "sparse"])
@@ -301,12 +309,14 @@ def test_diagonal_dominance_checked_in_linear_storage_work(backend, kind, valid)
     off = np.ones(2)
     entries = np.diag(diagonal) + np.diag(off, 1) + np.diag(off, -1)
     if kind == "dense":
-        a = stx.dense(backend.array(entries), stx.diagonally_dominant)
+        a = stx.dense(backend.array(entries), stx.properties.diagonally_dominant)
     elif kind == "diagonal":
-        a = stx.diag(backend.array(diagonal), stx.diagonally_dominant)
+        a = stx.diag(backend.array(diagonal), stx.properties.diagonally_dominant)
     elif kind == "banded":
         a = stx.banded(
-            tuple(map(backend.array, (off, diagonal, off))), (-1, 0, 1), stx.diagonally_dominant
+            tuple(map(backend.array, (off, diagonal, off))),
+            (-1, 0, 1),
+            stx.properties.diagonally_dominant,
         )
     else:
         rows, cols = np.nonzero(np.ones_like(entries))
@@ -315,18 +325,21 @@ def test_diagonal_dominance_checked_in_linear_storage_work(backend, kind, valid)
             tuple(rows),
             tuple(cols),
             entries.shape,
-            stx.diagonally_dominant,
+            stx.properties.diagonally_dominant,
         )
     answer = stx.results(a @ backend.array(np.ones(3)), verify_residuals=False)
     assert np.all(np.asarray(answer.status) == (stx.Status.OK if valid else stx.Status.VIOLATED))
     assert stx.invertible in infer(a, default_rules)
-    assert stx.diagonally_dominant in infer(2 * a, default_rules)
+    assert stx.properties.diagonally_dominant in infer(2 * a, default_rules)
 
 
 def test_gershgorin_facts_and_transpose_does_not_preserve_row_dominance(backend):
     entries = np.array([[4.0, 1.0], [1.0, 3.0]])
     a = stx.dense(
-        backend.array(entries), stx.diagonally_dominant, stx.hermitian, stx.positive_diagonal
+        backend.array(entries),
+        stx.properties.diagonally_dominant,
+        stx.hermitian,
+        stx.properties.positive_diagonal,
     )
     assert stx.positive_definite in infer(a, default_rules)
     np.testing.assert_allclose(
@@ -334,12 +347,14 @@ def test_gershgorin_facts_and_transpose_does_not_preserve_row_dominance(backend)
         np.linalg.solve(entries, np.ones(2)),
     )
     permutation = stx.permutation(backend.array(np.array([1, 0])))
-    assert stx.diagonally_dominant in infer(permutation @ a @ permutation.H, default_rules)
-    asymmetric = stx.dense(
-        backend.array(np.array([[2.0, 1.0], [3.0, 4.0]])), stx.diagonally_dominant
+    assert stx.properties.diagonally_dominant in infer(
+        permutation @ a @ permutation.H, default_rules
     )
-    assert stx.diagonally_dominant not in infer(asymmetric.T, default_rules)
-    assert stx.diagonally_dominant in infer(asymmetric.conj(), default_rules)
+    asymmetric = stx.dense(
+        backend.array(np.array([[2.0, 1.0], [3.0, 4.0]])), stx.properties.diagonally_dominant
+    )
+    assert stx.properties.diagonally_dominant not in infer(asymmetric.T, default_rules)
+    assert stx.properties.diagonally_dominant in infer(asymmetric.conj(), default_rules)
 
 
 @pytest.mark.parametrize("query", ["diagonal", "trace"])
@@ -356,7 +371,7 @@ def test_components_keep_structured_entry_queries(backend, query):
 
 
 def test_weak_complex_dtype_components_are_real(backend):
-    fourier = stx.dft(3)
+    fourier = stx.structures.dft(3)
     matrix = np.exp(-2j * np.pi * np.arange(3)[:, None] * np.arange(3) / 3) / np.sqrt(3)
     for a, expected in ((fourier.real, matrix.real), (fourier.imag, matrix.imag)):
         answer = stx.compute(a @ backend.array(np.ones(3)), errors="raise")
@@ -377,7 +392,7 @@ def test_components_jit_and_derivatives():
 
 def test_integer_query_keeps_integer_dtype(backend):
     a = stx.dense(backend.array(np.eye(2, dtype=np.int32)))
-    answer = stx.compute(stx.dense_entries(a), errors="raise")
+    answer = stx.compute(stx.linalg.dense_entries(a), errors="raise")
     assert canonical_dtype(answer).kind in "iu"
     np.testing.assert_array_equal(answer, np.eye(2, dtype=np.int32))
 
@@ -389,7 +404,7 @@ def test_sparse_dominance_coalesces_before_absolute_values(backend):
         (0, 0, 0, 0, 1),
         (0, 0, 1, 1, 1),
         (2, 2),
-        stx.diagonally_dominant,
+        stx.properties.diagonally_dominant,
     )
     answer = stx.compute(a @ backend.array(np.ones(2)), errors="raise")
     np.testing.assert_allclose(answer, [2.0, 3.0])

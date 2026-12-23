@@ -18,7 +18,7 @@ catalog lists every built-in one. Each decorator declares one kind of rule:
 
 A rule body computes with `structax.kernels` and reports through `ask`, `require`,
 `verify_promise`, `guard`, `measure` and `norm_witness`. Plan with your rule by
-passing `rules=stx.default_rules.extend(my_rule)`.
+passing `rules=stx.api.default_rules.extend(my_rule)`.
 """
 
 from ..ir import ask, guard, measure, norm_witness, require, verify_promise
@@ -44,8 +44,12 @@ from .core import preconditioner as preconditioner
 from .core import recognition as recognition
 from .forms import FactoredForm as FactoredForm
 from .forms import Factorization as Factorization
+from .library import Library, Provider
 
 __all__ = [
+    "Rules",
+    "Library",
+    "Provider",
     "Rule",
     "Pullback",
     "pullback",

@@ -7,9 +7,10 @@ import pytest
 from support.cases import representative_cases
 
 import structax as stx
-from structax import Arnoldi, eigenpairs, singular_triplets
+from structax import eigenpairs, singular_triplets
+from structax.methods import Arnoldi
 
-RULES = stx.default_rules
+RULES = stx.api.default_rules
 
 MATRIX_FREE = stx.Limits(max_dense_entries=0)
 
@@ -79,7 +80,7 @@ def test_general_eigenpairs(autodiff_backend, kind):
 def test_normal_eigenpairs(autodiff_backend):
     array = autodiff_backend.array
     matrix = np.array([[0.0, -1.0, 0.0], [1.0, 0.0, 0.0], [0.0, 0.0, 0.5]])
-    query = eigenpairs(stx.dense(array(matrix), stx.normal))
+    query = eigenpairs(stx.dense(array(matrix), stx.properties.normal))
     values, vectors = map(np.asarray, stx.compute(query, errors="raise"))
     np.testing.assert_allclose(values, [1j, -1j, 0.5], atol=1e-13)
     np.testing.assert_allclose(matrix @ vectors, vectors * values, atol=1e-13)
@@ -89,7 +90,7 @@ def test_normal_eigenpairs(autodiff_backend):
 def test_dense_violations_and_defective_eigenpairs(autodiff_backend):
     array = autodiff_backend.array
     jordan = array(np.array([[2.0, 1.0], [0.0, 2.0]]))
-    for promise in (None, stx.hermitian, stx.normal):
+    for promise in (None, stx.hermitian, stx.properties.normal):
         op = stx.dense(jordan, *(() if promise is None else (promise,)))
         answer = stx.results(eigenpairs(op))
         assert int(answer.status) == (
@@ -119,11 +120,11 @@ def test_hermitian_ritz_vectors(autodiff_backend, which, method):
     array, key = autodiff_backend.array, autodiff_backend.key
     spectrum = np.arange(1.0, 13.0)
     if method == "lanczos":
-        method = stx.Lanczos()
+        method = stx.methods.Lanczos()
     elif method == "lobpcg":
-        method = stx.LOBPCG()
+        method = stx.methods.LOBPCG()
     else:
-        method = stx.LOBPCG(preconditioner=stx.preconditioning.Nystrom(3, key=key(4)))
+        method = stx.methods.LOBPCG(preconditioner=stx.preconditioning.Nystrom(3, key=key(4)))
     a = stx.diag(array(spectrum), stx.positive_definite)
     query = eigenpairs(a, k=2, method=method, which=which, key=key(3))
     result = stx.results(query, limits=MATRIX_FREE)
@@ -135,7 +136,9 @@ def test_hermitian_ritz_vectors(autodiff_backend, which, method):
 
 
 @pytest.mark.slow
-@pytest.mark.parametrize("method", (stx.Lanczos(max_iterations=2), stx.LOBPCG(max_iterations=1)))
+@pytest.mark.parametrize(
+    "method", (stx.methods.Lanczos(max_iterations=2), stx.methods.LOBPCG(max_iterations=1))
+)
 def test_hermitian_ritz_nonconvergence(autodiff_backend, method):
     array, key = autodiff_backend.array, autodiff_backend.key
     a = stx.diag(array(np.arange(1.0, 11.0)))
@@ -185,7 +188,7 @@ def test_randomized_triplets_share_the_keyed_projection(autodiff_backend, wide):
     if wide:
         matrix = matrix.conj().T.copy()
     a = stx.dense(array(matrix))
-    method = stx.RandomizedSVD(oversampling=4, power_iterations=2)
+    method = stx.methods.RandomizedSVD(oversampling=4, power_iterations=2)
     draw = key(12)
     outputs = (
         singular_triplets(a, k=3, method=method, key=draw),
@@ -248,7 +251,7 @@ def test_eigenpairs_selects_the_query_end_with_the_same_arnoldi_method():
 @pytest.mark.parametrize("quantity", [stx.eigvals, stx.svdvals, eigenpairs, singular_triplets])
 def test_exact_full_spectra_accept_an_approximation_policy(quantity):
     a = stx.diag(jnp.arange(2.0, 6.0), stx.hermitian)
-    policy = quantity(a, method=stx.Auto())
+    policy = quantity(a, method=stx.methods.Auto())
     plan = stx.plan(policy)
     assert plan.exact
     actual, expected = plan.results(policy), stx.results(quantity(a))
@@ -267,7 +270,7 @@ def test_matrix_free_queries_jit_and_vmap():
             return stx.results(
                 (
                     eigenpairs(op, k=1, which="smallest", method=Arnoldi(), key=key),
-                    singular_triplets(op, k=1, method=stx.RandomizedSVD(), key=key),
+                    singular_triplets(op, k=1, method=stx.methods.RandomizedSVD(), key=key),
                 ),
                 limits=MATRIX_FREE,
             )
@@ -357,14 +360,16 @@ def test_unresolved_derivatives(query, spectrum):
 
 
 @pytest.mark.slow
-@pytest.mark.parametrize("method", (stx.Lanczos(), stx.LOBPCG(), stx.RandomizedSVD(), Arnoldi()))
+@pytest.mark.parametrize(
+    "method", (stx.methods.Lanczos(), stx.methods.LOBPCG(), stx.methods.RandomizedSVD(), Arnoldi())
+)
 def test_iterative_vector_derivatives_are_refused(method):
     with jax.enable_x64():
         matrix = jnp.diag(jnp.arange(1.0, 7.0))
         key = jax.random.key(5)
 
         def work(a):
-            if isinstance(method, stx.RandomizedSVD):
+            if isinstance(method, stx.methods.RandomizedSVD):
                 query = singular_triplets(stx.dense(a), k=1, method=method, key=key)
             else:
                 promises = () if isinstance(method, Arnoldi) else (stx.hermitian,)
@@ -457,7 +462,9 @@ def test_general_eigenpairs_smoke(autodiff_backend, kind):
 
 
 @pytest.mark.parametrize(
-    *representative_cases(("method", (stx.Lanczos(max_iterations=2), stx.LOBPCG(max_iterations=1))))
+    *representative_cases(
+        ("method", (stx.methods.Lanczos(max_iterations=2), stx.methods.LOBPCG(max_iterations=1)))
+    )
 )
 def test_hermitian_ritz_nonconvergence_smoke(autodiff_backend, method):
     test_hermitian_ritz_nonconvergence(autodiff_backend, method)
@@ -469,7 +476,12 @@ def test_randomized_triplets_share_the_keyed_projection_smoke(autodiff_backend, 
 
 
 @pytest.mark.parametrize(
-    *representative_cases(("method", (stx.Lanczos(), stx.LOBPCG(), stx.RandomizedSVD(), Arnoldi())))
+    *representative_cases(
+        (
+            "method",
+            (stx.methods.Lanczos(), stx.methods.LOBPCG(), stx.methods.RandomizedSVD(), Arnoldi()),
+        )
+    )
 )
 def test_iterative_vector_derivatives_are_refused_smoke(method):
     test_iterative_vector_derivatives_are_refused(method)
@@ -513,9 +525,9 @@ def test_symmetry_implies_hermitian_exactly_over_real_scalars(dtype):
             p = stx.plan(stx.eigvals(symmetric))
             vals = p(stx.eigvals(symmetric))
             real = np.issubdtype(dtype, np.floating)
-            assert (stx.hermitian in infer(symmetric, stx.default_rules)) == real
+            assert (stx.hermitian in infer(symmetric, stx.api.default_rules)) == real
             assert (
-                stx.symmetric in infer(stx.assume(op, stx.hermitian), stx.default_rules)
+                stx.symmetric in infer(stx.assume(op, stx.hermitian), stx.api.default_rules)
             ) == real
             assert np.isrealobj(vals) == real
             if real:

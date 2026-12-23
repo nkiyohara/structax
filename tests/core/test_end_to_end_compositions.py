@@ -142,7 +142,7 @@ def test_eigenvalues_need_a_spectrum_not_a_congruence():
 
 def test_nothing_larger_than_the_inputs_is_formed():
     operators()
-    rules = stx.default_rules.without("separate_axes", "separate_one_axis")
+    rules = stx.api.default_rules.without("separate_axes", "separate_one_axis")
     with pytest.raises(stx.PlanningError):
         stx.plan(stx.solve(kronecker_sum(), np.ones(m * n)), rules=rules)
 
@@ -239,7 +239,7 @@ def test_gradient_of_a_low_rank_update():
 def test_gradient_through_conjugate_gradients():
     """The adjoint system is solved by the same iteration; the loop is not differentiated."""
     operators()
-    method = stx.CG(rtol=1e-12, preconditioner=None)
+    method = stx.methods.CG(rtol=1e-12, preconditioner=None)
     y = jnp.ones(m * n)
 
     def reference(scale):
@@ -261,7 +261,7 @@ def test_an_iteration_runs_only_when_named():
     y = np.ones(8)
     with pytest.raises(stx.PlanningError):
         stx.plan(stx.solve(operator, y))
-    answer = stx.results(stx.solve(operator, y, method=stx.CG(preconditioner=None)))
+    answer = stx.results(stx.solve(operator, y, method=stx.methods.CG(preconditioner=None)))
     assert answer.ok and np.allclose(answer.value, 0.5)
 
 
@@ -287,7 +287,7 @@ def test_named_solve_checks_the_residual_at_the_solution_precision(dtype):
     entries = np.array([100000, 100001], dtype=np.int64)
     operator = stx.diag(entries, stx.positive_definite)
     rhs = np.ones(2, dtype=dtype)
-    method = stx.CG(max_iterations=1, preconditioner=None)
+    method = stx.methods.CG(max_iterations=1, preconditioner=None)
     answer = stx.results(stx.solve(operator, rhs, method=method))
 
     if dtype == np.float32:

@@ -36,7 +36,7 @@ def test_tensor_einsum_public_values(backend, equation, shapes, outputs, inputs)
     )
     arrays = tuple(map(backend.array, operands))
     network = stx.einsum(equation, *arrays)
-    assert isinstance(network, stx.TensorNetwork)
+    assert isinstance(network, stx.tensor_ops.TensorNetwork)
     assert network.outputs.shape == outputs
     assert network.inputs.shape == inputs
     expected = np.einsum(equation.replace("|", ""), *operands)
@@ -47,13 +47,17 @@ def test_tensor_einsum_public_values(backend, equation, shapes, outputs, inputs)
 def test_weighted_wire_repeats_coordinates_and_sums_once(backend):
     weights = np.array([2 + 1j, -3j, -4 + 2j], dtype=np.complex64)
     weight = backend.array(weights)
-    wire = stx.TensorNetwork.from_wire(stx.Axis(3), outputs=2, inputs=1, weight=weight)
+    wire = stx.tensor_ops.TensorNetwork.from_wire(
+        stx.tensor_ops.Axis(3), outputs=2, inputs=1, weight=weight
+    )
     expected = np.zeros((3, 3, 3), dtype=weights.dtype)
     i = np.arange(weights.size)
     expected[i, i, i] = weights
     _assert_tensor_value(stx.compute(wire), expected, weight)
-    _assert_tensor_value(stx.compute(stx.sum(wire, axis=(0, 2))), expected.sum(axis=(0, 2)), weight)
-    _assert_tensor_value(stx.compute(stx.sum(wire)), weights.sum(), weight)
+    _assert_tensor_value(
+        stx.compute(stx.tensor_ops.sum(wire, axis=(0, 2))), expected.sum(axis=(0, 2)), weight
+    )
+    _assert_tensor_value(stx.compute(stx.tensor_ops.sum(wire)), weights.sum(), weight)
 
 
 @pytest.mark.parametrize("shape", [(0, 2), (2, 0)])
@@ -105,27 +109,33 @@ def test_numpy_style_tensor_builder_matches_numpy(backend, name):
     build = _TENSOR_NUMPY_BUILDERS[name]
     x = np.array([[1, -2, 3], [4, 7, -6]], dtype=np.float32)
     a = backend.array(x)
-    network = build(stx, a)
-    assert isinstance(network, stx.TensorNetwork)
+    network = build(stx.tensor_ops, a)
+    assert isinstance(network, stx.tensor_ops.TensorNetwork)
     _assert_tensor_value(stx.compute(network), build(np, x), a)
 
 
 @pytest.mark.parametrize(
     ("build", "reference"),
     [
-        pytest.param(lambda n: stx.reversal(n), np.flip, id="reversal"),
+        pytest.param(lambda n: stx.structures.reversal(n), np.flip, id="reversal"),
         pytest.param(
-            lambda n: stx.cyclic_shift(n, -2), lambda x: np.roll(x, -2), id="cyclic-shift"
+            lambda n: stx.structures.cyclic_shift(n, -2),
+            lambda x: np.roll(x, -2),
+            id="cyclic-shift",
         ),
         pytest.param(
-            lambda n: stx.zero_padding(n, (1, 2)), lambda x: np.pad(x, (1, 2)), id="zero-padding"
+            lambda n: stx.structures.zero_padding(n, (1, 2)),
+            lambda x: np.pad(x, (1, 2)),
+            id="zero-padding",
         ),
         pytest.param(
-            lambda n: stx.finite_difference(n, 2, dtype=np.float32),
+            lambda n: stx.structures.finite_difference(n, 2, dtype=np.float32),
             lambda x: np.diff(x, n=2),
             id="finite-difference",
         ),
-        pytest.param(lambda n: stx.prefix_sum(n, dtype=np.float32), np.cumsum, id="prefix-sum"),
+        pytest.param(
+            lambda n: stx.structures.prefix_sum(n, dtype=np.float32), np.cumsum, id="prefix-sum"
+        ),
     ],
 )
 def test_size_builder_action_matches_numpy(backend, build, reference):
@@ -136,7 +146,9 @@ def test_size_builder_action_matches_numpy(backend, build, reference):
 
 @stx.compute
 def _tensor_quadratic_rows(x, weights):
-    diagonal = stx.TensorNetwork.from_wire(stx.Axis(weights.shape[0]), weight=weights)
+    diagonal = stx.tensor_ops.TensorNetwork.from_wire(
+        stx.tensor_ops.Axis(weights.shape[0]), weight=weights
+    )
     return stx.einsum("ij,jk,ik->i", x, diagonal, x)
 
 
@@ -210,7 +222,7 @@ def test_disconnected_einsum_solves_and_computes_kronecker_logdet(numpy_backend)
     tensor = stx.einsum(
         "ij,kl->ikjl", stx.dense(a, stx.positive_definite), stx.dense(b, stx.positive_definite)
     )
-    k = stx.as_operator(tensor, out_axes=(0, 1), in_axes=(2, 3))
+    k = stx.tensor_ops.as_operator(tensor, out_axes=(0, 1), in_axes=(2, 3))
     queries = stx.solve(k, y), stx.logdet(k)
     limits = stx.Limits(max_dense_entries=b.size, max_column_loops=0)
 
@@ -322,14 +334,14 @@ def test_rowwise_kron_contracts_both_sides_without_forming_rows(numpy_backend):
     a = rng.normal(size=(9, 2)) + 1j * rng.normal(size=(9, 2))
     b = rng.normal(size=(9, 3))
     matrix = np.stack([np.kron(left, right) for left, right in zip(a, b, strict=True)])
-    _check_factored_actions(stx.rowwise_kron(a, b), matrix)
+    _check_factored_actions(stx.tensor_ops.rowwise_kron(a, b), matrix)
 
 
 def test_cp_unfold_contracts_weighted_factors_in_requested_mode_order(numpy_backend):
     rng = np.random.default_rng(14)
     a, b, c = (rng.normal(size=(n, 2)) for n in (3, 4, 5))
     weights = np.array([1.5, -0.6j])
-    operator = stx.cp_unfold((a, b, c), weights, row_modes=(2, 0))
+    operator = stx.tensor_ops.cp_unfold((a, b, c), weights, row_modes=(2, 0))
     tensor = np.einsum("ir,jr,kr,r->ijk", a, b, c, weights)
     _check_factored_actions(operator, tensor.transpose(2, 0, 1).reshape(15, 4))
 
@@ -338,14 +350,14 @@ def test_tucker_unfold_contracts_the_core_in_requested_mode_order(numpy_backend)
     rng = np.random.default_rng(15)
     a, b, c = (rng.normal(size=shape) for shape in ((3, 2), (5, 3), (4, 2)))
     core = rng.normal(size=(2, 3, 2)) + 1j * rng.normal(size=(2, 3, 2))
-    operator = stx.tucker_unfold(core, (a, b, c), row_modes=(2, 0))
+    operator = stx.tensor_ops.tucker_unfold(core, (a, b, c), row_modes=(2, 0))
     tensor = np.einsum("pqr,ip,jq,kr->ijk", core, a, b, c)
     _check_factored_actions(operator, tensor.transpose(2, 0, 1).reshape(12, 5))
 
 
 def test_axis_permutation_applies_and_solves_without_arithmetic(numpy_backend):
     shape, axes = (2, 3, 4), (2, 0, 1)
-    operator = stx.axis_permutation(shape, axes)
+    operator = stx.tensor_ops.axis_permutation(shape, axes)
     x = np.arange(24.0)
     y = x.reshape(shape).transpose(axes).ravel()
     queries = operator @ x, stx.solve(operator, y)
@@ -362,7 +374,7 @@ def test_partial_trace_contracts_a_subsystem_of_an_einsum_operator(numpy_backend
     a = np.array([[1.0, 2.0], [3.0, -1.0]])
     b = np.array([[2.0, 5.0, 0.0], [4.0, -1.0, 1.0], [0.0, 8.0, 3.0]])
     k = stx.einsum("ia,jb->ij|ab", a, b)
-    reduced = stx.partial_trace(k, shape=(2, 3), axes=1)
+    reduced = stx.tensor_ops.partial_trace(k, shape=(2, 3), axes=1)
     x = np.array([-1.0, 2.0])
     query = reduced @ x
 
@@ -375,7 +387,7 @@ def test_multiply_keeps_low_rank_hadamard_action_and_diagonal(numpy_backend):
     a, b, c, d = (rng.normal(size=(12, 2)) for _ in range(4))
     left = stx.dense(a) @ stx.dense(b).H
     right = stx.dense(c) @ stx.dense(d).H
-    operator = stx.multiply(left, right)
+    operator = stx.tensor_ops.multiply(left, right)
     x = rng.normal(size=12)
     queries = operator @ x, stx.diagonal(operator)
 
@@ -391,7 +403,7 @@ def test_joint_network_solve_and_logdet_share_one_cholesky():
     with stx.use_backend("numpy"):
         network = stx.assume(stx.einsum("ij->ij", matrix), stx.positive_definite)
         queries = stx.solve(network, rhs), stx.logdet(network)
-        with stx.record_plans() as recording:
+        with stx.api.record_plans() as recording:
             solution, logdet = stx.compute(queries)
         (joint,) = recording.plans
         cost = stx.cost(queries)
@@ -599,7 +611,7 @@ def test_mixed_plan_round_trip_runs_on_new_values(mixed_solve_inputs, tmp_path, 
 def test_record_plans_reports_one_mixed_execution(mixed_solve_inputs):
     queries = _solve_with_product.build_queries(*mixed_solve_inputs)
     plan = stx.plan(queries)
-    with stx.record_plans() as report:
+    with stx.api.record_plans() as report:
         stx.compute(queries)
     (call,) = report.calls
     assert report.plans == (plan,)
@@ -612,7 +624,7 @@ def test_record_plans_reports_a_duplicate_factor_across_mixed_and_standalone_cal
     mixed_solve_inputs,
 ):
     k, y, a, b = mixed_solve_inputs
-    with stx.record_plans() as report:
+    with stx.api.record_plans() as report:
         _solve_with_product(k, y, a, b)
         _solve(k, 2 * y)
     assert [item.locations for item in report.duplicate_factorizations] == [

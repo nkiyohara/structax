@@ -105,7 +105,7 @@ def test_direct_sum_closures(backend, stack):
     convert = backend.array
     blocks = convert(np.stack((np.eye(2) * 3, np.eye(2) * 4)))
     a = (
-        stx.mapped_direct_sum(stx.dense, blocks)
+        stx.structures.mapped_direct_sum(stx.dense, blocks)
         if stack
         else stx.block_diag(*(stx.dense(blocks[i]) for i in range(2)))
     )
@@ -354,7 +354,7 @@ def test_sparse_nested_direct_sum(backend):
 def test_shifted_false_positive_definite_promise(backend, kind):
     convert = backend.array
     if kind == "stack":
-        base = stx.mapped_direct_sum(stx.dense, convert(np.tile(np.eye(2), (2, 1, 1))))
+        base = stx.structures.mapped_direct_sum(stx.dense, convert(np.tile(np.eye(2), (2, 1, 1))))
     elif kind == "block":
         base = stx.structures.block_bidiagonal(
             convert(np.tile(np.eye(2), (2, 1, 1))), convert(np.zeros((1, 2, 2)))

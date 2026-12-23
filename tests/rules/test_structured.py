@@ -168,7 +168,7 @@ def test_a_general_toeplitz_matrix_says_what_would_work():
     from structax.families.displacement.rules import rules as displacement_rules
 
     matrix = toeplitz(general_column, row=general_column[::-1])
-    without_displacement = stx.default_rules.without(*(r.name for r in displacement_rules))
+    without_displacement = stx.api.default_rules.without(*(r.name for r in displacement_rules))
     with pytest.raises(stx.PlanningError, match=r"Limits\(max_dense_entries="):
         stx.plan(stx.solve(matrix, np.ones(n)), rules=without_displacement)
     answer = stx.results(stx.solve(matrix, np.ones(n)))
@@ -187,7 +187,7 @@ def test_transforms_are_unitary_leaves():
     x = rng.standard_normal(n)
     assert np.allclose(np.asarray(F.matvec(x)), np.fft.fft(x, norm="ortho"))
     assert np.allclose(np.asarray(S.matvec(S.matvec(x))), x)
-    assert stx.unitary in stx.rules.infer(F, stx.default_rules)
+    assert stx.properties.unitary in stx.rules.infer(F, stx.api.default_rules)
 
 
 def test_cost_of_a_circulant_solve_is_n_log_n():

@@ -465,7 +465,7 @@ def matrix_scaling(
         limits: Resource limits for the constituent plans.
         rules: The rules the constituent plans may use.
         derivative_method: The method for the implicit derivative's solve, or
-            ``"direct"``. Defaults to unpreconditioned `stx.CG`.
+            ``"direct"``. Defaults to unpreconditioned `stx.methods.CG`.
         derivative_rtol: The tolerance for an iterative `derivative_method`.
         tile_size: The block size for a callable `log_kernel`.
 

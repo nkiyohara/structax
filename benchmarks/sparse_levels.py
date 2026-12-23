@@ -140,7 +140,7 @@ def cases(width, dimensions):
 
 
 def torch_binding():
-    return stx.default_rules.bind(by_name("torch"))
+    return stx.api.default_rules.bind(by_name("torch"))
 
 
 def measure(width, dimensions, *, profile, repeats, scalar=False):

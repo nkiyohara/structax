@@ -44,7 +44,7 @@ def test_external_dense_batch_uses_one_multiply_and_preserves_derivatives():
     # This target values reading the same matrix once over packing two RHS columns.
     target = stx.api.HardwareProfile("bandwidth", flops_per_second=1e12, bytes_per_second=1.0)
     limits = stx.Limits(cost_model=target)
-    rules = stx.default_rules.extend(batched_dense_products)
+    rules = stx.api.default_rules.extend(batched_dense_products)
 
     def queries(matrix):
         a = stx.dense(matrix)
@@ -92,7 +92,7 @@ def test_adding_an_independent_producer_preserves_the_available_joint_plan():
     limits = stx.Limits(
         cost_model=stx.api.HardwareProfile("bandwidth", flops_per_second=1e12, bytes_per_second=1)
     )
-    registered = stx.default_rules.extend(batched_dense_products)
+    registered = stx.api.default_rules.extend(batched_dense_products)
     original = stx.plan(qs, rules=registered, limits=limits)
     extended = stx.plan(
         qs, rules=registered.extend(replace(apply_leaf, name="also_apply")), limits=limits
@@ -135,7 +135,7 @@ def test_fusion_requires_one_answer_per_query(count):
     a = stx.dense(np.eye(2))
     queries = a @ np.ones(2), a @ np.zeros(2)
     with pytest.raises(ValueError, match="wrong_count must return one answer for each of its 2"):
-        stx.plan(queries, rules=stx.default_rules.extend(wrong_count))
+        stx.plan(queries, rules=stx.api.default_rules.extend(wrong_count))
 
 
 def test_fusion_matcher_must_read_structure_only():
@@ -148,7 +148,7 @@ def test_fusion_matcher_must_read_structure_only():
     with pytest.raises(ValueError, match="groups must read structure only"):
         stx.plan(
             (matrix @ np.ones(2), matrix @ np.zeros(2)),
-            rules=stx.default_rules.extend(invalid),
+            rules=stx.api.default_rules.extend(invalid),
         )
 
 
@@ -156,7 +156,7 @@ def test_expensive_fusion_is_skipped_under_portable_and_launch_bound_costs():
     a = stx.dense(np.eye(3))
     questions = a @ np.ones(3), a @ np.zeros(3)
     # The independent matvecs avoid packing and unpacking the batch.
-    rules = stx.default_rules.extend(batched_dense_products)
+    rules = stx.api.default_rules.extend(batched_dense_products)
     assert batched_dense_products not in stx.plan(questions, rules=rules).rules_used
 
     target = stx.api.HardwareProfile(
@@ -170,8 +170,10 @@ def test_expensive_fusion_is_skipped_under_portable_and_launch_bound_costs():
 def test_slq_with_a_different_output_schema_keeps_its_own_reduction(determinant):
     matrix = stx.diag(jnp.array([2.0, 2.0]), stx.positive_definite)
     questions = (
-        stx.solve(matrix, jnp.ones(2), method=stx.CG(preconditioner=None)),
-        determinant(matrix, method=stx.SLQ(num_probes=3, num_steps=2), key=jax.random.key(3)),
+        stx.solve(matrix, jnp.ones(2), method=stx.methods.CG(preconditioner=None)),
+        determinant(
+            matrix, method=stx.methods.SLQ(num_probes=3, num_steps=2), key=jax.random.key(3)
+        ),
     )
     plan = stx.plan(questions)
     assert "shared_krylov" not in {rule.name for rule in plan.rules_used}
@@ -187,7 +189,7 @@ def test_dynamic_weight_in_distributed_inverse_keeps_independent_cg():
     a = stx.dense(np.eye(2), stx.positive_definite)
     inverse = stx.assume(stx.kron(np.array(2.0) * stx.inv(a), stx.inv(a)), stx.positive_definite)
     vectors = (np.ones(4), np.arange(4.0))
-    method = stx.CG(preconditioner=None)
+    method = stx.methods.CG(preconditioner=None)
     queries = tuple(stx.apply(inverse, b, method=method) for b in vectors)
     plan = stx.plan(queries)
     assert "shared_krylov" not in {rule.name for rule in plan.rules_used}
@@ -202,30 +204,32 @@ def test_budget_bounds_the_number_of_fusion_proposals():
             yield queries[0].operator, queries
 
     # This premise is unavailable, so each proposal is rejected without changing the graph.
-    rule = stx.rules.fusion(proposals, when=stx.unitary)(batched_dense_products.body)
+    rule = stx.rules.fusion(proposals, when=stx.properties.unitary)(batched_dense_products.body)
     a = stx.dense(np.eye(3))
     queries = a @ np.ones(3), a @ np.zeros(3)
     with pytest.raises(stx.SearchBudgetExceeded, match="fusion group budget"):
-        stx.plan(queries, rules=stx.default_rules.extend(rule), limits=stx.Limits(search_budget=20))
+        stx.plan(
+            queries, rules=stx.api.default_rules.extend(rule), limits=stx.Limits(search_budget=20)
+        )
 
 
 def test_batched_quadratics_still_report_the_requested_iterative_method():
     a = stx.inv(stx.diag(np.arange(1.0, 5.0), stx.positive_definite))
-    method = stx.CG(preconditioner=None)
+    method = stx.methods.CG(preconditioner=None)
     queries = tuple(stx.quadratic_form(a, b, method=method) for b in (np.ones(4), np.arange(4.0)))
     plan = stx.plan(queries)
     assert "shared_krylov" in plan.explain(brief=True)
-    assert plan.methods == (stx.CG,) and not plan.exact
+    assert plan.methods == (stx.methods.CG,) and not plan.exact
 
 
 def test_renaming_the_quadratic_reduction_preserves_cg_sharing_and_derivatives():
     from structax.generic.closure import quadratic_form_from_apply
 
     renamed = replace(quadratic_form_from_apply, name="quadratic_from_solve")
-    rules = stx.default_rules.without(quadratic_form_from_apply.name).extend(renamed)
+    rules = stx.api.default_rules.without(quadratic_form_from_apply.name).extend(renamed)
     diagonal = jnp.array([2.0, 3.0, 5.0])
     inverse = stx.inv(stx.diag(diagonal, stx.positive_definite))
-    method = stx.CG(preconditioner=None)
+    method = stx.methods.CG(preconditioner=None)
 
     def questions(b):
         return tuple(stx.quadratic_form(inverse, rhs, method=method) for rhs in (b, 2 * b))
@@ -257,25 +261,25 @@ def test_shared_solve_keeps_the_wrappers_column_guards_and_diagnostics():
         def output_spec(self, properties):
             return stx.quadratic_form(self.operator, self.vector).output_spec(properties)
 
-    @stx.rules.reduction(Energy, method=stx.Method)
+    @stx.rules.reduction(Energy, method=stx.methods.Method)
     def half_quadratic(a, vector, method, key):
         stx.rules.measure("error_indicator", kernels.sum(kernels.abs(vector), axis=0))
         return 0.5 * stx.rules.ask(
             stx.quadratic_form(a, vector, method=method, key=key), per_column=True
         )
 
-    @stx.rules.reduction(QuadraticForm, method=stx.Method)
+    @stx.rules.reduction(QuadraticForm, method=stx.methods.Method)
     def checked_quadratic(a, vector, method, key):
         value = quadratic_form_from_apply.body(a, vector, method, key)
         stx.rules.measure("error_indicator", kernels.abs(vector[0]))
         return stx.rules.guard(value, stx.rules.require(vector[0] >= 0, per_column=True))
 
-    rules = stx.default_rules.without(quadratic_form_from_apply.name).extend(
+    rules = stx.api.default_rules.without(quadratic_form_from_apply.name).extend(
         checked_quadratic, half_quadratic
     )
     a = stx.diag(np.array([2.0, 3.0, 5.0]), stx.positive_definite)
     b = np.array([[0.0, 1.0, -1.0, 1.0], [0.0, 0.0, 0.0, 1.0], [0.0, 0.0, 0.0, 1.0]])
-    method = stx.CG(max_iterations=1, preconditioner=None)
+    method = stx.methods.CG(max_iterations=1, preconditioner=None)
     questions = (
         stx.quadratic_form(stx.inv(a), b, method=method),
         Energy(operator=stx.inv(a), vector=np.array([0.0, 1.0, 0.0]), method=method),
@@ -305,9 +309,9 @@ def test_replacing_the_cg_implementation_keeps_its_own_guard():
         return stx.rules.guard(value, stx.rules.require(vector[0] >= 0, per_column=True))
 
     custom_cg = replace(conjugate_gradients, body=checked_solve)
-    rules = stx.default_rules.without(conjugate_gradients.name).extend(custom_cg)
+    rules = stx.api.default_rules.without(conjugate_gradients.name).extend(custom_cg)
     a = stx.diag(np.array([2.0, 3.0]), stx.positive_definite)
-    method = stx.CG(preconditioner=None)
+    method = stx.methods.CG(preconditioner=None)
     queries = tuple(
         stx.quadratic_form(stx.inv(a), b, method=method) for b in (np.ones(2), -np.ones(2))
     )
@@ -323,16 +327,16 @@ def test_one_trip_map_keeps_its_solve_in_its_own_scope():
     from structax.generic.closure import quadratic_form_from_apply
     from structax.queries import QuadraticForm
 
-    @stx.rules.reduction(QuadraticForm, method=stx.Method)
+    @stx.rules.reduction(QuadraticForm, method=stx.methods.Method)
     def mapped_quadratic(a, vector, method, key):
         def quadratic(scale):
             return scale * quadratic_form_from_apply.body(a, vector, method, key)
 
         return kernels.map(quadratic, kernels.ones((1,), dtype=vector.dtype), count=1)[0]
 
-    rules = stx.default_rules.without(quadratic_form_from_apply.name).extend(mapped_quadratic)
+    rules = stx.api.default_rules.without(quadratic_form_from_apply.name).extend(mapped_quadratic)
     a = stx.diag(np.array([2.0, 3.0]), stx.positive_definite)
-    method = stx.CG(preconditioner=None)
+    method = stx.methods.CG(preconditioner=None)
     queries = (
         stx.quadratic_form(stx.inv(a), np.ones(2), method=method),
         stx.solve(a, np.eye(2)[0], method=method),
@@ -358,14 +362,14 @@ def test_joint_randomized_svd_preserves_the_estimator_derivative_policy():
 
     def questions(entries):
         key = jax.random.key(0)
-        method = stx.RandomizedSVD(oversampling=0, power_iterations=0)
+        method = stx.methods.RandomizedSVD(oversampling=0, power_iterations=0)
         query = stx.svdvals(stx.diag(entries), k=1, method=method, key=key)
         return query, query
 
-    rules = stx.default_rules.extend(shared_estimate)
+    rules = stx.api.default_rules.extend(shared_estimate)
     entries = jnp.array([3.0, 2.0, 1.0])
     plan = stx.plan(questions(entries), rules=rules)
-    assert shared_estimate in plan.rules_used and plan.methods == (stx.RandomizedSVD,)
+    assert shared_estimate in plan.rules_used and plan.methods == (stx.methods.RandomizedSVD,)
 
     def estimate(d):
         first, _ = stx.compute(questions(d), rules=rules)
@@ -494,7 +498,7 @@ def test_pathwise_sample_derivatives_keep_the_independent_root():
         a = stx.dense(base + t * direction, stx.positive_definite)
         return tuple(stx.sample(a, key) for key in keys)
 
-    rules = stx.default_rules.extend(sample_pair)
+    rules = stx.api.default_rules.extend(sample_pair)
     assert sample_pair not in stx.plan(queries(0.0), rules=rules).rules_used
     primal_only = rules.without("sample_tangent", "sample_pullback")
     assert sample_pair in stx.plan(queries(0.0), rules=primal_only).rules_used
@@ -522,7 +526,7 @@ def fusion_search():
     slot = Value((2, 2), np.dtype("float64"))
     limits = stx.Limits()
     engine = _Search(
-        stx.default_rules,
+        stx.api.default_rules,
         limits,
         (slot,),
         "numpy",
@@ -646,7 +650,7 @@ def test_verification_can_reject_a_cheaper_fusion_without_losing_independent_cal
         hardware = stx.api.HardwareProfile("bandwidth", flops_per_second=1e12, bytes_per_second=1.0)
         program, report = select_verified(
             layout,
-            stx.default_rules.extend(batched_dense_products),
+            stx.api.default_rules.extend(batched_dense_products),
             stx.Limits(cost_model=hardware),
             objective(layout, arrays, arguments=()),
             require_vector_products,

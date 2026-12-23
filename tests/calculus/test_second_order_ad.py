@@ -553,15 +553,15 @@ def test_shared_gram_two_small_pivots(pivot, compiled):
 
 
 STOCHASTIC = {
-    "slq logdet": (lambda: stx.SLQ(4, derivative="logdet"), "logdet", "target"),
-    "slq quadrature": (lambda: stx.SLQ(4), "logdet", "approximation"),
-    "hutchinson trace": (lambda: stx.Hutchinson(4), "trace", "approximation"),
-    "hutchinson diagonal": (lambda: stx.Hutchinson(4), "diagonal", "approximation"),
-    "hutchpp": (lambda: stx.HutchPP(6), "trace", "target"),
-    "xtrace": (lambda: stx.XTrace(4), "trace", "target"),
-    "xdiag": (lambda: stx.XDiag(4), "diagonal", "target"),
+    "slq logdet": (lambda: stx.methods.SLQ(4, derivative="logdet"), "logdet", "target"),
+    "slq quadrature": (lambda: stx.methods.SLQ(4), "logdet", "approximation"),
+    "hutchinson trace": (lambda: stx.methods.Hutchinson(4), "trace", "approximation"),
+    "hutchinson diagonal": (lambda: stx.methods.Hutchinson(4), "diagonal", "approximation"),
+    "hutchpp": (lambda: stx.methods.HutchPP(6), "trace", "target"),
+    "xtrace": (lambda: stx.methods.XTrace(4), "trace", "target"),
+    "xdiag": (lambda: stx.methods.XDiag(4), "diagonal", "target"),
     "slq with cg": (
-        lambda: stx.SLQ(4, derivative="logdet", inner_method=stx.CG()),
+        lambda: stx.methods.SLQ(4, derivative="logdet", inner_method=stx.methods.CG()),
         "logdet",
         "surrogate",
     ),
@@ -632,14 +632,17 @@ def test_auto_selecting_slq_refuses_second_derivatives():
     def query(x):
         a, b, c = (stx.dense(m, PD) for m in (x, middle, right))
         operator = stx.kron(a, b) + stx.kron(b, c) + stx.kron(c, a)
-        return stx.logdet(operator, method=stx.Auto(num_probes=8), key=jax.random.key(3))
+        return stx.logdet(operator, method=stx.methods.Auto(num_probes=8), key=jax.random.key(3))
 
     def f(x):
         return stx.compute(query(x), limits=no_form)
 
-    assert stx.plan(query(left), limits=no_form).methods == (stx.SLQ,)
+    assert stx.plan(query(left), limits=no_form).methods == (stx.methods.SLQ,)
     assert jnp.all(jnp.isfinite(jax.grad(f)(left)))
-    pattern = r"logdet\(K, method=stx.Auto\(num_probes=8\)\).*'surrogate'.*stx.SLQ\(num_probes=8"
+    pattern = (
+        r"logdet\(K, method=stx.methods.Auto\(num_probes=8\)\).*'surrogate'.*"
+        r"stx.methods.SLQ\(num_probes=8"
+    )
     for transform in ("forward over reverse", "reverse over forward", "hessian"):
         with pytest.raises(stx.Unsupported, match=pattern):
             SECOND[transform](f, left, jnp.eye(2))
@@ -651,7 +654,7 @@ def test_an_exact_sibling_keeps_second_derivatives_beside_an_unseeded_estimator(
 
     def joint(m):
         a = stx.dense(m, PD)
-        method = stx.SLQ(4, derivative="logdet")
+        method = stx.methods.SLQ(4, derivative="logdet")
         return stx.compute((stx.solve(a, b), stx.logdet(a, method=method, key=key)))
 
     def exact(m):
@@ -666,7 +669,9 @@ def test_an_exact_sibling_keeps_second_derivatives_beside_an_unseeded_estimator(
     plan = stx.plan(
         (
             stx.solve(stx.dense(ESTIMATED, PD), b),
-            stx.logdet(stx.dense(ESTIMATED, PD), method=stx.SLQ(4, derivative="logdet"), key=key),
+            stx.logdet(
+                stx.dense(ESTIMATED, PD), method=stx.methods.SLQ(4, derivative="logdet"), key=key
+            ),
         )
     )
     assert [entry.kind for entry in plan.derivative_semantics] == ["exact", "target"]
@@ -675,9 +680,9 @@ def test_an_exact_sibling_keeps_second_derivatives_beside_an_unseeded_estimator(
         np.testing.assert_allclose(run(exact, ESTIMATED, direction), expected, rtol=1e-10)
     np.testing.assert_allclose(jax.grad(estimated)(ESTIMATED), jnp.linalg.inv(ESTIMATED).T)
     for run in (_hvp, jax.jit(_hvp, static_argnums=0)):
-        with pytest.raises(stx.Unsupported, match=r"logdet\(K, method=stx.SLQ.*'target'"):
+        with pytest.raises(stx.Unsupported, match=r"logdet\(K, method=stx.methods.SLQ.*'target'"):
             run(estimated, ESTIMATED, direction)
-        with pytest.raises(stx.Unsupported, match=r"logdet\(K, method=stx.SLQ.*'target'"):
+        with pytest.raises(stx.Unsupported, match=r"logdet\(K, method=stx.methods.SLQ.*'target'"):
             run(lambda m: exact(m) + estimated(m), ESTIMATED, direction)
 
 
@@ -689,21 +694,24 @@ def test_fused_and_factored_estimators_refuse_second_derivatives():
     def fused(m):
         a = stx.dense(m, PD)
         x, value = stx.compute(
-            (stx.solve(a, rhs, method=stx.CG()), stx.logdet(a, method=stx.SLQ(3), key=key)),
+            (
+                stx.solve(a, rhs, method=stx.methods.CG()),
+                stx.logdet(a, method=stx.methods.SLQ(3), key=key),
+            ),
             limits=no_form,
         )
         return value
 
     assert jnp.all(jnp.isfinite(jax.grad(fused)(ESTIMATED)))
-    with pytest.raises(stx.Unsupported, match=r"'approximation'.*stx.SLQ\(num_probes=3\)"):
+    with pytest.raises(stx.Unsupported, match=r"'approximation'.*stx.methods.SLQ\(num_probes=3\)"):
         _hvp(fused, ESTIMATED, jnp.eye(3))
 
     def factored(m):
         f = stx.factor(stx.dense(m, PD), for_queries=(stx.solve, stx.logdet))
-        return stx.compute(stx.trace(f, method=stx.HutchPP(6), key=key))
+        return stx.compute(stx.trace(f, method=stx.methods.HutchPP(6), key=key))
 
     assert jnp.all(jnp.isfinite(jax.grad(factored)(ESTIMATED)))
-    with pytest.raises(stx.Unsupported, match=r"'target'.*stx.HutchPP\(num_probes=6\)"):
+    with pytest.raises(stx.Unsupported, match=r"'target'.*stx.methods.HutchPP\(num_probes=6\)"):
         _hvp(factored, ESTIMATED, jnp.eye(3))
 
 

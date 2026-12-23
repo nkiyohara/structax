@@ -72,14 +72,14 @@ def test_explicit_factor_query_adapter_uses_the_selected_space():
 
 
 def test_installed_fingerprint_does_not_reread_sources_or_rules(monkeypatch):
-    fingerprint = plans._rules_fingerprint(stx.default_rules)
+    fingerprint = plans._rules_fingerprint(stx.api.default_rules)
 
     def forbidden(*args, **kwargs):
         raise AssertionError("recomputed immutable installed fingerprint")
 
     monkeypatch.setattr(Path, "read_bytes", forbidden)
     monkeypatch.setattr(plans, "_dynamic_rules_fingerprint", forbidden)
-    assert plans._rules_fingerprint(stx.default_rules) == fingerprint
+    assert plans._rules_fingerprint(stx.api.default_rules) == fingerprint
 
 
 def test_custom_rule_closure_changes_invalidate_fingerprint():
@@ -88,7 +88,7 @@ def test_custom_rule_closure_changes_invalidate_fingerprint():
     def body():
         return state[0]
 
-    rule = replace(next(iter(stx.default_rules)), body=body)
+    rule = replace(next(iter(stx.api.default_rules)), body=body)
     first = plans._rules_fingerprint((rule,))
     state[0] = 2
     assert plans._rules_fingerprint((rule,)) != first
@@ -149,9 +149,9 @@ assert stx.interop.jax
 
 def test_root_methods_have_a_single_core_home():
     methods = importlib.import_module("structax.methods")
-    for name in stx.__all__:
-        value = getattr(stx, name)
-        if inspect.isclass(value) and issubclass(value, stx.Method):
+    for name in stx.methods.__all__:
+        value = getattr(stx.methods, name)
+        if inspect.isclass(value) and issubclass(value, stx.methods.Method):
             assert getattr(methods, name) is value
 
 
@@ -159,7 +159,7 @@ def test_custom_rule_defaults_invalidate_fingerprint():
     def body(value=1, *, scale=1):
         return value * scale
 
-    rule = replace(next(iter(stx.default_rules)), body=body)
+    rule = replace(next(iter(stx.api.default_rules)), body=body)
     first = plans._rules_fingerprint((rule,))
     body.__defaults__ = (2,)
     second = plans._rules_fingerprint((rule,))
@@ -187,10 +187,14 @@ def test_plan_contract_and_cache_invalidation(network):
         visited.append(operator)
         return ()
 
-    rules = stx.default_rules.extend(observe)
+    rules = stx.api.default_rules.extend(observe)
     with stx.use_backend("numpy"):
         matrix = np.diag([1.0, 2.0])
-        op = stx.as_operator(matrix, out_axes=(0,), in_axes=(1,)) if network else stx.dense(matrix)
+        op = (
+            stx.tensor_ops.as_operator(matrix, out_axes=(0,), in_axes=(1,))
+            if network
+            else stx.dense(matrix)
+        )
         query = stx.trace(op)
         plan = stx.plan(query, rules=rules)
         assert type(plan) is Plan
@@ -199,7 +203,7 @@ def test_plan_contract_and_cache_invalidation(network):
         visits = len(visited)
         assert plan is stx.plan(query, rules=rules)
         assert len(visited) == visits
-        with stx.record_plans() as recording:
+        with stx.api.record_plans() as recording:
             answer = plan.compile()(query)
         assert answer == 3
         assert recording.plans == (plan,)
@@ -218,7 +222,7 @@ def test_plan_contract_and_cache_invalidation(network):
 
 def test_contraction_reports_the_promises_its_kernels_check():
     with stx.use_backend("numpy"):
-        matrix = stx.as_operator(np.eye(2), out_axes=(0,), in_axes=(1,))
+        matrix = stx.tensor_ops.as_operator(np.eye(2), out_axes=(0,), in_axes=(1,))
         op = stx.assume(matrix, stx.hermitian)
         plan = stx.plan(stx.eigvals(op))
         assert ("K", stx.hermitian) in plan.verified

@@ -76,8 +76,8 @@ class PartialFraction:
         The response (iω − A)⁻¹ b at one frequency is a fraction with a single pole:
 
         >>> A = stx.dense(np.array([[-1.0, 1.0], [0.0, -2.0]]))
-        >>> response = stx.PartialFraction(poles=(2.0j,), weights=(-1.0,))
-        >>> value = stx.compute(stx.rational_action(A, np.ones(2), response))
+        >>> response = stx.linalg.PartialFraction(poles=(2.0j,), weights=(-1.0,))
+        >>> value = stx.compute(stx.linalg.rational_action(A, np.ones(2), response))
         >>> print(np.round(np.asarray(value, dtype=complex), 4))
         [0.15-0.55j 0.25-0.25j]
     """
@@ -127,9 +127,9 @@ class PartialFraction:
         All shifted systems A − σⱼ I are positive definite.
 
         Examples:
-            >>> r = stx.PartialFraction.inv_sqrt((1.0, 100.0), num_poles=8)
+            >>> r = stx.linalg.PartialFraction.inv_sqrt((1.0, 100.0), num_poles=8)
             >>> A = stx.diag(np.array([1.0, 4.0, 100.0]), stx.positive_definite)
-            >>> print(np.round(stx.compute(stx.rational_action(A, np.ones(3), r)), 6))
+            >>> print(np.round(stx.compute(stx.linalg.rational_action(A, np.ones(3), r)), 6))
             [1.  0.5 0.1]
             >>> print(r.error_bound < 1e-8, max(r.poles) < 0)
             True True
@@ -253,7 +253,7 @@ class PartialFraction:
         """Bound the approximation error and the accumulated solve error separately.
 
         Args:
-            residuals: The result of `stx.rational_residuals` for this fraction.
+            residuals: The result of `stx.linalg.rational_residuals` for this fraction.
             resolvent_bounds: An upper bound on ‖(A − σⱼ I)⁻¹‖₂ for every pole, or None
                 where none is known. The default uses `interval`.
 
@@ -492,17 +492,17 @@ def rational_action(
         b: An array of shape ``(n,)`` or ``(n, k)``.
         fraction: The poles and weights of r, prescribed or chosen for a function.
         method: By default each system (A − σⱼ I) xⱼ = b has its own exact plan. A
-            solver such as `stx.CG()` or `stx.GMRES()` applies to every system. Its
+            solver such as `stx.methods.CG()` or `stx.methods.GMRES()` applies to every system. Its
             Krylov basis is shared between poles only for a single vector without a
             preconditioner or start, and for GMRES without a restart.
-            `stx.RationalKrylov()` projects all poles onto one rational Krylov space.
+            `stx.methods.RationalKrylov()` projects all poles onto one rational Krylov space.
 
     Each system is checked against A by its own residual. An unresolved pole, such as
     one within rounding of an eigenvalue, fails the answer. A real problem solves one
     system for each exact conjugate pair of poles and weights.
 
     A pole at an eigenvalue makes its system singular. The default direct solves refuse
-    it as `UNRESOLVED`. An iterative method, or `stx.RationalKrylov` with poles of its own,
+    it as `UNRESOLVED`. An iterative method, or `stx.methods.RationalKrylov` with poles of its own,
     holds each system to its residual tolerance, as `stx.solve` does with the same
     method. It can then accept a solution with the null-space part of a start `x0`, or a
     part of b along that eigenspace that is below the tolerance.
@@ -511,8 +511,8 @@ def rational_action(
 
     Examples:
         >>> A = stx.dense(np.array([[2.0, 1.0], [1.0, 2.0]]), stx.positive_definite)
-        >>> r = stx.PartialFraction(poles=(-1.0, 0.0), weights=(4.0, 3.0))
-        >>> print(np.round(stx.compute(stx.rational_action(A, np.array([1.0, 0.0]), r)), 4))
+        >>> r = stx.linalg.PartialFraction(poles=(-1.0, 0.0), weights=(4.0, 3.0))
+        >>> print(np.round(stx.compute(stx.linalg.rational_action(A, np.array([1.0, 0.0]), r)), 4))
         [ 3.5 -1.5]
     """
     return _rational_query(RationalAction, a, b, fraction, method)
@@ -530,8 +530,8 @@ def rational_residuals(
     Examples:
         >>> a = stx.diag(np.array([1., 3.]))
         >>> b = np.ones((2, 1))
-        >>> r = stx.PartialFraction(poles=(-1., 0.), weights=(1., 1.))
-        >>> queries = stx.rational_action(a, b, r), stx.rational_residuals(a, b, r)
+        >>> r = stx.linalg.PartialFraction(poles=(-1., 0.), weights=(1., 1.))
+        >>> queries = stx.linalg.rational_action(a, b, r), stx.linalg.rational_residuals(a, b, r)
         >>> with stx.use_backend("numpy"):
         ...     value, residuals = stx.compute(queries)
         >>> np.testing.assert_allclose(residuals, np.zeros((2, 1)), atol=1e-14)

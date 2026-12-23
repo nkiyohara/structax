@@ -33,9 +33,9 @@ def test_configured_helper_and_cache(tmp_path):
         with pytest.raises(ValueError, match="fingerprint"):
             s.serialization.load_plan(path, library=configured(3, dependency_version=2))
         with pytest.raises(ValueError, match="rules and library"):
-            s.plan(query, library=libraries[0], rules=s.default_rules)
+            s.plan(query, library=libraries[0], rules=s.api.default_rules)
         with pytest.raises(ValueError, match="codecs and library"):
-            s.serialization.load_plan(path, library=lib, codecs=s.default_library.codecs)
+            s.serialization.load_plan(path, library=lib, codecs=s.api.default_library.codecs)
         with pytest.raises(TypeError, match="immutable"):
             configured(np.arange(3))
         live = configured(2, portable=False)
@@ -79,8 +79,8 @@ def test_composition_rejects_collisions_and_unmet_contracts():
         Provider("demo.alpha", True)
     with pytest.raises(ValueError):
         Library.compose(first, Provider("demo.gamma", 1, requires=(("demo.alpha", 1),) * 2))
-    assert s.default_rules is s.default_library.rules
-    assert s.default_codecs is s.default_library.codecs
+    assert s.api.default_rules is s.api.default_library.rules
+    assert s.api.default_codecs is s.api.default_library.codecs
     assert not hasattr(s.serialization, "default_codecs")
 
 
@@ -119,7 +119,7 @@ def test_optional_integration_is_a_real_extra_candidate():
     pair = ("selection", "diagonal")
     joined = family_library(*pair, integrations=(selected_diagonal,))
     rule = selected_diagonal.query_selected_diagonal
-    assert rule in s.default_rules
+    assert rule in s.api.default_rules
     with s.use_backend("jax"):
         indices = jnp.array([10, 10, 1])
         left = s.selection(indices, 100)
@@ -150,7 +150,7 @@ def test_optional_integration_is_a_real_extra_candidate():
 
 
 def test_preconditioning_pins_its_actual_dependencies():
-    selected = {p.id: p for p in s.default_library.providers}
+    selected = {p.id: p for p in s.api.default_library.providers}
     preconditioning = selected["structax.preconditioning"]
     assert dict(preconditioning.requires) == {
         "structax.generic": 1,
@@ -176,9 +176,9 @@ def test_manifest_isolated_closures():
             "families." + n for n in closure(deps, name)
         ]
         assert not any(p.id.startswith("integrations.") for p in library.providers)
-        assert set(library.rules) <= set(s.default_rules)
-        assert library.kernels.specs.keys() <= s.default_library.kernels.specs.keys()
-        assert library.codecs.records.keys() <= s.default_library.codecs.records.keys()
+        assert set(library.rules) <= set(s.api.default_rules)
+        assert library.kernels.specs.keys() <= s.api.default_library.kernels.specs.keys()
+        assert library.codecs.records.keys() <= s.api.default_library.codecs.records.keys()
         library.rules.bind(by_name("numpy"))
 
 
@@ -202,6 +202,6 @@ def test_inspection_and_factoring_share_the_selected_library():
         np.testing.assert_allclose(s.compute(s.inv(factored) @ x, library=diagonal), x / d)
         for call, target in ((s.explain, query), (s.cost, query), (s.factor, op), (s.to_dense, op)):
             with pytest.raises(ValueError, match="rules and library"):
-                call(target, library=custom, rules=s.default_rules)
+                call(target, library=custom, rules=s.api.default_rules)
         with pytest.raises(ValueError, match="rules and library"):
-            trial(query, arguments=(d, x), library=custom, rules=s.default_rules)
+            trial(query, arguments=(d, x), library=custom, rules=s.api.default_rules)

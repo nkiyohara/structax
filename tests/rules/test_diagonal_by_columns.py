@@ -93,7 +93,7 @@ def test_off_diagonal_growth_with_small_diagonal(offset, dense):
     with stx.use_backend("numpy"):
         shift = np.eye(4, k=1)
         bad = build(np.eye(4) + 1e5 * shift)
-        rules = stx.default_rules.without("diagonal_sandwich", "diagonal_product_entries")
+        rules = stx.api.default_rules.without("diagonal_sandwich", "diagonal_product_entries")
         plan = stx.plan(bad, rules=rules)
         assert "diagonal_by_columns" in {rule.name for rule in plan.rules_used}
         refused = plan.results(bad)

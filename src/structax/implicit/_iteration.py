@@ -21,7 +21,8 @@ def _default_limits(n, coefficient, method, limits):
                 (f"{n} coordinates exceed the default dense cap of 256",),
                 (
                     "supply a structured jacobian= or hessian=",
-                    "select inner_method=stx.GMRES() (or stx.MINRES() for a Hermitian Hessian)",
+                    "select inner_method=stx.methods.GMRES() "
+                    "(or stx.methods.MINRES() for a Hermitian Hessian)",
                     "set limits=stx.Limits(max_dense_entries=n*n) to allow a larger dense solve",
                 ),
             )

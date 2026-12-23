@@ -121,9 +121,9 @@ def test_joint_cg_and_slq(preconditioner):
         preconditioner = PivotedCholesky(3, shift=1.4)
     elif preconditioner == "nystrom":
         preconditioner = stx.preconditioning.Nystrom(3, shift=1.4, key=jax.random.key(9))
-    cg = stx.CG(rtol=1e-12, max_iterations=n + 2, preconditioner=preconditioner)
+    cg = stx.methods.CG(rtol=1e-12, max_iterations=n + 2, preconditioner=preconditioner)
     solve = stx.solve(a, rhs, method=cg)
-    logdet = stx.logdet(a, method=stx.SLQ(80, num_steps=n, inner_method=cg), key=key)
+    logdet = stx.logdet(a, method=stx.methods.SLQ(80, num_steps=n, inner_method=cg), key=key)
     questions = solve, logdet
     plan = stx.plan(questions, limits=NO_FORM)
     separate = [stx.plan(q, limits=NO_FORM) for q in questions]
@@ -155,10 +155,10 @@ def test_a_memory_limit_can_stream_probes_instead_of_storing_the_joint_basis():
     n = 8
     a = stx.dense(matrix_with_spaced_eigenvalues(n), stx.positive_definite)
     queries = (
-        stx.solve(a, np.arange(n, dtype=float), method=stx.CG(max_iterations=n)),
-        stx.logdet(a, method=stx.SLQ(12, num_steps=5), key=jax.random.key(0)),
+        stx.solve(a, np.arange(n, dtype=float), method=stx.methods.CG(max_iterations=n)),
+        stx.logdet(a, method=stx.methods.SLQ(12, num_steps=5), key=jax.random.key(0)),
     )
-    streaming = stx.plan(queries, rules=stx.default_rules.without(shared_krylov.name))
+    streaming = stx.plan(queries, rules=stx.api.default_rules.without(shared_krylov.name))
     limit = int(streaming._program.work.stored_entries)
     joint = stx.plan(queries)
     capped = stx.plan(queries, limits=stx.Limits(max_stored_entries=limit))
@@ -176,19 +176,19 @@ def test_fixed_key_slq_is_independent_of_a_neighboring_solve_and_its_preconditio
     # Each sign probe of A is an eigenvector. Probing the preconditioned
     # matrix (the identity here) would return log(3) for every probe.
     a = stx.dense(np.array([[2.0, 1.0], [1.0, 2.0]]), stx.positive_definite)
-    q = stx.logdet(a, method=stx.SLQ(1, num_steps=2), key=jax.random.key(0))
+    q = stx.logdet(a, method=stx.methods.SLQ(1, num_steps=2), key=jax.random.key(0))
     single = stx.results(q)
     assert single.ok
     assert not np.isclose(single.value, np.log(3.0))
     for preconditioner in (
         None,
         stx.identity(2),
-        stx.identity_like(a),
-        stx.identity_like,
+        stx.structures.identity_like(a),
+        stx.structures.identity_like,
         "auto",
         a,
     ):
-        solve = stx.solve(a, np.ones(2), method=stx.CG(preconditioner=preconditioner))
+        solve = stx.solve(a, np.ones(2), method=stx.methods.CG(preconditioner=preconditioner))
         plan = stx.plan((solve, q))
         recurrences = [step.op for step in plan._program.body if step.op in KRYLOV_KERNELS]
         assert recurrences == ["cg_lanczos"]
@@ -201,8 +201,10 @@ def test_fixed_key_slq_is_independent_of_a_neighboring_solve_and_its_preconditio
 def test_a_failed_preconditioner_leaves_an_independent_slq_estimate_usable():
     a = stx.diag(jnp.array([2.0, 3.0]), stx.positive_definite)
     m = stx.dense(jnp.array([[-1.0, 0.0], [0.0, 1.0]]), stx.positive_definite)
-    q = stx.logdet(a, method=stx.SLQ(1, num_steps=2), key=jax.random.key(0))
-    failed, estimate = stx.results((stx.solve(a, jnp.ones(2), method=stx.CG(preconditioner=m)), q))
+    q = stx.logdet(a, method=stx.methods.SLQ(1, num_steps=2), key=jax.random.key(0))
+    failed, estimate = stx.results(
+        (stx.solve(a, jnp.ones(2), method=stx.methods.CG(preconditioner=m)), q)
+    )
     assert failed.status == stx.Status.VIOLATED
     assert estimate.ok
     np.testing.assert_array_equal(estimate.value, stx.compute(q))
@@ -210,7 +212,7 @@ def test_a_failed_preconditioner_leaves_an_independent_slq_estimate_usable():
 
 def test_joint_solves_hold_each_column_to_its_own_budget():
     a = stx.dense(np.diag([2.0, 3.0, 5.0]), stx.positive_definite)
-    cg = stx.CG(rtol=1e-13, max_iterations=1, preconditioner=None)
+    cg = stx.methods.CG(rtol=1e-13, max_iterations=1, preconditioner=None)
     solved, failed = np.array([1.0, 0, 0]), np.ones(3)
     queries = stx.solve(a, solved, method=cg), stx.solve(a, failed, method=cg)
     plan = stx.plan(queries, limits=NO_FORM)
@@ -223,10 +225,10 @@ def test_joint_solves_hold_each_column_to_its_own_budget():
 
 def test_probe_steps_can_outlast_a_failed_solve():
     a = stx.dense(np.diag([2.0, 3.0, 5.0]), stx.positive_definite)
-    cg = stx.CG(rtol=1e-13, max_iterations=1, preconditioner=None)
+    cg = stx.methods.CG(rtol=1e-13, max_iterations=1, preconditioner=None)
     queries = (
         stx.solve(a, np.ones((3, 2)), method=cg),
-        stx.logdet(a, method=stx.SLQ(4, num_steps=3), key=jax.random.key(0)),
+        stx.logdet(a, method=stx.methods.SLQ(4, num_steps=3), key=jax.random.key(0)),
     )
     plan = stx.plan(queries, limits=NO_FORM)
     assert "shared_krylov" in plan.explain()
@@ -251,12 +253,14 @@ def test_incompatible_queries_plan_independently(incompatible):
     preconditioner = None
     if incompatible == "preconditioner":
         preconditioner = stx.diag(np.ones(5), stx.positive_definite)
-    cg = stx.CG(rtol=1e-12, preconditioner=preconditioner)
+    cg = stx.methods.CG(rtol=1e-12, preconditioner=preconditioner)
     derivative_solver = cg
     queries = (
         stx.solve(a, np.arange(1.0, 6), method=cg),
         stx.logdet(
-            b, method=stx.SLQ(4, num_steps=5, inner_method=derivative_solver), key=jax.random.key(1)
+            b,
+            method=stx.methods.SLQ(4, num_steps=5, inner_method=derivative_solver),
+            key=jax.random.key(1),
         ),
     )
     plan = stx.plan(queries, limits=NO_FORM)
@@ -273,8 +277,8 @@ def test_incompatible_queries_plan_independently(incompatible):
 def test_joint_plan_jit_grad_and_jvp(quadratic, derivative_solver):
     key = jax.random.key(3)
     rhs = jnp.array([1.0, -1.5, 0.5, 0.1])
-    cg = stx.CG(rtol=1e-12, preconditioner=None)
-    slq = stx.SLQ(
+    cg = stx.methods.CG(rtol=1e-12, preconditioner=None)
+    slq = stx.methods.SLQ(
         4, num_steps=4, inner_method=cg if derivative_solver else None, derivative="logdet"
     )
 
@@ -321,8 +325,8 @@ def test_pivoted_cholesky_cg_and_lobpcg_with_no_matrix_formation(storage):
         rows, columns = matrix.nonzero()
         a = stx.sparse(matrix[rows, columns], rows, columns, matrix.shape, stx.positive_definite)
     preconditioner = PivotedCholesky(3)
-    cg = stx.CG(rtol=1e-11, max_iterations=60, preconditioner=preconditioner)
-    lobpcg = stx.LOBPCG(rtol=1e-8, max_iterations=80, preconditioner=preconditioner)
+    cg = stx.methods.CG(rtol=1e-11, max_iterations=60, preconditioner=preconditioner)
+    lobpcg = stx.methods.LOBPCG(rtol=1e-8, max_iterations=80, preconditioner=preconditioner)
     rhs = np.linspace(-1, 1, len(matrix))
     queries = (
         stx.solve(a, rhs, method=cg),
@@ -349,7 +353,7 @@ def test_pivoted_cholesky_cg_and_lobpcg_with_no_matrix_formation(storage):
 )
 def test_pivoted_cholesky_detects_violated_promises(matrix):
     a = stx.dense(matrix, stx.positive_definite)
-    cg = stx.CG(preconditioner=PivotedCholesky(1))
+    cg = stx.methods.CG(preconditioner=PivotedCholesky(1))
     query = stx.solve(a, np.ones(3), method=cg)
     plan = stx.plan(query, limits=NO_FORM)
     for rhs in (np.ones(3), np.zeros(3)):
@@ -363,11 +367,11 @@ def test_pivoted_cholesky_and_fixed_key_slq_on_torch_cpu():
     torch = pytest.importorskip("torch")
     entries = torch.tensor([2.0, 3.0, 5.0, 7.0], dtype=torch.float64)
     a = stx.dense(torch.diag(entries), stx.positive_definite)
-    cg = stx.CG(rtol=1e-12, preconditioner=PivotedCholesky(2))
+    cg = stx.methods.CG(rtol=1e-12, preconditioner=PivotedCholesky(2))
     rhs = torch.ones_like(entries)
     queries = (
         stx.solve(a, rhs, method=cg),
-        stx.logdet(a, method=stx.SLQ(4, num_steps=4, inner_method=cg), key=torch.tensor(4)),
+        stx.logdet(a, method=stx.methods.SLQ(4, num_steps=4, inner_method=cg), key=torch.tensor(4)),
     )
     plan = stx.plan(queries, limits=NO_FORM)
     assert "shared_krylov" in plan.explain()
@@ -401,10 +405,10 @@ def test_a_guard_on_an_action_direction_keeps_each_querys_status(quadrature, col
 
     rules = Rules((shared_krylov, conjugate_gradients, logdet_slq, guarded_action))
     a = stx.diag(jnp.ones(2), stx.positive_definite)
-    method = stx.CG(preconditioner=None)
+    method = stx.methods.CG(preconditioner=None)
     first = stx.solve(a, jnp.array([1.0, 0.0]), method=method)
     second = (
-        stx.logdet(a, method=stx.SLQ(1, num_steps=1), key=jax.random.key(3))
+        stx.logdet(a, method=stx.methods.SLQ(1, num_steps=1), key=jax.random.key(3))
         if quadrature
         else stx.solve(a, jnp.array([0.0, 1.0]), method=method)
     )
@@ -425,9 +429,9 @@ def test_shared_lanczos_reorthogonalizes_on_an_ill_conditioned_positive_matrix()
     basis, _ = np.linalg.qr(np.random.default_rng(7).normal(size=(n, n)))
     spectrum = np.geomspace(1.0, 1e7, n)
     a = stx.dense(jnp.asarray((basis * spectrum) @ basis.T), stx.positive_definite)
-    cg = stx.CG(preconditioner=stx.diag(jnp.arange(1.0, n + 1), stx.positive_definite))
+    cg = stx.methods.CG(preconditioner=stx.diag(jnp.arange(1.0, n + 1), stx.positive_definite))
     key = jax.random.key(1)
-    estimate = stx.logdet(a, method=stx.SLQ(4, num_steps=n), key=key)
+    estimate = stx.logdet(a, method=stx.methods.SLQ(4, num_steps=n), key=key)
     joint = stx.plan((stx.solve(a, jnp.ones(n), method=cg), estimate), limits=NO_FORM)
     assert "shared_krylov" in joint.explain()
     _, draw = joint.results((stx.solve(a, jnp.ones(n), method=cg), estimate))
@@ -448,8 +452,10 @@ def test_joint_preconditioned_solve_and_truncated_slq_have_the_independent_deriv
     matrix = jnp.asarray(matrix_with_spaced_eigenvalues(4))
     direction = jnp.diag(jnp.array([-0.2, 1.5, 1.0, 0.1]))
     rhs = jnp.array([1.0, 2.0, -0.5, 0.75])
-    cg = stx.CG(preconditioner=stx.diag(jnp.arange(1.0, 5.0), stx.positive_definite), rtol=1e-11)
-    slq = stx.SLQ(3, num_steps=2)
+    cg = stx.methods.CG(
+        preconditioner=stx.diag(jnp.arange(1.0, 5.0), stx.positive_definite), rtol=1e-11
+    )
+    slq = stx.methods.SLQ(3, num_steps=2)
     key = jax.random.key(2)
 
     def queries(t):
@@ -482,8 +488,8 @@ def test_a_shared_coefficient_guard_keeps_the_single_action_batch():
     def questions(entries):
         a = stx.diag(jnp.array(entries), stx.positive_definite)
         return (
-            stx.solve(a, jnp.ones(2), method=stx.CG(preconditioner=None)),
-            stx.logdet(a, method=stx.SLQ(1, num_steps=2), key=jax.random.key(3)),
+            stx.solve(a, jnp.ones(2), method=stx.methods.CG(preconditioner=None)),
+            stx.logdet(a, method=stx.methods.SLQ(1, num_steps=2), key=jax.random.key(3)),
         )
 
     qs = questions([1.0, 2.0])
@@ -522,8 +528,8 @@ def test_an_inadmissible_batch_leaves_unrelated_rule_choices_alone():
     )
     a = stx.diag(jnp.ones(2), stx.positive_definite)
     queries = (
-        stx.solve(a, jnp.array([1.0, 0.0]), method=stx.CG(preconditioner=None)),
-        stx.logdet(a, method=stx.SLQ(1, num_steps=1), key=jax.random.key(3)),
+        stx.solve(a, jnp.array([1.0, 0.0]), method=stx.methods.CG(preconditioner=None)),
+        stx.logdet(a, method=stx.methods.SLQ(1, num_steps=1), key=jax.random.key(3)),
         *(stx.trace(stx.diag(jnp.ones(i + 3))) for i in range(10)),
     )
     plan = stx.plan(queries, rules=rules, limits=stx.Limits(search_budget=300))
@@ -546,8 +552,8 @@ def test_a_scalar_specific_action_check_is_preserved(coefficient_only):
     rules = Rules((shared_krylov, conjugate_gradients, logdet_slq, guarded_vector))
     a = stx.diag(jnp.array([0.5, 1.0]), stx.positive_definite)
     qs = (
-        stx.solve(a, jnp.array([1.0, 0.0]), method=stx.CG(preconditioner=None)),
-        stx.logdet(a, method=stx.SLQ(1, num_steps=1), key=jax.random.key(3)),
+        stx.solve(a, jnp.array([1.0, 0.0]), method=stx.methods.CG(preconditioner=None)),
+        stx.logdet(a, method=stx.methods.SLQ(1, num_steps=1), key=jax.random.key(3)),
     )
     plan = stx.plan(qs, rules=rules)
     assert "shared_krylov" not in plan.explain()
@@ -571,8 +577,8 @@ def test_different_coefficient_checks_on_scalar_and_matrix_actions_do_not_share(
     rules = Rules((shared_krylov, conjugate_gradients, logdet_slq, vector_action, matrix_action))
     a = stx.diag(jnp.array([0.5, 1.0]), stx.positive_definite)
     qs = (
-        stx.solve(a, jnp.array([1.0, 0.0]), method=stx.CG(preconditioner=None)),
-        stx.logdet(a, method=stx.SLQ(1, num_steps=1), key=jax.random.key(3)),
+        stx.solve(a, jnp.array([1.0, 0.0]), method=stx.methods.CG(preconditioner=None)),
+        stx.logdet(a, method=stx.methods.SLQ(1, num_steps=1), key=jax.random.key(3)),
     )
     plan = stx.plan(qs, rules=rules)
     assert "shared_krylov" not in plan.explain()
@@ -594,8 +600,8 @@ def test_a_shared_choice_label_does_not_identify_independent_action_rules(one_pe
     rules = Rules((shared_krylov, conjugate_gradients, logdet_slq, chosen))
     a = stx.diag(jnp.array([0.5, 1.0]), stx.positive_definite)
     qs = (
-        stx.solve(a, jnp.array([1.0, 0.0]), method=stx.CG(preconditioner=None)),
-        stx.logdet(a, method=stx.SLQ(1, num_steps=1), key=jax.random.key(3)),
+        stx.solve(a, jnp.array([1.0, 0.0]), method=stx.methods.CG(preconditioner=None)),
+        stx.logdet(a, method=stx.methods.SLQ(1, num_steps=1), key=jax.random.key(3)),
     )
     plan = stx.plan(qs, rules=rules)
     assert ("shared_krylov" not in plan.explain()) == one_per_shape
@@ -618,8 +624,8 @@ def test_shared_actions_use_a_common_producer_even_when_an_incompatible_block_is
     rules = Rules((shared_krylov, conjugate_gradients, logdet_slq, block_only, checked_entries))
     a = stx.diag(jnp.array([0.5, 1.0]), stx.positive_definite)
     queries = (
-        stx.solve(a, jnp.ones(2), method=stx.CG(preconditioner=None)),
-        stx.logdet(a, method=stx.SLQ(1, num_steps=2), key=jax.random.key(3)),
+        stx.solve(a, jnp.ones(2), method=stx.methods.CG(preconditioner=None)),
+        stx.logdet(a, method=stx.methods.SLQ(1, num_steps=2), key=jax.random.key(3)),
     )
     plan = stx.plan(queries, rules=rules)
     assert shared_krylov in plan.rules_used and checked_entries in plan.rules_used
@@ -653,7 +659,7 @@ def test_a_nested_iteration_packs_only_column_independent_actions(coefficient_ch
         return tuple(image[0, :, i] for i in range(len(queries)))
 
     a = stx.diag(jnp.ones(2), stx.positive_definite)
-    method = stx.CG(rtol=1e-12, max_iterations=2, preconditioner=None)
+    method = stx.methods.CG(rtol=1e-12, max_iterations=2, preconditioner=None)
     queries = tuple(stx.solve(a, b, method=method) for b in jnp.eye(2))
     rules = Rules((checked_action, conjugate_gradients, mapped_solve))
     plan = stx.plan(queries, rules=rules)
@@ -670,8 +676,11 @@ def test_shifted_solves_share_the_krylov_space():
     )
     rhs = jnp.ones(4)
     shifts = (0.5, 2.0)
-    queries = stx.shifted_solves(
-        operator, rhs, shifts, method=stx.CG(preconditioner=None, max_iterations=4, rtol=1e-12)
+    queries = stx.linalg.shifted_solves(
+        operator,
+        rhs,
+        shifts,
+        method=stx.methods.CG(preconditioner=None, max_iterations=4, rtol=1e-12),
     )
     plan = stx.plan(queries, limits=stx.Limits(max_dense_entries=0))
     assert "shared_shifted_lanczos" in plan.explain()

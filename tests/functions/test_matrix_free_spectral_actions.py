@@ -11,21 +11,19 @@ import scipy.linalg
 from support.cases import representative_cases
 
 import structax as stx
-from structax import (
-    Arnoldi,
-    TaylorExp,
+from structax import eigenpairs
+from structax.linalg import (
     chebyshev_action,
     chebyshev_actions,
-    dct,
     det_polynomial,
-    eigenpairs,
     krylov_projection,
     phi_action,
-    reflective_tridiagonal,
     shifted_solves,
 )
+from structax.methods import Arnoldi, TaylorExp
+from structax.structures import dct, reflective_tridiagonal
 
-RULES = stx.default_rules
+RULES = stx.api.default_rules
 
 NO_FORM = stx.Limits(max_dense_entries=0)
 
@@ -39,9 +37,9 @@ def jax_cpu_device():
 def test_shifted_solves_share_actions_and_keep_independent_budgets():
     entries = jnp.arange(1.0, 9.0)
     b = jnp.ones(8)
-    cg = stx.CG(preconditioner=None, max_iterations=8, rtol=1e-12)
-    short = stx.CG(preconditioner=None, max_iterations=1, rtol=1e-12)
-    early = stx.CG(preconditioner=None, max_iterations=8, rtol=3e-3)
+    cg = stx.methods.CG(preconditioner=None, max_iterations=8, rtol=1e-12)
+    short = stx.methods.CG(preconditioner=None, max_iterations=1, rtol=1e-12)
+    early = stx.methods.CG(preconditioner=None, max_iterations=8, rtol=3e-3)
 
     def action(x, entries):
         return x * entries
@@ -64,8 +62,8 @@ def test_shifted_solves_share_actions_and_keep_independent_budgets():
 def test_shifted_incompatible_method_uses_independent_solve():
     a = stx.dense(np.diag([1.0, 2.0, 3.0]), stx.hermitian)
     b = np.ones(3)
-    cg = stx.CG(preconditioner=None, rtol=1e-12)
-    preconditioned = stx.CG(preconditioner=stx.identity(3), rtol=1e-12)
+    cg = stx.methods.CG(preconditioner=None, rtol=1e-12)
+    preconditioned = stx.methods.CG(preconditioner=stx.identity(3), rtol=1e-12)
     queries = shifted_solves(a, b, (0.5, 2.0), method=(cg, preconditioned))
     plan = stx.plan(queries, rules=RULES, limits=NO_FORM)
     assert "shared_shifted_lanczos" not in plan.explain()
@@ -79,7 +77,7 @@ def test_verified_projection_relation(hermitian):
     matrix = rng.normal(size=(8, 8)) + 1j * rng.normal(size=(8, 8))
     method = Arnoldi(subspace_dim=5)
     if hermitian:
-        method = stx.Lanczos(max_iterations=5)
+        method = stx.methods.Lanczos(max_iterations=5)
         matrix = matrix + matrix.conj().T
     a = stx.dense(matrix, *((stx.hermitian,) if hermitian else ()))
     query = krylov_projection(a, rng.normal(size=8), method=method)
@@ -95,7 +93,7 @@ def test_verified_projection_relation(hermitian):
 def test_projection_breakdown_has_zero_padding():
     a = stx.dense(np.diag([2.0, 3.0, 4.0]), stx.hermitian)
     q, h, r, active = stx.compute(
-        krylov_projection(a, np.array([0.0, 1.0, 0.0]), steps=3, method=stx.Lanczos()),
+        krylov_projection(a, np.array([0.0, 1.0, 0.0]), steps=3, method=stx.methods.Lanczos()),
         limits=NO_FORM,
         errors="raise",
     )
@@ -159,7 +157,9 @@ def test_generalized_lobpcg_uses_metric_actions():
     expected = jnp.geomspace(0.5, 8.0, n)
     a = stx.linear(lambda x, d: d * x, (n, n), m.dtype, stx.hermitian, inputs=(m * expected,))
     metric = stx.linear(lambda x, d: d * x, (n, n), m.dtype, stx.positive_definite, inputs=(m,))
-    query = eigenpairs(a, metric=metric, k=2, method=stx.LOBPCG(rtol=1e-8), key=jax.random.key(8))
+    query = eigenpairs(
+        a, metric=metric, k=2, method=stx.methods.LOBPCG(rtol=1e-8), key=jax.random.key(8)
+    )
     values, vectors = stx.compute(query, limits=NO_FORM, errors="raise")
     np.testing.assert_allclose(values, expected[::-1][:2], atol=1e-8)
     np.testing.assert_allclose(vectors.conj().T @ (m[:, None] * vectors), np.eye(2), atol=1e-12)
@@ -322,7 +322,7 @@ def test_det_poly_thin_repeated_spectrum_and_structured_direct_sums():
         structured(det_polynomial(gram, 7), limits=small).unwrap(), _minors(v @ v.T, 7)
     )
     entries = np.array([[2.0, 3.0], [5.0, 7.0]])
-    stack = stx.mapped_direct_sum(stx.diag, entries)
+    stack = stx.structures.mapped_direct_sum(stx.diag, entries)
     combined = stx.block_diag(gram, stack)
     dense = scipy.linalg.block_diag(v @ v.T, np.diag(entries.ravel()))
     np.testing.assert_allclose(

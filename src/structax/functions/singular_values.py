@@ -32,17 +32,18 @@ def singular_value_function(a: Operator, fn: MatrixFunction | Callable) -> Opera
 
     Args:
         a: Any operator, square or rectangular.
-        fn: The scalar map f, real on real arguments. Pass a `stx.matrix_function`
-            descriptor, a built-in matrix function such as `stx.sqrtm` or `stx.tanhm`,
-            `stx.fractional_matrix_power` with exponent
-            bound as ``partial(stx.fractional_matrix_power, p=2)``,
+        fn: The scalar map f, real on real arguments. Pass a `stx.linalg.matrix_function`
+            descriptor, a built-in matrix function such as `stx.linalg.sqrtm` or `stx.linalg.tanhm`,
+            `stx.linalg.fractional_matrix_power` with exponent
+            bound as ``partial(stx.linalg.fractional_matrix_power, p=2)``,
             or an elementwise callback written with Structax kernels.
 
     Returns:
         A lazy operator of the shape of `a`.
 
     Raises:
-        TypeError: If `fn` is not callable, or is `stx.fractional_matrix_power` without an exponent.
+        TypeError: If `fn` is noncallable or `stx.linalg.fractional_matrix_power`
+            without an exponent.
     """
     if fn in (sqrtm, expm, logm, kernels.sqrt, kernels.exp, kernels.log, np.sqrt, np.exp, np.log):
         fn = MatrixFunction(fn.__name__.removesuffix("m") + "m")

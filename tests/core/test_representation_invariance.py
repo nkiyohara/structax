@@ -51,7 +51,7 @@ def _representations(family, promised=False):
     if family == "diagonal of a matrix":
         # All three layouts store the square input, so their default formation budgets agree.
         return np.diag(np.diag(a)), (
-            stx.multiply(stx.identity(len(a)), wrap(a)),
+            stx.tensor_ops.multiply(stx.identity(len(a)), wrap(a)),
             stx.einsum("ii->i|i", wrap(a)),
             stx.einsum("ii->i|i", a),
         )
@@ -111,7 +111,9 @@ def _outcome(family, promised, query, variant):
             operator = stx.assume(operator, stx.positive_definite)
         rhs = np.arange(1.0, len(matrix) + 1)
         args = (rhs,) if query in {"apply", "solve"} else ()
-        question = getattr(stx, query)(operator, *args)
+        question = getattr(stx.linalg if query in stx.linalg.__all__ else stx, query)(
+            operator, *args
+        )
         try:
             result = stx.results(question)
         except stx.PlanningError as error:
@@ -193,7 +195,7 @@ def test_weighted_woodbury_and_batched_kronecker_sum():
     structured = first + second
     expected = sum(np.kron(x, y) for x, y in zip(a, b, strict=True))
     for op in (network, structured):
-        result = stx.results(stx.dense_entries(op))
+        result = stx.results(stx.linalg.dense_entries(op))
         assert result.ok
         np.testing.assert_allclose(result.value, expected, atol=1e-12)
 

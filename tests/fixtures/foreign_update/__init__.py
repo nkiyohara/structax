@@ -56,11 +56,11 @@ RULES = (expose_update,)
 
 
 def registry():
-    rules = stx.default_rules.extend(*RULES)
+    rules = stx.api.default_rules.extend(*RULES)
     return rules.with_kernels(k.Kernels.compose(rules.kernels, KERNELS))
 
 
 def library():
-    return stx.Library.compose(
-        stx.default_library, stx.Provider("foreign.update", 1, RULES, KERNELS, CODECS)
+    return stx.rules.Library.compose(
+        stx.api.default_library, stx.rules.Provider("foreign.update", 1, RULES, KERNELS, CODECS)
     )

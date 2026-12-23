@@ -29,7 +29,7 @@ from structax.serialization.plans import (
 
 
 def test_diagonal_properties_suggestions_and_display():
-    report = stx.suggest_structure(np.diag([2.0, 3.0, 5.0]))
+    report = stx.api.suggest_structure(np.diag([2.0, 3.0, 5.0]))
     assert report.shape == (3, 3) and report.dtype == np.dtype("float64")
     assert report.symmetric and report.hermitian and report.positive_definite
     assert report.diagonal and report.triangular == "lower"
@@ -44,20 +44,20 @@ def test_diagonal_properties_suggestions_and_display():
 
 def test_tridiagonal_toeplitz_and_banded_spd():
     matrix = toeplitz([3.0, -1.0, 0.0, 0.0, 0.0])
-    report = stx.suggest_structure(matrix)
+    report = stx.api.suggest_structure(matrix)
     assert report.toeplitz and not report.circulant
     assert report.positive_definite and report.triangular is None
     assert (report.lower_bandwidth, report.upper_bandwidth) == (1, 1)
     assert "stx.toeplitz(..., stx.positive_definite)" in report.suggestions
     assert "stx.banded(..., ..., stx.positive_definite)" in report.suggestions
     matrix[2, 2] = 4
-    banded = stx.suggest_structure(matrix)
+    banded = stx.api.suggest_structure(matrix)
     assert banded.positive_definite and not banded.toeplitz
 
 
 @pytest.mark.parametrize("column", [[1.0, 2.0, 3.0], [1j, 2.0, 3 - 1j]])
 def test_circulant_real_and_complex(column):
-    report = stx.suggest_structure(circulant(column))
+    report = stx.api.suggest_structure(circulant(column))
     assert report.circulant and report.toeplitz
     assert report.suggestions[0] == "stx.circulant(...)"
 
@@ -65,16 +65,16 @@ def test_circulant_real_and_complex(column):
 def test_triangular_sparse_and_general_dense():
     lower = np.tril(np.arange(1.0, 17.0).reshape(4, 4))
     for matrix, side in ((lower, "lower"), (lower.T, "upper")):
-        report = stx.suggest_structure(matrix)
+        report = stx.api.suggest_structure(matrix)
         assert report.triangular == side and report.positive_definite is None
         assert f"stx.triangular(..., lower={side == 'lower'})" in report.suggestions
     sparse = np.zeros((10, 10))
     sparse[2, 8], sparse[9, 1] = 2, -3
-    report = stx.suggest_structure(sparse)
+    report = stx.api.suggest_structure(sparse)
     assert report.density == 0.02
     assert any("stx.sparsity.static_sparse(" in snippet for snippet in report.suggestions)
     assert (report.lower_bandwidth, report.upper_bandwidth) == (8, 6)
-    general = stx.suggest_structure(np.array([[1.0, 2, 4], [3, 5, 7]]))
+    general = stx.api.suggest_structure(np.array([[1.0, 2, 4], [3, 5, 7]]))
     assert not general.symmetric and not general.hermitian and not general.unitary
     assert general.positive_definite is None and not general.toeplitz
     assert general.suggestions == ("stx.dense(...)",)
@@ -82,11 +82,11 @@ def test_triangular_sparse_and_general_dense():
 
 def test_unitary_and_complex_hermitian_indefinite():
     matrix = np.array([[1, 1j], [1j, 1]]) / np.sqrt(2)
-    report = stx.suggest_structure(matrix)
+    report = stx.api.suggest_structure(matrix)
     assert report.unitary and report.symmetric and not report.hermitian
     assert report.positive_definite is None
-    assert "stx.dense(..., stx.unitary)" in report.suggestions
-    report = stx.suggest_structure(np.array([[1, 2j], [-2j, -1]]))
+    assert "stx.dense(..., stx.properties.unitary)" in report.suggestions
+    report = stx.api.suggest_structure(np.array([[1, 2j], [-2j, -1]]))
     assert report.hermitian and not report.symmetric
     assert report.positive_definite is False
     assert "stx.dense(..., stx.hermitian)" in report.suggestions
@@ -94,41 +94,41 @@ def test_unitary_and_complex_hermitian_indefinite():
 
 def test_tolerance_scale_empty_and_large_matrices():
     matrix = np.array([[2.0, 1e-10], [0, 3.0]])
-    assert stx.suggest_structure(matrix).diagonal
-    assert not stx.suggest_structure(matrix, rtol=0).diagonal
-    assert stx.suggest_structure(matrix * 1e-100).diagonal
-    empty = stx.suggest_structure(np.zeros((0, 3)))
+    assert stx.api.suggest_structure(matrix).diagonal
+    assert not stx.api.suggest_structure(matrix, rtol=0).diagonal
+    assert stx.api.suggest_structure(matrix * 1e-100).diagonal
+    empty = stx.api.suggest_structure(np.zeros((0, 3)))
     assert empty.density == 0 and empty.positive_definite is None
-    assert stx.suggest_structure(np.eye(513)).positive_definite is None
+    assert stx.api.suggest_structure(np.eye(513)).positive_definite is None
 
 
 @pytest.mark.torch
 def test_jax_and_torch_arrays_are_concrete_and_not_modified():
     array = jnp.diag(jnp.array([2.0, 3.0]))
-    assert stx.suggest_structure(array).positive_definite
+    assert stx.api.suggest_structure(array).positive_definite
     torch = pytest.importorskip("torch")
     array = torch.tensor([[2.0, 1j], [-1j, 3.0]], requires_grad=True)
     before = array.detach().clone()
-    assert stx.suggest_structure(array.conj()).positive_definite
+    assert stx.api.suggest_structure(array.conj()).positive_definite
     torch.testing.assert_close(array, before)
 
 
 def test_invalid_inputs_and_tracers_fail_clearly():
     with pytest.raises(TypeError, match="concrete array"):
-        jax.jit(lambda x: stx.suggest_structure(x).density)(jnp.eye(2))
+        jax.jit(lambda x: stx.api.suggest_structure(x).density)(jnp.eye(2))
     for matrix in (np.ones(3), np.ones((2, 2, 2))):
         with pytest.raises(ValueError, match="two-dimensional"):
-            stx.suggest_structure(matrix)
+            stx.api.suggest_structure(matrix)
     with pytest.raises(TypeError, match="numeric"):
-        stx.suggest_structure(np.array([["x"]]))
+        stx.api.suggest_structure(np.array([["x"]]))
     with pytest.raises(ValueError, match="finite entries"):
-        stx.suggest_structure(np.array([[np.nan]]))
+        stx.api.suggest_structure(np.array([[np.nan]]))
     for tolerance in (-1, np.nan, np.inf, True):
         with pytest.raises(ValueError, match="rtol"):
-            stx.suggest_structure(np.eye(2), rtol=tolerance)
+            stx.api.suggest_structure(np.eye(2), rtol=tolerance)
 
 
-RULES = stx.default_rules
+RULES = stx.api.default_rules
 
 
 def test_diagnostics_defaults_and_static_origin():
@@ -233,7 +233,7 @@ def operator_case(name, array):
 def test_condition_queries(backend, kind):
     array = backend.array
     a, dense = operator_case(kind, array)
-    query = (cond(a, method=stx.HagerHigham()), rcond(a, method=stx.HagerHigham()))
+    query = (cond(a, method=stx.methods.HagerHigham()), rcond(a, method=stx.methods.HagerHigham()))
     plan = stx.plan(query, rules=RULES)
     result, reciprocal = plan.results(query)
     assert result.ok and reciprocal.ok
@@ -252,7 +252,7 @@ def test_condition_queries(backend, kind):
 def test_unitary_norm_distinction(backend):
     array = backend.array
     a, _ = operator_case("orthonormal", array)
-    one, two = stx.compute((cond(a, method=stx.HagerHigham()), cond(a, ord=2)), rules=RULES)
+    one, two = stx.compute((cond(a, method=stx.methods.HagerHigham()), cond(a, ord=2)), rules=RULES)
     assert to_host_array(one) == pytest.approx(2)
     assert to_host_array(two) == pytest.approx(1)
 
@@ -260,10 +260,10 @@ def test_unitary_norm_distinction(backend):
 def test_condition_saved_factors_and_jit():
     a = stx.dense(jnp.array([[4.0, 1.0], [0.2, 3.0]]))
     saved = stx.factor(a)
-    query = cond(saved, method=stx.HagerHigham())
+    query = cond(saved, method=stx.methods.HagerHigham())
     plan = stx.plan(query, rules=RULES)
     assert not any(ins.op in ("lu", "cholesky") for ins in plan._program.body)
-    result = jax.jit(lambda op: plan.results(cond(op, method=stx.HagerHigham())))(saved)
+    result = jax.jit(lambda op: plan.results(cond(op, method=stx.methods.HagerHigham())))(saved)
     assert result.ok
     assert float(result.value) == pytest.approx(np.linalg.cond(np.asarray(a.matrix), 1))
 
@@ -428,7 +428,7 @@ def test_plan_rejects_tampering_and_mismatches(tmp_path):
                 load_plan(path)
         save_plan(plan, path)
         with pytest.raises(ValueError, match="fingerprint"):
-            load_plan(path, rules=stx.default_rules.without("cond_diagonal"))
+            load_plan(path, rules=stx.api.default_rules.without("cond_diagonal"))
 
 
 def test_rule_fingerprint_ignores_runtime_constant_references():
@@ -439,7 +439,7 @@ def test_rule_fingerprint_ignores_runtime_constant_references():
     def body():
         return ("a retained code constant", 3.141592653589793)
 
-    rule = replace(next(iter(stx.default_rules)), body=body)
+    rule = replace(next(iter(stx.api.default_rules)), body=body)
     before = _rules_fingerprint((rule,))
     retained = body()
     assert _rules_fingerprint((rule,)) == before
@@ -520,7 +520,7 @@ def test_condition_complex_scale_and_determinism(backend):
     results = []
     for scale in (1.0, -2.0, 3j):
         operator = stx.dense(array(matrix * scale))
-        query = cond(operator, method=stx.HagerHigham())
+        query = cond(operator, method=stx.methods.HagerHigham())
         plan = stx.plan(query, rules=RULES)
         first, second = plan.results(query), plan.results(query)
         assert first.ok
@@ -533,7 +533,7 @@ def test_lowrank_condition_respects_formation_limit():
     with use_backend("numpy"):
         operator, matrix = operator_case("lowrank", np.asarray)
         result = stx.results(
-            cond(operator, method=stx.HagerHigham()),
+            cond(operator, method=stx.methods.HagerHigham()),
             rules=RULES,
             limits=stx.Limits(max_dense_entries=1),
         )
@@ -544,7 +544,7 @@ def test_lowrank_condition_respects_formation_limit():
 def test_general_singular_condition_retains_solve_failure():
     with use_backend("numpy"):
         operator = stx.dense(np.array([[1.0, 1.0], [1.0, 1.0]]))
-        result = stx.results(rcond(operator, method=stx.HagerHigham()), rules=RULES)
+        result = stx.results(rcond(operator, method=stx.methods.HagerHigham()), rules=RULES)
         assert result.status == Status.UNRESOLVED
         assert np.isnan(result.value)
 

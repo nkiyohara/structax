@@ -22,7 +22,7 @@ from structax.kernels.banded_spectral import (
     secular_eigh,
 )
 
-RULES = stx.default_rules
+RULES = stx.api.default_rules
 
 PARALLEL = stx.api.HardwareProfile(
     "parallel", flops_per_second=1e15, bytes_per_second=1e15, depth_seconds=1
@@ -260,7 +260,9 @@ def test_selected_entries_and_inverse_block_derivatives():
         bands = tuple(map(jnp.asarray, triangle(3, 2, complex=False)))
         dense = dense_blocks(tuple(map(np.asarray, bands)), (-1, 0, 1), (3, 3))
         op = block_tridiagonal(bands[1], bands[0], bands[2], stx.positive_definite)
-        entries, _ = result(stx.dense_entries(stx.inv(op)[0:2, 2:4]), target=PARALLEL, form=4)
+        entries, _ = result(
+            stx.linalg.dense_entries(stx.inv(op)[0:2, 2:4]), target=PARALLEL, form=4
+        )
         np.testing.assert_allclose(
             to_host_array(entries), np.linalg.inv(dense)[:2, 2:4], atol=1e-13
         )

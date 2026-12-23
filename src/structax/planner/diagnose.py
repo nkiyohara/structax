@@ -168,8 +168,12 @@ def _at_paths(missing, paths, graph):
 
 
 def _describe(declarations, display):
+    def public_name(prop):
+        namespace = "stx.properties" if prop.name in properties.__all__ else "stx"
+        return f"{namespace}.{prop.name}"
+
     return " and ".join(
-        f"stx.assume({display[path]}, {', '.join('stx.' + p.name for p in props)})"
+        f"stx.assume({display[path]}, {', '.join(public_name(p) for p in props)})"
         for path, props in declarations
     )
 
@@ -227,7 +231,7 @@ class _RequiredMethod:
 
     def describe(self):
         args = ", ".join(f"{name}=..." for name in self.parameters)
-        return f"stx.{self.kind.__name__}({args})"
+        return f"stx.{self.kind._public_namespace}.{self.kind.__name__}({args})"
 
 
 def method_probes(rules, *query_kinds):
@@ -321,7 +325,7 @@ def _auto_option(graph, query, call):
         and report.solve_source(graph, query) is not None
         and _trial_query(graph, query, method=Auto())
     ):
-        return call.remedy("stx.Auto()")
+        return call.remedy("stx.methods.Auto()")
     return None
 
 
@@ -442,7 +446,7 @@ def _remedies(graph, index, paths, operators, questions, display):
             isinstance(query, Apply)
             and try_plan(graph.limits, method=CG(), positive_weights=True) is None
         ):
-            yield f"{guidance} and use method=stx.CG()", ()
+            yield f"{guidance} and use method=stx.methods.CG()", ()
     yield from dense
 
     providers = {

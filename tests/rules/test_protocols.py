@@ -12,7 +12,8 @@ import pytest
 from support.cases import representative_cases
 
 import structax as stx
-from structax import default_rules, kernels
+from structax import kernels
+from structax.api import default_rules
 from structax.backends import canonical_dtype, register_kinds, use_backend
 from structax.generic import protocols
 from structax.ir import guard, require
@@ -25,7 +26,7 @@ from structax.operators.capabilities import (
 from structax.queries import Apply
 from structax.rules import forms, reduction
 
-RULES = stx.default_rules
+RULES = stx.api.default_rules
 
 
 def test_sum_coalesces_nonadjacent_terms_and_cancellation(backend):
@@ -167,10 +168,10 @@ def test_entries_match_independent_dense(backend, kind, orientation):
         matrix = np.block([[matrix, np.zeros((3, 3))], [np.zeros((3, 3)), np.diag(diagonal)]])
     elif kind == "stack":
         matrices = np.stack([matrix, matrix * 2])
-        a = stx.mapped_direct_sum(stx.dense, backend.array(matrices))
+        a = stx.structures.mapped_direct_sum(stx.dense, backend.array(matrices))
         matrix = np.block([[matrix, np.zeros((3, 3))], [np.zeros((3, 3)), matrix * 2]])
     elif kind == "multiply":
-        a, matrix = stx.multiply(a, a), matrix * matrix
+        a, matrix = stx.tensor_ops.multiply(a, a), matrix * matrix
     elif kind == "linear":
         from structax import kernels as k
 
@@ -295,7 +296,10 @@ def test_inertia_structural(backend, kind):
     elif kind == "blocks":
         a, expected = stx.block_diag(a, stx.identity(2)), [3, 1, 1]
     elif kind == "stack":
-        a, expected = stx.mapped_direct_sum(stx.diag, backend.array(np.stack([d, -d]))), [2, 2, 2]
+        a, expected = (
+            stx.structures.mapped_direct_sum(stx.diag, backend.array(np.stack([d, -d]))),
+            [2, 2, 2],
+        )
     elif kind == "positive":
         a, expected = (
             stx.diag(backend.array(np.array([2.0, 3.0])), stx.positive_definite) + stx.identity(2),
@@ -599,11 +603,11 @@ def test_default_rules_import_in_fresh_process(first):
     script = f"""
 import importlib
 importlib.import_module({first!r})
-from structax import default_rules
+from structax.api import default_rules
 from structax.generic.catalog import core_rules
 import structax as stx
 from structax.api import default_rules as api_rules
-assert default_rules is stx.default_rules is api_rules
+assert default_rules is stx.api.default_rules is api_rules
 from structax import ir
 for name in ("ask", "require", "guard", "measure", "norm_witness", "verify_promise"):
     assert getattr(stx.rules, name) is getattr(ir, name)

@@ -34,7 +34,7 @@ def test_records_calls_plans_costs_and_promises(float32_array):
     solve_plan = stx.plan(stx.solve(operator, rhs))
     logdet_plan = stx.plan(stx.logdet(operator))
 
-    with stx.record_plans() as report:
+    with stx.api.record_plans() as report:
         solve_site, solution = solve_at(operator, rhs)
         logdet_site, logdet = logdet_at(operator)
         solve_at(operator, rhs)
@@ -62,7 +62,7 @@ def test_repeated_factorizations_use_array_identity_and_form_structure(float32_a
     operator = stx.dense(matrix, stx.positive_definite)
     rhs = float32_array([2, 1])
 
-    with stx.record_plans() as separate:
+    with stx.api.record_plans() as separate:
         solve_site, _ = solve_at(operator, rhs)
         logdet_site, _ = logdet_at(stx.dense(matrix, stx.positive_definite))
     (duplicate,) = separate.duplicate_factorizations
@@ -72,35 +72,35 @@ def test_repeated_factorizations_use_array_identity_and_form_structure(float32_a
     assert "stx.compute((q1, q2))" in duplicate.remedy
     assert "F = stx.factor(K" in duplicate.remedy
 
-    with stx.record_plans() as combined:
+    with stx.api.record_plans() as combined:
         stx.compute((stx.solve(operator, rhs), stx.logdet(operator)))
     assert len(combined.calls) == 1
     assert not combined.duplicate_factorizations
 
-    with stx.record_plans() as reused:
+    with stx.api.record_plans() as reused:
         form = stx.factor(operator, for_queries=(stx.solve, stx.logdet))
         solve_at(form, rhs)
         logdet_at(form)
     assert len(reused.calls) == 3
     assert not reused.duplicate_factorizations
 
-    with stx.record_plans() as factor_and_compute:
+    with stx.api.record_plans() as factor_and_compute:
         stx.factor(operator, for_queries=(stx.solve, stx.logdet))
         solve_at(operator, rhs)
     assert len(factor_and_compute.calls) == 2
     assert len(factor_and_compute.duplicate_factorizations) == 1
 
-    with stx.record_plans() as different:
+    with stx.api.record_plans() as different:
         solve_at(operator, rhs)
         logdet_at(stx.dense(float32_array([[4, 1], [1, 2]]), stx.positive_definite))
     assert not different.duplicate_factorizations
 
-    with stx.record_plans() as different_form:
+    with stx.api.record_plans() as different_form:
         solve_at(stx.dense(matrix), rhs)
         logdet_at(operator)
     assert not different_form.duplicate_factorizations
 
-    with stx.record_plans() as different_slots:
+    with stx.api.record_plans() as different_slots:
         stx.compute((stx.trace(stx.diag(float32_array([2, 3]))), stx.solve(operator, rhs)))
         logdet_at(operator)
     assert len(different_slots.duplicate_factorizations) == 1
@@ -110,7 +110,7 @@ def test_uses_the_identity_of_numpy_scalar_inputs():
     matrix = stx.dense(np.array([[4, 1], [1, 2]], dtype=np.float32))
     weight = np.float32(2)
     query = stx.logdet(stx.assume(matrix * weight, stx.positive_definite))
-    with stx.record_plans() as report:
+    with stx.api.record_plans() as report:
         stx.compute(query, limits=stx.Limits(max_dense_entries=4))
         stx.compute(query, limits=stx.Limits(max_dense_entries=4))
     assert len(report.duplicate_factorizations) == 1
@@ -121,7 +121,7 @@ def test_detects_matrix_formation_and_preserves_limits(float32_array):
     operator = stx.assume(matrix + stx.diag(float32_array([1, 1])), stx.positive_definite)
     query = stx.logdet(operator)
 
-    with stx.record_plans() as report:
+    with stx.api.record_plans() as report:
         answer = stx.results(query, limits=stx.Limits(max_dense_entries=4))
         with pytest.raises(stx.PlanningError):
             stx.compute(query, limits=stx.Limits(max_dense_entries=0))
@@ -134,10 +134,10 @@ def test_detects_matrix_formation_and_preserves_limits(float32_array):
 def test_nested_reports_restore_the_outer_scope_on_exception(float32_array):
     operator = stx.diag(float32_array([2, 3]))
     query = stx.trace(operator)
-    with stx.record_plans() as outer:
+    with stx.api.record_plans() as outer:
         stx.compute(query)
         with pytest.raises(RuntimeError, match="leave the inner block"):
-            with stx.record_plans() as inner:
+            with stx.api.record_plans() as inner:
                 stx.compute(query)
                 raise RuntimeError("leave the inner block")
         stx.compute(query)
@@ -154,7 +154,7 @@ def test_preserves_plan_identity_and_results(float32_array):
     planned = stx.plan(query)
     expected = stx.results(query)
 
-    with stx.record_plans() as report:
+    with stx.api.record_plans() as report:
         assert stx.plan(query) is planned
         actual = stx.results(query)
         direct = planned.results(query)
@@ -184,9 +184,9 @@ def test_captures_first_jit_trace_and_preserves_cache():
     matrix = jnp.array([[4, 1], [1, 2]], dtype=jnp.float32)
     rhs = jnp.array([2, 1], dtype=jnp.float32)
     with jax.checking_leaks():
-        with stx.record_plans() as first:
+        with stx.api.record_plans() as first:
             actual = evaluate(matrix, rhs)
-        with stx.record_plans() as warm:
+        with stx.api.record_plans() as warm:
             repeated = evaluate(matrix, rhs)
 
     ((solve_site, logdet_site),) = traces

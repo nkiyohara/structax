@@ -156,7 +156,9 @@ def test_ic0_nonpositive_pivot_is_unresolved(backend):
     array = backend.array
     a = stx.banded((array(np.array([1.0, -1.0, 2.0])),), (0,))
     query = stx.solve(
-        a, array(np.ones(3)), method=stx.GMRES(preconditioner=pc.incomplete_cholesky_preconditioner)
+        a,
+        array(np.ones(3)),
+        method=stx.methods.GMRES(preconditioner=pc.incomplete_cholesky_preconditioner),
     )
     result = stx.results(query, limits=stx.Limits(max_dense_entries=0))
     assert int(result.status) == stx.Status.UNRESOLVED
@@ -183,7 +185,9 @@ def test_gmres_lowrank_preconditioner_resolution(backend, factory):
     query = stx.solve(
         a,
         array(np.ones(10)),
-        method=stx.GMRES(preconditioner=preconditioner, rtol=1e-9, max_iterations=30, restart=10),
+        method=stx.methods.GMRES(
+            preconditioner=preconditioner, rtol=1e-9, max_iterations=30, restart=10
+        ),
     )
     result = stx.results(query, limits=stx.Limits(max_dense_entries=0))
     assert result.ok
@@ -262,7 +266,7 @@ def test_cost_aware_selection_and_term_order(backend, model, expected):
     a = stx.toeplitz(value, stx.positive_definite)
     rhs = backend.array(np.ones(8))
     limits = stx.Limits(max_dense_entries=0, cost_model=model)
-    query = stx.solve(a, rhs, method=stx.CG(max_iterations=20))
+    query = stx.solve(a, rhs, method=stx.methods.CG(max_iterations=20))
     plan = stx.plan(query, limits=limits)
 
     assert f"({expected})" in plan.explain()
@@ -277,10 +281,10 @@ def test_cost_aware_selection_and_term_order(backend, model, expected):
     terms = (stx.diag(value, stx.positive_definite), a, stx.identity(8))
     for order in permutations(terms):
         op = sum(order[1:], order[0])
-        query = stx.solve(op, rhs, method=stx.CG(max_iterations=20, rtol=1e-11))
+        query = stx.solve(op, rhs, method=stx.methods.CG(max_iterations=20, rtol=1e-11))
         # The order of the terms leaves the choice alone, also once a circulant built from
         # the mean of the diagonal is offered. Cheap Fourier transforms make it the cheapest.
-        proposals = stx.default_rules.without("jacobi")
+        proposals = stx.api.default_rules.without("jacobi")
         plan = stx.plan(query, limits=limits, rules=proposals.without("averaged_diagonal"))
         assert "(leading_terms)" in plan.explain()
         assert _selected_factory(plan) == "leading_terms"
@@ -304,13 +308,17 @@ def test_shared_probes_preserve_estimates_and_save_actions(backend, exchangeable
     data = rng.normal(size=(12, 12))
     data = data @ data.T + np.eye(12)
     a = matrix_free(array(data), positive=True)
-    methods = (stx.XTrace(8), stx.XDiag(8)) if exchangeable else (stx.Hutchinson(8),) * 2
+    methods = (
+        (stx.methods.XTrace(8), stx.methods.XDiag(8))
+        if exchangeable
+        else (stx.methods.Hutchinson(8),) * 2
+    )
     seed = key(8)
     queries = (
         stx.trace(a, method=methods[0], key=seed),
         stx.diagonal(a, method=methods[1], key=seed),
     )
-    rules = stx.default_rules
+    rules = stx.api.default_rules
     plan = stx.plan(queries, rules=rules, limits=stx.Limits(max_dense_entries=0))
     answers = plan.results(queries)
     separate = [stx.plan(q, limits=stx.Limits(max_dense_entries=0)) for q in queries]
@@ -331,10 +339,10 @@ def test_shared_probes_preserve_estimates_and_save_actions(backend, exchangeable
 def test_slq_variants_share_krylov(backend):
     array, key = backend.array, backend.key
     a = matrix_free(array(np.diag(np.arange(1.0, 10.0))), positive=True)
-    method = stx.SLQ(4, num_steps=5)
+    method = stx.methods.SLQ(4, num_steps=5)
     seed = key(10)
     queries = (stx.logdet(a, method=method, key=seed), stx.slogdet(a, method=method, key=seed))
-    plan = stx.plan(queries, rules=stx.default_rules, limits=stx.Limits(max_dense_entries=0))
+    plan = stx.plan(queries, rules=stx.api.default_rules, limits=stx.Limits(max_dense_entries=0))
     answers = plan(queries)
     np.testing.assert_allclose(to_host_array(answers[0]), to_host_array(answers[1][1]))
     assert flops(plan) < sum(
@@ -354,7 +362,7 @@ def test_slq_logdet_jax_derivative_matches_fixed_key_difference(mode):
         def loss(t):
             a = stx.dense(fixed + t * direction, stx.positive_definite)
             return stx.compute(
-                stx.logdet(a, method=stx.SLQ(5, num_steps=4), key=seed),
+                stx.logdet(a, method=stx.methods.SLQ(5, num_steps=4), key=seed),
                 limits=stx.Limits(max_dense_entries=0),
             )
 
@@ -373,7 +381,7 @@ def test_slq_logdet_torch_derivative_matches_fixed_key_difference():
     def loss(t):
         a = stx.dense(fixed + t * direction, stx.positive_definite)
         return stx.compute(
-            stx.logdet(a, method=stx.SLQ(5, num_steps=4), key=torch.tensor(3)),
+            stx.logdet(a, method=stx.methods.SLQ(5, num_steps=4), key=torch.tensor(3)),
             limits=stx.Limits(max_dense_entries=0),
         )
 
@@ -389,12 +397,12 @@ def test_slq_logdet_torch_derivative_matches_fixed_key_difference():
 def test_trace_log_and_logdet_share_projection(backend):
     array, key = backend.array, backend.key
     a = matrix_free(array(np.diag(np.linspace(1.0, 4.0, 11))), positive=True)
-    settings, seed = stx.SLQ(5, num_steps=4), key(17)
+    settings, seed = stx.methods.SLQ(5, num_steps=4), key(17)
     queries = (
-        stx.trace(stx.logm(a), method=settings, key=seed),
+        stx.trace(stx.linalg.logm(a), method=settings, key=seed),
         stx.logdet(a, method=settings, key=seed),
     )
-    rules = stx.default_rules
+    rules = stx.api.default_rules
     plan = stx.plan(queries, rules=rules, limits=stx.Limits(max_dense_entries=0))
     trace, determinant = plan(queries)
     np.testing.assert_allclose(to_host_array(trace), to_host_array(determinant))
@@ -445,13 +453,17 @@ def test_ic0_dynamic_sparse_and_nonzero_incomplete_residual(backend):
 
 
 def test_trace_log_slq_jax_derivative():
-    rules = stx.default_rules
+    rules = stx.api.default_rules
     with jax.enable_x64():
 
         def loss(t):
             a = stx.dense(jnp.diag(jnp.arange(1.0, 7.0)) + t * jnp.eye(6), stx.positive_definite)
             return stx.compute(
-                stx.trace(stx.logm(a), method=stx.SLQ(4, num_steps=3), key=jax.random.key(4)),
+                stx.trace(
+                    stx.linalg.logm(a),
+                    method=stx.methods.SLQ(4, num_steps=3),
+                    key=jax.random.key(4),
+                ),
                 rules=rules,
             )
 
@@ -486,10 +498,10 @@ def test_probe_fusion_does_not_merge_different_keys_or_counts(backend):
     array, key = backend.array, backend.key
     a = matrix_free(array(np.diag(np.arange(1.0, 10.0))), positive=True)
     queries = (
-        stx.trace(a, method=stx.Hutchinson(4), key=key(1)),
-        stx.diagonal(a, method=stx.Hutchinson(5), key=key(2)),
+        stx.trace(a, method=stx.methods.Hutchinson(4), key=key(1)),
+        stx.diagonal(a, method=stx.methods.Hutchinson(5), key=key(2)),
     )
-    rules = stx.default_rules
+    rules = stx.api.default_rules
     plan = stx.plan(queries, rules=rules, limits=stx.Limits(max_dense_entries=0))
     assert "shared_probes" not in plan.explain()
     for q, result in zip(queries, plan(queries), strict=True):
@@ -519,20 +531,20 @@ def test_cost_ranks_all_prefix_candidates_and_forwards_target():
         prices.append(price)
     assert prices[0] > prices[1]
     plan = stx.plan(
-        stx.solve(a, rhs, method=stx.CG(max_iterations=20)),
+        stx.solve(a, rhs, method=stx.methods.CG(max_iterations=20)),
         limits=limits,
-        rules=stx.default_rules.without("jacobi"),
+        rules=stx.api.default_rules.without("jacobi"),
     )
     assert f"preconditioner: {type(candidates[1]).__name__} (leading_terms)" in plan.explain()
 
 
 def test_joint_slq_logdet_derivatives_match_separate():
-    rules = stx.default_rules
+    rules = stx.api.default_rules
     with jax.enable_x64():
 
         def loss(t, joint):
             a = stx.dense(jnp.diag(jnp.arange(1.0, 8.0)) + t * jnp.eye(7), stx.positive_definite)
-            seed, method = jax.random.key(4), stx.SLQ(4, num_steps=4)
+            seed, method = jax.random.key(4), stx.methods.SLQ(4, num_steps=4)
             queries = (
                 stx.logdet(a, method=method, key=seed),
                 stx.slogdet(a, method=method, key=seed),
@@ -563,10 +575,10 @@ def test_shared_hutchinson_reduces_actual_numpy_actions():
         a = stx.linear(action, data.shape, data.dtype, inputs=(data,))
         seed = np.asarray(3, dtype=np.int64)
         queries = (
-            stx.trace(a, method=stx.Hutchinson(6), key=seed),
-            stx.diagonal(a, method=stx.Hutchinson(6), key=seed),
+            stx.trace(a, method=stx.methods.Hutchinson(6), key=seed),
+            stx.diagonal(a, method=stx.methods.Hutchinson(6), key=seed),
         )
-        joint = stx.plan(queries, rules=stx.default_rules)
+        joint = stx.plan(queries, rules=stx.api.default_rules)
         separate = tuple(stx.plan(q) for q in queries)
         calls.clear()
         joint(queries)
@@ -580,7 +592,7 @@ def test_shared_hutchinson_reduces_actual_numpy_actions():
 @pytest.mark.slow
 @pytest.mark.parametrize("exchangeable", [False, True])
 def test_joint_probe_gradients_match_separate(exchangeable):
-    rules = stx.default_rules
+    rules = stx.api.default_rules
     with jax.enable_x64():
         fixed = jnp.asarray(np.random.default_rng(6).normal(size=(9, 9)))
         fixed = fixed @ fixed.T + jnp.eye(9)
@@ -588,7 +600,11 @@ def test_joint_probe_gradients_match_separate(exchangeable):
         def loss(t, joint):
             a = stx.dense(fixed + t * jnp.eye(9), stx.positive_definite)
             seed = jax.random.key(2)
-            methods = (stx.XTrace(6), stx.XDiag(6)) if exchangeable else (stx.Hutchinson(6),) * 2
+            methods = (
+                (stx.methods.XTrace(6), stx.methods.XDiag(6))
+                if exchangeable
+                else (stx.methods.Hutchinson(6),) * 2
+            )
             queries = (
                 stx.trace(a, method=methods[0], key=seed),
                 stx.diagonal(a, method=methods[1], key=seed),
@@ -627,7 +643,7 @@ def test_cost_ranked_auto_plan_obeys_target_and_limits(backend):
     target = stx.api.HardwareProfile("cpu-model", flops_per_second=1e9, bytes_per_second=1e10)
     limits = stx.Limits(max_dense_entries=0, cost_model=target)
     a = stx.toeplitz(array(np.exp(-np.arange(9.0))), stx.positive_definite)
-    query = stx.solve(a, array(np.ones(9)), method=stx.CG(rtol=1e-9, max_iterations=20))
+    query = stx.solve(a, array(np.ones(9)), method=stx.methods.CG(rtol=1e-9, max_iterations=20))
     plan = stx.plan(query, limits=limits)
     assert "preconditioner: Diagonal (jacobi)" in plan.explain()
     assert plan.results(query).ok

@@ -271,7 +271,7 @@ def sqrtm(a: Operator) -> Operator:
 
     Examples:
         >>> A = stx.dense(np.array([[5.0, 4.0], [4.0, 5.0]]), stx.positive_definite)
-        >>> print(np.round(stx.to_dense(stx.sqrtm(A)), 4))
+        >>> print(np.round(stx.to_dense(stx.linalg.sqrtm(A)), 4))
         [[2. 1.]
          [1. 2.]]
     """

@@ -443,7 +443,7 @@ def structured_sample(seed):
         if family == 4:
             source, matrix = f"stx.pinv({stored}, rank={rank})", inverse
         else:
-            source = f"stx.null_space({stored}, rank={rank})"
+            source = f"stx.linalg.null_space({stored}, rank={rank})"
             matrix = np.eye(n) - inverse @ entries
 
     if variant % 3 == 1:
@@ -507,7 +507,7 @@ def corrupted_sample(seed: int) -> tuple[Sample, str]:
 
             def damped_cg(r):
                 gram = stx.assume(r.H @ r + 0.5 * stx.identity(n), stx.positive_definite)
-                return stx.solve(gram, rhs, method=stx.CG())
+                return stx.solve(gram, rhs, method=stx.methods.CG())
 
             queries["damped Gram solve"] = (
                 damped_cg,

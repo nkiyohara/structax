@@ -172,7 +172,7 @@ def spectral_projector(
         rank: Keyword-only. The number of selected eigenvalues.
         which: The end of the spectrum that `rank` counts from, ``"largest"`` or
             ``"smallest"``.
-        method: `stx.LOBPCG` or `stx.Arnoldi` for a matrix-free projector with a
+        method: `stx.methods.LOBPCG` or `stx.methods.Arnoldi` for a matrix-free projector with a
             `rank`. By default P is exact up to rounding.
         start: With a method, an ``(n, m)`` array with m > k whose columns span the
             starting subspace.
@@ -188,13 +188,13 @@ def spectral_projector(
 
     Examples:
         >>> A = stx.dense(np.array([[2.0, 1.0], [1.0, 2.0]]), stx.hermitian)
-        >>> P = stx.spectral_projector(A, interval=(2.0, 4.0))
+        >>> P = stx.linalg.spectral_projector(A, interval=(2.0, 4.0))
         >>> x = np.array([1.0, 0.0])
         >>> image, rank = stx.compute((P @ x, stx.trace(P)))
         >>> print(np.round(image, 4), np.round(rank, 4))
         [0.5 0.5] 1.0
-        >>> Q = stx.spectral_projector(
-        ...     A, rank=1, method=stx.LOBPCG(), start=np.eye(2), separation=2.0
+        >>> Q = stx.linalg.spectral_projector(
+        ...     A, rank=1, method=stx.methods.LOBPCG(), start=np.eye(2), separation=2.0
         ... )
         >>> print(np.round(stx.compute(Q @ x), 4))
         [0.5 0.5]
@@ -206,7 +206,7 @@ def spectral_projector(
     if (interval is None) == (rank is None):
         raise ValueError("give exactly one of interval and rank")
     if method is None and (start is not None or separation is not None):
-        raise ValueError("start and separation apply to a method, such as stx.LOBPCG()")
+        raise ValueError("start and separation apply to a method, such as stx.methods.LOBPCG()")
     if interval is not None:
         if which != "largest":
             raise ValueError("which applies to rank, not to interval")
@@ -221,7 +221,9 @@ def spectral_projector(
 
 def _iterative_projector(a, rank, which, method, start, separation):
     if not isinstance(method, (LOBPCG, Arnoldi)):
-        raise ValueError("an iterative projector needs stx.LOBPCG() or stx.Arnoldi()")
+        raise ValueError(
+            "an iterative projector needs stx.methods.LOBPCG() or stx.methods.Arnoldi()"
+        )
     if start is None or separation is None:
         raise ValueError("an iterative projector needs start= and separation=")
     n = int(a.shape[0])

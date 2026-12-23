@@ -51,7 +51,7 @@ def redundant(a: Inverse, vector):
 
 def _rules(*bodies):
     # All alternatives cite exactly the same theorem.
-    return stx.default_rules.without(solve_diagonal.name).extend(
+    return stx.api.default_rules.without(solve_diagonal.name).extend(
         *(replace(solve_diagonal, name=body.__name__, body=body) for body in bodies)
     )
 
@@ -361,7 +361,9 @@ def test_verified_planning_example(lean_library, monkeypatch):
 
 def test_joint_never_silently_drops_the_derivative_requirement(system):
     d, b, query = system
-    rules = stx.default_rules.without(*(r.name for r in stx.default_rules.of_kind("derivative")))
+    rules = stx.api.default_rules.without(
+        *(r.name for r in stx.api.default_rules.of_kind("derivative"))
+    )
     ordinary = stx.plan(query, rules=rules)
     np.testing.assert_array_equal(ordinary(query), b / d[:, None])
     with pytest.raises(lean.VerificationError) as error:

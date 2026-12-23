@@ -194,7 +194,9 @@ def test_condition_retained_root(backend, family, rows, wide):
     for check in (False, True):
         raw = Gaussian.from_covariance(op, limits=limits, verify_residuals=check)
         for_queries = (
-            (lambda a: stx.sqrt_factor(a, method=stx.QRCholesky()),) if family == "qr" else None
+            (lambda a: stx.linalg.sqrt_factor(a, method=stx.methods.QRCholesky()),)
+            if family == "qr"
+            else None
         )
         prior = raw.factor(for_queries=for_queries)
         assert prior.operator.dtype == np.dtype("float32")
@@ -213,7 +215,9 @@ def test_condition_retained_root(backend, family, rows, wide):
         assert_answer(post.variance.results(), np.diag(posterior))
         assert_answer(post.sample.results(1))
         assert_answer(post.log_prob.results(array(np.zeros((4, 2), dtype=np.float32))))
-        assert_answer(stx.results(stx.dense_entries(post._covariance), limits=limits), posterior)
+        assert_answer(
+            stx.results(stx.linalg.dense_entries(post._covariance), limits=limits), posterior
+        )
         unfactored = raw.condition(
             stx.dense(array(H.astype(np.float32))),
             array(y),
@@ -444,7 +448,7 @@ def test_weak_weight_compositions(backend, kind, dtype):
     scaled = stx.positive_scalar(0.2) * base
     matrix = np.diag(0.2 * diagonal)
     if kind == "multiply":
-        op = stx.multiply(scaled, base)
+        op = stx.tensor_ops.multiply(scaled, base)
         matrix *= np.diag(diagonal)
     elif kind == "kron":
         op = stx.kron(scaled, stx.identity(2))
@@ -458,7 +462,7 @@ def test_weak_weight_compositions(backend, kind, dtype):
         op = transform @ scaled @ transform.H
         matrix = matrix[::-1, ::-1]
     elif kind in ("dft", "dst"):
-        transform = stx.dft(2) if kind == "dft" else stx.dst(2)
+        transform = stx.structures.dft(2) if kind == "dft" else stx.structures.dst(2)
         op = transform @ scaled @ transform.H
         transform_dense = np.array([[1, 1], [1, -1]]) / np.sqrt(2)
         matrix = transform_dense @ matrix @ transform_dense.T

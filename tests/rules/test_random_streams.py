@@ -20,10 +20,12 @@ def _ratios(key, ones, eye, rank):
     a = stx.dense(p)
     trace, logdet, exchangeable, diagonal = stx.results(
         (
-            stx.trace(a, method=stx.Hutchinson(rank), key=key),
-            stx.logdet(stx.dense(eye + p, stx.positive_definite), method=stx.SLQ(rank, 2), key=key),
-            stx.trace(a, method=stx.XTrace(2 * rank), key=key),
-            stx.diagonal(a, method=stx.XDiag(2 * rank), key=key),
+            stx.trace(a, method=stx.methods.Hutchinson(rank), key=key),
+            stx.logdet(
+                stx.dense(eye + p, stx.positive_definite), method=stx.methods.SLQ(rank, 2), key=key
+            ),
+            stx.trace(a, method=stx.methods.XTrace(2 * rank), key=key),
+            stx.diagonal(a, method=stx.methods.XDiag(2 * rank), key=key),
         )
     )
     return (

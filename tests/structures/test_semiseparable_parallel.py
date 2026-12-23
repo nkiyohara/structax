@@ -270,7 +270,7 @@ def test_triangular_solve_and_cg_normal_equations(chunk_size, monkeypatch, scans
     rhs = stx.results(stx.apply(op.H, jnp.asarray(y)), limits=LIMITS)
     assert rhs.ok
     scans.clear()
-    method = stx.CG(rtol=1e-13, max_iterations=50, preconditioner=None)
+    method = stx.methods.CG(rtol=1e-13, max_iterations=50, preconditioner=None)
     solved = stx.results(stx.solve(normal, rhs.value, method=method), limits=LIMITS)
     assert solved.ok and scans
     gram = matrix.conj().T @ matrix + reg * np.eye(len(y))
@@ -283,12 +283,12 @@ def test_proof_is_attached_to_diagonal_apply():
     from structax.families.semiseparable.rules import apply_semiseparable_diagonal
 
     rule = apply_semiseparable_diagonal
-    assert rule in stx.default_rules
+    assert rule in stx.api.default_rules
     assert rule.proof == "Structax.Semiseparable.affine_scan_assoc"
     entries = _entries(5, 2, np.float64)
     operator, matrix = _operator("causal", entries, None)
     rhs = entries[-1][:, 0]
-    rules = stx.default_rules.without("apply_leaf")
+    rules = stx.api.default_rules.without("apply_leaf")
     query = stx.apply(operator, rhs)
     plan = stx.plan(query, limits=LIMITS, rules=rules)
     assert rule in plan.rules_used

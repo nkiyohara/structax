@@ -37,7 +37,7 @@ ORIENTATIONS = (
 @pytest.fixture(autouse=False)
 def solvable_shapes(monkeypatch):
     # Standalone extension tests use the same whitelist entries as the Wave Gate.
-    if all(rule in stx.default_rules.rules for rule in hierarchical_rules):
+    if all(rule in stx.api.default_rules.rules for rule in hierarchical_rules):
         return
     forms = stx.rules.forms
     original = forms._solvable

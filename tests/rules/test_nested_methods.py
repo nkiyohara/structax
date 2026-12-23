@@ -34,7 +34,7 @@ a, b, c, d, e, f = (
     psd(n),
 )
 
-cg = stx.CG(rtol=1e-12)
+cg = stx.methods.CG(rtol=1e-12)
 
 
 def structured(a):
@@ -55,14 +55,18 @@ def within(answer, exact, errors=5):
 
 def test_trace_of_an_inverse_by_hutchinson_with_conjugate_gradients():
     query = stx.trace(
-        stx.inv(structured(a)), method=stx.Hutchinson(200, inner_method=cg), key=jax.random.key(0)
+        stx.inv(structured(a)),
+        method=stx.methods.Hutchinson(200, inner_method=cg),
+        key=jax.random.key(0),
     )
     assert within(stx.results(query), jnp.trace(jnp.linalg.inv(dense(a))))
 
 
 def test_diagonal_of_an_inverse_by_hutchinson_with_conjugate_gradients():
     query = stx.diagonal(
-        stx.inv(structured(a)), method=stx.Hutchinson(400, inner_method=cg), key=jax.random.key(1)
+        stx.inv(structured(a)),
+        method=stx.methods.Hutchinson(400, inner_method=cg),
+        key=jax.random.key(1),
     )
     assert within(stx.results(query), jnp.diag(jnp.linalg.inv(dense(a))))
 
@@ -72,7 +76,7 @@ def test_trace_of_a_product_with_an_inverse():
     dK = stx.kron(stx.dense(jnp.eye(m)), stx.dense(b))
     query = stx.trace(
         stx.inv(structured(a)) @ dK,
-        method=stx.Hutchinson(200, inner_method=cg),
+        method=stx.methods.Hutchinson(200, inner_method=cg),
         key=jax.random.key(2),
     )
     exact = jnp.trace(jnp.linalg.solve(dense(a), jnp.kron(jnp.eye(m), b)))
@@ -81,21 +85,27 @@ def test_trace_of_a_product_with_an_inverse():
 
 def test_hutchpp_with_conjugate_gradients():
     query = stx.trace(
-        stx.inv(structured(a)), method=stx.HutchPP(30, inner_method=cg), key=jax.random.key(3)
+        stx.inv(structured(a)),
+        method=stx.methods.HutchPP(30, inner_method=cg),
+        key=jax.random.key(3),
     )
     assert within(stx.results(query), jnp.trace(jnp.linalg.inv(dense(a))))
 
 
 def test_an_estimator_without_a_solve_says_what_would_work():
-    query = stx.trace(stx.inv(structured(a)), method=stx.Hutchinson(20), key=jax.random.key(4))
-    with pytest.raises(stx.PlanningError, match=r"inner_method=stx\.CG\(\)"):
+    query = stx.trace(
+        stx.inv(structured(a)), method=stx.methods.Hutchinson(20), key=jax.random.key(4)
+    )
+    with pytest.raises(stx.PlanningError, match=r"inner_method=stx\.methods\.CG\(\)"):
         stx.plan(query)
 
 
 def test_slq_gradient_is_hutchinson_on_the_same_probes():
     """The logdet derivative mode estimates Jacobi's trace on the SLQ probes."""
     key, probes = jax.random.key(5), 30
-    method = stx.SLQ(num_probes=probes, num_steps=size, inner_method=cg, derivative="logdet")
+    method = stx.methods.SLQ(
+        num_probes=probes, num_steps=size, inner_method=cg, derivative="logdet"
+    )
 
     def logdet(a):
         return stx.compute(stx.logdet(structured(a), method=method, key=key))
@@ -109,7 +119,7 @@ def test_slq_gradient_is_hutchinson_on_the_same_probes():
 
 def test_one_step_slq_gradient_needs_only_products_of_the_structured_coefficient():
     key, count = jax.random.key(6), 10
-    method = stx.SLQ(num_probes=count, num_steps=1)
+    method = stx.methods.SLQ(num_probes=count, num_steps=1)
 
     def logdet(a):
         query = stx.logdet(structured(a), method=method, key=key)
@@ -127,10 +137,12 @@ def test_one_step_slq_gradient_needs_only_products_of_the_structured_coefficient
 
 def test_explain_and_cost_name_the_inner_method():
     query = stx.trace(
-        stx.inv(structured(a)), method=stx.Hutchinson(10, inner_method=cg), key=jax.random.key(7)
+        stx.inv(structured(a)),
+        method=stx.methods.Hutchinson(10, inner_method=cg),
+        key=jax.random.key(7),
     )
     text = stx.explain(query)
-    assert "stx.Hutchinson(num_probes=10, inner_method=stx.CG(rtol=1e-12))" in text
+    assert "stx.methods.Hutchinson(num_probes=10, inner_method=stx.methods.CG(rtol=1e-12))" in text
     assert "conjugate_gradients" in text
     (row,) = stx.cost(query).queries.values()
     assert "iters" in str(row.flops)

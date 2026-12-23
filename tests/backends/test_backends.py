@@ -38,7 +38,7 @@ def test_joint_stack_solve_and_logdet_share_one_mapped_banded_factorization(back
     rhs = rng.normal(size=count * n)
 
     def queries(o, d, b):
-        blocks = stx.mapped_direct_sum(
+        blocks = stx.structures.mapped_direct_sum(
             lambda a, v: stx.banded((a, v, a), (-1, 0, 1), stx.positive_definite), o, d
         )
         return stx.solve(blocks, b), stx.logdet(blocks)
@@ -319,7 +319,7 @@ def test_method_pytrees_and_nested_weights_share_the_planners_data_fields():
         return stx.identity(a.shape[0])
 
     for preconditioner in ("auto", unit, explicit):
-        q = stx.solve(coefficient, rhs, method=stx.CG(preconditioner=preconditioner))
+        q = stx.solve(coefficient, rhs, method=stx.methods.CG(preconditioner=preconditioner))
         _, arrays = separate_inputs(q)
         leaves = jax.tree.leaves(q)
         assert tuple(map(id, leaves)) == tuple(map(id, arrays))
@@ -595,7 +595,7 @@ def test_random_keys_are_opaque_and_deterministic(family):
 
 
 @pytest.mark.torch
-@pytest.mark.parametrize("method", [stx.Lanczos(), stx.LOBPCG()])
+@pytest.mark.parametrize("method", [stx.methods.Lanczos(), stx.methods.LOBPCG()])
 def test_torch_seed_in_public_spectral_plans(method):
     torch = pytest.importorskip("torch")
     rng = np.random.default_rng(57)
@@ -840,25 +840,25 @@ def _nested_estimate(estimator, matrix, diagonal, key, *, rtol=1e-12):
     a = stx.linear(
         _multiply_probe, matrix.shape, matrix.dtype, stx.positive_definite, inputs=(matrix,)
     )
-    cg = stx.CG(rtol=rtol, max_iterations=8, preconditioner=stx.diag(diagonal))
-    if estimator is stx.Hutchinson:
-        return stx.trace(stx.inv(a), method=stx.Hutchinson(7, inner_method=cg), key=key)
+    cg = stx.methods.CG(rtol=rtol, max_iterations=8, preconditioner=stx.diag(diagonal))
+    if estimator is stx.methods.Hutchinson:
+        return stx.trace(stx.inv(a), method=stx.methods.Hutchinson(7, inner_method=cg), key=key)
     return stx.logdet(
         a,
-        method=stx.SLQ(7, num_steps=matrix.shape[0], inner_method=cg, derivative="logdet"),
+        method=stx.methods.SLQ(7, num_steps=matrix.shape[0], inner_method=cg, derivative="logdet"),
         key=key,
     )
 
 
 def _probe_values(estimator, matrix, signs):
-    if estimator is stx.Hutchinson:
+    if estimator is stx.methods.Hutchinson:
         return np.sum(signs * np.linalg.solve(matrix, signs), axis=0)
     eigenvalues, basis = np.linalg.eigh(matrix)
     return np.sum(np.log(eigenvalues)[:, None] * (basis.T @ signs) ** 2, axis=0)
 
 
 @pytest.mark.slow
-@pytest.mark.parametrize("estimator", [stx.Hutchinson, stx.SLQ])
+@pytest.mark.parametrize("estimator", [stx.methods.Hutchinson, stx.methods.SLQ])
 @pytest.mark.parametrize("key", [jax.random.key, jax.random.PRNGKey], ids=["typed", "legacy"])
 def test_nested_estimator_plan_batches_keys_and_preconditioner_values(estimator, key):
     with jax.enable_x64():
@@ -877,7 +877,7 @@ def test_nested_estimator_plan_batches_keys_and_preconditioner_values(estimator,
         batch = jax.tree.map(lambda x, y: jnp.stack((x, y)), *queries)
         answers = jax.jit(jax.vmap(lambda q: plan.results(q)))(batch)
         assert single.ok and jnp.all(answers.ok)
-        tag = streams.SLQ if estimator is stx.SLQ else streams.HUTCHINSON
+        tag = streams.SLQ if estimator is stx.methods.SLQ else streams.HUTCHINSON
         samples = np.stack(
             [
                 _probe_values(
@@ -896,7 +896,7 @@ def test_nested_estimator_plan_batches_keys_and_preconditioner_values(estimator,
 
 
 @pytest.mark.torch
-@pytest.mark.parametrize("estimator", [stx.Hutchinson, stx.SLQ])
+@pytest.mark.parametrize("estimator", [stx.methods.Hutchinson, stx.methods.SLQ])
 def test_torch_nested_estimator_and_gradient_use_the_seeded_probes(estimator):
     torch = pytest.importorskip("torch")
     matrix = torch.tensor(
@@ -914,7 +914,7 @@ def test_torch_nested_estimator_and_gradient_use_the_seeded_probes(estimator):
     (gradient,) = torch.autograd.grad(answer.value, matrix)
     assert torch.equal(rng_state, torch.get_rng_state())
 
-    tag = streams.SLQ if estimator is stx.SLQ else streams.HUTCHINSON
+    tag = streams.SLQ if estimator is stx.methods.SLQ else streams.HUTCHINSON
     bits = torch.randint(
         2,
         (3, 7),
@@ -925,7 +925,7 @@ def test_torch_nested_estimator_and_gradient_use_the_seeded_probes(estimator):
     samples = _probe_values(estimator, matrix.detach().numpy(), signs.numpy())
     np.testing.assert_allclose(answer.value.detach(), samples.mean(), rtol=1e-11)
     solved = torch.linalg.solve(matrix.detach(), signs)
-    right = -solved if estimator is stx.Hutchinson else signs
+    right = -solved if estimator is stx.methods.Hutchinson else signs
     expected = (solved * (direction @ right)).sum(dim=0).mean()
     torch.testing.assert_close((gradient * direction).sum(), expected, rtol=1e-11, atol=1e-12)
 
@@ -937,9 +937,9 @@ def test_slq_applies_a_promised_inverse_by_its_named_solve():
             _multiply_probe, matrix.shape, matrix.dtype, stx.positive_definite, inputs=(matrix,)
         )
         inverse = stx.assume(stx.inv(a), stx.positive_definite)
-        cg = stx.CG(rtol=1e-12, max_iterations=2, preconditioner=None)
+        cg = stx.methods.CG(rtol=1e-12, max_iterations=2, preconditioner=None)
         query = stx.logdet(
-            inverse, method=stx.SLQ(4, num_steps=2, inner_method=cg), key=jax.random.key(15)
+            inverse, method=stx.methods.SLQ(4, num_steps=2, inner_method=cg), key=jax.random.key(15)
         )
         answer = stx.results(query, limits=stx.Limits(max_dense_entries=0))
         assert answer.ok
@@ -1002,7 +1002,7 @@ for name in classes:
         rhs = array(np.arange(4, dtype=float))
         recurrence = stx.state_space.semiseparable_triangular(diagonal, u, u)
         toeplitz = stx.toeplitz(array(np.array([3., .2, .1, .05])), stx.positive_definite)
-        rules = stx.default_rules.without("levinson", "diagonalize_tridiagonal_toeplitz")
+        rules = stx.api.default_rules.without("levinson", "diagonalize_tridiagonal_toeplitz")
         queries = (stx.solve(recurrence, rhs), stx.solve(toeplitz, rhs))
         plan = stx.plan(
             queries, rules=rules, limits=stx.Limits(max_dense_entries=0), verify_residuals=False
@@ -1052,7 +1052,8 @@ def test_where_predicates_never_mutate_backend_tables():
 
 @pytest.mark.parametrize(
     *representative_cases(
-        ("key", [jax.random.key, jax.random.PRNGKey]), ("estimator", [stx.Hutchinson, stx.SLQ])
+        ("key", [jax.random.key, jax.random.PRNGKey]),
+        ("estimator", [stx.methods.Hutchinson, stx.methods.SLQ]),
     )
 )
 def test_nested_estimator_plan_batches_keys_and_preconditioner_values_smoke(estimator, key):

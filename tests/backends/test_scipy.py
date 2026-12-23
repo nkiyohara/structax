@@ -524,7 +524,7 @@ def test_plan_options_and_reuse(monkeypatch):
     original = interop.plan
     calls = []
     limits = stx.Limits(max_dense_entries=0)
-    rules = stx.default_rules
+    rules = stx.api.default_rules
 
     def recorded(query, **kwargs):
         calls.append((query.vector.shape, kwargs))

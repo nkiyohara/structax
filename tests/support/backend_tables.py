@@ -4,7 +4,7 @@ import inspect
 import numpy as np
 
 import structax as stx
-from structax import default_rules
+from structax.api import default_rules
 from structax.backends import by_name, use_backend
 from structax.ir.trace import Builder
 

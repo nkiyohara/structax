@@ -21,8 +21,8 @@ from structax.kernels.scans import semiseparable_associative_scan, semiseparable
 
 LIMITS = stx.Limits(max_dense_entries=0)
 
-RULES = stx.default_rules.extend(
-    *(rule for rule in rules if rule.name not in {r.name for r in stx.default_rules})
+RULES = stx.api.default_rules.extend(
+    *(rule for rule in rules if rule.name not in {r.name for r in stx.api.default_rules})
 )
 
 DTYPES = (np.float32, np.float64, np.complex64, np.complex128)
@@ -424,7 +424,7 @@ def test_public_exports_and_scan_ownership():
     assert package.algorithms.semiseparable_associative_scan is semiseparable_associative_scan
     assert len(rules) == 46
     assert len({rule.name for rule in rules}) == 46
-    assert all(rule in stx.default_rules for rule in rules)
+    assert all(rule in stx.api.default_rules for rule in rules)
 
 
 @pytest.mark.slow

@@ -133,7 +133,7 @@ _CASES = (
         id="wire-apply-with-columns",
     ),
     pytest.param(
-        lambda u, v, w: stx.dense_entries(_wire_basis(u, v, w)),
+        lambda u, v, w: stx.linalg.dense_entries(_wire_basis(u, v, w)),
         _dense_basis,
         _WIRE_SHAPES,
         (),

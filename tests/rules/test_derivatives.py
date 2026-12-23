@@ -84,7 +84,7 @@ def test_operator_valued_rhs_differentiates_both_operands(inverse, operation):
 def test_joint_direct_solve_preserves_the_gmres_action_in_both_derivatives():
     matrix = jnp.array([[3.0, 0.7], [-0.3, 2.0]])
     a = stx.dense(matrix)
-    method = stx.GMRES(preconditioner=None, rtol=1e-12)
+    method = stx.methods.GMRES(preconditioner=None, rtol=1e-12)
     rhs = jnp.array([1.0, 2.0])
 
     def queries(b):
@@ -149,7 +149,7 @@ def test_least_squares_complex_matrix_and_multiple_right_hand_sides(shape):
     m, n = shape
     a, da = samples(shape), samples(shape)
     b, db, bar = samples((m, 2)), samples((m, 2)), samples((n, 2))
-    rank = stx.full_column_rank if m > n else stx.full_row_rank
+    rank = stx.properties.full_column_rank if m > n else stx.properties.full_row_rank
 
     def objective(t):
         result = stx.compute(lstsq(stx.dense(a + t * da, rank), b + t * db))
@@ -169,7 +169,7 @@ def test_least_squares_uses_adjoint_iterations_for_a_linear_map():
 
     def objective(t):
         op = stx.linear(lambda v, m: m @ v, a.shape, a.dtype, inputs=(a + t * da,))
-        query = lstsq(op, b, method=stx.LSMR(rtol=1e-12, max_iterations=30))
+        query = lstsq(op, b, method=stx.methods.LSMR(rtol=1e-12, max_iterations=30))
         return jnp.dot(bar, stx.compute(query))
 
     def reference(t):
@@ -312,7 +312,7 @@ def test_matrix_function_complex_divided_differences_for_a_rotating_eigenbasis()
 
     def objective(t):
         q = stx.orthonormal(rotation(t, jnp))
-        a = stx.assume(q @ stx.diag(values) @ q.H, stx.normal)
+        a = stx.assume(q @ stx.diag(values) @ q.H, stx.properties.normal)
         return jnp.vdot(bar, stx.compute(stx.apply(expm(a), b))).real
 
     def reference(t):
@@ -361,7 +361,12 @@ def test_derivative_of_individual_clustered_values_is_unresolved(query):
 
 
 @pytest.mark.parametrize(
-    "query,method", [(stx.eigvals, stx.Lanczos), (stx.eigvals, stx.LOBPCG), (svdvals, stx.Lanczos)]
+    "query,method",
+    [
+        (stx.eigvals, stx.methods.Lanczos),
+        (stx.eigvals, stx.methods.LOBPCG),
+        (svdvals, stx.methods.Lanczos),
+    ],
 )
 def test_partial_spectrum_pullback_uses_the_saved_ritz_vectors(query, method):
     n = 12
@@ -421,7 +426,7 @@ def test_joint_sample_and_logdet_only_differentiate_the_sample_factor():
     def varies_a_factor(query, value, bar):
         return Pullback({}, lambda a: bar * kernels.sum(kernels.cholesky(a.matrix)))
 
-    rules = stx.default_rules.without("logdet_pullback").extend(varies_a_factor)
+    rules = stx.api.default_rules.without("logdet_pullback").extend(varies_a_factor)
     with pytest.raises(stx.Unsupported, match="cholesky in varies_a_factor"):
         _ = stx.plan(queries(0.0), rules=rules)._reverse.scalar_program
 
@@ -429,7 +434,7 @@ def test_joint_sample_and_logdet_only_differentiate_the_sample_factor():
     def varies_a_factor_in_forward(query, value, d):
         return d(lambda q: kernels.sum(kernels.cholesky(q.operator.matrix)))
 
-    rules = stx.default_rules.without("logdet_tangent").extend(varies_a_factor_in_forward)
+    rules = stx.api.default_rules.without("logdet_tangent").extend(varies_a_factor_in_forward)
     with pytest.raises(stx.Unsupported, match="cholesky in varies_a_factor_in_forward"):
         _ = stx.plan(queries(0.0), rules=rules)._forward.program
     np.testing.assert_allclose(jax.jvp(objective, (0.0,), (1.0,))[1], jax.grad(reference)(0.0))
@@ -461,7 +466,7 @@ def test_joint_samples_differentiate_the_root_chosen_by_both(permuted):
         z = kernels.normal(key, shape=shape, dtype=a.dtype)
         return ask(stx.apply(factor, z))
 
-    rules = stx.default_rules.without("sample_from_sqrt_factor").extend(permuted_root, draw)
+    rules = stx.api.default_rules.without("sample_from_sqrt_factor").extend(permuted_root, draw)
     # With both reductions present, sharing the unpermuted square root
     # costs less. Exercise that policy and the pinned shared form separately.
     if permuted:
@@ -516,9 +521,9 @@ def test_sample_refuses_an_iteration_inside_its_selected_root():
         factor = stx.diag(kernels.sqrt(entries))
         return factor @ factor.H
 
-    rules = stx.default_rules.without("sqrt_factor_diagonal", "sample_diagonal_congruence").extend(
-        iterative_root
-    )
+    rules = stx.api.default_rules.without(
+        "sqrt_factor_diagonal", "sample_diagonal_congruence"
+    ).extend(iterative_root)
     d = stx.diag(jnp.array([1.0, 2.0, 3.0]), stx.positive_definite)
     plan = stx.plan(stx.sample(d, jax.random.key(3)), rules=rules)
     assert "iterative_root" in plan.explain()

@@ -44,7 +44,7 @@ def test_operator_union_merges_properties_and_records_rewrite():
     source = stx.diag(values, stx.invertible)
     entries = np.diag(values)
     result = stx.dense(entries, stx.hermitian)
-    graph = OperatorEGraph(rules=stx.default_rules)
+    graph = OperatorEGraph(rules=stx.api.default_rules)
     i, j = graph.add(source), graph.add(result)
 
     assert graph.add(stx.dense(entries, stx.hermitian)) == j
@@ -57,7 +57,9 @@ def test_operator_union_merges_properties_and_records_rewrite():
 
     assert graph.find(i) == graph.find(j)
     assert set(graph[i].members) == {source, result}
-    assert {stx.invertible, stx.hermitian, stx.normal, stx.symmetric} <= graph[i].properties
+    assert {stx.invertible, stx.hermitian, stx.properties.normal, stx.symmetric} <= graph[
+        i
+    ].properties
     assert graph[i].steps[source] == ()
     assert graph[i].steps[result] == (step,)
     assert graph[i].steps[result][0].source is source
@@ -76,7 +78,7 @@ def test_union_repairs_congruence_through_operator_parents(network):
     else:
         left, right = diagonal @ multiplier, dense @ multiplier
 
-    graph = OperatorEGraph(rules=stx.default_rules)
+    graph = OperatorEGraph(rules=stx.api.default_rules)
     i, j = graph.add(left), graph.add(right)
     assert graph.find(i) != graph.find(j)
     step = RewriteStep(diagonal_as_dense, None, None, diagonal, dense)
@@ -99,7 +101,7 @@ def test_inference_preserves_leaf_premises_for_derived_facts():
     total = leaf + identity
     provenance = {}
 
-    assert stx.positive_definite in infer(total, stx.default_rules, provenance=provenance)
+    assert stx.positive_definite in infer(total, stx.api.default_rules, provenance=provenance)
     rule, premises = provenance[total, stx.positive_definite]
     assert rule is facts.positive_definite_sum
     assert set(premises) == {
@@ -121,11 +123,11 @@ def test_inference_translates_real_symmetry_and_hermitian_promises(promise, infe
     matrix = stx.dense(np.eye(2), promise)
     provenance = {}
 
-    assert inferred in infer(matrix, stx.default_rules, provenance=provenance)
+    assert inferred in infer(matrix, stx.api.default_rules, provenance=provenance)
     assert provenance[matrix, inferred] == (rule, ((matrix, promise),))
 
     complex_matrix = stx.dense(np.eye(2, dtype=np.complex128), promise)
-    assert inferred not in infer(complex_matrix, stx.default_rules)
+    assert inferred not in infer(complex_matrix, stx.api.default_rules)
 
 
 @pytest.mark.parametrize(
@@ -188,26 +190,26 @@ def test_plan_keeps_rewrite_path_and_exact_candidate_promises():
 @pytest.mark.parametrize("dtype", [np.float32, np.complex64])
 def test_network_diagonal_facts_respect_the_scalar_field(dtype):
     diagonal = TensorNetwork.from_diagonal(np.array([2, 3], dtype=dtype))
-    properties = infer(diagonal, stx.default_rules)
-    assert {stx.symmetric, stx.normal} <= properties
+    properties = infer(diagonal, stx.api.default_rules)
+    assert {stx.symmetric, stx.properties.normal} <= properties
     assert (stx.hermitian in properties) == (dtype is np.float32)
     assert stx.positive_definite not in properties
 
-    promised = stx.assume(diagonal, stx.positive_diagonal)
-    assert stx.positive_definite in infer(promised, stx.default_rules)
+    promised = stx.assume(diagonal, stx.properties.positive_diagonal)
+    assert stx.positive_definite in infer(promised, stx.api.default_rules)
 
 
 def test_network_permutation_requires_bijective_wiring():
     wire = TensorNetwork.from_wire(Axis(2))
     identity = wire.tensor_product(wire)
     swapped = identity.transpose((0, 1, 3, 2))
-    assert {stx.unitary, stx.positive_definite} <= infer(identity, stx.default_rules)
-    assert stx.unitary in infer(swapped, stx.default_rules)
-    assert stx.positive_definite not in infer(swapped, stx.default_rules)
+    assert {stx.properties.unitary, stx.positive_definite} <= infer(identity, stx.api.default_rules)
+    assert stx.properties.unitary in infer(swapped, stx.api.default_rules)
+    assert stx.positive_definite not in infer(swapped, stx.api.default_rules)
 
     repeated_wire = TensorNetwork.from_wire(Axis(2), outputs=2, inputs=2)
     assert repeated_wire.shape == swapped.shape
-    assert stx.unitary not in infer(repeated_wire, stx.default_rules)
+    assert stx.properties.unitary not in infer(repeated_wire, stx.api.default_rules)
 
 
 def test_network_kronecker_positive_definiteness_requires_matched_component_order():
@@ -216,11 +218,11 @@ def test_network_kronecker_positive_definiteness_requires_matched_component_orde
         for values in (np.array([2.0, 3.0]), np.array([4.0, 7.0]))
     )
     product = a.tensor_product(b)
-    props = infer(product, stx.default_rules)
+    props = infer(product, stx.api.default_rules)
     assert {stx.positive_definite, stx.hermitian, stx.invertible} <= props
 
     swapped = product.transpose((0, 1, 3, 2))
-    props = infer(swapped, stx.default_rules)
+    props = infer(swapped, stx.api.default_rules)
     assert stx.invertible in props
     assert not props.intersection({stx.positive_definite, stx.hermitian})
 
@@ -236,11 +238,11 @@ def test_complex_network_congruences_distinguish_transpose_and_adjoint():
     ah = flank @ hermitian @ flank.H
     at = flank @ symmetric @ flank.T
 
-    assert {stx.hermitian, stx.positive_semidefinite} <= infer(ah, stx.default_rules)
-    assert stx.positive_definite not in infer(ah, stx.default_rules)
-    assert stx.symmetric in infer(at, stx.default_rules)
-    assert stx.hermitian not in infer(flank @ hermitian @ flank.T, stx.default_rules)
-    assert stx.symmetric not in infer(flank @ symmetric @ flank.H, stx.default_rules)
+    assert {stx.hermitian, stx.positive_semidefinite} <= infer(ah, stx.api.default_rules)
+    assert stx.positive_definite not in infer(ah, stx.api.default_rules)
+    assert stx.symmetric in infer(at, stx.api.default_rules)
+    assert stx.hermitian not in infer(flank @ hermitian @ flank.T, stx.api.default_rules)
+    assert stx.symmetric not in infer(flank @ symmetric @ flank.H, stx.api.default_rules)
 
 
 @equivalence(
@@ -255,7 +257,7 @@ def test_reduction_can_rely_on_a_property_of_a_different_equivalent():
     @equivalence(
         statement="A diagonal with strictly positive entries is invertible.",
         proof="Test rule.",
-        when=stx.positive_diagonal,
+        when=stx.properties.positive_diagonal,
     )
     def invertible_diagonal(a: TensorNetwork):
         yield stx.diag(a.wires[0].weight, stx.invertible)
@@ -264,7 +266,9 @@ def test_reduction_can_rely_on_a_property_of_a_different_equivalent():
     def contract_diagonal(a: Diagonal):
         return kernels.diag(a.values)
 
-    network = stx.assume(TensorNetwork.from_diagonal(np.array([2.0, 3.0])), stx.positive_diagonal)
+    network = stx.assume(
+        TensorNetwork.from_diagonal(np.array([2.0, 3.0])), stx.properties.positive_diagonal
+    )
     rules = Rules((diagonal_network_as_operator, invertible_diagonal, contract_diagonal))
     with stx.use_backend("numpy"):
         plan = stx.plan(network, rules=rules, verify_residuals=False)
@@ -278,10 +282,10 @@ def test_reduction_can_rely_on_a_property_of_a_different_equivalent():
     assert isinstance(witness, Diagonal) and stx.invertible in witness.properties
     candidate = next(c for c in plan._choice.values() if c.rule is contract_diagonal)
     assert {(type(subject.read()), prop) for subject, prop in candidate.relied_on} == {
-        (TensorNetwork, stx.positive_diagonal),
+        (TensorNetwork, stx.properties.positive_diagonal),
         (Diagonal, stx.invertible),
     }
-    assert plan.relied_on == (("K", stx.positive_diagonal),)
+    assert plan.relied_on == (("K", stx.properties.positive_diagonal),)
 
 
 def test_equivalent_operator_supplies_factorization_for_form_goal():
@@ -368,7 +372,7 @@ def test_collection_preserves_inverse_domain_checks(inverse):
     with stx.use_backend("numpy"):
         a = inverse(stx.diag(np.array([0.0, 2.0])))
         difference = Sum((1, -1), (a, a))
-        graph = saturate_operators(difference, stx.default_rules, stx.Limits())
+        graph = saturate_operators(difference, stx.api.default_rules, stx.Limits())
         assert graph.add(difference) != graph.add(Zero(a.shape, a.dtype))
         assert not any(isinstance(op, Zero) for op, _ in graph.equivalents(difference))
 
@@ -540,7 +544,7 @@ def test_mapped_lifting_rewrites_slices_and_retains_batched_storage():
 
     entries = np.broadcast_to(np.eye(2), (3, 2, 2))
     stack = MappedDirectSum(Product((Dense(entries),)), 3)
-    rules = Rules((*stx.default_rules.of_kind("fact"), unwrap))
+    rules = Rules((*stx.api.default_rules.of_kind("fact"), unwrap))
     graph = saturate_operators(stack, rules, stx.Limits())
     assert stx.invertible not in infer(stack, rules)
     assert stx.invertible in graph.properties(stack)
@@ -605,7 +609,7 @@ def test_constructor_budget_exhaustion_persists_through_unrelated_lookups():
 
 
 def test_saturating_concrete_storage_records_conditional_steps_in_order():
-    @rewrite(when=stx.positive_diagonal)
+    @rewrite(when=stx.properties.positive_diagonal)
     def expose_inverse_promise(a: TensorNetwork):
         yield stx.diag(a.wires[0].weight, stx.invertible)
 
@@ -617,7 +621,7 @@ def test_saturating_concrete_storage_records_conditional_steps_in_order():
         yield stx.assume(a, stx.hermitian)
 
     values = np.array([2, 3], dtype=np.float32)
-    source = stx.assume(TensorNetwork.from_diagonal(values), stx.positive_diagonal)
+    source = stx.assume(TensorNetwork.from_diagonal(values), stx.properties.positive_diagonal)
     rules = Rules((expose_inverse_promise, expose_hermitian_promise))
     for _ in range(2):
         graph = saturate_operators((source,), rules, stx.Limits())
@@ -657,24 +661,24 @@ def test_tensor_node_inference_uses_array_promises_and_operator_structure():
     (array_node,), (operator_node,) = array.nodes, operator.nodes
     provenance = {}
 
-    assert stx.hermitian in infer(array, stx.default_rules, provenance=provenance)
+    assert stx.hermitian in infer(array, stx.api.default_rules, provenance=provenance)
     assert provenance[array_node, stx.hermitian] == (
         facts.real_symmetric_tensor_node,
         ((array_node, stx.symmetric),),
     )
     assert (array_node, stx.symmetric) not in provenance
 
-    assert stx.symmetric in infer(operator, stx.default_rules, provenance=provenance)
+    assert stx.symmetric in infer(operator, stx.api.default_rules, provenance=provenance)
     assert provenance[operator_node, stx.symmetric] == (facts.diagonal_tensor_node, ())
-    assert stx.hermitian not in infer(operator_node, stx.default_rules)
+    assert stx.hermitian not in infer(operator_node, stx.api.default_rules)
 
 
 def test_positive_identity_scale_is_positive_definite():
     identity = TensorNetwork.from_wire(Axis(2))
-    positive = infer(3 * identity, stx.default_rules)
+    positive = infer(3 * identity, stx.api.default_rules)
     assert stx.positive_definite in positive
-    assert stx.unitary not in positive
-    assert stx.positive_semidefinite not in infer(-3 * identity, stx.default_rules)
+    assert stx.properties.unitary not in positive
+    assert stx.positive_semidefinite not in infer(-3 * identity, stx.api.default_rules)
 
 
 def test_unchanged_tensor_generator_forwards_custom_properties():
@@ -683,14 +687,14 @@ def test_unchanged_tensor_generator_forwards_custom_properties():
     (node,) = tensor.nodes
     provenance = {}
 
-    assert custom in infer(tensor, stx.default_rules, provenance=provenance)
+    assert custom in infer(tensor, stx.api.default_rules, provenance=provenance)
     assert provenance[tensor, custom] == (facts.tensor_single_node_facts, ((node, custom),))
     assert provenance[node, custom] == (
         facts.tensor_stored_node_facts,
         ((node.value, custom),),
     )
-    assert custom not in infer(tensor.T, stx.default_rules)
-    assert custom not in infer(tensor.T.H, stx.default_rules)
+    assert custom not in infer(tensor.T, stx.api.default_rules)
+    assert custom not in infer(tensor.T.H, stx.api.default_rules)
 
 
 @pytest.mark.parametrize(
@@ -708,15 +712,19 @@ def test_unchanged_tensor_generator_forwards_custom_properties():
 def test_tensor_cut_matches_the_claimed_generator_and_premise(operation, rule):
     prop = rule.when
     matrix = np.array([[2, 1j], [-1j, 3]])
-    if prop in (stx.isometric, stx.full_column_rank, stx.full_row_rank):
+    if prop in (
+        stx.properties.isometric,
+        stx.properties.full_column_rank,
+        stx.properties.full_row_rank,
+    ):
         matrix = np.array([[0, 1j], [1, 0], [0, 0]])
-        if prop == stx.full_row_rank:
+        if prop == stx.properties.full_row_rank:
             matrix = matrix.T
-    elif prop == stx.unitary:
+    elif prop == stx.properties.unitary:
         matrix = np.array([[0, 1j], [1, 0]])
-    elif prop == stx.skew_hermitian:
+    elif prop == stx.properties.skew_hermitian:
         matrix = 1j * matrix
-    elif prop == stx.symplectic:
+    elif prop == stx.properties.symplectic:
         matrix = np.array([[1.0, 2.0], [0.0, 1.0]])
     elif prop == stx.symmetric:
         matrix = np.array([[1, 1j], [1j, 3]])
@@ -757,7 +765,9 @@ def test_reconstructed_kronecker_middle_retains_original_tensor_node_premises():
     congruence = basis @ left.tensor_product(right) @ basis.H
     provenance = {}
 
-    assert stx.positive_semidefinite in infer(congruence, stx.default_rules, provenance=provenance)
+    assert stx.positive_semidefinite in infer(
+        congruence, stx.api.default_rules, provenance=provenance
+    )
     rule, ((middle, premise),) = provenance[congruence, stx.positive_semidefinite]
     assert rule is facts.tensor_positive_semidefinite_congruence
     _, sources = provenance[middle, premise]
@@ -814,7 +824,7 @@ def test_explicit_contract_plan_restores_tensor_axes_from_matrix_equivalent(dims
 
 
 def test_broken_constructor_propagates_its_programming_error(monkeypatch):
-    graph = OperatorEGraph(rules=stx.default_rules)
+    graph = OperatorEGraph(rules=stx.api.default_rules)
     index = graph.add(stx.diag(np.arange(3.0)))
 
     def broken(*args, **kwargs):

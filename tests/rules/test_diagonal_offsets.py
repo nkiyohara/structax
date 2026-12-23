@@ -80,7 +80,7 @@ def cases():
     other = matrix(wide.shape, 3)
     a, b = stx.dense(wide), stx.dense(other)
     yield "sum", a - (0.5 + 0.25j) * b, wide - (0.5 + 0.25j) * other
-    yield "multiply", stx.multiply(a, b), wide * other
+    yield "multiply", stx.tensor_ops.multiply(a, b), wide * other
     yield (
         "block diagonal square",
         stx.block_diag(stx.dense(square), stx.identity(2)),
@@ -94,7 +94,11 @@ def cases():
 
     for name, mat in (("square", square), ("rectangular", wide)):
         batch = np.stack((mat, 2j * mat, -mat, mat.conj()))
-        yield f"stack {name}", stx.mapped_direct_sum(stx.dense, batch), mapped_direct_sum(*batch)
+        yield (
+            f"stack {name}",
+            stx.structures.mapped_direct_sum(stx.dense, batch),
+            mapped_direct_sum(*batch),
+        )
 
     yield "product", a @ stx.dense(tall), wide @ tall
     d = column[:4]
@@ -199,7 +203,7 @@ def test_nonempty_offsets_check_sparse_and_selection_coordinates():
 
 def test_hutchinson_uses_the_paired_probe_columns():
     a = jnp.asarray(matrix((5, 7)))
-    key, method = jax.random.key(14), stx.Hutchinson(4096)
+    key, method = jax.random.key(14), stx.methods.Hutchinson(4096)
     op = stx.dense(a)
     z = kernels.rademacher(
         kernels.fold_in(key, tag=streams.HUTCHINSON),
@@ -242,7 +246,7 @@ def test_jax_offset_diagonal_differentiation(complex_values, estimated, offset):
     data, change = (jnp.asarray(matrix((4, 7), seed)) for seed in (6, 7))
     if not complex_values:
         data, change = data.real, change.real
-    key, method = (jax.random.key(9), stx.Hutchinson(11)) if estimated else (None, None)
+    key, method = (jax.random.key(9), stx.methods.Hutchinson(11)) if estimated else (None, None)
 
     def value(a):
         return stx.compute(
@@ -287,7 +291,9 @@ def test_inverse_hutchinson_offset_differentiates_the_same_solves(offset):
         a = a @ a.conj().T + 2 * jnp.eye(4)
         change = jnp.asarray(matrix(a.shape, 12), dtype=a.dtype)
         key = jax.random.key(15)
-        method = stx.Hutchinson(7, inner_method=stx.CG(rtol=1e-12, preconditioner=None))
+        method = stx.methods.Hutchinson(
+            7, inner_method=stx.methods.CG(rtol=1e-12, preconditioner=None)
+        )
         probes = kernels.rademacher(
             kernels.fold_in(key, tag=streams.HUTCHINSON),
             shape=(4, method.num_probes),

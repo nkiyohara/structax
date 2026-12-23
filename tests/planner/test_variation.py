@@ -27,7 +27,7 @@ def test_real_hilbert_pairing(complex_values):
             rng.normal(size=shape) + (1j * rng.normal(size=shape) if complex_values else 0)
         )
 
-    rules = stx.default_rules.extend(change)
+    rules = stx.api.default_rules.extend(change)
 
     def f(a, x):
         return stx.compute(stx.dense(a).H @ x, rules=rules)
@@ -57,7 +57,7 @@ def repeated(query, value, delta):
 def test_repeated_slots():
     jax = pytest.importorskip("jax")
     jnp = jax.numpy
-    rules = stx.default_rules.extend(repeated)
+    rules = stx.api.default_rules.extend(repeated)
 
     def f(a):
         return stx.compute(stx.einsum("ij,jk->ik", a, a), rules=rules)
@@ -72,7 +72,7 @@ def test_repeated_slots():
 def test_inactive_failed_rhs_does_not_contaminate_active_columns():
     jax = pytest.importorskip("jax")
     jnp = jax.numpy
-    rules = stx.default_rules.extend(change)
+    rules = stx.api.default_rules.extend(change)
     a = jnp.arange(6, dtype=jnp.float32).reshape(3, 2)
     x = jnp.ones((3, 2)).at[1, 1].set(jnp.nan)
 

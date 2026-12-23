@@ -68,7 +68,7 @@ def test_a_function_operator_becomes_a_map_known_by_its_action():
     # Lineax has no tag for definiteness, so CG needs the stronger promise from the user.
     K = stx.assume(K, stx.positive_definite)
     x = stx.results(
-        stx.solve(K, y, method=stx.CG(rtol=1e-12)), limits=stx.Limits(max_dense_entries=0)
+        stx.solve(K, y, method=stx.methods.CG(rtol=1e-12)), limits=stx.Limits(max_dense_entries=0)
     )
     assert x.ok
     np.testing.assert_allclose(x.value, np.linalg.solve(spd, y), rtol=1e-8)
@@ -428,7 +428,7 @@ def test_converted_arrays_are_pytree_leaves_and_reuse_the_action_plan():
     assert jax.tree.structure(second) == tree
     rhs = jnp.arange(9.0)
     expected = jnp.kron(values, values) * rhs
-    with stx.record_plans() as recording:
+    with stx.api.record_plans() as recording:
         np.testing.assert_allclose(first.mv(rhs), expected)
         np.testing.assert_allclose(second.mv(rhs), 4 * expected)
     first_call, second_call = recording.calls

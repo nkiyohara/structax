@@ -433,7 +433,7 @@ def test_transition_time_conventions_and_invalid_times():
                 y
             )
         with pytest.raises(stx.PlanningError):
-            LinearGaussianStateSpace(*args, rules=stx.Rules(())).smooth.results(y)
+            LinearGaussianStateSpace(*args, rules=stx.rules.Rules(())).smooth.results(y)
 
 
 def test_continuous_jax_parameter_and_time_derivatives():
@@ -512,7 +512,7 @@ def test_smoothing_shares_one_root_in_default_rules(monkeypatch):
     from structax.state_space import posterior
 
     original, seen = posterior.execute_results, []
-    global_rules = stx.default_rules
+    global_rules = stx.api.default_rules
 
     def record(queries, **options):
         if isinstance(queries, tuple) and any(isinstance(q, InverseBlocks) for q in queries):

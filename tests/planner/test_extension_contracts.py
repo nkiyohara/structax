@@ -81,8 +81,8 @@ def test_scoped_preconditioner_and_retained_factor():
         return stx.identity(a.shape[0])
 
     a = stx.dense(np.eye(3))
-    q = stx.solve(stx.assume(a, stx.positive_definite), np.ones(3), method=stx.CG())
-    rules = stx.default_rules.without("jacobi")
+    q = stx.solve(stx.assume(a, stx.positive_definite), np.ones(3), method=stx.methods.CG())
+    rules = stx.api.default_rules.without("jacobi")
     assert "no preconditioner" in stx.plan(q, rules=rules).explain()
     selected = stx.plan(q, rules=rules.extend(proposal))
     assert "preconditioner: Identity (proposal)" in selected.explain()

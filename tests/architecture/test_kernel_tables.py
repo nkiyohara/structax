@@ -21,11 +21,11 @@ def test_kernel_inventory_is_order_independent(extra, providers_first):
 import structax
 from structax.backends import by_name
 if {providers_first}:
-    from structax import default_rules
+    from structax.api import default_rules
 backends = [by_name(n) for n in {names[::-1] if providers_first else names}]
 assert {set(names)} == {{b.name for b in backends}}
 native = [dict(b.kernels) for b in backends]
-from structax import default_rules
+from structax.api import default_rules
 from structax.kernels.declare import _no_regions
 specs = default_rules.kernels.specs
 tables = [default_rules.bind(b).table for b in backends]

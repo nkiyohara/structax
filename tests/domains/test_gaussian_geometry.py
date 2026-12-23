@@ -13,7 +13,7 @@ from structax.distributions import Gaussian
 def _covariance(law):
     n = law.operator.shape[0]
     return stx.results(
-        stx.dense_entries(law.covariance), limits=stx.Limits(max_dense_entries=n * n)
+        stx.linalg.dense_entries(law.covariance), limits=stx.Limits(max_dense_entries=n * n)
     )
 
 
@@ -165,7 +165,7 @@ def test_condition_exact_affine_support(backend, form):
     assert posterior.status == stx.Status.OK
     assert_close(posterior.mean.results().unwrap(), reference, rtol=5e-12, atol=5e-12)
     assert_close(_covariance(posterior).unwrap(), spread, rtol=5e-12, atol=5e-12)
-    support = stx.compute(stx.dense_entries(posterior.support_factor), errors="raise")
+    support = stx.compute(stx.linalg.dense_entries(posterior.support_factor), errors="raise")
     assert_close(
         h @ to_host_array(support),
         np.zeros((len(target), support.shape[1])),

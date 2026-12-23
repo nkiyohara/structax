@@ -74,7 +74,7 @@ def informative_parts(tree):
 
 
 def trace_of_log(a):
-    return stx.trace(stx.logm(a))
+    return stx.trace(stx.linalg.logm(a))
 
 
 def assert_refused(operator, data, *statuses, function=trace_of_log, limits=ROOM):
@@ -291,9 +291,9 @@ def test_trace_log_refuses_axes_whose_spectra_cancel(dtype, shift):
         stx.logdet,
         stx.eigvals,
         solution,
-        lambda a: stx.diagonal(stx.logm(a)),
-        lambda a: stx.apply(stx.logm(a), jnp.arange(4, dtype=a.dtype)),
-        lambda a: stx.trace(stx.sqrtm(a)),
+        lambda a: stx.diagonal(stx.linalg.logm(a)),
+        lambda a: stx.apply(stx.linalg.logm(a), jnp.arange(4, dtype=a.dtype)),
+        lambda a: stx.trace(stx.linalg.sqrtm(a)),
     ],
     ids=[
         "inverse trace",
@@ -591,7 +591,7 @@ def test_a_root_keeps_exact_zeros_of_a_sum(dtype):
         "axes": (stx.kron_sum(entries, stx.diag(np.array([-1, -1], dtype))), [0, 0, 1, 1]),
     }
     for total, expected in sums.values():
-        root = stx.sqrtm(stx.assume(total, stx.positive_semidefinite))
+        root = stx.linalg.sqrtm(stx.assume(total, stx.positive_semidefinite))
         for query in (stx.diagonal(root), root @ np.ones(len(expected), dtype)):
             result = stx.results(query)
             assert result.ok
@@ -608,7 +608,7 @@ def test_a_root_refuses_a_zero_that_replaces_lost_digits(promise):
             stx.kron_sum(stx.diag(np.ones(2, dtype)), stx.diag(size))
             - 2.0**exponent * stx.identity(4, dtype=dtype),
         ):
-            result = stx.results(stx.diagonal(stx.sqrtm(stx.assume(total, promise))))
+            result = stx.results(stx.diagonal(stx.linalg.sqrtm(stx.assume(total, promise))))
             refused(result, UNRESOLVED)
 
 
@@ -643,7 +643,7 @@ def test_a_root_refuses_digits_lost_beside_large_terms(operator, part, dtype, di
 
     def query(size):
         total = stx.assume(operator(size, dtype(part)), stx.positive_semidefinite)
-        return stx.diagonal(stx.sqrtm(total))
+        return stx.diagonal(stx.linalg.sqrtm(total))
 
     size = jnp.asarray(size, dtype)
     refused(stx.results(query(size)), UNRESOLVED)
@@ -676,7 +676,9 @@ def test_the_size_of_a_formed_term_takes_no_eigendecomposition(name):
     else:
         total = stx.assume(stx.inv(definite(first)) + definite(second), PD)
         values, vectors = np.linalg.eigh(np.linalg.inv(first) + second)
-        function, power = (stx.sqrtm, np.sqrt) if name == "root" else (stx.logm, np.log)
+        function, power = (
+            (stx.linalg.sqrtm, np.sqrt) if name == "root" else (stx.linalg.logm, np.log)
+        )
         query = stx.apply(function(total), ones)
         expected = vectors @ (power(values) * (vectors.T @ ones))
         most = 1
@@ -687,7 +689,7 @@ def test_the_size_of_a_formed_term_takes_no_eigendecomposition(name):
 
 
 @pytest.mark.parametrize("dtype", DTYPES)
-@pytest.mark.parametrize("function", [stx.sqrtm, stx.logm])
+@pytest.mark.parametrize("function", [stx.linalg.sqrtm, stx.linalg.logm])
 def test_digits_lost_beside_a_formed_term_are_refused(function, dtype):
     """inv(A) − inv(A) + s I keeps the digits of s only when s is not tiny beside inv(A)."""
     entries = rotated(0.5 ** np.abs(np.subtract.outer(np.arange(12), np.arange(12))), dtype)
@@ -701,7 +703,7 @@ def test_digits_lost_beside_a_formed_term_are_refused(function, dtype):
         if kept:
             assert result.ok
             np.testing.assert_allclose(
-                result.value, 1.0 if function is stx.sqrtm else 0.0, atol=2000 * eps
+                result.value, 1.0 if function is stx.linalg.sqrtm else 0.0, atol=2000 * eps
             )
         else:
             refused(result, UNRESOLVED, VIOLATED)
@@ -713,7 +715,7 @@ def test_a_root_refuses_a_rounded_literal_weight(weight):
 
     def root(size, square):
         total = weight * repeated(size) - repeated(square)
-        query = stx.diagonal(stx.sqrtm(stx.assume(total, stx.positive_semidefinite)))
+        query = stx.diagonal(stx.linalg.sqrtm(stx.assume(total, stx.positive_semidefinite)))
         return stx.results(query)
 
     data = jnp.asarray(weight, dtype), jnp.asarray(float(weight) ** 2, dtype)
@@ -722,7 +724,7 @@ def test_a_root_refuses_a_rounded_literal_weight(weight):
 
 
 def root_diagonal(total):
-    return stx.diagonal(stx.sqrtm(stx.assume(total, stx.positive_semidefinite)))
+    return stx.diagonal(stx.linalg.sqrtm(stx.assume(total, stx.positive_semidefinite)))
 
 
 def assert_root_refused(operator, *data):
@@ -906,7 +908,7 @@ def flushed_root(route, operator, *data, promised=True, flush=True):
     def root(*data):
         total = operator(*data)
         return stx.results(
-            root_diagonal(total) if promised else stx.diagonal(stx.sqrtm(total)), limits=ROOM
+            root_diagonal(total) if promised else stx.diagonal(stx.linalg.sqrtm(total)), limits=ROOM
         )
 
     backend = route.split()[0]
@@ -1086,7 +1088,7 @@ COMPOSED = {
     "product of blocks": (lambda k: halves(k) @ halves(k), UNIT),
     "inverse": (lambda k: SUBNORMAL * invertible(k), UNIT * 2.0**-1000),
     "small inverse": (lambda k: 2.0**-600 * invertible(k), UNIT * 2.0**600),
-    "root": (lambda k: SUBNORMAL * stx.sqrtm(definite(k)), UNIT * 2.0**1000),
+    "root": (lambda k: SUBNORMAL * stx.linalg.sqrtm(definite(k)), UNIT * 2.0**1000),
     "dense beside one": (dense, np.diag(BESIDE)),
     "factor beside one": (lambda d, k: stx.kron(stx.diag(d), dense(k)), BESIDE, UNIT),
     "banded": (lambda d: stx.banded(d[None], [0], SEMIDEFINITE), HIDDEN),
@@ -1376,7 +1378,7 @@ ONE_ROW = {
         ORDER,
     ),
     "root": (
-        lambda a: 2.0**-530 * stx.sqrtm(dense(a)),
+        lambda a: 2.0**-530 * stx.linalg.sqrtm(dense(a)),
         np.diag([2.0**-1020, 1.0]),
     ),
 }
@@ -1537,8 +1539,8 @@ def test_a_root_keeps_exact_sums_of_the_smallest_entries(structure, dtype, route
 
 
 CIRCULANTS = {
-    "alone": (lambda c: stx.sqrtm(c), 0.5),
-    "inverse": (lambda c: stx.sqrtm(stx.inv(c)), -0.5),
+    "alone": (lambda c: stx.linalg.sqrtm(c), 0.5),
+    "inverse": (lambda c: stx.linalg.sqrtm(stx.inv(c)), -0.5),
 }
 
 
@@ -1714,7 +1716,7 @@ def test_a_root_keeps_zeros_of_exact_products(dtype):
         "large": (stx.diag(np.full(2, 2.0**60, dtype)) - 2.0**60 * unit, [0, 0]),
     }
     for name, (total, squares) in sums.items():
-        query = stx.diagonal(stx.sqrtm(stx.assume(total, stx.positive_semidefinite)))
+        query = stx.diagonal(stx.linalg.sqrtm(stx.assume(total, stx.positive_semidefinite)))
         result = stx.results(query, limits=ROOM)
         assert result.ok, name
         np.testing.assert_allclose(result.value, np.sqrt(squares), rtol=4 * np.finfo(dtype).eps)
@@ -1725,7 +1727,9 @@ def test_a_root_keeps_zeros_of_exact_products(dtype):
 def test_the_root_of_a_zero_kronecker_sum_is_zero(room):
     zero, unit = stx.dense(np.zeros((2, 2)), stx.hermitian), stx.identity(2)
     total = stx.assume(stx.kron(zero, unit) + stx.kron(unit, zero), stx.hermitian)
-    result = stx.results(stx.sqrtm(total) @ np.ones(4), limits=stx.Limits(max_dense_entries=room))
+    result = stx.results(
+        stx.linalg.sqrtm(total) @ np.ones(4), limits=stx.Limits(max_dense_entries=room)
+    )
     assert result.ok
     np.testing.assert_array_equal(result.value, 0)
 
@@ -1741,7 +1745,7 @@ def test_shifted_kronecker_sums_keep_resolved_spectra(dtype, size):
         inverse_trace: 8 / 3,
         inverse_diagonal: np.full(4, 2 / 3),
         stx.logdet: 2 * np.log(3),
-        lambda a: stx.trace(stx.sqrtm(a)): 2 * np.sqrt(3) + 2,
+        lambda a: stx.trace(stx.linalg.sqrtm(a)): 2 * np.sqrt(3) + 2,
     }
     for first in (1.0, 0.0):
         operator = opposite_axes(2, first=first)
@@ -1820,12 +1824,12 @@ def test_trace_log_keeps_resolved_matrices_in_every_structure(dtype):
         (lambda x: stx.inv(definite(x)), -1),
         (lambda x: stx.block_diag(definite(1e-20 * x), definite(1e20 * x)), 2),
     ):
-        result = stx.results(stx.trace(stx.logm(operator(entries))), limits=ROOM)
+        result = stx.results(stx.trace(stx.linalg.logm(operator(entries))), limits=ROOM)
         assert result.ok
         np.testing.assert_allclose(result.value, copies * expected, rtol=tolerance)
     # Single precision resolves a large matrix of moderate condition.
     large = np.eye(300, dtype=dtype) + np.asarray(0.01, dtype)
-    assert stx.results(stx.trace(stx.logm(definite(large)))).ok
+    assert stx.results(stx.trace(stx.linalg.logm(definite(large)))).ok
 
 
 def test_the_singularity_check_forms_no_matrix():
@@ -1844,7 +1848,7 @@ def test_the_singularity_check_forms_no_matrix():
         "three axes": stx.kron_sum(*[definite(small)] * 3),
     }
     for operator in cases.values():
-        query = stx.trace(stx.logm(operator))
+        query = stx.trace(stx.linalg.logm(operator))
         plan = stx.plan(query, limits=stx.Limits(max_dense_entries=2000))
         assert trace_log in plan.rules_used
         assert plan.results(query).ok
@@ -1867,13 +1871,15 @@ def low_rank_indefinite(form):
 @pytest.mark.parametrize("base", ["identity", "diagonal", "banded"])
 def test_trace_log_counts_the_signs_of_a_low_rank_sum(base):
     """Two eigenvalues change sign together, so the determinant stays positive."""
-    query = stx.trace(stx.logm(low_rank_indefinite(f"{base} stored")))
+    query = stx.trace(stx.linalg.logm(low_rank_indefinite(f"{base} stored")))
     assert trace_log in stx.plan(query).rules_used
     refused(stx.results(query), VIOLATED)
-    query = stx.trace(stx.logm(low_rank_indefinite(f"{base} definite")))
+    query = stx.trace(stx.linalg.logm(low_rank_indefinite(f"{base} definite")))
     plan = stx.plan(query)
     assert trace_log in plan.rules_used and plan.relied_on == ()
-    dense = np.asarray(stx.compute(stx.dense_entries(low_rank_indefinite(f"{base} definite"))))
+    dense = np.asarray(
+        stx.compute(stx.linalg.dense_entries(low_rank_indefinite(f"{base} definite")))
+    )
     np.testing.assert_allclose(plan(query), np.linalg.slogdet(dense)[1], rtol=1e-12)
 
 
@@ -1891,7 +1897,7 @@ def test_trace_log_counts_the_signs_of_tensor_and_block_factors():
         block_tridiagonal(np.stack([signs, signs]), np.zeros((1, 4, 4))),
         hodlr((signs, np.eye(4)), (((np.zeros((4, 1)), np.zeros((4, 1))),),)),
     ):
-        query = stx.trace(stx.logm(stx.assume(operator, PD)))
+        query = stx.trace(stx.linalg.logm(stx.assume(operator, PD)))
         refused(stx.results(query, limits=ROOM), VIOLATED)
 
 
@@ -1938,7 +1944,7 @@ def test_logarithms_refuse_a_skew_part_on_its_own_scale(name, dtype, kind):
     matrix, operator = ASYMMETRIC[name]
 
     def function(a):
-        log = stx.logm(a)
+        log = stx.linalg.logm(a)
         return stx.trace(log) if kind == "trace" else log @ np.ones(a.shape[0], dtype)
 
     assert_refused(operator, matrix(dtype), VIOLATED, function=function)
@@ -2054,8 +2060,8 @@ def test_symmetry_is_not_required_of_the_parts_of_a_hermitian_matrix():
         stx.identity(6) + stored(u) @ stored(middle) @ stored(u.T),
         stx.identity(6) + stored(u) @ stored(u.T + np.eye(2, 6)) - stored(u) @ stored(np.eye(2, 6)),
     ):
-        dense = np.asarray(stx.compute(stx.dense_entries(operator)))
-        query = stx.trace(stx.logm(stx.assume(operator, PD)))
+        dense = np.asarray(stx.compute(stx.linalg.dense_entries(operator)))
+        query = stx.trace(stx.linalg.logm(stx.assume(operator, PD)))
         result = stx.results(query, limits=ROOM)
         assert result.ok
         np.testing.assert_allclose(result.value, np.linalg.slogdet(dense)[1], rtol=1e-12)

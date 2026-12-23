@@ -1422,7 +1422,7 @@ def direct_derivatives(backend, xp, transforms):
     matrix = assembled(bands, offsets)
     b, move, seed = rng.normal(size=(3, 6, 2))
     b[0, 1] = 1e-300
-    with stx.use_backend(backend), stx.default_rules.bind(by_name(backend)).use():
+    with stx.use_backend(backend), stx.api.default_rules.bind(by_name(backend)).use():
         a = stx.banded([xp.asarray(x) for x in bands], offsets)
         factors, pivots = structured.banded_lu(_pack(a, 1, 1), lower=1, upper=1)
 

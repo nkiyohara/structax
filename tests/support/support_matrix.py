@@ -163,7 +163,7 @@ def _problem(backend, dtype, case, *, scale=None, rhs=None):
         reference = _block_matrix(np.diag(d), np.tril(matrix))
     elif case == "stack":
         blocks = np.stack((matrix, matrix.T * 2))
-        operator = stx.mapped_direct_sum(stx.dense, array(blocks))
+        operator = stx.structures.mapped_direct_sum(stx.dense, array(blocks))
         reference = _block_matrix(*blocks)
     else:
         is_cg = case == "sparse_cg"
@@ -178,7 +178,9 @@ def _problem(backend, dtype, case, *, scale=None, rhs=None):
             *props,
         )
         options = dict(rtol=16 * float(np.finfo(dtype).eps), max_iterations=12, preconditioner=None)
-        method = stx.CG(**options) if is_cg else stx.GMRES(restart=len(d), **options)
+        method = (
+            stx.methods.CG(**options) if is_cg else stx.methods.GMRES(restart=len(d), **options)
+        )
     vector = _rhs(dtype, len(reference))
     rhs = backend.array(vector, dtype) if rhs is None else rhs
     return stx.solve(operator, rhs, method=method), _wide(reference), _wide(vector)

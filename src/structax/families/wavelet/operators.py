@@ -110,7 +110,7 @@ def wavelet(
 
     At each level, output j uses taps on samples 2j + k modulo the current length.
     Coefficients are packed as the coarsest approximation followed by details from
-    coarse to fine. The operator is promised `stx.unitary`, so its inverse is its
+    coarse to fine. The operator is promised `stx.properties.unitary`, so its inverse is its
     adjoint, the synthesis transform.
 
     Args:

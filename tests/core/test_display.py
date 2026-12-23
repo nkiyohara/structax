@@ -67,7 +67,7 @@ def test_plan_shows_escaped_tree_rule_sources_and_promises():
         proof="<proof>",
         reference="<reference>",
     )
-    rules = Rules(tuple(rule if r is dense_rules.cholesky else r for r in stx.default_rules))
+    rules = Rules(tuple(rule if r is dense_rules.cholesky else r for r in stx.api.default_rules))
     plan = stx.plan(_query(), rules=rules)
     plain = plan.explain()
     html = plan._repr_html_()
@@ -98,7 +98,7 @@ def test_plan_shows_escaped_tree_rule_sources_and_promises():
 def test_inspection_shows_calls_costs_promises_and_escaped_duplicates():
     filename = "<cell&\"'>"
     query = _query()
-    with stx.record_plans() as report:
+    with stx.api.record_plans() as report:
         code = compile("stx.compute(query)\nstx.compute(query)", filename, "exec")
         exec(code, {"stx": stx, "query": query})
 
@@ -141,8 +141,8 @@ def test_empty_plan_shows_empty_tree_legend_and_promises():
 def test_plan_repr_names_approximate_methods():
     a = stx.dense(np.array([[4.0, 1.0], [1.0, 3.0]]), stx.positive_definite)
     queries = (
-        stx.solve(a, np.ones(2), method=stx.CG(preconditioner=None)),
-        stx.logdet(a, method=stx.SLQ(4), key=np.array(3)),
+        stx.solve(a, np.ones(2), method=stx.methods.CG(preconditioner=None)),
+        stx.logdet(a, method=stx.methods.SLQ(4), key=np.array(3)),
     )
     with stx.use_backend("numpy"):
         plan = stx.plan(queries)
@@ -150,7 +150,7 @@ def test_plan_repr_names_approximate_methods():
 
 
 def test_inspection_repr_counts_one_call_without_duplicates():
-    with stx.record_plans() as report:
+    with stx.api.record_plans() as report:
         stx.compute(_query())
     assert repr(report) == "PlanRecording(1 call)"
 

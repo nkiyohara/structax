@@ -59,7 +59,7 @@ def test_compound_shares_factorization_without_ambient_formation(compound, monke
     n = len(compound[-1])
     with stx.use_backend("numpy"):
         queries = compound_queries(*compound)
-        with stx.record_plans() as recording:
+        with stx.api.record_plans() as recording:
             answers = stx.results(queries, limits=Limits(max_dense_entries=n * 4))
         for result, ref in zip(answers, reference(*compound), strict=True):
             assert_ok_value(result, ref, rtol=2e-5, atol=2e-5)
@@ -323,7 +323,7 @@ def test_matrix_free_iterative(method):
     if method == "cg":
         h = stx.assume(h, stx.positive_definite)
     y = rng.normal(size=6)
-    algorithm = stx.CG(rtol=1e-13) if method == "cg" else stx.GMRES(rtol=1e-13)
+    algorithm = stx.methods.CG(rtol=1e-13) if method == "cg" else stx.methods.GMRES(rtol=1e-13)
     query = stx.solve(h, y, method=algorithm)
     with stx.use_backend("numpy"):
         plan = stx.plan(query, limits=Limits(max_dense_entries=0))
@@ -373,23 +373,23 @@ def test_explicit_decompositions(form):
     from structax.generic.schur import schur_factorization
 
     decompositions = {
-        "lu": (lu, factored_forms.solvable, stx.full_column_rank),
-        "qr": (qr, factored_forms.isometric, stx.full_column_rank),
+        "lu": (lu, factored_forms.solvable, stx.properties.full_column_rank),
+        "qr": (qr, factored_forms.isometric, stx.properties.full_column_rank),
         "eigh": (eigh, factored_forms.eigen, stx.positive_definite),
         "cholesky": (cholesky, factored_forms.sqrt_factor, stx.positive_definite),
-        "schur": (schur_factorization, factored_forms.schur, stx.full_column_rank),
+        "schur": (schur_factorization, factored_forms.schur, stx.properties.full_column_rank),
     }
     chosen, shape, promise = decompositions[form]
 
     @reduction(TensorEntries, forms=lambda a: (factored_forms.FormRequest(a, shape),))
     def contract_from_form(a: Dense, forms):
-        return ask(stx.dense_entries(forms[0]))
+        return ask(stx.linalg.dense_entries(forms[0]))
 
     competing = {rule for rule, _, _ in decompositions.values() if rule is not chosen}
     rules = Rules(
         tuple(
             rule
-            for rule in stx.default_rules.rules
+            for rule in stx.api.default_rules.rules
             if rule not in competing and rule is not contract_operator
         )
     )
@@ -398,7 +398,7 @@ def test_explicit_decompositions(form):
     y = np.array([2.0, 3.0, -2.0])
     limits = Limits(max_dense_entries=9)
     with stx.use_backend("numpy"):
-        with stx.record_plans() as recording:
+        with stx.api.record_plans() as recording:
             saved = stx.factor(
                 stx.dense(a, promise),
                 for_queries=lambda op: TensorEntries(operator=op),
@@ -420,11 +420,11 @@ def test_functions_on_defective_blocks(name, p):
     a = stx.dense(m)
     f = {
         "exp": stx.expm,
-        "sqrt": stx.sqrtm,
-        "log": stx.logm,
-        "power": lambda x: stx.fractional_matrix_power(x, p),
+        "sqrt": stx.linalg.sqrtm,
+        "log": stx.linalg.logm,
+        "power": lambda x: stx.linalg.fractional_matrix_power(x, p),
     }[name]
-    query = stx.dense_entries(stx.block_diag(a, f(a)))
+    query = stx.linalg.dense_entries(stx.block_diag(a, f(a)))
     fn = {
         "exp": linalg.expm,
         "sqrt": linalg.sqrtm,
@@ -514,7 +514,7 @@ def test_singular_unresolved_and_per_column_masking():
 
 def test_power_semisimple_zero_and_function_domain():
     def query(matrix):
-        return stx.dense_entries(stx.fractional_matrix_power(stx.dense(matrix), 0.25))
+        return stx.linalg.dense_entries(stx.linalg.fractional_matrix_power(stx.dense(matrix), 0.25))
 
     with stx.use_backend("numpy"):
         good = query(np.array([[16.0, 2.0], [0.0, 0.0]]))

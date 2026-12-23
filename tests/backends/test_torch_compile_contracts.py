@@ -77,7 +77,9 @@ def test_compiled_plans_of_one_tensor_signature_keep_their_own_answers(pair, com
         torch.testing.assert_close(*gradients)
 
 
-@pytest.mark.parametrize("method", [None, stx.IterativeRefinement()], ids=["direct", "refined"])
+@pytest.mark.parametrize(
+    "method", [None, stx.methods.IterativeRefinement()], ids=["direct", "refined"]
+)
 @pytest.mark.parametrize(
     "chunk, grad_a, grad_b", [(None, False, True), (1, True, False), (2, True, True)]
 )
@@ -124,7 +126,11 @@ def test_fullgraph_batch_solve_across_layouts_and_methods():
     rhs = tensor([[1.0, 2.0], [3.0, 4.0], [2.0, 0.0]], requires_grad=True)
     matrices = torch.stack((matrix, matrix * 2, matrix * 3))
     # Exercise Dynamo's shape history across plans without resetting its caches.
-    for a, method in ((matrix, None), (matrices, None), (matrix, stx.IterativeRefinement())):
+    for a, method in (
+        (matrix, None),
+        (matrices, None),
+        (matrix, stx.methods.IterativeRefinement()),
+    ):
         q = stx.batch(
             lambda x, y: stx.solve(_spd(x), y, method=method),
             a,
@@ -186,13 +192,15 @@ def test_compiled_plan_is_one_wrapper_on_every_backend(backend):
 def test_cancelled_orthonormal_generator_names_no_placeholder_operands():
     with stx.use_backend("numpy"):
         signature = Signature(inputs=TensorSpace((Axis(2),)), outputs=TensorSpace((Axis(3),)))
-        operand = TensorNetwork.from_array(np.eye(3, 2), signature, properties=(stx.isometric,))
+        operand = TensorNetwork.from_array(
+            np.eye(3, 2), signature, properties=(stx.properties.isometric,)
+        )
         product = operand.H @ operand
         plan = stx.plan(product)
         np.testing.assert_allclose(plan(product), np.eye(2))
         steps = [step for step in plan.rewrite_steps if step.rule.name == "isometric_cancel"]
         assert steps and all(step.source is None and step.result is None for step in steps)
-        assert any(prop == stx.isometric for _, prop in plan.relied_on)
+        assert any(prop == stx.properties.isometric for _, prop in plan.relied_on)
         assert "A @ A.H" not in plan.explain()
 
 
@@ -464,7 +472,7 @@ _KRYLOV = {
 
 
 def _krylov(name, compiler):
-    method = getattr(stx, name)()
+    method = getattr(stx.methods, name)()
 
     @torch.compile(fullgraph=True, isolate_recompiles=True, backend=compiler)
     @stx.compute
@@ -528,7 +536,7 @@ def _domain_case(name):
                 )
             ), (tensor([2.0]),)
         case "iterative root":
-            method = stx.GMRES(preconditioner=None)
+            method = stx.methods.GMRES(preconditioner=None)
             return (lambda x: stx.implicit.find_root(lambda y: y - 1, x, inner_method=method)), (
                 tensor([2.0]),
             )
@@ -559,7 +567,7 @@ def _domain_case(name):
                 )
             ), (tensor([2.0]),)
         case "iterative fixed point":
-            method = stx.GMRES(preconditioner=None)
+            method = stx.methods.GMRES(preconditioner=None)
             return (
                 lambda x: stx.implicit.fixed_point(
                     lambda y: y / 2 + 0.5, x, derivative_method=method
@@ -721,7 +729,7 @@ def test_eigh_marks_a_nonfinite_matrix_instead_of_raising(nonfinite):
     unread = good.clone()
     unread[0, 1] = nonfinite
     torch.testing.assert_close(eigh(unread)[0], torch.linalg.eigvalsh(good))
-    assert not stx.results(stx.inertia(stx.dense(bad, stx.hermitian))).ok
+    assert not stx.results(stx.linalg.inertia(stx.dense(bad, stx.hermitian))).ok
 
 
 def _model(x):

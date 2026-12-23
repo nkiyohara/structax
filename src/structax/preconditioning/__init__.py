@@ -1,7 +1,7 @@
 """Preconditioners for the iterative methods.
 
 Pass one as `preconditioner=` to a named Krylov method, as in
-`stx.CG(preconditioner=incomplete_cholesky_preconditioner(A))`. A preconditioner
+`stx.methods.CG(preconditioner=incomplete_cholesky_preconditioner(A))`. A preconditioner
 changes how fast an iteration converges, never what it converges to: the residual is
 still checked against the operator as written. `Nystrom` and `PivotedCholesky` build
 one from the operator when the plan runs.

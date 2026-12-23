@@ -14,7 +14,8 @@ from support.arrays import assert_ok_value
 from support.cases import representative_cases
 
 import structax as stx
-from structax import default_rules, functions, kernels
+from structax import functions, kernels
+from structax.api import default_rules
 from structax.backends import use_backend
 from structax.calculus.derivatives import function_chain
 from structax.functions import matrix_functions as mf
@@ -31,7 +32,7 @@ from structax.functions.matrix_functions import (
 from structax.functions.spectral import eigenpairs, singular_triplets
 from structax.operators import same
 
-RULES = stx.default_rules
+RULES = stx.api.default_rules
 
 CUBIC = mf.matrix_function(
     "cubic",
@@ -107,7 +108,7 @@ def test_sine_preserves_small_complex_coefficients(value):
     with use_backend("numpy"):
         a = stx.diag(np.array([value], dtype=np.complex128))
         x = np.array([1e20])
-        assert_ok_value(stx.results(stx.sinm(a) @ x), np.sin(value) * x, rtol=2e-10, atol=0)
+        assert_ok_value(stx.results(stx.linalg.sinm(a) @ x), np.sin(value) * x, rtol=2e-10, atol=0)
 
 
 @pytest.mark.parametrize("function,reference", REFERENCES)
@@ -128,12 +129,12 @@ def test_hermitian_queries(function, reference):
 def test_nonhermitian_normal_operator():
     a = np.array(((0.0, -1.0), (1.0, 0.0)))
     b = np.array([1.0, 2.0])
-    query = stx.apply(mf.sinm(stx.dense(a, stx.normal)), b)
+    query = stx.apply(mf.sinm(stx.dense(a, stx.properties.normal)), b)
     rules = RULES.without("matrix_function_schur")
     plan = stx.plan(query, rules=rules)
     assert "normal_schur_eigen" in plan.explain()
     assert_ok_value(plan.results(query), sla.sinm(a) @ b, rtol=2e-10, atol=2e-10)
-    bad = stx.apply(mf.sinm(stx.dense(a + np.diag([0.0, 1.0]), stx.normal)), b)
+    bad = stx.apply(mf.sinm(stx.dense(a + np.diag([0.0, 1.0]), stx.properties.normal)), b)
     answer = plan.results(bad)
     assert np.all(answer.status == stx.Status.VIOLATED)
     assert np.isnan(answer.value).all()
@@ -205,7 +206,7 @@ def test_sine_frechet_for_large_nodes(node, gap):
     x = jnp.array([0.0, 1.0])
 
     def action(matrix):
-        return stx.compute(stx.sinm(stx.dense(matrix, stx.hermitian)) @ x)
+        return stx.compute(stx.linalg.sinm(stx.dense(matrix, stx.hermitian)) @ x)
 
     if gap < 1:
         # At adjacent floats, expand sin(node + gap) with the angle addition formula.
@@ -236,7 +237,7 @@ def test_slq_traces(function, reference):
     a = np.eye(n) + 0.2 * np.outer(v, v)
     target = (n - 1) * reference(1.0) + reference(1.2)
     f = function(stx.dense(a, stx.positive_definite))
-    query = stx.trace(f, method=stx.SLQ(64, num_steps=2), key=jax.random.key(40))
+    query = stx.trace(f, method=stx.methods.SLQ(64, num_steps=2), key=jax.random.key(40))
     plan = stx.plan(query, rules=RULES, limits=stx.Limits(max_dense_entries=0))
     out = jax.jit(lambda: plan.results(query))()
     assert out.ok and out.diagnostics.standard_error > 0
@@ -258,7 +259,7 @@ def test_slq_rejects_ritz_nodes_outside_the_declared_domain(false_promise):
     property_ = stx.positive_definite if false_promise else stx.hermitian
     function = logm if false_promise else POSITIVE_LOG
     a = stx.diag(np.array([-1.0, 2.0]), property_)
-    query = stx.trace(function(a), method=stx.SLQ(3, num_steps=2), key=jax.random.key(0))
+    query = stx.trace(function(a), method=stx.methods.SLQ(3, num_steps=2), key=jax.random.key(0))
     answer = stx.results(query, limits=stx.Limits(max_dense_entries=0))
     expected = stx.Status.VIOLATED if false_promise else stx.Status.UNRESOLVED
     assert answer.status == expected and np.isnan(answer.value)
@@ -372,7 +373,9 @@ def test_torch_cpu():
         limits=stx.Limits(max_dense_entries=0),
     )
     assert_ok_value(answer, np.cos(np.diag(symmetric.numpy())) * b, rtol=2e-10, atol=2e-10)
-    query = stx.trace(f, method=stx.SLQ(4, num_steps=3), key=torch.tensor(7, dtype=torch.int64))
+    query = stx.trace(
+        f, method=stx.methods.SLQ(4, num_steps=3), key=torch.tensor(7, dtype=torch.int64)
+    )
     answer = stx.results(query, limits=stx.Limits(max_dense_entries=0))
     assert_ok_value(answer, np.sum(np.cos(np.diag(symmetric.numpy()))), rtol=2e-10, atol=2e-10)
 
@@ -397,7 +400,9 @@ def test_cross_lane_composition_and_diagnostics():
     # 1. LanczosFunction exposes error_indicator on public Diagnostics (#31)
     k_op = stx.dense(matrix, stx.positive_definite)
     lanczos_res = stx.results(
-        stx.apply(stx.logm(k_op), rhs, method=stx.LanczosFunction(num_steps=10, rtol=1e-7)),
+        stx.apply(
+            stx.linalg.logm(k_op), rhs, method=stx.methods.LanczosFunction(num_steps=10, rtol=1e-7)
+        ),
         limits=stx.Limits(max_dense_entries=0),
     )
     assert lanczos_res.ok
@@ -413,7 +418,7 @@ def test_cross_lane_composition_and_diagnostics():
                 k_op,
                 k=2,
                 which="smallest",
-                method=stx.LOBPCG(rtol=1e-7, preconditioner=pre),
+                method=stx.methods.LOBPCG(rtol=1e-7, preconditioner=pre),
                 key=key,
             ),
             limits=stx.Limits(max_dense_entries=0),
@@ -459,11 +464,11 @@ MATRIX_MODULES = (
 
 
 def test_direct_exports_and_rule_identity():
-    assert cosm is mf.cosm is functions.cosm is stx.cosm
+    assert cosm is mf.cosm is functions.cosm is stx.linalg.cosm
     assert eigenpairs is spectral.eigenpairs is functions.eigenpairs is stx.eigenpairs
     assert singular_triplets is functions.singular_triplets is stx.singular_triplets
     for name in ("sinm", "cosm", "sinhm", "coshm", "tanhm", "inv_sqrtm"):
-        function = getattr(stx, name)
+        function = getattr(stx.linalg, name)
         assert function.__name__ == name
         assert "operator" in function.__doc__
         assert repr(function) == f"<matrix function {name}>"
@@ -483,7 +488,7 @@ def test_direct_exports_and_rule_identity():
     assert set(functions.subspaces.rules).isdisjoint(spectral.rules)
     assert len(functions.rules) == 162
     for rule in functions.rules:
-        assert sum(candidate is rule for candidate in stx.default_rules) == 1
+        assert sum(candidate is rule for candidate in stx.api.default_rules) == 1
     assert set(functions.__all__) <= set(dir(functions))
     for name in MATRIX_MODULES:
         module = importlib.import_module(f"{PACKAGE}.matrix_functions.{name}")
@@ -500,7 +505,7 @@ def test_cold_direct_imports(module):
 import importlib
 module = importlib.import_module("{PACKAGE}.{module}")
 from structax.functions import rules
-from structax import default_rules
+from structax.api import default_rules
 assert importlib.import_module(module.__name__) is module
 assert len(rules) == 162
 assert all(sum(candidate is rule for candidate in default_rules) == 1 for rule in rules)
@@ -515,7 +520,7 @@ def test_direct_hermitian_matrix_function_and_eigenpairs():
     expected_function = (expected_vectors / np.sqrt(expected_values)) @ expected_vectors.T
     with use_backend("numpy"):
         operator = stx.dense(matrix, stx.positive_definite)
-        actual = stx.compute(stx.dense_entries(inv_sqrtm(operator)), errors="raise")
+        actual = stx.compute(stx.linalg.dense_entries(inv_sqrtm(operator)), errors="raise")
         values, vectors = stx.compute(eigenpairs(operator), errors="raise")
     np.testing.assert_allclose(actual, expected_function, atol=1e-13)
     np.testing.assert_allclose(values, expected_values, atol=1e-13)
@@ -532,7 +537,7 @@ def test_direct_matrix_function_schur_parlett():
         - np.cos(0.3) / 2 * (nilpotent @ nilpotent)
     )
     with use_backend("numpy"):
-        query = stx.dense_entries(cosm(stx.dense(matrix)))
+        query = stx.linalg.dense_entries(cosm(stx.dense(matrix)))
         plan = stx.plan(query)
         assert "matrix_function_schur" in plan.explain()
         np.testing.assert_allclose(plan(query, errors="raise"), expected, atol=1e-13)
@@ -687,8 +692,9 @@ def test_public_exports_preserved(name, module):
     defining_module = importlib.import_module(f"structax.functions.matrix_functions.{module}")
     assert name in mf.__all__
     assert getattr(mf, name) is getattr(defining_module, name)
-    if hasattr(stx, name):
-        assert getattr(stx, name) is getattr(mf, name)
+    owner = stx.linalg if name in stx.linalg.__all__ else stx
+    if hasattr(owner, name):
+        assert getattr(owner, name) is getattr(mf, name)
 
 
 @pytest.mark.parametrize("name", SHARED_OPERATIONS)
@@ -709,7 +715,7 @@ def test_cold_submodule_import_preserves_registry(module):
 import importlib
 first = importlib.import_module("structax.functions.matrix_functions.{module}")
 from structax.functions import matrix_functions
-from structax import default_rules
+from structax.api import default_rules
 assert len(matrix_functions.rules) == 78
 assert all(rule in default_rules.rules for rule in matrix_functions.rules)
 assert importlib.import_module(first.__name__) is first
@@ -827,11 +833,11 @@ def test_phi_action_eager_torch_rhs(dtype, columns):
         if columns:
             b0 = np.stack((b0, 2 * b0), axis=1)
             b1 = np.stack((b1, -b1), axis=1)
-        query = stx.phi_action(
+        query = stx.linalg.phi_action(
             stx.diag(torch.as_tensor(diagonal)),
             torch.as_tensor(b0),
             torch.as_tensor(b1),
-            method=stx.TaylorExp(rtol=1e-6),
+            method=stx.methods.TaylorExp(rtol=1e-6),
         )
         answer = stx.results(query)
         assert answer.ok, answer

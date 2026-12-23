@@ -130,12 +130,14 @@ def test_cancelling_guarded_network_sums_preserve_status(status):
 
 
 def test_network_rules_dispatch_only_to_networks_and_inverse_kronecker_lifts():
-    assert not set(rewrites.rules).intersection(stx.default_rules.saturation_rules_for(Sum))
+    assert not set(rewrites.rules).intersection(stx.api.default_rules.saturation_rules_for(Sum))
     with stx.use_backend("numpy"):
         left, right = np.array([2.0, 3.0]), np.array([5.0, 4.0, 2.0])
         a, b = stx.diag(left), stx.diag(right)
         direct = Inverse(stx.kron(a, b))
-        saturation = saturate_operators(direct, stx.default_rules, stx.Limits(), backend="numpy")
+        saturation = saturate_operators(
+            direct, stx.api.default_rules, stx.Limits(), backend="numpy"
+        )
         assert any(
             isinstance(candidate, Kronecker)
             and any(step.rule is rewrites.inverse_kronecker for step in path)

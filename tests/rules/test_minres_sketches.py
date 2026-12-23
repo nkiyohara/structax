@@ -42,7 +42,7 @@ def test_unwrap_containers_and_explicit_materialization():
         stx.to_dense(stx.identity(10_000))
     with pytest.raises(stx.PlanningError):
         stx.to_dense(a, limits=stx.Limits(max_dense_entries=0))
-    assert stx.to_dense(stx.dft(16)).shape == (16, 16)
+    assert stx.to_dense(stx.structures.dft(16)).shape == (16, 16)
     assert stx.to_dense(stx.toeplitz(jnp.arange(10.0))).shape == (10, 10)
 
 
@@ -78,7 +78,7 @@ def test_minres_backends(backend, complex, preconditioned):
             if preconditioned
             else None
         )
-        method = stx.MINRES(rtol=1e-10, max_iterations=50, preconditioner=pre)
+        method = stx.methods.MINRES(rtol=1e-10, max_iterations=50, preconditioner=pre)
         query = stx.solve(stx.dense(convert(a), stx.hermitian), convert(b), method=method)
         result = stx.results(query, limits=stx.Limits(max_dense_entries=0))
         assert result.ok
@@ -90,14 +90,16 @@ def test_minres_columns_and_violated_preconditioner():
     a = stx.diag(jnp.array([-1.0, 2.0, 4.0]), stx.hermitian)
     b = jnp.array([[0.0, 1.0, 1.0], [0.0, 0.0, 1.0], [0.0, 0.0, 1.0]])
     result = stx.results(
-        stx.solve(a, b, method=stx.MINRES(max_iterations=1, rtol=1e-12, preconditioner=None)),
+        stx.solve(
+            a, b, method=stx.methods.MINRES(max_iterations=1, rtol=1e-12, preconditioner=None)
+        ),
     )
     np.testing.assert_array_equal(result.status, [0, 0, 1])
     np.testing.assert_array_equal(result.diagnostics.iterations, [0, 1, 1])
     assert np.isnan(result.value[:, 2]).all()
     for diagonal in [jnp.array([-1.0, -1.0, -1.0]), jnp.array([np.nan, 1.0, 1.0])]:
         pre = stx.diag(diagonal, stx.positive_definite)
-        result = stx.results(stx.solve(a, b[:, 2], method=stx.MINRES(preconditioner=pre)))
+        result = stx.results(stx.solve(a, b[:, 2], method=stx.methods.MINRES(preconditioner=pre)))
         assert result.status == stx.Status.VIOLATED
         assert np.isnan(result.value).all()
 
@@ -108,7 +110,7 @@ def test_minres_jax_transformations(preconditioned):
     a = jnp.asarray(matrix(complex=True))
     b = jnp.arange(8.0) + 0.5j
     pre = stx.diag(jnp.arange(1.0, 9.0), stx.positive_definite) if preconditioned else None
-    method = stx.MINRES(rtol=1e-11, preconditioner=pre)
+    method = stx.methods.MINRES(rtol=1e-11, preconditioner=pre)
 
     def f(a, b):
         return stx.compute(stx.solve(stx.dense(a, stx.hermitian), b, method=method))
@@ -140,7 +142,7 @@ def test_minres_jax_transformations(preconditioned):
 def test_approx_hermitian_solve_uses_minres():
     a = jnp.asarray(matrix(20))
     op = stx.linear(lambda b, a: a @ b, a.shape, a.dtype, stx.hermitian, inputs=(a,))
-    query = stx.solve(op, jnp.ones(20), method=stx.Auto(preconditioner=None))
+    query = stx.solve(op, jnp.ones(20), method=stx.methods.Auto(preconditioner=None))
     plan = stx.plan(query, limits=stx.Limits(max_dense_entries=0))
     assert "solve_minres" in plan.explain()
     assert plan.results(query).ok
@@ -148,7 +150,12 @@ def test_approx_hermitian_solve_uses_minres():
 
 @pytest.mark.slow
 @pytest.mark.parametrize(
-    "method,query", [(stx.HutchPP, stx.trace), (stx.XTrace, stx.trace), (stx.XDiag, stx.diagonal)]
+    "method,query",
+    [
+        (stx.methods.HutchPP, stx.trace),
+        (stx.methods.XTrace, stx.trace),
+        (stx.methods.XDiag, stx.diagonal),
+    ],
 )
 @pytest.mark.parametrize("inverse", [False, True])
 @pytest.mark.parametrize("complex", [False, True])
@@ -158,7 +165,7 @@ def test_sketch_jax_transpose_and_inverse(method, query, inverse, complex):
     direction = jnp.asarray(
         rng.normal(size=a.shape) + (1j * rng.normal(size=a.shape) if complex else 0)
     )
-    solver = stx.MINRES(rtol=1e-11, preconditioner=None) if inverse else None
+    solver = stx.methods.MINRES(rtol=1e-11, preconditioner=None) if inverse else None
     setting = method(6, inner_method=solver)
     key = jax.random.key(32)
 
@@ -192,7 +199,9 @@ def test_sketch_jax_transpose_and_inverse(method, query, inverse, complex):
 
 
 @pytest.mark.slow
-@pytest.mark.parametrize("factory,query", [(stx.XTrace, stx.trace), (stx.XDiag, stx.diagonal)])
+@pytest.mark.parametrize(
+    "factory,query", [(stx.methods.XTrace, stx.trace), (stx.methods.XDiag, stx.diagonal)]
+)
 @pytest.mark.parametrize("n,rank,probes", [(12, 2, 10), (4, 1, 16), (0, 0, 4), (8, 0, 8)])
 def test_exchangeable_low_rank_and_empty(factory, query, n, rank, probes):
     rng = np.random.default_rng(91)
@@ -215,8 +224,8 @@ def test_complete_sketch_uses_the_coordinate_basis(backend, count):
     op = stx.dense(backend.array(data))
     key = backend.key(2)
     queries = (
-        stx.diagonal(op, method=stx.XDiag(count), key=key),
-        stx.trace(op, method=stx.XTrace(count), key=key),
+        stx.diagonal(op, method=stx.methods.XDiag(count), key=key),
+        stx.trace(op, method=stx.methods.XTrace(count), key=key),
     )
     limits = stx.Limits(max_dense_entries=0)
     for query, shared, expected in zip(
@@ -246,8 +255,8 @@ def test_dependent_signs_cannot_certify_a_sampling_error():
         d = np.arange(1.0, 5.0)
         a = stx.diag(d)
         queries = (
-            stx.diagonal(a, method=stx.XDiag(4), key=key),
-            stx.trace(a, method=stx.XTrace(4), key=key),
+            stx.diagonal(a, method=stx.methods.XDiag(4), key=key),
+            stx.trace(a, method=stx.methods.XTrace(4), key=key),
         )
         diagonal, trace = stx.results(queries)
         assert np.max(abs(diagonal.unwrap() - d)) > 0.5
@@ -259,7 +268,7 @@ def test_dependent_signs_cannot_certify_a_sampling_error():
 def test_complete_sketch_inverse_derivatives_use_the_inner_solver():
     def estimate(d):
         op = stx.inv(stx.diag(d, stx.positive_definite))
-        method = stx.XDiag(8, inner_method=stx.CG(preconditioner=None))
+        method = stx.methods.XDiag(8, inner_method=stx.methods.CG(preconditioner=None))
         return stx.compute(
             stx.diagonal(op, method=method, key=jax.random.key(3)),
             limits=stx.Limits(max_dense_entries=0),
@@ -278,7 +287,7 @@ def test_xdiag_inverse_cg_without_forming():
     key = jax.random.key(7)
     query = stx.diagonal(
         stx.inv(stx.diag(d, stx.positive_definite)),
-        method=stx.XDiag(20, inner_method=stx.CG(rtol=1e-12, preconditioner=None)),
+        method=stx.methods.XDiag(20, inner_method=stx.methods.CG(rtol=1e-12, preconditioner=None)),
         key=key,
     )
     plan = stx.plan(query, limits=stx.Limits(max_dense_entries=0))
@@ -304,14 +313,14 @@ def test_xdiag_inverse_cg_without_forming():
     assert "diagonal_xdiag" in {rule.name for rule in plan.rules_used}
 
 
-@pytest.mark.parametrize("factory", [stx.XTrace, stx.XDiag])
+@pytest.mark.parametrize("factory", [stx.methods.XTrace, stx.methods.XDiag])
 def test_exchangeable_validation(factory):
     for count in (0, 3, 4.5, True):
         with pytest.raises(ValueError, match="integer >= 4"):
             factory(count)
     with pytest.raises(ValueError):
         factory(4, inner_method="CG")
-    if factory is stx.XDiag:
+    if factory is stx.methods.XDiag:
         with pytest.raises(stx.PlanningError, match="main diagonal"):
             stx.compute(
                 stx.diagonal(stx.identity(4), offset=1, method=factory(4), key=jax.random.key(2))
@@ -323,9 +332,9 @@ def test_held_sketch_derivatives_are_unbiased():
     direction = jnp.arange(25.0).reshape(5, 5) / 20
     keys = jax.random.split(jax.random.key(3), 512)
     for method, query in [
-        (stx.HutchPP(6), stx.trace),
-        (stx.XTrace(6), stx.trace),
-        (stx.XDiag(6), stx.diagonal),
+        (stx.methods.HutchPP(6), stx.trace),
+        (stx.methods.XTrace(6), stx.trace),
+        (stx.methods.XDiag(6), stx.diagonal),
     ]:
 
         def sample(key):
@@ -346,7 +355,7 @@ def test_torch_minres_autograd_and_compile():
     a = torch.tensor(matrix(4), requires_grad=True)
     b = torch.arange(4, dtype=torch.float64)
     for pre in [None, stx.diag(torch.arange(1, 5, dtype=torch.float64), stx.positive_definite)]:
-        method = stx.MINRES(rtol=1e-11, preconditioner=pre)
+        method = stx.methods.MINRES(rtol=1e-11, preconditioner=pre)
 
         def make(a):
             return stx.solve(stx.dense(a, stx.hermitian), b, method=method)
@@ -372,14 +381,19 @@ def test_torch_minres_autograd_and_compile():
 
 @pytest.mark.torch
 @pytest.mark.parametrize(
-    "factory,query", [(stx.HutchPP, stx.trace), (stx.XTrace, stx.trace), (stx.XDiag, stx.diagonal)]
+    "factory,query",
+    [
+        (stx.methods.HutchPP, stx.trace),
+        (stx.methods.XTrace, stx.trace),
+        (stx.methods.XDiag, stx.diagonal),
+    ],
 )
 @pytest.mark.parametrize("inverse", [False, True])
 def test_torch_sketch_gradient(factory, query, inverse):
     torch = pytest.importorskip("torch")
     a = torch.tensor(matrix(5, complex=True), requires_grad=True)
     method = factory(
-        6, inner_method=stx.MINRES(rtol=1e-11, preconditioner=None) if inverse else None
+        6, inner_method=stx.methods.MINRES(rtol=1e-11, preconditioner=None) if inverse else None
     )
 
     def f(a):
@@ -398,9 +412,14 @@ def test_torch_sketch_gradient(factory, query, inverse):
 
 @pytest.mark.slow
 @pytest.mark.parametrize(
-    "factory,query", [(stx.HutchPP, stx.trace), (stx.XTrace, stx.trace), (stx.XDiag, stx.diagonal)]
+    "factory,query",
+    [
+        (stx.methods.HutchPP, stx.trace),
+        (stx.methods.XTrace, stx.trace),
+        (stx.methods.XDiag, stx.diagonal),
+    ],
 )
-@pytest.mark.parametrize("solver", [None, stx.CG(rtol=1e-11, preconditioner=None)])
+@pytest.mark.parametrize("solver", [None, stx.methods.CG(rtol=1e-11, preconditioner=None)])
 def test_sketch_inverse_exact_and_cg_derivatives(factory, query, solver):
     a = jnp.asarray(matrix(5))
     a = a @ a.T + jnp.eye(5)
@@ -422,7 +441,9 @@ def test_sketch_inverse_exact_and_cg_derivatives(factory, query, solver):
 
 
 @pytest.mark.parametrize("backend", ["numpy", "torch"])
-@pytest.mark.parametrize("factory,query", [(stx.XTrace, stx.trace), (stx.XDiag, stx.diagonal)])
+@pytest.mark.parametrize(
+    "factory,query", [(stx.methods.XTrace, stx.trace), (stx.methods.XDiag, stx.diagonal)]
+)
 def test_exchangeable_backend_low_rank(backend, factory, query):
     a = matrix(6, complex=True)[:, :1]
     a = a @ a.conj().T
@@ -450,9 +471,9 @@ def test_approx_block_indefinite_solve_with_auto_preconditioner():
     h = stx.diag(jnp.arange(1.0, 11.0), stx.positive_definite)
     j = stx.dense(jnp.ones((1, 10)))
     a = stx.assume(stx.block([[h, j.H], [j, None]]), stx.hermitian)
-    query = stx.solve(a, jnp.ones(11), method=stx.Auto())
+    query = stx.solve(a, jnp.ones(11), method=stx.methods.Auto())
     plan = stx.plan(query, limits=stx.Limits(max_dense_entries=0))
-    assert plan.methods == (stx.MINRES,)
+    assert plan.methods == (stx.methods.MINRES,)
     assert plan.results(query).ok
 
 
@@ -461,7 +482,7 @@ def test_minres_checks_the_rescaled_solution_without_independent_checks():
         query = stx.solve(
             stx.diag(np.array([1e-300]), stx.hermitian),
             np.array([1e300]),
-            method=stx.MINRES(preconditioner=None),
+            method=stx.methods.MINRES(preconditioner=None),
         )
         result = stx.results(query, verify_residuals=False)
         assert result.status == stx.Status.NOT_CONVERGED
@@ -493,7 +514,7 @@ def test_minres_uses_one_operator_action_per_iteration():
     a = stx.linear(apply_matrix, matrix.shape, matrix.dtype, stx.hermitian)
     with stx.use_backend("numpy"):
         result = stx.results(
-            stx.solve(a, rhs, method=stx.MINRES(preconditioner=None, rtol=1e-12)),
+            stx.solve(a, rhs, method=stx.methods.MINRES(preconditioner=None, rtol=1e-12)),
             verify_residuals=False,
         )
     assert result.ok
@@ -507,7 +528,11 @@ def test_minres_uses_one_operator_action_per_iteration():
         ("inverse", [False, True]),
         (
             "method,query",
-            [(stx.HutchPP, stx.trace), (stx.XTrace, stx.trace), (stx.XDiag, stx.diagonal)],
+            [
+                (stx.methods.HutchPP, stx.trace),
+                (stx.methods.XTrace, stx.trace),
+                (stx.methods.XDiag, stx.diagonal),
+            ],
         ),
     )
 )
@@ -518,7 +543,7 @@ def test_sketch_jax_transpose_and_inverse_smoke(method, query, inverse, complex)
 @pytest.mark.parametrize(
     *representative_cases(
         ("n,rank,probes", [(12, 2, 10), (4, 1, 16), (0, 0, 4), (8, 0, 8)]),
-        ("factory,query", [(stx.XTrace, stx.trace), (stx.XDiag, stx.diagonal)]),
+        ("factory,query", [(stx.methods.XTrace, stx.trace), (stx.methods.XDiag, stx.diagonal)]),
     )
 )
 def test_exchangeable_low_rank_and_empty_smoke(factory, query, n, rank, probes):
@@ -527,10 +552,14 @@ def test_exchangeable_low_rank_and_empty_smoke(factory, query, n, rank, probes):
 
 @pytest.mark.parametrize(
     *representative_cases(
-        ("solver", [None, stx.CG(rtol=1e-11, preconditioner=None)]),
+        ("solver", [None, stx.methods.CG(rtol=1e-11, preconditioner=None)]),
         (
             "factory,query",
-            [(stx.HutchPP, stx.trace), (stx.XTrace, stx.trace), (stx.XDiag, stx.diagonal)],
+            [
+                (stx.methods.HutchPP, stx.trace),
+                (stx.methods.XTrace, stx.trace),
+                (stx.methods.XDiag, stx.diagonal),
+            ],
         ),
     )
 )
@@ -552,8 +581,8 @@ def test_equal_correlated_samples_do_not_establish_zero_error():
         )
         assert np.linalg.matrix_rank(probes) == 2
         qs = (
-            stx.trace(a, method=stx.XTrace(4), key=key),
-            stx.diagonal(a, method=stx.XDiag(4), key=key),
+            stx.trace(a, method=stx.methods.XTrace(4), key=key),
+            stx.diagonal(a, method=stx.methods.XDiag(4), key=key),
         )
         for results in (stx.results(qs), tuple(map(stx.results, qs))):
             for result, truth in zip(results, (4.0, np.ones(4)), strict=True):
@@ -570,7 +599,7 @@ def test_no_column_loops_preserves_the_randomized_route(n):
         key = np.array(3)
         limits = stx.Limits(max_dense_entries=0, max_column_loops=0)
         for count in [4, 8]:
-            q = stx.diagonal(a, method=stx.XDiag(count), key=key)
+            q = stx.diagonal(a, method=stx.methods.XDiag(count), key=key)
             plan = stx.plan(q, limits=limits)
             assert column_loops(plan._program) == 0
             assert "diagonal_xdiag" in {rule.name for rule in plan.rules_used}

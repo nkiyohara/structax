@@ -16,7 +16,7 @@ from structax.fields import array_leaves
 from structax.functions import probing
 from structax.operators import Circulant
 
-RULES = stx.default_rules
+RULES = stx.api.default_rules
 
 NO_FORM = stx.Limits(max_dense_entries=0)
 
@@ -55,8 +55,8 @@ def test_preconditioned_toeplitz_converges_faster(autodiff_backend):
     chan = pc.chan_preconditioner(a)
     assert stx.positive_definite in chan.properties
     cases = (
-        (partial(stx.CG, max_iterations=n + 2), chan),
-        (partial(stx.GMRES, max_iterations=n + 2, restart=n), pc.strang_preconditioner(a)),
+        (partial(stx.methods.CG, max_iterations=n + 2), chan),
+        (partial(stx.methods.GMRES, max_iterations=n + 2, restart=n), pc.strang_preconditioner(a)),
     )
     for method, pre in cases:
         base = stx.results(
@@ -88,7 +88,7 @@ def test_block_schur_solves_saddle_point_system(autodiff_backend):
         pc.block_schur_preconditioner(a, form="lower"),
     )
     for pre in preconditioners:
-        method = stx.GMRES(rtol=1e-10, max_iterations=4, preconditioner=pre)
+        method = stx.methods.GMRES(rtol=1e-10, max_iterations=4, preconditioner=pre)
         answer = stx.results(stx.solve(a, b, method=method), limits=NO_FORM)
         assert answer.ok
         np.testing.assert_allclose(answer.value, reference, atol=1e-10)
@@ -134,7 +134,7 @@ def test_nystrom_builders_compose_with_cg_and_lobpcg(autodiff_backend):
     assert np.count_nonzero(np.asarray(correction)) < rank
 
     for pre in (preconditioner, stx.preconditioning.Nystrom(rank, key=key(2), shift=0.5)):
-        method = stx.CG(rtol=1e-10, max_iterations=25, preconditioner=pre)
+        method = stx.methods.CG(rtol=1e-10, max_iterations=25, preconditioner=pre)
         query = stx.solve(a, b, method=method)
         plan = stx.plan(query, limits=NO_FORM)
         first = plan.results(query)
@@ -142,7 +142,7 @@ def test_nystrom_builders_compose_with_cg_and_lobpcg(autodiff_backend):
         assert first.ok and np.array_equal(first.value, repeated)
         np.testing.assert_allclose(first.value, np.linalg.solve(matrix, b), atol=1e-8)
 
-        method = stx.LOBPCG(rtol=1e-8, max_iterations=30, preconditioner=pre)
+        method = stx.methods.LOBPCG(rtol=1e-8, max_iterations=30, preconditioner=pre)
         query = stx.eigvals(a, k=2, which="largest", method=method, key=key(3))
         answer = stx.results(query, limits=NO_FORM)
         assert answer.ok
@@ -192,8 +192,8 @@ def test_adi_solves_weighted_poisson_on_both_backends(
     query = stx.solve(_sylvester(a, b, w1, w2), rhs, method=method)
     plan = stx.plan(query, rules=RULES, limits=limits)
     assert "solve_adi" in plan.explain()
-    assert method.describe().startswith("stx.ADI(")
-    assert "method=stx.ADI(" in plan.explain()
+    assert method.describe().startswith("stx.methods.ADI(")
+    assert "method=stx.methods.ADI(" in plan.explain()
     if schedule == "bounds":
         assert method.describe() in plan.explain()
     assert all(
@@ -330,7 +330,7 @@ def test_graph_probing_exact_and_inverse_estimate(autodiff_backend):
     same_color = colors[:, None] == colors
     expected = np.sum(np.where(same_color, exact_inverse, 0), axis=1)
     method = stx.sparsity.GraphProbing(
-        rows, cols, inner_method=stx.CG(preconditioner=None, rtol=1e-12)
+        rows, cols, inner_method=stx.methods.CG(preconditioner=None, rtol=1e-12)
     )
     query = stx.diagonal(stx.inv(a), method=method)
     plan = stx.plan(query, rules=RULES, limits=NO_FORM)
@@ -348,7 +348,7 @@ def test_graph_probing_differentiates_the_colored_estimate():
     colors = np.asarray(probing.color_graph(rows, cols, n, distance=2))
     same_color = jnp.asarray(colors[:, None] == colors)
     method = stx.sparsity.GraphProbing(
-        rows, cols, inner_method=stx.CG(preconditioner=None, rtol=1e-12)
+        rows, cols, inner_method=stx.methods.CG(preconditioner=None, rtol=1e-12)
     )
     seed = jnp.arange(1.0, n + 1)
 
@@ -430,7 +430,9 @@ def test_gmres_accepts_nystrom_and_pivoted_cholesky_end_to_end(precond):
     b = rng.standard_normal(12)
     with jax.enable_x64(), use_backend("jax"):
         op = stx.low_rank(jnp.asarray(u)) + 0.5 * stx.identity(12)
-        q = stx.solve(op, jnp.asarray(b), method=stx.GMRES(preconditioner=precond, rtol=1e-10))
+        q = stx.solve(
+            op, jnp.asarray(b), method=stx.methods.GMRES(preconditioner=precond, rtol=1e-10)
+        )
         res = stx.results(q, limits=stx.Limits(max_dense_entries=48))
     assert res.ok
     np.testing.assert_allclose(res.value, np.linalg.solve(mat, b), rtol=1e-9, atol=1e-9)
@@ -441,7 +443,7 @@ def test_block_schur_preconditioner_solves_original_system():
     a, b = stx.diag(jnp.asarray(diagonal)), stx.diag(jnp.asarray(coupling))
     operator = stx.block(((a, b), (b.H, None)))
     rhs = jnp.arange(1.0, 5.0)
-    method = stx.GMRES(
+    method = stx.methods.GMRES(
         preconditioner=pc.block_schur_preconditioner(operator), rtol=1e-12, max_iterations=4
     )
     matrix = np.block(

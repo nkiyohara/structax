@@ -83,7 +83,7 @@ def test_mlp_gauss_newton_step_and_plan_reuse():
         jac = params.jacobian(residual, x, target)
         gradient = stx.compute(jac.H @ error)
         precision = jac.H @ jac + stx.identity(params.size)
-        return stx.solve(precision, -gradient, method=stx.CG(preconditioner=None))
+        return stx.solve(precision, -gradient, method=stx.methods.CG(preconditioner=None))
 
     def step(model, x, target):
         change = stx.compute(query(model, x, target))

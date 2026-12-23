@@ -7,6 +7,7 @@ and combinator applies, and each query costs what the structure allows rather th
 the cube of the order.
 """
 
+from .algebra.axis_ops import cyclic_shift, finite_difference, prefix_sum, reversal, zero_padding
 from .families.block_banded import (
     block_banded,
     block_bidiagonal,
@@ -35,9 +36,38 @@ from .families.tensor_train import (
 )
 from .families.tiled import convolution, tiled_kernel
 from .families.toeplitz import bccb, block_circulant, block_toeplitz, bttb
+from .families.wavelet.operators import wavelet
 from .methods import CyclicReduction
+from .operators import (
+    dct,
+    dft,
+    dst,
+    hankel,
+    identity_like,
+    mapped_direct_sum,
+    multi_dot,
+    reflective_tridiagonal,
+    symplectic_form,
+    tridiagonal_toeplitz,
+)
 
 __all__ = [
+    "identity_like",
+    "reversal",
+    "cyclic_shift",
+    "zero_padding",
+    "finite_difference",
+    "prefix_sum",
+    "hankel",
+    "tridiagonal_toeplitz",
+    "reflective_tridiagonal",
+    "symplectic_form",
+    "dft",
+    "dct",
+    "dst",
+    "wavelet",
+    "multi_dot",
+    "mapped_direct_sum",
     "semiseparable",
     "semiseparable_triangular",
     "causal_state_space",

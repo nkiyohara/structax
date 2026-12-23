@@ -115,9 +115,13 @@ def test_spectral_closures(backend, family):
     if family == "circulant":
         a = stx.circulant(backend.array(np.array([4.0, 0.2, 0.1, 0.2])))
     elif family == "toeplitz":
-        a = stx.tridiagonal_toeplitz(5, backend.array(np.array(3.0)), backend.array(np.array(-0.2)))
+        a = stx.structures.tridiagonal_toeplitz(
+            5, backend.array(np.array(3.0)), backend.array(np.array(-0.2))
+        )
     else:
-        x = stx.tridiagonal_toeplitz(3, backend.array(np.array(3.0)), backend.array(np.array(-0.2)))
+        x = stx.structures.tridiagonal_toeplitz(
+            3, backend.array(np.array(3.0)), backend.array(np.array(-0.2))
+        )
         a = stx.kron_sum(x, x)
     matrix = np.asarray(stx.to_dense(a))
     no_columns(value(stx.trace(stx.inv(a)), np.trace(np.linalg.inv(matrix))))
@@ -171,14 +175,15 @@ def test_hadamard(backend):
     expected = (u @ v.conj().T) * (p @ q.conj().T)
     no_columns(
         value(
-            stx.apply(stx.multiply(left, right), backend.array(np.ones(7))), expected @ np.ones(7)
+            stx.apply(stx.tensor_ops.multiply(left, right), backend.array(np.ones(7))),
+            expected @ np.ones(7),
         )
     )
     a = stx.banded((backend.array(np.ones(7) * 2), backend.array(np.ones(6))), (0, 1))
     A = np.diag(np.ones(7) * 2) + np.diag(np.ones(6), 1)
     no_columns(
         value(
-            stx.apply(stx.multiply(a, left), backend.array(np.ones(7))),
+            stx.apply(stx.tensor_ops.multiply(a, left), backend.array(np.ones(7))),
             (A * (u @ v.conj().T)) @ np.ones(7),
         )
     )
@@ -189,18 +194,18 @@ def test_gems_and_builders(backend):
     a = stx.diag(backend.array(d), stx.positive_definite)
     value(stx.logdet(2 * a), np.log(2 * d).sum())
     value(stx.logdet(stx.expm(a)), d.sum())
-    value(stx.logdet(stx.fractional_matrix_power(a, 0.3)), 0.3 * np.log(d).sum())
+    value(stx.logdet(stx.linalg.fractional_matrix_power(a, 0.3)), 0.3 * np.log(d).sum())
     for f in (
         stx.expm,
-        stx.coshm,
-        stx.sqrtm,
-        stx.inv_sqrtm,
-        lambda a: stx.fractional_matrix_power(a, -0.5),
+        stx.linalg.coshm,
+        stx.linalg.sqrtm,
+        stx.linalg.inv_sqrtm,
+        lambda a: stx.linalg.fractional_matrix_power(a, -0.5),
     ):
-        assert stx.positive_definite in infer(f(a), stx.default_rules)
+        assert stx.positive_definite in infer(f(a), stx.api.default_rules)
     column, row = backend.array(np.array([1.0, 2.0, 3.0])), backend.array(np.array([3.0, 4.0, 5.0]))
     value(
-        stx.apply(stx.hankel(column, row=row), backend.array(np.ones(3))),
+        stx.apply(stx.structures.hankel(column, row=row), backend.array(np.ones(3))),
         np.array([6.0, 9.0, 12.0]),
     )
     mu, lam, w, v = map(backend.array, ([1.0, 2.0, 3.0], [4.0, 5.0], [2.0, 4.0, 8.0], [3.0, 7.0]))
@@ -276,7 +281,7 @@ def test_torch_gp_nll_forward_and_reverse():
 @pytest.mark.parametrize("exponent", [-3, 0, 2, 3])
 def test_integer_power_determinant(backend, exponent):
     d = np.array([2.0 + 0.3j, -3.0 + 0.2j])
-    query = stx.slogdet(stx.fractional_matrix_power(stx.diag(backend.array(d)), exponent))
+    query = stx.slogdet(stx.linalg.fractional_matrix_power(stx.diag(backend.array(d)), exponent))
     result = stx.results(query)
     assert result.ok
     expected = np.linalg.slogdet(np.diag(d**exponent))
@@ -305,7 +310,7 @@ def test_hadamard_promises_remain_on_outer_expression(backend):
     for combine, kind in ((stx.kron, Kronecker), (stx.block_diag, BlockDiagonal)):
         left = stx.assume(combine(d, d), stx.positive_definite)
         right = stx.assume(combine(d, d), stx.positive_definite)
-        result = stx.multiply(left, right)
+        result = stx.tensor_ops.multiply(left, right)
         assert isinstance(result, kind)
         assert stx.positive_definite in result.properties
         parts = result.factors if isinstance(result, Kronecker) else result.blocks
@@ -345,7 +350,7 @@ def test_rectangular_hankel_and_complex_loewner(backend, shape):
     r = 1 + np.arange(n) + 0.5j
     entries = np.concatenate((c, r[1:]))
     expected = entries[np.arange(m)[:, None] + np.arange(n)]
-    h = stx.hankel(backend.array(c), row=backend.array(r))
+    h = stx.structures.hankel(backend.array(c), row=backend.array(r))
     value(stx.apply(h, backend.array(np.ones(n))), expected @ np.ones(n))
     mu = np.arange(m) + 1j
     lam = np.arange(n) + 2j
@@ -430,12 +435,12 @@ def _audit_leaf_projection(query):
     # though the generic projection has the same runtime instructions and cost.
     direct = stx.plan(
         query,
-        rules=stx.default_rules.without("logabsdet_unitary", "logabsdet_symplectic"),
+        rules=stx.api.default_rules.without("logabsdet_unitary", "logabsdet_symplectic"),
         limits=stx.Limits(max_dense_entries=0),
     )
     projected = stx.plan(
         query,
-        rules=stx.default_rules.without(
+        rules=stx.api.default_rules.without(
             "logabsdet_leaf", "logabsdet_unitary", "logabsdet_symplectic"
         ),
         limits=stx.Limits(max_dense_entries=0),
@@ -538,7 +543,7 @@ def test_leaf_derivatives_after_projection(backend, kind, complex_):
     def value(x):
         return stx.compute(
             stx.logabsdet(_leaf(x, kind).H),
-            rules=stx.default_rules.without("logabsdet_leaf"),
+            rules=stx.api.default_rules.without("logabsdet_leaf"),
             limits=stx.Limits(max_dense_entries=0),
         )
 
@@ -575,7 +580,7 @@ def test_leaf_derivatives_after_projection(backend, kind, complex_):
 @pytest.mark.parametrize("kind", ["product", "kron", "blocks"])
 def test_magnitude_composition_preserves_unitary_shortcuts(backend, kind):
     array = backend.array
-    q = stx.dense(array(np.array([[0.0, -1.0], [1.0, 0.0]])), stx.unitary)
+    q = stx.dense(array(np.array([[0.0, -1.0], [1.0, 0.0]])), stx.properties.unitary)
     d = stx.diag(array(np.array([2.0, 3.0])))
     a = {
         "product": lambda: q @ d,
@@ -590,7 +595,7 @@ def test_magnitude_composition_preserves_unitary_shortcuts(backend, kind):
     np.testing.assert_allclose(plan(query), (2 if kind == "kron" else 1) * np.log(6))
     with pytest.raises(stx.PlanningError):
         stx.plan(
-            query, rules=stx.default_rules.without(rule), limits=stx.Limits(max_dense_entries=0)
+            query, rules=stx.api.default_rules.without(rule), limits=stx.Limits(max_dense_entries=0)
         )
 
 
@@ -600,7 +605,7 @@ def test_inverse_magnitude_avoids_live_phase_checks(backend):
     direct = stx.plan(query, limits=stx.Limits(max_dense_entries=0))
     generic = stx.plan(
         query,
-        rules=stx.default_rules.without("logabsdet_inverse"),
+        rules=stx.api.default_rules.without("logabsdet_inverse"),
         limits=stx.Limits(max_dense_entries=0),
     )
     assert "logabsdet_inverse" in _names(direct)
@@ -614,7 +619,7 @@ def test_inverse_magnitude_avoids_live_phase_checks(backend):
 def test_unitary_magnitude_stays_constant(backend, orthonormal):
     array = backend.array
     data = array(np.array([[0.0, -1.0], [1.0, 0.0]]))
-    a = stx.orthonormal(data) if orthonormal else stx.dense(data, stx.unitary)
+    a = stx.orthonormal(data) if orthonormal else stx.dense(data, stx.properties.unitary)
     query = stx.logabsdet(a)
     plan = stx.plan(query, limits=stx.Limits(max_dense_entries=0))
     assert "logabsdet_unitary" in _names(plan)

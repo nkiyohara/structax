@@ -56,7 +56,7 @@ def test_homogeneous_queries_share_one_decomposition(backend, complex_data):
     arr = backend.array
     pairs, v = stx.compute(_homogeneous(arr(a), arr(b)), errors="raise")
     _check_pairs(a, b, pairs, v)
-    same = stx.compute(stx.generalized_eigenpairs(stx.dense(arr(a)), stx.dense(arr(b))))
+    same = stx.compute(stx.linalg.generalized_eigenpairs(stx.dense(arr(a)), stx.dense(arr(b))))
     values = stx.compute(_homogeneous(arr(a), arr(b), vectors=False), errors="raise")
     for other in (same[0], values):
         np.testing.assert_array_equal(np.asarray(other), np.asarray(pairs))
@@ -85,7 +85,7 @@ def test_homogeneous_query_validation():
         for options in (
             {"k": 1},
             {"which": "smallest"},
-            {"method": stx.LOBPCG()},
+            {"method": stx.methods.LOBPCG()},
             {"key": jax.random.key(0)},
         ):
             with pytest.raises(ValueError, match="whole spectrum"):
@@ -95,10 +95,10 @@ def test_homogeneous_query_validation():
         with pytest.raises(TypeError):
             query(a, metric=np.eye(3), homogeneous=True)  # type: ignore[arg-type]
     with pytest.raises(TypeError, match="second matrix"):
-        stx.generalized_schur(a)
+        stx.linalg.generalized_schur(a)
     with pytest.raises(TypeError, match="second matrix"):
-        stx.generalized_schur(a, a, metric=a)
-    assert stx.generalized_schur(a, metric=a).operator.b is a  # type: ignore[attr-defined]
+        stx.linalg.generalized_schur(a, a, metric=a)
+    assert stx.linalg.generalized_schur(a, metric=a).operator.b is a  # type: ignore[attr-defined]
 
 
 @pytest.mark.parametrize("hermitian", [False, True])
@@ -125,13 +125,13 @@ def test_metric_eigenvalues_by_iteration(backend):
     arr = backend.array
     a = stx.diag(arr(np.arange(1.0, 41.0)), stx.hermitian)
     metric = stx.diag(arr(np.full(40, 2.0)), stx.positive_definite)
-    q = stx.eigvals(a, metric=metric, k=2, method=stx.LOBPCG(rtol=1e-8), key=backend.key(0))
+    q = stx.eigvals(a, metric=metric, k=2, method=stx.methods.LOBPCG(rtol=1e-8), key=backend.key(0))
     values = stx.compute(q, errors="raise")
     np.testing.assert_allclose(np.asarray(values), [20.0, 19.5], rtol=1e-7)
 
 
 def _schur(a, b, limits=STRICT):
-    q = stx.generalized_schur(a, metric=b)
+    q = stx.linalg.generalized_schur(a, metric=b)
     plan = stx.plan(q, limits=limits)
     return plan, tuple(map(np.asarray, plan(q, errors="raise")))
 
@@ -199,7 +199,7 @@ def test_unitary_metric_uses_one_schur_form(backend, complex_data):
     a = _draw(rng, (5, 5), complex_data)
     b = np.linalg.qr(_draw(rng, (5, 5), complex_data))[0]
     arr = backend.array
-    plan, parts = _schur(stx.dense(arr(a)), stx.dense(arr(b), stx.unitary), stx.Limits())
+    plan, parts = _schur(stx.dense(arr(a)), stx.dense(arr(b), stx.properties.unitary), stx.Limits())
     _check_schur(a, b, parts)
     np.testing.assert_array_equal(parts[1], np.eye(5))
     assert "qz" not in _operations(plan)
@@ -208,7 +208,9 @@ def test_unitary_metric_uses_one_schur_form(backend, complex_data):
     assert "qz" not in _operations(plan)
     wrong = b.copy()
     wrong[0] *= 1.5
-    q = stx.generalized_schur(stx.dense(arr(a)), stx.dense(arr(wrong), stx.unitary))
+    q = stx.linalg.generalized_schur(
+        stx.dense(arr(a)), stx.dense(arr(wrong), stx.properties.unitary)
+    )
     result = stx.results(q)
     assert int(result.status) == VIOLATED
     assert all(np.isnan(np.asarray(x)).all() for x in result.value)
@@ -218,7 +220,7 @@ def test_formation_limits_are_strict():
     a = stx.linear(lambda x, m: m @ x, (4, 4), np.float64, inputs=(np.eye(4),))
     limited = stx.Limits(max_dense_entries=15)
     for query in (
-        stx.generalized_schur(a, metric=a),
+        stx.linalg.generalized_schur(a, metric=a),
         stx.eigenpairs(a, metric=a, homogeneous=True),
         stx.eigvals(a, metric=a, homogeneous=True),
     ):
@@ -276,7 +278,7 @@ def _empty_queries(a, b):
         "homogeneous pairs": stx.eigenpairs(a, metric=b, homogeneous=True),
         "metric values": stx.eigvals(a, metric=stx.dense(b.matrix, stx.positive_definite)),
         "metric pairs": stx.eigenpairs(a, metric=stx.dense(b.matrix, stx.positive_definite)),
-        "schur": stx.generalized_schur(a, metric=b),
+        "schur": stx.linalg.generalized_schur(a, metric=b),
     }
 
 
@@ -360,7 +362,7 @@ def test_small_coordinates_survive_a_large_entry(backend, dtype, verify):
 
     diagonal = stx.diag(backend.array(np.array([big, small], dtype)))
     doubled = stx.diag(backend.array(np.array([big, 2 * small], dtype)))
-    pairs, _ = answer(stx.generalized_eigenpairs(diagonal, doubled))
+    pairs, _ = answer(stx.linalg.generalized_eigenpairs(diagonal, doubled))
     np.testing.assert_allclose(np.asarray(pairs), [[big, small], [big, 2 * small]], rtol=1e-6)
 
     eye = stx.dense(backend.array(np.eye(2, dtype=dtype)))
@@ -370,11 +372,11 @@ def test_small_coordinates_survive_a_large_entry(backend, dtype, verify):
     order = np.argsort(np.abs(beta))
     np.testing.assert_allclose(alpha[order], [1, 1], rtol=1e-6)
     np.testing.assert_allclose(beta[order], [small, big], rtol=1e-6)
-    s, t, _, _ = answer(stx.generalized_schur(eye, metric=wide))
+    s, t, _, _ = answer(stx.linalg.generalized_schur(eye, metric=wide))
     np.testing.assert_allclose(np.sort(np.abs(np.diag(np.asarray(t)))), [small, big], rtol=1e-6)
 
-    unitary = stx.dense(backend.array(np.eye(2, dtype=dtype)), stx.unitary)
-    s, t, _, _ = answer(stx.generalized_schur(wide, metric=unitary))
+    unitary = stx.dense(backend.array(np.eye(2, dtype=dtype)), stx.properties.unitary)
+    s, t, _, _ = answer(stx.linalg.generalized_schur(wide, metric=unitary))
     np.testing.assert_allclose(np.sort(np.abs(np.diag(np.asarray(s)))), [small, big], rtol=1e-6)
 
 
@@ -394,7 +396,7 @@ def test_scaling_makes_no_subnormal_entry(backend, dtype, verify, corner):
 
     eye = stx.dense(backend.array(np.eye(2, dtype=dtype)))
     upper = stx.dense(backend.array(np.array([[big, corner], [0, small]], dtype)))
-    _, t, _, _ = answer(stx.generalized_schur(eye, metric=upper))
+    _, t, _, _ = answer(stx.linalg.generalized_schur(eye, metric=upper))
     np.testing.assert_allclose(np.sort(np.abs(np.diag(np.asarray(t)))), [small, big], rtol=1e-6)
     pairs, _ = answer(stx.eigenpairs(eye, metric=upper, homogeneous=True))
     alpha, beta = np.abs(np.asarray(pairs))
@@ -412,7 +414,7 @@ def test_stored_subnormal_coordinates_are_kept(backend, dtype):
     a, b = np.array([big, tiny], dtype), np.array([big, 1], dtype)
     for sign in (1, -1):
         pencil = (stx.diag(backend.array(x)) for x in (a, sign * b))
-        result = stx.results(stx.generalized_eigenpairs(*pencil))
+        result = stx.results(stx.linalg.generalized_eigenpairs(*pencil))
         assert int(result.status) == OK
         np.testing.assert_array_equal(np.asarray(result.value[0]), np.stack([sign * a, b]))
 
@@ -439,7 +441,7 @@ def test_flushed_coordinates_are_refused(backend, case):
         x = np.array(x, complex)
         return stx.dense(backend.array(np.diag(x))) if dense else stx.diag(backend.array(x))
 
-    result = stx.results(stx.generalized_eigenpairs(member(a), member(b)))
+    result = stx.results(stx.linalg.generalized_eigenpairs(member(a), member(b)))
     if backend.name == "jax":
         assert int(result.status) != OK
         assert np.isnan(np.asarray(result.value[0])).all()
@@ -455,7 +457,7 @@ def test_schur_forms_keep_stored_subnormal_entries(backend):
     # also where JAX runs it on a thread that flushes subnormal numbers in a product.
     members = (np.diag(np.array(x, complex)) for x in ([1, _TINY], [1, 1]))
     a, b = (stx.dense(backend.array(x)) for x in members)
-    result = stx.results(stx.generalized_schur(a, metric=b))
+    result = stx.results(stx.linalg.generalized_schur(a, metric=b))
     assert int(result.status) == OK
     np.testing.assert_array_equal(np.diag(np.asarray(result.value[0])), [1, _TINY])
 
@@ -478,7 +480,7 @@ def test_small_pencils_keep_stored_subnormal_entries(backend, dtype, verify):
             result = (jax.jit(run) if compiled else run)(a, b)
             yield int(result.status), result.value
 
-    for status, (s, *_) in answers(stx.generalized_schur):
+    for status, (s, *_) in answers(stx.linalg.generalized_schur):
         assert status == OK
         np.testing.assert_array_equal(np.diag(np.asarray(s)), diagonal)
     for status, (pairs, _) in answers(partial(stx.eigenpairs, homogeneous=True)):
@@ -966,7 +968,7 @@ def test_no_derivative_of_the_schur_factors_or_partial_spectra():
     a, b = np.diag([1.0, 2.0, 3.0]) + 0.1, np.eye(3)
     pencil = stx.dense(jnp.asarray(b), stx.positive_definite)
     for query in (
-        lambda x: stx.generalized_schur(stx.dense(x), stx.dense(jnp.asarray(b))),
+        lambda x: stx.linalg.generalized_schur(stx.dense(x), stx.dense(jnp.asarray(b))),
         lambda x: stx.eigvals(stx.dense(x), metric=pencil, k=1),
     ):
         with pytest.raises(stx.Unsupported):
@@ -982,9 +984,11 @@ def test_no_derivative_of_the_schur_factors_or_partial_spectra():
         lambda a, b: _homogeneous(a, b),
         lambda a, b: _homogeneous(a, b, vectors=False),
         lambda a, b: _metric_query(a, b, vectors=False),
-        lambda a, b: stx.generalized_schur(stx.dense(a), metric=stx.dense(b)),
-        lambda a, b: stx.generalized_schur(stx.dense(a), metric=stx.identity(3, dtype=b.dtype)),
-        lambda a, b: stx.generalized_schur(
+        lambda a, b: stx.linalg.generalized_schur(stx.dense(a), metric=stx.dense(b)),
+        lambda a, b: stx.linalg.generalized_schur(
+            stx.dense(a), metric=stx.identity(3, dtype=b.dtype)
+        ),
+        lambda a, b: stx.linalg.generalized_schur(
             stx.triangular(a, lower=True), metric=stx.triangular(b, lower=True)
         ),
     ],
@@ -1010,7 +1014,7 @@ def test_saved_plans_answer_new_pencils(backend, build, tmp_path):
 def test_qz_is_a_host_callback_on_the_cpu(library):
     if library == "torch":
         pytest.importorskip("torch")
-    table = stx.default_rules.bind(by_name(library)).table
+    table = stx.api.default_rules.bind(by_name(library)).table
     for name in ("qz", "pencil_vectors"):
         assert by_name(library).native_capability(name).kind == "callback"
         assert table.supports(name, device="cpu")

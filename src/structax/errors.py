@@ -43,7 +43,8 @@ class MissingQueryKey(Unsupported):
 
 
 _KRYLOV_OPTION = re.compile(
-    r"method=stx\.(CG|GMRES|MINRES|BiCGSTAB|FlexibleCG|FlexibleGMRES|BlockCG|BlockGMRES|Chebyshev)\(\)"
+    r"method=stx\.methods\.("
+    r"CG|GMRES|MINRES|BiCGSTAB|FlexibleCG|FlexibleGMRES|BlockCG|BlockGMRES|Chebyshev)\(\)"
 )
 
 

@@ -17,7 +17,7 @@ from structax.serialization import load_plan, save_plan
 
 def _solve(a, b, **options):
     return stx.solve(
-        stx.dense(a, stx.positive_definite), b, method=stx.IterativeRefinement(**options)
+        stx.dense(a, stx.positive_definite), b, method=stx.methods.IterativeRefinement(**options)
     )
 
 
@@ -30,7 +30,7 @@ def _solve(a, b, **options):
     ],
 )
 def test_precision_inventory(data, floor, residual, working):
-    assert stx.IterativeRefinement is IterativeRefinement
+    assert stx.methods.IterativeRefinement is IterativeRefinement
     with stx.use_backend("numpy"):
         a = np.array([[2, 0.25], [0.25, 3]], dtype=data)
         b = np.eye(2, dtype=data)
@@ -107,14 +107,14 @@ def _library(version):
     def scale_precision(x):
         return 2 * x
 
-    return k.Kernels.compose(stx.default_rules.kernels, k.Kernels(scale_precision))
+    return k.Kernels.compose(stx.api.default_rules.kernels, k.Kernels(scale_precision))
 
 
 def test_frozen_checkpoint(tmp_path):
     path = tmp_path / "compiled.json"
     with jax.enable_x64(), stx.use_backend("jax"):
         q = _solve(jnp.eye(2, dtype=jnp.float32), jnp.ones(2, dtype=jnp.float32))
-        rules = stx.default_rules.with_kernels(_library(1), mode="compiled")
+        rules = stx.api.default_rules.with_kernels(_library(1), mode="compiled")
         plan = stx.plan(q, rules=rules)
         save_plan(plan, path)
         assert json.loads(path.read_text())["version"] >= 3

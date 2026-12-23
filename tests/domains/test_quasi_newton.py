@@ -49,7 +49,7 @@ def test_compact_history_operator(backend, inverse):
     with stx.use_backend(backend):
         op = builder(convert(s), convert(y), scale=scale)
         assert isinstance(op, stx.Operator)
-        with stx.record_plans() as report:
+        with stx.api.record_plans() as report:
             answer = stx.results(
                 stx.apply(op, convert(rhs)), limits=stx.Limits(max_dense_entries=0)
             )
@@ -238,7 +238,7 @@ def test_structured_hessian_needs_no_dense_formation():
             atol=1e-10,
         )
 
-    with stx.record_plans() as report:
+    with stx.api.record_plans() as report:
         answer = jax.jit(solve)(c)
         gradient = jax.jit(jax.grad(lambda c: solve(c).value.sum()))(c)
     assert answer.ok and not report.formed_dense_matrix

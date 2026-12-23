@@ -96,7 +96,7 @@ def test_variants_have_independent_traces():
     q = solve.build_queries(d, b)
     full_plan, fast_plan = solve.plan(d, b), fast.plan(d, b)
     assert full_plan is not fast_plan
-    with stx.record_plans() as observed:
+    with stx.api.record_plans() as observed:
         for fn in (jax.jit(fast), jax.jit(solve)):
             np.testing.assert_allclose(fn(d, b), b / d)
             np.testing.assert_allclose(fn(d, 2 * b), 2 * b / d)

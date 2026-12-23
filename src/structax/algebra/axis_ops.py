@@ -64,7 +64,7 @@ def reversal(n):
 
 def _array_network(a, builder):
     if isinstance(a, Integral):
-        raise TypeError(f"use stx.{builder} for a size-based operator")
+        raise TypeError(f"use stx.structures.{builder} for a size-based operator")
     return as_tensor_network(a)
 
 

@@ -35,7 +35,10 @@ def require_method(name: str, method: object) -> None:
     if method is None or isinstance(method, Method):
         return
     if isinstance(method, type) and issubclass(method, Method):
-        raise TypeError(f"{name} needs a Method instance. Pass stx.{method.__name__}().")
+        raise TypeError(
+            f"{name} needs a Method instance. "
+            f"Pass stx.{method._public_namespace}.{method.__name__}()."
+        )
     raise TypeError(
         f"{name} method must be a Method instance or None, got {type(method).__name__}."
     )
@@ -389,7 +392,7 @@ def apply(
     Args:
         a: An m × n operator.
         b: An array of shape ``(n,)`` or ``(n, k)``.
-        method: A `stx.Method` naming the algorithm, such as `stx.CG()`. By default
+        method: A `stx.methods.Method` naming the algorithm, such as `stx.methods.CG()`. By default
             the planner chooses an exact one from the structure.
         key: A random key, for a method that draws random vectors.
 
@@ -420,7 +423,7 @@ def solve(
     Args:
         a: A square operator.
         b: An array of shape ``(n,)`` or ``(n, k)``.
-        method: A `stx.Method` naming the algorithm, such as `stx.CG()`. By default
+        method: A `stx.methods.Method` naming the algorithm, such as `stx.methods.CG()`. By default
             the planner chooses an exact one from the structure.
         key: A random key, for a method that draws random vectors.
 
@@ -435,7 +438,7 @@ def solve(
         >>> print(stx.compute(stx.solve(K, np.stack([b, 2 * b], axis=1))))
         [[1. 2.]
          [1. 2.]]
-        >>> print(np.round(stx.compute(stx.solve(K, b, method=stx.CG(rtol=1e-6))), 4))
+        >>> print(np.round(stx.compute(stx.solve(K, b, method=stx.methods.CG(rtol=1e-6))), 4))
         [1. 1.]
     """
     require_operator("solve", a)
@@ -452,7 +455,7 @@ def quadratic_form(
     Args:
         a: A square operator.
         b: An array of shape ``(n,)`` or ``(n, k)``.
-        method: A `stx.Method` naming the algorithm, such as `stx.CG()`. By default
+        method: A `stx.methods.Method` naming the algorithm, such as `stx.methods.CG()`. By default
             the planner chooses an exact one from the structure.
         key: A random key, for a method that draws random vectors.
 
@@ -482,7 +485,7 @@ def diagonal(
     Args:
         a: Any operator.
         offset: The static diagonal offset, column index minus row index.
-        method: A `stx.Method` naming the algorithm, such as `stx.CG()`. By default
+        method: A `stx.methods.Method` naming the algorithm, such as `stx.methods.CG()`. By default
             the planner chooses an exact one from the structure.
         key: A random key, for a method that draws random vectors.
 
@@ -509,10 +512,10 @@ def trace(a: Operator, *, method: Method | None = None, key: Array | None = None
 
     Args:
         a: A square operator.
-        method: A `stx.Method` naming the algorithm, such as `stx.CG()`. By default
+        method: A `stx.methods.Method` naming the algorithm, such as `stx.methods.CG()`. By default
             the planner chooses an exact one from the structure.
         key: A random key, for a method that draws random vectors. A stochastic
-            estimator such as `stx.Hutchinson()` needs one.
+            estimator such as `stx.methods.Hutchinson()` needs one.
 
     Examples:
         >>> K_inv = stx.inv(stx.diag(np.array([1.0, 2.0, 4.0])))
@@ -531,10 +534,10 @@ def logdet(a: Operator, *, method: Method | None = None, key: Array | None = Non
 
     Args:
         a: A square operator, promised or inferred positive definite.
-        method: A `stx.Method` naming the algorithm, such as `stx.CG()`. By default
+        method: A `stx.methods.Method` naming the algorithm, such as `stx.methods.CG()`. By default
             the planner chooses an exact one from the structure.
         key: A random key, for a method that draws random vectors. Stochastic
-            Lanczos quadrature, `stx.SLQ()`, needs one.
+            Lanczos quadrature, `stx.methods.SLQ()`, needs one.
 
     Examples:
         >>> K = stx.dense(np.array([[2.0, 1.0], [1.0, 2.0]]), stx.positive_definite)
@@ -557,7 +560,7 @@ def logabsdet(a: Operator, *, method: Method | None = None, key: Array | None = 
 
     Args:
         a: A square operator.
-        method: A `stx.Method` naming the algorithm, such as `stx.CG()`. By default
+        method: A `stx.methods.Method` naming the algorithm, such as `stx.methods.CG()`. By default
             the planner chooses an exact one from the structure.
         key: A random key, for a method that draws random vectors.
     """
@@ -574,7 +577,7 @@ def slogdet(a: Operator, *, method: Method | None = None, key: Array | None = No
 
     Args:
         a: A square operator.
-        method: A `stx.Method` naming the algorithm, such as `stx.CG()`. By default
+        method: A `stx.methods.Method` naming the algorithm, such as `stx.methods.CG()`. By default
             the planner chooses an exact one from the structure.
         key: A random key, for a method that draws random vectors.
     """
@@ -603,9 +606,9 @@ def log_pdet(b: Operator, *, rank: int) -> LogPDet:
         A redundant factor of a rank-one covariance:
 
         >>> B = stx.dense(np.array([[3.0, 4.0], [0.0, 0.0]]))
-        >>> print(round(float(stx.compute(stx.log_pdet(B, rank=1))), 4))
+        >>> print(round(float(stx.compute(stx.linalg.log_pdet(B, rank=1))), 4))
         3.2189
-        >>> print(stx.results(stx.log_pdet(B, rank=2)).status_name)
+        >>> print(stx.results(stx.linalg.log_pdet(B, rank=2)).status_name)
         VIOLATED
     """
     require_operator("log_pdet", b)
@@ -663,7 +666,8 @@ def constrained_solve(
         values: The d of C x = d, of shape ``(m,)`` or ``(m, k)`` like `b`. Defaults to
             zero.
         rank: The exact rank of C, for redundant constraints. Defaults to m.
-        method: `stx.CG()`, `stx.MINRES()` or `stx.GMRES()` for a matrix-free solve.
+        method: `stx.methods.CG()`, `stx.methods.MINRES()` or `stx.methods.GMRES()`
+            for a matrix-free solve.
             That `a` is positive definite on the kernel is then a promise, and CG needs
             `a` to be positive semidefinite. Defaults to a direct solve.
 
@@ -679,9 +683,9 @@ def constrained_solve(
         ... )
         >>> total = stx.dense(np.ones((1, 3)))
         >>> b = np.array([1.0, 1.0, -2.0])
-        >>> print(np.round(stx.compute(stx.constrained_solve(L, b, constraints=total)), 4))
+        >>> print(np.round(stx.compute(stx.linalg.constrained_solve(L, b, constraints=total)), 4))
         [ 1.3333  0.3333 -1.6667]
-        >>> x = stx.constrained_solve(L, b, constraints=total, values=np.array([8.0]))
+        >>> x = stx.linalg.constrained_solve(L, b, constraints=total, values=np.array([8.0]))
         >>> print(np.round(stx.compute(x), 4))
         [4. 3. 1.]
     """
@@ -724,10 +728,10 @@ def restricted_logdet(
         ...     stx.positive_semidefinite,
         ... )
         >>> total = stx.dense(np.ones((1, 3)))
-        >>> print(round(float(stx.compute(stx.restricted_logdet(L, constraints=total))), 4))
+        >>> print(round(float(stx.compute(stx.linalg.restricted_logdet(L, constraints=total))), 4))
         1.0986
         >>> first = stx.dense(np.array([[1.0, 0.0, 0.0]]))
-        >>> print(round(float(stx.compute(stx.restricted_logdet(L, constraints=first))), 4))
+        >>> print(round(float(stx.compute(stx.linalg.restricted_logdet(L, constraints=first))), 4))
         0.0
     """
     return RestrictedLogDet(operator=_restriction("restricted_logdet", a, constraints, rank))
@@ -750,7 +754,7 @@ def lstsq(
         rtol: Treat singular values at or below ``rtol · σ_max`` as zero. The
             truncation is part of the problem stated.
         rank: Promise the exact rank of `a`. Exclusive with `rtol`.
-        method: A `stx.Method` naming the algorithm, such as `stx.CG()`. By default
+        method: A `stx.methods.Method` naming the algorithm, such as `stx.methods.CG()`. By default
             the planner chooses an exact one from the structure.
         key: A random key, for a method that draws random vectors.
 
@@ -784,8 +788,8 @@ def svdvals(
     Args:
         a: Any operator.
         k: The number of largest singular values to return. Defaults to all of them.
-        method: An iterative method for a few of them, such as `stx.Lanczos()` or
-            `stx.RandomizedSVD()`.
+        method: An iterative method for a few of them, such as `stx.methods.Lanczos()` or
+            `stx.methods.RandomizedSVD()`.
         key: A random key for the iterative method's start.
     """
     require_operator("svdvals", a)
@@ -811,8 +815,8 @@ def eigvals(
         k: The number of eigenvalues at one end of a Hermitian spectrum. Defaults to
             all of them.
         which: ``"largest"`` or ``"smallest"``, for `k`.
-        method: An iterative method for a few of them, such as `stx.Lanczos()` or
-            `stx.LOBPCG()`.
+        method: An iterative method for a few of them, such as `stx.methods.Lanczos()` or
+            `stx.methods.LOBPCG()`.
         key: A random key for the iterative method's start.
     """
     require_operator("eigvals", a)
@@ -836,9 +840,9 @@ def sample(
         key: A random key for z.
         num_samples: The number of independent draws. With the default, one draw of
             shape ``(n,)``; otherwise an array of shape ``(n, num_samples)``.
-        method: A `stx.Method` for the draw, such as `stx.CG()` for the
+        method: A `stx.methods.Method` for the draw, such as `stx.methods.CG()` for the
             perturbation solve of ``sample(inv(P), key)`` with precision P, or
-            `stx.CirculantEmbedding()` for a Toeplitz covariance.
+            `stx.methods.CirculantEmbedding()` for a Toeplitz covariance.
     """
     require_operator("sample", a)
     is_square(a)

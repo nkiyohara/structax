@@ -185,10 +185,10 @@ def test_jit_inverse_action_reuses_trace_across_scales():
 
     d = jnp.array([1e-4, 1.0, 1e10], dtype=jnp.float32)
     y = jnp.array([3, -2, 4], dtype=d.dtype)
-    with stx.record_plans() as first:
+    with stx.api.record_plans() as first:
         computed = solve(d, y)
     assert len(first.calls) == 1
-    with stx.record_plans() as warm:
+    with stx.api.record_plans() as warm:
         changed = solve(d[::-1], -y)
     assert not warm.calls
     for diag, rhs, actual in ((d, y, computed), (d[::-1], -y, changed)):
@@ -300,7 +300,7 @@ def test_jitted_compiled_shared_solve_rebinds_cg_closure_without_leaks():
     def evaluate(d, rhs):
         coefficient = stx.diag(d, stx.positive_definite)
         # One CG step suffices only when the preconditioner tracks the current diagonal.
-        method = stx.CG(preconditioner=lambda _: coefficient, max_iterations=1, rtol=1e-12)
+        method = stx.methods.CG(preconditioner=lambda _: coefficient, max_iterations=1, rtol=1e-12)
         queries = stx.solve(coefficient, rhs, method=method), stx.logdet(coefficient)
         return stx.plan(queries).compile()(queries)
 
@@ -316,7 +316,7 @@ def test_jitted_compiled_shared_solve_rebinds_cg_closure_without_leaks():
 def test_vmap_handoff_preserves_network_axes_and_gradients():
     # A mapped builder returns operators; another map consumes their logical axes.
     def build(u):
-        return stx.rowwise_kron(u, u + 1)
+        return stx.tensor_ops.rowwise_kron(u, u + 1)
 
     @stx.compute
     def contract(op, y):
@@ -467,8 +467,8 @@ def test_unfoldings_have_the_same_weighted_modes():
         right = np.array([[2, 0], [1j, 3], [4, 2]], np.complex64)
         w = np.array([3, -2j], np.complex64)
         y = np.array([1, 2j, 3], np.complex64)
-        cp = stx.cp_unfold((left, right), w)
-        tucker = stx.tucker_unfold(np.diag(w), (left, right), row_modes=0)
+        cp = stx.tensor_ops.cp_unfold((left, right), w)
+        tucker = stx.tensor_ops.tucker_unfold(np.diag(w), (left, right), row_modes=0)
         res = stx.results((stx.apply(cp, y), stx.apply(tucker, y)))
         expected = ((left * w) @ right.T) @ y
         for value in stx.values(res, errors="raise"):
@@ -482,8 +482,12 @@ def test_boolean_network_permutation():
         permuted = stx.einsum("ij->ji", a)
         np.testing.assert_array_equal(stx.compute(permuted), a.T, strict=True)
         numeric = a.astype(np.float64)
-        transposed = stx.compute(stx.apply(stx.axis_permutation(a.shape, (1, 0)), numeric))
-        actual = stx.compute(stx.multiply(transposed, mask[:, None].astype(numeric.dtype)))
+        transposed = stx.compute(
+            stx.apply(stx.tensor_ops.axis_permutation(a.shape, (1, 0)), numeric)
+        )
+        actual = stx.compute(
+            stx.tensor_ops.multiply(transposed, mask[:, None].astype(numeric.dtype))
+        )
         np.testing.assert_array_equal(actual, numeric.T * mask[:, None], strict=True)
 
 
@@ -594,7 +598,7 @@ def test_guarded_selected_inverse_uses_sparse_factors(backend):
 
     def query(code):
         checked = guard_operator(a, backend.array(np.int32(code)))
-        return stx.entries(stx.inv(checked), rows, cols)
+        return stx.linalg.entries(stx.inv(checked), rows, cols)
 
     good = query(stx.Status.OK)
     plan = stx.plan(good, limits=stx.Limits(max_dense_entries=0, max_column_loops=0))
@@ -617,7 +621,7 @@ def test_unified_lean_certificates_distinguish_exact_and_numerical_roots():
         }
         exact = lean.prove(stx.plan(queries), root, derivative="forward")
         queries["estimated"] = stx.trace(
-            stx.dense(matrix), method=stx.Hutchinson(2), key=np.int64(7)
+            stx.dense(matrix), method=stx.methods.Hutchinson(2), key=np.int64(7)
         )
         mixed = lean.prove(stx.plan(queries), root)
 
@@ -633,7 +637,7 @@ def test_unified_lean_certificates_distinguish_exact_and_numerical_roots():
     (gap,) = mixed.gaps
     (numerical,) = mixed.numerical_specs
     assert gap.path == "estimated"
-    assert numerical.methods == (stx.Hutchinson,)
+    assert numerical.methods == (stx.methods.Hutchinson,)
     assert numerical.rule.name in gap.reason
     assert gap.declaration is None
     assert f"value certificate gap: {numerical.rule.name}" in mixed.source
@@ -772,9 +776,9 @@ def test_compound_network_solve_requires_opt_in_when_formation_is_refused():
             stx.plan(stx.solve(operator, rhs), limits=limits)
         assert failure.value.details()["required_limits"]["max_dense_entries"] > 0
 
-        query = stx.solve(operator, rhs, method=stx.Auto())
+        query = stx.solve(operator, rhs, method=stx.methods.Auto())
         auto = stx.plan(query, limits=limits)
-        assert not auto.exact and auto.methods == (stx.CG,)
+        assert not auto.exact and auto.methods == (stx.methods.CG,)
         result = auto.results(query)
         assert result.diagnostics.iterations > 0
         np.testing.assert_allclose(result.unwrap(), expected, rtol=1e-10)

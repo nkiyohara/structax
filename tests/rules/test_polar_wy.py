@@ -12,7 +12,7 @@ from support.cases import representative_cases
 import structax as stx
 from structax.functions import polar_wy
 
-RULES = stx.default_rules
+RULES = stx.api.default_rules
 
 
 def _polar(a, side, function):
@@ -26,7 +26,9 @@ def test_polar_apply_uses_thin_svd(side, shape, power):
     rng = np.random.default_rng(15)
     x = jnp.asarray(rng.normal(size=shape) + 1j * rng.normal(size=shape))
     rhs = jnp.asarray(rng.normal(size=(shape[1], 2)))
-    function = (lambda a: stx.fractional_matrix_power(a, -0.5)) if power else stx.inv_sqrtm
+    function = (
+        (lambda a: stx.linalg.fractional_matrix_power(a, -0.5)) if power else stx.linalg.inv_sqrtm
+    )
     query = stx.apply(_polar(x, side, function), rhs)
     planned = stx.plan(query, limits=stx.Limits(max_dense_entries=0), rules=RULES)
     assert planned._forward.assembled.choice[planned._forward.graph.roots[0][0]].rule is (
@@ -45,7 +47,7 @@ def test_polar_apply_uses_thin_svd(side, shape, power):
 )
 def test_polar_reports_singular_or_unresolved_gram(singular, status):
     x = jnp.array([[1.0, 0], [0.0, singular], [0.0, 0.0]])
-    query = stx.apply(_polar(x, "right", stx.inv_sqrtm), jnp.ones(2))
+    query = stx.apply(_polar(x, "right", stx.linalg.inv_sqrtm), jnp.ones(2))
     answer = stx.results(query, limits=stx.Limits(max_dense_entries=0), rules=RULES)
     assert answer.status == status
     assert np.isnan(answer.value).all()
@@ -60,7 +62,7 @@ def test_polar_derivative_at_repeated_singular_values(side, shape):
     db = 0.3 * rhs.conj()
 
     def query(a, b):
-        return stx.apply(_polar(a, side, stx.inv_sqrtm), b)
+        return stx.apply(_polar(a, side, stx.linalg.inv_sqrtm), b)
 
     planned = stx.plan(query(x, rhs), limits=stx.Limits(max_dense_entries=0), rules=RULES)
     function = jax.jit(lambda a, b: planned(query(a, b)))
@@ -89,7 +91,7 @@ def test_trace_gram_root_without_forming_gram():
     rng = np.random.default_rng(2)
     a = jnp.asarray(rng.normal(size=(13, 3)))
     x = stx.dense(a)
-    query = stx.trace(stx.sqrtm(x @ x.H))
+    query = stx.trace(stx.linalg.sqrtm(x @ x.H))
     answer = stx.results(query, limits=stx.Limits(max_dense_entries=0), rules=RULES)
     assert answer.ok
     np.testing.assert_allclose(answer.value, np.linalg.svd(a, compute_uv=False).sum(), atol=2e-12)
@@ -100,7 +102,7 @@ def test_trace_gram_root_of_a_product():
     r = jnp.asarray(rng.normal(size=(10, 6)))
     s = jnp.asarray(rng.normal(size=(10, 2)))
     x = stx.dense(r).H @ stx.dense(s)
-    query = stx.trace(stx.sqrtm(x @ x.H))
+    query = stx.trace(stx.linalg.sqrtm(x @ x.H))
     answer = stx.results(query, limits=stx.Limits(max_dense_entries=12), rules=RULES)
     assert answer.ok
     np.testing.assert_allclose(
@@ -145,7 +147,7 @@ def test_polar_matrix_derivatives_in_the_orientation_of_the_shorter_basis(side, 
     seed = jnp.asarray(rng.normal(size=shape) + 1j * rng.normal(size=shape))
 
     def materialize(x):
-        return stx.to_dense(_polar(x, side, stx.inv_sqrtm))
+        return stx.to_dense(_polar(x, side, stx.linalg.inv_sqrtm))
 
     def dense(x):
         u, _, vh = jnp.linalg.svd(x, full_matrices=False)

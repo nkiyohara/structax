@@ -265,7 +265,7 @@ def test_hadamard_and_subsequence(arrays, dense_steps):
     matrix = dense_semiseparable(d, c, b, t)
     x = np.arange(6.0)
     assert_close(
-        value(stx.apply(stx.multiply(op, op.H), arrays(x))),
+        value(stx.apply(stx.tensor_ops.multiply(op, op.H), arrays(x))),
         (matrix * matrix.conj().T) @ x,
         rtol=1e-12,
         atol=1e-12,
