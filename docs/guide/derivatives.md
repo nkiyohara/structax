@@ -172,24 +172,28 @@ primal one. This holds for dense, diagonal, Kronecker and diagonal plus thin
 update operands. A Kronecker handle reuses the factor of each part. A Woodbury
 handle reuses its retained capacitance factor in place of the bordered system,
 for Gram and general updates of any rank, and varies its thin factors as well
-as its diagonal. Row i of A = D + U V keeps a share 1 − ℓᵢ of its diagonal
-entry of A⁻¹, with leverage ℓᵢ = uᵢ C⁻¹ vᵢ / dᵢ. Rounding in ℓᵢ costs that
-entry a relative error of about δᵢ = ε (1 + |uᵢ| |C⁻¹| |vᵢ| / |dᵢ|) / |1 − ℓᵢ|.
-This is ε / cancelᵢ, with cancelᵢ = |1 − ℓᵢ| / (1 + |ℓᵢ|), unless the entries
-of C⁻¹ cancel among themselves. A leverage far from one, whether negative,
-complex or above one, cancels nothing. A first derivative loses about δᵢ and a
-second about δᵢ / cancelᵢ. Where a row would lose more than ε^¼ or ε^⅕
-respectively, the derivative is NaN. A rank-one update borders its row of
-least cancellation in closed form, and the first derivatives of a Gram update
-of rank one or two delete that row in closed form, so neither limit applies to
-that row. Solves, log determinants, `quadratic_form(stx.inv(F), b)`, `apply`
-and several queries on one handle differentiate in the operator, the
-right-hand side or both. The handle can be built inside the differentiated function or
-passed in. A passed handle varies with the arrays of its operator. Its stored
-factors receive no variation and a zero gradient. In PyTorch, double backward
-covers a plan on a handle with one floating output, a real scalar such as
-`logdet` or `quadratic_form`. A plan with a sibling output raises
-`stx.Unsupported`.
+as its diagonal. The derivatives of its log determinant contract A⁻¹ itself.
+Row i of A = D + U V keeps hᵢ (1 − ℓᵢ) of its diagonal entry of A⁻¹, a share
+1 − ℓᵢ relative to hᵢ = 1/dᵢ, with leverage ℓᵢ = uᵢ C⁻¹ vᵢ / dᵢ. Rounding in ℓᵢ
+costs that entry a relative error of about
+δᵢ = ε (1 + |uᵢ| |C⁻¹| |vᵢ| / |dᵢ|) / |1 − ℓᵢ|. This is ε / cancelᵢ, with
+cancelᵢ = |1 − ℓᵢ| / (1 + |ℓᵢ|), unless the entries of C⁻¹ cancel among
+themselves. A leverage far from one, whether negative, complex or above one,
+cancels nothing. A first derivative of the log determinant loses about δᵢ and
+a second about δᵢ / cancelᵢ. Where a row would lose more than ε^¼ or ε^⅕
+respectively, that derivative is NaN. A rank-one update instead borders in
+closed form its row with the smallest cancel score, the most cancellation,
+balanced so that no entry leaves the range of the dtype. The first derivatives
+of a Gram update of rank one or two delete that row in closed form. Neither
+limit applies to that row. Solves and their derivatives use the handle's own
+solves and none of these checks. Solves, log determinants,
+`quadratic_form(stx.inv(F), b)`, `apply` and several queries on one handle
+differentiate in the operator, the right-hand side or both. The handle can be
+built inside the differentiated function or passed in. A passed handle varies
+with the arrays of its operator. Its stored factors receive no variation and a
+zero gradient. In PyTorch, double backward covers a plan on a handle with one
+floating output, a real scalar such as `logdet` or `quadratic_form`. A plan
+with a sibling output raises `stx.Unsupported`.
 
 ```python
 import jax

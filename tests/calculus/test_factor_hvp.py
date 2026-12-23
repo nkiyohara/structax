@@ -601,6 +601,43 @@ def test_a_well_conditioned_kernel_keeps_its_derivatives(dtype):
             assert _factorizations(graph.jaxpr) == primal
 
 
+# 2ᵉ for the scale S of an update at either end of the range of each dtype.
+SCALES = {("float32", "large"): 125, ("float32", "small"): -120}
+SCALES |= {("float64", "large"): 1021, ("float64", "small"): -1000}
+
+
+def _scaled_case(dtype, size, kind, index, t, xp):
+    """log |det(D + u uᵀ)| for z = S (1/64, 1/64, 1/64, 1), u = √(2z), D = z with tₖ zₖ.
+
+    It is a constant + log t + log(7 + 2/t): 7/9 and −49/81 at t = 1, at any S.
+    """
+    z = 2.0 ** SCALES[dtype, size] * np.array([1 / 64, 1 / 64, 1 / 64, 1])
+    arrays = (z, np.sqrt(2 * z)[:, None])
+    base, update = (xp.asarray(x, dtype=getattr(xp, dtype)) for x in arrays)
+    scale = xp.where(xp.arange(4) == index, t, xp.ones((), dtype=base.dtype))
+    d = base * scale
+    if kind == "gram":
+        return stx.compute(stx.logdet(_factor(stx.diag(d, PD) + stx.low_rank(update))))
+    f = stx.factor(stx.diag(d) + stx.dense(update) @ stx.dense(update.T))
+    return stx.compute(stx.logabsdet(f))
+
+
+@pytest.mark.parametrize("index", (0, 3))
+@pytest.mark.parametrize("kind", ("gram", "general"))
+@pytest.mark.parametrize(("dtype", "size"), tuple(SCALES))
+def test_a_bordered_row_stays_in_range_at_any_scale(dtype, size, kind, index):
+    def loss(t):
+        return _scaled_case(dtype, size, kind, index, t, jnp)
+
+    one = jnp.ones((), dtype=dtype)
+    rtol = 1e-5 if dtype == "float32" else 1e-12
+    with stx.use_backend("jax"):
+        np.testing.assert_allclose(jax.grad(loss)(one), 7 / 9, rtol=rtol)
+        for order in ORDERS.values():
+            np.testing.assert_allclose(order(loss, one, one), -49 / 81, rtol=rtol)
+        np.testing.assert_allclose(jax.jit(jax.hessian(loss))(one), -49 / 81, rtol=rtol)
+
+
 @pytest.mark.parametrize("definite", (True, False))
 def test_nested_maps_differentiate_each_lane(definite):
     def lane(t):
@@ -806,3 +843,22 @@ def test_torch_signed_leverage_cancels_nothing(case):
     with stx.use_backend("torch"):
         for a, e in zip(derivatives(loss), derivatives(reference), strict=True):
             torch.testing.assert_close(a, e, rtol=1e-10, atol=1e-12)
+
+
+@pytest.mark.torch
+@pytest.mark.parametrize("index", (0, 3))
+@pytest.mark.parametrize("kind", ("gram", "general"))
+@pytest.mark.parametrize("dtype", ("float32", "float64"))
+def test_torch_bordered_row_stays_in_range_at_a_large_scale(dtype, kind, index):
+    # Only large scales: eager PyTorch also differentiates the formation of a handle
+    # built in the differentiated function, whose divisions leave the range at tiny ones.
+    size = "large"
+    torch = pytest.importorskip("torch")
+    t = torch.ones((), dtype=getattr(torch, dtype), requires_grad=True)
+    with stx.use_backend("torch"):
+        value = _scaled_case(dtype, size, kind, index, t, torch)
+        (gradient,) = torch.autograd.grad(value, t, create_graph=True)
+        (curvature,) = torch.autograd.grad(gradient, t)
+    rtol = 1e-5 if dtype == "float32" else 1e-12
+    np.testing.assert_allclose(gradient.detach().numpy(), 7 / 9, rtol=rtol)
+    np.testing.assert_allclose(curvature.numpy(), -49 / 81, rtol=rtol)

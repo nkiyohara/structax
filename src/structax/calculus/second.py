@@ -299,17 +299,29 @@ def _least(score):
 
 
 def _bordered_rank_one(d, u, v, bordered):
-    """A⁻¹ = H + [e, −H u] B⁻¹ [eᵀ; v H] in closed form, bordering one row."""
+    """A⁻¹ = H + [e, −H u] B⁻¹ [eᵀ; v H] in closed form, bordering one row.
+
+    B = [[dₛ, uₛ], [−vₛ, ρ]] has entries of the scales dₛ, √dₛ and one. Balancing
+    it as diag(α, 1) B̃ diag(α, 1), α = max(√|dₛ|, √|uₛ| √|vₛ|), keeps every entry
+    of B̃ and every product of two within range, at any scale of the row.
+    """
     select = k.astype(bordered, dtype=d.dtype)[:, None]
     h = k.where(bordered, 0, 1 / k.where(bordered, 1, d))
     pivot = k.sum(d[:, None] * select, axis=0)
     left = k.sum(select * u, axis=0)
     right = k.sum(v.T * select, axis=0)
     rest = 1 + k.sum((v * h) @ u, axis=0)
+    alpha = k.maximum(k.sqrt(k.abs(pivot)), k.sqrt(k.abs(left)) * k.sqrt(k.abs(right)))
+    # Multiply by 1/α twice. A compiler may fold (x / α) / α into x / (α α), and
+    # B⁻¹ = diag(1/α, 1) B̃⁻¹ diag(1/α, 1) would then form α² det B̃ out of range.
+    scale = 1 / k.where(alpha > 0, alpha, 1)
+    pivot, left, right = pivot * scale * scale, left * scale, right * scale
     determinant = pivot * rest + left * right
-    top = _horizontal(rest[:, None], -left[:, None])
-    bottom = _horizontal(right[:, None], pivot[:, None])
-    middle = k.concatenate((top, bottom)) / determinant
+    corner = rest / determinant * scale * scale
+    side, below = -left / determinant * scale, right / determinant * scale
+    top = _horizontal(corner[:, None], side[:, None])
+    bottom = _horizontal(below[:, None], (pivot / determinant)[:, None])
+    middle = k.concatenate((top, bottom))
     return h, _horizontal(select, -(h[:, None] * u)), middle @ k.concatenate((select.T, v * h))
 
 
