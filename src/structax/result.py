@@ -99,7 +99,7 @@ class ResultRuntime:
     tree: _Trees | None = None
     checkify: Callable[[Any, str], None] = _no_checkify
     flatten: Callable[[Any], Any] = lambda node: None
-    run_handle: Callable = lambda function, args: function(*args)
+    run_handle: Callable = lambda function, args, *, shared_only: function(*args)
 
 
 _runtime = ResultRuntime()
@@ -680,9 +680,7 @@ def recover(candidate: T, fallback: T, /) -> T:
         >>> print(stx.recover(trial, old).unwrap())
         2.0
     """
-    if getattr(type(candidate), "_preserve_sharing", False):
-        return _runtime.run_handle(_recover, (candidate, fallback))
-    return _recover(candidate, fallback)
+    return _runtime.run_handle(_recover, (candidate, fallback), shared_only=True)
 
 
 def _recover(candidate, fallback):

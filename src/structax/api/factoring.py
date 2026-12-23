@@ -70,6 +70,9 @@ def factor(
         >>> print(round(float(stx.compute(stx.logdet(F))), 4))
         1.3863
     """
+    # The compiler reads this policy as PyTree context before planning.
+    if isinstance(for_queries, Sequence) and not callable(for_queries):
+        for_queries = tuple(for_queries)
     return run_handle(_factor, (a, limits), (for_queries, rules, library))
 
 

@@ -167,12 +167,6 @@ def canonical_dtype(dtype, *, key=False) -> np.dtype | str:
             return dtype
     if isinstance(dtype, str) and dtype == "key":
         return "key"
-    if not _jax_ready and jax_registration.imported():
-        _ensure_jax()
-    if prng_key is not None and getattr(dtype, "type", None) is prng_key:
-        if key and getattr(value, "shape", ()) != ():
-            raise TypeError("Expected one typed JAX key")
-        return "key"
     if type(dtype).__module__ == "torch":
         # An import statement, which Dynamo runs where it traces one. It refuses
         # to trace `import_module`, and the backend must load before Dynamo's graph ends.
@@ -180,6 +174,14 @@ def canonical_dtype(dtype, *, key=False) -> np.dtype | str:
 
         dtype = numpy_dtype(dtype)
         return _key_dtype(value, dtype, "torch") if key else dtype
+    # A Torch tensor never needs JAX's key policy. In particular, a first
+    # Dynamo trace after importing JAX must not enter the registration lock.
+    if not _jax_ready and jax_registration.imported():
+        _ensure_jax()
+    if prng_key is not None and getattr(dtype, "type", None) is prng_key:
+        if key and getattr(value, "shape", ()) != ():
+            raise TypeError("Expected one typed JAX key")
+        return "key"
     if key and dtype is value and not isinstance(value, (type, np.dtype)):
         # Neither an array nor a dtype: a Python number, a string, a generator.
         raise TypeError(
@@ -269,11 +271,17 @@ def static_union(existing, additions):
     return existing.union(additions)
 
 
-def run_handle(function, args, policy=()):
+def run_handle(function, args, policy=(), *, shared_only=False):
     """Capture operations on shared handles with the same storage contract as eager calls."""
     if capturing_graph():
-        from .torch_capture import compiled_handle
+        from .torch import fullgraph, outside_compiler
+        from .torch_capture import compiled_handle, contains_shared
 
+        if shared_only and not contains_shared(args):
+            return function(*args, *policy)
+        # A resumed Dynamo frame cannot rebuild immutable operator metadata.
+        if not fullgraph():
+            return outside_compiler(function, (*args, *policy), {})
         return compiled_handle(function, args, policy, by_name)
     return function(*args, *policy)
 

@@ -20,7 +20,7 @@ from types import CodeType, FunctionType, MethodType, ModuleType, SimpleNamespac
 from typing import Any, Generic, TypeVar
 
 import numpy as np
-from torch import SymBool, SymFloat, SymInt
+from torch import SymBool, SymFloat, SymInt, Tensor
 from torch.compiler import assume_constant_result, is_compiling, nonstrict_trace
 from torch.fx.experimental.symbolic_shapes import guard_scalar
 from torch.fx.node import base_types
@@ -230,6 +230,23 @@ def _cyclic_input():
     raise ValueError("Cyclic inputs cannot be captured in a compiled query builder")
 
 
+def contains_shared(value):
+    """Check both recovery trees before ordinary status inspection starts."""
+    if getattr(type(value), "_preserve_sharing", False):
+        return True
+    if isinstance(value, dict):
+        return any(contains_shared(x) for x in value.values())
+    if isinstance(value, (tuple, list)):
+        return any(contains_shared(x) for x in value)
+    if is_dataclass(value):
+        return any(
+            contains_shared(getattr(value, f.name))
+            for f in fields(value)
+            if not f.metadata.get("static")
+        )
+    return False
+
+
 def _hand(value, path=()):
     """Expose fields to Dynamo without keeping the source object as a constant."""
     if isinstance(value, np.dtype):
@@ -254,8 +271,8 @@ def _hand(value, path=()):
             if name not in _MODULE_STATE
         }
         return _Record(type(value), attributes, value)
-    if type(value) is frozenset:
-        return _Record(frozenset, tuple(_hand(child, nested) for child in value))
+    if type(value) is frozenset or (isinstance(value, tuple) and hasattr(type(value), "_fields")):
+        return _Record(type(value), tuple(_hand(child, nested) for child in value))
     # The native registry keeps static fields in tree metadata. FX cannot
     # represent arbitrary dataclasses there, so expose our record fields here.
     if not isinstance(value, PyTreeNode) and _graphable(value):
@@ -290,7 +307,8 @@ def _received(item, *, structural=False):
     if isinstance(item.attributes, tuple):
         if item.kind is np.dtype:
             return np.dtype(item.attributes[0])
-        return item.kind(_received(x, structural=structural) for x in item.attributes)
+        values = tuple(_received(x, structural=structural) for x in item.attributes)
+        return item.kind(*values) if issubclass(item.kind, tuple) else item.kind(values)
     node: Any
     if item.module is not None:
         node = copy(item.module)
@@ -329,21 +347,30 @@ class _Slot:
     index: int
 
 
-def _layout(value):
+def _layout(value, arrays=None):
     # Dynamo rebuilds nonstrict outputs without a Python source. It cannot
     # rebuild the native registry's Literal records or nested TreeSpecs there.
     # Reduce the template to classes, field names, literals and slot indices.
+    if arrays is not None and isinstance(value, (PyTreeNode, Tensor)):
+        # Use the native storage map for each handle, including those nested
+        # in an application dataclass that has no PyTree registration.
+        leaves, spec = tree_flatten(value)
+        slots = [_Slot(len(arrays) + i) for i in range(len(leaves))]
+        arrays.extend(leaves)
+        return _layout(spec.unflatten(slots))
     if isinstance(value, np.dtype):
         return np.dtype, value.str
     if isinstance(value, _Slot):
         return _Slot, value.index
-    if type(value) in (tuple, list, frozenset):
-        return type(value), tuple(map(_layout, value))
+    if isinstance(value, (tuple, list, frozenset)):
+        return type(value), tuple(_layout(x, arrays) for x in value)
     if type(value) is dict:
-        return dict, tuple((key, _layout(v)) for key, v in value.items())
+        return dict, tuple((key, _layout(v, arrays)) for key, v in value.items())
     if not is_dataclass(value):
         return None, value
-    return type(value), tuple((f.name, _layout(getattr(value, f.name))) for f in fields(value))
+    return type(value), tuple(
+        (f.name, _layout(getattr(value, f.name), arrays)) for f in fields(value)
+    )
 
 
 def _restore(layout, arrays):
@@ -358,6 +385,8 @@ def _restore(layout, arrays):
         return {key: _restore(item, arrays) for key, item in value}
     if kind is None:
         return value
+    if issubclass(kind, tuple):
+        return kind(*(_restore(x, arrays) for x in value))
     node = object.__new__(kind)
     for name, item in value:
         object.__setattr__(node, name, _restore(item, arrays))
@@ -369,13 +398,12 @@ def _handle(call):
     try:
         function, policy = call.kind
         assert isinstance(call.attributes, tuple)
-        positional = tuple(_received(value) for value in call.attributes)
+        # Limits participate in plan keys even though they aren't PyTreeNodes.
+        positional = tuple(_received(value, structural=True) for value in call.attributes)
         result = function(*positional, *policy)
-        # Let the native registration establish sharing before replacing
-        # arrays with indices. Repeated uses then read the same graph output.
-        arrays, layout = tree_flatten(result)
-        template = layout.unflatten([_Slot(i) for i in range(len(arrays))])
-        return _Record(_layout(template), tuple(arrays))
+        arrays: list[Tensor] = []
+        layout = _layout(result, arrays)
+        return _Record(layout, tuple(arrays))
     except Exception as error:
         trial = _trial.get()
         if trial is None or not is_compiling():
