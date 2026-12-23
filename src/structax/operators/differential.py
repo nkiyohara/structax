@@ -49,9 +49,13 @@ class _DerivativeAction:
         object.__setattr__(self, "function_key", key)
 
     @property
+    def _structax_builder(self):
+        return "hessian" if self.kind == "hessian" else "jacobian"
+
+    @property
     def _display_name(self):
-        builder = "hessian" if self.kind == "hessian" else "jacobian"
-        return f"{builder}({getattr(self.function, '__name__', type(self.function).__name__)})"
+        name = getattr(self.function, "__name__", type(self.function).__name__)
+        return f"{self._structax_builder}({name})"
 
     def __call__(self, vector, x, *params):
         backend = backend_of(x)
@@ -93,7 +97,6 @@ def _differential(f, x, params, *, scalar):
     if scalar:
         action = _DerivativeAction(f, "hessian", dtype)
         return assume(Linear(inputs, action, (n, n), x_dtype, action), hermitian)
-    # The function was checked above. Checking its derivatives would evaluate it again.
     return Linear(
         inputs,
         _DerivativeAction(f, "jvp", dtype),
@@ -112,8 +115,9 @@ def jacobian(f: Callable[..., Array], x: Array, *params: Array) -> Operator:
     The same `f` gives the same plan for new values of `x` and `params`. A real model
     applied to a wider or complex vector works in the model's precision.
 
-    Raises `ValueError` if `f` closes over a PyTorch tensor whose gradient is recorded:
-    pass it in `params`, or freeze it with `stx.stop_gradient`."""
+    Raises `ValueError`, here or when an answer is computed, if `f` depends on a
+    closed-over PyTorch tensor whose gradient is being recorded. Pass it in `params`, or
+    freeze it with `stx.stop_gradient`."""
     return _differential(f, x, params, scalar=False)
 
 

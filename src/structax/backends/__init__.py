@@ -20,7 +20,6 @@ from ..fields import PyTreeNode, array_leaves
 from ..result import Diagnostics, Result, ResultRuntime, install_result_runtime
 from . import jax_registration, torch_registration
 from .base import Backend, CachedFactors, array_namespace, is_torch_array, working_dtype
-from .captures import captured_arrays
 
 _backends: dict[str, Backend] = {}
 _jax_ready = False
@@ -68,6 +67,7 @@ def _install_jax_trees() -> None:
                 _checkify,
                 _result_flatten,
                 run_handle,
+                run_nodes,
             )
         )
         prng_key = dtypes.prng_key
@@ -292,6 +292,23 @@ def static_union(existing, additions):
 
         return build(existing, additions)
     return existing.union(additions)
+
+
+def run_nodes(function, tree):
+    """Apply a map of the arrays in one tree, keeping the storage contract of its handles.
+
+    In a graph the function also receives pairs of nodes and results already mapped.
+    """
+    if capturing_graph():
+        from .torch import fullgraph, outside_compiler
+        from .torch_capture import compiled_nodes, contains_shared
+
+        if contains_shared(tree):
+            # A resumed Dynamo frame cannot rebuild immutable operator metadata.
+            if not fullgraph():
+                return outside_compiler(function, (tree,), {})
+            return compiled_nodes(function, tree, by_name)
+    return function(tree)
 
 
 def run_handle(function, args, policy=(), *, shared_only=False):
@@ -546,6 +563,7 @@ install_result_runtime(
         status_reference,
         flatten=_result_flatten,
         run_handle=run_handle,
+        run_nodes=run_nodes,
     )
 )
 register_kinds(Result, Diagnostics, CachedFactors)
@@ -553,62 +571,19 @@ jax_registration.when_imported(_install_jax_trees)
 _prepare_torch_trees()
 
 
-def _tracked_capture(function):
-    """A PyTorch tensor in the callback's reach whose derivative is being recorded.
-
-    JAX reports a captured tracer by itself. PyTorch would drop the derivative.
-    """
-    compiler = modules.get("torch.compiler")
-    if compiler is None or compiler.is_dynamo_compiling():
-        return None
-    for x in captured_arrays(function, reachable=True):
-        if is_torch_array(x) and native_backend_of(x).records_derivative(x):
-            return x
-    return None
-
-
-def _closed_over(name, remedy):
-    return ValueError(
-        f"{name} differentiates only through its explicit arrays, and this function closes "
-        f"over a trainable tensor. {remedy}, or hold it constant with stx.stop_gradient(...)"
-    )
-
-
 def explicit_output_spec(name, function, *arrays):
     """`output_spec`, refusing a function whose result varies with a captured tensor.
 
-    A reachable tensor alone proves nothing: the function may detach it or not read
-    it. The one evaluation that finds the shape also settles this.
+    JAX reports a captured tracer by itself. PyTorch would drop the derivative, and
+    the evaluation that finds the shape also shows it.
     """
     backend = backend_of(*arrays)
-    if not any(map(is_torch_array, arrays)) or _tracked_capture(function) is None:
+    if backend.name != "torch" or modules["torch.compiler"].is_dynamo_compiling():
         return backend.output_spec(function, *arrays)
-    from .torch import evaluate_closed, result_spec
+    from .torch import result_spec
+    from .torch_closures import evaluate_closed
 
-    result, varies = evaluate_closed(function, *arrays)
-    if varies:
-        raise _closed_over(name, "Pass it through *params")
-    return result_spec(result)
-
-
-def require_explicit_action(function, size, dtype, inputs):
-    """Refuse a linear action that varies with a captured PyTorch tensor.
-
-    The action is evaluated on a zero vector only if it can reach such a tensor.
-    An action that cannot be evaluated is refused, since the derivative is in doubt.
-    """
-    captured = _tracked_capture(function)
-    if captured is None:
-        return
-    from .torch import evaluate_closed, zero_vector
-
-    error = _closed_over("linear", "Pass it through inputs=")
-    try:
-        _, varies = evaluate_closed(function, zero_vector(size, dtype, captured), *inputs)
-    except Exception as failure:
-        raise error from failure
-    if varies:
-        raise error
+    return result_spec(evaluate_closed(name, function, *arrays))
 
 
 def implicit_kernel(initial, args):

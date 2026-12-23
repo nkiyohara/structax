@@ -1,6 +1,6 @@
 """Find values a callback reads without receiving them as arguments."""
 
-from dataclasses import fields, is_dataclass
+from dataclasses import is_dataclass
 from dis import get_instructions
 from functools import partial
 from inspect import getattr_static
@@ -60,13 +60,15 @@ def _function_values(function):
 
 
 def _state(value):
-    """Stored attributes only. Computed properties are never evaluated."""
+    """Stored attributes only, in the instance or in slots. Properties never run."""
     yield from getattr(value, "__dict__", {}).values()
-    if is_dataclass(value):
-        # A dataclass can keep its fields in slots.
-        for item in fields(value):
-            if isinstance(getattr_static(type(value), item.name, None), MemberDescriptorType):
-                yield getattr(value, item.name, None)
+    for name in {name for base in type(value).__mro__ for name in vars(base)}:
+        descriptor = getattr_static(type(value), name)
+        if isinstance(descriptor, MemberDescriptorType):
+            try:
+                yield descriptor.__get__(value)
+            except AttributeError:  # An empty slot holds nothing.
+                pass
 
 
 def captured_arrays(function, *, reachable=False):

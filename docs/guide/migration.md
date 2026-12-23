@@ -10,7 +10,7 @@ For a direct import, change `from structax import CG` to
 `from structax.methods import CG`. The constructor arguments stay the same.
 
 In PyTorch, `stx.linear`, `stx.jacobian` and `stx.hessian` now raise `ValueError`
-if the function closes over a tensor whose gradient is recorded. Earlier versions
+if the result depends on a closed-over tensor whose gradient is recorded. Earlier versions
 dropped that gradient silently. See
 [Freezing part of a model](derivatives.md#freezing-part-of-a-model).
 

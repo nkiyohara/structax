@@ -101,6 +101,7 @@ class ResultRuntime:
     checkify: Callable[[Any, str], None] = _no_checkify
     flatten: Callable[[Any], Any] = lambda node: None
     run_handle: Callable = lambda function, args, *, shared_only: function(*args)
+    run_nodes: Callable = lambda function, tree: function(tree)
 
 
 _runtime = ResultRuntime()
@@ -815,7 +816,7 @@ def stop_gradient(tree: T, /) -> T:
     """
     if _prepare is not None:
         _prepare()
-    return _runtime.run_handle(_stop_gradient, (tree,), shared_only=True)
+    return _runtime.run_nodes(_stop_gradient, tree)
 
 
 _PENDING = {
@@ -826,21 +827,32 @@ _PENDING = {
 }
 
 
-def _stop_gradient(tree):
+def _stop_gradient(tree, *known):
     # One barrier for each source array keeps aliases together. A live use of the
-    # same array elsewhere is never consulted, so it stays distinct.
-    stopped: dict[int, Any] = {}
+    # same array elsewhere is never consulted, so it stays distinct. A compiler
+    # adapter can supply pairs of nodes and stopped nodes that it has handled.
+    stopped: dict[int, Any] = {id(node): (node, new, True) for node, new in known}
     families: dict[str, Any] = {}
+    # Whether the node being visited holds a JAX or PyTorch array.
+    native = False
 
     def visit(node, owned=False):
+        nonlocal native
         if owned and is_structure(node):
             return node
         key = id(node)
         if key not in stopped:
-            stopped[key] = (node, transform(node, owned))
-        return stopped[key][1]
+            outer, native = native, False
+            new = transform(node, owned)
+            stopped[key] = (node, new, native)
+            native = outer
+        _, new, found = stopped[key]
+        native = native or found
+        return new
 
     def array(node):
+        nonlocal native
+        native = True
         backend = _runtime.native_backend_of(node)
         families[backend.name] = backend
         if len(families) > 1:
@@ -890,25 +902,26 @@ def _stop_gradient(tree):
                 "stop_gradient received a shape-only slice of stx.batch. Call it on the "
                 "arrays before stx.batch"
             )
-        if _runtime.status_reference((node,)) is node:
-            return array(node)
         if type(node) in (tuple, list, dict):
             items = node.items() if type(node) is dict else enumerate(node)
             if all(visit(child, owned) is child for _, child in items):
                 return node
             return map_container(node, lambda _, child: visit(child, owned))
-        native = _runtime.flatten(node)
-        if native is not None:
-            leaves, definition = native
+        if _runtime.status_reference((node,)) is node:
+            return array(node)
+        parts = _runtime.flatten(node)
+        if parts is not None:
+            leaves, definition = parts
             children = [visit(child, owned) for child in leaves]
             if all(new is old for new, old in zip(children, leaves, strict=True)):
                 return node
             return definition.unflatten(children)
         if isinstance(node, (tuple, Mapping)):
-            # Without a native registry the tree can only hold constants.
+            # Nothing can rebuild this container. It may pass only if it holds constants.
             for child in node.values() if isinstance(node, Mapping) else node:
                 visit(child, owned)
-            return node
+            if not native:
+                return node
         raise TypeError(
             f"stop_gradient cannot see the arrays inside a {type(node).__qualname__}. Pass "
             "its arrays, or register it as a PyTree"

@@ -513,7 +513,9 @@ def test_a_tied_right_hand_side_stays_live_beside_its_stopped_matrix(autodiff_ba
         np.testing.assert_allclose(to_host_array(tangent), 1 / values, rtol=1e-12)
     else:
         torch = pytest.importorskip("torch")
-        call = torch.compile(run, fullgraph=True, backend="aot_eager") if compiled else run
+        # Every compute function shares the code object that Dynamo would count.
+        options = dict(backend="aot_eager", fullgraph=True, isolate_recompiles=True)
+        call = torch.compile(run, **options) if compiled else run
         d.requires_grad_()
         (gradient,) = torch.autograd.grad(call(d).sum(), d)
     np.testing.assert_allclose(to_host_array(gradient), 1 / values, rtol=1e-12)

@@ -108,7 +108,7 @@ def test_prebuilt_handle_is_stopped_inside_the_graph(fullgraph):
     def run(f, b):
         return _solve(stx.stop_gradient(f), b)
 
-    compiled = torch.compile(run, backend="eager", fullgraph=fullgraph)
+    compiled = torch.compile(run, backend="eager", fullgraph=fullgraph, isolate_recompiles=True)
     for scale in (1.0, 2.0):
         a, b = _inputs(scale)
         x = compiled(_factor(a), b)
@@ -125,7 +125,7 @@ def test_returned_records_keep_type_and_sharing(shared):
 
     a, b = _inputs(1.0)
     expected = run(a)
-    actual = torch.compile(run, backend="eager", fullgraph=False)(a)
+    actual = torch.compile(run, backend="eager", fullgraph=False, isolate_recompiles=True)(a)
     assert type(actual) is type(expected) and actual.properties == expected.properties
     flatten = torch.utils._pytree.tree_flatten
     assert flatten(actual)[1] == flatten(expected)[1]
@@ -158,7 +158,7 @@ PD = stx.positive_definite
 def solve(K, b):
     return stx.solve(K, b)
 
-@torch.compile(backend="eager", fullgraph={fullgraph})
+@torch.compile(backend="eager", fullgraph={fullgraph}, isolate_recompiles=True)
 def loss(a, b):
     return solve(stx.stop_gradient({body}), b).sum() + a.sum()
 
@@ -177,4 +177,88 @@ def test_pending_query_is_refused_while_compiling(fullgraph):
         return stx.compute(stx.stop_gradient(stx.solve(stx.dense(a), b)))
 
     with pytest.raises(Exception, match="pending query"):
-        torch.compile(run, backend="eager", fullgraph=fullgraph)(*_inputs(1.0))
+        torch.compile(run, backend="eager", fullgraph=fullgraph, isolate_recompiles=True)(
+            *_inputs(1.0)
+        )
+
+
+def _stateful(keys):
+    x = torch.tensor([2.0, 4.0], dtype=torch.float64, requires_grad=True)
+    d = stx.diag(x, stx.positive_definite)
+    prior = stx.distributions.Gaussian.from_covariance(d, x)
+    tree = {
+        "f": stx.factor(d),
+        "o": prior.online(observation_like=d),
+        "r": stx.results(stx.solve(d, torch.tensor([1.0, 2.0], dtype=torch.float64))),
+        "d": d,
+        "x": x,
+    }
+    return x, {key: tree[key] for key in keys}
+
+
+@stx.compute
+def _solve_with(K, b):
+    return stx.solve(K, b)
+
+
+def _read(tree):
+    """Every value and status that a stopped state carries."""
+    b = torch.tensor([1.0, 2.0], dtype=torch.float64)
+    parts = []
+    if "f" in tree:
+        parts += [_solve_with(tree["f"], b).sum()]
+    if "o" in tree:
+        parts += [tree["o"]._rhs.sum(), tree["o"].status.sum()]
+    if "r" in tree:
+        parts += [tree["r"].value.sum(), tree["r"].status.sum()]
+    if "d" in tree:
+        parts += [_solve_with(tree["d"], tree["x"]).sum()]
+    return parts
+
+
+CONTAINERS = {
+    "dict": (lambda tree: tree, lambda tree, keys: tree),
+    "tuple": (
+        lambda tree: tuple(tree.values()),
+        lambda tree, keys: dict(zip(keys, tree, strict=True)),
+    ),
+    "list": (
+        lambda tree: [*tree.values()],
+        lambda tree, keys: dict(zip(keys, tree, strict=True)),
+    ),
+}
+
+
+@pytest.mark.parametrize("mode", ["eager", "aot_eager", "inductor"])
+@pytest.mark.parametrize("container", CONTAINERS)
+@pytest.mark.parametrize("keys", ["fo", "fr", "for", "fordx"])
+def test_handles_are_stopped_beside_other_records(keys, container, mode):
+    pack, unpack = CONTAINERS[container]
+    x, tree = _stateful(keys)
+    packed = pack(tree)
+
+    def run(x, packed):
+        stopped = unpack(stx.stop_gradient(packed), keys)
+        return [*_read(stopped), x.sum()]
+
+    expected = run(x, packed)
+    actual = torch.compile(run, backend=mode, fullgraph=True, isolate_recompiles=True)(x, packed)
+    for a, b in zip(actual, expected, strict=True):
+        torch.testing.assert_close(a, b)
+    assert not any(a.requires_grad for a in actual[:-1])
+    sum(actual).backward()
+    torch.testing.assert_close(x.grad, torch.ones_like(x))
+
+
+def test_a_handle_and_its_source_share_one_stopped_array_in_a_graph():
+    x, tree = _stateful("fdx")
+
+    def run(tree):
+        stopped = stx.stop_gradient(tree)
+        return stopped["d"].values is stopped["x"], stopped["x"] is tree["x"]
+
+    assert run(tree) == (True, False)
+    assert torch.compile(run, backend="eager", fullgraph=True, isolate_recompiles=True)(tree) == (
+        True,
+        False,
+    )

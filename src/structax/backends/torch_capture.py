@@ -224,6 +224,24 @@ def contains_shared(value):
     return False
 
 
+def _split_shared(value, nodes, arrays):
+    """Collect the sharing-preserving nodes of a tree and the tensors beside them."""
+    if isinstance(value, Tensor):
+        arrays.append(value)
+    elif getattr(type(value), "_preserve_sharing", False):
+        nodes.append(value)
+    elif isinstance(value, dict):
+        for x in value.values():
+            _split_shared(x, nodes, arrays)
+    elif isinstance(value, (tuple, list)):
+        for x in value:
+            _split_shared(x, nodes, arrays)
+    elif is_dataclass(value):
+        for f in fields(value):
+            if not f.metadata.get("static"):
+                _split_shared(getattr(value, f.name), nodes, arrays)
+
+
 def _hand(value, path=()):
     """Expose fields to Dynamo without keeping the source object as a constant."""
     if isinstance(value, np.dtype):
@@ -324,6 +342,15 @@ class _Slot:
     index: int
 
 
+def _slot(array, arrays):
+    """The position of an output, with one position for all of its aliases."""
+    for i, seen in enumerate(arrays):
+        if seen is array:
+            return _Slot(i)
+    arrays.append(array)
+    return _Slot(len(arrays) - 1)
+
+
 def _layout(value, arrays=None):
     # Dynamo rebuilds nonstrict outputs without a Python source. It cannot
     # rebuild the native registry's Literal records or nested TreeSpecs there.
@@ -332,9 +359,7 @@ def _layout(value, arrays=None):
         # Use the native storage map for each handle, including those nested
         # in an application dataclass that has no PyTree registration.
         leaves, spec = tree_flatten(value)
-        slots = [_Slot(len(arrays) + i) for i in range(len(leaves))]
-        arrays.extend(leaves)
-        return _layout(spec.unflatten(slots))
+        return _layout(spec.unflatten([_slot(leaf, arrays) for leaf in leaves]))
     if isinstance(value, np.dtype):
         return np.dtype, value.str
     if isinstance(value, _Slot):
@@ -400,3 +425,21 @@ def compiled_handle(function, args, policy, select_backend):
         _raise_failure()
     assert result is not None  # _raise_failure has propagated any trial exception.
     return _restore(result.kind, result.attributes)
+
+
+def compiled_nodes(function, tree, select_backend):
+    """Transform a tree that holds shared handles beside other records.
+
+    Only the handles and the tensors cross the boundary, in one call that keeps
+    their aliases. Dynamo rebuilds the other records, whose static fields can hold
+    rules and nested tree definitions that no graph output can represent.
+    """
+    nodes: list[Any] = []
+    arrays: list[Tensor] = []
+    _split_shared(tree, nodes, arrays)
+    parts = (tuple(nodes), tuple(arrays))
+    handled: Any = compiled_handle(function, (parts,), (), select_backend)
+    known = [
+        pair for old, new in zip(parts, handled, strict=True) for pair in zip(old, new, strict=True)
+    ]
+    return function(tree, *known)

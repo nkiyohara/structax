@@ -2,7 +2,8 @@
 
 import subprocess
 import sys
-from collections import OrderedDict
+from collections import OrderedDict, UserDict
+from types import MappingProxyType
 from typing import NamedTuple
 
 import jax
@@ -341,3 +342,59 @@ stx.stop_gradient
 assert not {"jax", "torch", "structax.backends"} & sys.modules.keys()
 """
     subprocess.run([sys.executable, "-c", source], check=True, timeout=120)
+
+
+class _Tuple(tuple):
+    pass
+
+
+class _Dict(dict):
+    pass
+
+
+UNREGISTERED = {
+    "mappingproxy": lambda x: MappingProxyType({"d": x}),
+    "userdict": lambda x: UserDict(d=x),
+    "dict-subclass": lambda x: _Dict(d=x),
+    "tuple-subclass": lambda x: _Tuple((x,)),
+    "nested": lambda x: (x, _Tuple(([x],))),
+}
+
+
+@pytest.mark.parametrize("name", UNREGISTERED)
+@pytest.mark.parametrize("backend", ["jax", pytest.param("torch", marks=pytest.mark.torch)])
+def test_unregistered_containers_of_arrays_are_refused(backend, name):
+    """Nothing can rebuild them, so returning one would keep its live arrays."""
+    build = UNREGISTERED[name]
+
+    def total(x):
+        tree = stx.stop_gradient(build(x))
+        while not hasattr(tree, "dtype"):
+            tree = tree["d"] if hasattr(tree, "keys") else tree[-1]
+        return tree.sum()
+
+    if backend == "jax":
+        x = jnp.ones(2)
+        runs = (
+            lambda: jax.grad(total)(x),
+            lambda: jax.jvp(total, (x,), (x,)),
+            lambda: total(x),
+        )
+    else:
+        torch = pytest.importorskip("torch")
+        x = torch.ones(2, dtype=torch.float64)
+        runs = (
+            lambda: total(x.clone().requires_grad_()).backward(),
+            lambda: torch.func.grad(total)(x),
+            lambda: torch.func.jvp(total, (x,), (x,)),
+            lambda: total(x),
+        )
+    for run in runs:
+        with pytest.raises(TypeError, match="register it as a PyTree"):
+            run()
+
+
+@pytest.mark.parametrize("name", UNREGISTERED)
+def test_unregistered_containers_of_constants_are_unchanged(name):
+    tree = UNREGISTERED[name](np.ones(2))
+    assert stx.stop_gradient(tree) is tree

@@ -366,7 +366,10 @@ np.testing.assert_allclose(jax.grad(action)(a), jnp.outer(jnp.ones(2), b))
 
 Closing over `a` instead raises an error. JAX reports a leaked tracer. In PyTorch,
 Structax raises `ValueError` if the result depends on a captured tensor or module
-parameter whose gradient is recorded. To hold a captured array constant, close over
+parameter whose gradient is recorded. The check reads the output of the callback when
+an answer is computed, so a map built under `torch.no_grad()` is checked too. Inside a
+`torch.func` transform, a callback that can reach a transformed tensor runs once more.
+To hold a captured array constant, close over
 `stx.stop_gradient(a)`.
 
 Stop the inputs of a query or its computed answer. A query that has not been computed

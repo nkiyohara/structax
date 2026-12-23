@@ -54,8 +54,30 @@ class _Slotted:
         return self.a @ v
 
 
+class _PlainSlots:
+    __slots__ = ("m",)
+
+    def __init__(self, m):
+        self.m = m
+
+    @property
+    def unread(self):
+        raise AssertionError("inspection must not evaluate a property")
+
+    def mul(self, v):
+        return self.m @ v
+
+
+class _InheritedSlots(_PlainSlots):
+    __slots__ = ("empty",)
+
+
 def _closure(a):
     return lambda v: a @ v
+
+
+def _shortcut(a):
+    return lambda v: v if (v == 0).all() else a @ v
 
 
 def _default(a):
@@ -103,6 +125,9 @@ CAPTURES = {
     "bound-method": lambda a: _Holder(a).apply,
     "callable": _Holder,
     "slots": _Slotted,
+    "plain-slots": lambda a: _PlainSlots(a).mul,
+    "inherited-slots": lambda a: _InheritedSlots(a).mul,
+    "zero-shortcut": _shortcut,
     "operator": _operator,
     "module-closure": _module,
     "module": lambda a: torch.nn.Linear(2, 2, dtype=torch.float64),
@@ -115,15 +140,44 @@ CAPTURES = {
 @pytest.mark.parametrize("capture", CAPTURES)
 def test_a_trainable_capture_is_refused(builder, capture):
     with pytest.raises(ValueError, match=REFUSED) as error:
-        BUILDERS[builder](CAPTURES[capture](_matrix()))
+        stx.compute(BUILDERS[builder](CAPTURES[capture](_matrix())) @ _vector())
     assert "stx.stop_gradient" in str(error.value)
     assert ("inputs=" if builder == "linear" else "*params") in str(error.value)
 
 
-def test_an_adjoint_is_checked_like_the_action():
-    a = _matrix()
+@pytest.mark.parametrize("builder", BUILDERS)
+@pytest.mark.parametrize("capture", CAPTURES)
+def test_building_without_recording_does_not_hide_a_capture(builder, capture):
+    function = CAPTURES[capture](_matrix())
+    with torch.no_grad():
+        K = BUILDERS[builder](function)
+        if (builder, capture) == ("hessian", "operator"):
+            return  # PyTorch has no second derivative of the plan inside the function.
+        assert not stx.compute(K @ _vector()).requires_grad
     with pytest.raises(ValueError, match=REFUSED):
-        _linear(lambda v, a: a @ v, adjoint=lambda v, held: a.mT @ v, inputs=(a,))
+        stx.compute(K @ _vector())
+    with torch.no_grad():
+        stx.compute(K @ _vector())
+
+
+def test_a_prebuilt_plan_checks_each_call():
+    a, v = _matrix(), _vector()
+    with torch.no_grad():
+        query = _linear(lambda x: a @ x) @ v
+        plan = stx.plan(query)
+        torch.testing.assert_close(plan(query), a @ v)
+    with pytest.raises(ValueError, match=REFUSED):
+        plan(query)
+
+
+def test_an_adjoint_is_checked_like_the_action():
+    a, v = _matrix(), _vector()
+    K = _linear(lambda v, a: a @ v, adjoint=lambda v, held: a.mT @ v, inputs=(a,))
+    torch.testing.assert_close(stx.compute(K @ v), a @ v)
+    with pytest.raises(ValueError, match=REFUSED):
+        stx.compute(K.H @ v)
+    with pytest.raises(ValueError, match=REFUSED):
+        stx.compute(_linear(lambda v: a @ v).H @ v)
 
 
 def test_a_mixed_loss_no_longer_hides_the_missing_gradient():
@@ -219,27 +273,132 @@ def test_callbacks_run_no_more_often_than_needed():
     _linear(count(lambda v: 2 * v))
     _linear(count(lambda v, a: a @ v), inputs=(a,))
     _linear(count(_closure(a.detach())))
-    assert not calls  # Nothing trainable is in reach.
+    K = _linear(count(CONSTANT["detached-inside"](a)))
+    assert not calls  # Building a map evaluates nothing.
+    stx.compute(K @ _vector())
+    assert len(calls) == 1  # The check reads the output of the one evaluation.
+    calls.clear()
     stx.jacobian(count(lambda x: 2 * x), _vector())
     assert len(calls) == 1  # The shape needs one evaluation.
     stx.jacobian(count(CONSTANT["detached-inside"](a)), _vector())
     assert len(calls) == 2
-    _linear(count(CONSTANT["detached-inside"](a)))
-    assert len(calls) == 3
+
+
+def _counted_gradient(calls, held):
+    """Count the runs of an action whose explicit input is differentiated."""
+
+    def total(b):
+        constant = held(b)
+
+        def run(v):
+            calls.append(1)
+            return constant.detach() @ v
+
+        return stx.compute(_linear(run) @ b).sum()
+
+    return torch.func.grad(total)(_vector())
+
+
+def test_only_a_reachable_functional_tensor_costs_another_run():
+    plain, reachable = [], []
+    a = _matrix().detach()
+    expected = a.sum(0)
+    torch.testing.assert_close(_counted_gradient(plain, lambda b: a), expected)
+    actual = _counted_gradient(reachable, lambda b: a + 0 * b)
+    torch.testing.assert_close(actual, expected)
+    assert len(reachable) == len(plain) + 1
+
+
+def _runs_once(a):
+    batches = [torch.ones((), dtype=torch.float64)]
+
+    def run(v):
+        if not batches:
+            raise RuntimeError("needs live data")
+        return batches.pop() * (a @ v)
+
+    return stx.compute(_linear(run) @ _vector()).sum()
 
 
 def test_an_action_that_cannot_be_checked_is_refused():
+    """A functional gradient needs a second run, which this action does not allow."""
+    with pytest.raises(ValueError, match=REFUSED) as error:
+        torch.func.grad(_runs_once)(_matrix().detach())
+    assert "needs live data" in str(error.value.__cause__)
+
+
+def test_an_error_in_an_action_is_reported_unchanged():
     a = _matrix()
 
-    def fail(v):
-        raise RuntimeError("needs live data")
-
     def run(v):
-        return a @ fail(v)
+        raise RuntimeError(f"needs live data {a.shape}")
 
-    with pytest.raises(ValueError, match=REFUSED) as error:
-        _linear(run)
-    assert "needs live data" in str(error.value.__cause__)
+    K = _linear(run)
+    with pytest.raises(RuntimeError, match="needs live data"):
+        stx.compute(K @ _vector())
+
+
+# The other captures hold parameters of their own, which torch.func.grad leaves alone.
+TRANSFORMED = [name for name in CAPTURES if name != "global" and "module" not in name]
+
+
+@pytest.mark.parametrize("capture", TRANSFORMED)
+def test_functional_gradients_find_every_capture(capture):
+    def total(a):
+        with torch.no_grad():
+            K = _linear(CAPTURES[capture](a))
+        return stx.compute(K @ _vector()).sum() + (a * a).sum()
+
+    with pytest.raises(ValueError, match=REFUSED):
+        torch.func.grad(total)(_matrix().detach())
+
+
+def test_nested_plans_and_functional_levels_are_checked():
+    v = _vector()
+
+    def total(a):
+        K = _linear(lambda x: stx.compute(_linear(lambda y: a @ y) @ x))
+        return stx.compute(K @ v).sum()
+
+    a = _matrix()
+    with pytest.raises(ValueError, match=REFUSED):
+        total(a)
+    for transform in (torch.func.grad(total), torch.func.hessian(total)):
+        with pytest.raises(ValueError, match=REFUSED):
+            transform(a.detach())
+
+
+def test_dual_tensors_are_refused():
+    a, v = _matrix().detach(), _vector()
+    with torch.autograd.forward_ad.dual_level():
+        dual = torch.autograd.forward_ad.make_dual(a, torch.ones_like(a))
+        K = _linear(lambda x: dual @ x)
+        with pytest.raises(ValueError, match=REFUSED):
+            stx.compute(K @ v)
+        held = stx.stop_gradient(dual)
+        torch.testing.assert_close(stx.compute(_linear(lambda x: held @ x) @ v), a @ v)
+
+
+def test_a_prebuilt_plan_is_checked_inside_a_graph():
+    a, v = _matrix(), _vector()
+    with torch.no_grad():
+        K = _linear(lambda x: a @ x)
+        plan = stx.plan(K @ v)
+    for fullgraph in (True, False):
+        compiled = torch.compile(
+            plan, backend="eager", fullgraph=fullgraph, isolate_recompiles=True
+        )
+        with pytest.raises(Exception, match=REFUSED):
+            compiled(K @ v)
+        with torch.no_grad():
+            torch.testing.assert_close(compiled(K @ v), a @ v)
+
+
+@stx.compute
+def _unrecorded(a, v):
+    with torch.no_grad():
+        K = stx.linear(lambda x: a @ x, (2, 2), torch.float64)
+    return K @ v
 
 
 @stx.compute
@@ -261,10 +420,15 @@ def _dropped(a, v):
 @pytest.mark.parametrize("compiler", ["eager", "aot_eager", "inductor"])
 def test_full_graph_builders(compiler):
     a, v = _matrix(), _vector().requires_grad_()
-    x = torch.compile(_explicit, backend=compiler, fullgraph=True)(a, v)
+    x = torch.compile(_explicit, backend=compiler, fullgraph=True, isolate_recompiles=True)(a, v)
     torch.testing.assert_close(x, a @ v)
     da, dv = torch.autograd.grad(x.sum(), (a, v))
     torch.testing.assert_close(da, torch.ones(2, 1, dtype=torch.float64) * v.detach())
     torch.testing.assert_close(dv, a.detach().sum(0))
     with pytest.raises(Exception, match=REFUSED):
-        torch.compile(_dropped, backend=compiler, fullgraph=True)(a, v)
+        torch.compile(_dropped, backend=compiler, fullgraph=True, isolate_recompiles=True)(a, v)
+    with pytest.raises(Exception, match=REFUSED):
+        torch.compile(_unrecorded, backend=compiler, fullgraph=True, isolate_recompiles=True)(a, v)
+    with torch.no_grad():
+        x = torch.compile(_dropped, backend=compiler, fullgraph=True, isolate_recompiles=True)(a, v)
+    torch.testing.assert_close(x, a.detach() @ v)

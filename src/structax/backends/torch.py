@@ -50,6 +50,7 @@ from .registration import initialize_kernels
 from .sketches import leave_one_out
 from .structured import Recurrences
 from .table import HOST_PENCILS, Capability, array_capability
+from .torch_closures import checked_call, defer_refusal, raise_refusal, run_differentiated
 from .torch_loops import (
     conditional,
     conjugate_gradient,
@@ -128,7 +129,9 @@ class _PlanCall:
         return hash(self._function)
 
     def __call__(self, *arrays):
-        return _trace_plan(self, arrays)
+        result = _trace_plan(self, arrays)
+        raise_refusal()
+        return result
 
 
 register_constant(_PlanCall)
@@ -136,7 +139,7 @@ register_constant(_PlanCall)
 
 @torch.compiler.nonstrict_trace
 def _trace_plan(plan, arrays):
-    return plan._function(*arrays)
+    return defer_refusal(plan._function, *arrays)
 
 
 def _dtype(dtype):
@@ -532,23 +535,8 @@ def result_spec(result):
     return tuple(result.shape), numpy_dtype(result.dtype)
 
 
-def evaluate_closed(function, *arrays):
-    """Evaluate on constant arguments. A derivative left in the output belongs to a
-    tensor that the function reads by itself."""
-    result = function(*(x.detach() if isinstance(x, torch.Tensor) else x for x in arrays))
-    return result, isinstance(result, torch.Tensor) and Torch.records_derivative(result)
-
-
-def zero_vector(size, dtype, like):
-    """A constant argument for an action on the device of a tensor it reads."""
-    dtype = _dtype(dtype)
-    if not (dtype.is_floating_point or dtype.is_complex):
-        dtype = like.dtype
-    return torch.zeros(size, dtype=dtype, device=like.device)
-
-
 def _call(x, *inputs, function, shape, dtype):
-    return _typed_output(function(x, *inputs), shape, dtype)
+    return _typed_output(checked_call(function, function, x, *inputs), shape, dtype)
 
 
 def _call_if(predicate, x, *inputs, function, shape, dtype):
@@ -571,12 +559,16 @@ def _call_if(predicate, x, *inputs, function, shape, dtype):
 
 def _call_adjoint(y, *inputs, function, like, adjoint=None):
     shape, dtype = like
-    if adjoint is None:
+
+    def transpose(y, *inputs):
         zero = y.new_zeros(tuple(map(int, shape)), dtype=_dtype(dtype))
         _, pullback = torch.func.vjp(lambda x: function(x, *inputs), zero)
-        result = pullback(y)[0]
+        return pullback(y)[0]
+
+    if adjoint is None:
+        result = checked_call(function, transpose, y, *inputs)
     else:
-        result = adjoint(y, *inputs)
+        result = checked_call(adjoint, adjoint, y, *inputs)
     return _typed_output(result, shape, dtype)
 
 
@@ -1287,13 +1279,6 @@ class Torch(Backend):
         return value.requires_grad or forward_ad.unpack_dual(value).tangent is not None
 
     @staticmethod
-    def records_derivative(value):
-        """Whether an operation on the value would be differentiated here and now."""
-        return (torch.is_grad_enabled() and value.requires_grad) or forward_ad.unpack_dual(
-            value
-        ).tangent is not None
-
-    @staticmethod
     def state_array(value):
         if not isinstance(value, torch.Tensor):
             raise TypeError("State leaves must use the same array backend")
@@ -1525,8 +1510,7 @@ class Torch(Backend):
         # its tensor operations without asking Dynamo to trace that planning.
         compiled_vjp = _PlanCall(vjp)
 
-        def wrapped(*args):
-            leaves, inputs = tree_flatten(args)
+        def run(leaves, inputs, value):
             if torch.compiler.is_compiling():
                 dual = _compiled_tangent(value, jvp, inputs, leaves)
                 if dual is not None:
@@ -1535,6 +1519,17 @@ class Torch(Backend):
             else:
                 *results, outputs = _EagerImplicit.apply(value, (vjp, jvp, second), inputs, *leaves)
             return tree_unflatten(results, outputs)
+
+        def wrapped(*args):
+            leaves, inputs = tree_flatten(args)
+            if torch.compiler.is_dynamo_compiling():
+                return run(leaves, inputs, value)
+            return run_differentiated(
+                partial(run, leaves, inputs),
+                value,
+                leaves,
+                lambda constant: tree_unflatten(constant, inputs),
+            )
 
         return wrapped
 
