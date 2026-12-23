@@ -30,6 +30,7 @@ EXTENSIONS = "tests.architecture.test_out_of_tree_extensions"
 PUBLIC = "tests.architecture.test_public_api"
 JOINT = "tests.planner.test_joint_planning"
 CAPTURE = "tests.backends.test_torch_compile_contracts"
+RECIPES = "tests.backends.test_nn_recipes"
 PYTREES = "tests.backends.test_pytree_vmap"
 
 
@@ -126,6 +127,13 @@ REQUIRED = {
         ),
     },
     "integrations": {
+        (RECIPES, "test_flax_layer"),
+        (RECIPES, "test_equinox_layer"),
+        (RECIPES, "test_torch_layer[eager]"),
+        (RECIPES, "test_torch_layer[fullgraph]"),
+        (RECIPES, "test_kfac_ema[jax]"),
+        (RECIPES, "test_kfac_ema[torch]"),
+        (RECIPES, "test_kfac_ema[fullgraph]"),
         *public_cases("equinox"),
         *public_cases("flax"),
         *public_cases("lineax"),
