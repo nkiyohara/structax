@@ -272,6 +272,7 @@ jobs:
         run: >-
           uv run --no-sync pytest -n auto --dist worksteal -q -rs --junitxml=integrations.xml
           tests/backends/test_flax_interop.py
+          tests/backends/test_nn_recipes.py
           tests/architecture/test_public_api.py::test_each_public_namespace_lists_exactly_its_curated_names
           tests/architecture/test_public_api.py::test_every_public_name_resolves
           tests/architecture/test_public_api.py::test_no_submodule_shares_a_name_with_its_package_attribute

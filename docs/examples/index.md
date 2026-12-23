@@ -41,6 +41,7 @@ precisions and fast transforms.
 
 | Example | Content |
 |---|---|
+| [Train a precision-weighted layer and update K-FAC online](neural-network-recipes.md) | Learn a low-rank covariance in Flax NNX, Equinox and PyTorch and precondition a readout with running Kronecker factors. |
 | [Train a network with matrix-free Gauss–Newton steps](second-order-training.md) | Conjugate-gradient steps on $J^{\mathsf T} J + \lambda I$ without forming the curvature matrix, in JAX, Flax, Equinox and PyTorch. |
 | [Train a state-space layer on long sequences](state-space-layers.md) | A diagonal state-space layer on 4,096-step sequences, trained through a scan and streamed in chunks. |
 | [Structured layers and determinants](structured-layers.md) | Kronecker DPPs, LoRA, Monarch, Walsh–Hadamard and RoPE layers applied without being formed, and normalizing-flow log determinants in linear time. |
