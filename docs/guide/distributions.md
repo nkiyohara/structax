@@ -588,9 +588,10 @@ for missing rows. Their data can be NaN. A failed update stays failed unless
 you roll it back. The stored scalar `state.status` covers all D channels together.
 Use `vmap` over separate streams for independent rollback.
 
-By default the state stores a dense triangular precision root and updates it
-by QR. This requires room for n² entries under the prior's limits. For a
-diagonal prior, pass `observation_like=stx.selection(indices, n)` to use linear
+By default the state stores the mean and a dense covariance root. Potter’s
+square-root update takes O(n²) work per independent row and requires room
+for n² entries under the prior's limits. For a diagonal prior, pass
+`observation_like=stx.selection(indices, n)` to use linear
 storage with independent noise. A banded precision also supports local rows
 such as `stx.dense(coefficients) @ stx.selection(indices, n)`. Only the template's
 structure matters. Indices can move, but a coupling outside the band, including

@@ -60,14 +60,80 @@ def test_dense_regression(backend, dtype):
     assert draws.shape == (2, 4096)
     assert_close(to_host_array(draws).mean(axis=1), reference.mean(), rtol=0, atol=0.06)
     assert_close(to_host_array(draws).var(axis=1), reference.variance(), rtol=0, atol=0.06)
-    r = to_host_array(state._factor)
-    assert np.all(r.diagonal() > 0) and abs(r[0, 1]) > 0.1
-    check(state.variance(), np.sum(np.linalg.inv(r) ** 2, axis=1))
+    s = to_host_array(state._factor)
+    covariance = stx.compute(stx.linalg.dense_entries(reference.covariance))
+    assert_close(s @ s.T, covariance, rtol=5e-5, atol=3e-6)
+    check(state.variance(), np.sum(np.abs(s) ** 2, axis=1))
     if backend.name != "numpy":
         check(
             grad(backend, lambda y: run(y).mean().sum(), y),
             grad(backend, lambda y: batch(y).mean().sum(), y),
         )
+
+
+@pytest.mark.parametrize("complex_data", [False, True])
+def test_dense_stream_accuracy(dtype, complex_data):
+    rng = np.random.default_rng(42)
+    n, steps = 32, 64
+
+    def draw(shape):
+        value = rng.normal(size=shape).astype(dtype)
+        if complex_data:
+            value = value + 1j * rng.normal(size=shape).astype(dtype)
+        return value
+
+    root = draw((n, n)) / 8
+    precision = root @ root.conj().T + np.eye(n, dtype=dtype)
+    linear = draw((n, 2))
+    prior = Gaussian.from_precision(stx.dense(precision), linear)
+    h, y = draw((steps, n)) / 8, draw((steps, 2))
+    state = prior.online()
+    tol = 100 * np.finfo(dtype).eps
+    assert_close(state.mean(), np.linalg.solve(precision, linear), rtol=tol, atol=tol)
+    for i in range(steps):
+        state = state.condition(stx.dense(h[i : i + 1]), y[i : i + 1], noise=1.0)
+    reference = prior.condition(stx.dense(h), y, noise=1.0)
+    assert state.status == stx.Status.OK
+    assert_close(state.mean(), reference.mean(), rtol=tol, atol=tol)
+    assert_close(state.variance(), reference.variance(), rtol=tol, atol=tol)
+    s = state._factor
+    covariance = stx.compute(stx.linalg.dense_entries(reference.covariance))
+    assert_close(s @ s.conj().T, covariance, rtol=tol, atol=tol)
+
+
+def test_dense_high_gain(dtype):
+    eye = np.eye(2, dtype=dtype)
+    state = Gaussian.from_covariance(stx.dense(eye)).online()
+    failed = state.condition(stx.dense(eye[:1]), eye[0, :1], noise=1e-12)
+    assert failed.status == stx.Status.UNRESOLVED
+    assert np.isnan(failed.mean()).all()
+    assert np.isnan(failed.variance()).all()
+
+
+def test_dense_missing_design(dtype):
+    initial = Gaussian.from_covariance(stx.dense(jnp.eye(2, dtype=dtype))).online()
+
+    def update(h, y, w):
+        return initial.condition(stx.dense(h), y, noise_precision=w)
+
+    def loss(h, y, w):
+        state = update(h, y, w)
+        return state.mean().sum() + state.variance().sum()
+
+    h = jnp.array([[jnp.nan, 1]], dtype=dtype)
+    y = jnp.array([jnp.nan], dtype=dtype)
+    w = jnp.array(0, dtype=dtype)
+    assert update(h, y, w).status == stx.Status.OK
+    dh, dy = jax.jit(jax.grad(loss, (0, 1)))(h, y, w)
+    check(dh, [[0, 0]])
+    check(dy, [0])
+
+    # For finite [0, 1] and y = 3, the loss is 2 + 2w / (1 + w).
+    def finite(weight):
+        return loss(jnp.nan_to_num(h), jnp.full_like(y, 3), weight)
+
+    check(jax.grad(finite)(w), 2)
+    check(jax.hessian(finite)(w), -4)
 
 
 def test_exact_fit_and_channels(backend, dtype):
@@ -279,7 +345,9 @@ def test_contract_and_factorization(dtype):
     for w in (1.0, stx.diag(y)):
         trace = jax.make_jaxpr(lambda s: s.condition(h, y, noise_precision=w))(state)
         names = [eqn.primitive.name for eqn in trace.jaxpr.eqns]
-        assert str(trace).count(" = qr[") == 1 and "cholesky" not in str(trace)
+        assert " = qr[" not in str(trace) and "cholesky" not in str(trace)
+        assert "triangular_solve" not in str(trace)
+        assert "scan" not in names
         assert "svd" not in names
 
     def lane(r):
