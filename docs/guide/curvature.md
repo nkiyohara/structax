@@ -144,7 +144,7 @@ H = curvature.gauss_newton(
     stx.jacobian(logits, theta), weights=curvature.softmax_fisher(p), damping=0.1
 )
 g = jnp.asarray(rng.standard_normal(30))
-query = stx.solve(H, g, method=stx.CG(rtol=1e-12))
+query = stx.solve(H, g, method=stx.methods.CG(rtol=1e-12))
 step = stx.results(query, limits=stx.Limits(max_dense_entries=0))
 print(step.status_name)
 ```
@@ -240,7 +240,7 @@ cannot answer  logdet(K)
   options  stx.assume(K.operator, stx.positive_definite)
            wrap positive scalar weights with stx.positive_scalar(s)
            limits=stx.Limits(max_dense_entries=90000)
-           stx.assume(K.operator, stx.positive_definite) with method=stx.SLQ(num_probes=4), key=...
+           stx.assume(K.operator, stx.positive_definite) with method=stx.methods.SLQ(num_probes=4), key=...
 ```
 
 The exact determinant lemma needs the damping term itself to be positive definite.
@@ -336,7 +336,7 @@ True
 | `bfgs_inverse(S, Y, scale=γ)` | The inverse BFGS Hessian $\gamma I + U V^{\mathsf T}$, the two-loop recursion as an operator |
 
 `softmax_fisher(p)` is singular. Solve with it after damping, as
-`H + 0.1 * stx.identity_like(H)`, or apply `stx.pinv(H, rank=len(p) - 1)`.
+`H + 0.1 * stx.structures.identity_like(H)`, or apply `stx.pinv(H, rank=len(p) - 1)`.
 
 The [second-order training example](../examples/second-order-training.md) uses these
 builders with JAX, Flax, Equinox and PyTorch models, and the

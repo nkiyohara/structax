@@ -9,7 +9,7 @@ property the implementation needs. The library has no `sorry` and
 no new axioms. See
 [Lean proofs](lean-proofs.md).
 
-This page is generated from `structax.default_rules` and the Lean library.
+This page is generated from `structax.api.default_rules` and the Lean library.
 
 | Kind | Rules | Meaning |
 |---|---|---|
@@ -378,8 +378,8 @@ This page is generated from `structax.default_rules` and the Lean library.
 | `logabsdet_bordered_update` | reduction | det [[A, B], [C, D]] = det G · det((D ⊕ I) − V G⁻¹ U) for U = [B, E], V = [C; Eᴴ] and G = A + E Eᴴ. | `Structax.Constrained.anchored_det` |
 | `slogdet_bordered_semidefinite` | reduction | det [[A, Cᴴ], [C, 0]] = (−1)ʳ det(Zᴴ A Z) det(C Cᴴ) for C with r rows. | `Structax.Constrained.bordered_det` |
 | `slogdet_bordered_update` | reduction | det [[A, B], [C, D]] = det G · det((D ⊕ I) − V G⁻¹ U) for U = [B, E], V = [C; Eᴴ] and G = A + E Eᴴ, where det G > 0. | `Structax.Constrained.anchored_det` |
-| `solve_bordered_semidefinite` | reduction | For [[A, Cᴴ], [C, 0]] [x; λ] = [b; d], x minimizes ½ xᴴ A x − Re bᴴ x over C x = d, and then λ = C⁺ᴴ (b − A x). | `Structax.Constrained.bordered_solution` |
-| `solve_bordered_update` | reduction | For [[A, B], [C, D]] [x; y] = [b; d] with U = [B, E], V = [C; Eᴴ] and G = A + E Eᴴ, solve ((D ⊕ I) − V G⁻¹ U) [y; w] = [d; 0] − V G⁻¹ b and x = G⁻¹ (b − U [y; w]). | `Structax.Constrained.anchored_solution` |
+| `solve_bordered_semidefinite` | reduction | For [[A, Cᴴ], [C, 0]] \[x; λ] = [b; d], x minimizes ½ xᴴ A x − Re bᴴ x over C x = d, and then λ = C⁺ᴴ (b − A x). | `Structax.Constrained.bordered_solution` |
+| `solve_bordered_update` | reduction | For [[A, B], [C, D]] \[x; y] = [b; d] with U = [B, E], V = [C; Eᴴ] and G = A + E Eᴴ, solve ((D ⊕ I) − V G⁻¹ U) [y; w] = [d; 0] − V G⁻¹ b and x = G⁻¹ (b − U [y; w]). | `Structax.Constrained.anchored_solution` |
 
 ## `structax.families.block.roots`
 
@@ -393,7 +393,7 @@ This page is generated from `structax.default_rules` and the Lean library.
 |---|---|---|---|
 | `diagonal_inverse_square_constraints` | reduction | [[A, C], [B, 0]]⁻¹ = [[0, B⁻¹], [C⁻¹, −C⁻¹ A B⁻¹]] for square B and C, and [[0, C], [B, A]]⁻¹ = [[−B⁻¹ A C⁻¹, B⁻¹], [C⁻¹, 0]]. | `Structax.KktHodlr.square_constraint_inverse` |
 | `slogdet_square_constraints` | reduction | det [[A, C], [B, 0]] = (−1)^{mn} det C det B for C of order m and B of order n, and likewise for [[0, C], [B, A]]. | `Structax.KktHodlr.square_constraint_signed_det` |
-| `solve_square_constraints` | reduction | For [[A, C], [B, 0]] [x₁; x₂] = [b₁; b₂], solve B x₁ = b₂ and then C x₂ = b₁ − A x₁. | `Structax.KktHodlr.square_constraint_solve` |
+| `solve_square_constraints` | reduction | For [[A, C], [B, 0]] \[x₁; x₂] = [b₁; b₂], solve B x₁ = b₂ and then C x₂ = b₁ − A x₁. | `Structax.KktHodlr.square_constraint_solve` |
 
 ## `structax.families.block_banded.rules`
 

@@ -1,9 +1,10 @@
 # API reference
 
-The public names of Structax, grouped by function. Builders, queries, properties,
-methods and entry points are top-level names such as `stx.diag`, `stx.solve` and
-`stx.CG`; fifteen namespaces, such as `stx.structures` and `stx.distributions`, hold
-the rest.
+Structax exports 85 names at the root, including 19 lazy namespaces. Use
+`stx.diag` and `stx.solve` directly. Choose a solver with `stx.methods.CG()`
+or a matrix function with `stx.linalg.sqrtm`. See the
+[v0.6 migration table and freeze boundary](../guide/migration.md) for the
+complete list of moves.
 
 A typical program builds an operator that keeps its structure, states queries about
 it and answers them together with `stx.compute`. Queries answered together share the
@@ -45,6 +46,8 @@ entries, 80 GB in float64, and the plan does not form it.
 |---|---|
 | [Planning and execution](planning.md) | `compute`, `results`, `plan`, `factor`, `explain`, `cost`; `Result`, `Status`, `Limits`, errors, rules and persistence. Namespaces `stx.api`, `stx.rules`, `stx.serialization`. |
 | [Operators](operators.md) | `dense`, `diag`, `low_rank`, `kron`, `block`, `inv`, transforms, maps known by their action, and the tensor algebra of `einsum`. |
+| [Tensor operations](tensor_ops.md) | `stx.tensor_ops` provides tensor spaces, reshaping, reductions and unfoldings. |
+| [Linear algebra](linalg.md) | `stx.linalg` groups matrix functions, specialized solves and spectral queries. |
 | [Structured families](structures.md) | Block-banded, multilevel Toeplitz, displacement, hierarchical, tiled kernels, tensor trains and static sparse patterns. Namespaces `stx.structures`, `stx.sparsity`. |
 | [Matrix functions](functions.md) | `expm`, `logm`, `sqrtm` and other $f(A)$; functions of singular values; Chebyshev and $\varphi$-function actions. |
 | [Queries](queries.md) | `solve`, `logdet`, `diagonal`, `sample`, spectra, pencils and subspaces; updates of saved factors. Namespace `stx.factor_updates`. |

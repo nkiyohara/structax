@@ -10,7 +10,7 @@ Structax does not change the mathematical problem unless the change is part of t
 expression or of a named method. It adds no jitter, truncation or symmetrization.
 Iterative and randomized methods (`CG`, `MINRES`, `GMRES`, `Lanczos`, `Hutchinson`,
 `HutchPP`, `XTrace`, `XDiag`, `SLQ`) run only when a query names one or permits one
-with an explicit `stx.Auto()`. Damping in `structax.curvature` is added only when
+with an explicit `stx.methods.Auto()`. Damping in `structax.curvature` is added only when
 `damping` is passed.
 
 ### Scalar queries
@@ -140,7 +140,7 @@ same key and basis. A `"surrogate"` is that target only up to inner solver toler
 for an iterative `inner_method`, for `SLQ(derivative="logdet", inner_method=method)`,
 which estimates Jacobi's trace on the same probes, and for iterative solves. A target or
 surrogate derivative composed with a nonlinear function, such as
-`0.5 * stx.compute(stx.logdet(K, method=stx.SLQ(..., derivative="logdet"), key=key)) ** 2`,
+`0.5 * stx.compute(stx.logdet(K, method=stx.methods.SLQ(..., derivative="logdet"), key=key)) ** 2`,
 can give a nonconservative gradient field; it is unbiased only for an affine consumer.
 Second derivatives are refused for every output whose derivative is not exact. A
 direction that breaks a promise is outside the contract, but forward and reverse mode
@@ -172,8 +172,8 @@ outputs can be checked against their executed programs and which assumptions rem
 
 ## Consequences in the API
 
-`stx.cond(A)` is the exact 2-norm condition number, computed from singular values.
-`cond(A, method=stx.HagerHigham())` requests a deterministic 1-norm estimate, which the
+`stx.linalg.cond(A)` is the exact 2-norm condition number, computed from singular values.
+`cond(A, method=stx.methods.HagerHigham())` requests a deterministic 1-norm estimate, which the
 plan names. Exact 1-norm condition numbers exist for supported structures; other
 structures are refused with the estimator among the options.
 
@@ -182,7 +182,7 @@ returns the values; `Result.unwrap()` checks only that result. A failure raises
 `NumericalError` with its `status` and `diagnostics`, and every planning and numerical
 error derives from `StructaxError`.
 
-`stx.mapped_direct_sum(fn, *arrays)` builds one operator from blocks along a leading
+`stx.structures.mapped_direct_sum(fn, *arrays)` builds one operator from blocks along a leading
 axis, and `stx.batch(fn, *arrays, ndims=1)` builds independent batches of queries. Both
 callbacks receive shape-only slices and must arrange them without reading or computing
 their values.

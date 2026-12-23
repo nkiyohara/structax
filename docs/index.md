@@ -123,7 +123,7 @@ draws), and for differentiating through them. For a small or unstructured dense 
 or a single solve, `jnp.linalg` or `numpy.linalg` is usually sufficient.
 
 Structax does not detect structure in a dense array.
-[`stx.suggest_structure`](getting-started.md#starting-from-a-dense-array) inspects an
+[`stx.api.suggest_structure`](getting-started.md#starting-from-a-dense-array) inspects an
 existing array and suggests builders and promises to check.
 
 ## Documentation

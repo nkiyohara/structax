@@ -355,7 +355,7 @@ logdet(B)
         logabsdet_leaf  (intermediate of the basis of B)
 ```
 
-A matrix function of a Hermitian operator, such as `stx.expm` or `stx.sqrtm`, is
+A matrix function of a Hermitian operator, such as `stx.expm` or `stx.linalg.sqrtm`, is
 differentiated through its unitary eigenbasis with divided differences of the function
 (the Daleckii–Krein formula; see [Higham, *Functions of Matrices*, SIAM 2008,
 §3.2](https://doi.org/10.1137/1.9780898717778)), also when it is one factor of a
@@ -411,7 +411,7 @@ written as further least-squares queries with the operator held fixed.
 A named method that evaluates $f(A)\,b$ approximately has the derivative of its own
 approximation, which is planned like any other query.
 
-`stx.LanczosFunction` and `stx.ArnoldiFunction` build an orthonormal Krylov basis $Q_k$ and
+`stx.methods.LanczosFunction` and `stx.methods.ArnoldiFunction` build an orthonormal Krylov basis $Q_k$ and
 return $Q_k f(Q_k^{\mathsf H} A Q_k) Q_k^{\mathsf H} b$. The derivative holds $Q_k$
 fixed and differentiates that expression, with Fréchet divided differences of $f$ on
 the small projection (repeated nodes included); no Lanczos or Arnoldi iteration and no
@@ -423,13 +423,13 @@ convergence alone does not certify that the derivative has converged: when you n
 derivatives in more directions, take more steps. The small projection may be formed
 under `Limits(max_dense_entries=0)`; $A$ is not formed.
 
-`stx.rational_action` holds the poles and weights fixed. Its derivative is exact for that
+`stx.linalg.rational_action` holds the poles and weights fixed. Its derivative is exact for that
 rational function: $x_j = (A - \sigma_j I)^{-1} b$ changes by
 $(A - \sigma_j I)^{-1} (\mathrm{d}b - \mathrm{d}A\, x_j)$, and the reverse mode solves one
 adjoint system for each pole. It says nothing about the derivative of the approximation
 error. A pole that depends on a traced value is refused.
 
-`stx.phi_action(A, B0, ..., Bp, method=stx.TaylorExp(...))` differentiates through the
+`stx.linalg.phi_action(A, B0, ..., Bp, method=stx.methods.TaylorExp(...))` differentiates through the
 block Fréchet identity
 
 $$
@@ -503,8 +503,8 @@ derivative is one of three different quantities, and `plan.derivative_semantics`
 `plan.explain()` report which one for each output.
 
 1. The derivative of the stochastic approximation, reported as `"approximation"`:
-   $\partial_A \hat f(A; z)$ with the key and probes fixed. `stx.Hutchinson`
-   differentiates its probe average, and `stx.SLQ` by default differentiates its finite
+   $\partial_A \hat f(A; z)$ with the key and probes fixed. `stx.methods.Hutchinson`
+   differentiates its probe average, and `stx.methods.SLQ` by default differentiates its finite
    Gauss quadrature. This is the gradient of the function the plan returns for that key,
    so it composes with any consumer.
 2. The derivative of the mathematical target, reported as `"target"`: an estimate of
@@ -524,8 +524,8 @@ derivative is one of three different quantities, and `plan.derivative_semantics`
 3. A surrogate gradient, reported as `"surrogate"`: the target up to inner solver
    tolerance. A named `inner_method` solves the inverse actions by an iteration, and
    `SLQ(derivative="logdet", inner_method=...)` also samples Jacobi's trace on the same
-   probes, as `stx.Auto()` does when it selects SLQ. A solve by an iterative method such
-   as `stx.CG` is reported the same way, since its derivative solves to the same
+   probes, as `stx.methods.Auto()` does when it selects SLQ. A solve by an iterative method such
+   as `stx.methods.CG` is reported the same way, since its derivative solves to the same
    tolerance.
 
 Forward and reverse mode are transposes on every direction for all three.
@@ -556,7 +556,7 @@ key = jax.random.key(4)
 
 def logdet(theta, derivative):
     a = jnp.array([[2.0 + theta[0], theta[1]], [theta[1], 3.0]])
-    method = stx.SLQ(1, num_steps=1, derivative=derivative)
+    method = stx.methods.SLQ(1, num_steps=1, derivative=derivative)
     return stx.logdet(stx.dense(a, stx.positive_definite), method=method, key=key)
 
 
@@ -599,7 +599,7 @@ kind. For exact second derivatives of one output of such a plan, use `jax.jvp` o
 
 ### SLQ log determinants
 
-`stx.SLQ(num_probes, num_steps=k)` by default differentiates the value it returns: the finite
+`stx.methods.SLQ(num_probes, num_steps=k)` by default differentiates the value it returns: the finite
 Gauss quadrature for that key and those $k$ Lanczos steps. For an operator of order $n$
 the derivative stores $O(nk)$ entries per probe and works under `Limits(max_dense_entries=0)`.
 
@@ -625,7 +625,7 @@ To differentiate the log determinant itself instead, set `derivative="logdet"`. 
 `inner_method=None` this uses Jacobi's formula
 $\mathrm{d}\log\det K = \operatorname{tr}(K^{-1}\,\mathrm{d}K)$ exactly; with
 `inner_method=method` it estimates that trace on the same probes. For a single probe,
-the two gradients can have opposite signs. When `method=stx.Auto()` selects SLQ, it
+the two gradients can have opposite signs. When `method=stx.methods.Auto()` selects SLQ, it
 sets `derivative="logdet"` and supplies the inner method.
 
 The inner method and the derivative mode are independent:
@@ -780,8 +780,8 @@ print(bool(fit.detach() > 0), grads[0].shape, grads[1].shape)
 True torch.Size([100]) torch.Size([100, 4])
 ```
 
-`find_root(..., inner_method=stx.GMRES())` selects the Newton linear solver.
-`minimize(..., method=None, inner_method=stx.CG())` uses Newton steps, while
+`find_root(..., inner_method=stx.methods.GMRES())` selects the Newton linear solver.
+`minimize(..., method=None, inner_method=stx.methods.CG())` uses Newton steps, while
 `method=BFGS()` or `method=LBFGS(history_size=10)` selects a quasi-Newton optimizer.
 `derivative_method=` controls implicit differentiation independently; `"direct"`
 selects exact solves with the same default formation budget as an unspecified

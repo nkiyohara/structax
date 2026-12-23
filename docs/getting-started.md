@@ -206,7 +206,7 @@ plans.
 A plan depends on the structure of the queries, the shapes and dtypes of the arrays,
 the promises and the limits. It does not depend on the array values. Under `jax.jit`,
 Structax plans while JAX traces the function, and later calls with new numbers run only
-the compiled program. `stx.record_plans()` counts the plans made inside its block:
+the compiled program. `stx.api.record_plans()` counts the plans made inside its block:
 
 ```python
 import jax
@@ -228,7 +228,7 @@ def gp_terms(d, U, y):
 
 rng = np.random.default_rng(0)
 n = 2_000
-with stx.record_plans() as recording:
+with stx.api.record_plans() as recording:
     for step in range(10):
         d = jnp.asarray(rng.uniform(1, 2, n))
         U = jnp.asarray(rng.standard_normal((n, 10)))
@@ -326,11 +326,11 @@ except stx.PlanningError as error:
 cannot answer  solve(A, y)
   at       A
   missing  lu: forming the matrix needs 160,000 entries; Limits.max_dense_entries is 1,920
-  options  stx.solve(A, y, method=stx.Auto())
+  options  stx.solve(A, y, method=stx.methods.Auto())
            limits=stx.Limits(max_dense_entries=160000)
-           stx.solve(A, y, method=stx.GMRES()) (also BiCGSTAB, FlexibleGMRES, BlockGMRES)
-           stx.assume(A, stx.positive_definite) with method=stx.CG() (also Chebyshev, FlexibleCG, BlockCG)
-           stx.assume(A, stx.hermitian) with method=stx.MINRES()
+           stx.solve(A, y, method=stx.methods.GMRES()) (also BiCGSTAB, FlexibleGMRES, BlockGMRES)
+           stx.assume(A, stx.positive_definite) with method=stx.methods.CG() (also Chebyshev, FlexibleCG, BlockCG)
+           stx.assume(A, stx.hermitian) with method=stx.methods.MINRES()
 ```
 
 The planner has tried each listed option. It does not switch to an iterative method,
@@ -374,7 +374,7 @@ handle each one, including inside `jax.jit`.
 ## Starting from a dense array
 
 Structax does not find structure in a dense array; you write it. If you already have an
-array, `stx.suggest_structure` inspects its entries and suggests builders and promises
+array, `stx.api.suggest_structure` inspects its entries and suggests builders and promises
 for you to check before you use them.
 
 ```python
@@ -384,7 +384,7 @@ import structax as stx
 
 n = 6
 T = 2 * np.eye(n) - np.eye(n, k=1) - np.eye(n, k=-1)
-print(stx.suggest_structure(T))
+print(stx.api.suggest_structure(T))
 ```
 
 ```text

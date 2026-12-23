@@ -39,11 +39,11 @@ except stx.PlanningError as error:
 cannot answer  solve(A, y)
   at       A
   missing  lu: forming the matrix needs 160,000 entries; Limits.max_dense_entries is 1,920
-  options  stx.solve(A, y, method=stx.Auto())
+  options  stx.solve(A, y, method=stx.methods.Auto())
            limits=stx.Limits(max_dense_entries=160000)
-           stx.solve(A, y, method=stx.GMRES()) (also BiCGSTAB, FlexibleGMRES, BlockGMRES)
-           stx.assume(A, stx.positive_definite) with method=stx.CG() (also Chebyshev, FlexibleCG, BlockCG)
-           stx.assume(A, stx.hermitian) with method=stx.MINRES()
+           stx.solve(A, y, method=stx.methods.GMRES()) (also BiCGSTAB, FlexibleGMRES, BlockGMRES)
+           stx.assume(A, stx.positive_definite) with method=stx.methods.CG() (also Chebyshev, FlexibleCG, BlockCG)
+           stx.assume(A, stx.hermitian) with method=stx.methods.MINRES()
 ```
 
 The planner has tried each option. The fourth promises that $A$ is positive
@@ -64,7 +64,7 @@ L = np.kron(T, np.eye(m)) + np.kron(np.eye(m), T)
 rows, cols = np.nonzero(L)
 A = stx.assume(stx.sparse(L[rows, cols], rows, cols, L.shape), stx.positive_definite)
 b = jnp.asarray(np.random.default_rng(0).standard_normal(m * m))
-x = stx.results(stx.solve(A, b, method=stx.CG(rtol=1e-10)))
+x = stx.results(stx.solve(A, b, method=stx.methods.CG(rtol=1e-10)))
 print(x.status_name, int(x.diagnostics.iterations))
 ```
 
@@ -78,7 +78,7 @@ OK 73
     np.testing.assert_allclose(x.value, np.linalg.solve(L, b), rtol=1e-7)
     ```
 
-`method=stx.Auto()` would let the planner choose an exact rule where one fits and an
+`method=stx.methods.Auto()` would let the planner choose an exact rule where one fits and an
 iterative method otherwise. For a fixed sparsity pattern,
 [`stx.sparsity.static_sparse`](../reference/structures.md) gives a sparse Cholesky
 factorization instead; see the [sparse matrices example](../examples/sparse-matrices.md)
@@ -166,7 +166,7 @@ def gaussian_terms(K, y):
 
 rng = np.random.default_rng(0)
 n, k = 1000, 10
-with stx.record_plans() as recording:
+with stx.api.record_plans() as recording:
     for step in range(5):
         d = jnp.asarray(rng.uniform(1.0, 2.0, n))
         U = jnp.asarray(rng.standard_normal((n, k)))
@@ -641,7 +641,7 @@ import structax as stx
 
 A = np.array([[2.0, 0.25], [0.25, 3.0]], dtype=np.float32)
 b = np.ones(2, dtype=np.float32)
-method = stx.IterativeRefinement(factor_dtype="float32", residual_dtype="float64")
+method = stx.methods.IterativeRefinement(factor_dtype="float32", residual_dtype="float64")
 query = stx.solve(stx.dense(A, stx.positive_definite), b, method=method)
 with stx.use_backend("numpy"):
     plan = stx.plan(query)
@@ -669,7 +669,7 @@ A larger search budget leaves formation limits and solver iteration limits intac
 
 ### Automatic preconditioning
 
-`stx.CG()` defaults to `preconditioner="auto"`. The planner considers candidates
+`stx.methods.CG()` defaults to `preconditioner="auto"`. The planner considers candidates
 whose setup and application fit the structure, promises and limits. Jacobi
 uses a structured diagonal query, which can be cheap for `diag + low_rank`,
 a stored $J^\mathsf{T}J+\lambda I$, banded matrices and block diagonals.
@@ -681,7 +681,7 @@ For each feasible inverse, the planner prices preparation once and variable
 work per iteration with the selected cost model. All candidates use the same
 iteration budget. A cheaper step can still take more iterations to converge.
 Inspect `plan.explain()` to see which candidate was selected.
-`stx.CG(preconditioner=None)` disables automatic preconditioning.
+`stx.methods.CG(preconditioner=None)` disables automatic preconditioning.
 
 For a timing comparison, hold the operator, tolerance, precision, initial
 guess and preconditioner fixed. Report the iteration count, independent residual
@@ -722,7 +722,7 @@ JAX_PLATFORMS=cuda JAX_DEFAULT_MATMUL_PRECISION=highest \
 
 A plan shares work only among the queries passed to one `stx.compute`. Later queries
 on the same values factor again unless the factorization is kept.
-`with stx.record_plans() as recording:` records every plan that runs inside the
+`with stx.api.record_plans() as recording:` records every plan that runs inside the
 block. `recording.duplicate_factorizations` lists the factorizations of the same
 arrays that ran more than once, each with a remedy, and `print(recording)` lists
 every call with its location, its cost and the promises it relied on.
@@ -743,14 +743,14 @@ G = rng.standard_normal((n, n))
 K = stx.dense(G @ G.T + n * np.eye(n), stx.positive_definite)
 y1, y2 = jnp.asarray(rng.standard_normal((2, n)))
 
-with stx.record_plans() as recording:
+with stx.api.record_plans() as recording:
     stx.compute(stx.inv(K) @ y1)
     stx.compute(stx.inv(K) @ y2)
 for repeat in recording.duplicate_factorizations:
     print(repeat.remedy)
 
 F = stx.factor(K, for_queries=(stx.solve, stx.logdet))
-with stx.record_plans() as recording:
+with stx.api.record_plans() as recording:
     x1 = stx.compute(stx.inv(F) @ y1)
     x2, logdet = stx.compute((stx.inv(F) @ y2, stx.logdet(F)))
 print(len(recording.duplicate_factorizations))
@@ -768,7 +768,7 @@ against `K` as written.
 ## Choosing a CG budget from spectral bounds
 
 If every eigenvalue of a positive definite operator lies in a known interval, CG has an
-a priori bound on its relative residual. `stx.CG.from_spectrum` turns that bound into a
+a priori bound on its relative residual. `stx.methods.CG.from_spectrum` turns that bound into a
 maximum iteration count. The bound holds in exact arithmetic; the run still checks
 convergence on the operator as written.
 
@@ -781,10 +781,10 @@ import structax as stx
 d = jnp.linspace(2.0, 3.0, 64)
 K = stx.diag(d, stx.positive_definite)
 b = jnp.ones_like(d)
-cg = stx.CG.from_spectrum(K, (2.0, 3.0), rtol=1e-5)
+cg = stx.methods.CG.from_spectrum(K, (2.0, 3.0), rtol=1e-5)
 queries = (
     stx.solve(K, b, method=cg),
-    stx.logdet(K, method=stx.SLQ(num_probes=8, num_steps=12), key=jax.random.key(0)),
+    stx.logdet(K, method=stx.methods.SLQ(num_probes=8, num_steps=12), key=jax.random.key(0)),
 )
 solution, logdet = stx.results(queries, limits=stx.Limits(max_dense_entries=0))
 residual = jnp.linalg.norm(b - d * solution.value) / jnp.linalg.norm(b)
@@ -825,7 +825,7 @@ fewest instructions. Work shared between queries is counted once.
 A `stx.api.HardwareProfile` passed as `Limits(cost_model=...)` replaces that order with
 one objective: estimated seconds on a device. The estimate adds arithmetic time, the
 time to read and write each operand, and an optional latency per instruction and
-sequential step. `stx.calibrate_hardware()` measures GEMM, GEMV, FFT, triangular
+sequential step. `stx.api.calibrate_hardware()` measures GEMM, GEMV, FFT, triangular
 solve, memory-copy and dispatch rates on the active device and returns a profile.
 Calibration is explicit and does not change a global setting.
 
@@ -861,7 +861,7 @@ candidate times, and `plan.telemetry` the work of each stage.
 ## Starting from an array
 
 The planner does not read entries, so it cannot discover structure in an existing
-matrix. [`stx.suggest_structure(array)`](../reference/planning.md) inspects a concrete
+matrix. [`stx.api.suggest_structure(array)`](../reference/planning.md) inspects a concrete
 2D array once, reports the properties it observes and suggests builders and promises.
 Its output is a suggestion for the user to check; the planner does not use it.
 
@@ -872,7 +872,7 @@ import structax as stx
 
 n = 6
 a = 4 * np.eye(n) - np.eye(n, k=1) - np.eye(n, k=-1)
-print(stx.suggest_structure(a))
+print(stx.api.suggest_structure(a))
 ```
 
 ```text
@@ -888,4 +888,4 @@ Comparisons are relative to the largest entry (`rtol=1e-8` by default), and
 `positive_definite` is tested only for nonempty Hermitian inputs of order at most 512.
 
 Rule authors can declare their own shared computations and offer methods to
-`stx.Auto`; see [Extending Structax](extending.md).
+`stx.methods.Auto`; see [Extending Structax](extending.md).

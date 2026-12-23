@@ -136,7 +136,7 @@ for computing several quantities of one matrix (solves, log determinants, varian
 draws), and for differentiating through them. For a small or unstructured dense matrix,
 or a single solve, `jnp.linalg` or `numpy.linalg` is usually sufficient.
 
-Structax does not detect structure in a dense array. `stx.suggest_structure` inspects
+Structax does not detect structure in a dense array. `stx.api.suggest_structure` inspects
 an existing array and suggests builders and promises to check.
 
 ## Structures

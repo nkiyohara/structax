@@ -56,6 +56,7 @@ nav = [
     "guide/state-space-and-control.md",
     "guide/frameworks-and-backends.md",
     "guide/extending.md",
+    "guide/migration.md",
   ] },
   { "Concepts" = [
     "concepts/how-it-works.md",
@@ -68,6 +69,8 @@ nav = [
     { "Core" = [
       { "Planning and execution" = "reference/planning.md" },
       { "Operators" = "reference/operators.md" },
+      { "Tensor operations" = "reference/tensor_ops.md" },
+      { "Linear algebra" = "reference/linalg.md" },
       { "Structured families" = "reference/structures.md" },
       { "Matrix functions" = "reference/functions.md" },
       { "Queries" = "reference/queries.md" },

@@ -187,7 +187,9 @@ with stx.use_backend("numpy"):
     queries = {
         "solved": stx.inv(D) @ y,
         "contracted": stx.einsum("ij,j->i", A, y),
-        "estimated": stx.trace(stx.dense(A), method=stx.Hutchinson(num_probes=2), key=np.int64(7)),
+        "estimated": stx.trace(
+            stx.dense(A), method=stx.methods.Hutchinson(num_probes=2), key=np.int64(7)
+        ),
     }
     proof = lean.prove(stx.plan(queries))
 

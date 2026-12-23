@@ -2,8 +2,8 @@
 
 Named algorithms for a query: Krylov solvers, eigensolvers, function actions,
 randomized estimators, and the preconditioners and randomized approximations they use.
-A method runs only when a query names it, as in `stx.solve(A, b, method=stx.CG())`, or
-when `method=stx.Auto()` lets the planner choose one. A query that names no method is
+A method runs only when a query names it, as in `stx.solve(A, b, method=stx.methods.CG())`, or
+when `method=stx.methods.Auto()` lets the planner choose one. A query that names no method is
 answered by an exact plan or refused at planning time; the planner does not substitute
 an iterative method. A named iteration is held to its tolerance on the operator as
 written, or its status is `NOT_CONVERGED`.
@@ -12,32 +12,39 @@ Guide → [Operators and queries](../guide/operators-and-queries.md) ·
 [Planning and limits](../guide/planning-and-limits.md) ·
 [Derivatives](../guide/derivatives.md)
 
+::: structax.methods
+    options:
+      show_root_heading: false
+      show_root_toc_entry: false
+      heading_level: 3
+      members: false
+
 ## Summary
 
 | Symbol | For | Algorithm |
 |---|---|---|
-| [`Auto`](#structax.Auto) | Any query | Lets the planner choose an exact rule or a suitable approximate method |
-| [`QRCholesky`](#structax.QRCholesky) | `sqrt_factor` of diagonal plus low rank | QR of stacked square-root factors |
-| [`IterativeRefinement`](#structax.IterativeRefinement) | `solve`, real dense positive definite | Cholesky with residual corrections |
-| [`CG`](#structax.CG) | `solve`, positive definite | Conjugate gradients |
-| [`MINRES`](#structax.MINRES) | `solve`, Hermitian indefinite | Minimum residual |
-| [`GMRES`](#structax.GMRES), [`BiCGSTAB`](#structax.BiCGSTAB) | `solve`, invertible | Restarted GMRES; stabilized biconjugate gradients |
-| [`FlexibleCG`](#structax.FlexibleCG), [`FlexibleGMRES`](#structax.FlexibleGMRES) | `solve` with a varying preconditioner | Flexible Krylov iterations |
-| [`BlockCG`](#structax.BlockCG), [`BlockGMRES`](#structax.BlockGMRES) | `solve` with several right-hand sides | One shared block Krylov space |
-| [`Chebyshev`](#structax.Chebyshev) | `solve`, with spectral bounds | Chebyshev semi-iteration |
-| [`LSMR`](#structax.LSMR) | `lstsq` | Golub–Kahan bidiagonalization |
-| [`ADI`](#structax.ADI) | Sylvester $AX + XB^{\mathsf T} = C$ on a Kronecker sum | Alternating direction implicit |
-| [`CirculantEmbedding`](#structax.CirculantEmbedding) | Toeplitz and BTTB queries | A verified circulant of order $2m$ |
-| [`Lanczos`](#structax.Lanczos), [`LOBPCG`](#structax.LOBPCG) | `eigvals`, `eigenpairs`, `svdvals` | A few extreme Hermitian eigenvalues |
-| [`Arnoldi`](#structax.Arnoldi) | `eigenpairs`, `krylov_projection` | Keyed, thick-restarted Arnoldi |
-| [`RandomizedSVD`](#structax.RandomizedSVD) | `svdvals`, `singular_triplets` | Range sketch with subspace iteration |
-| [`LanczosFunction`](#structax.LanczosFunction), [`ArnoldiFunction`](#structax.ArnoldiFunction) | $f(A)\,b$ | $Q f(Q^{\mathsf H} A Q) Q^{\mathsf H} b$ on a Krylov basis |
-| [`RationalKrylov`](#structax.RationalKrylov) | `rational_action` | Galerkin projection of every pole onto one rational Krylov space |
-| [`TaylorExp`](#structax.TaylorExp) | `expm(A) @ b`, `phi_action` | Scaled truncated Taylor series |
-| [`Hutchinson`](#structax.Hutchinson), [`HutchPP`](#structax.HutchPP) | `trace`, `diagonal` | $\tfrac1m \sum_i z_i^{\mathsf H} A z_i$; with a low-rank deflation |
-| [`XTrace`](#structax.XTrace), [`XDiag`](#structax.XDiag) | `trace`; main `diagonal` | Exchangeable leave-one-out sketches |
-| [`SLQ`](#structax.SLQ) | `logdet` | Stochastic Lanczos quadrature |
-| [`HagerHigham`](#structax.HagerHigham) | `cond`, `rcond` | Deterministic 1-norm estimate |
+| [`Auto`](#structax.methods.Auto) | Any query | Lets the planner choose an exact rule or a suitable approximate method |
+| [`QRCholesky`](#structax.methods.QRCholesky) | `sqrt_factor` of diagonal plus low rank | QR of stacked square-root factors |
+| [`IterativeRefinement`](#structax.methods.IterativeRefinement) | `solve`, real dense positive definite | Cholesky with residual corrections |
+| [`CG`](#structax.methods.CG) | `solve`, positive definite | Conjugate gradients |
+| [`MINRES`](#structax.methods.MINRES) | `solve`, Hermitian indefinite | Minimum residual |
+| [`GMRES`](#structax.methods.GMRES), [`BiCGSTAB`](#structax.methods.BiCGSTAB) | `solve`, invertible | Restarted GMRES; stabilized biconjugate gradients |
+| [`FlexibleCG`](#structax.methods.FlexibleCG), [`FlexibleGMRES`](#structax.methods.FlexibleGMRES) | `solve` with a varying preconditioner | Flexible Krylov iterations |
+| [`BlockCG`](#structax.methods.BlockCG), [`BlockGMRES`](#structax.methods.BlockGMRES) | `solve` with several right-hand sides | One shared block Krylov space |
+| [`Chebyshev`](#structax.methods.Chebyshev) | `solve`, with spectral bounds | Chebyshev semi-iteration |
+| [`LSMR`](#structax.methods.LSMR) | `lstsq` | Golub–Kahan bidiagonalization |
+| [`ADI`](#structax.methods.ADI) | Sylvester $AX + XB^{\mathsf T} = C$ on a Kronecker sum | Alternating direction implicit |
+| [`CirculantEmbedding`](#structax.methods.CirculantEmbedding) | Toeplitz and BTTB queries | A verified circulant of order $2m$ |
+| [`Lanczos`](#structax.methods.Lanczos), [`LOBPCG`](#structax.methods.LOBPCG) | `eigvals`, `eigenpairs`, `svdvals` | A few extreme Hermitian eigenvalues |
+| [`Arnoldi`](#structax.methods.Arnoldi) | `eigenpairs`, `krylov_projection` | Keyed, thick-restarted Arnoldi |
+| [`RandomizedSVD`](#structax.methods.RandomizedSVD) | `svdvals`, `singular_triplets` | Range sketch with subspace iteration |
+| [`LanczosFunction`](#structax.methods.LanczosFunction), [`ArnoldiFunction`](#structax.methods.ArnoldiFunction) | $f(A)\,b$ | $Q f(Q^{\mathsf H} A Q) Q^{\mathsf H} b$ on a Krylov basis |
+| [`RationalKrylov`](#structax.methods.RationalKrylov) | `rational_action` | Galerkin projection of every pole onto one rational Krylov space |
+| [`TaylorExp`](#structax.methods.TaylorExp) | `expm(A) @ b`, `phi_action` | Scaled truncated Taylor series |
+| [`Hutchinson`](#structax.methods.Hutchinson), [`HutchPP`](#structax.methods.HutchPP) | `trace`, `diagonal` | $\tfrac1m \sum_i z_i^{\mathsf H} A z_i$; with a low-rank deflation |
+| [`XTrace`](#structax.methods.XTrace), [`XDiag`](#structax.methods.XDiag) | `trace`; main `diagonal` | Exchangeable leave-one-out sketches |
+| [`SLQ`](#structax.methods.SLQ) | `logdet` | Stochastic Lanczos quadrature |
+| [`HagerHigham`](#structax.methods.HagerHigham) | `cond`, `rcond` | Deterministic 1-norm estimate |
 | [`CyclicReduction`](structures.md#structax.methods.CyclicReduction) | Block tridiagonal `solve` | Logarithmic-depth elimination |
 | [`GraphProbing`](structures.md#structax.sparsity.GraphProbing) | Main `diagonal` of static sparse | One product per graph color |
 | [`Nystrom`](#structax.preconditioning.Nystrom), [`PivotedCholesky`](#structax.preconditioning.PivotedCholesky) | Preconditioner for `CG`, `LOBPCG` | Randomized Nyström; pivoted partial Cholesky |
@@ -58,106 +65,106 @@ Guide → [Operators and queries](../guide/operators-and-queries.md) ·
 
 ## Base types
 
-::: structax.Method
+::: structax.methods.Method
     options:
       heading_level: 3
       show_root_full_path: false
 
-::: structax.Auto
+::: structax.methods.Auto
     options:
       heading_level: 3
       show_root_full_path: false
 
-::: structax.QRCholesky
+::: structax.methods.QRCholesky
     options:
       heading_level: 3
       show_root_full_path: false
 
 ## Linear solvers
 
-::: structax.IterativeRefinement
+::: structax.methods.IterativeRefinement
     options:
       heading_level: 3
       show_root_full_path: false
 
-::: structax.CG
+::: structax.methods.CG
     options:
       heading_level: 3
       show_root_full_path: false
 
-::: structax.MINRES
+::: structax.methods.MINRES
     options:
       heading_level: 3
       show_root_full_path: false
 
-::: structax.GMRES
+::: structax.methods.GMRES
     options:
       heading_level: 3
       show_root_full_path: false
 
-::: structax.BiCGSTAB
+::: structax.methods.BiCGSTAB
     options:
       heading_level: 3
       show_root_full_path: false
 
-::: structax.LSMR
+::: structax.methods.LSMR
     options:
       heading_level: 3
       show_root_full_path: false
 
-::: structax.Chebyshev
+::: structax.methods.Chebyshev
     options:
       heading_level: 3
       show_root_full_path: false
 
-::: structax.FlexibleCG
+::: structax.methods.FlexibleCG
     options:
       heading_level: 3
       show_root_full_path: false
 
-::: structax.FlexibleGMRES
+::: structax.methods.FlexibleGMRES
     options:
       heading_level: 3
       show_root_full_path: false
 
-::: structax.BlockCG
+::: structax.methods.BlockCG
     options:
       heading_level: 3
       show_root_full_path: false
 
-::: structax.BlockGMRES
+::: structax.methods.BlockGMRES
     options:
       heading_level: 3
       show_root_full_path: false
 
-::: structax.ADI
+::: structax.methods.ADI
     options:
       heading_level: 3
       show_root_full_path: false
 
-::: structax.CirculantEmbedding
+::: structax.methods.CirculantEmbedding
     options:
       heading_level: 3
       show_root_full_path: false
 
 ## Eigenvalue and singular value methods
 
-::: structax.Lanczos
+::: structax.methods.Lanczos
     options:
       heading_level: 3
       show_root_full_path: false
 
-::: structax.LOBPCG
+::: structax.methods.LOBPCG
     options:
       heading_level: 3
       show_root_full_path: false
 
-::: structax.Arnoldi
+::: structax.methods.Arnoldi
     options:
       heading_level: 3
       show_root_full_path: false
 
-::: structax.RandomizedSVD
+::: structax.methods.RandomizedSVD
     options:
       heading_level: 3
       show_root_full_path: false
@@ -169,22 +176,22 @@ differentiate $Q f(Q^{\mathsf H} A Q) Q^{\mathsf H} b$ with $Q$ held fixed. This
 full derivative for a complete basis and the derivative of the projected model
 otherwise; primal convergence alone does not certify derivative convergence.
 
-::: structax.LanczosFunction
+::: structax.methods.LanczosFunction
     options:
       heading_level: 3
       show_root_full_path: false
 
-::: structax.ArnoldiFunction
+::: structax.methods.ArnoldiFunction
     options:
       heading_level: 3
       show_root_full_path: false
 
-::: structax.RationalKrylov
+::: structax.methods.RationalKrylov
     options:
       heading_level: 3
       show_root_full_path: false
 
-::: structax.TaylorExp
+::: structax.methods.TaylorExp
     options:
       heading_level: 3
       show_root_full_path: false
@@ -194,32 +201,32 @@ otherwise; primal convergence alone does not certify derivative convergence.
 A probe estimator takes `num_probes` and the query's `key`, reports its sampling error
 as `diagnostics.standard_error`, and gives the same estimate for the same key.
 
-::: structax.Hutchinson
+::: structax.methods.Hutchinson
     options:
       heading_level: 3
       show_root_full_path: false
 
-::: structax.HutchPP
+::: structax.methods.HutchPP
     options:
       heading_level: 3
       show_root_full_path: false
 
-::: structax.XTrace
+::: structax.methods.XTrace
     options:
       heading_level: 3
       show_root_full_path: false
 
-::: structax.XDiag
+::: structax.methods.XDiag
     options:
       heading_level: 3
       show_root_full_path: false
 
-::: structax.SLQ
+::: structax.methods.SLQ
     options:
       heading_level: 3
       show_root_full_path: false
 
-::: structax.HagerHigham
+::: structax.methods.HagerHigham
     options:
       heading_level: 3
       show_root_full_path: false

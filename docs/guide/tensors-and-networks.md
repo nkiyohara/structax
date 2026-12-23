@@ -4,7 +4,7 @@ A Kronecker product, a low-rank update and a diagonal are all contractions of sm
 stored tensors. Structax represents every such contraction as a `TensorNetwork`: stored
 arrays (nodes) joined by summed indices (wires), with some indices left free as rows
 and some as columns. `stx.einsum` writes a network in Einstein summation notation, and
-the NumPy-style builders (`stx.sum`, `stx.moveaxis`, `stx.cumsum` and the others) also
+the NumPy-style builders (`stx.tensor_ops.sum`, `stx.tensor_ops.moveaxis`, `stx.tensor_ops.cumsum` and the others) also
 produce networks. A network is an operator, so queries are written for it as for any
 other operator, and the planner treats it as one more representation of the same
 matrix.
@@ -57,7 +57,7 @@ import jax.numpy as jnp
 import numpy as np
 
 import structax as stx
-from structax import Axis, Signature, TensorNetwork, TensorSpace
+from structax.tensor_ops import Axis, Signature, TensorNetwork, TensorSpace
 
 t = jnp.asarray(np.random.default_rng(1).standard_normal((2, 3, 4)))
 rows = TensorSpace((Axis(2, "site"), Axis(3, "spin")))
@@ -247,9 +247,9 @@ other networks and operators and is evaluated only when you ask for it.
 | Shifts and differences | `flip`, `roll`, `pad`, `diff`, `cumsum` |
 | Constants of a given size | `zeros`, `zeros_like`, `ones`, `ones_like` |
 
-`stx.as_operator(tensor, out_axes=..., in_axes=...)` puts a cut into a tensor, and
-`stx.partial_trace`, `stx.axis_permutation`, `stx.rowwise_kron`, `stx.cp_unfold` and
-`stx.tucker_unfold` build the multi-axis operators of
+`stx.tensor_ops.as_operator(tensor, out_axes=..., in_axes=...)` puts a cut into a tensor, and
+`stx.tensor_ops.partial_trace`, `stx.tensor_ops.axis_permutation`, `stx.tensor_ops.rowwise_kron`, `stx.tensor_ops.cp_unfold` and
+`stx.tensor_ops.tucker_unfold` build the multi-axis operators of
 [Operators and queries](operators-and-queries.md#builders).
 
 ```python
@@ -262,11 +262,11 @@ import structax as stx
 jax.config.update("jax_enable_x64", True)
 x = jnp.asarray(np.random.default_rng(0).standard_normal((3, 4)))
 pairs = {
-    "cumsum": (stx.cumsum(x, axis=0), np.cumsum(x, axis=0)),
-    "roll": (stx.roll(x, 1, axis=1), np.roll(x, 1, axis=1)),
-    "pad": (stx.pad(x, ((1, 0), (0, 2))), np.pad(x, ((1, 0), (0, 2)))),
-    "diff": (stx.diff(x, axis=1), np.diff(x, axis=1)),
-    "moveaxis": (stx.moveaxis(x, 0, 1), np.moveaxis(x, 0, 1)),
+    "cumsum": (stx.tensor_ops.cumsum(x, axis=0), np.cumsum(x, axis=0)),
+    "roll": (stx.tensor_ops.roll(x, 1, axis=1), np.roll(x, 1, axis=1)),
+    "pad": (stx.tensor_ops.pad(x, ((1, 0), (0, 2))), np.pad(x, ((1, 0), (0, 2)))),
+    "diff": (stx.tensor_ops.diff(x, axis=1), np.diff(x, axis=1)),
+    "moveaxis": (stx.tensor_ops.moveaxis(x, 0, 1), np.moveaxis(x, 0, 1)),
 }
 for name, (network, expected) in pairs.items():
     print(f"{name:8} {type(network).__name__}  {bool(np.allclose(stx.compute(network), expected))}")
