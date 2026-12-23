@@ -209,21 +209,23 @@ def woodbury_trace(source, varied):
         if shared is not None:
             return shared
     if isinstance(core := _capacitance(source, retained), Factored):
-        d, u, v, (moving,) = _congruent(d, u, v, moving)
-        return _retained(
-            core, d, u, v, lambda inverse: _trace(_times(inverse, _linear(moving, u, v))), 1
-        )
+        half, d, u, v = _congruent(d, u, v)
+
+        def contract(inverse):
+            diagonal, _, _, x, y, _ = _unscaled(inverse, u, v, half)
+            return k.sum(diagonal * e) + k.sum(y.T * f) + k.sum(x * g.T)
+
+        return _retained(core, d, u, v, contract, 1)
     return _bordered_trace(d, u, v, moving)
 
 
-def _congruent(d, u, v, *changes):
-    """D + U V as S (D₀ + U₀ V₀) S for S = diag(2ᵏ), with each variation (e, f, g) to match.
+def _congruent(d, u, v):
+    """k, D₀, U₀ and V₀ of D + U V = S (D₀ + U₀ V₀) S for S = diag(2ᵏ).
 
     kᵢ = ⌊eᵢ / 2⌋ for 2^(eᵢ−1) ≤ |dᵢ| < 2^eᵢ, so ½ ≤ |D₀| < 2, and kᵢ = 0 where dᵢ is zero
     or not finite. D₀ = S⁻¹ D S⁻¹, U₀ = S⁻¹ U and V₀ = V S⁻¹ are exact powers of two away,
-    and C = I + V₀ D₀⁻¹ U₀ is C = I + V D⁻¹ U itself. A⁻¹ = S⁻¹ A₀⁻¹ S⁻¹, so a trace of
-    inverses and variations is the same trace of their scaled forms. k follows the primal
-    D alone: a contraction stays linear in the variations.
+    and C = I + V₀ D₀⁻¹ U₀ is C = I + V D⁻¹ U itself, so A⁻¹ = S⁻¹ M S⁻¹ for
+    M = (D₀ + U₀ V₀)⁻¹. k follows the primal D alone.
     """
     size = k.abs(d)
     _, e = k.frexp(size)
@@ -233,16 +235,34 @@ def _congruent(d, u, v, *changes):
     rest = e - half - half
     half = k.where(rest > 1, half + 1, k.where(rest < 0, half - 1, half))
     half = k.where((size > 0) & k.isfinite(size), half, 0)
-    scaled = tuple(_scaled(change, half) for change in changes)
-    return (*_scaled((d, u, v), half), scaled)
+    return half, _twice(d, half), k.ldexp(u, -half[:, None]), k.ldexp(v, -half[None, :])
 
 
-def _scaled(change, half):
-    """The variation (e, f, g) of D + U V, as that of S⁻¹ (D + U V) S⁻¹."""
-    e, f, g = change
-    # Two steps of 2⁻ᵏ, where one step of 2⁻²ᵏ could leave the range of the exponent.
-    e = k.ldexp(k.ldexp(e, -half), -half)
-    return e, k.ldexp(f, -half[:, None]), k.ldexp(g, -half[None, :])
+def _twice(x, half):
+    """x S⁻², in two steps of 2⁻ᵏ, where one step of 2⁻²ᵏ could leave the range of k."""
+    return k.ldexp(k.ldexp(x, -half), -half)
+
+
+def _unscaled(inverse, u, v, half):
+    """A⁻¹ = S⁻¹ M S⁻¹ in the units of A, from M = diag(p) + s t of `_congruent`.
+
+    Return its diagonal, its thin factors S⁻¹ s and t S⁻¹, A⁻¹ U = S⁻¹ (M U₀),
+    V A⁻¹ = (V₀ M) S⁻¹ and V A⁻¹ U = V₀ M U₀. The products with U₀ and V₀ form in the
+    units of M. The variations of A then contract in their own units: scaling them by
+    S⁻¹ first could leave the range in a product such as 2⁻ᵏ dV.
+    """
+    p, s, t = inverse
+    mu = p[:, None] * u + s @ (t @ u)
+    vm = v * p + (v @ s) @ t
+    diagonal = _twice(p + k.sum(s * t.T, axis=1), half)
+    left, right = k.ldexp(s, -half[:, None]), k.ldexp(t, -half[None, :])
+    x, y = k.ldexp(mu, -half[:, None]), k.ldexp(vm, -half[None, :])
+    return diagonal, left, right, x, y, vm @ u
+
+
+def _paired(a, b):
+    """tr(a b) without forming a b."""
+    return k.sum(a * b.T)
 
 
 def _bordered_trace(d, u, v, moving):
@@ -259,24 +279,6 @@ def _bordered_trace(d, u, v, moving):
     w = hus - k.einsum(select, q, subscripts="np,pr->nr")
     z = k.einsum(r, select, subscripts="rp,np->nr") + k.einsum(s, v * h, subscripts="rs,sn->nr")
     return k.sum(diagonal * e) + k.sum(z * f) + k.sum(w * g.T)
-
-
-def _times(a, b):
-    """The product of two diagonals plus thin terms, again one."""
-    p, s, t = a
-    q, u, w = b
-    return p * q, _horizontal(p[:, None] * u, s), k.concatenate((w, t * q + (t @ u) @ w))
-
-
-def _trace(a):
-    p, s, t = a
-    return k.sum(p) + k.sum(s * t.T)
-
-
-def _linear(change, u, v):
-    """diag(e) + f V + U g, the coefficient variation (e, f, g) of D + U V."""
-    e, f, g = change
-    return e, _horizontal(f, u), k.concatenate((v, g))
 
 
 def _retained(core, d, u, v, contract, order):
@@ -297,6 +299,7 @@ def _retained(core, d, u, v, contract, order):
     loses nothing there. Its other rows are checked as above.
 
     D, U and V arrive as D₀, U₀ and V₀ of `_congruent`, whose C is that of the factor.
+    `contract` receives M = (D₀ + U₀ V₀)⁻¹ as a diagonal plus thin term.
     """
     c = ask(solve(core, k.eye(n=u.shape[1], dtype=core.dtype)))
     h = 1 / d
@@ -379,18 +382,36 @@ def _woodbury(source, direction, varied, retained=None):
         return -k.sum((change[0] / d) * (moving[0] / d))
     if not isinstance(core := _capacitance(source, retained), Factored):
         return _bordered_woodbury(d, u, v, change, moving)
-    d, u, v, (change, moving) = _congruent(d, u, v, change, moving)
+    half, d, u, v = _congruent(d, u, v)
     e, f, g = moving
-    _, du, dv = change
+    dd, du, dv = change
 
     def contract(inverse):
-        # E = diag(e) + f V + U g moves with U and V along the direction, so
-        # −tr(A⁻¹ dA A⁻¹ E) gains tr(A⁻¹ (f dV + dU g)).
-        moved = (e * 0, _horizontal(f, du), k.concatenate((dv, g)))
-        step = _times(inverse, _linear(change, u, v))
-        return _trace(_times(inverse, moved)) - _trace(
-            _times(step, _times(inverse, _linear(moving, u, v)))
-        )
+        # −tr(N dA N E) + tr(N (f dV + dU g)) for N = A⁻¹, dA = diag(dd) + dU V + U dV
+        # and E = diag(e) + f V + U g, which moves with U and V along the direction.
+        _, left, right, x, y, w = _unscaled(inverse, u, v, half)
+        p, s, t = inverse
+        # N = diag(S⁻² p) + (S⁻¹ s)(t S⁻¹), the same split as M.
+        base = _twice(p, half)
+
+        def form(a, b):
+            # a N b for thin a and b in the units of A.
+            return (a * base) @ b + (a @ left) @ (right @ b)
+
+        def traced(a, b):
+            return k.sum((a * base) * b.T) + _paired(a @ left, right @ b)
+
+        # The diagonal pair Σᵢⱼ ddⱼ eᵢ Nᵢⱼ Nⱼᵢ forms in the units of M, where S cancels.
+        # tr((P + s T)(Q + s R)) for P = diag(p dd), Q = diag(p e), T = t dd and R = t e.
+        de, ee = _twice(dd, half), _twice(e, half)
+        near, far = p * de, p * ee
+        pair = k.sum(near * far) + k.sum(near[:, None] * s * (t * ee).T)
+        pair = pair + k.sum(s * ((t * de) * far + ((t * de) @ s) @ (t * ee)).T)
+        crossed = traced(y * dd, f) + traced(g, dd[:, None] * x)
+        crossed = crossed + traced(y * e, du) + traced(dv, e[:, None] * x)
+        thin = _paired(y @ du, y @ f) + _paired(form(g, du), w) + _paired(w, form(dv, f))
+        thin = thin + _paired(dv @ x, g @ x)
+        return traced(dv, f) + traced(g, du) - pair - crossed - thin
 
     return _retained(core, d, u, v, contract, 2)
 

@@ -188,19 +188,22 @@ form. Neither limit applies to that row. A power of two scales the bordered 2x2
 system so that the pivot and the product of the row's update entries are at most
 one in magnitude. A handle that retained its capacitance factor also writes D +
 U V as S (D₀ + U₀ V₀) S, with S = diag(2ᵏ) chosen from D alone so that each
-entry of D₀ lies between ½ and 2 in magnitude, and scales each variation to
-match. Both scalings are exact, and C = I + V D⁻¹ U is unchanged, so the
-handle's factor of C serves as it is. Neither balances U against V. Products of
-an unbalanced U₀ and V₀ can still overflow, and then the second derivative is
-NaN, as for a row that cancels past the limits above. Solves and their
-derivatives use the handle's own solves and none of these checks. Solves, log
-determinants, `quadratic_form(stx.inv(F), b)`, `apply` and several queries on
-one handle differentiate in the operator, the right-hand side or both. The
-handle can be built inside the differentiated function or passed in. A passed
-handle varies with the arrays of its operator. Its stored factors receive no
-variation and a zero gradient. In PyTorch, double backward covers a plan on a
-handle with one floating output, a real scalar such as `logdet` or
-`quadratic_form`. A plan with a sibling output raises `stx.Unsupported`.
+entry of D₀ lies between ½ and 2 in magnitude. Both scalings are exact, and C =
+I + V D⁻¹ U is unchanged, so the handle's factor of C serves as it is. The
+inverse M = (D₀ + U₀ V₀)⁻¹ forms in those units, and A⁻¹ = S⁻¹ M S⁻¹ meets the
+variations of U and V in their own units. Only where two variations of D pair
+with each other are they scaled by S⁻², to meet M itself. Neither scaling
+balances U against V. Products of an unbalanced U₀ and V₀ can still overflow,
+and then the second derivative is NaN, as for a row that cancels past the limits
+above. Solves and their derivatives use the handle's own solves and none of
+these checks. Solves, log determinants, `quadratic_form(stx.inv(F), b)`, `apply`
+and several queries on one handle differentiate in the operator, the right-hand
+side or both. The handle can be built inside the differentiated function or
+passed in. A passed handle varies with the arrays of its operator. Its stored
+factors receive no variation and a zero gradient. In PyTorch, double backward
+covers a plan on a handle with one floating output, a real scalar such as
+`logdet` or `quadratic_form`. A plan with a sibling output raises
+`stx.Unsupported`.
 
 ```python
 import jax

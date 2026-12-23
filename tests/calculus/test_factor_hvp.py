@@ -745,6 +745,8 @@ EDGES = (("float32", -63), ("float32", -65), ("float32", -95))
 EDGES += (("float64", -520), ("float64", -767))
 # (a, b, c): U = (2ᵃ, 2ᵇ, 0, 0)ᵀ and V = (2⁻ᵃ, 2ᶜ t, 0, 0), a small entry of U that varies.
 MIXED = {"float32": (40, -65, 10), "float64": (400, -520, 32)}
+# (m, a, b, c, h): D = 2ᵐ I, U = (2ᵃ, 2ᵇ, 0, 0)ᵀ and V = (2ᶜ, 2ʰ t, 0, 0) with m = a + c.
+CONGRUENT = {"large variation": (-32, 32, -48, -64, 66), "small update": (-64, -125, -125, 61, 0)}
 
 
 def _outlying_case(dtype, t, xp, e=None, unit=False):
@@ -877,6 +879,29 @@ def _envelope_case(a, t, xp):
 
 def test_an_update_within_the_envelope_keeps_its_curvature():
     _assert_jax(lambda t: _envelope_case(60, t, jnp), "float32", 0, 2.0**9, -(2.0**18))
+
+
+def _congruent_case(case, t, xp):
+    """log |det(D + U V)| = 4 m log 2 + log(2 + σ t) in float32 for σ = 2ᵇ⁺ʰ⁻ᵐ."""
+    m, a, b, c, h = CONGRUENT[case]
+    arrays = ([[2.0**a], [2.0**b], [0], [0]], [[2.0**c, 0, 0, 0]], [[0, 2.0**h, 0, 0]])
+    u, v, dv = (xp.asarray(x, dtype=xp.float32) for x in arrays)
+    scaled = stx.diag(xp.full((4,), 2.0**m, dtype=xp.float32))
+    return stx.compute(stx.logabsdet(stx.factor(scaled + stx.dense(u) @ stx.dense(v + t * dv))))
+
+
+def _congruent_derivatives(case):
+    m, _, b, _, h = CONGRUENT[case]
+    slope = 2.0 ** (b + h - m)
+    return slope / 2, -(slope**2) / 4
+
+
+@pytest.mark.parametrize("case", tuple(CONGRUENT))
+def test_a_scaled_diagonal_keeps_the_units_of_the_variations(case):
+    def loss(t):
+        return _congruent_case(case, t, jnp)
+
+    _assert_jax(loss, "float32", 0, *_congruent_derivatives(case))
 
 
 def test_an_update_past_the_envelope_has_no_curvature():
@@ -1261,3 +1286,12 @@ def test_torch_update_past_the_envelope_has_no_curvature():
         (second,) = torch.autograd.grad(first, t)
     _closeness("float32")(first.detach().numpy(), 2.0**9)
     assert torch.isnan(second)
+
+
+@pytest.mark.torch
+@pytest.mark.parametrize("case", tuple(CONGRUENT))
+def test_torch_scaled_diagonal_keeps_the_units_of_the_variations(case):
+    def make(t, torch):
+        return _congruent_case(case, t, torch)
+
+    _assert_torch(make, "float32", 0, *_congruent_derivatives(case))
