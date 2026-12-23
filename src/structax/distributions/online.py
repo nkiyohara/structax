@@ -556,14 +556,14 @@ class OnlineGaussian(PyTreeNode):
     def as_gaussian(self) -> Gaussian:
         """Expose a law guarded by this state's stored status."""
         f, _ = self._safe()
-        if self._kind == "dense":
+        is_dense = self._kind == "dense"
+        if is_dense:
             operator = dense(f @ _adjoint(f), positive_definite)
-            make_law = self._law.from_covariance
         else:
             operator = (
                 diag(f, positive_definite) if self._kind == "diagonal" else _band_precision(f)
             )
-            make_law = self._law.from_precision
+        make_law = self._law.from_covariance if is_dense else self._law.from_precision
         return make_law(
             guard_operator(operator, self.status),
             mean=self.mean.results(),
