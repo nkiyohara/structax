@@ -193,9 +193,11 @@ I + V D⁻¹ U is unchanged, so the handle's factor of C serves as it is. The
 inverse M = (D₀ + U₀ V₀)⁻¹ forms in those units, and A⁻¹ = S⁻¹ M S⁻¹ meets the
 variations of U and V in their own units. Only where two variations of D pair
 with each other are they scaled by S⁻², to meet M itself. Neither scaling
-balances U against V. Products of an unbalanced U₀ and V₀ can still overflow,
-and then the second derivative is NaN, as for a row that cancels past the limits
-above. Solves and their derivatives use the handle's own solves and none of
+balances U against V. A rank-one update reads A⁻¹ U and V A⁻¹ from its bordered
+system directly. Products of an unbalanced U₀ and V₀ can still leave the range
+of the dtype: an overflow makes the second derivative NaN or infinite, and a
+processor that flushes subnormal numbers to zero can lose an intermediate that
+underflows. Solves and their derivatives use the handle's own solves and none of
 these checks. Solves, log determinants, `quadratic_form(stx.inv(F), b)`, `apply`
 and several queries on one handle differentiate in the operator, the right-hand
 side or both. The handle can be built inside the differentiated function or

@@ -1,5 +1,7 @@
 """Mixed variations of actions and Jacobi contractions over held solves."""
 
+from typing import Any, NamedTuple
+
 import numpy as np
 
 from .. import kernels as k
@@ -212,7 +214,7 @@ def woodbury_trace(source, varied):
         half, d, u, v = _congruent(d, u, v)
 
         def contract(inverse):
-            diagonal, _, _, x, y, _ = _unscaled(inverse, u, v, half)
+            diagonal, _, _, x, y, _ = _unscaled(inverse, u, half)
             return k.sum(diagonal * e) + k.sum(y.T * f) + k.sum(x * g.T)
 
         return _retained(core, d, u, v, contract, 1)
@@ -243,21 +245,34 @@ def _twice(x, half):
     return k.ldexp(k.ldexp(x, -half), -half)
 
 
-def _unscaled(inverse, u, v, half):
-    """A⁻¹ = S⁻¹ M S⁻¹ in the units of A, from M = diag(p) + s t of `_congruent`.
+class _Inverse(NamedTuple):
+    """M = (D₀ + U₀ V₀)⁻¹ = diag(p) + s t, with s t = left · middle · right, where `middle`
+    is None for s t = left · right, and its actions M U₀ and V₀ M."""
 
-    Return its diagonal, its thin factors S⁻¹ s and t S⁻¹, A⁻¹ U = S⁻¹ (M U₀),
-    V A⁻¹ = (V₀ M) S⁻¹ and V A⁻¹ U = V₀ M U₀. The products with U₀ and V₀ form in the
-    units of M. The variations of A then contract in their own units: scaling them by
-    S⁻¹ first could leave the range in a product such as 2⁻ᵏ dV.
+    p: Any
+    s: Any
+    t: Any
+    left: Any
+    middle: Any
+    right: Any
+    mu: Any
+    vm: Any
+
+
+def _unscaled(inverse, u, half):
+    """A⁻¹ = S⁻¹ M S⁻¹ in the units of A, from M of `_congruent`.
+
+    Return its diagonal, its thin factors S⁻¹ left and right S⁻¹ around `middle`,
+    A⁻¹ U = S⁻¹ (M U₀), V A⁻¹ = (V₀ M) S⁻¹ and V A⁻¹ U = V₀ M U₀. The products with U₀
+    and V₀ form in the units of M. The variations of A then contract in their own
+    units: scaling them by S⁻¹ first could leave the range in a product such as 2⁻ᵏ dV.
     """
-    p, s, t = inverse
-    mu = p[:, None] * u + s @ (t @ u)
-    vm = v * p + (v @ s) @ t
-    diagonal = _twice(p + k.sum(s * t.T, axis=1), half)
-    left, right = k.ldexp(s, -half[:, None]), k.ldexp(t, -half[None, :])
-    x, y = k.ldexp(mu, -half[:, None]), k.ldexp(vm, -half[None, :])
-    return diagonal, left, right, x, y, vm @ u
+    diagonal = _twice(inverse.p + k.sum(inverse.s * inverse.t.T, axis=1), half)
+    left = k.ldexp(inverse.left, -half[:, None])
+    right = k.ldexp(inverse.right, -half[None, :])
+    x = k.ldexp(inverse.mu, -half[:, None])
+    y = k.ldexp(inverse.vm, -half[None, :])
+    return diagonal, left, right, x, y, inverse.vm @ u
 
 
 def _paired(a, b):
@@ -299,7 +314,7 @@ def _retained(core, d, u, v, contract, order):
     loses nothing there. Its other rows are checked as above.
 
     D, U and V arrive as D₀, U₀ and V₀ of `_congruent`, whose C is that of the factor.
-    `contract` receives M = (D₀ + U₀ V₀)⁻¹ as a diagonal plus thin term.
+    `contract` receives M = (D₀ + U₀ V₀)⁻¹ as an `_Inverse`.
     """
     c = ask(solve(core, k.eye(n=u.shape[1], dtype=core.dtype)))
     h = 1 / d
@@ -319,7 +334,9 @@ def _retained(core, d, u, v, contract, order):
         bordered = _least(cancel)
         resolved = k.all(kept | (bordered & k.isfinite(ell)))
         return contract(_bordered_rank_one(d, u, v, bordered)) * _failed_unless(resolved)
-    return contract((h, -hu @ c, v * h)) * _failed_unless(k.all(kept))
+    s, t = -hu @ c, v * h
+    inverse = _Inverse(h, s, t, s, None, t, hu + s @ (t @ u), t + (v @ s) @ t)
+    return contract(inverse) * _failed_unless(k.all(kept))
 
 
 def _failed_unless(holds):
@@ -364,7 +381,15 @@ def _bordered_rank_one(d, u, v, bordered):
     top = _horizontal(corner[:, None], side[:, None])
     bottom = _horizontal(below[:, None], (pivot / determinant)[:, None])
     middle = k.concatenate((top, bottom))
-    return h, _horizontal(select, -(h[:, None] * u)), middle @ k.concatenate((select.T, v * h))
+    hu, vh = h[:, None] * u, v * h
+    left, right = _horizontal(select, -hu), k.concatenate((select.T, vh))
+    # M U₀ = H U₀ S − E Q and V₀ M = R Eᵀ + S V₀ H for B⁻¹ = [[P, Q], [R, S]], read from
+    # B⁻¹ itself rather than through left · B⁻¹ · right, where an entry such as Q (V₀ H)ᵢ
+    # could underflow.
+    last = pivot / determinant
+    mu = hu * last - select * side
+    vm = below[:, None] * select.T + last[:, None] * vh
+    return _Inverse(h, left, middle @ right, left, middle, right, mu, vm)
 
 
 def _woodbury(source, direction, varied, retained=None):
@@ -389,17 +414,21 @@ def _woodbury(source, direction, varied, retained=None):
     def contract(inverse):
         # −tr(N dA N E) + tr(N (f dV + dU g)) for N = A⁻¹, dA = diag(dd) + dU V + U dV
         # and E = diag(e) + f V + U g, which moves with U and V along the direction.
-        _, left, right, x, y, w = _unscaled(inverse, u, v, half)
-        p, s, t = inverse
-        # N = diag(S⁻² p) + (S⁻¹ s)(t S⁻¹), the same split as M.
+        _, left, right, x, y, w = _unscaled(inverse, u, half)
+        p, s, t, _, middle, *_ = inverse
+        # N = diag(S⁻² p) + (S⁻¹ left) middle (right S⁻¹), the same split as M.
         base = _twice(p, half)
+
+        def inner(b):
+            # middle (right b), so that the middle factor meets only thin products.
+            return right @ b if middle is None else middle @ (right @ b)
 
         def form(a, b):
             # a N b for thin a and b in the units of A.
-            return (a * base) @ b + (a @ left) @ (right @ b)
+            return (a * base) @ b + (a @ left) @ inner(b)
 
         def traced(a, b):
-            return k.sum((a * base) * b.T) + _paired(a @ left, right @ b)
+            return k.sum((a * base) * b.T) + _paired(a @ left, inner(b))
 
         # The diagonal pair Σᵢⱼ ddⱼ eᵢ Nᵢⱼ Nⱼᵢ forms in the units of M, where S cancels.
         # tr((P + s T)(Q + s R)) for P = diag(p dd), Q = diag(p e), T = t dd and R = t e.

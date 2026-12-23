@@ -747,6 +747,8 @@ EDGES += (("float64", -520), ("float64", -767))
 MIXED = {"float32": (40, -65, 10), "float64": (400, -520, 32)}
 # (m, a, b, c, h): D = 2ᵐ I, U = (2ᵃ, 2ᵇ, 0, 0)ᵀ and V = (2ᶜ, 2ʰ t, 0, 0) with m = a + c.
 CONGRUENT = {"large variation": (-32, 32, -48, -64, 66), "small update": (-64, -125, -125, 61, 0)}
+# (a, b): U = (2⁻ᵃ, 2ᵃ t, 0, 0)ᵀ and V = (2ᵇ, 2⁻ᵃ, 0, 0) beside D = 4 I, with b = a + 2.
+FLUSHED = {"float32": (62, 64), "float64": (510, 512)}
 
 
 def _outlying_case(dtype, t, xp, e=None, unit=False):
@@ -902,6 +904,31 @@ def test_a_scaled_diagonal_keeps_the_units_of_the_variations(case):
         return _congruent_case(case, t, jnp)
 
     _assert_jax(loss, "float32", 0, *_congruent_derivatives(case))
+
+
+def _flushed_case(dtype, swap, t, xp):
+    """log |det(4 I + U V)| = 4 log 4 + log(2 + t / 4) for U = (2⁻ᵃ, 2ᵃ t, 0, 0)ᵀ and
+    V = (2ᵇ, 2⁻ᵃ, 0, 0), or for U = (2ᵇ, 2⁻ᵃ, 0, 0)ᵀ and V = (2⁻ᵃ, 2ᵃ t, 0, 0) if `swap`:
+    1/8 and −1/64 at t = 0."""
+    a, b = FLUSHED[dtype]
+    fixed, varied = [2.0**-a, 0, 0, 0], [0, 2.0**a, 0, 0]
+    other = [2.0**b, 2.0**-a, 0, 0]
+    dtype = getattr(xp, dtype)
+    fixed, varied, other = (xp.asarray(x, dtype=dtype) for x in (fixed, varied, other))
+    moving = fixed + t * varied
+    u, v = (other, moving) if swap else (moving, other)
+    scaled = stx.diag(xp.full((4,), 4.0, dtype=dtype))
+    update = stx.dense(u[:, None]) @ stx.dense(v[None, :])
+    return stx.compute(stx.logabsdet(stx.factor(scaled + update)))
+
+
+@pytest.mark.parametrize("swap", (False, True))
+@pytest.mark.parametrize("dtype", ("float32", "float64"))
+def test_a_bordered_row_reads_its_actions_from_the_bordered_system(dtype, swap):
+    def loss(t):
+        return _flushed_case(dtype, swap, t, jnp)
+
+    _assert_jax(loss, dtype, 0, 1 / 8, -1 / 64)
 
 
 def test_an_update_past_the_envelope_has_no_curvature():
@@ -1295,3 +1322,13 @@ def test_torch_scaled_diagonal_keeps_the_units_of_the_variations(case):
         return _congruent_case(case, t, torch)
 
     _assert_torch(make, "float32", 0, *_congruent_derivatives(case))
+
+
+@pytest.mark.torch
+@pytest.mark.parametrize("swap", (False, True))
+@pytest.mark.parametrize("dtype", ("float32", "float64"))
+def test_torch_bordered_row_reads_its_actions_from_the_bordered_system(dtype, swap):
+    def make(t, torch):
+        return _flushed_case(dtype, swap, t, torch)
+
+    _assert_torch(make, dtype, 0, 1 / 8, -1 / 64)
