@@ -472,12 +472,13 @@ def test_a_rank_one_update_keeps_a_small_pivot_exact(kind):
 @pytest.mark.parametrize(("kind", "rank"), (("gram", 2), ("gram", 3), ("general", 2)))
 def test_a_pivot_the_retained_factor_cannot_resolve_gives_nan(kind, rank):
     with stx.use_backend("jax"):
-        # At 1e-3 its leverage leaves 1 − |ℓ| ≈ 1e-3 ≥ ε^¼, with about ε / 1e-6 lost.
+        # At 1e-3 each row keeps 1e-3 of its diagonal entry of A⁻¹, losing about ε / 1e-6.
         d, loss, reference = _pivot_case(kind, rank, 1e-3)
         expected = _hvp(reference, d, PIVOT_DIRECTION)
         for order in ORDERS.values():
             np.testing.assert_allclose(order(loss, d, PIVOT_DIRECTION), expected, rtol=1e-8)
-        # At 1e-9 the retained factor would lose every digit, so no value is guessed.
+        # At 1e-9 the entries of C⁻¹ cancel in uᵢ C⁻¹ vᵢ, which would lose every digit
+        # of either variation, so no value is guessed.
         d, loss, reference = _pivot_case(kind, rank, 1e-9)
         for order in ORDERS.values():
             assert jnp.isnan(order(loss, d, PIVOT_DIRECTION)).all()
@@ -486,6 +487,118 @@ def test_a_pivot_the_retained_factor_cannot_resolve_gives_nan(kind, rank):
             np.testing.assert_allclose(jax.grad(loss)(d), jax.grad(reference)(d), rtol=1e-8)
         else:
             assert jnp.isnan(jax.grad(loss)(d)).all()
+
+
+def _cancelling_row(dtype):
+    """log det(diag(t, c, 1, 1) + e₀ e₀ᵀ): row 0 cancels, row 1 has the least pivot."""
+    t = 1e-5 if dtype == "float32" else 1e-8
+    return t, -1 / (1 + t) ** 2
+
+
+@pytest.mark.parametrize("tied", (False, True))
+@pytest.mark.parametrize("dtype", ("float32", "float64"))
+def test_a_rank_one_update_borders_its_cancelling_row(dtype, tied):
+    t, expected = _cancelling_row(dtype)
+    update = jnp.eye(4, dtype=dtype)[:, :1]
+
+    def loss(d):
+        return stx.compute(stx.logdet(_factor(stx.diag(d, PD) + stx.low_rank(update))))
+
+    d = jnp.array([t, t if tied else t / 10, 1.0, 1.0], dtype=dtype)
+    rtol = 1e-5 if dtype == "float32" else 1e-12
+    with stx.use_backend("jax"):
+        for order in ORDERS.values():
+            curvature = order(loss, d, jnp.eye(4, dtype=dtype)[0])[0]
+            np.testing.assert_allclose(curvature, expected, rtol=rtol)
+
+
+# D, U and V with leverages ℓ of −1, +2 and +i, none of which cancels.
+LEVERAGES = {
+    "negative": (jnp.ones(5), jnp.eye(5)[:, :2], jnp.stack([-0.5 * jnp.eye(5)[0], jnp.eye(5)[1]])),
+    "above one": (jnp.ones(4), jnp.eye(4)[:, :2], -2 * jnp.eye(4)[:2]),
+    "imaginary": (jnp.ones(4), jnp.eye(4)[:, :2] + 0j, (-1 + 1j) / 2 * jnp.eye(4)[:2]),
+}
+
+
+@pytest.mark.parametrize("case", LEVERAGES)
+def test_a_signed_leverage_cancels_nothing(case):
+    d, left, right = LEVERAGES[case]
+
+    def loss(d):
+        f = stx.factor(stx.diag(d) + stx.dense(left) @ stx.dense(right))
+        return stx.compute(stx.logabsdet(f))
+
+    def reference(d):
+        return jnp.linalg.slogdet(jnp.diag(d) + left @ right)[1]
+
+    direction = jnp.cos(jnp.arange(d.shape[0]) * 1.0)
+    with stx.use_backend("jax"):
+        _close(jax.grad(loss)(d), jax.grad(reference)(d))
+        for order in ORDERS.values():
+            _close(order(loss, d, direction), _hvp(reference, d, direction))
+
+
+TINY = jnp.array([1e-9, 1.0, 1.0, 1.0, 1.0])
+
+
+@pytest.mark.parametrize("kind", ("gram", "general"))
+def test_a_diagonal_capacitance_keeps_the_first_variation_of_a_tiny_pivot(kind):
+    # C = I + V D⁻¹ U is diagonal, so the entries of C⁻¹ do not cancel and a first
+    # variation loses only about ε / 1e-9. A second would lose ε / 1e-18.
+    rank = 3 if kind == "gram" else 2
+    update = jnp.eye(5)[:, :rank]
+
+    def loss(d):
+        if kind == "gram":
+            return stx.compute(stx.logdet(_factor(stx.diag(d, PD) + stx.low_rank(update))))
+        f = stx.factor(stx.diag(d) + stx.dense(update) @ stx.dense(update.T))
+        return stx.compute(stx.logabsdet(f))
+
+    def reference(d):
+        return jnp.linalg.slogdet(jnp.diag(d) + update @ update.T)[1]
+
+    with stx.use_backend("jax"):
+        np.testing.assert_allclose(jax.grad(loss)(TINY), jax.grad(reference)(TINY), rtol=1e-6)
+        for order in ORDERS.values():
+            assert jnp.isnan(order(loss, TINY, jnp.ones(5))).all()
+
+
+def _kernel_case(dtype):
+    """log det(δ I + U Uᵀ) of rank three, with condition numbers about 1e4 and 1e2.
+
+    Three rows lie almost in the span of U, so their leverages are about 1 − δ.
+    """
+    rng = np.random.default_rng(3)
+    rotation, _ = np.linalg.qr(rng.normal(size=(3, 3)))
+    update = np.vstack((rotation, 1e-3 * rng.normal(size=(5, 3))))
+    delta = 1e-4 if dtype == "float64" else 1e-2
+    return np.full(8, delta), update, np.cos(np.arange(8.0))
+
+
+@pytest.mark.parametrize("dtype", ("float32", "float64"))
+def test_a_well_conditioned_kernel_keeps_its_derivatives(dtype):
+    d, update, direction = _kernel_case(dtype)
+    low = jnp.asarray(update, dtype=dtype)
+
+    def loss(d):
+        return stx.compute(stx.logdet(_factor(stx.diag(d, PD) + stx.low_rank(low))))
+
+    def reference(d):
+        return jnp.linalg.slogdet(jnp.diag(d) + update @ update.T)[1]
+
+    # Each row keeps δ of its diagonal entry: about ε / δ² lost in a second variation.
+    tolerance = {"rtol": 1e-3 if dtype == "float32" else 1e-7}
+    point, step = jnp.asarray(d, dtype=dtype), jnp.asarray(direction, dtype=dtype)
+    with stx.use_backend("jax"):
+        np.testing.assert_allclose(jax.grad(loss)(point), jax.grad(reference)(d), **tolerance)
+        expected = _hvp(reference, jnp.asarray(d), jnp.asarray(direction))
+        for order in ORDERS.values():
+            np.testing.assert_allclose(order(loss, point, step), expected, **tolerance)
+        primal = _factorizations(jax.make_jaxpr(loss)(point).jaxpr)
+        assert primal == {("cholesky", (3, 3)): 1}
+        for order in (_hvp, _reverse_hvp):
+            graph = jax.make_jaxpr(lambda q, v, order=order: order(loss, q, v))(point, step)
+            assert _factorizations(graph.jaxpr) == primal
 
 
 @pytest.mark.parametrize("definite", (True, False))
@@ -651,3 +764,45 @@ def test_torch_refuses_double_backward_beside_a_sibling_output(sibling):
         (gradient,) = torch.autograd.grad(fit, q, create_graph=True)
         with pytest.raises(stx.Unsupported, match="second derivatives"):
             torch.autograd.grad(gradient.sum(), q)
+
+
+@pytest.mark.torch
+@pytest.mark.parametrize("tied", (False, True))
+@pytest.mark.parametrize("dtype", ("float32", "float64"))
+def test_torch_rank_one_update_borders_its_cancelling_row(dtype, tied):
+    torch = pytest.importorskip("torch")
+    kind = getattr(torch, dtype)
+    t, expected = _cancelling_row(dtype)
+    s = torch.zeros((), dtype=kind, requires_grad=True)
+    d = torch.cat(((t + s)[None], torch.tensor([t if tied else t / 10, 1.0, 1.0], dtype=kind)))
+    update = torch.eye(4, dtype=kind)[:, :1]
+    with stx.use_backend("torch"):
+        value = stx.compute(stx.logdet(_factor(stx.diag(d, PD) + stx.low_rank(update))))
+        (gradient,) = torch.autograd.grad(value, s, create_graph=True)
+        (curvature,) = torch.autograd.grad(gradient, s)
+    rtol = 1e-5 if dtype == "float32" else 1e-12
+    torch.testing.assert_close(curvature, torch.tensor(expected, dtype=kind), rtol=rtol, atol=0)
+
+
+@pytest.mark.torch
+@pytest.mark.parametrize("case", LEVERAGES)
+def test_torch_signed_leverage_cancels_nothing(case):
+    torch = pytest.importorskip("torch")
+    d, left, right = (torch.tensor(np.asarray(x)) for x in LEVERAGES[case])
+    direction = torch.cos(torch.arange(d.shape[0], dtype=torch.float64))
+
+    def loss(d):
+        f = stx.factor(stx.diag(d) + stx.dense(left) @ stx.dense(right))
+        return stx.compute(stx.logabsdet(f))
+
+    def reference(d):
+        return torch.linalg.slogdet(torch.diag(d).to(left.dtype) + left @ right)[1]
+
+    def derivatives(f):
+        q = d.clone().requires_grad_()
+        (gradient,) = torch.autograd.grad(f(q), q, create_graph=True)
+        return gradient.detach(), torch.autograd.grad(gradient, q, direction)[0]
+
+    with stx.use_backend("torch"):
+        for a, e in zip(derivatives(loss), derivatives(reference), strict=True):
+            torch.testing.assert_close(a, e, rtol=1e-10, atol=1e-12)

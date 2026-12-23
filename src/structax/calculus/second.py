@@ -210,7 +210,7 @@ def woodbury_trace(source, varied):
             return shared
     if isinstance(core := _capacitance(source, retained), Factored):
         return _retained(
-            core, d, u, v, lambda inverse: _trace(_times(inverse, _linear(moving, u, v)))
+            core, d, u, v, lambda inverse: _trace(_times(inverse, _linear(moving, u, v))), 1
         )
     return _bordered_trace(d, u, v, moving)
 
@@ -249,37 +249,59 @@ def _linear(change, u, v):
     return e, _horizontal(f, u), k.concatenate((v, g))
 
 
-def _retained(core, d, u, v, contract):
+def _retained(core, d, u, v, contract, order):
     """Contract A⁻¹ = H − H U C⁻¹ V H, H = D⁻¹, held as a diagonal plus thin term.
 
     The retained factor of C = I + V H U supplies C⁻¹, and products of such terms
-    cost O(n r²) with no other factorization. Row i of the thin term cancels the
-    share ℓᵢ = hᵢ uᵢ C⁻¹ vᵢ of its diagonal entry, so a second variation loses
-    about ε / (1 − |ℓᵢ|)² relatively. A rank-one update borders its smallest pivot
-    in closed form instead and loses nothing. Above rank one, a row with
-    1 − |ℓᵢ| < ε^¼ would lose more than half the digits; the contraction is NaN.
+    cost O(n r²) with no other factorization. Row i keeps hᵢ (1 − ℓᵢ) of its
+    diagonal entry, ℓᵢ = hᵢ uᵢ C⁻¹ vᵢ. Rounding in ℓᵢ costs that entry about
+
+        δᵢ = ε (1 + hᵢ |uᵢ| |C⁻¹| |vᵢ|) / |1 − ℓᵢ|
+
+    relatively, ε / cancelᵢ for cancelᵢ = |1 − ℓᵢ| / (1 + |ℓᵢ|) when the entries
+    of C⁻¹ do not cancel among themselves, more when they do. A first variation
+    loses δᵢ and a second δᵢ / cancelᵢ. The contraction is NaN unless every row
+    keeps them within ε^¼ and ε^⅕ respectively.
+
+    A rank-one update borders its row of least cancellation in closed form, which
+    loses nothing there. Its other rows are checked as above.
     """
     c = ask(solve(core, k.eye(n=u.shape[1], dtype=core.dtype)))
+    h = 1 / d
+    hu = h[:, None] * u
+    ell = k.sum((hu @ c) * v.T, axis=1)
+    gap = k.abs(1 - ell)
+    cancel = gap / (1 + k.abs(ell))
+    eps = float(np.finfo(gap.dtype).eps)
+    loss = eps * (1 + k.sum((k.abs(hu) @ k.abs(c)) * k.abs(v).T, axis=1)) / gap
+    if order == 2:
+        loss = loss / cancel
+    # A failed factor gives NaN leverages, which keep no row.
+    kept = k.isfinite(ell) & (loss <= eps ** (0.25 if order == 1 else 0.2))
     # A contraction is linear in what it contracts. A factor scaled by NaN keeps
     # NaN in its derivatives, where a selected NaN would leave zeros.
     if int(u.shape[1]) == 1:
-        # A failed factor fails its contraction too.
-        return contract(_bordered_rank_one(d, u, v)) * _failed_unless(k.all(k.isfinite(c)))
-    h = 1 / d
-    hu = h[:, None] * u
-    leverage = k.abs(k.sum((hu @ c) * v.T, axis=1))
-    # A failed factor's NaN leverages fail the contraction as well.
-    resolved = k.all(~(1 - leverage < float(np.finfo(leverage.dtype).eps) ** 0.25))
-    return contract((h, -hu @ c, v * h)) * _failed_unless(resolved)
+        bordered = _least(cancel)
+        resolved = k.all(kept | (bordered & k.isfinite(ell)))
+        return contract(_bordered_rank_one(d, u, v, bordered)) * _failed_unless(resolved)
+    return contract((h, -hu @ c, v * h)) * _failed_unless(k.all(kept))
 
 
 def _failed_unless(holds):
     return k.where(holds, 1.0, float("nan"))
 
 
-def _bordered_rank_one(d, u, v):
-    """A⁻¹ = H + [e, −H u] B⁻¹ [eᵀ; v H] in closed form, bordering the smallest pivot."""
-    select, h, _ = _border(d, 1)
+def _least(score):
+    """The last row of least score."""
+    indices = k.arange(score, n=score.shape[0])
+    least = -k.max(-score)
+    return k.eq(indices, k.max(k.where(k.eq(score, least), indices, -1)))
+
+
+def _bordered_rank_one(d, u, v, bordered):
+    """A⁻¹ = H + [e, −H u] B⁻¹ [eᵀ; v H] in closed form, bordering one row."""
+    select = k.astype(bordered, dtype=d.dtype)[:, None]
+    h = k.where(bordered, 0, 1 / k.where(bordered, 1, d))
     pivot = k.sum(d[:, None] * select, axis=0)
     left = k.sum(select * u, axis=0)
     right = k.sum(v.T * select, axis=0)
@@ -318,7 +340,7 @@ def _woodbury(source, direction, varied, retained=None):
             _times(step, _times(inverse, _linear(moving, u, v)))
         )
 
-    return _retained(core, d, u, v, contract)
+    return _retained(core, d, u, v, contract, 2)
 
 
 def _bordered_woodbury(d, u, v, change, moving):
