@@ -208,11 +208,31 @@ def woodbury_trace(source, varied):
         shared = _gram_trace(source, d, u, e, f, g, retained)
         if shared is not None:
             return shared
+    shift, u, v = _equilibrated(u, v)
+    moving = _shifted(moving, shift)
     if isinstance(core := _capacitance(source, retained), Factored):
         return _retained(
-            core, d, u, v, lambda inverse: _trace(_times(inverse, _linear(moving, u, v))), 1
+            core, d, u, v, lambda inverse: _trace(_times(inverse, _linear(moving, u, v))), 1, shift
         )
     return _bordered_trace(d, u, v, moving)
+
+
+def _equilibrated(u, v):
+    """U 2ˢ and 2⁻ˢ V of like binary exponents, with one power of two per update term.
+
+    D + U V is unchanged exactly. A term held as U 2ᵐ and 2⁻ᵐ V would otherwise carry
+    products such as H U out of range long before A leaves it.
+    """
+    _, up = k.frexp(k.sqrt(k.max(k.component_abs(v), axis=1)))
+    _, down = k.frexp(k.sqrt(k.max(k.component_abs(u), axis=0)))
+    shift = up - down
+    return shift, k.ldexp(u, shift), k.ldexp(v, -shift[:, None])
+
+
+def _shifted(change, shift):
+    """The variation (e, f, g) of D + U V, for U 2ˢ and 2⁻ˢ V."""
+    e, f, g = change
+    return e, k.ldexp(f, shift), k.ldexp(g, -shift[:, None])
 
 
 def _bordered_trace(d, u, v, moving):
@@ -249,7 +269,7 @@ def _linear(change, u, v):
     return e, _horizontal(f, u), k.concatenate((v, g))
 
 
-def _retained(core, d, u, v, contract, order):
+def _retained(core, d, u, v, contract, order, shift):
     """Contract A⁻¹ = H − H U C⁻¹ V H, H = D⁻¹, held as a diagonal plus thin term.
 
     The retained factor of C = I + V H U supplies C⁻¹, and products of such terms
@@ -265,8 +285,11 @@ def _retained(core, d, u, v, contract, order):
 
     A rank-one update borders its row of least cancellation in closed form, which
     loses nothing there. Its other rows are checked as above.
+
+    U and V arrive as U 2ˢ and 2⁻ˢ V, so the factor of C supplies 2⁻ˢ C⁻¹ 2ˢ exactly.
     """
     c = ask(solve(core, k.eye(n=u.shape[1], dtype=core.dtype)))
+    c = k.ldexp(c, shift[None, :] - shift[:, None])
     h = 1 / d
     hu = h[:, None] * u
     ell = k.sum((hu @ c) * v.T, axis=1)
@@ -302,8 +325,10 @@ def _bordered_rank_one(d, u, v, bordered):
     """A⁻¹ = H + [e, −H u] B⁻¹ [eᵀ; v H] in closed form, bordering one row.
 
     B = [[dₛ, uₛ], [−vₛ, ρ]] has entries of the scales dₛ, √dₛ and one. Balancing
-    it as diag(α, 1) B̃ diag(α, 1), α = max(√|dₛ|, √|uₛ| √|vₛ|), keeps every entry
-    of B̃ and every product of two within range, at any scale of the row.
+    it as diag(2ᵖ, 1) B̃ diag(2ᵖ, 1), with 2ᵖ⁻¹ ≤ max(√|dₛ|, √|uₛ| √|vₛ|) < 2ᵖ, keeps
+    every entry of B̃ and every product of two within range, at any scale of the row.
+    A power of two scales exactly, so dₛ ρ and uₛ vₛ cancel in det B̃ as they would
+    unscaled.
     """
     select = k.astype(bordered, dtype=d.dtype)[:, None]
     h = k.where(bordered, 0, 1 / k.where(bordered, 1, d))
@@ -312,13 +337,18 @@ def _bordered_rank_one(d, u, v, bordered):
     right = k.sum(v.T * select, axis=0)
     rest = 1 + k.sum((v * h) @ u, axis=0)
     alpha = k.maximum(k.sqrt(k.abs(pivot)), k.sqrt(k.abs(left)) * k.sqrt(k.abs(right)))
-    # Multiply by 1/α twice. A compiler may fold (x / α) / α into x / (α α), and
-    # B⁻¹ = diag(1/α, 1) B̃⁻¹ diag(1/α, 1) would then form α² det B̃ out of range.
-    scale = 1 / k.where(alpha > 0, alpha, 1)
-    pivot, left, right = pivot * scale * scale, left * scale, right * scale
+    _, power = k.frexp(alpha)
+
+    def balanced(x, times):
+        # B⁻¹ = diag(2⁻ᵖ, 1) B̃⁻¹ diag(2⁻ᵖ, 1). Scale by 2⁻ᵖ twice, never forming 2²ᵖ det B̃.
+        for _ in range(times):
+            x = k.ldexp(x, -power)
+        return x
+
+    pivot, left, right = balanced(pivot, 2), balanced(left, 1), balanced(right, 1)
     determinant = pivot * rest + left * right
-    corner = rest / determinant * scale * scale
-    side, below = -left / determinant * scale, right / determinant * scale
+    corner = balanced(rest / determinant, 2)
+    side, below = balanced(-left / determinant, 1), balanced(right / determinant, 1)
     top = _horizontal(corner[:, None], side[:, None])
     bottom = _horizontal(below[:, None], (pivot / determinant)[:, None])
     middle = k.concatenate((top, bottom))
@@ -338,6 +368,8 @@ def _woodbury(source, direction, varied, retained=None):
     moving = _update(varied)
     if not int(u.shape[1]) or not int(d.shape[0]):
         return -k.sum((change[0] / d) * (moving[0] / d))
+    shift, u, v = _equilibrated(u, v)
+    change, moving = _shifted(change, shift), _shifted(moving, shift)
     if not isinstance(core := _capacitance(source, retained), Factored):
         return _bordered_woodbury(d, u, v, change, moving)
     e, f, g = moving
@@ -352,7 +384,7 @@ def _woodbury(source, direction, varied, retained=None):
             _times(step, _times(inverse, _linear(moving, u, v)))
         )
 
-    return _retained(core, d, u, v, contract, 2)
+    return _retained(core, d, u, v, contract, 2, shift)
 
 
 def _bordered_woodbury(d, u, v, change, moving):

@@ -1,5 +1,7 @@
 """Second derivatives through factor handles reuse the factorization they hold."""
 
+from functools import partial
+
 import jax
 import jax.numpy as jnp
 import numpy as np
@@ -604,22 +606,70 @@ def test_a_well_conditioned_kernel_keeps_its_derivatives(dtype):
 # 2ᵉ for the scale S of an update at either end of the range of each dtype.
 SCALES = {("float32", "large"): 125, ("float32", "small"): -120}
 SCALES |= {("float64", "large"): 1021, ("float64", "small"): -1000}
+# A general update held as U 2ᵐ and 2⁻ᵐ V, the same operator: (dtype, S, k, m). Each
+# keeps U and V normal and leaves the range in a product of the unbalanced terms.
+UNBALANCED = (("float32", "small", 0, 61), ("float32", "large", 3, -61))
+UNBALANCED += (("float32", "large", 0, 64), ("float64", "large", 3, -510))
+UNBALANCED += (("float64", "large", 0, 512), ("float64", "small", 0, 518))
+# δ = 2ᵉ of a bordered row whose 2x2 subtracts 2 from 2 + t δ.
+CANCELLING = {"float32": -22, "float64": -51}
 
 
-def _scaled_case(dtype, size, kind, index, t, xp):
+def _scaled_case(dtype, size, kind, index, t, xp, skew=0):
     """log |det(D + u uᵀ)| for z = S (1/64, 1/64, 1/64, 1), u = √(2z), D = z with tₖ zₖ.
 
-    It is a constant + log t + log(7 + 2/t): 7/9 and −49/81 at t = 1, at any S.
+    It is a constant + log t + log(7 + 2/t): 7/9 and −49/81 at t = 1, at any S. A
+    general update holds u uᵀ as (u 2ᵐ)(2⁻ᵐ uᵀ) for m = `skew`.
     """
     z = 2.0 ** SCALES[dtype, size] * np.array([1 / 64, 1 / 64, 1 / 64, 1])
-    arrays = (z, np.sqrt(2 * z)[:, None])
-    base, update = (xp.asarray(x, dtype=getattr(xp, dtype)) for x in arrays)
+    u = np.sqrt(2 * z)[:, None]
+    arrays = (z, u * 2.0**skew, u.T * 2.0**-skew)
+    base, left, right = (xp.asarray(x, dtype=getattr(xp, dtype)) for x in arrays)
     scale = xp.where(xp.arange(4) == index, t, xp.ones((), dtype=base.dtype))
     d = base * scale
     if kind == "gram":
-        return stx.compute(stx.logdet(_factor(stx.diag(d, PD) + stx.low_rank(update))))
-    f = stx.factor(stx.diag(d) + stx.dense(update) @ stx.dense(update.T))
+        return stx.compute(stx.logdet(_factor(stx.diag(d, PD) + stx.low_rank(left))))
+    f = stx.factor(stx.diag(d) + stx.dense(left) @ stx.dense(right))
     return stx.compute(stx.logabsdet(f))
+
+
+def _cancelled_case(dtype, t, xp):
+    """log |det A| for A = diag(δ, δ, δ, 2 + t δ) + e (δ − 2) eᵀ = δ diag(1, 1, 1, 1 + t).
+
+    The bordered 2x2 of the last row subtracts 2 from 2 + t δ: 1 and −1 at t = 0.
+    """
+    delta = 2.0 ** CANCELLING[dtype]
+    arrays = ([delta] * 3 + [2.0], [0.0] * 3 + [delta], [[0.0]] * 3 + [[1.0]])
+    base, step, e = (xp.asarray(x, dtype=getattr(xp, dtype)) for x in arrays)
+    f = stx.factor(stx.diag(base + t * step) + stx.dense(e) @ stx.dense((delta - 2) * e.T))
+    return stx.compute(stx.logabsdet(f))
+
+
+def _closeness(dtype):
+    return partial(np.testing.assert_allclose, rtol=1e-5 if dtype == "float32" else 1e-12)
+
+
+def _assert_jax(loss, dtype, at, gradient, curvature):
+    """The gradient and curvature at t = `at` in JAX, by every order, jit and map."""
+    point, one, close = jnp.full((), at, dtype=dtype), jnp.ones((), dtype=dtype), _closeness(dtype)
+    with stx.use_backend("jax"):
+        close(jax.grad(loss)(point), gradient)
+        close(jax.jvp(loss, (point,), (one,))[1], gradient)
+        close(jax.vmap(jax.grad(loss))(jnp.stack((point, point))), (gradient,) * 2)
+        for order in ORDERS.values():
+            close(order(loss, point, one), curvature)
+        close(jax.jit(jax.hessian(loss))(point), curvature)
+
+
+def _assert_torch(make, dtype, at, gradient, curvature):
+    """The gradient and curvature at t = `at` by PyTorch double backward."""
+    torch = pytest.importorskip("torch")
+    t = torch.full((), at, dtype=getattr(torch, dtype), requires_grad=True)
+    with stx.use_backend("torch"):
+        (first,) = torch.autograd.grad(make(t, torch), t, create_graph=True)
+        (second,) = torch.autograd.grad(first, t)
+    _closeness(dtype)(first.detach().numpy(), gradient)
+    _closeness(dtype)(second.numpy(), curvature)
 
 
 @pytest.mark.parametrize("index", (0, 3))
@@ -636,6 +686,19 @@ def test_a_bordered_row_stays_in_range_at_any_scale(dtype, size, kind, index):
         for order in ORDERS.values():
             np.testing.assert_allclose(order(loss, one, one), -49 / 81, rtol=rtol)
         np.testing.assert_allclose(jax.jit(jax.hessian(loss))(one), -49 / 81, rtol=rtol)
+
+
+@pytest.mark.parametrize(("dtype", "size", "index", "skew"), UNBALANCED)
+def test_an_update_held_unbalanced_keeps_its_derivatives(dtype, size, index, skew):
+    def loss(t):
+        return _scaled_case(dtype, size, "general", index, t, jnp, skew)
+
+    _assert_jax(loss, dtype, 1, 7 / 9, -49 / 81)
+
+
+@pytest.mark.parametrize("dtype", ("float32", "float64"))
+def test_a_bordered_row_cancels_without_rounding(dtype):
+    _assert_jax(lambda t: _cancelled_case(dtype, t, jnp), dtype, 0, 1, -1)
 
 
 @pytest.mark.parametrize("definite", (True, False))
@@ -850,8 +913,6 @@ def test_torch_signed_leverage_cancels_nothing(case):
 @pytest.mark.parametrize("kind", ("gram", "general"))
 @pytest.mark.parametrize("dtype", ("float32", "float64"))
 def test_torch_bordered_row_stays_in_range_at_a_large_scale(dtype, kind, index):
-    # Only large scales: eager PyTorch also differentiates the formation of a handle
-    # built in the differentiated function, whose divisions leave the range at tiny ones.
     size = "large"
     torch = pytest.importorskip("torch")
     t = torch.ones((), dtype=getattr(torch, dtype), requires_grad=True)
@@ -862,3 +923,31 @@ def test_torch_bordered_row_stays_in_range_at_a_large_scale(dtype, kind, index):
     rtol = 1e-5 if dtype == "float32" else 1e-12
     np.testing.assert_allclose(gradient.detach().numpy(), 7 / 9, rtol=rtol)
     np.testing.assert_allclose(curvature.numpy(), -49 / 81, rtol=rtol)
+
+
+@pytest.mark.torch
+@pytest.mark.parametrize("index", (0, 3))
+@pytest.mark.parametrize("kind", ("gram", "general"))
+@pytest.mark.parametrize("dtype", ("float32", "float64"))
+def test_torch_bordered_row_stays_in_range_at_a_small_scale(dtype, kind, index):
+    # The handle is formed inside the differentiated function, so a zero bar carried
+    # into its formation would meet a division by a tiny entry.
+    def make(t, torch):
+        return _scaled_case(dtype, "small", kind, index, t, torch)
+
+    _assert_torch(make, dtype, 1, 7 / 9, -49 / 81)
+
+
+@pytest.mark.torch
+@pytest.mark.parametrize(("dtype", "size", "index", "skew"), UNBALANCED)
+def test_torch_update_held_unbalanced_keeps_its_derivatives(dtype, size, index, skew):
+    def make(t, torch):
+        return _scaled_case(dtype, size, "general", index, t, torch, skew)
+
+    _assert_torch(make, dtype, 1, 7 / 9, -49 / 81)
+
+
+@pytest.mark.torch
+@pytest.mark.parametrize("dtype", ("float32", "float64"))
+def test_torch_bordered_row_cancels_without_rounding(dtype):
+    _assert_torch(lambda t, torch: _cancelled_case(dtype, t, torch), dtype, 0, 1, -1)

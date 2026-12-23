@@ -776,7 +776,7 @@ def _directional(function, *arrays):
     return (*(tangents if isinstance(tangents, tuple) else (tangents,)), status)
 
 
-def _pullback(vjp, inputs, outputs, count, *flat):
+def _pullback(vjp, inputs, outputs, count, *flat, zeros=True):
     start = count + outputs.num_leaves
     actual = tree_unflatten(list(flat[:count]), inputs)
     results = tree_unflatten(list(flat[count:start]), outputs)
@@ -786,7 +786,7 @@ def _pullback(vjp, inputs, outputs, count, *flat):
     # An input the plan never reaches has a structural zero (None). Autograd
     # expects a zero tensor for a differentiable input.
     return tuple(
-        torch.zeros_like(x) if g is None and _differentiable(x) else g
+        torch.zeros_like(x) if g is None and zeros and _differentiable(x) else g
         for x, g in zip(flat[:count], tree_flatten(gradients)[0], strict=True)
     )
 
@@ -894,7 +894,10 @@ class _ScalarPullback(torch.autograd.Function):
         ctx.second, ctx.tangent = second, tangent
         ctx.inputs, ctx.outputs, ctx.count = inputs, outputs, count
         ctx.save_for_backward(*flat)
-        return _pullback(vjp, inputs, outputs, count, *flat)
+        # A structural zero, such as the bar of a handle's unused storage, stays None. A
+        # zero tensor would be differentiated through the arrays that formed the handle,
+        # where 0 · ∞ from a division by a tiny entry gives NaN.
+        return _pullback(vjp, inputs, outputs, count, *flat, zeros=False)
 
     @staticmethod
     def backward(ctx, *directions):
@@ -906,6 +909,11 @@ class _ScalarPullback(torch.autograd.Function):
         arrays = tree_unflatten(list(saved[:n]), ctx.inputs)
         result = tree_unflatten(list(saved[n:end]), ctx.outputs)
         seeds = tree_unflatten(list(saved[end:]), ctx.outputs)
+        # The direction of a structural zero is None.
+        directions = (
+            torch.zeros_like(x) if dx is None and _differentiable(x) else dx
+            for x, dx in zip(saved[:n], directions, strict=True)
+        )
         dx = tree_unflatten(list(directions), ctx.inputs)
         with DeviceContext(saved[0].device):
             hvp = ctx.second(arrays, result, seeds, dx)
@@ -953,6 +961,10 @@ class _Implicit(torch.autograd.Function):
     @staticmethod
     def backward(ctx, *grad_outputs):
         bars = grad_outputs[:-1]
+        if all(bar is None for bar in bars):
+            # A mixed step reaches the results it saved, and passes them no bar. Zero bars
+            # would be carried into the arrays that formed a handle, where 0 · ∞ is NaN.
+            return (None,) * (3 + ctx.count)
         args = (ctx.vjp, ctx.inputs, ctx.outputs, ctx.count, *ctx.saved_tensors, *bars)
         if torch.compiler.is_compiling():
             gradients = (g.detach() if g is not None else None for g in _pullback(*args))
