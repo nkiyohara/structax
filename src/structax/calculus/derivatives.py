@@ -702,7 +702,7 @@ def apply_pullback(
 
 @derivative(QuadraticForm, proof="Structax.Derivatives.quad_pullback")
 def quadratic_form_pullback(
-    query: QuadraticForm, value: Array, cotangent: Array, *, held
+    query: QuadraticForm, value: Array, cotangent: Array, *, held, original=None, direction=None
 ) -> Pullback:
     """For q = bᴴ A b, with x = A b and z = Aᴴ b: b̄ = conj(q̄) x + q̄ z, and the
     scalar is Re(conj(q̄) bᴴ A b). For A = K⁻¹ the scalar is −Re(conj(q̄) zᴴ K x).
@@ -716,6 +716,8 @@ def quadratic_form_pullback(
         x = kernels.where(kernels.ne(cotangent, 0), held["product"], 0)
     else:
         x = ask(product, per_column=True)
+    if direction is not None:
+        return second.quadratic(query, original, direction, x, cotangent)
     z = x if hermitian in properties_of(a) else ask(replace(product, operator=a.H), per_column=True)
     weight = kernels.conj(cotangent)
     if isinstance(a, Inverse):

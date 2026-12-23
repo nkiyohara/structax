@@ -8,14 +8,17 @@ from ..operators import (
     Banded,
     Dense,
     Diagonal,
+    Factored,
     Inverse,
     Kronecker,
+    Operator,
     Product,
     Sum,
     dense,
     inverse_operand,
+    same,
 )
-from ..properties import positive_definite
+from ..properties import hermitian, positive_definite
 from ..queries import apply, solve
 from ..rules.core import Pullback, properties_of
 from .update_parts import adjoint_update_bases, lowrank_core
@@ -25,7 +28,19 @@ def _matrix(a):
     return a.in_orientation(a.matrix)
 
 
+def _coefficient(a):
+    """The operator a retained factorization stands for.
+
+    Its variation is that of the operator it holds. A factorization supplies
+    solves at the current values, never a variation of its own.
+    """
+    while isinstance(a, Factored):
+        a = a.operator
+    return a
+
+
 def _update(a):
+    a = _coefficient(a)
     if isinstance(a, Sum) and len(a.terms) == 2 and all(map(literal_one, a.weights)):
         for i, base in enumerate(a.terms):
             update = a.terms[1 - i]
@@ -140,7 +155,16 @@ def _deleted_action(d, u, high):
     return _horizontal(first[:, None], second[:, None]), _abs2(x) / a + _abs2(residual) / norm
 
 
-def _gram_trace(source, d, u, e, f, g):
+def _capacitance(source, retained=None):
+    """C = I + V D⁻¹ U of a diagonal plus thin update, with any factor `retained` for it."""
+    index = 0 if isinstance(source.terms[0], Diagonal) else 1
+    base = source.terms[index]
+    left, right = source.terms[1 - index].factors
+    core = lowrank_core(base, left, right, source.weights[1 - index], source.dtype)
+    return _held(retained, core)
+
+
+def _gram_trace(source, d, u, e, f, g, retained=None):
     """Share the positive capacitance factor for rank-one and rank-two Grams.
 
     For a row of high leverage compute the diagonal and thin action from
@@ -152,8 +176,8 @@ def _gram_trace(source, d, u, e, f, g):
     if positive_definite not in properties_of(base) or not adjoint_update_bases(left, right):
         return None
     rank = u.shape[1]
-    core = lowrank_core(base, left, right, source.weights[1 - index], source.dtype)
-    inverse = ask(solve(core, k.eye(n=rank, dtype=source.dtype)))
+    # A factor handle retained the capacitance factor of its own solves.
+    inverse = ask(solve(_capacitance(source, retained), k.eye(n=rank, dtype=source.dtype)))
     w = (u @ inverse) / d[:, None]
     leverage = k.real(k.sum(w * k.conj(u), axis=1))
     # At high leverage use the Schur complement dᵢ + uᵢ Cᵢ⁻¹ uᵢᴴ.
@@ -168,6 +192,7 @@ def _gram_trace(source, d, u, e, f, g):
 
 def woodbury_trace(source, varied):
     """Contract the fixed inverse with the varied diagonal and thin product."""
+    retained, source = source, _coefficient(source)
     fixed = _update(source)
     moving = _update(varied)
     if fixed is None or moving is None:
@@ -177,7 +202,7 @@ def woodbury_trace(source, varied):
     if not int(u.shape[1]) or not int(d.shape[0]):
         return k.sum(e / d)
     if int(u.shape[1]) <= 2:
-        shared = _gram_trace(source, d, u, e, f, g)
+        shared = _gram_trace(source, d, u, e, f, g, retained)
         if shared is not None:
             return shared
     select, h, hu, inverse = _bordered_inverse(d, u, v)
@@ -194,8 +219,37 @@ def woodbury_trace(source, varied):
     return k.sum(diagonal * e) + k.sum(z * f) + k.sum(w * g.T)
 
 
-def _woodbury(source, direction, varied):
-    """Differentiate the bordered solve at fixed pivot indices."""
+def _times(a, b):
+    """The product of two diagonals plus thin terms, again one."""
+    p, s, t = a
+    q, u, w = b
+    return p * q, _horizontal(p[:, None] * u, s), k.concatenate((w, t * q + (t @ u) @ w))
+
+
+def _trace(a):
+    p, s, t = a
+    return k.sum(p) + k.sum(s * t.T)
+
+
+def _retained_woodbury(core, d, u, v, change, varied):
+    """−tr(A⁻¹ dA A⁻¹ E) from a retained capacitance factor, for A = D + U V.
+
+    A⁻¹ = H − H U C⁻¹ V H with H = D⁻¹ and C = I + V H U. A diagonal plus thin
+    term times another is one of a rank at most their sum: O(n r²) work.
+    """
+    h = 1 / d
+    c = ask(solve(core, k.eye(n=u.shape[1], dtype=core.dtype)))
+    inverse = (h, -(h[:, None] * u) @ c, v * h)
+    dd, du, dv = change
+    step = (dd, _horizontal(du, u), k.concatenate((v, dv)))
+    return -_trace(_times(_times(_times(inverse, step), inverse), varied))
+
+
+def _woodbury(source, direction, varied, retained=None):
+    """Differentiate the bordered solve at fixed pivot indices.
+
+    A factor handle that retained its capacitance factor reuses it instead.
+    """
     fixed = _update(source)
     if fixed is None:
         raise Unsupported("second derivatives require a diagonal plus a thin two-factor update")
@@ -204,6 +258,8 @@ def _woodbury(source, direction, varied):
     e, f, g = _update(varied)
     if not int(u.shape[1]) or not int(d.shape[0]):
         return -k.sum((dd / d) * (e / d))
+    if isinstance(core := _capacitance(source, retained), Factored):
+        return _retained_woodbury(core, d, u, v, (dd, du, dv), (e, f, g))
     select, h, hu, inverse = _bordered_inverse(d, u, v)
     dh = -(dd * h) * h
     dhu = dh[:, None] * u + h[:, None] * du
@@ -231,22 +287,41 @@ def _woodbury(source, direction, varied):
     return k.sum(change * e) + k.sum(dz.T * f) + k.sum(dw * g.T)
 
 
+def _held(fixed, operator):
+    """`operator` with the factorization that `fixed` retained for it, if any."""
+    if isinstance(fixed, Factored):
+        for source, form in fixed.cached_factorizations:
+            if isinstance(source, Operator) and same(source, operator):
+                return Factored(operator, form, fixed.status)
+    return operator
+
+
+def _held_factors(fixed):
+    """Each Kronecker factor of `fixed`, with a retained factorization where it has one."""
+    operator = _coefficient(fixed)
+    if not isinstance(operator, Kronecker):
+        return None
+    return tuple(_held(fixed, a) for a in operator.factors)
+
+
 def _jacobi(fixed, source, direction, varied):
+    source, direction, varied = map(_coefficient, (source, direction, varied))
     if isinstance(source, Diagonal):
         return -k.sum((direction.values / source.values) * (varied.values / source.values))
     if isinstance(source, Dense):
         x = ask(solve(fixed, _matrix(direction)))
         y = ask(solve(fixed, _matrix(varied)))
         return -k.sum(x.T * y)
-    if isinstance(source, Kronecker) and isinstance(fixed, Kronecker):
+    held = _held_factors(fixed) if isinstance(source, Kronecker) else None
+    if held is not None:
         return sum(
             (int(source.shape[0]) // int(a.shape[0])) * _jacobi(h, a, v, e)
             for h, a, v, e in zip(
-                fixed.factors, source.factors, direction.factors, varied.factors, strict=True
+                held, source.factors, direction.factors, varied.factors, strict=True
             )
         )
     if isinstance(source, Sum):
-        return _woodbury(source, direction, varied)
+        return _woodbury(source, direction, varied, fixed)
     raise Unsupported("second derivatives of a plan require a structured Jacobi variation")
 
 
@@ -261,6 +336,8 @@ def determinant(query, original, direction, bar):
 
 def _terms(source, first, other=None):
     """Multilinear action with one or two distinct factor positions varied."""
+    source, first = _coefficient(source), _coefficient(first)
+    other = None if other is None else _coefficient(other)
     leaves = (Dense, Diagonal, Banded)
     if isinstance(source, leaves):
         if other is None:
@@ -326,3 +403,52 @@ def action(query, original, direction, value, bar):
         )
 
     return Pullback({"vector": dl}, scalar)
+
+
+def quadratic(query, original, direction, product, bar):
+    """Differentiate q = bᴴ A b at fixed solvers, with x = A b and z = Aᴴ b.
+
+    The first variation pairs b̄ = conj(q̄) x + q̄ z and Re(conj(q̄) bᴴ E b). For
+    A = K⁻¹ it is −Re(conj(q̄) zᴴ E x), with K x = b and Kᴴ z = b solved by the
+    held factors of K. Each held solve is reused along the direction.
+    """
+    a = direction.operator
+    inverse = isinstance(a, Inverse)
+    source = inverse_operand(original.operator) if inverse else original.operator
+    along = a.operand if inverse else a
+    da = tuple(_terms(source, along))
+    b, db = query.vector, direction.vector
+    weight = k.conj(bar)
+
+    def act(op, x):
+        return ask(apply(op, x), per_column=True)
+
+    def pair(x, y):
+        return k.real(k.sum(weight * k.conj(x) * y))
+
+    def varied(e, x, dx):
+        # The variation of E x along the direction, for a multilinear E.
+        first = sum(act(op, dx) for op in _terms(source, e))
+        return sum((act(op, x) for op in _terms(source, e, along)), first)
+
+    x = product
+    if not inverse:
+        dx = act(query.operator, db) + sum(act(op, b) for op in da)
+        dz = act(query.operator.H, db) + sum(act(op.H, b) for op in da)
+
+        def scalar(e):
+            change = sum(act(op, b) for op in _terms(source, e))
+            return pair(db, change) + pair(b, varied(e, b, db))
+
+        return Pullback({"vector": weight * dx + bar * dz}, scalar)
+    fixed = query.operator.operand
+    held = fixed if hermitian in properties_of(fixed) else fixed.H
+    z = x if held is fixed else ask(solve(held, b), per_column=True)
+    dx = ask(solve(fixed, db - sum(act(op, x) for op in da)), per_column=True)
+    dz = ask(solve(held, db - sum(act(op.H, z) for op in da)), per_column=True)
+
+    def inverse_scalar(e):
+        e = e.operand
+        return -pair(dz, sum(act(op, x) for op in _terms(source, e))) - pair(z, varied(e, x, dx))
+
+    return Pullback({"vector": weight * dx + bar * dz}, inverse_scalar)
