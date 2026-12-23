@@ -15,6 +15,7 @@ from typing import Any
 
 import jax
 import jax.numpy as jnp
+import numpy as np
 from jax.core import ShapedArray
 from jax.extend.core import Primitive
 from jax.interpreters import ad, batching, mlir
@@ -54,8 +55,17 @@ def _transpose(cotangents, *arguments, residual_count, tangent, transpose, resul
 def _batch(arguments, axes, *, residual_count, tangent, transpose, results):
     size = next(x.shape[d] for x, d in zip(arguments, axes, strict=True) if d is not None)
     residual_axes, tangent_axes = tuple(axes[:residual_count]), tuple(axes[residual_count:])
-    batched_tangent = jax.vmap(tangent, in_axes=(residual_axes, tangent_axes), axis_size=size)
+    mapped_tangent = jax.vmap(tangent, in_axes=(residual_axes, tangent_axes), axis_size=size)
+
+    def batched_tangent(residuals, tangents):
+        # A fresh function: jax.vmap copies the attributes of the map it wraps,
+        # and the curvature of one lane is no curvature of the mapped map.
+        return mapped_tangent(residuals, tangents)
+
     batched_tangent.refusal = getattr(tangent, "refusal", None)
+    batched_tangent.estimated = getattr(tangent, "estimated", False)
+    # An outer derivative of the mapped map differentiates each lane.
+    batched_tangent.lanes = (tangent, results, residual_axes, tangent_axes, size)
     mapped_transpose = jax.vmap(transpose, in_axes=(residual_axes, 0), axis_size=size)
 
     def batched_transpose(residuals, cotangents):
@@ -87,21 +97,114 @@ def _batch(arguments, axes, *, residual_count, tangent, transpose, results):
 
 
 def _linear_jvp(primals, directions, *, residual_count, tangent, transpose, results):
-    """For a scalar tangent contract its mixed gradient with the inner direction."""
+    """Vary the residuals of a tangent map T(r) t as well as its tangents.
+
+    The change is T'(r)[dr] t + T(r) dt. The first term is a linear map of dr with
+    transpose ȳ ↦ H(ȳ) t, where H(ȳ) dr = (T'(r)[dr])ᵀ ȳ is the curvature a plan
+    supplies. It is symmetric, so reverse-over-forward needs one curvature sweep per
+    cotangent, for outputs of any shape.
+    """
     # Which outputs an outer transform of a tangent differentiates is unknown here. A
     # plan refuses by name only when its refusal holds for every output.
     refusal = getattr(tangent, "refusal", None)
     if refusal is not None and (error := refusal()) is not None:
         raise error
-    rule = getattr(tangent, "mixed", None)
-    if rule is None or len(results) != 1 or results[0].shape or results[0].dtype.kind != "f":
-        raise Unsupported("second derivatives of a plan require a scalar mixed variation")
+    if getattr(tangent, "estimated", False):
+        # Its exact outputs keep second derivatives through forward over reverse.
+        raise Unsupported(
+            "second derivatives of a plan with an estimated output require a scalar mixed "
+            "variation. Use jax.jvp over jax.grad for its exact outputs"
+        )
+    changes = tuple(None if isinstance(d, ad.Zero) else d for d in directions)
+    return _vary_lanes(primals, changes, residual_count, tangent, results)
+
+
+def _vary_lanes(primals, changes, residual_count, tangent, results):
+    """The JVP of a tangent map, mapped over each of its nested lanes."""
+    if (lanes := getattr(tangent, "lanes", None)) is not None:
+        return _mapped_jvp(primals, changes, residual_count, *lanes)
+    return _vary(primals, changes, residual_count, tangent, results)
+
+
+def _vary(primals, changes, residual_count, tangent, results):
+    """The JVP of one unmapped tangent map. None marks a zero change."""
+    curvature = getattr(tangent, "curvature", None)
+    if curvature is None:
+        raise Unsupported("second derivatives of a plan require a mixed variation")
     residuals, inner = primals[:residual_count], primals[residual_count:]
-    changes = tuple(map(ad.instantiate_zeros, directions))
     outer, cross = changes[:residual_count], changes[residual_count:]
-    weights = rule(residuals, outer, (jnp.ones((), results[0].dtype),))
-    mixed = sum(jnp.real(jnp.sum(w * v)) for w, v in zip(weights, inner, strict=True))
-    return tangent(residuals, inner), (mixed + tangent(residuals, cross)[0],)
+    moving = tuple(outer[p] for p in tangent.positions)
+    value = tangent(residuals, inner)
+    if all(d is None for d in cross):
+        change = tuple(jnp.zeros(a.shape, a.dtype) for a in results)
+    else:
+        zero = tuple(jnp.zeros_like(t) if d is None else d for d, t in zip(cross, inner))
+        change = tangent(residuals, zero)
+    if all(d is None for d in moving):
+        return value, change
+
+    def forward(fixed, dr):
+        # Only a forward outer transform evaluates this map: one curvature
+        # sweep per output entry pairs each basis cotangent with t.
+        residuals, inner = fixed[:residual_count], fixed[residual_count:]
+        return tuple(
+            _entries(
+                lambda seed, i=i: _seeded(curvature, (residuals, dr, inner), i, seed, len(results)),
+                aval,
+            )
+            for i, aval in enumerate(results)
+        )
+
+    def backward(fixed, seeds):
+        if all(seed is None for seed in seeds):
+            return (None,) * len(moving)
+        residuals, inner = fixed[:residual_count], fixed[residual_count:]
+        return curvature(residuals, inner, seeds)
+
+    points = tuple(residuals[p] for p in tangent.positions)
+    mixed = linear(
+        (*residuals, *inner),
+        tuple(jnp.zeros_like(x) if d is None else d for d, x in zip(moving, points, strict=True)),
+        tangent=forward,
+        transpose=backward,
+        results=results,
+    )
+    return value, tuple(a + b for a, b in zip(mixed, change, strict=True))
+
+
+def _seeded(curvature, point, index, seed, count):
+    residuals, direction, inner = point
+    seeds = tuple(seed if i == index else None for i in range(count))
+    bars = curvature(residuals, direction, seeds)
+    return sum(jnp.real(jnp.sum(w * v)) for w, v in zip(bars, inner, strict=True) if w is not None)
+
+
+def _entries(pairing, aval):
+    """The entries y of an output from Re⟨ȳ, y⟩ at unit real and imaginary ȳ."""
+    size = int(np.prod(aval.shape))
+    if not size:
+        return jnp.zeros(aval.shape, aval.dtype)
+    basis = jnp.eye(size, dtype=aval.dtype)
+    entries = jax.vmap(lambda e: pairing(e.reshape(aval.shape)))(basis)
+    if jnp.issubdtype(aval.dtype, jnp.complexfloating):
+        entries = entries - 1j * jax.vmap(lambda e: pairing(1j * e.reshape(aval.shape)))(basis)
+    return entries.reshape(aval.shape).astype(aval.dtype)
+
+
+def _mapped_jvp(primals, changes, residual_count, tangent, results, *mapping):
+    """Differentiate each lane of a mapped tangent map, so each keeps its curvature."""
+    residual_axes, tangent_axes, size = mapping
+    axes = (*residual_axes, *tangent_axes)
+    present = tuple(i for i, d in enumerate(changes) if d is not None)
+
+    def lane(values, active):
+        found = dict(zip(present, active, strict=True))
+        lane_changes = tuple(found.get(i) for i in range(len(values)))
+        return _vary_lanes(values, lane_changes, residual_count, tangent, results)
+
+    in_axes = (axes, tuple(axes[i] for i in present))
+    active = tuple(changes[i] for i in present)
+    return jax.vmap(lane, in_axes=in_axes, out_axes=0, axis_size=size)(primals, active)
 
 
 def _second_derivative(*args, **options):

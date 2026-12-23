@@ -1,5 +1,9 @@
 """Mixed variations of actions and Jacobi contractions over held solves."""
 
+from typing import Any, NamedTuple
+
+import numpy as np
+
 from .. import kernels as k
 from ..errors import Unsupported
 from ..fields import literal_one
@@ -8,14 +12,17 @@ from ..operators import (
     Banded,
     Dense,
     Diagonal,
+    Factored,
     Inverse,
     Kronecker,
+    Operator,
     Product,
     Sum,
     dense,
     inverse_operand,
+    same,
 )
-from ..properties import positive_definite
+from ..properties import hermitian, positive_definite
 from ..queries import apply, solve
 from ..rules.core import Pullback, properties_of
 from .update_parts import adjoint_update_bases, lowrank_core
@@ -25,7 +32,19 @@ def _matrix(a):
     return a.in_orientation(a.matrix)
 
 
+def _coefficient(a):
+    """The operator a retained factorization stands for.
+
+    Its variation is that of the operator it holds. A factorization supplies
+    solves at the current values, never a variation of its own.
+    """
+    while isinstance(a, Factored):
+        a = a.operator
+    return a
+
+
 def _update(a):
+    a = _coefficient(a)
     if isinstance(a, Sum) and len(a.terms) == 2 and all(map(literal_one, a.weights)):
         for i, base in enumerate(a.terms):
             update = a.terms[1 - i]
@@ -140,11 +159,21 @@ def _deleted_action(d, u, high):
     return _horizontal(first[:, None], second[:, None]), _abs2(x) / a + _abs2(residual) / norm
 
 
-def _gram_trace(source, d, u, e, f, g):
+def _capacitance(source, retained=None):
+    """C = I + V D⁻¹ U of a diagonal plus thin update, with any factor `retained` for it."""
+    index = 0 if isinstance(source.terms[0], Diagonal) else 1
+    base = source.terms[index]
+    left, right = source.terms[1 - index].factors
+    core = lowrank_core(base, left, right, source.weights[1 - index], source.dtype)
+    return _held(retained, core)
+
+
+def _gram_trace(source, d, u, e, f, g, retained=None):
     """Share the positive capacitance factor for rank-one and rank-two Grams.
 
     For a row of high leverage compute the diagonal and thin action from
-    the row-deleted capacitance Cᵢ. Higher orders use the bordered solve.
+    the row-deleted capacitance Cᵢ. Higher orders contract the retained factor
+    or solve the bordered system.
     """
     index = 0 if isinstance(source.terms[0], Diagonal) else 1
     base = source.terms[index]
@@ -152,8 +181,8 @@ def _gram_trace(source, d, u, e, f, g):
     if positive_definite not in properties_of(base) or not adjoint_update_bases(left, right):
         return None
     rank = u.shape[1]
-    core = lowrank_core(base, left, right, source.weights[1 - index], source.dtype)
-    inverse = ask(solve(core, k.eye(n=rank, dtype=source.dtype)))
+    # A factor handle retained the capacitance factor of its own solves.
+    inverse = ask(solve(_capacitance(source, retained), k.eye(n=rank, dtype=source.dtype)))
     w = (u @ inverse) / d[:, None]
     leverage = k.real(k.sum(w * k.conj(u), axis=1))
     # At high leverage use the Schur complement dᵢ + uᵢ Cᵢ⁻¹ uᵢᴴ.
@@ -168,6 +197,7 @@ def _gram_trace(source, d, u, e, f, g):
 
 def woodbury_trace(source, varied):
     """Contract the fixed inverse with the varied diagonal and thin product."""
+    retained, source = source, _coefficient(source)
     fixed = _update(source)
     moving = _update(varied)
     if fixed is None or moving is None:
@@ -177,9 +207,81 @@ def woodbury_trace(source, varied):
     if not int(u.shape[1]) or not int(d.shape[0]):
         return k.sum(e / d)
     if int(u.shape[1]) <= 2:
-        shared = _gram_trace(source, d, u, e, f, g)
+        shared = _gram_trace(source, d, u, e, f, g, retained)
         if shared is not None:
             return shared
+    if isinstance(core := _capacitance(source, retained), Factored):
+        half, d, u, v = _congruent(d, u, v)
+
+        def contract(inverse):
+            diagonal, _, _, x, y, _ = _unscaled(inverse, u, half)
+            return k.sum(diagonal * e) + k.sum(y.T * f) + k.sum(x * g.T)
+
+        return _retained(core, d, u, v, contract, 1)
+    return _bordered_trace(d, u, v, moving)
+
+
+def _congruent(d, u, v):
+    """k, D₀, U₀ and V₀ of D + U V = S (D₀ + U₀ V₀) S for S = diag(2ᵏ).
+
+    kᵢ = ⌊eᵢ / 2⌋ for 2^(eᵢ−1) ≤ |dᵢ| < 2^eᵢ, so ½ ≤ |D₀| < 2, and kᵢ = 0 where dᵢ is zero
+    or not finite. D₀ = S⁻¹ D S⁻¹, U₀ = S⁻¹ U and V₀ = V S⁻¹ are exact powers of two away,
+    and C = I + V₀ D₀⁻¹ U₀ is C = I + V D⁻¹ U itself, so A⁻¹ = S⁻¹ M S⁻¹ for
+    M = (D₀ + U₀ V₀)⁻¹. k follows the primal D alone.
+    """
+    size = k.abs(d)
+    _, e = k.frexp(size)
+    # The exponent of √|dᵢ| is ⌈eᵢ / 2⌉ unless the square root rounds up to a power of two.
+    _, root = k.frexp(k.sqrt(size))
+    half = e - root
+    rest = e - half - half
+    half = k.where(rest > 1, half + 1, k.where(rest < 0, half - 1, half))
+    half = k.where((size > 0) & k.isfinite(size), half, 0)
+    return half, _twice(d, half), k.ldexp(u, -half[:, None]), k.ldexp(v, -half[None, :])
+
+
+def _twice(x, half):
+    """x S⁻², in two steps of 2⁻ᵏ, where one step of 2⁻²ᵏ could leave the range of k."""
+    return k.ldexp(k.ldexp(x, -half), -half)
+
+
+class _Inverse(NamedTuple):
+    """M = (D₀ + U₀ V₀)⁻¹ = diag(p) + s t, with s t = left · middle · right, where `middle`
+    is None for s t = left · right, and its actions M U₀ and V₀ M."""
+
+    p: Any
+    s: Any
+    t: Any
+    left: Any
+    middle: Any
+    right: Any
+    mu: Any
+    vm: Any
+
+
+def _unscaled(inverse, u, half):
+    """A⁻¹ = S⁻¹ M S⁻¹ in the units of A, from M of `_congruent`.
+
+    Return its diagonal, its thin factors S⁻¹ left and right S⁻¹ around `middle`,
+    A⁻¹ U = S⁻¹ (M U₀), V A⁻¹ = (V₀ M) S⁻¹ and V A⁻¹ U = V₀ M U₀. The products with U₀
+    and V₀ form in the units of M. The variations of A then contract in their own
+    units: scaling them by S⁻¹ first could leave the range in a product such as 2⁻ᵏ dV.
+    """
+    diagonal = _twice(inverse.p + k.sum(inverse.s * inverse.t.T, axis=1), half)
+    left = k.ldexp(inverse.left, -half[:, None])
+    right = k.ldexp(inverse.right, -half[None, :])
+    x = k.ldexp(inverse.mu, -half[:, None])
+    y = k.ldexp(inverse.vm, -half[None, :])
+    return diagonal, left, right, x, y, inverse.vm @ u
+
+
+def _paired(a, b):
+    """tr(a b) without forming a b."""
+    return k.sum(a * b.T)
+
+
+def _bordered_trace(d, u, v, moving):
+    e, f, g = moving
     select, h, hu, inverse = _bordered_inverse(d, u, v)
     cut = select.shape[1]
     # Write B⁻¹ in blocks P,Q,R,S. Since H E = 0, the only diagonal
@@ -194,16 +296,158 @@ def woodbury_trace(source, varied):
     return k.sum(diagonal * e) + k.sum(z * f) + k.sum(w * g.T)
 
 
-def _woodbury(source, direction, varied):
-    """Differentiate the bordered solve at fixed pivot indices."""
+def _retained(core, d, u, v, contract, order):
+    """Contract A⁻¹ = H − H U C⁻¹ V H, H = D⁻¹, held as a diagonal plus thin term.
+
+    The retained factor of C = I + V H U supplies C⁻¹, and products of such terms
+    cost O(n r²) with no other factorization. Row i keeps hᵢ (1 − ℓᵢ) of its
+    diagonal entry, ℓᵢ = hᵢ uᵢ C⁻¹ vᵢ. Rounding in ℓᵢ costs that entry about
+
+        δᵢ = ε (1 + hᵢ |uᵢ| |C⁻¹| |vᵢ|) / |1 − ℓᵢ|
+
+    relatively, ε / cancelᵢ for cancelᵢ = |1 − ℓᵢ| / (1 + |ℓᵢ|) when the entries
+    of C⁻¹ do not cancel among themselves, more when they do. A first variation
+    loses δᵢ and a second δᵢ / cancelᵢ. The contraction is NaN unless every row
+    keeps them within ε^¼ and ε^⅕ respectively.
+
+    A rank-one update borders its row of least cancellation in closed form, which
+    loses nothing there. Its other rows are checked as above.
+
+    D, U and V arrive as D₀, U₀ and V₀ of `_congruent`, whose C is that of the factor.
+    `contract` receives M = (D₀ + U₀ V₀)⁻¹ as an `_Inverse`.
+    """
+    c = ask(solve(core, k.eye(n=u.shape[1], dtype=core.dtype)))
+    h = 1 / d
+    hu = h[:, None] * u
+    ell = k.sum((hu @ c) * v.T, axis=1)
+    gap = k.abs(1 - ell)
+    cancel = gap / (1 + k.abs(ell))
+    eps = float(np.finfo(gap.dtype).eps)
+    loss = eps * (1 + k.sum((k.abs(hu) @ k.abs(c)) * k.abs(v).T, axis=1)) / gap
+    if order == 2:
+        loss = loss / cancel
+    # A failed factor gives NaN leverages, which keep no row.
+    kept = k.isfinite(ell) & (loss <= eps ** (0.25 if order == 1 else 0.2))
+    # A contraction is linear in what it contracts. A factor scaled by NaN keeps
+    # NaN in its derivatives, where a selected NaN would leave zeros.
+    if int(u.shape[1]) == 1:
+        bordered = _least(cancel)
+        resolved = k.all(kept | (bordered & k.isfinite(ell)))
+        return contract(_bordered_rank_one(d, u, v, bordered)) * _failed_unless(resolved)
+    s, t = -hu @ c, v * h
+    inverse = _Inverse(h, s, t, s, None, t, hu + s @ (t @ u), t + (v @ s) @ t)
+    return contract(inverse) * _failed_unless(k.all(kept))
+
+
+def _failed_unless(holds):
+    return k.where(holds, 1.0, float("nan"))
+
+
+def _least(score):
+    """The last row of least score."""
+    indices = k.arange(score, n=score.shape[0])
+    least = -k.max(-score)
+    return k.eq(indices, k.max(k.where(k.eq(score, least), indices, -1)))
+
+
+def _bordered_rank_one(d, u, v, bordered):
+    """A⁻¹ = H + [e, −H u] B⁻¹ [eᵀ; v H] in closed form, bordering one row.
+
+    B = [[dₛ, uₛ], [−vₛ, ρ]] has entries of the scales dₛ, √dₛ and one. Balancing
+    it as diag(2ᵖ, 1) B̃ diag(2ᵖ, 1), with 2ᵖ⁻¹ ≤ max(√|dₛ|, √|uₛ| √|vₛ|) < 2ᵖ, keeps
+    every entry of B̃ and every product of two within range, at any scale of the row.
+    A power of two scales exactly, so dₛ ρ and uₛ vₛ cancel in det B̃ as they would
+    unscaled.
+    """
+    select = k.astype(bordered, dtype=d.dtype)[:, None]
+    h = k.where(bordered, 0, 1 / k.where(bordered, 1, d))
+    pivot = k.sum(d[:, None] * select, axis=0)
+    left = k.sum(select * u, axis=0)
+    right = k.sum(v.T * select, axis=0)
+    rest = 1 + k.sum((v * h) @ u, axis=0)
+    alpha = k.maximum(k.sqrt(k.abs(pivot)), k.sqrt(k.abs(left)) * k.sqrt(k.abs(right)))
+    _, power = k.frexp(alpha)
+
+    def balanced(x, times):
+        # B⁻¹ = diag(2⁻ᵖ, 1) B̃⁻¹ diag(2⁻ᵖ, 1). Scale by 2⁻ᵖ twice, never forming 2²ᵖ det B̃.
+        for _ in range(times):
+            x = k.ldexp(x, -power)
+        return x
+
+    pivot, left, right = balanced(pivot, 2), balanced(left, 1), balanced(right, 1)
+    determinant = pivot * rest + left * right
+    corner = balanced(rest / determinant, 2)
+    side, below = balanced(-left / determinant, 1), balanced(right / determinant, 1)
+    top = _horizontal(corner[:, None], side[:, None])
+    bottom = _horizontal(below[:, None], (pivot / determinant)[:, None])
+    middle = k.concatenate((top, bottom))
+    hu, vh = h[:, None] * u, v * h
+    left, right = _horizontal(select, -hu), k.concatenate((select.T, vh))
+    # M U₀ = H U₀ S − E Q and V₀ M = R Eᵀ + S V₀ H for B⁻¹ = [[P, Q], [R, S]], read from
+    # B⁻¹ itself rather than through left · B⁻¹ · right, where an entry such as Q (V₀ H)ᵢ
+    # could underflow.
+    last = pivot / determinant
+    mu = hu * last - select * side
+    vm = below[:, None] * select.T + last[:, None] * vh
+    return _Inverse(h, left, middle @ right, left, middle, right, mu, vm)
+
+
+def _woodbury(source, direction, varied, retained=None):
+    """Differentiate the bordered solve at fixed pivot indices.
+
+    A factor handle that retained its capacitance factor reuses it instead.
+    """
     fixed = _update(source)
     if fixed is None:
         raise Unsupported("second derivatives require a diagonal plus a thin two-factor update")
     d, u, v = fixed
-    dd, du, dv = _update(direction)
-    e, f, g = _update(varied)
+    change = _update(direction)
+    moving = _update(varied)
     if not int(u.shape[1]) or not int(d.shape[0]):
-        return -k.sum((dd / d) * (e / d))
+        return -k.sum((change[0] / d) * (moving[0] / d))
+    if not isinstance(core := _capacitance(source, retained), Factored):
+        return _bordered_woodbury(d, u, v, change, moving)
+    half, d, u, v = _congruent(d, u, v)
+    e, f, g = moving
+    dd, du, dv = change
+
+    def contract(inverse):
+        # −tr(N dA N E) + tr(N (f dV + dU g)) for N = A⁻¹, dA = diag(dd) + dU V + U dV
+        # and E = diag(e) + f V + U g, which moves with U and V along the direction.
+        _, left, right, x, y, w = _unscaled(inverse, u, half)
+        p, s, t, _, middle, *_ = inverse
+        # N = diag(S⁻² p) + (S⁻¹ left) middle (right S⁻¹), the same split as M.
+        base = _twice(p, half)
+
+        def inner(b):
+            # middle (right b), so that the middle factor meets only thin products.
+            return right @ b if middle is None else middle @ (right @ b)
+
+        def form(a, b):
+            # a N b for thin a and b in the units of A.
+            return (a * base) @ b + (a @ left) @ inner(b)
+
+        def traced(a, b):
+            return k.sum((a * base) * b.T) + _paired(a @ left, inner(b))
+
+        # The diagonal pair Σᵢⱼ ddⱼ eᵢ Nᵢⱼ Nⱼᵢ forms in the units of M, where S cancels.
+        # tr((P + s T)(Q + s R)) for P = diag(p dd), Q = diag(p e), T = t dd and R = t e.
+        de, ee = _twice(dd, half), _twice(e, half)
+        near, far = p * de, p * ee
+        pair = k.sum(near * far) + k.sum(near[:, None] * s * (t * ee).T)
+        pair = pair + k.sum(s * ((t * de) * far + ((t * de) @ s) @ (t * ee)).T)
+        crossed = traced(y * dd, f) + traced(g, dd[:, None] * x)
+        crossed = crossed + traced(y * e, du) + traced(dv, e[:, None] * x)
+        thin = _paired(y @ du, y @ f) + _paired(form(g, du), w) + _paired(w, form(dv, f))
+        thin = thin + _paired(dv @ x, g @ x)
+        return traced(dv, f) + traced(g, du) - pair - crossed - thin
+
+    return _retained(core, d, u, v, contract, 2)
+
+
+def _bordered_woodbury(d, u, v, change, moving):
+    dd, du, dv = change
+    e, f, g = moving
     select, h, hu, inverse = _bordered_inverse(d, u, v)
     dh = -(dd * h) * h
     dhu = dh[:, None] * u + h[:, None] * du
@@ -231,22 +475,41 @@ def _woodbury(source, direction, varied):
     return k.sum(change * e) + k.sum(dz.T * f) + k.sum(dw * g.T)
 
 
+def _held(fixed, operator):
+    """`operator` with the factorization that `fixed` retained for it, if any."""
+    if isinstance(fixed, Factored):
+        for source, form in fixed.cached_factorizations:
+            if isinstance(source, Operator) and same(source, operator):
+                return Factored(operator, form, fixed.status)
+    return operator
+
+
+def _held_factors(fixed):
+    """Each Kronecker factor of `fixed`, with a retained factorization where it has one."""
+    operator = _coefficient(fixed)
+    if not isinstance(operator, Kronecker):
+        return None
+    return tuple(_held(fixed, a) for a in operator.factors)
+
+
 def _jacobi(fixed, source, direction, varied):
+    source, direction, varied = map(_coefficient, (source, direction, varied))
     if isinstance(source, Diagonal):
         return -k.sum((direction.values / source.values) * (varied.values / source.values))
     if isinstance(source, Dense):
         x = ask(solve(fixed, _matrix(direction)))
         y = ask(solve(fixed, _matrix(varied)))
         return -k.sum(x.T * y)
-    if isinstance(source, Kronecker) and isinstance(fixed, Kronecker):
+    held = _held_factors(fixed) if isinstance(source, Kronecker) else None
+    if held is not None:
         return sum(
             (int(source.shape[0]) // int(a.shape[0])) * _jacobi(h, a, v, e)
             for h, a, v, e in zip(
-                fixed.factors, source.factors, direction.factors, varied.factors, strict=True
+                held, source.factors, direction.factors, varied.factors, strict=True
             )
         )
     if isinstance(source, Sum):
-        return _woodbury(source, direction, varied)
+        return _woodbury(source, direction, varied, fixed)
     raise Unsupported("second derivatives of a plan require a structured Jacobi variation")
 
 
@@ -261,6 +524,8 @@ def determinant(query, original, direction, bar):
 
 def _terms(source, first, other=None):
     """Multilinear action with one or two distinct factor positions varied."""
+    source, first = _coefficient(source), _coefficient(first)
+    other = None if other is None else _coefficient(other)
     leaves = (Dense, Diagonal, Banded)
     if isinstance(source, leaves):
         if other is None:
@@ -326,3 +591,52 @@ def action(query, original, direction, value, bar):
         )
 
     return Pullback({"vector": dl}, scalar)
+
+
+def quadratic(query, original, direction, product, bar):
+    """Differentiate q = bᴴ A b at fixed solvers, with x = A b and z = Aᴴ b.
+
+    The first variation pairs b̄ = conj(q̄) x + q̄ z and Re(conj(q̄) bᴴ E b). For
+    A = K⁻¹ it is −Re(conj(q̄) zᴴ E x), with K x = b and Kᴴ z = b solved by the
+    held factors of K. Each held solve is reused along the direction.
+    """
+    a = direction.operator
+    inverse = isinstance(a, Inverse)
+    source = inverse_operand(original.operator) if inverse else original.operator
+    along = a.operand if inverse else a
+    da = tuple(_terms(source, along))
+    b, db = query.vector, direction.vector
+    weight = k.conj(bar)
+
+    def act(op, x):
+        return ask(apply(op, x), per_column=True)
+
+    def pair(x, y):
+        return k.real(k.sum(weight * k.conj(x) * y))
+
+    def varied(e, x, dx):
+        # The variation of E x along the direction, for a multilinear E.
+        first = sum(act(op, dx) for op in _terms(source, e))
+        return sum((act(op, x) for op in _terms(source, e, along)), first)
+
+    x = product
+    if not inverse:
+        dx = act(query.operator, db) + sum(act(op, b) for op in da)
+        dz = act(query.operator.H, db) + sum(act(op.H, b) for op in da)
+
+        def scalar(e):
+            change = sum(act(op, b) for op in _terms(source, e))
+            return pair(db, change) + pair(b, varied(e, b, db))
+
+        return Pullback({"vector": weight * dx + bar * dz}, scalar)
+    fixed = query.operator.operand
+    held = fixed if hermitian in properties_of(fixed) else fixed.H
+    z = x if held is fixed else ask(solve(held, b), per_column=True)
+    dx = ask(solve(fixed, db - sum(act(op, x) for op in da)), per_column=True)
+    dz = ask(solve(held, db - sum(act(op.H, z) for op in da)), per_column=True)
+
+    def inverse_scalar(e):
+        e = e.operand
+        return -pair(dz, sum(act(op, x) for op in _terms(source, e))) - pair(z, varied(e, x, dx))
+
+    return Pullback({"vector": weight * dx + bar * dz}, inverse_scalar)

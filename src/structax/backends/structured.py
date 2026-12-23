@@ -32,17 +32,21 @@ class Recurrences:
         initial = variance / scale
 
         def extend(state, order):
-            p, v = state
+            p, v, history = state
             reverse = self._clip_indices(order - indices, n)
             gamma = -xp.sum(xp.where(indices < order, column[reverse] * p, 0)) / v
             correction = xp.where(
                 (indices > 0) & (indices <= order), gamma * xp.conj(p[reverse]), 0
             )
             v = v * (1 - xp.abs(gamma) ** 2)
-            return (p + correction, v), v
+            return (p + correction, v, xp.where(indices == order, v, history)), v
 
-        (prediction, _), rest = self.scan(extend, (prediction, initial), indices[1:])
-        return xp.conj(xp.flip(prediction, axis=0)), xp.concat((variance[None], rest * scale))
+        # The variances stay in the carry. JAX 0.10 transposes the stacked outputs of a
+        # scan wrongly when they get a symbolic zero cotangent, as stored factors do.
+        history = self._zeros((n,), initial)
+        (prediction, _, history), _ = self.scan(extend, (prediction, initial, history), indices[1:])
+        variances = xp.where(indices == 0, variance, history * scale)
+        return xp.conj(xp.flip(prediction, axis=0)), variances
 
     def _indices(self, n, like):
         return self.xp.arange(n, dtype=self.xp.int32, device=getattr(like, "device", None))
