@@ -12,7 +12,13 @@ from typing import Any
 import numpy as np
 
 from .. import kernels
-from ..backends import arithmetic_dtype, array_dtype, backend_of, canonical_dtype
+from ..backends import (
+    arithmetic_dtype,
+    array_dtype,
+    backend_of,
+    canonical_dtype,
+    require_explicit_action,
+)
 from ..backends.accuracy import spectral_gap
 from ..fields import ShapeOnlyArray, is_subnormal, literal_zero, map_leaves
 from ..kernels.callbacks import ActionCallback, OperatorFactory
@@ -330,15 +336,22 @@ def linear(
         adjoint: The action ``y ↦ Aᴴ y``, called as ``adjoint(y, *inputs)``.
         inputs: Arrays the action depends on. Passing them here, rather than closing
             over them, lets derivatives and transformations reach them.
+
+    Raises:
+        ValueError: If an action closes over a PyTorch tensor whose gradient is recorded.
+            A gradient cannot reach it. Pass it in ``inputs`` or freeze it with
+            `stx.stop_gradient`.
     """
     if len(shape) != 2:
         raise ValueError("linear requires a pair of nonnegative dimensions")
     size = tuple(static_size(n, "linear dimension") for n in shape)
     if not callable(function) or adjoint is not None and not callable(adjoint):
         raise TypeError("linear requires callable actions")
-    return assume(
-        Linear(tuple(inputs), function, size, arithmetic_dtype(dtype), adjoint), *properties
-    )
+    dtype, inputs = arithmetic_dtype(dtype), tuple(inputs)
+    require_explicit_action(function, size[1], dtype, inputs)
+    if adjoint is not None:
+        require_explicit_action(adjoint, size[0], dtype, inputs)
+    return assume(Linear(inputs, function, size, dtype, adjoint), *properties)
 
 
 def _product_on_support(factors):

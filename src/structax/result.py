@@ -40,6 +40,7 @@ from array_api_compat import numpy as np_api
 from .errors import NumericalError
 from .fields import (
     PyTreeNode,
+    ShapeOnlyArray,
     copy_structure,
     dataclass_fields,
     is_structure,
@@ -281,7 +282,7 @@ class Diagnostics(PyTreeNode):
     origin: str | None = static(default=None)
 
     def __post_init__(self):
-        if _runtime.tree is None and _prepare is not None:
+        if _prepare is not None:
             _prepare()
 
     def _parts(self):
@@ -362,7 +363,7 @@ class Result(PyTreeNode, Generic[T]):
     status_axes: tuple[Literal["batch", "column"], ...] = static(kw_only=True, default=None)
 
     def __post_init__(self):
-        if _runtime.tree is None and _prepare is not None:
+        if _prepare is not None:
             _prepare()
         # Mapped transforms prepend axes and retain the original static roles.
         shape = tuple(getattr(self.status, "shape", ()))
@@ -780,6 +781,140 @@ def _recover(candidate, fallback):
         return result
 
     return select(candidate, fallback)
+
+
+def stop_gradient(tree: T, /) -> T:
+    """The same tree, held constant by every derivative.
+
+    Each floating-point or complex array passes through the framework's own barrier,
+    `jax.lax.stop_gradient` or `torch.Tensor.detach`, which blocks forward and reverse
+    mode at every nesting level. Types, promises, statuses, NaNs and sharing are kept,
+    and integers, random keys, `None` and Python literals are returned as they are.
+    Nothing is copied, evaluated or refactored. A new array may share its storage
+    with the original. NumPy has no derivatives, so its trees are returned unchanged.
+
+    Only the returned tree is constant. In ``solve(stop_gradient(diag(d)), d)`` the
+    right-hand side still carries the gradient of ``d``.
+
+    Args:
+        tree (PyTree): An array, an operator, a factor handle, a `Result`, a
+            distribution, or a tuple, list, dict or registered PyTree of these.
+
+    Raises:
+        TypeError: For a query or a batch that has not been computed, a shape-only slice
+            inside `stx.batch`, a leaf that is neither an array nor a literal, or a
+            tree that mixes JAX and PyTorch arrays.
+
+    Examples:
+        >>> import jax
+        >>> import jax.numpy as jnp
+        >>> def total(d):
+        ...     return stx.compute(stx.solve(stx.stop_gradient(stx.diag(d)), d)).sum()
+        >>> print(jax.grad(total)(jnp.array([2.0, 4.0])))
+        [0.5  0.25]
+    """
+    if _prepare is not None:
+        _prepare()
+    return _runtime.run_handle(_stop_gradient, (tree,), shared_only=True)
+
+
+_PENDING = {
+    "query": "stop_gradient cannot hold a pending query constant. Stop its inputs, as in "
+    "solve(stop_gradient(K), b), or stop the computed answer",
+    "batch": "stop_gradient cannot hold a pending batch constant. Stop its arrays before "
+    "stx.batch, or stop the computed answers",
+}
+
+
+def _stop_gradient(tree):
+    # One barrier for each source array keeps aliases together. A live use of the
+    # same array elsewhere is never consulted, so it stays distinct.
+    stopped: dict[int, Any] = {}
+    families: dict[str, Any] = {}
+
+    def visit(node, owned=False):
+        if owned and is_structure(node):
+            return node
+        key = id(node)
+        if key not in stopped:
+            stopped[key] = (node, transform(node, owned))
+        return stopped[key][1]
+
+    def array(node):
+        backend = _runtime.native_backend_of(node)
+        families[backend.name] = backend
+        if len(families) > 1:
+            raise TypeError("stop_gradient cannot mix JAX and PyTorch arrays in one tree")
+        if _runtime.canonical_dtype(node) == "key":
+            return node
+        xp = _runtime.array_namespace(node)
+        if xp.isdtype(node.dtype, ("real floating", "complex floating")):
+            return backend.stop_gradient(node)
+        return node
+
+    def record(node):
+        # Our own records can hold functions as literals. A result's value is the caller's.
+        owned = not isinstance(node, Result)
+        values, changed = {}, False
+        # Dynamo reads the fields of an instance, but not those of a class.
+        for item in fields(node):
+            old = new = getattr(node, item.name)
+            if not item.metadata.get("static"):
+                new = visit(old, owned)
+                changed = changed or new is not old
+            values[item.name] = new
+        if not changed:
+            return node
+        result = object.__new__(type(node))
+        for name, value in values.items():
+            object.__setattr__(result, name, value)
+        layout = node.tree_layout
+        if layout is not None:
+            # The slots and literals are the same, so the tree definition is too.
+            object.__setattr__(result, "_tree_layout", layout)
+        return result
+
+    def transform(node, owned):
+        if isinstance(node, PyTreeNode):
+            if pending := getattr(type(node), "_pending", None):
+                raise TypeError(_PENDING[pending])
+            return record(node)
+        if isinstance(node, (np.ndarray, np.generic)) and node.dtype != object:
+            return node
+        if node is None or isinstance(node, (bool, int, float, complex, str, bytes)):
+            return node
+        if isinstance(node, (enum.Enum, np.dtype)):
+            return node
+        if isinstance(node, ShapeOnlyArray):
+            raise TypeError(
+                "stop_gradient received a shape-only slice of stx.batch. Call it on the "
+                "arrays before stx.batch"
+            )
+        if _runtime.status_reference((node,)) is node:
+            return array(node)
+        if type(node) in (tuple, list, dict):
+            items = node.items() if type(node) is dict else enumerate(node)
+            if all(visit(child, owned) is child for _, child in items):
+                return node
+            return map_container(node, lambda _, child: visit(child, owned))
+        native = _runtime.flatten(node)
+        if native is not None:
+            leaves, definition = native
+            children = [visit(child, owned) for child in leaves]
+            if all(new is old for new, old in zip(children, leaves, strict=True)):
+                return node
+            return definition.unflatten(children)
+        if isinstance(node, (tuple, Mapping)):
+            # Without a native registry the tree can only hold constants.
+            for child in node.values() if isinstance(node, Mapping) else node:
+                visit(child, owned)
+            return node
+        raise TypeError(
+            f"stop_gradient cannot see the arrays inside a {type(node).__qualname__}. Pass "
+            "its arrays, or register it as a PyTree"
+        )
+
+    return visit(tree)
 
 
 def values(results, /, *, errors: Literal["nan", "raise", "warn"] | None = None):

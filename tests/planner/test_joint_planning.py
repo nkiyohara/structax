@@ -433,3 +433,123 @@ def test_argnums_bind_signature_positions_before_arrays_and_canonicalize_order()
         stx.compute(stx.diag(x) @ y, optimize="joint", argnums=0)
     with pytest.raises(ValueError, match="wrt.*argnums"):
         stx.compute(scale.build_queries, optimize="joint", argnums=0, wrt=(x,))
+
+
+def _stops(case):
+    """Every spelling that a builder can use to hold an array constant."""
+    if case.name == "jax":
+        return {
+            "structax": stx.stop_gradient,
+            "native": jax.lax.stop_gradient,
+            "jit": jax.jit(jax.lax.stop_gradient),
+            "nested-jit": jax.jit(lambda x: jax.jit(jax.lax.stop_gradient)(2 * x) / 2),
+        }
+    torch = pytest.importorskip("torch")
+    return {
+        "structax": stx.stop_gradient,
+        "native": torch.Tensor.detach,
+        "function": torch.detach,
+        "derived": lambda x: 2 * (x / 2).detach(),
+    }
+
+
+def _work(plan):
+    cost = plan.joint_cost
+    return cost.reverse and (int(cost.reverse.flops), int(cost.reverse.stored_entries))
+
+
+def test_an_explicit_stop_prices_only_the_right_hand_side(autodiff_backend):
+    case = autodiff_backend
+    d, b = case.array(np.arange(2.0, 6.0)), case.array(np.ones(4))
+
+    def build(stop):
+        return lambda d, b: stx.solve(stx.diag(stop(d)), b)
+
+    live = stx.compute(build(lambda d: d), optimize="joint").plan(d, b)
+    assert live.objective.selected == (0, 1) and _work(live) == (103, 65)
+    for name, stop in _stops(case).items():
+        run = stx.compute(build(stop), optimize="joint")
+        plan = run.plan(d, b)
+        assert plan.objective.selected == (1,) and not plan.objective.widened, name
+        assert _work(plan) == (61, 43), name
+        assert "slot 0 ← constant" in run.explain(d, b)
+        only = stx.compute(build(stop), optimize="joint", argnums=0).plan(d, b)
+        assert only.objective.selected == () and _work(only) is None, name
+    # An unrequested input still names its origin, and keeps its gradient.
+    unrequested = stx.compute(build(lambda d: d), optimize="joint", argnums=1)
+    assert _work(unrequested.plan(d, b)) == (61, 43)
+    assert "slot 0 ← d" in unrequested.explain(d, b)
+
+
+def test_an_operator_stopped_as_a_whole_is_constant(autodiff_backend):
+    case = autodiff_backend
+    d, b = case.array(np.arange(2.0, 6.0)), case.array(np.ones(4))
+
+    @stx.compute(optimize="joint")
+    def run(d, b):
+        return stx.solve(stx.stop_gradient(stx.diag(d)), b)
+
+    assert _work(run.plan(d, b)) == (61, 43)
+
+
+@pytest.mark.parametrize("compiled", [False, True])
+def test_a_tied_right_hand_side_stays_live_beside_its_stopped_matrix(autodiff_backend, compiled):
+    case = autodiff_backend
+    values = np.arange(2.0, 6.0)
+    d = case.array(values)
+
+    @stx.compute(optimize="joint", argnums=0)
+    def run(d):
+        return stx.solve(stx.stop_gradient(stx.diag(d)), d)
+
+    plan = run.plan(d)
+    assert plan.objective.selected == (1,) and _work(plan) == (61, 43)
+    assert "slot 0 ← constant" in plan.explain() and "slot 1 ← d" in plan.explain()
+    np.testing.assert_allclose(to_host_array(run(d)), np.ones(4))
+    if case.name == "jax":
+        call = jax.jit(run) if compiled else run
+        gradient = jax.grad(lambda d: call(d).sum())(d)
+        tangent = jax.jvp(call, (d,), (jnp.ones(4),))[1]
+        np.testing.assert_allclose(to_host_array(tangent), 1 / values, rtol=1e-12)
+    else:
+        torch = pytest.importorskip("torch")
+        call = torch.compile(run, fullgraph=True, backend="aot_eager") if compiled else run
+        d.requires_grad_()
+        (gradient,) = torch.autograd.grad(call(d).sum(), d)
+    np.testing.assert_allclose(to_host_array(gradient), 1 / values, rtol=1e-12)
+
+
+def test_a_stop_cuts_only_its_own_path(autodiff_backend):
+    case = autodiff_backend
+    d, b = case.array(np.arange(2.0, 6.0)), case.array(np.ones(4))
+    for stop in _stops(case).values():
+
+        def build(d, b, stop=stop):
+            return stx.solve(stx.diag(stop(d) + d), b * stop(d))
+
+        origins = stx.compute(build, optimize="joint").plan(d, b).objective.origins
+        assert [o.arguments for o in origins] == [{0}, {1}]
+        assert not any(o.dependencies.opaque for o in origins)
+
+
+@pytest.mark.torch
+def test_a_tensor_without_a_recorded_gradient_is_still_priced():
+    torch = pytest.importorskip("torch")
+    d, b = torch.arange(2.0, 6.0, dtype=torch.float64), torch.ones(4, dtype=torch.float64)
+    assert not d.requires_grad
+
+    def quiet(d, b):
+        with torch.no_grad():
+            scaled = 2 * d
+        return stx.solve(stx.diag(scaled), b)
+
+    def zero(d, b):
+        return stx.solve(stx.diag(0 * d + 1), b)
+
+    def overwritten(d, b):
+        held = d.detach()
+        return stx.solve(stx.diag(held.clone().mul_(d)), b)
+
+    for build in (quiet, zero, overwritten):
+        plan = stx.compute(build, optimize="joint").plan(d, b)
+        assert plan.objective.selected == (0, 1)

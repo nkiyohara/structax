@@ -18,11 +18,13 @@ from array_api_compat import is_jax_array
 from ..errors import Unsupported as Unsupported
 from ..fields import PyTreeNode, array_leaves
 from ..result import Diagnostics, Result, ResultRuntime, install_result_runtime
-from . import jax_registration
+from . import jax_registration, torch_registration
 from .base import Backend, CachedFactors, array_namespace, is_torch_array, working_dtype
+from .captures import captured_arrays
 
 _backends: dict[str, Backend] = {}
 _jax_ready = False
+_torch_trees = False
 prng_key: type | None = None
 _selected: ContextVar[str | None] = ContextVar("structax_backend", default=None)
 _roots: set[type] = set()
@@ -71,6 +73,23 @@ def _install_jax_trees() -> None:
         prng_key = dtypes.prng_key
 
 
+def _prepare_torch_trees() -> None:
+    """Make every Structax record a PyTorch container before its first tensor is read.
+
+    Structax cannot be the first to import PyTorch, so this runs when the backends
+    load after it, and otherwise when a tensor or a result first arrives. The kernel
+    table is still built on its first use.
+    """
+    global _torch_trees
+    # Dynamo cannot trace the registry. Its own entry points select the backend.
+    if _torch_trees or capturing_graph() or not torch_registration.imported():
+        return
+    with _registration:
+        if not _torch_trees:
+            _register(torch_registration)
+            _torch_trees = True
+
+
 def _ensure_jax() -> None:
     """Initialize the numerical backend only when selected or needed for dtype policy."""
     global _jax_ready
@@ -93,6 +112,7 @@ def prepare_results() -> None:
     """Ensure the tree policy is installed before traversing user-defined containers."""
     if prng_key is None and jax_registration.imported():
         _install_jax_trees()
+    _prepare_torch_trees()
 
 
 def register_kinds(*roots: type) -> None:
@@ -103,6 +123,8 @@ def register_kinds(*roots: type) -> None:
         _roots.update(roots)
         if prng_key is not None and "jax" not in _backends:
             _register(jax_registration)
+        if _torch_trees and "torch" not in _backends:
+            _register(torch_registration)
         for backend in _backends.values():
             _register(backend)
 
@@ -172,6 +194,7 @@ def canonical_dtype(dtype, *, key=False) -> np.dtype | str:
         # to trace `import_module`, and the backend must load before Dynamo's graph ends.
         from .torch import numpy_dtype
 
+        _prepare_torch_trees()
         dtype = numpy_dtype(dtype)
         return _key_dtype(value, dtype, "torch") if key else dtype
     # A Torch tensor never needs JAX's key policy. In particular, a first
@@ -527,6 +550,65 @@ install_result_runtime(
 )
 register_kinds(Result, Diagnostics, CachedFactors)
 jax_registration.when_imported(_install_jax_trees)
+_prepare_torch_trees()
+
+
+def _tracked_capture(function):
+    """A PyTorch tensor in the callback's reach whose derivative is being recorded.
+
+    JAX reports a captured tracer by itself. PyTorch would drop the derivative.
+    """
+    compiler = modules.get("torch.compiler")
+    if compiler is None or compiler.is_dynamo_compiling():
+        return None
+    for x in captured_arrays(function, reachable=True):
+        if is_torch_array(x) and native_backend_of(x).records_derivative(x):
+            return x
+    return None
+
+
+def _closed_over(name, remedy):
+    return ValueError(
+        f"{name} differentiates only through its explicit arrays, and this function closes "
+        f"over a trainable tensor. {remedy}, or hold it constant with stx.stop_gradient(...)"
+    )
+
+
+def explicit_output_spec(name, function, *arrays):
+    """`output_spec`, refusing a function whose result varies with a captured tensor.
+
+    A reachable tensor alone proves nothing: the function may detach it or not read
+    it. The one evaluation that finds the shape also settles this.
+    """
+    backend = backend_of(*arrays)
+    if not any(map(is_torch_array, arrays)) or _tracked_capture(function) is None:
+        return backend.output_spec(function, *arrays)
+    from .torch import evaluate_closed, result_spec
+
+    result, varies = evaluate_closed(function, *arrays)
+    if varies:
+        raise _closed_over(name, "Pass it through *params")
+    return result_spec(result)
+
+
+def require_explicit_action(function, size, dtype, inputs):
+    """Refuse a linear action that varies with a captured PyTorch tensor.
+
+    The action is evaluated on a zero vector only if it can reach such a tensor.
+    An action that cannot be evaluated is refused, since the derivative is in doubt.
+    """
+    captured = _tracked_capture(function)
+    if captured is None:
+        return
+    from .torch import evaluate_closed, zero_vector
+
+    error = _closed_over("linear", "Pass it through inputs=")
+    try:
+        _, varies = evaluate_closed(function, zero_vector(size, dtype, captured), *inputs)
+    except Exception as failure:
+        raise error from failure
+    if varies:
+        raise error
 
 
 def implicit_kernel(initial, args):

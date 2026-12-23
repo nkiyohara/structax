@@ -46,7 +46,7 @@ The catalog is a leaf of the import graph and has no implementation submodules.
 Starting in v0.6.0, Structax commits to keeping the following numerical API
 compatible through v1.0.
 
-- The 85 names in `structax.__all__`, the `__all__` lists of the 19 public
+- The 86 names in `structax.__all__`, the `__all__` lists of the 19 public
   namespaces and the signatures of public functions and constructors.
 - The integer codes, meanings and masking behavior of `Status`, including
   per-column failure isolation.
@@ -251,7 +251,7 @@ be inferred. Keep arrays out of layout metadata.
   bits. It never takes the test alone as sufficient: the exact entries come
   from `Program.run` on the returned register through `IR.Agrees`, and the
   coefficient and RHS from the original inputs.
-* Preserve the 85 root exports and their order in `test_public_api.py` until
+* Preserve the 86 root exports and their order in `test_public_api.py` until
   a reviewed API change updates the contract. Every detector needs an allowed
   example and a mutation it rejects. Keep old failures distinct from features
   that do not exist yet.

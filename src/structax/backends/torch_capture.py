@@ -12,11 +12,9 @@ description. Never save an argument or a trace on the decorated function.
 from contextvars import ContextVar, Token
 from copy import copy
 from dataclasses import dataclass, fields, is_dataclass
-from dis import get_instructions
 from enum import Enum
 from inspect import isroutine
-from sys import stdlib_module_names
-from types import CodeType, FunctionType, MethodType, ModuleType, SimpleNamespace
+from types import FunctionType, MethodType, ModuleType, SimpleNamespace
 from typing import Any, Generic, TypeVar
 
 import numpy as np
@@ -29,9 +27,8 @@ from torch.utils._pytree import register_pytree_node, tree_flatten
 
 from ..fields import PyTreeNode
 from .capture import ComputeBoundary
+from .captures import global_names, in_library
 
-# Functions of these packages are not followed as helpers of a builder, nor their objects.
-_LIBRARIES = frozenset({"structax", "torch", "numpy", *stdlib_module_names})
 # What Dynamo can pass into a traced call, alone or as the leaves of a PyTree.
 _LEAVES = (*base_types, type(None))
 # What PyTorch keeps of a module, which Dynamo passes with the module.
@@ -63,23 +60,6 @@ def _begin_trial():
 
 def _graphable(value):
     return all(isinstance(leaf, _LEAVES) for leaf in tree_flatten(value)[0])
-
-
-def _global_names(code: CodeType, scope: dict[str, Any]) -> set[str]:
-    """Find global reads, including those in nested functions.
-
-    On Python 3.11 getclosurevars also reports attribute names. In a builder
-    called solve, stx.solve would then capture the compiled wrapper itself.
-    """
-    names = {
-        ins.argval
-        for ins in get_instructions(code)
-        if ins.opname in ("LOAD_GLOBAL", "LOAD_NAME") and ins.argval in scope
-    }
-    for constant in code.co_consts:
-        if isinstance(constant, CodeType):
-            names.update(_global_names(constant, scope))
-    return names
 
 
 def _get(fn, kind, key):
@@ -130,16 +110,13 @@ def _captures(fn, seen=()):
         except ValueError:  # Assigned after the function was defined.
             continue
     scope = fn.__globals__
-    found.extend(
-        ("global", name, scope[name]) for name in sorted(_global_names(fn.__code__, scope))
-    )
+    found.extend(("global", name, scope[name]) for name in sorted(global_names(fn.__code__, scope)))
     found.extend(("default", i, value) for i, value in enumerate(fn.__defaults__ or ()))
     found.extend(("keyword", name, value) for name, value in (fn.__kwdefaults__ or {}).items())
     slots, helpers = [], []
     for kind, key, value in found:
         if isinstance(value, FunctionType):
-            library = (value.__module__ or "").partition(".")[0] in _LIBRARIES
-            if not library and value not in seen and kind in ("cell", "global"):
+            if not in_library(value) and value not in seen and kind in ("cell", "global"):
                 helpers.append((kind, key, _captures(value, (*seen, fn))))
         elif not (isinstance(value, (ModuleType, type)) or isroutine(value)):
             slots.append((kind, key))
@@ -214,7 +191,7 @@ def _attributes(kind):
     if is_dataclass(kind):
         return tuple(field.name for field in fields(kind))
     if kind is SimpleNamespace or (
-        kind.__module__.partition(".")[0] not in _LIBRARIES
+        not in_library(kind)
         and any("__dict__" in vars(base) for base in kind.__mro__)
         and not any(base.__dict__.get("__slots__") for base in kind.__mro__)
     ):

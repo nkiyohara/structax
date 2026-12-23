@@ -26,14 +26,13 @@ from torch.utils._device import DeviceContext
 from torch.utils._pytree import (
     TreeSpec,
     register_constant,
-    register_pytree_node,
     tree_flatten,
     tree_map,
     tree_unflatten,
 )
 
 from ..errors import Unsupported
-from . import torch_lapack
+from . import torch_lapack, torch_registration
 from .array_api import ArrayAPIBackend
 from .base import (
     Backend,
@@ -47,7 +46,6 @@ from .base import (
 )
 from .krylov import Krylov
 from .lapack import sylvester_triangular
-from .pytree import Literal, Registration
 from .registration import initialize_kernels
 from .sketches import leave_one_out
 from .structured import Recurrences
@@ -60,8 +58,6 @@ from .torch_loops import (
     while_loop,
     with_selection,
 )
-
-register_pytree_node(Literal, lambda literal: ([], literal), lambda _, literal: literal)
 
 
 def numpy_dtype(dtype):
@@ -528,6 +524,27 @@ def _typed_output(result, shape, dtype):
     ):
         raise ValueError(f"Linear action must return a tensor of shape {shape} and dtype {dtype}")
     return result
+
+
+def result_spec(result):
+    if not isinstance(result, torch.Tensor):
+        raise TypeError("Expected the function to return one array")
+    return tuple(result.shape), numpy_dtype(result.dtype)
+
+
+def evaluate_closed(function, *arrays):
+    """Evaluate on constant arguments. A derivative left in the output belongs to a
+    tensor that the function reads by itself."""
+    result = function(*(x.detach() if isinstance(x, torch.Tensor) else x for x in arrays))
+    return result, isinstance(result, torch.Tensor) and Torch.records_derivative(result)
+
+
+def zero_vector(size, dtype, like):
+    """A constant argument for an action on the device of a tensor it reads."""
+    dtype = _dtype(dtype)
+    if not (dtype.is_floating_point or dtype.is_complex):
+        dtype = like.dtype
+    return torch.zeros(size, dtype=dtype, device=like.device)
 
 
 def _call(x, *inputs, function, shape, dtype):
@@ -1101,7 +1118,7 @@ class _EagerImplicit(_Implicit):
         return (*results, outputs), (*(0 for _ in results), None)
 
 
-_registered: set[type] = set()
+_registered = torch_registration.registered
 _bands = Recurrences(xp, scan, asarray=torch.as_tensor)
 # PyTorch's while_loop has no batching rule. Quadrature also streams its
 # Jacobi matrices, because only one projected matrix is budgeted at a time.
@@ -1268,6 +1285,13 @@ class Torch(Backend):
     @staticmethod
     def is_differentiated(value):
         return value.requires_grad or forward_ad.unpack_dual(value).tangent is not None
+
+    @staticmethod
+    def records_derivative(value):
+        """Whether an operation on the value would be differentiated here and now."""
+        return (torch.is_grad_enabled() and value.requires_grad) or forward_ad.unpack_dual(
+            value
+        ).tangent is not None
 
     @staticmethod
     def state_array(value):
@@ -1564,9 +1588,7 @@ class Torch(Backend):
             return None
         with torch.no_grad():
             result = function(*arrays)
-        if not isinstance(result, torch.Tensor):
-            raise TypeError("Expected the function to return one array")
-        return tuple(result.shape), numpy_dtype(result.dtype)
+        return result_spec(result)
 
     @staticmethod
     def is_concrete(value):
@@ -1599,12 +1621,4 @@ class Torch(Backend):
         torch._assert_async((status == 0).all(), message)
 
     def register(self, kind, data, static):
-        if kind in _registered:
-            return
-        registration = Registration(kind, data, static, tree_flatten, TreeSpec)
-        register_pytree_node(
-            kind,
-            registration.flatten,
-            lambda children, context: registration.unflatten(context, children),
-        )
-        _registered.add(kind)
+        torch_registration.register(kind, data, static)

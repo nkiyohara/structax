@@ -370,6 +370,7 @@ TOP_LEVEL = [
     "results",
     "values",
     "recover",
+    "stop_gradient",
     "plan",
     "explain",
     "cost",
@@ -1073,7 +1074,7 @@ RETIRED = [
 
 
 def test_top_level_all_is_the_curated_list():
-    assert len(TOP_LEVEL) == len(set(stx.__all__)) == 85
+    assert len(TOP_LEVEL) == len(set(stx.__all__)) == 86
     assert stx.__all__ == TOP_LEVEL
     assert {
         (a, b)

@@ -10,16 +10,17 @@ from typing import Literal
 import numpy as np
 
 from .. import kernels
-from ..backends import array_dtype, backend_of, canonical_dtype
+from ..backends import array_dtype, backend_of, canonical_dtype, explicit_output_spec
 from ..errors import Unsupported
-from ..properties import hermitian
+from ..properties import assume, hermitian
 from .base import Operator
-from .builders import linear
 from .helpers import (
     Array,
     array_input,
     promote_dtypes,
+    static_size,
 )
+from .leaves import Linear
 
 
 def _real_action(action, vector, seed_dtype, entry_dtype):
@@ -80,7 +81,7 @@ def _differential(f, x, params, *, scalar):
     x_dtype = canonical_dtype(x)
     if x_dtype == "key" or x_dtype.kind != "f":
         raise Unsupported(f"{name} needs a real floating input vector, got {x.dtype}")
-    shape, dtype = backend_of(x, *params).output_spec(f, x, *params)
+    shape, dtype = explicit_output_spec(name, f, x, *params)
     if len(shape) != (0 if scalar else 1):
         expected = "scalar" if scalar else "vector"
         raise ValueError(f"{name} needs a function with a {expected} output, got shape {shape}")
@@ -88,16 +89,17 @@ def _differential(f, x, params, *, scalar):
     if dtype == "key" or dtype.kind != "f":
         raise Unsupported(f"{name} needs a real floating output, got {dtype}")
     inputs = (x, *params)
-    n = x.shape[0]
+    n = static_size(x.shape[0], f"{name} dimension")
     if scalar:
         action = _DerivativeAction(f, "hessian", dtype)
-        return linear(action, (n, n), x_dtype, hermitian, adjoint=action, inputs=inputs)
-    return linear(
+        return assume(Linear(inputs, action, (n, n), x_dtype, action), hermitian)
+    # The function was checked above. Checking its derivatives would evaluate it again.
+    return Linear(
+        inputs,
         _DerivativeAction(f, "jvp", dtype),
-        (shape[0], n),
+        (static_size(shape[0], f"{name} dimension"), n),
         promote_dtypes(x_dtype, dtype),
-        adjoint=_DerivativeAction(f, "vjp", dtype),
-        inputs=inputs,
+        _DerivativeAction(f, "vjp", dtype),
     )
 
 
@@ -108,12 +110,15 @@ def jacobian(f: Callable[..., Array], x: Array, *params: Array) -> Operator:
     gradient reaches them. Building it and applying it form nothing of size m × n; an
     exact query forms it only within `Limits.max_dense_entries`, as for any map known by its action.
     The same `f` gives the same plan for new values of `x` and `params`. A real model
-    applied to a wider or complex vector works in the model's precision."""
+    applied to a wider or complex vector works in the model's precision.
+
+    Raises `ValueError` if `f` closes over a PyTorch tensor whose gradient is recorded:
+    pass it in `params`, or freeze it with `stx.stop_gradient`."""
     return _differential(f, x, params, scalar=False)
 
 
 def hessian(f: Callable[..., Array], x: Array, *params: Array) -> Operator:
     """The Hessian of a real scalar `f` at a real vector `x`, as a map known by its
-    action, the Hessian-vector product, and promised Hermitian. `params` are as for
-    `jacobian`."""
+    action, the Hessian-vector product, and promised Hermitian. `params` and closed-over
+    tensors are as for `jacobian`."""
     return _differential(f, x, params, scalar=True)

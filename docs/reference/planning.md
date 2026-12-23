@@ -17,6 +17,7 @@ Guide → [Planning and limits](../guide/planning-and-limits.md) ·
 | [`compute`](#structax.compute) | Answer queries together, sharing every common factorization; or decorate a query builder |
 | [`results`](#structax.results), [`values`](#structax.values) | Answers with their status and diagnostics; the values of such a tree |
 | [`recover`](#structax.recover) | Keep successful columns or batch lanes and take failed ones from a matching fallback |
+| [`stop_gradient`](#structax.stop_gradient) | Hold an array, operator, handle or tree constant in every derivative |
 | [`batch`](#structax.batch) | Independent queries over leading array axes, with one scalar plan |
 | [`plan`](#structax.plan), [`api.Plan`](#structax.api.Plan), [`api.CompiledPlan`](#structax.api.CompiledPlan) | A reusable plan made without reading values; the same, compiled once |
 | [`factor`](#structax.factor) | An operator factored once, reusable across later queries and expressions |
@@ -39,7 +40,9 @@ Guide → [Planning and limits](../guide/planning-and-limits.md) ·
 `optimize="forward"`. For `optimize="joint"`, select the reverse work to
 price with `argnums=0` or `argnums=(0, 2)` on a decorated builder. Use
 `wrt=(K,)` for bound operands on a query. The [planning guide](../guide/planning-and-limits.md#choosing-the-optimization-objective)
-covers aliases, opaque dependencies and limits.
+covers aliases, opaque dependencies and limits. A joint plan does not price the
+derivative of an input that the builder stops with `stx.stop_gradient`,
+`jax.lax.stop_gradient` or `Tensor.detach`. `explain` lists it as `constant`.
 
 `Plan.objective` records the request and selected slots. For joint plans,
 `Plan.joint_cost` and `Plan.cost().joint` report forward, reverse and total
@@ -79,6 +82,11 @@ See [check levels](../guide/results-and-failures.md#what-a-solve-checks) for
       show_root_full_path: false
 
 ::: structax.recover
+    options:
+      heading_level: 3
+      show_root_full_path: false
+
+::: structax.stop_gradient
     options:
       heading_level: 3
       show_root_full_path: false
