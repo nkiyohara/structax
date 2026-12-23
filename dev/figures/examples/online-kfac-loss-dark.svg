@@ -1,0 +1,73 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 760 320" width="760" height="320" role="img" font-family="system-ui, -apple-system, Segoe UI, sans-serif" aria-label="Fitting the readout with online K-FAC">
+<style>
+  .surface { fill: #ffffff; stroke: #e3e3e3; }
+  .title { fill: #191919; font-weight: 600; font-size: 15px; }
+  .subtitle, .tick { fill: #666666; font-size: 12px; }
+  .axis-label { fill: #666666; font-size: 12px; }
+  .legend { fill: #191919; font-size: 12px; }
+  .legend-box { fill: #ffffff; fill-opacity: 0.85; stroke: #e3e3e3; }
+  .grid { stroke: #ececec; stroke-width: 1; }
+  .frame { stroke: #c4c4c4; stroke-width: 1; fill: none; }
+  .ref { stroke: #666666; stroke-width: 1; stroke-dasharray: 4 3; fill: none; }
+  .line { fill: none; stroke-width: 2; stroke-linejoin: round; stroke-linecap: round; }
+  .thin { stroke-width: 1.2; }
+  .dashed { stroke-dasharray: 6 4; }
+  .band { stroke: none; fill-opacity: 0.18; }
+  .dot { stroke: #ffffff; stroke-width: 1.5; }
+  .s-blue { stroke: #257de0; } .f-blue { fill: #257de0; }
+  .s-orange { stroke: #f47230; } .f-orange { fill: #f47230; }
+  .s-green { stroke: #0f9d58; } .f-green { fill: #0f9d58; }
+  .s-violet { stroke: #7c3aed; } .f-violet { fill: #7c3aed; }
+  .s-fg { stroke: #191919; } .f-fg { fill: #191919; }
+  .s-muted { stroke: #666666; } .f-muted { fill: #666666; }
+    .surface { fill: #191919; stroke: #333333; }
+    .title, .legend { fill: #efefef; }
+    .legend-box { fill: #191919; stroke: #333333; }
+    .subtitle, .tick, .axis-label { fill: #9c9c9c; }
+    .grid { stroke: #2b2b2b; }
+    .frame { stroke: #444444; }
+    .ref { stroke: #9c9c9c; }
+    .dot { stroke: #191919; }
+    .s-blue { stroke: #338ced; } .f-blue { fill: #338ced; }
+    .s-orange { stroke: #e76624; } .f-orange { fill: #e76624; }
+    .s-green { stroke: #34d399; } .f-green { fill: #34d399; }
+    .s-violet { stroke: #a78bfa; } .f-violet { fill: #a78bfa; }
+    .s-fg { stroke: #efefef; } .f-fg { fill: #efefef; }
+    .s-muted { stroke: #9c9c9c; } .f-muted { fill: #9c9c9c; }
+</style>
+<rect class="surface" x="0.5" y="0.5" width="759" height="319" rx="8"/>
+<text class="title" x="24" y="32">Fitting the readout with online K-FAC</text>
+<text class="subtitle" x="24" y="52">Four updates with damping 0.5 and a moving average decay of 0.8</text>
+<line class="grid" x1="72.0" x2="740.0" y1="268.0" y2="268.0"/>
+<text class="tick" x="64.0" y="272.0" text-anchor="end">0.02</text>
+<line class="grid" x1="72.0" x2="740.0" y1="221.0" y2="221.0"/>
+<text class="tick" x="64.0" y="225.0" text-anchor="end">0.04</text>
+<line class="grid" x1="72.0" x2="740.0" y1="174.0" y2="174.0"/>
+<text class="tick" x="64.0" y="178.0" text-anchor="end">0.06</text>
+<line class="grid" x1="72.0" x2="740.0" y1="127.0" y2="127.0"/>
+<text class="tick" x="64.0" y="131.0" text-anchor="end">0.08</text>
+<line class="grid" x1="72.0" x2="740.0" y1="80.0" y2="80.0"/>
+<text class="tick" x="64.0" y="84.0" text-anchor="end">0.1</text>
+<line class="grid" x1="72.0" x2="72.0" y1="80.0" y2="268.0"/>
+<text class="tick" x="72.0" y="286.0" text-anchor="middle">0</text>
+<line class="grid" x1="239.0" x2="239.0" y1="80.0" y2="268.0"/>
+<text class="tick" x="239.0" y="286.0" text-anchor="middle">1</text>
+<line class="grid" x1="406.0" x2="406.0" y1="80.0" y2="268.0"/>
+<text class="tick" x="406.0" y="286.0" text-anchor="middle">2</text>
+<line class="grid" x1="573.0" x2="573.0" y1="80.0" y2="268.0"/>
+<text class="tick" x="573.0" y="286.0" text-anchor="middle">3</text>
+<line class="grid" x1="740.0" x2="740.0" y1="80.0" y2="268.0"/>
+<text class="tick" x="740.0" y="286.0" text-anchor="middle">4</text>
+<rect class="frame" x="72.0" y="80.0" width="668.0" height="188.0"/>
+<text class="axis-label" x="406.0" y="306.0" text-anchor="middle">updates</text>
+<text class="axis-label" x="22.0" y="174.0" text-anchor="middle" transform="rotate(-90 22.0 174.0)">mean half squared error</text>
+<clipPath id="online-kfac-loss-clip-0"><rect x="72.0" y="80.0" width="668.0" height="188.0"/></clipPath>
+<g clip-path="url(#online-kfac-loss-clip-0)">
+<polyline class="line s-blue" points="72.0,107.4 239.0,154.0 406.0,194.3 573.0,227.1 740.0,252.3"/>
+<circle class="dot f-blue" cx="72.0" cy="107.4" r="3.5"/>
+<circle class="dot f-blue" cx="239.0" cy="154.0" r="3.5"/>
+<circle class="dot f-blue" cx="406.0" cy="194.3" r="3.5"/>
+<circle class="dot f-blue" cx="573.0" cy="227.1" r="3.5"/>
+<circle class="dot f-blue" cx="740.0" cy="252.3" r="3.5"/>
+</g>
+</svg>
