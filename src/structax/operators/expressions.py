@@ -1219,6 +1219,22 @@ def checks_indices(value) -> bool:
     return any(part.requires_index_check for part in operators_in(value))
 
 
+def checked_parts(value):
+    """Yield the outermost operators that hold every index and status check of a value."""
+    for part in operators_in(value, nested=False):
+        if (
+            part.requires_index_check
+            or part.stored_statuses
+            or part.mapped_blocks is not None
+            and any(op.requires_index_check or op.stored_statuses for op in operators_in(part))
+        ):
+            yield part
+        else:
+            yield from checked_parts(
+                tuple(getattr(part, f.name) for f in fields(part) if not f.metadata.get("static"))
+            )
+
+
 def index_statuses(value):
     """Yield the index checks of every operator in an expression, reduced over mapped blocks."""
     for part in operators_in(value, nested=False):
@@ -1305,6 +1321,8 @@ def _complex_part(a, imaginary):
         zero = a._syntax.canonical_sum
         return zero((0,), (a,), shape=a.shape, dtype=a.dtype) if imaginary else a
     if isinstance(a, (Identity, Zero)):
+        if isinstance(a, Zero):
+            return replace(a, scalar_type=real_dtype(a.dtype))
         return Zero(a.shape, real_dtype(a.dtype)) if imaginary else a.to(dtype=real_dtype(a.dtype))
     if isinstance(a, Sum):
         terms = []

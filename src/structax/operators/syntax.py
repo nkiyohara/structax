@@ -5,7 +5,7 @@ from __future__ import annotations
 from numbers import Number
 
 from ..backends import arithmetic_dtype
-from ..fields import literal_one
+from ..fields import literal_one, literal_zero
 from .base import Operator, same
 from .builders import block_diag, inv, kron, multi_dot, pinv
 from .conversion import _axis_selection, _convert_operator
@@ -20,18 +20,21 @@ def _apply(a, x):
     return apply(a, x)
 
 
+def _plain_zero(a):
+    return a.zero_map and a.erased_source is None and not a.properties
+
+
 def _add(self, other: "Operator") -> "Operator":
     from .expressions import _summands
-    from .leaves import Zero
 
     if not isinstance(other, Operator):
         return NotImplemented
     if not _aligned(self.shape, other.shape):
         raise ValueError(f"incompatible summands {self.shape} and {other.shape}")
     dtype = promote_dtypes(self.dtype, other.dtype)
-    if isinstance(self, Zero) and not self.properties and dtype == other.dtype:
+    if _plain_zero(self) and dtype == other.dtype:
         return other
-    if isinstance(other, Zero) and not other.properties and dtype == self.dtype:
+    if _plain_zero(other) and dtype == self.dtype:
         return self
     left_weights, left_terms = _summands(self)
     right_weights, right_terms = _summands(other)
@@ -60,8 +63,18 @@ def _scale(self, scalar: Array) -> "Operator":
 
 def canonical_sum(weights, terms, *, shape, dtype):
     """Construct a sum in first-seen order without reading array values."""
-    from .expressions import Sum, checks_indices, operators_in
-    from .leaves import Zero
+    from .expressions import Sum, checked_parts, checks_indices, operators_in
+    from .leaves import Zero, zero_map
+
+    def erased(weight, term):
+        """A term of weight zero as the zero map, with weight one so that sums can drop it.
+        Only an action can decide a domain check, so a term with one stays."""
+        if literal_zero(weight) and term.erased_source is None:
+            if any(op.requires_domain_check for op in operators_in(term)):
+                return weight, term
+            term = zero_map(term.shape, term.dtype, source=tuple(checked_parts(term)))
+        literal = type(weight) in (int, float, complex)
+        return (1 if literal and term.erased_source is not None else weight), term
 
     # A zero coefficient still has to preserve domain, index and status checks.
     weights, terms = coalesce_terms(
@@ -75,6 +88,9 @@ def canonical_sum(weights, terms, *, shape, dtype):
     )
     if not terms:
         return Zero(shape, dtype)
+    weights, terms = zip(*map(erased, weights, terms), strict=True)
+    if all(term.erased_source is not None for term in terms) and all(map(literal_one, weights)):
+        return zero_map(shape, dtype, source=sum((term.erased_source for term in terms), ()))
     result = Sum(weights, terms)
     # A cancelled term may have contributed a wider entry dtype.
     if not _same_dtype(result.dtype, dtype):

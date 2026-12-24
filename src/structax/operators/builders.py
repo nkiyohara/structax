@@ -41,7 +41,6 @@ from .expressions import (
     SingularValueFunction,
     Sum,
     _factors,
-    checks_indices,
     operators_in,
 )
 from .helpers import (
@@ -877,12 +876,8 @@ def inv(a: Operator) -> Operator:
 
 
 def _checked_zero(source, dtype):
-    """The zero map of this shape, retaining a source whose indices still need a check."""
-    zero = Zero(source.shape, dtype)
-    if not checks_indices(source):
-        return zero
-    kept = Sum((0,), (source,))
-    return kept if _same_dtype(kept.dtype, dtype) else Sum((0, 1), (source, zero))
+    """The zero map of this shape, with any checks of the operator it replaces."""
+    return source._syntax.canonical_sum((0,), (source,), shape=source.shape, dtype=dtype)
 
 
 def pinv(a: Operator, *, rtol: float | None = None, rank: int | None = None) -> Operator:
@@ -961,7 +956,7 @@ def null_space(a: Operator, *, rtol: float | None = None, rank: int | None = Non
         n = a.shape[1]
         dtype = _inexact_kind(a.dtype)
         if (rank is None or rank == 0) and (isinstance(a, Zero) or not min(map(int, a.shape))):
-            return identity(n, dtype=dtype)
+            return identity(n, dtype=dtype) + _checked_zero(a.H @ a, dtype)
         if a.index_storage is not None and a.basis_storage is not None and rank in (None, n):
             return _checked_zero(a.H @ a, dtype)
     return NullSpace(a, rtol=rtol, rank=rank)

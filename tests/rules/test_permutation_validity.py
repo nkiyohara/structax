@@ -59,6 +59,16 @@ PERMUTATION_QUERIES = {
     "imaginary": lambda p, a, x: p.imag @ x,
     "imaginary_adjoint": lambda p, a, x: p.H.imag @ x,
     "imaginary_pair": lambda p, a, x: (p.H @ p).imag @ x,
+    "norm_imaginary": lambda p, a, x: stx.norm(p.imag, 2),
+    "norm_imaginary_fro": lambda p, a, x: stx.norm(p.H.imag, "fro"),
+    "svdvals_imaginary": lambda p, a, x: stx.svdvals(p.imag),
+    "trace_imaginary": lambda p, a, x: stx.trace(p.imag),
+    "diagonal_imaginary": lambda p, a, x: stx.diagonal(p.imag),
+    "norm_difference": lambda p, a, x: stx.norm(p - p, 2),
+    "norm_restored": lambda p, a, x: stx.norm(stx.diag(x) + p - p, 2),
+    "logabsdet_restored": lambda p, a, x: stx.logabsdet(0 * p + stx.diag(x)),
+    "norm_null_space": lambda p, a, x: stx.norm(stx.linalg.null_space(p), 2),
+    "svdvals_discarded_spectrum": lambda p, a, x: stx.svdvals(stx.pinv(p, rtol=3.0)),
 }
 
 
@@ -104,6 +114,16 @@ def reference(name, indices):
         "imaginary": 0 * X,
         "imaginary_adjoint": 0 * X,
         "imaginary_pair": 0 * X,
+        "norm_imaginary": 0.0,
+        "norm_imaginary_fro": 0.0,
+        "svdvals_imaginary": 0 * X,
+        "trace_imaginary": 0.0,
+        "diagonal_imaginary": 0 * X,
+        "norm_difference": 0.0,
+        "norm_restored": X.max(),
+        "logabsdet_restored": np.log(X).sum(),
+        "norm_null_space": 0.0,
+        "svdvals_discarded_spectrum": 0 * X,
     }
     return values.get(name, X)
 
@@ -248,6 +268,8 @@ ERASING = {
     "imaginary_adjoint": lambda s, x: s.H.imag @ x,
     "imaginary_pair": lambda s, x: (s.H @ s).imag @ x,
     "imaginary_in_complex_product": lambda s, x: (COMPLEX_UNIT @ s.imag).imag @ x,
+    "imaginary_blocks": lambda s, x: stx.norm(stx.block_diag(s, stx.identity(3)).imag, 2),
+    "restored": lambda s, x: (stx.diag(x) + s - s) @ x,
     "zero_factor": lambda s, x: (s @ Zero((3, 3), np.dtype(float))) @ x,
     "zero_network": lambda s, x: (0 * network(s)) @ x,
     "zero_contraction": lambda s, x: stx.einsum("ij,jk->ik", s, Zero((3, 3), np.dtype(float))) @ x,
@@ -348,9 +370,11 @@ FACTORED = {
     "identity": lambda p, a: p.H @ p + stx.identity(3),
     "dense": lambda p, a: p.H @ p + a,
     "pair": lambda p, a: p.H @ p,
-    "zero_weight": lambda p, a: 0 * p + a,
+    "zero_weight": lambda p, a: 0 * p + a + stx.identity(3),
+    "imaginary": lambda p, a: p.imag + a + stx.identity(3),
 }
-SHIFTED = {"identity": 2 * np.eye(3), "dense": A + np.eye(3), "pair": np.eye(3), "zero_weight": A}
+SHIFTED = {"identity": 2 * np.eye(3), "dense": A + np.eye(3), "pair": np.eye(3)}
+SHIFTED["zero_weight"] = SHIFTED["imaginary"] = SHIFTED["dense"]
 
 
 @invalid
@@ -501,3 +525,97 @@ def test_index_check_kernels_support_batched_derivatives(autodiff_backend, name)
 
         slopes = [(value(rows[lane] + h) - value(rows[lane] - h)) / 2e-6 for h in step]
         assert_close(batched[lane], np.array(slopes), rtol=1e-7, atol=1e-7)
+
+
+# The action of each operator overflows, so a discarded term must not be applied.
+LARGE = np.array([2.0**126, 1.0], np.float32)
+OVERFLOWING = {
+    "product": lambda i, d: stx.permutation(i) @ stx.diag(d),
+    "sparse": lambda i, d: stx.sparse(d, i, i, (2, 2)),
+    "factored": lambda i, d: stx.factor(stx.diag(d)),
+}
+DISCARDING = {
+    "imaginary": lambda a, x: a.imag @ x,
+    "difference": lambda a, x: (a - a) @ x,
+    "restored": lambda a, x: (stx.identity(2, dtype=np.dtype("float32")) + a - a) @ x,
+}
+
+
+@pytest.mark.parametrize("source", OVERFLOWING)
+@pytest.mark.parametrize("name", DISCARDING)
+def test_a_discarded_term_is_not_applied(float64_backend, source, name):
+    array = float64_backend.array
+    x = np.array([4.0, 5.0], np.float32)
+    a = OVERFLOWING[source](array(np.array([0, 1])), array(LARGE))
+    answer = stx.results(DISCARDING[name](a, array(x)), limits=FREE)
+    assert np.all(to_host_array(answer.ok))
+    np.testing.assert_array_equal(to_host_array(answer.value), x if name == "restored" else 0 * x)
+
+
+@pytest.mark.parametrize("source", ["product", "sparse"])
+@pytest.mark.parametrize("name", DISCARDING)
+def test_a_discarded_term_has_zero_gradients(autodiff_backend, source, name):
+    array = autodiff_backend.array
+    x, d, i = array(np.array([4.0, 5.0], np.float32)), array(LARGE), array(np.array([0, 1]))
+
+    def total(x, d):
+        a = OVERFLOWING[source](i, d)
+        return stx.compute(DISCARDING[name](a, x), limits=FREE).sum()
+
+    if autodiff_backend.name == "jax":
+        gradients = jax.jit(jax.grad(total, (0, 1)))(x, d)
+    else:
+        torch = pytest.importorskip("torch")
+        inputs = x.requires_grad_(), d.requires_grad_()
+        gradients = torch.autograd.grad(
+            total(*inputs), inputs, allow_unused=True, materialize_grads=True
+        )
+    slope = 1.0 if name == "restored" else 0.0
+    np.testing.assert_array_equal(to_host_array(gradients[0]), [slope, slope])
+    np.testing.assert_array_equal(to_host_array(gradients[1]), [0, 0])
+
+
+@pytest.mark.parametrize("mode", MODES, ids=str)
+def test_an_imaginary_part_plans_for_every_jax_execution_mode(mode):
+    rules = stx.api.default_rules
+    rules = rules.with_kernels(rules.kernels, mode=mode)
+
+    def total(x, indices):
+        return jnp.sum(stx.compute(stx.permutation(indices).imag @ x, rules=rules, limits=FREE))
+
+    lanes = jnp.array([VALID, *INVALID.values()])
+    gradients = jax.jit(jax.vmap(jax.grad(total), (None, 0)))(jnp.array(X), lanes)
+    np.testing.assert_array_equal(gradients[0], np.zeros(3))
+    assert np.isnan(gradients[1:]).all()
+
+
+def test_checkpoints_keep_the_checks_of_a_zero_map(float64_backend, tmp_path):
+    from structax.serialization import load_operator, save_operator
+
+    array = float64_backend.array
+    for indices, valid in ((VALID, True), ([0, 0, 1], False)):
+        zero = stx.permutation(array(np.array(indices))).imag
+        save_operator(zero, tmp_path / "zero.stx")
+        loaded = load_operator(tmp_path / "zero.stx", backend="numpy")
+        with stx.use_backend("numpy"):
+            answer = stx.results(loaded @ X, limits=FREE)
+        assert bool(np.all(to_host_array(answer.ok))) == valid
+
+
+def test_a_discarded_inverse_still_checks_its_domain():
+    with stx.use_backend("numpy"):
+        singular = stx.dense(np.diag([1.0, 0.0]))
+        assert not stx.results(stx.inv(singular).imag @ np.ones(2)).ok
+
+
+def test_an_unchecked_operator_leaves_the_plain_zero_map():
+    a = stx.dense(A)
+    for zero in (a.imag, stx.identity(3).imag, stx.diag(X).imag):
+        assert type(zero) is Zero
+
+
+def test_a_zero_map_keeps_only_the_parts_with_checks():
+    p = stx.permutation(np.array(VALID))
+    zero = (p @ stx.linear(lambda v: v, (3, 3), np.dtype(float)) @ stx.dense(A)).imag
+    (part,) = zero.source
+    assert isinstance(zero, Zero) and type(part) is type(p) and part.indices is p.indices

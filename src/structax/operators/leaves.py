@@ -646,6 +646,21 @@ class Zero(Leaf):
 
 
 @dataclass(frozen=True, repr=False, eq=False)
+class CheckedZero(Zero):
+    """The zero map left by an operator whose index or status checks still apply.
+
+    `source` holds the parts with those checks and is never applied. Every rule for
+    `Zero` holds, and each answer reports the checks.
+    """
+
+    source: tuple[Operator, ...] = ()
+
+    @property
+    def erased_source(self):
+        return self.source
+
+
+@dataclass(frozen=True, repr=False, eq=False)
 class Circulant(Leaf):
     """The circulant matrix with first column `column`. The DFT transform
     diagonalizes it."""
@@ -1207,8 +1222,8 @@ class SymplecticForm(Operator):
         return kernels.concatenate((-p, q)) if transpose else kernels.concatenate((p, -q))
 
 
-def zero_map(shape, dtype):
-    return Zero(shape, dtype)
+def zero_map(shape, dtype, source=()):
+    return CheckedZero(shape, dtype, source=source) if source else Zero(shape, dtype)
 
 
 def matrix_view(array):

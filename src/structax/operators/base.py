@@ -392,6 +392,8 @@ class Operator(PyTreeNode, Traversal, OperatorValue):
     composition: ClassVar[tuple | None] = None
     mapped_blocks: ClassVar[Any] = None
     zero_map: ClassVar[bool] = False
+    # What a zero map replaced, if its checks still apply. It is never applied.
+    erased_source: ClassVar[Any] = None
     # Read-only representations usable as the core or basis of a factored form.
     # An arbitrary action with a unitary promise need not supply stored factors.
     triangular_storage: ClassVar[Any] = None

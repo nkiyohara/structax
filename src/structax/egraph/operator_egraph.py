@@ -275,7 +275,8 @@ class OperatorEGraph:
                 weights = finite_weights(
                     tuple(1 if slot else w for slot, w in zip(symbols, coefficients, strict=True))
                 )
-            opaque = (
+            # A zero map never applies its source. The answer joins the source's checks.
+            opaque = op.erased_source is None and (
                 bool(op.stored_statuses)
                 or weighted is not None
                 and weights is None
