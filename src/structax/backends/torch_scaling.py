@@ -87,8 +87,11 @@ def frexp(x):
 
 
 accuracy = Accuracy(
+    # The compatible namespace asks for a result type when it meets a scalar tensor,
+    # which Dynamo cannot trace. The native functions promote by themselves.
     NativeOperations(
-        xp,
+        torch,
+        max=torch.amax,
         frexp=frexp,
         ldexp=reads_parts(ldexp),
         component_abs=reads_parts(partial(component_abs, xp)),

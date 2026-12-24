@@ -305,7 +305,9 @@ def test_compiled_graph_rejects_a_vanished_row(solver, compiler):
     compiled = torch.compile(solve, fullgraph=True, isolate_recompiles=True, backend=compiler)
     try:
         value = compiled(a, b)
+        single = compiled(a, b[:, 0])
     finally:
         torch._dynamo.reset()
     assert torch.isnan(value[:, 0]).all()
     torch.testing.assert_close(value[:, 1], b[:, 1])
+    assert torch.isnan(single).all()
