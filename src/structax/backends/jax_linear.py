@@ -226,19 +226,25 @@ def _tied_batch(arguments, axes, *, count):
     return _tied.bind(*values, *rest, count=count), (0,) * count
 
 
+def _tied_jvp(primals, directions, *, count):
+    # The values pass through. JAX 0.10 differentiates this inside a scan.
+    return _tied.bind(*primals, count=count), list(directions[:count])
+
+
 _tied.def_impl(lambda *arguments, count: list(arguments[:count]))
 _tied.def_abstract_eval(lambda *arguments, count: arguments[:count])
 mlir.register_lowering(
     _tied, mlir.lower_fun(lambda *arguments, count: arguments[:count], multiple_results=True)
 )
 batching.primitive_batchers[_tied] = _tied_batch
+ad.primitive_jvps[_tied] = _tied_jvp
 
 
 def tie(function: Callable) -> Callable:
     """`function` with every inexact output mapped whenever one of its inputs is.
 
-    `_batch` maps all tangents together. Inside a mapped scan, JAX 0.12 gives an output an
-    extra axis when its tangent is mapped and its value is not, as for an output that
+    `_batch` maps all tangents together. Inside a mapped scan, JAX 0.10 and 0.12 give an
+    output an extra axis when its tangent is mapped and its value is not, as for an output that
     does not depend on the mapped input.
     """
 
