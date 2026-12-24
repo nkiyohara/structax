@@ -255,3 +255,62 @@ def test_empty_dense_power_has_no_angle_error(backend):
     assert result.ok
     assert result.value[0] == 1
     assert result.value[1] == 0
+
+
+@pytest.mark.parametrize("form", ["kron", "power", "negative", "blocks", "product", "direct_sum"])
+def test_rectangular_factors_in_square_determinant(backend, form):
+    def dense(values):
+        return stx.dense(backend.array(values))
+
+    rng = np.random.default_rng(208)
+    a = rng.normal(size=(2, 3)) + 1j * rng.normal(size=(2, 3))
+    b = rng.normal(size=(3, 2)) + 1j * rng.normal(size=(3, 2))
+    if form == "product":
+        a, b = np.tile(a.reshape(6, 1), (1, 2)), np.tile(b.reshape(1, 6), (2, 1))
+        part = dense(a) @ dense(b)
+        entries = a @ b
+    elif form == "direct_sum":
+        part = stx.block_diag(dense(a), dense(b))
+        entries = np.block([[a, np.zeros((2, 2))], [np.zeros((3, 3)), b]])
+    else:
+        part = stx.kron(dense(a), dense(b))
+        entries = np.kron(a, b)
+    c = (12 + 1j) * np.eye(len(entries))
+    matrix = part + dense(c)
+    entries = entries + c
+    if form == "blocks":
+        matrix = stx.block_diag(matrix, dense(c))
+        zeros = np.zeros_like(c)
+        entries = np.block([[entries, zeros], [zeros, c]])
+    if form in ("power", "negative"):
+        exponent = 3 if form == "power" else -2
+        op = stx.linalg.fractional_matrix_power(matrix, exponent)
+        expected = np.linalg.matrix_power(entries, exponent)
+    else:
+        op = stx.kron(matrix, stx.identity(3, dtype=np.complex128))
+        expected = np.kron(entries, np.eye(3))
+    result = stx.results(stx.slogdet(op))
+    assert result.ok
+    np.testing.assert_allclose(result.value, np.linalg.slogdet(expected), rtol=1e-12, atol=1e-12)
+
+
+def test_singular_rectangular_kronecker_block(backend):
+    a = stx.dense(backend.array(np.eye(2, 3, dtype=np.complex128)))
+    b = stx.dense(backend.array(np.eye(3, 2, dtype=np.complex128)))
+    matrix = stx.block_diag(
+        stx.kron(a, b), stx.dense(backend.array(np.eye(6, dtype=np.complex128)))
+    )
+    _assert_unresolved(stx.kron(matrix, stx.identity(3, dtype=np.complex128)))
+
+
+@pytest.mark.parametrize("weighted", [False, True])
+def test_power_inside_rectangular_block(backend, weighted):
+    def dense(values):
+        return stx.dense(backend.array(np.asarray(values, dtype=np.complex64)))
+
+    z = stx.triangular(backend.array(np.array([[np.exp(0.3j)]], dtype=np.complex64)))
+    u = stx.linalg.fractional_matrix_power(z, 700) @ dense([[0.25, 0.5]])
+    if weighted:
+        u = 0.5 * u
+    matrix = stx.block([[dense([[1]]), u], [dense([[1], [0]]), dense(np.eye(2))]])
+    _assert_unresolved(stx.linalg.fractional_matrix_power(matrix, 100))

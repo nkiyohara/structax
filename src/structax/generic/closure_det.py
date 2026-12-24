@@ -156,10 +156,12 @@ def _phase_sources(a, repeat=1):
     dtype = working_precision(a)
     if dtype == "real" or isinstance(dtype, np.dtype) and dtype.kind != "c":
         return
-    if isinstance(a, (Kronecker, BlockDiagonal)):
+    parts = a.operands()
+    square_parts = all(p.shape[0] == p.shape[1] for p in parts)
+    if square_parts and isinstance(a, (Kronecker, BlockDiagonal)):
         for part, times in _determinant_factors(a):
             yield from _phase_sources(part, repeat * times)
-    elif isinstance(a, Product) and all(p.shape[0] == p.shape[1] for p in a.factors):
+    elif square_parts and isinstance(a, Product):
         for part in a.factors:
             yield from _phase_sources(part, repeat)
     elif isinstance(a, Inverse):
@@ -170,15 +172,15 @@ def _phase_sources(a, repeat=1):
         and float(a.function.exponent).is_integer()
     ):
         yield from _phase_sources(a.operand, repeat * abs(int(a.function.exponent)))
-    elif isinstance(a, Sum) and len(a.terms) == 1:
+    elif square_parts and isinstance(a, Sum) and len(a.terms) == 1:
         yield a, repeat * int(a.shape[0])
         yield from _phase_sources(a.terms[0], repeat)
     else:
-        yield a, repeat * int(a.shape[0])
-        # A sum or update can carry errors amplified by a nested power.
-        for part in a.operands():
-            if part.shape[0] == part.shape[1]:
-                yield from _phase_sources(part, repeat)
+        if a.shape[0] == a.shape[1]:
+            yield a, repeat * int(a.shape[0])
+        # Rectangular blocks have no determinant but can contain square powers.
+        for part in parts:
+            yield from _phase_sources(part, repeat)
 
 
 def _exact_octants(source):
