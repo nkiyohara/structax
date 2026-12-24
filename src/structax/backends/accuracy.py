@@ -251,7 +251,7 @@ class Accuracy:
             literal = [isinstance(f, (int, float)) for f in factors]
             if any(number and f == 0 for number, f in zip(literal, factors, strict=True)):
                 continue
-            exponent, fraction = self._product(factors)
+            exponent, fraction = self._product(factors, self.dtype(length))
             if all(literal):
                 fraction = self._scalar_like(fraction, length)
             else:
@@ -267,15 +267,19 @@ class Accuracy:
         within = self.k.le(self.k.ldexp(length, power - largest), bound)
         return self.k.logical_and(self.k.isfinite(length), within)
 
-    def _product(self, factors):
+    def _product(self, factors, dtype):
         """The power and the fraction of a product of numbers, arrays and pairs."""
+        ordinary = int(np.finfo(dtype).maxexp) // 4
         power, fraction = 0, 1.0
         for factor in factors:
             if isinstance(factor, tuple):
                 exponent, value = factor
             elif isinstance(factor, (int, float)):
                 # The number itself can lie outside the range of the working precision.
+                # One of ordinary size stays the literal that the caller wrote.
                 value, exponent = frexp(factor)
+                if abs(exponent) <= ordinary:
+                    value, exponent = float(factor), 0
             else:
                 value, exponent = self.k.frexp(factor)
             power, fraction = exponent + power, value * fraction
