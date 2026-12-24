@@ -12,20 +12,9 @@ to y[t]. A boolean mask uses True for observed coordinates. Missing coordinates
 are marginalized, including when the observation noise has correlations.
 """
 
-from ..families.lti_state_space.algorithms import bilinear_step, zoh_step
-from ..families.lti_state_space.operators import lti_state_space
-from ..families.semiseparable.operators import (
-    block_causal_state_space,
-    causal_state_space,
-    compact_wy_transitions,
-    diagonal_low_rank_transitions,
-    householder_transitions,
-    semiseparable,
-    semiseparable_triangular,
-    state_response,
-)
+from ..families.semiseparable.operators import state_response
 from .bridging import BridgeState
-from .discretize import van_loan_step
+from .discretize import bilinear_step, van_loan_step, zoh_step
 from .filtering import FilteringState
 from .model import LinearGaussianStateSpace
 from .smoothing import SmoothingState
@@ -35,14 +24,6 @@ __all__ = [
     "FilteringState",
     "SmoothingState",
     "BridgeState",
-    "lti_state_space",
-    "causal_state_space",
-    "block_causal_state_space",
-    "semiseparable",
-    "semiseparable_triangular",
-    "diagonal_low_rank_transitions",
-    "compact_wy_transitions",
-    "householder_transitions",
     "state_response",
     "bilinear_step",
     "zoh_step",

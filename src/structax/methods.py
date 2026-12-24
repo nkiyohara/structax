@@ -32,7 +32,7 @@ from .operators import base
 from .properties import Property, invertible, positive_definite
 
 
-@dataclass(frozen=True)
+@dataclass(frozen=True, kw_only=True)
 class Method(PyTreeNode):
     """A named algorithm, usually approximate unless its class declares ``exact``."""
 
@@ -156,7 +156,7 @@ class IterativeRefinement(Method):
 
 
 def resolve_derivative_method(
-    default: Method | None, requested: Method | str | None, rtol: float | None
+    default: Method | None, requested: Method | str | None
 ) -> Method | None:
     """Resolve an implicit solve without mutating the forward or caller's method."""
     selected = default if requested is None else requested
@@ -166,20 +166,11 @@ def resolve_derivative_method(
         selected = None
     if selected is not None and not isinstance(selected, Method):
         raise TypeError("derivative_method must be a Method, direct, or None")
-    if rtol is None:
-        return selected
-    if not isfinite(rtol) or rtol < 0:
-        raise ValueError("derivative_rtol must be finite and nonnegative")
-    if selected is not None:
-        for option in fields(selected):
-            if option.name == "rtol" and option.init:
-                return replace(selected, **{option.name: rtol})
-    raise ValueError("derivative_rtol requires an iterative method with an rtol setting")
+    return selected
 
 
 @dataclass(frozen=True, kw_only=True)
 class _LowRankPreconditioner(Method):
-    _public_namespace = "preconditioning"
     rank: int = static(kw_only=False)
     shift: float | None = static(default=None)
 
@@ -240,7 +231,7 @@ class _Iteration(Method):
             self._real("atol")
 
 
-@dataclass(frozen=True)
+@dataclass(frozen=True, kw_only=True)
 class Auto(_Iteration):
     """Allow the planner to choose an exact rule or a suitable approximate method.
 
@@ -271,7 +262,7 @@ def iteration_tolerance(method, dtype):
     max(10⁻⁸, 100 ε) when it gives none. The default leaves headroom for
     roundoff in the working precision. Each method supplies its residual
     or indicator scale and any absolute allowance."""
-    if method.rtol is not None:
+    if getattr(method, "rtol", None) is not None:
         return method.rtol
     return max(1e-8, 100 * float(np.finfo(canonical_dtype(dtype)).eps))
 
@@ -308,7 +299,7 @@ def _cg_spectral_steps(n, lower, upper, rtol):
         return low
 
 
-@dataclass(frozen=True)
+@dataclass(frozen=True, kw_only=True)
 class _Krylov(_Iteration):
     _solves_system: ClassVar[bool] = True
     _supports_preconditioner: ClassVar[bool] = True
@@ -323,7 +314,7 @@ class _Krylov(_Iteration):
         _check_preconditioner(self, Callable, Nystrom, PivotedCholesky)
 
 
-@dataclass(frozen=True)
+@dataclass(frozen=True, kw_only=True)
 class CG(_Krylov):
     """Conjugate gradients for `inv(K) @ b` with positive definite K.
 
@@ -394,7 +385,7 @@ class CG(_Krylov):
         return replace(method, max_iterations=steps)
 
 
-@dataclass(frozen=True)
+@dataclass(frozen=True, kw_only=True)
 class MINRES(_Krylov):
     """Minimum residual iteration for Hermitian, possibly indefinite systems.
 
@@ -405,7 +396,7 @@ class MINRES(_Krylov):
     preconditioner_requirement: ClassVar[Property] = positive_definite
 
 
-@dataclass(frozen=True)
+@dataclass(frozen=True, kw_only=True)
 class GMRES(_Krylov):
     """Restarted GMRES for `inv(K) @ b` with invertible K, preconditioned on the right.
 
@@ -428,7 +419,7 @@ class GMRES(_Krylov):
         self._count("restart")
 
 
-@dataclass(frozen=True)
+@dataclass(frozen=True, kw_only=True)
 class LSMR(_Iteration):
     """LSMR for least squares, from products with A and Aᴴ.
 
@@ -455,7 +446,7 @@ class LSMR(_Iteration):
         _check_preconditioner(self, Callable)
 
 
-@dataclass(frozen=True)
+@dataclass(frozen=True, kw_only=True)
 class BiCGSTAB(_Krylov):
     """Stabilized biconjugate gradients with right preconditioning.
 
@@ -464,7 +455,7 @@ class BiCGSTAB(_Krylov):
     """
 
 
-@dataclass(frozen=True)
+@dataclass(frozen=True, kw_only=True)
 class Chebyshev(_Krylov):
     """Chebyshev semi-iteration with a spectral interval for the preconditioned operator.
 
@@ -482,7 +473,7 @@ class Chebyshev(_Krylov):
             raise ValueError("Chebyshev interval must be a (lower, upper) pair")
 
 
-@dataclass(frozen=True)
+@dataclass(frozen=True, kw_only=True)
 class FlexibleCG(_Krylov):
     """Flexible conjugate directions with a rolling A-orthogonalization window."""
 
@@ -495,7 +486,7 @@ class FlexibleCG(_Krylov):
         self._count("history_size")
 
 
-@dataclass(frozen=True)
+@dataclass(frozen=True, kw_only=True)
 class FlexibleGMRES(_Krylov):
     """Flexible right-preconditioned GMRES storing each preconditioned direction."""
 
@@ -506,14 +497,14 @@ class FlexibleGMRES(_Krylov):
         self._count("restart")
 
 
-@dataclass(frozen=True)
+@dataclass(frozen=True, kw_only=True)
 class BlockCG(_Krylov):
     """Block conjugate gradients using the shared multi-column Krylov space."""
 
     preconditioner_requirement: ClassVar[Property] = positive_definite
 
 
-@dataclass(frozen=True)
+@dataclass(frozen=True, kw_only=True)
 class BlockGMRES(_Krylov):
     """Restarted block GMRES with rank-revealing deflation."""
 
@@ -524,13 +515,13 @@ class BlockGMRES(_Krylov):
         self._count("restart")
 
 
-@dataclass(frozen=True)
+@dataclass(frozen=True, kw_only=True)
 class Lanczos(_Iteration):
     """Lanczos iteration with full reorthogonalization, for a few extreme eigenvalues of
     a Hermitian operator, or singular values through Aᴴ A.
 
-    It runs min(n, max_iterations) steps, then accepts the pairs whose residuals pass.
-    By default, max_iterations is n.
+    It runs min(n, num_steps) steps, then accepts the pairs whose residuals pass.
+    By default, num_steps is n.
 
     A single start vector cannot reveal an eigenvalue whose eigenvectors it is orthogonal to;
     a multiple eigenvalue may be reported fewer times than its multiplicity.
@@ -542,10 +533,15 @@ class Lanczos(_Iteration):
 
     probe_arguments: ClassVar[tuple[str, ...]] = ("key", "k")
     rtol: float | None = static(default=None)
-    max_iterations: int | None = static(default=None)
+    num_steps: int | None = static(default=None)
+
+    def __post_init__(self):
+        super().__post_init__()
+        if self.num_steps is not None:
+            self._count("num_steps")
 
 
-@dataclass(frozen=True)
+@dataclass(frozen=True, kw_only=True)
 class RandomizedSVD(Method):
     """The largest singular values from a Gaussian range sketch and subspace iteration.
 
@@ -554,7 +550,7 @@ class RandomizedSVD(Method):
     """
 
     probe_arguments: ClassVar[tuple[str, ...]] = ("key", "k")
-    oversampling: int = static(default=10)
+    oversampling: int = static(default=8)
     power_iterations: int = static(default=2)
 
     def __post_init__(self):
@@ -562,7 +558,7 @@ class RandomizedSVD(Method):
             self._count(name, 0)
 
 
-@dataclass(frozen=True)
+@dataclass(frozen=True, kw_only=True)
 class LOBPCG(_Iteration):
     """LOBPCG for a few extreme eigenvalues of a Hermitian operator.
 
@@ -623,7 +619,7 @@ def complete_sweep(method, columns, limits):
     )
 
 
-@dataclass(frozen=True)
+@dataclass(frozen=True, kw_only=True)
 class Hutchinson(Method):
     """Hutchinson's estimator of a trace or a diagonal, from `num_probes` products with
     vectors of random signs drawn from the query's key. The answer reports its standard
@@ -642,7 +638,7 @@ class Hutchinson(Method):
     """
 
     probe_arguments: ClassVar[tuple[str, ...]] = ("key",)
-    num_probes: int = static()
+    num_probes: int = static(kw_only=False)
     inner_method: Method | None = None
 
     def __post_init__(self):
@@ -655,7 +651,7 @@ class Hutchinson(Method):
         return "surrogate", INNER_SURROGATE
 
 
-@dataclass(frozen=True)
+@dataclass(frozen=True, kw_only=True)
 class HutchPP(Method):
     """Hutch++ for a trace: with `k = num_probes // 3`, uses `k` products to build a range
     basis, `k` to evaluate its projected trace, and `k` to estimate the residual trace.
@@ -669,7 +665,7 @@ class HutchPP(Method):
     """
 
     probe_arguments: ClassVar[tuple[str, ...]] = ("key",)
-    num_probes: int = static()
+    num_probes: int = static(kw_only=False)
     inner_method: Method | None = None
 
     def __post_init__(self):
@@ -682,7 +678,7 @@ class HutchPP(Method):
         return "surrogate", INNER_SURROGATE
 
 
-@dataclass(frozen=True)
+@dataclass(frozen=True, kw_only=True)
 class XTrace(Method):
     """Exchangeable trace estimation with `num_probes // 2` sign probes (`num_probes >= 4`).
 
@@ -700,7 +696,7 @@ class XTrace(Method):
     """
 
     probe_arguments: ClassVar[tuple[str, ...]] = ("key",)
-    num_probes: int = static()
+    num_probes: int = static(kw_only=False)
     inner_method: Method | None = None
 
     def __post_init__(self):
@@ -715,7 +711,7 @@ class XTrace(Method):
         return "target", HELD_SKETCH
 
 
-@dataclass(frozen=True)
+@dataclass(frozen=True, kw_only=True)
 class XDiag(Method):
     """Exchangeable main-diagonal estimation with `num_probes // 2` sign probes (`num_probes >= 4`).
 
@@ -735,7 +731,7 @@ class XDiag(Method):
     """
 
     probe_arguments: ClassVar[tuple[str, ...]] = ("key",)
-    num_probes: int = static()
+    num_probes: int = static(kw_only=False)
     inner_method: Method | None = None
 
     def __post_init__(self):
@@ -750,7 +746,7 @@ class XDiag(Method):
         return "target", HELD_DIAGONAL
 
 
-@dataclass(frozen=True)
+@dataclass(frozen=True, kw_only=True)
 class SLQ(Method):
     """Stochastic Lanczos quadrature for the log determinant of a positive definite
     operator: Hutchinson's estimator of tr log A, each probe's term computed by Gauss
@@ -776,7 +772,7 @@ class SLQ(Method):
     """
 
     probe_arguments: ClassVar[tuple[str, ...]] = ("key",)
-    num_probes: int = static()
+    num_probes: int = static(kw_only=False)
     num_steps: int = static(default=30)
     inner_method: Method | None = None
     derivative: Literal["quadrature", "logdet"] = static(default="quadrature", kw_only=True)
@@ -802,7 +798,7 @@ class SLQ(Method):
         )
 
 
-@dataclass(frozen=True)
+@dataclass(frozen=True, kw_only=True)
 class QRCholesky(Method):
     """Factor a diagonal plus a positive low-rank update by QR of stacked roots.
 
@@ -812,7 +808,7 @@ class QRCholesky(Method):
     exact: ClassVar[bool] = True
 
 
-@dataclass(frozen=True)
+@dataclass(frozen=True, kw_only=True)
 class HagerHigham(Method):
     """Deterministic lower estimate of the induced 1-norm condition number.
 
@@ -849,25 +845,19 @@ def _interval(interval):
     return float(lo), float(hi)
 
 
-@dataclass(frozen=True)
-class ADI(_Iteration):
+@dataclass(frozen=True, kw_only=True)
+class ADI(Method):
     """Solve a weighted Kronecker sum by alternating direction implicit iteration.
 
     Give (p, q) shifts for AX + XBᵀ = C, or bounds on the spectra of the
     two weighted axes A and B. The intervals for A and -B must be disjoint.
-    Scalar shifts repeat up to max_iterations. Arrays supply one shift per step.
+    Scalar shifts specify one step. Arrays supply one shift per step.
     """
-
-    _minimum_iterations: ClassVar[int] = 1
 
     shifts: Any = None
     bounds: tuple[tuple[float, float], tuple[float, float]] | None = static(default=None)
-    rtol: float | None = static(default=None)
-    atol: float = static(default=0.0)
-    max_iterations: int | None = static(default=None)
 
     def __post_init__(self):
-        super().__post_init__()
         if self.shifts is not None and self.bounds is not None:
             raise ValueError("ADI shifts and bounds are mutually exclusive")
         if self.bounds is not None:
@@ -895,7 +885,7 @@ class ADI(_Iteration):
         return replace(self, shifts=tuple(map(conjugate, self.shifts)))
 
 
-@dataclass(frozen=True)
+@dataclass(frozen=True, kw_only=True)
 class Arnoldi(_Iteration):
     """Keyed Arnoldi, with thick restarts when more than one cycle is requested.
 
@@ -904,18 +894,18 @@ class Arnoldi(_Iteration):
     the largest magnitude in the projected spectrum. Selection is by magnitude.
     """
 
-    subspace_dim: int | None = static(default=None)
-    num_restarts: int = static(default=1)
+    num_steps: int | None = static(default=None)
+    num_cycles: int = static(default=1)
     rtol: float | None = static(default=None)
 
     def __post_init__(self):
         super().__post_init__()
-        self._count("num_restarts")
-        if self.subspace_dim is not None:
-            self._count("subspace_dim")
+        self._count("num_cycles")
+        if self.num_steps is not None:
+            self._count("num_steps")
 
 
-@dataclass(frozen=True)
+@dataclass(frozen=True, kw_only=True)
 class ArnoldiFunction(_Iteration):
     """Arnoldi approximation of f(A) b for an analytic f and a general square A.
 
@@ -934,21 +924,17 @@ class ArnoldiFunction(_Iteration):
         rtol: The stopping tolerance on the indicator, which compares successive
             projections and the projection defect. It estimates convergence
             without bounding forward error for nonnormal operators.
-        num_restarts: Only one cycle is supported. Restarted spectral Arnoldi
-            computes Ritz pairs and cannot supply a function-action basis.
     """
 
     num_steps: int = static(default=30)
     rtol: float | None = static(default=None)
-    num_restarts: int = static(default=1)
 
     def __post_init__(self):
         super().__post_init__()
         self._count("num_steps")
-        self._count("num_restarts")
 
 
-@dataclass(frozen=True)
+@dataclass(frozen=True, kw_only=True)
 class LanczosFunction(_Iteration):
     """Hermitian Krylov action with full reorthogonalization.
 
@@ -987,7 +973,7 @@ def fixed_numbers(values, name):
     return tuple(result)
 
 
-@dataclass(frozen=True)
+@dataclass(frozen=True, kw_only=True)
 class RationalKrylov(_Iteration):
     """Project every pole of a `stx.linalg.PartialFraction` onto one rational Krylov space.
 
@@ -998,33 +984,33 @@ class RationalKrylov(_Iteration):
 
     Args:
         poles: The fixed shifts ξ. By default each pole of the fraction is used once,
-            which spans the exact answer. A few shared shifts with more `steps` save
+            which spans the exact answer. A few shared shifts with more `num_steps` save
             factorizations when the fraction has many poles.
-        steps: The number of solves per right-hand side, by default the number of
+        num_steps: The number of solves per right-hand side, by default the number of
             distinct pole solves of the fraction.
 
     Examples:
         >>> a = stx.diag(np.array([1., 3.]))
         >>> r = stx.linalg.PartialFraction(poles=(-1., 0.), weights=(1., 1.))
-        >>> method = stx.methods.RationalKrylov(poles=(-1.,), steps=1)
+        >>> method = stx.methods.RationalKrylov(poles=(-1.,), num_steps=1)
         >>> with stx.use_backend("numpy"):
         ...     x = stx.compute(stx.linalg.rational_action(a, np.ones(2), r, method=method))
         >>> np.testing.assert_allclose(x, [1.5, 7 / 12])
     """
 
     poles: tuple[complex, ...] = static(default=())
-    steps: int | None = static(default=None)
+    num_steps: int | None = static(default=None)
     rtol: float | None = static(default=None)
     atol: float = static(default=0.0)
 
     def __post_init__(self):
         super().__post_init__()
         object.__setattr__(self, "poles", fixed_numbers(self.poles, "RationalKrylov poles"))
-        if self.steps is not None:
-            self._count("steps")
+        if self.num_steps is not None:
+            self._count("num_steps")
 
 
-@dataclass(frozen=True)
+@dataclass(frozen=True, kw_only=True)
 class TaylorExp(_Iteration):
     """Scaled Taylor action with at most max_terms terms at each of num_substeps substeps.
 
@@ -1042,11 +1028,10 @@ class TaylorExp(_Iteration):
             self._count(name)
 
 
-@dataclass(frozen=True)
+@dataclass(frozen=True, kw_only=True)
 class CyclicReduction(_Iteration):
     """Solve a block tridiagonal system in logarithmically many stages."""
 
-    _public_namespace = "structures"
     rtol: float | None = static(default=None)
     atol: float = static(default=0.0)
 
@@ -1054,9 +1039,9 @@ class CyclicReduction(_Iteration):
         super().__post_init__()
 
 
-@dataclass(frozen=True)
+@dataclass(frozen=True, kw_only=True)
 class CirculantEmbedding(Method):
-    """Verified embedding of order ``2*order``; order defaults to the Toeplitz order.
+    """Verify an embedding of order ``2*size``. The default size is the Toeplitz order.
 
     Larger sizes zero-pad the unknown lags; they do not extend a covariance
     function. No size is guaranteed to have a positive embedding for every PD
@@ -1064,14 +1049,14 @@ class CirculantEmbedding(Method):
     """
 
     exact: ClassVar[bool] = True
-    order: int | None = static(default=None)
+    size: int | None = static(default=None)
 
     def __post_init__(self):
-        if self.order is not None:
-            self._count("order")
+        if self.size is not None:
+            self._count("size")
 
 
-@dataclass(frozen=True)
+@dataclass(frozen=True, kw_only=True)
 class GraphProbing(Method):
     """Use static sparsity to probe a main diagonal with one product per color.
 
@@ -1080,9 +1065,8 @@ class GraphProbing(Method):
     to separate vertices within two steps, and inner_method= for the probe solves.
     """
 
-    _public_namespace = "sparsity"
-    rows: tuple[int, ...] = static()
-    cols: tuple[int, ...] = static()
+    rows: tuple[int, ...] = static(kw_only=False)
+    cols: tuple[int, ...] = static(kw_only=False)
     distance: int = static(default=2)
     inner_method: Method | None = None
 
@@ -1103,10 +1087,41 @@ class GraphProbing(Method):
             if self.inner_method is not None
             else ""
         )
-        return f"stx.sparsity.GraphProbing(rows=..., cols=..., distance={self.distance}{solve})"
+        return f"stx.methods.GraphProbing(rows=..., cols=..., distance={self.distance}{solve})"
+
+
+@dataclass(frozen=True, kw_only=True)
+class BFGS(Method):
+    """BFGS forward iterations with implicit derivatives of the exact final Hessian.
+
+    ``inverse_scale`` is the positive initial inverse-Hessian scale.
+    The full history is retained, bounded by ``max_iterations``.
+    """
+
+    inverse_scale: float = static(default=1.0)
+
+    def __post_init__(self):
+        self._real("inverse_scale", positive=True)
+
+
+@dataclass(frozen=True, kw_only=True)
+class LBFGS(BFGS):
+    """BFGS with only the most recent ``history_size`` curvature pairs."""
+
+    history_size: int = static(default=10)
+
+    def __post_init__(self):
+        super().__post_init__()
+        self._count("history_size")
 
 
 __all__ = [
+    "CyclicReduction",
+    "GraphProbing",
+    "Nystrom",
+    "PivotedCholesky",
+    "BFGS",
+    "LBFGS",
     "Method",
     "Auto",
     "CG",
@@ -1142,6 +1157,8 @@ __all__ = [
 _register_kinds(Method)
 
 PLAN_TYPES = (
+    BFGS,
+    LBFGS,
     Method,
     IterativeRefinement,
     Nystrom,

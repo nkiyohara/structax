@@ -654,7 +654,7 @@ class Fragments:
                     ax, normal_residual, result.value, b, rtol, method.atol, witness=witness
                 )
             else:
-                holds = checks.within_tolerance(ax, b, rtol, method.atol)
+                holds = checks.within_tolerance(ax, b, rtol, getattr(method, "atol", 0.0))
             valid = require(holds, Status.NOT_CONVERGED, per_column=True)
         return self.builder.result(
             guard(result.value, valid),

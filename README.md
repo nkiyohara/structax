@@ -147,7 +147,7 @@ an existing array and suggests builders and promises to check.
 | `structures.block_tridiagonal(diagonal, lower)` | One block Cholesky factorization for the mean, variances, log determinant and a draw | [Kalman smoothing](https://nkiyohara.github.io/structax/latest/examples/kalman-smoothing/) |
 | `einsum("ij,kl->ik\|jl", A, B)` and other contractions | The plans of the corresponding structured builders, through one e-graph | [Tensors and networks](https://nkiyohara.github.io/structax/latest/guide/tensors-and-networks/) |
 | `sparsity.static_sparse(...)`, `toeplitz(c)`, `structures.hodlr(...)` | Sparse Cholesky, superfast Toeplitz and hierarchical factorizations | [Operators and queries](https://nkiyohara.github.io/structax/latest/guide/operators-and-queries/) |
-| `state_space.lti_state_space(...)`, `structures.tensor_train(cores)` | Scans and FFTs for state-space layers, and core-by-core tensor-train products | [State-space layers](https://nkiyohara.github.io/structax/latest/examples/state-space-layers/) |
+| `structures.lti_state_space(...)`, `structures.tensor_train(cores)` | Scans and FFTs for state-space layers, and core-by-core tensor-train products | [State-space layers](https://nkiyohara.github.io/structax/latest/examples/state-space-layers/) |
 
 Sums, products, Kronecker products, blocks and inverses of operators are operators. The
 [operators guide](https://nkiyohara.github.io/structax/latest/guide/operators-and-queries/)

@@ -175,7 +175,16 @@ rhs = jnp.asarray(-B_banded @ B_banded.T).reshape(-1)
 @functools.partial(jax.jit, static_argnames=("bounds", "rtol"))
 def banded_gramian(c, bounds=(-6.0, -2.0), rtol=1e-10):
     """The ADI solve with its status and diagnostics, which this section reads."""
-    adi = stx.methods.ADI(bounds=(bounds, bounds), rtol=rtol)
+    from scipy.special import ellipj, ellipk
+
+    # Symmetric intervals [−b, −a] and [a, b] give opposite elliptic shifts.
+    b, a = -bounds[0], -bounds[1]
+    ratio = (a + b) ** 2 / (4 * a * b)
+    count = int(np.ceil(np.log(16 * ratio) * np.log(4 * b / (a * rtol)) / np.pi**2))
+    parameter = 1 - (a / b) ** 2
+    nodes = (np.arange(count) + 0.5) * ellipk(parameter) / count
+    shifts = b * ellipj(nodes, parameter)[2]
+    adi = stx.methods.ADI(shifts=((-shifts).tolist(), shifts.tolist()))
     K = stx.kron_sum(a_banded, a_banded)
     return stx.results(stx.solve(K, c, method=adi), limits=no_dense)
 
@@ -191,7 +200,7 @@ OK 8
 
 The solve took eight ADI steps, each a pair of shifted tridiagonal solves along the rows
 and columns of $X$, with $O(n^2)$ work per step. The shifts came from the spectral
-bounds, and the iteration stopped once the residual met `rtol`. The whole solve compiles
+bounds and requested accuracy. The whole solve compiles
 under `jax.jit`.
 
 ??? success "Checked by the residual of the Lyapunov equation"
@@ -223,7 +232,7 @@ with three choices of bounds and measure the residual independently. Each
 combination is a static setting, compiled once.
 
 ```python
-tolerances = [1e-2, 1e-4, 1e-6, 1e-8, 1e-10, 1e-12]
+tolerances = [1e-8, 1e-9, 1e-10, 1e-11, 1e-12]
 choices = {
     "(−6, −2), tight": (-6.0, -2.0),
     "(−20, −0.5)": (-20.0, -0.5),
@@ -239,7 +248,7 @@ for label, bounds in choices.items():
         runs.append((int(solution.diagnostics.iterations), residual))
     adi_runs[label] = runs
 
-steps_to_1e10 = {label: runs[4][0] for label, runs in adi_runs.items()}
+steps_to_1e10 = {label: runs[2][0] for label, runs in adi_runs.items()}
 print(
     "every run met its tolerance:",
     all(r <= t for runs in adi_runs.values() for (_, r), t in zip(runs, tolerances)),

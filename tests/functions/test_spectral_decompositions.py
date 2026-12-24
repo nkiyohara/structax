@@ -124,7 +124,7 @@ def test_hermitian_ritz_vectors(autodiff_backend, which, method):
     elif method == "lobpcg":
         method = stx.methods.LOBPCG()
     else:
-        method = stx.methods.LOBPCG(preconditioner=stx.preconditioning.Nystrom(3, key=key(4)))
+        method = stx.methods.LOBPCG(preconditioner=stx.methods.Nystrom(3, key=key(4)))
     a = stx.diag(array(spectrum), stx.positive_definite)
     query = eigenpairs(a, k=2, method=method, which=which, key=key(3))
     result = stx.results(query, limits=MATRIX_FREE)
@@ -137,7 +137,7 @@ def test_hermitian_ritz_vectors(autodiff_backend, which, method):
 
 @pytest.mark.slow
 @pytest.mark.parametrize(
-    "method", (stx.methods.Lanczos(max_iterations=2), stx.methods.LOBPCG(max_iterations=1))
+    "method", (stx.methods.Lanczos(num_steps=2), stx.methods.LOBPCG(max_iterations=1))
 )
 def test_hermitian_ritz_nonconvergence(autodiff_backend, method):
     array, key = autodiff_backend.array, autodiff_backend.key
@@ -166,12 +166,12 @@ def test_arnoldi_restart_and_nonconvergence(autodiff_backend):
     upper = np.full(6, 0.2)
     matrix = np.diag(spectrum) + np.diag(upper, k=1)
     a = stx.banded((array(spectrum), array(upper)), (0, 1))
-    one = eigenpairs(a, k=2, method=Arnoldi(5), key=key(2))
+    one = eigenpairs(a, k=2, method=Arnoldi(num_steps=5), key=key(2))
     answer = stx.results(one, limits=MATRIX_FREE)
     assert int(answer.status) == stx.Status.NOT_CONVERGED
     assert all(np.isnan(part).all() for part in map(np.asarray, answer.value))
 
-    restarted = eigenpairs(a, k=2, method=Arnoldi(5, num_restarts=7), key=key(2))
+    restarted = eigenpairs(a, k=2, method=Arnoldi(num_steps=5, num_cycles=7), key=key(2))
     answer = stx.results(restarted, limits=MATRIX_FREE)
     values, vectors = map(np.asarray, answer.unwrap())
     assert int(answer.diagnostics.iterations) == 23
@@ -240,7 +240,7 @@ def test_jax_jit_and_vmap():
 def test_eigenpairs_selects_the_query_end_with_the_same_arnoldi_method():
     with jax.enable_x64():
         a = stx.dense(jnp.diag(jnp.arange(2.0, 6.0)) + jnp.diag(jnp.ones(3), k=1))
-        method = Arnoldi(subspace_dim=4)
+        method = Arnoldi(num_steps=4)
         key = jax.random.key(11)
         for options, expected in (({}, 5.0), ({"which": "smallest"}, 2.0)):
             answer = stx.results(eigenpairs(a, k=1, method=method, key=key, **options))
@@ -418,7 +418,7 @@ def test_compiled_arnoldi_on_nonnormal_advection_diffusion():
         a = stx.banded(
             (jnp.full(n - 1, lower), jnp.full(n, 2.0), jnp.full(n - 1, upper)), (-1, 0, 1)
         )
-        method = Arnoldi(subspace_dim=26, num_restarts=8, rtol=1e-8)
+        method = Arnoldi(num_steps=26, num_cycles=8, rtol=1e-8)
         query = eigenpairs(a, k=3, method=method, key=jax.random.key(0))
         plan = stx.plan(query, rules=RULES, limits=MATRIX_FREE)
         assert sum(step.op == "restarted_arnoldi" for step in plan._program.body) == 1
@@ -463,7 +463,7 @@ def test_general_eigenpairs_smoke(autodiff_backend, kind):
 
 @pytest.mark.parametrize(
     *representative_cases(
-        ("method", (stx.methods.Lanczos(max_iterations=2), stx.methods.LOBPCG(max_iterations=1)))
+        ("method", (stx.methods.Lanczos(num_steps=2), stx.methods.LOBPCG(max_iterations=1)))
     )
 )
 def test_hermitian_ritz_nonconvergence_smoke(autodiff_backend, method):

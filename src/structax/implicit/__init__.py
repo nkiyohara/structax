@@ -9,7 +9,6 @@ Call the function’s `.results(...)` method to retain status and diagnostics wi
 
 from .fixed_points import fixed_point
 from .minimization import minimize
-from .quasi_newton import BFGS, LBFGS
 from .roots import find_root
 
-__all__ = ["find_root", "minimize", "fixed_point", "BFGS", "LBFGS"]
+__all__ = ["find_root", "minimize", "fixed_point"]

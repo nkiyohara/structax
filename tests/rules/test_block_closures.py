@@ -134,7 +134,7 @@ def hierarchy(kind, convert):
         return stx.structures.hodlr(blocks, ((basis,),))
     if kind == "hss":
         return stx.structures.hss(blocks, basis, b_generators=((convert(np.ones((1, 1))),),))
-    return stx.state_space.semiseparable(
+    return stx.structures.semiseparable(
         convert(np.arange(4.0) + 4), convert(np.ones((4, 1)) * 0.1), convert(np.ones((4, 1)) * 0.2)
     )
 

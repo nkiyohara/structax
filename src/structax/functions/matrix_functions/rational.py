@@ -620,7 +620,7 @@ def _project_systems(a, b, poles, query):
     method = query.method
     n, matrix = int(a.shape[0]), b.ndim == 2
     cycle = method.poles or poles
-    steps = min(len(cycle) if method.steps is None else method.steps, n - 1)
+    steps = min(len(cycle) if method.num_steps is None else method.num_steps, n - 1)
     dtype = working_precision(a, b)
     if any(isinstance(pole, complex) for pole in cycle[:steps]):
         dtype = working_dtype(dtype, "complex")

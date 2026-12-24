@@ -178,8 +178,8 @@ def moments(weights):
 
 
 (m1, S1), (m2, S2) = moments(a), moments(b)
-source = Gaussian.from_covariance(stx.dense(jnp.asarray(S1), stx.positive_definite), m1)
-target = Gaussian.from_covariance(stx.dense(jnp.asarray(S2), stx.positive_definite), m2)
+source = Gaussian.from_covariance(stx.dense(jnp.asarray(S1), stx.positive_definite), mean=m1)
+target = Gaussian.from_covariance(stx.dense(jnp.asarray(S2), stx.positive_definite), mean=m2)
 bures = float(source.wasserstein2_squared(target))
 print(f"Bures–Wasserstein W₂² of the moments: {bures:.4f}")
 print(f"Sinkhorn transport cost at ε = {epsilons[-1]}: {costs[-1]:.4f}")
@@ -290,8 +290,8 @@ def interpolant(t):
 @jax.jit
 @jax.vmap
 def w2_squared(m, S, n, R):
-    first = Gaussian.from_covariance(stx.dense(S, stx.positive_definite), m)
-    second = Gaussian.from_covariance(stx.dense(R, stx.positive_definite), n)
+    first = Gaussian.from_covariance(stx.dense(S, stx.positive_definite), mean=m)
+    second = Gaussian.from_covariance(stx.dense(R, stx.positive_definite), mean=n)
     return first.wasserstein2_squared(second)
 
 
@@ -368,7 +368,7 @@ M1, M2 = rng.standard_normal((p, q)), rng.standard_normal((p, q))
 def matrix_normal_w2(U1, V1, M1, U2, V2, M2):
     def law(U, V, M):
         cov = stx.kron(stx.dense(U, stx.positive_definite), stx.dense(V, stx.positive_definite))
-        return Gaussian.from_covariance(cov, M.reshape(-1), limits=no_dense)
+        return Gaussian.from_covariance(cov, mean=M.reshape(-1), limits=no_dense)
 
     return law(U1, V1, M1).wasserstein2_squared.results(law(U2, V2, M2))
 
@@ -426,7 +426,7 @@ def covariance_columns(covariance):
 @jax.jit
 def exact_posterior(Km, Kn, mean, H, y):
     cov = stx.kron(stx.dense(Km, stx.positive_definite), stx.dense(Kn, stx.positive_definite))
-    posterior = Gaussian.from_covariance(cov, mean).condition(stx.dense(H), y, rank=m + n - 1)
+    posterior = Gaussian.from_covariance(cov, mean=mean).condition(stx.dense(H), y, rank=m + n - 1)
     columns = covariance_columns(posterior.covariance)
     return posterior.mean.results(), columns, posterior.rank
 

@@ -190,7 +190,7 @@ def block_tridiagonal(
 
     For N blocks of order b, solves, `logdet` and the blocks of the inverse inside
     the band cost O(N b³) by block Cholesky or block LU, never the (N b)³ of the full
-    matrix. `stx.structures.CyclicReduction` trades work for O(log N) depth.
+    matrix. `stx.methods.CyclicReduction` trades work for O(log N) depth.
 
     Args:
         diagonal: An array of shape ``(N, b, b)``.
@@ -390,19 +390,17 @@ def _block_bidiagonal_solve(op: BlockBidiagonal) -> bool:
     return True
 
 
-def block_bidiagonal(
-    diagonal, off_diagonal, *properties: Property, upper: bool = False
-) -> Operator:
+def block_bidiagonal(diagonal, off_diagonal, *properties: Property, lower: bool = True) -> Operator:
     """Build from operator sequences, direct sums, stacks, or 3-D arrays.
 
-    Array diagonal blocks read only the triangle selected by `upper`, as in `triangular`.
+    Array diagonal blocks read only the triangle selected by `lower`, as in `triangular`.
     """
     structured = isinstance(diagonal, (BlockDiagonal, MappedDirectSum)) or (
         isinstance(diagonal, Sequence) and all(isinstance(part, Operator) for part in diagonal)
     )
     if not structured:
         diagonal, off_diagonal = array_input(diagonal, 3), array_input(off_diagonal, 3)
-    return assume(BlockBidiagonal(diagonal, off_diagonal, lower=not upper), *properties)
+    return assume(BlockBidiagonal(diagonal, off_diagonal, lower=lower), *properties)
 
 
 def _stack(values):

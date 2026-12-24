@@ -45,7 +45,6 @@ __all__ = [
     "gauss_newton",
     "empirical_fisher",
     "softmax_jacobian",
-    "softmax_fisher",
     "layer_norm_jacobian",
     "rms_norm_jacobian",
     "dirichlet_fisher",
@@ -103,14 +102,14 @@ def bfgs(s: Any, y: Any, *, scale: Any = 1.0) -> Operator:
     return _bfgs_history(s, y, scale, False)
 
 
-def bfgs_inverse(s: Any, y: Any, *, scale: Any = 1.0) -> Operator:
-    """Inverse BFGS as ``scale * I + U V.T``, equivalent to the two-loop action.
+def bfgs_inverse(s: Any, y: Any, *, inverse_scale: Any = 1.0) -> Operator:
+    """Inverse BFGS as ``inverse_scale * I + U V.T``, equivalent to the two-loop action.
 
-    ``scale`` scales the initial inverse Hessian. Thus this is the inverse of
-    ``bfgs(s, y, scale=1 / scale)``. The history conventions, complexity and
+    ``inverse_scale`` scales the initial inverse Hessian. Thus this is the inverse of
+    ``bfgs(s, y, scale=1 / inverse_scale)``. The history conventions, complexity and
     invalid-data behavior are those of `bfgs`.
     """
-    return _bfgs_history(s, y, scale, True)
+    return _bfgs_history(s, y, inverse_scale, True)
 
 
 def _nonnegative(value, name):
@@ -203,26 +202,26 @@ def _unitary_basis(factor, name):
     return basis
 
 
-def ekfac(qa: Any, qg: Any, scale: Any, *, damping: Any = 0.0) -> Operator:
-    """Eigenvalue-corrected K-FAC `Q diag(scale + damping) Qᴴ`, with `Q = QA ⊗ QG`.
+def ekfac(qa: Any, qg: Any, eigenvalues: Any, *, damping: Any = 0.0) -> Operator:
+    """Eigenvalue-corrected K-FAC `Q diag(eigenvalues + damping) Qᴴ`, with `Q = QA ⊗ QG`.
 
-    Both bases are square and unitary. `scale` contains nonnegative eigenvalues
+    Both bases are square and unitary. `eigenvalues` contains nonnegative eigenvalues
     as a vector or a matrix flattened in row-major order.
     See George et al. (2018), https://arxiv.org/abs/1806.03884.
     """
     qa = _unitary_basis(qa, "qa")
     qg = _unitary_basis(qg, "qg")
-    scale = _array(scale)
+    eigenvalues = _array(eigenvalues)
     size = qa.shape[0] * qg.shape[0]
-    if scale.ndim not in (1, 2) or prod(scale.shape) != size:
-        raise ValueError(f"scale must contain {size} eigenvalues in a vector or matrix")
-    if arithmetic_dtype(scale).kind not in "iuf":
-        raise TypeError("scale must be real")
+    if eigenvalues.ndim not in (1, 2) or prod(eigenvalues.shape) != size:
+        raise ValueError(f"eigenvalues must contain {size} eigenvalues in a vector or matrix")
+    if arithmetic_dtype(eigenvalues).kind not in "iuf":
+        raise TypeError("eigenvalues must be real")
     damping = _nonnegative(damping, "damping")
     definiteness = positive_definite if _positive_literal(damping) else positive_semidefinite
     basis = kron(qa, qg)
     return _guard_nonnegative(
-        basis @ diag(scale.reshape(-1) + damping, definiteness) @ basis.H,
+        basis @ diag(eigenvalues.reshape(-1) + damping, definiteness) @ basis.H,
         damping,
         origin="damping",
     )
@@ -269,11 +268,6 @@ def softmax_jacobian(probs: Any) -> Operator:
     """
     p = _real_vector(probs, "probs")
     return assume(diag(p) - low_rank(p[:, None]), hermitian, positive_semidefinite)
-
-
-def softmax_fisher(probs: Any) -> Operator:
-    """Categorical logits Fisher metric, equal to `softmax_jacobian(probs)`."""
-    return softmax_jacobian(probs)
 
 
 def _normalization_jacobian(x, eps, weight, *, center):

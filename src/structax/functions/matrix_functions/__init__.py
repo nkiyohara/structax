@@ -6,7 +6,8 @@ this facade assembles the rule registry in its established order."""
 from ...backends import register_kinds
 from ...methods import ArnoldiFunction, LanczosFunction, TaylorExp
 from .arnoldi import exp_action as exp_action
-from .arnoldi import phi_action as phi_action
+from .arnoldi import phi_actions as phi_actions
+from .arnoldi import phi_sum as phi_sum
 from .arnoldi import rules as arnoldi_rules
 from .chebyshev import (
     ChebyshevAction,
@@ -176,7 +177,8 @@ __all__ = [
     "matrix_function_tangent",
     "normal_schur_eigen",
     "parlett",
-    "phi_action",
+    "phi_sum",
+    "phi_actions",
     "phi_action_pullback",
     "phi_action_tangent",
     "polynomial_action",

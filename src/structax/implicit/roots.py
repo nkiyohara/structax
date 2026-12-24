@@ -128,7 +128,6 @@ def _vector_root(
     rules=None,
     verify_residuals=True,
     derivative_method: Method | Literal["direct"] | None = None,
-    derivative_rtol=None,
     iteration=None,
     primal_solver=None,
     certify=None,
@@ -145,7 +144,7 @@ def _vector_root(
         raise TypeError("x0 must be a one-dimensional inexact array")
 
     max_iterations = _validate_iteration(atol, max_iterations)
-    derivative_method = resolve_derivative_method(method, derivative_method, derivative_rtol)
+    derivative_method = resolve_derivative_method(method, derivative_method)
     limits = _default_limits(x0.shape[0], jacobian, method, limits)
     rules = default_rules if rules is None else rules
     backend = backend_of(x0)
@@ -305,7 +304,6 @@ def find_root(
     atol: float = 1e-10,
     max_iterations: int = 50,
     derivative_method: Method | Literal["direct"] | None = None,
-    derivative_rtol: float | None = None,
     holomorphic: bool = True,
     ndims: int = 0,
     in_axes: int | None | tuple[int | None, ...] = None,
@@ -352,8 +350,7 @@ def find_root(
     receiving a zero derivative.
 
     ``inner_method`` controls Newton's linear solves. ``derivative_method`` defaults to
-    that method; ``derivative_method="direct"`` explicitly selects direct solves.
-    ``derivative_rtol`` overrides the iterative relative tolerance
+    that method; ``derivative_method="direct"`` explicitly selects direct solves
     for both JVP and VJP. Direct derivatives retain one factor at the final
     point, including when no Newton steps are needed, and never refactor in AD.
     Iterative derivatives retain the operator. Diagnostics are nondifferentiable.
@@ -386,7 +383,7 @@ def find_root(
             in_axes,
             atol,
             max_iterations,
-            (jacobian, inner_method, limits, rules, derivative_rtol),
+            (jacobian, inner_method, limits, rules),
             derivative_method,
         )
     options = dict(
@@ -397,7 +394,6 @@ def find_root(
         verify_residuals=verify_residuals,
         rules=rules,
         derivative_method=derivative_method,
-        derivative_rtol=derivative_rtol,
     )
     return batch_solve(
         lambda initial, *params: coordinate_solve(

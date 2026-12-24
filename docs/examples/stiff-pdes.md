@@ -27,7 +27,7 @@ operator of an advection–diffusion–reaction problem on the unit square, eval
 those actions, and checks the results against dense SciPy computations.
 
 The notebook uses `stx.structures.tridiagonal_toeplitz`, `stx.banded`, `stx.kron_sum`,
-`stx.expm`, `stx.inv`, `stx.linalg.phi_action` with `stx.methods.TaylorExp`, and
+`stx.expm`, `stx.inv`, `stx.linalg.phi_sum` with `stx.methods.TaylorExp`, and
 `stx.methods.LanczosFunction` and `stx.methods.ArnoldiFunction`.
 
 The problem sizes are chosen to run in seconds on a CPU. A GPU is optional: on a
@@ -212,7 +212,7 @@ amplification of the backward flow below e^(8νt/h²) ≈ 148
 ## The non-normal flow from Taylor actions
 
 The advection–diffusion operator $A$ has no fast eigenbasis, and its eigenvectors
-are too ill-conditioned to use. `stx.linalg.phi_action` evaluates
+are too ill-conditioned to use. `stx.linalg.phi_sum` evaluates
 $\varphi_0(M)B_0 + \varphi_1(M)B_1 + \cdots + \varphi_p(M)B_p$ by a scaled Taylor
 series that touches $M$ only through products with vectors. With a single right-hand
 side it is the exponential action $e^{tA}u_0$.
@@ -224,7 +224,7 @@ taylor = stx.methods.TaylorExp(rtol=1e-12, max_terms=40, num_substeps=16)
 @jax.jit
 @stx.compute
 def advect(u):
-    return stx.linalg.phi_action(t * A, u, method=taylor)
+    return stx.linalg.phi_sum(t * A, u, method=taylor)
 
 
 advected = advect(u0)
@@ -272,7 +272,9 @@ with stx.use_backend("numpy"):
         exact = expm(span * dense) @ start
         krylov[label] = [
             np.linalg.norm(
-                stx.compute(stx.apply(stx.expm(span * op), start, method=Method(m, rtol=1e3)))
+                stx.compute(
+                    stx.apply(stx.expm(span * op), start, method=Method(num_steps=m, rtol=1e3))
+                )
                 - exact
             )
             / np.linalg.norm(exact)
@@ -318,7 +320,7 @@ $$
 \end{aligned}
 $$
 
-Each step is one call to `stx.linalg.phi_action` with two or three right-hand sides; the
+Each step is one call to `stx.linalg.phi_sum` with two or three right-hand sides; the
 three $\varphi$ functions share one Taylor recurrence. ETD2 is a two-step method,
 started here with one ETD1 step.
 
@@ -339,11 +341,11 @@ def etd(op, rate, u, count, order):
         u, previous = carry
         now = reaction(u)
         sides = (u, tau * now) if order == 1 else (u, tau * now, tau * (now - previous))
-        return stx.compute(stx.linalg.phi_action(M, *sides, method=stepper)), now
+        return stx.compute(stx.linalg.phi_sum(M, *sides, method=stepper)), now
 
     previous = reaction(u)
     if order == 2:  # one ETD1 step supplies N_{k-1}
-        u = stx.compute(stx.linalg.phi_action(M, u, tau * previous, method=stepper))
+        u = stx.compute(stx.linalg.phi_sum(M, u, tau * previous, method=stepper))
     return jax.lax.fori_loop(order - 1, count, step, (u, previous))[0]
 
 
@@ -409,7 +411,7 @@ guess = jnp.array([0.008, 0.8, 0.7])
 
 def misfit(params):
     op = advection_diffusion(*params)
-    u = stx.compute(stx.linalg.phi_action(t * op, u0, method=taylor))
+    u = stx.compute(stx.linalg.phi_sum(t * op, u0, method=taylor))
     return 0.5 * jnp.sum((u - observed) ** 2)
 
 

@@ -130,7 +130,9 @@ def test_rule_statements_and_lean_declarations():
 
     from structax.interop.lean import _MATHLIB_THEOREMS, theorems
 
-    declarations = theorems(Path(__file__).resolve().parents[2] / "lean") | _MATHLIB_THEOREMS
+    declarations = (
+        theorems(lean_root=Path(__file__).resolve().parents[2] / "lean") | _MATHLIB_THEOREMS
+    )
     for rule in tensor_network_rewrites:
         assert rule.kind in {"rewrite", "equivalence"}
         assert rule.statement and rule.proof in declarations

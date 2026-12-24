@@ -118,7 +118,7 @@ step, logdet, diagonal = stx.values(answers)
 Computation 2002](https://doi.org/10.1162/08997660260028683)). `J` can be
 `stx.jacobian(f, x)`, known only by its products, and `W` the Fisher metric of the
 output distribution. For softmax outputs with probabilities $p$ that metric is
-`softmax_fisher(p)` $= \operatorname{diag}(p) - p p^\mathsf{T}$. With no matrix stored,
+`softmax_jacobian(p)` $= \operatorname{diag}(p) - p p^\mathsf{T}$. With no matrix stored,
 the solve is a named CG.
 
 ```python
@@ -141,7 +141,7 @@ def logits(theta):
 
 p = jax.nn.softmax(logits(theta))
 H = curvature.gauss_newton(
-    stx.jacobian(logits, theta), weights=curvature.softmax_fisher(p), damping=0.1
+    stx.jacobian(logits, theta), weights=curvature.softmax_jacobian(p), damping=0.1
 )
 g = jnp.asarray(rng.standard_normal(30))
 query = stx.solve(H, g, method=stx.methods.CG(rtol=1e-12))
@@ -329,13 +329,13 @@ True
 | Builder | Operator |
 |---|---|
 | `factored_kfac(A, G, damping_a=α, damping_g=γ)` | $(A + \alpha I) \otimes (G + \gamma I)$ |
-| `softmax_jacobian(p)`, `softmax_fisher(p)` | $\operatorname{diag}(p) - p p^\mathsf{T}$, Hermitian positive semidefinite, with the ones vector in its null space |
+| `softmax_jacobian(p)` | $\operatorname{diag}(p) - p p^\mathsf{T}$, Hermitian positive semidefinite, with the ones vector in its null space |
 | `rms_norm_jacobian(x, eps=ε, weight=w)` | Jacobian of $w \odot x / \sqrt{\overline{x^2} + \varepsilon}$ |
 | `dirichlet_fisher(α)` | $\operatorname{diag}(\psi_1(\alpha)) - \psi_1(\textstyle\sum_i \alpha_i)\, \mathbf{1}\mathbf{1}^\mathsf{T}$, positive definite for two or more concentrations |
 | `bfgs(S, Y, scale=γ)` | The BFGS Hessian from $m$ step and gradient-change columns: $\gamma I$ plus an update of rank at most $2m$, applied in $O(nm)$ |
-| `bfgs_inverse(S, Y, scale=γ)` | The inverse BFGS Hessian $\gamma I + U V^{\mathsf T}$, the two-loop recursion as an operator |
+| `bfgs_inverse(S, Y, inverse_scale=γ)` | The inverse BFGS Hessian $\gamma I + U V^{\mathsf T}$, the two-loop recursion as an operator |
 
-`softmax_fisher(p)` is singular. Solve with it after damping, as
+`softmax_jacobian(p)` is singular. Solve with it after damping, as
 `H + 0.1 * stx.structures.identity_like(H)`, or apply `stx.pinv(H, rank=len(p) - 1)`.
 
 The [second-order training example](../examples/second-order-training.md) uses these

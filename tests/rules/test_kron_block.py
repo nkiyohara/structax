@@ -9,7 +9,6 @@ import pytest
 from support.cases import representative_cases
 
 import structax as stx
-from structax import preconditioning as pc
 from structax.families.kronecker.kron_block import (
     distribute_kron_lowrank_over_diagonal,
     kron_diagonal_to_mapped_direct_sum,
@@ -304,7 +303,7 @@ def test_circulant_kronecker_adi_uses_public_helpers():
         stx.identity(3), stx.diag(jnp.asarray(right))
     )
     rhs = jnp.arange(1.0, 7.0)
-    method = pc.ADI(shifts=(jnp.asarray(np.linalg.eigvalsh(left)), -1.0), rtol=1e-12)
+    method = stx.methods.ADI(shifts=(jnp.asarray(np.linalg.eigvalsh(left)), -1.0))
     query = stx.solve(operator, rhs, method=method)
     plan = stx.plan(query, limits=stx.Limits(max_dense_entries=0))
     assert "solve_adi" in plan.explain()

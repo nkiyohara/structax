@@ -72,7 +72,7 @@ def _settings(a, rank, key, oversampling, power_iterations=0):
 
 
 def randomized_svd_operator(
-    a: Operator, rank: int, *, key: Any, oversampling: int = 8, power_iterations: int = 1
+    a: Operator, rank: int, *, key: Any, oversampling: int = 8, power_iterations: int = 2
 ) -> Operator:
     """Approximate A by U diag(s) Vᴴ using only thin operator products.
 

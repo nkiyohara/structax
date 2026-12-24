@@ -142,21 +142,6 @@ def square_pencil(a, b):
     return _Pencil(a, b)
 
 
-def _homogeneous_pencil(name, a, metric, *, k, which, method, key):
-    """The pencil of a homogeneous query, which always reports its whole spectrum."""
-    _end(which)
-    if k is not None or which != "largest" or method is not None or key is not None:
-        raise ValueError(
-            f"{name} with homogeneous=True computes the whole spectrum by QZ. "
-            "Leave out k, which, method and key."
-        )
-    if metric is None:
-        is_square(a)
-        metric = identity(a.shape[0], dtype=a.dtype)
-    require_operator(f"{name} metric", metric)
-    return square_pencil(a, metric)
-
-
 def eigvals(
     a: Operator,
     *,
@@ -165,17 +150,12 @@ def eigvals(
     method: Method | None = None,
     key: Array | None = None,
     metric: Operator | None = None,
-    homogeneous: bool = False,
 ) -> Query:
     """The eigenvalues of a square operator, or of a pencil when `metric` is given.
 
     A full Hermitian spectrum is real and in ascending order. A general spectrum is
     complex, in decreasing magnitude order. With a positive definite metric M these are
     the λ with K v = λ M v for some v ≠ 0, in the same order.
-
-    With ``homogeneous=True`` the metric B can be any square operator, also a singular
-    one. Each eigenvalue is then a pair (α, β) with λ = α / β, as `eigenpairs` describes,
-    and β = 0 is an infinite eigenvalue.
 
     Args:
         a: A square operator.
@@ -186,29 +166,21 @@ def eigvals(
             `stx.methods.LOBPCG()`.
         key: A random key for the iterative method's start.
         metric: A square operator of the same shape. It must carry or imply the
-            `stx.positive_definite` promise unless `homogeneous` is true.
-        homogeneous: Return the pairs (α, β) of the whole spectrum.
+            `stx.positive_definite` promise.
 
     Returns:
-        A lazy query whose value has shape ``(n,)`` or ``(k,)``, or ``(2, n)`` with rows
-        α and β when `homogeneous` is true.
+        A lazy query whose value has shape ``(n,)`` or ``(k,)``.
 
     Examples:
         The second eigenvalue of this pencil is infinite:
 
         >>> A, B = stx.diag(np.array([6.0, 5.0])), stx.diag(np.array([2.0, 0.0]))
-        >>> alpha, beta = stx.compute(stx.eigvals(A, metric=B, homogeneous=True))
+        >>> alpha, beta = stx.compute(stx.linalg.generalized_eigvals(A, B))
         >>> print(alpha.real, beta.real)
         [6. 5.] [2. 0.]
     """
     require_operator("eigvals", a)
     require_method("eigvals", method)
-    if homogeneous:
-        return PencilEigenvalues(
-            operator=_homogeneous_pencil(
-                "eigvals", a, metric, k=k, which=which, method=method, key=key
-            )
-        )
     if metric is None:
         return ordinary_eigvals(a, k=k, which=which, method=method, key=key)
     is_square(a)
@@ -229,8 +201,7 @@ def eigenpairs(
     method: Method | None = None,
     key: Array | None = None,
     metric: Operator | None = None,
-    homogeneous: bool = False,
-) -> Eigenpairs | PencilEigenpairs:
+) -> Eigenpairs:
     """Return (values, vectors), with unit-norm right eigenvectors as columns.
 
     A full Hermitian spectrum is algebraically ascending. Partial results start
@@ -247,19 +218,6 @@ def eigenpairs(
     spectra with a metric. They need separated eigenvalues and a locally fixed column
     phase.
 
-    With ``homogeneous=True`` the metric B can be any square operator, also a singular
-    one, and the value is ``(pairs, V)`` for the whole spectrum. Column i of `pairs`
-    holds α and β with β A v = α B v for the unit vector v in column i of V, so that
-    λ = α / β, and β = 0 is an infinite eigenvalue. The pair has the scale of the
-    pencil: |α| = ‖A v‖ and |β| = ‖B v‖. β is real and positive, except near an
-    infinite eigenvalue, where |β| relative to the largest one is less than half of
-    |α| relative to the largest one. There α is real and positive instead.
-
-    The pairs are in the order of the decomposition. A pencil with det(A − λ B) = 0 for
-    every λ has no spectrum and is `UNRESOLVED`, also when only rounding separates it
-    from such a pencil. QZ runs on the CPU, as in `generalized_schur`. First derivatives
-    are available at separated eigenvalues, also at an infinite one.
-
     Examples:
         >>> K = stx.dense(np.array([[2.0, 1.0], [1.0, 2.0]]), stx.hermitian)
         >>> values, vectors = stx.compute(stx.eigenpairs(K))
@@ -271,13 +229,6 @@ def eigenpairs(
         [3.] (2, 1)
     """
     require_operator("eigenpairs", a)
-    if homogeneous:
-        require_method("eigenpairs", method)
-        return PencilEigenpairs(
-            operator=_homogeneous_pencil(
-                "eigenpairs", a, metric, k=k, which=which, method=method, key=key
-            )
-        )
     is_square(a)
     _end(which)
     k = spectral_count(k, a.shape[0], method)
@@ -337,9 +288,7 @@ def singular_triplets(
     return SingularTriplets(operator=a, k=k, method=method, key=key)
 
 
-def krylov_projection(
-    a: Operator, b: Array, *, method: Arnoldi | Lanczos, steps: int | None = None
-) -> KrylovProjection:
+def krylov_projection(a: Operator, b: Array, *, method: Arnoldi | Lanczos) -> KrylovProjection:
     """The Krylov decomposition A Q = Q H + r eᴴ started from the vector b.
 
     Q has orthonormal columns spanning the Krylov space of b, H is upper Hessenberg
@@ -351,8 +300,6 @@ def krylov_projection(
         b: The starting vector, of shape ``(n,)``.
         method: Unrestarted `stx.methods.Arnoldi()` or `stx.methods.Lanczos()`. Restarted Arnoldi
             returns Ritz pairs rather than this projection.
-        steps: The number of Krylov steps. Defaults to the method's subspace size
-            or iteration count.
 
     Returns:
         A lazy query whose value is ``(Q, H, r, active)``.
@@ -364,14 +311,14 @@ def krylov_projection(
     if len(b.shape) != 1:
         raise ValueError("a Krylov projection needs one starting vector")
     if isinstance(method, Arnoldi):
-        if method.num_restarts != 1:
+        if method.num_cycles != 1:
             raise ValueError("a Krylov projection needs unrestarted Arnoldi")
-        default = method.subspace_dim
+        default = method.num_steps
     elif isinstance(method, Lanczos):
-        default = method.max_iterations
+        default = method.num_steps
     else:
         raise TypeError("a Krylov projection needs Arnoldi or Lanczos")
-    width = (int(a.shape[0]) if default is None else default) if steps is None else steps
+    width = int(a.shape[0]) if default is None else default
     if isinstance(width, bool) or not isinstance(width, Integral):
         raise ValueError("steps must be an integer")
     count_arg(width, a.shape[0])

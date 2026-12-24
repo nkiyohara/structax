@@ -117,7 +117,7 @@ def rules_page():
     from structax.interop import lean
 
     rules = list(stx.api.default_rules)
-    theorems = lean.theorems(ROOT / "lean")
+    theorems = lean.theorems(lean_root=ROOT / "lean")
     local = sum(rule.proof in theorems for rule in rules)
     mathlib = sum(bool(rule.proof) and not rule.proof.startswith("Structax.") for rule in rules)
     by_module = defaultdict(list)

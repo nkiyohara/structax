@@ -18,7 +18,7 @@ from structax.families.toeplitz import (
     bttb,
 )
 from structax.families.toeplitz.algorithms import (
-    bccb_preconditioner,
+    circulant_preconditioner,
     toeplitz_grid_sample,
     toeplitz_gs_diagonal,
     toeplitz_innovations,
@@ -106,7 +106,7 @@ def test_block_toeplitz_implicit_row(backend, complex_entries):
         rtol=2e-11,
         atol=2e-11,
     )
-    pre = bccb_preconditioner(a)
+    pre = circulant_preconditioner(a)
     q = stx.solve(
         a,
         convert(np.arange(6.0)),
@@ -318,7 +318,7 @@ def test_closures_and_chan(backend):
     signed = np.arange(15.0).reshape(3, 5) / 100
     t = bttb(convert(signed), shape=(2, 3))
     matrix = dense_grid(signed[..., None, None], (2, 3), False)
-    pre = bccb_preconditioner(t)
+    pre = circulant_preconditioner(t)
     result = to_host_array(pre.matvec(convert(np.eye(6))))
     # Nearest circulant is the average over simultaneous periodic translations.
     expected = np.zeros_like(matrix)

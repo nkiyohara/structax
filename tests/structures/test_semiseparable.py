@@ -417,9 +417,9 @@ def test_public_exports_and_scan_ownership():
     assert SemiseparableTriangular.__module__ == "structax.families.semiseparable.operators"
     assert package.Semiseparable is Semiseparable
     assert package.SemiseparableTriangular is SemiseparableTriangular
-    assert stx.state_space.semiseparable is semiseparable
-    assert stx.state_space.semiseparable_triangular is semiseparable_triangular
-    assert stx.state_space.causal_state_space is causal_state_space
+    assert stx.structures.semiseparable is semiseparable
+    assert stx.structures.semiseparable_triangular is semiseparable_triangular
+    assert stx.structures.causal_state_space is causal_state_space
     assert package.algorithms.semiseparable_scan is semiseparable_scan
     assert package.algorithms.semiseparable_associative_scan is semiseparable_associative_scan
     assert len(rules) == 46

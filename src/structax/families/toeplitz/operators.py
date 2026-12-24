@@ -237,6 +237,8 @@ class BlockToeplitz(Leaf):
 
 def bccb(kernel, *properties: Property) -> BCCB:
     """Build a scalar BCCB; each kernel axis specifies one periodic grid dimension."""
+    if isinstance(kernel, Property):
+        raise TypeError("kernel must be an array, got a Property")
     kernel = array_input(kernel, len(kernel.shape))
     if not kernel.shape or any(n < 1 for n in kernel.shape):
         raise ValueError("BCCB requires nonempty grid axes")
@@ -245,6 +247,8 @@ def bccb(kernel, *properties: Property) -> BCCB:
 
 def block_circulant(kernel, *properties: Property) -> BlockCirculant:
     """Build a block circulant from ``grid + (rows, columns)`` modular storage."""
+    if isinstance(kernel, Property):
+        raise TypeError("kernel must be an array, got a Property")
     kernel = array_input(kernel, len(kernel.shape))
     if len(kernel.shape) < 3 or any(n < 1 for n in kernel.shape):
         raise ValueError("block circulant storage needs grid axes and two nonempty block axes")

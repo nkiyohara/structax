@@ -9,7 +9,7 @@ from ...operators import tridiagonal_toeplitz as tridiagonal_toeplitz
 from ...rules.codecs import Codecs
 from . import algebra, direct, rules
 from .algorithms import KERNELS as algorithms_kernels
-from .algorithms import bccb_preconditioner as bccb_preconditioner
+from .algorithms import grid_circulant_preconditioner as grid_circulant_preconditioner
 from .convolution import KERNELS as convolution_kernels
 from .frequency import KERNELS as frequency_kernels
 from .frequency import BlockCirculantRoot as BlockCirculantRoot

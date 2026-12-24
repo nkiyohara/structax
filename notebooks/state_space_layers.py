@@ -46,8 +46,8 @@
 #
 # The notebook runs on a CPU. A GPU is optional, for longer sequences.
 #
-# It uses `lti_state_space`, `bilinear_step`, `state_response` and
-# `causal_state_space` from [`stx.state_space`](../reference/state_space.md), an
+# It uses `stx.structures.lti_state_space`, `stx.structures.causal_state_space`,
+# `bilinear_step` and `state_response` from [state space](../reference/state_space.md), an
 # operator applied to a matrix of sequences, `stx.inv` for the inverse layer, and the
 # `@stx.compute` decorator on a module's forward method.
 
@@ -68,12 +68,8 @@ import numpy as np
 from scipy.signal import fftconvolve
 
 import structax as stx
-from structax.state_space import (
-    bilinear_step,
-    causal_state_space,
-    lti_state_space,
-    state_response,
-)
+from structax.state_space import bilinear_step, state_response
+from structax.structures import causal_state_space, lti_state_space
 
 jax.config.update("jax_enable_x64", True)
 rng = np.random.default_rng(0)

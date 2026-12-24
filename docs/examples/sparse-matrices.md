@@ -152,7 +152,7 @@ equal the sum of the variances.
     matrix = (laplacian + 0.1 * sp.eye_array(k * k)).tocsr()
 
     with stx.use_backend("numpy"):
-        Q = from_scipy_sparse(matrix, stx.positive_definite, static_pattern=True, asarray=np.asarray)
+        Q = from_scipy_sparse(matrix, stx.positive_definite, static_pattern=True, backend="numpy")
         Q_inv = stx.inv(Q)
         queries = (Q_inv @ y, stx.logdet(Q), stx.diagonal(Q_inv))
         mean, logdet, variances = stx.compute(queries, limits=MATRIX_FREE, errors="raise")
@@ -177,7 +177,7 @@ equal the sum of the variances.
 `static_pattern=True` promises that the sparsity pattern is fixed, so the ordering
 and the symbolic factorization are computed once from the pattern while the values
 stay arrays: on JAX they can be traced, jitted and differentiated. On the NumPy
-backend, `asarray=np.asarray` keeps the values as NumPy arrays, and every result is a
+backend, `backend="numpy"` keeps the values as NumPy arrays, and every result is a
 NumPy array.
 
 The variances show what $\kappa^2$ does. The Laplacian here has a zero boundary

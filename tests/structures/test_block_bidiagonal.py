@@ -462,7 +462,7 @@ def test_public_builder(storage, lower):
     else:
         bands = (diagonal, off) if storage == "array" else (diagonal.tolist(), off.tolist())
         diagonal = np.tril(diagonal) if lower else np.triu(diagonal)
-    operator = stx.structures.block_bidiagonal(*bands, stx.invertible, upper=not lower)
+    operator = stx.structures.block_bidiagonal(*bands, stx.invertible, lower=not (not lower))
     assert isinstance(operator, stx.Operator)
     assert operator.lower is lower
     assert stx.invertible in operator.properties

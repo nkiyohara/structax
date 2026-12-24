@@ -94,10 +94,6 @@ class TensorNode(PyTreeNode):
         """The scalar type of the stored generator is unchanged by orientation."""
         return self.value.dtype
 
-    @property
-    def promises(self):
-        return self.properties
-
     @cached_property
     def known_properties(self):
         """Properties available during incidence canonicalization."""

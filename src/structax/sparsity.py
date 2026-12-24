@@ -13,7 +13,6 @@ from .families.sparse.direct.selected_inverse import (
     sparse_inverse_block,
 )
 from .functions.probing import color_graph, probe_sparse
-from .methods import GraphProbing
 
 __all__ = [
     "static_sparse",
@@ -23,7 +22,6 @@ __all__ = [
     "selected_inverse_entries",
     "sparse_inverse_block",
     "update_sparse_cholesky",
-    "GraphProbing",
     "color_graph",
     "probe_sparse",
 ]

@@ -29,6 +29,7 @@ from ._common import (
     _array,
     _density_result,
     _positive_operator,
+    _replace,
     _result,
     _unmeasured,
     _validate_method,
@@ -37,7 +38,7 @@ from ._common import (
 from .gaussian import Gaussian
 
 
-@dataclass(frozen=True, eq=False)
+@dataclass(frozen=True, eq=False, init=False)
 class StudentT(PyTreeNode):
     """A Student-t distribution with scalar degrees of freedom and an operator scale.
 
@@ -68,6 +69,17 @@ class StudentT(PyTreeNode):
     limits: Limits | None = static(kw_only=True, default=None)
     verify_residuals: bool = static(kw_only=True, default=True)
     errors: Literal["nan", "raise", "warn"] = static(default="nan", kw_only=True)
+
+    def __init__(self):
+        raise TypeError("construct a StudentT with from_scale() or from_inverse_scale()")
+
+    @classmethod
+    def _create(cls, df, loc, operator, **options):
+        self = object.__new__(cls)
+        for name, value in dict(df=df, loc=loc, operator=operator, **options).items():
+            object.__setattr__(self, name, value)
+        self.__post_init__()
+        return self
 
     def __post_init__(self):
         validate_errors(self.errors)
@@ -127,7 +139,7 @@ class StudentT(PyTreeNode):
         """Construct from a scale matrix. The location defaults to zero."""
         verify_residuals = strict_bool(verify_residuals)
         limits = Limits() if limits is None else limits
-        return cls(
+        return cls._create(
             df,
             loc,
             scale,
@@ -156,7 +168,7 @@ class StudentT(PyTreeNode):
         """Construct from an inverse scale matrix. The location defaults to zero."""
         verify_residuals = strict_bool(verify_residuals)
         limits = Limits() if limits is None else limits
-        return cls(
+        return cls._create(
             df,
             loc,
             inverse_scale,
@@ -193,7 +205,7 @@ class StudentT(PyTreeNode):
     ) -> "StudentT":
         """Retain factors of the supplied operator for later queries."""
         saved = self._gaussian().factor(for_queries=for_queries, rules=rules, limits=limits)
-        return replace(self, operator=saved.operator, limits=saved.limits, rules=saved._rules)
+        return _replace(self, operator=saved.operator, limits=saved.limits, rules=saved._rules)
 
     @domain_function
     def mean(self) -> Result[Any]:
@@ -270,7 +282,7 @@ class StudentT(PyTreeNode):
     def marginal(self, indices) -> "StudentT":
         """Exact coordinate marginal, with unchanged degrees of freedom."""
         selected = self._gaussian().marginal(indices)
-        return replace(
+        return _replace(
             self, operator=selected.operator, loc=selected._parameter, parameterization="scale"
         )
 
@@ -318,7 +330,7 @@ class StudentT(PyTreeNode):
         schur = _positive_operator(aa - ab @ inv(bb) @ ab.H)
         # Keep invalid df in the resulting law so all subsequent queries inherit it.
         updated_df = kernels.where(status == int(Status.OK), df + len(observed), self.df)
-        return replace(
+        return _replace(
             self,
             df=updated_df,
             loc=updated_loc,

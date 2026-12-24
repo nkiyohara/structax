@@ -96,10 +96,6 @@ class Operator(PyTreeNode, Traversal, OperatorValue):
         return ()
 
     @property
-    def promises(self):
-        return self.properties
-
-    @property
     def stored_statuses(self):
         return tuple(
             getattr(self, f.name)
@@ -229,18 +225,18 @@ class Operator(PyTreeNode, Traversal, OperatorValue):
         if by == "conjugate":
             if self._syntax.is_real(self.dtype):
                 return self
-            return replace(self._transform(False)._transform(True), properties=self.promises)
+            return replace(self._transform(False)._transform(True), properties=self.properties)
         if by == "adjoint":
-            if self.promises.intersection(
+            if self.properties.intersection(
                 (hermitian, positive_definite, positive_semidefinite)
-            ) or (symmetric in self.promises and self._syntax.is_real(self.dtype)):
+            ) or (symmetric in self.properties and self._syntax.is_real(self.dtype)):
                 return self
-            if skew_hermitian in self.promises:
+            if skew_hermitian in self.properties:
                 return -self
             return self._transform(True)
         if by == "transpose":
-            if symmetric in self.promises or (
-                self.promises.intersection((hermitian, positive_definite, positive_semidefinite))
+            if symmetric in self.properties or (
+                self.properties.intersection((hermitian, positive_definite, positive_semidefinite))
                 and self._syntax.is_real(self.dtype)
             ):
                 return self
@@ -380,7 +376,7 @@ class Operator(PyTreeNode, Traversal, OperatorValue):
         return Oriented(
             self,
             "adjoint" if adjoint else "transpose",
-            properties=transposed_properties(self.promises),
+            properties=transposed_properties(self.properties),
         )
 
     # Optional structural views. A missing view is no evidence, even for an
@@ -446,7 +442,7 @@ class Oriented(Operator):
         by = orientations[adjoint][self.orientation]
         if by == "plain":
             return self.operand
-        return replace(self, orientation=by, properties=transposed_properties(self.promises))
+        return replace(self, orientation=by, properties=transposed_properties(self.properties))
 
     def norm_bound(self):
         return self.operand.norm_bound()

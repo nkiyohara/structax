@@ -43,6 +43,7 @@ from ..methods import (
     LSMR,
     MINRES,
     SLQ,
+    Auto,
     BiCGSTAB,
     BlockCG,
     BlockGMRES,
@@ -199,7 +200,9 @@ def generalized_minimal_residual(a: Operator, vector: Array, method: GMRES) -> A
     LeastSquares,
     method=LSMR,
     batchable=True,
-    offer=lambda q: LSMR(q.method.rtol, q.method.atol, q.method.max_iterations),
+    offer=lambda q: LSMR(
+        rtol=q.method.rtol, atol=q.method.atol, max_iterations=q.method.max_iterations
+    ),
     reference="D. C.-L. Fong and M. Saunders, SIAM J. Sci. Comput. 33 (2011)",
     proof="Structax.KrylovSolvers.right_preconditioned_lsmr_normal",
 )
@@ -393,7 +396,9 @@ def _ritz_values(result, k):
     when=hermitian,
     method=Lanczos,
     offer=lambda q: (
-        Lanczos(q.method.rtol, q.method.max_iterations) if _partial_spectrum(q) else None
+        Lanczos(rtol=q.method.rtol, num_steps=q.method.num_steps)
+        if isinstance(q.method, Auto) and _partial_spectrum(q)
+        else None
     ),
     reference="C. Lanczos, J. Res. NBS 45 (1950)",
     proof="Structax.Spectral.lanczos_eigenpairs",
@@ -409,7 +414,7 @@ def lanczos_eigenvalues(a: Operator, k: int, which: str, method: Lanczos, key: A
         k=ritz_count(k, n),
         largest=which == "largest",
         rtol=iteration_tolerance(method, start.dtype),
-        max_iterations=n if method.max_iterations is None else method.max_iterations,
+        max_iterations=n if method.num_steps is None else method.num_steps,
     )
     return _ritz_values(result, k)
 
@@ -431,7 +436,7 @@ def lanczos_singular_values(a: Operator, k: int, method: Lanczos, key: Array) ->
         k=ritz_count(k, min(a.shape, key=int)),
         largest=True,
         rtol=iteration_tolerance(method, start.dtype),
-        max_iterations=n if method.max_iterations is None else method.max_iterations,
+        max_iterations=n if method.num_steps is None else method.num_steps,
     )
     return kernels.sqrt(kernels.maximum(_ritz_values(result, k), 0))
 
@@ -471,7 +476,11 @@ def randomized_singular_values(a: Operator, k: int, method: RandomizedSVD, key: 
     when=hermitian,
     method=LOBPCG,
     offer=lambda q: (
-        LOBPCG(q.method.rtol, q.method.max_iterations, q.method.preconditioner)
+        LOBPCG(
+            rtol=q.method.rtol,
+            max_iterations=q.method.max_iterations,
+            preconditioner=q.method.preconditioner,
+        )
         if _partial_spectrum(q)
         else None
     ),
@@ -497,7 +506,9 @@ def lobpcg_eigenvalues(a: Operator, k: int, which: str, method: LOBPCG, key: Arr
     Trace,
     method=Hutchinson,
     offer=lambda q: (
-        Hutchinson(q.method.num_probes, inner_method=q.method) if q.method.num_probes < 3 else None
+        Hutchinson(num_probes=q.method.num_probes, inner_method=q.method)
+        if q.method.num_probes < 3
+        else None
     ),
     reference="M. F. Hutchinson, Commun. Stat. Simul. Comput. 18 (1989)",
     proof="Structax.Estimators.trace_hutchinson",
@@ -514,7 +525,7 @@ def trace_hutchinson(a: Operator, method: Hutchinson, key: Array) -> Array:
 @reduction(
     DiagonalEntries,
     method=Hutchinson,
-    offer=lambda q: Hutchinson(q.method.num_probes, inner_method=q.method),
+    offer=lambda q: Hutchinson(num_probes=q.method.num_probes, inner_method=q.method),
     reference="C. Bekas, E. Kokiopoulou and Y. Saad, Appl. Numer. Math. 57 (2007)",
     proof="Structax.Estimators.diagonal_hutchinson",
 )
@@ -541,7 +552,10 @@ def diagonal_hutchinson(a: Operator, method: Hutchinson, key: Array, offset: int
     when=positive_definite,
     method=SLQ,
     offer=lambda q: SLQ(
-        q.method.num_probes, q.method.num_steps, inner_method=q.method, derivative="logdet"
+        num_probes=q.method.num_probes,
+        num_steps=q.method.num_steps,
+        inner_method=q.method,
+        derivative="logdet",
     ),
     reference="S. Ubaru, J. Chen and Y. Saad, SIAM J. Matrix Anal. Appl. 38 (2017)",
     proof="Structax.Spectral.logdet_slq",

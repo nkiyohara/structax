@@ -829,7 +829,7 @@ def inv(a: Operator) -> Operator:
         return a
     if isinstance(a, Inverse):
         result = a.operand
-    elif unitary in a.promises or a.intrinsic_unitary:
+    elif unitary in a.properties or a.intrinsic_unitary:
         return a.H
     elif isinstance(a, Kronecker) and all(map(_square, a.factors)):
         result = kron(*(inv(factor) for factor in a.factors))
@@ -947,14 +947,14 @@ def null_space(a: Operator, *, rtol: float | None = None, rank: int | None = Non
     require_operator("null_space", a)
     rank = spectral_rank(a, rtol, rank)
     if rtol is not None:
-        if not min(map(int, a.shape)) and not a.promises:
+        if not min(map(int, a.shape)) and not a.properties:
             return identity(a.shape[1], dtype=_inexact_kind(a.dtype))
         return NullSpace(a, rtol=rtol)
     if a.intrinsic_unitary and rank in (None, a.shape[1]) and not a.stored_statuses:
         n = a.shape[1]
         dtype = _inexact_kind(a.dtype)
         return Zero((n, n), dtype)
-    if not a.promises:
+    if not a.properties:
         n = a.shape[1]
         dtype = _inexact_kind(a.dtype)
         if (rank is None or rank == 0) and (isinstance(a, Zero) or not min(map(int, a.shape))):

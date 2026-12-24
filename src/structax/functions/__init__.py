@@ -37,7 +37,8 @@ from .matrix_functions import fractional_matrix_power as fractional_matrix_power
 from .matrix_functions import inv_sqrtm as inv_sqrtm
 from .matrix_functions import logm as logm
 from .matrix_functions import matrix_function as matrix_function
-from .matrix_functions import phi_action as phi_action
+from .matrix_functions import phi_actions as phi_actions
+from .matrix_functions import phi_sum as phi_sum
 from .matrix_functions import rational_action as rational_action
 from .matrix_functions import rational_residuals as rational_residuals
 from .matrix_functions import sinhm as sinhm
@@ -48,6 +49,7 @@ from .matrix_functions.chebyshev import KERNELS as chebyshev_kernels
 from .matrix_functions.taylor import KERNELS as taylor_kernels
 from .pencils import KERNELS as pencils_kernels
 from .pencils import generalized_eigenpairs as generalized_eigenpairs
+from .pencils import generalized_eigvals as generalized_eigvals
 from .pencils import generalized_schur as generalized_schur
 from .singular_values import singular_value_function as singular_value_function
 from .spectral import (

@@ -312,7 +312,7 @@ elaborated library during the build. The index records the Lean toolchain,
 the Mathlib revision and a digest of the sources and build configuration.
 
 To inspect a separate checkout, pass its Lean directory to
-`lean.theorems(root)` or `lean.prove(plan, lean_root=root)`. These calls read
+`lean.theorems(lean_root=root)` or `lean.prove(plan, lean_root=root)`. These calls read
 the local theorem declarations. Compile the generated source against that
 checkout to check the proof.
 

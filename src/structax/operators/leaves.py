@@ -800,8 +800,8 @@ class Toeplitz(Leaf):
         return (
             "consider Chan circulant preconditioning with "
             "stx.methods.CG(preconditioner="
-            f"stx.preconditioning.chan_preconditioner({path})); "
-            f"stx.preconditioning.strang_preconditioner({path}) "
+            f"stx.preconditioning.circulant_preconditioner({path})); "
+            f"stx.preconditioning.circulant_preconditioner({path}, kind='strang') "
             "is also an option when "
             "its positive definiteness is established"
         )

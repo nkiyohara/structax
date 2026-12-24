@@ -726,7 +726,7 @@ def test_stack_uses_per_block_shapes_for_validated_operators(kind):
     else:
 
         def make(x, g):
-            return stx.state_space.semiseparable(x, g, g)
+            return stx.structures.semiseparable(x, g, g)
 
         arrays = (diagonal, generators)
         with pytest.raises(ValueError, match="matching shape"):

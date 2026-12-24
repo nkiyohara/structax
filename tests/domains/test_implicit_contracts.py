@@ -9,7 +9,8 @@ import pytest
 from support.arrays import to_host_array
 
 import structax as stx
-from structax.implicit import BFGS, find_root, fixed_point, minimize
+from structax.implicit import find_root, fixed_point, minimize
+from structax.methods import BFGS
 
 CLOSED_OVER = r"implicit solvers differentiate only through \*args"
 

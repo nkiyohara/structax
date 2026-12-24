@@ -1000,7 +1000,7 @@ for name in classes:
         diagonal = array(np.full(4, 3.0))
         u = array(np.full((4, 1), 0.1))
         rhs = array(np.arange(4, dtype=float))
-        recurrence = stx.state_space.semiseparable_triangular(diagonal, u, u)
+        recurrence = stx.structures.semiseparable_triangular(diagonal, u, u)
         toeplitz = stx.toeplitz(array(np.array([3., .2, .1, .05])), stx.positive_definite)
         rules = stx.api.default_rules.without("levinson", "diagonalize_tridiagonal_toeplitz")
         queries = (stx.solve(recurrence, rhs), stx.solve(toeplitz, rhs))

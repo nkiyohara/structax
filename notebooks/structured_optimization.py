@@ -23,7 +23,7 @@
 #
 # The notebook uses `stx.linalg.polar` and `stx.linalg.singular_value_function`
 # ([Matrix functions](../reference/functions.md)), `stx.tensor_ops.rowwise_kron` and `stx.kron`
-# ([Operators](../reference/operators.md)), and `causal_state_space` with
+# ([Operators](../reference/operators.md)), and `stx.structures.causal_state_space` with
 # `state_response` from [`stx.state_space`](../reference/state_space.md).
 #
 # It runs on a CPU. A GPU is optional: the sizes are kept small so that the notebook
@@ -36,7 +36,8 @@ import jax.numpy as jnp
 import numpy as np
 
 import structax as stx
-from structax.state_space import causal_state_space, state_response
+from structax.state_space import state_response
+from structax.structures import causal_state_space
 
 jax.config.update("jax_enable_x64", True)
 rng = np.random.default_rng(0)

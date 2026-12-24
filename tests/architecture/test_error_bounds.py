@@ -586,7 +586,7 @@ def test_error_algebra_rejects_exchanged_or_missing_premises(lean_library, tmp_p
 
 @pytest.mark.slow
 def test_error_algebra_uses_only_standard_axioms(lean_library, tmp_path):
-    names = sorted(name for name in lean.theorems(ROOT) if name.startswith(ALGEBRA))
+    names = sorted(name for name in lean.theorems(lean_root=ROOT) if name.startswith(ALGEBRA))
     for module in ALGEBRA:
         assert any(name.startswith(module) for name in names), module
     # The frozen statements stay part of the same audit.

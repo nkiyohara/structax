@@ -359,7 +359,7 @@ def eliminate_block(a: Block) -> Iterator[Operator]:
     # In a partitioned dense PD grid, pivot on the single block. A structured
     # trailing grid, however, may supply a cheaper solve than the leading block.
     partitioned = (
-        positive_definite in a.promises
+        positive_definite in a.properties
         and isinstance(first, Dense)
         and isinstance(upper, Block)
         and isinstance(lower, Block)
@@ -474,7 +474,7 @@ def partition_block(a: Block) -> Iterator[Operator]:
     ):
         # A one-triangle factorization can stand alone only when the other
         # triangle is redundant. Keep a Schur route for independent inputs.
-        fixed_order = positive_definite in a.promises and all(
+        fixed_order = positive_definite in a.properties and all(
             isinstance(row[i], Dense) and all(isinstance(part, (Dense, Zero)) for part in row)
             for i, row in enumerate(a.rows)
         )

@@ -346,7 +346,7 @@ SPECIALIZATIONS = (
 
 
 def _specialization(name, array):
-    from structax.structures import CyclicReduction
+    from structax.methods import CyclicReduction
 
     rules = stx.api.default_rules
     kind, method, limit = "apply", None, 0

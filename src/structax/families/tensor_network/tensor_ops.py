@@ -332,9 +332,8 @@ def _leading_modes(tensor, modes):
 def cp_unfold(
     factors: Sequence[Array],
     weights: Array | None = None,
-    mode: int = 0,
     *,
-    row_modes: int | tuple[int, ...] | None = None,
+    row_modes: int | tuple[int, ...] = 0,
 ) -> TensorNetwork:
     """A matrix unfolding of a CP (canonical polyadic) tensor, kept in factored form.
 
@@ -350,8 +349,7 @@ def cp_unfold(
         factors: One array of shape ``(mode_size, rank)`` per mode, with a common
             rank.
         weights: Optional weights w of shape ``(rank,)``. Defaults to ones.
-        mode: The row mode, defaulting to the first mode.
-        row_modes: An ordered group of row modes, overriding `mode`.
+        row_modes: An ordered group of row modes, defaulting to the first.
 
     Returns:
         An operator with ``prod(mode sizes of row_modes)`` rows.
@@ -369,7 +367,7 @@ def cp_unfold(
         weights = array_input(weights, 1)
         if weights.shape != (rank,):
             raise ValueError("CP weights must have one entry per factor column")
-    rows = _modes(mode if row_modes is None else row_modes, len(factors), "row_modes")
+    rows = _modes(row_modes, len(factors), "row_modes")
     rank_axis = Axis(rank)
     modes = tuple(Axis(f.shape[0]) for f in factors)
     wires = (*map(Wire, modes), Wire(rank_axis, weights))
@@ -396,7 +394,7 @@ def _tucker_factor(factor):
 
 
 def tucker_unfold(
-    core: Array, factors: Sequence[Array | Operator], *, row_modes: int | tuple[int, ...]
+    core: Array, factors: Sequence[Array | Operator], *, row_modes: int | tuple[int, ...] = 0
 ) -> TensorNetwork:
     """A matrix unfolding of a Tucker tensor G ×₁ U₁ ⋯ ×_d U_d, kept in factored form.
 

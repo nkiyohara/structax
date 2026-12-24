@@ -1194,8 +1194,6 @@ def shifted_solves(
     if any(not isinstance(v, Real) or not isfinite(v) for v in shifts):
         raise ValueError("shifts must be finite real numbers")
     shifts = tuple(map(float, shifts))
-    if method is None:
-        method = CG(preconditioner=None)
     if isinstance(method, Iterable) and not isinstance(method, (Method, str, bytes)):
         methods = tuple(method)
         for item in methods:

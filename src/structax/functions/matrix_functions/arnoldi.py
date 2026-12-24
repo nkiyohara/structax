@@ -9,10 +9,9 @@ import numpy as np
 from ... import checks, kernels
 from ...backends import working_dtype
 from ...calculus.derivatives import operator_variation
-from ...errors import Unsupported
 from ...ir import ask, guard, hold, measure, require
 from ...kernels.linalg import semisep_matrix_exponential as matrix_exponential
-from ...methods import Arnoldi, ArnoldiFunction, iteration_tolerance
+from ...methods import Arnoldi, ArnoldiFunction, TaylorExp, iteration_tolerance
 from ...operators import AppliedFunction
 from ...queries import Apply, apply, working_precision
 from ...result import Status
@@ -23,7 +22,7 @@ from ._common import Array, _columns, _length
 from .derivatives import matrix_function_pullback, matrix_function_tangent
 from .scalar import _factorial_inverse, _map_nodes, coshm, cosm, matrix_function, sinhm, sinm
 from .schur_parlett import atomic_blocks, cluster_labels, hermite, parlett, reorder
-from .taylor import phi_action as _taylor_phi_action
+from .taylor import phi_sum as _taylor_phi_sum
 
 _PROOF = "Structax.ExpClosures.arnoldi_function_exact"
 _REFERENCE = "Y. Saad, SIAM J. Numer. Anal. 29 (1992), https://doi.org/10.1137/0729014"
@@ -132,9 +131,9 @@ class _TimedPhi:
 def _timed_actions(operator, vector, order, *, times, steps=None, method=None):
     """One independent query per static real time, in input order."""
     if isinstance(order, bool) or not isinstance(order, Integral) or order < 0:
-        raise ValueError("k must be a nonnegative integer")
+        raise ValueError("order must be a nonnegative integer")
     if method is None:
-        method = ArnoldiFunction() if steps is None else ArnoldiFunction(steps)
+        method = ArnoldiFunction() if steps is None else ArnoldiFunction(num_steps=steps)
     elif not isinstance(method, ArnoldiFunction) or steps is not None:
         raise TypeError("supply either steps or method=ArnoldiFunction(...)")
     times = tuple(float(t) for t in times)
@@ -166,7 +165,8 @@ def exp_action(operator, vector, *, times, steps=None, method=None):
         >>> a = stx.dense(np.array([[0., 1.], [0., 0.]]))
         >>> b = np.array([0., 1.])
         >>> queries = exp_action(a, b, times=(2., 0.), steps=2)
-        >>> queries += stx.linalg.phi_action(a, b, 1, times=(2.,), steps=2)
+        >>> basis = stx.methods.ArnoldiFunction(num_steps=2)
+        >>> queries += stx.linalg.phi_actions(a, b, order=1, times=(2.,), method=basis)
         >>> with stx.use_backend("numpy"):
         ...     values = stx.compute(queries)
         >>> np.testing.assert_allclose(values, [[2., 1.], [0., 1.], [1., 1.]])
@@ -174,35 +174,14 @@ def exp_action(operator, vector, *, times, steps=None, method=None):
     return _timed_actions(operator, vector, 0, times=times, steps=steps, method=method)
 
 
-def phi_action(a, *rhs, method=None, times=None, steps=None, k=None):
-    """Build a Taylor φ sum or return unweighted φ_k(t A)b queries in time order.
+def phi_sum(a, *rhs, method=None):
+    """Return the Taylor sum Σ φⱼ(A) rhsⱼ."""
+    return _taylor_phi_sum(a, *rhs, method=TaylorExp() if method is None else method)
 
-    With no times, pass B₀, …, Bₚ and method=TaylorExp(...) for the original
-    sum Σ φⱼ(A) Bⱼ. With times, pass b and a nonnegative integer k, either
-    positionally or by keyword. Here φₖ(z) = Σ zʲ/(k+j)! so the value at
-    zero is b/k!. Sharing and static times follow exp_action. AD holds the
-    basis fixed, including at breakdown.
-    Primal convergence alone does not certify derivative convergence.
 
-    Examples:
-        >>> a = stx.dense(np.array([[0., 1.], [0., 0.]]))
-        >>> b = np.array([0., 1.])
-        >>> queries = stx.linalg.phi_action(a, b, k=2, times=(0., 3.), steps=2)
-        >>> with stx.use_backend("numpy"):
-        ...     values = stx.compute(queries)
-        >>> np.testing.assert_allclose(values, [[0., 0.5], [0.5, 0.5]])
-    """
-    if times is None:
-        if steps is not None or k is not None:
-            raise TypeError("k and steps require times")
-        return _taylor_phi_action(a, *rhs, method=method)
-    if len(rhs) == 2 and k is None:
-        vector, k = rhs
-    elif len(rhs) == 1 and k is not None:
-        vector = rhs[0]
-    else:
-        raise TypeError("timed phi_action needs one RHS and one order k")
-    return _timed_actions(a, vector, k, times=times, steps=steps, method=method)
+def phi_actions(a, b, *, order, times, method=None):
+    """Return unweighted φ_order(t A)b queries in time order using a shared Arnoldi basis."""
+    return _timed_actions(a, b, order, times=times, method=method)
 
 
 def _timed(a):
@@ -345,8 +324,6 @@ def _constant_action(timed, operand, vector):
 @reduction(Apply, batchable=False, method=ArnoldiFunction, proof=_PROOF, reference=_REFERENCE)
 def apply_function_arnoldi(a: AppliedFunction, vector: Array, method: ArnoldiFunction):
     """Evaluate f on the small Hessenberg projection for each RHS."""
-    if method.num_restarts != 1:
-        raise Unsupported("ArnoldiFunction supports only one unrestarted projection")
     timed = _timed(a)
     dtype = working_precision(a, vector)
     columns = _columns(as_original(vector, dtype))

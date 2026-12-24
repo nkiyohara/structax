@@ -36,7 +36,6 @@ def _solve(
     stability_margin,
     limits,
     derivative_method,
-    derivative_rtol,
     rules,
     verify_residuals,
 ):
@@ -113,7 +112,6 @@ def _solve(
         scale,
         jacobian=jacobian,
         derivative_method=derivative_method,
-        derivative_rtol=derivative_rtol,
         limits=limits,
         verify_residuals=verify_residuals,
         rules=rules,

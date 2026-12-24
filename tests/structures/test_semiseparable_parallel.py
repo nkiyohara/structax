@@ -78,22 +78,22 @@ def _operator(kind, entries, chunk_size, array=jnp.asarray):
         return tuple(array(x) if x is not None else None for x in values)
 
     if kind == "causal":
-        operator = stx.state_space.causal_state_space(*convert(a, v, u, d), **kwargs)
+        operator = stx.structures.causal_state_space(*convert(a, v, u, d), **kwargs)
         side += np.diag(np.sum(u * v, axis=1))
     elif kind in ("lower", "upper"):
-        operator = stx.state_space.semiseparable_triangular(
+        operator = stx.structures.semiseparable_triangular(
             *convert(d, u, v, a), lower=lower, **kwargs
         )
     elif kind == "mirrored":
         d = d.real.astype(d.dtype)
-        operator = stx.state_space.semiseparable(
+        operator = stx.structures.semiseparable(
             *convert(d, u, v), transitions=None if a is None else array(a), **kwargs
         )
         side += side.conj().T
     else:
         _, p, q, t, _ = _entries(len(d), u.shape[1] + 1, d.dtype, a is not None, seed=18)
         upper_u, upper_v, upper_transitions = convert(p, q, t)
-        operator = stx.state_space.semiseparable(
+        operator = stx.structures.semiseparable(
             *convert(d, u, v),
             transitions=None if a is None else array(a),
             upper_u=upper_u,
@@ -196,7 +196,7 @@ def test_reassociated_products_outside_working_range(step, state, monkeypatch, s
     a = jnp.array([[1.0], [1.0], [step], [step], [0.0], [0.5], [0.5]])
     u = jnp.ones((8, 1))
     v = jnp.zeros_like(u).at[1, 0].set(state)
-    op = stx.state_space.semiseparable_triangular(jnp.zeros(8), u, v, a)
+    op = stx.structures.semiseparable_triangular(jnp.zeros(8), u, v, a)
     rhs = jnp.ones(8)
     monkeypatch.setattr(scans_backend, "use_parallel_scan", lambda *_: False)
     sequential = op.matvec(rhs)
@@ -225,7 +225,7 @@ def test_jax_transformations(dtype, chunk_size, parallel, monkeypatch, scans):
         return g @ x
 
     def structured(a, b, c, d, x):
-        op = stx.state_space.causal_state_space(a, b, c, d, chunk_size=chunk_size)
+        op = stx.structures.causal_state_space(a, b, c, d, chunk_size=chunk_size)
         return stx.compute(stx.apply(op, x), limits=LIMITS)
 
     if parallel:
@@ -344,7 +344,7 @@ with use_backend("numpy"):
     x = np.ones(65)
     expected = 2 - 0.5 ** np.arange(65)
     for block in (None, 3):
-        op = stx.state_space.causal_state_space(a, b, c, chunk_size=block)
+        op = stx.structures.causal_state_space(a, b, c, chunk_size=block)
         result = stx.results(stx.apply(op, x))
         assert result.ok and isinstance(result.value, np.ndarray)
         np.testing.assert_allclose(result.value, expected, rtol=0, atol=2e-15)

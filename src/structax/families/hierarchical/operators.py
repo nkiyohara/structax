@@ -770,7 +770,7 @@ def _range_basis(sample, rank):
     return u[:, : min(rank, sample.shape[0], sample.shape[1])]
 
 
-def hodlr_compress(op, *, splits, rank, key, oversampling=8):
+def hodlr_compress(a, rank, *, splits, key, oversampling=8):
     """Explicit randomized HODLR approximation using operator and adjoint actions.
 
     ``splits`` contains positive leaf sizes (their sum is the operator order).
@@ -780,18 +780,18 @@ def hodlr_compress(op, *, splits, rank, key, oversampling=8):
     opt-in approximation does not transfer promises from the input operator.
     The key, partition, rank and oversampling determine all random probes.
     """
-    spans = _compression_setup(op, splits, rank, oversampling)
+    spans = _compression_setup(a, splits, rank, oversampling)
     key = k.fold_in(key, tag=streams.HODLR)
     keys = iter(k.split_key(key, count=max(1, 2 * (len(spans) - 1) + 1)))
-    like = k.normal(next(keys), shape=(1, 1), dtype=op.dtype)
-    blocks = tuple(_compression_block(op, span, span, like) for span in spans)
+    like = k.normal(next(keys), shape=(1, 1), dtype=a.dtype)
+    blocks = tuple(_compression_block(a, span, span, like) for span in spans)
 
     def compress(rows, columns):
         width = min(rank + oversampling, columns[1] - columns[0])
-        omega = k.normal(next(keys), shape=(columns[1] - columns[0], width), dtype=op.dtype)
-        sample = op.matvec(_embed(omega, columns, op.shape[0]))[rows[0] : rows[1]]
+        omega = k.normal(next(keys), shape=(columns[1] - columns[0], width), dtype=a.dtype)
+        sample = a.matvec(_embed(omega, columns, a.shape[0]))[rows[0] : rows[1]]
         q = k.qr(sample)[0] if width else sample
-        projected = op.H.matvec(_embed(q, rows, op.shape[0]))[columns[0] : columns[1]]
+        projected = a.H.matvec(_embed(q, rows, a.shape[0]))[columns[0] : columns[1]]
         u, values, vh = k.svd(_adjoint(projected))
         keep = min(rank, values.shape[0])
         return k.matmul(q, u[:, :keep]) * values[:keep], _adjoint(vh[:keep])
@@ -805,7 +805,7 @@ def hodlr_compress(op, *, splits, rank, key, oversampling=8):
     return hodlr(blocks, levels)
 
 
-def hss_compress(op, *, splits, rank, key, oversampling=8):
+def hss_compress(a, rank, *, splits, key, oversampling=8):
     """Explicit randomized nested-basis approximation from matrix-free actions.
 
     ``splits`` is a sequence of leaf sizes. Outside each node, independent
@@ -817,29 +817,29 @@ def hss_compress(op, *, splits, rank, key, oversampling=8):
     A declared Hermitian input uses shared row and column bases and adjoint
     sibling couplings.
     """
-    spans = _compression_setup(op, splits, rank, oversampling)
+    spans = _compression_setup(a, splits, rank, oversampling)
     key = k.fold_in(key, tag=streams.HSS)
     keys = iter(k.split_key(key, count=4 * len(spans) + 1))
-    like = k.normal(next(keys), shape=(1, 1), dtype=op.dtype)
-    blocks = tuple(_compression_block(op, span, span, like) for span in spans)
-    n = op.shape[0]
+    like = k.normal(next(keys), shape=(1, 1), dtype=a.dtype)
+    blocks = tuple(_compression_block(a, span, span, like) for span in spans)
+    n = a.shape[0]
 
     def sample(operator, span):
         width = min(rank + oversampling, n - (span[1] - span[0]))
-        omega = k.normal(next(keys), shape=(n, width), dtype=op.dtype)
+        omega = k.normal(next(keys), shape=(n, width), dtype=a.dtype)
         start, stop = span
         omega = _join(
             (
                 omega[:start],
-                k.zeros((stop - start, width), dtype=op.dtype, like=omega),
+                k.zeros((stop - start, width), dtype=a.dtype, like=omega),
                 omega[stop:],
             )
         )
         return operator.matvec(omega)[start:stop]
 
-    shared = hermitian in implied(op.properties)
-    u = tuple(_range_basis(sample(op, span), rank) for span in spans)
-    v = u if shared else tuple(_range_basis(sample(op.H, span), rank) for span in spans)
+    shared = hermitian in implied(a.properties)
+    u = tuple(_range_basis(sample(a, span), rank) for span in spans)
+    v = u if shared else tuple(_range_basis(sample(a.H, span), rank) for span in spans)
     leaves_u, leaves_v = u, v
     generators, column_transfers, row_transfers = [], [], []
     while len(spans) > 1:
@@ -847,19 +847,19 @@ def hss_compress(op, *, splits, rank, key, oversampling=8):
         for (left, right), (ul, ur), (vl, vr) in zip(
             _pairs(spans), _pairs(u), _pairs(v), strict=True
         ):
-            upper = k.matmul(_adjoint(ul), op.matvec(_embed(vr, right, n))[left[0] : left[1]])
+            upper = k.matmul(_adjoint(ul), a.matvec(_embed(vr, right, n))[left[0] : left[1]])
             lower = (
                 None
                 if shared
-                else k.matmul(_adjoint(ur), op.matvec(_embed(vl, left, n))[right[0] : right[1]])
+                else k.matmul(_adjoint(ur), a.matvec(_embed(vl, left, n))[right[0] : right[1]])
             )
             level.append((upper, lower))
             if len(spans) > 2:
                 parent = (left[0], right[1])
                 size = left[1] - left[0]
-                tasks = ((op, (ul, ur), rt, next_u),)
+                tasks = ((a, (ul, ur), rt, next_u),)
                 if not shared:
-                    tasks += ((op.H, (vl, vr), wt, next_v),)
+                    tasks += ((a.H, (vl, vr), wt, next_v),)
                 for operator, bases, transfers, expanded in tasks:
                     y = sample(operator, parent)
                     lbase, rbase = bases

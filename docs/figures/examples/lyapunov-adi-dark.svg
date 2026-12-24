@@ -67,27 +67,24 @@
 <text class="axis-label" x="22.0" y="194.0" text-anchor="middle" transform="rotate(-90 22.0 194.0)">relative residual ‖AX + XAᵀ + BBᵀ‖ / ‖BBᵀ‖</text>
 <clipPath id="lyapunov-adi-clip-0"><rect x="72.0" y="80.0" width="668.0" height="228.0"/></clipPath>
 <g clip-path="url(#lyapunov-adi-clip-0)">
-<polyline class="line s-blue" points="122.1,167.8 138.8,190.2 172.2,234.4 188.9,256.1 205.6,278.3 239.0,306.0"/>
-<circle class="dot f-blue" cx="122.1" cy="167.8" r="3.5"/>
-<circle class="dot f-blue" cx="138.8" cy="190.2" r="3.5"/>
-<circle class="dot f-blue" cx="172.2" cy="234.4" r="3.5"/>
+<polyline class="line s-blue" points="188.9,256.1 205.6,278.3 205.6,278.3 222.3,300.1 239.0,306.4"/>
 <circle class="dot f-blue" cx="188.9" cy="256.1" r="3.5"/>
 <circle class="dot f-blue" cx="205.6" cy="278.3" r="3.5"/>
-<circle class="dot f-blue" cx="239.0" cy="306.0" r="3.5"/>
-<polyline class="line s-orange" points="172.2,167.5 205.6,186.6 239.0,207.9 289.1,240.1 322.5,262.2 355.9,283.6"/>
-<circle class="dot f-orange" cx="172.2" cy="167.5" r="3.5"/>
-<circle class="dot f-orange" cx="205.6" cy="186.6" r="3.5"/>
-<circle class="dot f-orange" cx="239.0" cy="207.9" r="3.5"/>
+<circle class="dot f-blue" cx="205.6" cy="278.3" r="3.5"/>
+<circle class="dot f-blue" cx="222.3" cy="300.1" r="3.5"/>
+<circle class="dot f-blue" cx="239.0" cy="306.4" r="3.5"/>
+<polyline class="line s-orange" points="289.1,240.1 305.8,251.4 322.5,262.2 339.2,272.3 355.9,283.6"/>
 <circle class="dot f-orange" cx="289.1" cy="240.1" r="3.5"/>
+<circle class="dot f-orange" cx="305.8" cy="251.4" r="3.5"/>
 <circle class="dot f-orange" cx="322.5" cy="262.2" r="3.5"/>
+<circle class="dot f-orange" cx="339.2" cy="272.3" r="3.5"/>
 <circle class="dot f-orange" cx="355.9" cy="283.6" r="3.5"/>
-<polyline class="line s-violet" points="322.5,185.8 389.3,209.0 472.8,236.6 539.6,258.6 623.1,286.9 689.9,299.7"/>
-<circle class="dot f-violet" cx="322.5" cy="185.8" r="3.5"/>
-<circle class="dot f-violet" cx="389.3" cy="209.0" r="3.5"/>
-<circle class="dot f-violet" cx="472.8" cy="236.6" r="3.5"/>
+<polyline class="line s-violet" points="539.6,258.6 573.0,269.5 623.1,286.9 656.5,296.9 689.9,300.5"/>
 <circle class="dot f-violet" cx="539.6" cy="258.6" r="3.5"/>
+<circle class="dot f-violet" cx="573.0" cy="269.5" r="3.5"/>
 <circle class="dot f-violet" cx="623.1" cy="286.9" r="3.5"/>
-<circle class="dot f-violet" cx="689.9" cy="299.7" r="3.5"/>
+<circle class="dot f-violet" cx="656.5" cy="296.9" r="3.5"/>
+<circle class="dot f-violet" cx="689.9" cy="300.5" r="3.5"/>
 </g>
 <rect class="legend-box" x="536.0" y="86.0" width="198.0" height="59.0" rx="4"/>
 <text class="legend" x="570.0" y="102.0">bounds (−6, −2), tight</text>

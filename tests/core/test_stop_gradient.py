@@ -37,7 +37,7 @@ def _handle(x):
 def _online(x):
     xp = jnp if isinstance(x, jax.Array) else pytest.importorskip("torch")
     covariance = stx.dense(xp.diag(0 * x + 1), PD)
-    return stx.distributions.Gaussian.from_covariance(covariance, x).online()
+    return stx.distributions.Gaussian.from_covariance(covariance, mean=x).online()
 
 
 # Build from the coefficient, then read something that depends on it.
@@ -47,7 +47,7 @@ CASES = {
     "factored": (_handle, lambda F: stx.compute(stx.logdet(F))),
     "result": (lambda x: stx.results(stx.solve(_system(x), x**2)), lambda r: r.value),
     "gaussian": (
-        lambda x: stx.distributions.Gaussian.from_covariance(_system(x), x),
+        lambda x: stx.distributions.Gaussian.from_covariance(_system(x), mean=x),
         lambda g: g.mean() + g.variance(),
     ),
     "online": (_online, lambda s: s.mean()),
@@ -222,7 +222,7 @@ def test_native_tree_definition_is_kept(autodiff_backend):
 def test_online_state_keeps_its_carry_type_across_a_scan():
     h = jnp.array([[1.0, 2.0], [0.3, -1.0], [0.4, 0.2]])
     y = jnp.array([1.0, 2.0, 3.0])
-    prior = stx.distributions.Gaussian.from_covariance(stx.dense(jnp.eye(2)), jnp.zeros(2))
+    prior = stx.distributions.Gaussian.from_covariance(stx.dense(jnp.eye(2)), mean=jnp.zeros(2))
 
     def run(scale, stop):
         def step(state, data):

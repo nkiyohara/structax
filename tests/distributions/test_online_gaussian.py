@@ -31,7 +31,7 @@ def grad(backend, function, x):
 
 def test_dense_regression(backend, dtype):
     a = arrays(backend, dtype)
-    prior = Gaussian.from_covariance(stx.dense(a([[1, 0.25], [0.25, 2]])), a([0.1, 0.3]))
+    prior = Gaussian.from_covariance(stx.dense(a([[1, 0.25], [0.25, 2]])), mean=a([0.1, 0.3]))
     initial = prior.online()
     assert isinstance(initial, OnlineGaussian)
     h = a([[1.0, 2.0], [0.3, -1.0], [0.4, 0.2]])
@@ -85,7 +85,7 @@ def test_dense_stream_accuracy(dtype, complex_data):
     root = draw((n, n)) / 8
     precision = root @ root.conj().T + np.eye(n, dtype=dtype)
     linear = draw((n, 2))
-    prior = Gaussian.from_precision(stx.dense(precision), linear)
+    prior = Gaussian.from_precision(stx.dense(precision), linear=linear)
     h, y = draw((steps, n)) / 8, draw((steps, 2))
     state = prior.online()
     tol = 100 * np.finfo(dtype).eps
@@ -182,7 +182,7 @@ def test_dense_toeplitz_prior(backend, dtype):
 @pytest.mark.parametrize("block", [False, True])
 def test_recover_overflowing_mean(autodiff_backend, dtype, std, location, block):
     a = arrays(autodiff_backend, dtype)
-    prior = Gaussian.from_covariance(stx.dense(a(std**2 * np.eye(2))), a([location, location]))
+    prior = Gaussian.from_covariance(stx.dense(a(std**2 * np.eye(2))), mean=a([location, location]))
     initial = prior.online()
     if std == 1:
         huge = 1e36 if dtype == np.float32 else 1e306
@@ -219,7 +219,7 @@ def test_recover_overflowing_innovation(autodiff_backend, dtype):
     # Both the prediction and observation are finite, but their difference overflows.
     a = arrays(autodiff_backend, dtype)
     large = np.finfo(dtype).max * 0.75
-    initial = Gaussian.from_covariance(stx.dense(a([[1]])), a([large])).online()
+    initial = Gaussian.from_covariance(stx.dense(a([[1]])), mean=a([large])).online()
 
     def update(noise):
         return initial.condition(stx.dense(a([[1]])), a([-large]), noise=noise)

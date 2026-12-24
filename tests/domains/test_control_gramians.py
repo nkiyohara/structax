@@ -139,7 +139,7 @@ def lqr_problem():
             terminal_linear=q[-1],
             linear_control=r,
             offset=c,
-            x0=np.array([0.2, -0.65]),
+            initial_state=np.array([0.2, -0.65]),
         ),
     )
 
@@ -161,7 +161,7 @@ def optimal_trajectory(a, b, Q, R, terms):
     linear = np.r_[
         terms["linear_state"].ravel(), terms["terminal_linear"], terms["linear_control"].ravel()
     ]
-    loads = np.r_[terms["x0"], terms["offset"].ravel()]
+    loads = np.r_[terms["initial_state"], terms["offset"].ravel()]
     kkt = np.block([[w, constraints.T], [constraints, np.zeros((states, states))]])
     v = np.linalg.solve(kkt, np.r_[-linear, loads])[: len(w)]
     return v[:states].reshape(-1, n), v[states:].reshape(-1, m), v @ w @ v + 2 * linear @ v
@@ -398,7 +398,7 @@ def test_integrated_brownian_bridge_grid_and_two_fixed_endpoints(backend):
             start, end, length=2, key=3
         )
         assert pair.ok
-        np.testing.assert_array_equal(pair.value.samples[0, :, 0], [-0.4, 0.6])
+        np.testing.assert_array_equal(pair.value.samples[:, 0], [-0.4, 0.6])
         np.testing.assert_array_equal(pair.value.cross_covariances, np.zeros((1, 1, 1)))
 
 

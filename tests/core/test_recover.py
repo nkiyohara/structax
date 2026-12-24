@@ -220,7 +220,9 @@ def test_no_computed_status(monkeypatch):
         pytest.fail("read Gaussian.status")
 
     monkeypatch.setattr(Gaussian, "status", property(forbidden))
-    gaussian = Gaussian.from_covariance(stx.diag(np.ones(2), stx.positive_definite), np.zeros(2))
+    gaussian = Gaussian.from_covariance(
+        stx.diag(np.ones(2), stx.positive_definite), mean=np.zeros(2)
+    )
     for obj in (gaussian, np.array(1), stx.diag(np.ones(2))):
         with pytest.raises(TypeError, match="stored status"):
             stx.recover(obj, obj)
@@ -367,7 +369,9 @@ def test_reject_nested_computed_status(kind, monkeypatch):
 
     if kind == "gaussian":
         monkeypatch.setattr(Gaussian, "status", property(forbidden))
-        obj = Gaussian.from_covariance(stx.diag(np.ones(2), stx.positive_definite), np.zeros(2))
+        obj = Gaussian.from_covariance(
+            stx.diag(np.ones(2), stx.positive_definite), mean=np.zeros(2)
+        )
     else:
         obj = Computed(np.ones(2))
     carry = (answer(np.array(1.0), np.array(0)), obj)

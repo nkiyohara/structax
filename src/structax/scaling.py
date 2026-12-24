@@ -469,7 +469,6 @@ def matrix_scaling(
     rtol: float | None = None,
     max_iterations: int = 1000,
     derivative_method: Method | Literal["direct"] | None = None,
-    derivative_rtol: float | None = None,
     tile_size: int = 64,
     rules: Rules | None = None,
     limits: Limits | None = None,
@@ -503,7 +502,6 @@ def matrix_scaling(
         rules: The rules the constituent plans may use.
         derivative_method: The method for the implicit derivative's solve, or
             ``"direct"``. Defaults to unpreconditioned `stx.methods.CG`.
-        derivative_rtol: The tolerance for an iterative `derivative_method`.
         tile_size: The block size for a callable `log_kernel`.
 
     Returns:
@@ -523,7 +521,7 @@ def matrix_scaling(
         raise ValueError("rtol must be finite and nonnegative and max_iterations nonnegative")
     if index(tile_size) < 1:
         raise ValueError("tile_size must be positive")
-    method = resolve_derivative_method(CG(preconditioner=None), derivative_method, derivative_rtol)
+    method = resolve_derivative_method(CG(preconditioner=None), derivative_method)
     arrays = array_leaves((rows, cols, kernel, log_kernel, parameters))
     backend = backend_of(arrays)
     reference = arrays[0] if arrays else None

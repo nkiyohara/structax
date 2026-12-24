@@ -284,9 +284,7 @@ def test_two_axis_builder_uses_schur_adi_and_exponential():
     a = stx.banded((jnp.full(2, -0.2), jnp.full(3, 2.0), jnp.full(2, -0.2)), (-1, 0, 1))
     operator = stx.kron_sum(a, a)
     rhs = jnp.arange(9.0)
-    query = stx.solve(
-        operator, rhs, method=stx.methods.ADI(bounds=((1.5, 2.5), (1.5, 2.5)), rtol=1e-10)
-    )
+    query = stx.solve(operator, rhs, method=stx.methods.ADI(bounds=((1.5, 2.5), (1.5, 2.5))))
     plan = stx.plan(query, limits=LIMITS)
     assert "solve_adi" in plan.explain()
     answer = plan.results(query)

@@ -628,7 +628,7 @@ print(np.round(np.asarray(values[:3]), 4))
 The full spectrum has first derivatives in both $K$ and $M$, also when $K$ is not
 Hermitian. They are NaN where two eigenvalues are too close to separate.
 
-The metric above is positive definite. With `homogeneous=True` it can be any square
+The metric above is positive definite. For a general pencil the second matrix can be any square
 matrix, also a singular one, and each eigenvalue is a pair $(\alpha, \beta)$ with
 $\beta A v = \alpha B v$, so that $\lambda = \alpha / \beta$. An infinite eigenvalue is
 the finite pair with $\beta = 0$:
@@ -642,7 +642,7 @@ import structax as stx
 jax.config.update("jax_enable_x64", True)
 A = stx.dense(np.array([[2.0, 1.0], [0.0, 3.0]]))
 B = stx.dense(np.array([[1.0, 1.0], [0.0, 0.0]]))
-pairs, V = stx.compute(stx.eigenpairs(A, metric=B, homogeneous=True))
+pairs, V = stx.compute(stx.linalg.generalized_eigenpairs(A, B))
 alpha, beta = np.asarray(pairs)
 finite = beta != 0
 print("infinite eigenvalues:", np.sum(~finite))
@@ -660,7 +660,7 @@ $\lambda$, some pair would be $(0, 0)$. The pencil is singular, and the answer i
 status `UNRESOLVED`. That test is relative to the sizes of $A$ and $B$, so rescaling either
 one does not change it.
 
-`stx.linalg.generalized_schur(A, metric=B)` is the QZ decomposition behind these pairs. It runs
+`stx.linalg.generalized_schur(A, B)` is the QZ decomposition behind these pairs. It runs
 in SciPy on the CPU, through a host callback under JAX and only eagerly in PyTorch. Two
 triangular matrices of one orientation, two diagonal ones and a unitary $B$ do not need
 it. Homogeneous pairs have first derivatives at separated eigenvalues, also at an
@@ -733,7 +733,7 @@ route establishes.
 
 ## Exponential integrators
 
-[`stx.linalg.phi_action`](../reference/functions.md) evaluates
+[`stx.linalg.phi_sum`](../reference/functions.md) evaluates
 $\varphi_0(tA) u_0 + \varphi_1(tA)(t f)$, one step of the exponential Euler method for
 $u' = A u + f$, from products with $A$ only. Here $A$ is a banded second-difference
 matrix scaled by $t$; the scaling is part of the expression.
@@ -753,7 +753,7 @@ A = stx.banded((ones, -2 * np.ones(n), ones), (-1, 0, 1))
 u0 = jnp.asarray(np.sin(np.pi * np.arange(1, n + 1) / (n + 1)))
 f = jnp.asarray(rng.standard_normal(n))
 step = stx.results(
-    stx.linalg.phi_action(t * A, u0, t * f, method=stx.methods.TaylorExp(rtol=1e-12))
+    stx.linalg.phi_sum(t * A, u0, t * f, method=stx.methods.TaylorExp(rtol=1e-12))
 )
 print(step.status_name)
 ```
@@ -776,7 +776,7 @@ diagnostics instead of the bare array; see
 [results and failures](results-and-failures.md).
 
 For several times, import `exp_action` from `structax.functions.matrix_functions`.
-Both `exp_action(A, b, times=ts, steps=m)` and `stx.linalg.phi_action(A, b, k, times=ts, steps=m)`
+Both `exp_action(A, b, times=ts, steps=m)` and `stx.linalg.phi_actions(A, b, order=k, times=ts, method=ArnoldiFunction(num_steps=m))`
 return a tuple of queries in the order of `ts`, one per time with its own status.
 Plan the tuples together to share an Arnoldi basis for the same inputs and step count.
 
@@ -797,17 +797,17 @@ Plan the tuples together to share an Arnoldi basis for the same inputs and step 
 | `inertia(A)` | Numbers of positive, negative and zero eigenvalues of Hermitian $A$ |
 | `sqrt_factor(A)`, `sample(A, key, num_samples=None)` | A square $S$ with $A = S S^{\mathsf H}$; draws $S z$ from $\mathcal N(0, A)$ |
 | `eigvals(A, k=None, metric=None)`, `eigenpairs(A, k=None, metric=None)` | Eigenvalues; eigenvalues and eigenvectors, with unit norm in `metric` when given |
-| `eigvals(A, metric=B, homogeneous=True)`, `eigenpairs(A, metric=B, homogeneous=True)` | The pairs $(\alpha, \beta)$ with $\beta A v = \alpha B v$ for any square $B$, including infinite eigenvalues |
+| `linalg.generalized_eigvals(A, B)`, `linalg.generalized_eigenpairs(A, B)` | The pairs $(\alpha, \beta)$ with $\beta A v = \alpha B v$ for any square $B$, including infinite eigenvalues |
 | `svdvals(A)`, `singular_triplets(A, k=None, left_metric=M, right_metric=N)` | Singular values; a thin SVD $(U, \sigma, V)$ with $U^{\mathsf H} M U = V^{\mathsf H} N V = I$ |
-| `generalized_schur(A, metric=B)` | The QZ decomposition of the pencil $(A, B)$ |
+| `generalized_schur(A, B)` | The QZ decomposition of the pencil $(A, B)$ |
 | `principal_angles(U, V)` | The angles between the ranges of two orthonormal bases |
 | `krylov_projection(A, b, method=...)` | $Q$, $H$ and $r$ with $A Q = Q H + r e_k^{\mathsf H}$, from Arnoldi or Lanczos |
-| `shifted_solves(A, b, shifts, method=...)` | $(A + \sigma_i I)^{-1} b$ for several shifts, from one Krylov space |
+| `shifted_solves(A, b, shifts, method=...)` | $(A + \sigma_i I)^{-1} b$ for several shifts, sharing a Krylov space with `CG(preconditioner=None)` |
 | `chebyshev_actions(A, b, coefficients, interval=...)` | Several Chebyshev series in $A$ applied to $b$, sharing one recurrence |
 | `rational_action(A, b, r)` | $c\,b + \sum_j w_j (A - \sigma_j I)^{-1} b$ for a `PartialFraction` $r$ with fixed poles |
 | `rational_residuals(A, b, r)` | The residual norm of each shifted system in `rational_action` |
-| `phi_action(A, B0, ..., Bp, method=TaylorExp())` | $\varphi_0(A) B_0 + \dots + \varphi_p(A) B_p$ |
-| `exp_action(A, b, times=ts, steps=m)`, `phi_action(A, b, k, times=ts, steps=m)` | $e^{tA} b$ or $\varphi_k(tA)b$ for each $t$ in `ts` |
+| `phi_sum(A, B0, ..., Bp, method=TaylorExp())` | $\varphi_0(A) B_0 + \dots + \varphi_p(A) B_p$ |
+| `exp_action(A, b, times=ts, steps=m)`, `phi_actions(A, b, order=k, times=ts, method=ArnoldiFunction(num_steps=m))` | $e^{tA} b$ or $\varphi_k(tA)b$ for each $t$ in `ts` |
 | `det_polynomial(A, degree)` | The coefficients of $\det(I + tA)$ through `degree` |
 
 A query is written for an operator expression in the form the mathematics states it:
@@ -839,7 +839,7 @@ probe estimator reports its sampling error as `diagnostics.standard_error`.
 | `Hutchinson` | `trace` and `diagonal`, including offsets | [Hutchinson, 1989](https://doi.org/10.1080/03610918908812806) |
 | `HutchPP` | `trace` | [Meyer, Musco, Musco and Woodruff, 2021](https://arxiv.org/abs/2010.09649) |
 | `XTrace`, `XDiag` | `trace`; main `diagonal` | [Epperly, Tropp and Webber, 2024](https://doi.org/10.1137/23M1548323) |
-| `TaylorExp` | `expm(A) @ b` and `phi_action` | [Al-Mohy and Higham, 2011](https://doi.org/10.1137/100788860) |
+| `TaylorExp` | `expm(A) @ b` and `phi_sum` | [Al-Mohy and Higham, 2011](https://doi.org/10.1137/100788860) |
 
 Counts are spelled `num_probes=` and `num_steps=`; a method that uses another for its
 inner solves takes it as `inner_method=`, as in
@@ -1068,7 +1068,7 @@ promise to any expression.
 | Composites | `A + B`, `A @ B`, `c * A`, `A.H`, `A.T`, `A[rows, cols]`, `kron(A, B, ...)`, `kron_sum(A, B, ...)`, `block([[A, B], [C, D]])`, `block_diag(A, B)`, `mapped_direct_sum(f, *arrays)`, `multi_dot([A, B, C])`, `rowwise_kron(L, R)` |
 | Functions | `inv`, `pinv`, `null_space`, `orth_complement`, `polar`, `expm`, `logm`, `sqrtm`, `inv_sqrtm`, `fractional_matrix_power`, `sinm`, `cosm`, `sinhm`, `coshm`, `tanhm`, `matrix_function`, `singular_value_function`, `spectral_projector` |
 | Tensors | `einsum`, `as_operator`, `partial_trace`, `axis_permutation`, `cp_unfold`, `tucker_unfold`; see [Tensors and networks](tensors-and-networks.md) |
-| Sparse, hierarchical, state space | `stx.sparsity.static_sparse`, `stx.structures.hodlr`, `stx.structures.hss`, `stx.structures.tensor_train`, `stx.state_space.causal_state_space`, `stx.state_space.lti_state_space` |
+| Sparse, hierarchical, state space | `stx.sparsity.static_sparse`, `stx.structures.hodlr`, `stx.structures.hss`, `stx.structures.tensor_train`, `stx.structures.causal_state_space`, `stx.structures.lti_state_space` |
 | Matrix-free | `linear(f, shape, dtype)`, `jacobian(f, x)`, `hessian(f, x)`, `stx.structures.tiled_kernel(k, X, right=Y)`, `stx.structures.convolution(kernel, input_shape)`, `stx.randomized.sparse_sketch(shape, key=)` |
 
 [State space and control](state-space-and-control.md) covers the causal state-space

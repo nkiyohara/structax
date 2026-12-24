@@ -33,7 +33,7 @@ def _operator_tree():
         ordering="natural",
         max_nnz=9,
     ).H
-    semiseparable = stx.state_space.semiseparable(d, a[:, :1], a[:, 1:], chunk_size=2)
+    semiseparable = stx.structures.semiseparable(d, a[:, :1], a[:, 1:], chunk_size=2)
     block_banded = stx.structures.block_tridiagonal(
         np.stack([a, a]), a[None], upper=a.conj().T[None]
     )
@@ -317,7 +317,7 @@ def test_cross_lane_serialization_and_numpy_execution(tmp_path):
             v_bases=(u_off, v_off),
             b_generators=(((np.array([[1.0]]), np.array([[1.0]])),),),
         )
-        semi = stx.state_space.semiseparable(
+        semi = stx.structures.semiseparable(
             np.full(4, 3.0),
             np.full((4, 1), 0.2),
             np.full((4, 1), 0.2),

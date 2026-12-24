@@ -67,7 +67,9 @@ def test_cholesky_signed_rank_k(registered_backend, complex_):
     det = stx.results(stx.logdet(result))
     assert det.ok
     np.testing.assert_allclose(to_host_array(det.value), np.linalg.slogdet(expected)[1], atol=1e-12)
-    restored = updates.downdate_cholesky(updates.update_cholesky(lower, convert(u)), convert(u))
+    restored = updates.update_cholesky(
+        updates.update_cholesky(lower, convert(u)), convert(u), weights=-1
+    )
     np.testing.assert_allclose(
         root_values(restored),
         root_values(updates.update_cholesky(lower, convert(u * 0))),
@@ -80,7 +82,7 @@ def test_downdate_breakdown(registered_backend, value, status):
     convert = registered_backend.array
     lower = triangular(convert(np.eye(3)))
     u = convert(np.array([value, 0.0, 0.0]))
-    result = updates.downdate_cholesky(lower, u)
+    result = updates.update_cholesky(lower, u, weights=-1)
     assert int(result.status) == status
     assert np.isnan(root_values(result)).all()
     answer = stx.results(stx.solve(result, convert(np.ones(3))), verify_residuals=False)
@@ -95,8 +97,8 @@ def test_inherited_status_and_strict_tolerance(registered_backend):
     result = updates.update_cholesky(old, convert(u))
     assert int(result.status) == 3
     assert np.isnan(root_values(result)).all()
-    bad = updates.downdate_cholesky(
-        triangular(convert(np.eye(2))), convert(np.array([1 - 1e-10, 0.0])), rtol=1e-8
+    bad = updates.update_cholesky(
+        triangular(convert(np.eye(2))), convert(np.array([1 - 1e-10, 0.0])), weights=-1, rtol=1e-8
     )
     assert int(bad.status) == 2
     assert np.isnan(root_values(bad)).all()

@@ -3,10 +3,9 @@
 SciPy callbacks execute eagerly on host NumPy arrays. Use ``stx.use_backend("numpy")``
 when computing with imported operators, for example
 ``stx.compute(a @ x, limits=stx.Limits(max_dense_entries=0))``. These callbacks are neither
-JAX-traceable nor differentiable; explicit converters can copy their outputs to another backend.
+JAX-traceable nor differentiable; the selected backend receives their outputs.
 """
 
-from collections.abc import Callable
 from dataclasses import fields, replace
 from typing import Protocol, TypeGuard
 
@@ -17,7 +16,7 @@ from scipy.sparse.linalg import LinearOperator
 from .. import kernels
 from ..api import factor, plan
 from ..api.defaults import default_rules
-from ..backends import canonical_dtype, register_kinds, use_backend
+from ..backends import backend_key, by_name, canonical_dtype, register_kinds, use_backend
 from ..families.block_banded import BlockBanded
 from ..families.sparse.direct import StaticSparse, static_sparse
 from ..limits import Limits, strict_bool
@@ -65,15 +64,13 @@ def _is_sparse(value: object) -> TypeGuard[_SparseInput]:
 def from_scipy_sparse(
     matrix: sp.spmatrix | sp.sparray,
     *properties: Property,
-    asarray: Callable | None = None,
+    backend: str | None = None,
     static_pattern: bool = False,
 ) -> Operator:
     """Wrap a two-dimensional SciPy sparse matrix or array by its COO entries.
 
-    Duplicate entries add. Pass promises as to `stx.sparse`. `asarray` converts the
-    values and coordinates to JAX by default, importing JAX only on demand. Enable
-    JAX x64 for 64-bit values or wide coordinates, or supply another converter such
-    as `np.asarray` or `torch.as_tensor`. Set `static_pattern=True` to build a
+    Duplicate entries add. Pass promises as to `stx.sparse`. Values use the selected
+    or ambient backend. Set `static_pattern=True` to build a
     `StaticSparse` operator for sparse direct plans.
     """
     if not _is_sparse(matrix):
@@ -82,14 +79,9 @@ def from_scipy_sparse(
         raise ValueError("from_scipy_sparse expects a two-dimensional sparse matrix or array")
     coo = matrix.tocoo()
     rows, cols = coo.shape
-    if asarray is None:
-        import jax.numpy as jnp
-
-        asarray = jnp.asarray
-
-    # An explicitly supplied JAX converter needs the same precision checks, but
-    # NumPy and Torch conversion must never require importing JAX.
-    if getattr(asarray, "__module__", "").startswith("jax"):
+    backend = backend_key() if backend is None else backend
+    asarray = by_name(backend).asarray
+    if backend == "jax":
         import jax
 
         if not jax.config.x64_enabled:
@@ -100,7 +92,7 @@ def from_scipy_sparse(
             )
             if jax.dtypes.canonicalize_dtype(coo.dtype) != coo.dtype or wide:
                 raise ValueError(
-                    "Enable JAX x64 or pass asarray to preserve SciPy values and indices"
+                    "Enable JAX x64 or choose another backend to preserve SciPy values and indices"
                 )
     if static_pattern:
         return static_sparse(
@@ -133,19 +125,19 @@ register_kinds(_ScipyLinear)
 
 
 def from_scipy_linear_operator(
-    op: LinearOperator, *properties: Property, asarray: Callable | None = None
+    op: LinearOperator, *properties: Property, backend: str | None = None
 ) -> Linear:
     """Wrap a SciPy action and its adjoint without forming its matrix.
 
     Both vectors and matrices use SciPy's corresponding native methods, including
     its column-wise fallback when no matrix method was supplied. Inputs are copied
-    to host NumPy; outputs default to NumPy, or pass through ``asarray`` if given.
+    to host NumPy; outputs use the selected or ambient backend.
     Use the NumPy backend for planning and execution. Missing SciPy adjoint methods
     raise ``NotImplementedError`` when requested, just as on the original operator.
     """
     if not isinstance(op, LinearOperator):
         raise TypeError("from_scipy_linear_operator expects a SciPy LinearOperator")
-    convert = np.asarray if asarray is None else asarray
+    convert = by_name(backend_key() if backend is None else backend).asarray
 
     def forward(x):
         x = _concrete(x)

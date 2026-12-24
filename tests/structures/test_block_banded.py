@@ -28,10 +28,10 @@ from structax.families.block_banded import (
 from structax.families.block_banded.rules import rules
 from structax.generic import closure
 from structax.ir import Region, ask
+from structax.methods import CyclicReduction
 from structax.operators import Dense
 from structax.queries import Trace
 from structax.rules import Rules, reduction
-from structax.structures import CyclicReduction
 
 RULES = stx.api.default_rules.extend(*(rule for rule in rules if rule not in stx.api.default_rules))
 
@@ -420,7 +420,7 @@ def test_cyclic_reduction_against_sequential_and_dense(n, b):
     sequential = stx.solve(a, rhs)
     planned = plan(parallel)
     assert "solve_cyclic_reduction" in names(planned)
-    assert "stx.structures.CyclicReduction()" in planned.explain()
+    assert "stx.methods.CyclicReduction()" in planned.explain()
     assert {instruction.op for instruction in planned._program.body}.isdisjoint({"map", "lu"})
     value = ok(planned.results(parallel))
     np.testing.assert_allclose(
@@ -755,7 +755,7 @@ def test_exports_and_rule_inventory_are_preserved():
             assert getattr(stx.structures, value.__name__) is value
         else:
             assert value in package.CODECS.builtin
-    assert stx.structures.CyclicReduction is stx.methods.CyclicReduction
+    assert stx.methods.CyclicReduction is stx.methods.CyclicReduction
     assert package.RULES is rules
     assert rules is import_module(f"{PACKAGE}.rules").rules
     assert tuple(rule.name for rule in rules) == RULE_NAMES

@@ -15,7 +15,7 @@ Guide → [Derivatives](../guide/derivatives.md)
 | [`find_root`](#structax.implicit.find_root)`(F, x0, *args, jacobian=)` | $F(x, \theta) = 0$ by damped Newton steps | $\partial_\theta x = -(\partial_x F)^{-1} \partial_\theta F$ |
 | [`minimize`](#structax.implicit.minimize)`(f, x0, *args, hessian=)` | $\nabla_x f(x, \theta) = 0$, optionally subject to $A x = b$ | The same, with the Hessian (or KKT matrix) |
 | [`fixed_point`](#structax.implicit.fixed_point)`(g, x0, *args)` | $x = g(x, \theta)$ by Anderson acceleration | $\partial_\theta x = (I - \partial_x g)^{-1} \partial_\theta g$ |
-| [`BFGS`](#structax.implicit.BFGS), [`LBFGS`](#structax.implicit.LBFGS) | Quasi-Newton iterations for `minimize(method=...)` | The exact Hessian at the solution |
+| [`BFGS`](#structax.methods.BFGS), [`LBFGS`](#structax.methods.LBFGS) | Quasi-Newton iterations for `minimize(method=...)` | The exact Hessian at the solution |
 
 ::: structax.implicit
     options:
@@ -43,12 +43,12 @@ Guide → [Derivatives](../guide/derivatives.md)
 
 ## Quasi-Newton methods
 
-::: structax.implicit.BFGS
+::: structax.methods.BFGS
     options:
       heading_level: 3
       show_root_full_path: false
 
-::: structax.implicit.LBFGS
+::: structax.methods.LBFGS
     options:
       heading_level: 3
       show_root_full_path: false

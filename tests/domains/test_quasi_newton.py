@@ -7,7 +7,8 @@ import pytest
 
 import structax as stx
 from structax.curvature import bfgs, bfgs_inverse
-from structax.implicit import BFGS, LBFGS, minimize
+from structax.implicit import minimize
+from structax.methods import BFGS, LBFGS
 
 
 def _reference(s, y, scale, inverse):
@@ -47,7 +48,11 @@ def test_compact_history_operator(backend, inverse):
         convert, extract = (np.asarray if backend == "numpy" else jnp.asarray), np.asarray
     builder = bfgs_inverse if inverse else bfgs
     with stx.use_backend(backend):
-        op = builder(convert(s), convert(y), scale=scale)
+        op = builder(
+            convert(s),
+            convert(y),
+            **{"inverse_scale" if builder is bfgs_inverse else "scale": scale},
+        )
         assert isinstance(op, stx.Operator)
         with stx.api.record_plans() as report:
             answer = stx.results(
@@ -62,7 +67,9 @@ def test_compact_history_operator(backend, inverse):
         assert solve.ok
         np.testing.assert_allclose(extract(solve.value), np.linalg.solve(expected, rhs), atol=1e-10)
         padded = builder(
-            convert(np.pad(s, ((0, 0), (2, 0)))), convert(np.pad(y, ((0, 0), (2, 0)))), scale=scale
+            convert(np.pad(s, ((0, 0), (2, 0)))),
+            convert(np.pad(y, ((0, 0), (2, 0)))),
+            **{"inverse_scale" if builder is bfgs_inverse else "scale": scale},
         )
         np.testing.assert_allclose(extract(padded.matvec(convert(rhs))), expected @ rhs, atol=1e-11)
 
@@ -78,11 +85,22 @@ def test_history_validation(builder):
     ]:
         answer = jax.jit(
             lambda y: stx.results(
-                stx.apply(builder(jnp.ones((2, 1)), y, scale=scale), jnp.ones(2)),
+                stx.apply(
+                    builder(
+                        jnp.ones((2, 1)),
+                        y,
+                        **{"inverse_scale" if builder is bfgs_inverse else "scale": scale},
+                    ),
+                    jnp.ones(2),
+                ),
             )
         )(y)
         assert not answer.ok and np.isnan(answer.value).all()
-    empty = builder(jnp.zeros((3, 0)), jnp.zeros((3, 0)), scale=2.0)
+    empty = builder(
+        jnp.zeros((3, 0)),
+        jnp.zeros((3, 0)),
+        **{"inverse_scale" if builder is bfgs_inverse else "scale": 2.0},
+    )
     np.testing.assert_allclose(stx.to_dense(empty), 2 * np.eye(3))
 
 
@@ -218,7 +236,9 @@ def test_roundoff_at_a_stationary_trial_does_not_stall_lbfgs():
     assert answer.ok and answer.diagnostics.residual_norm <= 1e-12
     np.testing.assert_allclose(answer.value, 0, atol=1e-12)
     # A smaller step cannot claim convergence just because the loss is tied.
-    short = minimize.results(objective, x, method=LBFGS(scale=0.5), atol=1e-12, max_iterations=1)
+    short = minimize.results(
+        objective, x, method=LBFGS(inverse_scale=0.5), atol=1e-12, max_iterations=1
+    )
     assert short.status == stx.Status.NOT_CONVERGED
 
 
@@ -276,7 +296,7 @@ def test_torch_history_autograd():
 def test_optimizer_configuration_is_validated(optimizer):
     for scale in [0, -1, float("inf"), float("nan")]:
         with pytest.raises(ValueError, match="positive"):
-            optimizer(scale=scale)
+            optimizer(inverse_scale=scale)
     if optimizer is LBFGS:
         with pytest.raises(ValueError, match="history_size"):
             optimizer(history_size=0)

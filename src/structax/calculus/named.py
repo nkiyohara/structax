@@ -12,6 +12,7 @@ from ..ir.statistics import sample_mean
 from ..ir.trace import current
 from ..kernels import streams
 from ..methods import (
+    Auto,
     Hutchinson,
     HutchPP,
     XDiag,
@@ -127,7 +128,9 @@ def diagonal_probe_samples(query, probes, images):
     method=HutchPP,
     proof="Structax.Estimators.control_variate",
     offer=lambda q: (
-        HutchPP(q.method.num_probes, inner_method=q.method) if q.method.num_probes >= 3 else None
+        HutchPP(num_probes=q.method.num_probes, inner_method=q.method)
+        if isinstance(q.method, Auto) and q.method.num_probes >= 3
+        else None
     ),
     reference="R. A. Meyer, C. Musco, C. Musco and D. P. Woodruff, SOSA (2021)",
 )

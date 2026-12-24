@@ -1517,7 +1517,7 @@ class _Search:
         preserve_grid = (
             isinstance(query, LogDet)
             and getattr(matrix, "preserve_logdet_operand", False)
-            and positive_definite in matrix.promises
+            and positive_definite in matrix.properties
         )
         # A numerical rewrite could assemble entries before the action or
         # solve rule has widened them for this right-hand side.

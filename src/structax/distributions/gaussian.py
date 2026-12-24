@@ -116,7 +116,7 @@ class Gaussian(PyTreeNode):
     Examples:
         >>> from structax.distributions import Gaussian
         >>> cov = stx.diag(np.array([1.0, 4.0]), stx.positive_definite)
-        >>> model = Gaussian.from_covariance(cov, np.zeros(2))
+        >>> model = Gaussian.from_covariance(cov, mean=np.zeros(2))
         >>> print(f"{float(model.log_prob(np.zeros(2))):.4f}")
         -2.5310
 
@@ -189,8 +189,8 @@ class Gaussian(PyTreeNode):
     def from_covariance(
         cls,
         covariance: Operator,
-        mean=None,
         *,
+        mean=None,
         method=None,
         event_axis: int = 0,
         rules: Rules | None = None,
@@ -219,8 +219,8 @@ class Gaussian(PyTreeNode):
     def from_precision(
         cls,
         precision: Operator,
-        linear=None,
         *,
+        linear=None,
         mean=None,
         method=None,
         event_axis: int = 0,
@@ -320,17 +320,14 @@ class Gaussian(PyTreeNode):
         return None if self._support is None else self._support.factor
 
     @property
-    def status(self):
-        """Status of the mean, including exact observation and support checks."""
-        return self.mean.results().status
-
-    @property
     def covariance(self) -> Operator:
         """The covariance operator, carrying affine-support failures into queries."""
         cov = self._covariance
         if self._support is None:
             return cov
-        return guard_operator(cov, _worst(self.status), origin="Gaussian affine support")
+        return guard_operator(
+            cov, _worst(self.mean.results().status), origin="Gaussian affine support"
+        )
 
     def _with_support(self, support, location):
         return _replace(
@@ -730,7 +727,7 @@ class Gaussian(PyTreeNode):
         if isinstance(policy, LanczosFunction):
             return policy
         return LanczosFunction(
-            num_steps=policy.max_iterations or min(30, self.operator.shape[0]), rtol=policy.rtol
+            num_steps=policy.num_steps or min(30, self.operator.shape[0]), rtol=policy.rtol
         )
 
     def _sample(self, key, num_samples, method):

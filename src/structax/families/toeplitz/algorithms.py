@@ -19,7 +19,7 @@ from ...backends.operations import Operations
 from ...calculus.differentials import generator_products
 from ...kernels.declare import composite_kernel
 from ...kernels.library import Kernels
-from ...operators import Toeplitz
+from ...operators import Operator, Toeplitz
 from ...properties import hermitian, implied, positive_definite, positive_semidefinite, symmetric
 from .convolution import (
     _action_shape,
@@ -321,7 +321,7 @@ def from_spectrum(values, a, *, dtype=None):
     return BCCB(k.reshape(values, shape=a.grid))
 
 
-def bccb_preconditioner(a: BTTB | BlockToeplitz, *, kind: Literal["chan", "strang"] = "chan"):
+def grid_circulant_preconditioner(a: Operator, *, kind: Literal["chan", "strang"] = "chan"):
     """Return the Chan (nearest in Frobenius norm) or Strang BCCB approximation.
 
     Pass the result as ``CG(preconditioner=...)``, ``MINRES(preconditioner=...)``

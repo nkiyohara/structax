@@ -70,13 +70,13 @@ def test_triangle_inverse(backend, family, adjoint):
     elif family == "banded":
         a = stx.banded((backend.array(d), backend.array(np.ones(3))), (0, -1))
     elif family == "semiseparable":
-        a = stx.state_space.semiseparable_triangular(
+        a = stx.structures.semiseparable_triangular(
             backend.array(d), backend.array(np.ones((n, 1))), backend.array(np.ones((n, 1)))
         )
     elif family == "sparse":
         a = SparseTriangular(backend.array(d), tuple(range(n)), tuple(range(n)), (n, n))
     else:
-        a = stx.state_space.lti_state_space(
+        a = stx.structures.lti_state_space(
             stx.diag(backend.array(np.array([0.3]))),
             backend.array(np.array([1.0])),
             backend.array(np.array([2.0])),

@@ -51,7 +51,7 @@ def _phi_data(order, complex_):
 
 
 def _phi(a, sides):
-    return stx.compute(stx.linalg.phi_action(stx.dense(a), *sides, method=TAYLOR), limits=LIMITS)
+    return stx.compute(stx.linalg.phi_sum(stx.dense(a), *sides, method=TAYLOR), limits=LIMITS)
 
 
 @pytest.mark.parametrize("order", range(4))
@@ -273,7 +273,7 @@ def test_phi_matrix_free_nested_operator_and_empty_inputs():
 
     def query(w):
         a = stx.diag(w) - stx.dense(left) @ stx.dense(left).H
-        return stx.linalg.phi_action(a, b, b / 3, method=TAYLOR)
+        return stx.linalg.phi_sum(a, b, b / 3, method=TAYLOR)
 
     plan = stx.plan(query(diagonal), limits=LIMITS)
     result = jax.jit(

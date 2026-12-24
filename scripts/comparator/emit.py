@@ -21,7 +21,7 @@ def source() -> str:
         dense = stx.apply(stx.dense(np.eye(2)) @ stx.dense(np.eye(2)), np.ones(2))
         symbolic = stx.apply(stx.dense(np.eye(20)), np.ones(20))
         actions = stx.plan((dense, symbolic))
-        proof = lean.prove(actions, ROOT)
+        proof = lean.prove(actions, lean_root=ROOT)
         typed = lean.check(actions, lean_root=ROOT, require="exact")
         base = stx.diag(np.arange(1.0, 9.0))
         u = stx.dense(np.arange(16.0).reshape(8, 2))

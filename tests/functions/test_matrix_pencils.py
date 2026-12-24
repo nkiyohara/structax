@@ -1,7 +1,5 @@
 """Homogeneous spectra, Schur fast paths and derivatives of matrix pencils."""
 
-from functools import partial
-
 import jax
 import jax.numpy as jnp
 import numpy as np
@@ -23,8 +21,8 @@ def _draw(rng, shape, complex_data):
 
 
 def _homogeneous(a, b, *, vectors=True):
-    query = stx.eigenpairs if vectors else stx.eigvals
-    return query(stx.dense(a), metric=stx.dense(b), homogeneous=True)
+    query = stx.linalg.generalized_eigenpairs if vectors else stx.linalg.generalized_eigvals
+    return query(stx.dense(a), stx.dense(b))
 
 
 def _same_spectrum(actual, expected, rtol=1e-9):
@@ -70,10 +68,12 @@ def test_homogeneous_queries_share_one_decomposition(backend, complex_data):
     )
 
 
-def test_omitted_metric_is_the_identity(backend):
+def test_explicit_identity_pencil(backend):
     a = np.array([[2.0, 1.0], [0.0, 3.0]])
     op = stx.dense(backend.array(a))
-    pairs, v = stx.compute(stx.eigenpairs(op, homogeneous=True), errors="raise")
+    pairs, v = stx.compute(
+        stx.linalg.generalized_eigenpairs(op, stx.identity(2, dtype=op.dtype)), errors="raise"
+    )
     _check_pairs(a, np.eye(2), pairs, v)
     np.testing.assert_allclose(np.sort((pairs[0] / pairs[1]).real), [2.0, 3.0])
 
@@ -81,24 +81,24 @@ def test_omitted_metric_is_the_identity(backend):
 def test_homogeneous_query_validation():
     a = stx.dense(np.eye(3))
     b = stx.dense(np.eye(2))
-    for query in (stx.eigvals, stx.eigenpairs):
+    for query in (stx.linalg.generalized_eigvals, stx.linalg.generalized_eigenpairs):
         for options in (
             {"k": 1},
             {"which": "smallest"},
             {"method": stx.methods.LOBPCG()},
             {"key": jax.random.key(0)},
         ):
-            with pytest.raises(ValueError, match="whole spectrum"):
-                query(a, metric=a, homogeneous=True, **options)
+            with pytest.raises(TypeError):
+                query(a, a, **options)
         with pytest.raises(ValueError, match="same square shape"):
-            query(a, metric=b, homogeneous=True)
+            query(a, b)
         with pytest.raises(TypeError):
-            query(a, metric=np.eye(3), homogeneous=True)  # type: ignore[arg-type]
-    with pytest.raises(TypeError, match="second matrix"):
+            query(a, np.eye(3))  # type: ignore[arg-type]
+    with pytest.raises(TypeError):
         stx.linalg.generalized_schur(a)
-    with pytest.raises(TypeError, match="second matrix"):
-        stx.linalg.generalized_schur(a, a, metric=a)
-    assert stx.linalg.generalized_schur(a, metric=a).operator.b is a  # type: ignore[attr-defined]
+    with pytest.raises(TypeError):
+        stx.linalg.generalized_schur(a, a, b=a)
+    assert stx.linalg.generalized_schur(a, b=a).operator.b is a  # type: ignore[attr-defined]
 
 
 @pytest.mark.parametrize("hermitian", [False, True])
@@ -131,7 +131,7 @@ def test_metric_eigenvalues_by_iteration(backend):
 
 
 def _schur(a, b, limits=STRICT):
-    q = stx.linalg.generalized_schur(a, metric=b)
+    q = stx.linalg.generalized_schur(a, b=b)
     plan = stx.plan(q, limits=limits)
     return plan, tuple(map(np.asarray, plan(q, errors="raise")))
 
@@ -172,7 +172,7 @@ def test_matching_triangles_need_no_iteration(backend, lower, complex_data):
         plan, parts = _schur(x, y)
         _check_schur(dense_x, dense_y, parts)
         assert not _operations(plan) & {"qz", "schur"}
-        query = stx.eigenpairs(x, metric=y, homogeneous=True)
+        query = stx.linalg.generalized_eigenpairs(x, y)
         plan = stx.plan(query, limits=STRICT)
         assert not _operations(plan) & {"qz", "schur"}
         _check_pairs(dense_x, dense_y, *plan(query, errors="raise"))
@@ -220,9 +220,9 @@ def test_formation_limits_are_strict():
     a = stx.linear(lambda x, m: m @ x, (4, 4), np.float64, inputs=(np.eye(4),))
     limited = stx.Limits(max_dense_entries=15)
     for query in (
-        stx.linalg.generalized_schur(a, metric=a),
-        stx.eigenpairs(a, metric=a, homogeneous=True),
-        stx.eigvals(a, metric=a, homogeneous=True),
+        stx.linalg.generalized_schur(a, b=a),
+        stx.linalg.generalized_eigenpairs(a, a),
+        stx.linalg.generalized_eigvals(a, a),
     ):
         with pytest.raises(PlanningError, match="max_dense_entries is 15"):
             stx.plan(query, limits=limited)
@@ -256,7 +256,7 @@ def test_singular_pencils_are_unresolved(backend, name, scale):
             assert all(np.isnan(np.asarray(v)).all() for v in parts)
         if name == "zero pair" and np.array_equal(x, np.diag(np.diag(x))):
             pair = (stx.diag(backend.array(np.diag(v).copy())) for v in (x, y))
-            result = stx.results(stx.eigenpairs(next(pair), metric=next(pair), homogeneous=True))
+            result = stx.results(stx.linalg.generalized_eigenpairs(next(pair), next(pair)))
             assert int(result.status) == UNRESOLVED
 
 
@@ -274,11 +274,11 @@ def test_nonfinite_pencils_are_unresolved(backend, bad, member):
 
 def _empty_queries(a, b):
     return {
-        "homogeneous values": stx.eigvals(a, metric=b, homogeneous=True),
-        "homogeneous pairs": stx.eigenpairs(a, metric=b, homogeneous=True),
+        "homogeneous values": stx.linalg.generalized_eigvals(a, b),
+        "homogeneous pairs": stx.linalg.generalized_eigenpairs(a, b),
         "metric values": stx.eigvals(a, metric=stx.dense(b.matrix, stx.positive_definite)),
         "metric pairs": stx.eigenpairs(a, metric=stx.dense(b.matrix, stx.positive_definite)),
-        "schur": stx.linalg.generalized_schur(a, metric=b),
+        "schur": stx.linalg.generalized_schur(a, b=b),
     }
 
 
@@ -367,16 +367,16 @@ def test_small_coordinates_survive_a_large_entry(backend, dtype, verify):
 
     eye = stx.dense(backend.array(np.eye(2, dtype=dtype)))
     wide = stx.dense(backend.array(np.diag(np.array([big, small], dtype))))
-    pairs, _ = answer(stx.eigenpairs(eye, metric=wide, homogeneous=True))
+    pairs, _ = answer(stx.linalg.generalized_eigenpairs(eye, wide))
     alpha, beta = np.asarray(pairs)
     order = np.argsort(np.abs(beta))
     np.testing.assert_allclose(alpha[order], [1, 1], rtol=1e-6)
     np.testing.assert_allclose(beta[order], [small, big], rtol=1e-6)
-    s, t, _, _ = answer(stx.linalg.generalized_schur(eye, metric=wide))
+    s, t, _, _ = answer(stx.linalg.generalized_schur(eye, b=wide))
     np.testing.assert_allclose(np.sort(np.abs(np.diag(np.asarray(t)))), [small, big], rtol=1e-6)
 
     unitary = stx.dense(backend.array(np.eye(2, dtype=dtype)), stx.properties.unitary)
-    s, t, _, _ = answer(stx.linalg.generalized_schur(wide, metric=unitary))
+    s, t, _, _ = answer(stx.linalg.generalized_schur(wide, b=unitary))
     np.testing.assert_allclose(np.sort(np.abs(np.diag(np.asarray(s)))), [small, big], rtol=1e-6)
 
 
@@ -396,9 +396,9 @@ def test_scaling_makes_no_subnormal_entry(backend, dtype, verify, corner):
 
     eye = stx.dense(backend.array(np.eye(2, dtype=dtype)))
     upper = stx.dense(backend.array(np.array([[big, corner], [0, small]], dtype)))
-    _, t, _, _ = answer(stx.linalg.generalized_schur(eye, metric=upper))
+    _, t, _, _ = answer(stx.linalg.generalized_schur(eye, b=upper))
     np.testing.assert_allclose(np.sort(np.abs(np.diag(np.asarray(t)))), [small, big], rtol=1e-6)
-    pairs, _ = answer(stx.eigenpairs(eye, metric=upper, homogeneous=True))
+    pairs, _ = answer(stx.linalg.generalized_eigenpairs(eye, upper))
     alpha, beta = np.abs(np.asarray(pairs))
     order = np.argsort(beta)
     np.testing.assert_allclose(alpha[order], [1, 1], rtol=1e-6)
@@ -457,7 +457,7 @@ def test_schur_forms_keep_stored_subnormal_entries(backend):
     # also where JAX runs it on a thread that flushes subnormal numbers in a product.
     members = (np.diag(np.array(x, complex)) for x in ([1, _TINY], [1, 1]))
     a, b = (stx.dense(backend.array(x)) for x in members)
-    result = stx.results(stx.linalg.generalized_schur(a, metric=b))
+    result = stx.results(stx.linalg.generalized_schur(a, b=b))
     assert int(result.status) == OK
     np.testing.assert_array_equal(np.diag(np.asarray(result.value[0])), [1, _TINY])
 
@@ -474,7 +474,7 @@ def test_small_pencils_keep_stored_subnormal_entries(backend, dtype, verify):
 
     def answers(query):
         def run(x, y):
-            return stx.results(query(stx.dense(x), metric=stx.dense(y)), verify_residuals=verify)
+            return stx.results(query(stx.dense(x), stx.dense(y)), verify_residuals=verify)
 
         for compiled in modes:
             result = (jax.jit(run) if compiled else run)(a, b)
@@ -483,7 +483,7 @@ def test_small_pencils_keep_stored_subnormal_entries(backend, dtype, verify):
     for status, (s, *_) in answers(stx.linalg.generalized_schur):
         assert status == OK
         np.testing.assert_array_equal(np.diag(np.asarray(s)), diagonal)
-    for status, (pairs, _) in answers(partial(stx.eigenpairs, homogeneous=True)):
+    for status, (pairs, _) in answers(stx.linalg.generalized_eigenpairs):
         if backend.name == "jax":
             assert status != OK
             assert np.isnan(np.asarray(pairs)).all()
@@ -945,10 +945,10 @@ def test_structured_members_receive_structured_gradients():
     a = np.array([[1.0, 0.2, 0.0], [0.1, -2.0, 0.3], [0.5, 0.0, 4.0]])
 
     def query(x, y):
-        return stx.eigvals(stx.dense(x), metric=stx.diag(y), homogeneous=True)
+        return stx.linalg.generalized_eigvals(stx.dense(x), stx.diag(y))
 
     def query_triangular(x, y):
-        return stx.eigenpairs(stx.triangular(x, lower=True), metric=stx.diag(y), homogeneous=True)
+        return stx.linalg.generalized_eigenpairs(stx.triangular(x, lower=True), stx.diag(y))
 
     for build, first in ((query, a), (query_triangular, np.tril(a))):
         directions = (np.tril(np.ones((3, 3))), np.array([1.0, -1.0, 0.5]))
@@ -984,12 +984,10 @@ def test_no_derivative_of_the_schur_factors_or_partial_spectra():
         lambda a, b: _homogeneous(a, b),
         lambda a, b: _homogeneous(a, b, vectors=False),
         lambda a, b: _metric_query(a, b, vectors=False),
-        lambda a, b: stx.linalg.generalized_schur(stx.dense(a), metric=stx.dense(b)),
+        lambda a, b: stx.linalg.generalized_schur(stx.dense(a), b=stx.dense(b)),
+        lambda a, b: stx.linalg.generalized_schur(stx.dense(a), b=stx.identity(3, dtype=b.dtype)),
         lambda a, b: stx.linalg.generalized_schur(
-            stx.dense(a), metric=stx.identity(3, dtype=b.dtype)
-        ),
-        lambda a, b: stx.linalg.generalized_schur(
-            stx.triangular(a, lower=True), metric=stx.triangular(b, lower=True)
+            stx.triangular(a, lower=True), b=stx.triangular(b, lower=True)
         ),
     ],
     ids=["eigenpairs", "eigvals", "metric eigvals", "qz", "unitary metric", "triangular"],

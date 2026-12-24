@@ -238,18 +238,10 @@ def solve_lyapunov_factor(
     if method is not None and not isinstance(method, ADI):
         raise TypeError("method must be ADI or None")
     if method is not None:
-        if not continuous or method.shifts is not None or method.bounds is not None or method.atol:
+        if not continuous or method.shifts is not None or method.bounds is not None:
             raise ValueError(
                 "Gramian ADI requires continuous dynamics, unit shifts and relative tolerance"
             )
-        if method.rtol is not None:
-            if rtol is not None:
-                raise ValueError("specify rtol once")
-            rtol = method.rtol
-        if method.max_iterations is not None:
-            if max_iterations != 100 and max_iterations != method.max_iterations:
-                raise ValueError("specify max_iterations once")
-            max_iterations = method.max_iterations
     direct = method is None and isinstance(a, Dense)
     if inner_method is not None and (
         not isinstance(inner_method, Method) or direct or not continuous

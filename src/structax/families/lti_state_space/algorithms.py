@@ -18,7 +18,6 @@ from ...operators import (
     Operator,
     diag,
     identity,
-    inv,
     low_rank,
 )
 from ...operators.helpers import (
@@ -90,7 +89,8 @@ def bilinear_step(transition: Operator, b: Array, dt: float | Array) -> tuple[Op
     half = k.astype(dt, dtype=dtype) / 2
     if isinstance(transition, (Diagonal, Identity)):
         scaled = half * _diagonal_values(transition, b, dtype)
-        return diag((1 + scaled) / (1 - scaled)), dt * b / (1 - scaled)
+        denominator = k.where(k.abs(1 - scaled) > 0, 1 - scaled, float("nan"))
+        return diag((1 + scaled) / denominator), dt * b / denominator
     if (base := _dplr_indices(transition)) is not None:
         lam, u, w = _dplr_arrays(transition, base, b, dtype, _direct)
         scaled, u = half * lam, half * u
@@ -107,12 +107,12 @@ def bilinear_step(transition: Operator, b: Array, dt: float | Array) -> tuple[Op
         return discrete, k.where(valid & solved & resolved, value, float("nan"))
     if isinstance(transition, Dense):
         matrix = k.astype(transition.in_orientation(transition.matrix), dtype=dtype)
-        unit = identity(transition.shape[0], dtype=dtype)
-        scaled = transition * half
-        system = _eye(transition.shape[0], b) - half * matrix
-        discrete_b, valid = _core_solve(system, k.astype(dt * b, dtype=dtype))
-        discrete_b = k.where(valid, discrete_b, float("nan"))
-        return inv(unit - scaled) @ (unit + scaled), discrete_b
+        unit = k.astype(_eye(transition.shape[0], b), dtype=dtype)
+        system = unit - half * matrix
+        rhs = k.concatenate((unit + half * matrix, k.astype(dt * b, dtype=dtype)[:, None]), axis=1)
+        discrete, valid = _core_solve(system, rhs)
+        discrete = k.where(valid, discrete, float("nan"))
+        return Dense(discrete[:, :-1]), discrete[:, -1]
     raise Unsupported("bilinear_step requires a diagonal, DPLR, or dense transition")
 
 

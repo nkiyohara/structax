@@ -112,7 +112,7 @@ def _block_krylov(a, start, width):
     if blocks < 2:
         raise Unsupported("block Arnoldi needs a subspace of at least two starting blocks")
     basis = start
-    for _ in range(method.num_restarts):
+    for _ in range(method.num_cycles):
         block, images = basis, None
         active = kernels.ones((size,), dtype=bool, like=start)
         for _ in range(blocks - 1):
@@ -150,7 +150,7 @@ def _candidate(a, start):
             max_iterations=10 * n if a.method.max_iterations is None else a.method.max_iterations,
         )
         return result.vectors
-    width = a.method.subspace_dim
+    width = a.method.num_steps
     return _block_krylov(a, start, min(n, max(20, 3 * size) if width is None else int(width)))
 
 
