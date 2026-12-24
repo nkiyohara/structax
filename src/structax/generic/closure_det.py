@@ -144,6 +144,69 @@ def _unit_phase(value):
     return value / kernels.where(radius > 0, radius, kernels.constant(value=1, dtype=radius.dtype))
 
 
+def _phase_sources(a, repeat=1):
+    """Yield potential angular errors and their multiplicities before powering."""
+    if (
+        not repeat
+        or isinstance(a, (Identity, Permutation))
+        or positive_definite in core.properties_of(a)
+    ):
+        return
+    dtype = working_precision(a)
+    if dtype == "real" or isinstance(dtype, np.dtype) and dtype.kind != "c":
+        return
+    if isinstance(a, (Kronecker, BlockDiagonal)):
+        for part, times in _determinant_factors(a):
+            yield from _phase_sources(part, repeat * times)
+    elif isinstance(a, Product) and all(p.shape[0] == p.shape[1] for p in a.factors):
+        for part in a.factors:
+            yield from _phase_sources(part, repeat)
+    elif isinstance(a, Inverse):
+        yield from _phase_sources(a.operand, repeat)
+    elif (
+        isinstance(a, AppliedFunction)
+        and a.function.name == "fractional_matrix_power"
+        and float(a.function.exponent).is_integer()
+    ):
+        yield from _phase_sources(a.operand, repeat * abs(int(a.function.exponent)))
+    elif isinstance(a, Sum) and len(a.terms) == 1:
+        yield a, repeat * int(a.shape[0])
+        yield from _phase_sources(a.terms[0], repeat)
+    else:
+        yield a, repeat * int(a.shape[0])
+
+
+def _exact_octants(source):
+    """Only raw entries can certify angles in multiples of π/4."""
+    if isinstance(source, (Diagonal, Triangular)):
+        values = _checked_pivots(source)
+        if values is None:
+            return kernels.constant(value=True, dtype="bool")
+    elif isinstance(source, Sum) and len(source.terms) == 1:
+        values = weight_value(source.weights[0], working_precision(source))
+    elif isinstance(source, Operator):
+        return kernels.constant(value=False, dtype="bool")
+    else:
+        values = source
+    x, y = kernels.real(values), kernels.imag(values)
+    return kernels.all(
+        kernels.eq(x, 0) | kernels.eq(y, 0) | kernels.eq(kernels.abs(x), kernels.abs(y))
+    )
+
+
+def _octant_phase(phase):
+    """Remove roundoff from a product already proved to be an eighth root."""
+
+    def component(x):
+        one = kernels.constant(value=1, dtype=x.dtype)
+        return kernels.where(kernels.abs(x) > 0.5, kernels.where(x > 0, one, -one), 0)
+
+    imaginary = kernels.constant(value=1j, dtype=phase.dtype)
+    root = _unit_phase(component(kernels.real(phase)) + imaginary * component(kernels.imag(phase)))
+    # Projection must not hide an invalid phase or turn a nonzero into zero.
+    return guard(root, require(kernels.abs(phase - root) < 0.25))
+
+
 def _phase_power(base, exponent, *, source=None, singular=None):
     """Raise a phase without amplifying radial error or trusting a lost angle."""
     if exponent == 0:
@@ -153,15 +216,30 @@ def _phase_power(base, exponent, *, source=None, singular=None):
     if base.dtype.kind != "c":
         return base if exponent % 2 else base * base
 
-    # An O(eps) angular error doubles at every square. Budget four eps
-    # per factor and target half the working bits for general angles.
-    # Test the original weight before division can round it onto a diagonal.
-    original = base if source is None else source
-    eps = np.finfo(original.dtype).eps
-    if 4 * exponent * eps > np.sqrt(eps):
-        x, y = kernels.real(original), kernels.imag(original)
-        exact = kernels.eq(x, 0) | kernels.eq(y, 0) | kernels.eq(kernels.abs(x), kernels.abs(y))
+    # Each source can contribute O(eps) angle error per occurrence. Include
+    # prior powers and repetitions even when each separately fits the budget.
+    structured = isinstance(source, Operator)
+    sources = tuple(_phase_sources(source)) if structured else ((source, 1),)
+    eps = np.finfo(base.dtype).eps
+    count = 0
+    for part, times in sources:
+        count += times
+        # Casting a factor's phase to a wider Kronecker result does not
+        # recover the precision lost while evaluating that factor.
+        if isinstance(part, Operator):
+            dtype = working_precision(part)
+            if isinstance(dtype, np.dtype):
+                eps = max(eps, np.finfo(dtype).eps)
+    if 4 * exponent * max(1, count) * eps > np.sqrt(eps):
+        if source is None:
+            exact = kernels.eq(base, 0)
+        else:
+            exact = kernels.constant(value=True, dtype="bool")
+            for part, _ in sources:
+                exact = exact & _exact_octants(part)
         base = guard(base, require(exact if singular is None else exact | singular))
+        if structured:
+            base = _octant_phase(base)
 
     # Factor x²-y² so equal components cancel even with fused multiply-add.
     # All subsequent squares of an eighth root stay on the axes. Keep the
@@ -198,15 +276,17 @@ def slogdet_kron(a: Kronecker | BlockDiagonal) -> tuple[Array, Array]:
     """det(A ⊗ B) = (det A)ⁿ (det B)ᵐ for A of order m and B of order n, and
     det(A ⊕ B) = det A · det B."""
     phases, magnitudes = [], []
-    factors = [(determinant_of_part(part, a), repeat) for part, repeat in _determinant_factors(a)]
+    factors = [
+        (part, determinant_of_part(part, a), repeat) for part, repeat in _determinant_factors(a)
+    ]
     singular = None
     if isinstance(a, Kronecker):
-        for (phase, _), repeat in factors:
+        for _, (phase, _), repeat in factors:
             if repeat:
                 zero = kernels.eq(phase, 0)
                 singular = zero if singular is None else singular | zero
-    for (phase, magnitude), repeat in factors:
-        phases.append(_phase_power(phase, repeat, singular=singular))
+    for part, (phase, magnitude), repeat in factors:
+        phases.append(_phase_power(phase, repeat, source=part, singular=singular))
         magnitudes.append(
             repeat * magnitude if repeat else kernels.constant(value=0, dtype=magnitude.dtype)
         )
@@ -803,7 +883,7 @@ def slogdet_power(a: AppliedFunction) -> tuple[Array, Array]:
             value=0, dtype=logdet(a).output_spec(frozenset())[1]
         )
     phase, magnitude = _ask_slogdet(a.operand)
-    value = _phase_power(phase if p > 0 else kernels.conj(phase), abs(p))
+    value = _phase_power(phase if p > 0 else kernels.conj(phase), abs(p), source=a.operand)
     if p < 0:
         status = require(kernels.isfinite(magnitude) & kernels.ne(phase, 0))
         return guard(value, status), guard(p * magnitude, status)

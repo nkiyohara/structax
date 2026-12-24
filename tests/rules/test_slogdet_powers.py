@@ -143,3 +143,87 @@ def test_only_exact_diagonal_weights_have_period_eight(backend, dtype):
     result = stx.results(stx.slogdet(backend.array(adjacent) * eye))
     assert result.status == stx.Status.UNRESOLVED
     assert np.isnan(result.value).all()
+
+
+def _assert_unresolved(op):
+    result = stx.results(stx.slogdet(op))
+    assert result.status == stx.Status.UNRESOLVED
+    assert np.isnan(result.value).all()
+
+
+@pytest.mark.parametrize("power", [False, True])
+@pytest.mark.parametrize(
+    "dtype, z, n",
+    [
+        (np.complex64, complex(1, 1 - 2**-24), 2**30),
+        (np.complex64, complex(1.7165634632110596, 1.71656334400177), 2**32),
+        (np.complex128, complex(1.8111297555112555, 1.8111297555112553), 2**50),
+    ],
+)
+def test_normalization_can_hide_a_phase_error(backend, dtype, z, n, power):
+    entries = backend.array(np.array([z], dtype=dtype))
+    if power:
+        matrix = stx.triangular(entries.reshape(1, 1))
+        _assert_unresolved(stx.linalg.fractional_matrix_power(matrix, n))
+    else:
+        _assert_unresolved(stx.kron(stx.diag(entries), stx.identity(n, dtype=dtype)))
+
+
+@pytest.mark.parametrize("power", [False, True])
+def test_dense_phase_can_round_to_an_axis(backend, power):
+    entries = np.array([[1 + 0.5j, 0.2], [0, 1 - (0.5 + 2**-25) * 1j]], dtype=np.complex64)
+    matrix = stx.dense(backend.array(entries))
+    n = 2**30
+    if power:
+        _assert_unresolved(stx.linalg.fractional_matrix_power(matrix, n))
+    else:
+        _assert_unresolved(stx.kron(matrix, stx.identity(n, dtype=np.complex64)))
+
+
+@pytest.mark.parametrize(
+    "order, repeat, depth, dtype",
+    [
+        (20, 700, 1, np.complex64),
+        (2, 700, 2, np.complex64),
+        (150, 700, 0, np.complex64),
+        (20, 2**23, 1, np.complex128),
+    ],
+)
+def test_cumulative_angle_error(backend, order, repeat, depth, dtype):
+    rng = np.random.default_rng(208)
+    shape = (order, order)
+    entries = rng.normal(size=shape) + 1j * rng.normal(size=shape)
+    matrix = stx.dense(backend.array(entries.astype(dtype)))
+    op = stx.kron(matrix, stx.identity(repeat, dtype=dtype))
+    for _ in range(depth):
+        op = stx.linalg.fractional_matrix_power(op, repeat)
+    _assert_unresolved(op)
+
+
+def test_exact_diagonal_product(backend):
+    values = backend.array(np.array([1 + 1j, 1 - 1j], dtype=np.complex64))
+    matrix = stx.kron(stx.diag(values), stx.identity(2**32, dtype=np.complex64))
+    result = stx.results(stx.slogdet(matrix))
+    assert result.ok
+    assert result.value[0] == 1
+
+
+@pytest.mark.parametrize("form", ["weighted", "blocks", "power"])
+def test_nested_repetitions_exceed_budget_together(backend, form):
+    weight = backend.array(np.complex64(0.6 + 0.8j))
+    eye = stx.identity(32, dtype=np.complex64)
+    scalar = stx.triangular(weight.reshape(1, 1))
+    power = stx.linalg.fractional_matrix_power
+    if form == "weighted":
+        inner = weight * eye
+    elif form == "blocks":
+        inner = stx.block_diag(power(scalar, 16), power(scalar, 16))
+    else:
+        inner = power(scalar, 32)
+    assert stx.results(stx.slogdet(inner)).ok
+    _assert_unresolved(power(inner, 32))
+
+
+def test_widening_does_not_restore_phase_precision(backend):
+    diagonal = stx.diag(backend.array(np.array([3 + 4j], dtype=np.complex64)))
+    _assert_unresolved(stx.kron(diagonal, stx.identity(2**20, dtype=np.complex128)))

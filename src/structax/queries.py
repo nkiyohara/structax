@@ -570,7 +570,9 @@ def slogdet(a: Operator, *, method: Method | None = None, key: Array | None = No
     """The phase of `det a` and `log |det a|`, as a pair.
 
     The phase is det a / |det a|: ±1 for a real operator, a unit complex number
-    otherwise.
+    otherwise. Structured powers return `Status.UNRESOLVED` when estimated angular
+    error exceeds √ε (about 724 factors in complex64 or 1.7 × 10⁷ in complex128),
+    except for real signs and structurally exact axis or diagonal phases.
 
     Args:
         a: A square operator.
