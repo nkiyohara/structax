@@ -81,8 +81,9 @@ def wire_rules():
         *rules.differentials_for("pullback", TensorEntries),
         *rules.differentials_for("tangent", TensorEntries),
     )
-    return Rules(
-        (
+    return replace(
+        rules,
+        rules=(
             expose_diagonal_wire,
             contract_diagonal_wire,
             pull_back_diagonal_wire,

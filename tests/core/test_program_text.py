@@ -115,6 +115,8 @@ def test_opaque_cost_model_still_allows_display(tmp_path):
 @pytest.mark.parametrize(
     "key,value",
     [
+        ("checks", "all"),
+        ("checks", None),
         ("show_checks", "all"),
         ("show_checks", None),
         ("derivative", "backward"),
@@ -125,8 +127,12 @@ def test_opaque_cost_model_still_allows_display(tmp_path):
     ],
 )
 def test_program_rejects_invalid_options(plan, key, value):
-    with pytest.raises(TypeError if key == "show_checks" else ValueError, match=key):
-        plan.program(**{key: value})
+    if key in ("checks", "show_checks"):
+        with pytest.raises(TypeError, match=key):
+            plan.program(**{key: value})
+    else:
+        with pytest.raises(ValueError, match=key):
+            plan.program(**{key: value})
 
 
 def test_display_preserves_plan_without_search_execution_or_lean(plan, monkeypatch, tmp_path):

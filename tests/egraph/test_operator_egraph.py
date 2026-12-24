@@ -656,7 +656,7 @@ def test_tensor_node_inference_uses_array_promises_and_operator_structure():
     signature = Signature(outputs=space, inputs=space)
     array = TensorNetwork.from_array(
         np.eye(2, dtype=np.float32),
-        *(stx.symmetric,),
+        stx.symmetric,
         signature=signature,
     )
     operator = TensorNetwork.from_array(stx.diag(np.array([2, 3], dtype=np.complex64)))
@@ -766,12 +766,12 @@ def test_reconstructed_kronecker_middle_retains_original_tensor_node_premises():
     signature = Signature(inputs=space, outputs=space)
     left = TensorNetwork.from_array(
         np.eye(2),
-        *(stx.positive_semidefinite,),
+        stx.positive_semidefinite,
         signature=signature,
     )
     right = TensorNetwork.from_array(
         np.array([[3.0, 1.0], [1.0, 3.0]]),
-        *(stx.positive_semidefinite,),
+        stx.positive_semidefinite,
         signature=signature,
     )
     congruence = basis @ left.tensor_product(right) @ basis.H

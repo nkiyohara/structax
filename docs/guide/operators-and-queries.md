@@ -958,7 +958,9 @@ import structax as stx
 
 jax.config.update("jax_enable_x64", True)
 n = 400
-A = stx.assume(stx.structures.tridiagonal_toeplitz(n, diagonal=2.1, off_diagonal=-1.0), stx.positive_definite)
+A = stx.assume(
+    stx.structures.tridiagonal_toeplitz(n, diagonal=2.1, off_diagonal=-1.0), stx.positive_definite
+)
 b = jnp.ones(n)
 
 r = stx.linalg.PartialFraction.inv_sqrt((0.1, 4.1), num_poles=12)

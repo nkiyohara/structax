@@ -23,7 +23,7 @@ dropped that gradient silently. See
 | `plan.program(checks="full")`, `plan.diagram(checks="full")` | Pass `show_checks=True`. The default `False` gives the summary. |
 | `compiled.explain()` and forwarded inspection attributes | Inspect `compiled.plan`, for example `compiled.plan.explain()`. |
 | `tune=True`, `tune_candidates=`, `tune_repeats=` | `tune=stx.api.Tuning(candidates=5, repeats=5)`. Leave `tune=None` for static planning or a persistent cache. |
-| `Library.compose`, `api.default_library`, `api.default_codecs` | `stx.rules.Rules.compose`, `stx.api.default_rules`, `stx.api.default_rules.codecs`. The experimental collection is `structax.api.experimental.rules`. |
+| `Library.compose`, `select`, `api.default_library`, `api.default_codecs` | `stx.rules.Rules.compose`, `stx.api.default_rules`, `stx.api.default_rules.codecs`. The experimental collection is `structax.api.experimental.rules`. |
 | `library=` or `codecs=` | Pass `rules=` to execution, planning and loading. Add codecs through a `Provider`. `save_plan(plan, path)` takes its selection from `plan.rules`. |
 | `theorem=`, `Rule.theorem`, `Rule.category` | `proof=`, `Rule.proof`, `Rule.kind`. Use `stx.rules.pullback` and kind `"pullback"` in place of `derivative`. |
 | Distribution factory `working_dtype=` | Pass `limits=stx.Limits(working_dtype="float64")`. All `Limits` arguments are keyword-only. |

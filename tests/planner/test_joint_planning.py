@@ -45,7 +45,10 @@ def test_forward_default_does_not_trace_sources_or_price_derivatives(monkeypatch
         def solve(d, b):
             return stx.solve(stx.diag(d), b)
 
-        assert solve.plan(d, b) is p
+        named = solve.plan(d, b)
+        assert named is solve.plan(d, b)
+        assert named._assembled is p._assembled
+        assert named.explain() == solve.explain(d, b)
         np.testing.assert_array_equal(solve(d, b), b / d)
 
 

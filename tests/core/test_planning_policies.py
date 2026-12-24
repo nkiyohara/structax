@@ -247,8 +247,7 @@ def test_public_api_has_one_spelling_and_explicit_keywords():
     assert list(inspect.signature(stx.serialization.save_operator).parameters) == [
         "operator",
         "path",
-        "codecs",
-        "library",
+        "rules",
     ]
     assert list(inspect.signature(stx.serialization.save_plan_metadata).parameters) == [
         "plan",
@@ -282,7 +281,7 @@ def test_direct_sum_shape_only_and_builder_keyword_symmetry():
     ]
     assert (
         inspect.signature(stx.structures.block_tridiagonal).parameters["upper"].kind
-        is inspect.Parameter.POSITIONAL_OR_KEYWORD
+        is inspect.Parameter.KEYWORD_ONLY
     )
     assert (
         inspect.signature(stx.identity).parameters["dtype"].kind is inspect.Parameter.KEYWORD_ONLY

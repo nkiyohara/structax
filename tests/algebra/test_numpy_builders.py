@@ -289,7 +289,7 @@ def test_typed_identity_zero_and_isometric_cancellation():
         signature = Signature(inputs=TensorSpace((Axis(2),)), outputs=TensorSpace((Axis(3),)))
         q = TensorNetwork.from_array(
             np.eye(3, 2, dtype=dtype),
-            *(stx.properties.isometric,),
+            stx.properties.isometric,
             signature=signature,
         )
         cancelled = q.H @ q

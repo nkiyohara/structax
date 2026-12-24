@@ -123,9 +123,7 @@ lower = 0.5 * rng.standard_normal((499, 4, 4))
 
 structures = {
     "kron": stx.kron(stx.dense(A, stx.positive_definite), stx.dense(B, stx.positive_definite)),
-    "block tridiagonal": stx.structures.block_tridiagonal(
-        diagonal, lower, stx.positive_definite
-    ),
+    "block tridiagonal": stx.structures.block_tridiagonal(diagonal, lower, stx.positive_definite),
 }
 for name, K in structures.items():
     y = jnp.asarray(rng.standard_normal(K.shape[0]))

@@ -108,7 +108,7 @@ def _operator(family, array):
         )
         if family.endswith("triangle"):
             return semiseparable_triangular(*args, chunk_size=2)
-        return semiseparable(*args, stx.positive_definite)
+        return semiseparable(*args[:3], stx.positive_definite, transitions=args[3])
     blocks = (array(matrix[:2, :2]), array(matrix[:2, :2]))
     bases = (array(np.ones((2, 1)) / 10), array(np.ones((2, 1)) / 10))
     if family == "hodlr":

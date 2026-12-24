@@ -194,7 +194,7 @@ def test_cancelled_orthonormal_generator_names_no_placeholder_operands():
         signature = Signature(inputs=TensorSpace((Axis(2),)), outputs=TensorSpace((Axis(3),)))
         operand = TensorNetwork.from_array(
             np.eye(3, 2),
-            *(stx.properties.isometric,),
+            stx.properties.isometric,
             signature=signature,
         )
         product = operand.H @ operand

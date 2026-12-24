@@ -253,7 +253,7 @@ def test_stored_factor_status_survives_extraction_and_cancellation(check, code):
         g = TensorNetwork.from_array(factor)
         iso = TensorNetwork.from_array(
             stx.operators.Factored(stx.identity(2), stx.identity(2), np.int32(code)),
-            *(stx.properties.isometric,),
+            stx.properties.isometric,
         )
         rhs = np.ones(2)
         for query, expected in (

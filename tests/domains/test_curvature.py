@@ -89,7 +89,7 @@ def test_kfac_preserves_operator_promises(factors):
             g,
             damping=0.4,
         ),
-        *(stx.hermitian,),
+        stx.hermitian,
     )
     assert h.properties == frozenset((stx.hermitian,))
     assert h.terms[0].factors[0] is a

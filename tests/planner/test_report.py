@@ -336,7 +336,7 @@ def test_report_includes_cancelled_generators_and_extra_promises():
     signature = Signature(outputs=TensorSpace((Axis(3),)), inputs=TensorSpace((Axis(2),)))
     generator = TensorNetwork.from_array(
         np.eye(3, 2),
-        *(stx.properties.isometric,),
+        stx.properties.isometric,
         signature=signature,
     )
     plan = stx.plan(generator.H @ generator)

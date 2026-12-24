@@ -176,7 +176,7 @@ def test_structured_seed_cancellation_and_fixed_seed_hvp():
     sig = Signature(inputs=TensorSpace((Axis(2),)), outputs=TensorSpace((Axis(3),)))
     Q = TensorNetwork.from_array(
         q,
-        *(stx.properties.isometric,),
+        stx.properties.isometric,
         signature=sig,
     )
     X = TensorNetwork.from_array(x)

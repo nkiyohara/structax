@@ -174,8 +174,8 @@ def test_builder_names_and_derivative_work_are_consistent():
         assert "A: f64[n, n]" in fit.diagram(a, b=b).source
         reverse = plan.explain(brief=True, derivative="reverse")
         assert "Reverse mode (cost includes a 3× estimate for backend VJP work)" in reverse
-        assert "apply_pullback  (K)" in reverse
-        assert "Reused from the forward plan: Cholesky factor of K" in reverse
+        assert "apply_pullback  (A)" in reverse
+        assert "Reused from the forward plan: Cholesky factor of A" in reverse
         assert "logical_and" not in reverse and "isfinite" not in reverse
         diagram = plan.diagram(derivative="reverse").source
         assert "seed for output 0" in diagram and "∂L/∂K" in diagram and "∂L/∂y" in diagram

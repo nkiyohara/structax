@@ -106,6 +106,14 @@ def make_hss(levels, dtype, *, general=False, nonuniform=False, leaf_size=3):
     ), dense[0]
 
 
+def build_hierarchy(builder, data):
+    """Bind the numeric fixture after backend conversion."""
+    if builder is stx.structures.hss:
+        ds, us, vs, bs, rs, ws = data
+        return builder(ds, us, v_bases=vs, b_generators=bs, r_transfers=rs, w_transfers=ws)
+    return builder(*data)
+
+
 LIMITS = stx.Limits(max_dense_entries=0)
 
 RULES = stx.api.default_rules.extend(

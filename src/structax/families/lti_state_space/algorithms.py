@@ -214,6 +214,8 @@ def van_loan_step(
         scaling: ``"auto"`` evaluates stiff steps on a shorter interval and
             composes them by covariance doubling; ``"none"`` evaluates the original
             block exponential.
+        verify_residuals: This direct exponential has no optional solve residual.
+            Interval, covariance and finiteness checks always run.
 
     Returns:
         The pair ``(transition, covariance)``. Use `van_loan_step.results(...)` for a

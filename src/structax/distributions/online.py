@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass, replace
 from math import prod
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, Literal
 
 import numpy as np
 
@@ -278,7 +278,7 @@ class OnlineGaussian(PyTreeNode):
     _kind: str = static()
     _law: type[Gaussian] = static()
     limits: Limits = static()
-    errors: str = static()
+    errors: Literal["nan", "raise", "warn"] = static()
     event_axis: int = static()
     verify_residuals: bool = static()
     _rules: Rules = static()
