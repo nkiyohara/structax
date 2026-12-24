@@ -155,13 +155,13 @@ def test_implicit_uses_unified_diagnostics():
 def test_residual_metrics_reuse_reductions(backend, monkeypatch, norm):
     array = backend.array
     calls = []
-    original = checks._accuracy._scaled_residual
+    original = checks._accuracy._lengths
 
     def counted(*args):
         calls.append(1)
         return original(*args)
 
-    monkeypatch.setattr(checks._accuracy, "_scaled_residual", counted)
+    monkeypatch.setattr(checks._accuracy, "_lengths", counted)
     b = array(np.array([[3.0, 2.0], [4.0, -1.0]]))
     ax = array(np.array([[2.0, 1.0], [4.0, -3.0]]))
     x = array(np.array([[1.0, 1.0], [2.0, 3.0]]))
