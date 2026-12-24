@@ -331,10 +331,8 @@ def read_shifted_lanczos(a: Operator, vector: Array, shifts, methods, index):
     value, method = x[:, index], methods[index]
     b = as_original(vector, value.dtype)
     image = ask(apply(a, value)) + shifts[index] * value
-    acceptable = (
-        checks.column_norm(b - image)
-        <= iteration_tolerance(method, value.dtype) * checks.column_norm(b) + method.atol
-    )
+    rtol = iteration_tolerance(method, value.dtype)
+    acceptable = checks.within_tolerance(image, b, rtol, method.atol)
     measure("iterations", steps[index])
     return guard(
         value, require(acceptable, Status.NOT_CONVERGED), require(positive[index], Status.VIOLATED)

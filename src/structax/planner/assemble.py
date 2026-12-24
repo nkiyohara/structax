@@ -612,8 +612,12 @@ class Fragments:
             maximum = kernels.max(magnitudes) if int(magnitudes.shape[0]) else 0
             error = checks.projected_error(projected, solution, b, maximum)
         elif least_squares:
-            normal_residual = action(a.H, b - ax, adjoint=True)
-            error = checks.least_squares_error(ax, normal_residual, solution, b, coefficient_norm())
+            # The physical Aᴴ r can underflow and pass as stationary. Apply Aᴴ at unit scale.
+            power, unit, length = checks.residual(ax, b)
+            normal_residual = action(a.H, unit, adjoint=True)
+            error = checks.least_squares_error(
+                ax, normal_residual, solution, b, coefficient_norm(), power=power
+            )
         else:
             error, residual_norm, rhs_norm = checks.backward_error_metrics(
                 ax, solution, b, coefficient_norm()
@@ -639,7 +643,14 @@ class Fragments:
                 direction = self.norm_directions.get((self.choice[goal], args))
                 witness = (direction, action(a, direction)) if direction is not None else None
                 holds = checks.least_squares_converged(
-                    ax, normal_residual, result.value, b, rtol, method.atol, witness=witness
+                    ax,
+                    normal_residual,
+                    result.value,
+                    b,
+                    rtol,
+                    method.atol,
+                    residual=(power, length),
+                    witness=witness,
                 )
             else:
                 holds = checks.within_tolerance(ax, b, rtol, method.atol)
