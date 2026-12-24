@@ -219,7 +219,8 @@ def test_no_computed_status(monkeypatch):
     def forbidden(self):
         pytest.fail("read Gaussian.status")
 
-    monkeypatch.setattr(Gaussian, "status", property(forbidden))
+    assert not hasattr(Gaussian, "status")
+    monkeypatch.setattr(Gaussian, "status", property(forbidden), raising=False)
     gaussian = Gaussian.from_covariance(
         stx.diag(np.ones(2), stx.positive_definite), mean=np.zeros(2)
     )
@@ -368,7 +369,8 @@ def test_reject_nested_computed_status(kind, monkeypatch):
         status = property(forbidden)
 
     if kind == "gaussian":
-        monkeypatch.setattr(Gaussian, "status", property(forbidden))
+        assert not hasattr(Gaussian, "status")
+        monkeypatch.setattr(Gaussian, "status", property(forbidden), raising=False)
         obj = Gaussian.from_covariance(
             stx.diag(np.ones(2), stx.positive_definite), mean=np.zeros(2)
         )
@@ -400,7 +402,8 @@ def test_opaque_gaussian_exposes_stored_checks_to_worst_status(monkeypatch):
     def forbidden(self):
         pytest.fail("evaluated Gaussian.status")
 
-    monkeypatch.setattr(Gaussian, "status", property(forbidden))
+    assert not hasattr(Gaussian, "status")
+    monkeypatch.setattr(Gaussian, "status", property(forbidden), raising=False)
     matrix = jnp.array([[1.0, 2.0], [2.0, 1.0]])
     failed = stx.factor(stx.dense(matrix, stx.positive_definite))
     assert failed.status == stx.Status.VIOLATED

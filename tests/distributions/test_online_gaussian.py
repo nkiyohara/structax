@@ -566,10 +566,10 @@ def test_prediction_and_failure_contract(dtype):
     assert law.errors == "raise" and not law.verify_residuals
     check(state.predict(h).variance(), [1.0])
     check(state.predict(h, noise_precision=2.0).variance(), [1.5])
-    status = jax.jit(lambda p: state.predict(h, noise_precision=p).status)
+    status = jax.jit(lambda p: state.predict(h, noise_precision=p).mean.results().status)
     assert status(jnp.array(0.0, dtype=dtype)) == stx.Status.VIOLATED
     failed = state.condition(h, eye[0, :1], noise=-1.0)
-    assert failed.as_gaussian().status == stx.Status.VIOLATED
+    assert failed.as_gaussian().mean.results().status == stx.Status.VIOLATED
     assert jnp.isnan(failed.mean(errors="nan")).all()
     assert failed.variance.results().status == stx.Status.VIOLATED
     limited = Gaussian.from_precision(stx.dense(eye), limits=stx.Limits(max_stored_entries=12))
