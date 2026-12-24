@@ -13,7 +13,7 @@ concurrency:
 
 env:
   # Review the challenge independently before updating this revision.
-  COMPARATOR: 341b8cfa5715690fd8ac328beae33373128c64ba
+  COMPARATOR: a2e84e61866c25a05ee29d49a6e7861d17201ea2
   # Pin the Python emitter separately so API migrations leave the challenge intact.
   COMPARATOR_EMITTER: 21817ff1c9e164dff70d543f5c7a2c5da0a4d33f
   # Keep the original execution requirements even when the PR base predates them.
