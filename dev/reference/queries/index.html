@@ -6109,7 +6109,10 @@ the planner chooses an exact one from the structure.</p>
 
         <p>The phase of <code>det a</code> and <code>log |det a|</code>, as a pair.</p>
 <p>The phase is det a / |det a|: ±1 for a real operator, a unit complex number
-otherwise.</p>
+otherwise. Structured powers return <code>Status.UNRESOLVED</code> when estimated angular
+error exceeds √ε (about 724 factors in complex64 or 1.7 × 10⁷ in complex128),
+except for real signs and exact axis or diagonal phases certified by the
+stored scalar weight or the diagonal entries of a leaf.</p>
 
 
 <p><span class="doc-section-title">Parameters:</span></p>
