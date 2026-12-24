@@ -3235,17 +3235,21 @@
 
 <h1 id="migrating-to-structax-v060">Migrating to Structax v0.6.0<a class="headerlink" href="#migrating-to-structax-v060" title="Permanent link">&para;</a></h1>
 <p>Structax v0.5.0 exported 218 names at the root. Adding <code>stx.recover</code> brought
-the count to 219. Moving 138 names and adding four namespaces brings the
-v0.6.0 root to 85 names, including 19 namespaces.
+the count to 219. Moving 138 names, adding four namespaces and adding
+<code>stx.stop_gradient</code> brings the v0.6.0 root to 86 names, including 19 namespaces.
 Accessing a former root name raises <code>AttributeError</code>.</p>
 <p>With <code>import structax as stx</code>, change <code>stx.CG()</code> to <code>stx.methods.CG()</code>.
 For a direct import, change <code>from structax import CG</code> to
 <code>from structax.methods import CG</code>. The constructor arguments stay the same.</p>
+<p>In PyTorch, <code>stx.linear</code>, <code>stx.jacobian</code> and <code>stx.hessian</code> now raise <code>ValueError</code>
+if the result depends on a closed-over tensor whose gradient is recorded. Earlier versions
+dropped that gradient silently. See
+<a href="../derivatives/#freezing-part-of-a-model">Freezing part of a model</a>.</p>
 <h2 id="freeze-boundary">Freeze boundary<a class="headerlink" href="#freeze-boundary" title="Permanent link">&para;</a></h2>
 <p>Starting in v0.6.0, Structax commits to keeping the following numerical API
 compatible through v1.0.</p>
 <ul>
-<li>The 85 names in <code>structax.__all__</code>, the <code>__all__</code> lists of the 19 public
+<li>The 86 names in <code>structax.__all__</code>, the <code>__all__</code> lists of the 19 public
   namespaces and the signatures of public functions and constructors.</li>
 <li>The integer codes, meanings and masking behavior of <code>Status</code>, including
   per-column failure isolation.</li>

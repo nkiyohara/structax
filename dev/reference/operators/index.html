@@ -8469,6 +8469,9 @@ over them, lets derivatives and transformations reach them.</p>
           </tr>
       </tbody>
     </table>
+        <p>No gradient reaches a PyTorch tensor that an action closes over. If one is being
+recorded and the action's output depends on it, computing with the operator raises
+<code>ValueError</code>. Pass the tensor in <code>inputs</code> or freeze it with <code>stx.stop_gradient</code>.</p>
 
 
     </div>
@@ -8502,6 +8505,9 @@ gradient reaches them. Building it and applying it form nothing of size m × n; 
 exact query forms it only within <code>Limits.max_dense_entries</code>, as for any map known by its action.
 The same <code>f</code> gives the same plan for new values of <code>x</code> and <code>params</code>. A real model
 applied to a wider or complex vector works in the model's precision.</p>
+<p>Raises <code>ValueError</code>, here or when an answer is computed, if <code>f</code> depends on a
+closed-over PyTorch tensor whose gradient is being recorded. Pass it in <code>params</code>, or
+freeze it with <code>stx.stop_gradient</code>.</p>
 
 
     </div>
@@ -8529,8 +8535,8 @@ applied to a wider or complex vector works in the model's precision.</p>
     <div class="doc doc-contents first">
 
         <p>The Hessian of a real scalar <code>f</code> at a real vector <code>x</code>, as a map known by its
-action, the Hessian-vector product, and promised Hermitian. <code>params</code> are as for
-<code>jacobian</code>.</p>
+action, the Hessian-vector product, and promised Hermitian. <code>params</code> and closed-over
+tensors are as for <code>jacobian</code>.</p>
 
 
     </div>
