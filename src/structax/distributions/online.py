@@ -224,11 +224,15 @@ def _potter_row(carry, data):
     # priors but leave a margin below 1/eps for forming S Sᴴ in as_gaussian.
     eps = np.finfo(canonical_dtype(spread)).eps
     valid = spread_ok & k.isfinite(gain) & (gain <= eps**-0.75)
+    # A rejected row can overflow the prediction. Even finite predictions
+    # and observations can overflow on subtraction, poisoning a zero gain.
+    innovation = observed - k.where(valid, row, 0) @ mean
+    valid = valid & k.all(k.isfinite(innovation))
+    innovation = k.where(valid, innovation, 0)
     weight = k.where(valid, weight, 0)
     status = k.maximum(status, k.where(valid, 0, int(Status.UNRESOLVED)))
     alpha = k.sqrt(1 + k.where(valid, gain, 0))
 
-    innovation = observed - row @ mean
     mean = mean + _rows((weight / (alpha * alpha)) * column, mean) * innovation
     # S' = S - c (S u) uᴴ gives 2c - c² ||u||² = weight / alpha².
     scaled = (weight / (alpha * (alpha + 1))) * column

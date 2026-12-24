@@ -178,6 +178,58 @@ def test_dense_toeplitz_prior(backend, dtype):
     assert_close(actual.variance(), reference.variance(), rtol=5 * np.finfo(dtype).eps, atol=0)
 
 
+@pytest.mark.parametrize("std, location", [(100, 100), (100, 1000), (1, 1000)])
+@pytest.mark.parametrize("block", [False, True])
+def test_recover_overflowing_mean(autodiff_backend, dtype, std, location, block):
+    a = arrays(autodiff_backend, dtype)
+    prior = Gaussian.from_covariance(stx.dense(a(std**2 * np.eye(2))), a([location, location]))
+    initial = prior.online()
+    if std == 1:
+        huge = 1e36 if dtype == np.float32 else 1e306
+    else:
+        huge = 7e36 if dtype == np.float32 else 4e306
+    bad = [[huge, huge], [1, 0]] if block else [[0, huge]]
+    design = a([[1 / std, 0], *bad])
+    y = a(np.ones(len(bad) + 1))
+    noise = a(1.0)
+
+    def healthy(h, r):
+        return initial.condition(stx.dense(h[:1]), y[:1], noise=r)
+
+    def recovered(h, r):
+        state = healthy(h, r)
+        candidate = state.condition(stx.dense(h[1:]), y[1:], noise=r)
+        return stx.recover(candidate, state).mean().sum()
+
+    state = healthy(design, noise)
+    failed = state.condition(stx.dense(design[1:]), y[1:], noise=noise)
+    assert failed.status == stx.Status.UNRESOLVED
+    check(recovered(design, noise), state.mean().sum())
+    check(
+        grad(autodiff_backend, lambda r: recovered(design, r), noise),
+        grad(autodiff_backend, lambda r: healthy(design, r).mean().sum(), noise),
+    )
+    check(
+        grad(autodiff_backend, lambda h: recovered(h, noise), design),
+        grad(autodiff_backend, lambda h: healthy(h, noise).mean().sum(), design),
+    )
+
+
+def test_recover_overflowing_innovation(autodiff_backend, dtype):
+    # Both the prediction and observation are finite, but their difference overflows.
+    a = arrays(autodiff_backend, dtype)
+    large = np.finfo(dtype).max * 0.75
+    initial = Gaussian.from_covariance(stx.dense(a([[1]])), a([large])).online()
+
+    def update(noise):
+        return initial.condition(stx.dense(a([[1]])), a([-large]), noise=noise)
+
+    noise = a(1.0)
+    assert update(noise).status == stx.Status.UNRESOLVED
+    slope = grad(autodiff_backend, lambda r: stx.recover(update(r), initial).mean().sum(), noise)
+    check(slope, 0)
+
+
 def test_recover_overflowing_spread(dtype):
     initial = Gaussian.from_covariance(stx.dense(jnp.eye(2, dtype=dtype))).online()
     huge = 1e23 if dtype == np.float32 else 1e185
