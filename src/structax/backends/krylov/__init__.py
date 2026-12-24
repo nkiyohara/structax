@@ -14,6 +14,7 @@ __all__ = ["Krylov"]
 class Krylov(Solvers, Spectral, Functions):
     xp: Any
     asarray: Any = field(kw_only=True)
+    accuracy: Any = field(kw_only=True)
     while_loop: Any
     map: Any
     set_at: Any

@@ -9,7 +9,8 @@ from scipy import fft, linalg, special
 
 from ..errors import Unsupported
 from . import numpy_banded
-from .array_api import ArrayAPIBackend
+from .accuracy import Accuracy
+from .array_api import ArrayAPIBackend, NativeOperations
 from .base import (
     Backend,
     any_subnormal,
@@ -290,6 +291,11 @@ _krylov = Krylov(
     _set_workspace,
     lambda test, yes, no: yes() if test else no(),
     asarray=np.asarray,
+    accuracy=Accuracy(
+        NativeOperations(xp, frexp=np.frexp, ldexp=_ldexp, complex=_complex),
+        lambda x: np.dtype(getattr(x, "dtype", x)),
+        lambda: _REAL,
+    ),
 )
 
 

@@ -136,6 +136,35 @@ class Solvers(Recurrence):
         xp = self.xp
         return xp.astype(xp.where(mask, ok, bad), xp.int32)
 
+    def accepted(self, image, rhs, rtol, atol, status):
+        """Accept ‖b − A x‖ ≤ rtol ‖b‖ + atol per column, from the original action.
+
+        A recurrence may run on b / max |b| and stop on a scaled threshold. Rows far
+        below the largest one and the scaled tolerance can both vanish there, so that
+        threshold only ends the iteration. It never decides convergence.
+        """
+        return self.accuracy.within_tolerance(image, rhs, rtol, atol) & (status == 0)
+
+    def stationary(self, image, rhs, adjoint, bound, rtol, atol, primal):
+        """Whether ‖r‖ ≤ atol + `primal` or ‖Aᴴ r‖ ≤ atol + rtol ‖A‖ ‖r‖ for r = b − A x.
+
+        `bound` holds the factors of a lower bound on ‖A‖. The adjoint acts on two scaled
+        parts of r, because the physical Aᴴ r can underflow while its tolerance does not.
+        """
+        accuracy = self.accuracy
+        residual = accuracy.residual(image, rhs, (bound,))
+        norm = residual.norm
+        (upper, status), (lower, last) = (adjoint(vector) for _, vector in residual.parts)
+        status = self.xp.maximum(status, last)
+        (power, normal), unresolved = accuracy.combine(residual, (upper, lower))
+        normal_power, normal_length = accuracy.scaled_length(normal)
+        compatible = accuracy.at_most(norm, (atol,), *primal)
+        terms = (atol,), (rtol, *bound, norm)
+        optimal = accuracy.at_most((power + normal_power, normal_length), *terms)
+        optimal = optimal & accuracy.at_most(unresolved, *terms)
+        finite = self.xp.isfinite(norm[1]) & self.xp.isfinite(normal_length)
+        return (compatible | optimal) & finite, status
+
     def batched_conjugate_gradient(
         self,
         action,
@@ -261,8 +290,7 @@ class Solvers(Recurrence):
         x = s.value * scale
         image, final_status = action(x)
         status = xp.maximum(s.status, final_status)
-        error = self.lengths((b - image) / scale)
-        converged = xp.isfinite(error) & (error <= threshold) & (status == 0)
+        converged = self.accepted(image, b, rtol, atol, status)
         return x, converged, s.iterations, s.diagonal, s.off_diagonal, status
 
     def cg_lanczos(
@@ -409,8 +437,7 @@ class Solvers(Recurrence):
         x = cg.value * scale
         image, failure = solve_action(x)
         status = xp.maximum(cg.status, failure)
-        error = self.lengths((rhs - image) / scale)
-        converged = xp.isfinite(error) & (error <= tolerance) & (status == 0)
+        converged = self.accepted(image, rhs, rtol, atol, status)
         return (
             x,
             converged,
@@ -579,8 +606,7 @@ class Solvers(Recurrence):
             value = s.value * scale
             image, final_status = action(value)
             status = xp.maximum(s.status, final_status)
-            error = self.norm((rhs - image) / scale)
-            converged = xp.isfinite(error) & (error <= threshold) & (status == 0)
+            converged = self.accepted(image, rhs, rtol, atol, status)
             return value, converged, s.steps, status
 
         return self.columns(solve, b, b.shape[0])
@@ -708,8 +734,7 @@ class Solvers(Recurrence):
             x = x * scale
             image, final_status = action(x)
             status = xp.maximum(status, final_status)
-            error = self.norm((rhs - image) / scale)
-            return x, (error <= threshold) & xp.isfinite(error) & (status == 0), steps, status
+            return x, self.accepted(image, rhs, rtol, atol, status), steps, status
 
         return self.columns(solve, b, b.shape[0])
 
@@ -843,18 +868,12 @@ class Solvers(Recurrence):
             # Choose the multiplication order so an extreme common scale cancels first.
             x = s.x * (rhs_scale / op_scale)
             image, a_status = action(x)
-            residual = (rhs - image) / rhs_scale
-            normal, h_status = adjoint(residual)
-            primal_error = self.norm(residual)
-            normal_error = self.norm(normal) / op_scale
+            lengths = self.accuracy.scaled_length
+            bound = s.bound, op_scale
+            primal = (rtol, lengths(rhs)), (rtol, *bound, lengths(x))
+            holds, h_status = self.stationary(image, rhs, adjoint, bound, rtol, atol, primal)
             status = xp.maximum(s.status, xp.maximum(a_status, h_status))
-            converged = (
-                passed(primal_error, normal_error, s.bound, s.x)
-                & xp.isfinite(primal_error)
-                & xp.isfinite(normal_error)
-                & (status == 0)
-            )
-            return x, s.norm_direction, converged, s.steps, status
+            return x, s.norm_direction, holds & (status == 0), s.steps, status
 
         return self.columns(solve, b, columns, vector_outputs=2)
 
@@ -1039,7 +1058,7 @@ class Solvers(Recurrence):
             error = self.norm(rhs - image)
             status = xp.maximum(status, xp.maximum(failure, last))
             status = xp.maximum(status, self.code(xp.isfinite(error), 0, 2))
-            done = xp.isfinite(error) & (error <= threshold) & (status == 0)
+            done = self.accepted(image, rhs, rtol, atol, status)
             status = xp.maximum(status, xp.astype(~done, xp.int32))
             return xp.where(done, x, float("nan")), done, steps, status
 
@@ -1058,17 +1077,16 @@ class Solvers(Recurrence):
         threshold = rtol * self.norm(rhs) + atol
         return rhs, threshold, self.code(finite & xp.isfinite(threshold), 0, 2)
 
-    def _finish_iterate(self, x, error, threshold, steps, status):
-        finite = self.xp.isfinite(error) & self.xp.isfinite(threshold)
+    def _finish_iterate(self, x, image, rhs, rtol, atol, steps, status):
+        finite = self.xp.isfinite(self.norm(rhs - image))
         status = self.xp.maximum(status, self.code(finite, 0, 2))
-        return x, (error <= threshold) & (status == 0), steps, status
+        return x, self.accepted(image, rhs, rtol, atol, status), steps, status
 
-    def _checked_iterate(self, action, rhs, x, threshold, steps, status):
+    def _checked_iterate(self, action, rhs, x, rtol, atol, steps, status):
         """Use the recurrence to stop and the original equation to accept."""
-        ax, failure = action(x)
-        return self._finish_iterate(
-            x, self.norm(rhs - ax), threshold, steps, self.xp.maximum(status, failure)
-        )
+        image, failure = action(x)
+        status = self.xp.maximum(status, failure)
+        return self._finish_iterate(x, image, rhs, rtol, atol, steps, status)
 
     def bicgstab(self, action, b, precondition=None, *, rtol, atol, max_iterations):
         """Van der Vorst's right-preconditioned recurrence with true residual checks."""
@@ -1146,7 +1164,7 @@ class Solvers(Recurrence):
                 step,
                 initial,
             )
-            return self._checked_iterate(action, rhs, s.value, threshold, s.step, s.status)
+            return self._checked_iterate(action, rhs, s.value, rtol, atol, s.step, s.status)
 
         return self.columns(column, b, b.shape[0])
 
@@ -1163,7 +1181,8 @@ class Solvers(Recurrence):
             rhs, threshold, initial_status = self._column_input(rhs, rtol, atol)
 
             def step(s):
-                k, x, r, p, alpha, _, status = s
+                k, x, image, p, alpha, _, status = s
+                r = rhs - image
                 z, ms = precondition(r) if precondition else (r, zero)
                 beta = xp.where(k == 1, 0.5, 0.25) * (radius * alpha) ** 2
                 beta = xp.where(k == 0, 0, beta)
@@ -1172,21 +1191,20 @@ class Solvers(Recurrence):
                 p = alpha * z + (alpha * beta / self.unit(previous_alpha)) * p
                 x = x + p
                 image, astatus = action(x)
-                r = rhs - image
                 return (
                     k + 1,
                     x,
-                    r,
+                    image,
                     p,
                     alpha,
-                    self.norm(r),
+                    self.norm(rhs - image),
                     xp.maximum(status, xp.maximum(ms, astatus)),
                 )
 
             initial = (
                 zero,
                 xp.zeros_like(rhs),
-                rhs,
+                xp.zeros_like(rhs),
                 xp.zeros_like(rhs),
                 xp.ones_like(self.norm(rhs)) / center,
                 self.norm(rhs),
@@ -1202,7 +1220,7 @@ class Solvers(Recurrence):
                 step,
                 initial,
             )
-            return self._finish_iterate(s[1], s[-2], threshold, s[0], s[-1])
+            return self._finish_iterate(s[1], s[2], rhs, rtol, atol, s[0], s[-1])
 
         return self.columns(column, b, b.shape[0])
 
@@ -1252,7 +1270,7 @@ class Solvers(Recurrence):
                 step,
                 initial,
             )
-            return self._checked_iterate(action, rhs, s[1], threshold, s[0], s[-1])
+            return self._checked_iterate(action, rhs, s[1], rtol, atol, s[0], s[-1])
 
         return self.columns(column, b, b.shape[0])
 
@@ -1262,7 +1280,7 @@ class Solvers(Recurrence):
         def column(rhs, initial):
             image, status = action(initial)
             zero = self.zeros((), rhs, xp.int32)
-            early = self.norm(rhs - image) <= atol + rtol * self.norm(rhs)
+            early = self.accuracy.within_tolerance(image, rhs, rtol, atol)
 
             def already_done():
                 witness, failure = adjoint(rhs)
@@ -1282,16 +1300,12 @@ class Solvers(Recurrence):
             delta, witness, _, steps, failure = self.cond(early, already_done, iterate)
             x = initial + delta
             image, last = action(x)
-            residual = rhs - image
-            normal, ns = adjoint(residual)
             aw, ws = action(witness)
-            bound = self.norm(aw) / self.unit(self.norm(witness))
-            error = self.norm(residual)
-            done = (error <= atol + rtol * self.norm(rhs)) | (
-                self.norm(normal) <= atol + rtol * bound * error
-            )
+            bound = (self.accuracy.quotient(aw, witness),)
+            primal = ((rtol, self.accuracy.scaled_length(rhs)),)
+            done, ns = self.stationary(image, rhs, adjoint, bound, rtol, atol, primal)
             status = xp.maximum(status, xp.maximum(failure, xp.maximum(last, xp.maximum(ns, ws))))
-            done = done & xp.isfinite(error) & (status == 0)
+            done = done & (status == 0)
             status = xp.maximum(status, xp.astype(~done, xp.int32))
             return xp.where(done, x, float("nan")), witness, done, steps, status
 
@@ -1443,8 +1457,7 @@ class Solvers(Recurrence):
         # Finished columns remain independent even if a later block breaks down.
         mapper = self.sequential_map or self.map
         final_images, final_status = mapper(action, s.value.T, count=count)
-        error = self.lengths(original_b - final_images.T)
-        done = (error <= threshold) & xp.isfinite(error) & (final_status == 0)
+        done = self.accepted(final_images.T, original_b, rtol, atol, final_status)
         failure = xp.maximum(s.status, xp.ones_like(s.status))
         statuses = xp.maximum(final_status, xp.where(done, 0, failure))
         statuses = xp.maximum(statuses, self.code(valid_columns, 0, 2))
@@ -1520,9 +1533,10 @@ class Solvers(Recurrence):
         for j in range(count):
             x = state.value[:, j]
             ax, status = action(x)
-            error = self.norm(b - ax - shifts[j] * x)
-            finite = xp.isfinite(error) & xp.isfinite(thresholds[j])
-            outcome = self.code(error <= thresholds[j], 0, 1)
+            image = ax + shifts[j] * x
+            finite = xp.isfinite(self.norm(b - image)) & xp.isfinite(thresholds[j])
+            accurate = self.accuracy.within_tolerance(image, b, tolerances[j], absolute[j])
+            outcome = self.code(accurate, 0, 1)
             outcome = xp.where(finite, outcome, self.code(finite, 0, 2))
             statuses.append(xp.maximum(state.status[j], xp.maximum(status, outcome)))
         return state.value, state.iterations, xp.stack(statuses), zero

@@ -247,6 +247,106 @@ def test_jax_transforms(chunk, transform):
     np.testing.assert_allclose(apply(actual), apply(reference), atol=1e-12)
 
 
+@pytest.mark.parametrize("chunk", [None, 2])
+def test_jax_maps_an_output_independent_of_the_mapped_input(chunk):
+    """Its value and its tangent need the same axis inside the scan over chunks."""
+    import jax.numpy as jnp
+
+    a = 2 * jnp.eye(3)
+    b = jnp.arange(15.0).reshape(5, 3)
+    scale = jnp.diag(jnp.arange(1.0, 4.0))
+
+    def pair(matrix, rhs):
+        return solve(matrix, rhs), stx.apply(stx.dense(scale), rhs)
+
+    def total(matrix):
+        q = stx.batch(pair, matrix, b, ndims=(0, 1), chunk_size=chunk)
+        x, y = stx.compute(q)
+        assert y.shape == b.shape
+        return x.sum() + (y * matrix[0, 0]).sum()
+
+    def reference(matrix):
+        return jnp.linalg.solve(matrix, b.T).sum() + (b @ scale * matrix[0, 0]).sum()
+
+    def mapped(f):
+        return jax.grad(lambda x: jax.vmap(f)(x).sum())(jnp.stack((a, a * 2)))
+
+    np.testing.assert_allclose(mapped(total), mapped(reference), atol=1e-12)
+
+
+@pytest.mark.parametrize("chunk", [None, 2])
+@pytest.mark.parametrize("transform", ["value", "jvp", "vjp"])
+def test_jax_leaves_an_output_independent_of_the_mapped_input_unmapped(chunk, transform):
+    """`out_axes=None` asks for one copy, whose derivative counts each lane once."""
+    import jax.numpy as jnp
+
+    matrices = jnp.stack((2 * jnp.eye(3), jnp.diag(jnp.arange(3.0, 6.0))))
+    b = jnp.arange(15.0).reshape(5, 3)
+    scale = jnp.array([[1.0, 2.0, 0.0], [0.0, 1.0, 3.0], [1.0, 0.0, 1.0]])
+
+    def pair(matrix, rhs):
+        return solve(matrix, rhs), stx.apply(stx.dense(scale), rhs)
+
+    def actual(matrix, rhs):
+        return stx.compute(stx.batch(pair, matrix, rhs, ndims=(0, 1), chunk_size=chunk))
+
+    def reference(matrix, rhs):
+        return jnp.linalg.solve(matrix, rhs.T).T, rhs @ scale.T
+
+    def result(f):
+        def mapped(matrices, rhs):
+            return jax.vmap(f, in_axes=(0, None), out_axes=(0, None))(matrices, rhs)
+
+        directions = matrices / 3, b + 1
+        if transform == "value":
+            return mapped(matrices, b)
+        if transform == "jvp":
+            return jax.jvp(mapped, (matrices, b), directions)
+        value, pullback = jax.vjp(mapped, matrices, b)
+        return value, pullback(jax.tree.map(jnp.cos, value))
+
+    found, expected = result(actual), result(reference)
+    assert jax.tree.map(jnp.shape, found) == jax.tree.map(jnp.shape, expected)
+    jax.tree.map(lambda x, y: np.testing.assert_allclose(x, y, atol=1e-11), found, expected)
+
+
+@pytest.mark.parametrize("size", [0, 2])
+@pytest.mark.parametrize("out_axes", [0, (0, None)])
+@pytest.mark.parametrize("transform", ["value", "jvp", "grad", "hessian"])
+def test_jax_maps_an_empty_batch(size, out_axes, transform):
+    """An empty batch has no lane to take the output from that all lanes share."""
+    import jax.numpy as jnp
+
+    matrices = jnp.broadcast_to(2 * jnp.eye(3), (size, 3, 3))
+    v = jnp.arange(3.0)
+    d = jnp.array([1.0, 2.0, 3.0])
+
+    def actual(m, y):
+        return stx.compute(
+            (stx.solve(stx.dense(m, stx.positive_definite), y), stx.apply(stx.diag(d), y))
+        )
+
+    def reference(m, y):
+        return jnp.linalg.solve(m, y), d * y
+
+    def result(f):
+        def mapped(y):
+            return jax.vmap(f, in_axes=(0, None), out_axes=out_axes)(matrices, y)
+
+        def total(y):
+            return sum((x**2 / 2 + x).sum() for x in mapped(y))
+
+        if transform == "value":
+            return mapped(v)
+        if transform == "jvp":
+            return jax.jvp(mapped, (v,), (v + 1,))
+        return (jax.grad if transform == "grad" else jax.hessian)(total)(v)
+
+    found, expected = result(actual), result(reference)
+    assert jax.tree.map(jnp.shape, found) == jax.tree.map(jnp.shape, expected)
+    jax.tree.map(lambda x, y: np.testing.assert_allclose(x, y, atol=1e-11), found, expected)
+
+
 @pytest.mark.torch
 @pytest.mark.parametrize("chunk", [None, 2])
 @pytest.mark.parametrize("transform", ["grad", "jvp"])

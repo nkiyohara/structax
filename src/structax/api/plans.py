@@ -804,8 +804,8 @@ class Plan:
             verified  K positive_definite
             stage       | flops | stored entries | depth
             solve(K, y) |    27 |             27 |    15
-            checks      |   101 |            100 |    74
-            checks: full (verify_residuals=True) — compute 27 flops vs checks 101 flops; ...
+            checks      |   115 |            119 |    80
+            checks: full (verify_residuals=True) — compute 27 flops vs checks 115 flops; ...
         """
         if self._batch_text is not None and not brief and derivative is None:
             return self._batch_text
@@ -899,7 +899,7 @@ class Plan:
             >>> K = stx.diag(np.array([1.0, 2.0]), stx.positive_definite)
             >>> cost = stx.plan(stx.solve(K, np.ones(2))).cost()
             >>> print(repr(cost))
-            Cost(factor=0 flops, queries={'solve(K, y)': 27 flops}, checks=101 flops)
+            Cost(factor=0 flops, queries={'solve(K, y)': 27 flops}, checks=115 flops)
         """
         return self._cost(derivative=derivative)
 

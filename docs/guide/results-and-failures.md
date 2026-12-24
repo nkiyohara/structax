@@ -374,6 +374,19 @@ print(x.status_name, int(x.diagnostics.iterations))
 NOT_CONVERGED 1
 ```
 
+The residual norm, `rtol` times the norm of the right-hand side and `atol` are compared
+at their own scales, so a small row cannot disappear beside a large one. With a
+right-hand side of $(10^{25}, 10^{-22})$ in float32, `rtol=0` and `atol=1e-24`, a solution that
+leaves the second row unsolved is `NOT_CONVERGED`. The recurrences of CG, MINRES,
+GMRES and LSMR divide each right-hand side by its largest entry. A row more than the
+range of the dtype below it is lost there, and further iterations cannot recover it. Use
+a wider dtype or scale the equations.
+
+Least squares applies $A^H$ to the large and the small rows of the residual separately,
+each at its own scale. If a product could still leave the range of the dtype, the solve is
+`NOT_CONVERGED` unless its tolerances cover the possible loss. This can reject an exact
+minimizer when $A$ has entries near the limits of the dtype.
+
 In a training loop, the status lets the caller skip a step instead of applying NaN
 or a partially converged update to the weights.
 

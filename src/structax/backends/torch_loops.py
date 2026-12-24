@@ -4,6 +4,8 @@ from contextvars import ContextVar
 import torch
 from torch.utils._pytree import tree_flatten, tree_map, tree_unflatten
 
+from .torch_scaling import accuracy
+
 
 def scan(step, state, inputs, *, reverse=False):
     leaves, structure = tree_flatten(inputs)
@@ -140,7 +142,8 @@ def conjugate_gradient(action, b, precondition=None, *, rtol, atol, max_iteratio
 
     Each RHS keeps its own scaling, convergence, iteration count and status.
     Inactive columns receive zero directions and cannot contribute statuses;
-    convergence is decided only by a fresh application of the original action.
+    convergence is decided only by a fresh application of the original action
+    to the unscaled equation, since scaling can drop rows far below the largest.
     """
     if min(rtol, atol, max_iterations) < 0:
         raise ValueError("Tolerances and the iteration limit must be nonnegative")
@@ -232,8 +235,7 @@ def conjugate_gradient(action, b, precondition=None, *, rtol, atol, max_iteratio
     x = x * scale
     image, final_status = apply(action, x)
     status = torch.maximum(status, final_status)
-    error = norm((rhs - image) / scale)
-    converged = torch.isfinite(error) & (error <= threshold) & (status == 0)
+    converged = accuracy.within_tolerance(image, rhs, rtol, atol) & (status == 0)
     if vector:
         return x[:, 0], converged[0], count[0], status[0]
     return x, converged, count, status

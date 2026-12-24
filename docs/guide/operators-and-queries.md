@@ -56,7 +56,7 @@ factor           | 20673 |           7163 |    26
 solve(K, y)      |  7189 |           2639 |    29
 logdet(K)        |  2549 |           1048 |    34
 diagonal(inv(K)) | 33000 |          11000 |    10
-checks           | 29579 |          12103 |   110
+checks           | 33577 |          16604 |   116
 ```
 
 The checks include a lower bound on the spectral norm used to verify each

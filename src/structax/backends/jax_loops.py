@@ -6,6 +6,8 @@ from jax.lax import associative_scan as associative_scan
 from jax.lax import cond as cond
 from jax.lax import fori_loop as fori_loop
 
+from .jax_scaling import accuracy
+
 
 def checkpointed_repeat(step, initial, steps, *, group_size, groups):
     """Run up to groups × group_size steps with static bounds for reverse AD.
@@ -132,11 +134,11 @@ def conjugate_gradient(action, b, precondition=None, *, rtol, atol, max_iteratio
         state = jax.lax.while_loop(active, step, initial)
         x = state.x * scale
         image, last_status = action(x)
-        # Only the original action decides convergence; recurrence residuals can drift.
-        error = _norm((rhs - image) / scale)
+        # Only the original action and the unscaled equation decide convergence. Recurrence
+        # residuals drift, and rows far below the largest one vanish when divided by scale.
+        accurate = accuracy.within_tolerance(image, rhs, rtol, atol)
         status = jnp.maximum(state.status, last_status)
-        converged = jnp.isfinite(error) & (error <= threshold) & (status == 0)
-        return x, converged, state.iteration, status
+        return x, accurate & (status == 0), state.iteration, status
 
     if b.ndim == 1:
         return column(b, x0)

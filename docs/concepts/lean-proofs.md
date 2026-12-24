@@ -1655,5 +1655,5 @@ The sixth requires a valid factorization even for a failed Gram logdet.
 A build failure or missing sandbox fails the check.
 CI runs the comparator in a separate job that receives Lean source from the
 Python job. CI pins the Python emitter separately from the comparator so that
-an API migration can preserve the emitted source byte for byte. Review the [challenge](https://github.com/nkiyohara/structax/blob/b0b4b6c/scripts/comparator/Challenge.lean)
+an API migration can preserve the emitted source byte for byte. Review the [challenge](https://github.com/nkiyohara/structax/blob/a2e84e6/scripts/comparator/Challenge.lean)
 and the reference definitions before changing the pinned revision.

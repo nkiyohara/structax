@@ -251,14 +251,19 @@ def least_squares_minimal_residual(
         witness = precondition(witness)
     norm_witness(witness)
     if precondition is not None:
-        residual = rhs - ask(apply(a, value))
-        normal = ask(apply(a.H, residual))
-        length = checks.column_norm(witness)
-        bound = checks.column_norm(ask(apply(a, witness))) / kernels.where(length > 0, length, 1)
-        error = checks.column_norm(residual)
+        image = ask(apply(a, value))
+        bound = checks.quotient(ask(apply(a, witness)), witness)
+        residual = checks.residual(image, rhs, ((bound,),))
+        images = tuple(ask(apply(a.H, vector)) for _, vector in residual.parts)
+        (power, normal), unresolved = checks.combine(residual, images)
+        normal_power, normal = checks.scaled_length(normal)
         relative = iteration_tolerance(method, rhs.dtype)
-        primal = error <= method.atol + relative * checks.column_norm(rhs)
-        optimal = checks.column_norm(normal) <= method.atol + relative * bound * error
+        primal = checks.within_tolerance(image, rhs, relative, method.atol)
+        terms = (method.atol,), (relative, bound, residual.norm)
+        optimal = kernels.logical_and(
+            checks.at_most((power + normal_power, normal), *terms),
+            checks.at_most(unresolved, *terms),
+        )
         value = guard(
             value,
             require(kernels.where(primal, True, optimal), Status.NOT_CONVERGED, per_column=True),

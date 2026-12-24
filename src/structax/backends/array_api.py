@@ -1,7 +1,8 @@
 """Common Array API operations and arithmetic promotion."""
 
 import math
-from functools import wraps
+import operator
+from functools import partial, wraps
 
 import numpy as np
 
@@ -105,3 +106,36 @@ def sum_squares(xp, x):
     if xp.isdtype(x.dtype, "complex floating"):
         return dot(x.real) + dot(x.imag)
     return dot(x)
+
+
+class NativeOperations:
+    """The operations of `Accuracy` on native inexact arrays, inside a backend's own loops.
+
+    A complete kernel table does not exist yet when these loops are defined.
+    """
+
+    add, sub, mul, div = map(
+        staticmethod, (operator.add, operator.sub, operator.mul, operator.truediv)
+    )
+    eq, ne, le = map(staticmethod, (operator.eq, operator.ne, operator.le))
+
+    def __init__(self, xp, **routines):
+        self.xp = xp
+        self.component_abs = partial(component_abs, xp)
+        self.sum_squares = partial(sum_squares, xp)
+        self.__dict__.update(routines)
+
+    def __getattr__(self, name):
+        return getattr(self.xp, name)
+
+    def maximum(self, a, b):
+        # Namespaces disagree on a Python number as the second operand.
+        if hasattr(b, "dtype"):
+            return self.xp.maximum(a, b)
+        return self.xp.where(a > b, a, b)
+
+    def astype(self, x, *, dtype):
+        return self.xp.astype(x, dtype)
+
+    def ones(self, shape, *, dtype, like):
+        return self.xp.ones(shape, dtype=like.dtype, device=getattr(like, "device", None))

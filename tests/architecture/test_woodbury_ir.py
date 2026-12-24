@@ -154,7 +154,14 @@ def test_shared_transpose_after_reload(lean_library, tmp_path):
 
 
 def _wrong_sign(program):
-    (minus,) = [i for i in program.body if i.op == "constant" and dict(i.static)["value"] == -1]
+    # The residual check has an integer −1, a power of two. The sign has the matrix dtype.
+    (minus,) = [
+        i
+        for i in program.body
+        if i.op == "constant"
+        and dict(i.static)["value"] == -1
+        and np.issubdtype(i.outputs[0].dtype, np.floating)
+    ]
     return _edit(
         program, minus, static=tuple((k, 1 if k == "value" else v) for k, v in minus.static)
     )

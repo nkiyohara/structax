@@ -46,8 +46,8 @@ def test_stage_work_matches_program_for_fractional_flops():
     assert sum((stage.work for stage in plan.telemetry), Work()) == reported
     # The Gram norm probes are charged to verification, separate from
     # the fractional Cholesky work of the retained 2 × 2 core.
-    assert dict(cost.checks.kernel_flops)["other"] == 119
-    assert dict(reported.kernel_flops)["other"] == 119 + 5 + Fraction(2**3, 3)
+    assert dict(cost.checks.kernel_flops)["other"] == 126
+    assert dict(reported.kernel_flops)["other"] == 126 + 5 + Fraction(2**3, 3)
 
 
 def test_iteration_and_callback_bounds_appear_in_cost_and_ir_legends():

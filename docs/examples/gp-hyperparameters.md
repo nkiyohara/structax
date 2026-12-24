@@ -127,7 +127,7 @@ stage         |    flops | stored entries | depth
 factor        | 41067863 |          24581 |    10
 solve(Phi, y) |  1321252 |          39226 |    27
 logdet(Phi)   |      337 |            214 |    22
-checks        |  1506515 |         148409 |    95
+checks        |  1586513 |         238410 |   101
 ```
 
 Read it from the top. `woodbury` answers the solve and `logdet_lowrank_update` the

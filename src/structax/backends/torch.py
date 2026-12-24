@@ -60,10 +60,7 @@ from .torch_loops import (
     while_loop,
     with_selection,
 )
-
-
-def numpy_dtype(dtype):
-    return np.dtype(str(dtype).removeprefix("torch."))
+from .torch_scaling import accuracy, frexp, ldexp, numpy_dtype, reads_parts
 
 
 @torch.compiler.assume_constant_result
@@ -182,17 +179,6 @@ def _floating(function, *, positions=None):
     return run
 
 
-def _reads_parts(function):
-    """Resolve a lazy conjugate first. Its imaginary part is a negative view, which
-    `torch.func.vmap` cannot batch."""
-
-    def run(x, *args):
-        lazy = isinstance(x, torch.Tensor) and x.is_complex()
-        return function(x.resolve_conj() if lazy else x, *args)
-
-    return run
-
-
 @torch.compiler.assume_constant_result
 def _common_dtype(a, b):
     types = numpy_dtype(a), numpy_dtype(b)
@@ -206,67 +192,6 @@ def _promote(a, b):
     return a.to(dtype), b.to(dtype)
 
 
-@torch.compiler.allow_in_graph
-class _Ldexp(torch.autograd.Function):
-    """Binary scaling with an explicit batch axis on both operands."""
-
-    @staticmethod
-    def forward(x, exponent):
-        if x.is_complex():
-            return torch.complex(torch.ldexp(x.real, exponent), torch.ldexp(x.imag, exponent))
-        return torch.ldexp(x, exponent)
-
-    @staticmethod
-    def setup_context(ctx, inputs, output):
-        _, exponent = inputs
-        ctx.save_for_backward(exponent)
-        ctx.save_for_forward(exponent)
-
-    @staticmethod
-    def backward(ctx, gradient):
-        (exponent,) = ctx.saved_tensors
-        return _Ldexp.apply(gradient, exponent), None
-
-    @staticmethod
-    def jvp(ctx, tangent, exponent_tangent):
-        (exponent,) = ctx.saved_tensors
-        return _Ldexp.apply(tangent, exponent)
-
-    @staticmethod
-    def vmap(info, in_dims, x, exponent):
-        def leading(value, dim):
-            return (
-                value.expand((info.batch_size, *value.shape))
-                if dim is None
-                else value.movedim(dim, 0)
-            )
-
-        x, exponent = (leading(value, dim) for value, dim in zip((x, exponent), in_dims))
-        return _Ldexp.apply(x, exponent), 0
-
-
-def _ldexp(x, exponent):
-    if exponent.is_floating_point() or exponent.is_complex():
-        raise TypeError("ldexp needs integer exponents")
-    # Native ldexp allocates from x, so an exponent-only batch needs its own rule.
-    return _Ldexp.apply(*torch.broadcast_tensors(x, exponent))
-
-
-def _frexp(x):
-    mantissa, exponent = torch.frexp(x)
-    if torch.compiler.is_compiling() and x.dtype == torch.float64:
-        # The compiler for CPUs rejects the integer output of a vectorized frexp. These
-        # are the exponent bits, after a multiplication that makes subnormal numbers normal.
-        small = x.abs() < torch.finfo(x.dtype).tiny
-        bits = (x * torch.where(small, 2.0**54, 1.0)).view(torch.int64)
-        shift = torch.where(small, 1022 + 54, 1022)
-        biased = (bits >> 52) & 2047
-        # An infinite or undefined number has no exponent, and neither has zero.
-        absent = torch.eq(x, 0) | torch.eq(biased, 2047)
-        exponent = torch.where(absent, 0, biased - shift).to(torch.int32)
-    return mantissa, exponent
-
-
 def _matmul(a, b):
     a, b = _promote(a, b)
     if a.ndim == b.ndim == 3 and a.shape[0] == b.shape[0]:
@@ -276,12 +201,18 @@ def _matmul(a, b):
     return a @ b
 
 
+def _operand(value, other):
+    """A Python float takes the dtype it meets. The default dtype would round it to float32."""
+    inexact = type(value) is float and (other.is_floating_point() or other.is_complex())
+    return torch.as_tensor(value, dtype=other.dtype if inexact else None, device=other.device)
+
+
 def _binary(operation):
     def call(a, b):
         if not isinstance(a, torch.Tensor):
-            a = torch.as_tensor(a, device=b.device)
+            a = _operand(a, b)
         if not isinstance(b, torch.Tensor):
-            b = torch.as_tensor(b, device=a.device)
+            b = _operand(b, a)
         return operation(a, b)
 
     return call
@@ -1120,7 +1051,14 @@ _bands = Recurrences(xp, scan, asarray=torch.as_tensor)
 # PyTorch's while_loop has no batching rule. Quadrature also streams its
 # Jacobi matrices, because only one projected matrix is budgeted at a time.
 _krylov = Krylov(
-    xp, while_loop, _map, set_at, conditional, sequential_map=_map_rows, asarray=torch.as_tensor
+    xp,
+    while_loop,
+    _map,
+    set_at,
+    conditional,
+    sequential_map=_map_rows,
+    asarray=torch.as_tensor,
+    accuracy=accuracy,
 )
 
 
@@ -1420,18 +1358,18 @@ class Torch(Backend):
         "div": _floating(torch.true_divide),
         "neg": torch.neg,
         "conj": torch.conj,
-        "frexp": _floating(_frexp),
-        "ldexp": _reads_parts(_binary(_floating(_ldexp, positions=(0,)))),
+        "frexp": _floating(frexp),
+        "ldexp": reads_parts(_binary(_floating(ldexp, positions=(0,)))),
         "complex": _floating(lambda *parts: torch.complex(*complex_parts(xp, *parts))),
-        "component_abs": _reads_parts(_floating(partial(component_abs, xp))),
+        "component_abs": reads_parts(_floating(partial(component_abs, xp))),
         # Complex isfinite reads component views. Detach this boolean check from
         # a CSR/CSC values view whose sparse autograd base has no strides.
-        "isfinite": _reads_parts(lambda x: torch.isfinite(x.detach() if x.is_complex() else x)),
+        "isfinite": reads_parts(lambda x: torch.isfinite(x.detach() if x.is_complex() else x)),
         "is_zero": partial(is_zero, xp, _bits),
         "any_subnormal": partial(any_subnormal, xp, _bits),
-        "sum_squares": _reads_parts(_floating(partial(sum_squares, xp))),
+        "sum_squares": reads_parts(_floating(partial(sum_squares, xp))),
         "abs": _floating(torch.abs),
-        "imag": _reads_parts(lambda x: x.imag if x.is_complex() else torch.zeros_like(x)),
+        "imag": reads_parts(lambda x: x.imag if x.is_complex() else torch.zeros_like(x)),
         "log": _floating(torch.log),
         "sqrt": _floating(torch.sqrt),
         "cos": _floating(torch.cos),
