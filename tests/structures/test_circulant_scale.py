@@ -89,3 +89,11 @@ def test_exact_fft_only_changes_nontrivial_power_of_two_scales(inverse):
                 np.testing.assert_array_equal(exact, p / m if inverse else 1 / p)
             else:
                 np.testing.assert_array_equal(exact, unitary)
+
+
+def test_inverse_fft_large_cotangent():
+    with stx.use_backend("jax"), stx.api.default_rules.bind(by_name("jax")).use():
+        x = jnp.zeros(512, dtype=jnp.complex64)
+        _, pullback = jax.vjp(lambda a: kernels.fft(a, inverse=True, exact=True), x)
+        (gradient,) = pullback(x.at[0].set(2.0**125))
+        np.testing.assert_array_equal(gradient, 2.0**121)

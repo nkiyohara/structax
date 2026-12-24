@@ -430,6 +430,10 @@ def _hermitian_banded_eigh(ab, *, vectors=False):
 
 def _fft(a, *, axis=0, inverse=False, exact=False):
     a, norm, scale = fft_normalization(a, axis, inverse, exact)
+    if norm == "forward":
+        # JAX implements the unnormalized inverse as m * ifft. Its VJP can overflow
+        # when multiplying a large cotangent by m. Conjugation avoids that intermediate.
+        return _fft_with(a.conj(), axis, False, "backward").conj()
     result = _fft_with(a, axis, inverse, norm)
     return result if scale is None else result * scale
 
