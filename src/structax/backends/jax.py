@@ -28,6 +28,7 @@ from .base import (
     any_subnormal,
     complex_parts,
     component_abs,
+    fft_normalization,
     inexact_routine,
     is_torch_array,
     is_zero,
@@ -427,16 +428,22 @@ def _hermitian_banded_eigh(ab, *, vectors=False):
     return values * peak, jnp.where(peak == 0, jnp.eye(n, dtype=ab.dtype), basis)
 
 
-def _fft(a, *, axis=0, inverse=False):
+def _fft(a, *, axis=0, inverse=False, exact=False):
+    a, norm, scale = fft_normalization(a, axis, inverse, exact)
+    result = _fft_with(a, axis, inverse, norm)
+    return result if scale is None else result * scale
+
+
+def _fft_with(a, axis, inverse, norm):
     transform = jnp.fft.ifft if inverse else jnp.fft.fft
     if a.ndim > 1 and a.size > 0 and jax.default_backend() == "cpu":
         # Work around XLA:CPU fft_thunk crashing when layout assignment gives a
         # transposed layout to a batched 2D+ FFT under jit(grad(...)).
         moved = jnp.moveaxis(a, axis, -1)
         flat = moved.reshape(-1, moved.shape[-1])
-        out = jax.lax.map(lambda row: transform(row, norm="ortho"), flat)
+        out = jax.lax.map(lambda row: transform(row, norm=norm), flat)
         return jnp.moveaxis(out.reshape(moved.shape), -1, axis)
-    return transform(a, axis=axis, norm="ortho")
+    return transform(a, axis=axis, norm=norm)
 
 
 def _dst(a, *, axis=0):

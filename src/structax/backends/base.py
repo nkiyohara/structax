@@ -23,6 +23,30 @@ from .table import Capability
 Array = Any
 
 
+def fft_scale(m: int, *, inverse: bool = False) -> float:
+    """Divisor of the unnormalized DFT in exact mode, or √m for the unitary fallback."""
+    if m <= 1:
+        return 1.0
+    if m & (m - 1):
+        return m**0.5
+    # Round √m up to a power of two to leave headroom in the forward spectrum.
+    p = 2.0 ** (m.bit_length() // 2)
+    return m / p if inverse else p
+
+
+def fft_normalization(a, axis, inverse, exact):
+    """Scale before the inverse sum to avoid overflow, after the forward to retain tiny lags."""
+    if not exact:
+        return a, "ortho", None
+    m = int(a.shape[axis])
+    if m > 1 and (m & (m - 1)) == 0:
+        scale = 1 / fft_scale(m, inverse=inverse)
+        if inverse:
+            return a * scale, "forward", None
+        return a, "backward", scale
+    return a, "ortho", None
+
+
 def is_torch_array(value):
     """Recognize tensor subclasses without importing an optional backend or tracing a cache."""
     torch = modules.get("torch")

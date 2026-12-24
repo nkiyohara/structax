@@ -20,6 +20,7 @@ from ..fields import PyTreeNode, array_leaves
 from ..result import Diagnostics, Result, ResultRuntime, install_result_runtime
 from . import jax_registration
 from .base import Backend, CachedFactors, array_namespace, is_torch_array, working_dtype
+from .base import fft_scale as fft_scale
 
 _backends: dict[str, Backend] = {}
 _jax_ready = False
