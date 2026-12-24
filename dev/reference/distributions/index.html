@@ -4607,24 +4607,23 @@ each draw as one event.</p>
    (structax.operators.Operator)" href="../operators/#structax.Operator">Operator</a></span><span class="p">,</span>
 <a id="__codelineno-0-3" name="__codelineno-0-3" href="#__codelineno-0-3"></a>    <span class="n">mean</span><span class="o">=</span><span class="kc">None</span><span class="p">,</span>
 <a id="__codelineno-0-4" name="__codelineno-0-4" href="#__codelineno-0-4"></a>    <span class="o">*</span><span class="p">,</span>
-<a id="__codelineno-0-5" name="__codelineno-0-5" href="#__codelineno-0-5"></a>    <span class="n">limits</span><span class="p">:</span> <span class="n"><a class="autorefs autorefs-internal" title="            Limits
+<a id="__codelineno-0-5" name="__codelineno-0-5" href="#__codelineno-0-5"></a>    <span class="n">method</span><span class="o">=</span><span class="kc">None</span><span class="p">,</span>
+<a id="__codelineno-0-6" name="__codelineno-0-6" href="#__codelineno-0-6"></a>    <span class="n">event_axis</span><span class="p">:</span> <span class="n"><span title="int">int</span></span> <span class="o">=</span> <span class="mi">0</span><span class="p">,</span>
+<a id="__codelineno-0-7" name="__codelineno-0-7" href="#__codelineno-0-7"></a>    <span class="n">rules</span><span class="p">:</span> <span class="n"><a class="autorefs autorefs-internal" title="            Rules
 
 
   
       dataclass
-   (structax.limits.Limits)" href="../planning/#structax.Limits">Limits</a></span> <span class="o">=</span> <span class="n"><a class="autorefs autorefs-internal" title="            Limits
+   (structax.rules.Rules)" href="../planning/#structax.rules.Rules">Rules</a></span> <span class="o">|</span> <span class="kc">None</span> <span class="o">=</span> <span class="kc">None</span><span class="p">,</span>
+<a id="__codelineno-0-8" name="__codelineno-0-8" href="#__codelineno-0-8"></a>    <span class="n">limits</span><span class="p">:</span> <span class="n"><a class="autorefs autorefs-internal" title="            Limits
 
 
   
       dataclass
-   (structax.limits.Limits)" href="../planning/#structax.Limits">Limits</a></span><span class="p">(),</span>
-<a id="__codelineno-0-6" name="__codelineno-0-6" href="#__codelineno-0-6"></a>    <span class="n">errors</span><span class="o">=</span><span class="s2">"nan"</span><span class="p">,</span>
-<a id="__codelineno-0-7" name="__codelineno-0-7" href="#__codelineno-0-7"></a>    <span class="n">verify_residuals</span><span class="o">=</span><span class="kc">True</span><span class="p">,</span>
-<a id="__codelineno-0-8" name="__codelineno-0-8" href="#__codelineno-0-8"></a>    <span class="n">working_dtype</span><span class="o">=</span><span class="kc">None</span><span class="p">,</span>
-<a id="__codelineno-0-9" name="__codelineno-0-9" href="#__codelineno-0-9"></a>    <span class="n">method</span><span class="o">=</span><span class="kc">None</span><span class="p">,</span>
-<a id="__codelineno-0-10" name="__codelineno-0-10" href="#__codelineno-0-10"></a>    <span class="n">event_axis</span><span class="p">:</span> <span class="n"><span title="int">int</span></span> <span class="o">=</span> <span class="mi">0</span><span class="p">,</span>
-<a id="__codelineno-0-11" name="__codelineno-0-11" href="#__codelineno-0-11"></a>    <span class="n">rules</span><span class="o">=</span><span class="kc">None</span><span class="p">,</span>
-<a id="__codelineno-0-12" name="__codelineno-0-12" href="#__codelineno-0-12"></a><span class="p">)</span> <span class="o">-&gt;</span> <span class="n"><a class="autorefs autorefs-internal" title="            Gaussian
+   (structax.limits.Limits)" href="../planning/#structax.Limits">Limits</a></span> <span class="o">|</span> <span class="kc">None</span> <span class="o">=</span> <span class="kc">None</span><span class="p">,</span>
+<a id="__codelineno-0-9" name="__codelineno-0-9" href="#__codelineno-0-9"></a>    <span class="n">verify_residuals</span><span class="p">:</span> <span class="n"><span title="bool">bool</span></span> <span class="o">=</span> <span class="kc">True</span><span class="p">,</span>
+<a id="__codelineno-0-10" name="__codelineno-0-10" href="#__codelineno-0-10"></a>    <span class="n">errors</span><span class="p">:</span> <span class="n"><span title="typing.Literal">Literal</span></span><span class="p">[</span><span class="s2">"nan"</span><span class="p">,</span> <span class="s2">"raise"</span><span class="p">,</span> <span class="s2">"warn"</span><span class="p">]</span> <span class="o">=</span> <span class="s2">"nan"</span><span class="p">,</span>
+<a id="__codelineno-0-11" name="__codelineno-0-11" href="#__codelineno-0-11"></a><span class="p">)</span> <span class="o">-&gt;</span> <span class="n"><a class="autorefs autorefs-internal" title="            Gaussian
 
 
   
@@ -4663,24 +4662,23 @@ each draw as one event.</p>
 <a id="__codelineno-0-3" name="__codelineno-0-3" href="#__codelineno-0-3"></a>    <span class="n">linear</span><span class="o">=</span><span class="kc">None</span><span class="p">,</span>
 <a id="__codelineno-0-4" name="__codelineno-0-4" href="#__codelineno-0-4"></a>    <span class="o">*</span><span class="p">,</span>
 <a id="__codelineno-0-5" name="__codelineno-0-5" href="#__codelineno-0-5"></a>    <span class="n">mean</span><span class="o">=</span><span class="kc">None</span><span class="p">,</span>
-<a id="__codelineno-0-6" name="__codelineno-0-6" href="#__codelineno-0-6"></a>    <span class="n">limits</span><span class="p">:</span> <span class="n"><a class="autorefs autorefs-internal" title="            Limits
+<a id="__codelineno-0-6" name="__codelineno-0-6" href="#__codelineno-0-6"></a>    <span class="n">method</span><span class="o">=</span><span class="kc">None</span><span class="p">,</span>
+<a id="__codelineno-0-7" name="__codelineno-0-7" href="#__codelineno-0-7"></a>    <span class="n">event_axis</span><span class="p">:</span> <span class="n"><span title="int">int</span></span> <span class="o">=</span> <span class="mi">0</span><span class="p">,</span>
+<a id="__codelineno-0-8" name="__codelineno-0-8" href="#__codelineno-0-8"></a>    <span class="n">rules</span><span class="p">:</span> <span class="n"><a class="autorefs autorefs-internal" title="            Rules
 
 
   
       dataclass
-   (structax.limits.Limits)" href="../planning/#structax.Limits">Limits</a></span> <span class="o">=</span> <span class="n"><a class="autorefs autorefs-internal" title="            Limits
+   (structax.rules.Rules)" href="../planning/#structax.rules.Rules">Rules</a></span> <span class="o">|</span> <span class="kc">None</span> <span class="o">=</span> <span class="kc">None</span><span class="p">,</span>
+<a id="__codelineno-0-9" name="__codelineno-0-9" href="#__codelineno-0-9"></a>    <span class="n">limits</span><span class="p">:</span> <span class="n"><a class="autorefs autorefs-internal" title="            Limits
 
 
   
       dataclass
-   (structax.limits.Limits)" href="../planning/#structax.Limits">Limits</a></span><span class="p">(),</span>
-<a id="__codelineno-0-7" name="__codelineno-0-7" href="#__codelineno-0-7"></a>    <span class="n">errors</span><span class="o">=</span><span class="s2">"nan"</span><span class="p">,</span>
-<a id="__codelineno-0-8" name="__codelineno-0-8" href="#__codelineno-0-8"></a>    <span class="n">verify_residuals</span><span class="o">=</span><span class="kc">True</span><span class="p">,</span>
-<a id="__codelineno-0-9" name="__codelineno-0-9" href="#__codelineno-0-9"></a>    <span class="n">working_dtype</span><span class="o">=</span><span class="kc">None</span><span class="p">,</span>
-<a id="__codelineno-0-10" name="__codelineno-0-10" href="#__codelineno-0-10"></a>    <span class="n">method</span><span class="o">=</span><span class="kc">None</span><span class="p">,</span>
-<a id="__codelineno-0-11" name="__codelineno-0-11" href="#__codelineno-0-11"></a>    <span class="n">event_axis</span><span class="p">:</span> <span class="n"><span title="int">int</span></span> <span class="o">=</span> <span class="mi">0</span><span class="p">,</span>
-<a id="__codelineno-0-12" name="__codelineno-0-12" href="#__codelineno-0-12"></a>    <span class="n">rules</span><span class="o">=</span><span class="kc">None</span><span class="p">,</span>
-<a id="__codelineno-0-13" name="__codelineno-0-13" href="#__codelineno-0-13"></a><span class="p">)</span> <span class="o">-&gt;</span> <span class="n"><a class="autorefs autorefs-internal" title="            Gaussian
+   (structax.limits.Limits)" href="../planning/#structax.Limits">Limits</a></span> <span class="o">|</span> <span class="kc">None</span> <span class="o">=</span> <span class="kc">None</span><span class="p">,</span>
+<a id="__codelineno-0-10" name="__codelineno-0-10" href="#__codelineno-0-10"></a>    <span class="n">verify_residuals</span><span class="p">:</span> <span class="n"><span title="bool">bool</span></span> <span class="o">=</span> <span class="kc">True</span><span class="p">,</span>
+<a id="__codelineno-0-11" name="__codelineno-0-11" href="#__codelineno-0-11"></a>    <span class="n">errors</span><span class="p">:</span> <span class="n"><span title="typing.Literal">Literal</span></span><span class="p">[</span><span class="s2">"nan"</span><span class="p">,</span> <span class="s2">"raise"</span><span class="p">,</span> <span class="s2">"warn"</span><span class="p">]</span> <span class="o">=</span> <span class="s2">"nan"</span><span class="p">,</span>
+<a id="__codelineno-0-12" name="__codelineno-0-12" href="#__codelineno-0-12"></a><span class="p">)</span> <span class="o">-&gt;</span> <span class="n"><a class="autorefs autorefs-internal" title="            Gaussian
 
 
   
@@ -4714,23 +4712,22 @@ each draw as one event.</p>
 <a id="__codelineno-0-3" name="__codelineno-0-3" href="#__codelineno-0-3"></a>    <span class="o">*</span><span class="p">,</span>
 <a id="__codelineno-0-4" name="__codelineno-0-4" href="#__codelineno-0-4"></a>    <span class="n">mean</span><span class="o">=</span><span class="kc">None</span><span class="p">,</span>
 <a id="__codelineno-0-5" name="__codelineno-0-5" href="#__codelineno-0-5"></a>    <span class="n">rank</span><span class="p">:</span> <span class="n"><span title="int">int</span></span> <span class="o">|</span> <span class="kc">None</span> <span class="o">=</span> <span class="kc">None</span><span class="p">,</span>
-<a id="__codelineno-0-6" name="__codelineno-0-6" href="#__codelineno-0-6"></a>    <span class="n">limits</span><span class="p">:</span> <span class="n"><a class="autorefs autorefs-internal" title="            Limits
+<a id="__codelineno-0-6" name="__codelineno-0-6" href="#__codelineno-0-6"></a>    <span class="n">event_axis</span><span class="p">:</span> <span class="n"><span title="int">int</span></span> <span class="o">=</span> <span class="mi">0</span><span class="p">,</span>
+<a id="__codelineno-0-7" name="__codelineno-0-7" href="#__codelineno-0-7"></a>    <span class="n">rules</span><span class="p">:</span> <span class="n"><a class="autorefs autorefs-internal" title="            Rules
 
 
   
       dataclass
-   (structax.limits.Limits)" href="../planning/#structax.Limits">Limits</a></span> <span class="o">=</span> <span class="n"><a class="autorefs autorefs-internal" title="            Limits
+   (structax.rules.Rules)" href="../planning/#structax.rules.Rules">Rules</a></span> <span class="o">|</span> <span class="kc">None</span> <span class="o">=</span> <span class="kc">None</span><span class="p">,</span>
+<a id="__codelineno-0-8" name="__codelineno-0-8" href="#__codelineno-0-8"></a>    <span class="n">limits</span><span class="p">:</span> <span class="n"><a class="autorefs autorefs-internal" title="            Limits
 
 
   
       dataclass
-   (structax.limits.Limits)" href="../planning/#structax.Limits">Limits</a></span><span class="p">(),</span>
-<a id="__codelineno-0-7" name="__codelineno-0-7" href="#__codelineno-0-7"></a>    <span class="n">errors</span><span class="o">=</span><span class="s2">"nan"</span><span class="p">,</span>
-<a id="__codelineno-0-8" name="__codelineno-0-8" href="#__codelineno-0-8"></a>    <span class="n">verify_residuals</span><span class="o">=</span><span class="kc">True</span><span class="p">,</span>
-<a id="__codelineno-0-9" name="__codelineno-0-9" href="#__codelineno-0-9"></a>    <span class="n">working_dtype</span><span class="o">=</span><span class="kc">None</span><span class="p">,</span>
-<a id="__codelineno-0-10" name="__codelineno-0-10" href="#__codelineno-0-10"></a>    <span class="n">event_axis</span><span class="p">:</span> <span class="n"><span title="int">int</span></span> <span class="o">=</span> <span class="mi">0</span><span class="p">,</span>
-<a id="__codelineno-0-11" name="__codelineno-0-11" href="#__codelineno-0-11"></a>    <span class="n">rules</span><span class="o">=</span><span class="kc">None</span><span class="p">,</span>
-<a id="__codelineno-0-12" name="__codelineno-0-12" href="#__codelineno-0-12"></a><span class="p">)</span> <span class="o">-&gt;</span> <span class="n"><a class="autorefs autorefs-internal" title="            Gaussian
+   (structax.limits.Limits)" href="../planning/#structax.Limits">Limits</a></span> <span class="o">|</span> <span class="kc">None</span> <span class="o">=</span> <span class="kc">None</span><span class="p">,</span>
+<a id="__codelineno-0-9" name="__codelineno-0-9" href="#__codelineno-0-9"></a>    <span class="n">verify_residuals</span><span class="p">:</span> <span class="n"><span title="bool">bool</span></span> <span class="o">=</span> <span class="kc">True</span><span class="p">,</span>
+<a id="__codelineno-0-10" name="__codelineno-0-10" href="#__codelineno-0-10"></a>    <span class="n">errors</span><span class="p">:</span> <span class="n"><span title="typing.Literal">Literal</span></span><span class="p">[</span><span class="s2">"nan"</span><span class="p">,</span> <span class="s2">"raise"</span><span class="p">,</span> <span class="s2">"warn"</span><span class="p">]</span> <span class="o">=</span> <span class="s2">"nan"</span><span class="p">,</span>
+<a id="__codelineno-0-11" name="__codelineno-0-11" href="#__codelineno-0-11"></a><span class="p">)</span> <span class="o">-&gt;</span> <span class="n"><a class="autorefs autorefs-internal" title="            Gaussian
 
 
   
@@ -4821,7 +4818,7 @@ numerical rank is <code>VIOLATED</code>, or <code>UNRESOLVED</code> when roundin
 
   
       dataclass
-   (structax.limits.Limits)" href="../planning/#structax.Limits">Limits</a></code>
+   (structax.limits.Limits)" href="../planning/#structax.Limits">Limits</a> | None</code>
             </td>
             <td>
               <div class="doc-md-description">
@@ -4829,12 +4826,7 @@ numerical rank is <code>VIOLATED</code>, or <code>UNRESOLVED</code> when roundin
               </div>
             </td>
             <td>
-                  <code><a class="autorefs autorefs-internal" title="            Limits
-
-
-  
-      dataclass
-   (structax.limits.Limits)" href="../planning/#structax.Limits">Limits</a>()</code>
+                  <code>None</code>
             </td>
           </tr>
           <tr class="doc-section-item">
@@ -4846,7 +4838,7 @@ numerical rank is <code>VIOLATED</code>, or <code>UNRESOLVED</code> when roundin
             </td>
             <td>
               <div class="doc-md-description">
-                <p><code>"nan"</code> or <code>"raise"</code>.</p>
+                <p><code>"nan"</code>, <code>"raise"</code> or <code>"warn"</code>.</p>
               </div>
             </td>
             <td>
@@ -4867,22 +4859,6 @@ numerical rank is <code>VIOLATED</code>, or <code>UNRESOLVED</code> when roundin
             </td>
             <td>
                   <code>True</code>
-            </td>
-          </tr>
-          <tr class="doc-section-item">
-            <td>
-                <code>working_dtype</code>
-            </td>
-            <td>
-                  <code>dtype or None</code>
-            </td>
-            <td>
-              <div class="doc-md-description">
-                <p>A working dtype for the plans.</p>
-              </div>
-            </td>
-            <td>
-                  <code>None</code>
             </td>
           </tr>
           <tr class="doc-section-item">
@@ -4985,7 +4961,12 @@ numerical rank is <code>VIOLATED</code>, or <code>UNRESOLVED</code> when roundin
   
       dataclass
    (structax.rules.Rules)" href="../planning/#structax.rules.Rules">Rules</a></span> <span class="o">|</span> <span class="kc">None</span> <span class="o">=</span> <span class="kc">None</span><span class="p">,</span>
-<a id="__codelineno-0-5" name="__codelineno-0-5" href="#__codelineno-0-5"></a>    <span class="n">limits</span><span class="o">=</span><span class="kc">None</span><span class="p">,</span>
+<a id="__codelineno-0-5" name="__codelineno-0-5" href="#__codelineno-0-5"></a>    <span class="n">limits</span><span class="p">:</span> <span class="n"><a class="autorefs autorefs-internal" title="            Limits
+
+
+  
+      dataclass
+   (structax.limits.Limits)" href="../planning/#structax.Limits">Limits</a></span> <span class="o">|</span> <span class="kc">None</span> <span class="o">=</span> <span class="kc">None</span><span class="p">,</span>
 <a id="__codelineno-0-6" name="__codelineno-0-6" href="#__codelineno-0-6"></a><span class="p">)</span> <span class="o">-&gt;</span> <span class="n"><a class="autorefs autorefs-internal" title="            Gaussian
 
 
@@ -6224,7 +6205,7 @@ event sizes differ.</p>
   
       dataclass
    (structax.limits.Limits)" href="../planning/#structax.Limits">Limits</a></span> <span class="o">=</span> <span class="n"><span title="structax.fields.static">static</span></span><span class="p">(),</span>
-<a id="__codelineno-0-8" name="__codelineno-0-8" href="#__codelineno-0-8"></a>    <span class="n">errors</span><span class="p">:</span> <span class="n"><span title="str">str</span></span> <span class="o">=</span> <span class="n"><span title="structax.fields.static">static</span></span><span class="p">(),</span>
+<a id="__codelineno-0-8" name="__codelineno-0-8" href="#__codelineno-0-8"></a>    <span class="n">errors</span><span class="p">:</span> <span class="n"><span title="typing.Literal">Literal</span></span><span class="p">[</span><span class="s2">"nan"</span><span class="p">,</span> <span class="s2">"raise"</span><span class="p">,</span> <span class="s2">"warn"</span><span class="p">]</span> <span class="o">=</span> <span class="n"><span title="structax.fields.static">static</span></span><span class="p">(),</span>
 <a id="__codelineno-0-9" name="__codelineno-0-9" href="#__codelineno-0-9"></a>    <span class="n">event_axis</span><span class="p">:</span> <span class="n"><span title="int">int</span></span> <span class="o">=</span> <span class="n"><span title="structax.fields.static">static</span></span><span class="p">(),</span>
 <a id="__codelineno-0-10" name="__codelineno-0-10" href="#__codelineno-0-10"></a>    <span class="n">verify_residuals</span><span class="p">:</span> <span class="n"><span title="bool">bool</span></span> <span class="o">=</span> <span class="n"><span title="structax.fields.static">static</span></span><span class="p">(),</span>
 <a id="__codelineno-0-11" name="__codelineno-0-11" href="#__codelineno-0-11"></a>    <span class="n">_rules</span><span class="p">:</span> <span class="n"><a class="autorefs autorefs-internal" title="            Rules
@@ -6517,38 +6498,13 @@ With both noise arguments omitted it is a noiseless pushforward.</p>
 <a id="__codelineno-0-5" name="__codelineno-0-5" href="#__codelineno-0-5"></a>    <span class="n">parameterization</span><span class="p">:</span> <span class="n"><span title="typing.Literal">Literal</span></span><span class="p">[</span>
 <a id="__codelineno-0-6" name="__codelineno-0-6" href="#__codelineno-0-6"></a>        <span class="s2">"scale"</span><span class="p">,</span> <span class="s2">"inverse_scale"</span>
 <a id="__codelineno-0-7" name="__codelineno-0-7" href="#__codelineno-0-7"></a>    <span class="p">]</span> <span class="o">=</span> <span class="n"><span title="structax.fields.static">static</span></span><span class="p">(</span><span class="n"><span title="structax.fields.static(kw_only)">kw_only</span></span><span class="o">=</span><span class="kc">True</span><span class="p">,</span> <span class="n"><span title="structax.fields.static(default)">default</span></span><span class="o">=</span><span class="s2">"scale"</span><span class="p">),</span>
-<a id="__codelineno-0-8" name="__codelineno-0-8" href="#__codelineno-0-8"></a>    <span class="n">limits</span><span class="p">:</span> <span class="n"><a class="autorefs autorefs-internal" title="            Limits
-
-
-  
-      dataclass
-   (structax.limits.Limits)" href="../planning/#structax.Limits">Limits</a></span> <span class="o">=</span> <span class="n"><span title="structax.fields.static">static</span></span><span class="p">(</span><span class="n"><span title="structax.fields.static(kw_only)">kw_only</span></span><span class="o">=</span><span class="kc">True</span><span class="p">,</span> <span class="n"><span title="structax.fields.static(default)">default</span></span><span class="o">=</span><span class="n"><a class="autorefs autorefs-internal" title="            Limits
-
-
-  
-      dataclass
-   (structax.limits.Limits)" href="../planning/#structax.Limits">Limits</a></span><span class="p">()),</span>
-<a id="__codelineno-0-9" name="__codelineno-0-9" href="#__codelineno-0-9"></a>    <span class="n">rules</span><span class="p">:</span> <span class="n"><a class="autorefs autorefs-internal" title="            Rules
-
-
-  
-      dataclass
-   (structax.rules.Rules)" href="../planning/#structax.rules.Rules">Rules</a></span> <span class="o">|</span> <span class="kc">None</span> <span class="o">=</span> <span class="n"><span title="structax.fields.static">static</span></span><span class="p">(</span>
-<a id="__codelineno-0-10" name="__codelineno-0-10" href="#__codelineno-0-10"></a>        <span class="n"><span title="structax.fields.static(kw_only)">kw_only</span></span><span class="o">=</span><span class="kc">True</span><span class="p">,</span> <span class="n"><span title="structax.fields.static(default)">default</span></span><span class="o">=</span><span class="kc">None</span><span class="p">,</span> <span class="n"><span title="structax.fields.static(repr)">repr</span></span><span class="o">=</span><span class="kc">False</span>
-<a id="__codelineno-0-11" name="__codelineno-0-11" href="#__codelineno-0-11"></a>    <span class="p">),</span>
-<a id="__codelineno-0-12" name="__codelineno-0-12" href="#__codelineno-0-12"></a>    <span class="n">errors</span><span class="p">:</span> <span class="n"><span title="typing.Literal">Literal</span></span><span class="p">[</span><span class="s2">"nan"</span><span class="p">,</span> <span class="s2">"raise"</span><span class="p">]</span> <span class="o">=</span> <span class="n"><span title="structax.fields.static">static</span></span><span class="p">(</span>
-<a id="__codelineno-0-13" name="__codelineno-0-13" href="#__codelineno-0-13"></a>        <span class="n"><span title="structax.fields.static(default)">default</span></span><span class="o">=</span><span class="s2">"nan"</span><span class="p">,</span> <span class="n"><span title="structax.fields.static(kw_only)">kw_only</span></span><span class="o">=</span><span class="kc">True</span>
-<a id="__codelineno-0-14" name="__codelineno-0-14" href="#__codelineno-0-14"></a>    <span class="p">),</span>
-<a id="__codelineno-0-15" name="__codelineno-0-15" href="#__codelineno-0-15"></a>    <span class="n">verify_residuals</span><span class="p">:</span> <span class="n"><span title="bool">bool</span></span> <span class="o">=</span> <span class="n"><span title="structax.fields.static">static</span></span><span class="p">(</span>
-<a id="__codelineno-0-16" name="__codelineno-0-16" href="#__codelineno-0-16"></a>        <span class="n"><span title="structax.fields.static(kw_only)">kw_only</span></span><span class="o">=</span><span class="kc">True</span><span class="p">,</span> <span class="n"><span title="structax.fields.static(default)">default</span></span><span class="o">=</span><span class="kc">True</span>
-<a id="__codelineno-0-17" name="__codelineno-0-17" href="#__codelineno-0-17"></a>    <span class="p">),</span>
-<a id="__codelineno-0-18" name="__codelineno-0-18" href="#__codelineno-0-18"></a>    <span class="n">method</span><span class="p">:</span> <span class="n"><a class="autorefs autorefs-internal" title="            Method
+<a id="__codelineno-0-8" name="__codelineno-0-8" href="#__codelineno-0-8"></a>    <span class="n">method</span><span class="p">:</span> <span class="n"><a class="autorefs autorefs-internal" title="            Method
 
 
   
       dataclass
    (structax.methods.Method)" href="../methods/#structax.methods.Method">Method</a></span>
-<a id="__codelineno-0-19" name="__codelineno-0-19" href="#__codelineno-0-19"></a>    <span class="o">|</span> <span class="n"><span title="collections.abc.Mapping">Mapping</span></span><span class="p">[</span><span class="n"><span title="type">type</span></span><span class="p">[</span><span class="n"><a class="autorefs autorefs-internal" title="            Query
+<a id="__codelineno-0-9" name="__codelineno-0-9" href="#__codelineno-0-9"></a>    <span class="o">|</span> <span class="n"><span title="collections.abc.Mapping">Mapping</span></span><span class="p">[</span><span class="n"><span title="type">type</span></span><span class="p">[</span><span class="n"><a class="autorefs autorefs-internal" title="            Query
 
 
   
@@ -6559,9 +6515,31 @@ With both noise arguments omitted it is a noiseless pushforward.</p>
   
       dataclass
    (structax.methods.Method)" href="../methods/#structax.methods.Method">Method</a></span><span class="p">]</span>
-<a id="__codelineno-0-20" name="__codelineno-0-20" href="#__codelineno-0-20"></a>    <span class="o">|</span> <span class="kc">None</span> <span class="o">=</span> <span class="kc">None</span><span class="p">,</span>
-<a id="__codelineno-0-21" name="__codelineno-0-21" href="#__codelineno-0-21"></a>    <span class="n">event_axis</span><span class="p">:</span> <span class="n"><span title="int">int</span></span> <span class="o">=</span> <span class="n"><span title="structax.fields.static">static</span></span><span class="p">(</span><span class="n"><span title="structax.fields.static(kw_only)">kw_only</span></span><span class="o">=</span><span class="kc">True</span><span class="p">,</span> <span class="n"><span title="structax.fields.static(default)">default</span></span><span class="o">=</span><span class="mi">0</span><span class="p">),</span>
-<a id="__codelineno-0-22" name="__codelineno-0-22" href="#__codelineno-0-22"></a><span class="p">)</span>
+<a id="__codelineno-0-10" name="__codelineno-0-10" href="#__codelineno-0-10"></a>    <span class="o">|</span> <span class="kc">None</span> <span class="o">=</span> <span class="kc">None</span><span class="p">,</span>
+<a id="__codelineno-0-11" name="__codelineno-0-11" href="#__codelineno-0-11"></a>    <span class="n">event_axis</span><span class="p">:</span> <span class="n"><span title="int">int</span></span> <span class="o">=</span> <span class="n"><span title="structax.fields.static">static</span></span><span class="p">(</span><span class="n"><span title="structax.fields.static(kw_only)">kw_only</span></span><span class="o">=</span><span class="kc">True</span><span class="p">,</span> <span class="n"><span title="structax.fields.static(default)">default</span></span><span class="o">=</span><span class="mi">0</span><span class="p">),</span>
+<a id="__codelineno-0-12" name="__codelineno-0-12" href="#__codelineno-0-12"></a>    <span class="n">rules</span><span class="p">:</span> <span class="n"><a class="autorefs autorefs-internal" title="            Rules
+
+
+  
+      dataclass
+   (structax.rules.Rules)" href="../planning/#structax.rules.Rules">Rules</a></span> <span class="o">|</span> <span class="kc">None</span> <span class="o">=</span> <span class="n"><span title="structax.fields.static">static</span></span><span class="p">(</span>
+<a id="__codelineno-0-13" name="__codelineno-0-13" href="#__codelineno-0-13"></a>        <span class="n"><span title="structax.fields.static(kw_only)">kw_only</span></span><span class="o">=</span><span class="kc">True</span><span class="p">,</span> <span class="n"><span title="structax.fields.static(default)">default</span></span><span class="o">=</span><span class="kc">None</span><span class="p">,</span> <span class="n"><span title="structax.fields.static(repr)">repr</span></span><span class="o">=</span><span class="kc">False</span>
+<a id="__codelineno-0-14" name="__codelineno-0-14" href="#__codelineno-0-14"></a>    <span class="p">),</span>
+<a id="__codelineno-0-15" name="__codelineno-0-15" href="#__codelineno-0-15"></a>    <span class="n">limits</span><span class="p">:</span> <span class="n"><a class="autorefs autorefs-internal" title="            Limits
+
+
+  
+      dataclass
+   (structax.limits.Limits)" href="../planning/#structax.Limits">Limits</a></span> <span class="o">|</span> <span class="kc">None</span> <span class="o">=</span> <span class="n"><span title="structax.fields.static">static</span></span><span class="p">(</span>
+<a id="__codelineno-0-16" name="__codelineno-0-16" href="#__codelineno-0-16"></a>        <span class="n"><span title="structax.fields.static(kw_only)">kw_only</span></span><span class="o">=</span><span class="kc">True</span><span class="p">,</span> <span class="n"><span title="structax.fields.static(default)">default</span></span><span class="o">=</span><span class="kc">None</span>
+<a id="__codelineno-0-17" name="__codelineno-0-17" href="#__codelineno-0-17"></a>    <span class="p">),</span>
+<a id="__codelineno-0-18" name="__codelineno-0-18" href="#__codelineno-0-18"></a>    <span class="n">verify_residuals</span><span class="p">:</span> <span class="n"><span title="bool">bool</span></span> <span class="o">=</span> <span class="n"><span title="structax.fields.static">static</span></span><span class="p">(</span>
+<a id="__codelineno-0-19" name="__codelineno-0-19" href="#__codelineno-0-19"></a>        <span class="n"><span title="structax.fields.static(kw_only)">kw_only</span></span><span class="o">=</span><span class="kc">True</span><span class="p">,</span> <span class="n"><span title="structax.fields.static(default)">default</span></span><span class="o">=</span><span class="kc">True</span>
+<a id="__codelineno-0-20" name="__codelineno-0-20" href="#__codelineno-0-20"></a>    <span class="p">),</span>
+<a id="__codelineno-0-21" name="__codelineno-0-21" href="#__codelineno-0-21"></a>    <span class="n">errors</span><span class="p">:</span> <span class="n"><span title="typing.Literal">Literal</span></span><span class="p">[</span><span class="s2">"nan"</span><span class="p">,</span> <span class="s2">"raise"</span><span class="p">,</span> <span class="s2">"warn"</span><span class="p">]</span> <span class="o">=</span> <span class="n"><span title="structax.fields.static">static</span></span><span class="p">(</span>
+<a id="__codelineno-0-22" name="__codelineno-0-22" href="#__codelineno-0-22"></a>        <span class="n"><span title="structax.fields.static(default)">default</span></span><span class="o">=</span><span class="s2">"nan"</span><span class="p">,</span> <span class="n"><span title="structax.fields.static(kw_only)">kw_only</span></span><span class="o">=</span><span class="kc">True</span>
+<a id="__codelineno-0-23" name="__codelineno-0-23" href="#__codelineno-0-23"></a>    <span class="p">),</span>
+<a id="__codelineno-0-24" name="__codelineno-0-24" href="#__codelineno-0-24"></a><span class="p">)</span>
 </code></pre></div>
 
     <div class="doc doc-contents first">
@@ -6629,24 +6607,23 @@ each draw as one event.</p>
    (structax.operators.Operator)" href="../operators/#structax.Operator">Operator</a></span><span class="p">,</span>
 <a id="__codelineno-0-4" name="__codelineno-0-4" href="#__codelineno-0-4"></a>    <span class="o">*</span><span class="p">,</span>
 <a id="__codelineno-0-5" name="__codelineno-0-5" href="#__codelineno-0-5"></a>    <span class="n">loc</span><span class="o">=</span><span class="kc">None</span><span class="p">,</span>
-<a id="__codelineno-0-6" name="__codelineno-0-6" href="#__codelineno-0-6"></a>    <span class="n">limits</span><span class="p">:</span> <span class="n"><a class="autorefs autorefs-internal" title="            Limits
+<a id="__codelineno-0-6" name="__codelineno-0-6" href="#__codelineno-0-6"></a>    <span class="n">method</span><span class="o">=</span><span class="kc">None</span><span class="p">,</span>
+<a id="__codelineno-0-7" name="__codelineno-0-7" href="#__codelineno-0-7"></a>    <span class="n">event_axis</span><span class="p">:</span> <span class="n"><span title="int">int</span></span> <span class="o">=</span> <span class="mi">0</span><span class="p">,</span>
+<a id="__codelineno-0-8" name="__codelineno-0-8" href="#__codelineno-0-8"></a>    <span class="n">rules</span><span class="p">:</span> <span class="n"><a class="autorefs autorefs-internal" title="            Rules
 
 
   
       dataclass
-   (structax.limits.Limits)" href="../planning/#structax.Limits">Limits</a></span> <span class="o">=</span> <span class="n"><a class="autorefs autorefs-internal" title="            Limits
+   (structax.rules.Rules)" href="../planning/#structax.rules.Rules">Rules</a></span> <span class="o">|</span> <span class="kc">None</span> <span class="o">=</span> <span class="kc">None</span><span class="p">,</span>
+<a id="__codelineno-0-9" name="__codelineno-0-9" href="#__codelineno-0-9"></a>    <span class="n">limits</span><span class="p">:</span> <span class="n"><a class="autorefs autorefs-internal" title="            Limits
 
 
   
       dataclass
-   (structax.limits.Limits)" href="../planning/#structax.Limits">Limits</a></span><span class="p">(),</span>
-<a id="__codelineno-0-7" name="__codelineno-0-7" href="#__codelineno-0-7"></a>    <span class="n">errors</span><span class="o">=</span><span class="s2">"nan"</span><span class="p">,</span>
-<a id="__codelineno-0-8" name="__codelineno-0-8" href="#__codelineno-0-8"></a>    <span class="n">verify_residuals</span><span class="o">=</span><span class="kc">True</span><span class="p">,</span>
-<a id="__codelineno-0-9" name="__codelineno-0-9" href="#__codelineno-0-9"></a>    <span class="n">working_dtype</span><span class="o">=</span><span class="kc">None</span><span class="p">,</span>
-<a id="__codelineno-0-10" name="__codelineno-0-10" href="#__codelineno-0-10"></a>    <span class="n">method</span><span class="o">=</span><span class="kc">None</span><span class="p">,</span>
-<a id="__codelineno-0-11" name="__codelineno-0-11" href="#__codelineno-0-11"></a>    <span class="n">event_axis</span><span class="p">:</span> <span class="n"><span title="int">int</span></span> <span class="o">=</span> <span class="mi">0</span><span class="p">,</span>
-<a id="__codelineno-0-12" name="__codelineno-0-12" href="#__codelineno-0-12"></a>    <span class="n">rules</span><span class="o">=</span><span class="kc">None</span><span class="p">,</span>
-<a id="__codelineno-0-13" name="__codelineno-0-13" href="#__codelineno-0-13"></a><span class="p">)</span> <span class="o">-&gt;</span> <span class="n"><a class="autorefs autorefs-internal" title="            StudentT
+   (structax.limits.Limits)" href="../planning/#structax.Limits">Limits</a></span> <span class="o">|</span> <span class="kc">None</span> <span class="o">=</span> <span class="kc">None</span><span class="p">,</span>
+<a id="__codelineno-0-10" name="__codelineno-0-10" href="#__codelineno-0-10"></a>    <span class="n">verify_residuals</span><span class="p">:</span> <span class="n"><span title="bool">bool</span></span> <span class="o">=</span> <span class="kc">True</span><span class="p">,</span>
+<a id="__codelineno-0-11" name="__codelineno-0-11" href="#__codelineno-0-11"></a>    <span class="n">errors</span><span class="p">:</span> <span class="n"><span title="typing.Literal">Literal</span></span><span class="p">[</span><span class="s2">"nan"</span><span class="p">,</span> <span class="s2">"raise"</span><span class="p">,</span> <span class="s2">"warn"</span><span class="p">]</span> <span class="o">=</span> <span class="s2">"nan"</span><span class="p">,</span>
+<a id="__codelineno-0-12" name="__codelineno-0-12" href="#__codelineno-0-12"></a><span class="p">)</span> <span class="o">-&gt;</span> <span class="n"><a class="autorefs autorefs-internal" title="            StudentT
 
 
   
@@ -6685,24 +6662,23 @@ each draw as one event.</p>
    (structax.operators.Operator)" href="../operators/#structax.Operator">Operator</a></span><span class="p">,</span>
 <a id="__codelineno-0-4" name="__codelineno-0-4" href="#__codelineno-0-4"></a>    <span class="o">*</span><span class="p">,</span>
 <a id="__codelineno-0-5" name="__codelineno-0-5" href="#__codelineno-0-5"></a>    <span class="n">loc</span><span class="o">=</span><span class="kc">None</span><span class="p">,</span>
-<a id="__codelineno-0-6" name="__codelineno-0-6" href="#__codelineno-0-6"></a>    <span class="n">limits</span><span class="p">:</span> <span class="n"><a class="autorefs autorefs-internal" title="            Limits
+<a id="__codelineno-0-6" name="__codelineno-0-6" href="#__codelineno-0-6"></a>    <span class="n">method</span><span class="o">=</span><span class="kc">None</span><span class="p">,</span>
+<a id="__codelineno-0-7" name="__codelineno-0-7" href="#__codelineno-0-7"></a>    <span class="n">event_axis</span><span class="p">:</span> <span class="n"><span title="int">int</span></span> <span class="o">=</span> <span class="mi">0</span><span class="p">,</span>
+<a id="__codelineno-0-8" name="__codelineno-0-8" href="#__codelineno-0-8"></a>    <span class="n">rules</span><span class="p">:</span> <span class="n"><a class="autorefs autorefs-internal" title="            Rules
 
 
   
       dataclass
-   (structax.limits.Limits)" href="../planning/#structax.Limits">Limits</a></span> <span class="o">=</span> <span class="n"><a class="autorefs autorefs-internal" title="            Limits
+   (structax.rules.Rules)" href="../planning/#structax.rules.Rules">Rules</a></span> <span class="o">|</span> <span class="kc">None</span> <span class="o">=</span> <span class="kc">None</span><span class="p">,</span>
+<a id="__codelineno-0-9" name="__codelineno-0-9" href="#__codelineno-0-9"></a>    <span class="n">limits</span><span class="p">:</span> <span class="n"><a class="autorefs autorefs-internal" title="            Limits
 
 
   
       dataclass
-   (structax.limits.Limits)" href="../planning/#structax.Limits">Limits</a></span><span class="p">(),</span>
-<a id="__codelineno-0-7" name="__codelineno-0-7" href="#__codelineno-0-7"></a>    <span class="n">errors</span><span class="o">=</span><span class="s2">"nan"</span><span class="p">,</span>
-<a id="__codelineno-0-8" name="__codelineno-0-8" href="#__codelineno-0-8"></a>    <span class="n">verify_residuals</span><span class="o">=</span><span class="kc">True</span><span class="p">,</span>
-<a id="__codelineno-0-9" name="__codelineno-0-9" href="#__codelineno-0-9"></a>    <span class="n">working_dtype</span><span class="o">=</span><span class="kc">None</span><span class="p">,</span>
-<a id="__codelineno-0-10" name="__codelineno-0-10" href="#__codelineno-0-10"></a>    <span class="n">method</span><span class="o">=</span><span class="kc">None</span><span class="p">,</span>
-<a id="__codelineno-0-11" name="__codelineno-0-11" href="#__codelineno-0-11"></a>    <span class="n">event_axis</span><span class="p">:</span> <span class="n"><span title="int">int</span></span> <span class="o">=</span> <span class="mi">0</span><span class="p">,</span>
-<a id="__codelineno-0-12" name="__codelineno-0-12" href="#__codelineno-0-12"></a>    <span class="n">rules</span><span class="o">=</span><span class="kc">None</span><span class="p">,</span>
-<a id="__codelineno-0-13" name="__codelineno-0-13" href="#__codelineno-0-13"></a><span class="p">)</span> <span class="o">-&gt;</span> <span class="n"><a class="autorefs autorefs-internal" title="            StudentT
+   (structax.limits.Limits)" href="../planning/#structax.Limits">Limits</a></span> <span class="o">|</span> <span class="kc">None</span> <span class="o">=</span> <span class="kc">None</span><span class="p">,</span>
+<a id="__codelineno-0-10" name="__codelineno-0-10" href="#__codelineno-0-10"></a>    <span class="n">verify_residuals</span><span class="p">:</span> <span class="n"><span title="bool">bool</span></span> <span class="o">=</span> <span class="kc">True</span><span class="p">,</span>
+<a id="__codelineno-0-11" name="__codelineno-0-11" href="#__codelineno-0-11"></a>    <span class="n">errors</span><span class="p">:</span> <span class="n"><span title="typing.Literal">Literal</span></span><span class="p">[</span><span class="s2">"nan"</span><span class="p">,</span> <span class="s2">"raise"</span><span class="p">,</span> <span class="s2">"warn"</span><span class="p">]</span> <span class="o">=</span> <span class="s2">"nan"</span><span class="p">,</span>
+<a id="__codelineno-0-12" name="__codelineno-0-12" href="#__codelineno-0-12"></a><span class="p">)</span> <span class="o">-&gt;</span> <span class="n"><a class="autorefs autorefs-internal" title="            StudentT
 
 
   
@@ -6736,7 +6712,12 @@ each draw as one event.</p>
   
       dataclass
    (structax.rules.Rules)" href="../planning/#structax.rules.Rules">Rules</a></span> <span class="o">|</span> <span class="kc">None</span> <span class="o">=</span> <span class="kc">None</span><span class="p">,</span>
-<a id="__codelineno-0-5" name="__codelineno-0-5" href="#__codelineno-0-5"></a>    <span class="n">limits</span><span class="o">=</span><span class="kc">None</span><span class="p">,</span>
+<a id="__codelineno-0-5" name="__codelineno-0-5" href="#__codelineno-0-5"></a>    <span class="n">limits</span><span class="p">:</span> <span class="n"><a class="autorefs autorefs-internal" title="            Limits
+
+
+  
+      dataclass
+   (structax.limits.Limits)" href="../planning/#structax.Limits">Limits</a></span> <span class="o">|</span> <span class="kc">None</span> <span class="o">=</span> <span class="kc">None</span><span class="p">,</span>
 <a id="__codelineno-0-6" name="__codelineno-0-6" href="#__codelineno-0-6"></a><span class="p">)</span> <span class="o">-&gt;</span> <span class="n"><a class="autorefs autorefs-internal" title="            StudentT
 
 

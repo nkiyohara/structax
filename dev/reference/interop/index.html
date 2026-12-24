@@ -7961,14 +7961,19 @@ raise <code>NotImplementedError</code> when requested, just as on the original o
       dataclass
    (structax.operators.Operator)" href="../operators/#structax.Operator">Operator</a></span><span class="p">,</span>
 <a id="__codelineno-0-3" name="__codelineno-0-3" href="#__codelineno-0-3"></a>    <span class="o">*</span><span class="p">,</span>
-<a id="__codelineno-0-4" name="__codelineno-0-4" href="#__codelineno-0-4"></a>    <span class="n">limits</span><span class="p">:</span> <span class="n"><a class="autorefs autorefs-internal" title="            Limits
+<a id="__codelineno-0-4" name="__codelineno-0-4" href="#__codelineno-0-4"></a>    <span class="n">rules</span><span class="p">:</span> <span class="n"><a class="autorefs autorefs-internal" title="            Rules
+
+
+  
+      dataclass
+   (structax.rules.Rules)" href="../planning/#structax.rules.Rules">Rules</a></span> <span class="o">|</span> <span class="kc">None</span> <span class="o">=</span> <span class="kc">None</span><span class="p">,</span>
+<a id="__codelineno-0-5" name="__codelineno-0-5" href="#__codelineno-0-5"></a>    <span class="n">limits</span><span class="p">:</span> <span class="n"><a class="autorefs autorefs-internal" title="            Limits
 
 
   
       dataclass
    (structax.limits.Limits)" href="../planning/#structax.Limits">Limits</a></span> <span class="o">|</span> <span class="kc">None</span> <span class="o">=</span> <span class="kc">None</span><span class="p">,</span>
-<a id="__codelineno-0-5" name="__codelineno-0-5" href="#__codelineno-0-5"></a>    <span class="n">verify_residuals</span><span class="p">:</span> <span class="n"><span title="bool">bool</span></span> <span class="o">=</span> <span class="kc">True</span><span class="p">,</span>
-<a id="__codelineno-0-6" name="__codelineno-0-6" href="#__codelineno-0-6"></a>    <span class="n">rules</span><span class="o">=</span><span class="kc">None</span><span class="p">,</span>
+<a id="__codelineno-0-6" name="__codelineno-0-6" href="#__codelineno-0-6"></a>    <span class="n">verify_residuals</span><span class="p">:</span> <span class="n"><span title="bool">bool</span></span> <span class="o">=</span> <span class="kc">True</span><span class="p">,</span>
 <a id="__codelineno-0-7" name="__codelineno-0-7" href="#__codelineno-0-7"></a><span class="p">)</span> <span class="o">-&gt;</span> <span class="n"><span title="scipy.sparse.linalg.LinearOperator">LinearOperator</span></span>
 </code></pre></div>
 
@@ -8084,18 +8089,22 @@ complex spaces, use real coordinates with real and imaginary parts as separate l
 
   
       dataclass
-   (structax.operators.Operator)" href="../operators/#structax.Operator">Operator</a></span><span class="p">,</span> <span class="o">*</span><span class="p">,</span> <span class="n">limits</span><span class="p">:</span> <span class="n"><a class="autorefs autorefs-internal" title="            Limits
+   (structax.operators.Operator)" href="../operators/#structax.Operator">Operator</a></span><span class="p">,</span>
+<a id="__codelineno-0-3" name="__codelineno-0-3" href="#__codelineno-0-3"></a>    <span class="o">*</span><span class="p">,</span>
+<a id="__codelineno-0-4" name="__codelineno-0-4" href="#__codelineno-0-4"></a>    <span class="n">rules</span><span class="p">:</span> <span class="n"><a class="autorefs autorefs-internal" title="            Rules
 
 
   
       dataclass
-   (structax.limits.Limits)" href="../planning/#structax.Limits">Limits</a></span> <span class="o">=</span> <span class="n"><a class="autorefs autorefs-internal" title="            Limits
+   (structax.rules.Rules)" href="../planning/#structax.rules.Rules">Rules</a></span> <span class="o">|</span> <span class="kc">None</span> <span class="o">=</span> <span class="kc">None</span><span class="p">,</span>
+<a id="__codelineno-0-5" name="__codelineno-0-5" href="#__codelineno-0-5"></a>    <span class="n">limits</span><span class="p">:</span> <span class="n"><a class="autorefs autorefs-internal" title="            Limits
 
 
   
       dataclass
-   (structax.limits.Limits)" href="../planning/#structax.Limits">Limits</a></span><span class="p">()</span>
-<a id="__codelineno-0-3" name="__codelineno-0-3" href="#__codelineno-0-3"></a><span class="p">)</span> <span class="o">-&gt;</span> <span class="n"><span title="lineax.AbstractLinearOperator">AbstractLinearOperator</span></span>
+   (structax.limits.Limits)" href="../planning/#structax.Limits">Limits</a></span> <span class="o">|</span> <span class="kc">None</span> <span class="o">=</span> <span class="kc">None</span><span class="p">,</span>
+<a id="__codelineno-0-6" name="__codelineno-0-6" href="#__codelineno-0-6"></a>    <span class="n">verify_residuals</span><span class="p">:</span> <span class="n"><span title="bool">bool</span></span> <span class="o">=</span> <span class="kc">True</span><span class="p">,</span>
+<a id="__codelineno-0-7" name="__codelineno-0-7" href="#__codelineno-0-7"></a><span class="p">)</span> <span class="o">-&gt;</span> <span class="n"><span title="lineax.AbstractLinearOperator">AbstractLinearOperator</span></span>
 </code></pre></div>
 
     <div class="doc doc-contents first">
@@ -8467,13 +8476,12 @@ the source.</p>
    (structax.api.Plan)" href="../planning/#structax.api.Plan">Plan</a></span><span class="p">,</span>
 <a id="__codelineno-0-3" name="__codelineno-0-3" href="#__codelineno-0-3"></a>    <span class="o">*</span><span class="p">,</span>
 <a id="__codelineno-0-4" name="__codelineno-0-4" href="#__codelineno-0-4"></a>    <span class="n">lean_root</span><span class="p">:</span> <span class="n"><span title="str">str</span></span> <span class="o">|</span> <span class="n"><span title="pathlib.Path">Path</span></span><span class="p">,</span>
-<a id="__codelineno-0-5" name="__codelineno-0-5" href="#__codelineno-0-5"></a>    <span class="n">checks</span><span class="p">:</span> <span class="n"><span title="typing.Literal">Literal</span></span><span class="p">[</span><span class="s2">"full"</span><span class="p">,</span> <span class="s2">"fast"</span><span class="p">]</span> <span class="o">=</span> <span class="s2">"full"</span><span class="p">,</span>
-<a id="__codelineno-0-6" name="__codelineno-0-6" href="#__codelineno-0-6"></a>    <span class="n">outputs</span><span class="p">:</span> <span class="n"><span title="collections.abc.Iterable">Iterable</span></span><span class="p">[</span><span class="n"><span title="int">int</span></span><span class="p">]</span> <span class="o">|</span> <span class="kc">None</span> <span class="o">=</span> <span class="kc">None</span><span class="p">,</span>
-<a id="__codelineno-0-7" name="__codelineno-0-7" href="#__codelineno-0-7"></a>    <span class="n">require</span><span class="p">:</span> <span class="n"><a class="autorefs autorefs-internal" title="            Guarantee (structax.interop.lean._guarantees.Guarantee)" href="./#structax.interop.lean.Guarantee">Guarantee</a></span>
-<a id="__codelineno-0-8" name="__codelineno-0-8" href="#__codelineno-0-8"></a>    <span class="o">|</span> <span class="n"><span title="typing.Literal">Literal</span></span><span class="p">[</span><span class="s2">"bound"</span><span class="p">,</span> <span class="s2">"exact"</span><span class="p">]</span> <span class="o">=</span> <span class="s2">"bound"</span><span class="p">,</span>
-<a id="__codelineno-0-9" name="__codelineno-0-9" href="#__codelineno-0-9"></a>    <span class="n">evidence</span><span class="p">:</span> <span class="n"><span title="str">str</span></span> <span class="o">|</span> <span class="n"><span title="pathlib.Path">Path</span></span> <span class="o">|</span> <span class="kc">None</span> <span class="o">=</span> <span class="kc">None</span><span class="p">,</span>
-<a id="__codelineno-0-10" name="__codelineno-0-10" href="#__codelineno-0-10"></a>    <span class="n">timeout</span><span class="p">:</span> <span class="n"><span title="float">float</span></span> <span class="o">=</span> <span class="mi">120</span><span class="p">,</span>
-<a id="__codelineno-0-11" name="__codelineno-0-11" href="#__codelineno-0-11"></a><span class="p">)</span> <span class="o">-&gt;</span> <span class="n"><a class="autorefs autorefs-internal" title="            Checked (structax.interop.lean._dispatch.Checked)" href="./#structax.interop.lean.Checked">Checked</a></span>
+<a id="__codelineno-0-5" name="__codelineno-0-5" href="#__codelineno-0-5"></a>    <span class="n">outputs</span><span class="p">:</span> <span class="n"><span title="collections.abc.Iterable">Iterable</span></span><span class="p">[</span><span class="n"><span title="int">int</span></span><span class="p">]</span> <span class="o">|</span> <span class="kc">None</span> <span class="o">=</span> <span class="kc">None</span><span class="p">,</span>
+<a id="__codelineno-0-6" name="__codelineno-0-6" href="#__codelineno-0-6"></a>    <span class="n">require</span><span class="p">:</span> <span class="n"><a class="autorefs autorefs-internal" title="            Guarantee (structax.interop.lean._guarantees.Guarantee)" href="./#structax.interop.lean.Guarantee">Guarantee</a></span>
+<a id="__codelineno-0-7" name="__codelineno-0-7" href="#__codelineno-0-7"></a>    <span class="o">|</span> <span class="n"><span title="typing.Literal">Literal</span></span><span class="p">[</span><span class="s2">"bound"</span><span class="p">,</span> <span class="s2">"exact"</span><span class="p">]</span> <span class="o">=</span> <span class="s2">"bound"</span><span class="p">,</span>
+<a id="__codelineno-0-8" name="__codelineno-0-8" href="#__codelineno-0-8"></a>    <span class="n">evidence</span><span class="p">:</span> <span class="n"><span title="str">str</span></span> <span class="o">|</span> <span class="n"><span title="pathlib.Path">Path</span></span> <span class="o">|</span> <span class="kc">None</span> <span class="o">=</span> <span class="kc">None</span><span class="p">,</span>
+<a id="__codelineno-0-9" name="__codelineno-0-9" href="#__codelineno-0-9"></a>    <span class="n">timeout</span><span class="p">:</span> <span class="n"><span title="float">float</span></span> <span class="o">=</span> <span class="mi">120</span><span class="p">,</span>
+<a id="__codelineno-0-10" name="__codelineno-0-10" href="#__codelineno-0-10"></a><span class="p">)</span> <span class="o">-&gt;</span> <span class="n"><a class="autorefs autorefs-internal" title="            Checked (structax.interop.lean._dispatch.Checked)" href="./#structax.interop.lean.Checked">Checked</a></span>
 </code></pre></div>
 
     <div class="doc doc-contents first">
@@ -8489,7 +8497,6 @@ low-rank update, a low-rank solve with its logdet, a 2 × 2 block solve, and a p
 or definite solve with a two-term Kronecker pencil have exact agreement only. A solve
 with a dense or banded positive definite matrix has an error bound only, up to a fixed
 size. A larger one has no verified evidence and is refused.</p>
-<p>Only <code>checks="full"</code> is supported. Fast checks raise <code>Unsupported</code>.</p>
 <p><code>require="bound"</code> needs a bound for every requested output and raises
 <code>Unsupported</code> before running Lean if any has none. Pass <code>require="exact"</code> to
 accept exact agreement instead. Neither accepts unverified evidence. The
@@ -10391,41 +10398,29 @@ Different fields can denote equal numbers.</p>
 <a id="__codelineno-0-3" name="__codelineno-0-3" href="#__codelineno-0-3"></a>    <span class="o">/</span><span class="p">,</span>
 <a id="__codelineno-0-4" name="__codelineno-0-4" href="#__codelineno-0-4"></a>    <span class="o">*</span><span class="p">,</span>
 <a id="__codelineno-0-5" name="__codelineno-0-5" href="#__codelineno-0-5"></a>    <span class="n">lean_root</span><span class="p">:</span> <span class="n"><span title="str">str</span></span> <span class="o">|</span> <span class="n"><span title="pathlib.Path">Path</span></span><span class="p">,</span>
-<a id="__codelineno-0-6" name="__codelineno-0-6" href="#__codelineno-0-6"></a>    <span class="n">checks</span><span class="p">:</span> <span class="n"><span title="typing.Literal">Literal</span></span><span class="p">[</span><span class="s2">"full"</span><span class="p">,</span> <span class="s2">"fast"</span><span class="p">]</span> <span class="o">=</span> <span class="s2">"full"</span><span class="p">,</span>
-<a id="__codelineno-0-7" name="__codelineno-0-7" href="#__codelineno-0-7"></a>    <span class="n">outputs</span><span class="p">:</span> <span class="n"><span title="collections.abc.Iterable">Iterable</span></span><span class="p">[</span><span class="n"><span title="int">int</span></span><span class="p">]</span> <span class="o">|</span> <span class="kc">None</span> <span class="o">=</span> <span class="kc">None</span><span class="p">,</span>
-<a id="__codelineno-0-8" name="__codelineno-0-8" href="#__codelineno-0-8"></a>    <span class="n">require</span><span class="p">:</span> <span class="n"><a class="autorefs autorefs-internal" title="            Guarantee (structax.interop.lean._guarantees.Guarantee)" href="./#structax.interop.lean.Guarantee">Guarantee</a></span>
-<a id="__codelineno-0-9" name="__codelineno-0-9" href="#__codelineno-0-9"></a>    <span class="o">|</span> <span class="n"><span title="typing.Literal">Literal</span></span><span class="p">[</span><span class="s2">"bound"</span><span class="p">,</span> <span class="s2">"exact"</span><span class="p">]</span> <span class="o">=</span> <span class="s2">"bound"</span><span class="p">,</span>
-<a id="__codelineno-0-10" name="__codelineno-0-10" href="#__codelineno-0-10"></a>    <span class="n">optimize</span><span class="p">:</span> <span class="n"><span title="typing.Literal">Literal</span></span><span class="p">[</span><span class="s2">"forward"</span><span class="p">,</span> <span class="s2">"joint"</span><span class="p">]</span> <span class="o">=</span> <span class="s2">"forward"</span><span class="p">,</span>
-<a id="__codelineno-0-11" name="__codelineno-0-11" href="#__codelineno-0-11"></a>    <span class="n">arguments</span><span class="p">:</span> <span class="n"><span title="collections.abc.Iterable">Iterable</span></span><span class="p">[</span><span class="n"><span title="object">object</span></span><span class="p">]</span> <span class="o">|</span> <span class="kc">None</span> <span class="o">=</span> <span class="kc">None</span><span class="p">,</span>
-<a id="__codelineno-0-12" name="__codelineno-0-12" href="#__codelineno-0-12"></a>    <span class="n">wrt</span><span class="p">:</span> <span class="n"><span title="tuple">tuple</span></span><span class="p">[</span><span class="n"><span title="object">object</span></span><span class="p">,</span> <span class="o">...</span><span class="p">]</span> <span class="o">|</span> <span class="kc">None</span> <span class="o">=</span> <span class="kc">None</span><span class="p">,</span>
-<a id="__codelineno-0-13" name="__codelineno-0-13" href="#__codelineno-0-13"></a>    <span class="n">derived</span><span class="p">:</span> <span class="n"><span title="collections.abc.Iterable">Iterable</span></span><span class="p">[</span><span class="n"><span title="tuple">tuple</span></span><span class="p">[</span><span class="n"><span title="object">object</span></span><span class="p">,</span> <span class="n"><span title="object">object</span></span><span class="p">]]</span> <span class="o">=</span> <span class="p">(),</span>
-<a id="__codelineno-0-14" name="__codelineno-0-14" href="#__codelineno-0-14"></a>    <span class="n">limits</span><span class="p">:</span> <span class="n"><a class="autorefs autorefs-internal" title="            Limits
-
-
-  
-      dataclass
-   (structax.limits.Limits)" href="../planning/#structax.Limits">Limits</a></span> <span class="o">=</span> <span class="n"><a class="autorefs autorefs-internal" title="            Limits
-
-
-  
-      dataclass
-   (structax.limits.Limits)" href="../planning/#structax.Limits">Limits</a></span><span class="p">(),</span>
-<a id="__codelineno-0-15" name="__codelineno-0-15" href="#__codelineno-0-15"></a>    <span class="n">rules</span><span class="p">:</span> <span class="n"><a class="autorefs autorefs-internal" title="            Rules
+<a id="__codelineno-0-6" name="__codelineno-0-6" href="#__codelineno-0-6"></a>    <span class="n">outputs</span><span class="p">:</span> <span class="n"><span title="collections.abc.Iterable">Iterable</span></span><span class="p">[</span><span class="n"><span title="int">int</span></span><span class="p">]</span> <span class="o">|</span> <span class="kc">None</span> <span class="o">=</span> <span class="kc">None</span><span class="p">,</span>
+<a id="__codelineno-0-7" name="__codelineno-0-7" href="#__codelineno-0-7"></a>    <span class="n">require</span><span class="p">:</span> <span class="n"><a class="autorefs autorefs-internal" title="            Guarantee (structax.interop.lean._guarantees.Guarantee)" href="./#structax.interop.lean.Guarantee">Guarantee</a></span>
+<a id="__codelineno-0-8" name="__codelineno-0-8" href="#__codelineno-0-8"></a>    <span class="o">|</span> <span class="n"><span title="typing.Literal">Literal</span></span><span class="p">[</span><span class="s2">"bound"</span><span class="p">,</span> <span class="s2">"exact"</span><span class="p">]</span> <span class="o">=</span> <span class="s2">"bound"</span><span class="p">,</span>
+<a id="__codelineno-0-9" name="__codelineno-0-9" href="#__codelineno-0-9"></a>    <span class="n">arguments</span><span class="p">:</span> <span class="n"><span title="collections.abc.Iterable">Iterable</span></span><span class="p">[</span><span class="n"><span title="object">object</span></span><span class="p">]</span> <span class="o">|</span> <span class="kc">None</span> <span class="o">=</span> <span class="kc">None</span><span class="p">,</span>
+<a id="__codelineno-0-10" name="__codelineno-0-10" href="#__codelineno-0-10"></a>    <span class="n">derived</span><span class="p">:</span> <span class="n"><span title="collections.abc.Iterable">Iterable</span></span><span class="p">[</span><span class="n"><span title="tuple">tuple</span></span><span class="p">[</span><span class="n"><span title="object">object</span></span><span class="p">,</span> <span class="n"><span title="object">object</span></span><span class="p">]]</span> <span class="o">=</span> <span class="p">(),</span>
+<a id="__codelineno-0-11" name="__codelineno-0-11" href="#__codelineno-0-11"></a>    <span class="n">max_attempts</span><span class="p">:</span> <span class="n"><span title="int">int</span></span> <span class="o">=</span> <span class="mi">16</span><span class="p">,</span>
+<a id="__codelineno-0-12" name="__codelineno-0-12" href="#__codelineno-0-12"></a>    <span class="n">timeout</span><span class="p">:</span> <span class="n"><span title="float">float</span></span> <span class="o">=</span> <span class="mi">120</span><span class="p">,</span>
+<a id="__codelineno-0-13" name="__codelineno-0-13" href="#__codelineno-0-13"></a>    <span class="n">attempt_timeout</span><span class="p">:</span> <span class="n"><span title="float">float</span></span> <span class="o">|</span> <span class="kc">None</span> <span class="o">=</span> <span class="kc">None</span><span class="p">,</span>
+<a id="__codelineno-0-14" name="__codelineno-0-14" href="#__codelineno-0-14"></a>    <span class="n">optimize</span><span class="p">:</span> <span class="n"><span title="typing.Literal">Literal</span></span><span class="p">[</span><span class="s2">"forward"</span><span class="p">,</span> <span class="s2">"joint"</span><span class="p">]</span> <span class="o">=</span> <span class="s2">"forward"</span><span class="p">,</span>
+<a id="__codelineno-0-15" name="__codelineno-0-15" href="#__codelineno-0-15"></a>    <span class="n">wrt</span><span class="p">:</span> <span class="n"><span title="tuple">tuple</span></span><span class="p">[</span><span class="n"><span title="object">object</span></span><span class="p">,</span> <span class="o">...</span><span class="p">]</span> <span class="o">|</span> <span class="kc">None</span> <span class="o">=</span> <span class="kc">None</span><span class="p">,</span>
+<a id="__codelineno-0-16" name="__codelineno-0-16" href="#__codelineno-0-16"></a>    <span class="n">rules</span><span class="p">:</span> <span class="n"><a class="autorefs autorefs-internal" title="            Rules
 
 
   
       dataclass
    (structax.rules.Rules)" href="../planning/#structax.rules.Rules">Rules</a></span> <span class="o">|</span> <span class="kc">None</span> <span class="o">=</span> <span class="kc">None</span><span class="p">,</span>
-<a id="__codelineno-0-16" name="__codelineno-0-16" href="#__codelineno-0-16"></a>    <span class="n">library</span><span class="p">:</span> <span class="n"><a class="autorefs autorefs-internal" title="            Library
+<a id="__codelineno-0-17" name="__codelineno-0-17" href="#__codelineno-0-17"></a>    <span class="n">limits</span><span class="p">:</span> <span class="n"><a class="autorefs autorefs-internal" title="            Limits
 
 
   
       dataclass
-   (structax.api.Library)" href="../planning/#structax.rules.Library">Library</a></span> <span class="o">|</span> <span class="kc">None</span> <span class="o">=</span> <span class="kc">None</span><span class="p">,</span>
-<a id="__codelineno-0-17" name="__codelineno-0-17" href="#__codelineno-0-17"></a>    <span class="n">max_attempts</span><span class="p">:</span> <span class="n"><span title="int">int</span></span> <span class="o">=</span> <span class="mi">16</span><span class="p">,</span>
-<a id="__codelineno-0-18" name="__codelineno-0-18" href="#__codelineno-0-18"></a>    <span class="n">timeout</span><span class="p">:</span> <span class="n"><span title="float">float</span></span> <span class="o">=</span> <span class="mi">120</span><span class="p">,</span>
-<a id="__codelineno-0-19" name="__codelineno-0-19" href="#__codelineno-0-19"></a>    <span class="n">attempt_timeout</span><span class="p">:</span> <span class="n"><span title="float">float</span></span> <span class="o">|</span> <span class="kc">None</span> <span class="o">=</span> <span class="kc">None</span><span class="p">,</span>
-<a id="__codelineno-0-20" name="__codelineno-0-20" href="#__codelineno-0-20"></a><span class="p">)</span> <span class="o">-&gt;</span> <span class="n"><a class="autorefs autorefs-internal" title="            VerifiedPlan
+   (structax.limits.Limits)" href="../planning/#structax.Limits">Limits</a></span> <span class="o">|</span> <span class="kc">None</span> <span class="o">=</span> <span class="kc">None</span><span class="p">,</span>
+<a id="__codelineno-0-18" name="__codelineno-0-18" href="#__codelineno-0-18"></a><span class="p">)</span> <span class="o">-&gt;</span> <span class="n"><a class="autorefs autorefs-internal" title="            VerifiedPlan
 
 
   
@@ -10463,7 +10458,6 @@ proofs for a nonempty subset of the zero-based output indices. Other outputs
 keep their ordinary statuses. All kernels must be supported. Each call
 expands alternatives afresh, ranks feasible final programs and passes
 them to Lean in cost order. A missing proof never enables ordinary execution.</p>
-<p>Only <code>checks="full"</code> is supported. Fast checks raise <code>Unsupported</code>.</p>
 <p><code>require="bound"</code> needs a conditional error bound for every requested output.
 <code>require="exact"</code> accepts exact agreement alone. A weaker contract is never
 substituted for the requested one, and <code>guarantees</code> reports the strongest one proved.</p>

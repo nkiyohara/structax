@@ -3661,7 +3661,7 @@ need more resources than the selected one.</p>
 the joint search retains feasible contraction orders within the search budget.
 Larger networks use greedy contraction. Exhausting the budget raises
 <code>SearchBudgetExceeded</code>. If no generated plan can serve the selected reverse
-pass within limits, planning fails. Measured tuning (<code>tune=True</code>) is available
+pass within limits, planning fails. Measured tuning (<code>tune=stx.api.Tuning()</code>) is available
 only for the forward objective.</p>
 <p>Plans with the same effective slots can share a compiled program while
 retaining their own explanations. Saved plans use schema 3. Recreate older
@@ -3670,7 +3670,7 @@ plan files from the original queries. Saved operators still use schema 2.</p>
 <p>Use <code>stx.cost(queries).compute</code> for the shared factorization and all queries.
 The <code>total</code> property adds the checks. Both preserve symbolic sizes.
 The final line of a full explanation compares flops at the given sizes.
-If checks dominate, try <code>checks="fast"</code> to see what skipping residuals saves.</p>
+If checks dominate, try <code>verify_residuals=False</code> to see what skipping residuals saves.</p>
 <p><a href="../../reference/planning/"><code>plan.explain()</code></a> prints the rule tree, then each rule's
 statement and source, then the promises: those the plan verifies as a side effect of
 its own work, and those it relies on unverified. The cost table follows.
@@ -3720,7 +3720,7 @@ paths.</p>
 applies to. <code>[shared by ...]</code> marks a node that several queries use and that runs once.
 The Cholesky factorization reads the lower triangle. For a stored dense matrix,
 the plan also compares conjugate pairs across both triangles. The factor stage
-includes this quadratic work even with <code>checks="fast"</code>. The log determinant
+includes this quadratic work even with <code>verify_residuals=False</code>. The log determinant
 reuses the symmetry check and compares squared Cholesky pivots with the
 original diagonal in linear time.
 <code>brief=True</code> prints the tree alone. For a picture of the same plan, see
@@ -3813,7 +3813,7 @@ outputs: the two triangular solves of <code>inv(K) @ y</code> and the log-diagon
 positive-definiteness verified by the factorization and the residual of the solve.</p>
 <p><code>diagram.to_dot()</code> gives the Graphviz source, and <code>diagram.save("plan.svg")</code> writes a
 file in the format its suffix names. <code>Plan.diagram(derivative="reverse")</code> draws the
-reverse-mode program instead, and <code>checks="full"</code> expands every check into its own
+reverse-mode program instead, and <code>show_checks=True</code> expands every check into its own
 instruction. <a href="../../concepts/how-it-works/#4-program-assembly">How it works</a> shows the
 diagram of a larger plan.</p>
 <h2 id="the-program-as-text">The program as text<a class="headerlink" href="#the-program-as-text" title="Permanent link">&para;</a></h2>
@@ -3842,11 +3842,11 @@ guard the value.</p>
 <a id="__codelineno-14-17" name="__codelineno-14-17" href="#__codelineno-14-17"></a><span class="nb">print</span><span class="p">(</span><span class="n">gaussian_terms</span><span class="o">.</span><span class="n">program</span><span class="p">(</span><span class="n">K</span><span class="p">,</span> <span class="n">jnp</span><span class="o">.</span><span class="n">ones</span><span class="p">(</span><span class="mi">4</span><span class="p">)))</span>
 <a id="__codelineno-14-18" name="__codelineno-14-18" href="#__codelineno-14-18"></a>
 <a id="__codelineno-14-19" name="__codelineno-14-19" href="#__codelineno-14-19"></a><span class="n">plan</span> <span class="o">=</span> <span class="n">gaussian_terms</span><span class="o">.</span><span class="n">plan</span><span class="p">(</span><span class="n">K</span><span class="p">,</span> <span class="n">jnp</span><span class="o">.</span><span class="n">ones</span><span class="p">(</span><span class="mi">4</span><span class="p">))</span>
-<a id="__codelineno-14-20" name="__codelineno-14-20" href="#__codelineno-14-20"></a><span class="n">full</span> <span class="o">=</span> <span class="n">plan</span><span class="o">.</span><span class="n">program</span><span class="p">(</span><span class="n">checks</span><span class="o">=</span><span class="s2">"full"</span><span class="p">,</span> <span class="n">output_names</span><span class="o">=</span><span class="p">[</span><span class="s2">"x"</span><span class="p">,</span> <span class="s2">"logdet"</span><span class="p">])</span>
+<a id="__codelineno-14-20" name="__codelineno-14-20" href="#__codelineno-14-20"></a><span class="n">full</span> <span class="o">=</span> <span class="n">plan</span><span class="o">.</span><span class="n">program</span><span class="p">(</span><span class="n">show_checks</span><span class="o">=</span><span class="kc">True</span><span class="p">,</span> <span class="n">output_names</span><span class="o">=</span><span class="p">[</span><span class="s2">"x"</span><span class="p">,</span> <span class="s2">"logdet"</span><span class="p">])</span>
 <a id="__codelineno-14-21" name="__codelineno-14-21" href="#__codelineno-14-21"></a><span class="nb">print</span><span class="p">(</span><span class="nb">len</span><span class="p">(</span><span class="n">full</span><span class="o">.</span><span class="n">source</span><span class="o">.</span><span class="n">splitlines</span><span class="p">()),</span> <span class="s2">"lines"</span><span class="p">)</span>
 <a id="__codelineno-14-22" name="__codelineno-14-22" href="#__codelineno-14-22"></a><span class="nb">print</span><span class="p">(</span><span class="n">full</span><span class="o">.</span><span class="n">source</span><span class="o">.</span><span class="n">splitlines</span><span class="p">()[</span><span class="o">-</span><span class="mi">2</span><span class="p">]</span><span class="o">.</span><span class="n">strip</span><span class="p">())</span>
 </code></pre></div>
-<div class="language-text highlight"><pre><span></span><code><a id="__codelineno-15-1" name="__codelineno-15-1" href="#__codelineno-15-1"></a>// checks omitted: use checks="full"
+<div class="language-text highlight"><pre><span></span><code><a id="__codelineno-15-1" name="__codelineno-15-1" href="#__codelineno-15-1"></a>// checks omitted: use show_checks=True
 <a id="__codelineno-15-2" name="__codelineno-15-2" href="#__codelineno-15-2"></a>program(K: f64[n, n], y: f64[n]) {  # n=4
 <a id="__codelineno-15-3" name="__codelineno-15-3" href="#__codelineno-15-3"></a>  %0 = cholesky(K)  ! positive_definite, finite, hermitian  # 1/3·n³
 <a id="__codelineno-15-4" name="__codelineno-15-4" href="#__codelineno-15-4"></a>  %1 = solve_triangular(%0, y, lower=True, orientation='plain', unit=False)  ! unresolved  # n²
@@ -3862,8 +3862,8 @@ guard the value.</p>
 <a id="__codelineno-15-14" name="__codelineno-15-14" href="#__codelineno-15-14"></a>191 lines
 <a id="__codelineno-15-15" name="__codelineno-15-15" href="#__codelineno-15-15"></a>return (x=output(%182, status=%180, backward_error=%162, residual_norm=%163, rhs_norm=%164), logdet=output(%192, status=%190))
 </code></pre></div>
-<p>With the default <code>checks="summary"</code> the check instructions are left out, and the first
-line says so. <code>checks="full"</code> includes every check, diagnostic and status; the full
+<p>With the default <code>show_checks=False</code> the check instructions are left out, and the first
+line says so. <code>show_checks=True</code> includes every check, diagnostic and status; the full
 program of this plan has 191 lines and returns each output with its status, and the
 solve with its backward error and the norms it is computed from. The options are those
 of <code>diagram</code> without <code>format</code>: <code>derivative="reverse"</code> or <code>"forward"</code> shows a derivative
@@ -4231,9 +4231,9 @@ Calibration is explicit and does not change a global setting.</p>
 <p>The estimate counts logical reads and writes, so backend fusion and cache hits can make
 the real time lower. To rank with a cost model of your own, see
 <a href="../extending/#a-custom-cost-model">a custom cost model</a>.</p>
-<p><code>stx.plan(query, tune=True)</code> measures the top feasible candidate policies on the input
+<p><code>stx.plan(query, tune=stx.api.Tuning())</code> measures the top feasible candidate policies on the input
 arrays' backend and device, then selects the smallest synchronized median.
-<code>tune_candidates</code> bounds the number of policies tried (default 5), and <code>tune_repeats</code>
+<code>Tuning.candidates</code> bounds the number of policies tried (default 5), and <code>Tuning.repeats</code>
 the repetitions after warmup (default 5). Every candidate must satisfy the limits
 before it executes, and candidates returning a failure status are excluded. Tuning
 reads values and clocks, so use it outside <code>jax.jit</code> and differentiation; the returned

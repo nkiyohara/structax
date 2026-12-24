@@ -3463,7 +3463,7 @@ to delegate child calls. The optional <code>norm_bounds()</code> returns
 <td><span class="arithmatex">\((A \otimes B)^{-1} = A^{-1} \otimes B^{-1}\)</span></td>
 </tr>
 <tr>
-<td><code>derivative</code></td>
+<td><code>pullback</code></td>
 <td>Gives the cotangent of a query</td>
 <td>The adjoint solve for a solve</td>
 </tr>
@@ -3474,8 +3474,8 @@ to delegate child calls. The optional <code>norm_bounds()</code> returns
 </tr>
 </tbody>
 </table>
-<p><code>when=</code> lists the properties the rule assumes. Use <code>theorem=</code> to name the
-Lean theorem for an identity. Existing <code>proof=</code> declarations remain valid. Rules are
+<p><code>when=</code> lists the properties the rule assumes. Use <code>proof=</code> to name the
+Lean theorem for an identity. Rules are
 values: a <code>Rules</code> set is passed to <code>stx.plan</code> or <code>stx.compute</code>, and no rule is
 registered globally. <code>stx.api.default_rules.extend(rule)</code> adds a rule, and
 <code>.without("name")</code> removes one. <code>Rules.of_kind(...)</code>, <code>Rules.equivalences</code> and
@@ -3521,7 +3521,7 @@ registered globally. <code>stx.api.default_rules.extend(rule)</code> adds a rule
 </tr>
 <tr>
 <td><code>producers=</code>, <code>via=</code>, <code>delegate</code></td>
-<td><code>@derivative</code>, <code>@tangent</code></td>
+<td><code>@pullback</code>, <code>@tangent</code></td>
 <td>Reuses what a specific reduction saved</td>
 </tr>
 <tr>
@@ -3554,7 +3554,7 @@ its contract raises <code>RuleError</code>.</p>
 two occurrences of one operand. Use static predicates such as <code>u.square</code> as
 pattern guards. A keyword-only <code>bindings</code> argument receives the named matches.</p>
 <p>A library selects rules, kernels and checkpoint codecs together. Use
-<code>stx.rules.Library.compose(stx.api.default_library, provider)</code> to extend the installed
+<code>stx.rules.Rules.compose(stx.api.default_rules, provider)</code> to extend the installed
 defaults. A provider can contribute only one of these collections. Here the
 operator supplies its own action and the provider supplies its wire identity.</p>
 <div class="language-python highlight"><pre><span></span><code><a id="__codelineno-1-1" name="__codelineno-1-1" href="#__codelineno-1-1"></a><span class="kn">from</span><span class="w"> </span><span class="nn">dataclasses</span><span class="w"> </span><span class="kn">import</span> <span class="n">dataclass</span>
@@ -3585,21 +3585,19 @@ operator supplies its own action and the provider supplies its wire identity.</p
 <a id="__codelineno-1-26" name="__codelineno-1-26" href="#__codelineno-1-26"></a><span class="n">provider</span> <span class="o">=</span> <span class="n">stx</span><span class="o">.</span><span class="n">rules</span><span class="o">.</span><span class="n">Provider</span><span class="p">(</span>
 <a id="__codelineno-1-27" name="__codelineno-1-27" href="#__codelineno-1-27"></a>    <span class="s2">"vendor.stored"</span><span class="p">,</span> <span class="mi">1</span><span class="p">,</span> <span class="n">codecs</span><span class="o">=</span><span class="n">Codecs</span><span class="p">(</span><span class="n">codec</span><span class="p">(</span><span class="n">Stored</span><span class="p">,</span> <span class="nb">id</span><span class="o">=</span><span class="s2">"vendor.Stored"</span><span class="p">,</span> <span class="n">version</span><span class="o">=</span><span class="mi">1</span><span class="p">))</span>
 <a id="__codelineno-1-28" name="__codelineno-1-28" href="#__codelineno-1-28"></a><span class="p">)</span>
-<a id="__codelineno-1-29" name="__codelineno-1-29" href="#__codelineno-1-29"></a><span class="n">library</span> <span class="o">=</span> <span class="n">stx</span><span class="o">.</span><span class="n">rules</span><span class="o">.</span><span class="n">Library</span><span class="o">.</span><span class="n">compose</span><span class="p">(</span><span class="n">stx</span><span class="o">.</span><span class="n">api</span><span class="o">.</span><span class="n">default_library</span><span class="p">,</span> <span class="n">provider</span><span class="p">)</span>
+<a id="__codelineno-1-29" name="__codelineno-1-29" href="#__codelineno-1-29"></a><span class="n">library</span> <span class="o">=</span> <span class="n">stx</span><span class="o">.</span><span class="n">rules</span><span class="o">.</span><span class="n">Rules</span><span class="o">.</span><span class="n">compose</span><span class="p">(</span><span class="n">stx</span><span class="o">.</span><span class="n">api</span><span class="o">.</span><span class="n">default_rules</span><span class="p">,</span> <span class="n">provider</span><span class="p">)</span>
 <a id="__codelineno-1-30" name="__codelineno-1-30" href="#__codelineno-1-30"></a><span class="k">with</span> <span class="n">stx</span><span class="o">.</span><span class="n">use_backend</span><span class="p">(</span><span class="s2">"numpy"</span><span class="p">),</span> <span class="n">TemporaryDirectory</span><span class="p">()</span> <span class="k">as</span> <span class="n">directory</span><span class="p">:</span>
 <a id="__codelineno-1-31" name="__codelineno-1-31" href="#__codelineno-1-31"></a>    <span class="n">path</span> <span class="o">=</span> <span class="n">Path</span><span class="p">(</span><span class="n">directory</span><span class="p">)</span> <span class="o">/</span> <span class="s2">"plan.json"</span>
 <a id="__codelineno-1-32" name="__codelineno-1-32" href="#__codelineno-1-32"></a>    <span class="n">query</span> <span class="o">=</span> <span class="n">Stored</span><span class="p">(</span><span class="n">np</span><span class="o">.</span><span class="n">arange</span><span class="p">(</span><span class="mf">6.0</span><span class="p">)</span><span class="o">.</span><span class="n">reshape</span><span class="p">(</span><span class="mi">2</span><span class="p">,</span> <span class="mi">3</span><span class="p">))</span> <span class="o">@</span> <span class="n">np</span><span class="o">.</span><span class="n">ones</span><span class="p">(</span><span class="mi">3</span><span class="p">)</span>
-<a id="__codelineno-1-33" name="__codelineno-1-33" href="#__codelineno-1-33"></a>    <span class="n">plan</span> <span class="o">=</span> <span class="n">stx</span><span class="o">.</span><span class="n">plan</span><span class="p">(</span><span class="n">query</span><span class="p">,</span> <span class="n">library</span><span class="o">=</span><span class="n">library</span><span class="p">,</span> <span class="n">limits</span><span class="o">=</span><span class="n">stx</span><span class="o">.</span><span class="n">Limits</span><span class="p">(</span><span class="n">max_dense_entries</span><span class="o">=</span><span class="mi">0</span><span class="p">))</span>
+<a id="__codelineno-1-33" name="__codelineno-1-33" href="#__codelineno-1-33"></a>    <span class="n">plan</span> <span class="o">=</span> <span class="n">stx</span><span class="o">.</span><span class="n">plan</span><span class="p">(</span><span class="n">query</span><span class="p">,</span> <span class="n">rules</span><span class="o">=</span><span class="n">library</span><span class="p">,</span> <span class="n">limits</span><span class="o">=</span><span class="n">stx</span><span class="o">.</span><span class="n">Limits</span><span class="p">(</span><span class="n">max_dense_entries</span><span class="o">=</span><span class="mi">0</span><span class="p">))</span>
 <a id="__codelineno-1-34" name="__codelineno-1-34" href="#__codelineno-1-34"></a>    <span class="n">save_plan</span><span class="p">(</span><span class="n">plan</span><span class="p">,</span> <span class="n">path</span><span class="p">)</span>
-<a id="__codelineno-1-35" name="__codelineno-1-35" href="#__codelineno-1-35"></a>    <span class="n">restored</span> <span class="o">=</span> <span class="n">load_plan</span><span class="p">(</span><span class="n">path</span><span class="p">,</span> <span class="n">library</span><span class="o">=</span><span class="n">library</span><span class="p">)</span>
+<a id="__codelineno-1-35" name="__codelineno-1-35" href="#__codelineno-1-35"></a>    <span class="n">restored</span> <span class="o">=</span> <span class="n">load_plan</span><span class="p">(</span><span class="n">path</span><span class="p">,</span> <span class="n">rules</span><span class="o">=</span><span class="n">library</span><span class="p">)</span>
 <a id="__codelineno-1-36" name="__codelineno-1-36" href="#__codelineno-1-36"></a>    <span class="n">np</span><span class="o">.</span><span class="n">testing</span><span class="o">.</span><span class="n">assert_allclose</span><span class="p">(</span><span class="n">restored</span><span class="p">(</span><span class="n">query</span><span class="p">),</span> <span class="p">[</span><span class="mf">3.0</span><span class="p">,</span> <span class="mf">12.0</span><span class="p">])</span>
 </code></pre></div>
 <p>Recreate the same provider contracts before loading in a fresh process.
-Checkpoint files cannot import provider packages. Pass the same <code>library=</code>
+Checkpoint files cannot import provider packages. Pass the same <code>rules=</code>
 for saving and loading operators, and when calling <code>cost</code>, <code>explain</code>, <code>factor</code>
-or <code>to_dense</code>. The existing <code>rules=</code> and <code>codecs=</code> arguments
-still work. With an explicit library, the rules must be its rule object and the
-codecs must match its complete collection.</p>
+or <code>to_dense</code>. A saved plan uses its own <code>plan.rules</code>.</p>
 <p>A kernel's <code>config</code> holds immutable instance settings. Keep input arrays in
 the query tree. Version changes to external helpers, or choose <code>portable=False</code>
 to restrict reuse to the live binding. When targeting nested transformations,
@@ -3816,7 +3814,7 @@ needs. To reuse a value the forward computation already has:</p>
 <li>A derivative or tangent body with a keyword parameter <code>held</code> receives an immutable
   mapping of those values, such as <code>held["nodes"]</code>; it is empty when the reduction kept
   nothing.</li>
-<li><code>producers=(reduction,)</code> on the <code>@derivative</code> or <code>@tangent</code> limits it to calls
+<li><code>producers=(reduction,)</code> on the <code>@pullback</code> or <code>@tangent</code> limits it to calls
   answered by that reduction, so <code>held</code> has what it expects. The polar derivative, for
   instance, uses the singular vectors saved by the polar action.</li>
 <li>With <code>via=child_query</code>, the body can call <code>delegate(value, cotangent)</code> (or
@@ -3883,7 +3881,7 @@ rule, the <a href="../../reference/planning/#rules">planning reference</a> docum
 <a href="https://github.com/nkiyohara/structax/blob/main/CONTRIBUTING.md">contributing</a> explains
 how to propose a rule for the library.</p>
 <h2 id="migrating-extensions-to-v04">Migrating extensions to v0.4<a class="headerlink" href="#migrating-extensions-to-v04" title="Permanent link">&para;</a></h2>
-<p>In v0.6, import <code>Library</code> and <code>Provider</code> from <code>structax.rules</code>. The installed
+<p>In v0.6, import <code>Rules</code> and <code>Provider</code> from <code>structax.rules</code>. The installed
 defaults live in <code>structax.api</code>. See the <a href="../migration/">migration table</a>.</p>
 <table>
 <thead>
@@ -3895,15 +3893,15 @@ defaults live in <code>structax.api</code>. See the <a href="../migration/">migr
 <tbody>
 <tr>
 <td><code>stx.serialization.default_codecs</code></td>
-<td>Use <code>stx.api.default_codecs</code> or <code>library.codecs</code>.</td>
+<td>Use <code>stx.api.default_rules.codecs</code> or the codecs on a composed <code>Rules</code> selection.</td>
 </tr>
 <tr>
 <td><code>structax.rules.core_rules</code></td>
-<td>Use <code>stx.api.default_rules</code> for the installed selection. For isolated extensions compose the required providers with <code>stx.rules.Library.compose</code> and use the resulting <code>.rules</code>.</td>
+<td>Use <code>stx.api.default_rules</code> for the installed selection. For isolated extensions compose the required providers with <code>stx.rules.Rules.compose</code> and use the result directly.</td>
 </tr>
 <tr>
 <td><code>EGraph()</code> or <code>OperatorEGraph()</code></td>
-<td>Pass <code>rules=library.rules</code> explicitly so the graph sees the same providers as planning.</td>
+<td>Pass <code>rules=selection</code> explicitly so the graph sees the same providers as planning.</td>
 </tr>
 <tr>
 <td><code>@factorization(..., verifies=...)</code></td>

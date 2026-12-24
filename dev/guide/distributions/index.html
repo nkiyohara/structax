@@ -3774,10 +3774,9 @@ threshold gives <code>VIOLATED</code>.</p>
 samples from it and conditions it, and the <a href="../../reference/distributions/">API reference</a>
 lists every method.</p>
 <h2 id="configuration-and-event-layout">Configuration and event layout<a class="headerlink" href="#configuration-and-event-layout" title="Permanent link">&para;</a></h2>
-<p>Both Gaussian constructors and both Student-t constructors accept <code>limits</code>, <code>errors</code>,
-<code>verify_residuals</code>, <code>working_dtype</code>, <code>method</code>, <code>event_axis</code> and <code>rules</code>.
-<code>working_dtype="float64"</code> sets the core working-precision policy through <code>Limits</code>; it
-does not modify the supplied arrays. <code>verify_residuals=False</code> disables optional solve
+<p>Gaussian and Student-t factories accept <code>rules</code>, <code>limits</code>, <code>verify_residuals</code> and
+<code>errors</code>. Use <code>limits=stx.Limits(working_dtype="float64")</code> to set the working
+precision without modifying the supplied arrays. <code>verify_residuals=False</code> disables optional solve
 residual checks, while numerical failures and violated promises still produce a
 non-<code>OK</code> status and NaN. <code>errors="raise"</code> on a constructor makes every method raise on
 a failed answer.</p>

@@ -5413,7 +5413,7 @@ no new axioms. See
 <td>Infers a property</td>
 </tr>
 <tr>
-<td><code>derivative</code></td>
+<td><code>pullback</code></td>
 <td>123</td>
 <td>Gives the cotangent of a query</td>
 </tr>
@@ -5748,115 +5748,115 @@ no new axioms. See
 <tbody>
 <tr>
 <td><code>apply_pullback</code></td>
-<td>derivative</td>
+<td>pullback</td>
 <td>For y = A b: b̄ = Aᴴ ȳ, and the operator's cotangent is the gradient of Re⟨ȳ, A b⟩.</td>
 <td><code>Structax.Derivatives.apply_pullback</code></td>
 </tr>
 <tr>
 <td><code>dense_entries_pullback</code></td>
-<td>derivative</td>
+<td>pullback</td>
 <td>Pair the incoming matrix cotangent with dA in the Frobenius inner product.</td>
 <td><code>Structax.Derivatives.dense_entries</code></td>
 </tr>
 <tr>
 <td><code>diagonal_pullback</code></td>
-<td>derivative</td>
+<td>pullback</td>
 <td>Pair each cotangent with its entry of dA at the query's offset.</td>
 <td><code>Structax.Derivatives.selected_entries</code></td>
 </tr>
 <tr>
 <td><code>eigvals_pullback</code></td>
-<td>derivative</td>
+<td>pullback</td>
 <td>dλᵢ = (X⁻¹ dA X)ᵢᵢ for A = X Λ X⁻¹, so the scalar is Re tr(X diag(conj(λ̄)) X⁻¹ A) with X held fixed.</td>
 <td><code>Structax.Derivatives.eigvals</code></td>
 </tr>
 <tr>
 <td><code>least_squares_pullback</code></td>
-<td>derivative</td>
+<td>pullback</td>
 <td>For the minimum-norm solution x = A⁺ b: b̄ = A⁺ᴴ x̄, and the operator's cotangent is the gradient of the three-term formula of Golub and Pereyra, written as products and least-squares queries with A held fixed.</td>
 <td><code>Structax.Derivatives.lstsq</code></td>
 </tr>
 <tr>
 <td><code>log_pdet_pullback</code></td>
-<td>derivative</td>
+<td>pullback</td>
 <td>d log pdet(B Bᴴ) = 2 Re tr(B⁺ dB) at constant rank, with the factors of B held.</td>
 <td><code>Structax.PseudoDet.log_pdet_differential</code></td>
 </tr>
 <tr>
 <td><code>logabsdet_pullback</code></td>
-<td>derivative</td>
+<td>pullback</td>
 <td>d log |det K| = Re tr(K⁻¹ dK) for nonsingular real or complex K.</td>
 <td><code>Structax.Derivatives.slogdet</code></td>
 </tr>
 <tr>
 <td><code>logdet_pullback</code></td>
-<td>derivative</td>
+<td>pullback</td>
 <td>d log det K = tr(K⁻¹ dK), so the scalar is ℓ̄ · Re tr(K₀⁻¹ K) with K₀ the operator at the current values, its factors held fixed.</td>
 <td><code>Structax.Derivatives.logdet</code></td>
 </tr>
 <tr>
 <td><code>nested_trace_pullback</code></td>
-<td>derivative</td>
+<td>pullback</td>
 <td>Contract the composed entrywise variation of a trace containing an inverse or function.</td>
 <td><code>Structax.Derivatives.trace_from_actions</code></td>
 </tr>
 <tr>
 <td><code>null_space_pullback</code></td>
-<td>derivative</td>
+<td>pullback</td>
 <td>For Q = I − A⁺ A at constant rank, pair with dQ = −A⁺ dA Q − Q dAᴴ A⁺ᴴ.</td>
 <td><code>Structax.Derivatives.null_projector</code></td>
 </tr>
 <tr>
 <td><code>pseudoinverse_pullback</code></td>
-<td>derivative</td>
+<td>pullback</td>
 <td>Transpose the least-squares variation of A⁺ b at constant rank or a resolved cutoff.</td>
 <td><code>Structax.Derivatives.lstsq</code></td>
 </tr>
 <tr>
 <td><code>quadratic_form_pullback</code></td>
-<td>derivative</td>
+<td>pullback</td>
 <td>For q = bᴴ A b, with x = A b and z = Aᴴ b: b̄ = conj(q̄) x + q̄ z, and the scalar is Re(conj(q̄) bᴴ A b).</td>
 <td><code>Structax.Derivatives.quad_pullback</code></td>
 </tr>
 <tr>
 <td><code>sample_pullback</code></td>
-<td>derivative</td>
+<td>pullback</td>
 <td>For x = S z, the scalar is Re⟨x̄, S z⟩ with z fixed by the key and S the factor with A = S Sᴴ that the plan chose, recomputed from A: the reparameterization gradient.</td>
 <td><code>Structax.Derivatives.sample</code></td>
 </tr>
 <tr>
 <td><code>sketch_diagonal_pullback</code></td>
-<td>derivative</td>
+<td>pullback</td>
 <td>Pair the cotangent with diag dA estimated on the held leave-one-out sketches.</td>
 <td><code>Structax.Derivatives.held_probe_contraction</code></td>
 </tr>
 <tr>
 <td><code>sketch_trace_pullback</code></td>
-<td>derivative</td>
+<td>pullback</td>
 <td>Pair the cotangent with tr dA estimated on the held sketch and probes.</td>
 <td><code>Structax.Derivatives.held_probe_contraction</code></td>
 </tr>
 <tr>
 <td><code>slogdet_pullback</code></td>
-<td>derivative</td>
+<td>pullback</td>
 <td>d log |det K| = Re tr(K⁻¹ dK), and the phase turns by Im tr(K⁻¹ dK).</td>
 <td><code>Structax.Derivatives.slogdet</code></td>
 </tr>
 <tr>
 <td><code>slq_quadrature_pullback</code></td>
-<td>derivative</td>
+<td>pullback</td>
 <td>The variation of finite log quadrature pairs the fixed probe factors with dK.</td>
 <td><code>Structax.Derivatives.log_gauss_quadrature</code></td>
 </tr>
 <tr>
 <td><code>svdvals_pullback</code></td>
-<td>derivative</td>
+<td>pullback</td>
 <td>dσᵢ = Re(uᵢᴴ dA vᵢ), so the scalar is Re tr(V diag(σ̄) Uᴴ A) with U and V held fixed.</td>
 <td><code>Structax.Derivatives.svals</code></td>
 </tr>
 <tr>
 <td><code>trace_pullback</code></td>
-<td>derivative</td>
+<td>pullback</td>
 <td>For t = tr A, the scalar is Re(t̄ tr A).</td>
 <td><code>Structax.Derivatives.trace_curve</code></td>
 </tr>
@@ -6551,13 +6551,13 @@ no new axioms. See
 <tbody>
 <tr>
 <td><code>norm_pullback</code></td>
-<td>derivative</td>
+<td>pullback</td>
 <td>d‖A‖F = Re tr((A/‖A‖F)ᴴ dA), with no differentiation of a factorization.</td>
 <td><code>Structax.SelectionLowRank.frobenius_differential</code></td>
 </tr>
 <tr>
 <td><code>spectral_norm_pullback</code></td>
-<td>derivative</td>
+<td>pullback</td>
 <td>Use the analytic derivative of the leading, separated singular value.</td>
 <td><code>Structax.Derivatives.svals</code></td>
 </tr>
@@ -6588,7 +6588,7 @@ no new axioms. See
 <tbody>
 <tr>
 <td><code>entries_pullback</code></td>
-<td>derivative</td>
+<td>pullback</td>
 <td>Repeated coordinates add cotangents; inverse variations reuse saved forms.</td>
 <td><code>Structax.Protocols.entries_pairing</code></td>
 </tr>
@@ -6971,36 +6971,6 @@ no new axioms. See
 </thead>
 <tbody>
 <tr>
-<td><code>banded_inverse_diagonal_pullback</code></td>
-<td>derivative</td>
-<td>−tr(A⁻¹ D A⁻¹ dA) reads A⁻¹ D A⁻¹ on the band of A alone, in O(n w²).</td>
-<td><code>Structax.BandedTensorTrain.selected_pairing</code></td>
-</tr>
-<tr>
-<td><code>banded_inverse_trace_pullback</code></td>
-<td>derivative</td>
-<td>−tr(A⁻² dA) reads A⁻² on the band of A alone, in O(n w²).</td>
-<td><code>Structax.BandedTensorTrain.selected_pairing</code></td>
-</tr>
-<tr>
-<td><code>banded_logdet_pullback</code></td>
-<td>derivative</td>
-<td>Jacobi's trace pairs band directions with selected inverse entries in O(n b²).</td>
-<td><code>Structax.BandedSpectral.selected_logdet_variation</code></td>
-</tr>
-<tr>
-<td><code>banded_solve_pullback</code></td>
-<td>derivative</td>
-<td>The cotangent of a band solve.</td>
-<td><code>Structax.Derivatives.apply_pullback</code></td>
-</tr>
-<tr>
-<td><code>compact_eigvals_pullback</code></td>
-<td>derivative</td>
-<td>Recompute fixed directions and differentiate the spectral equation.</td>
-<td><code>Structax.BandedSpectral.spectral_variation</code></td>
-</tr>
-<tr>
 <td><code>diagonalize_hermitian_banded</code></td>
 <td>factorization</td>
 <td>Expose the unitary eigenbasis for eigenpairs and spectral equation derivatives.</td>
@@ -7011,6 +6981,36 @@ no new axioms. See
 <td>factorization</td>
 <td>Retain the secular eigenbasis for equation-based spectral derivatives.</td>
 <td><code>Structax.BandedSpectral.secular_eigenbasis</code></td>
+</tr>
+<tr>
+<td><code>banded_inverse_diagonal_pullback</code></td>
+<td>pullback</td>
+<td>−tr(A⁻¹ D A⁻¹ dA) reads A⁻¹ D A⁻¹ on the band of A alone, in O(n w²).</td>
+<td><code>Structax.BandedTensorTrain.selected_pairing</code></td>
+</tr>
+<tr>
+<td><code>banded_inverse_trace_pullback</code></td>
+<td>pullback</td>
+<td>−tr(A⁻² dA) reads A⁻² on the band of A alone, in O(n w²).</td>
+<td><code>Structax.BandedTensorTrain.selected_pairing</code></td>
+</tr>
+<tr>
+<td><code>banded_logdet_pullback</code></td>
+<td>pullback</td>
+<td>Jacobi's trace pairs band directions with selected inverse entries in O(n b²).</td>
+<td><code>Structax.BandedSpectral.selected_logdet_variation</code></td>
+</tr>
+<tr>
+<td><code>banded_solve_pullback</code></td>
+<td>pullback</td>
+<td>The cotangent of a band solve.</td>
+<td><code>Structax.Derivatives.apply_pullback</code></td>
+</tr>
+<tr>
+<td><code>compact_eigvals_pullback</code></td>
+<td>pullback</td>
+<td>Recompute fixed directions and differentiate the spectral equation.</td>
+<td><code>Structax.BandedSpectral.spectral_variation</code></td>
 </tr>
 <tr>
 <td><code>eigvals_hermitian_banded</code></td>
@@ -7222,30 +7222,6 @@ no new axioms. See
 </thead>
 <tbody>
 <tr>
-<td><code>inverse_blocks_pullback</code></td>
-<td>derivative</td>
-<td>Transpose the selected inverse variation.</td>
-<td><code>Structax.BandedSpectral.selected_variation</code></td>
-</tr>
-<tr>
-<td><code>logabsdet_block_banded_pullback</code></td>
-<td>derivative</td>
-<td>Contract the determinant variation on the stored band support.</td>
-<td><code>Structax.BlockBandedDeriv.band_slogdet</code></td>
-</tr>
-<tr>
-<td><code>logdet_block_banded_pullback</code></td>
-<td>derivative</td>
-<td>Contract the determinant variation on the stored band support.</td>
-<td><code>Structax.BlockBandedDeriv.band_logdet</code></td>
-</tr>
-<tr>
-<td><code>slogdet_block_banded_pullback</code></td>
-<td>derivative</td>
-<td>Contract the determinant variation on the stored band support.</td>
-<td><code>Structax.BlockBandedDeriv.band_slogdet</code></td>
-</tr>
-<tr>
 <td><code>banded_qr</code></td>
 <td>factorization</td>
 <td>Eliminate subdiagonals with local rotations, keeping upper-band fill only.</td>
@@ -7310,6 +7286,30 @@ no new axioms. See
 <td>factorization</td>
 <td>Use square banded QR as a product of an orthogonal and a triangular factor.</td>
 <td><code>Structax.BlockBanded.banded_qr</code></td>
+</tr>
+<tr>
+<td><code>inverse_blocks_pullback</code></td>
+<td>pullback</td>
+<td>Transpose the selected inverse variation.</td>
+<td><code>Structax.BandedSpectral.selected_variation</code></td>
+</tr>
+<tr>
+<td><code>logabsdet_block_banded_pullback</code></td>
+<td>pullback</td>
+<td>Contract the determinant variation on the stored band support.</td>
+<td><code>Structax.BlockBandedDeriv.band_slogdet</code></td>
+</tr>
+<tr>
+<td><code>logdet_block_banded_pullback</code></td>
+<td>pullback</td>
+<td>Contract the determinant variation on the stored band support.</td>
+<td><code>Structax.BlockBandedDeriv.band_logdet</code></td>
+</tr>
+<tr>
+<td><code>slogdet_block_banded_pullback</code></td>
+<td>pullback</td>
+<td>Contract the determinant variation on the stored band support.</td>
+<td><code>Structax.BlockBandedDeriv.band_slogdet</code></td>
 </tr>
 <tr>
 <td><code>apply_structured_block_bidiagonal</code></td>
@@ -7567,7 +7567,7 @@ no new axioms. See
 <tbody>
 <tr>
 <td><code>refinement_pullback</code></td>
-<td>derivative</td>
+<td>pullback</td>
 <td>Solve the adjoint equation and check convergence for each cotangent column.</td>
 <td><code>Structax.Derivatives.apply_pullback</code></td>
 </tr>
@@ -8044,18 +8044,6 @@ no new axioms. See
 </thead>
 <tbody>
 <tr>
-<td><code>qr_sqrt_factor_pullback</code></td>
-<td>derivative</td>
-<td>Differentiate S Sᴴ = A in its triangular gauge, using the original covariance.</td>
-<td><code>Structax.SelectionLowRank.root_differential</code></td>
-</tr>
-<tr>
-<td><code>sqrt_factor_pullback</code></td>
-<td>derivative</td>
-<td>Differentiate the explicitly chosen covariance factor, keeping its gauge.</td>
-<td><code>Structax.SelectionLowRank.root_differential</code></td>
-</tr>
-<tr>
 <td><code>contract_psd_diagonal</code></td>
 <td>factorization</td>
 <td>B diag(w) Bᴴ = (B diag(√w)) (B diag(√w))ᴴ for w ≥ 0, including zeros.</td>
@@ -8084,6 +8072,18 @@ no new axioms. See
 <td>factorization</td>
 <td>Thin QR of the two factors and SVD of their small core give U Σ Vᴴ.</td>
 <td><code>Structax.SelectionLowRank.thin_svd</code></td>
+</tr>
+<tr>
+<td><code>qr_sqrt_factor_pullback</code></td>
+<td>pullback</td>
+<td>Differentiate S Sᴴ = A in its triangular gauge, using the original covariance.</td>
+<td><code>Structax.SelectionLowRank.root_differential</code></td>
+</tr>
+<tr>
+<td><code>sqrt_factor_pullback</code></td>
+<td>pullback</td>
+<td>Differentiate the explicitly chosen covariance factor, keeping its gauge.</td>
+<td><code>Structax.SelectionLowRank.root_differential</code></td>
 </tr>
 <tr>
 <td><code>diagonal_shifted_thin_inverse</code></td>
@@ -8172,13 +8172,13 @@ no new axioms. See
 <tbody>
 <tr>
 <td><code>lowrank_complement_diagonal_pullback</code></td>
-<td>derivative</td>
+<td>pullback</td>
 <td>Send the negated diagonal cotangent to the inverse.</td>
 <td><code>Structax.AlgebraExtra.lowrank_complement_diagonal_differential</code></td>
 </tr>
 <tr>
 <td><code>lowrank_complement_pullback</code></td>
-<td>derivative</td>
+<td>pullback</td>
 <td>Pair dA with the two inverse actions, using the complement for the RHS.</td>
 <td><code>Structax.AlgebraExtra.lowrank_complement_apply_differential</code></td>
 </tr>
@@ -8421,36 +8421,6 @@ no new axioms. See
 </thead>
 <tbody>
 <tr>
-<td><code>logabsdet_semiseparable_triangular_pullback</code></td>
-<td>derivative</td>
-<td>Contract the determinant variation on the stored diagonal.</td>
-<td><code>Structax.BlockBandedDeriv.triangular_slogdet</code></td>
-</tr>
-<tr>
-<td><code>logdet_semiseparable_pullback</code></td>
-<td>derivative</td>
-<td>Pair generator variations with two linear-time Schur/adjoint sweeps.</td>
-<td><code>Structax.SemiseparableMIMO.logdet_derivative</code></td>
-</tr>
-<tr>
-<td><code>logdet_semiseparable_triangular_pullback</code></td>
-<td>derivative</td>
-<td>Contract the determinant variation on the stored diagonal.</td>
-<td><code>Structax.BlockBandedDeriv.triangular_logdet</code></td>
-</tr>
-<tr>
-<td><code>recurrence_response_pullback</code></td>
-<td>derivative</td>
-<td>Reverse the boundary recurrence and contract the operator variation.</td>
-<td><code>Structax.PhiDeriv.boundary_derivative</code></td>
-</tr>
-<tr>
-<td><code>slogdet_semiseparable_triangular_pullback</code></td>
-<td>derivative</td>
-<td>Contract the determinant variation on the stored diagonal.</td>
-<td><code>Structax.BlockBandedDeriv.triangular_slogdet</code></td>
-</tr>
-<tr>
 <td><code>mirrored_semiseparable_is_hermitian</code></td>
 <td>fact</td>
 <td>A real diagonal and adjoint strict triangles give a Hermitian matrix.</td>
@@ -8491,6 +8461,36 @@ no new axioms. See
 <td>factorization</td>
 <td>A diagonal shift changes only the diagonal of a semiseparable matrix.</td>
 <td><code>Structax.Semiseparable.absorb_diagonal</code></td>
+</tr>
+<tr>
+<td><code>logabsdet_semiseparable_triangular_pullback</code></td>
+<td>pullback</td>
+<td>Contract the determinant variation on the stored diagonal.</td>
+<td><code>Structax.BlockBandedDeriv.triangular_slogdet</code></td>
+</tr>
+<tr>
+<td><code>logdet_semiseparable_pullback</code></td>
+<td>pullback</td>
+<td>Pair generator variations with two linear-time Schur/adjoint sweeps.</td>
+<td><code>Structax.SemiseparableMIMO.logdet_derivative</code></td>
+</tr>
+<tr>
+<td><code>logdet_semiseparable_triangular_pullback</code></td>
+<td>pullback</td>
+<td>Contract the determinant variation on the stored diagonal.</td>
+<td><code>Structax.BlockBandedDeriv.triangular_logdet</code></td>
+</tr>
+<tr>
+<td><code>recurrence_response_pullback</code></td>
+<td>pullback</td>
+<td>Reverse the boundary recurrence and contract the operator variation.</td>
+<td><code>Structax.PhiDeriv.boundary_derivative</code></td>
+</tr>
+<tr>
+<td><code>slogdet_semiseparable_triangular_pullback</code></td>
+<td>pullback</td>
+<td>Contract the determinant variation on the stored diagonal.</td>
+<td><code>Structax.BlockBandedDeriv.triangular_slogdet</code></td>
 </tr>
 <tr>
 <td><code>apply_block_semiseparable</code></td>
@@ -8711,19 +8711,19 @@ no new axioms. See
 <tbody>
 <tr>
 <td><code>sparse_logabsdet_pullback</code></td>
-<td>derivative</td>
+<td>pullback</td>
 <td>Contract inverse entries on the transposed sparse support with its variation.</td>
 <td><code>Structax.Derivatives.slogdet</code></td>
 </tr>
 <tr>
 <td><code>sparse_logdet_pullback</code></td>
-<td>derivative</td>
+<td>pullback</td>
 <td>Contract inverse entries on the transposed sparse support with its variation.</td>
 <td><code>Structax.Derivatives.logdet</code></td>
 </tr>
 <tr>
 <td><code>sparse_slogdet_pullback</code></td>
-<td>derivative</td>
+<td>pullback</td>
 <td>Contract inverse entries on the transposed sparse support with its variation.</td>
 <td><code>Structax.Derivatives.slogdet</code></td>
 </tr>
@@ -8778,12 +8778,6 @@ no new axioms. See
 </thead>
 <tbody>
 <tr>
-<td><code>sparse_pinv_pullback</code></td>
-<td>derivative</td>
-<td>Use the optimality derivative of the checked full-rank least-squares solve.</td>
-<td><code>Structax.SparseQR.optimality_variation</code></td>
-</tr>
-<tr>
 <td><code>sparse_cholesky</code></td>
 <td>factorization</td>
 <td>Eliminate the permuted Hermitian matrix by sparse Cholesky.</td>
@@ -8812,6 +8806,12 @@ no new axioms. See
 <td>factorization</td>
 <td>Factor a tall pattern or the adjoint of a wide one by sparse unitary rotations.</td>
 <td><code>Structax.SparseQR.factorization</code></td>
+</tr>
+<tr>
+<td><code>sparse_pinv_pullback</code></td>
+<td>pullback</td>
+<td>Use the optimality derivative of the checked full-rank least-squares solve.</td>
+<td><code>Structax.SparseQR.optimality_variation</code></td>
 </tr>
 <tr>
 <td><code>inertia_from_congruence</code></td>
@@ -8875,22 +8875,22 @@ no new axioms. See
 </thead>
 <tbody>
 <tr>
+<td><code>sparse_factors_with_selected_inverse</code></td>
+<td>factorization</td>
+<td>Attach selected inverse entries to a sparse direct factor for shared use.</td>
+<td><code>Structax.Sparse.selected_inverse_lu</code></td>
+</tr>
+<tr>
 <td><code>selected_inverse_pullback</code></td>
-<td>derivative</td>
+<td>pullback</td>
 <td>Pair the cotangent with the selected entries of −A⁻¹ dA A⁻¹.</td>
 <td><code>Structax.Sparse.selected_inverse_derivative</code></td>
 </tr>
 <tr>
 <td><code>sparse_inverse_block_pullback</code></td>
-<td>derivative</td>
+<td>pullback</td>
 <td>Pair the block cotangent with the variation of the sandwich.</td>
 <td><code>Structax.Sparse.inverse_contraction_derivative</code></td>
-</tr>
-<tr>
-<td><code>sparse_factors_with_selected_inverse</code></td>
-<td>factorization</td>
-<td>Attach selected inverse entries to a sparse direct factor for shared use.</td>
-<td><code>Structax.Sparse.selected_inverse_lu</code></td>
 </tr>
 <tr>
 <td><code>diagonal_sparse_inverse_sandwich</code></td>
@@ -9095,28 +9095,28 @@ no new axioms. See
 </thead>
 <tbody>
 <tr>
+<td><code>stored_tensor_slice</code></td>
+<td>factorization</td>
+<td>Read the matrix at one fixed coordinate for a factorization of that slice.</td>
+<td><code>Structax.AxisPerm.select_entries</code></td>
+</tr>
+<tr>
 <td><code>hadamard_train_trace_pullback</code></td>
-<td>derivative</td>
+<td>pullback</td>
 <td>Differentiate the contraction over the cores, without opening either train.</td>
 <td><code>Structax.Derivatives.trace_curve</code></td>
 </tr>
 <tr>
 <td><code>norm_star_pullback</code></td>
-<td>derivative</td>
+<td>pullback</td>
 <td>Differentiate the rank-space norm on its positive, resolved stratum.</td>
 <td><code>Structax.SelectionLowRank.frobenius_differential</code></td>
 </tr>
 <tr>
 <td><code>rowwise_gram_diagonal_pullback</code></td>
-<td>derivative</td>
+<td>pullback</td>
 <td>Pair the cotangent with the weighted mode contraction before differentiating.</td>
 <td><code>Structax.Protocols.entries_pairing</code></td>
-</tr>
-<tr>
-<td><code>stored_tensor_slice</code></td>
-<td>factorization</td>
-<td>Read the matrix at one fixed coordinate for a factorization of that slice.</td>
-<td><code>Structax.AxisPerm.select_entries</code></td>
 </tr>
 <tr>
 <td><code>apply_structured_wires</code></td>
@@ -9235,49 +9235,49 @@ no new axioms. See
 <tbody>
 <tr>
 <td><code>contract_pullback</code></td>
-<td>derivative</td>
+<td>pullback</td>
 <td>Pair each varied generator or wire weight with its fixed contraction environment.</td>
 <td><code>Structax.Hypergraph.hole_vjp_trace_identity</code></td>
 </tr>
 <tr>
 <td><code>network_apply_pullback</code></td>
-<td>derivative</td>
+<td>pullback</td>
 <td>Join the output cotangent and conjugated right-hand side over the RHS columns.</td>
 <td><code>Structax.Derivatives.apply</code></td>
 </tr>
 <tr>
 <td><code>network_dense_entries_pullback</code></td>
-<td>derivative</td>
+<td>pullback</td>
 <td>Read the flattened matrix cotangent in the tensor's original boundary coordinates.</td>
 <td><code>Structax.Hypergraph.hole_vjp_trace_identity</code></td>
 </tr>
 <tr>
 <td><code>network_diagonal_pullback</code></td>
-<td>derivative</td>
+<td>pullback</td>
 <td>Seed the tensor's flattened diagonal support at the requested offset.</td>
 <td><code>Structax.Protocols.entries_pairing</code></td>
 </tr>
 <tr>
 <td><code>network_frobenius_pullback</code></td>
-<td>derivative</td>
+<td>pullback</td>
 <td>Use the fixed network, scaled by its Frobenius norm, as the contraction seed.</td>
 <td><code>Structax.SelectionLowRank.frobenius_differential</code></td>
 </tr>
 <tr>
 <td><code>network_nested_trace_pullback</code></td>
-<td>derivative</td>
+<td>pullback</td>
 <td>Pair the diagonal trace seed with each generator's composed variation.</td>
 <td><code>Structax.Derivatives.trace</code></td>
 </tr>
 <tr>
 <td><code>network_quadratic_form_pullback</code></td>
-<td>derivative</td>
+<td>pullback</td>
 <td>Seed each column with a weighted outer product and pull back both RHS occurrences.</td>
 <td><code>Structax.Derivatives.quad</code></td>
 </tr>
 <tr>
 <td><code>network_trace_pullback</code></td>
-<td>derivative</td>
+<td>pullback</td>
 <td>Close corresponding row and column coordinates against the scalar trace seed.</td>
 <td><code>Structax.Derivatives.trace</code></td>
 </tr>
@@ -9459,7 +9459,7 @@ no new axioms. See
 <tbody>
 <tr>
 <td><code>tucker_singular_values_pullback</code></td>
-<td>derivative</td>
+<td>pullback</td>
 <td>Pair the cotangent with the variation projected onto the held singular directions.</td>
 <td><code>Structax.Derivatives.svals</code></td>
 </tr>
@@ -9520,7 +9520,7 @@ no new axioms. See
 <tbody>
 <tr>
 <td><code>tucker_rhs_pullback</code></td>
-<td>derivative</td>
+<td>pullback</td>
 <td>Pair each varied operand with the seed after absorbing the local mode actions.</td>
 <td><code>Structax.Derivatives.apply_pullback</code></td>
 </tr>
@@ -9765,18 +9765,6 @@ no new axioms. See
 </thead>
 <tbody>
 <tr>
-<td><code>diagonal_inverse_block_pullback</code></td>
-<td>derivative</td>
-<td>d A⁻¹ = −A⁻¹ dA A⁻¹ stays block circulant, so its lags hold d diag(A⁻¹).</td>
-<td><code>Structax.ToeplitzSelection.inverse_variation</code></td>
-</tr>
-<tr>
-<td><code>trace_inverse_block_pullback</code></td>
-<td>derivative</td>
-<td>d tr A⁻¹ = −tr(A⁻¹ dA A⁻¹) sums the zero lag of a block circulant matrix.</td>
-<td><code>Structax.ToeplitzSelection.inverse_variation</code></td>
-</tr>
-<tr>
 <td><code>hermitian_hadamard_toeplitz</code></td>
 <td>fact</td>
 <td>Entrywise products of Hermitian lag matrices remain Hermitian.</td>
@@ -9805,6 +9793,18 @@ no new axioms. See
 <td>factorization</td>
 <td>A = R Rᴴ with R block circulant and lower triangular at each frequency.</td>
 <td><code>Structax.BlockToeplitz.fourier_covariance</code></td>
+</tr>
+<tr>
+<td><code>diagonal_inverse_block_pullback</code></td>
+<td>pullback</td>
+<td>d A⁻¹ = −A⁻¹ dA A⁻¹ stays block circulant, so its lags hold d diag(A⁻¹).</td>
+<td><code>Structax.ToeplitzSelection.inverse_variation</code></td>
+</tr>
+<tr>
+<td><code>trace_inverse_block_pullback</code></td>
+<td>pullback</td>
+<td>d tr A⁻¹ = −tr(A⁻¹ dA A⁻¹) sums the zero lag of a block circulant matrix.</td>
+<td><code>Structax.ToeplitzSelection.inverse_variation</code></td>
 </tr>
 <tr>
 <td><code>diagonal_grid</code></td>
@@ -10013,12 +10013,6 @@ no new axioms. See
 </thead>
 <tbody>
 <tr>
-<td><code>compatible_pullback</code></td>
-<td>derivative</td>
-<td>Solve one adjoint bordered system and pair its two rows with their variations.</td>
-<td><code>Structax.CompatibleQZ.sensitivity</code></td>
-</tr>
-<tr>
 <td><code>definite_kernel_shift</code></td>
 <td>fact</td>
 <td>The complete kernel shift of a positive semidefinite operator is positive definite.</td>
@@ -10029,6 +10023,12 @@ no new axioms. See
 <td>fact</td>
 <td>Shifting the orthogonal kernel projector preserves Hermiticity.</td>
 <td><code>Structax.CompatibleQZ.hermitian_shift</code></td>
+</tr>
+<tr>
+<td><code>compatible_pullback</code></td>
+<td>pullback</td>
+<td>Solve one adjoint bordered system and pair its two rows with their variations.</td>
+<td><code>Structax.CompatibleQZ.sensitivity</code></td>
 </tr>
 <tr>
 <td><code>apply_kernel_shift</code></td>
@@ -10094,19 +10094,19 @@ no new axioms. See
 <tbody>
 <tr>
 <td><code>kronecker_exponential_diagonal_pullback</code></td>
-<td>derivative</td>
+<td>pullback</td>
 <td>Transpose the tensor exponential product rule for a trace or diagonal.</td>
 <td><code>Structax.KronMulti.exponential_diagonal_differential</code></td>
 </tr>
 <tr>
 <td><code>kronecker_exponential_pullback</code></td>
-<td>derivative</td>
+<td>pullback</td>
 <td>Transpose the product rule using the saved exponential factors.</td>
 <td><code>Structax.KronMulti.exponential_apply_differential</code></td>
 </tr>
 <tr>
 <td><code>kronecker_exponential_trace_pullback</code></td>
-<td>derivative</td>
+<td>pullback</td>
 <td>Transpose the tensor exponential product rule for a trace or diagonal.</td>
 <td><code>Structax.KronMulti.exponential_trace_differential</code></td>
 </tr>
@@ -10161,7 +10161,7 @@ no new axioms. See
 <tbody>
 <tr>
 <td><code>arnoldi_function_pullback</code></td>
-<td>derivative</td>
+<td>pullback</td>
 <td>Transpose the held compression in the real inner product.</td>
 <td><code>Structax.PhiDeriv.projected_frechet</code></td>
 </tr>
@@ -10192,7 +10192,7 @@ no new axioms. See
 <tbody>
 <tr>
 <td><code>chebyshev_pullback</code></td>
-<td>derivative</td>
+<td>pullback</td>
 <td>Transpose the variation of the fixed Chebyshev polynomial action.</td>
 <td><code>Structax.SpectralExtra.chebyshev</code></td>
 </tr>
@@ -10229,31 +10229,31 @@ no new axioms. See
 <tbody>
 <tr>
 <td><code>lanczos_function_pullback</code></td>
-<td>derivative</td>
+<td>pullback</td>
 <td>Transpose the held-subspace Fréchet action in the real Hilbert pairing.</td>
 <td><code>Structax.PhiDeriv.projected_frechet</code></td>
 </tr>
 <tr>
 <td><code>matrix_function_diagonal_pullback</code></td>
-<td>derivative</td>
+<td>pullback</td>
 <td>Transpose the requested entry contraction of the Fréchet derivative.</td>
 <td><code>Structax.Functions.frechet_block</code></td>
 </tr>
 <tr>
 <td><code>matrix_function_pullback</code></td>
-<td>derivative</td>
+<td>pullback</td>
 <td>Transpose the Fréchet action with the spectral data held fixed.</td>
 <td><code>Structax.Derivatives.function</code></td>
 </tr>
 <tr>
 <td><code>matrix_function_quadratic_form_pullback</code></td>
-<td>derivative</td>
+<td>pullback</td>
 <td>Transpose the requested entry contraction of the Fréchet derivative.</td>
 <td><code>Structax.Functions.frechet_block</code></td>
 </tr>
 <tr>
 <td><code>matrix_function_trace_pullback</code></td>
-<td>derivative</td>
+<td>pullback</td>
 <td>Transpose the requested entry contraction of the Fréchet derivative.</td>
 <td><code>Structax.Functions.frechet_block</code></td>
 </tr>
@@ -10344,82 +10344,82 @@ no new axioms. See
 </thead>
 <tbody>
 <tr>
+<td><code>exponential_invertible</code></td>
+<td>fact</td>
+<td>A square exponential is a unit, with inverse exp(-A).</td>
+<td><code>Structax.ExpClosures.exp_invertible</code></td>
+</tr>
+<tr>
 <td><code>exponential_blocks_apply_pullback</code></td>
-<td>derivative</td>
+<td>pullback</td>
 <td>Transpose the reduced expression under the real Hilbert pairing.</td>
 <td><code>Structax.ExpClosures.exp_block_diag_differential</code></td>
 </tr>
 <tr>
 <td><code>exponential_blocks_diagonal_pullback</code></td>
-<td>derivative</td>
+<td>pullback</td>
 <td>Transpose the reduced expression under the real Hilbert pairing.</td>
 <td><code>Structax.ExpClosures.exp_block_diag_differential</code></td>
 </tr>
 <tr>
 <td><code>exponential_blocks_entries_pullback</code></td>
-<td>derivative</td>
+<td>pullback</td>
 <td>Transpose the reduced expression under the real Hilbert pairing.</td>
 <td><code>Structax.ExpClosures.exp_block_diag_differential</code></td>
 </tr>
 <tr>
 <td><code>exponential_blocks_quadratic_form_pullback</code></td>
-<td>derivative</td>
+<td>pullback</td>
 <td>Transpose the reduced expression under the real Hilbert pairing.</td>
 <td><code>Structax.ExpClosures.exp_block_diag_differential</code></td>
 </tr>
 <tr>
 <td><code>exponential_blocks_trace_pullback</code></td>
-<td>derivative</td>
+<td>pullback</td>
 <td>Transpose the reduced expression under the real Hilbert pairing.</td>
 <td><code>Structax.ExpClosures.exp_block_diag_differential</code></td>
 </tr>
 <tr>
 <td><code>exponential_low_rank_apply_pullback</code></td>
-<td>derivative</td>
+<td>pullback</td>
 <td>Transpose the reduced expression under the real Hilbert pairing.</td>
 <td><code>Structax.ExpClosures.exp_low_rank_action_differential</code></td>
 </tr>
 <tr>
 <td><code>inverse_exponential_apply_pullback</code></td>
-<td>derivative</td>
+<td>pullback</td>
 <td>Transpose the reduced expression under the real Hilbert pairing.</td>
 <td><code>Structax.ExpClosures.inv_exp_differential</code></td>
 </tr>
 <tr>
 <td><code>inverse_exponential_diagonal_pullback</code></td>
-<td>derivative</td>
+<td>pullback</td>
 <td>Transpose the reduced expression under the real Hilbert pairing.</td>
 <td><code>Structax.ExpClosures.inv_exp_differential</code></td>
 </tr>
 <tr>
 <td><code>inverse_exponential_entries_pullback</code></td>
-<td>derivative</td>
+<td>pullback</td>
 <td>Transpose the reduced expression under the real Hilbert pairing.</td>
 <td><code>Structax.ExpClosures.inv_exp_differential</code></td>
 </tr>
 <tr>
 <td><code>inverse_exponential_quadratic_form_pullback</code></td>
-<td>derivative</td>
+<td>pullback</td>
 <td>Transpose the reduced expression under the real Hilbert pairing.</td>
 <td><code>Structax.ExpClosures.inv_exp_differential</code></td>
 </tr>
 <tr>
 <td><code>inverse_exponential_trace_pullback</code></td>
-<td>derivative</td>
+<td>pullback</td>
 <td>Transpose the reduced expression under the real Hilbert pairing.</td>
 <td><code>Structax.ExpClosures.inv_exp_differential</code></td>
 </tr>
 <tr>
 <td><code>logabsdet_exp_pullback</code></td>
-<td>derivative</td>
+<td>pullback</td>
 <td>Pair the trace differential with the real scalar cotangent.</td>
 <td><code>Structax.ExpClosures.logabsdet_exp_differential</code></td>
-</tr>
-<tr>
-<td><code>exponential_invertible</code></td>
-<td>fact</td>
-<td>A square exponential is a unit, with inverse exp(-A).</td>
-<td><code>Structax.ExpClosures.exp_invertible</code></td>
 </tr>
 <tr>
 <td><code>exponential_blocks</code></td>
@@ -10532,7 +10532,7 @@ no new axioms. See
 <tbody>
 <tr>
 <td><code>power_kronecker_pullback</code></td>
-<td>derivative</td>
+<td>pullback</td>
 <td>Differentiate the small factors and transpose their tensor product rule.</td>
 <td><code>Structax.SpectralDeriv.power_kronecker</code></td>
 </tr>
@@ -10612,25 +10612,25 @@ no new axioms. See
 <tbody>
 <tr>
 <td><code>log_kronecker_apply_pullback</code></td>
-<td>derivative</td>
+<td>pullback</td>
 <td>Differentiate each logarithm on its own axis and transpose their Kronecker sum.</td>
 <td><code>Structax.MatFuncKron.log_kronecker_differential</code></td>
 </tr>
 <tr>
 <td><code>log_kronecker_diagonal_pullback</code></td>
-<td>derivative</td>
+<td>pullback</td>
 <td>Differentiate each logarithm on its own axis and transpose their Kronecker sum.</td>
 <td><code>Structax.MatFuncKron.log_kronecker_differential</code></td>
 </tr>
 <tr>
 <td><code>log_kronecker_quadratic_form_pullback</code></td>
-<td>derivative</td>
+<td>pullback</td>
 <td>Differentiate each logarithm on its own axis and transpose their Kronecker sum.</td>
 <td><code>Structax.MatFuncKron.log_kronecker_differential</code></td>
 </tr>
 <tr>
 <td><code>trace_log_pullback</code></td>
-<td>derivative</td>
+<td>pullback</td>
 <td>Pair tr(A⁻¹ dA) with the real part of the cotangent.</td>
 <td><code>Structax.MatFuncKron.trace_log_differential</code></td>
 </tr>
@@ -10685,7 +10685,7 @@ no new axioms. See
 <tbody>
 <tr>
 <td><code>rational_pullback</code></td>
-<td>derivative</td>
+<td>pullback</td>
 <td>Solve the adjoint systems for one cotangent and transpose each residual variation.</td>
 <td><code>Structax.SpectralExtra.shifted_variation</code></td>
 </tr>
@@ -10722,7 +10722,7 @@ no new axioms. See
 <tbody>
 <tr>
 <td><code>phi_action_pullback</code></td>
-<td>derivative</td>
+<td>pullback</td>
 <td>Transpose the matrix-free Fréchet block action, using the real Hilbert pairing.</td>
 <td><code>Structax.PhiDeriv.phi_frechet</code></td>
 </tr>
@@ -10759,25 +10759,25 @@ no new axioms. See
 <tbody>
 <tr>
 <td><code>general_metric_eigenpairs_pullback</code></td>
-<td>derivative</td>
+<td>pullback</td>
 <td>Transpose the metric eigenpair variation in the real inner product.</td>
 <td><code>Structax.MatrixPencils.metric_velocity</code></td>
 </tr>
 <tr>
 <td><code>homogeneous_eigenpairs_pullback</code></td>
-<td>derivative</td>
+<td>pullback</td>
 <td>Transpose the projective eigenpair variation in the real inner product.</td>
 <td><code>Structax.MatrixPencils.homogeneous_velocity</code></td>
 </tr>
 <tr>
 <td><code>homogeneous_eigenvalues_pullback</code></td>
-<td>derivative</td>
+<td>pullback</td>
 <td>Transpose the variation of (α, β) with the held eigenvectors.</td>
 <td><code>Structax.MatrixPencils.homogeneous_velocity</code></td>
 </tr>
 <tr>
 <td><code>metric_eigenvalues_pullback</code></td>
-<td>derivative</td>
+<td>pullback</td>
 <td>Transpose dλ = wᴴ (dK − λ dM) v with the held eigenvectors.</td>
 <td><code>Structax.MatrixPencils.metric_velocity</code></td>
 </tr>
@@ -10886,48 +10886,6 @@ no new axioms. See
 </thead>
 <tbody>
 <tr>
-<td><code>polar_pullback</code></td>
-<td>derivative</td>
-<td>Transpose the polar variation with the singular bases and values fixed.</td>
-<td><code>Structax.PolarWY.sylvester</code></td>
-</tr>
-<tr>
-<td><code>singular_value_function_entries_pullback</code></td>
-<td>derivative</td>
-<td>Transpose the contraction of the singular-value differential in the real pairing.</td>
-<td><code>Structax.PolarSVD.loewner_blocks</code></td>
-</tr>
-<tr>
-<td><code>singular_value_function_norm_pullback</code></td>
-<td>derivative</td>
-<td>Transpose the contraction of the singular-value differential in the real pairing.</td>
-<td><code>Structax.PolarSVD.loewner_blocks</code></td>
-</tr>
-<tr>
-<td><code>singular_value_function_pullback</code></td>
-<td>derivative</td>
-<td>Transpose the real-linear singular-value differential with held bases.</td>
-<td><code>Structax.PolarSVD.loewner_blocks</code></td>
-</tr>
-<tr>
-<td><code>singular_value_function_quadratic_form_pullback</code></td>
-<td>derivative</td>
-<td>Transpose the contraction of the singular-value differential in the real pairing.</td>
-<td><code>Structax.PolarSVD.loewner_blocks</code></td>
-</tr>
-<tr>
-<td><code>singular_value_function_spectral_norm_pullback</code></td>
-<td>derivative</td>
-<td>Transpose the contraction of the singular-value differential in the real pairing.</td>
-<td><code>Structax.PolarSVD.loewner_blocks</code></td>
-</tr>
-<tr>
-<td><code>singular_value_function_trace_pullback</code></td>
-<td>derivative</td>
-<td>Transpose the contraction of the singular-value differential in the real pairing.</td>
-<td><code>Structax.PolarSVD.loewner_blocks</code></td>
-</tr>
-<tr>
 <td><code>square_polar_unitary</code></td>
 <td>fact</td>
 <td>A full square polar factor of an invertible map is unitary.</td>
@@ -10950,6 +10908,48 @@ no new axioms. See
 <td>factorization</td>
 <td>Form a row of stored column blocks by concatenating its weighted columns.</td>
 <td><code>Structax.PolarWY.panel_entries</code></td>
+</tr>
+<tr>
+<td><code>polar_pullback</code></td>
+<td>pullback</td>
+<td>Transpose the polar variation with the singular bases and values fixed.</td>
+<td><code>Structax.PolarWY.sylvester</code></td>
+</tr>
+<tr>
+<td><code>singular_value_function_entries_pullback</code></td>
+<td>pullback</td>
+<td>Transpose the contraction of the singular-value differential in the real pairing.</td>
+<td><code>Structax.PolarSVD.loewner_blocks</code></td>
+</tr>
+<tr>
+<td><code>singular_value_function_norm_pullback</code></td>
+<td>pullback</td>
+<td>Transpose the contraction of the singular-value differential in the real pairing.</td>
+<td><code>Structax.PolarSVD.loewner_blocks</code></td>
+</tr>
+<tr>
+<td><code>singular_value_function_pullback</code></td>
+<td>pullback</td>
+<td>Transpose the real-linear singular-value differential with held bases.</td>
+<td><code>Structax.PolarSVD.loewner_blocks</code></td>
+</tr>
+<tr>
+<td><code>singular_value_function_quadratic_form_pullback</code></td>
+<td>pullback</td>
+<td>Transpose the contraction of the singular-value differential in the real pairing.</td>
+<td><code>Structax.PolarSVD.loewner_blocks</code></td>
+</tr>
+<tr>
+<td><code>singular_value_function_spectral_norm_pullback</code></td>
+<td>pullback</td>
+<td>Transpose the contraction of the singular-value differential in the real pairing.</td>
+<td><code>Structax.PolarSVD.loewner_blocks</code></td>
+</tr>
+<tr>
+<td><code>singular_value_function_trace_pullback</code></td>
+<td>pullback</td>
+<td>Transpose the contraction of the singular-value differential in the real pairing.</td>
+<td><code>Structax.PolarSVD.loewner_blocks</code></td>
 </tr>
 <tr>
 <td><code>apply_compact_wy</code></td>
@@ -11093,7 +11093,7 @@ no new axioms. See
 <tbody>
 <tr>
 <td><code>inverse_graph_pullback</code></td>
-<td>derivative</td>
+<td>pullback</td>
 <td>Pair the same colored inverse probes with -A⁻¹ dA A⁻¹.</td>
 <td><code>Structax.Preconditioning.probe_inverse_pullback</code></td>
 </tr>
@@ -11167,25 +11167,25 @@ no new axioms. See
 <tbody>
 <tr>
 <td><code>eigenpairs_pullback</code></td>
-<td>derivative</td>
+<td>pullback</td>
 <td>Transpose the Hermitian eigenpair variation in the real inner product.</td>
 <td><code>Structax.Derivatives.eigenpairs</code></td>
 </tr>
 <tr>
 <td><code>metric_eigenpairs_pullback</code></td>
-<td>derivative</td>
+<td>pullback</td>
 <td>Transpose the variation of the pencil in the real inner product.</td>
 <td><code>Structax.MatFuncKron.metric_eigenpairs</code></td>
 </tr>
 <tr>
 <td><code>metric_triplets_pullback</code></td>
-<td>derivative</td>
+<td>pullback</td>
 <td>Pair all three cotangents with the two-sided metric variation.</td>
 <td><code>Structax.PolarSVD.metric_velocity</code></td>
 </tr>
 <tr>
 <td><code>singular_triplets_pullback</code></td>
-<td>derivative</td>
+<td>pullback</td>
 <td>Transpose the thin SVD variation in the real inner product.</td>
 <td><code>Structax.Derivatives.singular_triplets</code></td>
 </tr>
@@ -11295,36 +11295,6 @@ no new axioms. See
 </thead>
 <tbody>
 <tr>
-<td><code>projected_product_trace_pullback</code></td>
-<td>derivative</td>
-<td>Contract the projector and coefficient variations in the retained eigenbasis.</td>
-<td><code>Structax.Derivatives.trace_cyclic_function_product</code></td>
-</tr>
-<tr>
-<td><code>projector_diagonal_pullback</code></td>
-<td>derivative</td>
-<td>Pair the cotangent with the diagonal of dP.</td>
-<td><code>Structax.Derivatives.function</code></td>
-</tr>
-<tr>
-<td><code>projector_frobenius_norm_pullback</code></td>
-<td>derivative</td>
-<td>Trace and norm depend only on the rank, constant while its gaps stay open.</td>
-<td><code>Structax.Derivatives.trace_curve</code></td>
-</tr>
-<tr>
-<td><code>projector_spectral_norm_pullback</code></td>
-<td>derivative</td>
-<td>Trace and norm depend only on the rank, constant while its gaps stay open.</td>
-<td><code>Structax.Derivatives.trace_curve</code></td>
-</tr>
-<tr>
-<td><code>projector_trace_pullback</code></td>
-<td>derivative</td>
-<td>Trace and norm depend only on the rank, constant while its gaps stay open.</td>
-<td><code>Structax.Derivatives.trace_curve</code></td>
-</tr>
-<tr>
 <td><code>projector_is_positive_semidefinite</code></td>
 <td>fact</td>
 <td>An orthogonal projector satisfies P = P Pᴴ.</td>
@@ -11335,6 +11305,36 @@ no new axioms. See
 <td>factorization</td>
 <td>A projector has the operand's eigenbasis and the eigenvalues zero and one.</td>
 <td><code>Structax.Functions.of_eigen</code></td>
+</tr>
+<tr>
+<td><code>projected_product_trace_pullback</code></td>
+<td>pullback</td>
+<td>Contract the projector and coefficient variations in the retained eigenbasis.</td>
+<td><code>Structax.Derivatives.trace_cyclic_function_product</code></td>
+</tr>
+<tr>
+<td><code>projector_diagonal_pullback</code></td>
+<td>pullback</td>
+<td>Pair the cotangent with the diagonal of dP.</td>
+<td><code>Structax.Derivatives.function</code></td>
+</tr>
+<tr>
+<td><code>projector_frobenius_norm_pullback</code></td>
+<td>pullback</td>
+<td>Trace and norm depend only on the rank, constant while its gaps stay open.</td>
+<td><code>Structax.Derivatives.trace_curve</code></td>
+</tr>
+<tr>
+<td><code>projector_spectral_norm_pullback</code></td>
+<td>pullback</td>
+<td>Trace and norm depend only on the rank, constant while its gaps stay open.</td>
+<td><code>Structax.Derivatives.trace_curve</code></td>
+</tr>
+<tr>
+<td><code>projector_trace_pullback</code></td>
+<td>pullback</td>
+<td>Trace and norm depend only on the rank, constant while its gaps stay open.</td>
+<td><code>Structax.Derivatives.trace_curve</code></td>
 </tr>
 <tr>
 <td><code>apply_projector_variation</code></td>
@@ -11404,30 +11404,6 @@ no new axioms. See
 </thead>
 <tbody>
 <tr>
-<td><code>ritz_projector_diagonal_pullback</code></td>
-<td>derivative</td>
-<td>Pair a diagonal or quadratic form of dP = Z Vᴴ + V Zᴴ with its cotangent.</td>
-<td><code>Structax.Derivatives.function</code></td>
-</tr>
-<tr>
-<td><code>ritz_projector_pullback</code></td>
-<td>derivative</td>
-<td>Transpose the factor variations, with one Sylvester solve for each projector.</td>
-<td><code>Structax.Derivatives.function</code></td>
-</tr>
-<tr>
-<td><code>ritz_projector_quadratic_form_pullback</code></td>
-<td>derivative</td>
-<td>Pair a diagonal or quadratic form of dP = Z Vᴴ + V Zᴴ with its cotangent.</td>
-<td><code>Structax.Derivatives.function</code></td>
-</tr>
-<tr>
-<td><code>trace_ritz_product_pullback</code></td>
-<td>derivative</td>
-<td>Transpose d tr(P R) = tr(dP R) + tr(P dR) with one Sylvester solve.</td>
-<td><code>Structax.Derivatives.trace_cyclic_function_product</code></td>
-</tr>
-<tr>
 <td><code>ritz_projector_is_positive_semidefinite</code></td>
 <td>fact</td>
 <td>The orthogonal projector V Vᴴ onto a computed subspace is positive semidefinite.</td>
@@ -11438,6 +11414,30 @@ no new axioms. See
 <td>factorization</td>
 <td>Accept Ritz vectors V when ‖A V − V Θ‖ is small against the stated separation.</td>
 <td><code>Structax.Spectral.lobpcg_eigenpairs</code></td>
+</tr>
+<tr>
+<td><code>ritz_projector_diagonal_pullback</code></td>
+<td>pullback</td>
+<td>Pair a diagonal or quadratic form of dP = Z Vᴴ + V Zᴴ with its cotangent.</td>
+<td><code>Structax.Derivatives.function</code></td>
+</tr>
+<tr>
+<td><code>ritz_projector_pullback</code></td>
+<td>pullback</td>
+<td>Transpose the factor variations, with one Sylvester solve for each projector.</td>
+<td><code>Structax.Derivatives.function</code></td>
+</tr>
+<tr>
+<td><code>ritz_projector_quadratic_form_pullback</code></td>
+<td>pullback</td>
+<td>Pair a diagonal or quadratic form of dP = Z Vᴴ + V Zᴴ with its cotangent.</td>
+<td><code>Structax.Derivatives.function</code></td>
+</tr>
+<tr>
+<td><code>trace_ritz_product_pullback</code></td>
+<td>pullback</td>
+<td>Transpose d tr(P R) = tr(dP R) + tr(P dR) with one Sylvester solve.</td>
+<td><code>Structax.Derivatives.trace_cyclic_function_product</code></td>
 </tr>
 <tr>
 <td><code>ritz_basis</code></td>
@@ -11551,7 +11551,7 @@ no new axioms. See
 <tbody>
 <tr>
 <td><code>principal_angles_pullback</code></td>
-<td>derivative</td>
+<td>pullback</td>
 <td>Transpose the singular-value variation in the real inner product.</td>
 <td><code>Structax.SymplecticAngles.principal_angles_variation</code></td>
 </tr>
@@ -12327,18 +12327,6 @@ no new axioms. See
 </thead>
 <tbody>
 <tr>
-<td><code>constrained_solve_pullback</code></td>
-<td>derivative</td>
-<td>One adjoint solve of the same bordered system gives the cotangents b̄ = X x̄ and d̄ = C⁺ᴴ (x̄ − A b̄), which pair with the variations of the two block rows.</td>
-<td><code>Structax.Constrained.sensitivity</code></td>
-</tr>
-<tr>
-<td><code>restricted_logdet_pullback</code></td>
-<td>derivative</td>
-<td>d log det(Zᴴ A Z) = Re tr(X dA) − 2 Re tr(dC X A C⁺), with the moving kernel of C in the second term.</td>
-<td><code>Structax.Constrained.restricted_det_constant_rank</code></td>
-</tr>
-<tr>
 <td><code>definite_restricted_shift</code></td>
 <td>fact</td>
 <td>P A P + γ (I − P) is positive definite when A is positive semidefinite and the constraint removes its whole null space.</td>
@@ -12361,6 +12349,18 @@ no new axioms. See
 <td>fact</td>
 <td>Z (Zᴴ A Z)⁻¹ Zᴴ is positive semidefinite when A is.</td>
 <td><code>Structax.Constrained.semidefinite_restriction</code></td>
+</tr>
+<tr>
+<td><code>constrained_solve_pullback</code></td>
+<td>pullback</td>
+<td>One adjoint solve of the same bordered system gives the cotangents b̄ = X x̄ and d̄ = C⁺ᴴ (x̄ − A b̄), which pair with the variations of the two block rows.</td>
+<td><code>Structax.Constrained.sensitivity</code></td>
+</tr>
+<tr>
+<td><code>restricted_logdet_pullback</code></td>
+<td>pullback</td>
+<td>d log det(Zᴴ A Z) = Re tr(X dA) − 2 Re tr(dC X A C⁺), with the moving kernel of C in the second term.</td>
+<td><code>Structax.Constrained.restricted_det_constant_rank</code></td>
 </tr>
 <tr>
 <td><code>apply_restricted_shift</code></td>
@@ -12995,7 +12995,7 @@ no new axioms. See
 <tbody>
 <tr>
 <td><code>trace_log_slq_pullback</code></td>
-<td>derivative</td>
+<td>pullback</td>
 <td>Differentiate the same fixed-key log quadrature through the operand.</td>
 <td><code>Structax.Derivatives.log_gauss_quadrature</code></td>
 </tr>
@@ -13154,12 +13154,6 @@ no new axioms. See
 </thead>
 <tbody>
 <tr>
-<td><code>shifted_solve_pullback</code></td>
-<td>derivative</td>
-<td>Solve the adjoint shifted system and transpose the residual variation.</td>
-<td><code>Structax.SpectralExtra.shifted_variation</code></td>
-</tr>
-<tr>
 <td><code>cosine_isometric</code></td>
 <td>fact</td>
 <td>The normalized cosine transform preserves the inner product.</td>
@@ -13182,6 +13176,12 @@ no new axioms. See
 <td>factorization</td>
 <td>Reflective stencils of one order and scalar identities share the cosine basis.</td>
 <td><code>Structax.SpectralExtra.reflective_diagonalization</code></td>
+</tr>
+<tr>
+<td><code>shifted_solve_pullback</code></td>
+<td>pullback</td>
+<td>Solve the adjoint shifted system and transpose the residual variation.</td>
+<td><code>Structax.SpectralExtra.shifted_variation</code></td>
 </tr>
 <tr>
 <td><code>det_polynomial_constant</code></td>
@@ -13478,7 +13478,7 @@ no new axioms. See
 <tbody>
 <tr>
 <td><code>adi_pullback</code></td>
-<td>derivative</td>
+<td>pullback</td>
 <td>Solve the adjoint equation using conjugated shifts.</td>
 <td><code>Structax.Derivatives.apply</code></td>
 </tr>

@@ -3390,7 +3390,7 @@
 
 
 <h1 id="results-and-failures">Results and failures<a class="headerlink" href="#results-and-failures" title="Permanent link">&para;</a></h1>
-<p>Every answer carries a status. With the default <code>checks="full"</code>, a direct
+<p>Every answer carries a status. With the default <code>verify_residuals=True</code>, a direct
 solve is accepted only when its backward-error estimate is at most the tolerance
 <span class="arithmatex">\(\tau(n, \mathrm{dtype})\)</span> defined <a href="#what-a-solve-checks">below</a>, and a named iteration
 only when it meets its own stopping tolerance. By default a failed floating-point or
@@ -3535,10 +3535,9 @@ the square solve's joint backward-error bound.</p>
 <span class="arithmatex">\(\|r\|_2 \leq \mathrm{rtol}\,\|b\|_2+\mathrm{atol}\)</span>.
 The absolute term matters for a small or zero right-hand side. Least squares
 can additionally apply <span class="arithmatex">\(A^\mathsf{H}\)</span> to test stationarity.</p>
-<p>Use <code>checks="full"</code> (the default) or <code>checks="fast"</code> on <code>compute</code>, <code>results</code>,
-<code>plan</code>, <code>explain</code> and <code>cost</code>. These correspond to <code>verify_residuals=True</code> and
-<code>False</code> respectively. Passing both options raises <code>ValueError</code>. For a decorated
-builder, <code>fast = fn.with_checks("fast")</code> leaves <code>fn.checks</code> unchanged. Compile
+<p>Use <code>verify_residuals=True</code> (the default) or <code>verify_residuals=False</code> on <code>compute</code>, <code>results</code>,
+<code>plan</code>, <code>explain</code> and <code>cost</code>. For a decorated
+builder, <code>fast = fn.with_options(verify_residuals=False)</code> leaves <code>fn.verify_residuals</code> unchanged. Compile
 each variant separately with <code>jax.jit</code>. Checked execution with Lean requires
 full checks.</p>
 <p><code>verify_residuals=False</code> on <code>stx.compute</code>, <code>stx.results</code> or <code>stx.plan</code> skips the
@@ -3623,7 +3622,7 @@ answer built from several parts takes the worst status of its parts.</p>
 <tr>
 <td><code>"nan"</code></td>
 <td>NaN</td>
-<td>Refused before running: NaN cannot be represented</td>
+<td>Raises <code>stx.NumericalError</code></td>
 </tr>
 <tr>
 <td><code>"raise"</code></td>
@@ -3637,7 +3636,7 @@ answer built from several parts takes the worst status of its parts.</p>
 </tr>
 </tbody>
 </table>
-<p>Domain functions such as <code>Gaussian.log_prob</code> accept <code>errors="nan"</code> or <code>errors="raise"</code>.</p>
+<p>Domain functions such as <code>Gaussian.log_prob</code> accept all three policies.</p>
 <p>Use <code>errors="warn"</code> on <code>stx.compute</code>, decorated builders, plans, compiled plans
 or <code>stx.values</code> to get a <code>RuntimeWarning</code> for each concrete failed result.
 A plan can report the solve tolerance alongside a finite backward error.
@@ -3658,21 +3657,18 @@ outputs keep their runtime failure checks. Derivatives of a NaN answer are NaN.<
 <a id="__codelineno-4-12" name="__codelineno-4-12" href="#__codelineno-4-12"></a>    <span class="nb">print</span><span class="p">(</span><span class="n">error</span><span class="p">)</span>
 <a id="__codelineno-4-13" name="__codelineno-4-13" href="#__codelineno-4-13"></a>
 <a id="__codelineno-4-14" name="__codelineno-4-14" href="#__codelineno-4-14"></a><span class="n">H</span> <span class="o">=</span> <span class="n">stx</span><span class="o">.</span><span class="n">dense</span><span class="p">(</span><span class="n">jnp</span><span class="o">.</span><span class="n">array</span><span class="p">([[</span><span class="mf">2.0</span><span class="p">,</span> <span class="mf">0.0</span><span class="p">],</span> <span class="p">[</span><span class="mf">0.0</span><span class="p">,</span> <span class="o">-</span><span class="mf">1.0</span><span class="p">]]),</span> <span class="n">stx</span><span class="o">.</span><span class="n">hermitian</span><span class="p">)</span>
-<a id="__codelineno-4-15" name="__codelineno-4-15" href="#__codelineno-4-15"></a><span class="k">try</span><span class="p">:</span>
-<a id="__codelineno-4-16" name="__codelineno-4-16" href="#__codelineno-4-16"></a>    <span class="n">stx</span><span class="o">.</span><span class="n">compute</span><span class="p">(</span><span class="n">stx</span><span class="o">.</span><span class="n">linalg</span><span class="o">.</span><span class="n">inertia</span><span class="p">(</span><span class="n">H</span><span class="p">),</span> <span class="n">errors</span><span class="o">=</span><span class="s2">"nan"</span><span class="p">)</span>
-<a id="__codelineno-4-17" name="__codelineno-4-17" href="#__codelineno-4-17"></a><span class="k">except</span> <span class="ne">ValueError</span> <span class="k">as</span> <span class="n">error</span><span class="p">:</span>
-<a id="__codelineno-4-18" name="__codelineno-4-18" href="#__codelineno-4-18"></a>    <span class="nb">print</span><span class="p">(</span><span class="n">error</span><span class="p">)</span>
+<a id="__codelineno-4-15" name="__codelineno-4-15" href="#__codelineno-4-15"></a><span class="nb">print</span><span class="p">(</span><span class="n">stx</span><span class="o">.</span><span class="n">compute</span><span class="p">(</span><span class="n">stx</span><span class="o">.</span><span class="n">linalg</span><span class="o">.</span><span class="n">inertia</span><span class="p">(</span><span class="n">H</span><span class="p">),</span> <span class="n">errors</span><span class="o">=</span><span class="s2">"nan"</span><span class="p">))</span>
 </code></pre></div>
 <div class="language-text highlight"><pre><span></span><code><a id="__codelineno-5-1" name="__codelineno-5-1" href="#__codelineno-5-1"></a>[nan nan nan]
 <a id="__codelineno-5-2" name="__codelineno-5-2" href="#__codelineno-5-2"></a>Structax result failed at output with UNRESOLVED, backward_error=0.211325 &gt; tol=5.32907e-15, residual_norm=1, rhs_norm=1.73. Use higher precision or reformulate the operator.
-<a id="__codelineno-5-3" name="__codelineno-5-3" href="#__codelineno-5-3"></a>output has dtype int32, which cannot represent errors="nan". Use stx.results(...) or errors="raise".
+<a id="__codelineno-5-3" name="__codelineno-5-3" href="#__codelineno-5-3"></a>[1 1 0]
 </code></pre></div>
 <p>The diagonal solve substitutes one for the zero divisor so it can finish
 the checks. The residual and backward error describe that trial vector
 against the original matrix. The zero still makes the solve <code>UNRESOLVED</code>,
 so the returned value is NaN even if the residual happens to be zero.</p>
 <p><code>stx.linalg.inertia</code> counts eigenvalues, so its answer is integral. An explicit
-<code>errors="nan"</code> on it is refused before anything runs, since an integer cannot be NaN.</p>
+<code>errors="nan"</code> returns the counts on success and raises on failure.</p>
 <h2 id="inside-jit-vmap-and-grad">Inside <code>jit</code>, <code>vmap</code> and <code>grad</code><a class="headerlink" href="#inside-jit-vmap-and-grad" title="Permanent link">&para;</a></h2>
 <p>Inside <code>jax.jit</code> a status is an array. Return it from the compiled function, or decide
 on the device. With <code>errors="raise"</code>, the check runs when the compiled program

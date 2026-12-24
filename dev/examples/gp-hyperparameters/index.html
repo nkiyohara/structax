@@ -3303,28 +3303,28 @@ operations.</p>
 <a id="__codelineno-2-2" name="__codelineno-2-2" href="#__codelineno-2-2"></a><span class="nb">print</span><span class="p">(</span><span class="n">marginal_terms</span><span class="o">.</span><span class="n">plan</span><span class="p">(</span><span class="o">*</span><span class="n">stand_in</span><span class="p">)</span><span class="o">.</span><span class="n">explain</span><span class="p">(</span><span class="n">brief</span><span class="o">=</span><span class="kc">True</span><span class="p">))</span>
 <a id="__codelineno-2-3" name="__codelineno-2-3" href="#__codelineno-2-3"></a><span class="nb">print</span><span class="p">(</span><span class="n">marginal_terms</span><span class="o">.</span><span class="n">cost</span><span class="p">(</span><span class="o">*</span><span class="n">stand_in</span><span class="p">))</span>
 </code></pre></div>
-<div class="language-text highlight"><pre><span></span><code><a id="__codelineno-3-1" name="__codelineno-3-1" href="#__codelineno-3-1"></a>solve(K, y)
-<a id="__codelineno-3-2" name="__codelineno-3-2" href="#__codelineno-3-2"></a>  woodbury  (K)  [update: K.terms[1]]
-<a id="__codelineno-3-3" name="__codelineno-3-3" href="#__codelineno-3-3"></a>    apply_sum  (K)
-<a id="__codelineno-3-4" name="__codelineno-3-4" href="#__codelineno-3-4"></a>      apply_leaf  (K.terms[0])
-<a id="__codelineno-3-5" name="__codelineno-3-5" href="#__codelineno-3-5"></a>      apply_product  (intermediate of K)
-<a id="__codelineno-3-6" name="__codelineno-3-6" href="#__codelineno-3-6"></a>        apply_leaf  (K.terms[1].factors[1])
-<a id="__codelineno-3-7" name="__codelineno-3-7" href="#__codelineno-3-7"></a>        through_a_form  (intermediate of K)
-<a id="__codelineno-3-8" name="__codelineno-3-8" href="#__codelineno-3-8"></a>          cholesky  (intermediate of K)  [shared by solve(K, y), logdet(K)]
-<a id="__codelineno-3-9" name="__codelineno-3-9" href="#__codelineno-3-9"></a>            materialize_dense  (intermediate of K)  [shared by solve(K, y), logdet(K)]
-<a id="__codelineno-3-10" name="__codelineno-3-10" href="#__codelineno-3-10"></a>              apply_leaf  (K.terms[1].factors[1])
-<a id="__codelineno-3-11" name="__codelineno-3-11" href="#__codelineno-3-11"></a>          apply_product  (intermediate of K)
-<a id="__codelineno-3-12" name="__codelineno-3-12" href="#__codelineno-3-12"></a>            solve_triangular  (intermediate of K)
-<a id="__codelineno-3-13" name="__codelineno-3-13" href="#__codelineno-3-13"></a>            solve_triangular  (intermediate of K)
-<a id="__codelineno-3-14" name="__codelineno-3-14" href="#__codelineno-3-14"></a>        apply_leaf  (K.terms[1].factors[0])
-<a id="__codelineno-3-15" name="__codelineno-3-15" href="#__codelineno-3-15"></a>logdet(K)
-<a id="__codelineno-3-16" name="__codelineno-3-16" href="#__codelineno-3-16"></a>  logdet_lowrank_update  (K)  [update: K.terms[1]]
-<a id="__codelineno-3-17" name="__codelineno-3-17" href="#__codelineno-3-17"></a>    logdet_congruent  (K.terms[0])
-<a id="__codelineno-3-18" name="__codelineno-3-18" href="#__codelineno-3-18"></a>      logabsdet_unitary  (K.terms[0])
-<a id="__codelineno-3-19" name="__codelineno-3-19" href="#__codelineno-3-19"></a>    through_a_form  (intermediate of K)
-<a id="__codelineno-3-20" name="__codelineno-3-20" href="#__codelineno-3-20"></a>      cholesky  (intermediate of K)  [shared]
-<a id="__codelineno-3-21" name="__codelineno-3-21" href="#__codelineno-3-21"></a>      logdet_congruent  (intermediate of K)
-<a id="__codelineno-3-22" name="__codelineno-3-22" href="#__codelineno-3-22"></a>        logabsdet_leaf  (intermediate of K)
+<div class="language-text highlight"><pre><span></span><code><a id="__codelineno-3-1" name="__codelineno-3-1" href="#__codelineno-3-1"></a>solve(Phi, y)
+<a id="__codelineno-3-2" name="__codelineno-3-2" href="#__codelineno-3-2"></a>  woodbury  (Phi)  [update: Phi]
+<a id="__codelineno-3-3" name="__codelineno-3-3" href="#__codelineno-3-3"></a>    apply_sum  (Phi)
+<a id="__codelineno-3-4" name="__codelineno-3-4" href="#__codelineno-3-4"></a>      apply_leaf  (Phi.terms[0])
+<a id="__codelineno-3-5" name="__codelineno-3-5" href="#__codelineno-3-5"></a>      apply_product  (intermediate of Phi)
+<a id="__codelineno-3-6" name="__codelineno-3-6" href="#__codelineno-3-6"></a>        apply_leaf  (Phi)
+<a id="__codelineno-3-7" name="__codelineno-3-7" href="#__codelineno-3-7"></a>        through_a_form  (intermediate of Phi)
+<a id="__codelineno-3-8" name="__codelineno-3-8" href="#__codelineno-3-8"></a>          cholesky  (intermediate of Phi)  [shared by solve(Phi, y), logdet(Phi)]
+<a id="__codelineno-3-9" name="__codelineno-3-9" href="#__codelineno-3-9"></a>            materialize_dense  (intermediate of Phi)  [shared by solve(Phi, y), logdet(Phi)]
+<a id="__codelineno-3-10" name="__codelineno-3-10" href="#__codelineno-3-10"></a>              apply_leaf  (Phi)
+<a id="__codelineno-3-11" name="__codelineno-3-11" href="#__codelineno-3-11"></a>          apply_product  (intermediate of Phi)
+<a id="__codelineno-3-12" name="__codelineno-3-12" href="#__codelineno-3-12"></a>            solve_triangular  (intermediate of Phi)
+<a id="__codelineno-3-13" name="__codelineno-3-13" href="#__codelineno-3-13"></a>            solve_triangular  (intermediate of Phi)
+<a id="__codelineno-3-14" name="__codelineno-3-14" href="#__codelineno-3-14"></a>        apply_leaf  (Phi)
+<a id="__codelineno-3-15" name="__codelineno-3-15" href="#__codelineno-3-15"></a>logdet(Phi)
+<a id="__codelineno-3-16" name="__codelineno-3-16" href="#__codelineno-3-16"></a>  logdet_lowrank_update  (Phi)  [update: Phi]
+<a id="__codelineno-3-17" name="__codelineno-3-17" href="#__codelineno-3-17"></a>    logdet_congruent  (Phi.terms[0])
+<a id="__codelineno-3-18" name="__codelineno-3-18" href="#__codelineno-3-18"></a>      logabsdet_unitary  (Phi.terms[0])
+<a id="__codelineno-3-19" name="__codelineno-3-19" href="#__codelineno-3-19"></a>    through_a_form  (intermediate of Phi)
+<a id="__codelineno-3-20" name="__codelineno-3-20" href="#__codelineno-3-20"></a>      cholesky  (intermediate of Phi)  [shared]
+<a id="__codelineno-3-21" name="__codelineno-3-21" href="#__codelineno-3-21"></a>      logdet_congruent  (intermediate of Phi)
+<a id="__codelineno-3-22" name="__codelineno-3-22" href="#__codelineno-3-22"></a>        logabsdet_leaf  (intermediate of Phi)
 <a id="__codelineno-3-23" name="__codelineno-3-23" href="#__codelineno-3-23"></a>stage         |    flops | stored entries | depth
 <a id="__codelineno-3-24" name="__codelineno-3-24" href="#__codelineno-3-24"></a>factor        | 41067863 |          24581 |    10
 <a id="__codelineno-3-25" name="__codelineno-3-25" href="#__codelineno-3-25"></a>solve(Phi, y) |  1321252 |          39226 |    27

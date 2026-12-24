@@ -3295,8 +3295,8 @@ factorization does for definiteness, and reports a false promise as <code>VIOLAT
 <p>Every answer carries a status. <code>OK</code> means that the answer passed the checks of its
 plan and is finite. <code>stx.compute</code> masks a failed floating-point or complex answer
 with NaN. A failed integer or boolean answer raises <code>NumericalError</code>, since it
-cannot hold NaN, and an explicit <code>errors="nan"</code> on such an output is refused at
-planning time. <code>stx.results</code> returns each value with its status and diagnostics,
+cannot hold NaN. Successful counts are returned unchanged under <code>errors="nan"</code>.
+<code>stx.results</code> returns each value with its status and diagnostics,
 and <code>errors="raise"</code> raises <code>NumericalError</code> on the first failure.</p>
 <p>A direct solve with <code>verify_residuals=True</code>, the default, applies the operator
 <span class="arithmatex">\(K\)</span> as written to the returned <span class="arithmatex">\(x\)</span>, independently of the factors the plan used, and
@@ -3375,7 +3375,7 @@ where planning stopped, what was missing and the options the planner tried. See
 from keys passed by the caller. Plans are cached by structure, so a plan is built once
 and reused for new values, under <code>jax.jit</code> and in loops. Every randomized method and
 <code>sample</code> takes an explicit key, and the same key gives the same draws. This is the
-default <code>tune=False</code> contract. An explicit <code>stx.plan(..., tune=True)</code> benchmarks
+default <code>tune=None</code> contract. An explicit <code>stx.plan(..., tune=stx.api.Tuning())</code> benchmarks
 concrete inputs and records its measurements; it does not change static planning or
 its cache. Tune outside compiled or differentiated functions.</p>
 <h2 id="proof-references-and-verification">Proof references and verification<a class="headerlink" href="#proof-references-and-verification" title="Permanent link">&para;</a></h2>

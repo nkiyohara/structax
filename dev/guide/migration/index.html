@@ -2027,6 +2027,17 @@
     <ul class="md-nav__list" data-md-component="toc" data-md-scrollfix>
       
         <li class="md-nav__item">
+  <a href="#execution-and-extension-options" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        Execution and extension options
+      </span>
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
   <a href="#freeze-boundary" class="md-nav__link">
     <span class="md-ellipsis">
       <span class="md-typeset">
@@ -3032,6 +3043,17 @@
     <ul class="md-nav__list" data-md-component="toc" data-md-scrollfix>
       
         <li class="md-nav__item">
+  <a href="#execution-and-extension-options" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        Execution and extension options
+      </span>
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
   <a href="#freeze-boundary" class="md-nav__link">
     <span class="md-ellipsis">
       <span class="md-typeset">
@@ -3245,6 +3267,71 @@ For a direct import, change <code>from structax import CG</code> to
 if the result depends on a closed-over tensor whose gradient is recorded. Earlier versions
 dropped that gradient silently. See
 <a href="../derivatives/#freezing-part-of-a-model">Freezing part of a model</a>.</p>
+<h2 id="execution-and-extension-options">Execution and extension options<a class="headerlink" href="#execution-and-extension-options" title="Permanent link">&para;</a></h2>
+<table>
+<thead>
+<tr>
+<th>Earlier spelling</th>
+<th>v0.6.0</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>checks="full"</code> or <code>checks="fast"</code></td>
+<td><code>verify_residuals=True</code> (default) or <code>False</code>. Only Python and NumPy booleans are accepted. Lean always requires full verification.</td>
+</tr>
+<tr>
+<td><code>fn.checks</code>, <code>fn.with_checks("fast")</code></td>
+<td><code>fn.verify_residuals</code>, <code>fn.with_options(verify_residuals=False)</code>. Omitted options inherit from the original builder.</td>
+</tr>
+<tr>
+<td><code>plan.program(checks="full")</code>, <code>plan.diagram(checks="full")</code></td>
+<td>Pass <code>show_checks=True</code>. The default <code>False</code> gives the summary.</td>
+</tr>
+<tr>
+<td><code>compiled.explain()</code> and forwarded inspection attributes</td>
+<td>Inspect <code>compiled.plan</code>, for example <code>compiled.plan.explain()</code>.</td>
+</tr>
+<tr>
+<td><code>tune=True</code>, <code>tune_candidates=</code>, <code>tune_repeats=</code></td>
+<td><code>tune=stx.api.Tuning(candidates=5, repeats=5)</code>. Leave <code>tune=None</code> for static planning or a persistent cache.</td>
+</tr>
+<tr>
+<td><code>Library.compose</code>, <code>select</code>, <code>api.default_library</code>, <code>api.default_codecs</code></td>
+<td><code>stx.rules.Rules.compose</code>, <code>stx.api.default_rules</code>, <code>stx.api.default_rules.codecs</code>. The experimental collection is <code>structax.api.experimental.rules</code>.</td>
+</tr>
+<tr>
+<td><code>library=</code> or <code>codecs=</code></td>
+<td>Pass <code>rules=</code> to execution, planning and loading. Add codecs through a <code>Provider</code>. <code>save_plan(plan, path)</code> takes its selection from <code>plan.rules</code>.</td>
+</tr>
+<tr>
+<td><code>theorem=</code>, <code>Rule.theorem</code>, <code>Rule.category</code></td>
+<td><code>proof=</code>, <code>Rule.proof</code>, <code>Rule.kind</code>. Use <code>stx.rules.pullback</code> and kind <code>"pullback"</code> in place of <code>derivative</code>.</td>
+</tr>
+<tr>
+<td>Distribution factory <code>working_dtype=</code></td>
+<td>Pass <code>limits=stx.Limits(working_dtype="float64")</code>. All <code>Limits</code> arguments are keyword-only.</td>
+</tr>
+<tr>
+<td><code>curvature.kfac(..., properties=props)</code></td>
+<td><code>stx.assume(stx.curvature.kfac(...), *props)</code></td>
+</tr>
+</tbody>
+</table>
+<p>Put properties immediately after required data. Pass <code>diagonal=</code> and <code>off_diagonal=</code>
+to <code>tridiagonal_toeplitz</code> and <code>reflective_tridiagonal</code>, <code>upper=</code> to <code>block_tridiagonal</code>,
+<code>boundary_columns=</code> and <code>boundary_block=</code> to <code>bordered_block_banded</code>, <code>transitions=</code>
+to <code>semiseparable</code>, <code>right=</code> to <code>tiled_kernel</code> and <code>signature=</code> to <code>TensorNetwork.from_array</code>.
+For <code>hss</code>, pass <code>v_bases=</code>, <code>b_generators=</code>, <code>r_transfers=</code> and <code>w_transfers=</code> by keyword.</p>
+<p>The default <code>errors="nan"</code> masks failed floating and complex answers. Successful
+integer and boolean answers pass through, and failed ones raise <code>NumericalError</code>.
+<code>errors="warn"</code> adds a warning for concrete failures. Use <code>errors="raise"</code> to
+raise for any failure. On methods of objects that store this policy, <code>None</code>
+inherits the object's setting.</p>
+<p><code>limits=None</code> selects the function's usual budget. Ordinary plans use <code>Limits()</code>,
+<code>to_dense</code> allows one million formed entries, and the algebraic Riccati solvers
+allow zero dense entries in their constituent plans by default. <code>factor</code> retains
+forms without a right-hand side. Set <code>verify_residuals</code> on the subsequent solve.</p>
 <h2 id="freeze-boundary">Freeze boundary<a class="headerlink" href="#freeze-boundary" title="Permanent link">&para;</a></h2>
 <p>Starting in v0.6.0, Structax commits to keeping the following numerical API
 compatible through v1.0.</p>
@@ -3851,11 +3938,11 @@ the freeze.</p>
 </tr>
 <tr>
 <td><code>stx.default_codecs</code></td>
-<td><code>stx.api.default_codecs</code></td>
+<td><code>stx.api.default_rules.codecs</code></td>
 </tr>
 <tr>
 <td><code>stx.default_library</code></td>
-<td><code>stx.api.default_library</code></td>
+<td><code>stx.api.default_rules</code></td>
 </tr>
 <tr>
 <td><code>stx.default_rules</code></td>
@@ -3886,7 +3973,7 @@ the freeze.</p>
 <tbody>
 <tr>
 <td><code>stx.Library</code></td>
-<td><code>stx.rules.Library</code></td>
+<td><code>stx.rules.Rules</code></td>
 </tr>
 <tr>
 <td><code>stx.Provider</code></td>
