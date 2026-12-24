@@ -309,7 +309,7 @@ def test_circulant_kronecker_adi_uses_public_helpers():
     assert "solve_adi" in plan.explain()
     matrix = np.kron(left, np.eye(2)) + np.kron(np.eye(3), np.diag(right))
     np.testing.assert_allclose(
-        plan(query, errors="raise"), np.linalg.solve(matrix, rhs), atol=1e-12
+        plan(query, errors="raise"), np.linalg.solve(matrix, rhs), rtol=1e-12, atol=1e-12
     )
 
 

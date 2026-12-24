@@ -507,7 +507,7 @@ def lobpcg_eigenvalues(a: Operator, k: int, which: str, method: LOBPCG, key: Arr
     method=Hutchinson,
     offer=lambda q: (
         Hutchinson(num_probes=q.method.num_probes, inner_method=q.method)
-        if q.method.num_probes < 3
+        if isinstance(q.method, Auto) and q.method.num_probes < 3
         else None
     ),
     reference="M. F. Hutchinson, Commun. Stat. Simul. Comput. 18 (1989)",
@@ -562,7 +562,7 @@ def diagonal_hutchinson(a: Operator, method: Hutchinson, key: Array, offset: int
 )
 def logdet_slq(query: Query) -> Array | tuple[Array, Array]:
     """log det A = tr log A = E[zᴴ log(A) z], and zᴴ log(A) z ≈ ‖z‖² Σ wᵢ log θᵢ, the
-    Gauss quadrature from `steps` Lanczos steps started at z. A node θᵢ that is not
+    Gauss quadrature from `num_steps` Lanczos steps started at z. A node θᵢ that is not
     positive leaves the answer `UNRESOLVED`."""
     a, method = query.operator, query.method
     probes = sign_probes(a, query.key, method.num_probes, tag=streams.SLQ)

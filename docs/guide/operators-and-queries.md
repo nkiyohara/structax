@@ -752,9 +752,7 @@ ones = np.ones(n - 1)
 A = stx.banded((ones, -2 * np.ones(n), ones), (-1, 0, 1))
 u0 = jnp.asarray(np.sin(np.pi * np.arange(1, n + 1) / (n + 1)))
 f = jnp.asarray(rng.standard_normal(n))
-step = stx.results(
-    stx.linalg.phi_sum(t * A, u0, t * f, method=stx.methods.TaylorExp(rtol=1e-12))
-)
+step = stx.results(stx.linalg.phi_sum(t * A, u0, t * f, method=stx.methods.TaylorExp(rtol=1e-12)))
 print(step.status_name)
 ```
 

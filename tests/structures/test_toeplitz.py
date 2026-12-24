@@ -18,12 +18,12 @@ from structax.families.toeplitz import (
     bttb,
 )
 from structax.families.toeplitz.algorithms import (
-    circulant_preconditioner,
     toeplitz_grid_sample,
     toeplitz_gs_diagonal,
     toeplitz_innovations,
 )
 from structax.methods import CirculantEmbedding
+from structax.preconditioning import circulant_preconditioner
 
 RULES = default_rules
 
