@@ -1301,8 +1301,12 @@ def imag_part(a):
 def _complex_part(a, imaginary):
     """Distribute components over sums, blocks and bilinear products."""
     if is_real(a.dtype):
-        # A zero weight keeps the index, domain and status checks of its operator.
-        return 0 * a if imaginary else a
+        if not imaginary:
+            return a
+        from .syntax import canonical_sum
+
+        # The zero map, unless the operator has an index, domain or status check to keep.
+        return canonical_sum((0,), (a,), shape=a.shape, dtype=a.dtype)
     if isinstance(a, (Identity, Zero)):
         return Zero(a.shape, real_dtype(a.dtype)) if imaginary else a.to(dtype=real_dtype(a.dtype))
     if isinstance(a, Sum):
