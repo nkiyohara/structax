@@ -101,6 +101,7 @@ class Syntax:
     format = staticmethod(_operator_text)
     selection = staticmethod(_axis_selection)
     convert = staticmethod(_convert_operator)
+    canonical_sum = staticmethod(canonical_sum)
     real = staticmethod(real_part)
     imag = staticmethod(imag_part)
     is_real = staticmethod(is_real)
