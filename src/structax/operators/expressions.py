@@ -1214,7 +1214,7 @@ def operators_in(value, *, nested=True):
             yield from operators_in(part, nested=nested)
 
 
-def requires_index_check(value) -> bool:
+def checks_indices(value) -> bool:
     """Whether an expression stores indices whose validity only an execution can decide."""
     return any(part.requires_index_check for part in operators_in(value))
 
@@ -1222,7 +1222,7 @@ def requires_index_check(value) -> bool:
 def index_statuses(value):
     """Yield the index checks of every operator in an expression, reduced over mapped blocks."""
     for part in operators_in(value, nested=False):
-        if not requires_index_check(part):
+        if not checks_indices(part):
             continue
         if (stack := part.mapped_blocks) is not None:
 

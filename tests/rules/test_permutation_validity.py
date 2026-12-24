@@ -295,7 +295,7 @@ def _operations(plan):
 
 
 def test_index_checks_stay_linear_and_certified_bijections_need_none():
-    from structax.operators import index_statuses, requires_index_check
+    from structax.operators import checks_indices, index_statuses
 
     n = 100_000
     order = np.random.default_rng(0).permutation(n)
@@ -303,8 +303,8 @@ def test_index_checks_stay_linear_and_certified_bijections_need_none():
     with stx.use_backend("numpy"):
         certified = permutation_from_bijection(order)
         checked = stx.permutation(order)
-        assert not requires_index_check(certified) and not tuple(index_statuses(certified))
-        assert requires_index_check(checked)
+        assert not checks_indices(certified) and not tuple(index_statuses(certified))
+        assert checks_indices(checked)
         work = []
         for p in (certified, checked):
             pair, norm = (p.H @ p) @ x, stx.norm(p, 2)
