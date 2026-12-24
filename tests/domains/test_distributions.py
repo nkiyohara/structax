@@ -301,6 +301,8 @@ def test_compiled_torch_gaussian_density():
 
 
 def test_domain_signatures_and_error_policy():
+    with pytest.raises(TypeError, match="from_scale"):
+        StudentT()
     step = stx.state_space.van_loan_step
     assert signature(step).return_annotation == tuple[Any, Any]
     assert signature(step.results).return_annotation == stx.Result[tuple[Any, Any]]
@@ -466,7 +468,7 @@ def test_student_t_sample_uses_one_independent_chi_square_per_event():
     K = stx.diag(jnp.asarray([2.0, 3.0]), stx.positive_definite)
     loc = jnp.array([1.0, -0.5])
     df = 6.0
-    student = StudentT(df, loc, K)
+    student = StudentT.from_scale(df, K, loc=loc)
     key = jax.random.key(12)
     normal, mixing = jax.random.split(jax.random.fold_in(key, streams.STUDENT_T))
     gaussian = Gaussian.from_covariance(K, mean=jnp.zeros(2))
