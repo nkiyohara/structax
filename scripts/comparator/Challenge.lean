@@ -58,10 +58,10 @@ open Structax.CheckedProduct
 
 def query : List (Factor 3) := [⟨⟨2, by decide⟩, true⟩, ⟨⟨0, by decide⟩, true⟩]
 
-def program : Term 3 120 :=
-  let v12 : Term 3 120 := .reciprocal ⟨12, by decide⟩ ⟨2, by decide⟩
-  let v20 : Term 3 120 := .reciprocal ⟨20, by decide⟩ ⟨0, by decide⟩
-  let v22 : Term 3 120 := .mul ⟨22, by decide⟩ v12 v20
+def program : Term 3 118 :=
+  let v12 : Term 3 118 := .reciprocal ⟨12, by decide⟩ ⟨2, by decide⟩
+  let v20 : Term 3 118 := .reciprocal ⟨20, by decide⟩ ⟨0, by decide⟩
+  let v22 : Term 3 118 := .mul ⟨22, by decide⟩ v12 v20
   v22
 
 def status (valid : Fin 3 → Bool) (finite : Bool) : ℕ :=
