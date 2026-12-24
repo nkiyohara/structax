@@ -376,7 +376,7 @@ NOT_CONVERGED 1
 
 The residual norm, `rtol` times the norm of the right-hand side and `atol` are compared
 at their own scales, so a small row cannot disappear beside a large one. With a
-right-hand side of $(10^{25}, 10^{-22})$ in float32 and `atol=1e-24`, a solution that
+right-hand side of $(10^{25}, 10^{-22})$ in float32, `rtol=0` and `atol=1e-24`, a solution that
 leaves the second row unsolved is `NOT_CONVERGED`. The recurrences of CG, MINRES,
 GMRES and LSMR divide each right-hand side by its largest entry. A row more than the
 range of the dtype below it is lost there, and further iterations cannot recover it. Use

@@ -104,7 +104,7 @@ solve(K, y)
 stage       |     flops | stored entries | depth
 factor      | 120000000 |         240001 |     1
 solve(K, y) |  56604001 |         681603 |    11
-checks      |  16760041 |         560062 |    62
+checks      |  17120032 |         920052 |    62
 ```
 
 The planner recognized the Kronecker sum as a Sylvester operator,

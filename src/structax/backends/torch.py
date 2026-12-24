@@ -201,12 +201,18 @@ def _matmul(a, b):
     return a @ b
 
 
+def _operand(value, other):
+    """A Python float takes the dtype it meets. The default dtype would round it to float32."""
+    inexact = type(value) is float and (other.is_floating_point() or other.is_complex())
+    return torch.as_tensor(value, dtype=other.dtype if inexact else None, device=other.device)
+
+
 def _binary(operation):
     def call(a, b):
         if not isinstance(a, torch.Tensor):
-            a = torch.as_tensor(a, device=b.device)
+            a = _operand(a, b)
         if not isinstance(b, torch.Tensor):
-            b = torch.as_tensor(b, device=a.device)
+            b = _operand(b, a)
         return operation(a, b)
 
     return call

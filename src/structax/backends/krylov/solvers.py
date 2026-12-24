@@ -148,18 +148,18 @@ class Solvers(Recurrence):
     def stationary(self, image, rhs, adjoint, bound, rtol, atol, primal):
         """Whether ‖r‖ ≤ atol + `primal` or ‖Aᴴ r‖ ≤ atol + rtol ‖A‖ ‖r‖ for r = b − A x.
 
-        `bound` holds the factors of a lower bound on ‖A‖. The adjoint acts on r at unit
-        size, because the physical Aᴴ r can underflow while its tolerance does not.
+        `bound` holds the factors of a lower bound on ‖A‖. The adjoint acts on a
+        scaled r, because the physical Aᴴ r can underflow while its tolerance does not.
         """
         accuracy = self.accuracy
-        power, unit, length = accuracy.residual(image, rhs)
-        normal, status = adjoint(unit)
+        norm, (power, scaled), unresolved = accuracy.residual(image, rhs)
+        normal, status = adjoint(scaled)
         normal_power, normal_length = accuracy.scaled_length(normal)
-        compatible = accuracy.at_most((power, length), (atol,), *primal)
-        optimal = accuracy.at_most(
-            (power + normal_power, normal_length), (atol,), (rtol, *bound, (power, length))
-        )
-        finite = self.xp.isfinite(length) & self.xp.isfinite(normal_length)
+        compatible = accuracy.at_most(norm, (atol,), *primal)
+        terms = (atol,), (rtol, *bound, norm)
+        optimal = accuracy.at_most((power + normal_power, normal_length), *terms)
+        optimal = optimal & accuracy.at_most(unresolved, *terms)
+        finite = self.xp.isfinite(norm[1]) & self.xp.isfinite(normal_length)
         return (compatible | optimal) & finite, status
 
     def batched_conjugate_gradient(
@@ -1298,7 +1298,7 @@ class Solvers(Recurrence):
             x = initial + delta
             image, last = action(x)
             aw, ws = action(witness)
-            bound = (self.norm(aw) / self.unit(self.norm(witness)),)
+            bound = (self.accuracy.quotient(aw, witness),)
             primal = ((rtol, self.accuracy.scaled_length(rhs)),)
             done, ns = self.stationary(image, rhs, adjoint, bound, rtol, atol, primal)
             status = xp.maximum(status, xp.maximum(failure, xp.maximum(last, xp.maximum(ns, ws))))

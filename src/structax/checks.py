@@ -31,6 +31,7 @@ backward_error_metrics = _accuracy.backward_error_metrics
 within_tolerance = _accuracy.within_tolerance
 at_most = _accuracy.at_most
 residual = _accuracy.residual
+quotient = _accuracy.quotient
 scaled_length = _accuracy.scaled_length
 
 
@@ -144,7 +145,7 @@ def least_squares_error(
     """‖Aᴴ (b − A x)‖ / (‖A‖ (‖A‖ ‖x‖ + ‖b‖)) per column, with 0/0 = 0: the residual's
     departure from orthogonality to the range of A, relative to what rounding allows.
     2^power · `a_h_r` is Aᴴ (b − A x) applied by the operator's own definition. Pass Aᴴ applied
-    to the unit residual, which cannot underflow with the scale of b. Without a bound on
+    to the vector of `residual`, which cannot underflow with the scale of b. Without a bound on
     ‖A‖ it is replaced by ‖A x‖ / ‖x‖, which can only be stricter."""
 
     log_x = _log_length(x)
@@ -162,8 +163,8 @@ def least_squares_error(
 def least_squares_converged(a_x, a_h_r, x, b, rtol, atol, *, residual, witness=None):
     """Test compatibility or stationarity with lower bounds measured on the original operator.
 
-    `residual` is the pair (power, length) of ‖b − A x‖, and `a_h_r` is Aᴴ applied to the
-    residual divided by 2^power.
+    `residual` holds the three pairs of `residual(a_x, b)`, and `a_h_r` is Aᴴ applied to the
+    vector of the second.
     """
     log_x, log_ax = _log_length(x), _log_length(a_x)
     log_a = k.where(k.eq(log_x, -float("inf")), -float("inf"), log_ax - log_x)
@@ -172,17 +173,16 @@ def least_squares_converged(a_x, a_h_r, x, b, rtol, atol, *, residual, witness=N
         log_v = _log_length(direction)
         measured = _log_length(image) - log_v
         log_a = k.maximum(log_a, k.where(k.isfinite(measured), measured, -float("inf")))
-    power, _ = residual
-    log_r = _log_norm(*residual)
+    norm, (power, _), unresolved = residual
+    log_r = _log_norm(*norm)
     log_atol = _log_bound(atol)
     compatible = _log_denominator(
         log_atol, _log_bound(rtol) + _log_denominator(_log_length(b), log_a + log_x)
     )
     stationary = _log_denominator(log_atol, _log_bound(rtol) + log_a + log_r)
     finite = k.logical_and(k.all(k.isfinite(a_x), axis=0), k.all(k.isfinite(a_h_r), axis=0))
-    return k.logical_and(
-        finite, k.where(log_r <= compatible, True, _log_length(a_h_r, power) <= stationary)
-    )
+    normal = k.maximum(_log_length(a_h_r, power), _log_norm(*unresolved))
+    return k.logical_and(finite, k.where(log_r <= compatible, True, normal <= stationary))
 
 
 def projected_error(projected_residual: Array, x: Array, b: Array, sigma_max: Array) -> Array:

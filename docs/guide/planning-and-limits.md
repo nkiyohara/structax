@@ -325,7 +325,7 @@ stage       |  flops | stored entries | depth
 factor      | 463539 |         110311 |    23
 solve(K, y) |  51204 |          21506 |    23
 logdet(K)   |   1210 |            916 |    22
-checks      |  52174 |          21503 |   100
+checks      |  52965 |          22392 |    99
 ```
 
 The final line, stored separately in `summary`, reports full checks and compares
@@ -492,13 +492,13 @@ program(K: f64[n, n], y: f64[n]) {  # n=4
   %8 = mul(%4, %7)  ! positive_definite, finite, hermitian, unresolved  # 1
   return (%3, %8)
 }
-203 lines
-return (x=output(%194, status=%192, backward_error=%174, residual_norm=%175, rhs_norm=%176), logdet=output(%204, status=%202))
+201 lines
+return (x=output(%192, status=%190, backward_error=%172, residual_norm=%173, rhs_norm=%174), logdet=output(%202, status=%200))
 ```
 
 With the default `show_checks=False` the check instructions are left out, and the first
 line says so. `show_checks=True` includes every check, diagnostic and status; the full
-program of this plan has 203 lines and returns each output with its status, and the
+program of this plan has 201 lines and returns each output with its status, and the
 solve with its backward error and the norms it is computed from. The options are those
 of `diagram` without `format`: `derivative="reverse"` or `"forward"` shows a derivative
 program, and `input_names` and `output_names` label the inputs and outputs.
@@ -540,13 +540,13 @@ stage       |                                                    flops |        
 factor      |           1/3 m^3 + 13 m^2 + n log₂(n) + 2 m + 4 n + 264 |        11 m^2 + 3 m + 4 n + 273 |    39
 solve(K, y) | 2 m n log₂(n) + 2 m^2 n + 2 m n + 3 m^2 + 12 m + 5 n + 7 | 6 m n + 2 m^2 + 13 m + 4 n + 13 |    35
 logdet(K)   |                                          12 m + 6 n + 32 |                  9 m + 3 n + 45 |    50
-checks      |                      2 m n log₂(n) + m^2 n + 20 m n + 50 |                     16 m n + 69 |    73
+checks      |                      2 m n log₂(n) + m^2 n + 29 m n + 41 |                     25 m n + 59 |    73
 m = 40, n = 64
 stage       |  flops | stored entries | depth
 factor      |  43117 |          18249 |    39
 solve(K, y) | 246247 |          19349 |    35
 logdet(K)   |    896 |            597 |    50
-checks      | 184370 |          41029 |    73
+checks      | 207401 |          64059 |    73
 ```
 
 The formula is $O(m^3 + m^2 n + m n \log n)$: a Cholesky factorization of $A$, an FFT
@@ -598,8 +598,8 @@ except stx.PlanningError as error:
 ```text
 cannot answer  solve(K, y), logdet(K)
   at       K
-  missing  the plan needs 1/3·n³ + 23·n² + 47·n + 94 = 568,127 flops (n = 100); Limits.max_flops is 100,000
-  options  limits=stx.Limits(max_flops=568128)
+  missing  the plan needs 1/3·n³ + 23·n² + 55·n + 85 = 568,918 flops (n = 100); Limits.max_flops is 100,000
+  options  limits=stx.Limits(max_flops=568919)
 ```
 
 ??? note "Advanced limits"

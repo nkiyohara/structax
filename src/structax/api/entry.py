@@ -1274,7 +1274,7 @@ def cost(
         >>> print(stx.cost(stx.solve(K, y), names=[(K, "n"), (y, "b")]))
         stage       |     flops | stored entries | depth
         solve(K, b) |  12 n + 3 |       10 n + 7 |    15
-        checks      | 27 n + 54 |      17 n + 78 |    81
+        checks      | 35 n + 45 |      26 n + 67 |    80
         n = 1000
     """
     planned = plan(

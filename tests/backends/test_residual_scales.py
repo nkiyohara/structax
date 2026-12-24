@@ -1,6 +1,7 @@
 """An accepted solve satisfies its tolerance when the rows of a column differ widely in scale."""
 
 from fractions import Fraction
+from functools import partial
 
 import jax
 import jax.numpy as jnp
@@ -9,6 +10,7 @@ import pytest
 from support.arrays import to_host_array
 
 import structax as stx
+from structax import checks
 from structax import kernels as k
 from structax.checks import backward_error_metrics, within_tolerance
 from structax.methods import (
@@ -311,3 +313,154 @@ def test_compiled_graph_rejects_a_vanished_row(solver, compiler, vector):
     assert torch.isnan(value if vector else value[:, 0]).all()
     if not vector:
         torch.testing.assert_close(value[:, 1], b[:, 1])
+
+
+def _answer(backend, query, matrix, b, dtype, **options):
+    """The value and the status, from a compiled function on JAX."""
+
+    def run(matrix, b):
+        result = stx.results(query(matrix, b), **options)
+        return result.value, result.status
+
+    if backend.name == "jax":
+        run = jax.jit(run)
+    value, status = run(*(backend.array(np.asarray(v, dtype)) for v in (matrix, b)))
+    return to_host_array(value), int(to_host_array(status))
+
+
+@pytest.mark.parametrize("verify", [True, False])
+@pytest.mark.parametrize(
+    ("matrix", "b", "atol"),
+    [
+        # ‖Aᴴ b‖ is 1e-22, from a row that vanishes when b is divided by its largest entry.
+        ([[0.0], [1.0]], [1e25, 1e-22], 1e-24),
+        # Both rows of the scaled residual survive, but not their product with A.
+        ([[0.0], [2.0**-80]], [2.0**100, 1.0], 2.0**-90),
+    ],
+)
+def test_least_squares_keeps_a_small_informative_row(backend, matrix, b, atol, verify):
+    method = stx.methods.LSMR(rtol=0.0, atol=atol, max_iterations=1, preconditioner=None)
+    value, status = _answer(
+        backend,
+        lambda a, b: stx.lstsq(stx.dense(a), b, method=method),
+        matrix,
+        b,
+        np.float32,
+        verify_residuals=verify,
+    )
+    assert status == Status.NOT_CONVERGED
+    assert np.isnan(value).all()
+
+
+@pytest.mark.parametrize("dtype", [np.float32, np.float64])
+def test_stationarity_against_exact_products(backend, dtype):
+    """Accept a minimizer exactly, and nothing whose product is above the tolerance."""
+    info = np.finfo(dtype)
+    top, low = 2.0 ** (info.maxexp - 28), 2.0 ** (info.minexp + 50)
+    a = backend.array(np.array([[0.0], [1.0]], dtype))
+    b = backend.array(np.array([top, low], dtype))
+    for x, expected in ((low, True), (low / 2, False), (0.0, False)):
+        x = backend.array(np.array([x], dtype))
+        image = a @ x
+        residual = checks.residual(image, b)
+        normal = a.T @ residual[1][1]
+        holds = checks.least_squares_converged(image, normal, x, b, 0.0, low / 8, residual=residual)
+        assert bool(to_host_array(holds)) is expected
+
+
+@pytest.mark.parametrize("verify", [True, False])
+@pytest.mark.parametrize("dtype", [np.float32, np.float64])
+def test_a_row_at_the_overflow_limit_keeps_a_normal_one(backend, dtype, verify):
+    """Halving the smallest normal numbers would flush them to zero on XLA."""
+    info = np.finfo(dtype)
+    top, tiny = 2.0 ** (info.maxexp - 1), 2.0**info.minexp
+    method = stx.methods.CG(rtol=0.0, atol=tiny, max_iterations=1, preconditioner=None)
+    value, status = _answer(
+        backend,
+        lambda d, b: stx.solve(stx.diag(d, stx.positive_definite), b, method=method),
+        [1.0, 2.0],
+        [top, 1.5 * tiny],
+        dtype,
+        verify_residuals=verify,
+    )
+    assert status == Status.NOT_CONVERGED
+    assert np.isnan(value).all()
+
+
+@pytest.mark.parametrize("dtype", [np.float32, np.float64])
+def test_each_row_has_its_own_offset(backend, dtype):
+    """Neighbors at the bottom of the range differ by a subnormal beside any other row."""
+    info = np.finfo(dtype)
+    tiny = 2.0**info.minexp
+    difference = tiny / 2
+    for top in (1.0, 2.0 ** (info.maxexp - 1)):
+        b = backend.array(np.array([top, 1.5 * tiny], dtype))
+        image = backend.array(np.array([top, tiny], dtype))
+        within = checks.within_tolerance
+        for atol, expected in ((difference, True), (difference * 0.75, False)):
+            run = partial(within, rtol=0.0, atol=atol)
+            run = jax.jit(run) if backend.name == "jax" else run
+            assert bool(to_host_array(run(image, b))) is expected
+
+
+def test_an_infinite_bound_admits_nothing(backend):
+    """A product that overflows is no tolerance. Finite factors with a huge product are."""
+    one, huge, inf = (backend.array(np.float32(v)) for v in (1.0, 2.0**127, np.inf))
+    norm = 0, one
+    assert not to_host_array(checks.at_most(norm, (1e-3, inf, norm)))
+    assert not to_host_array(checks.at_most(norm, (1.0, norm), (inf,)))
+    assert to_host_array(checks.at_most((250, one), (huge, huge, norm)))
+    assert not to_host_array(checks.at_most((260, one), (huge, huge, norm)))
+
+
+def test_a_python_float_keeps_its_precision_beside_an_array(backend):
+    x = backend.array(np.array([1.0, 2.0**1000]))
+    np.testing.assert_array_equal(to_host_array(k.mul(x, 0.1)), [0.1, 0.1 * 2.0**1000])
+    np.testing.assert_array_equal(to_host_array(k.le(x, 2.0**999)), [True, False])
+    np.testing.assert_array_equal(to_host_array(k.maximum(x, 2.0**1001)), [2.0**1001] * 2)
+
+
+def test_a_ratio_of_lengths_outside_the_range(backend):
+    x = backend.array(np.full((16, 2), 2.0**127, np.float32))
+    y = backend.array(np.array([[2.0**-100, 0.0]], np.float32))
+    power, length = checks.quotient(x, y)
+    ratio = np.ldexp(np.asarray(to_host_array(length), np.float64), to_host_array(power))
+    np.testing.assert_array_equal(ratio, [2.0**229, 0.0])
+
+
+def _tall(scale):
+    rng = np.random.default_rng(0)
+    base = rng.uniform(0.4, 1, (16, 2))
+    b = rng.normal(size=16) + base @ np.array([1.0, -2.0])
+    return (base * scale).astype(np.float32), b.astype(np.float32)
+
+
+@pytest.mark.parametrize("verify", [True, False])
+def test_an_overflowing_witness_accepts_no_iterate(backend, verify):
+    """‖A w‖ exceeds float32 here, and one step leaves the solution far from the minimizer."""
+    matrix, b = _tall(2.0**126.25)
+    method = stx.methods.LSMR(
+        rtol=1e-3, atol=0.0, max_iterations=1, x0=backend.array(np.zeros(2, np.float32))
+    )
+    _, status = _answer(
+        backend,
+        lambda a, b: stx.lstsq(stx.dense(a), b, method=method),
+        matrix,
+        b,
+        np.float32,
+        verify_residuals=verify,
+    )
+    assert status == Status.NOT_CONVERGED
+
+
+@pytest.mark.parametrize("scale", [2.0**-100, 1.0, 2.0**100])
+@pytest.mark.parametrize("iterative", [True, False])
+def test_least_squares_converges_at_every_matrix_scale(backend, scale, iterative):
+    matrix, b = _tall(scale)
+    method = stx.methods.LSMR(rtol=1e-5, atol=0.0, max_iterations=20) if iterative else None
+    value, status = _answer(
+        backend, lambda a, b: stx.lstsq(stx.dense(a), b, method=method), matrix, b, np.float32
+    )
+    assert status == Status.OK
+    exact = np.linalg.lstsq(matrix.astype(float), b.astype(float), rcond=None)[0]
+    np.testing.assert_allclose(value, exact, rtol=1e-3)

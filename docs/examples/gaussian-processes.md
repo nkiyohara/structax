@@ -458,7 +458,7 @@ stage       |    flops | stored entries | depth
 factor      |  6594843 |         368765 |   104
 solve(K, y) | 10608021 |         132028 |    35
 logdet(K)   |     1137 |            705 |    47
-checks      |  2892050 |         180071 |    73
+checks      |  3000041 |         288061 |    73
 ```
 
 $K$ has $n = 12{,}000$ rows, but the plan factors only the

@@ -239,7 +239,7 @@ class Accuracy:
         return self.at_most(residual, (rtol, rhs), (atol,))
 
     def at_most(self, value, *terms):
-        """Whether a finite norm is at most a sum of products of nonnegative factors.
+        """Whether a finite norm is at most a finite sum of products of nonnegative factors.
 
         The norm is a pair (power, length). So is a factor, unless it is a number or
         an array. All terms are divided by the largest of them. What underflows is then
@@ -265,7 +265,16 @@ class Accuracy:
         for exponent, fraction in products:
             bound = bound + self.k.ldexp(fraction, exponent - largest)
         within = self.k.le(self.k.ldexp(length, power - largest), bound)
-        return self.k.logical_and(self.k.isfinite(length), within)
+        # An infinite factor is an overflow, not a tolerance that admits everything.
+        finite = self.k.logical_and(self.k.isfinite(length), self.k.isfinite(bound))
+        return self.k.logical_and(finite, within)
+
+    def quotient(self, x, y):
+        """‖x‖ / ‖y‖ per column as a pair (power, length), or zero where y vanishes."""
+        (power, length), (unit, divisor) = self.scaled_length(x), self.scaled_length(y)
+        vanishes = self.k.eq(divisor, 0)
+        length = self.k.where(vanishes, 0, length)
+        return power + -unit, self.k.div(length, self.k.where(vanishes, 1, divisor))
 
     def _product(self, factors, dtype):
         """The power and the fraction of a product of numbers, arrays and pairs."""
@@ -289,54 +298,77 @@ class Accuracy:
         return self.k.ones((), dtype=self.dtype(array), like=array) * value
 
     def residual(self, a_x, b):
-        """b − A x per column as 2^power · unit, with the Euclidean length of unit.
+        """Three pairs (power, value) for the residual b − A x of each column.
 
-        A nonzero unit has entries of moderate size, so the adjoint of A can be applied
-        to it where the physical residual would underflow or overflow.
+        They are its norm, the residual itself for the adjoint of A, and what that
+        product leaves unresolved. The vector puts its smallest nonzero row near one, so
+        products with small entries of A stay normal, and large entries keep the most room.
+        Rows can span more than the quarter of the exponent range allowed for this. Some
+        products can then vanish, no ‖Aᴴ r‖ far below ‖r‖ can be certified, and the third
+        norm is positive.
         """
-        _, shift, difference = self._difference(a_x, b, self._column_max(b))
-        power, unit = self._unit(difference)
-        return power - shift, unit, self._length(unit)
+        maxexp = self._residual_format(a_x, b)[3]
+        _, _, (power, exponents, offset, difference) = self._difference(a_x, b)
+        length = self._length(self.k.ldexp(difference, offset + -power))
+        present = self.k.where(self.k.eq(self._magnitude(difference), 0), power, exponents)
+        room = self._maximum(power + -present) + 1
+        resolved = self.k.le(room, maxexp // 4)
+        room = self.k.where(resolved, room, maxexp // 4)
+        vector = self.k.ldexp(difference, offset + (room + -power))
+        margin = int(b.shape[0]).bit_length() - maxexp // 2
+        unresolved = self.k.where(resolved, self._scalar_like(0, length), 1)
+        return (power, length), (power + -room, vector), (power + margin, unresolved)
 
     def _lengths(self, a_x, b):
         """The norms of b − A x and b, and the exponent of the larger of A x and b."""
         if self.dtype(b).kind in "biu":
             b = self.k.astype(b, dtype=np.dtype(self._residual_format(a_x, b)[0]))
-        b_max = self._column_max(b)
-        exponent, shift, difference = self._difference(a_x, b, b_max)
-        power, length = self.scaled_length(difference)
-        return (power - shift, length), self.scaled_length(b, b_max), exponent
+        exponent, b_max, (power, _, offset, difference) = self._difference(a_x, b)
+        length = self._length(self.k.ldexp(difference, offset + -power))
+        return (power, length), self.scaled_length(b, b_max), exponent
 
     def _residual_format(self, a_x, b):
         return residual_format(self.dtype(a_x), self.dtype(b), self.default_dtype)
 
-    def _difference(self, a_x, b, b_max):
-        """The exponent of the larger operand, a shift and 2^shift · (b − A x), per column.
+    def _difference(self, a_x, b):
+        """The exponent of the larger operand, max |b| and the residual, per column.
 
-        Scaling both to a common size before subtracting would drop the small rows
-        of a column with a large one. A shift up is exact. It keeps the difference of
-        neighbors normal on a processor that flushes subnormal numbers. Only a column
-        in the largest binade is halved, so that opposite extremes stay finite. This
-        can round its subnormal entries by one unit.
+        The residual is (power, exponents, offset, difference): about the exponent of its
+        largest entry, those of all entries, and b − A x = 2^offset · difference. Each entry
+        has its own offset, so no row loses digits to another. A small entry is lifted,
+        which is exact and keeps the difference of neighbors normal on a processor that
+        flushes subnormal numbers. A large one is halved, also exactly, so that opposite
+        extremes stay finite.
         """
         name, cast_a, cast_b, maxexp, nmant = self._residual_format(a_x, b)
         if cast_a:
             a_x = self.k.astype(a_x, dtype=np.dtype(name))
         if cast_b:
             b = self.k.astype(b, dtype=np.dtype(name))
-        largest = self.k.maximum(b_max, self._column_max(a_x))
-        _, exponent = self.k.frexp(largest)
-        # Lift only the lower half of the range. Cotangents pass through 2^-shift.
-        small = self.k.le(exponent, maxexp // 2 - nmant)
-        small = self.k.logical_and(small, self.k.isfinite(largest))
-        shift = self.k.where(small, nmant + 1, 0)
-        shift = self.k.where(self.k.eq(exponent, maxexp), -1, shift)
+        magnitude = self._magnitude(b)
+        b_max = self._maximum(magnitude)
+        magnitude = self.k.maximum(magnitude, self._magnitude(a_x))
+        _, exponent = self.k.frexp(self._maximum(magnitude))
+        # Cotangents pass through 2^-offset, so lift only below the middle of the range.
+        small = self.k.le(magnitude, 2.0 ** (maxexp // 2 - nmant))
+        offset = self.k.where(small, -(nmant + 1), 1)
+        shift = -offset
         difference = self.k.sub(self.k.ldexp(b, shift), self.k.ldexp(a_x, shift))
-        return exponent, shift, difference
+        # A zero has no exponent. The smallest normal number stands in for it. That is below
+        # every other entry before the offsets, and at most a few digits above it after them.
+        magnitude = self.k.maximum(self._magnitude(difference), 2.0 ** (2 - maxexp))
+        _, exponents = self.k.frexp(magnitude)
+        exponents = exponents + offset
+        return exponent, b_max, (self._maximum(exponents), exponents, offset, difference)
+
+    def _magnitude(self, x):
+        return self.k.component_abs(x) if self.dtype(x).kind == "c" else self.k.abs(x)
+
+    def _maximum(self, x):
+        return (self.k.max if int(x.shape[0]) else self.k.sum)(x, axis=0)
 
     def _column_max(self, x):
-        magnitude = self.k.component_abs(x) if self.dtype(x).kind == "c" else self.k.abs(x)
-        return (self.k.max if int(x.shape[0]) else self.k.sum)(magnitude, axis=0)
+        return self._maximum(self._magnitude(x))
 
     def _nonzero(self, x):
         return self.k.where(self.k.eq(x, 0), 1, x)
