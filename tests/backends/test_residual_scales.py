@@ -290,7 +290,8 @@ def test_residual_norm_gradient_crosses_scales(autodiff_backend):
 @pytest.mark.torch
 @pytest.mark.parametrize("compiler", ["eager", "aot_eager"])
 @pytest.mark.parametrize("solver", ["cg", "minres", "gmres", "lsmr"])
-def test_compiled_graph_rejects_a_vanished_row(solver, compiler):
+@pytest.mark.parametrize("vector", [False, True])
+def test_compiled_graph_rejects_a_vanished_row(solver, compiler, vector):
     torch = pytest.importorskip("torch")
     method = SOLVERS[solver](rtol=0.0, atol=1e-24, max_iterations=1, preconditioner=None)
 
@@ -304,10 +305,9 @@ def test_compiled_graph_rejects_a_vanished_row(solver, compiler):
     b = torch.tensor([[1e25, 3.0], [1e-22, 0.0]])
     compiled = torch.compile(solve, fullgraph=True, isolate_recompiles=True, backend=compiler)
     try:
-        value = compiled(a, b)
-        single = compiled(a, b[:, 0])
+        value = compiled(a, b[:, 0] if vector else b)
     finally:
         torch._dynamo.reset()
-    assert torch.isnan(value[:, 0]).all()
-    torch.testing.assert_close(value[:, 1], b[:, 1])
-    assert torch.isnan(single).all()
+    assert torch.isnan(value if vector else value[:, 0]).all()
+    if not vector:
+        torch.testing.assert_close(value[:, 1], b[:, 1])

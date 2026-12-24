@@ -51,6 +51,22 @@ def spectral_gap(n: int, precision: np.finfo) -> float:
     return float(8.0 * int(n) * precision.eps)
 
 
+def residual_format(a_dtype, b_dtype, default_dtype=None):
+    """The dtype of b − A x, whether each operand needs a cast, and its exponent range.
+
+    A cast changes only the precision, since a real operand may meet a complex one.
+    """
+    dtype = working_dtype(a_dtype, b_dtype)
+    if dtype == "real":
+        dtype = default_dtype()
+    info = np.finfo(dtype)
+    casts = tuple(
+        source.kind not in "fc" or np.finfo(source).dtype != info.dtype
+        for source in (a_dtype, b_dtype)
+    )
+    return np.dtype(dtype).name, *casts, int(info.maxexp), int(info.nmant)
+
+
 class Accuracy:
     """Bind per-column checks to symbolic kernels or one native operation table."""
 
@@ -281,15 +297,14 @@ class Accuracy:
     def _lengths(self, a_x, b):
         """The norms of b − A x and b, and the exponent of the larger of A x and b."""
         if self.dtype(b).kind in "biu":
-            b = self.k.astype(b, dtype=self._residual_dtype(a_x, b))
+            b = self.k.astype(b, dtype=np.dtype(self._residual_format(a_x, b)[0]))
         b_max = self._column_max(b)
         exponent, shift, difference = self._difference(a_x, b, b_max)
         power, length = self.scaled_length(difference)
         return (power - shift, length), self.scaled_length(b, b_max), exponent
 
-    def _residual_dtype(self, a_x, b):
-        dtype = working_dtype(self.dtype(a_x), self.dtype(b))
-        return self.default_dtype() if dtype == "real" else dtype
+    def _residual_format(self, a_x, b):
+        return residual_format(self.dtype(a_x), self.dtype(b), self.default_dtype)
 
     def _difference(self, a_x, b, b_max):
         """The exponent of the larger operand, a shift and 2^shift · (b − A x), per column.
@@ -300,21 +315,18 @@ class Accuracy:
         in the largest binade is halved, so that opposite extremes stay finite. This
         can round its subnormal entries by one unit.
         """
-        dtype = self._residual_dtype(a_x, b)
-        info = np.finfo(dtype)
-        a_x, b = (
-            v
-            if self.dtype(v).kind in "fc" and np.finfo(self.dtype(v)).dtype == info.dtype
-            else self.k.astype(v, dtype=dtype)
-            for v in (a_x, b)
-        )
+        name, cast_a, cast_b, maxexp, nmant = self._residual_format(a_x, b)
+        if cast_a:
+            a_x = self.k.astype(a_x, dtype=np.dtype(name))
+        if cast_b:
+            b = self.k.astype(b, dtype=np.dtype(name))
         largest = self.k.maximum(b_max, self._column_max(a_x))
         _, exponent = self.k.frexp(largest)
         # Lift only the lower half of the range. Cotangents pass through 2^-shift.
-        small = self.k.le(exponent, info.maxexp // 2 - info.nmant)
+        small = self.k.le(exponent, maxexp // 2 - nmant)
         small = self.k.logical_and(small, self.k.isfinite(largest))
-        shift = self.k.where(small, info.nmant + 1, 0)
-        shift = self.k.where(self.k.eq(exponent, info.maxexp), -1, shift)
+        shift = self.k.where(small, nmant + 1, 0)
+        shift = self.k.where(self.k.eq(exponent, maxexp), -1, shift)
         difference = self.k.sub(self.k.ldexp(b, shift), self.k.ldexp(a_x, shift))
         return exponent, shift, difference
 

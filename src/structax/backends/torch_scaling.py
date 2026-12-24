@@ -6,7 +6,7 @@ import array_api_compat.torch as xp
 import numpy as np
 import torch
 
-from .accuracy import Accuracy
+from .accuracy import Accuracy, residual_format
 from .array_api import NativeOperations, component_abs, sum_squares
 
 
@@ -86,7 +86,18 @@ def frexp(x):
     return mantissa, exponent
 
 
-accuracy = Accuracy(
+@torch.compiler.assume_constant_result
+def _residual_format(a_dtype, b_dtype):
+    # Dynamo replaces np.result_type by a tensor operation, which returns no tensor here.
+    return residual_format(numpy_dtype(a_dtype), numpy_dtype(b_dtype))
+
+
+class _TensorAccuracy(Accuracy):
+    def _residual_format(self, a_x, b):
+        return _residual_format(a_x.dtype, b.dtype)
+
+
+accuracy = _TensorAccuracy(
     # The compatible namespace asks for a result type when it meets a scalar tensor,
     # which Dynamo cannot trace. The native functions promote by themselves.
     NativeOperations(
