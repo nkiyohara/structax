@@ -128,3 +128,18 @@ def test_negative_integer_power(backend):
     result = stx.results(stx.slogdet(op))
     assert result.ok
     np.testing.assert_allclose(result.value[0], (1 - 1j) / np.sqrt(2), atol=1e-14, rtol=0)
+
+
+@pytest.mark.parametrize("dtype", [np.complex64, np.complex128])
+def test_only_exact_diagonal_weights_have_period_eight(backend, dtype):
+    eye = stx.identity(2**32, dtype=dtype)
+    exact = stx.results(stx.slogdet((1 + 1j) * eye))
+    assert exact.ok
+    np.testing.assert_allclose(exact.value[0], 1, atol=8 * np.finfo(dtype).eps, rtol=0)
+
+    # A one-ulp change breaks periodicity even though the two entries
+    # would pass an approximate equality test before exponentiation.
+    adjacent = dtype(complex(1, 1 + np.finfo(dtype).eps))
+    result = stx.results(stx.slogdet(backend.array(adjacent) * eye))
+    assert result.status == stx.Status.UNRESOLVED
+    assert np.isnan(result.value).all()
