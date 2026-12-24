@@ -640,7 +640,7 @@ ROOM = {
             unit(n // 2, B**62 + 1j * B**-114, n),
             unit(0, B**62 - 1j * B**-114, n),
         )
-        for n in (16, 32, 64)
+        for n in (16, 32, 64, 128, 256)
     },
     **{
         f"lags at 2⁻⁶² beside a 1-norm bound past the largest number for t = {t:g}": (

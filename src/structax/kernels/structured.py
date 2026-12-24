@@ -37,8 +37,10 @@ def _dst_flops(a, *, axis=0):
 
 
 @kernel(result=lambda a, **_: (a.shape, _fourier_dtype(a)), flops=_fft_flops, kernel_class="fft")
-def fft(a: Array, *, axis: int = 0, inverse: bool = False) -> Array:
-    """The unitary discrete DFT transform along `axis`, or its inverse."""
+def fft(a: Array, *, axis: int = 0, inverse: bool = False, exact: bool = False) -> Array:
+    """Unitary DFT by default. For exact mode at m = 2ᵏ > 1, divide the forward sum
+    by p = 2^ceil(k/2) and the inverse sum by m/p. The pair need not be adjoints.
+    """
 
 
 @kernel(
