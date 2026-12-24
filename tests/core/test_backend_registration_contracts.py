@@ -7,6 +7,7 @@ import weakref
 from contextlib import contextmanager, nullcontext
 from dataclasses import fields, replace
 from importlib import import_module
+from math import frexp
 from pathlib import Path
 
 import jax
@@ -816,8 +817,10 @@ def test_method_controls():
                         scan = next(ins for ins in body if ins.op == "_adi_scan")
                         assert int(scan.inputs[-1].shape[0]) == count
                     else:
+                        # A tolerance can also appear as its fraction and its power of two.
                         assert any(a.get(name) == value for a in attrs) or (
-                            name != "max_iterations" and value in constants
+                            name != "max_iterations"
+                            and (value in constants or set(frexp(value)) <= set(constants))
                         ), (cls, name)
             assert covered == {
                 cls

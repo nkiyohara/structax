@@ -211,6 +211,50 @@ def _second_derivative(*args, **options):
     raise Unsupported("second derivatives of a plan require a supported forward-over-reverse rule")
 
 
+_tied = Primitive("structax_tied")
+_tied.multiple_results = True
+
+
+def _tied_batch(arguments, axes, *, count):
+    size = next(x.shape[d] for x, d in zip(arguments, axes, strict=True) if d is not None)
+    values = tuple(
+        jnp.broadcast_to(x, (size, *x.shape)) if d is None else jnp.moveaxis(x, d, 0)
+        for x, d in zip(arguments[:count], axes[:count], strict=True)
+    )
+    # The inputs have done their work. The mapped values share the axis from here on.
+    rest = tuple(arguments[count:])
+    return _tied.bind(*values, *rest, count=count), (0,) * count
+
+
+_tied.def_impl(lambda *arguments, count: list(arguments[:count]))
+_tied.def_abstract_eval(lambda *arguments, count: arguments[:count])
+mlir.register_lowering(
+    _tied, mlir.lower_fun(lambda *arguments, count: arguments[:count], multiple_results=True)
+)
+batching.primitive_batchers[_tied] = _tied_batch
+
+
+def tie(function: Callable) -> Callable:
+    """`function` with every inexact output mapped whenever one of its inputs is.
+
+    `_batch` maps all tangents together. Inside a mapped scan, JAX 0.12 gives an output an
+    extra axis when its tangent is mapped and its value is not, as for an output that
+    does not depend on the mapped input.
+    """
+
+    def tied(*args):
+        leaves, structure = jax.tree.flatten(function(*args))
+        inputs = tuple(x for x in jax.tree.leaves(args) if isinstance(x, jax.Array))
+        slots = [i for i, x in enumerate(leaves) if jnp.issubdtype(x.dtype, jnp.inexact)]
+        if slots and inputs:
+            values = _tied.bind(*(leaves[i] for i in slots), *inputs, count=len(slots))
+            for i, value in zip(slots, values, strict=True):
+                leaves[i] = value
+        return structure.unflatten(leaves)
+
+    return tied
+
+
 _linear.def_impl(_evaluate)
 _linear.def_abstract_eval(lambda *args, results, **options: results)
 mlir.register_lowering(_linear, mlir.lower_fun(_evaluate, multiple_results=True))

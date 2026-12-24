@@ -247,6 +247,33 @@ def test_jax_transforms(chunk, transform):
     np.testing.assert_allclose(apply(actual), apply(reference), atol=1e-12)
 
 
+@pytest.mark.parametrize("chunk", [None, 2])
+def test_jax_maps_an_output_independent_of_the_mapped_input(chunk):
+    """Its value and its tangent need the same axis inside the scan over chunks."""
+    import jax.numpy as jnp
+
+    a = 2 * jnp.eye(3)
+    b = jnp.arange(15.0).reshape(5, 3)
+    scale = jnp.diag(jnp.arange(1.0, 4.0))
+
+    def pair(matrix, rhs):
+        return solve(matrix, rhs), stx.apply(stx.dense(scale), rhs)
+
+    def total(matrix):
+        q = stx.batch(pair, matrix, b, ndims=(0, 1), chunk_size=chunk)
+        x, y = stx.compute(q)
+        assert y.shape == b.shape
+        return x.sum() + (y * matrix[0, 0]).sum()
+
+    def reference(matrix):
+        return jnp.linalg.solve(matrix, b.T).sum() + (b @ scale * matrix[0, 0]).sum()
+
+    def mapped(f):
+        return jax.grad(lambda x: jax.vmap(f)(x).sum())(jnp.stack((a, a * 2)))
+
+    np.testing.assert_allclose(mapped(total), mapped(reference), atol=1e-12)
+
+
 @pytest.mark.torch
 @pytest.mark.parametrize("chunk", [None, 2])
 @pytest.mark.parametrize("transform", ["grad", "jvp"])
