@@ -37,8 +37,8 @@ def test_every_public_name_is_in_the_reference():
     catalogs = (stx.tensor_ops, stx.linalg, stx.methods, stx.properties, stx.structures, stx.api)
     for catalog in catalogs:
         assert set(catalog.__all__) <= listed
-    # These three rule types moved from the root alongside the numerical catalogs.
-    assert {"Rules", "Library", "Provider"} <= listed
+    # These rule types moved from the root alongside the numerical catalogs.
+    assert {"Rules", "Rule", "Provider"} <= listed
 
 
 def test_the_rule_and_theorem_counts_are_current():

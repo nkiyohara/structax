@@ -17,7 +17,7 @@ from ..backends import array_dtype, backend_of, native_backend_of, register_kind
 from ..families.lti_state_space.algorithms import time_scan
 from ..fields import PyTreeNode, array_leaves, map_leaves, static
 from ..kernels import streams
-from ..limits import Limits
+from ..limits import Limits, strict_bool
 from ..operators import Array, Operator, block_diag, dense
 from ..properties import positive_definite
 from ..queries import dense_entries, sample, solve
@@ -102,7 +102,7 @@ class LinearGaussianStateSpace(PyTreeNode):
     initial_covariance: Any
     cross_covariance: Any
     limits: Limits = static(default=Limits())
-    errors: Literal["nan", "raise"] = static(default="nan")
+    errors: Literal["nan", "raise", "warn"] = static(default="nan")
     verify_residuals: bool = static(default=True)
     rules: Rules = static(default=default_rules)
     _length: int | None = static(default=None)
@@ -118,10 +118,10 @@ class LinearGaussianStateSpace(PyTreeNode):
         initial_covariance: Array | Operator | Literal["stationary"] | None = None,
         *,
         cross_covariance: Array | Operator | Literal[0] | None = None,
-        limits: Limits | None = None,
         rules: Rules | None = None,
-        errors: Literal["nan", "raise"] = "nan",
+        limits: Limits | None = None,
         verify_residuals: bool = True,
+        errors: Literal["nan", "raise", "warn"] = "nan",
     ):
         validate_errors(errors)
         limits = Limits() if limits is None else limits
@@ -258,10 +258,10 @@ class LinearGaussianStateSpace(PyTreeNode):
         initial_covariance: Array | Literal["stationary"] | None = None,
         *,
         cross_covariance: Array | Operator | Literal[0] | None = None,
-        limits: Limits | None = None,
         rules: Rules | None = None,
-        errors: Literal["nan", "raise"] = "nan",
+        limits: Limits | None = None,
         verify_residuals: bool = True,
+        errors: Literal["nan", "raise", "warn"] = "nan",
     ) -> Result[Self]:
         """Sample the continuous SDE dx = A x dt + dβ at the given observation times.
 
@@ -284,6 +284,7 @@ class LinearGaussianStateSpace(PyTreeNode):
         Returns:
             A `LinearGaussianStateSpace` on the T observation times.
         """
+        verify_residuals = strict_bool(verify_residuals)
         validate_errors(errors)
         backend = backend_of(drift, diffusion, times)
         times = backend.asarray(times)
@@ -322,6 +323,7 @@ class LinearGaussianStateSpace(PyTreeNode):
             xp.where(good, drift, 0),
             xp.where(good, diffusion, _eye(diffusion)),
             xp.where(good, intervals, 1),
+            verify_residuals=verify_residuals,
         )
         status = xp.maximum(status, step_status)
         # The placeholders above carry no derivative to a rejected drift,

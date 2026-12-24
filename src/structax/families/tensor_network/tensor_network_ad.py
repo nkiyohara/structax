@@ -38,20 +38,20 @@ from ...queries import (
     Trace,
     action_shape,
 )
-from ...rules.core import Pullback, Rule, derivative, tangent
+from ...rules.core import Pullback, Rule, pullback, tangent
 
 
 def _wire_query(query):
     return isinstance(query.operator, TensorNetwork) and query.method is None
 
 
-@derivative(TensorEntries, where=_wire_query, proof="Structax.Hypergraph.hole_vjp_trace_identity")
+@pullback(TensorEntries, where=_wire_query, proof="Structax.Hypergraph.hole_vjp_trace_identity")
 def contract_pullback(query, value, cotangent, *, original):
     """Pair each varied generator or wire weight with its fixed contraction environment."""
     return Pullback({}, network_entries_pairing(original.operator, cotangent, fixed=query.operator))
 
 
-@derivative(
+@pullback(
     DenseEntries,
     where=_wire_query,
     specializes=dense_entries_pullback,
@@ -69,7 +69,7 @@ def _diagonal_seed(operator, values, offset=0):
         if not ports:
             return TensorNetwork.from_array(values.reshape(()))
         weights = TensorNetwork.from_array(
-            values.reshape(operator.outputs.shape), Signature(outputs=operator.outputs)
+            values.reshape(operator.outputs.shape), signature=Signature(outputs=operator.outputs)
         )
         return TensorNetwork(weights.nodes, weights.wires, ports, ports)
     row, col = max(0, -offset), max(0, offset)
@@ -79,10 +79,10 @@ def _diagonal_seed(operator, values, offset=0):
         weights = selection(slice(row, row + length), m).H @ weights
     if col or length != n:
         weights = weights @ selection(slice(col, col + length), n)
-    return TensorNetwork.from_array(weights, operator.signature)
+    return TensorNetwork.from_array(weights, signature=operator.signature)
 
 
-@derivative(
+@pullback(
     Trace,
     where=lambda q: _wire_query(q) and not has_nested_action(q.operator),
     specializes=trace_pullback,
@@ -104,7 +104,7 @@ def network_trace_pullback(query, value, cotangent, *, original):
     return Pullback({}, operator_scalar(operator, seed, fixed=query.operator))
 
 
-@derivative(
+@pullback(
     Trace,
     where=lambda q: _wire_query(q) and has_nested_action(q.operator),
     specializes=nested_trace_pullback,
@@ -115,7 +115,7 @@ def network_nested_trace_pullback(query, value, cotangent, *, original):
     return network_trace_pullback.body(query, value, cotangent, original=original)
 
 
-@derivative(
+@pullback(
     DiagonalEntries,
     where=_wire_query,
     specializes=diagonal_pullback,
@@ -139,7 +139,7 @@ def _rhs_columns(query):
     return TensorSpace(tuple(Axis(int(size)) for size in columns))
 
 
-@derivative(
+@pullback(
     Apply,
     where=_wire_query,
     specializes=apply_pullback,
@@ -166,7 +166,7 @@ def network_apply_pullback(query, value, cotangent, *, original):
     return Pullback({"vector": adjoint}, operator_scalar(operator, seed, fixed=query.operator))
 
 
-@derivative(
+@pullback(
     QuadraticForm,
     where=_wire_query,
     specializes=quadratic_form_pullback,
@@ -192,7 +192,7 @@ def network_quadratic_form_pullback(query, value, cotangent, *, original):
     return Pullback({"vector": gradient}, operator_scalar(operator, seed, fixed=query.operator))
 
 
-@derivative(
+@pullback(
     Norm,
     where=lambda q: _wire_query(q) and q.ord == "fro",
     specializes=norm_pullback,
@@ -234,11 +234,11 @@ def _diagonal_direction(operator, row, col, length, *, main):
         indices = TensorSpace((Axis(int(length)),))
         lhs = TensorNetwork.from_array(
             selection(slice(int(row), int(row + length)), int(operator.shape[0])),
-            Signature(inputs=operator.outputs, outputs=indices),
+            signature=Signature(inputs=operator.outputs, outputs=indices),
         )
         rhs = TensorNetwork.from_array(
             selection(slice(int(col), int(col + length)), int(operator.shape[1])),
-            Signature(inputs=operator.inputs, outputs=indices),
+            signature=Signature(inputs=operator.inputs, outputs=indices),
         )
         operator = lhs.compose(operator).compose(rhs.H)
     return diagonal_environment(operator)

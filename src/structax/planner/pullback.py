@@ -221,7 +221,7 @@ class Reverse:
                     if path and self.restricted and not any(v in moving for v in actuals):
                         return kernels.constant(value=0, dtype="real")
                     query = primal_query(goal, actuals)
-                    rule = self.saved.differential("derivative", query, index, path)
+                    rule = self.saved.differential("pullback", query, index, path)
                     applied.append(rule)
                     variable = varied_query(goal, tuple(moving.get(v, v) for v in actuals))
                     variable = linearize_nested(variable, primal_slots, self.graph.rules)

@@ -49,7 +49,7 @@ keeps `x` as stored and records how its axes are read.
 The rows and columns of a network are `TensorSpace`s, ordered products of `Axis`
 objects. An axis has a size and, optionally, a name and a block partition. A
 `Signature(outputs=..., inputs=...)` pairs the two spaces, and
-`TensorNetwork.from_array(array, signature)` wraps an array with them. Names are
+`TensorNetwork.from_array(array, signature=signature)` wraps an array with them. Names are
 checked: two networks can be added only when their axes agree.
 
 ```python
@@ -62,11 +62,11 @@ from structax.tensor_ops import Axis, Signature, TensorNetwork, TensorSpace
 t = jnp.asarray(np.random.default_rng(1).standard_normal((2, 3, 4)))
 rows = TensorSpace((Axis(2, "site"), Axis(3, "spin")))
 columns = TensorSpace((Axis(4, "bond"),))
-T = TensorNetwork.from_array(t, Signature(outputs=rows, inputs=columns))
+T = TensorNetwork.from_array(t, signature=Signature(outputs=rows, inputs=columns))
 print(T.shape, T.tensor_shape)
 
 orbital = TensorSpace((Axis(2, "site"), Axis(3, "orbital")))
-other = TensorNetwork.from_array(t, Signature(outputs=orbital, inputs=columns))
+other = TensorNetwork.from_array(t, signature=Signature(outputs=orbital, inputs=columns))
 try:
     T + other
 except ValueError as error:

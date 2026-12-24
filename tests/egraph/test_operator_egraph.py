@@ -147,7 +147,7 @@ def test_contract_output_spec_preserves_boundary_axes(outputs, inputs):
         inputs=TensorSpace(tuple(Axis(n) for n in inputs)),
     )
     entries = np.zeros(outputs + inputs, dtype=np.float32)
-    network = TensorNetwork.from_array(entries, signature)
+    network = TensorNetwork.from_array(entries, signature=signature)
 
     assert TensorEntries(operator=network).output_spec(frozenset()) == (
         entries.shape,
@@ -655,7 +655,9 @@ def test_tensor_node_inference_uses_array_promises_and_operator_structure():
     space = TensorSpace((Axis(2),))
     signature = Signature(outputs=space, inputs=space)
     array = TensorNetwork.from_array(
-        np.eye(2, dtype=np.float32), signature, properties=(stx.symmetric,)
+        np.eye(2, dtype=np.float32),
+        *(stx.symmetric,),
+        signature=signature,
     )
     operator = TensorNetwork.from_array(stx.diag(np.array([2, 3], dtype=np.complex64)))
     (array_node,), (operator_node,) = array.nodes, operator.nodes
@@ -731,7 +733,11 @@ def test_tensor_cut_matches_the_claimed_generator_and_premise(operation, rule):
 
     rows, cols = (TensorSpace((Axis(n),)) for n in matrix.shape)
     signature = Signature(outputs=rows, inputs=cols)
-    tensor = TensorNetwork.from_array(matrix, signature, properties=(prop,))
+    tensor = TensorNetwork.from_array(
+        matrix,
+        *(prop,),
+        signature=signature,
+    )
     cut, expected = {
         "conjugate": (tensor.T.H, matrix.conj()),
         "transpose": (tensor.T, matrix.T),
@@ -755,12 +761,18 @@ def test_reconstructed_kronecker_middle_retains_original_tensor_node_premises():
     space = TensorSpace((Axis(2),))
     wide = space * space
     basis = TensorNetwork.from_array(
-        np.eye(4).reshape((2, 2, 2, 2)), Signature(inputs=wide, outputs=wide)
+        np.eye(4).reshape((2, 2, 2, 2)), signature=Signature(inputs=wide, outputs=wide)
     )
     signature = Signature(inputs=space, outputs=space)
-    left = TensorNetwork.from_array(np.eye(2), signature, properties=(stx.positive_semidefinite,))
+    left = TensorNetwork.from_array(
+        np.eye(2),
+        *(stx.positive_semidefinite,),
+        signature=signature,
+    )
     right = TensorNetwork.from_array(
-        np.array([[3.0, 1.0], [1.0, 3.0]]), signature, properties=(stx.positive_semidefinite,)
+        np.array([[3.0, 1.0], [1.0, 3.0]]),
+        *(stx.positive_semidefinite,),
+        signature=signature,
     )
     congruence = basis @ left.tensor_product(right) @ basis.H
     provenance = {}
@@ -815,7 +827,9 @@ def test_explicit_contract_plan_restores_tensor_axes_from_matrix_equivalent(dims
 
     rows, cols = TensorSpace(tuple(Axis(n) for n in dims)), TensorSpace((Axis(4),))
     matrix = np.arange(rows.size * cols.size, dtype=np.float64).reshape(rows.size, cols.size)
-    network = TensorNetwork.from_array(stx.dense(matrix), Signature(outputs=rows, inputs=cols))
+    network = TensorNetwork.from_array(
+        stx.dense(matrix), signature=Signature(outputs=rows, inputs=cols)
+    )
     query = TensorEntries(operator=network)
     with stx.use_backend("numpy"):
         plan = stx.plan(query, rules=Rules((stored_matrix, entries)))

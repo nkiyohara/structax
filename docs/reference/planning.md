@@ -59,12 +59,11 @@ alone on NumPy.
 
 By default a failed floating-point answer is NaN and a failed integer or boolean
 answer raises. `errors="raise"` raises `NumericalError` for any failure; `errors="nan"`
-asks for NaN everywhere and refuses queries whose integer or boolean values cannot
-hold it. Every inexact answer marked `OK` is finite.
+uses the default behavior. Every inexact answer marked `OK` is finite.
 `errors="warn"` preserves the default handling and emits a `RuntimeWarning` for
 concrete failures. Traced inexact answers use callback-free NaN masking.
 See [check levels](../guide/results-and-failures.md#what-a-solve-checks) for
-`checks="full"`, `checks="fast"` and `fn.with_checks(...)`.
+`verify_residuals=True`, `verify_residuals=False` and `fn.with_options(...)`.
 
 ::: structax.compute
     options:
@@ -353,17 +352,7 @@ Use `structax.api.default_rules` for the installed selection. [Compose a
 library](../guide/extending.md) to bind a smaller set of rules, kernels
 and codecs together.
 
-::: structax.api.default_library
-    options:
-      heading_level: 3
-      show_root_full_path: false
-
-::: structax.api.default_codecs
-    options:
-      heading_level: 3
-      show_root_full_path: false
-
-::: structax.rules.Library
+::: structax.api.Tuning
     options:
       heading_level: 3
       show_root_full_path: false
@@ -413,7 +402,7 @@ and codecs together.
       heading_level: 3
       show_root_full_path: false
 
-::: structax.rules.derivative
+::: structax.rules.pullback
     options:
       heading_level: 3
       show_root_full_path: false

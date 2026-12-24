@@ -362,7 +362,7 @@ def test_verified_planning_example(lean_library, monkeypatch):
 def test_joint_never_silently_drops_the_derivative_requirement(system):
     d, b, query = system
     rules = stx.api.default_rules.without(
-        *(r.name for r in stx.api.default_rules.of_kind("derivative"))
+        *(r.name for r in stx.api.default_rules.of_kind("pullback"))
     )
     ordinary = stx.plan(query, rules=rules)
     np.testing.assert_array_equal(ordinary(query), b / d[:, None])

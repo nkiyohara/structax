@@ -16,7 +16,7 @@ from ..api.domain_functions import domain_function
 from ..backends import array_dtype, backend_of, register_kinds
 from ..families.lti_state_space.algorithms import time_scan
 from ..fields import PyTreeNode, array_leaves, map_leaves
-from ..limits import Limits
+from ..limits import Limits, strict_bool
 from ..operators import Array
 from ..result import Diagnostics, Result, Status
 from ..rules import Rules
@@ -64,8 +64,9 @@ def finite_horizon_lqr(
     offset: Array | None = None,
     x0: Array | None = None,
     horizon: int | None = None,
-    limits: Limits | None = None,
     rules: Rules | None = None,
+    limits: Limits | None = None,
+    verify_residuals: bool = True,
 ) -> Result[FiniteHorizonLQR]:
     """Minimize a finite-horizon quadratic cost with affine dynamics and costs.
 
@@ -95,6 +96,7 @@ def finite_horizon_lqr(
     Returns:
         A `FiniteHorizonLQR`, or its checked `Result` with `.results(...)`.
     """
+    verify_residuals = strict_bool(verify_residuals)
     arguments = (
         a,
         b,
@@ -185,7 +187,7 @@ def finite_horizon_lqr(
         load = xp.concat((cross, (_adjoint(bt) @ drift + r_linear)[:, None]), axis=1)
         code = pd_status(_stop(hessian), positive=True)
         safe = xp.where(code == 0, hessian, _unit(hessian))
-        answer = _checked_solve(safe, load, limits, rules)
+        answer = _checked_solve(safe, load, limits, rules, verify_residuals)
         policy = answer.value
         code = xp.maximum(code, xp.max(answer.status))
         residual = _norm(hessian @ policy - load)

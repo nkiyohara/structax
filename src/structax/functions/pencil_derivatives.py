@@ -10,7 +10,7 @@ from ..ir import ask, guard, require
 from ..operators import Dense
 from ..properties import hermitian
 from ..queries import norm, solve, working_precision
-from ..rules.core import Pullback, derivative, properties_of, tangent
+from ..rules.core import Pullback, properties_of, pullback, tangent
 from .pencils import relative_sizes
 from .spectral._common import _action, _adjoint, _nonzero
 from .spectral.derivatives import (
@@ -244,7 +244,7 @@ def homogeneous_eigenpairs_tangent(query: PencilEigenpairs, value, d):
     return _tangent(query, _homogeneous(query, pairs, vectors, basis=True), vectors, d)
 
 
-@derivative(PencilEigenpairs, proof=_PROJECTIVE, reference=_REFERENCE)
+@pullback(PencilEigenpairs, proof=_PROJECTIVE, reference=_REFERENCE)
 def homogeneous_eigenpairs_pullback(query: PencilEigenpairs, value, cotangent):
     """Transpose the projective eigenpair variation in the real inner product."""
     pairs, vectors = value
@@ -258,7 +258,7 @@ def homogeneous_eigenvalues_tangent(query: PencilEigenvalues, value, d, *, held)
     return _tangent(query, _homogeneous(query, value, vectors, basis=False), vectors, d)[0]
 
 
-@derivative(PencilEigenvalues, proof=_PROJECTIVE, reference=_REFERENCE)
+@pullback(PencilEigenvalues, proof=_PROJECTIVE, reference=_REFERENCE)
 def homogeneous_eigenvalues_pullback(query: PencilEigenvalues, value, cotangent, *, held):
     """Transpose the variation of (α, β) with the held eigenvectors."""
     vectors = held["vectors"]
@@ -272,7 +272,7 @@ def general_metric_eigenpairs_tangent(query: Eigenpairs, value, d):
     return _tangent(query, _metric(query, values, vectors, basis=True), vectors, d)
 
 
-@derivative(Eigenpairs, where=_general_metric, proof=_METRIC, reference=_REFERENCE)
+@pullback(Eigenpairs, where=_general_metric, proof=_METRIC, reference=_REFERENCE)
 def general_metric_eigenpairs_pullback(query: Eigenpairs, value, cotangent):
     """Transpose the metric eigenpair variation in the real inner product."""
     values, vectors = value
@@ -286,7 +286,7 @@ def metric_eigenvalues_tangent(query: MetricEigenvalues, value, d, *, held):
     return _tangent(query, _metric(query, value, vectors, basis=False), vectors, d)[0]
 
 
-@derivative(MetricEigenvalues, where=_full_metric, proof=_METRIC, reference=_REFERENCE)
+@pullback(MetricEigenvalues, where=_full_metric, proof=_METRIC, reference=_REFERENCE)
 def metric_eigenvalues_pullback(query: MetricEigenvalues, value, cotangent, *, held):
     """Transpose dλ = wᴴ (dK − λ dM) v with the held eigenvectors."""
     vectors = held["vectors"]

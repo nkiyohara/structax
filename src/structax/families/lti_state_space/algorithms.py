@@ -187,7 +187,9 @@ def _compose_doublings(pair, steps, backend):
     return backend.checkpointed_repeat(_double_covariance, pair, steps, group_size=64, groups=64)
 
 
-def van_loan_step(drift, diffusion, dt, *, scaling="auto") -> Result[tuple[Array, Array]]:
+def van_loan_step(
+    drift, diffusion, dt, *, scaling="auto", verify_residuals: bool = True
+) -> Result[tuple[Array, Array]]:
     """The exact transition and integrated diffusion of a linear SDE over dt.
 
     For dx = A x dt + dβ with diffusion Q = Cov(dβ)/dt, the transition is
@@ -221,7 +223,9 @@ def van_loan_step(drift, diffusion, dt, *, scaling="auto") -> Result[tuple[Array
 
     from ...backends import backend_of
     from ...kernels.linalg import semisep_matrix_exponential
+    from ...limits import strict_bool
 
+    strict_bool(verify_residuals)
     if scaling not in ("auto", "none"):
         raise ValueError("scaling must be 'auto' or 'none'")
     drift, diffusion = array_input(drift, 2), array_input(diffusion, 2)

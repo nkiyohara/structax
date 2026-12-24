@@ -14,7 +14,7 @@ from ...methods import TaylorExp, iteration_tolerance
 from ...operators import AppliedFunction, Operator
 from ...queries import Apply, Query, apply, working_precision
 from ...result import Status
-from ...rules.core import Pullback, derivative, reduction, tangent
+from ...rules.core import Pullback, pullback, reduction, tangent
 from ...rules.forwarding import as_original
 from ._common import Array, _columns, _square
 
@@ -253,7 +253,7 @@ def phi_action_tangent(query, value, d):
     return d(lambda q: _phi_linearization(query, q.operator, q.right_sides))
 
 
-@derivative(PhiAction, proof="Structax.PhiDeriv.phi_frechet", reference=_AL_MOHY_HIGHAM)
+@pullback(PhiAction, proof="Structax.PhiDeriv.phi_frechet", reference=_AL_MOHY_HIGHAM)
 def phi_action_pullback(query, value, cotangent):
     """Transpose the matrix-free Fréchet block action, using the real Hilbert pairing."""
     sides = query.right_sides

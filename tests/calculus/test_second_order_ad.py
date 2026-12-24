@@ -89,7 +89,7 @@ def test_selected_inverse(kind):
                 blocks = jax.vmap(jnp.diag)(x.reshape(-1, 2))
                 blocks = blocks + jnp.array([[0.0, 0.125], [0.125, 0.0]])
                 off = jnp.tile(jnp.array([[0.0, 0.125], [0.0, 0.0]]), (2, 1, 1))
-                a = block_tridiagonal(blocks, off, None, PD)
+                a = block_tridiagonal(blocks, off, PD, upper=None)
             else:
                 rows = (*range(n), *range(n - 1), *range(1, n))
                 cols = (*range(n), *range(1, n), *range(n - 1))

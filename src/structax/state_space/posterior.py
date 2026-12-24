@@ -86,7 +86,7 @@ def _posterior(diagonal, lower, linear, limits, rules, verify_residuals):
     xp = array_namespace(diagonal)
 
     def value(diagonal, lower, linear):
-        precision = block_tridiagonal(diagonal, lower, None, positive_definite)
+        precision = block_tridiagonal(diagonal, lower, positive_definite, upper=None)
         queries = (
             solve(precision, linear.reshape(-1)),
             inverse_blocks(precision),

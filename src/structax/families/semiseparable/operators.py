@@ -20,7 +20,7 @@ from ...operators.capabilities import (
     principal_slice,
 )
 from ...operators.helpers import array_input, promote_dtypes, static_size
-from ...properties import Property, assume, invertible
+from ...properties import Property, assume, invertible, validate_builder
 from ...queries import Query, apply, working_precision
 from .algorithms import (
     DiagonalLowRank,
@@ -235,8 +235,8 @@ def semiseparable(
     diagonal,
     u,
     v,
-    transitions=None,
     *properties: Property,
+    transitions=None,
     upper_u=None,
     upper_v=None,
     upper_transitions=None,
@@ -252,6 +252,17 @@ def semiseparable(
     Long diagonal sweeps use a parallel scan on JAX accelerators. A `chunk_size`
     strictly between one and n batches the local work into blocks.
     """
+    validate_builder(
+        properties,
+        diagonal=diagonal,
+        u=u,
+        v=v,
+        transitions=transitions,
+        upper_u=upper_u,
+        upper_v=upper_v,
+        upper_transitions=upper_transitions,
+        chunk_size=chunk_size,
+    )
     lower = _inputs(u, v, transitions)
     upper = _inputs(upper_u, upper_v, upper_transitions)
     result = Semiseparable(array_input(diagonal, 1), *lower, *upper, chunk_size=chunk_size)

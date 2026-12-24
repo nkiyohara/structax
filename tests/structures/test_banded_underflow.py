@@ -68,7 +68,7 @@ def test_active_derivatives_of_a_rejected_factor(read):
         d = jnp.full(2, 2.0**40, dtype=lower.dtype)
         a = _matrix(lower, d, jnp.zeros_like(lower))
         query = solve(a, d) if read == "solve" else logabsdet(a)
-        return compute(query, limits=Limits(max_dense_entries=0), checks="fast").sum()
+        return compute(query, limits=Limits(max_dense_entries=0), verify_residuals=False).sum()
 
     b = jnp.array([2.0**-120], dtype=jnp.float32)
     value, tangent = jax.jvp(loss, (b,), (jnp.ones_like(b),))

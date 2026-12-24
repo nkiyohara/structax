@@ -11,8 +11,6 @@ from pathlib import Path
 from types import MethodType
 from typing import Any, Generic, Literal, ParamSpec, overload
 
-import numpy as np
-
 from ..algebra import TensorNetwork
 from ..backends import by_name, capturing_graph, run_captured, storage_backend
 from ..backends.capture import ComputeBoundary
@@ -20,7 +18,7 @@ from ..fields import static
 from ..ir import Diagram, ProgramText
 from ..ir.pretty import unique_input_names
 from ..kernels.cost import Cost
-from ..limits import Limits
+from ..limits import Limits, strict_bool
 from ..operators import Dense, Operator
 from ..planner import report
 from ..planner.autotune import tune_plan
@@ -34,7 +32,6 @@ from ..planner.structure import (
 from ..queries import Query, dense_entries
 from ..result import Result
 from ..rules import Rules
-from ..rules.library import Library, select
 from ._batch_cost import _batch_cost
 from ._objective import build_request, parameter_numbers
 from ._types import _K, _Q, ResultTree, _QueryRoot, _Tree
@@ -132,18 +129,25 @@ def batch(
     return _ChunkedBatch(query.layout, query.arrays, query.shape, query.ndims, chunk_size)
 
 
-def _verification(checks, verify_residuals) -> bool:
-    if checks is not None:
-        if verify_residuals is not None:
-            raise ValueError("Pass either checks or verify_residuals, not both")
-        if not isinstance(checks, str) or checks not in ("full", "fast"):
-            raise ValueError('checks must be "full" or "fast"')
-        return checks == "full"
-    if verify_residuals is None:
-        return True
-    if not isinstance(verify_residuals, (bool, np.bool_)):
-        raise TypeError("verify_residuals must be a bool")
-    return bool(verify_residuals)
+@dataclass(frozen=True, kw_only=True)
+class Tuning:
+    """Forward timing budget for plan selection."""
+
+    candidates: int = 5
+    repeats: int = 5
+
+    def __post_init__(self):
+        for name in ("candidates", "repeats"):
+            value = getattr(self, name)
+            if type(value) is not int or value < 1:
+                raise ValueError(f"{name} must be a positive integer")
+
+
+_OMITTED: Any = object()
+
+
+def _variant(original, overrides):
+    return original.with_options(**overrides)
 
 
 _P = ParamSpec("_P")
@@ -156,7 +160,6 @@ class _ComputePolicy(Generic[_P]):
     _capture: ComputeBoundary
     build_queries: Callable[_P, Any]
     errors: Literal["nan", "raise", "warn"]
-    _values_errors: Literal["nan", "raise", "warn"] | None
     verify_residuals: bool
     rules: Rules
     limits: Limits
@@ -176,13 +179,12 @@ class _ComputePolicy(Generic[_P]):
             planned = _choose(query, layout, arrays, objective, rules, limits, verify_residuals)
             # A captured graph can replay this boundary on concrete tensors.
             # Keep its failure path identical to the default even on replay.
-            return planned(query, errors=... if errors in (None, "warn") else errors)
+            return planned(query, errors="nan" if errors == "warn" else errors)
 
         for name, value in (
             ("_capture", ComputeBoundary(function, bind_factory, execute)),
             ("build_queries", function),
-            ("errors", "nan" if errors is None else errors),
-            ("_values_errors", errors),
+            ("errors", errors),
             ("verify_residuals", verify_residuals),
             ("rules", rules),
             ("limits", limits),
@@ -208,9 +210,7 @@ class _ComputePolicy(Generic[_P]):
         if capturing_graph():
             return self._captured(args, kwargs)
         query, planned = self._build_and_plan(args, kwargs)
-        return planned(
-            query, errors=self._values_errors if self._values_errors is not None else ...
-        )
+        return planned(query, errors=self.errors)
 
     def results(self, /, *args: _P.args, **kwargs: _P.kwargs) -> ResultTree:
         """Answer the builder's queries for these arguments, keeping each status.
@@ -222,7 +222,13 @@ class _ComputePolicy(Generic[_P]):
 
     def plan(self, /, *args: _P.args, **kwargs: _P.kwargs) -> Plan:
         """The `Plan` of the builder's queries for these arguments, without running it."""
-        return self._build_and_plan(args, kwargs)[1]
+        query, planned, paths, _, _ = self._inspect(args, kwargs)
+        return planned._named(
+            tuple(paths.items()),
+            _ComputePolicy._batch_explanation(query, planned, paths)
+            if isinstance(query, Batch)
+            else None,
+        )
 
     def _builder(self, args, kwargs):
         """The builder that receives these arguments, and the arguments it receives."""
@@ -265,6 +271,10 @@ class _ComputePolicy(Generic[_P]):
         Operands are named after the builder's parameters.
         """
         query, planned, paths, _, _ = self._inspect(args, kwargs)
+        return _ComputePolicy._batch_explanation(query, planned, paths)
+
+    @staticmethod
+    def _batch_explanation(query, planned, paths):
         if isinstance(query, Batch):
             scalar = planned._explain(paths, brief=True)
             cost = _batch_cost(planned._cost(labels=paths), query.shape, query.layout.backend)
@@ -295,7 +305,7 @@ class _ComputePolicy(Generic[_P]):
         """Show experimental, display-only SSA with the builder's argument names.
 
         All arguments go to the builder, and the inputs are labelled with the names of
-        its parameters. For the ``checks``, ``derivative`` and label options, call
+        its parameters. For the ``show_checks``, ``derivative`` and label options, call
         `Plan.program` on the plan, ``self.plan(...).program(...)``, which also states
         what the text does and does not promise.
 
@@ -304,7 +314,7 @@ class _ComputePolicy(Generic[_P]):
             ... def solve(d, y):
             ...     return stx.solve(stx.diag(d, stx.positive_definite), y)
             >>> print(solve.program(np.ones(2), np.ones(2)))
-            // checks omitted: use checks="full"
+            // checks omitted: use show_checks=True
             program(d: f32[n], y: f32[n]) {  # n=2
               %0 = isfinite(d)  # n
               %1 = constant(dtype=f32, value=0)
@@ -337,7 +347,7 @@ class ComputeFunction(_ComputePolicy[_P]):
 
     It keeps the builder's name, signature and documentation, and exposes the
     builder's results, plan, explanation, cost, diagram and program for the same arguments.
-    Use `fn.with_checks("fast")` for a separate callable that skips residual verification.
+    Use `fn.with_options(verify_residuals=False)` to skip residual verification.
     The original callable retains its check level and failure policy.
     Decorating a function in a class body makes it a method: `model.f(x)`,
     `Model.f(model, x)` and, for `__call__`, `model(x)` give the builder its receiver
@@ -355,21 +365,20 @@ class ComputeFunction(_ComputePolicy[_P]):
         self,
         function,
         *,
-        checks: Literal["full", "fast"] | None = None,
-        verify_residuals: bool | None = None,
-        errors: Literal["nan", "raise", "warn"] | None = None,
-        rules: Rules = default_rules,
-        limits: Limits = Limits(),
+        _original=None,
         optimize: Literal["forward", "joint"] = "forward",
         argnums=None,
-        _original=None,
+        rules: Rules | None = None,
+        limits: Limits | None = None,
+        verify_residuals: bool = True,
+        errors: Literal["nan", "raise", "warn"] = "nan",
     ):
         super().__init__(
             function,
-            errors=_error_policy(errors) if errors is not None else None,
-            verify_residuals=_verification(checks, verify_residuals),
-            rules=rules,
-            limits=limits,
+            errors=_error_policy(errors),
+            verify_residuals=strict_bool(verify_residuals),
+            rules=default_rules if rules is None else rules,
+            limits=Limits() if limits is None else limits,
             optimize=optimize,
             argnums=argnums,
         )
@@ -379,28 +388,35 @@ class ComputeFunction(_ComputePolicy[_P]):
         object.__setattr__(self, "_owner", None)
         object.__setattr__(self, "_receives", False)
 
-    @property
-    def checks(self) -> Literal["full", "fast"]:
-        """The static check level used for execution and inspection."""
-        return "full" if self.verify_residuals else "fast"
-
-    def with_checks(self, level: Literal["full", "fast"]) -> "ComputeFunction[_P]":
-        """Return a builder with its own static check level, suitable for separate JITs.
-
-        Fast mode skips residual verification but retains breakdown, promise
-        and finiteness checks and the same failure policy.
-        Bind `fast_fn = fn.with_checks("fast")` outside loops to reuse the
-        `jax.jit` compilation cache.
-        """
-        if level is None:
-            raise ValueError('checks must be "full" or "fast"')
-        enabled = _verification(level, None)
-        if enabled == self.verify_residuals:
+    def with_options(
+        self,
+        *,
+        optimize: Literal["forward", "joint"] = _OMITTED,
+        argnums: int | tuple[int, ...] | None = _OMITTED,
+        rules: Rules | None = _OMITTED,
+        limits: Limits | None = _OMITTED,
+        verify_residuals: bool = _OMITTED,
+        errors: Literal["nan", "raise", "warn"] = _OMITTED,
+    ) -> "ComputeFunction[_P]":
+        """Return a reusable variant. Omitted options inherit the current policy."""
+        options = self._options
+        for key, value in (
+            ("optimize", optimize),
+            ("argnums", argnums),
+            ("rules", rules),
+            ("limits", limits),
+            ("verify_residuals", verify_residuals),
+            ("errors", errors),
+        ):
+            if value is not _OMITTED:
+                options[key] = value
+        options["verify_residuals"] = strict_bool(options["verify_residuals"])
+        original = self._original or self
+        if options == self._options:
             return self
-        if self._original is not None:
-            return self._original
-        options = dict(self._options, verify_residuals=enabled)
-        return ComputeFunction(self.build_queries, _original=self, **options)
+        if options == original._options:
+            return original
+        return ComputeFunction(self.build_queries, _original=original, **options)
 
     def __call__(self, /, *args: _P.args, **kwargs: _P.kwargs) -> Any:
         return self._execute(*args, **kwargs)
@@ -460,7 +476,7 @@ class ComputeFunction(_ComputePolicy[_P]):
     @property
     def _options(self):
         return {
-            "errors": self._values_errors,
+            "errors": self.errors,
             "verify_residuals": self.verify_residuals,
             "rules": self.rules,
             "limits": self.limits,
@@ -470,7 +486,11 @@ class ComputeFunction(_ComputePolicy[_P]):
 
     def __reduce__(self):
         if self._original is not None:
-            return self._original.with_checks, (self.checks,)
+            original = self._original._options
+            return _variant, (
+                self._original,
+                {k: v for k, v in self._options.items() if v is not original[k]},
+            )
         found = sys.modules.get(self.__module__)
         for part in self.__qualname__.split("."):
             found = getattr(found, part, None)
@@ -549,12 +569,10 @@ class _BoundComputeFunction(Generic[_P], metaclass=_BoundComputeType):
 
     errors = _definition_option("errors")
     verify_residuals = _definition_option("verify_residuals")
-    checks = _definition_option("checks")
     rules = _definition_option("rules")
     limits = _definition_option("limits")
     optimize = _definition_option("optimize")
     argnums = _definition_option("argnums")
-    _values_errors = _definition_option("_values_errors")
     __name__ = _definition_option("__name__")
     __doc__ = _definition_option("__doc__")
     __annotations__ = _definition_option("__annotations__")
@@ -578,9 +596,9 @@ class _BoundComputeFunction(Generic[_P], metaclass=_BoundComputeType):
     def _captured(self, args, kwargs):
         return self._definition._bound(self._instance, args, **kwargs)
 
-    def with_checks(self, level: Literal["full", "fast"]) -> "_BoundComputeFunction[_P]":
-        """The definition's variant at this check level, bound to the same instance."""
-        return self._definition.with_checks(level).__get__(self._instance)
+    def with_options(self, **options) -> "_BoundComputeFunction[_P]":
+        """Bind the updated definition to this receiver."""
+        return self._definition.with_options(**options).__get__(self._instance)
 
     def __reduce__(self):
         definition, instance = self._definition, self._instance
@@ -605,12 +623,10 @@ def compute(
     *,
     optimize: Literal["forward", "joint"] = ...,
     wrt: tuple[Any, ...] | None = ...,
-    rules: Rules | None = ...,
-    library: Library | None = ...,
-    limits: Limits = ...,
-    checks: Literal["full", "fast"] | None = ...,
-    verify_residuals: bool | None = ...,
-    errors: Literal["nan", "raise", "warn"] = ...,
+    rules: Rules | None = None,
+    limits: Limits | None = None,
+    verify_residuals: bool = True,
+    errors: Literal["nan", "raise", "warn"] = "nan",
 ) -> Any: ...
 
 
@@ -621,12 +637,10 @@ def compute(
     *,
     optimize: Literal["forward", "joint"] = ...,
     argnums: int | tuple[int, ...] | None = ...,
-    rules: Rules | None = ...,
-    library: Library | None = ...,
-    limits: Limits = ...,
-    checks: Literal["full", "fast"] | None = ...,
-    verify_residuals: bool | None = ...,
-    errors: Literal["nan", "raise", "warn"] = ...,
+    rules: Rules | None = None,
+    limits: Limits | None = None,
+    verify_residuals: bool = True,
+    errors: Literal["nan", "raise", "warn"] = "nan",
 ) -> ComputeFunction[_P]: ...
 
 
@@ -635,12 +649,10 @@ def compute(
     *,
     optimize: Literal["forward", "joint"] = ...,
     argnums: int | tuple[int, ...] | None = ...,
-    rules: Rules | None = ...,
-    library: Library | None = ...,
-    limits: Limits = ...,
-    checks: Literal["full", "fast"] | None = ...,
-    verify_residuals: bool | None = ...,
-    errors: Literal["nan", "raise", "warn"] = ...,
+    rules: Rules | None = None,
+    limits: Limits | None = None,
+    verify_residuals: bool = True,
+    errors: Literal["nan", "raise", "warn"] = "nan",
 ) -> Callable[[Callable[_P, _QueryRoot]], ComputeFunction[_P]]: ...
 
 
@@ -648,15 +660,13 @@ def compute(
     queries=...,
     /,
     *,
-    errors: Literal["nan", "raise", "warn"] = ...,  # type: ignore[assignment]
-    checks: Literal["full", "fast"] | None = None,
-    verify_residuals: bool | None = None,
     optimize: Literal["forward", "joint"] = "forward",
     argnums: int | tuple[int, ...] | None = None,
     wrt: tuple[Any, ...] | None = None,
     rules: Rules | None = None,
-    library: Library | None = None,
-    limits: Limits = Limits(),
+    limits: Limits | None = None,
+    verify_residuals: bool = True,
+    errors: Literal["nan", "raise", "warn"] = "nan",
 ):
     """Answer queries together, or decorate a function that builds them.
 
@@ -675,15 +685,10 @@ def compute(
             a `stx.batch` or a function that returns one.
         errors: What a failed answer becomes. By default a failed floating-point or
             complex value is NaN and a failed integer or boolean value raises.
-            ``"raise"`` raises `NumericalError` for any failure. ``"nan"`` asks for
-            NaN everywhere, so a query with an integer or boolean value, which
-            cannot hold NaN, is rejected with `ValueError` whatever its status.
+            "raise" raises NumericalError for any failure.
             ``"warn"`` keeps the default behavior and emits a `RuntimeWarning`
             for concrete failures. Traced floating and complex results use
             pure NaN masking without a host callback.
-        checks: ``"full"`` (default) verifies residuals. ``"fast"`` skips that
-            test while retaining breakdown, promise and finiteness guards.
-            Pass only one of `checks` and `verify_residuals`.
         verify_residuals: Check each direct solve against the operator as written.
             For each right-hand-side column the plan evaluates
             η = ‖b − Kx‖₂ / (M ‖x‖₂ + ‖b‖₂), where M ≤ ‖K‖₂ is a lower bound
@@ -703,7 +708,6 @@ def compute(
             unselected inputs.
         wrt: For a joint query, a tuple of bound operands such as ``(K,)``.
         rules: The rules to plan with.
-        library: An explicit rule, kernel and codec selection.
         limits: The resources the plan may use. A plan that needs more is not
             considered.
 
@@ -718,8 +722,6 @@ def compute(
             give one.
         NumericalError: With ``errors="raise"``, or for a failed integer or boolean
             answer.
-        ValueError: With ``errors="nan"`` and a query with an integer or boolean
-            value.
 
     Examples:
         Queries answered in one call share their factorizations:
@@ -750,8 +752,9 @@ def compute(
         >>> print(jax.grad(log_volume)(np.array([1.0, 2.0, 4.0])))
         [1.   0.5  0.25]
     """
-    verify_residuals = _verification(checks, verify_residuals)
-    rules, _ = select(library, rules, None, default_rules)
+    verify_residuals = strict_bool(verify_residuals)
+    rules = default_rules if rules is None else rules
+    limits = Limits() if limits is None else limits
     policy = _error_policy(errors)
     if queries is ... or _is_builder(queries):
         if wrt is not None:
@@ -792,11 +795,9 @@ def results(
     *,
     optimize: Literal["forward", "joint"] = ...,
     wrt: tuple[Any, ...] | None = ...,
-    rules: Rules | None = ...,
-    library: Library | None = ...,
-    limits: Limits = ...,
-    checks: Literal["full", "fast"] | None = ...,
-    verify_residuals: bool | None = ...,
+    rules: Rules | None = None,
+    limits: Limits | None = None,
+    verify_residuals: bool = True,
 ) -> Result[Any]: ...
 
 
@@ -807,11 +808,9 @@ def results(
     *,
     optimize: Literal["forward", "joint"] = ...,
     wrt: tuple[Any, ...] | None = ...,
-    rules: Rules | None = ...,
-    library: Library | None = ...,
-    limits: Limits = ...,
-    checks: Literal["full", "fast"] | None = ...,
-    verify_residuals: bool | None = ...,
+    rules: Rules | None = None,
+    limits: Limits | None = None,
+    verify_residuals: bool = True,
 ) -> tuple[Result[Any], Result[Any]]: ...
 
 
@@ -822,11 +821,9 @@ def results(
     *,
     optimize: Literal["forward", "joint"] = ...,
     wrt: tuple[Any, ...] | None = ...,
-    rules: Rules | None = ...,
-    library: Library | None = ...,
-    limits: Limits = ...,
-    checks: Literal["full", "fast"] | None = ...,
-    verify_residuals: bool | None = ...,
+    rules: Rules | None = None,
+    limits: Limits | None = None,
+    verify_residuals: bool = True,
 ) -> tuple[Result[Any], Result[Any], Result[Any]]: ...
 
 
@@ -837,11 +834,9 @@ def results(
     *,
     optimize: Literal["forward", "joint"] = ...,
     wrt: tuple[Any, ...] | None = ...,
-    rules: Rules | None = ...,
-    library: Library | None = ...,
-    limits: Limits = ...,
-    checks: Literal["full", "fast"] | None = ...,
-    verify_residuals: bool | None = ...,
+    rules: Rules | None = None,
+    limits: Limits | None = None,
+    verify_residuals: bool = True,
 ) -> tuple[Result[Any], Result[Any], Result[Any], Result[Any]]: ...
 
 
@@ -852,11 +847,9 @@ def results(
     *,
     optimize: Literal["forward", "joint"] = ...,
     wrt: tuple[Any, ...] | None = ...,
-    rules: Rules | None = ...,
-    library: Library | None = ...,
-    limits: Limits = ...,
-    checks: Literal["full", "fast"] | None = ...,
-    verify_residuals: bool | None = ...,
+    rules: Rules | None = None,
+    limits: Limits | None = None,
+    verify_residuals: bool = True,
 ) -> tuple[Result[Any], ...]: ...
 
 
@@ -867,11 +860,9 @@ def results(
     *,
     optimize: Literal["forward", "joint"] = ...,
     wrt: tuple[Any, ...] | None = ...,
-    rules: Rules | None = ...,
-    library: Library | None = ...,
-    limits: Limits = ...,
-    checks: Literal["full", "fast"] | None = ...,
-    verify_residuals: bool | None = ...,
+    rules: Rules | None = None,
+    limits: Limits | None = None,
+    verify_residuals: bool = True,
 ) -> list[Result[Any]]: ...
 
 
@@ -882,11 +873,9 @@ def results(
     *,
     optimize: Literal["forward", "joint"] = ...,
     wrt: tuple[Any, ...] | None = ...,
-    rules: Rules | None = ...,
-    library: Library | None = ...,
-    limits: Limits = ...,
-    checks: Literal["full", "fast"] | None = ...,
-    verify_residuals: bool | None = ...,
+    rules: Rules | None = None,
+    limits: Limits | None = None,
+    verify_residuals: bool = True,
 ) -> dict[_K, Result[Any]]: ...
 
 
@@ -897,11 +886,9 @@ def results(
     *,
     optimize: Literal["forward", "joint"] = ...,
     wrt: tuple[Any, ...] | None = ...,
-    rules: Rules | None = ...,
-    library: Library | None = ...,
-    limits: Limits = ...,
-    checks: Literal["full", "fast"] | None = ...,
-    verify_residuals: bool | None = ...,
+    rules: Rules | None = None,
+    limits: Limits | None = None,
+    verify_residuals: bool = True,
 ) -> ResultTree: ...
 
 
@@ -909,13 +896,11 @@ def results(
     queries: _QueryRoot,
     /,
     *,
-    checks: Literal["full", "fast"] | None = None,
-    verify_residuals: bool | None = None,
     optimize: Literal["forward", "joint"] = "forward",
     wrt: tuple[Any, ...] | None = None,
     rules: Rules | None = None,
-    library: Library | None = None,
-    limits: Limits = Limits(),
+    limits: Limits | None = None,
+    verify_residuals: bool = True,
 ) -> ResultTree:
     """Answer queries and keep each answer's status and diagnostics.
 
@@ -926,9 +911,6 @@ def results(
         queries: A query or a tree of queries (tuple, list or dict), or a
             `stx.batch`. For a function decorated with `@stx.compute`, call its
             `results` method instead.
-        checks: ``"full"`` (default) verifies residuals. ``"fast"`` skips that
-            test while retaining breakdown, promise and finiteness guards.
-            Pass only one of `checks` and `verify_residuals`.
         verify_residuals: Check each direct solve's backward error against the
             operator as written, with the test described for `compute`.
         optimize: Price evaluation alone (the default) or include one reverse
@@ -937,7 +919,6 @@ def results(
             operands such as ``(b,)``. Omit for all differentiable
             inputs. This hint leaves supported gradients available.
         rules: The rules to plan with.
-        library: An explicit rule, kernel and codec selection.
         limits: The resources the plan may use.
 
     Returns:
@@ -957,8 +938,9 @@ def results(
         >>> print(answer)
         Result(value=(2,) float32, status=OK, backward_error=0, residual_norm=0, rhs_norm=1.41)
     """
-    verify_residuals = _verification(checks, verify_residuals)
-    rules, _ = select(library, rules, None, default_rules)
+    verify_residuals = strict_bool(verify_residuals)
+    rules = default_rules if rules is None else rules
+    limits = Limits() if limits is None else limits
     if _is_builder(queries):
         raise TypeError("decorate with @stx.compute and call fn.results(...)")
     planned = plan(
@@ -976,18 +958,14 @@ def plan(
     queries: _QueryRoot[_Tree],
     /,
     *,
-    checks: Literal["full", "fast"] | None = None,
-    verify_residuals: bool | None = None,
+    names: Mapping[Any, str] | Sequence[tuple[Any, str]] = (),
+    tune: Tuning | None = None,
+    cache: str | Path | None = None,
     optimize: Literal["forward", "joint"] = "forward",
     wrt: tuple[Any, ...] | None = None,
     rules: Rules | None = None,
-    library: Library | None = None,
-    limits: Limits = Limits(),
-    names: Mapping[Any, str] | Sequence[tuple[Any, str]] = (),
-    tune: bool = False,
-    tune_candidates: int = 5,
-    tune_repeats: int = 5,
-    cache: str | Path | None = None,
+    limits: Limits | None = None,
+    verify_residuals: bool = True,
 ) -> "Plan":
     """A reusable `Plan` for these queries, made without reading array values.
 
@@ -997,9 +975,6 @@ def plan(
 
     Args:
         queries: A query, a tree of queries, or a `stx.batch`.
-        checks: ``"full"`` (default) verifies residuals. ``"fast"`` skips that
-            test while retaining breakdown, promise and finiteness guards.
-            Pass only one of `checks` and `verify_residuals`.
         verify_residuals: Check each direct solve's backward error against the
             operator as written, with the test described for `compute`.
         optimize: Price evaluation alone (the default) or include one reverse
@@ -1008,7 +983,6 @@ def plan(
             operands such as ``(b,)``. Omit for all differentiable
             inputs. This hint leaves supported gradients available.
         rules: The rules to plan with.
-        library: An explicit rule, kernel and codec selection.
         limits: The resources the plan may use.
         names: Labels for operators and right-hand sides in a `PlanningError`, as a
             mapping or as `(object, name)` pairs when an object is unhashable.
@@ -1017,8 +991,6 @@ def plan(
             excludes warmup, and keeps the smallest median time. It never changes
             global settings or the static plan cache. Tune outside JAX
             transformations; `jax.jit` can then close over the returned plan.
-        tune_candidates: How many candidates to time.
-        tune_repeats: How many timed runs per candidate.
         cache: A directory in which static plans persist as versioned JSON.
 
     Returns:
@@ -1040,10 +1012,13 @@ def plan(
         >>> print(plan.results(stx.solve(K2, np.ones(2))).status_name)
         OK
     """
-    verify_residuals = _verification(checks, verify_residuals)
-    rules, _ = select(library, rules, None, default_rules)
-    if not isinstance(tune, bool):
-        raise TypeError("tune must be a bool")
+    verify_residuals = strict_bool(verify_residuals)
+    rules = default_rules if rules is None else rules
+    limits = Limits() if limits is None else limits
+    if tune is not None and not isinstance(tune, Tuning):
+        raise TypeError("tune must be Tuning or None")
+    if tune is not None and cache is not None:
+        raise ValueError("Cannot combine tuning and persistent cache")
     if isinstance(queries, Batch) and tune:
         raise ValueError("Tune a scalar query before mapping its plan over a batch")
     structure, arrays = separate_inputs(queries)
@@ -1059,8 +1034,6 @@ def plan(
         names=names,
         tune=tune,
         cache=cache,
-        tune_candidates=tune_candidates,
-        tune_repeats=tune_repeats,
     )
 
 
@@ -1075,10 +1048,8 @@ def _choose(
     *,
     names=(),
     builder_arguments=None,
-    tune=False,
+    tune=None,
     cache=None,
-    tune_candidates=5,
-    tune_repeats=5,
 ):
     mask = objective.mask
     if tune and mask is not None:
@@ -1116,8 +1087,8 @@ def _choose(
             rules,
             limits,
             verify_residuals,
-            tune_candidates=tune_candidates,
-            tune_repeats=tune_repeats,
+            tune_candidates=tune.candidates,
+            tune_repeats=tune.repeats,
             make_runner=_compile_plan.__wrapped__,
             calibrate_hardware=calibrate_hardware,
         )
@@ -1143,8 +1114,8 @@ def to_dense(
     /,
     *,
     rules: Rules | None = None,
-    library: Library | None = None,
     limits: Limits | None = None,
+    verify_residuals: bool = True,
 ) -> Any:
     """Return the checked matrix of an operator, forming it through its shorter side.
 
@@ -1164,8 +1135,8 @@ def to_dense(
         return compute(
             dense_entries(a),
             rules=rules,
-            library=library,
             limits=Limits(max_dense_entries=1_000_000) if limits is None else limits,
+            verify_residuals=verify_residuals,
             errors="raise",
         )
 
@@ -1177,13 +1148,11 @@ def explain(
     names: Mapping[Any, str] | Sequence[tuple[Any, str]] = (),
     brief: bool = False,
     derivative: Literal["reverse", "forward", "hvp", "hessian"] | None = None,
-    checks: Literal["full", "fast"] | None = None,
-    verify_residuals: bool | None = None,
     optimize: Literal["forward", "joint"] = "forward",
     wrt: tuple[Any, ...] | None = None,
     rules: Rules | None = None,
-    library: Library | None = None,
-    limits: Limits = Limits(),
+    limits: Limits | None = None,
+    verify_residuals: bool = True,
 ) -> str:
     """The rule tree of the plan for these queries, as text.
 
@@ -1199,9 +1168,6 @@ def explain(
             promises.
         derivative: Show the ``"reverse"``, ``"forward"``, ``"hvp"`` or ``"hessian"``
             program, compiled without numerical execution.
-        checks: ``"full"`` (default) verifies residuals. ``"fast"`` skips that
-            test while retaining breakdown, promise and finiteness guards.
-            Pass only one of `checks` and `verify_residuals`.
         verify_residuals: Check each direct solve's backward error against the
             operator as written, with the test described for `compute`.
         optimize: Price evaluation alone (the default) or include one reverse
@@ -1210,7 +1176,6 @@ def explain(
             operands such as ``(b,)``. Omit for all differentiable
             inputs. This hint leaves supported gradients available.
         rules: The rules to plan with.
-        library: A composed selection shared with execution and plan loading.
         limits: The resources the plan may use.
 
     Returns:
@@ -1235,11 +1200,9 @@ def explain(
     planned = plan(
         queries,
         names=names,
-        checks=checks,
         optimize=optimize,
         wrt=wrt,
         rules=rules,
-        library=library,
         limits=limits,
         verify_residuals=verify_residuals,
     )
@@ -1267,13 +1230,11 @@ def cost(
     *,
     names: Mapping[Any, str] | Sequence[tuple[Any, str]] = (),
     derivative: Literal["reverse", "forward", "hvp", "hessian"] | None = None,
-    checks: Literal["full", "fast"] | None = None,
-    verify_residuals: bool | None = None,
     optimize: Literal["forward", "joint"] = "forward",
     wrt: tuple[Any, ...] | None = None,
     rules: Rules | None = None,
-    library: Library | None = None,
-    limits: Limits = Limits(),
+    limits: Limits | None = None,
+    verify_residuals: bool = True,
 ) -> Cost:
     """Flops, stored entries and depth of the plan for these queries, per stage.
 
@@ -1287,9 +1248,6 @@ def cost(
         derivative: Price ``"reverse"``, ``"forward"``, ``"hvp"`` or ``"hessian"``,
             compiled without execution. Reverse work uses the same three-times
             estimate as forward directional regions.
-        checks: ``"full"`` (default) verifies residuals. ``"fast"`` skips that
-            test while retaining breakdown, promise and finiteness guards.
-            Pass only one of `checks` and `verify_residuals`.
         verify_residuals: Count the residual checks of direct solves, as described
             for `compute`.
         optimize: Price evaluation alone (the default) or include one reverse
@@ -1298,7 +1256,6 @@ def cost(
             operands such as ``(b,)``. Omit for all differentiable
             inputs. This hint leaves supported gradients available.
         rules: The rules to plan with.
-        library: A composed selection shared with execution and plan loading.
         limits: The resources the plan may use.
 
     Returns:
@@ -1318,11 +1275,9 @@ def cost(
     planned = plan(
         queries,
         names=names,
-        checks=checks,
         optimize=optimize,
         wrt=wrt,
         rules=rules,
-        library=library,
         limits=limits,
         verify_residuals=verify_residuals,
     )

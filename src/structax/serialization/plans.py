@@ -11,7 +11,7 @@ import numpy as np
 
 from ..algebra import TensorNetwork
 from ..backends import by_name
-from ..rules.library import select
+from ..rules import Rules
 from .objectives import restore_selection, selection
 from .operators import (
     _array_dtype,
@@ -124,7 +124,7 @@ def _dynamic_rules_fingerprint(rules):
         rules.kernels.require_portable()
         target = rules.mode
         signatures.append(
-            (rules.kernels.fingerprint, _json((target, rules.device, rules.tf32, rules.providers)))
+            (rules.kernels.fingerprint, _json((target, rules.device, rules.tf32, rules.contracts)))
         )
         if rules.codecs:
             signatures.append(("codecs", _json(rules.codecs.contract)))
@@ -334,7 +334,7 @@ class _PlanCodec:
         return result
 
 
-def save_plan(plan, path, *, codecs=None, library=None):
+def save_plan(plan, path):
     """Atomically store an executable plan and its selected policy as versioned JSON.
 
     Arrays and arbitrary Python callables are unsupported. The checkpoint retains
@@ -355,7 +355,7 @@ def save_plan(plan, path, *, codecs=None, library=None):
 
     if not isinstance(plan, Plan):
         raise TypeError("save_plan expects a Plan")
-    _, codecs = select(library, plan.rules, codecs, _plan_rules(None))
+    codecs = plan.rules.codecs or _plan_rules(None).codecs
     plan.rules.kernels.require_portable()
     codec = _PlanCodec(plan.rules, codecs=codecs)
     root = codec.encode((plan._layout, plan._assembled, plan.limits, plan.tuning, plan.joint_cost))
@@ -394,7 +394,7 @@ def _reproduces(assembled, replay):
     return list(programs(again)) == list(programs(assembled))
 
 
-def load_plan(path, *, rules=None, codecs=None, library=None):
+def load_plan(path, *, rules: Rules | None = None):
     """Restore a Plan without search, rejecting incompatible schema or installed rules.
 
     `save_plan` shows a round trip.
@@ -407,7 +407,8 @@ def load_plan(path, *, rules=None, codecs=None, library=None):
     from ..planner.replay import Replay
     from ..planner.structure import InputLayout
 
-    rules, codecs = select(library, rules, codecs, _plan_rules(None))
+    rules = _plan_rules(rules)
+    codecs = rules.codecs or _plan_rules(None).codecs
     try:
         with open(path, encoding="ascii") as stream:
             document = json.load(stream)

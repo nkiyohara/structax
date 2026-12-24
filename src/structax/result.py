@@ -930,7 +930,7 @@ def _stop_gradient(tree, *known):
     return visit(tree)
 
 
-def values(results, /, *, errors: Literal["nan", "raise", "warn"] | None = None):
+def values(results, /, *, errors: Literal["nan", "raise", "warn"] = "nan"):
     """The values of a tree of results, with failures handled by `errors`.
 
     `stx.compute(queries)` is `stx.values(stx.results(queries))`.
@@ -939,8 +939,7 @@ def values(results, /, *, errors: Literal["nan", "raise", "warn"] | None = None)
         results (PyTree): A `Result` or a tree of them.
         errors: By default a failed floating-point or complex value is NaN and a
             failed integer or boolean value raises. ``"raise"`` raises for any
-            failure. ``"nan"`` asks for NaN everywhere and rejects a tree with an
-            integer or boolean value. ``"warn"`` adds a RuntimeWarning to the
+            failure. ``"warn"`` adds a RuntimeWarning to the
             default behavior for concrete failures. Traced floating and complex
             outputs use NaN masking without callbacks.
 
@@ -949,7 +948,6 @@ def values(results, /, *, errors: Literal["nan", "raise", "warn"] | None = None)
 
     Raises:
         NumericalError: For a failure that `errors` does not turn into NaN.
-        ValueError: With ``errors="nan"`` and an integer or boolean value.
 
     Examples:
         >>> K = stx.diag(np.array([2.0, 4.0]), stx.positive_definite)
@@ -962,11 +960,9 @@ def values(results, /, *, errors: Literal["nan", "raise", "warn"] | None = None)
 
 def result_values(results, errors, tolerances=()):
     """Apply the value policy with optional host tolerances in plan root order."""
-    if errors not in (None, "nan", "raise", "warn"):
+    if errors not in ("nan", "raise", "warn"):
         raise ValueError('errors must be "nan", "raise" or "warn"')
-    if errors == "nan":
-        validate_nan_outputs(results)
-    return _map_results(results, errors or "nan", tolerances)
+    return _map_results(results, errors, tolerances)
 
 
 def _nan_leaf(value, result, path):
@@ -1003,11 +999,6 @@ def _unchecked_values(tree):
     return _map_results(tree, None)
 
 
-def validate_nan_outputs(tree):
-    """Check that every checked output can represent the requested NaN mask."""
-    _map_results(tree, "validate_nan")
-
-
 def _map_results(tree, errors, tolerances=()):
     cutoffs = iter(tolerances)
     if _runtime.tree is None and _prepare is not None:
@@ -1033,9 +1024,6 @@ def _map_results(tree, errors, tolerances=()):
                     "assert" if _runtime.native_backend_of(node.status).is_compiling() else "auto"
                 )
                 return visit(node._unwrap(mode, path, next(cutoffs, None)), path=path)
-            if errors == "validate_nan":
-                visit(node.value, (*masks, node), path)
-                return node
             if errors in ("nan", "warn") and not (
                 isinstance(node.status, (int, np.integer)) and node.status == 0
             ):
@@ -1079,14 +1067,6 @@ def _map_results(tree, errors, tolerances=()):
                 if any(v is not leaf for v, (_, leaf) in zip(projected, leaves)):
                     return tree_api.tree_unflatten(definition, projected)
                 return node
-        if errors == "validate_nan":
-            if masks and (hasattr(node, "dtype") or isinstance(node, (bool, int))):
-                if _dtype(node).kind in "biu":
-                    raise ValueError(
-                        f'{path} has dtype {_dtype(node)}, which cannot represent errors="nan". '
-                        'Use stx.results(...) or errors="raise".'
-                    )
-            return node
         for result in reversed(masks):
             node = _nan_leaf(node, result, path)
         return node

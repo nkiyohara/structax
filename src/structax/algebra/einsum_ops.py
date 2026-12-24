@@ -89,7 +89,7 @@ def _operator_as_network(x):
     if hermitian in x.properties and sig.inputs != sig.outputs:
         # A flat Hermitian operator can have tensorized sides with different cuts.
         return TensorNetwork.from_array(x)
-    return TensorNetwork.from_array(x, sig)
+    return TensorNetwork.from_array(x, signature=sig)
 
 
 def as_operator(x, *, out_axes, in_axes) -> TensorNetwork:

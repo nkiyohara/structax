@@ -18,7 +18,7 @@ from ..errors import Unsupported
 from ..functions.matrix_functions.scalar import BUILTIN_SCALAR_FUNCTIONS
 from ..kernels.cost import Poly
 from ..operators import MatrixFunction, Operator
-from ..rules.library import select
+from ..rules import Rules
 from .codecs import qualified_name as _type_name
 
 _VERSION = 2
@@ -218,9 +218,9 @@ def _atomic_write(path, write):
             temp.unlink(missing_ok=True)
 
 
-def save_operator(operator: Operator, path, *, codecs=None, library=None) -> None:
+def save_operator(operator: Operator, path, *, rules: Rules | None = None) -> None:
     """Save an operator to a NumPy archive with a versioned JSON manifest."""
-    _, codecs = select(library, None, codecs, default_rules)
+    codecs = default_rules.codecs if rules is None else rules.codecs or default_rules.codecs
     if not isinstance(operator, Operator):
         raise TypeError("save_operator expects a Structax operator")
     arrays = {}
@@ -243,14 +243,14 @@ def save_operator(operator: Operator, path, *, codecs=None, library=None) -> Non
     _atomic_write(path, lambda stream: np.savez_compressed(stream, **arrays))
 
 
-def load_operator(path, *, backend: str = "jax", codecs=None, library=None) -> Operator:
+def load_operator(path, *, backend: str = "jax", rules: Rules | None = None) -> Operator:
     """Load an operator and preserve its array dtypes on the selected backend.
 
     Each record must contain exactly the fields written by `save_operator`.
     Enable JAX x64 before loading 64-bit arrays into JAX. Build and run queries
     with restored NumPy operators inside `structax.backends.use_backend("numpy")`.
     """
-    _, codecs = select(library, None, codecs, default_rules)
+    codecs = default_rules.codecs if rules is None else rules.codecs or default_rules.codecs
     convert = by_name(backend).asarray
     with open(path, "rb") as stream, use_backend(backend):
         archive = np.load(stream, allow_pickle=False)

@@ -418,7 +418,7 @@ def _coverage(plan, declared, candidates, assembled, rewrites):
     rules = dict.fromkeys(plan.rules_used)
     rules.update(dict.fromkeys(step.rule for step in rewrites))
     for rule in rules:
-        theorem = rule.theorem if rule.theorem in declared else None
+        theorem = rule.proof if rule.proof in declared else None
         if rule in methods or _numerical(rule):
             declared_methods = (rule.method,) if rule.method not in (None, Method) else ()
             numerical.append(
@@ -490,12 +490,12 @@ def prove(
     )
     covered = {obligation.rule for obligation in obligations}
     for rule in differential_rules:
-        if rule.theorem not in uses:
+        if rule.proof not in uses:
             name = " ".join(rule.name.splitlines())
-            source += f"-- Differential obligation for {name}\n#check @{rule.theorem}\n"
-            uses[rule.theorem] = [name]
+            source += f"-- Differential obligation for {name}\n#check @{rule.proof}\n"
+            uses[rule.proof] = [name]
         if rule not in covered:
-            obligations += (Obligation(rule, rule.theorem),)
+            obligations += (Obligation(rule, rule.proof),)
     if goals or certificate_sources:
         source += (
             "\nopen scoped Matrix\n"

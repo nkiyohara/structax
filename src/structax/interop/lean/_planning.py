@@ -7,7 +7,7 @@ from typing import Literal
 
 import numpy as np
 
-from ...api import Library, default_rules
+from ...api import default_rules
 from ...errors import Unsupported
 from ...ir import Program
 from ...ir.layout import InputLayout
@@ -20,10 +20,9 @@ from ...planner.structure import separate_inputs
 from ...planner.verification import CheckerUnavailable, VerificationReport, select_verified
 from ...queries import Query
 from ...rules import Rules
-from ...rules.library import select
 from ...serialization.plans import program_fingerprint
 from ._checked import CheckerProtocolError, _CheckedExecution, _CheckedProgram, selected_outputs
-from ._dispatch import Issued, admit, covering, require_full_checks, requirement
+from ._dispatch import Issued, admit, covering, requirement
 from ._gram import CheckedGramSolve
 from ._guarantees import Guarantee
 from ._kronecker import CheckedKroneckerAction, CheckedKroneckerSolve
@@ -111,19 +110,17 @@ def plan(
     /,
     *,
     lean_root: str | Path,
-    checks: Literal["full", "fast"] = "full",
     outputs: Iterable[int] | None = None,
     require: Guarantee | Literal["bound", "exact"] = "bound",
-    optimize: Literal["forward", "joint"] = "forward",
     arguments: Iterable[object] | None = None,
-    wrt: tuple[object, ...] | None = None,
     derived: Iterable[tuple[object, object]] = (),
-    limits: Limits = Limits(),
-    rules: Rules | None = None,
-    library: Library | None = None,
     max_attempts: int = 16,
     timeout: float = 120,
     attempt_timeout: float | None = None,
+    optimize: Literal["forward", "joint"] = "forward",
+    wrt: tuple[object, ...] | None = None,
+    rules: Rules | None = None,
+    limits: Limits | None = None,
 ) -> VerifiedPlan:
     """Choose a minimum-cost program satisfying a checked contract for the selected outputs.
 
@@ -155,7 +152,6 @@ def plan(
     expands alternatives afresh, ranks feasible final programs and passes
     them to Lean in cost order. A missing proof never enables ordinary execution.
 
-    Only `checks="full"` is supported. Fast checks raise `Unsupported`.
 
     `require="bound"` needs a conditional error bound for every requested output.
     `require="exact"` accepts exact agreement alone. A weaker contract is never
@@ -195,9 +191,9 @@ def plan(
             ...
         structax.errors.Unsupported: ...no proof of exact agreement. Pass require="bound"
     """
-    require_full_checks(checks)
     required = requirement(require)
-    chosen, _ = select(library, rules, None, default_rules)
+    chosen = default_rules if rules is None else rules
+    limits = Limits() if limits is None else limits
     layout, arrays = separate_inputs(query)
     indices = selected_outputs(layout, outputs)
     contract = _contract(layout, indices, required)

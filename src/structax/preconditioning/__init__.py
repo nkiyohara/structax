@@ -60,7 +60,7 @@ from ..properties import (
 )
 from ..queries import Apply, apply, solve, working_precision
 from ..result import Status
-from ..rules.core import Pullback, derivative, infer, reduction
+from ..rules.core import Pullback, infer, pullback, reduction
 
 __all__ = [
     "block_jacobi_preconditioner",
@@ -540,7 +540,7 @@ def is_adi(query):
     return isinstance(query.method, ADI)
 
 
-@derivative(
+@pullback(
     Apply,
     specializes=apply_pullback,
     where=is_adi,

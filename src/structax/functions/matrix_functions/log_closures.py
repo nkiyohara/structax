@@ -44,7 +44,7 @@ from ...queries import (
     trace,
     working_precision,
 )
-from ...rules.core import Pullback, derivative, properties_of, reduction, tangent
+from ...rules.core import Pullback, properties_of, pullback, reduction, tangent
 from ...rules.forms import diagonal_expression, gram_factor, positive_literal
 from ...rules.forwarding import as_original, forward_query
 from ._common import Array
@@ -254,7 +254,7 @@ def trace_differentials(function_differentials):
         change = delegate(kernels.real(value), lambda f: d(lambda q: f(_determinant(q))))
         return as_original(change, value.dtype)
 
-    @derivative(
+    @pullback(
         Trace,
         where=_trace_log,
         producers=(trace_log,),
@@ -323,7 +323,7 @@ def kronecker_differentials(function_differentials):
     ):
         for decorator, suffix, body in (
             (tangent, "tangent", _log_kronecker_tangent),
-            (derivative, "pullback", _log_kronecker_pullback),
+            (pullback, "pullback", _log_kronecker_pullback),
         ):
             rule = decorator(
                 kind,

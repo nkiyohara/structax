@@ -20,9 +20,9 @@ from structax.queries import TensorEntries
 from structax.rules import (
     Pullback,
     Rules,
-    derivative,
     equivalence,
     factorization,
+    pullback,
     reduction,
     tangent,
 )
@@ -54,7 +54,7 @@ def contract_diagonal_wire(a: Diagonal):
     return guard(kernels.diag(a.values), positive)
 
 
-@derivative(TensorEntries, producers=(contract_diagonal_wire,))
+@pullback(TensorEntries, producers=(contract_diagonal_wire,))
 def pull_back_diagonal_wire(query, value, cotangent):
     return Pullback(
         {}, lambda a: kernels.real(kernels.sum(kernels.conj(cotangent) * wire_entries(a)))
@@ -78,7 +78,7 @@ def wire_rules():
             for rule in rules.reductions_for(TensorEntries)
             if TensorEntries in rule.query_types
         ),
-        *rules.differentials_for("derivative", TensorEntries),
+        *rules.differentials_for("pullback", TensorEntries),
         *rules.differentials_for("tangent", TensorEntries),
     )
     return Rules(
@@ -176,7 +176,7 @@ def test_unified_plan_reporting_and_derivative_diagrams(kind):
             assert all(f"{role} {label}" in diagram.source for label in labels)
             if "solution" in question:
                 assert "retained primal factor" in diagram.source
-            shown = plan.diagram(derivative=mode, checks="full", format="dot")
+            shown = plan.diagram(derivative=mode, show_checks=True, format="dot")
             assert operation in shown.source and "subgraph cluster_" in shown.source
 
 

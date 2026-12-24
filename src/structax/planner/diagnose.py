@@ -83,7 +83,7 @@ def derivative_error(graph, reason, *, mode, root=None, works=None):
                 if option:
                     reason += f". Try {option}"
                     break
-    kind = "tangent" if mode == "forward" else "derivative"
+    kind = "tangent" if mode == "forward" else "pullback"
     return Unsupported(f"No admissible {kind} for {', '.join(names)}: {reason}")
 
 

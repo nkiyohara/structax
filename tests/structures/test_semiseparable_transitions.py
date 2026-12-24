@@ -261,7 +261,7 @@ def test_hadamard_and_subsequence(arrays, dense_steps):
     if not dense_steps:
         t = w[:, :, None] * np.eye(2)
     d = np.arange(3.0, 9.0)
-    op = semiseparable(arrays(d), arrays(c), arrays(b), arrays(t if dense_steps else w))
+    op = semiseparable(arrays(d), arrays(c), arrays(b), transitions=arrays(t if dense_steps else w))
     matrix = dense_semiseparable(d, c, b, t)
     x = np.arange(6.0)
     assert_close(
@@ -289,7 +289,7 @@ def test_logdet_generator_jax_gradient(dense_steps, complex_):
     data = tuple(map(jnp.asarray, (np.arange(3.0, 9.0), c, b, t)))
 
     def actual(d, u, v, t):
-        return value(stx.logdet(semiseparable(d, u, v, t, stx.positive_definite)))
+        return value(stx.logdet(semiseparable(d, u, v, stx.positive_definite, transitions=t)))
 
     def reference(d, u, v, t):
         t = t if dense_steps else t[:, :, None] * jnp.eye(2)
@@ -311,8 +311,8 @@ def test_logdet_reverse_linear_cost():
             np.full(n, 3.0),
             np.full((n, 1), 0.2),
             np.full((n, 1), 0.3),
-            np.full((n - 1, 1), 0.8),
             stx.positive_definite,
+            transitions=np.full((n - 1, 1), 0.8),
         )
         costs.append(total_flops(stx.cost(stx.logdet(op), derivative="reverse", limits=LIMITS)))
     assert 3.8 < costs[2] / costs[0] < 4.2
@@ -321,7 +321,7 @@ def test_logdet_reverse_linear_cost():
 @pytest.mark.parametrize("indices", ([2, 0, 5], [1, 1, 5]))
 def test_subsequence_order_is_checked(arrays, indices):
     u = arrays(np.full((6, 1), 0.1))
-    op = semiseparable(arrays(np.ones(6)), u, u, arrays(np.full((5, 1), 0.8)))
+    op = semiseparable(arrays(np.ones(6)), u, u, transitions=arrays(np.full((5, 1), 0.8)))
     selection = stx.selection(arrays(np.array(indices)), 6, distinct=True)
     result = stx.results(
         stx.apply(selection @ op @ selection.H, arrays(np.ones(3))),
@@ -357,9 +357,9 @@ def test_independent_upper_logdet_gradient(dense_steps):
                     d,
                     u,
                     v,
-                    t,
                     stx.hermitian,
                     stx.positive_definite,
+                    transitions=t,
                     upper_u=p,
                     upper_v=q,
                     upper_transitions=z,
@@ -392,7 +392,7 @@ def test_logdet_torch_gradient():
         w, _, _, b, c, _ = example(n=5, state=2, complex_=True)
         data = tuple(torch.tensor(x, requires_grad=True) for x in (np.arange(3.0, 8.0), c, b, w))
         d, u, v, t = data
-        actual = value(stx.logdet(semiseparable(d, u, v, t, stx.positive_definite)))
+        actual = value(stx.logdet(semiseparable(d, u, v, stx.positive_definite, transitions=t)))
         dense = dense_semiseparable(d, u, v, t[:, :, None] * torch.eye(2), xp=torch)
         expected = torch.linalg.slogdet(dense)[1]
         for a, b in zip(

@@ -31,7 +31,7 @@ def test_plan_diagram_preserves_labels_checks_and_edges():
         assert "! positive_definite" in graph.source and "! finite" in graph.source
         assert "FLOPs" in graph.source
         assert graph == plan.diagram(input_names=["d", "y"])
-        full = plan.diagram(checks="full").source
+        full = plan.diagram(show_checks=True).source
         assert "verify" in full and "guard" in full and "! positive_definite" not in full
         dot = plan.diagram(format="dot", output_names=["solution", "determinant"])
         assert str(dot) == dot.to_dot()

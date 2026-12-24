@@ -98,7 +98,7 @@ def test_dispatch_matches_ordered_scans(reverse):
             for r in rules.of_kind("reduction")
             if r.offer is not None and issubclass(query_type, r.query)
         )
-        for kind in ("tangent", "derivative"):
+        for kind in ("tangent", "pullback"):
             assert rules.differentials_for(kind, query_type) == tuple(
                 r for r in rules.of_kind(kind) if query_type in r.query_types
             )

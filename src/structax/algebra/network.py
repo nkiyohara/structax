@@ -17,6 +17,7 @@ from ..operators import Dense, ImagPart, Leaf, NormBounds, Operator, same
 from ..operators.base import as_tensor_network
 from ..operators.capabilities import has_specialized_apply
 from ..operators.helpers import Array, promote_dtypes, transposed_properties, weight_dtype
+from ..properties import Property, validate_builder
 from .canonical import canonicalize, sum_space
 from .evaluate import evaluate_dense, permute_action
 from .nodes import TensorNode, Wire, _Coefficient, operator_entries
@@ -113,8 +114,9 @@ class TensorNetwork(Operator):
             object.__setattr__(self, name, value)
 
     @classmethod
-    def from_array(cls, value, signature=None, *, properties=()):
+    def from_array(cls, value, *properties: Property, signature=None):
         """An array defaults to a tensor state; an operator retains its matrix cut."""
+        validate_builder(properties, value=value, signature=signature)
         if signature is None:
             space = TensorSpace(tuple(Axis(n) for n in value.shape))
             rows = 1 if isinstance(value, Operator) else len(space)
@@ -360,7 +362,7 @@ class TensorNetwork(Operator):
         columns = TensorSpace(tuple(Axis(n) for n in x.shape[1:]))
         rhs = TensorNetwork.from_array(
             x.reshape((*self.inputs.shape, *columns.shape)),
-            Signature(inputs=columns, outputs=self.inputs),
+            signature=Signature(inputs=columns, outputs=self.inputs),
         )
         return evaluate_dense(self.compose(rhs)).reshape((self.outputs.size, *columns.shape))
 
@@ -416,7 +418,7 @@ class TensorNetwork(Operator):
             cut = len(space)
             operand = self._recut(range(len(self.signature.axes)), ()) if self.input_ports else self
         sig = Signature(inputs=space[cut:], outputs=space[:cut])
-        return TensorNetwork.from_array(operand, sig)
+        return TensorNetwork.from_array(operand, signature=sig)
 
     def transpose(self, axes=None):
         if axes is None:

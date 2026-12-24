@@ -382,10 +382,12 @@ def test_default_rule_theorem_references_resolve():
 def _hypergraph_cancellation_plans():
     with stx.use_backend("numpy"):
         q = stx.tensor_ops.TensorNetwork.from_array(
-            stx.dense(np.eye(3, 2)), properties=(stx.properties.isometric,)
+            stx.dense(np.eye(3, 2)),
+            *(stx.properties.isometric,),
         )
         u = stx.tensor_ops.TensorNetwork.from_array(
-            stx.dense(np.array([[0.0, 1.0], [-1.0, 0.0]])), properties=(stx.properties.unitary,)
+            stx.dense(np.array([[0.0, 1.0], [-1.0, 0.0]])),
+            *(stx.properties.unitary,),
         )
         return stx.plan(q.H @ q), stx.plan(u @ u.H)
 

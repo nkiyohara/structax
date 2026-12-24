@@ -17,7 +17,7 @@ from ..api.domain_functions import domain_function, validate_errors
 from ..backends import array_dtype, backend_of, canonical_dtype, register_kinds
 from ..fields import PyTreeNode, array_leaves, static
 from ..kernels import streams
-from ..limits import Limits
+from ..limits import Limits, strict_bool
 from ..methods import Method
 from ..operators import Array, Operator, inv, selection
 from ..operators.positive_scalars import positive_scalar
@@ -62,15 +62,18 @@ class StudentT(PyTreeNode):
     loc: Any
     operator: Operator
     parameterization: Literal["scale", "inverse_scale"] = static(kw_only=True, default="scale")
-    limits: Limits = static(kw_only=True, default=Limits())
+    limits: Limits | None = static(kw_only=True, default=None)
     rules: Rules | None = static(kw_only=True, default=None, repr=False)
-    errors: Literal["nan", "raise"] = static(default="nan", kw_only=True)
+    errors: Literal["nan", "raise", "warn"] = static(default="nan", kw_only=True)
     verify_residuals: bool = static(kw_only=True, default=True)
     method: Method | Mapping[type[Query], Method] | None = None
     event_axis: int = static(kw_only=True, default=0)
 
     def __post_init__(self):
         validate_errors(self.errors)
+        object.__setattr__(self, "verify_residuals", strict_bool(self.verify_residuals))
+        if self.limits is None:
+            object.__setattr__(self, "limits", Limits())
         object.__setattr__(self, "event_axis", index(self.event_axis))
         _validate_method(self.method)
         object.__setattr__(self, "rules", default_rules if self.rules is None else self.rules)
@@ -114,17 +117,16 @@ class StudentT(PyTreeNode):
         scale: Operator,
         *,
         loc=None,
-        limits: Limits = Limits(),
-        errors="nan",
-        verify_residuals=True,
-        working_dtype=None,
         method=None,
         event_axis: int = 0,
-        rules=None,
+        rules: Rules | None = None,
+        limits: Limits | None = None,
+        verify_residuals: bool = True,
+        errors: Literal["nan", "raise", "warn"] = "nan",
     ) -> "StudentT":
         """Construct from a scale matrix. The location defaults to zero."""
-        if working_dtype is not None:
-            limits = replace(limits, working_dtype=working_dtype)
+        verify_residuals = strict_bool(verify_residuals)
+        limits = Limits() if limits is None else limits
         return cls(
             df,
             loc,
@@ -144,17 +146,16 @@ class StudentT(PyTreeNode):
         inverse_scale: Operator,
         *,
         loc=None,
-        limits: Limits = Limits(),
-        errors="nan",
-        verify_residuals=True,
-        working_dtype=None,
         method=None,
         event_axis: int = 0,
-        rules=None,
+        rules: Rules | None = None,
+        limits: Limits | None = None,
+        verify_residuals: bool = True,
+        errors: Literal["nan", "raise", "warn"] = "nan",
     ) -> "StudentT":
         """Construct from an inverse scale matrix. The location defaults to zero."""
-        if working_dtype is not None:
-            limits = replace(limits, working_dtype=working_dtype)
+        verify_residuals = strict_bool(verify_residuals)
+        limits = Limits() if limits is None else limits
         return cls(
             df,
             loc,
@@ -187,7 +188,9 @@ class StudentT(PyTreeNode):
         status = kernels.where(valid, int(Status.OK), int(Status.VIOLATED))
         return kernels.where(valid, self.df, minimum + 1), status
 
-    def factor(self, *, for_queries=None, rules: Rules | None = None, limits=None) -> "StudentT":
+    def factor(
+        self, *, for_queries=None, rules: Rules | None = None, limits: Limits | None = None
+    ) -> "StudentT":
         """Retain factors of the supplied operator for later queries."""
         saved = self._gaussian().factor(for_queries=for_queries, rules=rules, limits=limits)
         return replace(self, operator=saved.operator, limits=saved.limits, rules=saved._rules)

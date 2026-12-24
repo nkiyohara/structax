@@ -6,7 +6,7 @@ from numbers import Real
 from ...operators import AppliedFunction, Kronecker, kron
 from ...properties import positive_definite
 from ...queries import Apply, Query
-from ...rules.core import Pullback, derivative, properties_of, reduction, tangent
+from ...rules.core import Pullback, properties_of, pullback, reduction, tangent
 from ...rules.forwarding import forward_query
 from .derivatives import matrix_function_pullback, matrix_function_tangent
 from .scalar import inv_sqrtm
@@ -44,7 +44,7 @@ def power_kronecker(query: Query):
     return forward_query(query, _distribute(query.operator))
 
 
-@derivative(
+@pullback(
     Apply,
     where=_power_product,
     producers=(power_kronecker,),

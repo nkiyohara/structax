@@ -11,13 +11,13 @@ from ..functions.extensions import (
 from ..functions.extensions import (
     spectral_projector as spectral_projector,
 )
-from ..limits import Limits
+from ..limits import Limits, strict_bool
 from ..methods import IterativeRefinement as IterativeRefinement
 from ..planner.differentiate import Objective, objective
 from ..planner.structure import separate_inputs
 from ..queries import log_pdet as log_pdet
-from ..rules.library import Library, select
-from .defaults import default_library, default_rules
+from ..rules import Rules
+from .defaults import default_rules
 from .entry import _static_plan
 from .plans import Plan, _requested_plan
 
@@ -39,9 +39,9 @@ def plan(
     derived=(),
     optimize="forward",
     wrt=None,
-    rules=None,
-    library=None,
-    limits=Limits(),
+    rules: Rules | None = None,
+    limits: Limits | None = None,
+    verify_residuals: bool = True,
 ):
     """Compare forward and joint FLOP estimates using explicit input dependencies.
 
@@ -56,13 +56,14 @@ def plan(
     include its output. ``Trial.explain()`` shows paths before storage sharing
     and the effective input slots. This does not infer arbitrary Python dataflow.
     """
-    rules, _ = select(library, rules, None, default_rules)
+    rules = default_rules if rules is None else rules
+    limits = Limits() if limits is None else limits
     layout, arrays = separate_inputs(query)
     target = objective(
         layout, arrays, arguments=arguments, derived=derived, optimize=optimize, wrt=wrt
     )
-    chosen = _static_plan(layout, rules, limits, True, target.mask)
+    chosen = _static_plan(layout, rules, limits, strict_bool(verify_residuals), target.mask)
     return Trial(chosen, target, chosen.joint_cost.reverse if chosen.joint_cost else None)
 
 
-library = Library.compose(default_library, PROVIDER)
+rules = Rules.compose(default_rules, PROVIDER)

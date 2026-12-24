@@ -39,12 +39,12 @@ def test_rule_contracts_and_recognition():
     def read(a):
         return (a.matrix,)
 
-    @factorization(Diagonal, gives=form, theorem="sample.identity")
+    @factorization(Diagonal, gives=form, proof="sample.identity")
     def convert(a):
         return stx.dense(stx.kernels.diag(a.values))
 
     collection = Rules((read, convert)).finalize()
-    assert convert.category == "factorization" and convert.theorem == "sample.identity"
+    assert convert.kind == "factorization" and convert.proof == "sample.identity"
     assert not convert.differentiates_forms and read.guarantee == "definitional"
     slot = Value((2, 2), np.dtype("float64"))
     with Builder((slot,)) as trace:
@@ -184,9 +184,9 @@ def test_derivative_forms_and_theorem_spellings():
     from structax.rules import pullback, tangent
 
     for declare in (pullback, tangent):
-        rule = declare(Apply, theorem="Demo.change", differentiates_forms=True)(lambda *args: None)
+        rule = declare(Apply, proof="Demo.change", differentiates_forms=True)(lambda *args: None)
         assert rule.differentiates_forms
-        assert rule.theorem == "Demo.change"
+        assert rule.proof == "Demo.change"
         with pytest.raises(RuleDefinitionError, match="differentiates_forms"):
             declare(Apply, differentiates_forms=1)(lambda *args: None)
         with pytest.raises(TypeError, match="holds_forms"):

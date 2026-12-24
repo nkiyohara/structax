@@ -30,6 +30,7 @@ collects them.
 from collections.abc import Callable, Iterable, Iterator
 from dataclasses import dataclass, field, replace
 from functools import cache, cached_property
+from graphlib import TopologicalSorter
 from inspect import signature
 from types import MappingProxyType
 from typing import Any, Literal, get_origin, get_type_hints
@@ -44,6 +45,8 @@ from ..operators import Guarded, Operator
 from ..planner.internal_queries import JointQuery
 from ..properties import Property, implied
 from ..queries import Query
+from .codecs import Codecs
+from .library import Provider
 from .patterns import Pattern, Predicate
 
 RuleKind = Literal[
@@ -54,7 +57,7 @@ RuleKind = Literal[
     "factorization",
     "reduction",
     "fact",
-    "derivative",
+    "pullback",
     "tangent",
     "variation",
 ]
@@ -65,7 +68,7 @@ RuleKind = Literal[
 # "surrogate" that target only up to an inner tolerance or a sampled inner term.
 DerivativeKind = Literal["exact", "approximation", "target", "surrogate"]
 DERIVATIVE_KINDS: tuple[str, ...] = ("exact", "approximation", "target", "surrogate")
-DIFFERENTIALS = ("derivative", "tangent", "variation")
+DIFFERENTIALS = ("pullback", "tangent", "variation")
 Properties = Property | tuple[Property, ...]
 QueryTypes = type[Query] | tuple[type[Query], ...]
 Choices = Callable[[Operator], Iterable[tuple[tuple[str, Operator], Any]]]
@@ -228,14 +231,6 @@ class Rule:
     def id(self):
         return f"{self.body.__module__}.{self.kind}.{self.name}"
 
-    @property
-    def category(self):
-        return "pullback" if self.kind == "derivative" else self.kind
-
-    @property
-    def theorem(self):
-        return self.proof
-
     def __post_init__(self):
         if type(self.differentiates_forms) is not bool:
             raise RuleDefinitionError("differentiates_forms must be a boolean")
@@ -332,7 +327,6 @@ def equivalence(
     *,
     statement: str,
     proof: str | None = None,
-    theorem=None,
     when: Properties = (),
     where=None,
 ):
@@ -351,7 +345,7 @@ def equivalence(
             statement=statement,
             body=body,
             pattern=subject,
-            proof=theorem or proof,
+            proof=proof,
             when=when,
             where=where,
         )
@@ -362,7 +356,6 @@ def equivalence(
 def rewrite(
     subject=None,
     *,
-    theorem=None,
     when: Properties = (),
     where: Callable[..., bool] | None = None,
     choices: Choices | None = None,
@@ -389,25 +382,27 @@ def rewrite(
         where=where,
         choices=choices,
         equivalent_when=equivalent_when,
-        proof=theorem or proof,
+        proof=proof,
         reference=reference,
         squares_condition=squares_condition,
     )
 
 
-def recognition(subject, *, gives, theorem=None, where=None):
+def recognition(subject, *, gives, proof: str | None = None, where=None):
     """Recognize existing parts without emitting any instructions."""
     return _declare(
         "recognition",
         pattern=subject,
         gives=gives,
-        proof=theorem,
+        proof=proof,
         where=where,
         guarantee="definitional",
     )
 
 
-def preconditioner(subject, *, inherits=(), reference=None, where=None, choices=None):
+def preconditioner(
+    subject, *, proof: str | None = None, inherits=(), reference=None, where=None, choices=None
+):
     """Offer an approximation whose inverse must have a feasible exact plan.
 
     The body may accept `source_properties` to read proved premises. As for
@@ -418,6 +413,7 @@ def preconditioner(subject, *, inherits=(), reference=None, where=None, choices=
         pattern=subject,
         choices=choices,
         when=inherits,
+        proof=proof,
         reference=reference,
         where=where,
         guarantee="numerical",
@@ -428,7 +424,6 @@ def factorization(
     subject: Any = None,
     *,
     gives=None,
-    theorem=None,
     guarantee="exact",
     gauge: str | None = None,
     when: Properties = (),
@@ -476,7 +471,7 @@ def factorization(
         fallback_for=fallback_for,
         materializes_dense=materializes_dense,
         shares=shares,
-        proof=theorem or proof,
+        proof=proof,
         reference=reference,
         squares_condition=squares_condition,
     )
@@ -486,7 +481,6 @@ def reduction(
     query: QueryTypes,
     subject=None,
     *,
-    theorem=None,
     guarantee=None,
     shares=False,
     when: Properties = (),
@@ -544,7 +538,7 @@ def reduction(
         structured_rhs=structured_rhs,
         linearize=linearize,
         offer=offer,
-        proof=theorem or proof,
+        proof=proof,
         guarantee=guarantee
         or ("numerical" if method is not None and not method.exact else "exact"),
         shares=shares,
@@ -559,8 +553,7 @@ def fusion(
     *,
     producers: tuple[Rule, ...] = (),
     when: Properties = (),
-    proof=None,
-    theorem=None,
+    proof: str | None = None,
     reference=None,
     squares_condition: bool = False,
 ):
@@ -586,7 +579,7 @@ def fusion(
         groups=groups,
         producers=producers,
         when=when,
-        proof=theorem or proof,
+        proof=proof,
         reference=reference,
         squares_condition=squares_condition,
     )
@@ -598,7 +591,6 @@ def fact(
     some: Properties = (),
     where: Callable[..., bool] | None = None,
     proof: str | None = None,
-    theorem: str | None = None,
     preserves: bool = False,
 ) -> Callable[[Callable], Rule]:
     """A property that an operator has when the parts returned by the body all have the
@@ -616,12 +608,12 @@ def fact(
         when=when,
         some=some,
         where=where,
-        proof=theorem or proof,
+        proof=proof,
         preserves=preserves,
     )
 
 
-def derivative(
+def pullback(
     query: QueryTypes,
     *,
     where: Callable[[Query], bool] | None = None,
@@ -631,7 +623,6 @@ def derivative(
     producers: tuple[Rule, ...] = (),
     via: Callable[[Query], Query | None] | None = None,
     proof: str | None = None,
-    theorem: str | None = None,
     reference: str | None = None,
     method: type[Method] | None = None,
     derivative_kind: DerivativeKind = "exact",
@@ -667,7 +658,7 @@ def derivative(
     from its selected method, so one rule can serve exact and estimated queries.
     """
     return _declare(
-        "derivative",
+        "pullback",
         query=query,
         where=where,
         differentiates_forms=differentiates_forms,
@@ -675,7 +666,7 @@ def derivative(
         specializes=specializes,
         producers=producers,
         via=via,
-        proof=theorem or proof,
+        proof=proof,
         reference=reference,
         method=method,
         derivative_kind=derivative_kind,
@@ -685,9 +676,9 @@ def derivative(
 def variation(
     query: QueryTypes,
     *,
+    proof: str | None = None,
     tangent_space="real",
     producers=(),
-    theorem=None,
     where=None,
     method: type[Method] | None = None,
     derivative_kind: DerivativeKind = "exact",
@@ -705,7 +696,7 @@ def variation(
         "variation",
         query=query,
         producers=tuple(producers),
-        proof=theorem,
+        proof=proof,
         where=where,
         structured_rhs=True,
         method=method,
@@ -722,7 +713,6 @@ def tangent(
     producers: tuple[Rule, ...] = (),
     via: Callable[[Query], Query | None] | None = None,
     proof: str | None = None,
-    theorem: str | None = None,
     reference: str | None = None,
     method: type[Method] | None = None,
     derivative_kind: DerivativeKind = "exact",
@@ -748,7 +738,7 @@ def tangent(
         specializes=specializes,
         producers=producers,
         via=via,
-        proof=theorem or proof,
+        proof=proof,
         reference=reference,
         method=method,
         derivative_kind=derivative_kind,
@@ -809,8 +799,47 @@ class Rules:
     mode: str | tuple[str, ...] = "eager"
     device: str | None = None
     tf32: bool = False
-    providers: tuple = ()
+    providers: tuple[Provider, ...] = ()
     codecs: Any = None
+
+    @classmethod
+    def compose(cls, *groups: "Provider | Rules") -> "Rules":
+        """Combine complete provider selections and validate their pinned dependencies."""
+        providers = tuple(
+            p
+            for group in groups
+            for p in (group.providers if isinstance(group, Rules) else (group,))
+        )
+        versions = {}
+        for provider in providers:
+            if not isinstance(provider, Provider):
+                raise TypeError("Expected a Provider or a composed Rules")
+            if provider.id in versions:
+                raise ValueError(f"Duplicate provider {provider.id}")
+            versions[provider.id] = provider.version
+        dependencies = {}
+        for p in providers:
+            for name, version in p.requires:
+                if versions.get(name) != version:
+                    raise ValueError(f"{p.id} requires {name}@{version}")
+            dependencies[p.id] = tuple(name for name, _ in p.requires)
+        TopologicalSorter(dependencies).prepare()
+        kernels = Kernels.compose(CORE, *(p.kernels for p in providers))
+        edges = {name: spec.requires for name, spec in kernels.specs.items()}
+        for name, required in edges.items():
+            missing = set(required) - edges.keys()
+            if missing:
+                raise ValueError(f"Unresolved kernel dependency of {name}: {sorted(missing)}")
+        TopologicalSorter(edges).prepare()
+        codecs = Codecs.compose(*(p.codecs for p in providers))
+        declarations = tuple(rule for p in providers for rule in p.rules)
+        if len({rule.id for rule in declarations}) != len(declarations):
+            raise ValueError("Duplicate rule ID in library")
+        return cls(declarations, kernels, providers=providers, codecs=codecs).finalize()
+
+    @property
+    def contracts(self):
+        return tuple((p.id, p.version, p.requires) for p in self.providers)
 
     @cached_property
     def _validated(self):
@@ -1042,7 +1071,7 @@ class Rules:
         return tuple(dict.fromkeys(visit(query, frozenset())))
 
     def differential(
-        self, kind: Literal["tangent", "derivative"], query: Query, *, producer: Rule | None = None
+        self, kind: Literal["tangent", "pullback"], query: Query, *, producer: Rule | None = None
     ) -> Rule:
         """The differentiation rule for a query, using the selected producer when supplied."""
         matches = [
@@ -1050,7 +1079,7 @@ class Rules:
             for r in self.differentials_for(kind, type(query))
             if (not r.producers or producer in r.producers) and (r.where is None or r.where(query))
         ]
-        if kind in ("derivative", "tangent"):
+        if kind in ("pullback", "tangent"):
             variations = [
                 r
                 for r in self.differentials_for("variation", type(query))

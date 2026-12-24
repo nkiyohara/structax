@@ -30,12 +30,12 @@ from ..api import results as execute_results
 from ..api.defaults import default_rules
 from ..backends import by_name
 from ..kernels import resolve_dtype
-from ..limits import Limits
+from ..limits import Limits, strict_bool
 from ..operators import Operator, banded, dense, diag, identity, linear
 from ..planner.structure import InputLayout, bind_inputs, separate_inputs, strong_arrays
 from ..properties import assume, hermitian, positive_semidefinite, symmetric
 from ..queries import dense_entries, working_precision
-from ..rules import infer
+from ..rules import Rules, infer
 
 
 def _real_entries(operator):
@@ -179,10 +179,17 @@ class _Action(eqx.Module):
     structure: InputLayout = eqx.field(static=True)
     arrays: tuple
     limits: Limits = eqx.field(static=True)
+    rules: Rules | None = eqx.field(static=True)
+    verify_residuals: bool = eqx.field(static=True)
 
     def __call__(self, vector):
         operator = bind_inputs(self.structure, self.arrays)
-        return compute(operator @ vector, limits=self.limits)
+        return compute(
+            operator @ vector,
+            limits=self.limits,
+            rules=self.rules,
+            verify_residuals=self.verify_residuals,
+        )
 
 
 class _PlannedOperator(lx.FunctionLinearOperator):
@@ -193,14 +200,24 @@ class _PlannedOperator(lx.FunctionLinearOperator):
         return jax.ShapeDtypeStruct((self.operator().shape[0],), self.in_structure().dtype)
 
     def transpose(self):
-        return to_lineax(self.operator().T, limits=self.fn.limits)
+        return to_lineax(
+            self.operator().T,
+            limits=self.fn.limits,
+            rules=self.fn.rules,
+            verify_residuals=self.fn.verify_residuals,
+        )
 
     def as_matrix(self):
         operator = self.operator()
         limits = self.fn.limits._with_formation_budget(
             self.fn.arrays, dimension=max(operator.shape, key=int)
         )
-        result = execute_results(dense_entries(operator), limits=limits)
+        result = execute_results(
+            dense_entries(operator),
+            limits=limits,
+            rules=self.fn.rules,
+            verify_residuals=self.fn.verify_residuals,
+        )
         return jnp.where(result.ok, result.value.astype(self.in_structure().dtype), jnp.nan)
 
 
@@ -211,10 +228,21 @@ def _materialise(operator):
 
 @lx.conj.register(_PlannedOperator)
 def _conj(operator):
-    return to_lineax(operator.operator().H.T, limits=operator.fn.limits)
+    return to_lineax(
+        operator.operator().H.T,
+        limits=operator.fn.limits,
+        rules=operator.fn.rules,
+        verify_residuals=operator.fn.verify_residuals,
+    )
 
 
-def to_lineax(operator: Operator, *, limits: Limits = Limits()) -> lx.AbstractLinearOperator:
+def to_lineax(
+    operator: Operator,
+    *,
+    rules: Rules | None = None,
+    limits: Limits | None = None,
+    verify_residuals: bool = True,
+) -> lx.AbstractLinearOperator:
     """A Lineax operator whose action is the Structax plan for `operator @ x`, and whose
     transpose is the plan for `operator.T @ x`, tagged from the promises on `operator`.
     Its arrays are leaves, so it works under `jax.jit` and `jax.grad`, and one plan
@@ -227,7 +255,13 @@ def to_lineax(operator: Operator, *, limits: Limits = Limits()) -> lx.AbstractLi
     if structure.backend != "jax":
         raise TypeError("Lineax requires an operator with JAX or NumPy arrays")
     arrays = tuple(jnp.asarray(a) for a in strong_arrays(arrays, by_name("jax"), structure))
-    action = _Action(structure, arrays, limits)
+    action = _Action(
+        structure,
+        arrays,
+        Limits() if limits is None else limits,
+        rules,
+        strict_bool(verify_residuals),
+    )
     current = bind_inputs(structure, arrays)
     dtype = resolve_dtype(working_precision(current), (), jnp.asarray(0.0).dtype)
     input_structure = jax.ShapeDtypeStruct((current.shape[1],), dtype)

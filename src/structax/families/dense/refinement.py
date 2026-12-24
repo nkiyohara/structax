@@ -12,7 +12,7 @@ from ...operators import Dense
 from ...properties import positive_definite
 from ...queries import Apply, promoted_working_dtype, working_precision
 from ...result import Status
-from ...rules.core import Pullback, derivative, reduction, tangent
+from ...rules.core import Pullback, pullback, reduction, tangent
 
 
 def _substitute(lower, rhs):
@@ -77,7 +77,7 @@ def refinement_change(query, value, d, *, held):
     return _checked_solve(_inverse.bind(held), matrix, rhs, query.method)
 
 
-@derivative(
+@pullback(
     Apply,
     specializes=apply_pullback,
     producers=(refine,),

@@ -135,7 +135,7 @@ def test_scalar_reblocking_and_spectrum(backend, width):
 def test_parallel_depth_and_planner_choice():
     with use_backend("numpy"):
         bands = triangle(64, 2, complex=False)
-        op = block_tridiagonal(bands[1], bands[0], bands[2], stx.positive_definite)
+        op = block_tridiagonal(bands[1], bands[0], stx.positive_definite, upper=bands[2])
         query = stx.solve(op, np.ones(128))
         _, parallel = result(query, target=PARALLEL)
         assert "solve_block_cyclic_auto" in {r.name for r in parallel.rules_used}
@@ -239,7 +239,7 @@ def test_cyclic_equation_derivatives_jax():
         rhs = jnp.arange(10.0)
 
         def objective(t):
-            a = block_tridiagonal(d + t * jnp.eye(2), lower, upper, stx.positive_definite)
+            a = block_tridiagonal(d + t * jnp.eye(2), lower, stx.positive_definite, upper=upper)
             return jnp.sum(
                 stx.compute(
                     stx.solve(a, rhs),
@@ -259,7 +259,7 @@ def test_selected_entries_and_inverse_block_derivatives():
     with use_backend("jax"):
         bands = tuple(map(jnp.asarray, triangle(3, 2, complex=False)))
         dense = dense_blocks(tuple(map(np.asarray, bands)), (-1, 0, 1), (3, 3))
-        op = block_tridiagonal(bands[1], bands[0], bands[2], stx.positive_definite)
+        op = block_tridiagonal(bands[1], bands[0], stx.positive_definite, upper=bands[2])
         entries, _ = result(
             stx.linalg.dense_entries(stx.inv(op)[0:2, 2:4]), target=PARALLEL, form=4
         )
@@ -269,7 +269,7 @@ def test_selected_entries_and_inverse_block_derivatives():
 
         def objective(t):
             a = block_tridiagonal(
-                bands[1] + t * jnp.eye(2), bands[0], bands[2], stx.positive_definite
+                bands[1] + t * jnp.eye(2), bands[0], stx.positive_definite, upper=bands[2]
             )
             return jnp.sum(
                 stx.compute(

@@ -124,7 +124,7 @@ lower = 0.5 * rng.standard_normal((499, 4, 4))
 structures = {
     "kron": stx.kron(stx.dense(A, stx.positive_definite), stx.dense(B, stx.positive_definite)),
     "block tridiagonal": stx.structures.block_tridiagonal(
-        diagonal, lower, None, stx.positive_definite
+        diagonal, lower, stx.positive_definite
     ),
 }
 for name, K in structures.items():
@@ -294,7 +294,7 @@ of the solve, which the default `verify_residuals=True` enables and
 [results and failures](guide/results-and-failures.md#what-a-solve-checks) defines.
 `.diagram(...)` draws the program as a graph of kernels, and `.program(...)` prints it
 as SSA text, one kernel instruction per line, with the check instructions omitted;
-`gaussian_terms.plan(K, y).program(checks="full")` includes them.
+`gaussian_terms.plan(K, y).program(show_checks=True)` includes them.
 [Planning and limits](guide/planning-and-limits.md#the-program-as-text) shows an
 example and states the scope of this experimental display, and
 [how it works](concepts/how-it-works.md) explains how the plan is chosen.

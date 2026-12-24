@@ -65,8 +65,8 @@ factorization does for definiteness, and reports a false promise as `VIOLATED`.
 Every answer carries a status. `OK` means that the answer passed the checks of its
 plan and is finite. `stx.compute` masks a failed floating-point or complex answer
 with NaN. A failed integer or boolean answer raises `NumericalError`, since it
-cannot hold NaN, and an explicit `errors="nan"` on such an output is refused at
-planning time. `stx.results` returns each value with its status and diagnostics,
+cannot hold NaN. Successful counts are returned unchanged under `errors="nan"`.
+`stx.results` returns each value with its status and diagnostics,
 and `errors="raise"` raises `NumericalError` on the first failure.
 
 A direct solve with `verify_residuals=True`, the default, applies the operator
@@ -160,7 +160,7 @@ The same structure, rules and limits give the same plan, and randomness comes on
 from keys passed by the caller. Plans are cached by structure, so a plan is built once
 and reused for new values, under `jax.jit` and in loops. Every randomized method and
 `sample` takes an explicit key, and the same key gives the same draws. This is the
-default `tune=False` contract. An explicit `stx.plan(..., tune=True)` benchmarks
+default `tune=None` contract. An explicit `stx.plan(..., tune=stx.api.Tuning())` benchmarks
 concrete inputs and records its measurements; it does not change static planning or
 its cache. Tune outside compiled or differentiated functions.
 

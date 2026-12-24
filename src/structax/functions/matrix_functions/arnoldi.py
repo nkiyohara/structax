@@ -16,7 +16,7 @@ from ...methods import Arnoldi, ArnoldiFunction, iteration_tolerance
 from ...operators import AppliedFunction
 from ...queries import Apply, apply, working_precision
 from ...result import Status
-from ...rules.core import Pullback, derivative, reduction, tangent
+from ...rules.core import Pullback, pullback, reduction, tangent
 from ...rules.forwarding import as_original
 from ..spectral.queries import KrylovProjection
 from ._common import Array, _columns, _length
@@ -530,7 +530,7 @@ def arnoldi_function_tangent(query, value, d, *, held):
     return d(lambda q: _projected(query, q.operator, q.vector, held))
 
 
-@derivative(
+@pullback(
     Apply,
     specializes=matrix_function_pullback,
     producers=(apply_function_arnoldi,),

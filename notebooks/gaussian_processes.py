@@ -359,7 +359,7 @@ y = jnp.sin(4 * x[:, 0]) * jnp.cos(3 * x[:, 1]) + np.sqrt(noise) * rng.normal(si
 @stx.compute(limits=limits)
 def scattered_gp(x, y, key):
     kernel = stx.structures.tiled_kernel(
-        rbf, x, None, stx.positive_semidefinite, parameters=(lengthscale_2d,), tile_size=256
+        rbf, x, stx.positive_semidefinite, right=None, parameters=(lengthscale_2d,), tile_size=256
     )
     K = stx.diag(jnp.full(x.shape[0], noise), stx.positive_definite) + kernel
     cg = stx.methods.CG(rtol=1e-10, preconditioner=None)

@@ -42,12 +42,12 @@ def test_policy_validation(entry):
         else solve.build_queries(np.ones(2), np.ones(2))
     )
     for level, flag in (("full", True), ("fast", False), ("other", 2)):
-        with pytest.raises(ValueError, match="Pass either checks or verify_residuals, not both"):
+        with pytest.raises(TypeError, match="checks"):
             entry(arg, checks=level, verify_residuals=flag)
     for level in ("none", False, 1):
-        with pytest.raises(ValueError, match="checks"):
+        with pytest.raises(TypeError, match="checks"):
             entry(arg, checks=level)
-    for invalid in (0, 1, "yes", np.array(True)):
+    for invalid in (0, 1, None, "fast", "yes", np.array(True)):
         with pytest.raises(TypeError, match="verify_residuals"):
             entry(arg, verify_residuals=invalid)
 
@@ -57,16 +57,16 @@ def test_cache_identity(tmp_path):
         q = solve.build_queries(np.ones(2), np.ones(2))
         keys = set()
         for level, enabled in (("full", True), ("fast", False)):
-            plan = stx.plan(q, checks=level)
+            plan = stx.plan(q, verify_residuals=level == "full")
             summary = plan_summary(plan)
             assert summary["version"] == 3 and summary["verify_residuals"] is enabled
             key = plan_cache_key(plan._layout, plan.limits, enabled, plan.rules)
             keys.add(key)
             for opts in (
-                dict(checks=level),
+                dict(verify_residuals=level == "full"),
                 dict(verify_residuals=enabled),
                 dict(verify_residuals=np.bool_(enabled)),
-                {} if enabled else dict(checks="fast"),
+                {} if enabled else dict(verify_residuals=False),
             ):
                 other = stx.plan(q, **opts)
                 assert other is plan
@@ -86,12 +86,12 @@ def test_cache_identity(tmp_path):
 
 
 def test_variants_have_independent_traces():
-    fast = solve.with_checks("fast")
-    assert solve.checks == "full" and fast.checks == "fast"
+    fast = solve.with_options(verify_residuals=False)
+    assert solve.verify_residuals is True and fast.verify_residuals is False
     with pytest.raises(AttributeError):
-        fast.checks = "full"
-    with pytest.raises(ValueError):
-        fast.with_checks("other")
+        fast.verify_residuals = True
+    with pytest.raises(TypeError):
+        fast.with_options(verify_residuals="other")
     d, b = jnp.arange(2.0) + 1, jnp.ones(2)
     q = solve.build_queries(d, b)
     full_plan, fast_plan = solve.plan(d, b), fast.plan(d, b)
@@ -100,23 +100,35 @@ def test_variants_have_independent_traces():
         for fn in (jax.jit(fast), jax.jit(solve)):
             np.testing.assert_allclose(fn(d, b), b / d)
             np.testing.assert_allclose(fn(d, 2 * b), 2 * b / d)
-    assert observed.plans == (fast_plan, full_plan)
-    assert fast_plan is stx.plan(q, checks="fast")
-    assert stx.explain(q, checks="fast") == fast_plan.explain()
-    assert stx.cost(q, checks="fast") == fast_plan.cost()
+    assert tuple(p._assembled for p in observed.plans) == (
+        fast_plan._assembled,
+        full_plan._assembled,
+    )
+    assert fast_plan._assembled is stx.plan(q, verify_residuals=False)._assembled
+    assert (
+        stx.explain(q, verify_residuals=False)
+        == stx.plan(q, verify_residuals=False).explain()
+        == fast_plan._explain()
+    )
+    assert stx.cost(q, verify_residuals=False) == fast_plan.cost()
     assert np.isnan(fast.results(d, b).diagnostics.backward_error)
-    assert pickle.loads(pickle.dumps(fast)).checks == "fast"
+    assert pickle.loads(pickle.dumps(fast)).verify_residuals is False
 
 
 def test_bound_variant_keeps_receiver_and_options():
     model = Model(jnp.array([1.0, 2.0]))
-    fast = model.run.with_checks("fast")
-    assert model.run.checks == "full"
+    fast = model.run.with_options(verify_residuals=False)
+    assert model.run.verify_residuals is True
     assert fast.rules is model.run.rules and fast.limits is model.run.limits
     for fn in (fast, deepcopy(fast), pickle.loads(pickle.dumps(fast))):
-        assert (fn.errors, fn.optimize, fn.argnums, fn.checks) == ("warn", "joint", (0,), "fast")
+        assert (fn.errors, fn.optimize, fn.argnums, fn.verify_residuals) == (
+            "warn",
+            "joint",
+            (0,),
+            False,
+        )
         np.testing.assert_allclose(fn(jnp.ones(2)), [1.0, 0.5])
-        assert fn.with_checks("full").checks == "full"
+        assert fn.with_options(verify_residuals=True).verify_residuals is True
 
 
 def test_fast_retains_breakdown_promise_and_finite_guards():
@@ -127,17 +139,17 @@ def test_fast_retains_breakdown_promise_and_finite_guards():
             stx.dense(np.diag([1.0, 0.0])),
             stx.dense(np.diag([-1.0, 1.0]), stx.positive_definite),
         ):
-            result = stx.results(stx.solve(matrix, b), checks="fast")
+            result = stx.results(stx.solve(matrix, b), verify_residuals=False)
             assert result.status in (stx.Status.UNRESOLVED, stx.Status.VIOLATED)
             assert np.isnan(result.value).all()
         metric = stx.dense(np.array([[1.0, 2.0], [0.0, 1.0]]), stx.positive_definite)
         a = stx.dense(np.array([[3.0, 1.0], [0.0, 1.0]]))
         assert (
-            stx.results(stx.eigenpairs(a, metric=metric, k=1), checks="fast").status
+            stx.results(stx.eigenpairs(a, metric=metric, k=1), verify_residuals=False).status
             == stx.Status.VIOLATED
         )
         q = stx.solve(stx.diag(b), np.array([[1.0, np.nan], [2.0, 3.0]]))
-        answer = stx.results(q, checks="fast")
+        answer = stx.results(q, verify_residuals=False)
         np.testing.assert_array_equal(answer.status, [0, stx.Status.UNRESOLVED])
         np.testing.assert_array_equal(answer.value, [[1.0, np.nan], [2.0, np.nan]])
 
@@ -146,14 +158,14 @@ def test_verified_execution_requires_full_checks(tmp_path):
     with stx.use_backend("numpy"):
         q = solve.build_queries(np.ones(2), np.ones((2, 1)))
         with pytest.raises(Unsupported):
-            lean.check(stx.plan(q, checks="fast"), lean_root=tmp_path)
-        with pytest.raises(Unsupported):
-            lean.check(stx.plan(q), checks="fast", lean_root=tmp_path)
-        with pytest.raises(Unsupported):
-            lean.plan(q, checks="fast", lean_root=tmp_path)
+            lean.check(stx.plan(q, verify_residuals=False), lean_root=tmp_path)
+        with pytest.raises(TypeError):
+            lean.check(stx.plan(q), verify_residuals=False, lean_root=tmp_path)
+        with pytest.raises(TypeError):
+            lean.plan(q, verify_residuals=False, lean_root=tmp_path)
         with pytest.raises(Unsupported):
             lean.check(
-                stx.plan(stx.dense(np.eye(2)) @ np.ones((2, 1)), checks="fast"),
+                stx.plan(stx.dense(np.eye(2)) @ np.ones((2, 1)), verify_residuals=False),
                 require="exact",
                 lean_root=tmp_path,
             )
@@ -170,12 +182,12 @@ def test_symbolic_totals_and_explanations():
     assert cost.checks.flops > cost.compute.flops > 0
     assert stx.explain(q).splitlines()[-1] == (
         f"checks: full (verify_residuals=True) — compute {cost.compute.flops} flops "
-        f'vs checks {cost.checks.flops} flops; pass checks="fast" to skip residual checks'
+        f"vs checks {cost.checks.flops} flops; pass verify_residuals=False to skip residual checks"
     )
-    assert stx.explain(q, checks="fast").splitlines()[-1] == (
+    assert stx.explain(q, verify_residuals=False).splitlines()[-1] == (
         "checks: fast (verify_residuals=False; residual verification omitted)"
     )
-    assert 'pass checks="fast"' not in stx.explain(stx.dense(np.eye(32)) @ np.ones(32))
+    assert "pass verify_residuals=False" not in stx.explain(stx.dense(np.eye(32)) @ np.ones(32))
 
 
 def _solve(self, b):
@@ -201,8 +213,10 @@ def test_pickle_aliased_and_lambda_methods(level):
             (model.solve, (np.ones(2),), [0.5, 0.25]),
             (model.var, (), 6.0),
         ):
-            restored = pickle.loads(pickle.dumps(method.with_checks(level)))
-            assert restored.checks == level
+            restored = pickle.loads(
+                pickle.dumps(method.with_options(verify_residuals=level == "full"))
+            )
+            assert restored.verify_residuals == (level == "full")
             np.testing.assert_allclose(restored(*args), expected)
 
 
@@ -210,9 +224,9 @@ def test_pickle_hidden_base_definition():
     with stx.use_backend("numpy"):
         model = Override(np.array([2.0, 4.0]))
         base = super(Override, model).solve
-        for method in (base, base.with_checks("fast")):
+        for method in (base, base.with_options(verify_residuals=False)):
             restored = pickle.loads(pickle.dumps(method))
-            assert restored.checks == method.checks
+            assert restored.verify_residuals == method.verify_residuals
             np.testing.assert_allclose(restored(np.ones(2)), [0.5, 0.25])
         np.testing.assert_allclose(model.solve(np.ones(2)), [2.0, 4.0])
 
@@ -222,7 +236,7 @@ def test_stored_dense_cholesky_checks_both_triangles(level):
     with stx.use_backend("numpy"):
         matrix = stx.dense(np.array([[1.0, 2.0], [0.0, 1.0]]), stx.positive_definite)
         q = stx.solve(matrix, np.ones(2))
-        plan = stx.plan(q, checks=level)
+        plan = stx.plan(q, verify_residuals=level == "full")
         assert ("K", stx.hermitian) in plan.verified
         assert plan.cost().total == plan._program.work
         result = plan.results(q)
@@ -243,7 +257,7 @@ def test_compiled_dense_cholesky_checks_both_triangles(backend, level, off_diago
     options = dict(backend="eager", fullgraph=True) if backend.name == "torch" else {}
     with jax.enable_x64():
         q = queries(a)
-        compiled = stx.plan(q, checks=level).compile(**options)
+        compiled = stx.plan(q, verify_residuals=level == "full").compile(**options)
         solution, logdet = compiled.results(q)
         assert_ok_value(solution, np.linalg.solve(a, b), rtol=1e-12, atol=1e-12)
         assert_ok_value(logdet, np.linalg.slogdet(a)[1], rtol=1e-12, atol=1e-12)
@@ -259,7 +273,40 @@ def test_compiled_dense_cholesky_checks_both_triangles(backend, level, off_diago
 def test_verified_execution_rejects_invalid_check_levels(tmp_path, invalid):
     with stx.use_backend("numpy"):
         q = solve.build_queries(np.ones(2), np.ones((2, 1)))
-        with pytest.raises(ValueError, match="checks"):
+        with pytest.raises(TypeError, match="checks"):
             lean.check(stx.plan(q), checks=invalid, lean_root=tmp_path)
-        with pytest.raises(ValueError, match="checks"):
+        with pytest.raises(TypeError, match="checks"):
             lean.plan(q, checks=invalid, lean_root=tmp_path)
+
+
+def test_policy_overrides_preserve_binding_and_omissions():
+    d = jnp.array([2.0, 4.0])
+    model = Model(d)
+    variant = model.run.with_options(
+        verify_residuals=np.bool_(False),
+        errors="raise",
+        limits=None,
+        rules=None,
+        optimize="forward",
+        argnums=None,
+    )
+    assert variant.rules is stx.api.default_rules
+    assert variant.limits == stx.Limits()
+    assert variant.errors == "raise" and variant.verify_residuals is False
+    assert variant.argnums is None and variant.optimize == "forward"
+    for f in (variant, pickle.loads(pickle.dumps(variant))):
+        b = jnp.ones(2)
+        assert f.plan(b).explain() == f.explain(b)
+        np.testing.assert_allclose(jax.jit(f)(b), [0.5, 0.25])
+    with pytest.raises(TypeError, match="verify_residuals"):
+        variant.with_options(verify_residuals=None)
+    with pytest.raises(ValueError, match="errors"):
+        variant.with_options(errors=None)
+
+
+def test_tuning_and_persistent_cache_are_exclusive(tmp_path):
+    q = solve.build_queries(np.ones(2), np.ones(2))
+    with pytest.raises(ValueError, match="cache"):
+        stx.plan(q, tune=stx.api.Tuning(), cache=tmp_path)
+    with pytest.raises(TypeError, match="Tuning"):
+        stx.plan(q, tune=True)

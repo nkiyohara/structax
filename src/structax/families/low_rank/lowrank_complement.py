@@ -18,7 +18,7 @@ from ...planner.internal_queries import ResidualAction
 from ...properties import positive_semidefinite
 from ...queries import Apply, DiagonalEntries, apply, norm, solve
 from ...rules import forms
-from ...rules.core import Pullback, derivative, properties_of, reduction, rewrite, tangent
+from ...rules.core import Pullback, properties_of, pullback, reduction, rewrite, tangent
 from ...rules.forwarding import as_original
 
 _COMPLEMENT = "Structax.AlgebraExtra.lowrank_inverse_complement"
@@ -94,7 +94,7 @@ def lowrank_complement_tangent(query: Apply, value, d):
     return direct + ask(apply(a, change), per_column=True)
 
 
-@derivative(
+@pullback(
     Apply,
     specializes=derivatives.apply_pullback,
     where=is_lowrank_complement,
@@ -128,7 +128,7 @@ def lowrank_complement_diagonal_tangent(query: DiagonalEntries, value, d):
     )
 
 
-@derivative(
+@pullback(
     DiagonalEntries,
     specializes=derivatives.diagonal_pullback,
     where=is_lowrank_complement,

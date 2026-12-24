@@ -148,7 +148,7 @@ def test_rules_and_signatures_have_readable_repr():
     assert repr(stx.api.default_rules) == expected
     for function in (stx.compute, stx.plan, stx.results):
         params = inspect.signature(function).parameters
-        assert params["rules"].default is params["library"].default is None
+        assert params["rules"].default is None and "library" not in params
 
 
 def test_reject_unreviewed_lean_checker(monkeypatch):
@@ -461,8 +461,7 @@ CURATED = {
         "suggest_structure",
         "calibrate_hardware",
         "default_rules",
-        "default_library",
-        "default_codecs",
+        "Tuning",
         "Plan",
         "Diagram",
         "ComputeFunction",
@@ -485,7 +484,6 @@ CURATED = {
     ],
     "rules": [
         "Rules",
-        "Library",
         "Provider",
         "Rule",
         "Pullback",
@@ -500,7 +498,6 @@ CURATED = {
         "rewrite",
         "equivalence",
         "fusion",
-        "derivative",
         "tangent",
         "variation",
         "infer",
@@ -1517,3 +1514,104 @@ import structax as stx
 np.testing.assert_allclose(stx.compute(query), [1., 4., 11.], rtol=1e-6)
 """
     subprocess.run([sys.executable, "-c", source], check=True, timeout=120)
+
+
+def public_signatures(module):
+    """Walk the curated surface, including constructors and inherited methods."""
+    for name in module.__all__:
+        obj = getattr(module, name)
+        targets = [(name, obj)]
+        if inspect.isclass(obj):
+            targets.extend(
+                (f"{name}.{key}", value)
+                for key, value in inspect.getmembers(obj)
+                if (not key.startswith("_") or key == "__call__")
+                and callable(value)
+                and not inspect.isclass(value)
+            )
+        for path, target in targets:
+            if not callable(target):
+                continue
+            try:
+                sig = inspect.signature(target)
+            except (ValueError, TypeError):
+                if inspect.isfunction(target):
+                    raise
+                continue
+            inherited = "self" in sig.parameters and "errors" in getattr(obj, "__annotations__", {})
+            yield path, sig, inherited, target
+
+
+def signature_violations(sig, inherited=False, target=None):
+    from typing import Literal
+
+    from structax.api.entry import _OMITTED
+
+    options = {
+        "rules": (stx.rules.Rules | None, None),
+        "limits": (stx.Limits | None, None),
+        "verify_residuals": (bool, True),
+        "errors": (Literal["nan", "raise", "warn"], "nan"),
+    }
+    if inherited:
+        options["errors"] = (Literal["nan", "raise", "warn"] | None, None)
+    if target is stx.api.ComputeFunction.with_options:
+        options = {k: (a, _OMITTED) for k, (a, _) in options.items()}
+    params = list(sig.parameters.values())
+    for i, param in enumerate(params):
+        if param.name == "properties" and param.kind == param.VAR_POSITIONAL:
+            if any(p.default is not p.empty for p in params[:i]):
+                yield "default before *properties"
+        # Record fields are data, distinct from execution options.
+        if (
+            inspect.isclass(target)
+            and param.name in getattr(target, "__dataclass_fields__", {})
+            and (param.kind != param.KEYWORD_ONLY or param.name == "working_dtype")
+        ):
+            continue
+        if param.name in {"checks", "library", "codecs", "working_dtype", "theorem"}:
+            yield f"retired {param.name}"
+        if param.name in options and (
+            param.kind == param.KEYWORD_ONLY or param.default is not param.empty
+        ):
+            annotation, default = options[param.name]
+            if param.default is not default and not (
+                isinstance(default, str) and param.default == default
+            ):
+                yield f"default {param.name}"
+            actual = param.annotation
+            if isinstance(actual, str):
+                actual = inspect.get_annotations(target, eval_str=True)[param.name]
+            if actual != annotation:
+                yield f"annotation {param.name}"
+
+
+@pytest.mark.parametrize("name", ["", *CURATED])
+def test_public_signature_hygiene(name):
+    module = namespace(name) if name else stx
+    issues = [
+        (path, issue)
+        for path, sig, inherited, target in public_signatures(module)
+        for issue in signature_violations(sig, inherited, target)
+    ]
+    assert issues == []
+
+
+@pytest.mark.parametrize("key", ["checks", "library", "codecs", "working_dtype", "theorem"])
+def test_signature_rejects_removed_option(key):
+    param = inspect.Parameter(key, inspect.Parameter.KEYWORD_ONLY)
+    assert list(signature_violations(inspect.Signature([param]))) == [f"retired {key}"]
+
+
+@pytest.mark.parametrize("key", ["rules", "limits", "verify_residuals", "errors"])
+def test_signature_rejects_inconsistent_policy(key):
+    param = inspect.Parameter(key, inspect.Parameter.KEYWORD_ONLY, default=1, annotation=int)
+    assert list(signature_violations(inspect.Signature([param]))) == [
+        f"default {key}",
+        f"annotation {key}",
+    ]
+
+
+def test_signature_rejects_positional_default():
+    sig = inspect.signature(lambda x=None, *properties: None)
+    assert list(signature_violations(sig)) == ["default before *properties"]

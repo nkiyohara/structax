@@ -3,7 +3,7 @@
 from .. import kernels as k
 from ..errors import Unsupported
 from ..queries import LogAbsDet, LogDet, SLogDet
-from ..rules.core import Pullback, derivative, tangent
+from ..rules.core import Pullback, pullback, tangent
 from . import derivatives, tangents
 
 
@@ -24,7 +24,7 @@ def determinant_rules(
         return isinstance(query.operator, operator_type) and query.method is None
 
     def pair(query_type, prefix, reverse, forward, theorem):
-        def pullback(query, value, cotangent, *, original, direction=None):
+        def reverse_body(query, value, cotangent, *, original, direction=None):
             if direction is not None:
                 if query_type is SLogDet or mixed is None:
                     raise Unsupported("second derivatives require a mixed determinant variation")
@@ -57,14 +57,14 @@ def determinant_rules(
             return turn, k.real(change)
 
         # Rule IDs and catalog statements come from the declaring function's metadata.
-        for body, suffix in ((pullback, "pullback"), (pushforward, "tangent")):
+        for body, suffix in ((reverse_body, "pullback"), (pushforward, "tangent")):
             body.__module__ = module
             body.__name__ = body.__qualname__ = f"{prefix}_{name}_{suffix}"
             body.__doc__ = statement
 
         return (
-            derivative(query_type, specializes=reverse, where=matches, theorem=theorem)(pullback),
-            tangent(query_type, specializes=forward, where=matches, theorem=theorem)(pushforward),
+            pullback(query_type, specializes=reverse, where=matches, proof=theorem)(reverse_body),
+            tangent(query_type, specializes=forward, where=matches, proof=theorem)(pushforward),
         )
 
     return (

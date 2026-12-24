@@ -243,7 +243,7 @@ def test_public_api_has_one_spelling_and_explicit_keywords():
             p.kind is p.VAR_KEYWORD for p in inspect.signature(function).parameters.values()
         )
         with pytest.raises(TypeError, match="tune"):
-            function(stx.linalg.dense_entries(stx.identity(2)), tune=True)
+            function(stx.linalg.dense_entries(stx.identity(2)), tune=stx.api.Tuning())
     assert list(inspect.signature(stx.serialization.save_operator).parameters) == [
         "operator",
         "path",

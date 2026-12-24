@@ -101,7 +101,7 @@ key = jax.random.key(1)
 
 @stx.compute
 def smoother(diag, lower, b, key):
-    J = stx.structures.block_tridiagonal(diag, lower, None, stx.positive_definite)
+    J = stx.structures.block_tridiagonal(diag, lower, stx.positive_definite, upper=None)
     J_inv = stx.inv(J)
     return J_inv @ b, stx.diagonal(J_inv), stx.logdet(J), stx.sample(J_inv, key)
 
@@ -112,9 +112,9 @@ print("shapes:", mean.shape, variance.shape, draw.shape)
 ```
 
 ```text
-solve(K, y)
+solve(K, b)
   through_a_form  (K)
-    block_tridiagonal_cholesky  (K)  [shared by solve(K, y), diagonal(inv(K)), logdet(K), sample(inv(K))]
+    block_tridiagonal_cholesky  (K)  [shared by solve(K, b), diagonal(inv(K)), logdet(K), sample(inv(K))]
     apply_product  (K)
       solve_block_bidiagonal  (the square-root factor of K)
       solve_block_bidiagonal  (the square-root factor of K, adjoint)
@@ -278,7 +278,7 @@ y = np.array(states) @ H.T + np.sqrt(r) * rng.normal(size=(n, m))
 
 @stx.compute
 def precision_terms(diag, lower, b):
-    J = stx.structures.block_tridiagonal(diag, lower, None, stx.positive_definite)
+    J = stx.structures.block_tridiagonal(diag, lower, stx.positive_definite, upper=None)
     return stx.inv(J) @ b, stx.logdet(J)
 
 

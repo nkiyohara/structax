@@ -798,9 +798,9 @@ def test_method_controls():
                 limits = (
                     stx.Limits(max_dense_entries=0) if cls is stx.methods.Auto else stx.Limits()
                 )
-                library = ex.library if cls is ex.IterativeRefinement else stx.api.default_library
+                library = ex.rules if cls is ex.IterativeRefinement else stx.api.default_rules
                 p = stx.plan(
-                    q, limits=limits, verify_residuals=cls is CyclicReduction, library=library
+                    q, limits=limits, verify_residuals=cls is CyclicReduction, rules=library
                 )
                 if cls is ex.IterativeRefinement:
                     assert sum(i.op == "solve_triangular" for i in p._program.body) == 2 * (

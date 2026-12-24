@@ -52,9 +52,9 @@ from ....queries import inertia as inertia
 from ....rules import forms as factored_forms
 from ....rules.core import (
     Pullback,
-    derivative,
     factorization,
     properties_of,
+    pullback,
     reduction,
     rewrite,
     tangent,
@@ -832,7 +832,7 @@ def _sparse_pinv_query(query):
     return None
 
 
-@derivative(
+@pullback(
     Apply,
     where=lambda q: _sparse_pinv_query(q) is not None,
     specializes=pseudoinverse_pullback,

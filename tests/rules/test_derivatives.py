@@ -394,7 +394,7 @@ def test_joint_sample_and_logdet_only_differentiate_the_sample_factor():
     from structax import kernels
     from structax.ir.trace import project
     from structax.queries import LogDet
-    from structax.rules import derivative
+    from structax.rules import pullback
     from structax.rules.core import Pullback
 
     key = jax.random.key(17)
@@ -422,7 +422,7 @@ def test_joint_sample_and_logdet_only_differentiate_the_sample_factor():
     assert any(ins.op == "cholesky" for ins in sample.body)
     assert all(kernels.declaration(ins.op).kind != "factorization" for ins in logdet.body)
 
-    @derivative(LogDet)
+    @pullback(LogDet)
     def varies_a_factor(query, value, bar):
         return Pullback({}, lambda a: bar * kernels.sum(kernels.cholesky(a.matrix)))
 

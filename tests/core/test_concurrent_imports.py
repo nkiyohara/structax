@@ -76,8 +76,8 @@ def resolve(name):
     if not direct:
         return getattr(stx, name)
     if name == "rules":
-        from structax.rules import Library
-        return Library
+        from structax.rules import Rules
+        return Rules
     if name == "expm":
         from structax import expm
         return expm

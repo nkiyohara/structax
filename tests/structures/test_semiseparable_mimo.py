@@ -132,7 +132,7 @@ def test_generator_closure(arrays):
         array(np.arange(2.0, n + 2)),
         array(draw(rng, (n, 2), True)),
         array(draw(rng, (n, 2), True)),
-        array(draw(rng, (n - 1, 2, 2), True)),
+        transitions=array(draw(rng, (n - 1, 2, 2), True)),
     )
     u, v = draw(rng, (n, 1), True), draw(rng, (n, 1), True)
     middle = np.array([[0.7 + 0.2j]])

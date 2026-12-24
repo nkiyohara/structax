@@ -32,7 +32,7 @@ def _apply_axis(g, axis, make, *args):
     rhs = g._recut((axis,), other)
     output = axes[axis] if op.shape[0] == axes[axis].size else Axis(op.shape[0])
     local = TensorNetwork.from_array(
-        op, Signature(inputs=rhs.outputs, outputs=TensorSpace((output,)))
+        op, signature=Signature(inputs=rhs.outputs, outputs=TensorSpace((output,)))
     )
     applied = local.compose(rhs)
     order = tuple(0 if i == axis else 1 + other.index(i) for i in range(len(axes)))
@@ -161,7 +161,7 @@ def concatenate(operators, axis=0):
     coefficients = kernels.ones(
         (batch.size,), dtype=column.dtype or "real", like=next(iter(array_leaves(column)), None)
     )
-    result = TensorNetwork.from_array(column, sig).compose(
+    result = TensorNetwork.from_array(column, signature=sig).compose(
         TensorNetwork.from_wire(batch, inputs=0, weight=coefficients)
     )
     order = tuple(0 if j == i else rest.index(j) + 1 for j in range(rank))

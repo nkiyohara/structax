@@ -52,9 +52,9 @@ from ...result import Status
 from ...rules import forms as factored_forms
 from ...rules.core import (
     Pullback,
-    derivative,
     factorization,
     properties_of,
+    pullback,
     reduction,
     rewrite,
     tangent,
@@ -560,7 +560,7 @@ def inverse_blocks_tangent(query, value, d, *, original):
     return k.concatenate(tuple(block[None] for block in blocks))
 
 
-@derivative(InverseBlocks, proof="Structax.BandedSpectral.selected_variation")
+@pullback(InverseBlocks, proof="Structax.BandedSpectral.selected_variation")
 def inverse_blocks_pullback(query, value, cotangent, *, original):
     """Transpose the selected inverse variation.
 

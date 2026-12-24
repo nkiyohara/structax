@@ -65,10 +65,10 @@ A rule is a function whose docstring states the mathematics. The decorators in
 | `reduction` | Answers a query from smaller queries | $(A B) x = A (B x)$ |
 | `fact` | Infers a property | $X X^{\mathsf H}$ is positive semidefinite |
 | `equivalence` | States an equality between tensor-network representations, used in both directions | $(A \otimes B)^{-1} = A^{-1} \otimes B^{-1}$ |
-| `derivative` | Gives the cotangent of a query | The adjoint solve for a solve |
+| `pullback` | Gives the cotangent of a query | The adjoint solve for a solve |
 | `tangent` | Gives the tangent of a query | $\mathrm{d} \log\det K = \operatorname{tr}(K^{-1}\,\mathrm{d}K)$ |
 
-`when=` lists the properties the rule assumes. Use `theorem=` to name the
+`when=` lists the properties the rule assumes. Use `proof=` to name the
 Lean theorem for an identity. Existing `proof=` declarations remain valid. Rules are
 values: a `Rules` set is passed to `stx.plan` or `stx.compute`, and no rule is
 registered globally. `stx.api.default_rules.extend(rule)` adds a rule, and
@@ -83,7 +83,7 @@ registered globally. `stx.api.default_rules.extend(rule)` adds a rule, and
 | `@reduction(..., batchable=True)` | `structax.rules` | Lets independent vector actions be packed into one |
 | `@reduction(..., offer=...)` | `structax.rules` | Proposes a named method to `stx.methods.Auto` |
 | `hold(name, value)`, `held` | `structax.ir`, derivative bodies | Keeps forward values for a derivative or tangent |
-| `producers=`, `via=`, `delegate` | `@derivative`, `@tangent` | Reuses what a specific reduction saved |
+| `producers=`, `via=`, `delegate` | `@pullback`, `@tangent` | Reuses what a specific reduction saved |
 | `FactoredForm(name, parts)` | `structax.rules.forms` | Names the form a `factorization` produces, so that queries can be answered from its parts |
 | `norm_witness(v)` | `structax.rules` | Supplies directions for an independent least-squares check |
 | `price(cost)` | A `Limits(cost_model=...)` object | Ranks plans by your own cost model |
@@ -104,7 +104,7 @@ two occurrences of one operand. Use static predicates such as `u.square` as
 pattern guards. A keyword-only `bindings` argument receives the named matches.
 
 A library selects rules, kernels and checkpoint codecs together. Use
-`stx.rules.Library.compose(stx.api.default_library, provider)` to extend the installed
+`stx.rules.Rules.compose(stx.api.default_rules, provider)` to extend the installed
 defaults. A provider can contribute only one of these collections. Here the
 operator supplies its own action and the provider supplies its wire identity.
 
@@ -137,22 +137,20 @@ class Stored(stx.Operator):
 provider = stx.rules.Provider(
     "vendor.stored", 1, codecs=Codecs(codec(Stored, id="vendor.Stored", version=1))
 )
-library = stx.rules.Library.compose(stx.api.default_library, provider)
+library = stx.rules.Rules.compose(stx.api.default_rules, provider)
 with stx.use_backend("numpy"), TemporaryDirectory() as directory:
     path = Path(directory) / "plan.json"
     query = Stored(np.arange(6.0).reshape(2, 3)) @ np.ones(3)
-    plan = stx.plan(query, library=library, limits=stx.Limits(max_dense_entries=0))
+    plan = stx.plan(query, rules=library, limits=stx.Limits(max_dense_entries=0))
     save_plan(plan, path)
-    restored = load_plan(path, library=library)
+    restored = load_plan(path, rules=library)
     np.testing.assert_allclose(restored(query), [3.0, 12.0])
 ```
 
 Recreate the same provider contracts before loading in a fresh process.
-Checkpoint files cannot import provider packages. Pass the same `library=`
+Checkpoint files cannot import provider packages. Pass the same `rules=`
 for saving and loading operators, and when calling `cost`, `explain`, `factor`
-or `to_dense`. The existing `rules=` and `codecs=` arguments
-still work. With an explicit library, the rules must be its rule object and the
-codecs must match its complete collection.
+or `to_dense`. A saved plan uses its own `plan.rules`.
 
 A kernel's `config` holds immutable instance settings. Keep input arrays in
 the query tree. Version changes to external helpers, or choose `portable=False`
@@ -403,7 +401,7 @@ needs. To reuse a value the forward computation already has:
 - A derivative or tangent body with a keyword parameter `held` receives an immutable
   mapping of those values, such as `held["nodes"]`; it is empty when the reduction kept
   nothing.
-- `producers=(reduction,)` on the `@derivative` or `@tangent` limits it to calls
+- `producers=(reduction,)` on the `@pullback` or `@tangent` limits it to calls
   answered by that reduction, so `held` has what it expects. The polar derivative, for
   instance, uses the singular vectors saved by the polar action.
 - With `via=child_query`, the body can call `delegate(value, cotangent)` (or
@@ -485,14 +483,14 @@ how to propose a rule for the library.
 
 ## Migrating extensions to v0.4
 
-In v0.6, import `Library` and `Provider` from `structax.rules`. The installed
+In v0.6, import `Rules` and `Provider` from `structax.rules`. The installed
 defaults live in `structax.api`. See the [migration table](migration.md).
 
 | Earlier code or area | v0.4 |
 |---|---|
-| `stx.serialization.default_codecs` | Use `stx.api.default_codecs` or `library.codecs`. |
-| `structax.rules.core_rules` | Use `stx.api.default_rules` for the installed selection. For isolated extensions compose the required providers with `stx.rules.Library.compose` and use the resulting `.rules`. |
-| `EGraph()` or `OperatorEGraph()` | Pass `rules=library.rules` explicitly so the graph sees the same providers as planning. |
+| `stx.serialization.default_codecs` | Use `stx.api.default_rules.codecs` or `library.codecs`. |
+| `structax.rules.core_rules` | Use `stx.api.default_rules` for the installed selection. For isolated extensions compose the required providers with `stx.rules.Rules.compose` and use the result directly. |
+| `EGraph()` or `OperatorEGraph()` | Pass `rules=library` explicitly so the graph sees the same providers as planning. |
 | `@factorization(..., verifies=...)` | Call `verify_promise` with the measured predicate in the rule body. An unused declaration never checked a promise. |
 | Traversal records | Derive from `structax.fields.PyTreeNode`. Expose status inputs through `stored_statuses` or `status_field`. |
 | Oriented operators and storage | Use `operator.oriented(by)` for an operator transform and `leaf.in_orientation(array)` for stored data. |

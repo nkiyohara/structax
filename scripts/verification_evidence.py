@@ -482,7 +482,7 @@ def export(plan, count):
             accepted=cert is not None and accepted.get(i) == cert.declaration,
             declaration=cert.declaration if cert else None,
             open_obligations=[g.declaration for g in gaps if g.declaration],
-            citation=sorted({s.rule.theorem for s in cert.steps if s.rule.theorem}) if cert else [],
+            citation=sorted({s.rule.proof for s in cert.steps if s.rule.proof}) if cert else [],
             plan_references=proof.referenced_theorems,
             source_sha256=sha256(proof.source.encode()).hexdigest(),
             executed_binding=None,

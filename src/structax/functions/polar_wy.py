@@ -49,7 +49,7 @@ from ..queries import (
 )
 from ..result import Status
 from ..rules import forms as factored_forms
-from ..rules.core import Pullback, derivative, fact, factorization, reduction, tangent
+from ..rules.core import Pullback, fact, factorization, pullback, reduction, tangent
 from ..rules.forwarding import as_original, forward_query
 from .matrix_functions import inv_sqrtm
 from .singular_values import singular_nodes
@@ -230,7 +230,7 @@ def polar_tangent(query: Apply, value: Array, d: Any, *, held) -> Array:
     )
 
 
-@derivative(
+@pullback(
     Apply,
     specializes=apply_pullback,
     producers=(apply_polar,),
@@ -468,7 +468,7 @@ def singular_value_function_tangent(query: Apply, value, d, *, held):
     )
 
 
-@derivative(
+@pullback(
     Apply,
     specializes=apply_pullback,
     producers=(apply_singular_value_function, diagonal_singular_value_function),
@@ -646,7 +646,7 @@ def _readout_differentials():
     ):
         for base, decorator, body in (
             (forward, tangent, _read_tangent),
-            (reverse, derivative, _read_pullback),
+            (reverse, pullback, _read_pullback),
         ):
             rule = decorator(
                 query, where=predicate, specializes=base, proof="Structax.PolarSVD.loewner_blocks"

@@ -27,6 +27,7 @@ from ..properties import (
     require_operator,
     symmetric,
     unitary,
+    validate_builder,
 )
 from .base import Entrywise, Operator, as_tensor_network, same
 from .expressions import (
@@ -693,7 +694,7 @@ def hankel(column: Array, *properties: Property, row: Array | None = None) -> Op
 
 
 def tridiagonal_toeplitz(
-    n: int, diagonal: float | Array = 2.0, off_diagonal: float | Array = -1.0, *properties: Property
+    n: int, *properties: Property, diagonal: float | Array = 2.0, off_diagonal: float | Array = -1.0
 ) -> Operator:
     """A symmetric tridiagonal Toeplitz matrix with real scalar coefficients.
 
@@ -706,6 +707,7 @@ def tridiagonal_toeplitz(
         off_diagonal: The real entry on the first sub- and superdiagonal.
         *properties: Promises about the matrix.
     """
+    validate_builder(properties, n=n, diagonal=diagonal, off_diagonal=off_diagonal)
     n = index(n)
     if n < 1:
         raise ValueError("a tridiagonal Toeplitz matrix needs positive order")
@@ -1033,7 +1035,7 @@ def dct(n: int) -> DCT:
 
 
 def reflective_tridiagonal(
-    n: int, diagonal: Any = 2.0, off_diagonal: Any = -1.0, *properties: Property
+    n: int, *properties: Property, diagonal: Any = 2.0, off_diagonal: Any = -1.0
 ) -> ReflectiveTridiagonal:
     """The symmetric tridiagonal stencil with ghost values x₋₁ = x₀ and xₙ = xₙ₋₁.
 
@@ -1046,6 +1048,7 @@ def reflective_tridiagonal(
         off_diagonal: The real coefficient on the neighbours.
         *properties: Promises about the matrix.
     """
+    validate_builder(properties, n=n, diagonal=diagonal, off_diagonal=off_diagonal)
     n = index(n)
     if n < 1:
         raise ValueError("a reflective stencil needs positive order")

@@ -85,7 +85,7 @@ from ..queries import (
     working_precision,
 )
 from ..rules import forms
-from ..rules.core import Pullback, derivative, properties_of, reduction
+from ..rules.core import Pullback, properties_of, pullback, reduction
 from ..rules.forwarding import as_original
 from . import differentials, second, spectral
 from .blocks import bordered_semidefinite_parts
@@ -659,7 +659,7 @@ def balances_columns(varied, value):
     return isinstance(varied, Toeplitz) and all(map(int, value.shape))
 
 
-@derivative(
+@pullback(
     Apply,
     where=lambda query: not isinstance(query.operator, (AppliedFunction, NullSpace, Pseudoinverse)),
     proof="Structax.Derivatives.apply_pullback",
@@ -700,7 +700,7 @@ def apply_pullback(
     return Pullback({"vector": adjoint}, scalar)
 
 
-@derivative(QuadraticForm, proof="Structax.Derivatives.quad_pullback")
+@pullback(QuadraticForm, proof="Structax.Derivatives.quad_pullback")
 def quadratic_form_pullback(
     query: QuadraticForm, value: Array, cotangent: Array, *, held, original=None, direction=None
 ) -> Pullback:
@@ -747,7 +747,7 @@ def matrix_subquery(query):
     return None
 
 
-@derivative(DenseEntries, via=matrix_subquery, proof="Structax.Derivatives.dense_entries")
+@pullback(DenseEntries, via=matrix_subquery, proof="Structax.Derivatives.dense_entries")
 def dense_entries_pullback(
     query: DenseEntries, value: Array, cotangent: Array, *, delegate
 ) -> Pullback:
@@ -761,7 +761,7 @@ def dense_entries_pullback(
     return Pullback({}, lambda op: back.scalar(matrix_orientation(a, op)))
 
 
-@derivative(DiagonalEntries, proof="Structax.Derivatives.selected_entries")
+@pullback(DiagonalEntries, proof="Structax.Derivatives.selected_entries")
 def diagonal_pullback(
     query: DiagonalEntries, value: Array, cotangent: Array, *, original=None
 ) -> Pullback:
@@ -809,7 +809,7 @@ def _is_nested_trace(query):
     )
 
 
-@derivative(
+@pullback(
     Trace, where=lambda query: not _is_nested_trace(query), proof="Structax.Derivatives.trace_curve"
 )
 def trace_pullback(query: Trace, value: Array, cotangent: Array, *, original=None) -> Pullback:
@@ -831,7 +831,7 @@ def trace_pullback(query: Trace, value: Array, cotangent: Array, *, original=Non
     return Pullback({}, differentials.balanced_pullback(original or query, cotangent, scalar_of))
 
 
-@derivative(Trace, where=_is_nested_trace, proof="Structax.Derivatives.trace_from_actions")
+@pullback(Trace, where=_is_nested_trace, proof="Structax.Derivatives.trace_from_actions")
 def nested_trace_pullback(query: Trace, value: Array, cotangent: Array) -> Pullback:
     """Contract the composed entrywise variation of a trace containing an inverse or function."""
     weight = kernels.conj(cotangent)
@@ -1017,7 +1017,7 @@ def sketch_pullback(query, cotangent, held):
     return Pullback({}, scalar)
 
 
-@derivative(
+@pullback(
     Trace,
     producers=(trace_hutchpp, trace_xtrace),
     specializes=trace_pullback,
@@ -1030,7 +1030,7 @@ def sketch_trace_pullback(query: Trace, value: Array, cotangent: Array, *, held)
     return sketch_pullback(query, cotangent, held)
 
 
-@derivative(
+@pullback(
     DiagonalEntries,
     producers=(diagonal_xdiag,),
     specializes=diagonal_pullback,
@@ -1124,7 +1124,7 @@ def slq_variation(query):
     return scalar
 
 
-@derivative(
+@pullback(
     SLQ_QUERIES,
     where=fixed_key_slq,
     proof=SLQ_VARIATION_PROOF,
@@ -1139,7 +1139,7 @@ def slq_quadrature_pullback(query, value, cotangent) -> Pullback:
     return Pullback({}, lambda operator: magnitude * variation(operator))
 
 
-@derivative(
+@pullback(
     LogDet, where=uses_jacobi, proof="Structax.Derivatives.logdet", reference="Jacobi's formula"
 )
 def logdet_pullback(
@@ -1152,7 +1152,7 @@ def logdet_pullback(
     return _magnitude_pullback(query, cotangent, original)
 
 
-@derivative(
+@pullback(
     LogAbsDet, where=uses_jacobi, proof="Structax.Derivatives.slogdet", reference="Jacobi's formula"
 )
 def logabsdet_pullback(
@@ -1171,7 +1171,7 @@ def _magnitude_pullback(query, cotangent, original):
     return Pullback({}, scalar)
 
 
-@derivative(SLogDet, where=uses_jacobi, proof="Structax.Derivatives.slogdet")
+@pullback(SLogDet, where=uses_jacobi, proof="Structax.Derivatives.slogdet")
 def slogdet_pullback(query: SLogDet, value: Array, cotangent: Array, *, original=None) -> Pullback:
     """d log |det K| = Re tr(K⁻¹ dK), and the phase turns by Im tr(K⁻¹ dK)."""
     phase, _ = value
@@ -1185,7 +1185,7 @@ def slogdet_pullback(query: SLogDet, value: Array, cotangent: Array, *, original
     return Pullback({}, scalar)
 
 
-@derivative(
+@pullback(
     Sample,
     where=lambda query: query.method is None or isinstance(query.method, CirculantEmbedding),
     differentiates_forms=True,
@@ -1200,7 +1200,7 @@ def sample_pullback(query: Sample, value: Array, cotangent: Array) -> Pullback:
     return Pullback({}, lambda operator: pair(cotangent, value))
 
 
-@derivative(
+@pullback(
     LeastSquares,
     proof="Structax.Derivatives.lstsq",
     reference=differentials.PSEUDOINVERSE_DERIVATIVE,
@@ -1237,7 +1237,7 @@ def least_squares_pullback(query: LeastSquares, value: Array, cotangent: Array) 
     return Pullback({"vector": guard(adjoint, *checks)}, scalar)
 
 
-@derivative(
+@pullback(
     Apply,
     where=lambda query: isinstance(query.operator, Pseudoinverse),
     proof="Structax.Derivatives.lstsq",
@@ -1248,7 +1248,7 @@ def pseudoinverse_pullback(query: Apply, value: Array, cotangent: Array) -> Pull
     return _spectral_inverse_pullback(query, cotangent)
 
 
-@derivative(
+@pullback(
     Apply,
     where=lambda query: isinstance(query.operator, NullSpace),
     proof="Structax.Derivatives.null_projector",
@@ -1298,7 +1298,7 @@ def _truncated_pullback(query, cotangent):
     return Pullback({"vector": adjoint}, scalar)
 
 
-@derivative(
+@pullback(
     SingularValues,
     where=differentials.spectral_value_derivative,
     proof="Structax.Derivatives.svals",
@@ -1357,14 +1357,14 @@ def log_pdet_variation(query):
     return variation
 
 
-@derivative(LogPDet, proof="Structax.PseudoDet.log_pdet_differential")
+@pullback(LogPDet, proof="Structax.PseudoDet.log_pdet_differential")
 def log_pdet_pullback(query: LogPDet, value: Array, cotangent: Array) -> Pullback:
     """d log pdet(B Bᴴ) = 2 Re tr(B⁺ dB) at constant rank, with the factors of B held."""
     variation = log_pdet_variation(query)
     return Pullback({}, lambda operator: cotangent * variation(operator))
 
 
-@derivative(
+@pullback(
     Eigenvalues,
     proof="Structax.Derivatives.eigvals",
     reference="T. Kato, Perturbation Theory for Linear Operators",

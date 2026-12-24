@@ -159,7 +159,7 @@ def test_validation():
         stx.batch(lambda d: stx.logdet(stx.diag(d + 1)), a)
     batch = stx.batch(query, a, a)
     with pytest.raises(ValueError, match="Tune a scalar"):
-        stx.plan(batch, tune=True)
+        stx.plan(batch, tune=stx.api.Tuning())
 
 
 def test_numpy_native_dispatch(monkeypatch):
