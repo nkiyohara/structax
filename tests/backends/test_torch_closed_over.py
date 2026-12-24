@@ -1,7 +1,9 @@
 """Matrix-free maps refuse PyTorch tensors that a derivative could not reach."""
 
+from collections import UserDict, deque
 from dataclasses import dataclass
 from functools import partial
+from types import MappingProxyType
 
 import pytest
 
@@ -68,6 +70,21 @@ class _PlainSlots:
         return self.m @ v
 
 
+class _ClosedModule(torch.nn.Module):
+    """A module without parameters, whose `forward` is a closure."""
+
+    def __init__(self, a):
+        super().__init__()
+        self.forward = lambda v: a @ v
+
+
+class _Opaque:
+    """Holds the tensor where no inspection of attributes can find it."""
+
+    def __init__(self, a):
+        self.read = iter(lambda: a, None).__next__
+
+
 class _InheritedSlots(_PlainSlots):
     __slots__ = ("empty",)
 
@@ -128,6 +145,11 @@ CAPTURES = {
     "plain-slots": lambda a: _PlainSlots(a).mul,
     "inherited-slots": lambda a: _InheritedSlots(a).mul,
     "zero-shortcut": _shortcut,
+    "mapping-proxy": lambda a: (lambda h: lambda v: h["m"] @ v)(MappingProxyType({"m": a})),
+    "user-dict": lambda a: (lambda h: lambda v: h["m"] @ v)(UserDict(m=a)),
+    "deque": lambda a: (lambda h: lambda v: h[0] @ v)(deque([a])),
+    "closed-callable": _ClosedModule,
+    "opaque": lambda a: (lambda h: lambda v: h.read() @ v)(_Opaque(a)),
     "operator": _operator,
     "module-closure": _module,
     "module": lambda a: torch.nn.Linear(2, 2, dtype=torch.float64),
@@ -300,13 +322,14 @@ def _counted_gradient(calls, held):
 
 
 def test_only_a_reachable_functional_tensor_costs_another_run():
+    """Not even a reachable one does: its only run is the one that is checked."""
     plain, reachable = [], []
     a = _matrix().detach()
     expected = a.sum(0)
     torch.testing.assert_close(_counted_gradient(plain, lambda b: a), expected)
     actual = _counted_gradient(reachable, lambda b: a + 0 * b)
     torch.testing.assert_close(actual, expected)
-    assert len(reachable) == len(plain) + 1
+    assert len(reachable) == len(plain)
 
 
 def _runs_once(a):
@@ -321,10 +344,10 @@ def _runs_once(a):
 
 
 def test_an_action_that_cannot_be_checked_is_refused():
-    """A functional gradient needs a second run, which this action does not allow."""
+    """An action that allows one run cannot be checked by another, so that run is checked."""
     with pytest.raises(ValueError, match=REFUSED) as error:
         torch.func.grad(_runs_once)(_matrix().detach())
-    assert "needs live data" in str(error.value.__cause__)
+    assert error.value.__cause__ is None  # The action did not have to run again.
 
 
 def test_an_error_in_an_action_is_reported_unchanged():
@@ -339,18 +362,127 @@ def test_an_error_in_an_action_is_reported_unchanged():
 
 
 # The other captures hold parameters of their own, which torch.func.grad leaves alone.
-TRANSFORMED = [name for name in CAPTURES if name != "global" and "module" not in name]
+TRANSFORMED = [name for name in CAPTURES if name != "global" and not name.startswith("module")]
 
 
+def _jvp(function):
+    return lambda a: torch.func.jvp(function, (a,), (torch.ones_like(a),))
+
+
+@pytest.mark.parametrize("transform", [torch.func.grad, _jvp, torch.func.jacfwd])
+@pytest.mark.parametrize("builder", BUILDERS)
 @pytest.mark.parametrize("capture", TRANSFORMED)
-def test_functional_gradients_find_every_capture(capture):
+def test_functional_gradients_find_every_capture(capture, builder, transform):
+    if (builder, capture) == ("hessian", "operator"):
+        return  # PyTorch has no second derivative of the plan inside the function.
+
     def total(a):
         with torch.no_grad():
-            K = _linear(CAPTURES[capture](a))
+            K = BUILDERS[builder](CAPTURES[capture](a))
         return stx.compute(K @ _vector()).sum() + (a * a).sum()
 
     with pytest.raises(ValueError, match=REFUSED):
-        torch.func.grad(total)(_matrix().detach())
+        transform(total)(_matrix().detach())
+
+
+@pytest.mark.parametrize("transform", [torch.func.grad, _jvp, None])
+@pytest.mark.parametrize("live_first", [True, False])
+def test_an_action_cannot_hide_a_capture_by_changing_state(live_first, transform):
+    """A check that ran the action again would see the other tensor, with equal values."""
+
+    def total(a):
+        stack = [a.detach(), a] if live_first else [a, a.detach(), a.detach()]
+        K = _linear(lambda v: stack.pop() @ v)
+        if not live_first:
+            stx.compute(K @ _vector())
+            stx.compute(K @ _vector())
+        return stx.compute(K @ _vector()).sum()
+
+    a = _matrix()
+    with pytest.raises(ValueError, match=REFUSED):
+        total(a) if transform is None else transform(total)(a.detach())
+
+
+def test_a_clean_action_beside_others_runs_once():
+    """No action of a joint query runs again because another one holds a tensor."""
+    v, calls = _vector(), {"clean": 0, "detached": 0}
+
+    def counted(name, function):
+        def run(x):
+            calls[name] += 1
+            return function(x)
+
+        return _linear(run)
+
+    def total(a):
+        held = a.detach()
+        clean = counted("clean", lambda x: 2 * x)
+        other = counted("detached", MappingProxyType({"m": lambda x: held @ x})["m"])
+        x, y = stx.compute((clean @ v, other @ v))
+        return x.sum() + y.sum() + (a * a).sum()
+
+    a = _matrix().detach()
+    torch.testing.assert_close(torch.func.grad(total)(a), 2 * a)
+    assert calls == {"clean": 1, "detached": 1}
+
+
+def _columns(K, b):
+    return stx.compute(stx.solve(K, b, method=stx.methods.CG(rtol=1e-12)))
+
+
+@pytest.mark.parametrize("transform", ["backward", "grad", "jvp", "per-sample", "mapped"])
+def test_an_action_mapped_over_columns_is_checked(transform):
+    """An iterative solve with several columns maps the action itself."""
+    b = torch.tensor([[1.0, 2.0, 0.5], [0.0, 1.0, 3.0]], dtype=torch.float64)
+
+    def total(hold):
+        def run(a, b=b):
+            held = hold(a)
+            K = stx.linear(lambda v: held @ v, (2, 2), torch.float64, stx.positive_definite)
+            return _columns(K, b).sum() + (a * a).sum()
+
+        return run
+
+    def apply(f):
+        a = _matrix()
+        if transform == "backward":
+            return torch.autograd.grad(f(a), a)[0]
+        a = a.detach()
+        stacked = torch.stack([b, 2 * b])
+        if transform == "grad":
+            return torch.func.grad(f)(a)
+        if transform == "jvp":
+            return torch.func.jvp(f, (a,), (torch.ones_like(a),))[1]
+        if transform == "per-sample":
+            return torch.func.vmap(torch.func.grad(f), in_dims=(None, 0))(a, stacked)[1]
+        mapped = torch.func.vmap(f, in_dims=(None, 0))
+        return torch.func.grad(lambda a: mapped(a, stacked).sum() / 2)(a)
+
+    a = _matrix().detach()
+    expected = (2 * a).sum() if transform == "jvp" else 2 * a
+    torch.testing.assert_close(apply(total(torch.Tensor.detach)), expected)
+    with pytest.raises(ValueError, match=REFUSED):
+        apply(total(lambda a: a))
+
+
+def test_outer_gradients_of_explicit_arrays_are_not_captures():
+    """An array tracked outside a functional transform is still an explicit input."""
+    a, v = _matrix(), _vector()
+
+    def total(v, a):
+        K = _linear(lambda x, a: a @ x, inputs=(a,))
+        J = stx.jacobian(lambda x, a: a @ x, v, a)
+        return (stx.compute(K @ v) + stx.compute(J @ v)).sum()
+
+    torch.testing.assert_close(torch.func.grad(total)(v, a.detach()), 2 * a.detach().sum(0))
+    torch.func.vjp(lambda v: total(v, a), v)[0].backward()
+    torch.testing.assert_close(a.grad, 2 * torch.ones(2, 1, dtype=torch.float64) * v)
+
+
+def test_a_capture_tracked_outside_a_functional_transform_is_refused():
+    a = _matrix()
+    with pytest.raises(ValueError, match=REFUSED):
+        torch.func.grad(lambda v: stx.compute(_linear(lambda x: a @ x) @ v).sum())(_vector())
 
 
 def test_nested_plans_and_functional_levels_are_checked():

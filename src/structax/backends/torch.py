@@ -1103,7 +1103,8 @@ class _EagerImplicit(_Implicit):
 
             def forward(*arrays):
                 nonlocal outputs
-                leaves, outputs = _implicit_forward(value, inputs, arrays)
+                empty = getattr(value, "unchecked", value)
+                leaves, outputs = _implicit_forward(empty, inputs, arrays)
                 return tuple(leaves)
 
             results = torch.func.vmap(forward, in_dims=dims, randomness=info.randomness)(*flat)
@@ -1524,12 +1525,7 @@ class Torch(Backend):
             leaves, inputs = tree_flatten(args)
             if torch.compiler.is_dynamo_compiling():
                 return run(leaves, inputs, value)
-            return run_differentiated(
-                partial(run, leaves, inputs),
-                value,
-                leaves,
-                lambda constant: tree_unflatten(constant, inputs),
-            )
+            return run_differentiated(partial(run, leaves, inputs), value)
 
         return wrapped
 

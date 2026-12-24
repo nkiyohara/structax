@@ -2,37 +2,42 @@
 
 A plan differentiates a callback through its explicit arrays only. The callback runs
 inside a custom autograd Function, where PyTorch records nothing, so a closed-over
-tensor would lose its gradient silently. The caller's derivative mode is kept while
-the plan runs, and each callback runs in that mode on constant arguments. A derivative
-left in its output belongs to a tensor that the callback reads by itself.
+tensor would lose its gradient silently. Here each callback runs on constant arguments
+in the derivative mode of the plan's caller. A derivative left in its output belongs
+to a tensor that the callback reads by itself.
 
-The output itself is checked, so detached and unused tensors are accepted, and no
-callback runs an additional time. `torch.func` is the exception. It unwraps its
-tensors inside a Function, which hides them. There a callback that can reach such a
-tensor is run once more, outside the Function.
+The output of the one real run is checked. Detached and unused tensors are therefore
+accepted, no matter how the callback holds them, and nothing is searched or run again.
+A Function also leaves the `torch.func` levels of its caller, which would strip their
+tensors of any sign of a derivative. Those levels are restored around the callback.
 """
 
 from contextlib import contextmanager
 from contextvars import ContextVar
 from dataclasses import dataclass, replace
+from typing import Any
 
 import torch
+from torch._functorch.pyfunctorch import (
+    VmapInterpreter,
+    retrieve_all_functorch_interpreters,
+    temporarily_clear_interpreter_stack,
+    temporarily_restore_interpreter_stack,
+)
 from torch.autograd import forward_ad
-
-from .captures import captured_arrays
 
 _ft = torch._C._functorch
 
 
-@dataclass
+@dataclass(frozen=True)
 class _Mode:
-    """What the caller of a plan records, and the builder of a map that can reach a
-    `torch.func` tensor."""
+    """What the caller of a plan records, with its `torch.func` levels."""
 
     grad: bool
     forward: bool
-    functional: bool
-    suspect: str | None = None
+    layers: Any  # As PyTorch hands them over, the innermost first.
+    # The levels that remain where the plan computes its value.
+    depth: int = 0
 
 
 _mode: ContextVar[_Mode | None] = ContextVar("structax_torch_derivatives", default=None)
@@ -62,11 +67,13 @@ def records_derivative(value):
     ).tangent is not None
 
 
-def _tracked(value):
-    """Whether any `torch.func` level differentiates the value."""
-    while _ft.is_functorch_wrapped_tensor(value):
-        if _ft.is_gradtrackingtensor(value):
+def _varies(value):
+    """Whether a derivative is recorded at any `torch.func` level, or outside them."""
+    while isinstance(value, torch.Tensor):
+        if records_derivative(value):
             return True
+        if not _ft.is_functorch_wrapped_tensor(value):
+            return False
         value = _ft.get_unwrapped(value)
     return False
 
@@ -86,12 +93,13 @@ def _using(mode):
 
 def _caller_mode():
     outer = _mode.get()
-    functional = torch._C._are_functorch_transforms_active()
     if outer is not None:
         # A Function has switched recording off for the plans that it runs.
-        return replace(outer, functional=outer.functional or functional, suspect=None)
+        return outer
     forward = forward_ad._current_level >= 0 and forward_ad._is_fwd_grad_enabled()
-    return _Mode(torch.is_grad_enabled(), forward, functional)
+    with temporarily_clear_interpreter_stack() as layers:
+        pass
+    return _Mode(torch.is_grad_enabled(), forward, layers)
 
 
 def defer_refusal(function, *args):
@@ -115,44 +123,22 @@ def raise_refusal():
     return True
 
 
-def run_differentiated(apply, value, leaves, rebuild):
+def run_differentiated(apply, value):
     """Run a custom Function, checking the callbacks of `value` in the caller's mode.
 
     `apply` receives the checked value. It can also run the derivative rule, whose
     callbacks carry tangents of their own and are left alone.
     """
-    outer, mode = _mode.get(), _caller_mode()
+    mode = _caller_mode()
 
     def checked(*args):
-        with _using(mode):
+        depth = len(retrieve_all_functorch_interpreters())
+        with _using(replace(mode, depth=depth)):
             return value(*args)
 
+    checked.unchecked = value
     with _using(None):
-        result = apply(checked)
-    if mode.suspect:
-        if outer is not None and outer.functional:
-            outer.suspect = mode.suspect
-        else:
-            _recheck(value, rebuild(_constant(leaves)), mode)
-    return result
-
-
-def _recheck(value, arguments, mode):
-    """Run a plan where its caller's `torch.func` tensors are visible."""
-    refusals: list = []
-    token = _deferred.set(refusals)
-    try:
-        with _using(replace(mode, functional=False, suspect=None)):
-            value(*arguments)
-    except Exception as failure:
-        # The derivative is in doubt, for example if a callback can run only once.
-        error = closed_over(mode.suspect)
-        error.__cause__ = failure
-        refusals.insert(0, error)
-    finally:
-        _deferred.reset(token)
-    if refusals:
-        _refuse(refusals[0])
+        return apply(checked)
 
 
 def _refuse(error):
@@ -162,32 +148,72 @@ def _refuse(error):
     refusals.append(error)
 
 
+def _split_batch(array, level):
+    """The array below one mapped level, and its mapped axis."""
+    if (
+        isinstance(array, torch.Tensor)
+        and _ft.is_batchedtensor(array)
+        and _ft.maybe_get_level(array) == level
+    ):
+        return _ft.get_unwrapped(array), _ft.maybe_get_bdim(array)
+    return array, None
+
+
+def _without_levels(value, depth):
+    """Remove the caller's levels from an output that has no derivative there."""
+    while isinstance(value, torch.Tensor) and _ft.maybe_get_level(value) > depth:
+        if _ft.is_batchedtensor(value):
+            raise ValueError(
+                "A matrix-free action closes over a tensor that torch.func.vmap maps. "
+                "Pass it as an explicit input"
+            )
+        value = _ft.get_unwrapped(value)
+    return value
+
+
+def _run_for_caller(mode, call, arrays, name):
+    """Run a callback at the levels of the plan's caller, and refuse a derivative."""
+    with (
+        _using(None),
+        temporarily_clear_interpreter_stack(),
+        temporarily_restore_interpreter_stack(mode.layers),
+        torch.set_grad_enabled(mode.grad),
+        forward_ad._set_fwd_grad_enabled(mode.forward),
+    ):
+        result = call(*_constant(arrays))
+        if _varies(result):
+            _refuse(closed_over(name))
+            result = result.detach()
+    return _without_levels(result, mode.depth)
+
+
 def checked_call(function, call, *arrays):
     """Run a callback on constant arguments and refuse a derivative in its output."""
     mode = _mode.get()
     if mode is None or not (mode.grad or mode.forward):
         return call(*arrays)
-    if any(isinstance(x, torch.Tensor) and _tracked(x) and x.requires_grad for x in arrays):
-        # A derivative rule transforms the callback. Its value was checked before.
+    # A plan can map a callback over columns. Rebuild those maps above the caller's levels.
+    own = [x for x in retrieve_all_functorch_interpreters() if x.level() > mode.depth]
+    if not all(isinstance(x, VmapInterpreter) and x.batch_size() for x in own):
+        # A derivative rule transforms the callback after its value was checked, and an
+        # empty map computes nothing.
         return call(*arrays)
-    if mode.functional and not mode.suspect:
-        if any(map(_tracked, captured_arrays(function, reachable=True))):
-            mode.suspect = _builder(function)
-    with (
-        _using(None),
-        torch.set_grad_enabled(mode.grad),
-        forward_ad._set_fwd_grad_enabled(mode.forward),
-    ):
-        result = call(*_constant(arrays))
-        if isinstance(result, torch.Tensor) and records_derivative(result):
-            _refuse(closed_over(_builder(function)))
-            result = result.detach()
+    levels = []
+    for layer in sorted(own, key=lambda x: x.level(), reverse=True):
+        arrays, axes = zip(*(_split_batch(x, layer.level()) for x in arrays), strict=True)
+        if any(axis is not None for axis in axes):
+            call = torch.func.vmap(call, in_dims=axes, randomness=layer.randomness())
+            levels.append(layer.level())
+    result = _run_for_caller(mode, call, arrays, _builder(function))
+    if isinstance(result, torch.Tensor):
+        for level in reversed(levels):
+            result = _ft._add_batch_dim(result, 0, level)
     return result
 
 
 def evaluate_closed(name, function, *arrays):
     """The function at constant arguments, refused if it varies with a captured tensor."""
     result = function(*_constant(arrays))
-    if isinstance(result, torch.Tensor) and records_derivative(result):
+    if _varies(result):
         raise closed_over(name)
     return result
