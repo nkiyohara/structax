@@ -147,7 +147,7 @@ def test_wrapped_tucker_action_uses_registered_mode_equality():
     u, v = (rng.random((7, 2)) for _ in range(2))
     core = rng.random((2, 2))
     modes = stx.einsum("pi,qj->pq|ij", a, b)
-    wrapped = TensorNetwork.from_array(modes, modes.signature)
+    wrapped = TensorNetwork.from_array(modes, signature=modes.signature)
     rhs = stx.einsum("ab,ia,jb->ij|", core, u, v)
     query = stx.apply(wrapped, guard_operator(rhs, stx.Status.OK))
     limits = stx.Limits(max_dense_entries=28, max_column_loops=0)

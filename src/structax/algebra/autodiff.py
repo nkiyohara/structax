@@ -96,7 +96,7 @@ def _seed(network, cotangent):
         if like is None:
             like = kernels.constant(value=1, dtype="real")
         cotangent = array_namespace(like).asarray(cotangent, device=getattr(like, "device", None))
-    return TensorNetwork.from_array(cotangent, network.signature)
+    return TensorNetwork.from_array(cotangent, signature=network.signature)
 
 
 def _as_factor(slot, i):

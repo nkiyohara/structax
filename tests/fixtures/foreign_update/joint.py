@@ -93,7 +93,7 @@ def exercise(mode, integrated):
     route = "integrated" if integrated else "generic"
     lib = library()
     if not integrated:
-        lib = stx.rules.Library(
+        lib = stx.rules.Rules.compose(
             *(p for p in lib.providers if query_selected_diagonal not in p.rules)
         )
         assert query_selected_diagonal not in lib.rules
@@ -107,13 +107,13 @@ def exercise(mode, integrated):
     selection = np.eye(6)[[2, 2, 0]]
 
     if mode == "save":
-        build = stx.compute(queries, library=lib, limits=LIMITS, optimize="joint", argnums=0)
+        build = stx.compute(queries, rules=lib, limits=LIMITS, optimize="joint", argnums=0)
         plan = build.plan(*args)
         check_plan(plan, integrated)
         check_gradients(build, args, d, a, x, selection)
-        save_plan(plan, "pair.json", library=lib)
+        save_plan(plan, "pair.json")
 
-        @stx.compute(library=lib, limits=LIMITS, optimize="joint", argnums=0)
+        @stx.compute(rules=lib, limits=LIMITS, optimize="joint", argnums=0)
         def constant(theta, b, u):
             return queries(jnp.linspace(-1.0, 1.0, 6), b, u)
 
@@ -124,20 +124,20 @@ def exercise(mode, integrated):
         print(f"completed save {route}")
         return
 
-    without_kernel = stx.rules.Library(
+    without_kernel = stx.rules.Rules.compose(
         *(
             replace(p, kernels=kernels.Kernels()) if p.id == "foreign.update" else p
             for p in lib.providers
         )
     )
     with pytest.raises(ValueError, match="fingerprint"):
-        load_plan("pair.json", library=without_kernel)
+        load_plan("pair.json", rules=without_kernel)
     incomplete = stx.compute(
-        queries, library=without_kernel, limits=LIMITS, optimize="joint", argnums=0
+        queries, rules=without_kernel, limits=LIMITS, optimize="joint", argnums=0
     )
     with pytest.raises(stx.PlanningError):
         incomplete.plan(*args)
-    plan = load_plan("pair.json", library=lib)
+    plan = load_plan("pair.json", rules=lib)
     check_plan(plan, integrated)
     pair = queries(*args)
     solution, action = plan.results(pair)

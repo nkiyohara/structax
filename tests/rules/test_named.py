@@ -426,7 +426,7 @@ def test_slq_matches_each_probe_of_the_exact_matrix_log_at_full_order(backend):
 def test_slq_derivative_names_the_identity_for_its_derivative_mode(quantity):
     a = stx.diag(jnp.ones(2), stx.positive_definite)
     key = jax.random.key(0)
-    for kind in ("derivative", "tangent"):
+    for kind in ("pullback", "tangent"):
         fixed = quantity(a, method=stx.methods.SLQ(2), key=key)
         quadrature = stx.api.default_rules.differential(kind, fixed)
         assert quadrature.proof == "Structax.Derivatives.log_gauss_quadrature"

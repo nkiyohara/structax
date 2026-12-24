@@ -46,10 +46,10 @@ from ..result import Status
 from ..rules import forms as factored_forms
 from ..rules.core import (
     Pullback,
-    derivative,
     fact,
     factorization,
     properties_of,
+    pullback,
     reduction,
     tangent,
 )
@@ -347,7 +347,7 @@ def shifted_solve_tangent(query, value, d):
     return ask(solve(shifted_operator(query.operator, shift, method), residual, method=method))
 
 
-@derivative(ShiftedSolve, proof="Structax.SpectralExtra.shifted_variation")
+@pullback(ShiftedSolve, proof="Structax.SpectralExtra.shifted_variation")
 def shifted_solve_pullback(query, value, cotangent):
     """Solve the adjoint shifted system and transpose the residual variation."""
     shift, method = query.shifts[query.index], query.methods[query.index]

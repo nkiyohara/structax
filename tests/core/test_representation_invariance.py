@@ -37,7 +37,9 @@ def _representations(family, promised=False):
                 return a
             axis = TensorSpace((Axis(len(a)),))
             return TensorNetwork.from_array(
-                a, Signature(inputs=axis, outputs=axis), properties=props
+                a,
+                *props,
+                signature=Signature(inputs=axis, outputs=axis),
             )
 
         return (

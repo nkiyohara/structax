@@ -1,20 +1,57 @@
 # Migrating to Structax v0.6.0
 
 Structax v0.5.0 exported 218 names at the root. Adding `stx.recover` brought
-the count to 219. Moving 138 names and adding four namespaces brings the
-v0.6.0 root to 85 names, including 19 namespaces.
+the count to 219. Moving 138 names, adding four namespaces and adding
+`stx.stop_gradient` brings the v0.6.0 root to 86 names, including 19 namespaces.
 Accessing a former root name raises `AttributeError`.
 
 With `import structax as stx`, change `stx.CG()` to `stx.methods.CG()`.
 For a direct import, change `from structax import CG` to
 `from structax.methods import CG`. The constructor arguments stay the same.
 
+In PyTorch, `stx.linear`, `stx.jacobian` and `stx.hessian` now raise `ValueError`
+if the result depends on a closed-over tensor whose gradient is recorded. Earlier versions
+dropped that gradient silently. See
+[Freezing part of a model](derivatives.md#freezing-part-of-a-model).
+
+## Execution and extension options
+
+| Earlier spelling | v0.6.0 |
+|---|---|
+| `checks="full"` or `checks="fast"` | `verify_residuals=True` (default) or `False`. Only Python and NumPy booleans are accepted. Lean always requires full verification. |
+| `fn.checks`, `fn.with_checks("fast")` | `fn.verify_residuals`, `fn.with_options(verify_residuals=False)`. Omitted options inherit from the original builder. |
+| `plan.program(checks="full")`, `plan.diagram(checks="full")` | Pass `show_checks=True`. The default `False` gives the summary. |
+| `compiled.explain()` and forwarded inspection attributes | Inspect `compiled.plan`, for example `compiled.plan.explain()`. |
+| `tune=True`, `tune_candidates=`, `tune_repeats=` | `tune=stx.api.Tuning(candidates=5, repeats=5)`. Leave `tune=None` for static planning or a persistent cache. |
+| `Library.compose`, `select`, `api.default_library`, `api.default_codecs` | `stx.rules.Rules.compose`, `stx.api.default_rules`, `stx.api.default_rules.codecs`. The experimental collection is `structax.api.experimental.rules`. |
+| `library=` or `codecs=` | Pass `rules=` to execution, planning and loading. Add codecs through a `Provider`. `save_plan(plan, path)` takes its selection from `plan.rules`. |
+| `theorem=`, `Rule.theorem`, `Rule.category` | `proof=`, `Rule.proof`, `Rule.kind`. Use `stx.rules.pullback` and kind `"pullback"` in place of `derivative`. |
+| Distribution factory `working_dtype=` | Pass `limits=stx.Limits(working_dtype="float64")`. All `Limits` arguments are keyword-only. |
+| `curvature.kfac(..., properties=props)` | `stx.assume(stx.curvature.kfac(...), *props)` |
+
+Put properties immediately after required data. Pass `diagonal=` and `off_diagonal=`
+to `tridiagonal_toeplitz` and `reflective_tridiagonal`, `upper=` to `block_tridiagonal`,
+`boundary_columns=` and `boundary_block=` to `bordered_block_banded`, `transitions=`
+to `semiseparable`, `right=` to `tiled_kernel` and `signature=` to `TensorNetwork.from_array`.
+For `hss`, pass `v_bases=`, `b_generators=`, `r_transfers=` and `w_transfers=` by keyword.
+
+The default `errors="nan"` masks failed floating and complex answers. Successful
+integer and boolean answers pass through, and failed ones raise `NumericalError`.
+`errors="warn"` adds a warning for concrete failures. Use `errors="raise"` to
+raise for any failure. On methods of objects that store this policy, `None`
+inherits the object's setting.
+
+`limits=None` selects the function's usual budget. Ordinary plans use `Limits()`,
+`to_dense` allows one million formed entries, and the algebraic Riccati solvers
+allow zero dense entries in their constituent plans by default. `factor` retains
+forms without a right-hand side. Set `verify_residuals` on the subsequent solve.
+
 ## Freeze boundary
 
 Starting in v0.6.0, Structax commits to keeping the following numerical API
 compatible through v1.0.
 
-- The 85 names in `structax.__all__`, the `__all__` lists of the 19 public
+- The 86 names in `structax.__all__`, the `__all__` lists of the 19 public
   namespaces and the signatures of public functions and constructors.
 - The integer codes, meanings and masking behavior of `Status`, including
   per-column failure isolation.
@@ -195,8 +232,8 @@ Use the right column for new code. Each section links to the relevant reference.
 | Through v0.5 | From v0.6 |
 |---|---|
 | `stx.calibrate_hardware` | `stx.api.calibrate_hardware` |
-| `stx.default_codecs` | `stx.api.default_codecs` |
-| `stx.default_library` | `stx.api.default_library` |
+| `stx.default_codecs` | `stx.api.default_rules.codecs` |
+| `stx.default_library` | `stx.api.default_rules` |
 | `stx.default_rules` | `stx.api.default_rules` |
 | `stx.Query` | `stx.api.Query` |
 | `stx.record_plans` | `stx.api.record_plans` |
@@ -206,6 +243,6 @@ Use the right column for new code. Each section links to the relevant reference.
 
 | Through v0.5 | From v0.6 |
 |---|---|
-| `stx.Library` | `stx.rules.Library` |
+| `stx.Library` | `stx.rules.Rules` |
 | `stx.Provider` | `stx.rules.Provider` |
 | `stx.Rules` | `stx.rules.Rules` |

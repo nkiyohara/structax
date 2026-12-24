@@ -150,7 +150,7 @@ def rules_page():
         "factorization": "Computes an equal operator of a named form",
         "reduction": "Answers a query from smaller queries",
         "fact": "Infers a property",
-        "derivative": "Gives the cotangent of a query",
+        "pullback": "Gives the cotangent of a query",
         "tangent": "Gives the tangent of a query",
     }
     assert kinds.keys() == meaning.keys()

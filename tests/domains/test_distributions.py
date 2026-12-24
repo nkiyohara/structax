@@ -327,6 +327,8 @@ def test_domain_signatures_and_error_policy():
             with pytest.raises(stx.NumericalError):
                 model.log_prob(bad)
             assert np.isnan(model.log_prob(bad, errors="nan"))
+            with pytest.warns(RuntimeWarning):
+                assert np.isnan(factory(errors="warn").log_prob(bad))
             with pytest.raises(stx.NumericalError):
                 factory().log_prob(bad, errors="raise")
         with pytest.raises(ValueError, match="errors"):
@@ -885,7 +887,9 @@ def test_student_density_sampling_marginal_and_conditional(backend, inverse):
 def test_method_configuration_precision_and_statuses(backend):
     a = backend.array
     operator = stx.diag(a(np.array([1e-5, 1.0, 2.0], dtype=np.float32)))
-    model = Gaussian.from_covariance(operator, verify_residuals=False, working_dtype="float64")
+    model = Gaussian.from_covariance(
+        operator, verify_residuals=False, limits=stx.Limits(working_dtype="float64")
+    )
     result = model.log_prob.results(a(np.ones(3, dtype=np.float32)))
     assert model.limits.working_dtype == "float64"
     assert to_host_array(result.value).dtype == np.float32
@@ -1113,7 +1117,7 @@ def test_student_multioutput_configuration_and_invalid_solves(backend):
             stx.dense(a(entries)),
             loc=a(loc),
             verify_residuals=False,
-            working_dtype="float64",
+            limits=stx.Limits(working_dtype="float64"),
             event_axis=0,
         )
         assert_close(student.mean.results().unwrap(), loc, rtol=2e-9, atol=2e-9)
@@ -1362,7 +1366,9 @@ def test_factored_condition_implicit_design_padded_and_rectangular(check, workin
     design = design.astype(np.float32)
     y = rng.normal(size=(7, 4)).astype(np.float32)
     prior = Gaussian.from_covariance(
-        stx.dense(jnp.asarray(k)), verify_residuals=check, working_dtype=working_dtype
+        stx.dense(jnp.asarray(k)),
+        verify_residuals=check,
+        limits=stx.Limits(working_dtype=working_dtype),
     ).factor()
     precision = np.linalg.inv(k.astype(float))
     h = design @ precision
@@ -1521,7 +1527,7 @@ def test_condition_dense_noise_internal_status_stays_in_working_precision(check)
     k = jnp.asarray(K, dtype=jnp.float32)
     h = jnp.asarray(H, dtype=jnp.float32)
     prior = Gaussian.from_covariance(
-        stx.dense(k), verify_residuals=check, working_dtype="float64"
+        stx.dense(k), verify_residuals=check, limits=stx.Limits(working_dtype="float64")
     ).factor()
     weight = jnp.ones((2, 2), dtype=k.dtype)
     y = jnp.array([0.4, -0.2], dtype=k.dtype)

@@ -25,7 +25,7 @@ from ..methods import SLQ, Hutchinson, XDiag, XTrace
 from ..operators import AppliedFunction, Array, Operator
 from ..properties import positive_definite
 from ..queries import DiagonalEntries, LogAbsDet, LogDet, SLogDet, Trace, working_precision
-from ..rules.core import Pullback, derivative, fusion, properties_of, reduction, tangent
+from ..rules.core import Pullback, fusion, properties_of, pullback, reduction, tangent
 from .named import diagonal_hutchinson, trace_hutchinson
 
 
@@ -132,7 +132,7 @@ def trace_log_slq(a: AppliedFunction, method: SLQ, key: Array) -> Array:
     return ask(LogDet(operator=a.operand, method=method, key=key))
 
 
-@derivative(
+@pullback(
     Trace,
     specializes=trace_pullback,
     where=_trace_log,

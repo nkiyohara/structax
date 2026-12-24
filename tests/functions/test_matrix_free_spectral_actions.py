@@ -293,7 +293,7 @@ def test_reflective_null_mode_and_mixed_boundary_axis_solves():
         np.linalg.pinv(target) @ rhs,
         atol=1e-11,
     )
-    shifted = stx.kron(dirichlet, reflective_tridiagonal(n, 2.5))
+    shifted = stx.kron(dirichlet, reflective_tridiagonal(n, diagonal=2.5))
     target = np.kron(dirichlet_matrix, neumann + 0.5 * np.eye(n))
     np.testing.assert_allclose(
         structured(stx.solve(shifted, rhs)).unwrap(), np.linalg.solve(target, rhs)

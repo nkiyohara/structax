@@ -68,13 +68,15 @@ def test_implicit_upper_mapped_constructors(backend):
     expected = np.stack([np.linalg.solve(band_matrix(x, y), z) for x, y, z in zip(ds, ls, rhs)])
     query = stx.batch(
         lambda d, lower, b: stx.solve(
-            stx.structures.block_tridiagonal(d, lower, None, stx.positive_definite), b
+            stx.structures.block_tridiagonal(d, lower, stx.positive_definite, upper=None), b
         ),
         *map(array, (ds, ls, rhs)),
     )
     assert_close(value(query), expected, rtol=2e-11, atol=2e-11)
     op = stx.structures.mapped_direct_sum(
-        lambda d, lower: stx.structures.block_tridiagonal(d, lower, None, stx.positive_definite),
+        lambda d, lower: stx.structures.block_tridiagonal(
+            d, lower, stx.positive_definite, upper=None
+        ),
         array(ds),
         array(ls),
     )
@@ -92,7 +94,7 @@ def test_joint_selected_inverse_derivatives(backend, complex_):
     lower = array(lower)
 
     def query(diagonal):
-        op = stx.structures.block_tridiagonal(diagonal, lower, None, stx.positive_definite)
+        op = stx.structures.block_tridiagonal(diagonal, lower, stx.positive_definite, upper=None)
         return (
             stx.solve(op, rhs),
             stx.structures.inverse_blocks(op),
@@ -142,7 +144,7 @@ def test_banded_determinant_linear_cost(backend, query_name):
         for n in [8, 16, 32]:
             d, lower = band_data(n)
             op = stx.structures.block_tridiagonal(
-                array(d), array(lower), None, stx.positive_definite
+                array(d), array(lower), stx.positive_definite, upper=None
             )
             query = getattr(stx, query_name)(op)
             cost = stx.cost(query, derivative=mode, limits=LIMITS)
@@ -359,8 +361,12 @@ def test_two_leading_axes_symmetric_band_derivatives(backend):
     def query(diagonal):
         return stx.batch(
             lambda d, lwr, b: (
-                stx.solve(stx.structures.block_tridiagonal(d, lwr, None, stx.positive_definite), b),
-                stx.logdet(stx.structures.block_tridiagonal(d, lwr, None, stx.positive_definite)),
+                stx.solve(
+                    stx.structures.block_tridiagonal(d, lwr, stx.positive_definite, upper=None), b
+                ),
+                stx.logdet(
+                    stx.structures.block_tridiagonal(d, lwr, stx.positive_definite, upper=None)
+                ),
             ),
             diagonal,
             lower,
@@ -464,7 +470,7 @@ def test_empty_band_determinant_derivatives(backend):
     def objective(diagonal):
         return value(
             stx.logdet(
-                stx.structures.block_tridiagonal(diagonal, point, None, stx.positive_definite)
+                stx.structures.block_tridiagonal(diagonal, point, stx.positive_definite, upper=None)
             )
         )
 

@@ -44,10 +44,10 @@ from ...queries import (
 from ...rules import forms as factored_forms
 from ...rules.core import (
     Pullback,
-    derivative,
     fact,
     factorization,
     properties_of,
+    pullback,
     reduction,
     rewrite,
     tangent,
@@ -598,7 +598,7 @@ def _inverse_variation(query, operator):
     return -_lag_diagonal(lags, root, query.offset)
 
 
-@derivative(
+@pullback(
     DiagonalEntries,
     specializes=diagonal_pullback,
     where=_varied_inverse_blocks,
@@ -622,7 +622,7 @@ def diagonal_inverse_block_tangent(query, value, d) -> Array:
     return d(lambda q: _inverse_variation(query, q.operator))
 
 
-@derivative(
+@pullback(
     Trace,
     specializes=trace_pullback,
     where=_varied_inverse_blocks,

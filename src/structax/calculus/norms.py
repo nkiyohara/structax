@@ -14,7 +14,7 @@ from ..queries import (
     svdvals,
     trace,
 )
-from ..rules.core import Pullback, derivative, tangent
+from ..rules.core import Pullback, pullback, tangent
 from .lowrank import PROOF
 
 
@@ -27,7 +27,7 @@ def _normalized(a, value):
     return a * (1 / denominator)
 
 
-@derivative(Norm, where=lambda q: q.ord == "fro", proof=PROOF + "frobenius_differential")
+@pullback(Norm, where=lambda q: q.ord == "fro", proof=PROOF + "frobenius_differential")
 def norm_pullback(query: Norm, value: Any, cotangent: Any) -> Pullback:
     """d‖A‖F = Re tr((A/‖A‖F)ᴴ dA), with no differentiation of a factorization."""
     valid = require(value > 0)
@@ -47,7 +47,7 @@ def leading_singular(query):
     return svdvals(query.operator, k=1) if min(map(int, query.operator.shape)) else None
 
 
-@derivative(
+@pullback(
     Norm, where=lambda q: q.ord == 2, via=leading_singular, proof="Structax.Derivatives.svals"
 )
 def spectral_norm_pullback(query: Norm, value: Any, cotangent: Any, *, delegate) -> Pullback:

@@ -335,7 +335,9 @@ def test_key_remedy_also_fits_when_the_exact_route_exceeds_memory():
 def test_report_includes_cancelled_generators_and_extra_promises():
     signature = Signature(outputs=TensorSpace((Axis(3),)), inputs=TensorSpace((Axis(2),)))
     generator = TensorNetwork.from_array(
-        np.eye(3, 2), signature, properties=(stx.properties.isometric,)
+        np.eye(3, 2),
+        stx.properties.isometric,
+        signature=signature,
     )
     plan = stx.plan(generator.H @ generator)
     explanation = report.explain(

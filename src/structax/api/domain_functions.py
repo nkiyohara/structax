@@ -10,8 +10,8 @@ from ..result import Result, values
 
 
 def validate_errors(errors):
-    if errors not in ("nan", "raise"):
-        raise ValueError('errors must be "nan" or "raise"')
+    if errors not in ("nan", "raise", "warn"):
+        raise ValueError('errors must be "nan", "raise" or "warn"')
 
 
 class DomainFunction:
@@ -36,7 +36,7 @@ class DomainFunction:
             insertion = len(parameters)
             if parameters and parameters[-1].kind == Parameter.VAR_KEYWORD:
                 insertion -= 1
-            policy = Literal["nan", "raise"]
+            policy = Literal["nan", "raise", "warn"]
             parameters.insert(
                 insertion,
                 Parameter(

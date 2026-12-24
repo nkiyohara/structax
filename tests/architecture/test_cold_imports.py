@@ -88,7 +88,7 @@ def check(name, owner):
     # Keep checking the lightweight definition modules independently of the
     # public catalogs that also load providers (tensor_ops) or defaults (api).
     public = {"Property": "properties", "Method": "methods", "CG": "methods",
-              "Library": "rules", "Provider": "rules", "Query": "queries",
+              "Rules": "rules", "Provider": "rules", "Query": "queries",
               "Axis": "algebra", "TensorNetwork": "algebra"}
     if owner in ("queries", "algebra") and name in public:
         module = import_module("structax." + owner)
@@ -120,7 +120,8 @@ def check(name, owner):
         ("methods", "Method CG"),
         ("queries", "Query solve"),
         ("algebra", "Axis TensorNetwork"),
-        ("rules.library", "Library Provider"),
+        ("rules.library", "Provider"),
+        ("rules.core", "Rules"),
     ],
 )
 def test_lightweight_exports_load_only_their_dependencies(owner, names):

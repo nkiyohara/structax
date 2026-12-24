@@ -87,6 +87,14 @@ class Operator(PyTreeNode, Traversal, OperatorValue):
     # A symbolic cancellation must preserve the domain of a partial map.
     requires_domain_check: ClassVar[bool] = False
 
+    # Whether stored indices carry conditions that only an execution can check.
+    # An answer reports them even after algebra has removed this operator.
+    requires_index_check: ClassVar[bool] = False
+
+    def index_checks(self) -> tuple:
+        """The statuses that this operator's own indices require of every answer."""
+        return ()
+
     @property
     def promises(self):
         return self.properties
@@ -384,6 +392,8 @@ class Operator(PyTreeNode, Traversal, OperatorValue):
     composition: ClassVar[tuple | None] = None
     mapped_blocks: ClassVar[Any] = None
     zero_map: ClassVar[bool] = False
+    # What a zero map replaced, if its checks still apply. It is never applied.
+    erased_source: ClassVar[Any] = None
     # Read-only representations usable as the core or basis of a factored form.
     # An arbitrary action with a unitary promise need not supply stored factors.
     triangular_storage: ClassVar[Any] = None

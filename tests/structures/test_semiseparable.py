@@ -101,13 +101,13 @@ def test_actions_and_bounds(dtype, transition):
     above = strict_triangle(upper_u, upper_v, upper_a, lower=False)
     below = strict_triangle(u, v, a, lower=True)
     cases = (
-        (lambda chunk: semiseparable(d, u, v, a, chunk_size=chunk), dense(d, u, v, a)),
+        (lambda chunk: semiseparable(d, u, v, transitions=a, chunk_size=chunk), dense(d, u, v, a)),
         (
             lambda chunk: semiseparable(
                 d,
                 u,
                 v,
-                a,
+                transitions=a,
                 upper_u=upper_u,
                 upper_v=upper_v,
                 upper_transitions=upper_a,
@@ -192,7 +192,7 @@ def test_triangular_solve_and_determinants(dtype):
 @pytest.mark.parametrize("case", ["plain", "diagonal", "tridiagonal", "full_banded", "conjugate"])
 def test_cholesky_queries_compose_at_zero_form_limit(case, root_shapes):
     d, u, v, a = entries(np.complex128, transition="full" if case == "full_banded" else "diagonal")
-    op = semiseparable(d, u, v, a, chunk_size=3)
+    op = semiseparable(d, u, v, transitions=a, chunk_size=3)
     reference = dense(d, u, v, a)
     shift = np.linspace(0.3, 0.5, len(d))
     if case == "diagonal":
@@ -257,7 +257,7 @@ def test_invalid_pivots_are_unresolved(pivot):
 def test_indefinite_promise_is_violated(root_shapes):
     d, u, v, a = entries()
     d[2] = -1
-    op = semiseparable(d, u, v, a, stx.positive_definite)
+    op = semiseparable(d, u, v, stx.positive_definite, transitions=a)
     for q in (stx.solve(op, np.ones(len(d))), stx.logdet(op), stx.diagonal(stx.inv(op))):
         answer = stx.results(q, limits=LIMITS, rules=RULES)
         assert answer.status == stx.Status.VIOLATED
@@ -267,7 +267,7 @@ def test_indefinite_promise_is_violated(root_shapes):
 @pytest.mark.parametrize(("n", "rank"), [(0, 2), (1, 2), (4, 0)])
 def test_empty_singleton_and_rank_zero(n, rank, root_shapes):
     d, u, v, _ = entries(n=n, rank=rank, transition="identity")
-    op = semiseparable(d, u, v, np.ones((max(0, n - 1), rank)), stx.positive_definite)
+    op = semiseparable(d, u, v, stx.positive_definite, transitions=np.ones((max(0, n - 1), rank)))
     rhs = np.ones(n)
     action, solve, determinant, selected = stx.results(
         (stx.apply(op, rhs), stx.solve(op, rhs), stx.logdet(op), stx.diagonal(stx.inv(op))),
@@ -333,7 +333,7 @@ def _check_equation_derivatives(n, rank, *, compiled=False):
         return operations(jnp.diag(d) + lower + lower.T)
 
     def structured(u):
-        op = semiseparable(d, u, v, a, stx.positive_definite, chunk_size=2)
+        op = semiseparable(d, u, v, stx.positive_definite, transitions=a, chunk_size=2)
         inverse = stx.inv(op)
         return tuple(
             answer.value
@@ -380,7 +380,7 @@ def test_torch_cpu(root_shapes):
     d, u, v, a = entries(np.complex128)
     reference = dense(d, u, v, a)
     d, u, v, a = tuple(torch.from_numpy(x) for x in (d, u, v, a))
-    op = semiseparable(d, u, v, a, stx.positive_definite, chunk_size=3)
+    op = semiseparable(d, u, v, stx.positive_definite, transitions=a, chunk_size=3)
     rhs = torch.linspace(0.2, 0.6, len(d), dtype=torch.float64)
     queries = (
         stx.apply(op, rhs),
@@ -442,7 +442,7 @@ def test_solve_logdet_and_diagonal_without_dense_formation(chunk_size, shift):
             lower[i, j] = u[i, 0] * 0.5 ** (i - j) * v[j, 0]
     matrix = np.diag(diagonal + shift) + lower + lower.T
     operator = semiseparable(
-        diagonal, u, v, transitions, stx.positive_definite, chunk_size=chunk_size
+        diagonal, u, v, stx.positive_definite, transitions=transitions, chunk_size=chunk_size
     )
     if shift:
         operator = stx.assume(operator + stx.diag(np.full(n, shift)), stx.positive_definite)

@@ -35,7 +35,7 @@ from structax.ir import ask
 from structax.methods import CG, SLQ, Hutchinson, HutchPP, Method, XDiag, XTrace
 from structax.operators import Dense
 from structax.queries import LogDet, Trace
-from structax.rules import Pullback, derivative, reduction, tangent, variation
+from structax.rules import Pullback, pullback, reduction, tangent, variation
 from structax.rules.core import DERIVATIVE_KINDS, Rule, unclassified_differentials
 from structax.serialization.plans import load_plan, save_plan
 
@@ -60,7 +60,8 @@ def hvp(f, x, v):
 
 def test_installed_differentials_for_approximate_methods_declare_their_kind():
     assert unclassified_differentials(stx.api.default_rules) == ()
-    assert unclassified_differentials(stx.api.default_library.rules) == ()
+    recomposed = stx.rules.Rules.compose(*stx.api.default_rules.providers)
+    assert unclassified_differentials(recomposed) == ()
     assert sketch_trace_pullback.derivative_kind == "target"
     assert sketch_trace_tangent.derivative_kind == "target"
     assert sketch_diagonal_pullback.derivative_kind == "target"
@@ -78,7 +79,7 @@ def _body(query, value, cotangent):
 @pytest.mark.parametrize(
     "declare",
     [
-        lambda kind: derivative(Trace, producers=(trace_hutchpp,), derivative_kind=kind),
+        lambda kind: pullback(Trace, producers=(trace_hutchpp,), derivative_kind=kind),
         lambda kind: tangent(LogDet, method=SLQ, derivative_kind=kind),
         lambda kind: variation(Trace, method=CG, derivative_kind=kind),
     ],
@@ -93,9 +94,9 @@ def test_an_approximate_differential_without_a_kind_fails_the_check(declare):
 
 def test_a_derivative_kind_is_one_plain_string_of_a_differential():
     with pytest.raises(RuleDefinitionError, match="derivative_kind must be one of"):
-        derivative(Trace, derivative_kind="biased")(_body)
+        pullback(Trace, derivative_kind="biased")(_body)
     with pytest.raises(RuleDefinitionError, match="derivative_kind must be one of"):
-        derivative(Trace, derivative_kind=None)(_body)
+        pullback(Trace, derivative_kind=None)(_body)
     with pytest.raises(RuleDefinitionError, match="only a differential rule"):
         Rule(kind="reduction", name="r", statement="", body=_body, derivative_kind="target")
     assert DERIVATIVE_KINDS == ("exact", "approximation", "target", "surrogate")
@@ -461,7 +462,7 @@ def draw_trace(a: Dense, method: Draw):
     return ask(stx.trace(a))
 
 
-@derivative(
+@pullback(
     Trace, producers=(draw_trace,), specializes=trace_pullback, derivative_kind="approximation"
 )
 def draw_pullback(query, value, cotangent):
@@ -495,7 +496,7 @@ def test_a_provider_method_keeps_the_kind_its_rules_declare():
     assert kinds(query, rules=unclassified) == ("surrogate",)
 
 
-@derivative(Trace, producers=(trace_xtrace,), specializes=trace_pullback, derivative_kind="target")
+@pullback(Trace, producers=(trace_xtrace,), specializes=trace_pullback, derivative_kind="target")
 def coarse_sketch_pullback(query, value, cotangent, *, held):
     """A provider's held sketch derivative, declared as a target."""
     return sketch_trace_pullback.body(query, value, cotangent, held=held)

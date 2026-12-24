@@ -98,7 +98,7 @@ def test_dispatch_matches_ordered_scans(reverse):
             for r in rules.of_kind("reduction")
             if r.offer is not None and issubclass(query_type, r.query)
         )
-        for kind in ("tangent", "derivative"):
+        for kind in ("tangent", "pullback"):
             assert rules.differentials_for(kind, query_type) == tuple(
                 r for r in rules.of_kind(kind) if query_type in r.query_types
             )
@@ -261,11 +261,11 @@ def test_cached_goal_equality_and_ignored_fields():
 
 @pytest.mark.slow
 def test_large_structured_cost_is_linear_and_accurate():
-    from support.hierarchical import LIMITS, RULES, make_hss
+    from support.hierarchical import LIMITS, RULES, build_hierarchy, make_hss
 
     args, matrix = make_hss(6, np.float64, leaf_size=8)
     with jax.enable_x64():
-        a = hss(*args)
+        a = build_hierarchy(hss, args)
         n = len(matrix)
         start = perf_counter()
         plan = stx.plan((stx.solve(a, np.ones(n)), stx.slogdet(a)), rules=RULES, limits=LIMITS)

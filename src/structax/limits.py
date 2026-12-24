@@ -129,7 +129,7 @@ STABILITY_TIERS = ("any", "unsquared")
 """Numerical stability tiers, from the most permissive. See `Limits.stability`."""
 
 
-@dataclass(frozen=True)
+@dataclass(frozen=True, kw_only=True)
 class Limits:
     """The resources a plan may use. A plan that needs more is not a candidate.
 
@@ -253,3 +253,10 @@ class Limits:
         if self.max_dense_entries is not None:
             return self
         return replace(self, max_dense_entries=self.dense_entry_limit(inputs, dimension=dimension))
+
+
+def strict_bool(value, name="verify_residuals") -> bool:
+    """Normalize a static policy switch without accepting truthy data."""
+    if not isinstance(value, (bool, np.bool_)):
+        raise TypeError(f"{name} must be a bool")
+    return bool(value)

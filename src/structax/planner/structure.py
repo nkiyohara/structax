@@ -200,6 +200,8 @@ class Batch(PyTreeNode):
     execution, never to the structural cache key. This is not a linear operator.
     """
 
+    _pending = "batch"
+
     layout: InputLayout = dataclass_field(metadata=STATIC_METADATA)
     arrays: tuple
     shape: tuple[int, ...] = dataclass_field(metadata=STATIC_METADATA)

@@ -266,7 +266,7 @@ Selection compares generated feasible programs. For up to ten tensor operands
 the joint search retains feasible contraction orders within the search budget.
 Larger networks use greedy contraction. Exhausting the budget raises
 `SearchBudgetExceeded`. If no generated plan can serve the selected reverse
-pass within limits, planning fails. Measured tuning (`tune=True`) is available
+pass within limits, planning fails. Measured tuning (`tune=stx.api.Tuning()`) is available
 only for the forward objective.
 
 Plans with the same effective slots can share a compiled program while
@@ -278,7 +278,7 @@ plan files from the original queries. Saved operators still use schema 2.
 Use `stx.cost(queries).compute` for the shared factorization and all queries.
 The `total` property adds the checks. Both preserve symbolic sizes.
 The final line of a full explanation compares flops at the given sizes.
-If checks dominate, try `checks="fast"` to see what skipping residuals saves.
+If checks dominate, try `verify_residuals=False` to see what skipping residuals saves.
 
 [`plan.explain()`](../reference/planning.md) prints the rule tree, then each rule's
 statement and source, then the promises: those the plan verifies as a side effect of
@@ -335,7 +335,7 @@ Each line of the tree is a rule and, in parentheses, the part of the expression 
 applies to. `[shared by ...]` marks a node that several queries use and that runs once.
 The Cholesky factorization reads the lower triangle. For a stored dense matrix,
 the plan also compares conjugate pairs across both triangles. The factor stage
-includes this quadratic work even with `checks="fast"`. The log determinant
+includes this quadratic work even with `verify_residuals=False`. The log determinant
 reuses the symmetry check and compares squared Cholesky pivots with the
 original diagonal in linear time.
 `brief=True` prints the tree alone. For a picture of the same plan, see
@@ -440,7 +440,7 @@ positive-definiteness verified by the factorization and the residual of the solv
 
 `diagram.to_dot()` gives the Graphviz source, and `diagram.save("plan.svg")` writes a
 file in the format its suffix names. `Plan.diagram(derivative="reverse")` draws the
-reverse-mode program instead, and `checks="full"` expands every check into its own
+reverse-mode program instead, and `show_checks=True` expands every check into its own
 instruction. [How it works](../concepts/how-it-works.md#4-program-assembly) shows the
 diagram of a larger plan.
 
@@ -473,13 +473,13 @@ K = stx.dense(G @ G.T + 4 * np.eye(4), stx.positive_definite)
 print(gaussian_terms.program(K, jnp.ones(4)))
 
 plan = gaussian_terms.plan(K, jnp.ones(4))
-full = plan.program(checks="full", output_names=["x", "logdet"])
+full = plan.program(show_checks=True, output_names=["x", "logdet"])
 print(len(full.source.splitlines()), "lines")
 print(full.source.splitlines()[-2].strip())
 ```
 
 ```text
-// checks omitted: use checks="full"
+// checks omitted: use show_checks=True
 program(K: f64[n, n], y: f64[n]) {  # n=4
   %0 = cholesky(K)  ! positive_definite, finite, hermitian  # 1/3·n³
   %1 = solve_triangular(%0, y, lower=True, orientation='plain', unit=False)  ! unresolved  # n²
@@ -496,8 +496,8 @@ program(K: f64[n, n], y: f64[n]) {  # n=4
 return (x=output(%182, status=%180, backward_error=%162, residual_norm=%163, rhs_norm=%164), logdet=output(%192, status=%190))
 ```
 
-With the default `checks="summary"` the check instructions are left out, and the first
-line says so. `checks="full"` includes every check, diagnostic and status; the full
+With the default `show_checks=False` the check instructions are left out, and the first
+line says so. `show_checks=True` includes every check, diagnostic and status; the full
 program of this plan has 191 lines and returns each output with its status, and the
 solve with its backward error and the norms it is computed from. The options are those
 of `diagram` without `format`: `derivative="reverse"` or `"forward"` shows a derivative
@@ -849,9 +849,9 @@ The estimate counts logical reads and writes, so backend fusion and cache hits c
 the real time lower. To rank with a cost model of your own, see
 [a custom cost model](extending.md#a-custom-cost-model).
 
-`stx.plan(query, tune=True)` measures the top feasible candidate policies on the input
+`stx.plan(query, tune=stx.api.Tuning())` measures the top feasible candidate policies on the input
 arrays' backend and device, then selects the smallest synchronized median.
-`tune_candidates` bounds the number of policies tried (default 5), and `tune_repeats`
+`Tuning.candidates` bounds the number of policies tried (default 5), and `Tuning.repeats`
 the repetitions after warmup (default 5). Every candidate must satisfy the limits
 before it executes, and candidates returning a failure status are excluded. Tuning
 reads values and clocks, so use it outside `jax.jit` and differentiation; the returned

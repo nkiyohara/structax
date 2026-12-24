@@ -49,7 +49,6 @@ from ..queries import (
     real_dtype,
     working_precision,
 )
-from ..result import Status
 from ..rules import forms as factored_forms
 from ..rules.core import properties_of, reduction
 
@@ -121,14 +120,7 @@ def norm_isometric(a: Permutation | Selection | Identity | DFT | Zero, ord: str 
     """The Frobenius norm of a selection is √k and that of a unitary is √n."""
     if ord != "fro":
         raise Unsupported("entry counts compute the Frobenius norm")
-    valid = None
-    if isinstance(a, Selection):
-        valid = a.index_status()
-    elif isinstance(a, Permutation):
-        ordered = k.sort(a.indices)
-        valid = require(
-            k.all(k.eq(ordered, k.arange(ordered, n=a.shape[0]))), otherwise=int(Status.VIOLATED)
-        )
+    checks = a.index_checks()
     count = (
         0
         if isinstance(a, Zero)
@@ -137,7 +129,7 @@ def norm_isometric(a: Permutation | Selection | Identity | DFT | Zero, ord: str 
     value = k.constant(
         value=float(count) ** 0.5, dtype=Norm(operator=a).output_spec(frozenset())[1]
     )
-    return value if valid is None else guard(value, valid)
+    return guard(value, *checks) if checks else value
 
 
 @reduction(Norm, proof=PROOF + "frobenius_blocks")

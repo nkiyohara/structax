@@ -92,6 +92,15 @@ def array_capability(name):
         "check",
         "guard",
         "max",
+        # Bounds and uniqueness of stored indices, for one leaf or mapped blocks.
+        "astype",
+        "ge",
+        "lt",
+        "map",
+        "maximum",
+        "ones",
+        "scatter_add",
+        "zeros",
     }:
         return Capability(kind, True, True, True, True)
     # Native operations exercised by compiled programs. Keep batching and
@@ -100,7 +109,6 @@ def array_capability(name):
         "abs",
         "any_subnormal",
         "component_abs",
-        "astype",
         "broadcast_to",
         "cholesky",
         "complex",
@@ -112,20 +120,17 @@ def array_capability(name):
         "eye",
         "frexp",
         "gather",
-        "ge",
         "getitem",
         "gt",
         "imag",
+        "inverse_permutation",
         "is_zero",
         "ldexp",
         "le",
         "log",
         "logical_not",
         "logical_or",
-        "lt",
-        "maximum",
         "ne",
-        "ones",
         "pad",
         "prefix_sum",
         "reshape",
@@ -135,7 +140,6 @@ def array_capability(name):
         "sum_squares",
         "tril",
         "verify",
-        "zeros",
         "hermitian_banded_eigh",
     }:
         return Capability(kind, True, True, None, None)

@@ -77,7 +77,7 @@ if TYPE_CHECKING:
         svdvals,
         trace,
     )
-    from .result import Diagnostics, Result, Status, recover, values
+    from .result import Diagnostics, Result, Status, recover, stop_gradient, values
 
     # Optional domains are loaded only by the package.
     curvature: ModuleType
@@ -97,6 +97,7 @@ __all__ = [
     "results",
     "values",
     "recover",
+    "stop_gradient",
     "plan",
     "explain",
     "cost",

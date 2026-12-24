@@ -166,7 +166,7 @@ def guard_operator(operator: Operator, status: Array, *, origin: str | None = No
 @as_tensor_network.register
 def _guarded_network(a: Guarded):
     graph = as_tensor_network(a.operator)
-    return type(graph).from_array(a, graph.signature)
+    return type(graph).from_array(a, signature=graph.signature)
 
 
 register_guarded_capabilities(Guarded)

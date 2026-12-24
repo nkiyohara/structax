@@ -158,13 +158,6 @@ class Issued(Checked):
         return f"Checked\n{self.explain()}"
 
 
-def require_full_checks(checks: object) -> None:
-    if not isinstance(checks, str) or checks not in ("full", "fast"):
-        raise ValueError('checks must be "full" or "fast"')
-    if checks == "fast":
-        raise Unsupported('Checked execution requires checks="full"')
-
-
 def requirement(require: object) -> Guarantee:
     """Read the request by type first. An equal object, or a subclass of `str`, is no request."""
     if (type(require) is str or isinstance(require, Guarantee)) and require in tuple(Guarantee):
@@ -232,7 +225,6 @@ def check(
     plan: Plan,
     *,
     lean_root: str | Path,
-    checks: Literal["full", "fast"] = "full",
     outputs: Iterable[int] | None = None,
     require: Guarantee | Literal["bound", "exact"] = "bound",
     evidence: str | Path | None = None,
@@ -251,7 +243,6 @@ def check(
     with a dense or banded positive definite matrix has an error bound only, up to a fixed
     size. A larger one has no verified evidence and is refused.
 
-    Only `checks="full"` is supported. Fast checks raise `Unsupported`.
 
     `require="bound"` needs a bound for every requested output and raises
     `Unsupported` before running Lean if any has none. Pass `require="exact"` to
@@ -283,7 +274,6 @@ def check(
             ...
         structax.errors.Unsupported: ...no error bound. Pass require="exact"...
     """
-    require_full_checks(checks)
     required = requirement(require)
     layout = plan._layout
     selected = selected_outputs(layout, outputs)

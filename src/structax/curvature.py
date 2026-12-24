@@ -28,12 +28,12 @@ from .operators import (
     orthonormal,
 )
 from .properties import (
-    Property,
     assume,
     hermitian,
     positive_definite,
     positive_semidefinite,
     unitary,
+    validate_builder,
 )
 from .result import Status
 from .rules import infer
@@ -159,11 +159,11 @@ def _psd_dense(factor):
     return dense(factor, positive_semidefinite)
 
 
-def kfac(a: Any, g: Any, *, damping: Any = 0.0, properties: tuple[Property, ...] = ()) -> Operator:
+def kfac(a: Any, g: Any, *, damping: Any = 0.0) -> Operator:
     """Kronecker-factored approximate curvature `A ⊗ G + damping I`.
 
     Array factors are promised positive semidefinite. Operator factors retain
-    their properties. `properties` gives additional promises about the result.
+    their properties. Use stx.assume for additional promises.
     See Martens and Grosse (2015), https://proceedings.mlr.press/v37/martens15.html.
 
     Examples:
@@ -172,9 +172,10 @@ def kfac(a: Any, g: Any, *, damping: Any = 0.0, properties: tuple[Property, ...]
         >>> print(stx.compute(stx.solve(H, np.ones(4))))
         [0.5  0.25 0.5  0.25]
     """
+    validate_builder((), a=a, g=g, damping=damping)
     a = _square_factor(a, "a", _psd_dense)
     g = _square_factor(g, "g", _psd_dense)
-    return assume(_shift(kron(a, g), damping), *properties)
+    return _shift(kron(a, g), damping)
 
 
 def factored_kfac(a: Any, g: Any, *, damping_a: Any = 0.0, damping_g: Any = 0.0) -> Operator:
@@ -183,6 +184,7 @@ def factored_kfac(a: Any, g: Any, *, damping_a: Any = 0.0, damping_g: Any = 0.0)
     The shifts act on the factors and introduce cross terms when expanded.
     Array factors are promised positive semidefinite.
     """
+    validate_builder((), a=a, g=g, damping_a=damping_a, damping_g=damping_g)
     a = _square_factor(a, "a", _psd_dense)
     g = _square_factor(g, "g", _psd_dense)
     return kron(_shift(a, damping_a, "damping_a"), _shift(g, damping_g, "damping_g"))

@@ -79,6 +79,15 @@ class OperatorValue:
     __slots__ = ()
 
 
+def validate_builder(properties, **data):
+    """Promises belong only in the variadic property slots."""
+    if any(not isinstance(prop, Property) for prop in properties):
+        raise TypeError("Expected a Property. Pass optional data by keyword")
+    for name, value in data.items():
+        if isinstance(value, Property):
+            raise TypeError(f"{name} expects data, got a Property")
+
+
 def require_operator(name: str, x: object) -> None:
     """Reject nonoperators before inspecting an operator's shape or properties."""
     if not isinstance(x, OperatorValue):

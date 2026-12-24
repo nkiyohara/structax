@@ -20,7 +20,7 @@ from ..api.defaults import default_rules
 from ..backends import canonical_dtype, register_kinds, use_backend
 from ..families.block_banded import BlockBanded
 from ..families.sparse.direct import StaticSparse, static_sparse
-from ..limits import Limits
+from ..limits import Limits, strict_bool
 from ..operators import (
     Banded,
     BlockDiagonal,
@@ -43,6 +43,7 @@ from ..operators.helpers import promote_dtypes
 from ..planner.structure import bind_inputs, separate_inputs
 from ..properties import Property, assume
 from ..queries import apply, solve
+from ..rules import Rules
 
 
 def _concrete(value):
@@ -158,7 +159,11 @@ def from_scipy_linear_operator(
 
 
 def to_scipy_linear_operator(
-    operator: Operator, *, limits: Limits | None = None, verify_residuals: bool = True, rules=None
+    operator: Operator,
+    *,
+    rules: Rules | None = None,
+    limits: Limits | None = None,
+    verify_residuals: bool = True,
 ) -> LinearOperator:
     """Snapshot any plannable Structax operator as a host SciPy LinearOperator.
 
@@ -174,6 +179,7 @@ def to_scipy_linear_operator(
     """
     if not isinstance(operator, Operator):
         raise TypeError("to_scipy_linear_operator expects a Structax Operator")
+    verify_residuals = strict_bool(verify_residuals)
     limits = Limits() if limits is None else limits
     rules = default_rules if rules is None else rules
     with use_backend("numpy"):

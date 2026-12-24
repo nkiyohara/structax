@@ -39,7 +39,7 @@ from ...queries import (
     trace,
     working_precision,
 )
-from ...rules.core import Pullback, derivative, fact, properties_of, reduction, tangent
+from ...rules.core import Pullback, fact, properties_of, pullback, reduction, tangent
 from ...rules.forwarding import as_original, forward_query
 from ..determinant import logabsdet_exp
 from .derivatives import matrix_function_pullback, matrix_function_tangent
@@ -230,7 +230,7 @@ def closure_differentials(function_differentials):
     ):
         for decorator, suffix, base, body in (
             (tangent, "tangent", tangents, _closure_tangent),
-            (derivative, "pullback", derivatives, _closure_pullback),
+            (pullback, "pullback", derivatives, _closure_pullback),
         ):
             name = f"{prefix}_{suffix}"
             ordinary = getattr(protocols if kind is Entries else base, name)
@@ -271,7 +271,7 @@ def logabsdet_exp_tangent(query, value, d, *, delegate):
     return kernels.real(delegate(value, lambda f: d(lambda q: f(_trace_child(q)))))
 
 
-@derivative(
+@pullback(
     LogAbsDet,
     producers=(logabsdet_exp,),
     specializes=derivatives.logabsdet_pullback,

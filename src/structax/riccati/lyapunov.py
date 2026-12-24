@@ -17,7 +17,7 @@ from ..api import results as execute_results
 from ..api.defaults import default_rules
 from ..api.domain_functions import domain_function
 from ..backends import array_dtype, backend_of, canonical_dtype
-from ..limits import Limits
+from ..limits import Limits, strict_bool
 from ..methods import ADI, Method
 from ..operators import Dense, Operator, identity
 from ..queries import apply, dense_entries, working_precision
@@ -28,10 +28,12 @@ from ._numerics import _norm, _scalar, _unit
 from .schur import _direct_factor
 
 
-def _factor_residual(a, b, z, continuous, limits, rules):
+def _factor_residual(a, b, z, continuous, limits, rules, verify_residuals):
     """Frobenius residual in the thin QR basis of [AZ, Z, B]."""
     xp = array_namespace(b)
-    action = execute_results(apply(a, z), limits=limits, rules=rules)
+    action = execute_results(
+        apply(a, z), limits=limits, verify_residuals=verify_residuals, rules=rules
+    )
     az = action.value
     joint = xp.concat((az, z, b), axis=1)
     reduced = xp.linalg.qr(_stop(joint)).R
@@ -65,7 +67,7 @@ def _iteration_stability(a, b, continuous):
     return _scalar(xp, int(Status.NOT_CONVERGED), b), _scalar(xp, float("nan"), b)
 
 
-def _projected_factor(a, b, panel, continuous, limits, rules):
+def _projected_factor(a, b, panel, continuous, limits, rules, verify_residuals):
     """Rayleigh–Ritz in the (rational) Krylov space of the factor iterates.
 
     Use pivoted, reorthogonalized Gram–Schmidt so repeated or unforced modes
@@ -99,7 +101,9 @@ def _projected_factor(a, b, panel, continuous, limits, rules):
 
     basis = xp.stack(columns, axis=1)
     mask = xp.stack(active)
-    image = execute_results(apply(a, basis), limits=limits, rules=rules)
+    image = execute_results(
+        apply(a, basis), limits=limits, verify_residuals=verify_residuals, rules=rules
+    )
     reduced = _adjoint(basis) @ image.value
     dummy = _unit(reduced) * xp.astype(~mask, reduced.dtype)
     forcing = xp.concat((_adjoint(basis) @ xp.astype(b, basis.dtype), dummy), axis=1)
@@ -112,7 +116,9 @@ def _projected_factor(a, b, panel, continuous, limits, rules):
     )
 
 
-def _iterative_factor(a, b, continuous, max_iterations, tolerance, limits, rules, inner_method):
+def _iterative_factor(
+    a, b, continuous, max_iterations, tolerance, limits, rules, verify_residuals, inner_method
+):
     xp = array_namespace(b)
     stability, gap = _iteration_stability(a, b, continuous)
     status = _scalar(xp, 0, b)
@@ -126,13 +132,16 @@ def _iterative_factor(a, b, continuous, max_iterations, tolerance, limits, rules
             step = execute_results(
                 linear_solve(shifted, tail, method=inner_method),
                 limits=limits,
+                verify_residuals=verify_residuals,
                 rules=rules,
             )
             block = 2**0.5 * step.value
             tail = tail + 2 * step.value
         else:
             block = tail
-            step = execute_results(apply(a, tail), limits=limits, rules=rules)
+            step = execute_results(
+                apply(a, tail), limits=limits, verify_residuals=verify_residuals, rules=rules
+            )
             tail = step.value
         status = xp.maximum(status, xp.max(step.status))
         blocks.append(block)
@@ -145,7 +154,7 @@ def _iterative_factor(a, b, continuous, max_iterations, tolerance, limits, rules
     # Polishing solves the projected Lyapunov equation, so derivatives of the
     # reduced root are implicit. The basis itself depends on A and B.
     z, projected_status, projected_gap, rank = _projected_factor(
-        a, b, xp.concat(blocks, axis=1), continuous, limits, rules
+        a, b, xp.concat(blocks, axis=1), continuous, limits, rules, verify_residuals
     )
     full = rank == a.shape[0]
     # A full orthonormal basis also certifies stability when the original
@@ -172,8 +181,9 @@ def solve_lyapunov_factor(
     inner_method: Method | None = None,
     rtol: float | None = None,
     max_iterations: int = 100,
-    limits: Limits | None = None,
     rules: Rules | None = None,
+    limits: Limits | None = None,
+    verify_residuals: bool = True,
 ) -> Result[Any]:
     """A factor Z of the Gramian P = Z Zᴴ of a Lyapunov or Stein equation.
 
@@ -212,6 +222,7 @@ def solve_lyapunov_factor(
     Returns:
         The n × r factor Z, or its checked `Result` with `.results(...)`.
     """
+    verify_residuals = strict_bool(verify_residuals)
     if not isinstance(a, Operator):
         raise TypeError("a must be a Structax operator")
     b = backend_of(a, b).asarray(b)
@@ -257,7 +268,9 @@ def solve_lyapunov_factor(
     rhs = _norm(_adjoint(b) @ b)
     tolerance = rtol * rhs
     if direct:
-        formed = execute_results(dense_entries(a), limits=limits, rules=rules)
+        formed = execute_results(
+            dense_entries(a), limits=limits, verify_residuals=verify_residuals, rules=rules
+        )
         dtype = xp.result_type(formed.value.dtype, b.dtype)
         z, status, gap = _direct_factor(
             xp.astype(formed.value, dtype), xp.astype(b, dtype), continuous
@@ -266,10 +279,20 @@ def solve_lyapunov_factor(
         iterations = 0
     else:
         z, status, gap, iterations = _iterative_factor(
-            a, b, continuous, max_iterations, tolerance, limits, rules, inner_method
+            a,
+            b,
+            continuous,
+            max_iterations,
+            tolerance,
+            limits,
+            rules,
+            verify_residuals,
+            inner_method,
         )
     if z.shape[1]:
-        residual, code = _factor_residual(a, b, _stop(z), continuous, limits, rules)
+        residual, code = _factor_residual(
+            a, b, _stop(z), continuous, limits, rules, verify_residuals
+        )
         status = xp.maximum(status, code)
     else:
         residual = rhs

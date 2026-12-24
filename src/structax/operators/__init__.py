@@ -121,9 +121,9 @@ from .expressions import (
 from .expressions import (
     ProjectorVariation as ProjectorVariation,
 )
-from .expressions import (
-    operators_in as operators_in,
-)
+from .expressions import checks_indices as checks_indices
+from .expressions import index_statuses as index_statuses
+from .expressions import operators_in as operators_in
 from .expressions import (
     selected_kronecker_positions as selected_kronecker_positions,
 )
@@ -138,6 +138,7 @@ from .leaves import (
     DST,
     Banded,
     BandedLU,
+    CheckedZero,
     Circulant,
     Dense,
     Diagonal,
@@ -190,6 +191,7 @@ __all__ = [
     "Selection",
     "Sparse",
     "Linear",
+    "CheckedZero",
     "Zero",
     "Circulant",
     "Toeplitz",

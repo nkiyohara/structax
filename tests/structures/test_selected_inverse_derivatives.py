@@ -112,7 +112,7 @@ def _precision_bands(rng, count, width, dtype):
 
 def _covariance_plan(bands, offset, *properties):
     def query(lower, diagonal, upper):
-        return inverse_blocks(block_tridiagonal(diagonal, lower, upper, *properties), offset)
+        return inverse_blocks(block_tridiagonal(diagonal, lower, *properties, upper=upper), offset)
 
     planned = stx.plan(query(*bands), limits=LIMITS)
     return planned, (lambda *a: planned(query(*a)))
@@ -141,7 +141,7 @@ def test_block_covariance_shares_one_root_across_offsets_under_vmap():
     lower, diagonal, _ = _precision_bands(rng, count, width, "float64")
 
     def queries(d):
-        a = block_tridiagonal(d, lower, None, stx.positive_definite)
+        a = block_tridiagonal(d, lower, stx.positive_definite, upper=None)
         return inverse_blocks(a, 0), inverse_blocks(a, 1)
 
     planned = stx.plan(queries(diagonal), limits=LIMITS)
@@ -206,16 +206,16 @@ def test_block_covariance_column_route_still_matches_dense():
 def test_block_covariance_failure_reaches_the_derivatives():
     rng = np.random.default_rng(29)
     lower, diagonal, _ = _precision_bands(rng, 4, 2, "float64")
-    query = inverse_blocks(block_tridiagonal(diagonal, lower, None, stx.positive_definite), 0)
+    query = inverse_blocks(block_tridiagonal(diagonal, lower, stx.positive_definite, upper=None), 0)
     planned = stx.plan(query, limits=LIMITS)
     indefinite = diagonal.at[2].set(-jnp.eye(2))
 
     def loss(d):
-        a = block_tridiagonal(d, lower, None, stx.positive_definite)
+        a = block_tridiagonal(d, lower, stx.positive_definite, upper=None)
         return jnp.sum(planned(inverse_blocks(a, 0)))
 
     answer = planned.results(
-        inverse_blocks(block_tridiagonal(indefinite, lower, None, stx.positive_definite), 0)
+        inverse_blocks(block_tridiagonal(indefinite, lower, stx.positive_definite, upper=None), 0)
     )
     assert not np.all(np.asarray(answer.ok))
     assert np.isnan(jax.grad(loss)(indefinite)).any()
@@ -463,7 +463,7 @@ def test_torch_selected_inverse_gradients_match_dense():
     lower, diagonal, _ = (np.asarray(x) for x in _precision_bands(rng, count, width, "float64"))
     d = torch.tensor(diagonal, requires_grad=True)
     lower_t = torch.tensor(lower)
-    a = block_tridiagonal(d, lower_t, None, stx.positive_definite)
+    a = block_tridiagonal(d, lower_t, stx.positive_definite, upper=None)
     query = inverse_blocks(a, 1)
     value = stx.plan(query, limits=LIMITS)(query)
     seed = torch.tensor(rng.normal(size=tuple(value.shape)))

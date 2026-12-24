@@ -958,7 +958,9 @@ import structax as stx
 
 jax.config.update("jax_enable_x64", True)
 n = 400
-A = stx.assume(stx.structures.tridiagonal_toeplitz(n, 2.1, -1.0), stx.positive_definite)
+A = stx.assume(
+    stx.structures.tridiagonal_toeplitz(n, diagonal=2.1, off_diagonal=-1.0), stx.positive_definite
+)
 b = jnp.ones(n)
 
 r = stx.linalg.PartialFraction.inv_sqrt((0.1, 4.1), num_poles=12)
@@ -1061,13 +1063,13 @@ promise to any expression.
 | Group | Builders |
 |---|---|
 | Stored | `dense(M)`, `diag(d)`, `identity(n)`, `identity_like(A)`, `triangular(M, lower=, unit=)`, `orthonormal(Q)`, `permutation(p)`, `selection(indices, n)`, `low_rank(U, V=None)`, `sparse(values, rows, cols, shape)`, `positive_scalar(c)` |
-| Banded and displacement | `banded(bands, offsets)`, `toeplitz(c, row=)`, `circulant(c)`, `hankel(c, row=)`, `tridiagonal_toeplitz(n, d, off)`, `reflective_tridiagonal(n, d, off)`; in `stx.structures`: `block_banded`, `block_tridiagonal`, `block_bidiagonal`, `block_toeplitz`, `bttb`, `bccb`, `cauchy_like` |
+| Banded and displacement | `banded(bands, offsets)`, `toeplitz(c, row=)`, `circulant(c)`, `hankel(c, row=)`, `tridiagonal_toeplitz(n, diagonal=d, off_diagonal=off)`, `reflective_tridiagonal(n, diagonal=d, off_diagonal=off)`; in `stx.structures`: `block_banded`, `block_tridiagonal`, `block_bidiagonal`, `block_toeplitz`, `bttb`, `bccb`, `cauchy_like` |
 | Transforms and stencils | `dft(n)`, `dst(n)`, `dct(n)`, `wavelet(n)`, `symplectic_form(m)`; the size builders `reversal(n)`, `cyclic_shift(n, k)`, `zero_padding(n, before, after)`, `finite_difference(n)`, `prefix_sum(n)` |
 | Composites | `A + B`, `A @ B`, `c * A`, `A.H`, `A.T`, `A[rows, cols]`, `kron(A, B, ...)`, `kron_sum(A, B, ...)`, `block([[A, B], [C, D]])`, `block_diag(A, B)`, `mapped_direct_sum(f, *arrays)`, `multi_dot([A, B, C])`, `rowwise_kron(L, R)` |
 | Functions | `inv`, `pinv`, `null_space`, `orth_complement`, `polar`, `expm`, `logm`, `sqrtm`, `inv_sqrtm`, `fractional_matrix_power`, `sinm`, `cosm`, `sinhm`, `coshm`, `tanhm`, `matrix_function`, `singular_value_function`, `spectral_projector` |
 | Tensors | `einsum`, `as_operator`, `partial_trace`, `axis_permutation`, `cp_unfold`, `tucker_unfold`; see [Tensors and networks](tensors-and-networks.md) |
 | Sparse, hierarchical, state space | `stx.sparsity.static_sparse`, `stx.structures.hodlr`, `stx.structures.hss`, `stx.structures.tensor_train`, `stx.state_space.causal_state_space`, `stx.state_space.lti_state_space` |
-| Matrix-free | `linear(f, shape, dtype)`, `jacobian(f, x)`, `hessian(f, x)`, `stx.structures.tiled_kernel(k, X, Y)`, `stx.structures.convolution(kernel, input_shape)`, `stx.randomized.sparse_sketch(shape, key=)` |
+| Matrix-free | `linear(f, shape, dtype)`, `jacobian(f, x)`, `hessian(f, x)`, `stx.structures.tiled_kernel(k, X, right=Y)`, `stx.structures.convolution(kernel, input_shape)`, `stx.randomized.sparse_sketch(shape, key=)` |
 
 [State space and control](state-space-and-control.md) covers the causal state-space
 builders in depth.

@@ -187,7 +187,7 @@ def output_semantics(graph, choice, held, index):
             query = split_guards(query)[0]
             candidate, _ = held[index].get(path, (None, {})) if index < len(held) else (None, {})
             rules = []
-            for kind in ("derivative", "tangent"):
+            for kind in ("pullback", "tangent"):
                 try:
                     rules.append(
                         graph.rules.differential(

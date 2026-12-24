@@ -353,7 +353,7 @@ def gibbs(a, b):  # exp(-|a - b|² / ε), evaluated tile by tile
     return jnp.exp(-jnp.sum((a[:, None] - b[None]) ** 2, axis=-1) / epsilon)
 
 
-K = stx.structures.tiled_kernel(gibbs, x, y)
+K = stx.structures.tiled_kernel(gibbs, x, right=y)
 r, c = jnp.full(n, 1.0 / n), jnp.full(m, 1.0 / m)
 answer = matrix_scaling.results(r, c, kernel=K, rtol=1e-10)
 solution = answer.value

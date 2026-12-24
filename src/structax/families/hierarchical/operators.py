@@ -11,7 +11,7 @@ from ...kernels import streams
 from ...operators import Array, Leaf
 from ...operators.capabilities import is_directly_solvable
 from ...operators.helpers import array_input, promote_dtypes, static_size
-from ...properties import Property, assume, hermitian, implied
+from ...properties import Property, assume, hermitian, implied, validate_builder
 
 
 def _join(items, axis=0):
@@ -254,11 +254,11 @@ def _transfer_ranks(transfers, ranks):
 def hss(
     diagonals,
     u_bases,
+    *properties: Property,
     v_bases=None,
     b_generators=(),
     r_transfers=(),
     w_transfers=None,
-    *properties: Property,
 ) -> HSS:
     """Build an HSS matrix with U_left B_left_right V_rightᴴ between siblings.
 
@@ -269,6 +269,16 @@ def hss(
     share their column counterparts. An unmatched final node carries to the
     next level without a generator or transfer, allowing arbitrary leaf counts.
     """
+
+    validate_builder(
+        properties,
+        diagonals=diagonals,
+        u_bases=u_bases,
+        v_bases=v_bases,
+        b_generators=b_generators,
+        r_transfers=r_transfers,
+        w_transfers=w_transfers,
+    )
 
     def interactions(node):
         if isinstance(node, (tuple, list)) and len(node) == 2 and _matrix_input(node[0]):
@@ -871,10 +881,10 @@ def hss_compress(op, *, splits, rank, key, oversampling=8):
     return hss(
         blocks,
         leaves_u,
-        None if shared else leaves_v,
-        generators,
-        column_transfers,
-        None if shared else row_transfers,
+        v_bases=None if shared else leaves_v,
+        b_generators=generators,
+        r_transfers=column_transfers,
+        w_transfers=None if shared else row_transfers,
     )
 
 

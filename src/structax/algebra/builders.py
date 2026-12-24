@@ -45,7 +45,8 @@ def rowwise_kron(left, right) -> TensorNetwork:
         value = array_input(value, 2)
         m, n = value.shape
         return TensorNetwork.from_array(
-            value, Signature(inputs=TensorSpace((Axis(n),)), outputs=TensorSpace((Axis(m),)))
+            value,
+            signature=Signature(inputs=TensorSpace((Axis(n),)), outputs=TensorSpace((Axis(m),))),
         )
 
     return matrix(left).rowwise_kron(matrix(right))

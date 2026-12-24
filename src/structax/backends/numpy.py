@@ -16,6 +16,7 @@ from .base import (
     any_subnormal,
     complex_parts,
     component_abs,
+    fft_normalization,
     inexact_routine,
     is_zero,
     sum_squares,
@@ -214,9 +215,11 @@ def _sylvester_triangular(left, right, rhs, *, left_triangular=False, factor_rou
     )
 
 
-def _fft(a, *, axis=0, inverse=False):
+def _fft(a, *, axis=0, inverse=False, exact=False):
+    a, norm, scale = fft_normalization(a, axis, inverse, exact)
     transform = fft.ifft if inverse else fft.fft
-    return transform(a, axis=axis, norm="ortho")
+    result = transform(a, axis=axis, norm=norm)
+    return result if scale is None else result * scale
 
 
 def _dst(a, *, axis=0):

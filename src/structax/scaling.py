@@ -28,7 +28,7 @@ from .checks import relation_tolerance
 from .families.tiled.tiled import tiled_kernel
 from .fields import STATIC_METADATA, PyTreeNode, array_leaves, map_leaves, static
 from .kernels.callbacks import TileCallback
-from .limits import Limits
+from .limits import Limits, strict_bool
 from .methods import CG, Method, resolve_derivative_method
 from .operators import Circulant, Dense, Operator, Selection, block, dense, diag, low_rank
 from .properties import assume, positive_definite
@@ -69,7 +69,7 @@ class _LogKernel(PyTreeNode):
         return tiled_kernel(
             _ScaledBlock(self.function),
             _indices(f, len(f)),
-            _indices(g, len(g)),
+            right=_indices(g, len(g)),
             tile_size=self.tile_size,
             parameters=(f, g, *self.params),
             dtype=canonical_dtype(f),
@@ -131,6 +131,7 @@ class ScalingSolution(PyTreeNode):
     derivative_method: Method | None
     limits: Limits = static()
     rules: Rules = static()
+    verify_residuals: bool = static()
 
     @property
     def u(self):
@@ -142,11 +143,21 @@ class ScalingSolution(PyTreeNode):
 
     def matvec(self, x):
         """Apply the scaled plan to a vector or a matrix of columns."""
-        return compute(apply(self.operator, x), rules=self.rules, limits=self.limits)
+        return compute(
+            apply(self.operator, x),
+            verify_residuals=self.verify_residuals,
+            rules=self.rules,
+            limits=self.limits,
+        )
 
     def rmatvec(self, y):
         """Apply the transpose of the scaled plan."""
-        return compute(apply(self.operator.T, y), rules=self.rules, limits=self.limits)
+        return compute(
+            apply(self.operator.T, y),
+            verify_residuals=self.verify_residuals,
+            rules=self.rules,
+            limits=self.limits,
+        )
 
     def _column_panels(self):
         xp = array_namespace(self.log_v)
@@ -175,7 +186,15 @@ class ScalingSolution(PyTreeNode):
         col = self.rmatvec(xp.ones_like(self.row_sums))
         system = _anchored_jacobian(self.operator, row, col)
         valid = xp.all(xp.isfinite(self.log_u))
-        result = _sensitivity(system, rhs, self.derivative_method, valid, self.limits, self.rules)
+        result = _sensitivity(
+            system,
+            rhs,
+            self.derivative_method,
+            valid,
+            self.limits,
+            self.rules,
+            self.verify_residuals,
+        )
         return result[: len(left)], xp.concat((xp.zeros_like(right[:1]), result[len(left) :]))
 
     def potential_jvp(self, d_rows, d_cols, *, kernel_tangent=None, log_kernel_tangent=None):
@@ -209,6 +228,7 @@ class ScalingSolution(PyTreeNode):
             row_change, col_change = compute(
                 (apply(dp, xp.ones_like(self.col_sums)), apply(dp.T, xp.ones_like(self.row_sums))),
                 limits=self.limits,
+                verify_residuals=self.verify_residuals,
                 rules=self.rules,
             )
             d_rows = d_rows - row_change
@@ -380,9 +400,14 @@ def _anchored_jacobian(plan, row, col):
     return assume(coefficient, positive_definite)
 
 
-def _sensitivity(system, rhs, method, valid, limits, rules):
+def _sensitivity(system, rhs, method, valid, limits, rules, verify_residuals):
     def resolved():
-        return compute(solve(system, rhs, method=method), limits=limits, rules=rules)
+        return compute(
+            solve(system, rhs, method=method),
+            limits=limits,
+            verify_residuals=verify_residuals,
+            rules=rules,
+        )
 
     def failed():
         return array_namespace(rhs).full_like(rhs, float("nan"))
@@ -390,12 +415,17 @@ def _sensitivity(system, rhs, method, valid, limits, rules):
     return backend_of(rhs).cond(valid, resolved, failed)
 
 
-def _attach_derivative(kernel, logs, f, g, rows, cols, status, method, backend, limits, rules):
+def _attach_derivative(
+    kernel, logs, f, g, rows, cols, status, method, backend, limits, rules, verify_residuals
+):
     """Differentiate the marginal equations at fixed potentials, then solve for df,dg."""
     xp = array_namespace(f)
     plan = _balanced_operator(kernel, logs, f, g)
     row, column = execute_results(
-        (apply(plan, xp.ones_like(g)), apply(plan.T, xp.ones_like(f))), limits=limits, rules=rules
+        (apply(plan, xp.ones_like(g)), apply(plan.T, xp.ones_like(f))),
+        limits=limits,
+        verify_residuals=verify_residuals,
+        rules=rules,
     )
     ar, ac = row.value, column.value
     status = xp.maximum(status, xp.maximum(row.status, column.status))
@@ -407,7 +437,13 @@ def _attach_derivative(kernel, logs, f, g, rows, cols, status, method, backend, 
     def sensitivity(inputs, direction):
         _, _, code, *arrays = inputs
         return _sensitivity(
-            restore(arrays), direction, method, code == int(Status.OK), limits, rules
+            restore(arrays),
+            direction,
+            method,
+            code == int(Status.OK),
+            limits,
+            rules,
+            verify_residuals,
         )
 
     def tangent(inputs, directions, result):
@@ -432,11 +468,12 @@ def matrix_scaling(
     parameters: tuple[Any, ...] = (),
     rtol: float | None = None,
     max_iterations: int = 1000,
-    limits: Limits | None = None,
-    rules: Rules | None = None,
     derivative_method: Method | Literal["direct"] | None = None,
     derivative_rtol: float | None = None,
     tile_size: int = 64,
+    rules: Rules | None = None,
+    limits: Limits | None = None,
+    verify_residuals: bool = True,
 ) -> Result[ScalingSolution]:
     """Balance a positive real kernel to positive row and column sums of equal mass.
 
@@ -476,6 +513,7 @@ def matrix_scaling(
         ValueError: If neither or both of `kernel` and `log_kernel` are given, or
             the shapes disagree.
     """
+    verify_residuals = strict_bool(verify_residuals)
     if (kernel is None) == (log_kernel is None):
         raise ValueError("supply exactly one of kernel and log_kernel")
     if kernel is not None and not isinstance(kernel, Operator):
@@ -534,7 +572,9 @@ def matrix_scaling(
         # Direct sensitivities can form the anchored marginal Jacobian.
         limits = Limits(max_dense_entries=(sum(shape) - 1) ** 2) if method is None else Limits()
     rules = default_rules if rules is None else rules
-    evaluate = partial(execute_results, limits=limits, rules=rules)
+    evaluate = partial(
+        execute_results, limits=limits, verify_residuals=verify_residuals, rules=rules
+    )
 
     # Do not trace the iteration history, including in eager forward AD. Restore
     # parameter dependence below through the two converged marginal equations.
@@ -582,7 +622,7 @@ def matrix_scaling(
         status = xp.where(valid & (input_status != 0), input_status, status)
     if backend.supports_implicit_ad:
         f, g, status = _attach_derivative(
-            kernel, logs, f, g, rows, cols, status, method, backend, limits, rules
+            kernel, logs, f, g, rows, cols, status, method, backend, limits, rules, verify_residuals
         )
     else:
         f = xp.where(status == int(Status.OK), f, float("nan"))
@@ -599,6 +639,7 @@ def matrix_scaling(
         method,
         limits,
         rules,
+        verify_residuals,
     )
     diagnostics = Diagnostics(
         iterations=count, residual_norm=xp.maximum(er, ec), origin="matrix_scaling"

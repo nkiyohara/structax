@@ -12,7 +12,7 @@ from ...kernels.declare import RegionArgument, kernel
 from ...kernels.library import Kernels
 from ...operators import Operator
 from ...queries import Query, apply, working_precision
-from ...rules.core import Pullback, derivative, reduction, tangent
+from ...rules.core import Pullback, pullback, reduction, tangent
 from ...rules.forwarding import as_original
 from ._common import Array, _square
 
@@ -174,7 +174,7 @@ def chebyshev_tangent(query, value, d):
     return d(lambda q: _cheb_value(q, q.operator, q.vector))
 
 
-@derivative(ChebyshevAction, proof="Structax.SpectralExtra.chebyshev")
+@pullback(ChebyshevAction, proof="Structax.SpectralExtra.chebyshev")
 def chebyshev_pullback(query, value, cotangent):
     """Transpose the variation of the fixed Chebyshev polynomial action."""
     coefficients = tuple(c.conjugate() for c in query.coefficients[query.index])

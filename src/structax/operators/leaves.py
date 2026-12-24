@@ -11,7 +11,7 @@ from typing import ClassVar
 import numpy as np
 
 from .. import kernels
-from ..backends import array_dtype, canonical_dtype, working_dtype
+from ..backends import array_dtype, canonical_dtype, fft_scale, working_dtype
 from ..fields import coordinate_field, static
 from ..kernels.array import check, guard
 from ..kernels.callbacks import ActionCallback
@@ -341,19 +341,33 @@ class Permutation(Leaf):
     def norm_bound(self):
         return kernels.constant(value=1, dtype="real")
 
-    def checked_indices(self):
-        """Safe indices guarded by VIOLATED unless each position occurs once."""
-        if _bijective_indices in self.properties:
-            return self.indices
+    @property
+    def requires_index_check(self):
+        """Only indices that a kernel constructed as a bijection need no check."""
+        return _bijective_indices not in self.properties
+
+    def index_status(self):
+        """VIOLATED unless every index is in range and each position occurs once."""
         n = self.shape[0]
-        indices = _checked_indices(self.indices, int(n))
+        indices, status = checked_index_data(self.indices, int(n))
         if not int(n):
-            return indices
+            return status
         dtype = np.int64 if n > np.iinfo(np.int32).max else np.int32
         ones = kernels.ones((n,), dtype=dtype, like=indices)
         counts = kernels.scatter_add(ones, indices, n=n)
         valid = check(kernels.all(kernels.eq(counts, 1)), otherwise=int(Status.VIOLATED))
-        return guard(indices, valid)
+        # Substituting zero for an index out of range can itself complete a bijection.
+        return kernels.maximum(status, valid)
+
+    def index_checks(self):
+        return (self.index_status(),) if self.requires_index_check else ()
+
+    def checked_indices(self):
+        """Safe indices guarded by VIOLATED unless each position occurs once."""
+        if not self.requires_index_check:
+            return self.indices
+        indices, _ = checked_index_data(self.indices, int(self.shape[0]))
+        return guard(indices, self.index_status())
 
     def matvec(self, x):
         indices = self.checked_indices()
@@ -375,6 +389,7 @@ class Selection(Leaf):
 
     _serializable: ClassVar[bool] = True
     implicit_coefficients = True
+    requires_index_check: ClassVar[bool] = True
 
     @property
     def axis_support(self):
@@ -440,6 +455,9 @@ class Selection(Leaf):
             valid = valid & kernels.all(kernels.eq(indices, expected))
         return kernels.maximum(status, check(valid, otherwise=int(Status.VIOLATED)))
 
+    def index_checks(self):
+        return (self.index_status(),)
+
     def checked_indices(self):
         """Safe indices guarded by VIOLATED when bounds or promises fail."""
         indices, _ = checked_index_data(self.indices, self.n)
@@ -483,6 +501,7 @@ class Sparse(Leaf):
     coordinates with the same number of entries; the shape is static."""
 
     _serializable: ClassVar[bool] = True
+    requires_index_check: ClassVar[bool] = True
 
     @property
     def entry_support(self):
@@ -500,6 +519,12 @@ class Sparse(Leaf):
     @property
     def dtype(self):
         return canonical_dtype(self.values)
+
+    def index_checks(self):
+        """VIOLATED if any row, or any column, is out of range."""
+        _, rows = checked_index_data(self.rows, self.size[0])
+        _, cols = checked_index_data(self.cols, self.size[1])
+        return rows, cols
 
     def checked_coordinates(self):
         """The rows and columns with out-of-range entries replaced by zero, guarded by
@@ -621,6 +646,21 @@ class Zero(Leaf):
 
 
 @dataclass(frozen=True, repr=False, eq=False)
+class CheckedZero(Zero):
+    """The zero map left by an operator whose index or status checks still apply.
+
+    `source` holds the parts with those checks and is never applied. Every rule for
+    `Zero` holds, and each answer reports the checks.
+    """
+
+    source: tuple[Operator, ...] = ()
+
+    @property
+    def erased_source(self):
+        return self.source
+
+
+@dataclass(frozen=True, repr=False, eq=False)
 class Circulant(Leaf):
     """The circulant matrix with first column `column`. The DFT transform
     diagonalizes it."""
@@ -649,14 +689,15 @@ class Circulant(Leaf):
     def spectrum(self):
         """The eigenvalues √n · F c, in the leaf's orientation."""
         transposed = self.orientation in ("transpose", "conjugate")
-        values = kernels.fft(self.column, inverse=transposed) * int(self.shape[0]) ** 0.5
+        scale = fft_scale(int(self.shape[0]), inverse=transposed)
+        values = kernels.fft(self.column, inverse=transposed, exact=True) * scale
         return kernels.conj(values) if self.orientation in ("adjoint", "conjugate") else values
 
     def matvec(self, x):
         values = self.spectrum()
         if len(x.shape) == 2:
             values = values[:, None]
-        result = kernels.fft(values * kernels.fft(x), inverse=True)
+        result = kernels.fft(values * kernels.fft(x, exact=True), inverse=True, exact=True)
         return (
             result
             if promote_dtypes(self.dtype, canonical_dtype(x)).kind == "c"
@@ -1181,8 +1222,8 @@ class SymplecticForm(Operator):
         return kernels.concatenate((-p, q)) if transpose else kernels.concatenate((p, -q))
 
 
-def zero_map(shape, dtype):
-    return Zero(shape, dtype)
+def zero_map(shape, dtype, source=()):
+    return CheckedZero(shape, dtype, source=source) if source else Zero(shape, dtype)
 
 
 def matrix_view(array):

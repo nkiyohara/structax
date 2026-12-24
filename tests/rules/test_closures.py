@@ -116,11 +116,11 @@ def test_spectral_closures(backend, family):
         a = stx.circulant(backend.array(np.array([4.0, 0.2, 0.1, 0.2])))
     elif family == "toeplitz":
         a = stx.structures.tridiagonal_toeplitz(
-            5, backend.array(np.array(3.0)), backend.array(np.array(-0.2))
+            5, diagonal=backend.array(np.array(3.0)), off_diagonal=backend.array(np.array(-0.2))
         )
     else:
         x = stx.structures.tridiagonal_toeplitz(
-            3, backend.array(np.array(3.0)), backend.array(np.array(-0.2))
+            3, diagonal=backend.array(np.array(3.0)), off_diagonal=backend.array(np.array(-0.2))
         )
         a = stx.kron_sum(x, x)
     matrix = np.asarray(stx.to_dense(a))

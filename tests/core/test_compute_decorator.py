@@ -40,7 +40,8 @@ def test_execution_and_inspection(backend, configured):
     with stx.use_backend(backend):
         K = stx.diag(diagonal, stx.positive_definite)
         queries = run.build_queries(K, **kwargs)
-        assert run.plan(K, **kwargs) is stx.plan(queries, **options)
+        assert run.plan(K, **kwargs)._assembled is stx.plan(queries, **options)._assembled
+        assert run.plan(K, **kwargs).explain() == run.explain(K, **kwargs)
         assert run.explain(K, **kwargs) == stx.explain(queries, names=[(rhs, "errors")], **options)
         assert run.cost(K, **kwargs) == stx.cost(queries, **options)
         raw = run(K, **kwargs)["terms"]
@@ -608,8 +609,14 @@ def test_compute_call_gives_every_entry_point_one_receiver(kind):
     assert bound.cost(x) == unbound.cost(model, x)
     np.testing.assert_allclose(bound.results(x).unwrap(), unbound.results(model, x).unwrap())
     assert str(bound.program(x)) == str(unbound.program(model, x))
-    fast, class_fast = bound.with_checks("fast"), unbound.with_checks("fast")
-    assert fast.checks == class_fast.checks == "fast" and bound.checks == "full"
+    fast, class_fast = (
+        bound.with_options(verify_residuals=False),
+        unbound.with_options(verify_residuals=False),
+    )
+    assert (
+        fast.verify_residuals == class_fast.verify_residuals is False
+        and bound.verify_residuals is True
+    )
     assert fast.plan(x) is class_fast.plan(model, x) is not planned
     np.testing.assert_allclose(fast(x), class_fast(model, x))
     assert inspect.signature(bound) == inspect.signature(lambda x, shift=0.0: None)
@@ -649,14 +656,14 @@ def test_bound_compute_call_copies_and_pickles_without_touching_its_receiver():
     assert not any(hasattr(bound, name) for name in ("__self__", "__func__", "__dict__"))
     assert copy.copy(bound) is bound
     assert pickle.loads(pickle.dumps(CallableScale.__call__)) is CallableScale.__call__
-    fast = bound.with_checks("fast")
+    fast = bound.with_options(verify_residuals=False)
     twins = [copy.deepcopy(bound), pickle.loads(pickle.dumps(bound))]
     twins += [copy.deepcopy(fast), pickle.loads(pickle.dumps(fast))]
     model.weight = jnp.array([4.0, 5.0])
     # Copies own a copy of the receiver; the original follows its own receiver.
     for twin in twins:
         np.testing.assert_allclose(twin(x), [2.0, -3.0])
-    assert [twin.checks for twin in twins] == ["full", "full", "fast", "fast"]
+    assert [twin.verify_residuals for twin in twins] == [True, True, False, False]
     np.testing.assert_allclose(bound(x), [4.0, -5.0])
     for call in _entry_points(model).values():
         call(x)
@@ -665,7 +672,7 @@ def test_bound_compute_call_copies_and_pickles_without_touching_its_receiver():
 
 def test_bound_compute_functions_transform_directly_under_jax_jit():
     model, x = CallableScale(jnp.array([2.0, 3.0])), jnp.array([1.0, -1.0])
-    for bound in (model.apply, model.__call__, model.apply.with_checks("fast")):
+    for bound in (model.apply, model.__call__, model.apply.with_options(verify_residuals=False)):
         np.testing.assert_allclose(jax.jit(bound)(x), model.weight * x)
         np.testing.assert_allclose(jax.grad(lambda x, f=bound: f(x).sum())(x), model.weight)
 
@@ -709,11 +716,11 @@ def test_compute_method_of_a_slotted_dataclass_pickles_and_switches_checks():
     model, x = SlottedScale(jnp.array([2.0, 3.0])), jnp.array([1.0, -1.0])
     assert pickle.loads(pickle.dumps(SlottedScale.f)) is SlottedScale.f
     np.testing.assert_allclose(SlottedScale.f(model, x), model.weight * x)
-    fast = model.f.with_checks("fast")
-    assert fast.checks == "fast"
+    fast = model.f.with_options(verify_residuals=False)
+    assert fast.verify_residuals is False
     for bound in (model.f, fast):
         restored = pickle.loads(pickle.dumps(bound))
-        assert restored.checks == bound.checks
+        assert restored.verify_residuals == bound.verify_residuals
         np.testing.assert_allclose(restored(x), model.weight * x)
         np.testing.assert_allclose(bound(x), model.weight * x)
 

@@ -48,7 +48,7 @@ def sparse_variational_gp():
 def poisson():
     n = 100
     h = 1 / (n + 1)
-    t = stx.structures.tridiagonal_toeplitz(n, 2 / h**2, -1 / h**2)
+    t = stx.structures.tridiagonal_toeplitz(n, diagonal=2 / h**2, off_diagonal=-1 / h**2)
     return stx.solve(stx.kron_sum(t, t), np.ones(n * n)), {
         "limits": stx.Limits(max_dense_entries=0)
     }

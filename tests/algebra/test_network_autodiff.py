@@ -143,8 +143,8 @@ def test_weight_shared_between_factor_and_wire():
 def test_aliases_with_different_axis_names_and_cuts():
     x = np.array([2.0, 3.0])
     a, b = TensorSpace((Axis(2, "a"),)), TensorSpace((Axis(2, "b"),))
-    g = TensorNetwork.from_array(x, Signature(outputs=a)).tensor_product(
-        TensorNetwork.from_array(x, Signature(inputs=b))
+    g = TensorNetwork.from_array(x, signature=Signature(outputs=a)).tensor_product(
+        TensorNetwork.from_array(x, signature=Signature(inputs=b))
     )
     seed = np.array([[1.0, 3.0], [4.0, 2.0]])
     dx = np.array([2.0, -1.0])
@@ -174,7 +174,11 @@ def test_structured_seed_cancellation_and_fixed_seed_hvp():
     q = np.array([[1, 0], [0, 1j], [0, 0]], np.complex64)
     x = np.array([2j, 3], np.complex64)
     sig = Signature(inputs=TensorSpace((Axis(2),)), outputs=TensorSpace((Axis(3),)))
-    Q = TensorNetwork.from_array(q, sig, properties=(stx.properties.isometric,))
+    Q = TensorNetwork.from_array(
+        q,
+        stx.properties.isometric,
+        signature=sig,
+    )
     X = TensorNetwork.from_array(x)
     g, seed = Q @ X, Q @ X
     ix = next(i for i, f in enumerate(g.nodes) if f.value is x)
@@ -202,7 +206,9 @@ def test_eclass_sharing_of_primal_subcontraction():
     # straight to the hole for K. Kronecker extraction in the primal
     # must therefore find the entire pullback as one of its children.
     sig = Signature(inputs=TensorSpace((Axis(2),)), outputs=TensorSpace((Axis(2),)))
-    a, b, k = [TensorNetwork.from_array(np.arange(4.0).reshape(2, 2) + i, sig) for i in range(3)]
+    a, b, k = [
+        TensorNetwork.from_array(np.arange(4.0).reshape(2, 2) + i, signature=sig) for i in range(3)
+    ]
     g = (a @ b).tensor_product(k.H)
     eye = TensorNetwork.from_wire(Axis(2))
     swap = eye.tensor_product(eye)._recut((0, 1), (3, 2))

@@ -360,7 +360,7 @@ def test_compiled_plans_match_eager_and_jax(kind):
                 array(np.full(n, 4.0)),
                 array(np.full((n, 1), 0.2)),
                 array(np.full((n, 1), 0.3)),
-                array(np.full((n - 1, 1), 0.8)),
+                transitions=array(np.full((n - 1, 1), 0.8)),
             )
             return op @ array(np.linspace(0.1, 1.0, n))
         else:

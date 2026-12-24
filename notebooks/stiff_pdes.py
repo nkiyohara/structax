@@ -88,7 +88,9 @@ def advection_diffusion(nu, bx, by, xp=jnp):
 
 
 A = advection_diffusion(nu, bx, by)
-D = stx.kron_sum(*2 * [stx.structures.tridiagonal_toeplitz(n, -2 * nu / h**2, nu / h**2)])
+D = stx.kron_sum(
+    *2 * [stx.structures.tridiagonal_toeplitz(n, diagonal=-2 * nu / h**2, off_diagonal=nu / h**2)]
+)
 
 
 def dense_upwind(nu, b):
@@ -223,7 +225,10 @@ print("e^{tA} u0 matches SciPy expm to 1e-12:", bool(error < 1e-12))
 steps = list(range(2, 17, 2))
 start = np.asarray(u0)
 with stx.use_backend("numpy"):
-    D_np = stx.kron_sum(*2 * [stx.structures.tridiagonal_toeplitz(n, -2 * nu / h**2, nu / h**2)])
+    D_np = stx.kron_sum(
+        *2
+        * [stx.structures.tridiagonal_toeplitz(n, diagonal=-2 * nu / h**2, off_diagonal=nu / h**2)]
+    )
     A_np = advection_diffusion(nu, bx, by, np)
     runs = {
         "Lanczos, t D": (D_np, D_dense, np.asarray(t), stx.methods.LanczosFunction),

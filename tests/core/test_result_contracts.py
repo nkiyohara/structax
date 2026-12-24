@@ -7,7 +7,6 @@ import pytest
 
 import structax as stx
 from structax.fields import PyTreeNode, static
-from structax.result import validate_nan_outputs
 
 
 def result(value, status=stx.Status.OK):
@@ -66,18 +65,19 @@ def test_failed_parent_of_exact_leaf_raises(dtype):
 
 
 @pytest.mark.parametrize("dtype", [np.int32, np.bool_])
-def test_explicit_nan_requires_inexact_results_even_when_ok(dtype):
+def test_explicit_nan_accepts_exact_results_when_ok(dtype):
     tree = {"answers": [result(np.ones(2)), result(np.array(1, dtype=dtype))]}
-    with pytest.raises(
-        ValueError, match=r"output\['answers'\]\[1\].*stx\.results.*errors=\"raise\""
-    ):
-        validate_nan_outputs(tree)
-    assert stx.values(tree, errors=None)["answers"][1] == 1
+    assert stx.values(tree, errors="nan")["answers"][1] == 1
+    with pytest.raises(ValueError, match="errors"):
+        stx.values(tree, errors=None)
+    tree["answers"][1] = result(np.array(1, dtype=dtype), stx.Status.VIOLATED)
+    with pytest.raises(stx.NumericalError, match="answers"):
+        stx.values(tree, errors="nan")
 
 
 def test_explicit_nan_allows_inexact_results_and_ignores_static_metadata():
     tree = result(Record(result(np.ones(2)), metadata=np.array(1)))
-    validate_nan_outputs(tree)
+    assert stx.values(tree, errors="nan").metadata == 1
     np.testing.assert_array_equal(stx.values(tree, errors="nan").data, np.ones(2))
 
 
@@ -86,9 +86,16 @@ def test_explicit_nan_validator_finds_exact_query_roots_in_mixed_trees(kind):
     a = stx.diag(np.array([1.0, -2.0]), stx.hermitian)
     query = stx.linalg.inertia(a) if kind == "inertia" else stx.einsum("i->i", np.arange(3))
     answers = stx.results({"trace": stx.trace(a), "exact": query})
-    with pytest.raises(ValueError, match=r"output\['exact'\].*cannot represent"):
-        validate_nan_outputs(answers)
-    np.testing.assert_array_equal(stx.values(answers, errors=None)["exact"], answers["exact"].value)
+    np.testing.assert_array_equal(
+        stx.compute({"trace": stx.trace(a), "exact": query}, errors="nan")["exact"],
+        answers["exact"].value,
+    )
+    np.testing.assert_array_equal(
+        stx.values(answers, errors="nan")["exact"], answers["exact"].value
+    )
+    failed = result(answers["exact"].value, stx.Status.VIOLATED)
+    with pytest.raises(stx.NumericalError, match="exact"):
+        stx.values({**answers, "exact": failed}, errors="nan")
 
 
 def test_batch_status_masks_whole_matrix_when_column_count_equals_batch_size():
@@ -174,7 +181,7 @@ def test_mapped_column_status_preserves_both_roles(name):
     )
 
 
-def test_reject_integer_output_before_executing_a_sibling_callback():
+def test_successful_integer_output_executes_sibling_callback():
     calls = []
 
     def action(x):
@@ -197,9 +204,11 @@ def test_reject_integer_output_before_executing_a_sibling_callback():
             lambda: planned(queries, errors="nan"),
             lambda: mixed(b),
         ):
-            with pytest.raises(ValueError, match="counts.*cannot represent"):
-                call()
-            assert not calls
+            actual = call()
+            np.testing.assert_array_equal(actual["counts"], [2, 0, 0])
+            np.testing.assert_array_equal(actual["action"], 2 * b)
+            assert len(calls) == 1
+            calls.clear()
         np.testing.assert_array_equal(mixed.results(b)["action"].unwrap(), 2 * b)
         assert len(calls) == 1
 

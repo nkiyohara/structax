@@ -362,8 +362,8 @@ def test_kronecker_determinants_share_saved_checks(tmp_path):
         stx.serialization.save_plan(plan, path)
         loaded = stx.serialization.load_plan(path)
         for fmt, prefix in (("mermaid", "flowchart"), ("dot", "digraph")):
-            folded = loaded.diagram(format=fmt, checks="summary").source
-            shown = loaded.diagram(format=fmt, checks="full").source
+            folded = loaded.diagram(format=fmt, show_checks=False).source
+            shown = loaded.diagram(format=fmt, show_checks=True).source
             assert prefix in folded and prefix in shown
             assert "! positive_definite" in folded and "verify" in shown
         for values in (d, 2 * d):
@@ -379,7 +379,7 @@ def test_batched_block_inverse_diagonal():
     lower = np.array([[[0.5j]]])
 
     def inverse_diagonal(d, off):
-        k = stx.structures.block_tridiagonal(d, off, None, stx.positive_definite)
+        k = stx.structures.block_tridiagonal(d, off, stx.positive_definite, upper=None)
         return stx.diagonal(stx.inv(k))
 
     with stx.use_backend("numpy"):
@@ -395,7 +395,9 @@ def test_toeplitz_spectrum_and_semiseparable_solve():
         c = np.array([3, 0.25, 0.25], np.float64)
         u = np.full((3, 1), 0.5)
         t = stx.toeplitz(c, stx.positive_definite)
-        s = stx.state_space.semiseparable(np.full(3, c[0]), u, u, None, stx.positive_definite)
+        s = stx.state_space.semiseparable(
+            np.full(3, c[0]), u, u, stx.positive_definite, transitions=None
+        )
         rhs = np.array([1.0, -2.0, 4.0])
         spectrum, solution = stx.results(
             (stx.eigvals(t), stx.inv(s) @ rhs), limits=stx.Limits(max_dense_entries=9)
@@ -685,7 +687,7 @@ def _unified_operator(family, scale):
         return stx.toeplitz(d, stx.hermitian), d[np.abs(i[:, None] - i)]
     if family == "block_tridiagonal":
         op = stx.structures.block_tridiagonal(
-            np.stack((a + a.T, b + b.T)), b[None], None, stx.hermitian
+            np.stack((a + a.T, b + b.T)), b[None], stx.hermitian, upper=None
         )
         return op, np.block([[a + a.T, b.T], [b, b + b.T]])
     if family == "semiseparable":

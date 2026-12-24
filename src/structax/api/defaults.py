@@ -32,8 +32,8 @@ from ..families.graph import family_providers, integration, manifest
 from ..generic import catalog
 from ..integrations import selected_diagonal
 from ..preconditioning import policy
+from ..rules import Provider, Rules
 from ..rules.codecs import Codecs
-from ..rules.library import Library, Provider
 
 
 def _provider(name, rules, kernels, codecs):
@@ -73,7 +73,7 @@ providers = family_providers(
     wavelet,
 )
 
-default_library = Library.compose(
+default_rules = Rules.compose(
     generic_provider,
     *providers.values(),
     integration(selected_diagonal),
@@ -85,8 +85,6 @@ default_library = Library.compose(
         Codecs(),
     ),
 )
-default_rules = default_library.rules
-default_codecs = default_library.codecs
 
 
 def family_library(*names, integrations=()):
@@ -94,7 +92,7 @@ def family_library(*names, integrations=()):
     from ..families.graph import closure
 
     requires = {n: spec["requires"] for n, spec in manifest()["families"].items()}
-    return Library.compose(
+    return Rules.compose(
         generic_provider,
         *(providers[n] for n in closure(requires, *names)),
         *(integration(m) for m in integrations),

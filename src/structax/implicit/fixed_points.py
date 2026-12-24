@@ -10,7 +10,7 @@ from array_api_compat import array_namespace, device
 from ..api.domain_functions import implicit_function
 from ..backends import implicit_kernel
 from ..kernels.callbacks import OperatorFactory, TreeCallback
-from ..limits import Limits
+from ..limits import Limits, strict_bool
 from ..methods import Method, resolve_derivative_method
 from ..operators import Operator
 from ..result import Result, Status
@@ -98,11 +98,12 @@ def fixed_point(
     max_iterations: int = 50,
     derivative_method: Method | Literal["direct"] | None = None,
     derivative_rtol: float | None = None,
-    limits: Limits | None = None,
-    rules: Rules | None = None,
     holomorphic: bool = True,
     ndims: int = 0,
     in_axes: int | None | tuple[int | None, ...] = None,
+    rules: Rules | None = None,
+    limits: Limits | None = None,
+    verify_residuals: bool = True,
 ) -> Result[Any]:
     """Solve ``x = function(x, *args)`` with Anderson acceleration.
 
@@ -132,6 +133,7 @@ def fixed_point(
     Anderson, *Iterative Procedures for Nonlinear Integral Equations*, JACM 1965,
     DOI: 10.1145/321296.321305.
     """
+    verify_residuals = strict_bool(verify_residuals)
     require_explicit_parameters(function)
     kernel = implicit_kernel(x0, args)
     if kernel is not None:
@@ -167,6 +169,7 @@ def fixed_point(
         derivative_method=derivative_method,
         derivative_rtol=derivative_rtol,
         limits=limits,
+        verify_residuals=verify_residuals,
         rules=rules,
         atol=atol,
         max_iterations=max_iterations,
