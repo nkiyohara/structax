@@ -1528,6 +1528,10 @@ def public_signatures(module):
                 if (not key.startswith("_") or key == "__call__")
                 and callable(value)
                 and not inspect.isclass(value)
+                and any(
+                    key in vars(base) and base.__module__.startswith("structax.")
+                    for base in obj.__mro__
+                )
             )
         for path, target in targets:
             if not callable(target):
@@ -1566,7 +1570,11 @@ def signature_violations(sig, inherited=False, target=None):
         if (
             inspect.isclass(target)
             and param.name in getattr(target, "__dataclass_fields__", {})
-            and (param.kind != param.KEYWORD_ONLY or param.name == "working_dtype")
+            and (
+                param.kind != param.KEYWORD_ONLY
+                or target is stx.Limits
+                and param.name == "working_dtype"
+            )
         ):
             continue
         if param.name in {"checks", "library", "codecs", "working_dtype", "theorem"}:
@@ -1615,3 +1623,18 @@ def test_signature_rejects_inconsistent_policy(key):
 def test_signature_rejects_positional_default():
     sig = inspect.signature(lambda x=None, *properties: None)
     assert list(signature_violations(sig)) == ["default before *properties"]
+
+
+def test_retired_extension_spellings():
+    for name in ("Library", "select", "derivative"):
+        assert not hasattr(stx.rules, name)
+    for name in ("default_library", "default_codecs"):
+        assert not hasattr(stx.api, name)
+    pullbacks = stx.api.default_rules.of_kind("pullback")
+    assert pullbacks
+    for rule in pullbacks:
+        assert rule.kind == "pullback"
+        assert rule in stx.api.default_rules.of_kind(rule.kind)
+        assert hasattr(rule, "proof")
+        assert not hasattr(rule, "theorem")
+        assert not hasattr(rule, "category")

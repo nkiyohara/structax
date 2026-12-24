@@ -327,6 +327,8 @@ def test_domain_signatures_and_error_policy():
             with pytest.raises(stx.NumericalError):
                 model.log_prob(bad)
             assert np.isnan(model.log_prob(bad, errors="nan"))
+            with pytest.warns(RuntimeWarning):
+                assert np.isnan(factory(errors="warn").log_prob(bad))
             with pytest.raises(stx.NumericalError):
                 factory().log_prob(bad, errors="raise")
         with pytest.raises(ValueError, match="errors"):

@@ -1053,7 +1053,7 @@ def _choose(
 ):
     mask = objective.mask
     if tune and mask is not None:
-        raise ValueError("tune=True measures forward execution only and cannot rank joint plans")
+        raise ValueError("tune measures forward execution only and cannot rank joint plans")
 
     def resolve_names(graph):
         if builder_arguments is not None:

@@ -62,12 +62,12 @@ class StudentT(PyTreeNode):
     loc: Any
     operator: Operator
     parameterization: Literal["scale", "inverse_scale"] = static(kw_only=True, default="scale")
-    limits: Limits | None = static(kw_only=True, default=None)
-    rules: Rules | None = static(kw_only=True, default=None, repr=False)
-    errors: Literal["nan", "raise", "warn"] = static(default="nan", kw_only=True)
-    verify_residuals: bool = static(kw_only=True, default=True)
     method: Method | Mapping[type[Query], Method] | None = None
     event_axis: int = static(kw_only=True, default=0)
+    rules: Rules | None = static(kw_only=True, default=None, repr=False)
+    limits: Limits | None = static(kw_only=True, default=None)
+    verify_residuals: bool = static(kw_only=True, default=True)
+    errors: Literal["nan", "raise", "warn"] = static(default="nan", kw_only=True)
 
     def __post_init__(self):
         validate_errors(self.errors)

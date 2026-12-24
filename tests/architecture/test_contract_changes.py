@@ -127,6 +127,18 @@ def test_candidate_cannot_replace_the_comparison(tmp_path):
     assert "BLOCK tests/test sample.py::test_action" in result.stdout
     assert "disjunction" in result.stdout
     assert "REVIEW scripts/check_test_contracts.py" in result.stdout
+    ranged = subprocess.run(
+        [sys.executable, "-I", CHECKER, "HEAD^..HEAD"],
+        cwd=tmp_path,
+        capture_output=True,
+        text=True,
+    )
+    assert ranged.returncode == 1 and ranged.stdout == result.stdout
+    for invalid in (["HEAD^...HEAD"], ["HEAD^..HEAD", "HEAD"], ["..HEAD"], ["HEAD.."]):
+        rejected = subprocess.run(
+            [sys.executable, "-I", CHECKER, *invalid], cwd=tmp_path, capture_output=True
+        )
+        assert rejected.returncode == 2 and b"expected BASE..HEAD" in rejected.stderr
 
 
 def test_module_bound_and_range_changes_are_visible_in_the_consuming_test():
@@ -471,3 +483,19 @@ def test_literal_rewrite_does_not_hide_a_changed_comparison(migration):
 def test_existing_qualified_access_survives_namespace_promotion(migration):
     before = "import structax as stx\n" + body_source("assert stx.methods.CG()")
     assert "BLOCK" not in migration(before, before + "\n# unrelated edit")
+
+
+@pytest.mark.parametrize("factory", ["Library.compose", "Rules.compose", "unknown.compose"])
+def test_default_provider_factory_binding(factory):
+    catalog = runpy.run_path(str(CHECKER))["Catalog"]
+
+    def source(ref, path):
+        if path == "src/structax/api/defaults.py":
+            return f"default_rules = {factory}(provider)"
+        return ""
+
+    from unittest.mock import patch
+
+    with patch.dict(catalog.exports.__wrapped__.__globals__, source=source):
+        exports = catalog("head").exports("structax.api.defaults")
+    assert ("default_rules" in exports) == (factory != "unknown.compose")

@@ -68,6 +68,7 @@ def clear_plan_caches():
     """Discard cached plans."""
     _compile_plan.cache_clear()
     _requested_plan.cache_clear()
+    Plan._named.cache_clear()
 
 
 @lru_cache(maxsize=128)

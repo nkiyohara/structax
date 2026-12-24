@@ -123,6 +123,7 @@ class LinearGaussianStateSpace(PyTreeNode):
         verify_residuals: bool = True,
         errors: Literal["nan", "raise", "warn"] = "nan",
     ):
+        verify_residuals = strict_bool(verify_residuals)
         validate_errors(errors)
         limits = Limits() if limits is None else limits
         rules = default_rules if rules is None else rules

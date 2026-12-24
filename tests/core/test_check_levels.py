@@ -310,3 +310,35 @@ def test_tuning_and_persistent_cache_are_exclusive(tmp_path):
         stx.plan(q, tune=stx.api.Tuning(), cache=tmp_path)
     with pytest.raises(TypeError, match="Tuning"):
         stx.plan(q, tune=True)
+
+
+@pytest.mark.parametrize(
+    "builder",
+    [
+        stx.structures.reflective_tridiagonal,
+        stx.structures.tridiagonal_toeplitz,
+        stx.structures.block_tridiagonal,
+        stx.structures.bordered_block_banded,
+        stx.structures.semiseparable,
+        stx.structures.tiled_kernel,
+        stx.structures.hss,
+        stx.tensor_ops.TensorNetwork.from_array,
+    ],
+)
+def test_positional_promises_and_keyword_data(builder):
+    import inspect
+
+    parameters = inspect.signature(builder).parameters
+    required = [p.name for p in parameters.values() if p.kind == p.POSITIONAL_OR_KEYWORD]
+    args = [None] * len(required)
+    bound = inspect.signature(builder).bind(*args, stx.hermitian)
+    assert bound.arguments["properties"] == (stx.hermitian,)
+    for p in parameters.values():
+        if p.name == "properties":
+            continue
+        data = dict.fromkeys(required)
+        data[p.name] = stx.hermitian
+        with pytest.raises(TypeError, match="Property"):
+            builder(**data)
+    with pytest.raises(TypeError, match="Property"):
+        builder(*args, np.ones(2))

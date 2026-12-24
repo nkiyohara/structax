@@ -12,7 +12,7 @@ its annotation says which kinds of operator the rule applies to.
 - `factorization`: an equal operator of a named form, computed from the values.
 - `reduction`: the answer to a query, from smaller queries.
 - `fact`: a property that follows from the properties of the parts.
-- `derivative`: the cotangent of a query, for reverse mode.
+- `pullback`: the cotangent of a query, for reverse mode.
 - `tangent`: the tangent of a query, for forward mode.
 
 Rules match by looking at the operator: its kind, its parts, its shape. Operators are in
@@ -33,7 +33,7 @@ from functools import cache, cached_property
 from graphlib import TopologicalSorter
 from inspect import signature
 from types import MappingProxyType
-from typing import Any, Literal, get_origin, get_type_hints
+from typing import Any, Literal, get_args, get_origin, get_type_hints
 
 from ..errors import RuleDefinitionError, RuleError, Unsupported
 from ..ir.layout import Operand
@@ -179,7 +179,7 @@ class Rule:
     comes from. `explain` shows all three.
     `when` lists the properties the rule assumes of its operator, or one tuple per
     operator for a joint rule. `differentiates_forms` is true only for a derivative or tangent
-    that must differentiate the forms it asks for, as `derivative` explains.
+    that must differentiate the forms it asks for, as `pullback` explains.
     `fallback_for` names a factorization this one only stands in for: it is not tried
     where that rule, in the same rules and limits, can give its form, unless a flop or
     memory limit is set, when both are tried and the limit decides.
@@ -187,7 +187,7 @@ class Rule:
     it reduces, such as normal equations or a Cholesky factor of AᴴA. The default
     planner still ranks it by cost. `Limits(stability="unsquared")` refuses it.
     `derivative_kind` says what a derivative, tangent or variation computes, as
-    `derivative` explains.
+    `pullback` explains.
     """
 
     kind: RuleKind
@@ -232,6 +232,8 @@ class Rule:
         return f"{self.body.__module__}.{self.kind}.{self.name}"
 
     def __post_init__(self):
+        if self.kind not in get_args(RuleKind):
+            raise RuleDefinitionError(f"Unknown rule kind {self.kind!r}")
         if type(self.differentiates_forms) is not bool:
             raise RuleDefinitionError("differentiates_forms must be a boolean")
         if type(self.squares_condition) is not bool:
@@ -688,7 +690,7 @@ def variation(
     Its transpose is evaluated in the real Hilbert pairing. The direction has
     the original layout, including repeated slots. Discrete fields are fixed.
     Scope a rule to its producers when the result depends on a chosen gauge.
-    `method` and `derivative_kind` are as for `derivative`.
+    `method` and `derivative_kind` are as for `pullback`.
     """
     if tangent_space != "real":
         raise RuleDefinitionError("variation requires a real tangent space")
@@ -717,7 +719,7 @@ def tangent(
     method: type[Method] | None = None,
     derivative_kind: DerivativeKind = "exact",
 ) -> Callable[[Callable], Rule]:
-    """The tangent of a `query`, for forward mode: the reverse of `derivative`.
+    """The tangent of a `query`, for forward mode: the reverse of `pullback`.
 
     The body takes the query, its value and `d`, and returns the tangent of the value.
     `d(f)` is the derivative of `f` at the current inputs along their tangents, where
@@ -728,7 +730,7 @@ def tangent(
     factors held, or by the query's method. A tangent body that names a `held` parameter
     receives the same immutable named mapping as a derivative body. With `via`,
     `delegate(value, d)` runs the indicated child query's tangent with its retained values.
-    `method` and `derivative_kind` are as for `derivative`.
+    `method` and `derivative_kind` are as for `pullback`.
     """
     return _declare(
         "tangent",
@@ -800,7 +802,7 @@ class Rules:
     device: str | None = None
     tf32: bool = False
     providers: tuple[Provider, ...] = ()
-    codecs: Any = None
+    codecs: Codecs = Codecs()
 
     @classmethod
     def compose(cls, *groups: "Provider | Rules") -> "Rules":
@@ -834,7 +836,7 @@ class Rules:
         codecs = Codecs.compose(*(p.codecs for p in providers))
         declarations = tuple(rule for p in providers for rule in p.rules)
         if len({rule.id for rule in declarations}) != len(declarations):
-            raise ValueError("Duplicate rule ID in library")
+            raise ValueError("Duplicate rule ID in rules")
         return cls(declarations, kernels, providers=providers, codecs=codecs).finalize()
 
     @property

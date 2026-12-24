@@ -182,7 +182,7 @@ def test_nan_policy_checks_exact_status_on_graph_replay(dtype):
 
 def test_nan_policy_checks_inertia_on_each_call(backend):
     def query(d):
-        return stx.linalg.inertia(stx.dense(backend.array(np.diag(d)), stx.hermitian))
+        return stx.linalg.inertia(stx.diag(backend.array(np.asarray(d)), stx.hermitian))
 
     good = query([2.0, -1.0])
     bad = query([2.0, np.nan])
@@ -190,5 +190,5 @@ def test_nan_policy_checks_inertia_on_each_call(backend):
     options = {"backend": "eager", "fullgraph": True} if backend.name == "torch" else {}
     for run in (stx.compute, plan, plan.compile(**options)):
         np.testing.assert_array_equal(run(good, errors="nan"), [1, 1, 0])
-        with pytest.raises(stx.NumericalError, match="UNRESOLVED"):
+        with pytest.raises(stx.NumericalError, match="VIOLATED"):
             run(bad, errors="nan")

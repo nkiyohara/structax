@@ -564,10 +564,10 @@ class Catalog:
                     # These factories declare a named value at this module's binding.
                     exports[target.id] = (module, target.id)
                 elif module == "structax.api.defaults":
-                    if (
-                        isinstance(stmt.value, ast.Call)
-                        and ast.unparse(stmt.value.func) == "Library.compose"
-                    ):
+                    if isinstance(stmt.value, ast.Call) and ast.unparse(stmt.value.func) in {
+                        "Library.compose",
+                        "Rules.compose",
+                    }:
                         exports[target.id] = (module, target.id)
                     elif ast.unparse(stmt.value) in {
                         "default_library.rules",
@@ -776,10 +776,17 @@ class References(ast.NodeVisitor):
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("base")
-    parser.add_argument("head", nargs="?", default="HEAD")
+    parser.add_argument("head", nargs="?")
     parser.add_argument("--summary", type=Path)
     parser.add_argument("--earlier", help="Report the migration before the enforcement baseline")
     args = parser.parse_args()
+    if ".." in args.base:
+        base, _, head = args.base.partition("..")
+        if args.head is not None or not base or not head or head.startswith(".") or ".." in head:
+            parser.error("expected BASE..HEAD or separate BASE and HEAD revisions")
+        args.base, args.head = base, head
+    elif args.head is None:
+        args.head = "HEAD"
     findings = list(inspect_trees(args.base, args.head))
     if args.summary:
         report = summary("Enforced test comparison", findings)

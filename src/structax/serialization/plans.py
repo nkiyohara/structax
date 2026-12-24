@@ -126,8 +126,7 @@ def _dynamic_rules_fingerprint(rules):
         signatures.append(
             (rules.kernels.fingerprint, _json((target, rules.device, rules.tf32, rules.contracts)))
         )
-        if rules.codecs:
-            signatures.append(("codecs", _json(rules.codecs.contract)))
+        signatures.append(("codecs", _json(rules.codecs.contract)))
     return _fingerprint(tuple(rules), tuple(signatures))
 
 
@@ -177,9 +176,8 @@ def _plan_symbols(rules, codecs):
 class _PlanCodec:
     """Data-only object table preserving the identity of SSA values and shared goals."""
 
-    def __init__(self, rules, binding=None, *, codecs=None):
-        if codecs is None:
-            codecs = rules.codecs or _plan_rules(None).codecs
+    def __init__(self, rules, binding=None):
+        codecs = rules.codecs
         self.binding = binding
         self.symbols = _plan_symbols(rules, codecs)
         self.symbols.update(codecs.records)
@@ -355,9 +353,9 @@ def save_plan(plan, path):
 
     if not isinstance(plan, Plan):
         raise TypeError("save_plan expects a Plan")
-    codecs = plan.rules.codecs or _plan_rules(None).codecs
+    codecs = plan.rules.codecs
     plan.rules.kernels.require_portable()
-    codec = _PlanCodec(plan.rules, codecs=codecs)
+    codec = _PlanCodec(plan.rules)
     root = codec.encode((plan._layout, plan._assembled, plan.limits, plan.tuning, plan.joint_cost))
     payload = {"root": root, "objects": codec.objects, "objective": selection(plan.objective)}
     document = {
@@ -408,7 +406,7 @@ def load_plan(path, *, rules: Rules | None = None):
     from ..planner.structure import InputLayout
 
     rules = _plan_rules(rules)
-    codecs = rules.codecs or _plan_rules(None).codecs
+    codecs = rules.codecs
     try:
         with open(path, encoding="ascii") as stream:
             document = json.load(stream)
@@ -427,7 +425,7 @@ def load_plan(path, *, rules: Rules | None = None):
         if document["checksum"] != sha256(_json(payload).encode("ascii")).hexdigest():
             raise ValueError("Plan checksum mismatch")
 
-        codec = _PlanCodec(rules, rules.bind(by_name(document["backend"])), codecs=codecs)
+        codec = _PlanCodec(rules, rules.bind(by_name(document["backend"])))
         codec.objects = payload["objects"]
         root = codec.decode(payload["root"])
         if not isinstance(root, tuple) or len(root) != 5:
@@ -480,7 +478,7 @@ def plan_cache_key(structure, limits, verify_residuals, rules, *, mask=None):
     )
     # A callable record can carry configuration. Inspect only the records
     # explicitly selected by this binding, leaving opaque callbacks alone.
-    codecs = rules.codecs or _plan_rules(None).codecs
+    codecs = rules.codecs
     records = dict(codecs.records)
     records.update((kind.__name__, kind) for kind in codecs.plan_types)
     key = _json(_encode(core, records=records)) + _rules_fingerprint(rules)

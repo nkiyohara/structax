@@ -220,7 +220,7 @@ def _atomic_write(path, write):
 
 def save_operator(operator: Operator, path, *, rules: Rules | None = None) -> None:
     """Save an operator to a NumPy archive with a versioned JSON manifest."""
-    codecs = default_rules.codecs if rules is None else rules.codecs or default_rules.codecs
+    codecs = default_rules.codecs if rules is None else rules.codecs
     if not isinstance(operator, Operator):
         raise TypeError("save_operator expects a Structax operator")
     arrays = {}
@@ -250,7 +250,7 @@ def load_operator(path, *, backend: str = "jax", rules: Rules | None = None) -> 
     Enable JAX x64 before loading 64-bit arrays into JAX. Build and run queries
     with restored NumPy operators inside `structax.backends.use_backend("numpy")`.
     """
-    codecs = default_rules.codecs if rules is None else rules.codecs or default_rules.codecs
+    codecs = default_rules.codecs if rules is None else rules.codecs
     convert = by_name(backend).asarray
     with open(path, "rb") as stream, use_backend(backend):
         archive = np.load(stream, allow_pickle=False)
