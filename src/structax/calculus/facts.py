@@ -64,7 +64,7 @@ def orthonormal_is_isometric(a: Orthonormal) -> tuple[Operator, ...]:
 
 @fact(
     unitary,
-    where=lambda a: a.shape[0] == a.shape[1] and not a.checks_indices,
+    where=lambda a: a.shape[0] == a.shape[1] and not a.requires_index_check,
     proof="Structax.Algebra.unitary_of_orthonormal_square",
 )
 def unitary_leaf(a: Orthonormal | Permutation) -> tuple[Operator, ...]:
@@ -74,7 +74,7 @@ def unitary_leaf(a: Orthonormal | Permutation) -> tuple[Operator, ...]:
 
 @fact(
     unitary,
-    where=lambda a: a.checks_indices,
+    where=lambda a: a.requires_index_check,
     proof="Structax.Algebra.unitary_of_orthonormal_square",
 )
 def checked_permutation_is_unitary(a: Permutation) -> tuple[Operator, ...]:

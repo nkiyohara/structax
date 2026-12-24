@@ -89,7 +89,7 @@ class Operator(PyTreeNode, Traversal, OperatorValue):
 
     # Whether stored indices carry conditions that only an execution can check.
     # An answer reports them even after algebra has removed this operator.
-    checks_indices: ClassVar[bool] = False
+    requires_index_check: ClassVar[bool] = False
 
     def index_checks(self) -> tuple:
         """The statuses that this operator's own indices require of every answer."""

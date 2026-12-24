@@ -41,8 +41,8 @@ from .expressions import (
     SingularValueFunction,
     Sum,
     _factors,
-    checks_indices,
     operators_in,
+    requires_index_check,
 )
 from .helpers import (
     Array,
@@ -875,7 +875,7 @@ def inv(a: Operator) -> Operator:
 def _checked_zero(source, dtype):
     """The zero map of this shape, retaining a source whose indices still need a check."""
     zero = Zero(source.shape, dtype)
-    if not checks_indices(source):
+    if not requires_index_check(source):
         return zero
     kept = Sum((0,), (source,))
     return kept if _same_dtype(kept.dtype, dtype) else Sum((0, 1), (source, zero))

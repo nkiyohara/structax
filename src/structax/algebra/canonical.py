@@ -7,7 +7,7 @@ from .. import kernels
 from ..backends import canonical_dtype
 from ..fields import array_leaves
 from ..kernels.declare import SymbolicValue, active_builder
-from ..operators import Identity, Operator, Zero, checks_indices, operators_in, same
+from ..operators import Identity, Operator, Zero, operators_in, requires_index_check, same
 from ..operators.helpers import promote_dtypes
 from ..properties import isometric, unitary
 from .nodes import TensorNode, Wire, _Coefficient, _operator_symbol
@@ -243,7 +243,7 @@ def _index_checked(nodes):
     kept = []
     for f in nodes:
         for a in (f.value, *getattr(f, "_checked", ())):
-            if checks_indices(a) and not any(same(a, other) for other in kept):
+            if requires_index_check(a) and not any(same(a, other) for other in kept):
                 kept.append(a)
     return tuple(kept)
 

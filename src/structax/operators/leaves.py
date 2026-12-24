@@ -342,7 +342,7 @@ class Permutation(Leaf):
         return kernels.constant(value=1, dtype="real")
 
     @property
-    def checks_indices(self):
+    def requires_index_check(self):
         """Only indices that a kernel constructed as a bijection need no check."""
         return _bijective_indices not in self.properties
 
@@ -360,11 +360,11 @@ class Permutation(Leaf):
         return kernels.maximum(status, valid)
 
     def index_checks(self):
-        return (self.index_status(),) if self.checks_indices else ()
+        return (self.index_status(),) if self.requires_index_check else ()
 
     def checked_indices(self):
         """Safe indices guarded by VIOLATED unless each position occurs once."""
-        if not self.checks_indices:
+        if not self.requires_index_check:
             return self.indices
         indices, _ = checked_index_data(self.indices, int(self.shape[0]))
         return guard(indices, self.index_status())
@@ -389,7 +389,7 @@ class Selection(Leaf):
 
     _serializable: ClassVar[bool] = True
     implicit_coefficients = True
-    checks_indices: ClassVar[bool] = True
+    requires_index_check: ClassVar[bool] = True
 
     @property
     def axis_support(self):
@@ -501,7 +501,7 @@ class Sparse(Leaf):
     coordinates with the same number of entries; the shape is static."""
 
     _serializable: ClassVar[bool] = True
-    checks_indices: ClassVar[bool] = True
+    requires_index_check: ClassVar[bool] = True
 
     @property
     def entry_support(self):

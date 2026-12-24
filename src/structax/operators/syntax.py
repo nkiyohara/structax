@@ -60,7 +60,7 @@ def _scale(self, scalar: Array) -> "Operator":
 
 def canonical_sum(weights, terms, *, shape, dtype):
     """Construct a sum in first-seen order without reading array values."""
-    from .expressions import Sum, checks_indices, operators_in
+    from .expressions import Sum, operators_in, requires_index_check
     from .leaves import Zero
 
     # A zero coefficient still has to preserve domain, index and status checks.
@@ -69,7 +69,7 @@ def canonical_sum(weights, terms, *, shape, dtype):
         terms,
         same,
         lambda term: (
-            checks_indices(term)
+            requires_index_check(term)
             or any(op.requires_domain_check or op.stored_statuses for op in operators_in(term))
         ),
     )
