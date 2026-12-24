@@ -875,6 +875,11 @@ def inv(a: Operator) -> Operator:
     return assume(result, *kept) if kept else result
 
 
+def _checked_zero(source, dtype):
+    """The zero map of this shape, with any checks of the operator it replaces."""
+    return source._syntax.canonical_sum((0,), (source,), shape=source.shape, dtype=dtype)
+
+
 def pinv(a: Operator, *, rtol: float | None = None, rank: int | None = None) -> Operator:
     """The Moore–Penrose pseudoinverse as a map.
 
@@ -907,7 +912,7 @@ def pinv(a: Operator, *, rtol: float | None = None, rank: int | None = None) -> 
             if rtol < 1 - gap:
                 return a.H
             if rtol > 1 + gap:
-                return Zero(a.shape[::-1], dtype)
+                return _checked_zero(a.H, dtype)
         if rtol is None and isinstance(a, Pseudoinverse) and a.rtol is None and a.rank is None:
             return a.operand
     if (
@@ -951,9 +956,9 @@ def null_space(a: Operator, *, rtol: float | None = None, rank: int | None = Non
         n = a.shape[1]
         dtype = _inexact_kind(a.dtype)
         if (rank is None or rank == 0) and (isinstance(a, Zero) or not min(map(int, a.shape))):
-            return identity(n, dtype=dtype)
+            return identity(n, dtype=dtype) + _checked_zero(a.H @ a, dtype)
         if a.index_storage is not None and a.basis_storage is not None and rank in (None, n):
-            return Zero((n, n), dtype)
+            return _checked_zero(a.H @ a, dtype)
     return NullSpace(a, rtol=rtol, rank=rank)
 
 

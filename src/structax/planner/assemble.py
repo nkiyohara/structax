@@ -13,7 +13,7 @@ from ..ir import Builder, Instruction, Output, Program, Region, Value, guard, re
 from ..ir.program import column_loops
 from ..ir.runtime import validate_execution
 from ..ir.trace import current
-from ..operators import Operator, coefficient, operators_in
+from ..operators import Operator, coefficient, index_statuses, operators_in
 from ..queries import (
     Apply,
     LeastSquares,
@@ -393,6 +393,18 @@ class Fragments:
                     for code in op.stored_statuses
                 )
             )
+            # A simplification can remove an operator without reading its indices.
+            # Its check still decides the answer, unless the answer has no entries.
+            # An action that read the indices already carries the same check.
+            values = components(result.value)
+            if not all(0 in v.shape for v in values):
+                carried = set.intersection(*(set(v.guards) for v in values))
+                statuses += tuple(
+                    code
+                    for term in scalar_terms(query)
+                    for code in index_statuses((term.operator, getattr(term, "vector", None)))
+                    if code not in carried
+                )
             if statuses:
                 parts = tuple(guard(v, *statuses) for v in components(result.value))
                 value = parts if isinstance(result.value, tuple) else parts[0]

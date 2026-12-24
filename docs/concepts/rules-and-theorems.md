@@ -1,8 +1,8 @@
 # Rules and theorems
 
-Structax has 1071 default rules. The 7 automatic
+Structax has 1072 default rules. The 7 automatic
 preconditioner proposals are numerical heuristics. The remaining rules cite
-Lean 4 theorems. Of these, 1056 cite one of the
+Lean 4 theorems. Of these, 1057 cite one of the
 843 theorems in the Structax library under `lean/`, and 8 cite
 Mathlib directly. These are reference counts. A lemma may assume the
 property the implementation needs. The library has no `sorry` and
@@ -18,7 +18,7 @@ This page is generated from `structax.api.default_rules` and the Lean library.
 | `rewrite` | 31 | Offers an equal expression to choose from |
 | `factorization` | 128 | Computes an equal operator of a named form |
 | `reduction` | 500 | Answers a query from smaller queries |
-| `fact` | 145 | Infers a property |
+| `fact` | 146 | Infers a property |
 | `derivative` | 123 | Gives the cotangent of a query |
 | `tangent` | 120 | Gives the tangent of a query |
 
@@ -139,6 +139,7 @@ This page is generated from `structax.api.default_rules` and the Lean library.
 
 | Rule | Kind | Statement | Lean theorem |
 |---|---|---|---|
+| `checked_permutation_is_unitary` | fact | A permutation is unitary on every answer whose index check succeeds. | `Structax.Algebra.unitary_of_orthonormal_square` |
 | `circulant_normal` | fact | A circulant is normal: the DFT transform diagonalizes it. | `Structax.Structured.circulant_normal` |
 | `diagonal_normal` | fact | A diagonal matrix is normal. | `Structax.Spectral.diagonal_normal` |
 | `diagonal_tensor_node` | fact | A stored diagonal generator equals its transpose. | `Structax.Algebra.diagonal_symmetric` |
@@ -230,7 +231,7 @@ This page is generated from `structax.api.default_rules` and the Lean library.
 | `tensor_transposed_node_symmetric` | fact | Transpose and adjoint inherit symmetric. | `Structax.TensorCut.symmetric` |
 | `tensor_transposed_node_symplectic` | fact | Transpose and adjoint inherit symplectic. | `Structax.TensorCut.symplectic` |
 | `tensor_transposed_node_unitary` | fact | Transpose and adjoint inherit unitary. | `Structax.TensorCut.unitary` |
-| `unitary_leaf` | fact | A square matrix with orthonormal columns, and every permutation, is unitary. | `Structax.Algebra.unitary_of_orthonormal_square` |
+| `unitary_leaf` | fact | A square matrix with orthonormal columns, and every certified permutation, is unitary. | `Structax.Algebra.unitary_of_orthonormal_square` |
 | `unitary_mapped_direct_sum` | fact | A stack of blocks is unitary when its blocks are. | `Structax.Structured.stack_property` |
 | `unitary_product` | fact | A product of unitary matrices is unitary. | `Structax.Algebra.unitary_mul` |
 | `unitary_through_products` | fact | A ⊗ B and A ⊕ B are unitary when A and B are. | `Structax.Algebra.unitary_through_products` |

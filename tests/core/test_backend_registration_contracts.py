@@ -470,7 +470,7 @@ def _bound_cases(large, small):
             tiled._SelectedKernel(grid, select),
         ),
     )
-    yield 0, (op.Zero((1, 1)),)
+    yield 0, (op.Zero((1, 1)), op.CheckedZero((1, 1), source=(op.Zero((1, 1)),)))
     yield (
         large,
         (

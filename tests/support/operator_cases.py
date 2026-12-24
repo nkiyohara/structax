@@ -9,7 +9,7 @@ from structax.families.block_banded import BlockBidiagonal
 from structax.families.displacement import GKOFactor
 from structax.families.hierarchical import HSSULV, HODLRFactor, HODLRWoodbury
 from structax.families.sparse.direct import SparseTriangular
-from structax.operators import Operator, Zero
+from structax.operators import CheckedZero, Operator, Zero
 
 
 @dataclass(frozen=True, repr=False, eq=False)
@@ -79,6 +79,7 @@ def operator_cases():
         d,
         stx.identity(3),
         Zero((3, 3)),
+        CheckedZero((3, 3), source=(stx.permutation(np.array([2, 0, 1])),)),
         stx.triangular(matrix),
         stx.orthonormal(matrix),
         stx.permutation(np.arange(3)),
