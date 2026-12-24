@@ -148,12 +148,15 @@ class Solvers(Recurrence):
     def stationary(self, image, rhs, adjoint, bound, rtol, atol, primal):
         """Whether ‖r‖ ≤ atol + `primal` or ‖Aᴴ r‖ ≤ atol + rtol ‖A‖ ‖r‖ for r = b − A x.
 
-        `bound` holds the factors of a lower bound on ‖A‖. The adjoint acts on a
-        scaled r, because the physical Aᴴ r can underflow while its tolerance does not.
+        `bound` holds the factors of a lower bound on ‖A‖. The adjoint acts on two scaled
+        parts of r, because the physical Aᴴ r can underflow while its tolerance does not.
         """
         accuracy = self.accuracy
-        norm, (power, scaled), unresolved = accuracy.residual(image, rhs)
-        normal, status = adjoint(scaled)
+        residual = accuracy.residual(image, rhs, (bound,))
+        norm = residual.norm
+        (upper, status), (lower, last) = (adjoint(vector) for _, vector in residual.parts)
+        status = self.xp.maximum(status, last)
+        (power, normal), unresolved = accuracy.combine(residual, (upper, lower))
         normal_power, normal_length = accuracy.scaled_length(normal)
         compatible = accuracy.at_most(norm, (atol,), *primal)
         terms = (atol,), (rtol, *bound, norm)

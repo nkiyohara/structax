@@ -274,6 +274,42 @@ def test_jax_maps_an_output_independent_of_the_mapped_input(chunk):
     np.testing.assert_allclose(mapped(total), mapped(reference), atol=1e-12)
 
 
+@pytest.mark.parametrize("chunk", [None, 2])
+@pytest.mark.parametrize("transform", ["value", "jvp", "vjp"])
+def test_jax_leaves_an_output_independent_of_the_mapped_input_unmapped(chunk, transform):
+    """`out_axes=None` asks for one copy, whose derivative counts each lane once."""
+    import jax.numpy as jnp
+
+    matrices = jnp.stack((2 * jnp.eye(3), jnp.diag(jnp.arange(3.0, 6.0))))
+    b = jnp.arange(15.0).reshape(5, 3)
+    scale = jnp.array([[1.0, 2.0, 0.0], [0.0, 1.0, 3.0], [1.0, 0.0, 1.0]])
+
+    def pair(matrix, rhs):
+        return solve(matrix, rhs), stx.apply(stx.dense(scale), rhs)
+
+    def actual(matrix, rhs):
+        return stx.compute(stx.batch(pair, matrix, rhs, ndims=(0, 1), chunk_size=chunk))
+
+    def reference(matrix, rhs):
+        return jnp.linalg.solve(matrix, rhs.T).T, rhs @ scale.T
+
+    def result(f):
+        def mapped(matrices, rhs):
+            return jax.vmap(f, in_axes=(0, None), out_axes=(0, None))(matrices, rhs)
+
+        directions = matrices / 3, b + 1
+        if transform == "value":
+            return mapped(matrices, b)
+        if transform == "jvp":
+            return jax.jvp(mapped, (matrices, b), directions)
+        value, pullback = jax.vjp(mapped, matrices, b)
+        return value, pullback(jax.tree.map(jnp.cos, value))
+
+    found, expected = result(actual), result(reference)
+    assert jax.tree.map(jnp.shape, found) == jax.tree.map(jnp.shape, expected)
+    jax.tree.map(lambda x, y: np.testing.assert_allclose(x, y, atol=1e-11), found, expected)
+
+
 @pytest.mark.torch
 @pytest.mark.parametrize("chunk", [None, 2])
 @pytest.mark.parametrize("transform", ["grad", "jvp"])

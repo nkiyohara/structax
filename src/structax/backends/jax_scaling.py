@@ -76,7 +76,7 @@ def ldexp(x, exponent):
 
 
 accuracy = Accuracy(
-    NativeOperations(jnp, frexp=frexp, ldexp=ldexp),
+    NativeOperations(jnp, frexp=frexp, ldexp=ldexp, complex=jax.lax.complex),
     lambda x: physical_dtype(getattr(x, "dtype", x)),
     lambda: jnp.result_type(float),
 )

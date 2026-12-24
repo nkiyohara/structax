@@ -117,7 +117,7 @@ class NativeOperations:
     add, sub, mul, div = map(
         staticmethod, (operator.add, operator.sub, operator.mul, operator.truediv)
     )
-    eq, le = map(staticmethod, (operator.eq, operator.le))
+    eq, ne, le = map(staticmethod, (operator.eq, operator.ne, operator.le))
 
     def __init__(self, xp, **routines):
         self.xp = xp

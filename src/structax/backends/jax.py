@@ -34,7 +34,7 @@ from .base import (
     is_zero,
     sum_squares,
 )
-from .jax_linear import linear, tie
+from .jax_linear import linear
 from .jax_loops import checkpointed_repeat, conjugate_gradient, map_slices
 from .jax_parallel import banded_substitution
 from .jax_scaling import accuracy, frexp, ldexp, physical_dtype
@@ -845,7 +845,7 @@ class JAX(Backend):
         )[0]
 
     def implicit(self, value, *, vjp, jvp=None, second=None, linearize_pullback=False):
-        wrapped = jax.custom_jvp(tie(value))
+        wrapped = jax.custom_jvp(value)
 
         @wrapped.defjvp
         def derivative(args, directions):

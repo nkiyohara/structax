@@ -363,7 +363,7 @@ def test_stationarity_against_exact_products(backend, dtype):
         x = backend.array(np.array([x], dtype))
         image = a @ x
         residual = checks.residual(image, b)
-        normal = a.T @ residual[1][1]
+        normal = checks.combine(residual, [a.T @ vector for _, vector in residual.parts])
         holds = checks.least_squares_converged(image, normal, x, b, 0.0, low / 8, residual=residual)
         assert bool(to_host_array(holds)) is expected
 
@@ -464,3 +464,115 @@ def test_least_squares_converges_at_every_matrix_scale(backend, scale, iterative
     assert status == Status.OK
     exact = np.linalg.lstsq(matrix.astype(float), b.astype(float), rcond=None)[0]
     np.testing.assert_allclose(value, exact, rtol=1e-3)
+
+
+@pytest.mark.parametrize("verify", [True, False])
+@pytest.mark.parametrize(
+    ("matrix", "b", "options", "expected"),
+    [
+        # The product of the tiny row with the large entry of A is 2, or 32 atol.
+        (
+            [[0.0], [2.0**127]],
+            [2.0**56, 2.0**-126],
+            dict(rtol=0.0, atol=2.0**-4, preconditioner=None),
+            Status.NOT_CONVERGED,
+        ),
+        # Zero is the exact minimizer. No small row of b meets a nonzero entry of A.
+        ([[0.0], [0.0], [1.0]], [1.0, 2.0**-40, 0.0], {}, Status.OK),
+        ([[0.0], [0.0], [0.0], [1.0]], [1.0, 2.0**-40, 2.0**-80, 0.0], {}, Status.OK),
+        # The products with a large and a small row cancel exactly.
+        ([[1.0], [2.0**80]], [1.0, -(2.0**-80)], {}, Status.OK),
+    ],
+)
+def test_the_adjoint_decides_which_small_rows_matter(backend, matrix, b, options, expected, verify):
+    method = stx.methods.LSMR(max_iterations=1, **options)
+    value, status = _answer(
+        backend,
+        lambda a, b: stx.lstsq(stx.dense(a), b, method=method),
+        matrix,
+        b,
+        np.float32,
+        verify_residuals=verify,
+    )
+    assert status == expected
+    np.testing.assert_array_equal(value, [0.0 if expected == Status.OK else np.nan])
+
+
+@pytest.mark.parametrize("verify", [True, False])
+@pytest.mark.parametrize("dtype", [np.complex64, np.complex128])
+@pytest.mark.parametrize("position", ["top", "middle"])
+@pytest.mark.parametrize("swap", [False, True])
+def test_each_part_of_a_complex_entry_has_its_own_offset(backend, dtype, position, swap, verify):
+    """A large real part would flush a normal imaginary part to zero on XLA, or the reverse."""
+    info = np.finfo(dtype)
+    tiny = 2.0**info.minexp
+    parts = 2.0 ** (info.maxexp - 1 if position == "top" else info.maxexp // 3), 1.5 * tiny
+    entry = complex(*(parts[::-1] if swap else parts))
+    method = stx.methods.CG(rtol=0.0, atol=tiny, max_iterations=1, preconditioner=None)
+    value, status = _answer(
+        backend,
+        lambda d, b: stx.solve(stx.diag(d, stx.positive_definite), b, method=method),
+        np.array([1.0, 2.0], dtype),
+        np.array([entry, 0], dtype),
+        dtype,
+        verify_residuals=verify,
+    )
+    small = value[0].real if swap else value[0].imag
+    assert status == Status.NOT_CONVERGED or small == 1.5 * tiny
+
+
+@pytest.mark.parametrize("dtype", [np.float32, np.complex64])
+def test_no_stationary_point_is_certified_against_exact_products(backend, dtype):
+    """Random entries across the whole range. Only a bound that holds may be accepted."""
+    rng = np.random.default_rng(205)
+    info = np.finfo(dtype)
+
+    def entries(shape):
+        # XLA reads a subnormal input as zero.
+        low = rng.integers(info.minexp + 1, info.maxexp - 1)
+        high = rng.integers(low, info.maxexp - 1, endpoint=True)
+        x = np.ldexp(
+            rng.choice([-0.75, -0.5, 0.5, 0.625], shape), rng.integers(low, high + 1, shape)
+        )
+        return np.where(rng.random(shape) < 0.3, 0, x)
+
+    def draw(shape):
+        x = entries(shape)
+        return (x + 1j * entries(shape) if info.dtype != dtype else x).astype(dtype)
+
+    def exact(x):
+        return Fraction(float(x.real)), Fraction(float(x.imag))
+
+    accepted = rejected = 0
+    for trial in range(180):
+        a, b = draw((3, 1)), draw(3)
+        if trial % 3 == 0:
+            a[rng.random(3) < 0.6] = 0
+        if trial % 3 == 1:
+            # Pair small rows of b with large entries of A. Only then do they decide.
+            powers = np.frexp(np.maximum(abs(b.real), abs(b.imag)))[1]
+            target = np.clip(rng.integers(-60, 60) - powers, info.minexp + 1, info.maxexp - 2)
+            a = (np.ldexp(rng.choice([0, 0.5, 0.75], 3), target)[:, None]).astype(dtype)
+        square = [Fraction(0), Fraction(0)]
+        for (p, q), (r, s) in zip(map(exact, a[:, 0]), map(exact, b), strict=True):
+            square[0] += p * r + q * s
+            square[1] += p * s - q * r
+        square = square[0] ** 2 + square[1] ** 2
+        size = (square.numerator.bit_length() - square.denominator.bit_length()) // 2
+        atol = 2.0 ** np.clip(size + rng.choice([-3, 3]), info.minexp - info.nmant, info.maxexp - 2)
+        with np.errstate(all="ignore"):
+            matrix, rhs = backend.array(a), backend.array(b)
+            residual = checks.residual(rhs * 0, rhs)
+            adjoint = backend.array(a.conj().T)
+            normal = checks.combine(residual, [adjoint @ v for _, v in residual.parts])
+            holds = checks.least_squares_converged(
+                rhs * 0, normal, matrix[0] * 0, rhs, 0.0, float(atol), residual=residual
+            )
+        # The other way to be accepted is a small residual.
+        compatible = sum(Fraction(float(v)) ** 2 for v in (*b.real, *b.imag)) <= Fraction(atol) ** 2
+        if to_host_array(holds):
+            accepted += 1
+            assert compatible or square <= Fraction(atol) ** 2 * Fraction(1001, 1000)
+        else:
+            rejected += 1
+    assert accepted > 20 and rejected > 20

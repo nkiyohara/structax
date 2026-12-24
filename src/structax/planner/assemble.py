@@ -624,13 +624,23 @@ class Fragments:
             maximum = kernels.max(magnitudes) if int(magnitudes.shape[0]) else 0
             error = checks.projected_error(projected, solution, b, maximum)
         elif least_squares:
-            # The physical Aᴴ r can underflow and pass as stationary. Apply Aᴴ to a scaled r.
-            residual = checks.residual(ax, b)
-            power, scaled = residual[1]
-            normal_residual = action(a.H, scaled, adjoint=True)
-            error = checks.least_squares_error(
-                ax, normal_residual, solution, b, coefficient_norm(), power=power
-            )
+            witness = None
+            if query.method is not None:
+                goal, args = self.graph.roots[index]
+                direction = self.norm_directions.get((self.choice[goal], args))
+                witness = (direction, action(a, direction)) if direction is not None else None
+            # The physical Aᴴ r can underflow and pass as stationary. Apply Aᴴ to scaled parts.
+            norm = coefficient_norm()
+            bounds = [(checks.quotient(ax, solution),)]
+            if query.method is None and norm is not None:
+                bounds.append((norm,))
+            if witness is not None:
+                bounds.append((checks.quotient(witness[1], witness[0]),))
+            residual = checks.residual(ax, b, bounds)
+            images = tuple(action(a.H, vector, adjoint=True) for _, vector in residual.parts)
+            normal = checks.combine(residual, images)
+            power, normal_residual = normal[0]
+            error = checks.least_squares_error(ax, normal_residual, solution, b, norm, power=power)
         else:
             error, residual_norm, rhs_norm = checks.backward_error_metrics(
                 ax, solution, b, coefficient_norm()
@@ -652,12 +662,9 @@ class Fragments:
             method = query.method
             rtol = methods.iteration_tolerance(method, output_dtype)
             if least_squares:
-                goal, args = self.graph.roots[index]
-                direction = self.norm_directions.get((self.choice[goal], args))
-                witness = (direction, action(a, direction)) if direction is not None else None
                 holds = checks.least_squares_converged(
                     ax,
-                    normal_residual,
+                    normal,
                     result.value,
                     b,
                     rtol,

@@ -6,7 +6,7 @@ compared, so a large entry cannot make a small residual or tolerance vanish.
 """
 
 from math import frexp, sqrt
-from typing import Any, Literal
+from typing import Any, Literal, NamedTuple
 
 import numpy as np
 
@@ -65,6 +65,15 @@ def residual_format(a_dtype, b_dtype, default_dtype=None):
         for source in (a_dtype, b_dtype)
     )
     return np.dtype(dtype).name, *casts, int(info.maxexp), int(info.nmant)
+
+
+class Residual(NamedTuple):
+    """The norm of a residual, its two scaled parts, and what products with them can lose."""
+
+    norm: Any
+    parts: tuple
+    losses: tuple
+    rows: int
 
 
 class Accuracy:
@@ -297,27 +306,85 @@ class Accuracy:
     def _scalar_like(self, value, array):
         return self.k.ones((), dtype=self.dtype(array), like=array) * value
 
-    def residual(self, a_x, b):
-        """Three pairs (power, value) for the residual b − A x of each column.
+    def residual(self, a_x, b, bounds=()):
+        """The residual b − A x of each column, prepared for the adjoint of A.
 
-        They are its norm, the residual itself for the adjoint of A, and what that
-        product leaves unresolved. The vector puts its smallest nonzero row near one, so
-        products with small entries of A stay normal, and large entries keep the most room.
-        Rows can span more than the quarter of the exponent range allowed for this. Some
-        products can then vanish, no ‖Aᴴ r‖ far below ‖r‖ can be certified, and the third
-        norm is positive.
+        One scale cannot hold every residual: a product of Aᴴ with a small row can vanish
+        beside a large row, and yet decide whether Aᴴ r is small. The rows are therefore split
+        where they fall below about the square root of the range under the largest one, and
+        each part has its own power. `parts` are two pairs (power, vector). Apply Aᴴ to both
+        vectors and pass the images to `combine`.
+
+        A part lifts its smallest row above one by the length of a significand if it can.
+        Products with the smallest normal entries of A then stay normal, and so do their
+        differences. `bounds` estimate ‖A‖, each as a tuple of factors as in `at_most`. They
+        keep products with a large A finite.
         """
-        maxexp = self._residual_format(a_x, b)[3]
+        maxexp, nmant = self._residual_format(a_x, b)[3:]
         _, _, (power, exponents, offset, difference) = self._difference(a_x, b)
         length = self._length(self.k.ldexp(difference, offset + -power))
-        present = self.k.where(self.k.eq(self._magnitude(difference), 0), power, exponents)
-        room = self._maximum(power + -present) + 1
-        resolved = self.k.le(room, maxexp // 4)
-        room = self.k.where(resolved, room, maxexp // 4)
-        vector = self.k.ldexp(difference, offset + (room + -power))
-        margin = int(b.shape[0]).bit_length() - maxexp // 2
-        unresolved = self.k.where(resolved, self._scalar_like(0, length), 1)
-        return (power, length), (power + -room, vector), (power + margin, unresolved)
+        half = maxexp // 2 - 1
+        digits = nmant + 1
+        limit = self._room(bounds, half + digits, maxexp, length)
+        split = power - half
+        parts, losses = [], []
+        for rows in (self.k.le(split + 1, exponents), self.k.le(exponents, split)):
+            rows = self.k.logical_and(rows, self.k.ne(difference, 0))
+            top = self._maximum(self.k.where(rows, exponents, split))
+            room = self._maximum(top + -self.k.where(rows, exponents, top)) + (1 + digits)
+            shift = -self.k.maximum(-room, -limit)
+            vector = self.k.ldexp(self.k.where(rows, difference, 0), offset + (shift + -top))
+            parts.append((top + -shift, self._joined(vector, a_x, b)))
+            # Each product below the smallest normal number can be lost. So can a row that
+            # falls below it already here, times any entry of A.
+            lowest = 2 - maxexp
+            entry = self.k.where(
+                self.k.le(room, shift + (digits + maxexp - 2)), lowest, lowest + maxexp
+            )
+            losses.append((top + -shift + entry, self.k.le(room, shift)))
+        rows = int(difference.shape[0]).bit_length() + 2
+        return Residual((power, length), tuple(parts), tuple(losses), rows)
+
+    def _room(self, bounds, default, maxexp, length):
+        """How far above one a vector may reach before Aᴴ is applied to it."""
+        largest = None
+        for factors in bounds:
+            power, fraction = self._product(factors, self.dtype(length))
+            known = self.k.logical_and(self.k.isfinite(fraction), self.k.ne(fraction, 0))
+            _, exponent = self.k.frexp(self.k.where(known, fraction, 1))
+            exponent = self.k.where(known, exponent + power, -4 * maxexp)
+            largest = exponent if largest is None else self.k.maximum(largest, exponent)
+        if largest is None:
+            return min(default, maxexp - 2)
+        room = self.k.where(
+            self.k.le(largest, -4 * maxexp), default, self.k.maximum(3 * maxexp // 4 + -largest, 0)
+        )
+        return -self.k.maximum(-room, 2 - maxexp)
+
+    def combine(self, residual, images):
+        """Aᴴ r as a pair (power, vector), and a bound on what the two products lost.
+
+        `images` are Aᴴ applied to the vectors of `residual`. The bound is a norm, zero if
+        every product with a normal entry of A is represented.
+        """
+        maxexp = self._residual_format(*images)[3]
+        scaled = []
+        for (power, _), image in zip(residual.parts, images, strict=True):
+            largest = self._column_max(image)
+            exponent, unit = self._unit(image, largest)
+            # A zero has no exponent and must not set the common one.
+            zero = self.k.eq(largest, 0)
+            scaled.append((self.k.where(zero, -8 * maxexp, power + exponent), unit))
+        (first, _), (second, _) = scaled
+        common = self.k.maximum(first, second)
+        upper, lower = (self.k.ldexp(unit, power + -common) for power, unit in scaled)
+        lost = self.k.maximum(
+            *(self.k.where(exact, -8 * maxexp, power) for power, exact in residual.losses)
+        )
+        exact = self.k.logical_and(*(exact for _, exact in residual.losses))
+        unresolved = self.k.where(exact, self._scalar_like(0, residual.norm[1]), 1)
+        columns = int(images[0].shape[0]).bit_length()
+        return (common, self.k.add(upper, lower)), (lost + (residual.rows + columns), unresolved)
 
     def _lengths(self, a_x, b):
         """The norms of b − A x and b, and the exponent of the larger of A x and b."""
@@ -338,13 +405,15 @@ class Accuracy:
         has its own offset, so no row loses digits to another. A small entry is lifted,
         which is exact and keeps the difference of neighbors normal on a processor that
         flushes subnormal numbers. A large one is halved, also exactly, so that opposite
-        extremes stay finite.
+        extremes stay finite. The imaginary parts of a complex column are further rows.
         """
         name, cast_a, cast_b, maxexp, nmant = self._residual_format(a_x, b)
         if cast_a:
             a_x = self.k.astype(a_x, dtype=np.dtype(name))
         if cast_b:
             b = self.k.astype(b, dtype=np.dtype(name))
+        if "c" in (self.dtype(a_x).kind, self.dtype(b).kind):
+            a_x, b = self._components(a_x), self._components(b)
         magnitude = self._magnitude(b)
         b_max = self._maximum(magnitude)
         magnitude = self.k.maximum(magnitude, self._magnitude(a_x))
@@ -360,6 +429,18 @@ class Accuracy:
         _, exponents = self.k.frexp(magnitude)
         exponents = exponents + offset
         return exponent, b_max, (self._maximum(exponents), exponents, offset, difference)
+
+    def _components(self, x):
+        """The real parts of a column above its imaginary parts."""
+        parts = (self.k.real(x), self.k.imag(x)) if self.dtype(x).kind == "c" else (x, x * 0)
+        return self.k.concatenate(list(parts), axis=0)
+
+    def _joined(self, vector, a_x, b):
+        """Undo `_components`."""
+        if "c" not in (self.dtype(a_x).kind, self.dtype(b).kind):
+            return vector
+        n = int(b.shape[0])
+        return self.k.complex(vector[:n], vector[n:])
 
     def _magnitude(self, x):
         return self.k.component_abs(x) if self.dtype(x).kind == "c" else self.k.abs(x)

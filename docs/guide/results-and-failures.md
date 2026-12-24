@@ -382,6 +382,11 @@ GMRES and LSMR divide each right-hand side by its largest entry. A row more than
 range of the dtype below it is lost there, and further iterations cannot recover it. Use
 a wider dtype or scale the equations.
 
+Least squares applies $A^H$ to the large and the small rows of the residual separately,
+each at its own scale. If a product could still leave the range of the dtype, the solve is
+`NOT_CONVERGED` unless its tolerances cover the possible loss. This can reject an exact
+minimizer when $A$ has entries near the limits of the dtype.
+
 In a training loop, the status lets the caller skip a step instead of applying NaN
 or a partially converged update to the weights.
 

@@ -292,7 +292,7 @@ _krylov = Krylov(
     lambda test, yes, no: yes() if test else no(),
     asarray=np.asarray,
     accuracy=Accuracy(
-        NativeOperations(xp, frexp=np.frexp, ldexp=_ldexp),
+        NativeOperations(xp, frexp=np.frexp, ldexp=_ldexp, complex=_complex),
         lambda x: np.dtype(getattr(x, "dtype", x)),
         lambda: _REAL,
     ),

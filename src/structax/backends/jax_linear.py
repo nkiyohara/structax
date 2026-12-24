@@ -56,20 +56,23 @@ def _batch(arguments, axes, *, residual_count, tangent, transpose, results):
     size = next(x.shape[d] for x, d in zip(arguments, axes, strict=True) if d is not None)
     residual_axes, tangent_axes = tuple(axes[:residual_count]), tuple(axes[residual_count:])
     mapped_tangent = jax.vmap(tangent, in_axes=(residual_axes, tangent_axes), axis_size=size)
+    mapped = _mapped_outputs(
+        tangent, (residual_axes, tangent_axes), size, arguments, residual_count, len(results)
+    )
 
     def batched_tangent(residuals, tangents):
         # A fresh function: jax.vmap copies the attributes of the map it wraps,
         # and the curvature of one lane is no curvature of the mapped map.
-        return mapped_tangent(residuals, tangents)
+        return _shared(mapped_tangent(residuals, tangents), mapped)
 
     batched_tangent.refusal = getattr(tangent, "refusal", None)
     batched_tangent.estimated = getattr(tangent, "estimated", False)
     # An outer derivative of the mapped map differentiates each lane.
-    batched_tangent.lanes = (tangent, results, residual_axes, tangent_axes, size)
+    batched_tangent.lanes = (tangent, results, mapped, residual_axes, tangent_axes, size)
     mapped_transpose = jax.vmap(transpose, in_axes=(residual_axes, 0), axis_size=size)
 
     def batched_transpose(residuals, cotangents):
-        bars = mapped_transpose(residuals, cotangents)
+        bars = mapped_transpose(residuals, _one_lane(cotangents, mapped, size))
         # A broadcast tangent has one cotangent, summed across all its uses.
         restored = []
         for bar, axis in zip(bars, tangent_axes, strict=True):
@@ -91,9 +94,64 @@ def _batch(arguments, axes, *, residual_count, tangent, transpose, results):
         arguments[residual_count:],
         tangent=batched_tangent,
         transpose=batched_transpose,
-        results=tuple(ShapedArray((size, *a.shape), a.dtype, a.weak_type) for a in results),
+        results=tuple(
+            ShapedArray((size, *a.shape), a.dtype, a.weak_type) if m else a
+            for a, m in zip(results, mapped, strict=True)
+        ),
     )
-    return outputs, (0,) * len(results)
+    return outputs, tuple(0 if m else None for m in mapped)
+
+
+_probe = Primitive("structax_probe")
+_probe.multiple_results = True
+_probe.def_abstract_eval(lambda *arguments, record: arguments)
+
+
+def _probe_batch(arguments, axes, *, record):
+    record(tuple(d is not None for d in axes))
+    return list(arguments), axes
+
+
+batching.primitive_batchers[_probe] = _probe_batch
+
+
+def _mapped_outputs(tangent, in_axes, size, arguments, residual_count, count):
+    """Which outputs of a tangent map depend on a mapped input.
+
+    The value of any other output has no batch axis, so its tangent must have none. A scan in
+    JAX 0.10 and 0.12 otherwise gives that output an extra axis.
+    """
+    seen = []
+
+    def record(axes):
+        # JAX needs hashable parameters, which a list is not.
+        seen.append(axes)
+
+    def probed(residuals, tangents):
+        return tuple(_probe.bind(*tangent(residuals, tangents), record=record))
+
+    if not count:
+        return ()
+    shapes = tuple(ShapedArray(jnp.shape(x), jnp.result_type(x)) for x in arguments)
+    jax.eval_shape(
+        jax.vmap(probed, in_axes=in_axes, axis_size=size),
+        shapes[:residual_count],
+        shapes[residual_count:],
+    )
+    return seen[0] if seen else (False,) * count
+
+
+def _shared(outputs, mapped):
+    """One lane stands for all of them where they are equal."""
+    return tuple(x if m else x[0] for x, m in zip(outputs, mapped, strict=True))
+
+
+def _one_lane(cotangents, mapped, size):
+    """Give the cotangent of a shared output to one lane, so the sum over lanes counts it once."""
+    return tuple(
+        c if m or c is None else jnp.zeros((size, *c.shape), c.dtype).at[0].set(c)
+        for c, m in zip(cotangents, mapped, strict=True)
+    )
 
 
 def _linear_jvp(primals, directions, *, residual_count, tangent, transpose, results):
@@ -191,7 +249,7 @@ def _entries(pairing, aval):
     return entries.reshape(aval.shape).astype(aval.dtype)
 
 
-def _mapped_jvp(primals, changes, residual_count, tangent, results, *mapping):
+def _mapped_jvp(primals, changes, residual_count, tangent, results, mapped, *mapping):
     """Differentiate each lane of a mapped tangent map, so each keeps its curvature."""
     residual_axes, tangent_axes, size = mapping
     axes = (*residual_axes, *tangent_axes)
@@ -204,61 +262,12 @@ def _mapped_jvp(primals, changes, residual_count, tangent, results, *mapping):
 
     in_axes = (axes, tuple(axes[i] for i in present))
     active = tuple(changes[i] for i in present)
-    return jax.vmap(lane, in_axes=in_axes, out_axes=0, axis_size=size)(primals, active)
+    values, change = jax.vmap(lane, in_axes=in_axes, out_axes=0, axis_size=size)(primals, active)
+    return _shared(values, mapped), _shared(change, mapped)
 
 
 def _second_derivative(*args, **options):
     raise Unsupported("second derivatives of a plan require a supported forward-over-reverse rule")
-
-
-_tied = Primitive("structax_tied")
-_tied.multiple_results = True
-
-
-def _tied_batch(arguments, axes, *, count):
-    size = next(x.shape[d] for x, d in zip(arguments, axes, strict=True) if d is not None)
-    values = tuple(
-        jnp.broadcast_to(x, (size, *x.shape)) if d is None else jnp.moveaxis(x, d, 0)
-        for x, d in zip(arguments[:count], axes[:count], strict=True)
-    )
-    # The inputs have done their work. The mapped values share the axis from here on.
-    rest = tuple(arguments[count:])
-    return _tied.bind(*values, *rest, count=count), (0,) * count
-
-
-def _tied_jvp(primals, directions, *, count):
-    # The values pass through. JAX 0.10 differentiates this inside a scan.
-    return _tied.bind(*primals, count=count), list(directions[:count])
-
-
-_tied.def_impl(lambda *arguments, count: list(arguments[:count]))
-_tied.def_abstract_eval(lambda *arguments, count: arguments[:count])
-mlir.register_lowering(
-    _tied, mlir.lower_fun(lambda *arguments, count: arguments[:count], multiple_results=True)
-)
-batching.primitive_batchers[_tied] = _tied_batch
-ad.primitive_jvps[_tied] = _tied_jvp
-
-
-def tie(function: Callable) -> Callable:
-    """`function` with every inexact output mapped whenever one of its inputs is.
-
-    `_batch` maps all tangents together. Inside a mapped scan, JAX 0.10 and 0.12 give an
-    output an extra axis when its tangent is mapped and its value is not, as for an output that
-    does not depend on the mapped input.
-    """
-
-    def tied(*args):
-        leaves, structure = jax.tree.flatten(function(*args))
-        inputs = tuple(x for x in jax.tree.leaves(args) if isinstance(x, jax.Array))
-        slots = [i for i, x in enumerate(leaves) if jnp.issubdtype(x.dtype, jnp.inexact)]
-        if slots and inputs:
-            values = _tied.bind(*(leaves[i] for i in slots), *inputs, count=len(slots))
-            for i, value in zip(slots, values, strict=True):
-                leaves[i] = value
-        return structure.unflatten(leaves)
-
-    return tied
 
 
 _linear.def_impl(_evaluate)
