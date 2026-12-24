@@ -11,7 +11,7 @@ from typing import ClassVar
 import numpy as np
 
 from .. import kernels
-from ..backends import array_dtype, canonical_dtype, working_dtype
+from ..backends import array_dtype, canonical_dtype, fft_scale, working_dtype
 from ..fields import coordinate_field, static
 from ..kernels.array import check, guard
 from ..kernels.callbacks import ActionCallback
@@ -649,14 +649,15 @@ class Circulant(Leaf):
     def spectrum(self):
         """The eigenvalues √n · F c, in the leaf's orientation."""
         transposed = self.orientation in ("transpose", "conjugate")
-        values = kernels.fft(self.column, inverse=transposed) * int(self.shape[0]) ** 0.5
+        scale = fft_scale(int(self.shape[0]), inverse=transposed)
+        values = kernels.fft(self.column, inverse=transposed, exact=True) * scale
         return kernels.conj(values) if self.orientation in ("adjoint", "conjugate") else values
 
     def matvec(self, x):
         values = self.spectrum()
         if len(x.shape) == 2:
             values = values[:, None]
-        result = kernels.fft(values * kernels.fft(x), inverse=True)
+        result = kernels.fft(values * kernels.fft(x, exact=True), inverse=True, exact=True)
         return (
             result
             if promote_dtypes(self.dtype, canonical_dtype(x)).kind == "c"

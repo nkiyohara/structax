@@ -38,6 +38,7 @@ nav = [
     ] },
     { "Framework integrations" = [
       { "GP hyperparameters" = "examples/gp-hyperparameters.md" },
+      { "Neural network recipes" = "examples/neural-network-recipes.md" },
       { "Second-order training" = "examples/second-order-training.md" },
       { "Laplace uncertainty" = "examples/laplace-uncertainty.md" },
       { "State-space layers" = "examples/state-space-layers.md" },

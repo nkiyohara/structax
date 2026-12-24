@@ -40,6 +40,7 @@ from .base import (
     array_namespace,
     complex_parts,
     component_abs,
+    fft_normalization,
     is_zero,
     sum_squares,
     working_dtype,
@@ -572,9 +573,11 @@ def _call_adjoint(y, *inputs, function, like, adjoint=None):
     return _typed_output(result, shape, dtype)
 
 
-def _fft(a, *, axis=0, inverse=False):
+def _fft(a, *, axis=0, inverse=False, exact=False):
+    a, norm, scale = fft_normalization(a, axis, inverse, exact)
     transform = torch.fft.ifft if inverse else torch.fft.fft
-    return transform(a, dim=axis, norm="ortho")
+    result = transform(a, dim=axis, norm=norm)
+    return result if scale is None else result * scale
 
 
 def _dst(a, *, axis=0):
