@@ -227,3 +227,31 @@ def test_nested_repetitions_exceed_budget_together(backend, form):
 def test_widening_does_not_restore_phase_precision(backend):
     diagonal = stx.diag(backend.array(np.array([3 + 4j], dtype=np.complex64)))
     _assert_unresolved(stx.kron(diagonal, stx.identity(2**20, dtype=np.complex128)))
+
+
+@pytest.mark.parametrize("form", ["update", "nested", "kron"])
+def test_update_keeps_inner_power_error(backend, form):
+    def matrix(value):
+        return backend.array(np.array([[value]], dtype=np.complex64))
+
+    power = stx.linalg.fractional_matrix_power
+    z = np.complex64(np.exp(0.3j))
+    update = stx.low_rank(matrix(0.5), matrix(1))
+    inner = power(stx.triangular(matrix(z)), 700) + update
+    if form != "update":
+        # Keep the next power near unit magnitude to isolate angular error.
+        radius = abs(complex(z) ** 700 + 0.5)
+        inner = power(inner / radius, 600) + update
+    if form == "kron":
+        outer = stx.kron(inner, stx.identity(700, dtype=np.complex64))
+    else:
+        outer = power(inner, 700)
+    _assert_unresolved(outer)
+
+
+def test_empty_dense_power_has_no_angle_error(backend):
+    empty = stx.dense(backend.array(np.empty((0, 0), dtype=np.complex64)))
+    result = stx.results(stx.slogdet(stx.linalg.fractional_matrix_power(empty, 2**32)))
+    assert result.ok
+    assert result.value[0] == 1
+    assert result.value[1] == 0

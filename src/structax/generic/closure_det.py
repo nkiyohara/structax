@@ -148,6 +148,7 @@ def _phase_sources(a, repeat=1):
     """Yield potential angular errors and their multiplicities before powering."""
     if (
         not repeat
+        or not int(a.shape[0])
         or isinstance(a, (Identity, Permutation))
         or positive_definite in core.properties_of(a)
     ):
@@ -174,6 +175,10 @@ def _phase_sources(a, repeat=1):
         yield from _phase_sources(a.terms[0], repeat)
     else:
         yield a, repeat * int(a.shape[0])
+        # A sum or update can carry errors amplified by a nested power.
+        for part in a.operands():
+            if part.shape[0] == part.shape[1]:
+                yield from _phase_sources(part, repeat)
 
 
 def _exact_octants(source):
