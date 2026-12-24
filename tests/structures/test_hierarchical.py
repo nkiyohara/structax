@@ -10,7 +10,7 @@ import numpy as np
 import pytest
 from support.arrays import assert_close, to_backend_array, to_host_array
 from support.cases import representative_cases
-from support.hierarchical import LIMITS, RULES, make_hodlr, make_hss, random_array
+from support.hierarchical import LIMITS, RULES, build_hierarchy, make_hodlr, make_hss, random_array
 
 import structax as stx
 from structax import kernels
@@ -66,7 +66,7 @@ def plan(q):
 )
 def test_actions(constructor, data, levels, dtype, nonuniform, general):
     args, matrix = data(levels, dtype, nonuniform=nonuniform, general=general)
-    a = constructor(*args)
+    a = build_hierarchy(constructor, args)
     rhs = random_array(np.random.default_rng(9), (len(matrix), 3), dtype)
     assert a.shape == matrix.shape
     assert a.dtype == matrix.dtype
@@ -87,7 +87,7 @@ def test_actions(constructor, data, levels, dtype, nonuniform, general):
 @pytest.mark.parametrize("constructor,data", [(hodlr, make_hodlr), (hss, make_hss)])
 def test_operators_are_pytrees(constructor, data):
     args, matrix = data(1, np.float64)
-    a = constructor(*args)
+    a = build_hierarchy(constructor, args)
     rhs = jnp.arange(len(matrix), dtype=matrix.dtype)
     assert_close(jax.jit(lambda op, x: op.matvec(x))(a, rhs), matrix @ rhs, rtol=2e-11, atol=2e-11)
 
@@ -140,7 +140,7 @@ def test_cholesky_solve_det_and_samples(nonuniform):
 @pytest.mark.parametrize("dtype", [np.float64, np.complex128])
 def test_ulv_solve_and_det(general, dtype):
     args, matrix = make_hss(3, dtype, general=general, nonuniform=general)
-    a = hss(*args)
+    a = build_hierarchy(hss, args)
     rhs = random_array(np.random.default_rng(8), (len(matrix), 2), dtype)
     q = (stx.solve(a, rhs), stx.slogdet(a), stx.logabsdet(a))
     planned = plan(q)
@@ -179,7 +179,7 @@ def test_failed_factors():
             assert np.isnan(ans.value).all()
 
     zeros = np.zeros_like(block)
-    singular = hss((block, zeros), (u, u), None, ((np.zeros((1, 1)),),))
+    singular = hss((block, zeros), (u, u), v_bases=None, b_generators=((np.zeros((1, 1)),),))
     solve, slogdet, logabsdet = stx.results(
         (stx.solve(singular, np.ones(4)), stx.slogdet(singular), stx.logabsdet(singular)),
         limits=LIMITS,
@@ -188,7 +188,7 @@ def test_failed_factors():
     assert all(answer.status == stx.Status.UNRESOLVED for answer in (solve, slogdet, logabsdet))
     assert all(np.isnan(v).all() for v in (solve.value, *slogdet.value, logabsdet.value))
 
-    negative = hss((-block, -block), (u, u), None, ((np.zeros((1, 1)),),))
+    negative = hss((-block, -block), (u, u), v_bases=None, b_generators=((np.zeros((1, 1)),),))
     positive_phase = stx.results(stx.slogdet(negative), limits=LIMITS, rules=RULES)
     assert positive_phase.ok and positive_phase.value[0] == 1
     logdet = stx.results(
@@ -204,8 +204,8 @@ def test_ulv_determinant_tracks_a_pivot_and_complex_phase():
     a = hss(
         (block, block.conj().T + 1j * np.eye(2)),
         (empty, empty),
-        None,
-        ((np.empty((0, 0), dtype=complex),),),
+        v_bases=None,
+        b_generators=((np.empty((0, 0), dtype=complex),),),
     )
     ref = np.block(
         [[block, np.zeros_like(block)], [np.zeros_like(block), block.conj().T + 1j * np.eye(2)]]
@@ -221,7 +221,7 @@ def test_ulv_determinant_tracks_a_pivot_and_complex_phase():
 def test_uncompressed_ulv_root_respects_form_limit():
     block = np.array([[2.0]])
     basis = np.array([[1.0]])
-    a = hss((block, block), (basis, basis), None, ((basis,),))
+    a = hss((block, block), (basis, basis), v_bases=None, b_generators=((basis,),))
     q = stx.solve(a, np.ones(2))
     with pytest.raises(stx.PlanningError, match="Limits.max_dense_entries is 0"):
         plan(q)
@@ -243,7 +243,7 @@ def test_jax_derivatives(kind):
         if kind == "hodlr":
             a = hodlr((d, e), (((u, v),),), stx.positive_definite)
         else:
-            a = hss((d, e), (u, v), None, ((jnp.ones((1, 1)),),))
+            a = hss((d, e), (u, v), v_bases=None, b_generators=((jnp.ones((1, 1)),),))
         positive = stx.assume(a, stx.positive_definite)
         apply, solve, logdet, slogdet, quad = stx.compute(
             (
@@ -289,7 +289,7 @@ def test_jax_derivatives(kind):
 @pytest.mark.parametrize("constructor,data", [(hodlr, make_hodlr), (hss, make_hss)])
 def test_structured_cost(constructor, data):
     args, matrix = data(6, np.float64, leaf_size=8)
-    a = constructor(*args)
+    a = build_hierarchy(constructor, args)
     n = len(matrix)
     planned = plan((stx.solve(a, np.ones(n)), stx.slogdet(a)))
     cost = planned.cost()
@@ -322,7 +322,7 @@ def test_torch_cpu():
                 return tuple(map(torch_array, x))
             return torch.from_numpy(x) if isinstance(x, np.ndarray) else x
 
-        a = constructor(*torch_array(args))
+        a = build_hierarchy(constructor, torch_array(args))
         rhs = torch.ones((len(matrix), 2), dtype=torch.complex128)
         q = (stx.apply(a, rhs), stx.solve(a, rhs), stx.slogdet(a))
         apply, solve, det = stx.results(q, limits=LIMITS, rules=RULES)
@@ -346,7 +346,7 @@ def _hierarchical_compute(query):
 def test_selected_inverse(kind, dtype):
     builder, data = (hodlr, make_hodlr) if kind == "hodlr" else (hss, make_hss)
     args, dense = data(3, dtype)
-    op = stx.assume(builder(*args), stx.positive_definite)
+    op = stx.assume(build_hierarchy(builder, args), stx.positive_definite)
     rhs = np.ones(len(dense), dtype=dtype)
     queries = (
         stx.solve(op, rhs),
@@ -369,7 +369,7 @@ def test_selected_inverse(kind, dtype):
 
 def test_hss_root_samples():
     args, dense = make_hss(2, np.complex128)
-    op = stx.assume(hss(*args), stx.positive_definite)
+    op = stx.assume(build_hierarchy(hss, args), stx.positive_definite)
     factor = stx.factor(
         op, for_queries=(stx.solve, stx.logdet, stx.sample), limits=stx.Limits(max_dense_entries=0)
     )
@@ -393,7 +393,7 @@ def test_general_hss_selected(general, backend):
     args, dense = make_hss(3, np.complex128, general=general, nonuniform=general)
     if backend == "torch":
         pytest.importorskip("torch")
-    op = hss(*to_backend_array(args, backend))
+    op = build_hierarchy(hss, to_backend_array(args, backend))
     q = (
         stx.solve(op, to_backend_array(np.ones(len(dense), dtype=complex), backend)),
         stx.slogdet(op),
@@ -490,7 +490,9 @@ def test_backend_selected_and_covariance(backend, kind, dtype):
     args, dense = data(1, dtype)
     key = jax.random.key(42) if backend == "jax" else to_backend_array(np.array(42), backend)
     with stx.use_backend(backend):
-        op = stx.assume(builder(*to_backend_array(args, backend)), stx.positive_definite)
+        op = stx.assume(
+            build_hierarchy(builder, to_backend_array(args, backend)), stx.positive_definite
+        )
         rhs = to_backend_array(np.ones(len(dense), dtype=dtype), backend)
         q = (
             stx.solve(op, rhs),
@@ -536,7 +538,12 @@ def test_selected_derivative(kind, backend, complex_values):
             if kind == "hodlr":
                 op = hodlr((d, d), (((u, v),),), stx.positive_definite)
             else:
-                op = hss((d, d), (u, v), None, ((to_backend_array(np.ones((1, 1)), backend),),))
+                op = hss(
+                    (d, d),
+                    (u, v),
+                    v_bases=None,
+                    b_generators=((to_backend_array(np.ones((1, 1)), backend),),),
+                )
                 if kind == "hss":
                     op = stx.assume(op, stx.positive_definite)
             return _hierarchical_compute(stx.diagonal(stx.inv(op))).value.real.sum()
@@ -573,7 +580,9 @@ def test_hss_false_pd_promise(backend):
         d = to_backend_array(-np.eye(3), backend)
         u = to_backend_array(np.ones((3, 1)), backend)
         b = to_backend_array(np.zeros((1, 1)), backend)
-        op = stx.assume(hss((d, d), (u, u), None, ((b,),)), stx.positive_definite)
+        op = stx.assume(
+            hss((d, d), (u, u), v_bases=None, b_generators=((b,),)), stx.positive_definite
+        )
         key = jax.random.key(0) if backend == "jax" else to_backend_array(np.array(0), backend)
         for result in _hierarchical_compute(
             (stx.logdet(op), stx.diagonal(stx.inv(op)), stx.sample(op, key))
@@ -627,7 +636,7 @@ def test_shared_factor_and_cost_scaling(kind):
     with stx.use_backend("numpy"):
         for depth in (3, 4):
             args, dense = data(depth, np.float64, leaf_size=6)
-            op = stx.assume(builder(*args), stx.positive_definite)
+            op = stx.assume(build_hierarchy(builder, args), stx.positive_definite)
             base = (stx.solve(op, np.ones(len(dense))), stx.logdet(op))
             joint = (
                 *base,
@@ -728,11 +737,11 @@ def test_direct_package_solve_and_logdet(kind, complex_entries, columns):
             operator = hss(
                 (left, right),
                 (u, v),
-                None,
-                ((np.ones((1, 1)),),),
-                (),
-                None,
                 stx.positive_definite,
+                v_bases=None,
+                b_generators=((np.ones((1, 1)),),),
+                r_transfers=(),
+                w_transfers=None,
             )
         rhs = np.arange(1.0, 5.0) if columns is None else np.arange(1.0, 9.0).reshape(4, 2)
         if complex_entries:

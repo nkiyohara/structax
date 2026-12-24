@@ -594,7 +594,8 @@ def test_mixed_batch_keeps_failures_local_to_each_query_and_item(mixed_solve_inp
 def test_mixed_plan_round_trip_runs_on_new_values(mixed_solve_inputs, tmp_path, tune):
     k, y, a, b = mixed_solve_inputs
     plan = stx.plan(
-        _solve_with_product.build_queries(k, y, a, b), tune=tune, tune_repeats=1, tune_candidates=2
+        _solve_with_product.build_queries(k, y, a, b),
+        tune=stx.api.Tuning(repeats=1, candidates=2) if tune else None,
     )
     if tune:
         assert plan.tuning.selected == min(plan.tuning.candidates, key=lambda c: c.seconds).index
@@ -639,8 +640,8 @@ def test_mixed_diagrams_draw_both_queries_and_derivative_paths(
 ):
     solution, product = _solve_with_product.build_queries(*mixed_solve_inputs)
     plan = stx.plan({"solution": solution, "product": product})
-    mermaid = plan.diagram(checks=checks, derivative=derivative, format="mermaid")
-    dot = plan.diagram(checks=checks, derivative=derivative, format="dot")
+    mermaid = plan.diagram(show_checks=checks == "full", derivative=derivative, format="mermaid")
+    dot = plan.diagram(show_checks=checks == "full", derivative=derivative, format="dot")
     assert mermaid.source.startswith("flowchart LR") and " --> " in mermaid.source
     assert dot.source.startswith("digraph program") and " -> " in dot.source
     assert mermaid.source == dot.to_mermaid() and dot.source == mermaid.to_dot()

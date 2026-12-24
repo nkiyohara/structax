@@ -122,7 +122,7 @@ def test_zero_backward_error_never_implies_a_violated_tolerance():
         with pytest.warns(RuntimeWarning, match="VIOLATED.*backward_error=0 <= tol="):
             assert np.isnan(stx.compute(q, errors="warn")).all()
         with pytest.warns(RuntimeWarning) as caught:
-            assert np.isnan(stx.compute(q, errors="warn", checks="fast")).all()
+            assert np.isnan(stx.compute(q, errors="warn", verify_residuals=False)).all()
         assert "tol=" not in str(caught[0].message)
 
 
@@ -142,7 +142,7 @@ def test_graph_replay_stays_silent_on_concrete_tensors():
         return stx.solve(stx.diag(d), b)
 
     d, b = torch.tensor([0.0, 1.0]), torch.ones(2)
-    for fn in (solve, solve.with_checks("fast")):
+    for fn in (solve, solve.with_options(verify_residuals=False)):
         with warnings.catch_warnings():
             warnings.simplefilter("error", RuntimeWarning)
             compiled = torch.compile(fn, fullgraph=True, backend="eager", isolate_recompiles=True)
@@ -150,3 +150,45 @@ def test_graph_replay_stays_silent_on_concrete_tensors():
             assert compiled(b, b).isfinite().all()
         with pytest.warns(RuntimeWarning, match="UNRESOLVED"):
             assert fn(d, b).isnan().all()
+
+
+@pytest.mark.parametrize("dtype", [jnp.bool_, jnp.int32])
+def test_nan_policy_checks_exact_status_under_jit(dtype):
+    def project(status):
+        return stx.values(
+            stx.Result(jnp.asarray(1, dtype=dtype), status, stx.Diagnostics()), errors="nan"
+        )
+
+    compiled = jax.jit(project)
+    assert compiled(jnp.asarray(0)) == 1
+    with pytest.raises(RuntimeError, match="VIOLATED"):
+        compiled(jnp.asarray(3)).block_until_ready()
+
+
+@pytest.mark.torch
+@pytest.mark.parametrize("dtype", ["bool", "int32"])
+def test_nan_policy_checks_exact_status_on_graph_replay(dtype):
+    torch = pytest.importorskip("torch")
+
+    def project(value, status):
+        return stx.values(stx.Result(value, status, stx.Diagnostics()), errors="nan")
+
+    value = torch.ones((), dtype=getattr(torch, dtype))
+    compiled = torch.compile(project, backend="aot_eager", fullgraph=True)
+    assert compiled(value, torch.tensor(0)) == 1
+    with pytest.raises(RuntimeError, match="Structax result failed"):
+        compiled(value, torch.tensor(3))
+
+
+def test_nan_policy_checks_inertia_on_each_call(backend):
+    def query(d):
+        return stx.linalg.inertia(stx.diag(backend.array(np.asarray(d)), stx.hermitian))
+
+    good = query([2.0, -1.0])
+    bad = query([2.0, np.nan])
+    plan = stx.plan(good)
+    options = {"backend": "eager", "fullgraph": True} if backend.name == "torch" else {}
+    for run in (stx.compute, plan, plan.compile(**options)):
+        np.testing.assert_array_equal(run(good, errors="nan"), [1, 1, 0])
+        with pytest.raises(stx.NumericalError, match="VIOLATED"):
+            run(bad, errors="nan")

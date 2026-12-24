@@ -140,7 +140,7 @@ def condition_endpoints(
         key = fold_in(sample_key(key, f), tag=streams.BRIDGE)
         columns = index(num_samples)
         if first < stop and columns:
-            precision = block_tridiagonal(diagonal, lower_free, None, positive_definite)
+            precision = block_tridiagonal(diagonal, lower_free, positive_definite, upper=None)
             result = execute_results(
                 sample(inv(precision), key, num_samples=columns),
                 limits=limits,

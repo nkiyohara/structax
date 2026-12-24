@@ -10,7 +10,7 @@ from ..api.defaults import default_rules
 from ..api.domain_functions import implicit_function
 from ..backends import CachedFactors, array_dtype, backend_of, canonical_dtype, implicit_kernel
 from ..kernels.callbacks import OperatorFactory, TreeCallback
-from ..limits import Limits
+from ..limits import Limits, strict_bool
 from ..methods import Method, resolve_derivative_method
 from ..operators import Operator, jacobian, linear
 from ..queries import solve as linear_solve
@@ -126,6 +126,7 @@ def _vector_root(
     atol=1e-10,
     max_iterations=50,
     rules=None,
+    verify_residuals=True,
     derivative_method: Method | Literal["direct"] | None = None,
     derivative_rtol=None,
     iteration=None,
@@ -195,6 +196,7 @@ def _vector_root(
         return execute_results(
             linear_solve(operator, rhs, method=selected),
             limits=limits,
+            verify_residuals=verify_residuals,
             rules=rules,
         )
 
@@ -300,15 +302,16 @@ def find_root(
     *args: Any,
     jacobian: OperatorFactory[Operator] | None = None,
     inner_method: Method | None = None,
-    limits: Limits | None = None,
     atol: float = 1e-10,
     max_iterations: int = 50,
-    rules: Rules | None = None,
     derivative_method: Method | Literal["direct"] | None = None,
     derivative_rtol: float | None = None,
     holomorphic: bool = True,
     ndims: int = 0,
     in_axes: int | None | tuple[int | None, ...] = None,
+    rules: Rules | None = None,
+    limits: Limits | None = None,
+    verify_residuals: bool = True,
 ) -> Result[Any]:
     """Solve ``residual(x, *args) = 0`` by damped Newton iteration.
 
@@ -368,6 +371,7 @@ def find_root(
         >>> print(jax.grad(lambda c: find_root(residual, np.ones(1), c)[0])(np.array([4.0])))
         [0.25]
     """
+    verify_residuals = strict_bool(verify_residuals)
     if inner_method is not None and not isinstance(inner_method, Method):
         raise TypeError("inner_method must be a Method or None")
     require_explicit_parameters(residual)
@@ -390,6 +394,7 @@ def find_root(
         limits=limits,
         atol=atol,
         max_iterations=max_iterations,
+        verify_residuals=verify_residuals,
         rules=rules,
         derivative_method=derivative_method,
         derivative_rtol=derivative_rtol,

@@ -17,6 +17,7 @@ from ....errors import Unsupported
 from ....fields import static
 from ....ir import guard, require
 from ....kernels.declare import inexact
+from ....limits import Limits
 from ....operators import Array, Leaf, sparse
 from ....operators.capabilities import (
     adjoint_defects,
@@ -640,7 +641,7 @@ def _analyze_qr(size, rows, cols, ordering, max_nnz):
     )
 
 
-def analyze_sparse_qr(a: StaticSparse, *, limits=None) -> SparseQRAnalysis:
+def analyze_sparse_qr(a: StaticSparse, *, limits: Limits | None = None) -> SparseQRAnalysis:
     """Analyze a tall oriented pattern; optional Limits bound workspace entries.
 
     The planner also accounts for kernel workspace, index arrays and live values

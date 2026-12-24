@@ -44,10 +44,10 @@ from ...queries import (
 from ...rules import forms as factored_forms
 from ...rules.core import (
     Pullback,
-    derivative,
     fact,
     factorization,
     properties_of,
+    pullback,
     reduction,
     rewrite,
     tangent,
@@ -938,7 +938,7 @@ def logdet_semiseparable(a: Semiseparable) -> Array:
     return guard(2 * k.sum(k.log(root)), verify_promise(positive_definite, a, valid))
 
 
-@derivative(
+@pullback(
     LogDet,
     specializes=logdet_pullback,
     producers=(logdet_semiseparable,),
@@ -1088,7 +1088,7 @@ def recurrence_response_tangent(query, value, d):
     return change[:rows], change[rows:]
 
 
-@derivative(StateResponse, proof="Structax.PhiDeriv.boundary_derivative")
+@pullback(StateResponse, proof="Structax.PhiDeriv.boundary_derivative")
 def recurrence_response_pullback(query, value, cotangent, *, original):
     """Reverse the boundary recurrence and contract the operator variation."""
     output_bar, terminal_bar = cotangent

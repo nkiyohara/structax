@@ -441,7 +441,7 @@ class ProgramText:
         >>> print(repr(text))
         ProgramText(lines=11)
         >>> print(text.save("solve.ssa").read_text().splitlines()[:3])
-        ['// structax ...', '// plan fingerprint: ...', '// checks omitted: use checks="full"']
+        ['// structax ...', '// plan fingerprint: ...', '// checks omitted: use show_checks=True']
     """
 
     source: str

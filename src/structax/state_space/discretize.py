@@ -10,8 +10,8 @@ from ..result import Result, Status
 van_loan_step = domain_function(checked_van_loan_step)
 
 
-def _discretize(drift, diffusion, intervals):
-    step = van_loan_step.results(drift, diffusion, intervals)
+def _discretize(drift, diffusion, intervals, *, verify_residuals=True):
+    step = van_loan_step.results(drift, diffusion, intervals, verify_residuals=verify_residuals)
     xp = array_namespace(drift)
     backend = native_backend_of(drift)
     if isinstance(step, Result):

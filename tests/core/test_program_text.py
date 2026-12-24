@@ -12,7 +12,7 @@ from structax import ir
 from structax.api import plans
 from structax.serialization import plan_summary
 
-OMITTED = '// checks omitted: use checks="full"\n'
+OMITTED = "// checks omitted: use show_checks=True\n"
 
 
 @stx.compute
@@ -41,13 +41,13 @@ def test_program_matches_diagram_options_and_pretty_printer(plan):
     text = plan.program()
     assert isinstance(text, ir.ProgramText)
     assert not hasattr(text, "_program")
-    assert str(text) == text.source == plan.program(checks="summary").source
+    assert str(text) == text.source == plan.program(show_checks=False).source
     assert text.source.startswith(OMITTED + "program(")
     assert "return (x=" in text.source and "logdet=" in text.source
     assert "status=" not in text.source
     labels = dict(input_names=["diagonal", "b"], output_names=["solution", "det"])
     assert plan.program(**labels).source == OMITTED + ir.format_program(plan._program, **labels)
-    full = plan.program(checks="full", **labels)
+    full = plan.program(show_checks=True, **labels)
     assert full.source == ir.format_program(plan._program, show_checks=True, **labels)
     assert "status=" in full.source and "backward_error=" in full.source
 
@@ -56,7 +56,7 @@ def test_program_returns_only_requested_outputs():
     with stx.use_backend("numpy"):
         plan = stx.plan(stx.solve(stx.dense(np.eye(3), stx.positive_definite), np.ones(3)))
         assert len(plan._program.results) > 1
-        text = plan.program(checks="full", output_names=["solution"])
+        text = plan.program(show_checks=True, output_names=["solution"])
         assert "return (solution=output(" in text.source
         assert text.source.count("status=") == 1
 
@@ -72,7 +72,7 @@ def test_derivative_program(plan, mode, seed, result):
     assert f"{seed}:" in source and f"{result}=" in source
     full = plan.program(
         derivative=mode,
-        checks="full",
+        show_checks=True,
         input_names=["a", "b", "u", "v"],
         output_names=["first", "second"],
     )
@@ -90,7 +90,7 @@ def test_notebook_and_utf8_exports(plan, tmp_path):
     header = f"// structax {stx.__version__}\n// plan fingerprint: {fingerprint}\n"
     for name, view in [
         ("summary", text),
-        ("checks.anything", plan.program(checks="full")),
+        ("checks.anything", plan.program(show_checks=True)),
         ("derivative.ssa", plan.program(derivative="reverse")),
     ]:
         path = tmp_path / name
@@ -117,6 +117,8 @@ def test_opaque_cost_model_still_allows_display(tmp_path):
     [
         ("checks", "all"),
         ("checks", None),
+        ("show_checks", "all"),
+        ("show_checks", None),
         ("derivative", "backward"),
         ("input_names", "ab"),
         ("input_names", ["a"]),
@@ -125,8 +127,12 @@ def test_opaque_cost_model_still_allows_display(tmp_path):
     ],
 )
 def test_program_rejects_invalid_options(plan, key, value):
-    with pytest.raises(ValueError, match=key):
-        plan.program(**{key: value})
+    if key in ("checks", "show_checks"):
+        with pytest.raises(TypeError, match=key):
+            plan.program(**{key: value})
+    else:
+        with pytest.raises(ValueError, match=key):
+            plan.program(**{key: value})
 
 
 def test_display_preserves_plan_without_search_execution_or_lean(plan, monkeypatch, tmp_path):
@@ -178,7 +184,7 @@ def test_compute_distinguishes_derived_slot_from_argument():
 def test_input_names_reserve_registers(checks):
     with stx.use_backend("numpy"):
         plan = stx.plan(stx.apply(stx.diag(np.ones(3)), np.arange(3.0)))
-        source = plan.program(input_names=["%0", "%1"], checks=checks).source
+        source = plan.program(input_names=["%0", "%1"], show_checks=checks == "full").source
     assert "program(%0: f64[n], %1: f64[n])" in source
     assert "%2 = mul(%0, %1)" in source
     assert " %0 =" not in source and " %1 =" not in source

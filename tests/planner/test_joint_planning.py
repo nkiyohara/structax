@@ -45,7 +45,10 @@ def test_forward_default_does_not_trace_sources_or_price_derivatives(monkeypatch
         def solve(d, b):
             return stx.solve(stx.diag(d), b)
 
-        assert solve.plan(d, b) is p
+        named = solve.plan(d, b)
+        assert named is solve.plan(d, b)
+        assert named._assembled is p._assembled
+        assert named.explain() == solve.explain(d, b)
         np.testing.assert_array_equal(solve(d, b), b / d)
 
 
@@ -78,7 +81,7 @@ def test_bound_operands_select_by_identity_and_share_only_the_priced_assembly():
         with pytest.raises(ValueError, match="optimize"):
             stx.results(query, optimize="auto")
         with pytest.raises(ValueError, match="tune"):
-            stx.plan(query, optimize="joint", tune=True)
+            stx.plan(query, optimize="joint", tune=stx.api.Tuning())
 
 
 def test_request_reports_are_separate_from_derivative_reports():
@@ -327,7 +330,7 @@ def test_joint_refuses_when_no_reverse_is_available_for_requested_slots():
     with stx.use_backend("numpy"):
         d, b, q = _system()
         rules = stx.api.default_rules.without(
-            *(r.name for r in stx.api.default_rules.of_kind("derivative"))
+            *(r.name for r in stx.api.default_rules.of_kind("pullback"))
         )
         with pytest.raises(stx.PlanningError, match="No feasible joint plan"):
             stx.plan(q, rules=rules, optimize="joint", wrt=(b,))

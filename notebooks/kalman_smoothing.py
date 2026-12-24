@@ -108,7 +108,7 @@ key = jax.random.key(1)
 
 @stx.compute
 def smoother(diag, lower, b, key):
-    J = stx.structures.block_tridiagonal(diag, lower, None, stx.positive_definite)
+    J = stx.structures.block_tridiagonal(diag, lower, stx.positive_definite, upper=None)
     J_inv = stx.inv(J)
     return J_inv @ b, stx.diagonal(J_inv), stx.logdet(J), stx.sample(J_inv, key)
 
@@ -263,7 +263,7 @@ y = np.array(states) @ H.T + np.sqrt(r) * rng.normal(size=(n, m))
 
 @stx.compute
 def precision_terms(diag, lower, b):
-    J = stx.structures.block_tridiagonal(diag, lower, None, stx.positive_definite)
+    J = stx.structures.block_tridiagonal(diag, lower, stx.positive_definite, upper=None)
     return stx.inv(J) @ b, stx.logdet(J)
 
 

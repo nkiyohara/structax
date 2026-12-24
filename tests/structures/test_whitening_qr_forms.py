@@ -21,7 +21,7 @@ def _prior(convert, kind, first):
         ), np.kron(first, second)
     off = np.array([[0.0, 0.0], [0.0, 0.1]])
     return block_tridiagonal(
-        convert(np.stack((first, second))), convert(off[None]), None, stx.positive_definite
+        convert(np.stack((first, second))), convert(off[None]), stx.positive_definite, upper=None
     ), np.block([[first, off], [off, second]])
 
 
@@ -218,8 +218,8 @@ def _identity_prior(convert, kind, dtype):
     return block_tridiagonal(
         convert(np.stack([axis, axis])),
         convert(np.zeros((1, 2, 2), dtype=dtype)),
-        None,
         stx.positive_definite,
+        upper=None,
     )
 
 

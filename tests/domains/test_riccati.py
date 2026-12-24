@@ -242,7 +242,8 @@ def test_domain_modules_import_without_jax():
 def test_riccati_preserves_feedback_solve_failure(monkeypatch, code):
     from structax.riccati import are
 
-    def failed(a, b, limits, rules):
+    def failed(a, b, limits, rules, verify_residuals):
+        assert verify_residuals is True
         return stx.Result(
             jnp.full_like(b, jnp.nan),
             jnp.full(b.shape[1:], int(code), jnp.int32),

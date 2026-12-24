@@ -31,7 +31,7 @@ def test_plan_diagram_preserves_labels_checks_and_edges():
         assert "! positive_definite" in graph.source and "! finite" in graph.source
         assert "FLOPs" in graph.source
         assert graph == plan.diagram(input_names=["d", "y"])
-        full = plan.diagram(checks="full").source
+        full = plan.diagram(show_checks=True).source
         assert "verify" in full and "guard" in full and "! positive_definite" not in full
         dot = plan.diagram(format="dot", output_names=["solution", "determinant"])
         assert str(dot) == dot.to_dot()
@@ -174,8 +174,8 @@ def test_builder_names_and_derivative_work_are_consistent():
         assert "A: f64[n, n]" in fit.diagram(a, b=b).source
         reverse = plan.explain(brief=True, derivative="reverse")
         assert "Reverse mode (cost includes a 3× estimate for backend VJP work)" in reverse
-        assert "apply_pullback  (K)" in reverse
-        assert "Reused from the forward plan: Cholesky factor of K" in reverse
+        assert "apply_pullback  (A)" in reverse
+        assert "Reused from the forward plan: Cholesky factor of A" in reverse
         assert "logical_and" not in reverse and "isfinite" not in reverse
         diagram = plan.diagram(derivative="reverse").source
         assert "seed for output 0" in diagram and "∂L/∂K" in diagram and "∂L/∂y" in diagram

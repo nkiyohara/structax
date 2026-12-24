@@ -61,6 +61,8 @@ def _combine_bounds(parts, combine):
 
 def static_size(n, name):
     """Return a static nonnegative integer, rejecting booleans and array values."""
+    if isinstance(n, Property):
+        raise TypeError(f"{name} expects an integer, got a Property")
     if isinstance(n, (bool, np.bool_)) or (hasattr(n, "shape") and not isinstance(n, np.integer)):
         raise TypeError(f"{name} must be a static nonnegative integer")
     try:
@@ -294,6 +296,8 @@ def weight_value(weight, dtype):
 
 def array_input(value, rank, *, entries=True):
     """Validate rank, convert sequences to arrays, and optionally check entry dtypes."""
+    if isinstance(value, Property):
+        raise TypeError("Expected array data, got a Property")
     if not hasattr(value, "shape"):
         value = np.asarray(value)
     if len(value.shape) != rank:

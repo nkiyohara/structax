@@ -38,6 +38,7 @@ def _solve(
     derivative_method,
     derivative_rtol,
     rules,
+    verify_residuals,
 ):
     if not isfinite(atol) or atol < 0:
         raise ValueError("atol must be finite and nonnegative")
@@ -76,7 +77,7 @@ def _solve(
 
     def feedback(x, a, b, r):
         matrix, rhs = feedback_system(x, a, b, r)
-        return _checked_solve(matrix, rhs, limits, rules)
+        return _checked_solve(matrix, rhs, limits, rules, verify_residuals)
 
     def residual(flat, a, b, q, r, scale):
         x = flat.reshape(n, n) * scale
@@ -114,6 +115,7 @@ def _solve(
         derivative_method=derivative_method,
         derivative_rtol=derivative_rtol,
         limits=limits,
+        verify_residuals=verify_residuals,
         rules=rules,
         atol=threshold,
         max_iterations=max_iterations,

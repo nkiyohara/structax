@@ -16,9 +16,9 @@ LIMITS = stx.Limits(max_dense_entries=0)
 
 def stencil(kind, n, shift):
     if kind == "dst":
-        return stx.structures.tridiagonal_toeplitz(n, shift, -0.2)
+        return stx.structures.tridiagonal_toeplitz(n, diagonal=shift, off_diagonal=-0.2)
     if kind == "dct":
-        return stx.structures.reflective_tridiagonal(n, shift, -0.2)
+        return stx.structures.reflective_tridiagonal(n, diagonal=shift, off_diagonal=-0.2)
     if kind == "circulant":
         return stx.circulant(jnp.full(n, -0.2).at[0].set(shift), stx.hermitian)
     return stx.dense(shift * jnp.eye(n) + 0.1, stx.hermitian)
@@ -158,9 +158,9 @@ def test_builders_validate_structure():
         with pytest.raises(ValueError, match="positive order"):
             stx.structures.tridiagonal_toeplitz(n)
     with pytest.raises(ValueError, match="rank 0"):
-        stx.structures.tridiagonal_toeplitz(3, np.ones(2), -1.0)
+        stx.structures.tridiagonal_toeplitz(3, diagonal=np.ones(2), off_diagonal=-1.0)
     with pytest.raises(ValueError, match="real coefficients"):
-        stx.structures.tridiagonal_toeplitz(3, 2.0, 1j)
+        stx.structures.tridiagonal_toeplitz(3, diagonal=2.0, off_diagonal=1j)
     assert isinstance(stx.structures.tridiagonal_toeplitz(1), Operator)
     assert_close(
         stx.structures.tridiagonal_toeplitz(1).matvec(jnp.ones(1)), [2.0], rtol=3e-11, atol=3e-11
@@ -189,8 +189,10 @@ def test_tridiagonal_scalar_literals_match_backend(backend, variable, x64):
     rhs = eye[:, 0]
     with jax.enable_x64(x64), stx.use_backend(backend):
         a = stx.kron_sum(
-            stx.structures.tridiagonal_toeplitz(3, *coefficients),
-            stx.structures.tridiagonal_toeplitz(2, 2.0, -0.1),
+            stx.structures.tridiagonal_toeplitz(
+                3, diagonal=coefficients[0], off_diagonal=coefficients[1]
+            ),
+            stx.structures.tridiagonal_toeplitz(2, diagonal=2.0, off_diagonal=-0.1),
         ) + 0.4 * stx.identity(6)
         solution, result = stx.results((stx.solve(a, rhs), stx.logdet(a)), limits=LIMITS)
         matrix = a.matvec(eye)

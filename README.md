@@ -41,8 +41,7 @@ pip install "jax[cuda12]" structax
 ```
 
 The base install requires `array-api-compat>=1.16.0`, `jax>=0.4.38`, `numpy>=2.0`
-and `scipy>=1.15`. Structax is in pre-1.0 development. APIs may change between
-minor versions.
+and `scipy>=1.15`. Structax is in pre-1.0 development. APIs may change between minor versions.
 
 ## Example
 
@@ -190,7 +189,7 @@ A plan is assembled from rules. A rule states one identity or algorithm, such as
 the checks it needs. Before anything runs, `plan.explain()` prints the selected rules,
 `plan.cost()` the operation and storage counts of each stage, `plan.diagram()` draws the
 program as a graph of kernels, and `plan.program()` prints it as SSA text. The SSA text
-omits the check instructions unless `checks="full"` is given, and `.save(path)` writes
+omits the check instructions unless `show_checks=True` is given, and `.save(path)` writes
 it to a file. It is an experimental display: it has no parser, and a hash of it is not
 a verification fingerprint. The planner does not add jitter, truncate or switch to an
 iterative or randomized method unless the expression or the chosen method asks for it.

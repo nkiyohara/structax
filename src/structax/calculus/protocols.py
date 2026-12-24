@@ -15,7 +15,7 @@ from ..queries import (
     entries,
     entry_dtype,
 )
-from ..rules.core import Pullback, derivative, reduction, tangent
+from ..rules.core import Pullback, pullback, reduction, tangent
 from .derivatives import has_nested_action, inverse_entries_scalar, operator_variation
 from .differentials import inverted_toeplitz
 
@@ -88,7 +88,7 @@ def _entry_variation(query, varied):
     return guard(k.map(evaluate, (rows, cols), count=rows.shape[0], column_loop=True), *statuses)
 
 
-@derivative(Entries, proof=PROOF + "entries_pairing")
+@pullback(Entries, proof=PROOF + "entries_pairing")
 def entries_pullback(query: Entries, value: Array, cotangent: Array, *, original=None) -> Pullback:
     """Repeated coordinates add cotangents; inverse variations reuse saved forms."""
 

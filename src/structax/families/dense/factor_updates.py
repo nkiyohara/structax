@@ -226,8 +226,8 @@ def update_qr(
     V: Any,
     *,
     rtol: float | None = None,
-    limits: Limits | None = None,
     bandwidth: int | None = None,
+    limits: Limits | None = None,
 ) -> Factored:
     """Factor ``A + U V.H`` from a saved square or tall thin QR form.
 

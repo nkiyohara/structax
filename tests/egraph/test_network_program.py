@@ -133,7 +133,7 @@ def test_tuned_and_cached_network_program_roundtrips_without_planning(tmp_path, 
     a, b = data()
     q = queries(a, b)
     with stx.use_backend("numpy"):
-        tuned = stx.plan(q, tune=True, tune_candidates=2, tune_repeats=1)
+        tuned = stx.plan(q, tune=stx.api.Tuning(candidates=2, repeats=1))
         timing = min(tuned.tuning.candidates, key=lambda t: t.seconds)
         assert tuned.tuning.selected == timing.index
         assert timing.work == tuned._program.work

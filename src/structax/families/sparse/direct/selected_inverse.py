@@ -35,8 +35,8 @@ from ....result import Status
 from ....rules import forms
 from ....rules.core import (
     Pullback,
-    derivative,
     factorization,
+    pullback,
     reduction,
     tangent,
 )
@@ -484,7 +484,7 @@ def _block_variation(query, varied):
     return _block_columns(query.rows, query.cols, left.values, dtype, column)
 
 
-@derivative(SparseInverseBlock, proof="Structax.Sparse.inverse_contraction_derivative")
+@pullback(SparseInverseBlock, proof="Structax.Sparse.inverse_contraction_derivative")
 def sparse_inverse_block_pullback(query: SparseInverseBlock, value: Array, cotangent: Array):
     """Pair the block cotangent with the variation of the sandwich."""
 
@@ -607,7 +607,7 @@ def _filled_variation(query, original, *, recover=False):
     return _FilledVariation(row_order, values, upper, inverse, rows, ptr, pattern, options)
 
 
-@derivative(SelectedInverseEntries, proof="Structax.Sparse.selected_inverse_derivative")
+@pullback(SelectedInverseEntries, proof="Structax.Sparse.selected_inverse_derivative")
 def selected_inverse_pullback(
     query: SelectedInverseEntries, value: Array, cotangent: Array, *, original
 ):

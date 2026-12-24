@@ -101,28 +101,28 @@ print(marginal_terms.cost(*stand_in))
 ```
 
 ```text
-solve(K, y)
-  woodbury  (K)  [update: K.terms[1]]
-    apply_sum  (K)
-      apply_leaf  (K.terms[0])
-      apply_product  (intermediate of K)
-        apply_leaf  (K.terms[1].factors[1])
-        through_a_form  (intermediate of K)
-          cholesky  (intermediate of K)  [shared by solve(K, y), logdet(K)]
-            materialize_dense  (intermediate of K)  [shared by solve(K, y), logdet(K)]
-              apply_leaf  (K.terms[1].factors[1])
-          apply_product  (intermediate of K)
-            solve_triangular  (intermediate of K)
-            solve_triangular  (intermediate of K)
-        apply_leaf  (K.terms[1].factors[0])
-logdet(K)
-  logdet_lowrank_update  (K)  [update: K.terms[1]]
-    logdet_congruent  (K.terms[0])
-      logabsdet_unitary  (K.terms[0])
-    through_a_form  (intermediate of K)
-      cholesky  (intermediate of K)  [shared]
-      logdet_congruent  (intermediate of K)
-        logabsdet_leaf  (intermediate of K)
+solve(Phi, y)
+  woodbury  (Phi)  [update: Phi]
+    apply_sum  (Phi)
+      apply_leaf  (Phi.terms[0])
+      apply_product  (intermediate of Phi)
+        apply_leaf  (Phi)
+        through_a_form  (intermediate of Phi)
+          cholesky  (intermediate of Phi)  [shared by solve(Phi, y), logdet(Phi)]
+            materialize_dense  (intermediate of Phi)  [shared by solve(Phi, y), logdet(Phi)]
+              apply_leaf  (Phi)
+          apply_product  (intermediate of Phi)
+            solve_triangular  (intermediate of Phi)
+            solve_triangular  (intermediate of Phi)
+        apply_leaf  (Phi)
+logdet(Phi)
+  logdet_lowrank_update  (Phi)  [update: Phi]
+    logdet_congruent  (Phi.terms[0])
+      logabsdet_unitary  (Phi.terms[0])
+    through_a_form  (intermediate of Phi)
+      cholesky  (intermediate of Phi)  [shared]
+      logdet_congruent  (intermediate of Phi)
+        logabsdet_leaf  (intermediate of Phi)
 stage         |    flops | stored entries | depth
 factor        | 41067863 |          24581 |    10
 solve(Phi, y) |  1321252 |          39226 |    27

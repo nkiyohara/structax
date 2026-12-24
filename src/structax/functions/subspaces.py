@@ -13,7 +13,7 @@ from ..properties import isometric, unitary
 from ..queries import Query, real_dtype, working_precision
 from ..result import Status
 from ..rules import forms as factored_forms
-from ..rules.core import Pullback, derivative, properties_of, reduction, tangent
+from ..rules.core import Pullback, properties_of, pullback, reduction, tangent
 from .spectral import matrix_array
 
 _PROOF = "Structax.SymplecticAngles."
@@ -224,7 +224,7 @@ def principal_angles_tangent(query: PrincipalAngles, value, d, *, held):
     return d(lambda q: _angle_variation(value, held, q.operator))
 
 
-@derivative(PrincipalAngles, proof=_PROOF + "principal_angles_variation")
+@pullback(PrincipalAngles, proof=_PROOF + "principal_angles_variation")
 def principal_angles_pullback(query: PrincipalAngles, value, cotangent, *, held):
     """Transpose the singular-value variation in the real inner product."""
     if not held:

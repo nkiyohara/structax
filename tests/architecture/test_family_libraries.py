@@ -54,15 +54,15 @@ def test_family_library(name, tmp_path):
         op = example(name)
         x = jnp.arange(1.0, op.shape[1] + 1)
         expected = jnp.array([5.0, 8.0, 11.0]) if name == "tiled" else op.matvec(x)
-        for lib in (family_library(name), s.api.default_library):
+        for lib in (family_library(name), s.api.default_rules):
             path = tmp_path / "operator.npz"
-            s.serialization.save_operator(op.H, path, library=lib)
-            restored = s.serialization.load_operator(path, library=lib, backend="jax").H
+            s.serialization.save_operator(op.H, path, rules=lib)
+            restored = s.serialization.load_operator(path, rules=lib, backend="jax").H
             assert type(restored) is type(op)
 
             def apply(rhs):
                 return s.compute(
-                    (2 * restored) @ rhs, library=lib, limits=s.Limits(max_dense_entries=0)
+                    (2 * restored) @ rhs, rules=lib, limits=s.Limits(max_dense_entries=0)
                 )
 
             y, dy = jax.jvp(apply, (x,), (3 * x,))
@@ -87,7 +87,7 @@ def test_import_closure_in_clean_interpreter(name):
 from importlib import import_module
 import sys
 from structax.families.graph import manifest,closure,family_providers
-from structax.rules.library import Library,Provider
+from structax.rules import Rules,Provider
 
 name=sys.argv[1]
 specs=manifest()["families"]
@@ -98,7 +98,7 @@ for path in sys.modules:
     assert not path.startswith(("structax.generic", "structax.functions")),path
 from structax.generic import catalog
 base=Provider("structax.generic",1,catalog.RULES,catalog.KERNELS,catalog.CODECS)
-library=Library.compose(base,*providers.values())
+library=Rules.compose(base,*providers.values())
 for path in sys.modules:
     if path.startswith("structax.families."):
         assert path.split(".")[2] in (*names,"graph"),path
@@ -132,7 +132,7 @@ def test_complex_sparse_phase_on_transposed_support(orientation):
         def loss(x):
             a = orient(static_sparse(x, rows, cols, (3, 3)))
             (phase, y), z = s.compute(
-                (s.slogdet(a), s.logabsdet(a)), library=lib, limits=s.Limits(max_dense_entries=0)
+                (s.slogdet(a), s.logabsdet(a)), rules=lib, limits=s.Limits(max_dense_entries=0)
             )
             return phase.real + 2 * phase.imag + y + z
 
@@ -141,7 +141,7 @@ def test_complex_sparse_phase_on_transposed_support(orientation):
             phase, y = jnp.linalg.slogdet(orient(m))
             return phase.real + 2 * phase.imag + 2 * y
 
-        for lib in (family_library("sparse"), s.api.default_library):
+        for lib in (family_library("sparse"), s.api.default_rules):
             np.testing.assert_allclose(
                 jax.jvp(loss, (v,), (dx,)), jax.jvp(ref, (v,), (dx,)), atol=1e-12
             )

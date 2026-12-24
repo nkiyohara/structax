@@ -228,8 +228,8 @@ def _semiseparable(array, data):
         array(d),
         array(u),
         array(v),
-        None,
         stx.positive_definite,
+        transitions=None,
         chunk_size=2,
     )
     return Case(operator, np.diag(d) + lower + lower.conj().T, "solve")
@@ -265,7 +265,7 @@ def _tiled_kernel(array, data):
         return left[:, None] * right[None, :] + 1
 
     return Case(
-        stx.structures.tiled_kernel(entries, array(x), array(y), tile_size=2), entries(x, y)
+        stx.structures.tiled_kernel(entries, array(x), right=array(y), tile_size=2), entries(x, y)
     )
 
 

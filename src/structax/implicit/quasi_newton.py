@@ -47,7 +47,16 @@ register_kinds(BFGS, LBFGS)
 
 
 def _quasi_newton(
-    objective, gradient, initial, params, optimizer, atol, max_iterations, rules, limits
+    objective,
+    gradient,
+    initial,
+    params,
+    optimizer,
+    atol,
+    max_iterations,
+    rules,
+    limits,
+    verify_residuals,
 ):
     xp = array_namespace(initial)
     backend = backend_of(initial)
@@ -73,6 +82,7 @@ def _quasi_newton(
         approximation = bfgs_inverse(steps, changes, scale=optimizer.scale)
         direction = execute_results(
             apply(approximation, -g),
+            verify_residuals=verify_residuals,
             rules=rules,
             limits=replace(limits, max_dense_entries=0),
         )

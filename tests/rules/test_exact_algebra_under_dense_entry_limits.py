@@ -324,7 +324,7 @@ def test_exact_core_registry_and_proofs_preserved():
                 lowrank_complement: "families.low_rank",
             }
             owner = owners.get(module, "structax.generic")
-            assert [p.id for p in stx.api.default_library.providers if rule in p.rules] == [owner]
+            assert [p.id for p in stx.api.default_rules.providers if rule in p.rules] == [owner]
             assert sum(candidate is rule for candidate in core_rules) == int(
                 owner == "structax.generic"
             )

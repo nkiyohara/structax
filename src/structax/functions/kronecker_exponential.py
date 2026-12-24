@@ -13,7 +13,7 @@ from ..operators import AppliedFunction, Inverse, Kronecker, MatrixFunction, Sum
 from ..planner.internal_queries import ResidualAction
 from ..queries import Apply, DiagonalEntries, Query, Trace, apply, working_precision
 from ..rules import forms as factored_forms
-from ..rules.core import Pullback, derivative, reduction, tangent
+from ..rules.core import Pullback, pullback, reduction, tangent
 from ..rules.forwarding import as_original, forward_query
 from .matrix_functions import matrix_function_pullback, matrix_function_tangent
 from .matrix_functions import rules as matrix_function_rules
@@ -197,7 +197,7 @@ def kronecker_exponential_tangent(query: Apply, value, d, *, held):
     )
 
 
-@derivative(
+@pullback(
     Apply,
     specializes=matrix_function_pullback,
     producers=(exponential_kronecker_sum,),
@@ -252,7 +252,7 @@ def _entry_differentials():
     for query, name in ((Trace, "trace"), (DiagonalEntries, "diagonal")):
         for suffix, decorator, body in (
             ("tangent", tangent, _entry_tangent),
-            ("pullback", derivative, _entry_pullback),
+            ("pullback", pullback, _entry_pullback),
         ):
             parent = next(
                 rule

@@ -23,7 +23,7 @@ from ..queries import (
 )
 from ..result import Status
 from ..rules import forms as factored_forms
-from ..rules.core import Pullback, derivative, fact, reduction, tangent
+from ..rules.core import Pullback, fact, pullback, reduction, tangent
 
 _PROOF = "Structax.CompatibleQZ.compatible"
 _DERIVATIVE = "Structax.CompatibleQZ.sensitivity"
@@ -286,7 +286,7 @@ def compatible_tangent(query: CompatibleSolve, value, d, *, original):
     return y + _act(a.kernel, g)
 
 
-@derivative(CompatibleSolve, proof=_DERIVATIVE)
+@pullback(CompatibleSolve, proof=_DERIVATIVE)
 def compatible_pullback(query: CompatibleSolve, value, cotangent, *, original):
     """Solve one adjoint bordered system and pair its two rows with their variations."""
     a = original.operator

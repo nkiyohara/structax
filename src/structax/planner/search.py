@@ -125,11 +125,11 @@ def search(
     rules: Rules,
     limits: Limits,
     *,
-    verify_residuals: bool,
     varied=None,
     default_dtype=None,
     held_forms=False,
     alternatives: Literal["defer", "expand", "preserve"] = "defer",
+    verify_residuals: bool,
 ) -> GoalGraph:
     """Expand candidate rules on structure. In a derivative, `varied` gives the input
     slots being differentiated, and each asked query keeps its independent inputs.
@@ -393,8 +393,8 @@ class _Search:
         varied,
         default_dtype,
         *,
-        verify_residuals: bool,
         dense_entry_limit: int,
+        verify_residuals: bool,
     ):
         self.backend = backend
         self.rules = rules

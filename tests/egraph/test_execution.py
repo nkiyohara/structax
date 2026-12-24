@@ -154,7 +154,7 @@ def test_inverse_after_upstream_contraction():
     tensor = einsum("abc,ia,jb->ij|c", core, u, v)
     d, e = [1 + rng.random(n) for _ in range(2)]
     diagonals = TensorNetwork.from_diagonal(d).tensor_product(TensorNetwork.from_diagonal(e))
-    inverse = TensorNetwork.from_array(stx.inv(diagonals), diagonals.signature)
+    inverse = TensorNetwork.from_array(stx.inv(diagonals), signature=diagonals.signature)
     query = stx.apply(inverse @ tensor, z)
     with stx.use_backend("numpy"):
         plan = stx.plan(query, limits=Limits(max_dense_entries=0))

@@ -86,13 +86,16 @@ def _operator(kind, entries, chunk_size, array=jnp.asarray):
         )
     elif kind == "mirrored":
         d = d.real.astype(d.dtype)
-        operator = stx.state_space.semiseparable(*convert(d, u, v, a), **kwargs)
+        operator = stx.state_space.semiseparable(
+            *convert(d, u, v), transitions=None if a is None else array(a), **kwargs
+        )
         side += side.conj().T
     else:
         _, p, q, t, _ = _entries(len(d), u.shape[1] + 1, d.dtype, a is not None, seed=18)
         upper_u, upper_v, upper_transitions = convert(p, q, t)
         operator = stx.state_space.semiseparable(
-            *convert(d, u, v, a),
+            *convert(d, u, v),
+            transitions=None if a is None else array(a),
             upper_u=upper_u,
             upper_v=upper_v,
             upper_transitions=upper_transitions,

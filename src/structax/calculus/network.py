@@ -102,7 +102,7 @@ def _product_network(value, signature):
     return reduce(
         TensorNetwork.compose,
         (
-            TensorNetwork.from_array(part, Signature(outputs=out, inputs=inp))
+            TensorNetwork.from_array(part, signature=Signature(outputs=out, inputs=inp))
             for part, out, inp in zip(factors, spaces[:-1], spaces[1:], strict=True)
         ),
     )
@@ -119,7 +119,7 @@ def _pair_occurrence(environment, fixed, value):
         seed = (
             environment
             if environment.signature == fixed.signature
-            else TensorNetwork.from_array(environment, fixed.signature)
+            else TensorNetwork.from_array(environment, signature=fixed.signature)
         )
         return operator_scalar(fixed, seed)(value)
     elif isinstance(value, Dense):
@@ -135,7 +135,7 @@ def _pair_occurrence(environment, fixed, value):
             return _action_pairing(environment, fixed, value)
         # Leave the structured generator in the pairing so the contraction
         # planner can use its action and compact representation.
-        varied = TensorNetwork.from_array(value, environment.signature)
+        varied = TensorNetwork.from_array(value, signature=environment.signature)
         return kernels.real(network_entries(pair_networks(environment, varied)))
     return _pair(network_entries(environment), value)
 
@@ -182,7 +182,9 @@ def operator_scalar(network, seed, *, fixed=None):
 
 
 def _entry_seed(operator, cotangent):
-    return TensorNetwork.from_array(cotangent.reshape(operator.tensor_shape), operator.signature)
+    return TensorNetwork.from_array(
+        cotangent.reshape(operator.tensor_shape), signature=operator.signature
+    )
 
 
 def _mask_matrix_factor(value, active, axis):
@@ -256,10 +258,12 @@ def network_rhs(vector, space, columns):
         state = vector._recut(range(cut), range(cut, len(vector.signature.axes)))
         if state.signature == signature:
             return state
-        return TensorNetwork.from_array(state, signature)
+        return TensorNetwork.from_array(state, signature=signature)
     if isinstance(vector, Operator):
-        return TensorNetwork.from_array(vector, signature)
-    return TensorNetwork.from_array(vector.reshape(space.shape + columns.shape), signature)
+        return TensorNetwork.from_array(vector, signature=signature)
+    return TensorNetwork.from_array(
+        vector.reshape(space.shape + columns.shape), signature=signature
+    )
 
 
 def network_directions(network, d):

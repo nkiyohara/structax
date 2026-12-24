@@ -83,7 +83,14 @@ def test_factored_kfac_uses_separate_shifts(factors):
 def test_kfac_preserves_operator_promises(factors):
     a, g = factors
     a = stx.dense(-a, stx.hermitian)
-    h = cx.kfac(a, g, damping=0.4, properties=(stx.hermitian,))
+    h = stx.assume(
+        cx.kfac(
+            a,
+            g,
+            damping=0.4,
+        ),
+        stx.hermitian,
+    )
     assert h.properties == frozenset((stx.hermitian,))
     assert h.terms[0].factors[0] is a
 

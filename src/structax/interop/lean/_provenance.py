@@ -71,7 +71,7 @@ def _certificate_steps(assembled, root):
 
 def _derivative_steps(plan, index, goal, arguments, mode, declared):
     derivative = plan._forward if mode == "forward" else plan._reverse
-    kind = "tangent" if mode == "forward" else "derivative"
+    kind = "tangent" if mode == "forward" else "pullback"
     query = primal_query(goal, arguments)
     path: tuple[Rule, ...] = ()
     while query is not None:

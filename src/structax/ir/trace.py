@@ -79,10 +79,10 @@ class Builder:
         binding=None,
         symbolic=False,
         default_dtype=None,
-        verify_residuals: bool = True,
-        limits: Limits = Limits(),
         dense_entry_limit: int | None = None,
         preserve_alternatives: bool = False,
+        limits: Limits = Limits(),
+        verify_residuals: bool = True,
     ):
         self.symbolic = symbolic
         self.binding = (

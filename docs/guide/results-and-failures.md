@@ -1,6 +1,6 @@
 # Results and failures
 
-Every answer carries a status. With the default `checks="full"`, a direct
+Every answer carries a status. With the default `verify_residuals=True`, a direct
 solve is accepted only when its backward-error estimate is at most the tolerance
 $\tau(n, \mathrm{dtype})$ defined [below](#what-a-solve-checks), and a named iteration
 only when it meets its own stopping tolerance. By default a failed floating-point or
@@ -171,10 +171,9 @@ $\|r\|_2 \leq \mathrm{rtol}\,\|b\|_2+\mathrm{atol}$.
 The absolute term matters for a small or zero right-hand side. Least squares
 can additionally apply $A^\mathsf{H}$ to test stationarity.
 
-Use `checks="full"` (the default) or `checks="fast"` on `compute`, `results`,
-`plan`, `explain` and `cost`. These correspond to `verify_residuals=True` and
-`False` respectively. Passing both options raises `ValueError`. For a decorated
-builder, `fast = fn.with_checks("fast")` leaves `fn.checks` unchanged. Compile
+Use `verify_residuals=True` (the default) or `verify_residuals=False` on `compute`, `results`,
+`plan`, `explain` and `cost`. For a decorated
+builder, `fast = fn.with_options(verify_residuals=False)` leaves `fn.verify_residuals` unchanged. Compile
 each variant separately with `jax.jit`. Checked execution with Lean requires
 full checks.
 
@@ -231,11 +230,11 @@ answer built from several parts takes the worst status of its parts.
 | `errors=` | A failed floating-point or complex answer | A failed integer or boolean answer |
 |---|---|---|
 | not given | NaN | Raises `stx.NumericalError` |
-| `"nan"` | NaN | Refused before running: NaN cannot be represented |
+| `"nan"` | NaN | Raises `stx.NumericalError` |
 | `"raise"` | Raises `stx.NumericalError` | Raises `stx.NumericalError` |
 | `"warn"` | NaN with a warning for concrete failures | Warns on concrete failure and raises `stx.NumericalError` |
 
-Domain functions such as `Gaussian.log_prob` accept `errors="nan"` or `errors="raise"`.
+Domain functions such as `Gaussian.log_prob` accept all three policies.
 
 Use `errors="warn"` on `stx.compute`, decorated builders, plans, compiled plans
 or `stx.values` to get a `RuntimeWarning` for each concrete failed result.
@@ -259,16 +258,13 @@ except stx.NumericalError as error:
     print(error)
 
 H = stx.dense(jnp.array([[2.0, 0.0], [0.0, -1.0]]), stx.hermitian)
-try:
-    stx.compute(stx.linalg.inertia(H), errors="nan")
-except ValueError as error:
-    print(error)
+print(stx.compute(stx.linalg.inertia(H), errors="nan"))
 ```
 
 ```text
 [nan nan nan]
 Structax result failed at output with UNRESOLVED, backward_error=0.211325 > tol=5.32907e-15, residual_norm=1, rhs_norm=1.73. Use higher precision or reformulate the operator.
-output has dtype int32, which cannot represent errors="nan". Use stx.results(...) or errors="raise".
+[1 1 0]
 ```
 
 The diagonal solve substitutes one for the zero divisor so it can finish
@@ -277,7 +273,7 @@ against the original matrix. The zero still makes the solve `UNRESOLVED`,
 so the returned value is NaN even if the residual happens to be zero.
 
 `stx.linalg.inertia` counts eigenvalues, so its answer is integral. An explicit
-`errors="nan"` on it is refused before anything runs, since an integer cannot be NaN.
+`errors="nan"` returns the counts on success and raises on failure.
 
 ## Inside `jit`, `vmap` and `grad`
 

@@ -33,7 +33,7 @@ from ...operators.capabilities import (
     stored_frobenius_parts,
 )
 from ...operators.helpers import array_input, promote_dtypes, static_size, stored_matrix_lower_bound
-from ...properties import Property, assume, hermitian
+from ...properties import Property, assume, hermitian, validate_builder
 from ...queries import Query, working_precision
 
 
@@ -184,7 +184,7 @@ def block_banded(
 
 
 def block_tridiagonal(
-    diagonal: Array, lower: Array, upper: Array | None = None, *properties: Property
+    diagonal: Array, lower: Array, *properties: Property, upper: Array | None = None
 ) -> BlockBanded:
     """The block tridiagonal matrix with these diagonal, lower and upper blocks.
 
@@ -204,6 +204,7 @@ def block_tridiagonal(
     Returns:
         The N b × N b operator. With N = 1 it is the single diagonal block.
     """
+    validate_builder(properties, diagonal=diagonal, lower=lower, upper=upper)
     lower, diagonal = array_input(lower, 3), array_input(diagonal, 3)
     count = diagonal.shape[0]
     if diagonal.shape[1] != diagonal.shape[2] or lower.shape != (
@@ -477,7 +478,7 @@ def periodic_block_tridiagonal(
     See L. G. Molinari, Linear Algebra Appl. 429 (2008), for block tridiagonal
     matrices with corners. The `core_properties` apply before adding the corners.
     """
-    core = block_tridiagonal(diagonal, lower, upper, *core_properties)
+    core = block_tridiagonal(diagonal, lower, *core_properties, upper=upper)
     count, width = core.blocks[0], core.bands[0].shape[1]
     corner_lower, corner_upper = array_input(corner_lower, 2), array_input(corner_upper, 2)
     if corner_lower.shape != (width, width) or corner_upper.shape != (width, width):
@@ -500,7 +501,7 @@ def periodic_block_tridiagonal(
     if count == 2:
         lower, diagonal, upper = core.bands
         return block_tridiagonal(
-            diagonal, k.add(lower, corner_lower), k.add(upper, corner_upper), *properties
+            diagonal, k.add(lower, corner_lower), *properties, upper=k.add(upper, corner_upper)
         )
     first = k.arange(core.bands[0], n=width)
     endpoints = selection(k.concatenate((first, first + (count - 1) * width)), core.shape[0]).H
@@ -515,14 +516,21 @@ def _as_operator(a):
 def bordered_block_banded(
     core: Operator,
     boundary_rows,
+    *properties: Property,
     boundary_columns=None,
     boundary_block=None,
-    *properties: Property,
 ) -> Operator:
     """Append a border to a square core, defaulting upper columns to the lower adjoint.
 
     When `boundary_block` is omitted, split it from the last columns of `boundary_rows`.
     """
+    validate_builder(
+        properties,
+        core=core,
+        boundary_rows=boundary_rows,
+        boundary_columns=boundary_columns,
+        boundary_block=boundary_block,
+    )
     n, columns = core.shape
     if n != columns:
         raise ValueError("the bordered core must be square")

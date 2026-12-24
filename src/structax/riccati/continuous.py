@@ -6,7 +6,7 @@ from typing import Any, Literal
 
 from .._domain import adjoint as _adjoint
 from ..api.domain_functions import domain_function
-from ..limits import Limits
+from ..limits import Limits, strict_bool
 from ..methods import Method
 from ..result import Result
 from ..rules import Rules
@@ -33,10 +33,11 @@ def solve_continuous_are(
     atol: float = 0.0,
     max_iterations: int = 50,
     stability_margin: float = 0.0,
-    limits: Limits | None = None,
     derivative_method: Method | Literal["direct"] | None = None,
     derivative_rtol: float | None = None,
     rules: Rules | None = None,
+    limits: Limits | None = None,
+    verify_residuals: bool = True,
 ) -> Result[Any]:
     """Solve AᴴX + XA − XBR⁻¹BᴴX + Q = 0 by damped Newton–Kleinman.
 
@@ -74,6 +75,7 @@ def solve_continuous_are(
     Returns:
         The stabilizing solution X, or its checked `Result` with `.results(...)`.
     """
+    verify_residuals = strict_bool(verify_residuals)
     return _solve(
         a,
         b,
@@ -90,5 +92,6 @@ def solve_continuous_are(
         derivative_method=derivative_method,
         derivative_rtol=derivative_rtol,
         limits=limits,
+        verify_residuals=verify_residuals,
         rules=rules,
     )

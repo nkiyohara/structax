@@ -274,10 +274,10 @@ for the surrounding class and any captured functions still apply.
 A decorated method binds like a function. `model.f(x)`, `Model.f(model, x)` and,
 for a decorated `__call__`, `model(x)` give the builder the same receiver, and
 `argnums` counts only the arguments after it: `argnums=0` selects `x`. The bound
-`model.f` keeps `.plan`, `.explain`, `.results` and `.with_checks` and stores nothing
+`model.f` keeps `.plan`, `.explain`, `.results` and `.with_options` and stores nothing
 on `model`. Inspect and switch check levels outside `torch.compile(fullgraph=True)`:
 planning or explaining inside the captured frame fails, and so does creating a new
-`.with_checks(...)` variant there. Bind `fast = model.f.with_checks("fast")` before
+`.with_options(...)` variant there. Bind `fast = model.f.with_options(verify_residuals=False)` before
 compiling and call `fast(x)` inside. A `torch.nn.Module` with a decorated
 `forward` compiles `model(x)` with its hooks in one graph. For a plain class with a
 decorated `__call__`, PyTorch 2.15 and 2.16 compile `model.__call__(x)` and

@@ -21,12 +21,12 @@ def test_fixed_rank_covariance_shares_thin_svd_and_checks_rank():
         v = np.arange(17.0)
         factor = s.dense(b)
         q = (ex.log_pdet(factor, rank=2), s.pinv(factor, rank=2) @ v)
-        plan = s.plan(q, library=ex.library, limits=s.Limits(max_dense_entries=b.size))
+        plan = s.plan(q, rules=ex.rules, limits=s.Limits(max_dense_entries=b.size))
         assert count(plan, "svd") == 1
         value, solution = plan(q)
         np.testing.assert_allclose(value, 4 * np.log(2))
         np.testing.assert_allclose(solution, np.linalg.pinv(b) @ v)
-        bad = s.results(ex.log_pdet(factor, rank=3), library=ex.library)
+        bad = s.results(ex.log_pdet(factor, rank=3), rules=ex.rules)
         assert bad.status != s.Status.OK
         for rank in (0, -1, True, 4):
             with pytest.raises(ValueError):
@@ -50,7 +50,7 @@ def test_fixed_rank_variation_with_a_repeated_active_spectrum(complex_input):
             t = t * (1.0 + 0.2j)
 
         def f(b):
-            return s.compute(ex.log_pdet(s.dense(b), rank=2), library=ex.library)
+            return s.compute(ex.log_pdet(s.dense(b), rank=2), rules=ex.rules)
 
         exact = 2 * np.trace(np.linalg.pinv(b) @ t).real
         _, actual = jax.jvp(f, (b,), (t,))
@@ -67,7 +67,7 @@ def test_lazy_projector_closed_left_open_right(dense):
         p = ex.spectral_projector(a, interval=(2, 3))
         b = np.arange(4.0)
         q = p @ b, s.trace(p), (p @ a @ p) @ b
-        plan = s.plan(q, library=ex.library, limits=s.Limits(max_dense_entries=16 if dense else 0))
+        plan = s.plan(q, rules=ex.rules, limits=s.Limits(max_dense_entries=16 if dense else 0))
         y, tr, z = plan(q)
         np.testing.assert_allclose(y, [0, 1, 2, 0])
         np.testing.assert_allclose(tr, 2)
@@ -92,7 +92,7 @@ def test_refinement_precision_factor_reuse_and_failure_isolation():
 
         q = query(b)
         plan = s.plan(
-            q, library=ex.library, limits=s.Limits(working_dtype="float64", max_dense_entries=0)
+            q, rules=ex.rules, limits=s.Limits(working_dtype="float64", max_dense_entries=0)
         )
         assert count(plan, "cholesky") == 1
         y = plan(q)
@@ -104,7 +104,7 @@ def test_refinement_precision_factor_reuse_and_failure_isolation():
                 assert i.outputs[0].dtype == np.float64
         np.testing.assert_array_equal(y, np.linalg.inv(a.astype(float)).astype(a.dtype))
         failed = s.results(
-            query(np.array([[0.0, 1.0], [0.0, 1.0]]), corrections=1, rtol=0), library=ex.library
+            query(np.array([[0.0, 1.0], [0.0, 1.0]]), corrections=1, rtol=0), rules=ex.rules
         )
         np.testing.assert_array_equal(failed.status, [s.Status.OK, s.Status.NOT_CONVERGED])
         for args in [
@@ -116,7 +116,7 @@ def test_refinement_precision_factor_reuse_and_failure_isolation():
             with pytest.raises(ValueError):
                 ex.IterativeRefinement(**args)
         with pytest.raises(s.PlanningError):
-            s.plan(s.solve(s.dense(a), b, method=ex.IterativeRefinement()), library=ex.library)
+            s.plan(s.solve(s.dense(a), b, method=ex.IterativeRefinement()), rules=ex.rules)
 
 
 def test_refinement_uses_solved_equation_for_batched_reverse_mode():
@@ -127,7 +127,7 @@ def test_refinement_uses_solved_equation_for_batched_reverse_mode():
             q = s.solve(
                 s.dense(a, s.positive_definite), jnp.ones(2), method=ex.IterativeRefinement()
             )
-            return s.compute(q, library=ex.library).sum()
+            return s.compute(q, rules=ex.rules).sum()
 
         batch = jnp.stack((a, 2 * a))
         x = np.linalg.inv(batch) @ np.ones(2)
@@ -147,7 +147,7 @@ def test_exponential_actions_share_compatible_bases_and_keep_local_status():
 
         q = actions(b, 3, 0, 0.1, 0.2, 1e3)
         limits = s.Limits(max_dense_entries=0)
-        plan = s.plan(q, library=ex.library, limits=limits)
+        plan = s.plan(q, rules=ex.rules, limits=limits)
         assert count(plan, "arnoldi_projection") == count(plan, "eigh") == 1
         (basis,) = (u for u in uses(plan._assembled) if u.operation == "arnoldi_projection")
         (guarded_basis,) = (
@@ -157,7 +157,7 @@ def test_exponential_actions_share_compatible_bases_and_keep_local_status():
         )
         assert guarded_basis.references[0] >= 3
         distinct = tuple(actions(b.copy(), 3, t)[0] for t in (0.1, 0.2, 1e3))
-        separate = s.plan(distinct, library=ex.library, limits=limits)
+        separate = s.plan(distinct, rules=ex.rules, limits=limits)
         assert count(separate, "arnoldi_projection") == 3
         assert int(plan._program.work.flops) < int(separate._program.work.flops)
         stored = int(plan._program.work.stored_entries)
@@ -165,7 +165,7 @@ def test_exponential_actions_share_compatible_bases_and_keep_local_status():
         with pytest.raises(s.PlanningError):
             s.plan(
                 q,
-                library=ex.library,
+                rules=ex.rules,
                 limits=s.Limits(max_dense_entries=0, max_stored_entries=stored - 1),
             )
         out = plan.results(q)
@@ -174,7 +174,7 @@ def test_exponential_actions_share_compatible_bases_and_keep_local_status():
             np.testing.assert_allclose(result.value, np.exp(time * d))
         assert out[-1].status != s.Status.OK
         other = q[:2] + actions(b.copy(), 3, 0.3) + actions(b, 1, 0.4)
-        plan = s.plan(other, library=ex.library, limits=limits)
+        plan = s.plan(other, rules=ex.rules, limits=limits)
         assert count(plan, "arnoldi_projection") == 3
         assert plan.results(other)[-1].status != s.Status.OK
         for times in ((), (np.inf,)):
@@ -212,7 +212,7 @@ def test_projector_endpoints_are_part_of_the_portable_identity(tmp_path):
         for interval, expected in [((1, 2), [1, 0, 0]), ((2, 4), [0, 1, 1])]:
             for _ in range(2):
                 q = ex.spectral_projector(a, interval=interval) @ b
-                p = s.plan(q, library=ex.library, cache=tmp_path)
+                p = s.plan(q, rules=ex.rules, cache=tmp_path)
                 np.testing.assert_allclose(p(q), expected)
         assert len(list(tmp_path.glob("*.json"))) == 2
 
@@ -223,6 +223,6 @@ def test_refinement_rejects_missing_residual_precision_during_planning():
         a = s.dense(jnp.eye(3, dtype=jnp.float32), s.positive_definite)
         b = jnp.ones(3, dtype=jnp.float32)
         with pytest.raises(s.PlanningError, match="jax_enable_x64"):
-            s.plan(s.solve(a, b, method=ex.IterativeRefinement()), library=ex.library)
+            s.plan(s.solve(a, b, method=ex.IterativeRefinement()), rules=ex.rules)
         q = s.solve(a, b, method=ex.IterativeRefinement(residual_dtype="float32"))
-        np.testing.assert_array_equal(s.compute(q, library=ex.library), b)
+        np.testing.assert_array_equal(s.compute(q, rules=ex.rules), b)

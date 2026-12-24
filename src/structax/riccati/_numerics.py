@@ -11,8 +11,13 @@ from ..properties import positive_definite
 from ..queries import solve as linear_solve
 
 
-def _checked_solve(a, b, limits, rules):
-    return execute_results(linear_solve(dense(a, positive_definite), b), limits=limits, rules=rules)
+def _checked_solve(a, b, limits, rules, verify_residuals):
+    return execute_results(
+        linear_solve(dense(a, positive_definite), b),
+        limits=limits,
+        verify_residuals=verify_residuals,
+        rules=rules,
+    )
 
 
 def _norm(x):

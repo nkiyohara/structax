@@ -218,6 +218,7 @@ if backend=="jax":
     import jax.numpy as xp
 rules=registry()
 lib=library()
+with_codecs=s.rules.Rules.compose(s.api.default_rules,s.rules.Provider("foreign.records",1,codecs=CODECS)).extend(*RULES).with_kernels(rules.kernels)
 with s.use_backend(backend):
     u=xp.arange(12,dtype=xp.float32).reshape(6,2)/30
     d=xp.arange(1.,7.,dtype=xp.float32)
@@ -235,26 +236,26 @@ with s.use_backend(backend):
             load_operator("op.npz",backend="numpy")
         with pytest.raises((ValueError,TypeError)):
             load_plan("plan.json",rules=rules)
-        p=load_plan("plan.json",rules=rules,codecs=CODECS)
-        loaded=load_operator("op.npz",backend="numpy",codecs=CODECS)
-        portable=load_plan("library.json",library=lib)
+        p=load_plan("plan.json",rules=with_codecs)
+        loaded=load_operator("op.npz",backend="numpy",rules=with_codecs)
+        portable=load_plan("library.json",rules=lib)
         with pytest.raises(ValueError,match="fingerprint"):
-            load_plan("library.json",library=s.api.default_library)
+            load_plan("library.json",rules=s.api.default_rules)
         np.testing.assert_allclose(portable(q(d,u,b)),exact(d,u,b),rtol=2e-5)
         np.testing.assert_allclose(p(s.solve(loaded,b*2)),exact(d,u,b*2),rtol=2e-5)
     elif mode=="save":
-        p=s.plan(query,rules=rules,limits=limits)
+        p=s.plan(query,rules=with_codecs,limits=limits)
         assert any(r.name=="woodbury" for r in p.rules_used)
         assert sum(ins.op=="gram_action" for ins in p._program.body)==1
         np.testing.assert_allclose(p(query),exact(d,u,b),rtol=2e-5)
-        save_operator(op(d,u),"op.npz",codecs=CODECS)
-        save_plan(p,"plan.json",codecs=CODECS)
-        portable=s.plan(query,library=lib,limits=limits)
-        save_plan(portable,"library.json",library=lib)
+        save_operator(op(d,u),"op.npz",rules=with_codecs)
+        save_plan(p,"plan.json")
+        portable=s.plan(query,rules=lib,limits=limits)
+        save_plan(portable,"library.json")
         with pytest.raises((Unsupported,s.PlanningError)):
             s.plan(query,rules=s.api.default_rules.extend(*RULES),limits=limits)
     else:
-        def f(d,u,b): return s.compute(q(d,u,b),library=lib,limits=limits)
+        def f(d,u,b): return s.compute(q(d,u,b),rules=lib,limits=limits)
         args=d,u,b
         tangents=b,u/3,d
         for a,c in zip(jax.jvp(f,args,tangents),jax.jvp(exact,args,tangents),strict=True):

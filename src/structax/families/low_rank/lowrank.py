@@ -52,7 +52,7 @@ from ...queries import (
 )
 from ...result import Status
 from ...rules import forms as factored_forms
-from ...rules.core import Pullback, derivative, factorization, properties_of, reduction, tangent
+from ...rules.core import Pullback, factorization, properties_of, pullback, reduction, tangent
 from ...rules.forwarding import as_original
 
 MATRIX_COMPUTATIONS = (
@@ -384,7 +384,7 @@ def sample_psd_diagonal(a: Diagonal, key: Any, num_samples: int | None) -> Any:
     return (values if num_samples is None else values[:, None]) * draws
 
 
-@derivative(SqrtFactor, differentiates_forms=True, proof=PROOF + "root_differential")
+@pullback(SqrtFactor, differentiates_forms=True, proof=PROOF + "root_differential")
 def sqrt_factor_pullback(query: SqrtFactor, value: Any, cotangent: Any) -> Pullback:
     """Differentiate the explicitly chosen covariance factor, keeping its gauge."""
     return Pullback({}, lambda a: k.real(k.sum(k.conj(cotangent) * value)))
@@ -422,7 +422,7 @@ def _qr_root_variation(factor, variation):
     return k.matmul(factor, lower)
 
 
-@derivative(
+@pullback(
     SqrtFactor,
     where=lambda q: (
         isinstance(q.method, QRCholesky) or (q.method is None and _automatic_qr(q.operator))

@@ -61,9 +61,9 @@ from ...queries import (
 )
 from ...rules.core import (
     Pullback,
-    derivative,
     infer,
     properties_of,
+    pullback,
     reduction,
     rewrite,
     tangent,
@@ -299,14 +299,14 @@ def partial_trace(
         (n, n) for n in shape
     ):
         space = TensorSpace(tuple(map(Axis, shape)))
-        result = TensorNetwork.from_array(a, Signature(outputs=space, inputs=space)).partial_trace(
-            axes
-        )
+        result = TensorNetwork.from_array(
+            a, signature=Signature(outputs=space, inputs=space)
+        ).partial_trace(axes)
     elif isinstance(a, (Dense, Diagonal)):
         space = TensorSpace(tuple(map(Axis, shape)))
-        result = TensorNetwork.from_array(a, Signature(outputs=space, inputs=space)).partial_trace(
-            axes
-        )
+        result = TensorNetwork.from_array(
+            a, signature=Signature(outputs=space, inputs=space)
+        ).partial_trace(axes)
     else:
         result = _trace_blocks(a, shape, axes) if isinstance(a, BlockDiagonal) else None
         if result is None:
@@ -527,7 +527,7 @@ def _tucker_projected(a, fixed, held, count):
     return kernels.real(ask(DiagonalEntries(operator=left.H @ a @ right)))
 
 
-@derivative(
+@pullback(
     SingularValues,
     producers=(tucker_singular_values,),
     specializes=svdvals_pullback,

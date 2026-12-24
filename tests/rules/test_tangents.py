@@ -647,7 +647,7 @@ def test_matrix_uses_the_residuals_of_the_action_on_its_own_basis_columns(keep):
         assert bool(held) == keep
         return d(lambda varied: varied.operator.matvec(b) + q.operator.matvec(varied.vector))
 
-    @stx.rules.derivative(Apply, producers=(product,))
+    @stx.rules.pullback(Apply, producers=(product,))
     def pull(q, value, bar, *, held):
         with pytest.raises(TypeError):
             held["other"] = value

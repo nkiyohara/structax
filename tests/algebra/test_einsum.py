@@ -159,7 +159,7 @@ def test_typed_signatures_for_sums_kronecker_products_and_inverses():
     right = TensorSpace((Axis(2, "right", (1, 1)),))
     mode = Signature(outputs=left, inputs=right)
     with stx.use_backend("numpy"):
-        typed = TensorNetwork.from_array(np.diag([2.0, 3.0]), mode)
+        typed = TensorNetwork.from_array(np.diag([2.0, 3.0]), signature=mode)
         plain = stx.dense(np.eye(2))
         summed = plain + typed
         assert as_operator(summed, out_axes=(0,), in_axes=(1,)).signature == mode
@@ -185,7 +185,9 @@ def test_sum_rejects_distinct_tensor_shapes_with_equal_flat_size(transpose):
 
 def test_addition_checks_tensor_axis_names_and_partitions():
     def state(row):
-        return TensorNetwork.from_array(np.ones(4), Signature(outputs=TensorSpace((row,))))
+        return TensorNetwork.from_array(
+            np.ones(4), signature=Signature(outputs=TensorSpace((row,)))
+        )
 
     named = state(Axis(4, "row"))
     partitioned = state(Axis(4, blocks=(1, 3)))
@@ -201,8 +203,8 @@ def test_batch_sum_has_the_same_compound_bond():
     b, i, j, r = (Axis(n, s) for n, s in ((2, "b"), (3, "i"), (4, "j"), (5, "r")))
     rng = np.random.default_rng(27)
     u, v = rng.normal(size=(2, 3, 5)), rng.normal(size=(2, 4, 5))
-    U = TensorNetwork.from_array(u, Signature(outputs=TensorSpace((b, i, r))))
-    V = TensorNetwork.from_array(v, Signature(outputs=TensorSpace((b, j, r))))
+    U = TensorNetwork.from_array(u, signature=Signature(outputs=TensorSpace((b, i, r))))
+    V = TensorNetwork.from_array(v, signature=Signature(outputs=TensorSpace((b, j, r))))
     direct = einsum("bir,bjr->ij", U, V)
     U, V = (as_operator(g, out_axes=(0, 1), in_axes=(2,)).expose_as_input() for g in (U, V))
     batched = U @ V.T
@@ -275,11 +277,13 @@ def test_operator_expressions_remain_lazy():
 def test_typed_graph_with_raw_array_and_broadcast():
     i = Axis(3, "i", (1, 2))
     x = np.arange(3)
-    typed = TensorNetwork.from_array(x, Signature(outputs=TensorSpace((i,))))
+    typed = TensorNetwork.from_array(x, signature=Signature(outputs=TensorSpace((i,))))
     g = einsum("i,i->i", typed, x)
     assert g.outputs == typed.outputs
     np.testing.assert_array_equal(evaluate_dense(g), x * x)
-    other = TensorNetwork.from_array(x, Signature(outputs=TensorSpace((Axis(3, "other"),))))
+    other = TensorNetwork.from_array(
+        x, signature=Signature(outputs=TensorSpace((Axis(3, "other"),)))
+    )
     with pytest.raises(ValueError, match="typed axes"):
         einsum("i,i->i", typed, other)
     singleton = einsum("ik->ik", x[None])

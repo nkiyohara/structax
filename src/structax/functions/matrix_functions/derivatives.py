@@ -13,7 +13,7 @@ from ...operators import AppliedFunction, Factored, FunctionVariation, Triangula
 from ...properties import unitary
 from ...queries import Apply, DiagonalEntries, QuadraticForm, Trace, diagonal
 from ...rules import forms
-from ...rules.core import Pullback, derivative, properties_of, reduction, tangent
+from ...rules.core import Pullback, properties_of, pullback, reduction, tangent
 from ...rules.forwarding import as_original
 from ._common import Array, _on_basis
 from .exact import _exact_function_query, _spectral_parts
@@ -168,7 +168,7 @@ def matrix_function_tangent(query: Apply, value: Array, d: Any, *, held) -> Arra
     return d(action)
 
 
-@derivative(
+@pullback(
     Apply,
     where=_apply_where,
     proof="Structax.Derivatives.function",
@@ -275,7 +275,7 @@ def _query_differentials():
     for query, forward, reverse in _ordinary_differentials:
         for rule, decorator, body in (
             (forward, tangent, _entry_function_tangent),
-            (reverse, derivative, _entry_function_pullback),
+            (reverse, pullback, _entry_function_pullback),
         ):
             exact = decorator(
                 query,
@@ -341,7 +341,7 @@ def lanczos_function_tangent(query, value, d, *, held):
     return d(lambda q: _lanczos_linearization(query, q.operator, q.vector, held))
 
 
-@derivative(
+@pullback(
     Apply,
     specializes=matrix_function_pullback,
     producers=(apply_function_lanczos,),

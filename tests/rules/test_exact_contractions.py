@@ -77,8 +77,10 @@ def _structured(kind, t, convert):
         )
         return getattr(stx, kind)(c, stx.positive_definite)
     if kind == "kron_sum":
-        a = stx.structures.tridiagonal_toeplitz(3, 2.0 + t, -0.2)
-        b = stx.structures.reflective_tridiagonal(4, 3.0 + 0.3 * t, convert(np.array(-0.1)))
+        a = stx.structures.tridiagonal_toeplitz(3, diagonal=2.0 + t, off_diagonal=-0.2)
+        b = stx.structures.reflective_tridiagonal(
+            4, diagonal=3.0 + 0.3 * t, off_diagonal=convert(np.array(-0.1))
+        )
         return stx.assume(
             stx.kron(a, stx.identity(4)) + stx.kron(stx.identity(3), b), stx.positive_definite
         )
