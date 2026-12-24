@@ -282,7 +282,7 @@ factor           | 242839 |          38613 |    26
 solve(K, y)      |  48624 |          10369 |    29
 logdet(K)        |  10074 |           4063 |    34
 diagonal(inv(K)) | 452000 |          74000 |    10
-checks           | 168089 |          48113 |   110
+checks           | 168096 |          48125 |   117
 ```
 
 One Cholesky factorization of the 10 × 10 core serves the solve, the log determinant
