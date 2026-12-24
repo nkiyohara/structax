@@ -151,6 +151,8 @@ class _Coefficient(TensorNode):
     """A scalar unit or zero retaining the field and device of an erased generator."""
 
     _statuses: tuple = ()
+    # Operators whose stored indices still decide the status of an answer.
+    _checked: tuple = ()
     cancellations: tuple = static(default=())
 
 

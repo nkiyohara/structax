@@ -41,6 +41,7 @@ from .expressions import (
     SingularValueFunction,
     Sum,
     _factors,
+    checks_indices,
     operators_in,
 )
 from .helpers import (
@@ -871,6 +872,15 @@ def inv(a: Operator) -> Operator:
     return assume(result, *kept) if kept else result
 
 
+def _checked_zero(source, dtype):
+    """The zero map of this shape, retaining a source whose indices still need a check."""
+    zero = Zero(source.shape, dtype)
+    if not checks_indices(source):
+        return zero
+    kept = Sum((0,), (source,))
+    return kept if _same_dtype(kept.dtype, dtype) else Sum((0, 1), (source, zero))
+
+
 def pinv(a: Operator, *, rtol: float | None = None, rank: int | None = None) -> Operator:
     """The Moore–Penrose pseudoinverse as a map.
 
@@ -903,7 +913,7 @@ def pinv(a: Operator, *, rtol: float | None = None, rank: int | None = None) -> 
             if rtol < 1 - gap:
                 return a.H
             if rtol > 1 + gap:
-                return Zero(a.shape[::-1], dtype)
+                return _checked_zero(a.H, dtype)
         if rtol is None and isinstance(a, Pseudoinverse) and a.rtol is None and a.rank is None:
             return a.operand
     if (
@@ -949,7 +959,7 @@ def null_space(a: Operator, *, rtol: float | None = None, rank: int | None = Non
         if (rank is None or rank == 0) and (isinstance(a, Zero) or not min(map(int, a.shape))):
             return identity(n, dtype=dtype)
         if a.index_storage is not None and a.basis_storage is not None and rank in (None, n):
-            return Zero((n, n), dtype)
+            return _checked_zero(a.H @ a, dtype)
     return NullSpace(a, rtol=rtol, rank=rank)
 
 

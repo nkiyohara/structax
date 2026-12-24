@@ -448,7 +448,8 @@ def _pivots_to_permutation(pivots):
 
 def _inverse_permutation(p):
     positions = torch.arange(p.shape[-1], dtype=torch.int64, device=p.device).expand(p.shape)
-    return torch.empty_like(positions).scatter(-1, p.long(), positions).to(p.dtype)
+    # Repeated indices leave gaps. Their checked action still gathers from these positions.
+    return torch.zeros_like(positions).scatter(-1, p.long(), positions).to(p.dtype)
 
 
 def _scatter_add(x, indices, *, n):

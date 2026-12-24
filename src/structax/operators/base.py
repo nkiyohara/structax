@@ -87,6 +87,14 @@ class Operator(PyTreeNode, Traversal, OperatorValue):
     # A symbolic cancellation must preserve the domain of a partial map.
     requires_domain_check: ClassVar[bool] = False
 
+    # Whether stored indices carry conditions that only an execution can check.
+    # An answer reports them even after algebra has removed this operator.
+    checks_indices: ClassVar[bool] = False
+
+    def index_checks(self) -> tuple:
+        """The statuses that this operator's own indices require of every answer."""
+        return ()
+
     @property
     def promises(self):
         return self.properties

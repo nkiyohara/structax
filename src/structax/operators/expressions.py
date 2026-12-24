@@ -1214,6 +1214,33 @@ def operators_in(value, *, nested=True):
             yield from operators_in(part, nested=nested)
 
 
+def checks_indices(value) -> bool:
+    """Whether an expression stores indices whose validity only an execution can decide."""
+    return any(part.checks_indices for part in operators_in(value))
+
+
+def index_statuses(value):
+    """Yield the index checks of every operator in an expression, reduced over mapped blocks."""
+    for part in operators_in(value, nested=False):
+        if not checks_indices(part):
+            continue
+        if (stack := part.mapped_blocks) is not None:
+
+            def block_status(*slices, stack=stack):
+                return reduce(kernels.maximum, index_statuses(stack.bind_block(slices)))
+
+            yield kernels.max(kernels.map(block_status, stack.arrays(), count=stack.num_blocks))
+            continue
+        yield from part.index_checks()
+        # A retained factorization answers for its original operator.
+        children = (
+            part.operator
+            if isinstance(part, Factored)
+            else tuple(getattr(part, f.name) for f in fields(part) if not f.metadata.get("static"))
+        )
+        yield from index_statuses(children)
+
+
 def is_real(dtype):
     return dtype is None or dtype == "real" or isinstance(dtype, np.dtype) and dtype.kind != "c"
 

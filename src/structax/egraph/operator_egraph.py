@@ -337,6 +337,7 @@ class OperatorEGraph:
                     node.properties,
                     node.conjugated,
                     tuple(map(id, getattr(node, "_statuses", ()))),
+                    tuple(map(id, array_leaves(getattr(node, "_checked", ())))),
                     getattr(node, "cancellations", ()),
                 )
             )

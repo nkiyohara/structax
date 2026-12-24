@@ -341,19 +341,33 @@ class Permutation(Leaf):
     def norm_bound(self):
         return kernels.constant(value=1, dtype="real")
 
-    def checked_indices(self):
-        """Safe indices guarded by VIOLATED unless each position occurs once."""
-        if _bijective_indices in self.properties:
-            return self.indices
+    @property
+    def checks_indices(self):
+        """Only indices that a kernel constructed as a bijection need no check."""
+        return _bijective_indices not in self.properties
+
+    def index_status(self):
+        """VIOLATED unless every index is in range and each position occurs once."""
         n = self.shape[0]
-        indices = _checked_indices(self.indices, int(n))
+        indices, status = checked_index_data(self.indices, int(n))
         if not int(n):
-            return indices
+            return status
         dtype = np.int64 if n > np.iinfo(np.int32).max else np.int32
         ones = kernels.ones((n,), dtype=dtype, like=indices)
         counts = kernels.scatter_add(ones, indices, n=n)
         valid = check(kernels.all(kernels.eq(counts, 1)), otherwise=int(Status.VIOLATED))
-        return guard(indices, valid)
+        # Substituting zero for an index out of range can itself complete a bijection.
+        return kernels.maximum(status, valid)
+
+    def index_checks(self):
+        return (self.index_status(),) if self.checks_indices else ()
+
+    def checked_indices(self):
+        """Safe indices guarded by VIOLATED unless each position occurs once."""
+        if not self.checks_indices:
+            return self.indices
+        indices, _ = checked_index_data(self.indices, int(self.shape[0]))
+        return guard(indices, self.index_status())
 
     def matvec(self, x):
         indices = self.checked_indices()
@@ -375,6 +389,7 @@ class Selection(Leaf):
 
     _serializable: ClassVar[bool] = True
     implicit_coefficients = True
+    checks_indices: ClassVar[bool] = True
 
     @property
     def axis_support(self):
@@ -440,6 +455,9 @@ class Selection(Leaf):
             valid = valid & kernels.all(kernels.eq(indices, expected))
         return kernels.maximum(status, check(valid, otherwise=int(Status.VIOLATED)))
 
+    def index_checks(self):
+        return (self.index_status(),)
+
     def checked_indices(self):
         """Safe indices guarded by VIOLATED when bounds or promises fail."""
         indices, _ = checked_index_data(self.indices, self.n)
@@ -483,6 +501,7 @@ class Sparse(Leaf):
     coordinates with the same number of entries; the shape is static."""
 
     _serializable: ClassVar[bool] = True
+    checks_indices: ClassVar[bool] = True
 
     @property
     def entry_support(self):
@@ -500,6 +519,12 @@ class Sparse(Leaf):
     @property
     def dtype(self):
         return canonical_dtype(self.values)
+
+    def index_checks(self):
+        """VIOLATED if any row, or any column, is out of range."""
+        _, rows = checked_index_data(self.rows, self.size[0])
+        _, cols = checked_index_data(self.cols, self.size[1])
+        return rows, cols
 
     def checked_coordinates(self):
         """The rows and columns with out-of-range entries replaced by zero, guarded by
