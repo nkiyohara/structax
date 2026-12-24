@@ -5,7 +5,7 @@ from weakref import WeakValueDictionary
 
 import numpy as np
 
-from .provenance import UNKNOWN, combine, parameters
+from .provenance import UNKNOWN, Sources, combine, parameters
 
 
 class _Dataflow:
@@ -19,8 +19,11 @@ class _Dataflow:
         key = id(value)
         return self.sources[key] if self.values.get(key) is value else UNKNOWN
 
-    def record(self, inputs, outputs):
-        deps = combine(self.read(x) for x in inputs) if inputs else UNKNOWN
+    def record(self, inputs, outputs, *, stopped=False):
+        if stopped:
+            deps = Sources()
+        else:
+            deps = combine(self.read(x) for x in inputs) if inputs else UNKNOWN
         for value in outputs:
             key = id(value)
             previous = (self.sources[key],) if self.values.get(key) is value else ()
@@ -30,7 +33,7 @@ class _Dataflow:
 
 def trace_inputs(build, inputs):
     """Load the optional framework only for an active PyTorch builder."""
-    from torch import Tensor
+    from torch import Tensor, detach
     from torch.overrides import TorchFunctionMode
     from torch.utils._pytree import tree_leaves
 
@@ -44,7 +47,10 @@ def trace_inputs(build, inputs):
             kwargs = {} if kwargs is None else kwargs
             result = func(*args, **kwargs)
             if outputs := tensors(result):
-                trace.record(tensors((args, kwargs)), outputs)
+                # Only an explicit detach is a promise. A tensor without requires_grad
+                # may still receive a tangent, or a gradient on a later call.
+                stopped = func is Tensor.detach or func is detach
+                trace.record(tensors((args, kwargs)), outputs, stopped=stopped)
             elif isinstance(result, (Number, np.ndarray)) or func is Tensor.tolist:
                 # Host values can select even a directly forwarded array.
                 trace.host_value = True

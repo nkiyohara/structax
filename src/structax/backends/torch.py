@@ -26,14 +26,13 @@ from torch.utils._device import DeviceContext
 from torch.utils._pytree import (
     TreeSpec,
     register_constant,
-    register_pytree_node,
     tree_flatten,
     tree_map,
     tree_unflatten,
 )
 
 from ..errors import Unsupported
-from . import torch_lapack
+from . import torch_lapack, torch_registration
 from .array_api import ArrayAPIBackend
 from .base import (
     Backend,
@@ -48,11 +47,11 @@ from .base import (
 )
 from .krylov import Krylov
 from .lapack import sylvester_triangular
-from .pytree import Literal, Registration
 from .registration import initialize_kernels
 from .sketches import leave_one_out
 from .structured import Recurrences
 from .table import HOST_PENCILS, Capability, array_capability
+from .torch_closures import checked_call, defer_refusal, raise_refusal, run_differentiated
 from .torch_loops import (
     conditional,
     conjugate_gradient,
@@ -61,8 +60,6 @@ from .torch_loops import (
     while_loop,
     with_selection,
 )
-
-register_pytree_node(Literal, lambda literal: ([], literal), lambda _, literal: literal)
 
 
 def numpy_dtype(dtype):
@@ -133,7 +130,9 @@ class _PlanCall:
         return hash(self._function)
 
     def __call__(self, *arrays):
-        return _trace_plan(self, arrays)
+        result = _trace_plan(self, arrays)
+        raise_refusal()
+        return result
 
 
 register_constant(_PlanCall)
@@ -141,7 +140,7 @@ register_constant(_PlanCall)
 
 @torch.compiler.nonstrict_trace
 def _trace_plan(plan, arrays):
-    return plan._function(*arrays)
+    return defer_refusal(plan._function, *arrays)
 
 
 def _dtype(dtype):
@@ -531,8 +530,14 @@ def _typed_output(result, shape, dtype):
     return result
 
 
+def result_spec(result):
+    if not isinstance(result, torch.Tensor):
+        raise TypeError("Expected the function to return one array")
+    return tuple(result.shape), numpy_dtype(result.dtype)
+
+
 def _call(x, *inputs, function, shape, dtype):
-    return _typed_output(function(x, *inputs), shape, dtype)
+    return _typed_output(checked_call(function, function, x, *inputs), shape, dtype)
 
 
 def _call_if(predicate, x, *inputs, function, shape, dtype):
@@ -555,12 +560,16 @@ def _call_if(predicate, x, *inputs, function, shape, dtype):
 
 def _call_adjoint(y, *inputs, function, like, adjoint=None):
     shape, dtype = like
-    if adjoint is None:
+
+    def transpose(y, *inputs):
         zero = y.new_zeros(tuple(map(int, shape)), dtype=_dtype(dtype))
         _, pullback = torch.func.vjp(lambda x: function(x, *inputs), zero)
-        result = pullback(y)[0]
+        return pullback(y)[0]
+
+    if adjoint is None:
+        result = checked_call(function, transpose, y, *inputs)
     else:
-        result = adjoint(y, *inputs)
+        result = checked_call(adjoint, adjoint, y, *inputs)
     return _typed_output(result, shape, dtype)
 
 
@@ -1097,14 +1106,15 @@ class _EagerImplicit(_Implicit):
 
             def forward(*arrays):
                 nonlocal outputs
-                leaves, outputs = _implicit_forward(value, inputs, arrays)
+                empty = getattr(value, "unchecked", value)
+                leaves, outputs = _implicit_forward(empty, inputs, arrays)
                 return tuple(leaves)
 
             results = torch.func.vmap(forward, in_dims=dims, randomness=info.randomness)(*flat)
         return (*results, outputs), (*(0 for _ in results), None)
 
 
-_registered: set[type] = set()
+_registered = torch_registration.registered
 _bands = Recurrences(xp, scan, asarray=torch.as_tensor)
 # PyTorch's while_loop has no batching rule. Quadrature also streams its
 # Jacobi matrices, because only one projected matrix is budgeted at a time.
@@ -1504,8 +1514,7 @@ class Torch(Backend):
         # its tensor operations without asking Dynamo to trace that planning.
         compiled_vjp = _PlanCall(vjp)
 
-        def wrapped(*args):
-            leaves, inputs = tree_flatten(args)
+        def run(leaves, inputs, value):
             if torch.compiler.is_compiling():
                 dual = _compiled_tangent(value, jvp, inputs, leaves)
                 if dual is not None:
@@ -1514,6 +1523,12 @@ class Torch(Backend):
             else:
                 *results, outputs = _EagerImplicit.apply(value, (vjp, jvp, second), inputs, *leaves)
             return tree_unflatten(results, outputs)
+
+        def wrapped(*args):
+            leaves, inputs = tree_flatten(args)
+            if torch.compiler.is_dynamo_compiling():
+                return run(leaves, inputs, value)
+            return run_differentiated(partial(run, leaves, inputs), value)
 
         return wrapped
 
@@ -1567,9 +1582,7 @@ class Torch(Backend):
             return None
         with torch.no_grad():
             result = function(*arrays)
-        if not isinstance(result, torch.Tensor):
-            raise TypeError("Expected the function to return one array")
-        return tuple(result.shape), numpy_dtype(result.dtype)
+        return result_spec(result)
 
     @staticmethod
     def is_concrete(value):
@@ -1602,12 +1615,4 @@ class Torch(Backend):
         torch._assert_async((status == 0).all(), message)
 
     def register(self, kind, data, static):
-        if kind in _registered:
-            return
-        registration = Registration(kind, data, static, tree_flatten, TreeSpec)
-        register_pytree_node(
-            kind,
-            registration.flatten,
-            lambda children, context: registration.unflatten(context, children),
-        )
-        _registered.add(kind)
+        torch_registration.register(kind, data, static)

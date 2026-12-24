@@ -1,14 +1,13 @@
 """Internal state coordinates and independent batching for implicit solvers."""
 
 from dataclasses import replace
-from functools import partial
 from math import prod
 from operator import index
-from types import FunctionType, MethodType
 
 from array_api_compat import array_namespace
 
 from ..backends import array_dtype, capturing_graph, native_backend_of, tree_backend
+from ..backends.captures import captured_arrays
 from ..result import Result
 
 _CLOSED_OVER = (
@@ -28,30 +27,8 @@ def require_explicit_parameters(function):
     if capturing_graph():
         # The captured kernel checks the residual with every explicit input detached.
         return
-    pending, seen = [function], set()
-    while pending:
-        value = pending.pop()
-        if id(value) in seen:
-            continue
-        seen.add(id(value))
-        if hasattr(value, "dtype") and native_backend_of(value).is_differentiated(value):
-            raise ValueError(_CLOSED_OVER)
-        if isinstance(value, (tuple, list)):
-            pending.extend(value)
-        elif isinstance(value, dict):
-            pending.extend(value.values())
-        elif isinstance(value, partial):
-            pending.extend((value.func, *value.args, *value.keywords.values()))
-        elif isinstance(value, MethodType):
-            pending.append(value.__func__)
-        elif isinstance(value, FunctionType):
-            for cell in value.__closure__ or ():
-                try:
-                    pending.append(cell.cell_contents)
-                except ValueError:  # A cell that is still empty holds nothing.
-                    pass
-            pending.extend(value.__defaults__ or ())
-            pending.extend((value.__kwdefaults__ or {}).values())
+    if any(native_backend_of(x).is_differentiated(x) for x in captured_arrays(function)):
+        raise ValueError(_CLOSED_OVER)
 
 
 class Coordinates:

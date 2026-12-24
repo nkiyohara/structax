@@ -48,6 +48,8 @@ class Query(PyTreeNode):
     `key` supplies randomness to queries or methods that need it.
     """
 
+    _pending = "query"
+
     operator: Operator
     method: Method | None = None
     key: Array | None = key_field(default=None)

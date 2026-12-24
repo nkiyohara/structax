@@ -1,6 +1,6 @@
 # API reference
 
-Structax exports 85 names at the root, including 19 lazy namespaces. Use
+Structax exports 86 names at the root, including 19 lazy namespaces. Use
 `stx.diag` and `stx.solve` directly. Choose a solver with `stx.methods.CG()`
 or a matrix function with `stx.linalg.sqrtm`. See the
 [v0.6 migration table and freeze boundary](../guide/migration.md) for the

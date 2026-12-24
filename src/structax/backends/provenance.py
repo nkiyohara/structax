@@ -6,7 +6,7 @@ from dataclasses import dataclass
 
 @dataclass(frozen=True, slots=True)
 class Sources:
-    """An empty known set is a constant. Opacity preserves any known edges."""
+    """An empty known set is a constant for differentiation. Opacity preserves any known edges."""
 
     indices: frozenset[int] = frozenset()
     opaque: bool = False

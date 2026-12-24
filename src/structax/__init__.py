@@ -87,7 +87,7 @@ if TYPE_CHECKING:
         svdvals,
         trace,
     )
-    from .result import Diagnostics, Result, Status, recover, values
+    from .result import Diagnostics, Result, Status, recover, stop_gradient, values
 
 try:
     __version__ = _version("structax")
@@ -166,7 +166,7 @@ _EXPORTS = {
             "logdet logabsdet slogdet sample svdvals",
         ),
         (lambda: _import_module(".result", __name__), "Status"),
-        (_result_module, "values recover Result Diagnostics"),
+        (_result_module, "values recover stop_gradient Result Diagnostics"),
     )
     for name in names.split()
 }
@@ -198,6 +198,7 @@ __all__ = [
     "results",
     "values",
     "recover",
+    "stop_gradient",
     "plan",
     "explain",
     "cost",
