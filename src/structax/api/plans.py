@@ -809,8 +809,8 @@ class Plan:
             verified  K positive_definite
             stage       | flops | stored entries | depth
             solve(K, y) |    27 |             27 |    15
-            checks      |   101 |            100 |    74
-            checks: full (verify_residuals=True) — compute 27 flops vs checks 101 flops; ...
+            checks      |   108 |            112 |    81
+            checks: full (verify_residuals=True) — compute 27 flops vs checks 108 flops; ...
         """
         return self._explain(brief=brief, derivative=derivative)
 
@@ -902,7 +902,7 @@ class Plan:
             >>> K = stx.diag(np.array([1.0, 2.0]), stx.positive_definite)
             >>> cost = stx.plan(stx.solve(K, np.ones(2))).cost()
             >>> print(repr(cost))
-            Cost(factor=0 flops, queries={'solve(K, y)': 27 flops}, checks=101 flops)
+            Cost(factor=0 flops, queries={'solve(K, y)': 27 flops}, checks=108 flops)
         """
         return self._cost(derivative=derivative)
 

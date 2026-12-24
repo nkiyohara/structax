@@ -154,6 +154,9 @@ def _mutate(program, kind):
 
     check = next(ins for ins in body if ins.op == "check")
     divisor = program.inputs[0]
+    # The residual's own scaling also compares exponents. Select the public tolerance test.
+    error = dict(record.diagnostics)["backward_error"]
+    (accepts_error,) = (ins for ins in body if ins.op == "le" and ins.inputs[0] is error)
     if kind == "otherwise_float":
         edit(check, lambda ins: _static(ins, otherwise=2.0))
     elif kind == "otherwise_numpy":
@@ -167,14 +170,14 @@ def _mutate(program, kind):
     elif kind == "axis_float":
         edit(chain["reduction"], lambda ins: _static(ins, axis=(0.0,)))
     elif kind == "tolerance_numpy":
-        le = next(ins for ins in body if ins.op == "le")
+        le = accepts_error
         tolerance = next(ins for ins in body if le.inputs[1] in ins.outputs)
         edit(tolerance, lambda ins: _static(ins, value=np.float64(dict(ins.static)["value"])))
     elif kind == "initial_int":
         edit(chain["initial"], lambda ins: _static(ins, value=1))
     elif kind == "swapped_residual":
         norm = dict(record.diagnostics)["residual_norm"]
-        le = next(ins for ins in body if ins.op == "le")
+        le = accepts_error
         edit(le, lambda ins: replace(ins, inputs=(norm, ins.inputs[1])))
     elif kind == "swapped_finite":
         edit(chain["isfinite"], lambda ins: replace(ins, inputs=(program.inputs[-1],)))
