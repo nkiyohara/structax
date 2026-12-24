@@ -1519,6 +1519,10 @@ np.testing.assert_allclose(stx.compute(query), [1., 4., 11.], rtol=1e-6)
 def public_signatures(module):
     """Walk the curated surface, including constructors and inherited methods."""
     for name in module.__all__:
+        # Each namespace has its own parametrized case. Resolving a submodule
+        # here would eagerly import optional adapters in the parent case.
+        if f"{module.__name__}.{name}".removeprefix("structax.") in CURATED:
+            continue
         obj = getattr(module, name)
         targets = [(name, obj)]
         if inspect.isclass(obj):
