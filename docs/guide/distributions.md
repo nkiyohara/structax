@@ -495,10 +495,9 @@ lists every method.
 
 ## Configuration and event layout
 
-Both Gaussian constructors and both Student-t constructors accept `limits`, `errors`,
-`verify_residuals`, `working_dtype`, `method`, `event_axis` and `rules`.
-`working_dtype="float64"` sets the core working-precision policy through `Limits`; it
-does not modify the supplied arrays. `verify_residuals=False` disables optional solve
+Gaussian and Student-t factories accept `rules`, `limits`, `verify_residuals` and
+`errors`. Use `limits=stx.Limits(working_dtype="float64")` to set the working
+precision without modifying the supplied arrays. `verify_residuals=False` disables optional solve
 residual checks, while numerical failures and violated promises still produce a
 non-`OK` status and NaN. `errors="raise"` on a constructor makes every method raise on
 a failed answer.

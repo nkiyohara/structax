@@ -93,6 +93,9 @@ def test_explicit_nan_validator_finds_exact_query_roots_in_mixed_trees(kind):
     np.testing.assert_array_equal(
         stx.values(answers, errors="nan")["exact"], answers["exact"].value
     )
+    failed = result(answers["exact"].value, stx.Status.VIOLATED)
+    with pytest.raises(stx.NumericalError, match="exact"):
+        stx.values({**answers, "exact": failed}, errors="nan")
 
 
 def test_batch_status_masks_whole_matrix_when_column_count_equals_batch_size():

@@ -802,16 +802,33 @@ class Rules:
     device: str | None = None
     tf32: bool = False
     providers: tuple[Provider, ...] = ()
-    codecs: Codecs = Codecs()
+    codecs: Codecs | None = None
 
     @classmethod
     def compose(cls, *groups: "Provider | Rules") -> "Rules":
         """Combine complete provider selections and validate their pinned dependencies."""
-        providers = tuple(
-            p
-            for group in groups
-            for p in (group.providers if isinstance(group, Rules) else (group,))
-        )
+        providers_list: list[Provider] = []
+        for group in groups:
+            if isinstance(group, Rules):
+                # Flattening is lossless only for a complete provider selection.
+                # Compare declarations directly: live kernels get fresh fingerprints.
+                original = cls.compose(*group.providers) if group.providers else None
+                if (
+                    original is None
+                    or group.rules != original.rules
+                    or group.kernels.specs != original.kernels.specs
+                    or group.codecs != original.codecs
+                    or (group.mode, group.device, group.tf32)
+                    != (original.mode, original.device, original.tf32)
+                ):
+                    raise ValueError(
+                        "Cannot recompose bare or modified Rules. Pass Providers or "
+                        "compose before modifying the selection."
+                    )
+                providers_list.extend(group.providers)
+            else:
+                providers_list.append(group)
+        providers = tuple(providers_list)
         versions = {}
         for provider in providers:
             if not isinstance(provider, Provider):

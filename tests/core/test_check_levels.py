@@ -342,3 +342,37 @@ def test_positional_promises_and_keyword_data(builder):
             builder(**data)
     with pytest.raises(TypeError, match="Property"):
         builder(*args, np.ones(2))
+
+
+def test_normalized_options_reuse_callable_identity():
+    assert solve.with_options(rules=None) is solve
+    assert solve.with_options(limits=None) is solve
+    assert solve.with_options(verify_residuals=np.bool_(True)) is solve
+    joint = solve.with_options(optimize="joint", argnums=0)
+    assert joint.with_options(argnums=0) is joint
+    variant = solve.with_options(limits=stx.Limits(max_dense_entries=0))
+    assert variant.with_options(limits=None) is solve
+    bound = Model(np.ones(2)).run
+    assert bound.with_options(argnums=0) is bound
+
+
+@pytest.mark.parametrize(
+    "builder",
+    [
+        stx.dense,
+        stx.diag,
+        stx.toeplitz,
+        stx.circulant,
+        stx.low_rank,
+        stx.triangular,
+        stx.structures.hankel,
+        lambda prop: stx.banded((prop,), (0,)),
+        lambda prop: stx.toeplitz(np.ones(2), row=prop),
+        lambda prop: stx.low_rank(np.ones((2, 1)), prop),
+        lambda prop: stx.curvature.factored_kfac(prop, np.eye(2)),
+        lambda prop: stx.curvature.factored_kfac(np.eye(2), np.eye(2), damping_g=prop),
+    ],
+)
+def test_array_and_scalar_slots_reject_promises(builder):
+    with pytest.raises(TypeError, match="Property"):
+        builder(stx.hermitian)

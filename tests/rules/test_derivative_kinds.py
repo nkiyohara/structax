@@ -60,7 +60,8 @@ def hvp(f, x, v):
 
 def test_installed_differentials_for_approximate_methods_declare_their_kind():
     assert unclassified_differentials(stx.api.default_rules) == ()
-    assert unclassified_differentials(stx.api.default_rules) == ()
+    recomposed = stx.rules.Rules.compose(*stx.api.default_rules.providers)
+    assert unclassified_differentials(recomposed) == ()
     assert sketch_trace_pullback.derivative_kind == "target"
     assert sketch_trace_tangent.derivative_kind == "target"
     assert sketch_diagonal_pullback.derivative_kind == "target"

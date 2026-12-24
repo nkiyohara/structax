@@ -107,7 +107,7 @@ The default rules are of eight kinds.
 | `reduction` | Answers a query from smaller queries | `(A B) x = A (B x)`, `diag(d)⁻¹ x = x / d` |
 | `fact` | Infers a property | `X Xᴴ` is positive semidefinite |
 | `equivalence` | States an equality between tensor-network representations | `(A ⊗ B)⁻¹ = A⁻¹ ⊗ B⁻¹` |
-| `derivative` | Gives the cotangent of a query | The adjoint solve for a solve |
+| `pullback` | Gives the cotangent of a query | The adjoint solve for a solve |
 | `tangent` | Gives the tangent of a query | `d log det K = tr(K⁻¹ dK)` |
 
 The planner starts from two goals, one per query: answer `solve` on K, and answer

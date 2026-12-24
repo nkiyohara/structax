@@ -88,9 +88,7 @@ if sys.argv[1] == "base-first":
     initial = stx.api.default_rules.bind(by_name("numpy"))
     assert "double" not in initial.table
 from foreign_scale import KERNELS, apply_double, double
-rules = stx.rules.Rules.compose(
-    stx.rules.Provider("foreign.scale", 1, (apply_double,), KERNELS, stx.api.default_rules.codecs)
-)
+rules = stx.rules.Rules((apply_double,)).with_kernels(k.Kernels.compose(k.CORE, KERNELS))
 base = rules.with_kernels(k.CORE)
 
 @k.composite_kernel(

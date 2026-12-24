@@ -69,7 +69,7 @@ A rule is a function whose docstring states the mathematics. The decorators in
 | `tangent` | Gives the tangent of a query | $\mathrm{d} \log\det K = \operatorname{tr}(K^{-1}\,\mathrm{d}K)$ |
 
 `when=` lists the properties the rule assumes. Use `proof=` to name the
-Lean theorem for an identity. Existing `proof=` declarations remain valid. Rules are
+Lean theorem for an identity. Rules are
 values: a `Rules` set is passed to `stx.plan` or `stx.compute`, and no rule is
 registered globally. `stx.api.default_rules.extend(rule)` adds a rule, and
 `.without("name")` removes one. `Rules.of_kind(...)`, `Rules.equivalences` and
@@ -488,9 +488,9 @@ defaults live in `structax.api`. See the [migration table](migration.md).
 
 | Earlier code or area | v0.4 |
 |---|---|
-| `stx.serialization.default_codecs` | Use `stx.api.default_rules.codecs` or `library.codecs`. |
+| `stx.serialization.default_codecs` | Use `stx.api.default_rules.codecs` or the codecs on a composed `Rules` selection. |
 | `structax.rules.core_rules` | Use `stx.api.default_rules` for the installed selection. For isolated extensions compose the required providers with `stx.rules.Rules.compose` and use the result directly. |
-| `EGraph()` or `OperatorEGraph()` | Pass `rules=library` explicitly so the graph sees the same providers as planning. |
+| `EGraph()` or `OperatorEGraph()` | Pass `rules=selection` explicitly so the graph sees the same providers as planning. |
 | `@factorization(..., verifies=...)` | Call `verify_promise` with the measured predicate in the rule body. An unused declaration never checked a promise. |
 | Traversal records | Derive from `structax.fields.PyTreeNode`. Expose status inputs through `stored_statuses` or `status_field`. |
 | Oriented operators and storage | Use `operator.oriented(by)` for an operator transform and `leaf.in_orientation(array)` for stored data. |

@@ -72,6 +72,7 @@ def test_consumer_static_result_types(tmp_path, tool):
         )
 
         assert_type(stx.api.default_rules, Rules)
+        assert stx.api.default_rules.codecs is not None
         assert_type(stx.api.default_rules.codecs, Codecs)
         custom = assert_type(stx.rules.Provider("test.extension", 1), Provider)
         library = assert_type(stx.rules.Rules.compose(stx.api.default_rules, custom), Rules)

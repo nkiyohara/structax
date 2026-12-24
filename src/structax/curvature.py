@@ -184,6 +184,7 @@ def factored_kfac(a: Any, g: Any, *, damping_a: Any = 0.0, damping_g: Any = 0.0)
     The shifts act on the factors and introduce cross terms when expanded.
     Array factors are promised positive semidefinite.
     """
+    validate_builder((), a=a, g=g, damping_a=damping_a, damping_g=damping_g)
     a = _square_factor(a, "a", _psd_dense)
     g = _square_factor(g, "g", _psd_dense)
     return kron(_shift(a, damping_a, "damping_a"), _shift(g, damping_g, "damping_g"))

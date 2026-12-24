@@ -205,3 +205,55 @@ def test_inspection_and_factoring_share_the_selected_library():
                 call(target, library=custom, rules=s.api.default_rules)
         with pytest.raises(TypeError, match="library"):
             trial(query, arguments=(d, x), library=custom, rules=s.api.default_rules)
+
+
+def test_recomposition_rejects_bare_and_modified_selections():
+    from dataclasses import replace
+
+    from structax.kernels import CORE
+
+    installed = s.api.default_rules
+    extra = Provider("demo.extra", 1)
+    rule = installed.rules[0]
+    selection = Rules.compose(Provider("demo.one", 1, rules=(rule,)))
+    for changed in (
+        Rules((rule,)),
+        Rules.compose(extra).extend(rule),
+        selection.without(rule.name),
+        installed.with_kernels(CORE),
+        installed.with_kernels(installed.kernels, mode="compiled"),
+        replace(installed, codecs=None),
+    ):
+        with pytest.raises(ValueError, match="compose before modifying"):
+            Rules.compose(changed, Provider("demo.records", 1))
+    combined = Rules.compose(installed, extra)
+    assert combined.providers == (*installed.providers, extra)
+    assert combined.rules == installed.rules
+    assert combined.kernels.specs == installed.kernels.specs
+    assert combined.codecs == installed.codecs
+
+
+def test_bare_rules_inherit_installed_checkpoint_records(tmp_path):
+    installed = s.api.default_rules
+    rules = Rules(installed.rules, installed.kernels)
+    with s.use_backend("numpy"):
+        op = s.diag(np.array([2.0, 4.0]))
+        query = s.solve(op, np.array([6.0, 8.0]))
+        cache = tmp_path / "cache"
+        plan = s.plan(query, rules=rules, cache=cache)
+        assert len(list(cache.glob("*.json"))) == 1
+        path = tmp_path / "solve.json"
+        s.serialization.save_plan(plan, path)
+        s.api.clear_plan_caches()
+        loaded = s.serialization.load_plan(path, rules=rules)
+        cached = s.plan(query, rules=rules, cache=cache)
+        for restored in (loaded, cached):
+            assert restored.rules is rules
+            np.testing.assert_array_equal(restored(query), [3.0, 2.0])
+        path = tmp_path / "diag.npz"
+        s.serialization.save_operator(op, path, rules=rules)
+        restored = s.serialization.load_operator(path, rules=rules, backend="numpy")
+        np.testing.assert_array_equal(restored.values, op.values)
+        closed = Rules.compose(Provider("demo.empty", 1))
+        with pytest.raises(ValueError):
+            s.serialization.load_operator(path, rules=closed, backend="numpy")

@@ -12,6 +12,7 @@ import numpy as np
 from ..algebra import TensorNetwork
 from ..backends import by_name
 from ..rules import Rules
+from .codecs import selected_codecs
 from .objectives import restore_selection, selection
 from .operators import (
     _array_dtype,
@@ -126,7 +127,7 @@ def _dynamic_rules_fingerprint(rules):
         signatures.append(
             (rules.kernels.fingerprint, _json((target, rules.device, rules.tf32, rules.contracts)))
         )
-        signatures.append(("codecs", _json(rules.codecs.contract)))
+        signatures.append(("codecs", _json(selected_codecs(rules).contract)))
     return _fingerprint(tuple(rules), tuple(signatures))
 
 
@@ -177,7 +178,7 @@ class _PlanCodec:
     """Data-only object table preserving the identity of SSA values and shared goals."""
 
     def __init__(self, rules, binding=None):
-        codecs = rules.codecs
+        codecs = selected_codecs(rules)
         self.binding = binding
         self.symbols = _plan_symbols(rules, codecs)
         self.symbols.update(codecs.records)
@@ -353,7 +354,7 @@ def save_plan(plan, path):
 
     if not isinstance(plan, Plan):
         raise TypeError("save_plan expects a Plan")
-    codecs = plan.rules.codecs
+    codecs = selected_codecs(plan.rules)
     plan.rules.kernels.require_portable()
     codec = _PlanCodec(plan.rules)
     root = codec.encode((plan._layout, plan._assembled, plan.limits, plan.tuning, plan.joint_cost))
@@ -412,7 +413,7 @@ def load_plan(path, *, rules: Rules | None = None):
     from ..planner.structure import InputLayout
 
     rules = _plan_rules(rules)
-    codecs = rules.codecs
+    codecs = selected_codecs(rules)
     try:
         with open(path, encoding="ascii") as stream:
             document = json.load(stream)
@@ -501,7 +502,7 @@ def plan_cache_key(structure, limits, verify_residuals, rules, *, mask=None):
     )
     # A callable record can carry configuration. Inspect only the records
     # explicitly selected by this binding, leaving opaque callbacks alone.
-    codecs = rules.codecs
+    codecs = selected_codecs(rules)
     records = dict(codecs.records)
     records.update((kind.__name__, kind) for kind in codecs.plan_types)
     key = _json(_encode(core, records=records)) + _rules_fingerprint(rules)

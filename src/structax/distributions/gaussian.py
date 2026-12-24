@@ -275,7 +275,7 @@ class Gaussian(PyTreeNode):
             rank: The exact rank of B. Defaults to min(n, k). A factor of any other
                 numerical rank is `VIOLATED`, or `UNRESOLVED` when rounding hides it.
             limits: Resource limits for the plans of this law.
-            errors (str): ``"nan"`` or ``"raise"``.
+            errors (str): ``"nan"``, ``"raise"`` or ``"warn"``.
             verify_residuals (bool): Whether to measure residuals.
             event_axis: The axis that holds each event.
             rules (Rules or None): A rule library. Defaults to the built-in one.

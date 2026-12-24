@@ -410,13 +410,17 @@ class ComputeFunction(_ComputePolicy[_P]):
         ):
             if value is not _OMITTED:
                 options[key] = value
-        options["verify_residuals"] = strict_bool(options["verify_residuals"])
         original = self._original or self
-        if options == self._options:
+        # Let the constructor validate and canonicalize all options before
+        # comparing policies. JIT caches key on the returned callable's identity.
+        variant: ComputeFunction[_P] = ComputeFunction(
+            self.build_queries, _original=original, **options
+        )
+        if variant._options == self._options:
             return self
-        if options == original._options:
+        if variant._options == original._options:
             return original
-        return ComputeFunction(self.build_queries, _original=original, **options)
+        return variant
 
     def __call__(self, /, *args: _P.args, **kwargs: _P.kwargs) -> Any:
         return self._execute(*args, **kwargs)
@@ -598,7 +602,8 @@ class _BoundComputeFunction(Generic[_P], metaclass=_BoundComputeType):
 
     def with_options(self, **options) -> "_BoundComputeFunction[_P]":
         """Bind the updated definition to this receiver."""
-        return self._definition.with_options(**options).__get__(self._instance)
+        variant = self._definition.with_options(**options)
+        return self if variant is self._definition else variant.__get__(self._instance)
 
     def __reduce__(self):
         definition, instance = self._definition, self._instance
