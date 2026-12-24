@@ -364,27 +364,42 @@ class Accuracy:
     def combine(self, residual, images):
         """Aᴴ r as a pair (power, vector), and a bound on what the two products lost.
 
-        `images` are Aᴴ applied to the vectors of `residual`. The bound is a norm, zero if
-        every product with a normal entry of A is represented.
+        `images` are Aᴴ applied to the vectors of `residual`. The vector holds the real parts
+        of a complex Aᴴ r above its imaginary parts. The bound is a norm, zero if every product
+        with a normal entry of A is represented.
+
+        The images can cancel in one coordinate and leave a much smaller one to decide. Each
+        coordinate therefore has its own power until they are added.
         """
         maxexp = self._residual_format(*images)[3]
-        scaled = []
-        for (power, _), image in zip(residual.parts, images, strict=True):
-            largest = self._column_max(image)
-            exponent, unit = self._unit(image, largest)
-            # A zero has no exponent and must not set the common one.
-            zero = self.k.eq(largest, 0)
-            scaled.append((self.k.where(zero, -8 * maxexp, power + exponent), unit))
-        (first, _), (second, _) = scaled
-        common = self.k.maximum(first, second)
-        upper, lower = (self.k.ldexp(unit, power + -common) for power, unit in scaled)
+        images = [
+            self._components(image) if self.dtype(image).kind == "c" else image for image in images
+        ]
+        powers = [
+            self._exponents(image, power, maxexp)
+            for (power, _), image in zip(residual.parts, images, strict=True)
+        ]
+        common = self.k.maximum(*powers)
+        total = self.k.add(
+            *(
+                self.k.ldexp(image, power + -common)
+                for (power, _), image in zip(residual.parts, images, strict=True)
+            )
+        )
+        power = self._maximum(self._exponents(total, common, maxexp))
         lost = self.k.maximum(
             *(self.k.where(exact, -8 * maxexp, power) for power, exact in residual.losses)
         )
         exact = self.k.logical_and(*(exact for _, exact in residual.losses))
         unresolved = self.k.where(exact, self._scalar_like(0, residual.norm[1]), 1)
         columns = int(images[0].shape[0]).bit_length()
-        return (common, self.k.add(upper, lower)), (lost + (residual.rows + columns), unresolved)
+        vector = self.k.ldexp(total, common + -power)
+        return (power, vector), (lost + (residual.rows + columns), unresolved)
+
+    def _exponents(self, x, power, maxexp):
+        """The exponents of the real entries of 2^power · x. That of a zero is below all others."""
+        _, exponents = self.k.frexp(x)
+        return self.k.where(self.k.eq(x, 0), -8 * maxexp, exponents + power)
 
     def _lengths(self, a_x, b):
         """The norms of b − A x and b, and the exponent of the larger of A x and b."""

@@ -59,6 +59,8 @@ def _batch(arguments, axes, *, residual_count, tangent, transpose, results):
     mapped = _mapped_outputs(
         tangent, (residual_axes, tangent_axes), size, arguments, residual_count, len(results)
     )
+    if size == 0 and not all(mapped):
+        return _empty_batch(arguments, axes, residual_count, tangent, transpose, results, mapped)
 
     def batched_tangent(residuals, tangents):
         # A fresh function: jax.vmap copies the attributes of the map it wraps,
@@ -141,6 +143,52 @@ def _mapped_outputs(tangent, in_axes, size, arguments, residual_count, count):
     return seen[0] if seen else (False,) * count
 
 
+def _empty_batch(arguments, axes, residual_count, tangent, transpose, results, mapped):
+    """The outputs that do not depend on the mapped inputs, without any lane to take them from.
+
+    Zeros stand in for a lane of the mapped inputs. The other outputs are empty.
+    """
+    kept = tuple(i for i, m in enumerate(mapped) if not m)
+    lane = tuple(
+        x if d is None else jnp.zeros(np.delete(x.shape, d), x.dtype)
+        for x, d in zip(arguments, axes, strict=True)
+    )
+
+    def partial_tangent(residuals, tangents):
+        outputs = tangent(residuals, tangents)
+        return tuple(outputs[i] for i in kept)
+
+    partial_tangent.refusal = getattr(tangent, "refusal", None)
+    partial_tangent.estimated = getattr(tangent, "estimated", False)
+    partial_tangent.part = tangent, results, kept
+    rule = getattr(transpose, "linearize_pullback", False)
+    pullback = transpose
+    if rule:
+        pullback = jax.custom_jvp(transpose)
+        pullback.defjvp(rule if callable(rule) else lambda p, t: jax.jvp(transpose, p, t))
+
+    def partial_transpose(residuals, cotangents):
+        seeds = dict(zip(kept, cotangents, strict=True))
+        return pullback(residuals, tuple(seeds.get(i) for i in range(len(results))))
+
+    partial_transpose.linearize_pullback = bool(rule)
+    found = linear(
+        lane[:residual_count],
+        lane[residual_count:],
+        tangent=partial_tangent,
+        transpose=partial_transpose,
+        results=tuple(results[i] for i in kept),
+    )
+    outputs = dict(zip(kept, found, strict=True))
+    return (
+        tuple(
+            jnp.zeros((0, *a.shape), a.dtype) if m else outputs[i]
+            for i, (a, m) in enumerate(zip(results, mapped, strict=True))
+        ),
+        tuple(0 if m else None for m in mapped),
+    )
+
+
 def _shared(outputs, mapped):
     """One lane stands for all of them where they are equal."""
     return tuple(x if m else x[0] for x, m in zip(outputs, mapped, strict=True))
@@ -181,6 +229,10 @@ def _vary_lanes(primals, changes, residual_count, tangent, results):
     """The JVP of a tangent map, mapped over each of its nested lanes."""
     if (lanes := getattr(tangent, "lanes", None)) is not None:
         return _mapped_jvp(primals, changes, residual_count, *lanes)
+    if (part := getattr(tangent, "part", None)) is not None:
+        whole, every, kept = part
+        value, change = _vary_lanes(primals, changes, residual_count, whole, every)
+        return tuple(value[i] for i in kept), tuple(change[i] for i in kept)
     return _vary(primals, changes, residual_count, tangent, results)
 
 

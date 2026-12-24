@@ -576,3 +576,27 @@ def test_no_stationary_point_is_certified_against_exact_products(backend, dtype)
         else:
             rejected += 1
     assert accepted > 20 and rejected > 20
+
+
+@pytest.mark.parametrize("verify", [True, False])
+@pytest.mark.parametrize("k", [63, 64, 65, 70, 85])
+@pytest.mark.parametrize("dtype", [np.float32, np.complex64, np.float64, np.complex128])
+def test_a_coordinate_survives_the_cancellation_of_a_larger_one(backend, dtype, k, verify):
+    """Aᴴ b is (0, 32 atol). Its first coordinate cancels between the two parts of b, and the
+    second is further below it than the range of the dtype."""
+    unit = 1 if np.finfo(dtype).dtype == dtype else 1j
+    single = np.finfo(dtype).bits == 32
+    top, last, gap = (60, -110, k) if single else (500, -600, k + 448)
+    small = 2.0 ** (top - gap)
+    matrix = [[1, 0], [-(2.0**gap), 2.0 ** (last - top + gap)], [0, 1]]
+    atol = 2.0 ** (last - 5)
+    method = stx.methods.LSMR(rtol=0.0, atol=atol, max_iterations=1, preconditioner=None)
+    _, status = _answer(
+        backend,
+        lambda a, b: stx.lstsq(stx.dense(a), b, method=method),
+        np.array(matrix, dtype),
+        np.array([unit * 2.0**top, unit * small, 0], dtype),
+        dtype,
+        verify_residuals=verify,
+    )
+    assert status == Status.NOT_CONVERGED
