@@ -9796,8 +9796,8 @@ retained from the primal plan.</p>
 <a id="__codelineno-0-8" name="__codelineno-0-8" href="#__codelineno-0-8"></a><span class="go">verified  K positive_definite</span>
 <a id="__codelineno-0-9" name="__codelineno-0-9" href="#__codelineno-0-9"></a><span class="go">stage       | flops | stored entries | depth</span>
 <a id="__codelineno-0-10" name="__codelineno-0-10" href="#__codelineno-0-10"></a><span class="go">solve(K, y) |    27 |             27 |    15</span>
-<a id="__codelineno-0-11" name="__codelineno-0-11" href="#__codelineno-0-11"></a><span class="go">checks      |   101 |            100 |    74</span>
-<a id="__codelineno-0-12" name="__codelineno-0-12" href="#__codelineno-0-12"></a><span class="go">checks: full (verify_residuals=True) — compute 27 flops vs checks 101 flops; ...</span>
+<a id="__codelineno-0-11" name="__codelineno-0-11" href="#__codelineno-0-11"></a><span class="go">checks      |   115 |            119 |    80</span>
+<a id="__codelineno-0-12" name="__codelineno-0-12" href="#__codelineno-0-12"></a><span class="go">checks: full (verify_residuals=True) — compute 27 flops vs checks 115 flops; ...</span>
 </code></pre></div>
 
 
@@ -9867,7 +9867,7 @@ retained from the primal plan.</p>
     <div class="language-pycon highlight"><pre><span></span><code><a id="__codelineno-0-1" name="__codelineno-0-1" href="#__codelineno-0-1"></a><span class="gp">&gt;&gt;&gt; </span><span class="n">K</span> <span class="o">=</span> <span class="n">stx</span><span class="o">.</span><span class="n">diag</span><span class="p">(</span><span class="n">np</span><span class="o">.</span><span class="n">array</span><span class="p">([</span><span class="mf">1.0</span><span class="p">,</span> <span class="mf">2.0</span><span class="p">]),</span> <span class="n">stx</span><span class="o">.</span><span class="n">positive_definite</span><span class="p">)</span>
 <a id="__codelineno-0-2" name="__codelineno-0-2" href="#__codelineno-0-2"></a><span class="gp">&gt;&gt;&gt; </span><span class="n">cost</span> <span class="o">=</span> <span class="n">stx</span><span class="o">.</span><span class="n">plan</span><span class="p">(</span><span class="n">stx</span><span class="o">.</span><span class="n">solve</span><span class="p">(</span><span class="n">K</span><span class="p">,</span> <span class="n">np</span><span class="o">.</span><span class="n">ones</span><span class="p">(</span><span class="mi">2</span><span class="p">)))</span><span class="o">.</span><span class="n">cost</span><span class="p">()</span>
 <a id="__codelineno-0-3" name="__codelineno-0-3" href="#__codelineno-0-3"></a><span class="gp">&gt;&gt;&gt; </span><span class="nb">print</span><span class="p">(</span><span class="nb">repr</span><span class="p">(</span><span class="n">cost</span><span class="p">))</span>
-<a id="__codelineno-0-4" name="__codelineno-0-4" href="#__codelineno-0-4"></a><span class="go">Cost(factor=0 flops, queries={'solve(K, y)': 27 flops}, checks=101 flops)</span>
+<a id="__codelineno-0-4" name="__codelineno-0-4" href="#__codelineno-0-4"></a><span class="go">Cost(factor=0 flops, queries={'solve(K, y)': 27 flops}, checks=115 flops)</span>
 </code></pre></div>
 
 
@@ -11073,7 +11073,7 @@ inputs. This hint leaves supported gradients available.</p>
 <a id="__codelineno-0-3" name="__codelineno-0-3" href="#__codelineno-0-3"></a><span class="gp">&gt;&gt;&gt; </span><span class="nb">print</span><span class="p">(</span><span class="n">stx</span><span class="o">.</span><span class="n">cost</span><span class="p">(</span><span class="n">stx</span><span class="o">.</span><span class="n">solve</span><span class="p">(</span><span class="n">K</span><span class="p">,</span> <span class="n">y</span><span class="p">),</span> <span class="n">names</span><span class="o">=</span><span class="p">[(</span><span class="n">K</span><span class="p">,</span> <span class="s2">"n"</span><span class="p">),</span> <span class="p">(</span><span class="n">y</span><span class="p">,</span> <span class="s2">"b"</span><span class="p">)]))</span>
 <a id="__codelineno-0-4" name="__codelineno-0-4" href="#__codelineno-0-4"></a><span class="go">stage       |     flops | stored entries | depth</span>
 <a id="__codelineno-0-5" name="__codelineno-0-5" href="#__codelineno-0-5"></a><span class="go">solve(K, b) |  12 n + 3 |       10 n + 7 |    15</span>
-<a id="__codelineno-0-6" name="__codelineno-0-6" href="#__codelineno-0-6"></a><span class="go">checks      | 27 n + 47 |      17 n + 66 |    74</span>
+<a id="__codelineno-0-6" name="__codelineno-0-6" href="#__codelineno-0-6"></a><span class="go">checks      | 35 n + 45 |      26 n + 67 |    80</span>
 <a id="__codelineno-0-7" name="__codelineno-0-7" href="#__codelineno-0-7"></a><span class="go">n = 1000</span>
 </code></pre></div>
 

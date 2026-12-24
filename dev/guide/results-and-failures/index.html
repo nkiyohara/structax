@@ -3742,6 +3742,17 @@ conjugate gradients on a 20 × 20 system does not reach the default tolerance.</
 </code></pre></div>
 <div class="language-text highlight"><pre><span></span><code><a id="__codelineno-13-1" name="__codelineno-13-1" href="#__codelineno-13-1"></a>NOT_CONVERGED 1
 </code></pre></div>
+<p>The residual norm, <code>rtol</code> times the norm of the right-hand side and <code>atol</code> are compared
+at their own scales, so a small row cannot disappear beside a large one. With a
+right-hand side of <span class="arithmatex">\((10^{25}, 10^{-22})\)</span> in float32, <code>rtol=0</code> and <code>atol=1e-24</code>, a solution that
+leaves the second row unsolved is <code>NOT_CONVERGED</code>. The recurrences of CG, MINRES,
+GMRES and LSMR divide each right-hand side by its largest entry. A row more than the
+range of the dtype below it is lost there, and further iterations cannot recover it. Use
+a wider dtype or scale the equations.</p>
+<p>Least squares applies <span class="arithmatex">\(A^H\)</span> to the large and the small rows of the residual separately,
+each at its own scale. If a product could still leave the range of the dtype, the solve is
+<code>NOT_CONVERGED</code> unless its tolerances cover the possible loss. This can reject an exact
+minimizer when <span class="arithmatex">\(A\)</span> has entries near the limits of the dtype.</p>
 <p>In a training loop, the status lets the caller skip a step instead of applying NaN
 or a partially converged update to the weights.</p>
 <h2 id="promises">Promises<a class="headerlink" href="#promises" title="Permanent link">&para;</a></h2>
