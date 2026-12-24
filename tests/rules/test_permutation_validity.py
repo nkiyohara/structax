@@ -552,7 +552,7 @@ def test_a_discarded_term_is_not_applied(float64_backend, source, name):
     np.testing.assert_array_equal(to_host_array(answer.value), x if name == "restored" else 0 * x)
 
 
-@pytest.mark.parametrize("source", ["product", "sparse"])
+@pytest.mark.parametrize("source", ["product", "sparse", "factored"])
 @pytest.mark.parametrize("name", DISCARDING)
 def test_a_discarded_term_has_zero_gradients(autodiff_backend, source, name):
     array = autodiff_backend.array
@@ -600,6 +600,58 @@ def test_checkpoints_keep_the_checks_of_a_zero_map(float64_backend, tmp_path):
         with stx.use_backend("numpy"):
             answer = stx.results(loaded @ X, limits=FREE)
         assert bool(np.all(to_host_array(answer.ok))) == valid
+
+
+NONFINITE = {
+    "nan": float("nan"),
+    "inf": float("inf"),
+    "complex nan": complex(float("nan"), 0),
+    "complex inf": complex(1, float("inf")),
+}
+ERASED = {"imaginary": lambda p: p.imag, "difference": lambda p: p - p}
+
+
+@pytest.mark.parametrize("name", ERASED)
+@pytest.mark.parametrize("weight", NONFINITE.values(), ids=NONFINITE.keys())
+def test_a_nonfinite_literal_weight_of_a_zero_map_is_not_discarded(float64_backend, name, weight):
+    array = float64_backend.array
+    x = array(X)
+    for zero in (ERASED[name](stx.permutation(array(np.array(VALID)))), stx.dense(array(A)).imag):
+        answer = stx.results((weight * zero + stx.diag(x)) @ x)
+        assert np.all(to_host_array(answer.status) == int(stx.Status.UNRESOLVED))
+        assert np.isnan(to_host_array(answer.value)).all()
+
+
+@pytest.mark.parametrize("name", ERASED)
+@pytest.mark.parametrize("weight", [0, -2.5, 1 + 2j, 10**400], ids=["0", "-2.5", "1+2j", "10**400"])
+def test_a_finite_literal_weight_of_a_zero_map_is_discarded(float64_backend, name, weight):
+    array = float64_backend.array
+    x = array(X)
+    for indices, valid in ((VALID, True), ([0, 0, 1], False)):
+        zero = ERASED[name](stx.permutation(array(np.array(indices))))
+        answer = stx.results((weight * zero + stx.diag(x)) @ x)
+        if valid:
+            assert np.all(to_host_array(answer.ok))
+            assert_close(answer.value, X * X, rtol=1e-15, atol=0)
+        else:
+            assert_violated(answer)
+
+
+@invalid
+def test_factor_of_an_unshifted_zero_weight_recovers(float64_backend, indices):
+    array = float64_backend.array
+
+    def factored(picks):
+        p = stx.permutation(array(np.array(picks)))
+        return stx.factor(0 * p + stx.dense(array(A), stx.positive_definite))
+
+    failed, valid = factored(indices), factored(VALID)
+    assert int(failed.status) == stx.Status.VIOLATED and int(valid.status) == stx.Status.OK
+    recovered = stx.recover(failed, valid)
+    assert int(recovered.status) == stx.Status.OK
+    # The first entry of the solution is exactly zero.
+    answer = stx.compute(stx.solve(recovered, array(X)))
+    assert_close(answer, np.linalg.solve(A, X), rtol=1e-12, atol=1e-14)
 
 
 def test_a_discarded_inverse_still_checks_its_domain():

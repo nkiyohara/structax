@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from cmath import isfinite
 from numbers import Number
 
 from ..backends import arithmetic_dtype
@@ -73,8 +74,9 @@ def canonical_sum(weights, terms, *, shape, dtype):
             if any(op.requires_domain_check for op in operators_in(term)):
                 return weight, term
             term = zero_map(term.shape, term.dtype, source=tuple(checked_parts(term)))
-        literal = type(weight) in (int, float, complex)
-        return (1 if literal and term.erased_source is not None else weight), term
+        # A nonfinite weight times zero is NaN. An int is finite, also beyond double range.
+        finite = type(weight) is int or type(weight) in (float, complex) and isfinite(weight)
+        return (1 if finite and term.erased_source is not None else weight), term
 
     # A zero coefficient still has to preserve domain, index and status checks.
     weights, terms = coalesce_terms(
