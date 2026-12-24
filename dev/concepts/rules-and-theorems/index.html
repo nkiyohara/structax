@@ -5364,9 +5364,9 @@
 
 
 <h1 id="rules-and-theorems">Rules and theorems<a class="headerlink" href="#rules-and-theorems" title="Permanent link">&para;</a></h1>
-<p>Structax has 1071 default rules. The 7 automatic
+<p>Structax has 1072 default rules. The 7 automatic
 preconditioner proposals are numerical heuristics. The remaining rules cite
-Lean 4 theorems. Of these, 1056 cite one of the
+Lean 4 theorems. Of these, 1057 cite one of the
 843 theorems in the Structax library under <code>lean/</code>, and 8 cite
 Mathlib directly. These are reference counts. A lemma may assume the
 property the implementation needs. The library has no <code>sorry</code> and
@@ -5409,7 +5409,7 @@ no new axioms. See
 </tr>
 <tr>
 <td><code>fact</code></td>
-<td>145</td>
+<td>146</td>
 <td>Infers a property</td>
 </tr>
 <tr>
@@ -5910,6 +5910,12 @@ no new axioms. See
 </tr>
 </thead>
 <tbody>
+<tr>
+<td><code>checked_permutation_is_unitary</code></td>
+<td>fact</td>
+<td>A permutation is unitary on every answer whose index check succeeds.</td>
+<td><code>Structax.Algebra.unitary_of_orthonormal_square</code></td>
+</tr>
 <tr>
 <td><code>circulant_normal</code></td>
 <td>fact</td>
@@ -6459,7 +6465,7 @@ no new axioms. See
 <tr>
 <td><code>unitary_leaf</code></td>
 <td>fact</td>
-<td>A square matrix with orthonormal columns, and every permutation, is unitary.</td>
+<td>A square matrix with orthonormal columns, and every certified permutation, is unitary.</td>
 <td><code>Structax.Algebra.unitary_of_orthonormal_square</code></td>
 </tr>
 <tr>
