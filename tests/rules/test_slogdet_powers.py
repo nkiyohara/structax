@@ -1,4 +1,4 @@
-"""Phase powers must preserve the circle and resolve the angle."""
+"""Determinant powers preserve unit magnitude and resolve the phase angle."""
 
 import numpy as np
 import pytest
