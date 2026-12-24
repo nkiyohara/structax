@@ -402,10 +402,10 @@ def structured_sample(seed):
         scale = max(1, 2 * np.max(np.sum(np.abs(off_diagonal), axis=1)))
         u /= scale
         matrix = np.diag(d) + off_diagonal / scale
-        arrays = ", ".join(map(gen.store, (d, u, v, transitions)))
+        arrays = ", ".join(map(gen.store, (d, u, v)))
         source = (
             f"stx.state_space.semiseparable({arrays}, stx.positive_definite, "
-            f"chunk_size={2 + variant % n})"
+            f"transitions={gen.store(transitions)}, chunk_size={2 + variant % n})"
         )
         invertible = hermitian = positive = True
     elif family == 2:

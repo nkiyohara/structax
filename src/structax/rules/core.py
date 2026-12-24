@@ -1090,8 +1090,11 @@ class Rules:
             ]
             if variations and not any(r.producers or r.specializes for r in matches):
                 matches = variations
+        # Diagnostics describe the requested derivative, which may also be
+        # supplied by a variation rule.
+        operation = "derivative" if kind == "pullback" else kind
         if not matches:
-            raise Unsupported(f"no {kind} rule for {type(query).__name__}")
+            raise Unsupported(f"no {operation} rule for {type(query).__name__}")
         if len(matches) > 1:
             general = set()
             for rule in matches:
@@ -1101,7 +1104,7 @@ class Rules:
                     parent = parent.specializes
             matches = [rule for rule in matches if rule not in general]
         if len(matches) != 1:
-            raise Unsupported(f"ambiguous {kind} rules: " + ", ".join(r.name for r in matches))
+            raise Unsupported(f"ambiguous {operation} rules: " + ", ".join(r.name for r in matches))
         return matches[0]
 
     def __iter__(self) -> Iterator[Rule]:

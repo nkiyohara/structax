@@ -609,7 +609,8 @@ def test_checked_discretization_propagates_status(monkeypatch):
     with stx.use_backend("numpy"):
         unit = np.eye(1)
 
-        def checked_step(drift, diffusion, intervals):
+        def checked_step(drift, diffusion, intervals, *, verify_residuals):
+            assert verify_residuals is True
             pair = np.broadcast_to(unit, (len(intervals), 1, 1))
             return stx.Result((pair, pair), stx.Status.UNRESOLVED, stx.Diagnostics())
 

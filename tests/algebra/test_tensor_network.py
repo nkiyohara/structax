@@ -27,9 +27,9 @@ def space(*sizes):
     return TensorSpace(tuple(Axis(n) for n in sizes))
 
 
-def matrix(x, **kwargs):
+def matrix(x, *properties):
     m, n = x.shape
-    return atom(x, Signature(inputs=space(n), outputs=space(m)), **kwargs)
+    return atom(x, *properties, signature=Signature(inputs=space(n), outputs=space(m)))
 
 
 def test_generator_dtype_tracks_storage_in_both_orientations():
@@ -72,7 +72,7 @@ def test_axis_identity_includes_names_and_blocks():
 def recut_matrix():
     x = np.arange(6).reshape(2, 3)
     axes = TensorSpace((Axis(2, "i", (1, 1)), Axis(3, "j")))
-    return x, axes, atom(x, Signature(outputs=axes))._recut((1,), (0,))
+    return x, axes, atom(x, signature=Signature(outputs=axes))._recut((1,), (0,))
 
 
 def test_recut_uses_the_requested_boundary_signature(recut_matrix):
@@ -106,7 +106,7 @@ def test_axis_rejects_blocks_with_the_wrong_total_size():
 
 
 def test_composition_requires_matching_boundaries():
-    g = atom(np.arange(6).reshape(2, 3), Signature(outputs=space(2, 3)))
+    g = atom(np.arange(6).reshape(2, 3), signature=Signature(outputs=space(2, 3)))
     with pytest.raises(ValueError):
         g @ g
 
@@ -123,7 +123,7 @@ def test_wire_weights_must_match_the_axis_size():
 
 def test_operator_generator_requires_an_operator_signature():
     with pytest.raises(ValueError, match="operator generator"):
-        atom(stx.orthonormal(np.eye(2)), Signature(outputs=space(2, 2)))
+        atom(stx.orthonormal(np.eye(2)), signature=Signature(outputs=space(2, 2)))
 
 
 def _network(tensors, legs, rows, cols):
@@ -361,13 +361,13 @@ def test_spider_reduction():
 
 def test_cancellation_requires_same_generator_and_private_wires():
     q = np.array([[0, 1j], [1, 0], [0, 0]], np.complex64)
-    Q = matrix(q, properties=(stx.properties.isometric,))
+    Q = matrix(q, stx.properties.isometric)
     assert (Q.H @ Q).structural_key == TensorNetwork.from_wire(Axis(2)).structural_key
     assert len((Q @ Q.H).nodes) == 2
-    assert len((Q.H @ matrix(q.copy(), properties=(stx.properties.isometric,))).nodes) == 2
+    assert len((Q.H @ matrix(q.copy(), stx.properties.isometric)).nodes) == 2
     assert len((Q.H @ TensorNetwork.from_diagonal(np.arange(3)) @ Q).nodes) == 2
     assert len(Q.multiply(Q.H.T).nodes) == 2
-    u = matrix(q[:2], properties=(stx.properties.unitary,))
+    u = matrix(q[:2], stx.properties.unitary)
     assert (
         (u @ u.H).structural_key
         == (u.H @ u).structural_key
@@ -404,7 +404,7 @@ def test_components_and_compound_bond():
     batch, rank, i, j = (Axis(n, name) for n, name in ((2, "b"), (3, "r"), (4, "i"), (5, "j")))
 
     def state(x, axes):
-        return atom(x, Signature(outputs=TensorSpace(axes)))
+        return atom(x, signature=Signature(outputs=TensorSpace(axes)))
 
     u = np.arange(24).reshape(2, 4, 3) + 1j
     v = np.arange(30).reshape(2, 5, 3) - 2j
@@ -500,7 +500,7 @@ def test_transformed_isometries_and_consumed_premises():
             assert stx.properties.isometric not in transpose.properties
         u = stx.assume(matrix(np.eye(2)), stx.properties.unitary)
         assert all(stx.properties.unitary in transposed.properties for transposed in (u.T, u.H))
-        operand = matrix(np.eye(3, 2), properties=(stx.properties.isometric,))
+        operand = matrix(np.eye(3, 2), stx.properties.isometric)
         product = operand.H @ operand
         plan = stx.plan(product)
         np.testing.assert_allclose(plan(product), np.eye(2))

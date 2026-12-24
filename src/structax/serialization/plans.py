@@ -357,7 +357,13 @@ def save_plan(plan, path):
     plan.rules.kernels.require_portable()
     codec = _PlanCodec(plan.rules)
     root = codec.encode((plan._layout, plan._assembled, plan.limits, plan.tuning, plan.joint_cost))
-    payload = {"root": root, "objects": codec.objects, "objective": selection(plan.objective)}
+    payload = {
+        "root": root,
+        "objects": codec.objects,
+        "objective": selection(plan.objective),
+        "names": dict(plan._names),
+        "batch_text": plan._batch_text,
+    }
     document = {
         "schema": "structax.plan",
         "version": _PLAN_VERSION,
@@ -460,7 +466,24 @@ def load_plan(path, *, rules: Rules | None = None):
                 lambda: _reproduces(assembled, replay),
             )
         target = restore_selection(structure, assembled, payload["objective"], price, tuning)
-        return Plan(structure, assembled, rules, limits, tuning, target, price)
+        names, batch_text = payload["names"], payload["batch_text"]
+        if not isinstance(names, dict) or not all(
+            isinstance(label, str) and label for label in names.values()
+        ):
+            raise ValueError("Invalid plan operand names")
+        if batch_text is not None and not isinstance(batch_text, str):
+            raise ValueError("Invalid batch explanation")
+        return Plan(
+            structure,
+            assembled,
+            rules,
+            limits,
+            tuning,
+            target,
+            price,
+            _names=tuple(names.items()),
+            _batch_text=batch_text,
+        )
     except (KeyError, TypeError, IndexError, AttributeError, RecursionError) as error:
         raise ValueError(f"Invalid plan checkpoint: {error}") from error
 

@@ -187,7 +187,7 @@ def test_two_matching_pullbacks_are_reported_before_either_is_traced():
 
     query = stx.apply(stx.dense(np.eye(2)), np.ones(2))
     plan = stx.plan(query, rules=stx.api.default_rules.extend(extra))
-    with pytest.raises(stx.Unsupported, match="ambiguous pullback rules.*extra"):
+    with pytest.raises(stx.Unsupported, match="ambiguous derivative rules.*extra"):
         _ = plan._reverse.scalar_program
 
 
