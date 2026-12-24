@@ -46,7 +46,8 @@ def solve_continuous_are(
     Each Newton correction and each first derivative is one Lyapunov solve.
     JAX jit/jvp/grad and PyTorch autograd use implicit first derivatives, holding
     the initial iterate fixed. Directions must preserve the Hermitian promises.
-    solves as in `structax.implicit.find_root`; Newton corrections remain direct.
+    `derivative_method` controls the derivative solves as in `structax.implicit.find_root`.
+    Newton corrections remain direct.
 
     Success checks the Frobenius residual against ``atol + rtol * norm(q)`` and
     the closed-loop spectrum against ``stability_margin`` plus rounding tolerance.

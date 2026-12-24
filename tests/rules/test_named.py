@@ -837,6 +837,7 @@ def test_slq_derivatives_preserve_the_whole_solve_and_its_status(joint):
         stx.methods.TaylorExp,
         stx.methods.LanczosFunction,
         stx.methods.Arnoldi,
+        stx.methods.ADI,
         stx.methods.CyclicReduction,
     ],
 )
@@ -846,7 +847,7 @@ def test_user_named_iterations_check_their_tolerance(method):
             method(rtol=invalid)
 
 
-@pytest.mark.parametrize("method", [stx.methods.CyclicReduction])
+@pytest.mark.parametrize("method", [stx.methods.ADI, stx.methods.CyclicReduction])
 def test_extended_iterations_check_absolute_tolerance(method):
     for invalid in (True, -1, np.inf, np.nan):
         with pytest.raises(ValueError, match="atol"):
@@ -861,6 +862,7 @@ def test_extended_iterations_check_absolute_tolerance(method):
         (stx.methods.LanczosFunction, "num_steps"),
         (stx.methods.Arnoldi, "num_steps"),
         (stx.methods.Arnoldi, "num_cycles"),
+        (stx.methods.ADI, "max_iterations"),
         (stx.methods.Lanczos, "num_steps"),
     ],
 )

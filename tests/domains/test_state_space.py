@@ -1104,3 +1104,20 @@ def test_parallel_smoothing_and_likelihood():
         np.testing.assert_allclose(
             model.log_likelihood(y, parallel=True), expected.log_likelihood, rtol=1e-13
         )
+
+
+@pytest.mark.parametrize("name", ["bilinear_step", "zoh_step"])
+def test_failed_step_masks_reverse_derivatives(name):
+    step = getattr(stx.state_space, name)
+
+    def transition(rate):
+        a, _ = step(stx.diag(rate), jnp.array([jnp.inf]), 1.0)
+        return a.values.sum()
+
+    def forcing(b):
+        _, value = step(stx.diag(jnp.array([-1.0])), b, 1.0)
+        return value.sum()
+
+    assert jnp.isnan(jax.grad(transition)(jnp.array([-1.0]))).all()
+    assert jnp.isnan(jax.grad(forcing)(jnp.array([jnp.inf]))).all()
+    assert jnp.isfinite(jax.grad(forcing)(jnp.ones(1))).all()

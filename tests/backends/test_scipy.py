@@ -577,3 +577,15 @@ def test_torch_host_export_and_converter():
     assert isinstance(a.values, torch.Tensor) and a.values.dtype == torch.float64
     imported = interop.from_scipy_linear_operator(spla.aslinearoperator(source), backend="torch")
     assert isinstance(imported.function(np.ones(2)), torch.Tensor)
+
+
+def test_imported_linear_operator_binds_the_output_backend_at_wrap_time():
+    op = spla.aslinearoperator(np.eye(2))
+    with stx.use_backend("jax"):
+        ambient = interop.from_scipy_linear_operator(op)
+        explicit = interop.from_scipy_linear_operator(op, backend="numpy")
+    with stx.use_backend("numpy"):
+        x = np.ones(2)
+        with pytest.raises(ValueError, match='backend="numpy"'):
+            stx.compute(ambient @ x)
+        np.testing.assert_array_equal(stx.compute(explicit @ x), x)

@@ -1,12 +1,12 @@
 """SciPy sparse arrays and host NumPy ``LinearOperator`` bridges.
 
 SciPy callbacks execute eagerly on host NumPy arrays. Use ``stx.use_backend("numpy")``
-when computing with imported operators, for example
+when wrapping and computing with a NumPy action, for example
 ``stx.compute(a @ x, limits=stx.Limits(max_dense_entries=0))``. These callbacks are neither
 JAX-traceable nor differentiable; the selected backend receives their outputs.
 """
 
-from dataclasses import fields, replace
+from dataclasses import dataclass, fields, replace
 from typing import Protocol, TypeGuard
 
 import numpy as np
@@ -19,6 +19,7 @@ from ..api.defaults import default_rules
 from ..backends import backend_key, by_name, canonical_dtype, register_kinds, use_backend
 from ..families.block_banded import BlockBanded
 from ..families.sparse.direct import StaticSparse, static_sparse
+from ..fields import static
 from ..limits import Limits, strict_bool
 from ..operators import (
     Banded,
@@ -105,10 +106,18 @@ def from_scipy_sparse(
     return sparse(asarray(coo.data), asarray(coo.row), asarray(coo.col), (rows, cols), *properties)
 
 
+@dataclass(frozen=True, repr=False, eq=False, kw_only=True)
 class _ScipyLinear(Linear):
     """A Linear leaf whose callback also accepts a whole matrix of columns."""
 
+    output_backend: str = static()
+
     def matvec(self, x):
+        if self.output_backend != "numpy" and backend_key() == "numpy":
+            raise TypeError(
+                f"This SciPy action returns {self.output_backend} arrays. "
+                'For NumPy execution, use from_scipy_linear_operator(op, backend="numpy").'
+            )
         conjugated = self.orientation in ("transpose", "conjugate")
         vector = kernels.conj(x) if conjugated else x
         function = self.adjoint if self.orientation in ("transpose", "adjoint") else self.function
@@ -131,13 +140,15 @@ def from_scipy_linear_operator(
 
     Both vectors and matrices use SciPy's corresponding native methods, including
     its column-wise fallback when no matrix method was supplied. Inputs are copied
-    to host NumPy; outputs use the selected or ambient backend.
-    Use the NumPy backend for planning and execution. Missing SciPy adjoint methods
+    to host NumPy. The output backend is fixed at wrapping time and defaults
+    to the ambient backend. For NumPy execution, wrap inside ``use_backend("numpy")``
+    or pass ``backend="numpy"``. Missing SciPy adjoint methods
     raise ``NotImplementedError`` when requested, just as on the original operator.
     """
     if not isinstance(op, LinearOperator):
         raise TypeError("from_scipy_linear_operator expects a SciPy LinearOperator")
-    convert = by_name(backend_key() if backend is None else backend).asarray
+    backend = backend_key() if backend is None else backend
+    convert = by_name(backend).asarray
 
     def forward(x):
         x = _concrete(x)
@@ -147,7 +158,10 @@ def from_scipy_linear_operator(
         x = _concrete(x)
         return convert(op.rmatvec(x) if x.ndim == 1 else op.rmatmat(x))
 
-    return assume(_ScipyLinear((), forward, op.shape, np.dtype(op.dtype), adjoint), *properties)
+    wrapped = _ScipyLinear(
+        (), forward, op.shape, np.dtype(op.dtype), adjoint, output_backend=backend
+    )
+    return assume(wrapped, *properties)
 
 
 def to_scipy_linear_operator(

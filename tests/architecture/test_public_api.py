@@ -1584,7 +1584,6 @@ _REMOVED_PARAMETERS = {
     "Lanczos": {"max_iterations"},
     "Arnoldi": {"subspace_dim"},
     "RationalKrylov": {"steps"},
-    "ADI": {"rtol", "atol", "max_iterations"},
     "BFGS": {"inner_method", "scale"},
     "LBFGS": {"inner_method", "scale"},
     "finite_horizon_lqr": {"x0"},

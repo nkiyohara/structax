@@ -263,7 +263,8 @@ Use the right column for new code. Each section links to the relevant reference.
 | `Operator.promises`, `TensorNetwork.adjoint()`, `structural_key`, `softmax_fisher` | `.properties`, `.H`, `.topology_key`, `softmax_jacobian` |
 | `CyclicReduction`, `GraphProbing`, `Nystrom`, `PivotedCholesky`, `BFGS`, `LBFGS` | Use `stx.methods` for all six. `Nystrom(key=...)` still supplies its own sketch key. |
 | Krylov `steps`, Arnoldi `subspace_dim`, Lanczos `max_iterations` | Set `num_steps=` on the method, including for `krylov_projection`. Pass tuning options by keyword, e.g. `SLQ(8, num_steps=30)`. Arnoldi uses `num_cycles` instead of `num_restarts`. ArnoldiFunction is unrestarted. GMRES uses `restart`. |
-| `derivative_rtol` and quasi-Newton `inner_method` | Pass `derivative_method=stx.methods.CG(rtol=...)` to the solver. Set `rtol` and `max_iterations` on `solve_lyapunov_factor`. ADI stores only shifts or bounds. |
+| `derivative_rtol` and quasi-Newton `inner_method` | Pass `derivative_method=stx.methods.CG(rtol=...)` to the solver. |
+| Duplicate Lyapunov settings | Supply each of `rtol` and `max_iterations` only once across `solve_lyapunov_factor` and `methods.ADI`. The default is 100 steps when both omit the count. Gramian solves require zero `atol`. |
 | `chan_preconditioner`, `strang_preconditioner`, `bccb_preconditioner` | `stx.preconditioning.circulant_preconditioner(a, kind="chan")` or `kind="strang"` for Toeplitz and grid inputs |
 | Hierarchical compression `op=` | `hodlr_compress(a, rank, splits=..., key=...)` and likewise for HSS. Both randomized SVD APIs default to eight extra columns and two power iterations. |
 | LQR `x0`, fixed point `damping`, EKFAC `scale`, inverse BFGS `scale`, embedding `order` | Use `initial_state`, `relaxation`, `eigenvalues`, `inverse_scale` and `size`, respectively. |

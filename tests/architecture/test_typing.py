@@ -71,6 +71,14 @@ def test_consumer_static_result_types(tmp_path, tool):
             ActionCallback, OperatorFactory, TileCallback, TreeCallback,
         )
 
+        assert_type(stx.methods.SLQ(16), stx.methods.SLQ)
+        assert_type(stx.methods.Hutchinson(16), stx.methods.Hutchinson)
+        assert_type(stx.methods.HutchPP(16), stx.methods.HutchPP)
+        assert_type(stx.methods.XTrace(16), stx.methods.XTrace)
+        assert_type(stx.methods.XDiag(16), stx.methods.XDiag)
+        assert_type(stx.methods.Nystrom(16), stx.methods.Nystrom)
+        assert_type(stx.methods.PivotedCholesky(16), stx.methods.PivotedCholesky)
+        assert_type(stx.methods.GraphProbing((0,), (0,)), stx.methods.GraphProbing)
         assert_type(stx.api.default_rules, Rules)
         assert stx.api.default_rules.codecs is not None
         assert_type(stx.api.default_rules.codecs, Codecs)

@@ -396,7 +396,7 @@ def _ritz_values(result, k):
     when=hermitian,
     method=Lanczos,
     offer=lambda q: (
-        Lanczos(rtol=q.method.rtol, num_steps=q.method.num_steps)
+        Lanczos(rtol=q.method.rtol, num_steps=q.method.max_iterations)
         if isinstance(q.method, Auto) and _partial_spectrum(q)
         else None
     ),

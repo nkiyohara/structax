@@ -56,8 +56,10 @@ Use `stx.recover(candidate, fallback)` to keep a proposed step wherever its
 stored status is `OK`. A failed proposal returns the corresponding fallback
 value, status and diagnostics. If the fallback also failed, its failure and
 any NaNs remain visible. Recovery reads stored checks, including those on
-factored and guarded operators. It never evaluates a computed `status`
-property such as the one on a Gaussian.
+factored and guarded operators. It rejects computed status properties and
+laws with unevaluated checks, including `Gaussian` and `StudentT`, even
+inside a larger carry. Use a checked result such as `g.mean.results()`
+or carry an `OnlineGaussian` with its stored status.
 
 For a single result with a final `"column"` role in `status_axes`, recovery
 selects each right-hand side independently. Every dynamic leaf, including

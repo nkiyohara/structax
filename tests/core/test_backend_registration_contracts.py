@@ -782,7 +782,7 @@ def _method_queries(rtol, atol, iterations):
     blocks = block_tridiagonal(b[:, None, None], b[:3, None, None] * 0.1)
     yield CyclicReduction, stx.solve(blocks, b, method=CyclicReduction(rtol=rtol, atol=atol))
     band = stx.banded((b[:2],), (0,))
-    adi = stx.methods.ADI(shifts=((-1.0,) * iterations, 2.0))
+    adi = stx.methods.ADI(shifts=(-1.0, 2.0), rtol=rtol, atol=atol, max_iterations=iterations)
     yield stx.methods.ADI, stx.solve(stx.kron_sum(band, band), b, method=adi)
     rational = stx.methods.RationalKrylov(rtol=rtol, atol=atol)
     fraction = stx.linalg.PartialFraction(poles=(-1.0,), weights=(1.0,))
@@ -824,7 +824,7 @@ def test_method_controls():
                         assert any(a.get(name) == value for a in attrs) or (
                             name != "max_iterations" and value in constants
                         ), (cls, name)
-            assert covered == {stx.methods.ADI} | {
+            assert covered == {
                 cls
                 for cls in _descendants(stx.methods.Method)
                 if cls.__module__.startswith("structax.")

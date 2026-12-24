@@ -139,8 +139,6 @@ def _check_solve(query, result, matrix, rhs, dtype, *, host=np.asarray):
         denominator = np.linalg.norm(matrix, 2) * np.linalg.norm(solution) + np.linalg.norm(rhs)
         assert residual <= bound * denominator
         assert 0 <= result.diagnostics.backward_error <= bound
-    elif isinstance(query.method, stx.methods.ADI):
-        assert residual <= 1.05 * (32 * np.finfo(dtype).eps) * np.linalg.norm(rhs)
     else:
         assert residual <= 1.05 * query.method.rtol * np.linalg.norm(rhs)
 
@@ -287,7 +285,7 @@ def _adi(array, data, dtype):
     a, b = data([2, 2]), data([1, 1.5, 2])
     operator = stx.kron(stx.diag(array(a)), stx.identity(3))
     operator += stx.kron(stx.identity(2), stx.diag(array(b)))
-    method = stx.methods.ADI(bounds=((2, 2), (1, 2)))
+    method = stx.methods.ADI(bounds=((2, 2), (1, 2)), rtol=32 * np.finfo(dtype).eps)
     return Case(operator, np.diag((a[:, None] + b).ravel()), "solve", method)
 
 

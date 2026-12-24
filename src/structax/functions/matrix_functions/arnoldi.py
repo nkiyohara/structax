@@ -134,7 +134,9 @@ def _timed_actions(operator, vector, order, *, times, steps=None, method=None):
         raise ValueError("order must be a nonnegative integer")
     if method is None:
         method = ArnoldiFunction() if steps is None else ArnoldiFunction(num_steps=steps)
-    elif not isinstance(method, ArnoldiFunction) or steps is not None:
+    elif not isinstance(method, ArnoldiFunction):
+        raise TypeError("method must be ArnoldiFunction or None")
+    elif steps is not None:
         raise TypeError("supply either steps or method=ArnoldiFunction(...)")
     times = tuple(float(t) for t in times)
     if not times:
@@ -180,7 +182,21 @@ def phi_sum(a, *rhs, method=None):
 
 
 def phi_actions(a, b, *, order, times, method=None):
-    """Return unweighted φ_order(t A)b queries in time order using a shared Arnoldi basis."""
+    """Return unweighted φₖ(t A)b queries in time order using a shared Arnoldi basis.
+
+    For ``k = order``, φₖ(z) = Σⱼ zʲ/(k+j)!, so the value at zero is b/k!.
+    Times are static real scalars. Each query has its own status. Derivatives
+    hold the basis fixed, including at breakdown. Primal convergence alone
+    does not certify derivative convergence.
+
+    Examples:
+        >>> a = stx.dense(np.array([[0., 1.], [0., 0.]]))
+        >>> b = np.array([0., 1.])
+        >>> queries = stx.linalg.phi_actions(a, b, order=2, times=(0., 3.))
+        >>> with stx.use_backend("numpy"):
+        ...     values = stx.compute(queries)
+        >>> np.testing.assert_allclose(values, [[0., 0.5], [0.5, 0.5]])
+    """
     return _timed_actions(a, b, order, times=times, method=method)
 
 

@@ -303,7 +303,7 @@ def test_circulant_kronecker_adi_uses_public_helpers():
         stx.identity(3), stx.diag(jnp.asarray(right))
     )
     rhs = jnp.arange(1.0, 7.0)
-    method = stx.methods.ADI(shifts=(jnp.asarray(np.linalg.eigvalsh(left)), -1.0))
+    method = stx.methods.ADI(shifts=(jnp.asarray(np.linalg.eigvalsh(left)), -1.0), rtol=1e-12)
     query = stx.solve(operator, rhs, method=method)
     plan = stx.plan(query, limits=stx.Limits(max_dense_entries=0))
     assert "solve_adi" in plan.explain()

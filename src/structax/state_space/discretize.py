@@ -20,7 +20,13 @@ def _step(function, transition, b, dt):
     for leaf in array_leaves(operator):
         valid = valid & xp.all(xp.isfinite(leaf))
     status = xp.astype(xp.where(valid, 0, int(Status.UNRESOLVED)), xp.int32)
-    masked = map_leaves((operator, value), lambda _, x: xp.where(valid, x, float("nan")))
+
+    # Selecting a constant NaN would send zero cotangents through failed steps.
+    def mask(_, x):
+        unit = xp.full_like(valid, 1, dtype=x.dtype)
+        return x * xp.where(valid, unit, float("nan"))
+
+    masked = map_leaves((operator, value), mask)
     return Result(masked, status, Diagnostics(origin=function.__name__), _masked=True)
 
 

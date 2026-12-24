@@ -330,7 +330,7 @@ def grid_circulant_preconditioner(a: Operator, *, kind: Literal["chan", "strang"
     Hermitian symmetry.
     """
     if not isinstance(a, (BTTB, BlockToeplitz)):
-        raise TypeError("BCCB preconditioning needs a BTTB or BlockToeplitz operator")
+        raise TypeError("expected a Toeplitz, BTTB or BlockToeplitz operator")
     if a.shape[0] != a.shape[1]:
         raise ValueError("a preconditioner requires square blocks")
     if kind not in ("chan", "strang"):

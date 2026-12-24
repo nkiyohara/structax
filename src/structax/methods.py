@@ -27,7 +27,7 @@ from . import kernels
 from .backends import array_dtype, canonical_dtype
 from .backends import register_kinds as _register_kinds
 from .errors import Unsupported
-from .fields import PyTreeNode, array_leaves, key_field, static
+from .fields import STATIC_METADATA, PyTreeNode, array_leaves, key_field, static
 from .operators import base
 from .properties import Property, invertible, positive_definite
 
@@ -171,7 +171,7 @@ def resolve_derivative_method(
 
 @dataclass(frozen=True, kw_only=True)
 class _LowRankPreconditioner(Method):
-    rank: int = static(kw_only=False)
+    rank: int = dataclass_field(metadata=STATIC_METADATA, kw_only=False)
     shift: float | None = static(default=None)
 
     def __post_init__(self):
@@ -235,8 +235,10 @@ class _Iteration(Method):
 class Auto(_Iteration):
     """Allow the planner to choose an exact rule or a suitable approximate method.
 
-    If a log determinant uses SLQ, its derivative estimates Jacobi's trace on
-    the same probes, using this policy for the solves.
+    If a log determinant uses SLQ, `num_steps` sets its quadrature width.
+    Its derivative estimates Jacobi's trace on the same probes, using this
+    policy for the solves. For partial eigenvalues, the Lanczos iteration
+    uses `max_iterations`, defaulting to the operator dimension.
     """
 
     _minimum_iterations: ClassVar[int] = 1
@@ -262,7 +264,7 @@ def iteration_tolerance(method, dtype):
     max(10⁻⁸, 100 ε) when it gives none. The default leaves headroom for
     roundoff in the working precision. Each method supplies its residual
     or indicator scale and any absolute allowance."""
-    if getattr(method, "rtol", None) is not None:
+    if method.rtol is not None:
         return method.rtol
     return max(1e-8, 100 * float(np.finfo(canonical_dtype(dtype)).eps))
 
@@ -638,7 +640,7 @@ class Hutchinson(Method):
     """
 
     probe_arguments: ClassVar[tuple[str, ...]] = ("key",)
-    num_probes: int = static(kw_only=False)
+    num_probes: int = dataclass_field(metadata=STATIC_METADATA, kw_only=False)
     inner_method: Method | None = None
 
     def __post_init__(self):
@@ -665,7 +667,7 @@ class HutchPP(Method):
     """
 
     probe_arguments: ClassVar[tuple[str, ...]] = ("key",)
-    num_probes: int = static(kw_only=False)
+    num_probes: int = dataclass_field(metadata=STATIC_METADATA, kw_only=False)
     inner_method: Method | None = None
 
     def __post_init__(self):
@@ -696,7 +698,7 @@ class XTrace(Method):
     """
 
     probe_arguments: ClassVar[tuple[str, ...]] = ("key",)
-    num_probes: int = static(kw_only=False)
+    num_probes: int = dataclass_field(metadata=STATIC_METADATA, kw_only=False)
     inner_method: Method | None = None
 
     def __post_init__(self):
@@ -731,7 +733,7 @@ class XDiag(Method):
     """
 
     probe_arguments: ClassVar[tuple[str, ...]] = ("key",)
-    num_probes: int = static(kw_only=False)
+    num_probes: int = dataclass_field(metadata=STATIC_METADATA, kw_only=False)
     inner_method: Method | None = None
 
     def __post_init__(self):
@@ -772,7 +774,7 @@ class SLQ(Method):
     """
 
     probe_arguments: ClassVar[tuple[str, ...]] = ("key",)
-    num_probes: int = static(kw_only=False)
+    num_probes: int = dataclass_field(metadata=STATIC_METADATA, kw_only=False)
     num_steps: int = static(default=30)
     inner_method: Method | None = None
     derivative: Literal["quadrature", "logdet"] = static(default="quadrature", kw_only=True)
@@ -846,18 +848,24 @@ def _interval(interval):
 
 
 @dataclass(frozen=True, kw_only=True)
-class ADI(Method):
+class ADI(_Iteration):
     """Solve a weighted Kronecker sum by alternating direction implicit iteration.
 
     Give (p, q) shifts for AX + XBᵀ = C, or bounds on the spectra of the
     two weighted axes A and B. The intervals for A and -B must be disjoint.
-    Scalar shifts specify one step. Arrays supply one shift per step.
+    Scalar shifts repeat up to max_iterations. Arrays supply one shift per step.
     """
+
+    _minimum_iterations: ClassVar[int] = 1
 
     shifts: Any = None
     bounds: tuple[tuple[float, float], tuple[float, float]] | None = static(default=None)
+    rtol: float | None = static(default=None)
+    atol: float = static(default=0.0)
+    max_iterations: int | None = static(default=None)
 
     def __post_init__(self):
+        super().__post_init__()
         if self.shifts is not None and self.bounds is not None:
             raise ValueError("ADI shifts and bounds are mutually exclusive")
         if self.bounds is not None:
@@ -1065,8 +1073,8 @@ class GraphProbing(Method):
     to separate vertices within two steps, and inner_method= for the probe solves.
     """
 
-    rows: tuple[int, ...] = static(kw_only=False)
-    cols: tuple[int, ...] = static(kw_only=False)
+    rows: tuple[int, ...] = dataclass_field(metadata=STATIC_METADATA, kw_only=False)
+    cols: tuple[int, ...] = dataclass_field(metadata=STATIC_METADATA, kw_only=False)
     distance: int = static(default=2)
     inner_method: Method | None = None
 

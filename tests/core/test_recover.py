@@ -356,6 +356,23 @@ def test_dual_registry_factor_scan():
     np.testing.assert_allclose(history, [[0.5, 0.5], [0.5, 0.5], [0.25, 0.25]])
 
 
+def test_reject_unevaluated_law_in_an_otherwise_successful_carry():
+    from structax.distributions import Gaussian, StudentT
+
+    ok = answer(np.array(1.0), np.array(0))
+    invalid = stx.dense(np.diag([1.0, -1.0]), stx.positive_definite)
+    valid = stx.dense(np.eye(2), stx.positive_definite)
+    candidate = Gaussian.from_precision(invalid, linear=np.ones(2))
+    fallback = Gaussian.from_precision(valid, linear=np.ones(2))
+    assert candidate.mean.results().status == stx.Status.VIOLATED
+    assert fallback.mean.results().ok
+    with pytest.raises(TypeError, match="computed status"):
+        stx.recover((ok, candidate), (ok, fallback))
+    student = StudentT.from_scale(5, valid)
+    with pytest.raises(TypeError, match="computed status"):
+        stx.recover((ok, student), (ok, student))
+
+
 @pytest.mark.parametrize("kind", ["gaussian", "computed"])
 def test_reject_nested_computed_status(kind, monkeypatch):
     from structax.distributions import Gaussian

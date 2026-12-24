@@ -386,7 +386,7 @@ def _bounded_shifts(bounds, rtol, max_iterations):
 
 def _shift_vectors(method, rtol):
     if method.bounds is not None:
-        return tuple(zip(*_bounded_shifts(method.bounds, rtol, None), strict=True))
+        return tuple(zip(*_bounded_shifts(method.bounds, rtol, method.max_iterations), strict=True))
     if method.shifts is None:
         raise Unsupported("pass ADI shifts=(p, q) or bounds=((a_min, a_max), (b_min, b_max))")
     return method.shifts
@@ -471,7 +471,7 @@ def solve_adi(a: Inverse, vector: Array, method: ADI) -> Array:
     rtol = iteration_tolerance(method, dtype)
     shifts = _shift_vectors(method, rtol)
     length = next((n for v in shifts if (n := shift_sequence_length(v)) is not None), None)
-    count = length or 1
+    count = min(length, method.max_iterations or length) if length else method.max_iterations or 1
     arithmetic = np.result_type(
         dtype,
         *(
@@ -519,7 +519,7 @@ def solve_adi(a: Inverse, vector: Array, method: ADI) -> Array:
     if dtype.kind != "c" and arithmetic.kind == "c":
         solution = kernels.real(solution)
     ax = ask(apply(a.operand, solution), per_column=True)
-    converged = within_tolerance(ax, vector, rtol, 0.0)
+    converged = within_tolerance(ax, vector, rtol, method.atol)
     measure("iterations", kernels.ones(width, dtype="index", like=rhs) * count)
     return guard(solution, require(converged, Status.NOT_CONVERGED, per_column=True))
 

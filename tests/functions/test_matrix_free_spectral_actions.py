@@ -90,6 +90,14 @@ def test_verified_projection_relation(hermitian):
         np.testing.assert_allclose(np.triu(h, 2), 0)
 
 
+def test_action_errors_name_the_public_method_settings():
+    a, b = stx.diag(np.ones(2)), np.ones(2)
+    with pytest.raises(ValueError, match="num_steps"):
+        krylov_projection(a, b, method=Arnoldi(num_steps=3))
+    with pytest.raises(TypeError, match="method must be ArnoldiFunction"):
+        stx.linalg.phi_actions(a, b, order=2, times=(1.0,), method=TaylorExp())
+
+
 def test_projection_breakdown_has_zero_padding():
     a = stx.dense(np.diag([2.0, 3.0, 4.0]), stx.hermitian)
     q, h, r, active = stx.compute(

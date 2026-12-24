@@ -58,6 +58,8 @@ class StudentT(PyTreeNode):
 
     # A model encapsulates its checked parameters across transformations.
     _result_tree_leaf = True
+    # Parameter validation can require a numerical query, even inside a checked carry.
+    _unevaluated_checks = True
 
     df: Any
     loc: Any

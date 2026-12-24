@@ -190,10 +190,10 @@ def test_adi_solves_weighted_poisson_on_both_backends(
     matrix = 0.5 * np.kron(left, np.eye(n)) + 1.2 * np.kron(np.eye(m), right)
     rhs = array(np.random.default_rng(5).normal(size=(m * n, 2)))
     if schedule == "bounds":
-        method = stx.methods.ADI(bounds=((0.29, 1.71), (0.45, 4.35)))
+        method = stx.methods.ADI(bounds=((0.29, 1.71), (0.45, 4.35)), rtol=2e-8)
     else:
         shifts = array(0.5 * np.linalg.eigvalsh(left))
-        method = stx.methods.ADI(shifts=(shifts, -1.15))
+        method = stx.methods.ADI(shifts=(shifts, -1.15), rtol=5e-8)
     limits = NO_FORM if storage == "banded" else stx.Limits(max_dense_entries=n * n)
     query = stx.solve(_sylvester(a, b, w1, w2), rhs, method=method)
     plan = stx.plan(query, rules=RULES, limits=limits)
@@ -212,8 +212,7 @@ def test_adi_solves_weighted_poisson_on_both_backends(
     value = np.asarray(answer.value)
     np.testing.assert_allclose(value, np.linalg.solve(matrix, rhs), atol=2e-7)
     assert np.all(
-        np.linalg.norm(matrix @ value - rhs, axis=0)
-        <= (2e-8 if schedule == "bounds" else 5e-8) * np.linalg.norm(rhs, axis=0)
+        np.linalg.norm(matrix @ value - rhs, axis=0) <= method.rtol * np.linalg.norm(rhs, axis=0)
     )
 
 
@@ -221,7 +220,7 @@ def test_adi_reports_a_missed_tolerance_and_validates_schedules():
     a = _banded_matrix(_laplacian(3), jnp.asarray)
     b = _banded_matrix(_laplacian(4), jnp.asarray)
     matrix = _sylvester(a, b, 1, 1)
-    method = stx.methods.ADI(shifts=(1.0, -1.0))
+    method = stx.methods.ADI(bounds=((0.5, 3.5), (0.3, 3.7)), max_iterations=1, rtol=1e-12)
     rhs = jnp.stack((jnp.zeros(12), jnp.arange(1.0, 13.0)), axis=1)
     answer = stx.results(stx.solve(matrix, rhs, method=method), rules=RULES, limits=NO_FORM)
     np.testing.assert_array_equal(answer.status, [stx.Status.OK, stx.Status.NOT_CONVERGED])
@@ -254,7 +253,7 @@ def test_adi_jit_grad_and_jvp_use_the_equation():
     def observed(left, right, rhs, p):
         a = stx.banded((left, off), (0, 1))
         b = stx.diag(right)
-        method = stx.methods.ADI(shifts=(p, -1.5 - 0.5j))
+        method = stx.methods.ADI(shifts=(p, -1.5 - 0.5j), rtol=1e-12)
         return stx.compute(
             stx.solve(_sylvester(a, b, 1, 1), rhs, method=method), rules=RULES, limits=NO_FORM
         )
@@ -287,8 +286,8 @@ def test_adi_handles_degenerate_bounds_and_real_results_with_complex_shifts(auto
     a, b = stx.diag(left), stx.diag(right)
     rhs = array(np.arange(1.0, 7.0))
     cases = (
-        stx.methods.ADI(bounds=((2, 2), (1, 2))),
-        stx.methods.ADI(shifts=(2 + 0j, -1 - 0.5j)),
+        stx.methods.ADI(bounds=((2, 2), (1, 2)), rtol=1e-12),
+        stx.methods.ADI(shifts=(2 + 0j, -1 - 0.5j), rtol=1e-12),
     )
     for method in cases:
         query = stx.solve(_sylvester(a, b, 1, 1), rhs, method=method)
@@ -413,7 +412,7 @@ def test_adi_shift_scan_has_constant_ir_size():
     rhs = jnp.ones(n * n)
 
     def plan(count):
-        method = stx.methods.ADI(shifts=((1.0,) * count, -1.0))
+        method = stx.methods.ADI(bounds=((0.01, 4.0), (0.01, 4.0)), max_iterations=count, rtol=1e-7)
         query = stx.solve(operator, rhs, method=method)
         return stx.plan(query, rules=RULES, limits=NO_FORM)
 

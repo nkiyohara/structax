@@ -13,7 +13,6 @@ from ...properties import Property, hermitian, require_operator
 from ...queries import (
     Query,
     complex_dtype,
-    count_arg,
     is_square,
     real_dtype,
     require_method,
@@ -320,8 +319,9 @@ def krylov_projection(a: Operator, b: Array, *, method: Arnoldi | Lanczos) -> Kr
         raise TypeError("a Krylov projection needs Arnoldi or Lanczos")
     width = int(a.shape[0]) if default is None else default
     if isinstance(width, bool) or not isinstance(width, Integral):
-        raise ValueError("steps must be an integer")
-    count_arg(width, a.shape[0])
+        raise ValueError("num_steps must be an integer")
+    if not 1 <= width <= int(a.shape[0]):
+        raise ValueError(f"num_steps must be between 1 and {a.shape[0]}")
     return KrylovProjection(operator=a, vector=b, steps=int(width), method=method)
 
 
