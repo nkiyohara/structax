@@ -139,14 +139,45 @@ def slogdet_product(a: Product) -> tuple[Array, Array]:
     )
 
 
-def _integer_power(base, exponent):
+def _unit_phase(value):
+    radius = kernels.abs(value)
+    return value / kernels.where(radius > 0, radius, kernels.constant(value=1, dtype=radius.dtype))
+
+
+def _phase_power(base, exponent, *, source=None, singular=None):
+    """Raise a phase without amplifying radial error or trusting a lost angle."""
     if exponent == 0:
         return kernels.constant(value=1, dtype=base.dtype)
     if exponent == 1:
         return base
-    half = _integer_power(base, exponent // 2)
-    square = half * half
-    return square * base if exponent % 2 else square
+    if base.dtype.kind != "c":
+        return base if exponent % 2 else base * base
+
+    # An O(eps) angular error doubles at every square. Budget four eps
+    # per factor and target half the working bits for general angles.
+    # Test the original weight before division can round it onto a diagonal.
+    original = base if source is None else source
+    eps = np.finfo(original.dtype).eps
+    if 4 * exponent * eps > np.sqrt(eps):
+        x, y = kernels.real(original), kernels.imag(original)
+        exact = kernels.eq(x, 0) | kernels.eq(y, 0) | kernels.eq(kernels.abs(x), kernels.abs(y))
+        base = guard(base, require(exact if singular is None else exact | singular))
+
+    # Factor x²-y² so equal components cancel even with fused multiply-add.
+    # All subsequent squares of an eighth root stay on the axes. Keep the
+    # full exponent in the arithmetic so derivatives still see every factor.
+    x, y = kernels.real(base), kernels.imag(base)
+    imaginary = kernels.constant(value=1j, dtype=base.dtype)
+    power = _unit_phase((x - y) * (x + y) + imaginary * (2 * x * y))
+    result = base if exponent & 1 else None
+    exponent >>= 1
+    while exponent:
+        if exponent & 1:
+            result = power if result is None else _unit_phase(result * power)
+        exponent >>= 1
+        if exponent:
+            power = _unit_phase(power * power)
+    return result
 
 
 def _determinant_factors(a):
@@ -167,9 +198,15 @@ def slogdet_kron(a: Kronecker | BlockDiagonal) -> tuple[Array, Array]:
     """det(A ⊗ B) = (det A)ⁿ (det B)ᵐ for A of order m and B of order n, and
     det(A ⊕ B) = det A · det B."""
     phases, magnitudes = [], []
-    for part, repeat in _determinant_factors(a):
-        phase, magnitude = determinant_of_part(part, a)
-        phases.append(_integer_power(phase, repeat))
+    factors = [(determinant_of_part(part, a), repeat) for part, repeat in _determinant_factors(a)]
+    singular = None
+    if isinstance(a, Kronecker):
+        for (phase, _), repeat in factors:
+            if repeat:
+                zero = kernels.eq(phase, 0)
+                singular = zero if singular is None else singular | zero
+    for (phase, magnitude), repeat in factors:
+        phases.append(_phase_power(phase, repeat, singular=singular))
         magnitudes.append(
             repeat * magnitude if repeat else kernels.constant(value=0, dtype=magnitude.dtype)
         )
@@ -422,16 +459,13 @@ def slogdet_weighted(a: Sum) -> tuple[Array, Array]:
     (weight,) = a.weights
     weight = weight_value(weight, working_precision(a))
     absolute = kernels.abs(weight)
-    unit = weight / kernels.where(
-        absolute > 0, absolute, kernels.constant(value=1, dtype=absolute.dtype)
-    )
+    unit = _unit_phase(weight)
     order = int(a.shape[0])
     if order == 0:
         return phase, magnitude
     valid = require(kernels.isfinite(weight))
-    return guard(_integer_power(unit, order) * phase, valid), guard(
-        magnitude + order * kernels.log(absolute), valid
-    )
+    factor = _phase_power(unit, order, source=weight, singular=kernels.eq(phase, 0))
+    return guard(factor * phase, valid), guard(magnitude + order * kernels.log(absolute), valid)
 
 
 @reduction(
@@ -769,7 +803,7 @@ def slogdet_power(a: AppliedFunction) -> tuple[Array, Array]:
             value=0, dtype=logdet(a).output_spec(frozenset())[1]
         )
     phase, magnitude = _ask_slogdet(a.operand)
-    value = _integer_power(phase if p > 0 else kernels.conj(phase), abs(p))
+    value = _phase_power(phase if p > 0 else kernels.conj(phase), abs(p))
     if p < 0:
         status = require(kernels.isfinite(magnitude) & kernels.ne(phase, 0))
         return guard(value, status), guard(p * magnitude, status)
