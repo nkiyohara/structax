@@ -56,6 +56,9 @@ PERMUTATION_QUERIES = {
     "difference": lambda p, a, x: (p - p) @ x,
     "null_space": lambda p, a, x: stx.linalg.null_space(p) @ x,
     "discarded_spectrum": lambda p, a, x: stx.pinv(p, rtol=3.0) @ x,
+    "imaginary": lambda p, a, x: p.imag @ x,
+    "imaginary_adjoint": lambda p, a, x: p.H.imag @ x,
+    "imaginary_pair": lambda p, a, x: (p.H @ p).imag @ x,
 }
 
 
@@ -98,6 +101,9 @@ def reference(name, indices):
         "difference": 0 * X,
         "null_space": 0 * X,
         "discarded_spectrum": 0 * X,
+        "imaginary": 0 * X,
+        "imaginary_adjoint": 0 * X,
+        "imaginary_pair": 0 * X,
     }
     return values.get(name, X)
 
@@ -135,12 +141,16 @@ DIFFERENTIABLE = {
     "norm_2": lambda p, x: stx.norm(p @ stx.diag(x), 2),
     "norm_fro": lambda p, x: stx.norm(p @ stx.diag(x), "fro"),
     "trace": lambda p, x: stx.trace(p.H @ p @ stx.diag(x)),
+    "imaginary": lambda p, x: p.imag @ x,
+    "imaginary_pair": lambda p, x: (p.H @ p).imag @ x,
 }
 GRADIENTS = {
     "logdet": 1 / X,
     "logabsdet": 1 / X,
     "norm_2": np.array([0.0, 0.0, 1.0]),
     "norm_fro": X / np.linalg.norm(X),
+    "imaginary": np.zeros(3),
+    "imaginary_pair": np.zeros(3),
 }
 
 
@@ -225,6 +235,8 @@ LEAVES = {
     ),
 }
 network = stx.tensor_ops.TensorNetwork.from_array
+# Its real part is zero and its imaginary part is the identity.
+COMPLEX_UNIT = 1j * stx.identity(3, dtype=np.dtype(float))
 ERASING = {
     "pair": lambda s, x: (s @ s.H) @ x,
     "gram": lambda s, x: (s.H @ s) @ x,
@@ -232,6 +244,10 @@ ERASING = {
     "norm": lambda s, x: stx.norm(s, "fro"),
     "zero_weight": lambda s, x: (0 * s + stx.identity(3)) @ x,
     "difference": lambda s, x: (s - s) @ x,
+    "imaginary": lambda s, x: s.imag @ x,
+    "imaginary_adjoint": lambda s, x: s.H.imag @ x,
+    "imaginary_pair": lambda s, x: (s.H @ s).imag @ x,
+    "imaginary_in_complex_product": lambda s, x: (COMPLEX_UNIT @ s.imag).imag @ x,
     "zero_factor": lambda s, x: (s @ Zero((3, 3), np.dtype(float))) @ x,
     "zero_network": lambda s, x: (0 * network(s)) @ x,
     "zero_contraction": lambda s, x: stx.einsum("ij,jk->ik", s, Zero((3, 3), np.dtype(float))) @ x,
@@ -326,3 +342,162 @@ def test_a_direct_action_shares_its_index_check():
         p = stx.permutation(np.array(VALID))
         operations = _operations(stx.plan(p @ X, limits=FREE))
     assert operations.count("scatter_add") == 1
+
+
+FACTORED = {
+    "identity": lambda p, a: p.H @ p + stx.identity(3),
+    "dense": lambda p, a: p.H @ p + a,
+    "pair": lambda p, a: p.H @ p,
+    "zero_weight": lambda p, a: 0 * p + a,
+}
+SHIFTED = {"identity": 2 * np.eye(3), "dense": A + np.eye(3), "pair": np.eye(3), "zero_weight": A}
+
+
+@invalid
+@pytest.mark.parametrize("name", FACTORED)
+def test_factor_reports_the_checks_its_forms_do_not_read(float64_backend, name, indices):
+    array = float64_backend.array
+
+    def factored(picks):
+        a = stx.dense(array(A), stx.positive_definite)
+        return stx.factor(FACTORED[name](stx.permutation(array(np.array(picks))), a))
+
+    failed, valid = factored(indices), factored(VALID)
+    assert int(failed.status) == stx.Status.VIOLATED and not bool(failed.ok)
+    assert int(valid.status) == stx.Status.OK
+    assert_violated(stx.results(stx.solve(failed, array(X))))
+    for candidate, fallback in ((failed, valid), (valid, failed)):
+        recovered = stx.recover(candidate, fallback)
+        assert int(recovered.status) == stx.Status.OK
+        answer = stx.results(stx.solve(recovered, array(X)))
+        assert np.all(to_host_array(answer.ok))
+        assert_close(answer.value, np.linalg.solve(SHIFTED[name], X), rtol=1e-12, atol=0)
+
+
+def test_factor_isolates_an_invalid_jax_lane():
+    def status(indices):
+        p = stx.permutation(indices)
+        return stx.factor(p.H @ p + stx.dense(jnp.array(A), stx.positive_definite)).status
+
+    codes = [int(stx.Status.OK)] + [int(stx.Status.VIOLATED)] * len(INVALID)
+    lanes = jnp.array([VALID, *INVALID.values()])
+    np.testing.assert_array_equal(jax.jit(jax.vmap(status))(lanes), codes)
+
+
+def test_erased_factorizations_keep_their_stored_status(float64_backend):
+    array = float64_backend.array
+    x, a = array(X), stx.dense(array(A), stx.positive_definite)
+    p = stx.permutation(array(np.array([0, 0, 1])))
+    failed = stx.factor(p.H @ p)
+    assert_violated(stx.results(failed.imag @ x))
+    assert int(stx.factor(0 * failed + a).status) == stx.Status.VIOLATED
+
+
+def _mapped_pair(p, x):
+    stack = stx.structures.mapped_direct_sum(stx.permutation, p.indices[None])
+    return (stack.H @ stack) @ x
+
+
+COMPILED = {
+    "apply": lambda p, x: p @ x,
+    "apply_adjoint": lambda p, x: p.H @ x,
+    "pair": lambda p, x: (p.H @ p) @ x,
+    "stopped_pair": lambda p, x: stx.stop_gradient(p.H @ p) @ x,
+    "imaginary": lambda p, x: p.imag @ x,
+    "mapped_pair": _mapped_pair,
+}
+
+
+@pytest.mark.parametrize("dtype", ["int64", "int32", "uint8"])
+@pytest.mark.parametrize("name", COMPILED)
+def test_compiled_plans_check_rebound_indices(float64_backend, name, dtype):
+    array = float64_backend.array
+    p = np.eye(3)[VALID]
+    expected = {"apply": p @ X, "apply_adjoint": p.T @ X, "imaginary": 0 * X}.get(name, X)
+
+    def query(indices):
+        # An unsigned index cannot be negative, but it can still repeat or exceed the size.
+        indices = np.abs(indices) if dtype == "uint8" else np.array(indices)
+        return COMPILED[name](stx.permutation(array(indices.astype(dtype))), array(X))
+
+    options = {"backend": "eager"} if float64_backend.name == "torch" else {}
+    compiled = stx.plan(query(VALID), limits=FREE).compile(**options)
+    for indices in ([0, 0, 1], [0, 1, 3], [1, 3, 2]):
+        for picks, valid in ((VALID, True), (indices, False), (VALID, True)):
+            answer = compiled.results(query(picks))
+            if valid:
+                assert np.all(to_host_array(answer.ok))
+                assert_close(answer.value, expected, rtol=1e-12, atol=1e-12)
+            else:
+                assert_violated(answer)
+
+
+MODES = ["compiled", "batched", "differentiated", ("compiled", "batched", "differentiated")]
+
+
+@pytest.mark.parametrize("name", ["pair", "mapped_pair"])
+@pytest.mark.parametrize("mode", MODES, ids=str)
+def test_a_cancelled_pair_plans_for_every_jax_execution_mode(name, mode):
+    rules = stx.api.default_rules
+    rules = rules.with_kernels(rules.kernels, mode=mode)
+
+    def total(x, indices):
+        query = COMPILED[name](stx.permutation(indices), x)
+        return jnp.sum(stx.compute(query, rules=rules, limits=FREE))
+
+    lanes = jnp.array([VALID, *INVALID.values()])
+    gradients = jax.jit(jax.vmap(jax.grad(total), (None, 0)))(jnp.array(X), lanes)
+    np.testing.assert_array_equal(gradients[0], np.ones(3))
+    assert np.isnan(gradients[1:]).all()
+
+
+@pytest.mark.torch
+@pytest.mark.parametrize("name", ["pair", "mapped_pair"])
+@pytest.mark.parametrize("mode", ["compiled", "batched", "differentiated"])
+def test_a_cancelled_pair_plans_for_every_torch_execution_mode(name, mode):
+    torch = pytest.importorskip("torch")
+    rules = stx.api.default_rules
+    rules = rules.with_kernels(rules.kernels, mode=mode)
+    for indices in (VALID, [0, 0, 1]):
+        query = COMPILED[name](stx.permutation(torch.tensor(indices)), torch.tensor(X))
+        value = stx.compute(query, rules=rules, limits=FREE)
+        assert_close(value, X if indices is VALID else np.full(3, np.nan), rtol=0, atol=0)
+
+
+INDEX_KERNELS = {
+    "astype": lambda k, x, i: k["astype"](i, dtype=np.dtype("float64")) * x,
+    "ge": lambda k, x, i: k["where"](k["ge"](i, 1), x, 0 * x),
+    "lt": lambda k, x, i: k["where"](k["lt"](i, 1), x, 0 * x),
+    "maximum": lambda k, x, i: k["maximum"](x, 2.5 + 0 * x),
+    "ones": lambda k, x, i: x * k["ones"](x, shape=(3,), dtype=np.dtype("float64")),
+    "zeros": lambda k, x, i: x + k["zeros"](x, shape=(3,), dtype=np.dtype("float64")),
+    "scatter_add": lambda k, x, i: x * k["scatter_add"](x, i, n=3),
+}
+
+
+@pytest.mark.parametrize("name", INDEX_KERNELS)
+def test_index_check_kernels_support_batched_derivatives(autodiff_backend, name):
+    from structax.backends import by_name
+
+    kernel = by_name(autodiff_backend.name).kernels
+    lanes = autodiff_backend.array(np.array([VALID, [0, 0, 1]]))
+    rows = np.stack([X, X[::-1]])
+
+    def total(x, i):
+        return INDEX_KERNELS[name](kernel, x, i).sum()
+
+    if autodiff_backend.name == "jax":
+        vmap, grad = jax.vmap, jax.grad
+    else:
+        torch = pytest.importorskip("torch")
+        vmap, grad = torch.func.vmap, torch.func.grad
+    x = autodiff_backend.array(rows)
+    batched = vmap(grad(total))(x, lanes)
+    step = 1e-6 * np.eye(3)
+    for lane in range(2):
+
+        def value(entries, lane=lane):
+            return float(total(autodiff_backend.array(entries), lanes[lane]))
+
+        slopes = [(value(rows[lane] + h) - value(rows[lane] - h)) / 2e-6 for h in step]
+        assert_close(batched[lane], np.array(slopes), rtol=1e-7, atol=1e-7)

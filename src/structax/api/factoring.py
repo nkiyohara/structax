@@ -13,7 +13,7 @@ from ..errors import PlanningError, SearchBudgetExceeded
 from ..ir import Region, Value, run
 from ..ir.trace import project
 from ..limits import Limits
-from ..operators import Factored, Operator
+from ..operators import Factored, Operator, index_statuses, operators_in
 from ..planner.goals import Operand, operand
 from ..planner.structure import (
     InputLayout,
@@ -218,6 +218,10 @@ def _factor(a, limits, for_queries, rules, library):
     status = kernels.max(results[0].status) if results[0].status.ndim else results[0].status
     for r in results[1:]:
         status = kernels.maximum(status, kernels.max(r.status) if r.status.ndim else r.status)
+    # The retained forms need not read an operator that a simplification removed.
+    stored = (code for part in operators_in(a) for code in part.stored_statuses)
+    for code in (*stored, *index_statuses(a)):
+        status = kernels.maximum(status, kernels.max(code) if code.ndim else code)
     return Factored(
         a, form, status, planned.verified, planned.relied_on, extra, properties=a.properties
     )

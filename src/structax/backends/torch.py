@@ -1141,8 +1141,6 @@ def _unsigned_divide(x, divisor, xp):
 _COMPILED_SPARSE = frozenset(
     {
         "arange",
-        "inverse_permutation",
-        "scatter_add",
         "_sparse_indices",
         "_sparse_eliminate",
         "_sparse_substitute",
