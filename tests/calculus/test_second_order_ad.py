@@ -727,3 +727,18 @@ def test_torch_double_backward_through_an_estimator_is_refused(name):
         assert torch.isfinite(g).all()
         with pytest.raises(stx.Unsupported, match=_refusal(name)):
             torch.autograd.grad(g.sum(), x)
+
+
+@pytest.mark.parametrize("wrt", [(1,), (0, 1), ()])
+def test_restricted_second_derivatives_are_refused(wrt):
+    from structax.planner.pullback import Reverse
+
+    with stx.use_backend("jax"):
+        d, b = jnp.arange(2.0, 6.0), jnp.ones(4)
+        plan = stx.plan(stx.quadratic_form(stx.inv(stx.diag(d, PD)), b))
+        # An omitted input would move along its own value, so the matrix part of
+        # this Hessian would be nonzero for a direction in b alone.
+        with pytest.raises(ValueError, match="wrt must be None"):
+            Reverse(plan._assembled, plan.backend, wrt=wrt, second=True)
+        assert Reverse(plan._assembled, plan.backend, wrt=wrt).floating == wrt
+        assert Reverse(plan._assembled, plan.backend, second=True).floating == (0, 1)

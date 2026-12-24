@@ -18,11 +18,13 @@ from array_api_compat import is_jax_array
 from ..errors import Unsupported as Unsupported
 from ..fields import PyTreeNode, array_leaves
 from ..result import Diagnostics, Result, ResultRuntime, install_result_runtime
-from . import jax_registration
+from . import jax_registration, torch_registration
 from .base import Backend, CachedFactors, array_namespace, is_torch_array, working_dtype
+from .base import fft_scale as fft_scale
 
 _backends: dict[str, Backend] = {}
 _jax_ready = False
+_torch_trees = False
 prng_key: type | None = None
 _selected: ContextVar[str | None] = ContextVar("structax_backend", default=None)
 _roots: set[type] = set()
@@ -66,9 +68,27 @@ def _install_jax_trees() -> None:
                 _checkify,
                 _result_flatten,
                 run_handle,
+                run_nodes,
             )
         )
         prng_key = dtypes.prng_key
+
+
+def _prepare_torch_trees() -> None:
+    """Make every Structax record a PyTorch container before its first tensor is read.
+
+    Structax cannot be the first to import PyTorch, so this runs when the backends
+    load after it, and otherwise when a tensor or a result first arrives. The kernel
+    table is still built on its first use.
+    """
+    global _torch_trees
+    # Dynamo cannot trace the registry. Its own entry points select the backend.
+    if _torch_trees or capturing_graph() or not torch_registration.imported():
+        return
+    with _registration:
+        if not _torch_trees:
+            _register(torch_registration)
+            _torch_trees = True
 
 
 def _ensure_jax() -> None:
@@ -93,6 +113,7 @@ def prepare_results() -> None:
     """Ensure the tree policy is installed before traversing user-defined containers."""
     if prng_key is None and jax_registration.imported():
         _install_jax_trees()
+    _prepare_torch_trees()
 
 
 def register_kinds(*roots: type) -> None:
@@ -103,6 +124,8 @@ def register_kinds(*roots: type) -> None:
         _roots.update(roots)
         if prng_key is not None and "jax" not in _backends:
             _register(jax_registration)
+        if _torch_trees and "torch" not in _backends:
+            _register(torch_registration)
         for backend in _backends.values():
             _register(backend)
 
@@ -172,6 +195,7 @@ def canonical_dtype(dtype, *, key=False) -> np.dtype | str:
         # to trace `import_module`, and the backend must load before Dynamo's graph ends.
         from .torch import numpy_dtype
 
+        _prepare_torch_trees()
         dtype = numpy_dtype(dtype)
         return _key_dtype(value, dtype, "torch") if key else dtype
     # A Torch tensor never needs JAX's key policy. In particular, a first
@@ -269,6 +293,23 @@ def static_union(existing, additions):
 
         return build(existing, additions)
     return existing.union(additions)
+
+
+def run_nodes(function, tree):
+    """Apply a map of the arrays in one tree, keeping the storage contract of its handles.
+
+    In a graph the function also receives pairs of nodes and results already mapped.
+    """
+    if capturing_graph():
+        from .torch import fullgraph, outside_compiler
+        from .torch_capture import compiled_nodes, contains_shared
+
+        if contains_shared(tree):
+            # A resumed Dynamo frame cannot rebuild immutable operator metadata.
+            if not fullgraph():
+                return outside_compiler(function, (tree,), {})
+            return compiled_nodes(function, tree, by_name)
+    return function(tree)
 
 
 def run_handle(function, args, policy=(), *, shared_only=False):
@@ -523,10 +564,27 @@ install_result_runtime(
         status_reference,
         flatten=_result_flatten,
         run_handle=run_handle,
+        run_nodes=run_nodes,
     )
 )
 register_kinds(Result, Diagnostics, CachedFactors)
 jax_registration.when_imported(_install_jax_trees)
+_prepare_torch_trees()
+
+
+def explicit_output_spec(name, function, *arrays):
+    """`output_spec`, refusing a function whose result varies with a captured tensor.
+
+    JAX reports a captured tracer by itself. PyTorch would drop the derivative, and
+    the evaluation that finds the shape also shows it.
+    """
+    backend = backend_of(*arrays)
+    if backend.name != "torch" or modules["torch.compiler"].is_dynamo_compiling():
+        return backend.output_spec(function, *arrays)
+    from .torch import result_spec
+    from .torch_closures import evaluate_closed
+
+    return result_spec(evaluate_closed(name, function, *arrays))
 
 
 def implicit_kernel(initial, args):

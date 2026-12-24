@@ -331,6 +331,10 @@ def linear(
         adjoint: The action ``y ↦ Aᴴ y``, called as ``adjoint(y, *inputs)``.
         inputs: Arrays the action depends on. Passing them here, rather than closing
             over them, lets derivatives and transformations reach them.
+
+    No gradient reaches a PyTorch tensor that an action closes over. If one is being
+    recorded and the action's output depends on it, computing with the operator raises
+    `ValueError`. Pass the tensor in ``inputs`` or freeze it with `stx.stop_gradient`.
     """
     if len(shape) != 2:
         raise ValueError("linear requires a pair of nonnegative dimensions")

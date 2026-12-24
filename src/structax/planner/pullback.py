@@ -63,6 +63,10 @@ class Reverse:
     `backward(arrays, output, cotangent)` is the backend's `vjp` for the plan."""
 
     def __init__(self, assembled, backend, *, wrt=None, second=False):
+        if second and wrt is not None:
+            # `along` holds one direction per selected input. An input left out would
+            # move along its own value instead of standing still.
+            raise ValueError("second derivatives cover every input; wrt must be None")
         self.second = second
         self.boundary = assembled if assembled.working is not None else None
         assembled = assembled.working or assembled
