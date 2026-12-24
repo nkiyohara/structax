@@ -121,6 +121,49 @@ def test_dense_high_gain(dtype):
     assert np.isnan(failed.variance()).all()
 
 
+@pytest.mark.parametrize("rows", [2, 10])
+def test_diffuse_block(backend, dtype, rows):
+    # Also cross the float64 cancellation threshold on the first row.
+    a = arrays(backend, dtype)
+    diffuse = 1e4 if dtype == np.float32 else (1e8 if rows == 2 else 1e10)
+    initial = Gaussian.from_covariance(stx.dense(a(diffuse * np.eye(2)))).online()
+    h = np.column_stack((np.ones(rows), np.linspace(1, -1, rows)))
+    y = h @ np.array([0.5, -0.25])
+    posterior = initial.condition(stx.dense(a(h)), a(y), noise=1.0)
+    assert posterior.status == stx.Status.OK
+    precision = h.T @ h + np.eye(2) / diffuse
+    mean = np.linalg.solve(precision, h.T @ y)
+    check(posterior.mean(), mean)
+    check(posterior.variance(), np.diag(np.linalg.inv(precision)))
+    check(posterior.log_prob(a(mean)), 0.5 * np.linalg.slogdet(precision)[1] - np.log(2 * np.pi))
+    rejected = initial.condition(stx.dense(a(h[:1])), a(y[:1]), noise=1e-10)
+    assert rejected.status == stx.Status.UNRESOLVED
+
+
+def test_recover_overflowing_projection(autodiff_backend, dtype):
+    a = arrays(autodiff_backend, dtype)
+    initial = Gaussian.from_covariance(stx.dense(a(1e4 * np.eye(2)))).online()
+    huge = 7e36 if dtype == np.float32 else 4e306
+    h = stx.dense(a([[0.01, 0]]))
+    bad = stx.dense(a([[0, huge]]))
+    y = a([1])
+
+    def healthy(noise):
+        return initial.condition(h, y, noise=noise)
+
+    def recovered(noise):
+        state = healthy(noise)
+        candidate = state.condition(bad, y, noise=noise)
+        return stx.recover(candidate, state).mean().sum()
+
+    noise = a(1.0)
+    state = healthy(noise)
+    assert state.condition(bad, y, noise=noise).status == stx.Status.UNRESOLVED
+    check(recovered(noise), state.mean().sum())
+    expected = grad(autodiff_backend, lambda r: healthy(r).mean().sum(), noise)
+    check(grad(autodiff_backend, recovered, noise), expected)
+
+
 def test_dense_toeplitz_prior(backend, dtype):
     rho = 1 - (1e-3 if dtype == np.float32 else 1e-7)
     column = np.array([rho**i for i in range(4)], dtype=dtype)

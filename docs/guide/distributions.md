@@ -601,8 +601,9 @@ The dense update requires finite gains up to `eps ** -0.75`, where `eps` is
 machine epsilon for the working precision. Larger gains give `UNRESOLVED`
 to limit roundoff when reconstructing the covariance from its root.
 A precise observation of a combination can still leave individual coordinates
-uncertain. The update also returns `UNRESOLVED` if any coordinate's observed
-precision times its posterior variance exceeds `eps ** -0.5`.
+uncertain. Once all rows have been applied, the update returns `UNRESOLVED`
+if any coordinate's total observed precision in the block times its final
+posterior variance exceeds `eps ** -0.5`.
 
 For a diagonal prior, pass `observation_like=stx.selection(indices, n)` to use
 linear storage with independent noise. A banded precision also supports local rows

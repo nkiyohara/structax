@@ -212,12 +212,14 @@ def _potter_row(carry, data):
     root, mean, status = carry
     row, observed, weight = data
     u = k.conj(row @ root)
+    # A rejected projection must be finite before the matrix product and
+    # squared norm, since even a zero recovery cotangent times infinity is NaN.
+    detached = stop_gradient(u)
+    spread_ok = (status == 0) & k.isfinite(k.sum(k.real(detached * k.conj(detached))))
+    u = k.where(spread_ok, u, 0)
     column = root @ u
     spread = k.sum(k.real(u * k.conj(u)))
-    # Mask both operands before multiplying. A zero cotangent from recover
-    # would otherwise multiply an overflowing spread in the weight pullback.
-    spread_ok = (status == 0) & k.isfinite(spread)
-    gain = k.where(spread_ok, weight, 0) * k.where(spread_ok, spread, 0)
+    gain = k.where(spread_ok, weight, 0) * spread
     # The root contracts by alpha = sqrt(1 + gain) along u. Allow diffuse
     # priors but leave a margin below 1/eps for forming S Sᴴ in as_gaussian.
     eps = np.finfo(canonical_dtype(spread)).eps
@@ -232,15 +234,20 @@ def _potter_row(carry, data):
     scaled = (weight / (alpha * (alpha + 1))) * column
     root = root - scaled[:, None] * k.conj(u)[None, :]
 
-    # As in batch conditioning, a precise combination can leave individual
-    # coordinates uncertain. Require half the digits to survive rounding
-    # their observed precisions. The updated root gives each variance directly.
-    detached = stop_gradient(root)
-    variance = k.sum(k.real(detached * k.conj(detached)), axis=1)
-    weighted = k.sqrt(stop_gradient(weight)) * stop_gradient(row)
-    resolved = k.all(k.abs(weighted) ** 2 * variance <= eps**-0.5)
-    status = k.maximum(status, k.where(resolved, 0, int(Status.UNRESOLVED)))
     return (root, mean, k.astype(status, dtype=np.int32)), status
+
+
+def _block_resolution(root, design, weight, status):
+    # Later rows can resolve directions left uncertain by the first row.
+    # Compare the whole block's observed precision to the final marginal
+    # variances, requiring half the digits to survive as in batch conditioning.
+    root = stop_gradient(k.where(status == 0, root, 0))
+    variance = k.sum(k.real(root * k.conj(root)), axis=1)
+    weighted = k.sqrt(stop_gradient(weight))[:, None] * stop_gradient(design)
+    precision = k.sum(k.abs(k.where(status == 0, weighted, 0)) ** 2, axis=0)
+    limit = np.finfo(canonical_dtype(variance)).eps ** -0.5
+    resolved = k.all(precision * variance <= limit)
+    return k.maximum(status, k.where(resolved, 0, int(Status.UNRESOLVED)))
 
 
 @dataclass(frozen=True, eq=False)
@@ -533,6 +540,7 @@ class OnlineGaussian(PyTreeNode):
             elif m:
                 carry, _ = k.scan(_potter_row, carry, (design, observed, weight))
             factor, rhs, status = carry
+            status = _block_resolution(factor, design, weight, status)
         else:
             factor, rhs, status = self._local_update(factor, rhs, H, observed, weight, status)
         return self._commit(factor, rhs, status, self, H, y, noise, noise_precision)
