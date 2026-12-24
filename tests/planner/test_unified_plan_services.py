@@ -89,7 +89,7 @@ def wire_rules():
             pull_back_diagonal_wire,
             tangent_diagonal_wire,
             *rules.without(*(r.name for r in contract_rules)),
-        )
+        ),
     )
 
 

@@ -763,7 +763,7 @@ def test_exports_and_rule_inventory_are_preserved():
         "reduction": 23,
         "factorization": 11,
         "tangent": 4,
-        "derivative": 4,
+        "pullback": 4,
         "rewrite": 1,
     }
     assert all(rule in stx.api.default_rules for rule in rules)
