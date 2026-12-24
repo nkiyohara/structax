@@ -185,7 +185,7 @@ def test_divergence_between_unequal_supports_has_nan_derivatives():
 def test_a_false_rank_promise_fails_every_query(backend, rank):
     b = factor_of_rank(5, 3, 2)
     law = Gaussian.from_low_rank(backend.array(b), rank=rank)
-    assert law.status != Status.OK
+    assert law.mean.results().status != Status.OK
     for answer in (
         law.log_prob.results(backend.array(np.zeros(5))),
         law.kl_divergence.results(law),
@@ -203,7 +203,7 @@ def test_point_mass(backend):
     assert_ok_value(law.kl_divergence.results(law), 0.0, rtol=0, atol=0)
     observation = stx.dense(backend.array(np.ones((2, 3))))
     posterior = law.condition(observation, backend.array(np.zeros(2)), noise=1.0)
-    assert posterior.rank == 0 and posterior.status == Status.OK
+    assert posterior.rank == 0 and posterior.mean.results().status == Status.OK
     assert_close(posterior.mean(), mean, rtol=0, atol=0)
 
 
@@ -220,7 +220,7 @@ def test_density_shares_one_thin_svd_and_forms_no_square():
         assert law.log_prob.results(x).status == Status.OK
         assert law.kl_divergence.results(law).status == Status.OK
         posterior = law.condition(observation, np.ones(1), noise=0.5)
-        assert posterior.status == Status.OK
+        assert posterior.mean.results().status == Status.OK
         assert posterior.support_factor.shape == (n, 2)
 
 
@@ -244,7 +244,8 @@ def test_noisy_conditioning_keeps_the_support(backend, shape, rank, complex_, no
     covariance = b @ b.conj().T
     gain = covariance @ h.T @ np.linalg.inv(h @ covariance @ h.T + np.diag(levels))
     expected = mean[:, None] + gain @ (y - (h @ mean)[:, None])
-    assert posterior.rank == rank and (to_host_array(posterior.status) == Status.OK).all()
+    assert posterior.rank == rank
+    assert (to_host_array(posterior.mean.results().status) == Status.OK).all()
     assert_close(posterior.mean(), expected, rtol=0, atol=1e-10)
     spread = stx.compute(stx.linalg.dense_entries(posterior.covariance), errors="raise")
     assert_close(spread, covariance - gain @ h @ covariance, rtol=0, atol=1e-10)
@@ -273,7 +274,7 @@ def test_precise_observations_of_a_redundant_factor(backend):
     target = h @ b @ np.ones(9)
     law = Gaussian.from_low_rank(backend.array(b), rank=3)
     posterior = law.condition(stx.dense(backend.array(h)), backend.array(target), noise=1e-8)
-    assert posterior.status == Status.OK
+    assert posterior.mean.results().status == Status.OK
     assert_close(posterior.mean(), b @ np.ones(9), rtol=0, atol=1e-5)
     assert posterior.log_prob.results(posterior.mean()).status == Status.OK
 
@@ -705,7 +706,7 @@ def test_invalid_noise_reaches_the_posterior(backend):
     posterior = law.condition(
         observation, backend.array(np.ones(1)), noise=backend.array(np.array(-1.0))
     )
-    assert posterior.status == Status.VIOLATED
+    assert posterior.mean.results().status == Status.VIOLATED
     assert np.isnan(to_host_array(posterior.mean())).all()
 
 
