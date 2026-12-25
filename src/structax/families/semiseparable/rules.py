@@ -58,6 +58,8 @@ from .algorithms import (
     _cast,
     _diagonal,
     _diagonal_steps,
+    _expansion_fits,
+    _full_steps,
     _oriented_entries,
     _solve_triangle,
     _steps,
@@ -162,6 +164,7 @@ def _augment(base, bands, n, dtype):
         transition = k.concatenate((t, bands[2]), axis=1)
     else:
         rank, extra = t.shape[1], bands[2].shape[1]
+        t = _full_steps(t, n, rank, u, dtype)
         unit = k.one_hot(k.arange(u, n=extra), n=extra, dtype=dtype)
         band_transition = bands[2][:, :, None] * unit
         left = k.pad(k.moveaxis(t, source=-1, destination=0), after=extra)
@@ -550,8 +553,6 @@ def _generator_sum(a):
 
 
 def _join_sides(parts, n, dtype):
-    from .algorithms import _full_steps
-
     us, vs, ts = zip(*parts, strict=True)
     if all(t is None or _steps(t) for t in ts):
         transitions = k.concatenate(
@@ -834,8 +835,6 @@ def _kronecker_rows(left, right):
 
 
 def _hadamard_sides(left, right, n, dtype):
-    from .algorithms import _full_steps
-
     u, v, t = left
     p, q, z = right
     if _diagonal_steps(t) and _diagonal_steps(z):
@@ -853,6 +852,14 @@ def _hadamard_sides(left, right, n, dtype):
     return _kronecker_rows(u, p), _kronecker_rows(v, q), steps
 
 
+def _can_expand_sides(a: Operator) -> bool:
+    return (
+        isinstance(a, Semiseparable)
+        and _expansion_fits(a.transitions)
+        and _expansion_fits(a.upper_transitions)
+    )
+
+
 def _semiseparable_hadamard(a):
     return isinstance(a._entrywise_operands[0], Semiseparable) and isinstance(
         a._entrywise_operands[1], Semiseparable
@@ -866,6 +873,8 @@ def _semiseparable_hadamard(a):
 def hadamard_semiseparable(a: TensorNetwork):
     """Kronecker generator spaces multiply corresponding matrix entries."""
     left, right = a._entrywise_operands
+    if not (_can_expand_sides(left) and _can_expand_sides(right)):
+        return
     sides = [x._sides()[::-1] if _transposed(x) else x._sides() for x in (left, right)]
     lower, upper = (_hadamard_sides(x, y, a.shape[0], a.dtype) for x, y in zip(*sides, strict=True))
     yield Semiseparable(
@@ -896,6 +905,8 @@ def select_semiseparable(a: Product):
     from .algorithms import contract_subsequence
 
     selection, source, _ = a.factors
+    if not _can_expand_sides(source):
+        return
     indices = selection.checked_indices()
     valid = require(k.all(indices[1:] > indices[:-1]), otherwise=Status.VIOLATED)
     sides = source._sides()[::-1] if _transposed(source) else source._sides()
