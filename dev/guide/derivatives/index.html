@@ -3374,8 +3374,9 @@ pullback solves a separate <span class="arithmatex">\(10 \times 10\)</span> bord
 small diagonal entries. Both pullbacks take linear work at fixed rank.</p>
 <p>A weight written as a Python number, as in <code>2.0 * A</code>, is part of the structure.
 Pass a weight you differentiate with respect to as an array.</p>
-<p>A failed answer stays failed under differentiation. When a result is not <code>OK</code>, its
-value is NaN, and so are its tangent and its cotangent.</p>
+<p>When a result is not <code>OK</code>, its value and its active derivatives are NaN. If all
+inputs to that answer are frozen, forward mode skips its derivative and returns
+a zero tangent even when the value is NaN.</p>
 <h2 id="hessian-products-and-materialized-hessians">Hessian products and materialized Hessians<a class="headerlink" href="#hessian-products-and-materialized-hessians" title="Permanent link">&para;</a></h2>
 <p>For a scalar loss <code>f</code>, use <code>jax.jvp(jax.grad(f), (x,), (v,))[1]</code> for a
 Hessian-vector product (HVP) and <code>jax.hessian(f)(x)</code> for all columns.
@@ -3559,6 +3560,14 @@ unchanged.</p>
 <a id="__codelineno-5-18" name="__codelineno-5-18" href="#__codelineno-5-18"></a><span class="n">np</span><span class="o">.</span><span class="n">testing</span><span class="o">.</span><span class="n">assert_allclose</span><span class="p">(</span><span class="n">da</span><span class="p">,</span> <span class="mi">0</span><span class="p">)</span>
 <a id="__codelineno-5-19" name="__codelineno-5-19" href="#__codelineno-5-19"></a><span class="n">np</span><span class="o">.</span><span class="n">testing</span><span class="o">.</span><span class="n">assert_allclose</span><span class="p">(</span><span class="n">db</span><span class="p">,</span> <span class="n">jnp</span><span class="o">.</span><span class="n">linalg</span><span class="o">.</span><span class="n">solve</span><span class="p">(</span><span class="n">a</span><span class="p">,</span> <span class="n">jnp</span><span class="o">.</span><span class="n">ones</span><span class="p">(</span><span class="mi">2</span><span class="p">)))</span>
 </code></pre></div>
+<p>First-order reverse and forward AD skip inactive operator pullbacks and
+tangents when the backend identifies a frozen input. In the solve above,
+the RHS derivative still needs a solve with the fixed coefficient. A failure
+confined to the skipped operator derivative cannot invalidate that result.
+Failures in the primal solve or the active derivative still count. A numerical
+zero tangent can still be active. The same plan can differentiate different
+inputs on the next call. Derivative reports and second-order programs still
+cover all differentiable inputs.</p>
 <p>Two arrays with equal values are still two inputs, so asking about <code>K</code> and
 <code>stop_gradient(K)</code> together plans two factorizations. Factor once and stop the
 handle instead:</p>

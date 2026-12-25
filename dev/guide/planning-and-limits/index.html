@@ -3415,6 +3415,13 @@ before any number is read. This page covers what a plan guarantees about memory,
 planning happens, how to read a plan and its cost, how to tighten the limits, and how
 to find work that runs twice. <a href="../../concepts/how-it-works/">How it works</a> explains how
 the planner searches.</p>
+<p>With JAX, you can use concrete <code>jax.ShapeDtypeStruct</code> inputs for <code>plan</code>,
+<code>explain</code> and <code>cost</code>, including those methods on an <code>@stx.compute</code> builder.
+For example, plan <code>stx.solve(stx.diag(spec_d, stx.positive_definite), spec_b)</code>
+with two distinct specifications, then call <code>plan(d, b)</code> with matching real
+arrays in input slot order. You can also pass the original query structure
+with real arrays. Execution, factorization, tuning and <code>plan.compile()</code>
+require concrete data.</p>
 <h2 id="the-default-formation-limit">The default formation limit<a class="headerlink" href="#the-default-formation-limit" title="Permanent link">&para;</a></h2>
 <p>With the default <a href="../../reference/planning/"><code>stx.Limits()</code></a>, a plan forms no matrix
 larger than the largest input array. It does not fall back to a dense factorization

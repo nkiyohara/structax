@@ -3893,6 +3893,12 @@ expression.</p>
 </code></pre></div>
 </details>
 <h2 id="sampling-from-a-sum">Sampling from a sum<a class="headerlink" href="#sampling-from-a-sum" title="Permanent link">&para;</a></h2>
+<p>A query such as <code>stx.sample(K, key=0)</code> accepts an integer seed or a backend
+key. Changing the seed reuses the same plan. Booleans are invalid seeds.
+With NumPy or PyTorch you can also pass a native generator in eager code.
+Building the query draws one key, so evaluating the same query again uses
+the same draw. Pass an integer or an array key inside <code>jax.jit</code>,
+<code>torch.compile</code> and <code>stx.batch</code> builders.</p>
 <p>A draw from <span class="arithmatex">\(\mathcal N(0, D + U U^{\mathsf H})\)</span> is the sum of independent draws from
 <span class="arithmatex">\(\mathcal N(0, D)\)</span> and <span class="arithmatex">\(\mathcal N(0, U U^{\mathsf H})\)</span>. The plan uses a square-root
 factor of each term and does not form the covariance. The same key gives the same draws.</p>
