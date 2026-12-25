@@ -41,7 +41,7 @@ from ..operators import (
     operators_in,
 )
 from ..operators.helpers import weight_value
-from ..properties import hermitian, positive_definite, unitary
+from ..properties import hermitian, positive_definite, positive_semidefinite, unitary
 from ..queries import (
     LogAbsDet,
     LogDet,
@@ -835,24 +835,32 @@ def slogdet_from_logdet(a: Operator) -> tuple[Array, Array]:
 
 
 def _absorb_logdet_phase(part, phase):
-    """Move one unit phase into stored entries without forming a Kronecker product."""
+    """Move the phase to one factor, preserving the remaining operator structure."""
     if isinstance(part, Dense):
         entries = kernels.astype(part.in_orientation(part.matrix), dtype=phase.dtype)
         return Dense(phase * entries)
-    if isinstance(part, Kronecker):
+    if isinstance(part, Inverse):
+        # For a unit phase u, u X⁻¹ = (conj(u) X)⁻¹.
+        scaled = _absorb_logdet_phase(part.operand, kernels.conj(phase))
+        return None if scaled is None else inv(scaled)
+    if (
+        isinstance(part, Sum)
+        and len(part.terms) == 1
+        and type(part.weights[0]) in (int, float, complex)
+        and part.weights[0] == -1
+    ):
+        # Unary negation is represented as a one-term sum.
+        return _absorb_logdet_phase(part.terms[0], -phase)
+    if isinstance(part, (Product, Kronecker)):
         for i, factor in enumerate(part.factors):
-            # Unary negation is represented as a one-term sum.
-            if (
-                isinstance(factor, Sum)
-                and len(factor.terms) == 1
-                and type(factor.weights[0]) in (int, float, complex)
-                and factor.weights[0] == -1
-            ):
-                scaled = _absorb_logdet_phase(factor.terms[0], -phase)
-            else:
-                scaled = _absorb_logdet_phase(factor, phase)
+            scaled = _absorb_logdet_phase(factor, phase)
             if scaled is not None:
-                return Kronecker((*part.factors[:i], scaled, *part.factors[i + 1 :]))
+                return type(part)((*part.factors[:i], scaled, *part.factors[i + 1 :]))
+        if isinstance(part, Kronecker):
+            # The checked Kronecker rule requests a budgeted form for each
+            # factor. Only the first form needs the extra phase.
+            first, *rest = part.factors
+            return Kronecker((Sum((phase,), (first,)), *rest))
     return None
 
 
@@ -872,7 +880,7 @@ def logdet_weighted(a: Sum) -> Array:
     if (
         factored_forms.positive_literal_weights(a)
         or isinstance(w, PositiveScalar)
-        or positive_definite in core.properties_of(part)
+        or positive_semidefinite in core.properties_of(part)
     ):
         scale = kernels.real(weight) if weight.dtype.kind == "c" else weight
         valid = scale > 0
@@ -888,7 +896,15 @@ def logdet_weighted(a: Sum) -> Array:
         if part is None:
             raise Unsupported("the weight's phase must be checked on the whole operator")
 
-    value = n * kernels.log(checked_input(scale, finite & valid)) + _ask_scalar(logdet(part))
+    # Inversion preserves definiteness. Checking the original operands
+    # avoids forming each inverse, including in a Kronecker product.
+    if isinstance(part, Inverse) or (
+        isinstance(part, Kronecker) and all(isinstance(p, Inverse) for p in part.factors)
+    ):
+        magnitude = -_ask_scalar(logdet(inv(part)))
+    else:
+        magnitude = _ask_scalar(logdet(part))
+    value = n * kernels.log(checked_input(scale, finite & valid)) + magnitude
     return _checked_logdet_result(a, value, valid, finite)
 
 

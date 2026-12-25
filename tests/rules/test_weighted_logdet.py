@@ -4,7 +4,7 @@ import jax
 import jax.numpy as jnp
 import numpy as np
 import pytest
-from support.arrays import assert_ok_value
+from support.arrays import assert_ok_value, to_host_array
 
 import structax as stx
 
@@ -113,3 +113,57 @@ def test_scaled_logdet_torch_gradients():
         np.testing.assert_allclose(value.detach(), np.log(24))
         np.testing.assert_allclose(dw, 2 / scale)
         np.testing.assert_allclose(da, np.linalg.inv(np.sign(scale) * D))
+
+
+@pytest.mark.parametrize(
+    "kind,limit",
+    [
+        ("banded_kron", None),
+        ("banded_kron", 64),
+        ("inverse_kron", None),
+        ("inverse_kron", 64),
+        ("inverse_kron", 0),
+        ("gram", 0),
+        ("inverse", 0),
+        ("permuted", 0),
+    ],
+)
+def test_scaled_structured_logdet(backend, kind, limit):
+    n = 8
+    diagonal = np.arange(2.0, n + 2.0)
+    off = np.full(n - 1, 0.25)
+    matrix = np.diag(diagonal) + np.diag(off, 1) + np.diag(off, -1)
+    logdet = np.linalg.slogdet(matrix)[1]
+    array = backend.array
+    limits = stx.Limits() if limit is None else stx.Limits(max_dense_entries=limit)
+
+    def band(sign):
+        bands = tuple(array(sign * d) for d in (off, diagonal, off))
+        return stx.banded(bands, (-1, 0, 1), stx.hermitian)
+
+    def operator(sign):
+        h = stx.dense(array(sign * matrix), stx.hermitian)
+        if kind == "banded_kron":
+            return stx.kron(band(sign), band(1)), 2 * n * logdet
+        if kind == "inverse_kron":
+            other = stx.dense(array(matrix), stx.hermitian)
+            return stx.kron(stx.inv(h), stx.inv(other)), -2 * n * logdet
+        if kind == "gram":
+            b = stx.dense(array(matrix))
+            return b @ b.H, 2 * logdet
+        if kind == "inverse":
+            return stx.inv(h), -logdet
+        p = stx.permutation(array(np.arange(n)[::-1].copy()))
+        return p @ h @ p.T, logdet
+
+    part, expected = operator(1)
+    result = stx.results(stx.logdet(array(2.0) * part), limits=limits)
+    assert_ok_value(result, expected + part.shape[0] * np.log(2), rtol=1e-12, atol=1e-12)
+    rejected = stx.results(stx.logdet(array(-1.0) * part), limits=limits)
+    assert rejected.status == stx.Status.VIOLATED
+    assert np.isnan(to_host_array(rejected.value))
+
+    if kind != "gram":
+        negative, _ = operator(-1)
+        result = stx.results(stx.logdet(array(-1.0) * negative), limits=limits)
+        assert_ok_value(result, expected, rtol=1e-12, atol=1e-12)
