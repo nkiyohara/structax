@@ -525,7 +525,9 @@ class OnlineGaussian(PyTreeNode):
             mixed = isinstance(mix, Dense) and mix.shape[1] != 1
             if mixed or correlated:
                 columns = mix.shape[1] if mixed else m
-                workspace += columns * columns + n * m
+                # Repeated indices allow more columns than states. The k-by-m design
+                # and k-by-d data term then exceed their scattered counterparts.
+                workspace += columns * columns + max(n, columns) * m + max(0, columns - n) * d
         _budget(
             self.limits,
             (self._factor, observation, y),

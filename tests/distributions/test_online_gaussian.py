@@ -812,3 +812,33 @@ def test_banded_local_workspace(backend, dtype):
                 state.condition(observation, y, **{metric: eye})
     assert state.condition(h, y, noise=1.0).status == stx.Status.OK
     assert state.condition(single, y, noise_precision=stx.diag(y)).status == stx.Status.OK
+
+
+def _repeated_indices(backend, dtype, rows, channels):
+    a = arrays(backend, dtype)
+    n, k = 4, 32
+    prior = Gaussian.from_precision(
+        band_prior(a, n).operator,
+        linear=a(np.zeros((n, *channels))),
+        limits=stx.Limits(max_dense_entries=0, max_stored_entries=4000),
+    )
+    h = stx.dense(a(np.ones((rows, k)) / k)) @ stx.selection(backend.array(np.arange(k) % 2), n)
+    state = prior.online(observation_like=h)
+    return state.condition(h, a(np.ones((rows, *channels))), noise=1.0)
+
+
+@pytest.mark.parametrize(
+    "rows, channels, entries", [(1, (512,), 17968), (256, (), 9520)], ids=["channels", "rows"]
+)
+def test_repeated_index_workspace(backend, dtype, rows, channels, entries):
+    with pytest.raises(stx.PlanningError, match=f"{entries} stored entries"):
+        _repeated_indices(backend, dtype, rows, channels)
+
+
+def test_repeated_index_update(backend, dtype):
+    state = _repeated_indices(backend, dtype, 2, (3,))
+    assert state.status == stx.Status.OK
+    h = np.array([[0.5, 0.5, 0, 0]] * 2)
+    precision = 2 * np.eye(4) - 0.2 * (np.eye(4, k=1) + np.eye(4, k=-1)) + h.T @ h
+    check(state.mean(), np.linalg.solve(precision, h.T @ np.ones((2, 3))))
+    check(state.variance(), np.diag(np.linalg.inv(precision)))
