@@ -30,6 +30,7 @@ from ..calculus.selection_patterns import contraction_ranges
 from ..errors import Unsupported
 from ..fields import literal_one, map_leaves
 from ..ir import ask, guard, require, verify_promise
+from ..ir.trace import current
 from ..operators import (
     BlockDiagonal,
     Dense,
@@ -561,7 +562,10 @@ def merge_diagonals(a: Sum | Product | Kronecker, forms: Any) -> Operator:
     Identities count as diagonal. A definite Kronecker sum is `UNRESOLVED` where its terms
     cancel down to their rounding errors."""
     if not forms:
-        # Read the sole entry with a vector action, without forming a dense core.
+        # Keep the usual pivoted core solve when its scalar fits. The verified
+        # Woodbury program relies on that factorization.
+        if current().dense_entry_limit != 0:
+            raise Unsupported("the scalar core fits the dense formation limit")
         return diag(ask(apply(a, kernels.ones((1,), dtype=entry_dtype(a)))))
     values = map(_diagonal_values, forms)
     if isinstance(a, Sum):
