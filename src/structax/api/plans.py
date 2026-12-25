@@ -235,7 +235,7 @@ class Plan:
     joint_cost: JointCost | None = None
     _names: tuple = ()
     _batch_text: str | None = None
-    _abstract: Literal["single", "batch"] | None = None
+    _abstract: Literal["single", "batch", "builder"] | None = None
 
     @lru_cache(maxsize=128)
     def _named(self, paths, batch_text):
@@ -442,6 +442,11 @@ class Plan:
         if arrays or (
             self._abstract and hasattr(queries, "dtype") and not isinstance(queries, Query)
         ):
+            if self._abstract == "builder":
+                raise TypeError(
+                    "The plan slots differ from the builder arguments. "
+                    "Pass f.build_queries(...) to the plan or call f(...) directly."
+                )
             if self._abstract == "batch":
                 raise TypeError("Pass stx.batch(...) with real arrays to this batch plan")
             if not self._abstract or len(arrays) + 1 != len(input_slots(self._layout)):

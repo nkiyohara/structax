@@ -229,7 +229,11 @@ class _ComputePolicy(Generic[_P]):
 
     def plan(self, /, *args: _P.args, **kwargs: _P.kwargs) -> Plan:
         """The `Plan` of the builder's queries for these arguments, without running it."""
-        query, planned, paths, _, _ = self._inspect(args, kwargs)
+        query, planned, paths, slots, arguments = self._inspect(args, kwargs)
+        if planned._abstract == "single":
+            inputs = tuple(id(x) for x, _ in arguments if hasattr(x, "dtype"))
+            if tuple(map(id, slots)) != inputs:
+                planned = replace(planned, _abstract="builder")
         return planned._named(
             tuple(paths.items()),
             _ComputePolicy._batch_explanation(query, planned, paths)

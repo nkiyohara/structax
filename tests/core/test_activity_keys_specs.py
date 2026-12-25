@@ -268,6 +268,8 @@ def test_joint_abstract_activity(stop):
     assert abstract.selected == real.selected == ((0, 1) if stop == "live" else (1,))
     assert abstract.forward == real.forward
     assert abstract.reverse == real.reverse
+    assert str(f.cost(*specs)) == str(f.cost(d, b))
+    assert f.explain(*specs) == f.explain(d, b)
     plan = f.plan(*specs)
     assert plan.objective.selected == real.selected
     np.testing.assert_allclose(plan(d, b), b / d)
@@ -302,3 +304,61 @@ def test_shifted_dense_axis_budget(case, mode):
     else:
         tangent = jax.jvp(f, (point,), (point,))[1]
         np.testing.assert_allclose(tangent, np.sum(expected * point))
+
+
+@pytest.mark.parametrize("index", [0, 1, 2])
+@pytest.mark.parametrize("mode", ["grad", "jvp"])
+def test_scaled_shifted_axis_budget(index, mode):
+    z = jnp.array([[4.0, 0.5], [0.5, 5.0]])
+    y, scale = jnp.array([3.0, 4.0]), jnp.array(1.5)
+    eye = stx.identity(2, dtype=z.dtype)
+
+    def f(point):
+        args = [z, y, scale]
+        args[index] = point
+        matrix, diagonal, amplitude = args
+        a = stx.kron_sum(stx.dense(matrix, stx.hermitian), stx.diag(diagonal))
+        k = amplitude * (a + 0.5 * stx.kron(eye, eye))
+        return stx.compute(stx.logdet(stx.assume(k, stx.positive_definite)))
+
+    inverses = np.linalg.inv(np.asarray(z) + (np.asarray(y)[:, None, None] + 0.5) * np.eye(2))
+    point = (z, y, scale)[index]
+    expected = (inverses.sum(0), np.trace(inverses, axis1=1, axis2=2), 4 / scale)[index]
+    if mode == "grad":
+        np.testing.assert_allclose(jax.grad(f)(point), expected)
+    else:
+        tangent = jax.jvp(f, (point,), (jnp.ones_like(point),))[1]
+        np.testing.assert_allclose(tangent, np.sum(expected))
+
+
+@pytest.mark.parametrize("case", ["derived", "reordered"])
+def test_abstract_builder_requires_query_for_indirect_slots(case):
+    @stx.compute(optimize="joint")
+    def f(d, b):
+        return solve(d * 2, b) if case == "derived" else solve(b, d)
+
+    d, b = jnp.array([2.0, 3.0]), jnp.array([4.0, 5.0])
+    specs = tuple(jax.ShapeDtypeStruct(x.shape, x.dtype) for x in (d, b))
+    plan = f.plan(*specs)
+    with pytest.raises(TypeError, match="build_queries"):
+        plan(d, b)
+    expected = b / (2 * d) if case == "derived" else d / b
+    np.testing.assert_allclose(plan(f.build_queries(d, b)), expected)
+
+
+@pytest.mark.torch
+def test_torch_scaled_shifted_axis():
+    torch = pytest.importorskip("torch")
+    z = torch.tensor([[4.0, 0.5], [0.5, 5.0]], dtype=torch.float64)
+    y = torch.tensor([3.0, 4.0], dtype=z.dtype)
+    eye = stx.identity(2, dtype=z.dtype)
+
+    def f(s):
+        a = stx.kron_sum(stx.dense(z, stx.hermitian), stx.diag(y))
+        k = s * (a + 0.5 * stx.kron(eye, eye))
+        return stx.compute(stx.logdet(stx.assume(k, stx.positive_definite)))
+
+    scale = torch.tensor(1.5, dtype=z.dtype, requires_grad=True)
+    torch.testing.assert_close(torch.autograd.grad(f(scale), scale)[0], 4 / scale)
+    _, tangent = torch.func.jvp(f, (scale.detach(),), (torch.ones_like(scale),))
+    torch.testing.assert_close(tangent, 4 / scale)

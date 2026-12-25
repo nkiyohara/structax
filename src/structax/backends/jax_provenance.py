@@ -70,6 +70,15 @@ def trace_inputs(build, inputs):
         # Preserve repeated uses of one variable, but keep a stopped use distinct
         # from its live source even when their shapes and dtypes coincide.
         specs = {id(v): s for v, s in zip(variables, shapes, strict=True)}
+        forwarded = {id(v): x for v, x in zip(program.jaxpr.invars, inputs, strict=True)}
+        for eqn in program.jaxpr.eqns:
+            if eqn.primitive is stop_gradient_p and id(eqn.invars[0]) in forwarded:
+                forwarded[id(eqn.outvars[0])] = forwarded[id(eqn.invars[0])]
+        owners: dict[int, object] = {}
+        for v in variables:
+            x = forwarded.get(id(v))
+            if x is not None and owners.setdefault(id(x), v) is v:
+                specs[id(v)] = x
         outputs = tuple(specs[id(v)] for v in variables)
     else:
         outputs = _distinct(variables, core.jaxpr_as_fun(program)(*inputs))

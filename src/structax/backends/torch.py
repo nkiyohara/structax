@@ -1016,7 +1016,12 @@ class _EagerImplicit(_Implicit):
             return *(v.view_as(v) for v in results), outputs
         # Some plans return their inputs. Give each output its own autograd
         # history so its rule can return a tangent independently of input views.
-        return *(v.detach() for v in results), outputs
+        # PyTorch writes forward gradients with the primal strides. Expanded
+        # views cannot store an independent tangent at each logical index.
+        return *(
+            v.detach().contiguous() if _differentiable(v) and 0 in v.stride() else v.detach()
+            for v in results
+        ), outputs
 
     @staticmethod
     def setup_context(ctx, args, outputs):

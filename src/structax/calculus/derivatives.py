@@ -35,7 +35,7 @@ from ..algebra.autodiff import insert_direction, network_slots, slot_storage
 from ..backends import canonical_dtype
 from ..checks import structure_tolerance
 from ..errors import Unsupported
-from ..fields import array_leaves
+from ..fields import array_leaves, map_leaves
 from ..ir import ask, guard, require, verify_promise
 from ..kernels import streams
 from ..methods import SLQ, CirculantEmbedding, HutchPP
@@ -526,6 +526,29 @@ def diagonal_variation(query, varied):
     )
 
 
+def _jacobi_summands(original, varied):
+    """Keep only varying summands, separating their frozen slots from the inverse."""
+    fixed = set(array_leaves(original))
+    if fixed.isdisjoint(array_leaves(varied)):
+        return varied
+    active = [
+        (w, a)
+        for w, a in zip(varied.weights, varied.terms, strict=True)
+        if not fixed.issuperset(array_leaves((w, a)))
+    ]
+    if active and len(active) < len(varied.terms):
+        weights, terms = zip(*active, strict=True)
+        varied = Sum(weights, terms)
+
+    # A live weight can keep an otherwise frozen term in the variation.
+    # Give its storage independent SSA names during search so primal rewrites
+    # cannot cross into the variation. The IR removes these identity views.
+    def independent(_, x):
+        return kernels.reshape(x, shape=x.shape) if x in fixed else x
+
+    return map_leaves(varied, independent)
+
+
 def jacobi_variation(query, varied, original=None):
     """TensorEntries K₀⁻¹ dK, composing inner inverse variations with their held forms."""
     if original is not None and bordered_semidefinite_parts(original.operator) is not None:
@@ -581,19 +604,7 @@ def jacobi_variation(query, varied, original=None):
     coefficient = varied.operand if isinstance(varied, Inverse) else varied
     if query.method is not None or not has_nested_action(coefficient):
         if query.method is None and original is not None and isinstance(varied, Sum):
-            # Jacobi's trace is linear in the entire weighted summand. Only
-            # fresh slots vary. Sharing a frozen summand with the inverse would
-            # also expose its primal rewrites to the variation's search.
-            fixed_slots = set(array_leaves(original.operator))
-            if not fixed_slots.isdisjoint(array_leaves(varied)):
-                active = [
-                    (w, a)
-                    for w, a in zip(varied.weights, varied.terms, strict=True)
-                    if not fixed_slots.issuperset(array_leaves((w, a)))
-                ]
-                if active and len(active) < len(varied.terms):
-                    weights, terms = zip(*active, strict=True)
-                    varied = Sum(weights, terms)
+            varied = _jacobi_summands(original.operator, varied)
         return differentials.jacobi_variation(query, varied)
     fixed = query.operator
     n = varied.shape[0]
