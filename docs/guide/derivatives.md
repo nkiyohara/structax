@@ -280,6 +280,15 @@ np.testing.assert_allclose(da, 0)
 np.testing.assert_allclose(db, jnp.linalg.solve(a, jnp.ones(2)))
 ```
 
+First-order reverse and forward AD skip inactive operator pullbacks and
+tangents when the backend identifies a frozen input. In the solve above,
+the RHS derivative still needs a solve with the fixed coefficient. A failure
+confined to the skipped operator derivative cannot invalidate that result.
+Failures in the primal solve or the active derivative still count. A numerical
+zero tangent can still be active. The same plan can differentiate different
+inputs on the next call. Derivative reports and second-order programs still
+cover all differentiable inputs.
+
 Two arrays with equal values are still two inputs, so asking about `K` and
 `stop_gradient(K)` together plans two factorizations. Factor once and stop the
 handle instead:

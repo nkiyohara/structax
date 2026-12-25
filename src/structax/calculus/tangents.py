@@ -18,6 +18,7 @@ from dataclasses import replace
 from typing import Any
 
 from .. import kernels
+from ..fields import array_leaves
 from ..ir import ask, guard
 from ..kernels import streams
 from ..methods import SLQ, CirculantEmbedding
@@ -92,7 +93,15 @@ def apply_tangent(query: Apply, value: Array, d: Differential, *, original=None)
         def rhs(q):
             return q.vector - operator_variation(query.operator.operand, q.operator.operand, value)
 
-        residual = d(rhs)
+        # With a fixed coefficient the residual direction is exactly db.
+        # Avoid tracing a coefficient action (and its checks) in this case.
+        db = d.direction(original.vector) if original is not None else None
+        residual = (
+            db
+            if db is not None
+            and all(d.direction(v) is None for v in array_leaves(original.operator))
+            else d(rhs)
+        )
         return ask(
             replace(
                 query,

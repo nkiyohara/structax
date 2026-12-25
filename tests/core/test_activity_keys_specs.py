@@ -1,0 +1,168 @@
+"""Per-call activity, key binding and abstract planning."""
+
+import jax
+import jax.numpy as jnp
+import numpy as np
+import pytest
+
+import structax as stx
+from structax import api
+from structax.calculus import derivatives, tangents
+from structax.planner.differential import Held
+
+
+def solve(d, b):
+    return stx.solve(stx.diag(d, stx.positive_definite), b)
+
+
+def test_shape_planning():
+    d, b = (jax.ShapeDtypeStruct((2,), jnp.float64) for _ in range(2))
+    q = solve(d, b)
+    f = stx.compute(solve)
+    assert f.explain(d, b) and stx.explain(q)
+    assert f.cost(d, b).compute == stx.cost(q).compute
+    for plan in (stx.plan(q), f.plan(d, b)):
+        x, y = jnp.array([2.0, 4.0]), jnp.ones(2)
+        np.testing.assert_allclose(plan(x, y), y / x)
+        np.testing.assert_allclose(jax.jit(plan)(x, y), y / x)
+        np.testing.assert_allclose(jax.grad(lambda z: plan(z, y).sum())(x), -y / x**2)
+        with pytest.raises(TypeError, match="ShapeDtypeStruct"):
+            plan.compile()
+    for run in (
+        lambda: stx.compute(q),
+        lambda: stx.results(q),
+        lambda: f(d, b),
+        lambda: stx.factor(stx.diag(d, stx.positive_definite)),
+        lambda: stx.plan(q, tune=api.Tuning()),
+    ):
+        with pytest.raises(TypeError, match="ShapeDtypeStruct"):
+            run()
+
+
+def forbidden(*args, **kwargs):
+    raise AssertionError("inactive coefficient variation")
+
+
+def test_rhs_only(monkeypatch):
+    d, b = jnp.array([2.0, 4.0]), jnp.ones(2)
+
+    def queries(x, y):
+        return solve(x, y), stx.logdet(stx.diag(x, stx.positive_definite))
+
+    plan = stx.plan(queries(d, b))
+
+    def loss(x, y):
+        z, t = plan(queries(x, y))
+        return z.sum() + t
+
+    lookup = Held.differential
+
+    def only_solve(self, kind, query, root, path=()):
+        assert root == 0, "rule lookup for an inactive log determinant"
+        return lookup(self, kind, query, root, path)
+
+    with monkeypatch.context() as guard:
+        guard.setattr(Held, "differential", only_solve)
+        guard.setattr(derivatives, "operator_variation", forbidden)
+        guard.setattr(tangents, "operator_variation", forbidden)
+
+        def rhs(y):
+            return loss(stx.stop_gradient(d), y)
+
+        np.testing.assert_allclose(jax.jit(jax.grad(rhs))(b), 1 / d)
+        np.testing.assert_allclose(jax.jvp(rhs, (b,), (b,))[1], (b / d).sum())
+        np.testing.assert_allclose(jax.vmap(jax.grad(rhs))(b[None]), (1 / d)[None])
+        _, bars = jax.lax.scan(lambda carry, y: (carry, jax.grad(rhs)(y)), None, b[None])
+        np.testing.assert_allclose(bars, (1 / d)[None])
+    np.testing.assert_allclose(jax.grad(loss)(d, b), 1 / d - b / d**2)
+    np.testing.assert_allclose(jax.grad(loss, 1)(d, b), 1 / d)
+    np.testing.assert_allclose(
+        jax.hessian(lambda x: loss(x, b))(d), jnp.diag(2 * b / d**3 - 1 / d**2)
+    )
+    np.testing.assert_allclose(jax.grad(lambda x: loss(stx.stop_gradient(x), x))(d), 1 / d)
+
+
+def test_jax_keys():
+    d = jnp.ones(3)
+
+    def draw(d, key):
+        return stx.sample(stx.diag(d, stx.positive_definite), key=key)
+
+    law = stx.distributions.Gaussian.from_covariance(stx.diag(d, stx.positive_definite))
+    np.testing.assert_array_equal(law.sample(0), law.sample(jax.random.key(0)))
+    assert stx.plan(draw(d, 0)) is stx.plan(draw(d, 1))
+    np.testing.assert_array_equal(stx.compute(draw(d, 0)), stx.compute(draw(d, jax.random.key(0))))
+    with pytest.raises(TypeError, match="bool"):
+        draw(d, True)
+    rng = np.random.default_rng(0)
+    with pytest.raises(TypeError, match="generator"):
+        jax.jit(lambda x: draw(x, rng).key)(d)
+    with pytest.raises(TypeError, match="generator"):
+        stx.batch(lambda x: draw(x, rng), d[None])
+
+
+def test_numpy_keys():
+    with stx.use_backend("numpy"):
+        a = stx.diag(np.ones(3), stx.positive_definite)
+        law = stx.distributions.Gaussian.from_covariance(a)
+        np.testing.assert_array_equal(law.sample(0), law.sample(np.array(0)))
+        rng = np.random.default_rng(0)
+        expected = np.random.default_rng(0)
+        q = stx.sample(a, rng)
+        assert q.key == expected.integers(0, 2**63 - 1)
+        assert stx.plan(q) is stx.plan(stx.sample(a, 1))
+        stx.compute(q)
+        assert rng.random() == expected.random()
+        with pytest.raises(TypeError, match="bool"):
+            stx.trace(a, key=False)
+
+
+@pytest.mark.torch
+@pytest.mark.parametrize("fullgraph", [None, True, False])
+def test_torch_rhs(monkeypatch, fullgraph):
+    torch = pytest.importorskip("torch")
+    d = torch.tensor([2.0, 4.0])
+    b = torch.ones_like(d, requires_grad=True)
+    monkeypatch.setattr(derivatives, "operator_variation", forbidden)
+    monkeypatch.setattr(tangents, "operator_variation", forbidden)
+    f = stx.compute(solve)
+
+    def loss(y):
+        return f(d, y).sum()
+
+    fn = loss if fullgraph is None else torch.compile(loss, backend="eager", fullgraph=fullgraph)
+    torch.testing.assert_close(torch.autograd.grad(fn(b), b)[0], 1 / d)
+    if fullgraph is None:
+        torch.testing.assert_close(torch.func.grad(loss)(b), 1 / d)
+        torch.testing.assert_close(torch.func.jvp(loss, (b,), (b,))[1], (b / d).sum())
+        torch.testing.assert_close(torch.func.vmap(torch.func.grad(loss))(b[None]), (1 / d)[None])
+
+
+@pytest.mark.torch
+def test_torch_keys():
+    torch = pytest.importorskip("torch")
+    d = torch.ones(3)
+    law = stx.distributions.Gaussian.from_covariance(stx.diag(d, stx.positive_definite))
+    torch.testing.assert_close(law.sample(0), law.sample(torch.tensor(0)), atol=0, rtol=0)
+    rng = torch.Generator().manual_seed(0)
+    expected = torch.Generator().manual_seed(0)
+
+    def draw(x, key):
+        return stx.sample(stx.diag(x, stx.positive_definite), key)
+
+    q = draw(d, rng)
+    torch.testing.assert_close(q.key, torch.randint(2**63 - 1, (), generator=expected))
+    assert stx.plan(q) is stx.plan(draw(d, 1))
+    stx.compute(q)
+    torch.testing.assert_close(rng.get_state(), expected.get_state())
+    with pytest.raises(TypeError, match="bool"):
+        draw(d, True)
+    with pytest.raises(TypeError, match="generator"):
+        stx.batch(lambda x: draw(x, rng), d[None])
+    for fullgraph in (False, True):
+        fn = torch.compile(
+            lambda x: draw(x, rng).key, backend="eager", fullgraph=fullgraph, isolate_recompiles=True
+        )
+        with pytest.raises(Exception, match="Mutable generators are eager-only"):
+            fn(d)
+        torch.testing.assert_close(rng.get_state(), expected.get_state())

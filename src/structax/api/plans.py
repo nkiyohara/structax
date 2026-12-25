@@ -235,6 +235,7 @@ class Plan:
     joint_cost: JointCost | None = None
     _names: tuple = ()
     _batch_text: str | None = None
+    _abstract: bool = False
 
     @lru_cache(maxsize=128)
     def _named(self, paths, batch_text):
@@ -316,6 +317,10 @@ class Plan:
         instruction. Compilation never searches again: to search for alternatives,
         plan with rules.with_kernels(rules.kernels, mode="compiled").
         """
+        if self._abstract:
+            raise TypeError(
+                "Cannot compile a jax.ShapeDtypeStruct plan. Plan with real arrays first."
+            )
         compile_call = self.backend.compiler
         if compile_call is None:
             return CompiledPlan(self, self._call, self._batch_records)
@@ -432,8 +437,14 @@ class Plan:
 
         return evaluate
 
-    def __call__(self, queries, /, *, errors: Literal["nan", "raise", "warn"] = "nan"):
+    def __call__(self, queries, /, *arrays, errors: Literal["nan", "raise", "warn"] = "nan"):
         """Return values using the failure policy of `stx.compute`."""
+        if arrays or (
+            self._abstract and hasattr(queries, "dtype") and not isinstance(queries, Query)
+        ):
+            if not self._abstract or len(arrays) + 1 != len(input_slots(self._layout)):
+                raise TypeError("Expected one real array per input slot of a ShapeDtypeStruct plan")
+            queries = bind_inputs(self._layout, (queries, *arrays))
         policy = _error_policy(errors)
         return self._values(self.results(queries), policy)
 
@@ -715,6 +726,7 @@ class Plan:
         rule = partial(self._mixed)
         rule.refusal = self._reverse.second_order_refusal
         rule.estimated = self._reverse.estimated()
+        rule.activity = True
         rule.floating_outputs = self._reverse.floating_outputs()
         return rule
 

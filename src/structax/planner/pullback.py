@@ -62,12 +62,13 @@ class Reverse:
 
     `backward(arrays, output, cotangent)` is the backend's `vjp` for the plan."""
 
-    def __init__(self, assembled, backend, *, wrt=None, second=False):
+    def __init__(self, assembled, backend, *, wrt=None, second=False, active_inputs=None):
         if second and wrt is not None:
             # `along` holds one direction per selected input. An input left out would
             # move along its own value instead of standing still.
             raise ValueError("second derivatives cover every input; wrt must be None")
         self.second = second
+        self._activity = lru_cache(maxsize=16)(partial(Reverse, assembled, backend))
         self.boundary = assembled if assembled.working is not None else None
         assembled = assembled.working or assembled
         self.program = assembled.program
@@ -75,12 +76,15 @@ class Reverse:
         self.rules = self.graph.rules
         self.backend = backend
         self.count = len(self.graph.roots)
+        # Pricing and execution are separate callers. A mixed sweep always varies
+        # every differentiable input, even when first-order activity is known.
+        selected = wrt if second or active_inputs is None else active_inputs
         self.floating = tuple(
             i
             for i, v in enumerate(self.program.inputs)
-            if differentiable(v) and (wrt is None or i in wrt)
+            if differentiable(v) and (selected is None or i in selected)
         )
-        self.restricted = wrt is not None
+        self.restricted = selected is not None
         self.saved = Held(assembled)
         self.assembled = assembled
         # Keep the bounded caches per plan without retaining their owner.
@@ -211,14 +215,18 @@ class Reverse:
             for index, ((goal, actuals), result, bar) in enumerate(
                 zip(self.graph.roots, primals, bars, strict=True)
             ):
-                if not seeded[index] or not any(map(differentiable, components(result))):
+                if (
+                    not seeded[index]
+                    or not any(map(differentiable, components(result)))
+                    or (self.restricted and not any(v in moving for v in actuals))
+                ):
                     scalars.append(kernels.constant(value=0, dtype="real"))
                     permissions.append((None, ()))
                     continue
                 applied, allowed = [], set()
 
                 def leaf(goal, actuals, path, result, bar):
-                    if path and self.restricted and not any(v in moving for v in actuals):
+                    if self.restricted and not any(v in moving for v in actuals):
                         return kernels.constant(value=0, dtype="real")
                     query = primal_query(goal, actuals)
                     rule = self.saved.differential("pullback", query, index, path)
@@ -449,7 +457,12 @@ class Reverse:
             arrays, output, cotangent, tuple(directions[i] for i in self.floating)
         )
 
-    def backward(self, arrays, output, cotangent):
+    def backward(self, arrays, output, cotangent, active_inputs=None):
+        # Each restricted view has its own bounded cache indexed by seeded outputs.
+        if active_inputs is not None and not self.second:
+            selected = tuple(i for i in self.floating if active_inputs[i])
+            if selected != self.floating:
+                return self._activity(active_inputs=selected).backward(arrays, output, cotangent)
         if self.boundary is None:
             return self._backward(arrays, output, cotangent)
         originals = self.boundary.program.inputs
@@ -522,7 +535,7 @@ class Reverse:
         groups = self._project(seeded)
         directional_status = self._directional_status(seeded) if directions else ()
         for i, (program, positions, depends, rhs) in enumerate(groups):
-            if active[i] is None:
+            if active[i] is None or (self.restricted and not depends):
                 continue
 
             def scalar(varied):

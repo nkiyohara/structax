@@ -183,7 +183,7 @@ def canonical_dtype(dtype, *, key=False) -> np.dtype | str:
             host = isinstance(value, (np.ndarray, np.generic))
             if host and _using_numpy():
                 return dtype
-            if host or is_jax_array(value):
+            if host or is_jax_array(value) or is_shape_spec(value):
                 from .jax import physical_dtype
 
                 return physical_dtype(dtype)
@@ -219,7 +219,7 @@ def canonical_dtype(dtype, *, key=False) -> np.dtype | str:
     bare = isinstance(value, (type, np.dtype))
     if (host or bare) and _using_numpy():
         return _key_dtype(value, dtype, "numpy") if key else dtype
-    if (host or is_jax_array(value)) and "jax" in _backends:
+    if (host or is_jax_array(value) or is_shape_spec(value)) and "jax" in _backends:
         from .jax import physical_dtype
 
         dtype = physical_dtype(dtype)
@@ -428,7 +428,7 @@ def native_backend_of(x) -> type[Backend]:
         from .torch import Torch
 
         return Torch
-    if is_jax_array(x):
+    if is_jax_array(x) or is_shape_spec(x):
         _ensure_jax()
         from .jax import JAX
 
@@ -491,6 +491,67 @@ def _using_numpy():
     return (_selected.get() or _default_backend()) == "numpy"
 
 
+_batch_inputs: ContextVar[tuple] = ContextVar("batch_inputs", default=())
+
+
+@contextmanager
+def building_batch(arrays):
+    token = _batch_inputs.set(arrays)
+    try:
+        yield
+    finally:
+        _batch_inputs.reset(token)
+
+
+def query_key(key, operator):
+    """Normalize only seeds and generators. Array and symbolic keys retain identity."""
+    if isinstance(key, (bool, np.bool_)):
+        raise TypeError("A random key cannot be a bool")
+    if key is None:
+        return key
+    compiling = capturing_graph()
+    if compiling:
+        from .torch import guard_generator
+
+        guard_generator(key)
+    if hasattr(key, "dtype"):
+        return key
+    batch = () if compiling else _batch_inputs.get()
+    if isinstance(key, np.random.Generator) or isinstance(
+        key, getattr(modules.get("torch"), "Generator", ())
+    ):
+        if compiling or batch:
+            raise TypeError(
+                "Mutable generators are eager-only. Use an int key in torch.compile or stx.batch"
+            )
+        if jax_registration.imported():
+            from jax._src.core import trace_ctx
+
+            if not trace_ctx.is_top_level():
+                raise TypeError("Mutable generators are eager-only. Use an integer key in jax.jit")
+    elif not isinstance(key, int):
+        return key
+    leaves = batch or array_leaves(operator)
+    like = leaves[0] if leaves else None
+    backend = backend_of(*leaves)
+    if isinstance(key, np.random.Generator) and backend.name != "numpy":
+        key = int(key.integers(0, 2**31 - 1))
+    return backend.sample_key(key, like=like)
+
+
+def is_shape_spec(value):
+    """Recognize a concrete JAX specification without loading an optional runtime."""
+    return isinstance(value, getattr(modules.get("jax"), "ShapeDtypeStruct", ()))
+
+
+def require_values(arrays):
+    if any(is_shape_spec(x) for x in arrays):
+        raise TypeError(
+            "jax.ShapeDtypeStruct is for plan, explain and cost only. "
+            "Supply real arrays for execution or tuning."
+        )
+
+
 def backend_key(*arrays: Any) -> str:
     """Resolve the storage identity for layouts, even before a kernel table is loaded."""
     selected = _selected.get()
@@ -506,6 +567,8 @@ def backend_key(*arrays: Any) -> str:
             families.add("torch")
         elif isinstance(x, (np.ndarray, np.generic)) and _using_numpy():
             families.add("numpy")
+        elif is_shape_spec(x):
+            families.add("jax")
         elif hasattr(x, "__dlpack__") or hasattr(x, "__jax_array__"):
             module = type(x).__module__.split(".")[0]
             if module in ("jax", "jaxlib", "numpy") or hasattr(x, "__jax_array__"):

@@ -18,7 +18,7 @@ from weakref import WeakKeyDictionary
 import numpy as np
 
 from ..algebra import TensorNetwork
-from ..backends import backend_key, backend_of, canonical_dtype
+from ..backends import backend_key, backend_of, building_batch, canonical_dtype
 from ..fields import (
     STATIC_METADATA,
     PyTreeNode,
@@ -245,7 +245,8 @@ def batch_queries(function, arrays, ndims):
     if not any(counts):
         raise ValueError("batch needs at least one leading batch axis")
     shape = np.broadcast_shapes(*shapes)
-    queries = function(*proxies)
+    with building_batch(arrays):
+        queries = function(*proxies)
 
     def validate(tree):
         if isinstance(tree, (Query, TensorNetwork)):

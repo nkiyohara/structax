@@ -8,7 +8,7 @@ from typing import Any
 import numpy as np
 
 from ... import kernels as k
-from ...backends import backend_of, canonical_dtype
+from ...backends import backend_of, canonical_dtype, query_key
 from ...backends.sketches import pivot_columns, range_svd, thin_pseudoinverse
 from ...fields import array_leaves, map_leaves
 from ...ir import Builder, Value, ask, guard, require, run
@@ -80,7 +80,7 @@ def randomized_svd_operator(
     Algebra: Structax.SelectionLowRank.thin_svd.
     """
     width = _settings(a, rank, key, oversampling, power_iterations)
-    key = k.fold_in(key, tag=streams.RANDOMIZED_SVD)
+    key = k.fold_in(query_key(key, a), tag=streams.RANDOMIZED_SVD)
     omega = k.normal(key, shape=(a.shape[1], width), dtype=working_precision(a))
     u, s, vh = range_svd(
         lambda x: _action(a, x),
@@ -111,7 +111,7 @@ def nystrom_operator(
         or shift < 0
     ):
         raise ValueError("shift must be finite and nonnegative")
-    key = k.fold_in(key, tag=streams.NYSTROM)
+    key = k.fold_in(query_key(key, a), tag=streams.NYSTROM)
     omega, _ = k.qr(k.normal(key, shape=(a.shape[1], width), dtype=working_precision(a)))
     y = _action(a, omega)
     gram = k.conj(omega).T @ y
@@ -136,7 +136,7 @@ def nystrom_operator(
 
 def _column_sketch(a, rank, key, oversampling):
     width = _settings(a, rank, key, oversampling)
-    key = k.fold_in(key, tag=streams.COLUMNS)
+    key = k.fold_in(query_key(key, a), tag=streams.COLUMNS)
     omega = k.normal(key, shape=(a.shape[0], width), dtype=working_precision(a))
     compressed = k.conj(_action(a.H, omega)).T
     indices = pivot_columns(compressed, rank, ops=k)
@@ -173,7 +173,7 @@ def cur_decomposition(a: Operator, rank: int, *, key: Any, oversampling: int = 8
     Algebra: Structax.RandNLA.cur_projection_exact.
     """
     _settings(a, rank, key, oversampling)
-    key = k.fold_in(key, tag=streams.CUR)
+    key = k.fold_in(query_key(key, a), tag=streams.CUR)
     column_key, row_key = k.split_key(key, count=2)
     _, columns = _column_sketch(a, rank, column_key, oversampling)
     _, adjoint_rows = _column_sketch(a.H, rank, row_key, oversampling)

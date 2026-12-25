@@ -6,6 +6,14 @@ planning happens, how to read a plan and its cost, how to tighten the limits, an
 to find work that runs twice. [How it works](../concepts/how-it-works.md) explains how
 the planner searches.
 
+With JAX, you can use concrete `jax.ShapeDtypeStruct` inputs for `plan`,
+`explain` and `cost`, including those methods on an `@stx.compute` builder.
+For example, plan `stx.solve(stx.diag(spec_d, stx.positive_definite), spec_b)`
+with two distinct specifications, then call `plan(d, b)` with matching real
+arrays in input slot order. You can also pass the original query structure
+with real arrays. Execution, factorization, tuning and `plan.compile()`
+require concrete data.
+
 ## The default formation limit
 
 With the default [`stx.Limits()`](../reference/planning.md), a plan forms no matrix

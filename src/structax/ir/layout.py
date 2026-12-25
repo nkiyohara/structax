@@ -6,7 +6,7 @@ from typing import Any
 
 import numpy as np
 
-from ..backends import backend_key, canonical_dtype
+from ..backends import backend_key, canonical_dtype, is_shape_spec, require_values
 from ..errors import Unsupported
 from ..fields import (
     PyTreeNode,
@@ -133,7 +133,8 @@ def separate_storage(tree, *, backend=None):
     )
     if backend is None:
         if any(
-            not any(
+            not is_shape_spec(array)
+            and not any(
                 hasattr(array, protocol)
                 for protocol in ("__array__", "__dlpack__", "__jax_array__")
             )
@@ -156,6 +157,8 @@ def bind_inputs(layout: InputLayout, values: tuple[Any, ...]) -> Any:
 
 def strong_arrays(arrays, backend, structure):
     """Bind each input once, preserving coordinate bounds across backend integer widths."""
+
+    require_values(arrays)
 
     def bind(i, array):
         if isinstance(array, np.ndarray) and array.dtype.kind in "iu":

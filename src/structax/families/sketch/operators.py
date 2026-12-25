@@ -12,6 +12,7 @@ from ...backends import (
     backend_of,
     canonical_dtype,
     is_device_array,
+    query_key,
     register_kinds,
 )
 from ...backends.arrays import concrete_seed, place_sketch
@@ -104,6 +105,8 @@ def sparse_sketch(
     if scalar_type != "real" and scalar_type.kind not in "fc":
         raise TypeError("sketch dtype must be floating or complex")
 
+    if not isinstance(key, int):
+        key = query_key(key, None)
     seed = concrete_seed(key)
     backend = backend_of(key) if is_device_array(key) else backend_of()
     sequence = np.random.SeedSequence(seed, spawn_key=(streams.SPARSE_SKETCH,))

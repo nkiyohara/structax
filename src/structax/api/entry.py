@@ -3,7 +3,7 @@
 import sys
 from collections.abc import Callable, Mapping, Sequence
 from copy import deepcopy
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from functools import partial
 from inspect import Parameter, signature
 from math import prod
@@ -12,7 +12,14 @@ from types import MethodType
 from typing import Any, Generic, Literal, ParamSpec, overload
 
 from ..algebra import TensorNetwork
-from ..backends import by_name, capturing_graph, run_captured, storage_backend
+from ..backends import (
+    by_name,
+    capturing_graph,
+    is_shape_spec,
+    require_values,
+    run_captured,
+    storage_backend,
+)
 from ..backends.capture import ComputeBoundary
 from ..fields import static
 from ..ir import Diagram, ProgramText
@@ -1057,6 +1064,8 @@ def _choose(
     cache=None,
 ):
     mask = objective.mask
+    if tune:
+        require_values(arrays)
     if tune and mask is not None:
         raise ValueError("tune measures forward execution only and cannot rank joint plans")
 
@@ -1070,6 +1079,8 @@ def _choose(
             planned = _requested_plan(planned, objective)
         if isinstance(queries, Batch):
             planned._check_batch_work(prod(queries.shape), resolve_names=resolve_names)
+        if any(is_shape_spec(x) for x in arrays):
+            return replace(planned, _abstract=True)
         return planned
 
     if not tune:

@@ -3,7 +3,7 @@
 import numpy as np
 from array_api_compat import array_namespace
 
-from .backends import array_dtype, backend_of, canonical_dtype, native_backend_of
+from .backends import array_dtype, backend_of, canonical_dtype, native_backend_of, query_key
 from .operators import dense, identity, kron, kron_sum
 from .result import Status
 
@@ -20,9 +20,11 @@ def sample_key(key, like):
     """Normalize one explicit seed or native generator for a domain sampler."""
     if key is None:
         raise ValueError("sample requires an explicit random key")
-    key = backend_of(like).sample_key(key, like=like)
-    canonical_dtype(key, key=True)
-    return key
+    normalized = query_key(key, like)
+    if normalized is key:
+        normalized = backend_of(like).sample_key(key, like=like)
+    canonical_dtype(normalized, key=True)
+    return normalized
 
 
 def eye_like(n, like):

@@ -452,7 +452,7 @@ def banded_solve_tangent(query: Apply, value, d, *, original):
     exponent."""
     a = _saved_lu(query)
     if a is None:
-        return apply_tangent.body(query, value, d)
+        return apply_tangent.body(query, value, d, original=original)
     n, dtype = int(a.shape[0]), value.dtype
 
     def rows(q):
