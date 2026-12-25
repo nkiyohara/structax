@@ -161,7 +161,10 @@ def test_torch_keys():
         stx.batch(lambda x: draw(x, rng), d[None])
     for fullgraph in (False, True):
         fn = torch.compile(
-            lambda x: draw(x, rng).key, backend="eager", fullgraph=fullgraph, isolate_recompiles=True
+            lambda x: draw(x, rng).key,
+            backend="eager",
+            fullgraph=fullgraph,
+            isolate_recompiles=True,
         )
         with pytest.raises(Exception, match="Mutable generators are eager-only"):
             fn(d)
