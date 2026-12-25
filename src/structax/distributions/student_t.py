@@ -37,6 +37,74 @@ from ._common import (
 )
 from .gaussian import Gaussian
 
+# log Γ(v + 1/2) ~ v log v - v + log(2π)/2 + Σ c_j / v^(2j - 1), with
+# c_j = B_2j(1/2) / (2j (2j - 1)). See https://dlmf.nist.gov/5.11#E8.
+_STIRLING = (
+    -1 / 24,
+    7 / 2880,
+    -31 / 40320,
+    127 / 215040,
+    -511 / 608256,
+    1414477 / 738017280,
+    -8191 / 1277952,
+    118518239 / 4010803200,
+)
+# From df/2 = 8, eight terms leave a remainder below double precision.
+_ASYMPTOTIC_DF = 16
+
+
+def _polynomial(coefficients, x):
+    value = coefficients[-1]
+    for coefficient in coefficients[-2::-1]:
+        value = coefficient + x * value
+    return value
+
+
+def _stirling_remainder(v):
+    return _polynomial(_STIRLING, (1 / v) ** 2) / v
+
+
+def _log_gamma_ratio(df, n):
+    """Evaluate log(Γ((df + n)/2) / Γ(df/2)) - (n/2) log(df/2) without cancellation.
+
+    Writing Γ(x) = Γ(x + 1)/x leaves a ratio with offset b = n/2 - 1. Every term
+    then vanishes at n = 2, as does its derivative, and is O(n²/df) for large df.
+    """
+    xp, gammaln = array_namespace(df), backend_of(df).gammaln
+    b = n / 2 - 1
+    large = df >= _ASYMPTOTIC_DF
+    # Each branch receives an argument in its own domain, so the unused one has
+    # a finite derivative.
+    x = kernels.where(large, 1, df) / 2
+    direct = gammaln(x + n / 2) - gammaln(x + 1) - b * kernels.log(x)
+
+    # Expand about the midpoint of the arguments x + 1/2 and x + (n - 1)/2 of the
+    # half-shifted Stirling series, at a relative distance r on either side.
+    df = kernels.where(large, df, _ASYMPTOTIC_DF)
+    lower, upper, middle = (df + 1) / 2, (df + (n - 1)) / 2, (df + n / 2) / 2
+    r = b / (df + n / 2)
+    near = kernels.abs(r) <= 1 / 8
+    square = kernels.where(near, r, 0) ** 2
+    series = -b * square * _polynomial([1 / (2 * j * (2 * j + 1)) for j in range(1, 9)], square)
+    # The unused logarithms are finite here: both arguments are positive.
+    closed = upper * xp.log(upper / middle) - lower * xp.log(lower / middle) - b
+    asymptotic = b * xp.log1p(n / 2 / df) + kernels.where(near, series, closed)
+    asymptotic = asymptotic + (_stirling_remainder(upper) - _stirling_remainder(lower))
+    return kernels.where(large, asymptotic, direct)
+
+
+def _scaled_log1p(quadratic, df):
+    """Evaluate df log1p(quadratic / df), including its limit for large df."""
+    ratio = quadratic / df
+    small = kernels.abs(ratio) <= 1 / 4
+    # log1p(u)/u = (1 - s) atanh(s)/s with s = u/(2 + u). The series retains the
+    # derivative in df, which is O(u²), and its value when u underflows.
+    u = kernels.where(small, ratio, 0)
+    s = u / (2 + u)
+    series = (1 - s) * _polynomial([1 / (2 * j + 1) for j in range(9)], s**2)
+    direct = df * array_namespace(df).log1p(kernels.where(small, 1, ratio))
+    return kernels.where(small, kernels.where(small, quadratic, 0) * series, direct)
+
 
 @dataclass(frozen=True, eq=False, init=False)
 class StudentT(PyTreeNode):
@@ -244,10 +312,10 @@ class StudentT(PyTreeNode):
         df, status = self._degrees()
         df = kernels.astype(df, dtype=working_precision(self.operator, df, quadratic))
         n = self.operator.shape[0]
-        backend = backend_of(df)
-        normalizer = backend.gammaln((df + n) / 2) - backend.gammaln(df / 2)
-        value = normalizer - (magnitude + n * (kernels.log(df) + log(pi))) / 2
-        value = value - ((df + n) / 2) * array_namespace(df).log1p(quadratic / df)
+        normalizer = _log_gamma_ratio(df, n) - n * log(2 * pi) / 2
+        # Keep the terms in df and n apart, since df + n can round to df.
+        tail = _scaled_log1p(quadratic, df) + n * array_namespace(df).log1p(quadratic / df)
+        value = normalizer - (magnitude + tail) / 2
         return _density_result(value, parts, batch, 0.5, status=status)
 
     @domain_function
