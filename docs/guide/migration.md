@@ -66,7 +66,7 @@ The planner may choose different plans. Cost estimates, the wording of
 `explain()`, the saved plan format and the internal leaf layout of
 `OnlineGaussian` may change between releases. Rebuild saved plans from their
 queries when upgrading. The experimental APIs in `stx.interop.lean` and
-`stx.api.experimental` and the `__all__` lists of extension modules such as
+`structax.api.experimental` and the `__all__` lists of extension modules such as
 `structax.operators`, `structax.queries` and `structax.functions` remain outside
 the freeze.
 

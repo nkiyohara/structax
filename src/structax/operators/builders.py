@@ -42,6 +42,7 @@ from .expressions import (
     SingularValueFunction,
     Sum,
     _factors,
+    checked_parts,
     operators_in,
 )
 from .helpers import (
@@ -77,6 +78,7 @@ from .leaves import (
     Toeplitz,
     Triangular,
     Zero,
+    zero_map,
 )
 
 
@@ -462,7 +464,14 @@ def kron(*factors: Operator) -> Operator:
             factor.factors if isinstance(factor, Kronecker) and not factor.properties else (factor,)
         )
     )
-    return parts[0] if len(parts) == 1 else Kronecker(parts)
+    if len(parts) == 1:
+        return parts[0]
+    result = Kronecker(parts)
+    if any(part.erased_source is not None for part in parts):
+        # Index and stored checks survive erasure. Domain checks need the action.
+        if not any(op.requires_domain_check for op in operators_in(parts)):
+            return zero_map(result.shape, result.dtype, source=tuple(checked_parts(parts)))
+    return result
 
 
 def kron_sum(*operators: Operator) -> Operator:

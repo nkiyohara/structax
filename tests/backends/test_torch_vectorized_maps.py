@@ -150,7 +150,9 @@ def _compiled_answers(queries, *, explain=False, limits=stx.Limits()):
     _, arrays = separate_inputs(queries)
     # Construct queries and run the planner outside the tensor graph.
     eager, _ = plan._call(*arrays)
-    compiled, _ = torch.compile(plan._call, backend="eager", fullgraph=True)(*arrays)
+    compiled, _ = torch.compile(
+        plan._call, backend="eager", fullgraph=True, isolate_recompiles=True
+    )(*arrays)
     torch.testing.assert_close(compiled, eager, equal_nan=True)
     if explain:
         report = torch._dynamo.explain(plan._call)(*arrays)
@@ -244,7 +246,7 @@ def test_compiled_sampling_uses_new_keys_without_recompiling():
         graphs.append(graph)
         return graph.forward
 
-    compiled = torch.compile(plan._call, backend=capture, fullgraph=True)
+    compiled = torch.compile(plan._call, backend=capture, fullgraph=True, isolate_recompiles=True)
     first, _ = compiled(*arrays)
     rekeyed = tuple(seed + 1 if value is seed else value for value in arrays)
     second, _ = compiled(*rekeyed)
@@ -329,7 +331,9 @@ def test_aot_compiled_rule_gradient_matches_dense(name):
     plan = stx.plan(query)
     _, arrays = separate_inputs(query)
 
-    compiled = torch.compile(plan._call, backend="aot_eager", fullgraph=True)
+    compiled = torch.compile(
+        plan._call, backend="aot_eager", fullgraph=True, isolate_recompiles=True
+    )
     (((value, status, _),), _) = compiled(*arrays)
     eager = plan.results(query)
     matrix = entries.diag() if name == "diagonal" else entries

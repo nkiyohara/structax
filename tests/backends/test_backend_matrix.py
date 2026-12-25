@@ -502,7 +502,7 @@ def test_jax_and_torch_transform_matrix(dtype, request):
     plan = stx.plan(query)
     _, inputs = separate_inputs(query)
     torch._dynamo.reset()
-    compiled = torch.compile(plan._call, backend="eager", fullgraph=True)
+    compiled = torch.compile(plan._call, backend="eager", fullgraph=True, isolate_recompiles=True)
     ((value, status, _),), _ = compiled(*inputs)
     assert status == stx.Status.OK
     assert_within_roundoff(torch_cpu.host(value), np.divide(b, d), dtype)

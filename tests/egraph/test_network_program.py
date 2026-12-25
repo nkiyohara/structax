@@ -120,12 +120,16 @@ def test_network_torch_fullgraph():
     with stx.use_backend("torch"):
         q = queries(a, b)
         plan = stx.plan(q)
-        result, trace = torch.compile(plan, fullgraph=True, backend="eager")(q)
+        result, trace = torch.compile(
+            plan, fullgraph=True, isolate_recompiles=True, backend="eager"
+        )(q)
         torch.testing.assert_close(result, a @ b)
         torch.testing.assert_close(trace, b.sum())
         ai, bi = a.int(), b.int()
         exact = stx.einsum("ij,j->i", ai, bi)
-        compiled = torch.compile(stx.plan(exact), fullgraph=True, backend="eager")
+        compiled = torch.compile(
+            stx.plan(exact), fullgraph=True, isolate_recompiles=True, backend="eager"
+        )
         torch.testing.assert_close(compiled(exact), ai @ bi)
 
 

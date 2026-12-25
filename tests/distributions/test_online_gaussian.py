@@ -795,3 +795,20 @@ def test_banded_weight_boundary(autodiff_backend, dtype):
         jvp = torch.func.jvp
     check(jvp(loss, (w,), (a([0, 1]),))[1], expected)
     assert np.isnan(to_host_array(jvp(loss, (w,), (a([1, 0]),))[1]))
+
+
+def test_banded_local_workspace(backend, dtype):
+    a = arrays(backend, dtype)
+    n, m = 256, 32
+    limits = stx.Limits(max_dense_entries=0, max_stored_entries=4000)
+    prior = Gaussian.from_precision(band_prior(a, n).operator, limits=limits)
+    h = stx.selection(backend.array(np.arange(m)), n)
+    state = prior.online(observation_like=h)
+    y, eye = a(np.ones(m)), stx.dense(a(np.eye(m)))
+    single = stx.dense(y[:, None]) @ stx.selection(backend.array([0]), n)
+    for observation in (eye @ h, h, stx.diag(y) @ h, single):
+        for metric in ("noise", "noise_precision"):
+            with pytest.raises(stx.PlanningError, match="12576 stored entries"):
+                state.condition(observation, y, **{metric: eye})
+    assert state.condition(h, y, noise=1.0).status == stx.Status.OK
+    assert state.condition(single, y, noise_precision=stx.diag(y)).status == stx.Status.OK

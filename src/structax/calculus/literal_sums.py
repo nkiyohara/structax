@@ -2,7 +2,7 @@
 
 from dataclasses import replace
 
-from ..fields import literal_zero
+from ..fields import literal_one, literal_zero
 from ..operators import Product, Sum, operators_in, same
 from ..operators.helpers import exact_weight, literal_weight, multiply_weight
 from ..operators.syntax import canonical_sum
@@ -21,6 +21,22 @@ def finite_weights(weights):
 
 def checks_inverse_domain(operator):
     return any(part.requires_domain_check for part in operators_in(operator))
+
+
+def without_zero_terms(op):
+    """Expose the remaining weighted terms without evaluating or combining scalar slots."""
+    weights, terms = op.weighted_terms
+    if not any(part.zero_map for part in terms):
+        return None
+    kept = [
+        (w, part)
+        for w, part in zip(weights, terms, strict=True)
+        if not part.zero_map or part.properties or type(w) not in (int, float, complex)
+    ]
+    if not kept or len(kept) == len(terms) or len(kept) == 1 and literal_one(kept[0][0]):
+        return None
+    result = Sum(*zip(*kept, strict=True))
+    return result if result.dtype == op.dtype else None
 
 
 def coalesced_sum(op, weights):

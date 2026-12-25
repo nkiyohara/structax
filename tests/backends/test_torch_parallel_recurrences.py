@@ -391,7 +391,9 @@ def test_compiled_plans_match_eager_and_jax(kind):
         assert any(ins.op == "_semiseparable_associative_scan" for ins in plan._program.body)
     _, arrays = separate_inputs(q)
     expected, _ = plan._call(*arrays)
-    actual, _ = torch.compile(plan._call, backend="eager", fullgraph=True)(*arrays)
+    actual, _ = torch.compile(plan._call, backend="eager", fullgraph=True, isolate_recompiles=True)(
+        *arrays
+    )
     torch.testing.assert_close(actual, expected)
     jax_result = stx.compute(query(jnp.asarray), limits=limits, rules=rules)
     ((value, status, _),) = actual
@@ -501,9 +503,9 @@ def test_compiled_multi_rhs_cg_plan_gradient():
     )
     plan = stx.plan(query)
     _, arrays = separate_inputs(query)
-    (((result, status, _),), _) = torch.compile(plan._call, backend="aot_eager", fullgraph=True)(
-        *arrays
-    )
+    (((result, status, _),), _) = torch.compile(
+        plan._call, backend="aot_eager", fullgraph=True, isolate_recompiles=True
+    )(*arrays)
     assert (status == stx.Status.OK).all()
     expected = torch.linalg.solve(matrix, rhs)
     torch.testing.assert_close(result, expected)

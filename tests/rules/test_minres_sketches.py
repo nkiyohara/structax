@@ -373,7 +373,9 @@ def test_torch_minres_autograd_and_compile():
         torch.testing.assert_close(actual, exact)
         torch._dynamo.reset()
         _, arrays = separate_inputs(make(a.detach()))
-        compiled = torch.compile(plan._call, backend="eager", fullgraph=True)
+        compiled = torch.compile(
+            plan._call, backend="eager", fullgraph=True, isolate_recompiles=True
+        )
         outputs, _ = compiled(*arrays)
         torch.testing.assert_close(outputs[0][0], expected.detach())
     assert stx.compute(stx.trace(stx.dense(a.detach())), errors="raise").shape == ()

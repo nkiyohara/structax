@@ -7,7 +7,7 @@ import pytest
 from support.arrays import assert_close, to_host_array
 
 import structax as stx
-from structax.operators import Zero
+from structax.operators import CheckedZero, Zero, guard_operator
 from structax.operators.builders import permutation_from_bijection
 
 A = np.array([[4.0, 1.0, 0.5], [1.0, 3.0, 0.25], [0.5, 0.25, 2.0]])
@@ -671,3 +671,87 @@ def test_a_zero_map_keeps_only_the_parts_with_checks():
     zero = (p @ stx.linear(lambda v: v, (3, 3), np.dtype(float)) @ stx.dense(A)).imag
     (part,) = zero.source
     assert isinstance(zero, Zero) and type(part) is type(p) and part.indices is p.indices
+
+
+@pytest.mark.parametrize("limits", [FREE, stx.Limits()])
+def test_checked_zero_preserves_structured_solves(float64_backend, limits):
+    from structax import curvature
+
+    array = float64_backend.array
+    x = array(np.arange(1.0, 5.0))
+    d, e = stx.diag(x), stx.diag(x + 1)
+    u, eye = x[:, None], array(np.eye(2))
+    small = stx.diag(x[:2])
+    for indices, valid in (([1, 0, 3, 2], True), ([1, 0, 3, 3], False)):
+        p = stx.permutation(array(np.array(indices)))
+        zero = p - p
+        for operator, expected in (
+            (2 * d + zero, np.full(4, 0.5)),
+            (d + e + zero, x / (2 * x + 1)),
+            (d + e + 0 * p, x / (2 * x + 1)),
+            (d + e + p.imag, x / (2 * x + 1)),
+            (2 * stx.circulant(x) + zero, [0.5, 0, 0, 0]),
+            (d + stx.low_rank(u, u) + zero, np.full(4, 1 / 11)),
+            (stx.kron_sum(small, small) + zero, [0.5, 2 / 3, 1, 1]),
+            (curvature.kfac(eye, eye, damping=1) + zero, x / 2),
+            (d + zero + stx.stop_gradient(d), np.full(4, 0.5)),
+        ):
+            answer = stx.results(stx.solve(operator, x), limits=limits)
+            if valid:
+                assert answer.ok
+                assert_close(answer.value, expected, rtol=1e-12, atol=1e-12)
+            else:
+                assert_violated(answer)
+
+
+def test_checked_zero_keeps_wider_dtype_and_stored_status(float64_backend):
+    array = float64_backend.array
+    x = array(X.astype(np.float32))
+    i = array(np.array(VALID))
+    sparse = stx.sparse(array(X), i, i, (3, 3))
+    zero = sparse - sparse
+    assert stx.kron(stx.diag(x), zero).dtype == np.dtype(np.float64)
+    answer = stx.results((2 * stx.diag(x) + zero) @ x, limits=FREE)
+    assert to_host_array(answer.value).dtype == np.float64
+    assert_close(answer.value, 2 * X**2, rtol=0, atol=0)
+    failed = guard_operator(stx.identity(3), array(np.int32(stx.Status.VIOLATED)))
+    for extra in (failed.imag, failed - failed):
+        assert_violated(stx.results(stx.solve(2 * stx.diag(x) + extra, x), limits=FREE))
+
+
+def test_checked_zero_kronecker_preserves_both_factors(float64_backend):
+    array = float64_backend.array
+    p = stx.permutation(array(np.array(VALID)))
+    bad = stx.permutation(array(np.array(INVALID["above"])))
+    guarded = guard_operator(stx.identity(3), array(np.int32(stx.Status.UNRESOLVED)))
+    for left, right, code in (
+        (p - p, stx.identity(4), stx.Status.OK),
+        (stx.identity(4), bad - bad, stx.Status.VIOLATED),
+        (p - p, bad, stx.Status.VIOLATED),
+        (guarded, p - p, stx.Status.UNRESOLVED),
+    ):
+        zero = stx.kron(left, right)
+        assert isinstance(zero, CheckedZero)
+        answer = stx.results(zero @ array(np.ones(zero.shape[1])), limits=FREE)
+        assert int(answer.status) == code
+        if code == stx.Status.OK:
+            np.testing.assert_array_equal(to_host_array(answer.value), 0)
+
+
+def test_checked_zero_kronecker_still_checks_inverse_domain():
+    with stx.use_backend("numpy"):
+        p = stx.permutation(np.array(VALID))
+        inverse = stx.inv(stx.diag(np.array([1.0, 0.0])))
+        assert not stx.results(stx.kron(p - p, inverse) @ np.ones(6)).ok
+
+
+def test_checked_zero_kronecker_cubed_logdet_gradient():
+    def logdet(d):
+        p = stx.permutation(jnp.array(VALID))
+        eye = stx.identity(4)
+        a = stx.kron(stx.diag(d), eye) + stx.kron(p - p, eye)
+        return stx.compute(stx.slogdet(a @ a @ a), limits=FREE)[1]
+
+    d = jnp.array(X)
+    np.testing.assert_allclose(logdet(d), 12 * jnp.log(d).sum())
+    np.testing.assert_allclose(jax.grad(logdet)(d), 12 / d)

@@ -536,7 +536,9 @@ def test_torch_bound_qr_and_pullback_compile_in_one_graph():
     from structax.kernels.factor_updates import KERNELS
 
     operation = KERNELS.bind(by_name("torch")).table["qr_update"]
-    compiled = torch.compile(operation, backend="aot_eager", fullgraph=True)
+    compiled = torch.compile(
+        operation, backend="aot_eager", fullgraph=True, isolate_recompiles=True
+    )
     q = torch.eye(3, 2, dtype=torch.float64)
     r = torch.tensor([[2.0, 1.0], [7.0, 3.0]], dtype=q.dtype, requires_grad=True)
     u = torch.tensor([[0.0], [0.0], [1.0]], dtype=q.dtype, requires_grad=True)
@@ -556,7 +558,9 @@ def test_qr_rank_threshold_tracks_dynamic_rows_in_one_compiled_caller():
     from structax.kernels.factor_updates import KERNELS
 
     operation = KERNELS.bind(by_name("torch")).table["qr_update"]
-    compiled = torch.compile(operation, backend="aot_eager", fullgraph=True, dynamic=True)
+    compiled = torch.compile(
+        operation, backend="aot_eager", fullgraph=True, isolate_recompiles=True, dynamic=True
+    )
     dtype = torch.float64
     # With no change to the matrix, the last pivot lies between the two
     # rank cutoffs of 8 * rows * eps. A frozen cutoff gives a false success.

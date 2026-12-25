@@ -491,7 +491,7 @@ def test_torch_fullgraph_compute_entry_points():
             for y in (x, x + 1):
                 torch.testing.assert_close(compiled(y), x * y)
         plan = plain.apply.plan(x)
-        compiled = torch.compile(plan, fullgraph=True, backend="aot_eager")
+        compiled = torch.compile(plan, fullgraph=True, isolate_recompiles=True, backend="aot_eager")
         torch.testing.assert_close(compiled(plain.apply.build_queries(x)), x * x)
     assert not [
         w for w in seen if "Dynamo" in str(w.message) and "/src/structax/" in str(w.message)
