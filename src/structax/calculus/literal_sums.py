@@ -31,11 +31,17 @@ def without_zero_terms(op):
     kept = [
         (w, part)
         for w, part in zip(weights, terms, strict=True)
-        if not part.zero_map or part.properties or type(w) not in (int, float, complex)
+        if not part.zero_map
+        or part.properties
+        or type(w) not in (int, float, complex)
+        or finite_weights((w,)) is None
     ]
-    if not kept or len(kept) == len(terms) or len(kept) == 1 and literal_one(kept[0][0]):
+    if not kept or len(kept) == len(terms):
         return None
-    result = Sum(*zip(*kept, strict=True))
+    if len(kept) == 1 and literal_one(kept[0][0]):
+        result = kept[0][1]
+    else:
+        result = Sum(*zip(*kept, strict=True))
     return result if result.dtype == op.dtype else None
 
 

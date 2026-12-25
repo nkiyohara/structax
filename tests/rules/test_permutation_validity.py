@@ -745,6 +745,65 @@ def test_checked_zero_kronecker_still_checks_inverse_domain():
         assert not stx.results(stx.kron(p - p, inverse) @ np.ones(6)).ok
 
 
+@pytest.mark.parametrize("limits", [FREE, stx.Limits()])
+def test_checked_zero_woodbury_gradient(limits):
+    def loss(x):
+        p = stx.permutation(jnp.array(VALID, dtype=jnp.int32))
+        a = stx.diag(x) + stx.low_rank(x[:, None], x[:, None]) + (p - p)
+        return stx.compute(stx.solve(a, x), limits=limits).sum()
+
+    x = jnp.array(X)
+    expected = -len(x) / (1 + x.sum()) ** 2
+    np.testing.assert_allclose(jax.grad(loss)(x), jnp.full_like(x, expected))
+    np.testing.assert_allclose(jax.jvp(loss, (x,), (x,))[1], expected * x.sum())
+
+
+@pytest.mark.parametrize("case", ["nan", "inf", "logm", "sqrtm", "inv_sqrtm"])
+def test_checked_zero_kronecker_checks_partner(float64_backend, case):
+    array = float64_backend.array
+    p = stx.permutation(array(np.array([1, 0])))
+    if case in ("nan", "inf"):
+        partner = stx.diag(array(np.array([float(case), 1.0])))
+        expected = stx.Status.UNRESOLVED
+    else:
+        partner = getattr(stx.linalg, case)(stx.diag(array(np.array([-1.0, 1.0]))))
+        expected = stx.Status.VIOLATED
+    for factors in ((p - p, partner), (partner, p - p)):
+        answer = stx.results(stx.kron(*factors) @ array(np.ones(4)))
+        assert int(answer.status) == expected
+
+
+@pytest.mark.parametrize("limits", [FREE, stx.Limits()])
+@pytest.mark.parametrize(
+    "diagonal,power,reverse",
+    [
+        ([1 + 0.3j, 0.2 + 1j], 3, False),
+        ([1 + 1j, 2 - 1j, 3], 3, False),
+        (X, 4, False),
+        (X, 4, True),
+    ],
+)
+def test_checked_zero_kronecker_powers(float64_backend, limits, diagonal, power, reverse):
+    array = float64_backend.array
+    p = stx.permutation(array(np.array([1, 0, 2][: len(diagonal)])))
+
+    def slogdet(d):
+        eye = stx.identity(4)
+        if reverse:
+            a = stx.kron(eye, stx.diag(d)) + stx.kron(eye, p - p)
+        else:
+            a = stx.kron(stx.diag(d), eye) + stx.kron(p - p, eye)
+        product = a @ a @ a
+        return stx.compute(stx.slogdet(product @ a if power == 4 else product), limits=limits)
+
+    d = array(np.array(diagonal))
+    sign, logabs = np.linalg.slogdet(np.diag(diagonal))
+    expected = sign ** (4 * power), 4 * power * logabs
+    assert_close(slogdet(d), expected, rtol=1e-12, atol=1e-12)
+    if float64_backend.name == "jax":
+        np.testing.assert_allclose(jax.grad(lambda x: slogdet(x)[1])(d), 4 * power / d)
+
+
 def test_checked_zero_kronecker_cubed_logdet_gradient():
     def logdet(d):
         p = stx.permutation(jnp.array(VALID))

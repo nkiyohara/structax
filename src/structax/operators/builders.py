@@ -42,7 +42,6 @@ from .expressions import (
     SingularValueFunction,
     Sum,
     _factors,
-    checked_parts,
     operators_in,
 )
 from .helpers import (
@@ -78,7 +77,6 @@ from .leaves import (
     Toeplitz,
     Triangular,
     Zero,
-    zero_map,
 )
 
 
@@ -468,9 +466,10 @@ def kron(*factors: Operator) -> Operator:
         return parts[0]
     result = Kronecker(parts)
     if any(part.erased_source is not None for part in parts):
-        # Index and stored checks survive erasure. Domain checks need the action.
-        if not any(op.requires_domain_check for op in operators_in(parts)):
-            return zero_map(result.shape, result.dtype, source=tuple(checked_parts(parts)))
+        # Stored entries can be nonfinite, and functions can fail on their
+        # operands. Only implicit coefficients need no numerical action.
+        if all((part.guarded_source or part).implicit_coefficients for part in parts):
+            return _checked_zero(result, result.dtype)
     return result
 
 

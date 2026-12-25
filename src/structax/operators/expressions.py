@@ -431,7 +431,10 @@ class Kronecker(Operator):
         the one place that says how the whole acts through its parts."""
         widths = tuple(part.shape[1] for part in self.factors)
         grid = kernels.reshape(vector, shape=(*widths, *vector.shape[1:]))
-        for axis in range(len(self.factors)):
+        # Actions on distinct axes commute. Apply zero maps first so they
+        # cannot discard a later factor's nonfinite value or failed guard.
+        axes = range(len(self.factors))
+        for axis in sorted(axes, key=lambda i: not self.factors[i].zero_map):
             grid = self.apply_axis(axis, grid, action)
         return kernels.reshape(grid, shape=(self.shape[0], *vector.shape[1:]))
 

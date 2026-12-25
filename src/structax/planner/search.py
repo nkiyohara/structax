@@ -21,6 +21,7 @@ from .. import kernels, operators
 from ..algebra import TensorNetwork
 from ..backends import by_name
 from ..backends.table import CapabilityRefusal, describe_target
+from ..calculus.literal_sums import without_zero_terms
 from ..calculus.preconditioners import nystrom, pivoted_cholesky
 from ..calculus.residual import original_action
 from ..egraph.operator_egraph import OperatorEGraph
@@ -99,19 +100,30 @@ def split_guards(query):
     """Keep status checks at the answer boundary so primal and AD share operand identities."""
     rhs = getattr(query, "vector", None)
     parts = (query.operator, rhs) if isinstance(rhs, Operator) else query.operator
-    statuses = tuple(
-        dict.fromkeys(
-            op.status
-            for op in operators.operators_in(parts)
-            if getattr(op, "guarded_source", None) is not None
-        )
-    )
-    if not statuses:
+    codes = {}
+    erased = False
+    for op in operators.operators_in(parts):
+        if op.guarded_source is not None:
+            codes[op.status] = None
+        if op.erased_source is not None:
+            erased = True
+    statuses = tuple(codes)
+    if not statuses and not erased:
         return query, ()
 
     def unwrap(node):
-        while getattr(node, "guarded_source", None) is not None:
-            node = node.operator
+        # Assembly checks the original indices. Keep them out of both the
+        # arithmetic and the forms shared with its derivative.
+        while isinstance(node, Operator):
+            if node.guarded_source is not None:
+                node = node.operator
+            elif erased and node.weighted_terms is not None and not node.properties:
+                reduced = without_zero_terms(node)
+                if reduced is None:
+                    break
+                node = reduced
+            else:
+                break
         return node
 
     updates = {"operator": map_nodes(query.operator, unwrap)}
