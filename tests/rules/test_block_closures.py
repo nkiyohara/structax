@@ -655,7 +655,7 @@ def test_array_weighted_block_diagonal(backend, promised):
     full = np.array([[3.0, 1.0, 0.0], [1.0, 2.0, 0.0], [0.0, 0.0, 4.0]])
     weight = convert(2.0)
     weighted = (stx.positive_scalar(weight) if promised else weight) * blocks
-    rhs = np.arange(1.0, 4.0)
+    rhs = np.array([2.0, 3.0, 4.0])
     for operator, reference in (
         (weighted, 2 * full),
         (weighted + blocks, 3 * full),

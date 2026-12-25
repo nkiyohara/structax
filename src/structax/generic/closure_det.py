@@ -874,8 +874,10 @@ def logdet_weighted(a: Sum) -> Array:
         or isinstance(w, PositiveScalar)
         or positive_definite in core.properties_of(part)
     ):
-        scale = kernels.real(weight)
-        valid = kernels.eq(kernels.imag(weight), 0) & (scale > 0)
+        scale = kernels.real(weight) if weight.dtype.kind == "c" else weight
+        valid = scale > 0
+        if weight.dtype.kind == "c":
+            valid = valid & kernels.eq(kernels.imag(weight), 0)
     else:
         scale = kernels.abs(weight)
         valid = scale > 0

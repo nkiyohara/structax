@@ -37,7 +37,6 @@ from ...operators import (
     identity,
 )
 from ...operators.builders import permutation_from_bijection
-from ...operators.helpers import weight_value
 from ...properties import assume, hermitian, isometric, positive_definite, unitary
 from ...queries import apply, solve, working_precision
 from ...rules import forms
@@ -668,7 +667,7 @@ def _combine_direct_sum(a, kind):
                     if isinstance(t, Dense)
                     else _diagonal_entries(t, a.dtype, like)[:, None] * unit
                 )
-                entries.append(weight_value(w, a.dtype) * matrix)
+                entries.append(w * matrix)
             combined = Dense(reduce(add, entries), properties=properties_of(combined))
         inherited = properties_of(a) & {hermitian, positive_definite}
         result.append(assume(combined, *inherited))
