@@ -362,3 +362,35 @@ def test_torch_scaled_shifted_axis():
     torch.testing.assert_close(torch.autograd.grad(f(scale), scale)[0], 4 / scale)
     _, tangent = torch.func.jvp(f, (scale.detach(),), (torch.ones_like(scale),))
     torch.testing.assert_close(tangent, 4 / scale)
+
+
+@pytest.mark.parametrize("mode", ["grad", "jvp", pytest.param("torch", marks=pytest.mark.torch)])
+def test_spectral_sum_keeps_frozen_axis_without_column_loops(mode):
+    if mode == "torch":
+        torch = pytest.importorskip("torch")
+        array = torch.as_tensor
+    else:
+        array = jnp.asarray
+    p, q, r, o = map(array, np.array([2.0, -0.2, 3.0, -0.1]))
+
+    def f(value):
+        a = stx.structures.tridiagonal_toeplitz(24, diagonal=value, off_diagonal=q)
+        b = stx.structures.reflective_tridiagonal(32, diagonal=r, off_diagonal=o)
+        k = stx.kron(a, stx.identity(32)) + stx.kron(stx.identity(24), b)
+        return stx.compute(
+            stx.logdet(stx.assume(k, stx.positive_definite)),
+            limits=stx.Limits(max_column_loops=0),
+        )
+
+    # Dirichlet and reflective boundary conditions give sine and cosine bases.
+    first = 2.0 - 0.4 * np.cos(np.pi * np.arange(1, 25) / 25)
+    second = 3.0 - 0.2 * np.cos(np.pi * np.arange(32) / 32)
+    expected = np.sum(1 / (first[:, None] + second))
+    if mode == "torch":
+        p.requires_grad_()
+        (actual,) = torch.autograd.grad(f(p), p)
+    elif mode == "grad":
+        actual = jax.grad(f)(p)
+    else:
+        actual = jax.jvp(f, (p,), (jnp.ones_like(p),))[1]
+    np.testing.assert_allclose(actual, expected, rtol=1e-12)

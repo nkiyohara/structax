@@ -527,21 +527,12 @@ def diagonal_variation(query, varied):
 
 
 def _jacobi_summands(original, varied):
-    """Keep only varying summands, separating their frozen slots from the inverse."""
+    """Preserve the full sum so its axes can share a spectral basis."""
     fixed = set(array_leaves(original))
     if fixed.isdisjoint(array_leaves(varied)):
         return varied
-    active = [
-        (w, a)
-        for w, a in zip(varied.weights, varied.terms, strict=True)
-        if not fixed.issuperset(array_leaves((w, a)))
-    ]
-    if active and len(active) < len(varied.terms):
-        weights, terms = zip(*active, strict=True)
-        varied = Sum(weights, terms)
 
-    # A live weight can keep an otherwise frozen term in the variation.
-    # Give its storage independent SSA names during search so primal rewrites
+    # Frozen slots need independent SSA names during search so primal rewrites
     # cannot cross into the variation. The IR removes these identity views.
     def independent(_, x):
         return kernels.reshape(x, shape=x.shape) if x in fixed else x
