@@ -271,6 +271,16 @@ Use the Docs workflow's `workflow_dispatch` with `ref=v0.1.0` and optional
 `version=0.1` to backfill a tag. Backfilling an older release does not downgrade latest;
 an older patch cannot overwrite a newer patch in the same minor directory.
 
+`docs/llms.txt` is the plain-text summary for coding agents. Its links and its version
+label name the development documentation. After the build, `scripts/llms_txt.py` pins them
+to the version being published and checks the size and every link and anchor against
+`site/`. The newest release that has the file also supplies `/llms.txt` at the site root.
+Until there is one, main builds supply it.
+
+```sh
+uv run python scripts/llms_txt.py --source docs/llms.txt --site site --version dev
+```
+
 Conventions for pages:
 
 - **Tabs.** Show the same example for several libraries with content tabs, labelled from

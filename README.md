@@ -14,7 +14,8 @@
 [Documentation](https://nkiyohara.github.io/structax/) ·
 [Get started](https://nkiyohara.github.io/structax/latest/getting-started/) ·
 [Examples](https://nkiyohara.github.io/structax/latest/examples/) ·
-[API reference](https://nkiyohara.github.io/structax/latest/reference/)
+[API reference](https://nkiyohara.github.io/structax/latest/reference/) ·
+[llms.txt](https://nkiyohara.github.io/structax/llms.txt)
 
 </div>
 

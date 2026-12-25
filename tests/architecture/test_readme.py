@@ -113,6 +113,9 @@ def test_every_link_to_the_site_has_a_page():
     for target in targets:
         if not target:
             continue
+        if target == "llms.txt":  # The one file published at the root of the site.
+            assert (DOCS / target).is_file()
+            continue
         assert target.startswith(("latest/", "dev/")), (
             f"versioned site subpaths must target latest/ or dev/: {target}"
         )
@@ -122,3 +125,20 @@ def test_every_link_to_the_site_has_a_page():
             assert path.exists(), target
         elif page := relative.rstrip("/"):
             assert (DOCS / f"{page}.md").exists() or (DOCS / page / "index.md").exists(), target
+
+
+def test_the_readme_links_the_root_llms_txt():
+    assert f"]({SITE}llms.txt)" in README
+
+
+@pytest.mark.parametrize(
+    "target",
+    ["llms.md", "llms-full.txt", "llms.txt/", "guide/llms.txt", "0.6/llms.txt", "latest/llm.txt"],
+)
+def test_no_other_file_is_linked_at_the_site_root(target, monkeypatch):
+    linked = f"[llms.txt]({SITE}{{}})"
+    monkeypatch.setitem(globals(), "README", linked.format("llms.txt"))
+    test_every_link_to_the_site_has_a_page()
+    monkeypatch.setitem(globals(), "README", linked.format(target))
+    with pytest.raises(AssertionError):
+        test_every_link_to_the_site_has_a_page()

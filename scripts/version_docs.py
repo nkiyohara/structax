@@ -1,7 +1,8 @@
 """Assemble a versioned documentation tree without changing frozen releases.
 
 The output may be an existing gh-pages checkout. Only the requested version and,
-on a newest release, the latest alias are replaced. No network or git operations.
+on a newest release, the latest alias and the root llms.txt are replaced. Development
+builds write the root llms.txt until a release has one. No network or git operations.
 """
 
 import argparse
@@ -38,6 +39,20 @@ def _redirect(path: Path, target: str):
         f'<title>Structax documentation</title><a href="{target}">Documentation</a></html>\n',
         encoding="utf-8",
     )
+
+
+def _publish_llms_txt(site: Path, output: Path, *, newest: bool, releases: list[str]):
+    """Copy the build's llms.txt to the root if it is the newest release with one.
+
+    A development build fills the root only while no release has the file. The copy is
+    plain text, since a client that reads llms.txt does not follow an HTML redirect.
+    """
+    source = site / "llms.txt"
+    if not source.is_file():  # The tag predates the file. Keep what is published.
+        return
+    released = any((output / version / "llms.txt").is_file() for version in releases)
+    if newest or not released:
+        shutil.copyfile(source, output / "llms.txt")
 
 
 def assemble(site: Path, output: Path, *, ref: str, version: str | None = None) -> dict:
@@ -77,6 +92,7 @@ def assemble(site: Path, output: Path, *, ref: str, version: str | None = None) 
         if alias.exists():
             shutil.rmtree(alias)
         shutil.copytree(site, alias)
+    _publish_llms_txt(site, output, newest=name == latest, releases=releases)
     manifest = {
         "latest": latest,
         "versions": sorted(
