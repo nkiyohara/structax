@@ -48,7 +48,7 @@ def _distinct(variables, outputs):
 
 def trace_inputs(build, inputs):
     """Trace array dataflow without asking AD which inputs have nonzero tangents."""
-    if not inputs or not all(isinstance(x, jax.Array) for x in inputs):
+    if not inputs or not all(isinstance(x, (jax.Array, jax.ShapeDtypeStruct)) for x in inputs):
         return direct_inputs(build, inputs)
 
     layouts = []
@@ -59,13 +59,20 @@ def trace_inputs(build, inputs):
         return outputs
 
     try:
-        program = jax.make_jaxpr(flatten)(*inputs)
+        program, shapes = jax.make_jaxpr(flatten, return_shape=True)(*inputs)
     except (jax.errors.ConcretizationTypeError, jax.errors.TracerArrayConversionError):
         # Concrete-only host logic has no trace. The original inputs still work
         # in eager mode, and opaque results must widen the active set.
         template, outputs, sources = direct_inputs(build, inputs)
         return template, outputs, tuple(combine((s, UNKNOWN)) for s in sources)
-    outputs = _distinct(program.jaxpr.outvars, core.jaxpr_as_fun(program)(*inputs))
+    variables = program.jaxpr.outvars
+    if any(isinstance(x, jax.ShapeDtypeStruct) for x in inputs):
+        # Preserve repeated uses of one variable, but keep a stopped use distinct
+        # from its live source even when their shapes and dtypes coincide.
+        specs = {id(v): s for v, s in zip(variables, shapes, strict=True)}
+        outputs = tuple(specs[id(v)] for v in variables)
+    else:
+        outputs = _distinct(variables, core.jaxpr_as_fun(program)(*inputs))
     known = parameters(inputs)
     arguments = tuple(known[id(x)] for x in inputs)
     return layouts[0], outputs, _dependencies(program, arguments, known)

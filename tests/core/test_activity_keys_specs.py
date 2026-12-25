@@ -253,3 +253,52 @@ def test_torch_sketch_generator():
     sketch = stx.randomized.sparse_sketch((2, 4), key=torch.Generator().manual_seed(0))
     assert isinstance(sketch.buckets, torch.Tensor)
     assert isinstance(sketch.signs, torch.Tensor)
+
+
+@pytest.mark.parametrize("stop", ["array", "operator", "live"])
+def test_joint_abstract_activity(stop):
+    @stx.compute(optimize="joint")
+    def f(d, b):
+        a = stx.diag(stx.stop_gradient(d) if stop == "array" else d, stx.positive_definite)
+        return stx.solve(stx.stop_gradient(a) if stop == "operator" else a, b)
+
+    d, b = jnp.arange(2.0, 8.0), jnp.ones(6)
+    specs = tuple(jax.ShapeDtypeStruct(x.shape, x.dtype) for x in (d, b))
+    abstract, real = f.cost(*specs).joint, f.cost(d, b).joint
+    assert abstract.selected == real.selected == ((0, 1) if stop == "live" else (1,))
+    assert abstract.forward == real.forward
+    assert abstract.reverse == real.reverse
+    plan = f.plan(*specs)
+    assert plan.objective.selected == real.selected
+    np.testing.assert_allclose(plan(d, b), b / d)
+
+
+@pytest.mark.parametrize("case", ["first", "last", "live_shift", "shift_only"])
+@pytest.mark.parametrize("mode", ["grad", "jvp"])
+def test_shifted_dense_axis_budget(case, mode):
+    z = jnp.array([[4.0, 0.5], [0.5, 5.0]])
+    y = jnp.array([3.0, 4.0])
+    shift = jnp.array(-0.5)
+    eye = stx.identity(2, dtype=z.dtype)
+
+    def f(point):
+        matrix = z if case == "shift_only" else point
+        dense, diag = stx.dense(matrix, stx.hermitian), stx.diag(y)
+        a = stx.kron_sum(diag, dense) if case == "last" else stx.kron_sum(dense, diag)
+        unit = stx.kron(eye, eye)
+        if case == "shift_only":
+            k = a + point * unit
+        elif case == "live_shift":
+            k = a + shift * unit
+        else:
+            k = a - 0.5 * unit
+        return stx.compute(stx.logdet(stx.assume(k, stx.positive_definite)))
+
+    point = shift if case == "shift_only" else z
+    derivative = sum(np.linalg.inv(z + (v + shift) * jnp.eye(2)) for v in y)
+    expected = np.trace(derivative) if case == "shift_only" else derivative
+    if mode == "grad":
+        np.testing.assert_allclose(jax.grad(f)(point), expected)
+    else:
+        tangent = jax.jvp(f, (point,), (point,))[1]
+        np.testing.assert_allclose(tangent, np.sum(expected * point))

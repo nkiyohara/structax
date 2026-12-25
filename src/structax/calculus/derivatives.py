@@ -580,6 +580,20 @@ def jacobi_variation(query, varied, original=None):
         )
     coefficient = varied.operand if isinstance(varied, Inverse) else varied
     if query.method is not None or not has_nested_action(coefficient):
+        if query.method is None and original is not None and isinstance(varied, Sum):
+            # Jacobi's trace is linear in the entire weighted summand. Only
+            # fresh slots vary. Sharing a frozen summand with the inverse would
+            # also expose its primal rewrites to the variation's search.
+            fixed_slots = set(array_leaves(original.operator))
+            if not fixed_slots.isdisjoint(array_leaves(varied)):
+                active = [
+                    (w, a)
+                    for w, a in zip(varied.weights, varied.terms, strict=True)
+                    if not fixed_slots.issuperset(array_leaves((w, a)))
+                ]
+                if active and len(active) < len(varied.terms):
+                    weights, terms = zip(*active, strict=True)
+                    varied = Sum(weights, terms)
         return differentials.jacobi_variation(query, varied)
     fixed = query.operator
     n = varied.shape[0]
