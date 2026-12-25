@@ -159,7 +159,7 @@ def _newton(evaluate, jacobian, state, active, atol):
     return masked_loop(active, advance, state)
 
 
-def _fixed(evaluate, state, active, history, damping, ridge):
+def _fixed(evaluate, state, active, history, relaxation, ridge):
     x = state[0]
     size = max(1, min(history, x.shape[-1] + 1))
     slots = torch.arange(size, device=x.device)
@@ -168,7 +168,7 @@ def _fixed(evaluate, state, active, history, damping, ridge):
     def advance(state):
         x, f, norm, status, count, points, images = state
         live = active(state)
-        y = x - damping * f
+        y = x - relaxation * f
         if size > 1:
             slot = (slots == count[:, None] % size) & live[:, None]
             points = torch.where(slot[:, :, None], x[:, None], points)
@@ -186,7 +186,7 @@ def _fixed(evaluate, state, active, history, damping, ridge):
             )
             w, info = torch.linalg.solve_ex(gram, used.to(x.dtype))
             w = w / w.sum(-1, keepdim=True)
-            proposal = (w[:, None, :] @ ((1 - damping) * points + damping * images))[:, 0, :]
+            proposal = (w[:, None, :] @ ((1 - relaxation) * points + relaxation * images))[:, 0, :]
             use = (count > 0) & (info == 0) & proposal.isfinite().all(-1)
             y = torch.where(use[:, None], proposal, y)
         g, error, code = evaluate(y)
@@ -222,7 +222,6 @@ def eligible(initial, options):
             "constraints",
             "limits",
             "rules",
-            "derivative_rtol",
         )
     ) or options.get("derivative_method") not in (None, "direct"):
         return False
@@ -245,7 +244,7 @@ def solve(
     *,
     verify=False,
     history=0,
-    damping=1.0,
+    relaxation=1.0,
     ridge=1e-8,
 ):
     if any(option is not None for option in options) or derivative_method not in (None, "direct"):
@@ -259,7 +258,7 @@ def solve(
         raise ValueError("invalid ndims or in_axes")
     if max_iterations < 0 or atol < 0 or not isfinite(atol):
         raise ValueError("invalid iteration limit or tolerance")
-    if history < 0 or not 0 < damping <= 1 or not isfinite(ridge) or ridge <= 0:
+    if history < 0 or not 0 < relaxation <= 1 or not isfinite(ridge) or ridge <= 0:
         raise ValueError("invalid Anderson parameters")
     if torch.compiler.is_compiling():
         # Loop bodies require a fixed coordinate layout across Dynamo recompiles.
@@ -322,7 +321,7 @@ def solve(
     state = (x, *evaluate(x), x.new_zeros((lanes,), dtype=torch.int32))
     if max_iterations:
         if origin == "fixed_point":
-            state = _fixed(evaluate, state, active, history, damping, ridge)
+            state = _fixed(evaluate, state, active, history, relaxation, ridge)
         else:
             state = _newton(evaluate, jacobian, state, active, atol)
     x, _, norm, status, count = state

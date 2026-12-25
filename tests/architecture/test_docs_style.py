@@ -25,7 +25,11 @@ def _handwritten(path):
     return path != RULES_PAGE and not path.read_text(encoding="utf-8").startswith(GENERATED)
 
 
-PAGES = (ROOT / "README.md", *sorted(p for p in DOCS.rglob("*.md") if _handwritten(p)))
+PAGES = (
+    ROOT / "README.md",
+    DOCS / "llms.txt",
+    *sorted(p for p in DOCS.rglob("*.md") if _handwritten(p)),
+)
 FRONT_PAGES = (ROOT / "README.md", DOCS / "index.md", DOCS / "getting-started.md")
 OTHER_PAGES = tuple(p for p in PAGES if p not in FRONT_PAGES)
 
@@ -162,6 +166,7 @@ def test_every_handwritten_page_is_checked():
     pages = {p.relative_to(ROOT).as_posix() for p in DOCS.rglob("*.md")}
     examples = {p.relative_to(ROOT).as_posix() for p in (DOCS / "examples").glob("*.md")}
     assert {"README.md", "docs/examples/index.md"} <= checked
+    assert "docs/llms.txt" in checked
     assert len([p for p in checked if p.startswith("docs/reference/")]) == 17
     assert pages - checked == {RULES_PAGE.relative_to(ROOT).as_posix()} | (
         examples - {"docs/examples/index.md"}

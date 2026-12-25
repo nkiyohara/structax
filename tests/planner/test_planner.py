@@ -20,7 +20,7 @@ from structax.operators import Dense, Diagonal, Product, mapped_direct_sum
 from structax.planner.goals import Form
 from structax.planner.structure import bind_inputs, input_slots, separate_inputs
 from structax.queries import Apply, LeastSquares, LogDet, Trace, lstsq
-from structax.rules import Rules, derivative, factorization, reduction, rewrite
+from structax.rules import Rules, factorization, pullback, reduction, rewrite
 from structax.rules import (
     forms as factored_forms,
 )
@@ -181,7 +181,7 @@ def test_truncation_checks_small_kept_directions_in_the_original_residual():
 
 
 def test_two_matching_pullbacks_are_reported_before_either_is_traced():
-    @derivative(Apply, where=lambda query: isinstance(query.operator, Dense))
+    @pullback(Apply, where=lambda query: isinstance(query.operator, Dense))
     def extra(query, value, cotangent):
         raise AssertionError("an ambiguous rule was traced")
 
@@ -726,7 +726,7 @@ def test_stack_uses_per_block_shapes_for_validated_operators(kind):
     else:
 
         def make(x, g):
-            return stx.state_space.semiseparable(x, g, g)
+            return stx.structures.semiseparable(x, g, g)
 
         arrays = (diagonal, generators)
         with pytest.raises(ValueError, match="matching shape"):
@@ -1012,7 +1012,7 @@ def test_differential_specializations_are_order_independent():
     def trace_diagonal(a: Diagonal):
         return kernels.sum(a.values)
 
-    @derivative(Trace)
+    @pullback(Trace)
     def general(query, value, cotangent):
         raise AssertionError
 
@@ -1027,20 +1027,19 @@ def test_differential_specializations_are_order_independent():
     )
     query = stx.trace(stx.diag(np.ones(1)))
     for rules in (Rules((general, special, particular)), Rules((particular, special, general))):
-        assert rules.differential("derivative", query) is particular
-        assert rules.without(particular.name).differential("derivative", query) is special
-        assert rules.differential("derivative", stx.trace(stx.dense(np.eye(2)))) is general
+        assert rules.differential("pullback", query) is particular
+        assert rules.without(particular.name).differential("pullback", query) is special
+        assert rules.differential("pullback", stx.trace(stx.dense(np.eye(2)))) is general
         scoped = replace(
             particular, name="held_diagonal", specializes=particular, producers=(trace_diagonal,)
         )
-        assert rules.extend(scoped).differential("derivative", query) is particular
+        assert rules.extend(scoped).differential("pullback", query) is particular
         assert (
-            rules.extend(scoped).differential("derivative", query, producer=trace_diagonal)
-            is scoped
+            rules.extend(scoped).differential("pullback", query, producer=trace_diagonal) is scoped
         )
         independent = replace(particular, name="independent", specializes=None)
         with pytest.raises(Unsupported, match="ambiguous"):
-            rules.extend(independent).differential("derivative", query)
+            rules.extend(independent).differential("pullback", query)
 
 
 _captured_diagonal = None

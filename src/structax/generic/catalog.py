@@ -6,6 +6,7 @@ from ..algebra.nodes import CHECKPOINT_RECORDS
 from ..calculus import derivatives, facts, soundness, tangents
 from ..operators import (
     AppliedFunction,
+    CheckedZero,
     Dense,
     Factored,
     FixedExpression,
@@ -90,6 +91,7 @@ CODECS = Codecs(
         Dense,
         Identity,
         Zero,
+        CheckedZero,
         Oriented,
         Guarded,
         MatrixFunction,

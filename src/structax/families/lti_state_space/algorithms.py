@@ -18,7 +18,6 @@ from ...operators import (
     Operator,
     diag,
     identity,
-    inv,
     low_rank,
 )
 from ...operators.helpers import (
@@ -90,7 +89,8 @@ def bilinear_step(transition: Operator, b: Array, dt: float | Array) -> tuple[Op
     half = k.astype(dt, dtype=dtype) / 2
     if isinstance(transition, (Diagonal, Identity)):
         scaled = half * _diagonal_values(transition, b, dtype)
-        return diag((1 + scaled) / (1 - scaled)), dt * b / (1 - scaled)
+        denominator = k.where(k.abs(1 - scaled) > 0, 1 - scaled, float("nan"))
+        return diag((1 + scaled) / denominator), dt * b / denominator
     if (base := _dplr_indices(transition)) is not None:
         lam, u, w = _dplr_arrays(transition, base, b, dtype, _direct)
         scaled, u = half * lam, half * u
@@ -107,12 +107,12 @@ def bilinear_step(transition: Operator, b: Array, dt: float | Array) -> tuple[Op
         return discrete, k.where(valid & solved & resolved, value, float("nan"))
     if isinstance(transition, Dense):
         matrix = k.astype(transition.in_orientation(transition.matrix), dtype=dtype)
-        unit = identity(transition.shape[0], dtype=dtype)
-        scaled = transition * half
-        system = _eye(transition.shape[0], b) - half * matrix
-        discrete_b, valid = _core_solve(system, k.astype(dt * b, dtype=dtype))
-        discrete_b = k.where(valid, discrete_b, float("nan"))
-        return inv(unit - scaled) @ (unit + scaled), discrete_b
+        unit = k.astype(_eye(transition.shape[0], b), dtype=dtype)
+        system = unit - half * matrix
+        rhs = k.concatenate((unit + half * matrix, k.astype(dt * b, dtype=dtype)[:, None]), axis=1)
+        discrete, valid = _core_solve(system, rhs)
+        discrete = k.where(valid, discrete, float("nan"))
+        return Dense(discrete[:, :-1]), discrete[:, -1]
     raise Unsupported("bilinear_step requires a diagonal, DPLR, or dense transition")
 
 
@@ -187,7 +187,9 @@ def _compose_doublings(pair, steps, backend):
     return backend.checkpointed_repeat(_double_covariance, pair, steps, group_size=64, groups=64)
 
 
-def van_loan_step(drift, diffusion, dt, *, scaling="auto") -> Result[tuple[Array, Array]]:
+def van_loan_step(
+    drift, diffusion, dt, *, scaling="auto", verify_residuals: bool = True
+) -> Result[tuple[Array, Array]]:
     """The exact transition and integrated diffusion of a linear SDE over dt.
 
     For dx = A x dt + dβ with diffusion Q = Cov(dβ)/dt, the transition is
@@ -212,6 +214,8 @@ def van_loan_step(drift, diffusion, dt, *, scaling="auto") -> Result[tuple[Array
         scaling: ``"auto"`` evaluates stiff steps on a shorter interval and
             composes them by covariance doubling; ``"none"`` evaluates the original
             block exponential.
+        verify_residuals: This direct exponential has no optional solve residual.
+            Interval, covariance and finiteness checks always run.
 
     Returns:
         The pair ``(transition, covariance)``. Use `van_loan_step.results(...)` for a
@@ -221,7 +225,9 @@ def van_loan_step(drift, diffusion, dt, *, scaling="auto") -> Result[tuple[Array
 
     from ...backends import backend_of
     from ...kernels.linalg import semisep_matrix_exponential
+    from ...limits import strict_bool
 
+    strict_bool(verify_residuals)
     if scaling not in ("auto", "none"):
         raise ValueError("scaling must be 'auto' or 'none'")
     drift, diffusion = array_input(drift, 2), array_input(diffusion, 2)

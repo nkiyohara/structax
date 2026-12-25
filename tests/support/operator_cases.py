@@ -9,7 +9,7 @@ from structax.families.block_banded import BlockBidiagonal
 from structax.families.displacement import GKOFactor
 from structax.families.hierarchical import HSSULV, HODLRFactor, HODLRWoodbury
 from structax.families.sparse.direct import SparseTriangular
-from structax.operators import Operator, Zero
+from structax.operators import CheckedZero, Operator, Zero
 
 
 @dataclass(frozen=True, repr=False, eq=False)
@@ -79,6 +79,7 @@ def operator_cases():
         d,
         stx.identity(3),
         Zero((3, 3)),
+        CheckedZero((3, 3), source=(stx.permutation(np.array([2, 0, 1])),)),
         stx.triangular(matrix),
         stx.orthonormal(matrix),
         stx.permutation(np.arange(3)),
@@ -103,9 +104,9 @@ def operator_cases():
         stx.structures.block_banded((matrix[None, :, :],), (0,)),
         BlockBidiagonal(matrix[None, :, :], np.empty((0, 3, 3), dtype=matrix.dtype)),
         BandedQ(np.array([[1.0, 0.0]]), (2, 2), 1),
-        stx.state_space.semiseparable(entries, entries[:, None], entries[:, None]),
-        stx.state_space.semiseparable_triangular(entries, entries[:, None], entries[:, None]),
-        stx.state_space.lti_state_space(d, entries, entries, length=2),
+        stx.structures.semiseparable(entries, entries[:, None], entries[:, None]),
+        stx.structures.semiseparable_triangular(entries, entries[:, None], entries[:, None]),
+        stx.structures.lti_state_space(d, entries, entries, length=2),
         cauchy,
         gko,
         stx.structures.hodlr((matrix,), ()),
@@ -134,14 +135,14 @@ def operator_cases():
         SummedBlockCirculant(np.eye(2)[None], np.array(1.0)),
         stx.structures.bccb(np.ones((2, 2))),
         stx.structures.bttb(np.ones((3, 3)), shape=(2, 2)),
-        stx.state_space.block_causal_state_space(
+        stx.structures.block_causal_state_space(
             np.zeros((1, 1, 1)),
             np.ones((2, 1, 1)),
             np.ones((2, 1, 1)),
             np.ones((2, 1, 1)),
         ),
         SemiseparableQR(
-            stx.state_space.semiseparable(entries, entries[:, None], entries[:, None]),
+            stx.structures.semiseparable(entries, entries[:, None], entries[:, None]),
             np.eye(3),
             np.ones((2, 1)),
             np.zeros((2, 1)),

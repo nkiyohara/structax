@@ -35,8 +35,7 @@ are independent, including indirect imports. Put shared form witnesses,
 differentials and numerical helpers in `calculus/` only if multiple providers
 need them. Importing that package cannot activate a provider catalog.
 Each family's implementation lives below its declared package. The public
-catalog in `structures.py` imports its builders directly from the providers
-and `CyclicReduction` from `methods`. Extension code should use
+catalog in `structures.py` imports its builders directly from the providers. Extension code should use
 `structax.families.<name>` for family types and rules. For example, replace
 `structax.structures.sparse_direct` with `structax.families.sparse.direct`.
 The catalog is a leaf of the import graph and has no implementation submodules.
@@ -46,7 +45,7 @@ The catalog is a leaf of the import graph and has no implementation submodules.
 Starting in v0.6.0, Structax commits to keeping the following numerical API
 compatible through v1.0.
 
-- The 85 names in `structax.__all__`, the `__all__` lists of the 19 public
+- The 86 names in `structax.__all__`, the `__all__` lists of the 19 public
   namespaces and the signatures of public functions and constructors.
 - The integer codes, meanings and masking behavior of `Status`, including
   per-column failure isolation.
@@ -251,7 +250,7 @@ be inferred. Keep arrays out of layout metadata.
   bits. It never takes the test alone as sufficient: the exact entries come
   from `Program.run` on the returned register through `IR.Agrees`, and the
   coefficient and RHS from the original inputs.
-* Preserve the 85 root exports and their order in `test_public_api.py` until
+* Preserve the 86 root exports and their order in `test_public_api.py` until
   a reviewed API change updates the contract. Every detector needs an allowed
   example and a mutation it rejects. Keep old failures distinct from features
   that do not exist yet.
@@ -507,14 +506,11 @@ selection explicit in every execution environment.
    identity, proof or numerical guarantee, checks and derivative.
 2. Publish an immutable `Provider(id, version, rules, kernels, codecs, requires)`.
    Each prerequisite is a pair of qualified provider ID and exact version.
-   `Library.compose` rejects duplicates, missing dependencies, conflicting
+   `Rules.compose` rejects duplicates, missing dependencies, conflicting
    versions and cycles. The CPU and accelerator implementations share the
    declared kernels and price the same operations.
-3. Pass `library=` to `plan`, `compute`, `results` and checkpoint operations.
-   Existing `rules=` calls retain their kernel and codec selection. A standalone
-   `codecs=` can add external records to a legacy selection. When paired with
-   `library=`, explicit rules must be that library's rule object and explicit
-   codecs must equal its complete codec set. Supply one argument in new code.
+3. Pass `rules=` to planning, execution and checkpoint loading. A saved plan
+   uses its own selection. Compose a codec-only provider to authorize external records.
 4. Keep numeric arrays in the input tree. Declare instance-dependent constants
    in the kernel's immutable `config` tuple. Portable plan identity includes
    configuration, provider contracts, resolved dependency versions and codecs.
@@ -544,8 +540,7 @@ selection explicit in every execution environment.
   belongs in `integrations/selected_diagonal.py`. Only the default assembly
   and explicit integration requests enable it.
 - Replace imports of the former internal registry and rule bundles with
-  `structax.api.default_library`, `structax.api.default_rules` or
-  `structax.api.default_codecs`. Rebuild executable plans made against an older
+  `structax.api.default_rules`. Rebuild executable plans made against an older
   implementation. Only the chosen codecs authorize record constructors. Adding a class to a
   module or importing it cannot authorize checkpoint loading.
 
@@ -584,7 +579,7 @@ The development version uses a single representation for each extension contract
 
 ### Scope of the five examples
 
-`structax.api.experimental.library` adds the three experimental query and
+`structax.api.experimental.rules` adds the three experimental query and
 method examples. `log_pdet` has moved to the default library, and is public
 as `stx.linalg.log_pdet`. The chain family is independent. These examples exercise
 interfaces for the five open feature issues.

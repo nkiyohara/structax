@@ -7,6 +7,7 @@ with `uv run python scripts/render_notebooks.py`.
 """
 
 import importlib.util
+import inspect
 import json
 import re
 import sys
@@ -117,7 +118,7 @@ def rules_page():
     from structax.interop import lean
 
     rules = list(stx.api.default_rules)
-    theorems = lean.theorems(ROOT / "lean")
+    theorems = lean.theorems(lean_root=ROOT / "lean")
     local = sum(rule.proof in theorems for rule in rules)
     mathlib = sum(bool(rule.proof) and not rule.proof.startswith("Structax.") for rule in rules)
     by_module = defaultdict(list)
@@ -150,7 +151,7 @@ def rules_page():
         "factorization": "Computes an equal operator of a named form",
         "reduction": "Answers a query from smaller queries",
         "fact": "Infers a property",
-        "derivative": "Gives the cotangent of a query",
+        "pullback": "Gives the cotangent of a query",
         "tangent": "Gives the tangent of a query",
     }
     assert kinds.keys() == meaning.keys()
@@ -308,6 +309,251 @@ async function check(exists) {
 check(true).then(() => check(false)).catch(error => {console.error(error); process.exit(1);});
 """)
     subprocess.run([node, str(harness), str(script)], check=True, capture_output=True, text=True)
+
+
+LLMS = DOCS / "llms.txt"
+
+llms_txt = _script("llms_txt")
+
+LLMS_REFERENCE = """
+import numpy as np
+
+dense = np.diag(np.asarray(d)) + np.asarray(U) @ np.asarray(U).T
+inverse = np.linalg.inv(dense)
+x = inverse @ np.asarray(y)
+np.testing.assert_allclose(alpha, x, rtol=1e-10)
+np.testing.assert_allclose(logdet, np.linalg.slogdet(dense)[1], rtol=1e-12)
+np.testing.assert_allclose(variances, np.diag(inverse), rtol=1e-10)
+np.testing.assert_allclose(grad_d, 0.5 * (np.diag(inverse) - x**2), rtol=1e-9, atol=1e-12)
+"""
+
+
+@pytest.mark.parametrize(("path", "segments"), list(blocks(LLMS)))
+def test_llms_txt_example_matches_numpy(path, segments, monkeypatch):
+    run(path, (*segments, (LLMS_REFERENCE, None)), monkeypatch)
+
+
+def test_llms_txt_has_one_example():
+    assert len(list(blocks(LLMS))) == 1
+
+
+def _missing_names(text):
+    """The dotted `stx` names in `text` that the public API does not have."""
+    import structax as stx
+
+    missing = []
+    for path in sorted(set(re.findall(r"\bstx((?:\.[A-Za-z_]\w*)+)", text))):
+        value = stx
+        for name in path[1:].split("."):
+            public = getattr(value, "__all__", None) if inspect.ismodule(value) else None
+            if not hasattr(value, name) or (public is not None and name not in public):
+                missing.append(f"stx{path}")
+                break
+            value = getattr(value, name)
+    return missing
+
+
+def test_every_name_in_llms_txt_is_public():
+    text = LLMS.read_text(encoding="utf-8")
+    assert len(set(re.findall(r"\bstx\.\w+", text))) > 20
+    assert _missing_names(text) == []
+
+
+@pytest.mark.parametrize(
+    "name",
+    ["stx.CG", "stx.solver", "stx.methods.Jacobi", "stx.Status.FAILED", "stx.facade", "stx.api.np"],
+)
+def test_a_name_outside_the_public_api_is_reported(name):
+    text = LLMS.read_text(encoding="utf-8")
+    assert _missing_names(f"{text}\nCall `{name}(K)`.\n") == [name]
+
+
+LLMS_SOURCE = f"""# Structax
+
+Version: dev (unreleased main branch)
+
+[Guide]({llms_txt.SITE}dev/guide/) and [compute]({llms_txt.SITE}dev/reference/#structax.compute).
+See {llms_txt.SITE} and https://example.org/missing.
+"""
+
+
+def llms_site(tmp_path):
+    site = build(tmp_path, "home")
+    for page, body in (("guide", "text"), ("reference", '<h2 id="structax.compute">compute</h2>')):
+        (site / page).mkdir(exist_ok=True)
+        (site / page / "index.html").write_text(body)
+    return site
+
+
+@pytest.mark.parametrize("version", ["dev", "0.6", "1.10"])
+def test_llms_txt_links_are_pinned_to_the_version(tmp_path, version):
+    site = llms_site(tmp_path)
+    source = tmp_path / "llms.txt"
+    source.write_text(LLMS_SOURCE)
+    assert llms_txt.write(source, site, version)
+    text = (site / "llms.txt").read_text()
+    assert f"{llms_txt.SITE}{version}/guide/" in text
+    assert f"{llms_txt.SITE}{version}/reference/#structax.compute" in text
+    assert f"/{version}/{version}/" not in text
+    assert re.findall(r"^Version: (\S+)", text, re.M) == [version]
+    assert ("/dev/" in text) == ("unreleased" in text) == (version == "dev")
+
+
+@pytest.mark.parametrize(
+    ("old", "new", "problem"),
+    [
+        ("dev/guide/", "dev/gone/", "no page"),
+        ("dev/guide/", "dev/dev/guide/", "no page"),
+        ("dev/guide/", "guide/", "not under"),
+        ("dev/guide/", "latest/guide/", "not under"),
+        ("structax/dev/guide/", "dev/guide/", "not under"),
+        ("structax/dev/guide/", "0.6/guide/", "not under"),
+        (f"{llms_txt.SITE}dev/guide/", "http://NKIYOHARA.github.io/dev/", "not under"),
+        ("dev/guide/", "dev/../README.md", "outside"),
+        ("dev/guide/", "dev/%2e%2e/README.md", "outside"),
+        ("dev/guide/", "dev/guide/%2E%2E/../../README.md", "outside"),
+        ("#structax.compute)", "#structax.compute.)", "no such anchor"),
+        ("See", f"[ref]: {llms_txt.SITE}dev/reference/#structax.compute.", "no such anchor"),
+        ("See", f"[ref]:\n  {llms_txt.SITE}dev/reference/#structax.compute.\n", "no such anchor"),
+        ("See", f"<{llms_txt.SITE}dev/reference/#structax.compute.>", "no such anchor"),
+        ("#structax.compute", "#structax.computed", "no such anchor"),
+        (f"({llms_txt.SITE}dev/guide/)", "(guide/)", "relative link"),
+        ("See", "::: structax.compute", "directive"),
+        ("See", "<svg></svg>", "SVG"),
+        ("See", "![plan](https://example.org/plan.png)", "embedded image"),
+        ("See", "data:image/png;base64,AAAA", "embedded image"),
+        ("See", '<div class="md-nav">menu</div>', "HTML markup"),
+        ("See", "\u00e9" * (llms_txt.MAX_BYTES // 2), "over the limit"),
+    ],
+)
+def test_unfit_llms_txt_is_rejected(tmp_path, old, new, problem):
+    site = llms_site(tmp_path)
+    source = tmp_path / "llms.txt"
+    (tmp_path / "README.md").write_text("beside the site, never in it")
+    assert old in LLMS_SOURCE
+    source.write_text(LLMS_SOURCE.replace(old, new), encoding="utf-8")
+    with pytest.raises(ValueError, match=problem):
+        llms_txt.write(source, site, "0.6")
+    assert not (site / "llms.txt").exists()
+
+
+def test_a_bare_url_may_end_a_sentence(tmp_path):
+    site = llms_site(tmp_path)
+    text = f"{LLMS_SOURCE}\nRead {llms_txt.SITE}dev/reference/#structax.compute.\n"
+    assert llms_txt.problems(text, site, "dev") == []
+
+
+def test_delimited_links_without_extra_punctuation_are_accepted(tmp_path):
+    site = llms_site(tmp_path)
+    url = f"{llms_txt.SITE}dev/reference/#structax.compute"
+    text = f"{LLMS_SOURCE}\n<{url}>.\n\n[one]: {url}\n[two]:\n  {url}\n"
+    assert llms_txt.problems(text, site, "dev") == []
+
+
+def test_the_formation_budget_in_llms_txt_is_the_implemented_one():
+    import numpy as np
+
+    import structax as stx
+
+    text = " ".join(LLMS.read_text(encoding="utf-8").split())
+    assert "An explicit limit replaces all of these allowances." in text
+    d = stx.diag(np.ones(3))
+    readout = stx.linalg.dense_entries(stx.kron(d, d))
+    assert stx.compute(readout, limits=stx.Limits(max_dense_entries=None)).shape == (9, 9)
+    for entries in (0, 80):
+        with pytest.raises(stx.PlanningError):
+            stx.compute(readout, limits=stx.Limits(max_dense_entries=entries))
+    assert stx.Limits().dense_entry_limit([np.ones(3)], dimension=9) == 9
+    assert stx.Limits().dense_entry_limit([np.ones((4, 5))], dimension=9) == 20
+
+
+def test_llms_txt_needs_a_version_label_and_a_known_version(tmp_path):
+    with pytest.raises(ValueError, match="exactly one line"):
+        llms_txt.resolve(LLMS_SOURCE.replace("Version: dev", "Edition: dev"), "0.6")
+    for version in ("latest", "0.6.0", "../0.6", ""):
+        with pytest.raises(ValueError, match=r"dev or X\.Y"):
+            llms_txt.resolve(LLMS_SOURCE, version)
+
+
+def test_a_source_without_llms_txt_still_builds(tmp_path):
+    site = llms_site(tmp_path)
+    assert not llms_txt.write(tmp_path / "absent.txt", site, "0.5")
+    assert not (site / "llms.txt").exists()
+
+
+def test_the_docs_workflow_checks_llms_txt_between_build_and_upload():
+    workflow = (ROOT / ".github/workflows/docs.yml").read_text(encoding="utf-8")
+    steps = ("zensical build", "tooling/scripts/llms_txt.py", "actions/upload-artifact")
+    positions = [workflow.index(step) for step in steps]
+    assert positions == sorted(positions)
+    assert [workflow.count(step) for step in steps] == [1, 1, 1]
+
+
+def llms_build(tmp_path, text):
+    """A built site whose llms.txt holds `text`, or has no llms.txt when it is None."""
+    site = build(tmp_path, str(text))
+    (site / "llms.txt").unlink(missing_ok=True)
+    if text is not None:
+        (site / "llms.txt").write_text(text)
+    return site
+
+
+def publish_llms(tmp_path, *builds):
+    output = tmp_path / "published"
+    for ref, text in builds:
+        version_docs.assemble(llms_build(tmp_path, text), output, ref=ref)
+    return output
+
+
+def test_a_release_replaces_the_development_llms_txt_at_the_root(tmp_path):
+    output = publish_llms(tmp_path, ("v0.5.0", None))
+    assert not (output / "llms.txt").exists()
+    publish_llms(tmp_path, ("main", "dev one"))
+    assert (output / "llms.txt").read_text() == "dev one"
+    publish_llms(tmp_path, ("main", "dev two"))
+    assert (output / "llms.txt").read_text() == "dev two"
+    publish_llms(tmp_path, ("v0.6.0", "release 0.6"))
+    for path in ("llms.txt", "0.6/llms.txt", "latest/llms.txt"):
+        assert (output / path).read_bytes() == b"release 0.6"
+    assert (output / "dev/llms.txt").read_text() == "dev two"
+
+
+def test_only_a_newer_release_replaces_the_root_llms_txt(tmp_path):
+    output = publish_llms(tmp_path, ("v0.6.1", "0.6.1"), ("main", "dev"))
+    assert (output / "llms.txt").read_text() == "0.6.1"
+    assert (output / "dev/llms.txt").read_text() == "dev"
+    publish_llms(tmp_path, ("v0.7.0", "0.7.0"), ("v0.6.2", "0.6.2"), ("v0.5.1", "0.5.1"))
+    assert (output / "llms.txt").read_text() == "0.7.0"
+    assert (output / "0.6/llms.txt").read_text() == "0.6.2"
+    with pytest.raises(ValueError, match="newer"):
+        publish_llms(tmp_path, ("v0.6.0", "0.6.0"))
+    assert (output / "llms.txt").read_text() == "0.7.0"
+    publish_llms(tmp_path, ("v0.7.1", "0.7.1"))
+    assert (output / "llms.txt").read_text() == "0.7.1"
+
+
+@pytest.mark.parametrize("ref", ["v0.6.0", "v0.6.1", "v0.7.0"])
+def test_a_release_cannot_remove_a_published_llms_txt(tmp_path, ref):
+    output = publish_llms(tmp_path, ("v0.5.0", None), ("v0.6.0", "0.6.0"))
+    before = {p: p.read_bytes() for p in output.rglob("*") if p.is_file()}
+    with pytest.raises(ValueError, match="already has one"):
+        publish_llms(tmp_path, (ref, None))
+    assert {p: p.read_bytes() for p in output.rglob("*") if p.is_file()} == before
+    publish_llms(tmp_path, ("main", "dev"), ("v0.5.1", None))
+    for path in ("llms.txt", "0.6/llms.txt", "latest/llms.txt"):
+        assert (output / path).read_text() == "0.6.0"
+
+
+@pytest.mark.parametrize("root", ["main", "v0.6.0"])
+def test_a_tag_without_llms_txt_leaves_the_root_and_other_versions(tmp_path, root):
+    output = publish_llms(tmp_path, ("v0.4.0", None), (root, "kept"))
+    before = {p: p.read_bytes() for p in output.rglob("*") if p.is_file()}
+    publish_llms(tmp_path, ("v0.5.0", None))
+    assert (output / "0.5/index.html").is_file()
+    assert not (output / "0.5/llms.txt").exists()
+    assert (output / "llms.txt").read_text() == "kept"
+    frozen = {p for p in before if p.relative_to(output).parts[0] in ("0.4", "0.6", "dev")}
+    assert frozen and all(p.read_bytes() == before[p] for p in frozen)
 
 
 if __name__ == "__main__":

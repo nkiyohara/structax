@@ -96,8 +96,8 @@ def _operator(family, array):
         return block_tridiagonal(
             array(np.stack((matrix[:2, :2], matrix[:2, :2]))),
             array(np.ones((1, 2, 2)) / 20),
-            None,
             stx.positive_definite,
+            upper=None,
         )
     if family.startswith("semiseparable"):
         args = (
@@ -108,7 +108,7 @@ def _operator(family, array):
         )
         if family.endswith("triangle"):
             return semiseparable_triangular(*args, chunk_size=2)
-        return semiseparable(*args, stx.positive_definite)
+        return semiseparable(*args[:3], stx.positive_definite, transitions=args[3])
     blocks = (array(matrix[:2, :2]), array(matrix[:2, :2]))
     bases = (array(np.ones((2, 1)) / 10), array(np.ones((2, 1)) / 10))
     if family == "hodlr":
@@ -346,7 +346,7 @@ SPECIALIZATIONS = (
 
 
 def _specialization(name, array):
-    from structax.structures import CyclicReduction
+    from structax.methods import CyclicReduction
 
     rules = stx.api.default_rules
     kind, method, limit = "apply", None, 0
@@ -394,7 +394,10 @@ def _specialization(name, array):
     elif name == "matrix_function_schur":
         op = stx.expm(stx.dense(array([[0.2, 0.1], [0.0, 0.3]])))
     elif name == "solve_reflective":
-        op, kind = stx.structures.reflective_tridiagonal(4, array(3.0), array(-0.2)), "solve"
+        op, kind = (
+            stx.structures.reflective_tridiagonal(4, diagonal=array(3.0), off_diagonal=array(-0.2)),
+            "solve",
+        )
         rules = rules.without("through_a_form")
     elif name in ("solve_gko", "solve_hss_ulv", "solve_sparse_triangular", "solve_toeplitz"):
         family = {

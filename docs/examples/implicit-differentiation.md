@@ -84,8 +84,8 @@ print("\n".join(plan.splitlines()[:2]))
 ```
 
 ```text
-solve(K, y)
-  woodbury  (K)  [update: K.terms[1]]
+solve(K, g)
+  woodbury  (K)  [update: U]
 ```
 
 `.diagram` draws the program the solve compiles to, as a Mermaid flowchart with one

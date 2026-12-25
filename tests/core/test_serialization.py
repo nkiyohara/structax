@@ -33,7 +33,7 @@ def _operator_tree():
         ordering="natural",
         max_nnz=9,
     ).H
-    semiseparable = stx.state_space.semiseparable(d, a[:, :1], a[:, 1:], chunk_size=2)
+    semiseparable = stx.structures.semiseparable(d, a[:, :1], a[:, 1:], chunk_size=2)
     block_banded = stx.structures.block_tridiagonal(
         np.stack([a, a]), a[None], upper=a.conj().T[None]
     )
@@ -52,7 +52,9 @@ def _operator_tree():
         stx.structures.dft(2).H,
         stx.structures.dst(3),
         stx.structures.dct(3),
-        stx.structures.reflective_tridiagonal(3, np.float32(2), np.float32(-1)),
+        stx.structures.reflective_tridiagonal(
+            3, diagonal=np.float32(2), off_diagonal=np.float32(-1)
+        ),
         stx.assume(x + np.asarray(1 + 0.25j, np.complex64) * y, stx.invertible),
         x @ y,
         stx.kron(stx.identity(2), x),
@@ -312,15 +314,15 @@ def test_cross_lane_serialization_and_numpy_execution(tmp_path):
         hss_op = stx.structures.hss(
             (d0, d1),
             (u_off, v_off),
-            (u_off, v_off),
-            (((np.array([[1.0]]), np.array([[1.0]])),),),
+            v_bases=(u_off, v_off),
+            b_generators=(((np.array([[1.0]]), np.array([[1.0]])),),),
         )
-        semi = stx.state_space.semiseparable(
+        semi = stx.structures.semiseparable(
             np.full(4, 3.0),
             np.full((4, 1), 0.2),
             np.full((4, 1), 0.2),
-            np.full((3, 1), 0.6),
             stx.positive_definite,
+            transitions=np.full((3, 1), 0.6),
         )
         rhs = np.array([1.0, -0.5, 0.25, 2.0])
         for idx, op in enumerate((cauchy, hodlr_op, hss_op, semi)):
@@ -353,7 +355,7 @@ def test_every_public_operator_kind_has_a_checkpoint_policy():
     assert {kind for kind in concrete if not kind._serializable} == {Linear, TiledKernel}
     public_operators = {
         kind
-        for kind in stx.api.default_codecs.records.values()
+        for kind in stx.api.default_rules.codecs.records.values()
         if issubclass(kind, stx.Operator) and not kind.__name__.startswith("_")
     }
     assert public_operators == {kind for kind in concrete if kind._serializable}
@@ -380,10 +382,13 @@ def test_operator_subclass_requires_registration_even_with_builtin_namespace(tmp
     with pytest.raises(stx.Unsupported, match="StoredScale"):
         save_operator(operator, path)
     codecs = stx.serialization.Codecs(stx.serialization.codec(StoredScale, id="example.Scale"))
-    save_operator(operator, path, codecs=codecs)
+    rules = stx.rules.Rules.compose(
+        stx.api.default_rules, stx.rules.Provider("test.records", 1, codecs=codecs)
+    )
+    save_operator(operator, path, rules=rules)
     with pytest.raises(ValueError, match="Unknown checkpoint"):
         load_operator(path, backend="numpy")
-    restored = load_operator(path, backend="numpy", codecs=codecs)
+    restored = load_operator(path, backend="numpy", rules=rules)
     assert type(restored) is StoredScale
     np.testing.assert_array_equal(restored.values, operator.values)
 
@@ -529,7 +534,7 @@ def test_sparse_ordering_uses_provider_identity(tmp_path):
     from structax.families.sparse import SparseOrdering, static_sparse
 
     wire_name = "structax.families.sparse.direct.analysis.SparseOrdering"
-    assert stx.api.default_codecs.records[wire_name] is SparseOrdering
+    assert stx.api.default_rules.codecs.records[wire_name] is SparseOrdering
     op = static_sparse(np.array([3.0, 5.0]), (0, 1), (0, 1), (2, 2), ordering="natural")
     path = tmp_path / "sparse.npz"
     save_operator(op, path)

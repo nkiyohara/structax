@@ -107,7 +107,7 @@ The default rules are of eight kinds.
 | `reduction` | Answers a query from smaller queries | `(A B) x = A (B x)`, `diag(d)⁻¹ x = x / d` |
 | `fact` | Infers a property | `X Xᴴ` is positive semidefinite |
 | `equivalence` | States an equality between tensor-network representations | `(A ⊗ B)⁻¹ = A⁻¹ ⊗ B⁻¹` |
-| `derivative` | Gives the cotangent of a query | The adjoint solve for a solve |
+| `pullback` | Gives the cotangent of a query | The adjoint solve for a solve |
 | `tangent` | Gives the tangent of a query | `d log det K = tr(K⁻¹ dK)` |
 
 The planner starts from two goals, one per query: answer `solve` on K, and answer
@@ -500,7 +500,7 @@ print(plan.program(input_names=("d", "U", "y"), output_names=("solve", "logdet")
 ```
 
 ```text
-// checks omitted: use checks="full"
+// checks omitted: use show_checks=True
 program(d: f64[n], U: f64[n, m], y: f64[n]) {  # n=200, m=5
   %0 = isfinite(d)  # n
   %1 = constant(dtype=f64, value=0)
@@ -543,7 +543,7 @@ program(d: f64[n], U: f64[n, m], y: f64[n]) {  # n=200, m=5
 
 Register `%14` is the product that forms the core, `%16` its Cholesky factorization,
 and `%23` and `%34` the two outputs. The first line records that the check
-instructions are omitted, as they are by default; `plan.program(checks="full")`
+instructions are omitted, as they are by default; `plan.program(show_checks=True)`
 includes them. [Planning and limits](../guide/planning-and-limits.md#the-program-as-text)
 describes the options and the scope of this experimental display.
 

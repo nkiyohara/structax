@@ -13,7 +13,7 @@ from ..errors import PlanningError, SearchBudgetExceeded
 from ..ir import Region, Value, run
 from ..ir.trace import project
 from ..limits import Limits
-from ..operators import Factored, Operator
+from ..operators import Factored, Operator, index_statuses, operators_in
 from ..planner.goals import Operand, operand
 from ..planner.structure import (
     InputLayout,
@@ -25,7 +25,6 @@ from ..planner.structure import (
 from ..properties import positive_definite
 from ..queries import Query, lstsq, sample, solve
 from ..rules import Rules, forms, infer
-from ..rules.library import Library, select
 from .defaults import default_rules
 from .entry import _static_plan
 from .recording import _inspection
@@ -40,8 +39,7 @@ def factor(
     | Sequence[Callable[..., Query] | SupportsFactorQuery]
     | None = None,
     rules: Rules | None = None,
-    library: Library | None = None,
-    limits: Limits = Limits(),
+    limits: Limits | None = None,
 ) -> Factored:
     """`a`, factored for the kinds of query in `for_queries`, for these particular values.
 
@@ -51,6 +49,9 @@ def factor(
     The result is an operator like any other: queries on it plan without refactoring,
     and it can appear in new expressions, so `F + stx.low_rank(U)` updates the
     factorization instead of repeating it.
+
+    Factor retention has no right-hand side to verify. Residual verification belongs
+    to the later solve that uses the retained factor.
 
     Mutable input arrays are snapshotted. Each query can read the forms it asked
     for, including forms of intermediate operators. A query factory may take just
@@ -73,11 +74,12 @@ def factor(
     # The compiler reads this policy as PyTree context before planning.
     if isinstance(for_queries, Sequence) and not callable(for_queries):
         for_queries = tuple(for_queries)
-    return run_handle(_factor, (a, limits), (for_queries, rules, library))
+    return run_handle(_factor, (a, limits), (for_queries, rules))
 
 
-def _factor(a, limits, for_queries, rules, library):
-    rules, _ = select(library, rules, None, default_rules)
+def _factor(a, limits, for_queries, rules):
+    rules = default_rules if rules is None else rules
+    limits = Limits() if limits is None else limits
     if not isinstance(a, Operator):
         raise TypeError(
             f"Expected an operator, got {type(a).__name__}. Wrap arrays with stx.dense(...)."
@@ -114,7 +116,7 @@ def _factor(a, limits, for_queries, rules, library):
             or "exceeded" in error.details()
         ):
             raise
-        return _factor(a, limits, solve, rules, None)
+        return _factor(a, limits, solve, rules)
     # Factor and verify the same values even if the caller later mutates its array.
     arrays = tuple(map(snapshot, strong_arrays(inputs, backend, structure)))
     a = bind_inputs(structure, arrays)
@@ -218,6 +220,10 @@ def _factor(a, limits, for_queries, rules, library):
     status = kernels.max(results[0].status) if results[0].status.ndim else results[0].status
     for r in results[1:]:
         status = kernels.maximum(status, kernels.max(r.status) if r.status.ndim else r.status)
+    # The retained forms need not read an operator that a simplification removed.
+    stored = (code for part in operators_in(a) for code in part.stored_statuses)
+    for code in (*stored, *index_statuses(a)):
+        status = kernels.maximum(status, kernels.max(code) if code.ndim else code)
     return Factored(
         a, form, status, planned.verified, planned.relied_on, extra, properties=a.properties
     )

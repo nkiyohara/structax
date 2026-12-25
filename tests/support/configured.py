@@ -4,8 +4,7 @@ from structax import kernels as k
 from structax.api.defaults import providers
 from structax.operators import Diagonal
 from structax.queries import Apply
-from structax.rules import reduction, variation
-from structax.rules.library import Library, Provider
+from structax.rules import Provider, Rules, reduction, variation
 
 COMBINED = ("compiled", "batched", "differentiated")
 
@@ -51,7 +50,7 @@ def configured(scale, *, portable=True, joint=True, dependency_version=1):
             + outer_gain(query.operator.values) * delta.vector
         )
 
-    return Library.compose(
+    return Rules.compose(
         Provider(
             "demo.configured",
             1,

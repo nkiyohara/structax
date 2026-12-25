@@ -70,7 +70,7 @@ def test_dense_reference(backend):
             graphs = jax.jit(jax.vmap(jax.vmap(build)))(inputs)
             leaves, tree = jax.tree.flatten(graphs)
             rebuilt = tree.unflatten(leaves)
-            assert [g.structural_key for g in rebuilt] == [g.structural_key for g in graphs]
+            assert [g.topology_key for g in rebuilt] == [g.topology_key for g in graphs]
             results = jax.jit(jax.vmap(jax.vmap(evaluate)))(rebuilt)
         else:
             if backend == "torch":
@@ -107,7 +107,7 @@ def test_cuts_and_views_share_storage():
         einsum("abc->cab", x, in_axes=(-1,)),
         einsum("...c->c...", x, out_axes=("c",), in_axes="...")._recut((0, 1), (2,)),
     ):
-        assert g.nodes[0].value is x and g.structural_key == ref.structural_key
+        assert g.nodes[0].value is x and g.topology_key == ref.topology_key
         np.testing.assert_array_equal(evaluate_dense(g), x.transpose(2, 0, 1))
     np.testing.assert_array_equal(evaluate_dense(tensor_sum(x, (0, -1))), x.sum((0, 2)))
     with stx.use_backend("numpy"):
@@ -159,7 +159,7 @@ def test_typed_signatures_for_sums_kronecker_products_and_inverses():
     right = TensorSpace((Axis(2, "right", (1, 1)),))
     mode = Signature(outputs=left, inputs=right)
     with stx.use_backend("numpy"):
-        typed = TensorNetwork.from_array(np.diag([2.0, 3.0]), mode)
+        typed = TensorNetwork.from_array(np.diag([2.0, 3.0]), signature=mode)
         plain = stx.dense(np.eye(2))
         summed = plain + typed
         assert as_operator(summed, out_axes=(0,), in_axes=(1,)).signature == mode
@@ -185,7 +185,9 @@ def test_sum_rejects_distinct_tensor_shapes_with_equal_flat_size(transpose):
 
 def test_addition_checks_tensor_axis_names_and_partitions():
     def state(row):
-        return TensorNetwork.from_array(np.ones(4), Signature(outputs=TensorSpace((row,))))
+        return TensorNetwork.from_array(
+            np.ones(4), signature=Signature(outputs=TensorSpace((row,)))
+        )
 
     named = state(Axis(4, "row"))
     partitioned = state(Axis(4, blocks=(1, 3)))
@@ -201,8 +203,8 @@ def test_batch_sum_has_the_same_compound_bond():
     b, i, j, r = (Axis(n, s) for n, s in ((2, "b"), (3, "i"), (4, "j"), (5, "r")))
     rng = np.random.default_rng(27)
     u, v = rng.normal(size=(2, 3, 5)), rng.normal(size=(2, 4, 5))
-    U = TensorNetwork.from_array(u, Signature(outputs=TensorSpace((b, i, r))))
-    V = TensorNetwork.from_array(v, Signature(outputs=TensorSpace((b, j, r))))
+    U = TensorNetwork.from_array(u, signature=Signature(outputs=TensorSpace((b, i, r))))
+    V = TensorNetwork.from_array(v, signature=Signature(outputs=TensorSpace((b, j, r))))
     direct = einsum("bir,bjr->ij", U, V)
     U, V = (as_operator(g, out_axes=(0, 1), in_axes=(2,)).expose_as_input() for g in (U, V))
     batched = U @ V.T
@@ -211,7 +213,7 @@ def test_batch_sum_has_the_same_compound_bond():
         np.testing.assert_allclose(
             evaluate_dense(tensor_sum(batched, axis)), evaluate_dense(batched).sum(axis)
         )
-    assert direct.structural_key == tensor_sum(batched, (0, 2)).structural_key
+    assert direct.topology_key == tensor_sum(batched, (0, 2)).topology_key
     (bond,) = direct.connected_components().bonds
     assert bond.space == TensorSpace((b, r)) and len(bond.wires) == 2
     np.testing.assert_allclose(evaluate_dense(direct), np.einsum("bir,bjr->ij", u, v))
@@ -223,7 +225,7 @@ def test_fusing_across_graph_boundaries():
     t = einsum("abc,ia,jb->ijc", core, u, v)
     chained = einsum("pi,qj,ijc->pqc", a, b, t)
     direct = einsum("abc,ia,jb,pi,qj->pqc", core, u, v, a, b)
-    assert chained.structural_key == direct.structural_key
+    assert chained.topology_key == direct.topology_key
     assert {id(f.value) for f in chained.nodes} == set(map(id, (core, u, v, a, b)))
     np.testing.assert_allclose(
         evaluate_dense(chained), np.einsum("abc,ia,jb,pi,qj->pqc", core, u, v, a, b)
@@ -238,12 +240,12 @@ def test_operator_lowering_and_isometric_cancellation():
         Q = einsum("ij->ij", q)
         eye = TensorNetwork.from_wire(Axis(2))
         for adjoint in (Q.H, q.H):
-            assert einsum("ij,jk->ik", adjoint, Q).structural_key == eye.structural_key
+            assert einsum("ij,jk->ik", adjoint, Q).topology_key == eye.topology_key
         assert len(einsum("ij,jk->ik", q.T, Q).nodes) == 2
         # The Q^H in the second contraction reaches Q inside the first contraction.
         qa = einsum("ij,jk->ik", q, a)
         cancelled = einsum("ji,ik->jk", Q.H, qa)
-        assert cancelled.structural_key == einsum("jk->jk", a).structural_key
+        assert cancelled.topology_key == einsum("jk->jk", a).topology_key
         for subscript in ("ii,ij->ij", "ik,kj->ij"):
             for op, weight in ((stx.diag(d), d), (stx.diag(d).H, d.conj()), (stx.identity(2), 1)):
                 g = einsum(subscript, op, a)
@@ -275,11 +277,13 @@ def test_operator_expressions_remain_lazy():
 def test_typed_graph_with_raw_array_and_broadcast():
     i = Axis(3, "i", (1, 2))
     x = np.arange(3)
-    typed = TensorNetwork.from_array(x, Signature(outputs=TensorSpace((i,))))
+    typed = TensorNetwork.from_array(x, signature=Signature(outputs=TensorSpace((i,))))
     g = einsum("i,i->i", typed, x)
     assert g.outputs == typed.outputs
     np.testing.assert_array_equal(evaluate_dense(g), x * x)
-    other = TensorNetwork.from_array(x, Signature(outputs=TensorSpace((Axis(3, "other"),))))
+    other = TensorNetwork.from_array(
+        x, signature=Signature(outputs=TensorSpace((Axis(3, "other"),)))
+    )
     with pytest.raises(ValueError, match="typed axes"):
         einsum("i,i->i", typed, other)
     singleton = einsum("ik->ik", x[None])

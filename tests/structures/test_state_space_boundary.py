@@ -52,15 +52,15 @@ def _build(kind, data, lo, hi):
             transition = stx.diag(a[0])
             if kind == "lti_dplr":
                 transition -= stx.dense(left[0]) @ stx.dense(right[0]).H
-        return stx.state_space.lti_state_space(transition, b[0], c[0], length=hi - lo, d=d[0])
+        return stx.structures.lti_state_space(transition, b[0], c[0], length=hi - lo, d=d[0])
     a, b, c, d, left, right = (x[lo:hi] for x in (a, b, c, d, left, right))
     if kind == "dplr":
-        a = stx.state_space.diagonal_low_rank_transitions(a, left, right)
+        a = stx.structures.diagonal_low_rank_transitions(a, left, right)
     elif kind == "householder":
-        a = stx.state_space.householder_transitions(left, right[:, 0, :], a)
+        a = stx.structures.householder_transitions(left, right[:, 0, :], a)
     elif kind == "wy":
-        a = stx.state_space.compact_wy_transitions(left, right[:, :2, :], a)
-    return stx.state_space.causal_state_space(a, b, c, d)
+        a = stx.structures.compact_wy_transitions(left, right[:, :2, :], a)
+    return stx.structures.causal_state_space(a, b, c, d)
 
 
 def _response(kind, data, split=False):
@@ -241,7 +241,7 @@ def test_empty_and_singleton(kind, columns):
 def test_boundary_requires_complete_transitions():
     a = jnp.full((2, 2), 0.5)
     b = jnp.ones((3, 2))
-    op = stx.state_space.causal_state_space(a, b, b)
+    op = stx.structures.causal_state_space(a, b, b)
     with pytest.raises(ValueError, match="all T transitions"):
         stx.state_space.state_response(op, jnp.zeros(3), initial_state=jnp.ones(2))
     with pytest.raises(ValueError, match="initial_state"):
@@ -316,7 +316,7 @@ def test_zero_default_boundary_and_block_final_transition():
     b = jnp.ones((3, 2, 1))
     c = jnp.ones((3, 1, 2))
     # T-1 transitions suffice for ordinary application with zero initial state.
-    op = stx.state_space.block_causal_state_space(jnp.full((2, 2), 0.5), b, c)
+    op = stx.structures.block_causal_state_space(jnp.full((2, 2), 0.5), b, c)
     with pytest.raises(ValueError, match="all T transitions"):
         stx.state_space.state_response(op, jnp.ones(3))
     assert_close(
@@ -325,7 +325,7 @@ def test_zero_default_boundary_and_block_final_transition():
         rtol=8e-15,
         atol=8e-15,
     )
-    scalar = stx.state_space.causal_state_space(None, b[:, :, 0], c[:, 0, :])
+    scalar = stx.structures.causal_state_space(None, b[:, :, 0], c[:, 0, :])
     y, h = stx.compute(stx.state_space.state_response(scalar, jnp.ones(3)), limits=LIMITS)
     assert_close(y, [2, 4, 6], rtol=8e-15, atol=8e-15)
     assert_close(h, [3, 3], rtol=8e-15, atol=8e-15)
@@ -337,13 +337,13 @@ def test_explicit_channel_preserves_state_timing(stationary):
         a, b, c, d, u, h, *_ = _data("dense")
         if stationary:
             transition = stx.dense(a[0])
-            scalar = stx.state_space.lti_state_space(transition, b[0], c[0], length=len(b), d=d[0])
-            block = stx.state_space.lti_state_space(
+            scalar = stx.structures.lti_state_space(transition, b[0], c[0], length=len(b), d=d[0])
+            block = stx.structures.lti_state_space(
                 transition, b[0, :, None], c[0, None, :], length=len(b), d=d[0]
             )
         else:
-            scalar = stx.state_space.causal_state_space(a, b, c, d)
-            block = stx.state_space.causal_state_space(
+            scalar = stx.structures.causal_state_space(a, b, c, d)
+            block = stx.structures.causal_state_space(
                 a, b[:, :, None], c[:, None, :], d[:, None, None]
             )
 
@@ -374,7 +374,7 @@ def test_stationary_actions_preserve_implicit_operators():
 
         transition, direct = make(a), make(d)
         b, c = np.eye(3, 2), np.eye(2, 3)
-        op = stx.state_space.lti_state_space(transition, b, c, length=4, d=direct)
+        op = stx.structures.lti_state_space(transition, b, c, length=4, d=direct)
         assert op.transitions is transition and op.d is direct and not calls
         x = np.arange(8.0)
         h = np.ones(3)
@@ -392,7 +392,7 @@ def test_stationary_actions_preserve_implicit_operators():
 
 def test_stationary_diagonal_feedthrough_solve():
     with stx.use_backend("numpy"):
-        a = stx.state_space.lti_state_space(
+        a = stx.structures.lti_state_space(
             stx.diag(np.array([0.3, -0.25])),
             np.eye(2),
             np.eye(2),

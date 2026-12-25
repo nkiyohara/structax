@@ -14,7 +14,7 @@ from ...methods import TaylorExp, iteration_tolerance
 from ...operators import AppliedFunction, Operator
 from ...queries import Apply, Query, apply, working_precision
 from ...result import Status
-from ...rules.core import Pullback, derivative, reduction, tangent
+from ...rules.core import Pullback, pullback, reduction, tangent
 from ...rules.forwarding import as_original
 from ._common import Array, _columns, _square
 
@@ -33,7 +33,7 @@ class PhiAction(Query):
         return shape, working_precision(self.operator, self.right_sides)
 
 
-def phi_action(a: Operator, *rhs: Array, method: TaylorExp):
+def phi_sum(a: Operator, *rhs: Array, method: TaylorExp):
     """Apply φ₀(A) B₀ + ⋯ + φₚ(A) Bₚ, where φⱼ(z) = Σₖ zᵏ/(k+j)!.
 
     AD evaluates the analytic Fréchet block identity with the specified Taylor
@@ -42,9 +42,9 @@ def phi_action(a: Operator, *rhs: Array, method: TaylorExp):
     """
     _square(a)
     if not isinstance(method, TaylorExp):
-        raise TypeError("phi_action needs TaylorExp")
+        raise TypeError("phi_sum needs TaylorExp")
     if not rhs:
-        raise ValueError("phi_action needs at least one right-hand side")
+        raise ValueError("phi_sum needs at least one right-hand side")
     for part in rhs:
         apply(a, part)  # Validate the action through the public query builder.
         if part.shape != rhs[0].shape:
@@ -253,7 +253,7 @@ def phi_action_tangent(query, value, d):
     return d(lambda q: _phi_linearization(query, q.operator, q.right_sides))
 
 
-@derivative(PhiAction, proof="Structax.PhiDeriv.phi_frechet", reference=_AL_MOHY_HIGHAM)
+@pullback(PhiAction, proof="Structax.PhiDeriv.phi_frechet", reference=_AL_MOHY_HIGHAM)
 def phi_action_pullback(query, value, cotangent):
     """Transpose the matrix-free Fréchet block action, using the real Hilbert pairing."""
     sides = query.right_sides

@@ -61,9 +61,9 @@ from ...queries import (
 )
 from ...rules.core import (
     Pullback,
-    derivative,
     infer,
     properties_of,
+    pullback,
     reduction,
     rewrite,
     tangent,
@@ -299,14 +299,14 @@ def partial_trace(
         (n, n) for n in shape
     ):
         space = TensorSpace(tuple(map(Axis, shape)))
-        result = TensorNetwork.from_array(a, Signature(outputs=space, inputs=space)).partial_trace(
-            axes
-        )
+        result = TensorNetwork.from_array(
+            a, signature=Signature(outputs=space, inputs=space)
+        ).partial_trace(axes)
     elif isinstance(a, (Dense, Diagonal)):
         space = TensorSpace(tuple(map(Axis, shape)))
-        result = TensorNetwork.from_array(a, Signature(outputs=space, inputs=space)).partial_trace(
-            axes
-        )
+        result = TensorNetwork.from_array(
+            a, signature=Signature(outputs=space, inputs=space)
+        ).partial_trace(axes)
     else:
         result = _trace_blocks(a, shape, axes) if isinstance(a, BlockDiagonal) else None
         if result is None:
@@ -332,9 +332,8 @@ def _leading_modes(tensor, modes):
 def cp_unfold(
     factors: Sequence[Array],
     weights: Array | None = None,
-    mode: int = 0,
     *,
-    row_modes: int | tuple[int, ...] | None = None,
+    row_modes: int | tuple[int, ...] = 0,
 ) -> TensorNetwork:
     """A matrix unfolding of a CP (canonical polyadic) tensor, kept in factored form.
 
@@ -350,8 +349,7 @@ def cp_unfold(
         factors: One array of shape ``(mode_size, rank)`` per mode, with a common
             rank.
         weights: Optional weights w of shape ``(rank,)``. Defaults to ones.
-        mode: The row mode, defaulting to the first mode.
-        row_modes: An ordered group of row modes, overriding `mode`.
+        row_modes: An ordered group of row modes, defaulting to the first.
 
     Returns:
         An operator with ``prod(mode sizes of row_modes)`` rows.
@@ -369,7 +367,7 @@ def cp_unfold(
         weights = array_input(weights, 1)
         if weights.shape != (rank,):
             raise ValueError("CP weights must have one entry per factor column")
-    rows = _modes(mode if row_modes is None else row_modes, len(factors), "row_modes")
+    rows = _modes(row_modes, len(factors), "row_modes")
     rank_axis = Axis(rank)
     modes = tuple(Axis(f.shape[0]) for f in factors)
     wires = (*map(Wire, modes), Wire(rank_axis, weights))
@@ -396,7 +394,7 @@ def _tucker_factor(factor):
 
 
 def tucker_unfold(
-    core: Array, factors: Sequence[Array | Operator], *, row_modes: int | tuple[int, ...]
+    core: Array, factors: Sequence[Array | Operator], *, row_modes: int | tuple[int, ...] = 0
 ) -> TensorNetwork:
     """A matrix unfolding of a Tucker tensor G ×₁ U₁ ⋯ ×_d U_d, kept in factored form.
 
@@ -527,7 +525,7 @@ def _tucker_projected(a, fixed, held, count):
     return kernels.real(ask(DiagonalEntries(operator=left.H @ a @ right)))
 
 
-@derivative(
+@pullback(
     SingularValues,
     producers=(tucker_singular_values,),
     specializes=svdvals_pullback,

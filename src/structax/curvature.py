@@ -28,12 +28,12 @@ from .operators import (
     orthonormal,
 )
 from .properties import (
-    Property,
     assume,
     hermitian,
     positive_definite,
     positive_semidefinite,
     unitary,
+    validate_builder,
 )
 from .result import Status
 from .rules import infer
@@ -45,7 +45,6 @@ __all__ = [
     "gauss_newton",
     "empirical_fisher",
     "softmax_jacobian",
-    "softmax_fisher",
     "layer_norm_jacobian",
     "rms_norm_jacobian",
     "dirichlet_fisher",
@@ -103,14 +102,14 @@ def bfgs(s: Any, y: Any, *, scale: Any = 1.0) -> Operator:
     return _bfgs_history(s, y, scale, False)
 
 
-def bfgs_inverse(s: Any, y: Any, *, scale: Any = 1.0) -> Operator:
-    """Inverse BFGS as ``scale * I + U V.T``, equivalent to the two-loop action.
+def bfgs_inverse(s: Any, y: Any, *, inverse_scale: Any = 1.0) -> Operator:
+    """Inverse BFGS as ``inverse_scale * I + U V.T``, equivalent to the two-loop action.
 
-    ``scale`` scales the initial inverse Hessian. Thus this is the inverse of
-    ``bfgs(s, y, scale=1 / scale)``. The history conventions, complexity and
+    ``inverse_scale`` scales the initial inverse Hessian. Thus this is the inverse of
+    ``bfgs(s, y, scale=1 / inverse_scale)``. The history conventions, complexity and
     invalid-data behavior are those of `bfgs`.
     """
-    return _bfgs_history(s, y, scale, True)
+    return _bfgs_history(s, y, inverse_scale, True)
 
 
 def _nonnegative(value, name):
@@ -159,11 +158,11 @@ def _psd_dense(factor):
     return dense(factor, positive_semidefinite)
 
 
-def kfac(a: Any, g: Any, *, damping: Any = 0.0, properties: tuple[Property, ...] = ()) -> Operator:
+def kfac(a: Any, g: Any, *, damping: Any = 0.0) -> Operator:
     """Kronecker-factored approximate curvature `A ⊗ G + damping I`.
 
     Array factors are promised positive semidefinite. Operator factors retain
-    their properties. `properties` gives additional promises about the result.
+    their properties. Use stx.assume for additional promises.
     See Martens and Grosse (2015), https://proceedings.mlr.press/v37/martens15.html.
 
     Examples:
@@ -172,9 +171,10 @@ def kfac(a: Any, g: Any, *, damping: Any = 0.0, properties: tuple[Property, ...]
         >>> print(stx.compute(stx.solve(H, np.ones(4))))
         [0.5  0.25 0.5  0.25]
     """
+    validate_builder((), a=a, g=g, damping=damping)
     a = _square_factor(a, "a", _psd_dense)
     g = _square_factor(g, "g", _psd_dense)
-    return assume(_shift(kron(a, g), damping), *properties)
+    return _shift(kron(a, g), damping)
 
 
 def factored_kfac(a: Any, g: Any, *, damping_a: Any = 0.0, damping_g: Any = 0.0) -> Operator:
@@ -183,6 +183,7 @@ def factored_kfac(a: Any, g: Any, *, damping_a: Any = 0.0, damping_g: Any = 0.0)
     The shifts act on the factors and introduce cross terms when expanded.
     Array factors are promised positive semidefinite.
     """
+    validate_builder((), a=a, g=g, damping_a=damping_a, damping_g=damping_g)
     a = _square_factor(a, "a", _psd_dense)
     g = _square_factor(g, "g", _psd_dense)
     return kron(_shift(a, damping_a, "damping_a"), _shift(g, damping_g, "damping_g"))
@@ -201,26 +202,26 @@ def _unitary_basis(factor, name):
     return basis
 
 
-def ekfac(qa: Any, qg: Any, scale: Any, *, damping: Any = 0.0) -> Operator:
-    """Eigenvalue-corrected K-FAC `Q diag(scale + damping) Qᴴ`, with `Q = QA ⊗ QG`.
+def ekfac(qa: Any, qg: Any, eigenvalues: Any, *, damping: Any = 0.0) -> Operator:
+    """Eigenvalue-corrected K-FAC `Q diag(eigenvalues + damping) Qᴴ`, with `Q = QA ⊗ QG`.
 
-    Both bases are square and unitary. `scale` contains nonnegative eigenvalues
+    Both bases are square and unitary. `eigenvalues` contains nonnegative eigenvalues
     as a vector or a matrix flattened in row-major order.
     See George et al. (2018), https://arxiv.org/abs/1806.03884.
     """
     qa = _unitary_basis(qa, "qa")
     qg = _unitary_basis(qg, "qg")
-    scale = _array(scale)
+    eigenvalues = _array(eigenvalues)
     size = qa.shape[0] * qg.shape[0]
-    if scale.ndim not in (1, 2) or prod(scale.shape) != size:
-        raise ValueError(f"scale must contain {size} eigenvalues in a vector or matrix")
-    if arithmetic_dtype(scale).kind not in "iuf":
-        raise TypeError("scale must be real")
+    if eigenvalues.ndim not in (1, 2) or prod(eigenvalues.shape) != size:
+        raise ValueError(f"eigenvalues must contain {size} eigenvalues in a vector or matrix")
+    if arithmetic_dtype(eigenvalues).kind not in "iuf":
+        raise TypeError("eigenvalues must be real")
     damping = _nonnegative(damping, "damping")
     definiteness = positive_definite if _positive_literal(damping) else positive_semidefinite
     basis = kron(qa, qg)
     return _guard_nonnegative(
-        basis @ diag(scale.reshape(-1) + damping, definiteness) @ basis.H,
+        basis @ diag(eigenvalues.reshape(-1) + damping, definiteness) @ basis.H,
         damping,
         origin="damping",
     )
@@ -267,11 +268,6 @@ def softmax_jacobian(probs: Any) -> Operator:
     """
     p = _real_vector(probs, "probs")
     return assume(diag(p) - low_rank(p[:, None]), hermitian, positive_semidefinite)
-
-
-def softmax_fisher(probs: Any) -> Operator:
-    """Categorical logits Fisher metric, equal to `softmax_jacobian(probs)`."""
-    return softmax_jacobian(probs)
 
 
 def _normalization_jacobian(x, eps, weight, *, center):

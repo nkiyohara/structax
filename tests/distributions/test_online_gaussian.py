@@ -31,7 +31,7 @@ def grad(backend, function, x):
 
 def test_dense_regression(backend, dtype):
     a = arrays(backend, dtype)
-    prior = Gaussian.from_covariance(stx.dense(a([[1, 0.25], [0.25, 2]])), a([0.1, 0.3]))
+    prior = Gaussian.from_covariance(stx.dense(a([[1, 0.25], [0.25, 2]])), mean=a([0.1, 0.3]))
     initial = prior.online()
     assert isinstance(initial, OnlineGaussian)
     h = a([[1.0, 2.0], [0.3, -1.0], [0.4, 0.2]])
@@ -60,14 +60,276 @@ def test_dense_regression(backend, dtype):
     assert draws.shape == (2, 4096)
     assert_close(to_host_array(draws).mean(axis=1), reference.mean(), rtol=0, atol=0.06)
     assert_close(to_host_array(draws).var(axis=1), reference.variance(), rtol=0, atol=0.06)
-    r = to_host_array(state._factor)
-    assert np.all(r.diagonal() > 0) and abs(r[0, 1]) > 0.1
-    check(state.variance(), np.sum(np.linalg.inv(r) ** 2, axis=1))
+    s = to_host_array(state._factor)
+    covariance = stx.compute(stx.linalg.dense_entries(reference.covariance))
+    assert_close(s @ s.T, covariance, rtol=5e-5, atol=3e-6)
+    check(state.variance(), np.sum(np.abs(s) ** 2, axis=1))
     if backend.name != "numpy":
         check(
             grad(backend, lambda y: run(y).mean().sum(), y),
             grad(backend, lambda y: batch(y).mean().sum(), y),
         )
+
+
+@pytest.mark.parametrize("complex_data", [False, True])
+def test_dense_stream_accuracy(dtype, complex_data):
+    rng = np.random.default_rng(42)
+    n, steps = 32, 64
+
+    def draw(shape):
+        value = rng.normal(size=shape).astype(dtype)
+        if complex_data:
+            value = value + 1j * rng.normal(size=shape).astype(dtype)
+        return value
+
+    root = draw((n, n)) / 8
+    precision = root @ root.conj().T + np.eye(n, dtype=dtype)
+    linear = draw((n, 2))
+    prior = Gaussian.from_precision(stx.dense(precision), linear=linear)
+    h, y = draw((steps, n)) / 8, draw((steps, 2))
+    state = prior.online()
+    tol = 100 * np.finfo(dtype).eps
+    assert_close(state.mean(), np.linalg.solve(precision, linear), rtol=tol, atol=tol)
+    for i in range(steps):
+        state = state.condition(stx.dense(h[i : i + 1]), y[i : i + 1], noise=1.0)
+    reference = prior.condition(stx.dense(h), y, noise=1.0)
+    assert state.status == stx.Status.OK
+    assert_close(state.mean(), reference.mean(), rtol=tol, atol=tol)
+    assert_close(state.variance(), reference.variance(), rtol=tol, atol=tol)
+    s = state._factor
+    covariance = stx.compute(stx.linalg.dense_entries(reference.covariance))
+    assert_close(s @ s.conj().T, covariance, rtol=tol, atol=tol)
+
+
+def test_dense_high_gain(dtype):
+    eye = np.eye(2, dtype=dtype)
+    diffuse, noise = (1e4, 1e-8) if dtype == np.float32 else (1e8, 1e-14)
+    h, y = stx.dense(eye[:1]), eye[0, :1]
+    prior = Gaussian.from_covariance(stx.dense(diffuse * eye))
+    accepted = prior.online().condition(h, y, noise=1.0)
+    assert accepted.status == stx.Status.OK
+    v = diffuse / (1 + diffuse)
+    check(accepted.mean(), [v, 0])
+    check(accepted.variance(), [v, diffuse])
+    log_density = -np.log(2 * np.pi) - (np.log(v * diffuse) + (1 - v) ** 2 / v) / 2
+    check(accepted.log_prob(eye[0]), log_density)
+
+    state = Gaussian.from_covariance(stx.dense(eye)).online()
+    failed = state.condition(h, y, noise=noise)
+    assert failed.status == stx.Status.UNRESOLVED
+    assert np.isnan(failed.mean()).all()
+    assert np.isnan(failed.variance()).all()
+
+
+@pytest.mark.parametrize("rows", [2, 10])
+def test_diffuse_block(backend, dtype, rows):
+    # Also cross the float64 cancellation threshold on the first row.
+    a = arrays(backend, dtype)
+    diffuse = 1e4 if dtype == np.float32 else (1e8 if rows == 2 else 1e10)
+    initial = Gaussian.from_covariance(stx.dense(a(diffuse * np.eye(2)))).online()
+    h = np.column_stack((np.ones(rows), np.linspace(1, -1, rows)))
+    y = h @ np.array([0.5, -0.25])
+    posterior = initial.condition(stx.dense(a(h)), a(y), noise=1.0)
+    assert posterior.status == stx.Status.OK
+    precision = h.T @ h + np.eye(2) / diffuse
+    mean = np.linalg.solve(precision, h.T @ y)
+    check(posterior.mean(), mean)
+    check(posterior.variance(), np.diag(np.linalg.inv(precision)))
+    check(posterior.log_prob(a(mean)), 0.5 * np.linalg.slogdet(precision)[1] - np.log(2 * np.pi))
+    rejected = initial.condition(stx.dense(a(h[:1])), a(y[:1]), noise=1e-10)
+    assert rejected.status == stx.Status.UNRESOLVED
+
+
+def test_recover_overflowing_projection(autodiff_backend, dtype):
+    a = arrays(autodiff_backend, dtype)
+    initial = Gaussian.from_covariance(stx.dense(a(1e4 * np.eye(2)))).online()
+    huge = 7e36 if dtype == np.float32 else 4e306
+    h = stx.dense(a([[0.01, 0]]))
+    bad = stx.dense(a([[0, huge]]))
+    y = a([1])
+
+    def healthy(noise):
+        return initial.condition(h, y, noise=noise)
+
+    def recovered(noise):
+        state = healthy(noise)
+        candidate = state.condition(bad, y, noise=noise)
+        return stx.recover(candidate, state).mean().sum()
+
+    noise = a(1.0)
+    state = healthy(noise)
+    assert state.condition(bad, y, noise=noise).status == stx.Status.UNRESOLVED
+    check(recovered(noise), state.mean().sum())
+    expected = grad(autodiff_backend, lambda r: healthy(r).mean().sum(), noise)
+    check(grad(autodiff_backend, recovered, noise), expected)
+
+
+def test_dense_toeplitz_prior(backend, dtype):
+    rho = 1 - (1e-3 if dtype == np.float32 else 1e-7)
+    column = np.array([rho**i for i in range(4)], dtype=dtype)
+    indices = np.arange(4)
+    a = arrays(backend, dtype)
+    dense = stx.dense(a(column[np.abs(indices[:, None] - indices)]))
+    structured = stx.toeplitz(a(column), stx.positive_definite)
+    limits = stx.Limits(max_dense_entries=16)
+    actual = Gaussian.from_covariance(structured, limits=limits).online()
+    reference = Gaussian.from_covariance(dense).online()
+    assert actual.status == stx.Status.OK
+    assert_close(actual.variance(), reference.variance(), rtol=5 * np.finfo(dtype).eps, atol=0)
+
+
+@pytest.mark.parametrize("std, location", [(100, 100), (100, 1000), (1, 1000)])
+@pytest.mark.parametrize("block", [False, True])
+def test_recover_overflowing_mean(autodiff_backend, dtype, std, location, block):
+    a = arrays(autodiff_backend, dtype)
+    prior = Gaussian.from_covariance(stx.dense(a(std**2 * np.eye(2))), mean=a([location, location]))
+    initial = prior.online()
+    if std == 1:
+        huge = 1e36 if dtype == np.float32 else 1e306
+    else:
+        huge = 7e36 if dtype == np.float32 else 4e306
+    bad = [[huge, huge], [1, 0]] if block else [[0, huge]]
+    design = a([[1 / std, 0], *bad])
+    y = a(np.ones(len(bad) + 1))
+    noise = a(1.0)
+
+    def healthy(h, r):
+        return initial.condition(stx.dense(h[:1]), y[:1], noise=r)
+
+    def recovered(h, r):
+        state = healthy(h, r)
+        candidate = state.condition(stx.dense(h[1:]), y[1:], noise=r)
+        return stx.recover(candidate, state).mean().sum()
+
+    state = healthy(design, noise)
+    failed = state.condition(stx.dense(design[1:]), y[1:], noise=noise)
+    assert failed.status == stx.Status.UNRESOLVED
+    check(recovered(design, noise), state.mean().sum())
+    check(
+        grad(autodiff_backend, lambda r: recovered(design, r), noise),
+        grad(autodiff_backend, lambda r: healthy(design, r).mean().sum(), noise),
+    )
+    check(
+        grad(autodiff_backend, lambda h: recovered(h, noise), design),
+        grad(autodiff_backend, lambda h: healthy(h, noise).mean().sum(), design),
+    )
+
+
+def test_recover_overflowing_innovation(autodiff_backend, dtype):
+    # Both the prediction and observation are finite, but their difference overflows.
+    a = arrays(autodiff_backend, dtype)
+    large = np.finfo(dtype).max * 0.75
+    initial = Gaussian.from_covariance(stx.dense(a([[1]])), mean=a([large])).online()
+
+    def update(noise):
+        return initial.condition(stx.dense(a([[1]])), a([-large]), noise=noise)
+
+    noise = a(1.0)
+    assert update(noise).status == stx.Status.UNRESOLVED
+    slope = grad(autodiff_backend, lambda r: stx.recover(update(r), initial).mean().sum(), noise)
+    check(slope, 0)
+
+
+def test_recover_overflowing_spread(dtype):
+    initial = Gaussian.from_covariance(stx.dense(jnp.eye(2, dtype=dtype))).online()
+    huge = 1e23 if dtype == np.float32 else 1e185
+    rows = jnp.array([[1, 0], [huge, 1], [1, 1]], dtype=dtype)
+    y = jnp.ones(1, dtype=dtype)
+
+    def loss(noise, rows):
+        def step(state, row):
+            update = state.condition(stx.dense(row[None, :]), y, noise=noise)
+            return stx.recover(update, state), update.status
+
+        final, codes = jax.lax.scan(step, initial, rows)
+        return final.mean().sum(), codes
+
+    evaluate = jax.jit(jax.value_and_grad(loss, has_aux=True))
+    noise = jnp.array(1, dtype=dtype)
+    (value, codes), slope = evaluate(noise, rows)
+    (expected, _), reference = evaluate(noise, rows[::2])
+    check(codes, [0, 2, 0])
+    check(value, expected)
+    check(slope, reference)
+
+
+def test_recover_high_gain_block(dtype):
+    eye = jnp.eye(2, dtype=dtype)
+    initial = Gaussian.from_covariance(stx.dense(eye)).online()
+    huge = 1e20 if dtype == np.float32 else 1e150
+    rows = jnp.stack((eye, jnp.ones_like(eye)))
+    y = jnp.ones((2, 2), dtype=dtype)
+    weights = jnp.array([1, huge], dtype=dtype)
+
+    def loss(h, y, weights):
+        def step(state, data):
+            block, obs, w = data
+            update = state.condition(stx.dense(block), obs, noise_precision=w)
+            return stx.recover(update, state), update.status
+
+        final, codes = jax.lax.scan(step, initial, (h, y, weights))
+        return final.mean().sum(), codes
+
+    evaluate = jax.jit(jax.grad(loss, argnums=(0, 1, 2), has_aux=True))
+    actual, codes = evaluate(rows, y, weights)
+    expected, _ = evaluate(rows[:1], y[:1], weights[:1])
+    check(codes, [0, 2])
+    for full, healthy in zip(actual, expected, strict=True):
+        check(full[:1], healthy)
+        check(full[1], 0)
+
+
+@pytest.mark.parametrize("mode", ["single", "block", "scan"])
+def test_complex_variance_hessian(dtype, mode):
+    h = jnp.array([[1, 1j], [1j, 2]], dtype=np.result_type(dtype, 1j))
+    if mode == "single":
+        h = h[:1]
+    eye = jnp.eye(2, dtype=h.dtype)
+    initial = Gaussian.from_covariance(stx.dense(eye)).online()
+    y = jnp.ones(h.shape[0], dtype=h.dtype)
+
+    def variance(w):
+        def step(state, data):
+            row, obs, weight = data
+            return state.condition(stx.dense(row[None]), obs[None], noise_precision=weight), None
+
+        if mode == "scan":
+            final, _ = jax.lax.scan(step, initial, (h, y, w))
+        else:
+            final = initial.condition(stx.dense(h), y, noise_precision=stx.diag(w))
+        return final.variance()
+
+    def reference(w):
+        return jnp.diag(jnp.linalg.inv(eye + (h.conj().T * w) @ h)).real
+
+    w = jnp.zeros(h.shape[0], dtype=dtype)
+    check(jax.jit(jax.hessian(variance))(w), jax.hessian(reference)(w))
+
+
+def test_dense_missing_design(dtype):
+    initial = Gaussian.from_covariance(stx.dense(jnp.eye(2, dtype=dtype))).online()
+
+    def update(h, y, w):
+        return initial.condition(stx.dense(h), y, noise_precision=w)
+
+    def loss(h, y, w):
+        state = update(h, y, w)
+        return state.mean().sum() + state.variance().sum()
+
+    h = jnp.array([[jnp.nan, 1]], dtype=dtype)
+    y = jnp.array([jnp.nan], dtype=dtype)
+    w = jnp.array(0, dtype=dtype)
+    assert update(h, y, w).status == stx.Status.OK
+    dh, dy = jax.jit(jax.grad(loss, (0, 1)))(h, y, w)
+    check(dh, [[0, 0]])
+    check(dy, [0])
+
+    # For finite [0, 1] and y = 3, the loss is 2 + 2w / (1 + w).
+    def finite(weight):
+        return loss(jnp.nan_to_num(h), jnp.full_like(y, 3), weight)
+
+    check(jax.grad(finite)(w), 2)
+    check(jax.hessian(finite)(w), -4)
 
 
 def test_exact_fit_and_channels(backend, dtype):
@@ -279,7 +541,9 @@ def test_contract_and_factorization(dtype):
     for w in (1.0, stx.diag(y)):
         trace = jax.make_jaxpr(lambda s: s.condition(h, y, noise_precision=w))(state)
         names = [eqn.primitive.name for eqn in trace.jaxpr.eqns]
-        assert str(trace).count(" = qr[") == 1 and "cholesky" not in str(trace)
+        assert " = qr[" not in str(trace) and "cholesky" not in str(trace)
+        assert "triangular_solve" not in str(trace)
+        assert "scan" not in names
         assert "svd" not in names
 
     def lane(r):
@@ -302,10 +566,10 @@ def test_prediction_and_failure_contract(dtype):
     assert law.errors == "raise" and not law.verify_residuals
     check(state.predict(h).variance(), [1.0])
     check(state.predict(h, noise_precision=2.0).variance(), [1.5])
-    status = jax.jit(lambda p: state.predict(h, noise_precision=p).status)
+    status = jax.jit(lambda p: state.predict(h, noise_precision=p).mean.results().status)
     assert status(jnp.array(0.0, dtype=dtype)) == stx.Status.VIOLATED
     failed = state.condition(h, eye[0, :1], noise=-1.0)
-    assert failed.as_gaussian().status == stx.Status.VIOLATED
+    assert failed.as_gaussian().mean.results().status == stx.Status.VIOLATED
     assert jnp.isnan(failed.mean(errors="nan")).all()
     assert failed.variance.results().status == stx.Status.VIOLATED
     limited = Gaussian.from_precision(stx.dense(eye), limits=stx.Limits(max_stored_entries=12))

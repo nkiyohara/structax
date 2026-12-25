@@ -18,7 +18,7 @@ Guide → [Operators and queries](../guide/operators-and-queries.md) ·
 | [`lstsq`](#structax.lstsq)`(A, b)` | $A^{+} b$, the minimum-norm least-squares solution |
 | [`linalg.compatible_solve`](#structax.linalg.compatible_solve)`(A, b, kernel=N)` | $x$ with $A x = b$ and $N^{\mathsf H} x = 0$, for Hermitian singular $A$ |
 | [`linalg.constrained_solve`](#structax.linalg.constrained_solve)`(A, b, constraints=C, values=d)` | $x$ with $C x = d$ and $A x + C^{\mathsf H} \lambda = b$ for some $\lambda$, for Hermitian $A$ |
-| [`linalg.shifted_solves`](#structax.linalg.shifted_solves)`(A, b, shifts)` | $(A + \sigma_i I)^{-1} b$ for each shift, from one Krylov space |
+| [`linalg.shifted_solves`](#structax.linalg.shifted_solves)`(A, b, shifts)` | $(A + \sigma_i I)^{-1} b$ for each shift, sharing a Krylov space with `CG(preconditioner=None)` |
 | [`quadratic_form`](#structax.quadratic_form)`(A, b)` | $b^{\mathsf H} A b$ |
 | [`linalg.dense_entries`](#structax.linalg.dense_entries)`(A)`, [`linalg.entries`](#structax.linalg.entries)`(A, rows, cols)` | All entries, within the formation limit; selected entries $A_{r_i c_i}$ |
 | [`diagonal`](#structax.diagonal)`(A, offset=0)`, [`trace`](#structax.trace)`(A)` | A diagonal of $A$; $\operatorname{tr} A$ |
@@ -34,16 +34,16 @@ Guide → [Operators and queries](../guide/operators-and-queries.md) ·
 | [`sample`](#structax.sample)`(A, key, num_samples=None)` | Draws $S z$ from $\mathcal N(0, A)$ |
 | [`eigvals`](#structax.eigvals)`(A, k=None)`, [`svdvals`](#structax.svdvals)`(A, k=None)` | Eigenvalues; singular values in decreasing order |
 | [`eigenpairs`](#structax.eigenpairs)`(A, metric=M)` | $(\Lambda, V)$ with $A V = M V \Lambda$, unit $M$-norm columns |
-| [`eigvals`](#structax.eigvals), [`eigenpairs`](#structax.eigenpairs)`(A, metric=B, homogeneous=True)` | $(\alpha, \beta)$, and $V$, with $\beta A v = \alpha B v$ for any square $B$. $\beta = 0$ is an infinite eigenvalue |
+| [`linalg.generalized_eigvals`](#structax.linalg.generalized_eigvals)`(A, B)` | $(\alpha, \beta)$, and $V$, with $\beta A v = \alpha B v$ for any square $B$. $\beta = 0$ is an infinite eigenvalue |
 | [`singular_triplets`](#structax.singular_triplets)`(A, left_metric=M, right_metric=N)` | $(U, \sigma, V)$ with $A V = U \Sigma$ and $U^{\mathsf H} M U = V^{\mathsf H} N V = I$ |
-| [`linalg.generalized_schur`](#structax.linalg.generalized_schur)`(A, metric=B)` | $A = Q S Z^{\mathsf H}$, $B = Q T Z^{\mathsf H}$ with $S, T$ triangular (QZ) |
-| [`linalg.generalized_eigenpairs`](#structax.linalg.generalized_eigenpairs)`(A, B)` | The same as `eigenpairs(A, metric=B, homogeneous=True)` |
+| [`linalg.generalized_schur`](#structax.linalg.generalized_schur)`(A, B)` | $A = Q S Z^{\mathsf H}$, $B = Q T Z^{\mathsf H}$ with $S, T$ triangular (QZ) |
+| [`linalg.generalized_eigenpairs`](#structax.linalg.generalized_eigenpairs)`(A, B)` | Homogeneous eigenvalues and unit-norm right eigenvectors |
 | [`linalg.principal_angles`](#structax.linalg.principal_angles)`(U, V)` | Angles $\theta_i = \arccos \sigma_i(U^{\mathsf H} V)$ in $[0, \pi/2]$ |
 | [`linalg.krylov_projection`](#structax.linalg.krylov_projection)`(A, b, method=)` | $(Q, H, r)$ with $A Q = Q H + r e_k^{\mathsf H}$ |
-| [`update_cholesky`](#structax.factor_updates.update_cholesky), [`downdate_cholesky`](#structax.factor_updates.downdate_cholesky) | $A \pm U U^{\mathsf H}$ from a saved Cholesky factor |
+| [`update_cholesky`](#structax.factor_updates.update_cholesky) | $A \pm U U^{\mathsf H}$ from a saved Cholesky factor |
 | [`update_qr`](#structax.factor_updates.update_qr), [`update_factor`](#structax.factor_updates.update_factor) | $A + U V^{\mathsf H}$ from a saved QR; any saved factor and low-rank update |
 
-Matrix-function actions such as `stx.linalg.phi_action` are on the
+Matrix-function actions such as `stx.linalg.phi_sum` are on the
 [functions page](functions.md); selected entries of a sparse inverse,
 `stx.sparsity.selected_inverse_entries`, on the [structures page](structures.md).
 
@@ -223,6 +223,8 @@ at the end given by `which`, and needs a `key`.
       heading_level: 3
       show_root_full_path: false
 
+::: structax.linalg.generalized_eigvals
+
 ::: structax.linalg.generalized_eigenpairs
     options:
       heading_level: 3
@@ -247,7 +249,6 @@ at the end given by `which`, and needs a `key`.
       heading_level: 3
       show_root_full_path: false
 
-::: structax.factor_updates.downdate_cholesky
     options:
       heading_level: 3
       show_root_full_path: false

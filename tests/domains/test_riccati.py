@@ -210,11 +210,12 @@ def test_split_riccati_derivative_controls(solver):
             q * one,
             one,
             derivative_method=method,
-            derivative_rtol=1e-12 if method != "direct" else None,
         ).sum()
 
     direct = jax.grad(lambda q: solve(q, "direct"))(1.0)
-    iterative = jax.grad(lambda q: solve(q, stx.methods.GMRES(preconditioner=None)))(1.0)
+    iterative = jax.grad(lambda q: solve(q, stx.methods.GMRES(preconditioner=None, rtol=1e-12)))(
+        1.0
+    )
     np.testing.assert_allclose(iterative, direct, atol=1e-10)
 
 
@@ -242,7 +243,8 @@ def test_domain_modules_import_without_jax():
 def test_riccati_preserves_feedback_solve_failure(monkeypatch, code):
     from structax.riccati import are
 
-    def failed(a, b, limits, rules):
+    def failed(a, b, limits, rules, verify_residuals):
+        assert verify_residuals is True
         return stx.Result(
             jnp.full_like(b, jnp.nan),
             jnp.full(b.shape[1:], int(code), jnp.int32),

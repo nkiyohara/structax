@@ -79,7 +79,7 @@ def test_integer_gaussian_promotes_before_arithmetic(backend, form):
     mean = backend.array(np.array([-100000], dtype=np.int32))
     x = backend.array(np.array([100000], dtype=np.int32))
     if form == "covariance":
-        distribution = Gaussian.from_covariance(operator, mean)
+        distribution = Gaussian.from_covariance(operator, mean=mean)
         precision = 0.5
     else:
         args = (

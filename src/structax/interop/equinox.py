@@ -119,10 +119,10 @@ class _LinearAction:
     dtype: jnp.dtype
 
     def __call__(self, vector, *arrays):
-        module = self.restore(arrays)
+        module, args = self.restore(arrays)
 
         def apply(seed):
-            return ravel_pytree(module(self.unravel(seed.astype(self.input_dtype))))[0]
+            return ravel_pytree(module(self.unravel(seed.astype(self.input_dtype)), *args))[0]
 
         if self.input_dtype.kind != "c" and vector.dtype.kind == "c":
             result = apply(vector.real) + 1j * apply(vector.imag)
@@ -131,13 +131,14 @@ class _LinearAction:
         return result.astype(jnp.result_type(self.dtype, vector.dtype))
 
 
-def linear(module: eqx.Module, in_example: Any) -> Operator:
+def linear(module: eqx.Module, in_example: Any, *args: Any) -> Operator:
     """Wrap a linear module acting on an array PyTree, using flat coordinates.
 
+    Extra arguments are passed to `module(x, *args)` and their arrays stay dynamic.
     The caller supplies a linear action with inexact array leaves, all real or all
     complex across the input and output. For an Equinox Linear, set use_bias=False.
     """
-    out_example = eqx.filter_eval_shape(lambda m, x: m(x), module, in_example)
+    out_example = eqx.filter_eval_shape(lambda m, x, a: m(x, *a), module, in_example, args)
     leaves = jax.tree.leaves((in_example, out_example))
     if any(not eqx.is_array(x) and not isinstance(x, jax.ShapeDtypeStruct) for x in leaves):
         raise TypeError("linear needs array leaves in its input and output")
@@ -148,7 +149,7 @@ def linear(module: eqx.Module, in_example: Any) -> Operator:
     domain, unravel = eqx.filter_eval_shape(ravel_pytree, in_example)
     codomain, _ = eqx.filter_eval_shape(ravel_pytree, out_example)
     dtype = jnp.result_type(domain.dtype, codomain.dtype)
-    restore, arrays = _split(module)
+    restore, arrays = _split((module, args))
     action = _LinearAction(restore, unravel, domain.dtype, dtype)
     return _linear(action, (codomain.size, domain.size), dtype, inputs=arrays)
 

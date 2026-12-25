@@ -131,7 +131,7 @@ class QueryCall:
             "pencileigenpairs": "generalized_eigenpairs",
             "principalangles": "principal_angles",
             "krylovprojection": "krylov_projection",
-            "phiaction": "phi_action",
+            "phiaction": "phi_sum",
             "chebyshevaction": "chebyshev_action",
             "_chebyshevactions": "chebyshev_actions",
             "singulartriplets": "singular_triplets",
@@ -153,7 +153,7 @@ class QueryCall:
             "generalized_eigenpairs",
             "principal_angles",
             "krylov_projection",
-            "phi_action",
+            "phi_sum",
             "chebyshev_action",
             "chebyshev_actions",
             "rational_action",
@@ -379,7 +379,7 @@ def path_of(subject, paths):
 
 
 def _statement(rule):
-    source = " · ".join(s for s in (rule.reference, rule.theorem) if s)
+    source = " · ".join(s for s in (rule.reference, rule.proof) if s)
     statement = " ".join(rule.statement.split())
     label = f"{rule.name}  {statement}" if statement else rule.name
     return f"{label}  [{source}]" if source else label
@@ -699,7 +699,7 @@ def checks_summary(assembled: Assembled, stages: Cost) -> str:
         f"vs checks {round(validation)} flops"
     )
     if validation > compute > 0:
-        text += '; pass checks="fast" to skip residual checks'
+        text += "; pass verify_residuals=False to skip residual checks"
     return text
 
 

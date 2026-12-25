@@ -41,7 +41,7 @@ def spectral_projector(operator, *, interval):
     lo, hi = interval
     if not isfinite(lo) or not isfinite(hi) or lo >= hi:
         raise ValueError("Expected an increasing finite interval")
-    if hermitian not in implied(operator.promises):
+    if hermitian not in implied(operator.properties):
         raise ValueError("spectral_projector requires a Hermitian promise")
 
     return matrix_function("interval_indicator", IntervalIndicator(float(lo), float(hi)))(operator)
@@ -61,7 +61,7 @@ class ExpAction(Query):
 
 def exp_action(operator, vector, *, times, steps):
     """One result per time. Compatible queries ask for the same Lanczos projection."""
-    krylov_projection(operator, vector, method=Lanczos(), steps=steps)
+    krylov_projection(operator, vector, method=Lanczos(num_steps=steps))
     times = tuple(float(t) for t in times)
     if not times or not all(map(isfinite, times)):
         raise ValueError("Expected finite, nonempty times")
@@ -76,7 +76,7 @@ def projected_exponential(a: Operator, vector, steps, time):
     dtype = working_precision(a, vector)
     if time == 0:
         return k.astype(vector, dtype=dtype)
-    basis, h, tail, _ = ask(krylov_projection(a, vector, method=Lanczos(), steps=steps))
+    basis, h, tail, _ = ask(krylov_projection(a, vector, method=Lanczos(num_steps=steps)))
     nodes, vectors = k.eigh((h + h.conj().T) * 0.5)
     coords = basis.conj().T @ k.astype(vector, dtype=dtype)
     coeffs = vectors.conj().T @ coords

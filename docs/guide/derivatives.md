@@ -250,6 +250,130 @@ kept lane differentiates as if it were the only one. A banded handle supports
 solves. Its log determinant raises `stx.Unsupported`. A draw from `stx.sample`
 on a handle still differentiates its factor to first order.
 
+## Freezing part of a model
+
+`stx.stop_gradient` returns the same array, operator, factor handle, result or
+distribution, held constant by every derivative. It also accepts tuples, lists,
+dicts and registered PyTrees of these. Only the returned object is constant, so
+one use of `K` can be frozen while another stays live. NumPy trees come back
+unchanged.
+
+```python
+import jax
+import jax.numpy as jnp
+import numpy as np
+
+import structax as stx
+
+jax.config.update("jax_enable_x64", True)
+a = jnp.array([[3.0, 0.5], [0.5, 2.0]])
+b = jnp.array([1.0, 2.0])
+
+
+def frozen(a, b):
+    K = stx.dense(a, stx.positive_definite)
+    return stx.compute(stx.solve(stx.stop_gradient(K), b)).sum()
+
+
+da, db = jax.grad(frozen, (0, 1))(a, b)
+np.testing.assert_allclose(da, 0)
+np.testing.assert_allclose(db, jnp.linalg.solve(a, jnp.ones(2)))
+```
+
+Two arrays with equal values are still two inputs, so asking about `K` and
+`stop_gradient(K)` together plans two factorizations. Factor once and stop the
+handle instead:
+
+```python
+import jax
+import jax.numpy as jnp
+import numpy as np
+
+import structax as stx
+
+jax.config.update("jax_enable_x64", True)
+a, b = jnp.array([[3.0, 0.5], [0.5, 2.0]]), jnp.array([1.0, 2.0])
+
+
+def shared(a):
+    F = stx.factor(stx.dense(a, stx.positive_definite), for_queries=(stx.solve, stx.logdet))
+    x, logdet = stx.compute((stx.solve(F, b), stx.logdet(stx.stop_gradient(F))))
+    return b @ x + logdet
+
+
+x = jnp.linalg.solve(a, b)
+np.testing.assert_allclose(jax.grad(shared)(a), -jnp.outer(x, x))
+print(str(jax.make_jaxpr(shared)(a)).count("cholesky"))
+```
+
+```text
+1
+```
+
+Stopping the state of an `OnlineGaussian` truncates backpropagation through a
+stream. Its PyTree structure stays the same, so it can remain a `lax.scan` carry:
+
+```python
+import jax
+import jax.numpy as jnp
+import numpy as np
+
+import structax as stx
+
+jax.config.update("jax_enable_x64", True)
+prior = stx.distributions.Gaussian.from_covariance(stx.dense(jnp.eye(2)), mean=jnp.zeros(2))
+rows = jnp.array([[1.0, 2.0], [0.3, -1.0], [0.4, 0.2]])
+
+
+def filtered(y):
+    def step(state, observation):
+        row, value = observation
+        state = stx.stop_gradient(state)
+        return state.condition(stx.dense(row[None]), value[None], noise=1.0), None
+
+    return jax.lax.scan(step, prior.online(), (rows, y))[0].mean().sum()
+
+
+gradient = jax.grad(filtered)(jnp.array([1.0, 2.0, 3.0]))
+print(np.flatnonzero(gradient))
+```
+
+```text
+[2]
+```
+
+A function given to `stx.linear`, `stx.jacobian` or `stx.hessian` is differentiated
+only through the arrays it receives. Pass trainable arrays in `inputs=` or `*params`:
+
+```python
+import jax
+import jax.numpy as jnp
+import numpy as np
+
+import structax as stx
+
+jax.config.update("jax_enable_x64", True)
+a, b = jnp.array([[3.0, 0.5], [0.5, 2.0]]), jnp.array([1.0, 2.0])
+
+
+def action(a):
+    K = stx.linear(lambda v, a: a @ v, (2, 2), a.dtype, inputs=(a,))
+    return stx.compute(K @ b).sum()
+
+
+np.testing.assert_allclose(jax.grad(action)(a), jnp.outer(jnp.ones(2), b))
+```
+
+Closing over `a` instead raises an error. JAX reports a leaked tracer. In PyTorch,
+Structax raises `ValueError` if the result depends on a captured tensor or module
+parameter whose gradient is recorded. The check reads the output of the callback when
+an answer is computed, so a map built under `torch.no_grad()` is checked too. To hold a
+captured array constant, close over `stx.stop_gradient(a)`.
+
+Stop the inputs of a query or its computed answer. A query that has not been computed
+is refused, and so is a shape-only slice inside `stx.batch`: stop the arrays before
+the call.
+
 ## Inverses and matrix functions inside an expression
 
 An inverse may sit inside a larger expression, such as $A B^{-1}$. Its derivative uses
@@ -429,7 +553,7 @@ $(A - \sigma_j I)^{-1} (\mathrm{d}b - \mathrm{d}A\, x_j)$, and the reverse mode 
 adjoint system for each pole. It says nothing about the derivative of the approximation
 error. A pole that depends on a traced value is refused.
 
-`stx.linalg.phi_action(A, B0, ..., Bp, method=stx.methods.TaylorExp(...))` differentiates through the
+`stx.linalg.phi_sum(A, B0, ..., Bp, method=stx.methods.TaylorExp(...))` differentiates through the
 block Fréchet identity
 
 $$

@@ -58,7 +58,7 @@ from ...queries import (
     working_precision,
 )
 from ...rules import forms
-from ...rules.core import Pullback, derivative, factorization, properties_of, reduction, tangent
+from ...rules.core import Pullback, factorization, properties_of, pullback, reduction, tangent
 from . import selected
 from .algebra import banded_expression
 from .direct import inverted_banded_lu, solve_saved, stored_offset
@@ -197,7 +197,7 @@ def banded_logdet_variation(a, fixed, direction=None):
     return variation
 
 
-@derivative(
+@pullback(
     LogDet,
     specializes=logdet_pullback,
     where=banded_logdet_query,
@@ -357,7 +357,7 @@ def _inverse_band_tangent(query, d):
     return k.conj(values) if a.orientation in ("conjugate", "adjoint") else values
 
 
-@derivative(
+@pullback(
     DiagonalEntries,
     specializes=diagonal_pullback,
     where=_inverse_band_query,
@@ -372,7 +372,7 @@ def banded_inverse_diagonal_pullback(
     return _general_pullback(diagonal_pullback, query, value, cotangent, result, direction)
 
 
-@derivative(
+@pullback(
     Trace,
     specializes=trace_pullback,
     where=_inverse_band_query,
@@ -465,7 +465,7 @@ def banded_solve_tangent(query: Apply, value, d, *, original):
     return _solve_change(a, bands, value, d(lambda q: k.astype(q.vector, dtype=dtype)))
 
 
-@derivative(
+@pullback(
     Apply,
     specializes=apply_pullback,
     where=_inverse_band_query,
@@ -619,7 +619,7 @@ def spectral_projection(operator, basis):
     return k.real(k.sum(k.conj(basis) * ask(apply(operator, basis)), axis=0))
 
 
-@derivative(
+@pullback(
     Eigenvalues,
     specializes=eigvals_pullback,
     producers=(eigvals_hermitian_banded, eigvals_secular),

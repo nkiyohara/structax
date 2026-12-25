@@ -13,9 +13,9 @@ concurrency:
 
 env:
   # Review the challenge independently before updating this revision.
-  COMPARATOR: b0b4b6cb1cd6e44211e78516b5dc33cc62316261
+  COMPARATOR: a2e84e61866c25a05ee29d49a6e7861d17201ea2
   # Pin the Python emitter separately so API migrations leave the challenge intact.
-  COMPARATOR_EMITTER: 21817ff1c9e164dff70d543f5c7a2c5da0a4d33f
+  COMPARATOR_EMITTER: 54cec0b9242ffe745ee0a30a81a306c02f5979d4
   # Keep the original execution requirements even when the PR base predates them.
   LEAN_BASELINE: ca243bb16162fa1fbd478f66cc566301c556836f
   OPENBLAS_NUM_THREADS: "1"
@@ -274,6 +274,7 @@ jobs:
           tests/backends/test_flax_interop.py
           tests/backends/test_nn_recipes.py
           tests/architecture/test_public_api.py::test_each_public_namespace_lists_exactly_its_curated_names
+          tests/architecture/test_public_api.py::test_public_signature_hygiene
           tests/architecture/test_public_api.py::test_every_public_name_resolves
           tests/architecture/test_public_api.py::test_no_submodule_shares_a_name_with_its_package_attribute
       - run: python3 scripts/check_test_results.py integrations integrations.xml

@@ -157,3 +157,4 @@ existing array and suggests builders and promises to check.
   [Lean proofs](concepts/lean-proofs.md): the guarantees, the planner, and the
   experimental Lean 4 verification of supported programs.
 - [API reference](reference/index.md): the public names, page by page.
+- [llms.txt](llms.txt): a plain-text summary of this version for coding agents.

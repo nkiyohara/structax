@@ -44,10 +44,10 @@ from ...queries import (
 from ...rules import forms as factored_forms
 from ...rules.core import (
     Pullback,
-    derivative,
     fact,
     factorization,
     properties_of,
+    pullback,
     reduction,
     rewrite,
     tangent,
@@ -240,7 +240,7 @@ def sample_embedding(
 ) -> Array:
     """Sample a verified positive circulant embedding and retain its leading coordinates."""
     column, row = toeplitz_coordinates(a)
-    m = a.n if method.order is None else method.order
+    m = a.n if method.size is None else method.size
     if m < a.n:
         raise ValueError("embedding half-size must be at least the Toeplitz order")
     herm = _hermitian_check(a, column, row)
@@ -598,7 +598,7 @@ def _inverse_variation(query, operator):
     return -_lag_diagonal(lags, root, query.offset)
 
 
-@derivative(
+@pullback(
     DiagonalEntries,
     specializes=diagonal_pullback,
     where=_varied_inverse_blocks,
@@ -622,7 +622,7 @@ def diagonal_inverse_block_tangent(query, value, d) -> Array:
     return d(lambda q: _inverse_variation(query, q.operator))
 
 
-@derivative(
+@pullback(
     Trace,
     specializes=trace_pullback,
     where=_varied_inverse_blocks,

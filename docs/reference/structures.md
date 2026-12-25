@@ -29,16 +29,15 @@ Guide → [Operators and queries](../guide/operators-and-queries.md) ·
 | [`structures.tensor_train`](#structax.structures.tensor_train), [`structures.tensor_train_vector`](#structax.structures.tensor_train_vector) | A matrix product operator; a tensor-train vector |
 | [`structures.tensor_train_add`](#structax.structures.tensor_train_add), [`structures.tensor_train_matmul`](#structax.structures.tensor_train_matmul) | Exact sum and product, adding or multiplying bond ranks |
 | [`structures.tensor_train_round`](#structax.structures.tensor_train_round) | Explicit TT-SVD compression, not applied as an equality |
-| [`semiseparable`](state_space.md#structax.state_space.semiseparable), [`causal_state_space`](state_space.md#structax.state_space.causal_state_space) | Semiseparable and causal state-space operators, with linear-time scans |
+| [`semiseparable`](state_space.md#structax.structures.semiseparable), [`causal_state_space`](state_space.md#structax.structures.causal_state_space) | Semiseparable and causal state-space operators, with linear-time scans |
 | [`static_sparse`](#structax.sparsity.static_sparse) | Coordinate sparse with a fixed pattern: sparse Cholesky, $LDL^{\mathsf H}$, sparse QR |
 | [`analyze_sparse`](#structax.sparsity.analyze_sparse), [`analyze_sparse_qr`](#structax.sparsity.analyze_sparse_qr) | A fill-reducing ordering and factor pattern, computed once per pattern |
 | [`selected_inverse_entries`](#structax.sparsity.selected_inverse_entries), [`sparse_inverse_block`](#structax.sparsity.sparse_inverse_block) | Entries of $A^{-1}$; a block of $B A^{-1} C^{\mathsf H}$, without the full inverse |
 | [`update_sparse_cholesky`](#structax.sparsity.update_sparse_cholesky) | The sparse Cholesky factor of $P \pm U U^{\mathsf H}$ from that of $P$ |
-| [`GraphProbing`](#structax.sparsity.GraphProbing), [`color_graph`](#structax.sparsity.color_graph), [`probe_sparse`](#structax.sparsity.probe_sparse) | Entries in a known pattern from one product per column color |
+| [`GraphProbing`](#structax.methods.GraphProbing), [`color_graph`](#structax.sparsity.color_graph), [`probe_sparse`](#structax.sparsity.probe_sparse) | Entries in a known pattern from one product per column color |
 
-The semiseparable and causal state-space builders, which `stx.structures` and
-`stx.state_space` both export, are documented on the
-[state-space page](state_space.md). `stx.preconditioning.bccb_preconditioner` and the
+The semiseparable and causal state-space builders in `stx.structures` are documented on the
+[state-space page](state_space.md). `stx.preconditioning.circulant_preconditioner` and the
 randomized compressions `hodlr_compress` and `hss_compress` are on the
 [methods page](methods.md).
 
@@ -223,7 +222,7 @@ the symbolic factorization are computed once and reused for every set of values.
       heading_level: 3
       show_root_full_path: false
 
-::: structax.sparsity.GraphProbing
+::: structax.methods.GraphProbing
     options:
       heading_level: 3
       show_root_full_path: false

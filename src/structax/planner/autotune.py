@@ -49,9 +49,7 @@ def measure(operation, *, repeats=5, count=1):
 def require_concrete(arrays):
     """Refuse tracing and shape-only inputs before starting the timer."""
     if not all(native_backend_of(a).is_concrete(a) for a in arrays):
-        raise ValueError(
-            "tune=True needs concrete arrays. Tune outside tracing or differentiation."
-        )
+        raise ValueError("tune needs concrete arrays. Tune outside tracing or differentiation.")
 
 
 @dataclass(frozen=True)

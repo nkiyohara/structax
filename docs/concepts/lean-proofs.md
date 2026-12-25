@@ -1,8 +1,8 @@
 # Lean proofs
 
-Of the 1071 default rules, seven propose preconditioners using numerical heuristics.
-The other 1064 cite [Lean 4](https://lean-lang.org) theorems.
-Of these, 1056 cite one of the 843 theorems in the Structax library under `lean/`, and
+Of the 1072 default rules, seven propose preconditioners using numerical heuristics.
+The other 1065 cite [Lean 4](https://lean-lang.org) theorems.
+Of these, 1057 cite one of the 843 theorems in the Structax library under `lean/`, and
 8 cite a lemma of Mathlib directly. The library is built on Mathlib and covers real and
 complex matrices. It contains no `sorry` or `admit` and declares no axioms of its own,
 so its proofs rest only on the standard axioms that Mathlib uses. CI builds the library
@@ -312,7 +312,7 @@ elaborated library during the build. The index records the Lean toolchain,
 the Mathlib revision and a digest of the sources and build configuration.
 
 To inspect a separate checkout, pass its Lean directory to
-`lean.theorems(root)` or `lean.prove(plan, lean_root=root)`. These calls read
+`lean.theorems(lean_root=root)` or `lean.prove(plan, lean_root=root)`. These calls read
 the local theorem declarations. Compile the generated source against that
 checkout to check the proof.
 
@@ -362,7 +362,7 @@ logabsdet_leaf     Structax.Closure.logabsdet_leaf
 
 | Question | Evidence | Scope |
 |---|---|---|
-| Does a reference resolve? | 1064 of 1071 registered rules cite a declaration | A name check only. Source comments never enter this count. |
+| Does a reference resolve? | 1065 of 1072 registered rules cite a declaration | A name check only. Source comments never enter this count. |
 | Does a theorem prove the specific rule under its advertised premises? | Review the statement and premises for that rule | No verified library-wide count is available. |
 | Is a selected step linked to an expression? | `proof.validations` and `proof.unvalidated` | The exporter records instantiated rewrites and remaining gaps. Compile the emitted goals to check them. |
 | How many outputs have complete exported certificates? | `proof.coverage.certified_roots` out of `proof.coverage.roots` | This plan and derivative mode only. Compilation and execution checks are separate. |
@@ -1655,5 +1655,5 @@ The sixth requires a valid factorization even for a failed Gram logdet.
 A build failure or missing sandbox fails the check.
 CI runs the comparator in a separate job that receives Lean source from the
 Python job. CI pins the Python emitter separately from the comparator so that
-an API migration can preserve the emitted source byte for byte. Review the [challenge](https://github.com/nkiyohara/structax/blob/b0b4b6c/scripts/comparator/Challenge.lean)
+an API migration can preserve the emitted source byte for byte. Review the [challenge](https://github.com/nkiyohara/structax/blob/a2e84e6/scripts/comparator/Challenge.lean)
 and the reference definitions before changing the pinned revision.

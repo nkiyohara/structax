@@ -130,7 +130,9 @@ def test_rule_statements_and_lean_declarations():
 
     from structax.interop.lean import _MATHLIB_THEOREMS, theorems
 
-    declarations = theorems(Path(__file__).resolve().parents[2] / "lean") | _MATHLIB_THEOREMS
+    declarations = (
+        theorems(lean_root=Path(__file__).resolve().parents[2] / "lean") | _MATHLIB_THEOREMS
+    )
     for rule in tensor_network_rewrites:
         assert rule.kind in {"rewrite", "equivalence"}
         assert rule.statement and rule.proof in declarations
@@ -244,7 +246,7 @@ def test_scaled_disconnected_kronecker_solve_and_positive_logdet(interleaved):
     space = TensorSpace((Axis(2), Axis(2)))
     a = stx.diag(np.array([2.0, 3.0, 4.0, 5.0]), stx.positive_definite)
     b = stx.diag(np.array([1.5, 2.0, 3.5]), stx.positive_definite)
-    lhs = TensorNetwork.from_array(a, Signature(inputs=space, outputs=space))
+    lhs = TensorNetwork.from_array(a, signature=Signature(inputs=space, outputs=space))
     network = 2 * lhs.tensor_product(TensorNetwork.from_array(b))
     diagonal = 2 * np.kron(a.values, b.values)
     if interleaved:
@@ -365,7 +367,9 @@ def test_separating_compound_cut_preserves_order_weights_and_coefficient(coeffic
 
 def test_narrow_dangling_bond_and_full_rank_cut_do_not_supply_a_product():
     axes = TensorSpace(tuple(map(Axis, (7, 7, 2))))
-    a = TensorNetwork.from_array(np.ones(axes.shape), Signature(outputs=axes))._recut((0, 1), (2,))
+    a = TensorNetwork.from_array(np.ones(axes.shape), signature=Signature(outputs=axes))._recut(
+        (0, 1), (2,)
+    )
     v = TensorNetwork.from_array(np.ones(2))
     dangling = (a @ v)._recut((0,), (1,))
     assert dangling.connected_components().bonds

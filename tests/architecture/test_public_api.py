@@ -46,6 +46,9 @@ def test_public_methods_describe_their_exported_constructors():
         "XTrace": (6,),
         "XDiag": (6,),
         "SLQ": (6,),
+        "GraphProbing": ((0,), (0,)),
+        "Nystrom": (1,),
+        "PivotedCholesky": (1,),
     }
     for name in stx.methods.__all__:
         kind = getattr(stx.methods, name)
@@ -65,8 +68,8 @@ def test_spectral_queries_share_the_same_default_end():
     for query in (stx.eigvals, stx.eigenpairs):
         assert inspect.signature(query).parameters["which"].default == "largest"
     assert set(inspect.signature(stx.methods.Arnoldi).parameters) == {
-        "subspace_dim",
-        "num_restarts",
+        "num_steps",
+        "num_cycles",
         "rtol",
     }
 
@@ -148,7 +151,7 @@ def test_rules_and_signatures_have_readable_repr():
     assert repr(stx.api.default_rules) == expected
     for function in (stx.compute, stx.plan, stx.results):
         params = inspect.signature(function).parameters
-        assert params["rules"].default is params["library"].default is None
+        assert params["rules"].default is None and "library" not in params
 
 
 def test_reject_unreviewed_lean_checker(monkeypatch):
@@ -370,6 +373,7 @@ TOP_LEVEL = [
     "results",
     "values",
     "recover",
+    "stop_gradient",
     "plan",
     "explain",
     "cost",
@@ -460,8 +464,7 @@ CURATED = {
         "suggest_structure",
         "calibrate_hardware",
         "default_rules",
-        "default_library",
-        "default_codecs",
+        "Tuning",
         "Plan",
         "Diagram",
         "ComputeFunction",
@@ -484,7 +487,6 @@ CURATED = {
     ],
     "rules": [
         "Rules",
-        "Library",
         "Provider",
         "Rule",
         "Pullback",
@@ -499,7 +501,6 @@ CURATED = {
         "rewrite",
         "equivalence",
         "fusion",
-        "derivative",
         "tangent",
         "variation",
         "infer",
@@ -550,7 +551,7 @@ CURATED = {
         "bordered_block_banded",
         "periodic_block_tridiagonal",
         "inverse_blocks",
-        "CyclicReduction",
+        "lti_state_space",
         "tiled_kernel",
         "convolution",
         "tensor_train",
@@ -567,7 +568,6 @@ CURATED = {
         "selected_inverse_entries",
         "sparse_inverse_block",
         "update_sparse_cholesky",
-        "GraphProbing",
         "color_graph",
         "probe_sparse",
     ],
@@ -576,14 +576,6 @@ CURATED = {
         "FilteringState",
         "SmoothingState",
         "BridgeState",
-        "lti_state_space",
-        "causal_state_space",
-        "block_causal_state_space",
-        "semiseparable",
-        "semiseparable_triangular",
-        "diagonal_low_rank_transitions",
-        "compact_wy_transitions",
-        "householder_transitions",
         "state_response",
         "bilinear_step",
         "zoh_step",
@@ -592,14 +584,10 @@ CURATED = {
     "preconditioning": [
         "block_jacobi_preconditioner",
         "block_schur_preconditioner",
-        "chan_preconditioner",
-        "strang_preconditioner",
-        "bccb_preconditioner",
+        "circulant_preconditioner",
         "kronecker_nearest_preconditioner",
         "incomplete_cholesky_preconditioner",
         "adaptive_nystrom_preconditioner",
-        "Nystrom",
-        "PivotedCholesky",
     ],
     "randomized": [
         "randomized_svd_operator",
@@ -610,7 +598,7 @@ CURATED = {
         "hss_compress",
         "sparse_sketch",
     ],
-    "factor_updates": ["update_cholesky", "downdate_cholesky", "update_qr", "update_factor"],
+    "factor_updates": ["update_cholesky", "update_qr", "update_factor"],
     "serialization": [
         "Codec",
         "Codecs",
@@ -637,14 +625,13 @@ CURATED = {
         "gauss_newton",
         "empirical_fisher",
         "softmax_jacobian",
-        "softmax_fisher",
         "layer_norm_jacobian",
         "rms_norm_jacobian",
         "dirichlet_fisher",
         "bfgs",
         "bfgs_inverse",
     ],
-    "implicit": ["find_root", "minimize", "fixed_point", "BFGS", "LBFGS"],
+    "implicit": ["find_root", "minimize", "fixed_point"],
     "scaling": ["matrix_scaling", "ScalingSolution"],
     "interop": ["equinox", "flax", "jax", "lean", "lineax", "scipy", "torch"],
     "tensor_ops": [
@@ -714,9 +701,11 @@ CURATED = {
         "sqrt_factor",
         "generalized_schur",
         "generalized_eigenpairs",
+        "generalized_eigvals",
         "principal_angles",
         "krylov_projection",
-        "phi_action",
+        "phi_sum",
+        "phi_actions",
         "chebyshev_action",
         "chebyshev_actions",
         "rational_action",
@@ -724,6 +713,12 @@ CURATED = {
         "PartialFraction",
     ],
     "methods": [
+        "CyclicReduction",
+        "GraphProbing",
+        "Nystrom",
+        "PivotedCholesky",
+        "BFGS",
+        "LBFGS",
         "Method",
         "Auto",
         "CG",
@@ -819,6 +814,12 @@ CURATED = {
 }
 
 RETIRED = [
+    "softmax_fisher",
+    "promises",
+    "structural_key",
+    "num_restarts",
+    "derivative_rtol",
+    "homogeneous",
     "Axis",
     "TensorSpace",
     "Signature",
@@ -1073,7 +1074,7 @@ RETIRED = [
 
 
 def test_top_level_all_is_the_curated_list():
-    assert len(TOP_LEVEL) == len(set(stx.__all__)) == 85
+    assert len(TOP_LEVEL) == len(set(stx.__all__)) == 86
     assert stx.__all__ == TOP_LEVEL
     assert {
         (a, b)
@@ -1126,21 +1127,7 @@ def test_public_namespaces_do_not_share_names():
         if not name.startswith("interop."):
             public = namespace(name).__all__
             shared = names.intersection(public)
-            if name == "state_space":
-                assert shared == {
-                    "semiseparable",
-                    "semiseparable_triangular",
-                    "causal_state_space",
-                    "block_causal_state_space",
-                    "diagonal_low_rank_transitions",
-                    "compact_wy_transitions",
-                    "householder_transitions",
-                }
-                assert all(
-                    getattr(stx.structures, n) is getattr(stx.state_space, n) for n in shared
-                )
-            else:
-                assert not shared
+            assert not shared
             names.update(public)
 
 
@@ -1216,9 +1203,11 @@ OPTIONAL_MODULES = {
     "structax.backends.torch_capture": "torch",
     "structax.backends.torch": "torch",
     "structax.backends.torch_banded": "torch",
+    "structax.backends.torch_closures": "torch",
     "structax.backends.torch_implicit": "torch",
     "structax.backends.torch_lapack": "torch",
     "structax.backends.torch_loops": "torch",
+    "structax.backends.torch_scaling": "torch",
     "structax.backends.torch_sparse": "torch",
     "structax.interop.equinox": "equinox",
     "structax.interop.flax": "flax",
@@ -1468,15 +1457,15 @@ _COLD_CALLS = {
     "rules": "ns.Provider('test.cold', 1)",
     "structures": "ns.prefix_sum(2).sum(axis=0)",
     "sparsity": "ns.static_sparse(x, (0, 1), (0, 1), (2, 2))",
-    "state_space": "ns.semiseparable_triangular(x, x[:, None], x[:, None])",
-    "preconditioning": "ns.Nystrom(1)",
+    "state_space": "ns.zoh_step(stx.diag(-x),x,0.1)",
+    "preconditioning": "ns.circulant_preconditioner(stx.toeplitz(x))",
     "randomized": "ns.sparse_sketch((3, 4), key=1)",
     "factor_updates": "ns.update_cholesky(stx.triangular(a, lower=True), x)",
     "serialization": "ns.Codecs()",
     "distributions": "ns.Gaussian.from_covariance(stx.diag(x))",
     "riccati": "ns.solve_lyapunov_factor(stx.dense(-a), a)",
     "curvature": "ns.empirical_fisher(a)",
-    "implicit": "ns.BFGS()",
+    "implicit": "ns.find_root(lambda y: y, x)",
     "scaling": "ns.matrix_scaling(x, x, log_kernel=np.zeros_like(a))",
     "interop": "ns.jax.pytree_coordinates(x)",
     "tensor_ops": "ns.cumsum(x)",
@@ -1515,3 +1504,287 @@ import structax as stx
 np.testing.assert_allclose(stx.compute(query), [1., 4., 11.], rtol=1e-6)
 """
     subprocess.run([sys.executable, "-c", source], check=True, timeout=120)
+
+
+def public_signatures(module):
+    """Walk the curated surface, including constructors and inherited methods."""
+    for name in module.__all__:
+        # Each namespace has its own parametrized case. Resolving a submodule
+        # here would eagerly import optional adapters in the parent case.
+        if f"{module.__name__}.{name}".removeprefix("structax.") in CURATED:
+            continue
+        obj = getattr(module, name)
+        targets = [(name, obj)]
+        if inspect.isclass(obj):
+            targets.extend(
+                (f"{name}.{key}", value)
+                for key, value in inspect.getmembers(obj)
+                if (not key.startswith("_") or key == "__call__")
+                and callable(value)
+                and not inspect.isclass(value)
+                and any(
+                    key in vars(base) and base.__module__.startswith("structax.")
+                    for base in obj.__mro__
+                )
+            )
+        for path, target in targets:
+            if not callable(target):
+                continue
+            try:
+                sig = inspect.signature(target)
+            except (ValueError, TypeError):
+                if inspect.isfunction(target):
+                    raise
+                continue
+            inherited = "self" in sig.parameters and "errors" in getattr(obj, "__annotations__", {})
+            yield path, sig, inherited, target
+
+
+_KEYWORD_PARAMETERS = {
+    "Gaussian.from_precision": {"linear", "mean"},
+    "Gaussian.from_covariance": {"mean"},
+    "Gaussian.from_low_rank": {"mean"},
+    "StudentT.from_scale": {"loc"},
+    "StudentT.from_inverse_scale": {"loc"},
+    "cp_unfold": {"row_modes"},
+    "tucker_unfold": {"row_modes"},
+    "phi_actions": {"order", "times"},
+    "prove": {"lean_root"},
+    "plan": {"lean_root"},
+    "check": {"lean_root"},
+    "theorems": {"lean_root"},
+}
+
+
+@pytest.mark.parametrize("path", _KEYWORD_PARAMETERS)
+def test_signature_rejects_positional_options(path):
+    for name in _KEYWORD_PARAMETERS[path]:
+        param = inspect.Parameter(name, inspect.Parameter.POSITIONAL_OR_KEYWORD)
+        assert f"keyword only {name}" in signature_violations(inspect.Signature([param]), path=path)
+
+
+def test_signature_rejects_positional_method_tuning():
+    param = inspect.Parameter("rtol", inspect.Parameter.POSITIONAL_OR_KEYWORD, default=None)
+    issues = signature_violations(inspect.Signature([param]), target=stx.methods.CG)
+    assert "keyword only rtol" in issues
+
+
+_REMOVED_PARAMETERS = {
+    "generalized_schur": {"metric"},
+    "OnlineGaussian.condition": {"H"},
+    "OnlineGaussian.predict": {"H"},
+    "block_bidiagonal": {"upper"},
+    "cp_unfold": {"mode"},
+    "tucker_unfold": {"mode"},
+    "krylov_projection": {"steps"},
+    "phi_sum": {"steps", "k", "times"},
+    "phi_actions": {"steps", "k"},
+    "update_cholesky": {"sign", "U"},
+    "update_qr": {"U", "V"},
+    "update_factor": {"factored", "update_op"},
+    "Lanczos": {"max_iterations"},
+    "Arnoldi": {"subspace_dim"},
+    "RationalKrylov": {"steps"},
+    "BFGS": {"inner_method", "scale"},
+    "LBFGS": {"inner_method", "scale"},
+    "finite_horizon_lqr": {"x0"},
+    "fixed_point": {"damping"},
+    "ekfac": {"scale"},
+    "bfgs_inverse": {"scale"},
+    "CirculantEmbedding": {"order"},
+    "theorems": {"root"},
+    "from_scipy_sparse": {"asarray"},
+    "from_scipy_linear_operator": {"asarray"},
+    "hodlr_compress": {"op"},
+    "hss_compress": {"op"},
+}
+_REMOVED_MEMBERS = {
+    "Operator": {"promises"},
+    "TensorNetwork": {"structural_key", "adjoint"},
+    "Gaussian": {"status"},
+    "factor_updates": {"downdate_cholesky"},
+    "curvature": {"softmax_fisher"},
+    "preconditioning": {
+        "strang_preconditioner",
+        "chan_preconditioner",
+        "bccb_preconditioner",
+        "Nystrom",
+        "PivotedCholesky",
+    },
+    "linalg": {"phi_action"},
+    "implicit": {"BFGS", "LBFGS"},
+    "sparsity": {"GraphProbing"},
+    "structures": {"CyclicReduction"},
+    "state_space": {
+        "semiseparable",
+        "semiseparable_triangular",
+        "causal_state_space",
+        "block_causal_state_space",
+        "diagonal_low_rank_transitions",
+        "compact_wy_transitions",
+        "householder_transitions",
+        "lti_state_space",
+    },
+}
+
+
+def retired_members(owner, obj):
+    return {key for key in _REMOVED_MEMBERS.get(owner, ()) if hasattr(obj, key)}
+
+
+@pytest.mark.parametrize("owner", _REMOVED_MEMBERS)
+def test_no_retired_members(owner):
+    obj = {
+        "Operator": stx.Operator,
+        "TensorNetwork": stx.tensor_ops.TensorNetwork,
+        "Gaussian": stx.distributions.Gaussian,
+    }.get(owner)
+    assert not retired_members(owner, namespace(owner) if obj is None else obj)
+    control = type("Control", (), dict.fromkeys(_REMOVED_MEMBERS[owner]))
+    assert retired_members(owner, control) == _REMOVED_MEMBERS[owner]
+
+
+@pytest.mark.parametrize("path", _REMOVED_PARAMETERS)
+def test_removed_parameters_fail(path):
+    for name in _REMOVED_PARAMETERS[path]:
+        param = inspect.Parameter(name, inspect.Parameter.KEYWORD_ONLY)
+        assert f"retired {name}" in signature_violations(inspect.Signature([param]), path=path)
+
+
+@pytest.mark.parametrize("module", ["interop.equinox", "interop.torch"])
+def test_linear_requires_extra_arguments(module):
+    path = f"{module}.linear"
+    assert "missing *args" in signature_violations(inspect.Signature(), path=path)
+
+
+def signature_violations(sig, inherited=False, target=None, path=""):
+    from typing import Literal
+
+    from structax.api.entry import _OMITTED
+
+    options = {
+        "rules": (stx.rules.Rules | None, None),
+        "limits": (stx.Limits | None, None),
+        "verify_residuals": (bool, True),
+        "errors": (Literal["nan", "raise", "warn"], "nan"),
+    }
+    if inherited:
+        options["errors"] = (Literal["nan", "raise", "warn"] | None, None)
+    if target is stx.api.ComputeFunction.with_options:
+        options = {k: (a, _OMITTED) for k, (a, _) in options.items()}
+    params = list(sig.parameters.values())
+    if path in {"interop.equinox.linear", "interop.torch.linear"} and not any(
+        p.kind == p.VAR_POSITIONAL and p.name == "args" for p in params
+    ):
+        yield "missing *args"
+    for i, param in enumerate(params):
+        if param.kind not in (param.KEYWORD_ONLY, param.VAR_KEYWORD):
+            if param.name in _KEYWORD_PARAMETERS.get(path, ()):
+                yield f"keyword only {param.name}"
+            if (
+                inspect.isclass(target)
+                and issubclass(target, stx.methods.Method)
+                and param.default is not param.empty
+            ):
+                yield f"keyword only {param.name}"
+        if param.name in _REMOVED_PARAMETERS.get(path, ()) or param.name in {
+            "derivative_rtol",
+            "homogeneous",
+            "num_restarts",
+        }:
+            yield f"retired {param.name}"
+        if param.name == "properties" and param.kind == param.VAR_POSITIONAL:
+            if any(p.default is not p.empty for p in params[:i]):
+                yield "default before *properties"
+        # Record fields are data, distinct from execution options.
+        if (
+            inspect.isclass(target)
+            and param.name in getattr(target, "__dataclass_fields__", {})
+            and (
+                param.kind != param.KEYWORD_ONLY
+                or target is stx.Limits
+                and param.name == "working_dtype"
+            )
+        ):
+            continue
+        if param.name in {"checks", "library", "codecs", "working_dtype", "theorem"}:
+            yield f"retired {param.name}"
+        if param.name in options and (
+            param.kind == param.KEYWORD_ONLY or param.default is not param.empty
+        ):
+            annotation, default = options[param.name]
+            if param.default is not default and not (
+                isinstance(default, str) and param.default == default
+            ):
+                yield f"default {param.name}"
+            actual = param.annotation
+            if isinstance(actual, str):
+                actual = inspect.get_annotations(target, eval_str=True)[param.name]
+            if actual != annotation:
+                yield f"annotation {param.name}"
+
+
+@pytest.mark.parametrize("name", ["", *CURATED])
+def test_public_signature_hygiene(name):
+    module = namespace(name) if name else stx
+    issues = [
+        (path, issue)
+        for path, sig, inherited, target in public_signatures(module)
+        for issue in signature_violations(
+            sig, inherited, target, f"{name}.{path}" if path == "linear" else path
+        )
+    ]
+    assert issues == []
+
+
+@pytest.mark.parametrize(
+    "key",
+    [
+        "checks",
+        "library",
+        "codecs",
+        "working_dtype",
+        "theorem",
+        "derivative_rtol",
+        "homogeneous",
+        "num_restarts",
+    ],
+)
+def test_signature_rejects_removed_option(key):
+    param = inspect.Parameter(key, inspect.Parameter.KEYWORD_ONLY)
+    assert list(signature_violations(inspect.Signature([param]))) == [f"retired {key}"]
+
+
+@pytest.mark.parametrize("key", ["rules", "limits", "verify_residuals", "errors"])
+def test_signature_rejects_inconsistent_policy(key):
+    param = inspect.Parameter(key, inspect.Parameter.KEYWORD_ONLY, default=1, annotation=int)
+    assert list(signature_violations(inspect.Signature([param]))) == [
+        f"default {key}",
+        f"annotation {key}",
+    ]
+
+
+def test_signature_rejects_positional_default():
+    sig = inspect.signature(lambda x=None, *properties: None)
+    assert list(signature_violations(sig)) == ["default before *properties"]
+
+
+def test_retired_extension_spellings():
+    for name in ("Library", "select", "derivative"):
+        assert not hasattr(stx.rules, name)
+    for name in ("default_library", "default_codecs"):
+        assert not hasattr(stx.api, name)
+    pullbacks = stx.api.default_rules.of_kind("pullback")
+    assert pullbacks
+    for rule in pullbacks:
+        assert rule.kind == "pullback"
+        assert rule in stx.api.default_rules.of_kind(rule.kind)
+        assert hasattr(rule, "proof")
+        assert not hasattr(rule, "theorem")
+        assert not hasattr(rule, "category")
+
+
+@pytest.mark.parametrize("builder", ["block_circulant", "bccb"])
+def test_kernel_data_rejects_property(builder):
+    with pytest.raises(TypeError, match="Property"):
+        getattr(stx.structures, builder)(stx.hermitian)

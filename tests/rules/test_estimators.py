@@ -186,6 +186,6 @@ def test_torch_sample_and_estimate_from_an_integer_key():
 def test_graph_probing_uses_public_operator_product():
     matrix = np.array([[4.0, -1.0, 0.0], [-1.0, 3.0, -1.0], [0.0, -1.0, 2.0]])
     rows, columns = np.nonzero(matrix)
-    method = stx.sparsity.GraphProbing(rows, columns)
+    method = stx.methods.GraphProbing(rows, columns)
     answer = stx.results(stx.diagonal(stx.dense(jnp.asarray(matrix)), method=method))
     np.testing.assert_array_equal(answer.unwrap(), np.diag(matrix))

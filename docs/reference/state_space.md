@@ -1,7 +1,7 @@
 # State-space models
 
 `stx.state_space` filters, smooths, samples and bridges linear-Gaussian state-space
-models with work linear in the number of time steps, and exposes the causal and
+models with work linear in the number of time steps. `stx.structures` exposes the causal and
 semiseparable operators those computations are built from. `filter(parallel=True)`
 replaces the sequential scan with an associative scan of logarithmic depth.
 
@@ -27,15 +27,15 @@ semidefinite, including at masked steps. The default is independent noise.
 | [`LinearGaussianStateSpace`](#structax.state_space.LinearGaussianStateSpace)`(F, Q, H, R, m0, P0, cross_covariance=None)` | A model; invariant matrices broadcast over time |
 | [`from_continuous`](#structax.state_space.LinearGaussianStateSpace.from_continuous)`(A, Q, times, H, R)` | A model discretized exactly at the sample times by `van_loan_step` |
 | [`filter`](#structax.state_space.LinearGaussianStateSpace.filter)`(y, mask=, parallel=False, return_predictions=False)` | `FilteringState`: $p(x_t \mid y_{0:t})$, optional predictions given $y_{0:t-1}$ and $\log p(y)$ |
-| [`smooth`](#structax.state_space.LinearGaussianStateSpace.smooth)`(y, mask=)` | `SmoothingState`: $p(x_t \mid y_{0:T-1})$ and lag-one covariances |
-| [`log_likelihood`](#structax.state_space.LinearGaussianStateSpace.log_likelihood)`(y, mask=)` | $\log p(y_{0:T-1})$ |
+| [`smooth`](#structax.state_space.LinearGaussianStateSpace.smooth)`(y, mask=, parallel=False)` | `SmoothingState`: $p(x_t \mid y_{0:T-1})$ and lag-one covariances |
+| [`log_likelihood`](#structax.state_space.LinearGaussianStateSpace.log_likelihood)`(y, mask=, parallel=False)` | $\log p(y_{0:T-1})$ |
 | [`sample`](#structax.state_space.LinearGaussianStateSpace.sample)`(key, num_samples=)` | Draws of `(states, observations)` |
 | [`bridge`](#structax.state_space.LinearGaussianStateSpace.bridge)`(start, end, length=)` | `BridgeState`: the trajectory conditioned on both endpoints |
 | [`FilteringState`](#structax.state_space.FilteringState), [`SmoothingState`](#structax.state_space.SmoothingState), [`BridgeState`](#structax.state_space.BridgeState) | Frozen records of means, covariances and the log density |
-| [`causal_state_space`](#structax.state_space.causal_state_space), [`block_causal_state_space`](#structax.state_space.block_causal_state_space) | $h_{t+1} = A_t h_t + B_t u_t$, $y_t = C_t h_{t+1} + D_t u_t$, scalar or vector state |
-| [`lti_state_space`](#structax.state_space.lti_state_space) | A time-invariant causal map of length $L$ |
-| [`diagonal_low_rank_transitions`](#structax.state_space.diagonal_low_rank_transitions), [`compact_wy_transitions`](#structax.state_space.compact_wy_transitions), [`householder_transitions`](#structax.state_space.householder_transitions) | Structured transitions $A_t$ for `block_causal_state_space` |
-| [`semiseparable`](#structax.state_space.semiseparable), [`semiseparable_triangular`](#structax.state_space.semiseparable_triangular) | Rank-$r$ generators for each strict triangle |
+| [`causal_state_space`](#structax.structures.causal_state_space), [`block_causal_state_space`](#structax.structures.block_causal_state_space) | $h_{t+1} = A_t h_t + B_t u_t$, $y_t = C_t h_{t+1} + D_t u_t$, scalar or vector state |
+| [`lti_state_space`](#structax.structures.lti_state_space) | A time-invariant causal map of length $L$ |
+| [`diagonal_low_rank_transitions`](#structax.structures.diagonal_low_rank_transitions), [`compact_wy_transitions`](#structax.structures.compact_wy_transitions), [`householder_transitions`](#structax.structures.householder_transitions) | Structured transitions $A_t$ for `block_causal_state_space` |
+| [`semiseparable`](#structax.structures.semiseparable), [`semiseparable_triangular`](#structax.structures.semiseparable_triangular) | Rank-$r$ generators for each strict triangle |
 | [`state_response`](#structax.state_space.state_response) | A query for the outputs and the terminal state, from one scan |
 | [`bilinear_step`](#structax.state_space.bilinear_step), [`zoh_step`](#structax.state_space.zoh_step) | Discretizations of $\dot h = A h + B u$ |
 | [`van_loan_step`](#structax.state_space.van_loan_step) | Exact transition and diffusion covariance of a linear SDE |
@@ -84,42 +84,42 @@ $h_{t+1} = A_t h_t + B_t u_t$ and $y_t = C_t h_{t+1} + D_t u_t$, from $h_0 = 0$.
 `state_response` returns `(outputs, terminal_state)` from one scan, so a long sequence
 can be streamed in chunks. `stx.structures` exports the same builders.
 
-::: structax.state_space.causal_state_space
+::: structax.structures.causal_state_space
     options:
       heading_level: 3
       show_root_full_path: false
 
-::: structax.state_space.block_causal_state_space
+::: structax.structures.block_causal_state_space
     options:
       heading_level: 3
       show_root_full_path: false
 
-::: structax.state_space.lti_state_space
+::: structax.structures.lti_state_space
     options:
       heading_level: 3
       show_root_full_path: false
 
-::: structax.state_space.diagonal_low_rank_transitions
+::: structax.structures.diagonal_low_rank_transitions
     options:
       heading_level: 3
       show_root_full_path: false
 
-::: structax.state_space.compact_wy_transitions
+::: structax.structures.compact_wy_transitions
     options:
       heading_level: 3
       show_root_full_path: false
 
-::: structax.state_space.householder_transitions
+::: structax.structures.householder_transitions
     options:
       heading_level: 3
       show_root_full_path: false
 
-::: structax.state_space.semiseparable
+::: structax.structures.semiseparable
     options:
       heading_level: 3
       show_root_full_path: false
 
-::: structax.state_space.semiseparable_triangular
+::: structax.structures.semiseparable_triangular
     options:
       heading_level: 3
       show_root_full_path: false

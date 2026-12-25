@@ -202,7 +202,7 @@ def test_structured_rhs_solve_excludes_inactive_columns_from_factor_gradients(re
         else:
             rhs = stx.einsum("ir,rc->i|c", left, right)
             if representation == "wrapped":
-                rhs = stx.tensor_ops.TensorNetwork.from_array(rhs, rhs.signature)
+                rhs = stx.tensor_ops.TensorNetwork.from_array(rhs, signature=rhs.signature)
         return stx.compute(stx.solve(stx.diag(diagonal), rhs))[:, 0].sum()
 
     def expected(diagonal, left, right):

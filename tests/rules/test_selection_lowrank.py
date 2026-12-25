@@ -60,7 +60,7 @@ def test_contiguous_structured_closures(float64_backend, kind):
         u = np.arange(1.0, n + 1)[:, None] / n
         v = np.ones((n, 1))
         transitions = np.full((n - 1, 1), 0.7)
-        operator = stx.state_space.semiseparable(xp(d), xp(u), xp(v), xp(transitions))
+        operator = stx.structures.semiseparable(xp(d), xp(u), xp(v), transitions=xp(transitions))
         reference = np.diag(d)
         for i in range(n):
             for j in range(i):
@@ -86,8 +86,8 @@ def test_semiseparable_range_apply_uses_contiguous_slice(float64_backend):
     diagonal = np.arange(1.0, n + 1)
     u = diagonal[:, None] / n
     transitions = np.linspace(0.25, 0.75, n - 1)[:, None]
-    operator = stx.state_space.semiseparable(
-        xp(diagonal), xp(u), xp(np.ones_like(u)), xp(transitions)
+    operator = stx.structures.semiseparable(
+        xp(diagonal), xp(u), xp(np.ones_like(u)), transitions=xp(transitions)
     )
     selection = stx.selection(range(3, 6), n)
     x = np.array([1.0, -2.0, 3.0])
@@ -492,7 +492,7 @@ def test_lane_rules_have_declared_proofs():
     from structax.generic import norms
     from structax.interop.lean import theorems
 
-    declared = theorems(Path(__file__).resolve().parents[2] / "lean")
+    declared = theorems(lean_root=Path(__file__).resolve().parents[2] / "lean")
     assert all(rule.proof in declared for rule in selection.rules + lowrank.rules + norms.rules)
 
 

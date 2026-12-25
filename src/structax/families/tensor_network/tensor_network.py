@@ -51,7 +51,7 @@ from ...queries import (
     working_precision,
 )
 from ...rules import forms
-from ...rules.core import Pullback, Rule, derivative, factorization, reduction, tangent
+from ...rules.core import Pullback, Rule, factorization, pullback, reduction, tangent
 from ...rules.forwarding import as_original
 from ..tensor_train import trace_tensor_train_hadamard
 from .axis_permutation import rules as permutation_rules
@@ -194,7 +194,7 @@ def diagonal_rowwise_gram(a: TensorNetwork | Product, offset: int) -> Array:
     return guard(values, *statuses) if statuses else values
 
 
-@derivative(
+@pullback(
     DiagonalEntries,
     producers=(diagonal_rowwise_gram,),
     specializes=network_diagonal_pullback,
@@ -219,7 +219,7 @@ def rowwise_gram_diagonal_tangent(query, value, d):
     return d(lambda q: diagonal_rowwise_gram.body(q.operator, q.offset))
 
 
-@derivative(
+@pullback(
     Trace,
     producers=(trace_tensor_train_hadamard,),
     specializes=network_trace_pullback,
@@ -564,7 +564,7 @@ def trace_star_gram(a: TensorNetwork) -> Array:
     return guard(as_original(value, entry_dtype(a)), *statuses)
 
 
-@derivative(
+@pullback(
     Norm,
     producers=(norm_star_wires,),
     specializes=network_frobenius_pullback,

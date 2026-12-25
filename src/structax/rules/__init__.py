@@ -13,7 +13,7 @@ catalog lists every built-in one. Each decorator declares one kind of rule:
     reduction       a query answered from smaller queries
     fusion          several queries answered by one computation
     fact            a property that follows from structure
-    derivative      the cotangent of a query (reverse mode)
+    pullback        the cotangent of a query (reverse mode)
     tangent         the tangent of a query (forward mode)
 
 A rule body computes with `structax.kernels` and reports through `ask`, `require`,
@@ -26,29 +26,27 @@ from . import forms as forms
 from .core import (
     Pullback,
     Rule,
-    derivative,
     equivalence,
     fact,
     factorization,
     fusion,
     infer,
     properties_of,
+    pullback,
     reduction,
     rewrite,
     tangent,
     variation,
 )
 from .core import Rules as Rules
-from .core import derivative as pullback
 from .core import preconditioner as preconditioner
 from .core import recognition as recognition
 from .forms import FactoredForm as FactoredForm
 from .forms import Factorization as Factorization
-from .library import Library, Provider
+from .library import Provider
 
 __all__ = [
     "Rules",
-    "Library",
     "Provider",
     "Rule",
     "Pullback",
@@ -63,7 +61,6 @@ __all__ = [
     "rewrite",
     "equivalence",
     "fusion",
-    "derivative",
     "tangent",
     "variation",
     "infer",

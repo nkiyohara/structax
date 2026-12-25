@@ -61,6 +61,6 @@ def registry():
 
 
 def library():
-    return stx.rules.Library.compose(
-        stx.api.default_library, stx.rules.Provider("foreign.update", 1, RULES, KERNELS, CODECS)
+    return stx.rules.Rules.compose(
+        stx.api.default_rules, stx.rules.Provider("foreign.update", 1, RULES, KERNELS, CODECS)
     )

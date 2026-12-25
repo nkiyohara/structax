@@ -28,7 +28,7 @@ METHODS = {
     "independent": None,
     "gmres": stx.methods.GMRES(preconditioner=None),
     "rational": RationalKrylov(),
-    "one-shift": RationalKrylov(poles=(-1.0,), steps=N),
+    "one-shift": RationalKrylov(poles=(-1.0,), num_steps=N),
 }
 
 
@@ -320,7 +320,7 @@ def test_plans_price_the_work_of_each_strategy():
     each, factors, value = flops(None)
     assert factors == count and each > count * 2 * n**3 / 3
     # One factorization serves every step, so the basis and projected solves are the rest.
-    joint, factors, projected = flops(RationalKrylov(poles=(-2.0,), steps=24, rtol=1e-9))
+    joint, factors, projected = flops(RationalKrylov(poles=(-2.0,), num_steps=24, rtol=1e-9))
     assert factors == 1
     assert 2 * n**3 / 3 < joint < each / 4
     np.testing.assert_allclose(projected, value, rtol=1e-7)
@@ -380,7 +380,7 @@ def test_method_types_are_validated():
     with pytest.raises(ValueError, match="square|rows"):
         rational_action(a, np.ones(3), PAIRED)
     with pytest.raises(ValueError, match="steps"):
-        RationalKrylov(steps=0)
+        RationalKrylov(num_steps=0)
 
 
 # Separate error evidence.
@@ -578,7 +578,7 @@ FAILURES = {
         stx.methods.GMRES(max_iterations=1, restart=1, preconditioner=None),
         {NOT_CONVERGED},
     ),
-    "steps": (rotated([5.0, 7.0, 9.0]), POLE, RationalKrylov(steps=1), {NOT_CONVERGED}),
+    "steps": (rotated([5.0, 7.0, 9.0]), POLE, RationalKrylov(num_steps=1), {NOT_CONVERGED}),
     "nan-matrix": (np.diag([1.0, np.nan, 3.0]), PAIRED, None, {UNRESOLVED}),
     "inf-matrix": (np.diag([1.0, np.inf, 3.0]), PAIRED, None, {UNRESOLVED}),
 }
@@ -920,7 +920,7 @@ def test_residual_norms_have_no_derivative():
 
 def test_plans_round_trip_through_json(tmp_path):
     a, b = stx.dense(rotated([3.0, 4.0, 5.0])), np.ones(3)
-    for method in (None, RationalKrylov(poles=(-1.0, 1j), steps=3)):
+    for method in (None, RationalKrylov(poles=(-1.0, 1j), num_steps=3)):
         query = rational_action(a, b, PAIRED, method=method)
         plan = stx.plan(query)
         stx.serialization.save_plan(plan, tmp_path / "plan.json")

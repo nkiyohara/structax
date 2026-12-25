@@ -13,7 +13,7 @@ from ..ir import Builder, Instruction, Output, Program, Region, Value, guard, re
 from ..ir.program import column_loops
 from ..ir.runtime import validate_execution
 from ..ir.trace import current
-from ..operators import Operator, coefficient, operators_in
+from ..operators import Operator, coefficient, index_statuses, operators_in
 from ..queries import (
     Apply,
     LeastSquares,
@@ -393,6 +393,18 @@ class Fragments:
                     for code in op.stored_statuses
                 )
             )
+            # A simplification can remove an operator without reading its indices.
+            # Its check still decides the answer, unless the answer has no entries.
+            # An action that read the indices already carries the same check.
+            values = components(result.value)
+            if not all(0 in v.shape for v in values):
+                carried = set.intersection(*(set(v.guards) for v in values))
+                statuses += tuple(
+                    code
+                    for term in scalar_terms(query)
+                    for code in index_statuses((term.operator, getattr(term, "vector", None)))
+                    if code not in carried
+                )
             if statuses:
                 parts = tuple(guard(v, *statuses) for v in components(result.value))
                 value = parts if isinstance(result.value, tuple) else parts[0]
@@ -612,8 +624,23 @@ class Fragments:
             maximum = kernels.max(magnitudes) if int(magnitudes.shape[0]) else 0
             error = checks.projected_error(projected, solution, b, maximum)
         elif least_squares:
-            normal_residual = action(a.H, b - ax, adjoint=True)
-            error = checks.least_squares_error(ax, normal_residual, solution, b, coefficient_norm())
+            witness = None
+            if query.method is not None:
+                goal, args = self.graph.roots[index]
+                direction = self.norm_directions.get((self.choice[goal], args))
+                witness = (direction, action(a, direction)) if direction is not None else None
+            # The physical Aᴴ r can underflow and pass as stationary. Apply Aᴴ to scaled parts.
+            norm = coefficient_norm()
+            bounds = [(checks.quotient(ax, solution),)]
+            if query.method is None and norm is not None:
+                bounds.append((norm,))
+            if witness is not None:
+                bounds.append((checks.quotient(witness[1], witness[0]),))
+            residual = checks.residual(ax, b, bounds)
+            images = tuple(action(a.H, vector, adjoint=True) for _, vector in residual.parts)
+            normal = checks.combine(residual, images)
+            power, normal_residual = normal[0]
+            error = checks.least_squares_error(ax, normal_residual, solution, b, norm, power=power)
         else:
             error, residual_norm, rhs_norm = checks.backward_error_metrics(
                 ax, solution, b, coefficient_norm()
@@ -635,11 +662,15 @@ class Fragments:
             method = query.method
             rtol = methods.iteration_tolerance(method, output_dtype)
             if least_squares:
-                goal, args = self.graph.roots[index]
-                direction = self.norm_directions.get((self.choice[goal], args))
-                witness = (direction, action(a, direction)) if direction is not None else None
                 holds = checks.least_squares_converged(
-                    ax, normal_residual, result.value, b, rtol, method.atol, witness=witness
+                    ax,
+                    normal,
+                    result.value,
+                    b,
+                    rtol,
+                    method.atol,
+                    residual=residual,
+                    witness=witness,
                 )
             else:
                 holds = checks.within_tolerance(ax, b, rtol, method.atol)

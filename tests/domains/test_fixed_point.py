@@ -158,7 +158,7 @@ def test_fixed_point_batch(arrays):
         p,
         ndims=1,
         in_axes=0,
-        damping=0.8,
+        relaxation=0.8,
         atol=1e-11,
     )
     assert result.ok and result.status.shape == (3,)
@@ -174,8 +174,7 @@ def test_fixed_point_matrix_free_derivatives(arrays):
             lambda x, p: 0.4 * x + p,
             array([0.0, 0.0]),
             p,
-            derivative_method=stx.methods.GMRES(preconditioner=None),
-            derivative_rtol=1e-12,
+            derivative_method=stx.methods.GMRES(preconditioner=None, rtol=1e-12),
             limits=stx.Limits(max_dense_entries=0),
         )
 
@@ -191,8 +190,8 @@ def test_fixed_point_matrix_free_derivatives(arrays):
     "options",
     [
         {"history_size": -1},
-        {"damping": 0},
-        {"damping": 2},
+        {"relaxation": 0},
+        {"relaxation": 2},
         {"regularization": 0},
         {"regularization": np.inf},
     ],

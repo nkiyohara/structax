@@ -13,7 +13,7 @@ from ...operators import Kronecker
 from ...planner.internal_queries import RightHandSideEntries
 from ...queries import Apply, action_dtype, action_shape, apply
 from ...rules import forms as factored_forms
-from ...rules.core import Pullback, derivative, reduction
+from ...rules.core import Pullback, pullback, reduction
 from ...rules.forwarding import as_original
 from .tensor_network_ad import network_apply_pullback
 from .tensor_network_rewrites import _factor_at_cut
@@ -105,7 +105,7 @@ def apply_tucker_rhs(query: Apply, forms):
     return as_original(result.reshape(rows + columns), action_dtype(a, rhs))
 
 
-@derivative(
+@pullback(
     Apply,
     where=lambda query: query.operator.shape[0] != query.operator.shape[1],
     producers=(apply_tucker_rhs,),

@@ -63,6 +63,10 @@ class Reverse:
     `backward(arrays, output, cotangent)` is the backend's `vjp` for the plan."""
 
     def __init__(self, assembled, backend, *, wrt=None, second=False):
+        if second and wrt is not None:
+            # `along` holds one direction per selected input. An input left out would
+            # move along its own value instead of standing still.
+            raise ValueError("second derivatives cover every input; wrt must be None")
         self.second = second
         self.boundary = assembled if assembled.working is not None else None
         assembled = assembled.working or assembled
@@ -217,7 +221,7 @@ class Reverse:
                     if path and self.restricted and not any(v in moving for v in actuals):
                         return kernels.constant(value=0, dtype="real")
                     query = primal_query(goal, actuals)
-                    rule = self.saved.differential("derivative", query, index, path)
+                    rule = self.saved.differential("pullback", query, index, path)
                     applied.append(rule)
                     variable = varied_query(goal, tuple(moving.get(v, v) for v in actuals))
                     variable = linearize_nested(variable, primal_slots, self.graph.rules)

@@ -9,12 +9,14 @@ from scipy import fft, linalg, special
 
 from ..errors import Unsupported
 from . import numpy_banded
-from .array_api import ArrayAPIBackend
+from .accuracy import Accuracy
+from .array_api import ArrayAPIBackend, NativeOperations
 from .base import (
     Backend,
     any_subnormal,
     complex_parts,
     component_abs,
+    fft_normalization,
     inexact_routine,
     is_zero,
     sum_squares,
@@ -213,9 +215,11 @@ def _sylvester_triangular(left, right, rhs, *, left_triangular=False, factor_rou
     )
 
 
-def _fft(a, *, axis=0, inverse=False):
+def _fft(a, *, axis=0, inverse=False, exact=False):
+    a, norm, scale = fft_normalization(a, axis, inverse, exact)
     transform = fft.ifft if inverse else fft.fft
-    return transform(a, axis=axis, norm="ortho")
+    result = transform(a, axis=axis, norm=norm)
+    return result if scale is None else result * scale
 
 
 def _dst(a, *, axis=0):
@@ -287,6 +291,11 @@ _krylov = Krylov(
     _set_workspace,
     lambda test, yes, no: yes() if test else no(),
     asarray=np.asarray,
+    accuracy=Accuracy(
+        NativeOperations(xp, frexp=np.frexp, ldexp=_ldexp, complex=_complex),
+        lambda x: np.dtype(getattr(x, "dtype", x)),
+        lambda: _REAL,
+    ),
 )
 
 

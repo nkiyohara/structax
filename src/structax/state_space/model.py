@@ -17,7 +17,7 @@ from ..backends import array_dtype, backend_of, native_backend_of, register_kind
 from ..families.lti_state_space.algorithms import time_scan
 from ..fields import PyTreeNode, array_leaves, map_leaves, static
 from ..kernels import streams
-from ..limits import Limits
+from ..limits import Limits, strict_bool
 from ..operators import Array, Operator, block_diag, dense
 from ..properties import positive_definite
 from ..queries import dense_entries, sample, solve
@@ -102,7 +102,7 @@ class LinearGaussianStateSpace(PyTreeNode):
     initial_covariance: Any
     cross_covariance: Any
     limits: Limits = static(default=Limits())
-    errors: Literal["nan", "raise"] = static(default="nan")
+    errors: Literal["nan", "raise", "warn"] = static(default="nan")
     verify_residuals: bool = static(default=True)
     rules: Rules = static(default=default_rules)
     _length: int | None = static(default=None)
@@ -118,11 +118,12 @@ class LinearGaussianStateSpace(PyTreeNode):
         initial_covariance: Array | Operator | Literal["stationary"] | None = None,
         *,
         cross_covariance: Array | Operator | Literal[0] | None = None,
-        limits: Limits | None = None,
         rules: Rules | None = None,
-        errors: Literal["nan", "raise"] = "nan",
+        limits: Limits | None = None,
         verify_residuals: bool = True,
+        errors: Literal["nan", "raise", "warn"] = "nan",
     ):
+        verify_residuals = strict_bool(verify_residuals)
         validate_errors(errors)
         limits = Limits() if limits is None else limits
         rules = default_rules if rules is None else rules
@@ -258,10 +259,10 @@ class LinearGaussianStateSpace(PyTreeNode):
         initial_covariance: Array | Literal["stationary"] | None = None,
         *,
         cross_covariance: Array | Operator | Literal[0] | None = None,
-        limits: Limits | None = None,
         rules: Rules | None = None,
-        errors: Literal["nan", "raise"] = "nan",
+        limits: Limits | None = None,
         verify_residuals: bool = True,
+        errors: Literal["nan", "raise", "warn"] = "nan",
     ) -> Result[Self]:
         """Sample the continuous SDE dx = A x dt + dβ at the given observation times.
 
@@ -284,6 +285,7 @@ class LinearGaussianStateSpace(PyTreeNode):
         Returns:
             A `LinearGaussianStateSpace` on the T observation times.
         """
+        verify_residuals = strict_bool(verify_residuals)
         validate_errors(errors)
         backend = backend_of(drift, diffusion, times)
         times = backend.asarray(times)
@@ -322,6 +324,7 @@ class LinearGaussianStateSpace(PyTreeNode):
             xp.where(good, drift, 0),
             xp.where(good, diffusion, _eye(diffusion)),
             xp.where(good, intervals, 1),
+            verify_residuals=verify_residuals,
         )
         status = xp.maximum(status, step_status)
         # The placeholders above carry no derivative to a rejected drift,
@@ -488,7 +491,9 @@ class LinearGaussianStateSpace(PyTreeNode):
         return replace(result, value=value, _masked=True)
 
     @domain_function
-    def smooth(self, y: Array, *, mask: Array | None = None) -> Result[SmoothingState]:
+    def smooth(
+        self, y: Array, *, mask: Array | None = None, parallel: bool = False
+    ) -> Result[SmoothingState]:
         """Exact smoothed moments and log p(y).
 
         Correlated models use a backward information scan. Otherwise,
@@ -499,6 +504,7 @@ class LinearGaussianStateSpace(PyTreeNode):
         factorization.
 
         Args:
+            parallel: Use parallel filtering for the forward pass.
             y: Observations of shape ``(T, m)``.
             mask: A boolean array of shape ``(T,)`` or ``(T, m)``, True where
                 observed. Missing coordinates are marginalized.
@@ -508,6 +514,7 @@ class LinearGaussianStateSpace(PyTreeNode):
         """
         result = smooth_observations(
             self._prepare(y, mask),
+            parallel=parallel,
             limits=self.limits,
             rules=self.rules,
             verify_residuals=self.verify_residuals,
@@ -515,10 +522,13 @@ class LinearGaussianStateSpace(PyTreeNode):
         return self._checked_derivatives(result, y)
 
     @domain_function
-    def log_likelihood(self, y: Array, *, mask: Array | None = None) -> Result[Any]:
+    def log_likelihood(
+        self, y: Array, *, mask: Array | None = None, parallel: bool = False
+    ) -> Result[Any]:
         """The exact marginal log density log p(y), with linear-time derivatives.
 
         Args:
+            parallel: Use parallel filtering for the forward pass.
             y: Observations of shape ``(T, m)``.
             mask: A boolean array of shape ``(T,)`` or ``(T, m)``, True where
                 observed. Missing coordinates are marginalized.
@@ -526,7 +536,7 @@ class LinearGaussianStateSpace(PyTreeNode):
         Returns:
             The scalar log density. Use `log_likelihood.results(...)` for diagnostics.
         """
-        result = self.filter.results(y, mask=mask)
+        result = self.filter.results(y, mask=mask, parallel=parallel)
         return Result(result.value.log_likelihood, result.status, result.diagnostics, _masked=True)
 
     @domain_function
@@ -575,7 +585,7 @@ class LinearGaussianStateSpace(PyTreeNode):
         start_noise: Array | None = None,
         end_noise: Array | None = None,
         key: int | Array | None = None,
-        num_samples: int = 1,
+        num_samples: int | None = None,
     ) -> Result[BridgeState]:
         """Condition the latent trajectory on independent start and end measurements.
 
@@ -592,19 +602,17 @@ class LinearGaussianStateSpace(PyTreeNode):
             end_noise: The positive definite noise covariance of `end`. Omit it to
                 fix the last state exactly.
             key: A random key, to also draw trajectories.
-            num_samples: The number of draws when `key` is given.
+            num_samples: The number of draws when `key` is given. Omit for one unbatched draw.
 
         Returns:
-            A `BridgeState`. Draws have shape
+            A `BridgeState`. Draws have shape ``(length, d)`` by default or
             ``(num_samples, length, d)``.
         """
         length = self._length if length is None else index(length)
         if length is None or length < 2:
             raise ValueError("bridge requires a time grid with at least two states")
-        if (
-            isinstance(num_samples, bool)
-            or index(num_samples) < 0
-            or (key is None and num_samples != 1)
+        if num_samples is not None and (
+            isinstance(num_samples, bool) or index(num_samples) < 0 or key is None
         ):
             raise ValueError("num_samples requires a key and must be a nonnegative integer")
         f, q, h, _ = self._arrays(length)

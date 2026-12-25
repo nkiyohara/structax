@@ -418,7 +418,7 @@ def _coverage(plan, declared, candidates, assembled, rewrites):
     rules = dict.fromkeys(plan.rules_used)
     rules.update(dict.fromkeys(step.rule for step in rewrites))
     for rule in rules:
-        theorem = rule.theorem if rule.theorem in declared else None
+        theorem = rule.proof if rule.proof in declared else None
         if rule in methods or _numerical(rule):
             declared_methods = (rule.method,) if rule.method not in (None, Method) else ()
             numerical.append(
@@ -431,8 +431,8 @@ def _coverage(plan, declared, candidates, assembled, rewrites):
 
 def prove(
     plan: Plan,
-    lean_root: Path | None = None,
     *,
+    lean_root: str | Path | None = None,
     derivative: Literal["forward", "reverse"] | None = None,
 ) -> Proof:
     """Export exact equalities and numerical specifications for the selected plan.
@@ -452,7 +452,7 @@ def prove(
         raise Unsupported("second-order derivative proofs are unavailable")
     if derivative not in (None, "forward", "reverse"):
         raise ValueError('derivative must be "reverse", "forward", or None')
-    declared = theorems(lean_root) | _MATHLIB_THEOREMS
+    declared = theorems(lean_root=lean_root) | _MATHLIB_THEOREMS
     assembled = plan._assembled
     candidates = tuple(selected_steps(assembled))
     rewrites = plan.rewrite_steps
@@ -490,12 +490,12 @@ def prove(
     )
     covered = {obligation.rule for obligation in obligations}
     for rule in differential_rules:
-        if rule.theorem not in uses:
+        if rule.proof not in uses:
             name = " ".join(rule.name.splitlines())
-            source += f"-- Differential obligation for {name}\n#check @{rule.theorem}\n"
-            uses[rule.theorem] = [name]
+            source += f"-- Differential obligation for {name}\n#check @{rule.proof}\n"
+            uses[rule.proof] = [name]
         if rule not in covered:
-            obligations += (Obligation(rule, rule.theorem),)
+            obligations += (Obligation(rule, rule.proof),)
     if goals or certificate_sources:
         source += (
             "\nopen scoped Matrix\n"

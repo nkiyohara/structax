@@ -30,7 +30,7 @@ def nystrom(a: Operator, method: Nystrom, *, source_properties: frozenset[Proper
     n = int(a.shape[0])
     rank = int(method.rank)
     if method.key is None:
-        raise Unsupported("pass key=... to stx.preconditioning.Nystrom to draw its sketch")
+        raise Unsupported("pass key=... to stx.methods.Nystrom to draw its sketch")
     if a.shape[0] != a.shape[1] or rank >= n:
         raise Unsupported(f"Nystrom rank must be smaller than the square operator's order {n}")
     if positive_semidefinite not in source_properties:

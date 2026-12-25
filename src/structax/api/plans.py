@@ -22,7 +22,7 @@ from ..ir.layout import input_slots
 from ..ir.program import dependencies, live
 from ..ir.runtime import requested_mode, run_batch, validate_target
 from ..kernels.cost import Cost, JointCost, Work
-from ..limits import Limits
+from ..limits import Limits, strict_bool
 from ..methods import Method
 from ..operators import Operator
 from ..operators.expressions import is_real
@@ -50,7 +50,7 @@ from ..planner.structure import (
 )
 from ..properties import Property, hermitian, symmetric
 from ..queries import Query
-from ..result import Diagnostics, Result, result_values, validate_nan_outputs
+from ..result import Diagnostics, Result, result_values
 from ..rules import Rule, Rules
 from ._batch_cost import _batch_work
 from ._derivative_diagram import derivative_graph
@@ -59,8 +59,6 @@ from .recording import _inspection, _promises_html
 
 
 def _error_policy(errors):
-    if errors is ...:
-        return None
     if errors not in ("nan", "raise", "warn"):
         raise ValueError('errors must be "nan", "raise" or "warn"')
     return errors
@@ -70,6 +68,7 @@ def clear_plan_caches():
     """Discard cached plans."""
     _compile_plan.cache_clear()
     _requested_plan.cache_clear()
+    Plan._named.cache_clear()
 
 
 @lru_cache(maxsize=128)
@@ -234,6 +233,13 @@ class Plan:
     tuning: TuningResult | None = None
     objective: Objective = FORWARD
     joint_cost: JointCost | None = None
+    _names: tuple = ()
+    _batch_text: str | None = None
+
+    @lru_cache(maxsize=128)
+    def _named(self, paths, batch_text):
+        return replace(self, _names=paths, _batch_text=batch_text)
+
     _backend: Backend = field(init=False)
     _reverse: Reverse = field(init=False)
     _forward: Forward = field(init=False)
@@ -426,11 +432,9 @@ class Plan:
 
         return evaluate
 
-    def __call__(self, queries, /, *, errors: Literal["nan", "raise", "warn"] = ...):  # type: ignore[assignment]
+    def __call__(self, queries, /, *, errors: Literal["nan", "raise", "warn"] = "nan"):
         """Return values using the failure policy of `stx.compute`."""
         policy = _error_policy(errors)
-        if policy == "nan":
-            self._validate_nan_outputs(queries)
         return self._values(self.results(queries), policy)
 
     @cached_property
@@ -486,7 +490,7 @@ class Plan:
         self,
         *,
         format: Literal["mermaid", "dot"] = "mermaid",
-        checks: Literal["summary", "full"] = "summary",
+        show_checks: bool = False,
         derivative: Literal["reverse", "forward"] | None = None,
         input_names: Sequence[str] | None = None,
         output_names: Sequence[str] | None = None,
@@ -495,7 +499,7 @@ class Plan:
 
         Args:
             format: The default text form, ``"mermaid"`` or Graphviz ``"dot"``.
-            checks: ``"summary"`` draws the computation only; ``"full"`` adds every
+            show_checks: Set to True to include every
                 check, diagnostic and status.
             derivative: ``"reverse"`` or ``"forward"`` to draw the derivative
                 program instead.
@@ -525,7 +529,7 @@ class Plan:
             program,
             objective=self._objective_label(),
             format=format,
-            checks=checks,
+            show_checks=strict_bool(show_checks, "show_checks"),
             input_names=input_names,
             output_names=output_names,
         )
@@ -533,7 +537,7 @@ class Plan:
     def program(
         self,
         *,
-        checks: Literal["summary", "full"] = "summary",
+        show_checks: bool = False,
         derivative: Literal["reverse", "forward"] | None = None,
         input_names: Sequence[str] | None = None,
         output_names: Sequence[str] | None = None,
@@ -545,9 +549,9 @@ class Plan:
         of `diagram`, without ``format``.
 
         Args:
-            checks: ``"summary"`` omits the check instructions and marks each value
+            show_checks: False omits the check instructions and marks each value
                 with the checks that guard it, after a first line
-                ``// checks omitted: use checks="full"``. ``"full"`` includes the
+                ``// checks omitted: use show_checks=True``. True includes the
                 checks, diagnostics and statuses.
             derivative: ``"reverse"`` or ``"forward"`` to show the derivative program.
             input_names: Labels for the inputs, including derivative seeds, in order.
@@ -563,7 +567,7 @@ class Plan:
             >>> K = stx.diag(np.array([1.0, 2.0]), stx.positive_definite)
             >>> plan = stx.plan(stx.solve(K, np.ones(2)))
             >>> print(plan.program(output_names=["x"]))
-            // checks omitted: use checks="full"
+            // checks omitted: use show_checks=True
             program(K: f32[n], y: f32[n]) {  # n=2
               %0 = isfinite(K)  # n
               %1 = constant(dtype=f32, value=0)
@@ -574,12 +578,11 @@ class Plan:
               %6 = div(y, %5)  ! unresolved, positive_definite, residual, finite  # n
               return (x=%6)
             }
-            >>> full = plan.program(checks="full")
+            >>> full = plan.program(show_checks=True)
             >>> print("backward_error=" in full.source)
             True
         """
-        if checks not in ("summary", "full"):
-            raise ValueError('checks must be "summary" or "full"')
+        show_checks = strict_bool(show_checks, "show_checks")
         # Only the requested derivative engine needs a private compilation cache.
         view = self if derivative is None else copy(self)
         if derivative == "reverse":
@@ -591,12 +594,12 @@ class Plan:
         )
         source = format_program(
             program,
-            show_checks=checks == "full",
+            show_checks=show_checks,
             input_names=input_names,
             output_names=output_names,
         )
-        if checks == "summary":
-            source = '// checks omitted: use checks="full"\n' + source
+        if not show_checks:
+            source = "// checks omitted: use show_checks=True\n" + source
 
         def reference():
             from ..serialization.summary import plan_reference
@@ -642,14 +645,6 @@ class Plan:
         ):
             return self._layout, self._bind_tensors(queries)
         return separate_inputs(queries)
-
-    def _validate_nan_outputs(self, queries):
-        """Reject unmaskable values from their static schemas before any numerical call."""
-        template = self._layout.tree if isinstance(queries, Batch) else queries
-        outputs = self._program.results[: self._root_count]
-        validate_nan_outputs(
-            _pack(template, (Result(record.value, 0, Diagnostics()) for record in outputs))
-        )
 
     def _answer_queries(self, queries, *, call, batch_call):
         structure, arrays = self._bind_queries(queries)
@@ -809,10 +804,12 @@ class Plan:
             verified  K positive_definite
             stage       | flops | stored entries | depth
             solve(K, y) |    27 |             27 |    15
-            checks      |   101 |            100 |    74
-            checks: full (verify_residuals=True) — compute 27 flops vs checks 101 flops; ...
+            checks      |   115 |            119 |    80
+            checks: full (verify_residuals=True) — compute 27 flops vs checks 115 flops; ...
         """
-        return self._explain(brief=brief, derivative=derivative)
+        if self._batch_text is not None and not brief and derivative is None:
+            return self._batch_text
+        return self._explain(dict(self._names) or None, brief=brief, derivative=derivative)
 
     def _derivative_program(self, derivative):
         if derivative in ("hvp", "hessian"):
@@ -902,7 +899,7 @@ class Plan:
             >>> K = stx.diag(np.array([1.0, 2.0]), stx.positive_definite)
             >>> cost = stx.plan(stx.solve(K, np.ones(2))).cost()
             >>> print(repr(cost))
-            Cost(factor=0 flops, queries={'solve(K, y)': 27 flops}, checks=101 flops)
+            Cost(factor=0 flops, queries={'solve(K, y)': 27 flops}, checks=115 flops)
         """
         return self._cost(derivative=derivative)
 
@@ -1069,39 +1066,22 @@ class CompiledPlan:
     """A plan whose numerical calls run through its backend's compiler.
 
     Call it with queries of the plan's structure, as you would the plan. `plan` is
-    the plan it runs; `results` keeps each answer's status and diagnostics, and the
-    plan's inspection methods and properties are available here by the same names.
+    the single inspection surface. Use compiled.results to keep status and diagnostics.
     """
 
     plan: Plan
     _call: Callable[..., Any]
     _batch_call: Callable[..., Any]
 
-    def __call__(self, queries, /, *, errors: Literal["nan", "raise", "warn"] = ...):  # type: ignore[assignment]
+    def __call__(self, queries, /, *, errors: Literal["nan", "raise", "warn"] = "nan"):
         """Return values using the failure policy of `stx.compute`."""
         policy = _error_policy(errors)
-        if policy == "nan":
-            self.plan._validate_nan_outputs(queries)
         return self.plan._values(self.results(queries), policy)
 
     def results(self, queries, /) -> ResultTree:
         """Answer queries of the plan's structure through the compiled program."""
         self.plan.rules.bind(self.plan.backend).check_current()
         return self.plan._answer_queries(queries, call=self._call, batch_call=self._batch_call)
-
-    def explain(
-        self,
-        *,
-        brief: bool = False,
-        derivative: Literal["reverse", "forward", "hvp", "hessian"] | None = None,
-    ) -> str:
-        """The explanation of the plan this compiled plan runs; see `Plan.explain`."""
-        return self.plan.explain(brief=brief, derivative=derivative)
-
-    def __getattr__(self, name):
-        if name.startswith("_"):
-            raise AttributeError(name)
-        return getattr(self.plan, name)
 
     def __repr__(self) -> str:
         return f"Compiled{self.plan!r}"

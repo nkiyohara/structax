@@ -18,7 +18,7 @@ from ..api.domain_functions import domain_function, validate_errors
 from ..backends import register_kinds
 from ..fields import PyTreeNode, array_leaves, static
 from ..functions.matrix_functions import fractional_matrix_power, sqrtm
-from ..limits import Limits
+from ..limits import Limits, strict_bool
 from ..methods import SLQ, Hutchinson, HutchPP, Lanczos, LanczosFunction, Method, XDiag, XTrace
 from ..operators import (
     Array,
@@ -116,7 +116,7 @@ class Gaussian(PyTreeNode):
     Examples:
         >>> from structax.distributions import Gaussian
         >>> cov = stx.diag(np.array([1.0, 4.0]), stx.positive_definite)
-        >>> model = Gaussian.from_covariance(cov, np.zeros(2))
+        >>> model = Gaussian.from_covariance(cov, mean=np.zeros(2))
         >>> print(f"{float(model.log_prob(np.zeros(2))):.4f}")
         -2.5310
 
@@ -128,6 +128,8 @@ class Gaussian(PyTreeNode):
 
     # A model encapsulates its checked parameters across transformations.
     _result_tree_leaf = True
+    # Parameter validation can require a numerical query, even inside a checked carry.
+    _unevaluated_checks = True
 
     operator: Operator
     _parameter: Any = field(init=False, default=None)
@@ -136,7 +138,7 @@ class Gaussian(PyTreeNode):
     )
     limits: Limits = static(default=Limits())
     _rules: Rules = static(init=False, default=default_rules)
-    errors: Literal["nan", "raise"] = static(default="nan", kw_only=True)
+    errors: Literal["nan", "raise", "warn"] = static(default="nan", kw_only=True)
     verify_residuals: bool = static(default=True)
     method: Method | Mapping[type[Query], Method] | None = None
     event_axis: int = static(default=0)
@@ -161,9 +163,9 @@ class Gaussian(PyTreeNode):
         form,
         limits,
         *,
-        rules=None,
-        errors="nan",
-        verify_residuals=True,
+        rules: Rules | None = None,
+        errors: Literal["nan", "raise", "warn"] = "nan",
+        verify_residuals: bool = True,
         method=None,
         event_axis: int = 0,
     ):
@@ -189,19 +191,18 @@ class Gaussian(PyTreeNode):
     def from_covariance(
         cls,
         covariance: Operator,
-        mean=None,
         *,
-        limits: Limits = Limits(),
-        errors="nan",
-        verify_residuals=True,
-        working_dtype=None,
+        mean=None,
         method=None,
         event_axis: int = 0,
-        rules=None,
+        rules: Rules | None = None,
+        limits: Limits | None = None,
+        verify_residuals: bool = True,
+        errors: Literal["nan", "raise", "warn"] = "nan",
     ) -> "Gaussian":
         """Construct from a covariance; the mean defaults to zero."""
-        if working_dtype is not None:
-            limits = replace(limits, working_dtype=working_dtype)
+        verify_residuals = strict_bool(verify_residuals)
+        limits = Limits() if limits is None else limits
         covariance = _positive_operator(covariance)
         parameter = None if mean is None else _vector(mean, covariance.shape[0])
         return cls._create(
@@ -220,22 +221,21 @@ class Gaussian(PyTreeNode):
     def from_precision(
         cls,
         precision: Operator,
-        linear=None,
         *,
+        linear=None,
         mean=None,
-        limits: Limits = Limits(),
-        errors="nan",
-        verify_residuals=True,
-        working_dtype=None,
         method=None,
         event_axis: int = 0,
-        rules=None,
+        rules: Rules | None = None,
+        limits: Limits | None = None,
+        verify_residuals: bool = True,
+        errors: Literal["nan", "raise", "warn"] = "nan",
     ) -> "Gaussian":
         """Construct from a precision and either a linear term or a mean."""
+        verify_residuals = strict_bool(verify_residuals)
         if linear is not None and mean is not None:
             raise ValueError("pass at most one of linear and mean")
-        if working_dtype is not None:
-            limits = replace(limits, working_dtype=working_dtype)
+        limits = Limits() if limits is None else limits
         precision = _positive_operator(precision)
         parameter = mean if linear is None else linear
         if parameter is not None:
@@ -259,12 +259,11 @@ class Gaussian(PyTreeNode):
         *,
         mean=None,
         rank: int | None = None,
-        limits: Limits = Limits(),
-        errors="nan",
-        verify_residuals=True,
-        working_dtype=None,
         event_axis: int = 0,
-        rules=None,
+        rules: Rules | None = None,
+        limits: Limits | None = None,
+        verify_residuals: bool = True,
+        errors: Literal["nan", "raise", "warn"] = "nan",
     ) -> "Gaussian":
         """The law of μ + B z for a standard normal z, which may be singular.
 
@@ -278,9 +277,8 @@ class Gaussian(PyTreeNode):
             rank: The exact rank of B. Defaults to min(n, k). A factor of any other
                 numerical rank is `VIOLATED`, or `UNRESOLVED` when rounding hides it.
             limits: Resource limits for the plans of this law.
-            errors (str): ``"nan"`` or ``"raise"``.
+            errors (str): ``"nan"``, ``"raise"`` or ``"warn"``.
             verify_residuals (bool): Whether to measure residuals.
-            working_dtype (dtype or None): A working dtype for the plans.
             event_axis: The axis that holds each event.
             rules (Rules or None): A rule library. Defaults to the built-in one.
 
@@ -295,9 +293,9 @@ class Gaussian(PyTreeNode):
             >>> print(law.log_prob.results(np.array([4.0, -3.0])).status_name)
             VIOLATED
         """
+        verify_residuals = strict_bool(verify_residuals)
         basis = factor if isinstance(factor, Operator) else dense(_array(factor))
-        if working_dtype is not None:
-            limits = replace(limits, working_dtype=working_dtype)
+        limits = Limits() if limits is None else limits
         support = AffineSupport(basis, min(basis.shape) if rank is None else rank)
         model = cls._create(
             support.covariance,
@@ -324,17 +322,14 @@ class Gaussian(PyTreeNode):
         return None if self._support is None else self._support.factor
 
     @property
-    def status(self):
-        """Status of the mean, including exact observation and support checks."""
-        return self.mean.results().status
-
-    @property
     def covariance(self) -> Operator:
         """The covariance operator, carrying affine-support failures into queries."""
         cov = self._covariance
         if self._support is None:
             return cov
-        return guard_operator(cov, _worst(self.status), origin="Gaussian affine support")
+        return guard_operator(
+            cov, _worst(self.mean.results().status), origin="Gaussian affine support"
+        )
 
     def _with_support(self, support, location):
         return _replace(
@@ -391,7 +386,9 @@ class Gaussian(PyTreeNode):
             verify_residuals=self.verify_residuals,
         )
 
-    def factor(self, *, for_queries=None, rules: Rules | None = None, limits=None) -> "Gaussian":
+    def factor(
+        self, *, for_queries=None, rules: Rules | None = None, limits: Limits | None = None
+    ) -> "Gaussian":
         """Retain factors for solves and determinants, or the queries in `for_queries`.
 
         Later queries can reuse the saved forms of the operator and of intermediate
@@ -732,7 +729,7 @@ class Gaussian(PyTreeNode):
         if isinstance(policy, LanczosFunction):
             return policy
         return LanczosFunction(
-            num_steps=policy.max_iterations or min(30, self.operator.shape[0]), rtol=policy.rtol
+            num_steps=policy.num_steps or min(30, self.operator.shape[0]), rtol=policy.rtol
         )
 
     def _sample(self, key, num_samples, method):

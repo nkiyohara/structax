@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass, replace
 from math import prod
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, Literal
 
 import numpy as np
 
@@ -129,7 +129,7 @@ def _dense_factor(prior, like, status):
         matrix = _cast(operator.in_orientation(operator.matrix), like)
     else:
         try:
-            entries = prior._compute(dense_entries(prior._precision))
+            entries = prior._compute(dense_entries(operator))
         except PlanningError as error:
             raise PlanningError(
                 error.query,
@@ -144,15 +144,11 @@ def _dense_factor(prior, like, status):
     status = k.maximum(status, pd_status(matrix))
     eye = eye_like(matrix.shape[0], like)
     safe = k.where(status == 0, matrix, eye)
-    if isinstance(operator, Dense) and prior._form == "covariance":
-        # Reverse both axes to obtain K = U Uᴴ with U upper triangular.
-        # Then R = U⁻¹ without forming the normal matrix of the inverse.
-        def reverse(a):
-            return k.flip(k.flip(a, axis=0), axis=1)
-
-        upper = reverse(k.cholesky(reverse(safe)))
-        return k.solve_triangular(upper, eye, lower=False), status
-    return _adjoint(k.cholesky(safe)), status
+    lower = k.cholesky(safe)
+    if prior._form == "covariance":
+        return lower, status
+    # For P = L Lᴴ, the covariance root is L⁻ᴴ.
+    return _adjoint(k.solve_triangular(lower, eye, lower=True)), status
 
 
 def _band_precision(lower):
@@ -171,12 +167,6 @@ def _band_precision(lower):
             bands.append(k.conj(row))
             offsets.append(d)
     return banded(bands, offsets, positive_definite)
-
-
-def _variance(r):
-    # P = Rᴴ R, so diag(P⁻¹) consists of row norms, not column norms.
-    inverse = k.solve_triangular(r, eye_like(r.shape[0], r), lower=False)
-    return k.sum(k.abs(inverse) ** 2, axis=1)
 
 
 def _guard_band_weights(factor, rhs, weight, keep):
@@ -217,68 +207,51 @@ def _guard_band_weights(factor, rhs, weight, keep):
     return guard(factor, rhs, weight, keep)
 
 
-def _zero_weight_rows(r, z, design, observed, weight):
-    """Restore the differential of the rows omitted by square-root whitening."""
-
-    def value(r, z, h, y, w):
-        # All weights reaching this rule are zero. Autograd needs distinct outputs.
-        return r * 1, z * 1
-
-    def tangent(inputs, directions, outputs):
-        r, z, h, y, w = inputs
-        dr, dz, dh, dy, dw = directions
-        upper, projected = outputs
-
-        # For A = [r; h], B = [z; y], W = diag(1, w), the outputs R, Z
-        # satisfy Rᴴ R = Aᴴ W A and Rᴴ Z = Aᴴ W B. Use the same output R
-        # for every row so mixed derivatives include changes in earlier steps.
-        a, da = k.concatenate((r, h)), k.concatenate((dr, dh))
-        b, db = k.concatenate((z, y)), k.concatenate((dz, dy))
-        weights = k.concatenate((k.ones((r.shape[0],), dtype=w.dtype, like=w), w))
-        changes = k.concatenate((k.zeros((r.shape[0],), dtype=w.dtype, like=w), dw))
-        # V = A R⁻¹, D = dA R⁻¹. U = dR R⁻¹ is upper triangular with
-        # real diagonal, hence determined by U + Uᴴ = R⁻ᴴ d(Aᴴ W A) R⁻¹.
-        vh = k.solve_triangular(upper, _adjoint(a), lower=False, orientation="adjoint")
-        direction_h = k.solve_triangular(upper, _adjoint(da), lower=False, orientation="adjoint")
-        weighted = vh * weights[None, :]
-        cross = weighted @ _adjoint(direction_h)
-        change = cross + _adjoint(cross) + (vh * changes[None, :]) @ _adjoint(vh)
-        u = k.triu(change, k=1) + 0.5 * k.diag(k.real(k.diagonal(change)))
-        linear = (direction_h * weights[None, :] + vh * changes[None, :]) @ b + weighted @ db
-        return u @ upper, linear - _adjoint(u) @ projected
-
-    def restore():
-        omitted = k.where(weight == 0, weight, 0)
-        return backend_of(r).apply_jvp(value, tangent, r, z, design, observed, omitted)
-
-    # The branch also preserves the custom rule under scan linearization on
-    # JAX 0.10.2. Positive rows already contributed through QR.
-    return k.branch(k.all(weight > 0), lambda: (r, z), restore)
-
-
-def _srif(r, z, design, observed, status):
-    # Only the design is full column rank. Augmenting it by the response
-    # makes the QR pullback singular at exact fits and for wide responses.
-    status = _finite(status, design, observed)
-    a = k.concatenate((r, k.where(status == 0, design, 0)))
-    rhs = k.concatenate((z, k.where(status == 0, observed, 0)))
-    q, t = k.qr(a)
-    projected = _adjoint(q) @ rhs
-    pivots = k.diagonal(t)
-    magnitude = k.abs(pivots)
-    valid = k.all(k.isfinite(t)) & k.all(magnitude > 0)
+def _potter_row(carry, data):
+    """Assimilate one row with covariance S Sᴴ and smooth updates at zero weight."""
+    root, mean, status = carry
+    row, observed, weight = data
+    u = k.conj(row @ root)
+    # A rejected projection must be finite before the matrix product and
+    # squared norm, since even a zero recovery cotangent times infinity is NaN.
+    detached = stop_gradient(u)
+    spread_ok = (status == 0) & k.isfinite(k.sum(k.real(detached * k.conj(detached))))
+    u = k.where(spread_ok, u, 0)
+    column = root @ u
+    spread = k.sum(k.real(u * k.conj(u)))
+    gain = k.where(spread_ok, weight, 0) * spread
+    # The root contracts by alpha = sqrt(1 + gain) along u. Allow diffuse
+    # priors but leave a margin below 1/eps for forming S Sᴴ in as_gaussian.
+    eps = np.finfo(canonical_dtype(spread)).eps
+    valid = spread_ok & k.isfinite(gain) & (gain <= eps**-0.75)
+    # A rejected row can overflow the prediction. Even finite predictions
+    # and observations can overflow on subtraction, poisoning a zero gain.
+    innovation = observed - k.where(valid, row, 0) @ mean
+    valid = valid & k.all(k.isfinite(innovation))
+    innovation = k.where(valid, innovation, 0)
+    weight = k.where(valid, weight, 0)
     status = k.maximum(status, k.where(valid, 0, int(Status.UNRESOLVED)))
-    phase = k.conj(pivots) / k.where(valid, magnitude, 1)
-    r = phase[:, None] * t
-    z = _rows(phase, projected) * projected
+    alpha = k.sqrt(1 + k.where(valid, gain, 0))
 
-    # As in batch conditioning, require half the digits to survive rounding
-    # the observed precision on conversion to the public precision law.
-    safe = k.where(valid, stop_gradient(r), eye_like(r.shape[0], r))
-    spread = _variance(safe)
-    gain = k.sum(k.abs(stop_gradient(design)) ** 2, axis=0)
-    resolved = k.all(gain * spread <= np.finfo(canonical_dtype(spread)).eps ** -0.5)
-    return r, z, k.maximum(status, k.where(resolved, 0, int(Status.UNRESOLVED)))
+    mean = mean + _rows((weight / (alpha * alpha)) * column, mean) * innovation
+    # S' = S - c (S u) uᴴ gives 2c - c² ||u||² = weight / alpha².
+    scaled = (weight / (alpha * (alpha + 1))) * column
+    root = root - scaled[:, None] * k.conj(u)[None, :]
+
+    return (root, mean, k.astype(status, dtype=np.int32)), status
+
+
+def _block_resolution(root, design, weight, status):
+    # Later rows can resolve directions left uncertain by the first row.
+    # Compare the whole block's observed precision to the final marginal
+    # variances, requiring half the digits to survive as in batch conditioning.
+    root = stop_gradient(k.where(status == 0, root, 0))
+    variance = k.sum(k.real(root * k.conj(root)), axis=1)
+    weighted = k.sqrt(stop_gradient(weight))[:, None] * stop_gradient(design)
+    precision = k.sum(k.abs(k.where(status == 0, weighted, 0)) ** 2, axis=0)
+    limit = np.finfo(canonical_dtype(variance)).eps ** -0.5
+    resolved = k.all(precision * variance <= limit)
+    return k.maximum(status, k.where(resolved, 0, int(Status.UNRESOLVED)))
 
 
 @dataclass(frozen=True, eq=False)
@@ -305,7 +278,7 @@ class OnlineGaussian(PyTreeNode):
     _kind: str = static()
     _law: type[Gaussian] = static()
     limits: Limits = static()
-    errors: str = static()
+    errors: Literal["nan", "raise", "warn"] = static()
     event_axis: int = static()
     verify_residuals: bool = static()
     _rules: Rules = static()
@@ -356,11 +329,8 @@ class OnlineGaussian(PyTreeNode):
                 rhs = image.value
         else:
             factor, status = _dense_factor(prior, rhs, status)
-            rhs = (
-                k.solve_triangular(factor, rhs, lower=False, orientation="adjoint")
-                if canonical
-                else factor @ rhs
-            )
+            if canonical:
+                rhs = factor @ (_adjoint(factor) @ rhs)
         state = cls(
             factor,
             rhs,
@@ -383,6 +353,11 @@ class OnlineGaussian(PyTreeNode):
             return _connect(k.where(ok, value, float("nan")), ok, *sources)
 
         return replace(self, _factor=checked(factor), _rhs=checked(rhs), status=status)
+
+    @property
+    def ok(self):
+        """Whether all channels have succeeded."""
+        return self.status == int(Status.OK)
 
     def _safe(self):
         ok = self.status == 0
@@ -515,8 +490,10 @@ class OnlineGaussian(PyTreeNode):
         factor, rhs = _guard_band_weights(factor, rhs + linear, weight, keep)
         return factor, rhs, k.maximum(status, code)
 
-    def condition(self, H: Operator, y, *, noise=None, noise_precision=None) -> OnlineGaussian:
-        """Assimilate y = H x + ε, preserving the prior's channel count.
+    def condition(
+        self, observation: Operator, y, *, noise=None, noise_precision=None
+    ) -> OnlineGaussian:
+        """Assimilate y = observation x + ε, preserving the prior's channel count.
 
         Supply exactly one noise covariance or precision. Zero scalar or
         diagonal precision omits the corresponding rows, including NaN data.
@@ -524,13 +501,13 @@ class OnlineGaussian(PyTreeNode):
         precision derivative because no positive weight is admissible.
         A failed update poisons the entire state until explicitly recovered.
         """
-        m, n = H.shape
+        m, n = observation.shape
         if n != self._rhs.shape[0] or y.shape != (m, *self._rhs.shape[1:]):
             raise ValueError("observation and channel shapes must match the online state")
         d = prod(y.shape[1:])
         dense_state = self._kind == "dense"
         workspace = (
-            (n + m) * (2 * n + d) + n * n
+            2 * n * n + m * n + (n + m) * d + 2 * n
             if dense_state
             else 2 * prod(self._factor.shape) + n * d + m * d
         )
@@ -538,13 +515,13 @@ class OnlineGaussian(PyTreeNode):
         if isinstance(metric, Operator) and not isinstance(metric, (Diagonal, Identity)):
             workspace += 2 * m * m
         if self._kind == "banded":
-            local = _local(H, n)
+            local = _local(observation, n)
             if local is not None and isinstance(local[1], Dense):
                 columns = local[1].shape[1]
                 workspace += columns * columns + n * m
         _budget(
             self.limits,
-            (self._factor, H, y),
+            (self._factor, observation, y),
             n,
             dense_size=max(n * n, m * n) if dense_state else 0,
             workspace=workspace,
@@ -558,35 +535,36 @@ class OnlineGaussian(PyTreeNode):
         observed = k.where(status == 0, observed, 0)
         weight = k.where(status == 0, weight, 0)
         if dense_state:
-            design, code = self._entries(H)
+            design, code = self._entries(observation)
             status = k.maximum(status, code)
             if weight.ndim == 1:
-                active = weight > 0
                 design = _mask_missing(weight, design)
-                root = k.where(active, k.sqrt(k.where(active, weight, 1)), 0)
-                status = _finite(status, design)
-                design = k.where(status == 0, design, 0)
-                factor, rhs, status = _srif(
-                    factor, rhs, root[:, None] * design, _rows(root, observed) * observed, status
-                )
-                if noise_precision is not None:
-                    factor, rhs = _zero_weight_rows(factor, rhs, design, observed, weight)
-            else:
-                status = _finite(status, design)
-                design = weight @ k.where(status == 0, design, 0)
+            status = _finite(status, design)
+            design = k.where(status == 0, design, 0)
+            if weight.ndim == 2:
+                design = weight @ design
                 observed = weight @ observed
-                factor, rhs, status = _srif(factor, rhs, design, observed, status)
+                weight = k.ones((m,), like=rhs, dtype=k.real(rhs).dtype)
+            carry = factor, rhs, k.astype(status, dtype=np.int32)
+            if m == 1:
+                carry, _ = _potter_row(carry, (design[0], observed[0], weight[0]))
+            elif m:
+                carry, _ = k.scan(_potter_row, carry, (design, observed, weight))
+            factor, rhs, status = carry
+            status = _block_resolution(factor, design, weight, status)
         else:
-            factor, rhs, status = self._local_update(factor, rhs, H, observed, weight, status)
-        return self._commit(factor, rhs, status, self, H, y, noise, noise_precision)
+            factor, rhs, status = self._local_update(
+                factor, rhs, observation, observed, weight, status
+            )
+        return self._commit(factor, rhs, status, self, observation, y, noise, noise_precision)
 
     @domain_function
     def mean(self) -> Result[Any]:
         """Return the posterior mean for each channel."""
-        f, rhs = self._safe()
         if self._kind == "dense":
-            value = k.solve_triangular(f, rhs, lower=False)
-        elif self._kind == "diagonal":
+            return self._answer(self._rhs)
+        f, rhs = self._safe()
+        if self._kind == "diagonal":
             value = rhs / _rows(f, rhs)
         else:
             b = f.shape[0] - 1
@@ -603,7 +581,7 @@ class OnlineGaussian(PyTreeNode):
         """Return marginal variances shared by every channel."""
         f, _ = self._safe()
         if self._kind == "dense":
-            value = _variance(f)
+            value = k.sum(k.real(f * k.conj(f)), axis=1)
         elif self._kind == "diagonal":
             value = 1 / k.real(f)
         else:
@@ -611,16 +589,18 @@ class OnlineGaussian(PyTreeNode):
         return self._answer(value)
 
     def as_gaussian(self) -> Gaussian:
-        """Expose a precision-form law guarded by this state's stored status."""
+        """Expose a law guarded by this state's stored status."""
         f, _ = self._safe()
-        if self._kind == "dense":
-            precision = dense(_adjoint(f) @ f, positive_definite)
-        elif self._kind == "diagonal":
-            precision = diag(f, positive_definite)
+        is_dense = self._kind == "dense"
+        if is_dense:
+            operator = dense(f @ _adjoint(f), positive_definite)
         else:
-            precision = _band_precision(f)
-        return self._law.from_precision(
-            guard_operator(precision, self.status),
+            operator = (
+                diag(f, positive_definite) if self._kind == "diagonal" else _band_precision(f)
+            )
+        make_law = self._law.from_covariance if is_dense else self._law.from_precision
+        return make_law(
+            guard_operator(operator, self.status),
             mean=self.mean.results(),
             limits=self.limits,
             errors=self.errors,
@@ -639,8 +619,10 @@ class OnlineGaussian(PyTreeNode):
         """Draw from the current law, with events on the prior's event axis."""
         return self.as_gaussian().sample.results(key, num_samples=num_samples)
 
-    def predict(self, H: Operator, *, noise=None, noise_precision=None, offset=None) -> Gaussian:
-        """Predict H x + offset with optional strictly positive definite noise.
+    def predict(
+        self, observation: Operator, *, noise=None, noise_precision=None, offset=None
+    ) -> Gaussian:
+        """Predict observation x + offset with optional strictly positive definite noise.
 
         This is a non-mutating observation prediction, not a time evolution.
         With both noise arguments omitted it is a noiseless pushforward.
@@ -649,7 +631,7 @@ class OnlineGaussian(PyTreeNode):
         if noise_precision is not None:
             if isinstance(noise_precision, (float, int)) and noise_precision == 0:
                 raise ValueError("prediction requires strictly positive precision")
-            weight, status = self._noise(H.shape[0], noise, noise_precision, strict=True)
+            weight, status = self._noise(observation.shape[0], noise, noise_precision, strict=True)
             precision = (
                 diag(weight, positive_definite)
                 if weight.ndim == 1
@@ -660,7 +642,7 @@ class OnlineGaussian(PyTreeNode):
             state = replace(self, status=k.astype(status, dtype=np.int32))
             noise_precision = precision
         return state.as_gaussian().predict(
-            H, noise=noise, noise_precision=noise_precision, offset=offset
+            observation, noise=noise, noise_precision=noise_precision, offset=offset
         )
 
 

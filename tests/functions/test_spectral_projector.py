@@ -374,7 +374,7 @@ def test_constructor_rejects_wrong_types_and_shapes():
 LARGE = np.concatenate((np.linspace(0.0, 3.0, 25), [5.0, 5.0, 5.0, 6.0, 7.0]))
 METHODS = {
     "lobpcg": stx.methods.LOBPCG(rtol=1e-9),
-    "arnoldi": stx.methods.Arnoldi(rtol=1e-9, subspace_dim=21, num_restarts=8),
+    "arnoldi": stx.methods.Arnoldi(rtol=1e-9, num_steps=21, num_cycles=8),
 }
 
 
@@ -452,7 +452,7 @@ def test_iterative_gradients_reuse_the_retained_basis():
         (dict(separation=2.5), Status.VIOLATED),
         (dict(separation=5.5), Status.UNRESOLVED),
         (dict(method=stx.methods.LOBPCG(max_iterations=1)), Status.NOT_CONVERGED),
-        (dict(method=stx.methods.Arnoldi(subspace_dim=14)), Status.NOT_CONVERGED),
+        (dict(method=stx.methods.Arnoldi(num_steps=14)), Status.NOT_CONVERGED),
         (dict(start=np.full((30, 7), np.nan)), Status.NOT_CONVERGED),
     ],
     ids=["refuted premise", "too few selected", "lobpcg budget", "arnoldi budget", "start"],
@@ -576,7 +576,7 @@ def test_an_imaginary_part_of_a_small_diagonal_entry_is_refuted(precision, verif
 
 
 SMALLEST = dict(rank=1, which="smallest", separation=5.0)
-ITERATIONS = {"lobpcg": stx.methods.LOBPCG(), "arnoldi": stx.methods.Arnoldi(subspace_dim=4)}
+ITERATIONS = {"lobpcg": stx.methods.LOBPCG(), "arnoldi": stx.methods.Arnoldi(num_steps=4)}
 
 
 @pytest.mark.parametrize("verify", [True, False])

@@ -18,12 +18,12 @@ Guide → [Curvature](../guide/curvature.md)
 | [`ekfac`](#structax.curvature.ekfac)`(QA, QG, s, damping=λ)` | $Q \operatorname{diag}(s + \lambda) Q^{\mathsf H}$, $Q = Q_A \otimes Q_G$ |
 | [`gauss_newton`](#structax.curvature.gauss_newton)`(J, weights=W, damping=λ)` | $J^{\mathsf H} W J + \lambda I$ |
 | [`empirical_fisher`](#structax.curvature.empirical_fisher)`(U, damping=λ)` | $U U^{\mathsf H} / m + \lambda I$ for $m$ gradient columns |
-| [`softmax_jacobian`](#structax.curvature.softmax_jacobian)`(p)`, [`softmax_fisher`](#structax.curvature.softmax_fisher)`(p)` | $\operatorname{diag}(p) - p p^{\mathsf T}$ |
+| [`softmax_jacobian`](#structax.curvature.softmax_jacobian)`(p)` | $\operatorname{diag}(p) - p p^{\mathsf T}$ |
 | [`layer_norm_jacobian`](#structax.curvature.layer_norm_jacobian)`(x, eps=, weight=)` | Jacobian of $w \odot (x - \bar x) / \sqrt{\operatorname{var} x + \varepsilon}$ |
 | [`rms_norm_jacobian`](#structax.curvature.rms_norm_jacobian)`(x, eps=, weight=)` | Jacobian of $w \odot x / \sqrt{\overline{x^2} + \varepsilon}$ |
 | [`dirichlet_fisher`](#structax.curvature.dirichlet_fisher)`(α)` | $\operatorname{diag}(\psi_1(\alpha)) - \psi_1(\textstyle\sum_i \alpha_i)\, \mathbf 1 \mathbf 1^{\mathsf T}$ |
 | [`bfgs`](#structax.curvature.bfgs)`(S, Y, scale=)` | The BFGS Hessian from step and gradient-change columns, a rank-$2m$ update of `scale * I` |
-| [`bfgs_inverse`](#structax.curvature.bfgs_inverse)`(S, Y, scale=)` | The inverse BFGS Hessian, `scale * I + U V.T`, as the two-loop recursion applies it |
+| [`bfgs_inverse`](#structax.curvature.bfgs_inverse)`(S, Y, inverse_scale=)` | The inverse BFGS Hessian, `inverse_scale * I + U V.T`, as the two-loop recursion applies it |
 
 ::: structax.curvature
     options:
@@ -64,7 +64,6 @@ Guide → [Curvature](../guide/curvature.md)
       heading_level: 3
       show_root_full_path: false
 
-::: structax.curvature.softmax_fisher
     options:
       heading_level: 3
       show_root_full_path: false

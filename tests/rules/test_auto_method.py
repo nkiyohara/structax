@@ -236,6 +236,16 @@ def test_joint_solve_and_log_determinants_use_cg_and_slq():
     assert abs(logdet.value - np.linalg.slogdet(dense)[1]) <= 5 * logdet.diagnostics.standard_error
 
 
+def test_auto_lanczos_uses_the_iteration_budget_not_the_slq_width():
+    entries = np.arange(1.0, 61.0)
+    operator = linear(np.diag(entries), stx.hermitian)
+    for policy in (stx.methods.Auto(), stx.methods.Auto(max_iterations=200, num_steps=2)):
+        query = stx.eigvals(operator, k=2, method=policy, key=jax.random.key(19))
+        result = stx.results(query, limits=no_form)
+        assert result.status == stx.Status.OK
+        np.testing.assert_allclose(result.value, entries[:-3:-1], rtol=1e-10)
+
+
 def test_eigenvalue_candidates_and_exact_full_spectrum():
     entries = np.array([8.0, 5.0, 3.0, 1.0])
     exact = stx.eigvals(stx.diag(entries, stx.hermitian), method=stx.methods.Auto())

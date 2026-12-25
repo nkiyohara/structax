@@ -23,7 +23,7 @@ from ..operators import (
     Operator,
 )
 from ..queries import DiagonalEntries, apply, working_precision
-from ..rules.core import Pullback, derivative, reduction, tangent
+from ..rules.core import Pullback, pullback, reduction, tangent
 
 
 def _builder():
@@ -201,7 +201,7 @@ def is_inverse_graph(query):
     return isinstance(query.operator, Inverse) and isinstance(query.method, GraphProbing)
 
 
-@derivative(
+@pullback(
     DiagonalEntries,
     specializes=diagonal_pullback,
     where=is_inverse_graph,

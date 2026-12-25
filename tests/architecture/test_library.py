@@ -15,7 +15,7 @@ from structax.api.defaults import family_library, providers
 from structax.backends import by_name
 from structax.families.graph import closure, manifest, waves
 from structax.integrations import selected_diagonal
-from structax.rules.library import Library, Provider
+from structax.rules import Provider, Rules
 
 
 def test_configured_helper_and_cache(tmp_path):
@@ -23,28 +23,28 @@ def test_configured_helper_and_cache(tmp_path):
         query = s.diag(np.arange(1.0, 4.0)) @ np.ones(3)
         libraries = [configured(i) for i in (2, 3)]
         for scale, lib in enumerate(libraries, 2):
-            plan = s.plan(query, library=lib, cache=tmp_path)
+            plan = s.plan(query, rules=lib, cache=tmp_path)
             np.testing.assert_array_equal(plan(query), scale * np.arange(1.0, 4.0))
         assert len(list(tmp_path.glob("*.json"))) == 2
         path = tmp_path / "saved.json"
         s.serialization.save_plan(plan, path)
         with pytest.raises(ValueError, match="fingerprint"):
-            s.serialization.load_plan(path, library=libraries[0])
+            s.serialization.load_plan(path, rules=libraries[0])
         with pytest.raises(ValueError, match="fingerprint"):
-            s.serialization.load_plan(path, library=configured(3, dependency_version=2))
-        with pytest.raises(ValueError, match="rules and library"):
+            s.serialization.load_plan(path, rules=configured(3, dependency_version=2))
+        with pytest.raises(TypeError, match="library"):
             s.plan(query, library=libraries[0], rules=s.api.default_rules)
-        with pytest.raises(ValueError, match="codecs and library"):
-            s.serialization.load_plan(path, library=lib, codecs=s.api.default_library.codecs)
+        with pytest.raises(TypeError, match="codecs"):
+            s.serialization.load_plan(path, rules=lib, codecs=s.api.default_rules.codecs)
         with pytest.raises(TypeError, match="immutable"):
             configured(np.arange(3))
         live = configured(2, portable=False)
-        program = s.plan(query, library=live)
+        program = s.plan(query, rules=live)
         np.testing.assert_array_equal(program(query), 2 * np.arange(1.0, 4.0))
         with pytest.raises(s.Unsupported, match="Live-only"):
             s.serialization.save_plan(program, path)
         with pytest.raises(s.Unsupported, match="Live-only"):
-            s.plan(query, library=live, cache=tmp_path)
+            s.plan(query, rules=live, cache=tmp_path)
     subprocess.run(
         [
             sys.executable,
@@ -53,7 +53,7 @@ def test_configured_helper_and_cache(tmp_path):
 import sys,numpy as np,structax as s
 from support.configured import configured
 with s.use_backend("numpy"):
-    p=s.serialization.load_plan(sys.argv[1],library=configured(3))
+    p=s.serialization.load_plan(sys.argv[1],rules=configured(3))
     np.testing.assert_equal(p(s.diag(np.ones(3))@np.ones(3)),[3.,3.,3.])
 """,
             str(path),
@@ -69,18 +69,18 @@ with s.use_backend("numpy"):
 def test_composition_rejects_collisions_and_unmet_contracts():
     first = Provider("demo.alpha", 1)
     second = Provider("demo.beta", 2, requires=(("demo.alpha", 1),))
-    assert len(Library.compose(second, first).providers) == 2
+    assert len(Rules.compose(second, first).providers) == 2
     for providers_ in ((first, first), (second,), (Provider("demo.alpha", 2), second)):
         with pytest.raises(ValueError):
-            Library.compose(*providers_)
+            Rules.compose(*providers_)
     with pytest.raises(CycleError):
-        Library.compose(Provider("demo.alpha", 1, requires=(("demo.beta", 2),)), second)
+        Rules.compose(Provider("demo.alpha", 1, requires=(("demo.beta", 2),)), second)
     with pytest.raises(ValueError):
         Provider("demo.alpha", True)
     with pytest.raises(ValueError):
-        Library.compose(first, Provider("demo.gamma", 1, requires=(("demo.alpha", 1),) * 2))
-    assert s.api.default_rules is s.api.default_library.rules
-    assert s.api.default_codecs is s.api.default_library.codecs
+        Rules.compose(first, Provider("demo.gamma", 1, requires=(("demo.alpha", 1),) * 2))
+    assert not hasattr(s.api, "default_library")
+    assert not hasattr(s.api, "default_codecs")
     assert not hasattr(s.serialization, "default_codecs")
 
 
@@ -93,7 +93,7 @@ def test_combined_transform_checks_reach_primitive_dependencies():
         q = s.diag(a) @ a
         for verified in (False, True):
             lib = configured(2, joint=verified)
-            target = lib.rules.with_kernels(lib.kernels, mode=COMBINED)
+            target = lib.with_kernels(lib.kernels, mode=COMBINED)
             binding = target.bind(by_name("jax"))
             assert all(binding.supports("outer_gain", mode=m) for m in COMBINED)
             assert binding.supports("outer_gain") is (True if verified else None)
@@ -133,12 +133,12 @@ def test_optional_integration_is_a_real_extra_candidate():
         for name, a in zip(pair, (left, s.diag(d)), strict=True):
             solo = family_library(name)
             assert rule not in solo.rules
-            np.testing.assert_allclose(s.compute(a @ x, library=solo), a.matvec(x))
+            np.testing.assert_allclose(s.compute(a @ x, rules=solo), a.matvec(x))
             with pytest.raises(ValueError, match="requires"):
                 family_library(name, integrations=(selected_diagonal,))
         alone = family_library(*pair)
-        base = s.plan(query(d), library=alone, limits=limits)
-        fast = s.plan(query(d), library=joined, limits=limits)
+        base = s.plan(query(d), rules=alone, limits=limits)
+        fast = s.plan(query(d), rules=joined, limits=limits)
         assert rule not in base.rules_used and rule in fast.rules_used
         assert 0 < int(fast._program.work.flops) < int(base._program.work.flops)
         for plan in (base, fast):
@@ -150,7 +150,7 @@ def test_optional_integration_is_a_real_extra_candidate():
 
 
 def test_preconditioning_pins_its_actual_dependencies():
-    selected = {p.id: p for p in s.api.default_library.providers}
+    selected = {p.id: p for p in s.api.default_rules.providers}
     preconditioning = selected["structax.preconditioning"]
     assert dict(preconditioning.requires) == {
         "structax.generic": 1,
@@ -161,9 +161,9 @@ def test_preconditioning_pins_its_actual_dependencies():
     for missing, version in preconditioning.requires:
         remaining = [p for p in selected.values() if p.id != missing]
         with pytest.raises(ValueError, match=f"requires {missing}@{version}"):
-            Library.compose(*remaining)
+            Rules.compose(*remaining)
         with pytest.raises(ValueError, match=f"requires {missing}@{version}"):
-            Library.compose(*remaining, Provider(missing, version + 1))
+            Rules.compose(*remaining, Provider(missing, version + 1))
 
 
 def test_manifest_isolated_closures():
@@ -177,9 +177,9 @@ def test_manifest_isolated_closures():
         ]
         assert not any(p.id.startswith("integrations.") for p in library.providers)
         assert set(library.rules) <= set(s.api.default_rules)
-        assert library.kernels.specs.keys() <= s.api.default_library.kernels.specs.keys()
-        assert library.codecs.records.keys() <= s.api.default_library.codecs.records.keys()
-        library.rules.bind(by_name("numpy"))
+        assert library.kernels.specs.keys() <= s.api.default_rules.kernels.specs.keys()
+        assert library.codecs.records.keys() <= s.api.default_rules.codecs.records.keys()
+        library.bind(by_name("numpy"))
 
 
 def test_inspection_and_factoring_share_the_selected_library():
@@ -190,18 +190,70 @@ def test_inspection_and_factoring_share_the_selected_library():
         op = s.diag(d)
         query = op @ x
         custom = configured(3)
-        plan = s.plan(query, library=custom)
-        assert s.explain(query, library=custom) == plan.explain()
-        assert str(s.cost(query, library=custom)) == str(plan.cost())
-        assert "weighted" in s.explain(query, library=custom)
-        compared = trial(query, arguments=(d, x), library=custom)
+        plan = s.plan(query, rules=custom)
+        assert s.explain(query, rules=custom) == plan.explain()
+        assert str(s.cost(query, rules=custom)) == str(plan.cost())
+        assert "weighted" in s.explain(query, rules=custom)
+        compared = trial(query, arguments=(d, x), rules=custom)
         np.testing.assert_array_equal(compared.plan(query), 3 * d)
         diagonal = family_library("diagonal")
-        np.testing.assert_array_equal(s.to_dense(op, library=diagonal), np.diag(d))
-        factored = s.factor(op, library=diagonal)
-        np.testing.assert_allclose(s.compute(s.inv(factored) @ x, library=diagonal), x / d)
+        np.testing.assert_array_equal(s.to_dense(op, rules=diagonal), np.diag(d))
+        factored = s.factor(op, rules=diagonal)
+        np.testing.assert_allclose(s.compute(s.inv(factored) @ x, rules=diagonal), x / d)
         for call, target in ((s.explain, query), (s.cost, query), (s.factor, op), (s.to_dense, op)):
-            with pytest.raises(ValueError, match="rules and library"):
+            with pytest.raises(TypeError, match="library"):
                 call(target, library=custom, rules=s.api.default_rules)
-        with pytest.raises(ValueError, match="rules and library"):
+        with pytest.raises(TypeError, match="library"):
             trial(query, arguments=(d, x), library=custom, rules=s.api.default_rules)
+
+
+def test_recomposition_rejects_bare_and_modified_selections():
+    from dataclasses import replace
+
+    from structax.kernels import CORE
+
+    installed = s.api.default_rules
+    extra = Provider("demo.extra", 1)
+    rule = installed.rules[0]
+    selection = Rules.compose(Provider("demo.one", 1, rules=(rule,)))
+    for changed in (
+        Rules((rule,)),
+        Rules.compose(extra).extend(rule),
+        selection.without(rule.name),
+        installed.with_kernels(CORE),
+        installed.with_kernels(installed.kernels, mode="compiled"),
+        replace(installed, codecs=None),
+    ):
+        with pytest.raises(ValueError, match="compose before modifying"):
+            Rules.compose(changed, Provider("demo.records", 1))
+    combined = Rules.compose(installed, extra)
+    assert combined.providers == (*installed.providers, extra)
+    assert combined.rules == installed.rules
+    assert combined.kernels.specs == installed.kernels.specs
+    assert combined.codecs == installed.codecs
+
+
+def test_bare_rules_inherit_installed_checkpoint_records(tmp_path):
+    installed = s.api.default_rules
+    rules = Rules(installed.rules, installed.kernels)
+    with s.use_backend("numpy"):
+        op = s.diag(np.array([2.0, 4.0]))
+        query = s.solve(op, np.array([6.0, 8.0]))
+        cache = tmp_path / "cache"
+        plan = s.plan(query, rules=rules, cache=cache)
+        assert len(list(cache.glob("*.json"))) == 1
+        path = tmp_path / "solve.json"
+        s.serialization.save_plan(plan, path)
+        s.api.clear_plan_caches()
+        loaded = s.serialization.load_plan(path, rules=rules)
+        cached = s.plan(query, rules=rules, cache=cache)
+        for restored in (loaded, cached):
+            assert restored.rules is rules
+            np.testing.assert_array_equal(restored(query), [3.0, 2.0])
+        path = tmp_path / "diag.npz"
+        s.serialization.save_operator(op, path, rules=rules)
+        restored = s.serialization.load_operator(path, rules=rules, backend="numpy")
+        np.testing.assert_array_equal(restored.values, op.values)
+        closed = Rules.compose(Provider("demo.empty", 1))
+        with pytest.raises(ValueError):
+            s.serialization.load_operator(path, rules=closed, backend="numpy")

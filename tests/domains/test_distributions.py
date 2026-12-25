@@ -38,7 +38,7 @@ def test_gaussian_density_moments_and_batches(form):
     mean = jnp.arange(5.0) / 2
     limits = stx.Limits(max_dense_entries=1)
     if form == "covariance":
-        distribution = Gaussian.from_covariance(operator, mean, limits=limits)
+        distribution = Gaussian.from_covariance(operator, mean=mean, limits=limits)
         covariance = matrix
     else:
         args = {"mean": mean} if form == "precision" else {"linear": matrix @ mean}
@@ -80,9 +80,9 @@ def test_factor_is_immutable_and_reused_for_all_queries(form):
     linear = jnp.array([1.0, -0.5])
     limits = stx.Limits(max_dense_entries=0)
     distribution = (
-        Gaussian.from_covariance(operator, linear, limits=limits)
+        Gaussian.from_covariance(operator, mean=linear, limits=limits)
         if form == "covariance"
-        else Gaussian.from_precision(operator, linear, limits=limits)
+        else Gaussian.from_precision(operator, linear=linear, limits=limits)
     )
     with stx.api.record_plans() as initial:
         saved = distribution.factor()
@@ -140,7 +140,9 @@ def test_gaussian_uses_the_selected_numpy_backend():
     with stx.use_backend("numpy"):
         covariance = stx.diag(np.array([2.0, 3.0]), stx.positive_definite)
         mean = np.array([0.5, -1.0])
-        model = Gaussian.from_covariance(covariance, mean, limits=stx.Limits(max_dense_entries=0))
+        model = Gaussian.from_covariance(
+            covariance, mean=mean, limits=stx.Limits(max_dense_entries=0)
+        )
         x = np.ones(2)
         answer = model.log_prob.results(x)
         np.testing.assert_allclose(
@@ -155,8 +157,8 @@ def test_square_sample_batches_follow_the_configured_event_axis(family):
     with stx.use_backend("numpy"):
         operator = stx.dense(K, stx.positive_definite)
         if family == "gaussian":
-            model = Gaussian.from_covariance(operator, MU)
-            rows = Gaussian.from_covariance(operator, MU, event_axis=-1)
+            model = Gaussian.from_covariance(operator, mean=MU)
+            rows = Gaussian.from_covariance(operator, mean=MU, event_axis=-1)
             reference = multivariate_normal(mean=MU, cov=K)
         else:
             model = StudentT.from_scale(5, operator, loc=MU)
@@ -193,7 +195,7 @@ def _event_axis_model(family, backend, event_axis, loc=None):
     operator = stx.dense(backend.array(K), stx.positive_definite)
     loc = backend.array(MU if loc is None else loc)
     if family == "gaussian":
-        return Gaussian.from_covariance(operator, loc, event_axis=event_axis)
+        return Gaussian.from_covariance(operator, mean=loc, event_axis=event_axis)
     return StudentT.from_scale(5, operator, loc=loc, event_axis=event_axis)
 
 
@@ -251,7 +253,7 @@ def test_multi_output_samples_follow_the_event_axis(float64_backend, family):
 def test_event_axis_errors_name_the_other_layout():
     with stx.use_backend("numpy"):
         operator = stx.dense(K, stx.positive_definite)
-        rows = Gaussian.from_covariance(operator, MU, event_axis=-1)
+        rows = Gaussian.from_covariance(operator, mean=MU, event_axis=-1)
         columns = np.zeros((len(MU), 5))
         for method in (rows.log_prob, rows.log_prob_terms, rows.whiten, rows.unwhiten):
             with pytest.raises(
@@ -260,7 +262,7 @@ def test_event_axis_errors_name_the_other_layout():
                 method(columns)
         with pytest.raises(ValueError, match=r"expected event size 3 on axis 1, got \(4, 5\)$"):
             rows.log_prob(np.zeros((4, 5)))
-        deep = Gaussian.from_covariance(operator, MU, event_axis=2)
+        deep = Gaussian.from_covariance(operator, mean=MU, event_axis=2)
         assert deep.sample(np.array(1)).shape == (len(MU),)
         with pytest.raises(ValueError, match="event axis 2 is out of range for samples"):
             deep.sample(np.array(1), num_samples=4)
@@ -299,6 +301,8 @@ def test_compiled_torch_gaussian_density():
 
 
 def test_domain_signatures_and_error_policy():
+    with pytest.raises(TypeError, match="from_scale"):
+        StudentT()
     step = stx.state_space.van_loan_step
     assert signature(step).return_annotation == tuple[Any, Any]
     assert signature(step.results).return_annotation == stx.Result[tuple[Any, Any]]
@@ -327,6 +331,8 @@ def test_domain_signatures_and_error_policy():
             with pytest.raises(stx.NumericalError):
                 model.log_prob(bad)
             assert np.isnan(model.log_prob(bad, errors="nan"))
+            with pytest.warns(RuntimeWarning):
+                assert np.isnan(factory(errors="warn").log_prob(bad))
             with pytest.raises(stx.NumericalError):
                 factory().log_prob(bad, errors="raise")
         with pytest.raises(ValueError, match="errors"):
@@ -339,7 +345,7 @@ def test_domain_signatures_and_error_policy():
 
 def test_gaussian_statuses_and_input_validation():
     bad = stx.dense(jnp.array([[1.0, 2.0], [2.0, 1.0]]))
-    distribution = Gaussian.from_covariance(bad, jnp.zeros(2))
+    distribution = Gaussian.from_covariance(bad, mean=jnp.zeros(2))
     failed_factor = distribution.factor()
     for answer in (
         distribution.log_prob.results(jnp.ones(2)),
@@ -361,9 +367,9 @@ def test_gaussian_statuses_and_input_validation():
     assert fit.status == stx.Status.NOT_CONVERGED and np.isnan(fit.value).all()
 
     with pytest.raises(ValueError, match="at most one"):
-        Gaussian.from_precision(precision, jnp.ones(3), mean=jnp.ones(3))
+        Gaussian.from_precision(precision, linear=jnp.ones(3), mean=jnp.ones(3))
     with pytest.raises(ValueError, match="vector of shape"):
-        Gaussian.from_covariance(precision, jnp.ones(4))
+        Gaussian.from_covariance(precision, mean=jnp.ones(4))
     with pytest.raises(ValueError, match="event size"):
         distribution.log_prob(jnp.ones((2, 2)))
 
@@ -379,7 +385,7 @@ def test_condition_matches_dense_gaussian_posterior_under_a_small_form_limit(for
     operator = stx.diag(diagonal, stx.positive_definite)
     limits = stx.Limits(max_dense_entries=4)
     if form == "covariance":
-        prior = Gaussian.from_covariance(operator, mean, limits=limits)
+        prior = Gaussian.from_covariance(operator, mean=mean, limits=limits)
         covariance = matrix
         noise = 0.4
         R = 0.4 * np.eye(2)
@@ -462,10 +468,10 @@ def test_student_t_sample_uses_one_independent_chi_square_per_event():
     K = stx.diag(jnp.asarray([2.0, 3.0]), stx.positive_definite)
     loc = jnp.array([1.0, -0.5])
     df = 6.0
-    student = StudentT(df, loc, K)
+    student = StudentT.from_scale(df, K, loc=loc)
     key = jax.random.key(12)
     normal, mixing = jax.random.split(jax.random.fold_in(key, streams.STUDENT_T))
-    gaussian = Gaussian.from_covariance(K, jnp.zeros(2))
+    gaussian = Gaussian.from_covariance(K, mean=jnp.zeros(2))
     for count in (None, 4, 0):
         centered = gaussian.sample.results(normal, num_samples=count).unwrap()
         chi_square = 2 * jax.random.gamma(mixing, df / 2, shape=centered.shape[1:])
@@ -515,7 +521,7 @@ def test_distributions_are_pytrees_under_jit_grad_and_vmap(distribution):
             stx.diag(jnp.array([1.0, 2.0]), stx.positive_definite),
         )
         if distribution == "gaussian":
-            return Gaussian.from_covariance(K, mean, limits=limits)
+            return Gaussian.from_covariance(K, mean=mean, limits=limits)
         return StudentT.from_scale(5, K, loc=mean, limits=limits)
 
     def log_prob(model, position):
@@ -560,7 +566,7 @@ def test_variance_refutes_nonpositive_marginals(inverse, student):
             distribution = (
                 StudentT.from_scale(4.0, parameter)
                 if student
-                else Gaussian.from_covariance(parameter, mean)
+                else Gaussian.from_covariance(parameter, mean=mean)
             )
         return distribution.variance.results()
 
@@ -583,7 +589,7 @@ def test_algebra_three_backends(backend, precision):
     g = (
         Gaussian.from_precision(stx.dense(a(np.linalg.inv(K))), mean=a(MU))
         if precision
-        else Gaussian.from_covariance(stx.dense(a(K)), a(MU))
+        else Gaussian.from_covariance(stx.dense(a(K)), mean=a(MU))
     )
     x = a(np.array([0.2, 0.7, -0.5]))
     assert_close(g.mean.results().unwrap(), MU, rtol=2e-9, atol=2e-9)
@@ -646,7 +652,7 @@ def test_algebra_three_backends(backend, precision):
         rtol=2e-9,
         atol=2e-9,
     )
-    other = Gaussian.from_covariance(stx.diag(a([1.1, 2.2, 1.7])), a(-MU))
+    other = Gaussian.from_covariance(stx.diag(a([1.1, 2.2, 1.7])), mean=a(-MU))
     C = np.diag([1.1, 2.2, 1.7])
     expected_kl = 0.5 * (
         np.trace(np.linalg.solve(C, K))
@@ -680,9 +686,9 @@ def test_multioutput_and_event_axes(backend, canonical):
     a = backend.array
     mu = np.stack([MU, -MU], axis=1)
     g = (
-        Gaussian.from_precision(stx.dense(a(np.linalg.inv(K))), a(np.linalg.solve(K, mu)))
+        Gaussian.from_precision(stx.dense(a(np.linalg.inv(K))), linear=a(np.linalg.solve(K, mu)))
         if canonical
-        else Gaussian.from_covariance(stx.dense(a(K)), a(mu))
+        else Gaussian.from_covariance(stx.dense(a(K)), mean=a(mu))
     )
     assert_close(g.mean.results().unwrap(), mu, rtol=2e-9, atol=2e-9)
     x = a(mu + 0.3)
@@ -714,7 +720,7 @@ def test_multioutput_and_event_axes(backend, canonical):
         atol=2e-9,
     )
     square = np.arange(9.0).reshape(3, 3) / 10
-    single = Gaussian.from_covariance(stx.dense(a(K)), a(MU), event_axis=1)
+    single = Gaussian.from_covariance(stx.dense(a(K)), mean=a(MU), event_axis=1)
     assert_close(
         single.log_prob.results(a(square)).unwrap(),
         multivariate_normal.logpdf(square, MU, K),
@@ -746,7 +752,7 @@ def test_complex_circular_normal(backend, real_covariance):
     else:
         C = K
     mu = MU + 0.3j
-    g = Gaussian.from_covariance(stx.dense(a(C)), a(mu))
+    g = Gaussian.from_covariance(stx.dense(a(C)), mean=a(mu))
     x = MU + np.array([0.2j, -0.3j, 0.4])
     delta = x - mu
     expected = (
@@ -764,7 +770,7 @@ def test_complex_circular_normal(backend, real_covariance):
         rtol=2e-9,
         atol=2e-9,
     )
-    other = Gaussian.from_covariance(stx.dense(a(2 * C)), a(-mu))
+    other = Gaussian.from_covariance(stx.dense(a(2 * C)), mean=a(-mu))
     expected_kl = 1.5 - 3 + np.vdot(2 * mu, np.linalg.solve(2 * C, 2 * mu)).real + 3 * np.log(2)
     assert_close(g.kl_divergence.results(other).unwrap(), expected_kl, rtol=2e-9, atol=2e-9)
     A = H + 0.1j
@@ -780,7 +786,7 @@ def test_complex_circular_normal(backend, real_covariance):
 def test_factored_whitened_conditioning_and_mask(backend):
     a = backend.array
     g = Gaussian.from_covariance(
-        stx.dense(a(K)), a(MU), limits=stx.Limits(max_dense_entries=4)
+        stx.dense(a(K)), mean=a(MU), limits=stx.Limits(max_dense_entries=4)
     ).factor()
     weight = stx.diag(a([2.0, 0.0]))
     posterior = g.condition(stx.dense(a(H)), a([0.4, 100.0]), noise_precision=weight)
@@ -806,7 +812,7 @@ def test_fixed_structure_scan_and_grad():
     def run(scale):
         initial = Gaussian.from_covariance(
             stx.diag(jnp.array([1.0, 2.0, 3.0]) * scale),
-            jnp.asarray(MU),
+            mean=jnp.asarray(MU),
             limits=stx.Limits(max_dense_entries=9),
         ).online()
         h = jnp.arange(18.0).reshape(6, 1, 3) / 20
@@ -885,7 +891,9 @@ def test_student_density_sampling_marginal_and_conditional(backend, inverse):
 def test_method_configuration_precision_and_statuses(backend):
     a = backend.array
     operator = stx.diag(a(np.array([1e-5, 1.0, 2.0], dtype=np.float32)))
-    model = Gaussian.from_covariance(operator, verify_residuals=False, working_dtype="float64")
+    model = Gaussian.from_covariance(
+        operator, verify_residuals=False, limits=stx.Limits(working_dtype="float64")
+    )
     result = model.log_prob.results(a(np.ones(3, dtype=np.float32)))
     assert model.limits.working_dtype == "float64"
     assert to_host_array(result.value).dtype == np.float32
@@ -914,7 +922,7 @@ def test_method_configuration_precision_and_statuses(backend):
         assert_close(estimate.unwrap(), [1.0, 2.0, 3.0], rtol=2e-9, atol=2e-9)
         np.testing.assert_array_equal(to_host_array(estimate.diagnostics.standard_error), 0)
     cg = Gaussian.from_precision(
-        stx.diag(a([1.0, 2.0, 3.0])), a([1.0, 1.0, 1.0]), method=stx.methods.CG(rtol=1e-10)
+        stx.diag(a([1.0, 2.0, 3.0])), linear=a([1.0, 1.0, 1.0]), method=stx.methods.CG(rtol=1e-10)
     )
     assert_close(cg.mean.results().unwrap(), [1.0, 0.5, 1 / 3], rtol=2e-9, atol=2e-9)
     with pytest.raises(ValueError, match="exactly one"):
@@ -1017,7 +1025,7 @@ def test_lanczos_sampling_and_whitening(backend, precision):
     g = build(
         operator,
         **kwargs,
-        method=stx.methods.Lanczos(rtol=1e-9, max_iterations=3),
+        method=stx.methods.Lanczos(rtol=1e-9, num_steps=3),
         limits=stx.Limits(max_dense_entries=0),
     )
     x = a(np.array([0.5, -0.8, 0.3]))
@@ -1038,7 +1046,7 @@ def test_lanczos_sampling_and_whitening(backend, precision):
     short = build(
         operator,
         **kwargs,
-        method=stx.methods.Lanczos(rtol=1e-14, max_iterations=1),
+        method=stx.methods.Lanczos(rtol=1e-14, num_steps=1),
         limits=stx.Limits(max_dense_entries=0),
     )
     failed = short.sample.results(73)
@@ -1080,7 +1088,7 @@ def test_jit_method_mapping_and_single_estimator():
     @jax.jit
     def evaluate(diagonal):
         g = Gaussian.from_precision(
-            stx.diag(diagonal), jnp.ones(3), method=method, verify_residuals=False
+            stx.diag(diagonal), linear=jnp.ones(3), method=method, verify_residuals=False
         )
         return g.log_prob.results(jnp.zeros(3), key=jax.random.key(0))
 
@@ -1113,7 +1121,7 @@ def test_student_multioutput_configuration_and_invalid_solves(backend):
             stx.dense(a(entries)),
             loc=a(loc),
             verify_residuals=False,
-            working_dtype="float64",
+            limits=stx.Limits(working_dtype="float64"),
             event_axis=0,
         )
         assert_close(student.mean.results().unwrap(), loc, rtol=2e-9, atol=2e-9)
@@ -1144,7 +1152,7 @@ def test_complex_precision_and_product(backend):
     C[0, 1] += 0.2j
     C[1, 0] -= 0.2j
     mu = MU + 0.3j
-    covariance = Gaussian.from_covariance(stx.dense(a(C)), a(mu))
+    covariance = Gaussian.from_covariance(stx.dense(a(C)), mean=a(mu))
     for kwargs in ({"mean": a(mu)}, {"linear": a(np.linalg.solve(C, mu))}):
         precision = Gaussian.from_precision(stx.dense(a(np.linalg.inv(C))), **kwargs)
         assert_close(
@@ -1188,8 +1196,8 @@ def test_structured_pushforward_no_dense_formation():
 
 def test_fusion_and_kl_monte_carlo():
     with stx.use_backend("numpy"):
-        first = Gaussian.from_covariance(stx.dense(K), MU)
-        second = Gaussian.from_covariance(stx.diag(np.array([1.1, 2.2, 1.7])), -MU)
+        first = Gaussian.from_covariance(stx.dense(K), mean=MU)
+        second = Gaussian.from_covariance(stx.diag(np.array([1.1, 2.2, 1.7])), mean=-MU)
         _, log_z = first.density_product.results(second).unwrap()
         draws = first.sample.results(313, num_samples=24000).unwrap()
         log_p, log_q = (
@@ -1245,7 +1253,7 @@ def test_factored_multioutput_with_zero_prior(backend):
     )
     assert posterior.sample.results(11, num_samples=3).unwrap().shape == (3, 2, 3)
     independent = Gaussian.from_covariance(stx.dense(a(K)))
-    shifted = Gaussian.from_covariance(stx.dense(a(K)), a(mu))
+    shifted = Gaussian.from_covariance(stx.dense(a(K)), mean=a(mu))
     fused, log_z = independent.density_product.results(shifted).unwrap()
     assert_close(fused.mean.results().unwrap(), mu / 2, rtol=2e-9, atol=2e-9)
     assert_close(
@@ -1349,7 +1357,7 @@ def test_condition_checks_noise_precision(backend, values, status):
     posterior = Gaussian.from_covariance(h).condition(
         h, array([0.2, -0.4]), noise_precision=precision
     )
-    assert posterior.status == status
+    assert posterior.mean.results().status == status
 
 
 @pytest.mark.parametrize("check", [False, True])
@@ -1362,7 +1370,9 @@ def test_factored_condition_implicit_design_padded_and_rectangular(check, workin
     design = design.astype(np.float32)
     y = rng.normal(size=(7, 4)).astype(np.float32)
     prior = Gaussian.from_covariance(
-        stx.dense(jnp.asarray(k)), verify_residuals=check, working_dtype=working_dtype
+        stx.dense(jnp.asarray(k)),
+        verify_residuals=check,
+        limits=stx.Limits(working_dtype=working_dtype),
     ).factor()
     precision = np.linalg.inv(k.astype(float))
     h = design @ precision
@@ -1521,7 +1531,7 @@ def test_condition_dense_noise_internal_status_stays_in_working_precision(check)
     k = jnp.asarray(K, dtype=jnp.float32)
     h = jnp.asarray(H, dtype=jnp.float32)
     prior = Gaussian.from_covariance(
-        stx.dense(k), verify_residuals=check, working_dtype="float64"
+        stx.dense(k), verify_residuals=check, limits=stx.Limits(working_dtype="float64")
     ).factor()
     weight = jnp.ones((2, 2), dtype=k.dtype)
     y = jnp.array([0.4, -0.2], dtype=k.dtype)
@@ -1585,7 +1595,9 @@ def test_singular_precision_preserves_gaussian_update(backend, check):
 def test_scalar_zero_precision_ignores_observation(backend, check):
     array = backend.array
     eye = np.eye(2, dtype=np.float32)
-    prior = Gaussian.from_covariance(stx.dense(array(eye)), array(eye[1]), verify_residuals=check)
+    prior = Gaussian.from_covariance(
+        stx.dense(array(eye)), mean=array(eye[1]), verify_residuals=check
+    )
     h, y = stx.dense(array(eye[:1])), array(eye[0, :1])
     zero = array(np.float32(0))
     for w in (0.0, zero, stx.diag(array(np.zeros(1, dtype=np.float32)))):
@@ -1595,13 +1607,14 @@ def test_scalar_zero_precision_ignores_observation(backend, check):
     with pytest.raises(ValueError, match="nonnegative"):
         prior.condition(h, y, noise_precision=-1.0)
     assert (
-        prior.condition(h, y, noise_precision=array(np.float32(-1))).status == stx.Status.VIOLATED
-    )
-    assert (
-        prior.condition(h, y, noise_precision=stx.positive_scalar(zero)).status
+        prior.condition(h, y, noise_precision=array(np.float32(-1))).mean.results().status
         == stx.Status.VIOLATED
     )
-    assert prior.condition(h, y, noise=zero).status == stx.Status.VIOLATED
+    assert (
+        prior.condition(h, y, noise_precision=stx.positive_scalar(zero)).mean.results().status
+        == stx.Status.VIOLATED
+    )
+    assert prior.condition(h, y, noise=zero).mean.results().status == stx.Status.VIOLATED
 
 
 @pytest.mark.parametrize("check", [False, True])
@@ -1618,7 +1631,7 @@ def test_exact_condition_large_prior_mean(backend, check, h, mu, y, rank):
     array = backend.array
     h, mu, y = (np.asarray(x, dtype=np.float32) for x in (h, mu, y))
     prior = Gaussian.from_covariance(
-        stx.dense(array(np.eye(mu.size, dtype=np.float32))), array(mu), verify_residuals=check
+        stx.dense(array(np.eye(mu.size, dtype=np.float32))), mean=array(mu), verify_residuals=check
     )
     answer = prior.condition(stx.dense(array(h)), array(y), rank=rank).mean.results()
     gain = np.linalg.pinv(h.astype(np.float64))
@@ -1635,20 +1648,20 @@ def test_unattainable_exact_observations_still_violate(backend, check):
     array = backend.array
     prior = Gaussian.from_covariance(
         stx.identity(2, dtype=np.float32),
-        array(np.array([1e8, 1], dtype=np.float32)),
+        mean=array(np.array([1e8, 1], dtype=np.float32)),
         verify_residuals=check,
     )
     h = stx.dense(array(np.array([[1, 0], [1, 0]], dtype=np.float32)))
     y = array(np.array([1, 2], dtype=np.float32))
     posterior = prior.condition(h, y, rank=1)
-    assert posterior.status == stx.Status.VIOLATED
+    assert posterior.mean.results().status == stx.Status.VIOLATED
     assert isinstance(posterior.covariance, stx.operators.Guarded)
     variance = stx.results(
         stx.diagonal(posterior.covariance), limits=stx.Limits(max_dense_entries=4)
     )
     assert np.all(to_host_array(variance.status) == stx.Status.VIOLATED)
     assert np.isnan(to_host_array(variance.value)).all()
-    assert prior.condition(h, y * 0, rank=0).status == stx.Status.VIOLATED
+    assert prior.condition(h, y * 0, rank=0).mean.results().status == stx.Status.VIOLATED
 
 
 @pytest.mark.parametrize("check", [False, True])
@@ -1659,7 +1672,7 @@ def test_exact_condition_large_correlated_mean(backend, check):
     y = np.array([1, 2], dtype=np.float32)
     cross = k @ h.T
     mu = cross @ (1e8 * y)
-    prior = Gaussian.from_covariance(stx.dense(array(k)), array(mu), verify_residuals=check)
+    prior = Gaussian.from_covariance(stx.dense(array(k)), mean=array(mu), verify_residuals=check)
     posterior = prior.condition(stx.dense(array(h)), array(y))
     # The prior mean lies in the gain's range, so only the observation contributes.
     reference = cross @ np.linalg.solve((h @ cross).astype(float), y)
@@ -1695,7 +1708,7 @@ def test_dense_root_psd_tolerance_tracks_spectral_scale(backend):
 def test_gaussian_normalizes_integer_result_mean(code):
     with stx.use_backend("numpy"):
         mean = stx.Result(np.array([1, 2]), code, stx.Diagnostics(origin="input mean"))
-        result = Gaussian.from_covariance(stx.identity(2), mean).mean.results()
+        result = Gaussian.from_covariance(stx.identity(2), mean=mean).mean.results()
         assert result.value.dtype.kind == "f" and result.status == code
         assert "input mean" in result.diagnostics.origin
         if code:

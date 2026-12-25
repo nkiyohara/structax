@@ -537,7 +537,7 @@ def test_cp_gram_both_cuts_stay_in_rank_coordinates():
     factors = tuple(random(rng, (n, 3)) for n in (5, 7, 11, 13))
     weights = random(rng, 3)
     with stx.use_backend("numpy"):
-        op = stx.tensor_ops.cp_unfold(factors, weights, mode=1)
+        op = stx.tensor_ops.cp_unfold(factors, weights, row_modes=1)
         assert isinstance(op, stx.tensor_ops.TensorNetwork)
         assert len(set.intersection(*(set(f.ports) for f in op.nodes))) == 1
         assert stx.tensor_ops.cp_unfold(factors).shape == (5, 7 * 11 * 13)
@@ -559,3 +559,13 @@ def test_integer_cp_norm_uses_working_precision():
         f = np.full((2, 2), 120, dtype=np.int8)
         result = stx.results(stx.norm(stx.tensor_ops.cp_unfold((f, f))), limits=MATRIX_FREE)
         assert result.unwrap() == 57_600
+
+
+@pytest.mark.parametrize("fill", [0, 1])
+def test_like_dtype_override(fill):
+    with stx.use_backend("numpy"):
+        matrix = np.ones((2, 3), dtype=np.float32)
+        make = stx.tensor_ops.ones_like if fill else stx.tensor_ops.zeros_like
+        result = stx.compute(make(matrix, dtype=np.complex128))
+        assert result.dtype == np.dtype(np.complex128)
+        np.testing.assert_array_equal(result, np.full((2, 3), fill))

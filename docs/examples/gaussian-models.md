@@ -105,9 +105,9 @@ print("shapes:", mean.shape, variance.shape, draws.shape)
 ```
 
 ```text
-solve(K, y)
+solve(K, b)
   through_a_form  (K)
-    banded_cholesky  (K)  [shared by solve(K, y), diagonal(inv(K)), sample(inv(K)), logdet(K)]
+    banded_cholesky  (K)  [shared by solve(K, b), diagonal(inv(K)), sample(inv(K)), logdet(K)]
     apply_product  (K)
       solve_banded_triangular  (the square-root factor of K)
       solve_banded_triangular  (the square-root factor of K, adjoint)

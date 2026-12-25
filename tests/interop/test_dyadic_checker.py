@@ -788,7 +788,9 @@ def test_decoding_and_soundness_examples(lean_library):
 
 @pytest.mark.slow
 def test_the_dyadic_theorems_use_only_standard_axioms(lean_library, tmp_path):
-    names = sorted(n for n in theorems(ROOT) if n.startswith("Structax.ErrorBounds.Dyadic."))
+    names = sorted(
+        n for n in theorems(lean_root=ROOT) if n.startswith("Structax.ErrorBounds.Dyadic.")
+    )
     assert {"residual_sound", "diagonal_sound", "defect_sound", "band_sound"} <= {
         name.rsplit(".", 1)[1] for name in names
     }

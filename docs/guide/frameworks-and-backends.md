@@ -274,10 +274,10 @@ for the surrounding class and any captured functions still apply.
 A decorated method binds like a function. `model.f(x)`, `Model.f(model, x)` and,
 for a decorated `__call__`, `model(x)` give the builder the same receiver, and
 `argnums` counts only the arguments after it: `argnums=0` selects `x`. The bound
-`model.f` keeps `.plan`, `.explain`, `.results` and `.with_checks` and stores nothing
+`model.f` keeps `.plan`, `.explain`, `.results` and `.with_options` and stores nothing
 on `model`. Inspect and switch check levels outside `torch.compile(fullgraph=True)`:
 planning or explaining inside the captured frame fails, and so does creating a new
-`.with_checks(...)` variant there. Bind `fast = model.f.with_checks("fast")` before
+`.with_options(...)` variant there. Bind `fast = model.f.with_options(verify_residuals=False)` before
 compiling and call `fast(x)` inside. A `torch.nn.Module` with a decorated
 `forward` compiles `model(x)` with its hooks in one graph. For a plain class with a
 decorated `__call__`, PyTorch 2.15 and 2.16 compile `model.__call__(x)` and
@@ -470,9 +470,8 @@ OK OK OK
     np.testing.assert_allclose(logdet.value, np.linalg.slogdet(L.toarray())[1], rtol=1e-12)
     ```
 
-`from_scipy_sparse` builds JAX arrays by default. To stay in NumPy, pass `asarray=np.asarray`
-inside `stx.use_backend("numpy")`; without it, the operator holds JAX arrays and the
-plan refuses to mix them with NumPy ones. Pass `asarray=torch.as_tensor` for PyTorch.
+`from_scipy_sparse` uses the ambient backend. Pass `backend="numpy"` or
+`backend="torch"` to select a backend explicitly.
 
 ```python
 import numpy as np
@@ -487,7 +486,7 @@ L = (sp.kron(T, sp.eye(n)) + sp.kron(sp.eye(n), T)).tocsr()
 b = np.random.default_rng(0).standard_normal(n * n)
 
 with stx.use_backend("numpy"):
-    A = from_scipy_sparse(L, stx.positive_definite, static_pattern=True, asarray=np.asarray)
+    A = from_scipy_sparse(L, stx.positive_definite, static_pattern=True, backend="numpy")
     x, logdet = stx.compute((stx.inv(A) @ b, stx.logdet(A)))
 
 np.testing.assert_allclose(L @ x, b, atol=1e-10)

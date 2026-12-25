@@ -288,7 +288,9 @@ def test_typed_identity_zero_and_isometric_cancellation():
         dtype = np.complex64
         signature = Signature(inputs=TensorSpace((Axis(2),)), outputs=TensorSpace((Axis(3),)))
         q = TensorNetwork.from_array(
-            np.eye(3, 2, dtype=dtype), signature, properties=(stx.properties.isometric,)
+            np.eye(3, 2, dtype=dtype),
+            stx.properties.isometric,
+            signature=signature,
         )
         cancelled = q.H @ q
         zero = 0 * stx.einsum("i->i", np.empty(0, dtype=np.float32))

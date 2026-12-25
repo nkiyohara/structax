@@ -27,6 +27,7 @@ from ..properties import (
     require_operator,
     symmetric,
     unitary,
+    validate_builder,
 )
 from .base import Entrywise, Operator, as_tensor_network, same
 from .expressions import (
@@ -330,6 +331,10 @@ def linear(
         adjoint: The action ``y ↦ Aᴴ y``, called as ``adjoint(y, *inputs)``.
         inputs: Arrays the action depends on. Passing them here, rather than closing
             over them, lets derivatives and transformations reach them.
+
+    No gradient reaches a PyTorch tensor that an action closes over. If one is being
+    recorded and the action's output depends on it, computing with the operator raises
+    `ValueError`. Pass the tensor in ``inputs`` or freeze it with `stx.stop_gradient`.
     """
     if len(shape) != 2:
         raise ValueError("linear requires a pair of nonnegative dimensions")
@@ -689,7 +694,7 @@ def hankel(column: Array, *properties: Property, row: Array | None = None) -> Op
 
 
 def tridiagonal_toeplitz(
-    n: int, diagonal: float | Array = 2.0, off_diagonal: float | Array = -1.0, *properties: Property
+    n: int, *properties: Property, diagonal: float | Array = 2.0, off_diagonal: float | Array = -1.0
 ) -> Operator:
     """A symmetric tridiagonal Toeplitz matrix with real scalar coefficients.
 
@@ -702,6 +707,7 @@ def tridiagonal_toeplitz(
         off_diagonal: The real entry on the first sub- and superdiagonal.
         *properties: Promises about the matrix.
     """
+    validate_builder(properties, n=n, diagonal=diagonal, off_diagonal=off_diagonal)
     n = index(n)
     if n < 1:
         raise ValueError("a tridiagonal Toeplitz matrix needs positive order")
@@ -823,7 +829,7 @@ def inv(a: Operator) -> Operator:
         return a
     if isinstance(a, Inverse):
         result = a.operand
-    elif unitary in a.promises or a.intrinsic_unitary:
+    elif unitary in a.properties or a.intrinsic_unitary:
         return a.H
     elif isinstance(a, Kronecker) and all(map(_square, a.factors)):
         result = kron(*(inv(factor) for factor in a.factors))
@@ -871,6 +877,11 @@ def inv(a: Operator) -> Operator:
     return assume(result, *kept) if kept else result
 
 
+def _checked_zero(source, dtype):
+    """The zero map of this shape, with any checks of the operator it replaces."""
+    return source._syntax.canonical_sum((0,), (source,), shape=source.shape, dtype=dtype)
+
+
 def pinv(a: Operator, *, rtol: float | None = None, rank: int | None = None) -> Operator:
     """The Moore–Penrose pseudoinverse as a map.
 
@@ -903,7 +914,7 @@ def pinv(a: Operator, *, rtol: float | None = None, rank: int | None = None) -> 
             if rtol < 1 - gap:
                 return a.H
             if rtol > 1 + gap:
-                return Zero(a.shape[::-1], dtype)
+                return _checked_zero(a.H, dtype)
         if rtol is None and isinstance(a, Pseudoinverse) and a.rtol is None and a.rank is None:
             return a.operand
     if (
@@ -936,20 +947,20 @@ def null_space(a: Operator, *, rtol: float | None = None, rank: int | None = Non
     require_operator("null_space", a)
     rank = spectral_rank(a, rtol, rank)
     if rtol is not None:
-        if not min(map(int, a.shape)) and not a.promises:
+        if not min(map(int, a.shape)) and not a.properties:
             return identity(a.shape[1], dtype=_inexact_kind(a.dtype))
         return NullSpace(a, rtol=rtol)
     if a.intrinsic_unitary and rank in (None, a.shape[1]) and not a.stored_statuses:
         n = a.shape[1]
         dtype = _inexact_kind(a.dtype)
         return Zero((n, n), dtype)
-    if not a.promises:
+    if not a.properties:
         n = a.shape[1]
         dtype = _inexact_kind(a.dtype)
         if (rank is None or rank == 0) and (isinstance(a, Zero) or not min(map(int, a.shape))):
-            return identity(n, dtype=dtype)
+            return identity(n, dtype=dtype) + _checked_zero(a.H @ a, dtype)
         if a.index_storage is not None and a.basis_storage is not None and rank in (None, n):
-            return Zero((n, n), dtype)
+            return _checked_zero(a.H @ a, dtype)
     return NullSpace(a, rtol=rtol, rank=rank)
 
 
@@ -1024,7 +1035,7 @@ def dct(n: int) -> DCT:
 
 
 def reflective_tridiagonal(
-    n: int, diagonal: Any = 2.0, off_diagonal: Any = -1.0, *properties: Property
+    n: int, *properties: Property, diagonal: Any = 2.0, off_diagonal: Any = -1.0
 ) -> ReflectiveTridiagonal:
     """The symmetric tridiagonal stencil with ghost values x₋₁ = x₀ and xₙ = xₙ₋₁.
 
@@ -1037,6 +1048,7 @@ def reflective_tridiagonal(
         off_diagonal: The real coefficient on the neighbours.
         *properties: Promises about the matrix.
     """
+    validate_builder(properties, n=n, diagonal=diagonal, off_diagonal=off_diagonal)
     n = index(n)
     if n < 1:
         raise ValueError("a reflective stencil needs positive order")

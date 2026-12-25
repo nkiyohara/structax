@@ -87,9 +87,13 @@ class Operator(PyTreeNode, Traversal, OperatorValue):
     # A symbolic cancellation must preserve the domain of a partial map.
     requires_domain_check: ClassVar[bool] = False
 
-    @property
-    def promises(self):
-        return self.properties
+    # Whether stored indices carry conditions that only an execution can check.
+    # An answer reports them even after algebra has removed this operator.
+    requires_index_check: ClassVar[bool] = False
+
+    def index_checks(self) -> tuple:
+        """The statuses that this operator's own indices require of every answer."""
+        return ()
 
     @property
     def stored_statuses(self):
@@ -221,18 +225,18 @@ class Operator(PyTreeNode, Traversal, OperatorValue):
         if by == "conjugate":
             if self._syntax.is_real(self.dtype):
                 return self
-            return replace(self._transform(False)._transform(True), properties=self.promises)
+            return replace(self._transform(False)._transform(True), properties=self.properties)
         if by == "adjoint":
-            if self.promises.intersection(
+            if self.properties.intersection(
                 (hermitian, positive_definite, positive_semidefinite)
-            ) or (symmetric in self.promises and self._syntax.is_real(self.dtype)):
+            ) or (symmetric in self.properties and self._syntax.is_real(self.dtype)):
                 return self
-            if skew_hermitian in self.promises:
+            if skew_hermitian in self.properties:
                 return -self
             return self._transform(True)
         if by == "transpose":
-            if symmetric in self.promises or (
-                self.promises.intersection((hermitian, positive_definite, positive_semidefinite))
+            if symmetric in self.properties or (
+                self.properties.intersection((hermitian, positive_definite, positive_semidefinite))
                 and self._syntax.is_real(self.dtype)
             ):
                 return self
@@ -372,7 +376,7 @@ class Operator(PyTreeNode, Traversal, OperatorValue):
         return Oriented(
             self,
             "adjoint" if adjoint else "transpose",
-            properties=transposed_properties(self.promises),
+            properties=transposed_properties(self.properties),
         )
 
     # Optional structural views. A missing view is no evidence, even for an
@@ -384,6 +388,8 @@ class Operator(PyTreeNode, Traversal, OperatorValue):
     composition: ClassVar[tuple | None] = None
     mapped_blocks: ClassVar[Any] = None
     zero_map: ClassVar[bool] = False
+    # What a zero map replaced, if its checks still apply. It is never applied.
+    erased_source: ClassVar[Any] = None
     # Read-only representations usable as the core or basis of a factored form.
     # An arbitrary action with a unitary promise need not supply stored factors.
     triangular_storage: ClassVar[Any] = None
@@ -436,7 +442,7 @@ class Oriented(Operator):
         by = orientations[adjoint][self.orientation]
         if by == "plain":
             return self.operand
-        return replace(self, orientation=by, properties=transposed_properties(self.promises))
+        return replace(self, orientation=by, properties=transposed_properties(self.properties))
 
     def norm_bound(self):
         return self.operand.norm_bound()

@@ -184,12 +184,14 @@ def dense_pair(a):
     where=dense_pair,
     materializes_dense=True,
     shares=True,
-    theorem="Structax.Protocols.entries_product",
+    proof="Structax.Protocols.entries_product",
 )
 def form_dense_product(a: Product):
     """Store the matrix product once for every use of this form."""
     left, right = a.factors
-    return dense(left.in_orientation(left.matrix) @ right.in_orientation(right.matrix), *a.promises)
+    return dense(
+        left.in_orientation(left.matrix) @ right.in_orientation(right.matrix), *a.properties
+    )
 
 
 @reduction(
@@ -198,7 +200,7 @@ def form_dense_product(a: Product):
     forms=lambda a: (factored_forms.dense.of(a),),
     batchable=True,
     shares=True,
-    theorem="Structax.Closure.mul_mulVec",
+    proof="Structax.Closure.mul_mulVec",
 )
 def apply_shared_product(a: Product, forms, vector):
     """Apply the retained matrix to each RHS with its own status."""
@@ -213,7 +215,7 @@ def vector_chain(network):
         or network.input_ports
         or network._coefficients
         or network.coefficient != 1
-        or network.promises
+        or network.properties
         or any(w.weight is not None for w in network.wires)
         or any(
             node.conjugated or node.properties or isinstance(node.value, Operator)
@@ -252,7 +254,7 @@ def vector_chain(network):
     where=lambda a: vector_chain(a) is not None,
     forms=lambda a: (factored_forms.dense.of(vector_chain(a)[0]),),
     shares=True,
-    theorem="Structax.Hypergraph.monoidal_interchange",
+    proof="Structax.Hypergraph.monoidal_interchange",
 )
 def apply_shared_contraction(a: TensorNetwork, forms):
     """Contract the two common matrix generators before the varying vector."""
@@ -271,8 +273,8 @@ def _rhs_groups(queries, identify):
             and q.method is None
             and isinstance(q.operator, Product)
             and dense_pair(q.operator)
-            and not q.operator.promises
-            and not any(f.promises for f in q.operator.factors)
+            and not q.operator.properties
+            and not any(f.properties for f in q.operator.factors)
             and not isinstance(q.vector, Operator)
             and len(q.vector.shape) == 1
             and q.vector.dtype == q.operator.dtype
@@ -284,7 +286,7 @@ def _rhs_groups(queries, identify):
             yield op, group
 
 
-@fusion(_rhs_groups, theorem="Structax.Krylov.shared_action")
+@fusion(_rhs_groups, proof="Structax.Krylov.shared_action")
 def stacked_product(a: Product, queries):
     """Apply the factors to a block of columns and project each independent result."""
     left, right = a.factors

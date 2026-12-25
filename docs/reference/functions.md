@@ -29,8 +29,8 @@ Guide → [Operators and queries](../guide/operators-and-queries.md) ·
 | [`linalg.rational_residuals`](#structax.linalg.rational_residuals)`(A, b, r)` | The residual norm of each shifted system |
 | [`linalg.PartialFraction`](#structax.linalg.PartialFraction) | The poles and weights of $r$, prescribed or chosen for $z^{-1/2}$, $z^{p}$ or $\log z$ |
 | [`exp_action`](#structax.functions.matrix_functions.exp_action)`(A, b, times=ts, steps=m)` | One $e^{tA}b$ query per time in `ts` |
-| [`linalg.phi_action`](#structax.linalg.phi_action)`(A, b, k, times=ts, steps=m)` | One $\varphi_k(tA)b$ query per time in `ts` |
-| [`linalg.phi_action`](#structax.linalg.phi_action)`(A, B0, ..., Bp, method=TaylorExp())` | $\sum_{j=0}^{p} \varphi_j(A) B_j$ with $\varphi_j(z) = \sum_k z^k / (k+j)!$ |
+| [`linalg.phi_actions`](#structax.linalg.phi_actions)`(A, b, order=k, times=ts, method=ArnoldiFunction(num_steps=m))` | One $\varphi_k(tA)b$ query per time in `ts` |
+| [`linalg.phi_sum`](#structax.linalg.phi_sum)`(A, B0, ..., Bp, method=TaylorExp())` | $\sum_{j=0}^{p} \varphi_j(A) B_j$ with $\varphi_j(z) = \sum_k z^k / (k+j)!$ |
 
 `stx.linalg.polar(A)` returns the polar factor $U_r V_r^{\mathsf H}$ and is on the
 [operators page](operators.md). The methods that evaluate a function action,
@@ -120,10 +120,10 @@ of the selection is open, and repeated eigenvalues on either side do not affect 
 
 ## Polynomial and exponential actions
 
-With `times`, the derivatives of `exp_action` and `stx.linalg.phi_action` hold the Arnoldi
+With `times`, the derivatives of `exp_action` and `stx.linalg.phi_actions` hold the Arnoldi
 basis fixed. Import `exp_action` from `structax.functions.matrix_functions`.
 
-With `stx.methods.TaylorExp`, the derivative of `stx.linalg.phi_action` uses the block Fréchet identity
+With `stx.methods.TaylorExp`, the derivative of `stx.linalg.phi_sum` uses the block Fréchet identity
 at the Taylor degree and scaling of the primal, with adaptive stopping choices held
 fixed. Raise `max_terms` or `num_substeps` when the derivative needs more accuracy.
 
@@ -157,7 +157,9 @@ fixed. Raise `max_terms` or `num_substeps` when the derivative needs more accura
       heading_level: 3
       show_root_full_path: false
 
-::: structax.linalg.phi_action
+::: structax.linalg.phi_sum
+
+::: structax.linalg.phi_actions
     options:
       heading_level: 3
       show_root_full_path: false

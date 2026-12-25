@@ -243,12 +243,11 @@ def test_public_api_has_one_spelling_and_explicit_keywords():
             p.kind is p.VAR_KEYWORD for p in inspect.signature(function).parameters.values()
         )
         with pytest.raises(TypeError, match="tune"):
-            function(stx.linalg.dense_entries(stx.identity(2)), tune=True)
+            function(stx.linalg.dense_entries(stx.identity(2)), tune=stx.api.Tuning())
     assert list(inspect.signature(stx.serialization.save_operator).parameters) == [
         "operator",
         "path",
-        "codecs",
-        "library",
+        "rules",
     ]
     assert list(inspect.signature(stx.serialization.save_plan_metadata).parameters) == [
         "plan",
@@ -258,10 +257,10 @@ def test_public_api_has_one_spelling_and_explicit_keywords():
     assert "rules" in inspect.signature(stx.to_dense).parameters
     assert "rules" in inspect.signature(riccati.solve_continuous_are).parameters
     assert "rules" in inspect.signature(riccati.solve_discrete_are).parameters
-    assert isinstance(implicit.BFGS(), stx.methods.Method)
-    assert implicit.LBFGS(history_size=3).describe() == "LBFGS(history_size=3)"
+    assert isinstance(stx.methods.BFGS(), stx.methods.Method)
+    assert stx.methods.LBFGS(history_size=3).describe() == "stx.methods.LBFGS(history_size=3)"
     with pytest.raises(ValueError, match="history_size"):
-        implicit.LBFGS(history_size=True)
+        stx.methods.LBFGS(history_size=True)
 
 
 def test_direct_sum_shape_only_and_builder_keyword_symmetry():
@@ -282,7 +281,7 @@ def test_direct_sum_shape_only_and_builder_keyword_symmetry():
     ]
     assert (
         inspect.signature(stx.structures.block_tridiagonal).parameters["upper"].kind
-        is inspect.Parameter.POSITIONAL_OR_KEYWORD
+        is inspect.Parameter.KEYWORD_ONLY
     )
     assert (
         inspect.signature(stx.identity).parameters["dtype"].kind is inspect.Parameter.KEYWORD_ONLY

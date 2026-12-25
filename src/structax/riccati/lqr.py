@@ -16,7 +16,7 @@ from ..api.domain_functions import domain_function
 from ..backends import array_dtype, backend_of, register_kinds
 from ..families.lti_state_space.algorithms import time_scan
 from ..fields import PyTreeNode, array_leaves, map_leaves
-from ..limits import Limits
+from ..limits import Limits, strict_bool
 from ..operators import Array
 from ..result import Diagnostics, Result, Status
 from ..rules import Rules
@@ -32,9 +32,9 @@ class FiniteHorizonLQR(PyTreeNode):
         value_vectors: The value-function gradients p[t], of shape ``(T + 1, n)``.
         gains: The feedback gains K[t], of shape ``(T, m, n)``.
         offsets: The feedforward offsets k[t], of shape ``(T, m)``.
-        states: The optimal states, of shape ``(T + 1, n)``, when `x0` was given.
-        controls: The optimal controls, of shape ``(T, m)``, when `x0` was given.
-        cost: The optimal total cost, when `x0` was given.
+        states: The optimal states, of shape ``(T + 1, n)``, when `initial_state` was given.
+        controls: The optimal controls, of shape ``(T, m)``, when `initial_state` was given.
+        cost: The optimal total cost, when `initial_state` was given.
     """
 
     value_matrices: Any
@@ -62,10 +62,11 @@ def finite_horizon_lqr(
     linear_control: Array | None = None,
     terminal_linear: Array | None = None,
     offset: Array | None = None,
-    x0: Array | None = None,
+    initial_state: Array | None = None,
     horizon: int | None = None,
-    limits: Limits | None = None,
     rules: Rules | None = None,
+    limits: Limits | None = None,
+    verify_residuals: bool = True,
 ) -> Result[FiniteHorizonLQR]:
     """Minimize a finite-horizon quadratic cost with affine dynamics and costs.
 
@@ -87,7 +88,7 @@ def finite_horizon_lqr(
         linear_control: The linear control cost, ``(m,)`` or ``(T, m)``.
         terminal_linear: The linear terminal cost, ``(n,)``.
         offset: The dynamics offset, ``(n,)`` or ``(T, n)``.
-        x0: An initial state, to also return the optimal trajectory and its cost.
+        initial_state: An initial state, to also return the optimal trajectory and its cost.
         horizon: The number of stages T, when every stage array is constant.
         limits: Resource limits for the constituent plans.
         rules: The rules the constituent plans may use.
@@ -95,6 +96,7 @@ def finite_horizon_lqr(
     Returns:
         A `FiniteHorizonLQR`, or its checked `Result` with `.results(...)`.
     """
+    verify_residuals = strict_bool(verify_residuals)
     arguments = (
         a,
         b,
@@ -106,7 +108,7 @@ def finite_horizon_lqr(
         linear_control,
         terminal_linear,
         offset,
-        x0,
+        initial_state,
     )
     backend = backend_of(*arguments)
     values = tuple(None if v is None else backend.asarray(v) for v in arguments)
@@ -121,7 +123,7 @@ def finite_horizon_lqr(
         linear_control,
         terminal_linear,
         offset,
-        x0,
+        initial_state,
     ) = values
     xp = array_namespace(*(v for v in values if v is not None))
     if b.ndim not in (2, 3):
@@ -163,9 +165,9 @@ def finite_horizon_lqr(
     if (
         terminal.shape != (n, n)
         or terminal_p.shape != (n,)
-        or (x0 is not None and x0.shape != (n,))
+        or (initial_state is not None and initial_state.shape != (n,))
     ):
-        raise ValueError("expected terminal_q (n,n), terminal_linear (n,) and x0 (n,)")
+        raise ValueError("expected terminal_q (n,n), terminal_linear (n,) and initial_state (n,)")
     eps = default_rtol(dtype, max(n, m))
     limits = Limits() if limits is None else limits
     rules = default_rules if rules is None else rules
@@ -185,7 +187,7 @@ def finite_horizon_lqr(
         load = xp.concat((cross, (_adjoint(bt) @ drift + r_linear)[:, None]), axis=1)
         code = pd_status(_stop(hessian), positive=True)
         safe = xp.where(code == 0, hessian, _unit(hessian))
-        answer = _checked_solve(safe, load, limits, rules)
+        answer = _checked_solve(safe, load, limits, rules, verify_residuals)
         policy = answer.value
         code = xp.maximum(code, xp.max(answer.status))
         residual = _norm(hessian @ policy - load)
@@ -218,7 +220,7 @@ def finite_horizon_lqr(
     status = xp.maximum(xp.max(codes), hermitian_status(terminal))
     error = xp.max(errors)
     x = u = cost = None
-    if x0 is not None:
+    if initial_state is not None:
 
         def forward(state, row):
             at, bt, offset, gain, control_offset = row
@@ -226,7 +228,7 @@ def finite_horizon_lqr(
             state = at @ state + bt @ action + offset
             return state, (state, action)
 
-        initial = xp.astype(x0, dtype)
+        initial = xp.astype(initial_state, dtype)
         _, (tail, u) = time_scan(forward, initial, (a, b, c, K, k))
         x = xp.concat((initial[None], tail))
 

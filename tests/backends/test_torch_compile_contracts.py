@@ -181,8 +181,8 @@ def test_compiled_plan_is_one_wrapper_on_every_backend(backend):
     compiled = plan.compile(**({"backend": "eager"} if backend.name == "torch" else {}))
     assert isinstance(compiled, CompiledPlan)
     assert compiled.plan is plan
-    assert compiled.explain() == plan.explain()
-    assert compiled.rules_used == plan.rules_used
+    assert compiled.plan.explain() == plan.explain()
+    assert compiled.plan.rules_used == plan.rules_used
     result = compiled.results(query)
     assert int(result.status) == 0
     for value in (result.value, compiled(query), compiled(query, errors="raise")):
@@ -193,7 +193,9 @@ def test_cancelled_orthonormal_generator_names_no_placeholder_operands():
     with stx.use_backend("numpy"):
         signature = Signature(inputs=TensorSpace((Axis(2),)), outputs=TensorSpace((Axis(3),)))
         operand = TensorNetwork.from_array(
-            np.eye(3, 2), signature, properties=(stx.properties.isometric,)
+            np.eye(3, 2),
+            stx.properties.isometric,
+            signature=signature,
         )
         product = operand.H @ operand
         plan = stx.plan(product)
@@ -555,7 +557,7 @@ def _domain_case(name):
                 torch.ones(2, dtype=torch.complex128),
             )
         case "bfgs":
-            optimizer = stx.implicit.BFGS()
+            optimizer = stx.methods.BFGS()
             return (
                 lambda x: stx.implicit.minimize(lambda y: y.square().sum(), x, method=optimizer)
             ), (tensor([2.0]),)
@@ -1166,14 +1168,18 @@ class _Inspecting(Module):
     def __init__(self, model):
         super().__init__()
         self.model = model
-        self.fast = model.__call__.with_checks("fast")
+        self.fast = model.__call__.with_options(verify_residuals=False)
 
     def forward(self, x):
         call = self.model.__call__
-        names = ("plan", "explain", "results", "cost", "diagram", "program", "with_checks")
+        names = ("plan", "explain", "results", "cost", "diagram", "program", "with_options")
         assert all(callable(getattr(call, name)) for name in names)
-        assert (call.checks, self.fast.checks) == ("full", "fast")
-        return call.with_checks("full")(x), self.fast(x), self.fast.with_checks("full")(x)
+        assert (call.verify_residuals, self.fast.verify_residuals) == (True, False)
+        return (
+            call.with_options(verify_residuals=True)(x),
+            self.fast(x),
+            self.fast.with_options(verify_residuals=True)(x),
+        )
 
 
 def test_bound_compute_call_keeps_its_inspection_api_under_capture():

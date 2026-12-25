@@ -87,9 +87,9 @@ from ..result import Status
 from ..rules import forms as factored_forms
 from ..rules.core import (
     Pullback,
-    derivative,
     fact,
     properties_of,
+    pullback,
     reduction,
     tangent,
 )
@@ -799,7 +799,7 @@ def constrained_solve_tangent(query: ConstrainedSolve, value, d, *, original):
     return offset + _solve_free(exact, d(force) - _act(a.coefficient, offset), query.method)
 
 
-@derivative(ConstrainedSolve, proof="Structax.Constrained.sensitivity", reference=_REFERENCE)
+@pullback(ConstrainedSolve, proof="Structax.Constrained.sensitivity", reference=_REFERENCE)
 def constrained_solve_pullback(query: ConstrainedSolve, value, cotangent, *, original):
     """One adjoint solve of the same bordered system gives the cotangents b̄ = X x̄ and
     d̄ = C⁺ᴴ (x̄ − A b̄), which pair with the variations of the two block rows."""
@@ -871,7 +871,7 @@ def restricted_logdet_tangent(query: RestrictedLogDet, value, d, *, original):
     return d(lambda q: variation(q.operator))
 
 
-@derivative(
+@pullback(
     RestrictedLogDet, proof="Structax.Constrained.restricted_det_constant_rank", reference=_GMRF
 )
 def restricted_logdet_pullback(query: RestrictedLogDet, value, cotangent, *, original):

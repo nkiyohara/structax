@@ -11,7 +11,8 @@ import numpy as np
 
 from ..algebra import TensorNetwork
 from ..backends import by_name
-from ..rules.library import select
+from ..rules import Rules
+from .codecs import selected_codecs
 from .objectives import restore_selection, selection
 from .operators import (
     _array_dtype,
@@ -124,10 +125,9 @@ def _dynamic_rules_fingerprint(rules):
         rules.kernels.require_portable()
         target = rules.mode
         signatures.append(
-            (rules.kernels.fingerprint, _json((target, rules.device, rules.tf32, rules.providers)))
+            (rules.kernels.fingerprint, _json((target, rules.device, rules.tf32, rules.contracts)))
         )
-        if rules.codecs:
-            signatures.append(("codecs", _json(rules.codecs.contract)))
+        signatures.append(("codecs", _json(selected_codecs(rules).contract)))
     return _fingerprint(tuple(rules), tuple(signatures))
 
 
@@ -177,9 +177,8 @@ def _plan_symbols(rules, codecs):
 class _PlanCodec:
     """Data-only object table preserving the identity of SSA values and shared goals."""
 
-    def __init__(self, rules, binding=None, *, codecs=None):
-        if codecs is None:
-            codecs = rules.codecs or _plan_rules(None).codecs
+    def __init__(self, rules, binding=None):
+        codecs = selected_codecs(rules)
         self.binding = binding
         self.symbols = _plan_symbols(rules, codecs)
         self.symbols.update(codecs.records)
@@ -334,7 +333,7 @@ class _PlanCodec:
         return result
 
 
-def save_plan(plan, path, *, codecs=None, library=None):
+def save_plan(plan, path):
     """Atomically store an executable plan and its selected policy as versioned JSON.
 
     Arrays and arbitrary Python callables are unsupported. The checkpoint retains
@@ -355,11 +354,17 @@ def save_plan(plan, path, *, codecs=None, library=None):
 
     if not isinstance(plan, Plan):
         raise TypeError("save_plan expects a Plan")
-    _, codecs = select(library, plan.rules, codecs, _plan_rules(None))
+    codecs = selected_codecs(plan.rules)
     plan.rules.kernels.require_portable()
-    codec = _PlanCodec(plan.rules, codecs=codecs)
+    codec = _PlanCodec(plan.rules)
     root = codec.encode((plan._layout, plan._assembled, plan.limits, plan.tuning, plan.joint_cost))
-    payload = {"root": root, "objects": codec.objects, "objective": selection(plan.objective)}
+    payload = {
+        "root": root,
+        "objects": codec.objects,
+        "objective": selection(plan.objective),
+        "names": dict(plan._names),
+        "batch_text": plan._batch_text,
+    }
     document = {
         "schema": "structax.plan",
         "version": _PLAN_VERSION,
@@ -394,7 +399,7 @@ def _reproduces(assembled, replay):
     return list(programs(again)) == list(programs(assembled))
 
 
-def load_plan(path, *, rules=None, codecs=None, library=None):
+def load_plan(path, *, rules: Rules | None = None):
     """Restore a Plan without search, rejecting incompatible schema or installed rules.
 
     `save_plan` shows a round trip.
@@ -407,7 +412,8 @@ def load_plan(path, *, rules=None, codecs=None, library=None):
     from ..planner.replay import Replay
     from ..planner.structure import InputLayout
 
-    rules, codecs = select(library, rules, codecs, _plan_rules(None))
+    rules = _plan_rules(rules)
+    codecs = selected_codecs(rules)
     try:
         with open(path, encoding="ascii") as stream:
             document = json.load(stream)
@@ -426,7 +432,7 @@ def load_plan(path, *, rules=None, codecs=None, library=None):
         if document["checksum"] != sha256(_json(payload).encode("ascii")).hexdigest():
             raise ValueError("Plan checksum mismatch")
 
-        codec = _PlanCodec(rules, rules.bind(by_name(document["backend"])), codecs=codecs)
+        codec = _PlanCodec(rules, rules.bind(by_name(document["backend"])))
         codec.objects = payload["objects"]
         root = codec.decode(payload["root"])
         if not isinstance(root, tuple) or len(root) != 5:
@@ -461,7 +467,24 @@ def load_plan(path, *, rules=None, codecs=None, library=None):
                 lambda: _reproduces(assembled, replay),
             )
         target = restore_selection(structure, assembled, payload["objective"], price, tuning)
-        return Plan(structure, assembled, rules, limits, tuning, target, price)
+        names, batch_text = payload["names"], payload["batch_text"]
+        if not isinstance(names, dict) or not all(
+            isinstance(label, str) and label for label in names.values()
+        ):
+            raise ValueError("Invalid plan operand names")
+        if batch_text is not None and not isinstance(batch_text, str):
+            raise ValueError("Invalid batch explanation")
+        return Plan(
+            structure,
+            assembled,
+            rules,
+            limits,
+            tuning,
+            target,
+            price,
+            _names=tuple(names.items()),
+            _batch_text=batch_text,
+        )
     except (KeyError, TypeError, IndexError, AttributeError, RecursionError) as error:
         raise ValueError(f"Invalid plan checkpoint: {error}") from error
 
@@ -479,7 +502,7 @@ def plan_cache_key(structure, limits, verify_residuals, rules, *, mask=None):
     )
     # A callable record can carry configuration. Inspect only the records
     # explicitly selected by this binding, leaving opaque callbacks alone.
-    codecs = rules.codecs or _plan_rules(None).codecs
+    codecs = selected_codecs(rules)
     records = dict(codecs.records)
     records.update((kind.__name__, kind) for kind in codecs.plan_types)
     key = _json(_encode(core, records=records)) + _rules_fingerprint(rules)

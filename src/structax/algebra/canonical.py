@@ -7,7 +7,7 @@ from .. import kernels
 from ..backends import canonical_dtype
 from ..fields import array_leaves
 from ..kernels.declare import SymbolicValue, active_builder
-from ..operators import Identity, Operator, Zero, operators_in, same
+from ..operators import Identity, Operator, Zero, checks_indices, operators_in, same
 from ..operators.helpers import promote_dtypes
 from ..properties import isometric, unitary
 from .nodes import TensorNode, Wire, _Coefficient, _operator_symbol
@@ -238,6 +238,16 @@ def incidence_order(network, node_colors, wire_colors):
     return tuple(key for key, _, _ in parts), tuple(i for _, fs, _ in parts for i in fs)
 
 
+def _index_checked(nodes):
+    """The operators whose index checks outlive these generators, once per stored operator."""
+    kept = []
+    for f in nodes:
+        for a in (f.value, *getattr(f, "_checked", ())):
+            if checks_indices(a) and not any(same(a, other) for other in kept):
+                kept.append(a)
+    return tuple(kept)
+
+
 def _coefficient(nodes, weights=(), retained=(), *, zero=False, cancellations=()):
     values = [v for v in (*(f.value for f in nodes), *weights) if hasattr(v, "dtype")]
     dtype = promote_dtypes(
@@ -247,13 +257,14 @@ def _coefficient(nodes, weights=(), retained=(), *, zero=False, cancellations=()
     for f in nodes:
         if isinstance(f, _Coefficient):
             statuses.update((id(code), code) for code in f._statuses)
+    checked = _index_checked(nodes)
     cancellations = (
         *cancellations,
         *(c for f in nodes if isinstance(f, _Coefficient) for c in f.cancellations),
     )
-    if dtype is None and not statuses and not cancellations:
+    if dtype is None and not statuses and not cancellations and not checked:
         return ()
-    if retained and not statuses and not cancellations:
+    if retained and not statuses and not cancellations and not checked:
         remaining = [f.value for f in retained]
         existing = promote_dtypes(
             *(v.dtype if isinstance(v, Operator) else canonical_dtype(v) for v in remaining)
@@ -264,7 +275,12 @@ def _coefficient(nodes, weights=(), retained=(), *, zero=False, cancellations=()
     unit = (kernels.zeros if zero else kernels.ones)((), dtype=dtype or "real", like=like)
     return (
         _Coefficient(
-            unit, Signature(), (), _statuses=tuple(statuses.values()), cancellations=cancellations
+            unit,
+            Signature(),
+            (),
+            _statuses=tuple(statuses.values()),
+            _checked=checked,
+            cancellations=cancellations,
         ),
     )
 

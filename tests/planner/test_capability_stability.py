@@ -192,7 +192,8 @@ def test_compile_validates_frozen_choices_without_replanning():
         supported = stx.plan(query, rules=ROUTES.without("cheap_nested").with_kernels(LIBRARY))
         chosen = (supported.rules_used, str(supported.cost()))
         compiled = supported.compile()
-        assert (compiled.rules_used, str(compiled.cost())) == chosen
+        assert compiled.plan is supported
+        assert (compiled.plan.rules_used, str(compiled.plan.cost())) == chosen
         np.testing.assert_array_equal(compiled(query), [2.0, 8.0])
 
 

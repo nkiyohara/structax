@@ -17,6 +17,7 @@ Guide → [Planning and limits](../guide/planning-and-limits.md) ·
 | [`compute`](#structax.compute) | Answer queries together, sharing every common factorization; or decorate a query builder |
 | [`results`](#structax.results), [`values`](#structax.values) | Answers with their status and diagnostics; the values of such a tree |
 | [`recover`](#structax.recover) | Keep successful columns or batch lanes and take failed ones from a matching fallback |
+| [`stop_gradient`](#structax.stop_gradient) | Hold an array, operator, handle or tree constant in every derivative |
 | [`batch`](#structax.batch) | Independent queries over leading array axes, with one scalar plan |
 | [`plan`](#structax.plan), [`api.Plan`](#structax.api.Plan), [`api.CompiledPlan`](#structax.api.CompiledPlan) | A reusable plan made without reading values; the same, compiled once |
 | [`factor`](#structax.factor) | An operator factored once, reusable across later queries and expressions |
@@ -39,7 +40,9 @@ Guide → [Planning and limits](../guide/planning-and-limits.md) ·
 `optimize="forward"`. For `optimize="joint"`, select the reverse work to
 price with `argnums=0` or `argnums=(0, 2)` on a decorated builder. Use
 `wrt=(K,)` for bound operands on a query. The [planning guide](../guide/planning-and-limits.md#choosing-the-optimization-objective)
-covers aliases, opaque dependencies and limits.
+covers aliases, opaque dependencies and limits. A joint plan does not price the
+derivative of an input that the builder stops with `stx.stop_gradient`,
+`jax.lax.stop_gradient` or `Tensor.detach`. `explain` lists it as `constant`.
 
 `Plan.objective` records the request and selected slots. For joint plans,
 `Plan.joint_cost` and `Plan.cost().joint` report forward, reverse and total
@@ -56,12 +59,11 @@ alone on NumPy.
 
 By default a failed floating-point answer is NaN and a failed integer or boolean
 answer raises. `errors="raise"` raises `NumericalError` for any failure; `errors="nan"`
-asks for NaN everywhere and refuses queries whose integer or boolean values cannot
-hold it. Every inexact answer marked `OK` is finite.
+uses the default behavior. Every inexact answer marked `OK` is finite.
 `errors="warn"` preserves the default handling and emits a `RuntimeWarning` for
 concrete failures. Traced inexact answers use callback-free NaN masking.
 See [check levels](../guide/results-and-failures.md#what-a-solve-checks) for
-`checks="full"`, `checks="fast"` and `fn.with_checks(...)`.
+`verify_residuals=True`, `verify_residuals=False` and `fn.with_options(...)`.
 
 ::: structax.compute
     options:
@@ -79,6 +81,11 @@ See [check levels](../guide/results-and-failures.md#what-a-solve-checks) for
       show_root_full_path: false
 
 ::: structax.recover
+    options:
+      heading_level: 3
+      show_root_full_path: false
+
+::: structax.stop_gradient
     options:
       heading_level: 3
       show_root_full_path: false
@@ -345,17 +352,7 @@ Use `structax.api.default_rules` for the installed selection. [Compose a
 library](../guide/extending.md) to bind a smaller set of rules, kernels
 and codecs together.
 
-::: structax.api.default_library
-    options:
-      heading_level: 3
-      show_root_full_path: false
-
-::: structax.api.default_codecs
-    options:
-      heading_level: 3
-      show_root_full_path: false
-
-::: structax.rules.Library
+::: structax.api.Tuning
     options:
       heading_level: 3
       show_root_full_path: false
@@ -405,7 +402,7 @@ and codecs together.
       heading_level: 3
       show_root_full_path: false
 
-::: structax.rules.derivative
+::: structax.rules.pullback
     options:
       heading_level: 3
       show_root_full_path: false
@@ -460,7 +457,7 @@ and codecs together.
 Version 0.4 uses format 2 for both operators and plans. Recreate older
 checkpoints from the original inputs. The loader rejects unsupported format
 versions before reconstructing records. Extension records require the same
-explicit provider library or codec selection used at save time.
+provider selection passed through `rules=` at save time.
 
 ::: structax.serialization
     options:

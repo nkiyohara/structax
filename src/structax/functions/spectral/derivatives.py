@@ -6,7 +6,7 @@ from ...errors import Unsupported
 from ...ir import ask, guard, require
 from ...properties import hermitian
 from ...queries import solve
-from ...rules.core import Pullback, derivative, properties_of, tangent
+from ...rules.core import Pullback, properties_of, pullback, tangent
 from ._common import _action, _adjoint, _at_pivot, _nonzero, _phase_pivot
 from .queries import Eigenpairs, SingularTriplets
 from .svd import diagonal_metric_triplets, metric_singular_triplets
@@ -164,7 +164,7 @@ def eigenpairs_tangent(query: Eigenpairs, value, d):
     return _eigenpair_change(projected, values, vectors)
 
 
-@derivative(
+@pullback(
     Eigenpairs,
     where=_full_exact,
     proof="Structax.Derivatives.eigenpairs",
@@ -260,7 +260,7 @@ def metric_eigenpairs_tangent(query: Eigenpairs, value, d):
     return _pencil_change(projections, fixed, values, vectors)
 
 
-@derivative(
+@pullback(
     Eigenpairs,
     where=_full_pencil,
     proof="Structax.MatFuncKron.metric_eigenpairs",
@@ -293,7 +293,7 @@ def singular_triplets_tangent(query: SingularTriplets, value, d, *, held):
     return _wanted_triplets(parts, query.k)
 
 
-@derivative(
+@pullback(
     SingularTriplets,
     where=_exact,
     proof="Structax.Derivatives.singular_triplets",
@@ -326,7 +326,7 @@ def metric_triplets_tangent(query: SingularTriplets, value, d, *, held):
     )
 
 
-@derivative(
+@pullback(
     SingularTriplets,
     producers=(metric_singular_triplets, diagonal_metric_triplets),
     specializes=singular_triplets_pullback,

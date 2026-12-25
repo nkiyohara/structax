@@ -544,9 +544,7 @@ def test_tensor_train_composes_with_ergonomics_and_randomized_methods():
         stx.solve(
             spd,
             v,
-            method=stx.methods.CG(
-                rtol=1e-10, preconditioner=stx.preconditioning.Nystrom(6, key=key)
-            ),
+            method=stx.methods.CG(rtol=1e-10, preconditioner=stx.methods.Nystrom(6, key=key)),
         ),
         limits=stx.Limits(max_dense_entries=0),
     )

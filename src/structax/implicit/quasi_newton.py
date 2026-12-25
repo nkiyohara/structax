@@ -1,53 +1,29 @@
 """BFGS and L-BFGS updates with a common stationary-point check."""
 
-from dataclasses import dataclass, replace
+from dataclasses import replace
 
 from array_api_compat import array_namespace
 
 from ..api import results as execute_results
-from ..backends import backend_of, register_kinds
+from ..backends import backend_of
 from ..curvature import bfgs_inverse
-from ..fields import static
-from ..methods import Method
+from ..methods import LBFGS
 from ..queries import apply
 from ..result import Status
 from ._iteration import _norm
 
 
-@dataclass(frozen=True)
-class BFGS(Method):
-    """BFGS forward iterations with implicit derivatives of the exact final Hessian.
-
-    ``scale`` is the positive initial inverse-Hessian scale. ``inner_method`` optionally
-    names the linear method used for implicit derivatives, such as ``stx.methods.CG()``.
-    The full history is retained, bounded by ``max_iterations``.
-    """
-
-    scale: float = static(default=1.0)
-    inner_method: Method | None = None
-
-    def __post_init__(self):
-        self._real("scale", positive=True)
-        if self.inner_method is not None and not isinstance(self.inner_method, Method):
-            raise TypeError("BFGS inner_method must be a Method or None")
-
-
-@dataclass(frozen=True)
-class LBFGS(BFGS):
-    """BFGS with only the most recent ``history_size`` curvature pairs."""
-
-    history_size: int = static(default=10)
-
-    def __post_init__(self):
-        super().__post_init__()
-        self._count("history_size")
-
-
-register_kinds(BFGS, LBFGS)
-
-
 def _quasi_newton(
-    objective, gradient, initial, params, optimizer, atol, max_iterations, rules, limits
+    objective,
+    gradient,
+    initial,
+    params,
+    optimizer,
+    atol,
+    max_iterations,
+    rules,
+    limits,
+    verify_residuals,
 ):
     xp = array_namespace(initial)
     backend = backend_of(initial)
@@ -70,9 +46,10 @@ def _quasi_newton(
     def advance(state):
         point, steps, changes, iterations, _ = state
         x, g, norm, value = point
-        approximation = bfgs_inverse(steps, changes, scale=optimizer.scale)
+        approximation = bfgs_inverse(steps, changes, inverse_scale=optimizer.inverse_scale)
         direction = execute_results(
             apply(approximation, -g),
+            verify_residuals=verify_residuals,
             rules=rules,
             limits=replace(limits, max_dense_entries=0),
         )

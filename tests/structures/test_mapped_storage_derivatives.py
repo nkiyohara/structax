@@ -68,13 +68,15 @@ def test_implicit_upper_mapped_constructors(backend):
     expected = np.stack([np.linalg.solve(band_matrix(x, y), z) for x, y, z in zip(ds, ls, rhs)])
     query = stx.batch(
         lambda d, lower, b: stx.solve(
-            stx.structures.block_tridiagonal(d, lower, None, stx.positive_definite), b
+            stx.structures.block_tridiagonal(d, lower, stx.positive_definite, upper=None), b
         ),
         *map(array, (ds, ls, rhs)),
     )
     assert_close(value(query), expected, rtol=2e-11, atol=2e-11)
     op = stx.structures.mapped_direct_sum(
-        lambda d, lower: stx.structures.block_tridiagonal(d, lower, None, stx.positive_definite),
+        lambda d, lower: stx.structures.block_tridiagonal(
+            d, lower, stx.positive_definite, upper=None
+        ),
         array(ds),
         array(ls),
     )
@@ -92,7 +94,7 @@ def test_joint_selected_inverse_derivatives(backend, complex_):
     lower = array(lower)
 
     def query(diagonal):
-        op = stx.structures.block_tridiagonal(diagonal, lower, None, stx.positive_definite)
+        op = stx.structures.block_tridiagonal(diagonal, lower, stx.positive_definite, upper=None)
         return (
             stx.solve(op, rhs),
             stx.structures.inverse_blocks(op),
@@ -142,7 +144,7 @@ def test_banded_determinant_linear_cost(backend, query_name):
         for n in [8, 16, 32]:
             d, lower = band_data(n)
             op = stx.structures.block_tridiagonal(
-                array(d), array(lower), None, stx.positive_definite
+                array(d), array(lower), stx.positive_definite, upper=None
             )
             query = getattr(stx, query_name)(op)
             cost = stx.cost(query, derivative=mode, limits=LIMITS)
@@ -165,7 +167,7 @@ def test_triangular_mapped_ad_and_determinants(backend, complex_):
 
     def action(diagonal):
         op = stx.structures.mapped_direct_sum(
-            stx.state_space.semiseparable_triangular, diagonal, u, v
+            stx.structures.semiseparable_triangular, diagonal, u, v
         )
         return value(stx.apply(op, rhs)).real.sum()
 
@@ -183,7 +185,7 @@ def test_triangular_mapped_ad_and_determinants(backend, complex_):
         query_fn = getattr(stx, query_name)
 
         def objective(diagonal):
-            op = stx.state_space.semiseparable_triangular(diagonal, u[0], v[0])
+            op = stx.structures.semiseparable_triangular(diagonal, u[0], v[0])
             answer = value(query_fn(op))
             return answer[1] + 0.7 * answer[0].real if query_name == "slogdet" else answer
 
@@ -199,7 +201,7 @@ def test_triangular_mapped_ad_and_determinants(backend, complex_):
         for mode in ["forward", "reverse"]:
             costs = []
             for n in [16, 32, 64]:
-                op = stx.state_space.semiseparable_triangular(
+                op = stx.structures.semiseparable_triangular(
                     array(np.ones(n) * 2), array(np.ones((n, 2))), array(np.ones((n, 2)))
                 )
                 costs.append(flops(stx.cost(query_fn(op), derivative=mode, limits=LIMITS)))
@@ -239,7 +241,7 @@ def test_diagonal_block_state_storage_action_and_scaling(backend):
         c = rng.normal(size=(n, q, r)) / r
         d = rng.normal(size=(q, p))
         x = rng.normal(size=(n * p, 2))
-        op = stx.state_space.block_causal_state_space(*map(array, (a, b, c, d)))
+        op = stx.structures.block_causal_state_space(*map(array, (a, b, c, d)))
         assert op.transitions.shape == (n, r)
         matrix = np.zeros((n * q, n * p), dtype=complex)
         state = np.zeros((r, n * p), dtype=complex)
@@ -254,13 +256,13 @@ def test_diagonal_block_state_storage_action_and_scaling(backend):
             value(stx.apply(op.H, y)), matrix.conj().T @ to_host_array(y), rtol=2e-11, atol=2e-11
         )
         costs.append(flops(stx.cost(stx.apply(op, array(x)), limits=LIMITS)))
-        lti = stx.state_space.lti_state_space(
+        lti = stx.structures.lti_state_space(
             stx.diag(array(a[0])), array(b[0]), array(c[0]), length=n, d=array(d)
         )
         assert isinstance(lti.transitions, stx.operators.Diagonal)
         assert lti.transitions.shape == (r, r)
         assert not any(x.shape == (n, r, r) for x in array_leaves(lti))
-        constant = stx.state_space.block_causal_state_space(
+        constant = stx.structures.block_causal_state_space(
             array(np.broadcast_to(a[0], a.shape)),
             array(np.broadcast_to(b[0], b.shape)),
             array(np.broadcast_to(c[0], c.shape)),
@@ -359,8 +361,12 @@ def test_two_leading_axes_symmetric_band_derivatives(backend):
     def query(diagonal):
         return stx.batch(
             lambda d, lwr, b: (
-                stx.solve(stx.structures.block_tridiagonal(d, lwr, None, stx.positive_definite), b),
-                stx.logdet(stx.structures.block_tridiagonal(d, lwr, None, stx.positive_definite)),
+                stx.solve(
+                    stx.structures.block_tridiagonal(d, lwr, stx.positive_definite, upper=None), b
+                ),
+                stx.logdet(
+                    stx.structures.block_tridiagonal(d, lwr, stx.positive_definite, upper=None)
+                ),
             ),
             diagonal,
             lower,
@@ -407,7 +413,7 @@ def test_diagonal_state_transition_derivatives(backend):
     direct = array(np.broadcast_to(np.eye(2), (n, 2, 2)).copy())
 
     def objective(a):
-        op = stx.state_space.block_causal_state_space(a, b, c, direct)
+        op = stx.structures.block_causal_state_space(a, b, c, direct)
         return value(stx.apply(op.H, x)).real.sum()
 
     if name != "numpy":
@@ -439,7 +445,7 @@ def test_long_diagonal_affine_prefix(backend, monkeypatch):
 
     def objective(t):
         return value(
-            stx.apply(stx.state_space.block_causal_state_space(t * transitions, b, c, direct), rhs)
+            stx.apply(stx.structures.block_causal_state_space(t * transitions, b, c, direct), rhs)
         ).sum()
 
     state = np.zeros(rank)
@@ -464,7 +470,7 @@ def test_empty_band_determinant_derivatives(backend):
     def objective(diagonal):
         return value(
             stx.logdet(
-                stx.structures.block_tridiagonal(diagonal, point, None, stx.positive_definite)
+                stx.structures.block_tridiagonal(diagonal, point, stx.positive_definite, upper=None)
             )
         )
 

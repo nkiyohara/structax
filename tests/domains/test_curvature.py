@@ -83,7 +83,14 @@ def test_factored_kfac_uses_separate_shifts(factors):
 def test_kfac_preserves_operator_promises(factors):
     a, g = factors
     a = stx.dense(-a, stx.hermitian)
-    h = cx.kfac(a, g, damping=0.4, properties=(stx.hermitian,))
+    h = stx.assume(
+        cx.kfac(
+            a,
+            g,
+            damping=0.4,
+        ),
+        stx.hermitian,
+    )
     assert h.properties == frozenset((stx.hermitian,))
     assert h.terms[0].factors[0] is a
 
@@ -142,7 +149,7 @@ def test_gauss_newton_jacobian_and_fisher_with_cg():
     jacobian = stx.jacobian(coordinates, x)
     j = jax.jacfwd(coordinates)(x)
     p = jax.nn.softmax(coordinates(x))
-    weight = cx.softmax_fisher(p)
+    weight = cx.softmax_jacobian(p)
     h = cx.gauss_newton(jacobian, weights=weight, damping=0.2)
     expected = j.T @ (jnp.diag(p) - jnp.outer(p, p)) @ j + 0.2 * jnp.eye(x.size)
     rhs = jnp.linspace(0.1, 0.5, x.size)
@@ -195,7 +202,7 @@ def test_softmax_jacobian_and_fisher_have_constant_null_vector():
     logits = jnp.array([0.4, -0.2, 0.7, 0.1])
     probs = jax.nn.softmax(logits)
     expected = jax.jacfwd(jax.nn.softmax)(logits)
-    for h in (cx.softmax_jacobian(probs), cx.softmax_fisher(probs)):
+    for h in (cx.softmax_jacobian(probs), cx.softmax_jacobian(probs).H):
         _check_action(h, expected)
         assert {stx.hermitian, stx.positive_semidefinite} <= h.properties
         assert_ok_value(
@@ -205,7 +212,7 @@ def test_softmax_jacobian_and_fisher_have_constant_null_vector():
             atol=1e-12,
         )
 
-    h = cx.softmax_fisher(probs)
+    h = cx.softmax_jacobian(probs)
     rhs = logits - logits.mean()
     damped = h + 0.2 * stx.structures.identity_like(h)
     assert_ok_value(

@@ -1,7 +1,12 @@
-"""The same scaled residual arithmetic for traced rules and native solves."""
+"""The same scaled residual arithmetic for traced rules and native solves.
 
-from math import sqrt
-from typing import Any, Literal
+Norms are pairs (power, length) that stand for 2^power · length. A residual, a
+right-hand side and an absolute tolerance keep separate powers until they are
+compared, so a large entry cannot make a small residual or tolerance vanish.
+"""
+
+from math import frexp, sqrt
+from typing import Any, Literal, NamedTuple
 
 import numpy as np
 
@@ -44,6 +49,31 @@ def stored_norm_lower_bound(k, magnitude, peak, rank_bound, dtype):
 def spectral_gap(n: int, precision: np.finfo) -> float:
     """Relative separation used both in operator simplification and at execution."""
     return float(8.0 * int(n) * precision.eps)
+
+
+def residual_format(a_dtype, b_dtype, default_dtype=None):
+    """The dtype of b − A x, whether each operand needs a cast, and its exponent range.
+
+    A cast changes only the precision, since a real operand may meet a complex one.
+    """
+    dtype = working_dtype(a_dtype, b_dtype)
+    if dtype == "real":
+        dtype = default_dtype()
+    info = np.finfo(dtype)
+    casts = tuple(
+        source.kind not in "fc" or np.finfo(source).dtype != info.dtype
+        for source in (a_dtype, b_dtype)
+    )
+    return np.dtype(dtype).name, *casts, int(info.maxexp), int(info.nmant)
+
+
+class Residual(NamedTuple):
+    """The norm of a residual, its two scaled parts, and what products with them can lose."""
+
+    norm: Any
+    parts: tuple
+    losses: tuple
+    rows: int
 
 
 class Accuracy:
@@ -174,7 +204,8 @@ class Accuracy:
         the directional lower estimate ‖Ax‖ ≤ ‖A‖ ‖x‖.
         """
         # The ratio can be finite even when a physical column norm overflows.
-        return self._relative_error(a_x, x, norm, *self._scaled_residual(a_x, b))
+        residual, rhs, exponent = self._lengths(a_x, b)
+        return self._relative_error(a_x, x, norm, residual, rhs, exponent)
 
     def backward_error_metrics(self, a_x: Array, x: Array, b: Array, norm: Array | None):
         """Return backward error, residual norm and RHS norm from one residual evaluation.
@@ -182,11 +213,15 @@ class Accuracy:
         The norms are unscaled physical 2-norms, per column. No operator action or
         additional norm reduction is performed; the error retains overflow-safe scaling.
         """
-        residual, rhs_norm, exponent = self._scaled_residual(a_x, b)
-        error = self._relative_error(a_x, x, norm, residual, rhs_norm, exponent)
-        return error, self.k.ldexp(residual, exponent), self.k.ldexp(rhs_norm, exponent)
+        residual, rhs, exponent = self._lengths(a_x, b)
+        error = self._relative_error(a_x, x, norm, residual, rhs, exponent)
+        return error, *(self.k.ldexp(length, power) for power, length in (residual, rhs))
 
-    def _relative_error(self, a_x, x, norm, residual, rhs_norm, exponent):
+    def _relative_error(self, a_x, x, norm, residual, rhs, exponent):
+        # A ratio needs one common power, here that of the larger of b and A x.
+        residual, rhs_norm = (
+            self.k.ldexp(length, power - exponent) for power, length in (residual, rhs)
+        )
         if norm is None:
             power, length = self.scaled_length(a_x)
             bound = self.k.ldexp(length, power - exponent)
@@ -206,37 +241,230 @@ class Accuracy:
         return self.k.div(residual, self._nonzero(bound + rhs_norm))
 
     def within_tolerance(self, a_x: Array, b: Array, rtol: float, atol: float) -> Array:
-        """Whether ‖b − A x‖ ≤ rtol ‖b‖ + atol per column, computed with the same scaling
-        as `backward_error` so that very small and very large systems behave alike."""
+        """Whether ‖b − A x‖ ≤ rtol ‖b‖ + atol per column, at any scale of the three terms."""
         if isinstance(rtol, (int, float)) and isinstance(atol, (int, float)) and rtol == atol == 0:
             return self.k.all(self.k.logical_and(self.k.isfinite(a_x), self.k.eq(a_x, b)), axis=0)
-        residual, rhs_norm, exponent = self._scaled_residual(a_x, b)
-        absolute = self._scalar_like(atol, rhs_norm)
-        threshold = self.k.add(self.k.mul(rtol, rhs_norm), self.k.ldexp(absolute, -exponent))
-        return self.k.logical_and(self.k.isfinite(residual), self.k.le(residual, threshold))
+        residual, rhs, _ = self._lengths(a_x, b)
+        return self.at_most(residual, (rtol, rhs), (atol,))
+
+    def at_most(self, value, *terms):
+        """Whether a finite norm is at most a finite sum of products of nonnegative factors.
+
+        The norm is a pair (power, length). So is a factor, unless it is a number or
+        an array. All terms are divided by the largest of them. What underflows is then
+        negligible against that one, and a zero bound admits only a zero norm.
+        """
+        power, length = value
+        products = []
+        for factors in terms:
+            literal = [isinstance(f, (int, float)) for f in factors]
+            if any(number and f == 0 for number, f in zip(literal, factors, strict=True)):
+                continue
+            exponent, fraction = self._product(factors, self.dtype(length))
+            if all(literal):
+                fraction = self._scalar_like(fraction, length)
+            else:
+                # The power of a zero product must not become the common one.
+                exponent = self.k.where(self.k.eq(fraction, 0), power, exponent)
+            products.append((exponent, fraction))
+        largest = power
+        for exponent, _ in products:
+            largest = self.k.maximum(largest, exponent)
+        bound = self._scalar_like(0, length)
+        for exponent, fraction in products:
+            bound = bound + self.k.ldexp(fraction, exponent - largest)
+        within = self.k.le(self.k.ldexp(length, power - largest), bound)
+        # An infinite factor is an overflow, not a tolerance that admits everything.
+        finite = self.k.logical_and(self.k.isfinite(length), self.k.isfinite(bound))
+        return self.k.logical_and(finite, within)
+
+    def quotient(self, x, y):
+        """‖x‖ / ‖y‖ per column as a pair (power, length), or zero where y vanishes."""
+        (power, length), (unit, divisor) = self.scaled_length(x), self.scaled_length(y)
+        vanishes = self.k.eq(divisor, 0)
+        length = self.k.where(vanishes, 0, length)
+        return power + -unit, self.k.div(length, self.k.where(vanishes, 1, divisor))
+
+    def _product(self, factors, dtype):
+        """The power and the fraction of a product of numbers, arrays and pairs."""
+        ordinary = int(np.finfo(dtype).maxexp) // 4
+        power, fraction = 0, 1.0
+        for factor in factors:
+            if isinstance(factor, tuple):
+                exponent, value = factor
+            elif isinstance(factor, (int, float)):
+                # The number itself can lie outside the range of the working precision.
+                # One of ordinary size stays the literal that the caller wrote.
+                value, exponent = frexp(factor)
+                if abs(exponent) <= ordinary:
+                    value, exponent = float(factor), 0
+            else:
+                value, exponent = self.k.frexp(factor)
+            power, fraction = exponent + power, value * fraction
+        return power, fraction
 
     def _scalar_like(self, value, array):
         return self.k.ones((), dtype=self.dtype(array), like=array) * value
 
-    def _scaled_residual(self, a_x, b):
-        dtype = working_dtype(self.dtype(a_x), self.dtype(b))
-        if dtype == "real":
-            dtype = self.default_dtype()
+    def residual(self, a_x, b, bounds=()):
+        """The residual b − A x of each column, prepared for the adjoint of A.
+
+        One scale cannot hold every residual: a product of Aᴴ with a small row can vanish
+        beside a large row, and yet decide whether Aᴴ r is small. The rows are therefore split
+        where they fall below about the square root of the range under the largest one, and
+        each part has its own power. `parts` are two pairs (power, vector). Apply Aᴴ to both
+        vectors and pass the images to `combine`.
+
+        A part lifts its smallest row above one by the length of a significand if it can.
+        Products with the smallest normal entries of A then stay normal, and so do their
+        differences. `bounds` estimate ‖A‖, each as a tuple of factors as in `at_most`. They
+        keep products with a large A finite.
+        """
+        maxexp, nmant = self._residual_format(a_x, b)[3:]
+        _, _, (power, exponents, offset, difference) = self._difference(a_x, b)
+        length = self._length(self.k.ldexp(difference, offset + -power))
+        half = maxexp // 2 - 1
+        digits = nmant + 1
+        limit = self._room(bounds, half + digits, maxexp, length)
+        split = power - half
+        parts, losses = [], []
+        for rows in (self.k.le(split + 1, exponents), self.k.le(exponents, split)):
+            rows = self.k.logical_and(rows, self.k.ne(difference, 0))
+            top = self._maximum(self.k.where(rows, exponents, split))
+            room = self._maximum(top + -self.k.where(rows, exponents, top)) + (1 + digits)
+            shift = -self.k.maximum(-room, -limit)
+            vector = self.k.ldexp(self.k.where(rows, difference, 0), offset + (shift + -top))
+            parts.append((top + -shift, self._joined(vector, a_x, b)))
+            # Each product below the smallest normal number can be lost. So can a row that
+            # falls below it already here, times any entry of A.
+            lowest = 2 - maxexp
+            entry = self.k.where(
+                self.k.le(room, shift + (digits + maxexp - 2)), lowest, lowest + maxexp
+            )
+            losses.append((top + -shift + entry, self.k.le(room, shift)))
+        rows = int(difference.shape[0]).bit_length() + 2
+        return Residual((power, length), tuple(parts), tuple(losses), rows)
+
+    def _room(self, bounds, default, maxexp, length):
+        """How far above one a vector may reach before Aᴴ is applied to it."""
+        largest = None
+        for factors in bounds:
+            power, fraction = self._product(factors, self.dtype(length))
+            known = self.k.logical_and(self.k.isfinite(fraction), self.k.ne(fraction, 0))
+            _, exponent = self.k.frexp(self.k.where(known, fraction, 1))
+            exponent = self.k.where(known, exponent + power, -4 * maxexp)
+            largest = exponent if largest is None else self.k.maximum(largest, exponent)
+        if largest is None:
+            return min(default, maxexp - 2)
+        room = self.k.where(
+            self.k.le(largest, -4 * maxexp), default, self.k.maximum(3 * maxexp // 4 + -largest, 0)
+        )
+        return -self.k.maximum(-room, 2 - maxexp)
+
+    def combine(self, residual, images):
+        """Aᴴ r as a pair (power, vector), and a bound on what the two products lost.
+
+        `images` are Aᴴ applied to the vectors of `residual`. The vector holds the real parts
+        of a complex Aᴴ r above its imaginary parts. The bound is a norm, zero if every product
+        with a normal entry of A is represented.
+
+        The images can cancel in one coordinate and leave a much smaller one to decide. Each
+        coordinate therefore has its own power until they are added.
+        """
+        maxexp = self._residual_format(*images)[3]
+        images = [
+            self._components(image) if self.dtype(image).kind == "c" else image for image in images
+        ]
+        powers = [
+            self._exponents(image, power, maxexp)
+            for (power, _), image in zip(residual.parts, images, strict=True)
+        ]
+        common = self.k.maximum(*powers)
+        total = self.k.add(
+            *(
+                self.k.ldexp(image, power + -common)
+                for (power, _), image in zip(residual.parts, images, strict=True)
+            )
+        )
+        power = self._maximum(self._exponents(total, common, maxexp))
+        lost = self.k.maximum(
+            *(self.k.where(exact, -8 * maxexp, power) for power, exact in residual.losses)
+        )
+        exact = self.k.logical_and(*(exact for _, exact in residual.losses))
+        unresolved = self.k.where(exact, self._scalar_like(0, residual.norm[1]), 1)
+        columns = int(images[0].shape[0]).bit_length()
+        vector = self.k.ldexp(total, common + -power)
+        return (power, vector), (lost + (residual.rows + columns), unresolved)
+
+    def _exponents(self, x, power, maxexp):
+        """The exponents of the real entries of 2^power · x. That of a zero is below all others."""
+        _, exponents = self.k.frexp(x)
+        return self.k.where(self.k.eq(x, 0), -8 * maxexp, exponents + power)
+
+    def _lengths(self, a_x, b):
+        """The norms of b − A x and b, and the exponent of the larger of A x and b."""
         if self.dtype(b).kind in "biu":
-            b = self.k.astype(b, dtype=dtype)
-        if self.dtype(a_x).kind in "biu":
-            a_x = self.k.astype(a_x, dtype=dtype)
-        b_max = self._column_max(b)
-        _, exponent = self.k.frexp(self.k.maximum(b_max, self._column_max(a_x)))
-        # A common binary scale keeps adjacent inputs distinct and opposite extremes finite.
-        difference = self.k.sub(self.k.ldexp(b, -exponent), self.k.ldexp(a_x, -exponent))
-        r_power, r_length = self.scaled_length(difference)
-        b_power, b_length = self.scaled_length(b, b_max)
-        return self.k.ldexp(r_length, r_power), self.k.ldexp(b_length, b_power - exponent), exponent
+            b = self.k.astype(b, dtype=np.dtype(self._residual_format(a_x, b)[0]))
+        exponent, b_max, (power, _, offset, difference) = self._difference(a_x, b)
+        length = self._length(self.k.ldexp(difference, offset + -power))
+        return (power, length), self.scaled_length(b, b_max), exponent
+
+    def _residual_format(self, a_x, b):
+        return residual_format(self.dtype(a_x), self.dtype(b), self.default_dtype)
+
+    def _difference(self, a_x, b):
+        """The exponent of the larger operand, max |b| and the residual, per column.
+
+        The residual is (power, exponents, offset, difference): about the exponent of its
+        largest entry, those of all entries, and b − A x = 2^offset · difference. Each entry
+        has its own offset, so no row loses digits to another. A small entry is lifted,
+        which is exact and keeps the difference of neighbors normal on a processor that
+        flushes subnormal numbers. A large one is halved, also exactly, so that opposite
+        extremes stay finite. The imaginary parts of a complex column are further rows.
+        """
+        name, cast_a, cast_b, maxexp, nmant = self._residual_format(a_x, b)
+        if cast_a:
+            a_x = self.k.astype(a_x, dtype=np.dtype(name))
+        if cast_b:
+            b = self.k.astype(b, dtype=np.dtype(name))
+        if "c" in (self.dtype(a_x).kind, self.dtype(b).kind):
+            a_x, b = self._components(a_x), self._components(b)
+        magnitude = self._magnitude(b)
+        b_max = self._maximum(magnitude)
+        magnitude = self.k.maximum(magnitude, self._magnitude(a_x))
+        _, exponent = self.k.frexp(self._maximum(magnitude))
+        # Cotangents pass through 2^-offset, so lift only below the middle of the range.
+        small = self.k.le(magnitude, 2.0 ** (maxexp // 2 - nmant))
+        offset = self.k.where(small, -(nmant + 1), 1)
+        shift = -offset
+        difference = self.k.sub(self.k.ldexp(b, shift), self.k.ldexp(a_x, shift))
+        # A zero has no exponent. The smallest normal number stands in for it. That is below
+        # every other entry before the offsets, and at most a few digits above it after them.
+        magnitude = self.k.maximum(self._magnitude(difference), 2.0 ** (2 - maxexp))
+        _, exponents = self.k.frexp(magnitude)
+        exponents = exponents + offset
+        return exponent, b_max, (self._maximum(exponents), exponents, offset, difference)
+
+    def _components(self, x):
+        """The real parts of a column above its imaginary parts."""
+        parts = (self.k.real(x), self.k.imag(x)) if self.dtype(x).kind == "c" else (x, x * 0)
+        return self.k.concatenate(list(parts), axis=0)
+
+    def _joined(self, vector, a_x, b):
+        """Undo `_components`."""
+        if "c" not in (self.dtype(a_x).kind, self.dtype(b).kind):
+            return vector
+        n = int(b.shape[0])
+        return self.k.complex(vector[:n], vector[n:])
+
+    def _magnitude(self, x):
+        return self.k.component_abs(x) if self.dtype(x).kind == "c" else self.k.abs(x)
+
+    def _maximum(self, x):
+        return (self.k.max if int(x.shape[0]) else self.k.sum)(x, axis=0)
 
     def _column_max(self, x):
-        magnitude = self.k.component_abs(x) if self.dtype(x).kind == "c" else self.k.abs(x)
-        return (self.k.max if int(x.shape[0]) else self.k.sum)(magnitude, axis=0)
+        return self._maximum(self._magnitude(x))
 
     def _nonzero(self, x):
         return self.k.where(self.k.eq(x, 0), 1, x)
@@ -244,11 +472,17 @@ class Accuracy:
     def scaled_length(self, x, largest=None):
         """The binary exponent and the Euclidean length in units of that power, per column."""
         # Safe scaling before summing squares: Blue (1978), Anderson (2017, Algorithm 978).
+        exponent, unit = self._unit(x, largest)
+        return exponent, self._length(unit)
+
+    def _unit(self, x, largest=None):
         if self.dtype(x).kind in "biu":
             dtype = working_dtype(self.dtype(x))
             x = self.k.astype(x, dtype=self.default_dtype() if dtype == "real" else dtype)
         if largest is None:
             largest = self._column_max(x)
         _, exponent = self.k.frexp(largest)
-        unit = self.k.ldexp(x, -exponent)
-        return exponent, self.k.sqrt(self.k.sum_squares(unit))
+        return exponent, self.k.ldexp(x, -exponent)
+
+    def _length(self, unit):
+        return self.k.sqrt(self.k.sum_squares(unit))

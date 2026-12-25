@@ -97,7 +97,7 @@ def grid(n):
 
 def laplacian(n):
     h = 1.0 / (n + 1)
-    T = stx.structures.tridiagonal_toeplitz(n, 2.0 / h**2, -1.0 / h**2)
+    T = stx.structures.tridiagonal_toeplitz(n, diagonal=2.0 / h**2, off_diagonal=-1.0 / h**2)
     return stx.kron_sum(T, T)
 
 

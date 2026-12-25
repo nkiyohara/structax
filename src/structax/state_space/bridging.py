@@ -29,7 +29,7 @@ class BridgeState(PyTreeNode):
         means: The conditional means, of shape ``(T, d)``.
         covariances: The conditional covariances, of shape ``(T, d, d)``.
         cross_covariances: The lag-one covariances, of shape ``(T − 1, d, d)``.
-        samples: Draws of shape ``(num_samples, T, d)`` when a key was given, else None.
+        samples: One draw of shape ``(T, d)`` or a batch with a leading sample axis, else None.
     """
 
     means: Any
@@ -138,9 +138,9 @@ def condition_endpoints(
     draws = None
     if key is not None:
         key = fold_in(sample_key(key, f), tag=streams.BRIDGE)
-        columns = index(num_samples)
+        columns = 1 if num_samples is None else index(num_samples)
         if first < stop and columns:
-            precision = block_tridiagonal(diagonal, lower_free, None, positive_definite)
+            precision = block_tridiagonal(diagonal, lower_free, positive_definite, upper=None)
             result = execute_results(
                 sample(inv(precision), key, num_samples=columns),
                 limits=limits,
@@ -166,5 +166,5 @@ def condition_endpoints(
         if draws is not None:
             draws = attach(draws, xp.broadcast_to(fixed[None, :, None], (1, d, columns)))
     if draws is not None:
-        draws = xp.moveaxis(draws, -1, 0)
+        draws = draws[..., 0] if num_samples is None else xp.moveaxis(draws, -1, 0)
     return _result(BridgeState(mean, cov, cross, draws), status)

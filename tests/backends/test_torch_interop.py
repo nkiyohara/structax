@@ -762,3 +762,14 @@ def test_cuda_selection_places_host_indices_on_the_reference_device():
         selected = stx.selection(coordinates, 5, like=x)
         assert selected.indices.device == x.device
         torch.testing.assert_close(stx.compute(selected @ x), x[1:4])
+
+
+def test_linear_multiple_arguments():
+    class Combine(torch.nn.Module):
+        def forward(self, x, y):
+            return x * y
+
+    x, y = tensor([1]), tensor([3])
+    operator = sxt.linear(Combine(), x, y)
+    torch.testing.assert_close(stx.compute(operator @ x), tensor([3]))
+    torch.testing.assert_close(stx.compute(operator.H @ x), tensor([3]))

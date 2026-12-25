@@ -46,10 +46,10 @@ from ..result import Status
 from ..rules import forms as factored_forms
 from ..rules.core import (
     Pullback,
-    derivative,
     fact,
     factorization,
     properties_of,
+    pullback,
     reduction,
     tangent,
 )
@@ -331,10 +331,8 @@ def read_shifted_lanczos(a: Operator, vector: Array, shifts, methods, index):
     value, method = x[:, index], methods[index]
     b = as_original(vector, value.dtype)
     image = ask(apply(a, value)) + shifts[index] * value
-    acceptable = (
-        checks.column_norm(b - image)
-        <= iteration_tolerance(method, value.dtype) * checks.column_norm(b) + method.atol
-    )
+    rtol = iteration_tolerance(method, value.dtype)
+    acceptable = checks.within_tolerance(image, b, rtol, method.atol)
     measure("iterations", steps[index])
     return guard(
         value, require(acceptable, Status.NOT_CONVERGED), require(positive[index], Status.VIOLATED)
@@ -349,7 +347,7 @@ def shifted_solve_tangent(query, value, d):
     return ask(solve(shifted_operator(query.operator, shift, method), residual, method=method))
 
 
-@derivative(ShiftedSolve, proof="Structax.SpectralExtra.shifted_variation")
+@pullback(ShiftedSolve, proof="Structax.SpectralExtra.shifted_variation")
 def shifted_solve_pullback(query, value, cotangent):
     """Solve the adjoint shifted system and transpose the residual variation."""
     shift, method = query.shifts[query.index], query.methods[query.index]

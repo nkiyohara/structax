@@ -37,10 +37,10 @@ from ...result import Status
 from ...rules import forms as factored_forms
 from ...rules.core import (
     Pullback,
-    derivative,
     fact,
     factorization,
     properties_of,
+    pullback,
     reduction,
     tangent,
 )
@@ -112,7 +112,7 @@ def _block_krylov(a, start, width):
     if blocks < 2:
         raise Unsupported("block Arnoldi needs a subspace of at least two starting blocks")
     basis = start
-    for _ in range(method.num_restarts):
+    for _ in range(method.num_cycles):
         block, images = basis, None
         active = kernels.ones((size,), dtype=bool, like=start)
         for _ in range(blocks - 1):
@@ -150,7 +150,7 @@ def _candidate(a, start):
             max_iterations=10 * n if a.method.max_iterations is None else a.method.max_iterations,
         )
         return result.vectors
-    width = a.method.subspace_dim
+    width = a.method.num_steps
     return _block_krylov(a, start, min(n, max(20, 3 * size) if width is None else int(width)))
 
 
@@ -607,7 +607,7 @@ def _pairing(a, v, left, right):
     return _operand_pairing(a, v, _outer_gradient(v, pairs))
 
 
-@derivative(
+@pullback(
     Apply,
     where=_product_action,
     specializes=derivatives.apply_pullback,
@@ -690,7 +690,7 @@ def trace_ritz_product_tangent(query: Trace, value: Array, d: Any) -> Array:
     return as_original(change, value.dtype)
 
 
-@derivative(
+@pullback(
     Trace,
     where=_product_trace,
     specializes=derivatives.nested_trace_pullback,
@@ -787,7 +787,7 @@ def _readout_differentials():
     ):
         for kind, decorator, base, body in (
             ("tangent", tangent, forward, _readout_tangent),
-            ("pullback", derivative, reverse, _readout_pullback),
+            ("pullback", pullback, reverse, _readout_pullback),
         ):
             rule = decorator(
                 query, where=where, specializes=base, proof=SYLVESTER, reference=DAVIS_KAHAN

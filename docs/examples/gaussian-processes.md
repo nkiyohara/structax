@@ -119,18 +119,18 @@ print(toeplitz_gp.plan(column, y_grid).explain(brief=True))
 
 ```text
 negative log marginal likelihood: 638.8
-solve(K, y)
-  through_a_form  (K)
-    superfast_toeplitz  (K)  [shared by solve(K, y), logdet(K), diagonal(inv(K))]
-    solve_toeplitz  (the factorization of K)
-logdet(K)
-  through_a_form  (K)
-    superfast_toeplitz  (K)  [shared]
-    logdet_toeplitz  (the factorization of K)
-diagonal(inv(K))
-  through_a_form  (inv(K))
-    superfast_toeplitz  (K)  [shared]
-    diagonal_inverse_toeplitz  (inv(the factorization of K))
+solve(column, y)
+  through_a_form  (column)
+    superfast_toeplitz  (column)  [shared by solve(column, y), logdet(column), diagonal(inv(column))]
+    solve_toeplitz  (the factorization of column)
+logdet(column)
+  through_a_form  (column)
+    superfast_toeplitz  (column)  [shared]
+    logdet_toeplitz  (the factorization of column)
+diagonal(inv(column))
+  through_a_form  (inv(column))
+    superfast_toeplitz  (column)  [shared]
+    diagonal_inverse_toeplitz  (inv(the factorization of column))
 ```
 
 The plan factored $K$ once with the superfast Schur algorithm,
@@ -368,7 +368,7 @@ y = jnp.sin(4 * x[:, 0]) * jnp.cos(3 * x[:, 1]) + np.sqrt(noise) * rng.normal(si
 @stx.compute(limits=limits)
 def scattered_gp(x, y, key):
     kernel = stx.structures.tiled_kernel(
-        rbf, x, None, stx.positive_semidefinite, parameters=(lengthscale_2d,), tile_size=256
+        rbf, x, stx.positive_semidefinite, right=None, parameters=(lengthscale_2d,), tile_size=256
     )
     K = stx.diag(jnp.full(x.shape[0], noise), stx.positive_definite) + kernel
     cg = stx.methods.CG(rtol=1e-10, preconditioner=None)
@@ -458,7 +458,7 @@ stage       |    flops | stored entries | depth
 factor      |  6594843 |         368765 |   104
 solve(K, y) | 10608021 |         132028 |    35
 logdet(K)   |     1137 |            705 |    47
-checks      |  2892043 |         180059 |    66
+checks      |  3000041 |         288061 |    73
 ```
 
 $K$ has $n = 12{,}000$ rows, but the plan factors only the

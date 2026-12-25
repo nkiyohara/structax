@@ -48,6 +48,8 @@ class Query(PyTreeNode):
     `key` supplies randomness to queries or methods that need it.
     """
 
+    _pending = "query"
+
     operator: Operator
     method: Method | None = None
     key: Array | None = key_field(default=None)
@@ -570,7 +572,10 @@ def slogdet(a: Operator, *, method: Method | None = None, key: Array | None = No
     """The phase of `det a` and `log |det a|`, as a pair.
 
     The phase is det a / |det a|: ±1 for a real operator, a unit complex number
-    otherwise.
+    otherwise. Structured powers return `Status.UNRESOLVED` when estimated angular
+    error exceeds √ε (about 724 factors in complex64 or 1.7 × 10⁷ in complex128),
+    except for real signs and exact axis or diagonal phases certified by the
+    stored scalar weight or the diagonal entries of a leaf.
 
     Args:
         a: A square operator.
@@ -1181,6 +1186,8 @@ def shifted_solves(
 
     A must be Hermitian. Each shifted coefficient supplied to CG must be positive
     definite. Pass one method or a sequence with one entry per shift.
+    ``method=None`` runs ordinary solves. Pass ``CG(preconditioner=None)`` to
+    share the recurrence across shifts.
     """
     require_operator("shifted_solves", a)
     is_square(a)
@@ -1189,8 +1196,6 @@ def shifted_solves(
     if any(not isinstance(v, Real) or not isfinite(v) for v in shifts):
         raise ValueError("shifts must be finite real numbers")
     shifts = tuple(map(float, shifts))
-    if method is None:
-        method = CG(preconditioner=None)
     if isinstance(method, Iterable) and not isinstance(method, (Method, str, bytes)):
         methods = tuple(method)
         for item in methods:

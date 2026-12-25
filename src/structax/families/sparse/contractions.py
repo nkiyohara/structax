@@ -7,7 +7,7 @@ from ...calculus import derivatives, tangents
 from ...errors import Unsupported
 from ...ir import Value, ask
 from ...queries import LogAbsDet, LogDet, SLogDet
-from ...rules.core import Pullback, derivative, tangent
+from ...rules.core import Pullback, pullback, tangent
 from .direct.analysis import StaticSparse, stored_values
 from .direct.selected_inverse import selected_inverse_entries, selected_jacobi_change
 
@@ -51,7 +51,7 @@ def _tangent(query, value, d):
 def _rules():
     for query, name in ((LogDet, "logdet"), (LogAbsDet, "logabsdet"), (SLogDet, "slogdet")):
         for decorator, body, base, suffix in (
-            (derivative, _pullback, derivatives, "pullback"),
+            (pullback, _pullback, derivatives, "pullback"),
             (tangent, _tangent, tangents, "tangent"),
         ):
 

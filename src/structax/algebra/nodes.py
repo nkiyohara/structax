@@ -94,10 +94,6 @@ class TensorNode(PyTreeNode):
         """The scalar type of the stored generator is unchanged by orientation."""
         return self.value.dtype
 
-    @property
-    def promises(self):
-        return self.properties
-
     @cached_property
     def known_properties(self):
         """Properties available during incidence canonicalization."""
@@ -151,6 +147,8 @@ class _Coefficient(TensorNode):
     """A scalar unit or zero retaining the field and device of an erased generator."""
 
     _statuses: tuple = ()
+    # Operators whose stored indices still decide the status of an answer.
+    _checked: tuple = ()
     cancellations: tuple = static(default=())
 
 

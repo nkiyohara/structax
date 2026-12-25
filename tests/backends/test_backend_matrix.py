@@ -173,9 +173,7 @@ def test_scipy_coo_converts_to_a_numpy_plan(numpy_cpu):
     from structax.interop.scipy import from_scipy_sparse
 
     coo = coo_array(([1.0, 2.0, 4.0], ([0, 0, 1], [0, 0, 1])), shape=(2, 2))
-    operator = from_scipy_sparse(
-        coo, stx.positive_definite, asarray=np.asarray, static_pattern=True
-    )
+    operator = from_scipy_sparse(coo, stx.positive_definite, backend="numpy", static_pattern=True)
     result = stx.results(
         stx.solve(operator, np.array([6.0, 8.0])), limits=stx.Limits(max_dense_entries=0)
     )
@@ -224,12 +222,12 @@ def _semiseparable(array, data):
     u = data([[0.5], [-0.25], [0.125], [0.25]], [[0.125], [0], [0.25], [0]])
     v = data([[0.25], [0.125], [0.375], [-0.125]])
     lower = np.tril(u @ v.T, -1)
-    operator = stx.state_space.semiseparable(
+    operator = stx.structures.semiseparable(
         array(d),
         array(u),
         array(v),
-        None,
         stx.positive_definite,
+        transitions=None,
         chunk_size=2,
     )
     return Case(operator, np.diag(d) + lower + lower.conj().T, "solve")
@@ -265,7 +263,7 @@ def _tiled_kernel(array, data):
         return left[:, None] * right[None, :] + 1
 
     return Case(
-        stx.structures.tiled_kernel(entries, array(x), array(y), tile_size=2), entries(x, y)
+        stx.structures.tiled_kernel(entries, array(x), right=array(y), tile_size=2), entries(x, y)
     )
 
 
@@ -294,7 +292,7 @@ def _adi(array, data, dtype):
 def _graph_probing(array, data):
     matrix = data([[3, 1, 0], [0.5, 4, 0.125], [0, -0.25, 5]])
     rows, cols = np.nonzero(matrix)
-    return Case(stx.dense(array(matrix)), matrix, "diagonal", stx.sparsity.GraphProbing(rows, cols))
+    return Case(stx.dense(array(matrix)), matrix, "diagonal", stx.methods.GraphProbing(rows, cols))
 
 
 def _matrix_function(array, data):
@@ -409,16 +407,14 @@ def test_singular_triplets_reconstruct(cpu, dtype):
 
 @pytest.mark.slow
 @pytest.mark.parametrize("dtype", DTYPES)
-@pytest.mark.parametrize(
-    "preconditioner", (stx.preconditioning.Nystrom, stx.preconditioning.PivotedCholesky)
-)
+@pytest.mark.parametrize("preconditioner", (stx.methods.Nystrom, stx.methods.PivotedCholesky))
 def test_keyed_preconditioners(cpu, dtype, preconditioner):
     matrix = np.diag(np.array([9, 7, 5, 3, 2], dtype=dtype))
     matrix[0, 1] = 0.125j if np.iscomplexobj(matrix) else 0.125
     matrix[1, 0] = matrix[0, 1].conj()
     vector = np.linspace(1, 2, len(matrix), dtype=np.empty((), dtype=dtype).real.dtype)
     rhs, a = cpu.array(vector, dtype), stx.dense(cpu.array(matrix, dtype), stx.positive_definite)
-    options = {"key": cpu.key(9)} if preconditioner is stx.preconditioning.Nystrom else {}
+    options = {"key": cpu.key(9)} if preconditioner is stx.methods.Nystrom else {}
     method = stx.methods.CG(
         rtol=32 * np.finfo(dtype).eps,
         max_iterations=24,
@@ -533,7 +529,7 @@ def test_eigenpair_residuals_smoke(cpu, dtype, method):
 
 @pytest.mark.parametrize(
     *representative_cases(
-        ("preconditioner", (stx.preconditioning.Nystrom, stx.preconditioning.PivotedCholesky)),
+        ("preconditioner", (stx.methods.Nystrom, stx.methods.PivotedCholesky)),
         ("dtype", DTYPES),
     )
 )

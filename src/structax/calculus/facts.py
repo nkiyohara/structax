@@ -64,11 +64,22 @@ def orthonormal_is_isometric(a: Orthonormal) -> tuple[Operator, ...]:
 
 @fact(
     unitary,
-    where=lambda a: a.shape[0] == a.shape[1],
+    where=lambda a: a.shape[0] == a.shape[1] and not a.requires_index_check,
     proof="Structax.Algebra.unitary_of_orthonormal_square",
 )
 def unitary_leaf(a: Orthonormal | Permutation) -> tuple[Operator, ...]:
-    """A square matrix with orthonormal columns, and every permutation, is unitary."""
+    """A square matrix with orthonormal columns, and every certified permutation, is unitary."""
+    return ()
+
+
+@fact(
+    unitary,
+    where=lambda a: a.requires_index_check,
+    proof="Structax.Algebra.unitary_of_orthonormal_square",
+)
+def checked_permutation_is_unitary(a: Permutation) -> tuple[Operator, ...]:
+    """A permutation is unitary on every answer whose index check succeeds."""
+    # The planner joins `index_checks` to each root answer, also after cancellation.
     return ()
 
 
@@ -674,6 +685,7 @@ rules = (
     identity_is_positive_definite,
     orthonormal_is_isometric,
     unitary_leaf,
+    checked_permutation_is_unitary,
     unitary_product,
     invertible_product,
     gram_is_positive_semidefinite,

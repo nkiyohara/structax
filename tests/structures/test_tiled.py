@@ -48,7 +48,9 @@ def test_tiled_actions_and_matched_diagonals(tile_size, shape):
     right = jnp.linspace(-1, 1, n)
     weight = jnp.asarray(2 + 0.5j, dtype=jnp.complex64)
     expected = np.asarray(_asymmetric(left, right, weight))
-    operator = tiled_kernel(_asymmetric, left, right, parameters=(weight,), tile_size=tile_size)
+    operator = tiled_kernel(
+        _asymmetric, left, right=right, parameters=(weight,), tile_size=tile_size
+    )
     assert isinstance(operator, TiledKernel)
     assert not bounded(operator) and operator.norm_bound() is None
     for a, dense in (
@@ -90,18 +92,18 @@ def test_kernel_calls_stay_tiled_and_diagonal_uses_single_pairs():
 
     x = jnp.arange(8, dtype=jnp.float32)
     y = jnp.arange(5, dtype=jnp.float32)
-    a = tiled_kernel(block, x, y, tile_size=3, bound=60)
+    a = tiled_kernel(block, x, right=y, tile_size=3, bound=60)
     assert bounded(a) and a.norm_bound() == a.T.norm_bound() == 60
     q = a @ jnp.ones(5, dtype=x.dtype)
     p = plan(q)
-    changed = tiled_kernel(block, x + 1, y + 2, tile_size=3, bound=60) @ q.vector
+    changed = tiled_kernel(block, x + 1, right=y + 2, tile_size=3, bound=60) @ q.vector
     assert p is plan(changed)
     assert p.cost() == plan(changed).cost()
     np.testing.assert_allclose(p(q), (x[:, None] * y) @ q.vector)
     apply = jax.jit(lambda op, b: stx.compute(op @ b, rules=RULES, limits=NO_FORM))
     np.testing.assert_allclose(apply(a, q.vector), p(q))
 
-    a = tiled_kernel(single_pair, x, y, dtype=np.complex64, tile_size=3)
+    a = tiled_kernel(single_pair, x, right=y, dtype=np.complex64, tile_size=3)
     np.testing.assert_array_equal(value(stx.diagonal(a, 1)), x[:4] + 1j * y[1:])
 
 
@@ -129,7 +131,7 @@ def test_tiled_empty_axes_and_empty_rhs(shape):
     def unused(x, y):
         pytest.fail("an empty product must not evaluate the kernel")
 
-    operator = tiled_kernel(unused, jnp.empty(m), jnp.empty(n), bound=0)
+    operator = tiled_kernel(unused, jnp.empty(m), right=jnp.empty(n), bound=0)
     assert bounded(operator) and operator.H.norm_bound() == 0
     for width in (0, 3) if 0 in shape else (0,):
         result = value(operator @ jnp.ones((n, width)))
@@ -145,7 +147,7 @@ def test_tiled_selected_points_and_sparse_entries_only():
 
     x = jnp.asarray([-1.0, 1.0, -3.0, 4.0, -5.0, 6.0], dtype=jnp.float32)
     y = jnp.asarray([-2.0, 9.0, -1.0, 16.0, -8.0, 25.0, -3.0], dtype=jnp.float32)
-    operator = tiled_kernel(restricted, x, y, tile_size=2, bound=100)
+    operator = tiled_kernel(restricted, x, right=y, tile_size=2, bound=100)
     rows, cols = [5, 3, 3], [3, 1, 5, 1]
     selected = operator[rows, cols]
     matrix = np.log(np.asarray(x)[rows, None]) + np.sqrt(np.asarray(y)[None, cols])
@@ -202,7 +204,7 @@ def test_principal_point_restriction_preserves_facts_and_obeys_formation_limits(
     def gram(x, y):
         return kernels.sqrt(x[:, None]) * kernels.sqrt(y[None, :])
 
-    base = tiled_kernel(gram, points, None, stx.positive_semidefinite)
+    base = tiled_kernel(gram, points, stx.positive_semidefinite, right=None)
     rows = stx.selection(jnp.array([1, 2, 1, 2]), 3)
     selected = rows @ base @ rows.H
     assert stx.positive_semidefinite in stx.rules.infer(selected, RULES)
@@ -266,7 +268,7 @@ def test_restricted_kernel_repr_uses_the_original_operations_in_both_orientation
     def entrywise(a, b):
         return TensorNetwork.from_array(a).multiply(TensorNetwork.from_array(b))
 
-    kernel = tiled_kernel(_gram, jnp.ones((3, 2)), jnp.ones((4, 2)))
+    kernel = tiled_kernel(_gram, jnp.ones((3, 2)), right=jnp.ones((4, 2)))
     mask = stx.sparse(jnp.ones(2), jnp.array([1, 2]), jnp.array([2, 3]), (3, 4))
     pick = stx.selection(jnp.array([0, 2]), 3)
     weighted = stx.tensor_ops.multiply(kernel, mask)
@@ -381,7 +383,9 @@ def test_disjoint_empty_and_invalid_sparse_supports(backend):
 
 def test_sparse_coordinate_intersection_does_not_pack_indices_into_an_int32_key():
     rows, cols = 65537, 65536
-    kernel = tiled_kernel(lambda x, y: x[:, None] + y[None, :], jnp.ones(rows), jnp.ones(cols))
+    kernel = tiled_kernel(
+        lambda x, y: x[:, None] + y[None, :], jnp.ones(rows), right=jnp.ones(cols)
+    )
 
     def mask(i):
         return stx.sparse(jnp.ones(1), jnp.array([i]), jnp.array([3]), (rows, cols))
@@ -394,7 +398,7 @@ def test_sparse_coordinate_intersection_does_not_pack_indices_into_an_int32_key(
 
 def test_tiled_coordinate_checks_and_plan_reuse():
     x, y = jnp.arange(5.0), jnp.arange(7.0)
-    operator = tiled_kernel(_asymmetric, x, y, parameters=(jnp.array(2.0),), tile_size=2)
+    operator = tiled_kernel(_asymmetric, x, right=y, parameters=(jnp.array(2.0),), tile_size=2)
     rhs = jnp.ones(7)
 
     def query(picks):
@@ -424,12 +428,12 @@ def test_tiled_cg_nystrom_and_randomized_svd():
     rng = np.random.default_rng(4)
     with jax.enable_x64():
         points = jnp.asarray(rng.normal(size=(11, 3)))
-        kernel = tiled_kernel(_gram, points, None, stx.positive_semidefinite, tile_size=3)
+        kernel = tiled_kernel(_gram, points, stx.positive_semidefinite, right=None, tile_size=3)
         assert kernel.left is kernel.right
         a = stx.assume(kernel + 0.75 * stx.identity(11), stx.positive_definite)
         rhs = jnp.linspace(-1.0, 1.0, 11)
         expected = np.linalg.solve(points @ points.T + 0.75 * np.eye(11), rhs)
-        for preconditioner in (None, stx.preconditioning.Nystrom(4, key=jax.random.key(2))):
+        for preconditioner in (None, stx.methods.Nystrom(4, key=jax.random.key(2))):
             method = stx.methods.CG(rtol=1e-10, max_iterations=40, preconditioner=preconditioner)
             query = stx.solve(a, rhs, method=method)
             p = plan(query)
@@ -440,7 +444,7 @@ def test_tiled_cg_nystrom_and_randomized_svd():
             np.testing.assert_allclose(answer.value, expected, atol=1e-9)
 
         others = jnp.asarray(rng.normal(size=(9, 3)))
-        rectangular = tiled_kernel(_gram, points, others, tile_size=3)
+        rectangular = tiled_kernel(_gram, points, right=others, tile_size=3)
         query = stx.svdvals(
             rectangular,
             k=3,
@@ -576,7 +580,7 @@ def test_jax_kernel_weights_and_points_jit_grad_and_jvp(boundary):
     )
 
     def actual(left, scale, weights):
-        a = tiled_kernel(_asymmetric, left, y, parameters=(scale,), tile_size=2)
+        a = tiled_kernel(_asymmetric, left, right=y, parameters=(scale,), tile_size=2)
         result = stx.compute(a @ rhs, rules=RULES, limits=NO_FORM)
         operator = convolution(weights, (5,), boundary=boundary)
         return kernels.real(stx.compute(operator @ result, rules=RULES, limits=NO_FORM))
@@ -610,7 +614,7 @@ def test_torch_cpu_actions_and_autograd():
     scale = torch.tensor(0.8, dtype=torch.float64, requires_grad=True)
     weights = torch.tensor([0.5, 0.25, -1.0], dtype=torch.float64, requires_grad=True)
     rhs = torch.arange(15, dtype=torch.float64).reshape(5, 3) / 12
-    operator = tiled_kernel(_asymmetric, left, right, parameters=(scale,), tile_size=2)
+    operator = tiled_kernel(_asymmetric, left, right=right, parameters=(scale,), tile_size=2)
     forward = value(operator.H @ rhs)
     torch.testing.assert_close(operator.H.matvec(rhs), forward)
     conv = convolution(weights, (7,), boundary="same")
@@ -634,7 +638,7 @@ def test_tiled_and_convolution_input_validation():
         with pytest.raises((TypeError, ValueError), match="tile_size"):
             tiled_kernel(_gram, np.ones((3, 2)), tile_size=tile_size)
     with pytest.raises(ValueError, match="matching trailing shapes"):
-        tiled_kernel(_gram, np.ones((3, 2)), np.ones((3, 1)))
+        tiled_kernel(_gram, np.ones((3, 2)), right=np.ones((3, 1)))
     with pytest.raises(ValueError, match="finite nonnegative real scalar"):
         tiled_kernel(_gram, np.ones((3, 2)), bound=np.inf)
     with pytest.raises(ValueError, match="at least as large|contain"):
@@ -683,9 +687,7 @@ def test_cross_lane_default_rules_and_scipy_static_pattern():
         stx.solve(
             k_tiled,
             b,
-            method=stx.methods.CG(
-                rtol=1e-10, preconditioner=stx.preconditioning.PivotedCholesky(rank=5)
-            ),
+            method=stx.methods.CG(rtol=1e-10, preconditioner=stx.methods.PivotedCholesky(rank=5)),
         ),
         limits=NO_FORM,
     )
@@ -696,13 +698,13 @@ def test_cross_lane_default_rules_and_scipy_static_pattern():
     # 3. Block-tridiagonal & semiseparable both compose through default rules + forms.sqrt_factor
     d_blocks = jnp.broadcast_to(4.0 * jnp.eye(2, dtype=jnp.float64), (4, 2, 2))
     l_blocks = jnp.broadcast_to(-0.4 * jnp.eye(2, dtype=jnp.float64), (3, 2, 2))
-    bt = stx.structures.block_tridiagonal(d_blocks, l_blocks, None, stx.positive_definite)
-    ss = stx.state_space.semiseparable(
+    bt = stx.structures.block_tridiagonal(d_blocks, l_blocks, stx.positive_definite, upper=None)
+    ss = stx.structures.semiseparable(
         jnp.full((8,), 3.0, dtype=jnp.float64),
         jnp.full((8, 1), 0.2, dtype=jnp.float64),
         jnp.full((8, 1), 0.2, dtype=jnp.float64),
-        jnp.full((7, 1), 0.7, dtype=jnp.float64),
         stx.positive_definite,
+        transitions=jnp.full((7, 1), 0.7, dtype=jnp.float64),
         chunk_size=4,
     )
     key = jax.random.key(11)

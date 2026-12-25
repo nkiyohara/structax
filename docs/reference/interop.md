@@ -290,7 +290,7 @@ for v0.6.0.
 | [`Certificate`](#structax.interop.lean.Certificate), [`CertificateStep`](#structax.interop.lean.CertificateStep), [`CertificateGap`](#structax.interop.lean.CertificateGap) | A certified query, one of its steps, or the reason a query has no certificate |
 | [`Obligation`](#structax.interop.lean.Obligation), [`NumericalSpec`](#structax.interop.lean.NumericalSpec), [`Premise`](#structax.interop.lean.Premise) | A cited theorem, a numerical method's specification, or a condition of a certificate |
 | [`BoundObligation`](#structax.interop.lean.BoundObligation), [`ProductObligation`](#structax.interop.lean.ProductObligation) | The exported conditional bound theorem for a solve or a diagonal product |
-| [`theorems`](#structax.interop.lean.theorems)`(root)` | The theorems of a Lean library |
+| [`theorems`](#structax.interop.lean.theorems)`(lean_root=root)` | The theorems of a Lean library |
 
 ### API details
 

@@ -12,11 +12,9 @@ description. Never save an argument or a trace on the decorated function.
 from contextvars import ContextVar, Token
 from copy import copy
 from dataclasses import dataclass, fields, is_dataclass
-from dis import get_instructions
 from enum import Enum
 from inspect import isroutine
-from sys import stdlib_module_names
-from types import CodeType, FunctionType, MethodType, ModuleType, SimpleNamespace
+from types import FunctionType, MethodType, ModuleType, SimpleNamespace
 from typing import Any, Generic, TypeVar
 
 import numpy as np
@@ -29,9 +27,8 @@ from torch.utils._pytree import register_pytree_node, tree_flatten
 
 from ..fields import PyTreeNode
 from .capture import ComputeBoundary
+from .captures import global_names, in_library
 
-# Functions of these packages are not followed as helpers of a builder, nor their objects.
-_LIBRARIES = frozenset({"structax", "torch", "numpy", *stdlib_module_names})
 # What Dynamo can pass into a traced call, alone or as the leaves of a PyTree.
 _LEAVES = (*base_types, type(None))
 # What PyTorch keeps of a module, which Dynamo passes with the module.
@@ -63,23 +60,6 @@ def _begin_trial():
 
 def _graphable(value):
     return all(isinstance(leaf, _LEAVES) for leaf in tree_flatten(value)[0])
-
-
-def _global_names(code: CodeType, scope: dict[str, Any]) -> set[str]:
-    """Find global reads, including those in nested functions.
-
-    On Python 3.11 getclosurevars also reports attribute names. In a builder
-    called solve, stx.solve would then capture the compiled wrapper itself.
-    """
-    names = {
-        ins.argval
-        for ins in get_instructions(code)
-        if ins.opname in ("LOAD_GLOBAL", "LOAD_NAME") and ins.argval in scope
-    }
-    for constant in code.co_consts:
-        if isinstance(constant, CodeType):
-            names.update(_global_names(constant, scope))
-    return names
 
 
 def _get(fn, kind, key):
@@ -130,16 +110,13 @@ def _captures(fn, seen=()):
         except ValueError:  # Assigned after the function was defined.
             continue
     scope = fn.__globals__
-    found.extend(
-        ("global", name, scope[name]) for name in sorted(_global_names(fn.__code__, scope))
-    )
+    found.extend(("global", name, scope[name]) for name in sorted(global_names(fn.__code__, scope)))
     found.extend(("default", i, value) for i, value in enumerate(fn.__defaults__ or ()))
     found.extend(("keyword", name, value) for name, value in (fn.__kwdefaults__ or {}).items())
     slots, helpers = [], []
     for kind, key, value in found:
         if isinstance(value, FunctionType):
-            library = (value.__module__ or "").partition(".")[0] in _LIBRARIES
-            if not library and value not in seen and kind in ("cell", "global"):
+            if not in_library(value) and value not in seen and kind in ("cell", "global"):
                 helpers.append((kind, key, _captures(value, (*seen, fn))))
         elif not (isinstance(value, (ModuleType, type)) or isroutine(value)):
             slots.append((kind, key))
@@ -214,7 +191,7 @@ def _attributes(kind):
     if is_dataclass(kind):
         return tuple(field.name for field in fields(kind))
     if kind is SimpleNamespace or (
-        kind.__module__.partition(".")[0] not in _LIBRARIES
+        not in_library(kind)
         and any("__dict__" in vars(base) for base in kind.__mro__)
         and not any(base.__dict__.get("__slots__") for base in kind.__mro__)
     ):
@@ -245,6 +222,24 @@ def contains_shared(value):
             if not f.metadata.get("static")
         )
     return False
+
+
+def _split_shared(value, nodes, arrays):
+    """Collect the sharing-preserving nodes of a tree and the tensors beside them."""
+    if isinstance(value, Tensor):
+        arrays.append(value)
+    elif getattr(type(value), "_preserve_sharing", False):
+        nodes.append(value)
+    elif isinstance(value, dict):
+        for x in value.values():
+            _split_shared(x, nodes, arrays)
+    elif isinstance(value, (tuple, list)):
+        for x in value:
+            _split_shared(x, nodes, arrays)
+    elif is_dataclass(value):
+        for f in fields(value):
+            if not f.metadata.get("static"):
+                _split_shared(getattr(value, f.name), nodes, arrays)
 
 
 def _hand(value, path=()):
@@ -347,6 +342,15 @@ class _Slot:
     index: int
 
 
+def _slot(array, arrays):
+    """The position of an output, with one position for all of its aliases."""
+    for i, seen in enumerate(arrays):
+        if seen is array:
+            return _Slot(i)
+    arrays.append(array)
+    return _Slot(len(arrays) - 1)
+
+
 def _layout(value, arrays=None):
     # Dynamo rebuilds nonstrict outputs without a Python source. It cannot
     # rebuild the native registry's Literal records or nested TreeSpecs there.
@@ -355,9 +359,7 @@ def _layout(value, arrays=None):
         # Use the native storage map for each handle, including those nested
         # in an application dataclass that has no PyTree registration.
         leaves, spec = tree_flatten(value)
-        slots = [_Slot(len(arrays) + i) for i in range(len(leaves))]
-        arrays.extend(leaves)
-        return _layout(spec.unflatten(slots))
+        return _layout(spec.unflatten([_slot(leaf, arrays) for leaf in leaves]))
     if isinstance(value, np.dtype):
         return np.dtype, value.str
     if isinstance(value, _Slot):
@@ -423,3 +425,21 @@ def compiled_handle(function, args, policy, select_backend):
         _raise_failure()
     assert result is not None  # _raise_failure has propagated any trial exception.
     return _restore(result.kind, result.attributes)
+
+
+def compiled_nodes(function, tree, select_backend):
+    """Transform a tree that holds shared handles beside other records.
+
+    Only the handles and the tensors cross the boundary, in one call that keeps
+    their aliases. Dynamo rebuilds the other records, whose static fields can hold
+    rules and nested tree definitions that no graph output can represent.
+    """
+    nodes: list[Any] = []
+    arrays: list[Tensor] = []
+    _split_shared(tree, nodes, arrays)
+    parts = (tuple(nodes), tuple(arrays))
+    handled: Any = compiled_handle(function, (parts,), (), select_backend)
+    known = [
+        pair for old, new in zip(parts, handled, strict=True) for pair in zip(old, new, strict=True)
+    ]
+    return function(tree, *known)

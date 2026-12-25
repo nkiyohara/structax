@@ -482,7 +482,7 @@ def test_protocol_rule_proofs_are_declared():
 
     from structax.interop.lean import theorems
 
-    declared = theorems(Path(__file__).resolve().parents[2] / "lean")
+    declared = theorems(lean_root=Path(__file__).resolve().parents[2] / "lean")
     assert all(rule.proof in declared for rule in protocols.rules)
 
 

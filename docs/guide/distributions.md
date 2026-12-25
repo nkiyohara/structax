@@ -32,7 +32,7 @@ cov = stx.diag(jnp.asarray(d), stx.positive_definite) + stx.low_rank(jnp.asarray
 mean = jnp.asarray(rng.standard_normal(n))
 x = jnp.asarray(rng.standard_normal((3, n)))  # three events, one per row
 
-model = Gaussian.from_covariance(cov, mean, limits=stx.Limits(max_dense_entries=k * k))
+model = Gaussian.from_covariance(cov, mean=mean, limits=stx.Limits(max_dense_entries=k * k))
 log_density = model.log_prob(x, event_axis=-1)
 print(log_density.shape)
 print(model.log_prob.results(x, event_axis=-1))
@@ -70,7 +70,7 @@ gives `VIOLATED` and NaN where a Cholesky factorization checks it.
 ## Precision form and factor reuse
 
 `Gaussian.from_precision(P, mean=mu)` takes a precision, and
-`Gaussian.from_precision(P, h)` the canonical form with linear term $h = P\mu$.
+`Gaussian.from_precision(P, linear=h)` the canonical form with linear term $h = P\mu$.
 `factor()` factors the operator once and returns a new `Gaussian` that holds the
 factors. The variances, densities and draws that follow use them instead of factoring
 again, as `stx.api.record_plans()` shows.
@@ -155,7 +155,7 @@ mean = rng.standard_normal(n)
 
 prior = Gaussian.from_covariance(
     stx.diag(jnp.asarray(prior_variance), stx.positive_definite),
-    jnp.asarray(mean),
+    mean=jnp.asarray(mean),
     limits=stx.Limits(max_dense_entries=m * m),
 )
 posterior = prior.condition(stx.dense(jnp.asarray(H)), jnp.asarray(y), noise=0.1)
@@ -206,7 +206,7 @@ rng = np.random.default_rng(6)
 n = 5
 prior = Gaussian.from_covariance(
     stx.diag(jnp.asarray(rng.uniform(0.5, 2.0, n)), stx.positive_definite),
-    jnp.zeros(n),
+    mean=jnp.zeros(n),
     limits=stx.Limits(max_dense_entries=n * n),
 )
 H = stx.dense(jnp.ones((1, n)))  # the constraint sum(x) = 1
@@ -323,7 +323,7 @@ jax.config.update("jax_enable_x64", True)
 rng = np.random.default_rng(3)
 a = rng.standard_normal((3, 3))
 covariance = a @ a.T + np.eye(3)
-model = Gaussian.from_covariance(stx.dense(jnp.asarray(covariance)), jnp.ones(3))
+model = Gaussian.from_covariance(stx.dense(jnp.asarray(covariance)), mean=jnp.ones(3))
 
 key = jax.random.key(0)
 draws = model.sample(key, num_samples=100_000)
@@ -402,8 +402,8 @@ n, m = 6, 3
 a, b = rng.standard_normal((n, n)), rng.standard_normal((n, n))
 K1, K2 = a @ a.T + np.eye(n), b @ b.T + np.eye(n)
 mu1, mu2 = rng.standard_normal(n), rng.standard_normal(n)
-p = Gaussian.from_covariance(stx.dense(jnp.asarray(K1)), jnp.asarray(mu1))
-q = Gaussian.from_covariance(stx.dense(jnp.asarray(K2)), jnp.asarray(mu2))
+p = Gaussian.from_covariance(stx.dense(jnp.asarray(K1)), mean=jnp.asarray(mu1))
+q = Gaussian.from_covariance(stx.dense(jnp.asarray(K2)), mean=jnp.asarray(mu2))
 
 A = rng.standard_normal((m, n))
 weights = rng.uniform(1.0, 2.0, m)
@@ -495,10 +495,9 @@ lists every method.
 
 ## Configuration and event layout
 
-Both Gaussian constructors and both Student-t constructors accept `limits`, `errors`,
-`verify_residuals`, `working_dtype`, `method`, `event_axis` and `rules`.
-`working_dtype="float64"` sets the core working-precision policy through `Limits`; it
-does not modify the supplied arrays. `verify_residuals=False` disables optional solve
+Gaussian and Student-t factories accept `method`, `rules`, `limits`, `verify_residuals` and
+`errors`. Use `limits=stx.Limits(working_dtype="float64")` to set the working
+precision without modifying the supplied arrays. `verify_residuals=False` disables optional solve
 residual checks, while numerical failures and violated promises still produce a
 non-`OK` status and NaN. `errors="raise"` on a constructor makes every method raise on
 a failed answer.
@@ -588,10 +587,25 @@ for missing rows. Their data can be NaN. A failed update stays failed unless
 you roll it back. The stored scalar `state.status` covers all D channels together.
 Use `vmap` over separate streams for independent rollback.
 
-By default the state stores a dense triangular precision root and updates it
-by QR. This requires room for n² entries under the prior's limits. For a
-diagonal prior, pass `observation_like=stx.selection(indices, n)` to use linear
-storage with independent noise. A banded precision also supports local rows
+By default the state stores the mean and a dense covariance root, which needs
+room for n² entries under the prior's limits. Potter’s square-root update takes
+O(m n²) work for m independent rows and requires no factorization per row.
+It works best for small increments (m ≪ n). For dense blocks with roughly n
+rows or more, prefer batch `Gaussian.condition`. Correlated noise also requires
+a factorization of the m × m noise matrix.
+
+For each independent or whitened row, the gain is its predicted signal
+variance times its noise precision. A diffuse prior can give a large gain.
+The dense update requires finite gains up to `eps ** -0.75`, where `eps` is
+machine epsilon for the working precision. Larger gains give `UNRESOLVED`
+to limit roundoff when reconstructing the covariance from its root.
+A precise observation of a combination can still leave individual coordinates
+uncertain. Once all rows have been applied, the update returns `UNRESOLVED`
+if any coordinate's total observed precision in the block times its final
+posterior variance exceeds `eps ** -0.5`.
+
+For a diagonal prior, pass `observation_like=stx.selection(indices, n)` to use
+linear storage with independent noise. A banded precision also supports local rows
 such as `stx.dense(coefficients) @ stx.selection(indices, n)`. Only the template's
 structure matters. Indices can move, but a coupling outside the band, including
 one introduced by correlated noise, gives `VIOLATED`.

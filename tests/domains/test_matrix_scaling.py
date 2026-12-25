@@ -172,7 +172,13 @@ def test_implicit_potential_and_plan_derivatives(backend, kind):
 
         def objective(t, r, c):
             opts = _kernel(kind, t, xp, array)
-            sol = matrix_scaling(**opts, row_sums=r, col_sums=c, rtol=3e-13, derivative_rtol=1e-12)
+            sol = matrix_scaling(
+                **opts,
+                row_sums=r,
+                col_sums=c,
+                rtol=3e-13,
+                derivative_method=stx.methods.CG(preconditioner=None, rtol=1e-12),
+            )
             return (
                 array(weight) @ sol.log_u
                 + array(probe) @ sol.log_v
@@ -226,7 +232,11 @@ def test_torch_derivatives_need_no_backend_context():
 
     def objective(k, r, c):
         solution = matrix_scaling(
-            kernel=stx.dense(k), row_sums=r, col_sums=c, rtol=3e-13, derivative_rtol=1e-12
+            kernel=stx.dense(k),
+            row_sums=r,
+            col_sums=c,
+            rtol=3e-13,
+            derivative_method=stx.methods.CG(preconditioner=None, rtol=1e-12),
         )
         return tensor(weight) @ solution.log_u + tensor(probe) @ solution.log_v
 
@@ -270,8 +280,9 @@ def test_failed_solves_guard_derivatives(backend):
                 dict(max_iterations=1)
                 if short
                 else dict(
-                    derivative_method=stx.methods.CG(max_iterations=1, preconditioner=None),
-                    derivative_rtol=1e-14,
+                    derivative_method=stx.methods.CG(
+                        max_iterations=1, preconditioner=None, rtol=1e-14
+                    ),
                 )
             )
             ans = matrix_scaling(
@@ -309,8 +320,7 @@ def test_cold_kernel_crossing_and_gmres_derivative():
                 log_kernel=-scale * cost / 1e-3,
                 rtol=3e-13,
                 max_iterations=4000,
-                derivative_method=stx.methods.GMRES(preconditioner=None, restart=3),
-                derivative_rtol=1e-12,
+                derivative_method=stx.methods.GMRES(preconditioner=None, restart=3, rtol=1e-12),
             )
 
         result = jax.jit(evaluate)(array(1.0))
@@ -372,7 +382,7 @@ def test_numpy_explicit_derivatives(logarithmic):
                 C + t * dc,
                 kernel=stx.dense(kernel),
                 rtol=1e-14,
-                derivative_rtol=1e-13,
+                derivative_method=stx.methods.CG(preconditioner=None, rtol=1e-13),
                 errors="raise",
             )
 

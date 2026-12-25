@@ -10,8 +10,8 @@ from ..api.domain_functions import implicit_function
 from ..backends import array_dtype, backend_of, implicit_kernel
 from ..errors import PlanningError
 from ..kernels.callbacks import OperatorFactory, TreeCallback
-from ..limits import Limits
-from ..methods import Method
+from ..limits import Limits, strict_bool
+from ..methods import BFGS, LBFGS, Method
 from ..operators import Operator, block, dense, hessian
 from ..properties import assume, hermitian
 from ..queries import apply, eigvals, inertia
@@ -19,11 +19,11 @@ from ..result import Diagnostics, Result, Status
 from ..rules import Rules
 from ._iteration import _default_limits, _validate_iteration
 from .coordinates import batch_solve, coordinate_solve, require_explicit_parameters
-from .quasi_newton import BFGS, LBFGS, _quasi_newton
+from .quasi_newton import _quasi_newton
 from .roots import _vector_root
 
 
-def _minimum_certificate(operator, positive, negative, limits, rules):
+def _minimum_certificate(operator, positive, negative, limits, rules, verify_residuals):
     operator = assume(operator, hermitian)
     try:
         # Prefer algebraic sign counts and checked sparse LDL. Dense eigh can
@@ -32,10 +32,13 @@ def _minimum_certificate(operator, positive, negative, limits, rules):
         counts = execute_results(
             inertia(operator),
             limits=limits,
+            verify_residuals=verify_residuals,
             rules=rules.without("inertia_spectral", "eigh"),
         )
     except PlanningError:
-        spectrum = execute_results(eigvals(operator), limits=limits, rules=rules)
+        spectrum = execute_results(
+            eigvals(operator), limits=limits, verify_residuals=verify_residuals, rules=rules
+        )
         xp = array_namespace(spectrum.value)
         values = xp.real(spectrum.value)
         # A tiny computed eigenvalue of a rank-deficient KKT matrix is not a
@@ -85,8 +88,8 @@ def _vector_minimize(
     atol=1e-10,
     max_iterations=50,
     rules=None,
+    verify_residuals=True,
     derivative_method: Method | Literal["direct"] | None = None,
-    derivative_rtol=None,
     verify_minimum=True,
 ) -> Result:
     """One vector-coordinate minimization path for all primal methods."""
@@ -108,9 +111,8 @@ def _vector_minimize(
     if optimizer is not None:
         if inner_method is not None:
             raise ValueError(
-                "inner_method applies to Newton; use BFGS.inner_method for derivative solves"
+                "inner_method applies to Newton; use derivative_method for derivative solves"
             )
-        inner_method = optimizer.inner_method
     if constraints is None:
         m = 0
     else:
@@ -136,7 +138,7 @@ def _vector_minimize(
     if constraints is None:
 
         def certify(x, params):
-            return _minimum_certificate(hessian(x, *params), n, 0, limits, rules)
+            return _minimum_certificate(hessian(x, *params), n, 0, limits, rules, verify_residuals)
 
         def quasi_newton(initial, params):
             return _quasi_newton(
@@ -149,6 +151,7 @@ def _vector_minimize(
                 max_iterations,
                 rules,
                 limits,
+                verify_residuals,
             )
 
         return _vector_root(
@@ -160,12 +163,12 @@ def _vector_minimize(
             limits=limits,
             atol=atol,
             max_iterations=max_iterations,
+            verify_residuals=verify_residuals,
             rules=rules,
             primal_solver=quasi_newton if optimizer is not None else None,
             certify=certify if verify_minimum else None,
             accept=finite_objective,
             derivative_method=derivative_method,
-            derivative_rtol=derivative_rtol,
             origin="minimize",
         )
 
@@ -174,6 +177,7 @@ def _vector_minimize(
         primal, dual = execute_results(
             (apply(operator, x), apply(operator.H, multiplier)),
             limits=limits,
+            verify_residuals=verify_residuals,
             rules=rules,
         )
         value = xp.concat((gradient(x, *params) + dual.value, primal.value - target))
@@ -191,7 +195,7 @@ def _vector_minimize(
         )
 
     def certify_kkt(z, params):
-        return _minimum_certificate(kkt(z, *params), n, m, limits, rules)
+        return _minimum_certificate(kkt(z, *params), n, m, limits, rules, verify_residuals)
 
     initial = xp.concat((x0, xp.zeros_like(b)))
     answer = _vector_root(
@@ -205,11 +209,11 @@ def _vector_minimize(
         limits=limits,
         atol=atol,
         max_iterations=max_iterations,
+        verify_residuals=verify_residuals,
         rules=rules,
         certify=certify_kkt if verify_minimum else None,
         accept=lambda z, params: finite_objective(z[:n], params[0]),
         derivative_method=derivative_method,
-        derivative_rtol=derivative_rtol,
         origin="minimize",
     )
     return Result((answer.value[:n], answer.value[n:]), answer.status, answer.diagnostics)
@@ -225,14 +229,14 @@ def minimize(
     inner_method: Method | None = None,
     constraints: tuple[Operator, Any] | None = None,
     verify_minimum: bool = True,
-    limits: Limits | None = None,
     atol: float = 1e-10,
     max_iterations: int = 50,
-    rules: Rules | None = None,
     derivative_method: Method | Literal["direct"] | None = None,
-    derivative_rtol: float | None = None,
     ndims: int = 0,
     in_axes: int | None | tuple[int | None, ...] = None,
+    rules: Rules | None = None,
+    limits: Limits | None = None,
+    verify_residuals: bool = True,
 ) -> Result[Any]:
     """Minimize a real scalar objective, optionally subject to ``A @ x = b``.
 
@@ -262,6 +266,7 @@ def minimize(
     Every method also evaluates the objective at the returned state: a nonfinite
     value is UNRESOLVED, even when its gradient and Hessian are finite.
     """
+    verify_residuals = strict_bool(verify_residuals)
     if inner_method is not None and not isinstance(inner_method, Method):
         raise TypeError("inner_method must be a Method or None")
     require_explicit_parameters(objective)
@@ -276,7 +281,7 @@ def minimize(
             in_axes,
             atol,
             max_iterations,
-            (hessian, method, inner_method, constraints, limits, rules, derivative_rtol),
+            (hessian, method, inner_method, constraints, limits, rules),
             derivative_method,
             verify=verify_minimum,
         )
@@ -288,9 +293,9 @@ def minimize(
         limits=limits,
         atol=atol,
         max_iterations=max_iterations,
+        verify_residuals=verify_residuals,
         rules=rules,
         derivative_method=derivative_method,
-        derivative_rtol=derivative_rtol,
     )
     return batch_solve(
         lambda initial, *params: coordinate_solve(

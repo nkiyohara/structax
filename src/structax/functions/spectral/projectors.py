@@ -54,10 +54,10 @@ from ...result import Status
 from ...rules import forms as factored_forms
 from ...rules.core import (
     Pullback,
-    derivative,
     fact,
     factorization,
     properties_of,
+    pullback,
     reduction,
     tangent,
 )
@@ -770,7 +770,7 @@ def _constant_differentials():
     ):
         for kind, decorator, body, base in (
             ("tangent", tangent, forward, forward_base),
-            ("pullback", derivative, reverse, reverse_base),
+            ("pullback", pullback, reverse, reverse_base),
         ):
             rule = decorator(
                 query, where=where, specializes=base, proof="Structax.Derivatives.trace_curve"
@@ -807,7 +807,7 @@ def projected_product_trace_tangent(query: Trace, value: Array, d: Any) -> Array
     return d(lambda q: as_original(_trace_change(query.operator, q.operator), value.dtype))
 
 
-@derivative(
+@pullback(
     Trace,
     where=_projected_trace,
     specializes=derivatives.nested_trace_pullback,
@@ -840,7 +840,7 @@ def _diagonal_differentials():
         """Read the diagonal of dP from its two factors."""
         return d(lambda q: as_original(variation(query, q.operator), value.dtype))
 
-    @derivative(
+    @pullback(
         DiagonalEntries,
         where=_projector_query,
         specializes=derivatives.diagonal_pullback,

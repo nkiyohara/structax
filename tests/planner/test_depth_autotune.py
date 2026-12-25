@@ -136,7 +136,7 @@ def test_torch_cuda_calibration_and_tuning():
         default = stx.api.calibrate_hardware(backend="torch", size=16, repeats=1)
         assert default.device == "cuda:0"
         q = stx.solve(stx.diag(torch.arange(1.0, 9.0)), torch.ones(8))
-        p = stx.plan(q, tune=True, tune_repeats=2, limits=stx.Limits(cost_model=profile))
+        p = stx.plan(q, tune=stx.api.Tuning(repeats=2), limits=stx.Limits(cost_model=profile))
         assert p(q).is_cuda
         assert p.tuning.device == "cuda:0"
 
@@ -161,7 +161,7 @@ def test_tuning_selects_measured_fastest_feasible_policy(backend, record_propert
             max_dense_entries=64, max_stored_entries=10000, max_flops=10000, cost_model=target
         )
         static = stx.plan(query, limits=limits)
-        tuned = stx.plan(query, limits=limits, tune=True, tune_candidates=3, tune_repeats=3)
+        tuned = stx.plan(query, limits=limits, tune=stx.api.Tuning(candidates=3, repeats=3))
         assert stx.plan(query, limits=limits) is static
         assert static.tuning is None
         measurements = tuned.tuning.candidates
@@ -192,12 +192,14 @@ def test_tuning_selects_measured_fastest_feasible_policy(backend, record_propert
 def test_automatic_calibration_and_tracing_rejection():
     with stx.use_backend("numpy"):
         query = stx.solve(stx.diag(np.array([2.0, 4.0])), np.ones(2))
-        tuned = stx.plan(query, tune=True, tune_repeats=1, tune_candidates=1)
+        tuned = stx.plan(query, tune=stx.api.Tuning(repeats=1, candidates=1))
         assert isinstance(tuned.tuning.cost_model, stx.api.HardwareProfile)
         assert tuned.tuning.cost_model.device == "cpu"
     with pytest.raises(ValueError, match="concrete"):
         jax.jit(
-            lambda b: stx.plan(stx.solve(stx.diag(b), b), tune=True)(stx.solve(stx.diag(b), b))
+            lambda b: stx.plan(stx.solve(stx.diag(b), b), tune=stx.api.Tuning())(
+                stx.solve(stx.diag(b), b)
+            )
         )(jnp.ones(2))
 
 
@@ -214,7 +216,7 @@ def test_torch_meta_inputs_are_rejected_before_timing(monkeypatch):
     assert stx.plan(query).cost() is not None
     monkeypatch.setattr(autotune, "perf_counter", no_clock)
     with pytest.raises(ValueError, match="concrete"):
-        stx.plan(query, tune=True)
+        stx.plan(query, tune=stx.api.Tuning())
 
 
 def test_infeasible_candidates_are_never_executed(monkeypatch):
@@ -227,7 +229,7 @@ def test_infeasible_candidates_are_never_executed(monkeypatch):
     with stx.use_backend("numpy"), pytest.raises(stx.PlanningError):
         stx.plan(
             stx.solve(stx.diag(np.ones(8)), np.ones(8)),
-            tune=True,
+            tune=stx.api.Tuning(),
             limits=stx.Limits(max_flops=0, max_stored_entries=0),
         )
 
@@ -292,7 +294,8 @@ def test_calibrated_cost_rank_correlation(record_property):
 
 
 def test_cyclic_reduction_depth_grows_logarithmically_and_prices_below_sweep():
-    from structax.structures import CyclicReduction, block_tridiagonal
+    from structax.methods import CyclicReduction
+    from structax.structures import block_tridiagonal
 
     target = stx.api.HardwareProfile(
         "parallel steps", flops_per_second=1e30, bytes_per_second=1e30, depth_seconds=1
@@ -333,7 +336,7 @@ def test_static_planning_never_reads_clock_or_calibrates(monkeypatch):
     with stx.use_backend("numpy"):
         first = stx.solve(stx.diag(np.ones(17)), np.ones(17))
         second = stx.solve(stx.diag(np.full(17, 2.0)), np.zeros(17))
-        assert stx.plan(first, tune=False) is stx.plan(second, tune=False)
+        assert stx.plan(first, tune=None) is stx.plan(second, tune=None)
 
 
 def test_tuning_refuses_failed_results_and_invalid_controls():
@@ -341,7 +344,9 @@ def test_tuning_refuses_failed_results_and_invalid_controls():
         query = stx.solve(stx.diag(np.zeros(4)), np.ones(4))
         profile = stx.api.HardwareProfile("test", flops_per_second=1e9, bytes_per_second=1e9)
         with pytest.raises(ValueError, match="returned OK"):
-            stx.plan(query, tune=True, tune_candidates=1, limits=stx.Limits(cost_model=profile))
-        for options in ({"tune_candidates": 0}, {"tune_repeats": True}):
+            stx.plan(
+                query, tune=stx.api.Tuning(candidates=1), limits=stx.Limits(cost_model=profile)
+            )
+        for options in ({"candidates": 0}, {"repeats": True}):
             with pytest.raises(ValueError, match="integer"):
-                stx.plan(query, tune=True, **options)
+                stx.plan(query, tune=stx.api.Tuning(**options))

@@ -14,7 +14,8 @@
 [Documentation](https://nkiyohara.github.io/structax/) ·
 [Get started](https://nkiyohara.github.io/structax/latest/getting-started/) ·
 [Examples](https://nkiyohara.github.io/structax/latest/examples/) ·
-[API reference](https://nkiyohara.github.io/structax/latest/reference/)
+[API reference](https://nkiyohara.github.io/structax/latest/reference/) ·
+[llms.txt](https://nkiyohara.github.io/structax/llms.txt)
 
 </div>
 
@@ -41,8 +42,7 @@ pip install "jax[cuda12]" structax
 ```
 
 The base install requires `array-api-compat>=1.16.0`, `jax>=0.4.38`, `numpy>=2.0`
-and `scipy>=1.15`.
-Structax is in pre-1.0 development. APIs may change between minor versions.
+and `scipy>=1.15`. Structax is in pre-1.0 development. APIs may change between minor versions.
 
 ## Example
 
@@ -158,7 +158,7 @@ an existing array and suggests builders and promises to check.
 | `structures.block_tridiagonal(diagonal, lower)` | One block Cholesky factorization for the mean, variances, log determinant and a draw | [Kalman smoothing](https://nkiyohara.github.io/structax/latest/examples/kalman-smoothing/) |
 | `einsum("ij,kl->ik\|jl", A, B)` and other contractions | The plans of the corresponding structured builders, through one e-graph | [Tensors and networks](https://nkiyohara.github.io/structax/latest/guide/tensors-and-networks/) |
 | `sparsity.static_sparse(...)`, `toeplitz(c)`, `structures.hodlr(...)` | Sparse Cholesky, superfast Toeplitz and hierarchical factorizations | [Operators and queries](https://nkiyohara.github.io/structax/latest/guide/operators-and-queries/) |
-| `state_space.lti_state_space(...)`, `structures.tensor_train(cores)` | Scans and FFTs for state-space layers, and core-by-core tensor-train products | [State-space layers](https://nkiyohara.github.io/structax/latest/examples/state-space-layers/) |
+| `structures.lti_state_space(...)`, `structures.tensor_train(cores)` | Scans and FFTs for state-space layers, and core-by-core tensor-train products | [State-space layers](https://nkiyohara.github.io/structax/latest/examples/state-space-layers/) |
 
 Sums, products, Kronecker products, blocks and inverses of operators are operators. The
 [operators guide](https://nkiyohara.github.io/structax/latest/guide/operators-and-queries/)
@@ -200,7 +200,7 @@ A plan is assembled from rules. A rule states one identity or algorithm, such as
 the checks it needs. Before anything runs, `plan.explain()` prints the selected rules,
 `plan.cost()` the operation and storage counts of each stage, `plan.diagram()` draws the
 program as a graph of kernels, and `plan.program()` prints it as SSA text. The SSA text
-omits the check instructions unless `checks="full"` is given, and `.save(path)` writes
+omits the check instructions unless `show_checks=True` is given, and `.save(path)` writes
 it to a file. It is an experimental display: it has no parser, and a hash of it is not
 a verification fingerprint. The planner does not add jitter, truncate or switch to an
 iterative or randomized method unless the expression or the chosen method asks for it.
@@ -253,7 +253,7 @@ factor chosen for a sample.
 
 ### Lean 4
 
-Of the 1071 default rules, 1064 cite a Lean 4 theorem. Of these, 1056 cite one of
+Of the 1072 default rules, 1065 cite a Lean 4 theorem. Of these, 1057 cite one of
 the 843 theorems in `lean/`, and 8 cite Mathlib directly. The other 7 rules propose
 numerical preconditioners and cite no theorem. A citation can be a conditional lemma,
 including one that assumes a transformation preserves a property. The counts measure

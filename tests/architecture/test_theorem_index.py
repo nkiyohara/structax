@@ -18,7 +18,7 @@ INDEX = ROOT / "src/structax/interop/lean/theorem_index.json"
 def test_packaged_inventory_matches_sources_and_revision():
     script = runpy.run_path(str(ROOT / "scripts/theorem_index.py"))
     document = json.loads(INDEX.read_bytes())
-    assert lean.theorems() == lean.theorems(ROOT / "lean")
+    assert lean.theorems() == lean.theorems(lean_root=ROOT / "lean")
     assert {**document, **script["provenance"](ROOT / "lean")} == document
 
 
@@ -27,7 +27,7 @@ def test_source_index_reads_namespace_name_on_the_next_line(tmp_path):
         "namespace\n  Structax\ntheorem visible : True := trivial\nend Structax\n",
         encoding="utf-8",
     )
-    assert lean.theorems(tmp_path) == {"Structax.visible"}
+    assert lean.theorems(lean_root=tmp_path) == {"Structax.visible"}
 
 
 def test_source_index_reads_end_name_on_the_next_line(tmp_path):
@@ -42,7 +42,7 @@ end Structax
 """,
         encoding="utf-8",
     )
-    assert lean.theorems(tmp_path) == {"Structax.Inner.inside", "Structax.afterInner"}
+    assert lean.theorems(lean_root=tmp_path) == {"Structax.Inner.inside", "Structax.afterInner"}
 
 
 def test_source_index_preserves_declarations_after_anonymous_end(tmp_path):
@@ -62,7 +62,7 @@ end Structax
 """,
         encoding="utf-8",
     )
-    assert lean.theorems(tmp_path) == {"Structax.visible", "Structax.attributed"}
+    assert lean.theorems(lean_root=tmp_path) == {"Structax.visible", "Structax.attributed"}
 
 
 def test_source_index_reads_explicit_public_theorems_in_a_module(tmp_path):
@@ -76,7 +76,7 @@ end Structax
 """,
         encoding="utf-8",
     )
-    assert lean.theorems(tmp_path) == {"Structax.plain", "Structax.visible"}
+    assert lean.theorems(lean_root=tmp_path) == {"Structax.plain", "Structax.visible"}
 
 
 def test_source_index_recognizes_only_public_theorems_with_attributes(tmp_path):
@@ -100,7 +100,7 @@ end Structax
 """,
         encoding="utf-8",
     )
-    assert lean.theorems(tmp_path) == {
+    assert lean.theorems(lean_root=tmp_path) == {
         "Structax.visible",
         "Structax.multiple",
         "Structax.computed",
@@ -121,7 +121,7 @@ def test_source_index_reads_complete_attribute_headers(tmp_path, prefix):
     (tmp_path / "Structax.lean").write_text(
         f"section\nend\n{prefix}theorem Structax.visible : True := trivial\n", encoding="utf-8"
     )
-    assert lean.theorems(tmp_path) == {"Structax.visible"}
+    assert lean.theorems(lean_root=tmp_path) == {"Structax.visible"}
 
 
 def test_source_index_keeps_private_across_lines_only_for_its_declaration(tmp_path):
@@ -146,7 +146,7 @@ end Structax
 """,
         encoding="utf-8",
     )
-    assert lean.theorems(tmp_path) == {"Structax.visible"}
+    assert lean.theorems(lean_root=tmp_path) == {"Structax.visible"}
 
 
 def test_proof_lookup_respects_the_selected_library(tmp_path):
@@ -155,7 +155,7 @@ def test_proof_lookup_respects_the_selected_library(tmp_path):
         plan = stx.plan(stx.solve(operator, np.ones(2)))
         installed = lean.prove(plan)
         assert installed.full_plan and not installed.missing
-        assert lean.prove(plan, ROOT / "lean").source == installed.source
+        assert lean.prove(plan, lean_root=ROOT / "lean").source == installed.source
 
         (tmp_path / "Structax.lean").write_text("theorem Structax.Other : True := trivial\n")
         custom = lean.prove(plan, lean_root=tmp_path)

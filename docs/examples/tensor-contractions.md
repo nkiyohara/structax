@@ -102,12 +102,12 @@ stage       |  flops | stored entries | depth
 factor      |  62985 |          27731 |    46
 solve(K, y) | 176349 |          10726 |    47
 logdet(K)   |    365 |            231 |    25
-checks      | 118165 |          21996 |   127
+checks      | 127763 |          32797 |   133
 stage       |  flops | stored entries | depth
 factor      |  62985 |          27731 |    46
 solve(K, y) | 176349 |          10726 |    47
 logdet(K)   |    365 |            231 |    25
-checks      | 118165 |          21996 |   127
+checks      | 127763 |          32797 |   133
 ```
 
 Both plans share the $30 \times 30$ and $40 \times 40$ Cholesky factors between
@@ -126,23 +126,23 @@ solve(K, y)
   through_a_form  (K)
     disconnected_kronecker  (K)
       sqrt_factor_kron  (K)  [shared by solve(K, y), logdet(K)]
-        cholesky  (K.nodes[0].value)  [shared by solve(K, y), logdet(K)]
-        cholesky  (K.nodes[1].value)  [shared by solve(K, y), logdet(K)]
+        cholesky  (a)  [shared by solve(K, y), logdet(K)]
+        cholesky  (b)  [shared by solve(K, y), logdet(K)]
     multiply_kronecker  (K)
       apply_kron  (K)
-        apply_product  (K.nodes[0].value)
-          solve_triangular  (the square-root factor of K.nodes[0].value)
-          solve_triangular  (the square-root factor of K.nodes[0].value, adjoint)
-        apply_product  (K.nodes[1].value)
-          solve_triangular  (the square-root factor of K.nodes[1].value)
-          solve_triangular  (the square-root factor of K.nodes[1].value, adjoint)
+        apply_product  (a)
+          solve_triangular  (the square-root factor of a)
+          solve_triangular  (the square-root factor of a, adjoint)
+        apply_product  (b)
+          solve_triangular  (the square-root factor of b)
+          solve_triangular  (the square-root factor of b, adjoint)
 logdet(K)
   through_a_form  (K)
     sqrt_factor_kron  (K)  [shared]
     logdet_congruent  (K)
       logabsdet_kron  (the square-root factor of K)
-        logabsdet_leaf  (the square-root factor of K.nodes[0].value)
-        logabsdet_leaf  (the square-root factor of K.nodes[1].value)
+        logabsdet_leaf  (the square-root factor of a)
+        logabsdet_leaf  (the square-root factor of b)
 residual check for solve(K, y)
   apply_wire_contraction  (K)  [contraction path 1 of K]
 ```

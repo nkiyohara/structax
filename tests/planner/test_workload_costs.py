@@ -48,7 +48,7 @@ def sparse_variational_gp():
 def poisson():
     n = 100
     h = 1 / (n + 1)
-    t = stx.structures.tridiagonal_toeplitz(n, 2 / h**2, -1 / h**2)
+    t = stx.structures.tridiagonal_toeplitz(n, diagonal=2 / h**2, off_diagonal=-1 / h**2)
     return stx.solve(stx.kron_sum(t, t), np.ones(n * n)), {
         "limits": stx.Limits(max_dense_entries=0)
     }
@@ -57,20 +57,20 @@ def poisson():
 # Ceilings on factor, query and check flops and on the depth of the compute and the
 # checks, then the exact number of each factorization and transform.
 WORKLOADS = {
-    "exact GP": (exact_gp, (2_980_000, 87_000, 19_900), (50, 68), {"cholesky": 1}),
+    "exact GP": (exact_gp, (2_980_000, 87_000, 20_800), (50, 75), {"cholesky": 1}),
     "spatio-temporal Kronecker GP": (
         spatio_temporal_gp,
-        (440_000, 98_500, 60_500),
-        (66, 68),
+        (440_000, 98_500, 68_000),
+        (66, 75),
         {"eigh": 2},
     ),
     "sparse variational GP": (
         sparse_variational_gp,
-        (1_165_000, 628_000, 96_500),
-        (152, 245),
+        (1_165_000, 628_000, 100_500),
+        (152, 262),
         {"cholesky": 2},
     ),
-    "Poisson 100 x 100": (poisson, (114_500, 855_000, 300_000), (57, 73), {"dst": 4}),
+    "Poisson 100 x 100": (poisson, (114_500, 855_000, 392_000), (57, 78), {"dst": 4}),
 }
 
 

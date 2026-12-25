@@ -17,7 +17,7 @@ from ..api.domain_functions import domain_function, validate_errors
 from ..backends import array_dtype, backend_of, canonical_dtype, register_kinds
 from ..fields import PyTreeNode, array_leaves, static
 from ..kernels import streams
-from ..limits import Limits
+from ..limits import Limits, strict_bool
 from ..methods import Method
 from ..operators import Array, Operator, inv, selection
 from ..operators.positive_scalars import positive_scalar
@@ -29,6 +29,7 @@ from ._common import (
     _array,
     _density_result,
     _positive_operator,
+    _replace,
     _result,
     _unmeasured,
     _validate_method,
@@ -37,7 +38,7 @@ from ._common import (
 from .gaussian import Gaussian
 
 
-@dataclass(frozen=True, eq=False)
+@dataclass(frozen=True, eq=False, init=False)
 class StudentT(PyTreeNode):
     """A Student-t distribution with scalar degrees of freedom and an operator scale.
 
@@ -57,20 +58,36 @@ class StudentT(PyTreeNode):
 
     # A model encapsulates its checked parameters across transformations.
     _result_tree_leaf = True
+    # Parameter validation can require a numerical query, even inside a checked carry.
+    _unevaluated_checks = True
 
     df: Any
     loc: Any
     operator: Operator
     parameterization: Literal["scale", "inverse_scale"] = static(kw_only=True, default="scale")
-    limits: Limits = static(kw_only=True, default=Limits())
-    rules: Rules | None = static(kw_only=True, default=None, repr=False)
-    errors: Literal["nan", "raise"] = static(default="nan", kw_only=True)
-    verify_residuals: bool = static(kw_only=True, default=True)
     method: Method | Mapping[type[Query], Method] | None = None
     event_axis: int = static(kw_only=True, default=0)
+    rules: Rules | None = static(kw_only=True, default=None, repr=False)
+    limits: Limits | None = static(kw_only=True, default=None)
+    verify_residuals: bool = static(kw_only=True, default=True)
+    errors: Literal["nan", "raise", "warn"] = static(default="nan", kw_only=True)
+
+    def __init__(self):
+        raise TypeError("construct a StudentT with from_scale() or from_inverse_scale()")
+
+    @classmethod
+    def _create(cls, df, loc, operator, **options):
+        self = object.__new__(cls)
+        for name, value in dict(df=df, loc=loc, operator=operator, **options).items():
+            object.__setattr__(self, name, value)
+        self.__post_init__()
+        return self
 
     def __post_init__(self):
         validate_errors(self.errors)
+        object.__setattr__(self, "verify_residuals", strict_bool(self.verify_residuals))
+        if self.limits is None:
+            object.__setattr__(self, "limits", Limits())
         object.__setattr__(self, "event_axis", index(self.event_axis))
         _validate_method(self.method)
         object.__setattr__(self, "rules", default_rules if self.rules is None else self.rules)
@@ -114,18 +131,17 @@ class StudentT(PyTreeNode):
         scale: Operator,
         *,
         loc=None,
-        limits: Limits = Limits(),
-        errors="nan",
-        verify_residuals=True,
-        working_dtype=None,
         method=None,
         event_axis: int = 0,
-        rules=None,
+        rules: Rules | None = None,
+        limits: Limits | None = None,
+        verify_residuals: bool = True,
+        errors: Literal["nan", "raise", "warn"] = "nan",
     ) -> "StudentT":
         """Construct from a scale matrix. The location defaults to zero."""
-        if working_dtype is not None:
-            limits = replace(limits, working_dtype=working_dtype)
-        return cls(
+        verify_residuals = strict_bool(verify_residuals)
+        limits = Limits() if limits is None else limits
+        return cls._create(
             df,
             loc,
             scale,
@@ -144,18 +160,17 @@ class StudentT(PyTreeNode):
         inverse_scale: Operator,
         *,
         loc=None,
-        limits: Limits = Limits(),
-        errors="nan",
-        verify_residuals=True,
-        working_dtype=None,
         method=None,
         event_axis: int = 0,
-        rules=None,
+        rules: Rules | None = None,
+        limits: Limits | None = None,
+        verify_residuals: bool = True,
+        errors: Literal["nan", "raise", "warn"] = "nan",
     ) -> "StudentT":
         """Construct from an inverse scale matrix. The location defaults to zero."""
-        if working_dtype is not None:
-            limits = replace(limits, working_dtype=working_dtype)
-        return cls(
+        verify_residuals = strict_bool(verify_residuals)
+        limits = Limits() if limits is None else limits
+        return cls._create(
             df,
             loc,
             inverse_scale,
@@ -187,10 +202,12 @@ class StudentT(PyTreeNode):
         status = kernels.where(valid, int(Status.OK), int(Status.VIOLATED))
         return kernels.where(valid, self.df, minimum + 1), status
 
-    def factor(self, *, for_queries=None, rules: Rules | None = None, limits=None) -> "StudentT":
+    def factor(
+        self, *, for_queries=None, rules: Rules | None = None, limits: Limits | None = None
+    ) -> "StudentT":
         """Retain factors of the supplied operator for later queries."""
         saved = self._gaussian().factor(for_queries=for_queries, rules=rules, limits=limits)
-        return replace(self, operator=saved.operator, limits=saved.limits, rules=saved._rules)
+        return _replace(self, operator=saved.operator, limits=saved.limits, rules=saved._rules)
 
     @domain_function
     def mean(self) -> Result[Any]:
@@ -267,7 +284,7 @@ class StudentT(PyTreeNode):
     def marginal(self, indices) -> "StudentT":
         """Exact coordinate marginal, with unchanged degrees of freedom."""
         selected = self._gaussian().marginal(indices)
-        return replace(
+        return _replace(
             self, operator=selected.operator, loc=selected._parameter, parameterization="scale"
         )
 
@@ -315,7 +332,7 @@ class StudentT(PyTreeNode):
         schur = _positive_operator(aa - ab @ inv(bb) @ ab.H)
         # Keep invalid df in the resulting law so all subsequent queries inherit it.
         updated_df = kernels.where(status == int(Status.OK), df + len(observed), self.df)
-        return replace(
+        return _replace(
             self,
             df=updated_df,
             loc=updated_loc,

@@ -1,6 +1,6 @@
 # API reference
 
-Structax exports 85 names at the root, including 19 lazy namespaces. Use
+Structax exports 86 names at the root, including 19 lazy namespaces. Use
 `stx.diag` and `stx.solve` directly. Choose a solver with `stx.methods.CG()`
 or a matrix function with `stx.linalg.sqrtm`. See the
 [v0.6 migration table and freeze boundary](../guide/migration.md) for the
@@ -59,7 +59,7 @@ entries, 80 GB in float64, and the plan does not form it.
 | Namespace | Contents |
 |---|---|
 | [`stx.distributions`](distributions.md) | `Gaussian` and `StudentT` with any operator as covariance, precision or scale |
-| [`stx.state_space`](state_space.md) | Linear-Gaussian state-space models, and the causal and semiseparable operators beneath them |
+| [`stx.state_space`](state_space.md) | Linear-Gaussian state-space models, discretization and terminal states |
 | [`stx.curvature`](curvature.md) | K-FAC, EK-FAC, Gauss–Newton, empirical Fisher, BFGS and layer Jacobians as operators |
 | [`stx.implicit`](implicit.md) | `find_root`, `minimize` and `fixed_point` with implicit derivatives |
 | [`stx.riccati`](riccati.md) | Lyapunov factors, algebraic Riccati equations and finite-horizon LQR |

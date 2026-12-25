@@ -27,7 +27,7 @@ from ...planner.internal_queries import ResidualAction
 from ...properties import assume, hermitian, positive_definite
 from ...queries import Query, apply, shifted_solves, solve, working_precision
 from ...result import Result, Status
-from ...rules.core import Pullback, derivative, properties_of, reduction, tangent
+from ...rules.core import Pullback, properties_of, pullback, reduction, tangent
 from ...rules.forwarding import as_original
 from ._common import Array, _square
 
@@ -620,7 +620,7 @@ def _project_systems(a, b, poles, query):
     method = query.method
     n, matrix = int(a.shape[0]), b.ndim == 2
     cycle = method.poles or poles
-    steps = min(len(cycle) if method.steps is None else method.steps, n - 1)
+    steps = min(len(cycle) if method.num_steps is None else method.num_steps, n - 1)
     dtype = working_precision(a, b)
     if any(isinstance(pole, complex) for pole in cycle[:steps]):
         dtype = working_dtype(dtype, "complex")
@@ -928,7 +928,7 @@ def rational_tangent(query, value, d, *, held):
     return total
 
 
-@derivative(RationalAction, proof="Structax.SpectralExtra.shifted_variation")
+@pullback(RationalAction, proof="Structax.SpectralExtra.shifted_variation")
 def rational_pullback(query, value, cotangent, *, held):
     """Solve the adjoint systems for one cotangent and transpose each residual variation."""
     b = query.vector

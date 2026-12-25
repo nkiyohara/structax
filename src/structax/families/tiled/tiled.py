@@ -32,7 +32,14 @@ from ...operators import (
     selection,
 )
 from ...operators.helpers import promote_dtypes, static_size
-from ...properties import Property, assume, hermitian, positive_definite, positive_semidefinite
+from ...properties import (
+    Property,
+    assume,
+    hermitian,
+    positive_definite,
+    positive_semidefinite,
+    validate_builder,
+)
 from ...queries import DiagonalEntries, LogDet, Trace, apply, diagonal
 from ...rules.core import fact, reduction, rewrite
 from ...rules.forms import congruent_product
@@ -238,8 +245,8 @@ class TiledKernel(_PointKernel):
 def tiled_kernel(
     kernel: TileCallback,
     left: Array,
-    right: Array | None = None,
     *properties: Property,
+    right: Array | None = None,
     tile_size: int = 64,
     parameters: Sequence[Array] = (),
     bound: float | None = None,
@@ -254,6 +261,16 @@ def tiled_kernel(
     parameter dtypes. `bound`, when given, promises an upper bound on the 2-norm.
     Row and column selections and sparse Hadamard masks restrict which pairs are evaluated.
     """
+    validate_builder(
+        properties,
+        kernel=kernel,
+        left=left,
+        right=right,
+        tile_size=tile_size,
+        parameters=parameters,
+        bound=bound,
+        dtype=dtype,
+    )
     if not callable(kernel):
         raise TypeError("tiled_kernel needs a callable")
     width = static_size(tile_size, "tile_size")

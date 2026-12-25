@@ -67,7 +67,11 @@ def test_general_qr_all_orientations(arrays, complex_):
     u, v, p, q = [draw(rng, (n, r), complex_) / 3 for _ in range(4)]
     a, z = [draw(rng, (n - 1, r, r), complex_) / 3 for _ in range(2)]
     op = semiseparable(
-        *map(array, (d, u, v, a)), upper_u=array(p), upper_v=array(q), upper_transitions=array(z)
+        *map(array, (d, u, v)),
+        transitions=array(a),
+        upper_u=array(p),
+        upper_v=array(q),
+        upper_transitions=array(z),
     )
     matrix = generator_matrix(d, u, v, a, p, q, z)
     rhs = draw(rng, (n, 2), complex_)
@@ -132,7 +136,7 @@ def test_generator_closure(arrays):
         array(np.arange(2.0, n + 2)),
         array(draw(rng, (n, 2), True)),
         array(draw(rng, (n, 2), True)),
-        array(draw(rng, (n - 1, 2, 2), True)),
+        transitions=array(draw(rng, (n - 1, 2, 2), True)),
     )
     u, v = draw(rng, (n, 1), True), draw(rng, (n, 1), True)
     middle = np.array([[0.7 + 0.2j]])

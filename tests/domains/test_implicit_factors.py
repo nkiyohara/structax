@@ -1,5 +1,7 @@
 """Retained final factors and independently controlled implicit linear solves."""
 
+from dataclasses import replace
+
 import jax
 import jax.numpy as jnp
 import numpy as np
@@ -109,8 +111,7 @@ def test_derivative_method_tolerance_is_independent(monkeypatch, backend):
             array([0.0, 0.0, 0.0]),
             p,
             atol=1e-6,
-            derivative_method=derivative_method,
-            derivative_rtol=1e-12,
+            derivative_method=replace(derivative_method, rtol=1e-12),
         )
 
     if backend == "jax":
@@ -153,8 +154,9 @@ def test_derivative_failure_preserves_primal_status(backend):
             array([1.0, 1.0, 1.0]),
             p,
             unused,
-            derivative_method=stx.methods.GMRES(max_iterations=1, restart=1, preconditioner=None),
-            derivative_rtol=1e-14,
+            derivative_method=stx.methods.GMRES(
+                max_iterations=1, restart=1, preconditioner=None, rtol=1e-14
+            ),
         )
 
     if backend == "jax":
@@ -177,9 +179,9 @@ def test_derivative_failure_preserves_primal_status(backend):
 
 @pytest.mark.parametrize("rtol", [-1, np.inf, np.nan])
 def test_adjoint_tolerance_validation(rtol):
-    with pytest.raises(ValueError, match="derivative_rtol"):
-        find_root(lambda x: x, jnp.zeros(1), derivative_rtol=rtol)
-    with pytest.raises(ValueError, match="iterative"):
+    with pytest.raises(ValueError, match="rtol"):
+        find_root(lambda x: x, jnp.zeros(1), derivative_method=stx.methods.CG(rtol=rtol))
+    with pytest.raises(TypeError):
         find_root(lambda x: x, jnp.zeros(1), derivative_rtol=1e-4)
 
 
@@ -234,11 +236,7 @@ def test_direct_derivatives_override_iterative_newton(monkeypatch, backend):
 
 
 def test_direct_derivative_controls_validation():
-    for method, tolerance, message in [
-        ("unknown", None, "derivative_method"),
-        ("direct", 1e-5, "iterative"),
-    ]:
-        with pytest.raises(ValueError, match=message):
-            find_root(
-                lambda x: x, jnp.zeros(1), derivative_method=method, derivative_rtol=tolerance
-            )
+    with pytest.raises(ValueError, match="derivative_method"):
+        find_root(lambda x: x, jnp.zeros(1), derivative_method="unknown")
+    with pytest.raises(TypeError):
+        find_root(lambda x: x, jnp.zeros(1), derivative_method="direct", derivative_rtol=1e-5)

@@ -1,7 +1,8 @@
 """Assemble a versioned documentation tree without changing frozen releases.
 
 The output may be an existing gh-pages checkout. Only the requested version and,
-on a newest release, the latest alias are replaced. No network or git operations.
+on a newest release, the latest alias and the root llms.txt are replaced. Development
+builds write the root llms.txt until a release has one. No network or git operations.
 """
 
 import argparse
@@ -40,6 +41,20 @@ def _redirect(path: Path, target: str):
     )
 
 
+def _publish_llms_txt(site: Path, output: Path, *, newest: bool, releases: list[str]):
+    """Copy the build's llms.txt to the root if it is the newest release with one.
+
+    A development build fills the root only while no release has the file. The copy is
+    plain text, since a client that reads llms.txt does not follow an HTML redirect.
+    """
+    source = site / "llms.txt"
+    if not source.is_file():  # The tag predates the file. Keep what is published.
+        return
+    released = any((output / version / "llms.txt").is_file() for version in releases)
+    if newest or not released:
+        shutil.copyfile(source, output / "llms.txt")
+
+
 def assemble(site: Path, output: Path, *, ref: str, version: str | None = None) -> dict:
     """Copy one build and return the complete manifest, preserving all other versions."""
     site, output = Path(site).resolve(), Path(output).resolve()
@@ -66,17 +81,26 @@ def assemble(site: Path, output: Path, *, ref: str, version: str | None = None) 
         if old_release is not None and release < old_release:
             raise ValueError(f"{name} already contains a newer release than {ref}")
     target = output / name
+    newest = release is not None and all(
+        release[:2] >= tuple(map(int, v.split("."))) for v in published if _VERSION.fullmatch(v)
+    )
+    # Check before replacing a tree: a release must not remove an llms.txt already served.
+    if release is not None and not (site / "llms.txt").is_file():
+        replaced = [target, output / "latest"] if newest else [target]
+        if lost := [tree.name for tree in replaced if (tree / "llms.txt").is_file()]:
+            raise ValueError(f"{ref} has no llms.txt, but {' and '.join(lost)} already has one")
     if target.exists():
         shutil.rmtree(target)
     shutil.copytree(site, target)
     published[name] = {"version": name, "title": name, "ref": ref, "url": f"{name}/"}
     releases = [v for v in published if _VERSION.fullmatch(v)]
     latest = max(releases, key=lambda v: tuple(map(int, v.split("."))), default=None)
-    if release is not None and name == latest:
+    if newest:
         alias = output / "latest"
         if alias.exists():
             shutil.rmtree(alias)
         shutil.copytree(site, alias)
+    _publish_llms_txt(site, output, newest=newest, releases=releases)
     manifest = {
         "latest": latest,
         "versions": sorted(

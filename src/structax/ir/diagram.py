@@ -19,7 +19,7 @@ from .pretty import ProgramPrinter, _unique, _values, program_view, value_labels
 from .program import Program, Region
 
 _Format = Literal["mermaid", "dot"]
-_Checks = Literal["summary", "full"]
+
 _MERMAID_LIMIT = 200
 
 
@@ -142,7 +142,7 @@ def render_diagram(
     program: Program,
     *,
     format: _Format = "mermaid",
-    checks: _Checks = "summary",
+    show_checks: bool = False,
     input_names: Sequence[str] | None = None,
     output_names: Sequence[str] | None = None,
     objective: str = "",
@@ -150,9 +150,7 @@ def render_diagram(
     """Draw dependencies between inputs, instructions, region results and outputs."""
     if format not in ("mermaid", "dot"):
         raise ValueError('format must be "mermaid" or "dot"')
-    if checks not in ("summary", "full"):
-        raise ValueError('checks must be "summary" or "full"')
-    view = program_view(program, checks == "full")
+    view = program_view(program, show_checks)
     printer = ProgramPrinter(program.inputs, body=program.body)
     mermaid = ["flowchart LR"]
     dot = ["digraph program {", "  rankdir=LR;", "  node [shape=box];"]
@@ -259,11 +257,15 @@ def format_diagram(
     program: Program,
     *,
     format: _Format = "mermaid",
-    checks: _Checks = "summary",
+    show_checks: bool = False,
     input_names: Sequence[str] | None = None,
     output_names: Sequence[str] | None = None,
 ) -> str:
     """Return the Mermaid or DOT source of a program's computation graph."""
     return render_diagram(
-        program, format=format, checks=checks, input_names=input_names, output_names=output_names
+        program,
+        format=format,
+        show_checks=show_checks,
+        input_names=input_names,
+        output_names=output_names,
     ).source

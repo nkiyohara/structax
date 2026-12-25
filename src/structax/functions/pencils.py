@@ -98,16 +98,14 @@ class GeneralizedSchur(Query):
         return ((self.operator.shape, complex_dtype(self.operator)),) * 4
 
 
-def generalized_schur(
-    a: Operator, b: Operator | None = None, *, metric: Operator | None = None
-) -> GeneralizedSchur:
+def generalized_schur(a: Operator, b: Operator) -> GeneralizedSchur:
     """The complex generalized Schur (QZ) decomposition of the pencil (A, B).
 
     Computes upper-triangular S and T and unitary Q and Z with A = Q S Zᴴ and
     B = Q T Zᴴ. The homogeneous eigenvalues are the pairs α = S[i, i] and
     β = T[i, i], with every β real and nonnegative, so that λ = α / β and β = 0 is an
     infinite eigenvalue. The decomposition also exists for a singular pencil, where some
-    pair is (0, 0) up to rounding. `eigenpairs` with ``homogeneous=True`` detects that
+    pair is (0, 0) up to rounding. `generalized_eigenpairs` detects that
     case.
 
     Two diagonal matrices, two triangular matrices of one orientation and a unitary B
@@ -118,8 +116,6 @@ def generalized_schur(
     Args:
         a: A square operator.
         b: A square operator of the same shape.
-        metric: Keyword-only. Another name for `b`, as in `eigenpairs`. Pass one of the
-            two.
 
     Returns:
         A lazy query whose value is ``(S, T, Q, Z)``, four complex n × n arrays.
@@ -127,24 +123,31 @@ def generalized_schur(
     Examples:
         >>> A = stx.triangular(np.array([[6.0, 1.0], [0.0, 5.0]]), lower=False)
         >>> B = stx.diag(np.array([2.0, 0.0]))
-        >>> S, T, Q, Z = stx.compute(stx.linalg.generalized_schur(A, metric=B))
+        >>> S, T, Q, Z = stx.compute(stx.linalg.generalized_schur(A, B))
         >>> print(np.diag(S).real, np.diag(T).real)
         [6. 5.] [2. 0.]
     """
-    if (b is None) == (metric is None):
-        raise TypeError("generalized_schur needs the second matrix as b or as metric")
-    b = metric if b is None else b
     require_operator("generalized_schur", a)
-    require_operator("generalized_schur metric", b)
+    require_operator("generalized_schur b", b)
     return GeneralizedSchur(operator=square_pencil(a, b))
+
+
+def generalized_eigvals(a: Operator, b: Operator) -> PencilEigenvalues:
+    """Return the two rows of homogeneous eigenvalues (α, β), including β=0 at infinity."""
+    require_operator("generalized_eigvals", a)
+    require_operator("generalized_eigvals", b)
+    return PencilEigenvalues(operator=square_pencil(a, b))
 
 
 def generalized_eigenpairs(a: Operator, b: Operator) -> PencilEigenpairs:
     """The homogeneous eigenvalues and right eigenvectors of the pencil (A, B).
 
-    The same query as ``eigenpairs(a, metric=b, homogeneous=True)``. Each eigenvalue is a
-    pair (α, β) with β A v = α B v, so that λ = α / β. A pair with β = 0 is an infinite
-    eigenvalue. A singular pencil is unresolved.
+    Each eigenvalue is a pair (α, β) with β A v = α B v, so λ = α / β.
+    β = 0 represents an infinite eigenvalue. The scale is |α| = ‖A v‖
+    and |β| = ‖B v‖. β is real and positive except near infinity, where
+    α is real and positive instead. The pairs follow decomposition order.
+    Singular pencils are unresolved. First derivatives are available for
+    separated eigenvalues, including an infinite one.
 
     Args:
         a: A square operator.
@@ -156,7 +159,7 @@ def generalized_eigenpairs(a: Operator, b: Operator) -> PencilEigenpairs:
         eigenvectors as columns.
     """
     require_operator("generalized_eigenpairs", a)
-    require_operator("generalized_eigenpairs metric", b)
+    require_operator("generalized_eigenpairs b", b)
     return PencilEigenpairs(operator=square_pencil(a, b))
 
 

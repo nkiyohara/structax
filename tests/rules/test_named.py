@@ -189,7 +189,7 @@ def test_hutchinson_standard_error_scales_with_the_matrix(scale):
         (stx.methods.Hutchinson, (0,)),
         (stx.methods.HutchPP, (2,)),
         (stx.methods.SLQ, (0,)),
-        (stx.methods.SLQ, (2, 0)),
+        (lambda n: stx.methods.SLQ(2, num_steps=n), (0,)),
     ],
 )
 def test_estimator_settings_refuse_an_empty_sample_or_iteration(factory, args):
@@ -426,7 +426,7 @@ def test_slq_matches_each_probe_of_the_exact_matrix_log_at_full_order(backend):
 def test_slq_derivative_names_the_identity_for_its_derivative_mode(quantity):
     a = stx.diag(jnp.ones(2), stx.positive_definite)
     key = jax.random.key(0)
-    for kind in ("derivative", "tangent"):
+    for kind in ("pullback", "tangent"):
         fixed = quantity(a, method=stx.methods.SLQ(2), key=key)
         quadrature = stx.api.default_rules.differential(kind, fixed)
         assert quadrature.proof == "Structax.Derivatives.log_gauss_quadrature"
@@ -838,7 +838,7 @@ def test_slq_derivatives_preserve_the_whole_solve_and_its_status(joint):
         stx.methods.LanczosFunction,
         stx.methods.Arnoldi,
         stx.methods.ADI,
-        stx.structures.CyclicReduction,
+        stx.methods.CyclicReduction,
     ],
 )
 def test_user_named_iterations_check_their_tolerance(method):
@@ -847,7 +847,7 @@ def test_user_named_iterations_check_their_tolerance(method):
             method(rtol=invalid)
 
 
-@pytest.mark.parametrize("method", [stx.methods.ADI, stx.structures.CyclicReduction])
+@pytest.mark.parametrize("method", [stx.methods.ADI, stx.methods.CyclicReduction])
 def test_extended_iterations_check_absolute_tolerance(method):
     for invalid in (True, -1, np.inf, np.nan):
         with pytest.raises(ValueError, match="atol"):
@@ -860,9 +860,10 @@ def test_extended_iterations_check_absolute_tolerance(method):
         (stx.methods.TaylorExp, "max_terms"),
         (stx.methods.TaylorExp, "num_substeps"),
         (stx.methods.LanczosFunction, "num_steps"),
-        (stx.methods.Arnoldi, "subspace_dim"),
-        (stx.methods.Arnoldi, "num_restarts"),
+        (stx.methods.Arnoldi, "num_steps"),
+        (stx.methods.Arnoldi, "num_cycles"),
         (stx.methods.ADI, "max_iterations"),
+        (stx.methods.Lanczos, "num_steps"),
     ],
 )
 def test_extended_iterations_normalize_counts_and_tolerances(method, name):
@@ -895,9 +896,7 @@ def test_non_native_numeric_settings_use_the_same_plan_and_run():
     np.testing.assert_allclose(stx.compute(query, errors="raise"), [0.5, 0.25], rtol=1e-6)
 
 
-@pytest.mark.parametrize(
-    "method", [stx.preconditioning.Nystrom, stx.preconditioning.PivotedCholesky]
-)
+@pytest.mark.parametrize("method", [stx.methods.Nystrom, stx.methods.PivotedCholesky])
 def test_low_rank_preconditioners_normalize_rank_and_shift(method):
     specification = method(np.int64(2), shift=Fraction(1, 4))
     assert type(specification.rank) is int and type(specification.shift) is float

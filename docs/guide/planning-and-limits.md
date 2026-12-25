@@ -266,7 +266,7 @@ Selection compares generated feasible programs. For up to ten tensor operands
 the joint search retains feasible contraction orders within the search budget.
 Larger networks use greedy contraction. Exhausting the budget raises
 `SearchBudgetExceeded`. If no generated plan can serve the selected reverse
-pass within limits, planning fails. Measured tuning (`tune=True`) is available
+pass within limits, planning fails. Measured tuning (`tune=stx.api.Tuning()`) is available
 only for the forward objective.
 
 Plans with the same effective slots can share a compiled program while
@@ -278,7 +278,7 @@ plan files from the original queries. Saved operators still use schema 2.
 Use `stx.cost(queries).compute` for the shared factorization and all queries.
 The `total` property adds the checks. Both preserve symbolic sizes.
 The final line of a full explanation compares flops at the given sizes.
-If checks dominate, try `checks="fast"` to see what skipping residuals saves.
+If checks dominate, try `verify_residuals=False` to see what skipping residuals saves.
 
 [`plan.explain()`](../reference/planning.md) prints the rule tree, then each rule's
 statement and source, then the promises: those the plan verifies as a side effect of
@@ -325,7 +325,7 @@ stage       |  flops | stored entries | depth
 factor      | 463539 |         110311 |    23
 solve(K, y) |  51204 |          21506 |    23
 logdet(K)   |   1210 |            916 |    22
-checks      |  52167 |          21491 |    93
+checks      |  52965 |          22392 |    99
 ```
 
 The final line, stored separately in `summary`, reports full checks and compares
@@ -335,7 +335,7 @@ Each line of the tree is a rule and, in parentheses, the part of the expression 
 applies to. `[shared by ...]` marks a node that several queries use and that runs once.
 The Cholesky factorization reads the lower triangle. For a stored dense matrix,
 the plan also compares conjugate pairs across both triangles. The factor stage
-includes this quadratic work even with `checks="fast"`. The log determinant
+includes this quadratic work even with `verify_residuals=False`. The log determinant
 reuses the symmetry check and compares squared Cholesky pivots with the
 original diagonal in linear time.
 `brief=True` prints the tree alone. For a picture of the same plan, see
@@ -440,7 +440,7 @@ positive-definiteness verified by the factorization and the residual of the solv
 
 `diagram.to_dot()` gives the Graphviz source, and `diagram.save("plan.svg")` writes a
 file in the format its suffix names. `Plan.diagram(derivative="reverse")` draws the
-reverse-mode program instead, and `checks="full"` expands every check into its own
+reverse-mode program instead, and `show_checks=True` expands every check into its own
 instruction. [How it works](../concepts/how-it-works.md#4-program-assembly) shows the
 diagram of a larger plan.
 
@@ -473,13 +473,13 @@ K = stx.dense(G @ G.T + 4 * np.eye(4), stx.positive_definite)
 print(gaussian_terms.program(K, jnp.ones(4)))
 
 plan = gaussian_terms.plan(K, jnp.ones(4))
-full = plan.program(checks="full", output_names=["x", "logdet"])
+full = plan.program(show_checks=True, output_names=["x", "logdet"])
 print(len(full.source.splitlines()), "lines")
 print(full.source.splitlines()[-2].strip())
 ```
 
 ```text
-// checks omitted: use checks="full"
+// checks omitted: use show_checks=True
 program(K: f64[n, n], y: f64[n]) {  # n=4
   %0 = cholesky(K)  ! positive_definite, finite, hermitian  # 1/3·n³
   %1 = solve_triangular(%0, y, lower=True, orientation='plain', unit=False)  ! unresolved  # n²
@@ -492,13 +492,13 @@ program(K: f64[n, n], y: f64[n]) {  # n=4
   %8 = mul(%4, %7)  ! positive_definite, finite, hermitian, unresolved  # 1
   return (%3, %8)
 }
-191 lines
-return (x=output(%182, status=%180, backward_error=%162, residual_norm=%163, rhs_norm=%164), logdet=output(%192, status=%190))
+201 lines
+return (x=output(%192, status=%190, backward_error=%172, residual_norm=%173, rhs_norm=%174), logdet=output(%202, status=%200))
 ```
 
-With the default `checks="summary"` the check instructions are left out, and the first
-line says so. `checks="full"` includes every check, diagnostic and status; the full
-program of this plan has 191 lines and returns each output with its status, and the
+With the default `show_checks=False` the check instructions are left out, and the first
+line says so. `show_checks=True` includes every check, diagnostic and status; the full
+program of this plan has 201 lines and returns each output with its status, and the
 solve with its backward error and the norms it is computed from. The options are those
 of `diagram` without `format`: `derivative="reverse"` or `"forward"` shows a derivative
 program, and `input_names` and `output_names` label the inputs and outputs.
@@ -540,13 +540,13 @@ stage       |                                                    flops |        
 factor      |           1/3 m^3 + 13 m^2 + n log₂(n) + 2 m + 4 n + 264 |        11 m^2 + 3 m + 4 n + 273 |    39
 solve(K, y) | 2 m n log₂(n) + 2 m^2 n + 2 m n + 3 m^2 + 12 m + 5 n + 7 | 6 m n + 2 m^2 + 13 m + 4 n + 13 |    35
 logdet(K)   |                                          12 m + 6 n + 32 |                  9 m + 3 n + 45 |    50
-checks      |                      2 m n log₂(n) + m^2 n + 20 m n + 43 |                     16 m n + 57 |    66
+checks      |                      2 m n log₂(n) + m^2 n + 29 m n + 41 |                     25 m n + 59 |    73
 m = 40, n = 64
 stage       |  flops | stored entries | depth
 factor      |  43117 |          18249 |    39
 solve(K, y) | 246247 |          19349 |    35
 logdet(K)   |    896 |            597 |    50
-checks      | 184363 |          41017 |    66
+checks      | 207401 |          64059 |    73
 ```
 
 The formula is $O(m^3 + m^2 n + m n \log n)$: a Cholesky factorization of $A$, an FFT
@@ -598,8 +598,8 @@ except stx.PlanningError as error:
 ```text
 cannot answer  solve(K, y), logdet(K)
   at       K
-  missing  the plan needs 1/3·n³ + 23·n² + 47·n + 87 = 568,120 flops (n = 100); Limits.max_flops is 100,000
-  options  limits=stx.Limits(max_flops=568121)
+  missing  the plan needs 1/3·n³ + 23·n² + 55·n + 85 = 568,918 flops (n = 100); Limits.max_flops is 100,000
+  options  limits=stx.Limits(max_flops=568919)
 ```
 
 ??? note "Advanced limits"
@@ -849,9 +849,9 @@ The estimate counts logical reads and writes, so backend fusion and cache hits c
 the real time lower. To rank with a cost model of your own, see
 [a custom cost model](extending.md#a-custom-cost-model).
 
-`stx.plan(query, tune=True)` measures the top feasible candidate policies on the input
+`stx.plan(query, tune=stx.api.Tuning())` measures the top feasible candidate policies on the input
 arrays' backend and device, then selects the smallest synchronized median.
-`tune_candidates` bounds the number of policies tried (default 5), and `tune_repeats`
+`Tuning.candidates` bounds the number of policies tried (default 5), and `Tuning.repeats`
 the repetitions after warmup (default 5). Every candidate must satisfy the limits
 before it executes, and candidates returning a failure status are excluded. Tuning
 reads values and clocks, so use it outside `jax.jit` and differentiation; the returned

@@ -265,7 +265,7 @@ def lanczos_eigenpairs(a: Operator, k: int, which: End, method: Lanczos, key: Ar
         k=ritz_count(k, n),
         largest=largest,
         rtol=iteration_tolerance(method, start.dtype),
-        max_iterations=n if method.max_iterations is None else method.max_iterations,
+        max_iterations=n if method.num_steps is None else method.num_steps,
     )
     return _ritz_pairs(result, k)
 
@@ -307,7 +307,7 @@ def arnoldi_eigenpairs(a: Operator, k: int, which: End, method: Arnoldi, key: Ar
         raise Unsupported(f"Arnoldi needs a partial count k smaller than {n}")
     if hermitian in properties_of(a):
         raise Unsupported("use Lanczos or LOBPCG for Hermitian eigenpairs")
-    width = min(n, max(20, 2 * k + 1) if method.subspace_dim is None else int(method.subspace_dim))
+    width = min(n, max(20, 2 * k + 1) if method.num_steps is None else int(method.num_steps))
     if width <= k:
         raise Unsupported("Arnoldi subspace must be larger than k")
 
@@ -319,7 +319,7 @@ def arnoldi_eigenpairs(a: Operator, k: int, which: End, method: Arnoldi, key: Ar
         width=width,
         count=k,
         retain=retain,
-        cycles=int(method.num_restarts),
+        cycles=int(method.num_cycles),
         largest=which == "largest",
         rtol=iteration_tolerance(method, start.dtype),
     )
