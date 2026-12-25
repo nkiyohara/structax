@@ -153,6 +153,21 @@ def test_complex_observation_units(backend, dtype, local):
     check(state.variance() * p, [1 / 6])
 
 
+@pytest.mark.parametrize("channels", [False, True])
+def test_single_row_whitening(backend, dtype, channels):
+    a = arrays(backend, dtype)
+    # The whitening root is normal in float32, but its square is subnormal.
+    noise = stx.dense(a([[3e38]]))
+    h = stx.diag(a([2e19]))
+    target = a([[1, -2]]) if channels else a([1])
+    prior = Gaussian.from_precision(stx.diag(a([1])), mean=0 * target)
+    for hint in (None, h):
+        state = prior.online(observation_like=hint).condition(h, 2e19 * target, noise=noise)
+        assert state.status == stx.Status.OK
+        check(state.mean(), (4 / 7) * target)
+        check(state.variance(), [3 / 7])
+
+
 def test_dense_high_gain(dtype):
     eye = np.eye(2, dtype=dtype)
     diffuse, noise = (1e4, 1e-8) if dtype == np.float32 else (1e8, 1e-14)
@@ -214,6 +229,40 @@ def test_recover_overflowing_projection(autodiff_backend, dtype):
     check(recovered(noise), state.mean().sum())
     expected = grad(autodiff_backend, lambda r: healthy(r).mean().sum(), noise)
     check(grad(autodiff_backend, recovered, noise), expected)
+
+
+@pytest.mark.parametrize("missing", [True, False])
+def test_recover_overflowing_column(autodiff_backend, dtype, missing):
+    backend = autodiff_backend
+    a = arrays(backend, dtype)
+    if dtype == np.float32:
+        variance, h, w = (1e30, 1e9, 0) if missing else (1e36, 1e3, 1e-38)
+    else:
+        variance, h, w = (1e200, 1e150, 0) if missing else (1e305, 1e4, 1e-305)
+    initial = Gaussian.from_covariance(stx.dense(a([[variance]]))).online()
+    rows = a([[[1 / np.sqrt(variance)]], [[h]]])
+    weights = a([1, w])
+    if backend.name == "jax":
+        vmap = jax.vmap
+    else:
+        import torch
+
+        vmap = torch.func.vmap
+
+    def lane(row, weight):
+        candidate = initial.condition(stx.dense(row), row[0], noise_precision=weight)
+        return stx.recover(candidate, initial).mean()[0], candidate.status
+
+    def loss(theta):
+        means, _ = vmap(lane)(rows, weights + theta)
+        return means.sum()
+
+    # The first lane contributes (1 + theta) / (2 + theta). In the second
+    # lane the projection is finite but multiplying by the root overflows.
+    means, codes = vmap(lane)(rows, weights)
+    check(codes, [stx.Status.OK, stx.Status.UNRESOLVED])
+    check(means, [0.5, 0])
+    check(grad(backend, loss, a(0)), 0.25)
 
 
 def test_dense_toeplitz_prior(backend, dtype):

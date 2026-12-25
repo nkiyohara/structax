@@ -227,11 +227,15 @@ def _potter_row(carry, data):
     )
     u = k.where(spread_ok, u, 0)
     column = root @ u
+    # A small weight can keep the gain finite even when S u overflows.
+    # Keep infinity out of the weight pullback on recovered lanes.
+    column_ok = k.all(k.isfinite(stop_gradient(column)))
+    column = k.where(column_ok, column, 0)
     gain = _weighted_norm_squared(u, k.where(spread_ok, weight, 0))
     # The root contracts by alpha = sqrt(1 + gain) along u. Allow diffuse
     # priors but leave a margin below 1/eps for forming S Sᴴ in as_gaussian.
     eps = np.finfo(canonical_dtype(gain)).eps
-    valid = spread_ok & k.isfinite(gain) & (gain <= eps**-0.75)
+    valid = spread_ok & column_ok & k.isfinite(gain) & (gain <= eps**-0.75)
     # A rejected row can overflow the prediction. Even finite predictions
     # and observations can overflow on subtraction, poisoning a zero gain.
     innovation = observed - k.where(valid, row, 0) @ mean
@@ -460,8 +464,13 @@ class OnlineGaussian(PyTreeNode):
             if design.ndim != 1:
                 raise ValueError("mixed rows do not preserve diagonal precision")
             if weight.ndim == 2:
-                weight = k.abs(weight[:, 0]) ** 2
-            weighted = k.conj(design) * weight
+                # Whiten the single row directly. Squaring the root can underflow.
+                scale = weight[:, 0]
+                design = scale * design
+                y = _rows(scale, y) * y
+                weighted = k.conj(design)
+            else:
+                weighted = k.conj(design) * weight
             delta = k.scatter_add(k.real(weighted * design), indices, n=n)
             linear = k.scatter_add(_rows(weighted, y) * y, indices, n=n)
             return factor + delta, rhs + linear, status
@@ -515,6 +524,10 @@ class OnlineGaussian(PyTreeNode):
 
         Supply exactly one noise covariance or precision. Zero scalar or
         diagonal precision omits the corresponding rows, including NaN data.
+        Missing rows may contain NaN design entries in dense, diagonal,
+        identity and selection observations, including a selection multiplied
+        on the left by a dense or diagonal operator. Other operators must
+        pass their checks as a whole.
         In a banded state, a missing row that would widen the band has a NaN
         precision derivative because no positive weight is admissible.
         A failed update poisons the entire state until explicitly recovered.
