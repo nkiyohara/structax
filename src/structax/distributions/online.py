@@ -509,7 +509,8 @@ class OnlineGaussian(PyTreeNode):
         workspace = (
             2 * n * n + m * n + (n + m) * d + 2 * n
             if dense_state
-            else 2 * prod(self._factor.shape) + n * d + m * d
+            # Row weights and design entries remain even without channels.
+            else 2 * prod(self._factor.shape) + n * d + m * max(1, d)
         )
         metric = noise if noise is not None else noise_precision
         correlated = isinstance(metric, Operator) and not isinstance(metric, (Diagonal, Identity))
@@ -525,7 +526,9 @@ class OnlineGaussian(PyTreeNode):
             mixed = isinstance(mix, Dense) and mix.shape[1] != 1
             if mixed or correlated:
                 columns = mix.shape[1] if mixed else m
-                workspace += columns * columns + n * m
+                # Repeated indices allow more columns than states. The k-by-m design
+                # and k-by-d data term then exceed their scattered counterparts.
+                workspace += columns * columns + max(n, columns) * m + max(0, columns - n) * d
         _budget(
             self.limits,
             (self._factor, observation, y),
