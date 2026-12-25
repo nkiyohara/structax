@@ -38,6 +38,7 @@ jobs:
       # Backfilled tags predate the version switcher. Install only publishing assets
       # from the workflow revision; the content and dependencies come from the tag.
       - name: Install publishing assets
+        id: assets
         env:
           DOCS_REF: ${{ inputs.ref || github.ref }}
           DOCS_PUBLISH: ${{ github.event_name != 'pull_request' }}
@@ -53,6 +54,7 @@ jobs:
           from pathlib import Path
           p = Path("source/zensical.toml")
           text = p.read_text()
+          version = "dev"  # Pull requests preview the development documentation.
           for key, asset in (("extra_javascript", "javascripts/versions.js"),
                              ("extra_css", "stylesheets/versions.css")):
               if asset not in text:
@@ -63,9 +65,18 @@ jobs:
               base = tomllib.loads(text)["project"]["site_url"].rstrip("/")
               text = re.sub(r'^site_url = .*$', f'site_url = "{base}/{version}/"', text, flags=re.M)
           p.write_text(text)
+          with open(os.environ["GITHUB_OUTPUT"], "a") as output:
+              print(f"version={version}", file=output)
           PY
       - run: uv run --group docs zensical build
         working-directory: source
+      # Release tags without docs/llms.txt still build and publish no llms.txt.
+      - name: Pin and check llms.txt
+        env:
+          DOCS_VERSION: ${{ steps.assets.outputs.version }}
+        run: >-
+          uv run --no-project python tooling/scripts/llms_txt.py
+          --source source/docs/llms.txt --site source/site --version "$DOCS_VERSION"
       - uses: actions/upload-artifact@v4
         if: github.event_name != 'pull_request'
         with:
