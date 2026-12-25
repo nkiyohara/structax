@@ -847,12 +847,22 @@ class JAX(Backend):
     def implicit(self, value, *, vjp, jvp=None, second=None, linearize_pullback=False):
         wrapped = jax.custom_jvp(value)
 
-        @wrapped.defjvp
         def derivative(args, directions):
             result = wrapped(*args)
             inputs, domain = _TangentTree.from_primals(args)
             outputs, codomain = _TangentTree.from_primals(result)
             count = len(inputs)
+            mask = tuple(
+                not isinstance(d, jax.custom_derivatives.SymbolicZero)
+                for d in domain.structure.flatten_up_to(directions)
+            )
+            activity = (mask,) if getattr(second, "activity", False) else ()
+            directions = domain.structure.unflatten(
+                d if keep else jnp.zeros(a.shape, a.dtype)
+                for d, keep, a in zip(
+                    domain.structure.flatten_up_to(directions), mask, domain.avals, strict=True
+                )
+            )
 
             def unpack(residuals):
                 return (
@@ -864,12 +874,12 @@ class JAX(Backend):
                 if jvp is None:
                     raise Unsupported("No tangent rule was supplied for this JAX function")
                 args, result = unpack(residuals)
-                return codomain.pack(jvp(args, domain.unpack(active), result))
+                return codomain.pack(jvp(args, domain.unpack(active), result, *activity))
 
             def transpose(residuals, active, *, sparse=False):
                 args, result = unpack(residuals)
                 cotangent = _conjugate_cotangents(codomain.unpack(active))
-                bars = _conjugate_cotangents(vjp(args, result, cotangent))
+                bars = _conjugate_cotangents(vjp(args, result, cotangent, *activity))
                 return domain.pack(bars, sparse=sparse)
 
             def cotangents(residuals, active):
@@ -970,6 +980,7 @@ class JAX(Backend):
             )
             return result, codomain.unpack(derivatives)
 
+        wrapped.defjvp(derivative, symbolic_zeros=True)
         return wrapped
 
     def vjp(self, function, x, cotangent, *, has_aux=False):

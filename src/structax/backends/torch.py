@@ -736,13 +736,13 @@ def _directional(function, *arrays):
     return (*(tangents if isinstance(tangents, tuple) else (tangents,)), status)
 
 
-def _pullback(vjp, inputs, outputs, count, *flat, zeros=_differentiable):
+def _pullback(vjp, inputs, outputs, count, *flat, zeros=_differentiable, activity=()):
     start = count + outputs.num_leaves
     actual = tree_unflatten(list(flat[:count]), inputs)
     results = tree_unflatten(list(flat[count:start]), outputs)
     bars = tree_unflatten(list(flat[start:]), outputs)
     with DeviceContext(flat[0].device if count else torch.get_default_device()):
-        gradients = vjp(actual, results, bars)
+        gradients = vjp(actual, results, bars, *activity)
     # An input the plan never reaches has a structural zero (None). Autograd
     # expects a zero tensor for a differentiable input.
     return tuple(
@@ -751,7 +751,7 @@ def _pullback(vjp, inputs, outputs, count, *flat, zeros=_differentiable):
     )
 
 
-def _tangent(jvp, inputs, outputs, count, *flat):
+def _tangent(jvp, inputs, outputs, count, *flat, activity=()):
     start = count + outputs.num_leaves
     # The JVP context can save inputs carrying the caller's forward gradients.
     # Only the directions passed to a directional region should seed its AD.
@@ -761,7 +761,7 @@ def _tangent(jvp, inputs, outputs, count, *flat):
     results = tree_unflatten(primals[count:], outputs)
     directions = tree_unflatten(list(flat[start:]), inputs)
     with DeviceContext(flat[0].device):
-        derivatives = jvp(actual, directions, results)
+        derivatives = jvp(actual, directions, results, *activity)
     tangents = []
     for x, dx in zip(primals[count:], outputs.flatten_up_to(derivatives), strict=True):
         if _differentiable(x):
@@ -907,6 +907,16 @@ class _CompiledOutput(torch.autograd.Function):
         return bar
 
 
+@torch.compiler.assume_constant_result
+def _mutable_key_error():
+    raise TypeError("Mutable generators are eager-only. Use an integer key in torch.compile")
+
+
+def guard_generator(key):
+    if isinstance(key, (torch.Generator, np.random.Generator)):
+        _mutable_key_error()
+
+
 class _Implicit(torch.autograd.Function):
     @staticmethod
     def forward(value, vjp, inputs, *flat):
@@ -918,7 +928,7 @@ class _Implicit(torch.autograd.Function):
 
     @staticmethod
     def setup_context(ctx, args, outputs):
-        _, ctx.vjp, ctx.inputs, *flat = args
+        _, (ctx.vjp, ctx.activity), ctx.inputs, *flat = args
         ctx.set_materialize_grads(False)
         *results, ctx.outputs = outputs
         ctx.count = len(flat)
@@ -933,8 +943,15 @@ class _Implicit(torch.autograd.Function):
             # would be carried into the arrays that formed a handle, where 0 · ∞ is NaN.
             return (None,) * (3 + ctx.count)
         args = (ctx.vjp, ctx.inputs, ctx.outputs, ctx.count, *ctx.saved_tensors, *bars)
+        activity = ()
+        if ctx.activity:
+            needs = ctx.needs_input_grad[3:]
+            if len(needs) == ctx.count:
+                activity = (tuple(flag is not False for flag in needs),)
         if torch.compiler.is_compiling():
-            gradients = (g.detach() if g is not None else None for g in _pullback(*args))
+            gradients = (
+                g.detach() if g is not None else None for g in _pullback(*args, activity=activity)
+            )
             return None, None, None, *gradients
         if (
             torch.is_grad_enabled()
@@ -947,15 +964,14 @@ class _Implicit(torch.autograd.Function):
             and getattr(ctx.second, "floating_outputs", 1) == 1
         ):
             return None, None, None, *_ScalarPullback.apply(ctx.second, ctx.tangent, *args)
-        pullback = _pullback
+        pullback = partial(_pullback, activity=activity)
         if (refusal := getattr(getattr(ctx, "second", None), "refusal", None)) is not None:
             # A plan names the estimator of each output these cotangents differentiate.
-            pullback = partial(_pullback)
             pullback.refusal = partial(refusal, cotangent=tree_unflatten(list(bars), ctx.outputs))
         return None, None, None, *_FirstDerivative.apply(pullback, *args)
 
 
-def _compiled_tangent(value, jvp, inputs, flat):
+def _compiled_tangent(value, jvp, inputs, flat, masked):
     """The dual outputs under forward AD in a compiled graph, or None without a tangent.
 
     Dynamo traces the body of a custom Function without its jvp, so forward AD would
@@ -971,7 +987,14 @@ def _compiled_tangent(value, jvp, inputs, flat):
     directions = tuple(torch.zeros_like(x) if dx is None else dx for x, dx in pairs)
     count = len(primals)
     tangents = with_selection(
-        _tangent, jvp, inputs, outputs, count, *primals, *results, *directions
+        partial(_tangent, activity=(tuple(dx is not None for _, dx in pairs),) if masked else ()),
+        jvp,
+        inputs,
+        outputs,
+        count,
+        *primals,
+        *results,
+        *directions,
     )
     duals = [
         x if dx is None else forward_ad.make_dual(x, dx)
@@ -993,12 +1016,19 @@ class _EagerImplicit(_Implicit):
             return *(v.view_as(v) for v in results), outputs
         # Some plans return their inputs. Give each output its own autograd
         # history so its rule can return a tangent independently of input views.
-        return *(v.detach() for v in results), outputs
+        # PyTorch writes forward gradients with the primal strides. Expanded
+        # views cannot store an independent tangent at each logical index.
+        return *(
+            v.detach().contiguous() if _differentiable(v) and 0 in v.stride() else v.detach()
+            for v in results
+        ), outputs
 
     @staticmethod
     def setup_context(ctx, args, outputs):
         value, (vjp, ctx.tangent, ctx.second), inputs, *flat = args
-        _Implicit.setup_context(ctx, (value, vjp, inputs, *flat), outputs)
+        _Implicit.setup_context(
+            ctx, (value, (vjp, getattr(ctx.second, "activity", False)), inputs, *flat), outputs
+        )
         if forward_ad._current_level >= 0:
             ctx.save_for_forward(*flat, *outputs[:-1])
 
@@ -1012,7 +1042,8 @@ class _EagerImplicit(_Implicit):
             for x, dx in zip(saved[: ctx.count], tangents, strict=True)
         )
         args = (ctx.tangent, ctx.inputs, ctx.outputs, ctx.count, *saved, *directions)
-        return *_FirstDerivative.apply(_tangent, *args), None
+        activity = (tuple(dx is not None for dx in tangents),) if ctx.activity else ()
+        return *_FirstDerivative.apply(partial(_tangent, activity=activity), *args), None
 
     @staticmethod
     def vmap(info, in_dims, value, derivatives, inputs, *flat):
@@ -1449,11 +1480,11 @@ class Torch(Backend):
     def implicit(self, value, *, vjp, jvp=None, second=None):
         # The pullback may build its static program on the first call. Trace
         # its tensor operations without asking Dynamo to trace that planning.
-        compiled_vjp = _PlanCall(vjp)
+        compiled_vjp = (_PlanCall(vjp), getattr(second, "activity", False))
 
         def run(leaves, inputs, value):
             if torch.compiler.is_compiling():
-                dual = _compiled_tangent(value, jvp, inputs, leaves)
+                dual = _compiled_tangent(value, jvp, inputs, leaves, compiled_vjp[1])
                 if dual is not None:
                     return dual
                 *results, outputs = _Implicit.apply(value, compiled_vjp, inputs, *leaves)

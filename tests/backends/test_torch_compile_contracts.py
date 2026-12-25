@@ -810,7 +810,15 @@ def test_batch_rejects_keys_that_are_not_keys(name):
         with pytest.raises(TypeError, match="key"):
             stx.compute(stx.batch(_samples, diagonals, array(np.array([1.0, 2.0]))))
         with pytest.raises(TypeError, match="A random key must be an array, got int"):
-            stx.compute(_samples(diagonals[0], 3))
+            canonical_dtype(3, key=True)
+        # A query converts the seed before the array-only validation boundary.
+        query = _samples(diagonals[0], 3)
+        assert canonical_dtype(query.key, key=True) == "key"
+        expected = by_name(name).sample_key(3, like=diagonals[0])
+        np.testing.assert_array_equal(
+            np.asarray(stx.compute(query)),
+            np.asarray(stx.compute(_samples(diagonals[0], expected))),
+        )
     if name == "jax":
         with pytest.raises(TypeError, match="A JAX key must be a typed key or a pair of uint32"):
             stx.compute(stx.batch(_samples, diagonals, jnp.array([1, 2])))

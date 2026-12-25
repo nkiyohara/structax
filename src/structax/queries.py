@@ -17,9 +17,16 @@ from typing import Any, Literal
 
 import numpy as np
 
-from .backends import arithmetic_dtype, array_dtype, backend_of, canonical_dtype, working_dtype
+from .backends import (
+    arithmetic_dtype,
+    array_dtype,
+    backend_of,
+    canonical_dtype,
+    query_key,
+    working_dtype,
+)
 from .backends import register_kinds as _register_kinds
-from .fields import PyTreeNode, array_leaves, coordinate_field, key_field, static
+from .fields import PyTreeNode, array_leaves, coordinate_field, key_field, map_leaves, static
 from .methods import CG, GMRES, MINRES, Auto, HagerHigham, Method
 from .operators.base import Leaf, Operator
 from .operators.builders import identity, inv
@@ -58,6 +65,16 @@ class Query(PyTreeNode):
         name = type(self).__name__
         require_operator(name, self.operator)
         require_method(name, self.method)
+        if self.key is not None:
+            object.__setattr__(self, "key", query_key(self.key, self.operator))
+        if self.method is not None:
+            method = map_leaves(
+                self.method,
+                lambda _, x: x,
+                key_function=lambda _, key: query_key(key, self.operator),
+            )
+            if method is not self.method:
+                object.__setattr__(self, "method", method)
 
     def __repr__(self):
         parts = [repr(self.operator)]

@@ -102,6 +102,7 @@ class ResultRuntime:
     flatten: Callable[[Any], Any] = lambda node: None
     run_handle: Callable = lambda function, args, *, shared_only: function(*args)
     run_nodes: Callable = lambda function, tree: function(tree)
+    is_shape_spec: Callable[[Any], bool] = lambda value: False
 
 
 _runtime = ResultRuntime()
@@ -860,7 +861,7 @@ def _stop_gradient(tree, *known):
         families[backend.name] = backend
         if len(families) > 1:
             raise TypeError("stop_gradient cannot mix JAX and PyTorch arrays in one tree")
-        if _runtime.canonical_dtype(node) == "key":
+        if _runtime.is_shape_spec(node) or _runtime.canonical_dtype(node) == "key":
             return node
         xp = _runtime.array_namespace(node)
         if xp.isdtype(node.dtype, ("real floating", "complex floating")):
@@ -910,7 +911,7 @@ def _stop_gradient(tree, *known):
             if all(visit(child, owned) is child for _, child in items):
                 return node
             return map_container(node, lambda _, child: visit(child, owned))
-        if _runtime.status_reference((node,)) is node:
+        if _runtime.is_shape_spec(node) or _runtime.status_reference((node,)) is node:
             return array(node)
         parts = _runtime.flatten(node)
         if parts is not None:

@@ -49,6 +49,7 @@ class Eigenpairs(Query):
         object.__setattr__(self, "key", key)
         object.__setattr__(self, "k", k)
         object.__setattr__(self, "which", which)
+        super().__post_init__()
 
     @property
     def metric(self):
@@ -188,7 +189,7 @@ def eigvals(
     k = spectral_count(k, a.shape[0], method)
     pairs = Eigenpairs(operator=a, k=k, which=which, method=method, key=key, metric=metric)
     return MetricEigenvalues(
-        operator=pairs.operator, k=pairs.k, which=which, method=pairs.method, key=key
+        operator=pairs.operator, k=pairs.k, which=which, method=pairs.method, key=pairs.key
     )
 
 

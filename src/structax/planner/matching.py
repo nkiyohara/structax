@@ -62,7 +62,9 @@ class AnswerBoundary:
             parts = _promote(values, expected)
 
         source = self.flat_shape
-        if rewritten and isinstance(self.query, TensorEntries):
+        # A retained or equivalent matrix can have flat coordinates even when
+        # the planner recorded no explicit rewrite steps.
+        if isinstance(self.query, TensorEntries):
             source = self.query.operator.tensor_shape
         elif rewritten and isinstance(self.query, (Apply, QuadraticForm)):
             source = builder.descriptions(self.query)[0][0]

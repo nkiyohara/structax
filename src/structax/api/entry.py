@@ -3,7 +3,7 @@
 import sys
 from collections.abc import Callable, Mapping, Sequence
 from copy import deepcopy
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from functools import partial
 from inspect import Parameter, signature
 from math import prod
@@ -12,7 +12,14 @@ from types import MethodType
 from typing import Any, Generic, Literal, ParamSpec, overload
 
 from ..algebra import TensorNetwork
-from ..backends import by_name, capturing_graph, run_captured, storage_backend
+from ..backends import (
+    by_name,
+    capturing_graph,
+    is_shape_spec,
+    require_values,
+    run_captured,
+    storage_backend,
+)
 from ..backends.capture import ComputeBoundary
 from ..fields import static
 from ..ir import Diagram, ProgramText
@@ -222,7 +229,11 @@ class _ComputePolicy(Generic[_P]):
 
     def plan(self, /, *args: _P.args, **kwargs: _P.kwargs) -> Plan:
         """The `Plan` of the builder's queries for these arguments, without running it."""
-        query, planned, paths, _, _ = self._inspect(args, kwargs)
+        query, planned, paths, slots, arguments = self._inspect(args, kwargs)
+        if planned._abstract == "single":
+            inputs = tuple(id(x) for x, _ in arguments if hasattr(x, "dtype"))
+            if tuple(map(id, slots)) != inputs:
+                planned = replace(planned, _abstract="builder")
         return planned._named(
             tuple(paths.items()),
             _ComputePolicy._batch_explanation(query, planned, paths)
@@ -1057,6 +1068,8 @@ def _choose(
     cache=None,
 ):
     mask = objective.mask
+    if tune:
+        require_values(arrays)
     if tune and mask is not None:
         raise ValueError("tune measures forward execution only and cannot rank joint plans")
 
@@ -1070,6 +1083,8 @@ def _choose(
             planned = _requested_plan(planned, objective)
         if isinstance(queries, Batch):
             planned._check_batch_work(prod(queries.shape), resolve_names=resolve_names)
+        if any(is_shape_spec(x) for x in arrays):
+            return replace(planned, _abstract="batch" if isinstance(queries, Batch) else "single")
         return planned
 
     if not tune:

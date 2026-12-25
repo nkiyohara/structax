@@ -99,8 +99,9 @@ small diagonal entries. Both pullbacks take linear work at fixed rank.
 A weight written as a Python number, as in `2.0 * A`, is part of the structure.
 Pass a weight you differentiate with respect to as an array.
 
-A failed answer stays failed under differentiation. When a result is not `OK`, its
-value is NaN, and so are its tangent and its cotangent.
+When a result is not `OK`, its value and its active derivatives are NaN. If all
+inputs to that answer are frozen, forward mode skips its derivative and returns
+a zero tangent even when the value is NaN.
 
 ## Hessian products and materialized Hessians
 
@@ -279,6 +280,15 @@ da, db = jax.grad(frozen, (0, 1))(a, b)
 np.testing.assert_allclose(da, 0)
 np.testing.assert_allclose(db, jnp.linalg.solve(a, jnp.ones(2)))
 ```
+
+First-order reverse and forward AD skip inactive operator pullbacks and
+tangents when the backend identifies a frozen input. In the solve above,
+the RHS derivative still needs a solve with the fixed coefficient. A failure
+confined to the skipped operator derivative cannot invalidate that result.
+Failures in the primal solve or the active derivative still count. A numerical
+zero tangent can still be active. The same plan can differentiate different
+inputs on the next call. Derivative reports and second-order programs still
+cover all differentiable inputs.
 
 Two arrays with equal values are still two inputs, so asking about `K` and
 `stop_gradient(K)` together plans two factorizations. Factor once and stop the

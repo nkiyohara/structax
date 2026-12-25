@@ -71,12 +71,18 @@ def batch_implicit(backend, value, vjp, jvp, second, *, input_count, validate, e
 
     # Extra arguments are retained SSA values, never differentiation slots.
     # The scalar plan already accounts for the dependence on original inputs.
-    def reverse(args, outputs, bars):
-        grads = derivative(vjp, "reverse", (args[:input_count], outputs, bars))
+    def reverse(args, outputs, bars, *activity):
+        grads = derivative(
+            lambda *xs: vjp(*xs, *activity), "reverse", (args[:input_count], outputs, bars)
+        )
         return tuple(grads) + (None,) * (len(args) - input_count)
 
-    def forward(args, directions, outputs):
-        return derivative(jvp, "forward", (args[:input_count], directions[:input_count], outputs))
+    def forward(args, directions, outputs, *activity):
+        return derivative(
+            lambda *xs: jvp(*xs, *activity),
+            "forward",
+            (args[:input_count], directions[:input_count], outputs),
+        )
 
     def mixed(args, outputs, bars, directions):
         grads = derivative(
@@ -84,6 +90,7 @@ def batch_implicit(backend, value, vjp, jvp, second, *, input_count, validate, e
         )
         return tuple(grads) + (None,) * (len(args) - input_count)
 
+    mixed.activity = getattr(second, "activity", False)
     mixed.refusal = getattr(second, "refusal", None)
     mixed.estimated = getattr(second, "estimated", False)
     mixed.floating_outputs = getattr(second, "floating_outputs", 1)

@@ -21,7 +21,7 @@ reverse mode.
 """
 
 from dataclasses import replace
-from functools import cached_property
+from functools import cached_property, lru_cache, partial
 
 from .. import kernels
 from ..algebra import TensorNetwork
@@ -80,7 +80,9 @@ class Forward:
     the tangent of each answer's value. Statuses, keys and indices have no tangent.
     """
 
-    def __init__(self, assembled, backend):
+    def __init__(self, assembled, backend, *, selected=None):
+        self._activity = lru_cache(maxsize=16)(partial(Forward, assembled, backend))
+        self.selected = selected
         self.boundary = assembled if assembled.working is not None else None
         assembled = assembled.working or assembled
         self.assembled = assembled
@@ -88,7 +90,9 @@ class Forward:
         self.saved = Held(assembled)
         self.backend = backend
         self.floating = tuple(
-            i for i, v in enumerate(assembled.program.inputs) if differentiable(v)
+            i
+            for i, v in enumerate(assembled.program.inputs)
+            if differentiable(v) and (selected is None or i in selected)
         )
 
     def _builder(self, inputs):
@@ -195,7 +199,9 @@ class Forward:
         """The tangent program over the inputs, the held forms, the primal answers and
         the input tangents. Refused with the reason when a query has no tangent rule or
         a region of `directional` is not admissible."""
-        works = trial_program(self.graph, lambda a: Forward(a, self.backend)._compile())
+        works = trial_program(
+            self.graph, lambda a: Forward(a, self.backend, selected=self.selected)._compile()
+        )
         rules_used = {}
         return self._compile(works, rules_used), rules_used
 
@@ -213,12 +219,16 @@ class Forward:
                 zip(self.graph.roots, answers, strict=True)
             ):
                 multiple = isinstance(primal.results[index].value, tuple)
-                if not any(map(differentiable, parts)):
+                if not any(map(differentiable, parts)) or (
+                    self.selected is not None and not any(v in directions for v in actuals)
+                ):
                     zeros = tuple(kernels.zeros(v.shape, dtype=v.dtype) for v in parts)
                     roots.append(zeros if multiple else zeros[0])
                     continue
 
                 def leaf(goal, actuals, path, value, seed):
+                    if self.selected is not None and not any(v in directions for v in actuals):
+                        return kernels.constant(value=0, dtype="real")
                     query = primal_query(goal, actuals)
                     rule = self.saved.differential("tangent", query, index, path)
                     fixed = (
@@ -233,7 +243,19 @@ class Forward:
                     d = self._differential(goal, actuals, rule, directions, held)
                     try:
                         if rule.kind == "variation":
-                            delta = varied_query(goal, tuple(directions.get(v, v) for v in actuals))
+                            # A variation consumes directions directly, including
+                            # explicit zero directions for inactive floating slots.
+                            delta = varied_query(
+                                goal,
+                                tuple(
+                                    directions[v]
+                                    if v in directions
+                                    else kernels.zeros(v.shape, dtype=v.dtype)
+                                    if differentiable(v)
+                                    else v
+                                    for v in actuals
+                                ),
+                            )
                             result = self.saved.invoke(
                                 rule,
                                 query,
@@ -299,7 +321,11 @@ class Forward:
         check_limits(self.graph, program)
         return program
 
-    def tangent(self, arguments, tangents, result):
+    def tangent(self, arguments, tangents, result, active_inputs=None):
+        if active_inputs is not None:
+            selected = tuple(i for i in self.floating if active_inputs[i])
+            if selected != self.floating:
+                return self._activity(selected=selected).tangent(arguments, tangents, result)
         if self.boundary is None:
             return self._tangent(arguments, tangents, result)
         records, _ = self._tangent(
@@ -328,10 +354,18 @@ class Forward:
         )
         arrays = (*arguments, *held, *primals, *(tangents[i] for i in self.floating))
         answers = []
-        for tangent, (_, status, diagnostics), answer in zip(
-            run(self.program, arrays, self.backend), records, self.program.results, strict=True
+        for tangent, (_, status, diagnostics), answer, (_, actuals) in zip(
+            run(self.program, arrays, self.backend),
+            records,
+            self.program.results,
+            self.graph.roots,
+            strict=True,
         ):
             valid = (status == 0) & (tangent.status == 0)
+            if self.selected is not None and not any(
+                self.assembled.program.inputs[i] in actuals for i in self.floating
+            ):
+                valid = tangent.status == 0
             parts = tuple(
                 table["where"](valid, v, float("nan")) if differentiable(slot) else None
                 for v, slot in zip(components(tangent.value), components(answer.value), strict=True)

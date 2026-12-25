@@ -35,7 +35,7 @@ from ..algebra.autodiff import insert_direction, network_slots, slot_storage
 from ..backends import canonical_dtype
 from ..checks import structure_tolerance
 from ..errors import Unsupported
-from ..fields import array_leaves
+from ..fields import array_leaves, map_leaves
 from ..ir import ask, guard, require, verify_promise
 from ..kernels import streams
 from ..methods import SLQ, CirculantEmbedding, HutchPP
@@ -526,6 +526,20 @@ def diagonal_variation(query, varied):
     )
 
 
+def _jacobi_summands(original, varied):
+    """Preserve the full sum so its axes can share a spectral basis."""
+    fixed = set(array_leaves(original))
+    if fixed.isdisjoint(array_leaves(varied)):
+        return varied
+
+    # Frozen slots need independent SSA names during search so primal rewrites
+    # cannot cross into the variation. The IR removes these identity views.
+    def independent(_, x):
+        return kernels.reshape(x, shape=x.shape) if x in fixed else x
+
+    return map_leaves(varied, independent)
+
+
 def jacobi_variation(query, varied, original=None):
     """TensorEntries K₀⁻¹ dK, composing inner inverse variations with their held forms."""
     if original is not None and bordered_semidefinite_parts(original.operator) is not None:
@@ -580,6 +594,8 @@ def jacobi_variation(query, varied, original=None):
         )
     coefficient = varied.operand if isinstance(varied, Inverse) else varied
     if query.method is not None or not has_nested_action(coefficient):
+        if query.method is None and original is not None and isinstance(varied, Sum):
+            varied = _jacobi_summands(original.operator, varied)
         return differentials.jacobi_variation(query, varied)
     fixed = query.operator
     n = varied.shape[0]

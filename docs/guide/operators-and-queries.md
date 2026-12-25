@@ -465,6 +465,13 @@ apply_push_through
 
 ## Sampling from a sum
 
+A query such as `stx.sample(K, key=0)` accepts an integer seed or a backend
+key. Changing the seed reuses the same plan. Booleans are invalid seeds.
+With NumPy or PyTorch you can also pass a native generator in eager code.
+Building the query draws one key, so evaluating the same query again uses
+the same draw. Pass an integer or an array key inside `jax.jit`,
+`torch.compile` and `stx.batch` builders.
+
 A draw from $\mathcal N(0, D + U U^{\mathsf H})$ is the sum of independent draws from
 $\mathcal N(0, D)$ and $\mathcal N(0, U U^{\mathsf H})$. The plan uses a square-root
 factor of each term and does not form the covariance. The same key gives the same draws.
