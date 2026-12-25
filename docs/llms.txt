@@ -102,9 +102,13 @@ a check in `plan.relied_on`. A scalar traced by JAX carries no sign. Write
 `stx.positive_scalar(s) * stx.identity(n)` for a positive multiple of the identity.
 
 Limits are part of the contract. With the default `stx.Limits(max_dense_entries=None)`
-a plan forms no matrix with more entries than the largest input array, so the budget
-grows with the inputs. `stx.Limits(max_dense_entries=0)` forbids forming any matrix,
-including the small core of a low-rank update. Pass `limits=` to `stx.compute`,
+the budget for forming a matrix depends on the problem size. It is the number of entries
+of the largest input array or the longest vector dimension of the queried operators,
+whichever is larger. A requested contraction or dense readout, such as
+`stx.linalg.dense_entries(K)`, also allows space for its output. An explicit limit
+replaces all of these allowances. `stx.Limits(max_dense_entries=0)` forbids forming any
+new dense matrix, including the small core of a low-rank update. Arrays that you pass in
+do not count. Pass `limits=` to `stx.compute`,
 `stx.results` or `stx.plan`. Raise a limit only after checking that the memory is
 acceptable.
 

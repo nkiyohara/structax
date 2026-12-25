@@ -81,18 +81,26 @@ def assemble(site: Path, output: Path, *, ref: str, version: str | None = None) 
         if old_release is not None and release < old_release:
             raise ValueError(f"{name} already contains a newer release than {ref}")
     target = output / name
+    newest = release is not None and all(
+        release[:2] >= tuple(map(int, v.split("."))) for v in published if _VERSION.fullmatch(v)
+    )
+    # Check before replacing a tree: a release must not remove an llms.txt already served.
+    if release is not None and not (site / "llms.txt").is_file():
+        replaced = [target, output / "latest"] if newest else [target]
+        if lost := [tree.name for tree in replaced if (tree / "llms.txt").is_file()]:
+            raise ValueError(f"{ref} has no llms.txt, but {' and '.join(lost)} already has one")
     if target.exists():
         shutil.rmtree(target)
     shutil.copytree(site, target)
     published[name] = {"version": name, "title": name, "ref": ref, "url": f"{name}/"}
     releases = [v for v in published if _VERSION.fullmatch(v)]
     latest = max(releases, key=lambda v: tuple(map(int, v.split("."))), default=None)
-    if release is not None and name == latest:
+    if newest:
         alias = output / "latest"
         if alias.exists():
             shutil.rmtree(alias)
         shutil.copytree(site, alias)
-    _publish_llms_txt(site, output, newest=name == latest, releases=releases)
+    _publish_llms_txt(site, output, newest=newest, releases=releases)
     manifest = {
         "latest": latest,
         "versions": sorted(

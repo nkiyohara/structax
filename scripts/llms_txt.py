@@ -8,7 +8,7 @@ import argparse
 import re
 from html.parser import HTMLParser
 from pathlib import Path
-from urllib.parse import unquote
+from urllib.parse import unquote, urlsplit
 
 SITE = "https://nkiyohara.github.io/structax/"
 MAX_BYTES = 16 * 1024
@@ -18,7 +18,8 @@ UNVERSIONED = ("", "llms.txt")
 _VERSION = re.compile(r"dev|\d+\.\d+")
 _LABEL = re.compile(r"^Version: dev\b.*$", re.M)
 _URL = re.compile(r"https?://[^\s<>()\[\]\"'`]+")
-_LINK = re.compile(r"\]\(\s*([^)\s]*)")
+# An inline link or a reference definition. Its destination is used exactly as written.
+_LINK = re.compile(r"\]\(\s*([^)\s]*)|^ {0,3}\[[^\]]+\]:[ \t]*(\S+)", re.M)
 _LEAKS = {
     "mkdocstrings directive": re.compile(r":::"),
     "SVG": re.compile(r"<svg\b|\.svg\b|image/svg", re.I),
@@ -53,6 +54,13 @@ def _anchors(page: Path) -> set[str]:
     return parser.found
 
 
+def _links(text: str) -> tuple[list[str], list[str]]:
+    """Markdown destinations, and bare URLs without the punctuation of their sentence."""
+    destinations = [inline or reference for inline, reference in _LINK.findall(text)]
+    bare = [match.rstrip(".,;:!?") for match in _URL.findall(_LINK.sub(" ", text))]
+    return destinations, bare
+
+
 def problems(text: str, site: Path, version: str) -> list[str]:
     """Everything that makes the resolved text unfit to publish with this built site."""
     found = []
@@ -62,27 +70,32 @@ def problems(text: str, site: Path, version: str) -> list[str]:
     label = rf"^Version: {re.escape(version)}(?!\S)"
     if len(re.findall(label, text, re.M)) != 1:
         found.append(f"is not labelled as version {version}")
+    destinations, bare = _links(text)
     found += [
         f"relative link: {target}"
-        for target in _LINK.findall(text)
+        for target in destinations
         if not target.startswith(("https://", "http://"))
     ]
     base = f"{SITE}{version}/"
+    root = site.resolve()
     pinned = 0
     anchors: dict[Path, set[str]] = {}
-    for url in dict.fromkeys(match.rstrip(".,;:") for match in _URL.findall(text)):
-        if not url.startswith(SITE):
+    for url in dict.fromkeys((*destinations, *bare)):
+        if urlsplit(url).hostname != urlsplit(SITE).hostname:
             continue
         if not url.startswith(base):
-            if url.removeprefix(SITE) not in UNVERSIONED:
+            if url not in {SITE + path for path in UNVERSIONED}:
                 found.append(f"not under {base}: {url}")
             continue
         pinned += 1
         target, _, anchor = url.removeprefix(base).partition("#")
-        page = site / unquote(target)
+        page = root / unquote(target)
         if not target or target.endswith("/"):
             page /= "index.html"
-        if not page.is_file():
+        page = page.resolve()
+        if not page.is_relative_to(root):
+            found.append(f"outside the built site: {url}")
+        elif not page.is_file():
             found.append(f"no page in the built site: {url}")
         elif anchor:
             if page not in anchors:

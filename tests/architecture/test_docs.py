@@ -406,6 +406,14 @@ def test_llms_txt_links_are_pinned_to_the_version(tmp_path, version):
         ("dev/guide/", "dev/dev/guide/", "no page"),
         ("dev/guide/", "guide/", "not under"),
         ("dev/guide/", "latest/guide/", "not under"),
+        ("structax/dev/guide/", "dev/guide/", "not under"),
+        ("structax/dev/guide/", "0.6/guide/", "not under"),
+        (f"{llms_txt.SITE}dev/guide/", "http://NKIYOHARA.github.io/dev/", "not under"),
+        ("dev/guide/", "dev/../README.md", "outside"),
+        ("dev/guide/", "dev/%2e%2e/README.md", "outside"),
+        ("dev/guide/", "dev/guide/%2E%2E/../../README.md", "outside"),
+        ("#structax.compute)", "#structax.compute.)", "no such anchor"),
+        ("See", f"[ref]: {llms_txt.SITE}dev/reference/#structax.compute.", "no such anchor"),
         ("#structax.compute", "#structax.computed", "no such anchor"),
         (f"({llms_txt.SITE}dev/guide/)", "(guide/)", "relative link"),
         ("See", "::: structax.compute", "directive"),
@@ -419,11 +427,35 @@ def test_llms_txt_links_are_pinned_to_the_version(tmp_path, version):
 def test_unfit_llms_txt_is_rejected(tmp_path, old, new, problem):
     site = llms_site(tmp_path)
     source = tmp_path / "llms.txt"
+    (tmp_path / "README.md").write_text("beside the site, never in it")
     assert old in LLMS_SOURCE
     source.write_text(LLMS_SOURCE.replace(old, new), encoding="utf-8")
     with pytest.raises(ValueError, match=problem):
         llms_txt.write(source, site, "0.6")
     assert not (site / "llms.txt").exists()
+
+
+def test_a_bare_url_may_end_a_sentence(tmp_path):
+    site = llms_site(tmp_path)
+    text = f"{LLMS_SOURCE}\nRead {llms_txt.SITE}dev/reference/#structax.compute.\n"
+    assert llms_txt.problems(text, site, "dev") == []
+
+
+def test_the_formation_budget_in_llms_txt_is_the_implemented_one():
+    import numpy as np
+
+    import structax as stx
+
+    text = " ".join(LLMS.read_text(encoding="utf-8").split())
+    assert "An explicit limit replaces all of these allowances." in text
+    d = stx.diag(np.ones(3))
+    readout = stx.linalg.dense_entries(stx.kron(d, d))
+    assert stx.compute(readout, limits=stx.Limits(max_dense_entries=None)).shape == (9, 9)
+    for entries in (0, 80):
+        with pytest.raises(stx.PlanningError):
+            stx.compute(readout, limits=stx.Limits(max_dense_entries=entries))
+    assert stx.Limits().dense_entry_limit([np.ones(3)], dimension=9) == 9
+    assert stx.Limits().dense_entry_limit([np.ones((4, 5))], dimension=9) == 20
 
 
 def test_llms_txt_needs_a_version_label_and_a_known_version(tmp_path):
@@ -489,6 +521,18 @@ def test_only_a_newer_release_replaces_the_root_llms_txt(tmp_path):
     assert (output / "llms.txt").read_text() == "0.7.0"
     publish_llms(tmp_path, ("v0.7.1", "0.7.1"))
     assert (output / "llms.txt").read_text() == "0.7.1"
+
+
+@pytest.mark.parametrize("ref", ["v0.6.0", "v0.6.1", "v0.7.0"])
+def test_a_release_cannot_remove_a_published_llms_txt(tmp_path, ref):
+    output = publish_llms(tmp_path, ("v0.5.0", None), ("v0.6.0", "0.6.0"))
+    before = {p: p.read_bytes() for p in output.rglob("*") if p.is_file()}
+    with pytest.raises(ValueError, match="already has one"):
+        publish_llms(tmp_path, (ref, None))
+    assert {p: p.read_bytes() for p in output.rglob("*") if p.is_file()} == before
+    publish_llms(tmp_path, ("main", "dev"), ("v0.5.1", None))
+    for path in ("llms.txt", "0.6/llms.txt", "latest/llms.txt"):
+        assert (output / path).read_text() == "0.6.0"
 
 
 @pytest.mark.parametrize("root", ["main", "v0.6.0"])
