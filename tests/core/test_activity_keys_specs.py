@@ -92,6 +92,10 @@ def test_jax_keys():
     np.testing.assert_array_equal(law.sample(0), law.sample(jax.random.key(0)))
     assert stx.plan(draw(d, 0)) is stx.plan(draw(d, 1))
     np.testing.assert_array_equal(stx.compute(draw(d, 0)), stx.compute(draw(d, jax.random.key(0))))
+    for seed in (np.int32(0), np.int64(0)):
+        np.testing.assert_array_equal(stx.compute(draw(d, seed)), stx.compute(draw(d, 0)))
+    with pytest.raises(TypeError, match="bool"):
+        draw(d, np.bool_(True))
     with pytest.raises(TypeError, match="bool"):
         draw(d, True)
     rng = np.random.default_rng(0)
@@ -155,6 +159,10 @@ def test_torch_keys():
     assert stx.plan(q) is stx.plan(draw(d, 1))
     stx.compute(q)
     torch.testing.assert_close(rng.get_state(), expected.get_state())
+    for seed in (np.int32(0), np.int64(0)):
+        torch.testing.assert_close(draw(d, seed).key, draw(d, 0).key)
+    with pytest.raises(TypeError, match="bool"):
+        draw(d, np.bool_(True))
     with pytest.raises(TypeError, match="bool"):
         draw(d, True)
     with pytest.raises(TypeError, match="generator"):
@@ -169,3 +177,79 @@ def test_torch_keys():
         with pytest.raises(Exception, match="Mutable generators are eager-only"):
             fn(d)
         torch.testing.assert_close(rng.get_state(), expected.get_state())
+
+
+def test_abstract_batch_binding():
+    d, b = (jax.ShapeDtypeStruct((3, 2), jnp.float64) for _ in range(2))
+    plan = stx.plan(stx.batch(solve, d, b))
+    x, y = jnp.full(d.shape, 2.0), jnp.ones(b.shape)
+    with pytest.raises(TypeError, match="stx.batch"):
+        plan(x, y)
+    np.testing.assert_allclose(plan(stx.batch(solve, x, y)), y / x)
+
+
+def test_abstract_keys_and_barrier():
+    d, b = (jax.ShapeDtypeStruct((2,), jnp.float64) for _ in range(2))
+    a = stx.diag(d, stx.positive_definite)
+    assert stx.cost(stx.solve(stx.stop_gradient(a), b)) == stx.cost(solve(d, b))
+    with pytest.raises(TypeError, match="JAX key"):
+        stx.plan(stx.sample(a, key=jax.ShapeDtypeStruct((), jnp.int32)))
+    for key in (jax.eval_shape(jax.random.key, 0), jax.ShapeDtypeStruct((2,), jnp.uint32)):
+        assert stx.plan(stx.sample(a, key=key))
+
+
+def test_adaptive_keys():
+    with stx.use_backend("numpy"):
+        a = stx.diag(np.arange(1.0, 7.0), stx.positive_definite)
+        rng = np.random.default_rng(0)
+        expected = np.random.default_rng(0)
+
+        def apply(k):
+            pre = stx.preconditioning.adaptive_nystrom_preconditioner(a, max_rank=4, key=k)
+            return stx.compute(stx.apply(pre, np.ones(6)))
+
+        for key, seed in ((0, 0), (rng, expected.integers(0, 2**63 - 1))):
+            np.testing.assert_allclose(apply(key), apply(np.asarray(seed)))
+        assert rng.random() == expected.random()
+
+
+def shifted_diagonal(x, y):
+    a = stx.kron_sum(stx.diag(x), stx.diag(y)) - 0.5 * stx.identity(4, dtype=x.dtype)
+    return stx.compute(
+        stx.diagonal(stx.inv(stx.assume(a, stx.positive_definite))),
+        limits=stx.Limits(max_dense_entries=100_000),
+    )
+
+
+def test_shifted_single_axis():
+    x, y = jnp.array([1.0, 3.0]), jnp.array([2.0, 5.0])
+    partial = -1 / (x[:, None] + y - 0.5) ** 2
+    for fn, point, expected in (
+        (lambda u: shifted_diagonal(u, y), x, partial.sum(1)),
+        (lambda v: shifted_diagonal(x, v), y, partial.sum(0)),
+        (lambda u: shifted_diagonal(u, stx.stop_gradient(u + y - x)), x, partial.sum(1)),
+    ):
+
+        def total(z):
+            return fn(z).sum()
+
+        np.testing.assert_allclose(jax.grad(total)(point), expected)
+        direction = jnp.array([1.0, -2.0])
+        np.testing.assert_allclose(jax.jvp(total, (point,), (direction,))[1], expected @ direction)
+
+
+@pytest.mark.torch
+def test_torch_shifted_single_axis():
+    torch = pytest.importorskip("torch")
+    x = torch.tensor([1.0, 3.0], requires_grad=True)
+    y = torch.tensor([2.0, 5.0])
+    (grad,) = torch.autograd.grad(shifted_diagonal(x, y).sum(), x)
+    torch.testing.assert_close(grad, (-1 / (x[:, None] + y - 0.5) ** 2).sum(1))
+
+
+@pytest.mark.torch
+def test_torch_sketch_generator():
+    torch = pytest.importorskip("torch")
+    sketch = stx.randomized.sparse_sketch((2, 4), key=torch.Generator().manual_seed(0))
+    assert isinstance(sketch.buckets, torch.Tensor)
+    assert isinstance(sketch.signs, torch.Tensor)

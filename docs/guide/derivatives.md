@@ -99,8 +99,9 @@ small diagonal entries. Both pullbacks take linear work at fixed rank.
 A weight written as a Python number, as in `2.0 * A`, is part of the structure.
 Pass a weight you differentiate with respect to as an array.
 
-A failed answer stays failed under differentiation. When a result is not `OK`, its
-value is NaN, and so are its tangent and its cotangent.
+When a result is not `OK`, its value and its active derivatives are NaN. If all
+inputs to that answer are frozen, forward mode skips its derivative and returns
+a zero tangent even when the value is NaN.
 
 ## Hessian products and materialized Hessians
 

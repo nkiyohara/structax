@@ -105,7 +105,7 @@ def sparse_sketch(
     if scalar_type != "real" and scalar_type.kind not in "fc":
         raise TypeError("sketch dtype must be floating or complex")
 
-    if not isinstance(key, int):
+    if not isinstance(key, (int, np.integer)):
         key = query_key(key, None)
     seed = concrete_seed(key)
     backend = backend_of(key) if is_device_array(key) else backend_of()

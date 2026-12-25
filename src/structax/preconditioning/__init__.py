@@ -15,7 +15,7 @@ from typing import Literal
 import numpy as np
 
 from .. import kernels
-from ..backends import array_dtype, backend_of, canonical_dtype, register_kinds
+from ..backends import array_dtype, backend_of, canonical_dtype, query_key, register_kinds
 from ..calculus.derivatives import apply_pullback
 from ..calculus.structured import circulant_column
 from ..checks import within_tolerance
@@ -250,7 +250,7 @@ def adaptive_nystrom_preconditioner(
         )
 
     sizes = tuple(min(block_size, rank - i) for i in range(0, rank, block_size))
-    key = kernels.fold_in(settings.key, tag=streams.ADAPTIVE_NYSTROM)
+    key = kernels.fold_in(query_key(settings.key, a), tag=streams.ADAPTIVE_NYSTROM)
     keys = kernels.split_key(key, count=len(sizes))
     draws = tuple(
         kernels.normal(k, shape=(n, size), dtype=working_precision(a))

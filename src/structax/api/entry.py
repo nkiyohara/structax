@@ -1080,7 +1080,7 @@ def _choose(
         if isinstance(queries, Batch):
             planned._check_batch_work(prod(queries.shape), resolve_names=resolve_names)
         if any(is_shape_spec(x) for x in arrays):
-            return replace(planned, _abstract=True)
+            return replace(planned, _abstract="batch" if isinstance(queries, Batch) else "single")
         return planned
 
     if not tune:
