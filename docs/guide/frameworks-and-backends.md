@@ -470,9 +470,8 @@ OK OK OK
     np.testing.assert_allclose(logdet.value, np.linalg.slogdet(L.toarray())[1], rtol=1e-12)
     ```
 
-`from_scipy_sparse` builds JAX arrays by default. To stay in NumPy, pass `asarray=np.asarray`
-inside `stx.use_backend("numpy")`; without it, the operator holds JAX arrays and the
-plan refuses to mix them with NumPy ones. Pass `asarray=torch.as_tensor` for PyTorch.
+`from_scipy_sparse` uses the ambient backend. Pass `backend="numpy"` or
+`backend="torch"` to select a backend explicitly.
 
 ```python
 import numpy as np
@@ -487,7 +486,7 @@ L = (sp.kron(T, sp.eye(n)) + sp.kron(sp.eye(n), T)).tocsr()
 b = np.random.default_rng(0).standard_normal(n * n)
 
 with stx.use_backend("numpy"):
-    A = from_scipy_sparse(L, stx.positive_definite, static_pattern=True, asarray=np.asarray)
+    A = from_scipy_sparse(L, stx.positive_definite, static_pattern=True, backend="numpy")
     x, logdet = stx.compute((stx.inv(A) @ b, stx.logdet(A)))
 
 np.testing.assert_allclose(L @ x, b, atol=1e-10)

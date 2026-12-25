@@ -565,11 +565,13 @@ def _stored_checks(tree, *, recovering=False):
         # Graph capture can fail on a missing class attribute. These exact
         # types have known layouts, but subclasses still need inspection.
         kind = type(node)
-        computed = kind not in (Result, Diagnostics, tuple, list, dict) and not _stored_field(
-            kind, "status"
-        )
-        if recovering and computed:
-            raise TypeError("recover requires stored statuses and cannot read a computed status")
+        computed = False
+        if kind not in (Result, Diagnostics, tuple, list, dict):
+            computed = not _stored_field(kind, "status")
+            if recovering and (computed or getattr(kind, "_unevaluated_checks", False)):
+                raise TypeError(
+                    "recover requires stored statuses and cannot read a computed status"
+                )
         if is_structure(node):
             return
         names = _status_fields(node, recovering=recovering)
@@ -674,7 +676,8 @@ def recover(candidate: T, fallback: T, /) -> T:
     independently. A composite carry accepts a batch lane only when every
     stored check in that lane succeeds. Both inputs must have identical
     structure, static metadata, array shapes, dtypes, backends and devices.
-    A computed status anywhere in the carry raises TypeError without evaluation.
+    A computed status or distribution with unevaluated parameter checks anywhere
+    in the carry raises TypeError without evaluation.
 
     Examples:
         >>> old = stx.Result(np.array(2.0), np.array(0), stx.Diagnostics())

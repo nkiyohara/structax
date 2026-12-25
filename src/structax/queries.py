@@ -1186,6 +1186,8 @@ def shifted_solves(
 
     A must be Hermitian. Each shifted coefficient supplied to CG must be positive
     definite. Pass one method or a sequence with one entry per shift.
+    ``method=None`` runs ordinary solves. Pass ``CG(preconditioner=None)`` to
+    share the recurrence across shifts.
     """
     require_operator("shifted_solves", a)
     is_square(a)
@@ -1194,8 +1196,6 @@ def shifted_solves(
     if any(not isinstance(v, Real) or not isfinite(v) for v in shifts):
         raise ValueError("shifts must be finite real numbers")
     shifts = tuple(map(float, shifts))
-    if method is None:
-        method = CG(preconditioner=None)
     if isinstance(method, Iterable) and not isinstance(method, (Method, str, bytes)):
         methods = tuple(method)
         for item in methods:

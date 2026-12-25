@@ -587,7 +587,7 @@ def _direct_grid(a):
     # repeats the same determinant probes and can exhaust the search budget.
     return (
         isinstance(a, Block)
-        and positive_definite in a.promises
+        and positive_definite in a.properties
         and len(a.rows) >= 3
         and all(len(row) == len(a.rows) for row in a.rows)
         and all(
@@ -604,7 +604,7 @@ def _direct_grid(a):
         not _direct_grid(a)
         and not (
             isinstance(a, BlockDiagonal)
-            and any(isinstance(p, Block) and positive_definite in p.promises for p in a.blocks)
+            and any(isinstance(p, Block) and positive_definite in p.properties for p in a.blocks)
         )
     ),
     forms=lambda a: (
@@ -618,7 +618,7 @@ def logdet_congruent(a: Operator, forms: Any) -> Array:
     real diagonal (a congruence) or a direct sum of blocks (blockwise); with a diagonal
     M it also verifies definiteness, by Sylvester's law of inertia."""
     value = _congruent_logdet(a, forms)
-    if isinstance(a, Block) and positive_definite in a.promises:
+    if isinstance(a, Block) and positive_definite in a.properties:
         # A rounded pivot alone has lost the scale of the subtraction.
         return _guard_block_logdet(a, value)
     return guard_dense_logdet(a, forms[0], value)
@@ -761,7 +761,7 @@ def _shift_diagonal_block(part, floor):
 @reduction(
     LogDet,
     when=positive_definite,
-    where=lambda a: positive_definite in a.promises,
+    where=lambda a: positive_definite in a.properties,
     proof="Structax.StructuredNorms.logdet_from_slogdet",
 )
 def logdet_from_slogdet(a: Block) -> Array:
@@ -820,7 +820,7 @@ def _guard_block_logdet(a: Block, magnitude: Array) -> Array:
     # not re-enter guarded logdet through a promised Schur block either.
     where=lambda a: (
         not any(
-            isinstance(part, Block) and positive_definite in part.promises
+            isinstance(part, Block) and positive_definite in part.properties
             for part in operators_in(a)
         )
     ),

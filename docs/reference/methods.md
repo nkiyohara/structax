@@ -40,16 +40,16 @@ Guide → [Operators and queries](../guide/operators-and-queries.md) ·
 | [`RandomizedSVD`](#structax.methods.RandomizedSVD) | `svdvals`, `singular_triplets` | Range sketch with subspace iteration |
 | [`LanczosFunction`](#structax.methods.LanczosFunction), [`ArnoldiFunction`](#structax.methods.ArnoldiFunction) | $f(A)\,b$ | $Q f(Q^{\mathsf H} A Q) Q^{\mathsf H} b$ on a Krylov basis |
 | [`RationalKrylov`](#structax.methods.RationalKrylov) | `rational_action` | Galerkin projection of every pole onto one rational Krylov space |
-| [`TaylorExp`](#structax.methods.TaylorExp) | `expm(A) @ b`, `phi_action` | Scaled truncated Taylor series |
+| [`TaylorExp`](#structax.methods.TaylorExp) | `expm(A) @ b`, `phi_sum` | Scaled truncated Taylor series |
 | [`Hutchinson`](#structax.methods.Hutchinson), [`HutchPP`](#structax.methods.HutchPP) | `trace`, `diagonal` | $\tfrac1m \sum_i z_i^{\mathsf H} A z_i$; with a low-rank deflation |
 | [`XTrace`](#structax.methods.XTrace), [`XDiag`](#structax.methods.XDiag) | `trace`; main `diagonal` | Exchangeable leave-one-out sketches |
 | [`SLQ`](#structax.methods.SLQ) | `logdet` | Stochastic Lanczos quadrature |
 | [`HagerHigham`](#structax.methods.HagerHigham) | `cond`, `rcond` | Deterministic 1-norm estimate |
 | [`CyclicReduction`](structures.md#structax.methods.CyclicReduction) | Block tridiagonal `solve` | Logarithmic-depth elimination |
-| [`GraphProbing`](structures.md#structax.sparsity.GraphProbing) | Main `diagonal` of static sparse | One product per graph color |
-| [`Nystrom`](#structax.preconditioning.Nystrom), [`PivotedCholesky`](#structax.preconditioning.PivotedCholesky) | Preconditioner for `CG`, `LOBPCG` | Randomized Nyström; pivoted partial Cholesky |
-| [`strang_preconditioner`](#structax.preconditioning.strang_preconditioner), [`chan_preconditioner`](#structax.preconditioning.chan_preconditioner) | Toeplitz | Circulant from central diagonals; nearest circulant in Frobenius norm |
-| [`bccb_preconditioner`](#structax.preconditioning.bccb_preconditioner) | BTTB | Chan or Strang BCCB approximation |
+| [`GraphProbing`](structures.md#structax.methods.GraphProbing) | Main `diagonal` of static sparse | One product per graph color |
+| [`Nystrom`](#structax.methods.Nystrom), [`PivotedCholesky`](#structax.methods.PivotedCholesky) | Preconditioner for `CG`, `LOBPCG` | Randomized Nyström; pivoted partial Cholesky |
+| [`circulant_preconditioner`](#structax.preconditioning.circulant_preconditioner) | Toeplitz | Circulant from central diagonals; nearest circulant in Frobenius norm |
+| [`circulant_preconditioner`](#structax.preconditioning.circulant_preconditioner) | BTTB | Chan or Strang BCCB approximation |
 | [`block_jacobi_preconditioner`](#structax.preconditioning.block_jacobi_preconditioner), [`block_schur_preconditioner`](#structax.preconditioning.block_schur_preconditioner) | Block systems | Diagonal blocks; a block Schur-complement preconditioner |
 | [`kronecker_nearest_preconditioner`](#structax.preconditioning.kronecker_nearest_preconditioner) | Sums of Kronecker products | Nearest $B \otimes C$ by a rearrangement SVD |
 | [`incomplete_cholesky_preconditioner`](#structax.preconditioning.incomplete_cholesky_preconditioner) | Static sparse, positive definite | Zero-fill incomplete Cholesky |
@@ -60,8 +60,8 @@ Guide → [Operators and queries](../guide/operators-and-queries.md) ·
 | [`hodlr_compress`](#structax.randomized.hodlr_compress), [`hss_compress`](#structax.randomized.hss_compress) | Approximation | Hierarchical low-rank compression from operator actions |
 | [`sparse_sketch`](#structax.randomized.sparse_sketch) | Sketching | A sparse random sign embedding |
 
-`stx.structures.CyclicReduction` is documented with the block-banded family on the
-[structures page](structures.md), and `stx.sparsity.GraphProbing` with static sparsity.
+`stx.methods.CyclicReduction` is documented with the block-banded family on the
+[structures page](structures.md), and `stx.methods.GraphProbing` with static sparsity.
 
 ## Base types
 
@@ -240,27 +240,25 @@ as `diagnostics.standard_error`, and gives the same estimate for the same key.
       heading_level: 3
       members: false
 
-::: structax.preconditioning.Nystrom
+::: structax.methods.Nystrom
     options:
       heading_level: 3
       show_root_full_path: false
 
-::: structax.preconditioning.PivotedCholesky
+::: structax.methods.PivotedCholesky
     options:
       heading_level: 3
       show_root_full_path: false
 
-::: structax.preconditioning.strang_preconditioner
     options:
       heading_level: 3
       show_root_full_path: false
 
-::: structax.preconditioning.chan_preconditioner
+::: structax.preconditioning.circulant_preconditioner
     options:
       heading_level: 3
       show_root_full_path: false
 
-::: structax.preconditioning.bccb_preconditioner
     options:
       heading_level: 3
       show_root_full_path: false

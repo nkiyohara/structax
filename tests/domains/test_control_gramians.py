@@ -139,7 +139,7 @@ def lqr_problem():
             terminal_linear=q[-1],
             linear_control=r,
             offset=c,
-            x0=np.array([0.2, -0.65]),
+            initial_state=np.array([0.2, -0.65]),
         ),
     )
 
@@ -161,7 +161,7 @@ def optimal_trajectory(a, b, Q, R, terms):
     linear = np.r_[
         terms["linear_state"].ravel(), terms["terminal_linear"], terms["linear_control"].ravel()
     ]
-    loads = np.r_[terms["x0"], terms["offset"].ravel()]
+    loads = np.r_[terms["initial_state"], terms["offset"].ravel()]
     kkt = np.block([[w, constraints.T], [constraints, np.zeros((states, states))]])
     v = np.linalg.solve(kkt, np.r_[-linear, loads])[: len(w)]
     return v[:states].reshape(-1, n), v[states:].reshape(-1, m), v @ w @ v + 2 * linear @ v
@@ -398,7 +398,7 @@ def test_integrated_brownian_bridge_grid_and_two_fixed_endpoints(backend):
             start, end, length=2, key=3
         )
         assert pair.ok
-        np.testing.assert_array_equal(pair.value.samples[0, :, 0], [-0.4, 0.6])
+        np.testing.assert_array_equal(pair.value.samples[:, 0], [-0.4, 0.6])
         np.testing.assert_array_equal(pair.value.cross_covariances, np.zeros((1, 1, 1)))
 
 
@@ -468,3 +468,33 @@ def test_lqr_requires_separate_terminal_linear_term_and_respects_rules():
             finite_horizon_lqr(unit, unit, unit, unit, horizon=2, linear_state=np.zeros((3, 1)))
         with pytest.raises(stx.PlanningError):
             finite_horizon_lqr(unit, unit, unit, unit, rules=stx.rules.Rules(()))
+
+
+def test_gramian_adi_settings_are_resolved_independently():
+    with stx.use_backend("numpy"):
+        a = stx.diag(np.array([-2.0]))
+        b = np.ones((1, 1))
+
+        def solve(method, **options):
+            return solve_lyapunov_factor.results(a, b, method=method, **options)
+
+        adi = stx.methods.ADI
+        for count in (50, 100):
+            with pytest.raises(ValueError, match="max_iterations"):
+                solve(adi(max_iterations=count), max_iterations=100)
+        with pytest.raises(ValueError, match="rtol"):
+            solve(adi(rtol=1e-6), rtol=1e-6)
+        with pytest.raises(ValueError, match="relative tolerance"):
+            solve(adi(atol=1e-6))
+
+        for result in (
+            solve(adi(rtol=0.0), max_iterations=2),
+            solve(adi(max_iterations=2), rtol=0.0),
+            solve(adi(max_iterations=2, rtol=0.0)),
+        ):
+            assert result.ok
+            assert result.diagnostics.iterations == 2
+            np.testing.assert_allclose(result.value @ result.value.T, b / 4, atol=1e-14)
+        assert solve(adi(rtol=0.2)).diagnostics.iterations == 1
+        assert solve(adi(rtol=0.0)).diagnostics.iterations == 100
+        assert solve(adi(), max_iterations=0).diagnostics.iterations == 0

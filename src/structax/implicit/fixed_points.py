@@ -39,7 +39,16 @@ def _anderson_weights(xp, residuals, active, regularization):
 
 
 def _anderson(
-    backend, evaluate, step, initial, atol, max_iterations, *, history_size, damping, regularization
+    backend,
+    evaluate,
+    step,
+    initial,
+    atol,
+    max_iterations,
+    *,
+    history_size,
+    relaxation,
+    regularization,
 ):
     del step  # Fixed-point iteration never requests a Newton step.
     xp = array_namespace(initial)
@@ -56,7 +65,7 @@ def _anderson(
 
     def advance(state):
         point, iterations, points, images = state
-        candidate = xp.astype(point.x - damping * point.residual, initial.dtype)
+        candidate = xp.astype(point.x - relaxation * point.residual, initial.dtype)
         if capacity > 1:
             slot = (slots == iterations % capacity)[:, None]
             points = xp.where(slot, point.x, points)
@@ -67,7 +76,7 @@ def _anderson(
                 weights = _anderson_weights(
                     xp, images - points, slots <= iterations, regularization
                 )
-                accelerated = weights @ ((1 - damping) * points + damping * images)
+                accelerated = weights @ ((1 - relaxation) * points + relaxation * images)
                 return xp.astype(
                     xp.where(xp.all(xp.isfinite(accelerated)), accelerated, candidate),
                     initial.dtype,
@@ -92,12 +101,11 @@ def fixed_point(
     *args: Any,
     residual_jacobian: OperatorFactory[Operator] | None = None,
     history_size: int = 5,
-    damping: Any = 1.0,
+    relaxation: Any = 1.0,
     regularization: Any = 1e-8,
     atol: float = 1e-10,
     max_iterations: int = 50,
     derivative_method: Method | Literal["direct"] | None = None,
-    derivative_rtol: float | None = None,
     holomorphic: bool = True,
     ndims: int = 0,
     in_axes: int | None | tuple[int | None, ...] = None,
@@ -110,7 +118,7 @@ def fixed_point(
     Coordinates and batches follow `find_root`. ``history_size=0`` selects
     ordinary damped fixed-point iteration; otherwise at most ``history_size``
     recent points are mixed by a regularized residual least-squares solve.
-    ``damping`` is in (0, 1], and ``regularization`` is positive, relative to the
+    ``relaxation`` is in (0, 1], and ``regularization`` is positive, relative to the
     largest Gram entry, with a dtype-dependent rounding floor. The small history
     system uses O(history_size**2) storage,
     besides O(history_size * coordinates) for the points. Nonfinite accelerated
@@ -146,28 +154,26 @@ def fixed_point(
             in_axes,
             atol,
             max_iterations,
-            (residual_jacobian, limits, rules, derivative_rtol),
+            (residual_jacobian, limits, rules),
             derivative_method,
             history=history_size,
-            damping=damping,
+            relaxation=relaxation,
             ridge=regularization,
         )
-    derivative_method = resolve_derivative_method(None, derivative_method, derivative_rtol)
-    derivative_rtol = None
+    derivative_method = resolve_derivative_method(None, derivative_method)
     history_size = index(history_size)
     if history_size < 0:
         raise ValueError("history_size must be nonnegative")
-    if not isfinite(damping) or not 0 < damping <= 1:
-        raise ValueError("damping must be finite and in (0, 1]")
+    if not isfinite(relaxation) or not 0 < relaxation <= 1:
+        raise ValueError("relaxation must be finite and in (0, 1]")
     if not isfinite(regularization) or regularization <= 0:
         raise ValueError("regularization must be finite and positive")
     iteration = partial(
-        _anderson, history_size=history_size, damping=damping, regularization=regularization
+        _anderson, history_size=history_size, relaxation=relaxation, regularization=regularization
     )
     options = dict(
         method=derivative_method,
         derivative_method=derivative_method,
-        derivative_rtol=derivative_rtol,
         limits=limits,
         verify_residuals=verify_residuals,
         rules=rules,

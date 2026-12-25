@@ -32,7 +32,7 @@ cov = stx.diag(jnp.asarray(d), stx.positive_definite) + stx.low_rank(jnp.asarray
 mean = jnp.asarray(rng.standard_normal(n))
 x = jnp.asarray(rng.standard_normal((3, n)))  # three events, one per row
 
-model = Gaussian.from_covariance(cov, mean, limits=stx.Limits(max_dense_entries=k * k))
+model = Gaussian.from_covariance(cov, mean=mean, limits=stx.Limits(max_dense_entries=k * k))
 log_density = model.log_prob(x, event_axis=-1)
 print(log_density.shape)
 print(model.log_prob.results(x, event_axis=-1))
@@ -70,7 +70,7 @@ gives `VIOLATED` and NaN where a Cholesky factorization checks it.
 ## Precision form and factor reuse
 
 `Gaussian.from_precision(P, mean=mu)` takes a precision, and
-`Gaussian.from_precision(P, h)` the canonical form with linear term $h = P\mu$.
+`Gaussian.from_precision(P, linear=h)` the canonical form with linear term $h = P\mu$.
 `factor()` factors the operator once and returns a new `Gaussian` that holds the
 factors. The variances, densities and draws that follow use them instead of factoring
 again, as `stx.api.record_plans()` shows.
@@ -155,7 +155,7 @@ mean = rng.standard_normal(n)
 
 prior = Gaussian.from_covariance(
     stx.diag(jnp.asarray(prior_variance), stx.positive_definite),
-    jnp.asarray(mean),
+    mean=jnp.asarray(mean),
     limits=stx.Limits(max_dense_entries=m * m),
 )
 posterior = prior.condition(stx.dense(jnp.asarray(H)), jnp.asarray(y), noise=0.1)
@@ -206,7 +206,7 @@ rng = np.random.default_rng(6)
 n = 5
 prior = Gaussian.from_covariance(
     stx.diag(jnp.asarray(rng.uniform(0.5, 2.0, n)), stx.positive_definite),
-    jnp.zeros(n),
+    mean=jnp.zeros(n),
     limits=stx.Limits(max_dense_entries=n * n),
 )
 H = stx.dense(jnp.ones((1, n)))  # the constraint sum(x) = 1
@@ -323,7 +323,7 @@ jax.config.update("jax_enable_x64", True)
 rng = np.random.default_rng(3)
 a = rng.standard_normal((3, 3))
 covariance = a @ a.T + np.eye(3)
-model = Gaussian.from_covariance(stx.dense(jnp.asarray(covariance)), jnp.ones(3))
+model = Gaussian.from_covariance(stx.dense(jnp.asarray(covariance)), mean=jnp.ones(3))
 
 key = jax.random.key(0)
 draws = model.sample(key, num_samples=100_000)
@@ -402,8 +402,8 @@ n, m = 6, 3
 a, b = rng.standard_normal((n, n)), rng.standard_normal((n, n))
 K1, K2 = a @ a.T + np.eye(n), b @ b.T + np.eye(n)
 mu1, mu2 = rng.standard_normal(n), rng.standard_normal(n)
-p = Gaussian.from_covariance(stx.dense(jnp.asarray(K1)), jnp.asarray(mu1))
-q = Gaussian.from_covariance(stx.dense(jnp.asarray(K2)), jnp.asarray(mu2))
+p = Gaussian.from_covariance(stx.dense(jnp.asarray(K1)), mean=jnp.asarray(mu1))
+q = Gaussian.from_covariance(stx.dense(jnp.asarray(K2)), mean=jnp.asarray(mu2))
 
 A = rng.standard_normal((m, n))
 weights = rng.uniform(1.0, 2.0, m)
@@ -495,7 +495,7 @@ lists every method.
 
 ## Configuration and event layout
 
-Gaussian and Student-t factories accept `rules`, `limits`, `verify_residuals` and
+Gaussian and Student-t factories accept `method`, `rules`, `limits`, `verify_residuals` and
 `errors`. Use `limits=stx.Limits(working_dtype="float64")` to set the working
 precision without modifying the supplied arrays. `verify_residuals=False` disables optional solve
 residual checks, while numerical failures and violated promises still produce a

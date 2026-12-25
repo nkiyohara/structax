@@ -10,7 +10,7 @@ domain modules are imported on their own; core Structax does not import them.
 
 ## Causal recurrences as operators
 
-`stx.state_space.causal_state_space(a, b, c, d)` is the linear map $u \mapsto y$ defined by
+`stx.structures.causal_state_space(a, b, c, d)` is the linear map $u \mapsto y$ defined by
 
 $$
 h_{t+1} = A_t h_t + B_t u_t, \qquad y_t = C_t h_{t+1} + D_t u_t, \qquad h_0 = 0,
@@ -21,7 +21,7 @@ convention: the state is updated, then read. `block_causal_state_space` takes ve
 inputs and outputs and transitions given as operators, such as
 `diagonal_low_rank_transitions`, `householder_transitions` or
 `compact_wy_transitions`, and `lti_state_space(transition, b, c, length=L)` is the
-time-invariant case, a causal convolution. All of them live in `stx.state_space`. As a matrix, the map is lower triangular and
+time-invariant case, a causal convolution. All of them live in `stx.structures`. As a matrix, the map is lower triangular and
 semiseparable: entry $(t, s)$ is $C_t A_t \cdots A_{s+1} B_s$ for $s < t$. A product
 costs one scan, and a solve with an invertible direct term is a substitution, not a
 dense factorization. The [state-space layers example](../examples/state-space-layers.md)
@@ -51,7 +51,7 @@ h0 = jnp.asarray(rng.standard_normal(r))
 
 
 def chunk(lo, hi):
-    return stx.state_space.causal_state_space(a[lo:hi], b[lo:hi], c[lo:hi])
+    return stx.structures.causal_state_space(a[lo:hi], b[lo:hi], c[lo:hi])
 
 
 @stx.compute
@@ -290,7 +290,7 @@ print(Z.shape, X.shape, Xd.shape)
     np.testing.assert_allclose(Xd, scipy.linalg.solve_discrete_are(Ad, B, Q, R), rtol=1e-9)
     ```
 
-`finite_horizon_lqr(A, B, Q, R, x0=x0, horizon=N)` minimizes
+`finite_horizon_lqr(A, B, Q, R, initial_state=x0, horizon=N)` minimizes
 $\sum_t x_t^{\mathsf H} Q x_t + u_t^{\mathsf H} R u_t$ plus a terminal cost, subject
 to $x_{t+1} = A_t x_t + B_t u_t$, by the backward Riccati recursion. Cross, linear and
 offset terms are optional keywords. The result holds the value matrices, the feedback
@@ -308,7 +308,7 @@ jax.config.update("jax_enable_x64", True)
 A = jnp.array([[1.0, 0.1], [0.0, 1.0]])  # position and velocity, time step 0.1
 B = jnp.array([[0.0], [0.1]])
 Q, R = jnp.eye(2), 0.1 * jnp.eye(1)
-policy = finite_horizon_lqr(A, B, Q, R, x0=jnp.array([1.0, 0.0]), horizon=50)
+policy = finite_horizon_lqr(A, B, Q, R, initial_state=jnp.array([1.0, 0.0]), horizon=50)
 
 x = np.array([1.0, 0.0])  # roll the policy out by hand
 for gain in policy.gains:

@@ -180,7 +180,7 @@ def solve_lyapunov_factor(
     method: ADI | None = None,
     inner_method: Method | None = None,
     rtol: float | None = None,
-    max_iterations: int = 100,
+    max_iterations: int | None = None,
     rules: Rules | None = None,
     limits: Limits | None = None,
     verify_residuals: bool = True,
@@ -214,7 +214,9 @@ def solve_lyapunov_factor(
         method: ``stx.methods.ADI()`` to select low-rank ADI for a stored dense input.
         inner_method: The method for ADI's shifted solves.
         rtol: The relative residual tolerance.
-        max_iterations: The largest number of ADI or Smith steps.
+        max_iterations: The largest number of ADI or Smith steps. Defaults to 100.
+            Supply each of ``rtol`` and ``max_iterations`` at most once across
+            this function and the ADI method. The Gramian accepts only zero ``atol``.
         limits: Resource limits for the constituent linear solves, not the total
             iteration cost.
         rules: The rules the constituent plans may use.
@@ -247,9 +249,11 @@ def solve_lyapunov_factor(
                 raise ValueError("specify rtol once")
             rtol = method.rtol
         if method.max_iterations is not None:
-            if max_iterations != 100 and max_iterations != method.max_iterations:
+            if max_iterations is not None:
                 raise ValueError("specify max_iterations once")
             max_iterations = method.max_iterations
+    if max_iterations is None:
+        max_iterations = 100
     direct = method is None and isinstance(a, Dense)
     if inner_method is not None and (
         not isinstance(inner_method, Method) or direct or not continuous

@@ -7,7 +7,7 @@ Accessing a former root name raises `AttributeError`.
 
 With `import structax as stx`, change `stx.CG()` to `stx.methods.CG()`.
 For a direct import, change `from structax import CG` to
-`from structax.methods import CG`. The constructor arguments stay the same.
+`from structax.methods import CG`. Pass tuning arguments by keyword.
 
 In PyTorch, `stx.linear`, `stx.jacobian` and `stx.hessian` now raise `ValueError`
 if the result depends on a closed-over tensor whose gradient is recorded. Earlier versions
@@ -140,7 +140,7 @@ Use the right column for new code. Each section links to the relevant reference.
 | `stx.null_space` | `stx.linalg.null_space` |
 | `stx.orth_complement` | `stx.linalg.orth_complement` |
 | `stx.PartialFraction` | `stx.linalg.PartialFraction` |
-| `stx.phi_action` | `stx.linalg.phi_action` |
+| `stx.phi_action` | `stx.linalg.phi_sum` or `stx.linalg.phi_actions` |
 | `stx.polar` | `stx.linalg.polar` |
 | `stx.principal_angles` | `stx.linalg.principal_angles` |
 | `stx.rational_action` | `stx.linalg.rational_action` |
@@ -246,3 +246,26 @@ Use the right column for new code. Each section links to the relevant reference.
 | `stx.Library` | `stx.rules.Rules` |
 | `stx.Provider` | `stx.rules.Provider` |
 | `stx.Rules` | `stx.rules.Rules` |
+
+
+## Domain and method changes
+
+| Previous spelling | Use in v0.6.0 |
+|---|---|
+| `eigvals` or `eigenpairs` with `homogeneous=True` | `stx.linalg.generalized_eigvals(a, b)` or `generalized_eigenpairs(a, b)`. Keep `metric=` for positive definite metrics. Pass both operands to `generalized_schur(a, b)`. |
+| Builders in `stx.state_space` | Import `semiseparable`, `semiseparable_triangular`, `causal_state_space`, `block_causal_state_space`, `lti_state_space`, `diagonal_low_rank_transitions`, `compact_wy_transitions` and `householder_transitions` from `stx.structures`. |
+| Positional distribution parameters or `StudentT(...)` | Pass `mean=`, `linear=` or `loc=` to a factory. Use `StudentT.from_scale` or `from_inverse_scale`. |
+| `Gaussian.status`, online `H=` | Inspect `g.mean.results().status`. Online states store `status` and expose `ok`. Use `observation=` in `condition` and `predict`. |
+| Batched bridge draw by default | Use `num_samples=1` for a leading axis. The default returns one unbatched draw with a key. Smoothing and likelihood accept `parallel=True`. Both discretization steps expose `.results`. |
+| `block_bidiagonal(upper=True)`, `cp_unfold(mode=i)` | Use `lower=False` and `row_modes=i` for either unfolding. Tensor `ones_like` and `zeros_like` accept `dtype=`. |
+| `phi_action` | `phi_sum(a, *rhs)` or `phi_actions(a, b, order=k, times=ts, method=ArnoldiFunction(num_steps=m))`. For shared `shifted_solves` pass `CG(preconditioner=None)`. Omission selects ordinary solves. |
+| `downdate_cholesky`, `sign=` | `update_cholesky(factor, u, weights=-1)`. Signed weights can also be a vector. Use `u`, `v` for QR and `factor`, `update` for generic updates. |
+| `Operator.promises`, `TensorNetwork.adjoint()`, `structural_key`, `softmax_fisher` | `.properties`, `.H`, `.topology_key`, `softmax_jacobian` |
+| `CyclicReduction`, `GraphProbing`, `Nystrom`, `PivotedCholesky`, `BFGS`, `LBFGS` | Use `stx.methods` for all six. `Nystrom(key=...)` still supplies its own sketch key. |
+| Krylov `steps`, Arnoldi `subspace_dim`, Lanczos `max_iterations` | Set `num_steps=` on the method, including for `krylov_projection`. Pass tuning options by keyword, e.g. `SLQ(8, num_steps=30)`. Arnoldi uses `num_cycles` instead of `num_restarts`. ArnoldiFunction is unrestarted. GMRES uses `restart`. |
+| `derivative_rtol` and quasi-Newton `inner_method` | Pass `derivative_method=stx.methods.CG(rtol=...)` to the solver. |
+| Duplicate Lyapunov settings | Supply each of `rtol` and `max_iterations` only once across `solve_lyapunov_factor` and `methods.ADI`. The default is 100 steps when both omit the count. Gramian solves require zero `atol`. |
+| `chan_preconditioner`, `strang_preconditioner`, `bccb_preconditioner` | `stx.preconditioning.circulant_preconditioner(a, kind="chan")` or `kind="strang"` for Toeplitz and grid inputs |
+| Hierarchical compression `op=` | `hodlr_compress(a, rank, splits=..., key=...)` and likewise for HSS. Both randomized SVD APIs default to eight extra columns and two power iterations. |
+| LQR `x0`, fixed point `damping`, EKFAC `scale`, inverse BFGS `scale`, embedding `order` | Use `initial_state`, `relaxation`, `eigenvalues`, `inverse_scale` and `size`, respectively. |
+| SciPy `asarray=`, implicit JAX loading, positional Lean roots | Use `backend=` for SciPy and `load_operator` or omit for the ambient backend. Equinox and Torch `linear(module, in_example, *args)` bind extra arguments to the module. Use `lean_root=` throughout Lean interop. |

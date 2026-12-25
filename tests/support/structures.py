@@ -404,7 +404,7 @@ def structured_sample(seed):
         matrix = np.diag(d) + off_diagonal / scale
         arrays = ", ".join(map(gen.store, (d, u, v)))
         source = (
-            f"stx.state_space.semiseparable({arrays}, stx.positive_definite, "
+            f"stx.structures.semiseparable({arrays}, stx.positive_definite, "
             f"transitions={gen.store(transitions)}, chunk_size={2 + variant % n})"
         )
         invertible = hermitian = positive = True

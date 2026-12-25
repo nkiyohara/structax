@@ -34,7 +34,6 @@ def solve_continuous_are(
     max_iterations: int = 50,
     stability_margin: float = 0.0,
     derivative_method: Method | Literal["direct"] | None = None,
-    derivative_rtol: float | None = None,
     rules: Rules | None = None,
     limits: Limits | None = None,
     verify_residuals: bool = True,
@@ -47,8 +46,8 @@ def solve_continuous_are(
     Each Newton correction and each first derivative is one Lyapunov solve.
     JAX jit/jvp/grad and PyTorch autograd use implicit first derivatives, holding
     the initial iterate fixed. Directions must preserve the Hermitian promises.
-    ``derivative_method`` and ``derivative_rtol`` select the implicit linear
-    solves as in `structax.implicit.find_root`; Newton corrections remain direct.
+    `derivative_method` controls the derivative solves as in `structax.implicit.find_root`.
+    Newton corrections remain direct.
 
     Success checks the Frobenius residual against ``atol + rtol * norm(q)`` and
     the closed-loop spectrum against ``stability_margin`` plus rounding tolerance.
@@ -70,7 +69,6 @@ def solve_continuous_are(
         rules: The rules the constituent plans may use.
         derivative_method: The method for the implicit derivative's solves, or
             ``"direct"``.
-        derivative_rtol: The tolerance for an iterative `derivative_method`.
 
     Returns:
         The stabilizing solution X, or its checked `Result` with `.results(...)`.
@@ -90,7 +88,6 @@ def solve_continuous_are(
         max_iterations=max_iterations,
         stability_margin=stability_margin,
         derivative_method=derivative_method,
-        derivative_rtol=derivative_rtol,
         limits=limits,
         verify_residuals=verify_residuals,
         rules=rules,

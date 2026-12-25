@@ -110,7 +110,7 @@ def infer(a: "Operator", rules: "Rules", *, provenance=None, memo=None) -> froze
         if operator in saved:
             return saved[operator]
         active.add(operator)
-        result = implied(operator.promises)
+        result = implied(operator.properties)
         if isinstance(operator, Guarded):
             known[operator] = result
             inherited = visit(operator.operator, operator)

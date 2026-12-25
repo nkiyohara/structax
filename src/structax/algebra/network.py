@@ -138,7 +138,7 @@ class TensorNetwork(Operator):
         return Signature(inputs=self.inputs, outputs=self.outputs)
 
     @property
-    def structural_key(self):
+    def topology_key(self):
         return (
             self.coefficient,
             tuple(w.sort_key for w in self.wires),
@@ -440,7 +440,8 @@ class TensorNetwork(Operator):
     def _transform(self, adjoint):
         return self.H if adjoint else self.T
 
-    def adjoint(self):
+    @property
+    def H(self):
         return TensorNetwork(
             tuple(replace(f, conjugated=not f.conjugated) for f in self.generators),
             tuple(w.conj() for w in self.wires),
@@ -451,7 +452,6 @@ class TensorNetwork(Operator):
         )
 
     T = property(transpose)
-    H = property(adjoint)
 
     def _reduction(self, axis):
         ports = self.output_ports + self.input_ports

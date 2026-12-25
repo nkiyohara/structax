@@ -94,22 +94,23 @@ def zeros(shape, *, dtype=None):
     return _constant(tuple(Axis(n) for n in as_dimension_tuple(shape)), 0, dtype)
 
 
-def _like(a, value):
+def _like(a, value, dtype):
     g = as_tensor_network(a)
-    dtype = a.dtype if isinstance(a, Operator) else g.dtype
+    if dtype is None:
+        dtype = a.dtype if isinstance(a, Operator) else g.dtype
     return _constant(
         g.signature.axes, value, dtype, len(g.outputs), next(iter(array_leaves(g)), None)
     )
 
 
-def ones_like(a):
+def ones_like(a, *, dtype=None):
     """Ones with the operand's axes, matrix cut and dtype."""
-    return _like(a, 1)
+    return _like(a, 1, dtype)
 
 
-def zeros_like(a):
+def zeros_like(a, *, dtype=None):
     """Zeros with the operand's axes, matrix cut and dtype."""
-    return _like(a, 0)
+    return _like(a, 0, dtype)
 
 
 def broadcast_to(a, shape):

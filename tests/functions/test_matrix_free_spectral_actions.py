@@ -17,7 +17,7 @@ from structax.linalg import (
     chebyshev_actions,
     det_polynomial,
     krylov_projection,
-    phi_action,
+    phi_sum,
     shifted_solves,
 )
 from structax.methods import Arnoldi, TaylorExp
@@ -75,9 +75,9 @@ def test_shifted_incompatible_method_uses_independent_solve():
 def test_verified_projection_relation(hermitian):
     rng = np.random.default_rng(85)
     matrix = rng.normal(size=(8, 8)) + 1j * rng.normal(size=(8, 8))
-    method = Arnoldi(subspace_dim=5)
+    method = Arnoldi(num_steps=5)
     if hermitian:
-        method = stx.methods.Lanczos(max_iterations=5)
+        method = stx.methods.Lanczos(num_steps=5)
         matrix = matrix + matrix.conj().T
     a = stx.dense(matrix, *((stx.hermitian,) if hermitian else ()))
     query = krylov_projection(a, rng.normal(size=8), method=method)
@@ -90,10 +90,18 @@ def test_verified_projection_relation(hermitian):
         np.testing.assert_allclose(np.triu(h, 2), 0)
 
 
+def test_action_errors_name_the_public_method_settings():
+    a, b = stx.diag(np.ones(2)), np.ones(2)
+    with pytest.raises(ValueError, match="num_steps"):
+        krylov_projection(a, b, method=Arnoldi(num_steps=3))
+    with pytest.raises(TypeError, match="method must be ArnoldiFunction"):
+        stx.linalg.phi_actions(a, b, order=2, times=(1.0,), method=TaylorExp())
+
+
 def test_projection_breakdown_has_zero_padding():
     a = stx.dense(np.diag([2.0, 3.0, 4.0]), stx.hermitian)
     q, h, r, active = stx.compute(
-        krylov_projection(a, np.array([0.0, 1.0, 0.0]), steps=3, method=stx.methods.Lanczos()),
+        krylov_projection(a, np.array([0.0, 1.0, 0.0]), method=stx.methods.Lanczos(num_steps=3)),
         limits=NO_FORM,
         errors="raise",
     )
@@ -247,7 +255,7 @@ def test_phi_augmentation_handles_singular_matrix_and_vector_rhs():
         for p, b in enumerate(rhs)
         for k in range(4)
     )
-    query = phi_action(a, *rhs, method=TaylorExp(rtol=1e-12))
+    query = phi_sum(a, *rhs, method=TaylorExp(rtol=1e-12))
     np.testing.assert_allclose(
         stx.compute(query, limits=NO_FORM, errors="raise"), expected, atol=2e-13
     )
@@ -340,3 +348,15 @@ def test_det_poly_with_a_real_schur_pair():
 @pytest.mark.parametrize(*representative_cases(("n", [1, 4, 5])))
 def test_cosine_basis_normalization_and_adjoint_smoke(n):
     test_cosine_basis_normalization_and_adjoint(n)
+
+
+def test_ordinary_shifted_solve_broadcast():
+    with stx.use_backend("numpy"):
+        a, b = stx.diag(np.array([1.0, 3.0])), np.ones(2)
+        shifts = (0.0, 2.0)
+        default = shifted_solves(a, b, shifts)
+        explicit = shifted_solves(a, b, shifts, method=(None, None))
+        assert all(q.method is None for q in (*default, *explicit))
+        expected = np.array([[1.0, 1 / 3], [1 / 3, 1 / 5]])
+        for queries in (default, explicit):
+            np.testing.assert_allclose(stx.compute(queries), expected, rtol=1e-14)

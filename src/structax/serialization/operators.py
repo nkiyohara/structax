@@ -12,7 +12,14 @@ from tempfile import NamedTemporaryFile
 import numpy as np
 
 from ..algebra import TensorNetwork, TensorNode, Wire
-from ..backends import by_name, canonical_dtype, host_array, is_device_array, use_backend
+from ..backends import (
+    backend_key,
+    by_name,
+    canonical_dtype,
+    host_array,
+    is_device_array,
+    use_backend,
+)
 from ..errors import Unsupported
 from ..functions.matrix_functions.scalar import BUILTIN_SCALAR_FUNCTIONS
 from ..kernels.cost import Poly
@@ -243,7 +250,7 @@ def save_operator(operator: Operator, path, *, rules: Rules | None = None) -> No
     _atomic_write(path, lambda stream: np.savez_compressed(stream, **arrays))
 
 
-def load_operator(path, *, backend: str = "jax", rules: Rules | None = None) -> Operator:
+def load_operator(path, *, backend: str | None = None, rules: Rules | None = None) -> Operator:
     """Load an operator and preserve its array dtypes on the selected backend.
 
     Each record must contain exactly the fields written by `save_operator`.
@@ -251,6 +258,7 @@ def load_operator(path, *, backend: str = "jax", rules: Rules | None = None) -> 
     with restored NumPy operators inside `structax.backends.use_backend("numpy")`.
     """
     codecs = selected_codecs(rules)
+    backend = backend_key() if backend is None else backend
     convert = by_name(backend).asarray
     with open(path, "rb") as stream, use_backend(backend):
         archive = np.load(stream, allow_pickle=False)

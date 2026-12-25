@@ -321,7 +321,7 @@ import numpy as np
 import structax as stx
 
 jax.config.update("jax_enable_x64", True)
-prior = stx.distributions.Gaussian.from_covariance(stx.dense(jnp.eye(2)), jnp.zeros(2))
+prior = stx.distributions.Gaussian.from_covariance(stx.dense(jnp.eye(2)), mean=jnp.zeros(2))
 rows = jnp.array([[1.0, 2.0], [0.3, -1.0], [0.4, 0.2]])
 
 
@@ -553,7 +553,7 @@ $(A - \sigma_j I)^{-1} (\mathrm{d}b - \mathrm{d}A\, x_j)$, and the reverse mode 
 adjoint system for each pole. It says nothing about the derivative of the approximation
 error. A pole that depends on a traced value is refused.
 
-`stx.linalg.phi_action(A, B0, ..., Bp, method=stx.methods.TaylorExp(...))` differentiates through the
+`stx.linalg.phi_sum(A, B0, ..., Bp, method=stx.methods.TaylorExp(...))` differentiates through the
 block Fréchet identity
 
 $$

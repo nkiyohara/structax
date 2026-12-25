@@ -379,7 +379,8 @@ def test_partial_spectrum_pullback_uses_the_saved_ritz_vectors(query, method):
         a = stx.linear(
             lambda x, d: d * x, (n, n), jnp.float64, stx.hermitian, inputs=(values + t * slopes,)
         )
-        return query(a, k=2, method=method(rtol=1e-9, max_iterations=5 * n), key=key)
+        width = "num_steps" if method is stx.methods.Lanczos else "max_iterations"
+        return query(a, k=2, method=method(rtol=1e-9, **{width: 5 * n}), key=key)
 
     def objective(t):
         return jnp.dot(weights, stx.compute(problem(t)))

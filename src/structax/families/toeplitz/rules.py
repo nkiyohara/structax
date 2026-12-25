@@ -240,7 +240,7 @@ def sample_embedding(
 ) -> Array:
     """Sample a verified positive circulant embedding and retain its leading coordinates."""
     column, row = toeplitz_coordinates(a)
-    m = a.n if method.order is None else method.order
+    m = a.n if method.size is None else method.size
     if m < a.n:
         raise ValueError("embedding half-size must be at least the Toeplitz order")
     herm = _hermitian_check(a, column, row)

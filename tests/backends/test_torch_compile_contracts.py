@@ -557,7 +557,7 @@ def _domain_case(name):
                 torch.ones(2, dtype=torch.complex128),
             )
         case "bfgs":
-            optimizer = stx.implicit.BFGS()
+            optimizer = stx.methods.BFGS()
             return (
                 lambda x: stx.implicit.minimize(lambda y: y.square().sum(), x, method=optimizer)
             ), (tensor([2.0]),)

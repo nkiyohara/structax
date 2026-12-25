@@ -210,11 +210,12 @@ def test_split_riccati_derivative_controls(solver):
             q * one,
             one,
             derivative_method=method,
-            derivative_rtol=1e-12 if method != "direct" else None,
         ).sum()
 
     direct = jax.grad(lambda q: solve(q, "direct"))(1.0)
-    iterative = jax.grad(lambda q: solve(q, stx.methods.GMRES(preconditioner=None)))(1.0)
+    iterative = jax.grad(lambda q: solve(q, stx.methods.GMRES(preconditioner=None, rtol=1e-12)))(
+        1.0
+    )
     np.testing.assert_allclose(iterative, direct, atol=1e-10)
 
 

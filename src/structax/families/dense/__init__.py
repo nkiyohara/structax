@@ -189,7 +189,9 @@ def dense_pair(a):
 def form_dense_product(a: Product):
     """Store the matrix product once for every use of this form."""
     left, right = a.factors
-    return dense(left.in_orientation(left.matrix) @ right.in_orientation(right.matrix), *a.promises)
+    return dense(
+        left.in_orientation(left.matrix) @ right.in_orientation(right.matrix), *a.properties
+    )
 
 
 @reduction(
@@ -213,7 +215,7 @@ def vector_chain(network):
         or network.input_ports
         or network._coefficients
         or network.coefficient != 1
-        or network.promises
+        or network.properties
         or any(w.weight is not None for w in network.wires)
         or any(
             node.conjugated or node.properties or isinstance(node.value, Operator)
@@ -271,8 +273,8 @@ def _rhs_groups(queries, identify):
             and q.method is None
             and isinstance(q.operator, Product)
             and dense_pair(q.operator)
-            and not q.operator.promises
-            and not any(f.promises for f in q.operator.factors)
+            and not q.operator.properties
+            and not any(f.properties for f in q.operator.factors)
             and not isinstance(q.vector, Operator)
             and len(q.vector.shape) == 1
             and q.vector.dtype == q.operator.dtype

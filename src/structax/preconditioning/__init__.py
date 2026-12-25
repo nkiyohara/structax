@@ -20,14 +20,15 @@ from ..calculus.derivatives import apply_pullback
 from ..calculus.structured import circulant_column
 from ..checks import within_tolerance
 from ..errors import Unsupported
-from ..families.toeplitz import bccb_preconditioner
+from ..families.toeplitz import grid_circulant_preconditioner as _grid_preconditioner
 from ..fields import array_leaves
 from ..generic.schur import schur_axes
 from ..ir import ask, guard, measure, require
 from ..ir.trace import current
 from ..kernels import streams
 from ..kernels.library import Kernels
-from ..methods import ADI, Nystrom, PivotedCholesky, iteration_tolerance, shift_sequence_length
+from ..methods import ADI, iteration_tolerance, shift_sequence_length
+from ..methods import Nystrom as _Nystrom
 from ..operators import (
     Array,
     Banded,
@@ -65,14 +66,10 @@ from ..rules.core import Pullback, infer, pullback, reduction
 __all__ = [
     "block_jacobi_preconditioner",
     "block_schur_preconditioner",
-    "chan_preconditioner",
-    "strang_preconditioner",
-    "bccb_preconditioner",
+    "circulant_preconditioner",
     "kronecker_nearest_preconditioner",
     "incomplete_cholesky_preconditioner",
     "adaptive_nystrom_preconditioner",
-    "Nystrom",
-    "PivotedCholesky",
 ]
 
 
@@ -123,25 +120,16 @@ def toeplitz_circulant_column(a: Toeplitz, *, kind: Literal["chan", "strang"] = 
     return kernels.concatenate((a.column[:1], sides))
 
 
-def strang_preconditioner(a: Operator) -> Circulant:
-    """Keep the central Toeplitz diagonals in a circulant (G. Strang, 1986).
-
-    At even orders the tied middle diagonal is set to zero.
-    """
+def circulant_preconditioner(a: Operator, *, kind: Literal["chan", "strang"] = "chan") -> Operator:
+    """Approximate Toeplitz or grid structure by Chan averaging or Strang truncation."""
+    if kind not in ("chan", "strang"):
+        raise ValueError("kind must be 'chan' or 'strang'")
     if not isinstance(a, Toeplitz):
-        raise TypeError("strang_preconditioner needs a Toeplitz operator")
-    column = toeplitz_circulant_column(a, kind="strang")
-    properties = implied(a.properties).intersection((hermitian, symmetric))
-    return Circulant(column, orientation=a.orientation, properties=properties)
-
-
-def chan_preconditioner(a: Operator) -> Circulant:
-    """Build the nearest circulant in Frobenius norm (T. F. Chan, 1988).
-
-    Averaging the cyclic conjugates preserves positive definiteness.
-    """
-    if not isinstance(a, Toeplitz):
-        raise TypeError("chan_preconditioner needs a Toeplitz operator")
+        return _grid_preconditioner(a, kind=kind)
+    if kind == "strang":
+        column = toeplitz_circulant_column(a, kind=kind)
+        properties = implied(a.properties).intersection((hermitian, symmetric))
+        return Circulant(column, orientation=a.orientation, properties=properties)
     column = toeplitz_circulant_column(a, kind="chan")
     properties = implied(a.properties).intersection(
         (hermitian, symmetric, positive_semidefinite, positive_definite)
@@ -238,7 +226,7 @@ def adaptive_nystrom_preconditioner(
 
     Frangella, Tropp and Udell, SIAM J. Matrix Anal. Appl. 44 (2023), §5.
     """
-    settings = Nystrom(max_rank, key=key, shift=shift)
+    settings = _Nystrom(max_rank, key=key, shift=shift)
     if not _positive_integer(block_size) or not _nonnegative(rtol):
         raise ValueError(
             "adaptive_nystrom_preconditioner needs positive block_size and finite nonnegative rtol"

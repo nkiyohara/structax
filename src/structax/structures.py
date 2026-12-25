@@ -18,6 +18,7 @@ from .families.block_banded import (
 )
 from .families.displacement import cauchy_like, loewner, toeplitz_to_cauchy_like
 from .families.hierarchical import hodlr, hss
+from .families.lti_state_space.operators import lti_state_space
 from .families.semiseparable import (
     block_causal_state_space,
     causal_state_space,
@@ -37,7 +38,6 @@ from .families.tensor_train import (
 from .families.tiled import convolution, tiled_kernel
 from .families.toeplitz import bccb, block_circulant, block_toeplitz, bttb
 from .families.wavelet import wavelet
-from .methods import CyclicReduction
 from .operators import (
     dct,
     dft,
@@ -90,7 +90,7 @@ __all__ = [
     "bordered_block_banded",
     "periodic_block_tridiagonal",
     "inverse_blocks",
-    "CyclicReduction",
+    "lti_state_space",
     "tiled_kernel",
     "convolution",
     "tensor_train",

@@ -60,7 +60,7 @@ class Pattern:
         if where is not None and not isinstance(where, Predicate):
             raise RuleDefinitionError("Pattern guards must use static predicates")
         remaining = Limits().search_budget if budget is None else budget
-        facts = facts or (lambda a: implied(a.promises))
+        facts = facts or (lambda a: implied(a.properties))
 
         def charge():
             nonlocal remaining

@@ -354,6 +354,11 @@ class OnlineGaussian(PyTreeNode):
 
         return replace(self, _factor=checked(factor), _rhs=checked(rhs), status=status)
 
+    @property
+    def ok(self):
+        """Whether all channels have succeeded."""
+        return self.status == int(Status.OK)
+
     def _safe(self):
         ok = self.status == 0
         f = self._factor
@@ -485,8 +490,10 @@ class OnlineGaussian(PyTreeNode):
         factor, rhs = _guard_band_weights(factor, rhs + linear, weight, keep)
         return factor, rhs, k.maximum(status, code)
 
-    def condition(self, H: Operator, y, *, noise=None, noise_precision=None) -> OnlineGaussian:
-        """Assimilate y = H x + ε, preserving the prior's channel count.
+    def condition(
+        self, observation: Operator, y, *, noise=None, noise_precision=None
+    ) -> OnlineGaussian:
+        """Assimilate y = observation x + ε, preserving the prior's channel count.
 
         Supply exactly one noise covariance or precision. Zero scalar or
         diagonal precision omits the corresponding rows, including NaN data.
@@ -494,7 +501,7 @@ class OnlineGaussian(PyTreeNode):
         precision derivative because no positive weight is admissible.
         A failed update poisons the entire state until explicitly recovered.
         """
-        m, n = H.shape
+        m, n = observation.shape
         if n != self._rhs.shape[0] or y.shape != (m, *self._rhs.shape[1:]):
             raise ValueError("observation and channel shapes must match the online state")
         d = prod(y.shape[1:])
@@ -508,13 +515,13 @@ class OnlineGaussian(PyTreeNode):
         if isinstance(metric, Operator) and not isinstance(metric, (Diagonal, Identity)):
             workspace += 2 * m * m
         if self._kind == "banded":
-            local = _local(H, n)
+            local = _local(observation, n)
             if local is not None and isinstance(local[1], Dense):
                 columns = local[1].shape[1]
                 workspace += columns * columns + n * m
         _budget(
             self.limits,
-            (self._factor, H, y),
+            (self._factor, observation, y),
             n,
             dense_size=max(n * n, m * n) if dense_state else 0,
             workspace=workspace,
@@ -528,7 +535,7 @@ class OnlineGaussian(PyTreeNode):
         observed = k.where(status == 0, observed, 0)
         weight = k.where(status == 0, weight, 0)
         if dense_state:
-            design, code = self._entries(H)
+            design, code = self._entries(observation)
             status = k.maximum(status, code)
             if weight.ndim == 1:
                 design = _mask_missing(weight, design)
@@ -546,8 +553,10 @@ class OnlineGaussian(PyTreeNode):
             factor, rhs, status = carry
             status = _block_resolution(factor, design, weight, status)
         else:
-            factor, rhs, status = self._local_update(factor, rhs, H, observed, weight, status)
-        return self._commit(factor, rhs, status, self, H, y, noise, noise_precision)
+            factor, rhs, status = self._local_update(
+                factor, rhs, observation, observed, weight, status
+            )
+        return self._commit(factor, rhs, status, self, observation, y, noise, noise_precision)
 
     @domain_function
     def mean(self) -> Result[Any]:
@@ -610,8 +619,10 @@ class OnlineGaussian(PyTreeNode):
         """Draw from the current law, with events on the prior's event axis."""
         return self.as_gaussian().sample.results(key, num_samples=num_samples)
 
-    def predict(self, H: Operator, *, noise=None, noise_precision=None, offset=None) -> Gaussian:
-        """Predict H x + offset with optional strictly positive definite noise.
+    def predict(
+        self, observation: Operator, *, noise=None, noise_precision=None, offset=None
+    ) -> Gaussian:
+        """Predict observation x + offset with optional strictly positive definite noise.
 
         This is a non-mutating observation prediction, not a time evolution.
         With both noise arguments omitted it is a noiseless pushforward.
@@ -620,7 +631,7 @@ class OnlineGaussian(PyTreeNode):
         if noise_precision is not None:
             if isinstance(noise_precision, (float, int)) and noise_precision == 0:
                 raise ValueError("prediction requires strictly positive precision")
-            weight, status = self._noise(H.shape[0], noise, noise_precision, strict=True)
+            weight, status = self._noise(observation.shape[0], noise, noise_precision, strict=True)
             precision = (
                 diag(weight, positive_definite)
                 if weight.ndim == 1
@@ -631,7 +642,7 @@ class OnlineGaussian(PyTreeNode):
             state = replace(self, status=k.astype(status, dtype=np.int32))
             noise_precision = precision
         return state.as_gaussian().predict(
-            H, noise=noise, noise_precision=noise_precision, offset=offset
+            observation, noise=noise, noise_precision=noise_precision, offset=offset
         )
 
 

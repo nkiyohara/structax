@@ -173,7 +173,7 @@ def test_automatic_chan_and_jacobi_preserve_positive_definiteness_only_when_prov
 
 
 @pytest.mark.parametrize("backend", ["jax", "torch"])
-def test_cg_reports_a_nonhermitian_toeplitz_through_its_chan_preconditioner(backend):
+def test_cg_reports_a_nonhermitian_toeplitz_through_its_circulant_preconditioner(backend):
     array = np.asarray if backend == "jax" else pytest.importorskip("torch").as_tensor
     column = array([3.0, 1.0])
     row = array([3.0, 0.0])

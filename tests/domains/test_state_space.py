@@ -1069,3 +1069,55 @@ def test_torch_complex_parallel_filter_matches_sequential_and_exact(n, dtype, mi
             a, b = _hermitian(a), _hermitian(b)
         scale = max(1.0, np.abs(b).max(initial=0))
         np.testing.assert_allclose(a, b, rtol=0, atol=(5e-4 if single else 1e-10) * scale)
+
+
+@pytest.mark.parametrize("name", ["bilinear_step", "zoh_step"])
+def test_step_checks_both_outputs(name):
+    step = getattr(stx.state_space, name)
+    with stx.use_backend("numpy"), np.errstate(all="ignore"):
+        a = stx.diag(np.array([-1.0]))
+        result = step.results(a, np.ones(1), 1.0)
+        assert result.ok
+        expected = 1 / 3 if name == "bilinear_step" else np.exp(-1.0)
+        np.testing.assert_allclose(stx.to_dense(result.value[0]), [[expected]], rtol=1e-14)
+        np.testing.assert_allclose(result.value[1], [1 - expected], rtol=1e-14)
+        failure = step.results(a, np.array([np.inf]), 1.0)
+        assert failure.status == stx.Status.UNRESOLVED
+        assert np.isnan(failure.value[0].values).all()
+        pole = 2.0 if name == "bilinear_step" else 1000.0
+        failure = step.results(stx.diag(np.array([pole])), np.zeros(1), 1.0)
+        assert not failure.ok
+        assert np.isnan(failure.value[1]).all()
+
+
+def test_parallel_smoothing_and_likelihood():
+    with stx.use_backend("numpy"):
+        unit = np.eye(1)
+        model = LinearGaussianStateSpace(0.5 * unit, unit, unit, unit)
+        y = np.array([[1.0], [-0.5], [0.2]])
+        expected = model.smooth(y)
+        actual = model.smooth(y, parallel=True)
+        for name in ("means", "covariances", "cross_covariances", "log_likelihood"):
+            np.testing.assert_allclose(
+                getattr(actual, name), getattr(expected, name), atol=1e-13, rtol=1e-13
+            )
+        np.testing.assert_allclose(
+            model.log_likelihood(y, parallel=True), expected.log_likelihood, rtol=1e-13
+        )
+
+
+@pytest.mark.parametrize("name", ["bilinear_step", "zoh_step"])
+def test_failed_step_masks_reverse_derivatives(name):
+    step = getattr(stx.state_space, name)
+
+    def transition(rate):
+        a, _ = step(stx.diag(rate), jnp.array([jnp.inf]), 1.0)
+        return a.values.sum()
+
+    def forcing(b):
+        _, value = step(stx.diag(jnp.array([-1.0])), b, 1.0)
+        return value.sum()
+
+    assert jnp.isnan(jax.grad(transition)(jnp.array([-1.0]))).all()
+    assert jnp.isnan(jax.grad(forcing)(jnp.array([jnp.inf]))).all()
+    assert jnp.isfinite(jax.grad(forcing)(jnp.ones(1))).all()

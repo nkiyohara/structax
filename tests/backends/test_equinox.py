@@ -220,3 +220,14 @@ def test_compute_function_as_a_module_field_default_stays_a_function():
         np.testing.assert_allclose(call(weight, x), weight * x)
     assert scale_by.plan(weight, x).objective.names == ("weight", "x")
     assert Solver().solve.plan(weight, x).objective.argnums == (0,)
+
+
+def test_linear_multiple_arguments():
+    class Combine(eqx.Module):
+        def __call__(self, x, y):
+            return x * y
+
+    x, y = jnp.array([1.0]), jnp.array([3.0])
+    operator = sxe.linear(Combine(), x, y)
+    np.testing.assert_array_equal(stx.compute(operator @ x), [3])
+    np.testing.assert_array_equal(stx.compute(operator.H @ x), [3])

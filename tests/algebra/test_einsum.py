@@ -70,7 +70,7 @@ def test_dense_reference(backend):
             graphs = jax.jit(jax.vmap(jax.vmap(build)))(inputs)
             leaves, tree = jax.tree.flatten(graphs)
             rebuilt = tree.unflatten(leaves)
-            assert [g.structural_key for g in rebuilt] == [g.structural_key for g in graphs]
+            assert [g.topology_key for g in rebuilt] == [g.topology_key for g in graphs]
             results = jax.jit(jax.vmap(jax.vmap(evaluate)))(rebuilt)
         else:
             if backend == "torch":
@@ -107,7 +107,7 @@ def test_cuts_and_views_share_storage():
         einsum("abc->cab", x, in_axes=(-1,)),
         einsum("...c->c...", x, out_axes=("c",), in_axes="...")._recut((0, 1), (2,)),
     ):
-        assert g.nodes[0].value is x and g.structural_key == ref.structural_key
+        assert g.nodes[0].value is x and g.topology_key == ref.topology_key
         np.testing.assert_array_equal(evaluate_dense(g), x.transpose(2, 0, 1))
     np.testing.assert_array_equal(evaluate_dense(tensor_sum(x, (0, -1))), x.sum((0, 2)))
     with stx.use_backend("numpy"):
@@ -213,7 +213,7 @@ def test_batch_sum_has_the_same_compound_bond():
         np.testing.assert_allclose(
             evaluate_dense(tensor_sum(batched, axis)), evaluate_dense(batched).sum(axis)
         )
-    assert direct.structural_key == tensor_sum(batched, (0, 2)).structural_key
+    assert direct.topology_key == tensor_sum(batched, (0, 2)).topology_key
     (bond,) = direct.connected_components().bonds
     assert bond.space == TensorSpace((b, r)) and len(bond.wires) == 2
     np.testing.assert_allclose(evaluate_dense(direct), np.einsum("bir,bjr->ij", u, v))
@@ -225,7 +225,7 @@ def test_fusing_across_graph_boundaries():
     t = einsum("abc,ia,jb->ijc", core, u, v)
     chained = einsum("pi,qj,ijc->pqc", a, b, t)
     direct = einsum("abc,ia,jb,pi,qj->pqc", core, u, v, a, b)
-    assert chained.structural_key == direct.structural_key
+    assert chained.topology_key == direct.topology_key
     assert {id(f.value) for f in chained.nodes} == set(map(id, (core, u, v, a, b)))
     np.testing.assert_allclose(
         evaluate_dense(chained), np.einsum("abc,ia,jb,pi,qj->pqc", core, u, v, a, b)
@@ -240,12 +240,12 @@ def test_operator_lowering_and_isometric_cancellation():
         Q = einsum("ij->ij", q)
         eye = TensorNetwork.from_wire(Axis(2))
         for adjoint in (Q.H, q.H):
-            assert einsum("ij,jk->ik", adjoint, Q).structural_key == eye.structural_key
+            assert einsum("ij,jk->ik", adjoint, Q).topology_key == eye.topology_key
         assert len(einsum("ij,jk->ik", q.T, Q).nodes) == 2
         # The Q^H in the second contraction reaches Q inside the first contraction.
         qa = einsum("ij,jk->ik", q, a)
         cancelled = einsum("ji,ik->jk", Q.H, qa)
-        assert cancelled.structural_key == einsum("jk->jk", a).structural_key
+        assert cancelled.topology_key == einsum("jk->jk", a).topology_key
         for subscript in ("ii,ij->ij", "ik,kj->ij"):
             for op, weight in ((stx.diag(d), d), (stx.diag(d).H, d.conj()), (stx.identity(2), 1)):
                 g = einsum(subscript, op, a)

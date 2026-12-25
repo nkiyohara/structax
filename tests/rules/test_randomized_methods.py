@@ -144,7 +144,7 @@ def test_nystrom_validates_shift(shift):
 @pytest.mark.parametrize(
     "preconditioner,message",
     [
-        (Nystrom(2), "pass key=.* to stx.preconditioning.Nystrom"),
+        (Nystrom(2), "pass key=.* to stx.methods.Nystrom"),
         (Nystrom(4, key=jax.random.key(0)), "rank must be smaller than.*4"),
     ],
 )

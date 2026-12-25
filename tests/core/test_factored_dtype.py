@@ -99,7 +99,7 @@ def covariance(family, array, dtype="float32"):
             )
     elif family == "semiseparable":
         matrix = np.eye(4) * 1.99 + np.ones((4, 4)) * 0.01
-        op = stx.state_space.semiseparable(
+        op = stx.structures.semiseparable(
             a(d),
             a(np.full((4, 1), 0.1)),
             a(np.full((4, 1), 0.1)),

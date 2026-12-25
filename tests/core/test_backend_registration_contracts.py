@@ -19,7 +19,8 @@ from structax.distributions import Gaussian, StudentT
 from structax.distributions._common import _replace
 from structax.fields import copy_structure
 from structax.ir.program import Region
-from structax.structures import CyclicReduction, block_tridiagonal
+from structax.methods import CyclicReduction
+from structax.structures import block_tridiagonal
 
 
 def _instructions(program):
@@ -231,7 +232,7 @@ def test_nested_vmap_field_edits():
     def edit(g, t):
         loc = g.operator.operator.values
         factor = replace(g.operator, operator=stx.diag(loc + 1))
-        return _replace(g, operator=factor, _parameter=loc), replace(t, loc=loc + 2)
+        return _replace(g, operator=factor, _parameter=loc), _replace(t, loc=loc + 2)
 
     inner = jax.vmap(edit, in_axes=(axes, None))
     g, t = jax.vmap(inner, in_axes=(axes, None))(batch, student)
@@ -765,7 +766,11 @@ def _method_queries(rtol, atol, iterations):
         query = stx.lstsq if cls is stx.methods.LSMR else stx.solve
         yield cls, query(coefficient, rhs, method=method)
     for cls in (stx.methods.Lanczos, stx.methods.LOBPCG, methods.Arnoldi):
-        options = {} if cls is methods.Arnoldi else {"max_iterations": iterations}
+        options = (
+            {}
+            if cls is methods.Arnoldi
+            else {("num_steps" if cls is methods.Lanczos else "max_iterations"): iterations}
+        )
         coefficient = stx.dense(np.diag(b)) if cls is methods.Arnoldi else dense
         yield (
             cls,
@@ -810,12 +815,12 @@ def test_method_controls():
                 attrs = [dict(ins.static) for ins in body]
                 constants = [dict(ins.static)["value"] for ins in body if ins.op == "constant"]
                 for name, value in (("rtol", rtol), ("atol", atol), ("max_iterations", count)):
-                    if not hasattr(q.method, name):
-                        continue
                     if cls is stx.methods.ADI and name == "max_iterations":
                         scan = next(ins for ins in body if ins.op == "_adi_scan")
                         assert int(scan.inputs[-1].shape[0]) == count
-                    else:
+                    elif hasattr(q.method, name) or (
+                        cls is stx.methods.Lanczos and name == "max_iterations"
+                    ):
                         assert any(a.get(name) == value for a in attrs) or (
                             name != "max_iterations" and value in constants
                         ), (cls, name)

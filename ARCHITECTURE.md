@@ -35,8 +35,7 @@ are independent, including indirect imports. Put shared form witnesses,
 differentials and numerical helpers in `calculus/` only if multiple providers
 need them. Importing that package cannot activate a provider catalog.
 Each family's implementation lives below its declared package. The public
-catalog in `structures.py` imports its builders directly from the providers
-and `CyclicReduction` from `methods`. Extension code should use
+catalog in `structures.py` imports its builders directly from the providers. Extension code should use
 `structax.families.<name>` for family types and rules. For example, replace
 `structax.structures.sparse_direct` with `structax.families.sparse.direct`.
 The catalog is a leaf of the import graph and has no implementation submodules.

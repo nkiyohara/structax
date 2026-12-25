@@ -508,6 +508,7 @@ def test_first_builder_call_has_its_dispatch_implementations(expression, expecte
             "displacement",
             "fourier",
             "hierarchical",
+            "lti_state_space",
             "orthonormal",
             "permutation",
             "semiseparable",

@@ -38,7 +38,7 @@ def test_integral(d, alpha):
         opts={"epsabs": 1e-10, "epsrel": 1e-10},
     )
     with stx.use_backend("numpy"):
-        a = Gaussian.from_covariance(stx.dense(p), m)
+        a = Gaussian.from_covariance(stx.dense(p), mean=m)
         b = Gaussian.from_precision(stx.dense(np.linalg.inv(q)), linear=np.linalg.solve(q, n))
         result = a.renyi_divergence.results(b, alpha)
         assert result.ok
@@ -48,8 +48,8 @@ def test_integral(d, alpha):
 def test_channels_complex_and_kl_limit():
     with stx.use_backend("numpy"):
         p, q, m, n = parameters(2)
-        a = Gaussian.from_covariance(stx.dense(p), np.stack((m, 2 * m), axis=1))
-        b = Gaussian.from_covariance(stx.dense(q), n)
+        a = Gaussian.from_covariance(stx.dense(p), mean=np.stack((m, 2 * m), axis=1))
+        b = Gaussian.from_covariance(stx.dense(q), mean=n)
         for alpha in [1, 1 - 1e-12, 1 + 1e-12]:
             np.testing.assert_allclose(
                 a.renyi_divergence(b, alpha), a.kl_divergence(b), atol=1e-11, rtol=0
@@ -80,7 +80,7 @@ def test_certification_and_failed_derivatives(diag):
     def run(p, q, m, n):
         def law(cov, mean):
             return Gaussian.from_covariance(
-                stx.diag(cov) if diag else stx.dense(jnp.diag(cov)), mean
+                stx.diag(cov) if diag else stx.dense(jnp.diag(cov)), mean=mean
             )
 
         return law(p, m).renyi_divergence.results(law(q, n), 2.0)
@@ -103,8 +103,8 @@ def test_certification_and_failed_derivatives(diag):
 @pytest.mark.parametrize("alpha", [0.4, 1.6])
 def test_derivatives_against_precision_integral(alpha):
     def actual(p, q, m, n):
-        a = Gaussian.from_covariance(stx.dense(p), m)
-        b = Gaussian.from_covariance(stx.dense(q), n)
+        a = Gaussian.from_covariance(stx.dense(p), mean=m)
+        b = Gaussian.from_covariance(stx.dense(q), mean=n)
         return a.renyi_divergence(b, alpha)
 
     def reference(p, q, m, n):
@@ -140,7 +140,9 @@ def test_derivatives_against_precision_integral(alpha):
 
 def test_mixed_validity_channels_and_invalid_covariance():
     with stx.use_backend("numpy"):
-        a = Gaussian.from_covariance(stx.dense(np.eye(2)), np.array([[1.0, np.nan], [0.0, 0.0]]))
+        a = Gaussian.from_covariance(
+            stx.dense(np.eye(2)), mean=np.array([[1.0, np.nan], [0.0, 0.0]])
+        )
         b = Gaussian.from_covariance(stx.dense(np.eye(2)))
         result = a.renyi_divergence.results(b, 0.5)
         np.testing.assert_allclose(result.value[0], 0.25)
@@ -208,7 +210,7 @@ def test_failed_canonical_linear_derivatives(diagonal, reverse):
     def run(linear):
         entries = jnp.array([2.0, -1.0])
         precision = stx.diag(entries) if diagonal else stx.dense(jnp.diag(entries))
-        bad = Gaussian.from_precision(precision, linear)
+        bad = Gaussian.from_precision(precision, linear=linear)
         good = Gaussian.from_covariance(stx.diag(jnp.ones(2)))
         left, right = (good, bad) if reverse else (bad, good)
         return left.renyi_divergence(right, 0.5)

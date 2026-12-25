@@ -71,20 +71,22 @@ def _columns(values, rows):
     return values
 
 
-def _weights(u, sign, weights):
-    if hasattr(sign, "shape") and sign.shape != ():
-        raise ValueError("sign must be scalar; pass per-column weights with weights=")
-    if array_dtype(sign if hasattr(sign, "dtype") else type(sign)).kind == "c":
-        raise TypeError("Cholesky weights must be real")
+def _weights(u, weights):
     if weights is None:
         weights = k.ones((u.shape[1],), dtype=k.real(u).dtype, like=u)
     elif not hasattr(weights, "shape"):
+        if np.iscomplexobj(weights):
+            raise TypeError("Cholesky weights must be real")
+        if np.isscalar(weights):
+            return k.ones((u.shape[1],), dtype=k.real(u).dtype, like=u) * weights
         weights = np.asarray(weights)
+    if weights.shape == ():
+        weights = k.ones((u.shape[1],), dtype=k.real(u).dtype, like=u) * weights
     if weights.shape != (u.shape[1],):
         raise ValueError("weights must have one entry per update column")
     if array_dtype(weights).kind == "c":
         raise TypeError("Cholesky weights must be real")
-    return sign * weights
+    return weights
 
 
 def _budget(limits, *, flops, memory, formed=0, inputs=()):
@@ -147,14 +149,13 @@ def _finish(factor, original, form, code):
 
 def update_cholesky(
     factor: Factored | Operator,
-    U: Any,
+    u: Any,
     *,
-    sign: float = 1,
     weights: Any = None,
     rtol: float | None = None,
     limits: Limits | None = None,
 ) -> Factored:
-    """Factor ``A + U diag(sign * weights) U.H`` from a saved lower root.
+    """Factor ``A + U diag(weights) U.H`` from a saved lower root.
 
     ``factor`` is a Factored root or a bare non-unit lower Triangular/Banded
     factor. A vector is a single update column. Weights default to ones; mixed
@@ -167,8 +168,8 @@ def update_cholesky(
     lower = cholesky_root(factor)
     if lower is None:
         raise TypeError("Expected a lower Cholesky factor or a Factored root")
-    u = _columns(U, lower.shape[0])
-    weights = _weights(u, sign, weights)
+    u = _columns(u, lower.shape[0])
+    weights = _weights(u, weights)
     if isinstance(lower, Banded):
         width = -min(lower.offsets)
         entries = (width + 1) * lower.shape[0]
@@ -201,11 +202,6 @@ def update_cholesky(
     return _finish(factor, original, root @ root.H, code)
 
 
-def downdate_cholesky(factor: Factored | Operator, U: Any, **kwargs: Any) -> Factored:
-    """Factor ``A - U U.H``; optional weights are multiplied by -1."""
-    return update_cholesky(factor, U, sign=-1, **kwargs)
-
-
 def _upper_dense(r):
     if isinstance(r, Triangular):
         return r.entries()
@@ -222,11 +218,11 @@ def _upper_dense(r):
 
 def update_qr(
     factor: Factored | Operator,
-    U: Any,
-    V: Any,
+    u: Any,
+    v: Any,
     *,
-    rtol: float | None = None,
     bandwidth: int | None = None,
+    rtol: float | None = None,
     limits: Limits | None = None,
 ) -> Factored:
     """Factor ``A + U V.H`` from a saved square or tall thin QR form.
@@ -243,7 +239,7 @@ def update_qr(
     if parts is None:
         raise TypeError("Expected a Factored thin QR form with an upper triangular core")
     q, r = parts
-    u, v = _columns(U, q.shape[0]), _columns(V, r.shape[1])
+    u, v = _columns(u, q.shape[0]), _columns(v, r.shape[1])
     if u.shape[1] != v.shape[1]:
         raise ValueError("U and V must have the same number of columns")
     m, n = q.shape
@@ -296,11 +292,18 @@ def low_rank_update_parts(update):
     return left, center, right, weight
 
 
-def update_factor(factored: Factored, update_op: Operator, **kwargs: Any) -> Factored:
+def update_factor(
+    factor: Factored,
+    update: Operator,
+    *,
+    bandwidth: int | None = None,
+    rtol: float | None = None,
+    limits: Limits | None = None,
+) -> Factored:
     """Update a saved factor with a low-rank product, optionally with diagonal weights."""
-    if not isinstance(factored, Factored):
+    if not isinstance(factor, Factored):
         raise TypeError("update_factor needs a Factored operator")
-    return apply_factor_update(factored, update_op, **kwargs)
+    return apply_factor_update(factor, update, bandwidth=bandwidth, rtol=rtol, limits=limits)
 
 
 def apply_factor_update(factored, update_op, **kwargs):
@@ -309,13 +312,14 @@ def apply_factor_update(factored, update_op, **kwargs):
         raise TypeError("Expected U @ V.H or U @ diag(weights) @ V.H with stored dense bases")
     left, middle, right, weight = parts
     if cholesky_root(factored) is not None:
+        if kwargs.pop("bandwidth", None) is not None:
+            raise TypeError("bandwidth applies only to QR updates")
         if not same(left.H, right):
             raise TypeError("A Cholesky update must have matching adjoint bases")
         return update_cholesky(
             factored,
             left.matrix,
-            sign=weight,
-            weights=None if middle is None else middle.values,
+            weights=weight if middle is None else weight * middle.values,
             **kwargs,
         )
     u = weight * left.matrix

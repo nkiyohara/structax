@@ -49,7 +49,7 @@ def test_float32_rbf_logdet_and_log_prob():
             assert result.status_name == "OK"
             np.testing.assert_allclose(result.value, expected, rtol=1e-4)
         mean = np.zeros(n, np.float32)
-        density = Gaussian.from_covariance(covariance, mean).log_prob.results(mean)
+        density = Gaussian.from_covariance(covariance, mean=mean).log_prob.results(mean)
         assert density.status_name == "OK"
         expected_density = -0.5 * (expected + n * np.log(2 * np.pi))
         np.testing.assert_allclose(density.value, expected_density, rtol=1e-4)
@@ -176,7 +176,7 @@ def test_estimators_keep_keys_and_measurements():
         b = stx.dense(np.array([[2.0, 0.25], [0.25, 1.5]]), stx.positive_definite)
         u = stx.dense(np.ones((2, 1)))
         x, y = (
-            stx.logdet(a, method=stx.methods.SLQ(6, 2), key=np.array(i))
+            stx.logdet(a, method=stx.methods.SLQ(6, num_steps=2), key=np.array(i))
             for i, a in enumerate((b + u @ u.H, b))
         )
         assert "logdet_ratio" not in stx.plan(x - y).explain()

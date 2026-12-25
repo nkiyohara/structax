@@ -39,8 +39,8 @@ def test_time_order(dtype, verify):
     with stx.use_backend("numpy"):
         op, rhs = stx.dense(a.astype(dtype)), b.astype(dtype)
         queries = exp_action(op, rhs, times=times, steps=3)
-        queries += stx.linalg.phi_action(
-            op, rhs, 3, times=times, method=stx.methods.ArnoldiFunction(3)
+        queries += stx.linalg.phi_actions(
+            op, rhs, order=3, times=times, method=stx.methods.ArnoldiFunction(num_steps=3)
         )
         results = stx.results(queries, limits=LIMITS, verify_residuals=verify)
     tol = 2e-6 if np.finfo(dtype).eps > 1e-10 else 2e-13
@@ -56,7 +56,9 @@ def test_independent_columns(backend):
     a = stx.dense(backend.array(np.array([[0.0, 1.0], [0.0, 0.0]])))
     b = backend.array(np.eye(2))
     queries = exp_action(a, b, times=(1.0,), steps=1)
-    queries += stx.linalg.phi_action(a, b, 2, times=(0.0, 1.0), steps=1)
+    queries += stx.linalg.phi_actions(
+        a, b, order=2, times=(0.0, 1.0), method=stx.methods.ArnoldiFunction(num_steps=1)
+    )
     exponential, zero, phi = stx.results(queries, limits=LIMITS)
     np.testing.assert_array_equal(to_host_array(zero.unwrap()), np.eye(2) / 2)
     for result, factor in ((exponential, 1.0), (phi, 0.5)):
@@ -76,14 +78,18 @@ def test_priced_sharing():
         b = np.eye(n, dtype=np.float32)[:, 2]
         times = (0.25, -0.5, 1.0)
         queries = exp_action(a, b, times=times, steps=3)
-        queries += stx.linalg.phi_action(a, b, k=2, times=times, steps=3)
+        queries += stx.linalg.phi_actions(
+            a, b, order=2, times=times, method=stx.methods.ArnoldiFunction(num_steps=3)
+        )
         shared = stx.plan(queries, limits=LIMITS)
         assert str(shared.program()).count("arnoldi_projection") == 1
         assert sum(u.operation == "arnoldi_projection" for u in uses(shared._assembled)) == 1
         assert all(out.shape != (n, n) for ins in shared._program.body for out in ins.outputs)
         assert all(r.ok for r in shared.results(queries))
         distinct = tuple(
-            stx.linalg.phi_action(a, b.copy(), k, times=(t,), steps=3)[0]
+            stx.linalg.phi_actions(
+                a, b.copy(), order=k, times=(t,), method=stx.methods.ArnoldiFunction(num_steps=3)
+            )[0]
             for k in (0, 2)
             for t in times
         )
@@ -115,11 +121,15 @@ def test_breakdown_and_local_failures():
                 assert not r.ok
                 assert np.isnan(r.value).all()
         for op, rhs in ((a, np.zeros(2)), (stx.dense(np.zeros((2, 2))), np.ones(2))):
-            q = stx.linalg.phi_action(op, rhs, 2, times=(0.25,), steps=1)
+            q = stx.linalg.phi_actions(
+                op, rhs, order=2, times=(0.25,), method=stx.methods.ArnoldiFunction(num_steps=1)
+            )
             (result,) = stx.results(q, limits=LIMITS)
             assert result.ok
             np.testing.assert_allclose(result.value, rhs / 2)
-        q = stx.linalg.phi_action(a, np.ones(2), 2, times=(0, 1), steps=1)
+        q = stx.linalg.phi_actions(
+            a, np.ones(2), order=2, times=(0, 1), method=stx.methods.ArnoldiFunction(num_steps=1)
+        )
         zero, missed = stx.results(q, limits=LIMITS)
         np.testing.assert_array_equal(zero.unwrap(), np.full(2, 0.5))
         assert missed.status == stx.Status.NOT_CONVERGED
@@ -142,10 +152,12 @@ def test_failed_ad_lanes(compiled, kind):
     def evaluate(x, b):
         a = stx.dense(x)
         if kind == "generic":
-            q = stx.apply(stx.expm(a), b, method=stx.methods.ArnoldiFunction(1))
+            q = stx.apply(stx.expm(a), b, method=stx.methods.ArnoldiFunction(num_steps=1))
         else:
             t = np.inf if kind == "bad_time" else 0.5
-            q = stx.linalg.phi_action(a, b, 1, times=(t,), steps=1)[0]
+            q = stx.linalg.phi_actions(
+                a, b, order=1, times=(t,), method=stx.methods.ArnoldiFunction(num_steps=1)
+            )[0]
         return stx.compute(q, limits=LIMITS)
 
     def derivatives(x, b):
@@ -173,7 +185,13 @@ def test_complex_projected_derivative():
     e, db = a.T / 3, b[::-1] / 4
 
     def action(x, y):
-        queries = stx.linalg.phi_action(stx.dense(x), y, 2, times=(0.7, np.inf), steps=2)
+        queries = stx.linalg.phi_actions(
+            stx.dense(x),
+            y,
+            order=2,
+            times=(0.7, np.inf),
+            method=stx.methods.ArnoldiFunction(num_steps=2),
+        )
         return stx.compute(queries, limits=LIMITS)[0]
 
     _, tangent = jax.jit(lambda x, y: jax.jvp(action, (x, y), (e, db)))(a, b)
@@ -209,9 +227,11 @@ def test_numerical_breakdown(backend, case):
 
     a, rhs = stx.dense(backend.array(matrix)), backend.array(b)
     steps = n if case == "singular" else 4
-    queries = (stx.apply(stx.expm(a), rhs, method=stx.methods.ArnoldiFunction(steps)),)
+    queries = (stx.apply(stx.expm(a), rhs, method=stx.methods.ArnoldiFunction(num_steps=steps)),)
     queries += exp_action(a, rhs, times=(0.75,), steps=steps)
-    queries += stx.linalg.phi_action(a, rhs, 2, times=(-0.5,), steps=steps)
+    queries += stx.linalg.phi_actions(
+        a, rhs, order=2, times=(-0.5,), method=stx.methods.ArnoldiFunction(num_steps=steps)
+    )
     results = stx.results(queries, limits=LIMITS)
     assert all(r.ok for r in results), results
     for r, (k, t) in zip(results, [(0, 1.0), (0, 0.75), (2, -0.5)], strict=True):
@@ -235,7 +255,9 @@ def test_delayed_amplification(backend, n, full):
     steps = n if full else 2
     times = (1.0, 0.5)
     queries = exp_action(a, rhs, times=times, steps=steps)
-    queries += stx.linalg.phi_action(a, rhs, 2, times=times, steps=steps)
+    queries += stx.linalg.phi_actions(
+        a, rhs, order=2, times=times, method=stx.methods.ArnoldiFunction(num_steps=steps)
+    )
     results = stx.results(queries, limits=LIMITS)
     for result, (k, time) in zip(results, [(0, 1.0), (0, 0.5), (2, 1.0), (2, 0.5)], strict=True):
         if full:
@@ -264,7 +286,9 @@ def test_generic_delayed_amplification(function):
         if function not in (stx.linalg.cosm, stx.linalg.sinm):
             matrix += 20 * np.eye(3)
         query = stx.apply(
-            function(stx.dense(matrix)), np.eye(3)[:, 0], method=stx.methods.ArnoldiFunction(2)
+            function(stx.dense(matrix)),
+            np.eye(3)[:, 0],
+            method=stx.methods.ArnoldiFunction(num_steps=2),
         )
         result = stx.results(query, limits=LIMITS)
         assert result.status == stx.Status.NOT_CONVERGED
@@ -279,7 +303,9 @@ def test_bounded_small_link(function):
     with stx.use_backend("numpy"):
         matrix = np.array([[2.0, 0, 0], [1e-18, 1, 0], [0, 1, 3]])
         b = np.eye(3)[:, 0]
-        query = stx.apply(function(stx.dense(matrix)), b, method=stx.methods.ArnoldiFunction(2))
+        query = stx.apply(
+            function(stx.dense(matrix)), b, method=stx.methods.ArnoldiFunction(num_steps=2)
+        )
         result = stx.results(query, limits=LIMITS)
         expected = getattr(la, function.name)(matrix) @ b
         np.testing.assert_allclose(result.unwrap(), expected, atol=1e-14, rtol=1e-13)
@@ -305,7 +331,9 @@ def test_normal_projection(backend, case, scale):
     b = rng.normal(size=n).astype(dtype)
     a, rhs = stx.dense(backend.array(matrix)), backend.array(b)
     queries = exp_action(a, rhs, times=(1.0,), steps=n)
-    queries += stx.linalg.phi_action(a, rhs, 1, times=(1.0,), steps=n)
+    queries += stx.linalg.phi_actions(
+        a, rhs, order=1, times=(1.0,), method=stx.methods.ArnoldiFunction(num_steps=n)
+    )
     results = stx.results(queries, limits=LIMITS)
     assert all(result.ok for result in results), results
     # The extra column gives φ₁(A)b without inverting the singular Laplacian.
@@ -347,9 +375,11 @@ def test_stiff_breakdown(backend, dtype, scale):
     diagonal = np.repeat([-scale, -1.0, 0.0], 10).astype(dtype)
     b = np.random.default_rng(42).normal(size=30).astype(dtype)
     a, rhs = stx.dense(backend.array(np.diag(diagonal))), backend.array(b)
-    queries = (stx.apply(stx.expm(a), rhs, method=stx.methods.ArnoldiFunction(10)),)
+    queries = (stx.apply(stx.expm(a), rhs, method=stx.methods.ArnoldiFunction(num_steps=10)),)
     queries += exp_action(a, rhs, times=(1.0,), steps=10)
-    queries += stx.linalg.phi_action(a, rhs, 1, times=(1.0,), steps=10)
+    queries += stx.linalg.phi_actions(
+        a, rhs, order=1, times=(1.0,), method=stx.methods.ArnoldiFunction(num_steps=10)
+    )
     results = stx.results(queries, limits=LIMITS)
     assert all(result.ok for result in results), results
     x = diagonal.astype(np.float64)
@@ -365,7 +395,13 @@ def _ill_conditioned(r):
 
 def _timed_query(a, b, order, times):
     if order:
-        return stx.linalg.phi_action(stx.dense(a), b, order, times=times, steps=3)
+        return stx.linalg.phi_actions(
+            stx.dense(a),
+            b,
+            order=order,
+            times=times,
+            method=stx.methods.ArnoldiFunction(num_steps=3),
+        )
     return exp_action(stx.dense(a), b, times=times, steps=3)
 
 
@@ -436,7 +472,7 @@ def test_spectral_cutoff_remains_padded():
         matrix = np.array([[1.0, 0, 1e19], [1e-18, 0, 0], [0, 1.0, 0]])
         b = np.eye(3)[:, 0]
         query = stx.linalg.krylov_projection(
-            stx.dense(matrix), b, method=stx.methods.Arnoldi(), steps=3
+            stx.dense(matrix), b, method=stx.methods.Arnoldi(num_steps=3)
         )
         q, h, residual, active = stx.compute(query, limits=LIMITS, errors="raise")
         np.testing.assert_array_equal(active, [True, False, False])
@@ -463,7 +499,9 @@ def test_scaled_cutoff_amplification(scale):
         b = np.eye(3)[:, 0]
         times = (1 / scale, 1e-6 / scale)
         queries = exp_action(a, b, times=times, steps=2)
-        queries += stx.linalg.phi_action(a, b, 2, times=times, steps=2)
+        queries += stx.linalg.phi_actions(
+            a, b, order=2, times=times, method=stx.methods.ArnoldiFunction(num_steps=2)
+        )
         long_exp, short_exp, long_phi, short_phi = stx.results(queries, limits=LIMITS)
         for r in (long_exp, long_phi):
             assert r.status == stx.Status.NOT_CONVERGED
@@ -472,11 +510,8 @@ def test_scaled_cutoff_amplification(scale):
 
 
 def test_restart_boundary():
-    with stx.use_backend("numpy"):
-        method = stx.methods.ArnoldiFunction(2, num_restarts=2)
-        q = exp_action(stx.dense(np.eye(3)), np.ones(3), times=(1.0,), method=method)
-        with pytest.raises(stx.PlanningError, match="unrestarted"):
-            stx.plan(q, limits=LIMITS)
+    with pytest.raises(TypeError):
+        stx.methods.ArnoldiFunction(num_steps=2, num_cycles=2)
 
 
 def test_successive_projection_is_time_local():
@@ -487,7 +522,10 @@ def test_successive_projection_is_time_local():
 
     def run(x):
         queries = exp_action(
-            stx.dense(x), b, times=(1e-6, 1.0), method=stx.methods.ArnoldiFunction(2, rtol=1e-5)
+            stx.dense(x),
+            b,
+            times=(1e-6, 1.0),
+            method=stx.methods.ArnoldiFunction(num_steps=2, rtol=1e-5),
         )
         short, long = stx.results(queries, limits=LIMITS)
         return short.value, short.status, long.value, long.status
@@ -502,7 +540,15 @@ def test_successive_projection_is_time_local():
 
 def test_zero_time_derivative_off_subspace():
     def run(a, b):
-        return stx.compute(stx.linalg.phi_action(stx.dense(a), b, 2, times=(0,), steps=1)[0])
+        return stx.compute(
+            stx.linalg.phi_actions(
+                stx.dense(a),
+                b,
+                order=2,
+                times=(0,),
+                method=stx.methods.ArnoldiFunction(num_steps=1),
+            )[0]
+        )
 
     a = jnp.eye(2)
     b = jnp.zeros(2)

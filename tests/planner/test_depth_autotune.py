@@ -294,7 +294,8 @@ def test_calibrated_cost_rank_correlation(record_property):
 
 
 def test_cyclic_reduction_depth_grows_logarithmically_and_prices_below_sweep():
-    from structax.structures import CyclicReduction, block_tridiagonal
+    from structax.methods import CyclicReduction
+    from structax.structures import block_tridiagonal
 
     target = stx.api.HardwareProfile(
         "parallel steps", flops_per_second=1e30, bytes_per_second=1e30, depth_seconds=1

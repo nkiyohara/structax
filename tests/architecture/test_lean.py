@@ -268,23 +268,23 @@ def woodbury_plan(rules=default_rules):
 
 
 def test_the_library_declares_core_algebra_theorems():
-    assert FIRST <= lean().theorems(LEAN)
+    assert FIRST <= lean().theorems(lean_root=LEAN)
 
 
 def test_the_library_declares_spectral_and_factorization_theorems():
-    assert TIER_ONE | TIER_ONE_SLICE_TWO <= lean().theorems(LEAN)
+    assert TIER_ONE | TIER_ONE_SLICE_TWO <= lean().theorems(lean_root=LEAN)
 
 
 def test_the_library_declares_structured_operator_theorems():
-    assert TIER_TWO_SLICE_ONE | TIER_TWO_SLICE_TWO <= lean().theorems(LEAN)
+    assert TIER_TWO_SLICE_ONE | TIER_TWO_SLICE_TWO <= lean().theorems(lean_root=LEAN)
 
 
 def test_the_library_declares_structured_calculus_theorems():
-    assert TIER_TWO_AND_THREE <= lean().theorems(LEAN)
+    assert TIER_TWO_AND_THREE <= lean().theorems(lean_root=LEAN)
 
 
 def test_the_library_declares_extended_structured_theorems():
-    assert WAVES_TWO_TO_FOUR <= lean().theorems(LEAN)
+    assert WAVES_TWO_TO_FOUR <= lean().theorems(lean_root=LEAN)
 
 
 KRON_BLOCK = {
@@ -356,13 +356,15 @@ SPECTRAL_EXTRA = {
 
 
 def test_the_library_declares_krylov_and_separable_theorems():
-    assert WAVE_FIVE | KRON_BLOCK | SSM_WAVE | WAVE_SIX | SPECTRAL_EXTRA <= lean().theorems(LEAN)
+    assert WAVE_FIVE | KRON_BLOCK | SSM_WAVE | WAVE_SIX | SPECTRAL_EXTRA <= lean().theorems(
+        lean_root=LEAN
+    )
     assert {
         "Structax.Krylov.minres_rotation",
         "Structax.Estimators.control_variate",
         "Structax.Separable.separate_repeated",
         "Structax.Separable.root_congruence",
-    } <= lean().theorems(LEAN)
+    } <= lean().theorems(lean_root=LEAN)
 
 
 def test_default_rule_theorem_references_resolve():
@@ -371,7 +373,7 @@ def test_default_rule_theorem_references_resolve():
     assert set(tensor_network_rewrites.rules) <= set(rules)
     placeholders = {"Matrix.ext_iff", "Matrix.ext", "Eq.refl", "rfl", "True.intro"}
     assert not [(r.name, r.proof) for r in rules if r.proof in placeholders]
-    declared = lean().theorems(LEAN) | lean()._MATHLIB_THEOREMS
+    declared = lean().theorems(lean_root=LEAN) | lean()._MATHLIB_THEOREMS
     assert not [
         (rule.name, rule.proof)
         for rule in rules
@@ -440,7 +442,7 @@ run_cmd do
 def test_every_lean_lemma_is_referenced(lean_library, tmp_path):
     lemmas, dependencies = _lean_lemma_references()
     _add_lean_proof_dependencies(dependencies, tmp_path / "LemmaReferences.lean")
-    pending = list(lean().theorems(LEAN))
+    pending = list(lean().theorems(lean_root=LEAN))
     reachable = set(pending)
     while pending:
         references = dependencies.get(pending.pop(), set()) - reachable
@@ -482,7 +484,7 @@ def _source_theorem_citations(root, declared):
 
 def test_the_library_has_no_orphaned_documentation_links():
     """A discoverability check only. Source notes do not contribute to rule coverage."""
-    declared = lean().theorems(LEAN)
+    declared = lean().theorems(lean_root=LEAN)
     assert len(declared) >= 500
     rules = {rule.proof for rule in default_rules if rule.proof}
     rules.update(
@@ -519,9 +521,9 @@ def test_a_plan_lists_each_rule_it_uses_once():
 
 def test_the_proof_of_a_plan_names_its_theorems_and_what_is_missing():
     plan = woodbury_plan()
-    proof = lean().prove(plan, LEAN)
+    proof = lean().prove(plan, lean_root=LEAN)
     assert "Structax.Updates.woodbury" in proof.theorems
-    assert set(proof.theorems) <= lean().theorems(LEAN)
+    assert set(proof.theorems) <= lean().theorems(lean_root=LEAN)
     used = {rule.name for rule in plan.rules_used}
     proved = {rule.name for rule in plan.rules_used if rule.proof in proof.theorems}
     assert set(proof.missing) == used - proved
@@ -621,7 +623,7 @@ def rewrite_plan(case, rules=default_rules):
 def test_the_proof_records_the_selected_algebraic_rewrite(case, rule):
     plan = rewrite_plan(case)
     (step,) = plan.rewrite_steps
-    generated = lean().prove(plan, LEAN)
+    generated = lean().prove(plan, lean_root=LEAN)
     (validation,) = generated.validations
     assert validation.step is step
     assert step.rule is rule
@@ -647,7 +649,7 @@ def test_factoring_past_an_unrelated_summand(lean_library, tmp_path, product):
             a = matrix(4, 4)
             op = stx.kron(a, matrix(3, 3)) + matrix(12, 12) + stx.kron(a, matrix(3, 3))
             expected = factor_out_kronecker
-        proof = lean().prove(stx.plan(stx.apply(op, np.ones(op.shape[1]))), LEAN)
+        proof = lean().prove(stx.plan(stx.apply(op, np.ones(op.shape[1]))), lean_root=LEAN)
     (validation,) = proof.validations
     assert validation.step.rule is expected
     checked = check_lean(proof, tmp_path / "NonAdjacent.lean")
@@ -661,7 +663,7 @@ def test_a_rewrite_with_an_unsupported_operator_stays_unvalidated():
     operator = stx.kron(a, b) + stx.kron(a, c)
     plan = stx.plan(stx.apply(operator, np.ones(12, dtype=np.float32)))
     (step,) = plan.rewrite_steps
-    generated = lean().prove(plan, LEAN)
+    generated = lean().prove(plan, lean_root=LEAN)
     assert step.rule is factor_out_kronecker
     assert step.rule.proof in generated.theorems
     assert generated.validations == ()
@@ -698,7 +700,7 @@ def block_query(case):
 def test_the_proof_records_block_elimination(case, pivot):
     plan = stx.plan(block_query(case), limits=stx.Limits(max_dense_entries=4))
     (step,) = plan.rewrite_steps
-    generated = lean().prove(plan, LEAN)
+    generated = lean().prove(plan, lean_root=LEAN)
     (validation,) = generated.validations
     assert step.rule is eliminate_block
     assert validation.step is step
@@ -718,7 +720,7 @@ def test_the_proof_records_block_elimination(case, pivot):
 @pytest.mark.parametrize(("case", "pivot"), BLOCK_CASES)
 def test_lean_checks_block_elimination(case, pivot, lean_library, tmp_path):
     plan = stx.plan(block_query(case), limits=stx.Limits(max_dense_entries=4))
-    generated = lean().prove(plan, LEAN)
+    generated = lean().prove(plan, lean_root=LEAN)
     (validation,) = generated.validations
     assert [p.name for p in validation.premises] == ([] if pivot is None else [pivot])
     result = check_lean(generated, tmp_path / f"{case}.lean")
@@ -738,7 +740,7 @@ def test_lean_checks_rectangular_woodbury_with_smaller_left_inner_dim(lean_libra
         query = stx.solve(stx.diag(d) + weight * (stx.dense(u) @ stx.dense(c) @ stx.dense(v).H), b)
         plan = stx.plan(query, limits=stx.Limits(max_dense_entries=4))
         actual = plan.results(query)
-    generated = lean().prove(plan, LEAN)
+    generated = lean().prove(plan, lean_root=LEAN)
     (validation,) = generated.validations
     assert validation.step.rule is woodbury
     result = check_lean(generated, tmp_path / "RectWoodbury.lean")
@@ -770,7 +772,7 @@ def test_lean_rejects_block_elimination_with_the_wrong_schur_sign(lean_library, 
     plan = stx.plan(block_query("UpperLeft"), rules=rules, limits=stx.Limits(max_dense_entries=4))
     assert calls
     count = len(calls)
-    generated = lean().prove(plan, LEAN)
+    generated = lean().prove(plan, lean_root=LEAN)
     assert len(calls) == count
     (validation,) = generated.validations
     assert validation.step.rule.proof == eliminate_block.proof
@@ -793,7 +795,7 @@ def chain_query():
 
 def test_the_proof_records_a_composed_rewrite_chain():
     plan = stx.plan(chain_query())
-    generated = lean().prove(plan, LEAN)
+    generated = lean().prove(plan, lean_root=LEAN)
     first, second = plan.rewrite_steps
     assert first.result is second.source
     assert [step.rule for step in (first, second)] == [factor_out_kronecker] * 2
@@ -806,7 +808,7 @@ def test_the_proof_records_a_composed_rewrite_chain():
 
 def test_composition_stays_within_a_single_goal():
     plan = stx.plan((chain_query(), chain_query()))
-    generated = lean().prove(plan, LEAN)
+    generated = lean().prove(plan, lean_root=LEAN)
     first, second = generated.compositions
     assert first.validations == generated.validations[:2]
     assert second.validations == generated.validations[2:]
@@ -814,7 +816,7 @@ def test_composition_stays_within_a_single_goal():
 
 @pytest.mark.slow
 def test_lean_checks_a_composed_rewrite_chain(lean_library, tmp_path):
-    generated = lean().prove(stx.plan(chain_query()), LEAN)
+    generated = lean().prove(stx.plan(chain_query()), lean_root=LEAN)
     (composition,) = generated.compositions
     source = generated.source + f"\n#check @{composition.declaration}\n"
     result = check_lean(replace(generated, source=source), tmp_path / "Chain.lean")
@@ -834,7 +836,7 @@ def inverse_chain_plan(rules=default_rules):
 
 def test_the_proof_records_rewrites_under_an_inverse():
     plan = inverse_chain_plan()
-    generated = lean().prove(plan, LEAN)
+    generated = lean().prove(plan, lean_root=LEAN)
     first, second = plan.rewrite_steps
     assert first.result is second.source
     assert [step.rule for step in (first, second)] == [factor_out_kronecker] * 2
@@ -849,7 +851,7 @@ def test_the_proof_records_rewrites_under_an_inverse():
 
 @pytest.mark.slow
 def test_lean_checks_a_rewrite_chain_under_an_inverse(lean_library, tmp_path):
-    generated = lean().prove(inverse_chain_plan(), LEAN)
+    generated = lean().prove(inverse_chain_plan(), lean_root=LEAN)
     (composition,) = generated.compositions
     source = generated.source + f"\n#check @{composition.declaration}\n"
     result = check_lean(replace(generated, source=source), tmp_path / "InverseChain.lean")
@@ -868,7 +870,7 @@ def woodbury_chain_plan():
 
 
 def test_the_proof_composes_inverse_context_and_outer_woodbury_rewrites():
-    generated = lean().prove(woodbury_chain_plan(), LEAN)
+    generated = lean().prove(woodbury_chain_plan(), lean_root=LEAN)
     (composition,) = generated.compositions
     assert composition.validations == generated.validations
     assert tuple(validation.step.rule for validation in composition.validations) == (
@@ -883,7 +885,7 @@ def test_the_proof_composes_inverse_context_and_outer_woodbury_rewrites():
 
 @pytest.mark.slow
 def test_lean_checks_inverse_context_and_outer_woodbury_rewrites(lean_library, tmp_path):
-    generated = lean().prove(woodbury_chain_plan(), LEAN)
+    generated = lean().prove(woodbury_chain_plan(), lean_root=LEAN)
     result = check_lean(generated, tmp_path / "WoodburyChain.lean")
     assert result.returncode == 0, result.stdout + result.stderr
 
@@ -894,7 +896,7 @@ def test_lean_checks_inverse_normalization_after_kronecker_factoring(lean_librar
     b, c = (stx.diag(np.arange(i, i + 3, dtype=np.float32)) for i in (1, 3))
     combined = stx.kron(a, b) + stx.kron(a, c)
     plan = stx.plan(stx.diagonal(stx.inv(combined)), limits=stx.Limits(max_dense_entries=4))
-    generated = lean().prove(plan, LEAN)
+    generated = lean().prove(plan, lean_root=LEAN)
     (composition,) = generated.compositions
     (validation,) = composition.inverse_steps
     assert validation.step.rule is factor_out_kronecker
@@ -909,7 +911,7 @@ def test_lean_checks_inverse_normalization_after_block_elimination(lean_library,
     plan = stx.plan(
         stx.solve(operator, np.ones(operator.shape[0])), limits=stx.Limits(max_dense_entries=4)
     )
-    generated = lean().prove(plan, LEAN)
+    generated = lean().prove(plan, lean_root=LEAN)
     (composition,) = generated.compositions
     (block,) = composition.validations
     assert block.step.rule is eliminate_block
@@ -932,7 +934,7 @@ def test_lean_rejects_an_incorrect_rewrite_under_an_inverse(lean_library, tmp_pa
 
     mutated = replace(factor_out_kronecker, body=change_last_weight)
     rules = default_rules.without(mutated.name).extend(mutated)
-    generated = lean().prove(inverse_chain_plan(rules), LEAN)
+    generated = lean().prove(inverse_chain_plan(rules), lean_root=LEAN)
     (composition,) = generated.compositions
     first, second = composition.inverse_steps
     assert first.step.result is second.step.source
@@ -951,7 +953,7 @@ def test_lean_rejects_an_incorrect_rewrite_under_an_inverse(lean_library, tmp_pa
 @pytest.mark.slow
 @pytest.mark.parametrize(("case", "rule"), REWRITE_CASES)
 def test_lean_checks_algebraic_rewrites(case, rule, lean_library, tmp_path):
-    generated = lean().prove(rewrite_plan(case), LEAN)
+    generated = lean().prove(rewrite_plan(case), lean_root=LEAN)
     (validation,) = generated.validations
     assert validation.step.rule is rule
     result = check_lean(generated, tmp_path / f"{case}.lean")
@@ -972,7 +974,7 @@ def test_lean_rejects_an_incorrect_factored_product(lean_library, tmp_path):
     plan = rewrite_plan("ProductLeft", default_rules.without(mutated.name).extend(mutated))
     assert calls
     count = len(calls)
-    generated = lean().prove(plan, LEAN)
+    generated = lean().prove(plan, lean_root=LEAN)
     assert len(calls) == count
     (validation,) = generated.validations
     assert validation.step.rule.proof == factor_out_product.proof
@@ -988,7 +990,7 @@ def test_lean_rejects_an_incorrect_factored_product(lean_library, tmp_path):
 
 def test_library_and_rule_theorems_have_only_standard_axioms(lean_library, tmp_path):
     proofs = (
-        lean().theorems(LEAN)
+        lean().theorems(lean_root=LEAN)
         | lean()._MATHLIB_THEOREMS
         | {r.proof for r in default_rules if r.proof is not None}
     )
@@ -1082,7 +1084,7 @@ def test_lean_checks_the_proof_of_a_plan(lean_library, tmp_path):
         ),
     )
     for filename, plan, expected in cases:
-        proof = lean().prove(plan, LEAN)
+        proof = lean().prove(plan, lean_root=LEAN)
         assert proof.missing == (), filename
         assert expected <= set(proof.theorems), filename
         result = check_lean(proof, tmp_path / filename)
@@ -1104,10 +1106,10 @@ def test_lean_rejects_a_woodbury_rewrite_with_the_wrong_sign(lean_library, tmp_p
     plan = woodbury_plan(default_rules.without(woodbury.name).extend(mutated))
     assert len(calls) > 0
     calls_after_planning = calls.copy()
-    proof = lean().prove(plan, LEAN)
+    proof = lean().prove(plan, lean_root=LEAN)
     assert calls == calls_after_planning
     (validation,) = proof.validations
-    (correct,) = lean().prove(woodbury_plan(), LEAN).validations
+    (correct,) = lean().prove(woodbury_plan(), lean_root=LEAN).validations
     assert validation.premises == correct.premises
     assert validation.step.rule.proof == correct.step.rule.proof
     assert validation.step.result.weights == (1, 1)
@@ -1142,7 +1144,7 @@ def test_lean_checks_woodbury_with_a_singular_complex_middle(lean_library, tmp_p
         query = stx.solve(weight * update + stx.diag(d), b)
         plan = stx.plan(query, limits=stx.Limits(max_dense_entries=4))
         actual = plan.results(query)
-    proof = lean().prove(plan, LEAN)
+    proof = lean().prove(plan, lean_root=LEAN)
     (validation,) = proof.validations
     assert validation.step.rule is woodbury
     assert validation.step.choice == 0
@@ -1189,7 +1191,7 @@ def test_the_proof_includes_the_entire_relied_on_derivation(reverse_facts, monke
         pytest.fail("Lean export repeated fact inference")
 
     monkeypatch.setattr("structax.planner.report.infer", reject_inference)
-    generated = lean().prove(plan, LEAN)
+    generated = lean().prove(plan, lean_root=LEAN)
     (cg,) = generated.numerical_specs
     assert cg.methods == (stx.methods.CG,)
     assert cg.rule.name == "conjugate_gradients"
@@ -1213,7 +1215,7 @@ def test_a_fused_estimator_retains_its_method_and_exact_dependencies():
     a = stx.dense(jnp.eye(5))
     options = dict(method=stx.methods.Hutchinson(4), key=jax.random.key(7))
     plan = stx.plan((stx.trace(a, **options), stx.diagonal(a, **options)))
-    proof = lean().prove(plan, LEAN)
+    proof = lean().prove(plan, lean_root=LEAN)
     (spec,) = proof.numerical_specs
     assert spec.rule.name == "shared_probes"
     assert spec.methods == (stx.methods.Hutchinson,)
@@ -1230,7 +1232,7 @@ def test_estimator_without_a_supporting_identity_exports_its_numerical_specifica
     query = stx.trace(
         stx.dense(jnp.eye(3)), method=stx.methods.Hutchinson(2), key=jax.random.key(0)
     )
-    proof = lean().prove(stx.plan(query, rules=rules), LEAN)
+    proof = lean().prove(stx.plan(query, rules=rules), lean_root=LEAN)
     (spec,) = proof.numerical_specs
     assert spec.rule is estimator
     assert spec.methods == (stx.methods.Hutchinson,)
@@ -1245,7 +1247,7 @@ def test_mixed_plan_exports_the_selected_structured_rewrite():
     product_sum = 0.5 * (left @ stx.dense(b)) - 2 * (left @ stx.dense(b + 2))
     query = stx.einsum("ij,j->i", a, np.ones(2)), stx.apply(product_sum, np.ones(7))
     plan = stx.plan(query, limits=stx.Limits(max_dense_entries=30))
-    proof = lean().prove(plan, LEAN)
+    proof = lean().prove(plan, lean_root=LEAN)
     (validation,) = proof.validations
     assert validation.step.rule is factor_out_product
     assert {item.rule for item in proof.obligations} == set(plan.rules_used)
@@ -1257,7 +1259,7 @@ def test_network_solve_records_the_numerical_rule_selected_in_the_unified_plan()
     operator = stx.assume(stx.einsum("ij->ij", np.eye(7)), stx.positive_definite)
     query = stx.solve(operator, np.ones(7), method=stx.methods.CG(preconditioner=None))
     plan = stx.plan(query, limits=stx.Limits(max_dense_entries=0))
-    proof = lean().prove(plan, LEAN)
+    proof = lean().prove(plan, lean_root=LEAN)
     (spec,) = proof.numerical_specs
     assert spec.rule.name == "conjugate_gradients"
     assert spec.methods == (stx.methods.CG,)
@@ -1269,11 +1271,11 @@ def test_network_solve_records_the_numerical_rule_selected_in_the_unified_plan()
 
 def test_coloring_distinguishes_exact_entry_recovery_and_inverse_probing():
     a = stx.dense(np.eye(5), stx.positive_definite)
-    coloring = stx.sparsity.GraphProbing(tuple(range(5)), tuple(range(5)))
-    direct = lean().prove(stx.plan(stx.diagonal(a, method=coloring)), LEAN)
+    coloring = stx.methods.GraphProbing(tuple(range(5)), tuple(range(5)))
+    direct = lean().prove(stx.plan(stx.diagonal(a, method=coloring)), lean_root=LEAN)
     assert direct.numerical_specs == ()
     assert "Structax.Preconditioning.probe_sparse" in direct.theorems
-    inverse = lean().prove(stx.plan(stx.diagonal(stx.inv(a), method=coloring)), LEAN)
+    inverse = lean().prove(stx.plan(stx.diagonal(stx.inv(a), method=coloring)), lean_root=LEAN)
     (spec,) = inverse.numerical_specs
     assert spec.rule.name == "diagonal_inverse_graph"
     assert spec.methods == (type(coloring),)
@@ -1288,7 +1290,7 @@ def test_only_specific_known_references_resolve_for_custom_rules(name):
         return kernels.diagonal(a.matrix)
 
     plan = stx.plan(stx.diagonal(stx.dense(np.eye(2))), rules=Rules((read_diagonal,)))
-    generated = lean().prove(plan, LEAN)
+    generated = lean().prove(plan, lean_root=LEAN)
     (obligation,) = generated.obligations
     assert obligation.rule is read_diagonal
     assert generated.numerical_specs == ()
@@ -1335,9 +1337,9 @@ def test_only_library_declarations_count_and_shared_proof_names_appear_once(tmp_
     (outside / "Dependency.lean").write_text(
         "theorem Structax.Other.unrelated : True := trivial\n", encoding="utf-8"
     )
-    assert lean().theorems(tmp_path) == ({name} if keyword == "theorem" else set())
+    assert lean().theorems(lean_root=tmp_path) == ({name} if keyword == "theorem" else set())
     plan = stx.plan(stx.trace(stx.diag(np.ones(2))), rules=Rules((sum_diagonal, read_diagonal)))
-    generated = lean().prove(plan, tmp_path)
+    generated = lean().prove(plan, lean_root=tmp_path)
     assert plan.rules_used == (sum_diagonal, read_diagonal)
     if keyword == "lemma":
         assert generated.theorems == ()
@@ -1363,7 +1365,7 @@ def test_erased_generators_leave_conditional_certificates_and_gaps(lean_library,
     theorems = ("Structax.Hypergraph.isometry_cancel", "Structax.Hypergraph.unitary_cancel")
     for plan, theorem in zip(_hypergraph_cancellation_plans(), theorems, strict=True):
         ((path, prop),) = plan.relied_on
-        proof = lean().prove(plan, LEAN)
+        proof = lean().prove(plan, lean_root=LEAN)
         assert proof.missing == ()
         assert theorem in proof.referenced_theorems
         (certificate,) = proof.certificates
@@ -1390,7 +1392,7 @@ def test_retained_rule_premise_binds_the_actual_matrix(lean_library, tmp_path):
     with stx.use_backend("numpy"):
         query = stx.trace(stx.dense(np.eye(2), stx.properties.unitary))
         plan = stx.plan(query, rules=Rules((promised_trace,)))
-        proof = lean().prove(plan, LEAN)
+        proof = lean().prove(plan, lean_root=LEAN)
     assert plan.relied_on == (("K", stx.properties.unitary),)
     (certificate,) = proof.coverage.end_to_end
     (premise,) = certificate.premises
@@ -1431,7 +1433,7 @@ def test_lean_interprets_elementary_symbolic_ssa(lean_library, tmp_path):
 
     with stx.use_backend("numpy"):
         query = stx.trace(stx.dense(np.eye(256, dtype=complex)))
-        proof = lean().prove(stx.plan(query, rules=Rules((trace_ssa,))), LEAN)
+        proof = lean().prove(stx.plan(query, rules=Rules((trace_ssa,))), lean_root=LEAN)
     (gap,) = proof.gaps
     assert gap.declaration
     witness = f"""
@@ -1458,10 +1460,10 @@ def test_unified_exact_certificates_follow_each_root_and_its_rewrites(mode, lean
         pure = [stx.plan(queries["apply"]), stx.plan(queries["network"])]
         mixed = stx.plan(queries)
         for i, plan in enumerate((*pure, mixed)):
-            proof = lean().prove(plan, LEAN, derivative=mode)
+            proof = lean().prove(plan, lean_root=LEAN, derivative=mode)
             assert proof.full_plan, proof.gaps
             assert all(
-                step.rule.proof in lean().theorems(LEAN) | lean()._MATHLIB_THEOREMS
+                step.rule.proof in lean().theorems(lean_root=LEAN) | lean()._MATHLIB_THEOREMS
                 for certificate in proof.certificates
                 for step in certificate.steps
             )
@@ -1495,7 +1497,7 @@ def test_a_wrong_network_body_fails_the_exact_root_equality(lean_library, tmp_pa
     rules = default_rules.without(contract_network.name).extend(changed)
     a, b = np.arange(6.0).reshape(2, 3), np.arange(3.0)
     query = stx.einsum("ij,j->i", a, b)
-    generated = lean().prove(stx.plan(query, rules=rules), LEAN)
+    generated = lean().prove(stx.plan(query, rules=rules), lean_root=LEAN)
     assert generated.full_plan, generated.gaps
     result = check_lean(generated, tmp_path / "WrongContraction.lean")
     assert result.returncode != 0
@@ -1513,7 +1515,7 @@ def test_lean_rejects_an_incorrect_exact_network_tangent(lean_library, tmp_path)
     rules = default_rules.without(changed.name).extend(changed)
     a, b = np.arange(6.0).reshape(2, 3), np.arange(3.0)
     query = stx.einsum("ij,j->i", a, b)
-    generated = lean().prove(stx.plan(query, rules=rules), LEAN, derivative="forward")
+    generated = lean().prove(stx.plan(query, rules=rules), lean_root=LEAN, derivative="forward")
     assert generated.full_plan, generated.gaps
     (certificate,) = generated.certificates
     assert any(step.rule is changed for step in certificate.steps)
@@ -1529,7 +1531,7 @@ def test_open_equalities_require_symbolic_semantics_for_both_sides(lean_library,
     positive = stx.dense(np.array([[4.0, 1.0], [1.0, 3.0]]), stx.positive_definite)
     queries = {"action": stx.apply(a, np.ones(20)), "logdet": stx.logdet(positive)}
     with stx.use_backend("numpy"):
-        generated = lean().prove(stx.plan(queries), LEAN, derivative="forward")
+        generated = lean().prove(stx.plan(queries), lean_root=LEAN, derivative="forward")
     assert not generated.full_plan
     assert {(gap.path, gap.derivative) for gap in generated.gaps} == {
         ("action", None),
@@ -1568,7 +1570,7 @@ def test_lean_rejects_a_wrong_conjugated_constant_in_a_contraction(lean_library,
     b = np.array([2 - 1j, 3 + 2j])
     with stx.use_backend("numpy"):
         query = stx.einsum("i,i->", a, b)
-        proof = lean().prove(stx.plan(query, rules=rules), LEAN)
+        proof = lean().prove(stx.plan(query, rules=rules), lean_root=LEAN)
     assert proof.full_plan, proof.gaps
     (certificate,) = proof.certificates
     assert any(step.rule is changed for step in certificate.steps)
@@ -1589,7 +1591,7 @@ def test_lean_checks_the_reverse_certificate_for_a_real_scalar(kind, lean_librar
         else:
             matrix = stx.kron(a, b) if kind == "kronecker" else a @ b
         query = stx.trace(matrix)
-        proof = lean().prove(stx.plan(query), LEAN, derivative="reverse")
+        proof = lean().prove(stx.plan(query), lean_root=LEAN, derivative="reverse")
     assert proof.full_plan, proof.gaps
     (certificate,) = proof.certificates
     assert certificate.derivative_declaration == "plan_certificate_0_reverse"
@@ -1604,7 +1606,7 @@ def test_lean_checks_the_reverse_certificate_for_a_complex_scalar(lean_library, 
     with stx.use_backend("numpy"):
         left = stx.tensor_ops.TensorNetwork.from_array(a).conj()
         query = (0.25 + 0.5j) * stx.einsum("i,i->", left, b)
-        proof = lean().prove(stx.plan(query), LEAN, derivative="reverse")
+        proof = lean().prove(stx.plan(query), lean_root=LEAN, derivative="reverse")
     assert proof.full_plan, proof.gaps
     (certificate,) = proof.certificates
     assert certificate.derivative_declaration == "plan_certificate_0_reverse"
@@ -1639,7 +1641,7 @@ def test_lean_checks_guarded_diagonal_solve(lean_library, tmp_path, mode, dtype,
     with stx.use_backend("numpy"):
         matrix = stx.diag(np.array([2, 4], dtype=dtype), *properties)
         plan = stx.plan(stx.solve(matrix, np.ones(2, dtype=dtype)))
-        proof = lean().prove(plan, LEAN, derivative=mode)
+        proof = lean().prove(plan, lean_root=LEAN, derivative=mode)
     assert proof.full_plan, proof.gaps
     assert "if " in proof.source and "ite_eq_left" in proof.source
     assert ("real_diag_" in proof.source) == positive
@@ -1652,7 +1654,7 @@ def test_lean_checks_guarded_diagonal_solve(lean_library, tmp_path, mode, dtype,
 def test_caller_supplies_the_singleton_solve_condition(lean_library, tmp_path):
     with stx.use_backend("numpy"):
         query = stx.solve(stx.diag(np.array([3.0])), np.ones(1))
-        proof = lean().prove(stx.plan(query), LEAN, derivative="forward")
+        proof = lean().prove(stx.plan(query), lean_root=LEAN, derivative="forward")
     (certificate,) = proof.coverage.end_to_end
     assert certificate.derivative_declaration == "plan_certificate_0_forward"
     assert "ite_eq_left conditions.nonzero_0" in proof.source

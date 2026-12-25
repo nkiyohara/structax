@@ -433,7 +433,7 @@ def test_tiled_cg_nystrom_and_randomized_svd():
         a = stx.assume(kernel + 0.75 * stx.identity(11), stx.positive_definite)
         rhs = jnp.linspace(-1.0, 1.0, 11)
         expected = np.linalg.solve(points @ points.T + 0.75 * np.eye(11), rhs)
-        for preconditioner in (None, stx.preconditioning.Nystrom(4, key=jax.random.key(2))):
+        for preconditioner in (None, stx.methods.Nystrom(4, key=jax.random.key(2))):
             method = stx.methods.CG(rtol=1e-10, max_iterations=40, preconditioner=preconditioner)
             query = stx.solve(a, rhs, method=method)
             p = plan(query)
@@ -687,9 +687,7 @@ def test_cross_lane_default_rules_and_scipy_static_pattern():
         stx.solve(
             k_tiled,
             b,
-            method=stx.methods.CG(
-                rtol=1e-10, preconditioner=stx.preconditioning.PivotedCholesky(rank=5)
-            ),
+            method=stx.methods.CG(rtol=1e-10, preconditioner=stx.methods.PivotedCholesky(rank=5)),
         ),
         limits=NO_FORM,
     )
@@ -701,7 +699,7 @@ def test_cross_lane_default_rules_and_scipy_static_pattern():
     d_blocks = jnp.broadcast_to(4.0 * jnp.eye(2, dtype=jnp.float64), (4, 2, 2))
     l_blocks = jnp.broadcast_to(-0.4 * jnp.eye(2, dtype=jnp.float64), (3, 2, 2))
     bt = stx.structures.block_tridiagonal(d_blocks, l_blocks, stx.positive_definite, upper=None)
-    ss = stx.state_space.semiseparable(
+    ss = stx.structures.semiseparable(
         jnp.full((8,), 3.0, dtype=jnp.float64),
         jnp.full((8, 1), 0.2, dtype=jnp.float64),
         jnp.full((8, 1), 0.2, dtype=jnp.float64),

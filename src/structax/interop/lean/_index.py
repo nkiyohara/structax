@@ -86,13 +86,14 @@ def _installed() -> frozenset[str]:
     return _read_index(files(__package__).joinpath("theorem_index.json").read_bytes())
 
 
-def theorems(root: Path | None = None) -> frozenset[str]:
+def theorems(*, lean_root: str | Path | None = None) -> frozenset[str]:
     """List public Structax theorem contracts, excluding auxiliary lemmas.
 
     With no argument, use the index from the built Lean library. A custom
     root selects local source declarations, even when the index is installed.
     """
-    if root is None:
+    if lean_root is None:
         return _installed()
+    root = Path(lean_root)
     paths = (root / "Structax.lean", *(root / "Structax").rglob("*.lean"))
     return frozenset(name for path in paths for name in _declared(path.read_text(encoding="utf-8")))

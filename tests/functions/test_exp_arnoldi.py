@@ -169,7 +169,7 @@ def test_arnoldi_analytic_functions(function, reference):
     a = np.array([[1.1, 1.3j], [0.0, 1.6]], dtype=complex)
     b = np.array([[1.0, 0.0], [0.3j, 1.0]])
     with stx.use_backend("numpy"):
-        q = stx.apply(function(stx.dense(a)), b, method=stx.methods.ArnoldiFunction(2))
+        q = stx.apply(function(stx.dense(a)), b, method=stx.methods.ArnoldiFunction(num_steps=2))
         result = stx.results(q, limits=LIMITS)
     assert np.all(result.status == stx.Status.OK)
     np.testing.assert_allclose(result.value, reference(a) @ b, atol=2e-12, rtol=2e-12)
@@ -186,7 +186,7 @@ def test_arnoldi_jordan_and_breakdown(backend):
             stx.apply(
                 stx.expm(stx.dense(array(a))),
                 array(b),
-                method=stx.methods.ArnoldiFunction(m, rtol=1e-12),
+                method=stx.methods.ArnoldiFunction(num_steps=m, rtol=1e-12),
             ),
             limits=LIMITS,
         )
@@ -203,7 +203,9 @@ def test_arnoldi_full_derivatives():
     b = np.array([[1.0, 0.3j], [0.5, 0.7]])
     _check_jax(
         lambda x, b: stx.compute(
-            stx.apply(stx.linalg.sinm(stx.dense(x)), b, method=stx.methods.ArnoldiFunction(2)),
+            stx.apply(
+                stx.linalg.sinm(stx.dense(x)), b, method=stx.methods.ArnoldiFunction(num_steps=2)
+            ),
             limits=LIMITS,
         ),
         lambda x, b: la.sinm(x) @ b,
@@ -220,7 +222,7 @@ def test_arnoldi_held_invariant_subspace():
 
     def action(x, rhs):
         return stx.compute(
-            stx.apply(stx.expm(stx.dense(x)), rhs, method=stx.methods.ArnoldiFunction(2)),
+            stx.apply(stx.expm(stx.dense(x)), rhs, method=stx.methods.ArnoldiFunction(num_steps=2)),
             limits=LIMITS,
         )
 
@@ -252,7 +254,7 @@ def test_torch_frechet(method):
         tangents = tuple(torch.tensor(d) for d in directions)
 
         def run(x, y, z):
-            opt = stx.methods.ArnoldiFunction(2) if method == "arnoldi" else None
+            opt = stx.methods.ArnoldiFunction(num_steps=2) if method == "arnoldi" else None
             return stx.compute(
                 stx.apply(stx.expm(stx.low_rank(x, y)), z, method=opt), limits=LIMITS
             )
@@ -284,7 +286,8 @@ def test_arnoldi_padding_respects_scalar_domain():
         a = stx.diag(np.array([0.25, 0.5, 0.75]))
         b = np.column_stack([np.eye(3)[:, 0], np.zeros(3)])
         result = stx.results(
-            stx.apply(function(a), b, method=stx.methods.ArnoldiFunction(3)), limits=LIMITS
+            stx.apply(function(a), b, method=stx.methods.ArnoldiFunction(num_steps=3)),
+            limits=LIMITS,
         )
         assert result.ok
         np.testing.assert_allclose(result.value, b / 1.75)
@@ -314,7 +317,7 @@ def test_matrix_free_projection_and_core_memory():
     with stx.use_backend("numpy"):
         a = stx.banded((np.ones(n - 1),), (1,))
         b = np.eye(n)[:, 3]
-        q = stx.apply(stx.expm(a), b, method=stx.methods.ArnoldiFunction(4))
+        q = stx.apply(stx.expm(a), b, method=stx.methods.ArnoldiFunction(num_steps=4))
         result = stx.results(q, limits=LIMITS)
         assert result.ok
         np.testing.assert_allclose(result.value, la.expm(np.diag(np.ones(n - 1), 1)) @ b)

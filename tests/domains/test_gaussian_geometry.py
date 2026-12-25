@@ -41,7 +41,7 @@ def test_wasserstein_dense_and_banded(backend, form):
     )
     if form == "canonical":
         precision = np.linalg.inv(right)
-        second = Gaussian.from_precision(stx.dense(array(precision)), array(precision @ m2))
+        second = Gaussian.from_precision(stx.dense(array(precision)), linear=array(precision @ m2))
     else:
         second = Gaussian.from_covariance(stx.dense(array(right)), mean=array(m2))
         if form == "factored":
@@ -162,7 +162,7 @@ def test_condition_exact_affine_support(backend, form):
     reference, spread = loc + gain @ (target - h @ loc), cov - gain @ cross.conj().T
     assert posterior.rank == prior.rank - 1
     assert posterior.support_factor is not None
-    assert posterior.status == stx.Status.OK
+    assert posterior.mean.results().status == stx.Status.OK
     assert_close(posterior.mean.results().unwrap(), reference, rtol=5e-12, atol=5e-12)
     assert_close(_covariance(posterior).unwrap(), spread, rtol=5e-12, atol=5e-12)
     support = stx.compute(stx.linalg.dense_entries(posterior.support_factor), errors="raise")
@@ -226,7 +226,9 @@ def test_exact_point_mass_and_inconsistent_channels(backend):
     )
     replica = prior.condition(h, array(np.array([[1.0, 1.0], [2.0, 3.0]])), rank=1)
     assert replica.rank == 0
-    assert_close(replica.status, [stx.Status.OK, stx.Status.VIOLATED], rtol=5e-12, atol=5e-12)
+    assert_close(
+        replica.mean.results().status, [stx.Status.OK, stx.Status.VIOLATED], rtol=5e-12, atol=5e-12
+    )
     assert_close(replica.mean(), [[1.0, np.nan], [2.0, np.nan]], rtol=5e-12, atol=5e-12)
     assert replica.mean.results().diagnostics.backward_error[1] > 0
     assert _covariance(replica).status == stx.Status.VIOLATED
@@ -244,9 +246,9 @@ def test_exact_point_mass_and_inconsistent_channels(backend):
         rtol=5e-12,
         atol=5e-12,
     )
-    assert point.condition(h, array(np.array([1.0, 2.0]))).status == stx.Status.OK
+    assert point.condition(h, array(np.array([1.0, 2.0]))).mean.results().status == stx.Status.OK
     violated = point.condition(h, array(np.array([1.0, 3.0])))
-    assert violated.status == stx.Status.VIOLATED
+    assert violated.mean.results().status == stx.Status.VIOLATED
     assert np.isnan(to_host_array(violated.sample(4))).all()
 
 
@@ -256,9 +258,9 @@ def test_condition_exact_rescales_observation_checks(backend, scale):
     prior = Gaussian.from_covariance(stx.identity(3, dtype=np.float64))
     h = stx.dense(array(np.array([[1.0, 0.3, 0.2], [2.0, 0.6, 0.4]]) * scale))
     good = prior.condition(h, array(np.array([0.3, 0.6]) * scale), rank=1)
-    assert good.status == stx.Status.OK
+    assert good.mean.results().status == stx.Status.OK
     bad = prior.condition(h, array(np.array([0.3, 0.7]) * scale), rank=1)
-    assert bad.status == stx.Status.VIOLATED
+    assert bad.mean.results().status == stx.Status.VIOLATED
 
 
 def test_exact_condition_banded_under_rectangular_form_limit(backend):
@@ -270,7 +272,7 @@ def test_exact_condition_banded_under_rectangular_form_limit(backend):
     observation = stx.dense(array(np.ones((1, n))))
     posterior = prior.condition(observation, array(np.array([0.5])))
     assert posterior.rank == n - 1
-    assert posterior.status == stx.Status.OK
+    assert posterior.mean.results().status == stx.Status.OK
     assert_close(
         to_host_array(posterior.sample.results(3, num_samples=2).unwrap()).sum(axis=0),
         [0.5, 0.5],
@@ -286,7 +288,7 @@ def test_affine_support_rank_promise_and_empty_observation(backend):
     assert law.rank == 1
     assert_close(law.variance.results().unwrap(), [5.0, 0.0, 5.0], rtol=5e-12, atol=5e-12)
     invalid = Gaussian.from_low_rank(factor, rank=0)
-    assert invalid.status == stx.Status.VIOLATED
+    assert invalid.mean.results().status == stx.Status.VIOLATED
     observation = stx.dense(array(np.empty((0, 3))))
     unchanged = law.condition(observation, array(np.empty(0)))
     assert unchanged.rank == law.rank
@@ -395,7 +397,7 @@ def test_covariance_status_in_geometry_and_conditioning(backend, entries, status
     assert prior.wasserstein2_squared.results(Gaussian.from_covariance(identity)).status == status
     h, y = stx.dense(backend.array(np.eye(1, 2))), backend.array(np.array([0.5]))
     for kwargs in ({}, {"noise": 1.0}):
-        assert prior.condition(h, y, **kwargs).status == status
+        assert prior.condition(h, y, **kwargs).mean.results().status == status
 
 
 def test_kronecker_whole_root_respects_form_limit():

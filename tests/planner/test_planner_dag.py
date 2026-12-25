@@ -1,4 +1,5 @@
 from dataclasses import replace
+from functools import partial
 from itertools import permutations
 
 import numpy as np
@@ -146,8 +147,8 @@ def test_explicit_and_planner_circulants_share_formulas(n, dtype, implicit_row):
     base = stx.toeplitz(column, row=row, n=n)
     for a in (base, base.T, base.H, base.T.H):
         for explicit, automatic in (
-            (stx.preconditioning.chan_preconditioner, chan),
-            (stx.preconditioning.strang_preconditioner, strang),
+            (stx.preconditioning.circulant_preconditioner, chan),
+            (partial(stx.preconditioning.circulant_preconditioner, kind="strang"), strang),
         ):
             left, right = explicit(a), automatic(a)
             assert left.orientation == right.orientation
@@ -159,7 +160,7 @@ def test_auto_chan_matches_explicit_factory_solve():
     a = stx.toeplitz(np.array([5.0, 1.0, 0.25]), stx.positive_definite, n=7)
     rhs = np.arange(1.0, 8.0)
     answers = []
-    for preconditioner in ("auto", stx.preconditioning.chan_preconditioner):
+    for preconditioner in ("auto", stx.preconditioning.circulant_preconditioner):
         query = stx.solve(a, rhs, method=stx.methods.CG(preconditioner=preconditioner, rtol=1e-12))
         answers.append(stx.results(query, rules=default_rules.without("jacobi")))
     assert all(answer.ok for answer in answers)

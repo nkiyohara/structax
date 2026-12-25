@@ -29,7 +29,7 @@ class LowRankFactory(Method):
     def __call__(self, a):
         factory = (
             planned.nystrom
-            if isinstance(self.settings, stx.preconditioning.Nystrom)
+            if isinstance(self.settings, stx.methods.Nystrom)
             else planned.pivoted_cholesky
         )
         return factory(a, self.settings, source_properties=frozenset((stx.positive_semidefinite,)))
@@ -173,9 +173,9 @@ def test_gmres_lowrank_preconditioner_resolution(backend, factory):
     basis = stx.dense(u)
     a = stx.assume(basis @ basis.H + 0.5 * stx.identity(10), stx.positive_definite)
     settings = (
-        stx.preconditioning.Nystrom(3, key=key(7), shift=0.5)
+        stx.methods.Nystrom(3, key=key(7), shift=0.5)
         if factory is planned.nystrom
-        else stx.preconditioning.PivotedCholesky(3, shift=0.5)
+        else stx.methods.PivotedCholesky(3, shift=0.5)
     )
 
     # Lane 5 and coordinator own the two named-dispatch gates. Exercise the

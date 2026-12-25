@@ -410,7 +410,7 @@ def test_cross_lane_composition_and_diagnostics():
 
     # 2. LOBPCG eigenpairs with pivoted Cholesky (#30 x #37) and adaptive Nyström (#30 x #38)
     for pre in (
-        stx.preconditioning.PivotedCholesky(rank=5),
+        stx.methods.PivotedCholesky(rank=5),
         stx.preconditioning.adaptive_nystrom_preconditioner(k_op, max_rank=5, key=key),
     ):
         ep = stx.results(
@@ -431,7 +431,7 @@ def test_cross_lane_composition_and_diagnostics():
     off_entries = jnp.full((4,), -0.4)
     rows = np.concatenate([np.arange(5), np.arange(4), np.arange(1, 5)])
     cols = np.concatenate([np.arange(5), np.arange(1, 5), np.arange(4)])
-    probing = stx.sparsity.GraphProbing(rows, cols, distance=2)
+    probing = stx.methods.GraphProbing(rows, cols, distance=2)
 
     def combined(d, o):
         tri = stx.banded((o, d, o), (-1, 0, 1), stx.positive_definite)
@@ -650,7 +650,8 @@ EXPORT_MODULES = {
     "chebyshev_action": "chebyshev",
     "chebyshev_actions": "chebyshev",
     "ChebyshevAction": "chebyshev",
-    "phi_action": "arnoldi",
+    "phi_sum": "arnoldi",
+    "phi_actions": "arnoldi",
     "exp_action": "arnoldi",
     "PhiAction": "taylor",
     "TaylorExp": "taylor",
@@ -833,7 +834,7 @@ def test_phi_action_eager_torch_rhs(dtype, columns):
         if columns:
             b0 = np.stack((b0, 2 * b0), axis=1)
             b1 = np.stack((b1, -b1), axis=1)
-        query = stx.linalg.phi_action(
+        query = stx.linalg.phi_sum(
             stx.diag(torch.as_tensor(diagonal)),
             torch.as_tensor(b0),
             torch.as_tensor(b1),

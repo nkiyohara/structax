@@ -293,11 +293,8 @@ def test_toeplitz_diagonal_sum_infers_pd_and_suggests_cg_and_circulants():
         stx.plan(stx.solve(a, jnp.ones(5)), limits=stx.Limits(max_dense_entries=0))
     options = " ".join(error.value.options)
     assert "stx.methods.CG()" in options
-    assert (
-        "stx.preconditioning.chan_preconditioner" in options
-        and "stx.preconditioning.strang_preconditioner" in options
-    )
-    preconditioner = stx.preconditioning.chan_preconditioner(a.terms[0])
+    assert "stx.preconditioning.circulant_preconditioner" in options and "kind='strang'" in options
+    preconditioner = stx.preconditioning.circulant_preconditioner(a.terms[0])
     assert stx.results(
         stx.solve(a, jnp.ones(5), method=stx.methods.CG(preconditioner=preconditioner)),
         limits=stx.Limits(max_dense_entries=0),

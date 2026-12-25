@@ -365,6 +365,8 @@ def module_coordinates(
 class _LinearAction:
     module: _ModuleSnapshot
     names: tuple[str, ...]
+    restore: Any
+    count: int
     in_tree: TreeSpec
     coordinates: _Coordinates
     out_tree: TreeSpec
@@ -372,11 +374,11 @@ class _LinearAction:
     dtype: torch.dtype
 
     def __call__(self, vector, *arrays):
-        state = arrays if self.names else ()
+        state, args = self.restore(arrays[: self.count])
 
         def apply(seed):
             x = self.in_tree.unflatten(self.coordinates.unravel(seed.to(self.input_dtype)))
-            out = _call(self.module.template, self.names, state, (x,))
+            out = _call(self.module.template, self.names, state, (x, *args))
             return _ravel(self.out_tree.flatten_up_to(out))
 
         if not self.input_dtype.is_complex and vector.is_complex():
@@ -387,10 +389,11 @@ class _LinearAction:
 
 
 def linear(
-    module: nn.Module, in_example: Any, *, resource_copies: _ResourceCopies = ()
+    module: nn.Module, in_example: Any, *args: Any, resource_copies: _ResourceCopies = ()
 ) -> Operator:
     """Wrap a linear module acting on a tensor PyTree, using flat coordinates.
 
+    Extra arguments are passed to `module(x, *args)` and their arrays stay dynamic.
     The caller supplies a linear action with inexact tensor leaves, all real or all
     complex across the input and output. For a PyTorch Linear, set bias=False.
     Configuration, including training mode, is captured here. Parameters and buffers
@@ -407,7 +410,7 @@ def linear(
     arrays = tuple(state.values())
     snapshot = _ModuleSnapshot.of(module, arrays, resource_copies)
     with torch.no_grad():
-        out_example = _call(snapshot.template, state, arrays, (in_example,))
+        out_example = _call(snapshot.template, state, arrays, (in_example, *args))
     out_leaves, out_tree = tree_flatten(out_example)
     if not out_leaves or any(not _inexact(t) for t in out_leaves):
         raise TypeError("linear needs inexact tensor leaves in its input and output")
@@ -415,9 +418,12 @@ def linear(
         raise TypeError("linear needs wholly real or wholly complex coordinates")
     domain, codomain = map(_ravel, (in_leaves, out_leaves))
     dtype = torch.promote_types(domain.dtype, codomain.dtype)
+    restore, arrays = split_args((arrays, args))
     action = _LinearAction(
         snapshot,
         tuple(state),
+        restore,
+        len(arrays),
         in_tree,
         _Coordinates.of(in_leaves),
         out_tree,

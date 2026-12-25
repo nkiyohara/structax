@@ -81,7 +81,7 @@ def test_empty_coordinates(shape):
 def test_explicit_converter_selects_torch_and_preserves_precision():
     torch = pytest.importorskip("torch")
     matrix = sp.csc_matrix([[1 + 2j, 0], [0, 3 - 1j]])
-    operator = from_scipy_sparse(matrix, asarray=torch.as_tensor)
+    operator = from_scipy_sparse(matrix, backend="torch")
     answer = stx.results(operator @ torch.ones(2, dtype=torch.complex128))
     assert answer.ok
     torch.testing.assert_close(answer.value, torch.tensor([1 + 2j, 3 - 1j], dtype=torch.complex128))
@@ -141,7 +141,7 @@ def test_export_empty_patterns_and_independent_storage(static_pattern):
     assert to_scipy_sparse(operator).nnz == 0
     values = np.array([1.0, 2.0], dtype=np.float32)
     operator = from_scipy_sparse(
-        sp.diags_array(values), asarray=np.asarray, static_pattern=static_pattern
+        sp.diags_array(values), backend="numpy", static_pattern=static_pattern
     )
     exported = to_scipy_sparse(operator)
     exported.data[:] = 7
@@ -191,7 +191,7 @@ def test_numpy_import_and_actions_without_jax():
             from_scipy_sparse, from_scipy_linear_operator, to_scipy_linear_operator,
         )
         for static in (False, True):
-            a = from_scipy_sparse(sparse.eye_array(3), asarray=np.asarray, static_pattern=static)
+            a = from_scipy_sparse(sparse.eye_array(3), backend="numpy", static_pattern=static)
             result = stx.results(a @ np.ones(3))
             np.testing.assert_equal(result.unwrap(), np.ones(3))
         a = from_scipy_linear_operator(aslinearoperator(np.eye(3)))
@@ -282,7 +282,7 @@ def test_import_native_actions_and_roundtrip(complex_entries, orientation):
 
 
 @pytest.mark.usefixtures("numpy_backend")
-def test_import_properties_conversion_and_scipy_fallbacks():
+def test_import_properties_conversion_and_scipy_fallbacks(monkeypatch):
     matrix = np.diag([2.0, 3.0])
     op = spla.LinearOperator(
         matrix.shape, matvec=lambda x: matrix @ x, rmatvec=lambda x: matrix @ x
@@ -293,8 +293,11 @@ def test_import_properties_conversion_and_scipy_fallbacks():
         conversions.append(x.shape)
         return np.asarray(x)
 
+    from types import SimpleNamespace
+
+    monkeypatch.setattr(interop, "by_name", lambda name: SimpleNamespace(asarray=convert))
     a = interop.from_scipy_linear_operator(
-        op, stx.hermitian, stx.positive_definite, asarray=convert
+        op, stx.hermitian, stx.positive_definite, backend="numpy"
     )
     assert a.properties == {stx.hermitian, stx.positive_definite}
     x = np.ones((2, 3))
@@ -330,9 +333,9 @@ def sparse_cases():
         ),
         "kronecker": (stx.kron(d, d), np.kron(np.diag(diagonal), np.diag(diagonal))),
         "sum": (2j * d + stx.identity(3), 2j * np.diag(diagonal) + np.eye(3)),
-        "sparse": (interop.from_scipy_sparse(sparse, asarray=np.asarray), sparse.toarray()),
+        "sparse": (interop.from_scipy_sparse(sparse, backend="numpy"), sparse.toarray()),
         "static_sparse": (
-            interop.from_scipy_sparse(sparse, asarray=np.asarray, static_pattern=True),
+            interop.from_scipy_sparse(sparse, backend="numpy", static_pattern=True),
             sparse.toarray(),
         ),
     }
@@ -421,7 +424,7 @@ def test_recursive_structures(kind):
     else:
         u = np.array([[1j], [2.0], [3.0], [1j]])
         v = np.ones_like(u)
-        a = stx.state_space.semiseparable(np.arange(4.0) + 5, u, v)
+        a = stx.structures.semiseparable(np.arange(4.0) + 5, u, v)
         lower = np.tril(u @ v.T, -1)
         expected = np.diag(np.arange(4.0) + 5) + lower + lower.conj().T
     exported = interop.to_scipy_linear_operator(a, limits=stx.Limits(max_dense_entries=0))
@@ -558,7 +561,7 @@ def test_jax_host_export_and_explicit_precision_check():
         np.testing.assert_allclose(op @ np.ones(2), np.asarray(matrix) @ np.ones(2))
     with jax.enable_x64(False):
         with pytest.raises(ValueError, match="Enable JAX x64"):
-            interop.from_scipy_sparse(sp.eye_array(2), asarray=jnp.asarray)
+            interop.from_scipy_sparse(sp.eye_array(2), backend="jax")
 
 
 @pytest.mark.torch
@@ -570,9 +573,19 @@ def test_torch_host_export_and_converter():
     op = interop.to_scipy_linear_operator(a)
     np.testing.assert_allclose(op @ np.ones(2), matrix.detach().numpy() @ np.ones(2))
     source = sp.eye_array(2, dtype=np.float64)
-    a = interop.from_scipy_sparse(source, asarray=torch.as_tensor)
+    a = interop.from_scipy_sparse(source, backend="torch")
     assert isinstance(a.values, torch.Tensor) and a.values.dtype == torch.float64
-    imported = interop.from_scipy_linear_operator(
-        spla.aslinearoperator(source), asarray=torch.as_tensor
-    )
+    imported = interop.from_scipy_linear_operator(spla.aslinearoperator(source), backend="torch")
     assert isinstance(imported.function(np.ones(2)), torch.Tensor)
+
+
+def test_imported_linear_operator_binds_the_output_backend_at_wrap_time():
+    op = spla.aslinearoperator(np.eye(2))
+    with stx.use_backend("jax"):
+        ambient = interop.from_scipy_linear_operator(op)
+        explicit = interop.from_scipy_linear_operator(op, backend="numpy")
+    with stx.use_backend("numpy"):
+        x = np.ones(2)
+        with pytest.raises(ValueError, match='backend="numpy"'):
+            stx.compute(ambient @ x)
+        np.testing.assert_array_equal(stx.compute(explicit @ x), x)

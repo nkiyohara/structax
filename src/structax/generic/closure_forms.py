@@ -117,7 +117,7 @@ def solve_in_working_precision(query: Apply) -> Array:
         and not (
             isinstance(query, LogDet)
             and isinstance(query.operator, Block)
-            and positive_definite in query.operator.promises
+            and positive_definite in query.operator.properties
         )
         and _wider_coefficient(query) is None
         and bool(_to_solve_with(query.operator))

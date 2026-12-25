@@ -11,7 +11,7 @@ from ..backends import array_dtype, backend_of, implicit_kernel
 from ..errors import PlanningError
 from ..kernels.callbacks import OperatorFactory, TreeCallback
 from ..limits import Limits, strict_bool
-from ..methods import Method
+from ..methods import BFGS, LBFGS, Method
 from ..operators import Operator, block, dense, hessian
 from ..properties import assume, hermitian
 from ..queries import apply, eigvals, inertia
@@ -19,7 +19,7 @@ from ..result import Diagnostics, Result, Status
 from ..rules import Rules
 from ._iteration import _default_limits, _validate_iteration
 from .coordinates import batch_solve, coordinate_solve, require_explicit_parameters
-from .quasi_newton import BFGS, LBFGS, _quasi_newton
+from .quasi_newton import _quasi_newton
 from .roots import _vector_root
 
 
@@ -90,7 +90,6 @@ def _vector_minimize(
     rules=None,
     verify_residuals=True,
     derivative_method: Method | Literal["direct"] | None = None,
-    derivative_rtol=None,
     verify_minimum=True,
 ) -> Result:
     """One vector-coordinate minimization path for all primal methods."""
@@ -112,9 +111,8 @@ def _vector_minimize(
     if optimizer is not None:
         if inner_method is not None:
             raise ValueError(
-                "inner_method applies to Newton; use BFGS.inner_method for derivative solves"
+                "inner_method applies to Newton; use derivative_method for derivative solves"
             )
-        inner_method = optimizer.inner_method
     if constraints is None:
         m = 0
     else:
@@ -171,7 +169,6 @@ def _vector_minimize(
             certify=certify if verify_minimum else None,
             accept=finite_objective,
             derivative_method=derivative_method,
-            derivative_rtol=derivative_rtol,
             origin="minimize",
         )
 
@@ -217,7 +214,6 @@ def _vector_minimize(
         certify=certify_kkt if verify_minimum else None,
         accept=lambda z, params: finite_objective(z[:n], params[0]),
         derivative_method=derivative_method,
-        derivative_rtol=derivative_rtol,
         origin="minimize",
     )
     return Result((answer.value[:n], answer.value[n:]), answer.status, answer.diagnostics)
@@ -236,7 +232,6 @@ def minimize(
     atol: float = 1e-10,
     max_iterations: int = 50,
     derivative_method: Method | Literal["direct"] | None = None,
-    derivative_rtol: float | None = None,
     ndims: int = 0,
     in_axes: int | None | tuple[int | None, ...] = None,
     rules: Rules | None = None,
@@ -286,7 +281,7 @@ def minimize(
             in_axes,
             atol,
             max_iterations,
-            (hessian, method, inner_method, constraints, limits, rules, derivative_rtol),
+            (hessian, method, inner_method, constraints, limits, rules),
             derivative_method,
             verify=verify_minimum,
         )
@@ -301,7 +296,6 @@ def minimize(
         verify_residuals=verify_residuals,
         rules=rules,
         derivative_method=derivative_method,
-        derivative_rtol=derivative_rtol,
     )
     return batch_solve(
         lambda initial, *params: coordinate_solve(

@@ -431,8 +431,8 @@ def _coverage(plan, declared, candidates, assembled, rewrites):
 
 def prove(
     plan: Plan,
-    lean_root: Path | None = None,
     *,
+    lean_root: str | Path | None = None,
     derivative: Literal["forward", "reverse"] | None = None,
 ) -> Proof:
     """Export exact equalities and numerical specifications for the selected plan.
@@ -452,7 +452,7 @@ def prove(
         raise Unsupported("second-order derivative proofs are unavailable")
     if derivative not in (None, "forward", "reverse"):
         raise ValueError('derivative must be "reverse", "forward", or None')
-    declared = theorems(lean_root) | _MATHLIB_THEOREMS
+    declared = theorems(lean_root=lean_root) | _MATHLIB_THEOREMS
     assembled = plan._assembled
     candidates = tuple(selected_steps(assembled))
     rewrites = plan.rewrite_steps

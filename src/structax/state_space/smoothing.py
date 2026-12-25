@@ -36,9 +36,9 @@ class SmoothingState(PyTreeNode):
 register_kinds(SmoothingState)
 
 
-def smooth_observations(data: Observations, *, limits, rules, verify_residuals):
-    if data.offset is not None:
-        return _information_smoother(data, limits, rules, verify_residuals)
+def smooth_observations(data: Observations, *, parallel=False, limits, rules, verify_residuals):
+    if parallel or data.offset is not None:
+        return _information_smoother(data, limits, rules, verify_residuals, parallel)
     f, q, h, r, mean, p, y, mask, status, _, _ = data
     xp = array_namespace(f)
     n, d = y.shape[0], mean.shape[0]
@@ -96,11 +96,11 @@ def smooth_observations(data: Observations, *, limits, rules, verify_residuals):
     )
 
 
-def _information_smoother(data, limits, rules, verify_residuals):
+def _information_smoother(data, limits, rules, verify_residuals, parallel):
     """Backward innovations recursion, valid even for singular conditional noise."""
     filtered = filter_observations(
         data,
-        parallel=False,
+        parallel=parallel,
         return_predictions=True,
         limits=limits,
         rules=rules,

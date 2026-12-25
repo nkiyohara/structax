@@ -395,7 +395,7 @@ def test_toeplitz_spectrum_and_semiseparable_solve():
         c = np.array([3, 0.25, 0.25], np.float64)
         u = np.full((3, 1), 0.5)
         t = stx.toeplitz(c, stx.positive_definite)
-        s = stx.state_space.semiseparable(
+        s = stx.structures.semiseparable(
             np.full(3, c[0]), u, u, stx.positive_definite, transitions=None
         )
         rhs = np.array([1.0, -2.0, 4.0])
@@ -412,7 +412,7 @@ def test_lti_feedthrough_shape(length):
     with stx.use_backend("numpy"):
         state = np.array([0.5], dtype=np.complex128)
         unit = np.ones_like(state)
-        system = stx.state_space.lti_state_space(stx.diag(state), unit, unit, length=length, d=2j)
+        system = stx.structures.lti_state_space(stx.diag(state), unit, unit, length=length, d=2j)
         y = np.arange(length * 2).reshape(length, 2).astype(state.dtype)
         actual = stx.compute(system @ y, errors="raise")
         steps = np.arange(length)
@@ -621,11 +621,11 @@ def test_unified_lean_certificates_distinguish_exact_and_numerical_roots():
             "structured": stx.apply(diagonal, vector),
             "tensor": stx.einsum("ij,j->i", matrix, vector),
         }
-        exact = lean.prove(stx.plan(queries), root, derivative="forward")
+        exact = lean.prove(stx.plan(queries), lean_root=root, derivative="forward")
         queries["estimated"] = stx.trace(
             stx.dense(matrix), method=stx.methods.Hutchinson(2), key=np.int64(7)
         )
-        mixed = lean.prove(stx.plan(queries), root)
+        mixed = lean.prove(stx.plan(queries), lean_root=root)
 
     assert exact.full_plan
     assert tuple(c.path for c in exact.certificates) == ("structured", "tensor")
@@ -655,7 +655,7 @@ def test_gaussian_square_batches_use_the_configured_event_axis(event_axis):
 
     with stx.use_backend("numpy"):
         law = Gaussian.from_covariance(
-            stx.dense(covariance, stx.positive_definite), mean, event_axis=event_axis
+            stx.dense(covariance, stx.positive_definite), mean=mean, event_axis=event_axis
         )
         result = law.log_prob.results(square)
     columns = square if event_axis == 0 else square.T
@@ -692,10 +692,10 @@ def _unified_operator(family, scale):
         return op, np.block([[a + a.T, b.T], [b, b + b.T]])
     if family == "semiseparable":
         lower = np.tril(u @ v.T, -1)
-        return stx.state_space.semiseparable(d, u, v), np.diag(d) + lower + lower.T
+        return stx.structures.semiseparable(d, u, v), np.diag(d) + lower + lower.T
     if family == "lti_state_space":
         state = np.array([0.3 * scale])
-        op = stx.state_space.lti_state_space(
+        op = stx.structures.lti_state_space(
             stx.diag(state), np.ones(1), np.ones(1), length=4, d=0.5
         )
         i = np.arange(4)

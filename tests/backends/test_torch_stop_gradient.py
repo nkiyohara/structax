@@ -185,7 +185,7 @@ def test_pending_query_is_refused_while_compiling(fullgraph):
 def _stateful(keys):
     x = torch.tensor([2.0, 4.0], dtype=torch.float64, requires_grad=True)
     d = stx.diag(x, stx.positive_definite)
-    prior = stx.distributions.Gaussian.from_covariance(d, x)
+    prior = stx.distributions.Gaussian.from_covariance(d, mean=x)
     tree = {
         "f": stx.factor(d),
         "o": prior.online(observation_like=d),

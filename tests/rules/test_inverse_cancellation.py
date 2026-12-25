@@ -238,7 +238,7 @@ def test_all_proofs_are_declared_and_have_no_placeholders():
 
     lean = Path(__file__).resolve().parents[2] / "lean"
     source = (lean / "Structax" / "InverseCancellation.lean").read_text()
-    declared = theorems(lean)
+    declared = theorems(lean_root=lean)
     for rule in cancellation.rules:
         if rule is cancellation.cancel_checked_wire_product:
             assert rule.proof == "Structax.Hypergraph.network_inverse_cancellation"

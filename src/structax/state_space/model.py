@@ -491,7 +491,9 @@ class LinearGaussianStateSpace(PyTreeNode):
         return replace(result, value=value, _masked=True)
 
     @domain_function
-    def smooth(self, y: Array, *, mask: Array | None = None) -> Result[SmoothingState]:
+    def smooth(
+        self, y: Array, *, mask: Array | None = None, parallel: bool = False
+    ) -> Result[SmoothingState]:
         """Exact smoothed moments and log p(y).
 
         Correlated models use a backward information scan. Otherwise,
@@ -502,6 +504,7 @@ class LinearGaussianStateSpace(PyTreeNode):
         factorization.
 
         Args:
+            parallel: Use parallel filtering for the forward pass.
             y: Observations of shape ``(T, m)``.
             mask: A boolean array of shape ``(T,)`` or ``(T, m)``, True where
                 observed. Missing coordinates are marginalized.
@@ -511,6 +514,7 @@ class LinearGaussianStateSpace(PyTreeNode):
         """
         result = smooth_observations(
             self._prepare(y, mask),
+            parallel=parallel,
             limits=self.limits,
             rules=self.rules,
             verify_residuals=self.verify_residuals,
@@ -518,10 +522,13 @@ class LinearGaussianStateSpace(PyTreeNode):
         return self._checked_derivatives(result, y)
 
     @domain_function
-    def log_likelihood(self, y: Array, *, mask: Array | None = None) -> Result[Any]:
+    def log_likelihood(
+        self, y: Array, *, mask: Array | None = None, parallel: bool = False
+    ) -> Result[Any]:
         """The exact marginal log density log p(y), with linear-time derivatives.
 
         Args:
+            parallel: Use parallel filtering for the forward pass.
             y: Observations of shape ``(T, m)``.
             mask: A boolean array of shape ``(T,)`` or ``(T, m)``, True where
                 observed. Missing coordinates are marginalized.
@@ -529,7 +536,7 @@ class LinearGaussianStateSpace(PyTreeNode):
         Returns:
             The scalar log density. Use `log_likelihood.results(...)` for diagnostics.
         """
-        result = self.filter.results(y, mask=mask)
+        result = self.filter.results(y, mask=mask, parallel=parallel)
         return Result(result.value.log_likelihood, result.status, result.diagnostics, _masked=True)
 
     @domain_function
@@ -578,7 +585,7 @@ class LinearGaussianStateSpace(PyTreeNode):
         start_noise: Array | None = None,
         end_noise: Array | None = None,
         key: int | Array | None = None,
-        num_samples: int = 1,
+        num_samples: int | None = None,
     ) -> Result[BridgeState]:
         """Condition the latent trajectory on independent start and end measurements.
 
@@ -595,19 +602,17 @@ class LinearGaussianStateSpace(PyTreeNode):
             end_noise: The positive definite noise covariance of `end`. Omit it to
                 fix the last state exactly.
             key: A random key, to also draw trajectories.
-            num_samples: The number of draws when `key` is given.
+            num_samples: The number of draws when `key` is given. Omit for one unbatched draw.
 
         Returns:
-            A `BridgeState`. Draws have shape
+            A `BridgeState`. Draws have shape ``(length, d)`` by default or
             ``(num_samples, length, d)``.
         """
         length = self._length if length is None else index(length)
         if length is None or length < 2:
             raise ValueError("bridge requires a time grid with at least two states")
-        if (
-            isinstance(num_samples, bool)
-            or index(num_samples) < 0
-            or (key is None and num_samples != 1)
+        if num_samples is not None and (
+            isinstance(num_samples, bool) or index(num_samples) < 0 or key is None
         ):
             raise ValueError("num_samples requires a key and must be a nonnegative integer")
         f, q, h, _ = self._arrays(length)

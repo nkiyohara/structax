@@ -219,8 +219,11 @@ def test_no_computed_status(monkeypatch):
     def forbidden(self):
         pytest.fail("read Gaussian.status")
 
-    monkeypatch.setattr(Gaussian, "status", property(forbidden))
-    gaussian = Gaussian.from_covariance(stx.diag(np.ones(2), stx.positive_definite), np.zeros(2))
+    assert not hasattr(Gaussian, "status")
+    monkeypatch.setattr(Gaussian, "status", property(forbidden), raising=False)
+    gaussian = Gaussian.from_covariance(
+        stx.diag(np.ones(2), stx.positive_definite), mean=np.zeros(2)
+    )
     for obj in (gaussian, np.array(1), stx.diag(np.ones(2))):
         with pytest.raises(TypeError, match="stored status"):
             stx.recover(obj, obj)
@@ -353,6 +356,23 @@ def test_dual_registry_factor_scan():
     np.testing.assert_allclose(history, [[0.5, 0.5], [0.5, 0.5], [0.25, 0.25]])
 
 
+def test_reject_unevaluated_law_in_an_otherwise_successful_carry():
+    from structax.distributions import Gaussian, StudentT
+
+    ok = answer(np.array(1.0), np.array(0))
+    invalid = stx.dense(np.diag([1.0, -1.0]), stx.positive_definite)
+    valid = stx.dense(np.eye(2), stx.positive_definite)
+    candidate = Gaussian.from_precision(invalid, linear=np.ones(2))
+    fallback = Gaussian.from_precision(valid, linear=np.ones(2))
+    assert candidate.mean.results().status == stx.Status.VIOLATED
+    assert fallback.mean.results().ok
+    with pytest.raises(TypeError, match="computed status"):
+        stx.recover((ok, candidate), (ok, fallback))
+    student = StudentT.from_scale(5, valid)
+    with pytest.raises(TypeError, match="computed status"):
+        stx.recover((ok, student), (ok, student))
+
+
 @pytest.mark.parametrize("kind", ["gaussian", "computed"])
 def test_reject_nested_computed_status(kind, monkeypatch):
     from structax.distributions import Gaussian
@@ -366,8 +386,11 @@ def test_reject_nested_computed_status(kind, monkeypatch):
         status = property(forbidden)
 
     if kind == "gaussian":
-        monkeypatch.setattr(Gaussian, "status", property(forbidden))
-        obj = Gaussian.from_covariance(stx.diag(np.ones(2), stx.positive_definite), np.zeros(2))
+        assert not hasattr(Gaussian, "status")
+        monkeypatch.setattr(Gaussian, "status", property(forbidden), raising=False)
+        obj = Gaussian.from_covariance(
+            stx.diag(np.ones(2), stx.positive_definite), mean=np.zeros(2)
+        )
     else:
         obj = Computed(np.ones(2))
     carry = (answer(np.array(1.0), np.array(0)), obj)
@@ -396,7 +419,8 @@ def test_opaque_gaussian_exposes_stored_checks_to_worst_status(monkeypatch):
     def forbidden(self):
         pytest.fail("evaluated Gaussian.status")
 
-    monkeypatch.setattr(Gaussian, "status", property(forbidden))
+    assert not hasattr(Gaussian, "status")
+    monkeypatch.setattr(Gaussian, "status", property(forbidden), raising=False)
     matrix = jnp.array([[1.0, 2.0], [2.0, 1.0]])
     failed = stx.factor(stx.dense(matrix, stx.positive_definite))
     assert failed.status == stx.Status.VIOLATED

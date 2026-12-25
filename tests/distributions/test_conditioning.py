@@ -40,7 +40,7 @@ def test_noisy_conditioning_covariance_carries_parameter_failures(invalid):
         )
         posterior = prior.condition(observation, np.array([0.5]), **options)
         answer = stx.results(stx.linalg.dense_entries(posterior.covariance))
-        assert posterior.status == stx.Status.VIOLATED
+        assert posterior.mean.results().status == stx.Status.VIOLATED
         assert answer.status == stx.Status.VIOLATED
         assert np.isnan(answer.value).all()
 

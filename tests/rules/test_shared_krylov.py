@@ -120,7 +120,7 @@ def test_joint_cg_and_slq(preconditioner):
     if preconditioner == "pivoted":
         preconditioner = PivotedCholesky(3, shift=1.4)
     elif preconditioner == "nystrom":
-        preconditioner = stx.preconditioning.Nystrom(3, shift=1.4, key=jax.random.key(9))
+        preconditioner = stx.methods.Nystrom(3, shift=1.4, key=jax.random.key(9))
     cg = stx.methods.CG(rtol=1e-12, max_iterations=n + 2, preconditioner=preconditioner)
     solve = stx.solve(a, rhs, method=cg)
     logdet = stx.logdet(a, method=stx.methods.SLQ(80, num_steps=n, inner_method=cg), key=key)
