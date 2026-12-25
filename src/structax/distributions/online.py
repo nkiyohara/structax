@@ -512,12 +512,19 @@ class OnlineGaussian(PyTreeNode):
             else 2 * prod(self._factor.shape) + n * d + m * d
         )
         metric = noise if noise is not None else noise_precision
-        if isinstance(metric, Operator) and not isinstance(metric, (Diagonal, Identity)):
+        correlated = isinstance(metric, Operator) and not isinstance(metric, (Diagonal, Identity))
+        if correlated:
             workspace += 2 * m * m
         if self._kind == "banded":
             local = _local(observation, n)
-            if local is not None and isinstance(local[1], Dense):
-                columns = local[1].shape[1]
+            if local is None:
+                raise ValueError("expected a selection or local observation")
+            mix = local[1]
+            # A single selected coordinate expands to one index per row.
+            # Only vector designs with independent weights stream the update.
+            mixed = isinstance(mix, Dense) and mix.shape[1] != 1
+            if mixed or correlated:
+                columns = mix.shape[1] if mixed else m
                 workspace += columns * columns + n * m
         _budget(
             self.limits,

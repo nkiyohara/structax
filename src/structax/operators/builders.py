@@ -462,7 +462,15 @@ def kron(*factors: Operator) -> Operator:
             factor.factors if isinstance(factor, Kronecker) and not factor.properties else (factor,)
         )
     )
-    return parts[0] if len(parts) == 1 else Kronecker(parts)
+    if len(parts) == 1:
+        return parts[0]
+    result = Kronecker(parts)
+    if any(part.erased_source is not None for part in parts):
+        # Stored entries can be nonfinite, and functions can fail on their
+        # operands. Only implicit coefficients need no numerical action.
+        if all((part.guarded_source or part).implicit_coefficients for part in parts):
+            return _checked_zero(result, result.dtype)
+    return result
 
 
 def kron_sum(*operators: Operator) -> Operator:

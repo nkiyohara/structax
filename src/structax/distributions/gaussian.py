@@ -719,7 +719,7 @@ class Gaussian(PyTreeNode):
     def online(self, *, observation_like: Operator | None = None) -> OnlineGaussian:
         """Start a fixed-shape stream of noisy observations from this full-rank law.
 
-        The default state stores a dense square root of the precision. Pass a
+        The default state stores a dense square root of the covariance. Pass a
         representative selection or local observation to preserve a diagonal
         prior or banded precision. Only its structure is inspected.
         """

@@ -30,6 +30,7 @@ from ..calculus.selection_patterns import contraction_ranges
 from ..errors import Unsupported
 from ..fields import literal_one, map_leaves
 from ..ir import ask, guard, require, verify_promise
+from ..ir.trace import current
 from ..operators import (
     BlockDiagonal,
     Dense,
@@ -516,6 +517,16 @@ def separate_eigen_axes(a: Sum, axes: Any) -> Operator:
 
 def _diagonal_forms(a, *, independent=False):
     parts = a.terms if isinstance(a, Sum) else a.factors
+    if (
+        isinstance(a, Sum)
+        and a.shape == (1, 1)
+        and len(parts) == 2
+        and isinstance(parts[0], Identity)
+        and isinstance(parts[1], Product)
+    ):
+        # The rank-one Woodbury core I + w Y A⁻¹ X is itself a scalar,
+        # even though the rectangular factors have no diagonal forms.
+        yield ()
     if independent and isinstance(a, Product) and len(parts) > 2:
         # Disjoint selection sandwiches are themselves diagonal. Request
         # each once. Rebracketing their entrywise product costs the same
@@ -550,6 +561,12 @@ def merge_diagonals(a: Sum | Product | Kronecker, forms: Any) -> Operator:
     """Sums, products and Kronecker products of diagonal matrices are diagonal.
     Identities count as diagonal. A definite Kronecker sum is `UNRESOLVED` where its terms
     cancel down to their rounding errors."""
+    if not forms:
+        # Keep the usual pivoted core solve when its scalar fits. The verified
+        # Woodbury program relies on that factorization.
+        if current().dense_entry_limit != 0:
+            raise Unsupported("the scalar core fits the dense formation limit")
+        return diag(ask(apply(a, kernels.ones((1,), dtype=entry_dtype(a)))))
     values = map(_diagonal_values, forms)
     if isinstance(a, Sum):
         terms = [w * d for w, d in zip(a.weights, values, strict=True)]

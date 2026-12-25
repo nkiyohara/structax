@@ -1684,7 +1684,9 @@ def test_torch_solves_a_column_by_size_in_every_mode(dtype, power):
         small = b * torch.tensor([0, 0, 1, 1, 1, 1], dtype=name)
         values = torch.func.vmap(solution)(torch.stack((b, small)))
         _, arrays = separate_inputs(query)
-        (compiled, *_), _ = torch.compile(plan._call, backend="eager", fullgraph=True)(*arrays)
+        (compiled, *_), _ = torch.compile(
+            plan._call, backend="eager", fullgraph=True, isolate_recompiles=True
+        )(*arrays)
     np.testing.assert_array_equal(solution(b), exact)
     np.testing.assert_array_equal(values, [exact, [0, 0, *exact[2:]]])
     np.testing.assert_array_equal(compiled[0] if isinstance(compiled, tuple) else compiled, exact)
@@ -1732,7 +1734,9 @@ def test_torch_solves_complex_sides_of_a_real_band_in_every_mode(orientation):
         query = stx.inv(a) @ b
         plan = stx.plan(query, limits=LIMITS)
         _, arrays = separate_inputs(query)
-        (compiled, *_), _ = torch.compile(plan._call, backend="eager", fullgraph=True)(*arrays)
+        (compiled, *_), _ = torch.compile(
+            plan._call, backend="eager", fullgraph=True, isolate_recompiles=True
+        )(*arrays)
         values = torch.func.vmap(lambda b: stx.compute(stx.inv(a) @ b, limits=LIMITS))(
             torch.stack((b, -b))
         )

@@ -21,6 +21,7 @@ from ..calculus.literal_sums import (
     collect_literal_sum,
     finite_weights,
     multiply_weight,
+    without_zero_terms,
 )
 from ..errors import Unsupported
 from ..fields import (
@@ -533,6 +534,10 @@ class OperatorEGraph:
                 break
         bucket[i] = None
         if not op.properties:
+            # Let the normal-form index prove the equality. Checks still come
+            # from the original query, even when a rule uses the smaller sum.
+            if operands and (reduced := without_zero_terms(op)) is not None:
+                self._intern(reduced)
             if not operands and term.weights is not None:
                 # Keep a concrete witness for reductions that match Zero directly.
                 self._intern(zero_map(op.shape, op.dtype))
