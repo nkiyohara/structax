@@ -101,6 +101,58 @@ def test_dense_stream_accuracy(dtype, complex_data):
     assert_close(s @ s.conj().T, covariance, rtol=tol, atol=tol)
 
 
+@pytest.mark.parametrize("local", [False, True])
+@pytest.mark.parametrize(
+    "p,h,w",
+    [
+        (1e-12, 1.0, 1e-12),
+        (1e-12, 1e-24, 1e36),
+        (1e12, 1e24, 1e-36),
+        (1.0, 1e-19, 1e38),
+        (1.0, 1e-20, 1e38),
+        (1.0, 2e19, 2e-38),
+    ],
+)
+def test_observation_units(backend, dtype, local, p, h, w):
+    a = arrays(backend, dtype)
+    prior = Gaussian.from_precision(stx.diag(a([p])))
+    design = stx.diag(a([h]))
+    initial = prior.online(observation_like=design if local else None)
+
+    def update(t):
+        return initial.condition(design, t * a([h]), noise_precision=a([w]))
+
+    def mean(t):
+        return update(t).mean()[0]
+
+    # With y = t h, the posterior mean is t times the relative information gain.
+    delta = h * h * w
+    slope = delta / (p + delta)
+    t = a(1)
+    state = update(t)
+    assert state.status == stx.Status.OK
+    check(state.mean(), [slope])
+    assert_close(state.variance(), [1 / (p + delta)], rtol=5e-5, atol=0)
+    if backend.name == "jax":
+        check(jax.jit(mean)(t), slope)
+        check(jax.jvp(mean, (t,), (t,))[1], slope)
+    if backend.name != "numpy":
+        check(grad(backend, mean, t), slope)
+
+
+@pytest.mark.parametrize("local", [False, True])
+def test_complex_observation_units(backend, dtype, local):
+    a = arrays(backend, np.result_type(dtype, 1j))
+    p, h, w = (1e-12, 1e-24, 1e36) if dtype == np.float32 else (1e-40, 1e-170, 1e300)
+    design = stx.diag(a([(1 + 2j) * h])).H
+    prior = Gaussian.from_precision(stx.diag(a([p])))
+    initial = prior.online(observation_like=design if local else None)
+    state = initial.condition(design, a([h]), noise_precision=arrays(backend, dtype)([w]))
+    assert state.status == stx.Status.OK
+    check(state.mean(), [(1 + 2j) / 6])
+    check(state.variance() * p, [1 / 6])
+
+
 def test_dense_high_gain(dtype):
     eye = np.eye(2, dtype=dtype)
     diffuse, noise = (1e4, 1e-8) if dtype == np.float32 else (1e8, 1e-14)
@@ -330,6 +382,79 @@ def test_dense_missing_design(dtype):
 
     check(jax.grad(finite)(w), 2)
     check(jax.hessian(finite)(w), -4)
+
+
+@pytest.mark.parametrize("kind", ["diagonal", "dense", "scaled_selection", "mixed_selection"])
+def test_dense_missing_local_row(backend, dtype, kind):
+    a = arrays(backend, dtype)
+    prior = Gaussian.from_precision(
+        stx.diag(a([1, 1])), mean=a([1, 2]), limits=stx.Limits(max_dense_entries=4)
+    )
+    initial = prior.online()
+    y, w = a([np.nan, 3]), a([0, 2])
+
+    def design(h):
+        if kind == "diagonal":
+            return stx.diag(h)
+        if kind == "dense":
+            return stx.dense(h)
+        if kind == "scaled_selection":
+            return stx.diag(h) @ stx.selection(backend.array([1, 1]), 2)
+        return stx.dense(h) @ stx.selection(backend.array([1, 1]), 2)
+
+    def update(h):
+        return initial.condition(design(h), y, noise_precision=w)
+
+    h = a([np.nan, 1])
+    if kind == "dense":
+        h = a([[np.nan, 0], [0, 1]])
+    elif kind == "mixed_selection":
+        h = a([[np.nan, 0], [0.25, 0.75]])
+    state = update(h)
+    assert state.status == stx.Status.OK
+    check(state.mean(), [1, 8 / 3])
+    check(state.variance(), [1, 1 / 3])
+    if backend.name == "jax":
+        check(jax.jit(update)(h).mean(), [1, 8 / 3])
+    if backend.name != "numpy":
+        dh = grad(backend, lambda x: update(x).mean().sum(), h)
+        check(dh[0], 0)
+    failed = initial.condition(design(h), a([1, 3]), noise=1.0)
+    assert failed.status == stx.Status.UNRESOLVED
+    assert failed.condition(design(h), y, noise_precision=w).status == stx.Status.UNRESOLVED
+
+
+def test_missing_row_preserves_operator_failure(backend, dtype):
+    a = arrays(backend, dtype)
+    initial = Gaussian.from_covariance(stx.dense(a(np.eye(2)))).online()
+    y, w = a([np.nan, 3]), a([0, 2])
+    invalid = stx.selection(backend.array([2, 1]), 2)
+    assert initial.condition(invalid, y, noise_precision=w).status == stx.Status.VIOLATED
+    for op in (2 * stx.diag(a([np.nan, 1])), stx.inv(stx.dense(a([[0, 0], [0, 1]])))):
+        failed = initial.condition(op, y, noise_precision=w)
+        assert failed.status != stx.Status.OK
+        assert np.isnan(to_host_array(failed.mean())).all()
+
+
+def test_dense_missing_row_workspace(dtype):
+    prior = stx.dense(np.eye(2, dtype=dtype))
+    mix = stx.dense(np.array([[np.nan, 0, 0], [1, 1, 1]], dtype=dtype))
+    design = mix @ stx.selection(np.array([1, 1, 1]), 2)
+
+    def update(limits):
+        initial = Gaussian.from_covariance(prior, limits=limits).online()
+        return initial.condition(
+            design,
+            np.array([np.nan, 3], dtype=dtype),
+            noise_precision=np.array([0, 2], dtype=dtype),
+        )
+
+    for limits in (stx.Limits(max_dense_entries=4), stx.Limits(max_stored_entries=20)):
+        with pytest.raises(stx.PlanningError, match="6 dense entries and 22 stored entries"):
+            update(limits)
+    state = update(stx.Limits(max_dense_entries=6, max_stored_entries=22))
+    assert state.status == stx.Status.OK
+    check(state.mean(), [0, 18 / 19])
 
 
 def test_exact_fit_and_channels(backend, dtype):

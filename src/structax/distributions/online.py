@@ -207,6 +207,11 @@ def _guard_band_weights(factor, rhs, weight, keep):
     return guard(factor, rhs, weight, keep)
 
 
+def _weighted_norm_squared(u, weight):
+    # Squaring first can overflow or underflow even at moderate gain.
+    return k.sum(k.real((k.conj(u) * weight) * u))
+
+
 def _potter_row(carry, data):
     """Assimilate one row with covariance S Sᴴ and smooth updates at zero weight."""
     root, mean, status = carry
@@ -215,14 +220,17 @@ def _potter_row(carry, data):
     # A rejected projection must be finite before the matrix product and
     # squared norm, since even a zero recovery cotangent times infinity is NaN.
     detached = stop_gradient(u)
-    spread_ok = (status == 0) & k.isfinite(k.sum(k.real(detached * k.conj(detached))))
+    spread_ok = (
+        (status == 0)
+        & k.all(k.isfinite(detached))
+        & k.isfinite(_weighted_norm_squared(detached, stop_gradient(weight)))
+    )
     u = k.where(spread_ok, u, 0)
     column = root @ u
-    spread = k.sum(k.real(u * k.conj(u)))
-    gain = k.where(spread_ok, weight, 0) * spread
+    gain = _weighted_norm_squared(u, k.where(spread_ok, weight, 0))
     # The root contracts by alpha = sqrt(1 + gain) along u. Allow diffuse
     # priors but leave a margin below 1/eps for forming S Sᴴ in as_gaussian.
-    eps = np.finfo(canonical_dtype(spread)).eps
+    eps = np.finfo(canonical_dtype(gain)).eps
     valid = spread_ok & k.isfinite(gain) & (gain <= eps**-0.75)
     # A rejected row can overflow the prediction. Even finite predictions
     # and observations can overflow on subtraction, poisoning a zero gain.
@@ -233,6 +241,11 @@ def _potter_row(carry, data):
     status = k.maximum(status, k.where(valid, 0, int(Status.UNRESOLVED)))
     alpha = k.sqrt(1 + k.where(valid, gain, 0))
 
+    # Dividing a small weight by alpha² can flush it to zero. Apply it to
+    # the column first, keeping division first for large weights.
+    small = weight < 1
+    column = k.where(small, weight, 1) * column
+    weight = k.where(small, 1, weight)
     mean = mean + _rows((weight / (alpha * alpha)) * column, mean) * innovation
     # S' = S - c (S u) uᴴ gives 2c - c² ||u||² = weight / alpha².
     scaled = (weight / (alpha * (alpha + 1))) * column
@@ -413,11 +426,10 @@ class OnlineGaussian(PyTreeNode):
         w = k.real(_cast(value, like))
         return (1 / w if noise is not None else w), k.maximum(self.status, code)
 
-    def _local_update(self, factor, rhs, H, y, weight, status):
-        m, n = H.shape
-        local = _local(H, n)
-        if local is None:
-            raise ValueError("expected a selection or local observation")
+    def _local_design(self, local, weight, status):
+        """Mask missing rows while their entries still have independent validity."""
+        rhs = self._rhs
+        m, n = weight.shape[0], rhs.shape[0]
         selection, mix = local
         if isinstance(selection, Selection):
             indices, _ = checked_index_data(selection.indices, n)
@@ -437,14 +449,20 @@ class OnlineGaussian(PyTreeNode):
         if weight.ndim == 1:
             design = _mask_missing(weight, design)
         status = _finite(status, design)
-        design = k.where(status == 0, design, 0)
+        return indices, k.where(status == 0, design, 0), status
+
+    def _local_update(self, factor, rhs, local, y, weight, status):
+        m, n = y.shape[0], rhs.shape[0]
+        if local is None:
+            raise ValueError("expected a selection or local observation")
+        indices, design, status = self._local_design(local, weight, status)
         if self._kind == "diagonal":
             if design.ndim != 1:
                 raise ValueError("mixed rows do not preserve diagonal precision")
             if weight.ndim == 2:
                 weight = k.abs(weight[:, 0]) ** 2
             weighted = k.conj(design) * weight
-            delta = k.scatter_add(k.abs(design) ** 2 * weight, indices, n=n)
+            delta = k.scatter_add(k.real(weighted * design), indices, n=n)
             linear = k.scatter_add(_rows(weighted, y) * y, indices, n=n)
             return factor + delta, rhs + linear, status
 
@@ -516,8 +534,14 @@ class OnlineGaussian(PyTreeNode):
         correlated = isinstance(metric, Operator) and not isinstance(metric, (Diagonal, Identity))
         if correlated:
             workspace += 2 * m * m
+        local = _local(observation, n)
+        dense_size = max(n * n, m * n) if dense_state else 0
+        if dense_state and not correlated and local is not None and isinstance(local[1], Dense):
+            # Repeated selections can make the masked mix wider than its expansion.
+            columns = local[1].shape[1]
+            dense_size = max(dense_size, m * columns)
+            workspace += m * max(0, columns - n)
         if self._kind == "banded":
-            local = _local(observation, n)
             if local is None:
                 raise ValueError("expected a selection or local observation")
             mix = local[1]
@@ -533,7 +557,7 @@ class OnlineGaussian(PyTreeNode):
             self.limits,
             (self._factor, observation, y),
             n,
-            dense_size=max(n * n, m * n) if dense_state else 0,
+            dense_size=dense_size,
             workspace=workspace,
         )
         weight, status = self._noise(m, noise, noise_precision)
@@ -545,10 +569,19 @@ class OnlineGaussian(PyTreeNode):
         observed = k.where(status == 0, observed, 0)
         weight = k.where(status == 0, weight, 0)
         if dense_state:
-            design, code = self._entries(observation)
-            status = k.maximum(status, code)
-            if weight.ndim == 1:
-                design = _mask_missing(weight, design)
+            if weight.ndim == 1 and local is not None:
+                indices, design, status = self._local_design(local, weight, status)
+                if design.ndim == 1:
+                    matches = indices[:, None] == k.arange(rhs, n=n)[None, :]
+                    design = k.where(matches, design[:, None], 0)
+                else:
+                    design = k.transpose(k.scatter_add(k.transpose(design), indices, n=n))
+            else:
+                # General operators may have failed as a whole before rows are available.
+                design, code = self._entries(observation)
+                status = k.maximum(status, code)
+                if weight.ndim == 1:
+                    design = _mask_missing(weight, design)
             status = _finite(status, design)
             design = k.where(status == 0, design, 0)
             if weight.ndim == 2:
@@ -563,9 +596,7 @@ class OnlineGaussian(PyTreeNode):
             factor, rhs, status = carry
             status = _block_resolution(factor, design, weight, status)
         else:
-            factor, rhs, status = self._local_update(
-                factor, rhs, observation, observed, weight, status
-            )
+            factor, rhs, status = self._local_update(factor, rhs, local, observed, weight, status)
         return self._commit(factor, rhs, status, self, observation, y, noise, noise_precision)
 
     @domain_function
