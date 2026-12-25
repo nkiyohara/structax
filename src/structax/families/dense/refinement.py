@@ -72,8 +72,12 @@ def refinement_change(query, value, d, *, held):
     a = query.operator.operand
     dtype = promoted_working_dtype(value.dtype, query.method.residual_dtype)
     matrix = k.astype(a.in_orientation(a.matrix), dtype=dtype)
-    change = k.astype(a.in_orientation(d.direction(a.matrix)), dtype=dtype)
-    rhs = k.astype(d.direction(query.vector), dtype=dtype) - change @ k.astype(value, dtype=dtype)
+    db = d.direction(query.vector)
+    rhs = k.zeros(value.shape, dtype=dtype, like=value) if db is None else k.astype(db, dtype=dtype)
+    da = d.direction(a.matrix)
+    if da is not None:
+        change = k.astype(a.in_orientation(da), dtype=dtype)
+        rhs = rhs - change @ k.astype(value, dtype=dtype)
     return _checked_solve(_inverse.bind(held), matrix, rhs, query.method)
 
 

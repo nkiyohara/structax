@@ -95,11 +95,13 @@ def apply_tangent(query: Apply, value: Array, d: Differential, *, original=None)
 
         # With a fixed coefficient the residual direction is exactly db.
         # Avoid tracing a coefficient action (and its checks) in this case.
-        db = d.direction(original.vector) if original is not None else None
+        # Delegated dense-entry rules supply a callable without individual slots.
+        direction = getattr(d, "direction", None)
+        db = direction(original.vector) if original is not None and direction else None
         residual = (
             db
             if db is not None
-            and all(d.direction(v) is None for v in array_leaves(original.operator))
+            and all(direction(v) is None for v in array_leaves(original.operator))
             else d(rhs)
         )
         return ask(
