@@ -18,8 +18,14 @@ UNVERSIONED = ("", "llms.txt")
 _VERSION = re.compile(r"dev|\d+\.\d+")
 _LABEL = re.compile(r"^Version: dev\b.*$", re.M)
 _URL = re.compile(r"https?://[^\s<>()\[\]\"'`]+")
-# An inline link or a reference definition. Its destination is used exactly as written.
-_LINK = re.compile(r"\]\(\s*([^)\s]*)|^ {0,3}\[[^\]]+\]:[ \t]*(\S+)", re.M)
+# An inline link, a reference definition, whose destination may be on the next line, or an
+# autolink in angle brackets. The destination is used exactly as written.
+_LINK = re.compile(
+    r"\]\(\s*([^)\s]*)"
+    r"|^[ \t>]*\[[^\]]+\]:[ \t]*(?:\n[ \t>]*)?(\S+)"
+    r"|<(https?://[^\s<>]*)>",
+    re.M | re.I,
+)
 _LEAKS = {
     "mkdocstrings directive": re.compile(r":::"),
     "SVG": re.compile(r"<svg\b|\.svg\b|image/svg", re.I),
@@ -56,7 +62,7 @@ def _anchors(page: Path) -> set[str]:
 
 def _links(text: str) -> tuple[list[str], list[str]]:
     """Markdown destinations, and bare URLs without the punctuation of their sentence."""
-    destinations = [inline or reference for inline, reference in _LINK.findall(text)]
+    destinations = ["".join(groups) for groups in _LINK.findall(text)]
     bare = [match.rstrip(".,;:!?") for match in _URL.findall(_LINK.sub(" ", text))]
     return destinations, bare
 

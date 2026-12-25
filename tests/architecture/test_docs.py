@@ -414,6 +414,8 @@ def test_llms_txt_links_are_pinned_to_the_version(tmp_path, version):
         ("dev/guide/", "dev/guide/%2E%2E/../../README.md", "outside"),
         ("#structax.compute)", "#structax.compute.)", "no such anchor"),
         ("See", f"[ref]: {llms_txt.SITE}dev/reference/#structax.compute.", "no such anchor"),
+        ("See", f"[ref]:\n  {llms_txt.SITE}dev/reference/#structax.compute.\n", "no such anchor"),
+        ("See", f"<{llms_txt.SITE}dev/reference/#structax.compute.>", "no such anchor"),
         ("#structax.compute", "#structax.computed", "no such anchor"),
         (f"({llms_txt.SITE}dev/guide/)", "(guide/)", "relative link"),
         ("See", "::: structax.compute", "directive"),
@@ -438,6 +440,13 @@ def test_unfit_llms_txt_is_rejected(tmp_path, old, new, problem):
 def test_a_bare_url_may_end_a_sentence(tmp_path):
     site = llms_site(tmp_path)
     text = f"{LLMS_SOURCE}\nRead {llms_txt.SITE}dev/reference/#structax.compute.\n"
+    assert llms_txt.problems(text, site, "dev") == []
+
+
+def test_delimited_links_without_extra_punctuation_are_accepted(tmp_path):
+    site = llms_site(tmp_path)
+    url = f"{llms_txt.SITE}dev/reference/#structax.compute"
+    text = f"{LLMS_SOURCE}\n<{url}>.\n\n[one]: {url}\n[two]:\n  {url}\n"
     assert llms_txt.problems(text, site, "dev") == []
 
 
