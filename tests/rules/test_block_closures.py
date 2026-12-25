@@ -644,3 +644,38 @@ def test_round_many_modes_without_forming_entries(order):
         for core in rounded.cores:
             np.testing.assert_allclose(core, core[0, 0, 0, 0] * eye, atol=1e-14)
         np.testing.assert_allclose(np.prod([c[0, 0, 0, 0] for c in rounded.cores]), 1, rtol=1e-12)
+
+
+@pytest.mark.parametrize("promised", [False, True])
+def test_array_weighted_block_diagonal(backend, promised):
+    convert = backend.array
+    a = np.array([[3.0, 1.0], [1.0, 2.0]])
+    b = np.array([[4.0]])
+    blocks = stx.block_diag(stx.dense(convert(a)), stx.dense(convert(b)))
+    full = np.array([[3.0, 1.0, 0.0], [1.0, 2.0, 0.0], [0.0, 0.0, 4.0]])
+    weight = convert(2.0)
+    weighted = (stx.positive_scalar(weight) if promised else weight) * blocks
+    rhs = np.arange(1.0, 4.0)
+    for operator, reference in (
+        (weighted, 2 * full),
+        (weighted + blocks, 3 * full),
+        (weighted + stx.identity(3), 2 * full + np.eye(3)),
+    ):
+        np.testing.assert_allclose(value(stx.apply(operator, convert(rhs))), reference @ rhs)
+        np.testing.assert_allclose(
+            value(stx.solve(operator, convert(rhs))), np.linalg.solve(reference, rhs)
+        )
+        expected = np.linalg.slogdet(reference)[1]
+        np.testing.assert_allclose(value(stx.logdet(operator)), expected)
+        np.testing.assert_allclose(value(stx.logabsdet(operator)), expected)
+        np.testing.assert_allclose(
+            value(stx.trace(stx.inv(operator))), np.trace(np.linalg.inv(reference))
+        )
+
+
+def test_array_weighted_block_diagonal_gradient():
+    def objective(w):
+        blocks = stx.block_diag(stx.dense(jnp.eye(2)), stx.dense(jnp.array([[3.0]])))
+        return stx.compute(stx.logdet(w * blocks), limits=LIMITS)
+
+    np.testing.assert_allclose(jax.jit(jax.grad(objective))(jnp.array(2.0)), 3 / 2)

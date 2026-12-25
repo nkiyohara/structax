@@ -28,6 +28,7 @@ from ..operators import (
     Operator,
     Orthonormal,
     Permutation,
+    PositiveScalar,
     Product,
     Sum,
     Triangular,
@@ -833,18 +834,60 @@ def slogdet_from_logdet(a: Operator) -> tuple[Array, Array]:
     return guard(phase, require(kernels.isfinite(magnitude))), magnitude
 
 
+def _absorb_logdet_phase(part, phase):
+    """Move one unit phase into stored entries without forming a Kronecker product."""
+    if isinstance(part, Dense):
+        entries = kernels.astype(part.in_orientation(part.matrix), dtype=phase.dtype)
+        return Dense(phase * entries)
+    if isinstance(part, Kronecker):
+        for i, factor in enumerate(part.factors):
+            # Unary negation is represented as a one-term sum.
+            if (
+                isinstance(factor, Sum)
+                and len(factor.terms) == 1
+                and type(factor.weights[0]) in (int, float, complex)
+                and factor.weights[0] == -1
+            ):
+                scaled = _absorb_logdet_phase(factor.terms[0], -phase)
+            else:
+                scaled = _absorb_logdet_phase(factor, phase)
+            if scaled is not None:
+                return Kronecker((*part.factors[:i], scaled, *part.factors[i + 1 :]))
+    return None
+
+
 @reduction(LogDet, where=lambda a: len(a.terms) == 1, proof="Structax.Closure.logdet_weighted")
 def logdet_weighted(a: Sum) -> Array:
-    """Positive real scaling adds n log(w) to the positive log determinant."""
-    (weight,), (part,) = a.weights, a.terms
-    weight = weight_value(weight, working_precision(a))
-    valid = (
-        kernels.isfinite(weight) & kernels.eq(kernels.imag(weight), 0) & (kernels.real(weight) > 0)
-    )
-    return guard(
-        int(a.shape[0]) * kernels.log(kernels.real(weight)) + _ask_scalar(logdet(part)),
-        verify_promise(positive_definite, a, valid),
-    )
+    """Positive real scaling adds n log(w) to the positive log determinant.
+
+    For general weights, check the phase together with the operator.
+    """
+    (w,), (part,) = a.weights, a.terms
+    weight = weight_value(w, working_precision(a))
+    finite = kernels.isfinite(weight)
+    n = int(a.shape[0])
+    if not n:
+        return guard(kernels.constant(value=0, dtype=real_dtype(a)), require(finite))
+
+    if (
+        factored_forms.positive_literal_weights(a)
+        or isinstance(w, PositiveScalar)
+        or positive_definite in core.properties_of(part)
+    ):
+        scale = kernels.real(weight)
+        valid = kernels.eq(kernels.imag(weight), 0) & (scale > 0)
+    else:
+        scale = kernels.abs(weight)
+        valid = scale > 0
+        safe = finite & valid
+        phase = checked_input(weight, safe) / checked_input(scale, safe)
+        # An unknown phase must not let the substituted unit refute definiteness.
+        part = _absorb_logdet_phase(part, kernels.where(finite, phase, np.nan))
+        if part is None:
+            raise Unsupported("the weight's phase must be checked on the whole operator")
+
+    value = n * kernels.log(checked_input(scale, finite & valid)) + _ask_scalar(logdet(part))
+    return _checked_logdet_result(a, value, valid, finite)
 
 
 @reduction(

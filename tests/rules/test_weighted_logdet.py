@@ -1,0 +1,115 @@
+"""Checked log determinants under real scaling and complex phase cancellation."""
+
+import jax
+import jax.numpy as jnp
+import numpy as np
+import pytest
+from support.arrays import assert_ok_value
+
+import structax as stx
+
+NO_FORMATION = stx.Limits(max_dense_entries=0)
+D = np.diag([2.0, 3.0])
+
+
+@pytest.mark.parametrize("limits", [stx.Limits(), NO_FORMATION])
+@pytest.mark.parametrize("weight", [-1.0, np.array(-1.0), np.array(2.0)])
+def test_scaled_hermitian_dense(weight, limits):
+    part = stx.dense(np.sign(weight) * D, stx.hermitian)
+    with stx.use_backend("numpy"):
+        result = stx.results(stx.logdet(weight * part), limits=limits)
+    assert result.ok
+    np.testing.assert_allclose(result.value, np.log(6) + 2 * np.log(abs(weight)))
+
+
+@pytest.mark.parametrize("limit", [0, 4])
+@pytest.mark.parametrize("weight", [-1.0, np.array(-1.0), np.array(2.0)])
+def test_scaled_kronecker(weight, limit):
+    left = stx.dense(np.sign(weight) * D, stx.hermitian)
+    right = stx.dense(D, stx.hermitian)
+    query = stx.logdet(weight * stx.kron(left, right))
+    with stx.use_backend("numpy"):
+        result = stx.results(query, limits=stx.Limits(max_dense_entries=limit))
+    assert result.ok
+    np.testing.assert_allclose(result.value, 4 * (np.log(6) + np.log(abs(weight))))
+
+
+def test_scaled_kronecker_with_negated_operator():
+    h = stx.dense(D, stx.hermitian)
+    query = stx.logdet(np.array(-1.0) * stx.kron(-h, h))
+    result = stx.results(query, limits=NO_FORMATION)
+    assert result.ok
+    np.testing.assert_allclose(result.value, 4 * np.log(6))
+
+
+def test_scaled_complex_adjoint(backend):
+    a = backend.array(1j * D)
+    w = backend.array(2j)
+    for part, expected in (
+        (stx.dense(a).H, np.log(24)),
+        (stx.kron(stx.dense(a).H, stx.dense(backend.array(D))), 4 * np.log(12)),
+    ):
+        result = stx.results(stx.logdet(w * part), limits=NO_FORMATION)
+        assert_ok_value(result, expected, rtol=1e-12, atol=1e-12)
+
+
+def test_negative_scaling_inside_direct_sum():
+    blocks = stx.block_diag(-1.0 * stx.dense(-D, stx.hermitian), stx.dense(D))
+    result = stx.results(stx.logdet(blocks), limits=NO_FORMATION)
+    assert result.ok
+    np.testing.assert_allclose(result.value, 2 * np.log(6))
+
+
+def test_logdet_rejects_nonpositive_operators():
+    part = stx.dense(D, stx.hermitian)
+    for operator in (
+        np.array(-1.0) * stx.kron(part, part),
+        -1.0 * stx.dense(np.diag([-2.0, 3.0]), stx.hermitian),
+        stx.dense(-D),
+        0.0 * part,
+        np.array(0.0) * part,
+        np.array(-1.0) * stx.dense(D, stx.positive_definite),
+        stx.positive_scalar(np.array(-1.0)) * stx.dense(-D),
+        stx.positive_scalar(np.array(np.nan)) * part,
+    ):
+        result = stx.results(stx.logdet(operator), limits=NO_FORMATION)
+        assert result.status == stx.Status.VIOLATED
+        assert np.isnan(result.value)
+
+
+@pytest.mark.parametrize("property_", [stx.hermitian, stx.positive_definite])
+@pytest.mark.parametrize("weight", [np.nan, np.inf, -np.inf])
+def test_nonfinite_scaling_is_unresolved(property_, weight):
+    for w in (weight, np.array(weight)):
+        query = stx.logdet(w * stx.dense(D, property_))
+        with stx.use_backend("numpy"):
+            result = stx.results(query, limits=NO_FORMATION)
+        assert result.status == stx.Status.UNRESOLVED
+        assert np.isnan(result.value)
+
+
+def _scaled_logdet(w, a):
+    return stx.compute(stx.logdet(w * stx.dense(a, stx.hermitian)), limits=NO_FORMATION)
+
+
+def test_scaled_logdet_rebinds_sign_and_differentiates():
+    evaluate = jax.jit(jax.value_and_grad(_scaled_logdet, argnums=(0, 1)))
+    for w in (2.0, -2.0):
+        a = np.sign(w) * D
+        value, (dw, da) = evaluate(jnp.asarray(w), jnp.asarray(a))
+        np.testing.assert_allclose(value, np.log(24))
+        np.testing.assert_allclose(dw, 2 / w)
+        np.testing.assert_allclose(da, np.linalg.inv(a))
+
+
+@pytest.mark.torch
+def test_scaled_logdet_torch_gradients():
+    torch = pytest.importorskip("torch")
+    for scale in (2.0, -2.0):
+        w = torch.tensor(scale, dtype=torch.float64, requires_grad=True)
+        a = torch.tensor(np.sign(scale) * D, requires_grad=True)
+        value = _scaled_logdet(w, a)
+        dw, da = torch.autograd.grad(value, (w, a))
+        np.testing.assert_allclose(value.detach(), np.log(24))
+        np.testing.assert_allclose(dw, 2 / scale)
+        np.testing.assert_allclose(da, np.linalg.inv(np.sign(scale) * D))
