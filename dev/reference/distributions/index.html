@@ -6292,6 +6292,10 @@ to roll back a failed update, or vectorize independent streams.</p>
         <p>Assimilate y = observation x + ε, preserving the prior's channel count.</p>
 <p>Supply exactly one noise covariance or precision. Zero scalar or
 diagonal precision omits the corresponding rows, including NaN data.
+Missing rows may contain NaN design entries in dense, diagonal,
+identity and selection observations, including a selection multiplied
+on the left by a dense or diagonal operator. Other operators must
+pass their checks as a whole.
 In a banded state, a missing row that would widen the band has a NaN
 precision derivative because no positive weight is admissible.
 A failed update poisons the entire state until explicitly recovered.</p>
