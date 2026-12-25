@@ -94,29 +94,31 @@ text, as described in
 
 ## Performance
 
-On one NVIDIA GeForce RTX 3090 (24 GB), each timing gives **Structax default / Structax
-with residual verification off / hand-written baseline** in milliseconds
-(median of 15 synchronized warm calls, float64). LOC gives Structax / baseline.
-Both Kronecker cases solve and compute a log determinant without forming the full matrix.
+Each timing gives **Structax default / Structax with residual verification off /
+hand-written baseline** in milliseconds on an NVIDIA GeForce RTX 3090 (24 GB).
+We report the median of five fresh process medians, each from 15 synchronized
+warm calls in float64. LOC gives Structax / baseline. Both Kronecker cases
+solve and compute a log determinant without forming the full matrix.
 
 | Problem | Hand-written baseline | JAX CUDA (JIT) | PyTorch CUDA (eager) | JAX LOC |
 |---|---|---:|---:|---:|
-| Kronecker product + noise + rank 16, order 16,384 | Exact Woodbury | 15.242 / 12.056 / 13.180 | 23.897 / 20.584 / 13.097 | 3 / 12 |
-| Kronecker sum, order 16,384 | Two eigendecompositions | 13.650 / 12.707 / 12.331 | 19.809 / 16.036 / 12.055 | 2 / 6 |
-| Four-state Kalman filter, 16,384 steps | Parallel scan | 20.398 / 19.286 / 9.827 | 790.196 / 253.038 / 49.250 | 2 / 32 |
-| Online Gaussian, 128 updates in 256 dimensions | Potter root update | 15.650 / 14.275 / 4.885 | 642.026 / 635.439 / 21.250 | 6 / 11 |
+| Kronecker product + noise + rank 16, order 16,384 | Exact Woodbury | 15.193 / 13.927 / 13.161 | 24.155 / 20.739 / 13.084 | 3 / 12 |
+| Kronecker sum, order 16,384 | Two eigendecompositions | 14.540 / 12.692 / 12.395 | 20.222 / 16.591 / 12.091 | 2 / 6 |
+| Four-state Kalman filter, 16,384 steps | Parallel scan | 20.227 / 21.892 / 9.734 | 787.944 / 261.476 / 50.012 | 2 / 32 |
+| Online Gaussian, 128 updates in 256 dimensions | Potter root update | 15.449 / 15.530 / 4.974 | 652.485 / 653.294 / 22.332 | 6 / 11 |
 
-**All four hand-written baselines above beat default Structax on both backends.**
-With `verify_residuals=False`, the JAX product edged ahead of Woodbury.
+**All four hand-written baselines were faster on both backends with either
+verification setting.** On JAX the Kronecker product and sum came within
+6% of the exact baselines with verification off, in 3 and 2 lines of code.
 Both product plans beat PCG plus stochastic log determinant estimation.
-Both Structax settings beat sequential scanning but lost to the hand-written parallel scan.
-The default JAX filter took 131.6 seconds on its first call.
-The default online update beat full rebuild on JAX (15.65 vs 60.28 ms)
-and lost on eager PyTorch (642.03 vs 48.81 ms).
+Both Structax settings beat sequential scanning but lost to the hand-written
+parallel scan. The first default JAX filter call took 133.7 seconds (median).
+The default online update beat full rebuild on JAX (15.45 vs 60.37 ms)
+and lost on eager PyTorch (652.49 vs 49.76 ms).
 
 `verify_residuals=True` checks direct solves by applying the original operator.
 Turning it off keeps factorization and convergence checks. The largest measured
-speedup was 3.12× for the PyTorch filter. See [checks and speedups](guide/frameworks-and-backends.md#what-residual-verification-checks).
+speedup was 3.01× for the PyTorch filter. See [checks and speedups](guide/frameworks-and-backends.md#what-residual-verification-checks).
 
 Driver 535.183.01 reports CUDA 12.2, so we used PyTorch 2.14.1+cu126.
 Full-graph capture failed on all four calls here. On PyTorch 2.15 and 2.16

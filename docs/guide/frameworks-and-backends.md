@@ -789,7 +789,7 @@ sparse factorizations, parallel scans, sampling and derivatives run on the GPU.
 
 ### RTX 3090 benchmarks
 
-These forward calls use float64 on one NVIDIA GeForce RTX 3090 (24 GB),
+These forward calls use float64 on a single NVIDIA GeForce RTX 3090 (24 GB) per call,
 driver 535.183.01 (CUDA 12.2), CUDA toolkit 12.6.68 and Python 3.12.10. The checkout at
 `be4c34227c8281167809fbe5f3e082901d790650` reports Structax 0.5.0.
 The two environments use JAX 0.8.2 with CUDA runtime 12.9 and PyTorch 2.14.1+cu126
@@ -799,18 +799,26 @@ for these eager timings. Treat them as measurements of this configuration only.
 The [raw JSON lines](https://github.com/nkiyohara/structax/blob/main/benchmarks/results/rtx3090.jsonl)
 use index zero for Structax and number the baselines in table order.
 
-Each row runs in a fresh process on the same seeded inputs. First call includes
-tracing, planning, compilation where applicable, library initialization and one
-execution. Warm time is the median of the next 15 calls. The timer waits for
-`jax.block_until_ready` or `torch.cuda.synchronize` on every call. Inputs are
-already on the GPU. Accuracy checks run after memory and timing measurements.
+Each row uses five fresh Python processes on the same seeded inputs. For each
+workload we ran the methods in table order once per round for five rounds.
+Within a process the first call includes tracing, planning, compilation where
+applicable, library initialization and one execution. We timed the next 15
+calls separately, waiting for `jax.block_until_ready` or
+`torch.cuda.synchronize` on every call. Inputs were already on the GPU.
+
+**Warm ms is the median of five process medians.** First ms is the median
+of the five first calls. Peak MiB and each error are the largest observed
+across the five processes. The JSON lines retain all five samples per row.
+These are descriptive measurements on a shared server. Process variation
+can exceed a small difference between methods.
 
 JAX peak is the device allocator's process high-water mark
 (`memory_stats()["peak_bytes_in_use"]`) including the first call, with
-preallocation disabled. PyTorch resets peak statistics after the first call and
-reports `max_memory_allocated()` over warm calls. Both include live inputs.
+preallocation disabled. PyTorch resets peak statistics after the first call
+and reports `max_memory_allocated()` over warm calls. Both include live inputs.
 The counters cover different intervals and exclude some driver and library
-allocations. Compare memory within a backend.
+allocations. Compare memory within a backend. Reference computations ran
+after measuring timing and memory.
 
 The Kronecker error columns give the relative residual
 $\lVert Kx-b\rVert_2/\lVert b\rVert_2$ followed by relative log determinant
@@ -819,48 +827,48 @@ uses the determinant lemma in the shifted eigenbasis for Structax and the
 exact Structax answer for SLQ. The sum reference uses eigenvalues alone.
 Filter and stream errors compare the entire array of means in relative
 Frobenius norm with the sequential filter and prefix rebuild, respectively.
-The JAX rebuild uses fixed shapes and can differ slightly from the
-variable-length prefix reference. Verify denotes `verify_residuals`.
+The JAX stream reference solves all zero-padded prefix systems in a batch
+after timing. Verify denotes `verify_residuals`.
 
 #### JAX CUDA with `jax.jit`
 
 | Workload | Method | Verify | Warm ms | First ms | Peak MiB | Relative error | JAX LOC |
 |---|---|---|---:|---:|---:|---|---:|
-| product | Structax | True | 15.242 | 4618.6 | 86.500 | 3.04e-15, 0 | 3 |
-| product | Structax | False | 12.056 | 3093.7 | 86.500 | 3.04e-15, 0 | 3 |
-| product | Woodbury | n/a | 13.180 | 1335.2 | 82.625 | 3.04e-15, 0 | 12 |
-| product | PCG + SLQ | n/a | 31.991 | 3666.8 | 110.376 | 9.11e-16, 3.94e-4 | 41 |
-| sum | Structax | True | 13.650 | 2935.4 | 80.625 | 2.53e-15, 0 | 2 |
-| sum | Structax | False | 12.707 | 1630.3 | 32.625 | 2.53e-15, 0 | 2 |
-| sum | eigh | n/a | 12.331 | 418.5 | 32.625 | 2.53e-15, 0 | 6 |
-| filter | Structax | True | 20.398 | 131592.7 | 304.128 | 5.41e-16 | 2 |
-| filter | Structax | False | 19.286 | 67274.7 | 144.503 | 4.55e-16 | 2 |
-| filter | Sequential | n/a | 422.520 | 913.6 | 64.126 | 0 | 9 |
-| filter | Parallel | n/a | 9.827 | 13432.7 | 176.130 | 5.10e-16 | 32 |
-| stream | Structax | True | 15.650 | 2604.6 | 128.754 | 1.22e-15 | 6 |
-| stream | Structax | False | 14.275 | 2450.0 | 128.754 | 1.22e-15 | 6 |
-| stream | Root update | n/a | 4.885 | 835.9 | 66.000 | 1.17e-15 | 11 |
-| stream | Rebuild | n/a | 60.283 | 413.9 | 64.755 | 3.55e-16 | 7 |
+| product | Structax | True | 15.193 | 4350.6 | 86.500 | 3.04e-15, 0 | 3 |
+| product | Structax | False | 13.927 | 3002.4 | 86.500 | 3.04e-15, 0 | 3 |
+| product | Woodbury | n/a | 13.161 | 1308.4 | 82.625 | 3.04e-15, 0 | 12 |
+| product | PCG + SLQ | n/a | 32.350 | 3834.0 | 110.376 | 9.11e-16, 3.94e-4 | 41 |
+| sum | Structax | True | 14.540 | 2806.2 | 80.625 | 2.53e-15, 0 | 2 |
+| sum | Structax | False | 12.692 | 1557.4 | 32.625 | 2.53e-15, 0 | 2 |
+| sum | eigh | n/a | 12.395 | 411.4 | 32.625 | 2.53e-15, 0 | 6 |
+| filter | Structax | True | 20.227 | 133735.0 | 304.128 | 5.41e-16 | 2 |
+| filter | Structax | False | 21.892 | 66006.7 | 144.503 | 4.55e-16 | 2 |
+| filter | Sequential | n/a | 415.713 | 894.2 | 64.126 | 0 | 9 |
+| filter | Parallel | n/a | 9.734 | 13080.0 | 176.130 | 5.11e-16 | 32 |
+| stream | Structax | True | 15.449 | 2482.4 | 128.754 | 1.21e-15 | 6 |
+| stream | Structax | False | 15.530 | 2469.9 | 128.754 | 1.21e-15 | 6 |
+| stream | Root update | n/a | 4.974 | 811.6 | 66.000 | 1.16e-15 | 11 |
+| stream | Rebuild | n/a | 60.372 | 413.8 | 64.755 | 6.21e-16 | 7 |
 
 #### PyTorch CUDA eager
 
 | Workload | Method | Verify | Warm ms | First ms | Peak MiB | Relative error | JAX LOC |
 |---|---|---|---:|---:|---:|---|---:|
-| product | Structax | True | 23.897 | 4823.5 | 15.408 | 3.04e-15, 0 | 3 |
-| product | Structax | False | 20.584 | 1923.0 | 15.531 | 3.04e-15, 0 | 3 |
-| product | Woodbury | n/a | 13.097 | 187.5 | 19.377 | 3.04e-15, 0 | 12 |
-| product | PCG + SLQ | n/a | 37.319 | 290.8 | 43.522 | 9.66e-16, 3.94e-4 | 41 |
-| sum | Structax | True | 19.809 | 1701.8 | 10.393 | 2.53e-15, 0 | 2 |
-| sum | Structax | False | 16.036 | 1715.2 | 10.387 | 2.53e-15, 0 | 2 |
-| sum | eigh | n/a | 12.055 | 139.4 | 9.628 | 2.53e-15, 0 | 6 |
-| filter | Structax | True | 790.196 | 4193.0 | 52.273 | 5.39e-16 | 2 |
-| filter | Structax | False | 253.038 | 3398.2 | 52.273 | 5.39e-16 | 2 |
-| filter | Sequential | n/a | 2503.201 | 2646.1 | 16.754 | 0 | 9 |
-| filter | Parallel | n/a | 49.250 | 1485.9 | 52.127 | 5.12e-16 | 32 |
-| stream | Structax | True | 642.026 | 2142.8 | 16.419 | 1.20e-15 | 6 |
-| stream | Structax | False | 635.439 | 2137.6 | 16.419 | 1.20e-15 | 6 |
-| stream | Root update | n/a | 21.250 | 228.4 | 11.133 | 1.18e-15 | 11 |
-| stream | Rebuild | n/a | 48.813 | 201.2 | 9.754 | 0 | 7 |
+| product | Structax | True | 24.155 | 2036.5 | 15.408 | 3.04e-15, 0 | 3 |
+| product | Structax | False | 20.739 | 1988.6 | 15.531 | 3.04e-15, 0 | 3 |
+| product | Woodbury | n/a | 13.084 | 194.4 | 19.377 | 3.04e-15, 0 | 12 |
+| product | PCG + SLQ | n/a | 35.688 | 279.2 | 43.522 | 9.66e-16, 3.94e-4 | 41 |
+| sum | Structax | True | 20.222 | 1745.1 | 10.393 | 2.53e-15, 0 | 2 |
+| sum | Structax | False | 16.591 | 1667.6 | 10.387 | 2.53e-15, 0 | 2 |
+| sum | eigh | n/a | 12.091 | 141.3 | 9.628 | 2.53e-15, 0 | 6 |
+| filter | Structax | True | 787.944 | 4000.8 | 52.273 | 5.39e-16 | 2 |
+| filter | Structax | False | 261.476 | 3531.0 | 52.273 | 5.39e-16 | 2 |
+| filter | Sequential | n/a | 2621.119 | 2708.9 | 16.754 | 0 | 9 |
+| filter | Parallel | n/a | 50.012 | 1477.8 | 52.127 | 5.12e-16 | 32 |
+| stream | Structax | True | 652.485 | 2126.3 | 16.419 | 1.20e-15 | 6 |
+| stream | Structax | False | 653.294 | 2132.6 | 16.419 | 1.20e-15 | 6 |
+| stream | Root update | n/a | 22.332 | 243.9 | 11.133 | 1.18e-15 | 11 |
+| stream | Rebuild | n/a | 49.758 | 193.2 | 9.754 | 0 | 7 |
 
 #### PyTorch compilation
 
@@ -871,12 +879,12 @@ On this host we also tried each default Structax call with
 `torch.compile(fullgraph=True, backend="inductor")`. Capture failed before
 warm measurements were possible.
 
-| Structax call | Time to failure (ms) | Capture failure |
+| Structax call | Median time to failure (ms) | Capture failure |
 |---|---:|---|
-| product | 2584.7 | `nonstrict_trace` input |
-| sum | 1885.8 | `nonstrict_trace` input |
-| filter | 1391.7 | `RLock` context manager |
-| stream | 1651.2 | `Dense` dataclass fields |
+| product | 1908.6 | `nonstrict_trace` input |
+| sum | 1906.3 | `nonstrict_trace` input |
+| filter | 1394.4 | `RLock` context manager |
+| stream | 1664.9 | `Dense` dataclass fields |
 
 The failures depend on the workload. On CPU with PyTorch 2.15 and 2.16,
 the two Kronecker workloads compiled into one graph each with zero graph
@@ -884,15 +892,16 @@ breaks and matched eager results. The filter and online calls still failed
 full-graph capture, as recorded in [issue #220](https://github.com/nkiyohara/structax/issues/220).
 The CPU results establish capture behavior only.
 
-**Default Structax lost to all four same-algorithm baselines** on both
-backends. The hand-written product and sum reuse their eigendecompositions
-without checking the residual. Only the JAX product overtook its exact
-baseline with residual verification off. Both product configurations beat
-PCG plus SLQ, which had 0.0394% relative log determinant error.
+**All four same-algorithm baselines beat Structax on both backends with
+verification on and off.** With verification off, JAX Structax took 5.8%
+longer than Woodbury and 2.4% longer than the hand-written sum. The product
+used 3 lines instead of 12 and the sum used 2 instead of 6. Both Structax
+product configurations beat PCG plus SLQ, which had 0.0394% relative log
+determinant error.
 
 Both parallel Structax configurations beat the sequential filter and lost
-to the hand-written parallel scan. On JAX the default first call took
-131.6 seconds, compared with 67.3 seconds with verification off and 13.4
+to the hand-written parallel scan. On JAX the median first call took
+133.7 seconds by default, 66.0 seconds with verification off and 13.1
 seconds for the parallel baseline. For online updates the hand-written
 Potter recurrence was fastest. Both Structax configurations beat the full
 rebuild on JAX and lost to it on eager PyTorch.
@@ -927,10 +936,10 @@ need not indicate a reproducible improvement.
 
 | Workload | JAX CUDA | PyTorch CUDA eager |
 |---|---:|---:|
-| Kronecker product | 1.264× | 1.161× |
-| Kronecker sum | 1.074× | 1.235× |
-| Parallel filter | 1.058× | 3.123× |
-| Online Gaussian | 1.096× | 1.010× |
+| Kronecker product | 1.091× | 1.165× |
+| Kronecker sum | 1.146× | 1.219× |
+| Parallel filter | 0.924× | 3.013× |
+| Online Gaussian | 0.995× | 0.999× |
 
 ### What the algorithms compute
 
@@ -980,13 +989,14 @@ The timings cover forward execution only.
 
 ### Reproduce the measurements
 
-Run from the checkout containing the benchmark with an idle GPU. Use separate
-environments so that each backend loads its own CUDA libraries.
+Run from the benchmark checkout with two idle cards. Each call uses one GPU.
+On this host the JAX filter ran on GPU 0 while GPU 1 ran the remaining JAX
+cases, then PyTorch. The devices were both RTX 3090s. Every method in a
+given workload and backend ran on the same device.
 
 ```sh
-export CUDA_VISIBLE_DEVICES=0 XLA_PYTHON_CLIENT_PREALLOCATE=false
-export JAX_ENABLE_X64=1 OPENBLAS_NUM_THREADS=1 OMP_NUM_THREADS=1
-export TORCHINDUCTOR_COMPILE_THREADS=1
+export XLA_PYTHON_CLIENT_PREALLOCATE=false JAX_ENABLE_X64=1
+export OPENBLAS_NUM_THREADS=1 OMP_NUM_THREADS=1 TORCHINDUCTOR_COMPILE_THREADS=1
 export TORCHINDUCTOR_CACHE_DIR="$(mktemp -d)"
 uv venv --python 3.12.10 /tmp/stx-jax
 uv venv --python 3.12.10 /tmp/stx-torch
@@ -994,18 +1004,25 @@ uv venv --python 3.12.10 /tmp/stx-torch
   . /tmp/stx-jax/bin/activate
   uv pip install -r benchmarks/gpu-jax-cu12.txt
   uv pip install --no-deps -e .
-  python -m benchmarks.gpu_strong_baselines --mode jax
 )
 (
   . /tmp/stx-torch/bin/activate
   uv pip install torch==2.14.1+cu126 --extra-index-url https://download.pytorch.org/whl/cu126 \
     jax==0.12.2 numpy==2.5.5 scipy==1.18.1 array-api-compat==1.16.0
   uv pip install --no-deps -e .
-  python -m benchmarks.gpu_strong_baselines --mode eager
-  for case in product sum filter stream; do
-    python -m benchmarks.gpu_strong_baselines --mode inductor "$case" 0
-  done
 )
+module=benchmarks.gpu_strong_baselines
+CUDA_VISIBLE_DEVICES=0 /tmp/stx-jax/bin/python -m "$module" --mode jax --processes 5 filter &
+filter_pid=$!
+export CUDA_VISIBLE_DEVICES=1
+for case in product sum stream; do
+  /tmp/stx-jax/bin/python -m "$module" --mode jax --processes 5 "$case"
+done
+/tmp/stx-torch/bin/python -m "$module" --mode eager --processes 5
+for case in product sum filter stream; do
+  /tmp/stx-torch/bin/python -m "$module" --mode inductor --processes 5 "$case" 0
+done
+wait "$filter_pid"
 ```
 
 For a PyTorch 2.15 or newer installation with CUDA 13.2 on a compatible

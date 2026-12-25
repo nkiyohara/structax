@@ -274,6 +274,15 @@ def reference(case, args, xp=np):
     if case == "filter":
         return bind(sequential, xp)(*args)
     if case == "stream":
+        if xp is jnp:
+            # Solve all prefix systems at once, avoiding a separate compilation per length.
+            covariance, rows, data = args
+            cross = covariance @ rows.T
+            gram = rows @ cross
+            mask = jnp.tril(jnp.ones_like(gram))
+            systems = gram * mask[:, :, None] * mask[:, None, :] + jnp.eye(len(rows))
+            weights = jnp.linalg.solve(systems, mask[:, :, None] * data)
+            return weights[:, :, 0] @ cross.T
         return prefix_rebuild(*args, xp=xp)
     a, b, *rest, rhs = args
     eye = np.eye(len(a))
@@ -422,29 +431,78 @@ def measure(mode, case, index, verify_residuals):
     )
 
 
+def summarize(rows):
+    """Combine independent process results without selecting a favorable run."""
+    fields = {"warm_ms", "first_ms", "peak_mib", "errors", "failure", "attempted_ms"}
+    metadata = {k: v for k, v in rows[0].items() if k not in fields}
+    samples = []
+    for row in rows:
+        if {k: v for k, v in row.items() if k not in fields} != metadata:
+            raise ValueError("Cannot aggregate different benchmark configurations")
+        samples.append({k: v for k, v in row.items() if k in fields})
+    summary = dict(**metadata, processes=len(rows), samples=samples)
+    if any("failure" in row for row in rows):
+        if not all("failure" in row for row in rows):
+            raise RuntimeError("Inconsistent compilation success across processes")
+        return dict(
+            **summary,
+            failure=rows[0]["failure"],
+            attempted_ms=statistics.median(row["attempted_ms"] for row in rows),
+        )
+    errors = zip(*(row["errors"] for row in rows), strict=True)
+    return dict(
+        **summary,
+        warm_ms=statistics.median(row["warm_ms"] for row in rows),
+        first_ms=statistics.median(row["first_ms"] for row in rows),
+        peak_mib=max(row["peak_mib"] for row in rows),
+        errors=[max(column) for column in errors],
+    )
+
+
+def run_case(mode, case, index, processes, skip):
+    """Interleave methods so each sees the device at several points in time."""
+    command = [sys.executable, "-m", "benchmarks.gpu_strong_baselines", "--worker", "--mode", mode]
+    indices = range(len(CASES[case])) if index is None else [index]
+    configurations = []
+    for i in indices:
+        if not skip:
+            configurations.append((str(i),))
+        if i == 0 and (skip or index is None):
+            configurations.append(("0", "--no-verify-residuals"))
+    runs = {args: [] for args in configurations}
+    for _ in range(processes):
+        for args, rows in runs.items():
+            output = subprocess.check_output([*command, case, *args], text=True)
+            rows.append(json.loads(output))
+    for rows in runs.values():
+        print(json.dumps(summarize(rows), allow_nan=False), flush=True)
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--mode", required=True, choices=("jax", "inductor", "eager"))
+    parser.add_argument("--processes", type=int, default=1, help="Fresh processes per row")
     parser.add_argument("case", nargs="?", choices=CASES)
     parser.add_argument("index", type=int, nargs="?")
     parser.add_argument("--no-verify-residuals", action="store_true")
+    parser.add_argument("--worker", action="store_true", help=argparse.SUPPRESS)
     options = parser.parse_args()
+    if options.processes < 1:
+        parser.error("--processes must be positive")
     if options.index is not None:
+        if options.index not in range(len(CASES[options.case])):
+            parser.error("Method index outside case")
         if options.no_verify_residuals and options.index != 0:
             parser.error("Only Structax methods accept --no-verify-residuals")
+    if options.worker:
         row = measure(options.mode, options.case, options.index, not options.no_verify_residuals)
         print(json.dumps(row, allow_nan=False), flush=True)
         return
-    command = [sys.executable, "-m", "benchmarks.gpu_strong_baselines", "--mode", options.mode]
-    for case, methods in CASES.items():
-        if options.case and case != options.case:
-            continue
-        for index in range(len(methods)):
-            args = [*command, case, str(index)]
-            if not options.no_verify_residuals:
-                subprocess.run(args, check=True)
-            if index == 0:
-                subprocess.run([*args, "--no-verify-residuals"], check=True)
+    for case in CASES:
+        if options.case is None or case == options.case:
+            run_case(
+                options.mode, case, options.index, options.processes, options.no_verify_residuals
+            )
 
 
 if __name__ == "__main__":

@@ -87,3 +87,50 @@ def test_published_measurements(bench):
             timing in text and text.endswith(f"| {row['loc']} |") for text in guide.splitlines()
         )
     assert not expected
+
+
+def test_process_summary(bench):
+    runs = [
+        dict(warm_ms=warm, first_ms=cold, peak_mib=peak, errors=[error, 0])
+        for warm, cold, peak, error in [(1, 10, 9, 0.1), (7, 4, 6, 0.3), (8, 30, 7, 0.2)]
+    ]
+    result = bench.summarize(runs)
+    assert result["processes"] == 3
+    assert result["warm_ms"] == 7 and result["first_ms"] == 10
+    assert result["peak_mib"] == 9 and result["errors"] == [0.3, 0]
+    assert result["samples"] == runs
+
+
+def test_headline_timings_and_labels(bench):
+    root = Path(bench.__file__).resolve().parents[1]
+    raw = root / "benchmarks/results/rtx3090.jsonl"
+    times = {}
+    labels = {
+        "product": "Kronecker product",
+        "sum": "Kronecker sum",
+        "filter": "Four-state Kalman filter",
+        "stream": "Online Gaussian",
+    }
+    for line in raw.read_text().splitlines():
+        row = json.loads(line)
+        assert row["processes"] == len(row["samples"]) == 5
+        if row["mode"] == "inductor":
+            continue
+        for key in ("warm_ms", "first_ms"):
+            assert row[key] == sorted(sample[key] for sample in row["samples"])[2]
+        times[row["case"], row["mode"], row["index"], row["verify_residuals"]] = row["warm_ms"]
+    for name in ("README.md", "docs/index.md"):
+        section = (root / name).read_text().split("## Performance\n")[1].split("\n## ")[0]
+        assert (
+            "Structax default / Structax with residual verification off / hand-written baseline"
+            in " ".join(section.split())
+        )
+        for case, methods in bench.CASES.items():
+            index = 2 if case == "filter" else 1
+            cells = []
+            for mode in ("jax", "eager"):
+                keys = [(0, True), (0, False), (index, None)]
+                cells.append(" / ".join(f"{times[case, mode, i, v]:.3f}" for i, v in keys))
+            cells.append(f"{bench.loc(methods[0])} / {bench.loc(methods[index])}")
+            rows = [line for line in section.splitlines() if line.startswith(f"| {labels[case]}")]
+            assert len(rows) == 1 and rows[0].endswith("| " + " | ".join(cells) + " |")
