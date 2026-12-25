@@ -2823,17 +2823,6 @@
 </li>
         
           <li class="md-nav__item">
-  <a href="#structax.curvature.softmax_fisher" class="md-nav__link">
-    <span class="md-ellipsis">
-      <span class="md-typeset">
-        <code class="doc-symbol doc-symbol-toc doc-symbol-function"></code>&nbsp;softmax_fisher
-      </span>
-    </span>
-  </a>
-  
-</li>
-        
-          <li class="md-nav__item">
   <a href="#structax.curvature.layer_norm_jacobian" class="md-nav__link">
     <span class="md-ellipsis">
       <span class="md-typeset">
@@ -3184,17 +3173,6 @@
 </li>
         
           <li class="md-nav__item">
-  <a href="#structax.curvature.softmax_fisher" class="md-nav__link">
-    <span class="md-ellipsis">
-      <span class="md-typeset">
-        <code class="doc-symbol doc-symbol-toc doc-symbol-function"></code>&nbsp;softmax_fisher
-      </span>
-    </span>
-  </a>
-  
-</li>
-        
-          <li class="md-nav__item">
   <a href="#structax.curvature.layer_norm_jacobian" class="md-nav__link">
     <span class="md-ellipsis">
       <span class="md-typeset">
@@ -3413,7 +3391,7 @@ without being formed.</p>
 <td><span class="arithmatex">\(U U^{\mathsf H} / m + \lambda I\)</span> for <span class="arithmatex">\(m\)</span> gradient columns</td>
 </tr>
 <tr>
-<td><a href="#structax.curvature.softmax_jacobian"><code>softmax_jacobian</code></a><code>(p)</code>, <a href="#structax.curvature.softmax_fisher"><code>softmax_fisher</code></a><code>(p)</code></td>
+<td><a href="#structax.curvature.softmax_jacobian"><code>softmax_jacobian</code></a><code>(p)</code></td>
 <td><span class="arithmatex">\(\operatorname{diag}(p) - p p^{\mathsf T}\)</span></td>
 </tr>
 <tr>
@@ -3433,8 +3411,8 @@ without being formed.</p>
 <td>The BFGS Hessian from step and gradient-change columns, a rank-<span class="arithmatex">\(2m\)</span> update of <code>scale * I</code></td>
 </tr>
 <tr>
-<td><a href="#structax.curvature.bfgs_inverse"><code>bfgs_inverse</code></a><code>(S, Y, scale=)</code></td>
-<td>The inverse BFGS Hessian, <code>scale * I + U V.T</code>, as the two-loop recursion applies it</td>
+<td><a href="#structax.curvature.bfgs_inverse"><code>bfgs_inverse</code></a><code>(S, Y, inverse_scale=)</code></td>
+<td>The inverse BFGS Hessian, <code>inverse_scale * I + U V.T</code>, as the two-loop recursion applies it</td>
 </tr>
 </tbody>
 </table>
@@ -3559,8 +3537,12 @@ Array factors are promised positive semidefinite.</p>
 
 <a href="#structax.curvature.ekfac" class="headerlink" title="Permanent link">&para;</a></h3>
 <div class="language-python doc-signature highlight"><pre><span></span><code><a id="__codelineno-0-1" name="__codelineno-0-1" href="#__codelineno-0-1"></a><span class="nf">ekfac</span><span class="p">(</span>
-<a id="__codelineno-0-2" name="__codelineno-0-2" href="#__codelineno-0-2"></a>    <span class="n">qa</span><span class="p">:</span> <span class="n"><span title="typing.Any">Any</span></span><span class="p">,</span> <span class="n">qg</span><span class="p">:</span> <span class="n"><span title="typing.Any">Any</span></span><span class="p">,</span> <span class="n">scale</span><span class="p">:</span> <span class="n"><span title="typing.Any">Any</span></span><span class="p">,</span> <span class="o">*</span><span class="p">,</span> <span class="n">damping</span><span class="p">:</span> <span class="n"><span title="typing.Any">Any</span></span> <span class="o">=</span> <span class="mf">0.0</span>
-<a id="__codelineno-0-3" name="__codelineno-0-3" href="#__codelineno-0-3"></a><span class="p">)</span> <span class="o">-&gt;</span> <span class="n"><a class="autorefs autorefs-internal" title="            Operator
+<a id="__codelineno-0-2" name="__codelineno-0-2" href="#__codelineno-0-2"></a>    <span class="n">qa</span><span class="p">:</span> <span class="n"><span title="typing.Any">Any</span></span><span class="p">,</span>
+<a id="__codelineno-0-3" name="__codelineno-0-3" href="#__codelineno-0-3"></a>    <span class="n">qg</span><span class="p">:</span> <span class="n"><span title="typing.Any">Any</span></span><span class="p">,</span>
+<a id="__codelineno-0-4" name="__codelineno-0-4" href="#__codelineno-0-4"></a>    <span class="n">eigenvalues</span><span class="p">:</span> <span class="n"><span title="typing.Any">Any</span></span><span class="p">,</span>
+<a id="__codelineno-0-5" name="__codelineno-0-5" href="#__codelineno-0-5"></a>    <span class="o">*</span><span class="p">,</span>
+<a id="__codelineno-0-6" name="__codelineno-0-6" href="#__codelineno-0-6"></a>    <span class="n">damping</span><span class="p">:</span> <span class="n"><span title="typing.Any">Any</span></span> <span class="o">=</span> <span class="mf">0.0</span><span class="p">,</span>
+<a id="__codelineno-0-7" name="__codelineno-0-7" href="#__codelineno-0-7"></a><span class="p">)</span> <span class="o">-&gt;</span> <span class="n"><a class="autorefs autorefs-internal" title="            Operator
 
 
   
@@ -3570,8 +3552,8 @@ Array factors are promised positive semidefinite.</p>
 
     <div class="doc doc-contents first">
 
-        <p>Eigenvalue-corrected K-FAC <code>Q diag(scale + damping) Qᴴ</code>, with <code>Q = QA ⊗ QG</code>.</p>
-<p>Both bases are square and unitary. <code>scale</code> contains nonnegative eigenvalues
+        <p>Eigenvalue-corrected K-FAC <code>Q diag(eigenvalues + damping) Qᴴ</code>, with <code>Q = QA ⊗ QG</code>.</p>
+<p>Both bases are square and unitary. <code>eigenvalues</code> contains nonnegative eigenvalues
 as a vector or a matrix flattened in row-major order.
 See George et al. (2018), https://arxiv.org/abs/1806.03884.</p>
 
@@ -3669,32 +3651,11 @@ or <code>stx.pinv</code> for solves.</p>
 
     </div>
 
-</div>
-
-<div class="doc doc-object doc-function">
-
-
-<h3 id="structax.curvature.softmax_fisher" class="doc doc-heading">
-<code class="doc-symbol doc-symbol-heading doc-symbol-function"></code>            <span class="doc doc-object-name doc-function-name">softmax_fisher</span>
-
-
-<a href="#structax.curvature.softmax_fisher" class="headerlink" title="Permanent link">&para;</a></h3>
-<div class="language-python doc-signature highlight"><pre><span></span><code><a id="__codelineno-0-1" name="__codelineno-0-1" href="#__codelineno-0-1"></a><span class="nf">softmax_fisher</span><span class="p">(</span><span class="n">probs</span><span class="p">:</span> <span class="n"><span title="typing.Any">Any</span></span><span class="p">)</span> <span class="o">-&gt;</span> <span class="n"><a class="autorefs autorefs-internal" title="            Operator
-
-
-  
-      dataclass
-   (structax.operators.Operator)" href="../operators/#structax.Operator">Operator</a></span>
+</div><div class="language-text highlight"><pre><span></span><code>options:
+  heading_level: 3
+  show_root_full_path: false
 </code></pre></div>
 
-    <div class="doc doc-contents first">
-
-        <p>Categorical logits Fisher metric, equal to <code>softmax_jacobian(probs)</code>.</p>
-
-
-    </div>
-
-</div>
 
 <div class="doc doc-object doc-function">
 
@@ -3816,7 +3777,7 @@ invalid histories yield non-OK, NaN query results. No damping is added.</p>
 
 <a href="#structax.curvature.bfgs_inverse" class="headerlink" title="Permanent link">&para;</a></h3>
 <div class="language-python doc-signature highlight"><pre><span></span><code><a id="__codelineno-0-1" name="__codelineno-0-1" href="#__codelineno-0-1"></a><span class="nf">bfgs_inverse</span><span class="p">(</span>
-<a id="__codelineno-0-2" name="__codelineno-0-2" href="#__codelineno-0-2"></a>    <span class="n">s</span><span class="p">:</span> <span class="n"><span title="typing.Any">Any</span></span><span class="p">,</span> <span class="n">y</span><span class="p">:</span> <span class="n"><span title="typing.Any">Any</span></span><span class="p">,</span> <span class="o">*</span><span class="p">,</span> <span class="n">scale</span><span class="p">:</span> <span class="n"><span title="typing.Any">Any</span></span> <span class="o">=</span> <span class="mf">1.0</span>
+<a id="__codelineno-0-2" name="__codelineno-0-2" href="#__codelineno-0-2"></a>    <span class="n">s</span><span class="p">:</span> <span class="n"><span title="typing.Any">Any</span></span><span class="p">,</span> <span class="n">y</span><span class="p">:</span> <span class="n"><span title="typing.Any">Any</span></span><span class="p">,</span> <span class="o">*</span><span class="p">,</span> <span class="n">inverse_scale</span><span class="p">:</span> <span class="n"><span title="typing.Any">Any</span></span> <span class="o">=</span> <span class="mf">1.0</span>
 <a id="__codelineno-0-3" name="__codelineno-0-3" href="#__codelineno-0-3"></a><span class="p">)</span> <span class="o">-&gt;</span> <span class="n"><a class="autorefs autorefs-internal" title="            Operator
 
 
@@ -3827,9 +3788,9 @@ invalid histories yield non-OK, NaN query results. No damping is added.</p>
 
     <div class="doc doc-contents first">
 
-        <p>Inverse BFGS as <code>scale * I + U V.T</code>, equivalent to the two-loop action.</p>
-<p><code>scale</code> scales the initial inverse Hessian. Thus this is the inverse of
-<code>bfgs(s, y, scale=1 / scale)</code>. The history conventions, complexity and
+        <p>Inverse BFGS as <code>inverse_scale * I + U V.T</code>, equivalent to the two-loop action.</p>
+<p><code>inverse_scale</code> scales the initial inverse Hessian. Thus this is the inverse of
+<code>bfgs(s, y, scale=1 / inverse_scale)</code>. The history conventions, complexity and
 invalid-data behavior are those of <code>bfgs</code>.</p>
 
 

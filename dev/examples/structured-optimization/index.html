@@ -3189,7 +3189,7 @@ once, so its state is carried from one chunk to the next. Each is a structured
 operator, and each is checked here against a dense computation.</p>
 <p>The notebook uses <code>stx.linalg.polar</code> and <code>stx.linalg.singular_value_function</code>
 (<a href="../../reference/functions/">Matrix functions</a>), <code>stx.tensor_ops.rowwise_kron</code> and <code>stx.kron</code>
-(<a href="../../reference/operators/">Operators</a>), and <code>causal_state_space</code> with
+(<a href="../../reference/operators/">Operators</a>), and <code>stx.structures.causal_state_space</code> with
 <code>state_response</code> from <a href="../../reference/state_space/"><code>stx.state_space</code></a>.</p>
 <p>It runs on a CPU. A GPU is optional: the sizes are kept small so that the notebook
 runs quickly on a CPU, and in Colab a GPU runtime runs the same cells unchanged with
@@ -3199,10 +3199,11 @@ larger matrices and longer sequences.</p>
 <a id="__codelineno-0-3" name="__codelineno-0-3" href="#__codelineno-0-3"></a><span class="kn">import</span><span class="w"> </span><span class="nn">numpy</span><span class="w"> </span><span class="k">as</span><span class="w"> </span><span class="nn">np</span>
 <a id="__codelineno-0-4" name="__codelineno-0-4" href="#__codelineno-0-4"></a>
 <a id="__codelineno-0-5" name="__codelineno-0-5" href="#__codelineno-0-5"></a><span class="kn">import</span><span class="w"> </span><span class="nn">structax</span><span class="w"> </span><span class="k">as</span><span class="w"> </span><span class="nn">stx</span>
-<a id="__codelineno-0-6" name="__codelineno-0-6" href="#__codelineno-0-6"></a><span class="kn">from</span><span class="w"> </span><span class="nn">structax.state_space</span><span class="w"> </span><span class="kn">import</span> <span class="n">causal_state_space</span><span class="p">,</span> <span class="n">state_response</span>
-<a id="__codelineno-0-7" name="__codelineno-0-7" href="#__codelineno-0-7"></a>
-<a id="__codelineno-0-8" name="__codelineno-0-8" href="#__codelineno-0-8"></a><span class="n">jax</span><span class="o">.</span><span class="n">config</span><span class="o">.</span><span class="n">update</span><span class="p">(</span><span class="s2">"jax_enable_x64"</span><span class="p">,</span> <span class="kc">True</span><span class="p">)</span>
-<a id="__codelineno-0-9" name="__codelineno-0-9" href="#__codelineno-0-9"></a><span class="n">rng</span> <span class="o">=</span> <span class="n">np</span><span class="o">.</span><span class="n">random</span><span class="o">.</span><span class="n">default_rng</span><span class="p">(</span><span class="mi">0</span><span class="p">)</span>
+<a id="__codelineno-0-6" name="__codelineno-0-6" href="#__codelineno-0-6"></a><span class="kn">from</span><span class="w"> </span><span class="nn">structax.state_space</span><span class="w"> </span><span class="kn">import</span> <span class="n">state_response</span>
+<a id="__codelineno-0-7" name="__codelineno-0-7" href="#__codelineno-0-7"></a><span class="kn">from</span><span class="w"> </span><span class="nn">structax.structures</span><span class="w"> </span><span class="kn">import</span> <span class="n">causal_state_space</span>
+<a id="__codelineno-0-8" name="__codelineno-0-8" href="#__codelineno-0-8"></a>
+<a id="__codelineno-0-9" name="__codelineno-0-9" href="#__codelineno-0-9"></a><span class="n">jax</span><span class="o">.</span><span class="n">config</span><span class="o">.</span><span class="n">update</span><span class="p">(</span><span class="s2">"jax_enable_x64"</span><span class="p">,</span> <span class="kc">True</span><span class="p">)</span>
+<a id="__codelineno-0-10" name="__codelineno-0-10" href="#__codelineno-0-10"></a><span class="n">rng</span> <span class="o">=</span> <span class="n">np</span><span class="o">.</span><span class="n">random</span><span class="o">.</span><span class="n">default_rng</span><span class="p">(</span><span class="mi">0</span><span class="p">)</span>
 </code></pre></div>
 <h2 id="the-polar-factor-of-a-gradient">The polar factor of a gradient<a class="headerlink" href="#the-polar-factor-of-a-gradient" title="Permanent link">&para;</a></h2>
 <p>Among all steps <span class="arithmatex">\(\Delta\)</span> with spectral norm at most one, the one that decreases the

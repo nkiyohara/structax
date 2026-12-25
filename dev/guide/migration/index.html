@@ -2142,6 +2142,17 @@
   
 </li>
       
+        <li class="md-nav__item">
+  <a href="#domain-and-method-changes" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        Domain and method changes
+      </span>
+    </span>
+  </a>
+  
+</li>
+      
     </ul>
   
 </nav>
@@ -3158,6 +3169,17 @@
   
 </li>
       
+        <li class="md-nav__item">
+  <a href="#domain-and-method-changes" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        Domain and method changes
+      </span>
+    </span>
+  </a>
+  
+</li>
+      
     </ul>
   
 </nav>
@@ -3262,7 +3284,7 @@ the count to 219. Moving 138 names, adding four namespaces and adding
 Accessing a former root name raises <code>AttributeError</code>.</p>
 <p>With <code>import structax as stx</code>, change <code>stx.CG()</code> to <code>stx.methods.CG()</code>.
 For a direct import, change <code>from structax import CG</code> to
-<code>from structax.methods import CG</code>. The constructor arguments stay the same.</p>
+<code>from structax.methods import CG</code>. Pass tuning arguments by keyword.</p>
 <p>In PyTorch, <code>stx.linear</code>, <code>stx.jacobian</code> and <code>stx.hessian</code> now raise <code>ValueError</code>
 if the result depends on a closed-over tensor whose gradient is recorded. Earlier versions
 dropped that gradient silently. See
@@ -3606,7 +3628,7 @@ the freeze.</p>
 </tr>
 <tr>
 <td><code>stx.phi_action</code></td>
-<td><code>stx.linalg.phi_action</code></td>
+<td><code>stx.linalg.phi_sum</code> or <code>stx.linalg.phi_actions</code></td>
 </tr>
 <tr>
 <td><code>stx.polar</code></td>
@@ -3982,6 +4004,85 @@ the freeze.</p>
 <tr>
 <td><code>stx.Rules</code></td>
 <td><code>stx.rules.Rules</code></td>
+</tr>
+</tbody>
+</table>
+<h2 id="domain-and-method-changes">Domain and method changes<a class="headerlink" href="#domain-and-method-changes" title="Permanent link">&para;</a></h2>
+<table>
+<thead>
+<tr>
+<th>Previous spelling</th>
+<th>Use in v0.6.0</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>eigvals</code> or <code>eigenpairs</code> with <code>homogeneous=True</code></td>
+<td><code>stx.linalg.generalized_eigvals(a, b)</code> or <code>generalized_eigenpairs(a, b)</code>. Keep <code>metric=</code> for positive definite metrics. Pass both operands to <code>generalized_schur(a, b)</code>.</td>
+</tr>
+<tr>
+<td>Builders in <code>stx.state_space</code></td>
+<td>Import <code>semiseparable</code>, <code>semiseparable_triangular</code>, <code>causal_state_space</code>, <code>block_causal_state_space</code>, <code>lti_state_space</code>, <code>diagonal_low_rank_transitions</code>, <code>compact_wy_transitions</code> and <code>householder_transitions</code> from <code>stx.structures</code>.</td>
+</tr>
+<tr>
+<td>Positional distribution parameters or <code>StudentT(...)</code></td>
+<td>Pass <code>mean=</code>, <code>linear=</code> or <code>loc=</code> to a factory. Use <code>StudentT.from_scale</code> or <code>from_inverse_scale</code>.</td>
+</tr>
+<tr>
+<td><code>Gaussian.status</code>, online <code>H=</code></td>
+<td>Inspect <code>g.mean.results().status</code>. Online states store <code>status</code> and expose <code>ok</code>. Use <code>observation=</code> in <code>condition</code> and <code>predict</code>.</td>
+</tr>
+<tr>
+<td>Batched bridge draw by default</td>
+<td>Use <code>num_samples=1</code> for a leading axis. The default returns one unbatched draw with a key. Smoothing and likelihood accept <code>parallel=True</code>. Both discretization steps expose <code>.results</code>.</td>
+</tr>
+<tr>
+<td><code>block_bidiagonal(upper=True)</code>, <code>cp_unfold(mode=i)</code></td>
+<td>Use <code>lower=False</code> and <code>row_modes=i</code> for either unfolding. Tensor <code>ones_like</code> and <code>zeros_like</code> accept <code>dtype=</code>.</td>
+</tr>
+<tr>
+<td><code>phi_action</code></td>
+<td><code>phi_sum(a, *rhs)</code> or <code>phi_actions(a, b, order=k, times=ts, method=ArnoldiFunction(num_steps=m))</code>. For shared <code>shifted_solves</code> pass <code>CG(preconditioner=None)</code>. Omission selects ordinary solves.</td>
+</tr>
+<tr>
+<td><code>downdate_cholesky</code>, <code>sign=</code></td>
+<td><code>update_cholesky(factor, u, weights=-1)</code>. Signed weights can also be a vector. Use <code>u</code>, <code>v</code> for QR and <code>factor</code>, <code>update</code> for generic updates.</td>
+</tr>
+<tr>
+<td><code>Operator.promises</code>, <code>TensorNetwork.adjoint()</code>, <code>structural_key</code>, <code>softmax_fisher</code></td>
+<td><code>.properties</code>, <code>.H</code>, <code>.topology_key</code>, <code>softmax_jacobian</code></td>
+</tr>
+<tr>
+<td><code>CyclicReduction</code>, <code>GraphProbing</code>, <code>Nystrom</code>, <code>PivotedCholesky</code>, <code>BFGS</code>, <code>LBFGS</code></td>
+<td>Use <code>stx.methods</code> for all six. <code>Nystrom(key=...)</code> still supplies its own sketch key.</td>
+</tr>
+<tr>
+<td>Krylov <code>steps</code>, Arnoldi <code>subspace_dim</code>, Lanczos <code>max_iterations</code></td>
+<td>Set <code>num_steps=</code> on the method, including for <code>krylov_projection</code>. Pass tuning options by keyword, e.g. <code>SLQ(8, num_steps=30)</code>. Arnoldi uses <code>num_cycles</code> instead of <code>num_restarts</code>. ArnoldiFunction is unrestarted. GMRES uses <code>restart</code>.</td>
+</tr>
+<tr>
+<td><code>derivative_rtol</code> and quasi-Newton <code>inner_method</code></td>
+<td>Pass <code>derivative_method=stx.methods.CG(rtol=...)</code> to the solver.</td>
+</tr>
+<tr>
+<td>Duplicate Lyapunov settings</td>
+<td>Supply each of <code>rtol</code> and <code>max_iterations</code> only once across <code>solve_lyapunov_factor</code> and <code>methods.ADI</code>. The default is 100 steps when both omit the count. Gramian solves require zero <code>atol</code>.</td>
+</tr>
+<tr>
+<td><code>chan_preconditioner</code>, <code>strang_preconditioner</code>, <code>bccb_preconditioner</code></td>
+<td><code>stx.preconditioning.circulant_preconditioner(a, kind="chan")</code> or <code>kind="strang"</code> for Toeplitz and grid inputs</td>
+</tr>
+<tr>
+<td>Hierarchical compression <code>op=</code></td>
+<td><code>hodlr_compress(a, rank, splits=..., key=...)</code> and likewise for HSS. Both randomized SVD APIs default to eight extra columns and two power iterations.</td>
+</tr>
+<tr>
+<td>LQR <code>x0</code>, fixed point <code>damping</code>, EKFAC <code>scale</code>, inverse BFGS <code>scale</code>, embedding <code>order</code></td>
+<td>Use <code>initial_state</code>, <code>relaxation</code>, <code>eigenvalues</code>, <code>inverse_scale</code> and <code>size</code>, respectively.</td>
+</tr>
+<tr>
+<td>SciPy <code>asarray=</code>, implicit JAX loading, positional Lean roots</td>
+<td>Use <code>backend=</code> for SciPy and <code>load_operator</code> or omit for the ambient backend. Equinox and Torch <code>linear(module, in_example, *args)</code> bind extra arguments to the module. Use <code>lean_root=</code> throughout Lean interop.</td>
 </tr>
 </tbody>
 </table>

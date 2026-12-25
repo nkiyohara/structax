@@ -4192,7 +4192,7 @@ It works offline without Lean or Lake. Each name is checked against the
 elaborated library during the build. The index records the Lean toolchain,
 the Mathlib revision and a digest of the sources and build configuration.</p>
 <p>To inspect a separate checkout, pass its Lean directory to
-<code>lean.theorems(root)</code> or <code>lean.prove(plan, lean_root=root)</code>. These calls read
+<code>lean.theorems(lean_root=root)</code> or <code>lean.prove(plan, lean_root=root)</code>. These calls read
 the local theorem declarations. Compile the generated source against that
 checkout to check the proof.</p>
 <div class="language-python highlight"><pre><span></span><code><a id="__codelineno-5-1" name="__codelineno-5-1" href="#__codelineno-5-1"></a><span class="kn">from</span><span class="w"> </span><span class="nn">structax.interop</span><span class="w"> </span><span class="kn">import</span> <span class="n">lean</span>

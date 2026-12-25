@@ -3437,8 +3437,10 @@ raises <code>stx.NumericalError</code> with the status, the diagnostics and a re
 stored status is <code>OK</code>. A failed proposal returns the corresponding fallback
 value, status and diagnostics. If the fallback also failed, its failure and
 any NaNs remain visible. Recovery reads stored checks, including those on
-factored and guarded operators. It never evaluates a computed <code>status</code>
-property such as the one on a Gaussian.</p>
+factored and guarded operators. It rejects computed status properties and
+laws with unevaluated checks, including <code>Gaussian</code> and <code>StudentT</code>, even
+inside a larger carry. Use a checked result such as <code>g.mean.results()</code>
+or carry an <code>OnlineGaussian</code> with its stored status.</p>
 <p>For a single result with a final <code>"column"</code> role in <code>status_axes</code>, recovery
 selects each right-hand side independently. Every dynamic leaf, including
 each measured diagnostic, must have the same leading batch dimensions and
