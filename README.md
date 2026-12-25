@@ -107,27 +107,37 @@ decorators work under `torch.compile` for PyTorch tensors, and `@stx.compute` wi
 
 ## Performance
 
-On one NVIDIA GeForce RTX 3090 (24 GB), each pair gives **Structax / baseline**
-in milliseconds (median of 15 synchronized warm calls, float64) or lines of Python.
-Both Kronecker cases solve and compute a log determinant without forming the
-full matrix.
+On one NVIDIA GeForce RTX 3090 (24 GB), each timing gives **Structax default / Structax
+with residual verification off / hand-written baseline** in milliseconds
+(median of 15 synchronized warm calls, float64). LOC gives Structax / baseline.
+Both Kronecker cases solve and compute a log determinant without forming the full matrix.
 
-| Problem | Strong baseline | JAX CUDA (JIT) | PyTorch CUDA (eager) | LOC |
+| Problem | Hand-written baseline | JAX CUDA (JIT) | PyTorch CUDA (eager) | JAX LOC |
 |---|---|---:|---:|---:|
-| Kronecker product + noise + rank 16, order 16,384 | Preconditioned CG + SLQ | 12.297 / 31.895 | 23.353 / 35.339 | 3 / 41 |
-| Kronecker sum, order 16,384 | Two eigendecompositions | 12.996 / 12.395 | 19.725 / 11.408 | 2 / 6 |
-| Four-state Kalman filter, 16,384 steps | Parallel scan | 21.508 / 9.864 | 732.409 / 49.281 | 2 / 42 |
-| Online Gaussian, 128 updates in 256 dimensions | Covariance root update | 491.021 / 4.980 | 693.894 / 21.662 | 12 / 17 |
+| Kronecker product + noise + rank 16, order 16,384 | Exact Woodbury | 15.242 / 12.056 / 13.180 | 23.897 / 20.584 / 13.097 | 3 / 12 |
+| Kronecker sum, order 16,384 | Two eigendecompositions | 13.650 / 12.707 / 12.331 | 19.809 / 16.036 / 12.055 | 2 / 6 |
+| Four-state Kalman filter, 16,384 steps | Parallel scan | 20.398 / 19.286 / 9.827 | 790.196 / 253.038 / 49.250 | 2 / 32 |
+| Online Gaussian, 128 updates in 256 dimensions | Potter root update | 15.650 / 14.275 / 4.885 | 642.026 / 635.439 / 21.250 | 6 / 11 |
 
-**The hand-written parallel filter beat Structax on both backends.**
-Structax was faster on the product and computed the exact log determinant.
-Stochastic Lanczos quadrature (SLQ) had 0.0394% relative error.
+**All four hand-written baselines above beat default Structax on both backends.**
+With `verify_residuals=False`, the JAX product edged ahead of Woodbury.
+Both product plans beat PCG plus stochastic log determinant estimation.
+Both Structax settings beat sequential scanning but lost to the hand-written parallel scan.
+The default JAX filter took 131.6 seconds on its first call.
+The default online update beat full rebuild on JAX (15.65 vs 60.28 ms)
+and lost on eager PyTorch (642.03 vs 48.81 ms).
 
-The host driver reports CUDA 12.2, so we used PyTorch 2.14.1+cu126,
-below the project's 2.15 minimum. Full-graph compilation failed for the four
-Structax calls. See the [full measurements](docs/guide/frameworks-and-backends.md#rtx-3090-benchmarks),
-[Inductor command for newer GPUs and drivers](docs/guide/frameworks-and-backends.md#reproduce-the-measurements)
-and [benchmark code](benchmarks/gpu_strong_baselines.py).
+`verify_residuals=True` checks direct solves by applying the original operator.
+Turning it off keeps factorization and convergence checks. The largest measured
+speedup was 3.12× for the PyTorch filter. See [checks and speedups](https://nkiyohara.github.io/structax/latest/guide/frameworks-and-backends/#what-residual-verification-checks).
+
+Driver 535.183.01 reports CUDA 12.2, so we used PyTorch 2.14.1+cu126.
+Full-graph capture failed on all four calls here. On PyTorch 2.15 and 2.16
+CPU, both Kronecker cases compile in one graph. The filter and online calls
+[still fail](https://github.com/nkiyohara/structax/issues/220).
+See the [full tables](https://nkiyohara.github.io/structax/latest/guide/frameworks-and-backends/#rtx-3090-benchmarks),
+[Inductor command](https://nkiyohara.github.io/structax/latest/guide/frameworks-and-backends/#reproduce-the-measurements)
+and [benchmark code](https://github.com/nkiyohara/structax/blob/main/benchmarks/gpu_strong_baselines.py).
 
 The figure below was generated for Structax 0.1.0 by
 `uv run python -m benchmarks.scaling`. It shows the solve and log determinant of a

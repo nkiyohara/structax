@@ -1,5 +1,6 @@
 """CPU parity controls for the CUDA benchmark algorithms."""
 
+import json
 from pathlib import Path
 
 import jax
@@ -36,9 +37,10 @@ def test_small_cases(bench, case, backend):
             if method is bench.pcg:
                 # A complete orthogonal probe basis makes the tiny trace exact.
                 extra = (xp.asarray(hadamard(len(host[-1])).astype(float)),)
-            actual = bench.bind(method, xp)(*args, *extra)
-            for value, target in zip(jax.tree.leaves(actual), expected, strict=True):
-                np.testing.assert_allclose(np.asarray(value), target, rtol=1e-9, atol=1e-10)
+            for verify in (True, False) if method is bench.CASES[case][0] else (True,):
+                actual = bench.bind(method, xp, verify)(*args, *extra)
+                for value, target in zip(jax.tree.leaves(actual), expected, strict=True):
+                    np.testing.assert_allclose(np.asarray(value), target, rtol=1e-9, atol=1e-10)
 
 
 @pytest.mark.parametrize("case", ["product", "sum"])
@@ -51,3 +53,37 @@ def test_structured_plan(bench, case):
         assert "woodbury" in plan
     else:
         assert "materialize_dense" not in plan
+
+
+def test_published_measurements(bench):
+    root = Path(bench.__file__).resolve().parents[1]
+    raw = root / "benchmarks/results/rtx3090.jsonl"
+    guide = (root / "docs/guide/frameworks-and-backends.md").read_text()
+    pages = [(root / name).read_text() for name in ("README.md", "docs/index.md")]
+    expected = set()
+    for case, methods in bench.CASES.items():
+        for mode in ("jax", "eager"):
+            expected.add((mode, case, 0, False))
+            for index in range(len(methods)):
+                expected.add((mode, case, index, True if index == 0 else None))
+        baseline = 2 if case == "filter" else 1
+        pair = f"| {bench.loc(methods[0])} / {bench.loc(methods[baseline])} |"
+        assert all(pair in page for page in pages)
+
+    for line in raw.read_text().splitlines():
+        row = json.loads(line)
+        index = row["index"]
+        method = bench.CASES[row["case"]][index]
+        assert row["loc"] == bench.loc(method)
+        if row["mode"] == "inductor":
+            continue
+        expected.remove((row["mode"], row["case"], index, row["verify_residuals"]))
+        assert np.isfinite(row["warm_ms"]) and row["warm_ms"] > 0
+        assert row["errors"][0] < 1e-9
+        if len(row["errors"]) == 2:
+            assert row["errors"][1] < (0.01 if method is bench.pcg else 1e-9)
+        timing = f"| {row['warm_ms']:.3f} | {row['first_ms']:.1f} |"
+        assert any(
+            timing in text and text.endswith(f"| {row['loc']} |") for text in guide.splitlines()
+        )
+    assert not expected

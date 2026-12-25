@@ -1,6 +1,7 @@
 """Synchronized CUDA comparisons. Run each method in a fresh process."""
 
 import argparse
+import ast
 import inspect
 import json
 import statistics
@@ -27,7 +28,22 @@ def noisy(a, b, d, u, rhs):
     return stx.solve(matrix, rhs), stx.logdet(matrix)
 
 
-def pcg(xp, a, b, d, u, rhs, probes):
+def woodbury(a, b, d, u, rhs, *, xp=jnp, cho_solve=jax.scipy.linalg.cho_solve):
+    lam, left = xp.linalg.eigh(a)
+    mu, right = xp.linalg.eigh(b)
+    spectrum = lam[:, None] * mu + d
+    columns = xp.concatenate((rhs[None], u.T)).reshape(-1, *a.shape)
+    projected = (left.T @ columns @ right) / spectrum
+    solved = (left @ projected @ right.T).reshape(len(columns), -1)
+    base, update = solved[0], solved[1:].T
+    core = xp.diag(xp.ones_like(u[0])) + u.T @ update
+    root = xp.linalg.cholesky(core)
+    weights = cho_solve((root, True), u.T @ base)
+    logdet = xp.log(spectrum).sum() + 2 * xp.log(root.diagonal()).sum()
+    return base - update @ weights, logdet
+
+
+def pcg(a, b, d, u, rhs, probes, *, xp=jnp):
     lam, left = xp.linalg.eigh(a)
     mu, right = xp.linalg.eigh(b)
     spectrum = lam[:, None] * mu + d
@@ -83,7 +99,7 @@ def kronecker_sum(a, b, rhs):
     return stx.solve(matrix, rhs), stx.logdet(matrix)
 
 
-def spectral(xp, a, b, rhs):
+def spectral(a, b, rhs, *, xp=jnp):
     lam, left = xp.linalg.eigh(a)
     mu, right = xp.linalg.eigh(b)
     spectrum = lam[:, None] + mu
@@ -92,12 +108,12 @@ def spectral(xp, a, b, rhs):
     return solution.reshape(-1), xp.log(spectrum).sum()
 
 
-def kalman(f, q, h, r, y):
-    model = LinearGaussianStateSpace(f, q, h, r)
+def kalman(f, q, h, r, y, *, verify_residuals=True):
+    model = LinearGaussianStateSpace(f, q, h, r, verify_residuals=verify_residuals)
     return model.filter(y, parallel=True).means
 
 
-def sequential(xp, f, q, h, r, y):
+def sequential(f, q, h, r, y, *, xp=jnp, scan=jax.lax.scan):
     def step(state, observation):
         mean, covariance = state
         cross = covariance @ h.T
@@ -107,16 +123,10 @@ def sequential(xp, f, q, h, r, y):
         return (f @ mean, f @ covariance @ f.T + q), mean
 
     state = (xp.zeros_like(f[0]), xp.diag(xp.ones_like(f[0])))
-    if xp is jnp:
-        return jax.lax.scan(step, state, y)[1]
-    means = []
-    for observation in y:
-        state, mean = step(state, observation)
-        means.append(mean)
-    return xp.stack(means)
+    return scan(step, state, y)[1]
 
 
-def associative(xp, f, q, h, r, y):
+def associative(f, q, h, r, y, *, xp=jnp, scan=jax.lax.associative_scan):
     # Särkkä and García-Fernández filtering elements, scalar observations.
     eye = xp.diag(xp.ones_like(f[0]))
     ones = xp.ones_like(y[:, :, None])
@@ -151,36 +161,20 @@ def associative(xp, f, q, h, r, y):
             backward @ k @ a + j,
         )
 
-    if xp is jnp:
-        elements = jax.lax.associative_scan(compose, elements)
-    else:
-        stride = 1
-        while stride < len(y):
-            left = tuple(v[:-stride] for v in elements)
-            right = tuple(v[stride:] for v in elements)
-            merged = compose(left, right)
-            elements = tuple(xp.cat((v[:stride], w)) for v, w in zip(elements, merged, strict=True))
-            stride *= 2
-    return elements[1][:, :, 0]
+    return scan(compose, elements)[1][:, :, 0]
 
 
-def online(xp, covariance, rows, data):
+def online(covariance, rows, data, *, verify_residuals=True, scan=jax.lax.scan):
     def step(state, pair):
         row, y = pair
-        state = state.condition(stx.dense(row[None]), y, noise=1.0)
+        state = state.condition(observation=stx.dense(row[None]), y=y, noise=1.0)
         return state, state.mean()
 
-    state = Gaussian.from_covariance(stx.dense(covariance, PD)).online()
-    if xp is jnp:
-        return jax.lax.scan(step, state, (rows, data))[1]
-    means = []
-    for pair in zip(rows, data, strict=True):
-        state, mean = step(state, pair)
-        means.append(mean)
-    return xp.stack(means)
+    prior = Gaussian.from_covariance(stx.dense(covariance, PD), verify_residuals=verify_residuals)
+    return scan(step, prior.online(), (rows, data))[1]
 
 
-def incremental(xp, covariance, rows, data):
+def incremental(covariance, rows, data, *, xp=jnp, scan=jax.lax.scan):
     # Right-multiply the covariance root by the symmetric inverse
     # square root of I + w w.T using its one non-unit eigenvalue.
     def step(state, pair):
@@ -194,36 +188,53 @@ def incremental(xp, covariance, rows, data):
         return (mean, root), mean
 
     state = (xp.zeros_like(rows[0]), xp.linalg.cholesky(covariance))
-    if xp is jnp:
-        return jax.lax.scan(step, state, (rows, data))[1]
-    means = []
-    for pair in zip(rows, data, strict=True):
-        state, mean = step(state, pair)
-        means.append(mean)
-    return xp.stack(means)
+    return scan(step, state, (rows, data))[1]
 
 
-def rebuild(xp, covariance, rows, data):
-    def posterior(design, observations):
+def rebuild(covariance, rows, data):
+    times = jnp.arange(len(data))
+
+    def step(_, end):
+        design = jnp.where(times[:, None] <= end, rows, 0.0)
         cross = covariance @ design.T
-        noise = xp.diag(xp.ones_like(observations[:, 0]))
-        weights = xp.linalg.solve(design @ cross + noise, observations)
-        return (cross @ weights)[:, 0]
+        system = design @ cross + jnp.eye(len(data), dtype=data.dtype)
+        return None, (cross @ jnp.linalg.solve(system, data))[:, 0]
 
-    if xp is jnp:
-        times = xp.arange(len(data))
+    return jax.lax.scan(step, None, times)[1]
 
-        def step(_, end):
-            design = xp.where(times[:, None] <= end, rows, 0.0)
-            return None, posterior(design, data)
 
-        return jax.lax.scan(step, None, times)[1]
-    means = [posterior(rows[:end], data[:end]) for end in range(1, len(data) + 1)]
+def loop_scan(step, state, xs, *, xp):
+    observations = zip(*xs, strict=True) if isinstance(xs, tuple) else xs
+    means = []
+    for observation in observations:
+        state, mean = step(state, observation)
+        means.append(mean)
+    return state, xp.stack(means)
+
+
+def doubling_scan(compose, elements, *, xp):
+    stride = 1
+    while stride < len(elements[0]):
+        left = tuple(v[:-stride] for v in elements)
+        right = tuple(v[stride:] for v in elements)
+        merged = compose(left, right)
+        elements = tuple(xp.cat((v[:stride], w)) for v, w in zip(elements, merged, strict=True))
+        stride *= 2
+    return elements
+
+
+def prefix_rebuild(covariance, rows, data, *, xp):
+    means = []
+    for end in range(1, len(data) + 1):
+        cross = covariance @ rows[:end].T
+        noise = xp.diag(xp.ones_like(data[:end, 0]))
+        weights = xp.linalg.solve(rows[:end] @ cross + noise, data[:end])
+        means.append((cross @ weights)[:, 0])
     return xp.stack(means)
 
 
 CASES = {
-    "product": (noisy, pcg),
+    "product": (noisy, woodbury, pcg),
     "sum": (kronecker_sum, spectral),
     "filter": (kalman, sequential, associative),
     "stream": (online, incremental, rebuild),
@@ -231,9 +242,10 @@ CASES = {
 
 
 def loc(function):
-    lines = inspect.getsource(inspect.unwrap(function)).splitlines()
-    start = next(i for i, line in enumerate(lines) if line.startswith("def "))
-    return sum(bool(s.strip()) and not s.lstrip().startswith("#") for s in lines[start + 1 :])
+    source = inspect.getsource(inspect.unwrap(function))
+    lines = source.splitlines()
+    start = ast.parse(source).body[0].body[0].lineno - 1
+    return sum(bool(s.strip()) and not s.lstrip().startswith("#") for s in lines[start:])
 
 
 def inputs(case, small=False):
@@ -260,9 +272,9 @@ def inputs(case, small=False):
 
 def reference(case, args, xp=np):
     if case == "filter":
-        return sequential(xp, *args)
+        return bind(sequential, xp)(*args)
     if case == "stream":
-        return rebuild(xp, *args)
+        return prefix_rebuild(*args, xp=xp)
     a, b, *rest, rhs = args
     eye = np.eye(len(a))
     if case == "product":
@@ -302,11 +314,32 @@ def accuracy(case, args, actual, xp):
     ]
 
 
-def bind(method, xp):
-    return method if method in (noisy, kronecker_sum, kalman) else partial(method, xp)
+def bind(method, xp, verify_residuals=True):
+    if method in (noisy, kronecker_sum):
+        return method.with_options(verify_residuals=verify_residuals)
+    if method is kalman:
+        return partial(method, verify_residuals=verify_residuals)
+    if method is online:
+        options = {} if xp is jnp else {"scan": partial(loop_scan, xp=xp)}
+        return partial(method, verify_residuals=verify_residuals, **options)
+    if xp is jnp:
+        return method
+    if method is woodbury:
+
+        def cho_solve(factor, rhs):
+            return xp.cholesky_solve(rhs[:, None], factor[0])[:, 0]
+
+        return partial(method, xp=xp, cho_solve=cho_solve)
+    if method is rebuild:
+        return partial(prefix_rebuild, xp=xp)
+    if method is associative:
+        return partial(method, xp=xp, scan=partial(doubling_scan, xp=xp))
+    if method in (incremental, sequential):
+        return partial(method, xp=xp, scan=partial(loop_scan, xp=xp))
+    return partial(method, xp=xp)
 
 
-def measure(mode, case, index):
+def measure(mode, case, index, verify_residuals):
     method = CASES[case][index]
     host = inputs(case)
     if mode == "jax":
@@ -329,7 +362,17 @@ def measure(mode, case, index):
         def sync(_):
             xp.cuda.synchronize()
 
-    fn = bind(method, xp)
+    fn = bind(method, xp, verify_residuals)
+    metadata = dict(
+        case=case,
+        index=index,
+        method=inspect.unwrap(method).__name__,
+        mode=mode,
+        verify_residuals=verify_residuals if index == 0 else None,
+        gpu=gpu,
+        version=version,
+        loc=loc(method),
+    )
     if method is pcg:
         rng = np.random.default_rng(166)
         probes = rng.choice([-1.0, 1.0], size=(32, len(host[-1])))
@@ -347,9 +390,7 @@ def measure(mode, case, index):
         if mode != "inductor":
             raise
         return dict(
-            case=case,
-            index=index,
-            mode=mode,
+            **metadata,
             failure=str(exc)[:400],
             attempted_ms=1000 * (time.perf_counter() - start),
         )
@@ -373,12 +414,7 @@ def measure(mode, case, index):
         _, exact = noisy(*args[:-1])
         errors[1] = float(abs(actual[1] / exact - 1))
     return dict(
-        case=case,
-        index=index,
-        mode=mode,
-        gpu=gpu,
-        version=version,
-        loc=loc(method),
+        **metadata,
         first_ms=cold,
         warm_ms=statistics.median(samples),
         peak_mib=peak / 2**20,
@@ -391,27 +427,24 @@ def main():
     parser.add_argument("--mode", required=True, choices=("jax", "inductor", "eager"))
     parser.add_argument("case", nargs="?", choices=CASES)
     parser.add_argument("index", type=int, nargs="?")
+    parser.add_argument("--no-verify-residuals", action="store_true")
     options = parser.parse_args()
     if options.index is not None:
-        row = measure(options.mode, options.case, options.index)
+        if options.no_verify_residuals and options.index != 0:
+            parser.error("Only Structax methods accept --no-verify-residuals")
+        row = measure(options.mode, options.case, options.index, not options.no_verify_residuals)
         print(json.dumps(row, allow_nan=False), flush=True)
         return
+    command = [sys.executable, "-m", "benchmarks.gpu_strong_baselines", "--mode", options.mode]
     for case, methods in CASES.items():
         if options.case and case != options.case:
             continue
         for index in range(len(methods)):
-            subprocess.run(
-                [
-                    sys.executable,
-                    "-m",
-                    "benchmarks.gpu_strong_baselines",
-                    "--mode",
-                    options.mode,
-                    case,
-                    str(index),
-                ],
-                check=True,
-            )
+            args = [*command, case, str(index)]
+            if not options.no_verify_residuals:
+                subprocess.run(args, check=True)
+            if index == 0:
+                subprocess.run([*args, "--no-verify-residuals"], check=True)
 
 
 if __name__ == "__main__":

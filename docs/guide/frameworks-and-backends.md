@@ -791,12 +791,12 @@ sparse factorizations, parallel scans, sampling and derivatives run on the GPU.
 
 These forward calls use float64 on one NVIDIA GeForce RTX 3090 (24 GB),
 driver 535.183.01 (CUDA 12.2), CUDA toolkit 12.6.68 and Python 3.12.10. The checkout at
-`fec293f3109c9a4daa7e0e3ac0c4e703a821d9fc` reports Structax 0.5.0.
+`be4c34227c8281167809fbe5f3e082901d790650` reports Structax 0.5.0.
 The two environments use JAX 0.8.2 with CUDA runtime 12.9 and PyTorch 2.14.1+cu126
 respectively. This PyTorch wheel is **below the project's 2.15 minimum**.
 The CUDA 13.2 build needs a newer driver. We used the CUDA 12.6 wheel
 for these eager timings. Treat them as measurements of this configuration only.
-The [raw JSON lines](https://github.com/nkiyohara/structax/blob/main/benchmarks/rtx3090.jsonl)
+The [raw JSON lines](https://github.com/nkiyohara/structax/blob/main/benchmarks/results/rtx3090.jsonl)
 use index zero for Structax and number the baselines in table order.
 
 Each row runs in a fresh process on the same seeded inputs. First call includes
@@ -819,60 +819,118 @@ uses the determinant lemma in the shifted eigenbasis for Structax and the
 exact Structax answer for SLQ. The sum reference uses eigenvalues alone.
 Filter and stream errors compare the entire array of means in relative
 Frobenius norm with the sequential filter and prefix rebuild, respectively.
-These references score zero by construction.
+The JAX rebuild uses fixed shapes and can differ slightly from the
+variable-length prefix reference. Verify denotes `verify_residuals`.
 
 #### JAX CUDA with `jax.jit`
 
-| Method | Warm ms | First ms | Peak MiB | Relative error | LOC |
-|---|---:|---:|---:|---|---:|
-| Product, Structax | 12.297 | 4124.3 | 86.500 | 3.04e-15, 0 | 3 |
-| Product, PCG + SLQ | 31.895 | 3829.4 | 110.376 | 9.11e-16, 3.94e-4 | 41 |
-| Sum, Structax | 12.996 | 2646.5 | 80.625 | 2.53e-15, 0 | 2 |
-| Sum, eigh | 12.395 | 424.0 | 32.625 | 2.53e-15, 0 | 6 |
-| Filter, Structax | 21.508 | 161098.5 | 256.220 | 5.43e-16 | 2 |
-| Filter, sequential | 413.906 | 964.4 | 64.126 | 0 | 15 |
-| Filter, parallel | 9.864 | 13097.3 | 176.130 | 5.11e-16 | 42 |
-| Stream, Structax | 491.021 | 3189.3 | 64.755 | 2.48e-15 | 12 |
-| Stream, incremental | 4.980 | 823.3 | 66.000 | 1.17e-15 | 17 |
-| Stream, rebuild | 59.899 | 416.1 | 64.755 | 0 | 13 |
+| Workload | Method | Verify | Warm ms | First ms | Peak MiB | Relative error | JAX LOC |
+|---|---|---|---:|---:|---:|---|---:|
+| product | Structax | True | 15.242 | 4618.6 | 86.500 | 3.04e-15, 0 | 3 |
+| product | Structax | False | 12.056 | 3093.7 | 86.500 | 3.04e-15, 0 | 3 |
+| product | Woodbury | n/a | 13.180 | 1335.2 | 82.625 | 3.04e-15, 0 | 12 |
+| product | PCG + SLQ | n/a | 31.991 | 3666.8 | 110.376 | 9.11e-16, 3.94e-4 | 41 |
+| sum | Structax | True | 13.650 | 2935.4 | 80.625 | 2.53e-15, 0 | 2 |
+| sum | Structax | False | 12.707 | 1630.3 | 32.625 | 2.53e-15, 0 | 2 |
+| sum | eigh | n/a | 12.331 | 418.5 | 32.625 | 2.53e-15, 0 | 6 |
+| filter | Structax | True | 20.398 | 131592.7 | 304.128 | 5.41e-16 | 2 |
+| filter | Structax | False | 19.286 | 67274.7 | 144.503 | 4.55e-16 | 2 |
+| filter | Sequential | n/a | 422.520 | 913.6 | 64.126 | 0 | 9 |
+| filter | Parallel | n/a | 9.827 | 13432.7 | 176.130 | 5.10e-16 | 32 |
+| stream | Structax | True | 15.650 | 2604.6 | 128.754 | 1.22e-15 | 6 |
+| stream | Structax | False | 14.275 | 2450.0 | 128.754 | 1.22e-15 | 6 |
+| stream | Root update | n/a | 4.885 | 835.9 | 66.000 | 1.17e-15 | 11 |
+| stream | Rebuild | n/a | 60.283 | 413.9 | 64.755 | 3.55e-16 | 7 |
 
 #### PyTorch CUDA eager
 
-| Method | Warm ms | First ms | Peak MiB | Relative error | LOC |
-|---|---:|---:|---:|---|---:|
-| Product, Structax | 23.353 | 4876.5 | 15.536 | 3.04e-15, 0 | 3 |
-| Product, PCG + SLQ | 35.339 | 282.6 | 43.522 | 9.66e-16, 3.94e-4 | 41 |
-| Sum, Structax | 19.725 | 1688.3 | 10.393 | 2.53e-15, 0 | 2 |
-| Sum, eigh | 11.408 | 142.0 | 9.628 | 2.53e-15, 0 | 6 |
-| Filter, Structax | 732.409 | 4187.9 | 52.273 | 5.39e-16 | 2 |
-| Filter, sequential | 2494.651 | 2604.7 | 16.753 | 0 | 15 |
-| Filter, parallel | 49.281 | 1477.3 | 45.127 | 5.12e-16 | 42 |
-| Stream, Structax | 693.894 | 2160.0 | 18.622 | 2.56e-15 | 12 |
-| Stream, incremental | 21.662 | 222.4 | 10.631 | 1.18e-15 | 17 |
-| Stream, rebuild | 49.217 | 184.7 | 9.753 | 0 | 13 |
+| Workload | Method | Verify | Warm ms | First ms | Peak MiB | Relative error | JAX LOC |
+|---|---|---|---:|---:|---:|---|---:|
+| product | Structax | True | 23.897 | 4823.5 | 15.408 | 3.04e-15, 0 | 3 |
+| product | Structax | False | 20.584 | 1923.0 | 15.531 | 3.04e-15, 0 | 3 |
+| product | Woodbury | n/a | 13.097 | 187.5 | 19.377 | 3.04e-15, 0 | 12 |
+| product | PCG + SLQ | n/a | 37.319 | 290.8 | 43.522 | 9.66e-16, 3.94e-4 | 41 |
+| sum | Structax | True | 19.809 | 1701.8 | 10.393 | 2.53e-15, 0 | 2 |
+| sum | Structax | False | 16.036 | 1715.2 | 10.387 | 2.53e-15, 0 | 2 |
+| sum | eigh | n/a | 12.055 | 139.4 | 9.628 | 2.53e-15, 0 | 6 |
+| filter | Structax | True | 790.196 | 4193.0 | 52.273 | 5.39e-16 | 2 |
+| filter | Structax | False | 253.038 | 3398.2 | 52.273 | 5.39e-16 | 2 |
+| filter | Sequential | n/a | 2503.201 | 2646.1 | 16.754 | 0 | 9 |
+| filter | Parallel | n/a | 49.250 | 1485.9 | 52.127 | 5.12e-16 | 32 |
+| stream | Structax | True | 642.026 | 2142.8 | 16.419 | 1.20e-15 | 6 |
+| stream | Structax | False | 635.439 | 2137.6 | 16.419 | 1.20e-15 | 6 |
+| stream | Root update | n/a | 21.250 | 228.4 | 11.133 | 1.18e-15 | 11 |
+| stream | Rebuild | n/a | 48.813 | 201.2 | 9.754 | 0 | 7 |
 
-#### PyTorch CUDA full-graph attempts on Structax
+#### PyTorch compilation
 
-| Method | Warm ms | First ms | Peak MiB | Relative error | LOC |
-|---|---:|---:|---:|---|---:|
-| Product, Structax | failed | 2469.4 | n/a | n/a | n/a |
-| Sum, Structax | failed | 1945.6 | n/a | n/a | n/a |
-| Filter, Structax | failed | 1395.2 | n/a | n/a | n/a |
-| Stream, Structax | failed | 1468.8 | n/a | n/a | n/a |
+The PyTorch table uses eager execution for every method. The RTX 3090 host
+runs driver 535.183.01, which reports CUDA 12.2. We used the compatible
+PyTorch 2.14.1+cu126 wheel. The CUDA 13.2 build requires a newer driver.
+On this host we also tried each default Structax call with
+`torch.compile(fullgraph=True, backend="inductor")`. Capture failed before
+warm measurements were possible.
 
-On this wheel, Dynamo rejected inputs to `nonstrict_trace` for both Structax
-solves, an `RLock` in the filter and dataclass field access on `Dense` in the
-online update. First call here measures time to failure. Both sides of the
-PyTorch timing comparison ran in eager mode in separate processes.
+| Structax call | Time to failure (ms) | Capture failure |
+|---|---:|---|
+| product | 2584.7 | `nonstrict_trace` input |
+| sum | 1885.8 | `nonstrict_trace` input |
+| filter | 1391.7 | `RLock` context manager |
+| stream | 1651.2 | `Dense` dataclass fields |
 
-**The hand-written parallel filter was faster on both backends.** On JAX,
-Structax took 21.508 ms against 9.864 ms for the parallel baseline and
-413.906 ms for the sequential filter. Its first call took 161 seconds.
-The hand-written parallel scan specializes to scalar observations and omits
-the general filter's status handling. These timings do not isolate check costs.
-The covariance root update also beat the QR update on both backends.
-Structax won the product comparison with an exact determinant, while SLQ
-had 0.0394% relative error.
+The failures depend on the workload. On CPU with PyTorch 2.15 and 2.16,
+the two Kronecker workloads compiled into one graph each with zero graph
+breaks and matched eager results. The filter and online calls still failed
+full-graph capture, as recorded in [issue #220](https://github.com/nkiyohara/structax/issues/220).
+The CPU results establish capture behavior only.
+
+**Default Structax lost to all four same-algorithm baselines** on both
+backends. The hand-written product and sum reuse their eigendecompositions
+without checking the residual. Only the JAX product overtook its exact
+baseline with residual verification off. Both product configurations beat
+PCG plus SLQ, which had 0.0394% relative log determinant error.
+
+Both parallel Structax configurations beat the sequential filter and lost
+to the hand-written parallel scan. On JAX the default first call took
+131.6 seconds, compared with 67.3 seconds with verification off and 13.4
+seconds for the parallel baseline. For online updates the hand-written
+Potter recurrence was fastest. Both Structax configurations beat the full
+rebuild on JAX and lost to it on eager PyTorch.
+
+### What residual verification checks
+
+With `verify_residuals=True` (the default), a direct square solve applies
+the original structured operator to each solution column. The compiled
+program compares the norm of $Ax-b$ with a scaled tolerance using array
+operations, without a host branch or extra synchronization. The scale
+uses a lower bound on the operator norm times the solution norm plus the
+right-hand-side norm. When the bound is unavailable the check uses the
+norm of $Ax$ in the first term.
+
+A failed residual check gives `Result.status` of `UNRESOLVED` for an
+otherwise valid column. A detected violation of a structural promise gives
+`VIOLATED`. Only columns passing all applicable checks get `OK`. The
+default error policy masks failed columns with NaN. This test measures
+backward error and cannot guarantee small forward error for an
+ill-conditioned system.
+
+`verify_residuals=False` skips the extra residual matvec. Factorization,
+promise, finiteness and iterative convergence checks remain. A filter can
+contain many checked solves. The scalar Potter update acts on a covariance
+root directly and has no per-step solve residual to skip. Both online runs
+set the option on the Gaussian prior. Timing differences there include
+run-to-run variation.
+
+Each ratio divides the warm median with verification on by the median with
+it off. These are separate process measurements, so small ratios near one
+need not indicate a reproducible improvement.
+
+| Workload | JAX CUDA | PyTorch CUDA eager |
+|---|---:|---:|
+| Kronecker product | 1.264× | 1.161× |
+| Kronecker sum | 1.074× | 1.235× |
+| Parallel filter | 1.058× | 3.123× |
+| Online Gaussian | 1.096× | 1.010× |
 
 ### What the algorithms compute
 
@@ -882,7 +940,9 @@ had 0.0394% relative error.
   a rank-16 update. Its plan shares the factor eigendecompositions and uses
   Woodbury. The planner counts the dense 16 by 16 correction, so a zero
   formation cap rejects the query. We set `max_dense_entries=256` for that
-  core. The sum uses `max_dense_entries=0`. The hand-written sum divides in
+  core. The exact Woodbury baseline transforms the right-hand side and
+  update together, factors the core once and uses the determinant lemma.
+  The sum uses `max_dense_entries=0`. The hand-written sum divides in
   the joint eigenbasis and sums the logs of pairwise eigenvalue sums.
 - The matrix-free product baseline preconditions CG with the shifted
   Kronecker product. It takes 17 steps (rank plus one) and estimates the
@@ -895,22 +955,28 @@ had 0.0394% relative error.
   García-Fernández with `jax.lax.associative_scan` or PyTorch iterative
   doubling. Both parallel methods work with four by four matrices.
 - The online comparison returns all 128 posterior means for a 256-dimensional
-  Gaussian with scalar observations and unit noise. Structax updates a
-  precision root by QR. The incremental baseline updates a covariance root
-  with a rank-one inverse square root. Rebuild solves the observation
+  Gaussian with scalar observations and unit noise. Structax and the incremental
+  baseline use Potter updates of a covariance root. Structax also checks
+  projection, gain and state validity. Rebuild solves the observation
   system from scratch at each prefix. JAX uses `lax.scan` for all three
   methods and the sequential filter. To keep fixed shapes, the JAX rebuild
   zeros future design rows in a 128-row system. PyTorch uses Python loops
   and rebuilds only the observed prefix.
 
 The [benchmark source](https://github.com/nkiyohara/structax/blob/main/benchmarks/gpu_strong_baselines.py)
-counts nonblank physical lines in each function body, including nested helpers,
-continuations and both backend branches. It skips comment-only lines, outer
-signatures, decorators, data generation and measurement code. Structax keeps
-default residual verification (`verify_residuals=True`) and status checks. Joint solve and log determinant
-queries can share factors, and supported operations have exact differentiation
-rules. The baselines omit explicit status handling, residual checks and custom
-derivative rules. They also reuse factors where applicable. Timings exclude AD.
+counts nonblank, non-comment physical lines from the first statement of
+each JAX function body. Nested functions and continuations count. Decorators,
+outer signatures, input generation and the harness do not. Both tables use
+the same JAX LOC column. The functions default to JAX operations and scans.
+The harness binds PyTorch operations and separate loop implementations
+outside those bodies. The counts describe calling code, excluding library
+internals, backend selection and any extra PyTorch code.
+
+Structax can share factors across the two queries, propagates status and
+provides exact differentiation rules for supported operations. The exact
+hand-written solvers also reuse factors. The baselines omit explicit
+residual verification, status handling and custom derivative rules.
+The timings cover forward execution only.
 
 ### Reproduce the measurements
 
