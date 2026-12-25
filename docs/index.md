@@ -94,23 +94,44 @@ text, as described in
 
 ## Performance
 
-Measured with Structax 0.2.0 (commit `dacbd63`) on one NVIDIA RTX 6000 Ada (48 GB),
-JAX with CUDA, in float64. Each time is the median of 15 calls after compilation, with
-the residual checks of that version enabled. Version 0.4 adds work to the residual
-checks, and these times have not been remeasured.
+Each timing gives **Structax default / Structax with residual verification off /
+hand-written baseline** in milliseconds on an NVIDIA GeForce RTX 3090 (24 GB).
+We report the median of five fresh process medians, each from 15 synchronized
+warm calls in float64. LOC gives Structax / baseline. Both Kronecker cases
+solve and compute a log determinant without forming the full matrix.
 
-| Problem | Size | Structax | Baseline |
-|---|---|---|---|
-| Diagonal + rank-50 solve and log determinant | $n = 10^6$ | 36 ms | Dense JAX: out of memory, the matrix needs 8 TB |
-| Sum of two Kronecker products, solve and log determinant | $n = 16{,}384$ | 11 ms | Dense JAX: 1,351 ms |
-| 2D five-point Laplacian solve, by sine transforms | $n = 10^6$ | 3.5 ms | Matrix-free CG: 141 ms |
-| Kalman filter, 4 states, `parallel=True` | $T = 32{,}768$ | 9.0 ms | Sequential scan: 3,891 ms |
+| Problem | Hand-written baseline | JAX CUDA (JIT) | PyTorch CUDA (eager) | JAX LOC |
+|---|---|---:|---:|---:|
+| Kronecker product + noise + rank 16, order 16,384 | Exact Woodbury | 15.193 / 13.927 / 13.161 | 24.155 / 20.739 / 13.084 | 3 / 12 |
+| Kronecker sum, order 16,384 | Two eigendecompositions | 14.540 / 12.692 / 12.395 | 20.222 / 16.591 / 12.091 | 2 / 6 |
+| Four-state Kalman filter, 16,384 steps | Parallel scan | 20.227 / 21.892 / 9.734 | 787.944 / 261.476 / 50.012 | 2 / 32 |
+| Online Gaussian, 128 updates in 256 dimensions | Potter root update | 15.449 / 15.530 / 4.974 | 652.485 / 653.294 / 22.332 | 6 / 11 |
+
+**All four hand-written baselines were faster on both backends with either
+verification setting.** On JAX the Kronecker product and sum came within
+6% of the exact baselines with verification off, in 3 and 2 lines of code.
+Both product plans beat PCG plus stochastic log determinant estimation.
+Both Structax settings beat sequential scanning but lost to the hand-written
+parallel scan. The first default JAX filter call took 133.7 seconds (median).
+The default online update beat full rebuild on JAX (15.45 vs 60.37 ms)
+and lost on eager PyTorch (652.49 vs 49.76 ms).
+
+`verify_residuals=True` checks direct solves by applying the original operator.
+Turning it off keeps factorization and convergence checks. The largest measured
+speedup was 3.01× for the PyTorch filter. See [checks and speedups](guide/frameworks-and-backends.md#what-residual-verification-checks).
+
+Driver 535.183.01 reports CUDA 12.2, so we used PyTorch 2.14.1+cu126.
+Full-graph capture failed on all four calls here. On PyTorch 2.15 and 2.16
+CPU, both Kronecker cases compile in one graph. The filter and online calls
+[still fail](https://github.com/nkiyohara/structax/issues/220).
+See the [full tables](guide/frameworks-and-backends.md#rtx-3090-benchmarks),
+[Inductor command](guide/frameworks-and-backends.md#reproduce-the-measurements)
+and [benchmark code](https://github.com/nkiyohara/structax/blob/main/benchmarks/gpu_strong_baselines.py).
 
 The figure below was generated for Structax 0.1.0 by
 `uv run python -m benchmarks.scaling`. It shows the solve and log determinant of a
 diagonal plus rank-50 matrix on one CPU core in float64, from $n = 10^3$ to $10^6$, as
 the median of five calls after compilation (two for dense JAX).
-[Frameworks and backends](guide/frameworks-and-backends.md) lists more GPU measurements.
 
 ![Time per call against matrix size for Structax and dense JAX](figures/scaling-light.svg#only-light)
 ![Time per call against matrix size for Structax and dense JAX](figures/scaling-dark.svg#only-dark)

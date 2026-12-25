@@ -1,0 +1,136 @@
+"""CPU parity controls for the CUDA benchmark algorithms."""
+
+import json
+from pathlib import Path
+
+import jax
+import jax.numpy as jnp
+import numpy as np
+import pytest
+from scipy.linalg import hadamard
+
+
+@pytest.fixture
+def bench(monkeypatch):
+    monkeypatch.syspath_prepend(str(Path(__file__).resolve().parents[2]))
+    from benchmarks import gpu_strong_baselines
+
+    return gpu_strong_baselines
+
+
+def test_algorithm_lines(bench):
+    assert bench.loc(bench.spectral) == 6
+    assert bench.loc(bench.noisy) == 3
+    assert bench.loc(bench.pcg) == 41
+
+
+@pytest.mark.parametrize("case", ["product", "sum", "filter", "stream"])
+@pytest.mark.parametrize("backend", ["jax", pytest.param("torch", marks=pytest.mark.torch)])
+def test_small_cases(bench, case, backend):
+    xp = jnp if backend == "jax" else pytest.importorskip("torch")
+    host = bench.inputs(case, small=True)
+    expected = jax.tree.leaves(bench.reference(case, host))
+    with jax.enable_x64():
+        args = tuple(xp.asarray(x) for x in host)
+        for method in bench.CASES[case]:
+            extra = ()
+            if method is bench.pcg:
+                # A complete orthogonal probe basis makes the tiny trace exact.
+                extra = (xp.asarray(hadamard(len(host[-1])).astype(float)),)
+            for verify in (True, False) if method is bench.CASES[case][0] else (True,):
+                actual = bench.bind(method, xp, verify)(*args, *extra)
+                for value, target in zip(jax.tree.leaves(actual), expected, strict=True):
+                    np.testing.assert_allclose(np.asarray(value), target, rtol=1e-9, atol=1e-10)
+
+
+@pytest.mark.parametrize("case", ["product", "sum"])
+def test_structured_plan(bench, case):
+    with jax.enable_x64():
+        plan = bench.CASES[case][0].explain(*bench.inputs(case))
+    assert "separate_eigen_axes" in plan and "eigh" in plan
+    assert "verify_residuals=True" in plan
+    if case == "product":
+        assert "woodbury" in plan
+    else:
+        assert "materialize_dense" not in plan
+
+
+def test_published_measurements(bench):
+    root = Path(bench.__file__).resolve().parents[1]
+    raw = root / "benchmarks/results/rtx3090.jsonl"
+    guide = (root / "docs/guide/frameworks-and-backends.md").read_text()
+    pages = [(root / name).read_text() for name in ("README.md", "docs/index.md")]
+    expected = set()
+    for case, methods in bench.CASES.items():
+        for mode in ("jax", "eager"):
+            expected.add((mode, case, 0, False))
+            for index in range(len(methods)):
+                expected.add((mode, case, index, True if index == 0 else None))
+        baseline = 2 if case == "filter" else 1
+        pair = f"| {bench.loc(methods[0])} / {bench.loc(methods[baseline])} |"
+        assert all(pair in page for page in pages)
+
+    for line in raw.read_text().splitlines():
+        row = json.loads(line)
+        index = row["index"]
+        method = bench.CASES[row["case"]][index]
+        assert row["loc"] == bench.loc(method)
+        if row["mode"] == "inductor":
+            continue
+        expected.remove((row["mode"], row["case"], index, row["verify_residuals"]))
+        assert np.isfinite(row["warm_ms"]) and row["warm_ms"] > 0
+        assert row["errors"][0] < 1e-9
+        if len(row["errors"]) == 2:
+            assert row["errors"][1] < (0.01 if method is bench.pcg else 1e-9)
+        timing = f"| {row['warm_ms']:.3f} | {row['first_ms']:.1f} |"
+        assert any(
+            timing in text and text.endswith(f"| {row['loc']} |") for text in guide.splitlines()
+        )
+    assert not expected
+
+
+def test_process_summary(bench):
+    runs = [
+        dict(warm_ms=warm, first_ms=cold, peak_mib=peak, errors=[error, 0])
+        for warm, cold, peak, error in [(1, 10, 9, 0.1), (7, 4, 6, 0.3), (8, 30, 7, 0.2)]
+    ]
+    result = bench.summarize(runs)
+    assert result["processes"] == 3
+    assert result["warm_ms"] == 7 and result["first_ms"] == 10
+    assert result["peak_mib"] == 9 and result["errors"] == [0.3, 0]
+    assert result["samples"] == runs
+
+
+def test_headline_timings_and_labels(bench):
+    root = Path(bench.__file__).resolve().parents[1]
+    raw = root / "benchmarks/results/rtx3090.jsonl"
+    times = {}
+    labels = {
+        "product": "Kronecker product",
+        "sum": "Kronecker sum",
+        "filter": "Four-state Kalman filter",
+        "stream": "Online Gaussian",
+    }
+    for line in raw.read_text().splitlines():
+        row = json.loads(line)
+        assert row["processes"] == len(row["samples"]) == 5
+        if row["mode"] == "inductor":
+            continue
+        for key in ("warm_ms", "first_ms"):
+            assert row[key] == sorted(sample[key] for sample in row["samples"])[2]
+        times[row["case"], row["mode"], row["index"], row["verify_residuals"]] = row["warm_ms"]
+    for name in ("README.md", "docs/index.md"):
+        section = (root / name).read_text().split("## Performance\n")[1].split("\n## ")[0]
+        assert (
+            "Structax default / Structax with residual verification off / hand-written baseline"
+            in " ".join(section.split())
+        )
+        for case, methods in bench.CASES.items():
+            index = 2 if case == "filter" else 1
+            cells = []
+            for mode in ("jax", "eager"):
+                keys = [(0, True), (0, False), (index, None)]
+                cells.append(" / ".join(f"{times[case, mode, i, v]:.3f}" for i, v in keys))
+            cells.append(f"{bench.loc(methods[0])} / {bench.loc(methods[index])}")
+            rows = [line for line in section.splitlines() if line.startswith(f"| {labels[case]}")]
+            assert len(rows) == 1 and rows[0].endswith("| " + " | ".join(cells) + " |")
