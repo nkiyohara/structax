@@ -5,8 +5,9 @@ from math import factorial
 import numpy as np
 
 from ... import kernels as k
-from ...backends import array_dtype, canonical_dtype
+from ...backends import array_dtype, canonical_dtype, native_backend_of
 from ...backends.arrays import time_scan as time_scan
+from ...checks import backward_error, solve_tolerance
 from ...errors import Unsupported
 from ...ir import ask
 from ...kernels.library import Kernels
@@ -23,6 +24,7 @@ from ...operators import (
 )
 from ...operators.helpers import (
     array_input,
+    stored_matrix_lower_bound,
 )
 from ...queries import (
     apply,
@@ -69,6 +71,30 @@ def _step_inputs(transition, b, dt, *, matrix_input=False):
     return b, dt, working_precision(transition, b, dt)
 
 
+def _solve_columns(system, rhs):
+    """Solve for finite columns independently, with NaN in each unresolved column.
+
+    The caller checks the pivots of the system in a separate solve, since the
+    shared flag of `_core_solve` also covers the residuals of every column.
+    """
+    # Find the failed columns on constant inputs. Rescaling a column instead could
+    # flush its small entries and the derivatives that belong to them.
+    backend = native_backend_of(rhs)
+    fixed, source = backend.stop_gradient(system), backend.stop_gradient(rhs)
+    # Overflow is an expected outcome of the probe, reported by the column status.
+    with np.errstate(over="ignore", invalid="ignore"):
+        probe, _ = _core_solve(fixed, source)
+        finite = k.all(k.isfinite(probe), axis=0)
+        probe = k.where(finite, probe, 0)
+        lower = stored_matrix_lower_bound(fixed, fixed.shape)
+        error = backward_error(k.matmul(fixed, probe), probe, source, lower)
+    resolved = finite & (error <= solve_tolerance(system.shape[0], system.dtype))
+    # Substitute before the differentiated solve, whose pullback multiplies a
+    # zero cotangent by the solution of a failed column.
+    value, _ = _core_solve(system, k.where(resolved, rhs, 0))
+    return k.where(resolved, value, float("nan"))
+
+
 def bilinear_step(transition: Operator, b: Array, dt: float | Array) -> tuple[Operator, Array]:
     """Discretize ẋ = A x + B u by the bilinear (Tustin) transform with step dt.
 
@@ -90,11 +116,11 @@ def bilinear_step(transition: Operator, b: Array, dt: float | Array) -> tuple[Op
     vector = len(b.shape) == 1
     inputs = b[:, None] if vector else b
     # An unused nonfinite column would still contribute 0 * NaN to the
-    # pullback of dt. Substitute before scaling and keep overflow out of
-    # the shared residual check in the dense solve.
+    # pullback of dt. Substitute before scaling and again if dt overflows.
     half = dt / 2
     finite = k.all(k.isfinite(inputs), axis=0)
-    rhs = dt * k.where(finite, inputs, 0)
+    with np.errstate(over="ignore", invalid="ignore"):
+        rhs = dt * k.where(finite, inputs, 0)
     finite = finite & k.all(k.isfinite(rhs), axis=0)
     rhs = k.where(finite, rhs, 0)
     if isinstance(transition, (Diagonal, Identity)):
@@ -126,10 +152,11 @@ def bilinear_step(transition: Operator, b: Array, dt: float | Array) -> tuple[Op
         matrix = k.astype(transition.in_orientation(transition.matrix), dtype=dtype)
         unit = _eye(n, b)
         system = unit - half * matrix
-        packed = k.concatenate((unit + half * matrix, rhs), axis=1)
-        solution, valid = _core_solve(system, packed)
-        discrete = Dense(k.where(valid, solution[:, :n], float("nan")))
-        value = k.where(valid, solution[:, n:], float("nan"))
+        solution, valid = _core_solve(system, unit + half * matrix)
+        discrete = Dense(k.where(valid, solution, float("nan")))
+        # The transition must not depend on whether an input column resolves.
+        value = _solve_columns(system, rhs) if rhs.shape[1] else rhs
+        value = k.where(valid, value, float("nan"))
     else:
         raise Unsupported("bilinear_step requires a diagonal, DPLR, or dense transition")
     value = k.where(finite, value, float("nan"))
