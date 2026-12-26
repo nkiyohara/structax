@@ -67,9 +67,11 @@ def _stirling_remainder(v):
 def _log_gamma_ratio(df, n):
     """Evaluate log(Γ((df + n)/2) / Γ(df/2)) - (n/2) log(df/2) without cancellation.
 
-    Writing Γ(x) = Γ(x + 1)/x leaves a ratio with offset b = n/2 - 1. Every term
-    then vanishes at n = 2, as does its derivative, and is O(n²/df) for large df.
+    Writing Γ(x) = Γ(x + 1)/x leaves a ratio with offset b = n/2 - 1, and terms
+    that are O(n²/df) for large df. The ratio is identically one for n = 0 and 2.
     """
+    if n in (0, 2):
+        return kernels.zeros(df.shape, dtype=df.dtype, like=df)
     xp, gammaln = array_namespace(df), backend_of(df).gammaln
     b = n / 2 - 1
     large = df >= _ASYMPTOTIC_DF
@@ -93,17 +95,36 @@ def _log_gamma_ratio(df, n):
     return kernels.where(large, asymptotic, direct)
 
 
-def _scaled_log1p(quadratic, df):
-    """Evaluate df log1p(quadratic / df), including its limit for large df."""
-    ratio = quadratic / df
-    small = kernels.abs(ratio) <= 1 / 4
-    # log1p(u)/u = (1 - s) atanh(s)/s with s = u/(2 + u). The series retains the
-    # derivative in df, which is O(u²), and its value when u underflows.
-    u = kernels.where(small, ratio, 0)
-    s = u / (2 + u)
-    series = (1 - s) * _polynomial([1 / (2 * j + 1) for j in range(9)], s**2)
-    direct = df * array_namespace(df).log1p(kernels.where(small, 1, ratio))
-    return kernels.where(small, kernels.where(small, quadratic, 0) * series, direct)
+def _log_tail(quadratic, df, n):
+    """Evaluate (df + n) log1p(quadratic / df), including its limit for large df."""
+
+    def value(q, df):
+        ratio = q / df
+        log = array_namespace(df).log1p(ratio)
+        # Keep q where the ratio underflows. The terms in df and n stay apart,
+        # since df + n can round to df.
+        return (kernels.where(ratio <= 2**-60, q, df * log) + n * log,)
+
+    def tangent(inputs, directions, _):
+        # Differentiating the quotient would form q/df², which underflows. The
+        # partial derivatives of df log1p(q/df) depend only on r = q/df.
+        (q, df), (dq, ddf) = inputs, directions
+        ratio = q / df
+        small = ratio <= 1 / 4
+        # With s = r/(2 + r), log1p(r) - r/(1 + r) = 2 atanh(s) - 2s/(1 + s). Its
+        # expansion has only positive terms.
+        r = kernels.where(small, ratio, 0)
+        s = r / (2 + r)
+        series = _polynomial([1 / (2 * j + 3) for j in range(8)], s * s)
+        series = 2 * s * s * (1 / (1 + s) + s * series)
+        r = kernels.where(small, 1, ratio)
+        excess = kernels.where(small, series, array_namespace(df).log1p(r) - r / (1 + r))
+        by_q = (1 + n / df) / (1 + ratio)
+        by_df = excess - n * (ratio / df) / (1 + ratio)
+        return (by_q * dq + by_df * ddf,)
+
+    quadratic = kernels.astype(quadratic, dtype=df.dtype)
+    return backend_of(df).apply_jvp(value, tangent, quadratic, df)[0]
 
 
 @dataclass(frozen=True, eq=False, init=False)
@@ -313,9 +334,7 @@ class StudentT(PyTreeNode):
         df = kernels.astype(df, dtype=working_precision(self.operator, df, quadratic))
         n = self.operator.shape[0]
         normalizer = _log_gamma_ratio(df, n) - n * log(2 * pi) / 2
-        # Keep the terms in df and n apart, since df + n can round to df.
-        tail = _scaled_log1p(quadratic, df) + n * array_namespace(df).log1p(quadratic / df)
-        value = normalizer - (magnitude + tail) / 2
+        value = normalizer - (magnitude + _log_tail(quadratic, df, n)) / 2
         return _density_result(value, parts, batch, 0.5, status=status)
 
     @domain_function

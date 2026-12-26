@@ -53,9 +53,10 @@ def reference(df, n, quadratic):
 
 def exact_density(df, x):
     """The log density and its derivative in df at the stored inputs."""
+    df = Decimal(float(df))
     with localcontext() as context:
-        context.prec = 60
-        df, n = Decimal(float(df)), len(x)
+        # The log-gamma values grow with df and cancel.
+        context.prec, n = 60 + 2 * max(0, df.adjusted()), len(x)
         quadratic = sum(Decimal(float(v)) ** 2 for v in x)
         step = df * Decimal("1e-12")
         slope = reference(df + step, n, quadratic) - reference(df - step, n, quadratic)
@@ -128,17 +129,19 @@ def test_an_underflowing_ratio_keeps_the_gaussian_gradient(autodiff_backend, dty
 
 
 def df_derivatives(backend, density):
-    """Forward and reverse derivatives, compiled once for a dynamic df in JAX."""
+    """Forward and reverse derivatives in df, compiled once for dynamic arguments in JAX."""
     if backend.name == "jax":
-        return jax.jit(lambda t: jax.jvp(density, (t,), (jnp.ones_like(t),))[1]), jax.jit(
-            jax.grad(density)
-        )
+
+        def forward(t, *args):
+            return jax.jvp(lambda t: density(t, *args), (t,), (jnp.ones_like(t),))[1]
+
+        return jax.jit(forward), jax.jit(jax.grad(density))
     import torch
 
-    return (
-        lambda t: torch.func.jvp(density, (t,), (torch.ones_like(t),))[1],
-        torch.func.grad(density),
-    )
+    def forward(t, *args):
+        return torch.func.jvp(lambda t: density(t, *args), (t,), (torch.ones_like(t),))[1]
+
+    return forward, torch.func.grad(density)
 
 
 @pytest.mark.parametrize("dtype", DTYPES)
@@ -148,17 +151,67 @@ def test_df_derivatives_match_the_exact_formula(autodiff_backend, n, dtype):
     for x in observations(n, dtype)[:2]:
         point = backend.array(x)
         derivatives = df_derivatives(
-            backend, lambda t, p=point: unit_law(backend, t, n, dtype).log_prob(p)
+            backend, lambda t, x: unit_law(backend, t, n, dtype).log_prob(x)
         )
         for df in map(dtype, DEGREES):
             expected = exact_density(df, x)[1]
             for derivative in derivatives:
-                actual = to_host_array(derivative(backend.array(df)))
+                actual = to_host_array(derivative(backend.array(df), point))
                 if n == 2 and not x.any():
                     assert actual == 0
                 else:
                     tolerance = 4096 * np.finfo(dtype).eps
                     np.testing.assert_allclose(actual, expected, rtol=tolerance, err_msg=str(df))
+
+
+@pytest.mark.parametrize("form", ["scale", "inverse_scale"])
+@pytest.mark.parametrize("dtype,df", [(np.float32, 1e20), (np.float32, 1e37), (np.float64, 1e300)])
+def test_density_and_df_derivatives_at_extreme_degrees(autodiff_backend, form, dtype, df):
+    # Neither 1/df² nor quadratic/df² is a normal number. The ratio itself moves
+    # across 1/4, where the derivative changes its evaluation.
+    backend, df = autodiff_backend, dtype(df)
+    edge = dtype(np.sqrt(df / 4))
+    points = [edge, np.nextafter(edge, dtype(0)), np.nextafter(edge, dtype(np.inf))]
+    points += [dtype(c * np.sqrt(df)) for c in (1e-3, 0.1, 0.3, 1.0, 3.0)]
+    derivatives = df_derivatives(
+        backend, lambda t, x: unit_law(backend, t, 2, dtype, form).log_prob(x)
+    )
+    for point in points:
+        x = np.array([point, 0], dtype)
+        value, expected = exact_density(df, x)
+        law = unit_law(backend, backend.array(df), 2, dtype, form)
+        answer = law.log_prob.results(backend.array(x))
+        assert_ok_value(answer, value, rtol=8 * np.finfo(dtype).eps, atol=0)
+        for derivative in derivatives:
+            actual = to_host_array(derivative(backend.array(df), backend.array(x)))
+            np.testing.assert_allclose(actual, expected, rtol=64 * np.finfo(dtype).eps)
+
+
+@pytest.mark.parametrize("dtype", DTYPES)
+def test_mapped_center_derivative_in_two_dimensions_is_exactly_zero(dtype):
+    scale = stx.diag(jnp.ones(2, dtype), stx.positive_definite)
+
+    def density(df, x):
+        answer = StudentT.from_scale(df, scale).log_prob.results(x)
+        return answer.value, answer.status
+
+    df = jnp.asarray(np.resize([1e3, 2.0**26], 8), dtype)
+    mapped = jax.jit(jax.vmap(jax.value_and_grad(density, has_aux=True)))
+    (value, status), derivative = mapped(df, jnp.zeros((8, 2), dtype))
+    np.testing.assert_array_equal(status, int(Status.OK))
+    np.testing.assert_allclose(value, -log(2 * pi), rtol=np.finfo(dtype).eps)
+    np.testing.assert_array_equal(derivative, 0)
+
+
+@pytest.mark.parametrize("df", [2.5, 40.0])
+@pytest.mark.parametrize("scale", [0.1, 3.0])
+def test_second_derivatives_match_differences_of_the_first(df, scale):
+    x = scale * np.array([1.0, -0.5, 0.25])
+    law = stx.diag(jnp.ones(3), stx.positive_definite)
+    second = jax.hessian(lambda t: StudentT.from_scale(t, law).log_prob(jnp.asarray(x)))(df)
+    step = 2.0**-16
+    expected = (exact_density(df + step, x)[1] - exact_density(df - step, x)[1]) / (2 * step)
+    np.testing.assert_allclose(second, expected, rtol=1e-7)
 
 
 @pytest.mark.parametrize("dtype", DTYPES)
