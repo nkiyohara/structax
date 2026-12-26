@@ -956,7 +956,7 @@ This page is generated from `structax.api.default_rules` and the Lean library.
 | `add_bccb` | rewrite | Sums of matching periodic grids and scalar identities add their lag blocks. | `Structax.BlockToeplitz.fourier_add` |
 | `hadamard_grid` | rewrite | Matching signed or periodic lag grids close under entrywise products. | `Structax.BlockToeplitz.hadamard_lags` |
 | `hadamard_toeplitz` | rewrite | Multiply the oriented first columns and rows without forming either matrix. | `Structax.BlockToeplitz.hadamard_toeplitz` |
-| `multiply_bccb` | rewrite | Matching periodic grids multiply their DFT blocks in order. | `Structax.BlockToeplitz.fourier_product` |
+| `multiply_bccb` | rewrite | A common Fourier basis lets us multiply square DFT blocks in order. | `Structax.BlockToeplitz.fourier_product` |
 | `diagonal_inverse_block_tangent` | tangent | Read the diagonal of −A⁻¹ dA A⁻¹ from its lag blocks. | `Structax.ToeplitzSelection.inverse_variation` |
 | `trace_inverse_block_tangent` | tangent | Sum the zero lag of −A⁻¹ dA A⁻¹ over the grid. | `Structax.ToeplitzSelection.inverse_variation` |
 
@@ -1444,7 +1444,7 @@ This page is generated from `structax.api.default_rules` and the Lean library.
 | `cond_hager_higham` | reduction | Estimate κ₁ from actions and adjoint solves, sharing the planner's saved factors. | `Structax.ConditionNumber.cond_lower_bound_one` |
 | `cond_hager_higham_hermitian` | reduction | A Hermitian operator shares its forward and adjoint estimator actions. | `Structax.ConditionNumber.cond_lower_bound_one` |
 | `cond_identity` | reduction | The identity has condition number one in every induced norm. | `Structax.ConditionNumber.cond_identity_eq_one` |
-| `cond_kronecker` | reduction | Induced 1- and 2-norm condition numbers multiply across Kronecker factors. | `Structax.ConditionNumber.cond_kronecker_mul` |
+| `cond_kronecker` | reduction | Induced 1- and 2-norm condition numbers multiply across square Kronecker factors. | `Structax.ConditionNumber.cond_kronecker_mul` |
 | `cond_spectral` | reduction | The spectral condition number is the ratio of extreme singular values. | `Structax.ConditionNumber.cond_spectral` |
 | `cond_unitary` | reduction | A unitary operator has spectral condition number one. | `Structax.ConditionNumber.cond_unitary_eq_one` |
 

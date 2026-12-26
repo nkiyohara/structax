@@ -114,14 +114,12 @@ class SummedBlockCirculant(BlockCirculant):
 
 
 def same_grid(parts):
-    """Whether these are periodic leaves on one grid, with identities among them."""
-    nonunit = [a for a in parts if not isinstance(a, Identity)]
-    return (
-        bool(nonunit)
-        and all(isinstance(a, BCCB) for a in nonunit)
-        and all(
-            a.grid == nonunit[0].grid and a.block_shape == nonunit[0].block_shape for a in nonunit
-        )
+    """On a common grid, equal operator shapes imply equal oriented block shapes."""
+    first = next((a for a in parts if isinstance(a, BCCB)), None)
+    return first is not None and all(
+        a.shape == first.shape
+        and (isinstance(a, Identity) or (isinstance(a, BCCB) and a.grid == first.grid))
+        for a in parts
     )
 
 
