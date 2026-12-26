@@ -13,27 +13,38 @@ from ..operators import Operator
 from ..result import Diagnostics, Result, Status
 
 
-def _step(function, transition, b, dt):
+def _step(function, transition, b, dt, *, per_column=False):
     operator, value = function(transition, b, dt)
     xp = array_namespace(value)
-    valid = xp.all(xp.isfinite(value))
+    # With no input columns, retain a scalar status for the transition itself.
+    columns = per_column and value.ndim == 2 and value.shape[1] > 0
+    valid = xp.all(xp.isfinite(value), axis=0 if columns else None)
+    shared = True if columns else valid
     for leaf in array_leaves(operator):
-        valid = valid & xp.all(xp.isfinite(leaf))
+        shared = shared & xp.all(xp.isfinite(leaf))
+    valid = valid & shared
     status = xp.astype(xp.where(valid, 0, int(Status.UNRESOLVED)), xp.int32)
 
     # Selecting a constant NaN would send zero cotangents through failed steps.
-    def mask(_, x):
-        unit = xp.full_like(valid, 1, dtype=x.dtype)
-        return x * xp.where(valid, unit, float("nan"))
+    def mask(x, ok):
+        unit = xp.full_like(ok, 1, dtype=x.dtype)
+        return x * xp.where(ok, unit, float("nan"))
 
-    masked = map_leaves((operator, value), mask)
-    return Result(masked, status, Diagnostics(origin=function.__name__), _masked=True)
+    masked = map_leaves(operator, lambda _, x: mask(x, shared)), mask(value, valid)
+    axes = ("column",) if columns else ()
+    return Result(
+        masked, status, Diagnostics(origin=function.__name__), _masked=True, status_axes=axes
+    )
 
 
 @domain_function
 def bilinear_step(transition: Operator, b: Any, dt: Any) -> Result[tuple[Operator, Any]]:
-    """Discretize by the Tustin transform, checking both the transition and input."""
-    return _step(algorithms.bilinear_step, transition, b, dt)
+    """Discretize by the Tustin transform, preserving the shape of (n,) or (n, p) inputs.
+
+    Each matrix input column has its own status. A failed transition invalidates
+    every column. For a vector or zero columns, the step has a scalar status.
+    """
+    return _step(algorithms.bilinear_step, transition, b, dt, per_column=True)
 
 
 @domain_function

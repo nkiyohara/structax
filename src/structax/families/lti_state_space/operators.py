@@ -319,8 +319,8 @@ def _diagonal_values(transition, like, dtype):
     return k.conj(values) if transition.orientation in _CONJUGATED else values
 
 
-def _dplr_indices(a):
-    if not isinstance(a, Sum) or not a.shape[0]:
+def _dplr_indices(a, *, allow_empty=False):
+    if not isinstance(a, Sum) or (not allow_empty and not a.shape[0]):
         return None
     base = tuple(i for i, term in enumerate(a.terms) if isinstance(term, (Diagonal, Identity)))
     if not base or len(base) == len(a.terms):
@@ -478,6 +478,8 @@ def _dplr_inverse_parts(denominator, u, w, scale):
 
 
 def _dplr_resolved(denominator, u, w, value, rhs):
+    if len(value.shape) == 2:
+        denominator = denominator[:, None]
     applied = denominator * value - k.matmul(u, k.matmul(w, value))
     # The two terms can cancel. Use the measured action as a lower scale.
     error = backward_error(applied, value, rhs, None)

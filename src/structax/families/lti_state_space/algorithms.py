@@ -16,6 +16,7 @@ from ...operators import (
     Diagonal,
     Identity,
     Operator,
+    Sum,
     diag,
     identity,
     low_rank,
@@ -76,22 +77,27 @@ def bilinear_step(transition: Operator, b: Array, dt: float | Array) -> tuple[Op
 
     Args:
         transition: A diagonal, diagonal-plus-low-rank or dense operator A.
-        b: The input matrix or vector B.
+        b: The input vector of shape (n,) or matrix of shape (n, p).
         dt: The real step.
 
     Returns:
         The pair ``(Ā, B̄)``: an operator of A's structure where possible, and an
-        array.
+        array with the same shape as B.
     """
-    b, dt, dtype = _step_inputs(transition, b, dt)
-    if not b.shape[0] and isinstance(transition, Dense):
-        return identity(0, dtype=dtype), k.astype(b, dtype=dtype)
-    half = k.astype(dt, dtype=dtype) / 2
+    b, dt, dtype = _step_inputs(transition, b, dt, matrix_input=True)
+    b, dt = k.astype(b, dtype=dtype), k.astype(dt, dtype=dtype)
+    n = b.shape[0]
+    vector = len(b.shape) == 1
+    inputs = b[:, None] if vector else b
+    half, rhs = dt / 2, dt * inputs
     if isinstance(transition, (Diagonal, Identity)):
         scaled = half * _diagonal_values(transition, b, dtype)
         denominator = k.where(k.abs(1 - scaled) > 0, 1 - scaled, float("nan"))
-        return diag((1 + scaled) / denominator), dt * b / denominator
-    if (base := _dplr_indices(transition)) is not None:
+        discrete = diag((1 + scaled) / denominator)
+        value = rhs / denominator[:, None]
+    elif (base := _dplr_indices(transition, allow_empty=True)) is not None:
+        if not n:
+            return identity(0, dtype=dtype), b
         lam, u, w = _dplr_arrays(transition, base, b, dtype, _direct)
         scaled, u = half * lam, half * u
         denominator = 1 - scaled
@@ -100,20 +106,29 @@ def bilinear_step(transition: Operator, b: Array, dt: float | Array) -> tuple[Op
         )
         right, solved = _core_solve(core, right)
         right = k.where(valid & solved, right, float("nan"))
-        discrete = diag(2 * inverse - 1) + low_rank(2 * left, k.conj(k.transpose(right)))
-        rhs = k.astype(dt * b, dtype=dtype)
-        value = inverse * rhs + k.matmul(left, k.matmul(right, rhs))
+        # Integer weights would make the public NaN policy raise even when
+        # only one input column failed and the transition is valid.
+        update = low_rank(2 * left, k.conj(k.transpose(right)))
+        discrete = Sum((1.0, 1.0), (diag(2 * inverse - 1), update))
+        value = inverse[:, None] * rhs + k.matmul(left, k.matmul(right, rhs))
         resolved = _dplr_resolved(denominator, u, w, value, rhs)
-        return discrete, k.where(valid & solved & resolved, value, float("nan"))
-    if isinstance(transition, Dense):
+        value = k.where(valid & solved & resolved, value, float("nan"))
+    elif isinstance(transition, Dense):
+        if not n:
+            return identity(0, dtype=dtype), b
         matrix = k.astype(transition.in_orientation(transition.matrix), dtype=dtype)
-        unit = k.astype(_eye(transition.shape[0], b), dtype=dtype)
+        unit = _eye(n, b)
         system = unit - half * matrix
-        rhs = k.concatenate((unit + half * matrix, k.astype(dt * b, dtype=dtype)[:, None]), axis=1)
-        discrete, valid = _core_solve(system, rhs)
-        discrete = k.where(valid, discrete, float("nan"))
-        return Dense(discrete[:, :-1]), discrete[:, -1]
-    raise Unsupported("bilinear_step requires a diagonal, DPLR, or dense transition")
+        # The core returns one flag for the entire solve. Keep nonfinite inputs
+        # out of its residual check and restore their masks after splitting.
+        finite = k.all(k.isfinite(rhs), axis=0)
+        packed = k.concatenate((unit + half * matrix, k.where(finite, rhs, 0)), axis=1)
+        solution, valid = _core_solve(system, packed)
+        discrete = Dense(k.where(valid, solution[:, :n], float("nan")))
+        value = k.where(valid & finite, solution[:, n:], float("nan"))
+    else:
+        raise Unsupported("bilinear_step requires a diagonal, DPLR, or dense transition")
+    return discrete, value[:, 0] if vector else value
 
 
 @k.kernel(result=lambda x: (x.shape, x.dtype), flops=lambda x: x.shape[0])
