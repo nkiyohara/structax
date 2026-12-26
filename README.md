@@ -88,9 +88,10 @@ grad shapes: (100000,) (100000, 20)
 
 The 100,000 × 100,000 matrix is never formed. During `jax.jit` tracing, Structax plans
 Woodbury, the matrix determinant lemma and `diag(K⁻¹)` around one 20 × 20 Cholesky
-factor shared by all three outputs and `jax.grad`. With the default
-`verify_residuals=True`, the solve is checked by applying K as written. The diagram
-below illustrates how a solve and a log determinant share that core factorization.
+factor shared by all three outputs and `jax.grad`; `plan.explain()` inspects the chosen
+rules before running. With the default `verify_residuals=True`, the solve is checked by
+applying K as written. The diagram below illustrates how a solve and a log determinant
+share that core factorization.
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="https://nkiyohara.github.io/structax/latest/figures/plan-dark.svg">
@@ -99,10 +100,9 @@ below illustrates how a solve and a log determinant share that core factorizatio
 
 ## Performance
 
-The scaling figure (`uv run python -m benchmarks.scaling`, Structax 0.1.0, one CPU core,
-float64, post-compilation median of five calls, two for dense JAX) compares a diagonal
-plus rank-50 solve and log determinant: dense JAX was measured through n = 16,000 at
-22 s, while Structax ran in 1.4 s at n = 1,000,000.
+On one CPU core, a diagonal plus rank-50 solve and log determinant took 1.4 s at
+n = 1,000,000, compared with 22 s for dense JAX at n = 16,000 (Structax 0.1.0, float64,
+post-compilation median of five calls, two for dense JAX; `uv run python -m benchmarks.scaling`).
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="https://nkiyohara.github.io/structax/latest/figures/scaling-dark.svg">
@@ -154,7 +154,7 @@ in a dense array; `stx.api.suggest_structure` inspects an array and suggests bui
 
 | Library / Package | Role |
 |---|---|
-| JAX, Flax NNX, Flax Linen, Equinox | Main backend (`jit`, `vmap`, `jvp`, `grad`, float32/64, complex64/128) and model curvature; `schur`/`hessenberg` stay on CPU under JAX |
+| JAX, Flax NNX, Flax Linen, Equinox | Main backend (`jit`, `vmap`, `jvp`, `grad`, float32/64, complex64/128) and model curvature; JAX has no CUDA lowering for `schur` or `hessenberg`, so those paths require CPU placement |
 | PyTorch, NumPy / SciPy, Lineax | Eager, autograd, `torch.compile`, SciPy sparse and Lineax interop (`pip install "structax[torch]"`, `flax`, `equinox`, `lineax`) |
 | `stx.distributions`, `stx.state_space`, `stx.riccati`, `stx.curvature`, `stx.implicit` | Structured [distributions](https://nkiyohara.github.io/structax/latest/guide/distributions/), [state space and control](https://nkiyohara.github.io/structax/latest/guide/state-space-and-control/), [curvature](https://nkiyohara.github.io/structax/latest/guide/curvature/) and [implicit differentiation](https://nkiyohara.github.io/structax/latest/guide/derivatives/) |
 
@@ -163,8 +163,9 @@ in a dense array; `stx.api.suggest_structure` inspects an array and suggests bui
 Plans are assembled from explicit rules without adding jitter, truncation or unrequested
 iterative or randomized methods, and plans over `stx.Limits` fail with `stx.PlanningError`
 before execution. By default (`verify_residuals=True`), direct square solves check the
-backward error against the operator as written. Every answer carries a status: `stx.compute`
-masks failed floating-point results with NaN (`errors="raise"` raises `stx.NumericalError`),
+backward error against the operator as written. This does not bound the forward error of
+an ill-conditioned system. Every answer carries a status: `stx.compute` masks failed
+floating-point results with NaN (`errors="raise"` raises `stx.NumericalError`),
 `stx.results` returns statuses and diagnostics, and `plan.relied_on` lists unchecked promises.
 
 Derivatives differentiate the mathematical query with the same factors rather than through

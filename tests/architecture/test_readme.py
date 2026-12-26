@@ -41,14 +41,26 @@ def test_every_public_name_is_in_the_reference():
     assert {"Rules", "Rule", "Provider"} <= listed
 
 
+LEAN_PROOFS_PATH = DOCS / "concepts" / "lean-proofs.md"
+
+
+def _opening_paragraph(markdown: str) -> str:
+    paragraphs = [p.strip() for p in re.split(r"\n\s*\n", markdown.strip()) if p.strip()]
+    for paragraph in paragraphs:
+        if not paragraph.startswith("#"):
+            return " ".join(paragraph.split())
+    return ""
+
+
 def test_the_rule_and_theorem_counts_are_current():
     theorems = lean.theorems(lean_root=ROOT / "lean")
     rules = list(stx.api.default_rules)
     local = sum(rule.proof in theorems for rule in rules)
     mathlib = sum(bool(rule.proof) and not rule.proof.startswith("Structax.") for rule in rules)
     cited = local + mathlib
-    lean_page = (DOCS / "concepts" / "lean-proofs.md").read_text(encoding="utf-8")
-    prose = " ".join(lean_page.split())
+    lean_page = LEAN_PROOFS_PATH.read_text(encoding="utf-8")
+    prose = _opening_paragraph(lean_page)
+    full_prose = " ".join(lean_page.split())
     assert f"Of the {len(rules)} default rules, {cited} cite a Lean 4 theorem." in prose
     assert (
         f"Of these, {local} cite one of the {len(theorems)} theorems in `lean/`, "
@@ -58,11 +70,21 @@ def test_the_rule_and_theorem_counts_are_current():
     assert "The counts measure references only" in prose
     assert "small rules" not in README and "img.shields.io/badge/Lean" not in README
     assert cited == len(rules) - 7 and "915/921" not in README
-    assert len(re.findall(r"cite one of the \d+ theorems", prose)) == 1
+    assert len(re.findall(r"cite one of the \d+ theorems", full_prose)) == 1
     assert "small rules" not in lean_page and "915/921" not in lean_page
     assert f"]({SITE}latest/concepts/lean-proofs/)" in README
     assert not re.search(r"\b\d+\s+default rules\b", README)
     assert not re.search(r"cite one of the \d+ theorems", README)
+
+
+def test_lean_counts_must_be_in_opening_paragraph(tmp_path, monkeypatch):
+    text = LEAN_PROOFS_PATH.read_text(encoding="utf-8")
+    heading, opening, rest = text.split("\n\n", 2)
+    moved = tmp_path / "lean-proofs.md"
+    moved.write_text(f"{heading}\n\n{rest}\n\n{opening}\n", encoding="utf-8")
+    monkeypatch.setitem(globals(), "LEAN_PROOFS_PATH", moved)
+    with pytest.raises(AssertionError):
+        test_the_rule_and_theorem_counts_are_current()
 
 
 def test_the_solve_check_is_stated_as_implemented():

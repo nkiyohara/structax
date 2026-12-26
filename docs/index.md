@@ -86,10 +86,10 @@ decorators work under `torch.compile` for PyTorch tensors, as
 
 ## Performance
 
-The scaling figure (`uv run python -m benchmarks.scaling`, Structax 0.1.0, one CPU core,
-float64, post-compilation median of five calls, two for dense JAX) compares a diagonal
-plus rank-50 solve and log determinant: dense JAX was measured through $n = 16{,}000$ at
-22 s, while Structax ran in 1.4 s at $n = 1{,}000{,}000$.
+On one CPU core, a diagonal plus rank-50 solve and log determinant took 1.4 s at
+$n = 1{,}000{,}000$, compared with 22 s for dense JAX at $n = 16{,}000$ (Structax 0.1.0,
+float64, post-compilation median of five calls, two for dense JAX;
+`uv run python -m benchmarks.scaling`).
 
 ![Time per call against matrix size for Structax and dense JAX](figures/scaling-light.svg#only-light)
 ![Time per call against matrix size for Structax and dense JAX](figures/scaling-dark.svg#only-dark)
