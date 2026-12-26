@@ -69,9 +69,13 @@ def cond_unitary(a: Operator, ord: int, reciprocal: bool) -> Any:
     return _answer(k.ones((), dtype=real_dtype(a)), reciprocal)
 
 
-@reduction(ConditionNumber, proof=PROOF + "cond_kronecker_mul")
+@reduction(
+    ConditionNumber,
+    where=lambda a: all(p.shape[0] == p.shape[1] for p in a.factors),
+    proof=PROOF + "cond_kronecker_mul",
+)
 def cond_kronecker(a: Kronecker, ord: int, reciprocal: bool) -> Any:
-    """Induced 1- and 2-norm condition numbers multiply across Kronecker factors."""
+    """Induced 1- and 2-norm condition numbers multiply across square Kronecker factors."""
     query = rcond if reciprocal else cond
     value = ask(query(a.factors[0], ord=ord))
     for part in a.factors[1:]:

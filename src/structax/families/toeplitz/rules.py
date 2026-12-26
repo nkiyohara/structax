@@ -699,13 +699,15 @@ def add_bccb(a: Sum):
 
 @rewrite(
     where=lambda a: (
-        len(a.factors) == 2 and same_grid(a.factors) and all(isinstance(t, BCCB) for t in a.factors)
+        len(a.factors) == 2
+        and all(isinstance(t, BCCB) and t.shape[0] == t.shape[1] for t in a.factors)
+        and same_grid(a.factors)
     ),
     proof="Structax.BlockToeplitz.fourier_product",
     reference=_FOURIER,
 )
 def multiply_bccb(a: Product):
-    """Matching periodic grids multiply their DFT blocks in order."""
+    """A common Fourier basis lets us multiply square DFT blocks in order."""
     left, right = a.factors
     # matmul's ordinary kernel accepts batches on the backend; symbolic matmul is 2-D.
     b = left.block_shape[0]

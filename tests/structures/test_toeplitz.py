@@ -22,6 +22,8 @@ from structax.families.toeplitz.algorithms import (
     toeplitz_gs_diagonal,
     toeplitz_innovations,
 )
+from structax.families.toeplitz.operators import same_grid
+from structax.families.toeplitz.rules import multiply_bccb
 from structax.methods import CirculantEmbedding
 from structax.preconditioning import circulant_preconditioner
 
@@ -419,6 +421,57 @@ def test_block_fourier_root_covariance(backend, complex_entries):
         np.testing.assert_allclose(
             root @ root.conj().T, np.linalg.inv(matrix) if inverse else matrix, atol=2e-12
         )
+
+
+@pytest.mark.parametrize("n", [2, 3])
+@pytest.mark.parametrize("complex_entries", [False, True])
+@pytest.mark.parametrize("limits", [stx.Limits(), LIMITS], ids=["default", "no_dense"])
+def test_rectangular_block_circulant_products(n, complex_entries, limits):
+    h = np.arange(6.0 * n).reshape(n, 2, 3)
+    if complex_entries:
+        h = h.swapaxes(1, 2) + 1j * h[::-1].swapaxes(1, 2)
+    other = h + 1
+    with use_backend("numpy"):
+        a, e = block_circulant(h), block_circulant(other)
+        x, y = dense_grid(h, (n,), True), dense_grid(other, (n,), True)
+        for op, target in (
+            (a @ a.H, x @ x.conj().T),
+            (a.H @ a, x.conj().T @ x),
+            (a @ e.H, x @ y.conj().T),
+            (a.T @ a, x.T @ x),
+        ):
+            rhs = np.arange(float(target.shape[1]))
+            for query, expected in (
+                (stx.trace(op), np.trace(target)),
+                (stx.diagonal(op), np.diag(target)),
+                (stx.apply(op, rhs), target @ rhs),
+            ):
+                assert_ok_value(stx.results(query, limits=limits), expected, rtol=2e-11, atol=2e-11)
+
+
+def test_block_circulant_sum_matches_oriented_blocks():
+    h = np.arange(12.0).reshape(2, 2, 3)
+    a, b = block_circulant(h), block_circulant(h.swapaxes(1, 2))
+    assert not same_grid((a, a.T))
+    assert not same_grid((a, stx.identity(4)))
+    assert same_grid((a, b.T))
+    assert_ok_value(
+        stx.results(stx.diagonal(a + b.T), limits=LIMITS),
+        2 * np.diag(dense_grid(h, (2,), True)),
+        rtol=2e-11,
+        atol=2e-11,
+    )
+
+
+def test_square_block_circulant_product_uses_fourier_rewrite():
+    h = np.arange(12.0).reshape(3, 2, 2)
+    a = block_circulant(h)
+    x = dense_grid(h, (3,), True)
+    query = stx.svdvals(a @ a.H)
+    plan = stx.plan(query, limits=LIMITS)
+    assert any(step.rule is multiply_bccb for step in plan.rewrite_steps)
+    expected = np.linalg.svd(x @ x.T, compute_uv=False)
+    assert_ok_value(plan.results(query), expected, rtol=2e-11, atol=2e-11)
 
 
 def test_rectangular_singular_and_general_eigenvalues(backend):

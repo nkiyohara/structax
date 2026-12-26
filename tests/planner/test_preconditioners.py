@@ -8,7 +8,8 @@ from structax.api import default_rules
 from structax.backends import backend_of
 from structax.ir import Builder, Value, run
 from structax.operators import Circulant, Sum
-from structax.preconditioning.policy import chan, prefixes, strang
+from structax.preconditioning import block_jacobi_preconditioner
+from structax.preconditioning.policy import block_jacobi, chan, prefixes, strang
 
 
 @pytest.mark.slow
@@ -130,6 +131,31 @@ def test_rectangular_coefficients_offer_no_preconditioner():
     matrix = stx.dense(np.arange(6.0).reshape(3, 2))
     for coefficient in (matrix, matrix + matrix):
         assert not tuple(proposals(None, coefficient, ()))
+
+
+def test_block_jacobi_declines_incompatible_partitions():
+    wide, tall = stx.dense(np.eye(2, 3)), stx.dense(np.eye(3, 2))
+    for operator in (
+        stx.block_diag(wide, tall),
+        stx.block([[wide, None], [None, tall]]),
+        stx.block([[tall, stx.dense(np.ones((3, 1)))]]),
+        stx.structures.block_banded((np.ones((2, 2, 3)),), (0,), block_shape=(3, 2)),
+        stx.structures.block_banded((np.ones((2, 2, 2)),), (1,)),
+    ):
+        assert operator.shape[0] == operator.shape[1]
+        assert block_jacobi(operator) is None
+        with pytest.raises(ValueError, match="block Jacobi"):
+            block_jacobi_preconditioner(operator)
+
+
+def test_rectangular_diagonal_blocks_allow_solver_planning():
+    a = stx.block_diag(stx.dense(np.eye(2, 3)), stx.dense(np.eye(3, 2)))
+    rhs = np.array([1.0, 2.0, 0.0, 0.0, 0.0])
+    for query in (stx.solve(a, rhs), stx.trace(stx.inv(a))):
+        with pytest.raises(stx.PlanningError):
+            stx.plan(query)
+    answer = stx.results(stx.solve(a, rhs, method=stx.methods.GMRES()))
+    np.testing.assert_allclose(a.matvec(answer.unwrap()), rhs, atol=1e-12)
 
 
 @pytest.mark.parametrize("backend", ["jax", "torch"])

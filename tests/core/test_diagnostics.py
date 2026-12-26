@@ -279,6 +279,38 @@ def test_condition_validation_and_singular_reciprocal(backend):
         cond(stx.identity(0))
 
 
+@pytest.mark.parametrize("reverse", [False, True])
+@pytest.mark.parametrize("shared", [False, True])
+def test_condition_rectangular_kronecker(backend, reverse, shared):
+    col = stx.dense(backend.array([[1.0], [0.0]]))
+    row = col.T if shared else stx.dense(backend.array([[1.0, 0.0]]))
+    a = stx.kron(row, col) if reverse else stx.kron(col, row)
+    dense = stx.dense(backend.array(np.diag([1.0, 0.0])))
+    for operator in (dense, a, stx.kron(stx.identity(2), a)):
+        reciprocal = stx.results(rcond(operator))
+        assert int(reciprocal.status) == Status.OK and float(reciprocal.value) == 0
+        result = stx.results(cond(operator))
+        assert int(result.status) == Status.UNRESOLVED and np.isnan(to_host_array(result.value))
+        for query in (cond, rcond):
+            with pytest.raises(stx.PlanningError):
+                stx.plan(query(operator, ord=1))
+
+
+def test_condition_rectangular_kronecker_preserves_failure(backend):
+    col = stx.dense(backend.array([[np.nan], [0.0]]))
+    row = stx.dense(backend.array([[1.0, 0.0]]))
+    result = stx.results(rcond(stx.kron(col, row)))
+    assert not result.ok and np.isnan(to_host_array(result.value))
+
+
+def test_condition_square_kronecker_multiplies_factor_estimates():
+    a = stx.kron(stx.diag(np.array([1.0, 2.0])), stx.diag(np.array([3.0, 1.0])))
+    query = cond(a, ord=1)
+    plan = stx.plan(query, limits=stx.Limits(max_dense_entries=0))
+    assert "cond_kronecker" in {rule.name for rule in plan.rules_used}
+    assert plan.results(query).unwrap() == pytest.approx(6)
+
+
 def test_unwrap_modes_and_provenance(backend):
     array = backend.array
     value = array(np.array([2.0]))

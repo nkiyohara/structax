@@ -128,7 +128,19 @@ def block_jacobi(a, *, source_properties=frozenset()):
     from ..families.block_banded.operators import BlockBanded
     from ..operators import Block, BlockDiagonal
 
-    if not isinstance(a, (Block, BlockDiagonal, BlockBanded)):
+    if isinstance(a, BlockDiagonal):
+        if any(p.shape[0] != p.shape[1] for p in a.blocks):
+            return None
+    elif isinstance(a, Block):
+        if len(a.rows) != len(a.rows[0]) or any(
+            row[i].shape[0] != row[i].shape[1] for i, row in enumerate(a.rows)
+        ):
+            return None
+    elif isinstance(a, BlockBanded):
+        rows, cols = a.bands[0].shape[1:]
+        if a.blocks[0] != a.blocks[1] or rows != cols or 0 not in a.offsets:
+            return None
+    else:
         return None
     return block_jacobi_preconditioner(assume(a, *source_properties))
 
