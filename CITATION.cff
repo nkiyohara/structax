@@ -1,0 +1,26 @@
+cff-version: 1.2.0
+title: "Structax"
+message: "If you use this software, please cite it using the metadata from this file."
+type: software
+authors:
+  - family-names: Kiyohara
+    given-names: Naoki
+    affiliation: Imperial College London
+    orcid: "https://orcid.org/0000-0001-9702-9595"
+abstract: >-
+  Structured linear algebra planned from the structure of the problem. Structax
+  computes solves, log determinants, diagonals of inverses, samples, and their
+  derivatives for composed structured linear operators across JAX, PyTorch, and
+  NumPy.
+repository-code: "https://github.com/nkiyohara/structax"
+url: "https://nkiyohara.github.io/structax/"
+license: Apache-2.0
+keywords:
+  - structured linear algebra
+  - numerical linear algebra
+  - automatic differentiation
+  - JAX
+  - PyTorch
+  - NumPy
+  - e-graphs
+  - Lean 4
