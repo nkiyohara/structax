@@ -13,7 +13,6 @@ from ...calculus.derivatives import (
     logdet_pullback,
     trace_pullback,
 )
-from ...calculus.differentials import eigenvalue_separation
 from ...calculus.tangents import (
     apply_tangent,
     diagonal_tangent,
@@ -21,6 +20,7 @@ from ...calculus.tangents import (
     logdet_tangent,
     trace_tangent,
 )
+from ...checks import gap_tolerance
 from ...errors import Unsupported
 from ...ir import ask, guard, require
 from ...kernels.banded_spectral import (
@@ -605,14 +605,22 @@ def diagonalize_secular(a: Sum):
 
 
 def spectral_directions(query):
+    """Pair the requested directions with a separation check at full spectral scale."""
     a = query.operator
     if isinstance(a, Banded):
-        _, basis = hermitian_banded_eigh(hermitian_bands(a), vectors=True)
+        values, basis = hermitian_banded_eigh(hermitian_bands(a), vectors=True)
     else:
-        _, basis = secular_eigh(*secular_arrays(a), vectors=True)
+        values, basis = secular_eigh(*secular_arrays(a), vectors=True)
+    finite = k.all(k.isfinite(values)) & k.all(k.isfinite(basis))
+    gap = gap_tolerance(values.shape[0], values.dtype) * k.max(k.abs(values))
     if query.k is not None:
-        basis = basis[:, : query.k] if query.which == "smallest" else basis[:, ::-1][:, : query.k]
-    return basis
+        if query.which == "largest":
+            values, basis = values[::-1], basis[:, ::-1]
+        # Include the gap across the cutoff, but ignore ties wholly outside it.
+        values = values[: query.k + 1]
+        basis = basis[:, : query.k]
+    apart = k.gt(k.abs(values[1:] - values[:-1]), gap)
+    return basis, require(finite & k.all(apart))
 
 
 def spectral_projection(operator, basis):
@@ -627,8 +635,7 @@ def spectral_projection(operator, basis):
 )
 def compact_eigvals_pullback(query, value, cotangent):
     """Recompute fixed directions and differentiate the spectral equation."""
-    basis = spectral_directions(query)
-    status = eigenvalue_separation(value)
+    basis, status = spectral_directions(query)
 
     def scalar(operator):
         return guard(
@@ -646,8 +653,8 @@ def compact_eigvals_pullback(query, value, cotangent):
 )
 def compact_eigvals_tangent(query, value, d):
     """Use qᴴ dA q with the compact solver's eigenvectors held fixed."""
-    basis = spectral_directions(query)
-    return guard(d(lambda q: spectral_projection(q.operator, basis)), eigenvalue_separation(value))
+    basis, status = spectral_directions(query)
+    return guard(d(lambda q: spectral_projection(q.operator, basis)), status)
 
 
 banded_spectral_rules = (
