@@ -892,19 +892,35 @@ breaks and matched eager results. The filter and online calls still failed
 full-graph capture, as recorded in [issue #220](https://github.com/nkiyohara/structax/issues/220).
 The CPU results establish capture behavior only.
 
-**All four same-algorithm baselines beat Structax on both backends with
-verification on and off.** With verification off, JAX Structax took 5.8%
-longer than Woodbury and 2.4% longer than the hand-written sum. The product
-used 3 lines instead of 12 and the sum used 2 instead of 6. Both Structax
-product configurations beat PCG plus SLQ, which had 0.0394% relative log
-determinant error.
+#### Warm timing summary
 
-Both parallel Structax configurations beat the sequential filter and lost
-to the hand-written parallel scan. On JAX the median first call took
-133.7 seconds by default, 66.0 seconds with verification off and 13.1
-seconds for the parallel baseline. For online updates the hand-written
-Potter recurrence was fastest. Both Structax configurations beat the full
-rebuild on JAX and lost to it on eager PyTorch.
+Each timing gives Structax default / Structax with residual verification off /
+hand-written baseline in milliseconds (warm median of five processes, 15 calls
+each). JAX LOC gives Structax / baseline.
+
+| Problem | Hand-written baseline | JAX CUDA (JIT) | PyTorch CUDA (eager) | JAX LOC |
+|---|---|---:|---:|---:|
+| Kronecker product + noise + rank 16, order 16,384 | Exact Woodbury | 15.193 / 13.927 / 13.161 | 24.155 / 20.739 / 13.084 | 3 / 12 |
+| Kronecker sum, order 16,384 | Two eigendecompositions | 14.540 / 12.692 / 12.395 | 20.222 / 16.591 / 12.091 | 2 / 6 |
+| Four-state Kalman filter, 16,384 steps | Parallel scan | 20.227 / 21.892 / 9.734 | 787.944 / 261.476 / 50.012 | 2 / 32 |
+| Online Gaussian, 128 updates in 256 dimensions | Potter root update | 15.449 / 15.530 / 4.974 | 652.485 / 653.294 / 22.332 | 6 / 11 |
+
+On JAX CUDA, the two Kronecker workloads took 15–17% longer than hand-written
+exact implementations with default residual checks (`verify_residuals=True`)
+and 2.4–5.8% longer with `verify_residuals=False`, in 3 lines instead of 12 for
+the product and 2 instead of 6 for the sum. Both Structax product
+configurations beat PCG plus SLQ (2.1× faster by default), while computing an
+exact log determinant instead of SLQ's 0.0394% relative error.
+
+On the Kalman filter, both parallel Structax configurations beat the sequential
+filter (20.6× faster by default on JAX), while the hand-written parallel scan
+was faster on warm calls. Median first-call latency on JAX was 133.7 s by
+default, 66.0 s with verification off and 13.1 s for the parallel baseline. For
+online updates, the hand-written Potter recurrence was fastest on both
+backends; Structax beat full rebuild on JAX (15.45 vs 60.37 ms, 3.9× faster)
+and was slower than full rebuild on eager PyTorch (652.49 vs 49.76 ms). Across
+all four workloads, eager PyTorch on this configuration had larger gaps against
+specialized hand-written baselines than compiled JAX.
 
 ### What residual verification checks
 

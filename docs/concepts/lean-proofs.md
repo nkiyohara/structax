@@ -1,11 +1,13 @@
 # Lean proofs
 
-Of the 1072 default rules, seven propose preconditioners using numerical heuristics.
-The other 1065 cite [Lean 4](https://lean-lang.org) theorems.
-Of these, 1057 cite one of the 843 theorems in the Structax library under `lean/`, and
-8 cite a lemma of Mathlib directly. The library is built on Mathlib and covers real and
-complex matrices. It contains no `sorry` or `admit` and declares no axioms of its own,
-so its proofs rest only on the standard axioms that Mathlib uses. CI builds the library
+Of the 1072 default rules, 1065 cite a Lean 4 theorem. Of these, 1057 cite one of the
+843 theorems in `lean/`, and 8 cite Mathlib directly. The other 7 rules propose
+numerical preconditioners and cite no theorem. A citation can be a conditional lemma,
+including one that assumes a transformation preserves a property. The counts measure
+references only and do not establish that a selected program is correct. The
+[Lean 4](https://lean-lang.org) library in `lean/` is built on Mathlib, covers real and
+complex matrices, contains no `sorry` or `admit`, and declares no axioms of its own, so
+its proofs rest only on the standard axioms that Mathlib uses. CI builds the library
 and checks for `sorry`, `admit` and `axiom` on every change.
 
 Ordinary planning and execution do not require Lean. The module
@@ -163,8 +165,7 @@ Use `lean.prove(plan)` for offline coverage and gap auditing. It exports Lean
 source for the exact steps without running Lean or executing the plan.
 Compiling the source establishes the certificates it contains. This audit
 cannot bind an executable or establish a bound on a call.
-[#138](https://github.com/nkiyohara/structax/issues/138) tracks its retirement
-in v0.6.0.
+[#138](https://github.com/nkiyohara/structax/issues/138) tracks its retirement.
 
 ### A certificate for a plan
 

@@ -192,8 +192,8 @@ how to write one.
 After adding or renaming a rule, or changing the first sentence of its docstring,
 regenerate the rules page with
 `PYTHONPATH=tests uv run python tests/architecture/test_docs.py`. Update the rule and
-theorem counts in the README and on the Lean proofs page if they change;
-`tests/architecture/test_readme.py` says which.
+theorem counts on the Lean proofs page (`docs/concepts/lean-proofs.md`) if they change;
+`tests/architecture/test_readme.py` checks them.
 
 ## Adding an operator
 
@@ -312,7 +312,7 @@ Write for people: short sentences, plain names, and no claim that something work
 
 - Extend `lean.check` and `lean.plan` to more queries. Keep each
   checker internal and test both the supported guarantee and its refusal cases.
-- In v0.6.0, retire the offline coverage and gap audit in `lean.prove`
+- Retire the offline coverage and gap audit in `lean.prove`
   ([#138](https://github.com/nkiyohara/structax/issues/138)).
 - A proved translation from operators to Lean matrices, in place of the trusted one.
 - Second derivatives of a plan.

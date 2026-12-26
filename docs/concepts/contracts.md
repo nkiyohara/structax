@@ -69,9 +69,9 @@ cannot hold NaN. Successful counts are returned unchanged under `errors="nan"`.
 `stx.results` returns each value with its status and diagnostics,
 and `errors="raise"` raises `NumericalError` on the first failure.
 
-A direct solve with `verify_residuals=True`, the default, applies the operator
-$K$ as written to the returned $x$, independently of the factors the plan used, and
-computes for each right-hand-side column
+With the default `verify_residuals=True`, a direct square solve applies K as written to
+the returned $x$, independently of the factors the plan used, and computes for each
+right-hand-side column
 
 $$
 \eta = \frac{\lVert b - Kx \rVert_2}{M \lVert x \rVert_2 + \lVert b \rVert_2},
@@ -85,38 +85,45 @@ are lower bounds on $\lVert K \rVert_2$, so $\eta$ is an upper bound on the norm
 joint backward error of the computed $x$. The values of $M$ and $\eta$ are themselves
 evaluated in floating point and carry rounding errors, so this relation is not a
 rigorous bound on the computed quantities. When no lower bound is known,
-$\lVert Kx \rVert_2$ replaces $M \lVert x \rVert_2$.
-The column is `OK` only when
+$\lVert Kx \rVert_2$ replaces $M \lVert x \rVert_2$. The residual condition
 
 $$
 \eta \leq \tau(n, \mathrm{dtype}) = \frac{8 n \epsilon}{1 + 8 n \sqrt{\epsilon}},
 $$
 
 where $n$ is the larger matrix dimension and $\epsilon$ the machine epsilon of the
-returned dtype. The tolerance increases monotonically with $n$, is close to
-$8 n \epsilon$ for small $n$ and stays below $\sqrt{\epsilon}$. If the planner cannot
-check the residual against the original operator, it refuses the checked solve.
+returned dtype, is necessary for `OK` but not sufficient. A column is `OK` only when
+it also passes the factorization checks and promise checks of the plan and its value is
+finite. For example, `stx.diag(jnp.array([-1.0, 2.0]), stx.positive_definite)` gives a
+solve with zero backward error whose status is `VIOLATED`. The tolerance increases
+monotonically with $n$, is close to $8 n \epsilon$ for small $n$ and stays below
+$\sqrt{\epsilon}$. If the planner cannot check the residual against the original
+operator, it refuses the checked solve.
 
 This is a backward-error test, and `OK` does not bound the forward error
 $\lVert x - K^{-1} b \rVert$. Perturbation theory relates the two through the
 condition number of $K$: for an ill-conditioned $K$, a backward error at the level of
 rounding can correspond to a forward error that is larger by a factor that grows with
-the condition number. With `verify_residuals=False`, `OK` reports the retained
-kernel checks and does not certify the backward error. A named iteration is held to
-its own stopping tolerance on the same operator. Probe estimators report sampling
-diagnostics such as `standard_error`, and the error of SLQ also includes the error of
-finite quadrature. See [results and failures](../guide/results-and-failures.md#what-a-solve-checks).
+the condition number. With `verify_residuals=False` the residual checks are skipped,
+and `OK` reports the retained kernel checks, detected promise violations and finiteness
+without certifying the backward error. A named iteration is held to its own stopping
+tolerance on the same operator. Probe estimators report sampling diagnostics such as
+`standard_error`, and the error of SLQ also includes the error of finite quadrature.
+See [results and failures](../guide/results-and-failures.md#what-a-solve-checks).
 
 ## 4. Memory and cost limits
 
-By default a plan forms no matrix with more entries than the largest input array, and
-forms one through its shorter side. This limit does not bound every output or
+By default (`Limits(max_dense_entries=None)`), a plan forms no matrix with more entries
+than the largest input array or the longest vector dimension of the queried operators,
+whichever is larger, and forms one through its shorter side. A requested contraction or
+dense readout such as `stx.linalg.dense_entries(K)` also allows space for its output,
+and an explicit `stx.to_dense(a)` allows up to 1,000,000 formed entries by default
+(8 MB in float64). An explicit `max_dense_entries` replaces all of these allowances
+(`0` forbids forming any new dense matrix). This limit does not bound every output or
 workspace array; `Limits.max_stored_entries` caps the stored entries of the plan.
 `stx.cost` reports the cost of a plan before it runs. A plan over
 `stx.Limits(max_dense_entries=..., max_stored_entries=..., max_flops=...)` is refused,
-not replaced, and the error lists options that would fit. An explicit
-`stx.to_dense(a)` allows up to 1,000,000 formed entries by default (8 MB in float64),
-and an explicit `limits` is used unchanged. See
+not replaced, and the error lists options that would fit. See
 [planning and limits](../guide/planning-and-limits.md).
 
 ## 5. Derivatives

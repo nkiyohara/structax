@@ -299,7 +299,9 @@ example and states the scope of this experimental display, and
 
 ## When there is no cheap plan
 
-By default a plan may form no matrix with more entries than the largest input array.
+By default a plan may form no matrix with more entries than the largest input array or
+the longest vector dimension of the query; requesting a dense result also allows space
+for that result.
 When no plan fits, Structax refuses before running anything and lists what would work.
 A sparse matrix with no promises can be applied, but not factored without forming it:
 

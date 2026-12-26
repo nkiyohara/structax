@@ -1,21 +1,19 @@
 # ![](assets/icon-light.svg#only-light){ .hero-icon width="42" height="42" style="vertical-align:-0.24em" }![](assets/icon-dark.svg#only-dark){ .hero-icon width="42" height="42" style="vertical-align:-0.24em" } Structax
 
-Structax computes solves, log determinants, diagonals of inverses, samples and their
-derivatives for structured linear operators in JAX, PyTorch, and NumPy. An operator is
-built from diagonal, low-rank, Kronecker, banded, block-tridiagonal, sparse, Toeplitz,
+Structax plans and executes solves, log determinants, diagonals of inverses, samples and
+exact derivatives for structured linear operators in JAX, PyTorch and NumPy. Operators
+compose from diagonal, low-rank, Kronecker, banded, block-tridiagonal, sparse, Toeplitz,
 hierarchical, state-space and tensor-network parts, and from sums, products, blocks and
-inverses of these. A planner chooses the algorithm from that structure. For
+inverses of these. A planner chooses shared factorizations and query-level derivatives
+from that structure at trace time under `jax.jit` or `torch.compile`. For
 $K = \operatorname{diag}(d) + U U^{\mathsf T}$ with $U$ of size $n \times k$, a solve,
 $\log\det K$ and $\operatorname{diag}(K^{-1})$ together take $O(n k^2 + k^3)$ operations
-and $O(n k)$ storage. A dense Cholesky factorization takes $O(n^3)$ operations and
-$O(n^2)$ storage.
+and $O(n k)$ storage rather than dense $O(n^3)$ / $O(n^2)$.
 
-Under `jax.jit` or `torch.compile` the plan is made while the function is traced. Later
-calls with arrays of the same shapes and dtypes run the compiled program, which contains
-the factorizations, the evaluation of each query and the run-time checks. By default a
-plan forms no matrix with more entries than the largest input array. A query that has
-no plan within the limits raises `stx.PlanningError` before any computation, and the
-error lists options that fit.
+By default a plan forms no matrix with more entries than the largest input array or the
+longest vector dimension of the query; requesting a dense result also allows space for
+that result. A query with no plan within the limits raises `stx.PlanningError` before
+any computation and lists options that fit.
 
 ```sh
 pip install structax
@@ -25,8 +23,8 @@ Structax is in pre-1.0 development. APIs may change between minor versions.
 
 ## Example
 
-The operator and the queries go inside `@stx.compute`. The function takes and returns
-ordinary arrays, and the `stx.*` expressions stay inside one traced boundary:
+The operator and queries live inside `@stx.compute`, which takes and returns ordinary
+arrays:
 
 ```python
 import jax
@@ -67,74 +65,63 @@ n = 100,000  yᵀK⁻¹y = 69464.82  log|K| = 38688.98
 grad shapes: (100000,) (100000, 20)
 ```
 
-The $100{,}000 \times 100{,}000$ matrix is not formed. During `jax.jit` tracing,
-Structax plans the Woodbury identity, the matrix determinant lemma and
-$\operatorname{diag}(K^{-1})$ around one $20 \times 20$ Cholesky factor, which the three
-outputs and `jax.grad` share. With the default `verify_residuals=True`, the solve is
-checked by applying $K$ as written to the returned solution. The
-[residual check](guide/results-and-failures.md#what-a-solve-checks) defines the
-measured backward error and its tolerance.
+The $100{,}000 \times 100{,}000$ matrix is never formed. During `jax.jit` tracing,
+Structax plans Woodbury, the matrix determinant lemma and $\operatorname{diag}(K^{-1})$
+around one $20 \times 20$ Cholesky factor shared by all three outputs and `jax.grad`.
+With the default `verify_residuals=True`, the solve is checked by applying $K$ as
+written, as defined in
+[residual checks](guide/results-and-failures.md#what-a-solve-checks). The diagram below
+illustrates how a solve and a log determinant share that core factorization.
 
-A different structure for $K$, written in the function or passed in as a structured
-operator, gives a different plan for the same three queries;
+![Solve and log determinant sharing one core factorization](figures/plan-light.svg#only-light)
+![Solve and log determinant sharing one core factorization](figures/plan-dark.svg#only-dark)
+
+A different structure for $K$ gives a different plan for the same queries;
 [Get started](getting-started.md#swap-the-structure) shows a Kronecker product and a
-block-tridiagonal matrix. Later calls with new arrays run only the compiled program,
-as [planning and limits](guide/planning-and-limits.md#planning-happens-at-trace-time)
-describes. The same decorators work under `torch.compile` for PyTorch tensors, as
+block-tridiagonal matrix. Plans can be inspected before execution with `plan.explain()`,
+`plan.cost()`, `plan.diagram()` and `plan.program()`, as described in
+[planning and limits](guide/planning-and-limits.md#the-program-as-text). The same
+decorators work under `torch.compile` for PyTorch tensors, as
 [frameworks and backends](guide/frameworks-and-backends.md) shows.
-
-![Two queries on one expression, the rule chosen for each, and the work they share](figures/plan-light.svg#only-light)
-![Two queries on one expression, the rule chosen for each, and the work they share](figures/plan-dark.svg#only-dark)
-
-A plan can be inspected before it runs. `plan.explain()` prints the rule chosen for
-each query, `plan.cost()` the work of each stage, `plan.diagram()` draws the program as
-a graph of kernels, and `plan.program()` prints it as experimental, display-only SSA
-text, as described in
-[planning and limits](guide/planning-and-limits.md#the-program-as-text).
 
 ## Performance
 
-Each timing gives **Structax default / Structax with residual verification off /
-hand-written baseline** in milliseconds on an NVIDIA GeForce RTX 3090 (24 GB).
-We report the median of five fresh process medians, each from 15 synchronized
-warm calls in float64. LOC gives Structax / baseline. Both Kronecker cases
-solve and compute a log determinant without forming the full matrix.
-
-| Problem | Hand-written baseline | JAX CUDA (JIT) | PyTorch CUDA (eager) | JAX LOC |
-|---|---|---:|---:|---:|
-| Kronecker product + noise + rank 16, order 16,384 | Exact Woodbury | 15.193 / 13.927 / 13.161 | 24.155 / 20.739 / 13.084 | 3 / 12 |
-| Kronecker sum, order 16,384 | Two eigendecompositions | 14.540 / 12.692 / 12.395 | 20.222 / 16.591 / 12.091 | 2 / 6 |
-| Four-state Kalman filter, 16,384 steps | Parallel scan | 20.227 / 21.892 / 9.734 | 787.944 / 261.476 / 50.012 | 2 / 32 |
-| Online Gaussian, 128 updates in 256 dimensions | Potter root update | 15.449 / 15.530 / 4.974 | 652.485 / 653.294 / 22.332 | 6 / 11 |
-
-**All four hand-written baselines were faster on both backends with either
-verification setting.** On JAX the Kronecker product and sum came within
-6% of the exact baselines with verification off, in 3 and 2 lines of code.
-Both product plans beat PCG plus stochastic log determinant estimation.
-Both Structax settings beat sequential scanning but lost to the hand-written
-parallel scan. The first default JAX filter call took 133.7 seconds (median).
-The default online update beat full rebuild on JAX (15.45 vs 60.37 ms)
-and lost on eager PyTorch (652.49 vs 49.76 ms).
-
-`verify_residuals=True` checks direct solves by applying the original operator.
-Turning it off keeps factorization and convergence checks. The largest measured
-speedup was 3.01× for the PyTorch filter. See [checks and speedups](guide/frameworks-and-backends.md#what-residual-verification-checks).
-
-Driver 535.183.01 reports CUDA 12.2, so we used PyTorch 2.14.1+cu126.
-Full-graph capture failed on all four calls here. On PyTorch 2.15 and 2.16
-CPU, both Kronecker cases compile in one graph. The filter and online calls
-[still fail](https://github.com/nkiyohara/structax/issues/220).
-See the [full tables](guide/frameworks-and-backends.md#rtx-3090-benchmarks),
-[Inductor command](guide/frameworks-and-backends.md#reproduce-the-measurements)
-and [benchmark code](https://github.com/nkiyohara/structax/blob/main/benchmarks/gpu_strong_baselines.py).
-
-The figure below was generated for Structax 0.1.0 by
-`uv run python -m benchmarks.scaling`. It shows the solve and log determinant of a
-diagonal plus rank-50 matrix on one CPU core in float64, from $n = 10^3$ to $10^6$, as
-the median of five calls after compilation (two for dense JAX).
+The scaling figure (`uv run python -m benchmarks.scaling`, Structax 0.1.0, one CPU core,
+float64, post-compilation median of five calls, two for dense JAX) compares a diagonal
+plus rank-50 solve and log determinant: dense JAX was measured through $n = 16{,}000$ at
+22 s, while Structax ran in 1.4 s at $n = 1{,}000{,}000$.
 
 ![Time per call against matrix size for Structax and dense JAX](figures/scaling-light.svg#only-light)
 ![Time per call against matrix size for Structax and dense JAX](figures/scaling-dark.svg#only-dark)
+
+Warm forward timings below were measured on an NVIDIA GeForce RTX 3090 (24 GB) under
+`jax.jit` (CUDA, float64, Structax 0.5.0, default `verify_residuals=True`): median of
+five fresh process medians (15 warm calls each). JAX LOC gives Structax / hand-written
+baseline.
+
+| Workload | Structax default (ms) | Same method by hand (ms) | General alternative (ms) | JAX LOC |
+|---|---:|---:|---:|---:|
+| Kronecker product + noise + rank 16, order 16,384 | 15.193 | 13.161 (Woodbury) | 32.350 (PCG + SLQ) | 3 / 12 |
+| Kronecker sum, order 16,384 | 14.540 | 12.395 (Two eigh) | not timed | 2 / 6 |
+| Four-state Kalman filter, 16,384 steps | 20.227 | 9.734 (Parallel scan) | 415.713 (Sequential scan) | 2 / 32 |
+| Online Gaussian, 128 updates in 256 dimensions | 15.449 | 4.974 (Potter update) | 60.372 (Full rebuild) | 6 / 11 |
+
+On the two Kronecker workloads, Structax took 15–17% longer than hand-written exact
+implementations with default residual checks (`verify_residuals=True`), and 2.4–5.8%
+longer with `verify_residuals=False` (the hand-written baselines omit residual checks,
+status tracking and custom AD). Against general alternatives, Structax was 2.1× faster
+than PCG + SLQ on the Kronecker product with an exact log determinant (vs 0.0394% SLQ
+error), 20.6× faster than a sequential scan on the filter, and 3.9× faster than full
+rebuild on online updates.
+
+Median default first-call latency (tracing, planning, compilation, initialization and
+first run) was 2.5–4.4 s on the three shorter workloads and 133.7 s on the 16,384-step
+filter. Eager PyTorch on the tested configuration had larger gaps against specialized
+implementations. See
+[RTX 3090 benchmarks](guide/frameworks-and-backends.md#rtx-3090-benchmarks)
+for the full JAX and PyTorch tables, peak memory, verification ratios, PyTorch
+2.14.1+cu126 disclosure, compilation status ([#220](https://github.com/nkiyohara/structax/issues/220))
+and reproduction commands.
 
 ## Scope
 

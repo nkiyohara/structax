@@ -395,7 +395,7 @@ or a partially converged update to the weights.
 ## Promises
 
 A property such as `stx.positive_definite` is a promise about values the planner does not
-reads. Pass it when you build a leaf, as in `stx.dense(M, stx.positive_definite)`, or
+read. Pass it when you build a leaf, as in `stx.dense(M, stx.positive_definite)`, or
 add it to any expression with `stx.assume(K, ...)`. A plan reports which promises it
 checks and which it uses unchecked: `plan.verified` and `plan.relied_on` are tuples of
 `(path, property)` pairs.
