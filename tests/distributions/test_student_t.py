@@ -187,6 +187,50 @@ def test_density_and_df_derivatives_at_extreme_degrees(autodiff_backend, form, d
             np.testing.assert_allclose(actual, expected, rtol=64 * np.finfo(dtype).eps)
 
 
+# At df = 1e-3 the ratio quadratic / df of these events is finite, but
+# quadratic / df² overflows.
+DISTANT_EVENTS = [(np.float32, 1.6e16), (np.float64, 1e151)]
+
+
+@pytest.mark.parametrize("form", ["scale", "inverse_scale"])
+@pytest.mark.parametrize("dtype,far", DISTANT_EVENTS)
+def test_df_derivatives_of_a_distant_event_are_finite(autodiff_backend, form, dtype, far):
+    backend, df, x = autodiff_backend, dtype(1e-3), np.array([far, 0], dtype)
+    value, slope = exact_density(df, x)
+    t, point, tolerance = backend.array(df), backend.array(x), 16 * np.finfo(dtype).eps
+    answer = unit_law(backend, t, 2, dtype, form).log_prob.results(point)
+    assert_ok_value(answer, value, rtol=tolerance, atol=0)
+    for derivative in df_derivatives(
+        backend, lambda t: unit_law(backend, t, 2, dtype, form).log_prob(point)
+    ):
+        np.testing.assert_allclose(to_host_array(derivative(t)), slope, rtol=tolerance)
+
+
+@pytest.mark.parametrize("form", ["scale", "inverse_scale"])
+@pytest.mark.parametrize("dtype,far", DISTANT_EVENTS)
+def test_forward_derivative_in_a_distant_event_is_finite(autodiff_backend, form, dtype, far):
+    backend, df = autodiff_backend, dtype(1e-3)
+    law = unit_law(backend, backend.array(df), 2, dtype, form)
+    point = backend.array(np.array([far, 0], dtype))
+    # Scale the event about the center, which gives x · ∇ log p = -(df + n) here.
+    forward, _ = df_derivatives(backend, lambda c: law.log_prob(c * point))
+    actual = to_host_array(forward(backend.array(dtype(1))))
+    np.testing.assert_allclose(actual, -(float(df) + 2), rtol=16 * np.finfo(dtype).eps)
+
+
+@pytest.mark.parametrize("form", ["scale", "inverse_scale"])
+@pytest.mark.parametrize("dtype,far", DISTANT_EVENTS)
+def test_a_distant_event_leaves_its_neighbor_differentiable(autodiff_backend, form, dtype, far):
+    backend, df = autodiff_backend, dtype(1e-3)
+    events = backend.array(np.array([[1, far], [0, 0]], dtype))
+    slope = exact_density(df, np.array([1, 0], dtype))[1]
+    for derivative in df_derivatives(
+        backend, lambda t: unit_law(backend, t, 2, dtype, form).log_prob(events)[0]
+    ):
+        actual = to_host_array(derivative(backend.array(df)))
+        np.testing.assert_allclose(actual, slope, rtol=16 * np.finfo(dtype).eps)
+
+
 @pytest.mark.parametrize("dtype", DTYPES)
 def test_mapped_center_derivative_in_two_dimensions_is_exactly_zero(dtype):
     scale = stx.diag(jnp.ones(2, dtype), stx.positive_definite)

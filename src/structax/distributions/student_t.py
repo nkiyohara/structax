@@ -117,10 +117,13 @@ def _log_tail(quadratic, df, n):
         s = r / (2 + r)
         series = _polynomial([1 / (2 * j + 3) for j in range(8)], s * s)
         series = 2 * s * s * (1 / (1 + s) + s * series)
+        # The fraction r/(1 + r) is at most one. Dividing r by df first can overflow.
+        fraction = r / (1 + r)
         r = kernels.where(small, 1, ratio)
-        excess = kernels.where(small, series, array_namespace(df).log1p(r) - r / (1 + r))
+        limit = 1 - 1 / (1 + r)
+        excess = kernels.where(small, series, array_namespace(df).log1p(r) - limit)
         by_q = (1 + n / df) / (1 + ratio)
-        by_df = excess - n * (ratio / df) / (1 + ratio)
+        by_df = excess - n / df * kernels.where(small, fraction, limit)
         return (by_q * dq + by_df * ddf,)
 
     quadratic = kernels.astype(quadratic, dtype=df.dtype)
