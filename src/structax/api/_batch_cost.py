@@ -16,7 +16,9 @@ def _batch_work(work, count, *, sequential=False):
     )
 
 
-def _batch_cost(cost, shape, backend):
+def _batch_cost(cost, shape, backend, *, unscaled=()):
+    """Charge every stage per lane, except the `unscaled` ones that already cover all lanes."""
+
     def scale(work):
         return _batch_work(work, prod(shape), sequential=not by_name(backend).supports_implicit_ad)
 
@@ -33,8 +35,7 @@ def _batch_cost(cost, shape, backend):
         joint=joint,
         factor=scale(cost.factor),
         queries={
-            name: work if name == "Hessian output" else scale(work)
-            for name, work in cost.queries.items()
+            name: work if name in unscaled else scale(work) for name, work in cost.queries.items()
         },
         checks=scale(cost.checks),
     )

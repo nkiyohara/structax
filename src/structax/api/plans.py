@@ -52,7 +52,7 @@ from ..properties import Property, hermitian, symmetric
 from ..queries import Query
 from ..result import Diagnostics, Result, result_values
 from ..rules import Rule, Rules
-from ._batch_cost import _batch_work
+from ._batch_cost import _batch_cost, _batch_work
 from ._derivative_diagram import derivative_graph
 from ._types import _K, _Q, ResultTree, _QueryRoot, _Tree
 from .recording import _inspection, _promises_html
@@ -935,7 +935,8 @@ class Plan:
         size is a formula in its stored leaves. Name right-hand sides by `y` or
         `y[i]`. To use the objects themselves, pass them to `stx.cost(queries, names=…)`.
         `derivative` includes the primal and derivative stages. Reverse cost estimates
-        backend VJP work at three times the differentiated scalar regions."""
+        backend VJP work at three times the differentiated scalar regions. `batch`
+        charges every lane of a batch, and the output of its joint Hessian once."""
         if paths is not None and (
             not isinstance(paths, Mapping) or any(not isinstance(path, str) for path in paths)
         ):
@@ -970,7 +971,14 @@ class Plan:
             stages=stages,
             derivative_work=self._reverse.work if derivative == "reverse" else None,
         )
-        return replace(cost, joint=self.joint_cost) if self.joint_cost is not None else cost
+        if self.joint_cost is not None:
+            cost = replace(cost, joint=self.joint_cost)
+        if batch is None:
+            return cost
+        # The Hessian stage is sized over all lanes above. The report prefixes primal
+        # labels under a derivative, so no output key can match it.
+        unscaled = ("Hessian output",) if derivative == "hessian" else ()
+        return _batch_cost(cost, batch.shape, batch.layout.backend, unscaled=unscaled)
 
     @property
     def relied_on(self) -> tuple[tuple[str, Property], ...]:
