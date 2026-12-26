@@ -835,6 +835,12 @@ def slogdet_from_logdet(a: Operator) -> tuple[Array, Array]:
     return guard(phase, require(kernels.isfinite(magnitude))), magnitude
 
 
+def _scale_logdet_part(part, phase):
+    """Absorb the phase, or leave it on the smallest part that cannot store it."""
+    scaled = _absorb_logdet_phase(part, phase)
+    return part * phase if scaled is None else scaled
+
+
 def _absorb_logdet_phase(part, phase):
     """Move the phase to one factor, preserving the remaining operator structure."""
     if isinstance(part, (Dense, Diagonal)):
@@ -850,12 +856,10 @@ def _absorb_logdet_phase(part, phase):
             entries = kernels.conj(entries)
         return diag(phase * kernels.astype(entries, dtype=dtype), *properties)
     if isinstance(part, BlockDiagonal):
-        blocks = tuple(_absorb_logdet_phase(b, phase) for b in part.blocks)
-        return None if any(b is None for b in blocks) else BlockDiagonal(blocks)
+        return BlockDiagonal(tuple(_scale_logdet_part(b, phase) for b in part.blocks))
     if isinstance(part, Inverse):
         # For a unit phase u, u X⁻¹ = (conj(u) X)⁻¹.
-        scaled = _absorb_logdet_phase(part.operand, kernels.conj(phase))
-        return None if scaled is None else inv(scaled)
+        return inv(_scale_logdet_part(part.operand, kernels.conj(phase)))
     if (
         isinstance(part, Sum)
         and len(part.terms) == 1
@@ -864,11 +868,13 @@ def _absorb_logdet_phase(part, phase):
     ):
         # Unary negation is represented as a one-term sum.
         return _absorb_logdet_phase(part.terms[0], -phase)
+    if isinstance(part, Product) and positive_semidefinite in core.properties_of(part):
+        # Keep a Gram product intact for the positive semidefinite scaling rule.
+        return None
     if isinstance(part, Product) and _square_congruence(part):
         # Keep the adjoint pair intact so the basis never needs to be formed.
         basis, middle = _congruence_parts(part)
-        scaled = _absorb_logdet_phase(middle, phase)
-        return None if scaled is None else basis @ scaled @ basis.H
+        return basis @ _scale_logdet_part(middle, phase) @ basis.H
     if isinstance(part, (Product, Kronecker)):
         order = range(len(part.factors))
         if isinstance(part, Kronecker):

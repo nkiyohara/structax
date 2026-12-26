@@ -242,6 +242,54 @@ def test_weighted_congruence_with_block_middle(backend, kind, limits):
         assert np.isnan(to_host_array(rejected.value))
 
 
+@pytest.mark.parametrize("limits", [stx.Limits(), NO_FORMATION])
+@pytest.mark.parametrize("kind", ["shift", "inverse", "identity", "banded", "gram", "scaled"])
+def test_weighted_composite_middle(backend, kind, limits):
+    array = backend.array
+    b = np.array([[1.5, 0.25], [0.5, 2.0]])
+    factor = stx.dense(array(b))
+    basis = stx.kron(factor, factor)
+    g = np.kron(b, b)
+
+    def evaluate(weight, entries):
+        h = np.kron(np.eye(2), entries)
+        block = stx.dense(array(entries), stx.hermitian)
+        if kind in ("shift", "inverse"):
+            middle = stx.block_diag(block, block) + stx.identity(4)
+            h = h + np.eye(4)
+            if kind == "inverse":
+                query = stx.logdet(array(weight) * stx.inv(middle))
+                return stx.results(query, limits=limits), np.linalg.inv(h)
+        elif kind == "scaled":
+            middle = 2.0 * stx.block_diag(block, block)
+            h = 2 * h
+        else:
+            if kind == "identity":
+                first = stx.identity(2)
+                h[:2, :2] = np.eye(2)
+            elif kind == "gram":
+                first = factor @ factor.H
+                h[:2, :2] = b @ b.T
+            else:
+                bands = tuple(array(d) for d in ([0.25], [2.0, 3.0], [0.25]))
+                first = stx.banded(bands, (-1, 0, 1), stx.positive_definite)
+                h[:2, :2] = [[2.0, 0.25], [0.25, 3.0]]
+            middle = stx.block_diag(first, block)
+        query = stx.logdet(array(weight) * (basis @ middle @ basis.H))
+        return stx.results(query, limits=limits), g @ h @ g.T
+
+    for weight in (2.0, -1.0):
+        if weight < 0 and kind in ("identity", "gram", "banded"):
+            continue
+        result, reference = evaluate(weight, np.sign(weight) * D)
+        expected = np.linalg.slogdet(weight * reference)[1]
+        assert_ok_value(result, expected, rtol=1e-12, atol=1e-12)
+    for weight, entries in ((-1.0, D), (2.0, np.diag([-2.0, 3.0]))):
+        rejected, _ = evaluate(weight, entries)
+        assert rejected.status == stx.Status.VIOLATED
+        assert np.isnan(to_host_array(rejected.value))
+
+
 @pytest.mark.parametrize("complex_data", [False, True])
 @pytest.mark.parametrize("inverse", [False, True])
 def test_weighted_mixed_inverse_kronecker(backend, inverse, complex_data):
