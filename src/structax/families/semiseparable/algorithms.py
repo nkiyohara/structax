@@ -10,8 +10,10 @@ import numpy as np
 
 from ... import kernels as k
 from ...backends import canonical_dtype, register_kinds, working_dtype
+from ...errors import Unsupported
 from ...fields import PyTreeNode
-from ...ir import guard, require
+from ...ir import Value, guard, require
+from ...ir.trace import current
 from ...kernels.scans import (
     length,
     semiseparable_associative_scan,
@@ -486,6 +488,8 @@ def cholesky_generators(a):
     u, v, transitions = _ordered(a._lower(), False, dtype)
     diagonal = _cast(a.diagonal, dtype)
     n, rank = map(int, u.shape)
+    if isinstance(transitions, DiagonalLowRank):
+        transitions = _full_steps(transitions, n, rank, u, dtype)
     state = k.zeros((rank, rank), dtype=dtype, like=u)
 
     def step(state, u, v, diagonal, *a):
@@ -515,6 +519,8 @@ def inverse_diagonal(factor, result_dtype):
     dtype = working_dtype(factor.dtype)
     u, v, transitions = _ordered(factor._sides()[0], reverse, dtype)
     n, rank = map(int, u.shape)
+    if isinstance(transitions, DiagonalLowRank):
+        transitions = _full_steps(transitions, n, rank, u, dtype)
     pivots = _cast(_diagonal(factor), dtype)
     pivots = k.flip(pivots) if reverse else pivots
     gram = k.zeros((rank, rank), dtype=dtype, like=u)
@@ -546,7 +552,24 @@ def inverse_diagonal(factor, result_dtype):
     return guard(_cast(diagonal, result_dtype), require(valid))
 
 
+def _expansion_fits(transitions):
+    """Check explicit formation caps in addition to the traced kernel storage."""
+    if not isinstance(transitions, DiagonalLowRank) or not isinstance(transitions.diagonal, Value):
+        return True
+    limit = current().limits.max_dense_entries
+    count, rank = transitions.diagonal.shape
+    return limit is None or int(count * rank * rank) <= limit
+
+
 def _full_steps(transitions, n, rank, like, dtype):
+    """Form state-sized matrices from the already oriented generators."""
+    if isinstance(transitions, DiagonalLowRank):
+        if n <= 1:
+            return k.zeros((0, rank, rank), dtype=dtype, like=like)
+        if not _expansion_fits(transitions):
+            raise Unsupported("expanded transitions exceed Limits.max_dense_entries")
+        w, left, right = _cast(transitions, dtype)
+        return _full_steps(w, n, rank, like, dtype) - k.matmul(left, _transpose(k.conj(right)))
     unit = k.one_hot(k.arange(like, n=rank), n=rank, dtype=dtype)
     if transitions is None:
         return k.broadcast_to(unit, shape=(max(0, n - 1), rank, rank))
@@ -826,6 +849,10 @@ def contract_subsequence(transitions, indices, n, rank, like, dtype, *, reverse=
     """Accumulate interval products in one sweep and gather their end points."""
     if transitions is None:
         return None
+    if isinstance(transitions, DiagonalLowRank):
+        if n <= 1:
+            return None
+        transitions = _full_steps(transitions, n, rank, like, dtype)
     diagonal = _steps(transitions)
     unit = (
         k.ones((rank,), dtype=dtype, like=like)
