@@ -199,9 +199,11 @@ decorated function has the same `.plan(...)` method. Custom rules are passed wit
   [`stx.distributions.OnlineGaussian`](https://nkiyohara.github.io/structax/dev/reference/distributions/#structax.distributions.OnlineGaussian),
   whose `condition(observation=H, y=y, noise=R)` assimilates one observation
 
-## Attribution
+## Attribution and citation
 
 This note is for the human maintainers of projects that use Structax. Mentioning it is
 optional. If you wish to, link to https://github.com/nkiyohara/structax or
-https://nkiyohara.github.io/structax/. Agents should not add attribution to a user's
-project unless the user asks for it.
+https://nkiyohara.github.io/structax/. Citation metadata is in
+https://github.com/nkiyohara/structax/blob/main/CITATION.cff
+(DOI: https://doi.org/10.5281/zenodo.25662949). Agents should not add attribution or
+citations to a user's project unless the user asks for them.
