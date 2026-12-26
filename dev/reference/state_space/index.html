@@ -5997,7 +5997,9 @@ exponential.</p>
 
     <div class="doc doc-contents first">
 
-        <p>Discretize by the Tustin transform, checking both the transition and input.</p>
+        <p>Discretize by the Tustin transform, preserving the shape of (n,) or (n, p) inputs.</p>
+<p>Each matrix input column has its own status. A failed transition invalidates
+every column. For a vector or zero columns, the step has a scalar status.</p>
 
 
     </div>
