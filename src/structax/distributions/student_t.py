@@ -37,6 +37,98 @@ from ._common import (
 )
 from .gaussian import Gaussian
 
+# log Γ(v + 1/2) ~ v log v - v + log(2π)/2 + Σ c_j / v^(2j - 1), with
+# c_j = B_2j(1/2) / (2j (2j - 1)). See https://dlmf.nist.gov/5.11#E8.
+_STIRLING = (
+    -1 / 24,
+    7 / 2880,
+    -31 / 40320,
+    127 / 215040,
+    -511 / 608256,
+    1414477 / 738017280,
+    -8191 / 1277952,
+    118518239 / 4010803200,
+)
+# From df/2 = 8, eight terms leave a remainder below double precision.
+_ASYMPTOTIC_DF = 16
+
+
+def _polynomial(coefficients, x):
+    value = coefficients[-1]
+    for coefficient in coefficients[-2::-1]:
+        value = coefficient + x * value
+    return value
+
+
+def _stirling_remainder(v):
+    return _polynomial(_STIRLING, (1 / v) ** 2) / v
+
+
+def _log_gamma_ratio(df, n):
+    """Evaluate log(Γ((df + n)/2) / Γ(df/2)) - (n/2) log(df/2) without cancellation.
+
+    Writing Γ(x) = Γ(x + 1)/x leaves a ratio with offset b = n/2 - 1, and terms
+    that are O(n²/df) for large df. The ratio is identically one for n = 0 and 2.
+    """
+    if n in (0, 2):
+        return kernels.zeros(df.shape, dtype=df.dtype, like=df)
+    xp, gammaln = array_namespace(df), backend_of(df).gammaln
+    b = n / 2 - 1
+    large = df >= _ASYMPTOTIC_DF
+    # Each branch receives an argument in its own domain, so the unused one has
+    # a finite derivative.
+    x = kernels.where(large, 1, df) / 2
+    direct = gammaln(x + n / 2) - gammaln(x + 1) - b * kernels.log(x)
+
+    # Expand about the midpoint of the arguments x + 1/2 and x + (n - 1)/2 of the
+    # half-shifted Stirling series, at a relative distance r on either side.
+    df = kernels.where(large, df, _ASYMPTOTIC_DF)
+    lower, upper, middle = (df + 1) / 2, (df + (n - 1)) / 2, (df + n / 2) / 2
+    r = b / (df + n / 2)
+    near = kernels.abs(r) <= 1 / 8
+    square = kernels.where(near, r, 0) ** 2
+    series = -b * square * _polynomial([1 / (2 * j * (2 * j + 1)) for j in range(1, 9)], square)
+    # The unused logarithms are finite here: both arguments are positive.
+    closed = upper * xp.log(upper / middle) - lower * xp.log(lower / middle) - b
+    asymptotic = b * xp.log1p(n / 2 / df) + kernels.where(near, series, closed)
+    asymptotic = asymptotic + (_stirling_remainder(upper) - _stirling_remainder(lower))
+    return kernels.where(large, asymptotic, direct)
+
+
+def _log_tail(quadratic, df, n):
+    """Evaluate (df + n) log1p(quadratic / df), including its limit for large df."""
+
+    def value(q, df):
+        ratio = q / df
+        log = array_namespace(df).log1p(ratio)
+        # Keep q where the ratio underflows. The terms in df and n stay apart,
+        # since df + n can round to df.
+        return (kernels.where(ratio <= 2**-60, q, df * log) + n * log,)
+
+    def tangent(inputs, directions, _):
+        # Differentiating the quotient would form q/df², which underflows. The
+        # partial derivatives of df log1p(q/df) depend only on r = q/df.
+        (q, df), (dq, ddf) = inputs, directions
+        ratio = q / df
+        small = ratio <= 1 / 4
+        # With s = r/(2 + r), log1p(r) - r/(1 + r) = 2 atanh(s) - 2s/(1 + s). Its
+        # expansion has only positive terms.
+        r = kernels.where(small, ratio, 0)
+        s = r / (2 + r)
+        series = _polynomial([1 / (2 * j + 3) for j in range(8)], s * s)
+        series = 2 * s * s * (1 / (1 + s) + s * series)
+        # The fraction r/(1 + r) is at most one. Dividing r by df first can overflow.
+        fraction = r / (1 + r)
+        r = kernels.where(small, 1, ratio)
+        limit = 1 - 1 / (1 + r)
+        excess = kernels.where(small, series, array_namespace(df).log1p(r) - limit)
+        by_q = (1 + n / df) / (1 + ratio)
+        by_df = excess - n / df * kernels.where(small, fraction, limit)
+        return (by_q * dq + by_df * ddf,)
+
+    quadratic = kernels.astype(quadratic, dtype=df.dtype)
+    return backend_of(df).apply_jvp(value, tangent, quadratic, df)[0]
+
 
 @dataclass(frozen=True, eq=False, init=False)
 class StudentT(PyTreeNode):
@@ -244,10 +336,8 @@ class StudentT(PyTreeNode):
         df, status = self._degrees()
         df = kernels.astype(df, dtype=working_precision(self.operator, df, quadratic))
         n = self.operator.shape[0]
-        backend = backend_of(df)
-        normalizer = backend.gammaln((df + n) / 2) - backend.gammaln(df / 2)
-        value = normalizer - (magnitude + n * (kernels.log(df) + log(pi))) / 2
-        value = value - ((df + n) / 2) * array_namespace(df).log1p(quadratic / df)
+        normalizer = _log_gamma_ratio(df, n) - n * log(2 * pi) / 2
+        value = normalizer - (magnitude + _log_tail(quadratic, df, n)) / 2
         return _density_result(value, parts, batch, 0.5, status=status)
 
     @domain_function
