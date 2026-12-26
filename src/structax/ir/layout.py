@@ -108,6 +108,11 @@ class Operand:
         return bind_inputs(self.structure, self.values)
 
 
+def _slot(index, value, key):
+    shape = tuple(None if d is None else int(d) for d in value.shape)
+    return InputSlot(index, shape, canonical_dtype(value, key=key))
+
+
 def separate_storage(tree, *, backend=None):
     """Bind each distinct array or key to a shape- and dtype-checked program input."""
     arrays = []
@@ -119,9 +124,7 @@ def separate_storage(tree, *, backend=None):
         if key or hasattr(value, "shape") and hasattr(value, "dtype"):
             identity = (id(value), key)
             if identity not in slots_by_identity:
-                dtype = canonical_dtype(value, key=key)
-                shape = tuple(None if d is None else int(d) for d in value.shape)
-                slots_by_identity[identity] = InputSlot(len(arrays), shape, dtype)
+                slots_by_identity[identity] = _slot(len(arrays), value, key)
                 arrays.append(value)
             return slots_by_identity[identity]
         return value
@@ -153,6 +156,39 @@ def bind_inputs(layout: InputLayout, values: tuple[Any, ...]) -> Any:
     return map_leaves(
         layout.tree, lambda _, part: values[part.index] if isinstance(part, InputSlot) else part
     )
+
+
+def bind_occurrences(template, actual):
+    """Map each SSA value of `template` to the value at the same place in `actual`.
+
+    Two trees of one structure may share storage differently, so pair every place where a
+    value occurs instead of the distinct values of each tree. Several formal values may
+    map to one actual value. A repeated formal value must meet the same one each time."""
+
+    def occurrences(tree):
+        found = []
+
+        def encode(path, value, *, key=False):
+            found.append((path, value))
+            return _slot(len(found) - 1, value, key)
+
+        tree = map_leaves(
+            tree, encode, key_function=lambda path, value: encode(path, value, key=True)
+        )
+        return layout_key(tree), found
+
+    expected, formals = occurrences(template)
+    given, actuals = occurrences(actual)
+    if expected != given:
+        raise ValueError(
+            f"The form {type(actual).__name__} differs from the structure of its "
+            f"template {type(template).__name__}"
+        )
+    bound = {}
+    for (path, formal), (_, value) in zip(formals, actuals, strict=True):
+        if bound.setdefault(formal, value) is not value:
+            raise ValueError(f"A repeated value of the template has two bindings at {path or '.'}")
+    return bound
 
 
 def strong_arrays(arrays, backend, structure):

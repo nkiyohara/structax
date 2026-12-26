@@ -10,6 +10,7 @@ from ..calculus.spectral import kept_singular_values, singular_parts
 from ..errors import PlanningContext, PlanningError, Unsupported
 from ..fields import map_leaves
 from ..ir import Builder, Instruction, Output, Program, Region, Value, guard, require
+from ..ir.layout import bind_occurrences
 from ..ir.program import column_loops
 from ..ir.runtime import validate_execution
 from ..ir.trace import current
@@ -789,17 +790,23 @@ class Fragments:
         if not leaves:
             return stack.with_block(bind_inputs(template, ()))
 
+        layout = template
+
         def factor_block(*slices):
+            nonlocal layout
             block = stack.bind_block(slices if arrays else ())
             inputs = operand(block, backend).values
             nested = Fragments(current(), self.graph, self.choice)
             form = nested.instantiate(producer, inputs, saved)
-            return operand(form, backend).values
+            # The arrays of a form can coincide, so its own layout reads the mapped results.
+            bind_occurrences(producer.result, form)
+            layout, values = separate_inputs(form, backend=backend)
+            return values
 
         outputs = kernels.map(
             factor_block, arrays or (kernels.arange(n=stack.num_blocks),), count=stack.num_blocks
         )
-        return stack.with_block(bind_inputs(template, components(outputs)))
+        return stack.with_block(bind_inputs(layout, components(outputs)))
 
     def instantiate(self, candidate, actuals, saved=None):
         key = candidate, actuals
@@ -832,9 +839,7 @@ class Fragments:
                 source = bind_inputs(form.operators.structure, inputs)
                 self.requested_forms.add(Form(operand(source, backend), chosen.goal.shape))
             template = producer.result if producer is not None else self.graph.placeholders[form]
-            _, formal_values = separate_inputs(template, backend=backend)
-            _, actual_values = separate_inputs(actual_form, backend=backend)
-            bound.update(zip(formal_values, actual_values, strict=True))
+            bound.update(bind_occurrences(template, actual_form))
         result = candidate.result
         if isinstance(result, Output):
             values = tuple(resolve(v) for v in components(result.value))
