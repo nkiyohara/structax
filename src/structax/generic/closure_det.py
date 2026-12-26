@@ -28,6 +28,7 @@ from ..operators import (
     Operator,
     Orthonormal,
     Permutation,
+    PositiveScalar,
     Product,
     Sum,
     Triangular,
@@ -39,8 +40,9 @@ from ..operators import (
     inv,
     operators_in,
 )
-from ..operators.helpers import weight_value
-from ..properties import hermitian, positive_definite, unitary
+from ..operators.expressions import is_real
+from ..operators.helpers import weight_dtype, weight_value
+from ..properties import hermitian, positive_definite, positive_semidefinite, unitary
 from ..queries import (
     LogAbsDet,
     LogDet,
@@ -833,18 +835,105 @@ def slogdet_from_logdet(a: Operator) -> tuple[Array, Array]:
     return guard(phase, require(kernels.isfinite(magnitude))), magnitude
 
 
+def _scale_logdet_part(part, phase):
+    """Absorb the phase, or leave it on the smallest part that cannot store it."""
+    scaled = _absorb_logdet_phase(part, phase)
+    return part * phase if scaled is None else scaled
+
+
+def _absorb_logdet_phase(part, phase):
+    """Move the phase to one factor, preserving the remaining operator structure."""
+    if isinstance(part, (Dense, Diagonal)):
+        dtype = working_precision(part, phase)
+        properties = (
+            (hermitian,) if is_real(phase.dtype) and hermitian in core.properties_of(part) else ()
+        )
+        if isinstance(part, Dense):
+            entries = part.in_orientation(part.matrix)
+            return dense(phase * kernels.astype(entries, dtype=dtype), *properties)
+        entries = part.checked_values()
+        if part.orientation in ("adjoint", "conjugate"):
+            entries = kernels.conj(entries)
+        return diag(phase * kernels.astype(entries, dtype=dtype), *properties)
+    if isinstance(part, BlockDiagonal):
+        return BlockDiagonal(tuple(_scale_logdet_part(b, phase) for b in part.blocks))
+    if isinstance(part, Inverse):
+        # For a unit phase u, u X⁻¹ = (conj(u) X)⁻¹.
+        return inv(_scale_logdet_part(part.operand, kernels.conj(phase)))
+    if (
+        isinstance(part, Sum)
+        and len(part.terms) == 1
+        and type(part.weights[0]) in (int, float, complex)
+        and part.weights[0] == -1
+    ):
+        # Unary negation is represented as a one-term sum.
+        return _absorb_logdet_phase(part.terms[0], -phase)
+    if isinstance(part, Product) and positive_semidefinite in core.properties_of(part):
+        # Keep a Gram product intact for the positive semidefinite scaling rule.
+        return None
+    if isinstance(part, Product) and _square_congruence(part):
+        # Keep the adjoint pair intact so the basis never needs to be formed.
+        basis, middle = _congruence_parts(part)
+        return basis @ _scale_logdet_part(middle, phase) @ basis.H
+    if isinstance(part, (Product, Kronecker)):
+        order = range(len(part.factors))
+        if isinstance(part, Kronecker):
+            order = sorted(order, key=lambda i: isinstance(part.factors[i], Inverse))
+        for i in order:
+            scaled = _absorb_logdet_phase(part.factors[i], phase)
+            if scaled is not None:
+                return type(part)((*part.factors[:i], scaled, *part.factors[i + 1 :]))
+        if isinstance(part, Kronecker):
+            # The checked Kronecker rule requests a budgeted form for each
+            # factor. Only the first form needs the extra phase.
+            first, *rest = part.factors
+            return Kronecker((Sum((phase,), (first,)), *rest))
+    return None
+
+
 @reduction(LogDet, where=lambda a: len(a.terms) == 1, proof="Structax.Closure.logdet_weighted")
 def logdet_weighted(a: Sum) -> Array:
-    """Positive real scaling adds n log(w) to the positive log determinant."""
-    (weight,), (part,) = a.weights, a.terms
-    weight = weight_value(weight, working_precision(a))
-    valid = (
-        kernels.isfinite(weight) & kernels.eq(kernels.imag(weight), 0) & (kernels.real(weight) > 0)
-    )
-    return guard(
-        int(a.shape[0]) * kernels.log(kernels.real(weight)) + _ask_scalar(logdet(part)),
-        verify_promise(positive_definite, a, valid),
-    )
+    """Positive real scaling adds n log(w) to the positive log determinant.
+
+    For general weights, check the phase together with the operator.
+    """
+    (w,), (part,) = a.weights, a.terms
+    # A real scalar remains real even when the operator has complex entries.
+    weight = weight_value(w, real_dtype(a) if is_real(weight_dtype(w)) else working_precision(a))
+    finite = kernels.isfinite(weight)
+    n = int(a.shape[0])
+    if not n:
+        return guard(kernels.constant(value=0, dtype=real_dtype(a)), require(finite))
+
+    if (
+        factored_forms.positive_literal_weights(a)
+        or isinstance(w, PositiveScalar)
+        or positive_semidefinite in core.properties_of(part)
+    ):
+        scale = kernels.real(weight) if weight.dtype.kind == "c" else weight
+        valid = scale > 0
+        if weight.dtype.kind == "c":
+            valid = valid & kernels.eq(kernels.imag(weight), 0)
+    else:
+        scale = kernels.abs(weight)
+        valid = scale > 0
+        safe = finite & valid
+        phase = checked_input(weight, safe) / checked_input(scale, safe)
+        # An unknown phase must not let the substituted unit refute definiteness.
+        part = _absorb_logdet_phase(part, kernels.where(finite, phase, np.nan))
+        if part is None:
+            raise Unsupported("the weight's phase must be checked on the whole operator")
+
+    # Inversion preserves definiteness. Checking the original operands
+    # avoids forming each inverse, including in a Kronecker product.
+    if isinstance(part, Inverse) or (
+        isinstance(part, Kronecker) and all(isinstance(p, Inverse) for p in part.factors)
+    ):
+        magnitude = -_ask_scalar(logdet(inv(part)))
+    else:
+        magnitude = _ask_scalar(logdet(part))
+    value = n * kernels.log(checked_input(scale, finite & valid)) + magnitude
+    return _checked_logdet_result(a, value, valid, finite)
 
 
 @reduction(
