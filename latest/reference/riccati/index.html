@@ -12,7 +12,7 @@
       
       
       
-        <link rel="canonical" href="https://nkiyohara.github.io/structax/0.5/reference/riccati/">
+        <link rel="canonical" href="https://nkiyohara.github.io/structax/0.6/reference/riccati/">
       
       
       
@@ -291,6 +291,8 @@
   
     
       
+      
+        
       
         
       
@@ -1357,6 +1359,8 @@
       
         
       
+        
+      
     
     
     
@@ -1416,6 +1420,33 @@
     
   
   GP hyperparameters
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../examples/neural-network-recipes/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Neural network recipes
 
     
   </span>
@@ -1588,6 +1619,8 @@
   
     
     
+      
+        
       
         
       
@@ -1923,6 +1956,33 @@
 
                 
               
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../guide/migration/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Migrating to Structax v0.6.0
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
             </ul>
           </nav>
         
@@ -2206,6 +2266,10 @@
       
         
       
+        
+      
+        
+      
     
     
     
@@ -2295,6 +2359,60 @@
     
   
   Operators
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../tensor_ops/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Tensor operations
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../linalg/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Linear algebra
 
     
   </span>
@@ -3280,28 +3398,29 @@ derivatives are implicit.</p>
 
   
       dataclass
-   (structax.methods.ADI)" href="../methods/#structax.ADI">ADI</a></span> <span class="o">|</span> <span class="kc">None</span> <span class="o">=</span> <span class="kc">None</span><span class="p">,</span>
+   (structax.methods.ADI)" href="../methods/#structax.methods.ADI">ADI</a></span> <span class="o">|</span> <span class="kc">None</span> <span class="o">=</span> <span class="kc">None</span><span class="p">,</span>
 <a id="__codelineno-0-7" name="__codelineno-0-7" href="#__codelineno-0-7"></a>    <span class="n">inner_method</span><span class="p">:</span> <span class="n"><a class="autorefs autorefs-internal" title="            Method
 
 
   
       dataclass
-   (structax.methods.Method)" href="../methods/#structax.Method">Method</a></span> <span class="o">|</span> <span class="kc">None</span> <span class="o">=</span> <span class="kc">None</span><span class="p">,</span>
+   (structax.methods.Method)" href="../methods/#structax.methods.Method">Method</a></span> <span class="o">|</span> <span class="kc">None</span> <span class="o">=</span> <span class="kc">None</span><span class="p">,</span>
 <a id="__codelineno-0-8" name="__codelineno-0-8" href="#__codelineno-0-8"></a>    <span class="n">rtol</span><span class="p">:</span> <span class="n"><span title="float">float</span></span> <span class="o">|</span> <span class="kc">None</span> <span class="o">=</span> <span class="kc">None</span><span class="p">,</span>
-<a id="__codelineno-0-9" name="__codelineno-0-9" href="#__codelineno-0-9"></a>    <span class="n">max_iterations</span><span class="p">:</span> <span class="n"><span title="int">int</span></span> <span class="o">=</span> <span class="mi">100</span><span class="p">,</span>
-<a id="__codelineno-0-10" name="__codelineno-0-10" href="#__codelineno-0-10"></a>    <span class="n">limits</span><span class="p">:</span> <span class="n"><a class="autorefs autorefs-internal" title="            Limits
+<a id="__codelineno-0-9" name="__codelineno-0-9" href="#__codelineno-0-9"></a>    <span class="n">max_iterations</span><span class="p">:</span> <span class="n"><span title="int">int</span></span> <span class="o">|</span> <span class="kc">None</span> <span class="o">=</span> <span class="kc">None</span><span class="p">,</span>
+<a id="__codelineno-0-10" name="__codelineno-0-10" href="#__codelineno-0-10"></a>    <span class="n">rules</span><span class="p">:</span> <span class="n"><a class="autorefs autorefs-internal" title="            Rules
+
+
+  
+      dataclass
+   (structax.rules.Rules)" href="../planning/#structax.rules.Rules">Rules</a></span> <span class="o">|</span> <span class="kc">None</span> <span class="o">=</span> <span class="kc">None</span><span class="p">,</span>
+<a id="__codelineno-0-11" name="__codelineno-0-11" href="#__codelineno-0-11"></a>    <span class="n">limits</span><span class="p">:</span> <span class="n"><a class="autorefs autorefs-internal" title="            Limits
 
 
   
       dataclass
    (structax.limits.Limits)" href="../planning/#structax.Limits">Limits</a></span> <span class="o">|</span> <span class="kc">None</span> <span class="o">=</span> <span class="kc">None</span><span class="p">,</span>
-<a id="__codelineno-0-11" name="__codelineno-0-11" href="#__codelineno-0-11"></a>    <span class="n">rules</span><span class="p">:</span> <span class="n"><a class="autorefs autorefs-internal" title="            Rules
-
-
-  
-      dataclass
-   (structax.rules.Rules)" href="../planning/#structax.Rules">Rules</a></span> <span class="o">|</span> <span class="kc">None</span> <span class="o">=</span> <span class="kc">None</span><span class="p">,</span>
-<a id="__codelineno-0-12" name="__codelineno-0-12" href="#__codelineno-0-12"></a><span class="p">)</span> <span class="o">-&gt;</span> <span class="n"><a class="autorefs autorefs-internal" title="            Result
+<a id="__codelineno-0-12" name="__codelineno-0-12" href="#__codelineno-0-12"></a>    <span class="n">verify_residuals</span><span class="p">:</span> <span class="n"><span title="bool">bool</span></span> <span class="o">=</span> <span class="kc">True</span><span class="p">,</span>
+<a id="__codelineno-0-13" name="__codelineno-0-13" href="#__codelineno-0-13"></a><span class="p">)</span> <span class="o">-&gt;</span> <span class="n"><a class="autorefs autorefs-internal" title="            Result
 
 
   
@@ -3405,11 +3524,11 @@ Stein equation otherwise.</p>
 
   
       dataclass
-   (structax.methods.ADI)" href="../methods/#structax.ADI">ADI</a> | None</code>
+   (structax.methods.ADI)" href="../methods/#structax.methods.ADI">ADI</a> | None</code>
             </td>
             <td>
               <div class="doc-md-description">
-                <p><code>stx.ADI()</code> to select low-rank ADI for a stored dense input.</p>
+                <p><code>stx.methods.ADI()</code> to select low-rank ADI for a stored dense input.</p>
               </div>
             </td>
             <td>
@@ -3426,7 +3545,7 @@ Stein equation otherwise.</p>
 
   
       dataclass
-   (structax.methods.Method)" href="../methods/#structax.Method">Method</a> | None</code>
+   (structax.methods.Method)" href="../methods/#structax.methods.Method">Method</a> | None</code>
             </td>
             <td>
               <div class="doc-md-description">
@@ -3458,15 +3577,17 @@ Stein equation otherwise.</p>
                 <code>max_iterations</code>
             </td>
             <td>
-                  <code><span title="int">int</span></code>
+                  <code><span title="int">int</span> | None</code>
             </td>
             <td>
               <div class="doc-md-description">
-                <p>The largest number of ADI or Smith steps.</p>
+                <p>The largest number of ADI or Smith steps. Defaults to 100.
+Supply each of <code>rtol</code> and <code>max_iterations</code> at most once across
+this function and the ADI method. The Gramian accepts only zero <code>atol</code>.</p>
               </div>
             </td>
             <td>
-                  <code>100</code>
+                  <code>None</code>
             </td>
           </tr>
           <tr class="doc-section-item">
@@ -3501,7 +3622,7 @@ iteration cost.</p>
 
   
       dataclass
-   (structax.rules.Rules)" href="../planning/#structax.Rules">Rules</a> | None</code>
+   (structax.rules.Rules)" href="../planning/#structax.rules.Rules">Rules</a> | None</code>
             </td>
             <td>
               <div class="doc-md-description">
@@ -3568,27 +3689,27 @@ iteration cost.</p>
 <a id="__codelineno-0-9" name="__codelineno-0-9" href="#__codelineno-0-9"></a>    <span class="n">atol</span><span class="p">:</span> <span class="n"><span title="float">float</span></span> <span class="o">=</span> <span class="mf">0.0</span><span class="p">,</span>
 <a id="__codelineno-0-10" name="__codelineno-0-10" href="#__codelineno-0-10"></a>    <span class="n">max_iterations</span><span class="p">:</span> <span class="n"><span title="int">int</span></span> <span class="o">=</span> <span class="mi">50</span><span class="p">,</span>
 <a id="__codelineno-0-11" name="__codelineno-0-11" href="#__codelineno-0-11"></a>    <span class="n">stability_margin</span><span class="p">:</span> <span class="n"><span title="float">float</span></span> <span class="o">=</span> <span class="mf">0.0</span><span class="p">,</span>
-<a id="__codelineno-0-12" name="__codelineno-0-12" href="#__codelineno-0-12"></a>    <span class="n">limits</span><span class="p">:</span> <span class="n"><a class="autorefs autorefs-internal" title="            Limits
+<a id="__codelineno-0-12" name="__codelineno-0-12" href="#__codelineno-0-12"></a>    <span class="n">derivative_method</span><span class="p">:</span> <span class="n"><a class="autorefs autorefs-internal" title="            Method
+
+
+  
+      dataclass
+   (structax.methods.Method)" href="../methods/#structax.methods.Method">Method</a></span>
+<a id="__codelineno-0-13" name="__codelineno-0-13" href="#__codelineno-0-13"></a>    <span class="o">|</span> <span class="n"><span title="typing.Literal">Literal</span></span><span class="p">[</span><span class="s2">"direct"</span><span class="p">]</span>
+<a id="__codelineno-0-14" name="__codelineno-0-14" href="#__codelineno-0-14"></a>    <span class="o">|</span> <span class="kc">None</span> <span class="o">=</span> <span class="kc">None</span><span class="p">,</span>
+<a id="__codelineno-0-15" name="__codelineno-0-15" href="#__codelineno-0-15"></a>    <span class="n">rules</span><span class="p">:</span> <span class="n"><a class="autorefs autorefs-internal" title="            Rules
+
+
+  
+      dataclass
+   (structax.rules.Rules)" href="../planning/#structax.rules.Rules">Rules</a></span> <span class="o">|</span> <span class="kc">None</span> <span class="o">=</span> <span class="kc">None</span><span class="p">,</span>
+<a id="__codelineno-0-16" name="__codelineno-0-16" href="#__codelineno-0-16"></a>    <span class="n">limits</span><span class="p">:</span> <span class="n"><a class="autorefs autorefs-internal" title="            Limits
 
 
   
       dataclass
    (structax.limits.Limits)" href="../planning/#structax.Limits">Limits</a></span> <span class="o">|</span> <span class="kc">None</span> <span class="o">=</span> <span class="kc">None</span><span class="p">,</span>
-<a id="__codelineno-0-13" name="__codelineno-0-13" href="#__codelineno-0-13"></a>    <span class="n">derivative_method</span><span class="p">:</span> <span class="n"><a class="autorefs autorefs-internal" title="            Method
-
-
-  
-      dataclass
-   (structax.methods.Method)" href="../methods/#structax.Method">Method</a></span>
-<a id="__codelineno-0-14" name="__codelineno-0-14" href="#__codelineno-0-14"></a>    <span class="o">|</span> <span class="n"><span title="typing.Literal">Literal</span></span><span class="p">[</span><span class="s2">"direct"</span><span class="p">]</span>
-<a id="__codelineno-0-15" name="__codelineno-0-15" href="#__codelineno-0-15"></a>    <span class="o">|</span> <span class="kc">None</span> <span class="o">=</span> <span class="kc">None</span><span class="p">,</span>
-<a id="__codelineno-0-16" name="__codelineno-0-16" href="#__codelineno-0-16"></a>    <span class="n">derivative_rtol</span><span class="p">:</span> <span class="n"><span title="float">float</span></span> <span class="o">|</span> <span class="kc">None</span> <span class="o">=</span> <span class="kc">None</span><span class="p">,</span>
-<a id="__codelineno-0-17" name="__codelineno-0-17" href="#__codelineno-0-17"></a>    <span class="n">rules</span><span class="p">:</span> <span class="n"><a class="autorefs autorefs-internal" title="            Rules
-
-
-  
-      dataclass
-   (structax.rules.Rules)" href="../planning/#structax.Rules">Rules</a></span> <span class="o">|</span> <span class="kc">None</span> <span class="o">=</span> <span class="kc">None</span><span class="p">,</span>
+<a id="__codelineno-0-17" name="__codelineno-0-17" href="#__codelineno-0-17"></a>    <span class="n">verify_residuals</span><span class="p">:</span> <span class="n"><span title="bool">bool</span></span> <span class="o">=</span> <span class="kc">True</span><span class="p">,</span>
 <a id="__codelineno-0-18" name="__codelineno-0-18" href="#__codelineno-0-18"></a><span class="p">)</span> <span class="o">-&gt;</span> <span class="n"><a class="autorefs autorefs-internal" title="            Result
 
 
@@ -3606,8 +3727,8 @@ Unstable A therefore needs a stabilizing <code>x0</code>. No automatic shift is 
 Each Newton correction and each first derivative is one Lyapunov solve.
 JAX jit/jvp/grad and PyTorch autograd use implicit first derivatives, holding
 the initial iterate fixed. Directions must preserve the Hermitian promises.
-<code>derivative_method</code> and <code>derivative_rtol</code> select the implicit linear
-solves as in <code>structax.implicit.find_root</code>; Newton corrections remain direct.</p>
+<code>derivative_method</code> controls the derivative solves as in <code>structax.implicit.find_root</code>.
+Newton corrections remain direct.</p>
 <p>Success checks the Frobenius residual against <code>atol + rtol * norm(q)</code> and
 the closed-loop spectrum against <code>stability_margin</code> plus rounding tolerance.
 Diagnostics <code>stability_margin</code> is the stability gap (positive is stable).</p>
@@ -3801,7 +3922,7 @@ iteration cost.</p>
 
   
       dataclass
-   (structax.rules.Rules)" href="../planning/#structax.Rules">Rules</a> | None</code>
+   (structax.rules.Rules)" href="../planning/#structax.rules.Rules">Rules</a> | None</code>
             </td>
             <td>
               <div class="doc-md-description">
@@ -3822,28 +3943,12 @@ iteration cost.</p>
 
   
       dataclass
-   (structax.methods.Method)" href="../methods/#structax.Method">Method</a> | <span title="typing.Literal">Literal</span>[&#39;direct&#39;] | None</code>
+   (structax.methods.Method)" href="../methods/#structax.methods.Method">Method</a> | <span title="typing.Literal">Literal</span>[&#39;direct&#39;] | None</code>
             </td>
             <td>
               <div class="doc-md-description">
                 <p>The method for the implicit derivative's solves, or
 <code>"direct"</code>.</p>
-              </div>
-            </td>
-            <td>
-                  <code>None</code>
-            </td>
-          </tr>
-          <tr class="doc-section-item">
-            <td>
-                <code>derivative_rtol</code>
-            </td>
-            <td>
-                  <code><span title="float">float</span> | None</code>
-            </td>
-            <td>
-              <div class="doc-md-description">
-                <p>The tolerance for an iterative <code>derivative_method</code>.</p>
               </div>
             </td>
             <td>
@@ -3905,27 +4010,27 @@ iteration cost.</p>
 <a id="__codelineno-0-9" name="__codelineno-0-9" href="#__codelineno-0-9"></a>    <span class="n">atol</span><span class="p">:</span> <span class="n"><span title="float">float</span></span> <span class="o">=</span> <span class="mf">0.0</span><span class="p">,</span>
 <a id="__codelineno-0-10" name="__codelineno-0-10" href="#__codelineno-0-10"></a>    <span class="n">max_iterations</span><span class="p">:</span> <span class="n"><span title="int">int</span></span> <span class="o">=</span> <span class="mi">50</span><span class="p">,</span>
 <a id="__codelineno-0-11" name="__codelineno-0-11" href="#__codelineno-0-11"></a>    <span class="n">stability_margin</span><span class="p">:</span> <span class="n"><span title="float">float</span></span> <span class="o">=</span> <span class="mf">0.0</span><span class="p">,</span>
-<a id="__codelineno-0-12" name="__codelineno-0-12" href="#__codelineno-0-12"></a>    <span class="n">limits</span><span class="p">:</span> <span class="n"><a class="autorefs autorefs-internal" title="            Limits
+<a id="__codelineno-0-12" name="__codelineno-0-12" href="#__codelineno-0-12"></a>    <span class="n">derivative_method</span><span class="p">:</span> <span class="n"><a class="autorefs autorefs-internal" title="            Method
+
+
+  
+      dataclass
+   (structax.methods.Method)" href="../methods/#structax.methods.Method">Method</a></span>
+<a id="__codelineno-0-13" name="__codelineno-0-13" href="#__codelineno-0-13"></a>    <span class="o">|</span> <span class="n"><span title="typing.Literal">Literal</span></span><span class="p">[</span><span class="s2">"direct"</span><span class="p">]</span>
+<a id="__codelineno-0-14" name="__codelineno-0-14" href="#__codelineno-0-14"></a>    <span class="o">|</span> <span class="kc">None</span> <span class="o">=</span> <span class="kc">None</span><span class="p">,</span>
+<a id="__codelineno-0-15" name="__codelineno-0-15" href="#__codelineno-0-15"></a>    <span class="n">rules</span><span class="p">:</span> <span class="n"><a class="autorefs autorefs-internal" title="            Rules
+
+
+  
+      dataclass
+   (structax.rules.Rules)" href="../planning/#structax.rules.Rules">Rules</a></span> <span class="o">|</span> <span class="kc">None</span> <span class="o">=</span> <span class="kc">None</span><span class="p">,</span>
+<a id="__codelineno-0-16" name="__codelineno-0-16" href="#__codelineno-0-16"></a>    <span class="n">limits</span><span class="p">:</span> <span class="n"><a class="autorefs autorefs-internal" title="            Limits
 
 
   
       dataclass
    (structax.limits.Limits)" href="../planning/#structax.Limits">Limits</a></span> <span class="o">|</span> <span class="kc">None</span> <span class="o">=</span> <span class="kc">None</span><span class="p">,</span>
-<a id="__codelineno-0-13" name="__codelineno-0-13" href="#__codelineno-0-13"></a>    <span class="n">derivative_method</span><span class="p">:</span> <span class="n"><a class="autorefs autorefs-internal" title="            Method
-
-
-  
-      dataclass
-   (structax.methods.Method)" href="../methods/#structax.Method">Method</a></span>
-<a id="__codelineno-0-14" name="__codelineno-0-14" href="#__codelineno-0-14"></a>    <span class="o">|</span> <span class="n"><span title="typing.Literal">Literal</span></span><span class="p">[</span><span class="s2">"direct"</span><span class="p">]</span>
-<a id="__codelineno-0-15" name="__codelineno-0-15" href="#__codelineno-0-15"></a>    <span class="o">|</span> <span class="kc">None</span> <span class="o">=</span> <span class="kc">None</span><span class="p">,</span>
-<a id="__codelineno-0-16" name="__codelineno-0-16" href="#__codelineno-0-16"></a>    <span class="n">derivative_rtol</span><span class="p">:</span> <span class="n"><span title="float">float</span></span> <span class="o">|</span> <span class="kc">None</span> <span class="o">=</span> <span class="kc">None</span><span class="p">,</span>
-<a id="__codelineno-0-17" name="__codelineno-0-17" href="#__codelineno-0-17"></a>    <span class="n">rules</span><span class="p">:</span> <span class="n"><a class="autorefs autorefs-internal" title="            Rules
-
-
-  
-      dataclass
-   (structax.rules.Rules)" href="../planning/#structax.Rules">Rules</a></span> <span class="o">|</span> <span class="kc">None</span> <span class="o">=</span> <span class="kc">None</span><span class="p">,</span>
+<a id="__codelineno-0-17" name="__codelineno-0-17" href="#__codelineno-0-17"></a>    <span class="n">verify_residuals</span><span class="p">:</span> <span class="n"><span title="bool">bool</span></span> <span class="o">=</span> <span class="kc">True</span><span class="p">,</span>
 <a id="__codelineno-0-18" name="__codelineno-0-18" href="#__codelineno-0-18"></a><span class="p">)</span> <span class="o">-&gt;</span> <span class="n"><a class="autorefs autorefs-internal" title="            Result
 
 
@@ -3968,21 +4073,22 @@ equations. A nonzero stabilizing <code>x0</code> is required when A is unstable.
 <a id="__codelineno-0-10" name="__codelineno-0-10" href="#__codelineno-0-10"></a>    <span class="n">linear_control</span><span class="p">:</span> <span class="n"><span title="structax.operators.Array">Array</span></span> <span class="o">|</span> <span class="kc">None</span> <span class="o">=</span> <span class="kc">None</span><span class="p">,</span>
 <a id="__codelineno-0-11" name="__codelineno-0-11" href="#__codelineno-0-11"></a>    <span class="n">terminal_linear</span><span class="p">:</span> <span class="n"><span title="structax.operators.Array">Array</span></span> <span class="o">|</span> <span class="kc">None</span> <span class="o">=</span> <span class="kc">None</span><span class="p">,</span>
 <a id="__codelineno-0-12" name="__codelineno-0-12" href="#__codelineno-0-12"></a>    <span class="n">offset</span><span class="p">:</span> <span class="n"><span title="structax.operators.Array">Array</span></span> <span class="o">|</span> <span class="kc">None</span> <span class="o">=</span> <span class="kc">None</span><span class="p">,</span>
-<a id="__codelineno-0-13" name="__codelineno-0-13" href="#__codelineno-0-13"></a>    <span class="n">x0</span><span class="p">:</span> <span class="n"><span title="structax.operators.Array">Array</span></span> <span class="o">|</span> <span class="kc">None</span> <span class="o">=</span> <span class="kc">None</span><span class="p">,</span>
+<a id="__codelineno-0-13" name="__codelineno-0-13" href="#__codelineno-0-13"></a>    <span class="n">initial_state</span><span class="p">:</span> <span class="n"><span title="structax.operators.Array">Array</span></span> <span class="o">|</span> <span class="kc">None</span> <span class="o">=</span> <span class="kc">None</span><span class="p">,</span>
 <a id="__codelineno-0-14" name="__codelineno-0-14" href="#__codelineno-0-14"></a>    <span class="n">horizon</span><span class="p">:</span> <span class="n"><span title="int">int</span></span> <span class="o">|</span> <span class="kc">None</span> <span class="o">=</span> <span class="kc">None</span><span class="p">,</span>
-<a id="__codelineno-0-15" name="__codelineno-0-15" href="#__codelineno-0-15"></a>    <span class="n">limits</span><span class="p">:</span> <span class="n"><a class="autorefs autorefs-internal" title="            Limits
+<a id="__codelineno-0-15" name="__codelineno-0-15" href="#__codelineno-0-15"></a>    <span class="n">rules</span><span class="p">:</span> <span class="n"><a class="autorefs autorefs-internal" title="            Rules
+
+
+  
+      dataclass
+   (structax.rules.Rules)" href="../planning/#structax.rules.Rules">Rules</a></span> <span class="o">|</span> <span class="kc">None</span> <span class="o">=</span> <span class="kc">None</span><span class="p">,</span>
+<a id="__codelineno-0-16" name="__codelineno-0-16" href="#__codelineno-0-16"></a>    <span class="n">limits</span><span class="p">:</span> <span class="n"><a class="autorefs autorefs-internal" title="            Limits
 
 
   
       dataclass
    (structax.limits.Limits)" href="../planning/#structax.Limits">Limits</a></span> <span class="o">|</span> <span class="kc">None</span> <span class="o">=</span> <span class="kc">None</span><span class="p">,</span>
-<a id="__codelineno-0-16" name="__codelineno-0-16" href="#__codelineno-0-16"></a>    <span class="n">rules</span><span class="p">:</span> <span class="n"><a class="autorefs autorefs-internal" title="            Rules
-
-
-  
-      dataclass
-   (structax.rules.Rules)" href="../planning/#structax.Rules">Rules</a></span> <span class="o">|</span> <span class="kc">None</span> <span class="o">=</span> <span class="kc">None</span><span class="p">,</span>
-<a id="__codelineno-0-17" name="__codelineno-0-17" href="#__codelineno-0-17"></a><span class="p">)</span> <span class="o">-&gt;</span> <span class="n"><a class="autorefs autorefs-internal" title="            Result
+<a id="__codelineno-0-17" name="__codelineno-0-17" href="#__codelineno-0-17"></a>    <span class="n">verify_residuals</span><span class="p">:</span> <span class="n"><span title="bool">bool</span></span> <span class="o">=</span> <span class="kc">True</span><span class="p">,</span>
+<a id="__codelineno-0-18" name="__codelineno-0-18" href="#__codelineno-0-18"></a><span class="p">)</span> <span class="o">-&gt;</span> <span class="n"><a class="autorefs autorefs-internal" title="            Result
 
 
   
@@ -4179,7 +4285,7 @@ The optimal policy is u[t] = −K[t] x[t] − k[t]. Each minimizing step uses
           </tr>
           <tr class="doc-section-item">
             <td>
-                <code>x0</code>
+                <code>initial_state</code>
             </td>
             <td>
                   <code><span title="structax.operators.Array">Array</span> | None</code>
@@ -4240,7 +4346,7 @@ The optimal policy is u[t] = −K[t] x[t] − k[t]. Each minimizing step uses
 
   
       dataclass
-   (structax.rules.Rules)" href="../planning/#structax.Rules">Rules</a> | None</code>
+   (structax.rules.Rules)" href="../planning/#structax.rules.Rules">Rules</a> | None</code>
             </td>
             <td>
               <div class="doc-md-description">
@@ -4386,7 +4492,7 @@ The optimal policy is u[t] = −K[t] x[t] − k[t]. Each minimizing step uses
             </td>
             <td>
               <div class="doc-md-description">
-                <p>The optimal states, of shape <code>(T + 1, n)</code>, when <code>x0</code> was given.</p>
+                <p>The optimal states, of shape <code>(T + 1, n)</code>, when <code>initial_state</code> was given.</p>
               </div>
             </td>
           </tr>
@@ -4397,7 +4503,7 @@ The optimal policy is u[t] = −K[t] x[t] − k[t]. Each minimizing step uses
             </td>
             <td>
               <div class="doc-md-description">
-                <p>The optimal controls, of shape <code>(T, m)</code>, when <code>x0</code> was given.</p>
+                <p>The optimal controls, of shape <code>(T, m)</code>, when <code>initial_state</code> was given.</p>
               </div>
             </td>
           </tr>
@@ -4408,7 +4514,7 @@ The optimal policy is u[t] = −K[t] x[t] − k[t]. Each minimizing step uses
             </td>
             <td>
               <div class="doc-md-description">
-                <p>The optimal total cost, when <code>x0</code> was given.</p>
+                <p>The optimal total cost, when <code>initial_state</code> was given.</p>
               </div>
             </td>
           </tr>

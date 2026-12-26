@@ -12,7 +12,7 @@
       
       
       
-        <link rel="canonical" href="https://nkiyohara.github.io/structax/0.5/guide/extending/">
+        <link rel="canonical" href="https://nkiyohara.github.io/structax/0.6/guide/extending/">
       
       
       
@@ -20,7 +20,7 @@
         <link rel="prev" href="../frameworks-and-backends/">
       
       
-        <link rel="next" href="../../concepts/how-it-works/">
+        <link rel="next" href="../migration/">
       
       
         
@@ -293,6 +293,8 @@
   
     
       
+      
+        
       
         
       
@@ -1357,6 +1359,8 @@
       
         
       
+        
+      
     
     
     
@@ -1416,6 +1420,33 @@
     
   
   GP hyperparameters
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../examples/neural-network-recipes/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Neural network recipes
 
     
   </span>
@@ -1590,6 +1621,8 @@
   
     
     
+      
+        
       
         
       
@@ -2061,10 +2094,10 @@
 </li>
       
         <li class="md-nav__item">
-  <a href="#offering-a-method-to-stxauto" class="md-nav__link">
+  <a href="#offering-a-method-to-stxmethodsauto" class="md-nav__link">
     <span class="md-ellipsis">
       <span class="md-typeset">
-        Offering a method to <code>stx.Auto</code>
+        Offering a method to <code>stx.methods.Auto</code>
       </span>
     </span>
   </a>
@@ -2141,6 +2174,33 @@
   
 </nav>
       
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../migration/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Migrating to Structax v0.6.0
+
+    
+  </span>
+  
+  
+
+      </a>
     </li>
   
 
@@ -2424,6 +2484,10 @@
       
         
       
+        
+      
+        
+      
     
     
     
@@ -2510,6 +2574,60 @@
     
   
   Operators
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../reference/tensor_ops/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Tensor operations
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../reference/linalg/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Linear algebra
 
     
   </span>
@@ -3074,10 +3192,10 @@
 </li>
       
         <li class="md-nav__item">
-  <a href="#offering-a-method-to-stxauto" class="md-nav__link">
+  <a href="#offering-a-method-to-stxmethodsauto" class="md-nav__link">
     <span class="md-ellipsis">
       <span class="md-typeset">
-        Offering a method to <code>stx.Auto</code>
+        Offering a method to <code>stx.methods.Auto</code>
       </span>
     </span>
   </a>
@@ -3193,6 +3311,8 @@
   
     
     
+      
+        
       
         
       
@@ -3343,7 +3463,7 @@ to delegate child calls. The optional <code>norm_bounds()</code> returns
 <td><span class="arithmatex">\((A \otimes B)^{-1} = A^{-1} \otimes B^{-1}\)</span></td>
 </tr>
 <tr>
-<td><code>derivative</code></td>
+<td><code>pullback</code></td>
 <td>Gives the cotangent of a query</td>
 <td>The adjoint solve for a solve</td>
 </tr>
@@ -3354,10 +3474,10 @@ to delegate child calls. The optional <code>norm_bounds()</code> returns
 </tr>
 </tbody>
 </table>
-<p><code>when=</code> lists the properties the rule assumes. Use <code>theorem=</code> to name the
-Lean theorem for an identity. Existing <code>proof=</code> declarations remain valid. Rules are
+<p><code>when=</code> lists the properties the rule assumes. Use <code>proof=</code> to name the
+Lean theorem for an identity. Rules are
 values: a <code>Rules</code> set is passed to <code>stx.plan</code> or <code>stx.compute</code>, and no rule is
-registered globally. <code>stx.default_rules.extend(rule)</code> adds a rule, and
+registered globally. <code>stx.api.default_rules.extend(rule)</code> adds a rule, and
 <code>.without("name")</code> removes one. <code>Rules.of_kind(...)</code>, <code>Rules.equivalences</code> and
 <code>Rules.fusion_rules</code> list the rules of a set by kind.</p>
 <table>
@@ -3392,7 +3512,7 @@ registered globally. <code>stx.default_rules.extend(rule)</code> adds a rule, an
 <tr>
 <td><code>@reduction(..., offer=...)</code></td>
 <td><code>structax.rules</code></td>
-<td>Proposes a named method to <code>stx.Auto</code></td>
+<td>Proposes a named method to <code>stx.methods.Auto</code></td>
 </tr>
 <tr>
 <td><code>hold(name, value)</code>, <code>held</code></td>
@@ -3401,7 +3521,7 @@ registered globally. <code>stx.default_rules.extend(rule)</code> adds a rule, an
 </tr>
 <tr>
 <td><code>producers=</code>, <code>via=</code>, <code>delegate</code></td>
-<td><code>@derivative</code>, <code>@tangent</code></td>
+<td><code>@pullback</code>, <code>@tangent</code></td>
 <td>Reuses what a specific reduction saved</td>
 </tr>
 <tr>
@@ -3434,7 +3554,7 @@ its contract raises <code>RuleError</code>.</p>
 two occurrences of one operand. Use static predicates such as <code>u.square</code> as
 pattern guards. A keyword-only <code>bindings</code> argument receives the named matches.</p>
 <p>A library selects rules, kernels and checkpoint codecs together. Use
-<code>stx.Library.compose(stx.default_library, provider)</code> to extend the installed
+<code>stx.rules.Rules.compose(stx.api.default_rules, provider)</code> to extend the installed
 defaults. A provider can contribute only one of these collections. Here the
 operator supplies its own action and the provider supplies its wire identity.</p>
 <div class="language-python highlight"><pre><span></span><code><a id="__codelineno-1-1" name="__codelineno-1-1" href="#__codelineno-1-1"></a><span class="kn">from</span><span class="w"> </span><span class="nn">dataclasses</span><span class="w"> </span><span class="kn">import</span> <span class="n">dataclass</span>
@@ -3462,24 +3582,22 @@ operator supplies its own action and the provider supplies its wire identity.</p
 <a id="__codelineno-1-23" name="__codelineno-1-23" href="#__codelineno-1-23"></a>        <span class="k">return</span> <span class="bp">self</span><span class="o">.</span><span class="n">entries</span> <span class="o">@</span> <span class="n">x</span>
 <a id="__codelineno-1-24" name="__codelineno-1-24" href="#__codelineno-1-24"></a>
 <a id="__codelineno-1-25" name="__codelineno-1-25" href="#__codelineno-1-25"></a>
-<a id="__codelineno-1-26" name="__codelineno-1-26" href="#__codelineno-1-26"></a><span class="n">provider</span> <span class="o">=</span> <span class="n">stx</span><span class="o">.</span><span class="n">Provider</span><span class="p">(</span>
+<a id="__codelineno-1-26" name="__codelineno-1-26" href="#__codelineno-1-26"></a><span class="n">provider</span> <span class="o">=</span> <span class="n">stx</span><span class="o">.</span><span class="n">rules</span><span class="o">.</span><span class="n">Provider</span><span class="p">(</span>
 <a id="__codelineno-1-27" name="__codelineno-1-27" href="#__codelineno-1-27"></a>    <span class="s2">"vendor.stored"</span><span class="p">,</span> <span class="mi">1</span><span class="p">,</span> <span class="n">codecs</span><span class="o">=</span><span class="n">Codecs</span><span class="p">(</span><span class="n">codec</span><span class="p">(</span><span class="n">Stored</span><span class="p">,</span> <span class="nb">id</span><span class="o">=</span><span class="s2">"vendor.Stored"</span><span class="p">,</span> <span class="n">version</span><span class="o">=</span><span class="mi">1</span><span class="p">))</span>
 <a id="__codelineno-1-28" name="__codelineno-1-28" href="#__codelineno-1-28"></a><span class="p">)</span>
-<a id="__codelineno-1-29" name="__codelineno-1-29" href="#__codelineno-1-29"></a><span class="n">library</span> <span class="o">=</span> <span class="n">stx</span><span class="o">.</span><span class="n">Library</span><span class="o">.</span><span class="n">compose</span><span class="p">(</span><span class="n">stx</span><span class="o">.</span><span class="n">default_library</span><span class="p">,</span> <span class="n">provider</span><span class="p">)</span>
+<a id="__codelineno-1-29" name="__codelineno-1-29" href="#__codelineno-1-29"></a><span class="n">library</span> <span class="o">=</span> <span class="n">stx</span><span class="o">.</span><span class="n">rules</span><span class="o">.</span><span class="n">Rules</span><span class="o">.</span><span class="n">compose</span><span class="p">(</span><span class="n">stx</span><span class="o">.</span><span class="n">api</span><span class="o">.</span><span class="n">default_rules</span><span class="p">,</span> <span class="n">provider</span><span class="p">)</span>
 <a id="__codelineno-1-30" name="__codelineno-1-30" href="#__codelineno-1-30"></a><span class="k">with</span> <span class="n">stx</span><span class="o">.</span><span class="n">use_backend</span><span class="p">(</span><span class="s2">"numpy"</span><span class="p">),</span> <span class="n">TemporaryDirectory</span><span class="p">()</span> <span class="k">as</span> <span class="n">directory</span><span class="p">:</span>
 <a id="__codelineno-1-31" name="__codelineno-1-31" href="#__codelineno-1-31"></a>    <span class="n">path</span> <span class="o">=</span> <span class="n">Path</span><span class="p">(</span><span class="n">directory</span><span class="p">)</span> <span class="o">/</span> <span class="s2">"plan.json"</span>
 <a id="__codelineno-1-32" name="__codelineno-1-32" href="#__codelineno-1-32"></a>    <span class="n">query</span> <span class="o">=</span> <span class="n">Stored</span><span class="p">(</span><span class="n">np</span><span class="o">.</span><span class="n">arange</span><span class="p">(</span><span class="mf">6.0</span><span class="p">)</span><span class="o">.</span><span class="n">reshape</span><span class="p">(</span><span class="mi">2</span><span class="p">,</span> <span class="mi">3</span><span class="p">))</span> <span class="o">@</span> <span class="n">np</span><span class="o">.</span><span class="n">ones</span><span class="p">(</span><span class="mi">3</span><span class="p">)</span>
-<a id="__codelineno-1-33" name="__codelineno-1-33" href="#__codelineno-1-33"></a>    <span class="n">plan</span> <span class="o">=</span> <span class="n">stx</span><span class="o">.</span><span class="n">plan</span><span class="p">(</span><span class="n">query</span><span class="p">,</span> <span class="n">library</span><span class="o">=</span><span class="n">library</span><span class="p">,</span> <span class="n">limits</span><span class="o">=</span><span class="n">stx</span><span class="o">.</span><span class="n">Limits</span><span class="p">(</span><span class="n">max_dense_entries</span><span class="o">=</span><span class="mi">0</span><span class="p">))</span>
+<a id="__codelineno-1-33" name="__codelineno-1-33" href="#__codelineno-1-33"></a>    <span class="n">plan</span> <span class="o">=</span> <span class="n">stx</span><span class="o">.</span><span class="n">plan</span><span class="p">(</span><span class="n">query</span><span class="p">,</span> <span class="n">rules</span><span class="o">=</span><span class="n">library</span><span class="p">,</span> <span class="n">limits</span><span class="o">=</span><span class="n">stx</span><span class="o">.</span><span class="n">Limits</span><span class="p">(</span><span class="n">max_dense_entries</span><span class="o">=</span><span class="mi">0</span><span class="p">))</span>
 <a id="__codelineno-1-34" name="__codelineno-1-34" href="#__codelineno-1-34"></a>    <span class="n">save_plan</span><span class="p">(</span><span class="n">plan</span><span class="p">,</span> <span class="n">path</span><span class="p">)</span>
-<a id="__codelineno-1-35" name="__codelineno-1-35" href="#__codelineno-1-35"></a>    <span class="n">restored</span> <span class="o">=</span> <span class="n">load_plan</span><span class="p">(</span><span class="n">path</span><span class="p">,</span> <span class="n">library</span><span class="o">=</span><span class="n">library</span><span class="p">)</span>
+<a id="__codelineno-1-35" name="__codelineno-1-35" href="#__codelineno-1-35"></a>    <span class="n">restored</span> <span class="o">=</span> <span class="n">load_plan</span><span class="p">(</span><span class="n">path</span><span class="p">,</span> <span class="n">rules</span><span class="o">=</span><span class="n">library</span><span class="p">)</span>
 <a id="__codelineno-1-36" name="__codelineno-1-36" href="#__codelineno-1-36"></a>    <span class="n">np</span><span class="o">.</span><span class="n">testing</span><span class="o">.</span><span class="n">assert_allclose</span><span class="p">(</span><span class="n">restored</span><span class="p">(</span><span class="n">query</span><span class="p">),</span> <span class="p">[</span><span class="mf">3.0</span><span class="p">,</span> <span class="mf">12.0</span><span class="p">])</span>
 </code></pre></div>
 <p>Recreate the same provider contracts before loading in a fresh process.
-Checkpoint files cannot import provider packages. Pass the same <code>library=</code>
+Checkpoint files cannot import provider packages. Pass the same <code>rules=</code>
 for saving and loading operators, and when calling <code>cost</code>, <code>explain</code>, <code>factor</code>
-or <code>to_dense</code>. The existing <code>rules=</code> and <code>codecs=</code> arguments
-still work. With an explicit library, the rules must be its rule object and the
-codecs must match its complete collection.</p>
+or <code>to_dense</code>. A saved plan uses its own <code>plan.rules</code>.</p>
 <p>A kernel's <code>config</code> holds immutable instance settings. Keep input arrays in
 the query tree. Version changes to external helpers, or choose <code>portable=False</code>
 to restrict reuse to the live binding. When targeting nested transformations,
@@ -3515,7 +3633,7 @@ storage. The planner adds every yielded form to the same e-graph class as the
 original and may use the equality in either direction, so the queries asked of one
 representation can be answered through the other; see
 <a href="../tensors-and-networks/">Tensors and networks</a>. The default set holds the built-in
-ones in <code>stx.default_rules.equivalences</code>. This one restates the built-in
+ones in <code>stx.api.default_rules.equivalences</code>. This one restates the built-in
 <code>inverse_kronecker</code>:</p>
 <div class="language-python highlight"><pre><span></span><code><a id="__codelineno-4-1" name="__codelineno-4-1" href="#__codelineno-4-1"></a><span class="kn">import</span><span class="w"> </span><span class="nn">jax</span>
 <a id="__codelineno-4-2" name="__codelineno-4-2" href="#__codelineno-4-2"></a><span class="kn">import</span><span class="w"> </span><span class="nn">jax.numpy</span><span class="w"> </span><span class="k">as</span><span class="w"> </span><span class="nn">jnp</span>
@@ -3538,7 +3656,7 @@ ones in <code>stx.default_rules.equivalences</code>. This one restates the built
 <a id="__codelineno-4-19" name="__codelineno-4-19" href="#__codelineno-4-19"></a>        <span class="k">yield</span> <span class="n">stx</span><span class="o">.</span><span class="n">kron</span><span class="p">(</span><span class="o">*</span><span class="p">(</span><span class="n">stx</span><span class="o">.</span><span class="n">inv</span><span class="p">(</span><span class="n">f</span><span class="p">)</span> <span class="k">for</span> <span class="n">f</span> <span class="ow">in</span> <span class="n">source</span><span class="o">.</span><span class="n">factors</span><span class="p">))</span>
 <a id="__codelineno-4-20" name="__codelineno-4-20" href="#__codelineno-4-20"></a>
 <a id="__codelineno-4-21" name="__codelineno-4-21" href="#__codelineno-4-21"></a>
-<a id="__codelineno-4-22" name="__codelineno-4-22" href="#__codelineno-4-22"></a><span class="n">own</span> <span class="o">=</span> <span class="n">stx</span><span class="o">.</span><span class="n">default_rules</span><span class="o">.</span><span class="n">without</span><span class="p">(</span><span class="s2">"inverse_kronecker"</span><span class="p">)</span><span class="o">.</span><span class="n">extend</span><span class="p">(</span><span class="n">inverse_of_kron</span><span class="p">)</span>
+<a id="__codelineno-4-22" name="__codelineno-4-22" href="#__codelineno-4-22"></a><span class="n">own</span> <span class="o">=</span> <span class="n">stx</span><span class="o">.</span><span class="n">api</span><span class="o">.</span><span class="n">default_rules</span><span class="o">.</span><span class="n">without</span><span class="p">(</span><span class="s2">"inverse_kronecker"</span><span class="p">)</span><span class="o">.</span><span class="n">extend</span><span class="p">(</span><span class="n">inverse_of_kron</span><span class="p">)</span>
 <a id="__codelineno-4-23" name="__codelineno-4-23" href="#__codelineno-4-23"></a><span class="n">rng</span> <span class="o">=</span> <span class="n">np</span><span class="o">.</span><span class="n">random</span><span class="o">.</span><span class="n">default_rng</span><span class="p">(</span><span class="mi">0</span><span class="p">)</span>
 <a id="__codelineno-4-24" name="__codelineno-4-24" href="#__codelineno-4-24"></a><span class="n">a</span> <span class="o">=</span> <span class="n">rng</span><span class="o">.</span><span class="n">standard_normal</span><span class="p">((</span><span class="mi">3</span><span class="p">,</span> <span class="mi">3</span><span class="p">))</span> <span class="o">+</span> <span class="mi">3</span> <span class="o">*</span> <span class="n">np</span><span class="o">.</span><span class="n">eye</span><span class="p">(</span><span class="mi">3</span><span class="p">)</span>
 <a id="__codelineno-4-25" name="__codelineno-4-25" href="#__codelineno-4-25"></a><span class="n">b</span> <span class="o">=</span> <span class="n">rng</span><span class="o">.</span><span class="n">standard_normal</span><span class="p">((</span><span class="mi">4</span><span class="p">,</span> <span class="mi">4</span><span class="p">))</span> <span class="o">+</span> <span class="mi">3</span> <span class="o">*</span> <span class="n">np</span><span class="o">.</span><span class="n">eye</span><span class="p">(</span><span class="mi">4</span><span class="p">)</span>
@@ -3574,7 +3692,7 @@ of the built-in <code>trace_kron</code>.</p>
 <a id="__codelineno-6-17" name="__codelineno-6-17" href="#__codelineno-6-17"></a>    <span class="k">return</span> <span class="n">reduce</span><span class="p">(</span><span class="n">mul</span><span class="p">,</span> <span class="p">(</span><span class="n">ask</span><span class="p">(</span><span class="n">stx</span><span class="o">.</span><span class="n">trace</span><span class="p">(</span><span class="n">factor</span><span class="p">))</span> <span class="k">for</span> <span class="n">factor</span> <span class="ow">in</span> <span class="n">a</span><span class="o">.</span><span class="n">factors</span><span class="p">))</span>
 <a id="__codelineno-6-18" name="__codelineno-6-18" href="#__codelineno-6-18"></a>
 <a id="__codelineno-6-19" name="__codelineno-6-19" href="#__codelineno-6-19"></a>
-<a id="__codelineno-6-20" name="__codelineno-6-20" href="#__codelineno-6-20"></a><span class="n">own</span> <span class="o">=</span> <span class="n">stx</span><span class="o">.</span><span class="n">default_rules</span><span class="o">.</span><span class="n">without</span><span class="p">(</span><span class="s2">"trace_kron"</span><span class="p">)</span><span class="o">.</span><span class="n">extend</span><span class="p">(</span><span class="n">trace_of_kron</span><span class="p">)</span>
+<a id="__codelineno-6-20" name="__codelineno-6-20" href="#__codelineno-6-20"></a><span class="n">own</span> <span class="o">=</span> <span class="n">stx</span><span class="o">.</span><span class="n">api</span><span class="o">.</span><span class="n">default_rules</span><span class="o">.</span><span class="n">without</span><span class="p">(</span><span class="s2">"trace_kron"</span><span class="p">)</span><span class="o">.</span><span class="n">extend</span><span class="p">(</span><span class="n">trace_of_kron</span><span class="p">)</span>
 <a id="__codelineno-6-21" name="__codelineno-6-21" href="#__codelineno-6-21"></a><span class="n">rng</span> <span class="o">=</span> <span class="n">np</span><span class="o">.</span><span class="n">random</span><span class="o">.</span><span class="n">default_rng</span><span class="p">(</span><span class="mi">3</span><span class="p">)</span>
 <a id="__codelineno-6-22" name="__codelineno-6-22" href="#__codelineno-6-22"></a><span class="n">a</span><span class="p">,</span> <span class="n">b</span> <span class="o">=</span> <span class="n">rng</span><span class="o">.</span><span class="n">standard_normal</span><span class="p">((</span><span class="mi">3</span><span class="p">,</span> <span class="mi">3</span><span class="p">)),</span> <span class="n">rng</span><span class="o">.</span><span class="n">standard_normal</span><span class="p">((</span><span class="mi">4</span><span class="p">,</span> <span class="mi">4</span><span class="p">))</span>
 <a id="__codelineno-6-23" name="__codelineno-6-23" href="#__codelineno-6-23"></a><span class="n">query</span> <span class="o">=</span> <span class="n">stx</span><span class="o">.</span><span class="n">trace</span><span class="p">(</span><span class="n">stx</span><span class="o">.</span><span class="n">kron</span><span class="p">(</span><span class="n">stx</span><span class="o">.</span><span class="n">dense</span><span class="p">(</span><span class="n">jnp</span><span class="o">.</span><span class="n">asarray</span><span class="p">(</span><span class="n">a</span><span class="p">)),</span> <span class="n">stx</span><span class="o">.</span><span class="n">dense</span><span class="p">(</span><span class="n">jnp</span><span class="o">.</span><span class="n">asarray</span><span class="p">(</span><span class="n">b</span><span class="p">))))</span>
@@ -3652,7 +3770,7 @@ the matrix once beats reading it twice.</p>
 <a id="__codelineno-8-45" name="__codelineno-8-45" href="#__codelineno-8-45"></a><span class="n">matrix</span> <span class="o">=</span> <span class="n">jnp</span><span class="o">.</span><span class="n">asarray</span><span class="p">(</span><span class="n">np</span><span class="o">.</span><span class="n">random</span><span class="o">.</span><span class="n">default_rng</span><span class="p">(</span><span class="mi">0</span><span class="p">)</span><span class="o">.</span><span class="n">standard_normal</span><span class="p">((</span><span class="mi">300</span><span class="p">,</span> <span class="mi">400</span><span class="p">)))</span>
 <a id="__codelineno-8-46" name="__codelineno-8-46" href="#__codelineno-8-46"></a><span class="n">A</span> <span class="o">=</span> <span class="n">stx</span><span class="o">.</span><span class="n">dense</span><span class="p">(</span><span class="n">matrix</span><span class="p">)</span>
 <a id="__codelineno-8-47" name="__codelineno-8-47" href="#__codelineno-8-47"></a><span class="n">queries</span> <span class="o">=</span> <span class="p">(</span><span class="n">A</span> <span class="o">@</span> <span class="n">jnp</span><span class="o">.</span><span class="n">ones</span><span class="p">(</span><span class="mi">400</span><span class="p">),</span> <span class="n">A</span> <span class="o">@</span> <span class="n">jnp</span><span class="o">.</span><span class="n">arange</span><span class="p">(</span><span class="mf">400.0</span><span class="p">))</span>
-<a id="__codelineno-8-48" name="__codelineno-8-48" href="#__codelineno-8-48"></a><span class="n">rules</span> <span class="o">=</span> <span class="n">stx</span><span class="o">.</span><span class="n">default_rules</span><span class="o">.</span><span class="n">extend</span><span class="p">(</span><span class="n">stacked_products</span><span class="p">)</span>
+<a id="__codelineno-8-48" name="__codelineno-8-48" href="#__codelineno-8-48"></a><span class="n">rules</span> <span class="o">=</span> <span class="n">stx</span><span class="o">.</span><span class="n">api</span><span class="o">.</span><span class="n">default_rules</span><span class="o">.</span><span class="n">extend</span><span class="p">(</span><span class="n">stacked_products</span><span class="p">)</span>
 <a id="__codelineno-8-49" name="__codelineno-8-49" href="#__codelineno-8-49"></a><span class="n">limits</span> <span class="o">=</span> <span class="n">stx</span><span class="o">.</span><span class="n">Limits</span><span class="p">(</span><span class="n">cost_model</span><span class="o">=</span><span class="n">MemoryBound</span><span class="p">(</span><span class="mf">1e10</span><span class="p">))</span>
 <a id="__codelineno-8-50" name="__codelineno-8-50" href="#__codelineno-8-50"></a>
 <a id="__codelineno-8-51" name="__codelineno-8-51" href="#__codelineno-8-51"></a><span class="n">first</span><span class="p">,</span> <span class="n">second</span> <span class="o">=</span> <span class="n">stx</span><span class="o">.</span><span class="n">compute</span><span class="p">(</span><span class="n">queries</span><span class="p">,</span> <span class="n">rules</span><span class="o">=</span><span class="n">rules</span><span class="p">,</span> <span class="n">limits</span><span class="o">=</span><span class="n">limits</span><span class="p">)</span>
@@ -3681,8 +3799,8 @@ single-column and packed actions must admit the same rules and structural choice
 including in their subqueries. When several producers can implement an action, the
 planner compares the shared plans with the independent ones, and only the calls that
 run count toward the cost.</p>
-<h2 id="offering-a-method-to-stxauto">Offering a method to <code>stx.Auto</code><a class="headerlink" href="#offering-a-method-to-stxauto" title="Permanent link">&para;</a></h2>
-<p>A reduction for a named method can declare <code>offer=f</code>. When a caller uses <code>stx.Auto()</code>,
+<h2 id="offering-a-method-to-stxmethodsauto">Offering a method to <code>stx.methods.Auto</code><a class="headerlink" href="#offering-a-method-to-stxmethodsauto" title="Permanent link">&para;</a></h2>
+<p>A reduction for a named method can declare <code>offer=f</code>. When a caller uses <code>stx.methods.Auto()</code>,
 the planner calls <code>f(query)</code>, which reads only shapes, promises and policy settings and
 returns a method with settings for this query, or <code>None</code> outside its domain. A reduction
 that forwards its method to a child query can return that child query instead, to offer
@@ -3696,7 +3814,7 @@ needs. To reuse a value the forward computation already has:</p>
 <li>A derivative or tangent body with a keyword parameter <code>held</code> receives an immutable
   mapping of those values, such as <code>held["nodes"]</code>; it is empty when the reduction kept
   nothing.</li>
-<li><code>producers=(reduction,)</code> on the <code>@derivative</code> or <code>@tangent</code> limits it to calls
+<li><code>producers=(reduction,)</code> on the <code>@pullback</code> or <code>@tangent</code> limits it to calls
   answered by that reduction, so <code>held</code> has what it expects. The polar derivative, for
   instance, uses the singular vectors saved by the polar action.</li>
 <li>With <code>via=child_query</code>, the body can call <code>delegate(value, cotangent)</code> (or
@@ -3710,7 +3828,7 @@ right-hand side; the check applies the original coefficient to those directions 
 bound its norm from below. Renaming or replacing a reduction keeps that check.</p>
 <h2 id="a-custom-cost-model">A custom cost model<a class="headerlink" href="#a-custom-cost-model" title="Permanent link">&para;</a></h2>
 <p><code>stx.api.HardwareProfile</code> estimates seconds from arithmetic rates, bandwidth and
-latency, and <code>stx.calibrate_hardware()</code> measures one (see
+latency, and <code>stx.api.calibrate_hardware()</code> measures one (see
 <a href="../planning-and-limits/#ranking-by-estimated-time">ranking by estimated time</a>). Any
 object with a <code>name</code> and a method <code>price(cost)</code> that
 returns a nonnegative duration can take its place in <code>stx.Limits(cost_model=...)</code>, as
@@ -3763,9 +3881,8 @@ rule, the <a href="../../reference/planning/#rules">planning reference</a> docum
 <a href="https://github.com/nkiyohara/structax/blob/main/CONTRIBUTING.md">contributing</a> explains
 how to propose a rule for the library.</p>
 <h2 id="migrating-extensions-to-v04">Migrating extensions to v0.4<a class="headerlink" href="#migrating-extensions-to-v04" title="Permanent link">&para;</a></h2>
-<p>The top-level API now lists <code>stx.Library</code>, <code>stx.Provider</code>, <code>stx.default_library</code>
-and <code>stx.default_codecs</code> in <code>__all__</code> and in the reference. They used to be
-available only by attribute lookup.</p>
+<p>In v0.6, import <code>Rules</code> and <code>Provider</code> from <code>structax.rules</code>. The installed
+defaults live in <code>structax.api</code>. See the <a href="../migration/">migration table</a>.</p>
 <table>
 <thead>
 <tr>
@@ -3776,15 +3893,15 @@ available only by attribute lookup.</p>
 <tbody>
 <tr>
 <td><code>stx.serialization.default_codecs</code></td>
-<td>Use <code>stx.default_codecs</code> or <code>library.codecs</code>.</td>
+<td>Use <code>stx.api.default_rules.codecs</code> or the codecs on a composed <code>Rules</code> selection.</td>
 </tr>
 <tr>
 <td><code>structax.rules.core_rules</code></td>
-<td>Use <code>stx.default_rules</code> for the installed selection. For isolated extensions compose the required providers with <code>stx.Library.compose</code> and use the resulting <code>.rules</code>.</td>
+<td>Use <code>stx.api.default_rules</code> for the installed selection. For isolated extensions compose the required providers with <code>stx.rules.Rules.compose</code> and use the result directly.</td>
 </tr>
 <tr>
 <td><code>EGraph()</code> or <code>OperatorEGraph()</code></td>
-<td>Pass <code>rules=library.rules</code> explicitly so the graph sees the same providers as planning.</td>
+<td>Pass <code>rules=selection</code> explicitly so the graph sees the same providers as planning.</td>
 </tr>
 <tr>
 <td><code>@factorization(..., verifies=...)</code></td>
@@ -3871,13 +3988,13 @@ omitted provider.</p>
         
         
           
-          <a href="../../concepts/how-it-works/" class="md-footer__link md-footer__link--next" aria-label="Next: How it works">
+          <a href="../migration/" class="md-footer__link md-footer__link--next" aria-label="Next: Migrating to Structax v0.6.0">
             <div class="md-footer__title">
               <span class="md-footer__direction">
                 Next
               </span>
               <div class="md-ellipsis">
-                How it works
+                Migrating to Structax v0.6.0
               </div>
             </div>
             <div class="md-footer__button md-icon">

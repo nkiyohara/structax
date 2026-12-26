@@ -1,0 +1,96 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 760 360" width="760" height="360" role="img" font-family="system-ui, -apple-system, Segoe UI, sans-serif" aria-label="Lineax CG on a Structax operator, against Structax&#x27;s direct solve">
+<style>
+  .surface { fill: #ffffff; stroke: #e3e3e3; }
+  .title { fill: #191919; font-weight: 600; font-size: 15px; }
+  .subtitle, .tick { fill: #666666; font-size: 12px; }
+  .axis-label { fill: #666666; font-size: 12px; }
+  .legend { fill: #191919; font-size: 12px; }
+  .legend-box { fill: #ffffff; fill-opacity: 0.85; stroke: #e3e3e3; }
+  .grid { stroke: #ececec; stroke-width: 1; }
+  .frame { stroke: #c4c4c4; stroke-width: 1; fill: none; }
+  .ref { stroke: #666666; stroke-width: 1; stroke-dasharray: 4 3; fill: none; }
+  .line { fill: none; stroke-width: 2; stroke-linejoin: round; stroke-linecap: round; }
+  .thin { stroke-width: 1.2; }
+  .dashed { stroke-dasharray: 6 4; }
+  .band { stroke: none; fill-opacity: 0.18; }
+  .dot { stroke: #ffffff; stroke-width: 1.5; }
+  .s-blue { stroke: #257de0; } .f-blue { fill: #257de0; }
+  .s-orange { stroke: #f47230; } .f-orange { fill: #f47230; }
+  .s-green { stroke: #0f9d58; } .f-green { fill: #0f9d58; }
+  .s-violet { stroke: #7c3aed; } .f-violet { fill: #7c3aed; }
+  .s-fg { stroke: #191919; } .f-fg { fill: #191919; }
+  .s-muted { stroke: #666666; } .f-muted { fill: #666666; }
+    .surface { fill: #191919; stroke: #333333; }
+    .title, .legend { fill: #efefef; }
+    .legend-box { fill: #191919; stroke: #333333; }
+    .subtitle, .tick, .axis-label { fill: #9c9c9c; }
+    .grid { stroke: #2b2b2b; }
+    .frame { stroke: #444444; }
+    .ref { stroke: #9c9c9c; }
+    .dot { stroke: #191919; }
+    .s-blue { stroke: #338ced; } .f-blue { fill: #338ced; }
+    .s-orange { stroke: #e76624; } .f-orange { fill: #e76624; }
+    .s-green { stroke: #34d399; } .f-green { fill: #34d399; }
+    .s-violet { stroke: #a78bfa; } .f-violet { fill: #a78bfa; }
+    .s-fg { stroke: #efefef; } .f-fg { fill: #efefef; }
+    .s-muted { stroke: #9c9c9c; } .f-muted { fill: #9c9c9c; }
+</style>
+<rect class="surface" x="0.5" y="0.5" width="759" height="359" rx="8"/>
+<text class="title" x="24" y="32">Lineax CG on a Structax operator, against Structax&#x27;s direct solve</text>
+<text class="subtitle" x="24" y="52">K = Ks ⊗ Kt + 0.1 I, 2,000 unknowns, condition number 5030</text>
+<line class="grid" x1="72.0" x2="740.0" y1="308.0" y2="308.0"/>
+<text class="tick" x="64.0" y="312.0" text-anchor="end">10⁻¹⁴</text>
+<line class="grid" x1="72.0" x2="740.0" y1="262.4" y2="262.4"/>
+<text class="tick" x="64.0" y="266.4" text-anchor="end">10⁻¹¹</text>
+<line class="grid" x1="72.0" x2="740.0" y1="216.8" y2="216.8"/>
+<text class="tick" x="64.0" y="220.8" text-anchor="end">10⁻⁸</text>
+<line class="grid" x1="72.0" x2="740.0" y1="171.2" y2="171.2"/>
+<text class="tick" x="64.0" y="175.2" text-anchor="end">10⁻⁵</text>
+<line class="grid" x1="72.0" x2="740.0" y1="125.6" y2="125.6"/>
+<text class="tick" x="64.0" y="129.6" text-anchor="end">10⁻²</text>
+<line class="grid" x1="72.0" x2="740.0" y1="80.0" y2="80.0"/>
+<text class="tick" x="64.0" y="84.0" text-anchor="end">10</text>
+<line class="grid" x1="72.0" x2="72.0" y1="80.0" y2="308.0"/>
+<text class="tick" x="72.0" y="326.0" text-anchor="middle">0</text>
+<line class="grid" x1="239.0" x2="239.0" y1="80.0" y2="308.0"/>
+<text class="tick" x="239.0" y="326.0" text-anchor="middle">50</text>
+<line class="grid" x1="406.0" x2="406.0" y1="80.0" y2="308.0"/>
+<text class="tick" x="406.0" y="326.0" text-anchor="middle">100</text>
+<line class="grid" x1="573.0" x2="573.0" y1="80.0" y2="308.0"/>
+<text class="tick" x="573.0" y="326.0" text-anchor="middle">150</text>
+<line class="grid" x1="740.0" x2="740.0" y1="80.0" y2="308.0"/>
+<text class="tick" x="740.0" y="326.0" text-anchor="middle">200</text>
+<rect class="frame" x="72.0" y="80.0" width="668.0" height="228.0"/>
+<text class="axis-label" x="406.0" y="346.0" text-anchor="middle">CG steps</text>
+<text class="axis-label" x="22.0" y="194.0" text-anchor="middle" transform="rotate(-90 22.0 194.0)">‖x_CG − x_direct‖ / ‖x_direct‖</text>
+<clipPath id="lineax-cg-clip-0"><rect x="72.0" y="80.0" width="668.0" height="228.0"/></clipPath>
+<g clip-path="url(#lineax-cg-clip-0)">
+<polyline class="line s-orange" points="105.4,104.4 138.8,116.4 172.2,122.7 205.6,136.9 239.0,147.7 272.4,158.2 305.8,173.5 339.2,179.5 372.6,190.4 406.0,203.6 439.4,221.5 472.8,223.0 506.2,234.6 539.6,249.8 573.0,251.7 606.4,260.2 639.8,266.0 673.2,275.7 706.6,278.0 740.0,284.5"/>
+<circle class="dot f-orange" cx="105.4" cy="104.4" r="3.5"/>
+<circle class="dot f-orange" cx="138.8" cy="116.4" r="3.5"/>
+<circle class="dot f-orange" cx="172.2" cy="122.7" r="3.5"/>
+<circle class="dot f-orange" cx="205.6" cy="136.9" r="3.5"/>
+<circle class="dot f-orange" cx="239.0" cy="147.7" r="3.5"/>
+<circle class="dot f-orange" cx="272.4" cy="158.2" r="3.5"/>
+<circle class="dot f-orange" cx="305.8" cy="173.5" r="3.5"/>
+<circle class="dot f-orange" cx="339.2" cy="179.5" r="3.5"/>
+<circle class="dot f-orange" cx="372.6" cy="190.4" r="3.5"/>
+<circle class="dot f-orange" cx="406.0" cy="203.6" r="3.5"/>
+<circle class="dot f-orange" cx="439.4" cy="221.5" r="3.5"/>
+<circle class="dot f-orange" cx="472.8" cy="223.0" r="3.5"/>
+<circle class="dot f-orange" cx="506.2" cy="234.6" r="3.5"/>
+<circle class="dot f-orange" cx="539.6" cy="249.8" r="3.5"/>
+<circle class="dot f-orange" cx="573.0" cy="251.7" r="3.5"/>
+<circle class="dot f-orange" cx="606.4" cy="260.2" r="3.5"/>
+<circle class="dot f-orange" cx="639.8" cy="266.0" r="3.5"/>
+<circle class="dot f-orange" cx="673.2" cy="275.7" r="3.5"/>
+<circle class="dot f-orange" cx="706.6" cy="278.0" r="3.5"/>
+<circle class="dot f-orange" cx="740.0" cy="284.5" r="3.5"/>
+<line class="ref" x1="72.0" x2="740.0" y1="247.2" y2="247.2"/>
+</g>
+<rect class="legend-box" x="543.0" y="86.0" width="191.0" height="42.0" rx="4"/>
+<text class="legend" x="577.0" y="102.0">lx.CG on to_lineax(K)</text>
+<line class="line s-orange" x1="551.0" x2="569.0" y1="98.0" y2="98.0"/>
+<text class="legend" x="577.0" y="119.0">rtol 1e-10</text>
+<line class="ref" x1="551.0" x2="569.0" y1="115.0" y2="115.0"/>
+</svg>

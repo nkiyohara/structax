@@ -1,0 +1,88 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 780 400" width="780" height="400" role="img" font-family="system-ui, sans-serif" aria-label="The planner's goals for a solve and a log determinant of a diagonal plus low-rank matrix, the rules that could meet them, the ones chosen, and the work they share">
+<style>
+  .surface { fill: #ffffff; stroke: #e3e3e3; }
+  .head { fill: #666666; font-size: 12px; }
+  .box { fill: #f6f6f6; stroke: #d4d4d4; }
+  .chosen { fill: #eaf2fd; stroke: #257de0; stroke-width: 1.5; }
+  .rejected { fill: none; stroke: #c4c4c4; stroke-dasharray: 4 3; }
+  .name, .faint { font-size: 12px; font-family: ui-monospace, SFMono-Regular, Menlo, monospace; }
+  .name { fill: #191919; }
+  .faint { fill: #9c9c9c; }
+  .note { fill: #666666; font-size: 11px; }
+  .strong { fill: #191919; font-size: 12px; font-weight: 600; }
+  .arrow { stroke: #8a8a8a; stroke-width: 1.5; fill: none; }
+  .arrow.chosen-path { stroke: #257de0; }
+  .arrow.rejected-path { stroke: #c4c4c4; stroke-dasharray: 4 3; }
+  .tip { fill: #8a8a8a; }
+  .tip.blue { fill: #257de0; }
+  .tip.grey { fill: #c4c4c4; }
+    .surface { fill: #191919; stroke: #333333; }
+    .head, .note { fill: #9c9c9c; }
+    .box { fill: #242424; stroke: #444444; }
+    .chosen { fill: #17283d; stroke: #338ced; }
+    .rejected { stroke: #555555; }
+    .name, .strong { fill: #efefef; }
+    .faint { fill: #777777; }
+    .arrow.chosen-path { stroke: #338ced; }
+    .arrow.rejected-path { stroke: #555555; }
+    .tip.blue { fill: #338ced; }
+    .tip.grey { fill: #555555; }
+</style>
+<defs>
+<marker id="tip-plain" viewBox="0 0 8 8" refX="7" refY="4" markerWidth="7" markerHeight="7" orient="auto"><path class="tip plain" d="M0,0 L8,4 L0,8 z"/></marker>
+<marker id="tip-blue" viewBox="0 0 8 8" refX="7" refY="4" markerWidth="7" markerHeight="7" orient="auto"><path class="tip blue" d="M0,0 L8,4 L0,8 z"/></marker>
+<marker id="tip-grey" viewBox="0 0 8 8" refX="7" refY="4" markerWidth="7" markerHeight="7" orient="auto"><path class="tip grey" d="M0,0 L8,4 L0,8 z"/></marker>
+</defs>
+<rect class="surface" x="0.5" y="0.5" width="779" height="399" rx="8"/>
+<text class="head" x="24" y="34">Goals</text>
+<text class="head" x="186" y="34">Rules that could meet them</text>
+<text class="head" x="418" y="34">Smaller goals</text>
+<text class="head" x="604" y="34">One program</text>
+<rect class="box" x="24" y="96" width="136" height="36" rx="6"/>
+<text class="name" x="36" y="116">solve(K, y)</text>
+<rect class="box" x="24" y="270" width="136" height="36" rx="6"/>
+<text class="name" x="36" y="290">logdet(K)</text>
+<rect class="rejected" x="186" y="52" width="206" height="52" rx="6"/>
+<text class="faint" x="198" y="72">form K, then lu</text>
+<text class="note" x="198" y="88">200 × 200 is over the limit</text>
+<rect class="chosen" x="186" y="118" width="206" height="52" rx="6"/>
+<text class="name" x="198" y="138">woodbury</text>
+<text class="note" x="198" y="154">Woodbury identity</text>
+<rect class="rejected" x="186" y="226" width="206" height="52" rx="6"/>
+<text class="faint" x="198" y="246">form K, then cholesky</text>
+<text class="note" x="198" y="262">200 × 200 is over the limit</text>
+<rect class="chosen" x="186" y="292" width="206" height="52" rx="6"/>
+<text class="name" x="198" y="312">logdet_lowrank_update</text>
+<text class="note" x="198" y="328">matrix determinant lemma</text>
+<rect class="box" x="418" y="82" width="160" height="52" rx="6"/>
+<text class="name" x="430" y="102">solve(D, ·)</text>
+<text class="note" x="430" y="118">divide by d</text>
+<rect class="chosen" x="418" y="182" width="160" height="52" rx="6"/>
+<text class="strong" x="430" y="202">Cholesky of the</text>
+<text class="strong" x="430" y="218">5 × 5 core, once</text>
+<rect class="box" x="418" y="292" width="160" height="52" rx="6"/>
+<text class="name" x="430" y="312">logdet(D)</text>
+<text class="note" x="430" y="328">sum of log d</text>
+<rect class="box" x="604" y="82" width="152" height="262" rx="6"/>
+<text class="note" x="616" y="102">divide by d</text>
+<text class="note" x="616" y="118">form the 5 × 5 core</text>
+<text class="note" x="616" y="134">Cholesky factor</text>
+<text class="note" x="616" y="150">triangular solves</text>
+<text class="note" x="616" y="166">sum of logs</text>
+<text class="strong" x="616" y="198">then check</text>
+<text class="note" x="616" y="214">the backward error</text>
+<text class="note" x="616" y="230">of the solve against</text>
+<text class="note" x="616" y="246">K as written</text>
+<polyline class="arrow rejected-path" points="160,114 172,114 172,78 184,78" marker-end="url(#tip-grey)"/>
+<polyline class="arrow chosen-path" points="160,114 172,114 172,144 184,144" marker-end="url(#tip-blue)"/>
+<polyline class="arrow rejected-path" points="160,288 172,288 172,252 184,252" marker-end="url(#tip-grey)"/>
+<polyline class="arrow chosen-path" points="160,288 172,288 172,318 184,318" marker-end="url(#tip-blue)"/>
+<polyline class="arrow chosen-path" points="392,138 404,138 404,108 416,108" marker-end="url(#tip-blue)"/>
+<polyline class="arrow chosen-path" points="392,152 404,152 404,202 416,202" marker-end="url(#tip-blue)"/>
+<polyline class="arrow chosen-path" points="392,310 404,310 404,216 416,216" marker-end="url(#tip-blue)"/>
+<polyline class="arrow chosen-path" points="392,324 404,324 404,318 416,318" marker-end="url(#tip-blue)"/>
+<polyline class="arrow" points="578,108 602,108" marker-end="url(#tip-plain)"/>
+<polyline class="arrow" points="578,208 602,208" marker-end="url(#tip-plain)"/>
+<polyline class="arrow" points="578,318 602,318" marker-end="url(#tip-plain)"/>
+<text class="note" x="24" y="378">K = diag(d) + U Uᴴ with d of length 200 and U of size 200 × 5. Blue: chosen. Dashed: refused before anything runs.</text>
+</svg>

@@ -12,7 +12,7 @@
       
       
       
-        <link rel="canonical" href="https://nkiyohara.github.io/structax/0.5/guide/state-space-and-control/">
+        <link rel="canonical" href="https://nkiyohara.github.io/structax/0.6/guide/state-space-and-control/">
       
       
       
@@ -293,6 +293,8 @@
   
     
       
+      
+        
       
         
       
@@ -1357,6 +1359,8 @@
       
         
       
+        
+      
     
     
     
@@ -1416,6 +1420,33 @@
     
   
   GP hyperparameters
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../examples/neural-network-recipes/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Neural network recipes
 
     
   </span>
@@ -1590,6 +1621,8 @@
   
     
     
+      
+        
       
         
       
@@ -2058,6 +2091,33 @@
 
                 
               
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../migration/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Migrating to Structax v0.6.0
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
             </ul>
           </nav>
         
@@ -2336,6 +2396,10 @@
       
         
       
+        
+      
+        
+      
     
     
     
@@ -2422,6 +2486,60 @@
     
   
   Operators
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../reference/tensor_ops/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Tensor operations
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../reference/linalg/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Linear algebra
 
     
   </span>
@@ -3038,6 +3156,8 @@
       
         
       
+        
+      
     
     
     
@@ -3078,7 +3198,7 @@ and derivatives of that map are planned like any other. As models,
 page also covers <code>structax.scaling</code>, which balances a structured positive kernel. The
 domain modules are imported on their own; core Structax does not import them.</p>
 <h2 id="causal-recurrences-as-operators">Causal recurrences as operators<a class="headerlink" href="#causal-recurrences-as-operators" title="Permanent link">&para;</a></h2>
-<p><code>stx.state_space.causal_state_space(a, b, c, d)</code> is the linear map <span class="arithmatex">\(u \mapsto y\)</span> defined by</p>
+<p><code>stx.structures.causal_state_space(a, b, c, d)</code> is the linear map <span class="arithmatex">\(u \mapsto y\)</span> defined by</p>
 <div class="arithmatex">\[
 h_{t+1} = A_t h_t + B_t u_t, \qquad y_t = C_t h_{t+1} + D_t u_t, \qquad h_0 = 0,
 \]</div>
@@ -3087,7 +3207,7 @@ convention: the state is updated, then read. <code>block_causal_state_space</cod
 inputs and outputs and transitions given as operators, such as
 <code>diagonal_low_rank_transitions</code>, <code>householder_transitions</code> or
 <code>compact_wy_transitions</code>, and <code>lti_state_space(transition, b, c, length=L)</code> is the
-time-invariant case, a causal convolution. All of them live in <code>stx.state_space</code>. As a matrix, the map is lower triangular and
+time-invariant case, a causal convolution. All of them live in <code>stx.structures</code>. As a matrix, the map is lower triangular and
 semiseparable: entry <span class="arithmatex">\((t, s)\)</span> is <span class="arithmatex">\(C_t A_t \cdots A_{s+1} B_s\)</span> for <span class="arithmatex">\(s &lt; t\)</span>. A product
 costs one scan, and a solve with an invertible direct term is a substitution, not a
 dense factorization. The <a href="../../examples/state-space-layers/">state-space layers example</a>
@@ -3113,7 +3233,7 @@ pass:</p>
 <a id="__codelineno-0-14" name="__codelineno-0-14" href="#__codelineno-0-14"></a>
 <a id="__codelineno-0-15" name="__codelineno-0-15" href="#__codelineno-0-15"></a>
 <a id="__codelineno-0-16" name="__codelineno-0-16" href="#__codelineno-0-16"></a><span class="k">def</span><span class="w"> </span><span class="nf">chunk</span><span class="p">(</span><span class="n">lo</span><span class="p">,</span> <span class="n">hi</span><span class="p">):</span>
-<a id="__codelineno-0-17" name="__codelineno-0-17" href="#__codelineno-0-17"></a>    <span class="k">return</span> <span class="n">stx</span><span class="o">.</span><span class="n">state_space</span><span class="o">.</span><span class="n">causal_state_space</span><span class="p">(</span><span class="n">a</span><span class="p">[</span><span class="n">lo</span><span class="p">:</span><span class="n">hi</span><span class="p">],</span> <span class="n">b</span><span class="p">[</span><span class="n">lo</span><span class="p">:</span><span class="n">hi</span><span class="p">],</span> <span class="n">c</span><span class="p">[</span><span class="n">lo</span><span class="p">:</span><span class="n">hi</span><span class="p">])</span>
+<a id="__codelineno-0-17" name="__codelineno-0-17" href="#__codelineno-0-17"></a>    <span class="k">return</span> <span class="n">stx</span><span class="o">.</span><span class="n">structures</span><span class="o">.</span><span class="n">causal_state_space</span><span class="p">(</span><span class="n">a</span><span class="p">[</span><span class="n">lo</span><span class="p">:</span><span class="n">hi</span><span class="p">],</span> <span class="n">b</span><span class="p">[</span><span class="n">lo</span><span class="p">:</span><span class="n">hi</span><span class="p">],</span> <span class="n">c</span><span class="p">[</span><span class="n">lo</span><span class="p">:</span><span class="n">hi</span><span class="p">])</span>
 <a id="__codelineno-0-18" name="__codelineno-0-18" href="#__codelineno-0-18"></a>
 <a id="__codelineno-0-19" name="__codelineno-0-19" href="#__codelineno-0-19"></a>
 <a id="__codelineno-0-20" name="__codelineno-0-20" href="#__codelineno-0-20"></a><span class="nd">@stx</span><span class="o">.</span><span class="n">compute</span>
@@ -3328,7 +3448,7 @@ Structax keeps the inputs on their original device.</p>
 <a id="__codelineno-9-5" name="__codelineno-9-5" href="#__codelineno-9-5"></a><span class="n">np</span><span class="o">.</span><span class="n">testing</span><span class="o">.</span><span class="n">assert_allclose</span><span class="p">(</span><span class="n">Xd</span><span class="p">,</span> <span class="n">scipy</span><span class="o">.</span><span class="n">linalg</span><span class="o">.</span><span class="n">solve_discrete_are</span><span class="p">(</span><span class="n">Ad</span><span class="p">,</span> <span class="n">B</span><span class="p">,</span> <span class="n">Q</span><span class="p">,</span> <span class="n">R</span><span class="p">),</span> <span class="n">rtol</span><span class="o">=</span><span class="mf">1e-9</span><span class="p">)</span>
 </code></pre></div>
 </details>
-<p><code>finite_horizon_lqr(A, B, Q, R, x0=x0, horizon=N)</code> minimizes
+<p><code>finite_horizon_lqr(A, B, Q, R, initial_state=x0, horizon=N)</code> minimizes
 <span class="arithmatex">\(\sum_t x_t^{\mathsf H} Q x_t + u_t^{\mathsf H} R u_t\)</span> plus a terminal cost, subject
 to <span class="arithmatex">\(x_{t+1} = A_t x_t + B_t u_t\)</span>, by the backward Riccati recursion. Cross, linear and
 offset terms are optional keywords. The result holds the value matrices, the feedback
@@ -3344,7 +3464,7 @@ states, controls and cost:</p>
 <a id="__codelineno-10-8" name="__codelineno-10-8" href="#__codelineno-10-8"></a><span class="n">A</span> <span class="o">=</span> <span class="n">jnp</span><span class="o">.</span><span class="n">array</span><span class="p">([[</span><span class="mf">1.0</span><span class="p">,</span> <span class="mf">0.1</span><span class="p">],</span> <span class="p">[</span><span class="mf">0.0</span><span class="p">,</span> <span class="mf">1.0</span><span class="p">]])</span>  <span class="c1"># position and velocity, time step 0.1</span>
 <a id="__codelineno-10-9" name="__codelineno-10-9" href="#__codelineno-10-9"></a><span class="n">B</span> <span class="o">=</span> <span class="n">jnp</span><span class="o">.</span><span class="n">array</span><span class="p">([[</span><span class="mf">0.0</span><span class="p">],</span> <span class="p">[</span><span class="mf">0.1</span><span class="p">]])</span>
 <a id="__codelineno-10-10" name="__codelineno-10-10" href="#__codelineno-10-10"></a><span class="n">Q</span><span class="p">,</span> <span class="n">R</span> <span class="o">=</span> <span class="n">jnp</span><span class="o">.</span><span class="n">eye</span><span class="p">(</span><span class="mi">2</span><span class="p">),</span> <span class="mf">0.1</span> <span class="o">*</span> <span class="n">jnp</span><span class="o">.</span><span class="n">eye</span><span class="p">(</span><span class="mi">1</span><span class="p">)</span>
-<a id="__codelineno-10-11" name="__codelineno-10-11" href="#__codelineno-10-11"></a><span class="n">policy</span> <span class="o">=</span> <span class="n">finite_horizon_lqr</span><span class="p">(</span><span class="n">A</span><span class="p">,</span> <span class="n">B</span><span class="p">,</span> <span class="n">Q</span><span class="p">,</span> <span class="n">R</span><span class="p">,</span> <span class="n">x0</span><span class="o">=</span><span class="n">jnp</span><span class="o">.</span><span class="n">array</span><span class="p">([</span><span class="mf">1.0</span><span class="p">,</span> <span class="mf">0.0</span><span class="p">]),</span> <span class="n">horizon</span><span class="o">=</span><span class="mi">50</span><span class="p">)</span>
+<a id="__codelineno-10-11" name="__codelineno-10-11" href="#__codelineno-10-11"></a><span class="n">policy</span> <span class="o">=</span> <span class="n">finite_horizon_lqr</span><span class="p">(</span><span class="n">A</span><span class="p">,</span> <span class="n">B</span><span class="p">,</span> <span class="n">Q</span><span class="p">,</span> <span class="n">R</span><span class="p">,</span> <span class="n">initial_state</span><span class="o">=</span><span class="n">jnp</span><span class="o">.</span><span class="n">array</span><span class="p">([</span><span class="mf">1.0</span><span class="p">,</span> <span class="mf">0.0</span><span class="p">]),</span> <span class="n">horizon</span><span class="o">=</span><span class="mi">50</span><span class="p">)</span>
 <a id="__codelineno-10-12" name="__codelineno-10-12" href="#__codelineno-10-12"></a>
 <a id="__codelineno-10-13" name="__codelineno-10-13" href="#__codelineno-10-13"></a><span class="n">x</span> <span class="o">=</span> <span class="n">np</span><span class="o">.</span><span class="n">array</span><span class="p">([</span><span class="mf">1.0</span><span class="p">,</span> <span class="mf">0.0</span><span class="p">])</span>  <span class="c1"># roll the policy out by hand</span>
 <a id="__codelineno-10-14" name="__codelineno-10-14" href="#__codelineno-10-14"></a><span class="k">for</span> <span class="n">gain</span> <span class="ow">in</span> <span class="n">policy</span><span class="o">.</span><span class="n">gains</span><span class="p">:</span>
@@ -3382,7 +3502,7 @@ callable that evaluates blocks of log entries:</p>
 <a id="__codelineno-12-15" name="__codelineno-12-15" href="#__codelineno-12-15"></a>    <span class="k">return</span> <span class="n">jnp</span><span class="o">.</span><span class="n">exp</span><span class="p">(</span><span class="o">-</span><span class="n">jnp</span><span class="o">.</span><span class="n">sum</span><span class="p">((</span><span class="n">a</span><span class="p">[:,</span> <span class="kc">None</span><span class="p">]</span> <span class="o">-</span> <span class="n">b</span><span class="p">[</span><span class="kc">None</span><span class="p">])</span> <span class="o">**</span> <span class="mi">2</span><span class="p">,</span> <span class="n">axis</span><span class="o">=-</span><span class="mi">1</span><span class="p">)</span> <span class="o">/</span> <span class="n">epsilon</span><span class="p">)</span>
 <a id="__codelineno-12-16" name="__codelineno-12-16" href="#__codelineno-12-16"></a>
 <a id="__codelineno-12-17" name="__codelineno-12-17" href="#__codelineno-12-17"></a>
-<a id="__codelineno-12-18" name="__codelineno-12-18" href="#__codelineno-12-18"></a><span class="n">K</span> <span class="o">=</span> <span class="n">stx</span><span class="o">.</span><span class="n">structures</span><span class="o">.</span><span class="n">tiled_kernel</span><span class="p">(</span><span class="n">gibbs</span><span class="p">,</span> <span class="n">x</span><span class="p">,</span> <span class="n">y</span><span class="p">)</span>
+<a id="__codelineno-12-18" name="__codelineno-12-18" href="#__codelineno-12-18"></a><span class="n">K</span> <span class="o">=</span> <span class="n">stx</span><span class="o">.</span><span class="n">structures</span><span class="o">.</span><span class="n">tiled_kernel</span><span class="p">(</span><span class="n">gibbs</span><span class="p">,</span> <span class="n">x</span><span class="p">,</span> <span class="n">right</span><span class="o">=</span><span class="n">y</span><span class="p">)</span>
 <a id="__codelineno-12-19" name="__codelineno-12-19" href="#__codelineno-12-19"></a><span class="n">r</span><span class="p">,</span> <span class="n">c</span> <span class="o">=</span> <span class="n">jnp</span><span class="o">.</span><span class="n">full</span><span class="p">(</span><span class="n">n</span><span class="p">,</span> <span class="mf">1.0</span> <span class="o">/</span> <span class="n">n</span><span class="p">),</span> <span class="n">jnp</span><span class="o">.</span><span class="n">full</span><span class="p">(</span><span class="n">m</span><span class="p">,</span> <span class="mf">1.0</span> <span class="o">/</span> <span class="n">m</span><span class="p">)</span>
 <a id="__codelineno-12-20" name="__codelineno-12-20" href="#__codelineno-12-20"></a><span class="n">answer</span> <span class="o">=</span> <span class="n">matrix_scaling</span><span class="o">.</span><span class="n">results</span><span class="p">(</span><span class="n">r</span><span class="p">,</span> <span class="n">c</span><span class="p">,</span> <span class="n">kernel</span><span class="o">=</span><span class="n">K</span><span class="p">,</span> <span class="n">rtol</span><span class="o">=</span><span class="mf">1e-10</span><span class="p">)</span>
 <a id="__codelineno-12-21" name="__codelineno-12-21" href="#__codelineno-12-21"></a><span class="n">solution</span> <span class="o">=</span> <span class="n">answer</span><span class="o">.</span><span class="n">value</span>

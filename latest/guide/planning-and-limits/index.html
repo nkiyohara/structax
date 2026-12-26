@@ -12,7 +12,7 @@
       
       
       
-        <link rel="canonical" href="https://nkiyohara.github.io/structax/0.5/guide/planning-and-limits/">
+        <link rel="canonical" href="https://nkiyohara.github.io/structax/0.6/guide/planning-and-limits/">
       
       
       
@@ -293,6 +293,8 @@
   
     
       
+      
+        
       
         
       
@@ -1357,6 +1359,8 @@
       
         
       
+        
+      
     
     
     
@@ -1416,6 +1420,33 @@
     
   
   GP hyperparameters
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../examples/neural-network-recipes/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Neural network recipes
 
     
   </span>
@@ -1590,6 +1621,8 @@
   
     
     
+      
+        
       
         
       
@@ -2168,6 +2201,33 @@
 
                 
               
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../migration/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Migrating to Structax v0.6.0
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
             </ul>
           </nav>
         
@@ -2446,6 +2506,10 @@
       
         
       
+        
+      
+        
+      
     
     
     
@@ -2532,6 +2596,60 @@
     
   
   Operators
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../reference/tensor_ops/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Tensor operations
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../reference/linalg/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Linear algebra
 
     
   </span>
@@ -3258,6 +3376,8 @@
       
         
       
+        
+      
     
     
     
@@ -3295,6 +3415,13 @@ before any number is read. This page covers what a plan guarantees about memory,
 planning happens, how to read a plan and its cost, how to tighten the limits, and how
 to find work that runs twice. <a href="../../concepts/how-it-works/">How it works</a> explains how
 the planner searches.</p>
+<p>With JAX, you can use concrete <code>jax.ShapeDtypeStruct</code> inputs for <code>plan</code>,
+<code>explain</code> and <code>cost</code>, including those methods on an <code>@stx.compute</code> builder.
+For example, plan <code>stx.solve(stx.diag(spec_d, stx.positive_definite), spec_b)</code>
+with two distinct specifications, then call <code>plan(d, b)</code> with matching real
+arrays in input slot order. You can also pass the original query structure
+with real arrays. Execution, factorization, tuning and <code>plan.compile()</code>
+require concrete data.</p>
 <h2 id="the-default-formation-limit">The default formation limit<a class="headerlink" href="#the-default-formation-limit" title="Permanent link">&para;</a></h2>
 <p>With the default <a href="../../reference/planning/"><code>stx.Limits()</code></a>, a plan forms no matrix
 larger than the largest input array. It does not fall back to a dense factorization
@@ -3322,11 +3449,11 @@ forming it, and forming this one needs 160,000 entries against an input of 1,920
 <div class="language-text highlight"><pre><span></span><code><a id="__codelineno-1-1" name="__codelineno-1-1" href="#__codelineno-1-1"></a>cannot answer  solve(A, y)
 <a id="__codelineno-1-2" name="__codelineno-1-2" href="#__codelineno-1-2"></a>  at       A
 <a id="__codelineno-1-3" name="__codelineno-1-3" href="#__codelineno-1-3"></a>  missing  lu: forming the matrix needs 160,000 entries; Limits.max_dense_entries is 1,920
-<a id="__codelineno-1-4" name="__codelineno-1-4" href="#__codelineno-1-4"></a>  options  stx.solve(A, y, method=stx.Auto())
+<a id="__codelineno-1-4" name="__codelineno-1-4" href="#__codelineno-1-4"></a>  options  stx.solve(A, y, method=stx.methods.Auto())
 <a id="__codelineno-1-5" name="__codelineno-1-5" href="#__codelineno-1-5"></a>           limits=stx.Limits(max_dense_entries=160000)
-<a id="__codelineno-1-6" name="__codelineno-1-6" href="#__codelineno-1-6"></a>           stx.solve(A, y, method=stx.GMRES()) (also BiCGSTAB, FlexibleGMRES, BlockGMRES)
-<a id="__codelineno-1-7" name="__codelineno-1-7" href="#__codelineno-1-7"></a>           stx.assume(A, stx.positive_definite) with method=stx.CG() (also Chebyshev, FlexibleCG, BlockCG)
-<a id="__codelineno-1-8" name="__codelineno-1-8" href="#__codelineno-1-8"></a>           stx.assume(A, stx.hermitian) with method=stx.MINRES()
+<a id="__codelineno-1-6" name="__codelineno-1-6" href="#__codelineno-1-6"></a>           stx.solve(A, y, method=stx.methods.GMRES()) (also BiCGSTAB, FlexibleGMRES, BlockGMRES)
+<a id="__codelineno-1-7" name="__codelineno-1-7" href="#__codelineno-1-7"></a>           stx.assume(A, stx.positive_definite) with method=stx.methods.CG() (also Chebyshev, FlexibleCG, BlockCG)
+<a id="__codelineno-1-8" name="__codelineno-1-8" href="#__codelineno-1-8"></a>           stx.assume(A, stx.hermitian) with method=stx.methods.MINRES()
 </code></pre></div>
 <p>The planner has tried each option. The fourth promises that <span class="arithmatex">\(A\)</span> is positive
 definite, which a graph Laplacian with a Dirichlet boundary is, and names conjugate
@@ -3344,7 +3471,7 @@ gradients:</p>
 <a id="__codelineno-2-11" name="__codelineno-2-11" href="#__codelineno-2-11"></a><span class="n">rows</span><span class="p">,</span> <span class="n">cols</span> <span class="o">=</span> <span class="n">np</span><span class="o">.</span><span class="n">nonzero</span><span class="p">(</span><span class="n">L</span><span class="p">)</span>
 <a id="__codelineno-2-12" name="__codelineno-2-12" href="#__codelineno-2-12"></a><span class="n">A</span> <span class="o">=</span> <span class="n">stx</span><span class="o">.</span><span class="n">assume</span><span class="p">(</span><span class="n">stx</span><span class="o">.</span><span class="n">sparse</span><span class="p">(</span><span class="n">L</span><span class="p">[</span><span class="n">rows</span><span class="p">,</span> <span class="n">cols</span><span class="p">],</span> <span class="n">rows</span><span class="p">,</span> <span class="n">cols</span><span class="p">,</span> <span class="n">L</span><span class="o">.</span><span class="n">shape</span><span class="p">),</span> <span class="n">stx</span><span class="o">.</span><span class="n">positive_definite</span><span class="p">)</span>
 <a id="__codelineno-2-13" name="__codelineno-2-13" href="#__codelineno-2-13"></a><span class="n">b</span> <span class="o">=</span> <span class="n">jnp</span><span class="o">.</span><span class="n">asarray</span><span class="p">(</span><span class="n">np</span><span class="o">.</span><span class="n">random</span><span class="o">.</span><span class="n">default_rng</span><span class="p">(</span><span class="mi">0</span><span class="p">)</span><span class="o">.</span><span class="n">standard_normal</span><span class="p">(</span><span class="n">m</span> <span class="o">*</span> <span class="n">m</span><span class="p">))</span>
-<a id="__codelineno-2-14" name="__codelineno-2-14" href="#__codelineno-2-14"></a><span class="n">x</span> <span class="o">=</span> <span class="n">stx</span><span class="o">.</span><span class="n">results</span><span class="p">(</span><span class="n">stx</span><span class="o">.</span><span class="n">solve</span><span class="p">(</span><span class="n">A</span><span class="p">,</span> <span class="n">b</span><span class="p">,</span> <span class="n">method</span><span class="o">=</span><span class="n">stx</span><span class="o">.</span><span class="n">CG</span><span class="p">(</span><span class="n">rtol</span><span class="o">=</span><span class="mf">1e-10</span><span class="p">)))</span>
+<a id="__codelineno-2-14" name="__codelineno-2-14" href="#__codelineno-2-14"></a><span class="n">x</span> <span class="o">=</span> <span class="n">stx</span><span class="o">.</span><span class="n">results</span><span class="p">(</span><span class="n">stx</span><span class="o">.</span><span class="n">solve</span><span class="p">(</span><span class="n">A</span><span class="p">,</span> <span class="n">b</span><span class="p">,</span> <span class="n">method</span><span class="o">=</span><span class="n">stx</span><span class="o">.</span><span class="n">methods</span><span class="o">.</span><span class="n">CG</span><span class="p">(</span><span class="n">rtol</span><span class="o">=</span><span class="mf">1e-10</span><span class="p">)))</span>
 <a id="__codelineno-2-15" name="__codelineno-2-15" href="#__codelineno-2-15"></a><span class="nb">print</span><span class="p">(</span><span class="n">x</span><span class="o">.</span><span class="n">status_name</span><span class="p">,</span> <span class="nb">int</span><span class="p">(</span><span class="n">x</span><span class="o">.</span><span class="n">diagnostics</span><span class="o">.</span><span class="n">iterations</span><span class="p">))</span>
 </code></pre></div>
 <div class="language-text highlight"><pre><span></span><code><a id="__codelineno-3-1" name="__codelineno-3-1" href="#__codelineno-3-1"></a>OK 73
@@ -3354,7 +3481,7 @@ gradients:</p>
 <div class="language-python highlight"><pre><span></span><code><a id="__codelineno-4-1" name="__codelineno-4-1" href="#__codelineno-4-1"></a><span class="n">np</span><span class="o">.</span><span class="n">testing</span><span class="o">.</span><span class="n">assert_allclose</span><span class="p">(</span><span class="n">x</span><span class="o">.</span><span class="n">value</span><span class="p">,</span> <span class="n">np</span><span class="o">.</span><span class="n">linalg</span><span class="o">.</span><span class="n">solve</span><span class="p">(</span><span class="n">L</span><span class="p">,</span> <span class="n">b</span><span class="p">),</span> <span class="n">rtol</span><span class="o">=</span><span class="mf">1e-7</span><span class="p">)</span>
 </code></pre></div>
 </details>
-<p><code>method=stx.Auto()</code> would let the planner choose an exact rule where one fits and an
+<p><code>method=stx.methods.Auto()</code> would let the planner choose an exact rule where one fits and an
 iterative method otherwise. For a fixed sparsity pattern,
 <a href="../../reference/structures/"><code>stx.sparsity.static_sparse</code></a> gives a sparse Cholesky
 factorization instead; see the <a href="../../examples/sparse-matrices/">sparse matrices example</a>
@@ -3430,7 +3557,7 @@ checks, so a warm call runs neither Python code nor the planner.</p>
 <a id="__codelineno-7-16" name="__codelineno-7-16" href="#__codelineno-7-16"></a>
 <a id="__codelineno-7-17" name="__codelineno-7-17" href="#__codelineno-7-17"></a><span class="n">rng</span> <span class="o">=</span> <span class="n">np</span><span class="o">.</span><span class="n">random</span><span class="o">.</span><span class="n">default_rng</span><span class="p">(</span><span class="mi">0</span><span class="p">)</span>
 <a id="__codelineno-7-18" name="__codelineno-7-18" href="#__codelineno-7-18"></a><span class="n">n</span><span class="p">,</span> <span class="n">k</span> <span class="o">=</span> <span class="mi">1000</span><span class="p">,</span> <span class="mi">10</span>
-<a id="__codelineno-7-19" name="__codelineno-7-19" href="#__codelineno-7-19"></a><span class="k">with</span> <span class="n">stx</span><span class="o">.</span><span class="n">record_plans</span><span class="p">()</span> <span class="k">as</span> <span class="n">recording</span><span class="p">:</span>
+<a id="__codelineno-7-19" name="__codelineno-7-19" href="#__codelineno-7-19"></a><span class="k">with</span> <span class="n">stx</span><span class="o">.</span><span class="n">api</span><span class="o">.</span><span class="n">record_plans</span><span class="p">()</span> <span class="k">as</span> <span class="n">recording</span><span class="p">:</span>
 <a id="__codelineno-7-20" name="__codelineno-7-20" href="#__codelineno-7-20"></a>    <span class="k">for</span> <span class="n">step</span> <span class="ow">in</span> <span class="nb">range</span><span class="p">(</span><span class="mi">5</span><span class="p">):</span>
 <a id="__codelineno-7-21" name="__codelineno-7-21" href="#__codelineno-7-21"></a>        <span class="n">d</span> <span class="o">=</span> <span class="n">jnp</span><span class="o">.</span><span class="n">asarray</span><span class="p">(</span><span class="n">rng</span><span class="o">.</span><span class="n">uniform</span><span class="p">(</span><span class="mf">1.0</span><span class="p">,</span> <span class="mf">2.0</span><span class="p">,</span> <span class="n">n</span><span class="p">))</span>
 <a id="__codelineno-7-22" name="__codelineno-7-22" href="#__codelineno-7-22"></a>        <span class="n">U</span> <span class="o">=</span> <span class="n">jnp</span><span class="o">.</span><span class="n">asarray</span><span class="p">(</span><span class="n">rng</span><span class="o">.</span><span class="n">standard_normal</span><span class="p">((</span><span class="n">n</span><span class="p">,</span> <span class="n">k</span><span class="p">)))</span>
@@ -3541,7 +3668,7 @@ need more resources than the selected one.</p>
 the joint search retains feasible contraction orders within the search budget.
 Larger networks use greedy contraction. Exhausting the budget raises
 <code>SearchBudgetExceeded</code>. If no generated plan can serve the selected reverse
-pass within limits, planning fails. Measured tuning (<code>tune=True</code>) is available
+pass within limits, planning fails. Measured tuning (<code>tune=stx.api.Tuning()</code>) is available
 only for the forward objective.</p>
 <p>Plans with the same effective slots can share a compiled program while
 retaining their own explanations. Saved plans use schema 3. Recreate older
@@ -3550,7 +3677,7 @@ plan files from the original queries. Saved operators still use schema 2.</p>
 <p>Use <code>stx.cost(queries).compute</code> for the shared factorization and all queries.
 The <code>total</code> property adds the checks. Both preserve symbolic sizes.
 The final line of a full explanation compares flops at the given sizes.
-If checks dominate, try <code>checks="fast"</code> to see what skipping residuals saves.</p>
+If checks dominate, try <code>verify_residuals=False</code> to see what skipping residuals saves.</p>
 <p><a href="../../reference/planning/"><code>plan.explain()</code></a> prints the rule tree, then each rule's
 statement and source, then the promises: those the plan verifies as a side effect of
 its own work, and those it relies on unverified. The cost table follows.
@@ -3592,7 +3719,7 @@ paths.</p>
 <a id="__codelineno-11-22" name="__codelineno-11-22" href="#__codelineno-11-22"></a>factor      | 463539 |         110311 |    23
 <a id="__codelineno-11-23" name="__codelineno-11-23" href="#__codelineno-11-23"></a>solve(K, y) |  51204 |          21506 |    23
 <a id="__codelineno-11-24" name="__codelineno-11-24" href="#__codelineno-11-24"></a>logdet(K)   |   1210 |            916 |    22
-<a id="__codelineno-11-25" name="__codelineno-11-25" href="#__codelineno-11-25"></a>checks      |  52167 |          21491 |    93
+<a id="__codelineno-11-25" name="__codelineno-11-25" href="#__codelineno-11-25"></a>checks      |  52965 |          22392 |    99
 </code></pre></div>
 <p>The final line, stored separately in <code>summary</code>, reports full checks and compares
 515953 compute flops with 52167 check flops.</p>
@@ -3600,7 +3727,7 @@ paths.</p>
 applies to. <code>[shared by ...]</code> marks a node that several queries use and that runs once.
 The Cholesky factorization reads the lower triangle. For a stored dense matrix,
 the plan also compares conjugate pairs across both triangles. The factor stage
-includes this quadratic work even with <code>checks="fast"</code>. The log determinant
+includes this quadratic work even with <code>verify_residuals=False</code>. The log determinant
 reuses the symmetry check and compares squared Cholesky pivots with the
 original diagonal in linear time.
 <code>brief=True</code> prints the tree alone. For a picture of the same plan, see
@@ -3693,7 +3820,7 @@ outputs: the two triangular solves of <code>inv(K) @ y</code> and the log-diagon
 positive-definiteness verified by the factorization and the residual of the solve.</p>
 <p><code>diagram.to_dot()</code> gives the Graphviz source, and <code>diagram.save("plan.svg")</code> writes a
 file in the format its suffix names. <code>Plan.diagram(derivative="reverse")</code> draws the
-reverse-mode program instead, and <code>checks="full"</code> expands every check into its own
+reverse-mode program instead, and <code>show_checks=True</code> expands every check into its own
 instruction. <a href="../../concepts/how-it-works/#4-program-assembly">How it works</a> shows the
 diagram of a larger plan.</p>
 <h2 id="the-program-as-text">The program as text<a class="headerlink" href="#the-program-as-text" title="Permanent link">&para;</a></h2>
@@ -3722,11 +3849,11 @@ guard the value.</p>
 <a id="__codelineno-14-17" name="__codelineno-14-17" href="#__codelineno-14-17"></a><span class="nb">print</span><span class="p">(</span><span class="n">gaussian_terms</span><span class="o">.</span><span class="n">program</span><span class="p">(</span><span class="n">K</span><span class="p">,</span> <span class="n">jnp</span><span class="o">.</span><span class="n">ones</span><span class="p">(</span><span class="mi">4</span><span class="p">)))</span>
 <a id="__codelineno-14-18" name="__codelineno-14-18" href="#__codelineno-14-18"></a>
 <a id="__codelineno-14-19" name="__codelineno-14-19" href="#__codelineno-14-19"></a><span class="n">plan</span> <span class="o">=</span> <span class="n">gaussian_terms</span><span class="o">.</span><span class="n">plan</span><span class="p">(</span><span class="n">K</span><span class="p">,</span> <span class="n">jnp</span><span class="o">.</span><span class="n">ones</span><span class="p">(</span><span class="mi">4</span><span class="p">))</span>
-<a id="__codelineno-14-20" name="__codelineno-14-20" href="#__codelineno-14-20"></a><span class="n">full</span> <span class="o">=</span> <span class="n">plan</span><span class="o">.</span><span class="n">program</span><span class="p">(</span><span class="n">checks</span><span class="o">=</span><span class="s2">"full"</span><span class="p">,</span> <span class="n">output_names</span><span class="o">=</span><span class="p">[</span><span class="s2">"x"</span><span class="p">,</span> <span class="s2">"logdet"</span><span class="p">])</span>
+<a id="__codelineno-14-20" name="__codelineno-14-20" href="#__codelineno-14-20"></a><span class="n">full</span> <span class="o">=</span> <span class="n">plan</span><span class="o">.</span><span class="n">program</span><span class="p">(</span><span class="n">show_checks</span><span class="o">=</span><span class="kc">True</span><span class="p">,</span> <span class="n">output_names</span><span class="o">=</span><span class="p">[</span><span class="s2">"x"</span><span class="p">,</span> <span class="s2">"logdet"</span><span class="p">])</span>
 <a id="__codelineno-14-21" name="__codelineno-14-21" href="#__codelineno-14-21"></a><span class="nb">print</span><span class="p">(</span><span class="nb">len</span><span class="p">(</span><span class="n">full</span><span class="o">.</span><span class="n">source</span><span class="o">.</span><span class="n">splitlines</span><span class="p">()),</span> <span class="s2">"lines"</span><span class="p">)</span>
 <a id="__codelineno-14-22" name="__codelineno-14-22" href="#__codelineno-14-22"></a><span class="nb">print</span><span class="p">(</span><span class="n">full</span><span class="o">.</span><span class="n">source</span><span class="o">.</span><span class="n">splitlines</span><span class="p">()[</span><span class="o">-</span><span class="mi">2</span><span class="p">]</span><span class="o">.</span><span class="n">strip</span><span class="p">())</span>
 </code></pre></div>
-<div class="language-text highlight"><pre><span></span><code><a id="__codelineno-15-1" name="__codelineno-15-1" href="#__codelineno-15-1"></a>// checks omitted: use checks="full"
+<div class="language-text highlight"><pre><span></span><code><a id="__codelineno-15-1" name="__codelineno-15-1" href="#__codelineno-15-1"></a>// checks omitted: use show_checks=True
 <a id="__codelineno-15-2" name="__codelineno-15-2" href="#__codelineno-15-2"></a>program(K: f64[n, n], y: f64[n]) {  # n=4
 <a id="__codelineno-15-3" name="__codelineno-15-3" href="#__codelineno-15-3"></a>  %0 = cholesky(K)  ! positive_definite, finite, hermitian  # 1/3·n³
 <a id="__codelineno-15-4" name="__codelineno-15-4" href="#__codelineno-15-4"></a>  %1 = solve_triangular(%0, y, lower=True, orientation='plain', unit=False)  ! unresolved  # n²
@@ -3739,12 +3866,12 @@ guard the value.</p>
 <a id="__codelineno-15-11" name="__codelineno-15-11" href="#__codelineno-15-11"></a>  %8 = mul(%4, %7)  ! positive_definite, finite, hermitian, unresolved  # 1
 <a id="__codelineno-15-12" name="__codelineno-15-12" href="#__codelineno-15-12"></a>  return (%3, %8)
 <a id="__codelineno-15-13" name="__codelineno-15-13" href="#__codelineno-15-13"></a>}
-<a id="__codelineno-15-14" name="__codelineno-15-14" href="#__codelineno-15-14"></a>191 lines
-<a id="__codelineno-15-15" name="__codelineno-15-15" href="#__codelineno-15-15"></a>return (x=output(%182, status=%180, backward_error=%162, residual_norm=%163, rhs_norm=%164), logdet=output(%192, status=%190))
+<a id="__codelineno-15-14" name="__codelineno-15-14" href="#__codelineno-15-14"></a>201 lines
+<a id="__codelineno-15-15" name="__codelineno-15-15" href="#__codelineno-15-15"></a>return (x=output(%192, status=%190, backward_error=%172, residual_norm=%173, rhs_norm=%174), logdet=output(%202, status=%200))
 </code></pre></div>
-<p>With the default <code>checks="summary"</code> the check instructions are left out, and the first
-line says so. <code>checks="full"</code> includes every check, diagnostic and status; the full
-program of this plan has 191 lines and returns each output with its status, and the
+<p>With the default <code>show_checks=False</code> the check instructions are left out, and the first
+line says so. <code>show_checks=True</code> includes every check, diagnostic and status; the full
+program of this plan has 201 lines and returns each output with its status, and the
 solve with its backward error and the norms it is computed from. The options are those
 of <code>diagram</code> without <code>format</code>: <code>derivative="reverse"</code> or <code>"forward"</code> shows a derivative
 program, and <code>input_names</code> and <code>output_names</code> label the inputs and outputs.</p>
@@ -3779,13 +3906,13 @@ same table in numbers.</p>
 <a id="__codelineno-17-2" name="__codelineno-17-2" href="#__codelineno-17-2"></a>factor      |           1/3 m^3 + 13 m^2 + n log₂(n) + 2 m + 4 n + 264 |        11 m^2 + 3 m + 4 n + 273 |    39
 <a id="__codelineno-17-3" name="__codelineno-17-3" href="#__codelineno-17-3"></a>solve(K, y) | 2 m n log₂(n) + 2 m^2 n + 2 m n + 3 m^2 + 12 m + 5 n + 7 | 6 m n + 2 m^2 + 13 m + 4 n + 13 |    35
 <a id="__codelineno-17-4" name="__codelineno-17-4" href="#__codelineno-17-4"></a>logdet(K)   |                                          12 m + 6 n + 32 |                  9 m + 3 n + 45 |    50
-<a id="__codelineno-17-5" name="__codelineno-17-5" href="#__codelineno-17-5"></a>checks      |                      2 m n log₂(n) + m^2 n + 20 m n + 43 |                     16 m n + 57 |    66
+<a id="__codelineno-17-5" name="__codelineno-17-5" href="#__codelineno-17-5"></a>checks      |                      2 m n log₂(n) + m^2 n + 29 m n + 41 |                     25 m n + 59 |    73
 <a id="__codelineno-17-6" name="__codelineno-17-6" href="#__codelineno-17-6"></a>m = 40, n = 64
 <a id="__codelineno-17-7" name="__codelineno-17-7" href="#__codelineno-17-7"></a>stage       |  flops | stored entries | depth
 <a id="__codelineno-17-8" name="__codelineno-17-8" href="#__codelineno-17-8"></a>factor      |  43117 |          18249 |    39
 <a id="__codelineno-17-9" name="__codelineno-17-9" href="#__codelineno-17-9"></a>solve(K, y) | 246247 |          19349 |    35
 <a id="__codelineno-17-10" name="__codelineno-17-10" href="#__codelineno-17-10"></a>logdet(K)   |    896 |            597 |    50
-<a id="__codelineno-17-11" name="__codelineno-17-11" href="#__codelineno-17-11"></a>checks      | 184363 |          41017 |    66
+<a id="__codelineno-17-11" name="__codelineno-17-11" href="#__codelineno-17-11"></a>checks      | 207401 |          64059 |    73
 </code></pre></div>
 <p>The formula is <span class="arithmatex">\(O(m^3 + m^2 n + m n \log n)\)</span>: a Cholesky factorization of <span class="arithmatex">\(A\)</span>, an FFT
 of <span class="arithmatex">\(C\)</span>, and their application along each axis of <span class="arithmatex">\(y\)</span>. The dense equivalent would
@@ -3843,8 +3970,8 @@ admit the plan.</p>
 </code></pre></div>
 <div class="language-text highlight"><pre><span></span><code><a id="__codelineno-19-1" name="__codelineno-19-1" href="#__codelineno-19-1"></a>cannot answer  solve(K, y), logdet(K)
 <a id="__codelineno-19-2" name="__codelineno-19-2" href="#__codelineno-19-2"></a>  at       K
-<a id="__codelineno-19-3" name="__codelineno-19-3" href="#__codelineno-19-3"></a>  missing  the plan needs 1/3·n³ + 23·n² + 47·n + 87 = 568,120 flops (n = 100); Limits.max_flops is 100,000
-<a id="__codelineno-19-4" name="__codelineno-19-4" href="#__codelineno-19-4"></a>  options  limits=stx.Limits(max_flops=568121)
+<a id="__codelineno-19-3" name="__codelineno-19-3" href="#__codelineno-19-3"></a>  missing  the plan needs 1/3·n³ + 23·n² + 55·n + 85 = 568,918 flops (n = 100); Limits.max_flops is 100,000
+<a id="__codelineno-19-4" name="__codelineno-19-4" href="#__codelineno-19-4"></a>  options  limits=stx.Limits(max_flops=568919)
 </code></pre></div>
 <details class="note">
 <summary>Advanced limits</summary>
@@ -3901,7 +4028,7 @@ The default library now includes it.</p>
 <a id="__codelineno-20-4" name="__codelineno-20-4" href="#__codelineno-20-4"></a>
 <a id="__codelineno-20-5" name="__codelineno-20-5" href="#__codelineno-20-5"></a><span class="n">A</span> <span class="o">=</span> <span class="n">np</span><span class="o">.</span><span class="n">array</span><span class="p">([[</span><span class="mf">2.0</span><span class="p">,</span> <span class="mf">0.25</span><span class="p">],</span> <span class="p">[</span><span class="mf">0.25</span><span class="p">,</span> <span class="mf">3.0</span><span class="p">]],</span> <span class="n">dtype</span><span class="o">=</span><span class="n">np</span><span class="o">.</span><span class="n">float32</span><span class="p">)</span>
 <a id="__codelineno-20-6" name="__codelineno-20-6" href="#__codelineno-20-6"></a><span class="n">b</span> <span class="o">=</span> <span class="n">np</span><span class="o">.</span><span class="n">ones</span><span class="p">(</span><span class="mi">2</span><span class="p">,</span> <span class="n">dtype</span><span class="o">=</span><span class="n">np</span><span class="o">.</span><span class="n">float32</span><span class="p">)</span>
-<a id="__codelineno-20-7" name="__codelineno-20-7" href="#__codelineno-20-7"></a><span class="n">method</span> <span class="o">=</span> <span class="n">stx</span><span class="o">.</span><span class="n">IterativeRefinement</span><span class="p">(</span><span class="n">factor_dtype</span><span class="o">=</span><span class="s2">"float32"</span><span class="p">,</span> <span class="n">residual_dtype</span><span class="o">=</span><span class="s2">"float64"</span><span class="p">)</span>
+<a id="__codelineno-20-7" name="__codelineno-20-7" href="#__codelineno-20-7"></a><span class="n">method</span> <span class="o">=</span> <span class="n">stx</span><span class="o">.</span><span class="n">methods</span><span class="o">.</span><span class="n">IterativeRefinement</span><span class="p">(</span><span class="n">factor_dtype</span><span class="o">=</span><span class="s2">"float32"</span><span class="p">,</span> <span class="n">residual_dtype</span><span class="o">=</span><span class="s2">"float64"</span><span class="p">)</span>
 <a id="__codelineno-20-8" name="__codelineno-20-8" href="#__codelineno-20-8"></a><span class="n">query</span> <span class="o">=</span> <span class="n">stx</span><span class="o">.</span><span class="n">solve</span><span class="p">(</span><span class="n">stx</span><span class="o">.</span><span class="n">dense</span><span class="p">(</span><span class="n">A</span><span class="p">,</span> <span class="n">stx</span><span class="o">.</span><span class="n">positive_definite</span><span class="p">),</span> <span class="n">b</span><span class="p">,</span> <span class="n">method</span><span class="o">=</span><span class="n">method</span><span class="p">)</span>
 <a id="__codelineno-20-9" name="__codelineno-20-9" href="#__codelineno-20-9"></a><span class="k">with</span> <span class="n">stx</span><span class="o">.</span><span class="n">use_backend</span><span class="p">(</span><span class="s2">"numpy"</span><span class="p">):</span>
 <a id="__codelineno-20-10" name="__codelineno-20-10" href="#__codelineno-20-10"></a>    <span class="n">plan</span> <span class="o">=</span> <span class="n">stx</span><span class="o">.</span><span class="n">plan</span><span class="p">(</span><span class="n">query</span><span class="p">)</span>
@@ -3924,7 +4051,7 @@ A low-precision factor alone gives no bound on the final answer. Inspect
 reported stage and raise the budget or narrow the set of candidate methods.
 A larger search budget leaves formation limits and solver iteration limits intact.</p>
 <h3 id="automatic-preconditioning">Automatic preconditioning<a class="headerlink" href="#automatic-preconditioning" title="Permanent link">&para;</a></h3>
-<p><code>stx.CG()</code> defaults to <code>preconditioner="auto"</code>. The planner considers candidates
+<p><code>stx.methods.CG()</code> defaults to <code>preconditioner="auto"</code>. The planner considers candidates
 whose setup and application fit the structure, promises and limits. Jacobi
 uses a structured diagonal query, which can be cheap for <code>diag + low_rank</code>,
 a stored <span class="arithmatex">\(J^\mathsf{T}J+\lambda I\)</span>, banded matrices and block diagonals.
@@ -3936,7 +4063,7 @@ For each feasible inverse, the planner prices preparation once and variable
 work per iteration with the selected cost model. All candidates use the same
 iteration budget. A cheaper step can still take more iterations to converge.
 Inspect <code>plan.explain()</code> to see which candidate was selected.
-<code>stx.CG(preconditioner=None)</code> disables automatic preconditioning.</p>
+<code>stx.methods.CG(preconditioner=None)</code> disables automatic preconditioning.</p>
 <p>For a timing comparison, hold the operator, tolerance, precision, initial
 guess and preconditioner fixed. Report the iteration count, independent residual
 checks and preconditioner setup cost. Compare automatic preconditioning separately.
@@ -4008,7 +4135,7 @@ and without <code>--verify</code>. For float32 set <code>--dtype float32 --rtol 
 <h2 id="finding-and-reusing-repeated-work">Finding and reusing repeated work<a class="headerlink" href="#finding-and-reusing-repeated-work" title="Permanent link">&para;</a></h2>
 <p>A plan shares work only among the queries passed to one <code>stx.compute</code>. Later queries
 on the same values factor again unless the factorization is kept.
-<code>with stx.record_plans() as recording:</code> records every plan that runs inside the
+<code>with stx.api.record_plans() as recording:</code> records every plan that runs inside the
 block. <code>recording.duplicate_factorizations</code> lists the factorizations of the same
 arrays that ran more than once, each with a remedy, and <code>print(recording)</code> lists
 every call with its location, its cost and the promises it relied on.
@@ -4027,14 +4154,14 @@ an operator that holds the factors.</p>
 <a id="__codelineno-22-11" name="__codelineno-22-11" href="#__codelineno-22-11"></a><span class="n">K</span> <span class="o">=</span> <span class="n">stx</span><span class="o">.</span><span class="n">dense</span><span class="p">(</span><span class="n">G</span> <span class="o">@</span> <span class="n">G</span><span class="o">.</span><span class="n">T</span> <span class="o">+</span> <span class="n">n</span> <span class="o">*</span> <span class="n">np</span><span class="o">.</span><span class="n">eye</span><span class="p">(</span><span class="n">n</span><span class="p">),</span> <span class="n">stx</span><span class="o">.</span><span class="n">positive_definite</span><span class="p">)</span>
 <a id="__codelineno-22-12" name="__codelineno-22-12" href="#__codelineno-22-12"></a><span class="n">y1</span><span class="p">,</span> <span class="n">y2</span> <span class="o">=</span> <span class="n">jnp</span><span class="o">.</span><span class="n">asarray</span><span class="p">(</span><span class="n">rng</span><span class="o">.</span><span class="n">standard_normal</span><span class="p">((</span><span class="mi">2</span><span class="p">,</span> <span class="n">n</span><span class="p">)))</span>
 <a id="__codelineno-22-13" name="__codelineno-22-13" href="#__codelineno-22-13"></a>
-<a id="__codelineno-22-14" name="__codelineno-22-14" href="#__codelineno-22-14"></a><span class="k">with</span> <span class="n">stx</span><span class="o">.</span><span class="n">record_plans</span><span class="p">()</span> <span class="k">as</span> <span class="n">recording</span><span class="p">:</span>
+<a id="__codelineno-22-14" name="__codelineno-22-14" href="#__codelineno-22-14"></a><span class="k">with</span> <span class="n">stx</span><span class="o">.</span><span class="n">api</span><span class="o">.</span><span class="n">record_plans</span><span class="p">()</span> <span class="k">as</span> <span class="n">recording</span><span class="p">:</span>
 <a id="__codelineno-22-15" name="__codelineno-22-15" href="#__codelineno-22-15"></a>    <span class="n">stx</span><span class="o">.</span><span class="n">compute</span><span class="p">(</span><span class="n">stx</span><span class="o">.</span><span class="n">inv</span><span class="p">(</span><span class="n">K</span><span class="p">)</span> <span class="o">@</span> <span class="n">y1</span><span class="p">)</span>
 <a id="__codelineno-22-16" name="__codelineno-22-16" href="#__codelineno-22-16"></a>    <span class="n">stx</span><span class="o">.</span><span class="n">compute</span><span class="p">(</span><span class="n">stx</span><span class="o">.</span><span class="n">inv</span><span class="p">(</span><span class="n">K</span><span class="p">)</span> <span class="o">@</span> <span class="n">y2</span><span class="p">)</span>
 <a id="__codelineno-22-17" name="__codelineno-22-17" href="#__codelineno-22-17"></a><span class="k">for</span> <span class="n">repeat</span> <span class="ow">in</span> <span class="n">recording</span><span class="o">.</span><span class="n">duplicate_factorizations</span><span class="p">:</span>
 <a id="__codelineno-22-18" name="__codelineno-22-18" href="#__codelineno-22-18"></a>    <span class="nb">print</span><span class="p">(</span><span class="n">repeat</span><span class="o">.</span><span class="n">remedy</span><span class="p">)</span>
 <a id="__codelineno-22-19" name="__codelineno-22-19" href="#__codelineno-22-19"></a>
 <a id="__codelineno-22-20" name="__codelineno-22-20" href="#__codelineno-22-20"></a><span class="n">F</span> <span class="o">=</span> <span class="n">stx</span><span class="o">.</span><span class="n">factor</span><span class="p">(</span><span class="n">K</span><span class="p">,</span> <span class="n">for_queries</span><span class="o">=</span><span class="p">(</span><span class="n">stx</span><span class="o">.</span><span class="n">solve</span><span class="p">,</span> <span class="n">stx</span><span class="o">.</span><span class="n">logdet</span><span class="p">))</span>
-<a id="__codelineno-22-21" name="__codelineno-22-21" href="#__codelineno-22-21"></a><span class="k">with</span> <span class="n">stx</span><span class="o">.</span><span class="n">record_plans</span><span class="p">()</span> <span class="k">as</span> <span class="n">recording</span><span class="p">:</span>
+<a id="__codelineno-22-21" name="__codelineno-22-21" href="#__codelineno-22-21"></a><span class="k">with</span> <span class="n">stx</span><span class="o">.</span><span class="n">api</span><span class="o">.</span><span class="n">record_plans</span><span class="p">()</span> <span class="k">as</span> <span class="n">recording</span><span class="p">:</span>
 <a id="__codelineno-22-22" name="__codelineno-22-22" href="#__codelineno-22-22"></a>    <span class="n">x1</span> <span class="o">=</span> <span class="n">stx</span><span class="o">.</span><span class="n">compute</span><span class="p">(</span><span class="n">stx</span><span class="o">.</span><span class="n">inv</span><span class="p">(</span><span class="n">F</span><span class="p">)</span> <span class="o">@</span> <span class="n">y1</span><span class="p">)</span>
 <a id="__codelineno-22-23" name="__codelineno-22-23" href="#__codelineno-22-23"></a>    <span class="n">x2</span><span class="p">,</span> <span class="n">logdet</span> <span class="o">=</span> <span class="n">stx</span><span class="o">.</span><span class="n">compute</span><span class="p">((</span><span class="n">stx</span><span class="o">.</span><span class="n">inv</span><span class="p">(</span><span class="n">F</span><span class="p">)</span> <span class="o">@</span> <span class="n">y2</span><span class="p">,</span> <span class="n">stx</span><span class="o">.</span><span class="n">logdet</span><span class="p">(</span><span class="n">F</span><span class="p">)))</span>
 <a id="__codelineno-22-24" name="__codelineno-22-24" href="#__codelineno-22-24"></a><span class="nb">print</span><span class="p">(</span><span class="nb">len</span><span class="p">(</span><span class="n">recording</span><span class="o">.</span><span class="n">duplicate_factorizations</span><span class="p">))</span>
@@ -4047,7 +4174,7 @@ identity around the kept factor, and solves on <code>F</code> still measure thei
 against <code>K</code> as written.</p>
 <h2 id="choosing-a-cg-budget-from-spectral-bounds">Choosing a CG budget from spectral bounds<a class="headerlink" href="#choosing-a-cg-budget-from-spectral-bounds" title="Permanent link">&para;</a></h2>
 <p>If every eigenvalue of a positive definite operator lies in a known interval, CG has an
-a priori bound on its relative residual. <code>stx.CG.from_spectrum</code> turns that bound into a
+a priori bound on its relative residual. <code>stx.methods.CG.from_spectrum</code> turns that bound into a
 maximum iteration count. The bound holds in exact arithmetic; the run still checks
 convergence on the operator as written.</p>
 <div class="language-python highlight"><pre><span></span><code><a id="__codelineno-24-1" name="__codelineno-24-1" href="#__codelineno-24-1"></a><span class="kn">import</span><span class="w"> </span><span class="nn">jax</span>
@@ -4058,10 +4185,10 @@ convergence on the operator as written.</p>
 <a id="__codelineno-24-6" name="__codelineno-24-6" href="#__codelineno-24-6"></a><span class="n">d</span> <span class="o">=</span> <span class="n">jnp</span><span class="o">.</span><span class="n">linspace</span><span class="p">(</span><span class="mf">2.0</span><span class="p">,</span> <span class="mf">3.0</span><span class="p">,</span> <span class="mi">64</span><span class="p">)</span>
 <a id="__codelineno-24-7" name="__codelineno-24-7" href="#__codelineno-24-7"></a><span class="n">K</span> <span class="o">=</span> <span class="n">stx</span><span class="o">.</span><span class="n">diag</span><span class="p">(</span><span class="n">d</span><span class="p">,</span> <span class="n">stx</span><span class="o">.</span><span class="n">positive_definite</span><span class="p">)</span>
 <a id="__codelineno-24-8" name="__codelineno-24-8" href="#__codelineno-24-8"></a><span class="n">b</span> <span class="o">=</span> <span class="n">jnp</span><span class="o">.</span><span class="n">ones_like</span><span class="p">(</span><span class="n">d</span><span class="p">)</span>
-<a id="__codelineno-24-9" name="__codelineno-24-9" href="#__codelineno-24-9"></a><span class="n">cg</span> <span class="o">=</span> <span class="n">stx</span><span class="o">.</span><span class="n">CG</span><span class="o">.</span><span class="n">from_spectrum</span><span class="p">(</span><span class="n">K</span><span class="p">,</span> <span class="p">(</span><span class="mf">2.0</span><span class="p">,</span> <span class="mf">3.0</span><span class="p">),</span> <span class="n">rtol</span><span class="o">=</span><span class="mf">1e-5</span><span class="p">)</span>
+<a id="__codelineno-24-9" name="__codelineno-24-9" href="#__codelineno-24-9"></a><span class="n">cg</span> <span class="o">=</span> <span class="n">stx</span><span class="o">.</span><span class="n">methods</span><span class="o">.</span><span class="n">CG</span><span class="o">.</span><span class="n">from_spectrum</span><span class="p">(</span><span class="n">K</span><span class="p">,</span> <span class="p">(</span><span class="mf">2.0</span><span class="p">,</span> <span class="mf">3.0</span><span class="p">),</span> <span class="n">rtol</span><span class="o">=</span><span class="mf">1e-5</span><span class="p">)</span>
 <a id="__codelineno-24-10" name="__codelineno-24-10" href="#__codelineno-24-10"></a><span class="n">queries</span> <span class="o">=</span> <span class="p">(</span>
 <a id="__codelineno-24-11" name="__codelineno-24-11" href="#__codelineno-24-11"></a>    <span class="n">stx</span><span class="o">.</span><span class="n">solve</span><span class="p">(</span><span class="n">K</span><span class="p">,</span> <span class="n">b</span><span class="p">,</span> <span class="n">method</span><span class="o">=</span><span class="n">cg</span><span class="p">),</span>
-<a id="__codelineno-24-12" name="__codelineno-24-12" href="#__codelineno-24-12"></a>    <span class="n">stx</span><span class="o">.</span><span class="n">logdet</span><span class="p">(</span><span class="n">K</span><span class="p">,</span> <span class="n">method</span><span class="o">=</span><span class="n">stx</span><span class="o">.</span><span class="n">SLQ</span><span class="p">(</span><span class="n">num_probes</span><span class="o">=</span><span class="mi">8</span><span class="p">,</span> <span class="n">num_steps</span><span class="o">=</span><span class="mi">12</span><span class="p">),</span> <span class="n">key</span><span class="o">=</span><span class="n">jax</span><span class="o">.</span><span class="n">random</span><span class="o">.</span><span class="n">key</span><span class="p">(</span><span class="mi">0</span><span class="p">)),</span>
+<a id="__codelineno-24-12" name="__codelineno-24-12" href="#__codelineno-24-12"></a>    <span class="n">stx</span><span class="o">.</span><span class="n">logdet</span><span class="p">(</span><span class="n">K</span><span class="p">,</span> <span class="n">method</span><span class="o">=</span><span class="n">stx</span><span class="o">.</span><span class="n">methods</span><span class="o">.</span><span class="n">SLQ</span><span class="p">(</span><span class="n">num_probes</span><span class="o">=</span><span class="mi">8</span><span class="p">,</span> <span class="n">num_steps</span><span class="o">=</span><span class="mi">12</span><span class="p">),</span> <span class="n">key</span><span class="o">=</span><span class="n">jax</span><span class="o">.</span><span class="n">random</span><span class="o">.</span><span class="n">key</span><span class="p">(</span><span class="mi">0</span><span class="p">)),</span>
 <a id="__codelineno-24-13" name="__codelineno-24-13" href="#__codelineno-24-13"></a><span class="p">)</span>
 <a id="__codelineno-24-14" name="__codelineno-24-14" href="#__codelineno-24-14"></a><span class="n">solution</span><span class="p">,</span> <span class="n">logdet</span> <span class="o">=</span> <span class="n">stx</span><span class="o">.</span><span class="n">results</span><span class="p">(</span><span class="n">queries</span><span class="p">,</span> <span class="n">limits</span><span class="o">=</span><span class="n">stx</span><span class="o">.</span><span class="n">Limits</span><span class="p">(</span><span class="n">max_dense_entries</span><span class="o">=</span><span class="mi">0</span><span class="p">))</span>
 <a id="__codelineno-24-15" name="__codelineno-24-15" href="#__codelineno-24-15"></a><span class="n">residual</span> <span class="o">=</span> <span class="n">jnp</span><span class="o">.</span><span class="n">linalg</span><span class="o">.</span><span class="n">norm</span><span class="p">(</span><span class="n">b</span> <span class="o">-</span> <span class="n">d</span> <span class="o">*</span> <span class="n">solution</span><span class="o">.</span><span class="n">value</span><span class="p">)</span> <span class="o">/</span> <span class="n">jnp</span><span class="o">.</span><span class="n">linalg</span><span class="o">.</span><span class="n">norm</span><span class="p">(</span><span class="n">b</span><span class="p">)</span>
@@ -4093,7 +4220,7 @@ fewest instructions. Work shared between queries is counted once.</p>
 <p>A <code>stx.api.HardwareProfile</code> passed as <code>Limits(cost_model=...)</code> replaces that order with
 one objective: estimated seconds on a device. The estimate adds arithmetic time, the
 time to read and write each operand, and an optional latency per instruction and
-sequential step. <code>stx.calibrate_hardware()</code> measures GEMM, GEMV, FFT, triangular
+sequential step. <code>stx.api.calibrate_hardware()</code> measures GEMM, GEMV, FFT, triangular
 solve, memory-copy and dispatch rates on the active device and returns a profile.
 Calibration is explicit and does not change a global setting.</p>
 <div class="language-python highlight"><pre><span></span><code><a id="__codelineno-26-1" name="__codelineno-26-1" href="#__codelineno-26-1"></a><span class="kn">import</span><span class="w"> </span><span class="nn">jax.numpy</span><span class="w"> </span><span class="k">as</span><span class="w"> </span><span class="nn">jnp</span>
@@ -4111,9 +4238,9 @@ Calibration is explicit and does not change a global setting.</p>
 <p>The estimate counts logical reads and writes, so backend fusion and cache hits can make
 the real time lower. To rank with a cost model of your own, see
 <a href="../extending/#a-custom-cost-model">a custom cost model</a>.</p>
-<p><code>stx.plan(query, tune=True)</code> measures the top feasible candidate policies on the input
+<p><code>stx.plan(query, tune=stx.api.Tuning())</code> measures the top feasible candidate policies on the input
 arrays' backend and device, then selects the smallest synchronized median.
-<code>tune_candidates</code> bounds the number of policies tried (default 5), and <code>tune_repeats</code>
+<code>Tuning.candidates</code> bounds the number of policies tried (default 5), and <code>Tuning.repeats</code>
 the repetitions after warmup (default 5). Every candidate must satisfy the limits
 before it executes, and candidates returning a failure status are excluded. Tuning
 reads values and clocks, so use it outside <code>jax.jit</code> and differentiation; the returned
@@ -4121,7 +4248,7 @@ plan can then be closed over by compiled functions. <code>plan.tuning</code> rec
 candidate times, and <code>plan.telemetry</code> the work of each stage.</p>
 <h2 id="starting-from-an-array">Starting from an array<a class="headerlink" href="#starting-from-an-array" title="Permanent link">&para;</a></h2>
 <p>The planner does not read entries, so it cannot discover structure in an existing
-matrix. <a href="../../reference/planning/"><code>stx.suggest_structure(array)</code></a> inspects a concrete
+matrix. <a href="../../reference/planning/"><code>stx.api.suggest_structure(array)</code></a> inspects a concrete
 2D array once, reports the properties it observes and suggests builders and promises.
 Its output is a suggestion for the user to check; the planner does not use it.</p>
 <div class="language-python highlight"><pre><span></span><code><a id="__codelineno-28-1" name="__codelineno-28-1" href="#__codelineno-28-1"></a><span class="kn">import</span><span class="w"> </span><span class="nn">numpy</span><span class="w"> </span><span class="k">as</span><span class="w"> </span><span class="nn">np</span>
@@ -4130,7 +4257,7 @@ Its output is a suggestion for the user to check; the planner does not use it.</
 <a id="__codelineno-28-4" name="__codelineno-28-4" href="#__codelineno-28-4"></a>
 <a id="__codelineno-28-5" name="__codelineno-28-5" href="#__codelineno-28-5"></a><span class="n">n</span> <span class="o">=</span> <span class="mi">6</span>
 <a id="__codelineno-28-6" name="__codelineno-28-6" href="#__codelineno-28-6"></a><span class="n">a</span> <span class="o">=</span> <span class="mi">4</span> <span class="o">*</span> <span class="n">np</span><span class="o">.</span><span class="n">eye</span><span class="p">(</span><span class="n">n</span><span class="p">)</span> <span class="o">-</span> <span class="n">np</span><span class="o">.</span><span class="n">eye</span><span class="p">(</span><span class="n">n</span><span class="p">,</span> <span class="n">k</span><span class="o">=</span><span class="mi">1</span><span class="p">)</span> <span class="o">-</span> <span class="n">np</span><span class="o">.</span><span class="n">eye</span><span class="p">(</span><span class="n">n</span><span class="p">,</span> <span class="n">k</span><span class="o">=-</span><span class="mi">1</span><span class="p">)</span>
-<a id="__codelineno-28-7" name="__codelineno-28-7" href="#__codelineno-28-7"></a><span class="nb">print</span><span class="p">(</span><span class="n">stx</span><span class="o">.</span><span class="n">suggest_structure</span><span class="p">(</span><span class="n">a</span><span class="p">))</span>
+<a id="__codelineno-28-7" name="__codelineno-28-7" href="#__codelineno-28-7"></a><span class="nb">print</span><span class="p">(</span><span class="n">stx</span><span class="o">.</span><span class="n">api</span><span class="o">.</span><span class="n">suggest_structure</span><span class="p">(</span><span class="n">a</span><span class="p">))</span>
 </code></pre></div>
 <div class="language-text highlight"><pre><span></span><code><a id="__codelineno-29-1" name="__codelineno-29-1" href="#__codelineno-29-1"></a>StructureSuggestion(shape=(6, 6), dtype=float64, density=44.4%, bandwidth=(1, 1))
 <a id="__codelineno-29-2" name="__codelineno-29-2" href="#__codelineno-29-2"></a>Observed: symmetric, hermitian, positive_definite
@@ -4142,7 +4269,7 @@ Its output is a suggestion for the user to check; the planner does not use it.</
 <p>Comparisons are relative to the largest entry (<code>rtol=1e-8</code> by default), and
 <code>positive_definite</code> is tested only for nonempty Hermitian inputs of order at most 512.</p>
 <p>Rule authors can declare their own shared computations and offer methods to
-<code>stx.Auto</code>; see <a href="../extending/">Extending Structax</a>.</p>
+<code>stx.methods.Auto</code>; see <a href="../extending/">Extending Structax</a>.</p>
 
 
 

@@ -12,7 +12,7 @@
       
       
       
-        <link rel="canonical" href="https://nkiyohara.github.io/structax/0.5/reference/">
+        <link rel="canonical" href="https://nkiyohara.github.io/structax/0.6/reference/">
       
       
       
@@ -291,6 +291,8 @@
   
     
       
+      
+        
       
         
       
@@ -1357,6 +1359,8 @@
       
         
       
+        
+      
     
     
     
@@ -1416,6 +1420,33 @@
     
   
   GP hyperparameters
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../examples/neural-network-recipes/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Neural network recipes
 
     
   </span>
@@ -1588,6 +1619,8 @@
   
     
     
+      
+        
       
         
       
@@ -1923,6 +1956,33 @@
 
                 
               
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../guide/migration/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Migrating to Structax v0.6.0
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
             </ul>
           </nav>
         
@@ -2206,6 +2266,10 @@
       
         
       
+        
+      
+        
+      
     
     
     
@@ -2295,6 +2359,60 @@
     
   
   Operators
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="./tensor_ops/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Tensor operations
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="./linalg/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Linear algebra
 
     
   </span>
@@ -2884,10 +3002,11 @@
 
 
 <h1 id="api-reference">API reference<a class="headerlink" href="#api-reference" title="Permanent link">&para;</a></h1>
-<p>The public names of Structax, grouped by function. Builders, queries, properties,
-methods and entry points are top-level names such as <code>stx.diag</code>, <code>stx.solve</code> and
-<code>stx.CG</code>; fifteen namespaces, such as <code>stx.structures</code> and <code>stx.distributions</code>, hold
-the rest.</p>
+<p>Structax exports 86 names at the root, including 19 lazy namespaces. Use
+<code>stx.diag</code> and <code>stx.solve</code> directly. Choose a solver with <code>stx.methods.CG()</code>
+or a matrix function with <code>stx.linalg.sqrtm</code>. See the
+<a href="../guide/migration/">v0.6 migration table and freeze boundary</a> for the
+complete list of moves.</p>
 <p>A typical program builds an operator that keeps its structure, states queries about
 it and answers them together with <code>stx.compute</code>. Queries answered together share the
 factorizations they have in common.</p>
@@ -2934,6 +3053,14 @@ entries, 80 GB in float64, and the plan does not form it.</p>
 <td><code>dense</code>, <code>diag</code>, <code>low_rank</code>, <code>kron</code>, <code>block</code>, <code>inv</code>, transforms, maps known by their action, and the tensor algebra of <code>einsum</code>.</td>
 </tr>
 <tr>
+<td><a href="tensor_ops/">Tensor operations</a></td>
+<td><code>stx.tensor_ops</code> provides tensor spaces, reshaping, reductions and unfoldings.</td>
+</tr>
+<tr>
+<td><a href="linalg/">Linear algebra</a></td>
+<td><code>stx.linalg</code> groups matrix functions, specialized solves and spectral queries.</td>
+</tr>
+<tr>
 <td><a href="structures/">Structured families</a></td>
 <td>Block-banded, multilevel Toeplitz, displacement, hierarchical, tiled kernels, tensor trains and static sparse patterns. Namespaces <code>stx.structures</code>, <code>stx.sparsity</code>.</td>
 </tr>
@@ -2970,7 +3097,7 @@ entries, 80 GB in float64, and the plan does not form it.</p>
 </tr>
 <tr>
 <td><a href="state_space/"><code>stx.state_space</code></a></td>
-<td>Linear-Gaussian state-space models, and the causal and semiseparable operators beneath them</td>
+<td>Linear-Gaussian state-space models, discretization and terminal states</td>
 </tr>
 <tr>
 <td><a href="curvature/"><code>stx.curvature</code></a></td>

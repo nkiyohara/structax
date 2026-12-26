@@ -12,7 +12,7 @@
       
       
       
-        <link rel="canonical" href="https://nkiyohara.github.io/structax/0.5/">
+        <link rel="canonical" href="https://nkiyohara.github.io/structax/0.6/">
       
       
       
@@ -291,6 +291,8 @@
   
     
       
+      
+        
       
         
       
@@ -1446,6 +1448,8 @@
       
         
       
+        
+      
     
     
     
@@ -1505,6 +1509,33 @@
     
   
   GP hyperparameters
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="./examples/neural-network-recipes/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Neural network recipes
 
     
   </span>
@@ -1677,6 +1708,8 @@
   
     
     
+      
+        
       
         
       
@@ -2012,6 +2045,33 @@
 
                 
               
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="./guide/migration/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Migrating to Structax v0.6.0
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
             </ul>
           </nav>
         
@@ -2290,6 +2350,10 @@
       
         
       
+        
+      
+        
+      
     
     
     
@@ -2376,6 +2440,60 @@
     
   
   Operators
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="./reference/tensor_ops/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Tensor operations
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="./reference/linalg/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Linear algebra
 
     
   </span>
@@ -2996,51 +3114,74 @@ a graph of kernels, and <code>plan.program()</code> prints it as experimental, d
 text, as described in
 <a href="guide/planning-and-limits/#the-program-as-text">planning and limits</a>.</p>
 <h2 id="performance">Performance<a class="headerlink" href="#performance" title="Permanent link">&para;</a></h2>
-<p>Measured with Structax 0.2.0 (commit <code>dacbd63</code>) on one NVIDIA RTX 6000 Ada (48 GB),
-JAX with CUDA, in float64. Each time is the median of 15 calls after compilation, with
-the residual checks of that version enabled. Version 0.4 adds work to the residual
-checks, and these times have not been remeasured.</p>
+<p>Each timing gives <strong>Structax default / Structax with residual verification off /
+hand-written baseline</strong> in milliseconds on an NVIDIA GeForce RTX 3090 (24 GB).
+We report the median of five fresh process medians, each from 15 synchronized
+warm calls in float64. LOC gives Structax / baseline. Both Kronecker cases
+solve and compute a log determinant without forming the full matrix.</p>
 <table>
 <thead>
 <tr>
 <th>Problem</th>
-<th>Size</th>
-<th>Structax</th>
-<th>Baseline</th>
+<th>Hand-written baseline</th>
+<th style="text-align: right;">JAX CUDA (JIT)</th>
+<th style="text-align: right;">PyTorch CUDA (eager)</th>
+<th style="text-align: right;">JAX LOC</th>
 </tr>
 </thead>
 <tbody>
 <tr>
-<td>Diagonal + rank-50 solve and log determinant</td>
-<td><span class="arithmatex">\(n = 10^6\)</span></td>
-<td>36 ms</td>
-<td>Dense JAX: out of memory, the matrix needs 8 TB</td>
+<td>Kronecker product + noise + rank 16, order 16,384</td>
+<td>Exact Woodbury</td>
+<td style="text-align: right;">15.193 / 13.927 / 13.161</td>
+<td style="text-align: right;">24.155 / 20.739 / 13.084</td>
+<td style="text-align: right;">3 / 12</td>
 </tr>
 <tr>
-<td>Sum of two Kronecker products, solve and log determinant</td>
-<td><span class="arithmatex">\(n = 16{,}384\)</span></td>
-<td>11 ms</td>
-<td>Dense JAX: 1,351 ms</td>
+<td>Kronecker sum, order 16,384</td>
+<td>Two eigendecompositions</td>
+<td style="text-align: right;">14.540 / 12.692 / 12.395</td>
+<td style="text-align: right;">20.222 / 16.591 / 12.091</td>
+<td style="text-align: right;">2 / 6</td>
 </tr>
 <tr>
-<td>2D five-point Laplacian solve, by sine transforms</td>
-<td><span class="arithmatex">\(n = 10^6\)</span></td>
-<td>3.5 ms</td>
-<td>Matrix-free CG: 141 ms</td>
+<td>Four-state Kalman filter, 16,384 steps</td>
+<td>Parallel scan</td>
+<td style="text-align: right;">20.227 / 21.892 / 9.734</td>
+<td style="text-align: right;">787.944 / 261.476 / 50.012</td>
+<td style="text-align: right;">2 / 32</td>
 </tr>
 <tr>
-<td>Kalman filter, 4 states, <code>parallel=True</code></td>
-<td><span class="arithmatex">\(T = 32{,}768\)</span></td>
-<td>9.0 ms</td>
-<td>Sequential scan: 3,891 ms</td>
+<td>Online Gaussian, 128 updates in 256 dimensions</td>
+<td>Potter root update</td>
+<td style="text-align: right;">15.449 / 15.530 / 4.974</td>
+<td style="text-align: right;">652.485 / 653.294 / 22.332</td>
+<td style="text-align: right;">6 / 11</td>
 </tr>
 </tbody>
 </table>
+<p><strong>All four hand-written baselines were faster on both backends with either
+verification setting.</strong> On JAX the Kronecker product and sum came within
+6% of the exact baselines with verification off, in 3 and 2 lines of code.
+Both product plans beat PCG plus stochastic log determinant estimation.
+Both Structax settings beat sequential scanning but lost to the hand-written
+parallel scan. The first default JAX filter call took 133.7 seconds (median).
+The default online update beat full rebuild on JAX (15.45 vs 60.37 ms)
+and lost on eager PyTorch (652.49 vs 49.76 ms).</p>
+<p><code>verify_residuals=True</code> checks direct solves by applying the original operator.
+Turning it off keeps factorization and convergence checks. The largest measured
+speedup was 3.01× for the PyTorch filter. See <a href="guide/frameworks-and-backends/#what-residual-verification-checks">checks and speedups</a>.</p>
+<p>Driver 535.183.01 reports CUDA 12.2, so we used PyTorch 2.14.1+cu126.
+Full-graph capture failed on all four calls here. On PyTorch 2.15 and 2.16
+CPU, both Kronecker cases compile in one graph. The filter and online calls
+<a href="https://github.com/nkiyohara/structax/issues/220">still fail</a>.
+See the <a href="guide/frameworks-and-backends/#rtx-3090-benchmarks">full tables</a>,
+<a href="guide/frameworks-and-backends/#reproduce-the-measurements">Inductor command</a>
+and <a href="https://github.com/nkiyohara/structax/blob/main/benchmarks/gpu_strong_baselines.py">benchmark code</a>.</p>
 <p>The figure below was generated for Structax 0.1.0 by
 <code>uv run python -m benchmarks.scaling</code>. It shows the solve and log determinant of a
 diagonal plus rank-50 matrix on one CPU core in float64, from <span class="arithmatex">\(n = 10^3\)</span> to <span class="arithmatex">\(10^6\)</span>, as
-the median of five calls after compilation (two for dense JAX).
-<a href="guide/frameworks-and-backends/">Frameworks and backends</a> lists more GPU measurements.</p>
+the median of five calls after compilation (two for dense JAX).</p>
 <p><img alt="Time per call against matrix size for Structax and dense JAX" src="figures/scaling-light.svg#only-light" />
 <img alt="Time per call against matrix size for Structax and dense JAX" src="figures/scaling-dark.svg#only-dark" /></p>
 <h2 id="scope">Scope<a class="headerlink" href="#scope" title="Permanent link">&para;</a></h2>
@@ -3049,7 +3190,7 @@ for computing several quantities of one matrix (solves, log determinants, varian
 draws), and for differentiating through them. For a small or unstructured dense matrix,
 or a single solve, <code>jnp.linalg</code> or <code>numpy.linalg</code> is usually sufficient.</p>
 <p>Structax does not detect structure in a dense array.
-<a href="getting-started/#starting-from-a-dense-array"><code>stx.suggest_structure</code></a> inspects an
+<a href="getting-started/#starting-from-a-dense-array"><code>stx.api.suggest_structure</code></a> inspects an
 existing array and suggests builders and promises to check.</p>
 <h2 id="documentation">Documentation<a class="headerlink" href="#documentation" title="Permanent link">&para;</a></h2>
 <ul>
@@ -3073,6 +3214,7 @@ existing array and suggests builders and promises to check.</p>
   <a href="concepts/lean-proofs/">Lean proofs</a>: the guarantees, the planner, and the
   experimental Lean 4 verification of supported programs.</li>
 <li><a href="reference/">API reference</a>: the public names, page by page.</li>
+<li><a href="llms.txt">llms.txt</a>: a plain-text summary of this version for coding agents.</li>
 </ul>
 
 

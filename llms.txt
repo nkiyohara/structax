@@ -4,7 +4,7 @@
 > structure and state the quantities you need. A planner picks one algorithm for all of
 > them and refuses the problem when none fits the memory limits.
 
-Version: dev (unreleased main branch)
+Version: 0.6
 
 This file is for coding agents and for people who work with them. Its links and names
 match the version above. Structax is in pre-1.0 development. APIs may change between
@@ -154,49 +154,49 @@ decorated function has the same `.plan(...)` method. Custom rules are passed wit
 
 ## Guides
 
-- [Get started](https://nkiyohara.github.io/structax/dev/getting-started/): one likelihood with three structures
-- [Operators and queries](https://nkiyohara.github.io/structax/dev/guide/operators-and-queries/): builders and queries
-- [Planning and limits](https://nkiyohara.github.io/structax/dev/guide/planning-and-limits/): plans, costs and memory
-- [Results and failures](https://nkiyohara.github.io/structax/dev/guide/results-and-failures/): statuses and residual checks
-- [Derivatives](https://nkiyohara.github.io/structax/dev/guide/derivatives/): forward and reverse mode, freezing
-- [Distributions](https://nkiyohara.github.io/structax/dev/guide/distributions/): Gaussian and Student-t laws
-- [State space and control](https://nkiyohara.github.io/structax/dev/guide/state-space-and-control/): filtering, smoothing, Riccati equations
-- [Curvature](https://nkiyohara.github.io/structax/dev/guide/curvature/): K-FAC, Gauss-Newton and Fisher operators
-- [Frameworks and backends](https://nkiyohara.github.io/structax/dev/guide/frameworks-and-backends/): PyTorch, Flax, Equinox, SciPy, Lineax
-- [Migrating to v0.6.0](https://nkiyohara.github.io/structax/dev/guide/migration/): old and new spellings
-- [Contracts](https://nkiyohara.github.io/structax/dev/concepts/contracts/): what a plan and a status guarantee
+- [Get started](https://nkiyohara.github.io/structax/0.6/getting-started/): one likelihood with three structures
+- [Operators and queries](https://nkiyohara.github.io/structax/0.6/guide/operators-and-queries/): builders and queries
+- [Planning and limits](https://nkiyohara.github.io/structax/0.6/guide/planning-and-limits/): plans, costs and memory
+- [Results and failures](https://nkiyohara.github.io/structax/0.6/guide/results-and-failures/): statuses and residual checks
+- [Derivatives](https://nkiyohara.github.io/structax/0.6/guide/derivatives/): forward and reverse mode, freezing
+- [Distributions](https://nkiyohara.github.io/structax/0.6/guide/distributions/): Gaussian and Student-t laws
+- [State space and control](https://nkiyohara.github.io/structax/0.6/guide/state-space-and-control/): filtering, smoothing, Riccati equations
+- [Curvature](https://nkiyohara.github.io/structax/0.6/guide/curvature/): K-FAC, Gauss-Newton and Fisher operators
+- [Frameworks and backends](https://nkiyohara.github.io/structax/0.6/guide/frameworks-and-backends/): PyTorch, Flax, Equinox, SciPy, Lineax
+- [Migrating to v0.6.0](https://nkiyohara.github.io/structax/0.6/guide/migration/): old and new spellings
+- [Contracts](https://nkiyohara.github.io/structax/0.6/concepts/contracts/): what a plan and a status guarantee
 
 ## Examples
 
-- [All examples](https://nkiyohara.github.io/structax/dev/examples/)
-- [Gaussian processes](https://nkiyohara.github.io/structax/dev/examples/gaussian-processes/)
-- [Kalman smoothing](https://nkiyohara.github.io/structax/dev/examples/kalman-smoothing/)
-- [Poisson equation](https://nkiyohara.github.io/structax/dev/examples/poisson/)
-- [Sparse matrices](https://nkiyohara.github.io/structax/dev/examples/sparse-matrices/)
-- [Second-order training](https://nkiyohara.github.io/structax/dev/examples/second-order-training/)
+- [All examples](https://nkiyohara.github.io/structax/0.6/examples/)
+- [Gaussian processes](https://nkiyohara.github.io/structax/0.6/examples/gaussian-processes/)
+- [Kalman smoothing](https://nkiyohara.github.io/structax/0.6/examples/kalman-smoothing/)
+- [Poisson equation](https://nkiyohara.github.io/structax/0.6/examples/poisson/)
+- [Sparse matrices](https://nkiyohara.github.io/structax/0.6/examples/sparse-matrices/)
+- [Second-order training](https://nkiyohara.github.io/structax/0.6/examples/second-order-training/)
 
 ## API reference
 
-- [Index](https://nkiyohara.github.io/structax/dev/reference/)
-- [`stx.compute`](https://nkiyohara.github.io/structax/dev/reference/planning/#structax.compute),
-  [`stx.results`](https://nkiyohara.github.io/structax/dev/reference/planning/#structax.results),
-  [`stx.plan`](https://nkiyohara.github.io/structax/dev/reference/planning/#structax.plan),
-  [`stx.factor`](https://nkiyohara.github.io/structax/dev/reference/planning/#structax.factor)
-- [`stx.Limits`](https://nkiyohara.github.io/structax/dev/reference/planning/#structax.Limits),
-  [`stx.Result`](https://nkiyohara.github.io/structax/dev/reference/planning/#structax.Result),
-  [`stx.Status`](https://nkiyohara.github.io/structax/dev/reference/planning/#structax.Status),
-  [`stx.PlanningError`](https://nkiyohara.github.io/structax/dev/reference/planning/#structax.PlanningError)
-- [`stx.recover`](https://nkiyohara.github.io/structax/dev/reference/planning/#structax.recover),
-  [`stx.stop_gradient`](https://nkiyohara.github.io/structax/dev/reference/planning/#structax.stop_gradient)
-- [Operators](https://nkiyohara.github.io/structax/dev/reference/operators/) and
-  [structured families](https://nkiyohara.github.io/structax/dev/reference/structures/), `stx.structures`
-- [Queries](https://nkiyohara.github.io/structax/dev/reference/queries/) and
-  [linear algebra](https://nkiyohara.github.io/structax/dev/reference/linalg/), `stx.linalg`
-- [Methods](https://nkiyohara.github.io/structax/dev/reference/methods/), `stx.methods`, with
-  [`stx.methods.CG`](https://nkiyohara.github.io/structax/dev/reference/methods/#structax.methods.CG)
-- [Properties](https://nkiyohara.github.io/structax/dev/reference/properties/), `stx.properties`
-- [`stx.distributions.Gaussian`](https://nkiyohara.github.io/structax/dev/reference/distributions/#structax.distributions.Gaussian) and
-  [`stx.distributions.OnlineGaussian`](https://nkiyohara.github.io/structax/dev/reference/distributions/#structax.distributions.OnlineGaussian),
+- [Index](https://nkiyohara.github.io/structax/0.6/reference/)
+- [`stx.compute`](https://nkiyohara.github.io/structax/0.6/reference/planning/#structax.compute),
+  [`stx.results`](https://nkiyohara.github.io/structax/0.6/reference/planning/#structax.results),
+  [`stx.plan`](https://nkiyohara.github.io/structax/0.6/reference/planning/#structax.plan),
+  [`stx.factor`](https://nkiyohara.github.io/structax/0.6/reference/planning/#structax.factor)
+- [`stx.Limits`](https://nkiyohara.github.io/structax/0.6/reference/planning/#structax.Limits),
+  [`stx.Result`](https://nkiyohara.github.io/structax/0.6/reference/planning/#structax.Result),
+  [`stx.Status`](https://nkiyohara.github.io/structax/0.6/reference/planning/#structax.Status),
+  [`stx.PlanningError`](https://nkiyohara.github.io/structax/0.6/reference/planning/#structax.PlanningError)
+- [`stx.recover`](https://nkiyohara.github.io/structax/0.6/reference/planning/#structax.recover),
+  [`stx.stop_gradient`](https://nkiyohara.github.io/structax/0.6/reference/planning/#structax.stop_gradient)
+- [Operators](https://nkiyohara.github.io/structax/0.6/reference/operators/) and
+  [structured families](https://nkiyohara.github.io/structax/0.6/reference/structures/), `stx.structures`
+- [Queries](https://nkiyohara.github.io/structax/0.6/reference/queries/) and
+  [linear algebra](https://nkiyohara.github.io/structax/0.6/reference/linalg/), `stx.linalg`
+- [Methods](https://nkiyohara.github.io/structax/0.6/reference/methods/), `stx.methods`, with
+  [`stx.methods.CG`](https://nkiyohara.github.io/structax/0.6/reference/methods/#structax.methods.CG)
+- [Properties](https://nkiyohara.github.io/structax/0.6/reference/properties/), `stx.properties`
+- [`stx.distributions.Gaussian`](https://nkiyohara.github.io/structax/0.6/reference/distributions/#structax.distributions.Gaussian) and
+  [`stx.distributions.OnlineGaussian`](https://nkiyohara.github.io/structax/0.6/reference/distributions/#structax.distributions.OnlineGaussian),
   whose `condition(observation=H, y=y, noise=R)` assimilates one observation
 
 ## Attribution

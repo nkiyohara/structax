@@ -12,7 +12,7 @@
       
       
       
-        <link rel="canonical" href="https://nkiyohara.github.io/structax/0.5/examples/lyapunov/">
+        <link rel="canonical" href="https://nkiyohara.github.io/structax/0.6/examples/lyapunov/">
       
       
       
@@ -293,6 +293,8 @@
   
     
       
+      
+        
       
         
       
@@ -1506,6 +1508,8 @@
       
         
       
+        
+      
     
     
     
@@ -1568,6 +1572,33 @@
     
   
   GP hyperparameters
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../neural-network-recipes/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Neural network recipes
 
     
   </span>
@@ -1740,6 +1771,8 @@
   
     
     
+      
+        
       
         
       
@@ -2075,6 +2108,33 @@
 
                 
               
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../guide/migration/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Migrating to Structax v0.6.0
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
             </ul>
           </nav>
         
@@ -2353,6 +2413,10 @@
       
         
       
+        
+      
+        
+      
     
     
     
@@ -2439,6 +2503,60 @@
     
   
   Operators
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../reference/tensor_ops/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Tensor operations
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../reference/linalg/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Linear algebra
 
     
   </span>
@@ -3147,7 +3265,7 @@ turns into a single exponential.</p>
 <p>The notebook runs on a CPU. A GPU is optional, for larger problem sizes: JAX runs the
 Bartels–Stewart Schur step on the CPU, while ADI's banded solves run on the GPU.</p>
 <p>It uses <code>stx.kron_sum</code>, <code>stx.dense</code>, <code>stx.banded</code>, <code>stx.block</code>,
-<code>stx.selection</code>, <code>stx.expm</code>, <code>stx.ADI</code>, <code>stx.state_space.van_loan_step</code>,
+<code>stx.selection</code>, <code>stx.expm</code>, <code>stx.methods.ADI</code>, <code>stx.state_space.van_loan_step</code>,
 <code>stx.explain</code>, <code>stx.cost</code> and <code>stx.results</code> (<a href="../../reference/operators/">Operators</a>,
 <a href="../../reference/structures/">Structures</a>, <a href="../../reference/methods/">Methods</a>,
 <a href="../../reference/riccati/">Riccati equations and control</a>,
@@ -3201,7 +3319,7 @@ entries.</p>
 <a id="__codelineno-2-5" name="__codelineno-2-5" href="#__codelineno-2-5"></a>stage       |     flops | stored entries | depth
 <a id="__codelineno-2-6" name="__codelineno-2-6" href="#__codelineno-2-6"></a>factor      | 120000000 |         240001 |     1
 <a id="__codelineno-2-7" name="__codelineno-2-7" href="#__codelineno-2-7"></a>solve(K, y) |  56604001 |         681603 |    11
-<a id="__codelineno-2-8" name="__codelineno-2-8" href="#__codelineno-2-8"></a>checks      |  16760034 |         560050 |    55
+<a id="__codelineno-2-8" name="__codelineno-2-8" href="#__codelineno-2-8"></a>checks      |  17120032 |         920052 |    62
 </code></pre></div>
 <p>The planner recognized the Kronecker sum as a Sylvester operator,
 computed one real Schur form <span class="arithmatex">\(A = UTU^\top\)</span> (shared by both terms), and solved the
@@ -3256,7 +3374,7 @@ have <span class="arithmatex">\(10^{12}\)</span>.</p>
 <a id="__codelineno-7-9" name="__codelineno-7-9" href="#__codelineno-7-9"></a><span class="nd">@functools</span><span class="o">.</span><span class="n">partial</span><span class="p">(</span><span class="n">jax</span><span class="o">.</span><span class="n">jit</span><span class="p">,</span> <span class="n">static_argnames</span><span class="o">=</span><span class="p">(</span><span class="s2">"bounds"</span><span class="p">,</span> <span class="s2">"rtol"</span><span class="p">))</span>
 <a id="__codelineno-7-10" name="__codelineno-7-10" href="#__codelineno-7-10"></a><span class="k">def</span><span class="w"> </span><span class="nf">banded_gramian</span><span class="p">(</span><span class="n">c</span><span class="p">,</span> <span class="n">bounds</span><span class="o">=</span><span class="p">(</span><span class="o">-</span><span class="mf">6.0</span><span class="p">,</span> <span class="o">-</span><span class="mf">2.0</span><span class="p">),</span> <span class="n">rtol</span><span class="o">=</span><span class="mf">1e-10</span><span class="p">):</span>
 <a id="__codelineno-7-11" name="__codelineno-7-11" href="#__codelineno-7-11"></a><span class="w">    </span><span class="sd">"""The ADI solve with its status and diagnostics, which this section reads."""</span>
-<a id="__codelineno-7-12" name="__codelineno-7-12" href="#__codelineno-7-12"></a>    <span class="n">adi</span> <span class="o">=</span> <span class="n">stx</span><span class="o">.</span><span class="n">ADI</span><span class="p">(</span><span class="n">bounds</span><span class="o">=</span><span class="p">(</span><span class="n">bounds</span><span class="p">,</span> <span class="n">bounds</span><span class="p">),</span> <span class="n">rtol</span><span class="o">=</span><span class="n">rtol</span><span class="p">)</span>
+<a id="__codelineno-7-12" name="__codelineno-7-12" href="#__codelineno-7-12"></a>    <span class="n">adi</span> <span class="o">=</span> <span class="n">stx</span><span class="o">.</span><span class="n">methods</span><span class="o">.</span><span class="n">ADI</span><span class="p">(</span><span class="n">bounds</span><span class="o">=</span><span class="p">(</span><span class="n">bounds</span><span class="p">,</span> <span class="n">bounds</span><span class="p">),</span> <span class="n">rtol</span><span class="o">=</span><span class="n">rtol</span><span class="p">)</span>
 <a id="__codelineno-7-13" name="__codelineno-7-13" href="#__codelineno-7-13"></a>    <span class="n">K</span> <span class="o">=</span> <span class="n">stx</span><span class="o">.</span><span class="n">kron_sum</span><span class="p">(</span><span class="n">a_banded</span><span class="p">,</span> <span class="n">a_banded</span><span class="p">)</span>
 <a id="__codelineno-7-14" name="__codelineno-7-14" href="#__codelineno-7-14"></a>    <span class="k">return</span> <span class="n">stx</span><span class="o">.</span><span class="n">results</span><span class="p">(</span><span class="n">stx</span><span class="o">.</span><span class="n">solve</span><span class="p">(</span><span class="n">K</span><span class="p">,</span> <span class="n">c</span><span class="p">,</span> <span class="n">method</span><span class="o">=</span><span class="n">adi</span><span class="p">),</span> <span class="n">limits</span><span class="o">=</span><span class="n">no_dense</span><span class="p">)</span>
 <a id="__codelineno-7-15" name="__codelineno-7-15" href="#__codelineno-7-15"></a>

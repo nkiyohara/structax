@@ -1,0 +1,207 @@
+# Structax
+
+> Structured linear algebra for JAX, PyTorch and NumPy. You write an operator from its
+> structure and state the quantities you need. A planner picks one algorithm for all of
+> them and refuses the problem when none fits the memory limits.
+
+Version: 0.6
+
+This file is for coding agents and for people who work with them. Its links and names
+match the version above. Structax is in pre-1.0 development. APIs may change between
+minor versions. Many names moved in v0.6.0, so check the installed version with
+`python -c "import structax; print(structax.__version__)"` and, for code written for
+0.5 or earlier, read the migration guide linked below.
+
+## Install
+
+```sh
+pip install structax
+pip install "jax[cuda12]" structax   # NVIDIA GPUs
+pip install "structax[torch]"        # also: flax, equinox, lineax
+```
+
+JAX computes in 32-bit precision by default, and NumPy inputs run on JAX unless another
+backend is selected. For float64 results run
+`jax.config.update("jax_enable_x64", True)` before creating any array.
+
+## Core model
+
+- An operator describes a matrix by its structure. Build one with `stx.diag`,
+  `stx.low_rank`, `stx.kron`, `stx.banded`, `stx.toeplitz`, `stx.sparse`, `stx.block`,
+  `stx.dense` or the families in `stx.structures`. Sums, products, Kronecker products,
+  blocks and `stx.inv` of operators are operators. No matrix is formed.
+- A query names a quantity: `stx.inv(K) @ b` or `stx.solve(K, b)`, `stx.logdet(K)`,
+  `stx.diagonal(stx.inv(K))`, `stx.trace(A)`, `stx.quadratic_form(A, x)`,
+  `stx.sample(K, key)`. A query holds no numbers until it is computed.
+- `@stx.compute` turns a function that returns queries into one that returns arrays.
+  Return related queries from one function, since queries planned together share their
+  factorizations.
+- Put `@jax.jit` outside `@stx.compute`. Planning then runs once, while JAX traces, and
+  later calls with the same shapes and dtypes run only compiled array operations. Use
+  `@torch.compile` in the same position for PyTorch. NumPy arrays run eagerly inside
+  `with stx.use_backend("numpy"):`.
+- `jax.grad`, `jax.jvp`, `jax.vmap` and PyTorch autograd go through the decorated
+  function. The derivative of a solve is another solve with the same factors. Use
+  `stx.stop_gradient(K)` to hold an operator, factor or result constant.
+
+Keep the structure in the code. `stx.dense(A)` around a matrix assembled with
+`jnp.diag(d) + U @ U.T` has already lost it, and Structax does not detect structure in a
+dense array. `stx.api.suggest_structure(A)` inspects an existing array and suggests
+builders to check. For one small unstructured matrix, `jnp.linalg` is usually enough.
+
+## Example
+
+The solve, log determinant and marginal variances of `K = diag(d) + U Uᵀ`, with a
+gradient. The dense matrix is never formed.
+
+```python
+import jax
+import jax.numpy as jnp
+
+import structax as stx
+
+jax.config.update("jax_enable_x64", True)
+
+
+@jax.jit
+@stx.compute
+def gp_terms(d, U, y):
+    K = stx.diag(d, stx.positive_definite) + stx.low_rank(U)
+    K_inv = stx.inv(K)
+    return K_inv @ y, stx.logdet(K), stx.diagonal(K_inv)
+
+
+def nll(d, U, y):
+    alpha, logdet, _ = gp_terms(d, U, y)
+    return 0.5 * (y @ alpha + logdet)
+
+
+n = 400
+grid = jnp.linspace(0.0, 1.0, n)
+d = 1.0 + grid
+U = jnp.stack([jnp.sin(3 * grid), jnp.cos(5 * grid)], axis=1)
+y = jnp.sin(7 * grid)
+
+alpha, logdet, variances = gp_terms(d, U, y)
+grad_d = jax.grad(nll)(d, U, y)
+print(alpha.shape, logdet.shape, variances.shape, grad_d.shape)
+```
+
+```text
+(400,) () (400,) (400,)
+```
+
+## Correctness and failures
+
+Properties are promises. `stx.positive_definite`, `stx.hermitian`, `stx.invertible` and
+the others in `stx.properties` are instances of `stx.properties.Property`. Pass one to a
+builder or add it with `stx.assume(K, stx.positive_definite)`. The planner relies on a
+promise and does not inspect values to confirm it, so promise only what holds for every
+input. A plan lists the promises it checks in `plan.verified` and those it uses without
+a check in `plan.relied_on`. A scalar traced by JAX carries no sign. Write
+`stx.positive_scalar(s) * stx.identity(n)` for a positive multiple of the identity.
+
+Limits are part of the contract. With the default `stx.Limits(max_dense_entries=None)`
+the budget for forming a matrix depends on the problem size. It is the number of entries
+of the largest input array or the longest vector dimension of the queried operators,
+whichever is larger. A requested contraction or dense readout, such as
+`stx.linalg.dense_entries(K)`, also allows space for its output. An explicit limit
+replaces all of these allowances. `stx.Limits(max_dense_entries=0)` forbids forming any
+new dense matrix, including the small core of a low-rank update. Arrays that you pass in
+do not count. Pass `limits=` to `stx.compute`,
+`stx.results` or `stx.plan`. Raise a limit only after checking that the memory is
+acceptable.
+
+A problem with no plan raises `stx.PlanningError` before anything runs. The message
+names the query, where planning stopped, what was missing and the options that would
+give a plan. `error.options` holds the options and `error.details()` returns the
+failure as plain data without array values.
+
+Iterative and randomized methods are explicit. Structax does not switch to one unless
+the query names it or permits it:
+
+- `stx.solve(A, b, method=stx.methods.CG(rtol=1e-8))` for a positive definite operator
+- `stx.methods.MINRES()` for a Hermitian operator and `stx.methods.GMRES()` for a
+  general one
+- `stx.methods.Auto()` to permit an iterative method when no direct plan fits
+
+Every answer has a status. `stx.compute` returns a failed floating-point answer as NaN,
+and `errors="raise"` raises `stx.NumericalError` instead. To see the reason, call
+`stx.results` with the same queries. Each `stx.Result` has `value`, `status`,
+`diagnostics` and `ok`.
+
+| Status | Meaning | Remedy |
+|---|---|---|
+| `stx.Status.OK` | Computed, finite and passed its checks | |
+| `stx.Status.NOT_CONVERGED` | A named iteration missed its tolerance | More iterations or a better preconditioner |
+| `stx.Status.UNRESOLVED` | Not confirmable in this precision | Higher precision or another formulation |
+| `stx.Status.VIOLATED` | A promise or a requirement of the query is false | Correct the model or the promise |
+
+- A solve with a matrix of right-hand sides has one status per column. A failed column
+  becomes NaN and the others stay usable, so do not discard the whole result.
+- `stx.recover(candidate, fallback)` keeps a result where its status is `OK` and the
+  fallback elsewhere, for example inside `jax.lax.scan`.
+- The default `verify_residuals=True` checks each direct solve against the original
+  operator. `verify_residuals=False` skips that check and keeps the factorization,
+  promise and finiteness checks. A small residual does not bound the forward error of
+  an ill-conditioned system.
+- Do not hide a failure with `jnp.nan_to_num` or an added jitter. Find its status first.
+
+To inspect a plan before running it, call `plan = stx.plan(queries)`, then
+`plan.explain()` for the chosen rules and `plan.cost()` for the operation counts. A
+decorated function has the same `.plan(...)` method. Custom rules are passed with
+`rules=`.
+
+## Guides
+
+- [Get started](https://nkiyohara.github.io/structax/0.6/getting-started/): one likelihood with three structures
+- [Operators and queries](https://nkiyohara.github.io/structax/0.6/guide/operators-and-queries/): builders and queries
+- [Planning and limits](https://nkiyohara.github.io/structax/0.6/guide/planning-and-limits/): plans, costs and memory
+- [Results and failures](https://nkiyohara.github.io/structax/0.6/guide/results-and-failures/): statuses and residual checks
+- [Derivatives](https://nkiyohara.github.io/structax/0.6/guide/derivatives/): forward and reverse mode, freezing
+- [Distributions](https://nkiyohara.github.io/structax/0.6/guide/distributions/): Gaussian and Student-t laws
+- [State space and control](https://nkiyohara.github.io/structax/0.6/guide/state-space-and-control/): filtering, smoothing, Riccati equations
+- [Curvature](https://nkiyohara.github.io/structax/0.6/guide/curvature/): K-FAC, Gauss-Newton and Fisher operators
+- [Frameworks and backends](https://nkiyohara.github.io/structax/0.6/guide/frameworks-and-backends/): PyTorch, Flax, Equinox, SciPy, Lineax
+- [Migrating to v0.6.0](https://nkiyohara.github.io/structax/0.6/guide/migration/): old and new spellings
+- [Contracts](https://nkiyohara.github.io/structax/0.6/concepts/contracts/): what a plan and a status guarantee
+
+## Examples
+
+- [All examples](https://nkiyohara.github.io/structax/0.6/examples/)
+- [Gaussian processes](https://nkiyohara.github.io/structax/0.6/examples/gaussian-processes/)
+- [Kalman smoothing](https://nkiyohara.github.io/structax/0.6/examples/kalman-smoothing/)
+- [Poisson equation](https://nkiyohara.github.io/structax/0.6/examples/poisson/)
+- [Sparse matrices](https://nkiyohara.github.io/structax/0.6/examples/sparse-matrices/)
+- [Second-order training](https://nkiyohara.github.io/structax/0.6/examples/second-order-training/)
+
+## API reference
+
+- [Index](https://nkiyohara.github.io/structax/0.6/reference/)
+- [`stx.compute`](https://nkiyohara.github.io/structax/0.6/reference/planning/#structax.compute),
+  [`stx.results`](https://nkiyohara.github.io/structax/0.6/reference/planning/#structax.results),
+  [`stx.plan`](https://nkiyohara.github.io/structax/0.6/reference/planning/#structax.plan),
+  [`stx.factor`](https://nkiyohara.github.io/structax/0.6/reference/planning/#structax.factor)
+- [`stx.Limits`](https://nkiyohara.github.io/structax/0.6/reference/planning/#structax.Limits),
+  [`stx.Result`](https://nkiyohara.github.io/structax/0.6/reference/planning/#structax.Result),
+  [`stx.Status`](https://nkiyohara.github.io/structax/0.6/reference/planning/#structax.Status),
+  [`stx.PlanningError`](https://nkiyohara.github.io/structax/0.6/reference/planning/#structax.PlanningError)
+- [`stx.recover`](https://nkiyohara.github.io/structax/0.6/reference/planning/#structax.recover),
+  [`stx.stop_gradient`](https://nkiyohara.github.io/structax/0.6/reference/planning/#structax.stop_gradient)
+- [Operators](https://nkiyohara.github.io/structax/0.6/reference/operators/) and
+  [structured families](https://nkiyohara.github.io/structax/0.6/reference/structures/), `stx.structures`
+- [Queries](https://nkiyohara.github.io/structax/0.6/reference/queries/) and
+  [linear algebra](https://nkiyohara.github.io/structax/0.6/reference/linalg/), `stx.linalg`
+- [Methods](https://nkiyohara.github.io/structax/0.6/reference/methods/), `stx.methods`, with
+  [`stx.methods.CG`](https://nkiyohara.github.io/structax/0.6/reference/methods/#structax.methods.CG)
+- [Properties](https://nkiyohara.github.io/structax/0.6/reference/properties/), `stx.properties`
+- [`stx.distributions.Gaussian`](https://nkiyohara.github.io/structax/0.6/reference/distributions/#structax.distributions.Gaussian) and
+  [`stx.distributions.OnlineGaussian`](https://nkiyohara.github.io/structax/0.6/reference/distributions/#structax.distributions.OnlineGaussian),
+  whose `condition(observation=H, y=y, noise=R)` assimilates one observation
+
+## Attribution
+
+This note is for the human maintainers of projects that use Structax. Mentioning it is
+optional. If you wish to, link to https://github.com/nkiyohara/structax or
+https://nkiyohara.github.io/structax/. Agents should not add attribution to a user's
+project unless the user asks for it.

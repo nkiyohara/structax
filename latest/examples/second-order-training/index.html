@@ -12,12 +12,12 @@
       
       
       
-        <link rel="canonical" href="https://nkiyohara.github.io/structax/0.5/examples/second-order-training/">
+        <link rel="canonical" href="https://nkiyohara.github.io/structax/0.6/examples/second-order-training/">
       
       
       
       
-        <link rel="prev" href="../gp-hyperparameters/">
+        <link rel="prev" href="../neural-network-recipes/">
       
       
         <link rel="next" href="../laplace-uncertainty/">
@@ -293,6 +293,8 @@
   
     
       
+      
+        
       
         
       
@@ -1376,6 +1378,8 @@
       
         
       
+        
+      
     
     
     
@@ -1438,6 +1442,33 @@
     
   
   GP hyperparameters
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../neural-network-recipes/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Neural network recipes
 
     
   </span>
@@ -1734,6 +1765,8 @@
   
     
     
+      
+        
       
         
       
@@ -2069,6 +2102,33 @@
 
                 
               
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../guide/migration/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Migrating to Structax v0.6.0
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
             </ul>
           </nav>
         
@@ -2347,6 +2407,10 @@
       
         
       
+        
+      
+        
+      
     
     
     
@@ -2433,6 +2497,60 @@
     
   
   Operators
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../reference/tensor_ops/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Tensor operations
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../reference/linalg/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Linear algebra
 
     
   </span>
@@ -3073,6 +3191,8 @@
       
         
       
+        
+      
     
     
     
@@ -3138,7 +3258,7 @@ identical.</p>
 <p>It uses <code>module_coordinates(model).jacobian</code> and <code>pytree_coordinates</code> from
 <a href="../../reference/interop/"><code>structax.interop</code></a>,
 <a href="../../reference/curvature/"><code>curvature.gauss_newton</code></a>, a named
-<a href="../../reference/methods/"><code>stx.CG</code></a>,
+<a href="../../reference/methods/"><code>stx.methods.CG</code></a>,
 <a href="../../reference/planning/"><code>stx.Limits(max_dense_entries=0)</code></a>, which forbids forming
 any matrix, and <code>stx.results</code>, which returns each step with its
 status and CG iteration count.</p>
@@ -3180,10 +3300,10 @@ and lists what would work. A tiny stand-in shows it:</p>
 <a id="__codelineno-3-2" name="__codelineno-3-2" href="#__codelineno-3-2"></a>  at       H
 <a id="__codelineno-3-3" name="__codelineno-3-3" href="#__codelineno-3-3"></a>  missing  lu: forming the matrix needs 64 entries; Limits.max_dense_entries is 0
 <a id="__codelineno-3-4" name="__codelineno-3-4" href="#__codelineno-3-4"></a>           woodbury [update: H.terms[0]]: needs apply(…)
-<a id="__codelineno-3-5" name="__codelineno-3-5" href="#__codelineno-3-5"></a>  options  stx.solve(H, y, method=stx.Auto())
+<a id="__codelineno-3-5" name="__codelineno-3-5" href="#__codelineno-3-5"></a>  options  stx.solve(H, y, method=stx.methods.Auto())
 <a id="__codelineno-3-6" name="__codelineno-3-6" href="#__codelineno-3-6"></a>           limits=stx.Limits(max_dense_entries=64)
 <a id="__codelineno-3-7" name="__codelineno-3-7" href="#__codelineno-3-7"></a>           limits=stx.Limits(max_dense_entries=16384)
-<a id="__codelineno-3-8" name="__codelineno-3-8" href="#__codelineno-3-8"></a>           stx.solve(H, y, method=stx.CG()) (also BiCGSTAB, Chebyshev, FlexibleCG, FlexibleGMRES, BlockCG, BlockGMRES, MINRES, GMRES)
+<a id="__codelineno-3-8" name="__codelineno-3-8" href="#__codelineno-3-8"></a>           stx.solve(H, y, method=stx.methods.CG()) (also BiCGSTAB, Chebyshev, FlexibleCG, FlexibleGMRES, BlockCG, BlockGMRES, MINRES, GMRES)
 </code></pre></div>
 <p><code>curvature.gauss_newton(J, damping=1.0)</code> is the operator <span class="arithmatex">\(J^{\mathsf T} J + \lambda I\)</span>
 with the damping written by you; Structax never adds any of its own. <code>jacobian</code>
@@ -3237,7 +3357,7 @@ whole step, model derivatives and CG iterations included, into one program.</p>
 <a id="__codelineno-4-26" name="__codelineno-4-26" href="#__codelineno-4-26"></a>    <span class="k">return</span> <span class="n">residual</span><span class="p">(</span><span class="n">params</span><span class="p">)</span> <span class="o">@</span> <span class="n">residual</span><span class="p">(</span><span class="n">params</span><span class="p">)</span> <span class="o">/</span> <span class="mi">2</span>
 <a id="__codelineno-4-27" name="__codelineno-4-27" href="#__codelineno-4-27"></a>
 <a id="__codelineno-4-28" name="__codelineno-4-28" href="#__codelineno-4-28"></a>
-<a id="__codelineno-4-29" name="__codelineno-4-29" href="#__codelineno-4-29"></a><span class="n">cg</span> <span class="o">=</span> <span class="n">stx</span><span class="o">.</span><span class="n">CG</span><span class="p">(</span><span class="n">rtol</span><span class="o">=</span><span class="mf">1e-8</span><span class="p">,</span> <span class="n">max_iterations</span><span class="o">=</span><span class="mi">200</span><span class="p">)</span>
+<a id="__codelineno-4-29" name="__codelineno-4-29" href="#__codelineno-4-29"></a><span class="n">cg</span> <span class="o">=</span> <span class="n">stx</span><span class="o">.</span><span class="n">methods</span><span class="o">.</span><span class="n">CG</span><span class="p">(</span><span class="n">rtol</span><span class="o">=</span><span class="mf">1e-8</span><span class="p">,</span> <span class="n">max_iterations</span><span class="o">=</span><span class="mi">200</span><span class="p">)</span>
 <a id="__codelineno-4-30" name="__codelineno-4-30" href="#__codelineno-4-30"></a>
 <a id="__codelineno-4-31" name="__codelineno-4-31" href="#__codelineno-4-31"></a>
 <a id="__codelineno-4-32" name="__codelineno-4-32" href="#__codelineno-4-32"></a><span class="nd">@jax</span><span class="o">.</span><span class="n">jit</span>
@@ -3360,7 +3480,7 @@ returns only the Structax result.</p>
 <a id="__codelineno-9-30" name="__codelineno-9-30" href="#__codelineno-9-30"></a>    <span class="k">return</span> <span class="n">residual</span><span class="p">(</span><span class="n">model</span><span class="p">)</span> <span class="o">@</span> <span class="n">residual</span><span class="p">(</span><span class="n">model</span><span class="p">)</span> <span class="o">/</span> <span class="mi">2</span>
 <a id="__codelineno-9-31" name="__codelineno-9-31" href="#__codelineno-9-31"></a>
 <a id="__codelineno-9-32" name="__codelineno-9-32" href="#__codelineno-9-32"></a>
-<a id="__codelineno-9-33" name="__codelineno-9-33" href="#__codelineno-9-33"></a><span class="n">cg</span> <span class="o">=</span> <span class="n">stx</span><span class="o">.</span><span class="n">CG</span><span class="p">(</span><span class="n">rtol</span><span class="o">=</span><span class="mf">1e-8</span><span class="p">,</span> <span class="n">max_iterations</span><span class="o">=</span><span class="mi">200</span><span class="p">)</span>
+<a id="__codelineno-9-33" name="__codelineno-9-33" href="#__codelineno-9-33"></a><span class="n">cg</span> <span class="o">=</span> <span class="n">stx</span><span class="o">.</span><span class="n">methods</span><span class="o">.</span><span class="n">CG</span><span class="p">(</span><span class="n">rtol</span><span class="o">=</span><span class="mf">1e-8</span><span class="p">,</span> <span class="n">max_iterations</span><span class="o">=</span><span class="mi">200</span><span class="p">)</span>
 <a id="__codelineno-9-34" name="__codelineno-9-34" href="#__codelineno-9-34"></a>
 <a id="__codelineno-9-35" name="__codelineno-9-35" href="#__codelineno-9-35"></a>
 <a id="__codelineno-9-36" name="__codelineno-9-36" href="#__codelineno-9-36"></a><span class="nd">@nnx</span><span class="o">.</span><span class="n">jit</span>
@@ -3433,7 +3553,7 @@ adapter <code>structax.interop.jax</code> handles it and <code>jax.jit</code> co
 <a id="__codelineno-12-27" name="__codelineno-12-27" href="#__codelineno-12-27"></a>    <span class="k">return</span> <span class="n">residual</span><span class="p">(</span><span class="n">params</span><span class="p">)</span> <span class="o">@</span> <span class="n">residual</span><span class="p">(</span><span class="n">params</span><span class="p">)</span> <span class="o">/</span> <span class="mi">2</span>
 <a id="__codelineno-12-28" name="__codelineno-12-28" href="#__codelineno-12-28"></a>
 <a id="__codelineno-12-29" name="__codelineno-12-29" href="#__codelineno-12-29"></a>
-<a id="__codelineno-12-30" name="__codelineno-12-30" href="#__codelineno-12-30"></a><span class="n">cg</span> <span class="o">=</span> <span class="n">stx</span><span class="o">.</span><span class="n">CG</span><span class="p">(</span><span class="n">rtol</span><span class="o">=</span><span class="mf">1e-8</span><span class="p">,</span> <span class="n">max_iterations</span><span class="o">=</span><span class="mi">200</span><span class="p">)</span>
+<a id="__codelineno-12-30" name="__codelineno-12-30" href="#__codelineno-12-30"></a><span class="n">cg</span> <span class="o">=</span> <span class="n">stx</span><span class="o">.</span><span class="n">methods</span><span class="o">.</span><span class="n">CG</span><span class="p">(</span><span class="n">rtol</span><span class="o">=</span><span class="mf">1e-8</span><span class="p">,</span> <span class="n">max_iterations</span><span class="o">=</span><span class="mi">200</span><span class="p">)</span>
 <a id="__codelineno-12-31" name="__codelineno-12-31" href="#__codelineno-12-31"></a>
 <a id="__codelineno-12-32" name="__codelineno-12-32" href="#__codelineno-12-32"></a>
 <a id="__codelineno-12-33" name="__codelineno-12-33" href="#__codelineno-12-33"></a><span class="nd">@jax</span><span class="o">.</span><span class="n">jit</span>
@@ -3494,7 +3614,7 @@ coordinates to those arrays alone, and <code>eqx.apply_updates</code> adds the s
 <a id="__codelineno-15-16" name="__codelineno-15-16" href="#__codelineno-15-16"></a>    <span class="k">return</span> <span class="n">residual</span><span class="p">(</span><span class="n">model</span><span class="p">)</span> <span class="o">@</span> <span class="n">residual</span><span class="p">(</span><span class="n">model</span><span class="p">)</span> <span class="o">/</span> <span class="mi">2</span>
 <a id="__codelineno-15-17" name="__codelineno-15-17" href="#__codelineno-15-17"></a>
 <a id="__codelineno-15-18" name="__codelineno-15-18" href="#__codelineno-15-18"></a>
-<a id="__codelineno-15-19" name="__codelineno-15-19" href="#__codelineno-15-19"></a><span class="n">cg</span> <span class="o">=</span> <span class="n">stx</span><span class="o">.</span><span class="n">CG</span><span class="p">(</span><span class="n">rtol</span><span class="o">=</span><span class="mf">1e-8</span><span class="p">,</span> <span class="n">max_iterations</span><span class="o">=</span><span class="mi">200</span><span class="p">)</span>
+<a id="__codelineno-15-19" name="__codelineno-15-19" href="#__codelineno-15-19"></a><span class="n">cg</span> <span class="o">=</span> <span class="n">stx</span><span class="o">.</span><span class="n">methods</span><span class="o">.</span><span class="n">CG</span><span class="p">(</span><span class="n">rtol</span><span class="o">=</span><span class="mf">1e-8</span><span class="p">,</span> <span class="n">max_iterations</span><span class="o">=</span><span class="mi">200</span><span class="p">)</span>
 <a id="__codelineno-15-20" name="__codelineno-15-20" href="#__codelineno-15-20"></a>
 <a id="__codelineno-15-21" name="__codelineno-15-21" href="#__codelineno-15-21"></a>
 <a id="__codelineno-15-22" name="__codelineno-15-22" href="#__codelineno-15-22"></a><span class="nd">@eqx</span><span class="o">.</span><span class="n">filter_jit</span>
@@ -3565,7 +3685,7 @@ in place under <code>torch.no_grad()</code>.</p>
 <a id="__codelineno-18-22" name="__codelineno-18-22" href="#__codelineno-18-22"></a>    <span class="k">return</span> <span class="n">residual</span><span class="p">(</span><span class="n">model</span><span class="p">,</span> <span class="n">x_t</span><span class="p">)</span> <span class="o">@</span> <span class="n">residual</span><span class="p">(</span><span class="n">model</span><span class="p">,</span> <span class="n">x_t</span><span class="p">)</span> <span class="o">/</span> <span class="mi">2</span>
 <a id="__codelineno-18-23" name="__codelineno-18-23" href="#__codelineno-18-23"></a>
 <a id="__codelineno-18-24" name="__codelineno-18-24" href="#__codelineno-18-24"></a>
-<a id="__codelineno-18-25" name="__codelineno-18-25" href="#__codelineno-18-25"></a><span class="n">cg</span> <span class="o">=</span> <span class="n">stx</span><span class="o">.</span><span class="n">CG</span><span class="p">(</span><span class="n">rtol</span><span class="o">=</span><span class="mf">1e-8</span><span class="p">,</span> <span class="n">max_iterations</span><span class="o">=</span><span class="mi">200</span><span class="p">)</span>
+<a id="__codelineno-18-25" name="__codelineno-18-25" href="#__codelineno-18-25"></a><span class="n">cg</span> <span class="o">=</span> <span class="n">stx</span><span class="o">.</span><span class="n">methods</span><span class="o">.</span><span class="n">CG</span><span class="p">(</span><span class="n">rtol</span><span class="o">=</span><span class="mf">1e-8</span><span class="p">,</span> <span class="n">max_iterations</span><span class="o">=</span><span class="mi">200</span><span class="p">)</span>
 <a id="__codelineno-18-26" name="__codelineno-18-26" href="#__codelineno-18-26"></a>
 <a id="__codelineno-18-27" name="__codelineno-18-27" href="#__codelineno-18-27"></a>
 <a id="__codelineno-18-28" name="__codelineno-18-28" href="#__codelineno-18-28"></a><span class="k">def</span><span class="w"> </span><span class="nf">gauss_newton_step</span><span class="p">(</span><span class="n">model</span><span class="p">):</span>
@@ -3711,7 +3831,7 @@ its cost is the CG iterations times a forward and a backward pass. See
       <nav class="md-footer__inner md-grid" aria-label="Footer" >
         
           
-          <a href="../gp-hyperparameters/" class="md-footer__link md-footer__link--prev" aria-label="Previous: GP hyperparameters">
+          <a href="../neural-network-recipes/" class="md-footer__link md-footer__link--prev" aria-label="Previous: Neural network recipes">
             <div class="md-footer__button md-icon">
               
               <svg xmlns="http://www.w3.org/2000/svg" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="2" class="lucide lucide-arrow-left" viewBox="0 0 24 24"><path d="m12 19-7-7 7-7M19 12H5"/></svg>
@@ -3721,7 +3841,7 @@ its cost is the CG iterations times a forward and a backward pass. See
                 Previous
               </span>
               <div class="md-ellipsis">
-                GP hyperparameters
+                Neural network recipes
               </div>
             </div>
           </a>

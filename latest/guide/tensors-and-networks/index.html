@@ -12,7 +12,7 @@
       
       
       
-        <link rel="canonical" href="https://nkiyohara.github.io/structax/0.5/guide/tensors-and-networks/">
+        <link rel="canonical" href="https://nkiyohara.github.io/structax/0.6/guide/tensors-and-networks/">
       
       
       
@@ -293,6 +293,8 @@
   
     
       
+      
+        
       
         
       
@@ -1357,6 +1359,8 @@
       
         
       
+        
+      
     
     
     
@@ -1416,6 +1420,33 @@
     
   
   GP hyperparameters
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../examples/neural-network-recipes/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Neural network recipes
 
     
   </span>
@@ -1590,6 +1621,8 @@
   
     
     
+      
+        
       
         
       
@@ -2063,6 +2096,33 @@
 
                 
               
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../migration/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Migrating to Structax v0.6.0
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
             </ul>
           </nav>
         
@@ -2341,6 +2401,10 @@
       
         
       
+        
+      
+        
+      
     
     
     
@@ -2427,6 +2491,60 @@
     
   
   Operators
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../reference/tensor_ops/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Tensor operations
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+                
+              
+                
+                  
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../../reference/linalg/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+  Linear algebra
 
     
   </span>
@@ -3048,6 +3166,8 @@
       
         
       
+        
+      
     
     
     
@@ -3084,7 +3204,7 @@
 stored tensors. Structax represents every such contraction as a <code>TensorNetwork</code>: stored
 arrays (nodes) joined by summed indices (wires), with some indices left free as rows
 and some as columns. <code>stx.einsum</code> writes a network in Einstein summation notation, and
-the NumPy-style builders (<code>stx.sum</code>, <code>stx.moveaxis</code>, <code>stx.cumsum</code> and the others) also
+the NumPy-style builders (<code>stx.tensor_ops.sum</code>, <code>stx.tensor_ops.moveaxis</code>, <code>stx.tensor_ops.cumsum</code> and the others) also
 produce networks. A network is an operator, so queries are written for it as for any
 other operator, and the planner treats it as one more representation of the same
 matrix.</p>
@@ -3120,22 +3240,22 @@ keeps <code>x</code> as stored and records how its axes are read.</p>
 <p>The rows and columns of a network are <code>TensorSpace</code>s, ordered products of <code>Axis</code>
 objects. An axis has a size and, optionally, a name and a block partition. A
 <code>Signature(outputs=..., inputs=...)</code> pairs the two spaces, and
-<code>TensorNetwork.from_array(array, signature)</code> wraps an array with them. Names are
+<code>TensorNetwork.from_array(array, signature=signature)</code> wraps an array with them. Names are
 checked: two networks can be added only when their axes agree.</p>
 <div class="language-python highlight"><pre><span></span><code><a id="__codelineno-2-1" name="__codelineno-2-1" href="#__codelineno-2-1"></a><span class="kn">import</span><span class="w"> </span><span class="nn">jax.numpy</span><span class="w"> </span><span class="k">as</span><span class="w"> </span><span class="nn">jnp</span>
 <a id="__codelineno-2-2" name="__codelineno-2-2" href="#__codelineno-2-2"></a><span class="kn">import</span><span class="w"> </span><span class="nn">numpy</span><span class="w"> </span><span class="k">as</span><span class="w"> </span><span class="nn">np</span>
 <a id="__codelineno-2-3" name="__codelineno-2-3" href="#__codelineno-2-3"></a>
 <a id="__codelineno-2-4" name="__codelineno-2-4" href="#__codelineno-2-4"></a><span class="kn">import</span><span class="w"> </span><span class="nn">structax</span><span class="w"> </span><span class="k">as</span><span class="w"> </span><span class="nn">stx</span>
-<a id="__codelineno-2-5" name="__codelineno-2-5" href="#__codelineno-2-5"></a><span class="kn">from</span><span class="w"> </span><span class="nn">structax</span><span class="w"> </span><span class="kn">import</span> <span class="n">Axis</span><span class="p">,</span> <span class="n">Signature</span><span class="p">,</span> <span class="n">TensorNetwork</span><span class="p">,</span> <span class="n">TensorSpace</span>
+<a id="__codelineno-2-5" name="__codelineno-2-5" href="#__codelineno-2-5"></a><span class="kn">from</span><span class="w"> </span><span class="nn">structax.tensor_ops</span><span class="w"> </span><span class="kn">import</span> <span class="n">Axis</span><span class="p">,</span> <span class="n">Signature</span><span class="p">,</span> <span class="n">TensorNetwork</span><span class="p">,</span> <span class="n">TensorSpace</span>
 <a id="__codelineno-2-6" name="__codelineno-2-6" href="#__codelineno-2-6"></a>
 <a id="__codelineno-2-7" name="__codelineno-2-7" href="#__codelineno-2-7"></a><span class="n">t</span> <span class="o">=</span> <span class="n">jnp</span><span class="o">.</span><span class="n">asarray</span><span class="p">(</span><span class="n">np</span><span class="o">.</span><span class="n">random</span><span class="o">.</span><span class="n">default_rng</span><span class="p">(</span><span class="mi">1</span><span class="p">)</span><span class="o">.</span><span class="n">standard_normal</span><span class="p">((</span><span class="mi">2</span><span class="p">,</span> <span class="mi">3</span><span class="p">,</span> <span class="mi">4</span><span class="p">)))</span>
 <a id="__codelineno-2-8" name="__codelineno-2-8" href="#__codelineno-2-8"></a><span class="n">rows</span> <span class="o">=</span> <span class="n">TensorSpace</span><span class="p">((</span><span class="n">Axis</span><span class="p">(</span><span class="mi">2</span><span class="p">,</span> <span class="s2">"site"</span><span class="p">),</span> <span class="n">Axis</span><span class="p">(</span><span class="mi">3</span><span class="p">,</span> <span class="s2">"spin"</span><span class="p">)))</span>
 <a id="__codelineno-2-9" name="__codelineno-2-9" href="#__codelineno-2-9"></a><span class="n">columns</span> <span class="o">=</span> <span class="n">TensorSpace</span><span class="p">((</span><span class="n">Axis</span><span class="p">(</span><span class="mi">4</span><span class="p">,</span> <span class="s2">"bond"</span><span class="p">),))</span>
-<a id="__codelineno-2-10" name="__codelineno-2-10" href="#__codelineno-2-10"></a><span class="n">T</span> <span class="o">=</span> <span class="n">TensorNetwork</span><span class="o">.</span><span class="n">from_array</span><span class="p">(</span><span class="n">t</span><span class="p">,</span> <span class="n">Signature</span><span class="p">(</span><span class="n">outputs</span><span class="o">=</span><span class="n">rows</span><span class="p">,</span> <span class="n">inputs</span><span class="o">=</span><span class="n">columns</span><span class="p">))</span>
+<a id="__codelineno-2-10" name="__codelineno-2-10" href="#__codelineno-2-10"></a><span class="n">T</span> <span class="o">=</span> <span class="n">TensorNetwork</span><span class="o">.</span><span class="n">from_array</span><span class="p">(</span><span class="n">t</span><span class="p">,</span> <span class="n">signature</span><span class="o">=</span><span class="n">Signature</span><span class="p">(</span><span class="n">outputs</span><span class="o">=</span><span class="n">rows</span><span class="p">,</span> <span class="n">inputs</span><span class="o">=</span><span class="n">columns</span><span class="p">))</span>
 <a id="__codelineno-2-11" name="__codelineno-2-11" href="#__codelineno-2-11"></a><span class="nb">print</span><span class="p">(</span><span class="n">T</span><span class="o">.</span><span class="n">shape</span><span class="p">,</span> <span class="n">T</span><span class="o">.</span><span class="n">tensor_shape</span><span class="p">)</span>
 <a id="__codelineno-2-12" name="__codelineno-2-12" href="#__codelineno-2-12"></a>
 <a id="__codelineno-2-13" name="__codelineno-2-13" href="#__codelineno-2-13"></a><span class="n">orbital</span> <span class="o">=</span> <span class="n">TensorSpace</span><span class="p">((</span><span class="n">Axis</span><span class="p">(</span><span class="mi">2</span><span class="p">,</span> <span class="s2">"site"</span><span class="p">),</span> <span class="n">Axis</span><span class="p">(</span><span class="mi">3</span><span class="p">,</span> <span class="s2">"orbital"</span><span class="p">)))</span>
-<a id="__codelineno-2-14" name="__codelineno-2-14" href="#__codelineno-2-14"></a><span class="n">other</span> <span class="o">=</span> <span class="n">TensorNetwork</span><span class="o">.</span><span class="n">from_array</span><span class="p">(</span><span class="n">t</span><span class="p">,</span> <span class="n">Signature</span><span class="p">(</span><span class="n">outputs</span><span class="o">=</span><span class="n">orbital</span><span class="p">,</span> <span class="n">inputs</span><span class="o">=</span><span class="n">columns</span><span class="p">))</span>
+<a id="__codelineno-2-14" name="__codelineno-2-14" href="#__codelineno-2-14"></a><span class="n">other</span> <span class="o">=</span> <span class="n">TensorNetwork</span><span class="o">.</span><span class="n">from_array</span><span class="p">(</span><span class="n">t</span><span class="p">,</span> <span class="n">signature</span><span class="o">=</span><span class="n">Signature</span><span class="p">(</span><span class="n">outputs</span><span class="o">=</span><span class="n">orbital</span><span class="p">,</span> <span class="n">inputs</span><span class="o">=</span><span class="n">columns</span><span class="p">))</span>
 <a id="__codelineno-2-15" name="__codelineno-2-15" href="#__codelineno-2-15"></a><span class="k">try</span><span class="p">:</span>
 <a id="__codelineno-2-16" name="__codelineno-2-16" href="#__codelineno-2-16"></a>    <span class="n">T</span> <span class="o">+</span> <span class="n">other</span>
 <a id="__codelineno-2-17" name="__codelineno-2-17" href="#__codelineno-2-17"></a><span class="k">except</span> <span class="ne">ValueError</span> <span class="k">as</span> <span class="n">error</span><span class="p">:</span>
@@ -3193,12 +3313,12 @@ e-graph, so a query asked of either is answered by the same rules at the same co
 <a id="__codelineno-7-2" name="__codelineno-7-2" href="#__codelineno-7-2"></a>factor      |  62985 |          27731 |    46
 <a id="__codelineno-7-3" name="__codelineno-7-3" href="#__codelineno-7-3"></a>solve(K, y) | 176349 |          10726 |    47
 <a id="__codelineno-7-4" name="__codelineno-7-4" href="#__codelineno-7-4"></a>logdet(K)   |    365 |            231 |    25
-<a id="__codelineno-7-5" name="__codelineno-7-5" href="#__codelineno-7-5"></a>checks      | 118165 |          21996 |   127
+<a id="__codelineno-7-5" name="__codelineno-7-5" href="#__codelineno-7-5"></a>checks      | 127763 |          32797 |   133
 <a id="__codelineno-7-6" name="__codelineno-7-6" href="#__codelineno-7-6"></a>stage       |  flops | stored entries | depth
 <a id="__codelineno-7-7" name="__codelineno-7-7" href="#__codelineno-7-7"></a>factor      |  62985 |          27731 |    46
 <a id="__codelineno-7-8" name="__codelineno-7-8" href="#__codelineno-7-8"></a>solve(K, y) | 176349 |          10726 |    47
 <a id="__codelineno-7-9" name="__codelineno-7-9" href="#__codelineno-7-9"></a>logdet(K)   |    365 |            231 |    25
-<a id="__codelineno-7-10" name="__codelineno-7-10" href="#__codelineno-7-10"></a>checks      | 118165 |          21996 |   127
+<a id="__codelineno-7-10" name="__codelineno-7-10" href="#__codelineno-7-10"></a>checks      | 127763 |          32797 |   133
 </code></pre></div>
 <p>Each plan factors the 30 × 30 and 40 × 40 factors and does not form the 1200 × 1200
 product.
@@ -3307,9 +3427,9 @@ other networks and operators and is evaluated only when you ask for it.</p>
 </tr>
 </tbody>
 </table>
-<p><code>stx.as_operator(tensor, out_axes=..., in_axes=...)</code> puts a cut into a tensor, and
-<code>stx.partial_trace</code>, <code>stx.axis_permutation</code>, <code>stx.rowwise_kron</code>, <code>stx.cp_unfold</code> and
-<code>stx.tucker_unfold</code> build the multi-axis operators of
+<p><code>stx.tensor_ops.as_operator(tensor, out_axes=..., in_axes=...)</code> puts a cut into a tensor, and
+<code>stx.tensor_ops.partial_trace</code>, <code>stx.tensor_ops.axis_permutation</code>, <code>stx.tensor_ops.rowwise_kron</code>, <code>stx.tensor_ops.cp_unfold</code> and
+<code>stx.tensor_ops.tucker_unfold</code> build the multi-axis operators of
 <a href="../operators-and-queries/#builders">Operators and queries</a>.</p>
 <div class="language-python highlight"><pre><span></span><code><a id="__codelineno-13-1" name="__codelineno-13-1" href="#__codelineno-13-1"></a><span class="kn">import</span><span class="w"> </span><span class="nn">jax</span>
 <a id="__codelineno-13-2" name="__codelineno-13-2" href="#__codelineno-13-2"></a><span class="kn">import</span><span class="w"> </span><span class="nn">jax.numpy</span><span class="w"> </span><span class="k">as</span><span class="w"> </span><span class="nn">jnp</span>
@@ -3320,11 +3440,11 @@ other networks and operators and is evaluated only when you ask for it.</p>
 <a id="__codelineno-13-7" name="__codelineno-13-7" href="#__codelineno-13-7"></a><span class="n">jax</span><span class="o">.</span><span class="n">config</span><span class="o">.</span><span class="n">update</span><span class="p">(</span><span class="s2">"jax_enable_x64"</span><span class="p">,</span> <span class="kc">True</span><span class="p">)</span>
 <a id="__codelineno-13-8" name="__codelineno-13-8" href="#__codelineno-13-8"></a><span class="n">x</span> <span class="o">=</span> <span class="n">jnp</span><span class="o">.</span><span class="n">asarray</span><span class="p">(</span><span class="n">np</span><span class="o">.</span><span class="n">random</span><span class="o">.</span><span class="n">default_rng</span><span class="p">(</span><span class="mi">0</span><span class="p">)</span><span class="o">.</span><span class="n">standard_normal</span><span class="p">((</span><span class="mi">3</span><span class="p">,</span> <span class="mi">4</span><span class="p">)))</span>
 <a id="__codelineno-13-9" name="__codelineno-13-9" href="#__codelineno-13-9"></a><span class="n">pairs</span> <span class="o">=</span> <span class="p">{</span>
-<a id="__codelineno-13-10" name="__codelineno-13-10" href="#__codelineno-13-10"></a>    <span class="s2">"cumsum"</span><span class="p">:</span> <span class="p">(</span><span class="n">stx</span><span class="o">.</span><span class="n">cumsum</span><span class="p">(</span><span class="n">x</span><span class="p">,</span> <span class="n">axis</span><span class="o">=</span><span class="mi">0</span><span class="p">),</span> <span class="n">np</span><span class="o">.</span><span class="n">cumsum</span><span class="p">(</span><span class="n">x</span><span class="p">,</span> <span class="n">axis</span><span class="o">=</span><span class="mi">0</span><span class="p">)),</span>
-<a id="__codelineno-13-11" name="__codelineno-13-11" href="#__codelineno-13-11"></a>    <span class="s2">"roll"</span><span class="p">:</span> <span class="p">(</span><span class="n">stx</span><span class="o">.</span><span class="n">roll</span><span class="p">(</span><span class="n">x</span><span class="p">,</span> <span class="mi">1</span><span class="p">,</span> <span class="n">axis</span><span class="o">=</span><span class="mi">1</span><span class="p">),</span> <span class="n">np</span><span class="o">.</span><span class="n">roll</span><span class="p">(</span><span class="n">x</span><span class="p">,</span> <span class="mi">1</span><span class="p">,</span> <span class="n">axis</span><span class="o">=</span><span class="mi">1</span><span class="p">)),</span>
-<a id="__codelineno-13-12" name="__codelineno-13-12" href="#__codelineno-13-12"></a>    <span class="s2">"pad"</span><span class="p">:</span> <span class="p">(</span><span class="n">stx</span><span class="o">.</span><span class="n">pad</span><span class="p">(</span><span class="n">x</span><span class="p">,</span> <span class="p">((</span><span class="mi">1</span><span class="p">,</span> <span class="mi">0</span><span class="p">),</span> <span class="p">(</span><span class="mi">0</span><span class="p">,</span> <span class="mi">2</span><span class="p">))),</span> <span class="n">np</span><span class="o">.</span><span class="n">pad</span><span class="p">(</span><span class="n">x</span><span class="p">,</span> <span class="p">((</span><span class="mi">1</span><span class="p">,</span> <span class="mi">0</span><span class="p">),</span> <span class="p">(</span><span class="mi">0</span><span class="p">,</span> <span class="mi">2</span><span class="p">)))),</span>
-<a id="__codelineno-13-13" name="__codelineno-13-13" href="#__codelineno-13-13"></a>    <span class="s2">"diff"</span><span class="p">:</span> <span class="p">(</span><span class="n">stx</span><span class="o">.</span><span class="n">diff</span><span class="p">(</span><span class="n">x</span><span class="p">,</span> <span class="n">axis</span><span class="o">=</span><span class="mi">1</span><span class="p">),</span> <span class="n">np</span><span class="o">.</span><span class="n">diff</span><span class="p">(</span><span class="n">x</span><span class="p">,</span> <span class="n">axis</span><span class="o">=</span><span class="mi">1</span><span class="p">)),</span>
-<a id="__codelineno-13-14" name="__codelineno-13-14" href="#__codelineno-13-14"></a>    <span class="s2">"moveaxis"</span><span class="p">:</span> <span class="p">(</span><span class="n">stx</span><span class="o">.</span><span class="n">moveaxis</span><span class="p">(</span><span class="n">x</span><span class="p">,</span> <span class="mi">0</span><span class="p">,</span> <span class="mi">1</span><span class="p">),</span> <span class="n">np</span><span class="o">.</span><span class="n">moveaxis</span><span class="p">(</span><span class="n">x</span><span class="p">,</span> <span class="mi">0</span><span class="p">,</span> <span class="mi">1</span><span class="p">)),</span>
+<a id="__codelineno-13-10" name="__codelineno-13-10" href="#__codelineno-13-10"></a>    <span class="s2">"cumsum"</span><span class="p">:</span> <span class="p">(</span><span class="n">stx</span><span class="o">.</span><span class="n">tensor_ops</span><span class="o">.</span><span class="n">cumsum</span><span class="p">(</span><span class="n">x</span><span class="p">,</span> <span class="n">axis</span><span class="o">=</span><span class="mi">0</span><span class="p">),</span> <span class="n">np</span><span class="o">.</span><span class="n">cumsum</span><span class="p">(</span><span class="n">x</span><span class="p">,</span> <span class="n">axis</span><span class="o">=</span><span class="mi">0</span><span class="p">)),</span>
+<a id="__codelineno-13-11" name="__codelineno-13-11" href="#__codelineno-13-11"></a>    <span class="s2">"roll"</span><span class="p">:</span> <span class="p">(</span><span class="n">stx</span><span class="o">.</span><span class="n">tensor_ops</span><span class="o">.</span><span class="n">roll</span><span class="p">(</span><span class="n">x</span><span class="p">,</span> <span class="mi">1</span><span class="p">,</span> <span class="n">axis</span><span class="o">=</span><span class="mi">1</span><span class="p">),</span> <span class="n">np</span><span class="o">.</span><span class="n">roll</span><span class="p">(</span><span class="n">x</span><span class="p">,</span> <span class="mi">1</span><span class="p">,</span> <span class="n">axis</span><span class="o">=</span><span class="mi">1</span><span class="p">)),</span>
+<a id="__codelineno-13-12" name="__codelineno-13-12" href="#__codelineno-13-12"></a>    <span class="s2">"pad"</span><span class="p">:</span> <span class="p">(</span><span class="n">stx</span><span class="o">.</span><span class="n">tensor_ops</span><span class="o">.</span><span class="n">pad</span><span class="p">(</span><span class="n">x</span><span class="p">,</span> <span class="p">((</span><span class="mi">1</span><span class="p">,</span> <span class="mi">0</span><span class="p">),</span> <span class="p">(</span><span class="mi">0</span><span class="p">,</span> <span class="mi">2</span><span class="p">))),</span> <span class="n">np</span><span class="o">.</span><span class="n">pad</span><span class="p">(</span><span class="n">x</span><span class="p">,</span> <span class="p">((</span><span class="mi">1</span><span class="p">,</span> <span class="mi">0</span><span class="p">),</span> <span class="p">(</span><span class="mi">0</span><span class="p">,</span> <span class="mi">2</span><span class="p">)))),</span>
+<a id="__codelineno-13-13" name="__codelineno-13-13" href="#__codelineno-13-13"></a>    <span class="s2">"diff"</span><span class="p">:</span> <span class="p">(</span><span class="n">stx</span><span class="o">.</span><span class="n">tensor_ops</span><span class="o">.</span><span class="n">diff</span><span class="p">(</span><span class="n">x</span><span class="p">,</span> <span class="n">axis</span><span class="o">=</span><span class="mi">1</span><span class="p">),</span> <span class="n">np</span><span class="o">.</span><span class="n">diff</span><span class="p">(</span><span class="n">x</span><span class="p">,</span> <span class="n">axis</span><span class="o">=</span><span class="mi">1</span><span class="p">)),</span>
+<a id="__codelineno-13-14" name="__codelineno-13-14" href="#__codelineno-13-14"></a>    <span class="s2">"moveaxis"</span><span class="p">:</span> <span class="p">(</span><span class="n">stx</span><span class="o">.</span><span class="n">tensor_ops</span><span class="o">.</span><span class="n">moveaxis</span><span class="p">(</span><span class="n">x</span><span class="p">,</span> <span class="mi">0</span><span class="p">,</span> <span class="mi">1</span><span class="p">),</span> <span class="n">np</span><span class="o">.</span><span class="n">moveaxis</span><span class="p">(</span><span class="n">x</span><span class="p">,</span> <span class="mi">0</span><span class="p">,</span> <span class="mi">1</span><span class="p">)),</span>
 <a id="__codelineno-13-15" name="__codelineno-13-15" href="#__codelineno-13-15"></a><span class="p">}</span>
 <a id="__codelineno-13-16" name="__codelineno-13-16" href="#__codelineno-13-16"></a><span class="k">for</span> <span class="n">name</span><span class="p">,</span> <span class="p">(</span><span class="n">network</span><span class="p">,</span> <span class="n">expected</span><span class="p">)</span> <span class="ow">in</span> <span class="n">pairs</span><span class="o">.</span><span class="n">items</span><span class="p">():</span>
 <a id="__codelineno-13-17" name="__codelineno-13-17" href="#__codelineno-13-17"></a>    <span class="nb">print</span><span class="p">(</span><span class="sa">f</span><span class="s2">"</span><span class="si">{</span><span class="n">name</span><span class="si">:</span><span class="s2">8</span><span class="si">}</span><span class="s2"> </span><span class="si">{</span><span class="nb">type</span><span class="p">(</span><span class="n">network</span><span class="p">)</span><span class="o">.</span><span class="vm">__name__</span><span class="si">}</span><span class="s2">  </span><span class="si">{</span><span class="nb">bool</span><span class="p">(</span><span class="n">np</span><span class="o">.</span><span class="n">allclose</span><span class="p">(</span><span class="n">stx</span><span class="o">.</span><span class="n">compute</span><span class="p">(</span><span class="n">network</span><span class="p">),</span><span class="w"> </span><span class="n">expected</span><span class="p">))</span><span class="si">}</span><span class="s2">"</span><span class="p">)</span>
