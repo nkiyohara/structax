@@ -448,3 +448,54 @@ def test_bilinear_dense_extreme_columns(backend, dtype):
     np.testing.assert_array_equal(to_host_array(result.status), [0, 0, 0, 0])
     expected = b * np.array([[2.0], [0.5]], dtype=dtype)
     assert_close(stx.values(result)[1], expected, rtol=4 * info.eps, atol=0)
+
+
+@pytest.mark.parametrize("dtype", ("float32", "float64"))
+def test_bilinear_dense_graded_columns(backend, dtype):
+    """Keep normal entries far below the largest entry of their column."""
+    column = [1e35, 1e-32] if dtype == "float32" else [1e300, 1e-200]
+    b = np.array([column, column[::-1]], dtype=dtype).T
+    cases = [(np.zeros((2, 2), dtype=dtype), b, b)]
+    if dtype == "float64":
+        # The input survives any moderate shift here, but the small answer does not.
+        graded = np.array([[1e300], [1.0]])
+        cases.append((-2e200 * np.eye(2), graded, graded / 1e200))
+
+    def step(a, b):
+        result = bilinear_step.results(stx.dense(a), b, 1.0)
+        return result.status, stx.values(result)[1]
+
+    for a, inputs, expected in cases:
+        for run in (step, jax.jit(step)) if backend.name == "jax" else (step,):
+            status, actual = run(backend.array(a), backend.array(inputs))
+            assert np.all(to_host_array(status) == stx.Status.OK)
+            assert_close(actual, expected, rtol=4 * np.finfo(dtype).eps, atol=0)
+
+
+@pytest.mark.parametrize("dtype", ("float32", "float64"))
+def test_bilinear_dense_derivatives_ignore_input_scale(autodiff_backend, dtype):
+    """The step is linear in B, so its derivatives do not depend on the size of B."""
+    large = 1e35 if dtype == "float32" else 1e300
+    values = np.zeros((2, 2)), [[large], [0]], [[1 / large], [0]]
+    a, b, tangent = autodiff_backend.array(tuple(np.array(x, dtype=dtype) for x in values))
+
+    def step(b):
+        return bilinear_step(stx.dense(a), b, 1.0)[1]
+
+    def loss(b):
+        return (large * step(b)[1]).sum()
+
+    if autodiff_backend.name == "jax":
+        for transform in (lambda f: f, jax.jit):
+            gradient = transform(jax.grad(loss))(b)
+            change = transform(lambda b, t: jax.jvp(step, (b,), (t,))[1])(b, tangent)
+            assert_close(gradient, np.array([[0], [large]], dtype=dtype), rtol=0, atol=0)
+            assert_close(change, tangent, rtol=0, atol=0)
+    else:
+        import torch
+
+        source = b.clone().requires_grad_()
+        loss(source).backward()
+        change = torch.func.jvp(step, (b,), (tangent,))[1]
+        assert_close(source.grad, np.array([[0], [large]], dtype=dtype), rtol=0, atol=0)
+        assert_close(change, tangent, rtol=0, atol=0)

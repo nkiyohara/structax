@@ -5,7 +5,7 @@ from math import factorial
 import numpy as np
 
 from ... import kernels as k
-from ...backends import array_dtype, canonical_dtype
+from ...backends import array_dtype, canonical_dtype, native_backend_of
 from ...backends.arrays import time_scan as time_scan
 from ...checks import backward_error, solve_tolerance
 from ...errors import Unsupported
@@ -77,21 +77,19 @@ def _solve_columns(system, rhs):
     The caller checks the pivots of the system in a separate solve, since the
     shared flag of `_core_solve` also covers the residuals of every column.
     """
-    # Bring only extreme columns toward the middle of the exponent range, so the
-    # solve stays finite even when a column of the answer overflows. Powers of two
-    # are exact and integer exponents carry no derivative. Other columns keep
-    # their scale, since a shift could flush small entries of a graded column.
-    _, exponent = k.frexp(k.max(k.component_abs(rhs), axis=0))
-    middle = np.finfo(canonical_dtype(rhs)).maxexp // 2
-    shift = k.maximum(exponent - middle, 0) - k.maximum(-exponent - middle, 0)
-    scaled = k.ldexp(rhs, -shift)
-    solution, _ = _core_solve(system, scaled)
-    lower = stored_matrix_lower_bound(system, system.shape)
-    error = backward_error(k.matmul(system, solution), solution, scaled, lower)
-    resolved = error <= solve_tolerance(system.shape[0], system.dtype)
-    resolved = resolved & k.all(k.isfinite(k.ldexp(solution, shift)), axis=0)
-    # Substitute before rescaling to keep overflow out of the derivatives.
-    value = k.ldexp(k.where(resolved, solution, 0), shift)
+    # Find the failed columns on constant inputs. Rescaling a column instead could
+    # flush its small entries and the derivatives that belong to them.
+    backend = native_backend_of(rhs)
+    fixed, source = backend.stop_gradient(system), backend.stop_gradient(rhs)
+    probe, _ = _core_solve(fixed, source)
+    finite = k.all(k.isfinite(probe), axis=0)
+    probe = k.where(finite, probe, 0)
+    lower = stored_matrix_lower_bound(fixed, fixed.shape)
+    error = backward_error(k.matmul(fixed, probe), probe, source, lower)
+    resolved = finite & (error <= solve_tolerance(system.shape[0], system.dtype))
+    # Substitute before the differentiated solve, whose pullback multiplies a
+    # zero cotangent by the solution of a failed column.
+    value, _ = _core_solve(system, k.where(resolved, rhs, 0))
     return k.where(resolved, value, float("nan"))
 
 
@@ -116,7 +114,7 @@ def bilinear_step(transition: Operator, b: Array, dt: float | Array) -> tuple[Op
     vector = len(b.shape) == 1
     inputs = b[:, None] if vector else b
     # An unused nonfinite column would still contribute 0 * NaN to the
-    # pullback of dt. Substitute before scaling and again if scaling overflows.
+    # pullback of dt. Substitute before scaling and again if dt overflows.
     half = dt / 2
     finite = k.all(k.isfinite(inputs), axis=0)
     rhs = dt * k.where(finite, inputs, 0)
