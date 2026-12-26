@@ -1230,11 +1230,7 @@ def explain(
         paths = _named_paths(planned._assembled.graph, queries.arrays, names) if names else None
         text = planned._explain(paths, brief=True, derivative=derivative)
         if not brief:
-            stages = _batch_cost(
-                planned._cost(paths=paths, derivative=derivative, batch=queries),
-                queries.shape,
-                queries.layout.backend,
-            )
+            stages = planned._cost(paths=paths, derivative=derivative, batch=queries)
             text += f"\n{stages}\n" + _workspace(planned, queries)
             text += "\n" + report.checks_summary(planned._assembled, stages)
         return f"Leading batch shape {queries.shape}; one shared scalar plan\n{text}"
@@ -1306,13 +1302,8 @@ def cost(
         if names
         else None
     )
-    result = planned._cost(
+    return planned._cost(
         paths=paths, derivative=derivative, batch=queries if isinstance(queries, Batch) else None
-    )
-    return (
-        _batch_cost(result, queries.shape, queries.layout.backend)
-        if isinstance(queries, Batch)
-        else result
     )
 
 

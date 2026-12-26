@@ -1,5 +1,8 @@
 """The dominant stage uses evaluated work without changing cost displays."""
 
+import dataclasses
+import inspect
+import json
 from fractions import Fraction
 
 import jax.numpy as jnp
@@ -311,3 +314,20 @@ def test_batch_stage_provenance_stays_out_of_the_public_record():
     assert public == cost
     assert repr(public) == repr(cost)
     assert "unscaled" not in repr(cost) + str(cost) + cost._repr_html_()
+
+
+COST_FIELDS = ["factor", "queries", "checks", "sizes", "joint"]
+
+
+def test_public_cost_constructor_and_fields_are_stable():
+    assert list(inspect.signature(Cost).parameters) == COST_FIELDS
+    assert [field.name for field in dataclasses.fields(Cost)] == COST_FIELDS
+
+
+@pytest.mark.parametrize("derivative", [None, "hessian"])
+def test_public_cost_record_converts_to_json(derivative):
+    query = stx.logdet(stx.diag(np.ones(4), stx.positive_definite))
+    cost = stx.cost(query, derivative=derivative)
+    assert type(cost) is Cost
+    record = dataclasses.asdict(cost)
+    assert list(json.loads(json.dumps(record))) == COST_FIELDS

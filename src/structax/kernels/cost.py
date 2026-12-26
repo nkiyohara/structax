@@ -535,11 +535,6 @@ class Cost:
     checks: Work
     sizes: Mapping[str, int]
     joint: JointCost | None = None
-    # Stages that already cover every batch lane. Labels alone cannot identify
-    # them, since a caller may use any string as an output key.
-    _unscaled_stages: frozenset[str] = field(
-        default=frozenset(), repr=False, compare=False, kw_only=True
-    )
 
     @property
     def compute(self) -> Work:
