@@ -889,22 +889,32 @@ def _iterative_types(action, b, x0, low, high, precondition=None, **options):
     return _cg_types(action, b, precondition)
 
 
+def _iterative_width(b, *, solver, max_iterations, restart=30, history_size=30, **options):
+    """Basis vectors held by the backend's solver, per column or for a whole block."""
+    n, block = b.shape[0], len(b.shape) == 2
+    if solver == "block_cg" and block:
+        return n
+    if solver == "block_gmres" and block:
+        # The backend allocates one shared basis without an iteration cap.
+        return min(n, max(1, restart * b.shape[1]))
+    if solver in ("gmres", "flexible_gmres", "block_gmres"):
+        return min(restart, max_iterations, n)
+    if solver == "flexible_cg":
+        return min(history_size, max(1, max_iterations), max(1, n))
+    return 1
+
+
 def _iterative_flops(action, b, x0, low, high, precondition=None, **options):
     regions = _iterative_regions(action, b, x0, low, high, precondition, **options)
     work = regions[0].times * _body_work(action).flops
     if precondition is not None:
         work += regions[1].times * _body_work(precondition).flops
-    width = min(b.shape[0], options.get("restart", 30) * prod(b.shape[1:]))
-    return work + regions[0].times * (30 + 16 * width) * b.shape[0]
+    # The region count already includes every column.
+    return work + regions[0].times * (30 + 16 * _iterative_width(b, **options)) * b.shape[0]
 
 
 def _iterative_memory(action, b, x0, low, high, precondition=None, **options):
-    width = min(
-        b.shape[0],
-        max(options.get("restart", 30), options.get("history_size", 30)) * prod(b.shape[1:]),
-    )
-    if options.get("solver") == "block_cg":
-        width = b.shape[0]
+    width = _iterative_width(b, **options)
     return _cg_memory(action, b, precondition) + (4 * width + 20) * prod(b.shape)
 
 

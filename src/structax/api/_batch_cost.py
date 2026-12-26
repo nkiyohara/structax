@@ -33,7 +33,7 @@ def _batch_cost(cost, shape, backend):
         joint=joint,
         factor=scale(cost.factor),
         queries={
-            name: work if name == "Hessian output" else scale(work)
+            name: work if name in cost._unscaled_stages else scale(work)
             for name, work in cost.queries.items()
         },
         checks=scale(cost.checks),

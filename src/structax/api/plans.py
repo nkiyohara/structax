@@ -970,6 +970,9 @@ class Plan:
             stages=stages,
             derivative_work=self._reverse.work if derivative == "reverse" else None,
         )
+        if derivative == "hessian":
+            # Its storage is sized over all lanes above. Primal labels carry a prefix here.
+            cost = replace(cost, _unscaled_stages=frozenset({"Hessian output"}))
         return replace(cost, joint=self.joint_cost) if self.joint_cost is not None else cost
 
     @property
