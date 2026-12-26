@@ -40,7 +40,8 @@ from ..operators import (
     inv,
     operators_in,
 )
-from ..operators.helpers import weight_value
+from ..operators.expressions import is_real
+from ..operators.helpers import weight_dtype, weight_value
 from ..properties import hermitian, positive_definite, positive_semidefinite, unitary
 from ..queries import (
     LogAbsDet,
@@ -836,9 +837,18 @@ def slogdet_from_logdet(a: Operator) -> tuple[Array, Array]:
 
 def _absorb_logdet_phase(part, phase):
     """Move the phase to one factor, preserving the remaining operator structure."""
-    if isinstance(part, Dense):
-        entries = kernels.astype(part.in_orientation(part.matrix), dtype=phase.dtype)
-        return Dense(phase * entries)
+    if isinstance(part, (Dense, Diagonal)):
+        dtype = working_precision(part, phase)
+        properties = (
+            (hermitian,) if is_real(phase.dtype) and hermitian in core.properties_of(part) else ()
+        )
+        if isinstance(part, Dense):
+            entries = part.in_orientation(part.matrix)
+            return dense(phase * kernels.astype(entries, dtype=dtype), *properties)
+        entries = part.checked_values()
+        if part.orientation in ("adjoint", "conjugate"):
+            entries = kernels.conj(entries)
+        return diag(phase * kernels.astype(entries, dtype=dtype), *properties)
     if isinstance(part, Inverse):
         # For a unit phase u, u X⁻¹ = (conj(u) X)⁻¹.
         scaled = _absorb_logdet_phase(part.operand, kernels.conj(phase))
@@ -851,9 +861,17 @@ def _absorb_logdet_phase(part, phase):
     ):
         # Unary negation is represented as a one-term sum.
         return _absorb_logdet_phase(part.terms[0], -phase)
+    if isinstance(part, Product) and _square_congruence(part):
+        # Keep the adjoint pair intact so the basis never needs to be formed.
+        basis, middle = _congruence_parts(part)
+        scaled = _absorb_logdet_phase(middle, phase)
+        return None if scaled is None else basis @ scaled @ basis.H
     if isinstance(part, (Product, Kronecker)):
-        for i, factor in enumerate(part.factors):
-            scaled = _absorb_logdet_phase(factor, phase)
+        order = range(len(part.factors))
+        if isinstance(part, Kronecker):
+            order = sorted(order, key=lambda i: isinstance(part.factors[i], Inverse))
+        for i in order:
+            scaled = _absorb_logdet_phase(part.factors[i], phase)
             if scaled is not None:
                 return type(part)((*part.factors[:i], scaled, *part.factors[i + 1 :]))
         if isinstance(part, Kronecker):
@@ -871,7 +889,8 @@ def logdet_weighted(a: Sum) -> Array:
     For general weights, check the phase together with the operator.
     """
     (w,), (part,) = a.weights, a.terms
-    weight = weight_value(w, working_precision(a))
+    # A real scalar remains real even when the operator has complex entries.
+    weight = weight_value(w, real_dtype(a) if is_real(weight_dtype(w)) else working_precision(a))
     finite = kernels.isfinite(weight)
     n = int(a.shape[0])
     if not n:

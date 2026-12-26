@@ -167,3 +167,55 @@ def test_scaled_structured_logdet(backend, kind, limit):
         negative, _ = operator(-1)
         result = stx.results(stx.logdet(array(-1.0) * negative), limits=limits)
         assert_ok_value(result, expected, rtol=1e-12, atol=1e-12)
+
+
+@pytest.mark.parametrize("complex_data", [False, True])
+@pytest.mark.parametrize("kind", ["dense", "promised", "diagonal", "inverse_basis", "inverse"])
+def test_weighted_congruence(backend, kind, complex_data):
+    array = backend.array
+    z = 0.25j if complex_data else 0.25
+    b = np.array([[1.5, z], [0.5, 2.0]])
+    basis = stx.dense(array(b))
+    if kind == "inverse_basis":
+        basis = stx.inv(basis)
+        b = np.linalg.inv(b)
+    h = D if kind == "diagonal" else np.array([[2.0, z], [np.conj(z), 3.0]])
+    reference = b @ h @ b.conj().T
+    if kind == "inverse":
+        reference = np.linalg.inv(reference)
+
+    def evaluate(weight, entries):
+        if kind == "diagonal":
+            middle = stx.diag(array(entries.diagonal().copy()), stx.hermitian)
+        else:
+            middle = stx.dense(array(entries), stx.hermitian)
+        product = basis @ middle @ basis.H
+        if kind == "promised":
+            product = stx.assume(product, stx.hermitian)
+        if kind == "inverse":
+            product = stx.inv(product)
+        return stx.results(stx.logdet(array(weight) * product), limits=NO_FORMATION)
+
+    for weight, sign in ((2.0, 1), (-1.0, -1)):
+        expected = np.linalg.slogdet(abs(weight) * reference)[1]
+        assert_ok_value(evaluate(weight, sign * h), expected, rtol=1e-12, atol=1e-12)
+    for entries in (h, np.diag([-2.0, 3.0])):
+        rejected = evaluate(-1.0, entries)
+        assert rejected.status == stx.Status.VIOLATED
+        assert np.isnan(to_host_array(rejected.value))
+
+
+@pytest.mark.parametrize("complex_data", [False, True])
+@pytest.mark.parametrize("inverse", [False, True])
+def test_weighted_mixed_inverse_kronecker(backend, inverse, complex_data):
+    z = 0.25j if complex_data else 0.25
+    h = stx.dense(backend.array([[2.0, z], [np.conj(z), 3.0]]), stx.hermitian)
+    product = stx.kron(stx.inv(h), h)
+    if inverse:
+        product = stx.inv(product)
+    query = stx.logdet(backend.array(2.0) * product)
+    result = stx.results(query, limits=NO_FORMATION)
+    assert_ok_value(result, 4 * np.log(2), rtol=1e-12, atol=1e-12)
+    rejected = stx.results(stx.logdet(backend.array(-1.0) * product), limits=NO_FORMATION)
+    assert rejected.status == stx.Status.VIOLATED
+    assert np.isnan(to_host_array(rejected.value))
