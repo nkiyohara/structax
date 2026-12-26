@@ -148,3 +148,132 @@ def test_bilinear_matrix_derivatives(autodiff_backend, kind):
         gradients = tuple(x.grad for x in points)
         reference = torch.autograd.grad(expected(*points), points)
     assert_close(gradients, reference, rtol=5e-13, atol=5e-13)
+
+
+def _step_pair(kind, array, reference=False):
+    unit = array(np.eye(2))
+    u = array([[0.3], [-0.4]])
+    update = u @ u.T if kind in ("dense", "dplr") else 0
+
+    def pair(drift, b, dt):
+        if reference:
+            matrix = unit if kind == "identity" else unit * drift - update
+            half = dt * matrix / 2
+            return jnp.linalg.solve(unit - half, unit + half), jnp.linalg.solve(unit - half, dt * b)
+        if kind == "identity":
+            transition = stx.identity(2)
+        elif kind == "diagonal":
+            transition = stx.diag(drift)
+        elif kind == "dplr":
+            transition = stx.diag(drift) - stx.low_rank(u)
+        else:
+            transition = stx.dense(unit * drift - update)
+        a, inputs = bilinear_step(transition, b, dt)
+        return a.matvec(unit), inputs
+
+    return pair
+
+
+def _gradients(backend, loss, points, *, jit):
+    if backend.name == "jax":
+        grad = jax.grad(loss, argnums=(0, 1, 2))
+        return (jax.jit(grad) if jit else grad)(*points)
+    args = tuple(x.detach().requires_grad_() for x in points)
+    loss(*args).backward()
+    return tuple(x.grad if x.grad is not None else x.new_zeros(x.shape) for x in args)
+
+
+@pytest.mark.parametrize("kind", KINDS)
+@pytest.mark.parametrize("invalid", [np.nan, np.inf])
+@pytest.mark.parametrize("vector", [True, False])
+def test_bilinear_failed_output_gradients(autodiff_backend, kind, invalid, vector):
+    array = autodiff_backend.array
+    pair = _step_pair(kind, array)
+    b = [invalid, 2.0] if vector else [[1.0, invalid, 2.0], [3.0, 4.0, 5.0]]
+    points = (array([-1.0, -3.0]), array(b), array(0.25))
+
+    def loss(*args):
+        return pair(*args)[1].sum()
+
+    for jit in (False, True) if autodiff_backend.name == "jax" else (False,):
+        gradients = _gradients(autodiff_backend, loss, points, jit=jit)
+        for grad in gradients[1:] if kind == "identity" else gradients:
+            assert np.isnan(to_host_array(grad)).all()
+
+
+@pytest.mark.parametrize("kind", KINDS)
+@pytest.mark.parametrize("only_transition", [True, False])
+def test_bilinear_independent_output_gradients(autodiff_backend, kind, only_transition):
+    array = autodiff_backend.array
+    pair = _step_pair(kind, array)
+    reference = _step_pair(kind, jnp.asarray, reference=True)
+    b = np.array([[1.0, np.nan, 2.0], [3.0, 4.0, 5.0]])
+    points = (array([-1.0, -3.0]), array(b), array(0.25))
+
+    def loss(*args):
+        a, inputs = pair(*args)
+        return a.sum() if only_transition else a.sum() + inputs[:, ::2].sum()
+
+    def expected(drift, b, dt):
+        a, inputs = reference(drift, b[:, ::2], dt)
+        return a.sum() if only_transition else a.sum() + inputs.sum()
+
+    host = tuple(jnp.asarray(to_host_array(x)) for x in points)
+    correct = jax.grad(expected, argnums=(0, 1, 2))(*host)
+    for jit in (False, True) if autodiff_backend.name == "jax" else (False,):
+        gradients = _gradients(autodiff_backend, loss, points, jit=jit)
+        assert_close(gradients, correct, rtol=5e-13, atol=5e-13)
+        assert np.all(to_host_array(gradients[1])[:, 1] == 0)
+
+
+# The Torch implicit core solve supports first derivatives only.
+@pytest.mark.parametrize(
+    "autodiff_backend,kind",
+    [("jax", kind) for kind in KINDS] + [("torch", "identity"), ("torch", "diagonal")],
+    indirect=["autodiff_backend"],
+)
+def test_bilinear_curvature(autodiff_backend, kind):
+    pair = _step_pair(kind, autodiff_backend.array)
+    reference = _step_pair(kind, jnp.asarray, reference=True)
+    points = (np.array([-1.0, -3.0]), np.arange(1.0, 7.0).reshape(2, 3), np.array(0.25))
+    directions = tuple(0.3 * x for x in points)
+
+    def objective(step):
+        def loss(*args):
+            a, inputs = step(*args)
+            return (a**2).sum() + (inputs**2).sum()
+
+        return loss
+
+    def curvature(step):
+        grad = jax.grad(objective(step), argnums=(0, 1, 2))
+        return jax.jvp(grad, points, directions)[1]
+
+    if autodiff_backend.name == "jax":
+        actual = curvature(pair)
+    else:
+        import torch
+
+        _, actual = torch.autograd.functional.hvp(
+            objective(pair), autodiff_backend.array(points), autodiff_backend.array(directions)
+        )
+    assert_close(actual, curvature(reference), rtol=5e-13, atol=5e-13)
+
+
+@pytest.mark.parametrize("kind", KINDS)
+def test_bilinear_batched_tangents(kind):
+    pair = _step_pair(kind, jnp.asarray)
+    reference = _step_pair(kind, jnp.asarray, reference=True)
+    b = jnp.arange(1.0, 7.0).reshape(2, 3)
+    points = (jnp.array([-1.0, -3.0]), b, jnp.array(0.25))
+    directions = tuple(0.3 * x for x in points)
+
+    def tangent(inputs):
+        return jax.jvp(pair, (points[0], inputs, points[2]), directions)[1]
+
+    transitions, inputs = jax.jit(jax.vmap(tangent))(jnp.stack([b, b.at[0, 1].set(jnp.nan)]))
+    expected_a, expected_b = jax.jvp(reference, points, directions)[1]
+    assert_close(transitions, jnp.stack([expected_a, expected_a]), rtol=5e-13, atol=5e-13)
+    assert_close(inputs[0], expected_b, rtol=5e-13, atol=5e-13)
+    assert_close(inputs[1, :, ::2], expected_b[:, ::2], rtol=5e-13, atol=5e-13)
+    assert np.isnan(inputs[1, :, 1]).all()

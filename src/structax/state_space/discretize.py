@@ -4,8 +4,9 @@ from typing import Any
 
 from array_api_compat import array_namespace
 
+from .._domain import guard_derivatives
 from ..api.domain_functions import domain_function
-from ..backends import native_backend_of
+from ..backends import array_dtype, native_backend_of
 from ..families.lti_state_space import algorithms
 from ..families.lti_state_space.algorithms import van_loan_step as checked_van_loan_step
 from ..fields import array_leaves, map_leaves
@@ -25,8 +26,19 @@ def _step(function, transition, b, dt, *, per_column=False):
     valid = valid & shared
     status = xp.astype(xp.where(valid, 0, int(Status.UNRESOLVED)), xp.int32)
 
-    # Selecting a constant NaN would send zero cotangents through failed steps.
+    # Preserve native higher derivatives on healthy eager steps. A traced or
+    # failed step needs a guard that checks the cotangent of each bad column.
+    backend = native_backend_of(value)
+    guard = per_column and (
+        not backend.is_concrete(valid)
+        or (backend.is_differentiated(value) and not bool(xp.all(valid)))
+    )
+    if guard:
+        sources = tuple(a for a in array_leaves((transition, b, dt)) if array_dtype(a).kind in "fc")
+
     def mask(x, ok):
+        if guard:
+            return guard_derivatives(xp.where(ok, x, float("nan")), ok, sources)
         unit = xp.full_like(ok, 1, dtype=x.dtype)
         return x * xp.where(ok, unit, float("nan"))
 

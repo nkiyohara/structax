@@ -89,7 +89,14 @@ def bilinear_step(transition: Operator, b: Array, dt: float | Array) -> tuple[Op
     n = b.shape[0]
     vector = len(b.shape) == 1
     inputs = b[:, None] if vector else b
-    half, rhs = dt / 2, dt * inputs
+    # An unused nonfinite column would still contribute 0 * NaN to the
+    # pullback of dt. Substitute before scaling and keep overflow out of
+    # the shared residual check in the dense solve.
+    half = dt / 2
+    finite = k.all(k.isfinite(inputs), axis=0)
+    rhs = dt * k.where(finite, inputs, 0)
+    finite = finite & k.all(k.isfinite(rhs), axis=0)
+    rhs = k.where(finite, rhs, 0)
     if isinstance(transition, (Diagonal, Identity)):
         scaled = half * _diagonal_values(transition, b, dtype)
         denominator = k.where(k.abs(1 - scaled) > 0, 1 - scaled, float("nan"))
@@ -119,15 +126,13 @@ def bilinear_step(transition: Operator, b: Array, dt: float | Array) -> tuple[Op
         matrix = k.astype(transition.in_orientation(transition.matrix), dtype=dtype)
         unit = _eye(n, b)
         system = unit - half * matrix
-        # The core returns one flag for the entire solve. Keep nonfinite inputs
-        # out of its residual check and restore their masks after splitting.
-        finite = k.all(k.isfinite(rhs), axis=0)
-        packed = k.concatenate((unit + half * matrix, k.where(finite, rhs, 0)), axis=1)
+        packed = k.concatenate((unit + half * matrix, rhs), axis=1)
         solution, valid = _core_solve(system, packed)
         discrete = Dense(k.where(valid, solution[:, :n], float("nan")))
-        value = k.where(valid & finite, solution[:, n:], float("nan"))
+        value = k.where(valid, solution[:, n:], float("nan"))
     else:
         raise Unsupported("bilinear_step requires a diagonal, DPLR, or dense transition")
+    value = k.where(finite, value, float("nan"))
     return discrete, value[:, 0] if vector else value
 
 
