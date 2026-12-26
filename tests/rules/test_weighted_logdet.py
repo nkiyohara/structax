@@ -205,6 +205,43 @@ def test_weighted_congruence(backend, kind, complex_data):
         assert np.isnan(to_host_array(rejected.value))
 
 
+@pytest.mark.parametrize("limits", [stx.Limits(), NO_FORMATION])
+@pytest.mark.parametrize("kind", ["direct", "inverse", "mixed"])
+def test_weighted_congruence_with_block_middle(backend, kind, limits):
+    array = backend.array
+    b = np.array([[1.5, 0.25], [0.5, 2.0]])
+    factor = stx.dense(array(b))
+    if kind == "direct":
+        basis = stx.block_diag(factor, factor)
+        g = np.kron(np.eye(2), b)
+    elif kind == "inverse":
+        basis = stx.kron(factor, factor)
+        g = np.kron(b, b)
+    else:
+        bands = (np.full(3, 0.25), np.arange(2.0, 6.0), np.full(3, 0.25))
+        basis = stx.banded(tuple(map(array, bands)), (-1, 0, 1), stx.hermitian)
+        g = np.diag(bands[1]) + np.diag(bands[0], -1) + np.diag(bands[2], 1)
+
+    def evaluate(weight, left, right):
+        first = stx.dense(array(left), stx.hermitian)
+        second = stx.dense(array(right), stx.hermitian)
+        middle = stx.block_diag(stx.inv(first) if kind == "mixed" else first, second)
+        if kind == "inverse":
+            middle = stx.inv(middle)
+        return stx.results(stx.logdet(array(weight) * (basis @ middle @ basis.H)), limits=limits)
+
+    h = np.array([[2.0, 0.25j], [-0.25j, 3.0]])
+    multiplicity = {"direct": 2, "inverse": -2, "mixed": 0}[kind]
+    expected = 2 * np.linalg.slogdet(g)[1] + multiplicity * np.linalg.slogdet(h)[1]
+    for weight, sign in ((2.0, 1), (-1.0, -1)):
+        result = evaluate(weight, sign * h, sign * h)
+        assert_ok_value(result, expected + 4 * np.log(abs(weight)), rtol=1e-12, atol=1e-12)
+    for left, right in ((h, h), (-h, np.diag([-2.0, 3.0]))):
+        rejected = evaluate(-1.0, left, right)
+        assert rejected.status == stx.Status.VIOLATED
+        assert np.isnan(to_host_array(rejected.value))
+
+
 @pytest.mark.parametrize("complex_data", [False, True])
 @pytest.mark.parametrize("inverse", [False, True])
 def test_weighted_mixed_inverse_kronecker(backend, inverse, complex_data):

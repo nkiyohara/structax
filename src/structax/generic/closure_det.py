@@ -849,6 +849,9 @@ def _absorb_logdet_phase(part, phase):
         if part.orientation in ("adjoint", "conjugate"):
             entries = kernels.conj(entries)
         return diag(phase * kernels.astype(entries, dtype=dtype), *properties)
+    if isinstance(part, BlockDiagonal):
+        blocks = tuple(_absorb_logdet_phase(b, phase) for b in part.blocks)
+        return None if any(b is None for b in blocks) else BlockDiagonal(blocks)
     if isinstance(part, Inverse):
         # For a unit phase u, u X⁻¹ = (conj(u) X)⁻¹.
         scaled = _absorb_logdet_phase(part.operand, kernels.conj(phase))
