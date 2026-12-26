@@ -81,11 +81,13 @@ def _solve_columns(system, rhs):
     # flush its small entries and the derivatives that belong to them.
     backend = native_backend_of(rhs)
     fixed, source = backend.stop_gradient(system), backend.stop_gradient(rhs)
-    probe, _ = _core_solve(fixed, source)
-    finite = k.all(k.isfinite(probe), axis=0)
-    probe = k.where(finite, probe, 0)
-    lower = stored_matrix_lower_bound(fixed, fixed.shape)
-    error = backward_error(k.matmul(fixed, probe), probe, source, lower)
+    # Overflow is an expected outcome of the probe, reported by the column status.
+    with np.errstate(over="ignore", invalid="ignore"):
+        probe, _ = _core_solve(fixed, source)
+        finite = k.all(k.isfinite(probe), axis=0)
+        probe = k.where(finite, probe, 0)
+        lower = stored_matrix_lower_bound(fixed, fixed.shape)
+        error = backward_error(k.matmul(fixed, probe), probe, source, lower)
     resolved = finite & (error <= solve_tolerance(system.shape[0], system.dtype))
     # Substitute before the differentiated solve, whose pullback multiplies a
     # zero cotangent by the solution of a failed column.
@@ -117,7 +119,8 @@ def bilinear_step(transition: Operator, b: Array, dt: float | Array) -> tuple[Op
     # pullback of dt. Substitute before scaling and again if dt overflows.
     half = dt / 2
     finite = k.all(k.isfinite(inputs), axis=0)
-    rhs = dt * k.where(finite, inputs, 0)
+    with np.errstate(over="ignore", invalid="ignore"):
+        rhs = dt * k.where(finite, inputs, 0)
     finite = finite & k.all(k.isfinite(rhs), axis=0)
     rhs = k.where(finite, rhs, 0)
     if isinstance(transition, (Diagonal, Identity)):

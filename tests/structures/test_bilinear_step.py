@@ -1,5 +1,7 @@
 """Tustin discretization with independent input columns."""
 
+import warnings
+
 import jax
 import jax.numpy as jnp
 import numpy as np
@@ -499,3 +501,20 @@ def test_bilinear_dense_derivatives_ignore_input_scale(autodiff_backend, dtype):
         change = torch.func.jvp(step, (b,), (tangent,))[1]
         assert_close(source.grad, np.array([[0], [large]], dtype=dtype), rtol=0, atol=0)
         assert_close(change, tangent, rtol=0, atol=0)
+
+
+@pytest.mark.parametrize("dtype", ("float32", "float64"))
+@pytest.mark.parametrize("drift,dt", [([1.0, 0.0], 1.0), ([0.0, 0.0], 2.0)])
+def test_bilinear_dense_overflow_is_silent(dtype, drift, dt):
+    """An overflowing column gives a status even when NumPy raises on overflow."""
+    large = 2e38 if dtype == "float32" else 1e308
+    a = np.diag(drift).astype(dtype)
+    b = np.array([[1.0, large], [3.0, 0.0]], dtype=dtype)
+    with stx.use_backend("numpy"):
+        with np.errstate(over="raise", invalid="raise"):
+            result = bilinear_step.results(stx.dense(a), b, dt)
+        with warnings.catch_warnings(record=True) as caught:
+            warnings.simplefilter("always")
+            bilinear_step.results(stx.dense(a), b, dt)
+    np.testing.assert_array_equal(result.status, [0, stx.Status.UNRESOLVED])
+    assert not [w for w in caught if issubclass(w.category, RuntimeWarning)]
