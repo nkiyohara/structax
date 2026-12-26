@@ -10,6 +10,7 @@
 [![PyPI](https://img.shields.io/pypi/v/structax)](https://pypi.org/project/structax/)
 [![Python 3.11+](https://img.shields.io/badge/python-3.11%2B-257de0)](https://pypi.org/project/structax/)
 [![License: Apache-2.0](https://img.shields.io/badge/license-Apache--2.0-257de0)](https://github.com/nkiyohara/structax/blob/main/LICENSE)
+[![DOI](https://zenodo.org/badge/DOI/10.5281/zenodo.25662949.svg)](https://doi.org/10.5281/zenodo.25662949)
 
 [Documentation](https://nkiyohara.github.io/structax/) ·
 [Get started](https://nkiyohara.github.io/structax/latest/getting-started/) ·
@@ -330,6 +331,22 @@ sources of the rules in a plan.
 ## Contributing
 
 Contributions are welcome. See [CONTRIBUTING.md](https://github.com/nkiyohara/structax/blob/main/CONTRIBUTING.md).
+
+## Citing Structax
+
+If Structax is useful in your research, please consider citing it:
+
+```bibtex
+@software{kiyohara_structax,
+  author = {Kiyohara, Naoki},
+  title  = {Structax},
+  url    = {https://github.com/nkiyohara/structax},
+  doi    = {10.5281/zenodo.25662949},
+  year   = {2026},
+}
+```
+
+Machine-readable metadata is also in [CITATION.cff](https://github.com/nkiyohara/structax/blob/main/CITATION.cff).
 
 ## License
 
