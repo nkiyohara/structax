@@ -161,7 +161,10 @@ def _capture_methods(tree):
             for name, value in changes.items():
                 object.__setattr__(node, name, value)
         return node
-    if isinstance(tree, (tuple, list, Mapping)):
+    if isinstance(tree, Mapping):
+        # All query mappings share the same dictionary layout and plan cache key.
+        return {key: _capture_methods(part) for key, part in tree.items()}
+    if isinstance(tree, (tuple, list)):
         return map_container(tree, lambda _, part: _capture_methods(part))
     return tree
 

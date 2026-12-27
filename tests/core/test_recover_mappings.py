@@ -110,3 +110,18 @@ def test_custom_mapping_constructor_contract():
     tagged = Tagged({1: state}, "v1")
     with pytest.raises(TypeError, match="Cannot reconstruct Tagged"):
         stx.recover(tagged, tagged)
+
+
+@pytest.mark.parametrize("kind", [UserDict, OrderedDict, MappingProxyType])
+def test_query_mappings_share_dict_layout_but_recovery_preserves_type(kind):
+    with stx.use_backend("numpy"):
+        operator = stx.diag(np.array([2.0, 3.0]))
+        queries = kind({"product": operator @ np.ones(2), "trace": stx.trace(operator)})
+        plan = stx.plan(queries)
+        assert plan is stx.plan(dict(queries))
+        for results in (stx.results(queries), plan.results(queries)):
+            assert type(results) is dict
+            saved = stx.recover(kind(results), kind(results))
+            assert type(saved) is kind
+            np.testing.assert_array_equal(saved["product"].unwrap(), [2, 3])
+            assert saved["trace"].unwrap() == 5
