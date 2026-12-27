@@ -625,14 +625,23 @@ is a few tenths of a percent at noise 1 and about 10% at noise 0.01. Use float64
 longer or more precise streams.
 
 `as_gaussian()` forms `S @ S.H`, whose entries are rounded, and can lose that
-combination entirely. `log_prob` on the online state checks for this. It returns
-`UNRESOLVED`, with NaN derivatives, if it finds a combination whose variance under
-`S` is at most `4 * eps` times the sum of its coordinates' contributions
-`abs(v[j]) ** 2 * variance[j]`. The check takes one extra solve with the factor that
-the density already uses. It searches along one direction, so several nearly lost
-combinations can hide each other, and the law from `as_gaussian()` does not repeat
-it. A covariance that rounding has made indefinite can report `VIOLATED` instead.
-In either case the state itself stays `OK`, so the stream can continue.
+combination entirely. `log_prob` on the online state looks for such a loss. It
+derives four candidate combinations `v` from fixed starting vectors, and returns
+`UNRESOLVED` with NaN derivatives if the variance of any of them under `S` is at most
+`4 * eps` times the sum of its coordinates' contributions `abs(v[j]) ** 2 * variance[j]`.
+A covariance that rounding has made indefinite can report `VIOLATED` instead. In either
+case the state itself stays `OK`, so the stream can continue.
+
+The candidates come from one O(n²) solve with the factor that the density already
+uses. They find a typical lost combination, but `OK` does not certify that every
+combination was kept, which would take another O(n³) decomposition. The check can miss
+a combination nearly orthogonal to all four starting vectors, or several nearly lost
+ones at once. The law from `as_gaussian()` does not run it.
+
+These limits assume products rounded as float32. On recent NVIDIA GPUs, JAX may use
+TF32 for float32 and complex64 products by default, which keeps 10 fraction bits.
+Densities of sharp float32 posteriors are then less accurate, even where they are
+`OK`. Set `jax.config.update("jax_default_matmul_precision", "highest")` for these.
 
 For a diagonal prior, pass `observation_like=stx.selection(indices, n)` to use
 linear storage with independent noise. A banded precision also supports local rows

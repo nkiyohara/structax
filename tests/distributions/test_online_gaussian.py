@@ -3079,6 +3079,13 @@ def test_block_resolution_depends_on_grouping(backend, dtype, complex_data):
             assert_close(sharp, 2 * noise / (noise + 4), rtol=tol, atol=0)
 
 
+@pytest.fixture
+def full_matmul_precision():
+    """Round JAX products as float32. NVIDIA GPUs may use TF32, with 10-bit fractions."""
+    with jax.default_matmul_precision("highest"):
+        yield
+
+
 def _long_stream(rows, steps):
     """Repeat one row with observations t, then return the state and its exact law."""
     row = rows[0]
@@ -3100,6 +3107,8 @@ def _long_stream(rows, steps):
     return final, exact
 
 
+# The bounds below are multiples of the machine epsilon of the stored dtype.
+@pytest.mark.usefixtures("full_matmul_precision")
 @pytest.mark.parametrize("complex_data", [False, True])
 def test_long_repeated_stream(dtype, complex_data):
     rows = _contrasts(dtype, complex_data)
@@ -3216,6 +3225,66 @@ def test_log_prob_refuses_lost_direction(backend, dtype, complex_data):
                 backend, lambda t, s=lost, z=zero: s.log_prob(t * z), arrays(backend, dtype)(1)
             )
             assert np.isnan(to_host_array(slope))
+
+
+def _lose_direction(initial, a, u, ratio):
+    """The state with root I - (1 - s) u uᴴ, whose variance along u is s² = ratio."""
+    u = u / np.linalg.norm(u)
+    root = np.eye(len(u)) - (1 - ratio**0.5) * np.outer(u, u.conj())
+    return replace(initial, _factor=a(root))
+
+
+def test_log_prob_probes_several_directions(backend, dtype):
+    # Weighed by the coordinate spreads, this row is orthogonal to the first start.
+    row = np.array([1, 1, -0.088293806])
+    a = arrays(backend, dtype)
+    initial = Gaussian.from_covariance(stx.dense(a(np.eye(3)))).online()
+    eps = np.finfo(dtype).eps
+    zero = a(np.zeros(3))
+    assert _lose_direction(initial, a, row, 64 * eps).log_prob.results(zero).status == 0
+    lost = _lose_direction(initial, a, row, 0.3 * eps).log_prob.results(zero)
+    assert lost.status != stx.Status.OK
+    assert np.isnan(to_host_array(lost.value))
+
+
+@pytest.mark.usefixtures("full_matmul_precision")
+def test_long_stream_probes_several_directions(dtype):
+    # The same row, observed 10,000 times. In float32 the ratio falls to about 0.3 eps.
+    # In float64 one update cannot carry enough precision to come near that.
+    row = jnp.array([[1, 1, -0.088293806]], dtype=dtype)
+    initial = Gaussian.from_covariance(stx.dense(jnp.eye(3, dtype=dtype))).online()
+    single = dtype == np.float32
+    precision = dtype(4000 if single else 1e7)
+
+    def step(state, _):
+        y = jnp.zeros(1, dtype=dtype)
+        return state.condition(stx.dense(row), y, noise_precision=precision), None
+
+    state = jax.jit(lambda s: jax.lax.scan(step, s, None, length=10_000)[0])(initial)
+    assert state.status == stx.Status.OK
+    answer = state.log_prob.results(jnp.zeros(3, dtype=dtype))
+    assert (answer.status == stx.Status.OK) == (not single)
+
+
+def test_log_prob_status_composes_with_recover(backend, dtype):
+    a = arrays(backend, dtype)
+    initial = Gaussian.from_covariance(stx.dense(a(np.eye(2)))).online()
+    eps = np.finfo(dtype).eps
+    x = a([0.5, 0.25])
+    fallback = initial.as_gaussian().log_prob.results(x)
+    lost = _lose_direction(initial, a, np.array([1.0, 0.75]), eps)
+    for state, status in ((initial, stx.Status.OK), (lost, None)):
+        answer = state.log_prob.results(x)
+        assert answer.status.dtype == fallback.status.dtype
+        assert to_host_array(answer.status).dtype == np.int32
+        assert (answer.status == stx.Status.OK) == (status is not None)
+        assert_close(stx.recover(answer, fallback).value, fallback.value, rtol=4 * eps, atol=0)
+    # A failure recorded in the state is reported as it is.
+    violated = replace(initial, status=initial.status + int(stx.Status.VIOLATED))
+    assert violated.log_prob.results(x).status == stx.Status.VIOLATED
+    batch = initial.log_prob.results(a(np.ones((2, 3))))
+    assert batch.status.dtype == fallback.status.dtype
+    assert batch.status.shape == (3,)
 
 
 def test_log_prob_shares_one_factorization(dtype):
