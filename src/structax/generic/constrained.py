@@ -730,6 +730,7 @@ def constrained_solution(query: ConstrainedSolve):
     when=hermitian,
     where=lambda q: isinstance(q.method, (CG, MINRES, GMRES)),
     method=Method,
+    guarantee="numerical",
     proof="Structax.Constrained.bordered_solution",
     reference=_REFERENCE,
 )

@@ -167,7 +167,25 @@ def selected_parts(choice, goal, limits, *, own):
                     "its derivative does not differentiate that approximation"
                 )
                 parts.append((source, "surrogate", note))
-        stack.extend(candidate.needs)
+        # An exact method with no derivative report cannot vouch for a fusion.
+        # A complete sketch sweep, however, explicitly reports an exact derivative.
+        method = _selected_method(current, candidate) if candidate.rule is None else None
+        projected = method is not None and (
+            not type(method).exact
+            or method._derivative_semantics(int(current.operator.read().shape[-1]), limits)
+            is not None
+        )
+        for need in candidate.needs:
+            producer = choice.get(need)
+            if (
+                projected
+                and producer is not None
+                and producer.rule is not None
+                and producer.rule.groups is not None
+            ):
+                stack.extend(producer.needs)
+            else:
+                stack.append(need)
     return parts
 
 

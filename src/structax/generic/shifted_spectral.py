@@ -296,6 +296,7 @@ def shifted_lanczos(action, b, *, shifts, limits, tolerances, absolute, max_iter
 @reduction(
     ShiftedSolveBatch,
     when=hermitian,
+    guarantee="numerical",
     proof="Structax.SpectralExtra.shifted_projection",
     reference=_JEGERLEHNER,
 )
@@ -320,6 +321,7 @@ def shared_shifted_lanczos(a: Operator, vector: Array, shifts, methods):
 @reduction(
     ShiftedSolve,
     when=hermitian,
+    guarantee="numerical",
     proof="Structax.SpectralExtra.shifted_projection",
     reference=_JEGERLEHNER,
 )
@@ -339,7 +341,7 @@ def read_shifted_lanczos(a: Operator, vector: Array, shifts, methods, index):
     )
 
 
-@tangent(ShiftedSolve, proof="Structax.SpectralExtra.shifted_variation")
+@tangent(ShiftedSolve, guarantee="numerical", proof="Structax.SpectralExtra.shifted_variation")
 def shifted_solve_tangent(query, value, d):
     """Solve the shifted system against db − dA x."""
     shift, method = query.shifts[query.index], query.methods[query.index]
@@ -347,7 +349,7 @@ def shifted_solve_tangent(query, value, d):
     return ask(solve(shifted_operator(query.operator, shift, method), residual, method=method))
 
 
-@pullback(ShiftedSolve, proof="Structax.SpectralExtra.shifted_variation")
+@pullback(ShiftedSolve, guarantee="numerical", proof="Structax.SpectralExtra.shifted_variation")
 def shifted_solve_pullback(query, value, cotangent):
     """Solve the adjoint shifted system and transpose the residual variation."""
     shift, method = query.shifts[query.index], query.methods[query.index]

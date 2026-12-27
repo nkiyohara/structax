@@ -177,6 +177,9 @@ class Rule:
     `statement` is the mathematics in one line, taken from the docstring. `proof` names
     the Lean theorem that proves it, and `reference` cites where a published method
     comes from. `explain` shows all three.
+    `guarantee` describes the local contract. Reductions and differentials default
+    to numerical for approximate methods. Fusions and differentials inherit their
+    producers' numerical or stochastic guarantees unless explicitly specified.
     `when` lists the properties the rule assumes of its operator, or one tuple per
     operator for a joint rule. `differentiates_forms` is true only for a derivative or tangent
     that must differentiate the forms it asks for, as `pullback` explains.
@@ -234,6 +237,13 @@ class Rule:
     def __post_init__(self):
         if self.kind not in get_args(RuleKind):
             raise RuleDefinitionError(f"Unknown rule kind {self.kind!r}")
+        if type(self.guarantee) is not str or self.guarantee not in (
+            "exact",
+            "numerical",
+            "stochastic",
+            "definitional",
+        ):
+            raise RuleDefinitionError(f"Invalid guarantee {self.guarantee!r} for {self.id}")
         if type(self.differentiates_forms) is not bool:
             raise RuleDefinitionError("differentiates_forms must be a boolean")
         if type(self.squares_condition) is not bool:
@@ -316,7 +326,19 @@ class RewriteStep:
         return self.result if self.backwards else self.source
 
 
+def _default_guarantee(method: type[Method] | None, producers: tuple[Rule, ...]) -> str:
+    """Method forwards a choice. Only a concrete algorithm contributes its own accuracy."""
+    if any(p.guarantee == "stochastic" for p in producers):
+        return "stochastic"
+    if method is not None and method is not Method and not method.exact:
+        return "numerical"
+    return "numerical" if any(p.guarantee == "numerical" for p in producers) else "exact"
+
+
 def _declare(kind: RuleKind, **fields: Any) -> Callable[[Callable], Rule]:
+    if fields.get("guarantee") is None:
+        fields["guarantee"] = _default_guarantee(fields.get("method"), fields.get("producers", ()))
+
     def declare(body: Callable) -> Rule:
         statement = (body.__doc__ or "").strip().split("\n\n")[0]
         return Rule(kind=kind, name=body.__name__, statement=statement, body=body, **fields)
@@ -541,8 +563,7 @@ def reduction(
         linearize=linearize,
         offer=offer,
         proof=proof,
-        guarantee=guarantee
-        or ("numerical" if method is not None and not method.exact else "exact"),
+        guarantee=guarantee,
         shares=shares,
         pattern=subject,
         reference=reference,
@@ -553,6 +574,7 @@ def reduction(
 def fusion(
     groups,
     *,
+    guarantee: str | None = None,
     producers: tuple[Rule, ...] = (),
     when: Properties = (),
     proof: str | None = None,
@@ -581,6 +603,7 @@ def fusion(
         groups=groups,
         producers=producers,
         when=when,
+        guarantee=guarantee,
         proof=proof,
         reference=reference,
         squares_condition=squares_condition,
@@ -618,6 +641,7 @@ def fact(
 def pullback(
     query: QueryTypes,
     *,
+    guarantee: str | None = None,
     where: Callable[[Query], bool] | None = None,
     differentiates_forms: bool = False,
     structured_rhs: bool = False,
@@ -668,6 +692,7 @@ def pullback(
         specializes=specializes,
         producers=producers,
         via=via,
+        guarantee=guarantee,
         proof=proof,
         reference=reference,
         method=method,
@@ -678,6 +703,7 @@ def pullback(
 def variation(
     query: QueryTypes,
     *,
+    guarantee: str | None = None,
     proof: str | None = None,
     tangent_space="real",
     producers=(),
@@ -698,6 +724,7 @@ def variation(
         "variation",
         query=query,
         producers=tuple(producers),
+        guarantee=guarantee,
         proof=proof,
         where=where,
         structured_rhs=True,
@@ -709,6 +736,7 @@ def variation(
 def tangent(
     query: QueryTypes,
     *,
+    guarantee: str | None = None,
     where: Callable[[Query], bool] | None = None,
     differentiates_forms: bool = False,
     specializes: Rule | None = None,
@@ -740,6 +768,7 @@ def tangent(
         specializes=specializes,
         producers=producers,
         via=via,
+        guarantee=guarantee,
         proof=proof,
         reference=reference,
         method=method,
@@ -867,8 +896,6 @@ class Rules:
         for rule in self.rules:
             if not isinstance(rule, Rule):
                 raise RuleDefinitionError("Expected a Rule")
-            if rule.guarantee not in ("exact", "numerical", "stochastic", "definitional"):
-                raise RuleDefinitionError(f"Invalid guarantee for {rule.id}")
             if rule.id in ids and ids[rule.id] is not rule:
                 raise RuleDefinitionError(f"Duplicate rule ID {rule.id}")
             ids[rule.id] = rule

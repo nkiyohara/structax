@@ -74,6 +74,13 @@ def test_spectral_queries_share_the_same_default_end():
     }
 
 
+@pytest.mark.parametrize("name", ["fusion", "pullback", "tangent", "variation"])
+def test_rule_authors_can_declare_a_local_guarantee(name):
+    parameter = inspect.signature(getattr(stx.rules, name)).parameters["guarantee"]
+    assert parameter.kind is inspect.Parameter.KEYWORD_ONLY
+    assert parameter.default is None
+
+
 def test_rule_author_names_and_tensor_query_signature():
     forms = stx.rules.forms
     assert isinstance(forms.sqrt_factor, forms.FactoredForm)

@@ -168,13 +168,13 @@ def _cheb_value(q, a, vector):
     return value
 
 
-@tangent(ChebyshevAction, proof="Structax.SpectralExtra.chebyshev")
+@tangent(ChebyshevAction, proof="Structax.Derivatives.apply_variation")
 def chebyshev_tangent(query, value, d):
     """Differentiate the fixed Chebyshev polynomial action."""
     return d(lambda q: _cheb_value(q, q.operator, q.vector))
 
 
-@pullback(ChebyshevAction, proof="Structax.SpectralExtra.chebyshev")
+@pullback(ChebyshevAction, proof="Structax.Derivatives.apply_pullback")
 def chebyshev_pullback(query, value, cotangent):
     """Transpose the variation of the fixed Chebyshev polynomial action."""
     coefficients = tuple(c.conjugate() for c in query.coefficients[query.index])

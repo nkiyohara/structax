@@ -525,6 +525,7 @@ def _product_action(q):
 @tangent(
     Apply,
     where=_product_action,
+    guarantee="numerical",
     specializes=tangents.apply_tangent,
     proof=SYLVESTER,
     reference=DAVIS_KAHAN,
@@ -610,6 +611,7 @@ def _pairing(a, v, left, right):
 @pullback(
     Apply,
     where=_product_action,
+    guarantee="numerical",
     specializes=derivatives.apply_pullback,
     proof=SYLVESTER,
     reference=DAVIS_KAHAN,
@@ -670,6 +672,7 @@ def trace_ritz_product(a: Product, forms: Any) -> Array:
 @tangent(
     Trace,
     where=_product_trace,
+    guarantee="numerical",
     specializes=tangents.nested_trace_tangent,
     proof="Structax.Derivatives.trace_cyclic_function_product",
 )
@@ -693,6 +696,7 @@ def trace_ritz_product_tangent(query: Trace, value: Array, d: Any) -> Array:
 @pullback(
     Trace,
     where=_product_trace,
+    guarantee="numerical",
     specializes=derivatives.nested_trace_pullback,
     proof="Structax.Derivatives.trace_cyclic_function_product",
 )
@@ -790,7 +794,12 @@ def _readout_differentials():
             ("pullback", pullback, reverse, _readout_pullback),
         ):
             rule = decorator(
-                query, where=where, specializes=base, proof=SYLVESTER, reference=DAVIS_KAHAN
+                query,
+                where=where,
+                specializes=base,
+                guarantee="numerical",
+                proof=SYLVESTER,
+                reference=DAVIS_KAHAN,
             )(body)
             yield replace(rule, name=f"ritz_projector_{name}_{kind}")
 

@@ -30,7 +30,7 @@ from structax.generic.identities import (
     woodbury,
 )
 from structax.operators import Block, Dense, Inverse, Kronecker, Product, Sum
-from structax.queries import DiagonalEntries
+from structax.queries import Apply, DiagonalEntries, Norm
 from structax.rules import Rules, reduction
 
 LEAN = Path(__file__).resolve().parents[2] / "lean"
@@ -370,6 +370,10 @@ def test_the_library_declares_krylov_and_separable_theorems():
 def test_default_rule_theorem_references_resolve():
     rules = tuple(default_rules)
     assert len(rules) >= 750
+    for rule in rules:
+        if rule.proof is not None:
+            citation = lean().Obligation(rule, rule.proof)
+            assert (citation.role == "delegation") == bool(citation.upstream), rule
     assert set(tensor_network_rewrites.rules) <= set(rules)
     placeholders = {"Matrix.ext_iff", "Matrix.ext", "Eq.refl", "rfl", "True.intro"}
     assert not [(r.name, r.proof) for r in rules if r.proof in placeholders]
@@ -1809,3 +1813,260 @@ def test_guarded_divisor_accepts_commutative_reorderings(flip_mask, flip_test):
         query = stx.solve(stx.diag(np.array([2.0, 4.0])), np.ones(2))
         proof = lean().prove(stx.plan(query, rules=rules))
     assert proof.full_plan, proof.gaps
+
+
+def test_ritz_projector_exports_only_numerical_support_for_the_retained_basis():
+    a = stx.dense(np.diag([1.0, 3.0]), stx.hermitian)
+    projector = stx.linalg.spectral_projector(
+        a, rank=1, method=stx.methods.LOBPCG(), start=np.eye(2), separation=2.0
+    )
+    proof = lean().prove(stx.plan(stx.trace(projector)))
+    assert {s.rule.name for s in proof.numerical_specs} == {
+        "ritz_projector_query",
+        "ritz_projector_basis",
+        "ritz_evidence",
+    }
+    assert "Structax.Spectral.lobpcg_eigenpairs" not in proof.theorems
+    assert not proof.full_plan
+
+
+def test_stochastic_rule_without_a_method_is_numerical():
+    @reduction(DiagonalEntries, guarantee="stochastic", proof="Matrix.diag_apply")
+    def estimate(a: Dense):
+        return kernels.diagonal(a.matrix)
+
+    plan = stx.plan(stx.diagonal(stx.dense(np.eye(2))), rules=Rules((estimate,)))
+    proof = lean().prove(plan)
+    assert not proof.obligations and not proof.theorems
+    assert proof.numerical_specs == (lean().NumericalSpec(estimate, (), estimate.proof),)
+    assert not proof.full_plan
+
+
+def test_custom_fusion_inherits_nested_numerical_producers():
+    from structax.rules import fusion
+
+    @fusion(lambda queries, identify: ())
+    def grouped(a, queries):
+        return ()
+
+    assert not lean()._numerical(grouped)
+    estimate = replace(grouped, guarantee="stochastic")
+    nested = replace(grouped, producers=(replace(grouped, producers=(estimate,)),))
+    assert lean()._numerical(nested)
+
+
+@pytest.mark.parametrize("kind", ["pullback", "tangent"])
+def test_chebyshev_differential_cannot_claim_the_forward_recurrence(kind):
+    rule = next(r for r in default_rules if r.name == f"chebyshev_{kind}")
+    recurrence = "Structax.SpectralExtra.chebyshev"
+    assert rule.proof != recurrence
+    citation = lean().Obligation(rule, rule.proof)
+    assert citation.role == "delegation" and "Chebyshev" in citation.upstream
+    opposite = "tangent" if kind == "pullback" else "pullback"
+    other = next(r for r in default_rules if r.name == f"chebyshev_{opposite}")
+    for theorem in (recurrence, other.proof):
+        with pytest.raises(ValueError, match="differential"):
+            lean().Obligation(replace(rule, proof=theorem), theorem)
+
+
+@pytest.mark.parametrize(
+    ("guarantee", "names"),
+    [
+        ("exact", ("diagonal_graph", "solve_cyclic_reduction")),
+        ("exact", ("rational_by_solves", "metric_eigenvalues")),
+        ("stochastic", ("shared_probes", "shared_lanczos")),
+        ("numerical", ("shared_shifted_gmres", "shared_krylov")),
+        ("numerical", ("iterative_kernel_solve", "iterative_constrained_solution")),
+        ("numerical", ("shared_shifted_lanczos", "read_shifted_lanczos")),
+        ("numerical", ("refinement_change", "refinement_pullback", "adi_pullback")),
+        (
+            "numerical",
+            (
+                "ritz_projector_basis",
+                "ritz_basis",
+                "ritz_evidence",
+                "ritz_projector_query",
+                "trace_ritz_product",
+            ),
+        ),
+        (
+            "numerical",
+            tuple(
+                f"{operation}_{kind}"
+                for operation in (
+                    "sketch_trace",
+                    "sketch_diagonal",
+                    "slq_quadrature",
+                    "trace_log_slq",
+                    "shifted_solve",
+                    "arnoldi_function",
+                    "lanczos_function",
+                    "phi_action",
+                    "inverse_graph",
+                )
+                for kind in ("pullback", "tangent")
+            ),
+        ),
+    ],
+)
+def test_algorithm_guarantees(guarantee, names):
+    rules = {r.name: r for r in default_rules}
+    for name in names:
+        assert rules[name].guarantee == guarantee, name
+        assert lean()._numerical(rules[name]) == (guarantee != "exact"), name
+
+
+def test_default_guarantees_cover_all_producers_and_preconditioners():
+    for rule in default_rules:
+        assert lean()._numerical(rule) == (rule.guarantee in ("numerical", "stochastic")), rule
+    proposal = next(r for r in default_rules if r.kind == "preconditioner")
+    assert lean()._numerical(replace(proposal, guarantee="exact"))
+
+
+def test_custom_fusion_reports_the_method_selected_on_a_projection():
+    original = next(r for r in default_rules if r.name == "shared_probes")
+    custom = replace(original, name="pair", producers=(), guarantee="exact")
+    rules = default_rules.without(original.name).extend(custom)
+    a = stx.dense(jnp.eye(5))
+    options = dict(method=stx.methods.Hutchinson(4), key=jax.random.key(7))
+    plan = stx.plan((stx.trace(a, **options), stx.diagonal(a, **options)), rules=rules)
+    (spec,) = lean().prove(plan).numerical_specs
+    assert spec.rule is custom
+    assert spec.methods == (stx.methods.Hutchinson,)
+
+
+def test_reading_a_root_exposes_the_factorization_obligation():
+    a = stx.diag(np.arange(1.0, 9.0), stx.positive_definite) + stx.low_rank(np.ones((8, 2)))
+    query = stx.linalg.sqrt_factor(a, method=stx.methods.QRCholesky())
+    proof = lean().prove(stx.plan(query, limits=stx.Limits(max_dense_entries=64)))
+    read = next(o for o in proof.coverage.delegations if o.rule.name == "sqrt_factor_qr")
+    assert read.role == "delegation"
+    assert read.theorem == "Structax.SelectionLowRank.root_read"
+    assert "A = S Sᴴ" in read.upstream and read.upstream in proof.source
+    assert read not in proof.coverage.algebraic
+    assert read not in proof.coverage.definitional
+
+
+def test_a_differential_must_cite_its_own_query_domain():
+    original = next(r for r in default_rules if r.name == "apply_pullback")
+    assert lean().Obligation(original, original.proof).role == "identity"
+    for theorem in ("Structax.Derivatives.logdet", "Matrix.mul_apply", "Structax.Updates.woodbury"):
+        with pytest.raises(ValueError, match="differential"):
+            lean().Obligation(replace(original, proof=theorem), theorem)
+
+
+def test_methods_supply_defaults_and_producers_compose_with_exact_methods():
+    from structax.rules import tangent
+
+    def action(a, vector):
+        return a.matvec(vector)
+
+    forwarded = reduction(Apply, method=stx.methods.Method)(action)
+    iterative = reduction(Apply, method=stx.methods.CG)(action)
+    assert not lean()._numerical(forwarded)
+    assert lean()._numerical(iterative)
+    composed = tangent(Apply, method=stx.methods.QRCholesky, producers=(iterative,))(action)
+    assert lean()._numerical(composed)
+    assert lean()._numerical(replace(composed, guarantee="exact"))
+
+
+def test_trace_from_diagonal_is_definitional():
+    rule = next(r for r in default_rules if r.proof == "Structax.Closure.trace_from_diagonal")
+    obligation = lean().Obligation(rule, rule.proof)
+    assert obligation.role == "definitional"
+    assert obligation.upstream is None
+
+
+@pytest.mark.parametrize(("mode", "kind"), [("forward", "tangent"), ("reverse", "pullback")])
+def test_ritz_differentials_report_the_numerical_sylvester_solve(mode, kind):
+    from structax.interop.lean._provenance import _derivative_steps
+
+    a = stx.dense(jnp.diag(jnp.array([1.0, 3.0])), stx.hermitian)
+    p = stx.linalg.spectral_projector(
+        a, rank=1, method=stx.methods.LOBPCG(), start=jnp.eye(2), separation=2.0
+    )
+    b = jnp.ones(2)
+    queries = (p @ b, stx.trace(p @ a), stx.diagonal(p), stx.quadratic_form(p, b))
+    names = (
+        "ritz_projector",
+        "trace_ritz_product",
+        "ritz_projector_diagonal",
+        "ritz_projector_quadratic_form",
+    )
+    plan = stx.plan(queries)
+    proof = lean().prove(plan, derivative=mode)
+    gaps = {g.root: g.reason for g in proof.gaps if g.derivative == mode}
+    for i, (name, (goal, args)) in enumerate(zip(names, plan._assembled.graph.roots, strict=True)):
+        rule = next(r for r in default_rules if r.name == f"{name}_{kind}")
+        reason = f"{rule.name} has a numerical specification"
+        assert rule.guarantee == "numerical"
+        assert gaps[i] == reason
+        assert all(o.rule is not rule for o in proof.obligations)
+        with pytest.raises(stx.Unsupported, match=reason):
+            tuple(_derivative_steps(plan, i, goal, args, mode, lean().theorems()))
+
+
+@pytest.mark.parametrize(
+    ("name", "extra", "premise"),
+    [
+        ("chebyshev_tangent", Apply, "Chebyshev"),
+        ("trace_pullback", Norm, "rank"),
+    ],
+)
+def test_multi_query_citations_retain_each_required_premise(name, extra, premise):
+    original = next(r for r in default_rules if r.name == name)
+    rule = replace(original, query=(*original.query_types, extra))
+    citation = lean().Obligation(rule, rule.proof)
+    assert citation.role == "delegation"
+    assert premise in citation.upstream
+
+
+def test_forward_power_identity_needs_a_delegated_differential():
+    power = next(r for r in default_rules if r.name == "power_kronecker_tangent")
+    assert lean().Obligation(power, power.proof).role == "delegation"
+    tangent = next(r for r in default_rules if r.name == "apply_tangent")
+    with pytest.raises(ValueError, match="differential"):
+        lean().Obligation(replace(tangent, proof=power.proof), power.proof)
+
+
+@pytest.mark.parametrize("kind", ["tangent", "pullback"])
+def test_cyclic_trace_does_not_supply_the_projector_variation(kind):
+    rule = next(r for r in default_rules if r.name == f"projected_product_trace_{kind}")
+    citation = lean().Obligation(rule, rule.proof)
+    assert citation.role == "delegation"
+    assert "Structax.Derivatives.function" in citation.upstream
+
+
+@pytest.mark.parametrize(("mode", "kind"), [("forward", "tangent"), ("reverse", "pullback")])
+def test_out_of_tree_differential_without_a_reviewed_domain_is_a_gap(tmp_path, mode, kind):
+    (tmp_path / "Structax").symlink_to(LEAN / "Structax", target_is_directory=True)
+    original = next(r for r in default_rules if r.name == f"apply_{kind}")
+    theorem = "Structax.Custom.action"
+    (tmp_path / "Structax.lean").write_text(
+        f"""import Structax.DiagonalDeriv
+open ContinuousLinearMap
+theorem {theorem} (d b : ℝ) :
+    HasFDerivAt (fun p : ℝ × ℝ => p.1 * p.2)
+      (d • snd ℝ ℝ ℝ + b • fst ℝ ℝ ℝ) (d, b) :=
+  Structax.Diagonal.action_derivative d b
+""",
+        encoding="utf-8",
+    )
+    external = replace(original, proof=theorem)
+    rules = default_rules.without(original.name).extend(external)
+    query = stx.diag(jnp.array([1.0, 2.0])) @ jnp.ones(2)
+    proof = lean().prove(stx.plan(query, rules=rules), lean_root=tmp_path, derivative=mode)
+    (gap,) = proof.gaps
+    assert gap.derivative == mode and theorem in gap.reason
+    assert theorem not in proof.theorems
+    assert not proof.full_plan and not proof.derivative.agreement
+    assert proof.certificates[0].derivative_declaration is None
+
+
+@pytest.mark.parametrize("name", ["adi_pullback", "network_apply_pullback"])
+def test_action_pullbacks_require_the_adjoint_pairing(name):
+    rule = next(r for r in default_rules if r.name == name)
+    assert rule.proof == "Structax.Derivatives.apply_pullback"
+    tangent = "Structax.Derivatives.apply"
+    with pytest.raises(ValueError, match="differential"):
+        lean().Obligation(replace(rule, proof=tangent), tangent)

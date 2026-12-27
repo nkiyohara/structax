@@ -190,6 +190,7 @@ def resolved_kernel_solve(a: _KernelShift, forms, vector):
     when=hermitian,
     where=lambda q: q.method is not None,
     method=Method,
+    guarantee="numerical",
     proof=_PROOF,
 )
 def iterative_kernel_solve(query: CompatibleSolve):
