@@ -515,3 +515,53 @@ def test_a_complete_sweep_does_not_make_another_sketch_rule_exact():
     np.testing.assert_allclose(gradient, jnp.eye(3), atol=1e-12)
     with pytest.raises(stx.Unsupported, match=r"'target'.*stx\.methods\.XTrace\(num_probes=8\)"):
         plan.cost(derivative="hvp")
+
+
+@pytest.mark.parametrize("guarantee", ["numeric", "bogus", 1])
+def test_invalid_guarantees_fail_when_declaring_a_rule(guarantee):
+    with pytest.raises(RuleDefinitionError, match="guarantee"):
+        tangent(Trace, guarantee=guarantee)(_body)
+
+
+def test_a_methodless_numerical_fusion_limits_both_derivatives():
+    from structax.generic.closure import logabsdet_leaf, slogdet_leaf
+
+    def paired(queries, identify):
+        signed, magnitude = queries
+        if identify(signed.operator) == identify(magnitude.operator):
+            yield signed.operator, queries
+
+    @stx.rules.fusion(paired, guarantee="numerical")
+    def estimated_pair(a, queries):
+        phase, magnitude = slogdet_leaf.body(a)
+        return (phase, magnitude), magnitude
+
+    a = stx.diag(np.array([-2.0, 3.0]))
+    rules = stx.rules.Rules((slogdet_leaf, logabsdet_leaf, estimated_pair))
+    plan = stx.plan((stx.slogdet(a), stx.logabsdet(a)), rules=rules)
+    assert plan.rules_used == (estimated_pair,)
+    assert [s.kind for s in plan.derivative_semantics] == ["surrogate", "surrogate"]
+    assert all(s.order == 1 and "estimated_pair" in s.describe() for s in plan.derivative_semantics)
+
+
+def test_fused_hutchinson_projections_keep_the_fixed_key_derivative():
+    a = operator()
+    options = dict(method=Hutchinson(4), key=KEY)
+    plan = stx.plan((stx.trace(a, **options), stx.diagonal(a, **options)))
+    assert any(r.name == "shared_probes" for r in plan.rules_used)
+    assert [s.kind for s in plan.derivative_semantics] == ["approximation", "approximation"]
+
+
+def test_fused_slq_projections_keep_the_fixed_key_derivative():
+    a = operator()
+    options = dict(method=SLQ(4, num_steps=2), key=KEY)
+    plan = stx.plan((stx.logdet(a, **options), stx.slogdet(a, **options)), limits=NO_FORM)
+    assert any(r.name == "shared_lanczos" for r in plan.rules_used)
+    assert [s.kind for s in plan.derivative_semantics] == ["approximation", "approximation"]
+
+
+def test_metric_eigenvalues_inherit_exact_eigenpairs():
+    plan = stx.plan(stx.eigvals(operator(), metric=operator(jnp.eye(3))))
+    assert any(r.name == "metric_eigenvalues" for r in plan.rules_used)
+    assert plan.exact
+    assert [s.kind for s in plan.derivative_semantics] == ["exact"]

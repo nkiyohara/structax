@@ -533,7 +533,7 @@ def is_adi(query):
     specializes=apply_pullback,
     where=is_adi,
     guarantee="numerical",
-    proof="Structax.Derivatives.apply",
+    proof="Structax.Derivatives.apply_pullback",
     reference=_ADI_REFERENCE,
 )
 def adi_pullback(query: Apply, value: Array, cotangent: Array) -> Pullback:

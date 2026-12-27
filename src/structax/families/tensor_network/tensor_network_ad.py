@@ -143,7 +143,7 @@ def _rhs_columns(query):
     Apply,
     where=_wire_query,
     specializes=apply_pullback,
-    proof="Structax.Derivatives.apply",
+    proof="Structax.Derivatives.apply_pullback",
 )
 def network_apply_pullback(query, value, cotangent, *, original):
     """Join the output cotangent and conjugated right-hand side over the RHS columns."""

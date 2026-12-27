@@ -72,13 +72,13 @@ _DELEGATIONS = {
 # Domains of the differential statements. A theorem resolving in the index
 # establishes neither that it concerns a variation nor which query it supports.
 _DIRECTED: dict[str, tuple[str, tuple[type[q.Query], ...]]] = {
+    "Structax.Derivatives.apply": ("tangent", (q.Apply,)),
     "Structax.Derivatives.apply_variation": ("tangent", (q.Apply, ChebyshevAction)),
     "Structax.Derivatives.apply_pullback": ("pullback", (q.Apply, ChebyshevAction)),
     "Structax.Derivatives.quad_pullback": ("pullback", (q.QuadraticForm,)),
 }
 
 _DIFFERENTIAL_DOMAINS: dict[str, tuple[type[q.Query], ...]] = {
-    "Structax.Derivatives.apply": (q.Apply,),
     "Structax.Derivatives.sample": (q.Sample,),
     "Structax.Derivatives.quad": (q.QuadraticForm,),
     "Structax.Derivatives.selected_entries": (q.DiagonalEntries,),
@@ -159,11 +159,23 @@ _DIFFERENTIAL_DOMAINS: dict[str, tuple[type[q.Query], ...]] = {
     "Structax.SparseQR.optimality_variation": (q.Apply,),
     "Structax.Sparse.inverse_contraction_derivative": (SparseInverseBlock,),
     "Structax.Sparse.selected_inverse_derivative": (SelectedInverseEntries,),
-    "Structax.SpectralDeriv.power_kronecker": (q.Apply,),
     "Structax.SpectralExtra.shifted_variation": (RationalAction, q.ShiftedSolve),
     "Structax.SymplecticAngles.principal_angles_variation": (PrincipalAngles,),
     "Structax.ToeplitzSelection.inverse_variation": (q.DiagonalEntries, q.Trace),
 }
+
+
+def supports_differential(rule: Rule, theorem: str) -> bool:
+    """Require a reviewed statement for every query served by the differential."""
+    if theorem == "Structax.SpectralDeriv.power_kronecker":
+        # Distribution of a matrix power only justifies the forward rewrite.
+        domains: tuple[type[q.Query], ...] = (q.Apply,) if rule.via is not None else ()
+    elif theorem in _DIRECTED:
+        kind, queries = _DIRECTED[theorem]
+        domains = queries if rule.kind == kind else ()
+    else:
+        domains = _DIFFERENTIAL_DOMAINS.get(theorem, ())
+    return bool(rule.query_types) and all(t in domains for t in rule.query_types)
 
 
 @dataclass(frozen=True)
@@ -174,24 +186,24 @@ class Obligation:
     theorem: str | None
 
     def __post_init__(self):
-        if self.theorem and self.rule.kind in DIFFERENTIALS:
-            domains = _DIFFERENTIAL_DOMAINS.get(self.theorem, ())
-            if self.theorem in _DIRECTED:
-                kind, queries = _DIRECTED[self.theorem]
-                domains = queries if self.rule.kind == kind else ()
-            if not self.rule.query_types or not all(t in domains for t in self.rule.query_types):
-                raise ValueError(
-                    f"{self.theorem} does not support the differential {self.rule.name}"
-                )
+        if (
+            self.theorem
+            and self.rule.kind in DIFFERENTIALS
+            and not supports_differential(self.rule, self.theorem)
+        ):
+            raise ValueError(f"{self.theorem} does not support the differential {self.rule.name}")
 
     @property
     def upstream(self) -> str | None:
         """The obligation that the cited implication consumes, if any."""
         if self.rule.via is not None:
             return f"the delegated query's {self.rule.kind}"
-        if self.rule.kind in DIFFERENTIALS and self.rule.query is ChebyshevAction:
-            return "the variation of the scaled Chebyshev polynomial matrix"
-        if self.theorem == "Structax.Derivatives.trace_curve" and self.rule.query is q.Norm:
+        if self.rule.kind in DIFFERENTIALS:
+            if ChebyshevAction in self.rule.query_types:
+                return "the variation of the scaled Chebyshev polynomial matrix"
+            if self.theorem == "Structax.Derivatives.trace_cyclic_function_product":
+                return "projector variation (Structax.Derivatives.function) and the product rule"
+        if self.theorem == "Structax.Derivatives.trace_curve" and q.Norm in self.rule.query_types:
             return "the projector norm as a function of its locally constant rank"
         return _DELEGATIONS.get(self.theorem) if self.theorem else None
 

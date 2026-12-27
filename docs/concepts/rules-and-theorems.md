@@ -810,7 +810,7 @@ This page is generated from `structax.api.default_rules` and the Lean library.
 | Rule | Kind | Statement | Lean theorem |
 |---|---|---|---|
 | `contract_pullback` | pullback | Pair each varied generator or wire weight with its fixed contraction environment. | `Structax.Hypergraph.hole_vjp_trace_identity` |
-| `network_apply_pullback` | pullback | Join the output cotangent and conjugated right-hand side over the RHS columns. | `Structax.Derivatives.apply` |
+| `network_apply_pullback` | pullback | Join the output cotangent and conjugated right-hand side over the RHS columns. | `Structax.Derivatives.apply_pullback` |
 | `network_dense_entries_pullback` | pullback | Read the flattened matrix cotangent in the tensor's original boundary coordinates. | `Structax.Hypergraph.hole_vjp_trace_identity` |
 | `network_diagonal_pullback` | pullback | Seed the tensor's flattened diagonal support at the requested offset. | `Structax.Protocols.entries_pairing` |
 | `network_frobenius_pullback` | pullback | Use the fixed network, scaled by its Frobenius norm, as the contraction seed. | `Structax.SelectionLowRank.frobenius_differential` |
@@ -1689,7 +1689,7 @@ This page is generated from `structax.api.default_rules` and the Lean library.
 
 | Rule | Kind | Statement | Lean theorem |
 |---|---|---|---|
-| `adi_pullback` | pullback | Solve the adjoint equation using conjugated shifts. | `Structax.Derivatives.apply` |
+| `adi_pullback` | pullback | Solve the adjoint equation using conjugated shifts. | `Structax.Derivatives.apply_pullback` |
 | `solve_adi` | reduction | Solve a weighted Kronecker sum by alternating shifted axis solves. | `Structax.Preconditioning.adi_step` |
 
 ## `structax.preconditioning.policy`

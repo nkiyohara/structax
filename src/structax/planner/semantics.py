@@ -167,7 +167,20 @@ def selected_parts(choice, goal, limits, *, own):
                     "its derivative does not differentiate that approximation"
                 )
                 parts.append((source, "surrogate", note))
-        stack.extend(candidate.needs)
+        # A projection's named method already describes its share of the joint
+        # computation. Still visit every dependency of the producer.
+        projected = candidate.rule is None and _selected_method(current, candidate) is not None
+        for need in candidate.needs:
+            producer = choice.get(need)
+            if (
+                projected
+                and producer is not None
+                and producer.rule is not None
+                and producer.rule.groups is not None
+            ):
+                stack.extend(producer.needs)
+            else:
+                stack.append(need)
     return parts
 
 

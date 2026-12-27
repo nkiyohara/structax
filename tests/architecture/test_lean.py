@@ -30,7 +30,7 @@ from structax.generic.identities import (
     woodbury,
 )
 from structax.operators import Block, Dense, Inverse, Kronecker, Product, Sum
-from structax.queries import DiagonalEntries
+from structax.queries import Apply, DiagonalEntries, Norm
 from structax.rules import Rules, reduction
 
 LEAN = Path(__file__).resolve().parents[2] / "lean"
@@ -1956,7 +1956,6 @@ def test_a_differential_must_cite_its_own_query_domain():
 
 
 def test_methods_supply_defaults_and_producers_compose_with_exact_methods():
-    from structax.queries import Apply
     from structax.rules import tangent
 
     def action(a, vector):
@@ -1976,3 +1975,98 @@ def test_trace_from_diagonal_is_definitional():
     obligation = lean().Obligation(rule, rule.proof)
     assert obligation.role == "definitional"
     assert obligation.upstream is None
+
+
+@pytest.mark.parametrize(("mode", "kind"), [("forward", "tangent"), ("reverse", "pullback")])
+def test_ritz_differentials_report_the_numerical_sylvester_solve(mode, kind):
+    from structax.interop.lean._provenance import _derivative_steps
+
+    a = stx.dense(jnp.diag(jnp.array([1.0, 3.0])), stx.hermitian)
+    p = stx.linalg.spectral_projector(
+        a, rank=1, method=stx.methods.LOBPCG(), start=jnp.eye(2), separation=2.0
+    )
+    b = jnp.ones(2)
+    queries = (p @ b, stx.trace(p @ a), stx.diagonal(p), stx.quadratic_form(p, b))
+    names = (
+        "ritz_projector",
+        "trace_ritz_product",
+        "ritz_projector_diagonal",
+        "ritz_projector_quadratic_form",
+    )
+    plan = stx.plan(queries)
+    proof = lean().prove(plan, derivative=mode)
+    gaps = {g.root: g.reason for g in proof.gaps if g.derivative == mode}
+    for i, (name, (goal, args)) in enumerate(zip(names, plan._assembled.graph.roots, strict=True)):
+        rule = next(r for r in default_rules if r.name == f"{name}_{kind}")
+        reason = f"{rule.name} has a numerical specification"
+        assert rule.guarantee == "numerical"
+        assert gaps[i] == reason
+        assert all(o.rule is not rule for o in proof.obligations)
+        with pytest.raises(stx.Unsupported, match=reason):
+            tuple(_derivative_steps(plan, i, goal, args, mode, lean().theorems()))
+
+
+@pytest.mark.parametrize(
+    ("name", "extra", "premise"),
+    [
+        ("chebyshev_tangent", Apply, "Chebyshev"),
+        ("trace_pullback", Norm, "rank"),
+    ],
+)
+def test_multi_query_citations_retain_each_required_premise(name, extra, premise):
+    original = next(r for r in default_rules if r.name == name)
+    rule = replace(original, query=(*original.query_types, extra))
+    citation = lean().Obligation(rule, rule.proof)
+    assert citation.role == "delegation"
+    assert premise in citation.upstream
+
+
+def test_forward_power_identity_needs_a_delegated_differential():
+    power = next(r for r in default_rules if r.name == "power_kronecker_tangent")
+    assert lean().Obligation(power, power.proof).role == "delegation"
+    tangent = next(r for r in default_rules if r.name == "apply_tangent")
+    with pytest.raises(ValueError, match="differential"):
+        lean().Obligation(replace(tangent, proof=power.proof), power.proof)
+
+
+@pytest.mark.parametrize("kind", ["tangent", "pullback"])
+def test_cyclic_trace_does_not_supply_the_projector_variation(kind):
+    rule = next(r for r in default_rules if r.name == f"projected_product_trace_{kind}")
+    citation = lean().Obligation(rule, rule.proof)
+    assert citation.role == "delegation"
+    assert "Structax.Derivatives.function" in citation.upstream
+
+
+@pytest.mark.parametrize(("mode", "kind"), [("forward", "tangent"), ("reverse", "pullback")])
+def test_out_of_tree_differential_without_a_reviewed_domain_is_a_gap(tmp_path, mode, kind):
+    (tmp_path / "Structax").symlink_to(LEAN / "Structax", target_is_directory=True)
+    original = next(r for r in default_rules if r.name == f"apply_{kind}")
+    theorem = "Structax.Custom.action"
+    (tmp_path / "Structax.lean").write_text(
+        f"""import Structax.DiagonalDeriv
+open ContinuousLinearMap
+theorem {theorem} (d b : ℝ) :
+    HasFDerivAt (fun p : ℝ × ℝ => p.1 * p.2)
+      (d • snd ℝ ℝ ℝ + b • fst ℝ ℝ ℝ) (d, b) :=
+  Structax.Diagonal.action_derivative d b
+""",
+        encoding="utf-8",
+    )
+    external = replace(original, proof=theorem)
+    rules = default_rules.without(original.name).extend(external)
+    query = stx.diag(jnp.array([1.0, 2.0])) @ jnp.ones(2)
+    proof = lean().prove(stx.plan(query, rules=rules), lean_root=tmp_path, derivative=mode)
+    (gap,) = proof.gaps
+    assert gap.derivative == mode and theorem in gap.reason
+    assert theorem not in proof.theorems
+    assert not proof.full_plan and not proof.derivative.agreement
+    assert proof.certificates[0].derivative_declaration is None
+
+
+@pytest.mark.parametrize("name", ["adi_pullback", "network_apply_pullback"])
+def test_action_pullbacks_require_the_adjoint_pairing(name):
+    rule = next(r for r in default_rules if r.name == name)
+    assert rule.proof == "Structax.Derivatives.apply_pullback"
+    tangent = "Structax.Derivatives.apply"
+    with pytest.raises(ValueError, match="differential"):
+        lean().Obligation(replace(rule, proof=tangent), tangent)

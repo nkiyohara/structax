@@ -237,6 +237,13 @@ class Rule:
     def __post_init__(self):
         if self.kind not in get_args(RuleKind):
             raise RuleDefinitionError(f"Unknown rule kind {self.kind!r}")
+        if type(self.guarantee) is not str or self.guarantee not in (
+            "exact",
+            "numerical",
+            "stochastic",
+            "definitional",
+        ):
+            raise RuleDefinitionError(f"Invalid guarantee {self.guarantee!r} for {self.id}")
         if type(self.differentiates_forms) is not bool:
             raise RuleDefinitionError("differentiates_forms must be a boolean")
         if type(self.squares_condition) is not bool:
@@ -889,8 +896,6 @@ class Rules:
         for rule in self.rules:
             if not isinstance(rule, Rule):
                 raise RuleDefinitionError("Expected a Rule")
-            if rule.guarantee not in ("exact", "numerical", "stochastic", "definitional"):
-                raise RuleDefinitionError(f"Invalid guarantee for {rule.id}")
             if rule.id in ids and ids[rule.id] is not rule:
                 raise RuleDefinitionError(f"Duplicate rule ID {rule.id}")
             ids[rule.id] = rule
