@@ -941,3 +941,24 @@ def test_selection_requires_a_bound_for_both_outputs(order, lean_library):
     contraction, solve = chosen.results(queries)[::order]
     np.testing.assert_allclose(contraction.value, data.contraction, rtol=1e-11)
     np.testing.assert_allclose(data.coefficient @ solve.value, data.contraction, atol=1e-10)
+
+
+def test_mutating_kernel_cannot_change_the_mixed_evidence_inputs(accepted, monkeypatch):
+    data = _data()
+    query = data.queries()
+    checked = lean.check(stx.plan(query), lean_root=LEAN)
+    before = checked.run(query)
+    assert before.bound_established == ((True, True), (True, True))
+    execute = _mixed.run
+
+    def overwrite(program, inputs, backend):
+        records = execute(program, inputs, backend)
+        for array in inputs:
+            array.fill(0)
+        return records
+
+    original = data.operand.copy()
+    monkeypatch.setattr(_mixed, "run", overwrite)
+    after = checked.run(query)
+    np.testing.assert_array_equal(data.operand, original)
+    assert after.bounds == before.bounds

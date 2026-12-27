@@ -470,7 +470,8 @@ class CheckedMixedPlan(_CheckedExecution):
     def run(self, query: tuple[Query, ...], /) -> VerifiedRun:
         """Execute once. Each selected output has a bound for every successful column."""
         inputs = self._inputs(query)
-        records = run(self._program, inputs, by_name("numpy"))
+        # Keep the original snapshot for both bounds even if a kernel overwrites its inputs.
+        records = run(self._program, tuple(x.copy() for x in inputs), by_name("numpy"))
         plain = self._unbounded(records)
         spec = _workload(self._layout)
         evidence = _Evidence(spec, inputs)

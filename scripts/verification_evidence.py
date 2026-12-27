@@ -2,6 +2,7 @@
 
 import argparse
 import json
+import re
 from dataclasses import asdict, dataclass, fields
 from fractions import Fraction
 from hashlib import sha256
@@ -38,24 +39,35 @@ BASELINE = {
     "pencil solve": ("solve",),
     "equal pencil solve": ("solve",),
     "mixed": ("apply Kronecker", "solve contraction"),
+    "Gram": ("solve",),
+    "dense definite": ("solve",),
+    "banded definite": ("solve",),
+    "large definite": ("solve",),
 }
 
 # Distinct factorizations and pairs of substitutions behind each pencil solve.
 PENCIL_WORK = {"pencil action": (0, 0), "pencil solve": (2, 4), "equal pencil solve": (1, 3)}
 
-# Both outputs of these cases have a bound on every checked route.
-BOUNDED = ("diagonal", "mixed")
+# The definite contracts bound returned numbers without proving program agreement.
+DEFINITE = {
+    "dense definite": "Structax.ErrorBounds.ShiftedCholesky.dense_certifies",
+    "banded definite": "Structax.ErrorBounds.ShiftedCholesky.certifies",
+}
+GRAM_TRANSFER = "Structax.ErrorBounds.WoodburyCertificate.of_query"
+BOUNDED = ("diagonal", "mixed", "Gram", *DEFINITE)
+LARGE = "large definite"
+BOUND_REQUESTS = (*BOUNDED, LARGE)
 MIXED = "Structax.IR.MixedTensorPlan."
 MIXED_EVIDENCE = {
     "apply Kronecker": ((MIXED + "Plan.sound",), lean.Enclosure),
     "solve contraction": ((MIXED + "Plan.sound", MIXED + "Query.transfer"), lean.SolveErrors),
 }
-# Theorems that bound returned numbers. Each diagonal one takes the exact agreement as its
-# argument, so its citation covers both. The mixed transfer takes none.
+# Only the diagonal transfers take exact agreement as an argument and cite both.
+TRANSFER_ONLY = (MIXED + "Query.transfer", GRAM_TRANSFER, *DEFINITE.values())
 TRANSFERS = (
     "Structax.CheckedSolve.bounds_of_solve",
     "Structax.CheckedProduct.bounds_of_product",
-    MIXED + "Query.transfer",
+    *TRANSFER_ONLY,
 )
 
 DIAGONAL_EVIDENCE = {
@@ -66,6 +78,17 @@ DIAGONAL_EVIDENCE = {
         lean.ProductObligation,
     ),
 }
+
+
+def bound_evidence(case, output):
+    if case == "mixed":
+        return MIXED_EVIDENCE[output]
+    if case == "Gram":
+        return ("Structax.IR.Woodbury.sound", GRAM_TRANSFER), lean.SolveErrors
+    if case in DEFINITE:
+        return (DEFINITE[case],), lean.SolveErrors
+    citation, kind, _ = DIAGONAL_EVIDENCE[output]
+    return (citation,), kind
 
 
 def output_kind(query):
@@ -241,6 +264,31 @@ def cases():
         mixed_queries(),
     )
 
+    gram_factor = (np.arange(16.0).reshape(8, 2) % 7) / 8
+    yield Case(
+        "Gram",
+        "D=diag(1..8), U=(arange(16).reshape(8,2) % 7)/8, B=arange(16).reshape(8,2)",
+        stx.solve(base + stx.low_rank(gram_factor), np.arange(16.0).reshape(8, 2)),
+        LIMIT,
+    )
+
+    # Compare both storage formats on the same system. At order 162 the dense
+    # shifted defect alone exceeds the limit of 2^21 products.
+    for name, n in (("dense definite", 6), ("banded definite", 6), (LARGE, 162)):
+        main = np.full(n, 4.0)
+        side = -np.ones(n - 1)
+        if name == "banded definite":
+            matrix = stx.banded((main, side, side.copy()), (0, -1, 1), stx.positive_definite)
+        else:
+            dense = np.diag(main) + np.diag(side, -1) + np.diag(side, 1)
+            matrix = stx.dense(dense, stx.positive_definite)
+        yield Case(
+            name,
+            f"A=tridiag(-1,4,-1) of order {n}, B=arange({2 * n}).reshape({n},2)",
+            stx.solve(matrix, np.arange(2.0 * n).reshape(n, 2)),
+            assumptions=("A positive definite",),
+        )
+
 
 def checker_name(checked):
     """Keep the benchmark's historical labels independent of the public entry point."""
@@ -340,7 +388,9 @@ def execute(checked, case):
     results, bounds = run.results, run.bounds
     checker = checker_name(checked)
     trust = ["Python translation, SSA binding, NumPy kernels, status and mask observations"]
-    if case.name in BOUNDED:
+    if case.name in DEFINITE:
+        trust.append("Python extraction of stored bands and returned bits, exact integer checks")
+    elif case.name in BOUNDED:
         trust.append("Python extraction of returned bits and Fraction arithmetic")
     if checker in ("CheckedWoodburySolve", "CheckedWoodburyPair", "CheckedBlockSolve"):
         trust.append("Residual metrics and tolerance share the execution implementation")
@@ -368,10 +418,7 @@ def execute(checked, case):
         source = checked.source
         citations: tuple[str, ...] = ()
         if bound is not None:
-            if case.name == "mixed":
-                citations, bound_type = MIXED_EVIDENCE[output]
-            else:
-                citation, bound_type, _ = DIAGONAL_EVIDENCE[output]
+            citations, bound_type = bound_evidence(case.name, output)
             if not all(b is None or isinstance(b, bound_type) for b in bound):
                 raise ValueError(f"Wrong bound type for {output}")
         if case.name == "mixed":
@@ -382,6 +429,14 @@ def execute(checked, case):
                     "For agreement on success, exact reciprocals of the nonzero divisor",
                     "For agreement, exact triangular equations for each successful column",
                 ]
+        elif case.name == "Gram":
+            premises = [
+                "For the bound, positive diagonal and passing column checks",
+                "For agreement on success, nonzero diagonal and exact LU of the small system",
+                "For agreement, exact triangular equations for each successful column",
+            ]
+        elif case.name in DEFINITE:
+            premises = ["Matching triangles, positive shifted margin and passing column checks"]
         elif bound is not None:
             # The other root's proof cannot supply this citation.
             source = source.partition(f"namespace Output{i}\n")[2].partition(f"end Output{i}")[0]
@@ -413,7 +468,8 @@ def execute(checked, case):
                 premises.append("Exact triangular equations for each successful column")
         citations = citations or (citation,)
         for citation in citations:
-            if citation.rsplit(".", 1)[-1] + " " not in source:
+            # The banded theorem certifies must not match the dense theorem dense_certifies.
+            if not re.search(r"\b" + re.escape(citation.rsplit(".", 1)[-1]) + r" ", source):
                 raise ValueError(f"Missing citation {citation}")
         yield dict(
             checker=checker,
@@ -433,6 +489,34 @@ def execute(checked, case):
         )
 
 
+def refusal(checker, error):
+    return dict(
+        checker=checker,
+        citation=[],
+        generated=False,
+        accepted=False,
+        executed_binding=None,
+        runtime=None,
+        trust=[],
+        premises=[],
+        arithmetic=None,
+        reason=f"Unsupported (whole request): {error}",
+    )
+
+
+def dedicated(plan, case):
+    require = lean.Guarantee.BOUND if case.name in BOUND_REQUESTS else lean.Guarantee.EXACT
+    try:
+        checked = lean.check(plan, lean_root=LEAN, require=require)
+    except Unsupported as exc:
+        if case.name != LARGE:
+            raise
+        yield refusal("LargeDefiniteSolve", exc)
+        return
+    for i, row in enumerate(execute(checked, case)):
+        yield dict(row, certificate=certificate(plan, checked, i))
+
+
 def selection(case):
     outputs = case.outputs
     try:
@@ -440,18 +524,7 @@ def selection(case):
     except Unsupported as exc:
         # One request for the entire tuple. A refusal applies to every requested root.
         for _ in outputs:
-            yield dict(
-                checker="lean.plan",
-                citation=[],
-                generated=False,
-                accepted=False,
-                executed_binding=None,
-                runtime=None,
-                trust=[],
-                premises=[],
-                arithmetic=None,
-                reason=f"Unsupported (whole request): {exc}",
-            )
+            yield refusal("lean.plan", exc)
         return
     if selected.outputs != tuple(range(len(outputs))) or not selected.report.optimal:
         raise ValueError("Incomplete verified selection")
@@ -499,20 +572,20 @@ def axes(case, route, record):
     """The benchmark fixes the request before checking, independently of acceptance."""
     requested = None
     if route != "lean.prove":
-        needs_bound = route == "lean.plan" or case in BOUNDED
+        needs_bound = route == "lean.plan" or case in BOUND_REQUESTS
         requested = lean.Guarantee.BOUND if needs_bound else lean.Guarantee.EXACT
     runtime = record["runtime"]
     bound = bool(runtime and runtime.get("bounds"))
     return dict(
         requested_guarantee=requested,
-        exact_accepted=record["accepted"],
+        exact_accepted=record["accepted"] and (route == "lean.prove" or case not in DEFINITE),
         execution_bound=bool(record["executed_binding"]),
         bound_available=bound or bool(record.get("bound_export")),
         bound_established=bound and all(b is not None for b in runtime["bounds"]),
         assumptions=[*record["caller_assumptions"], *record["premises"]],
         tcb_tier="IndependentlyChecked" if record["accepted"] else "Diagnostic",
         fp_profile=f"NumPy {runtime['dtype']}" if runtime else None,
-        bound_direction=("both" if case == "mixed" else "upper") if bound else None,
+        bound_direction=("upper" if case == "diagonal" else "both") if bound else None,
         exactness="rational on returned bits"
         if bound
         else ("exact algebra" if record["accepted"] else None),
@@ -553,8 +626,9 @@ def certificate(plan, checked, root):
         source_bytes=len(checked.source.encode()),
         instructions=len(body),
         distinct_operations=len({str(ins.op) for ins in body}),
-        factorizations=sum(ins.op in ("lu", "cholesky") for ins in body),
-        substitutions=sum(ins.op == "solve_triangular" for ins in body) // 2,
+        factorizations=sum(ins.op in ("lu", "cholesky", "banded_cholesky") for ins in body),
+        substitutions=sum(ins.op in ("solve_triangular", "banded_substitution") for ins in body)
+        // 2,
         largest_array=max(int(np.prod(v.shape)) for ins in body for v in ins.outputs),
         output_instructions=len(needed[root]),
         shared_instructions=len(shared),
@@ -567,7 +641,7 @@ def gaps(record):
     """Separate exact arithmetic, error transfer, numerical premises and trusted translation."""
     cited = record["citation"] if record["accepted"] else []
     return dict(
-        exact_arithmetic=[c for c in cited if c != MIXED + "Query.transfer"],
+        exact_arithmetic=[c for c in cited if c not in TRANSFER_ONLY],
         error_transfer=[c for c in cited if c in TRANSFERS],
         numerical_witnesses=record["premises"],
         trusted_lowering=record["trust"],
@@ -581,19 +655,15 @@ def measure():
         for case in cases():
             outputs = case.outputs
             plan = stx.plan(case.query, limits=case.limits)
-            require = lean.Guarantee.BOUND if case.name in BOUNDED else lean.Guarantee.EXACT
-            checked = lean.check(plan, lean_root=LEAN, require=require)
             routes = {
                 "lean.plan": selection(case),
-                "checked": execute(checked, case),
+                "checked": dedicated(plan, case),
                 "lean.prove": export(plan, len(outputs)),
             }
             for route, evidence in routes.items():
                 for i, (output, record) in enumerate(zip(outputs, evidence, strict=True)):
                     record["caller_assumptions"] = case.assumptions
                     record["gaps"] = gaps(record)
-                    if route == "checked":
-                        record["certificate"] = certificate(plan, checked, i)
                     rows.append(
                         dict(
                             case=case.name,
@@ -740,9 +810,9 @@ def validate(rows):
         if tuple(row["request"]) != requests[case]:
             raise ValueError(f"Wrong request {key}")
         required = (
-            route == "checked"
+            (route == "checked" and case != LARGE)
             or case == "diagonal"
-            or (route == "lean.plan" and case == "mixed")
+            or (route == "lean.plan" and case in BOUNDED)
             or (route == "lean.prove" and case == "actions" and i == 0)
         )
         accepted = row["accepted"]
@@ -754,6 +824,12 @@ def validate(rows):
             checker = "CheckedPlan"
         elif case == "actions":
             checker = "CheckedActions"
+        elif case == "Gram":
+            checker = "CheckedGramSolve"
+        elif case in DEFINITE:
+            checker = "CheckedDefiniteSolve"
+        elif case == LARGE:
+            checker = "LargeDefiniteSolve"
         elif case == "block":
             checker = "CheckedBlockSolve"
         elif case == "mixed":
@@ -764,6 +840,15 @@ def validate(rows):
             checker = "CheckedWoodburyPair" if len(BASELINE[case]) == 2 else "CheckedWoodburySolve"
         if row["checker"] != checker:
             raise ValueError(f"Wrong checker {key}")
+        if case == LARGE and route != "lean.prove":
+            reason = row["reason"] or ""
+            if (
+                accepted
+                or not reason.startswith("Unsupported (whole request): ")
+                or "only Diagnostic evidence" not in reason
+                or "beyond the exact checks" not in reason
+            ):
+                raise ValueError(f"Expected a diagnostic refusal beyond the size limit {key}")
         if required and not accepted:
             raise ValueError(f"Lost ca243bb proof {key}")
         if accepted != row["generated"] or accepted == bool(row["reason"]):
@@ -780,6 +865,11 @@ def validate(rows):
                 raise ValueError(f"Wrong certificate size {key}")
             if case == "block" and (size["factorizations"], size["substitutions"]) != (2, 5):
                 raise ValueError(f"Block solve must share two factorizations {key}")
+            if case == "Gram" or case in DEFINITE:
+                if (size["factorizations"], size["substitutions"]) != (1, 1):
+                    raise ValueError(f"Expected one factor and one pair of substitutions {key}")
+                if size["rational_entries"] != (16 if case == "Gram" else 12):
+                    raise ValueError(f"Expected every solution entry to be checked {key}")
             if case == "mixed":
                 if (size["factorizations"], size["substitutions"]) != (1, 1):
                     raise ValueError(f"Wrong factorizations of the mixed plan {key}")
@@ -807,11 +897,7 @@ def validate(rows):
             if case in BOUNDED:
                 if not runtime.get("bounds"):
                     raise ValueError(f"Missing bound {key}")
-                if case == "mixed":
-                    citations, kind = MIXED_EVIDENCE[row["output"]]
-                else:
-                    citation, kind, _ = DIAGONAL_EVIDENCE[row["output"]]
-                    citations = (citation,)
+                citations, kind = bound_evidence(case, row["output"])
                 if row["citation"] != list(citations):
                     raise ValueError(f"Wrong citation {key}")
                 for j, bound in enumerate(runtime["bounds"]):
@@ -907,7 +993,9 @@ def markdown(rows):
             "as do both standalone Woodbury solves. The block solve has "
             "max_dense_entries=16. Each Kronecker pencil has max_dense_entries equal to its "
             "largest factor. The mixed case returns one contraction and its solution with a "
-            "block diagonal matrix.",
+            "block diagonal matrix. The Gram solve uses D + UUᵀ with max_dense_entries=4. "
+            "Dense and banded definite solves bound the returned values without proving "
+            "exact agreement. The large system exceeds the product limit.",
             "",
         ]
     )

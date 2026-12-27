@@ -3,6 +3,7 @@
 import copy
 import ctypes
 import math
+import pickle
 import platform
 import subprocess
 import sys
@@ -13,7 +14,9 @@ from pathlib import Path
 import numpy as np
 import pytest
 
+import structax as stx
 from structax.errors import Unsupported
+from structax.interop import lean
 from structax.interop.lean import (
     Budget,
     Dyadic,
@@ -645,7 +648,7 @@ def test_a_string_that_formats_itself_differently_is_rejected(name, monkeypatch)
         def __format__(self, spec):
             return "binary64"
 
-    monkeypatch.setattr(_dyadic, "_check", lambda *args: pytest.fail("Lean was started"))
+    monkeypatch.setattr(_checked, "_check", lambda *args: pytest.fail("Lean was started"))
     one = np.ones(1, np.float32)
     (certificate,) = DyadicCertificate.residual(one[None], one, one)
     stored = tuple(s._replace(**{name: Text(getattr(s, name))}) for s in certificate._arrays)
@@ -676,14 +679,14 @@ def test_python_never_issues_the_kernel_tier(kind, monkeypatch):
     def refuse(*args):
         raise _checked.ProofRejected("no proof")
 
-    monkeypatch.setattr(_dyadic, "_check", refuse)
+    monkeypatch.setattr(_checked, "_check", refuse)
     with pytest.raises(_checked.ProofRejected, match="no proof"):
         certificate.replay(ROOT)
     assert certificate.tcb_tier is TcbTier.INDEPENDENTLY_CHECKED
 
 
 def test_replay_rechecks_before_it_runs_lean(monkeypatch):
-    monkeypatch.setattr(_dyadic, "_check", lambda *args: pytest.fail("Lean was started"))
+    monkeypatch.setattr(_checked, "_check", lambda *args: pytest.fail("Lean was started"))
     for kind, (certificate, _) in CERTIFICATES.items():
         for witness in _tightened(kind):
             with pytest.raises(ValueError, match="check rejected"):
@@ -798,3 +801,84 @@ def test_the_dyadic_theorems_use_only_standard_axioms(lean_library, tmp_path):
     path.write_text("import Structax\nimport Lean\n" + _checked._audit(*names))
     audit = _lean(path)
     assert audit.returncode == 0 and not audit.stdout, audit.stdout + audit.stderr
+
+
+@pytest.mark.parametrize("timeout", [True, False, 0, -1, math.nan, math.inf, "1", 1j, None])
+def test_replay_timeout_is_validated_before_lean(timeout, monkeypatch):
+    monkeypatch.setattr(_checked, "_check", lambda *args: pytest.fail("Lean was started"))
+    certificate, _ = CERTIFICATES["residual"]
+    with pytest.raises(ValueError, match="timeout"):
+        certificate.replay(ROOT, timeout=timeout)
+    with stx.use_backend("numpy"):
+        plan = stx.plan(stx.solve(stx.diag(np.ones(2)), np.ones((2, 1))))
+        with pytest.raises(ValueError, match="timeout"):
+            lean.check(plan, lean_root=ROOT, timeout=timeout)
+
+
+def test_replay_resolves_the_project_and_checks_for_drift(tmp_path, monkeypatch):
+    monkeypatch.chdir(tmp_path)
+    Path("project").symlink_to(ROOT, target_is_directory=True)
+    certificate, _ = CERTIFICATES["residual"]
+    pins = _checked._environment(ROOT)
+    reads = []
+    environment = _checked._environment
+
+    def read(root):
+        reads.append(root)
+        return environment(root)
+
+    def drift(source, snapshot, remaining):
+        assert snapshot == pins and 0 < remaining <= 2
+        monkeypatch.setattr(_checked, "_ALLOWED_AXIOMS", ("propext",))
+
+    monkeypatch.setattr(_checked, "_environment", read)
+    monkeypatch.setattr(_checked, "_check", drift)
+    with pytest.raises(_checked.CheckerProtocolError, match="environment changed"):
+        certificate.replay("project", timeout=2)
+    assert reads == [ROOT, ROOT]
+
+
+@pytest.mark.parametrize("change", ["none", "stderr", "padding", "toolchain", "mathlib"])
+def test_kernel_replay_requires_exact_confirmation(change, monkeypatch):
+    certificate, _ = CERTIFICATES["residual"]
+    pins = _checked._environment(ROOT)
+
+    def run(command, **options):
+        if command[0] == "lake":
+            assert options["env"]["ELAN_TOOLCHAIN"] == pins.toolchain
+            version = "0.0.0" if change == "toolchain" else pins.version
+            output = f"ready with Lean {version}\nchecked with Lean {version}\n"
+            if change == "padding":
+                output += "\n"
+            return subprocess.CompletedProcess(
+                command, 0, output, "warning" if change == "stderr" else ""
+            )
+        assert command == ["git", "rev-parse", "HEAD"] and options["cwd"] == pins.mathlib
+        revision = "0" * 40 if change == "mathlib" else pins.mathlib_revision
+        return subprocess.CompletedProcess(command, 0, revision + "\n", "")
+
+    monkeypatch.setattr(_checked.subprocess, "run", run)
+    if change == "none":
+        replay = certificate.replay(ROOT, timeout=2.5)
+        assert replay.toolchain == pins.toolchain
+        assert replay.mathlib_revision == pins.mathlib_revision
+    else:
+        with pytest.raises(_checked.CheckerProtocolError):
+            certificate.replay(ROOT)
+
+
+def test_issued_evidence_cannot_be_pickled(monkeypatch):
+    monkeypatch.setattr(_checked, "_check", lambda *args: None)
+    certificate, arrays = CERTIFICATES["residual"]
+    replay = certificate.replay(ROOT)
+    budget = Budget.dense(arrays[0])
+    for evidence in (certificate, replay, budget):
+        for protocol in range(pickle.HIGHEST_PROTOCOL + 1):
+            with pytest.raises(TypeError):
+                pickle.dumps(evidence, protocol=protocol)
+        with pytest.raises(TypeError):
+            copy.deepcopy(evidence)
+    with pytest.raises(TypeError):
+        copy.copy(replay)
+    copy.copy(certificate).verify(*arrays)
+    assert copy.copy(budget).norm == budget.norm

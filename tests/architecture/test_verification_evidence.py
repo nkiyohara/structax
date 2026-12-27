@@ -3,6 +3,7 @@
 import json
 import os
 import runpy
+import sys
 from copy import deepcopy
 from dataclasses import replace
 from pathlib import Path
@@ -40,7 +41,8 @@ def test_per_output_evidence(rows, tmp_path):
     script["validate"](rows)
     write(tmp_path, rows)
     script["check"](tmp_path, rows)
-    assert len(rows) == 60
+    assert len(rows) == 72
+    check_active_solve_evidence(rows)
     for case, work, citation in (
         ("pencil action", (0, 0), "Action"),
         ("pencil solve", (2, 4), "Solve"),
@@ -414,3 +416,83 @@ def test_guarantee_reporting(monkeypatch):
         monkeypatch.setattr(type(checked), "guarantees", (lean.Guarantee.EXACT,) * 2)
         with pytest.raises(ValueError, match="Guarantee mismatch"):
             list(script["execute"](checked, diagonal))
+
+
+def check_active_solve_evidence(rows):
+    from structax.interop.lean import _dispatch
+
+    checked = {r["checker"] for r in rows if r["route"] == "checked"}
+    assert checked == {
+        "CheckedPlan" if cls.__name__ == "_CheckedProgram" else cls.__name__
+        for cls in _dispatch._CHECKERS
+    }
+    for case, checker, transfer in (
+        ("Gram", "CheckedGramSolve", "WoodburyCertificate.of_query"),
+        ("dense definite", "CheckedDefiniteSolve", "ShiftedCholesky.dense_certifies"),
+        ("banded definite", "CheckedDefiniteSolve", "ShiftedCholesky.certifies"),
+    ):
+        checked = row(rows, case, 0, "checked")
+        assert checked["checker"] == checker
+        size = checked["certificate"]
+        assert (size["factorizations"], size["substitutions"]) == (1, 1)
+        assert size["rational_entries"] == (16 if case == "Gram" else 12)
+        for route in ("checked", "lean.plan"):
+            solve = row(rows, case, 0, route)
+            assert solve["requested_guarantee"] == "bound"
+            assert solve["accepted"] and solve["bound_established"]
+            assert solve["exact_accepted"] == (case == "Gram")
+            agreement = ["Structax.IR.Woodbury.sound"] if case == "Gram" else []
+            assert solve["gaps"]["exact_arithmetic"] == agreement
+            assert solve["gaps"]["error_transfer"] == ["Structax.ErrorBounds." + transfer]
+            assert solve["bound_direction"] == "both"
+            assert solve["runtime"]["status"] == [0, 0]
+            assert [b["column"] for b in solve["runtime"]["bounds"]] == [0, 1]
+    assert row(rows, "large definite", 0, "checked")["checker"] == "LargeDefiniteSolve"
+    for route in ("checked", "lean.plan"):
+        refused = row(rows, "large definite", 0, route)
+        assert "beyond the exact checks" in refused["reason"]
+        assert refused["tcb_tier"] == "Diagnostic"
+        assert not refused["accepted"] and not refused["bound_available"]
+        assert refused["runtime"] is None and refused["executed_binding"] is None
+
+
+def test_active_checker_measurement_without_lean(monkeypatch, tmp_path):
+    from structax.interop.lean import _checked
+
+    # Stand in for Lean only. Exercise real dispatch, selection, execution and serialization.
+    monkeypatch.setattr(_checked, "_check", lambda *args: None)
+    monkeypatch.setattr(
+        lean.Proof,
+        "check",
+        lambda self, root: {c.root: c.declaration for c in self.coverage.end_to_end},
+    )
+    for args in ([], ["--check"]):
+        monkeypatch.setattr(sys, "argv", [script["__file__"], str(tmp_path), *args])
+        runpy.run_path(script["__file__"], run_name="__main__")
+    rows = json.loads((tmp_path / "verification.json").read_text())
+    script["validate"](rows)
+    check_active_solve_evidence(rows)
+    banded = row(rows, "banded definite", 0, "checked")["certificate"]
+    for case, field, value, reason in (
+        ("Gram", "checker", "CheckedWoodburySolve", "Wrong checker"),
+        ("banded definite", "certificate", dict(banded, factorizations=0), "one factor"),
+        ("banded definite", "certificate", dict(banded, rational_entries=1), "every solution"),
+        ("dense definite", "exact_accepted", True, "Inconsistent exact_accepted"),
+        (
+            "banded definite",
+            "citation",
+            row(rows, "dense definite", 0, "checked")["citation"],
+            "Wrong citation",
+        ),
+        (
+            "large definite",
+            "reason",
+            "Unsupported (whole request): unrelated",
+            "diagnostic refusal",
+        ),
+        ("large definite", "accepted", True, "diagnostic refusal"),
+    ):
+        changed = deepcopy(rows)
+        row(changed, case, 0, "checked")[field] = value
+        with pytest.raises(ValueError, match=reason):
+            script["validate"](changed)

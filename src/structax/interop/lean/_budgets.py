@@ -401,6 +401,12 @@ class Budget:
     def __init_subclass__(cls, **kwargs: object) -> None:
         raise TypeError("Budget cannot be subclassed")
 
+    def __reduce__(self):
+        raise TypeError("Derive the budget again from the original arrays")
+
+    def __copy__(self) -> "Budget":
+        return _replay(self, {})
+
     @classmethod
     def diagonal(cls, entries: object) -> "Budget":
         """A diagonal matrix. All three numbers are exact."""
