@@ -56,6 +56,86 @@ def _ldexp(x, exponent):
     return np.ldexp(x, exponent)
 
 
+def _scale_pow2_np(x, shift):
+    s1 = shift // 2
+    s2 = shift - s1
+    return _ldexp(_ldexp(x, s1), s2)
+
+
+def _cancel_opposing3_np(e1, e2, e3):
+    zero = np.int32(0)
+    one = np.int32(1)
+    c12 = np.minimum(np.maximum(e1, zero), np.maximum(-e2, zero)) - np.minimum(
+        np.maximum(-e1, zero), np.maximum(e2, zero)
+    )
+    e1 = e1 - c12
+    e2 = e2 + c12
+    et = e1 + e2 + e3
+    pos = et >= zero
+    w1 = np.where(pos, np.maximum(e1, zero), np.maximum(-e1, zero))
+    w2 = np.where(pos, np.maximum(e2, zero), np.maximum(-e2, zero))
+    w3 = np.where(pos, np.maximum(e3, zero), np.maximum(-e3, zero))
+    total = np.where(pos, et, -et)
+    denom = np.maximum(w1 + w2 + w3, one)
+    r1 = (w1 * total) // denom
+    r2 = (w2 * total) // denom
+    r3 = (w3 * total) // denom
+    rem = total - r1 - r2 - r3
+    add1 = np.minimum(rem, w1 - r1)
+    r1 = r1 + add1
+    rem = rem - add1
+    add2 = np.minimum(rem, w2 - r2)
+    r2 = r2 + add2
+    r3 = r3 + (rem - add2)
+    return np.where(pos, r1, -r1), np.where(pos, r2, -r2), np.where(pos, r3, -r3)
+
+
+def scaled_mul3(a, b, c):
+    """Overflow/underflow-safe triple product using monotonic opposing-exponent cancellation."""
+    dtype = np.result_type(a, b, c)
+    if dtype.kind not in "fc":
+        dtype = np.result_type(dtype, _REAL)
+    a, b, c = np.broadcast_arrays(
+        np.asarray(a, dtype=dtype),
+        np.asarray(b, dtype=dtype),
+        np.asarray(c, dtype=dtype),
+    )
+    ma = component_abs(xp, a)
+    mb = component_abs(xp, b)
+    mc = component_abs(xp, c)
+    fin_a, fin_b, fin_c = np.isfinite(ma), np.isfinite(mb), np.isfinite(mc)
+    all_fin = fin_a & fin_b & fin_c
+
+    def _nz(x):
+        if x.dtype.kind == "c":
+            return ~is_zero(xp, _bits, x.real) | ~is_zero(xp, _bits, x.imag)
+        return ~is_zero(xp, _bits, x)
+
+    nz_a = _nz(a) & fin_a
+    nz_b = _nz(b) & fin_b
+    nz_c = _nz(c) & fin_c
+    info = np.finfo(ma.dtype)
+    zero_i = np.int32(0)
+
+    def _fexp(nz, mag):
+        _, exp = np.frexp(np.where(np.isfinite(mag), mag, 0))
+        normal_exp = np.where(nz, exp - 1, zero_i)
+        is_sub = nz & (mag < float(info.tiny))
+        return np.where(is_sub, np.int32(info.minexp - 1), normal_exp).astype(np.int32)
+
+    ea = np.where(all_fin & nz_a, _fexp(nz_a, ma), zero_i)
+    eb = np.where(all_fin & nz_b, _fexp(nz_b, mb), zero_i)
+    ec = np.where(all_fin & nz_c, _fexp(nz_c, mc), zero_i)
+    t1, t2, t3 = _cancel_opposing3_np(ea, eb, ec)
+    a_s = _scale_pow2_np(a, t1 - ea)
+    b_s = _scale_pow2_np(b, t2 - eb)
+    c_s = _scale_pow2_np(c, t3 - ec)
+    swap_bc = all_fin & ((nz_a & nz_b & ~nz_c) | (~nz_a & ~nz_b & nz_c))
+    p2 = np.where(swap_bc, c_s, b_s)
+    p3 = np.where(swap_bc, b_s, c_s)
+    return (a_s * p2) * p3
+
+
 def _complex(real, imag):
     real, imag = complex_parts(xp, real, imag)
     shape = np.broadcast_shapes(real.shape, imag.shape)

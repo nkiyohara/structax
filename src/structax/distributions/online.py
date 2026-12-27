@@ -12,7 +12,7 @@ from .. import kernels as k
 from .._domain import eye_like, pd_status, stop_gradient
 from ..api import results
 from ..api.domain_functions import domain_function
-from ..backends import array_dtype, backend_of, canonical_dtype, register_kinds
+from ..backends import array_dtype, backend_of, canonical_dtype, register_kinds, scaled_mul3
 from ..errors import PlanningError
 from ..fields import PyTreeNode, array_leaves, static, status_field
 from ..kernels.factor_updates import cholesky_update
@@ -259,86 +259,12 @@ def _peak_exponent(x, *, axis=None):
     return exponent
 
 
-def _scale_pow2(x, shift):
-    """Multiply ``x`` (real or complex) by exact ``2 ** shift`` via two normal powers of two."""
-    one_r = k.ones((), dtype=canonical_dtype(k.real(x)), like=x)
-    s1 = shift // 2
-    s2 = shift - s1
-    return (x * k.ldexp(one_r, s1)) * k.ldexp(one_r, s2)
-
-
-def _cancel_opposing3(e1, e2, e3):
-    """Monotonically cancel opposing binary exponents so ``t1 + t2 + t3 == e1 + e2 + e3``.
-
-    Cancels opposing exponents in ``(e1, e2)`` first (matching ``(A * B) * C`` order so
-    ``A * B`` preserves natural ``a * b`` cancellation), then cancels remaining opposing
-    exponents proportionally. Every target lies between ``0`` and its input exponent
-    (``|t_i| <= |e_i|``) and shares the sign of ``e1 + e2 + e3``.
-    """
-    zero_i = k.zeros((), dtype=np.int32, like=e1)
-    one_i = k.ones((), dtype=np.int32, like=e1)
-    p1, n2 = k.maximum(e1, zero_i), k.maximum(-e2, zero_i)
-    n1, p2 = k.maximum(-e1, zero_i), k.maximum(e2, zero_i)
-    c12 = k.where(p1 < n2, p1, n2) - k.where(n1 < p2, n1, p2)
-    e1 = e1 - c12
-    e2 = e2 + c12
-    et = e1 + e2 + e3
-    pos = et >= zero_i
-    w1 = k.where(pos, k.maximum(e1, zero_i), k.maximum(-e1, zero_i))
-    w2 = k.where(pos, k.maximum(e2, zero_i), k.maximum(-e2, zero_i))
-    w3 = k.where(pos, k.maximum(e3, zero_i), k.maximum(-e3, zero_i))
-    total = k.where(pos, et, -et)
-    denom = k.maximum(w1 + w2 + w3, one_i)
-    r1 = (w1 * total) // denom
-    r2 = (w2 * total) // denom
-    r3 = (w3 * total) // denom
-    rem = total - r1 - r2 - r3
-    cap1 = w1 - r1
-    add1 = k.where(rem < cap1, rem, cap1)
-    r1 = r1 + add1
-    rem = rem - add1
-    cap2 = w2 - r2
-    add2 = k.where(rem < cap2, rem, cap2)
-    r2 = r2 + add2
-    r3 = r3 + (rem - add2)
-    return k.where(pos, r1, -r1), k.where(pos, r2, -r2), k.where(pos, r3, -r3)
-
-
-def _scalar_pair3(a, b, c, denom=None, *, prefer_ab=False):
+def _scalar_pair3(a, b, c, denom=None):
     """Order three factors into ``(p_ab, third)`` whose product equals ``a * b * c / denom``."""
     dtype = np.result_type(canonical_dtype(a), canonical_dtype(b), canonical_dtype(c))
     a = k.astype(a, dtype=dtype)
     b = k.astype(b, dtype=dtype)
     c = k.astype(c, dtype=dtype)
-    if prefer_ab and denom is None:
-        # Monotonic opposing-exponent cancellation shifts only opposing positive and
-        # negative exponents proportionally toward 1 (zero outer ldexp, zero shift when
-        # all exponents share a sign, and exact 2-factor cancellation when one factor is 0).
-        a_det = stop_gradient(a)
-        b_det = stop_gradient(b)
-        c_det = stop_gradient(c)
-        fin_a = k.isfinite(k.component_abs(a_det))
-        fin_b = k.isfinite(k.component_abs(b_det))
-        fin_c = k.isfinite(k.component_abs(c_det))
-        all_fin = fin_a & fin_b & fin_c
-        nz_a = _exact_nonzero(a_det) & fin_a
-        nz_b = _exact_nonzero(b_det) & fin_b
-        nz_c = _exact_nonzero(c_det) & fin_c
-
-        zero_i = k.zeros((), dtype=np.int32, like=a_det)
-        ea = k.where(all_fin & nz_a, _floor_exp(a_det), zero_i)
-        eb = k.where(all_fin & nz_b, _floor_exp(b_det), zero_i)
-        ec = k.where(all_fin & nz_c, _floor_exp(c_det), zero_i)
-        t1, t2, t3 = _cancel_opposing3(ea, eb, ec)
-        a_s = _scale_pow2(a, t1 - ea)
-        b_s = _scale_pow2(b, t2 - eb)
-        c_s = _scale_pow2(c, t3 - ec)
-        # Keep zero factors in the inner pair (and as third when two are zero)
-        # so neither forward nor reverse passes can produce inf * 0 = NaN.
-        swap_bc = all_fin & ((nz_a & nz_b & ~nz_c) | (~nz_a & ~nz_b & nz_c))
-        p2 = k.where(swap_bc, c_s, b_s)
-        p3 = k.where(swap_bc, b_s, c_s)
-        return a_s * p2, p3
     ma = k.component_abs(stop_gradient(a))
     mb = k.component_abs(stop_gradient(b))
     mc = k.component_abs(stop_gradient(c))
@@ -362,8 +288,10 @@ def _scalar_pair3(a, b, c, denom=None, *, prefer_ab=False):
 
 
 def _mul3_div(a, b, c, denom=None, *, prefer_ab=False):
-    """Multiply three arrays in magnitude-safe order without scaling cotangents."""
-    p_ab, third = _scalar_pair3(a, b, c, denom, prefer_ab=prefer_ab)
+    """Multiply three arrays in magnitude-safe order with balanced AD on local paths."""
+    if prefer_ab and denom is None:
+        return scaled_mul3(a, b, c)
+    p_ab, third = _scalar_pair3(a, b, c, denom)
     return p_ab * third
 
 

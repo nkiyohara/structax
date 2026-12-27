@@ -7,6 +7,7 @@ import pytest
 from support.arrays import assert_close, to_host_array
 
 import structax as stx
+from structax.backends import scaled_mul3
 from structax.distributions import Gaussian, OnlineGaussian
 from structax.result import worst_status
 
@@ -2186,6 +2187,77 @@ def test_diagonal_extreme_scale_weight_and_design_ad(autodiff_backend, dtype):
     assert np.all(np.isfinite(to_host_array(dy_hw)))
     assert_close(dy_hw, [1.0 / p_hw], rtol=1e-5, atol=0)
 
+    # Runtime-cotangent-balanced AD keeps both high-P and low-P dual regimes exact.
+    if dtype == np.float32:
+        p_hi_c, e_c, p_lo_c, p_lo_all = float(2.0**124), 62, float(2.0**-100), float(2.0**-80)
+    else:
+        p_hi_c, e_c, p_lo_c, p_lo_all = float(2.0**1000), 500, float(2.0**-800), float(2.0**-700)
+    h_c, w_c, y_c = float(2.0**-e_c), float(2.0**-e_c), float(2.0**e_c)
+    obs_hi_c = stx.diag(a([h_c]))
+    prior_hi_c = Gaussian.from_precision(stx.diag(a([p_hi_c])), mean=a([1.0])).online(
+        observation_like=obs_hi_c
+    )
+    y_c_arr = a([y_c])
+    w_c_arr = a([w_c])
+    dw_hi_c = grad(
+        backend,
+        lambda w: prior_hi_c.condition(obs_hi_c, y_c_arr, noise_precision=w).mean()[0],
+        w_c_arr,
+    )
+    dh_hi_c = grad(
+        backend,
+        lambda h: (
+            Gaussian.from_precision(stx.diag(a([p_hi_c])), mean=a([1.0]))
+            .online(observation_like=stx.diag(h))
+            .condition(stx.diag(h), y_c_arr, noise_precision=w_c_arr)
+            .mean()[0]
+        ),
+        a([h_c]),
+    )
+    assert np.all(np.isfinite(to_host_array(dw_hi_c)))
+    assert np.all(np.isfinite(to_host_array(dh_hi_c)))
+    assert_close(dw_hi_c, [1.0 / p_hi_c], rtol=1e-5, atol=0)
+    assert_close(dh_hi_c, [1.0 / p_hi_c], rtol=1e-5, atol=0)
+
+    prior_lo_c = Gaussian.from_precision(stx.diag(a([p_lo_c]))).online(observation_like=obs_hi_c)
+    dy_lo_c = grad(
+        backend,
+        lambda y: prior_lo_c.condition(obs_hi_c, y, noise_precision=w_c_arr).mean()[0],
+        y_c_arr,
+    )
+    assert np.all(np.isfinite(to_host_array(dy_lo_c)))
+    assert_close(dy_lo_c, [float(2.0 ** (-2 * e_c)) / p_lo_c], rtol=1e-5, atol=0)
+
+    prior_lo_all = Gaussian.from_precision(stx.diag(a([p_lo_all]))).online(
+        observation_like=obs_hi_c
+    )
+    dw_lo_all = grad(
+        backend,
+        lambda w: prior_lo_all.condition(obs_hi_c, y_c_arr, noise_precision=w).mean()[0],
+        w_c_arr,
+    )
+    assert np.all(np.isfinite(to_host_array(dw_lo_all)))
+    assert_close(dw_lo_all, [1.0 / p_lo_all], rtol=1e-5, atol=0)
+
+    # Direct scaled_mul3 VJP under both dual cotangents g = 1/p_hi_c and g = 1/p_lo_c.
+    for g_val, exp_ab, exp_c in (
+        (1.0 / p_hi_c, 1.0 / p_hi_c, 0.0),
+        (1.0 / p_lo_c, 1.0 / p_lo_c, float(2.0 ** (-2 * e_c)) / p_lo_c),
+    ):
+        g_arr = a([g_val])
+        ga_s = grad(
+            backend, lambda x, g=g_arr: scaled_mul3(x, w_c_arr, y_c_arr)[0] * g[0], a([h_c])
+        )
+        gb_s = grad(
+            backend, lambda x, g=g_arr: scaled_mul3(a([h_c]), x, y_c_arr)[0] * g[0], w_c_arr
+        )
+        gc_s = grad(
+            backend, lambda x, g=g_arr: scaled_mul3(a([h_c]), w_c_arr, x)[0] * g[0], y_c_arr
+        )
+        assert_close(ga_s, [exp_ab], rtol=1e-5, atol=0)
+        assert_close(gb_s, [exp_ab], rtol=1e-5, atol=0)
+        assert_close(gc_s, [exp_c], rtol=1e-5, atol=0)
+
 
 def test_banded_multi_row_2d_and_multi_channel_correlated_underflow(backend, dtype):
     a = arrays(backend, dtype)
@@ -2337,3 +2409,95 @@ def test_banded_multi_row_2d_and_multi_channel_correlated_underflow(backend, dty
         )
     )
     assert st_corr_split.status == stx.Status.UNRESOLVED
+
+
+def test_scaled_mul3_complex_and_transforms(autodiff_backend, dtype):
+    backend = autodiff_backend
+    cdtype = np.complex64 if dtype == np.float32 else np.complex128
+    rtol = 1e-5 if dtype == np.float32 else 1e-12
+    ac = arrays(backend, cdtype)
+    ar = arrays(backend, dtype)
+
+    a_c = ac([1.2 - 0.7j, -0.4 + 1.5j])
+    b_c = ac([-0.8 + 0.3j, 2.1 + 0.9j])
+    c_c = ac([0.5 + 1.1j, -1.3 - 0.6j])
+    da_c = ac([0.3 + 0.2j, -0.5 + 0.1j])
+    db_c = ac([-0.1 + 0.4j, 0.7 - 0.2j])
+    dc_c = ac([0.6 - 0.3j, 0.2 + 0.8j])
+    g_c = ac([0.9 - 0.4j, -0.2 + 1.3j])
+
+    assert_close(scaled_mul3(a_c, b_c, c_c), a_c * b_c * c_c, rtol=rtol, atol=0)
+
+    if backend.name == "jax":
+        # Complex JVP, VJP, real-loss grad, holomorphic grad, and mixed-axis vmap.
+        y_sm, dy_sm = jax.jvp(scaled_mul3, (a_c, b_c, c_c), (da_c, db_c, dc_c))
+        y_rf, dy_rf = jax.jvp(lambda x, y, z: x * y * z, (a_c, b_c, c_c), (da_c, db_c, dc_c))
+        assert_close(y_sm, y_rf, rtol=rtol, atol=0)
+        assert_close(dy_sm, dy_rf, rtol=rtol, atol=0)
+
+        g_sm = jax.grad(lambda x, y, z: jnp.sum(jnp.real(scaled_mul3(x, y, z) * g_c)), (0, 1, 2))(
+            a_c, b_c, c_c
+        )
+        g_rf = jax.grad(lambda x, y, z: jnp.sum(jnp.real((x * y * z) * g_c)), (0, 1, 2))(
+            a_c, b_c, c_c
+        )
+        for gs, gr in zip(g_sm, g_rf, strict=True):
+            assert_close(gs, gr, rtol=rtol, atol=0)
+
+        h_sm = jax.grad(lambda x, y, z: jnp.sum(scaled_mul3(x, y, z)), (0, 1, 2), holomorphic=True)(
+            a_c, b_c, c_c
+        )
+        h_rf = jax.grad(lambda x, y, z: jnp.sum(x * y * z), (0, 1, 2), holomorphic=True)(
+            a_c, b_c, c_c
+        )
+        for gs, gr in zip(h_sm, h_rf, strict=True):
+            assert_close(gs, gr, rtol=rtol, atol=0)
+
+        vm_sm = jax.vmap(scaled_mul3, in_axes=(0, None, 0))(a_c, b_c[0], c_c)
+        vm_rf = jax.vmap(lambda x, y, z: x * y * z, in_axes=(0, None, 0))(a_c, b_c[0], c_c)
+        assert_close(vm_sm, vm_rf, rtol=rtol, atol=0)
+
+        # Real 2nd-order Hessian parity (forward-over-reverse and reverse-over-reverse).
+        v0 = ar([1.2, -0.8, 0.5])
+        assert_close(
+            jax.hessian(lambda v: scaled_mul3(v[0], v[1], v[2]))(v0),
+            jax.hessian(lambda v: v[0] * v[1] * v[2])(v0),
+            rtol=rtol,
+            atol=0,
+        )
+        assert_close(
+            jax.jacrev(jax.jacrev(lambda v: scaled_mul3(v[0], v[1], v[2])))(v0),
+            jax.jacrev(jax.jacrev(lambda v: v[0] * v[1] * v[2]))(v0),
+            rtol=rtol,
+            atol=0,
+        )
+    else:
+        import torch
+
+        a_t = a_c.detach().clone().requires_grad_(True)
+        b_t = b_c.detach().clone().requires_grad_(True)
+        c_t = c_c.detach().clone().requires_grad_(True)
+        gs_t = torch.autograd.grad((scaled_mul3(a_t, b_t, c_t) * g_c).real.sum(), (a_t, b_t, c_t))
+        gr_t = torch.autograd.grad(((a_t * b_t * c_t) * g_c).real.sum(), (a_t, b_t, c_t))
+        for gs, gr in zip(gs_t, gr_t, strict=True):
+            assert_close(gs, gr, rtol=rtol, atol=0)
+
+        y_js, dy_js = torch.func.jvp(scaled_mul3, (a_c, b_c, c_c), (da_c, db_c, dc_c))
+        y_jr, dy_jr = torch.func.jvp(lambda x, y, z: x * y * z, (a_c, b_c, c_c), (da_c, db_c, dc_c))
+        assert_close(y_js, y_jr, rtol=rtol, atol=0)
+        assert_close(dy_js, dy_jr, rtol=rtol, atol=0)
+
+        vm_s = torch.func.vmap(scaled_mul3, in_dims=(0, None, 0))(a_c, b_c[0], c_c)
+        vm_r = torch.func.vmap(lambda x, y, z: x * y * z, in_dims=(0, None, 0))(a_c, b_c[0], c_c)
+        assert_close(vm_s, vm_r, rtol=rtol, atol=0)
+
+        # Real 2nd-order autograd (create_graph=True) parity.
+        ra = ar([1.2, -0.4]).detach().clone().requires_grad_(True)
+        rb = ar([-0.8, 2.1]).detach().clone().requires_grad_(True)
+        rc = ar([0.5, -1.3]).detach().clone().requires_grad_(True)
+        g1_s = torch.autograd.grad(scaled_mul3(ra, rb, rc).sum(), (ra, rb, rc), create_graph=True)
+        g1_r = torch.autograd.grad((ra * rb * rc).sum(), (ra, rb, rc), create_graph=True)
+        g2_s = torch.autograd.grad(sum(x.sum() for x in g1_s), (ra, rb, rc))
+        g2_r = torch.autograd.grad(sum(x.sum() for x in g1_r), (ra, rb, rc))
+        for gs, gr in zip(g2_s, g2_r, strict=True):
+            assert_close(gs, gr, rtol=rtol, atol=0)
