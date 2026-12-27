@@ -140,6 +140,28 @@ def test_random_column_cannot_exempt_dense_assembly(mask):
     _check_dense_action(action)
 
 
+@pytest.mark.parametrize("mask", ["eye", "where"])
+@pytest.mark.parametrize("probe", ["singleton", "square"])
+def test_random_matrix_cannot_exempt_coordinate_mask(probe, mask):
+    @reduction(Apply)
+    def action(a: Diagonal, vector):
+        d, n = a.values, a.shape[0]
+        key = k.random_key(k.constant(value=5, dtype="index"))
+        if probe == "singleton":
+            z = k.normal(key, shape=(n, 2), dtype=d.dtype)[:, :1]
+        else:
+            z = k.normal(key, shape=(n, n), dtype=d.dtype)
+        values = d[:, None] + 0 * z
+        if mask == "eye":
+            matrix = k.eye(n=n, dtype=d.dtype) * values
+        else:
+            i = k.arange(d, n=n)
+            matrix = k.where(k.eq(i[:, None], i), values, 0.0)
+        return matrix @ vector
+
+    _check_dense_action(action)
+
+
 def test_stacking_sliced_unit_columns_forms_matrix():
     @reduction(Apply)
     def action(a: Diagonal, vector):

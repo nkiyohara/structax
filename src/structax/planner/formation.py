@@ -44,7 +44,6 @@ class _Origin(Flag):
     FLAT_RHS = auto()
     UNIT = auto()  # A single unit vector, before any stacking.
     RHS = auto()
-    DRAWS = auto()  # Independent probe columns, only while matrix-valued.
     FACTOR = auto()  # Numerical basis, projection or packed factor.
     PIVOT = auto()  # Indices selected by a numerical reduction.
     IDENTITY = auto()
@@ -56,7 +55,7 @@ class _Origin(Flag):
     BROADCAST = auto()
     PADDED = auto()
     ZEROS = auto()
-    MATRIX_INPUT = RHS | DRAWS | FACTOR | STORED
+    MATRIX_INPUT = RHS | FACTOR | STORED
 
 
 _COMPARISONS = {"eq", "ne", "lt", "le", "gt", "ge", "is_zero"}
@@ -103,8 +102,6 @@ def _output_origin(ins, value, source, origins, inputs):
         return _Origin.COORDINATES if value.dtype.kind in "iub" else _Origin.OTHER
     if op == "zeros":
         return _Origin.ZEROS
-    if op == "normal" and sum(int(x) > 1 for x in value.shape) >= 2:
-        return _Origin.DRAWS
     if op in {"constant", "ones", "check", "verify"}:
         # Placement arguments and success codes supply no coefficient entries.
         return _Origin.OTHER
@@ -321,10 +318,7 @@ def _assembles(body, target, coefficients, rhs, readouts, factors):
         return _Origin.STORED if _matrix(value.shape, target) else _Origin.OTHER
 
     def at_rank(value, origin):
-        # A single probe can be broadcast over a coordinate mask. Stacking
-        # unit vectors can itself supply a full basis.
-        if value.ndim < 2:
-            origin &= ~_Origin.DRAWS
+        # Stacking unit vectors can itself supply a full basis.
         if value.ndim != 1:
             origin &= ~_Origin.UNIT
         return origin

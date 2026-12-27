@@ -1131,7 +1131,10 @@ class DCT(Leaf):
         k = kernels.arange(n=n)
         angle = kernels.astype(k, dtype=x.real.dtype) * (pi / (2 * n))
         phase = kernels.exp(1j * angle)
-        weight = kernels.where(kernels.eq(k, 0), sqrt(2), 1)
+        # Only the constant mode has a different normalization. Build the
+        # weights directly so the FFT workspace needs no coordinate mask.
+        dc = kernels.constant(k, value=(sqrt(2),), dtype=x.real.dtype)
+        weight = kernels.concatenate((dc, kernels.ones((n - 1,), dtype=x.real.dtype, like=k)))
         if x.ndim == 2:
             phase, weight = phase[:, None], weight[:, None]
 
