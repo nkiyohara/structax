@@ -234,11 +234,13 @@ def _is_subnormal(x):
     return ~k.is_zero(x) & (k.abs(x) < tiny)
 
 
-def _entry_exp(x):
-    """Binary exponent floor(log2(|x|)) + 1 for finite entries, 0 for zero/nonfinite."""
+def _floor_exp(x):
+    """Exact floor(log2(|x|)) for finite normal entries, minexp - 1 for subnormals, 0 for zero."""
     mag = k.component_abs(stop_gradient(x))
+    info = np.finfo(canonical_dtype(mag))
     _, exp = k.frexp(k.where(k.isfinite(mag), mag, 0))
-    return exp
+    normal_exp = k.where(_exact_nonzero(x), exp - 1, 0)
+    return k.where(_is_subnormal(x), info.minexp - 1, normal_exp)
 
 
 def _peak_exponent(x, *, axis=None):
@@ -257,7 +259,7 @@ def _peak_exponent(x, *, axis=None):
     return exponent
 
 
-def _scalar_pair3(a, b, c, denom=None):
+def _scalar_pair3(a, b, c, denom=None, *, prefer_ab=False):
     """Order three factors into ``(p_ab, third)`` whose product equals ``a * b * c / denom``."""
     dtype = np.result_type(canonical_dtype(a), canonical_dtype(b), canonical_dtype(c))
     a = k.astype(a, dtype=dtype)
@@ -282,12 +284,21 @@ def _scalar_pair3(a, b, c, denom=None):
     first = k.where(all_small, v2, v1)
     second = k.where(all_large, v2, v3)
     third = k.where(all_small, v1, k.where(all_large, v3, v2))
+    if prefer_ab:
+        # Keep (a * b) * c whenever a * b is already normal (or exact zero),
+        # so reverse-mode dy multiplies by (conj(H) * w) instead of overflowing bar * w.
+        tiny = float(np.finfo(canonical_dtype(ma)).tiny)
+        ab_mag = k.component_abs(stop_gradient(a) * stop_gradient(b))
+        keep_ab = k.isfinite(ab_mag) & ((ab_mag >= tiny) | ~(_exact_nonzero(a) & _exact_nonzero(b)))
+        first = k.where(keep_ab, a, first)
+        second = k.where(keep_ab, b, second)
+        third = k.where(keep_ab, c, third)
     return first * second, third
 
 
-def _mul3_div(a, b, c, denom=None):
+def _mul3_div(a, b, c, denom=None, *, prefer_ab=False):
     """Multiply three arrays in magnitude-safe order without scaling cotangents."""
-    p_ab, third = _scalar_pair3(a, b, c, denom)
+    p_ab, third = _scalar_pair3(a, b, c, denom, prefer_ab=prefer_ab)
     return p_ab * third
 
 
@@ -331,23 +342,24 @@ def _mul4(a, b, c, d, denom=None):
 
 
 def _info_underflow_status(status, term, factors, prec_exp, coord_rhs):
-    """Reject nonzero updates that lose precision to subnormals/underflow in information form."""
+    """Reject nonzero updates that lose precision to subnormals/underflow when relevant."""
     if not prod(term.shape):
         return status
     nonzero = _exact_nonzero(factors[0])
     input_sub = _is_subnormal(factors[0])
-    true_exp = _entry_exp(factors[0])
+    true_exp = _floor_exp(factors[0])
     for factor in factors[1:]:
         nonzero = nonzero & _exact_nonzero(factor)
         input_sub = input_sub | _is_subnormal(factor)
-        true_exp = true_exp + _entry_exp(factor)
+        true_exp = true_exp + _floor_exp(factor)
     term_mag = k.component_abs(stop_gradient(term))
     info = np.finfo(canonical_dtype(term_mag))
+    tiny = float(info.tiny)
     rhs_mag = k.component_abs(stop_gradient(coord_rhs))
-    rhs_exp = _entry_exp(coord_rhs)
-    matters = (rhs_mag == 0) | (true_exp >= rhs_exp - info.nmant)
+    rhs_exp = _floor_exp(coord_rhs)
+    matters = (rhs_mag < tiny) | (true_exp >= rhs_exp - info.nmant)
     mean_representable = (true_exp - prec_exp) >= info.minexp
-    lost = nonzero & (input_sub | ((term_mag < info.tiny) & mean_representable & matters))
+    lost = nonzero & (input_sub | (term_mag < tiny)) & mean_representable & matters
     return k.maximum(status, k.where(k.all(~lost), 0, int(Status.UNRESOLVED)))
 
 
@@ -370,53 +382,78 @@ def _matrix_linear_and_check(columns, weight, y, indices, factor_diag, rhs, stat
     right = _rows(k.where(on_y, weight, 1), y) * y
     linear_cols = left @ right
 
-    # Bit-exact subnormal and entrywise underflow check strictly in 2D.
+    # Bit-exact, relevance-gated subnormal and entrywise underflow check strictly in 2D.
     real_dtype = canonical_dtype(k.real(y))
     info = np.finfo(real_dtype)
     tiny = float(info.tiny)
     fmax = float(info.max)
     active_ji = _exact_nonzero(columns) & _exact_nonzero(weight)[None, :]
-    row_has_col = ~k.all(~active_ji, axis=0)
     y_nz = _exact_nonzero(y)
-    row_has_y = y_nz if y.ndim == 1 else ~k.all(~y_nz, axis=1)
-    sub_ok = (
-        k.all(~(active_ji & row_has_y[None, :] & _is_subnormal(columns)))
-        & k.all(~(row_has_col & row_has_y & _is_subnormal(weight)))
-        & k.all(~(_rows(row_has_col & _exact_nonzero(weight), y) & _is_subnormal(y)))
-    )
     new_rhs = rhs + k.scatter_add(linear_cols, indices, n=rhs.shape[0])
-    col_prec = 2 * _entry_exp(k.gather(factor_diag, indices))
-    col_rhs_mag = k.component_abs(stop_gradient(k.gather(new_rhs, indices)))
+    col_prec = 2 * _floor_exp(k.gather(factor_diag, indices))
+    col_rhs = k.gather(new_rhs, indices)
+    col_rhs_mag = k.component_abs(stop_gradient(col_rhs))
+    c_exp = _floor_exp(columns)
+    w_exp = _floor_exp(weight)
+    sub_c = _is_subnormal(columns)
+    sub_w = _is_subnormal(weight)
+    sub_y = _is_subnormal(y)
     if y.ndim == 1:
         # (k, m) is 2D: check every active (j, i) entry directly.
         active = active_ji & y_nz[None, :]
-        prod_exp = _entry_exp(columns) + _entry_exp(weight)[None, :] + _entry_exp(y)[None, :]
-        col_rhs_exp = _entry_exp(k.gather(new_rhs, indices))
+        entry_sub = sub_c | sub_w[None, :] | sub_y[None, :]
+        prod_exp = c_exp + w_exp[None, :] + _floor_exp(y)[None, :]
+        col_rhs_exp = _floor_exp(col_rhs)
         entry_mag = (
             k.component_abs(stop_gradient(left)) * k.component_abs(stop_gradient(right))[None, :]
         )
-        matters = (col_rhs_mag[:, None] == 0) | (prod_exp >= col_rhs_exp[:, None] - info.nmant)
+        matters = (col_rhs_mag[:, None] < tiny) | (prod_exp >= col_rhs_exp[:, None] - info.nmant)
         mean_rep = (prod_exp - col_prec[:, None]) >= info.minexp
-        lost = active & (entry_mag < tiny) & mean_rep & matters
-        ok = sub_ok & k.all(~lost)
+        lost = active & (entry_sub | (entry_mag < tiny)) & mean_rep & matters
+        ok = k.all(~lost)
     else:
-        # 2D matmul checks avoid any 3D (k, m, d) temporary.
+        # Strictly 2D matmul checks (no (k, m, d) temporary), scaling each row by its
+        # peak y exponent so cw_p never underflows before meeting y_mag.
         has_contrib = (k.astype(active_ji, dtype=real_dtype) @ k.astype(y_nz, dtype=real_dtype)) > 0
         abs_lin = k.component_abs(stop_gradient(left)) @ k.component_abs(stop_gradient(right))
+        sub_cw = active_ji & (sub_c | sub_w[None, :])
+        has_sub = (
+            (k.astype(sub_cw, dtype=real_dtype) @ k.astype(y_nz, dtype=real_dtype))
+            + (k.astype(active_ji, dtype=real_dtype) @ k.astype(y_nz & sub_y, dtype=real_dtype))
+        ) > 0
         inv_p_exp = k.maximum(0, -col_prec)
-        c_mag = k.component_abs(stop_gradient(columns))
-        c_exp = _entry_exp(columns)
-        w_exp = _entry_exp(weight)
+        y_row_exp = k.max(k.where(y_nz, _floor_exp(y), info.minexp - 1), axis=1)
+        row_has_y = ~k.all(~y_nz, axis=1)
+        y_row_exp = k.where(row_has_y, y_row_exp, 0)
+        c_mag = k.where(sub_c, tiny * 0.5, k.component_abs(stop_gradient(columns)))
+        w_mag_eff = k.where(sub_w, tiny * 0.5, w_row)
+        y_mag_eff = k.where(sub_y, tiny * 0.5, k.component_abs(stop_gradient(y)))
         c_unit = k.ldexp(c_mag, -c_exp)
-        w_unit = k.ldexp(w_row, -w_exp)
-        cw_p = k.ldexp(c_unit * w_unit[None, :], c_exp + w_exp[None, :] + inv_p_exp[:, None])
+        w_unit = k.ldexp(w_mag_eff, -w_exp)
+        cw_p = k.ldexp(
+            c_unit * w_unit[None, :],
+            c_exp + w_exp[None, :] + inv_p_exp[:, None] + y_row_exp[None, :],
+        )
         cw_p = k.where(k.isfinite(cw_p), cw_p, fmax)
-        y_mag = k.component_abs(stop_gradient(y))
-        mean_contrib = cw_p @ y_mag
+        y_mag_scaled = k.ldexp(y_mag_eff, -y_row_exp[:, None])
+        mean_contrib = cw_p @ y_mag_scaled
+        sub_contrib = k.where(sub_cw, cw_p, 0) @ y_mag_scaled + cw_p @ k.where(
+            sub_y, y_mag_scaled, 0
+        )
         rhs_mean = k.ldexp(col_rhs_mag, inv_p_exp[:, None])
-        matters = (col_rhs_mag == 0) | (mean_contrib >= float(info.eps) * rhs_mean)
-        lost = has_contrib & (abs_lin < tiny) & (mean_contrib >= tiny) & matters
-        ok = sub_ok & k.all(~lost)
+        rhs_small = col_rhs_mag < tiny
+        flush_lost = (
+            has_contrib
+            & (abs_lin < tiny)
+            & (mean_contrib >= tiny)
+            & (rhs_small | (mean_contrib >= float(info.eps) * rhs_mean))
+        )
+        sub_lost = (
+            has_sub
+            & (sub_contrib >= tiny)
+            & (rhs_small | (sub_contrib >= float(info.eps) * rhs_mean))
+        )
+        ok = k.all(~(flush_lost | sub_lost))
     return linear_cols, k.maximum(status, k.where(ok, 0, int(Status.UNRESOLVED)))
 
 
@@ -433,32 +470,47 @@ def _potter_row(carry, data):
     # A rejected projection must be finite before the matrix product and
     # squared norm, since even a zero recovery cotangent times infinity is NaN.
     detached = stop_gradient(u)
+    w_det = stop_gradient(weight)
     spread_ok = (
         (status == 0)
         & k.all(k.isfinite(detached))
-        & k.isfinite(_weighted_norm_squared(detached, stop_gradient(weight)))
+        & k.isfinite(_weighted_norm_squared(detached, w_det))
     )
     u = k.where(spread_ok, u, 0)
+    u_det = stop_gradient(u)
+    row_det = stop_gradient(row)
     info = np.finfo(canonical_dtype(k.real(u)))
     eps = info.eps
     tiny = float(info.tiny)
     sqrt_tiny = float(np.sqrt(tiny))
-    u_abs = k.component_abs(detached)
-    u_max = (
-        k.max(k.where(k.isfinite(u_abs), u_abs, 0))
-        if prod(row.shape)
-        else k.zeros((), dtype=k.real(u).dtype, like=u)
+    u_mag = k.component_abs(u_det)
+    row_mag = k.component_abs(row_det)
+    if prod(row.shape):
+        ur_max = k.max(
+            k.stack(
+                (k.where(k.isfinite(u_mag), u_mag, 0), k.where(k.isfinite(row_mag), row_mag, 0))
+            ),
+            axis=1,
+        )
+        u_max, row_max = ur_max[0], ur_max[1]
+    else:
+        u_max = k.zeros((), dtype=u_mag.dtype, like=u_mag)
+        row_max = k.zeros((), dtype=row_mag.dtype, like=row_mag)
+    # Rescale u only when it is tiny relative to row (small S), keeping normal
+    # paths, GPU scheduling, and reverse-mode AD identical to base.
+    rescale = (
+        spread_ok
+        & (u_max >= tiny)
+        & (u_max < tiny**0.75)
+        & (u_max < 0.5 * row_max)
+        & k.isfinite(u_max)
     )
-    # Only rescale the O(n) vector u when it is tiny enough that root @ u could flush.
-    tiny_u = (u_max >= tiny) & (u_max < sqrt_tiny)
-    u_scale = k.where(tiny_u, u_max, 1)
-    u_inv = k.where(tiny_u, 1 / k.where(tiny_u, u_max, 1), 1)
-    column_scaled = root @ (u * u_inv)
-    column = column_scaled * u_scale
+    u_scale = k.where(rescale, u_max, 1)
+    u_inv = k.where(rescale, 1 / u_scale, 1)
+    column = root @ (u * u_inv)
     # A small weight can keep the gain finite even when S u overflows.
     # Keep infinity out of the weight pullback on recovered lanes.
     column_ok = k.all(k.isfinite(stop_gradient(column)))
-    column_scaled = k.where(column_ok, column_scaled, 0)
     column = k.where(column_ok, column, 0)
     gain = _weighted_norm_squared(u, k.where(spread_ok, weight, 0))
     # The root contracts by alpha = sqrt(1 + gain) along u. Allow diffuse
@@ -468,40 +520,95 @@ def _potter_row(carry, data):
     # and observations can overflow on subtraction, poisoning a zero gain.
     innovation = observed - k.where(valid, row, 0) @ mean
     valid = valid & k.all(k.isfinite(innovation))
-    # O(n) guard for subnormal inputs or flushed S u / S^2 h products when
-    # weight and innovation are active (avoids silent 0.0 with Status.OK).
-    w_det = stop_gradient(weight)
-    innov_mag = k.component_abs(stop_gradient(innovation))
-    if innov_mag.ndim == 0:
-        innov_max = innov_mag
-    elif prod(innov_mag.shape):
-        innov_max = k.max(innov_mag)
-    else:
-        innov_max = k.zeros((), dtype=innov_mag.dtype, like=innov_mag)
-    active_obs = _exact_nonzero(w_det) & (innov_max > 0)
-    amplified = (w_det > 1) | (innov_max > 1)
+    alpha2_det = 1 + k.where(valid, stop_gradient(gain), 0)
+
+    # Branchless O(n) relevance-gated underflow and subnormal detection without
+    # frexp/ldexp or O(n²) work, evaluated before mean_step to preserve GPU scheduling.
     if prod(row.shape):
-        row_nz = ~k.all(k.component_abs(stop_gradient(row)) == 0)
-        col_tiny = k.all(k.component_abs(stop_gradient(column_scaled)) < tiny)
-        flushed = (row_nz & (u_max < tiny)) | ((u_max > 0) & col_tiny)
-    else:
-        flushed = k.zeros((), dtype=np.bool_, like=w_det)
-    sub_input = _any_subnormal(row) | _is_subnormal(w_det)
-    valid = valid & ~(active_obs & (sub_input | (flushed & amplified)))
-    innovation = k.where(valid, innovation, 0)
+        innov_mag = k.component_abs(stop_gradient(k.where(valid, innovation, 0)))
+        if innov_mag.ndim == 0:
+            innov_max = innov_mag
+        elif prod(innov_mag.shape):
+            innov_max = k.max(innov_mag)
+        else:
+            innov_max = k.zeros((), dtype=innov_mag.dtype, like=innov_mag)
+        active_obs = valid & _exact_nonzero(w_det) & (innov_max > 0)
+        col_mag = k.component_abs(stop_gradient(column))
+        mean_old_mag = k.component_abs(stop_gradient(mean))
+        mean_coord_mag = mean_old_mag if mean_old_mag.ndim == 1 else k.max(mean_old_mag, axis=1)
+        cm_max = k.max(k.stack((col_mag, mean_coord_mag)), axis=1)
+        col_max, mean_old_max = cm_max[0], cm_max[1]
+
+        # Bound tiny * (w * innov / alpha²) without overflow, frexp, or FTZ subnormal literals.
+        g_hi = k.maximum(w_det, innov_max)
+        g_lo = k.where(w_det >= innov_max, innov_max, w_det)
+        tiny_g = ((tiny * g_hi) / alpha2_det) * g_lo
+        sub_g = 0.5 * tiny_g
+        step_est_max = (col_max * (w_det / alpha2_det)) * innov_max
+        mean_scale = k.maximum(mean_old_max, k.where(k.isfinite(step_est_max), step_est_max, 0))
+        s_ratio = k.where(
+            (col_max >= tiny) & (u_max >= tiny),
+            col_max / k.where(u_max >= tiny, u_max, 1),
+            1,
+        )
+        sub_row_est = (sub_g * s_ratio) * s_ratio
+        sub_row_lost = (
+            _any_subnormal(row_det)
+            & (sub_row_est >= tiny)
+            & ((mean_scale < tiny) | (sub_row_est >= float(eps) * mean_scale))
+        )
+        sub_w_est = 0.5 * (((tiny * innov_max) / alpha2_det) * col_max)
+        sub_w_lost = (
+            _is_subnormal(w_det)
+            & (u_max > 0)
+            & (sub_w_est >= tiny)
+            & ((mean_scale < tiny) | (sub_w_est >= float(eps) * mean_scale))
+        )
+
+        # Per-component flush in column = root @ u when some normal u entry or S is tiny.
+        # At any coordinate where col_mag < tiny, mean_step is zero so mean_new == mean.
+        flags = k.all(
+            k.stack(
+                (
+                    ~((u_mag >= tiny) & (u_mag < sqrt_tiny)),
+                    ~(
+                        (col_mag < tiny)
+                        & ((mean_coord_mag < tiny) | (tiny_g >= float(eps) * mean_coord_mag))
+                    ),
+                )
+            ),
+            axis=1,
+        )
+        small_u_or_s = (~flags[0]) | (col_max < sqrt_tiny * u_max)
+        col_flushed = ~rescale & (u_max >= tiny) & small_u_or_s & (tiny_g >= tiny) & (~flags[1])
+
+        # Flush in u = row @ root when normal row entries vanish into tiny u.
+        u_flushed = (
+            (row_max >= tiny)
+            & (u_max < tiny)
+            & (tiny_g >= tiny)
+            & ((mean_scale < tiny) | (tiny_g >= float(eps) * mean_scale))
+        )
+        rescaled_flushed = rescale & (col_max < tiny) & (tiny_g >= tiny)
+        valid = valid & (
+            ~active_obs
+            | (~sub_row_lost & ~sub_w_lost & ~col_flushed & ~u_flushed & ~rescaled_flushed)
+        )
+
+    safe_innov = k.where(valid, innovation, 0)
     weight = k.where(valid, weight, 0)
     status = k.maximum(status, k.where(valid, 0, int(Status.UNRESOLVED)))
     alpha = k.sqrt(1 + k.where(valid, gain, 0))
 
-    # Order the three scalar/channel factors first (O(1)) so p_ab is closest to 1,
-    # then apply p_ab and third to column_scaled in two vector multiplies.
-    p_ab, third = _scalar_pair3(u_scale, weight, innovation, alpha * alpha)
-    mean = mean + (_rows(column_scaled, mean) * p_ab) * third
+    p_ab, third = _scalar_pair3(u_scale, weight, safe_innov, alpha * alpha)
+    mean = mean + (_rows(column, mean) * p_ab) * third
+
     # Dividing a small weight by alpha² can flush it to zero. Apply it to
     # the column first, keeping division first for large weights.
     small = weight < 1
-    root_col = k.where(small, weight, 1) * column
-    root_w = k.where(small, 1, weight)
+    scaled_w = k.where(rescale, weight * u_scale, weight)
+    root_col = k.where(small, scaled_w, 1) * column
+    root_w = k.where(small, 1, scaled_w)
     # S' = S - c (S u) uᴴ gives 2c - c² ||u||² = weight / alpha².
     scaled = (root_w / (alpha * (alpha + 1))) * root_col
     root = root - scaled[:, None] * k.conj(u)[None, :]
@@ -592,7 +699,7 @@ class OnlineGaussian(PyTreeNode):
                 rhs = _rows(factor, mean) * mean
                 zero = k.zeros(mean.shape, dtype=mean.dtype, like=mean)
                 status = _info_underflow_status(
-                    status, rhs, (_rows(factor, mean), mean), _rows(_entry_exp(factor), mean), zero
+                    status, rhs, (_rows(factor, mean), mean), _rows(_floor_exp(factor), mean), zero
                 )
         elif kind == "banded":
             factor, status = _band_factor(operator, rhs, status)
@@ -730,28 +837,29 @@ class OnlineGaussian(PyTreeNode):
         if self._kind == "diagonal":
             if design.ndim != 1:
                 raise ValueError("mixed rows do not preserve diagonal precision")
+            diag_factors: tuple[Any, ...]
             if weight.ndim == 2:
                 # Whiten the single row directly without squaring small roots first.
                 scale = weight[:, 0]
                 delta_terms = k.real(_mul4(k.conj(design), k.conj(scale), scale, design))
-                factors = (
+                diag_factors = (
                     _rows(k.conj(design), y),
                     _rows(k.conj(scale), y),
                     _rows(scale, y),
                     y,
                 )
-                linear_terms = _mul4(*factors)
+                linear_terms = _mul4(*diag_factors)
             else:
-                delta_terms = k.real(_mul3_div(k.conj(design), weight, design))
-                factors = (_rows(k.conj(design), y), _rows(weight, y), y)
-                linear_terms = _mul3_div(*factors)
+                delta_terms = k.real(_mul3_div(k.conj(design), weight, design, prefer_ab=True))
+                diag_factors = (_rows(k.conj(design), y), _rows(weight, y), y)
+                linear_terms = _mul3_div(*diag_factors, prefer_ab=True)
             delta = k.scatter_add(delta_terms, indices, n=n)
             linear = k.scatter_add(linear_terms, indices, n=n)
             new_factor = factor + delta
             new_rhs = rhs + linear
-            prec_exp = _rows(k.gather(_entry_exp(new_factor), indices), linear_terms)
+            prec_exp = _rows(k.gather(_floor_exp(new_factor), indices), linear_terms)
             status = _info_underflow_status(
-                status, linear_terms, factors, prec_exp, k.gather(new_rhs, indices)
+                status, linear_terms, diag_factors, prec_exp, k.gather(new_rhs, indices)
             )
             return new_factor, new_rhs, status
 
@@ -761,10 +869,10 @@ class OnlineGaussian(PyTreeNode):
         if design.ndim == 1 and weight.ndim == 1:
             # Separate rows have no cross terms. Stream each rank-one column
             # so even observing all n coordinates needs only one n-vector.
-            delta_terms = k.real(_mul3_div(k.conj(design), weight, design))
+            delta_terms = k.real(_mul3_div(k.conj(design), weight, design, prefer_ab=True))
             status = _finite(status, delta_terms)
-            factors = (_rows(k.conj(design), y), _rows(weight, y), y)
-            linear_terms = _mul3_div(*factors)
+            stream_factors = (_rows(k.conj(design), y), _rows(weight, y), y)
+            linear_terms = _mul3_div(*stream_factors, prefer_ab=True)
             linear = k.scatter_add(linear_terms, indices, n=n)
             safe_design = k.where(status == 0, design, 0)
 
@@ -787,9 +895,9 @@ class OnlineGaussian(PyTreeNode):
                 step, (factor, k.astype(status, dtype=np.int32)), (indices, safe_design, weight)
             )
             new_rhs = rhs + linear
-            prec_exp = _rows(2 * k.gather(_entry_exp(factor[0]), indices), linear_terms)
+            prec_exp = _rows(2 * k.gather(_floor_exp(factor[0]), indices), linear_terms)
             status = _info_underflow_status(
-                status, linear_terms, factors, prec_exp, k.gather(new_rhs, indices)
+                status, linear_terms, stream_factors, prec_exp, k.gather(new_rhs, indices)
             )
             return factor, new_rhs, status
 
@@ -819,14 +927,14 @@ class OnlineGaussian(PyTreeNode):
             hat_c_det = stop_gradient(hat_c)
             design_det = stop_gradient(design)
             if design.ndim == 1:
-                h_exp = k.where(_exact_nonzero(design_det), _entry_exp(design_det) - 1, 0)
+                h_exp = k.where(_exact_nonzero(design_det), _floor_exp(design_det), 0)
                 col_exp = c_col_exp + h_exp
                 hat_h = k.ldexp(design_det, -h_exp)
                 norm_a = hat_c_det * hat_h[None, :]
             else:
                 k_cols = design.shape[1]
                 h_nz = _exact_nonzero(design_det)
-                entry_exps = c_col_exp[:, None] + (_entry_exp(design_det) - 1)
+                entry_exps = c_col_exp[:, None] + _floor_exp(design_det)
                 min_i32 = np.iinfo(np.int32).min // 4
                 col_exp = (
                     k.max(k.where(h_nz, entry_exps, min_i32), axis=0)
@@ -852,22 +960,57 @@ class OnlineGaussian(PyTreeNode):
             factor, code = cholesky_update(factor, u, ones_w, bandwidth=width)
             status = k.maximum(status, code)
 
-            # Linear term H^H diag(s) (hat_c^H hat_c) diag(s) y without global peak scaling.
-            v = _adjoint(hat_c) @ (hat_c @ (_rows(s, y) * y))
+            # Linear term H^H diag(s_left) (hat_c^H hat_c) diag(s_right) y.
+            # Shift a scalar power of two across hat_c^H hat_c only when s * y would
+            # overflow or underflow, preserving mixed-scale rows when s * y is normal.
+            y_nz = _exact_nonzero(y)
+            if m and prod(y.shape):
+                y_row_nz = y_nz if y.ndim == 1 else ~k.all(~y_nz, axis=1)
+                y_row_exp = (
+                    _floor_exp(y)
+                    if y.ndim == 1
+                    else k.max(k.where(y_nz, _floor_exp(y), real_info.minexp - 1), axis=1)
+                )
+                sy_exp = c_col_exp + y_row_exp
+                max_exp_hi = real_info.maxexp - 3
+                min_exp_lo = real_info.minexp + 3
+                sy_hi = ~k.all(~(y_row_nz & (sy_exp > max_exp_hi)))
+                sy_lo = ~k.all(~(y_row_nz & (sy_exp < min_exp_lo)))
+                c_max = k.max(c_col_exp)
+                c_min = -k.max(-c_col_exp)
+                up_cap = max_exp_hi - c_max
+                dn_cap = c_min - min_exp_lo
+                pos_shift = k.where(c_max > 0, k.where(c_max < up_cap, c_max, up_cap), 0)
+                neg_shift = k.where(c_min < 0, k.where(-c_min < dn_cap, c_min, -dn_cap), 0)
+                shift = k.where(sy_hi, pos_shift, k.where(sy_lo, neg_shift, 0))
+            else:
+                shift = k.zeros((), dtype=np.int32, like=y)
+            s_right = k.ldexp(s, -shift)
+            s_left = k.ldexp(s, shift)
+            sy = _rows(s_right, y) * y
+            v = _adjoint(hat_c) @ (hat_c @ sy)
             if design.ndim == 1:
                 safe_h = k.where(status == 0, design, 0)
-                factors = (_rows(k.conj(safe_h), v), _rows(s, v), v)
-                linear_cols = _mul3_div(*factors)
+                corr_factors = (_rows(k.conj(safe_h), v), _rows(s_left, v), v)
+                linear_cols = _mul3_div(*corr_factors, prefer_ab=True)
                 linear = k.scatter_add(linear_cols, indices, n=n)
                 new_rhs = rhs + linear
-                prec_exp = _rows(2 * k.gather(_entry_exp(factor[0]), indices), linear_cols)
+                prec_exp = _rows(2 * k.gather(_floor_exp(factor[0]), indices), linear_cols)
                 status = _info_underflow_status(
-                    status, linear_cols, factors, prec_exp, k.gather(new_rhs, indices)
+                    status, linear_cols, corr_factors, prec_exp, k.gather(new_rhs, indices)
+                )
+                # Also catch if s_right * y flushed before reaching v on mixed-scale C.
+                status = _info_underflow_status(
+                    status,
+                    sy,
+                    (_rows(k.conj(safe_h), y), _rows(s_left, y), _rows(s_right, y), y),
+                    prec_exp,
+                    k.gather(new_rhs, indices),
                 )
             else:
                 columns = k.where(status == 0, _adjoint(design), 0)
                 linear_cols, status = _matrix_linear_and_check(
-                    columns, s, v, indices, factor[0], rhs, status
+                    columns, s_left, v, indices, factor[0], rhs, status
                 )
                 linear = k.scatter_add(linear_cols, indices, n=n)
                 new_rhs = rhs + linear

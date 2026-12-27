@@ -1657,3 +1657,182 @@ def test_banded_multi_rhs_budget_and_default_correlated_limit(backend, dtype):
         dense_prior.online().condition(
             h_16, a(np.ones(16)), noise=stx.toeplitz(col, stx.positive_definite)
         )
+
+
+def test_subnormal_relevance_gating_across_structures(backend, dtype):
+    a = arrays(backend, dtype)
+    tiny = np.finfo(dtype).tiny
+    sub = float(np.nextafter(tiny, dtype(0.0)))
+
+    # RBF kernel design with negligible subnormal far-field entries matches batch Gaussian.
+    span = 14.0 if dtype == np.float32 else 39.0
+    xs = np.linspace(0.0, span, 16, dtype=dtype)
+    zs = np.linspace(0.0, span, 12, dtype=dtype)
+    design_np = np.exp(-0.5 * (xs[:, None] - zs[None, :]) ** 2).astype(dtype)
+    design_np[0, -1] = dtype(sub)
+    design_np[-1, 0] = dtype(sub)
+    y_np = np.sin(xs).astype(dtype)
+
+    prior = Gaussian.from_precision(stx.dense(a(np.eye(12))))
+    obs = stx.dense(a(design_np))
+    online = prior.online().condition(obs, a(y_np), noise=0.01)
+    batch = prior.condition(obs, a(y_np), noise=0.01)
+    tol = 1e-5 if dtype == np.float32 else 1e-11
+    assert online.status == stx.Status.OK
+    assert_close(online.mean(), batch.mean(), rtol=tol, atol=tol)
+    assert_close(online.variance(), batch.variance(), rtol=tol, atol=tol)
+
+    # Sequential single-row updates on the same RBF design also remain OK.
+    seq = prior.online()
+    for i in range(4):
+        seq = seq.condition(stx.dense(a(design_np[i : i + 1])), a(y_np[i : i + 1]), noise=0.01)
+    assert seq.status == stx.Status.OK
+
+    # Diagonal and mixed banded updates with negligible subnormal entries remain OK.
+    d_obs = stx.diag(a([1.0, sub]))
+    d_post = (
+        Gaussian.from_precision(stx.diag(a([1.0, 1.0])))
+        .online(observation_like=d_obs)
+        .condition(d_obs, a([1.0, 1.0]), noise_precision=a([1.0, 1.0]))
+    )
+    assert d_post.status == stx.Status.OK
+    assert_close(d_post.mean(), [0.5, 0.0], rtol=1e-5, atol=1e-7)
+
+    sel2 = stx.selection(backend.array([0, 1]), 2)
+    b_obs = stx.dense(a([[1.0, sub]])) @ sel2
+    b_post = (
+        Gaussian.from_precision(
+            stx.banded((a([1.0, 1.0]), a([0.0]), a([0.0])), (0, -1, 1)),
+            limits=stx.Limits(max_dense_entries=4),
+        )
+        .online(observation_like=b_obs)
+        .condition(b_obs, a([1.0]), noise_precision=a([1.0]))
+    )
+    assert b_post.status == stx.Status.OK
+    assert_close(b_post.mean(), [0.5, 0.0], rtol=1e-5, atol=1e-7)
+
+
+def test_dense_design_and_diagonal_extreme_scale_ad(autodiff_backend, dtype):
+    backend = autodiff_backend
+    a = arrays(backend, dtype)
+
+    # Dense Potter dmean/dh and dvar/dh remain exact at tiny normal design entries.
+    if dtype == np.float32:
+        mean_cases = [(1e-20, 1.0, 1e-20, 1e-20), (1e-30, 1e-5, 1e-5, 1e-10)]
+        var_cases = [1e-20, 1e-25]
+        p_d, h_d, w_d, y_d, exp_dy = 1e-30, 1e-20, 1e10, 1e11, 5e19
+    else:
+        mean_cases = [(1e-160, 1.0, 1e-160, 1e-160), (1e-200, 1e-40, 1e-40, 1e-80)]
+        var_cases = [1e-160]
+        p_d, h_d, w_d, y_d, exp_dy = 1e-240, 1e-160, 1e80, 1e90, 5e159
+
+    dense_prior = Gaussian.from_precision(stx.dense(a([[1.0]]))).online()
+    for h0, w0, y0, expected in mean_cases:
+        y_arr, w_arr = a([y0]), a([w0])
+        slope = grad(
+            backend,
+            lambda h, y=y_arr, w=w_arr: dense_prior.condition(
+                stx.dense(h), y, noise_precision=w
+            ).mean()[0],
+            a([[h0]]),
+        )
+        assert_close(slope, [[expected]], rtol=1e-5, atol=0)
+
+    for h0 in var_cases:
+        y_zero, w_one = a([0.0]), a([1.0])
+        expected = -2.0 * h0 / ((1.0 + h0 * h0) ** 2)
+        slope = grad(
+            backend,
+            lambda h, y=y_zero, w=w_one: dense_prior.condition(
+                stx.dense(h), y, noise_precision=w
+            ).variance()[0],
+            a([[h0]]),
+        )
+        assert_close(slope, [[expected]], rtol=1e-5, atol=0)
+
+    # Diagonal reverse-mode dmean/dy avoids overflow when conj(H) * w is already normal.
+    diag_obs = stx.diag(a([h_d]))
+    diag_prior = Gaussian.from_precision(stx.diag(a([p_d]))).online(observation_like=diag_obs)
+    w_diag = a([w_d])
+    dy = grad(
+        backend,
+        lambda y: diag_prior.condition(diag_obs, y, noise_precision=w_diag).mean()[0],
+        a([y_d]),
+    )
+    assert np.all(np.isfinite(to_host_array(dy)))
+    assert_close(dy, [exp_dy], rtol=1e-5, atol=0)
+
+
+def test_dense_partial_column_flush_and_banded_2d_and_correlated_extremes(backend, dtype):
+    a = arrays(backend, dtype)
+    z = a([0.0])
+    sel2 = stx.selection(backend.array([0, 1]), 2)
+
+    if dtype == np.float32:
+        p1, h1, y1, w1 = 1e9, [1e-31, 1e-14], 1e30, 1e16
+        p2, h2, y2, w2 = 1e30, [1e15, 1e-20], 1e37, 1.0
+        hm0, hm1, wm, ym = 1e15, 1e-20, 1e-30, 1e15
+        pA, hA, wA, tA = 1e-36, 1e-3, 1e-30, 1e-31
+        pB, hB, wB, tB, expB = 1.0, 1e-20, 1e30, 1e25, 1e35
+    else:
+        p1, h1, y1, w1 = 1e60, [1e-260, 1e-100], 1e200, 1e130
+        p2, h2, y2, w2 = 1e200, [1e100, 1e-150], 1e250, 1.0
+        hm0, hm1, wm, ym = 1e100, 1e-160, 1e-200, 1e100
+        pA, hA, wA, tA = 1e-290, 1e-20, 1e-250, 1e-250
+        pB, hB, wB, tB, expB = 1.0, 1e-150, 1e200, 1e180, 1e230
+
+    # Dense Potter: single-component flush in column = S @ u must return UNRESOLVED.
+    for p_val, h_vec, y_val, w_val in ((p1, h1, y1, w1), (p2, h2, y2, w2)):
+        st = (
+            Gaussian.from_precision(stx.dense(a(p_val * np.eye(2))))
+            .online()
+            .condition(stx.dense(a([h_vec])), a([y_val]), noise_precision=a([w_val]))
+        )
+        assert st.status == stx.Status.UNRESOLVED
+        assert np.isnan(to_host_array(st.mean())).all()
+
+    # Mixed banded with 2D channel axis matches 1D underflow detection (never flipped sign).
+    obs_m = stx.dense(a([[hm0, hm1]])) @ sel2
+    st_m1 = (
+        Gaussian.from_precision(
+            stx.banded((a([1.0, 1.0]), z, z), (0, -1, 1)),
+            limits=stx.Limits(max_dense_entries=4),
+        )
+        .online(observation_like=obs_m)
+        .condition(obs_m, a([ym]), noise_precision=a([wm]))
+    )
+    st_m2 = (
+        Gaussian.from_precision(
+            stx.banded((a([1.0, 1.0]), z, z), (0, -1, 1)),
+            linear=a([[0.0], [0.0]]),
+            limits=stx.Limits(max_dense_entries=4),
+        )
+        .online(observation_like=obs_m)
+        .condition(obs_m, a([[ym]]), noise_precision=a([wm]))
+    )
+    assert st_m1.status == stx.Status.UNRESOLVED
+    assert st_m2.status == stx.Status.UNRESOLVED
+
+    # Banded correlated with dense precision wI: detect underflow and avoid spurious overflow.
+    obs_a = stx.diag(a([hA, 0.0])) @ sel2
+    st_a = (
+        Gaussian.from_precision(
+            stx.banded((a([pA, pA]), z, z), (0, -1, 1)),
+            limits=stx.Limits(max_dense_entries=4),
+        )
+        .online(observation_like=obs_a)
+        .condition(obs_a, a([tA, 0.0]), noise_precision=stx.dense(a(wA * np.eye(2))))
+    )
+    assert st_a.status == stx.Status.UNRESOLVED
+
+    obs_b = stx.diag(a([hB, 0.0])) @ sel2
+    st_b = (
+        Gaussian.from_precision(
+            stx.banded((a([pB, pB]), z, z), (0, -1, 1)),
+            limits=stx.Limits(max_dense_entries=4),
+        )
+        .online(observation_like=obs_b)
+        .condition(obs_b, a([tB, 0.0]), noise_precision=stx.dense(a(wB * np.eye(2))))
+    )
+    assert st_b.status == stx.Status.OK
+    assert_close(st_b.mean(), [expB, 0.0], rtol=1e-4, atol=0)
