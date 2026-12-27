@@ -646,3 +646,26 @@ def test_unified_check_example(lean_library, monkeypatch):
     exec(compile(example, str(page), "exec"), scope)
     assert scope["run"].results[0].value[0, 0] == 3
     assert "tier IndependentlyChecked" in scope["agreed"].explain()
+
+
+@pytest.mark.parametrize("with_product", [False, True])
+def test_mutating_rhs_cannot_certify_a_different_solve(accepted, monkeypatch, with_product):
+    queries = _diagonal_pair() if with_product else (_diagonal_solve(),)
+    original = queries[0].vector.copy()
+    checked = lean.check(stx.plan(queries), lean_root=LEAN)
+    before = checked.run(queries)
+    execute = _checked.run
+
+    def overwrite(program, inputs, backend, **kwargs):
+        rhs = inputs[before.bounds[0][0].rhs_slot]
+        rhs[:, 0] = 0
+        return execute(program, inputs, backend, **kwargs)
+
+    monkeypatch.setattr(_checked, "run", overwrite)
+    after = checked.run(queries)
+    np.testing.assert_array_equal(queries[0].vector, original)
+    assert after.bounds[0][0] is None
+    assert after.results[0].status[0] == stx.Status.UNRESOLVED
+    assert np.isnan(after.results[0].value[:, 0]).all()
+    assert after.bounds[0][1:] == before.bounds[0][1:]
+    assert after.bounds[1:] == before.bounds[1:]

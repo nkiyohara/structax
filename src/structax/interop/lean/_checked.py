@@ -762,10 +762,12 @@ class _CheckedProgram(_CheckedExecution):
         products = dict(self._products)
         backend = by_name("numpy")
         observations = Observations(self._program, inputs, tuple(products.values()))
+        # Kernels may overwrite operands. Check every column against the original snapshot.
+        operands = tuple(x.copy() for x in inputs)
         if products:
-            records = run(self._program, inputs, backend, observe=observations.observe)
+            records = run(self._program, operands, backend, observe=observations.observe)
         else:
-            records = run(self._program, inputs, backend)
+            records = run(self._program, operands, backend)
         self._require_outputs(records)
         answers = []
         evidence = []

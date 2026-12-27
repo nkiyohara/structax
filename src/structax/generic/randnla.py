@@ -52,6 +52,7 @@ def _groups(queries, identify):
 @fusion(
     _groups,
     producers=(trace_hutchinson, diagonal_hutchinson, trace_xtrace, diagonal_xdiag),
+    guarantee="stochastic",
     proof="Structax.RandNLA.shared_probe_linearity",
     reference="Hutchinson (1989); Epperly, Tropp and Webber (2024)",
 )
@@ -136,6 +137,7 @@ def trace_log_slq(a: AppliedFunction, method: SLQ, key: Array) -> Array:
     Trace,
     specializes=trace_pullback,
     where=_trace_log,
+    guarantee="numerical",
     proof="Structax.Derivatives.log_gauss_quadrature",
 )
 def trace_log_slq_pullback(query: Trace, value, cotangent) -> Pullback:
@@ -150,6 +152,7 @@ def trace_log_slq_pullback(query: Trace, value, cotangent) -> Pullback:
     Trace,
     specializes=trace_tangent,
     where=_trace_log,
+    guarantee="numerical",
     proof="Structax.Derivatives.log_gauss_quadrature",
 )
 def trace_log_slq_tangent(query: Trace, value, d):
@@ -178,6 +181,7 @@ def _slq_groups(queries, identify):
     _slq_groups,
     producers=(),
     when=positive_definite,
+    guarantee="stochastic",
     proof="Structax.Spectral.logdet_slq",
     reference="Ubaru, Chen and Saad (2017), stochastic Lanczos quadrature",
 )

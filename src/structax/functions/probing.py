@@ -176,6 +176,7 @@ _INVERSE_PROBING = "J. M. Tang and Y. Saad, Numer. Linear Algebra Appl. 19 (2012
     DiagonalEntries,
     where=lambda a: not isinstance(a, Inverse),
     method=GraphProbing,
+    guarantee="exact",
     proof="Structax.Preconditioning.probe_sparse",
     reference=_GRAPH_COLORING,
 )
@@ -205,6 +206,7 @@ def is_inverse_graph(query):
     DiagonalEntries,
     specializes=diagonal_pullback,
     where=is_inverse_graph,
+    guarantee="numerical",
     proof="Structax.Preconditioning.probe_inverse_pullback",
 )
 def inverse_graph_pullback(query: DiagonalEntries, value: Array, cotangent: Array) -> Pullback:
@@ -239,6 +241,7 @@ def inverse_graph_pullback(query: DiagonalEntries, value: Array, cotangent: Arra
     DiagonalEntries,
     specializes=diagonal_tangent,
     where=is_inverse_graph,
+    guarantee="numerical",
     proof="Structax.Preconditioning.probe_inverse_pullback",
 )
 def inverse_graph_tangent(query: DiagonalEntries, value: Array, d: Any) -> Array:
