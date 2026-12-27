@@ -66,28 +66,46 @@ def reraises(handler):
     return False
 
 
-def catches_assertions(handler):
+def catches_assertions(handler, visible):
+    exceptions = {"AssertionError", "Exception", "BaseException"}
     return handler.type is None or any(
         isinstance(n, (ast.Name, ast.Attribute))
-        and ast.unparse(n).split(".")[-1] in {"AssertionError", "Exception", "BaseException"}
+        and (
+            ast.unparse(n).split(".")[-1] in exceptions
+            or not exceptions.isdisjoint(visible.get(ast.unparse(n), ()))
+        )
         for n in ast.walk(handler.type)
     )
 
 
-def guard(node, field, render):
+def loop_domain(node, render, names):
+    items = parameter_range(node, names)
+    if items is not None:
+        return items
+    if isinstance(node, (ast.List, ast.Tuple)) and all(
+        isinstance(item, ast.Constant) or number(item) is not None for item in node.elts
+    ):
+        return tuple(map(render, node.elts))
+    return render(node)
+
+
+def guard(node, field, render, names, visible):
     """Identify the edge into a guarded suite, independently of its contents."""
     if isinstance(node, (ast.If, ast.IfExp, ast.While)) and field != "test":
         return type(node).__name__, field, render(node.test)
     if isinstance(node, (ast.For, ast.AsyncFor)) and field in {"body", "orelse"}:
-        return "loop", field, render(node.iter)
+        return "loop", field, loop_domain(node.iter, render, names)
     if isinstance(node, (ast.With, ast.AsyncWith)) and field == "body":
         for item in node.items:
             call = item.context_expr
-            if isinstance(call, ast.Call) and ast.unparse(call.func).split(".")[-1] == "suppress":
+            if isinstance(call, ast.Call) and (
+                ast.unparse(call.func).split(".")[-1] == "suppress"
+                or ("contextlib", "suppress") in visible.get(ast.unparse(call.func), ())
+            ):
                 return "suppress", render(call)
     if isinstance(node, ast.Try) or type(node).__name__ == "TryStar":
         if field == "body" and any(
-            catches_assertions(h) and not reraises(h) for h in node.handlers
+            catches_assertions(h, visible) and not reraises(h) for h in node.handlers
         ):
             return ("swallowed exception",)
         if field == "orelse":
@@ -102,7 +120,7 @@ def guard(node, field, render):
         return ("lambda",)
 
 
-def expressions(scope, render=ast.unparse):
+def expressions(scope, render=ast.unparse, names=None, visible=None):
     """Walk this scope only. A deferred function body cannot discharge its parent's checks."""
 
     def walk(node, path, owner):
@@ -117,7 +135,7 @@ def expressions(scope, render=ast.unparse):
             owner = node
         yield node, path, owner
         for attribute, value in ast.iter_fields(node):
-            edge = guard(node, attribute, render)
+            edge = guard(node, attribute, render, names or {}, visible or {})
             context = path + (edge,) if edge else path
             children = value if isinstance(value, list) else [value]
             for child in children:
@@ -182,7 +200,8 @@ def parameter_range(node, names):
     if isinstance(node, ast.Call) and isinstance(node.func, ast.Name) and node.func.id == "range":
         args = [number(resolve(arg, names)) for arg in node.args]
         if 1 <= len(args) <= 3 and all(type(n) is int for n in args):
-            return range(*args)
+            if len(args) < 3 or args[2] != 0:
+                return range(*args)
     return None
 
 
@@ -234,6 +253,21 @@ def scale(node, names, render):
     return tuple(sorted(factors)), coefficient
 
 
+def assignments(node):
+    """Share qualified writes between collection and helper binding checks."""
+    if isinstance(node, (ast.Assign, ast.AnnAssign, ast.NamedExpr)) and node.value:
+        targets = node.targets if isinstance(node, ast.Assign) else [node.target]
+        for target in targets:
+            yield ast.unparse(target), node.value
+    elif (
+        isinstance(node, ast.Call)
+        and ast.unparse(node.func).split(".")[-1] == "setattr"
+        and len(node.args) == 3
+    ):
+        obj, attr, value = node.args
+        yield f"{ast.unparse(obj)}.{literal(attr) or '*'}", value
+
+
 def helper_bindings(scope):
     """Record possible shadows, including imports, parameters and qualified writes."""
     result = defaultdict(Counter)
@@ -245,14 +279,12 @@ def helper_bindings(scope):
         elif isinstance(node, (ast.Import, ast.ImportFrom)):
             for name, target in imports(node, ""):
                 result[name][target] += 1
-        elif isinstance(node, (ast.Assign, ast.AnnAssign, ast.NamedExpr)) and node.value:
-            targets = node.targets if isinstance(node, ast.Assign) else [node.target]
-            for target in targets:
-                result[ast.unparse(target)][ast.unparse(node.value)] += 1
         elif isinstance(node, (ast.Name, ast.Attribute)) and isinstance(node.ctx, ast.Store):
             result[ast.unparse(node)]["store"] += 1
         elif isinstance(node, ast.ExceptHandler) and node.name:
             result[node.name]["handler"] += 1
+        for target, value in assignments(node):
+            result[target][ast.unparse(value)] += 1
     return result
 
 
@@ -262,22 +294,33 @@ class Obligations:
     execution: Counter = field(default_factory=Counter)
     limits: dict = field(default_factory=lambda: defaultdict(Counter))
     helpers: dict = field(default_factory=dict)
+    calls: dict = field(default_factory=lambda: defaultdict(list))
+    generator: bool = False
+    sites: dict = field(default_factory=dict)
 
     def record(self, kind, value, path):
         self.counts[kind][value] += 1
         self.execution[kind, value, path] += 1
 
 
-def obligations(scope, outer, render=ast.unparse, module_helpers=None):
+def obligations(scope, outer, render, local, visible):
     """Record normalized expressions. Ignore locations, messages and formatting."""
     result = Obligations()
     facts = result.counts
     names = bindings(scope, outer)
-    local = helper_bindings(scope)
-
     managers = set()
-    for node, path, owner in expressions(scope, render):
-        if isinstance(node, ast.withitem):
+    awaited = set()
+    for node, path, owner in expressions(scope, render, names, visible):
+        for target, value in assignments(node):
+            if target.split(".")[-1] == "__test__" and not (
+                isinstance(value, ast.Constant) and value.value is True
+            ):
+                facts["disabled collection"][target] += 1
+        if isinstance(node, ast.Await):
+            awaited.add(node.value)
+        elif isinstance(node, (ast.Yield, ast.YieldFrom)):
+            result.generator = True
+        elif isinstance(node, ast.withitem):
             managers.add(node.context_expr)
         elif isinstance(node, ast.Assert):
             expr = node.test
@@ -298,15 +341,6 @@ def obligations(scope, outer, render=ast.unparse, module_helpers=None):
                 result.record("assert", site, path)
             else:
                 result.record("assert", operands(expr, render), path)
-        elif isinstance(node, (ast.Assign, ast.AnnAssign)) and node.value:
-            targets = node.targets if isinstance(node, ast.Assign) else [node.target]
-            for target in targets:
-                if (
-                    ast.unparse(target).split(".")[-1] == "__test__"
-                    and isinstance(node.value, ast.Constant)
-                    and not node.value.value
-                ):
-                    facts["disabled collection"][ast.unparse(target)] += 1
         elif isinstance(node, ast.Attribute) and node.attr in {"slow", "skip", "skipif", "xfail"}:
             if ast.unparse(node.value).split(".")[-1] == "mark":
                 facts["mark"][node.attr] += 1
@@ -317,8 +351,14 @@ def obligations(scope, outer, render=ast.unparse, module_helpers=None):
             facts["return"][render(node)] += 1
         elif isinstance(node, ast.Call):
             name = ast.unparse(node.func).split(".")[-1]
+            site = operands(node, render)
+            if owner is not None and owner is not node:
+                site = (operands(owner, render), site)
+            result.sites[site] = render(node.func)
+            if isinstance(node.func, ast.Name) and local.get(name) == {"definition": 1}:
+                result.calls[name].append((path, node in awaited))
             if name.startswith("assert_"):
-                result.record("check", operands(node, render), path)
+                result.record("check", site, path)
             if name == "raises":
                 # Constructing the context manager alone checks nothing.
                 mode = "with " if node in managers else ""
@@ -327,10 +367,8 @@ def obligations(scope, outer, render=ast.unparse, module_helpers=None):
                 target = node.func
                 while isinstance(target, (ast.Name, ast.Attribute)):
                     spelling = ast.unparse(target)
-                    result.helpers[spelling] = (
-                        local.get(spelling),
-                        (module_helpers or {}).get(spelling),
-                    )
+                    for key in (spelling, spelling + ".*"):
+                        result.helpers[key] = visible.get(key)
                     if isinstance(target, ast.Name):
                         break
                     target = target.value
@@ -348,11 +386,8 @@ def obligations(scope, outer, render=ast.unparse, module_helpers=None):
         for name, value in bounds(node):
             # Defaults and decorators see the enclosing scope.
             source = outer if isinstance(node, ast.arguments) else names
-            site = "default"
-            if isinstance(node, ast.Call):
-                site = operands(node, render)
-                if owner is not None and owner is not node:
-                    site = (operands(owner, render), site)
+            if isinstance(node, ast.arguments):
+                site = "default"
             symbols, coefficient = scale(value, source, render)
             result.limits[name, site, path][symbols, coefficient, False] += 1
     return result
@@ -417,6 +452,107 @@ def bound_changes(key, before, after, rewritten):
             yield f"changed {parameter} at {site}: {symbols}", changed
 
 
+def loop_coverage(old, new):
+    if isinstance(new, (tuple, range)) and not new:
+        return False
+    if isinstance(old, range) and isinstance(new, range):
+        return covers(new, old)
+    if isinstance(old, tuple) and isinstance(new, tuple):
+        return Counter(old) <= Counter(new)
+    return None
+
+
+def path_coverage(old, new):
+    """A removed guard broadens execution. Unknown loop domains need review."""
+    if len(new) > len(old):
+        return False
+    remaining = list(old)
+    coverage = True
+    for edge in reversed(new):
+        if edge in remaining:
+            while remaining.pop() != edge:
+                pass
+        elif remaining and edge[0] == "loop" and remaining[-1][:2] == edge[:2]:
+            verdict = loop_coverage(remaining.pop()[2], edge[2])
+            if verdict is False:
+                return False
+            if verdict is None:
+                coverage = None
+        else:
+            return False
+    return coverage
+
+
+def execution_changes(before, after):
+    added = after.execution - before.execution
+    previous = Counter(path for _, _, path in before.execution.elements())
+    current = Counter(path for _, _, path in after.execution.elements())
+    for kind, value, path in (before.execution - after.execution).elements():
+        matches = [key for key in added if key[:2] == (kind, value)]
+        if not matches and current[path] < previous[path] and not after.counts[kind][value]:
+            matches = list(added)
+        if not matches:
+            continue
+        # Prefer a provably covering site to an unrelated extra guarded check.
+        rank = {True: 0, None: 1, False: 2}
+        match = min(matches, key=lambda item: rank[path_coverage(path, item[2])])
+        added[match] -= 1
+        if not added[match]:
+            del added[match]
+        coverage = path_coverage(path, match[2])
+        if coverage is False:
+            yield f"made assertion conditional: {value} under {match[2]}", True
+        elif coverage is None:
+            yield f"changed loop iterable for {value} under {match[2]}", False
+
+
+def renamed_sites(before, after):
+    """Pair unmatched calls by callee and source order, independently of tolerances."""
+
+    def unmatched(left, right):
+        groups = defaultdict(list)
+        for site, function in left.items():
+            if site not in right:
+                groups[function].append(site)
+        return groups
+
+    removed = unmatched(before, after)
+    added = unmatched(after, before)
+    return {
+        old: new for function, sites in removed.items() for old, new in zip(sites, added[function])
+    }
+
+
+def limit_changes(before, after, rewritten):
+    # Reserve unchanged sites first. A tolerance added elsewhere must not
+    # compensate for a relaxation or deletion at an existing operand.
+    renamed = renamed_sites(before.sites, after.sites)
+    available = dict(after.limits)
+    for key in before.limits.keys() & after.limits.keys():
+        current = available.pop(key)
+        previous = before.limits[key]
+        if previous - current:
+            yield from bound_changes(key, previous, current, rewritten)
+
+    for key, previous in before.limits.items():
+        if key in after.limits:
+            continue
+        parameter, site, path = key
+        target = renamed.get(site, site)
+        candidates = [
+            other
+            for other in available
+            if other[:2] == (parameter, target) and path_coverage(path, other[2]) is not False
+        ]
+        current = Counter()
+        if candidates:
+            match = min(candidates, key=lambda other: (previous - available[other]).total())
+            current = available.pop(match)
+            if site != match[1]:
+                yield f"changed {parameter} operands: {site} -> {match[1]}", False
+        yield from bound_changes(key, previous, current, rewritten)
+
+
 def changes(before, after, rewritten=()):
     old, new = before.counts, after.counts
 
@@ -432,14 +568,7 @@ def changes(before, after, rewritten=()):
     for key in ("mark", "skip", "skipif", "xfail", "silenced exception", "disabled collection"):
         for value in added(key):
             yield f"added {key}: {value}", True
-    added_sites = after.execution - before.execution
-    for kind, value, path in before.execution - after.execution:
-        for other_kind, other, other_path in added_sites:
-            if not other_path or other_path == path:
-                continue
-            if (kind, value) == (other_kind, other) or not new[kind][value]:
-                yield f"made assertion conditional: {value} under {other_path}", True
-                break
+    yield from execution_changes(before, after)
     for name in sorted(before.helpers.keys() & after.helpers.keys()):
         if before.helpers[name] != after.helpers[name]:
             yield f"changed assertion helper binding: {name}", True
@@ -461,10 +590,7 @@ def changes(before, after, rewritten=()):
         yield "fewer assertions", True
     if removed("check"):
         yield "changed assertion calls", changed_reference("check")
-    for key, previous in before.limits.items():
-        current = after.limits[key]
-        if previous - current:
-            yield from bound_changes(key, previous, current, rewritten)
+    yield from limit_changes(before, after, rewritten)
 
     if removed("assert"):
         previous = [parse(value) for value in removed("assert")]
@@ -479,15 +605,43 @@ def changes(before, after, rewritten=()):
 def collect(tree, render):
     module = tree["<module>"]
     constants = bindings(module, {})
-    helpers = helper_bindings(module)
-    results = {name: obligations(scope, constants, render, helpers) for name, scope in tree.items()}
-    # Retain deferred sites to detect moves even if an unrelated new check
-    # keeps the parent's assertion count unchanged.
+    # Resolve the binding seen by a call, independent of import placement.
+    # Nested functions inherit their enclosing function's namespace.
+    environments = {}
+    results = {}
+    for name, scope in tree.items():
+        parent = name.rpartition(".<locals>.")[0] or "<module>"
+        local = helper_bindings(scope)
+        visible = environments.get(parent, {}) | local
+        environments[name] = visible
+        results[name] = obligations(scope, constants, render, local, visible)
+    # Project a nested check onto its direct call path, from the inside out.
+    # Merely constructing a coroutine or generator never runs its body.
     for name, result in reversed(results.items()):
         parent, separator, child = name.rpartition(".<locals>.")
-        if separator:
-            for (kind, value, path), count in result.execution.items():
-                results[parent].execution[kind, value, (child, *path)] += count
+        if not separator:
+            continue
+        caller = results[parent]
+        paths = [
+            path
+            for path, awaited in caller.calls[child]
+            if not result.generator
+            and (
+                isinstance(tree[name], ast.FunctionDef)
+                or (isinstance(tree[name], ast.AsyncFunctionDef) and awaited)
+            )
+        ]
+        prefix = min(paths, key=len) if paths else (("deferred", child),)
+        for (kind, value, path), count in result.execution.items():
+            caller.execution[kind, value, prefix + path] += count
+        if paths:
+            caller.sites.update(result.sites)
+            for key, binding in result.helpers.items():
+                caller.helpers.setdefault(key, binding)
+            for kind in ("assert", "check", "raises"):
+                caller.counts[kind].update(result.counts[kind])
+            for (key, site, path), limits in result.limits.items():
+                caller.limits[key, site, prefix + path].update(limits)
     return results
 
 

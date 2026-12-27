@@ -644,3 +644,152 @@ def test_added_helper_and_unrelated_local_do_not_shadow_existing_check():
     before = body_source("assert_close(a, b)")
     after = before.replace("action()", "action(assert_close)")
     assert any(f.blocking for f in compare("tests/test_x.py", before, after))
+
+
+@pytest.mark.parametrize(
+    "check", ["assert ok", "assert_close(a, b, tol=1e-8)", "with pytest.raises(Error): run()"]
+)
+def test_nested_obligations_follow_the_call(check):
+    helper = f"def check():\n    {check}\n"
+    assert not _compare_bodies(check, helper + "check()")
+    for call in ("", "if ready: check()", "for _ in []: check()", "return\ncheck()"):
+        assert any(f.blocking for f in _compare_bodies(check, helper + call))
+    assert any(f.blocking for f in _compare_bodies(helper + "check()", helper))
+
+
+def test_async_helper_must_be_awaited():
+    before = "async " + body_source("assert ok")
+    helper = "async def check(): assert ok\n"
+    called = "async " + body_source(helper + "await check()")
+    assert not list(compare("tests/test_a.py", before, called))
+    assert any(f.blocking for f in compare("tests/test_a.py", before, called.replace("await ", "")))
+
+
+@pytest.mark.parametrize(
+    "before,edit",
+    [
+        ("assert a == 1", "assert a == 1 and b == 2"),
+        ("assert_allclose(out, ref)", "assert_allclose(out, expected)"),
+    ],
+)
+@pytest.mark.parametrize("extra", ["if cond: assert extra", "def helper(): assert extra"])
+def test_edit_and_unrelated_addition_preserve_execution(before, edit, extra):
+    assert not any(f.blocking for f in _compare_bodies(before, edit + "\n" + extra))
+    assert any(f.blocking for f in _compare_bodies(before, "if cond: " + edit + "\n" + extra))
+
+
+@pytest.mark.parametrize(
+    "old,new",
+    [
+        ("range(5)", "range(10)"),
+        ("range(1, 9, 2)", "range(10)"),
+        ("(1, 2)", "(1, 2, 3)"),
+        ("[1, 2]", "[2, 1, 3]"),
+    ],
+)
+def test_loop_domain_coverage(old, new):
+    def loop(values):
+        return f"for i in {values}: assert_allclose(x[i], y[i], rtol=1e-8)"
+
+    assert not _compare_bodies(loop(old), loop(new))
+    for smaller in (old, "[]", "range(0)"):
+        assert any(f.blocking for f in _compare_bodies(loop(new), loop(smaller)))
+    unknown = _compare_bodies(loop(old), loop("samples"))
+    assert unknown and not any(f.blocking for f in unknown)
+    assert any(f.blocking for f in _compare_bodies(loop(old), loop(new).replace("1e-8", "0.1")))
+
+
+@pytest.mark.parametrize("guard", ["if ready:", "for _ in batches:"])
+@pytest.mark.parametrize("inner", ["", "for i in items: "])
+def test_removing_an_outer_guard_preserves_bounds(guard, inner):
+    direct = inner + "assert_allclose(a, b, rtol=1e-8)"
+    guarded = f"{guard}\n    {direct}"
+    assert not _compare_bodies(guarded, direct)
+    assert any(f.blocking for f in _compare_bodies(direct, guarded))
+    assert any(f.blocking for f in _compare_bodies(guarded, direct.replace("1e-8", "1e-3")))
+
+
+@pytest.mark.parametrize("rtol", ["1e-8", "1e-10"])
+def test_operand_renames_require_a_corresponding_bound(rtol):
+    before = "assert_allclose(x, y, rtol=1e-8)"
+    changed = f"assert_allclose(actual, y, rtol={rtol})"
+    findings = _compare_bodies(before, changed)
+    assert findings and not any(f.blocking for f in findings)
+    for bad in (
+        changed.replace(rtol, "0.1"),
+        "assert_allclose(actual, y)",
+        "assert_allclose(x, y)\n" + changed,
+        "assert_allclose(actual, y)\ncheck(z, rtol=1e-12)",
+    ):
+        assert any(f.blocking for f in _compare_bodies(before, bad))
+
+
+def test_helper_import_can_move_without_changing_target():
+    check = "np.testing.assert_allclose(a, b)"
+    local = body_source("import numpy as np\n" + check)
+    module = "import numpy as np\n" + body_source(check)
+    for before, after in ((local, module), (module, local)):
+        assert not list(compare("tests/test_a.py", before, after))
+        fake = after.replace("numpy", "other")
+        assert any(f.blocking for f in compare("tests/test_a.py", before, fake))
+
+
+@pytest.mark.parametrize("check", ["assert ok", "assert_allclose(a, b)"])
+@pytest.mark.parametrize("local", [False, True])
+def test_suppression_alias_is_resolved(check, local):
+    alias = "from contextlib import suppress as s\n"
+    wrapped = "with s(AssertionError): " + check
+    source = body_source(alias + wrapped) if local else alias + body_source(wrapped)
+    assert any(f.blocking for f in compare("tests/test_a.py", body_source(check), source))
+    healthy = source.replace("suppress", "nullcontext")
+    assert not list(compare("tests/test_a.py", body_source(check), healthy))
+
+
+@pytest.mark.parametrize(
+    "switch",
+    [
+        'setattr(test_action, "__test__", False)',
+        'setattr(test_action, "__test__", enabled)',
+        "test_action.__test__ = not True",
+        "test_action.__test__: bool = enabled",
+    ],
+)
+def test_collection_switch_requires_literal_true(switch):
+    before = body_source("assert ok")
+    assert any(f.blocking for f in compare("tests/test_a.py", before, before + "\n" + switch))
+    healthy = 'setattr(test_action, "__test__", True)\ntest_action.__test__ = True'
+    assert not list(compare("tests/test_a.py", before, before + "\n" + healthy))
+
+
+@pytest.mark.parametrize("attr", ["'assert_allclose'", "field"])
+@pytest.mark.parametrize("local", [False, True])
+def test_setattr_cannot_replace_a_helper(attr, local):
+    check = "np.testing.assert_allclose(a, b)"
+    write = f"setattr(np.testing, {attr}, lambda *a, **kw: None)\n"
+    source = body_source(write + check) if local else write + body_source(check)
+    assert any(f.blocking for f in compare("tests/test_a.py", body_source(check), source))
+    healthy = source.replace(f", {attr},", ", 'other',")
+    assert not list(compare("tests/test_a.py", body_source(check), healthy))
+
+
+def test_renamed_call_cannot_split_tolerances_between_sites():
+    before = "assert_close(x, y, rtol=1e-8, atol=1e-6)"
+    after = "assert_close(actual, y, rtol=1e-9)\nassert_close(z, w, atol=1e-6)"
+    assert any(f.blocking for f in _compare_bodies(before, after))
+    assert not any(f.blocking for f in _compare_bodies(before, before.replace("x,", "actual,")))
+
+
+def test_called_helper_retains_enclosing_bindings():
+    check = "assert_close(x, y)"
+    nested = "def check():\n    with s(AssertionError): assert_close(x, y)\ncheck()"
+    for setup in ("from contextlib import suppress as s", "assert_close = noop"):
+        assert any(f.blocking for f in _compare_bodies(check, setup + "\n" + nested))
+    assert not _compare_bodies(check, "from contextlib import nullcontext as s\n" + nested)
+
+
+def test_exception_alias_still_requires_reraise():
+    check = "assert ok"
+    handler = "E = AssertionError\ntry: assert ok\nexcept E: log()"
+    assert any(f.blocking for f in _compare_bodies(check, handler))
+    assert not _compare_bodies(check, handler + "; raise")
+    assert not _compare_bodies(check, handler.replace("AssertionError", "ValueError"))
