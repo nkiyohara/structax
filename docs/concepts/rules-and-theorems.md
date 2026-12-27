@@ -1011,10 +1011,10 @@ This page is generated from `structax.api.default_rules` and the Lean library.
 
 | Rule | Kind | Statement | Lean theorem |
 |---|---|---|---|
-| `chebyshev_pullback` | pullback | Transpose the variation of the fixed Chebyshev polynomial action. | `Structax.SpectralExtra.chebyshev` |
+| `chebyshev_pullback` | pullback | Transpose the variation of the fixed Chebyshev polynomial action. | `Structax.Derivatives.apply_pullback` |
 | `read_chebyshev` | reduction | Read this polynomial from the shared Chebyshev recurrence. | `Structax.SpectralExtra.chebyshev` |
 | `shared_chebyshev` | reduction | Stream all series through one Chebyshev three-term recurrence. | `Structax.SpectralExtra.chebyshev` |
-| `chebyshev_tangent` | tangent | Differentiate the fixed Chebyshev polynomial action. | `Structax.SpectralExtra.chebyshev` |
+| `chebyshev_tangent` | tangent | Differentiate the fixed Chebyshev polynomial action. | `Structax.Derivatives.apply_variation` |
 
 ## `structax.functions.matrix_functions.derivatives`
 
