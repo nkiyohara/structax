@@ -1266,3 +1266,95 @@ def test_r3_mypy_column0_error_code_precedence_and_direct_args(tmp_path):
         """),
     )
     assert direct_param_shadow == {}
+
+
+def test_r4_mypy_no_space_after_colon_and_single_line_key_collapse(tmp_path):
+    mod = _load_check_typing()
+    extract = mod["file_suppressions"]
+
+    # Failing controls: column-0 `# mypy:` with or without space after `:` is honored by mypy 2.4.1.
+    no_space_after_colon = extract(
+        "src/structax/m.py",
+        '# mypy:disable-error-code=assignment\nx: int = "bad"\n',
+    )
+    space_after_colon = extract(
+        "src/structax/m.py",
+        '# mypy: disable-error-code=assignment\nx: int = "bad"\n',
+    )
+    expected_assignment = {
+        (
+            "src/structax/m.py",
+            "<module>",
+            "mypy:disable_error_code=assignment",
+            "<mypy-pragma>",
+        ): 1
+    }
+    assert no_space_after_colon == expected_assignment
+    assert space_after_colon == expected_assignment
+
+    # Healthy control: `#mypy:` (no space after `#`) is ignored by mypy 2.4.1.
+    assert extract("src/structax/m.py", "#mypy: disable-error-code=assignment\nx: int = 1\n") == {}
+
+    # Failing control: repeating `enable-error-code` on one line keeps only the last value,
+    # so `assignment` remains disabled (matching mypy 2.4.1 CLI).
+    repeated_enable = extract(
+        "src/structax/m.py",
+        "# mypy: disable-error-code=assignment\n"
+        "# mypy: enable-error-code=assignment, enable-error-code=operator\n"
+        'x: int = "bad"\n',
+    )
+    assert repeated_enable == expected_assignment
+
+    # Healthy/failing controls: repeated boolean options on one line collapse last-wins.
+    repeated_bool_strict = extract(
+        "src/structax/m.py",
+        "# mypy: check-untyped-defs, no-check-untyped-defs, check-untyped-defs\nx = 1\n",
+    )
+    repeated_bool_weak = extract(
+        "src/structax/m.py",
+        "# mypy: no-check-untyped-defs, check-untyped-defs, no-check-untyped-defs\nx = 1\n",
+    )
+    assert repeated_bool_strict == {}
+    assert repeated_bool_weak == {
+        ("src/structax/m.py", "<module>", "mypy:check_untyped_defs=false", "<mypy-pragma>"): 1
+    }
+
+    if shutil.which("mypy") is not None:
+        base_clean = _write_package(tmp_path / "base_r4", {"__init__.py": "x: int = 1\n"})
+        head_no_space = _write_package(
+            tmp_path / "head_r4_nospace",
+            {"__init__.py": '# mypy:disable-error-code=assignment\nx: int = "bad"\n'},
+        )
+        with pytest.raises(SystemExit, match="New source type suppressions"):
+            mod["main"](
+                [
+                    "--base",
+                    str(base_clean),
+                    "--head",
+                    str(head_no_space),
+                    "--reports",
+                    str(tmp_path / "reports_r4_nospace"),
+                ]
+            )
+
+        head_repeat = _write_package(
+            tmp_path / "head_r4_repeat",
+            {
+                "__init__.py": """\
+                    # mypy: disable-error-code=assignment
+                    # mypy: enable-error-code=assignment, enable-error-code=operator
+                    x: int = "bad"
+                """
+            },
+        )
+        with pytest.raises(SystemExit, match="New source type suppressions"):
+            mod["main"](
+                [
+                    "--base",
+                    str(base_clean),
+                    "--head",
+                    str(head_repeat),
+                    "--reports",
+                    str(tmp_path / "reports_r4_repeat"),
+                ]
+            )

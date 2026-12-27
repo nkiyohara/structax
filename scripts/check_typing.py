@@ -43,7 +43,7 @@ LINE_REF_RE = re.compile(
 )
 
 IGNORE_COMMENT_RE = re.compile(r"#\s*(type|pyright):\s*ignore(?:\s*\[([^\]]*)\])?(?![\w-])")
-MYPY_COMMENT_PREFIX = "# mypy: "
+MYPY_COMMENT_PREFIX = "# mypy:"
 PYRIGHT_PRAGMA_RE = re.compile(r"#\s*pyright:\s*([^\n#]+)")
 
 TRUTHY_FLAG_VALUES = frozenset({"true", "1", "yes", "on"})
@@ -374,6 +374,9 @@ class _MypyPragmaState:
         if not comment.startswith(MYPY_COMMENT_PREFIX):
             return
         body = comment[len(MYPY_COMMENT_PREFIX) :]
+        # Mirror mypy_comments_to_config_map: collapse repeated keys on one line (last wins)
+        # before applying them to the per-file option and error-code sets.
+        line_entries: dict[str, tuple[bool, str, bool | None]] = {}
         for raw_opt in _split_top_level_commas(body):
             opt = raw_opt.strip()
             if not opt:
@@ -381,25 +384,30 @@ class _MypyPragmaState:
             key, sep, raw_val = opt.partition("=")
             norm_key = key.strip().lower().replace("-", "_")
             val_text = _strip_quotes(raw_val) if sep else ""
+            if norm_key in {"disable_error_code", "enable_error_code"}:
+                line_entries[norm_key] = (bool(sep), val_text, None)
+                continue
+            bool_val: bool | None = True if not sep else _parse_bool(val_text)
+            if bool_val is not None:
+                canonical_key, canonical_val = self._canonicalize_bool(norm_key, bool_val)
+                line_entries[canonical_key] = (bool(sep), val_text, canonical_val)
+            else:
+                line_entries[norm_key] = (bool(sep), val_text, None)
 
-            if norm_key == "disable_error_code":
+        for key, (_has_sep, val_text, canonical_bool) in line_entries.items():
+            if key == "disable_error_code":
                 codes = [c.strip().lower() for c in val_text.split(",") if c.strip()]
                 if codes:
                     self.disabled_codes.update(codes)
                 else:
-                    self.options[norm_key] = val_text.lower()
-                continue
-            if norm_key == "enable_error_code":
+                    self.options[key] = val_text.lower()
+            elif key == "enable_error_code":
                 codes = [c.strip().lower() for c in val_text.split(",") if c.strip()]
                 self.enabled_codes.update(codes)
-                continue
-
-            bool_val: bool | None = True if not sep else _parse_bool(val_text)
-            if bool_val is not None:
-                canonical_key, canonical_val = self._canonicalize_bool(norm_key, bool_val)
-                self.options[canonical_key] = canonical_val
+            elif canonical_bool is not None:
+                self.options[key] = canonical_bool
             else:
-                self.options[norm_key] = val_text.lower()
+                self.options[key] = val_text.lower()
 
     @staticmethod
     def _canonicalize_bool(key: str, value: bool) -> tuple[str, bool]:
@@ -833,7 +841,8 @@ def file_suppressions(rel_path: str, source: str) -> Counter[tuple[str, str, str
     for tok in tokenize.generate_tokens(io.StringIO(source).readline):
         if tok.type != tokenize.COMMENT:
             continue
-        # Match mypy.util.get_mypy_comments: only standalone column-0 `# mypy: ` lines apply.
+        # Match mypy 2.4.1 CLI: only standalone column-0 `# mypy:` lines apply
+        # (space after `#`, optional space after `:`).
         if tok.start[1] == 0 and tok.string.startswith(MYPY_COMMENT_PREFIX):
             mypy_state.apply_comment(tok.string)
         kinds = _comment_suppression_kinds(tok.string)
