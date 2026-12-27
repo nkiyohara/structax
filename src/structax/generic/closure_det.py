@@ -16,6 +16,7 @@ from ..ir import Value, ask, guard, require, verify_promise
 from ..ir.trace import checked_input
 from ..kernels.linalg import mimo_block_slogdet
 from ..operators import (
+    DFT,
     AppliedFunction,
     Block,
     BlockDiagonal,
@@ -649,6 +650,20 @@ def guard_dense_logdet(a, form, value):
     return value
 
 
+def _real_congruence_spectrum(basis, values):
+    """Only Fourier modes share FFT roundoff across the spectrum."""
+    imaginary = kernels.imag(values)
+    axes = basis.factors if isinstance(basis, Kronecker) else (basis,)
+    if not int(values.shape[0]) or not any(isinstance(axis, DFT) for axis in axes):
+        return kernels.all(kernels.is_zero(imaginary))
+    # A small Fourier coefficient can lose digits from the whole transform.
+    # Compare the spectrum with its conjugate at the scale of the largest mode.
+    stages = max(1, (int(values.shape[0]) - 1).bit_length())
+    tolerance = checks.structure_tolerance(stages, imaginary.dtype)
+    scale = kernels.max(kernels.component_abs(values))
+    return 2 * kernels.max(kernels.abs(imaginary)) <= tolerance * scale
+
+
 def _congruent_logdet(a, forms):
     (form,) = forms
     basis, middle = factored_forms.congruence.parts(form) or factored_forms.blockwise.parts(form)
@@ -662,14 +677,9 @@ def _congruent_logdet(a, forms):
     if isinstance(middle, Diagonal):
         values = middle.values
         real = kernels.real(values)
-        positive = real > 0
+        positive = kernels.all(real > 0)
         if values.dtype.kind == "c":
-            # Compare each pivot with its conjugate on its own scale. FFT
-            # roundoff grows with the number of stages, not the grid size.
-            stages = max(1, (int(values.shape[0]) - 1).bit_length())
-            tolerance = checks.structure_tolerance(stages, real.dtype)
-            positive = positive & (2 * kernels.abs(kernels.imag(values)) <= tolerance * real)
-        positive = kernels.all(positive)
+            positive = positive & _real_congruence_spectrum(basis, values)
         resolved = kernels.all(kernels.isfinite(values))
         status = verify_promise(positive_definite, a, (positive | ~resolved) & nonsingular)
         return guard(
