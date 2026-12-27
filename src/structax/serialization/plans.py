@@ -408,7 +408,7 @@ def load_plan(path, *, rules: Rules | None = None):
     from ..errors import Unsupported
     from ..ir import Program
     from ..ir.runtime import validate_target
-    from ..planner.assemble import Assembled, check_limits
+    from ..planner.assemble import Assembled
     from ..planner.replay import Replay
     from ..planner.structure import InputLayout
 
@@ -455,7 +455,7 @@ def load_plan(path, *, rules: Rules | None = None):
             )
         except Unsupported as error:
             raise ValueError(f"Incompatible plan target: {error}") from error
-        check_limits(assembled.graph, assembled.program, answers=assembled.program.results)
+        assembled.check_limits()
         records = tuple(codec.decoded.values())
         replay = lru_cache(maxsize=1)(lambda: Replay(assembled.graph))
         for check in codecs.plan_checks:

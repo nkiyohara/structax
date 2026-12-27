@@ -65,6 +65,10 @@ class Assembled:
     )
     working: "Assembled | None" = field(default=None, repr=False, compare=False)
 
+    def check_limits(self):
+        """Check the public answers and the residuals held for their derivatives."""
+        check_limits(self.graph, self.program, answers=self.program.results, held=self.held)
+
     def witnesses(self):
         """Read the selected producers without executing or repeating a factorization."""
         scope = self.graph
@@ -150,7 +154,7 @@ def assemble(graph: GoalGraph, choice: dict[Goal, Candidate]) -> Assembled:
     if boundary is not None:
         assembled = precision_boundary(assembled, boundary)
     validate_execution(assembled.program, builder.binding, mode=graph.rules.mode)
-    check_limits(assembled.graph, assembled.program, answers=assembled.program.results)
+    assembled.check_limits()
     return assembled
 
 
@@ -359,7 +363,7 @@ class FormationError(PlanningError):
     """This combination of individually legal fragments exceeds the formation cap."""
 
 
-def _check_formation(graph, program, answers):
+def _check_formation(graph, program, answers, held):
     """Replay exposes data flow across answer and form boundaries."""
     terms = tuple(
         (index, term)
@@ -371,17 +375,36 @@ def _check_formation(graph, program, answers):
     rhs = tuple(getattr(q, "vector", None) for _, q in terms)
     targets: dict[Operand, Operator] = {}
     readouts: set[Value] = set()
+    factors: set[Value] = set()
     for index, q in terms:
         for op in operators_in(q.operator):
-            if op.stored_matrix is None and prod(map(int, op.shape)) > limit:
+            # The selected columns may have the transposed shape of a
+            # selection. Its indices address entries of a different operand.
+            if op.index_storage is not None or op.stored_matrix is not None:
+                continue
+            if prod(map(int, op.shape)) > limit:
                 targets[operand(op, graph.structure.backend)] = op
+        if answers and getattr(q, "vector", None) is None:
+            # Decompositions return several arrays and may keep a scaled
+            # copy of a basis for AD. Include only this root's residuals.
+            parts = components(answers[index].value)
+            if len(parts) > 1:
+                factors.update(v for v in parts if v.ndim == 2)
+                if held:
+                    for _, slots in held[index].values():
+                        for slot in slots.values():
+                            factors.update(
+                                v for v in components(answers[slot].value) if v.ndim == 2
+                            )
         # Only the SSA values that produce an authorized readout may be
         # reused by another answer. A sibling sharing inputs has its own cap.
         size = prod(map(int, q.operator.shape))
         if answers and limit < size <= readout_allowance(q, graph.limits):
             readouts.update(components(answers[index].value))
     for operator in targets.values():
-        if forms_coefficient(operator, program.body, (), limit, rhs=rhs, readouts=readouts):
+        if forms_coefficient(
+            operator, program.body, (), limit, rhs=rhs, readouts=readouts, factors=factors
+        ):
             entries = prod(map(int, operator.shape))
             raise FormationError(
                 "plan",
@@ -394,9 +417,9 @@ def _check_formation(graph, program, answers):
             )
 
 
-def check_limits(graph, program, *, answers=()):
+def check_limits(graph, program, *, answers=(), held=()):
     """Enforce resource caps without invoking search or diagnostic trials."""
-    _check_formation(graph, program, answers)
+    _check_formation(graph, program, answers, held)
     count = column_loops(program)
     if graph.limits.max_column_loops is not None and count > graph.limits.max_column_loops:
         raise resource_limit_error(graph, column_loops=count)

@@ -497,3 +497,81 @@ def test_saved_joint_readout_keeps_its_allowance(tmp_path):
     dense, solution = stx.serialization.load_plan(path)(queries)
     np.testing.assert_array_equal(dense, np.diag(d))
     np.testing.assert_allclose(solution, (d + 1) / d)
+
+
+@pytest.mark.parametrize("mask_only", [False, True])
+def test_singleton_wrapped_coefficient_contracted_to_a_vector(mask_only):
+    @reduction(Apply)
+    def action(a: Diagonal, vector):
+        d = a.values
+        i = k.arange(d, n=a.shape[0])
+        mask = k.eq(i[None, :, None], i[None, None, :])
+        if mask_only:
+            return k.einsum(k.astype(mask, dtype=d.dtype), d * vector, subscripts="bij,j->i")
+        matrix = k.where(mask, d, 0.0)
+        return k.einsum(matrix, vector, subscripts="bij,j->i")
+
+    d = np.arange(1.0, 5.0)
+    _check_action(stx.diag(d), action, np.diag(d))
+
+
+def _positive_band(n):
+    offsets = (-2, -1, 0, 1, 2)
+    bands = tuple(np.full(n - abs(j), 4.0 if j == 0 else 0.25) for j in offsets)
+    a = stx.banded(bands, offsets, stx.positive_definite)
+    return a, sum(np.diag(b, j) for b, j in zip(bands, offsets, strict=True))
+
+
+@pytest.mark.parametrize("limit", [None, 0])
+@pytest.mark.parametrize("method", [stx.methods.ArnoldiFunction, stx.methods.LanczosFunction])
+@pytest.mark.parametrize("function, scalar", [(stx.expm, np.exp), (stx.linalg.sqrtm, np.sqrt)])
+def test_full_krylov_basis_is_not_a_coefficient(limit, method, function, scalar):
+    n = 6
+    a, dense = _positive_band(n)
+    y = np.arange(1.0, n + 1)
+    query = stx.apply(function(a), y, method=method(num_steps=n))
+    values, vectors = np.linalg.eigh(dense)
+    result = stx.compute(query, limits=stx.Limits(max_dense_entries=limit))
+    np.testing.assert_allclose(result, vectors @ (scalar(values) * (vectors.T @ y)), rtol=1e-9)
+
+
+def test_square_band_storage_preserves_spectrum_and_cholesky():
+    a, dense = _positive_band(3)
+    values = stx.compute(stx.eigvals(a), limits=ZERO)
+    np.testing.assert_allclose(np.sort(values), np.linalg.eigvalsh(dense))
+    query = stx.solve(a, np.arange(3.0))
+    plan = stx.plan(query, limits=ZERO)
+    assert "banded_cholesky" in {rule.name for rule in plan.rules_used}
+    np.testing.assert_allclose(plan(query), np.linalg.solve(dense, np.arange(3.0)))
+
+
+@pytest.mark.parametrize("n", [12, 100])
+@pytest.mark.parametrize("kind", ["solve", "shifted", "logdet"])
+def test_selected_columns_are_not_a_dense_selection(n, kind):
+    indices = np.array([0, 2, n - 1])
+    selection = stx.selection(indices, n, distinct=True)
+    column = 0.5 ** np.arange(n)
+    a = stx.toeplitz(column, stx.positive_definite)
+    selected = selection @ a @ selection.H
+    ref = column[np.abs(indices[:, None] - indices)]
+    if kind == "shifted":
+        selected = selected + 0.1 * stx.identity(3)
+        ref += 0.1 * np.eye(3)
+    y = np.arange(3.0)
+    query = stx.logdet(selected) if kind == "logdet" else stx.solve(selected, y)
+    expected = np.linalg.slogdet(ref)[1] if kind == "logdet" else np.linalg.solve(ref, y)
+    np.testing.assert_allclose(stx.compute(query), expected, atol=1e-12)
+
+
+def test_compact_product_is_charged_only_on_the_operator_axes():
+    @reduction(Trace)
+    def product(a: Product):
+        u = a.factors[0].matrix
+        return k.sum(k.diagonal(u @ u.T))
+
+    u = np.arange(8.0).reshape(4, 2)
+    query = stx.trace(stx.low_rank(u))
+    rules = Rules((product,))
+    assert stx.compute(query, rules=rules, limits=FITS) == np.sum(u**2)
+    with pytest.raises(stx.PlanningError, match="max_dense_entries"):
+        stx.plan(query, rules=rules, limits=TIGHT)
