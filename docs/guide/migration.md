@@ -46,13 +46,20 @@ inherits the object's setting.
 allow zero dense entries in their constituent plans by default. `factor` retains
 forms without a right-hand side. Set `verify_residuals` on the subsequent solve.
 
-## Freeze boundary
+## Public API before 1.0
 
-Starting in v0.6.0, Structax commits to keeping the following numerical API
-compatible through v1.0.
+Structax has withdrawn the v0.6.0 commitment to freeze the public API through
+v1.0. Before 1.0, reviewed releases may change root exports, public namespace
+`__all__` lists and function or constructor signatures to improve consistency,
+correctness or usability.
 
-- The 86 names in `structax.__all__`, the `__all__` lists of the 19 public
-  namespaces and the signatures of public functions and constructors.
+Every public API change requires migration notes in this guide, a compatibility
+assessment, regression tests and an update to the current release's API
+inventory in `tests/architecture/test_public_api.py`.
+
+The following numerical contracts remain in force. Changing any of them
+requires a separate design and review.
+
 - The integer codes, meanings and masking behavior of `Status`, including
   per-column failure isolation.
 - The semantics of `stx.recover`. A single checked record can recover individual
@@ -61,14 +68,14 @@ compatible through v1.0.
   metadata, shapes, dtypes, backends and devices.
 - The `PyTreeDef` of an `OnlineGaussian` stays invariant for its lifetime after
   initialization, including across updates.
+- Plans must respect formation limits, including `Limits.max_dense_entries`.
 
-The planner may choose different plans. Cost estimates, the wording of
-`explain()`, the saved plan format and the internal leaf layout of
-`OnlineGaussian` may change between releases. Rebuild saved plans from their
-queries when upgrading. The experimental APIs in `stx.interop.lean` and
-`structax.api.experimental` and the `__all__` lists of extension modules such as
-`structax.operators`, `structax.queries` and `structax.functions` remain outside
-the freeze.
+Plan selection, cost estimates, `explain()` wording, saved plan formats and
+the internal leaf layout of `OnlineGaussian` may change between releases.
+Rebuild saved plans from their queries when upgrading. The experimental APIs
+in `stx.interop.lean` and `stx.api.experimental` and the `__all__` lists of
+extension modules such as `structax.operators`, `structax.queries` and
+`structax.functions` carry no compatibility guarantee.
 
 ## Migration table
 
