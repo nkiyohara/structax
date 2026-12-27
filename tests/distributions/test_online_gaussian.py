@@ -524,11 +524,11 @@ def test_exact_fit_and_channels(backend, dtype):
         )
 
 
-def band_prior(a, n):
+def band_prior(a, n, *, max_dense_entries=0):
     off = a(-0.2 * np.ones(n - 1))
     return Gaussian.from_precision(
         stx.banded((a(2 * np.ones(n)), off, off), (0, -1, 1)),
-        limits=stx.Limits(max_dense_entries=0),
+        limits=stx.Limits(max_dense_entries=max_dense_entries),
     )
 
 
@@ -562,7 +562,9 @@ def test_local(backend, dtype):
     def local(indices):
         return stx.dense(a([[1, 2]])) @ stx.selection(indices, n)
 
-    state = band_prior(a, n).online(observation_like=local(backend.array([0, 1])))
+    state = band_prior(a, n, max_dense_entries=4).online(
+        observation_like=local(backend.array([0, 1]))
+    )
 
     def update(state, indices):
         return state.condition(local(indices), a([1]), noise=1.0)
@@ -636,7 +638,7 @@ def test_recover_stream(backend, dtype, kind):
     )
     h = observation(indices[0])
     if kind == "banded":
-        prior = band_prior(a, n)
+        prior = band_prior(a, n, max_dense_entries=4)
     elif kind == "diagonal":
         prior = Gaussian.from_precision(stx.diag(a(np.ones(n))))
     else:
@@ -988,13 +990,14 @@ def test_banded_local_workspace(backend, dtype):
     assert state.condition(single, y, noise_precision=stx.diag(y)).status == stx.Status.OK
 
 
-def _repeated_indices(backend, dtype, rows, channels):
+def _repeated_indices(backend, dtype, rows, channels, *, max_dense_entries=None):
     a = arrays(backend, dtype)
     n, k = 4, 32
+    dense_cap = max(k * k, rows * k) if max_dense_entries is None else max_dense_entries
     prior = Gaussian.from_precision(
         band_prior(a, n).operator,
         linear=a(np.zeros((n, *channels))),
-        limits=stx.Limits(max_dense_entries=0, max_stored_entries=4000),
+        limits=stx.Limits(max_dense_entries=dense_cap, max_stored_entries=4000),
     )
     h = stx.dense(a(np.ones((rows, k)) / k)) @ stx.selection(backend.array(np.arange(k) % 2), n)
     state = prior.online(observation_like=h)
@@ -1039,3 +1042,387 @@ def test_zero_channel_workspace(backend, dtype, kind, entries):
     off = -0.2 if kind == "banded" else 0
     expected = (2 + m / n) * np.eye(n) + off * (np.eye(n, k=1) + np.eye(n, k=-1))
     check(state.variance(), np.diag(np.linalg.inv(expected)))
+
+
+@pytest.mark.parametrize(
+    "kind", ["diagonal", "banded_stream", "banded_mixed", "banded_correlated", "dense"]
+)
+@pytest.mark.parametrize("complex_data", [False, True])
+def test_extreme_scale_linear_update(backend, dtype, kind, complex_data):
+    value_dtype = np.result_type(dtype, 1j) if complex_data else dtype
+    a = arrays(backend, value_dtype)
+    r = arrays(backend, dtype)
+    if dtype == np.float32:
+        p_val, h_val, w_val, y_val = (
+            (1.0, 1e-25, 1e-25, 1e37) if kind == "dense" else (1e-30, 1e-25, 1e-25, 1e37)
+        )
+    else:
+        p_val, h_val, w_val, y_val = (
+            (1.0, 1e-180, 1e-180, 1e250) if kind == "dense" else (1e-200, 1e-180, 1e-180, 1e250)
+        )
+    phase_h = (1 + 2j) if complex_data else 1.0
+    phase_y = (3 - 4j) if complex_data else 1.0
+    # Compute exact posterior mean in float64/complex128 mantissa + exponent form.
+    expected_ratio = np.conj(phase_h) * phase_y * (h_val / p_val) * (w_val * y_val)
+    if kind == "diagonal":
+        prior = Gaussian.from_precision(stx.diag(a([p_val])))
+        obs = stx.diag(a([phase_h * h_val]))
+        state = prior.online(observation_like=obs).condition(
+            obs, a([phase_y * y_val]), noise_precision=r([w_val])
+        )
+        expected_mean = np.array([expected_ratio], dtype=value_dtype)
+        expected_var = np.array([1 / p_val], dtype=dtype)
+    elif kind == "dense":
+        prior = Gaussian.from_precision(stx.dense(a([[p_val]])))
+        obs = stx.dense(a([[phase_h * h_val]]))
+        state = prior.online().condition(obs, a([phase_y * y_val]), noise_precision=r([w_val]))
+        expected_mean = np.array([expected_ratio], dtype=value_dtype)
+        expected_var = np.array([1 / p_val], dtype=dtype)
+    else:
+        diag_p = a([p_val, p_val])
+        off_p = a([0.0])
+        prior = Gaussian.from_precision(
+            stx.banded((diag_p, off_p, off_p), (0, -1, 1)),
+            limits=stx.Limits(max_dense_entries=4),
+        )
+        if kind == "banded_stream":
+            obs = stx.diag(a([phase_h * h_val])) @ stx.selection(backend.array([0]), 2)
+            state = prior.online(observation_like=obs).condition(
+                obs, a([phase_y * y_val]), noise_precision=r([w_val])
+            )
+        elif kind == "banded_mixed":
+            obs = stx.dense(a([[phase_h * h_val, 0.0]])) @ stx.selection(backend.array([0, 1]), 2)
+            state = prior.online(observation_like=obs).condition(
+                obs, a([phase_y * y_val]), noise_precision=r([w_val])
+            )
+        else:
+            obs = stx.diag(a([phase_h * h_val, 0.0])) @ stx.selection(backend.array([0, 1]), 2)
+            noise_prec = stx.dense(a([[w_val, 0.0], [0.0, w_val]]))
+            state = prior.online(observation_like=obs).condition(
+                obs, a([phase_y * y_val, 0.0]), noise_precision=noise_prec
+            )
+        expected_mean = np.array([expected_ratio, 0.0], dtype=value_dtype)
+        expected_var = np.array([1 / p_val, 1 / p_val], dtype=dtype)
+
+    assert state.status == stx.Status.OK
+    assert_close(state.mean(), expected_mean, rtol=1e-5, atol=0)
+    assert_close(state.variance(), expected_var, rtol=1e-5, atol=0)
+
+
+@pytest.mark.parametrize("kind", ["diagonal", "banded_stream", "banded_mixed", "banded_correlated"])
+def test_extreme_scale_multi_rhs_and_ad(backend, dtype, kind):
+    a = arrays(backend, dtype)
+    if dtype == np.float32:
+        p_val, h_val, w_val, y0, y1 = 1e-10, 1e-25, 1e-25, 1e37, -2e37
+    else:
+        p_val, h_val, w_val, y0, y1 = 1e-60, 1e-180, 1e-180, 1e250, -2e250
+
+    if kind == "diagonal":
+        prior = Gaussian.from_precision(stx.diag(a([p_val])), linear=a([[0.0, 0.0]]))
+        initial = prior.online(observation_like=stx.diag(a([1.0])))
+
+        def run(scale):
+            obs = stx.diag(scale * a([h_val]))
+            return initial.condition(obs, a([[y0, y1]]), noise_precision=a([w_val]))
+    else:
+        prior = Gaussian.from_precision(
+            stx.banded((a([p_val, p_val]), a([0.0]), a([0.0])), (0, -1, 1)),
+            linear=a([[0.0, 0.0], [0.0, 0.0]]),
+            limits=stx.Limits(max_dense_entries=4),
+        )
+        if kind == "banded_stream":
+            sel = stx.selection(backend.array([0]), 2)
+            initial = prior.online(observation_like=stx.diag(a([1.0])) @ sel)
+
+            def run(scale):
+                obs = stx.diag(scale * a([h_val])) @ sel
+                return initial.condition(obs, a([[y0, y1]]), noise_precision=a([w_val]))
+        elif kind == "banded_mixed":
+            sel = stx.selection(backend.array([0, 1]), 2)
+            initial = prior.online(observation_like=stx.dense(a([[1.0, 0.0]])) @ sel)
+
+            def run(scale):
+                obs = stx.dense(scale * a([[h_val, 0.0]])) @ sel
+                return initial.condition(obs, a([[y0, y1]]), noise_precision=a([w_val]))
+        else:
+            sel = stx.selection(backend.array([0, 1]), 2)
+            initial = prior.online(observation_like=stx.diag(a([1.0, 1.0])) @ sel)
+            noise_prec = stx.dense(a([[w_val, 0.0], [0.0, w_val]]))
+
+            def run(scale):
+                obs = stx.diag(scale * a([h_val, 0.0])) @ sel
+                return initial.condition(obs, a([[y0, y1], [0.0, 0.0]]), noise_precision=noise_prec)
+
+    state = run(a(1.0))
+    assert state.status == stx.Status.OK
+    m0 = (h_val / p_val) * (w_val * y0)
+    m1 = (h_val / p_val) * (w_val * y1)
+    expected = [[m0, m1]] if kind == "diagonal" else [[m0, m1], [0.0, 0.0]]
+    assert_close(state.mean(), expected, rtol=1e-5, atol=0)
+    if backend.name != "numpy":
+        slope = grad(backend, lambda s: run(s).mean().sum(), a(1.0))
+        assert_close(slope, m0 + m1, rtol=1e-5, atol=0)
+
+
+def test_extreme_scale_whitening_and_dense_column_underflow(backend, dtype):
+    a = arrays(backend, dtype)
+    if dtype == np.float32:
+        noise_big, h_small, y_big, p_small = 1e38, 1e-26, 1e38, 1e-35
+        noise_small, h_tiny, y_mid = 2e-38, 1e-30, 1e25
+        p_col, h_col, w_col, y_col = 1e30, 1e-20, 1e38, 1e20
+    else:
+        noise_big, h_small, y_big, p_small = 1e300, 1e-200, 1e300, 1e-250
+        noise_small, h_tiny, y_mid = 1e-300, 1e-200, 1e160
+        p_col, h_col, w_col, y_col = 1e200, 1e-150, 1e300, 1e100
+
+    # Diagonal 2D whitening: small whitening root * tiny design would flush to zero.
+    obs_small = stx.diag(a([h_small]))
+    st_small = (
+        Gaussian.from_precision(stx.diag(a([p_small])))
+        .online(observation_like=obs_small)
+        .condition(obs_small, a([y_big]), noise=stx.dense(a([[noise_big]])))
+    )
+    assert st_small.status == stx.Status.OK
+    assert_close(st_small.mean(), [(h_small / p_small) * (y_big / noise_big)], rtol=1e-5, atol=0)
+
+    # Diagonal 2D whitening: large whitening root * large y would overflow spuriously.
+    obs_tiny = stx.diag(a([h_tiny]))
+    st_tiny = (
+        Gaussian.from_precision(stx.diag(a([1.0])))
+        .online(observation_like=obs_tiny)
+        .condition(obs_tiny, a([y_mid]), noise=stx.dense(a([[noise_small]])))
+    )
+    assert st_tiny.status == stx.Status.OK
+    assert_close(st_tiny.mean(), [(h_tiny / noise_small) * y_mid], rtol=1e-5, atol=0)
+
+    # Dense Potter: S^2 h underflows to zero while (S^2 h) * w * y is large.
+    st_col = (
+        Gaussian.from_precision(stx.dense(a([[p_col]])))
+        .online()
+        .condition(stx.dense(a([[h_col]])), a([y_col]), noise_precision=a([w_col]))
+    )
+    assert st_col.status == stx.Status.OK
+    assert_close(st_col.mean(), [(w_col / p_col) * (h_col * y_col)], rtol=1e-5, atol=0)
+
+    # Dense Potter with 2D correlated whitening: C @ design would underflow without scaling.
+    st_dense_corr = (
+        Gaussian.from_precision(stx.dense(a(p_small * np.eye(2))))
+        .online()
+        .condition(
+            stx.dense(a(h_small * np.eye(2))),
+            a([y_big, -y_big]),
+            noise=stx.dense(a(noise_big * np.eye(2))),
+        )
+    )
+    assert st_dense_corr.status == stx.Status.OK
+    expected_corr = (h_small / p_small) * (y_big / noise_big)
+    assert_close(st_dense_corr.mean(), [expected_corr, -expected_corr], rtol=1e-5, atol=0)
+
+
+def test_unrepresentable_underflow_and_overflow_status(backend, dtype):
+    a = arrays(backend, dtype)
+    if dtype == np.float32:
+        p_u, h_u, w_u, y_u = 1e-35, 1e-25, 1e-25, 1e4
+        h_over, w_over = 1e20, 1e20
+        w_corr, h_corr, y_corr = 1e-37, 1e-27, 1e38
+    else:
+        p_u, h_u, w_u, y_u = 1e-280, 1e-200, 1e-200, 1e50
+        h_over, w_over = 1e160, 1e160
+        w_corr, h_corr, y_corr = 1e-300, 1e-200, 1e300
+
+    # Information update flushes to 0 while the exact posterior mean is representable -> UNRESOLVED.
+    diag_prior = Gaussian.from_precision(stx.diag(a([p_u])))
+    diag_obs = stx.diag(a([h_u]))
+    diag_u = diag_prior.online(observation_like=diag_obs).condition(
+        diag_obs, a([y_u]), noise_precision=a([w_u])
+    )
+    assert diag_u.status == stx.Status.UNRESOLVED
+    assert np.isnan(to_host_array(diag_u.mean())).all()
+
+    band_p = Gaussian.from_precision(
+        stx.banded((a([p_u, p_u]), a([0.0]), a([0.0])), (0, -1, 1)),
+        limits=stx.Limits(max_dense_entries=4),
+    )
+    sel1 = stx.selection(backend.array([0]), 2)
+    sel2 = stx.selection(backend.array([0, 1]), 2)
+    for obs, y_obs, kw in (
+        (stx.diag(a([h_u])) @ sel1, a([y_u]), {"noise_precision": a([w_u])}),
+        (stx.dense(a([[h_u, 0.0]])) @ sel2, a([y_u]), {"noise_precision": a([w_u])}),
+        (
+            stx.diag(a([h_u, 0.0])) @ sel2,
+            a([y_u, 0.0]),
+            {"noise_precision": stx.dense(a([[w_u, 0.0], [0.0, w_u]]))},
+        ),
+    ):
+        st_u = band_p.online(observation_like=obs).condition(obs, y_obs, **kw)
+        assert st_u.status == stx.Status.UNRESOLVED
+        assert np.isnan(to_host_array(st_u.mean())).all()
+
+    # Negligible relative to an existing nonzero prior mean stays OK and preserves the mean.
+    prior_nonzero = Gaussian.from_precision(stx.diag(a([p_u])), mean=a([1.0]))
+    st_negl = prior_nonzero.online(observation_like=diag_obs).condition(
+        diag_obs, a([y_u]), noise_precision=a([w_u])
+    )
+    assert st_negl.status == stx.Status.OK
+    check(st_negl.mean(), [1.0])
+
+    # True posterior mean itself genuinely underflows (< tiny) -> OK with 0.0.
+    st_gen_zero = (
+        Gaussian.from_precision(stx.diag(a([1.0])))
+        .online(observation_like=diag_obs)
+        .condition(diag_obs, a([1.0]), noise_precision=a([w_u]))
+    )
+    assert st_gen_zero.status == stx.Status.OK
+    check(st_gen_zero.mean(), [0.0])
+
+    # Overflowing precision increment with y = 0 still reports UNRESOLVED.
+    for kind in ("diagonal", "banded_stream", "banded_mixed"):
+        if kind == "diagonal":
+            obs = stx.diag(a([h_over]))
+            st_ov = (
+                Gaussian.from_precision(stx.diag(a([1.0])))
+                .online(observation_like=obs)
+                .condition(obs, a([0.0]), noise_precision=a([w_over]))
+            )
+        else:
+            p_b = Gaussian.from_precision(
+                stx.banded((a([1.0, 1.0]), a([0.0]), a([0.0])), (0, -1, 1)),
+                limits=stx.Limits(max_dense_entries=4),
+            )
+            obs = (
+                stx.diag(a([h_over])) @ sel1
+                if kind == "banded_stream"
+                else stx.dense(a([[h_over, 0.0]])) @ sel2
+            )
+            st_ov = p_b.online(observation_like=obs).condition(
+                obs, a([0.0]), noise_precision=a([w_over])
+            )
+        assert st_ov.status == stx.Status.UNRESOLVED
+
+    # Tiny-scale correlated banded observation violating band envelope still returns VIOLATED.
+    wide_prior = band_prior(a, 6, max_dense_entries=4)
+    wide_obs = stx.diag(a([h_corr, h_corr])) @ stx.selection(backend.array([0, 4]), 6)
+    wide_noise = stx.dense(a(w_corr * np.array([[1.0, 0.2], [0.2, 1.0]])))
+    wide_st = wide_prior.online(observation_like=wide_obs).condition(
+        wide_obs, a([y_corr, y_corr]), noise_precision=wide_noise
+    )
+    assert wide_st.status == stx.Status.VIOLATED
+
+    # Recovering from an unrepresentable underflow preserves finite AD on healthy steps.
+    if backend.name != "numpy":
+        healthy_base = Gaussian.from_precision(stx.diag(a([p_u]))).online(observation_like=diag_obs)
+
+        def recovered(y_good):
+            good = healthy_base.condition(stx.diag(a([1.0])), y_good, noise_precision=a([1.0]))
+            bad = healthy_base.condition(diag_obs, a([y_u]), noise_precision=a([w_u]))
+            return stx.recover(bad, good).mean().sum()
+
+        slope = grad(backend, recovered, a([2.0]))
+        check(slope, [1.0])
+
+
+def test_condition_dense_entry_limits(backend, dtype):
+    a = arrays(backend, dtype)
+
+    # Banded mixed dense Gram (32 x 32 = 1024 entries) cannot bypass max_dense_entries.
+    for cap in (0, 1023):
+        with pytest.raises(stx.PlanningError, match="1024 dense entries"):
+            _repeated_indices(backend, dtype, 2, (3,), max_dense_entries=cap)
+
+    # Default Limits() also blocks 32 x 32 = 1024 Gram when input leaves have only 64 entries.
+    n, k = 4, 32
+    default_prior = Gaussian.from_precision(band_prior(a, n).operator)
+    h_rep = stx.dense(a(np.ones((2, k)) / k)) @ stx.selection(backend.array(np.arange(k) % 2), n)
+    with pytest.raises(stx.PlanningError, match="1024 dense entries"):
+        default_prior.online(observation_like=h_rep).condition(h_rep, a(np.ones(2)), noise=1.0)
+
+    # Banded mixed tall rows (m * k = 64 * 4 = 256 > k * k = 16).
+    h_tall = stx.dense(a(np.ones((64, 4)) / 4)) @ stx.selection(backend.array([0, 1, 0, 1]), 4)
+    for cap in (0, 255):
+        with pytest.raises(stx.PlanningError, match="256 dense entries"):
+            band_prior(a, 4, max_dense_entries=cap).online(observation_like=h_tall).condition(
+                h_tall, a(np.ones(64)), noise=1.0
+            )
+    assert (
+        band_prior(a, 4, max_dense_entries=256)
+        .online(observation_like=h_tall)
+        .condition(h_tall, a(np.ones(64)), noise=1.0)
+        .status
+        == stx.Status.OK
+    )
+
+    # Banded correlated noise (m = 4 -> 16 dense entries) for both noise and noise_precision.
+    h_corr = stx.selection(backend.array([0, 1, 2, 3]), 8)
+    eye4 = stx.dense(a(np.eye(4)))
+    for metric in ("noise", "noise_precision"):
+        for cap in (0, 15):
+            with pytest.raises(stx.PlanningError, match="16 dense entries"):
+                band_prior(a, 8, max_dense_entries=cap).online(observation_like=h_corr).condition(
+                    h_corr, a(np.ones(4)), **{metric: eye4}
+                )
+        assert (
+            band_prior(a, 8, max_dense_entries=16)
+            .online(observation_like=h_corr)
+            .condition(h_corr, a(np.ones(4)), **{metric: eye4})
+            .status
+            == stx.Status.OK
+        )
+
+    # Diagonal correlated single-row (m = 1 -> 1 dense entry in _noise Cholesky).
+    h_diag1 = stx.selection(backend.array([0]), 4)
+    diag_zero = Gaussian.from_precision(
+        stx.diag(a(np.ones(4))), limits=stx.Limits(max_dense_entries=0)
+    )
+    with pytest.raises(stx.PlanningError, match="1 dense entries"):
+        diag_zero.online(observation_like=h_diag1).condition(
+            h_diag1, a([1.0]), noise=stx.dense(a([[2.0]]))
+        )
+    diag_one = Gaussian.from_precision(
+        stx.diag(a(np.ones(4))), limits=stx.Limits(max_dense_entries=1)
+    )
+    assert (
+        diag_one.online(observation_like=h_diag1)
+        .condition(h_diag1, a([1.0]), noise=stx.dense(a([[2.0]])))
+        .status
+        == stx.Status.OK
+    )
+
+    # Dense state with correlated noise when m > n charges m * m = 16 > max(n*n, m*n) = 8.
+    h_dense4 = stx.dense(a(np.ones((4, 2))))
+    for cap in (8, 15):
+        dense_cap = Gaussian.from_precision(
+            stx.dense(a(np.eye(2))), limits=stx.Limits(max_dense_entries=cap)
+        )
+        with pytest.raises(stx.PlanningError, match="16 dense entries"):
+            dense_cap.online().condition(h_dense4, a(np.ones(4)), noise=eye4)
+    dense_ok = Gaussian.from_precision(
+        stx.dense(a(np.eye(2))), limits=stx.Limits(max_dense_entries=16)
+    )
+    assert dense_ok.online().condition(h_dense4, a(np.ones(4)), noise=eye4).status == stx.Status.OK
+
+    # Genuine streaming rank-1 diagonal and banded updates still need 0 dense entries.
+    sel_stream = stx.selection(backend.array([0, 1, 2, 3]), 8)
+    for obs in (
+        sel_stream,
+        stx.diag(a(np.ones(4))) @ sel_stream,
+        stx.dense(a(np.ones((4, 1)))) @ stx.selection(backend.array([0]), 8),
+    ):
+        for kw in (
+            {"noise": 1.0},
+            {"noise_precision": stx.diag(a(np.ones(4)))},
+            {"noise": stx.identity(4, dtype=dtype)},
+        ):
+            st_b = (
+                band_prior(a, 8, max_dense_entries=0)
+                .online(observation_like=obs)
+                .condition(obs, a(np.ones(4)), **kw)
+            )
+            assert st_b.status == stx.Status.OK
+            st_d = (
+                Gaussian.from_precision(
+                    stx.diag(a(np.ones(8))), limits=stx.Limits(max_dense_entries=0)
+                )
+                .online(observation_like=obs)
+                .condition(obs, a(np.ones(4)), **kw)
+            )
+            assert st_d.status == stx.Status.OK

@@ -207,31 +207,92 @@ def _guard_band_weights(factor, rhs, weight, keep):
     return guard(factor, rhs, weight, keep)
 
 
-def _weighted_norm_squared(u, weight):
-    # Squaring first can overflow or underflow even at moderate gain.
-    return k.sum(k.real((k.conj(u) * weight) * u))
+def _scale_parts(x):
+    """Split an array into a unit-magnitude array and integer binary exponent."""
+    magnitude = k.component_abs(stop_gradient(x))
+    _, exponent = k.frexp(k.where(k.isfinite(magnitude), magnitude, 0))
+    return k.ldexp(x, -exponent), exponent
+
+
+def _peak_exponent(x, *, axis=None):
+    """Binary exponent of the largest finite component along `axis` (or globally)."""
+    if not prod(x.shape):
+        shape = (
+            ()
+            if axis is None
+            else tuple(size for i, size in enumerate(x.shape) if i != (axis % x.ndim))
+        )
+        return k.zeros(shape, dtype=np.int32, like=x)
+    magnitude = k.component_abs(stop_gradient(x))
+    magnitude = k.where(k.isfinite(magnitude), magnitude, 0)
+    peak = k.max(magnitude) if axis is None else k.max(magnitude, axis=axis)
+    _, exponent = k.frexp(peak)
+    return exponent
+
+
+def _scaled_product(*terms):
+    """Multiply arrays elementwise without spurious intermediate underflow or overflow.
+
+    Returns ``(product, unit_product, exponent)`` with ``product = ldexp(unit_product, exponent)``.
+    """
+    unit, exponent = _scale_parts(terms[0])
+    for term in terms[1:]:
+        part, shift = _scale_parts(term)
+        unit = unit * part
+        exponent = exponent + shift
+    return k.ldexp(unit, exponent), unit, exponent
+
+
+def _underflow_status(status, term, unit, exponent, prec_exp, coord_rhs):
+    """Reject nonzero updates flushed to zero in information form when the mean is nonzero."""
+    if not prod(term.shape):
+        return status
+    unit_mag = k.component_abs(stop_gradient(unit))
+    term_mag = k.component_abs(stop_gradient(term))
+    flushed = (unit_mag > 0) & (term_mag == 0)
+    _, unit_shift = k.frexp(k.where(k.isfinite(unit_mag), unit_mag, 0))
+    true_exp = exponent + unit_shift
+    info = np.finfo(canonical_dtype(term_mag))
+    rhs_mag = k.component_abs(stop_gradient(coord_rhs))
+    _, rhs_exp = k.frexp(k.where(k.isfinite(rhs_mag), rhs_mag, 0))
+    matters = (rhs_mag == 0) | (true_exp >= rhs_exp - info.nmant)
+    mean_representable = (true_exp - prec_exp) >= info.minexp
+    lost = flushed & mean_representable & matters
+    return k.maximum(status, k.where(k.all(~lost), 0, int(Status.UNRESOLVED)))
 
 
 def _potter_row(carry, data):
     """Assimilate one row with covariance S Sᴴ and smooth updates at zero weight."""
     root, mean, status = carry
     row, observed, weight = data
-    u = k.conj(row @ root)
+    row_exp = _peak_exponent(row)
+    root_exp = _peak_exponent(root)
+    hat_row = k.ldexp(row, -row_exp)
+    hat_root = k.ldexp(root, -root_exp)
+    hat_u = k.conj(hat_row @ hat_root)
+    u_exp = row_exp + root_exp
+    u = k.ldexp(hat_u, u_exp)
     # A rejected projection must be finite before the matrix product and
     # squared norm, since even a zero recovery cotangent times infinity is NaN.
     detached = stop_gradient(u)
+    detached_hat_u = stop_gradient(hat_u)
+    w_unit, w_exp = _scale_parts(weight)
+    raw_gain = k.sum(k.real(k.conj(detached_hat_u) * stop_gradient(w_unit) * detached_hat_u))
     spread_ok = (
         (status == 0)
         & k.all(k.isfinite(detached))
-        & k.isfinite(_weighted_norm_squared(detached, stop_gradient(weight)))
+        & k.isfinite(k.ldexp(raw_gain, 2 * u_exp + w_exp))
     )
-    u = k.where(spread_ok, u, 0)
-    column = root @ u
+    hat_u = k.where(spread_ok, hat_u, 0)
+    hat_column = hat_root @ hat_u
+    col_exp = u_exp + root_exp
+    column = k.ldexp(hat_column, col_exp)
     # A small weight can keep the gain finite even when S u overflows.
     # Keep infinity out of the weight pullback on recovered lanes.
     column_ok = k.all(k.isfinite(stop_gradient(column)))
-    column = k.where(column_ok, column, 0)
-    gain = _weighted_norm_squared(u, k.where(spread_ok, weight, 0))
+    hat_column = k.where(column_ok, hat_column, 0)
+    safe_w_unit = k.where(spread_ok, w_unit, 0)
+    gain = k.ldexp(k.sum(k.real(k.conj(hat_u) * safe_w_unit * hat_u)), 2 * u_exp + w_exp)
     # The root contracts by alpha = sqrt(1 + gain) along u. Allow diffuse
     # priors but leave a margin below 1/eps for forming S Sᴴ in as_gaussian.
     eps = np.finfo(canonical_dtype(gain)).eps
@@ -241,19 +302,24 @@ def _potter_row(carry, data):
     innovation = observed - k.where(valid, row, 0) @ mean
     valid = valid & k.all(k.isfinite(innovation))
     innovation = k.where(valid, innovation, 0)
-    weight = k.where(valid, weight, 0)
+    safe_w_unit = k.where(valid, w_unit, 0)
     status = k.maximum(status, k.where(valid, 0, int(Status.UNRESOLVED)))
     alpha = k.sqrt(1 + k.where(valid, gain, 0))
 
-    # Dividing a small weight by alpha² can flush it to zero. Apply it to
-    # the column first, keeping division first for large weights.
-    small = weight < 1
-    column = k.where(small, weight, 1) * column
-    weight = k.where(small, 1, weight)
-    mean = mean + _rows((weight / (alpha * alpha)) * column, mean) * innovation
+    # Keep scaled column, weight, and innovation mantissas separate until the
+    # final ldexp so small weights or columns never flush before meeting y.
+    innov_unit, innov_exp = _scale_parts(innovation)
+    mean_step = k.ldexp(
+        _rows((safe_w_unit / (alpha * alpha)) * hat_column, mean) * innov_unit,
+        col_exp + w_exp + innov_exp,
+    )
+    mean = mean + mean_step
     # S' = S - c (S u) uᴴ gives 2c - c² ||u||² = weight / alpha².
-    scaled = (weight / (alpha * (alpha + 1))) * column
-    root = root - scaled[:, None] * k.conj(u)[None, :]
+    root_step = k.ldexp(
+        ((safe_w_unit / (alpha * (alpha + 1))) * hat_column)[:, None] * k.conj(hat_u)[None, :],
+        col_exp + u_exp + w_exp,
+    )
+    root = root - root_step
 
     return (root, mean, k.astype(status, dtype=np.int32)), status
 
@@ -337,7 +403,12 @@ class OnlineGaussian(PyTreeNode):
             status = k.maximum(status, code)
             factor = 1 / values if prior._form == "covariance" else values
             if not canonical:
-                rhs = _rows(factor, rhs) * rhs
+                mean = rhs
+                rhs, unit, exp = _scaled_product(_rows(factor, mean), mean)
+                prec_mag = k.component_abs(stop_gradient(factor))
+                _, prec_exp = k.frexp(k.where(k.isfinite(prec_mag), prec_mag, 1))
+                zero = k.zeros(mean.shape, dtype=mean.dtype, like=mean)
+                status = _underflow_status(status, rhs, unit, exp, _rows(prec_exp, mean), zero)
         elif kind == "banded":
             factor, status = _band_factor(operator, rhs, status)
             if not canonical:
@@ -417,9 +488,10 @@ class OnlineGaussian(PyTreeNode):
                 status = k.maximum(status, pd_status(matrix))
                 eye = eye_like(rows, like)
                 matrix = k.where(status == 0, matrix, eye)
-                root = k.cholesky(matrix)
+                half = _peak_exponent(matrix) // 2
+                root = k.cholesky(k.ldexp(matrix, -2 * half))
                 c = _adjoint(root) if noise is None else k.solve_triangular(root, eye, lower=True)
-                return c, status
+                return k.ldexp(c, half if noise is None else -half), status
         if isinstance(value, PositiveScalar):
             value = value.value
             strict = True
@@ -464,58 +536,199 @@ class OnlineGaussian(PyTreeNode):
             if design.ndim != 1:
                 raise ValueError("mixed rows do not preserve diagonal precision")
             if weight.ndim == 2:
-                # Whiten the single row directly. Squaring the root can underflow.
+                # Whiten the single row directly without squaring small roots first.
                 scale = weight[:, 0]
-                design = scale * design
-                y = _rows(scale, y) * y
-                weighted = k.conj(design)
+                scaled_design, _, _ = _scaled_product(scale, design)
+                delta_terms, _, _ = _scaled_product(k.conj(scaled_design), scaled_design)
+                linear_terms, linear_unit, linear_exp = _scaled_product(
+                    _rows(k.conj(design), y),
+                    _rows(k.conj(scale), y),
+                    _rows(scale, y),
+                    y,
+                )
             else:
-                weighted = k.conj(design) * weight
-            delta = k.scatter_add(k.real(weighted * design), indices, n=n)
-            linear = k.scatter_add(_rows(weighted, y) * y, indices, n=n)
-            return factor + delta, rhs + linear, status
+                delta_terms, _, _ = _scaled_product(k.conj(design), weight, design)
+                linear_terms, linear_unit, linear_exp = _scaled_product(
+                    _rows(k.conj(design), y),
+                    _rows(weight, y),
+                    y,
+                )
+            delta = k.scatter_add(k.real(delta_terms), indices, n=n)
+            linear = k.scatter_add(linear_terms, indices, n=n)
+            new_factor = factor + delta
+            new_rhs = rhs + linear
+            prec_mag = k.component_abs(stop_gradient(new_factor))
+            _, prec_exp = k.frexp(k.where(k.isfinite(prec_mag), prec_mag, 1))
+            status = _underflow_status(
+                status,
+                linear_terms,
+                linear_unit,
+                linear_exp,
+                _rows(k.gather(prec_exp, indices), linear_terms),
+                k.gather(new_rhs, indices),
+            )
+            return new_factor, new_rhs, status
 
         width = factor.shape[0] - 1
         if design.ndim == 1 and weight.ndim == 1:
             # Separate rows have no cross terms. Stream each rank-one column
             # so even observing all n coordinates needs only one n-vector.
-            linear = k.scatter_add(_rows(k.conj(design) * weight, y) * y, indices, n=n)
+            delta_terms, _, _ = _scaled_product(k.conj(design), weight, design)
+            status = _finite(status, delta_terms)
+            linear_terms, linear_unit, linear_exp = _scaled_product(
+                _rows(k.conj(design), y),
+                _rows(weight, y),
+                y,
+            )
+            linear = k.scatter_add(linear_terms, indices, n=n)
+            safe_design = k.where(status == 0, design, 0)
 
             def step(carry, data):
                 lower, code = carry
                 i, x, w = data
-                u = k.scatter_add(k.conj(x)[None, None], i[None], n=n)
-                updated, check = cholesky_update(lower, u, w[None], bandwidth=width)
+                w_mag = k.abs(stop_gradient(w))
+                _, w_exp = k.frexp(k.where(k.isfinite(w_mag), w_mag, 0))
+                half = w_exp // 2
+                u = k.scatter_add(k.ldexp(k.conj(x), half)[None, None], i[None], n=n)
+                updated, check = cholesky_update(
+                    lower, u, k.ldexp(w, -2 * half)[None], bandwidth=width
+                )
                 return (updated, k.maximum(code, check)), check
 
             (factor, status), _ = k.scan(
-                step, (factor, k.astype(status, dtype=np.int32)), (indices, design, weight)
+                step, (factor, k.astype(status, dtype=np.int32)), (indices, safe_design, weight)
             )
-            return factor, rhs + linear, status
+            new_rhs = rhs + linear
+            diag_mag = k.component_abs(stop_gradient(factor[0]))
+            _, diag_exp = k.frexp(k.where(k.isfinite(diag_mag), diag_mag, 1))
+            status = _underflow_status(
+                status,
+                linear_terms,
+                linear_unit,
+                linear_exp,
+                _rows(2 * k.gather(diag_exp, indices), linear_terms),
+                k.gather(new_rhs, indices),
+            )
+            return factor, new_rhs, status
 
-        if weight.ndim == 2:
-            design = weight * design[None, :] if design.ndim == 1 else weight @ design
-            y = weight @ y
-            weight = k.ones((m,), like=y, dtype=k.real(y).dtype)
-        # Check the effective Gram on selected coordinates. A correlated
-        # observation can introduce fill between two individually narrow rows.
-        weighted = _adjoint(design) * weight[None, :]
-        gram = weighted @ design
         outside = k.abs(indices[:, None] - indices[None, :]) > width
+        if weight.ndim == 2:
+            c_exp = _peak_exponent(weight)
+            h_exp = _peak_exponent(design)
+            y_exp = _peak_exponent(y, axis=0)
+            hat_c = k.ldexp(weight, -c_exp)
+            hat_h = k.ldexp(design, -h_exp)
+            hat_y = k.ldexp(y, -y_exp)
+            w_design = hat_c * hat_h[None, :] if design.ndim == 1 else hat_c @ hat_h
+            w_y = hat_c @ hat_y
+            # Check the effective Gram on selected coordinates at unit scale so
+            # correlated fill cannot be hidden by intermediate underflow.
+            norm_gram = _adjoint(w_design) @ w_design
+            gram = k.ldexp(norm_gram, 2 * (c_exp + h_exp))
+            status = _finite(status, gram)
+            fits = k.all(~outside | (norm_gram == 0) | ~k.isfinite(norm_gram))
+            status = k.maximum(status, k.where(fits, 0, int(Status.VIOLATED)))
+            ones_w = k.ones((m,), like=y, dtype=k.real(y).dtype)
+            keep = k.ones((m,), like=y, dtype=np.bool_)
+            columns_unit = k.where(status == 0, _adjoint(w_design), 0)
+            raw_linear = columns_unit @ w_y
+            linear_exp = 2 * c_exp + h_exp + y_exp
+            linear_cols = k.ldexp(raw_linear, linear_exp)
+            linear = k.scatter_add(linear_cols, indices, n=n)
+            u = k.scatter_add(k.ldexp(columns_unit, c_exp + h_exp), indices, n=n)
+            factor, code = cholesky_update(factor, u, ones_w, bandwidth=width)
+            new_rhs = rhs + linear
+            diag_mag = k.component_abs(stop_gradient(factor[0]))
+            _, diag_exp = k.frexp(k.where(k.isfinite(diag_mag), diag_mag, 1))
+            status = _underflow_status(
+                k.maximum(status, code),
+                linear_cols,
+                raw_linear,
+                linear_exp,
+                _rows(2 * k.gather(diag_exp, indices), linear_cols),
+                k.gather(new_rhs, indices),
+            )
+            factor, rhs = _guard_band_weights(factor, new_rhs, ones_w, keep)
+            return factor, rhs, status
+
+        # Scale rows by binary exponents so Gram, linear, and Cholesky updates
+        # avoid spurious intermediate underflow or overflow while preserving AD.
+        h_exp = _peak_exponent(design, axis=1)
+        w_mag = k.abs(stop_gradient(weight))
+        _, w_exp = k.frexp(k.where(k.isfinite(w_mag), w_mag, 0))
+        half_w = w_exp // 2
+        hat_h = k.ldexp(design, -h_exp[:, None])
+        hat_w = k.ldexp(weight, -2 * half_w)
+        row_peak = (
+            k.max(k.component_abs(stop_gradient(design)), axis=1)
+            if prod(design.shape)
+            else k.zeros((m,), dtype=k.real(y).dtype, like=y)
+        )
+        row_active = (w_mag > 0) & (row_peak > 0)
+        row_gram_exp = h_exp + half_w
+        if m:
+            min_exp = np.iinfo(np.int32).min // 4
+            peak_gram_exp = k.max(k.where(row_active, row_gram_exp, min_exp))
+            peak_gram_exp = k.where(k.all(~row_active), 0, peak_gram_exp)
+        else:
+            peak_gram_exp = k.zeros((), dtype=np.int32, like=y)
+        gram_h = k.where(
+            row_active[:, None], k.ldexp(hat_h, (row_gram_exp - peak_gram_exp)[:, None]), 0
+        )
+        norm_gram = (_adjoint(gram_h) * hat_w[None, :]) @ gram_h
+        gram = k.ldexp(norm_gram, 2 * peak_gram_exp)
         status = _finite(status, gram)
-        fits = k.all(~outside | (gram == 0) | ~k.isfinite(gram))
+        fits = k.all(~outside | (norm_gram == 0) | ~k.isfinite(norm_gram))
         status = k.maximum(status, k.where(fits, 0, int(Status.VIOLATED)))
         # Keep zero-weight columns for the signed update's weight derivative.
         # Only a missing row outside the envelope must be removed entirely.
         first = -k.max(k.where(design != 0, -indices[None, :], -n), axis=1)
         last = k.max(k.where(design != 0, indices[None, :], -1), axis=1)
+        # Also reject active wide rows even if scaled down relative to a larger row.
+        status = k.maximum(
+            status, k.where(k.all(~row_active | (last - first <= width)), 0, int(Status.VIOLATED))
+        )
         keep = (weight > 0) | (last - first <= width)
-        columns = k.where(keep[None, :] & (status == 0), _adjoint(design), 0)
-        linear = k.scatter_add((columns * weight[None, :]) @ y, indices, n=n)
-        u = k.scatter_add(columns, indices, n=n)
-        factor, code = cholesky_update(factor, u, weight, bandwidth=width)
-        factor, rhs = _guard_band_weights(factor, rhs + linear, weight, keep)
-        return factor, rhs, k.maximum(status, code)
+        columns_unit = k.where(keep[None, :] & (status == 0), _adjoint(hat_h), 0)
+        y_unit, y_exp = _scale_parts(y)
+        w_unit, w_full_exp = _scale_parts(weight)
+        term_unit = _rows(w_unit, y) * y_unit
+        term_exp = _rows(h_exp + w_full_exp, y) + y_exp
+        scaled_y = k.ldexp(term_unit, term_exp)
+        # An all-zero design row contributes 0 even if w * y would overflow.
+        row_zero = row_peak == 0
+        scaled_y = k.where(_rows(row_zero, y) & ~k.isfinite(stop_gradient(scaled_y)), 0, scaled_y)
+        linear_cols = columns_unit @ scaled_y
+        linear = k.scatter_add(linear_cols, indices, n=n)
+        u = k.scatter_add(k.ldexp(columns_unit, row_gram_exp[None, :]), indices, n=n)
+        factor, code = cholesky_update(factor, u, hat_w, bandwidth=width)
+        status = k.maximum(status, code)
+        new_rhs = rhs + linear
+        if m and prod(y.shape):
+            diag_mag = k.component_abs(stop_gradient(factor[0]))
+            _, diag_exp = k.frexp(k.where(k.isfinite(diag_mag), diag_mag, 1))
+            col_prec = 2 * k.gather(diag_exp, indices)
+            active_col = k.component_abs(stop_gradient(columns_unit)) > 0
+            max_i32 = np.iinfo(np.int32).max // 4
+            row_prec = -k.max(k.where(active_col, -col_prec[:, None], -max_i32), axis=0)
+            col_rhs_mag = k.component_abs(stop_gradient(k.gather(new_rhs, indices)))
+            if y.ndim == 1:
+                row_rhs_mag = k.max(k.where(active_col, col_rhs_mag[:, None], 0), axis=0)
+            else:
+                row_rhs_mag = k.max(
+                    k.where(active_col[:, :, None], col_rhs_mag[:, None, :], 0), axis=0
+                )
+            row_has_col = ~k.all(~active_col, axis=0)
+            status = _underflow_status(
+                status,
+                k.where(_rows(row_has_col, y), scaled_y, 0),
+                k.where(_rows(row_has_col, y), term_unit, 0),
+                term_exp,
+                _rows(row_prec, y),
+                row_rhs_mag,
+            )
+        factor, rhs = _guard_band_weights(factor, new_rhs, weight, keep)
+        return factor, rhs, status
 
     def condition(
         self, observation: Operator, y, *, noise=None, noise_precision=None
@@ -543,12 +756,23 @@ class OnlineGaussian(PyTreeNode):
             # Row weights and design entries remain even without channels.
             else 2 * prod(self._factor.shape) + n * d + m * max(1, d)
         )
+        if (noise is None) == (noise_precision is None):
+            raise ValueError("pass exactly one of noise and noise_precision")
         metric = noise if noise is not None else noise_precision
         correlated = isinstance(metric, Operator) and not isinstance(metric, (Diagonal, Identity))
         if correlated:
             workspace += 2 * m * m
         local = _local(observation, n)
+        if self._kind == "diagonal":
+            if local is None:
+                raise ValueError("expected a selection or local observation")
+            if isinstance(local[1], Dense) and local[1].shape[1] != 1:
+                raise ValueError("mixed rows do not preserve diagonal precision")
+            if correlated and m > 1:
+                raise ValueError("a diagonal state requires independent observation noise")
         dense_size = max(n * n, m * n) if dense_state else 0
+        if correlated:
+            dense_size = max(dense_size, m * m)
         if dense_state and not correlated and local is not None and isinstance(local[1], Dense):
             # Repeated selections can make the masked mix wider than its expansion.
             columns = local[1].shape[1]
@@ -563,6 +787,7 @@ class OnlineGaussian(PyTreeNode):
             mixed = isinstance(mix, Dense) and mix.shape[1] != 1
             if mixed or correlated:
                 columns = mix.shape[1] if mixed else m
+                dense_size = max(dense_size, columns * columns, m * columns)
                 # Repeated indices allow more columns than states. The k-by-m design
                 # and k-by-d data term then exceed their scattered counterparts.
                 workspace += columns * columns + max(n, columns) * m + max(0, columns - n) * d
@@ -598,9 +823,16 @@ class OnlineGaussian(PyTreeNode):
             status = _finite(status, design)
             design = k.where(status == 0, design, 0)
             if weight.ndim == 2:
-                design = weight @ design
-                observed = weight @ observed
-                weight = k.ones((m,), like=rhs, dtype=k.real(rhs).dtype)
+                # Keep the whitening matrix at unit scale so C @ design and C @ y
+                # do not spuriously underflow or overflow before _potter_row.
+                info = np.finfo(canonical_dtype(k.real(rhs)))
+                c_exp = _peak_exponent(weight)
+                half_lo, half_hi = info.minexp // 2, (info.maxexp - 1) // 2
+                shift = k.where(c_exp > half_hi, half_hi, k.where(c_exp < half_lo, half_lo, c_exp))
+                hat_c = k.ldexp(weight, -shift)
+                design = hat_c @ design
+                observed = hat_c @ observed
+                weight = k.ldexp(k.ones((m,), like=rhs, dtype=k.real(rhs).dtype), 2 * shift)
             carry = factor, rhs, k.astype(status, dtype=np.int32)
             if m == 1:
                 carry, _ = _potter_row(carry, (design[0], observed[0], weight[0]))
@@ -622,8 +854,12 @@ class OnlineGaussian(PyTreeNode):
             value = rhs / _rows(f, rhs)
         else:
             b = f.shape[0] - 1
-            intermediate = k.banded_substitution(f, rhs, width=b)
-            value = k.banded_substitution(f, intermediate, width=b, orientation="adjoint")
+            f_exp = _peak_exponent(f)
+            r_exp = _peak_exponent(rhs, axis=0)
+            hat_f = k.ldexp(f, -f_exp)
+            intermediate = k.banded_substitution(hat_f, k.ldexp(rhs, -r_exp), width=b)
+            value = k.banded_substitution(hat_f, intermediate, width=b, orientation="adjoint")
+            value = k.ldexp(value, r_exp - 2 * f_exp)
         return self._answer(value)
 
     def _answer(self, value):
@@ -639,7 +875,11 @@ class OnlineGaussian(PyTreeNode):
         elif self._kind == "diagonal":
             value = 1 / k.real(f)
         else:
-            value = k.banded_inverse_diagonal(f, width=f.shape[0] - 1)
+            f_exp = _peak_exponent(f)
+            value = k.ldexp(
+                k.banded_inverse_diagonal(k.ldexp(f, -f_exp), width=f.shape[0] - 1),
+                -2 * f_exp,
+            )
         return self._answer(value)
 
     def as_gaussian(self) -> Gaussian:
