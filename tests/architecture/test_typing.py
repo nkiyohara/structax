@@ -1305,14 +1305,15 @@ def test_r4_mypy_no_space_after_colon_and_single_line_key_collapse(tmp_path):
     )
     assert repeated_enable == expected_assignment
 
-    # Healthy/failing controls: repeated boolean options on one line collapse last-wins.
+    # Healthy/failing controls: raw-key dict order on one line matches mypy 2.4.1
+    # (first insertion order, last value per raw key).
     repeated_bool_strict = extract(
         "src/structax/m.py",
-        "# mypy: check-untyped-defs, no-check-untyped-defs, check-untyped-defs\nx = 1\n",
+        "# mypy: no-check-untyped-defs, check-untyped-defs, no-check-untyped-defs\nx = 1\n",
     )
     repeated_bool_weak = extract(
         "src/structax/m.py",
-        "# mypy: no-check-untyped-defs, check-untyped-defs, no-check-untyped-defs\nx = 1\n",
+        "# mypy: check-untyped-defs, no-check-untyped-defs, check-untyped-defs\nx = 1\n",
     )
     assert repeated_bool_strict == {}
     assert repeated_bool_weak == {
@@ -1356,5 +1357,27 @@ def test_r4_mypy_no_space_after_colon_and_single_line_key_collapse(tmp_path):
                     str(head_repeat),
                     "--reports",
                     str(tmp_path / "reports_r4_repeat"),
+                ]
+            )
+
+        head_repeat_bool = _write_package(
+            tmp_path / "head_r5_repeat_bool",
+            {
+                "__init__.py": """\
+                    # mypy: check-untyped-defs, no-check-untyped-defs, check-untyped-defs
+                    def u(x):
+                        return 1 + "w"
+                """
+            },
+        )
+        with pytest.raises(SystemExit, match="New source type suppressions"):
+            mod["main"](
+                [
+                    "--base",
+                    str(base_clean),
+                    "--head",
+                    str(head_repeat_bool),
+                    "--reports",
+                    str(tmp_path / "reports_r5_repeat_bool"),
                 ]
             )

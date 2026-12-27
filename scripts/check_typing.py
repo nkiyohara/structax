@@ -374,8 +374,8 @@ class _MypyPragmaState:
         if not comment.startswith(MYPY_COMMENT_PREFIX):
             return
         body = comment[len(MYPY_COMMENT_PREFIX) :]
-        # Mirror mypy_comments_to_config_map: collapse repeated keys on one line (last wins)
-        # before applying them to the per-file option and error-code sets.
+        # Mirror mypy_comments_to_config_map: collapse repeated raw keys on one line
+        # (preserving first-seen dict insertion order, last value wins) before applying.
         line_entries: dict[str, tuple[bool, str, bool | None]] = {}
         for raw_opt in _split_top_level_commas(body):
             opt = raw_opt.strip()
@@ -388,13 +388,9 @@ class _MypyPragmaState:
                 line_entries[norm_key] = (bool(sep), val_text, None)
                 continue
             bool_val: bool | None = True if not sep else _parse_bool(val_text)
-            if bool_val is not None:
-                canonical_key, canonical_val = self._canonicalize_bool(norm_key, bool_val)
-                line_entries[canonical_key] = (bool(sep), val_text, canonical_val)
-            else:
-                line_entries[norm_key] = (bool(sep), val_text, None)
+            line_entries[norm_key] = (bool(sep), val_text, bool_val)
 
-        for key, (_has_sep, val_text, canonical_bool) in line_entries.items():
+        for key, (_has_sep, val_text, bool_val) in line_entries.items():
             if key == "disable_error_code":
                 codes = [c.strip().lower() for c in val_text.split(",") if c.strip()]
                 if codes:
@@ -404,8 +400,9 @@ class _MypyPragmaState:
             elif key == "enable_error_code":
                 codes = [c.strip().lower() for c in val_text.split(",") if c.strip()]
                 self.enabled_codes.update(codes)
-            elif canonical_bool is not None:
-                self.options[key] = canonical_bool
+            elif bool_val is not None:
+                canonical_key, canonical_val = self._canonicalize_bool(key, bool_val)
+                self.options[canonical_key] = canonical_val
             else:
                 self.options[key] = val_text.lower()
 
