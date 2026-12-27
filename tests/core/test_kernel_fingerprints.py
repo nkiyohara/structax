@@ -236,3 +236,125 @@ def test_named_numpy_ufunc_and_partial_default_name():
     assert operation.spec.name == "_multiply"
     with stx.use_backend("numpy"), k.Kernels(operation).bind(by_name("numpy")).use():
         np.testing.assert_array_equal(operation(np.ones(2)), [2, 2])
+
+
+def _loop_gains():
+    for factor in (2.0, 3.0):
+
+        def gain(x):
+            return factor * x
+
+        yield gain
+
+
+@pytest.mark.parametrize("change", ["loop", "nonlocal", "empty", "nested", "callback"])
+def test_changed_cell_invalidates_sealed_library(tmp_path, change):
+    factor = 2.0
+
+    def gain(x):
+        return factor * x
+
+    def nested(x):
+        return gain(x)
+
+    def cost(x):
+        return gain(x.shape[0])
+
+    def update():
+        nonlocal factor
+        if change == "empty":
+            del factor
+        else:
+            factor = 3.0
+
+    if change == "loop":
+        gains = _loop_gains()
+        operation = _declare(next(gains))
+    elif change == "callback":
+        operation = _declare(_capture(2), flops=cost)
+    else:
+        operation = _declare(nested if change == "nested" else gain)
+
+    defaults = stx.api.default_rules
+    library = k.Kernels.compose(defaults.kernels, k.Kernels(operation))
+    rules = defaults.with_kernels(library)
+    backend = by_name("numpy")
+    binding = library.bind(backend)
+    ref = binding.resolve("gain")
+    with stx.use_backend("numpy"):
+        query = stx.diag(np.ones(2)) @ np.ones(2)
+        path = tmp_path / "plan.json"
+        stx.serialization.save_plan(stx.plan(query, rules=rules), path)
+        restored = stx.serialization.load_plan(path, rules=rules)
+        np.testing.assert_equal(restored(query), np.ones(2))
+        with binding.use():
+            binding.check_current()
+            library.require_portable()
+            np.testing.assert_equal(routine(backend, ref)(np.ones(2)), [2, 2])
+
+        if change == "loop":
+            next(gains)
+        else:
+            update()
+
+        with pytest.raises(stx.Unsupported, match="Stale"):
+            binding.check_current()
+        with pytest.raises(stx.Unsupported, match="Stale"):
+            library.require_portable()
+        with pytest.raises(stx.Unsupported, match="Stale"):
+            library.bind(backend)
+        with pytest.raises(stx.Unsupported, match="Stale"), binding.use():
+            pytest.fail("entered stale binding")
+        with pytest.raises(stx.Unsupported, match="Stale"):
+            routine(backend, ref)(np.ones(2))
+        with pytest.raises(stx.Unsupported, match="Stale"):
+            stx.serialization.load_plan(path, rules=rules)
+
+
+@pytest.mark.parametrize("keyword", [False, True])
+def test_changed_function_defaults_invalidate_sealed_library(keyword):
+    def gain(x, scale=2):
+        return scale * x
+
+    body = _default(2) if keyword else gain
+    operation = _declare(
+        body, result=lambda x, scale=2: (x.shape, x.dtype), flops=lambda x, scale=2: x.shape[0]
+    )
+    library = k.Kernels(operation)
+    library.require_portable()
+    if keyword:
+        body.__kwdefaults__["scale"] = 3
+    else:
+        body.__defaults__ = (3,)
+    with pytest.raises(stx.Unsupported, match="Stale"):
+        library.require_portable()
+
+
+def test_factory_fingerprints_are_independent_of_code_cache_order():
+    from structax.serialization.plans import _code_signature
+
+    def factory(name):
+        namespace = {"__name__": "provider"}
+        exec(
+            f"""def {name}(factor):
+    def gain(x):
+        def inner(y):
+            return y * factor
+        return inner(x)
+    return gain
+""",
+            namespace,
+        )
+        return namespace[name](2)
+
+    make, craft = factory("make"), factory("craft")
+    assert make.__qualname__ != craft.__qualname__
+
+    def in_order(first, second):
+        _code_signature.cache_clear()
+        return [(_identity(fn), _code_signature(fn.__code__)) for fn in (first, second)]
+
+    forward = in_order(make, craft)
+    assert forward == in_order(craft, make)[::-1]
+    assert forward[0][0] != forward[1][0]
+    assert forward[0][1] == forward[1][1]

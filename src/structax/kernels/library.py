@@ -10,7 +10,14 @@ from hashlib import sha256
 from inspect import Parameter, signature
 from struct import pack
 from sys import modules
-from types import BuiltinFunctionType, CodeType, FunctionType, MappingProxyType, ModuleType
+from types import (
+    BuiltinFunctionType,
+    CellType,
+    CodeType,
+    FunctionType,
+    MappingProxyType,
+    ModuleType,
+)
 from uuid import uuid4
 
 import numpy as np
@@ -42,8 +49,8 @@ def code_signature(code):
         _key(code.co_consts),
         code.co_names,
         code.co_varnames,
+        # Code equality ignores co_qualname. Record it only on the function.
         code.co_name,
-        code.co_qualname,
         code.co_exceptiontable.hex(),
         code.co_freevars,
         code.co_cellvars,
@@ -86,10 +93,15 @@ def _key(value, active=frozenset(), watched=None):
         if isinstance(spec, KernelSpec) and spec.declaration is value:
             # The referenced declaration has its own contract in the library.
             return "kernel", spec.kernel_id, spec.version, spec.name
+        cells = value.__closure__ or ()
         try:
-            captured = tuple(cell.cell_contents for cell in value.__closure__ or ())
+            captured = tuple(cell.cell_contents for cell in cells)
         except ValueError as error:
             raise TypeError("empty closure cell") from error
+        if watched is not None:
+            watched.extend(zip(cells, captured, strict=True))
+            if value.__defaults__ or value.__kwdefaults__:
+                watched.append((value, (value.__defaults__, dict(value.__kwdefaults__ or {}))))
         return (
             "function",
             value.__module__,
@@ -315,14 +327,25 @@ class Kernels:
         return cls(*(s.declaration for g in groups for s in g.specs.values()))
 
     def _check_captures(self):
-        """Arrays and partial keywords can change after the library is sealed."""
+        """Check rebinding by identity and mutable contents by their portable encoding."""
         for value, expected in self._watched:
             try:
-                if _key(value) == expected:
-                    continue
-            except TypeError as error:
+                if isinstance(value, CellType):
+                    unchanged = value.cell_contents is expected
+                elif isinstance(value, FunctionType):
+                    defaults, keywords = expected
+                    current = value.__kwdefaults__ or {}
+                    unchanged = (
+                        value.__defaults__ is defaults
+                        and current.keys() == keywords.keys()
+                        and all(current[k] is v for k, v in keywords.items())
+                    )
+                else:
+                    unchanged = _key(value) == expected
+            except (TypeError, ValueError) as error:
                 raise Unsupported(f"Stale kernel binding: {error}") from error
-            raise Unsupported("Stale kernel binding: portable capture changed")
+            if not unchanged:
+                raise Unsupported("Stale kernel binding: portable capture changed")
 
     def require_portable(self):
         self._check_captures()
