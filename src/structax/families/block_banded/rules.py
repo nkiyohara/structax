@@ -280,6 +280,7 @@ def diagonal_inv_block_tridiagonal(a: Inverse, forms: Any, offset: int) -> Array
     batchable=True,
     where=_is_block_tridiagonal_inverse,
     method=CyclicReduction,
+    guarantee="exact",
     proof="Structax.BlockBanded.cyclic_reduction",
     reference=_CYCLIC,
 )

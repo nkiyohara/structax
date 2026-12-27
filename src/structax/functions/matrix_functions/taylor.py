@@ -245,7 +245,12 @@ def _phi_adjoint_rhs(query, bar):
     return kernels.concatenate(tuple(results))
 
 
-@tangent(PhiAction, proof="Structax.PhiDeriv.phi_frechet", reference=_AL_MOHY_HIGHAM)
+@tangent(
+    PhiAction,
+    guarantee="numerical",
+    proof="Structax.PhiDeriv.phi_frechet",
+    reference=_AL_MOHY_HIGHAM,
+)
 def phi_action_tangent(query, value, d):
     """Differentiate φ actions through the exact upper triangular Fréchet identity."""
     if not int(value.shape[0]) or (value.ndim == 2 and not int(value.shape[1])):
@@ -253,7 +258,12 @@ def phi_action_tangent(query, value, d):
     return d(lambda q: _phi_linearization(query, q.operator, q.right_sides))
 
 
-@pullback(PhiAction, proof="Structax.PhiDeriv.phi_frechet", reference=_AL_MOHY_HIGHAM)
+@pullback(
+    PhiAction,
+    guarantee="numerical",
+    proof="Structax.PhiDeriv.phi_frechet",
+    reference=_AL_MOHY_HIGHAM,
+)
 def phi_action_pullback(query, value, cotangent):
     """Transpose the matrix-free Fréchet block action, using the real Hilbert pairing."""
     sides = query.right_sides

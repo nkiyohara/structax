@@ -1,3 +1,20 @@
+# Migrating to Structax v0.7.0
+
+## Rule guarantees and offline proof coverage
+
+`fusion`, `pullback`, `tangent` and `variation` now accept the optional keyword
+`guarantee=`. Declare `"numerical"` or `"stochastic"` when a rule takes its
+algorithm from query fields. By default, concrete approximate methods and
+approximate producers supply that classification. The base class `Method`
+forwards a choice to a subquery and no longer implies an approximation on
+its own. Review custom forwarding reductions that perform an iteration themselves.
+Rebuild saved plans after changing rule declarations.
+
+For offline Lean audits, inspect `Obligation.role` and `Obligation.upstream`.
+`Proof.coverage.delegations` lists references that require another obligation.
+Count these separately from `algebraic` and `definitional` references.
+New differential citations need a reviewed theorem domain for their query.
+
 # Migrating to Structax v0.6.0
 
 Structax v0.5.0 exported 218 names at the root. Adding `stx.recover` brought

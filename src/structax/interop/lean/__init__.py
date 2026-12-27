@@ -69,6 +69,8 @@ from ._budgets import Budget, NormBounds, SolveErrors, StabilityBounds
 from ._certificates import emit_certificates
 from ._checked import _audit
 from ._checked import bound_obligations as _bound_obligations
+from ._citations import _DEFINITIONAL as _DEFINITIONAL
+from ._citations import Obligation
 from ._dispatch import Checked, check
 from ._dyadic import Dyadic, DyadicCertificate, KernelReplay
 from ._enclosures import Enclosure, Verdict
@@ -86,21 +88,9 @@ from ._manifest import (
     Validation,
 )
 from ._planning import VerifiedPlan, plan
-from ._provenance import _NUMERICAL_RULES, _numerical
+from ._provenance import _numerical
 from ._rewrites import _rewrite_validations
 from ._templates import AUDIT_IMPORTS
-
-
-@dataclass(frozen=True)
-class Obligation:
-    """An exact rule and the theorem available to discharge its algebraic obligation.
-
-    Instantiation on the selected inputs and discharge of the theorem's premises
-    are tracked separately in `Proof.validations` and `Proof.unvalidated`.
-    """
-
-    rule: Rule
-    theorem: str | None
 
 
 @dataclass(frozen=True)
@@ -122,8 +112,8 @@ class Coverage:
     """Evidence emitted by the exporter. Lean must compile the source to check it.
 
     `end_to_end` identifies complete root certificates and their selected steps.
-    `algebraic` and `definitional` classify resolved rule references, including
-    those on certified roots. Neither class measures proofs of rule implementations.
+    `algebraic`, `definitional` and `delegations` classify resolved rule references,
+    including those on certified roots. These are not proofs of rule implementations.
     `validations` and `unvalidated` describe selected applications. `numerical`
     identifies runtime specifications. Count complete roots against `roots`.
 
@@ -141,55 +131,12 @@ class Coverage:
     roots: int
     bounds: tuple[BoundObligation | ProductObligation, ...] = ()
     bound_gaps: tuple[CertificateGap, ...] = ()
+    delegations: tuple[Obligation, ...] = ()
 
     @property
     def certified_roots(self) -> int:
         """Distinct roots with complete emitted certificates, pending Lean compilation."""
         return len({certificate.root for certificate in self.end_to_end})
-
-
-# Coordinate definitions and rules that forward equality through a query/form.
-# Referencing these declarations says nothing about the input form's correctness.
-_DEFINITIONAL = frozenset(
-    {
-        "Matrix.diag_apply",
-        "Matrix.hadamard_apply",
-        "Matrix.kronecker_apply",
-        "Matrix.mul_apply",
-        "Structax.Algebra.factored_properties",
-        "Structax.TensorCut.row_major_reshape",
-        "Structax.Algebra.matrix_cut_property",
-        "Structax.AxisPerm.retained_sandwich",
-        "Structax.RandNLA.ic0_entry",
-        "Structax.AxisPerm.select_entries",
-        "Structax.AxisPerm.select_kronecker",
-        "Structax.BlockToeplitz.hadamard_lags",
-        "Structax.BlockToeplitz.hadamard_toeplitz",
-        "Structax.Closure.apply_leaf",
-        "Structax.Closure.diagonal_stored",
-        "Structax.Closure.diagonal_thin_product",
-        "Structax.Closure.factor_through_form",
-        "Structax.Closure.hadamard_mulVec",
-        "Structax.Closure.matrix_from_dense",
-        "Structax.Closure.selection_entry",
-        "Structax.Closure.through_a_form",
-        "Structax.Closure.trace_from_diagonal",
-        "Structax.Closure.trace_mul",
-        "Structax.Dense.hadamard",
-        "Structax.Protocols.entries_blocks",
-        "Structax.Protocols.entries_hadamard",
-        "Structax.Protocols.entries_kronecker",
-        "Structax.Protocols.entries_pairing",
-        "Structax.Protocols.entries_product",
-        "Structax.Protocols.entries_sum",
-        "Structax.SemiseparableMIMO.through_generators",
-        "Structax.SoundnessExtra.component_matrix",
-        "Structax.TensorTrain.diagonal",
-        "Structax.TensorTrain.trace_product",
-        "Structax.Tiled.diagonal_kernel",
-        "Structax.Tiled.trace_kernel",
-    }
-)
 
 
 @dataclass(frozen=True)
@@ -350,19 +297,19 @@ class Proof:
 
     @property
     def coverage(self) -> Coverage:
-        """The emitted evidence by kind: complete root certificates, the algebraic and
-        definitional theorem references, and the numerical specifications."""
+        """Group certificates, resolved references by role and numerical specifications."""
         open_roots = {g.root for g in self.gaps}
         return Coverage(
             tuple(c for c in self.certificates if not self.missing and c.root not in open_roots),
-            tuple(o for o in self.obligations if o.theorem and o.theorem not in _DEFINITIONAL),
-            tuple(o for o in self.obligations if o.theorem in _DEFINITIONAL),
+            tuple(o for o in self.obligations if o.theorem and o.role == "identity"),
+            tuple(o for o in self.obligations if o.theorem and o.role == "definitional"),
             self.numerical_specs,
             self.validations,
             self.unvalidated,
             len(open_roots.union(c.root for c in self.certificates)),
             self.bounds,
             self.bound_gaps,
+            tuple(o for o in self.obligations if o.theorem and o.role == "delegation"),
         )
 
     @property
@@ -406,7 +353,8 @@ def _coverage(plan, declared, candidates, assembled, rewrites):
                 if producer is not None and producer.groups is not None:
                     methods.setdefault(producer, {})[method] = None
         elif (
-            step.rule in _NUMERICAL_RULES
+            step.rule is not None
+            and _numerical(step.rule)
             and isinstance(step.goal, Answer)
             and step.goal.method is not None
             and not uses_auto_method(step.goal)
@@ -457,15 +405,8 @@ def prove(
     candidates = tuple(selected_steps(assembled))
     rewrites = plan.rewrite_steps
     obligations, numerical = _coverage(plan, declared, candidates, assembled, rewrites)
-    uses: dict[str, list[str]] = {}
-    for o in obligations:
-        if o.theorem is not None:
-            uses.setdefault(o.theorem, []).append(" ".join(o.rule.name.splitlines()))
     missing = tuple(o.rule.name for o in obligations if o.theorem is None)
-    source = AUDIT_IMPORTS + "".join(
-        f"-- Algebraic obligation for {', '.join(names)}\n#check @{theorem}\n"
-        for theorem, names in uses.items()
-    )
+    source = AUDIT_IMPORTS
     for spec in numerical:
         methods = ", ".join(" ".join(method.__name__.splitlines()) for method in spec.methods)
         source += f"-- Numerical specification for {' '.join(spec.rule.name.splitlines())}\n"
@@ -489,13 +430,20 @@ def prove(
         plan, assembled, declared, numerical, derivative
     )
     covered = {obligation.rule for obligation in obligations}
-    for rule in differential_rules:
-        if rule.proof not in uses:
-            name = " ".join(rule.name.splitlines())
-            source += f"-- Differential obligation for {name}\n#check @{rule.proof}\n"
-            uses[rule.proof] = [name]
-        if rule not in covered:
-            obligations += (Obligation(rule, rule.proof),)
+    obligations += tuple(Obligation(r, r.proof) for r in differential_rules if r not in covered)
+    uses: dict[str, dict[str, list[str]]] = {}
+    for obligation in obligations:
+        if obligation.theorem:
+            roles = uses.setdefault(obligation.theorem, {})
+            name = " ".join(obligation.rule.name.splitlines())
+            roles.setdefault(obligation.role, []).append(name)
+            if obligation.upstream:
+                source += f"-- Delegation for {name} requires {obligation.upstream}\n"
+    for theorem, roles in uses.items():
+        for role, names in roles.items():
+            label = "Algebraic" if role == "identity" else role.capitalize()
+            source += f"-- {label} obligation for {', '.join(names)}\n"
+        source += f"#check @{theorem}\n"
     if goals or certificate_sources:
         source += (
             "\nopen scoped Matrix\n"
