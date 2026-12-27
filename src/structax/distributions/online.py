@@ -1415,7 +1415,9 @@ class OnlineGaussian(PyTreeNode):
             return self._answer(self._rhs)
         f, rhs = self._safe()
         if self._kind == "diagonal":
-            value = rhs / _rows(f, rhs)
+            f_real = k.real(stop_gradient(f))
+            scale = k.where((f_real > 0) & k.isfinite(f_real), -_floor_exp(f_real), 0)
+            value = k.ldexp(rhs, _rows(scale, rhs)) / _rows(k.ldexp(f, scale), rhs)
         else:
             b = f.shape[0] - 1
             intermediate = k.banded_substitution(f, rhs, width=b)

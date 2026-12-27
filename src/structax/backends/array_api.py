@@ -149,18 +149,25 @@ def safe_sum(xp, terms, *, fmax):
     big = xp.abs(terms[0]) > thresh
     for term in terms[1:]:
         big = big | (xp.abs(term) > thresh)
-    scaled = tuple(xp.where(big, term * 0.25, term) for term in terms)
+    one = xp.ones_like(terms[0])
+    down = xp.where(big, one * 0.25, one)
+    up = xp.where(big, one * 4.0, one)
+    scaled = tuple(term * down for term in terms)
     if len(scaled) == 2:
         total = scaled[0] + scaled[1]
     elif len(scaled) == 3:
         total = (scaled[0] + scaled[1]) + scaled[2]
     else:
         total = (scaled[0] + scaled[1]) + (scaled[2] + scaled[3])
-    return xp.where(big, total * 4.0, total)
+    return total * up
 
 
 def combine_complex_mul3(xp, real_mul3, pair_complex, a, b, c, *, fmax):
-    """Compute complex ``a * b * c`` via componentwise real ``real_mul3`` and overflow-safe sums."""
+    """Compute complex ``a * b * c`` via componentwise real ``real_mul3`` and overflow-safe sums.
+
+    Terms sharing the same ``c`` component are paired first so ``(a * b) * c`` cancellations
+    happen before adding the orthogonal ``c`` component.
+    """
     ar, ai = a.real, a.imag
     br, bi = b.real, b.imag
     cr, ci = c.real, c.imag
@@ -168,9 +175,9 @@ def combine_complex_mul3(xp, real_mul3, pair_complex, a, b, c, *, fmax):
         xp,
         (
             real_mul3(ar, br, cr),
+            -real_mul3(ai, bi, cr),
             -real_mul3(ar, bi, ci),
             -real_mul3(ai, br, ci),
-            -real_mul3(ai, bi, cr),
         ),
         fmax=fmax,
     )
@@ -178,9 +185,9 @@ def combine_complex_mul3(xp, real_mul3, pair_complex, a, b, c, *, fmax):
         xp,
         (
             real_mul3(ar, br, ci),
+            -real_mul3(ai, bi, ci),
             real_mul3(ar, bi, cr),
             real_mul3(ai, br, cr),
-            -real_mul3(ai, bi, ci),
         ),
         fmax=fmax,
     )

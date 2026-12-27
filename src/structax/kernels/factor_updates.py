@@ -119,9 +119,15 @@ def cholesky_update(lower, u, weights, *, bandwidth=None, rtol=None, backend):
             resolved = finite & positive & (radicand > cutoff)
             failure = k.where(finite & ~positive, 3, 2)
             code = k.maximum(code, k.where(resolved, 0, failure))
-            r = k.where(resolved, safe_scale * k.sqrt(k.where(resolved, radicand, 1)), 1)
+            zero_xi = k.eq(k.abs(xi), 0)
+            r = k.where(
+                resolved,
+                k.where(zero_xi, d, safe_scale * k.sqrt(k.where(resolved, radicand, 1))),
+                1,
+            )
             den = k.where(resolved, d, 1)
-            c, s = r / den, xi / den
+            c = k.where(zero_xi, 1, r / den)
+            s = xi / den
             updated = (column + sign * k.conj(s) * x) / c
             tail = c * x - s * updated
             if band:

@@ -1,5 +1,7 @@
 """Acceptance workloads for the fixed-shape Gaussian stream."""
 
+import warnings
+
 import jax
 import jax.numpy as jnp
 import numpy as np
@@ -9,6 +11,7 @@ from support.arrays import assert_close, to_host_array
 import structax as stx
 from structax.backends import scaled_mul3
 from structax.distributions import Gaussian, OnlineGaussian
+from structax.kernels.factor_updates import cholesky_update
 from structax.result import worst_status
 
 pytestmark = pytest.mark.parametrize("dtype", [np.float32, np.float64])
@@ -2590,6 +2593,47 @@ def test_scaled_mul3_complex_and_transforms(autodiff_backend, dtype):
     assert np.all(np.isfinite(to_host_array(dw_big_c)))
     assert_close(dw_big_c, [-2.0 * t_big], rtol=1e-5, atol=0)
 
+    # Complex pairing cancels orthogonal c terms before adding small components (forward & reverse).
+    big_re = float(2.0**30) if dtype == np.float32 else float(2.0**60)
+    fwd_pair = scaled_mul3(ac([1.0 + 1.0j]), ac([1.0 - 1.0j]), ac([complex(big_re, 1.0)]))
+    assert_close(fwd_pair, [complex(2.0 * big_re, 2.0)], rtol=0, atol=0)
+
+    y_pair = ac([complex(big_re, -1.0)])
+    dw_pair = grad(
+        backend,
+        lambda w: (lambda m: m.real + m.imag)(
+            Gaussian.from_precision(stx.diag(p_one_c), linear=ac([0.0]))
+            .online(observation_like=stx.diag(h_one_c))
+            .condition(stx.diag(h_one_c), y_pair, noise_precision=w)
+            .mean()[0]
+        ),
+        ar([0.0]),
+    )
+    assert_close(dw_pair, [-2.0], rtol=1e-5, atol=0)
+
+    # Identity cholesky_update (u == 0) preserves exact dL/dd under tiny cotangents.
+    d_id, g_id = (
+        (float(2.0**-60), float(2.0**-100))
+        if dtype == np.float32
+        else (float(2.0**-500), float(2.0**-600))
+    )
+    l_id = ar([[d_id, 1.0], [0.0, 0.0]])
+    u_zero = ar([[0.0], [0.0]])
+    w_id = ar([1.0])
+    g_mat = ar([[g_id, 0.0], [0.0, 0.0]])
+    if backend.name == "jax":
+        _, vjp_id = jax.vjp(
+            lambda lower: cholesky_update(lower, u_zero, w_id, bandwidth=1)[0], l_id
+        )
+        grad_d = vjp_id(g_mat)[0][0, 0]
+    else:
+        import torch
+
+        l_req = l_id.detach().clone().requires_grad_(True)
+        l_out, _ = cholesky_update(l_req, u_zero, w_id, bandwidth=1)
+        grad_d = torch.autograd.grad(l_out, l_req, grad_outputs=g_mat)[0][0, 0]
+    assert_close(grad_d, g_id, rtol=1e-5, atol=0)
+
 
 def test_scaled_mul3_numpy_complex_safe_sum(dtype):
     cdtype = np.complex64 if dtype == np.float32 else np.complex128
@@ -2601,3 +2645,21 @@ def test_scaled_mul3_numpy_complex_safe_sum(dtype):
     )
     assert np.all(np.isfinite(out))
     assert_close(out, [complex(-2.0 * t_big, 2.0 * t_big)], rtol=1e-5, atol=0)
+
+    big_re = float(2.0**30) if dtype == np.float32 else float(2.0**60)
+    near_max = 0.24 * float(np.finfo(dtype).max)
+    with warnings.catch_warnings(record=True) as caught:
+        warnings.simplefilter("always")
+        paired = scaled_mul3(
+            np.array([1.0 + 1.0j], dtype=cdtype),
+            np.array([1.0 - 1.0j], dtype=cdtype),
+            np.array([complex(big_re, 1.0)], dtype=cdtype),
+        )
+        near = scaled_mul3(
+            np.array([1.0 + 1.0j], dtype=cdtype),
+            np.array([1.0 + 0.0j], dtype=cdtype),
+            np.array([complex(near_max, near_max)], dtype=cdtype),
+        )
+    assert not [w for w in caught if "overflow" in str(w.message).lower()]
+    assert_close(paired, [complex(2.0 * big_re, 2.0)], rtol=0, atol=0)
+    assert np.all(np.isfinite(near))
