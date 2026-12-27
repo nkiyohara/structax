@@ -1199,22 +1199,22 @@ def _factors(a):
     return a.factors if isinstance(a, Product) and not a.properties else (a,)
 
 
-def operators_in(value, *, nested=True):
-    """Yield operators in an expression, optionally stopping at each outermost map."""
+def operators_in(value, *, nested=True, mapped=True):
+    """Walk operators, optionally stopping before unbound mapped block templates."""
     if isinstance(value, Operator):
         yield value
-        if not nested:
+        if not nested or (not mapped and value.mapped_blocks is not None):
             return
         if isinstance(value, Factored):
-            yield from operators_in(value.operator)
+            yield from operators_in(value.operator, mapped=mapped)
             return
     if isinstance(value, PyTreeNode):
         for f in fields(value):
             if not f.metadata.get("static"):
-                yield from operators_in(getattr(value, f.name), nested=nested)
+                yield from operators_in(getattr(value, f.name), nested=nested, mapped=mapped)
     elif isinstance(value, (tuple, list, dict)):
         for part in value.values() if isinstance(value, dict) else value:
-            yield from operators_in(part, nested=nested)
+            yield from operators_in(part, nested=nested, mapped=mapped)
 
 
 def checks_indices(value) -> bool:

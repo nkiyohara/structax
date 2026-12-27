@@ -575,3 +575,154 @@ def test_compact_product_is_charged_only_on_the_operator_axes():
     assert stx.compute(query, rules=rules, limits=FITS) == np.sum(u**2)
     with pytest.raises(stx.PlanningError, match="max_dense_entries"):
         stx.plan(query, rules=rules, limits=TIGHT)
+
+
+@pytest.mark.parametrize(
+    "kind", ["scale", "left", "right", "einsum", "slices", "outer", "broadcast"]
+)
+def test_weighted_thin_factors_reconstruct_the_coefficient(kind):
+    @reduction(Apply)
+    def action(a: Product, vector):
+        first, weights, last = a.factors
+        u, s, v = first.matrix, weights.values, last.matrix
+        if kind == "scale":
+            matrix = (u * 2) @ v
+        elif kind == "left":
+            matrix = (u * s) @ v
+        elif kind == "right":
+            matrix = u @ (s[:, None] * v)
+        elif kind == "einsum":
+            matrix = k.einsum(u, s, v, subscripts="ir,r,rj->ij")
+        elif kind == "slices":
+            matrix = (u[:, :1] * s[:1]) @ v[:1] + (u[:, 1:] * s[1:]) @ v[1:]
+        elif kind == "outer":
+            matrix = sum(k.outer(u[:, j] * s[j], v[j]) for j in range(2))
+        else:
+            matrix = k.sum(u[:, :, None] * s[None, :, None] * v[None, :, :], axis=1)
+        return matrix @ vector
+
+    u = np.arange(8.0).reshape(4, 2)
+    v = np.arange(8.0).reshape(2, 4)
+    s = np.array([2.0, 2.0 if kind == "scale" else 3.0])
+    _check_action(stx.dense(u) @ stx.diag(s) @ stx.dense(v), action, (u * s) @ v)
+
+
+@pytest.mark.parametrize("literal", [False, True])
+@pytest.mark.parametrize("flat", [False, True])
+def test_indexed_entries_keep_their_positions(literal, flat):
+    @reduction(Apply)
+    def action(a: Toeplitz, vector):
+        d, n = a.column, int(a.shape[0])
+        if literal:
+            indices = tuple(tuple(abs(j - i) for i in range(n)) for j in range(n))
+            values = tuple(x for row in indices for x in row) if flat else indices
+            offsets = k.constant(value=values, dtype="index")
+        else:
+            i = k.arange(d, n=n)
+            offsets = k.astype(k.abs(i[:, None] - i), dtype=i.dtype)
+            if flat:
+                offsets = offsets.reshape((n * n,))
+        return k.gather(d, offsets).reshape((n, n)) @ vector
+
+    d = np.arange(1.0, 5.0)
+    _check_action(stx.toeplitz(d), action, d[np.abs(np.arange(4)[:, None] - np.arange(4))])
+
+
+@pytest.mark.parametrize(
+    "kind",
+    [
+        "constant",
+        "view",
+        "tent",
+        "stack",
+        "concatenate",
+        "outer",
+        "sum",
+        "loop",
+        "mask_sum",
+        "column_loop",
+        "flat_mask",
+        "flat_constant",
+        "stack_columns",
+    ],
+)
+def test_basis_constructions_keep_their_positions(kind):
+    @reduction(Apply)
+    def action(a: Diagonal, vector):
+        d, n = a.values, int(a.shape[0])
+        i = k.arange(d, n=n)
+        if kind in {"constant", "view"}:
+            if kind == "constant":
+                rows = tuple(tuple(int(j == r) for j in range(n)) for r in range(n))
+                mask = k.constant(value=(rows,), dtype=d.dtype)
+            else:
+                mask = k.eye(n=n, dtype=d.dtype)[None, :, :]
+            return k.einsum(mask, d * vector, subscripts="bij,j->i")
+        if kind == "tent":
+            matrix = k.maximum(1.0 - k.astype(k.abs(i[:, None] - i), dtype=d.dtype), 0.0) * d
+        elif kind == "flat_constant":
+            mask = k.constant(
+                value=tuple(int(j % (n + 1) == 0) for j in range(n * n)), dtype="index"
+            )
+            matrix = k.where(k.eq(mask.reshape((n, n)), 1), d, 0.0)
+        elif kind == "flat_mask":
+            mask = k.eq(i[:, None], i).reshape((n * n,))
+            matrix = k.where(mask.reshape((n, n)), d, 0.0)
+        elif kind in {"stack", "concatenate", "stack_columns"}:
+            rows = tuple(k.where(k.eq(i, j), d, 0.0) for j in range(n))
+            if kind == "stack":
+                matrix = k.stack(rows)
+            elif kind == "stack_columns":
+                matrix = k.stack(rows, axis=1)
+            else:
+                matrix = k.concatenate(tuple(row[None, :] for row in rows))
+        else:
+            eye = k.eye(n=n, dtype=d.dtype)
+            if kind == "outer":
+                matrix = sum(k.outer(eye[j], eye[j] * d) for j in range(n))
+            elif kind == "sum":
+                matrix = k.sum(eye[:, :, None] * eye[:, None, :] * d, axis=0)
+            elif kind == "mask_sum":
+                matrix = k.sum(eye[:, :, None] * eye[:, None, :], axis=0) * d
+            elif kind == "column_loop":
+
+                def add_column(j, acc):
+                    return acc + k.outer(k.where(k.eq(i, j), d, 0.0), eye[j])
+
+                matrix = k.fori_loop(0, n, add_column, k.zeros((n, n), dtype=d.dtype))
+            else:
+                matrix = k.fori_loop(
+                    0,
+                    n,
+                    lambda j, acc: acc + k.outer(eye[j], eye[j] * d),
+                    k.zeros((n, n), dtype=d.dtype),
+                )
+        return matrix @ vector
+
+    d = np.arange(1.0, 5.0)
+    _check_action(stx.diag(d), action, np.diag(d))
+
+
+def test_exponential_lag_matrix():
+    @reduction(Apply)
+    def action(a: Toeplitz, vector):
+        i = k.arange(a.column, n=a.shape[0])
+        distance = k.astype(k.abs(i[:, None] - i), dtype=a.dtype)
+        return (a.column[0] * k.exp(-distance)) @ vector
+
+    d = 2 * np.exp(-np.arange(4.0))
+    _check_action(stx.toeplitz(d), action, d[np.abs(np.arange(4)[:, None] - np.arange(4))])
+
+
+@pytest.mark.parametrize("n", [3, 6, 12])
+def test_composite_readout_and_streamed_kronecker_norm(n):
+    d = np.arange(1.0, n + 1)
+    column = 0.5 ** np.arange(n)
+    diagonal, toeplitz = stx.diag(d), stx.toeplitz(column)
+    t = column[np.abs(np.arange(n)[:, None] - np.arange(n))]
+    entries = stx.compute(stx.linalg.dense_entries(diagonal @ toeplitz))
+    np.testing.assert_allclose(entries, d[:, None] * t)
+    norm = stx.compute(stx.norm(stx.kron_sum(toeplitz, diagonal)), limits=ZERO)
+    np.testing.assert_allclose(
+        norm, np.linalg.norm(np.kron(t, np.eye(n)) + np.kron(np.eye(n), np.diag(d)))
+    )

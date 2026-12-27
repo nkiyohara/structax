@@ -377,7 +377,8 @@ def _check_formation(graph, program, answers, held):
     readouts: set[Value] = set()
     factors: set[Value] = set()
     for index, q in terms:
-        for op in operators_in(q.operator):
+        # Mapped blocks have an extra storage axis until bound in their region.
+        for op in operators_in(q.operator, mapped=False):
             # The selected columns may have the transposed shape of a
             # selection. Its indices address entries of a different operand.
             if op.index_storage is not None or op.stored_matrix is not None:

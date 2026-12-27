@@ -34,118 +34,191 @@ def _matrix(shape, target):
 class _Origin(Flag):
     OTHER = 0
     DATA = auto()  # Compact operator storage, including scalars and short bands.
-    THIN = auto()  # An uncontracted matrix factor with fewer than m × n entries.
-    STORED = auto()  # Entries already available at full size.
+    THIN = auto()  # A matrix factor with fewer than m × n entries.
+    PRODUCT = auto()  # A product of thin factors, possibly before a rank reduction.
+    STORED = auto()
     FLAT_RHS = auto()
+    UNIT = auto()  # A single unit vector, before any stacking.
     RHS = auto()
     FACTOR = auto()  # Numerical basis, projection or packed factor.
+    PIVOT = auto()  # Indices selected by a numerical reduction.
     IDENTITY = auto()
-    BASIS = auto()
+    BASIS = auto()  # A coordinate mask, basis vector or indexed entries.
     COORDINATES = auto()
     REDUCED_BASIS = auto()
     SLICE = auto()  # Indexed part of a vector.
-    INTERLEAVED = auto()
     BROADCAST = auto()
-    PLACED = auto()  # Coefficient entries have been assigned matrix positions.
+    PADDED = auto()
+    ZEROS = auto()
     MATRIX_INPUT = RHS | FACTOR | STORED
-    LAYOUT = SLICE | INTERLEAVED | BROADCAST | PLACED
+
+
+_COMPARISONS = {"eq", "ne", "lt", "le", "gt", "ge", "is_zero"}
 
 
 def _output_origin(ins, value, source, origins, inputs):
-    """Keep all dependencies unless the kernel assigns a different result role."""
-    if ins.op == "guard":
+    """Join dependencies by default. Only producers with known roles reset them."""
+    op = ins.op
+    if op == "guard":
         return origins[0]
-    if ins.op == "reshape" and source == _Origin.FLAT_RHS and value.ndim >= 2:
-        # A Kronecker action unfolds a full vector into a matrix of columns.
-        return _Origin.RHS
-    if ins.op in {"mul", "matmul", "einsum"} and len(inputs) >= 2:
-        # Multiplying two thin factors can reconstruct the operator. The
-        # symbolic output axes still have to match, excluding rank Grams.
-        if all(o & _Origin.THIN for o in origins) and value.ndim == 2:
-            return (source & ~_Origin.THIN) | _Origin.PLACED
-    if ins.op not in {"transpose", "conj", "astype"}:
-        source &= ~_Origin.THIN
-    if ins.op == "diag" and source & _Origin.DATA:
-        return source | _Origin.PLACED
-    if ins.op == "arange" or (ins.op == "prefix_sum" and not source & _Origin.DATA):
+    if op == "arange" or (op == "prefix_sum" and not source & _Origin.DATA):
         return _Origin.COORDINATES
-    if ins.op == "eye":
-        return _Origin.BASIS | _Origin.IDENTITY
-    if ins.op == "one_hot" and source & _Origin.COORDINATES:
-        return source | _Origin.BASIS
-    if ins.op == "constant" and value.ndim:
-        return _Origin.BASIS if value.ndim >= 2 else _Origin.COORDINATES
-    if ins.op in {"constant", "zeros", "ones", "check", "verify"}:
+    if op == "constant" and value.ndim:
+        if value.ndim >= 2:
+            return _Origin.BASIS
+        # A literal vector of numerical weights has no coordinate axes.
+        return _Origin.COORDINATES if value.dtype.kind in "iub" else _Origin.OTHER
+    if op == "zeros":
+        return _Origin.ZEROS
+    if op in {"constant", "ones", "check", "verify"}:
         # Placement arguments and success codes supply no coefficient entries.
         return _Origin.OTHER
-    if ins.op == "where" and not any(o & _Origin.DATA for o in origins[1:]):
-        # A predicate which chooses between literals supplies no entries.
-        source &= ~_Origin.DATA
-    if ins.op == "argsort":
-        return source & _Origin.COORDINATES
-    # A contraction consumes the coordinate axes. Scalar inner products,
-    # for example, are entries of a Krylov projection, not of the operator.
-    if ins.op in {"sum", "max", "min", "all", "any"} and not value.ndim:
-        return _Origin.OTHER
-    # A declared decomposition or iteration defines its own output axes.
-    # Its body, when available, has already been checked for assembly.
-    if kernel_kind(ins.op) in {"factorization", "iteration"}:
+    if op == "eye":
+        return _Origin.BASIS | _Origin.IDENTITY
+    if op == "one_hot":
+        # Selecting the sole entry of a one-element vector is a scalar read.
+        if value.ndim == 1 and int(value.shape[0]) == 1:
+            return _Origin.OTHER
+        return source | _Origin.BASIS | (_Origin.UNIT if value.ndim == 1 else _Origin.OTHER)
+    if op == "reshape" and value.ndim >= 2 and inputs[0].ndim == 1:
+        # A Kronecker action unfolds a single RHS (including a single unit
+        # vector in a column loop) into a matrix of smaller right-hand sides.
+        if source == _Origin.FLAT_RHS or (source & _Origin.UNIT and not source & _Origin.DATA):
+            return _Origin.RHS
+    source &= ~_Origin.UNIT
+    if kernel_kind(op) in {"factorization", "iteration"}:
         return _Origin.FACTOR if value.ndim >= 2 else _Origin.OTHER
-    if ins.op in {"sum", "max"} and source & _Origin.BASIS and value.ndim:
+    if op == "fft":
+        # A spectrum is indexed by frequency, not by coefficient position.
+        return source & (_Origin.DATA | _Origin.MATRIX_INPUT)
+    if op == "argsort":
+        return source & _Origin.COORDINATES
+    if op in {"sum", "max", "min", "all", "any"} and not value.ndim:
+        if op in {"max", "min"} and source & _Origin.COORDINATES and value.dtype.kind in "iu":
+            return _Origin.PIVOT
+        return _Origin.OTHER
+    if (
+        op in {"sum", "max"}
+        and value.ndim == 1
+        and source & _Origin.BASIS
+        and not source & _Origin.DATA
+    ):
         return (source & _Origin.MATRIX_INPUT) | _Origin.REDUCED_BASIS
     if (
-        ins.op == "mul"
+        op == "mul"
         and source & _Origin.BASIS
         and source & _Origin.REDUCED_BASIS
         and not source & _Origin.DATA
     ):
         # Eigenvector phases computed from the columns normalize a numerical basis.
         return _Origin.FACTOR
-    if ins.op in {"eq", "ne", "lt", "le", "gt", "ge", "is_zero"}:
-        # Comparing two coordinates also builds a row within a map or scan.
-        # A one-axis pivot test merely selects a row of the current window.
-        coordinates = sum(bool(o & _Origin.COORDINATES) for o in origins)
-        grid = sum(int(x) > 1 for x in value.shape) >= 2
-        if coordinates and not source & _Origin.DATA and (grid or coordinates > 1):
-            source |= _Origin.BASIS
-    if ins.op in {"matmul", "einsum", "sum", "max"}:
-        source &= ~_Origin.LAYOUT
-    if ins.op in {"matmul", "einsum"} and value.ndim < 2:
-        return source & ~(_Origin.BASIS | _Origin.COORDINATES)
-    if not source & _Origin.DATA:
-        return source
-    return _placement(ins.op, value, inputs, origins, source)
+    return _indexed_origin(op, value, source, origins, inputs)
 
 
-def _placement(op, value, inputs, origins, source):
-    """Identify the operation that places compact entries along matrix axes."""
-    if op == "getitem" and inputs[0].ndim == 1 and int(prod(value.shape)) < int(inputs[0].shape[0]):
-        return source | _Origin.SLICE
-    if op == "broadcast_to":
-        return source | _Origin.BROADCAST
-    if op == "concatenate":
-        # A column interleaved with padding can become a diagonal by a
-        # change of strides. Packing separate bands or pairs is not enough.
-        if any(
-            v.ndim == 2 and min(map(int, v.shape)) > 1 and not origin
-            for v, origin in zip(inputs, origins, strict=True)
+def _indexed_origin(op, value, source, origins, inputs):
+    """Distinguish coordinate grids and indexed entries from numerical pivots."""
+    if op == "where":
+        # A one-axis pivot test exchanges packed rows. It is the selected
+        # values, not the address of the row, that flow into the window.
+        predicate, left, right = origins
+        return left | right | (predicate & (_Origin.BASIS | _Origin.FACTOR))
+    if op == "gather":
+        # Gathering a list of pivots from a factor is a rank-space operation.
+        if origins[1] & _Origin.PIVOT:
+            return _Origin.FACTOR
+        # Indexing a batch of matrices selects whole components, whereas
+        # expanded entry indices assign positions even before a flat reshape.
+        if origins[1] & (_Origin.COORDINATES | _Origin.BASIS) and (
+            inputs[1].ndim >= 2
+            or (inputs[0].ndim == 1 and int(prod(value.shape)) > int(prod(inputs[0].shape)))
         ):
-            return source | _Origin.INTERLEAVED
+            return source | _Origin.BASIS
+        return origins[0]
     if op in {"scatter", "scatter_add"}:
-        return source | _Origin.PLACED
-    if op == "gather" and origins[1] & _Origin.COORDINATES and inputs[1].ndim >= 2:
-        return source | _Origin.PLACED
-    if op in {"where", "mul", "matmul", "einsum"} and any(
-        o & _Origin.BASIS and not o & _Origin.DATA for o in origins
+        # Accumulating a sparse matvec into a vector consumes its indices.
+        if value.ndim == 1 and not origins[1] & (_Origin.COORDINATES | _Origin.BASIS):
+            return origins[0]
+        return source | _Origin.BASIS
+    if op in _COMPARISONS and source & _Origin.PIVOT:
+        return _Origin.FACTOR
+    if source & _Origin.COORDINATES and not source & _Origin.DATA:
+        # A coordinate difference already defines both axes. A comparison
+        # with a scalar also defines a row that can be stacked by a region.
+        grid = sum(int(x) > 1 for x in value.shape) >= 2
+        row = value.ndim == 1 and op in _COMPARISONS
+        axes = sum(bool(o & _Origin.COORDINATES) for o in origins)
+        unfolded = op == "reshape" and value.dtype.kind in "iub" and inputs[0].ndim == 1
+        if row or (grid and (axes >= 2 or unfolded)):
+            source |= _Origin.BASIS
+    return _layout_origin(op, value, source, origins, inputs)
+
+
+def _layout_origin(op, value, source, origins, inputs):
+    """Preserve thin factors and distinguish contractions from changes of layout."""
+    # Scaling a factor or updating a vector in a packed window keeps its
+    # provenance. A reconstruction needs two uncontracted matrix axes.
+    if value.ndim >= 2 and op in {"mul", "matmul", "einsum", "outer"}:
+        thin = sum(bool(o & _Origin.THIN) for v, o in zip(inputs, origins, strict=True) if v.ndim)
+        if thin >= 2:
+            source |= _Origin.PRODUCT
+    if op == "reshape" and source & _Origin.PRODUCT and inputs[0].ndim > 2:
+        # Joining two rank axes in a row-wise tensor product creates a
+        # wider thin factor. A sum over the shared rank reconstructs entries.
+        shape = tuple(map(int, inputs[0].shape))
+        if (
+            len(shape) == 3
+            and min(shape) > 1
+            and tuple(map(int, value.shape)) == (shape[0], shape[1] * shape[2])
+        ):
+            source &= ~_Origin.PRODUCT
+    if op in {"matmul", "einsum"} and not value.ndim:
+        return source & ~(_Origin.BASIS | _Origin.COORDINATES | _Origin.PRODUCT)
+    if op == "getitem" and inputs[0].ndim == 1 and int(prod(value.shape)) < int(inputs[0].shape[0]):
+        source |= _Origin.SLICE
+    if op == "broadcast_to":
+        source |= _Origin.BROADCAST
+    if op == "diag" or (op in {"tril", "triu"} and source & _Origin.BROADCAST):
+        source |= _Origin.BASIS
+    if op == "stack" and source & _Origin.SLICE:
+        source |= _Origin.BASIS
+    if op == "concatenate" and any(
+        v.ndim == 2 and min(map(int, v.shape)) > 1 and origin == _Origin.ZEROS
+        for v, origin in zip(inputs, origins, strict=True)
     ):
-        return source | _Origin.PLACED
-    if (
-        (op == "stack" and source & _Origin.SLICE)
-        or (op == "reshape" and source & _Origin.INTERLEAVED)
-        or (op in {"tril", "triu"} and source & _Origin.BROADCAST)
-    ):
-        return source | _Origin.PLACED
+        source |= _Origin.PADDED
+    if op == "reshape" and source & _Origin.PADDED:
+        # Padding interleaved with columns can be viewed with new strides.
+        source |= _Origin.BASIS
     return source
+
+
+def _workspaces(body, coefficients):
+    """Identify storage by its consumer, confined to the actual input slots."""
+    grids = set()
+    designs = set()
+    other_uses = set()
+    for ins in reversed(body):
+        if ins.op == "fft":
+            grids.add(ins.inputs[0])
+        elif (
+            ins.op in {"real", "imag"}
+            and ins.outputs[0] in grids
+            and ins.outputs[0] not in other_uses
+        ):
+            grids.add(ins.inputs[0])
+        elif ins.op == "qr":
+            designs.add(ins.inputs[0])
+        else:
+            other_uses.update(dependencies(ins.inputs))
+        if ins.outputs[0] in other_uses:
+            continue
+        if ins.op == "reshape" and ins.outputs[0] in grids and ins.inputs[0].ndim == 1:
+            # A periodic embedding unfolded into the axes of a multidimensional FFT.
+            yield ins.outputs[0]
+        if ins.op == "concatenate" and ins.outputs[0] in designs:
+            # A stacked QR design extends an already stored rectangular block.
+            if any(isinstance(v, Value) and v in coefficients and v.ndim == 2 for v in ins.inputs):
+                yield ins.outputs[0]
 
 
 def _producers(body, requested):
@@ -191,7 +264,8 @@ def _assembles(body, target, coefficients, rhs, readouts, factors):
             if value in allowed:
                 origin = _Origin.STORED
             elif (
-                origin & _Origin.PLACED
+                origin & _Origin.DATA
+                and origin & (_Origin.BASIS | _Origin.PRODUCT)
                 and not origin & _Origin.MATRIX_INPUT
                 and _matrix(value.shape, target)
             ):
@@ -232,6 +306,7 @@ def _assembles(body, target, coefficients, rhs, readouts, factors):
     def visit(body, scope, requested=()):
         # Follow the allowance into the corresponding outlined return slots.
         allowed = {v for v in _producers(body, requested) if _matrix(v.shape, target)}
+        allowed.update(_workspaces(body, coefficients))
         for ins in body:
             inputs = tuple(v for v in ins.inputs if isinstance(v, Value))
             origins = tuple(origin_of(scope, v) for v in inputs)
@@ -273,7 +348,7 @@ def _assembles(body, target, coefficients, rhs, readouts, factors):
                 and source & _Origin.DATA
                 and not source & _Origin.MATRIX_INPUT
                 and any(
-                    o & _Origin.BASIS and o & _Origin.COORDINATES and _matrix(v.shape, target)
+                    o & _Origin.BASIS and not o & _Origin.DATA and _matrix(v.shape, target)
                     for v, o in zip(inputs, origins, strict=True)
                 )
             ):
@@ -295,7 +370,9 @@ def _assembles(body, target, coefficients, rhs, readouts, factors):
                 return True
         return False
 
-    formed = visit(body, outer, tuple(v for v in readouts if _matrix(v.shape, target)))
+    # A composite readout can use different symbolic axis names from a
+    # same-sized child. Follow only its own producer chain into that child.
+    formed = visit(body, outer, tuple(v for v in readouts if _matrix(v.shape, size)))
     return formed, {
         v
         for v, origin in outer.items()
