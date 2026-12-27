@@ -51,12 +51,13 @@ cannot answer  solve(A, y)
   missing  lu: forming the matrix needs 160,000 entries; Limits.max_dense_entries is 1,920
   options  stx.solve(A, y, method=stx.methods.Auto())
            limits=stx.Limits(max_dense_entries=160000)
-           stx.solve(A, y, method=stx.methods.GMRES()) (also BiCGSTAB, FlexibleGMRES, BlockGMRES)
-           stx.assume(A, stx.positive_definite) with method=stx.methods.CG() (also Chebyshev, FlexibleCG, BlockCG)
-           stx.assume(A, stx.hermitian) with method=stx.methods.MINRES()
+           stx.solve(A, y, method=stx.methods.GMRES()) (also BiCGSTAB, FlexibleGMRES)
+           stx.assume(A, stx.positive_definite) with method=stx.methods.CG()
+  note     Remedy search truncated after 10 trials.
 ```
 
-The planner has tried each option. The fourth promises that $A$ is positive
+The planner tries up to ten distinct changes and lists those that work. The note means
+other changes may work too. The fourth option promises that $A$ is positive
 definite, which a graph Laplacian with a Dirichlet boundary is, and names conjugate
 gradients:
 

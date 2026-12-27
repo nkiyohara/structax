@@ -99,7 +99,8 @@ cannot answer  solve(H, y)
   options  stx.solve(H, y, method=stx.methods.Auto())
            limits=stx.Limits(max_dense_entries=64)
            limits=stx.Limits(max_dense_entries=16384)
-           stx.solve(H, y, method=stx.methods.CG()) (also BiCGSTAB, Chebyshev, FlexibleCG, FlexibleGMRES, BlockCG, BlockGMRES, MINRES, GMRES)
+           stx.solve(H, y, method=stx.methods.CG()) (also BiCGSTAB, Chebyshev, FlexibleCG, FlexibleGMRES, MINRES, GMRES)
+  note     Remedy search truncated after 10 trials.
 ```
 
 `curvature.gauss_newton(J, damping=1.0)` is the operator $J^{\mathsf T} J + \lambda I$
