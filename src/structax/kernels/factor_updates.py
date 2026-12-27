@@ -116,7 +116,7 @@ def cholesky_update(lower, u, weights, *, bandwidth=None, rtol=None, backend):
             safe_scale = k.where(
                 safe_scale > 65536.0, backend.stop_gradient(safe_scale), safe_scale
             )
-            root = backend.stop_gradient(k.where(magnitude > 0, weight_root, 1))
+            root = backend.stop_gradient(k.maximum(weight_root, 1))
             xi_s = (xi / safe_scale) * root
             radicand = (d / safe_scale) ** 2 + (sign / root / root) * k.real(k.conj(xi_s) * xi_s)
             finite = k.isfinite(radicand) & k.isfinite(d) & k.isfinite(xi)

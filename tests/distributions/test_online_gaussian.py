@@ -2868,6 +2868,27 @@ def test_scaled_mul3_complex_and_transforms(autodiff_backend, dtype):
     assert int(code_sub_d) == 0
     assert_close(r_sub_d[0, 0] / np.hypot(u_edge_q, d_edge), 1.0, rtol=1e-5, atol=0)
 
+    # Small weights (|w| <= 1) keep root == 1 so dr/dw does not underflow.
+    u_sw, w_sw, expected_dw = (
+        (float(2.0**-30), float(2.0**-100), float(2.0**-61))
+        if dtype == np.float32
+        else (float(2.0**-150), float(2.0**-800), float(2.0**-301))
+    )
+    dw_small = grad(
+        backend,
+        lambda w: cholesky_update(l_one, ar([[u_sw], [0.0]]), w, bandwidth=1)[0][0, 0],
+        ar([w_sw]),
+    )
+    assert_close(dw_small, [expected_dw], rtol=1e-5, atol=0)
+
+    w_min = float(1.18e-38) if dtype == np.float32 else float(2.3e-308)
+    dw_unit = grad(
+        backend,
+        lambda w: cholesky_update(l_one, ar([[1.0], [0.0]]), w, bandwidth=1)[0][0, 0],
+        ar([w_min]),
+    )
+    assert_close(dw_unit, [0.5], rtol=1e-5, atol=0)
+
 
 def test_scaled_mul3_numpy_complex_safe_sum(dtype):
     cdtype = np.complex64 if dtype == np.float32 else np.complex128
