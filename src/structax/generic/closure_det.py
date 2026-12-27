@@ -16,6 +16,7 @@ from ..ir import Value, ask, guard, require, verify_promise
 from ..ir.trace import checked_input
 from ..kernels.linalg import mimo_block_slogdet
 from ..operators import (
+    DFT,
     AppliedFunction,
     Block,
     BlockDiagonal,
@@ -649,6 +650,32 @@ def guard_dense_logdet(a, form, value):
     return value
 
 
+def _congruence_axes(basis):
+    if isinstance(basis, Kronecker):
+        for factor in basis.factors:
+            yield from _congruence_axes(factor)
+    else:
+        yield basis
+
+
+def _real_congruence_spectrum(basis, values):
+    """Only modes of the same Fourier transform share a roundoff scale."""
+    axes = tuple(_congruence_axes(basis))
+    fourier = tuple(i for i, axis in enumerate(axes) if isinstance(axis, DFT))
+    if not int(values.shape[0]) or not fourier:
+        return kernels.all(kernels.is_zero(kernels.imag(values)))
+    shape = tuple(axis.shape[0] for axis in axes)
+    length = prod(int(shape[i]) for i in fourier)
+    stages = max(1, (length - 1).bit_length())
+    tolerance = checks.structure_tolerance(stages, values.dtype)
+    # Reduce both sides over the transformed axes, leaving one comparison
+    # per stored coordinate so a large diagonal entry cannot mask a small one.
+    grid = kernels.reshape(values, shape=shape)
+    scale = kernels.max(kernels.component_abs(grid), axis=fourier)
+    skew = kernels.max(kernels.abs(kernels.imag(grid)), axis=fourier)
+    return kernels.all(2 * skew <= tolerance * scale)
+
+
 def _congruent_logdet(a, forms):
     (form,) = forms
     basis, middle = factored_forms.congruence.parts(form) or factored_forms.blockwise.parts(form)
@@ -662,10 +689,9 @@ def _congruent_logdet(a, forms):
     if isinstance(middle, Diagonal):
         values = middle.values
         real = kernels.real(values)
-        positive = real > 0
+        positive = kernels.all(real > 0)
         if values.dtype.kind == "c":
-            positive = positive & kernels.eq(kernels.imag(values), 0)
-        positive = kernels.all(positive)
+            positive = positive & _real_congruence_spectrum(basis, values)
         resolved = kernels.all(kernels.isfinite(values))
         status = verify_promise(positive_definite, a, (positive | ~resolved) & nonsingular)
         return guard(
