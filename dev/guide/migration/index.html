@@ -2038,10 +2038,10 @@
 </li>
       
         <li class="md-nav__item">
-  <a href="#freeze-boundary" class="md-nav__link">
+  <a href="#public-api-before-10" class="md-nav__link">
     <span class="md-ellipsis">
       <span class="md-typeset">
-        Freeze boundary
+        Public API before 1.0
       </span>
     </span>
   </a>
@@ -3065,10 +3065,10 @@
 </li>
       
         <li class="md-nav__item">
-  <a href="#freeze-boundary" class="md-nav__link">
+  <a href="#public-api-before-10" class="md-nav__link">
     <span class="md-ellipsis">
       <span class="md-typeset">
-        Freeze boundary
+        Public API before 1.0
       </span>
     </span>
   </a>
@@ -3354,12 +3354,17 @@ inherits the object's setting.</p>
 <code>to_dense</code> allows one million formed entries, and the algebraic Riccati solvers
 allow zero dense entries in their constituent plans by default. <code>factor</code> retains
 forms without a right-hand side. Set <code>verify_residuals</code> on the subsequent solve.</p>
-<h2 id="freeze-boundary">Freeze boundary<a class="headerlink" href="#freeze-boundary" title="Permanent link">&para;</a></h2>
-<p>Starting in v0.6.0, Structax commits to keeping the following numerical API
-compatible through v1.0.</p>
+<h2 id="public-api-before-10">Public API before 1.0<a class="headerlink" href="#public-api-before-10" title="Permanent link">&para;</a></h2>
+<p>Structax has withdrawn the v0.6.0 commitment to freeze the public API through
+v1.0. Before 1.0, reviewed releases may change root exports, public namespace
+<code>__all__</code> lists and function or constructor signatures to improve consistency,
+correctness or usability.</p>
+<p>Every public API change requires migration notes in this guide, a compatibility
+assessment, regression tests and an update to the current release's API
+inventory in <code>tests/architecture/test_public_api.py</code>.</p>
+<p>The following numerical contracts remain in force. Changing any of them
+requires a separate design and review.</p>
 <ul>
-<li>The 86 names in <code>structax.__all__</code>, the <code>__all__</code> lists of the 19 public
-  namespaces and the signatures of public functions and constructors.</li>
 <li>The integer codes, meanings and masking behavior of <code>Status</code>, including
   per-column failure isolation.</li>
 <li>The semantics of <code>stx.recover</code>. A single checked record can recover individual
@@ -3368,14 +3373,14 @@ compatible through v1.0.</p>
   metadata, shapes, dtypes, backends and devices.</li>
 <li>The <code>PyTreeDef</code> of an <code>OnlineGaussian</code> stays invariant for its lifetime after
   initialization, including across updates.</li>
+<li>Plans must respect formation limits, including <code>Limits.max_dense_entries</code>.</li>
 </ul>
-<p>The planner may choose different plans. Cost estimates, the wording of
-<code>explain()</code>, the saved plan format and the internal leaf layout of
-<code>OnlineGaussian</code> may change between releases. Rebuild saved plans from their
-queries when upgrading. The experimental APIs in <code>stx.interop.lean</code> and
-<code>structax.api.experimental</code> and the <code>__all__</code> lists of extension modules such as
-<code>structax.operators</code>, <code>structax.queries</code> and <code>structax.functions</code> remain outside
-the freeze.</p>
+<p>Plan selection, cost estimates, <code>explain()</code> wording, saved plan formats and
+the internal leaf layout of <code>OnlineGaussian</code> may change between releases.
+Rebuild saved plans from their queries when upgrading. The experimental APIs
+in <code>stx.interop.lean</code> and <code>stx.api.experimental</code> and the <code>__all__</code> lists of
+extension modules such as <code>structax.operators</code>, <code>structax.queries</code> and
+<code>structax.functions</code> carry no compatibility guarantee.</p>
 <h2 id="migration-table">Migration table<a class="headerlink" href="#migration-table" title="Permanent link">&para;</a></h2>
 <p>Use the right column for new code. Each section links to the relevant reference.</p>
 <h3 id="tensor-operations-35"><a href="../../reference/tensor_ops/">Tensor operations</a> (35)<a class="headerlink" href="#tensor-operations-35" title="Permanent link">&para;</a></h3>
