@@ -1122,3 +1122,147 @@ def test_suppression_ratchet_ruff_single_line_parity_and_cast_scope():
         """),
     )
     assert try_except_cast == {("src/structax/m.py", "f", "cast(Any)", "return cast(Any, x)"): 1}
+
+
+def test_r3_mypy_column0_error_code_precedence_and_direct_args(tmp_path):
+    mod = _load_check_typing()
+    extract = mod["file_suppressions"]
+
+    # Failing controls: trailing or indented `# mypy:` comments cannot cancel column-0 pragmas.
+    trailing_check = extract(
+        "src/structax/m.py",
+        "# mypy: no-check-untyped-defs\nx = 1  # mypy: check-untyped-defs\n",
+    )
+    assert trailing_check == {
+        ("src/structax/m.py", "<module>", "mypy:check_untyped_defs=false", "<mypy-pragma>"): 1
+    }
+
+    trailing_ignore = extract(
+        "src/structax/m.py",
+        "# mypy: ignore-errors\nx = 1  # mypy: ignore-errors=false\n",
+    )
+    assert trailing_ignore == {
+        ("src/structax/m.py", "<module>", "mypy:ignore_errors", "<mypy-pragma>"): 1
+    }
+
+    trailing_enable = extract(
+        "src/structax/m.py",
+        "# mypy: disable-error-code=assignment\nx = 1  # mypy: enable-error-code=assignment\n",
+    )
+    assert trailing_enable == {
+        (
+            "src/structax/m.py",
+            "<module>",
+            "mypy:disable_error_code=assignment",
+            "<mypy-pragma>",
+        ): 1
+    }
+
+    indented_cancel = extract(
+        "src/structax/m.py",
+        "# mypy: no-check-untyped-defs\ndef f():\n    # mypy: check-untyped-defs\n    return 1\n",
+    )
+    assert indented_cancel == {
+        ("src/structax/m.py", "<module>", "mypy:check_untyped_defs=false", "<mypy-pragma>"): 1
+    }
+
+    # Healthy control: non-column-0 trailing `# mypy:` comment is inert in mypy.
+    assert extract("src/structax/m.py", "x = 1  # mypy: ignore-errors\n") == {}
+
+    # Failing control: explicit `enable-error-code` overrides `disable-error-code` in any order.
+    enabled_over_disabled = extract(
+        "src/structax/m.py",
+        "# mypy: enable-error-code=assignment\n# mypy: disable-error-code=assignment\nx: int = 1\n",
+    )
+    disabled_only = extract(
+        "src/structax/m.py",
+        '# mypy: disable-error-code=assignment\nx: int = "bad"\n',
+    )
+    assert enabled_over_disabled == {}
+    assert disabled_only - enabled_over_disabled == {
+        (
+            "src/structax/m.py",
+            "<module>",
+            "mypy:disable_error_code=assignment",
+            "<mypy-pragma>",
+        ): 1
+    }
+
+    if shutil.which("mypy") is not None:
+        base_ec = _write_package(
+            tmp_path / "base_ec",
+            {
+                "__init__.py": """\
+                    # mypy: enable-error-code=assignment
+                    # mypy: disable-error-code=assignment
+                    x: int = 1
+                """
+            },
+        )
+        head_ec = _write_package(
+            tmp_path / "head_ec",
+            {
+                "__init__.py": """\
+                    # mypy: disable-error-code=assignment
+                    x: int = "bad"
+                """
+            },
+        )
+        with pytest.raises(SystemExit, match="New source type suppressions"):
+            mod["main"](
+                [
+                    "--base",
+                    str(base_ec),
+                    "--head",
+                    str(head_ec),
+                    "--reports",
+                    str(tmp_path / "reports_ec"),
+                ]
+            )
+
+    # Failing controls: nested default lambda parameter `cast` does NOT shadow outer `typing.cast`.
+    nested_lambda_default = extract(
+        "src/structax/m.py",
+        dedent("""\
+            from typing import Any, cast
+
+            class C:
+                cast = 1
+                a: int = (lambda transform=lambda cast: cast: cast(Any, "bad"))()
+        """),
+    )
+    assert nested_lambda_default == {
+        (
+            "src/structax/m.py",
+            "C",
+            "cast(Any)",
+            "a: int = (lambda transform=lambda cast: cast: cast(Any, 'bad'))()",
+        ): 1
+    }
+
+    nested_def_default = extract(
+        "src/structax/m.py",
+        dedent("""\
+            from typing import Any, cast
+
+            def f(transform=lambda cast: cast):
+                return cast(Any, "bad")
+        """),
+    )
+    assert nested_def_default == {
+        ("src/structax/m.py", "f", "cast(Any)", "return cast(Any, 'bad')"): 1
+    }
+
+    # Healthy controls: direct `cast` parameter on a lambda or function still shadows `typing.cast`.
+    direct_param_shadow = extract(
+        "src/structax/m.py",
+        dedent("""\
+            from typing import Any, cast
+
+            f = lambda cast: cast(Any, "ok")
+
+            def g(cast):
+                return cast(Any, "ok")
+        """),
+    )
+    assert direct_param_shadow == {}

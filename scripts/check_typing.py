@@ -43,7 +43,7 @@ LINE_REF_RE = re.compile(
 )
 
 IGNORE_COMMENT_RE = re.compile(r"#\s*(type|pyright):\s*ignore(?:\s*\[([^\]]*)\])?(?![\w-])")
-MYPY_PRAGMA_RE = re.compile(r"#\s*mypy:\s*([^\n#]+)")
+MYPY_COMMENT_PREFIX = "# mypy: "
 PYRIGHT_PRAGMA_RE = re.compile(r"#\s*pyright:\s*([^\n#]+)")
 
 TRUTHY_FLAG_VALUES = frozenset({"true", "1", "yes", "on"})
@@ -363,40 +363,43 @@ def _parse_bool(raw: str) -> bool | None:
 
 
 class _MypyPragmaState:
-    """Compute last-wins effective per-file `# mypy:` pragma state and disabled error codes."""
+    """Compute effective per-file `# mypy: ` pragma state matching mypy's own precedence."""
 
     def __init__(self) -> None:
         self.options: dict[str, bool | str] = {}
         self.disabled_codes: set[str] = set()
+        self.enabled_codes: set[str] = set()
 
     def apply_comment(self, comment: str) -> None:
-        for match in MYPY_PRAGMA_RE.finditer(comment):
-            for raw_opt in _split_top_level_commas(match.group(1)):
-                opt = raw_opt.strip()
-                if not opt:
-                    continue
-                key, sep, raw_val = opt.partition("=")
-                norm_key = key.strip().lower().replace("-", "_")
-                val_text = _strip_quotes(raw_val) if sep else ""
+        if not comment.startswith(MYPY_COMMENT_PREFIX):
+            return
+        body = comment[len(MYPY_COMMENT_PREFIX) :]
+        for raw_opt in _split_top_level_commas(body):
+            opt = raw_opt.strip()
+            if not opt:
+                continue
+            key, sep, raw_val = opt.partition("=")
+            norm_key = key.strip().lower().replace("-", "_")
+            val_text = _strip_quotes(raw_val) if sep else ""
 
-                if norm_key == "disable_error_code":
-                    codes = [c.strip().lower() for c in val_text.split(",") if c.strip()]
-                    if codes:
-                        self.disabled_codes.update(codes)
-                    else:
-                        self.options[norm_key] = val_text.lower()
-                    continue
-                if norm_key == "enable_error_code":
-                    codes = [c.strip().lower() for c in val_text.split(",") if c.strip()]
-                    self.disabled_codes.difference_update(codes)
-                    continue
-
-                bool_val: bool | None = True if not sep else _parse_bool(val_text)
-                if bool_val is not None:
-                    canonical_key, canonical_val = self._canonicalize_bool(norm_key, bool_val)
-                    self.options[canonical_key] = canonical_val
+            if norm_key == "disable_error_code":
+                codes = [c.strip().lower() for c in val_text.split(",") if c.strip()]
+                if codes:
+                    self.disabled_codes.update(codes)
                 else:
                     self.options[norm_key] = val_text.lower()
+                continue
+            if norm_key == "enable_error_code":
+                codes = [c.strip().lower() for c in val_text.split(",") if c.strip()]
+                self.enabled_codes.update(codes)
+                continue
+
+            bool_val: bool | None = True if not sep else _parse_bool(val_text)
+            if bool_val is not None:
+                canonical_key, canonical_val = self._canonicalize_bool(norm_key, bool_val)
+                self.options[canonical_key] = canonical_val
+            else:
+                self.options[norm_key] = val_text.lower()
 
     @staticmethod
     def _canonicalize_bool(key: str, value: bool) -> tuple[str, bool]:
@@ -421,7 +424,9 @@ class _MypyPragmaState:
                 kinds.append(f"mypy:{key}=false")
             else:
                 kinds.append(f"mypy:{key}={value}")
-        for code in sorted(self.disabled_codes):
+        # In mypy's Options.apply_changes, explicit enable_error_code overrides
+        # disable_error_code regardless of directive order.
+        for code in sorted(self.disabled_codes - self.enabled_codes):
             kinds.append(f"mypy:disable_error_code={code}")
         return kinds
 
@@ -456,6 +461,16 @@ def _comment_suppression_kinds(comment: str) -> list[str]:
                 )
 
     return kinds
+
+
+def _direct_arg_names(args: ast.arguments) -> list[str]:
+    """Return only parameter names directly bound by `args`, never nested defaults."""
+    names = [arg.arg for arg in (*args.posonlyargs, *args.args, *args.kwonlyargs)]
+    if args.vararg is not None:
+        names.append(args.vararg.arg)
+    if args.kwarg is not None:
+        names.append(args.kwarg.arg)
+    return names
 
 
 def _extract_cast_args(node: ast.Call) -> tuple[ast.expr, ast.expr] | None:
@@ -742,12 +757,13 @@ class _AstSuppressionVisitor(ast.NodeVisitor):
     visit_ListComp = visit_SetComp = visit_DictComp = visit_GeneratorExp = _visit_comprehension
 
     def visit_Lambda(self, node: ast.Lambda) -> None:
-        self.visit(node.args)
+        for default in (*node.args.defaults, *node.args.kw_defaults):
+            if default is not None:
+                self.visit(default)
         saved_env, saved_lexical = self.env, self.lexical_env
         body_env = saved_lexical.copy()
-        for arg in ast.walk(node.args):
-            if isinstance(arg, ast.arg):
-                body_env.discard(arg.arg)
+        for name in _direct_arg_names(node.args):
+            body_env.discard(name)
         self.env = self.lexical_env = body_env
         self.visit(node.body)
         self.env, self.lexical_env = saved_env, saved_lexical
@@ -782,9 +798,8 @@ class _AstSuppressionVisitor(ast.NodeVisitor):
             body_env = saved_lexical.copy()
             if saved_env is saved_lexical:
                 body_env.discard(node.name)
-            for arg in ast.walk(node.args):
-                if isinstance(arg, ast.arg):
-                    body_env.discard(arg.arg)
+            for name in _direct_arg_names(node.args):
+                body_env.discard(name)
             self.env = self.lexical_env = body_env
             self._visit_stmts(node.body)
 
@@ -818,7 +833,9 @@ def file_suppressions(rel_path: str, source: str) -> Counter[tuple[str, str, str
     for tok in tokenize.generate_tokens(io.StringIO(source).readline):
         if tok.type != tokenize.COMMENT:
             continue
-        mypy_state.apply_comment(tok.string)
+        # Match mypy.util.get_mypy_comments: only standalone column-0 `# mypy: ` lines apply.
+        if tok.start[1] == 0 and tok.string.startswith(MYPY_COMMENT_PREFIX):
+            mypy_state.apply_comment(tok.string)
         kinds = _comment_suppression_kinds(tok.string)
         if not kinds:
             continue
