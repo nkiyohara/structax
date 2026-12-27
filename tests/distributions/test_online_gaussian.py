@@ -2889,6 +2889,28 @@ def test_scaled_mul3_complex_and_transforms(autodiff_backend, dtype):
     )
     assert_close(dw_unit, [0.5], rtol=1e-5, atol=0)
 
+    # Complex hypot |xi_s|^2 avoids Re/Im squaring underflow when d = 2^63 (c64) / 2^511 (c128).
+    if backend.name == "jax":
+        d_hyp = float(2.0**63) if dtype == np.float32 else float(2.0**511)
+        l_hyp = ac([[d_hyp]])
+        u_hyp = ac([[0.75 + 0.75j]])
+        w_hyp = ar([1.0])
+        g_hyp = jax.jit(jax.grad(lambda wi: jnp.real(cholesky_update(l_hyp, u_hyp, wi)[0][0, 0])))(
+            w_hyp
+        )
+        assert_close(g_hyp, [0.5625 / d_hyp], rtol=1e-5, atol=0)
+        base_hyp = stx.triangular(l_hyp)
+        g_pub_hyp = jax.jit(
+            jax.grad(
+                lambda wi: jnp.real(
+                    stx.factor_updates.update_cholesky(base_hyp, u_hyp, weights=wi)
+                    .factorization.factors[0]
+                    .matrix[0, 0]
+                )
+            )
+        )(w_hyp)
+        assert_close(g_pub_hyp, [0.5625 / d_hyp], rtol=1e-5, atol=0)
+
 
 def test_scaled_mul3_numpy_complex_safe_sum(dtype):
     cdtype = np.complex64 if dtype == np.float32 else np.complex128
