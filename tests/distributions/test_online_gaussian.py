@@ -1982,11 +1982,11 @@ def test_diagonal_extreme_scale_weight_and_design_ad(autodiff_backend, dtype):
     assert np.all(np.isfinite(to_host_array(dh)))
     assert_close(dh, [0.0], rtol=0, atol=0)
 
-    # Normal conj(H) * w below sqrt(tiny) still avoids reverse-mode bar * w overflow.
+    # Normal conj(H) * w below sqrt(tiny) and straddling 1 still avoids reverse-mode overflow.
     if dtype == np.float32:
-        p_t, h_t, w_t, y_t, exp_dy = 1e-30, 1e-30, 1e10, 1e11, 1e10
+        p_t, h_t, w_t, y_t, y_t2, exp_dy = 1e-30, 1e-30, 1e10, 1e11, 1e20, 1e10
     else:
-        p_t, h_t, w_t, y_t, exp_dy = 1e-240, 1e-240, 1e80, 1e90, 1e80
+        p_t, h_t, w_t, y_t, y_t2, exp_dy = 1e-240, 1e-240, 1e80, 1e90, 1e160, 1e80
     obs_t = stx.diag(a([h_t]))
     prior_t = Gaussian.from_precision(stx.diag(a([p_t]))).online(observation_like=obs_t)
     w_t_arr = a([w_t])
@@ -1997,6 +1997,13 @@ def test_diagonal_extreme_scale_weight_and_design_ad(autodiff_backend, dtype):
     )
     assert np.all(np.isfinite(to_host_array(dy_t)))
     assert_close(dy_t, [exp_dy], rtol=1e-5, atol=0)
+    dy_t2 = grad(
+        backend,
+        lambda y: prior_t.condition(obs_t, y, noise_precision=w_t_arr).mean()[0],
+        a([y_t2]),
+    )
+    assert np.all(np.isfinite(to_host_array(dy_t2)))
+    assert_close(dy_t2, [exp_dy], rtol=1e-5, atol=0)
 
 
 def test_banded_multi_row_2d_and_multi_channel_correlated_underflow(backend, dtype):
@@ -2070,3 +2077,36 @@ def test_banded_multi_row_2d_and_multi_channel_correlated_underflow(backend, dty
         .condition(obs_rows, a([[1.0, y0], [1.0, y1]]), noise_precision=a([w0, 1.0]))
     )
     assert st_2row_2ch.status == stx.Status.UNRESOLVED
+
+    # Healthy two-channel banded updates with large inter-channel spread must stay OK.
+    h_tiny, y_tiny = (1e-20, 1e-24) if dtype == np.float32 else (1e-160, 1e-170)
+    obs_healthy = stx.dense(a([[h_tiny, 1.0], [1.0, 0.0]])) @ sel2
+    st_healthy = (
+        Gaussian.from_precision(
+            stx.banded((a([1.0, 1.0]), z, z), (0, -1, 1)),
+            linear=a([[0.0, 0.0], [0.0, 0.0]]),
+            limits=stx.Limits(max_dense_entries=4),
+        )
+        .online(observation_like=obs_healthy)
+        .condition(obs_healthy, a([[y_tiny, 1.0], [1.0, 0.0]]), noise_precision=a([1.0, 1.0]))
+    )
+    assert st_healthy.status == stx.Status.OK
+    assert_close(
+        st_healthy.mean(),
+        [[0.5, 0.25 * h_tiny], [0.5 * y_tiny - 0.25 * h_tiny, 0.5]],
+        rtol=1e-5,
+        atol=0,
+    )
+
+    # Healthy 1-row two-channel update with small design/channel entries stays OK for both metrics.
+    h_k, y_k = (1.7e-21, 1.3e-21) if dtype == np.float32 else (1.7e-160, 1.3e-160)
+    obs_k = stx.dense(a([[1.0, h_k]])) @ sel2
+    p_k = Gaussian.from_precision(
+        stx.banded((a([1.0, 1.0]), z, z), (0, -1, 1)),
+        linear=a([[0.0, 0.0], [0.0, 0.0]]),
+        limits=stx.Limits(max_dense_entries=4),
+    ).online(observation_like=obs_k)
+    for kw in ({"noise_precision": a([1.0])}, {"noise_precision": stx.dense(a([[1.0]]))}):
+        st_k = p_k.condition(obs_k, a([[y_k, 1.0]]), **kw)
+        assert st_k.status == stx.Status.OK
+        assert_close(st_k.mean(), [[0.5 * y_k, 0.5], [0.0, 0.5 * h_k]], rtol=1e-4, atol=1e-7)

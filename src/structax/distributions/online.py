@@ -285,15 +285,16 @@ def _scalar_pair3(a, b, c, denom=None, *, prefer_ab=False):
     second = k.where(all_large, v2, v3)
     third = k.where(all_small, v1, k.where(all_large, v3, v2))
     if prefer_ab:
-        # Keep (a * b) * c whenever a * b is normal (or exact zero) and c is not huge,
-        # preventing reverse-mode overflow in both bar * w and bar * c.
+        # Keep (a * b) * c whenever a * b is normal (or exact zero) and either c is not
+        # huge or a and b straddle 1 (so a * b moves closer to 1 than the extreme factor).
         info = np.finfo(canonical_dtype(ma))
         tiny = float(info.tiny)
         sqrt_max = float(np.sqrt(info.max))
         ab_mag = k.component_abs(stop_gradient(a) * stop_gradient(b))
+        straddle = (ma < 1) != (mb < 1)
         ab_ok = (ab_mag >= tiny) & (ab_mag <= sqrt_max)
         keep_ab = (
-            (mc <= sqrt_max)
+            ((mc <= sqrt_max) | (straddle & (ab_mag >= tiny)))
             & k.isfinite(ab_mag)
             & (ab_ok | ~(_exact_nonzero(a) & _exact_nonzero(b)))
         )
@@ -426,15 +427,25 @@ def _matrix_linear_and_check(
         if channel_shift is not None:
             entry_mag = k.ldexp(entry_mag, channel_shift)
         matters = (col_rhs_mag[:, None] < tiny) | (prod_exp >= col_rhs_exp[:, None] - info.nmant)
+        sub_scale_exp = k.where(
+            col_rhs_mag[:, None] < tiny,
+            -col_prec[:, None] // 2,
+            k.maximum(col_rhs_exp[:, None] - col_prec[:, None], -col_prec[:, None] // 2),
+        )
+        sub_matters = (prod_exp - col_prec[:, None]) >= sub_scale_exp - info.nmant
         mean_rep = (prod_exp - col_prec[:, None]) >= info.minexp
-        lost = active & (entry_sub | (entry_mag < tiny)) & mean_rep & matters
+        lost = active & mean_rep & ((entry_sub & sub_matters) | ((entry_mag < tiny) & matters))
         ok = k.all(~lost)
     else:
         # Strictly 2D matmul checks (no (k, m, d) temporary), balancing each row by its
         # midpoint effective y exponent so neither huge nor tiny channels underflow/overflow.
         left_abs = k.component_abs(stop_gradient(left))
         right_abs = k.component_abs(stop_gradient(right))
-        has_contrib = (k.astype(active_ji, dtype=real_dtype) @ k.astype(y_nz, dtype=real_dtype)) > 0
+        norm_ji = active_ji & ~sub_c & ~sub_w[None, :]
+        y_norm_nz = y_nz & ~sub_y
+        has_norm_contrib = (
+            k.astype(norm_ji, dtype=real_dtype) @ k.astype(y_norm_nz, dtype=real_dtype)
+        ) > 0
         abs_lin = left_abs @ right_abs
         if channel_shift is not None:
             abs_lin = k.ldexp(abs_lin, channel_shift[None, :])
@@ -457,28 +468,37 @@ def _matrix_linear_and_check(
         w_unit = k.ldexp(w_mag_eff, -w_exp)
         cw_unit = c_unit * w_unit[None, :]
         cw_base_exp = c_exp + w_exp[None, :] + inv_p_exp[:, None]
-        left_flushed = active_ji & (left_abs < tiny)
-        right_flushed = y_nz & (right_abs < tiny)
+        left_flushed = norm_ji & (left_abs < tiny)
+        right_flushed = y_norm_nz & ~sub_w[:, None] & (right_abs < tiny)
         computed_lin_mean = k.ldexp(abs_lin, inv_p_exp[:, None])
         rhs_mean = k.ldexp(col_rhs_mag, inv_p_exp[:, None])
         rhs_small = col_rhs_mag < tiny
         fmax_s = k.ones((), dtype=real_dtype, like=abs_lin) * fmax
+        prior_sd = k.ldexp(k.ones(col_prec.shape, dtype=real_dtype, like=abs_lin), -col_prec // 2)
+        prior_sd = k.where(k.isfinite(prior_sd), prior_sd, fmax_s)
+        sub_scale = k.maximum(rhs_mean, prior_sd[:, None])
         y_shift_base = 0 if channel_shift is None else channel_shift[None, :]
 
-        # Evaluate at max, min, and mid per-row exponents (each is a strict lower bound
-        # on the true positive sum) so mixed-scale channels never underflow cw_p.
+        # Evaluate at max, mid, and min per-row exponents, masking each pass to
+        # channels with y_eff_exp <= y_ref and zeroing subnormals < tiny so no
+        # channel is amplified across scales or rounded up from subnormals.
         ok = k.ones((), dtype=np.bool_, like=abs_lin)
-        for y_ref in (y_row_max, y_row_min, y_row_mid):
+        for y_ref in (y_row_max, y_row_mid, y_row_min):
+            band = y_nz & (y_eff_exp <= y_ref[:, None])
             cw_p = k.ldexp(cw_unit, cw_base_exp + y_ref[None, :])
-            cw_p = k.where(k.isfinite(cw_p), cw_p, fmax_s)
-            y_mag_scaled = k.ldexp(y_mag_eff, y_shift_base - y_ref[:, None])
-            y_mag_scaled = k.where(k.isfinite(y_mag_scaled), y_mag_scaled, fmax_s)
-            mean_contrib = cw_p @ y_mag_scaled
+            cw_p = k.where(k.isfinite(cw_p), k.where(cw_p < tiny, 0, cw_p), fmax_s)
+            y_mag_scaled = k.where(band, k.ldexp(y_mag_eff, y_shift_base - y_ref[:, None]), 0)
+            y_mag_scaled = k.where(
+                k.isfinite(y_mag_scaled), k.where(y_mag_scaled < tiny, 0, y_mag_scaled), fmax_s
+            )
+            cw_norm = k.where(norm_ji, cw_p, 0)
+            y_norm_scaled = k.where(y_norm_nz, y_mag_scaled, 0)
+            mean_contrib = cw_norm @ y_norm_scaled
             sub_contrib = k.where(sub_cw, cw_p, 0) @ y_mag_scaled + cw_p @ k.where(
                 sub_y, y_mag_scaled, 0
             )
-            flushed_contrib = k.where(left_flushed, cw_p, 0) @ y_mag_scaled + cw_p @ k.where(
-                right_flushed, y_mag_scaled, 0
+            flushed_contrib = k.where(left_flushed, cw_norm, 0) @ y_norm_scaled + cw_norm @ k.where(
+                right_flushed, y_norm_scaled, 0
             )
             gap = k.where(
                 k.isfinite(mean_contrib)
@@ -491,7 +511,7 @@ def _matrix_linear_and_check(
             gap_lost_contrib = k.where(gap > gap_tol, gap, 0)
             row_lost = k.maximum(flushed_contrib, gap_lost_contrib)
             flush_lost = (
-                has_contrib
+                has_norm_contrib
                 & (((abs_lin < tiny) & (mean_contrib >= tiny)) | (row_lost >= tiny))
                 & (
                     rhs_small
@@ -502,9 +522,7 @@ def _matrix_linear_and_check(
                 )
             )
             sub_lost = (
-                has_sub
-                & (sub_contrib >= tiny)
-                & (rhs_small | (sub_contrib >= float(info.eps) * rhs_mean))
+                has_sub & (sub_contrib >= tiny) & (sub_contrib >= float(info.eps) * sub_scale)
             )
             ok = ok & k.all(~(flush_lost | sub_lost))
     return linear_cols, k.maximum(status, k.where(ok, 0, int(Status.UNRESOLVED)))
@@ -1166,11 +1184,18 @@ class OnlineGaussian(PyTreeNode):
                         y_f_mag = k.where(sy_flushed, k.component_abs(stop_gradient(y)), 0)
                         rhs_mean = k.ldexp(col_rhs_mag, inv_p_exp[:, None])
                         sy_ok = k.ones((), dtype=np.bool_, like=col_rhs_mag)
-                        for y_ref in (y_f_max, y_f_min, y_f_mid):
+                        for y_ref in (y_f_max, y_f_mid, y_f_min):
+                            band_f = sy_flushed & (y_f_exp <= y_ref[:, None])
                             cw2_p = k.ldexp(c_unit, cw2_base + y_ref[None, :])
-                            cw2_p = k.where(k.isfinite(cw2_p), cw2_p, fmax_s)
-                            y_f_scaled = k.ldexp(y_f_mag, -y_ref[:, None])
-                            y_f_scaled = k.where(k.isfinite(y_f_scaled), y_f_scaled, fmax_s)
+                            cw2_p = k.where(
+                                k.isfinite(cw2_p), k.where(cw2_p < tiny, 0, cw2_p), fmax_s
+                            )
+                            y_f_scaled = k.where(band_f, k.ldexp(y_f_mag, -y_ref[:, None]), 0)
+                            y_f_scaled = k.where(
+                                k.isfinite(y_f_scaled),
+                                k.where(y_f_scaled < tiny, 0, y_f_scaled),
+                                fmax_s,
+                            )
                             sy_mean_contrib = cw2_p @ y_f_scaled
                             sy_lost = (sy_mean_contrib >= tiny) & (
                                 (col_rhs_mag < tiny)
