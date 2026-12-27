@@ -3347,6 +3347,13 @@ workspace array; <code>Limits.max_stored_entries</code> caps the stored entries 
 <code>stx.Limits(max_dense_entries=..., max_stored_entries=..., max_flops=...)</code> is refused,
 not replaced, and the error lists options that would fit. See
 <a href="../../guide/planning-and-limits/">planning and limits</a>.</p>
+<p>The planner checks the array operations recorded in each rule and in the assembled
+program, including outlined subprograms and declared map and scan bodies.
+The static check follows documented SSA provenance patterns and may miss other
+ways of encoding a matrix. The planner can inspect the inputs and outputs of
+an opaque external kernel, but it cannot see allocations inside the kernel.
+Kernel authors must enforce the formation limit there and account for temporary
+storage in the kernel declaration.</p>
 <h2 id="5-derivatives">5. Derivatives<a class="headerlink" href="#5-derivatives" title="Permanent link">&para;</a></h2>
 <p>The derivative of a query is the derivative of the quantity it names, stated as
 further queries: the derivative of a solve is another solve with the same factors. No
