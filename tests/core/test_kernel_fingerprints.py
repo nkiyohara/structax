@@ -404,3 +404,30 @@ def test_instruction_checks_only_its_own_captures(tmp_path, change):
             library.require_portable()
         with pytest.raises(stx.Unsupported, match="Stale"):
             stx.serialization.load_plan(path, rules=rules)
+
+
+@pytest.mark.torch
+@pytest.mark.parametrize("mutation", ["none", "before_trace", "after_trace"])
+def test_fullgraph_checks_original_portable_captures(mutation):
+    torch = pytest.importorskip("torch")
+    scale = (2.0,)
+
+    def gain(x, *, offset=(1.0,)):
+        return x * scale[0] + offset[0]
+
+    backend = by_name("torch")
+    library = k.Kernels(_declare(gain))
+    binding = library.bind(backend)
+    ref = binding.resolve("gain")
+
+    @torch.compile(fullgraph=True, backend="eager", isolate_recompiles=True)
+    def run(x):
+        return routine(backend, ref)(x)
+
+    x = torch.ones(2)
+    if mutation != "before_trace":
+        torch.testing.assert_close(run(x), 2 * x + 1)
+    if mutation != "none":
+        scale = (3.0,)
+        with pytest.raises(torch._dynamo.exc.Unsupported, match="Stale kernel binding"):
+            run(x)

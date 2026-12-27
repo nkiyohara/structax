@@ -289,6 +289,15 @@ def run_domain(function, args, kwargs):
     return function(*args, **kwargs)
 
 
+def static_check(check, owner, name):
+    """Evaluate a metadata check on its original Python objects during graph capture."""
+    if capturing_graph():
+        from .torch import static_check as evaluate
+
+        return evaluate(check, owner, name)
+    return check(owner, name)
+
+
 def static_union(existing, additions):
     """Construct immutable metadata once outside a tracing compiler's tensor graph."""
     if capturing_graph():

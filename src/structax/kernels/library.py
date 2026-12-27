@@ -23,7 +23,7 @@ from uuid import uuid4
 
 import numpy as np
 
-from ..backends import backend_of
+from ..backends import backend_of, static_check
 from ..backends.table import (
     EXECUTION_MODES,
     Capability,
@@ -278,6 +278,34 @@ class KernelRef(str):
         return self
 
 
+def _capture_change(library, name) -> str | None:
+    """Check rebinding by identity and mutable contents by their portable encoding."""
+    entries = (
+        chain.from_iterable(library._watched.values())
+        if name is None
+        else library._watched.get(name, ())
+    )
+    for value, expected in entries:
+        try:
+            if isinstance(value, CellType):
+                unchanged = value.cell_contents is expected
+            elif isinstance(value, FunctionType):
+                defaults, keywords = expected
+                current = value.__kwdefaults__ or {}
+                unchanged = (
+                    value.__defaults__ is defaults
+                    and current.keys() == keywords.keys()
+                    and all(current[k] is v for k, v in keywords.items())
+                )
+            else:
+                unchanged = _key(value) == expected
+        except (TypeError, ValueError) as error:
+            return str(error)
+        if not unchanged:
+            return "portable capture changed"
+    return None
+
+
 @dataclass(frozen=True, slots=True, init=False, eq=False)
 class Kernels:
     """An explicit collection. Importing another provider never mutates it."""
@@ -329,30 +357,9 @@ class Kernels:
         return cls(*(s.declaration for g in groups for s in g.specs.values()))
 
     def _check_captures(self, name=None):
-        """Check rebinding by identity and mutable contents by their portable encoding."""
-        entries = (
-            chain.from_iterable(self._watched.values())
-            if name is None
-            else self._watched.get(name, ())
-        )
-        for value, expected in entries:
-            try:
-                if isinstance(value, CellType):
-                    unchanged = value.cell_contents is expected
-                elif isinstance(value, FunctionType):
-                    defaults, keywords = expected
-                    current = value.__kwdefaults__ or {}
-                    unchanged = (
-                        value.__defaults__ is defaults
-                        and current.keys() == keywords.keys()
-                        and all(current[k] is v for k, v in keywords.items())
-                    )
-                else:
-                    unchanged = _key(value) == expected
-            except (TypeError, ValueError) as error:
-                raise Unsupported(f"Stale kernel binding: {error}") from error
-            if not unchanged:
-                raise Unsupported("Stale kernel binding: portable capture changed")
+        change = static_check(_capture_change, self, name)
+        if change is not None:
+            raise Unsupported(f"Stale kernel binding: {change}")
 
     def require_portable(self):
         self._check_captures()
