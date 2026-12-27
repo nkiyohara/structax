@@ -793,3 +793,45 @@ def test_exception_alias_still_requires_reraise():
     assert any(f.blocking for f in _compare_bodies(check, handler))
     assert not _compare_bodies(check, handler + "; raise")
     assert not _compare_bodies(check, handler.replace("AssertionError", "ValueError"))
+
+
+@pytest.mark.parametrize(
+    "directive,reason",
+    [
+        ("if fast:\n        return", "new return path"),
+        ("if fast: return ok", "new return path"),
+        ('pytest.skip("x")', "added skip"),
+        ('pytest.xfail("x")', "added xfail"),
+        ('pytest.mark.skipif(fast, reason="x")', "added skipif"),
+        ("try: run()\n    except ValueError: pass", "added silenced exception"),
+    ],
+)
+@pytest.mark.parametrize("call", ["check()", "if ready: check()"])
+def test_called_helper_propagates_exits_and_directives(directive, reason, call):
+    before = "assert ok" if call == "check()" else "if ready: assert ok"
+    helper = f"def check():\n    {directive}\n    assert ok\n"
+    findings = _compare_bodies(before, helper + call)
+    assert any(f.blocking and f.scope == "test_action" and reason in f.reason for f in findings)
+    assert not _compare_bodies(before, "def check():\n    assert ok\n" + call)
+
+
+def test_called_helper_trailing_value_is_not_an_early_exit():
+    before = "assert x > 0"
+    helper = "def check(x):\n    assert x > 0\n    return x\ncheck(x)"
+    assert not _compare_bodies(before, helper)
+    early = helper.replace("assert x", "if fast: return x\n    assert x")
+    assert any(f.blocking and "new return path" in f.reason for f in _compare_bodies(before, early))
+
+
+def test_helper_exit_reaches_the_caller_through_an_intermediate_function():
+    helper = (
+        "def outer():\n"
+        "    def inner():\n"
+        "        if fast: return\n"
+        "        assert ok\n"
+        "    inner()\n"
+        "outer()"
+    )
+    findings = _compare_bodies("assert ok", helper)
+    assert any(f.blocking and "new return path" in f.reason for f in findings)
+    assert not _compare_bodies("assert ok", helper.replace("if fast: return", "pass"))

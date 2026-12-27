@@ -20,6 +20,14 @@ from pathlib import Path
 
 TOLERANCES = {"rtol", "atol", "eps_multiple", "rel", "abs", "tol"}
 POSITIONAL = {"assert_allclose", "isclose", "allclose"}
+BLOCKING_DIRECTIVES = (
+    "mark",
+    "skip",
+    "skipif",
+    "xfail",
+    "silenced exception",
+    "disabled collection",
+)
 
 
 @dataclass(frozen=True)
@@ -565,7 +573,7 @@ def changes(before, after, rewritten=()):
     def added(key):
         return new[key] - old[key]
 
-    for key in ("mark", "skip", "skipif", "xfail", "silenced exception", "disabled collection"):
+    for key in BLOCKING_DIRECTIVES:
         for value in added(key):
             yield f"added {key}: {value}", True
     yield from execution_changes(before, after)
@@ -638,8 +646,15 @@ def collect(tree, render):
             caller.sites.update(result.sites)
             for key, binding in result.helpers.items():
                 caller.helpers.setdefault(key, binding)
-            for kind in ("assert", "check", "raises"):
+            for kind in ("assert", "check", "raises", "importorskip", *BLOCKING_DIRECTIVES):
                 caller.counts[kind].update(result.counts[kind])
+            # A final return completes the helper normally. Retain all earlier
+            # exits, even when they return the same value as the final one.
+            exits = result.counts["return"].copy()
+            last = tree[name].body[-1]
+            if isinstance(last, ast.Return):
+                exits[render(last)] -= 1
+            caller.counts["return"].update(exits)
             for (key, site, path), limits in result.limits.items():
                 caller.limits[key, site, prefix + path].update(limits)
     return results
