@@ -358,3 +358,49 @@ def test_factory_fingerprints_are_independent_of_code_cache_order():
     assert forward == in_order(craft, make)[::-1]
     assert forward[0][0] != forward[1][0]
     assert forward[0][1] == forward[1][1]
+
+
+@pytest.mark.parametrize("change", ["cell", "default", "array"])
+def test_instruction_checks_only_its_own_captures(tmp_path, change):
+    scale = np.array([2.0]) if change == "array" else 2.0
+    gain = _default(scale) if change == "default" else _capture(scale)
+    other = k.composite_kernel(
+        name="other_gain", kernel_id="tests.other_gain", result=_shape, flops=_cost
+    )(_capture(3.0))
+    defaults = stx.api.default_rules
+    library = k.Kernels.compose(defaults.kernels, k.Kernels(_declare(gain), other))
+    rules = defaults.with_kernels(library)
+    backend = by_name("numpy")
+    binding = library.bind(backend)
+    changed = binding.resolve("gain")
+    healthy = binding.resolve("other_gain")
+    with stx.use_backend("numpy"):
+        path = tmp_path / "plan.json"
+        query = stx.diag(np.ones(2)) @ np.ones(2)
+        stx.serialization.save_plan(stx.plan(query, rules=rules), path)
+        binding.check_current("gain")
+        np.testing.assert_equal(routine(backend, changed)(np.ones(2)), [2, 2])
+
+        if change == "cell":
+            gain.__closure__[0].cell_contents = 4.0
+        elif change == "default":
+            gain.__kwdefaults__["scale"] = 4.0
+        else:
+            scale[0] = 4.0
+
+        binding.check_current("other_gain")
+        np.testing.assert_equal(routine(backend, healthy)(np.ones(2)), [3, 3])
+        with pytest.raises(stx.Unsupported, match="Stale"):
+            binding.check_current("gain")
+        with pytest.raises(stx.Unsupported, match="Stale"):
+            routine(backend, changed)(np.ones(2))
+        with pytest.raises(stx.Unsupported, match="Stale"):
+            binding.check_current()
+        with pytest.raises(stx.Unsupported, match="Stale"):
+            library.bind(backend)
+        with pytest.raises(stx.Unsupported, match="Stale"), binding.use():
+            pytest.fail("entered stale binding")
+        with pytest.raises(stx.Unsupported, match="Stale"):
+            library.require_portable()
+        with pytest.raises(stx.Unsupported, match="Stale"):
+            stx.serialization.load_plan(path, rules=rules)

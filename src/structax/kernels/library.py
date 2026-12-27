@@ -8,6 +8,7 @@ from functools import lru_cache, partial, wraps
 from graphlib import TopologicalSorter
 from hashlib import sha256
 from inspect import Parameter, signature
+from itertools import chain
 from struct import pack
 from sys import modules
 from types import (
@@ -284,7 +285,7 @@ class Kernels:
     specs: Mapping[str, KernelSpec]
     fingerprint: str
     live_only: tuple[str, ...]
-    _watched: tuple = field(repr=False)
+    _watched: Mapping[str, tuple] = field(repr=False)
 
     def __init__(self, *operations):
         specs = {}
@@ -302,10 +303,10 @@ class Kernels:
         # its wire ID and version even if the caller's own body is unchanged.
         live = tuple(sorted(s.kernel_id for s in specs.values() if not s.portable))
         object.__setattr__(self, "live_only", live)
-        watched: list = []
+        watched: dict[str, list] = {name: [] for name in specs}
         contracts = tuple(
             (
-                spec.contract(watched),
+                spec.contract(watched[spec.name]),
                 tuple(
                     (specs[n].kernel_id, specs[n].version) if n in specs else (n, None)
                     for n in spec.requires
@@ -313,7 +314,8 @@ class Kernels:
             )
             for _, spec in sorted(specs.items())
         )
-        object.__setattr__(self, "_watched", tuple(watched))
+        captures = {name: tuple(items) for name, items in watched.items() if items}
+        object.__setattr__(self, "_watched", MappingProxyType(captures))
         if live:
             contracts += (uuid4().hex,)
         object.__setattr__(self, "specs", MappingProxyType(specs))
@@ -326,9 +328,14 @@ class Kernels:
     def compose(cls, *groups):
         return cls(*(s.declaration for g in groups for s in g.specs.values()))
 
-    def _check_captures(self):
+    def _check_captures(self, name=None):
         """Check rebinding by identity and mutable contents by their portable encoding."""
-        for value, expected in self._watched:
+        entries = (
+            chain.from_iterable(self._watched.values())
+            if name is None
+            else self._watched.get(name, ())
+        )
+        for value, expected in entries:
             try:
                 if isinstance(value, CellType):
                     unchanged = value.cell_contents is expected
@@ -440,8 +447,8 @@ class Binding:
             *inputs, default_dtype=self.backend.default_dtype, **options
         )
 
-    def check_current(self):
-        self.library._check_captures()
+    def check_current(self, name=None):
+        self.library._check_captures(name)
         current = _active.get()
         if current is not None and current.fingerprint != self.fingerprint:
             raise Unsupported("Stale kernel binding")
@@ -497,7 +504,7 @@ def routine(backend, op, *, dtypes=()):
     if binding is not None:
         if binding.backend is not backend:
             raise Unsupported("Kernel binding belongs to another backend")
-        binding.check_current()
+        binding.check_current(spec.name if spec is not None else op)
         if isinstance(op, KernelRef) and op.binding is binding and not op.deferred:
             fn = binding.table[spec.name]
             if spec.body is not None and spec.requires:
