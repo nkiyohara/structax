@@ -2626,13 +2626,44 @@ def test_scaled_mul3_complex_and_transforms(autodiff_backend, dtype):
     )
     assert_close(dw_pair_swapped, [-2.0], rtol=1e-5, atol=0)
 
-    # Near-fmax diagonal mean stays finite (f_scaled in [0.5, 1) never overflows ldexp(rhs, scale)).
+    # Near-fmax and min-normal diagonal means stay exact without shifting safe exponents.
     lin_near = float(1.25 * 2**127) if dtype == np.float32 else float(1.25 * 2**1023)
     st_near = Gaussian.from_precision(stx.diag(ar([0.75])), linear=ar([lin_near])).online(
         observation_like=stx.diag(ar([1.0]))
     )
     assert st_near.status == stx.Status.OK
     assert_close(st_near.mean(), [lin_near / 0.75], rtol=1e-5, atol=0)
+
+    lin_tiny = float(np.finfo(dtype).tiny)
+    st_tiny = Gaussian.from_precision(stx.diag(ar([1.0])), linear=ar([lin_tiny])).online(
+        observation_like=stx.diag(ar([1.0]))
+    )
+    assert st_tiny.status == stx.Status.OK
+    assert_close(st_tiny.mean(), [lin_tiny], rtol=0, atol=0)
+
+    # cholesky_update wide-weight accuracy inside and below the unit-scale band.
+    d_w, u_w, wt_w = (
+        (float(2.0**-60), float(2.0**-80), float(2.0**40))
+        if dtype == np.float32
+        else (float(2.0**-500), float(2.0**-550), float(2.0**100))
+    )
+    r_w, code_w = cholesky_update(
+        ar([[d_w, 1.0], [0.0, 0.0]]), ar([[u_w], [0.0]]), ar([wt_w]), bandwidth=1
+    )
+    assert int(code_w) == 0
+    assert_close(r_w[0, 0] / d_w, np.sqrt(2.0), rtol=1e-5, atol=0)
+
+    for d_c, u_c, wt_c in (
+        (8.34e-16, 7.79e-20, -2.95e7),
+        (1.61e-16, 6.15e-32, 4.74e29),
+        (4.86e-19, 8.64e-20, 1.0),
+    ):
+        r_c, code_c = cholesky_update(
+            ar([[d_c, 1.0], [0.0, 0.0]]), ar([[u_c], [0.0]]), ar([wt_c]), bandwidth=1
+        )
+        assert int(code_c) == 0
+        expected_r = np.sqrt(np.float64(d_c) ** 2 + np.float64(wt_c) * np.float64(u_c) ** 2)
+        assert_close(r_c[0, 0], expected_r, rtol=1e-5, atol=0)
 
     # cholesky_update preserves exact dL/dd at u == 0 and u == d/2 under tiny cotangents,
     # as well as exact second derivatives d^2 L / du^2 at u == 0.
@@ -2641,9 +2672,12 @@ def test_scaled_mul3_complex_and_transforms(autodiff_backend, dtype):
         if dtype == np.float32
         else (float(2.0**-500), float(2.0**-600))
     )
+    d_edge = float(2.0**-62) if dtype == np.float32 else float(2.0**-510)
     l_id = ar([[d_id, 1.0], [0.0, 0.0]])
+    l_edge = ar([[d_edge, 1.0], [0.0, 0.0]])
     u_zero = ar([[0.0], [0.0]])
     u_half = ar([[0.5 * d_id], [0.0]])
+    u_edge_half = ar([[0.5 * d_edge], [0.0]])
     w_id = ar([1.0])
     g_mat = ar([[g_id, 0.0], [0.0, 0.0]])
     if backend.name == "jax":
@@ -2655,6 +2689,10 @@ def test_scaled_mul3_complex_and_transforms(autodiff_backend, dtype):
             lambda lower: cholesky_update(lower, u_half, w_id, bandwidth=1)[0], l_id
         )
         grad_d_half = vjp_half(g_mat)[0][0, 0]
+        _, vjp_edge = jax.vjp(
+            lambda lower: cholesky_update(lower, u_edge_half, w_id, bandwidth=1)[0], l_edge
+        )
+        grad_d_edge = vjp_edge(g_mat)[0][0, 0]
 
         # Second derivatives at u == 0 (unit pivot, scaled pivot d=2 w=3, and public online stream).
         l_u1 = ar([[1.0, 1.0], [0.0, 0.0]])
@@ -2697,6 +2735,10 @@ def test_scaled_mul3_complex_and_transforms(autodiff_backend, dtype):
         l_out_h, _ = cholesky_update(l_req_h, u_half, w_id, bandwidth=1)
         grad_d_half = torch.autograd.grad(l_out_h, l_req_h, grad_outputs=g_mat)[0][0, 0]
 
+        l_req_e = l_edge.detach().clone().requires_grad_(True)
+        l_out_e, _ = cholesky_update(l_req_e, u_edge_half, w_id, bandwidth=1)
+        grad_d_edge = torch.autograd.grad(l_out_e, l_req_e, grad_outputs=g_mat)[0][0, 0]
+
         # Second derivative at u == 0 on PyTorch (d=2, w=3 -> 1.5).
         u_req = ar([0.0, 0.0]).detach().clone().requires_grad_(True)
         l_d2 = ar([[2.0, 1.0], [0.0, 0.0]])
@@ -2706,6 +2748,7 @@ def test_scaled_mul3_complex_and_transforms(autodiff_backend, dtype):
         assert_close(g2_d2[0], 1.5, rtol=1e-5, atol=0)
     assert_close(grad_d, g_id, rtol=1e-5, atol=0)
     assert_close(grad_d_half, g_id / np.sqrt(1.25), rtol=1e-5, atol=0)
+    assert_close(grad_d_edge, g_id / np.sqrt(1.25), rtol=1e-5, atol=0)
 
 
 def test_scaled_mul3_numpy_complex_safe_sum(dtype):
@@ -2714,6 +2757,12 @@ def test_scaled_mul3_numpy_complex_safe_sum(dtype):
     big_re = float(2.0**30) if dtype == np.float32 else float(2.0**60)
     near_max = 0.24 * float(np.finfo(dtype).max)
     lin_near = float(1.25 * 2**127) if dtype == np.float32 else float(1.25 * 2**1023)
+    lin_tiny = float(np.finfo(dtype).tiny)
+    d_w, u_w, wt_w = (
+        (float(2.0**-60), float(2.0**-80), float(2.0**40))
+        if dtype == np.float32
+        else (float(2.0**-500), float(2.0**-550), float(2.0**100))
+    )
     with stx.use_backend("numpy"):
         out = scaled_mul3(
             np.array([1.0 + 1.0j], dtype=cdtype),
@@ -2740,6 +2789,28 @@ def test_scaled_mul3_numpy_complex_safe_sum(dtype):
         st_near = Gaussian.from_precision(
             stx.diag(np.array([0.75], dtype=dtype)), linear=np.array([lin_near], dtype=dtype)
         ).online(observation_like=stx.diag(np.array([1.0], dtype=dtype)))
+        st_tiny = Gaussian.from_precision(
+            stx.diag(np.array([1.0], dtype=dtype)), linear=np.array([lin_tiny], dtype=dtype)
+        ).online(observation_like=stx.diag(np.array([1.0], dtype=dtype)))
+        r_w, code_w = cholesky_update(
+            np.array([[d_w, 1.0], [0.0, 0.0]], dtype=dtype),
+            np.array([[u_w], [0.0]], dtype=dtype),
+            np.array([wt_w], dtype=dtype),
+            bandwidth=1,
+        )
+        wide_results = [
+            cholesky_update(
+                np.array([[d_c, 1.0], [0.0, 0.0]], dtype=dtype),
+                np.array([[u_c], [0.0]], dtype=dtype),
+                np.array([wt_c], dtype=dtype),
+                bandwidth=1,
+            )
+            for d_c, u_c, wt_c in (
+                (8.34e-16, 7.79e-20, -2.95e7),
+                (1.61e-16, 6.15e-32, 4.74e29),
+                (4.86e-19, 8.64e-20, 1.0),
+            )
+        ]
     assert isinstance(out, np.ndarray)
     assert np.all(np.isfinite(out))
     assert_close(out, [complex(-2.0 * t_big, 2.0 * t_big)], rtol=1e-5, atol=0)
@@ -2750,3 +2821,19 @@ def test_scaled_mul3_numpy_complex_safe_sum(dtype):
     assert np.all(np.isfinite(near))
     assert st_near.status == stx.Status.OK
     assert_close(st_near.mean(), [lin_near / 0.75], rtol=1e-5, atol=0)
+    assert st_tiny.status == stx.Status.OK
+    assert_close(st_tiny.mean(), [lin_tiny], rtol=0, atol=0)
+    assert int(code_w) == 0
+    assert_close(r_w[0, 0] / d_w, np.sqrt(2.0), rtol=1e-5, atol=0)
+    for (r_c, code_c), (d_c, u_c, wt_c) in zip(
+        wide_results,
+        (
+            (8.34e-16, 7.79e-20, -2.95e7),
+            (1.61e-16, 6.15e-32, 4.74e29),
+            (4.86e-19, 8.64e-20, 1.0),
+        ),
+        strict=True,
+    ):
+        assert int(code_c) == 0
+        expected_r = np.sqrt(np.float64(d_c) ** 2 + np.float64(wt_c) * np.float64(u_c) ** 2)
+        assert_close(r_c[0, 0], expected_r, rtol=1e-5, atol=0)
