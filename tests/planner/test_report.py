@@ -770,3 +770,122 @@ def test_method_remedies_translate_query_class_names_to_public_builders():
     ):
         call = report.QueryCall(report.query_name(type(query)), ("A",), None)
         assert call.remedy(method.describe()).startswith(expected + "(")
+
+
+def test_large_structured_solve_remedy_replanning_is_bounded_and_deduplicated(monkeypatch):
+    from structax.planner import diagnose
+
+    calls = []
+    original = diagnose.failed_trial
+
+    def counted(graph, structure, limits, **kwargs):
+        calls.append((structure, limits, kwargs.get("default_dtype")))
+        return original(graph, structure, limits, **kwargs)
+
+    monkeypatch.setattr(diagnose, "failed_trial", counted)
+    a = stx.dense(np.eye(40))
+    b = stx.dense(np.eye(40))
+    c = stx.dense(np.eye(40), stx.positive_semidefinite)
+    d = stx.dense(np.eye(40), stx.positive_semidefinite)
+    query = stx.solve(stx.kron(a, b) + stx.kron(c, d), np.ones(1600))
+
+    with pytest.raises(stx.PlanningError) as failed:
+        stx.plan(query)
+
+    error = failed.value
+    assert len(calls) <= 10
+    assert len(calls) <= diagnose._MAX_REMEDY_TRIALS
+    assert len(set(calls)) == len(calls)
+    assert error.options[0] == "stx.solve(K, y, method=stx.methods.Auto())"
+    assert "stx.assume(K.terms[0].factors[0], stx.positive_definite)" in error.options
+    assert "stx.assume(K.terms[0].factors[1], stx.positive_definite)" in error.options
+    assert "limits=stx.Limits(max_dense_entries=2560000)" in error.options
+    assert "stx.solve(K, y, method=stx.methods.GMRES())" in error.options
+    assert "stx.assume(K, stx.positive_definite) with method=stx.methods.CG()" in error.options
+    assert "stx.assume(K, stx.hermitian) with method=stx.methods.MINRES()" in error.options
+    assert "remedy_search_truncated" not in error.details()
+    assert "\n  note" not in str(error)
+
+
+def test_remedy_search_notes_truncation_only_when_trial_budget_is_exhausted(monkeypatch):
+    from structax.planner import diagnose
+
+    calls = []
+    original = diagnose.failed_trial
+
+    def counted(graph, structure, limits, **kwargs):
+        calls.append((structure, limits, kwargs.get("default_dtype")))
+        return original(graph, structure, limits, **kwargs)
+
+    monkeypatch.setattr(diagnose, "failed_trial", counted)
+
+    # Below cap: wording and details remain untouched.
+    @reduction(Trace, when=stx.hermitian)
+    def hermitian_trace(a: Dense):
+        return kernels.sum(kernels.diagonal(a.matrix))
+
+    with pytest.raises(stx.PlanningError) as below_cap:
+        stx.plan(stx.trace(stx.dense(np.eye(2))), rules=Rules((hermitian_trace,)))
+    assert len(calls) == 1
+    assert below_cap.value.options == ("stx.assume(K, stx.hermitian)",)
+    assert "remedy_search_truncated" not in below_cap.value.details()
+    assert str(below_cap.value) == (
+        "cannot answer  trace(K)\n"
+        "  at       K\n"
+        "  missing  hermitian_trace: requires hermitian\n"
+        "  options  stx.assume(K, stx.hermitian)"
+    )
+
+    # Exceeding the default aggregate cap with distinct candidate methods truncates cleanly.
+    extra_rules = []
+    for index in range(diagnose._MAX_REMEDY_TRIALS + 3):
+        method_cls = type(f"CustomTrace{index}", (Method,), {})
+
+        def make_rule(cls, idx):
+            def probe(a: Dense, method):
+                if idx % 2:
+                    raise stx.Unsupported("method unavailable")
+                return kernels.sum(kernels.diagonal(a.matrix))
+
+            probe.__name__ = f"probe_{idx}"
+            return reduction(Trace, method=cls)(probe)
+
+        extra_rules.append(make_rule(method_cls, index))
+
+    calls.clear()
+    with pytest.raises(stx.PlanningError) as capped:
+        stx.plan(stx.trace(stx.dense(np.eye(2))), rules=Rules(tuple(extra_rules)))
+
+    error = capped.value
+    assert len(calls) == diagnose._MAX_REMEDY_TRIALS
+    assert error.details()["remedy_search_truncated"] is True
+    assert error.details()["remedy_trial_limit"] == diagnose._MAX_REMEDY_TRIALS
+    assert error.options
+    assert all("remedy search stopped" not in option for option in error.options)
+    assert (
+        f"\n  note     remedy search stopped after {diagnose._MAX_REMEDY_TRIALS} trial replans; "
+        "additional remedies were not checked"
+    ) in str(error)
+    restored = pickle.loads(pickle.dumps(error))
+    assert restored.details() == error.details()
+    assert str(restored) == str(error)
+
+    # Repeated identical trial requests are deduplicated without spending extra budget.
+    budget = diagnose._TrialBudget(limit=2)
+    executed = []
+    assert budget.run(("same", 1), lambda: executed.append("a") or "result") == "result"
+    assert budget.run(("same", 1), lambda: executed.append("b") or "other") == "result"
+    assert executed == ["a"] and budget.used == 1 and not budget.truncated
+
+    calls.clear()
+    monkeypatch.setattr(diagnose, "_MAX_REMEDY_TRIALS", 4)
+    a = stx.dense(np.eye(40))
+    b = stx.dense(np.eye(40))
+    c = stx.dense(np.eye(40), stx.positive_semidefinite)
+    d = stx.dense(np.eye(40), stx.positive_semidefinite)
+    with pytest.raises(stx.PlanningError) as tight_cap:
+        stx.plan(stx.solve(stx.kron(a, b) + stx.kron(c, d), np.ones(1600)))
+    assert len(calls) == 4
+    assert tight_cap.value.options[0] == "stx.solve(K, y, method=stx.methods.Auto())"
+    assert tight_cap.value.details()["remedy_search_truncated"] is True
+    assert "remedy search stopped after 4 trial replans" in str(tight_cap.value)

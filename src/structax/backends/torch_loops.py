@@ -1,3 +1,4 @@
+import threading
 from contextlib import contextmanager
 from contextvars import ContextVar
 
@@ -282,7 +283,12 @@ def _capture_scope():
         _capturing.reset(token)
 
 
-_select = False
+class _SelectionState(threading.local):
+    def __init__(self) -> None:
+        self.active = False
+
+
+_selection = _SelectionState()
 
 
 def with_selection(function, *args):
@@ -291,17 +297,17 @@ def with_selection(function, *args):
     `torch.cond` returns wrong values inside `torch.func.jvp` in a compiled graph that a
     backend runs operation by operation.
     """
-    global _select
-    previous, _select = _select, True
+    previous = _selection.active
+    _selection.active = True
     try:
         return function(*args)
     finally:
-        _select = previous
+        _selection.active = previous
 
 
 def conditional(test, yes, no):
     if torch.compiler.is_compiling():
-        if _select:
+        if _selection.active:
             return tree_map(lambda a, b: torch.where(test, a, b), yes(), no())
         return torch.cond(
             test, lambda: tree_map(torch.clone, yes()), lambda: tree_map(torch.clone, no())
