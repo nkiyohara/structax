@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass, replace
-from math import prod
+from math import ceil, log2, prod
 from typing import TYPE_CHECKING, Any, Literal
 
 import numpy as np
@@ -259,12 +259,77 @@ def _peak_exponent(x, *, axis=None):
     return exponent
 
 
+def _scale_pow2(x, shift):
+    """Multiply ``x`` (real or complex) by exact ``2 ** shift`` via safe normal powers of two."""
+    one_r = k.ones((), dtype=canonical_dtype(k.real(x)), like=x)
+    s1 = shift // 3
+    rem = shift - s1
+    s2 = rem // 2
+    s3 = rem - s2
+    return ((x * k.ldexp(one_r, s1)) * k.ldexp(one_r, s2)) * k.ldexp(one_r, s3)
+
+
 def _scalar_pair3(a, b, c, denom=None, *, prefer_ab=False):
     """Order three factors into ``(p_ab, third)`` whose product equals ``a * b * c / denom``."""
     dtype = np.result_type(canonical_dtype(a), canonical_dtype(b), canonical_dtype(c))
     a = k.astype(a, dtype=dtype)
     b = k.astype(b, dtype=dtype)
     c = k.astype(c, dtype=dtype)
+    if prefer_ab and denom is None:
+        # Cube-root exponent balancing distributes the binary exponent across
+        # nonzero factors via exact power-of-two shifts with zero outer ldexp,
+        # keeping both forward and reverse-mode intermediates normal whenever
+        # the inputs, output, and requested partial derivative are representable.
+        a_det = stop_gradient(a)
+        b_det = stop_gradient(b)
+        c_det = stop_gradient(c)
+        fin_a = k.isfinite(k.component_abs(a_det))
+        fin_b = k.isfinite(k.component_abs(b_det))
+        fin_c = k.isfinite(k.component_abs(c_det))
+        all_fin = fin_a & fin_b & fin_c
+        nz_a = _exact_nonzero(a_det) & fin_a
+        nz_b = _exact_nonzero(b_det) & fin_b
+        nz_c = _exact_nonzero(c_det) & fin_c
+        ea = _floor_exp(a_det)
+        eb = _floor_exp(b_det)
+        ec = _floor_exp(c_det)
+        zero_i = k.zeros((), dtype=np.int32, like=ea)
+
+        all3 = all_fin & nz_a & nz_b & nz_c
+        et = ea + eb + ec
+        t1 = et // 3
+        trem = et - t1
+        t2 = trem // 2
+        t3 = trem - t2
+
+        two_bc = all_fin & ~nz_a & nz_b & nz_c
+        ebc = eb + ec
+        ubc1 = ebc // 2
+        ubc2 = ebc - ubc1
+
+        two_ac = all_fin & nz_a & ~nz_b & nz_c
+        eac = ea + ec
+        uac1 = eac // 2
+        uac2 = eac - uac1
+
+        two_ab = all_fin & nz_a & nz_b & ~nz_c
+        eab = ea + eb
+        uab1 = eab // 2
+        uab2 = eab - uab1
+
+        sa = k.where(all3, t1 - ea, k.where(two_ac, uac1 - ea, k.where(two_ab, uab1 - ea, zero_i)))
+        sb = k.where(all3, t2 - eb, k.where(two_bc, ubc1 - eb, k.where(two_ab, uab2 - eb, zero_i)))
+        sc = k.where(all3, t3 - ec, k.where(two_bc, ubc2 - ec, k.where(two_ac, uac2 - ec, zero_i)))
+
+        a_s = _scale_pow2(a, sa)
+        b_s = _scale_pow2(b, sb)
+        c_s = _scale_pow2(c, sc)
+        # Keep zero factors in the inner pair (and as third when two are zero)
+        # so neither forward nor reverse passes can produce inf * 0 = NaN.
+        swap_bc = two_ab | (all_fin & ~nz_a & ~nz_b & nz_c)
+        p2 = k.where(swap_bc, c_s, b_s)
+        p3 = k.where(swap_bc, b_s, c_s)
+        return a_s * p2, p3
     ma = k.component_abs(stop_gradient(a))
     mb = k.component_abs(stop_gradient(b))
     mc = k.component_abs(stop_gradient(c))
@@ -284,23 +349,6 @@ def _scalar_pair3(a, b, c, denom=None, *, prefer_ab=False):
     first = k.where(all_small, v2, v1)
     second = k.where(all_large, v2, v3)
     third = k.where(all_small, v1, k.where(all_large, v3, v2))
-    if prefer_ab:
-        # Keep (a * b) * c whenever a * b is normal (or exact zero) and either c is not
-        # huge or a and b straddle 1 (so a * b moves closer to 1 than the extreme factor).
-        info = np.finfo(canonical_dtype(ma))
-        tiny = float(info.tiny)
-        sqrt_max = float(np.sqrt(info.max))
-        ab_mag = k.component_abs(stop_gradient(a) * stop_gradient(b))
-        straddle = ((ma < 1) & (mb > 1)) | ((ma > 1) & (mb < 1))
-        ab_ok = (ab_mag >= tiny) & (ab_mag <= sqrt_max)
-        keep_ab = (
-            ((mc <= sqrt_max) | (straddle & (ab_mag >= tiny)))
-            & k.isfinite(ab_mag)
-            & (ab_ok | ~(_exact_nonzero(a) & _exact_nonzero(b)))
-        )
-        first = k.where(keep_ab, a, first)
-        second = k.where(keep_ab, b, second)
-        third = k.where(keep_ab, c, third)
     return first * second, third
 
 
@@ -481,25 +529,38 @@ def _matrix_linear_and_check(
 
         # Evaluate at max, mid, and min per-row exponents, masking each pass to
         # channels with y_eff_exp <= y_ref and shifting by y_ref + 1 (clamped to
-        # maxexp) so y_mag_scaled <= 1 and borderline-tiny cw_p products are not zeroed.
+        # maxexp) so y_mag_scaled <= 1. Lift non-overflowing cw entries by row-sum
+        # headroom before summing across m rows so m sub-tiny rows whose sum is
+        # >= tiny are not dropped prematurely.
+        headroom = min(int(ceil(log2(max(m, 1)))) + 4, info.maxexp // 4)
+        lift_limit = info.maxexp - 2 * headroom
         ok = k.ones((), dtype=np.bool_, like=abs_lin)
         for y_ref in (y_row_max, y_row_mid, y_row_min):
             band = y_nz & (y_eff_exp <= y_ref[:, None])
             y_ref_hi = k.where(y_ref < info.maxexp, y_ref + 1, info.maxexp)
-            cw_p = k.ldexp(cw_unit, cw_base_exp + y_ref_hi[None, :])
-            cw_p = k.where(k.isfinite(cw_p), k.where(cw_p < tiny, 0, cw_p), fmax_s)
+            cw_exp_pass = cw_base_exp + y_ref_hi[None, :]
+            can_lift = cw_exp_pass <= lift_limit
+            cw_hi = k.where(~can_lift, k.ldexp(cw_unit, cw_exp_pass), 0)
+            cw_hi = k.where(k.isfinite(cw_hi), k.where(cw_hi < tiny, 0, cw_hi), fmax_s)
+            cw_lo = k.where(can_lift, k.ldexp(cw_unit, cw_exp_pass + headroom), 0)
+            cw_lo = k.where(k.isfinite(cw_lo), k.where(cw_lo < tiny, 0, cw_lo), fmax_s)
             y_mag_scaled = k.where(band, k.ldexp(y_mag_eff, y_shift_base - y_ref_hi[:, None]), 0)
             y_mag_scaled = k.where(
                 k.isfinite(y_mag_scaled), k.where(y_mag_scaled < tiny, 0, y_mag_scaled), fmax_s
             )
-            cw_norm = k.where(norm_ji, cw_p, 0)
             y_norm_scaled = k.where(y_norm_nz, y_mag_scaled, 0)
-            mean_contrib = cw_norm @ y_norm_scaled
-            sub_contrib = k.where(sub_cw, cw_p, 0) @ y_mag_scaled + cw_p @ k.where(
-                sub_y, y_mag_scaled, 0
+
+            def _sum_scaled(mask_left, right, _hi=cw_hi, _lo=cw_lo):
+                m_hi = _hi if mask_left is None else k.where(mask_left, _hi, 0)
+                m_lo = _lo if mask_left is None else k.where(mask_left, _lo, 0)
+                return (m_hi @ right) + k.ldexp(m_lo @ right, -headroom)
+
+            mean_contrib = _sum_scaled(norm_ji, y_norm_scaled)
+            sub_contrib = _sum_scaled(sub_cw, y_mag_scaled) + _sum_scaled(
+                None, k.where(sub_y, y_mag_scaled, 0)
             )
-            flushed_contrib = k.where(left_flushed, cw_norm, 0) @ y_norm_scaled + cw_norm @ k.where(
-                right_flushed, y_norm_scaled, 0
+            flushed_contrib = _sum_scaled(left_flushed, y_norm_scaled) + _sum_scaled(
+                norm_ji, k.where(right_flushed, y_norm_scaled, 0)
             )
             gap = k.where(
                 k.isfinite(mean_contrib)
@@ -1184,15 +1245,23 @@ class OnlineGaussian(PyTreeNode):
                         cw2_base = c_exp + (2 * c_col_exp)[None, :] + inv_p_exp[:, None]
                         y_f_mag = k.where(sy_flushed, k.component_abs(stop_gradient(y)), 0)
                         rhs_mean = k.ldexp(col_rhs_mag, inv_p_exp[:, None])
+                        headroom = min(int(ceil(log2(max(m, 1)))) + 4, real_info.maxexp // 4)
+                        lift_limit = real_info.maxexp - 2 * headroom
                         sy_ok = k.ones((), dtype=np.bool_, like=col_rhs_mag)
                         for y_ref in (y_f_max, y_f_mid, y_f_min):
                             band_f = sy_flushed & (y_f_exp <= y_ref[:, None])
                             y_ref_hi = k.where(
                                 y_ref < real_info.maxexp, y_ref + 1, real_info.maxexp
                             )
-                            cw2_p = k.ldexp(c_unit, cw2_base + y_ref_hi[None, :])
-                            cw2_p = k.where(
-                                k.isfinite(cw2_p), k.where(cw2_p < tiny, 0, cw2_p), fmax_s
+                            cw2_exp_pass = cw2_base + y_ref_hi[None, :]
+                            can_lift = cw2_exp_pass <= lift_limit
+                            cw2_hi = k.where(~can_lift, k.ldexp(c_unit, cw2_exp_pass), 0)
+                            cw2_hi = k.where(
+                                k.isfinite(cw2_hi), k.where(cw2_hi < tiny, 0, cw2_hi), fmax_s
+                            )
+                            cw2_lo = k.where(can_lift, k.ldexp(c_unit, cw2_exp_pass + headroom), 0)
+                            cw2_lo = k.where(
+                                k.isfinite(cw2_lo), k.where(cw2_lo < tiny, 0, cw2_lo), fmax_s
                             )
                             y_f_scaled = k.where(band_f, k.ldexp(y_f_mag, -y_ref_hi[:, None]), 0)
                             y_f_scaled = k.where(
@@ -1200,7 +1269,9 @@ class OnlineGaussian(PyTreeNode):
                                 k.where(y_f_scaled < tiny, 0, y_f_scaled),
                                 fmax_s,
                             )
-                            sy_mean_contrib = cw2_p @ y_f_scaled
+                            sy_mean_contrib = (cw2_hi @ y_f_scaled) + k.ldexp(
+                                cw2_lo @ y_f_scaled, -headroom
+                            )
                             sy_lost = (sy_mean_contrib >= tiny) & (
                                 (col_rhs_mag < tiny)
                                 | (sy_mean_contrib >= float(real_info.eps) * rhs_mean)

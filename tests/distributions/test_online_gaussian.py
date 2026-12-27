@@ -2029,6 +2029,47 @@ def test_diagonal_extreme_scale_weight_and_design_ad(autodiff_backend, dtype):
     assert np.all(np.isfinite(to_host_array(dh_unit)))
     assert_close(dh_unit, [exp_dh_unit], rtol=1e-5, atol=0)
 
+    # Balanced cube-root scaling keeps dw/dh finite across arbitrary factors above 1.
+    next_one = float(np.nextafter(dtype(1.0), dtype(np.inf)))
+    for factor_hi in (2.0, next_one):
+        dw_hi = grad(
+            backend,
+            lambda w: prior.condition(obs, y_arr, noise_precision=w).mean()[0],
+            a([factor_hi]),
+        )
+        assert np.all(np.isfinite(to_host_array(dw_hi)))
+        assert_close(dw_hi, [exp_dw], rtol=1e-5, atol=0)
+
+        dh_hi = grad(
+            backend,
+            lambda h: (
+                Gaussian.from_precision(stx.diag(a([p0])))
+                .online(observation_like=stx.diag(h))
+                .condition(stx.diag(h), y_arr, noise_precision=w_small)
+                .mean()[0]
+            ),
+            a([factor_hi]),
+        )
+        denom_hi = p0 + factor_hi * factor_hi * h0
+        exp_dh_hi = (h0 * y0) * ((p0 - factor_hi * factor_hi * h0) / denom_hi) / denom_hi
+        assert np.all(np.isfinite(to_host_array(dh_hi)))
+        assert_close(dh_hi, [exp_dh_hi], rtol=1e-5, atol=0)
+
+    # Two zero factors paired with an extreme third factor must keep all gradients exact zero.
+    y_huge = a([1e35 if dtype == np.float32 else 1e250])
+    dh_zz = grad(
+        backend,
+        lambda h: (
+            Gaussian.from_precision(stx.diag(a([p0])))
+            .online(observation_like=stx.diag(h))
+            .condition(stx.diag(h), y_huge, noise_precision=w_zero)
+            .mean()[0]
+        ),
+        a([0.0]),
+    )
+    assert np.all(np.isfinite(to_host_array(dh_zz)))
+    assert_close(dh_zz, [0.0], rtol=0, atol=0)
+
 
 def test_banded_multi_row_2d_and_multi_channel_correlated_underflow(backend, dtype):
     a = arrays(backend, dtype)
@@ -2148,3 +2189,35 @@ def test_banded_multi_row_2d_and_multi_channel_correlated_underflow(backend, dty
         .condition(obs_b, a([[y_b0, y_small]]), noise_precision=a([w0]))
     )
     assert st_border.status == stx.Status.UNRESOLVED
+
+    # Splitting a normal flushed contribution across multiple sub-tiny rows must still be caught.
+    y_split0 = 1e12 if dtype == np.float32 else 1.8e52
+    obs_split = stx.dense(a([[h_b0, h_b1], [h_b0, h_b1]])) @ sel2
+    st_split = (
+        Gaussian.from_precision(
+            stx.banded((a([1.0, 1.0]), z, z), (0, -1, 1)),
+            linear=a([[0.0, 0.0], [0.0, 0.0]]),
+            limits=stx.Limits(max_dense_entries=4),
+        )
+        .online(observation_like=obs_split)
+        .condition(
+            obs_split, a([[y_split0, y_small], [y_split0, y_small]]), noise_precision=a([w0, w0])
+        )
+    )
+    assert st_split.status == stx.Status.UNRESOLVED
+
+    obs_corr_split = stx.dense(a([[h_c, 0.0], [h_c, 0.0]])) @ sel2
+    st_corr_split = (
+        Gaussian.from_precision(
+            stx.banded((a([p_c, p_c]), z, z), (0, -1, 1)),
+            linear=a([[0.0, 0.0], [0.0, 0.0]]),
+            limits=stx.Limits(max_dense_entries=4),
+        )
+        .online(observation_like=obs_corr_split)
+        .condition(
+            obs_corr_split,
+            a([[y_c, 1.0], [y_c, 1.0]]),
+            noise_precision=stx.dense(a([[w_c, 0.0], [0.0, w_c]])),
+        )
+    )
+    assert st_corr_split.status == stx.Status.UNRESOLVED
