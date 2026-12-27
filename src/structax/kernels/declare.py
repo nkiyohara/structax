@@ -230,7 +230,8 @@ def kernel(
         raise ValueError(f"Unknown kernel kind {kind!r}")
 
     def declare(function: Callable) -> DeclaredKernel:
-        op = name or function.__name__
+        target = function.func if isinstance(function, partial) else function
+        op = name or target.__name__
         parameters = tuple(signature(function).parameters)
 
         key_positions = tuple(i for i, arg in enumerate(parameters) if arg == "key")
@@ -297,7 +298,7 @@ def kernel(
         call.tracing = lambda: active_builder.get(None) is not None
         call.spec = KernelSpec(
             op,
-            kernel_id or f"{function.__module__}.{op}",
+            kernel_id or f"{target.__module__}.{op}",
             version,
             call,
             function if _portable else None,
@@ -308,6 +309,7 @@ def kernel(
             portable,
             tuple(tuple(group) for group in combinations),
         )
+        call.spec.contract()
         return call
 
     return declare
@@ -320,6 +322,11 @@ def composite_kernel(**options):
     keyword-only `backend` parameter receives the executing backend, including
     when a saved program runs outside its original selection context. Symbolic
     calls record the declared work and outputs as one instruction.
+
+    Portable declarations fingerprint the body and metadata callbacks, including
+    defaults and closure cells. Keep captured arrays and partial arguments constant.
+    Move mutable state to inputs, use immutable literals for config, or declare
+    portable=False. Version changes to globals and external helpers explicitly.
     """
 
     def declare(function):
@@ -351,7 +358,7 @@ def elementwise(name: str, arity: int) -> Callable[..., Any]:
         "eq": "equal",
         "ne": "not_equal",
     }
-    operation = getattr(np, numpy_names.get(name, name))
+    numpy_name = numpy_names.get(name, name)
 
     def output(*args):
         if len(args) != arity:
@@ -372,7 +379,7 @@ def elementwise(name: str, arity: int) -> Callable[..., Any]:
         scalars = tuple(
             np.ones((), dtype=canonical_dtype(x)) if hasattr(x, "dtype") else x for x in args
         )
-        dtype = np.asarray(operation(*scalars)).dtype
+        dtype = np.asarray(getattr(np, numpy_name)(*scalars)).dtype
         return shape, dtype
 
     def declared(*args):

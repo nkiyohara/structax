@@ -1,0 +1,238 @@
+"""Portable kernel identity covers implementations, callbacks and captured settings."""
+
+import os
+import subprocess
+import sys
+from functools import partial
+
+import numpy as np
+import pytest
+
+import structax as stx
+from structax import kernels as k
+from structax.backends import by_name
+from structax.kernels.library import routine
+
+
+def _shape(x, **kwargs):
+    return x.shape, x.dtype
+
+
+def _cost(x, **kwargs):
+    return x.shape[0]
+
+
+def _declare(body, **options):
+    return k.composite_kernel(
+        name="gain",
+        kernel_id="tests.gain",
+        result=options.pop("result", _shape),
+        flops=options.pop("flops", _cost),
+        **options,
+    )(body)
+
+
+def _capture(value):
+    def multiply(x):
+        return value * x
+
+    return multiply
+
+
+def _default(value):
+    def multiply(x, *, scale=value):
+        return scale * x
+
+    return multiply
+
+
+def _nested(value):
+    helper = _capture(value)
+
+    def multiply(x):
+        return helper(x)
+
+    return multiply
+
+
+def _multiply(scale, x):
+    return scale * x
+
+
+def _identity(body, **options):
+    return k.Kernels(_declare(body, **options)).fingerprint
+
+
+@pytest.mark.parametrize("factory", [_capture, _nested, _default])
+def test_distinct_captured_values(factory):
+    values = [
+        True,
+        1,
+        1.0,
+        1 + 0j,
+        2,
+        3,
+        (1, "a"),
+        ("a", 1),
+        frozenset({2, "a"}),
+        frozenset({3, "a"}),
+        np.array([2], dtype=np.int32),
+        np.array([3], dtype=np.int32),
+        np.array([[2]], dtype=np.int32),
+        np.array([2], dtype=np.uint32),
+    ]
+    assert len({_identity(factory(v)) for v in values}) == len(values)
+    assert _identity(factory(np.array([2]))) == _identity(factory(np.array([2])))
+
+
+def test_partial_function_arguments_and_keywords():
+    def divide(scale, x):
+        return x / scale
+
+    def times(x, *, scale):
+        return x * scale
+
+    bodies = [
+        partial(_multiply, 2),
+        partial(_multiply, 3),
+        partial(divide, 2),
+        partial(times, scale=2),
+        partial(times, scale=3),
+    ]
+    assert len({_identity(body) for body in bodies}) == len(bodies)
+    assert _identity(partial(_multiply, 2)) == _identity(partial(_multiply, 2))
+
+
+@pytest.mark.parametrize(
+    "callback", ["result", "flops", "memory", "depth", "kernel_class", "regions"]
+)
+def test_callback_captures(callback):
+    def identity(value):
+        return _identity(_capture(1), **{callback: _capture(value)})
+
+    assert identity(2) == identity(2)
+    assert identity(2) != identity(3)
+
+
+@pytest.mark.parametrize("value", [[1], {"x": 1}, {1}, {2}, object(), np.array([object()])])
+def test_mutable_or_opaque_captures_require_live_binding(value):
+    for body in (_capture(value), _nested(value), _default(value)):
+        with pytest.raises(TypeError, match="config=.*portable=False"):
+            _identity(body)
+        assert k.Kernels(_declare(body, portable=False)).live_only == ("tests.gain",)
+    with pytest.raises(TypeError, match="portable=False"):
+        _identity(_capture(1), flops=_capture(value))
+
+
+def test_empty_and_recursive_cells():
+    value = 1
+
+    def empty(x):
+        return x * value
+
+    del empty.__closure__[0].cell_contents
+
+    def recursive(x):
+        return recursive(x)
+
+    for body in (empty, recursive):
+        with pytest.raises(TypeError, match="portable=False"):
+            _identity(body)
+
+
+def test_bound_execution_and_checkpoint_require_same_capture(tmp_path):
+    def rules(value):
+        kernels = k.Kernels(_declare(_capture(value)))
+        defaults = stx.api.default_rules
+        return defaults.with_kernels(k.Kernels.compose(defaults.kernels, kernels))
+
+    backend = by_name("numpy")
+    original = rules(2)
+    ref = original.bind(backend).resolve("gain")
+    with rules(2).bind(backend).use():
+        np.testing.assert_equal(routine(backend, ref)(np.ones(2)), [2, 2])
+    with rules(3).bind(backend).use(), pytest.raises(stx.Unsupported, match="Stale"):
+        routine(backend, ref)(np.ones(2))
+
+    with stx.use_backend("numpy"):
+        query = stx.diag(np.ones(2)) @ np.ones(2)
+        path = tmp_path / "plan.json"
+        stx.serialization.save_plan(stx.plan(query, rules=original), path)
+        restored = stx.serialization.load_plan(path, rules=rules(2))
+        np.testing.assert_equal(restored(query), np.ones(2))
+        with pytest.raises(ValueError, match="fingerprint"):
+            stx.serialization.load_plan(path, rules=rules(3))
+
+
+def test_portable_identity_across_processes_and_paths(tmp_path):
+    source = """
+from functools import partial
+import numpy as np
+import structax as stx
+from structax import kernels as k
+
+def make(factors):
+    def body(x, *, fn=partial(times, scale=np.array([2]))):
+        return fn(x) * len(factors)
+    return k.composite_kernel(result=lambda x, **_: (x.shape, x.dtype),
+                              flops=lambda x, **_: len(factors))(body)
+
+def times(x, *, scale):
+    return x * scale
+
+print(k.Kernels.compose(stx.api.default_rules.kernels,
+                        k.Kernels(make(frozenset({"a", "b", 1})))).fingerprint)
+"""
+
+    def fingerprint(seed):
+        path = tmp_path / f"checkout{seed}.py"
+        path.write_text(source)
+        return subprocess.check_output(
+            [sys.executable, str(path)], text=True, env={**os.environ, "PYTHONHASHSEED": str(seed)}
+        )
+
+    assert fingerprint(1) == fingerprint(2)
+
+
+def test_mutation_invalidates_execution_and_persistence():
+    def times(x, *, scale):
+        return x * scale
+
+    array = np.array([2])
+    body = partial(times, scale=2)
+    for fn, storage, key in ((_capture(array), array, 0), (body, body.keywords, "scale")):
+        library = k.Kernels(_declare(fn))
+        backend = by_name("numpy")
+        binding = library.bind(backend)
+        ref = binding.resolve("gain")
+        library.require_portable()
+        np.testing.assert_equal(routine(backend, ref)(np.ones(1)), [2])
+        storage[key] = 3
+        with pytest.raises(stx.Unsupported, match="Stale"):
+            routine(backend, ref)(np.ones(1))
+        with pytest.raises(stx.Unsupported, match="Stale"):
+            library.require_portable()
+
+
+def test_immutable_config_and_partial_callbacks():
+    def cost(x, *, factor, bias):
+        return factor * x.shape[0] + bias
+
+    def identity(**options):
+        return _identity(_capture(1), flops=partial(cost, **options))
+
+    assert identity(factor=1, bias=2) == identity(bias=2, factor=1)
+    assert identity(factor=1, bias=2) != identity(factor=2, bias=1)
+    assert _identity(_capture(1), config=(("factor", 1),)) != _identity(
+        _capture(1), config=(("factor", True),)
+    )
+    with pytest.raises(TypeError, match="portable=False"):
+        identity(factor=[], bias=2)
+
+
+def test_named_numpy_ufunc_and_partial_default_name():
+    assert _identity(_capture(np.add)) != _identity(_capture(np.multiply))
+    operation = k.composite_kernel(result=_shape, flops=_cost)(partial(_multiply, 2))
+    assert operation.spec.name == "_multiply"
+    with stx.use_backend("numpy"), k.Kernels(operation).bind(by_name("numpy")).use():
+        np.testing.assert_array_equal(operation(np.ones(2)), [2, 2])

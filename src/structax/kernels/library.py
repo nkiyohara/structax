@@ -3,13 +3,17 @@
 from collections.abc import Callable, Mapping
 from contextlib import contextmanager
 from contextvars import ContextVar
-from dataclasses import dataclass, replace
+from dataclasses import dataclass, field, replace
 from functools import lru_cache, partial, wraps
 from graphlib import TopologicalSorter
 from hashlib import sha256
 from inspect import Parameter, signature
-from types import CodeType, MappingProxyType
+from struct import pack
+from sys import modules
+from types import BuiltinFunctionType, CodeType, FunctionType, MappingProxyType, ModuleType
 from uuid import uuid4
+
+import numpy as np
 
 from ..backends import backend_of
 from ..backends.table import (
@@ -24,29 +28,107 @@ from ..errors import Unsupported
 _active = ContextVar("structax_kernel_binding", default=None)
 
 
-def _key(value):
-    """Stable code and literal data, independent of the checkout path."""
-    if isinstance(value, CodeType):
-        return value.co_code, value.co_names, tuple(map(_key, value.co_consts))
-    if hasattr(value, "__code__"):
+@lru_cache(maxsize=512)
+def code_signature(code):
+    """Executable identity without checkout paths, line numbers or debug tables."""
+    return (
+        code.co_argcount,
+        code.co_posonlyargcount,
+        code.co_kwonlyargcount,
+        code.co_nlocals,
+        code.co_stacksize,
+        code.co_flags,
+        code.co_code.hex(),
+        _key(code.co_consts),
+        code.co_names,
+        code.co_varnames,
+        code.co_name,
+        code.co_qualname,
+        code.co_exceptiontable.hex(),
+        code.co_freevars,
+        code.co_cellvars,
+    )
+
+
+def _key(value, active=frozenset(), watched=None):
+    """Encode portable literals and callables without invoking user repr or equality."""
+    kind = type(value)
+    if value is None or kind in (bool, int, str):
+        return kind.__name__, value
+    if kind is bytes:
+        return "bytes", value.hex()
+    if kind in (float, complex):
+        return kind.__name__, pack(">dd", value.real, value.imag).hex()
+    if value is Ellipsis:
+        return ("ellipsis",)
+    if kind is CodeType:
+        return "code", code_signature(value)
+    if id(value) in active:
+        raise TypeError("recursive capture")
+    nested = active | {id(value)}
+
+    def child(item):
+        return _key(item, nested, watched)
+
+    def keywords(items):
+        # Only the interpreter's keyword dictionaries are part of a callable.
+        # A user dictionary stored in a cell or default can change in place.
+        return tuple(sorted((child(k), child(v)) for k, v in items.items()))
+
+    if kind is slice:
+        return "slice", child((value.start, value.stop, value.step))
+    if kind is tuple:
+        return "tuple", tuple(map(child, value))
+    if kind is frozenset:
+        return "frozenset", tuple(sorted(map(child, value), key=repr))
+    if kind is FunctionType:
+        spec = getattr(value, "spec", None)
+        if isinstance(spec, KernelSpec) and spec.declaration is value:
+            # The referenced declaration has its own contract in the library.
+            return "kernel", spec.kernel_id, spec.version, spec.name
+        try:
+            captured = tuple(cell.cell_contents for cell in value.__closure__ or ())
+        except ValueError as error:
+            raise TypeError("empty closure cell") from error
         return (
+            "function",
             value.__module__,
             value.__qualname__,
-            _key(value.__code__),
-            _key(value.__defaults__),
-            _key(value.__kwdefaults__),
+            code_signature(value.__code__),
+            child(value.__defaults__),
+            keywords(value.__kwdefaults__ or {}),
+            child(captured),
         )
-    if isinstance(value, dict):
-        return tuple((k, _key(v)) for k, v in sorted(value.items()))
-    if isinstance(value, (tuple, list)):
-        return tuple(map(_key, value))
-    if isinstance(value, frozenset):
-        return sorted(map(repr, value))
-    return (
-        value
-        if isinstance(value, (str, bytes, int, float, complex, type(None)))
-        else type(value).__qualname__
-    )
+    if isinstance(value, ModuleType) and modules.get(value.__name__) is value:
+        return "module", value.__name__
+    if kind is BuiltinFunctionType and isinstance(value.__self__, ModuleType):
+        return "builtin", value.__module__, value.__qualname__
+    if isinstance(value, np.ufunc):
+        name = value.__name__
+        if getattr(np, name, None) is value:
+            return "numpy", name
+    if kind is partial:
+        key = ("partial", child(value.func), child(value.args), keywords(value.keywords))
+    elif kind is np.ndarray or isinstance(value, np.generic):
+        dtype = value.dtype
+        if (
+            dtype.hasobject
+            or dtype.kind == "V"
+            or dtype.metadata
+            or kind not in (np.ndarray, dtype.type)
+        ):
+            raise TypeError(f"unsupported array capture of dtype {dtype}")
+        key = (
+            "array" if kind is np.ndarray else "scalar",
+            dtype.str,
+            value.shape,
+            sha256(value.tobytes()).hexdigest(),
+        )
+    else:
+        raise TypeError(f"unsupported capture of type {kind.__qualname__}")
+    if watched is not None and kind in (np.ndarray, partial):
+        watched.append((value, key))
+    return key
 
 
 def _static(value):
@@ -113,23 +195,46 @@ class KernelSpec:
                 except TypeError as error:
                     raise ValueError(f"Incompatible signature for {self.name}: {error}") from error
 
-    def contract(self):
+    def contract(self, watched=None):
         fn = self.declaration
+        config = _static(self.config)
+        if not self.portable:
+            return self.kernel_id, self.version
+        parameters = tuple(
+            (p.name, p.kind.name, () if p.default is Parameter.empty else (p.default,))
+            for p in signature(fn).parameters.values()
+        )
+        try:
+            implementation = _key(
+                (
+                    parameters,
+                    self.body,
+                    fn.result,
+                    fn.flops,
+                    fn.memory,
+                    fn.depth,
+                    fn.kernel_class,
+                    fn.regions,
+                ),
+                watched=watched,
+            )
+        except TypeError as error:
+            raise TypeError(
+                f"Portable kernel {self.name}: {error}. Move settings to immutable "
+                "config= literals or use portable=False"
+            ) from error
         return (
             self.kernel_id,
             self.version,
-            _static(self.config),
+            _key(config),
             tuple(sorted(self.combinations)),
             self.name,
             self.requires,
             self.modes,
-            str(signature(fn)),
+            implementation,
             fn.key_positions,
             fn.kind,
             fn.per_column_status,
-            _key(
-                (self.body, fn.result, fn.flops, fn.memory, fn.depth, fn.kernel_class, fn.regions)
-            ),
         )
 
 
@@ -167,6 +272,7 @@ class Kernels:
     specs: Mapping[str, KernelSpec]
     fingerprint: str
     live_only: tuple[str, ...]
+    _watched: tuple = field(repr=False)
 
     def __init__(self, *operations):
         specs = {}
@@ -184,9 +290,10 @@ class Kernels:
         # its wire ID and version even if the caller's own body is unchanged.
         live = tuple(sorted(s.kernel_id for s in specs.values() if not s.portable))
         object.__setattr__(self, "live_only", live)
+        watched: list = []
         contracts = tuple(
             (
-                spec.contract(),
+                spec.contract(watched),
                 tuple(
                     (specs[n].kernel_id, specs[n].version) if n in specs else (n, None)
                     for n in spec.requires
@@ -194,6 +301,7 @@ class Kernels:
             )
             for _, spec in sorted(specs.items())
         )
+        object.__setattr__(self, "_watched", tuple(watched))
         if live:
             contracts += (uuid4().hex,)
         object.__setattr__(self, "specs", MappingProxyType(specs))
@@ -206,7 +314,18 @@ class Kernels:
     def compose(cls, *groups):
         return cls(*(s.declaration for g in groups for s in g.specs.values()))
 
+    def _check_captures(self):
+        """Arrays and partial keywords can change after the library is sealed."""
+        for value, expected in self._watched:
+            try:
+                if _key(value) == expected:
+                    continue
+            except TypeError as error:
+                raise Unsupported(f"Stale kernel binding: {error}") from error
+            raise Unsupported("Stale kernel binding: portable capture changed")
+
     def require_portable(self):
+        self._check_captures()
         if self.live_only:
             raise Unsupported(f"Live-only kernel has no portable identity: {self.live_only}")
 
@@ -225,6 +344,7 @@ class Kernels:
         return invoke
 
     def bind(self, backend, *, mode="eager", device=None, tf32=False):
+        self._check_captures()
         if isinstance(mode, tuple) and len(mode) == 1:
             mode = mode[0]
         if mode not in EXECUTION_MODES and not (
@@ -255,6 +375,7 @@ class Binding:
 
     @contextmanager
     def use(self):
+        self.library._check_captures()
         token = _active.set(self)
         try:
             yield self
@@ -297,6 +418,7 @@ class Binding:
         )
 
     def check_current(self):
+        self.library._check_captures()
         current = _active.get()
         if current is not None and current.fingerprint != self.fingerprint:
             raise Unsupported("Stale kernel binding")
