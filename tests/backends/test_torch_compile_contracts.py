@@ -874,8 +874,13 @@ def test_selection_state_is_thread_local_nested_and_exception_safe(monkeypatch):
     yes = tensor([2.0])
     no = tensor([5.0])
 
-    monkeypatch.setattr(torch.compiler, "is_compiling", lambda: True)
-    monkeypatch.setattr(torch, "cond", lambda pred, true_fn, false_fn: "cond")
+    stub_torch = SimpleNamespace(
+        compiler=SimpleNamespace(is_compiling=lambda: True),
+        where=torch.where,
+        cond=lambda pred, true_fn, false_fn: "cond",
+        clone=torch.clone,
+    )
+    monkeypatch.setattr(torch_loops, "torch", stub_torch)
 
     def mode():
         result = torch_loops.conditional(flag, lambda: yes, lambda: no)
