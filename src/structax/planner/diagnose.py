@@ -4,7 +4,6 @@ from collections import deque
 from dataclasses import dataclass, fields, replace
 from inspect import signature
 from math import ceil, prod
-from typing import Any
 
 from .. import backends, properties
 from ..algebra import TensorNetwork, TensorNode
@@ -23,9 +22,8 @@ from ..operators import (
     operators_in,
 )
 from ..operators.leaves import matrix_view
-from ..properties import Property, assume
+from ..properties import assume
 from ..queries import Apply, DenseEntries, LogDet, Query, TensorEntries
-from ..rules.core import infer
 from . import report
 from .goals import Answer, Form, Refusal, operand
 from .search import search
@@ -33,10 +31,6 @@ from .structure import bind_inputs, separate_inputs
 from .trials import failed_trial
 
 _MAX_DENSE_REMEDY = 100_000_000
-_MAX_REMEDY_TRIALS = 10
-_BUDGET_EXHAUSTED = object()
-_UNCHANGED = object()
-_SOLVER_PRIORITY: dict[type[Method], int] = {CG: 0, MINRES: 1, GMRES: 2}
 
 
 def derivative_error(graph, reason, *, mode, root=None, works=None):
@@ -145,7 +139,7 @@ def _public_property(prop):
 
 
 def _at_paths(missing, paths, graph):
-    declarations: dict[str, dict[Property, None]] = {}
+    declarations = {}
     for subject, props in missing:
         if not props or not all(_public_property(prop) for prop in props):
             return ()
@@ -262,56 +256,17 @@ def method_probes(rules, *query_kinds):
                 yield _RequiredMethod(kind, required)
 
 
-def _nested_solve(rules, estimator, works, *, known_properties=None):
+def _nested_solve(rules, estimator, works):
     if estimator is None or not any(f.name == "inner_method" for f in fields(estimator)):
         return None
     if estimator.inner_method is None:
-        candidates = (
-            m for m in method_probes(rules, Apply) if isinstance(m, Method) and m._solves_system
-        )
-        for solve in sorted(candidates, key=lambda m: _SOLVER_PRIORITY.get(type(m), 3)):
-            if known_properties is not None and not _inner_solver_plausible(
-                rules, solve, known_properties
-            ):
-                continue
+        priority = {CG: 0, MINRES: 1, GMRES: 2}
+        candidates = (m for m in method_probes(rules, Apply) if isinstance(m, Method))
+        for solve in sorted(candidates, key=lambda m: priority.get(type(m), 2)):
             method = replace(estimator, inner_method=solve)
-            outcome = works(method)
-            if outcome is _BUDGET_EXHAUSTED:
-                return None
-            if outcome:
+            if works(method):
                 return f"method={method.describe()}"
     return None
-
-
-def _when_properties(rule) -> tuple[Property, ...] | None:
-    when = rule.when
-    if not when:
-        return ()
-    items = (when,) if isinstance(when, Property) else when
-    if not isinstance(items, tuple):
-        return None
-    if all(isinstance(prop, Property) and _public_property(prop) for prop in items):
-        return items
-    return None
-
-
-def _rule_subject_type(rule) -> type | None:
-    parameters = signature(rule.body).parameters
-    if not parameters:
-        return None
-    annotation = next(iter(parameters.values())).annotation
-    return annotation if isinstance(annotation, type) else None
-
-
-def _inner_solver_plausible(rules, solve, known_properties) -> bool:
-    matching = [r for r in rules.reductions_for(Apply) if r.method is type(solve)]
-    if not matching:
-        return False
-    for rule in matching:
-        required = _when_properties(rule)
-        if required is None or all(prop in known_properties for prop in required):
-            return True
-    return False
 
 
 def _failures(graph):
@@ -338,81 +293,37 @@ def _formations(graph):
     return formations
 
 
-def _hashable(value, backend):
-    try:
-        hash(value)
-    except TypeError:
-        return operand(value, backend)
-    return value
-
-
-class _TrialBudget:
-    """One deterministic replan budget and request deduplicator for a failed query."""
-
-    def __init__(self, limit: int = _MAX_REMEDY_TRIALS) -> None:
-        self.limit = limit
-        self.used = 0
-        self.truncated = False
-        self._cache: dict[tuple, object] = {}
-
-    @property
-    def exhausted(self) -> bool:
-        return self.used >= self.limit
-
-    def run(self, key: tuple, execute):
-        if key in self._cache:
-            return self._cache[key]
-        if self.used >= self.limit:
-            self.truncated = True
-            return _BUDGET_EXHAUSTED
-        self.used += 1
-        result = execute()
-        self._cache[key] = result
-        return result
-
-
-def _trial_query(graph, query, *, budget=None, **changes):
+def _trial_query(graph, query, **changes):
     backend = graph.structure.backend
     original = operand(query, backend)
 
-    def execute():
-        def update(node):
-            if isinstance(node, Query) and operand(node, backend) == original:
-                return replace(node, **changes)
-            return node
+    def update(node):
+        if isinstance(node, Query) and operand(node, backend) == original:
+            return replace(node, **changes)
+        return node
 
-        tree = map_nodes(bind_inputs(graph.structure, graph.inputs), update)
-        structure, _ = separate_inputs(tree, backend=backend)
-        return failed_trial(graph, structure, graph.limits, expand=search)
-
-    if budget is None:
-        return execute() is None
-    cache_key = (
-        "query",
-        original,
-        tuple((name, _hashable(value, backend)) for name, value in sorted(changes.items())),
-    )
-    outcome = budget.run(cache_key, execute)
-    return outcome is None
+    tree = map_nodes(bind_inputs(graph.structure, graph.inputs), update)
+    structure, _ = separate_inputs(tree, backend=backend)
+    return failed_trial(graph, structure, graph.limits, expand=search) is None
 
 
-def _key_option(graph, query, failures, *, budget=None):
+def _key_option(graph, query, failures):
     if (
         query.method is not None
         and query.key is None
         and any(r.missing_key for r in failures)
-        and _trial_query(graph, query, budget=budget, key=Value((), "key"))
+        and _trial_query(graph, query, key=Value((), "key"))
     ):
         return f"pass key=<backend key> and keep method={query.method.describe()}"
     return None
 
 
-def _auto_option(graph, query, call, *, budget=None):
+def _auto_option(graph, query, call):
     if (
         query.method is None
         and isinstance(query, Apply)
         and report.solve_source(graph, query) is not None
-        and _trial_query(graph, query, budget=budget, method=Auto())
+        and _trial_query(graph, query, method=Auto())
     ):
         return call.remedy("stx.methods.Auto()")
     return None
@@ -430,597 +341,201 @@ def _query_options(node, method):
     return options
 
 
-def _unknown_real_weight(weight) -> bool:
-    return (
-        not isinstance(weight, PositiveScalar)
-        and hasattr(weight, "dtype")
-        and weight.dtype.kind in "iuf"
+def _remedies(graph, index, paths, operators, questions, display):
+    query, _, _, call = questions[index]
+    backend = graph.structure.backend
+    original = operand(query, backend)
+    source_queries = {operand(q, backend): (root, path) for q, root, path, _ in questions}
+    methods = dict.fromkeys(
+        operand(q.method, backend) for q, *_ in questions if q.method is not None
     )
+    method_paths = {
+        method: "method" if len(methods) == 1 else f"method[{i}]"
+        for i, method in enumerate(methods)
+    }
+    unchanged = object()
 
-
-class _RemedySearch:
-    """Shared context, deduplicated trial execution, and budget for one failed query."""
-
-    def __init__(self, graph, index, paths, operators, questions, display, budget):
-        self.graph = graph
-        self.index = index
-        self.paths = paths
-        self.operators = operators
-        self.questions = questions
-        self.display = display
-        self.budget = budget
-        self.query, _, _, self.call = questions[index]
-        self.backend = graph.structure.backend
-        self.original = operand(self.query, self.backend)
-        self.source_queries = {
-            operand(q, self.backend): (root, path) for q, root, path, _ in questions
-        }
-        methods = dict.fromkeys(
-            operand(q.method, self.backend) for q, *_ in questions if q.method is not None
-        )
-        self.method_paths = {
-            method: "method" if len(methods) == 1 else f"method[{i}]"
-            for i, method in enumerate(methods)
-        }
-        self.failures = tuple(_failures(graph))
-        self.independent_limit: int | None = None
-        self._property_memo: dict = {}
-
-    def inferred_properties(self, operator):
-        found = set(infer(operator, self.graph.rules, memo=self._property_memo))
-        if self.graph.operator_egraph is not None:
-            for other, _ in self.graph.operator_egraph.equivalents(operator):
-                found.update(infer(other, self.graph.rules, memo=self._property_memo))
-        return frozenset(found)
-
-    def try_plan(
-        self,
-        limits,
-        declarations=(),
-        method=_UNCHANGED,
-        *,
-        positive_weights=False,
-        key=_UNCHANGED,
-    ):
-        canonical_declarations = tuple(sorted((path, tuple(props)) for path, props in declarations))
-        method_key = _UNCHANGED if method is _UNCHANGED else _hashable(method, self.backend)
-        key_marker = _UNCHANGED if key is _UNCHANGED else _hashable(key, self.backend)
-        cache_key = (
-            "plan",
-            limits,
-            canonical_declarations,
-            method_key,
-            positive_weights,
-            key_marker,
+    def unknown_real_weight(weight):
+        return (
+            not isinstance(weight, PositiveScalar)
+            and hasattr(weight, "dtype")
+            and weight.dtype.kind in "iuf"
         )
 
-        def execute():
-            changes = dict(declarations)
+    def try_plan(limits, declarations=(), method=unchanged, *, positive_weights=False):
+        changes = dict(declarations)
 
-            def update(node):
-                if isinstance(node, Query):
-                    source = operand(node, self.backend)
-                    options = (
-                        _query_options(node, method)
-                        if source == self.original and method is not _UNCHANGED
-                        else {}
-                    )
-                    if source == self.original and key is not _UNCHANGED:
-                        options["key"] = key
-                    if declarations and source in self.source_queries:
-                        root, at = self.source_queries[source]
-                        updated = _declare_at(root, at, changes)
-                        if updated is not root:
-                            if isinstance(node, Apply) and coefficient(node.operator) is not None:
-                                updated = inv(updated)
-                            elif node.operator.inverse_source is not None:
-                                target_op: Any = node.operator
-                                updated = replace(target_op, operand=updated)
-                            options["operator"] = updated
-                        if node.method is not None and "method" not in options:
-                            at = self.method_paths[operand(node.method, self.backend)]
-                            updated = _declare_at(node.method, at, changes)
-                            if updated is not node.method:
-                                options["method"] = updated
-                    return replace(node, **options) if options else node
-                if positive_weights and getattr(node, "weighted_terms", None) is not None:
-                    return replace(
-                        node,
-                        weights=tuple(
-                            PositiveScalar(w) if _unknown_real_weight(w) else w
-                            for w in node.weights
-                        ),
-                    )
-                return node
+        def update(node):
+            if isinstance(node, Query):
+                source = operand(node, backend)
+                options = (
+                    _query_options(node, method)
+                    if source == original and method is not unchanged
+                    else {}
+                )
+                if declarations and source in source_queries:
+                    root, at = source_queries[source]
+                    updated = _declare_at(root, at, changes)
+                    if updated is not root:
+                        if isinstance(node, Apply) and coefficient(node.operator) is not None:
+                            updated = inv(updated)
+                        elif node.operator.inverse_source is not None:
+                            updated = replace(node.operator, operand=updated)
+                        options["operator"] = updated
+                    if node.method is not None and "method" not in options:
+                        at = method_paths[operand(node.method, backend)]
+                        updated = _declare_at(node.method, at, changes)
+                        if updated is not node.method:
+                            options["method"] = updated
+                return replace(node, **options) if options else node
+            if positive_weights and getattr(node, "weighted_terms", None) is not None:
+                return replace(
+                    node,
+                    weights=tuple(
+                        PositiveScalar(w) if unknown_real_weight(w) else w for w in node.weights
+                    ),
+                )
+            return node
 
-            tree = bind_inputs(self.graph.structure, self.graph.inputs)
-            if method is not _UNCHANGED or changes or positive_weights or key is not _UNCHANGED:
-                with Builder(self.graph.inputs, default_dtype=self.graph.default_dtype):
-                    tree = map_nodes(tree, update)
-            structure, _ = separate_inputs(tree, backend=self.backend)
-            return failed_trial(self.graph, structure, limits, expand=search)
+        tree = bind_inputs(graph.structure, graph.inputs)
+        if method is not unchanged or changes or positive_weights:
+            with Builder(graph.inputs, default_dtype=graph.default_dtype):
+                tree = map_nodes(tree, update)
+        structure, _ = separate_inputs(tree, backend=backend)
+        return failed_trial(graph, structure, limits, expand=search)
 
-        return self.budget.run(cache_key, execute)
-
-    def try_backend(self, name, candidate):
-        cache_key = ("backend", name, self.graph.limits, candidate.default_dtype)
-
-        def execute():
-            alternate = replace(self.graph.structure, backend=name)
-            return failed_trial(
-                self.graph,
-                alternate,
-                self.graph.limits,
-                expand=search,
-                default_dtype=candidate.default_dtype,
-            )
-
-        return self.budget.run(cache_key, execute)
-
-
-def _auto_remedies(session: _RemedySearch):
-    if (
-        session.query.method is None
-        and isinstance(session.query, Apply)
-        and report.solve_source(session.graph, session.query) is not None
-        and session.try_plan(session.graph.limits, method=Auto()) is None
-    ):
-        yield session.call.remedy("stx.methods.Auto()"), ()
-
-
-def _key_remedies(session: _RemedySearch):
-    if (
-        session.query.method is not None
-        and session.query.key is None
-        and any(r.missing_key for r in session.failures)
-        and session.try_plan(session.graph.limits, key=Value((), "key")) is None
-    ):
-        yield f"pass key=<backend key> and keep method={session.query.method.describe()}", ()
-
-
-def _dense_limit_remedies(
-    session: _RemedySearch,
-    formation_graph,
-    declarations=(),
-    method=_UNCHANGED,
-    *,
-    below=None,
-):
-    formations = _formations(formation_graph)
-    for entries in sorted({r.entries for r in formations}):
-        if entries > _MAX_DENSE_REMEDY or below is not None and entries >= below:
-            break
-        text, limits = _settings(session.graph.limits, max_dense_entries=entries)
-        outcome = session.try_plan(limits, declarations, method)
-        if outcome is _BUDGET_EXHAUSTED:
-            break
-        if outcome is None:
-            yield text, tuple(r for r in formations if r.entries <= entries)
-
-
-def _superseded_dense_refusals(session: _RemedySearch, repaired) -> bool:
-    """Whether every refusal in `repaired` needs a dense form beaten by `independent_limit`."""
-    if session.independent_limit is None or not repaired:
-        return False
-    dense_limit = _dense_limit(session.graph)
-    for refusal in repaired:
-        if refusal.rule is None or not callable(refusal.rule.forms):
-            return False
-        subject = _subject(refusal.goal)
-        if isinstance(subject, tuple):
-            return False
-        operator = subject.read()
-        if not isinstance(operator, Operator):
-            return False
-        try:
-            requests = refusal.rule.forms(operator)
-        except TypeError:
-            return False
-        if not requests:
-            return False
-        blocked_by_dense = False
-        for request in requests:
-            shape = getattr(request, "shape", None)
-            if getattr(shape, "name", None) != "dense":
-                continue
-            target = getattr(request, "operators", None)
-            if not isinstance(target, Operator):
-                continue
-            entries = int(target.shape[0]) * int(target.shape[1])
-            form_goal = Form(shape, operand(target, session.backend))
-            if (
-                entries > dense_limit
-                and entries >= session.independent_limit
-                and not session.graph.candidates.get(form_goal)
-            ):
-                blocked_by_dense = True
+    def dense_remedies(formation_graph, declarations=(), method=unchanged, *, below=None):
+        formations = _formations(formation_graph)
+        for entries in sorted({r.entries for r in formations}):
+            if entries > _MAX_DENSE_REMEDY or below is not None and entries >= below:
                 break
-        if not blocked_by_dense:
-            return False
-    return True
+            text, limits = _settings(graph.limits, max_dense_entries=entries)
+            if try_plan(limits, declarations, method) is None:
+                yield text, tuple(r for r in formations if r.entries <= entries)
 
+    failures = tuple(_failures(graph))
+    if option := _auto_option(graph, query, call):
+        yield option, ()
+    if option := _key_option(graph, query, failures):
+        yield option, ()
+        return
 
-def _promise_remedies(session: _RemedySearch):
-    groups: dict[tuple, list[Refusal]] = {}
-    for refusal in session.failures:
+    groups = {}
+    for refusal in failures:
         if refusal.missing:
-            groups.setdefault(_at_paths(refusal.missing, session.paths, session.graph), []).append(
-                refusal
-            )
+            groups.setdefault(_at_paths(refusal.missing, paths, graph), []).append(refusal)
+    dense = tuple(dense_remedies(graph))
+    independent_limit = min((max(r.entries for r in group) for _, group in dense), default=None)
     for group, repaired in groups.items():
-        if not _valid_declarations(group, session.operators):
+        if not _valid_declarations(group, operators):
             continue
-        if _superseded_dense_refusals(session, repaired):
-            continue
-        trial = session.try_plan(session.graph.limits, group)
-        if trial is _BUDGET_EXHAUSTED:
-            return
+        trial = try_plan(graph.limits, group)
         if trial is None:
-            yield _describe(group, session.display), repaired
+            yield _describe(group, display), repaired
             continue
-        yield from (
-            (f"{_describe(group, session.display)} and {text}", (*repaired, *formations))
-            for text, formations in _dense_limit_remedies(
-                session, trial, group, below=session.independent_limit
-            )
-        )
-
-
-def _positive_weight_remedies(session: _RemedySearch):
-    if not any(
-        getattr(a, "weighted_terms", None) is not None and any(map(_unknown_real_weight, a.weights))
-        for a in session.operators.values()
+        for text, formations in dense_remedies(trial, group, below=independent_limit):
+            yield f"{_describe(group, display)} and {text}", (*repaired, *formations)
+    if any(
+        getattr(a, "weighted_terms", None) is not None and any(map(unknown_real_weight, a.weights))
+        for a in operators.values()
     ):
-        return
-    guidance = "wrap positive scalar weights with stx.positive_scalar(s)"
-    outcome = session.try_plan(session.graph.limits, positive_weights=True)
-    if outcome is _BUDGET_EXHAUSTED:
-        return
-    if outcome is None:
-        yield guidance, ()
-        return
-    if (
-        isinstance(session.query, Apply)
-        and session.try_plan(session.graph.limits, method=CG(), positive_weights=True) is None
-    ):
-        yield f"{guidance} and use method=stx.methods.CG()", ()
+        guidance = "wrap positive scalar weights with stx.positive_scalar(s)"
+        if try_plan(graph.limits, positive_weights=True) is None:
+            yield guidance, ()
+        elif (
+            isinstance(query, Apply)
+            and try_plan(graph.limits, method=CG(), positive_weights=True) is None
+        ):
+            yield f"{guidance} and use method=stx.methods.CG()", ()
+    yield from dense
 
-
-def _alternate_backend_remedies(session: _RemedySearch):
     providers = {
         candidate.name: candidate
-        for refusal in session.failures
+        for refusal in failures
         if refusal.missing_kernel is not None
         for candidate in backends.providing(refusal.missing_kernel)
     }
     for name, candidate in sorted(providers.items()):
-        outcome = session.try_backend(name, candidate)
-        if outcome is _BUDGET_EXHAUSTED:
-            return
-        if outcome is None:
+        alternate = replace(graph.structure, backend=name)
+        if (
+            failed_trial(
+                graph, alternate, graph.limits, expand=search, default_dtype=candidate.default_dtype
+            )
+            is None
+        ):
             yield (
                 f"pass arrays of the {name} backend",
-                [r for r in session.failures if r.missing_kernel in candidate.kernels],
+                [r for r in failures if r.missing_kernel in candidate.kernels],
             )
 
-
-def _redundant_method_remedies(session: _RemedySearch):
-    if (
-        isinstance(session.query, Apply)
-        and session.query.method is not None
-        and session.query.method._solves_system
-    ):
-        with Builder(session.graph.inputs, default_dtype=session.graph.default_dtype):
-            no_solve = coefficient(session.query.operator) is None
-        if no_solve and session.try_plan(session.graph.limits, method=None) is None:
+    if isinstance(query, Apply) and query.method is not None and query.method._solves_system:
+        with Builder(graph.inputs, default_dtype=graph.default_dtype):
+            no_solve = coefficient(query.operator) is None
+        if no_solve and try_plan(graph.limits, method=None) is None:
             yield "leave out method=", ()
-
-
-def _has_failed_solve(graph) -> bool:
-    return any(
-        isinstance(goal, Answer) and goal.query is Apply and not graph.candidates.get(goal)
-        for goal in graph.refusals
+    option = _nested_solve(
+        graph.rules, query.method, lambda method: try_plan(graph.limits, method=method) is None
     )
-
-
-def _nested_solve_remedies(session: _RemedySearch):
-    if session.query.method is None or not _has_failed_solve(session.graph):
-        return
-    known = _inner_operator_properties(session)
-
-    def works(candidate):
-        outcome = session.try_plan(session.graph.limits, method=candidate)
-        return _BUDGET_EXHAUSTED if outcome is _BUDGET_EXHAUSTED else outcome is None
-
-    option = _nested_solve(session.graph.rules, session.query.method, works, known_properties=known)
     if option:
         yield option, ()
-
-
-def _inner_operator_properties(session: _RemedySearch):
-    with Builder(session.graph.inputs, default_dtype=session.graph.default_dtype):
-        inner = inverse_operand(session.query.operator)
-    if inner is None:
-        return None
-    return session.inferred_properties(inner)
-
-
-def _goal_operators(graph, goal, *, solve_system: bool):
-    subject = goal.operator.read()
-    if not isinstance(subject, Operator):
-        return ()
-    candidates = [subject]
-    if graph.operator_egraph is not None:
-        candidates.extend(other for other, _ in graph.operator_egraph.equivalents(subject))
-    if not solve_system:
-        return tuple(candidates)
-    resolved = []
-    with Builder(graph.inputs, default_dtype=graph.default_dtype):
-        for candidate in candidates:
-            target = coefficient(candidate)
-            if target is None:
-                continue
-            resolved.append(target)
-            if graph.operator_egraph is not None:
-                resolved.extend(other for other, _ in graph.operator_egraph.equivalents(target))
-    return tuple(resolved)
-
-
-def _matching_method_rules(graph, delegated, method):
-    """Reductions for `type(method)` that can structurally match a delegated goal."""
-    solve_system = isinstance(method, Method) and method._solves_system
-    matched = []
-    seen = set()
-    for goal in delegated:
-        if solve_system and goal.query is not Apply:
-            continue
-        operators = _goal_operators(graph, goal, solve_system=solve_system)
-        if not operators:
-            continue
-        for rule in graph.rules.reductions_for(goal.query):
-            if rule.method is not type(method) or rule in seen:
-                continue
-            subject_type = _rule_subject_type(rule)
-            if subject_type is None or not issubclass(subject_type, Operator):
-                seen.add(rule)
-                matched.append((rule, operators[0]))
-                continue
-            for candidate in operators:
-                if not isinstance(candidate, subject_type):
-                    continue
-                if rule.where is not None:
-                    try:
-                        if not rule.where(candidate):
-                            continue
-                    except Exception:
-                        pass
-                seen.add(rule)
-                matched.append((rule, candidate))
-                break
-    return matched
-
-
-def _krylov_equivalence_key(session: _RemedySearch, method, matched_rules):
-    """Group built-in Krylov solvers with identical structural applicability when limits allow."""
-    limits = session.graph.limits
-    if limits.max_flops is not None or limits.max_stored_entries is not None:
-        return None
-    if not (
-        isinstance(method, Method) and method._solves_system and method._supports_preconditioner
-    ):
-        return None
-    if len(matched_rules) != 1:
-        return None
-    rule, _ = matched_rules[0]
-    if (
-        rule.query is not Apply
-        or rule.proof is None
-        or rule.where is not None
-        or rule.forms
-        or rule.some
-        or _rule_subject_type(rule) is not Operator
-    ):
-        return None
-    required = _when_properties(rule)
-    if required is None:
-        return None
-    return (
-        rule.query,
-        required,
-        method.preconditioner_requirement,
-        method.required_dtypes,
-        method.probe_arguments,
-    )
-
-
-def _known_missing_declarations(session: _RemedySearch, matched_rules):
-    """Return missing `when` declarations if every matching rule is already known to lack them."""
-    if not matched_rules:
-        return None
-    groups = []
-    for rule, candidate in matched_rules:
-        subject_type = _rule_subject_type(rule)
-        if subject_type is None or not issubclass(subject_type, Operator):
-            return None
-        required = _when_properties(rule)
-        if required is None:
-            return None
-        known = session.inferred_properties(candidate)
-        missing = tuple(prop for prop in required if prop not in known)
-        if not missing:
-            return None
-        path = report.path_of(operand(candidate, session.backend), session.paths)
-        if path is None:
-            return None
-        group = ((path, missing),)
-        if not _valid_declarations(group, session.operators):
-            return None
-        if group not in groups:
-            groups.append(group)
-    return tuple(groups)
-
-
-def _method_suffix(query, method) -> str:
-    required = _query_options(query, method)
-    arguments = ", ".join(
-        f"{key}=..." if key == "key" else f"{key}={value}"
-        for key, value in required.items()
-        if key != "method"
-    )
-    return f", {arguments}" if arguments else ""
-
-
-def _cg_preconditioner_hints(session: _RemedySearch):
-    for path, operator in session.operators.items():
-        if isinstance(operator, Operator) and properties.positive_definite in properties.implied(
-            operator.properties
-        ):
-            if hint := operator.preconditioner_hint(session.display[path]):
-                yield hint, ()
-
-
-def _try_method_with_declarations(
-    session: _RemedySearch, methods: list[Method], representative: Method, groups
-):
-    for group in groups:
-        if not _valid_declarations(group, session.operators):
-            continue
-        trial = session.try_plan(session.graph.limits, group, representative)
-        if trial is _BUDGET_EXHAUSTED:
-            return
-        if trial is None:
-            for sibling in methods:
-                suffix = _method_suffix(session.query, sibling)
-                yield (
-                    f"{_describe(group, session.display)} with method={sibling.describe()}{suffix}",
-                    (),
-                )
-        else:
-            for text, formations in _dense_limit_remedies(
-                session, trial, group, representative, below=session.independent_limit
-            ):
-                for sibling in methods:
-                    suffix = _method_suffix(session.query, sibling)
-                    yield (
-                        f"{_describe(group, session.display)} "
-                        f"with method={sibling.describe()}{suffix} and {text}",
-                        formations,
-                    )
-
-
-def _method_probe_remedies(session: _RemedySearch):
-    _, delegated = _causes(session.graph, session.graph.roots[session.index][0], delegated=True)
-    grouped: list[tuple[list[Method], list[tuple]]] = []
-    krylov_groups: dict[tuple, int] = {}
-
-    for method in method_probes(session.graph.rules, *(goal.query for goal in delegated)):
+    _, delegated = _causes(graph, graph.roots[index][0], delegated=True)
+    for method in method_probes(graph.rules, *(goal.query for goal in delegated)):
         if isinstance(method, _RequiredMethod):
             yield f"consider method={method.describe()} with the required structural arguments", ()
             continue
-        if method == session.query.method:
+        if method == query.method:
             continue
-        matched_rules = _matching_method_rules(session.graph, delegated, method)
-        if not matched_rules:
-            continue
-        key = _krylov_equivalence_key(session, method, matched_rules)
-        if key is not None and key in krylov_groups:
-            grouped[krylov_groups[key]][0].append(method)
-            continue
-        if key is not None:
-            krylov_groups[key] = len(grouped)
-        grouped.append(([method], matched_rules))
-
-    # Evaluate canonical solvers (starting with already-satisfied ones) before specialized ones.
-    def order(entry):
-        methods, matched_rules = entry
-        missing = _known_missing_declarations(session, matched_rules)
-        best = min(_SOLVER_PRIORITY.get(type(m), 3) for m in methods)
-        return (0 if best < 3 else 1, 1 if missing else 0, best)
-
-    for methods, matched_rules in sorted(grouped, key=order):
-        representative = min(methods, key=lambda m: _SOLVER_PRIORITY.get(type(m), 3))
-        known_missing = _known_missing_declarations(session, matched_rules)
-        if known_missing:
-            yield from _try_method_with_declarations(
-                session, methods, representative, known_missing
-            )
-            if session.budget.truncated:
-                return
-            continue
-
-        failed = session.try_plan(session.graph.limits, method=representative)
-        if failed is _BUDGET_EXHAUSTED:
-            return
+        name = method.describe()
+        required = _query_options(query, method)
+        arguments = ", ".join(
+            f"{key}=..." if key == "key" else f"{key}={value}"
+            for key, value in required.items()
+            if key != "method"
+        )
+        suffix = f", {arguments}" if arguments else ""
+        failed = try_plan(graph.limits, method=method)
         if failed is None:
-            for sibling in methods:
-                suffix = _method_suffix(session.query, sibling)
-                yield session.call.remedy(sibling.describe(), suffix), ()
-                if type(sibling) is CG:
-                    yield from _cg_preconditioner_hints(session)
+            yield call.remedy(name, suffix), ()
+            if type(method) is CG:
+                for path, operator in operators.items():
+                    if isinstance(
+                        operator, Operator
+                    ) and properties.positive_definite in properties.implied(operator.properties):
+                        if hint := operator.preconditioner_hint(display[path]):
+                            yield hint, ()
             continue
-
-        suffix = _method_suffix(session.query, representative)
-        if _has_failed_solve(failed):
-            known = _inner_operator_properties(session)
-
-            def nested_works(candidate):
-                outcome = session.try_plan(session.graph.limits, method=candidate)
-                return _BUDGET_EXHAUSTED if outcome is _BUDGET_EXHAUSTED else outcome is None
-
-            nested = _nested_solve(
-                session.graph.rules, representative, nested_works, known_properties=known
-            )
-            if nested:
-                yield f"{nested}{suffix}", ()
-            if session.budget.truncated:
-                return
-
-        root, _ = failed.roots[session.index]
+        nested = _nested_solve(
+            graph.rules,
+            method,
+            lambda candidate: try_plan(graph.limits, method=candidate) is None,
+        )
+        if nested:
+            yield f"{nested}{suffix}", ()
+        root, _ = failed.roots[index]
         if failed.candidates.get(root):
             continue
         trial_paths = {
-            operand(op, session.backend): path
+            operand(op, backend): path
             for path, op in _matrix_operands(report.locations(failed)).items()
         }
-        missing_groups = dict.fromkeys(
+        groups = dict.fromkeys(
             _at_paths(r.missing, trial_paths, failed)
             for r in failed.refusals[root]
-            if r.missing and r.rule.method is type(representative)
+            if r.missing and r.rule.method is type(method)
         )
-        yield from _try_method_with_declarations(session, methods, representative, missing_groups)
-        if session.budget.truncated:
-            return
-
-
-def _remedies(graph, index, paths, operators, questions, display, *, budget=None):
-    session = _RemedySearch(
-        graph,
-        index,
-        paths,
-        operators,
-        questions,
-        display,
-        budget if budget is not None else _TrialBudget(_MAX_REMEDY_TRIALS),
-    )
-    yield from _auto_remedies(session)
-    found_key = False
-    for item in _key_remedies(session):
-        found_key = True
-        yield item
-    if found_key:
-        return
-
-    dense = tuple(_dense_limit_remedies(session, graph))
-    session.independent_limit = min(
-        (max(r.entries for r in group) for _, group in dense), default=None
-    )
-    yield from _promise_remedies(session)
-    yield from _positive_weight_remedies(session)
-    yield from dense
-    yield from _alternate_backend_remedies(session)
-    yield from _redundant_method_remedies(session)
-    yield from _nested_solve_remedies(session)
-    yield from _method_probe_remedies(session)
+        for group in groups:
+            if _valid_declarations(group, operators):
+                trial = try_plan(graph.limits, group, method)
+                if trial is None:
+                    yield f"{_describe(group, display)} with method={name}{suffix}", ()
+                else:
+                    for text, formations in dense_remedies(
+                        trial, group, method, below=independent_limit
+                    ):
+                        yield (
+                            f"{_describe(group, display)} with method={name}{suffix} and {text}",
+                            formations,
+                        )
 
 
 def trial_program(graph, compile_program):
@@ -1087,45 +602,37 @@ def planning_error(graph, *, work=None, names=None, context=None):
                     f"Limits.max_{name} is {limit:,}"
                 )
         option, _ = _settings(graph.limits, **changes)
-        budget = _TrialBudget(_MAX_REMEDY_TRIALS)
-        seen_options: dict[str, None] = {}
+        options = {}
         for (query, _, _, call), (goal, _) in zip(questions, graph.roots, strict=True):
-            if remedy := _auto_option(graph, query, call, budget=budget) or _key_option(
-                graph, query, graph.refusals.get(goal, ()), budget=budget
+            if remedy := _auto_option(graph, query, call) or _key_option(
+                graph, query, graph.refusals.get(goal, ())
             ):
-                seen_options[remedy] = None
-            if budget.truncated:
-                break
-        seen_options[option] = None
-        work_options = list(seen_options)
+                options[remedy] = None
+        options[option] = None
+        options = list(options)
         labels = [call.label() for *_, call in questions]
         locations = [display[path] for path in dict.fromkeys(q[2] for q in questions)]
-        details = dict(
-            backend=backend,
-            query=", ".join(labels),
-            where=", ".join(locations),
-            exceeded=exceeded,
-            required_limits=changes,
-            options=work_options,
-            **({"outputs": list(outputs)} if any(k is not None for k in outputs) else {}),
-        )
-        if budget.truncated:
-            details["remedy_search_truncated"] = True
-            details["remedy_trial_limit"] = budget.limit
         return PlanningError(
             ", ".join(labels),
             ", ".join(locations),
             reasons,
-            work_options,
+            options,
             context=context,
-            details=details,
+            details=dict(
+                backend=backend,
+                query=", ".join(labels),
+                where=", ".join(locations),
+                exceeded=exceeded,
+                required_limits=changes,
+                options=options,
+                **({"outputs": list(outputs)} if any(k is not None for k in outputs) else {}),
+            ),
         )
 
     index = next((i for i, (g, _) in enumerate(graph.roots) if not graph.candidates.get(g)), 0)
     root, _ = graph.roots[index]
     goal, parents = _causes(graph, root)
-    budget = _TrialBudget(_MAX_REMEDY_TRIALS)
-    remedies = list(_remedies(graph, index, paths, operators, questions, display, budget=budget))
+    remedies = list(_remedies(graph, index, paths, operators, questions, display))
     options = list(dict.fromkeys(text for text, _ in remedies))
     refusals = graph.refusals.get(goal, ())
     if not options:
@@ -1234,9 +741,6 @@ def planning_error(graph, *, work=None, names=None, context=None):
         task["exceeded"] = {
             "dense_entries": dict(formula=str(dense_entries), value=dense_entries, limit=limit)
         }
-    if budget.truncated:
-        task["remedy_search_truncated"] = True
-        task["remedy_trial_limit"] = budget.limit
     return PlanningError(
         label,
         where,

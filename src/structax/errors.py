@@ -116,17 +116,10 @@ class PlanningError(StructaxError):
     def __str__(self):
         missing = "\n           ".join(self.missing)
         options = "\n           ".join(self._display_options()) or "none"
-        message = (
+        return (
             f"cannot answer  {self.query}\n  at       {self.where}\n"
             f"  missing  {missing}\n  options  {options}"
         )
-        if self._details.get("remedy_search_truncated"):
-            limit = self._details.get("remedy_trial_limit")
-            budget = f" after {limit} trial replans" if limit is not None else ""
-            message += (
-                f"\n  note     remedy search stopped{budget}; additional remedies were not checked"
-            )
-        return message
 
 
 class SearchBudgetExceeded(PlanningError):
