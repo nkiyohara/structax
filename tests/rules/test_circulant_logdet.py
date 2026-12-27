@@ -112,3 +112,22 @@ def test_nonreal_stored_pivot(backend, pivot):
     result = stx.results(stx.logdet(stx.assume(diagonal, stx.positive_definite)))
     assert result.status == stx.Status.VIOLATED
     assert np.isnan(np.asarray(result.value))
+
+
+@pytest.mark.parametrize("diagonal_first", [False, True])
+@pytest.mark.parametrize("pivot", [1e-15, 1e-15 + 1e-15j])
+def test_fourier_roundoff_per_diagonal_entry(backend, diagonal_first, pivot):
+    column = _periodic_gaussian(24)
+    column[0] += 0.01
+    c = stx.circulant(backend.array(column))
+    d = stx.diag(backend.array([1.0, pivot]))
+    product = stx.kron(d, c) if diagonal_first else stx.kron(c, d)
+    result = stx.results(stx.logdet(stx.assume(1 * product, stx.positive_definite)))
+    if pivot.imag:
+        assert result.status == stx.Status.VIOLATED
+        assert np.isnan(np.asarray(result.value))
+    else:
+        indices = np.arange(len(column))
+        matrix = column[(indices[:, None] - indices) % len(column)]
+        expected = 2 * np.linalg.slogdet(matrix)[1] + len(column) * np.log(pivot)
+        assert_ok_value(result, expected, rtol=1e-12, atol=0)

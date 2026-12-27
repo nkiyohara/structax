@@ -650,18 +650,30 @@ def guard_dense_logdet(a, form, value):
     return value
 
 
+def _congruence_axes(basis):
+    if isinstance(basis, Kronecker):
+        for factor in basis.factors:
+            yield from _congruence_axes(factor)
+    else:
+        yield basis
+
+
 def _real_congruence_spectrum(basis, values):
-    """Only Fourier modes share FFT roundoff across the spectrum."""
-    imaginary = kernels.imag(values)
-    axes = basis.factors if isinstance(basis, Kronecker) else (basis,)
-    if not int(values.shape[0]) or not any(isinstance(axis, DFT) for axis in axes):
-        return kernels.all(kernels.is_zero(imaginary))
-    # A small Fourier coefficient can lose digits from the whole transform.
-    # Compare the spectrum with its conjugate at the scale of the largest mode.
-    stages = max(1, (int(values.shape[0]) - 1).bit_length())
-    tolerance = checks.structure_tolerance(stages, imaginary.dtype)
-    scale = kernels.max(kernels.component_abs(values))
-    return 2 * kernels.max(kernels.abs(imaginary)) <= tolerance * scale
+    """Only modes of the same Fourier transform share a roundoff scale."""
+    axes = tuple(_congruence_axes(basis))
+    fourier = tuple(i for i, axis in enumerate(axes) if isinstance(axis, DFT))
+    if not int(values.shape[0]) or not fourier:
+        return kernels.all(kernels.is_zero(kernels.imag(values)))
+    shape = tuple(axis.shape[0] for axis in axes)
+    length = prod(int(shape[i]) for i in fourier)
+    stages = max(1, (length - 1).bit_length())
+    tolerance = checks.structure_tolerance(stages, values.dtype)
+    # Reduce both sides over the transformed axes, leaving one comparison
+    # per stored coordinate so a large diagonal entry cannot mask a small one.
+    grid = kernels.reshape(values, shape=shape)
+    scale = kernels.max(kernels.component_abs(grid), axis=fourier)
+    skew = kernels.max(kernels.abs(kernels.imag(grid)), axis=fourier)
+    return kernels.all(2 * skew <= tolerance * scale)
 
 
 def _congruent_logdet(a, forms):
