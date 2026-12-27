@@ -3740,12 +3740,14 @@
 
 
 <h1 id="lean-proofs">Lean proofs<a class="headerlink" href="#lean-proofs" title="Permanent link">&para;</a></h1>
-<p>Of the 1072 default rules, seven propose preconditioners using numerical heuristics.
-The other 1065 cite <a href="https://lean-lang.org">Lean 4</a> theorems.
-Of these, 1057 cite one of the 843 theorems in the Structax library under <code>lean/</code>, and
-8 cite a lemma of Mathlib directly. The library is built on Mathlib and covers real and
-complex matrices. It contains no <code>sorry</code> or <code>admit</code> and declares no axioms of its own,
-so its proofs rest only on the standard axioms that Mathlib uses. CI builds the library
+<p>Of the 1072 default rules, 1065 cite a Lean 4 theorem. Of these, 1057 cite one of the
+843 theorems in <code>lean/</code>, and 8 cite Mathlib directly. The other 7 rules propose
+numerical preconditioners and cite no theorem. A citation can be a conditional lemma,
+including one that assumes a transformation preserves a property. The counts measure
+references only and do not establish that a selected program is correct. The
+<a href="https://lean-lang.org">Lean 4</a> library in <code>lean/</code> is built on Mathlib, covers real and
+complex matrices, contains no <code>sorry</code> or <code>admit</code>, and declares no axioms of its own, so
+its proofs rest only on the standard axioms that Mathlib uses. CI builds the library
 and checks for <code>sorry</code>, <code>admit</code> and <code>axiom</code> on every change.</p>
 <p>Ordinary planning and execution do not require Lean. The module
 <code>structax.interop.lean</code> provides three kinds of evidence about a plan, described in
@@ -4015,8 +4017,7 @@ the Python execution and its Lean encoding.</p>
 source for the exact steps without running Lean or executing the plan.
 Compiling the source establishes the certificates it contains. This audit
 cannot bind an executable or establish a bound on a call.
-<a href="https://github.com/nkiyohara/structax/issues/138">#138</a> tracks its retirement
-in v0.6.0.</p>
+<a href="https://github.com/nkiyohara/structax/issues/138">#138</a> tracks its retirement.</p>
 <h3 id="a-certificate-for-a-plan">A certificate for a plan<a class="headerlink" href="#a-certificate-for-a-plan" title="Permanent link">&para;</a></h3>
 <p><code>lean.prove(plan)</code> returns a <code>Proof</code>. For each query whose steps are all
 exact and have a symbolic meaning, it emits one theorem, a <em>plan certificate</em>, that

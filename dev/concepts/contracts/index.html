@@ -3298,9 +3298,9 @@ with NaN. A failed integer or boolean answer raises <code>NumericalError</code>,
 cannot hold NaN. Successful counts are returned unchanged under <code>errors="nan"</code>.
 <code>stx.results</code> returns each value with its status and diagnostics,
 and <code>errors="raise"</code> raises <code>NumericalError</code> on the first failure.</p>
-<p>A direct solve with <code>verify_residuals=True</code>, the default, applies the operator
-<span class="arithmatex">\(K\)</span> as written to the returned <span class="arithmatex">\(x\)</span>, independently of the factors the plan used, and
-computes for each right-hand-side column</p>
+<p>With the default <code>verify_residuals=True</code>, a direct square solve applies K as written to
+the returned <span class="arithmatex">\(x\)</span>, independently of the factors the plan used, and computes for each
+right-hand-side column</p>
 <div class="arithmatex">\[
 \eta = \frac{\lVert b - Kx \rVert_2}{M \lVert x \rVert_2 + \lVert b \rVert_2},
 \qquad 0 \leq M \leq \lVert K \rVert_2 .
@@ -3312,33 +3312,40 @@ are lower bounds on <span class="arithmatex">\(\lVert K \rVert_2\)</span>, so <s
 joint backward error of the computed <span class="arithmatex">\(x\)</span>. The values of <span class="arithmatex">\(M\)</span> and <span class="arithmatex">\(\eta\)</span> are themselves
 evaluated in floating point and carry rounding errors, so this relation is not a
 rigorous bound on the computed quantities. When no lower bound is known,
-<span class="arithmatex">\(\lVert Kx \rVert_2\)</span> replaces <span class="arithmatex">\(M \lVert x \rVert_2\)</span>.
-The column is <code>OK</code> only when</p>
+<span class="arithmatex">\(\lVert Kx \rVert_2\)</span> replaces <span class="arithmatex">\(M \lVert x \rVert_2\)</span>. The residual condition</p>
 <div class="arithmatex">\[
 \eta \leq \tau(n, \mathrm{dtype}) = \frac{8 n \epsilon}{1 + 8 n \sqrt{\epsilon}},
 \]</div>
 <p>where <span class="arithmatex">\(n\)</span> is the larger matrix dimension and <span class="arithmatex">\(\epsilon\)</span> the machine epsilon of the
-returned dtype. The tolerance increases monotonically with <span class="arithmatex">\(n\)</span>, is close to
-<span class="arithmatex">\(8 n \epsilon\)</span> for small <span class="arithmatex">\(n\)</span> and stays below <span class="arithmatex">\(\sqrt{\epsilon}\)</span>. If the planner cannot
-check the residual against the original operator, it refuses the checked solve.</p>
+returned dtype, is necessary for <code>OK</code> but not sufficient. A column is <code>OK</code> only when
+it also passes the factorization checks and promise checks of the plan and its value is
+finite. For example, <code>stx.diag(jnp.array([-1.0, 2.0]), stx.positive_definite)</code> gives a
+solve with zero backward error whose status is <code>VIOLATED</code>. The tolerance increases
+monotonically with <span class="arithmatex">\(n\)</span>, is close to <span class="arithmatex">\(8 n \epsilon\)</span> for small <span class="arithmatex">\(n\)</span> and stays below
+<span class="arithmatex">\(\sqrt{\epsilon}\)</span>. If the planner cannot check the residual against the original
+operator, it refuses the checked solve.</p>
 <p>This is a backward-error test, and <code>OK</code> does not bound the forward error
 <span class="arithmatex">\(\lVert x - K^{-1} b \rVert\)</span>. Perturbation theory relates the two through the
 condition number of <span class="arithmatex">\(K\)</span>: for an ill-conditioned <span class="arithmatex">\(K\)</span>, a backward error at the level of
 rounding can correspond to a forward error that is larger by a factor that grows with
-the condition number. With <code>verify_residuals=False</code>, <code>OK</code> reports the retained
-kernel checks and does not certify the backward error. A named iteration is held to
-its own stopping tolerance on the same operator. Probe estimators report sampling
-diagnostics such as <code>standard_error</code>, and the error of SLQ also includes the error of
-finite quadrature. See <a href="../../guide/results-and-failures/#what-a-solve-checks">results and failures</a>.</p>
+the condition number. With <code>verify_residuals=False</code> the residual checks are skipped,
+and <code>OK</code> reports the retained kernel checks, detected promise violations and finiteness
+without certifying the backward error. A named iteration is held to its own stopping
+tolerance on the same operator. Probe estimators report sampling diagnostics such as
+<code>standard_error</code>, and the error of SLQ also includes the error of finite quadrature.
+See <a href="../../guide/results-and-failures/#what-a-solve-checks">results and failures</a>.</p>
 <h2 id="4-memory-and-cost-limits">4. Memory and cost limits<a class="headerlink" href="#4-memory-and-cost-limits" title="Permanent link">&para;</a></h2>
-<p>By default a plan forms no matrix with more entries than the largest input array, and
-forms one through its shorter side. This limit does not bound every output or
+<p>By default (<code>Limits(max_dense_entries=None)</code>), a plan forms no matrix with more entries
+than the largest input array or the longest vector dimension of the queried operators,
+whichever is larger, and forms one through its shorter side. A requested contraction or
+dense readout such as <code>stx.linalg.dense_entries(K)</code> also allows space for its output,
+and an explicit <code>stx.to_dense(a)</code> allows up to 1,000,000 formed entries by default
+(8 MB in float64). An explicit <code>max_dense_entries</code> replaces all of these allowances
+(<code>0</code> forbids forming any new dense matrix). This limit does not bound every output or
 workspace array; <code>Limits.max_stored_entries</code> caps the stored entries of the plan.
 <code>stx.cost</code> reports the cost of a plan before it runs. A plan over
 <code>stx.Limits(max_dense_entries=..., max_stored_entries=..., max_flops=...)</code> is refused,
-not replaced, and the error lists options that would fit. An explicit
-<code>stx.to_dense(a)</code> allows up to 1,000,000 formed entries by default (8 MB in float64),
-and an explicit <code>limits</code> is used unchanged. See
+not replaced, and the error lists options that would fit. See
 <a href="../../guide/planning-and-limits/">planning and limits</a>.</p>
 <h2 id="5-derivatives">5. Derivatives<a class="headerlink" href="#5-derivatives" title="Permanent link">&para;</a></h2>
 <p>The derivative of a query is the derivative of the quantity it names, stated as

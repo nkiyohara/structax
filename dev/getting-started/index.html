@@ -3422,7 +3422,9 @@ as SSA text, one kernel instruction per line, with the check instructions omitte
 example and states the scope of this experimental display, and
 <a href="../concepts/how-it-works/">how it works</a> explains how the plan is chosen.</p>
 <h2 id="when-there-is-no-cheap-plan">When there is no cheap plan<a class="headerlink" href="#when-there-is-no-cheap-plan" title="Permanent link">&para;</a></h2>
-<p>By default a plan may form no matrix with more entries than the largest input array.
+<p>By default a plan may form no matrix with more entries than the largest input array or
+the longest vector dimension of the query; requesting a dense result also allows space
+for that result.
 When no plan fits, Structax refuses before running anything and lists what would work.
 A sparse matrix with no promises can be applied, but not factored without forming it:</p>
 <div class="language-python highlight"><pre><span></span><code><a id="__codelineno-14-1" name="__codelineno-14-1" href="#__codelineno-14-1"></a><span class="kn">import</span><span class="w"> </span><span class="nn">jax.numpy</span><span class="w"> </span><span class="k">as</span><span class="w"> </span><span class="nn">jnp</span>

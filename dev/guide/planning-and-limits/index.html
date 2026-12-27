@@ -3423,8 +3423,10 @@ arrays in input slot order. You can also pass the original query structure
 with real arrays. Execution, factorization, tuning and <code>plan.compile()</code>
 require concrete data.</p>
 <h2 id="the-default-formation-limit">The default formation limit<a class="headerlink" href="#the-default-formation-limit" title="Permanent link">&para;</a></h2>
-<p>With the default <a href="../../reference/planning/"><code>stx.Limits()</code></a>, a plan forms no matrix
-larger than the largest input array. It does not fall back to a dense factorization
+<p>With the default <a href="../../reference/planning/"><code>stx.Limits()</code></a>, a plan forms no matrix with
+more entries than the largest input array or the longest vector dimension of the queried
+operators, whichever is larger; requesting a contraction or dense readout also allows
+space for that output. It does not fall back to a dense factorization
 when a structured route is missing, and it does not switch to an iterative method that
 the query did not name or permit. A query that has no plan within the limits is refused before anything runs,
 with a list of changes that would give one.</p>
@@ -3935,7 +3937,7 @@ main fields are:</p>
 <tbody>
 <tr>
 <td><code>max_dense_entries</code></td>
-<td>The largest matrix, in entries, that a plan may form from an operator that does not store one. <code>None</code>, the default, allows the largest input array; <code>0</code> forbids forming any. <code>stx.to_dense</code> allows 1,000,000 entries when <code>limits</code> is omitted.</td>
+<td>The largest matrix, in entries, that a plan may form from an operator that does not store one. <code>None</code>, the default, allows the larger of the largest input array and the longest vector dimension of the queried operators (plus output space for a requested contraction or dense readout); <code>0</code> forbids forming any. <code>stx.to_dense</code> allows 1,000,000 entries when <code>limits</code> is omitted.</td>
 </tr>
 <tr>
 <td><code>max_flops</code></td>

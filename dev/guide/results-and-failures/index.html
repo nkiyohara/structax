@@ -3759,7 +3759,7 @@ minimizer when <span class="arithmatex">\(A\)</span> has entries near the limits
 or a partially converged update to the weights.</p>
 <h2 id="promises">Promises<a class="headerlink" href="#promises" title="Permanent link">&para;</a></h2>
 <p>A property such as <code>stx.positive_definite</code> is a promise about values the planner does not
-reads. Pass it when you build a leaf, as in <code>stx.dense(M, stx.positive_definite)</code>, or
+read. Pass it when you build a leaf, as in <code>stx.dense(M, stx.positive_definite)</code>, or
 add it to any expression with <code>stx.assume(K, ...)</code>. A plan reports which promises it
 checks and which it uses unchecked: <code>plan.verified</code> and <code>plan.relied_on</code> are tuples of
 <code>(path, property)</code> pairs.</p>
