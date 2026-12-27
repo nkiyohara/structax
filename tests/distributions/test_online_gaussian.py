@@ -2099,6 +2099,75 @@ def test_diagonal_extreme_scale_weight_and_design_ad(autodiff_backend, dtype):
     assert np.all(np.isfinite(to_host_array(dy_big_hw)))
     assert_close(dy_big_hw, [exp_dy_big], rtol=1e-5, atol=0)
 
+    # Opposing-exponent cancellation keeps dh exact on banded streaming and diagonal updates.
+    w_opp, y_opp = (1e20, 1e-20) if dtype == np.float32 else (1e160, 1e-160)
+    z_band = a([0.0])
+    sel1 = stx.selection(backend.array([0]), 2)
+    w_opp_arr, y_opp_arr = a([w_opp]), a([y_opp])
+    dh_band = grad(
+        backend,
+        lambda h: (
+            Gaussian.from_precision(stx.banded((a([1.0, 1.0]), z_band, z_band), (0, -1, 1)))
+            .online(observation_like=stx.diag(h) @ sel1)
+            .condition(stx.diag(h) @ sel1, y_opp_arr, noise_precision=w_opp_arr)
+            .mean()[0]
+        ),
+        a([1.0]),
+    )
+    assert np.all(np.isfinite(to_host_array(dh_band)))
+    assert_close(dh_band, [-y_opp], rtol=1e-5, atol=0)
+
+    if dtype == np.float32:
+        p_o2, h_o2, w_o2, y_o2, exp_dh_o2 = 1e27, 1e-3, 1e25, 1e-12, 1e-14
+        p_c1, h_c1, w_c1, y_c1, exp_dh_c1 = 1e10, 1e-10, 1e29, 1e-36, 9.0e-18 / 1.21
+        p_c2, h_c2, exp_dh_c2 = 1e30, 1e-30, 2e-30
+    else:
+        p_o2, h_o2, w_o2, y_o2, exp_dh_o2 = 1e200, 1e-20, 1e190, 1e-90, 1e-100
+        p_c1, h_c1, w_c1, y_c1, exp_dh_c1 = 1e80, 1e-80, 1e239, 1e-280, 9.0e-122 / 1.21
+        p_c2, h_c2, exp_dh_c2 = 1e240, 1e-240, 2e-240
+
+    w_o2_arr, y_o2_arr = a([w_o2]), a([y_o2])
+    dh_o2 = grad(
+        backend,
+        lambda h: (
+            Gaussian.from_precision(stx.diag(a([p_o2])))
+            .online(observation_like=stx.diag(h))
+            .condition(stx.diag(h), y_o2_arr, noise_precision=w_o2_arr)
+            .mean()[0]
+        ),
+        a([h_o2]),
+    )
+    assert np.all(np.isfinite(to_host_array(dh_o2)))
+    assert_close(dh_o2, [exp_dh_o2], rtol=1e-5, atol=0)
+
+    w_c1_arr, y_c1_arr = a([w_c1]), a([y_c1])
+    dh_c1 = grad(
+        backend,
+        lambda h: (
+            Gaussian.from_precision(stx.diag(a([p_c1])))
+            .online(observation_like=stx.diag(h))
+            .condition(stx.diag(h), y_c1_arr, noise_precision=w_c1_arr)
+            .mean()[0]
+        ),
+        a([h_c1]),
+    )
+    assert np.all(np.isfinite(to_host_array(dh_c1)))
+    assert_close(dh_c1, [exp_dh_c1], rtol=1e-5, atol=0)
+
+    y_two = a([2.0])
+    dh_c2 = grad(
+        backend,
+        lambda h: (
+            Gaussian.from_precision(stx.diag(a([p_c2])), mean=a([1.0]))
+            .online(observation_like=stx.diag(h))
+            .condition(stx.diag(h), y_two, noise_precision=w_one)
+            .mean()[0]
+        ),
+        a([h_c2]),
+    )
+    assert np.all(np.isfinite(to_host_array(dh_c2)))
+    assert_close(dh_c2, [exp_dh_c2], rtol=1e-5, atol=0)
+
 
 def test_banded_multi_row_2d_and_multi_channel_correlated_underflow(backend, dtype):
     a = arrays(backend, dtype)

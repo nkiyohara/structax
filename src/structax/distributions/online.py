@@ -260,13 +260,42 @@ def _peak_exponent(x, *, axis=None):
 
 
 def _scale_pow2(x, shift):
-    """Multiply ``x`` (real or complex) by exact ``2 ** shift`` via safe normal powers of two."""
+    """Multiply ``x`` (real or complex) by exact ``2 ** shift`` via two normal powers of two."""
     one_r = k.ones((), dtype=canonical_dtype(k.real(x)), like=x)
-    s1 = shift // 3
-    rem = shift - s1
-    s2 = rem // 2
-    s3 = rem - s2
-    return ((x * k.ldexp(one_r, s1)) * k.ldexp(one_r, s2)) * k.ldexp(one_r, s3)
+    s1 = shift // 2
+    s2 = shift - s1
+    return (x * k.ldexp(one_r, s1)) * k.ldexp(one_r, s2)
+
+
+def _cancel_opposing3(e1, e2, e3):
+    """Monotonically cancel opposing binary exponents so ``t1 + t2 + t3 == e1 + e2 + e3``.
+
+    Every target exponent lies between ``0`` and its input exponent (``|t_i| <= |e_i|``)
+    and shares the sign of ``e1 + e2 + e3``, so no factor is ever pushed further from 1
+    and same-sign inputs receive zero shift.
+    """
+    zero_i = k.zeros((), dtype=np.int32, like=e1)
+    one_i = k.ones((), dtype=np.int32, like=e1)
+    et = e1 + e2 + e3
+    pos = et >= zero_i
+    w1 = k.where(pos, k.maximum(e1, zero_i), k.maximum(-e1, zero_i))
+    w2 = k.where(pos, k.maximum(e2, zero_i), k.maximum(-e2, zero_i))
+    w3 = k.where(pos, k.maximum(e3, zero_i), k.maximum(-e3, zero_i))
+    total = k.where(pos, et, -et)
+    denom = k.maximum(w1 + w2 + w3, one_i)
+    r1 = (w1 * total) // denom
+    r2 = (w2 * total) // denom
+    r3 = (w3 * total) // denom
+    rem = total - r1 - r2 - r3
+    cap1 = w1 - r1
+    add1 = k.where(rem < cap1, rem, cap1)
+    r1 = r1 + add1
+    rem = rem - add1
+    cap2 = w2 - r2
+    add2 = k.where(rem < cap2, rem, cap2)
+    r2 = r2 + add2
+    r3 = r3 + (rem - add2)
+    return k.where(pos, r1, -r1), k.where(pos, r2, -r2), k.where(pos, r3, -r3)
 
 
 def _scalar_pair3(a, b, c, denom=None, *, prefer_ab=False):
@@ -276,83 +305,34 @@ def _scalar_pair3(a, b, c, denom=None, *, prefer_ab=False):
     b = k.astype(b, dtype=dtype)
     c = k.astype(c, dtype=dtype)
     if prefer_ab and denom is None:
-        # Keep plain (a * b) * c whenever a * b is strictly normal and either |c| <= 1
-        # (so dy = bar * (a * b) is never shrunk and bar * c cannot overflow) or |a * b| >= 1
-        # (so |bar * c| <= |mean|). Otherwise fall back to cube-root exponent balancing with
-        # double-where zero-masking so neither unselected branch leaks 0 * inf = NaN in AD.
+        # Monotonic opposing-exponent cancellation shifts only opposing positive and
+        # negative exponents proportionally toward 1 (zero outer ldexp, zero shift when
+        # all exponents share a sign, and exact 2-factor cancellation when one factor is 0).
         a_det = stop_gradient(a)
         b_det = stop_gradient(b)
         c_det = stop_gradient(c)
-        ma = k.component_abs(a_det)
-        mb = k.component_abs(b_det)
-        mc = k.component_abs(c_det)
-        fin_a = k.isfinite(ma)
-        fin_b = k.isfinite(mb)
-        fin_c = k.isfinite(mc)
+        fin_a = k.isfinite(k.component_abs(a_det))
+        fin_b = k.isfinite(k.component_abs(b_det))
+        fin_c = k.isfinite(k.component_abs(c_det))
         all_fin = fin_a & fin_b & fin_c
         nz_a = _exact_nonzero(a_det) & fin_a
         nz_b = _exact_nonzero(b_det) & fin_b
         nz_c = _exact_nonzero(c_det) & fin_c
 
-        info = np.finfo(canonical_dtype(ma))
-        tiny = float(info.tiny)
-        fmax = float(info.max)
-        ab_mag = k.component_abs(a_det * b_det)
-        ab_normal = all_fin & nz_a & nz_b & k.isfinite(ab_mag) & (ab_mag >= tiny) & (ab_mag <= fmax)
-        use_plain = ab_normal & ((mc <= 1) | (ab_mag >= 1))
-
-        zero_v = k.zeros((), dtype=dtype, like=a)
-        a_p = k.where(use_plain, a, zero_v)
-        b_p = k.where(use_plain, b, zero_v)
-        c_p = k.where(use_plain, c, zero_v)
-        a_b = k.where(use_plain, zero_v, a)
-        b_b = k.where(use_plain, zero_v, b)
-        c_b = k.where(use_plain, zero_v, c)
-
-        bal_fin = all_fin & ~use_plain
-        bal_nz_a = nz_a & ~use_plain
-        bal_nz_b = nz_b & ~use_plain
-        bal_nz_c = nz_c & ~use_plain
-        ea = _floor_exp(a_b)
-        eb = _floor_exp(b_b)
-        ec = _floor_exp(c_b)
-        zero_i = k.zeros((), dtype=np.int32, like=ea)
-
-        all3 = bal_fin & bal_nz_a & bal_nz_b & bal_nz_c
-        et = ea + eb + ec
-        t1 = et // 3
-        trem = et - t1
-        t2 = trem // 2
-        t3 = trem - t2
-
-        two_bc = bal_fin & ~bal_nz_a & bal_nz_b & bal_nz_c
-        ebc = eb + ec
-        ubc1 = ebc // 2
-        ubc2 = ebc - ubc1
-
-        two_ac = bal_fin & bal_nz_a & ~bal_nz_b & bal_nz_c
-        eac = ea + ec
-        uac1 = eac // 2
-        uac2 = eac - uac1
-
-        two_ab = bal_fin & bal_nz_a & bal_nz_b & ~bal_nz_c
-        eab = ea + eb
-        uab1 = eab // 2
-        uab2 = eab - uab1
-
-        sa = k.where(all3, t1 - ea, k.where(two_ac, uac1 - ea, k.where(two_ab, uab1 - ea, zero_i)))
-        sb = k.where(all3, t2 - eb, k.where(two_bc, ubc1 - eb, k.where(two_ab, uab2 - eb, zero_i)))
-        sc = k.where(all3, t3 - ec, k.where(two_bc, ubc2 - ec, k.where(two_ac, uac2 - ec, zero_i)))
-
-        a_s = _scale_pow2(a_b, sa)
-        b_s = _scale_pow2(b_b, sb)
-        c_s = _scale_pow2(c_b, sc)
+        zero_i = k.zeros((), dtype=np.int32, like=a_det)
+        ea = k.where(all_fin & nz_a, _floor_exp(a_det), zero_i)
+        eb = k.where(all_fin & nz_b, _floor_exp(b_det), zero_i)
+        ec = k.where(all_fin & nz_c, _floor_exp(c_det), zero_i)
+        t1, t2, t3 = _cancel_opposing3(ea, eb, ec)
+        a_s = _scale_pow2(a, t1 - ea)
+        b_s = _scale_pow2(b, t2 - eb)
+        c_s = _scale_pow2(c, t3 - ec)
         # Keep zero factors in the inner pair (and as third when two are zero)
         # so neither forward nor reverse passes can produce inf * 0 = NaN.
-        swap_bc = two_ab | (bal_fin & ~bal_nz_a & ~bal_nz_b & bal_nz_c)
+        swap_bc = all_fin & ((nz_a & nz_b & ~nz_c) | (~nz_a & ~nz_b & nz_c))
         p2 = k.where(swap_bc, c_s, b_s)
         p3 = k.where(swap_bc, b_s, c_s)
-        return k.where(use_plain, a_p * b_p, a_s * p2), k.where(use_plain, c_p, p3)
+        return a_s * p2, p3
     ma = k.component_abs(stop_gradient(a))
     mb = k.component_abs(stop_gradient(b))
     mc = k.component_abs(stop_gradient(c))
