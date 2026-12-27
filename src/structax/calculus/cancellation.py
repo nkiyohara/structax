@@ -552,9 +552,11 @@ def _bounded_terms(a):
     terms = []
     for weight, term in zip(a.weights, a.terms, strict=True):
         entries = _bounded_entries(term)
+        if type(weight) is int and weight == 1 and entries[0].dtype.kind == "c":
+            terms.append(entries)
+            continue
         weight, error = _stored_weight(weight, entries[0])
-        value, imaginary = _real_part(weight)
-        terms.append(_bounded_product((value, imaginary + error), entries))
+        terms.append(_bounded_product(_stored_value(weight, error), entries))
     return terms
 
 
@@ -581,18 +583,16 @@ def _bounded_entries(a):
         return reduce(_bounded_product, map(_bounded_entries, a.factors))
     if isinstance(a, Kronecker):
         return reduce(_bounded_tensor, map(_bounded_entries, a.factors))
-    value, error = _real_part(ask(diagonal(a)))
+    value, error = _stored_value(ask(diagonal(a)))
     if isinstance(a, (Diagonal, Identity)):
         return value, error
     limits = np.finfo(_inexact(value.dtype))
     return value, error + float(limits.eps) * kernels.abs(value) + float(limits.tiny)
 
 
-def _real_part(x):
-    """The real part of X, and its distance to X. A stored subnormal number in either part
-    has an error as well, since it can be read as zero."""
-    value, error = kernels.real(x), kernels.abs(kernels.imag(x))
-    return value, error if value.dtype.kind in "iu" else _hidden(error, x)
+def _stored_value(x, error=0):
+    """Keep both components. The absolute error is real, including hidden digits in either."""
+    return x, _size(x, error)[1]
 
 
 def _hidden(error, x):
@@ -618,7 +618,7 @@ def _converted(pair, dtype):
     if value.dtype.kind in "iu":
         limits, size = np.finfo(dtype), kernels.abs(rounded)
         lost = kernels.where(size < 2.0 ** (limits.nmant + 1), 0, float(limits.eps) * size)
-        error = kernels.astype(error, dtype=dtype) + lost
+        error = kernels.astype(error, dtype=limits.dtype) + lost
     return rounded, error
 
 
@@ -636,16 +636,23 @@ def _bounded_sum(left, right):
         x, y = (kernels.astype(part[0], dtype=_inexact(dtype)) for part in (left, right))
         return left[0] + right[0], left[1] + right[1] + _integer_error(x + y, dtype)
     (x, dx), (y, dy) = _converted(left, dtype), _converted(right, dtype)
-    # The error of an addition, after D. E. Knuth, The Art of Computer Programming, 4.2.2.
     value = x + y
+    error = dx + dy
+    for parts in zip(_real_parts(x), _real_parts(y), _real_parts(value), strict=True):
+        error = error + _sum_error(*parts)
+    return value, error
+
+
+def _sum_error(x, y, value):
+    # The error of an addition, after D. E. Knuth, The Art of Computer Programming, 4.2.2.
     change = value - x
     error = kernels.abs((x - (value - change)) + (y - change))
     # It can underflow beside an entry whose last digit does.
-    limits = np.finfo(dtype)
+    limits = np.finfo(value.dtype)
     floor = float(limits.tiny) / float(limits.eps)
     small = (kernels.abs(x) < floor) | (kernels.abs(y) < floor)
     trivial = kernels.eq(x, 0) | kernels.eq(y, 0) | kernels.eq(x, -y)
-    return value, dx + dy + _raised(error, small & ~trivial)
+    return _raised(error, small & ~trivial)
 
 
 def _bounded_product(left, right):
@@ -658,6 +665,20 @@ def _bounded_product(left, right):
         return left[0] * right[0], left[1] + right[1] + _integer_error(x * y, dtype)
     (x, dx), (y, dy) = _converted(left, dtype), _converted(right, dtype)
     value, limits = x * y, np.finfo(dtype)
+    if dtype.kind == "c":
+        # Each input radius bounds either component. Sum the two output radii
+        # to bound the modulus, counting cancellation inside the product too.
+        a, b = _real_parts(x)
+        c, d = _real_parts(y)
+
+        def component(u, v, actual):
+            first = _bounded_product((a, dx), (u, dy))
+            second = _bounded_product((b, dx), (v, dy))
+            estimate, error = _bounded_sum(first, second)
+            # Native complex multiplication may fuse a multiply and an add.
+            return error + kernels.abs(actual - estimate)
+
+        return value, component(c, -d, kernels.real(value)) + component(d, c, kernels.imag(value))
     size = kernels.abs(value)
     known_x, known_y = kernels.eq(dx, 0), kernels.eq(dy, 0)
     zero = kernels.eq(x, 0) & known_x | kernels.eq(y, 0) & known_y
