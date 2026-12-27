@@ -66,6 +66,7 @@ def cholesky_update(lower, u, weights, *, bandwidth=None, rtol=None, backend):
     eps = real_info.eps
     tiny = float(real_info.tiny)
     safe_lo = float(np.sqrt(real_info.tiny))
+    is_complex = k.dtype_of(lower.dtype).kind == "c"
     cutoff = _relative_tolerance(rtol, eps)
     downdate_lo = float(np.sqrt(real_info.tiny / max(cutoff, eps)) * 4.0)
     indices = k.arange(u, n=n)
@@ -112,30 +113,35 @@ def cholesky_update(lower, u, weights, *, bandwidth=None, rtol=None, backend):
             xi = x[0] if band else k.gather(x, i)
             magnitude = k.abs(sign)
             weight_root = k.where(magnitude > 0, k.sqrt(k.where(magnitude > 0, magnitude, 1)), 0)
-            # Detach the pivot scale outside [sqrt(tiny), 1]: for scale > 1, scaling keeps
-            # bar_radicand = bar_r * scale / 2 normal and avoids 1/scale^2 cancellation;
-            # inside [sqrt(tiny), 1], unit scale (when xi == 0 or |xi|*sqrt(|w|) >= sqrt(tiny)
-            # and |w| >= tiny) keeps conj(xi)*(sign*xi) normal without shrinking bar_radicand.
-            zero_xi = k.eq(k.abs(xi), 0)
             xi_term = k.abs(xi) * weight_root
-            scale = backend.stop_gradient(k.maximum(k.abs(d), xi_term))
+            scale = k.maximum(k.abs(d), xi_term)
             scale_pos = k.where(scale > 0, scale, 1)
-            unit_scale = (
-                (scale >= safe_lo)
-                & (scale <= 1)
-                & (zero_xi | ((xi_term >= safe_lo) & (magnitude >= tiny)))
-                & ((sign >= 0) | (scale >= downdate_lo))
-            )
-            safe_scale = k.where(unit_scale, 1, scale_pos)
-            xi_scaled = xi / safe_scale
-            radicand = (d / safe_scale) ** 2 + k.real(k.conj(xi_scaled) * (sign * xi_scaled))
-            d_det = backend.stop_gradient(d)
-            xi_det = backend.stop_gradient(xi)
-            sign_det = backend.stop_gradient(sign)
-            xi_norm = xi_det / scale_pos
-            radicand_norm = (d_det / scale_pos) ** 2 + k.real(
-                k.conj(xi_norm) * (sign_det * xi_norm)
-            )
+            # Only detach scale_pos when large (> 2**16), where JAX 0.10.2's 1/scale**2
+            # reverse pass can flush under tiny cotangents. For real pivots inside
+            # [sqrt(tiny), 1] where both d^2 and |xi|*(|w|*|xi|) are strictly normal,
+            # unit scale also avoids shrinking bar_radicand = g * scale under tiny g.
+            scale_safe = k.where(scale_pos > 65536.0, backend.stop_gradient(scale_pos), scale_pos)
+            if is_complex:
+                safe_scale = scale_safe
+                xi_s = xi / safe_scale
+                radicand = (d / safe_scale) ** 2 + k.real(k.conj(xi_s) * (sign * xi_s))
+                radicand_norm = radicand
+            else:
+                zero_xi = k.eq(k.abs(xi), 0)
+                unit_scale = (
+                    (k.abs(d) >= safe_lo)
+                    & (scale <= 1)
+                    & (zero_xi | ((xi_term >= safe_lo) & (magnitude >= tiny)))
+                    & ((sign >= 0) | (scale >= downdate_lo))
+                )
+                safe_scale = k.where(unit_scale, 1, scale_safe)
+                xi_s = xi / safe_scale
+                radicand = (d / safe_scale) ** 2 + k.real(k.conj(xi_s) * (sign * xi_s))
+                scale_det = backend.stop_gradient(scale_pos)
+                xi_norm = backend.stop_gradient(xi) / scale_det
+                radicand_norm = (backend.stop_gradient(d) / scale_det) ** 2 + k.real(
+                    k.conj(xi_norm) * (backend.stop_gradient(sign) * xi_norm)
+                )
             finite = (
                 k.isfinite(radicand) & k.isfinite(radicand_norm) & k.isfinite(d) & k.isfinite(xi)
             )
@@ -143,15 +149,9 @@ def cholesky_update(lower, u, weights, *, bandwidth=None, rtol=None, backend):
             resolved = finite & positive & (radicand_norm > cutoff)
             failure = k.where(finite & ~positive, 3, 2)
             code = k.maximum(code, k.where(resolved, 0, failure))
+            r = k.where(resolved, safe_scale * k.sqrt(k.where(resolved, radicand, 1)), 1)
             den = k.where(resolved, d, 1)
-            s = xi / den
-            s_zero = k.where(zero_xi, s, 0)
-            # Outside the unit-scale band, keep both exact dL/dd = 1 and exact second
-            # derivative d^2 r / dxi^2 = sign / d at xi == 0 via flat = sqrt(1 + sign |s|^2).
-            flat = k.sqrt(1 + k.real(k.conj(s_zero) * (sign * s_zero)))
-            r_scaled = safe_scale * k.sqrt(k.where(resolved, radicand, 1))
-            r = k.where(resolved, k.where(zero_xi & ~unit_scale, den * flat, r_scaled), 1)
-            c = k.where(zero_xi & ~unit_scale, flat, r / den)
+            c, s = r / den, xi / den
             updated = (column + sign * k.conj(s) * x) / c
             tail = c * x - s * updated
             if band:

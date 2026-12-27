@@ -2665,19 +2665,40 @@ def test_scaled_mul3_complex_and_transforms(autodiff_backend, dtype):
         expected_r = np.sqrt(np.float64(d_c) ** 2 + np.float64(wt_c) * np.float64(u_c) ** 2)
         assert_close(r_c[0, 0], expected_r, rtol=1e-5, atol=0)
 
-    # cholesky_update preserves exact dL/dd at u == 0 and u == d/2 under tiny cotangents,
+    # Complex cholesky_update near sqrt(tiny) avoids subnormal Re/Im squaring loss.
+    for d_cx, u_re in ((1.115e-19, 1.0265e-19), (4.0e-19, 1.05e-19)):
+        u_cx = complex(u_re, u_re)
+        r_cx, code_cx = cholesky_update(
+            ac([[d_cx, 1.0], [0.0, 0.0]]), ac([[u_cx], [0.0]]), ar([1.0]), bandwidth=1
+        )
+        assert int(code_cx) == 0
+        expected_cx = np.sqrt(np.float64(d_cx) ** 2 + 2.0 * np.float64(u_re) ** 2)
+        assert_close(r_cx[0, 0].real / expected_cx, 1.0, rtol=1e-5, atol=0)
+        if backend.name == "jax":
+            with jax.disable_jit():
+                r_eager, code_eager = cholesky_update(
+                    ac([[d_cx, 1.0], [0.0, 0.0]]), ac([[u_cx], [0.0]]), ar([1.0]), bandwidth=1
+                )
+            assert int(code_eager) == 0
+            assert_close(r_eager[0, 0].real / expected_cx, 1.0, rtol=1e-5, atol=0)
+
+    # cholesky_update preserves exact dL/dd at u == 0, tiny u, and u == d/2 under tiny cotangents,
     # as well as exact second derivatives d^2 L / du^2 at u == 0.
     d_id, g_id = (
         (float(2.0**-60), float(2.0**-100))
         if dtype == np.float32
         else (float(2.0**-500), float(2.0**-600))
     )
+    u_tiny_val = float(2.0**-80) if dtype == np.float32 else float(2.0**-550)
     d_edge = float(2.0**-62) if dtype == np.float32 else float(2.0**-510)
+    u_edge_q = float(2.0**-64) if dtype == np.float32 else float(2.0**-512)
     l_id = ar([[d_id, 1.0], [0.0, 0.0]])
     l_edge = ar([[d_edge, 1.0], [0.0, 0.0]])
     u_zero = ar([[0.0], [0.0]])
+    u_tiny = ar([[u_tiny_val], [0.0]])
     u_half = ar([[0.5 * d_id], [0.0]])
     u_edge_half = ar([[0.5 * d_edge], [0.0]])
+    u_edge_quarter = ar([[u_edge_q], [0.0]])
     w_id = ar([1.0])
     g_mat = ar([[g_id, 0.0], [0.0, 0.0]])
     if backend.name == "jax":
@@ -2685,6 +2706,10 @@ def test_scaled_mul3_complex_and_transforms(autodiff_backend, dtype):
             lambda lower: cholesky_update(lower, u_zero, w_id, bandwidth=1)[0], l_id
         )
         grad_d = vjp_id(g_mat)[0][0, 0]
+        _, vjp_tiny = jax.vjp(
+            lambda lower: cholesky_update(lower, u_tiny, w_id, bandwidth=1)[0], l_id
+        )
+        grad_d_tiny = vjp_tiny(g_mat)[0][0, 0]
         _, vjp_half = jax.vjp(
             lambda lower: cholesky_update(lower, u_half, w_id, bandwidth=1)[0], l_id
         )
@@ -2693,6 +2718,10 @@ def test_scaled_mul3_complex_and_transforms(autodiff_backend, dtype):
             lambda lower: cholesky_update(lower, u_edge_half, w_id, bandwidth=1)[0], l_edge
         )
         grad_d_edge = vjp_edge(g_mat)[0][0, 0]
+        _, vjp_edge_q = jax.vjp(
+            lambda lower: cholesky_update(lower, u_edge_quarter, w_id, bandwidth=1)[0], l_edge
+        )
+        grad_d_edge_q = vjp_edge_q(g_mat)[0][0, 0]
 
         # Second derivatives at u == 0 (unit pivot, scaled pivot d=2 w=3, and public online stream).
         l_u1 = ar([[1.0, 1.0], [0.0, 0.0]])
@@ -2731,6 +2760,10 @@ def test_scaled_mul3_complex_and_transforms(autodiff_backend, dtype):
         l_out, _ = cholesky_update(l_req, u_zero, w_id, bandwidth=1)
         grad_d = torch.autograd.grad(l_out, l_req, grad_outputs=g_mat)[0][0, 0]
 
+        l_req_t = l_id.detach().clone().requires_grad_(True)
+        l_out_t, _ = cholesky_update(l_req_t, u_tiny, w_id, bandwidth=1)
+        grad_d_tiny = torch.autograd.grad(l_out_t, l_req_t, grad_outputs=g_mat)[0][0, 0]
+
         l_req_h = l_id.detach().clone().requires_grad_(True)
         l_out_h, _ = cholesky_update(l_req_h, u_half, w_id, bandwidth=1)
         grad_d_half = torch.autograd.grad(l_out_h, l_req_h, grad_outputs=g_mat)[0][0, 0]
@@ -2738,6 +2771,10 @@ def test_scaled_mul3_complex_and_transforms(autodiff_backend, dtype):
         l_req_e = l_edge.detach().clone().requires_grad_(True)
         l_out_e, _ = cholesky_update(l_req_e, u_edge_half, w_id, bandwidth=1)
         grad_d_edge = torch.autograd.grad(l_out_e, l_req_e, grad_outputs=g_mat)[0][0, 0]
+
+        l_req_eq = l_edge.detach().clone().requires_grad_(True)
+        l_out_eq, _ = cholesky_update(l_req_eq, u_edge_quarter, w_id, bandwidth=1)
+        grad_d_edge_q = torch.autograd.grad(l_out_eq, l_req_eq, grad_outputs=g_mat)[0][0, 0]
 
         # Second derivative at u == 0 on PyTorch (d=2, w=3 -> 1.5).
         u_req = ar([0.0, 0.0]).detach().clone().requires_grad_(True)
@@ -2747,8 +2784,17 @@ def test_scaled_mul3_complex_and_transforms(autodiff_backend, dtype):
         (g2_d2,) = torch.autograd.grad(g1_d2[0], u_req)
         assert_close(g2_d2[0], 1.5, rtol=1e-5, atol=0)
     assert_close(grad_d, g_id, rtol=1e-5, atol=0)
+    assert_close(grad_d_tiny, g_id, rtol=1e-5, atol=0)
     assert_close(grad_d_half, g_id / np.sqrt(1.25), rtol=1e-5, atol=0)
     assert_close(grad_d_edge, g_id / np.sqrt(1.25), rtol=1e-5, atol=0)
+    assert_close(grad_d_edge_q, g_id * np.sqrt(1.0625), rtol=1e-5, atol=0)
+
+    # Tiny d below sqrt(tiny) with u above sqrt(tiny) stays on scaled branch (no d^2 FTZ).
+    r_sub_d, code_sub_d = cholesky_update(
+        ar([[u_edge_q, 1.0], [0.0, 0.0]]), ar([[d_edge], [0.0]]), w_id, bandwidth=1
+    )
+    assert int(code_sub_d) == 0
+    assert_close(r_sub_d[0, 0] / np.hypot(u_edge_q, d_edge), 1.0, rtol=1e-5, atol=0)
 
 
 def test_scaled_mul3_numpy_complex_safe_sum(dtype):
@@ -2811,6 +2857,15 @@ def test_scaled_mul3_numpy_complex_safe_sum(dtype):
                 (4.86e-19, 8.64e-20, 1.0),
             )
         ]
+        cx_results = [
+            cholesky_update(
+                np.array([[d_cx, 1.0], [0.0, 0.0]], dtype=cdtype),
+                np.array([[complex(u_re, u_re)], [0.0]], dtype=cdtype),
+                np.array([1.0], dtype=dtype),
+                bandwidth=1,
+            )
+            for d_cx, u_re in ((1.115e-19, 1.0265e-19), (4.0e-19, 1.05e-19))
+        ]
     assert isinstance(out, np.ndarray)
     assert np.all(np.isfinite(out))
     assert_close(out, [complex(-2.0 * t_big, 2.0 * t_big)], rtol=1e-5, atol=0)
@@ -2837,3 +2892,9 @@ def test_scaled_mul3_numpy_complex_safe_sum(dtype):
         assert int(code_c) == 0
         expected_r = np.sqrt(np.float64(d_c) ** 2 + np.float64(wt_c) * np.float64(u_c) ** 2)
         assert_close(r_c[0, 0], expected_r, rtol=1e-5, atol=0)
+    for (r_cx, code_cx), (d_cx, u_re) in zip(
+        cx_results, ((1.115e-19, 1.0265e-19), (4.0e-19, 1.05e-19)), strict=True
+    ):
+        assert int(code_cx) == 0
+        expected_cx = np.sqrt(np.float64(d_cx) ** 2 + 2.0 * np.float64(u_re) ** 2)
+        assert_close(r_cx[0, 0].real / expected_cx, 1.0, rtol=1e-5, atol=0)
