@@ -33,7 +33,7 @@ from ..operators import (
 from ..operators.helpers import checked_index_data
 from ..operators.positive_scalars import PositiveScalar
 from ..properties import positive_definite
-from ..queries import apply, dense_entries, working_precision
+from ..queries import apply, dense_entries, solve, working_precision
 from ..result import Result, Status
 from ..rules import Rules
 from ._common import _adjoint, _connect, _result, _worst
@@ -747,6 +747,8 @@ def _block_resolution(root, design, weight, status):
     # Later rows can resolve directions left uncertain by the first row.
     # Compare the whole block's observed precision to the final marginal
     # variances, requiring half the digits to survive as in batch conditioning.
+    # The verdict belongs to this block: it neither sees earlier blocks nor
+    # anticipates later ones, so it depends on how the rows are grouped.
     root = stop_gradient(k.where(status == 0, root, 0))
     variance = k.sum(k.real(root * k.conj(root)), axis=1)
     weighted = k.sqrt(stop_gradient(weight))[:, None] * stop_gradient(design)
@@ -1448,7 +1450,11 @@ class OnlineGaussian(PyTreeNode):
         return self._answer(value)
 
     def as_gaussian(self) -> Gaussian:
-        """Expose a law guarded by this state's stored status."""
+        """Expose a law guarded by this state's stored status.
+
+        A dense state forms its covariance from the root, which rounds the entries.
+        `log_prob` on the state probes for a lost direction. This law does not.
+        """
         f, _ = self._safe()
         is_dense = self._kind == "dense"
         if is_dense:
@@ -1470,8 +1476,63 @@ class OnlineGaussian(PyTreeNode):
 
     @domain_function
     def log_prob(self, x, *, event_axis: int | None = None) -> Result[Any]:
-        """Return the log density of each event."""
-        return self.as_gaussian().log_prob.results(x, event_axis=event_axis)
+        """Return the log density of each event.
+
+        A dense state forms its covariance from its root, and rounding can lose a
+        direction that the observations have made sharp. The density is then
+        `UNRESOLVED` if a fixed set of probes finds the loss. The probes can miss
+        a direction that is nearly orthogonal to all of them.
+        """
+        law = self.as_gaussian()
+        if self._kind != "dense":
+            return law.log_prob.results(x, event_axis=event_axis)
+        # The density and the check share one factorization of the covariance.
+        law = law.factor()
+        answer = law.log_prob.results(x, event_axis=event_axis)
+        check = k.where(self._probes_resolved(law), 0, int(Status.UNRESOLVED))
+        # A failure of the density itself says more than this check.
+        status = k.where(
+            answer.status == 0,
+            k.astype(check, dtype=array_dtype(answer.status)),
+            answer.status,
+        )
+        value = k.where(status == 0, answer.value, float("nan"))
+        return replace(answer, value=_connect(value, status == 0, self, x), status=status)
+
+    def _probes_resolved(self, law):
+        """Look for a direction that S holds but the rounded Σ = S Sᴴ has lost.
+
+        Rounding the entries of Σ moves the variance of vᴴ x by about
+        ε Σⱼ |vⱼ|² Σⱼⱼ. A variance within 4ε of that sum can change by a quarter or
+        more, even though every coordinate variance is accurate.
+
+        One step of inverse iteration from four fixed starts proposes directions v,
+        and S gives their variances. With the factor of Σ this takes O(n²), where a
+        certificate over all directions would need another O(n³) decomposition. The
+        smallest ratio is at most the ratio of any v, so apart from its own rounding
+        the check refuses only a covariance that has lost a direction, and v needs no
+        residual check. The converse fails. A sharp direction nearly orthogonal to
+        all four starts, or a mixture of several sharp ones, can be missed.
+        """
+        root = stop_gradient(self._safe()[0])
+        spread = k.sqrt(k.sum(k.real(root * k.conj(root)), axis=1))[:, None]
+        index = k.astype(k.arange(root, n=root.shape[0]) + 1, dtype=spread.dtype)
+        waves = k.astype(k.arange(root, n=4) + 1, dtype=spread.dtype)
+        starts = k.cos(index[:, None] ** 2 * waves[None, :])
+        probe = results(
+            solve(law.covariance, k.astype(spread * starts, dtype=root.dtype)),
+            limits=self.limits,
+            rules=self._rules,
+            verify_residuals=False,
+        )
+        # Weigh coordinates by their spreads, so their units do not matter.
+        scaled = spread * stop_gradient(probe.value)
+        peak = k.max(k.abs(scaled), axis=0)
+        scaled = scaled / k.where(peak > 0, peak, 1)[None, :]
+        rows = root / k.where(spread > 0, spread, 1)
+        variance = k.sum(k.abs(_adjoint(rows) @ scaled) ** 2, axis=0)
+        limit = 4 * np.finfo(canonical_dtype(spread)).eps * k.sum(k.abs(scaled) ** 2, axis=0)
+        return k.all(variance > limit)
 
     @domain_function
     def sample(self, key, *, num_samples: int | None = None) -> Result[Any]:

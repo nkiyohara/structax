@@ -1,6 +1,7 @@
 """Acceptance workloads for the fixed-shape Gaussian stream."""
 
 import warnings
+from dataclasses import replace
 
 import jax
 import jax.numpy as jnp
@@ -3035,3 +3036,259 @@ def test_scaled_mul3_numpy_complex_safe_sum(dtype):
         assert int(code_cx) == 0
         expected_cx = np.sqrt(np.float64(d_cx) ** 2 + 2.0 * np.float64(u_re) ** 2)
         assert_close(r_cx[0, 0].real / expected_cx, 1.0, rtol=1e-5, atol=0)
+
+
+def _contrasts(dtype, complex_data):
+    """The rows [1, i] and [1, -i], or [1, 1] and [1, -1] for real data."""
+    unit = 1j if complex_data else 1.0
+    return np.array([[1, unit], [1, -unit]], dtype=np.result_type(dtype, unit))
+
+
+@pytest.mark.parametrize("complex_data", [False, True])
+def test_block_resolution_depends_on_grouping(backend, dtype, complex_data):
+    rows = _contrasts(dtype, complex_data)
+    a = arrays(backend, rows.dtype)
+    initial = Gaussian.from_covariance(stx.dense(a(np.eye(2)))).online()
+    data = a(np.ones(2))
+    tol = np.finfo(dtype).eps ** 0.5
+
+    def update(state, h, noise):
+        return state.condition(stx.dense(a(h)), data[: len(h)], noise=noise)
+
+    # The first row alone leaves both coordinates uncertain. The second resolves them.
+    noise = 1e-4 if dtype == np.float32 else 1e-9
+    first = update(initial, rows[:1], noise)
+    assert first.status == stx.Status.UNRESOLVED
+    assert update(first, rows[1:], noise).status == stx.Status.UNRESOLVED
+    block = update(initial, rows, noise)
+    assert block.status == stx.Status.OK
+    assert_close(block.variance(), np.full(2, noise / (noise + 2)), rtol=tol, atol=0)
+
+    # Repeating one row accumulates within a block, but not from one update to the next.
+    # The precision 1 / noise is on either side of the limit for one row and for two.
+    last = 2e-4 if dtype == np.float32 else 1e-8
+    for noise in (1.0, 1e-2, 1e-3, last):
+        single = update(update(initial, rows[:1], noise), rows[:1], noise)
+        double = update(initial, rows[[0, 0]], noise)
+        assert single.status == stx.Status.OK
+        assert double.status == (stx.Status.UNRESOLVED if noise == last else stx.Status.OK)
+        for state in (single,) if noise == last else (single, double):
+            exact = (noise + 2) / (noise + 4)
+            assert_close(state.variance(), np.full(2, exact), rtol=tol, atol=0)
+            sharp = np.sum(np.abs(rows[0] @ to_host_array(state._factor)) ** 2)
+            assert_close(sharp, 2 * noise / (noise + 4), rtol=tol, atol=0)
+
+
+@pytest.fixture
+def full_matmul_precision():
+    """Round JAX products as float32. NVIDIA GPUs may use TF32, with 10-bit fractions."""
+    with jax.default_matmul_precision("highest"):
+        yield
+
+
+def _long_stream(rows, steps):
+    """Repeat one row with observations t, then return the state and its exact law."""
+    row = rows[0]
+    dtype = np.finfo(row.dtype).dtype
+    initial = Gaussian.from_covariance(stx.dense(jnp.eye(2, dtype=row.dtype))).online()
+
+    def final(weight, t):
+        def step(state, _):
+            y = t * jnp.ones(1, dtype=row.dtype)
+            return state.condition(stx.dense(row[None]), y, noise_precision=weight), None
+
+        return jax.lax.scan(step, initial, None, length=steps)[0]
+
+    def exact(noise):
+        total = steps * float(dtype.type(1 / noise))
+        # Σ = I - total hᴴ h / (1 + 2 total), with variance 1 / (1 + 2 total) along hᴴ.
+        return total, 1 / (1 + 2 * total)
+
+    return final, exact
+
+
+# The bounds below are multiples of the machine epsilon of the stored dtype.
+@pytest.mark.usefixtures("full_matmul_precision")
+@pytest.mark.parametrize("complex_data", [False, True])
+def test_long_repeated_stream(dtype, complex_data):
+    rows = _contrasts(dtype, complex_data)
+    final, exact = _long_stream(rows, 10_000)
+    solve = jax.jit(final)
+    single = dtype == np.float32
+    one = dtype(1)
+
+    def image(weight, t):
+        return jnp.real(rows[0] @ final(weight, t).mean())
+
+    def density(weight, x):
+        return final(weight, dtype(0)).log_prob(x)
+
+    image_grad = jax.jit(jax.grad(image, argnums=1))
+    density_grad = jax.jit(jax.grad(density))
+    # Bounds: the coordinate moments, then the relative error along the observed row,
+    # whose variance is known to about eps / least once the covariance is formed.
+    moments = 1e-3 if single else 1e-12
+    sharp = {1.0: 1e-2, 1e-2: 0.25} if single else {1.0: 1e-11, 1e-6: 1e-5}
+    for noise in (1.0, 1e-2, 1e-3) if single else (1.0, 1e-6):
+        weight = dtype(1 / noise)
+        total, least = exact(noise)
+        state = solve(weight, one)
+        assert state.status == stx.Status.OK
+        assert_close(state.mean(), total * least * rows[0].conj(), rtol=moments, atol=0)
+        assert_close(state.variance(), np.full(2, 1 - total * least), rtol=moments, atol=0)
+        assert_close(image_grad(weight, one), 2 * total * least, rtol=moments, atol=0)
+        predicted = state.predict(stx.dense(rows[:1]), noise=noise).variance()
+        rounding = 16 * np.finfo(dtype).eps
+        assert_close(predicted, [2 * least + noise], rtol=rounding, atol=rounding)
+
+        root = np.asarray(state._factor)
+        smallest = np.linalg.eigvalsh(root @ root.conj().T)[0]
+        assert smallest > -4 * np.finfo(dtype).eps
+        x = (0.3 * rows[1].conj() + 0.5 * least**0.5 * rows[0].conj()).astype(rows.dtype)
+        # Zero observations keep the mean at zero, so only the covariance matters here.
+        answer = solve(weight, dtype(0)).log_prob.results(x)
+        slope = density_grad(weight, x)
+        if noise not in sharp:
+            # The coordinate moments above survive after the covariance is singular.
+            # Its Cholesky factor can also break down, which reads as VIOLATED.
+            assert answer.status != stx.Status.OK
+            assert np.isnan(answer.value) and np.isnan(slope)
+            continue
+        kept = np.sum(np.abs(rows[0] @ root) ** 2) / 2
+        assert_close([kept, smallest], [least, least], rtol=sharp[noise], atol=0)
+        assert answer.status == stx.Status.OK
+        square = np.abs(rows[0].astype(complex) @ x.astype(complex)) ** 2
+        scale = 1 if complex_data else 0.5
+        quadratic = np.sum(np.abs(x.astype(complex)) ** 2) + total * square
+        value = -scale * (quadratic + np.log(least) + 2 * np.log(np.pi / scale))
+        assert_close(answer.value, value, rtol=0, atol=sharp[noise])
+        # d/dw of the log density, with total = steps w.
+        expected = -scale * 10_000 * (square - 2 * least)
+        assert_close(slope, expected, rtol=2 * sharp[noise], atol=0)
+
+
+@pytest.mark.parametrize("complex_data", [False, True])
+def test_long_stream_readouts(backend, dtype, complex_data):
+    rows = _contrasts(dtype, complex_data)
+    a = arrays(backend, rows.dtype)
+    noise = 1e-2 if dtype == np.float32 else 1e-6
+    with stx.use_backend("jax"):
+        final, exact = _long_stream(rows, 10_000)
+        long = jax.jit(final)(dtype(1 / noise), dtype(1))
+        root, mean = np.asarray(long._factor), np.asarray(long._rhs)
+    least = 1 / (1 + 2 * exact(noise)[0] * 10_004 / 10_000)
+    initial = Gaussian.from_covariance(stx.dense(a(np.eye(2)))).online()
+    state = replace(initial, _factor=a(root), _rhs=a(mean))
+    # Each backend continues the stream and reads it without losing the row.
+    for _ in range(4):
+        state = state.condition(stx.dense(a(rows[:1])), a(np.ones(1)), noise=noise)
+    assert state.status == stx.Status.OK
+    tol = 1e-3 if dtype == np.float32 else 1e-12
+    assert_close(state.variance(), np.full(2, (1 + least) / 2), rtol=tol, atol=0)
+    assert state.log_prob.results(state.mean()).status == stx.Status.OK
+    sharp = np.sum(np.abs(rows[0] @ to_host_array(state._factor)) ** 2) / 2
+    assert_close(sharp, least, rtol=0.25 if dtype == np.float32 else 1e-7, atol=0)
+
+
+@pytest.mark.parametrize("complex_data", [False, True])
+def test_log_prob_refuses_lost_direction(backend, dtype, complex_data):
+    # S = I - (1 - s) u uᴴ has variance s² along u and order one elsewhere.
+    n = 8
+    u = np.cos(np.arange(1.0, n + 1))
+    if complex_data:
+        u = u + 1j * np.sin(3 * np.arange(1.0, n + 1))
+    u = u / np.linalg.norm(u)
+    a = arrays(backend, np.result_type(dtype, 1j) if complex_data else dtype)
+    units = 2.0 ** np.arange(-n, n, 2)
+    initial = Gaussian.from_covariance(stx.dense(a(np.eye(n)))).online()
+    eps = np.finfo(dtype).eps
+
+    def state(ratio, scale):
+        root = np.eye(n) - (1 - (ratio * eps) ** 0.5) * np.outer(u, u.conj())
+        return replace(initial, _factor=a(scale[:, None] * root))
+
+    for scale in (np.ones(n), units):
+        kept, lost = state(64, scale), state(1, scale)
+        zero = a(np.zeros(n))
+        assert kept.log_prob.results(zero).status == stx.Status.OK
+        answer = lost.log_prob.results(zero)
+        assert answer.status != stx.Status.OK
+        assert np.isnan(to_host_array(answer.value))
+        # The state itself, its moments and noisy predictions stay available.
+        assert lost.status == stx.Status.OK
+        variance = scale**2 * (1 - (1 - eps) * np.abs(u) ** 2)
+        assert_close(lost.variance(), variance, rtol=16 * eps, atol=0)
+        row = stx.dense(a((u.conj() / scale)[None]))
+        assert_close(lost.predict(row, noise=1.0).variance(), [1 + eps], rtol=64 * eps, atol=0)
+        if backend.name != "numpy":
+            slope = grad(
+                backend, lambda t, s=lost, z=zero: s.log_prob(t * z), arrays(backend, dtype)(1)
+            )
+            assert np.isnan(to_host_array(slope))
+
+
+def _lose_direction(initial, a, u, ratio):
+    """The state with root I - (1 - s) u uᴴ, whose variance along u is s² = ratio."""
+    u = u / np.linalg.norm(u)
+    root = np.eye(len(u)) - (1 - ratio**0.5) * np.outer(u, u.conj())
+    return replace(initial, _factor=a(root))
+
+
+def test_log_prob_probes_several_directions(backend, dtype):
+    # Weighed by the coordinate spreads, this row is orthogonal to the first start.
+    row = np.array([1, 1, -0.088293806])
+    a = arrays(backend, dtype)
+    initial = Gaussian.from_covariance(stx.dense(a(np.eye(3)))).online()
+    eps = np.finfo(dtype).eps
+    zero = a(np.zeros(3))
+    assert _lose_direction(initial, a, row, 64 * eps).log_prob.results(zero).status == 0
+    lost = _lose_direction(initial, a, row, 0.3 * eps).log_prob.results(zero)
+    assert lost.status != stx.Status.OK
+    assert np.isnan(to_host_array(lost.value))
+
+
+@pytest.mark.usefixtures("full_matmul_precision")
+def test_long_stream_probes_several_directions(dtype):
+    # The same row, observed 10,000 times. In float32 the ratio falls to about 0.3 eps.
+    # In float64 one update cannot carry enough precision to come near that.
+    row = jnp.array([[1, 1, -0.088293806]], dtype=dtype)
+    initial = Gaussian.from_covariance(stx.dense(jnp.eye(3, dtype=dtype))).online()
+    single = dtype == np.float32
+    precision = dtype(4000 if single else 1e7)
+
+    def step(state, _):
+        y = jnp.zeros(1, dtype=dtype)
+        return state.condition(stx.dense(row), y, noise_precision=precision), None
+
+    state = jax.jit(lambda s: jax.lax.scan(step, s, None, length=10_000)[0])(initial)
+    assert state.status == stx.Status.OK
+    answer = state.log_prob.results(jnp.zeros(3, dtype=dtype))
+    assert (answer.status == stx.Status.OK) == (not single)
+
+
+def test_log_prob_status_composes_with_recover(backend, dtype):
+    a = arrays(backend, dtype)
+    initial = Gaussian.from_covariance(stx.dense(a(np.eye(2)))).online()
+    eps = np.finfo(dtype).eps
+    x = a([0.5, 0.25])
+    fallback = initial.as_gaussian().log_prob.results(x)
+    lost = _lose_direction(initial, a, np.array([1.0, 0.75]), eps)
+    for state, status in ((initial, stx.Status.OK), (lost, None)):
+        answer = state.log_prob.results(x)
+        assert answer.status.dtype == fallback.status.dtype
+        assert to_host_array(answer.status).dtype == np.int32
+        assert (answer.status == stx.Status.OK) == (status is not None)
+        assert_close(stx.recover(answer, fallback).value, fallback.value, rtol=4 * eps, atol=0)
+    # A failure recorded in the state is reported as it is.
+    violated = replace(initial, status=initial.status + int(stx.Status.VIOLATED))
+    assert violated.log_prob.results(x).status == stx.Status.VIOLATED
+    batch = initial.log_prob.results(a(np.ones((2, 3))))
+    assert batch.status.dtype == fallback.status.dtype
+    assert batch.status.shape == (3,)
+
+
+def test_log_prob_shares_one_factorization(dtype):
+    eye = jnp.eye(3, dtype=dtype)
+    state = Gaussian.from_covariance(stx.dense(eye)).online()
+    trace = str(jax.make_jaxpr(lambda s: s.log_prob(eye[0]))(state))
+    assert trace.count(" cholesky") == 1

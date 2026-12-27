@@ -604,6 +604,45 @@ uncertain. Once all rows have been applied, the update returns `UNRESOLVED`
 if any coordinate's total observed precision in the block times its final
 posterior variance exceeds `eps ** -0.5`.
 
+This check reads one `condition` call at a time, so its verdict depends on how the
+rows are grouped. Take a unit prior on two coordinates in float32:
+
+| Rows | Noise | One row per call | Both rows in one call |
+| --- | --- | --- | --- |
+| `[1, 1]`, then `[1, -1]` | `1e-4` | `UNRESOLVED` at the first row | `OK` |
+| `[1, 1]` twice | `2e-4` | `OK` | `UNRESOLVED` |
+
+In the first case the state after one row is itself poorly resolved, and only the
+second row repairs it. Pass rows that resolve each other in the same call. In the
+second case each call stays below the limit, and precision from earlier calls is
+not counted.
+
+A long stream can therefore accumulate more precision than one block may carry.
+The state keeps a root `S` of the covariance, so the mean, the coordinate variances
+and noisy predictions stay accurate. The variance of the repeated combination
+gradually loses relative accuracy. After 10,000 rows `[1, 1]` in float32, its error
+is a few tenths of a percent at noise 1 and about 10% at noise 0.01. Use float64 for
+longer or more precise streams.
+
+`as_gaussian()` forms `S @ S.H`, whose entries are rounded, and can lose that
+combination entirely. `log_prob` on the online state looks for such a loss. It
+derives four candidate combinations `v` from fixed starting vectors, and returns
+`UNRESOLVED` with NaN derivatives if the variance of any of them under `S` is at most
+`4 * eps` times the sum of its coordinates' contributions `abs(v[j]) ** 2 * variance[j]`.
+A covariance that rounding has made indefinite can report `VIOLATED` instead. In either
+case the state itself stays `OK`, so the stream can continue.
+
+The candidates come from one O(n²) solve with the factor that the density already
+uses. They find a typical lost combination, but `OK` does not certify that every
+combination was kept, which would take another O(n³) decomposition. The check can miss
+a combination nearly orthogonal to all four starting vectors, or several nearly lost
+ones at once. The law from `as_gaussian()` does not run it.
+
+These limits assume products rounded as float32. On recent NVIDIA GPUs, JAX may use
+TF32 for float32 and complex64 products by default, which keeps 10 fraction bits.
+Densities of sharp float32 posteriors are then less accurate, even where they are
+`OK`. Set `jax.config.update("jax_default_matmul_precision", "highest")` for these.
+
 For a diagonal prior, pass `observation_like=stx.selection(indices, n)` to use
 linear storage with independent noise. A banded precision also supports local rows
 such as `stx.dense(coefficients) @ stx.selection(indices, n)`. Only the template's
