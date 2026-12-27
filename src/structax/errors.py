@@ -52,6 +52,10 @@ class PlanningContext:
     """Internal evidence for diagnosis, kept separate from the public task data."""
 
 
+def remedy_search_note(count: int) -> str:
+    return f"\n  note     Remedy search truncated after {count} trials."
+
+
 class PlanningError(StructaxError):
     """No plan answers the queries under the given rules, limits and promises.
 
@@ -97,12 +101,12 @@ class PlanningError(StructaxError):
         return self._details.copy()
 
     def _display_options(self):
-        groups = defaultdict(list)
+        groups: defaultdict[str, list[tuple[str, str]]] = defaultdict(list)
         for option in self.options:
             match = _KRYLOV_OPTION.search(option)
             if match:
                 groups[_KRYLOV_OPTION.sub("method={}", option)].append((option, match[1]))
-        display = dict.fromkeys(self.options)
+        display: dict[str, str | None] = dict.fromkeys(self.options)
         for alternatives in groups.values():
             if len(alternatives) < 3:
                 continue
@@ -121,8 +125,7 @@ class PlanningError(StructaxError):
             f"  missing  {missing}\n  options  {options}"
         )
         if self._details.get("remedy_search_truncated"):
-            count = self._details["remedy_trials"]
-            message += f"\n  note     Remedy search truncated after {count} trials."
+            message += remedy_search_note(self._details["remedy_trials"])
         return message
 
 

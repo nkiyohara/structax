@@ -7,7 +7,7 @@ from math import ceil, prod
 
 from .. import backends, properties
 from ..algebra import TensorNetwork, TensorNode
-from ..errors import PlanningError, Unsupported
+from ..errors import PlanningError, Unsupported, remedy_search_note
 from ..fields import copy_structure, map_container, map_nodes
 from ..ir import Builder, Value
 from ..ir.pretty import ProgramPrinter
@@ -66,6 +66,14 @@ class _Trials:
         return {}
 
 
+class _ProgramTrials(_Trials):
+    """A derivative remedy must also compile the requested derivative program."""
+
+    def __call__(self, queries):
+        structure, _ = separate_inputs(queries, backend=self.graph.structure.backend)
+        return self.run(structure, self.graph.limits) is None
+
+
 def derivative_error(graph, reason, *, mode, root=None, works=None):
     """Why no derivative (`mode="reverse"`) or tangent (`"forward"`) could be planned for
     the queries of `graph`, or for `root` alone, and what would work."""
@@ -116,6 +124,8 @@ def derivative_error(graph, reason, *, mode, root=None, works=None):
                 if option:
                     reason += f". Try {option}"
                     break
+        if works.truncated:
+            reason += remedy_search_note(len(works.results))
     kind = "tangent" if mode == "forward" else "derivative"
     return Unsupported(f"No admissible {kind} for {', '.join(names)}: {reason}")
 
@@ -538,7 +548,7 @@ class _Remedies:
         if option:
             yield option, ()
 
-    def method_options(self, method, independent_limit):
+    def method_options(self, method, independent_limit, *, include_nested=True):
         graph, query = self.graph, self.query
         if isinstance(method, _RequiredMethod):
             yield f"consider method={method.describe()} with the required structural arguments", ()
@@ -569,13 +579,14 @@ class _Remedies:
         # Try the method's own missing promises before exploring inner solvers,
         # but keep the nested solve first in the report.
         promises = tuple(self.method_promises(failed, method, suffix, independent_limit))
-        nested = _nested_solve(
-            graph.rules,
-            method,
-            lambda candidate: self.try_plan(self.graph.limits, method=candidate) is None,
-        )
-        if nested:
-            yield f"{nested}{suffix}", ()
+        if include_nested:
+            nested = _nested_solve(
+                graph.rules,
+                method,
+                lambda candidate: self.try_plan(self.graph.limits, method=candidate) is None,
+            )
+            if nested:
+                yield f"{nested}{suffix}", ()
         yield from promises
 
     def method_promises(self, failed, method, suffix, independent_limit):
@@ -603,6 +614,19 @@ def _remedies(trials, index, paths, operators, questions, display):
     searcher = _Remedies(trials, index, questions, operators, display)
     dense = tuple(searcher.dense_remedies(graph))
     independent_limit = min((max(r.entries for r in group) for _, group in dense), default=None)
+    _, delegated = _causes(graph, graph.roots[index][0], delegated=True)
+    probes = list(method_probes(graph.rules, *(goal.query for goal in delegated)))
+    rank = {GMRES: 0, BiCGSTAB: 1, FlexibleGMRES: 2, CG: 3, MINRES: 4}
+    order = sorted(range(len(probes)), key=lambda i: rank.get(type(probes[i]), len(rank)))
+
+    # Per-block promises can consume the whole budget. Cache the leading method
+    # and its own promise retries first, leaving inner solvers for the normal pass.
+    for i in order:
+        method = probes[i]
+        if isinstance(method, Method) and method != query.method:
+            tuple(searcher.method_options(method, independent_limit, include_nested=False))
+            break
+
     yield from searcher.promises(graph, failures, paths, independent_limit)
     yield from searcher.weights()
     yield from dense
@@ -610,11 +634,8 @@ def _remedies(trials, index, paths, operators, questions, display):
     yield from searcher.query_changes()
 
     # Trial priority must not change the report or which refusal explains it.
-    _, delegated = _causes(graph, graph.roots[index][0], delegated=True)
-    probes = list(method_probes(graph.rules, *(goal.query for goal in delegated)))
-    rank = {GMRES: 0, BiCGSTAB: 1, FlexibleGMRES: 2, CG: 3, MINRES: 4}
     validated: list[list] = [[] for _ in probes]
-    for i in sorted(range(len(probes)), key=lambda i: rank.get(type(probes[i]), len(rank))):
+    for i in order:
         validated[i].extend(searcher.method_options(probes[i], independent_limit))
     for options in validated:
         yield from options
@@ -625,13 +646,7 @@ def trial_program(graph, compile_program):
     under the rules, limits, backend and default dtype of `graph`, and whether
     `compile_program` then compiles the derivative program that failed."""
 
-    trials = _Trials(graph, compile_program)
-
-    def works(queries):
-        structure, _ = separate_inputs(queries, backend=graph.structure.backend)
-        return trials.run(structure, graph.limits) is None
-
-    return works
+    return _ProgramTrials(graph, compile_program)
 
 
 def _symbols(poly):

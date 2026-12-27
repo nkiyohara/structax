@@ -419,6 +419,57 @@ def remedy_trials(monkeypatch):
     return requests
 
 
+def test_logdet_tries_slq_before_block_promises_exhaust_the_budget(remedy_trials):
+    def block(n):
+        a, b, c, d = (stx.dense(np.eye(k)) for k in (n, n + 1, n, n + 1))
+        return stx.kron(a, b) + stx.kron(c, d)
+
+    operator = stx.block_diag(*(block(n) for n in (60, 70, 80)))
+    with pytest.raises(stx.PlanningError) as failed:
+        stx.plan(stx.logdet(operator), limits=stx.Limits(max_dense_entries=1000))
+    assert len(remedy_trials) == len(set(remedy_trials)) == 10
+    assert failed.value.options == (
+        "stx.assume(K, stx.positive_definite) with method=stx.methods.SLQ(num_probes=4), key=...",
+    )
+    assert "Remedy search truncated after 10 trials." in str(failed.value)
+
+
+@pytest.mark.parametrize("mode", ["reverse", "forward"])
+def test_derivative_remedy_notice_requires_a_refused_trial(mode, monkeypatch, remedy_trials):
+    a = stx.linear(
+        lambda x, scale: scale * x,
+        (4, 4),
+        np.float64,
+        stx.positive_definite,
+        inputs=(np.ones(4),),
+    )
+    query = stx.logdet(
+        a,
+        method=stx.methods.SLQ(num_probes=5, num_steps=2, derivative="logdet"),
+        key=jax.random.key(3),
+    )
+    primal = stx.plan(query, limits=stx.Limits(max_dense_entries=0))
+    limits = stx.Limits(max_dense_entries=0, max_flops=int(primal._program.work.flops))
+    plan = stx.plan(query, limits=limits)
+
+    def message():
+        remedy_trials.clear()
+        with pytest.raises(stx.Unsupported) as failed:
+            if mode == "forward":
+                _ = plan._forward.program
+            else:
+                _ = plan._reverse.scalar_program
+        return str(failed.value)
+
+    capped = message()
+    assert len(remedy_trials) == 10
+    monkeypatch.setattr(diagnose, "_MAX_REMEDY_TRIALS", 64)
+    full = message()
+    assert len(remedy_trials) > 10
+    assert "truncated" not in full
+    assert capped == full + "\n  note     Remedy search truncated after 10 trials."
+
+
 @pytest.mark.parametrize(("m", "n"), [(3, 2), (40, 40)])
 def test_structured_solve_caps_trials_and_reports_only_validated_options(m, n, remedy_trials):
     a, b = (stx.dense(np.diag(np.arange(1.0, k + 1))) for k in (m, n))
