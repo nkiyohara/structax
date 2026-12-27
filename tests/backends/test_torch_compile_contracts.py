@@ -864,6 +864,167 @@ def test_loop_capture_is_local_and_resets_on_failure():
         assert not torch_loops._capturing.get()
 
 
+def test_selection_state_is_thread_local_nested_and_exception_safe(monkeypatch):
+    from concurrent.futures import ThreadPoolExecutor
+    from threading import Barrier
+
+    from structax.backends import torch_loops
+
+    flag = torch.tensor(True)
+    yes = tensor([2.0])
+    no = tensor([5.0])
+
+    stub_torch = SimpleNamespace(
+        compiler=SimpleNamespace(is_compiling=lambda: True),
+        where=torch.where,
+        cond=lambda pred, true_fn, false_fn: "cond",
+        clone=torch.clone,
+    )
+    monkeypatch.setattr(torch_loops, "torch", stub_torch)
+
+    def mode():
+        result = torch_loops.conditional(flag, lambda: yes, lambda: no)
+        if isinstance(result, str):
+            return result
+        torch.testing.assert_close(result, yes)
+        return "where"
+
+    entered_first = Barrier(2, timeout=20)
+    entered_second = Barrier(2, timeout=20)
+    exited_second = Barrier(2, timeout=20)
+    barriers = (entered_first, entered_second, exited_second)
+
+    def abort_all():
+        for barrier in barriers:
+            barrier.abort()
+
+    def first_thread():
+        try:
+            assert mode() == "cond"
+
+            def outer():
+                assert mode() == "where"
+                entered_first.wait()
+
+                def inner():
+                    assert mode() == "where"
+                    entered_second.wait()
+                    exited_second.wait()
+                    assert mode() == "where"
+                    raise RuntimeError("inner selection failed")
+
+                with pytest.raises(RuntimeError, match="inner selection failed"):
+                    torch_loops.with_selection(inner)
+                # Outer selection remains active after inner failure and sibling thread exit.
+                assert mode() == "where"
+                return "done"
+
+            assert torch_loops.with_selection(outer) == "done"
+            assert mode() == "cond"
+        except BaseException:
+            abort_all()
+            raise
+
+    def second_thread():
+        try:
+            assert mode() == "cond"
+            entered_first.wait()
+            # First thread's active selection must not leak to this thread.
+            assert mode() == "cond"
+
+            def inner():
+                assert mode() == "where"
+                entered_second.wait()
+                return "ok"
+
+            assert torch_loops.with_selection(inner) == "ok"
+            assert mode() == "cond"
+            exited_second.wait()
+            assert mode() == "cond"
+        except BaseException:
+            abort_all()
+            raise
+
+    with ThreadPoolExecutor(2) as pool:
+        first = pool.submit(first_thread)
+        second = pool.submit(second_thread)
+        first.result()
+        second.result()
+    assert mode() == "cond"
+
+
+_SELECTION_COMPILERS = ["eager", "aot_eager"] + (
+    ["inductor"]
+    if (os.environ.get("CXX") or shutil.which("g++") or shutil.which("clang++"))
+    else []
+)
+
+
+@pytest.mark.parametrize("compiler", _SELECTION_COMPILERS)
+@pytest.mark.parametrize("choose_true", [True, False], ids=["true_branch", "false_branch"])
+def test_compiled_selection_preserves_ordinary_dual_and_jvp_parity(compiler, choose_true):
+    from concurrent.futures import ThreadPoolExecutor
+
+    from structax.backends import torch_loops
+
+    def value(x, flag):
+        return torch_loops.conditional(flag, lambda: 2.0 * x, lambda: 5.0 * x)
+
+    def jvp(arguments, directions, _result):
+        _, flag = arguments
+        dx, _ = directions
+        return torch_loops.conditional(flag, lambda: 2.0 * dx, lambda: 5.0 * dx)
+
+    def vjp(arguments, _result, cotangent):
+        _, flag = arguments
+        return (
+            torch_loops.conditional(flag, lambda: 2.0 * cotangent, lambda: 5.0 * cotangent),
+            None,
+        )
+
+    implicit = by_name("torch").implicit(value, jvp=jvp, vjp=vjp)
+    flag = torch.tensor(choose_true)
+    x = tensor([1.5, -2.5])
+    dx = tensor([0.5, 3.0])
+    scale = 2.0 if choose_true else 5.0
+
+    def apply(v):
+        return implicit(v, flag)
+
+    def jvp_call(v, dv):
+        return torch.func.jvp(apply, (v,), (dv,))
+
+    def dual_call(v, dv):
+        with torch.autograd.forward_ad.dual_level():
+            out = apply(torch.autograd.forward_ad.make_dual(v, dv))
+            return torch.autograd.forward_ad.unpack_dual(out)
+
+    compiled_ordinary = torch.compile(
+        apply, backend=compiler, fullgraph=True, isolate_recompiles=True
+    )
+    compiled_jvp = torch.compile(
+        jvp_call, backend=compiler, fullgraph=True, isolate_recompiles=True
+    )
+    compiled_dual = torch.compile(
+        dual_call, backend=compiler, fullgraph=True, isolate_recompiles=True
+    )
+
+    torch.testing.assert_close(compiled_ordinary(x), scale * x)
+    primal, tangent = compiled_jvp(x, dx)
+    torch.testing.assert_close(primal, scale * x)
+    torch.testing.assert_close(tangent, scale * dx)
+    dual_primal, dual_tangent = compiled_dual(x, dx)
+    torch.testing.assert_close(dual_primal, scale * x)
+    torch.testing.assert_close(dual_tangent, scale * dx)
+
+    with torch.compiler.set_stance("fail_on_recompile"), ThreadPoolExecutor(1) as pool:
+        worker_primal, worker_tangent = pool.submit(compiled_jvp, 2 * x, 2 * dx).result()
+        torch.testing.assert_close(worker_primal, 2 * scale * x)
+        torch.testing.assert_close(worker_tangent, 2 * scale * dx)
+        assert not pool.submit(lambda: torch_loops._selection.active).result()
+    assert not torch_loops._selection.active
+
+
 @stx.compute
 def _offset_product(d, config):
     return stx.diag(config.scale * d + config.offset) @ d
