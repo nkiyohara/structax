@@ -110,7 +110,16 @@ def cholesky_update(lower, u, weights, *, bandwidth=None, rtol=None, backend):
             weight_root = k.where(magnitude > 0, k.sqrt(k.where(magnitude > 0, magnitude, 1)), 0)
             scale = k.maximum(k.abs(d), k.abs(xi) * weight_root)
             safe_scale = k.where(scale > 0, scale, 1)
-            radicand = (d / safe_scale) ** 2 + sign * k.abs(xi / safe_scale) ** 2
+            # Only detach safe_scale when large (> 2**16), where JAX 0.10.2's 1/safe_scale**2
+            # reverse pass can flush under tiny cotangents. For scale <= 2**16, stay identical
+            # to the un-detached scaling formula.
+            safe_scale = k.where(
+                safe_scale > 65536.0, backend.stop_gradient(safe_scale), safe_scale
+            )
+            root = backend.stop_gradient(k.maximum(weight_root, 1))
+            xi_s = (xi / safe_scale) * root
+            xi_sq = k.abs(xi_s) ** 2 if k.dtype_of(xi_s.dtype).kind == "c" else xi_s * xi_s
+            radicand = (d / safe_scale) ** 2 + (sign / root / root) * xi_sq
             finite = k.isfinite(radicand) & k.isfinite(d) & k.isfinite(xi)
             positive = (d > 0) & (radicand > 0) & k.eq(k.imag(original), 0)
             resolved = finite & positive & (radicand > cutoff)

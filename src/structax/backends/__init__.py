@@ -614,6 +614,21 @@ def backend_of(*arrays: Any) -> Backend:
     return by_name(backend_key(*arrays))
 
 
+def scaled_mul3(a: Any, b: Any, c: Any) -> Any:
+    """Overflow/underflow-safe triple product with runtime-cotangent-balanced AD."""
+    if is_torch_array(a) or is_torch_array(b) or is_torch_array(c):
+        from .torch_scaling import scaled_mul3 as _torch_scaled_mul3
+
+        return _torch_scaled_mul3(a, b, c)
+    if backend_key(a, b, c) == "jax":
+        from .jax_scaling import scaled_mul3 as _jax_scaled_mul3
+
+        return _jax_scaled_mul3(a, b, c)
+    from .numpy import scaled_mul3 as _numpy_scaled_mul3
+
+    return _numpy_scaled_mul3(a, b, c)
+
+
 __all__ = [
     "Backend",
     "arithmetic_dtype",
@@ -623,6 +638,7 @@ __all__ = [
     "canonical_dtype",
     "providing",
     "register_kinds",
+    "scaled_mul3",
     "working_dtype",
 ]
 

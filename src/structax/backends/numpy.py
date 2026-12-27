@@ -10,7 +10,7 @@ from scipy import fft, linalg, special
 from ..errors import Unsupported
 from . import numpy_banded
 from .accuracy import Accuracy
-from .array_api import ArrayAPIBackend, NativeOperations
+from .array_api import ArrayAPIBackend, NativeOperations, cancel_opposing3, combine_complex_mul3
 from .base import (
     Backend,
     any_subnormal,
@@ -54,6 +54,58 @@ def _ldexp(x, exponent):
         np.ldexp(x.imag, exponent, out=result.imag)
         return result
     return np.ldexp(x, exponent)
+
+
+def _scale_pow2_np(x, shift):
+    s1 = shift // 2
+    s2 = shift - s1
+    return np.ldexp(np.ldexp(x, s1), s2)
+
+
+def _real_scaled_mul3_np(a, b, c):
+    a, b, c = np.broadcast_arrays(a, b, c)
+    ma, mb, mc = np.abs(a), np.abs(b), np.abs(c)
+    fin_a, fin_b, fin_c = np.isfinite(ma), np.isfinite(mb), np.isfinite(mc)
+    all_fin = fin_a & fin_b & fin_c
+    nz_a = ~is_zero(xp, _bits, a) & fin_a
+    nz_b = ~is_zero(xp, _bits, b) & fin_b
+    nz_c = ~is_zero(xp, _bits, c) & fin_c
+    info = np.finfo(ma.dtype)
+    zero_i = np.int32(0)
+
+    def _fexp(nz, mag):
+        _, exp = np.frexp(np.where(np.isfinite(mag), mag, 0))
+        normal_exp = np.where(nz, exp - 1, zero_i)
+        is_sub = nz & (mag < float(info.tiny))
+        return np.where(is_sub, np.int32(info.minexp - 1), normal_exp).astype(np.int32)
+
+    ea = np.where(all_fin & nz_a, _fexp(nz_a, ma), zero_i)
+    eb = np.where(all_fin & nz_b, _fexp(nz_b, mb), zero_i)
+    ec = np.where(all_fin & nz_c, _fexp(nz_c, mc), zero_i)
+    t1, t2, t3 = cancel_opposing3(np, ea, eb, ec)
+    a_s = _scale_pow2_np(a, t1 - ea)
+    b_s = _scale_pow2_np(b, t2 - eb)
+    c_s = _scale_pow2_np(c, t3 - ec)
+    swap_bc = all_fin & ((nz_a & nz_b & ~nz_c) | (~nz_a & ~nz_b & nz_c))
+    p2 = np.where(swap_bc, c_s, b_s)
+    p3 = np.where(swap_bc, b_s, c_s)
+    return (a_s * p2) * p3
+
+
+def scaled_mul3(a, b, c):
+    """Overflow/underflow-safe triple product using monotonic opposing-exponent cancellation."""
+    dtype = np.result_type(a, b, c)
+    if dtype.kind not in "fc":
+        dtype = np.result_type(dtype, _REAL)
+    a, b, c = np.broadcast_arrays(
+        np.asarray(a, dtype=dtype),
+        np.asarray(b, dtype=dtype),
+        np.asarray(c, dtype=dtype),
+    )
+    if dtype.kind == "c":
+        fmax = float(np.finfo(a.real.dtype).max)
+        return combine_complex_mul3(np, _real_scaled_mul3_np, _complex, a, b, c, fmax=fmax)
+    return _real_scaled_mul3_np(a, b, c)
 
 
 def _complex(real, imag):

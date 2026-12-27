@@ -108,6 +108,107 @@ def sum_squares(xp, x):
     return dot(x)
 
 
+def cancel_opposing3(xp, e1, e2, e3, *, floor_div=operator.floordiv):
+    """Monotonically cancel opposing binary exponents so ``t1 + t2 + t3 == e1 + e2 + e3``.
+
+    Cancels opposing signs in ``(e1, e2)`` first (matching ``(A * B) * C`` order), then
+    cancels remaining opposing exponents proportionally toward zero.
+    """
+    zero = xp.zeros_like(e1)
+    one = xp.ones_like(e1)
+    c12 = xp.minimum(xp.maximum(e1, zero), xp.maximum(-e2, zero)) - xp.minimum(
+        xp.maximum(-e1, zero), xp.maximum(e2, zero)
+    )
+    e1 = e1 - c12
+    e2 = e2 + c12
+    et = e1 + e2 + e3
+    pos = et >= zero
+    w1 = xp.where(pos, xp.maximum(e1, zero), xp.maximum(-e1, zero))
+    w2 = xp.where(pos, xp.maximum(e2, zero), xp.maximum(-e2, zero))
+    w3 = xp.where(pos, xp.maximum(e3, zero), xp.maximum(-e3, zero))
+    total = xp.where(pos, et, -et)
+    denom = xp.maximum(w1 + w2 + w3, one)
+    r1 = floor_div(w1 * total, denom)
+    r2 = floor_div(w2 * total, denom)
+    r3 = floor_div(w3 * total, denom)
+    rem = total - r1 - r2 - r3
+    add1 = xp.minimum(rem, w1 - r1)
+    r1 = r1 + add1
+    rem = rem - add1
+    add2 = xp.minimum(rem, w2 - r2)
+    r2 = r2 + add2
+    r3 = r3 + (rem - add2)
+    return xp.where(pos, r1, -r1), xp.where(pos, r2, -r2), xp.where(pos, r3, -r3)
+
+
+def _sort2_by_abs(xp, a, b):
+    swap = xp.abs(a) > xp.abs(b)
+    return xp.where(swap, b, a), xp.where(swap, a, b)
+
+
+def safe_sum(xp, terms, *, fmax):
+    """Sum 1..4 real arrays without spurious intermediate overflow or magnitude absorption."""
+    if len(terms) == 1:
+        return terms[0]
+    thresh = 0.25 * fmax
+    big = xp.abs(terms[0]) > thresh
+    for term in terms[1:]:
+        big = big | (xp.abs(term) > thresh)
+    one = xp.ones_like(terms[0])
+    down = xp.where(big, one * 0.25, one)
+    up = xp.where(big, one * 4.0, one)
+    scaled = tuple(term * down for term in terms)
+    if len(scaled) == 2:
+        total = scaled[0] + scaled[1]
+    elif len(scaled) == 3:
+        s0, s1 = _sort2_by_abs(xp, scaled[0], scaled[1])
+        s1, s2 = _sort2_by_abs(xp, s1, scaled[2])
+        s0, s1 = _sort2_by_abs(xp, s0, s1)
+        total = s0 + (s1 + s2)
+    else:
+        # 5-step compare-swap sorting network -> |s0| <= |s1| <= |s2| <= |s3|.
+        # Pairing (s0 + s1) + (s2 + s3) cancels large opposite-sign pairs before adding small terms.
+        s0, s1 = _sort2_by_abs(xp, scaled[0], scaled[1])
+        s2, s3 = _sort2_by_abs(xp, scaled[2], scaled[3])
+        s0, s2 = _sort2_by_abs(xp, s0, s2)
+        s1, s3 = _sort2_by_abs(xp, s1, s3)
+        s1, s2 = _sort2_by_abs(xp, s1, s2)
+        total = (s0 + s1) + (s2 + s3)
+    return total * up
+
+
+def combine_complex_mul3(xp, real_mul3, pair_complex, a, b, c, *, fmax):
+    """Compute complex ``a * b * c`` via componentwise real ``real_mul3`` and overflow-safe sums.
+
+    Terms sharing the same ``c`` component are paired first so ``(a * b) * c`` cancellations
+    happen before adding the orthogonal ``c`` component.
+    """
+    ar, ai = a.real, a.imag
+    br, bi = b.real, b.imag
+    cr, ci = c.real, c.imag
+    re = safe_sum(
+        xp,
+        (
+            real_mul3(ar, br, cr),
+            -real_mul3(ai, bi, cr),
+            -real_mul3(ar, bi, ci),
+            -real_mul3(ai, br, ci),
+        ),
+        fmax=fmax,
+    )
+    im = safe_sum(
+        xp,
+        (
+            real_mul3(ar, br, ci),
+            -real_mul3(ai, bi, ci),
+            real_mul3(ar, bi, cr),
+            real_mul3(ai, br, cr),
+        ),
+        fmax=fmax,
+    )
+    return pair_complex(re, im)
+
+
 class NativeOperations:
     """The operations of `Accuracy` on native inexact arrays, inside a backend's own loops.
 
