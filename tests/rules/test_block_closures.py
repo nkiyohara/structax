@@ -679,3 +679,49 @@ def test_array_weighted_block_diagonal_gradient():
         return stx.compute(stx.logdet(w * blocks), limits=LIMITS)
 
     np.testing.assert_allclose(jax.jit(jax.grad(objective))(jnp.array(2.0)), 3 / 2)
+
+
+@pytest.mark.parametrize(
+    "backend, dtype",
+    [
+        ("numpy", np.complex128),
+        ("jax", np.complex128),
+        ("jax", np.complex64),
+        pytest.param("torch", np.complex128, marks=pytest.mark.torch),
+    ],
+    indirect=["backend"],
+)
+@pytest.mark.parametrize(
+    "left, right",
+    [
+        pytest.param(np.eye(2), np.eye(2), id="identity"),
+        pytest.param([[3, 1], [1, 2]], [[4, -1], [-1, 3]], id="spd"),
+    ],
+)
+def test_complex_weighted_block_diagonal(backend, dtype, left, right):
+    convert = backend.array
+    weight = np.asarray(1 + 2j, dtype=dtype)
+    a = np.asarray(left, dtype=weight.real.dtype)
+    b = np.asarray(right, dtype=weight.real.dtype)
+    blocks = stx.block_diag(stx.dense(convert(a)), stx.dense(convert(b)))
+    weighted = convert(weight) * blocks
+    zero = np.zeros_like(a)
+    reference = weight * np.block([[a, zero], [zero, b]])
+    tol = 1e-6 if dtype == np.complex64 else 1e-12
+
+    dense = to_host_array(stx.to_dense(weighted))
+    np.testing.assert_array_equal(dense, reference, strict=True)
+
+    signed = stx.results(stx.slogdet(weighted), limits=LIMITS)
+    assert signed.ok
+    sign, logabsdet = map(to_host_array, signed.value)
+    expected_sign, expected_logabsdet = np.linalg.slogdet(reference)
+    assert sign.dtype == dtype
+    assert logabsdet.dtype == weight.real.dtype
+    np.testing.assert_allclose(sign, expected_sign, rtol=tol, atol=tol)
+    np.testing.assert_allclose(logabsdet, expected_logabsdet, rtol=tol, atol=tol)
+
+    rhs = np.arange(1, 5, dtype=weight.real.dtype)
+    solution = value(stx.solve(weighted, convert(rhs)))
+    assert solution.dtype == dtype
+    np.testing.assert_allclose(solution, np.linalg.solve(reference, rhs), rtol=tol, atol=tol)

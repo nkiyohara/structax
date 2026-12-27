@@ -40,13 +40,17 @@ catalog in `structures.py` imports its builders directly from the providers. Ext
 `structax.structures.sparse_direct` with `structax.families.sparse.direct`.
 The catalog is a leaf of the import graph and has no implementation submodules.
 
-## Freeze boundary
+## Public API before 1.0
 
-Starting in v0.6.0, Structax commits to keeping the following numerical API
-compatible through v1.0.
+Before 1.0, reviewed releases may change root exports, public namespace
+`__all__` lists and function or constructor signatures to improve consistency,
+correctness or usability. For every public API change, assess compatibility,
+update the current release's inventory in `tests/architecture/test_public_api.py`,
+add migration guidance in `docs/guide/migration.md` and include regression tests.
 
-- The 86 names in `structax.__all__`, the `__all__` lists of the 19 public
-  namespaces and the signatures of public functions and constructors.
+Changing any of the following numerical contracts requires a separate design
+and review.
+
 - The integer codes, meanings and masking behavior of `Status`, including
   per-column failure isolation.
 - The semantics of `stx.recover`. A single checked record can recover individual
@@ -55,16 +59,16 @@ compatible through v1.0.
   metadata, shapes, dtypes, backends and devices.
 - The `PyTreeDef` of an `OnlineGaussian` stays invariant for its lifetime after
   initialization, including across updates.
+- Plans must respect formation limits, including `Limits.max_dense_entries`.
 
-The planner may choose different plans. Cost estimates, the wording of
-`explain()`, the saved plan format and the internal leaf layout of
-`OnlineGaussian` may change between releases. Rebuild saved plans from their
-queries when upgrading. The experimental APIs in `stx.interop.lean` and
-`stx.api.experimental` and the `__all__` lists of extension modules such as
-`structax.operators`, `structax.queries` and `structax.functions` remain outside
-the freeze.
+Plan selection, cost estimates, `explain()` wording, saved plan formats and
+the internal leaf layout of `OnlineGaussian` may change between releases.
+Rebuild saved plans from their queries when upgrading. The experimental APIs
+in `stx.interop.lean` and `stx.api.experimental` and the `__all__` lists of
+extension modules such as `structax.operators`, `structax.queries` and
+`structax.functions` carry no compatibility guarantee.
 
-See the [migration table](docs/guide/migration.md) for all 138 moves. The leaf
+The [v0.6.0 migration table](docs/guide/migration.md) lists all 138 moves. The leaf
 catalogs in `structures.py`, `tensor_ops.py` and `linalg.py` re-export the
 original definitions. Keep dispatch registration available on direct imports.
 
@@ -250,8 +254,8 @@ be inferred. Keep arrays out of layout metadata.
   bits. It never takes the test alone as sufficient: the exact entries come
   from `Program.run` on the returned register through `IR.Agrees`, and the
   coefficient and RHS from the original inputs.
-* Preserve the 86 root exports and their order in `test_public_api.py` until
-  a reviewed API change updates the contract. Every detector needs an allowed
+* Check root exports and their order against the current release's inventory
+  in `test_public_api.py`. Every detector needs an allowed
   example and a mutation it rejects. Keep old failures distinct from features
   that do not exist yet.
 
