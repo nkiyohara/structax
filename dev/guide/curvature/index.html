@@ -3384,6 +3384,7 @@ positive definite base to update, and a log determinant is refused when it is pl
 <a id="__codelineno-11-6" name="__codelineno-11-6" href="#__codelineno-11-6"></a>           wrap positive scalar weights with stx.positive_scalar(s)
 <a id="__codelineno-11-7" name="__codelineno-11-7" href="#__codelineno-11-7"></a>           limits=stx.Limits(max_dense_entries=90000)
 <a id="__codelineno-11-8" name="__codelineno-11-8" href="#__codelineno-11-8"></a>           stx.assume(K.operator, stx.positive_definite) with method=stx.methods.SLQ(num_probes=4), key=...
+<a id="__codelineno-11-9" name="__codelineno-11-9" href="#__codelineno-11-9"></a>  note     Remedy search truncated after 10 trials.
 </code></pre></div>
 <p>The exact determinant lemma needs the damping term itself to be positive definite.
 Write the damped matrix out as a sum, with the damping as <code>stx.positive_scalar(λ)</code>

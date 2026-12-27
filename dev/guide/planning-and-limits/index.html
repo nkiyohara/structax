@@ -3453,11 +3453,12 @@ forming it, and forming this one needs 160,000 entries against an input of 1,920
 <a id="__codelineno-1-3" name="__codelineno-1-3" href="#__codelineno-1-3"></a>  missing  lu: forming the matrix needs 160,000 entries; Limits.max_dense_entries is 1,920
 <a id="__codelineno-1-4" name="__codelineno-1-4" href="#__codelineno-1-4"></a>  options  stx.solve(A, y, method=stx.methods.Auto())
 <a id="__codelineno-1-5" name="__codelineno-1-5" href="#__codelineno-1-5"></a>           limits=stx.Limits(max_dense_entries=160000)
-<a id="__codelineno-1-6" name="__codelineno-1-6" href="#__codelineno-1-6"></a>           stx.solve(A, y, method=stx.methods.GMRES()) (also BiCGSTAB, FlexibleGMRES, BlockGMRES)
-<a id="__codelineno-1-7" name="__codelineno-1-7" href="#__codelineno-1-7"></a>           stx.assume(A, stx.positive_definite) with method=stx.methods.CG() (also Chebyshev, FlexibleCG, BlockCG)
-<a id="__codelineno-1-8" name="__codelineno-1-8" href="#__codelineno-1-8"></a>           stx.assume(A, stx.hermitian) with method=stx.methods.MINRES()
+<a id="__codelineno-1-6" name="__codelineno-1-6" href="#__codelineno-1-6"></a>           stx.solve(A, y, method=stx.methods.GMRES()) (also BiCGSTAB, FlexibleGMRES)
+<a id="__codelineno-1-7" name="__codelineno-1-7" href="#__codelineno-1-7"></a>           stx.assume(A, stx.positive_definite) with method=stx.methods.CG()
+<a id="__codelineno-1-8" name="__codelineno-1-8" href="#__codelineno-1-8"></a>  note     Remedy search truncated after 10 trials.
 </code></pre></div>
-<p>The planner has tried each option. The fourth promises that <span class="arithmatex">\(A\)</span> is positive
+<p>The planner tries up to ten distinct changes and lists those that work. The note means
+other changes may work too. The fourth option promises that <span class="arithmatex">\(A\)</span> is positive
 definite, which a graph Laplacian with a Dirichlet boundary is, and names conjugate
 gradients:</p>
 <div class="language-python highlight"><pre><span></span><code><a id="__codelineno-2-1" name="__codelineno-2-1" href="#__codelineno-2-1"></a><span class="kn">import</span><span class="w"> </span><span class="nn">jax</span>
