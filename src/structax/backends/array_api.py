@@ -108,6 +108,64 @@ def sum_squares(xp, x):
     return dot(x)
 
 
+def cancel_opposing3(xp, e1, e2, e3, *, floor_div=operator.floordiv):
+    """Monotonically cancel opposing binary exponents so ``t1 + t2 + t3 == e1 + e2 + e3``.
+
+    Cancels opposing signs in ``(e1, e2)`` first (matching ``(A * B) * C`` order), then
+    cancels remaining opposing exponents proportionally toward zero.
+    """
+    zero = xp.zeros_like(e1)
+    one = xp.ones_like(e1)
+    c12 = xp.minimum(xp.maximum(e1, zero), xp.maximum(-e2, zero)) - xp.minimum(
+        xp.maximum(-e1, zero), xp.maximum(e2, zero)
+    )
+    e1 = e1 - c12
+    e2 = e2 + c12
+    et = e1 + e2 + e3
+    pos = et >= zero
+    w1 = xp.where(pos, xp.maximum(e1, zero), xp.maximum(-e1, zero))
+    w2 = xp.where(pos, xp.maximum(e2, zero), xp.maximum(-e2, zero))
+    w3 = xp.where(pos, xp.maximum(e3, zero), xp.maximum(-e3, zero))
+    total = xp.where(pos, et, -et)
+    denom = xp.maximum(w1 + w2 + w3, one)
+    r1 = floor_div(w1 * total, denom)
+    r2 = floor_div(w2 * total, denom)
+    r3 = floor_div(w3 * total, denom)
+    rem = total - r1 - r2 - r3
+    add1 = xp.minimum(rem, w1 - r1)
+    r1 = r1 + add1
+    rem = rem - add1
+    add2 = xp.minimum(rem, w2 - r2)
+    r2 = r2 + add2
+    r3 = r3 + (rem - add2)
+    return xp.where(pos, r1, -r1), xp.where(pos, r2, -r2), xp.where(pos, r3, -r3)
+
+
+def expand_complex_mul3(real_mul3, pair_complex, parts_a, parts_b, parts_c):
+    """Expand a triple product with complex operands into real ``scaled_mul3`` calls."""
+    re = None
+    im = None
+    for ia, pa in enumerate(parts_a):
+        for ib, pb in enumerate(parts_b):
+            for ic, pc in enumerate(parts_c):
+                term = real_mul3(pa, pb, pc)
+                i_pow = ia + ib + ic
+                neg = (i_pow & 2) != 0
+                if (i_pow & 1) == 0:
+                    re = (
+                        (-term if neg else term)
+                        if re is None
+                        else (re - term if neg else re + term)
+                    )
+                else:
+                    im = (
+                        (-term if neg else term)
+                        if im is None
+                        else (im - term if neg else im + term)
+                    )
+    return pair_complex(re, im)
+
+
 class NativeOperations:
     """The operations of `Accuracy` on native inexact arrays, inside a backend's own loops.
 

@@ -7,7 +7,7 @@ from jax.extend.core import Primitive
 from jax.interpreters import ad, batching, mlir
 
 from .accuracy import Accuracy
-from .array_api import NativeOperations
+from .array_api import NativeOperations, cancel_opposing3, expand_complex_mul3
 
 
 def physical_dtype(dtype):
@@ -80,92 +80,50 @@ def ldexp(x, exponent):
 
 def _is_zero_real_jax(x):
     bits = jnp.dtype(f"uint{jnp.finfo(x.dtype).bits}")
-    raw = jax.lax.bitcast_convert_type(x.reshape(-1), bits).reshape(x.shape)
-    return (raw << 1) == 0
+    return (jax.lax.bitcast_convert_type(x, bits) << 1) == 0
 
 
-def _exact_nonzero_jax(x):
-    if x.dtype.kind == "c":
-        return ~_is_zero_real_jax(x.real) | ~_is_zero_real_jax(x.imag)
-    return ~_is_zero_real_jax(x)
-
-
-def _component_abs_jax(x):
-    if x.dtype.kind == "c":
-        return jnp.maximum(jnp.abs(x.real), jnp.abs(x.imag))
-    return jnp.abs(x)
-
-
-def _floor_exp_jax(x, nz, mag):
+def _floor_exp_jax(nz, mag):
     info = jnp.finfo(mag.dtype)
-    _, exp = frexp(jnp.where(jnp.isfinite(mag), mag, 0))
+    _, exp = jnp.frexp(jnp.where(jnp.isfinite(mag), mag, 0))
     normal_exp = jnp.where(nz, exp - 1, 0)
     is_sub = nz & (mag < float(info.tiny))
     return jnp.where(is_sub, info.minexp - 1, normal_exp).astype(jnp.int32)
 
 
-def _cancel_opposing3_jax(e1, e2, e3):
-    zero = jnp.int32(0)
-    one = jnp.int32(1)
-    c12 = jnp.minimum(jnp.maximum(e1, zero), jnp.maximum(-e2, zero)) - jnp.minimum(
-        jnp.maximum(-e1, zero), jnp.maximum(e2, zero)
-    )
-    e1 = e1 - c12
-    e2 = e2 + c12
-    et = e1 + e2 + e3
-    pos = et >= zero
-    w1 = jnp.where(pos, jnp.maximum(e1, zero), jnp.maximum(-e1, zero))
-    w2 = jnp.where(pos, jnp.maximum(e2, zero), jnp.maximum(-e2, zero))
-    w3 = jnp.where(pos, jnp.maximum(e3, zero), jnp.maximum(-e3, zero))
-    total = jnp.where(pos, et, -et)
-    denom = jnp.maximum(w1 + w2 + w3, one)
-    r1 = (w1 * total) // denom
-    r2 = (w2 * total) // denom
-    r3 = (w3 * total) // denom
-    rem = total - r1 - r2 - r3
-    add1 = jnp.minimum(rem, w1 - r1)
-    r1 = r1 + add1
-    rem = rem - add1
-    add2 = jnp.minimum(rem, w2 - r2)
-    r2 = r2 + add2
-    r3 = r3 + (rem - add2)
-    return jnp.where(pos, r1, -r1), jnp.where(pos, r2, -r2), jnp.where(pos, r3, -r3)
-
-
 def _scale_pow2_jax(x, shift):
     s1 = shift // 2
     s2 = shift - s1
-    if x.dtype.kind == "c":
-        r = jnp.ldexp(jnp.ldexp(x.real, s1), s2)
-        im = jnp.ldexp(jnp.ldexp(x.imag, s1), s2)
-        return jax.lax.complex(r, im)
     return jnp.ldexp(jnp.ldexp(x, s1), s2)
 
 
 def _balanced_mul3_jax(a, b, c):
+    # Flatten to 1D so XLA 0.12.1 transposed-constant bit/ldexp folding stays in place.
+    shape = a.shape
+    a = a.reshape(-1)
+    b = b.reshape(-1)
+    c = c.reshape(-1)
     a_det = jax.lax.stop_gradient(a)
     b_det = jax.lax.stop_gradient(b)
     c_det = jax.lax.stop_gradient(c)
-    ma = _component_abs_jax(a_det)
-    mb = _component_abs_jax(b_det)
-    mc = _component_abs_jax(c_det)
+    ma, mb, mc = jnp.abs(a_det), jnp.abs(b_det), jnp.abs(c_det)
     fin_a, fin_b, fin_c = jnp.isfinite(ma), jnp.isfinite(mb), jnp.isfinite(mc)
     all_fin = fin_a & fin_b & fin_c
-    nz_a = _exact_nonzero_jax(a_det) & fin_a
-    nz_b = _exact_nonzero_jax(b_det) & fin_b
-    nz_c = _exact_nonzero_jax(c_det) & fin_c
+    nz_a = ~_is_zero_real_jax(a_det) & fin_a
+    nz_b = ~_is_zero_real_jax(b_det) & fin_b
+    nz_c = ~_is_zero_real_jax(c_det) & fin_c
     zero_i = jnp.int32(0)
-    ea = jnp.where(all_fin & nz_a, _floor_exp_jax(a_det, nz_a, ma), zero_i)
-    eb = jnp.where(all_fin & nz_b, _floor_exp_jax(b_det, nz_b, mb), zero_i)
-    ec = jnp.where(all_fin & nz_c, _floor_exp_jax(c_det, nz_c, mc), zero_i)
-    t1, t2, t3 = _cancel_opposing3_jax(ea, eb, ec)
+    ea = jnp.where(all_fin & nz_a, _floor_exp_jax(nz_a, ma), zero_i)
+    eb = jnp.where(all_fin & nz_b, _floor_exp_jax(nz_b, mb), zero_i)
+    ec = jnp.where(all_fin & nz_c, _floor_exp_jax(nz_c, mc), zero_i)
+    t1, t2, t3 = cancel_opposing3(jnp, ea, eb, ec)
     a_s = _scale_pow2_jax(a, t1 - ea)
     b_s = _scale_pow2_jax(b, t2 - eb)
     c_s = _scale_pow2_jax(c, t3 - ec)
     swap_bc = all_fin & ((nz_a & nz_b & ~nz_c) | (~nz_a & ~nz_b & nz_c))
     p2 = jnp.where(swap_bc, c_s, b_s)
     p3 = jnp.where(swap_bc, b_s, c_s)
-    return (a_s * p2) * p3
+    return ((a_s * p2) * p3).reshape(shape)
 
 
 _scaled_mul3_linear_p = Primitive("structax_scaled_mul3_linear")
@@ -252,17 +210,34 @@ def _scaled_mul3_core_jvp(primals, tangents):
     return _scaled_mul3_core(a, b, c), _scaled_mul3_linear_p.bind(da, db, dc, a, b, c)
 
 
+def _real_scaled_mul3_jax(a, b, c):
+    a, b, c = jnp.broadcast_arrays(a, b, c)
+    return _scaled_mul3_core(a, b, c)
+
+
 def scaled_mul3(a, b, c):
     """Overflow/underflow-safe triple product with runtime-cotangent-balanced AD."""
     dtype = jnp.result_type(a, b, c)
     if not jnp.issubdtype(dtype, jnp.inexact):
         dtype = jnp.result_type(dtype, jnp.float32)
-    a, b, c = jnp.broadcast_arrays(
-        jnp.asarray(a, dtype=dtype),
-        jnp.asarray(b, dtype=dtype),
-        jnp.asarray(c, dtype=dtype),
+    real_dtype = jnp.finfo(dtype).dtype
+    if not jnp.issubdtype(dtype, jnp.complexfloating):
+        return _real_scaled_mul3_jax(
+            jnp.asarray(a, dtype=real_dtype),
+            jnp.asarray(b, dtype=real_dtype),
+            jnp.asarray(c, dtype=real_dtype),
+        )
+
+    def _parts(x):
+        if isinstance(x, complex) or (
+            hasattr(x, "dtype") and jnp.issubdtype(x.dtype, jnp.complexfloating)
+        ):
+            return (jnp.asarray(x.real, dtype=real_dtype), jnp.asarray(x.imag, dtype=real_dtype))
+        return (jnp.asarray(x, dtype=real_dtype),)
+
+    return expand_complex_mul3(
+        _real_scaled_mul3_jax, jax.lax.complex, _parts(a), _parts(b), _parts(c)
     )
-    return _scaled_mul3_core(a, b, c)
 
 
 accuracy = Accuracy(

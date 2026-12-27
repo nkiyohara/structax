@@ -2501,3 +2501,69 @@ def test_scaled_mul3_complex_and_transforms(autodiff_backend, dtype):
         g2_r = torch.autograd.grad(sum(x.sum() for x in g1_r), (ra, rb, rc))
         for gs, gr in zip(g2_s, g2_r, strict=True):
             assert_close(gs, gr, rtol=rtol, atol=0)
+
+        # Python float scalars promote to the tensor's dtype before conversion.
+        if dtype == np.float64:
+            res_f64 = scaled_mul3(torch.tensor(1.0, dtype=torch.float64), 1e-200, 1e200)
+            assert res_f64.dtype == torch.float64
+            assert_close(res_f64, 1.0, rtol=1e-12, atol=0)
+            res_c128 = scaled_mul3(torch.tensor(1.0, dtype=torch.float64), 1e-200j, 1e200)
+            assert res_c128.dtype == torch.complex128
+            assert_close(res_c128, 1.0j, rtol=1e-12, atol=0)
+
+        # Batched reverse-mode gradients (vectorize=True / is_grads_batched=True) stay supported.
+        p_b = ar([1.0, 2.0, 3.0])
+        h_b = ar([0.5, -1.2, 0.8])
+        w_b = ar([2.0, 0.5, 1.5])
+        y_b = ar([1.0, -2.0, 0.5]).detach().clone().requires_grad_(True)
+        prior_b = Gaussian.from_precision(stx.diag(p_b)).online(observation_like=stx.diag(h_b))
+
+        def cond_mean_b(y_in):
+            return prior_b.condition(stx.diag(h_b), y_in, noise_precision=w_b).mean()
+
+        jac_vec = torch.autograd.functional.jacobian(cond_mean_b, y_b, vectorize=True)
+        jac_seq = torch.autograd.functional.jacobian(cond_mean_b, y_b, vectorize=False)
+        assert_close(jac_vec, jac_seq, rtol=rtol, atol=0)
+        (jac_batched,) = torch.autograd.grad(
+            cond_mean_b(y_b),
+            y_b,
+            grad_outputs=torch.eye(3, dtype=y_b.dtype),
+            is_grads_batched=True,
+        )
+        assert_close(jac_batched, jac_seq, rtol=rtol, atol=0)
+
+    # Complex componentwise scaling preserves tiny imaginary parts beside huge real parts.
+    pe, hie, ye = (60, -95, 64) if dtype == np.float32 else (400, -700, 500)
+    p_cm = ar([float(2.0**pe)])
+    h_cm = ac([complex(2.0**pe, 2.0**hie)])
+    y_cm = ac([float(2.0**ye)])
+    exp_dim_dw = -(2.0 ** (hie + ye - pe))
+    dw_cm = grad(
+        backend,
+        lambda w: (
+            Gaussian.from_precision(stx.diag(p_cm), linear=ac([0.0]))
+            .online(observation_like=stx.diag(h_cm))
+            .condition(stx.diag(h_cm), y_cm, noise_precision=w)
+            .mean()[0]
+            .imag
+        ),
+        ar([0.0]),
+    )
+    assert np.all(np.isfinite(to_host_array(dw_cm)))
+    assert_close(dw_cm, [exp_dim_dw], rtol=1e-5, atol=0)
+
+    # Transposed constants folded inside jax.jit keep entries in place for real and complex.
+    if backend.name == "jax":
+        k_real_np = (2.0 ** np.arange(-2, 4).reshape(3, 2)).astype(dtype)
+        h_real_np = np.array([1.5, -0.25, 0.75], dtype=dtype)
+        k_real_j, h_real_j = jnp.asarray(k_real_np), jnp.asarray(h_real_np)
+        got_real = jax.jit(lambda: scaled_mul3(k_real_j.T, h_real_j, k_real_j.T))()
+        assert_close(got_real, k_real_np.T * h_real_np * k_real_np.T, rtol=rtol, atol=0)
+
+        k_cplx_np = (
+            2.0 ** np.arange(-2, 4).reshape(3, 2) + 1j * 2.0 ** np.arange(1, 7).reshape(3, 2)
+        ).astype(cdtype)
+        h_cplx_np = np.array([1.5 - 0.5j, -0.25 + 2.0j, 0.75 + 1.25j], dtype=cdtype)
+        k_cplx_j, h_cplx_j = jnp.asarray(k_cplx_np), jnp.asarray(h_cplx_np)
+        got_cplx = jax.jit(lambda: scaled_mul3(k_cplx_j.T, h_cplx_j, k_cplx_j.T))()
+        assert_close(got_cplx, k_cplx_np.T * h_cplx_np * k_cplx_np.T, rtol=rtol, atol=0)

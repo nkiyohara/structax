@@ -7,7 +7,13 @@ import numpy as np
 import torch
 
 from .accuracy import Accuracy, residual_format
-from .array_api import NativeOperations, component_abs, sum_squares
+from .array_api import (
+    NativeOperations,
+    cancel_opposing3,
+    component_abs,
+    expand_complex_mul3,
+    sum_squares,
+)
 
 
 def numpy_dtype(dtype):
@@ -86,86 +92,39 @@ def frexp(x):
     return mantissa, exponent
 
 
-def _conj_resolved(x):
-    return x.conj().resolve_conj() if x.is_complex() else x
-
-
-def _exact_nonzero_torch(x):
-    if x.is_complex():
-        return (x.real != 0) | (x.imag != 0)
-    return x != 0
-
-
-def _component_abs_torch(x):
-    if x.is_complex():
-        return torch.maximum(x.real.abs(), x.imag.abs())
-    return x.abs()
-
-
-def _floor_exp_torch(x, nz, mag):
+def _floor_exp_torch(nz, mag):
     info = np.finfo(numpy_dtype(mag.dtype))
     _, exp = frexp(torch.where(torch.isfinite(mag), mag, torch.zeros_like(mag)))
     exp = exp.to(torch.int32)
-    zero_i = torch.zeros((), dtype=torch.int32, device=x.device)
+    zero_i = torch.zeros((), dtype=torch.int32, device=mag.device)
     normal_exp = torch.where(nz, exp - 1, zero_i)
     is_sub = nz & (mag < float(info.tiny))
-    min_sub = torch.full((), int(info.minexp) - 1, dtype=torch.int32, device=x.device)
+    min_sub = torch.full((), int(info.minexp) - 1, dtype=torch.int32, device=mag.device)
     return torch.where(is_sub, min_sub, normal_exp)
 
 
-def _cancel_opposing3_torch(e1, e2, e3):
-    zero = torch.zeros((), dtype=torch.int32, device=e1.device)
-    one = torch.ones((), dtype=torch.int32, device=e1.device)
-    c12 = torch.minimum(torch.maximum(e1, zero), torch.maximum(-e2, zero)) - torch.minimum(
-        torch.maximum(-e1, zero), torch.maximum(e2, zero)
-    )
-    e1 = e1 - c12
-    e2 = e2 + c12
-    et = e1 + e2 + e3
-    pos = et >= zero
-    w1 = torch.where(pos, torch.maximum(e1, zero), torch.maximum(-e1, zero))
-    w2 = torch.where(pos, torch.maximum(e2, zero), torch.maximum(-e2, zero))
-    w3 = torch.where(pos, torch.maximum(e3, zero), torch.maximum(-e3, zero))
-    total = torch.where(pos, et, -et)
-    denom = torch.maximum(w1 + w2 + w3, one)
-    r1 = torch.div(w1 * total, denom, rounding_mode="floor")
-    r2 = torch.div(w2 * total, denom, rounding_mode="floor")
-    r3 = torch.div(w3 * total, denom, rounding_mode="floor")
-    rem = total - r1 - r2 - r3
-    add1 = torch.minimum(rem, w1 - r1)
-    r1 = r1 + add1
-    rem = rem - add1
-    add2 = torch.minimum(rem, w2 - r2)
-    r2 = r2 + add2
-    r3 = r3 + (rem - add2)
-    return torch.where(pos, r1, -r1), torch.where(pos, r2, -r2), torch.where(pos, r3, -r3)
+def _torch_floor_div(a, b):
+    return torch.div(a, b, rounding_mode="floor")
 
 
 def _scale_pow2_torch(x, shift):
-    s1 = torch.div(shift, 2, rounding_mode="floor")
+    s1 = _torch_floor_div(shift, 2)
     s2 = shift - s1
-    if x.is_complex():
-        r = torch.ldexp(torch.ldexp(x.real, s1), s2)
-        im = torch.ldexp(torch.ldexp(x.imag, s1), s2)
-        return torch.complex(r, im)
     return torch.ldexp(torch.ldexp(x, s1), s2)
 
 
 def _balanced_mul3_torch(a, b, c):
-    a_det, b_det, c_det = a.detach(), b.detach(), c.detach()
-    ma = _component_abs_torch(a_det)
-    mb = _component_abs_torch(b_det)
-    mc = _component_abs_torch(c_det)
+    ma, mb, mc = a.abs(), b.abs(), c.abs()
     fin_a, fin_b, fin_c = torch.isfinite(ma), torch.isfinite(mb), torch.isfinite(mc)
     all_fin = fin_a & fin_b & fin_c
-    nz_a = _exact_nonzero_torch(a_det) & fin_a
-    nz_b = _exact_nonzero_torch(b_det) & fin_b
-    nz_c = _exact_nonzero_torch(c_det) & fin_c
+    nz_a = (a != 0) & fin_a
+    nz_b = (b != 0) & fin_b
+    nz_c = (c != 0) & fin_c
     zero_i = torch.zeros((), dtype=torch.int32, device=a.device)
-    ea = torch.where(all_fin & nz_a, _floor_exp_torch(a_det, nz_a, ma), zero_i)
-    eb = torch.where(all_fin & nz_b, _floor_exp_torch(b_det, nz_b, mb), zero_i)
-    ec = torch.where(all_fin & nz_c, _floor_exp_torch(c_det, nz_c, mc), zero_i)
-    t1, t2, t3 = _cancel_opposing3_torch(ea, eb, ec)
+    ea = torch.where(all_fin & nz_a, _floor_exp_torch(nz_a, ma), zero_i)
+    eb = torch.where(all_fin & nz_b, _floor_exp_torch(nz_b, mb), zero_i)
+    ec = torch.where(all_fin & nz_c, _floor_exp_torch(nz_c, mc), zero_i)
+    t1, t2, t3 = cancel_opposing3(torch, ea, eb, ec, floor_div=_torch_floor_div)
     a_s = _scale_pow2_torch(a, t1 - ea)
     b_s = _scale_pow2_torch(b, t2 - eb)
     c_s = _scale_pow2_torch(c, t3 - ec)
@@ -177,7 +136,7 @@ def _balanced_mul3_torch(a, b, c):
 
 @torch.compiler.allow_in_graph
 class _ScaledMul3(torch.autograd.Function):
-    """Overflow/underflow-safe triple product with runtime-cotangent-balanced AD."""
+    """Overflow/underflow-safe real triple product with runtime-cotangent-balanced AD."""
 
     @staticmethod
     def forward(a, b, c):
@@ -192,21 +151,9 @@ class _ScaledMul3(torch.autograd.Function):
     @staticmethod
     def backward(ctx, grad_output):
         a, b, c = ctx.saved_tensors
-        ga = (
-            scaled_mul3(grad_output, _conj_resolved(b), _conj_resolved(c))
-            if ctx.needs_input_grad[0]
-            else None
-        )
-        gb = (
-            scaled_mul3(grad_output, _conj_resolved(a), _conj_resolved(c))
-            if ctx.needs_input_grad[1]
-            else None
-        )
-        gc = (
-            scaled_mul3(grad_output, _conj_resolved(a), _conj_resolved(b))
-            if ctx.needs_input_grad[2]
-            else None
-        )
+        ga = _real_scaled_mul3_torch(grad_output, b, c) if ctx.needs_input_grad[0] else None
+        gb = _real_scaled_mul3_torch(grad_output, a, c) if ctx.needs_input_grad[1] else None
+        gc = _real_scaled_mul3_torch(grad_output, a, b) if ctx.needs_input_grad[2] else None
         return ga, gb, gc
 
     @staticmethod
@@ -214,13 +161,13 @@ class _ScaledMul3(torch.autograd.Function):
         a, b, c = ctx.saved_tensors
         out = None
         if da is not None:
-            term = scaled_mul3(da, b, c)
+            term = _real_scaled_mul3_torch(da, b, c)
             out = term if out is None else out + term
         if db is not None:
-            term = scaled_mul3(a, db, c)
+            term = _real_scaled_mul3_torch(a, db, c)
             out = term if out is None else out + term
         if dc is not None:
-            term = scaled_mul3(a, b, dc)
+            term = _real_scaled_mul3_torch(a, b, dc)
             out = term if out is None else out + term
         if out is None:
             out = torch.zeros_like(a)
@@ -239,24 +186,75 @@ class _ScaledMul3(torch.autograd.Function):
         return _ScaledMul3.apply(a, b, c), 0
 
 
+def _real_scaled_mul3_torch(a, b, c):
+    # Use broadcast_shapes + expand so functorch / is_grads_batched=True batching works.
+    shape = torch.broadcast_shapes(a.shape, b.shape, c.shape)
+    if a.shape != shape:
+        a = a.expand(shape)
+    if b.shape != shape:
+        b = b.expand(shape)
+    if c.shape != shape:
+        c = c.expand(shape)
+    return _ScaledMul3.apply(a, b, c)
+
+
+def _real_dtype_torch(dt):
+    if dt == torch.complex64:
+        return torch.float32
+    if dt == torch.complex128:
+        return torch.float64
+    if dt.is_floating_point:
+        return dt
+    return None
+
+
 def scaled_mul3(a, b, c):
     """Overflow/underflow-safe triple product with runtime-cotangent-balanced AD."""
-    ref = next(x for x in (a, b, c) if isinstance(x, torch.Tensor))
-    a = a if isinstance(a, torch.Tensor) else torch.as_tensor(a, device=ref.device)
-    b = b if isinstance(b, torch.Tensor) else torch.as_tensor(b, device=ref.device)
-    c = c if isinstance(c, torch.Tensor) else torch.as_tensor(c, device=ref.device)
-    dtype = torch.promote_types(torch.promote_types(a.dtype, b.dtype), c.dtype)
-    if not (dtype.is_floating_point or dtype.is_complex):
-        dtype = torch.get_default_dtype()
-    a = a.to(dtype)
-    b = b.to(dtype)
-    c = c.to(dtype)
-    if a.is_complex():
-        a = a.resolve_conj()
-        b = b.resolve_conj()
-        c = c.resolve_conj()
-    a, b, c = torch.broadcast_tensors(a, b, c)
-    return _ScaledMul3.apply(a, b, c)
+    tensors = [x for x in (a, b, c) if isinstance(x, torch.Tensor)]
+    device = tensors[0].device
+    real_dtypes = [rd for t in tensors if (rd := _real_dtype_torch(t.dtype)) is not None]
+    if real_dtypes:
+        real_dtype = real_dtypes[0]
+        for rd in real_dtypes[1:]:
+            real_dtype = torch.promote_types(real_dtype, rd)
+    else:
+        real_dtype = torch.get_default_dtype()
+    any_complex = any(
+        (
+            x.is_complex()
+            if isinstance(x, torch.Tensor)
+            else isinstance(x, (complex, np.complexfloating))
+        )
+        for x in (a, b, c)
+    )
+
+    def _to_real(x):
+        if isinstance(x, torch.Tensor):
+            return x if x.dtype == real_dtype else x.to(real_dtype)
+        return torch.tensor(float(x), dtype=real_dtype, device=device)
+
+    if not any_complex:
+        return _real_scaled_mul3_torch(_to_real(a), _to_real(b), _to_real(c))
+
+    complex_dtype = torch.complex64 if real_dtype == torch.float32 else torch.complex128
+
+    def _parts(x):
+        if isinstance(x, torch.Tensor):
+            if x.is_complex():
+                z = x if x.dtype == complex_dtype else x.to(complex_dtype)
+                z = z.resolve_conj()
+                return (z.real, z.imag)
+            return (_to_real(x),)
+        if isinstance(x, (complex, np.complexfloating)):
+            return (
+                torch.tensor(float(x.real), dtype=real_dtype, device=device),
+                torch.tensor(float(x.imag), dtype=real_dtype, device=device),
+            )
+        return (_to_real(x),)
+
+    return expand_complex_mul3(
+        _real_scaled_mul3_torch, torch.complex, _parts(a), _parts(b), _parts(c)
+    )
 
 
 @torch.compiler.assume_constant_result
