@@ -1022,6 +1022,7 @@ def test_qz_is_a_host_callback_on_the_cpu(library):
         assert table.supports(name, mode="compiled", device="cpu") is (library == "jax")
 
 
+@pytest.mark.torch
 def test_torch_transforms_keep_the_host_call_eager():
     torch = pytest.importorskip("torch")
     rng = np.random.default_rng(12)

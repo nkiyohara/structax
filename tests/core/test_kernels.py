@@ -945,6 +945,7 @@ def test_is_zero_reads_both_byte_orders(order, size):
         np.testing.assert_array_equal(k.is_zero(data), [True, True, False, False, False])
 
 
+@pytest.mark.torch
 def test_is_zero_reads_the_imaginary_part_of_a_conjugate():
     """PyTorch keeps the sign of that view pending."""
     torch = pytest.importorskip("torch")

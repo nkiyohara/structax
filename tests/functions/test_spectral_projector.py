@@ -1493,6 +1493,7 @@ def test_an_iteration_resolves_a_small_entry_beside_a_large_one(
         np.testing.assert_allclose(paired, expected, rtol=1e-5)
 
 
+@pytest.mark.torch
 @pytest.mark.parametrize("columns", [3, 1024, 1025, 4097])
 @pytest.mark.parametrize("dtype", [np.complex64, np.complex128])
 @pytest.mark.parametrize("form", ["dense", "kronecker"])
@@ -1513,6 +1514,7 @@ def test_torch_backward_of_a_complex_block_does_not_depend_on_its_width(form, dt
     np.testing.assert_allclose(gradient, 0, atol=1e-6)
 
 
+@pytest.mark.torch
 @pytest.mark.parametrize("columns", [1, 2**12])
 def test_torch_compiles_the_derivatives_of_extreme_factors(columns):
     """dP x = -s t e₁ for D₁₀ = s = 2⁻⁹⁰⁰ and x = t e₀ with t = 2⁹⁰⁰, in both modes."""
@@ -1540,6 +1542,7 @@ def test_torch_compiles_the_derivatives_of_extreme_factors(columns):
     torch.testing.assert_close(gradient[0, 1] + gradient[1, 0], torch.ones((), dtype=matrix.dtype))
 
 
+@pytest.mark.torch
 @pytest.mark.parametrize("power", [0, -600])
 def test_torch_compiles_the_derivatives_of_a_wide_block(power):
     """dP x = -s e₁ for D₁₀ = s and x = e₀ in both modes, in a block of 4096 columns."""
