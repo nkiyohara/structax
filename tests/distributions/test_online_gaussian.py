@@ -1426,3 +1426,234 @@ def test_condition_dense_entry_limits(backend, dtype):
                 .condition(obs, a(np.ones(4)), **kw)
             )
             assert st_d.status == stx.Status.OK
+
+
+@pytest.mark.parametrize("kind", ["diagonal", "banded_stream", "banded_mixed", "dense"])
+def test_extreme_scale_reverse_ad_gradients(autodiff_backend, dtype, kind):
+    backend = autodiff_backend
+    a = arrays(backend, dtype)
+
+    def make_mean_fn(h_val, w_val):
+        if kind == "diagonal":
+            obs = stx.diag(a([h_val]))
+            state = Gaussian.from_precision(stx.diag(a([1.0]))).online(observation_like=obs)
+        elif kind == "dense":
+            obs = stx.dense(a([[h_val]]))
+            state = Gaussian.from_precision(stx.dense(a([[1.0]]))).online()
+        else:
+            prior = Gaussian.from_precision(
+                stx.banded((a([1.0, 1.0]), a([0.0]), a([0.0])), (0, -1, 1)),
+                limits=stx.Limits(max_dense_entries=4),
+            )
+            obs = (
+                stx.diag(a([h_val])) @ stx.selection(backend.array([0]), 2)
+                if kind == "banded_stream"
+                else stx.dense(a([[h_val, 0.0]])) @ stx.selection(backend.array([0, 1]), 2)
+            )
+            state = prior.online(observation_like=obs)
+        w = a([w_val])
+        return lambda y: state.condition(obs, y, noise_precision=w).mean()[0]
+
+    # Large y near fmax: reverse-mode cotangent must not overflow or turn NaN at w = 0.
+    y_huge = a([1e38 if dtype == np.float32 else 1e300])
+    for w_val, expected in ((1.0, 0.5), (0.0, 0.0)):
+        slope = grad(backend, make_mean_fn(1.0, w_val), y_huge)
+        assert_close(slope, [expected], rtol=1e-5, atol=1e-7)
+
+    # Small factors where reverse-mode ldexp would flush cotangents to zero.
+    if dtype == np.float32:
+        h_s, w_s, y_s = 1e-5, 1e-5, 1e-30
+    else:
+        h_s, w_s, y_s = 1e-160, 1.0, 1e-160
+    fn = make_mean_fn(h_s, w_s)
+    y_small = a([y_s])
+    rev = grad(backend, fn, y_small)
+    assert_close(rev, [h_s * w_s], rtol=1e-5, atol=0)
+    if backend.name == "jax":
+        fwd = jax.jvp(fn, (y_small,), (a([1.0]),))[1]
+        assert_close(rev, [fwd], rtol=1e-5, atol=0)
+
+
+def test_mixed_scale_banded_states_and_correlated_updates(backend, dtype):
+    a = arrays(backend, dtype)
+    z = a([0.0])
+
+    # Mixed-scale banded prior without updates preserves both mean and variance.
+    s1 = 20 if dtype == np.float32 else 160
+    p1 = Gaussian.from_precision(
+        stx.banded((a([10.0**s1, 10.0**-s1]), z, z), (0, -1, 1)),
+        linear=a([0.0, 10.0**-s1]),
+        limits=stx.Limits(max_dense_entries=4),
+    ).online(observation_like=stx.selection(backend.array([1]), 2))
+    assert p1.status == stx.Status.OK
+    assert_close(p1.mean(), [0.0, 1.0], rtol=1e-5, atol=1e-7)
+    assert_close(p1.variance(), [10.0**-s1, 10.0**s1], rtol=1e-5, atol=0)
+
+    s2 = 30 if dtype == np.float32 else 200
+    p2 = Gaussian.from_precision(
+        stx.banded((a([10.0**s2, 10.0**-s2]), z, z), (0, -1, 1)),
+        linear=a([10.0**s2, 10.0**-s2]),
+    ).online(observation_like=stx.selection(backend.array([0]), 2))
+    assert p2.status == stx.Status.OK
+    assert_close(p2.mean(), [1.0, 1.0], rtol=1e-5, atol=0)
+    assert_close(p2.variance(), [10.0**-s2, 10.0**s2], rtol=1e-5, atol=0)
+
+    # Identity precision with extreme mixed-scale linear terms keeps the small coordinate.
+    hi, lo = (1e32, 1e-15) if dtype == np.float32 else (1e200, 1e-100)
+    p3 = Gaussian.from_precision(
+        stx.banded((a([1.0, 1.0]), z, z), (0, -1, 1)),
+        linear=a([hi, lo]),
+    ).online(observation_like=stx.selection(backend.array([0]), 2))
+    assert p3.status == stx.Status.OK
+    assert_close(p3.mean(), [hi, lo], rtol=1e-5, atol=0)
+
+    # Correlated banded updates with mixed-scale coordinates keep small rows intact.
+    exp_a = 10 if dtype == np.float32 else 85
+    sel = stx.selection(backend.array([0, 1]), 2)
+    h_b2 = stx.diag(a([10.0**-exp_a, 10.0**exp_a])) @ sel
+    st_b2 = (
+        Gaussian.from_precision(
+            stx.banded((a([10.0**-exp_a, 10.0 ** (2 * exp_a)]), z, z), (0, -1, 1)),
+            limits=stx.Limits(max_dense_entries=4),
+        )
+        .online(observation_like=h_b2)
+        .condition(h_b2, a([10.0**-exp_a, 10.0**exp_a]), noise=stx.dense(a(np.eye(2))))
+    )
+    assert st_b2.status == stx.Status.OK
+    assert_close(st_b2.mean(), [10.0**-exp_a, 0.5], rtol=1e-5, atol=0)
+
+    p_c2, h_c2, y_hi = (1e-30, 1e-15, 1e32) if dtype == np.float32 else (1e-200, 1e-100, 1e200)
+    h_zero_row = stx.diag(a([0.0, h_c2])) @ sel
+    st_c2 = (
+        Gaussian.from_precision(
+            stx.banded((a([p_c2, p_c2]), z, z), (0, -1, 1)),
+            limits=stx.Limits(max_dense_entries=4),
+        )
+        .online(observation_like=h_zero_row)
+        .condition(h_zero_row, a([y_hi, h_c2]), noise=stx.dense(a(np.eye(2))))
+    )
+    assert st_c2.status == stx.Status.OK
+    assert_close(st_c2.mean(), [0.0, 0.5], rtol=1e-5, atol=0)
+
+
+def test_banded_mixed_underflow_sign_overflow_and_dense_extremes(backend, dtype):
+    a = arrays(backend, dtype)
+    z = a([0.0])
+    sel2 = stx.selection(backend.array([0, 1]), 2)
+
+    # Entrywise underflow in a mixed banded row must return UNRESOLVED (never flipped sign or 0).
+    if dtype == np.float32:
+        p_s, h_s, w_s = 1e-30, 1e-20, 1e-30
+        p_o, h_o, w_o = 1e-30, 1e-10, 1e-35
+        y_large = 2e38
+        h_sub, w_sub, y_sub = 1e-40, 1e30, 1e20
+        p_sn, h_sn, w_sn, y_sn = 1e-35, 1e-25, 1e-25, 1e5
+        h0_d, h1_d, w_d, y_d = 1e15, 1e-32, 1e-30, 1e37
+    else:
+        p_s, h_s, w_s = 1e-200, 1e-150, 1e-200
+        p_o, h_o, w_o = 1e-200, 1e-100, 1e-220
+        y_large = 1e308
+        h_sub, w_sub, y_sub = 1e-315, 1e200, 1e150
+        p_sn, h_sn, w_sn, y_sn = 1e-280, 1e-160, 1e-160, 1e10
+        h0_d, h1_d, w_d, y_d = 1e100, 1e-220, 1e-200, 1e250
+
+    obs_sign = stx.dense(a([[1.0, h_s]])) @ sel2
+    st_sign = (
+        Gaussian.from_precision(
+            stx.banded((a([p_s, p_s]), z, z), (0, -1, 1)),
+            limits=stx.Limits(max_dense_entries=4),
+        )
+        .online(observation_like=obs_sign)
+        .condition(obs_sign, a([1.0]), noise_precision=a([w_s]))
+    )
+    assert st_sign.status == stx.Status.UNRESOLVED
+
+    obs_mixed_u = stx.dense(a([[1.0, h_o]])) @ sel2
+    st_mixed_u = (
+        Gaussian.from_precision(
+            stx.banded((a([1.0, p_o]), z, z), (0, -1, 1)),
+            limits=stx.Limits(max_dense_entries=4),
+        )
+        .online(observation_like=obs_mixed_u)
+        .condition(obs_mixed_u, a([1.0]), noise_precision=a([w_o]))
+    )
+    assert st_mixed_u.status == stx.Status.UNRESOLVED
+
+    # Large finite y near fmax on unit banded row must not spuriously overflow.
+    obs_big = stx.dense(a([[1.0, 0.0]])) @ sel2
+    st_big = (
+        Gaussian.from_precision(
+            stx.banded((a([1.0, 1.0]), z, z), (0, -1, 1)),
+            limits=stx.Limits(max_dense_entries=4),
+        )
+        .online(observation_like=obs_big)
+        .condition(obs_big, a([y_large]), noise_precision=a([1.0]))
+    )
+    assert st_big.status == stx.Status.OK
+    assert_close(st_big.mean(), [0.5 * y_large, 0.0], rtol=1e-5, atol=0)
+
+    # Subnormal input design must be flagged UNRESOLVED on diagonal and dense (even under FTZ).
+    st_sub_d = (
+        Gaussian.from_precision(stx.diag(a([1.0])))
+        .online(observation_like=stx.diag(a([1.0])))
+        .condition(stx.diag(a([h_sub])), a([y_sub]), noise_precision=a([w_sub]))
+    )
+    st_sub_dense = (
+        Gaussian.from_precision(stx.dense(a([[1.0]])))
+        .online()
+        .condition(stx.dense(a([[h_sub]])), a([y_sub]), noise_precision=a([w_sub]))
+    )
+    assert st_sub_d.status == stx.Status.UNRESOLVED
+    assert st_sub_dense.status == stx.Status.UNRESOLVED
+
+    # Subnormal linear increment (partial underflow losing mantissa bits) must return UNRESOLVED.
+    st_sn = (
+        Gaussian.from_precision(stx.diag(a([p_sn])))
+        .online(observation_like=stx.diag(a([1.0])))
+        .condition(stx.diag(a([h_sn])), a([y_sn]), noise_precision=a([w_sn]))
+    )
+    assert st_sn.status == stx.Status.UNRESOLVED
+
+    # Dense Potter with extreme mixed-scale row keeps both components accurately.
+    st_dense_mix = (
+        Gaussian.from_precision(stx.dense(a(np.eye(2))))
+        .online()
+        .condition(stx.dense(a([[h0_d, h1_d]])), a([y_d]), noise_precision=a([w_d]))
+    )
+    assert st_dense_mix.status == stx.Status.OK
+    expected0 = 0.5 * (h0_d * w_d) * y_d
+    expected1 = 0.5 * (h1_d * y_d) * w_d
+    assert_close(st_dense_mix.mean(), [expected0, expected1], rtol=1e-5, atol=0)
+
+
+def test_banded_multi_rhs_budget_and_default_correlated_limit(backend, dtype):
+    a = arrays(backend, dtype)
+
+    # Banded multi-RHS (n=4, columns=m=d=16) fits its 2D workspace budget without 3D temporaries.
+    n, k, m, d = 4, 16, 16, 16
+    limits = stx.Limits(max_dense_entries=k * k, max_stored_entries=1040)
+    prior = Gaussian.from_precision(
+        band_prior(a, n).operator,
+        linear=a(np.zeros((n, d))),
+        limits=limits,
+    )
+    h = stx.dense(a(np.ones((m, k)) / k)) @ stx.selection(backend.array(np.arange(k) % 2), n)
+    state = prior.online(observation_like=h).condition(h, a(np.ones((m, d))), noise=1.0)
+    assert state.status == stx.Status.OK
+
+    # Default Limits() allows an explicitly supplied dense correlated noise matrix with m > n.
+    dense_prior = Gaussian.from_precision(stx.dense(a(np.eye(2))))
+    h_tall = stx.dense(a(np.ones((3, 2))))
+    st_default = dense_prior.online().condition(
+        h_tall, a(np.ones(3)), noise=stx.dense(a(np.eye(3)))
+    )
+    assert st_default.status == stx.Status.OK
+    assert_close(st_default.mean(), [3 / 7, 3 / 7], rtol=1e-5, atol=0)
+
+    # Default Limits() still rejects densifying a structured correlated noise operator (m*m > m).
+    h_16 = stx.dense(a(np.ones((16, 2))))
+    col = a([0.5**i for i in range(16)])
+    with pytest.raises(stx.PlanningError, match="256 dense entries"):
+        dense_prior.online().condition(
+            h_16, a(np.ones(16)), noise=stx.toeplitz(col, stx.positive_definite)
+        )
