@@ -34,6 +34,7 @@ def _matrix(shape, target):
 class _Origin(Flag):
     OTHER = 0
     DATA = auto()  # Compact operator storage, including scalars and short bands.
+    TENSOR_VIEW = auto()  # Whole, unexpanded storage with at least two axes.
     THIN = auto()  # A matrix factor with fewer than m × n entries.
     PRODUCT = auto()  # A product of thin factors, possibly before a rank reduction.
     STORED = auto()
@@ -59,6 +60,23 @@ _COMPARISONS = {"eq", "ne", "lt", "le", "gt", "ge", "is_zero"}
 def _output_origin(ins, value, source, origins, inputs):
     """Join dependencies by default. Only producers with known roles reset them."""
     op = ins.op
+    if source & _Origin.TENSOR_VIEW and op not in {
+        "reshape",
+        "moveaxis",
+        "transpose",
+        "conj",
+        "astype",
+        "guard",
+    }:
+        source &= ~_Origin.TENSOR_VIEW
+        origins = tuple(o & ~_Origin.TENSOR_VIEW for o in origins)
+    if op in {"add", "sub"} and source & _Origin.IDENTITY:
+        # A diagonal shift of an existing projection or whitened system
+        # supplies no positions for the other operand's entries.
+        for i, origin in enumerate(origins):
+            if origin & _Origin.IDENTITY and not origin & _Origin.DATA:
+                if inputs[1 - i].shape == value.shape and origins[1 - i] & _Origin.DATA:
+                    return origins[1 - i]
     if op == "guard":
         return origins[0]
     if op == "arange" or (op == "prefix_sum" and not source & _Origin.DATA):
@@ -83,7 +101,9 @@ def _output_origin(ins, value, source, origins, inputs):
     if op == "reshape" and value.ndim >= 2 and inputs[0].ndim == 1:
         # A Kronecker action unfolds a single RHS (including a single unit
         # vector in a column loop) into a matrix of smaller right-hand sides.
-        if source == _Origin.FLAT_RHS or (source & _Origin.UNIT and not source & _Origin.DATA):
+        if (source == _Origin.FLAT_RHS and sum(int(x) > 1 for x in value.shape) >= 2) or (
+            source & _Origin.UNIT and not source & _Origin.DATA
+        ):
             return _Origin.RHS
     source &= ~_Origin.UNIT
     if kernel_kind(op) in {"factorization", "iteration"}:
@@ -145,7 +165,7 @@ def _indexed_origin(op, value, source, origins, inputs):
         # A coordinate difference already defines both axes. A comparison
         # with a scalar also defines a row that can be stacked by a region.
         grid = sum(int(x) > 1 for x in value.shape) >= 2
-        row = value.ndim == 1 and op in _COMPARISONS
+        row = value.ndim == 1 and int(value.shape[0]) > 1 and op in _COMPARISONS
         axes = sum(bool(o & _Origin.COORDINATES) for o in origins)
         unfolded = op == "reshape" and value.dtype.kind in "iub" and inputs[0].ndim == 1
         if row or (grid and (axes >= 2 or unfolded)):
@@ -181,6 +201,16 @@ def _layout_origin(op, value, source, origins, inputs):
         source |= _Origin.BASIS
     if op == "stack" and source & _Origin.SLICE:
         source |= _Origin.BASIS
+    if (
+        op == "concatenate"
+        and source & _Origin.BASIS
+        and source & _Origin.DATA
+        and all(v.ndim == 2 and int(v.shape[1]) == 1 for v in inputs)
+    ):
+        # A generator and a separate unit column are independent columns,
+        # unlike a stack of rows whose entries were selected by masks.
+        if not any(o & _Origin.DATA and o & _Origin.BASIS for o in origins):
+            source &= ~_Origin.BASIS
     if op == "concatenate" and any(
         v.ndim == 2 and min(map(int, v.shape)) > 1 and origin == _Origin.ZEROS
         for v, origin in zip(inputs, origins, strict=True)
@@ -238,13 +268,18 @@ def _assembles(body, target, coefficients, rhs, readouts, factors):
     for v in array_leaves(rhs):
         if v.ndim >= 2:
             outer[v] = _Origin.RHS
-        elif v.ndim == 1 and int(v.shape[0]) >= prod(size):
+        # An outer vector may unfold into several columns for a smaller
+        # factor even when only a subset of its rows or columns is selected.
+        elif v.ndim == 1 and int(v.shape[0]) not in size:
             outer[v] = _Origin.FLAT_RHS
     for value in coefficients:
         # A square leaf may have separate symbolic row and column names.
         stored = tuple(map(int, value.shape)) in (size, size[::-1])
         outer[value] = _Origin.STORED if stored else _Origin.DATA
-        if value.ndim == 2 and int(prod(value.shape)) < prod(size):
+        if value.ndim >= 2:
+            outer[value] |= _Origin.TENSOR_VIEW
+        # An empty transition array in a singleton recurrence has no factors.
+        if value.ndim == 2 and 0 < int(prod(value.shape)) < prod(size):
             outer[value] |= _Origin.THIN
     summaries = {}
 
@@ -307,6 +342,7 @@ def _assembles(body, target, coefficients, rhs, readouts, factors):
         # Follow the allowance into the corresponding outlined return slots.
         allowed = {v for v in _producers(body, requested) if _matrix(v.shape, target)}
         allowed.update(_workspaces(body, coefficients))
+        subsets = {}
         for ins in body:
             inputs = tuple(v for v in ins.inputs if isinstance(v, Value))
             origins = tuple(origin_of(scope, v) for v in inputs)
@@ -353,6 +389,18 @@ def _assembles(body, target, coefficients, rhs, readouts, factors):
                 )
             ):
                 return True
+            # Partial traces gather matching indices from a stored matrix
+            # or train core, then contract the traced axis. The gather itself
+            # is still checked, as are all uses other than the contraction.
+            if (
+                ins.op == "gather"
+                and origins[0] & _Origin.TENSOR_VIEW
+                and inputs[1].ndim >= 2
+                and int(prod(ins.outputs[0].shape)) < int(prod(inputs[0].shape))
+            ):
+                subsets[ins.outputs[0]] = origins[0] & ~_Origin.TENSOR_VIEW
+            if ins.op == "sum" and inputs[0] in subsets:
+                source = subsets[inputs[0]]
             # Schur factors and singular vectors may scale the identity
             # by column phases. Only the actual factor producers get this
             # role, not other actions sharing the same inputs.

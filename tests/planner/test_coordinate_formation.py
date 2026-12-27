@@ -726,3 +726,36 @@ def test_composite_readout_and_streamed_kronecker_norm(n):
     np.testing.assert_allclose(
         norm, np.linalg.norm(np.kron(t, np.eye(n)) + np.kron(np.eye(n), np.diag(d)))
     )
+
+
+def test_shrinking_gather_from_padded_entries_still_forms_a_matrix():
+    @reduction(Apply)
+    def action(a: Diagonal, vector):
+        d, n = a.values, int(a.shape[0])
+        i = k.arange(d, n=n)
+        padded = k.pad(d, after=3 * n * n)
+        index = k.where(k.eq(i[:, None], i), i, n)
+        offsets = k.stack((index, index + n), axis=2)
+        return k.sum(k.gather(padded, offsets), axis=2) @ vector
+
+    d = np.arange(1.0, 5.0)
+    _check_action(stx.diag(d), action, np.diag(d))
+
+
+def test_woodbury_core_streams_implicit_jacobian_columns():
+    weights = np.arange(8.0) / 8
+    matrix = np.repeat(np.eye(2), 4, axis=1) * weights
+    jacobian = stx.linear(
+        lambda x, w: (w * x).reshape(2, 4).sum(axis=1),
+        matrix.shape,
+        matrix.dtype,
+        adjoint=lambda y, w: np.repeat(y, 4) * w,
+        inputs=(weights,),
+    )
+    h = stx.curvature.gauss_newton(jacobian, damping=1.0)
+    y = np.arange(8.0)
+    query = stx.solve(h, y)
+    with pytest.raises(stx.PlanningError, match="max_dense_entries"):
+        stx.plan(query, limits=ZERO)
+    plan = stx.plan(query, limits=stx.Limits(max_dense_entries=4))
+    np.testing.assert_allclose(plan(query), np.linalg.solve(np.eye(8) + matrix.T @ matrix, y))
