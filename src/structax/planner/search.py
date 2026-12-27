@@ -553,7 +553,13 @@ class _Search:
             self.default_dtype,
             self.limits.cost_model,
         )
-        if forms_coefficient(operator, body, holes, self.dense_entry_limit):
+        if forms_coefficient(
+            operator,
+            body,
+            holes,
+            self.dense_entry_limit,
+            rhs=tuple(getattr(q, "vector", None) for q in group),
+        ):
             raise Unsupported(f"{rule.name} exceeds Limits.max_dense_entries")
         if any(ins.op not in self.available for ins in instructions(body)):
             raise Unsupported(f"{rule.name} has an unavailable kernel")
@@ -1780,6 +1786,7 @@ class _Search:
                     holes,
                     self.dense_entry_limit,
                     result=result if match.boundary is None else None,
+                    rhs=getattr(match.boundary.query, "vector", None) if match.boundary else (),
                 ):
                     assert isinstance(operator, Operator)
                     self._refuse_formation(goal, rule, prod(map(int, operator.shape)))

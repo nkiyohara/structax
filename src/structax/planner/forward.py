@@ -318,7 +318,7 @@ class Forward:
         validate_execution(
             program, self.graph.rules.bind(self.backend), mode=self.graph.rules.mode, symbolic=True
         )
-        check_limits(self.graph, program)
+        check_limits(self.graph, program, answers=program.results)
         return program
 
     def tangent(self, arguments, tangents, result, active_inputs=None):

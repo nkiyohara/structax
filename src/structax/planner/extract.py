@@ -14,7 +14,7 @@ from ..ir.program import column_loops, deepest_repeats
 from ..ir.trace import target_time
 from ..kernels import Work
 from ..queries import ScalarExpression
-from .assemble import Assembled, assemble, exceeds_work_limits, resource_limit_error
+from .assemble import Assembled, FormationError, assemble, exceeds_work_limits, resource_limit_error
 from .goals import Candidate, Form, Goal, GoalGraph, with_selected_methods
 from .internal_queries import JointQuery
 from .share import repeated_fragments
@@ -120,7 +120,10 @@ def assemble_feasible(graph, choice):
         uncapped = _unbounded(graph)
         best = score = None
         for alternative in _sharing_choices(graph, choice, proposals):
-            trial = assemble(with_selected_methods(uncapped, alternative), alternative)
+            try:
+                trial = assemble(with_selected_methods(uncapped, alternative), alternative)
+            except FormationError:
+                continue
             if not _fits(limits, trial.program):
                 continue
             cost = _assembled_cost(graph, trial)
@@ -134,7 +137,10 @@ def assemble_feasible(graph, choice):
         and limits.max_stored_entries is None
         and limits.max_column_loops is None
     ):
-        return assemble(with_selected_methods(graph, choice), choice)
+        try:
+            return assemble(with_selected_methods(graph, choice), choice)
+        except FormationError:
+            pass  # Another choice can still fit after replay.
 
     # Local proposals need not cover every feasible policy. Exhaust ordinary
     # alternatives before reporting that an explicit resource cap cannot fit.
@@ -159,18 +165,23 @@ def feasible_candidates(
     uncapped = _unbounded(graph)
     pending = [((), 0, uncapped, choice)]
     partitions = 1
-    first = None
+    first = refusal = None
     feasible = False
     while pending:
         if checkpoint is not None:
             checkpoint()
         _, _, region, choice = heappop(pending)
-        assembled = assemble(with_selected_methods(uncapped, choice), choice)
-        if first is None:
-            first = assembled
-        if _fits(limits, assembled.program):
-            feasible = True
-            yield replace(assembled, graph=with_selected_methods(graph, choice))
+        try:
+            assembled = assemble(with_selected_methods(uncapped, choice), choice)
+        except FormationError as error:
+            if refusal is None:
+                refusal = error
+        else:
+            if first is None:
+                first = assembled
+            if _fits(limits, assembled.program):
+                feasible = True
+                yield replace(assembled, graph=with_selected_methods(graph, choice))
 
         prefix = dict(region.candidates)
         for goal, step in choice.items():
@@ -193,8 +204,9 @@ def feasible_candidates(
             if (alternate := select(branch)) is not None:
                 heappush(pending, (choice_score(graph, alternate), partitions, branch, alternate))
     if not feasible:
-        # The initial choice is always assembled.
-        assert first is not None
+        if first is None:
+            assert refusal is not None
+            raise refusal
         if (
             limits.max_column_loops is not None
             and column_loops(first.program) > limits.max_column_loops

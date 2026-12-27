@@ -6,11 +6,13 @@ from .. import kernels as k
 from ..algebra import TensorNetwork
 from ..fields import literal_one
 from ..ir import ask
+from ..ir.trace import current
 from ..operators import (
     Dense,
     Identity,
     Inverse,
     Kronecker,
+    Linear,
     Operator,
     Product,
     Sum,
@@ -107,7 +109,7 @@ def rowwise_gram_entries(a, middle, dtype, *, diagonal_only=False):
 
 
 def capacitance_entries(a, dtype):
-    """Form a Woodbury core I + w P U directly from the stored thin columns U."""
+    """Form a Woodbury core I + w P U from stored or streamed thin columns."""
     if not isinstance(a, Sum) or len(a.terms) != 2:
         return None
     unit, product = a.terms
@@ -120,6 +122,19 @@ def capacitance_entries(a, dtype):
     if isinstance(basis, Dense):
         columns = as_original(basis.in_orientation(basis.matrix), dtype)
         projected = as_original(ask(apply(multi_dot(product.factors[:-1]), columns)), dtype)
+    elif (
+        isinstance(basis, Linear)
+        and (limit := current().dense_entry_limit) is not None
+        and prod(map(int, basis.shape)) > limit
+    ):
+        # Applying an implicit tall basis to the entire identity would
+        # materialize it. Stream the action of the whole product instead.
+        rank = basis.shape[1]
+
+        def column(j):
+            return ask(apply(product, k.one_hot(j, n=rank, dtype=dtype)))
+
+        projected = k.map(column, k.arange(n=rank), count=rank, column_loop=True).T
     elif len(product.factors) == 3 and updates.adjoint_update_bases(product.factors[0], basis):
         projected = rowwise_gram_entries(basis, product.factors[1], dtype)
         if projected is None:
