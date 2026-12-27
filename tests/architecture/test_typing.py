@@ -217,3 +217,475 @@ def test_source_comparison_preserves_new_errors_and_multiplicity():
     for change in (dict(file="b.py"), dict(code="return-value"), dict(message="expected str")):
         after = errors([old | change])
         assert after - before == after
+
+
+def _load_check_typing():
+    root = Path(__file__).resolve().parents[2]
+    return runpy.run_path(str(root / "scripts/check_typing.py"))
+
+
+def _write_package(root: Path, files: dict[str, str]) -> Path:
+    src = root / "src/structax"
+    src.mkdir(parents=True, exist_ok=True)
+    for rel, content in files.items():
+        path = src / rel
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(dedent(content), encoding="utf-8")
+    return root
+
+
+def test_mypy_json_parsing_and_exit_validation(tmp_path):
+    mod = _load_check_typing()
+    validate = mod["validate_mypy_run"]
+    parse = mod["parse_mypy_output"]
+    run_mypy = mod["run_mypy"]
+
+    err_line = (
+        '{"file": "src/structax/a.py", "line": 3, "column": 4, '
+        '"message": "Incompatible types", "hint": null, "code": "assignment", '
+        '"severity": "error"}\n'
+    )
+    note_line = (
+        '{"file": "src/structax/a.py", "line": 3, "column": 4, '
+        '"message": "See docs", "hint": null, "code": null, "severity": "note"}\n'
+    )
+
+    # Healthy controls: 0-error blank newline, whitespace-only output, notes-only, and valid error.
+    for blank in ("", "\n", "   \n\t\n"):
+        assert parse(blank) == []
+        assert validate(0, blank) == {}
+    assert validate(0, note_line + "\n") == {}
+    parsed = validate(1, err_line + "\n" + note_line)
+    assert parsed == {("src/structax/a.py", "assignment", "Incompatible types"): 1}
+
+    # Failing controls: malformed JSON, non-object JSON, missing fields, invalid types.
+    for malformed in (
+        "not json\n",
+        err_line + "{truncated\n",
+        "[]\n",
+        "42\n",
+        '{"file": "a.py"}\n',
+        '{"file": "", "code": "misc", "message": "x", "severity": "error"}\n',
+        '{"file": "a.py", "code": 123, "message": "x", "severity": "error"}\n',
+        '{"file": "a.py", "code": "misc", "message": "x", "severity": "fatal"}\n',
+    ):
+        with pytest.raises(ValueError):
+            parse(malformed)
+
+    # Failing controls: abnormal checker exit codes and exit/count disagreement.
+    with pytest.raises(RuntimeError, match="exit 2"):
+        validate(2, "", "internal crash")
+    with pytest.raises(RuntimeError, match="exit 2"):
+        validate(2, "INTERNAL ERROR: not json\n")
+    with pytest.raises(RuntimeError, match="disagrees"):
+        validate(0, err_line)
+    with pytest.raises(RuntimeError, match="disagrees"):
+        validate(1, "\n")
+    with pytest.raises(RuntimeError, match="disagrees"):
+        validate(1, note_line)
+
+    # End-to-end run_mypy fail-closed behavior with a subprocess returning exit 2 or bad JSON.
+    pkg = _write_package(tmp_path / "pkg", {"__init__.py": "x: int = 1\n"})
+    with pytest.raises(RuntimeError, match="exit 2"):
+        run_mypy(
+            pkg,
+            tmp_path / "crash.jsonl",
+            command=[sys.executable, "-c", "import sys; sys.exit(2)"],
+        )
+    with pytest.raises(ValueError, match="Malformed mypy JSON"):
+        run_mypy(
+            pkg,
+            tmp_path / "bad.jsonl",
+            command=[sys.executable, "-c", "import sys; print('not-json'); sys.exit(1)"],
+        )
+
+
+def test_check_typing_handles_clean_zero_errors_and_untyped_defs(tmp_path):
+    if shutil.which("mypy") is None:
+        pytest.skip("mypy is needed for check_typing end-to-end checks")
+    mod = _load_check_typing()
+    main = mod["main"]
+    assert "--check-untyped-defs" in mod["MYPY_FLAGS"]
+
+    clean_src = {"__init__.py": "def ok(x: int) -> int:\n    return x + 1\n"}
+    untyped_err_src = {
+        "__init__.py": """\
+            def untyped(x):
+                return 1 + "wrong"
+        """
+    }
+
+    # Healthy control: 0 errors on both base and head (real mypy 2.4.1 blank-newline output).
+    base_clean = _write_package(tmp_path / "base_clean", clean_src)
+    head_clean = _write_package(tmp_path / "head_clean", clean_src)
+    reports = tmp_path / "reports_clean"
+    main(["--base", str(base_clean), "--head", str(head_clean), "--reports", str(reports)])
+    assert (reports / "before.jsonl").is_file()
+    assert (reports / "after.jsonl").is_file()
+
+    # Pre-fix blind spot control: without --check-untyped-defs, mypy ignores the untyped body.
+    head_untyped = _write_package(tmp_path / "head_untyped", untyped_err_src)
+    without_flag = subprocess.run(
+        [sys.executable, "-m", "mypy", "--no-incremental", "--output", "json", "src/structax"],
+        cwd=head_untyped,
+        capture_output=True,
+        text=True,
+    )
+    assert without_flag.returncode == 0, without_flag.stdout + without_flag.stderr
+
+    # Post-fix failing control: check_typing catches the new error inside the untyped def.
+    with pytest.raises(SystemExit, match="New source type errors"):
+        main(
+            [
+                "--base",
+                str(base_clean),
+                "--head",
+                str(head_untyped),
+                "--reports",
+                str(tmp_path / "reports_untyped"),
+            ]
+        )
+
+    # Config-isolation failing control: candidate pyproject.toml cannot weaken mypy flags.
+    (head_untyped / "pyproject.toml").write_text(
+        "[tool.mypy]\nignore_errors = true\ncheck_untyped_defs = false\n",
+        encoding="utf-8",
+    )
+    with pytest.raises(SystemExit, match="New source type errors"):
+        main(
+            [
+                "--base",
+                str(base_clean),
+                "--head",
+                str(head_untyped),
+                "--reports",
+                str(tmp_path / "reports_config_override"),
+            ]
+        )
+
+    # Healthy control: pre-existing error in an untyped def cancels out across base and head.
+    base_untyped = _write_package(tmp_path / "base_untyped", untyped_err_src)
+    head_untyped_shifted = _write_package(
+        tmp_path / "head_untyped_shifted",
+        {
+            "__init__.py": """\
+                # Leading comment shifts line numbers.
+
+
+                def untyped(x):
+                    return 1 + "wrong"
+            """
+        },
+    )
+    main(
+        [
+            "--base",
+            str(base_untyped),
+            "--head",
+            str(head_untyped_shifted),
+            "--reports",
+            str(tmp_path / "reports_cancel"),
+        ]
+    )
+
+
+def test_suppression_ratchet_blocks_additions_and_same_count_swaps():
+    mod = _load_check_typing()
+    extract = mod["file_suppressions"]
+
+    # Healthy controls: strings, docstrings, f-strings, non-Any casts, and local cast helpers.
+    clean = dedent('''\
+        """Docstring mentioning # type: ignore and # pyright: ignore."""
+
+        from typing import Any, cast
+
+        MSG_1 = "# type: ignore[assignment]"
+        MSG_2 = "# pyright: ignore[reportArgumentType]"
+        MSG_3 = "# mypy: ignore-errors"
+
+
+        def helper(x: object, obj: Any) -> int:
+            note = f"# type: ignore[{x}]"
+            _ = (note, obj.cast(Any, x))
+            return cast(int, x)
+
+
+        def local_shadow(a: object, b: object) -> object:
+            def cast(typ: object, val: object) -> object:
+                return val
+
+            return cast(Any, b)
+    ''')
+    assert extract("src/structax/clean.py", clean) == {}
+
+    # Failing controls: every suppression form is detected.
+    additions = [
+        ("x: int = 'a'  # type: ignore\n", "type:ignore"),
+        ("x: int = 'a'  # type: ignore[assignment]\n", "type:ignore[assignment]"),
+        ("x: int = 'a'  # pyright: ignore\n", "pyright:ignore"),
+        (
+            "x: int = 'a'  # pyright: ignore[reportAssignmentType]\n",
+            "pyright:ignore[reportAssignmentType]",
+        ),
+        ("from typing import Any, cast\ndef f(x):\n    return cast(Any, x)\n", "cast(Any)"),
+        ("import typing\ndef f(x):\n    return typing.cast(typing.Any, x)\n", "cast(Any)"),
+        ("import typing as t\ndef f(x):\n    return t.cast('t.Any', x)\n", "cast(Any)"),
+        ("from typing import cast\ndef f(x):\n    return cast('Any', x)\n", "cast(Any)"),
+        ("from typing import Any as A, cast as c\ndef f(x):\n    return c(A, x)\n", "cast(Any)"),
+        ("from typing import Any, cast\nT = Any\ndef f(x):\n    return cast(T, x)\n", "cast(Any)"),
+        ("# mypy: ignore-errors\nx = 1\n", "mypy:ignore_errors"),
+        ("# mypy: disable-error-code=assignment\nx = 1\n", "mypy:disable_error_code=assignment"),
+        ("# pyright: reportAssignmentType=false\nx = 1\n", "pyright:reportAssignmentType=false"),
+    ]
+    for snippet, expected_kind in additions:
+        found = extract("src/structax/m.py", snippet)
+        assert found, f"Failed to detect suppression in: {snippet!r}"
+        assert any(kind == expected_kind for (_, _, kind, _) in found), (expected_kind, found)
+
+    # Failing control: widening `# type: ignore[assignment]` to bare or multi-code ignore.
+    narrow = extract("src/structax/m.py", "def f():\n    x = 1  # type: ignore[assignment]\n")
+    widened_bare = extract("src/structax/m.py", "def f():\n    x = 1  # type: ignore\n")
+    widened_extra = extract(
+        "src/structax/m.py", "def f():\n    x = 1  # type: ignore[assignment, arg-type]\n"
+    )
+    assert widened_bare - narrow
+    assert widened_extra - narrow
+
+    # Failing control: same-count swap on a different statement in the same function is BLOCKED.
+    before_swap = extract(
+        "src/structax/m.py",
+        dedent("""\
+            def f():
+                x = foo()  # type: ignore[assignment]
+                y = bar()
+                return x, y
+        """),
+    )
+    after_swap = extract(
+        "src/structax/m.py",
+        dedent("""\
+            def f():
+                x = foo()
+                y = bar()  # type: ignore[assignment]
+                return x, y
+        """),
+    )
+    assert before_swap.total() == after_swap.total() == 1
+    assert after_swap - before_swap
+
+    # Failing control: same-count cross-kind swap (# type: ignore -> cast(Any, ...)) is BLOCKED.
+    after_kind_swap = extract(
+        "src/structax/m.py",
+        dedent("""\
+            from typing import Any, cast
+
+            def f():
+                x = foo()
+                y = cast(Any, bar())
+                return x, y
+        """),
+    )
+    assert before_swap.total() == after_kind_swap.total() == 1
+    assert after_kind_swap - before_swap
+
+    # Failing control: same-count cross-declaration swap is BLOCKED.
+    before_decl = extract(
+        "src/structax/m.py",
+        dedent("""\
+            from typing import Any, cast
+
+            def f(x):
+                return cast(Any, x)
+
+            def g(x):
+                return x
+        """),
+    )
+    after_decl = extract(
+        "src/structax/m.py",
+        dedent("""\
+            from typing import Any, cast
+
+            def f(x):
+                return x
+
+            def g(x):
+                return cast(Any, x)
+        """),
+    )
+    assert before_decl.total() == after_decl.total() == 1
+    assert after_decl - before_decl
+
+    # Failing control: multiplicity increase in the same declaration is BLOCKED.
+    doubled = extract(
+        "src/structax/m.py",
+        "from typing import Any, cast\ndef f(x):\n    return cast(Any, x), cast(Any, x)\n",
+    )
+    assert (doubled - before_decl).total() == 1
+
+    # Healthy control: line shifts, comments, code reordering, multiline reformatting,
+    # and body edits under a suppressed def header all PASS.
+    original = dedent("""\
+        from typing import Any, cast
+
+        class Box:
+            @dec  # type: ignore[misc]
+            def method(self, x):  # type: ignore[override]
+                a = foo(x)  # type: ignore[b, a]
+                b = bar(x)  # pyright: ignore[reportGeneralTypeIssues]
+                return cast(Any, a + b)
+    """)
+    reformatted = dedent('''\
+        """Added module docstring shifts every line."""
+
+        from typing import Any, cast
+
+        # Extra comment and blank lines.
+
+
+        class Box:
+            @dec  # type: ignore[misc]
+            def method(
+                self,
+                x,
+            ):  # type: ignore[override]
+                # Body edits do not disturb the header suppression.
+                a = (
+                    foo(x)
+                )  # type: ignore[a, b]
+                b = bar(
+                    x,
+                )  # pyright: ignore[reportGeneralTypeIssues]
+                extra = 123
+                return (
+                    extra,
+                    cast(
+                        Any,
+                        a + b,
+                    ),
+                )
+    ''')
+    before_fmt = extract("src/structax/box.py", original)
+    after_fmt = extract("src/structax/box.py", reformatted)
+    assert before_fmt.total() == 5
+    assert after_fmt == before_fmt
+    assert not (after_fmt - before_fmt)
+
+
+def test_check_typing_blocks_new_suppression_silencing_type_error(tmp_path):
+    if shutil.which("mypy") is None:
+        pytest.skip("mypy is needed for check_typing end-to-end checks")
+    mod = _load_check_typing()
+    main = mod["main"]
+
+    base = _write_package(
+        tmp_path / "base",
+        {
+            "__init__.py": """\
+                def f() -> int:
+                    x: int = "preexisting"  # type: ignore[assignment]
+                    return x
+            """
+        },
+    )
+
+    # Healthy control: moving and reformatting the existing suppression passes.
+    head_shifted = _write_package(
+        tmp_path / "head_shifted",
+        {
+            "__init__.py": """\
+                # Added comment and blank lines.
+
+
+                def f() -> int:
+                    x: int = (
+                        "preexisting"  # type: ignore[ assignment ]
+                    )
+                    return x
+            """
+        },
+    )
+    main(
+        [
+            "--base",
+            str(base),
+            "--head",
+            str(head_shifted),
+            "--reports",
+            str(tmp_path / "reports_shifted"),
+        ]
+    )
+
+    # Failing control: adding a new `# type: ignore` to silence a new type error is BLOCKED.
+    head_added_ignore = _write_package(
+        tmp_path / "head_added_ignore",
+        {
+            "__init__.py": """\
+                def f() -> int:
+                    x: int = "preexisting"  # type: ignore[assignment]
+                    y: int = "new"  # type: ignore[assignment]
+                    return x + y
+            """
+        },
+    )
+    with pytest.raises(SystemExit, match="New source type suppressions"):
+        main(
+            [
+                "--base",
+                str(base),
+                "--head",
+                str(head_added_ignore),
+                "--reports",
+                str(tmp_path / "reports_added_ignore"),
+            ]
+        )
+
+    # Failing control: adding `cast(Any, ...)` to silence a new type error is BLOCKED.
+    head_added_cast = _write_package(
+        tmp_path / "head_added_cast",
+        {
+            "__init__.py": """\
+                from typing import Any, cast
+
+                def f() -> int:
+                    x: int = "preexisting"  # type: ignore[assignment]
+                    y: int = cast(Any, "new")
+                    return x + y
+            """
+        },
+    )
+    with pytest.raises(SystemExit, match="New source type suppressions"):
+        main(
+            [
+                "--base",
+                str(base),
+                "--head",
+                str(head_added_cast),
+                "--reports",
+                str(tmp_path / "reports_added_cast"),
+            ]
+        )
+
+    # Failing control: swapping existing suppression for an unrelated one at same count is BLOCKED.
+    head_swapped = _write_package(
+        tmp_path / "head_swapped",
+        {
+            "__init__.py": """\
+                def f() -> int:
+                    x: int = 1
+                    y: int = "different"  # type: ignore[assignment]
+                    return x + y
+            """
+        },
+    )
+    with pytest.raises(SystemExit, match="New source type suppressions"):
+        main(
+            [
+                "--base",
+                str(base),
+                "--head",
+                str(head_swapped),
+                "--reports",
+                str(tmp_path / "reports_swapped"),
+            ]
+        )
