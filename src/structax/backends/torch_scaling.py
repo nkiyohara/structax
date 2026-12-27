@@ -10,8 +10,9 @@ from .accuracy import Accuracy, residual_format
 from .array_api import (
     NativeOperations,
     cancel_opposing3,
+    combine_complex_mul3,
     component_abs,
-    expand_complex_mul3,
+    safe_sum,
     sum_squares,
 )
 
@@ -113,7 +114,11 @@ def _scale_pow2_torch(x, shift):
     return torch.ldexp(torch.ldexp(x, s1), s2)
 
 
-def _balanced_mul3_torch(a, b, c):
+def _conj_resolved(x):
+    return x.conj().resolve_conj() if x.is_complex() else x
+
+
+def _balanced_mul3_real_torch(a, b, c):
     ma, mb, mc = a.abs(), b.abs(), c.abs()
     fin_a, fin_b, fin_c = torch.isfinite(ma), torch.isfinite(mb), torch.isfinite(mc)
     all_fin = fin_a & fin_b & fin_c
@@ -134,9 +139,30 @@ def _balanced_mul3_torch(a, b, c):
     return (a_s * p2) * p3
 
 
+def _balanced_mul3_torch(a, b, c):
+    if a.is_complex():
+        fmax = float(np.finfo(numpy_dtype(a.real.dtype)).max)
+        return combine_complex_mul3(
+            torch, _balanced_mul3_real_torch, torch.complex, a, b, c, fmax=fmax
+        )
+    return _balanced_mul3_real_torch(a, b, c)
+
+
+def _safe_add_torch(terms):
+    if len(terms) == 1:
+        return terms[0]
+    if terms[0].is_complex():
+        fmax = float(np.finfo(numpy_dtype(terms[0].real.dtype)).max)
+        re = safe_sum(torch, tuple(t.real for t in terms), fmax=fmax)
+        im = safe_sum(torch, tuple(t.imag for t in terms), fmax=fmax)
+        return torch.complex(re, im)
+    fmax = float(np.finfo(numpy_dtype(terms[0].dtype)).max)
+    return safe_sum(torch, terms, fmax=fmax)
+
+
 @torch.compiler.allow_in_graph
 class _ScaledMul3(torch.autograd.Function):
-    """Overflow/underflow-safe real triple product with runtime-cotangent-balanced AD."""
+    """Overflow/underflow-safe triple product with runtime-cotangent-balanced AD."""
 
     @staticmethod
     def forward(a, b, c):
@@ -151,27 +177,37 @@ class _ScaledMul3(torch.autograd.Function):
     @staticmethod
     def backward(ctx, grad_output):
         a, b, c = ctx.saved_tensors
-        ga = _real_scaled_mul3_torch(grad_output, b, c) if ctx.needs_input_grad[0] else None
-        gb = _real_scaled_mul3_torch(grad_output, a, c) if ctx.needs_input_grad[1] else None
-        gc = _real_scaled_mul3_torch(grad_output, a, b) if ctx.needs_input_grad[2] else None
+        g = grad_output.resolve_conj() if grad_output.is_complex() else grad_output
+        ga = (
+            _scaled_mul3_core_torch(g, _conj_resolved(b), _conj_resolved(c))
+            if ctx.needs_input_grad[0]
+            else None
+        )
+        gb = (
+            _scaled_mul3_core_torch(g, _conj_resolved(a), _conj_resolved(c))
+            if ctx.needs_input_grad[1]
+            else None
+        )
+        gc = (
+            _scaled_mul3_core_torch(g, _conj_resolved(a), _conj_resolved(b))
+            if ctx.needs_input_grad[2]
+            else None
+        )
         return ga, gb, gc
 
     @staticmethod
     def jvp(ctx, da, db, dc):
         a, b, c = ctx.saved_tensors
-        out = None
+        terms = []
         if da is not None:
-            term = _real_scaled_mul3_torch(da, b, c)
-            out = term if out is None else out + term
+            terms.append(_scaled_mul3_core_torch(da, b, c))
         if db is not None:
-            term = _real_scaled_mul3_torch(a, db, c)
-            out = term if out is None else out + term
+            terms.append(_scaled_mul3_core_torch(a, db, c))
         if dc is not None:
-            term = _real_scaled_mul3_torch(a, b, dc)
-            out = term if out is None else out + term
-        if out is None:
-            out = torch.zeros_like(a)
-        return out
+            terms.append(_scaled_mul3_core_torch(a, b, dc))
+        if not terms:
+            return torch.zeros_like(a)
+        return _safe_add_torch(tuple(terms))
 
     @staticmethod
     def vmap(info, in_dims, a, b, c):
@@ -186,7 +222,7 @@ class _ScaledMul3(torch.autograd.Function):
         return _ScaledMul3.apply(a, b, c), 0
 
 
-def _real_scaled_mul3_torch(a, b, c):
+def _scaled_mul3_core_torch(a, b, c):
     # Use broadcast_shapes + expand so functorch / is_grads_batched=True batching works.
     shape = torch.broadcast_shapes(a.shape, b.shape, c.shape)
     if a.shape != shape:
@@ -220,41 +256,27 @@ def scaled_mul3(a, b, c):
     else:
         real_dtype = torch.get_default_dtype()
     any_complex = any(
-        (
-            x.is_complex()
-            if isinstance(x, torch.Tensor)
-            else isinstance(x, (complex, np.complexfloating))
+        x.is_complex()
+        if isinstance(x, torch.Tensor)
+        else (
+            isinstance(x, (complex, np.complexfloating))
+            or (isinstance(x, np.ndarray) and x.dtype.kind == "c")
         )
         for x in (a, b, c)
     )
-
-    def _to_real(x):
-        if isinstance(x, torch.Tensor):
-            return x if x.dtype == real_dtype else x.to(real_dtype)
-        return torch.tensor(float(x), dtype=real_dtype, device=device)
-
-    if not any_complex:
-        return _real_scaled_mul3_torch(_to_real(a), _to_real(b), _to_real(c))
-
-    complex_dtype = torch.complex64 if real_dtype == torch.float32 else torch.complex128
-
-    def _parts(x):
-        if isinstance(x, torch.Tensor):
-            if x.is_complex():
-                z = x if x.dtype == complex_dtype else x.to(complex_dtype)
-                z = z.resolve_conj()
-                return (z.real, z.imag)
-            return (_to_real(x),)
-        if isinstance(x, (complex, np.complexfloating)):
-            return (
-                torch.tensor(float(x.real), dtype=real_dtype, device=device),
-                torch.tensor(float(x.imag), dtype=real_dtype, device=device),
-            )
-        return (_to_real(x),)
-
-    return expand_complex_mul3(
-        _real_scaled_mul3_torch, torch.complex, _parts(a), _parts(b), _parts(c)
+    target_dtype = (
+        (torch.complex64 if real_dtype == torch.float32 else torch.complex128)
+        if any_complex
+        else real_dtype
     )
+
+    def _convert(x):
+        if isinstance(x, torch.Tensor):
+            t = x if x.dtype == target_dtype else x.to(target_dtype)
+            return t.resolve_conj() if t.is_complex() else t
+        return torch.as_tensor(x, dtype=target_dtype, device=device)
+
+    return _scaled_mul3_core_torch(_convert(a), _convert(b), _convert(c))
 
 
 @torch.compiler.assume_constant_result

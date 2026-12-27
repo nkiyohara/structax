@@ -141,28 +141,49 @@ def cancel_opposing3(xp, e1, e2, e3, *, floor_div=operator.floordiv):
     return xp.where(pos, r1, -r1), xp.where(pos, r2, -r2), xp.where(pos, r3, -r3)
 
 
-def expand_complex_mul3(real_mul3, pair_complex, parts_a, parts_b, parts_c):
-    """Expand a triple product with complex operands into real ``scaled_mul3`` calls."""
-    re = None
-    im = None
-    for ia, pa in enumerate(parts_a):
-        for ib, pb in enumerate(parts_b):
-            for ic, pc in enumerate(parts_c):
-                term = real_mul3(pa, pb, pc)
-                i_pow = ia + ib + ic
-                neg = (i_pow & 2) != 0
-                if (i_pow & 1) == 0:
-                    re = (
-                        (-term if neg else term)
-                        if re is None
-                        else (re - term if neg else re + term)
-                    )
-                else:
-                    im = (
-                        (-term if neg else term)
-                        if im is None
-                        else (im - term if neg else im + term)
-                    )
+def safe_sum(xp, terms, *, fmax):
+    """Sum 1..4 real arrays without spurious intermediate overflow when the total is finite."""
+    if len(terms) == 1:
+        return terms[0]
+    thresh = 0.25 * fmax
+    big = xp.abs(terms[0]) > thresh
+    for term in terms[1:]:
+        big = big | (xp.abs(term) > thresh)
+    scaled = tuple(xp.where(big, term * 0.25, term) for term in terms)
+    if len(scaled) == 2:
+        total = scaled[0] + scaled[1]
+    elif len(scaled) == 3:
+        total = (scaled[0] + scaled[1]) + scaled[2]
+    else:
+        total = (scaled[0] + scaled[1]) + (scaled[2] + scaled[3])
+    return xp.where(big, total * 4.0, total)
+
+
+def combine_complex_mul3(xp, real_mul3, pair_complex, a, b, c, *, fmax):
+    """Compute complex ``a * b * c`` via componentwise real ``real_mul3`` and overflow-safe sums."""
+    ar, ai = a.real, a.imag
+    br, bi = b.real, b.imag
+    cr, ci = c.real, c.imag
+    re = safe_sum(
+        xp,
+        (
+            real_mul3(ar, br, cr),
+            -real_mul3(ar, bi, ci),
+            -real_mul3(ai, br, ci),
+            -real_mul3(ai, bi, cr),
+        ),
+        fmax=fmax,
+    )
+    im = safe_sum(
+        xp,
+        (
+            real_mul3(ar, br, ci),
+            real_mul3(ar, bi, cr),
+            real_mul3(ai, br, cr),
+            -real_mul3(ai, bi, ci),
+        ),
+        fmax=fmax,
+    )
     return pair_complex(re, im)
 
 

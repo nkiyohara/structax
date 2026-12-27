@@ -7,7 +7,7 @@ from jax.extend.core import Primitive
 from jax.interpreters import ad, batching, mlir
 
 from .accuracy import Accuracy
-from .array_api import NativeOperations, cancel_opposing3, expand_complex_mul3
+from .array_api import NativeOperations, cancel_opposing3, combine_complex_mul3, safe_sum
 
 
 def physical_dtype(dtype):
@@ -97,12 +97,7 @@ def _scale_pow2_jax(x, shift):
     return jnp.ldexp(jnp.ldexp(x, s1), s2)
 
 
-def _balanced_mul3_jax(a, b, c):
-    # Flatten to 1D so XLA 0.12.1 transposed-constant bit/ldexp folding stays in place.
-    shape = a.shape
-    a = a.reshape(-1)
-    b = b.reshape(-1)
-    c = c.reshape(-1)
+def _balanced_mul3_real_jax(a, b, c):
     a_det = jax.lax.stop_gradient(a)
     b_det = jax.lax.stop_gradient(b)
     c_det = jax.lax.stop_gradient(c)
@@ -123,15 +118,44 @@ def _balanced_mul3_jax(a, b, c):
     swap_bc = all_fin & ((nz_a & nz_b & ~nz_c) | (~nz_a & ~nz_b & nz_c))
     p2 = jnp.where(swap_bc, c_s, b_s)
     p3 = jnp.where(swap_bc, b_s, c_s)
-    return ((a_s * p2) * p3).reshape(shape)
+    return (a_s * p2) * p3
+
+
+def _balanced_mul3_jax(a, b, c):
+    # Flatten to 1D so XLA 0.12.1 transposed-constant bit/ldexp folding stays in place.
+    shape = a.shape
+    a = a.reshape(-1)
+    b = b.reshape(-1)
+    c = c.reshape(-1)
+    if a.dtype.kind == "c":
+        fmax = float(jnp.finfo(a.real.dtype).max)
+        out = combine_complex_mul3(
+            jnp, _balanced_mul3_real_jax, jax.lax.complex, a, b, c, fmax=fmax
+        )
+        return out.reshape(shape)
+    return _balanced_mul3_real_jax(a, b, c).reshape(shape)
+
+
+def _safe_add_jax(terms):
+    if terms[0].dtype.kind == "c":
+        fmax = float(jnp.finfo(terms[0].real.dtype).max)
+        re = safe_sum(jnp, tuple(t.real for t in terms), fmax=fmax)
+        im = safe_sum(jnp, tuple(t.imag for t in terms), fmax=fmax)
+        return jax.lax.complex(re, im)
+    fmax = float(jnp.finfo(terms[0].dtype).max)
+    return safe_sum(jnp, terms, fmax=fmax)
 
 
 _scaled_mul3_linear_p = Primitive("structax_scaled_mul3_linear")
 
 
 def _scaled_mul3_linear_impl(da, db, dc, a, b, c):
-    return (
-        _balanced_mul3_jax(da, b, c) + _balanced_mul3_jax(a, db, c) + _balanced_mul3_jax(a, b, dc)
+    return _safe_add_jax(
+        (
+            _balanced_mul3_jax(da, b, c),
+            _balanced_mul3_jax(a, db, c),
+            _balanced_mul3_jax(a, b, dc),
+        )
     )
 
 
@@ -210,34 +234,17 @@ def _scaled_mul3_core_jvp(primals, tangents):
     return _scaled_mul3_core(a, b, c), _scaled_mul3_linear_p.bind(da, db, dc, a, b, c)
 
 
-def _real_scaled_mul3_jax(a, b, c):
-    a, b, c = jnp.broadcast_arrays(a, b, c)
-    return _scaled_mul3_core(a, b, c)
-
-
 def scaled_mul3(a, b, c):
     """Overflow/underflow-safe triple product with runtime-cotangent-balanced AD."""
     dtype = jnp.result_type(a, b, c)
     if not jnp.issubdtype(dtype, jnp.inexact):
         dtype = jnp.result_type(dtype, jnp.float32)
-    real_dtype = jnp.finfo(dtype).dtype
-    if not jnp.issubdtype(dtype, jnp.complexfloating):
-        return _real_scaled_mul3_jax(
-            jnp.asarray(a, dtype=real_dtype),
-            jnp.asarray(b, dtype=real_dtype),
-            jnp.asarray(c, dtype=real_dtype),
-        )
-
-    def _parts(x):
-        if isinstance(x, complex) or (
-            hasattr(x, "dtype") and jnp.issubdtype(x.dtype, jnp.complexfloating)
-        ):
-            return (jnp.asarray(x.real, dtype=real_dtype), jnp.asarray(x.imag, dtype=real_dtype))
-        return (jnp.asarray(x, dtype=real_dtype),)
-
-    return expand_complex_mul3(
-        _real_scaled_mul3_jax, jax.lax.complex, _parts(a), _parts(b), _parts(c)
+    a, b, c = jnp.broadcast_arrays(
+        jnp.asarray(a, dtype=dtype),
+        jnp.asarray(b, dtype=dtype),
+        jnp.asarray(c, dtype=dtype),
     )
+    return _scaled_mul3_core(a, b, c)
 
 
 accuracy = Accuracy(

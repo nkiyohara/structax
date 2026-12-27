@@ -2567,3 +2567,37 @@ def test_scaled_mul3_complex_and_transforms(autodiff_backend, dtype):
         k_cplx_j, h_cplx_j = jnp.asarray(k_cplx_np), jnp.asarray(h_cplx_np)
         got_cplx = jax.jit(lambda: scaled_mul3(k_cplx_j.T, h_cplx_j, k_cplx_j.T))()
         assert_close(got_cplx, k_cplx_np.T * h_cplx_np * k_cplx_np.T, rtol=rtol, atol=0)
+
+    # Complex 4-term forward and reverse sums avoid spurious intermediate 3t overflow.
+    t_big = float(0.6875 * 2**127) if dtype == np.float32 else float(0.6875 * 2**1023)
+    fwd_c = scaled_mul3(ac([1.0 + 1.0j]), ac([1.0 + 1.0j]), ac([complex(t_big, t_big)]))
+    assert np.all(np.isfinite(to_host_array(fwd_c)))
+    assert_close(fwd_c, [complex(-2.0 * t_big, 2.0 * t_big)], rtol=1e-5, atol=0)
+
+    p_one_c = ar([1.0])
+    h_one_c = ac([1.0 + 1.0j])
+    y_big_c = ac([complex(t_big, -t_big)])
+    dw_big_c = grad(
+        backend,
+        lambda w: (lambda m: m.real + m.imag)(
+            Gaussian.from_precision(stx.diag(p_one_c), linear=ac([0.0]))
+            .online(observation_like=stx.diag(h_one_c))
+            .condition(stx.diag(h_one_c), y_big_c, noise_precision=w)
+            .mean()[0]
+        ),
+        ar([0.0]),
+    )
+    assert np.all(np.isfinite(to_host_array(dw_big_c)))
+    assert_close(dw_big_c, [-2.0 * t_big], rtol=1e-5, atol=0)
+
+
+def test_scaled_mul3_numpy_complex_safe_sum(dtype):
+    cdtype = np.complex64 if dtype == np.float32 else np.complex128
+    t_big = float(0.6875 * 2**127) if dtype == np.float32 else float(0.6875 * 2**1023)
+    out = scaled_mul3(
+        np.array([1.0 + 1.0j], dtype=cdtype),
+        np.array([1.0 + 1.0j], dtype=cdtype),
+        np.array([complex(t_big, t_big)], dtype=cdtype),
+    )
+    assert np.all(np.isfinite(out))
+    assert_close(out, [complex(-2.0 * t_big, 2.0 * t_big)], rtol=1e-5, atol=0)

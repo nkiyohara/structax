@@ -108,7 +108,10 @@ def cholesky_update(lower, u, weights, *, bandwidth=None, rtol=None, backend):
             xi = x[0] if band else k.gather(x, i)
             magnitude = k.abs(sign)
             weight_root = k.where(magnitude > 0, k.sqrt(k.where(magnitude > 0, magnitude, 1)), 0)
-            scale = k.maximum(k.abs(d), k.abs(xi) * weight_root)
+            # Detach the pivot scale: r is mathematically independent of scale, and
+            # differentiating through scale introduces +1x/-1x terms via 1/scale^2
+            # that can flush to zero in reverse mode under small cotangents.
+            scale = backend.stop_gradient(k.maximum(k.abs(d), k.abs(xi) * weight_root))
             safe_scale = k.where(scale > 0, scale, 1)
             radicand = (d / safe_scale) ** 2 + sign * k.abs(xi / safe_scale) ** 2
             finite = k.isfinite(radicand) & k.isfinite(d) & k.isfinite(xi)

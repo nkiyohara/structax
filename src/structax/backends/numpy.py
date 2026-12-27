@@ -10,7 +10,7 @@ from scipy import fft, linalg, special
 from ..errors import Unsupported
 from . import numpy_banded
 from .accuracy import Accuracy
-from .array_api import ArrayAPIBackend, NativeOperations, cancel_opposing3, expand_complex_mul3
+from .array_api import ArrayAPIBackend, NativeOperations, cancel_opposing3, combine_complex_mul3
 from .base import (
     Backend,
     any_subnormal,
@@ -97,21 +97,15 @@ def scaled_mul3(a, b, c):
     dtype = np.result_type(a, b, c)
     if dtype.kind not in "fc":
         dtype = np.result_type(dtype, _REAL)
-    real_dtype = np.finfo(dtype).dtype
-    if dtype.kind != "c":
-        return _real_scaled_mul3_np(
-            np.asarray(a, dtype=real_dtype),
-            np.asarray(b, dtype=real_dtype),
-            np.asarray(c, dtype=real_dtype),
-        )
-
-    def _parts(x):
-        arr = np.asarray(x)
-        if arr.dtype.kind == "c":
-            return (np.asarray(arr.real, dtype=real_dtype), np.asarray(arr.imag, dtype=real_dtype))
-        return (np.asarray(arr, dtype=real_dtype),)
-
-    return expand_complex_mul3(_real_scaled_mul3_np, _complex, _parts(a), _parts(b), _parts(c))
+    a, b, c = np.broadcast_arrays(
+        np.asarray(a, dtype=dtype),
+        np.asarray(b, dtype=dtype),
+        np.asarray(c, dtype=dtype),
+    )
+    if dtype.kind == "c":
+        fmax = float(np.finfo(a.real.dtype).max)
+        return combine_complex_mul3(np, _real_scaled_mul3_np, _complex, a, b, c, fmax=fmax)
+    return _real_scaled_mul3_np(a, b, c)
 
 
 def _complex(real, imag):

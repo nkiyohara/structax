@@ -904,7 +904,16 @@ class OnlineGaussian(PyTreeNode):
                 if self._kind == "diagonal" and rows > 1 and not strict:
                     raise ValueError("a diagonal state requires independent observation noise")
                 matrix, status = self._entries(value)
-                status = k.maximum(status, pd_status(matrix))
+                # Scale by an exact power of two before pd_status so broadcast division
+                # inside pd_status never forms a subnormal 1/scale on extreme matrices.
+                if rows:
+                    m_abs = k.component_abs(stop_gradient(matrix))
+                    m_peak = k.max(k.where(k.isfinite(m_abs), m_abs, 0))
+                    _, m_exp = k.frexp(k.where(m_peak > 0, m_peak, 1))
+                    pd_matrix = k.ldexp(matrix, -k.where(m_peak > 0, m_exp - 1, 0))
+                else:
+                    pd_matrix = matrix
+                status = k.maximum(status, pd_status(pd_matrix))
                 eye = eye_like(rows, like)
                 matrix = k.where(status == 0, matrix, eye)
                 # Jacobi diagonal equilibration preserves mixed-scale diagonals
