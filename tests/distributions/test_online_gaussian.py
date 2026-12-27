@@ -2005,6 +2005,30 @@ def test_diagonal_extreme_scale_weight_and_design_ad(autodiff_backend, dtype):
     assert np.all(np.isfinite(to_host_array(dy_t2)))
     assert_close(dy_t2, [exp_dy], rtol=1e-5, atol=0)
 
+    # Unit factor boundary (|a|=1 or |b|=1) must not trigger straddling when y is huge.
+    dw_unit = grad(
+        backend,
+        lambda w: prior.condition(obs, y_arr, noise_precision=w).mean()[0],
+        a([1.0]),
+    )
+    assert np.all(np.isfinite(to_host_array(dw_unit)))
+    assert_close(dw_unit, [exp_dw], rtol=1e-5, atol=0)
+
+    w_small = a([h0])
+    dh_unit = grad(
+        backend,
+        lambda h: (
+            Gaussian.from_precision(stx.diag(a([p0])))
+            .online(observation_like=stx.diag(h))
+            .condition(stx.diag(h), y_arr, noise_precision=w_small)
+            .mean()[0]
+        ),
+        a([1.0]),
+    )
+    exp_dh_unit = (h0 * y0) * ((p0 - h0) / (p0 + h0)) / (p0 + h0)
+    assert np.all(np.isfinite(to_host_array(dh_unit)))
+    assert_close(dh_unit, [exp_dh_unit], rtol=1e-5, atol=0)
+
 
 def test_banded_multi_row_2d_and_multi_channel_correlated_underflow(backend, dtype):
     a = arrays(backend, dtype)
@@ -2110,3 +2134,17 @@ def test_banded_multi_row_2d_and_multi_channel_correlated_underflow(backend, dty
         st_k = p_k.condition(obs_k, a([[y_k, 1.0]]), **kw)
         assert st_k.status == stx.Status.OK
         assert_close(st_k.mean(), [[0.5 * y_k, 0.5], [0.0, 0.5 * h_k]], rtol=1e-4, atol=1e-7)
+
+    # Borderline-normal flushed contribution (cw * 2^floor(log2(y)) < tiny while cw * y >= tiny).
+    h_b0, h_b1, y_b0 = (1e14, h01, 2e12) if dtype == np.float32 else (1e100, 8e-161, 3.5e52)
+    obs_b = stx.dense(a([[h_b0, h_b1]])) @ sel2
+    st_border = (
+        Gaussian.from_precision(
+            stx.banded((a([1.0, 1.0]), z, z), (0, -1, 1)),
+            linear=a([[0.0, 0.0], [0.0, 0.0]]),
+            limits=stx.Limits(max_dense_entries=4),
+        )
+        .online(observation_like=obs_b)
+        .condition(obs_b, a([[y_b0, y_small]]), noise_precision=a([w0]))
+    )
+    assert st_border.status == stx.Status.UNRESOLVED

@@ -291,7 +291,7 @@ def _scalar_pair3(a, b, c, denom=None, *, prefer_ab=False):
         tiny = float(info.tiny)
         sqrt_max = float(np.sqrt(info.max))
         ab_mag = k.component_abs(stop_gradient(a) * stop_gradient(b))
-        straddle = (ma < 1) != (mb < 1)
+        straddle = ((ma < 1) & (mb > 1)) | ((ma > 1) & (mb < 1))
         ab_ok = (ab_mag >= tiny) & (ab_mag <= sqrt_max)
         keep_ab = (
             ((mc <= sqrt_max) | (straddle & (ab_mag >= tiny)))
@@ -480,14 +480,15 @@ def _matrix_linear_and_check(
         y_shift_base = 0 if channel_shift is None else channel_shift[None, :]
 
         # Evaluate at max, mid, and min per-row exponents, masking each pass to
-        # channels with y_eff_exp <= y_ref and zeroing subnormals < tiny so no
-        # channel is amplified across scales or rounded up from subnormals.
+        # channels with y_eff_exp <= y_ref and shifting by y_ref + 1 (clamped to
+        # maxexp) so y_mag_scaled <= 1 and borderline-tiny cw_p products are not zeroed.
         ok = k.ones((), dtype=np.bool_, like=abs_lin)
         for y_ref in (y_row_max, y_row_mid, y_row_min):
             band = y_nz & (y_eff_exp <= y_ref[:, None])
-            cw_p = k.ldexp(cw_unit, cw_base_exp + y_ref[None, :])
+            y_ref_hi = k.where(y_ref < info.maxexp, y_ref + 1, info.maxexp)
+            cw_p = k.ldexp(cw_unit, cw_base_exp + y_ref_hi[None, :])
             cw_p = k.where(k.isfinite(cw_p), k.where(cw_p < tiny, 0, cw_p), fmax_s)
-            y_mag_scaled = k.where(band, k.ldexp(y_mag_eff, y_shift_base - y_ref[:, None]), 0)
+            y_mag_scaled = k.where(band, k.ldexp(y_mag_eff, y_shift_base - y_ref_hi[:, None]), 0)
             y_mag_scaled = k.where(
                 k.isfinite(y_mag_scaled), k.where(y_mag_scaled < tiny, 0, y_mag_scaled), fmax_s
             )
@@ -1186,11 +1187,14 @@ class OnlineGaussian(PyTreeNode):
                         sy_ok = k.ones((), dtype=np.bool_, like=col_rhs_mag)
                         for y_ref in (y_f_max, y_f_mid, y_f_min):
                             band_f = sy_flushed & (y_f_exp <= y_ref[:, None])
-                            cw2_p = k.ldexp(c_unit, cw2_base + y_ref[None, :])
+                            y_ref_hi = k.where(
+                                y_ref < real_info.maxexp, y_ref + 1, real_info.maxexp
+                            )
+                            cw2_p = k.ldexp(c_unit, cw2_base + y_ref_hi[None, :])
                             cw2_p = k.where(
                                 k.isfinite(cw2_p), k.where(cw2_p < tiny, 0, cw2_p), fmax_s
                             )
-                            y_f_scaled = k.where(band_f, k.ldexp(y_f_mag, -y_ref[:, None]), 0)
+                            y_f_scaled = k.where(band_f, k.ldexp(y_f_mag, -y_ref_hi[:, None]), 0)
                             y_f_scaled = k.where(
                                 k.isfinite(y_f_scaled),
                                 k.where(y_f_scaled < tiny, 0, y_f_scaled),
