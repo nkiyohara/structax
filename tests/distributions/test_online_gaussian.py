@@ -2070,6 +2070,35 @@ def test_diagonal_extreme_scale_weight_and_design_ad(autodiff_backend, dtype):
     assert np.all(np.isfinite(to_host_array(dh_zz)))
     assert_close(dh_zz, [0.0], rtol=0, atol=0)
 
+    # Small |y| <= 1 with normal conj(H) * w keeps plain (a * b) * c so dy is never flushed.
+    p_hi, y_lo = (1e30, 1e-30) if dtype == np.float32 else (1e240, 1e-240)
+    obs_one = stx.diag(a([1.0]))
+    prior_hi = Gaussian.from_precision(stx.diag(a([p_hi])), mean=a([1.0])).online(
+        observation_like=obs_one
+    )
+    w_one = a([1.0])
+    dy_hi_prec = grad(
+        backend,
+        lambda y: prior_hi.condition(obs_one, y, noise_precision=w_one).mean()[0],
+        a([y_lo]),
+    )
+    assert np.all(np.isfinite(to_host_array(dy_hi_prec)))
+    assert_close(dy_hi_prec, [1.0 / p_hi], rtol=1e-5, atol=0)
+
+    h_big, w_big, y_tiny, exp_dy_big = (
+        (1e6, 1e24, 1e-36, 1e-6) if dtype == np.float32 else (1e50, 1e180, 1e-270, 1e-50)
+    )
+    obs_big = stx.diag(a([h_big]))
+    prior_unit = Gaussian.from_precision(stx.diag(a([1.0]))).online(observation_like=obs_big)
+    w_big_arr = a([w_big])
+    dy_big_hw = grad(
+        backend,
+        lambda y: prior_unit.condition(obs_big, y, noise_precision=w_big_arr).mean()[0],
+        a([y_tiny]),
+    )
+    assert np.all(np.isfinite(to_host_array(dy_big_hw)))
+    assert_close(dy_big_hw, [exp_dy_big], rtol=1e-5, atol=0)
+
 
 def test_banded_multi_row_2d_and_multi_channel_correlated_underflow(backend, dtype):
     a = arrays(backend, dtype)

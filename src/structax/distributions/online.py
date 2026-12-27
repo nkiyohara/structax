@@ -276,43 +276,66 @@ def _scalar_pair3(a, b, c, denom=None, *, prefer_ab=False):
     b = k.astype(b, dtype=dtype)
     c = k.astype(c, dtype=dtype)
     if prefer_ab and denom is None:
-        # Cube-root exponent balancing distributes the binary exponent across
-        # nonzero factors via exact power-of-two shifts with zero outer ldexp,
-        # keeping both forward and reverse-mode intermediates normal whenever
-        # the inputs, output, and requested partial derivative are representable.
+        # Keep plain (a * b) * c whenever a * b is strictly normal and either |c| <= 1
+        # (so dy = bar * (a * b) is never shrunk and bar * c cannot overflow) or |a * b| >= 1
+        # (so |bar * c| <= |mean|). Otherwise fall back to cube-root exponent balancing with
+        # double-where zero-masking so neither unselected branch leaks 0 * inf = NaN in AD.
         a_det = stop_gradient(a)
         b_det = stop_gradient(b)
         c_det = stop_gradient(c)
-        fin_a = k.isfinite(k.component_abs(a_det))
-        fin_b = k.isfinite(k.component_abs(b_det))
-        fin_c = k.isfinite(k.component_abs(c_det))
+        ma = k.component_abs(a_det)
+        mb = k.component_abs(b_det)
+        mc = k.component_abs(c_det)
+        fin_a = k.isfinite(ma)
+        fin_b = k.isfinite(mb)
+        fin_c = k.isfinite(mc)
         all_fin = fin_a & fin_b & fin_c
         nz_a = _exact_nonzero(a_det) & fin_a
         nz_b = _exact_nonzero(b_det) & fin_b
         nz_c = _exact_nonzero(c_det) & fin_c
-        ea = _floor_exp(a_det)
-        eb = _floor_exp(b_det)
-        ec = _floor_exp(c_det)
+
+        info = np.finfo(canonical_dtype(ma))
+        tiny = float(info.tiny)
+        fmax = float(info.max)
+        ab_mag = k.component_abs(a_det * b_det)
+        ab_normal = all_fin & nz_a & nz_b & k.isfinite(ab_mag) & (ab_mag >= tiny) & (ab_mag <= fmax)
+        use_plain = ab_normal & ((mc <= 1) | (ab_mag >= 1))
+
+        zero_v = k.zeros((), dtype=dtype, like=a)
+        a_p = k.where(use_plain, a, zero_v)
+        b_p = k.where(use_plain, b, zero_v)
+        c_p = k.where(use_plain, c, zero_v)
+        a_b = k.where(use_plain, zero_v, a)
+        b_b = k.where(use_plain, zero_v, b)
+        c_b = k.where(use_plain, zero_v, c)
+
+        bal_fin = all_fin & ~use_plain
+        bal_nz_a = nz_a & ~use_plain
+        bal_nz_b = nz_b & ~use_plain
+        bal_nz_c = nz_c & ~use_plain
+        ea = _floor_exp(a_b)
+        eb = _floor_exp(b_b)
+        ec = _floor_exp(c_b)
         zero_i = k.zeros((), dtype=np.int32, like=ea)
 
-        all3 = all_fin & nz_a & nz_b & nz_c
+        all3 = bal_fin & bal_nz_a & bal_nz_b & bal_nz_c
         et = ea + eb + ec
         t1 = et // 3
         trem = et - t1
         t2 = trem // 2
         t3 = trem - t2
 
-        two_bc = all_fin & ~nz_a & nz_b & nz_c
+        two_bc = bal_fin & ~bal_nz_a & bal_nz_b & bal_nz_c
         ebc = eb + ec
         ubc1 = ebc // 2
         ubc2 = ebc - ubc1
 
-        two_ac = all_fin & nz_a & ~nz_b & nz_c
+        two_ac = bal_fin & bal_nz_a & ~bal_nz_b & bal_nz_c
         eac = ea + ec
         uac1 = eac // 2
         uac2 = eac - uac1
 
-        two_ab = all_fin & nz_a & nz_b & ~nz_c
+        two_ab = bal_fin & bal_nz_a & bal_nz_b & ~bal_nz_c
         eab = ea + eb
         uab1 = eab // 2
         uab2 = eab - uab1
@@ -321,15 +344,15 @@ def _scalar_pair3(a, b, c, denom=None, *, prefer_ab=False):
         sb = k.where(all3, t2 - eb, k.where(two_bc, ubc1 - eb, k.where(two_ab, uab2 - eb, zero_i)))
         sc = k.where(all3, t3 - ec, k.where(two_bc, ubc2 - ec, k.where(two_ac, uac2 - ec, zero_i)))
 
-        a_s = _scale_pow2(a, sa)
-        b_s = _scale_pow2(b, sb)
-        c_s = _scale_pow2(c, sc)
+        a_s = _scale_pow2(a_b, sa)
+        b_s = _scale_pow2(b_b, sb)
+        c_s = _scale_pow2(c_b, sc)
         # Keep zero factors in the inner pair (and as third when two are zero)
         # so neither forward nor reverse passes can produce inf * 0 = NaN.
-        swap_bc = two_ab | (all_fin & ~nz_a & ~nz_b & nz_c)
+        swap_bc = two_ab | (bal_fin & ~bal_nz_a & ~bal_nz_b & bal_nz_c)
         p2 = k.where(swap_bc, c_s, b_s)
         p3 = k.where(swap_bc, b_s, c_s)
-        return a_s * p2, p3
+        return k.where(use_plain, a_p * b_p, a_s * p2), k.where(use_plain, c_p, p3)
     ma = k.component_abs(stop_gradient(a))
     mb = k.component_abs(stop_gradient(b))
     mc = k.component_abs(stop_gradient(c))
