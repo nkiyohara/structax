@@ -1892,6 +1892,30 @@ def test_dense_unobserved_coordinates_rbf_wide_grid_and_u_flush(backend, dtype):
     assert st_u_flush.status == stx.Status.UNRESOLVED
     assert np.isnan(to_host_array(st_u_flush.mean())).all()
 
+    # Large prior mean on an unrelated channel must not mask a flushed channel's update.
+    big_prior = 1e20 if dtype == np.float32 else 1e150
+    st_ch_flush = (
+        Gaussian.from_precision(
+            stx.dense(a(p_u * np.eye(2))),
+            mean=a([[0.0, 0.0], [0.0, big_prior]]),
+        )
+        .online()
+        .condition(stx.dense(a([[1.0, h_u]])), a([[y_u, 0.0]]), noise_precision=a([w_u]))
+    )
+    assert st_ch_flush.status == stx.Status.UNRESOLVED
+    assert np.isnan(to_host_array(st_ch_flush.mean())).all()
+
+    # Seeded random RBF designs spanning wide lengthscales stay OK and match batch.
+    rng = np.random.default_rng(7)
+    for _ in range(12):
+        x_pts = rng.uniform(0.0, span, size=(8,)).astype(dtype)
+        z_pts = rng.uniform(0.0, span, size=(6,)).astype(dtype)
+        h_rand = np.exp(-0.5 * (x_pts[:, None] - z_pts[None, :]) ** 2).astype(dtype)
+        y_rand = rng.standard_normal(8).astype(dtype)
+        pr_rand = Gaussian.from_precision(stx.dense(a(np.eye(6))))
+        on_rand = pr_rand.online().condition(stx.dense(a(h_rand)), a(y_rand), noise=0.01)
+        assert on_rand.status == stx.Status.OK
+
 
 def test_zero_channel_dense_and_correlated_updates(backend, dtype):
     a = arrays(backend, dtype)
@@ -1958,6 +1982,22 @@ def test_diagonal_extreme_scale_weight_and_design_ad(autodiff_backend, dtype):
     assert np.all(np.isfinite(to_host_array(dh)))
     assert_close(dh, [0.0], rtol=0, atol=0)
 
+    # Normal conj(H) * w below sqrt(tiny) still avoids reverse-mode bar * w overflow.
+    if dtype == np.float32:
+        p_t, h_t, w_t, y_t, exp_dy = 1e-30, 1e-30, 1e10, 1e11, 1e10
+    else:
+        p_t, h_t, w_t, y_t, exp_dy = 1e-240, 1e-240, 1e80, 1e90, 1e80
+    obs_t = stx.diag(a([h_t]))
+    prior_t = Gaussian.from_precision(stx.diag(a([p_t]))).online(observation_like=obs_t)
+    w_t_arr = a([w_t])
+    dy_t = grad(
+        backend,
+        lambda y: prior_t.condition(obs_t, y, noise_precision=w_t_arr).mean()[0],
+        a([y_t]),
+    )
+    assert np.all(np.isfinite(to_host_array(dy_t)))
+    assert_close(dy_t, [exp_dy], rtol=1e-5, atol=0)
+
 
 def test_banded_multi_row_2d_and_multi_channel_correlated_underflow(backend, dtype):
     a = arrays(backend, dtype)
@@ -2004,3 +2044,29 @@ def test_banded_multi_row_2d_and_multi_channel_correlated_underflow(backend, dty
         .condition(obs_corr, a([[y_c, 1.0]]), noise_precision=stx.dense(a([[w_c]])))
     )
     assert st_corr.status == stx.Status.UNRESOLVED
+
+    # Two-channel mixed banded with wide channel spread catches flushed rows in either order.
+    y_small = 1e-15 if dtype == np.float32 else 1e-100
+    obs_1row = stx.dense(a([[h00, h01]])) @ sel2
+    for rhs_pair in ([[y0, y_small]], [[y_small, y0]]):
+        st_pair = (
+            Gaussian.from_precision(
+                stx.banded((a([1.0, 1.0]), z, z), (0, -1, 1)),
+                linear=a([[0.0, 0.0], [0.0, 0.0]]),
+                limits=stx.Limits(max_dense_entries=4),
+            )
+            .online(observation_like=obs_1row)
+            .condition(obs_1row, a(rhs_pair), noise_precision=a([w0]))
+        )
+        assert st_pair.status == stx.Status.UNRESOLVED
+
+    st_2row_2ch = (
+        Gaussian.from_precision(
+            stx.banded((a([1.0, 1.0]), z, z), (0, -1, 1)),
+            linear=a([[0.0, 0.0], [0.0, 0.0]]),
+            limits=stx.Limits(max_dense_entries=4),
+        )
+        .online(observation_like=obs_rows)
+        .condition(obs_rows, a([[1.0, y0], [1.0, y1]]), noise_precision=a([w0, 1.0]))
+    )
+    assert st_2row_2ch.status == stx.Status.UNRESOLVED
