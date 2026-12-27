@@ -270,12 +270,18 @@ def _scale_pow2(x, shift):
 def _cancel_opposing3(e1, e2, e3):
     """Monotonically cancel opposing binary exponents so ``t1 + t2 + t3 == e1 + e2 + e3``.
 
-    Every target exponent lies between ``0`` and its input exponent (``|t_i| <= |e_i|``)
-    and shares the sign of ``e1 + e2 + e3``, so no factor is ever pushed further from 1
-    and same-sign inputs receive zero shift.
+    Cancels opposing exponents in ``(e1, e2)`` first (matching ``(A * B) * C`` order so
+    ``A * B`` preserves natural ``a * b`` cancellation), then cancels remaining opposing
+    exponents proportionally. Every target lies between ``0`` and its input exponent
+    (``|t_i| <= |e_i|``) and shares the sign of ``e1 + e2 + e3``.
     """
     zero_i = k.zeros((), dtype=np.int32, like=e1)
     one_i = k.ones((), dtype=np.int32, like=e1)
+    p1, n2 = k.maximum(e1, zero_i), k.maximum(-e2, zero_i)
+    n1, p2 = k.maximum(-e1, zero_i), k.maximum(e2, zero_i)
+    c12 = k.where(p1 < n2, p1, n2) - k.where(n1 < p2, n1, p2)
+    e1 = e1 - c12
+    e2 = e2 + c12
     et = e1 + e2 + e3
     pos = et >= zero_i
     w1 = k.where(pos, k.maximum(e1, zero_i), k.maximum(-e1, zero_i))

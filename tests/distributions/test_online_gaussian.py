@@ -2168,6 +2168,24 @@ def test_diagonal_extreme_scale_weight_and_design_ad(autodiff_backend, dtype):
     assert np.all(np.isfinite(to_host_array(dh_c2)))
     assert_close(dh_c2, [exp_dh_c2], rtol=1e-5, atol=0)
 
+    # Canceling (e1, e2) before e3 preserves natural conj(H) * w = 1 cancellation in dy.
+    if dtype == np.float32:
+        p_hw, h_hw, w_hw = float(2.0**110), float(2.0**-100), float(2.0**100)
+    else:
+        p_hw, h_hw, w_hw = float(2.0**900), float(2.0**-800), float(2.0**800)
+    obs_hw = stx.diag(a([h_hw]))
+    prior_hw = Gaussian.from_precision(stx.diag(a([p_hw])), mean=a([1.0])).online(
+        observation_like=obs_hw
+    )
+    w_hw_arr = a([w_hw])
+    dy_hw = grad(
+        backend,
+        lambda y: prior_hw.condition(obs_hw, y, noise_precision=w_hw_arr).mean()[0],
+        a([h_hw]),
+    )
+    assert np.all(np.isfinite(to_host_array(dy_hw)))
+    assert_close(dy_hw, [1.0 / p_hw], rtol=1e-5, atol=0)
+
 
 def test_banded_multi_row_2d_and_multi_channel_correlated_underflow(backend, dtype):
     a = arrays(backend, dtype)
