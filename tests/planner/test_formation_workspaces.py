@@ -110,3 +110,88 @@ def test_cross_answer_formation_remedy_respects_other_limits(flops):
         assert "limits=stx.Limits(max_dense_entries=16)" in error.options
     else:
         assert not error.options
+
+
+def _check_dense_action(action):
+    d = np.arange(1.0, 5.0)
+    x = np.arange(4.0)
+    query = stx.apply(stx.diag(d), x)
+    rules = Rules((action,))
+    result = stx.compute(query, rules=rules, limits=stx.Limits(max_dense_entries=16))
+    np.testing.assert_array_equal(result, d * x)
+    with pytest.raises(stx.PlanningError, match="16 entries"):
+        stx.plan(query, rules=rules, limits=stx.Limits(max_dense_entries=1))
+
+
+@pytest.mark.parametrize("mask", ["eye", "where"])
+def test_random_column_cannot_exempt_dense_assembly(mask):
+    @reduction(Apply)
+    def action(a: Diagonal, vector):
+        d, n = a.values, a.shape[0]
+        key = k.random_key(k.constant(value=5, dtype="index"))
+        z = k.normal(key, shape=(n, 2), dtype=d.dtype)
+        if mask == "eye":
+            matrix = k.eye(n=n, dtype=d.dtype) * (d * (z[:, 0] * 0 + 1))
+        else:
+            i = k.arange(d, n=n)
+            matrix = k.where(k.eq(i[:, None], i), d + 0 * z[:, 0], 0.0)
+        return matrix @ vector
+
+    _check_dense_action(action)
+
+
+def test_stacking_sliced_unit_columns_forms_matrix():
+    @reduction(Apply)
+    def action(a: Diagonal, vector):
+        d, n = a.values, a.shape[0]
+
+        def column(j):
+            unit = k.one_hot(j, n=2 * n, dtype=d.dtype)
+            return unit[:n].reshape((n, 1)) * d[:, None]
+
+        matrix = k.map(column, k.arange(d, n=n), count=n)
+        return matrix.reshape((n, n)) @ vector
+
+    _check_dense_action(action)
+
+
+@pytest.mark.parametrize("kind", ["mapped", "where"])
+def test_combined_units_are_not_a_single_rhs(kind):
+    @reduction(Apply)
+    def action(a: Diagonal, vector):
+        d, n = a.values, a.shape[0]
+        i = k.arange(d, n=n)
+
+        def unit(j):
+            return k.one_hot(j * (int(n) + 1), n=n * n, dtype=d.dtype)
+
+        if kind == "mapped":
+            units = k.map(unit, i, count=n)
+            rows = [units[j] for j in range(int(n))]
+        else:
+            positions = k.arange(d, n=n * n)
+            rows = [
+                k.where(positions < (j + 1) * int(n), unit(i[j]), unit(i[j + 1]))[:]
+                for j in range(0, int(n), 2)
+            ]
+        matrix = sum(row.reshape((n, n)) * d for row in rows)
+        return matrix @ vector
+
+    _check_dense_action(action)
+
+
+def test_formation_refusal_identifies_dense_action_among_shared_roots():
+    @reduction(DiagonalEntries)
+    def entries(a: Diagonal, offset):
+        return a.values
+
+    @reduction(Apply)
+    def action(a: Diagonal, vector):
+        i = k.arange(a.values, n=a.shape[0])
+        return k.where(k.eq(i[:, None], i), ask(stx.diagonal(a)), 0.0) @ vector
+
+    a = stx.diag(np.arange(4.0))
+    queries = stx.diagonal(a), stx.apply(a, np.ones(4))
+    with pytest.raises(stx.PlanningError, match="16 entries") as caught:
+        stx.plan(queries, rules=Rules((entries, action)), limits=ZERO)
+    assert caught.value.query.startswith("apply(")

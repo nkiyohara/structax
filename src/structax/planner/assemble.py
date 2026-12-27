@@ -12,7 +12,7 @@ from ..errors import PlanningContext, PlanningError, Unsupported
 from ..fields import map_leaves
 from ..ir import Builder, Instruction, Output, Program, Region, Value, guard, require
 from ..ir.layout import Operand, bind_occurrences
-from ..ir.program import column_loops
+from ..ir.program import column_loops, live
 from ..ir.runtime import validate_execution
 from ..ir.trace import current
 from ..operators import Operator, coefficient, index_statuses, operators_in
@@ -423,10 +423,22 @@ def _check_formation(graph, program, answers, held):
         size = prod(map(int, q.operator.shape))
         if answers and limit < size <= readout_allowance(q, graph.limits):
             readouts.update(components(answers[index].value))
+
+    def forms_matrix(operator, body):
+        return forms_coefficient(
+            operator, body, (), limit, rhs=rhs, readouts=readouts, factors=factors
+        )
+
     for index, operator in targets.values():
-        if forms_coefficient(
-            operator, program.body, (), limit, rhs=rhs, readouts=readouts, factors=factors
-        ):
+        if forms_matrix(operator, program.body):
+            # Shared operators are checked once. On refusal, identify the
+            # answer that actually depends on the assembly, if there is one.
+            if answers and len(graph.roots) > 1:
+                for root, answer in enumerate(answers[: len(graph.roots)]):
+                    body, _ = live(program.body, answer.leaves())
+                    if forms_matrix(operator, body):
+                        index = root
+                        break
             entries = prod(map(int, operator.shape))
             raise FormationError(
                 "plan",

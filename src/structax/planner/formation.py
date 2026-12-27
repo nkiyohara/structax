@@ -44,6 +44,7 @@ class _Origin(Flag):
     FLAT_RHS = auto()
     UNIT = auto()  # A single unit vector, before any stacking.
     RHS = auto()
+    DRAWS = auto()  # Independent probe columns, only while matrix-valued.
     FACTOR = auto()  # Numerical basis, projection or packed factor.
     PIVOT = auto()  # Indices selected by a numerical reduction.
     IDENTITY = auto()
@@ -55,7 +56,7 @@ class _Origin(Flag):
     BROADCAST = auto()
     PADDED = auto()
     ZEROS = auto()
-    MATRIX_INPUT = RHS | FACTOR | STORED
+    MATRIX_INPUT = RHS | DRAWS | FACTOR | STORED
 
 
 _COMPARISONS = {"eq", "ne", "lt", "le", "gt", "ge", "is_zero"}
@@ -64,6 +65,16 @@ _COMPARISONS = {"eq", "ne", "lt", "le", "gt", "ge", "is_zero"}
 def _output_origin(ins, value, source, origins, inputs):
     """Join dependencies by default. Only producers with known roles reset them."""
     op = ins.op
+    if op == "reshape" and inputs[0].ndim == 1 and sum(int(x) > 1 for x in value.shape) >= 2:
+        # A Kronecker action unfolds a single RHS (including a unit vector)
+        # into several smaller right-hand sides. A singleton axis does not.
+        if source == _Origin.FLAT_RHS or (source & _Origin.UNIT and not source & _Origin.DATA):
+            return _Origin.RHS
+    # Only slicing one vector preserves the guarantee of at most one unit.
+    # Selection rules such as where also consult individual input origins.
+    if source & _Origin.UNIT and not (op == "getitem" and inputs[0].ndim == value.ndim == 1):
+        source &= ~_Origin.UNIT
+        origins = tuple(o & ~_Origin.UNIT for o in origins)
     if source & _Origin.TENSOR_VIEW and op not in {
         "reshape",
         "moveaxis",
@@ -93,8 +104,7 @@ def _output_origin(ins, value, source, origins, inputs):
     if op == "zeros":
         return _Origin.ZEROS
     if op == "normal" and sum(int(x) > 1 for x in value.shape) >= 2:
-        # Independent draws are right-hand sides for a sampling transform.
-        return _Origin.RHS
+        return _Origin.DRAWS
     if op in {"constant", "ones", "check", "verify"}:
         # Placement arguments and success codes supply no coefficient entries.
         return _Origin.OTHER
@@ -105,17 +115,6 @@ def _output_origin(ins, value, source, origins, inputs):
         if value.ndim == 1 and int(value.shape[0]) == 1:
             return _Origin.OTHER
         return source | _Origin.BASIS | (_Origin.UNIT if value.ndim == 1 else _Origin.OTHER)
-    if op == "reshape" and value.ndim >= 2 and inputs[0].ndim == 1:
-        # A Kronecker action unfolds a single RHS (including a single unit
-        # vector in a column loop) into a matrix of smaller right-hand sides.
-        if (source == _Origin.FLAT_RHS and sum(int(x) > 1 for x in value.shape) >= 2) or (
-            source & _Origin.UNIT and not source & _Origin.DATA
-        ):
-            return _Origin.RHS
-    # A block slice of one column is still at most one unit vector. Never
-    # extend that guarantee to gathers (which can repeat indices) or stacks.
-    if op != "getitem" or value.ndim != 1:
-        source &= ~_Origin.UNIT
     if kernel_kind(op) in {"factorization", "iteration"}:
         return _Origin.FACTOR if value.ndim >= 2 else _Origin.OTHER
     if op == "fft":
@@ -321,6 +320,15 @@ def _assembles(body, target, coefficients, rhs, readouts, factors):
             return scope[value]
         return _Origin.STORED if _matrix(value.shape, target) else _Origin.OTHER
 
+    def at_rank(value, origin):
+        # A single probe can be broadcast over a coordinate mask. Stacking
+        # unit vectors can itself supply a full basis.
+        if value.ndim < 2:
+            origin &= ~_Origin.DRAWS
+        if value.ndim != 1:
+            origin &= ~_Origin.UNIT
+        return origin
+
     def bind(scope, outputs, origins, allowed):
         # A row action fits. Stacking, reshaping or broadcasting can complete it.
         for value, origin in zip(outputs, origins, strict=True):
@@ -336,7 +344,7 @@ def _assembles(body, target, coefficients, rhs, readouts, factors):
                 and _matrix(value.shape, target)
             ):
                 return True
-            scope[value] = origin
+            scope[value] = at_rank(value, origin)
         return False
 
     def region_results(ins, scope, scan, allowed):
@@ -348,7 +356,7 @@ def _assembles(body, target, coefficients, rhs, readouts, factors):
             region = ins.inputs[spec.position]
             child = {v: origin_of(scope, v) for v in region.captures}
             for param, (actual, _) in zip(region.params, spec.parameters, strict=True):
-                child[param] = origin_of(scope, actual)
+                child[param] = at_rank(param, origin_of(scope, actual))
             # A scan step can read coordinates written by a previous step.
             # Join carry origins until stable, bounded by the finite flag set.
             requested = tuple(
