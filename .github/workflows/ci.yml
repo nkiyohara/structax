@@ -120,7 +120,8 @@ jobs:
             src/structax/planner/{differentiate,verification}.py
             src/structax/serialization/objectives.py
           )
-          uv run --no-sync mypy --check-untyped-defs "${checked[@]}" src/structax/{fields,result}.py src/structax/backends/{capture,pytree}.py
+          printf '[mypy]\n' > "$RUNNER_TEMP/mypy.ini"
+          uv run --no-sync mypy --config-file "$RUNNER_TEMP/mypy.ini" --check-untyped-defs "${checked[@]}" src/structax/{fields,result}.py src/structax/backends/{capture,pytree}.py
           uv run --no-sync pyright "${checked[@]}"
         shell: bash
       - name: Report full-source Pyright diagnostics
