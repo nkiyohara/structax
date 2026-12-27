@@ -9,6 +9,7 @@ from typing import Any
 import numpy as np
 
 from ... import kernels
+from ...backends import working_dtype
 from ...calculus.cancellation import (
     axis_tolerance,
     resolved_diagonal,
@@ -42,6 +43,7 @@ from ...operators import (
     same,
 )
 from ...operators.builders import permutation_from_bijection
+from ...operators.helpers import weight_value
 from ...properties import (
     hermitian,
     implied,
@@ -59,6 +61,7 @@ from ...queries import (
     SLogDet,
     Trace,
     apply,
+    complex_dtype,
     dense_entries,
     diagonal,
     sample,
@@ -323,7 +326,7 @@ def _multi_forms(a):
 def _multi_parts(coefficient, forms):
     _, weights, shift, product = kron_axes(coefficient)
     bases, cores = [], []
-    for weight, form in zip(weights, forms, strict=True):
+    for form in forms:
         basis, core = _triangular_schur.parts(form)
         entries, reverse = _upper_core(core)
         if reverse:
@@ -333,12 +336,20 @@ def _multi_parts(coefficient, forms):
                 kernels.flip(kernels.eye(n=core.shape[0], dtype=core.dtype), axis=0)
             )
         bases.append(basis)
-        cores.append(weight * entries)
-    return kron(*bases), tuple(cores), shift, product
+        cores.append(entries)
+    # Identity axes disappear from the Schur forms but still contribute precision.
+    # Keep the factorization precision for pivot checks and iterative refinement.
+    epsilon = max(float(np.finfo(core.dtype).eps) for core in cores)
+    dtype = working_dtype(working_precision(coefficient), *(core.dtype for core in cores))
+    weighted = tuple(
+        weight_value(weight, dtype) * as_original(core, dtype)
+        for weight, core in zip(weights, cores, strict=True)
+    )
+    return kron(*bases), weighted, weight_value(shift, dtype), product, epsilon
 
 
-def _multi_spectrum(coefficient, forms):
-    _, cores, shift, product = _multi_parts(coefficient, forms)
+def _multi_spectrum(parts):
+    _, cores, shift, product, epsilon = parts
     values = kernels.diagonal(cores[0])
     for triangular_core in cores[1:]:
         other = kernels.diagonal(triangular_core)
@@ -348,15 +359,14 @@ def _multi_spectrum(coefficient, forms):
     for triangular_core in cores:
         bound = kernels.max(kernels.abs(triangular_core))
         scale = scale * bound if product else scale + bound
-    shift = shift + kernels.constant(value=0, dtype=values.dtype)
     values = values + shift
     # The tolerance follows the dtype of the pivots, and a core can be less precise.
-    widest = max(float(np.finfo(core.dtype).eps) for core in cores)
-    return values, (scale + kernels.abs(shift)) * (widest / float(np.finfo(values.dtype).eps))
+    return values, (scale + kernels.abs(shift)) * (epsilon / float(np.finfo(values.dtype).eps))
 
 
 def _solve_multi(a, forms, vector):
-    basis, cores, shift, product = _multi_parts(a.operand, forms)
+    parts = _multi_parts(a.operand, forms)
+    basis, cores, shift, product, epsilon = parts
     dtype = working_precision(a, vector)
 
     def substitute(rhs):
@@ -366,8 +376,9 @@ def _solve_multi(a, forms, vector):
         return as_original(result, dtype)
 
     result = substitute(vector)
-    if max(np.finfo(t.dtype).eps for t in cores) > np.finfo(dtype).eps:
+    if epsilon > np.finfo(dtype).eps:
         result += substitute(vector - a.operand.matvec(result))
+        result = guard(result, require(resolved(*_multi_spectrum(parts))))
     return result
 
 
@@ -392,7 +403,7 @@ def solve_kron_multi(a: Inverse, forms: Any, vector):
 )
 def slogdet_kron_multi(a: Sum, forms: Any):
     """Multiply phases and add log magnitudes of the tensor Schur pivots."""
-    values, scale = _multi_spectrum(a, forms)
+    values, scale = _multi_spectrum(_multi_parts(a, forms))
     magnitude = kernels.abs(values)
     valid = require(resolved(values, scale))
     phase = kernels.prod(values / kernels.where(magnitude > 0, magnitude, 1))
@@ -410,7 +421,7 @@ def slogdet_kron_multi(a: Sum, forms: Any):
 )
 def logdet_kron_multi(a: Sum, forms: Any):
     """Read a positive-definite tensor determinant from the Schur diagonal."""
-    values, scale = _multi_spectrum(a, forms)
+    values, scale = _multi_spectrum(_multi_parts(a, forms))
     valid = require(resolved(values, scale))
     positive = verify_promise(positive_definite, a, kernels.all(kernels.real(values) > 0))
     total = kernels.sum(kernels.log(kernels.abs(values)))
@@ -425,9 +436,11 @@ def logdet_kron_multi(a: Sum, forms: Any):
 )
 def eigvals_kron_multi(a: Sum, forms: Any, k: int | None, which: str):
     """The outer sum or product of the scalar Schur diagonals is the spectrum."""
-    values, _ = _multi_spectrum(a, forms)
+    values, _ = _multi_spectrum(_multi_parts(a, forms))
+    values = as_original(values, complex_dtype(a))
     values = guard(values, require(kernels.all(kernels.isfinite(values))))
-    return kernels.gather(values, magnitude_order(values, "largest" if k is None else which)[:k])
+    ordered = kernels.gather(values, magnitude_order(values, "largest" if k is None else which)[:k])
+    return kernels.reshape(ordered, shape=(k or a.shape[0],))
 
 
 @reduction(
@@ -444,7 +457,7 @@ def diagonal_inverse_kron_multi(a: Inverse, forms: Any, offset: int):
     indices = kernels.arange(n=n)
 
     def entry(i):
-        rhs = kernels.astype(kernels.eq(indices, i), dtype=a.dtype)
+        rhs = kernels.astype(kernels.eq(indices, i), dtype=working_precision(a))
         return kernels.gather(_solve_multi(a, forms, rhs), i)
 
     return kernels.map(entry, indices, count=n, column_loop=True)
@@ -590,9 +603,9 @@ def trace_inverse_kron_multi(a: Inverse, forms: Any):
     solves estimate the inverse. Where a perturbation of rounding size could make the sum
     singular the trace is `UNRESOLVED`. A sum promised Hermitian is compared with its
     adjoint on each axis, since a nonnormal sum can have positive pivots."""
-    _, cores, shift, _ = _multi_parts(a.operand, forms)
-    values, scale = _multi_spectrum(a.operand, forms)
-    shift = shift + kernels.constant(value=0, dtype=values.dtype)
+    parts = _multi_parts(a.operand, forms)
+    _, cores, shift, _, _ = parts
+    values, scale = _multi_spectrum(parts)
     pivots = resolved(values, scale)
     order = max(int(core.shape[0]) for core in cores)
     growth = _inverse_growth(cores, shift)
