@@ -1836,3 +1836,171 @@ def test_dense_partial_column_flush_and_banded_2d_and_correlated_extremes(backen
     )
     assert st_b.status == stx.Status.OK
     assert_close(st_b.mean(), [expB, 0.0], rtol=1e-4, atol=0)
+
+
+def test_dense_unobserved_coordinates_rbf_wide_grid_and_u_flush(backend, dtype):
+    a = arrays(backend, dtype)
+    tiny = np.finfo(dtype).tiny
+    if dtype == np.float32:
+        small_h, c_h, c_y = 1e-25, 1e-20, 1e20
+        p_u, h_u, w_u, y_u = 1e30, 1e-25, 1e30, 1e30
+        span = 16.0
+        tol = 1e-5
+    else:
+        small_h, c_h, c_y = 1e-160, 1e-160, 1e160
+        p_u, h_u, w_u, y_u = 1e200, 1e-160, 1e200, 1e200
+        span = 45.0
+        tol = 1e-11
+
+    # Ordinary all-normal dense rows with unobserved zero coordinates must stay OK.
+    st_unobs = (
+        Gaussian.from_precision(stx.dense(a(np.eye(3))))
+        .online()
+        .condition(stx.dense(a([[1.0, small_h, 0.0]])), a([3.0]), noise=1.0)
+    )
+    assert st_unobs.status == stx.Status.OK
+    assert_close(st_unobs.mean(), [1.5, 1.5 * small_h, 0.0], rtol=1e-5, atol=0)
+
+    st_pair = (
+        Gaussian.from_precision(stx.dense(a(np.eye(2))))
+        .online()
+        .condition(stx.dense(a([[c_h, 0.0]])), a([c_y]), noise_precision=a([1.0]))
+    )
+    assert st_pair.status == stx.Status.OK
+    assert_close(st_pair.mean(), [1.0, 0.0], rtol=1e-5, atol=0)
+
+    # Wide RBF grid (12 rows x 16 cols) matches batch both with and without subnormals.
+    xs = np.linspace(0.0, span, 12, dtype=dtype)
+    zs = np.linspace(0.0, span, 16, dtype=dtype)
+    h_rbf = np.exp(-0.5 * (xs[:, None] - zs[None, :]) ** 2).astype(dtype)
+    y_rbf = np.sin(xs).astype(dtype)
+    prior_rbf = Gaussian.from_precision(stx.dense(a(np.eye(16))))
+    for zero_sub in (False, True):
+        h_mat = np.where(np.abs(h_rbf) < tiny, dtype(0.0), h_rbf) if zero_sub else h_rbf
+        obs = stx.dense(a(h_mat))
+        online = prior_rbf.online().condition(obs, a(y_rbf), noise=0.01)
+        batch = prior_rbf.condition(obs, a(y_rbf), noise=0.01)
+        assert online.status == stx.Status.OK
+        assert_close(online.mean(), batch.mean(), rtol=tol, atol=tol)
+
+    # Genuine single-component flush in u = row @ S must return UNRESOLVED (never 0 + OK).
+    st_u_flush = (
+        Gaussian.from_precision(stx.dense(a(p_u * np.eye(2))))
+        .online()
+        .condition(stx.dense(a([[1.0, h_u]])), a([y_u]), noise_precision=a([w_u]))
+    )
+    assert st_u_flush.status == stx.Status.UNRESOLVED
+    assert np.isnan(to_host_array(st_u_flush.mean())).all()
+
+
+def test_zero_channel_dense_and_correlated_updates(backend, dtype):
+    a = arrays(backend, dtype)
+
+    # Dense Potter with zero channels updates variance cleanly without empty-reduction errors.
+    st_dense = (
+        Gaussian.from_precision(stx.dense(a(np.eye(2))), linear=a(np.zeros((2, 0))))
+        .online()
+        .condition(stx.dense(a([[1.0, 0.0]])), a(np.zeros((1, 0))), noise=1.0)
+    )
+    assert st_dense.status == stx.Status.OK
+    assert st_dense.mean().shape == (2, 0)
+    assert_close(st_dense.variance(), [0.5, 1.0], rtol=1e-5, atol=0)
+
+    # Banded correlated with zero channels updates variance cleanly.
+    sel2 = stx.selection(backend.array([0, 1]), 2)
+    obs_b = stx.dense(a([[1.0, 0.0]])) @ sel2
+    st_band = (
+        Gaussian.from_precision(
+            stx.banded((a([1.0, 1.0]), a([0.0]), a([0.0])), (0, -1, 1)),
+            linear=a(np.zeros((2, 0))),
+            limits=stx.Limits(max_dense_entries=4),
+        )
+        .online(observation_like=obs_b)
+        .condition(obs_b, a(np.zeros((1, 0))), noise=stx.dense(a([[1.0]])))
+    )
+    assert st_band.status == stx.Status.OK
+    assert st_band.mean().shape == (2, 0)
+    assert_close(st_band.variance(), [0.5, 1.0], rtol=1e-5, atol=0)
+
+
+def test_diagonal_extreme_scale_weight_and_design_ad(autodiff_backend, dtype):
+    backend = autodiff_backend
+    a = arrays(backend, dtype)
+    if dtype == np.float32:
+        p0, h0, w0, y0, exp_dw = 1e-15, 1e-20, 1e-5, 1e25, 1e20
+    else:
+        p0, h0, w0, y0, exp_dw = 1e-120, 1e-160, 1e-40, 1e200, 1e160
+
+    obs = stx.diag(a([h0]))
+    prior = Gaussian.from_precision(stx.diag(a([p0]))).online(observation_like=obs)
+    y_arr = a([y0])
+    for w_val in (w0, 0.0):
+        dw = grad(
+            backend,
+            lambda w: prior.condition(obs, y_arr, noise_precision=w).mean()[0],
+            a([w_val]),
+        )
+        assert np.all(np.isfinite(to_host_array(dw)))
+        assert_close(dw, [exp_dw], rtol=1e-5, atol=0)
+
+    # At zero weight, dmean/dh must be exact zero (never inf * 0 = NaN).
+    w_zero = a([0.0])
+    dh = grad(
+        backend,
+        lambda h: (
+            Gaussian.from_precision(stx.diag(a([p0])))
+            .online(observation_like=stx.diag(h))
+            .condition(stx.diag(h), y_arr, noise_precision=w_zero)
+            .mean()[0]
+        ),
+        a([h0]),
+    )
+    assert np.all(np.isfinite(to_host_array(dh)))
+    assert_close(dh, [0.0], rtol=0, atol=0)
+
+
+def test_banded_multi_row_2d_and_multi_channel_correlated_underflow(backend, dtype):
+    a = arrays(backend, dtype)
+    z = a([0.0])
+    sel2 = stx.selection(backend.array([0, 1]), 2)
+    if dtype == np.float32:
+        h00, h01, w0, y0, y1 = 1e15, 1e-20, 1e-30, 1e15, 1e-37
+        p_c, h_c, w_c, y_c = 1e-36, 1e-3, 1e-30, 1e-31
+    else:
+        h00, h01, w0, y0, y1 = 1e100, 1e-160, 1e-200, 1e100, 1e-300
+        p_c, h_c, w_c, y_c = 1e-290, 1e-20, 1e-250, 1e-250
+
+    # A second healthy row must not mask a flushed first row on a 2D channel RHS.
+    obs_rows = stx.dense(a([[h00, h01], [0.0, 1.0]])) @ sel2
+    st_1d = (
+        Gaussian.from_precision(
+            stx.banded((a([1.0, 1.0]), z, z), (0, -1, 1)),
+            limits=stx.Limits(max_dense_entries=4),
+        )
+        .online(observation_like=obs_rows)
+        .condition(obs_rows, a([y0, y1]), noise_precision=a([w0, 1.0]))
+    )
+    st_2d = (
+        Gaussian.from_precision(
+            stx.banded((a([1.0, 1.0]), z, z), (0, -1, 1)),
+            linear=a([[0.0], [0.0]]),
+            limits=stx.Limits(max_dense_entries=4),
+        )
+        .online(observation_like=obs_rows)
+        .condition(obs_rows, a([[y0], [y1]]), noise_precision=a([w0, 1.0]))
+    )
+    assert st_1d.status == stx.Status.UNRESOLVED
+    assert st_2d.status == stx.Status.UNRESOLVED
+
+    # A healthy second channel must not hide an underflowing first channel under dense precision.
+    obs_corr = stx.dense(a([[h_c, 0.0]])) @ sel2
+    st_corr = (
+        Gaussian.from_precision(
+            stx.banded((a([p_c, p_c]), z, z), (0, -1, 1)),
+            linear=a([[0.0, 0.0], [0.0, 0.0]]),
+            limits=stx.Limits(max_dense_entries=4),
+        )
+        .online(observation_like=obs_corr)
+        .condition(obs_corr, a([[y_c, 1.0]]), noise_precision=stx.dense(a([[w_c]])))
+    )
+    assert st_corr.status == stx.Status.UNRESOLVED
