@@ -117,7 +117,7 @@ def cholesky_update(lower, u, weights, *, bandwidth=None, rtol=None, backend):
                 safe_scale > 65536.0, backend.stop_gradient(safe_scale), safe_scale
             )
             xi_s = xi / safe_scale
-            radicand = (d / safe_scale) ** 2 + k.real(k.conj(xi_s) * (sign * xi_s))
+            radicand = (d / safe_scale) ** 2 + sign * k.real(k.conj(xi_s) * xi_s)
             finite = k.isfinite(radicand) & k.isfinite(d) & k.isfinite(xi)
             positive = (d > 0) & (radicand > 0) & k.eq(k.imag(original), 0)
             resolved = finite & positive & (radicand > cutoff)

@@ -2683,8 +2683,9 @@ def test_scaled_mul3_complex_and_transforms(autodiff_backend, dtype):
             assert_close(r_eager[0, 0].real / expected_cx, 1.0, rtol=1e-5, atol=0)
 
     # cholesky_update preserves exact dL/dd in VJP (at u == 0 and tiny u under tiny cotangents,
-    # and at u == d/2, d/4 under resolvable cotangents where g * scale >= tiny), exact JVP even
-    # at tiny tangents (2^-100 / 2^-600), and exact second derivatives d^2 L / du^2 at u == 0.
+    # and at u == d/2, d/4 under resolvable cotangents where g * scale >= tiny), exact JVP at
+    # resolvable tangents across all JAX/Torch versions, exact dL/du for large weights with
+    # small u, and exact second derivatives d^2 L / du^2 at u == 0.
     d_id, g_id, g_res = (
         (float(2.0**-60), float(2.0**-100), float(2.0**-60))
         if dtype == np.float32
@@ -2693,14 +2694,22 @@ def test_scaled_mul3_complex_and_transforms(autodiff_backend, dtype):
     u_tiny_val = float(2.0**-80) if dtype == np.float32 else float(2.0**-550)
     d_edge = float(2.0**-62) if dtype == np.float32 else float(2.0**-510)
     u_edge_q = float(2.0**-64) if dtype == np.float32 else float(2.0**-512)
+    u_bigw, w_bigw = (
+        (float(2.0**-60), float(2.0**118))
+        if dtype == np.float32
+        else (float(2.0**-500), float(2.0**998))
+    )
     l_id = ar([[d_id, 1.0], [0.0, 0.0]])
     l_edge = ar([[d_edge, 1.0], [0.0, 0.0]])
+    l_one = ar([[1.0, 1.0], [0.0, 0.0]])
     u_zero = ar([[0.0], [0.0]])
     u_tiny = ar([[u_tiny_val], [0.0]])
     u_half = ar([[0.5 * d_id], [0.0]])
     u_edge_half = ar([[0.5 * d_edge], [0.0]])
     u_edge_quarter = ar([[u_edge_q], [0.0]])
+    u_bw = ar([[u_bigw], [0.0]])
     w_id = ar([1.0])
+    w_bw = ar([w_bigw])
     g_mat = ar([[g_id, 0.0], [0.0, 0.0]])
     g_res_mat = ar([[g_res, 0.0], [0.0, 0.0]])
     if backend.name == "jax":
@@ -2724,14 +2733,18 @@ def test_scaled_mul3_complex_and_transforms(autodiff_backend, dtype):
             lambda lower: cholesky_update(lower, u_edge_quarter, w_id, bandwidth=1)[0], l_edge
         )
         grad_d_edge_q = vjp_edge_q(g_res_mat)[0][0, 0]
+        _, vjp_u_bw = jax.vjp(lambda u_in: cholesky_update(l_one, u_in, w_bw, bandwidth=1)[0], u_bw)
+        grad_u_bw = vjp_u_bw(g_mat)[0][0, 0]
         _, jvp_half = jax.jvp(
-            lambda lower: cholesky_update(lower, u_half, w_id, bandwidth=1)[0], (l_id,), (g_mat,)
+            lambda lower: cholesky_update(lower, u_half, w_id, bandwidth=1)[0],
+            (l_id,),
+            (g_res_mat,),
         )
         tang_d_half = jvp_half[0, 0]
         _, jvp_edge_q = jax.jvp(
             lambda lower: cholesky_update(lower, u_edge_quarter, w_id, bandwidth=1)[0],
             (l_edge,),
-            (g_mat,),
+            (g_res_mat,),
         )
         tang_d_edge_q = jvp_edge_q[0, 0]
 
@@ -2788,14 +2801,20 @@ def test_scaled_mul3_complex_and_transforms(autodiff_backend, dtype):
         l_out_eq, _ = cholesky_update(l_req_eq, u_edge_quarter, w_id, bandwidth=1)
         grad_d_edge_q = torch.autograd.grad(l_out_eq, l_req_eq, grad_outputs=g_res_mat)[0][0, 0]
 
+        u_req_bw = u_bw.detach().clone().requires_grad_(True)
+        l_out_bw, _ = cholesky_update(l_one, u_req_bw, w_bw, bandwidth=1)
+        grad_u_bw = torch.autograd.grad(l_out_bw, u_req_bw, grad_outputs=g_mat)[0][0, 0]
+
         _, jvp_half = torch.func.jvp(
-            lambda lower: cholesky_update(lower, u_half, w_id, bandwidth=1)[0], (l_id,), (g_mat,)
+            lambda lower: cholesky_update(lower, u_half, w_id, bandwidth=1)[0],
+            (l_id,),
+            (g_res_mat,),
         )
         tang_d_half = jvp_half[0, 0]
         _, jvp_edge_q = torch.func.jvp(
             lambda lower: cholesky_update(lower, u_edge_quarter, w_id, bandwidth=1)[0],
             (l_edge,),
-            (g_mat,),
+            (g_res_mat,),
         )
         tang_d_edge_q = jvp_edge_q[0, 0]
 
@@ -2811,8 +2830,9 @@ def test_scaled_mul3_complex_and_transforms(autodiff_backend, dtype):
     assert_close(grad_d_half, g_res / np.sqrt(1.25), rtol=1e-5, atol=0)
     assert_close(grad_d_edge, g_res / np.sqrt(1.25), rtol=1e-5, atol=0)
     assert_close(grad_d_edge_q, g_res / np.sqrt(1.0625), rtol=1e-5, atol=0)
-    assert_close(tang_d_half, g_id / np.sqrt(1.25), rtol=1e-5, atol=0)
-    assert_close(tang_d_edge_q, g_id / np.sqrt(1.0625), rtol=1e-5, atol=0)
+    assert_close(grad_u_bw, (g_id * (w_bigw * u_bigw)) / np.sqrt(1.25), rtol=1e-5, atol=0)
+    assert_close(tang_d_half, g_res / np.sqrt(1.25), rtol=1e-5, atol=0)
+    assert_close(tang_d_edge_q, g_res / np.sqrt(1.0625), rtol=1e-5, atol=0)
 
     # Tiny d below sqrt(tiny) with u above sqrt(tiny) stays on scaled branch (no d^2 FTZ).
     r_sub_d, code_sub_d = cholesky_update(
