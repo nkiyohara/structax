@@ -35,16 +35,74 @@ MYPY_FLAGS = (
 
 REQUIRED_FIELDS = ("file", "code", "message", "severity")
 VALID_SEVERITIES = frozenset({"error", "warning", "note"})
-LINE_REF_RE = re.compile(r"\bon line \d+\b")
+LINE_REF_RE = re.compile(
+    r'"(?:\\.|[^"\\])*"|\'(?:\\.|[^\'\\])*\'|'
+    r"(\b(?:already defined|defined|declared|imported|see)\s+on\s+line\s+|"
+    r"\b(?:from|see|at)\s+line\s+)\d+\b",
+    re.IGNORECASE,
+)
 
 IGNORE_COMMENT_RE = re.compile(r"#\s*(type|pyright):\s*ignore(?:\s*\[([^\]]*)\])?(?![\w-])")
 MYPY_PRAGMA_RE = re.compile(r"#\s*mypy:\s*([^\n#]+)")
 PYRIGHT_PRAGMA_RE = re.compile(r"#\s*pyright:\s*([^\n#]+)")
 
-STRICT_MYPY_OPTIONS = frozenset(
-    {"strict", "disallow_untyped_defs", "warn_unused_ignores", "warn_redundant_casts"}
-)
 TRUTHY_FLAG_VALUES = frozenset({"true", "1", "yes", "on"})
+FALSY_FLAG_VALUES = frozenset({"false", "0", "no", "off"})
+
+# Inline `# mypy:` boolean options that strictly strengthen checking when True.
+MYPY_STRENGTHEN_TRUE = frozenset(
+    {
+        "check_untyped_defs",
+        "strict_optional",
+        "strict_equality",
+        "strict_concatenate",
+        "strict_bytes",
+        "warn_return_any",
+        "warn_unused_ignores",
+        "warn_redundant_casts",
+        "warn_unreachable",
+        "warn_no_return",
+        "warn_incomplete_stub",
+        "disallow_untyped_defs",
+        "disallow_untyped_calls",
+        "disallow_incomplete_defs",
+        "disallow_untyped_decorators",
+        "disallow_any_generics",
+        "disallow_any_unimported",
+        "disallow_any_expr",
+        "disallow_any_decorated",
+        "disallow_any_explicit",
+        "disallow_subclassing_any",
+        "extra_checks",
+    }
+)
+
+# Inline `# mypy:` boolean options that strictly strengthen checking when False.
+MYPY_STRENGTHEN_FALSE = frozenset(
+    {
+        "ignore_errors",
+        "allow_redefinition",
+        "allow_redefinition_new",
+        "allow_untyped_globals",
+        "implicit_optional",
+        "implicit_reexport",
+    }
+)
+
+MYPY_ALLOW_TO_DISALLOW = frozenset(
+    {
+        "untyped_defs",
+        "untyped_calls",
+        "incomplete_defs",
+        "untyped_decorators",
+        "any_generics",
+        "any_unimported",
+        "any_expr",
+        "any_decorated",
+        "any_explicit",
+        "subclassing_any",
+    }
+)
 
 DECL_NODES = (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)
 TYPING_MODULES = frozenset({"typing", "typing_extensions"})
@@ -64,8 +122,11 @@ def mypy_command(config_file: Path, python_executable: str = sys.executable) -> 
 
 
 def normalize_message(message: str) -> str:
-    """Normalize intra-file line references so harmless line shifts stay neutral."""
-    return LINE_REF_RE.sub("on line <N>", message)
+    """Normalize genuine mypy location line references outside quoted type/literal text."""
+    return LINE_REF_RE.sub(
+        lambda m: f"{m.group(1)}<N>" if m.group(1) is not None else m.group(0),
+        message,
+    )
 
 
 def _validate_item(item: object, index: int) -> dict[str, Any]:
@@ -285,17 +346,88 @@ def _split_top_level_commas(text: str) -> list[str]:
     return parts
 
 
-def _normalize_pragma_value(raw: str) -> str:
+def _strip_quotes(raw: str) -> str:
     value = raw.strip()
     if len(value) >= 2 and value[0] == value[-1] and value[0] in {"'", '"'}:
-        value = value[1:-1].strip()
-    if "," in value:
-        return ",".join(sorted(part.strip().lower() for part in value.split(",") if part.strip()))
-    return value.lower()
+        return value[1:-1].strip()
+    return value
+
+
+def _parse_bool(raw: str) -> bool | None:
+    lowered = raw.lower()
+    if lowered in TRUTHY_FLAG_VALUES:
+        return True
+    if lowered in FALSY_FLAG_VALUES:
+        return False
+    return None
+
+
+class _MypyPragmaState:
+    """Compute last-wins effective per-file `# mypy:` pragma state and disabled error codes."""
+
+    def __init__(self) -> None:
+        self.options: dict[str, bool | str] = {}
+        self.disabled_codes: set[str] = set()
+
+    def apply_comment(self, comment: str) -> None:
+        for match in MYPY_PRAGMA_RE.finditer(comment):
+            for raw_opt in _split_top_level_commas(match.group(1)):
+                opt = raw_opt.strip()
+                if not opt:
+                    continue
+                key, sep, raw_val = opt.partition("=")
+                norm_key = key.strip().lower().replace("-", "_")
+                val_text = _strip_quotes(raw_val) if sep else ""
+
+                if norm_key == "disable_error_code":
+                    codes = [c.strip().lower() for c in val_text.split(",") if c.strip()]
+                    if codes:
+                        self.disabled_codes.update(codes)
+                    else:
+                        self.options[norm_key] = val_text.lower()
+                    continue
+                if norm_key == "enable_error_code":
+                    codes = [c.strip().lower() for c in val_text.split(",") if c.strip()]
+                    self.disabled_codes.difference_update(codes)
+                    continue
+
+                bool_val: bool | None = True if not sep else _parse_bool(val_text)
+                if bool_val is not None:
+                    canonical_key, canonical_val = self._canonicalize_bool(norm_key, bool_val)
+                    self.options[canonical_key] = canonical_val
+                else:
+                    self.options[norm_key] = val_text.lower()
+
+    @staticmethod
+    def _canonicalize_bool(key: str, value: bool) -> tuple[str, bool]:
+        if key.startswith("no_"):
+            base = key[3:]
+            if base in MYPY_STRENGTHEN_TRUE or base in MYPY_STRENGTHEN_FALSE:
+                return base, not value
+        if key.startswith("allow_") and key[6:] in MYPY_ALLOW_TO_DISALLOW:
+            return f"disallow_{key[6:]}", not value
+        return key, value
+
+    def suppression_kinds(self) -> list[str]:
+        kinds: list[str] = []
+        for key, value in sorted(self.options.items()):
+            if key in MYPY_STRENGTHEN_TRUE and value is True:
+                continue
+            if key in MYPY_STRENGTHEN_FALSE and value is False:
+                continue
+            if value is True:
+                kinds.append(f"mypy:{key}")
+            elif value is False:
+                kinds.append(f"mypy:{key}=false")
+            else:
+                kinds.append(f"mypy:{key}={value}")
+        for code in sorted(self.disabled_codes):
+            kinds.append(f"mypy:disable_error_code={code}")
+        return kinds
 
 
 def _comment_suppression_kinds(comment: str) -> list[str]:
-    """Extract normalized suppression kinds from a Python COMMENT token."""
+    """Extract per-line `# type: ignore` and `# pyright:` suppression kinds from a COMMENT token."""
     kinds: list[str] = []
     for match in IGNORE_COMMENT_RE.finditer(comment):
         tool, codes = match.group(1), match.group(2)
@@ -304,18 +436,6 @@ def _comment_suppression_kinds(comment: str) -> list[str]:
         else:
             normalized = ",".join(sorted(c.strip() for c in codes.split(",") if c.strip()))
             kinds.append(f"{tool}:ignore[{normalized}]")
-
-    for match in MYPY_PRAGMA_RE.finditer(comment):
-        for raw_opt in _split_top_level_commas(match.group(1)):
-            opt = raw_opt.strip()
-            if not opt:
-                continue
-            key, sep, val = opt.partition("=")
-            norm_key = key.strip().lower().replace("-", "_")
-            norm_val = _normalize_pragma_value(val) if sep else ""
-            if norm_key in STRICT_MYPY_OPTIONS and (not sep or norm_val in TRUTHY_FLAG_VALUES):
-                continue
-            kinds.append(f"mypy:{norm_key}={norm_val}" if sep else f"mypy:{norm_key}")
 
     for match in PYRIGHT_PRAGMA_RE.finditer(comment):
         body = match.group(1).strip()
@@ -327,7 +447,7 @@ def _comment_suppression_kinds(comment: str) -> list[str]:
                 continue
             key, sep, val = opt.partition("=")
             norm_key = key.strip()
-            norm_val = _normalize_pragma_value(val) if sep else ""
+            norm_val = _strip_quotes(val).lower() if sep else ""
             if (norm_key.startswith("report") and norm_val in {"false", "none", "off", "no"}) or (
                 not sep and norm_key.lower() in {"basic", "off"}
             ):
@@ -366,6 +486,12 @@ class _ScopeEnv:
             self.any_names.copy(),
             self.no_type_check_names.copy(),
         )
+
+    def update(self, other: "_ScopeEnv") -> None:
+        self.typing_mods.update(other.typing_mods)
+        self.cast_names.update(other.cast_names)
+        self.any_names.update(other.any_names)
+        self.no_type_check_names.update(other.no_type_check_names)
 
     def discard(self, name: str) -> None:
         self.typing_mods.discard(name)
@@ -408,9 +534,14 @@ class _AstSuppressionVisitor(ast.NodeVisitor):
         self.counts: Counter[tuple[str, str, str, str]] = Counter()
         self.scope: list[str] = []
         self.env = _ScopeEnv()
-        # Class bodies are not lexical closures for methods; track enclosing non-class env.
+        # Class bodies are not lexical closures for methods or comprehensions.
         self.lexical_env = self.env
         self.current_site = "<module>"
+
+    def _set_env(self, env: _ScopeEnv, *, sync_lexical: bool) -> None:
+        self.env = env
+        if sync_lexical:
+            self.lexical_env = env
 
     def _discard_target(self, target: ast.AST) -> None:
         if isinstance(target, ast.Name):
@@ -442,12 +573,8 @@ class _AstSuppressionVisitor(ast.NodeVisitor):
     def _visit_stmts(self, stmts: list[ast.stmt]) -> None:
         for stmt in stmts:
             prev_site = self.current_site
-            if _child_blocks(stmt):
-                self.current_site = _header_text(stmt)
-                self.visit(stmt)
-            else:
-                self.current_site = ast.unparse(stmt)
-                self.visit(stmt)
+            self.current_site = _header_text(stmt) if _child_blocks(stmt) else ast.unparse(stmt)
+            self.visit(stmt)
             self.current_site = prev_site
 
     def visit_Module(self, node: ast.Module) -> None:
@@ -496,15 +623,89 @@ class _AstSuppressionVisitor(ast.NodeVisitor):
         if node.value is not None:
             self._bind_alias(node.target, node.value)
 
-    def _visit_compound_control(self, node: ast.AST) -> None:
+    def visit_If(self, node: ast.If) -> None:
+        prev_site = self.current_site
+        self.current_site = _header_text(node)
+        self.visit(node.test)
+        sync_lexical = self.env is self.lexical_env
+        base_env = self.env.copy()
+
+        # Union typing bindings across branches so runtime `else:` fallbacks cannot
+        # erase `if TYPE_CHECKING:` imports of `cast`, `Any`, or `no_type_check`.
+        body_env = base_env.copy()
+        self._set_env(body_env, sync_lexical=sync_lexical)
+        self._visit_stmts(node.body)
+        merged = self.env.copy()
+
+        if node.orelse:
+            else_env = base_env.copy()
+            self._set_env(else_env, sync_lexical=sync_lexical)
+            self._visit_stmts(node.orelse)
+            merged.update(self.env)
+        else:
+            merged.update(base_env)
+
+        self._set_env(merged, sync_lexical=sync_lexical)
+        self.current_site = prev_site
+
+    def _visit_try(self, node: ast.Try | ast.TryStar) -> None:
+        prev_site = self.current_site
+        self.current_site = _header_text(node)
+        sync_lexical = self.env is self.lexical_env
+        base_env = self.env.copy()
+
+        try_env = base_env.copy()
+        self._set_env(try_env, sync_lexical=sync_lexical)
+        self._visit_stmts(node.body)
+        if node.orelse:
+            self._visit_stmts(node.orelse)
+        merged = self.env.copy()
+
+        for handler in node.handlers:
+            handler_env = base_env.copy()
+            self._set_env(handler_env, sync_lexical=sync_lexical)
+            self.current_site = _header_text(handler)
+            if handler.type is not None:
+                self.visit(handler.type)
+            if handler.name:
+                self.env.discard(handler.name)
+            self._visit_stmts(handler.body)
+            merged.update(self.env)
+
+        self._set_env(merged, sync_lexical=sync_lexical)
+        if node.finalbody:
+            self._visit_stmts(node.finalbody)
+        self.current_site = prev_site
+
+    visit_Try = visit_TryStar = _visit_try
+
+    def visit_Match(self, node: ast.Match) -> None:
+        prev_site = self.current_site
+        self.current_site = _header_text(node)
+        self.visit(node.subject)
+        sync_lexical = self.env is self.lexical_env
+        base_env = self.env.copy()
+        merged = _ScopeEnv()
+        for case in node.cases:
+            case_env = base_env.copy()
+            self._set_env(case_env, sync_lexical=sync_lexical)
+            self.current_site = _header_text(case)
+            self.visit(case.pattern)
+            if case.guard is not None:
+                self.visit(case.guard)
+            self._visit_stmts(case.body)
+            merged.update(self.env)
+        if not node.cases:
+            merged = base_env
+        self._set_env(merged, sync_lexical=sync_lexical)
+        self.current_site = prev_site
+
+    def _visit_linear_compound(self, node: ast.AST) -> None:
         prev_site = self.current_site
         self.current_site = _header_text(node)
         for field_name, value in ast.iter_fields(node):
-            if field_name in {"body", "orelse", "finalbody"} and isinstance(value, list):
+            if field_name in {"body", "orelse"} and isinstance(value, list):
                 self._visit_stmts(value)
-            elif field_name in {"handlers", "cases"} and isinstance(value, list):
-                for item in value:
-                    self._visit_compound_control(item)
             elif isinstance(value, ast.AST):
                 self.visit(value)
             elif isinstance(value, list):
@@ -513,8 +714,43 @@ class _AstSuppressionVisitor(ast.NodeVisitor):
                         self.visit(item)
         self.current_site = prev_site
 
-    visit_If = visit_For = visit_AsyncFor = visit_While = _visit_compound_control
-    visit_With = visit_AsyncWith = visit_Try = visit_TryStar = visit_Match = _visit_compound_control
+    visit_For = visit_AsyncFor = visit_While = visit_With = visit_AsyncWith = _visit_linear_compound
+
+    def _visit_comprehension(
+        self, node: ast.ListComp | ast.SetComp | ast.DictComp | ast.GeneratorExp
+    ) -> None:
+        # Outermost iterable evaluates in the current (possibly class) scope;
+        # remaining clauses and element expressions skip enclosing class bodies.
+        self.visit(node.generators[0].iter)
+        saved_env, saved_lexical = self.env, self.lexical_env
+        comp_env = saved_lexical.copy()
+        self.env = self.lexical_env = comp_env
+        for idx, gen in enumerate(node.generators):
+            if idx > 0:
+                self.visit(gen.iter)
+            self._discard_target(gen.target)
+            self.visit(gen.target)
+            for if_expr in gen.ifs:
+                self.visit(if_expr)
+        if isinstance(node, ast.DictComp):
+            self.visit(node.key)
+            self.visit(node.value)
+        else:
+            self.visit(node.elt)
+        self.env, self.lexical_env = saved_env, saved_lexical
+
+    visit_ListComp = visit_SetComp = visit_DictComp = visit_GeneratorExp = _visit_comprehension
+
+    def visit_Lambda(self, node: ast.Lambda) -> None:
+        self.visit(node.args)
+        saved_env, saved_lexical = self.env, self.lexical_env
+        body_env = saved_lexical.copy()
+        for arg in ast.walk(node.args):
+            if isinstance(arg, ast.arg):
+                body_env.discard(arg.arg)
+        self.env = self.lexical_env = body_env
+        self.visit(node.body)
+        self.env, self.lexical_env = saved_env, saved_lexical
 
     def _visit_scoped(self, node: ast.FunctionDef | ast.AsyncFunctionDef | ast.ClassDef) -> None:
         saved_env, saved_lexical = self.env, self.lexical_env
@@ -577,16 +813,21 @@ def file_suppressions(rel_path: str, source: str) -> Counter[tuple[str, str, str
     tree = ast.parse(source, filename=rel_path)
     source_lines = source.splitlines()
     counts: Counter[tuple[str, str, str, str]] = Counter()
+    mypy_state = _MypyPragmaState()
 
     for tok in tokenize.generate_tokens(io.StringIO(source).readline):
         if tok.type != tokenize.COMMENT:
             continue
+        mypy_state.apply_comment(tok.string)
         kinds = _comment_suppression_kinds(tok.string)
         if not kinds:
             continue
         decl, normalized = _site_for_line(tree, tok.start[0], source_lines)
         for kind in kinds:
             counts[(rel_path, decl, kind, normalized)] += 1
+
+    for kind in mypy_state.suppression_kinds():
+        counts[(rel_path, "<module>", kind, "<mypy-pragma>")] += 1
 
     visitor = _AstSuppressionVisitor(rel_path)
     visitor.visit(tree)

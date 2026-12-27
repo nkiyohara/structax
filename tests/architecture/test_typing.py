@@ -737,6 +737,40 @@ def test_mypy_error_line_reference_normalization(tmp_path):
     assert not (shifted - before)
     assert different - before == different
 
+    # Failing control: quoted Literal["on line N"] types stay distinct from each other.
+    lit_1 = errors(
+        [
+            dict(
+                file="src/structax/a.py",
+                line=5,
+                code="assignment",
+                message=(
+                    "Incompatible types in assignment "
+                    "(expression has type \"Literal['on line 1']\", "
+                    "variable has type \"Literal['on line 2']\")"
+                ),
+                severity="error",
+            )
+        ]
+    )
+    lit_2 = errors(
+        [
+            dict(
+                file="src/structax/a.py",
+                line=5,
+                code="assignment",
+                message=(
+                    "Incompatible types in assignment "
+                    "(expression has type \"Literal['on line 1']\", "
+                    "variable has type \"Literal['on line 3']\")"
+                ),
+                severity="error",
+            )
+        ]
+    )
+    assert lit_2 != lit_1
+    assert lit_2 - lit_1 == lit_2
+
     if shutil.which("mypy") is None:
         return
     base = _write_package(
@@ -791,17 +825,29 @@ def test_suppression_ratchet_blocks_mypy_pragmas_module_ignore_and_no_type_check
 
     # Failing controls: weakening `# mypy:` pragmas (including boolean negation forms).
     for pragma, expected_kind in (
-        ("# mypy: no-check-untyped-defs\nx = 1\n", "mypy:no_check_untyped_defs"),
-        ("# mypy: no-strict-optional\nx = 1\n", "mypy:no_strict_optional"),
-        ("# mypy: check-untyped-defs=off\nx = 1\n", "mypy:check_untyped_defs=off"),
-        ("# mypy: check-untyped-defs=no\nx = 1\n", "mypy:check_untyped_defs=no"),
+        ("# mypy: no-check-untyped-defs\nx = 1\n", "mypy:check_untyped_defs=false"),
+        ("# mypy: no-strict-optional\nx = 1\n", "mypy:strict_optional=false"),
+        ("# mypy: check-untyped-defs=off\nx = 1\n", "mypy:check_untyped_defs=false"),
+        ("# mypy: check-untyped-defs=no\nx = 1\n", "mypy:check_untyped_defs=false"),
         ("# mypy: strict=false\nx = 1\n", "mypy:strict=false"),
     ):
         found = extract("src/structax/m.py", pragma)
         assert found, f"Missed pragma: {pragma!r}"
         assert any(kind == expected_kind for (_, _, kind, _) in found), (expected_kind, found)
 
-    # Failing control: widening quoted multi-code disable-error-code pragma is BLOCKED.
+    # Failing control: reversing last-wins `# mypy:` pragma order flips effective state.
+    strengthened_last = extract(
+        "src/structax/m.py",
+        "# mypy: no-check-untyped-defs\n# mypy: check-untyped-defs\nx = 1\n",
+    )
+    weakened_last = extract(
+        "src/structax/m.py",
+        "# mypy: check-untyped-defs\n# mypy: no-check-untyped-defs\nx = 1\n",
+    )
+    assert strengthened_last == {}
+    assert weakened_last - strengthened_last
+
+    # Failing/healthy controls: per-code disable-error-code widens (BLOCK) and narrows (PASS).
     narrow_pragma = extract(
         "src/structax/m.py",
         '# mypy: disable-error-code="assignment"\nx = 1\n',
@@ -810,11 +856,22 @@ def test_suppression_ratchet_blocks_mypy_pragmas_module_ignore_and_no_type_check
         "src/structax/m.py",
         '# mypy: disable-error-code="assignment, operator"\nx = 1\n',
     )
-    assert narrow_pragma.total() == widened_pragma.total() == 1
+    reenabled_pragma = extract(
+        "src/structax/m.py",
+        '# mypy: disable-error-code="assignment, operator"\n'
+        "# mypy: enable-error-code=operator\nx = 1\n",
+    )
+    assert narrow_pragma.total() == 1
+    assert widened_pragma.total() == 2
     assert widened_pragma - narrow_pragma
+    assert not (narrow_pragma - widened_pragma)
+    assert reenabled_pragma == narrow_pragma
 
-    # Healthy control: strictly-strengthening `# mypy: strict` is allowed.
-    assert extract("src/structax/m.py", "# mypy: strict\nx: int = 1\n") == {}
+    # Healthy controls: strengthening `# mypy:` options pass; inline `strict` is flagged.
+    assert extract("src/structax/m.py", "# mypy: warn-return-any\nx: int = 1\n") == {}
+    assert extract("src/structax/m.py", "# mypy: disallow-untyped-calls\nx: int = 1\n") == {}
+    assert extract("src/structax/m.py", "# mypy: enable-error-code=truthy-bool\nx: int = 1\n") == {}
+    assert extract("src/structax/m.py", "# mypy: strict\nx: int = 1\n")
 
     # Failing control: moving `# type: ignore` from after code to top-of-file module ignore.
     after_stmt = extract("src/structax/m.py", "x = 1\n# type: ignore\n")
@@ -988,3 +1045,80 @@ def test_suppression_ratchet_ruff_single_line_parity_and_cast_scope():
     assert class_method_shadow == {
         ("src/structax/m.py", "C.cast", "cast(Any)", "return cast(Any, x)"): 1
     }
+
+    # Failing controls: class-body comprehensions and lambdas also skip class namespaces.
+    class_comp_shadow = extract(
+        "src/structax/m.py",
+        dedent("""\
+            from typing import Any, cast
+
+            class C:
+                cast = 1
+                result = [cast(Any, x) for x in ("bad",)]
+        """),
+    )
+    assert class_comp_shadow == {
+        ("src/structax/m.py", "C", "cast(Any)", "result = [cast(Any, x) for x in ('bad',)]"): 1
+    }
+    class_lambda_shadow = extract(
+        "src/structax/m.py",
+        dedent("""\
+            from typing import Any, cast
+
+            class C:
+                cast = 1
+                fn = lambda x: cast(Any, x)
+        """),
+    )
+    assert class_lambda_shadow == {
+        ("src/structax/m.py", "C", "cast(Any)", "fn = lambda x: cast(Any, x)"): 1
+    }
+
+    # Healthy control: comprehension target binding `cast` does shadow outer `typing.cast`.
+    comp_target_shadow = extract(
+        "src/structax/m.py",
+        dedent("""\
+            from typing import Any, cast
+
+            def f(funcs):
+                return [cast(Any, 1) for cast in funcs]
+        """),
+    )
+    assert comp_target_shadow == {}
+
+    # Failing controls: `if TYPE_CHECKING:` / `try-except` imports survive `else:` shims.
+    type_checking_ntc = extract(
+        "src/structax/m.py",
+        dedent("""\
+            from typing import TYPE_CHECKING
+
+            if TYPE_CHECKING:
+                from typing import no_type_check
+            else:
+                def no_type_check(f):
+                    return f
+
+            @no_type_check
+            def f(x: int) -> int:
+                return "bad"
+        """),
+    )
+    assert type_checking_ntc == {
+        ("src/structax/m.py", "f", "no_type_check", "def f(x: int) -> int:"): 1
+    }
+
+    try_except_cast = extract(
+        "src/structax/m.py",
+        dedent("""\
+            try:
+                from typing_extensions import Any, cast
+            except ImportError:
+                def cast(typ, val):
+                    return val
+                Any = object
+
+            def f(x):
+                return cast(Any, x)
+        """),
+    )
+    assert try_except_cast == {("src/structax/m.py", "f", "cast(Any)", "return cast(Any, x)"): 1}
