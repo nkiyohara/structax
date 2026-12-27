@@ -1,5 +1,6 @@
 """Marking dataclass fields as structure or as values."""
 
+from collections import defaultdict
 from collections.abc import Mapping
 from dataclasses import Field, dataclass, field, fields
 from fractions import Fraction
@@ -191,13 +192,27 @@ def copy_structure(node):
 
 
 def map_container(tree, visit):
-    """Map (key, child) pairs, preserving sequences and returning a dict for mappings."""
+    """Map (key, child) pairs, preserving the original container and iteration order."""
+    kind = type(tree)
     if isinstance(tree, Mapping):
-        return {key: visit(key, child) for key, child in tree.items()}
+        values = {key: visit(key, child) for key, child in tree.items()}
+        if kind is dict:
+            return values
+        if isinstance(tree, defaultdict):
+            return kind(tree.default_factory, values)
+        # MappingProxyType needs a mapping, not an iterable of pairs.
+        for source in (values, values.items()):
+            try:
+                result = kind(source)
+            except (TypeError, ValueError):
+                continue
+            if list(result) == list(values):
+                return result
+        raise TypeError(f"Cannot reconstruct {kind.__name__} with the original mapping keys")
     children = (visit(i, child) for i, child in enumerate(tree))
-    if isinstance(tree, tuple) and hasattr(type(tree), "_fields"):
-        return type(tree)(*children)
-    return type(tree)(children)
+    if isinstance(tree, tuple) and hasattr(kind, "_fields"):
+        return kind(*children)
+    return kind(children)
 
 
 def map_nodes(tree, update):
