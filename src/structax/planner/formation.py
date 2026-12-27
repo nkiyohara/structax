@@ -109,8 +109,11 @@ def _output_origin(ins, value, source, origins, inputs):
     if kernel_kind(op) in {"factorization", "iteration"}:
         return _Origin.FACTOR if value.ndim >= 2 else _Origin.OTHER
     if op == "fft":
-        # A spectrum is indexed by frequency, not by coefficient position.
-        return source & (_Origin.DATA | _Origin.MATRIX_INPUT)
+        # A transformed basis still supplies columns. Scattered kernel taps
+        # instead give spectral weights, independent of their grid positions.
+        if source & _Origin.DATA:
+            return source & (_Origin.DATA | _Origin.MATRIX_INPUT)
+        return source & (_Origin.BASIS | _Origin.MATRIX_INPUT)
     if op == "argsort":
         return source & _Origin.COORDINATES
     if op in {"sum", "max", "min", "all", "any"} and not value.ndim:
@@ -146,6 +149,8 @@ def _indexed_origin(op, value, source, origins, inputs):
         # Gathering a list of pivots from a factor is a rank-space operation.
         if origins[1] & _Origin.PIVOT:
             return _Origin.FACTOR
+        if not value.ndim and inputs[0].ndim == 1:
+            return origins[0] & ~_Origin.BASIS
         # Indexing a batch of matrices selects whole components, whereas
         # expanded entry indices assign positions even before a flat reshape.
         if origins[1] & (_Origin.COORDINATES | _Origin.BASIS) and (

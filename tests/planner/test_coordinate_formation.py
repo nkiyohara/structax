@@ -339,6 +339,19 @@ def test_stacked_circulant_columns(scalars):
     _check_action(stx.circulant(d), action, d[np.arange(4)[:, None] - np.arange(4)])
 
 
+def test_fft_of_basis_forms_all_circulant_columns():
+    @reduction(Apply)
+    def action(a: Circulant, vector):
+        n = int(a.shape[0])
+        basis = k.eye(n=n, dtype=a.dtype)
+        spectrum = k.fft(a.column)[:, None] * k.fft(basis)
+        matrix = n**0.5 * k.real(k.fft(spectrum, inverse=True))
+        return matrix @ vector
+
+    d = np.arange(1.0, 5.0)
+    _check_action(stx.circulant(d), action, d[np.arange(4)[:, None] - np.arange(4)])
+
+
 def test_assembled_kronecker_factor_obeys_its_own_limit():
     from structax.operators import Kronecker
 
@@ -366,6 +379,23 @@ def test_assembled_kronecker_factor_obeys_its_own_limit():
 
 
 ZERO = stx.Limits(max_dense_entries=0)
+
+
+@pytest.mark.parametrize("positive", [False, True])
+@pytest.mark.parametrize("loops", [None, 1])
+def test_inverse_kronecker_diagonal_with_equal_factor_sizes(positive, loops):
+    n = 6
+    d = np.arange(1.0, n + 1)
+    matrix = np.diag(d) + 0.25 * np.eye(n, k=1)
+    if positive:
+        matrix += 0.25 * np.eye(n, k=-1)
+    a = stx.dense(matrix, stx.positive_definite) if positive else stx.dense(matrix)
+    query = stx.diagonal(stx.inv(stx.kron(a, stx.diag(d))))
+    plan = stx.plan(query, limits=stx.Limits(max_dense_entries=0, max_column_loops=loops))
+    rules = {rule.name for rule in plan.rules_used}
+    assert "diagonal_kron" in rules
+    assert ("cholesky" if positive else "lu") in rules
+    np.testing.assert_allclose(plan(query), np.kron(np.diag(np.linalg.inv(matrix)), 1 / d))
 
 
 def test_stored_unit_triangle_supports_masking_and_eigenvectors():
