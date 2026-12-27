@@ -1,4 +1,10 @@
-"""Compare full-source mypy diagnostics and suppression sites in one environment."""
+"""Compare full-source mypy diagnostics and suppression sites in one environment.
+
+Both error and suppression comparisons use normalized multisets so harmless line
+shifts and formatting edits pass while new errors, new suppressions, and
+same-count suppression swaps are blocked. Renaming a declaration or variable
+inside an existing suppressed statement is flagged conservatively per #204.
+"""
 
 import argparse
 import ast
@@ -12,6 +18,7 @@ import sys
 import tempfile
 import tokenize
 from collections import Counter
+from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
@@ -28,29 +35,18 @@ MYPY_FLAGS = (
 
 REQUIRED_FIELDS = ("file", "code", "message", "severity")
 VALID_SEVERITIES = frozenset({"error", "warning", "note"})
+LINE_REF_RE = re.compile(r"\bon line \d+\b")
 
 IGNORE_COMMENT_RE = re.compile(r"#\s*(type|pyright):\s*ignore(?:\s*\[([^\]]*)\])?(?![\w-])")
 MYPY_PRAGMA_RE = re.compile(r"#\s*mypy:\s*([^\n#]+)")
 PYRIGHT_PRAGMA_RE = re.compile(r"#\s*pyright:\s*([^\n#]+)")
 
-TRY_STMTS: tuple[type[ast.AST], ...] = (
-    (ast.Try, ast.TryStar) if hasattr(ast, "TryStar") else (ast.Try,)
+STRICT_MYPY_OPTIONS = frozenset(
+    {"strict", "disallow_untyped_defs", "warn_unused_ignores", "warn_redundant_casts"}
 )
+TRUTHY_FLAG_VALUES = frozenset({"true", "1", "yes", "on"})
 
-COMPOUND_STMTS: tuple[type[ast.AST], ...] = (
-    ast.FunctionDef,
-    ast.AsyncFunctionDef,
-    ast.ClassDef,
-    ast.If,
-    ast.For,
-    ast.AsyncFor,
-    ast.While,
-    ast.With,
-    ast.AsyncWith,
-    *TRY_STMTS,
-    ast.Match,
-)
-
+DECL_NODES = (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)
 TYPING_MODULES = frozenset({"typing", "typing_extensions"})
 
 
@@ -67,10 +63,15 @@ def mypy_command(config_file: Path, python_executable: str = sys.executable) -> 
     ]
 
 
+def normalize_message(message: str) -> str:
+    """Normalize intra-file line references so harmless line shifts stay neutral."""
+    return LINE_REF_RE.sub("on line <N>", message)
+
+
 def _validate_item(item: object, index: int) -> dict[str, Any]:
     if not isinstance(item, dict):
         raise ValueError(f"mypy JSON record {index} must be a JSON object")
-    missing = [field for field in REQUIRED_FIELDS if field not in item]
+    missing = [name for name in REQUIRED_FIELDS if name not in item]
     if missing:
         raise ValueError(f"mypy JSON record {index} missing required fields: {', '.join(missing)}")
     if not isinstance(item["file"], str) or not item["file"]:
@@ -99,10 +100,10 @@ def parse_mypy_output(output: str) -> list[dict[str, Any]]:
 
 
 def errors(report: list[dict[str, Any]]) -> Counter[tuple[str, str | None, str]]:
-    """Keep multiplicity and messages. Moving the same line within a file is harmless."""
+    """Keep multiplicity and normalized messages. Moving lines within a file is harmless."""
     validated = [_validate_item(item, index) for index, item in enumerate(report, start=1)]
     return Counter(
-        (item["file"], item["code"], item["message"])
+        (item["file"], item["code"], normalize_message(item["message"]))
         for item in validated
         if item["severity"] == "error"
     )
@@ -159,7 +160,14 @@ def run_mypy(
     return validate_mypy_run(run.returncode, run.stdout, run.stderr, label=str(root))
 
 
-def _node_span(node: ast.AST) -> tuple[int, int]:
+def _block_span(node: ast.AST) -> tuple[int, int]:
+    if isinstance(node, ast.match_case):
+        start = node.pattern.lineno
+        end = max(
+            node.pattern.end_lineno or start,
+            node.body[-1].end_lineno if node.body else start,
+        )
+        return start, end
     start = getattr(node, "lineno", 0)
     decorators = getattr(node, "decorator_list", ())
     if decorators:
@@ -168,9 +176,18 @@ def _node_span(node: ast.AST) -> tuple[int, int]:
     return start, end
 
 
+def _child_blocks(node: ast.AST) -> list[ast.AST]:
+    blocks: list[ast.AST] = []
+    for attr in ("body", "handlers", "orelse", "finalbody", "cases"):
+        value = getattr(node, attr, None)
+        if isinstance(value, list):
+            blocks.extend(value)
+    return blocks
+
+
 def _header_text(node: ast.AST) -> str:
     """Normalize a compound statement header without embedding its body."""
-    if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
+    if isinstance(node, DECL_NODES):
         stub = copy.copy(node)
         stub.decorator_list = []
         stub.body = [ast.Pass()]
@@ -178,17 +195,15 @@ def _header_text(node: ast.AST) -> str:
         return "\n".join(lines[:-1]) if len(lines) > 1 else lines[0]
     if isinstance(node, ast.If):
         return f"if {ast.unparse(node.test)}:"
-    if isinstance(node, ast.For):
-        return f"for {ast.unparse(node.target)} in {ast.unparse(node.iter)}:"
-    if isinstance(node, ast.AsyncFor):
-        return f"async for {ast.unparse(node.target)} in {ast.unparse(node.iter)}:"
+    if isinstance(node, (ast.For, ast.AsyncFor)):
+        prefix = "async " if isinstance(node, ast.AsyncFor) else ""
+        return f"{prefix}for {ast.unparse(node.target)} in {ast.unparse(node.iter)}:"
     if isinstance(node, ast.While):
         return f"while {ast.unparse(node.test)}:"
-    if isinstance(node, ast.With):
-        return f"with {', '.join(ast.unparse(item) for item in node.items)}:"
-    if isinstance(node, ast.AsyncWith):
-        return f"async with {', '.join(ast.unparse(item) for item in node.items)}:"
-    if isinstance(node, TRY_STMTS):
+    if isinstance(node, (ast.With, ast.AsyncWith)):
+        prefix = "async " if isinstance(node, ast.AsyncWith) else ""
+        return f"{prefix}with {', '.join(ast.unparse(item) for item in node.items)}:"
+    if isinstance(node, (ast.Try, ast.TryStar)):
         return "try:"
     if isinstance(node, ast.ExceptHandler):
         if node.type is None:
@@ -203,129 +218,80 @@ def _header_text(node: ast.AST) -> str:
     return ast.unparse(node)
 
 
-def _line_clause_keyword(source_lines: list[str], lineno: int, keyword: str) -> bool:
-    if 1 <= lineno <= len(source_lines):
-        code = source_lines[lineno - 1].split("#", 1)[0].strip()
-        return code == f"{keyword}:"
-    return False
-
-
-def _find_in_stmts(
-    stmts: list[ast.stmt],
+def _locate_in_nodes(
+    nodes: list[ast.AST],
     lineno: int,
     scope: tuple[str, ...],
     source_lines: list[str],
 ) -> tuple[str, str] | None:
-    matching = [stmt for stmt in stmts if _node_span(stmt)[0] <= lineno <= _node_span(stmt)[1]]
+    """Walk generically to the innermost AST statement or header containing `lineno`."""
+    matching = [n for n in nodes if _block_span(n)[0] <= lineno <= _block_span(n)[1]]
     if not matching:
         return None
-    if not any(isinstance(stmt, COMPOUND_STMTS) for stmt in matching):
+    if all(not _child_blocks(n) for n in matching):
         decl = ".".join(scope) if scope else "<module>"
-        return decl, "; ".join(ast.unparse(stmt) for stmt in matching)
-    for stmt in matching:
-        if isinstance(stmt, COMPOUND_STMTS):
-            return _find_in_compound(stmt, lineno, scope, source_lines)
-    return None
-
-
-def _find_in_compound(
-    node: ast.stmt,
-    lineno: int,
-    scope: tuple[str, ...],
-    source_lines: list[str],
-) -> tuple[str, str]:
-    if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
-        inner_scope = (*scope, node.name)
-        decl = ".".join(inner_scope)
-        for dec in node.decorator_list:
-            dec_start, dec_end = _node_span(dec)
-            if dec_start <= lineno <= dec_end:
-                return decl, "@" + ast.unparse(dec)
-        if node.lineno == node.end_lineno == lineno:
-            body_text = "; ".join(ast.unparse(stmt) for stmt in node.body)
-            return decl, f"{_header_text(node)} {body_text}"
-        found = _find_in_stmts(node.body, lineno, inner_scope, source_lines)
-        if found is not None:
-            return found
-        if node.body and lineno < _node_span(node.body[0])[0]:
-            return decl, _header_text(node)
-        return decl, "<standalone>"
-
-    decl = ".".join(scope) if scope else "<module>"
-    if isinstance(node, (ast.If, ast.For, ast.AsyncFor, ast.While)):
-        found = _find_in_stmts(node.body, lineno, scope, source_lines)
-        if found is not None:
-            return found
-        found = _find_in_stmts(node.orelse, lineno, scope, source_lines)
-        if found is not None:
-            return found
-        if node.body and lineno < _node_span(node.body[0])[0]:
-            return decl, _header_text(node)
-        if node.orelse and _line_clause_keyword(source_lines, lineno, "else"):
-            return decl, "else:"
-        return decl, "<standalone>"
-
-    if isinstance(node, (ast.With, ast.AsyncWith)):
-        found = _find_in_stmts(node.body, lineno, scope, source_lines)
-        if found is not None:
-            return found
-        if node.body and lineno < _node_span(node.body[0])[0]:
-            return decl, _header_text(node)
-        return decl, "<standalone>"
-
-    if isinstance(node, TRY_STMTS):
-        found = _find_in_stmts(node.body, lineno, scope, source_lines)
-        if found is not None:
-            return found
-        for handler in node.handlers:
-            h_start, h_end = _node_span(handler)
-            if h_start <= lineno <= h_end:
-                found = _find_in_stmts(handler.body, lineno, scope, source_lines)
-                if found is not None:
-                    return found
-                if handler.body and lineno < _node_span(handler.body[0])[0]:
-                    return decl, _header_text(handler)
-                return decl, "<standalone>"
-        found = _find_in_stmts(node.orelse, lineno, scope, source_lines)
-        if found is not None:
-            return found
-        found = _find_in_stmts(node.finalbody, lineno, scope, source_lines)
-        if found is not None:
-            return found
-        if node.body and lineno < _node_span(node.body[0])[0]:
-            return decl, _header_text(node)
-        if node.orelse and _line_clause_keyword(source_lines, lineno, "else"):
-            return decl, "else:"
-        if node.finalbody and _line_clause_keyword(source_lines, lineno, "finally"):
-            return decl, "finally:"
-        return decl, "<standalone>"
-
-    if isinstance(node, ast.Match):
-        for case in node.cases:
-            c_start = case.pattern.lineno
-            c_end = max(
-                case.pattern.end_lineno or c_start,
-                case.body[-1].end_lineno if case.body else c_start,
-            )
-            if c_start <= lineno <= c_end:
-                found = _find_in_stmts(case.body, lineno, scope, source_lines)
-                if found is not None:
-                    return found
-                if case.body and lineno < _node_span(case.body[0])[0]:
-                    return decl, _header_text(case)
-                return decl, "<standalone>"
-        if node.cases and lineno < node.cases[0].pattern.lineno:
-            return decl, _header_text(node)
-        return decl, "<standalone>"
-
-    return decl, ast.unparse(node)
+        return decl, "; ".join(ast.unparse(n) for n in matching)
+    node = next(n for n in matching if _child_blocks(n))
+    inner_scope = (*scope, node.name) if isinstance(node, DECL_NODES) else scope
+    decl = ".".join(inner_scope) if inner_scope else "<module>"
+    for dec in getattr(node, "decorator_list", ()):
+        if _block_span(dec)[0] <= lineno <= _block_span(dec)[1]:
+            return decl, "@" + ast.unparse(dec)
+    children = _child_blocks(node)
+    found = _locate_in_nodes(children, lineno, inner_scope, source_lines)
+    if found is not None:
+        return found
+    if lineno < min(_block_span(c)[0] for c in children):
+        return decl, _header_text(node)
+    code = (
+        source_lines[lineno - 1].split("#", 1)[0].strip()
+        if 1 <= lineno <= len(source_lines)
+        else ""
+    )
+    if code in {"else:", "finally:"}:
+        return decl, code
+    return decl, "<standalone>"
 
 
 def _site_for_line(tree: ast.Module, lineno: int, source_lines: list[str]) -> tuple[str, str]:
-    found = _find_in_stmts(tree.body, lineno, (), source_lines)
+    found = _locate_in_nodes(list(tree.body), lineno, (), source_lines)
     if found is not None:
         return found
+    first_line = _block_span(tree.body[0])[0] if tree.body else None
+    if first_line is None or lineno < first_line:
+        return "<module>", "<module-ignore>"
     return "<module>", "<standalone>"
+
+
+def _split_top_level_commas(text: str) -> list[str]:
+    """Split `text` on commas outside single or double quotes."""
+    parts: list[str] = []
+    current: list[str] = []
+    quote: str | None = None
+    for ch in text:
+        if quote is not None:
+            current.append(ch)
+            if ch == quote:
+                quote = None
+        elif ch in {"'", '"'}:
+            quote = ch
+            current.append(ch)
+        elif ch == ",":
+            parts.append("".join(current))
+            current = []
+        else:
+            current.append(ch)
+    parts.append("".join(current))
+    return parts
+
+
+def _normalize_pragma_value(raw: str) -> str:
+    value = raw.strip()
+    if len(value) >= 2 and value[0] == value[-1] and value[0] in {"'", '"'}:
+        value = value[1:-1].strip()
+    if "," in value:
+        return ",".join(sorted(part.strip().lower() for part in value.split(",") if part.strip()))
+    return value.lower()
 
 
 def _comment_suppression_kinds(comment: str) -> list[str]:
@@ -340,38 +306,34 @@ def _comment_suppression_kinds(comment: str) -> list[str]:
             kinds.append(f"{tool}:ignore[{normalized}]")
 
     for match in MYPY_PRAGMA_RE.finditer(comment):
-        for raw_opt in match.group(1).split(","):
+        for raw_opt in _split_top_level_commas(match.group(1)):
             opt = raw_opt.strip()
             if not opt:
                 continue
             key, sep, val = opt.partition("=")
             norm_key = key.strip().lower().replace("-", "_")
-            norm_val = val.strip().lower().strip("\"'") if sep else ""
-            if (
-                (norm_key == "ignore_errors" and norm_val not in {"false", "0"})
-                or norm_key == "disable_error_code"
-                or (norm_key == "check_untyped_defs" and norm_val in {"false", "0"})
-                or (norm_key == "follow_imports" and norm_val in {"silent", "skip"})
-            ):
-                normalized_opt = f"{norm_key}={norm_val}" if sep else norm_key
-                kinds.append(f"mypy:{normalized_opt}")
+            norm_val = _normalize_pragma_value(val) if sep else ""
+            if norm_key in STRICT_MYPY_OPTIONS and (not sep or norm_val in TRUTHY_FLAG_VALUES):
+                continue
+            kinds.append(f"mypy:{norm_key}={norm_val}" if sep else f"mypy:{norm_key}")
 
     for match in PYRIGHT_PRAGMA_RE.finditer(comment):
         body = match.group(1).strip()
         if re.match(r"^ignore(?:\s*\[|$|\s)", body):
             continue
-        for raw_opt in body.split(","):
+        for raw_opt in _split_top_level_commas(body):
             opt = raw_opt.strip()
             if not opt:
                 continue
             key, sep, val = opt.partition("=")
             norm_key = key.strip()
-            norm_val = val.strip().lower().strip("\"'") if sep else ""
-            if (norm_key.startswith("report") and norm_val in {"false", "none"}) or (
+            norm_val = _normalize_pragma_value(val) if sep else ""
+            if (norm_key.startswith("report") and norm_val in {"false", "none", "off", "no"}) or (
                 not sep and norm_key.lower() in {"basic", "off"}
             ):
-                normalized_opt = f"{norm_key}={norm_val}" if sep else norm_key.lower()
-                kinds.append(f"pyright:{normalized_opt}")
+                kinds.append(
+                    f"pyright:{norm_key}={norm_val}" if sep else f"pyright:{norm_key.lower()}"
+                )
 
     return kinds
 
@@ -379,125 +341,145 @@ def _comment_suppression_kinds(comment: str) -> list[str]:
 def _extract_cast_args(node: ast.Call) -> tuple[ast.expr, ast.expr] | None:
     if len(node.args) == 2 and not node.keywords:
         return node.args[0], node.args[1]
-    if len(node.args) + len(node.keywords) != 2:
+    if len(node.args) + len(node.keywords) != 2 or any(kw.arg is None for kw in node.keywords):
         return None
-    if any(kw.arg is None for kw in node.keywords):
-        return None
-    bound: dict[str, ast.expr] = {}
-    for name, arg in zip(("typ", "val"), node.args):
-        bound[name] = arg
+    bound: dict[str, ast.expr] = dict(zip(("typ", "val"), node.args))
     for kw in node.keywords:
         assert kw.arg is not None
         if kw.arg not in {"typ", "val"} or kw.arg in bound:
             return None
         bound[kw.arg] = kw.value
-    if "typ" in bound and "val" in bound:
-        return bound["typ"], bound["val"]
-    return None
+    return (bound["typ"], bound["val"]) if "typ" in bound and "val" in bound else None
 
 
-def _is_any_expr(
-    node: ast.expr,
-    typing_mods: set[str],
-    any_names: set[str],
-    *,
-    allow_string: bool = True,
-) -> bool:
-    if isinstance(node, ast.Name):
-        return node.id in any_names
-    if isinstance(node, ast.Attribute):
-        return (
-            node.attr == "Any" and isinstance(node.value, ast.Name) and node.value.id in typing_mods
+@dataclass
+class _ScopeEnv:
+    typing_mods: set[str] = field(default_factory=set)
+    cast_names: set[str] = field(default_factory=set)
+    any_names: set[str] = field(default_factory=set)
+    no_type_check_names: set[str] = field(default_factory=set)
+
+    def copy(self) -> "_ScopeEnv":
+        return _ScopeEnv(
+            self.typing_mods.copy(),
+            self.cast_names.copy(),
+            self.any_names.copy(),
+            self.no_type_check_names.copy(),
         )
-    if allow_string and isinstance(node, ast.Constant) and isinstance(node.value, str):
-        text = node.value.strip()
-        if not text:
-            return False
-        try:
-            parsed = ast.parse(text, mode="eval").body
-        except SyntaxError:
-            return False
-        return _is_any_expr(
-            parsed,
-            typing_mods | TYPING_MODULES,
-            any_names | {"Any"},
-            allow_string=False,
+
+    def discard(self, name: str) -> None:
+        self.typing_mods.discard(name)
+        self.cast_names.discard(name)
+        self.any_names.discard(name)
+        self.no_type_check_names.discard(name)
+
+    def is_typing_attr(self, node: ast.expr, attr: str, direct_names: set[str]) -> bool:
+        return (isinstance(node, ast.Name) and node.id in direct_names) or (
+            isinstance(node, ast.Attribute)
+            and node.attr == attr
+            and isinstance(node.value, ast.Name)
+            and node.value.id in self.typing_mods
         )
-    return False
+
+    def is_any(self, node: ast.expr, *, allow_string: bool = True) -> bool:
+        if self.is_typing_attr(node, "Any", self.any_names):
+            return True
+        if allow_string and isinstance(node, ast.Constant) and isinstance(node.value, str):
+            text = node.value.strip()
+            if not text:
+                return False
+            try:
+                parsed = ast.parse(text, mode="eval").body
+            except SyntaxError:
+                return False
+            ref_env = _ScopeEnv(
+                typing_mods=self.typing_mods | TYPING_MODULES,
+                any_names=self.any_names | {"Any"},
+            )
+            return ref_env.is_any(parsed, allow_string=False)
+        return False
 
 
-class _CastAnyVisitor(ast.NodeVisitor):
-    """Collect normalized `cast(Any, ...)` sites with scope-aware import tracking."""
+class _AstSuppressionVisitor(ast.NodeVisitor):
+    """Collect `cast(Any, ...)` and `@no_type_check` sites with Python lexical scoping."""
 
     def __init__(self, rel_path: str) -> None:
         self.rel_path = rel_path
         self.counts: Counter[tuple[str, str, str, str]] = Counter()
         self.scope: list[str] = []
-        self.typing_mods: set[str] = set()
-        self.cast_names: set[str] = set()
-        self.any_names: set[str] = set()
-
-    def _discard_name(self, name: str) -> None:
-        self.typing_mods.discard(name)
-        self.cast_names.discard(name)
-        self.any_names.discard(name)
+        self.env = _ScopeEnv()
+        # Class bodies are not lexical closures for methods; track enclosing non-class env.
+        self.lexical_env = self.env
+        self.current_site = "<module>"
 
     def _discard_target(self, target: ast.AST) -> None:
         if isinstance(target, ast.Name):
-            self._discard_name(target.id)
+            self.env.discard(target.id)
         elif isinstance(target, (ast.Tuple, ast.List)):
             for elt in target.elts:
                 self._discard_target(elt)
         elif isinstance(target, ast.Starred):
             self._discard_target(target.value)
 
+    def _bind_alias(self, target: ast.AST, value: ast.expr) -> None:
+        if not isinstance(target, ast.Name):
+            self._discard_target(target)
+            return
+        is_mod = isinstance(value, ast.Name) and value.id in self.env.typing_mods
+        is_cast = self.env.is_typing_attr(value, "cast", self.env.cast_names)
+        is_any = self.env.is_any(value, allow_string=False)
+        is_ntc = self.env.is_typing_attr(value, "no_type_check", self.env.no_type_check_names)
+        self.env.discard(target.id)
+        if is_mod:
+            self.env.typing_mods.add(target.id)
+        elif is_cast:
+            self.env.cast_names.add(target.id)
+        elif is_any:
+            self.env.any_names.add(target.id)
+        elif is_ntc:
+            self.env.no_type_check_names.add(target.id)
+
+    def _visit_stmts(self, stmts: list[ast.stmt]) -> None:
+        for stmt in stmts:
+            prev_site = self.current_site
+            if _child_blocks(stmt):
+                self.current_site = _header_text(stmt)
+                self.visit(stmt)
+            else:
+                self.current_site = ast.unparse(stmt)
+                self.visit(stmt)
+            self.current_site = prev_site
+
+    def visit_Module(self, node: ast.Module) -> None:
+        self._visit_stmts(node.body)
+
     def visit_Import(self, node: ast.Import) -> None:
         for alias in node.names:
             bound = alias.asname or alias.name.split(".")[0]
-            self._discard_name(bound)
+            self.env.discard(bound)
             if alias.name in TYPING_MODULES and (alias.asname or alias.name == bound):
-                self.typing_mods.add(bound)
+                self.env.typing_mods.add(bound)
 
     def visit_ImportFrom(self, node: ast.ImportFrom) -> None:
         if node.level == 0 and node.module in TYPING_MODULES:
             for alias in node.names:
                 if alias.name == "*":
-                    self.cast_names.add("cast")
-                    self.any_names.add("Any")
+                    self.env.cast_names.add("cast")
+                    self.env.any_names.add("Any")
+                    self.env.no_type_check_names.add("no_type_check")
                     continue
                 bound = alias.asname or alias.name
-                self._discard_name(bound)
+                self.env.discard(bound)
                 if alias.name == "cast":
-                    self.cast_names.add(bound)
+                    self.env.cast_names.add(bound)
                 elif alias.name == "Any":
-                    self.any_names.add(bound)
+                    self.env.any_names.add(bound)
+                elif alias.name == "no_type_check":
+                    self.env.no_type_check_names.add(bound)
         else:
             for alias in node.names:
                 if alias.name != "*":
-                    self._discard_name(alias.asname or alias.name)
-
-    def _is_cast_expr(self, node: ast.expr) -> bool:
-        return (isinstance(node, ast.Name) and node.id in self.cast_names) or (
-            isinstance(node, ast.Attribute)
-            and node.attr == "cast"
-            and isinstance(node.value, ast.Name)
-            and node.value.id in self.typing_mods
-        )
-
-    def _bind_alias(self, target: ast.AST, value: ast.expr) -> None:
-        if isinstance(target, ast.Name):
-            is_mod = isinstance(value, ast.Name) and value.id in self.typing_mods
-            is_cast = self._is_cast_expr(value)
-            is_any = _is_any_expr(value, self.typing_mods, self.any_names, allow_string=False)
-            self._discard_name(target.id)
-            if is_mod:
-                self.typing_mods.add(target.id)
-            elif is_cast:
-                self.cast_names.add(target.id)
-            elif is_any:
-                self.any_names.add(target.id)
-        else:
-            self._discard_target(target)
+                    self.env.discard(alias.asname or alias.name)
 
     def visit_Assign(self, node: ast.Assign) -> None:
         self.visit(node.value)
@@ -514,55 +496,79 @@ class _CastAnyVisitor(ast.NodeVisitor):
         if node.value is not None:
             self._bind_alias(node.target, node.value)
 
+    def _visit_compound_control(self, node: ast.AST) -> None:
+        prev_site = self.current_site
+        self.current_site = _header_text(node)
+        for field_name, value in ast.iter_fields(node):
+            if field_name in {"body", "orelse", "finalbody"} and isinstance(value, list):
+                self._visit_stmts(value)
+            elif field_name in {"handlers", "cases"} and isinstance(value, list):
+                for item in value:
+                    self._visit_compound_control(item)
+            elif isinstance(value, ast.AST):
+                self.visit(value)
+            elif isinstance(value, list):
+                for item in value:
+                    if isinstance(item, ast.AST):
+                        self.visit(item)
+        self.current_site = prev_site
+
+    visit_If = visit_For = visit_AsyncFor = visit_While = _visit_compound_control
+    visit_With = visit_AsyncWith = visit_Try = visit_TryStar = visit_Match = _visit_compound_control
+
     def _visit_scoped(self, node: ast.FunctionDef | ast.AsyncFunctionDef | ast.ClassDef) -> None:
-        saved = (self.typing_mods.copy(), self.cast_names.copy(), self.any_names.copy())
+        saved_env, saved_lexical = self.env, self.lexical_env
+        prev_site = self.current_site
+        header = _header_text(node)
         self.scope.append(node.name)
+        decl = ".".join(self.scope)
+
         for dec in node.decorator_list:
+            if self.env.is_typing_attr(dec, "no_type_check", self.env.no_type_check_names):
+                self.counts[(self.rel_path, decl, "no_type_check", header)] += 1
+            self.current_site = "@" + ast.unparse(dec)
             self.visit(dec)
+
+        self.current_site = header
         if isinstance(node, ast.ClassDef):
             for base in node.bases:
                 self.visit(base)
             for kw in node.keywords:
                 self.visit(kw)
-            self.typing_mods, self.cast_names, self.any_names = (
-                saved[0].copy(),
-                saved[1].copy(),
-                saved[2].copy(),
-            )
-            for stmt in node.body:
-                self.visit(stmt)
+            # Class body gets its own namespace, separate from lexical_env for methods.
+            self.env = saved_lexical.copy()
+            self._visit_stmts(node.body)
         else:
             self.visit(node.args)
             if node.returns is not None:
                 self.visit(node.returns)
-            self.typing_mods, self.cast_names, self.any_names = (
-                saved[0].copy(),
-                saved[1].copy(),
-                saved[2].copy(),
-            )
-            self._discard_name(node.name)
+            # Function/method body resolves closures from enclosing non-class scope.
+            body_env = saved_lexical.copy()
+            if saved_env is saved_lexical:
+                body_env.discard(node.name)
             for arg in ast.walk(node.args):
                 if isinstance(arg, ast.arg):
-                    self._discard_name(arg.arg)
-            for stmt in node.body:
-                self.visit(stmt)
+                    body_env.discard(arg.arg)
+            self.env = self.lexical_env = body_env
+            self._visit_stmts(node.body)
+
         self.scope.pop()
-        self.typing_mods, self.cast_names, self.any_names = saved
-        # Defining `def cast` / `class Any` shadows outer names in the enclosing scope.
-        self._discard_name(node.name)
+        self.current_site = prev_site
+        self.env, self.lexical_env = saved_env, saved_lexical
+        self.env.discard(node.name)
 
     visit_FunctionDef = _visit_scoped
     visit_AsyncFunctionDef = _visit_scoped
     visit_ClassDef = _visit_scoped
 
     def visit_Call(self, node: ast.Call) -> None:
-        if self._is_cast_expr(node.func):
+        if self.env.is_typing_attr(node.func, "cast", self.env.cast_names):
             extracted = _extract_cast_args(node)
             if extracted is not None:
-                typ_node, val_node = extracted
-                if _is_any_expr(typ_node, self.typing_mods, self.any_names):
+                typ_node, _ = extracted
+                if self.env.is_any(typ_node):
                     decl = ".".join(self.scope) if self.scope else "<module>"
-                    self.counts[(self.rel_path, decl, "cast(Any)", ast.unparse(val_node))] += 1
+                    self.counts[(self.rel_path, decl, "cast(Any)", self.current_site)] += 1
         self.generic_visit(node)
 
 
@@ -582,7 +588,7 @@ def file_suppressions(rel_path: str, source: str) -> Counter[tuple[str, str, str
         for kind in kinds:
             counts[(rel_path, decl, kind, normalized)] += 1
 
-    visitor = _CastAnyVisitor(rel_path)
+    visitor = _AstSuppressionVisitor(rel_path)
     visitor.visit(tree)
     counts.update(visitor.counts)
     return counts

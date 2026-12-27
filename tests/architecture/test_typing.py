@@ -519,7 +519,14 @@ def test_suppression_ratchet_blocks_additions_and_same_count_swaps():
     # Failing control: multiplicity increase in the same declaration is BLOCKED.
     doubled = extract(
         "src/structax/m.py",
-        "from typing import Any, cast\ndef f(x):\n    return cast(Any, x), cast(Any, x)\n",
+        dedent("""\
+            from typing import Any, cast
+
+            def f(x):
+                if x:
+                    return cast(Any, x)
+                return cast(Any, x)
+        """),
     )
     assert (doubled - before_decl).total() == 1
 
@@ -557,12 +564,10 @@ def test_suppression_ratchet_blocks_additions_and_same_count_swaps():
                     x,
                 )  # pyright: ignore[reportGeneralTypeIssues]
                 extra = 123
-                return (
-                    extra,
-                    cast(
-                        Any,
-                        a + b,
-                    ),
+                _ = extra
+                return cast(
+                    Any,
+                    a + b,
                 )
     ''')
     before_fmt = extract("src/structax/box.py", original)
@@ -689,3 +694,297 @@ def test_check_typing_blocks_new_suppression_silencing_type_error(tmp_path):
                 str(tmp_path / "reports_swapped"),
             ]
         )
+
+
+def test_mypy_error_line_reference_normalization(tmp_path):
+    mod = _load_check_typing()
+    errors = mod["errors"]
+
+    before = errors(
+        [
+            dict(
+                file="src/structax/a.py",
+                line=400,
+                code="no-redef",
+                message='Name "inter_block" already defined on line 347',
+                severity="error",
+            )
+        ]
+    )
+    shifted = errors(
+        [
+            dict(
+                file="src/structax/a.py",
+                line=410,
+                code="no-redef",
+                message='Name "inter_block" already defined on line 357',
+                severity="error",
+            )
+        ]
+    )
+    different = errors(
+        [
+            dict(
+                file="src/structax/a.py",
+                line=410,
+                code="no-redef",
+                message='Name "other_block" already defined on line 357',
+                severity="error",
+            )
+        ]
+    )
+    assert shifted == before
+    assert not (shifted - before)
+    assert different - before == different
+
+    if shutil.which("mypy") is None:
+        return
+    base = _write_package(
+        tmp_path / "base_redef",
+        {
+            "__init__.py": """\
+                def f(x):
+                    def inter_block():
+                        return 1
+
+                    def inter_block():
+                        return 2
+
+                    return inter_block()
+            """
+        },
+    )
+    head = _write_package(
+        tmp_path / "head_redef",
+        {
+            "__init__.py": """\
+                # Inserted lines shift the original definition line number.
+
+
+
+                def f(x):
+                    def inter_block():
+                        return 1
+
+                    def inter_block():
+                        return 2
+
+                    return inter_block()
+            """
+        },
+    )
+    mod["main"](
+        [
+            "--base",
+            str(base),
+            "--head",
+            str(head),
+            "--reports",
+            str(tmp_path / "reports_redef"),
+        ]
+    )
+
+
+def test_suppression_ratchet_blocks_mypy_pragmas_module_ignore_and_no_type_check():
+    mod = _load_check_typing()
+    extract = mod["file_suppressions"]
+
+    # Failing controls: weakening `# mypy:` pragmas (including boolean negation forms).
+    for pragma, expected_kind in (
+        ("# mypy: no-check-untyped-defs\nx = 1\n", "mypy:no_check_untyped_defs"),
+        ("# mypy: no-strict-optional\nx = 1\n", "mypy:no_strict_optional"),
+        ("# mypy: check-untyped-defs=off\nx = 1\n", "mypy:check_untyped_defs=off"),
+        ("# mypy: check-untyped-defs=no\nx = 1\n", "mypy:check_untyped_defs=no"),
+        ("# mypy: strict=false\nx = 1\n", "mypy:strict=false"),
+    ):
+        found = extract("src/structax/m.py", pragma)
+        assert found, f"Missed pragma: {pragma!r}"
+        assert any(kind == expected_kind for (_, _, kind, _) in found), (expected_kind, found)
+
+    # Failing control: widening quoted multi-code disable-error-code pragma is BLOCKED.
+    narrow_pragma = extract(
+        "src/structax/m.py",
+        '# mypy: disable-error-code="assignment"\nx = 1\n',
+    )
+    widened_pragma = extract(
+        "src/structax/m.py",
+        '# mypy: disable-error-code="assignment, operator"\nx = 1\n',
+    )
+    assert narrow_pragma.total() == widened_pragma.total() == 1
+    assert widened_pragma - narrow_pragma
+
+    # Healthy control: strictly-strengthening `# mypy: strict` is allowed.
+    assert extract("src/structax/m.py", "# mypy: strict\nx: int = 1\n") == {}
+
+    # Failing control: moving `# type: ignore` from after code to top-of-file module ignore.
+    after_stmt = extract("src/structax/m.py", "x = 1\n# type: ignore\n")
+    before_stmt = extract("src/structax/m.py", "# type: ignore\nx = 1\n")
+    assert after_stmt.total() == before_stmt.total() == 1
+    assert before_stmt - after_stmt
+    assert any(site == "<module-ignore>" for (_, _, _, site) in before_stmt)
+    assert any(site == "<standalone>" for (_, _, _, site) in after_stmt)
+
+    # Healthy control: shifting a top-of-file ignore among leading comments passes.
+    before_stmt_shifted = extract(
+        "src/structax/m.py",
+        "# header comment\n\n# type: ignore\n\nx = 1\n",
+    )
+    assert before_stmt_shifted == before_stmt
+
+    # Failing controls: `@no_type_check` / `@typing.no_type_check` decorators.
+    ntc_fn = extract(
+        "src/structax/m.py",
+        dedent("""\
+            from typing import no_type_check
+
+            @no_type_check
+            def f(x: int) -> int:
+                return "bad"
+        """),
+    )
+    ntc_cls = extract(
+        "src/structax/m.py",
+        dedent("""\
+            import typing
+
+            @typing.no_type_check
+            class C:
+                x: int = "bad"
+        """),
+    )
+    assert any(kind == "no_type_check" for (_, _, kind, _) in ntc_fn)
+    assert any(kind == "no_type_check" for (_, _, kind, _) in ntc_cls)
+
+    # Failing control: moving `@no_type_check` to a different function at same count is BLOCKED.
+    ntc_moved = extract(
+        "src/structax/m.py",
+        dedent("""\
+            from typing import no_type_check
+
+            @no_type_check
+            def g(x: int) -> int:
+                return "bad"
+        """),
+    )
+    assert ntc_moved - ntc_fn
+
+    # Healthy control: editing the body under an existing `@no_type_check` header passes.
+    ntc_body_edit = extract(
+        "src/structax/m.py",
+        dedent("""\
+            from typing import no_type_check
+
+            @no_type_check
+            def f(x: int) -> int:
+                y = x + 1
+                return y
+        """),
+    )
+    assert ntc_body_edit == ntc_fn
+
+
+def test_suppression_ratchet_ruff_single_line_parity_and_cast_scope():
+    mod = _load_check_typing()
+    extract = mod["file_suppressions"]
+
+    # Healthy control: Ruff expanding a one-line `def` or `if` suite preserves the key.
+    one_line_def = extract(
+        "src/structax/m.py",
+        'def f() -> int: return "x"  # type: ignore[return-value]\n',
+    )
+    multi_line_def = extract(
+        "src/structax/m.py",
+        'def f() -> int:\n    return "x"  # type: ignore[return-value]\n',
+    )
+    assert one_line_def == multi_line_def
+    assert not (multi_line_def - one_line_def)
+
+    one_line_if = extract(
+        "src/structax/m.py",
+        dedent("""\
+            def f(c: bool) -> int:
+                if c: return "x"  # type: ignore[return-value]
+                return 0
+        """),
+    )
+    multi_line_if = extract(
+        "src/structax/m.py",
+        dedent("""\
+            def f(c: bool) -> int:
+                if c:
+                    return "x"  # type: ignore[return-value]
+                return 0
+        """),
+    )
+    assert one_line_if == multi_line_if
+    assert not (multi_line_if - one_line_if)
+
+    # Failing control: replacing `a: int = cast(Any, x)` with `b: str = cast(Any, x)` is BLOCKED.
+    cast_a = extract(
+        "src/structax/m.py",
+        dedent("""\
+            from typing import Any, cast
+
+            def f(x: object):
+                a: int = cast(Any, x)
+                return a
+        """),
+    )
+    cast_b = extract(
+        "src/structax/m.py",
+        dedent("""\
+            from typing import Any, cast
+
+            def f(x: object):
+                b: str = cast(Any, x)
+                return b
+        """),
+    )
+    assert cast_a.total() == cast_b.total() == 1
+    assert cast_b - cast_a
+
+    # Healthy control: multiline reformatting of the same `cast(Any, x)` statement passes.
+    cast_a_multiline = extract(
+        "src/structax/m.py",
+        dedent("""\
+            from typing import Any, cast
+
+            def f(x: object):
+                a: int = cast(
+                    Any,
+                    x,
+                )
+                return a
+        """),
+    )
+    assert cast_a_multiline == cast_a
+
+    # Failing controls: class-body attributes/methods do NOT shadow module `cast` inside methods.
+    class_attr_shadow = extract(
+        "src/structax/m.py",
+        dedent("""\
+            from typing import Any, cast
+
+            class C:
+                cast = 1
+
+                def f(self, x: str) -> int:
+                    return cast(Any, x)
+        """),
+    )
+    class_method_shadow = extract(
+        "src/structax/m.py",
+        dedent("""\
+            from typing import Any, cast
+
+            class C:
+                def cast(self, x: str) -> int:
+                    return cast(Any, x)
+        """),
+    )
+    assert class_attr_shadow == {
+        ("src/structax/m.py", "C.f", "cast(Any)", "return cast(Any, x)"): 1
+    }
+    assert class_method_shadow == {
+        ("src/structax/m.py", "C.cast", "cast(Any)", "return cast(Any, x)"): 1
+    }
