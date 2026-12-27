@@ -28,7 +28,7 @@ import numpy as np
 
 from ...errors import Unsupported
 from ._budgets import StabilityBounds, _digest, _identical
-from ._checked import _CONFIRM, _audit, _check, _environment
+from ._checked import _CONFIRM, _audit, _deadline, _verified_replay
 from ._enclosures import Enclosure
 from ._guarantees import TcbTier
 from ._templates import checked_imports
@@ -536,6 +536,12 @@ class DyadicCertificate:
     def __init_subclass__(cls, **kwargs: object) -> None:
         raise TypeError("DyadicCertificate cannot be subclassed")
 
+    def __reduce__(self):
+        raise TypeError("Recheck the original arrays to obtain a dyadic certificate")
+
+    def __copy__(self) -> "DyadicCertificate":
+        return _recheck(self)
+
     @property
     def tcb_tier(self) -> TcbTier:
         """Always `IndependentlyChecked`. Python evaluated the check, the kernel did not."""
@@ -670,15 +676,15 @@ class DyadicCertificate:
         Lean project. The method is meant for small instances and raises `Unsupported` above
         256 stored numbers.
         """
+        deadline = _deadline(timeout)
         trusted = _recheck(self)
         size = sum(len(row) for s in trusted._arrays for row in s.rows)
         if size > _REPLAY_ENTRIES:
             raise Unsupported(
                 f"A kernel replay is limited to {_REPLAY_ENTRIES} stored numbers, not {size}"
             )
-        environment = _environment(Path(lean_root))
         source = _source(trusted)
-        _check(source, environment, timeout)
+        environment = _verified_replay(source, lean_root, deadline, lambda pins: pins)
         replay = object.__new__(KernelReplay)
         for name, value in (
             ("kind", trusted.kind),
@@ -712,6 +718,9 @@ class KernelReplay:
 
     def __init_subclass__(cls, **kwargs: object) -> None:
         raise TypeError("KernelReplay cannot be subclassed")
+
+    def __reduce__(self):
+        raise TypeError("Replay the certificate again to obtain kernel evidence")
 
     @property
     def tcb_tier(self) -> TcbTier:

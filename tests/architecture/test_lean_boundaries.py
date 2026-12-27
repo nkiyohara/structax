@@ -577,6 +577,7 @@ def emission_paths(sources):
             if isinstance(node, ast.Call) and spelling(node.func) in {
                 "_certify",
                 "_check",
+                "_verified_replay",
                 "_ir_contract",
                 "_ssa_reader",
                 "_term_reader",
@@ -600,10 +601,11 @@ def test_reviewed_emission_paths():
         ("_kronecker", "CheckedKroneckerSolve"),
         ("_mixed", "CheckedMixedPlan"),
         ("_checked", "_CheckedProgram"),
-        ("_checked", "_CheckedExecution._certify", "_check"),
+        ("_checked", "_CheckedExecution._certify", "_verified_replay"),
+        ("_checked", "_verified_replay", "_check"),
         ("_checked", "_CheckedProgram.__init__", "_certify"),
         # Replays one instance and returns a KernelReplay. It accepts no program.
-        ("_dyadic", "DyadicCertificate.replay", "_check"),
+        ("_dyadic", "DyadicCertificate.replay", "_verified_replay"),
         # Proves the bound for all bits. It reads no SSA, and explain() says so.
         ("_shifted_cholesky", "CheckedDefiniteSolve"),
         ("_shifted_cholesky", "CheckedDefiniteSolve.__init__", "_certify"),
@@ -676,6 +678,8 @@ class OtherActions(CheckedActions):
     assert ("_actions", "OtherActions.issue", "_certify") in additions
     sources["_extra"] = "def issue(): return engine._certify(source)"
     assert set(emission_paths(sources)) - expected == {("_extra", "issue", "_certify")}
+    sources["_extra"] = "def issue(): return _verified_replay(source, root, deadline, bind)"
+    assert set(emission_paths(sources)) - expected == {("_extra", "issue", "_verified_replay")}
     # A second status lowering beside the shared one is a new emission path.
     sources["_extra"] = "def _signals(graph, lines): return status_reader(lines, lower)"
     assert set(emission_paths(sources)) - expected == {("_extra", "_signals", "status_reader")}

@@ -9,11 +9,11 @@ from copy import deepcopy
 from dataclasses import dataclass, field, replace
 from hashlib import sha256
 from math import isfinite, prod
-from numbers import Integral
+from numbers import Integral, Real
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from time import monotonic
-from typing import Any, ClassVar
+from typing import Any, ClassVar, TypeVar
 
 import numpy as np
 
@@ -142,6 +142,36 @@ def _environment(root: Path) -> _Environment:
     return _Environment(root, toolchain, revision, _ALLOWED_AXIOMS, mathlib)
 
 
+def _deadline(timeout: object) -> float:
+    if (
+        isinstance(timeout, bool)
+        or not isinstance(timeout, Real)
+        or not isfinite(timeout)
+        or timeout <= 0
+    ):
+        raise ValueError("Lean timeout must be finite and positive")
+    return monotonic() + float(timeout)
+
+
+_Binding = TypeVar("_Binding")
+
+
+def _verified_replay(
+    source: str, lean_root: str | Path, deadline: float, bind: Callable[[_Environment], _Binding]
+) -> _Binding:
+    """Prepare the binding with the exact pins used for Lean and release it only on success."""
+    environment = _environment(Path(lean_root).resolve())
+    binding = bind(environment)
+    remaining = deadline - monotonic()
+    if remaining <= 0:
+        raise TimeoutError("Lean verification timed out while preparing the proof")
+    _check(source, environment, remaining)
+    # A final read may veto the check but never selects the pins used to verify it.
+    if _environment(environment.root) != environment:
+        raise CheckerProtocolError("Verification environment changed during checking")
+    return binding
+
+
 def _check(source: str, environment: _Environment, timeout: float) -> None:
     """Use the same pins for the checker process, its responses and the saved binding."""
     deadline = monotonic() + timeout
@@ -165,9 +195,9 @@ def _check(source: str, environment: _Environment, timeout: float) -> None:
         except subprocess.TimeoutExpired as error:
             raise TimeoutError("Lean verification timed out") from error
     ready = f"ready with Lean {version}"
-    expected = [ready, f"checked with Lean {version}"]
+    expected = f"{ready}\nchecked with Lean {version}\n"
     messages = result.stdout.strip().splitlines()
-    if result.returncode or messages != expected or result.stderr:
+    if result.returncode or result.stdout != expected or result.stderr:
         log = (result.stdout + result.stderr).replace(str(path), "Check.lean")
         # Lean's own resource limit gives no verdict on the proof, unlike a failed goal.
         if ready in messages and re.search(r"\(deterministic\) timeout|deterministic timeout", log):
@@ -561,9 +591,7 @@ class _CheckedExecution:
     def _freeze(
         self, layout: InputLayout, program: Program, outputs: tuple[int, ...], timeout: float
     ) -> float:
-        if not isfinite(timeout) or timeout <= 0:
-            raise ValueError("Lean timeout must be finite and positive")
-        deadline = monotonic() + timeout
+        deadline = _deadline(timeout)
         frozen = replace(deepcopy(program))
         object.__setattr__(self, "_layout", deepcopy(layout))
         object.__setattr__(self, "_program", frozen)
@@ -592,19 +620,17 @@ class _CheckedExecution:
     def _certify(
         self, source: str, lean_root: str | Path, deadline: float, evidence: str | Path | None
     ) -> None:
-        environment = _environment(Path(lean_root).resolve())
-        object.__setattr__(self, "_environment", environment)
-        object.__setattr__(self, "source", source)
-        binding = self._evidence()
-        if evidence is not None and Path(evidence).read_bytes() != binding:
-            raise ValueError("Saved evidence differs from the program or verification environment")
-        remaining = deadline - monotonic()
-        if remaining <= 0:
-            raise TimeoutError("Lean verification timed out while preparing the proof")
-        _check(source, environment, remaining)
-        # A final read may veto the check but never selects the pins used to verify it.
-        if _environment(environment.root) != environment:
-            raise CheckerProtocolError("Verification environment changed during checking")
+        def bind(environment: _Environment) -> bytes:
+            object.__setattr__(self, "_environment", environment)
+            object.__setattr__(self, "source", source)
+            binding = self._evidence()
+            if evidence is not None and Path(evidence).read_bytes() != binding:
+                raise ValueError(
+                    "Saved evidence differs from the program or verification environment"
+                )
+            return binding
+
+        binding = _verified_replay(source, lean_root, deadline, bind)
         object.__setattr__(self, "fingerprint", sha256(binding).hexdigest())
 
     def _witnesses(self) -> tuple[str, ...]:
