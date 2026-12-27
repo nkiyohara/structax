@@ -328,9 +328,9 @@ cannot answer  solve(A, y)
   missing  lu: forming the matrix needs 160,000 entries; Limits.max_dense_entries is 1,920
   options  stx.solve(A, y, method=stx.methods.Auto())
            limits=stx.Limits(max_dense_entries=160000)
-           stx.solve(A, y, method=stx.methods.GMRES()) (also BiCGSTAB, FlexibleGMRES, BlockGMRES)
-           stx.assume(A, stx.positive_definite) with method=stx.methods.CG() (also Chebyshev, FlexibleCG, BlockCG)
-           stx.assume(A, stx.hermitian) with method=stx.methods.MINRES()
+           stx.solve(A, y, method=stx.methods.GMRES()) (also BiCGSTAB, FlexibleGMRES)
+           stx.assume(A, stx.positive_definite) with method=stx.methods.CG()
+  note     Remedy search truncated after 10 trials.
 ```
 
 The planner has tried each listed option. It does not switch to an iterative method,

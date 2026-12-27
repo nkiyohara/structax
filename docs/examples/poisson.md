@@ -339,7 +339,8 @@ cannot answer  solve(K, y)
   options  stx.solve(K, y, method=stx.methods.Auto())
            limits=stx.Limits(max_dense_entries=3969)
            limits=stx.Limits(max_dense_entries=15752961)
-           stx.solve(K, y, method=stx.methods.CG()) (also BiCGSTAB, Chebyshev, FlexibleCG, FlexibleGMRES, BlockCG, BlockGMRES, MINRES, GMRES)
+           stx.solve(K, y, method=stx.methods.CG()) (also BiCGSTAB, Chebyshev, FlexibleCG, FlexibleGMRES, MINRES, GMRES)
+  note     Remedy search truncated after 10 trials.
 status with Limits(max_dense_entries=k * k): OK
 ```
 

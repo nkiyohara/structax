@@ -14,7 +14,7 @@ from structax.generic import closure, factorizations, named
 from structax.ir import ask
 from structax.methods import Method
 from structax.operators import Dense, Operator, Sum
-from structax.planner import report
+from structax.planner import diagnose, report
 from structax.queries import Apply, Trace
 from structax.rules import Rules, reduction, rewrite
 from structax.rules import forms as factored_forms
@@ -377,7 +377,8 @@ def test_a_named_method_is_tried_alone_and_with_its_own_missing_promise():
     assert unavailable.value.options == ()
 
 
-def test_solve_offers_the_missing_factor_promise_a_named_iteration_and_a_form_limit():
+def test_solve_offers_the_missing_factor_promise_a_named_iteration_and_a_form_limit(monkeypatch):
+    monkeypatch.setattr(diagnose, "_MAX_REMEDY_TRIALS", 64)
     a = stx.dense(np.diag([1.0, 2.0, 3.0]))
     b = stx.dense(np.diag([1.0, 2.0]))
     c = stx.dense(np.eye(3), stx.positive_semidefinite)
@@ -403,6 +404,186 @@ def test_solve_offers_the_missing_factor_promise_a_named_iteration_and_a_form_li
         "stx.solve(K, y, method=stx.methods.BlockGMRES())",
         "limits=stx.Limits(max_dense_entries=36)",
     }
+
+
+@pytest.fixture
+def remedy_trials(monkeypatch):
+    requests = []
+    original = diagnose.failed_trial
+
+    def record(graph, structure, limits, **kwargs):
+        requests.append((structure, limits, kwargs.get("default_dtype")))
+        return original(graph, structure, limits, **kwargs)
+
+    monkeypatch.setattr(diagnose, "failed_trial", record)
+    return requests
+
+
+@pytest.mark.parametrize(("m", "n"), [(3, 2), (40, 40)])
+def test_structured_solve_caps_trials_and_reports_only_validated_options(m, n, remedy_trials):
+    a, b = (stx.dense(np.diag(np.arange(1.0, k + 1))) for k in (m, n))
+    c, d = (stx.dense(np.eye(k), stx.positive_semidefinite) for k in (m, n))
+    operator = stx.kron(a, b) + stx.kron(c, d)
+    with pytest.raises(stx.PlanningError) as failed:
+        stx.plan(stx.solve(operator, np.ones(m * n)))
+    error = failed.value
+    assert len(remedy_trials) == len(set(remedy_trials)) == 10
+    assert error.options == (
+        "stx.solve(K, y, method=stx.methods.Auto())",
+        "stx.assume(K.terms[0].factors[0], stx.positive_definite)",
+        "stx.assume(K.terms[0].factors[1], stx.positive_definite)",
+        f"limits=stx.Limits(max_dense_entries={(m * n) ** 2})",
+        "stx.solve(K, y, method=stx.methods.BiCGSTAB())",
+        "stx.solve(K, y, method=stx.methods.FlexibleGMRES())",
+        "stx.solve(K, y, method=stx.methods.GMRES())",
+    )
+    assert error.details()["options"] == list(error.options)
+    assert error.details()["required_limits"] == {"max_dense_entries": (m * n) ** 2}
+    assert error.details()["remedy_search_truncated"] is True
+    assert "Remedy search truncated after 10 trials." in str(error)
+
+
+def test_toeplitz_solve_keeps_the_full_report_at_the_exact_budget(monkeypatch, remedy_trials):
+    # Auto, GMRES and CG fill this budget. Repeating CG must still be a cache hit.
+    monkeypatch.setattr(diagnose, "_MAX_REMEDY_TRIALS", 3)
+    probes = diagnose.method_probes
+
+    def repeated(*args):
+        yield from probes(*args)
+        yield stx.methods.CG()
+
+    monkeypatch.setattr(diagnose, "method_probes", repeated)
+    a = stx.toeplitz(np.array([2.0, 0.5]), stx.positive_definite)
+    rules = Rules(
+        (named.conjugate_gradients, named.generalized_minimal_residual, closure.apply_leaf)
+    )
+    with pytest.raises(stx.PlanningError) as failed:
+        stx.plan(stx.solve(a, np.ones(2)), rules=rules, verify_residuals=False)
+    error = failed.value
+    assert [type(layout.tree.method) for layout, *_ in remedy_trials] == [
+        stx.methods.Auto,
+        stx.methods.GMRES,
+        stx.methods.CG,
+    ]
+    options = (
+        "stx.solve(K, y, method=stx.methods.Auto())",
+        "stx.solve(K, y, method=stx.methods.CG())",
+        "consider Chan circulant preconditioning with stx.methods.CG(preconditioner="
+        "stx.preconditioning.circulant_preconditioner(K)); "
+        "stx.preconditioning.circulant_preconditioner(K, kind='strang') is also an option "
+        "when its positive definiteness is established",
+        "stx.solve(K, y, method=stx.methods.GMRES())",
+    )
+    assert error.options == options
+    assert str(error) == (
+        "cannot answer  solve(K, y)\n  at       K\n  missing  no rule supplies apply\n"
+        "  options  " + "\n           ".join(options)
+    )
+    assert error.details() == {
+        "query": "solve(K, y)",
+        "where": "K",
+        "backend": "jax",
+        "operators": [
+            {
+                "path": "K",
+                "kind": "Toeplitz",
+                "shape": [2, 2],
+                "dtype": "float64",
+                "promises": ["positive_definite"],
+            }
+        ],
+        "attempts": [],
+        "options": list(options),
+    }
+
+
+def test_toeplitz_spectrum_keeps_the_full_report_below_budget(remedy_trials):
+    a = stx.toeplitz(np.exp(-np.arange(12.0)), stx.positive_definite)
+    with pytest.raises(stx.PlanningError) as failed:
+        stx.plan(stx.eigvals(a), limits=stx.Limits(max_dense_entries=0, max_column_loops=0))
+    error = failed.value
+    assert len(remedy_trials) == 3
+    options = (
+        "limits=stx.Limits(max_dense_entries=144, max_column_loops=0)",
+        "stx.eigvals(K, method=stx.methods.Lanczos(), key=..., k=1)",
+        "stx.eigvals(K, method=stx.methods.LOBPCG(), key=..., k=1)",
+    )
+    reason = "forming the matrix needs 144 entries; Limits.max_dense_entries is 0"
+    assert error.options == options
+    assert str(error) == (
+        f"cannot answer  eigvals(K)\n  at       K\n  missing  eigh: {reason}\n"
+        "  options  " + "\n           ".join(options)
+    )
+    assert error.details() == {
+        "query": "eigvals(K)",
+        "where": "K",
+        "backend": "jax",
+        "operators": [
+            {
+                "path": "K",
+                "kind": "Toeplitz",
+                "shape": [12, 12],
+                "dtype": "float64",
+                "promises": ["positive_definite"],
+            }
+        ],
+        "attempts": [
+            {"at": "K", "rule": "eigvals_from_eigen", "reason": "needs an eigendecomposition of K"},
+            {"at": "K", "rule": "eigvals_from_schur", "reason": "needs a Schur decomposition of K"},
+            {"at": "K", "rule": "eigh", "reason": reason, "entries": 144},
+            {"at": "K", "rule": None, "reason": "needs a diagonal matrix of K"},
+            {"at": "K", "rule": "schur_factorization", "reason": reason, "entries": 144},
+        ],
+        "options": list(options),
+        "required_limits": {"max_dense_entries": 144},
+        "exceeded": {"dense_entries": {"formula": "144", "value": 144, "limit": 0}},
+    }
+
+
+def test_scalar_weight_remedies_use_the_active_builder():
+    import jax.numpy as jnp
+
+    a, b = stx.dense(jnp.eye(3)), stx.dense(jnp.eye(3))
+    s = jnp.array(2.0)
+    with pytest.raises(stx.PlanningError) as failed:
+        stx.plan(
+            stx.logdet(stx.kron(a, b) + s * stx.identity(9)),
+            limits=stx.Limits(max_dense_entries=8),
+        )
+    assert failed.value.query == "logdet(K)"
+
+
+def test_declining_solver_subclass_is_tried_independently(remedy_trials):
+    class Picky(stx.methods.GMRES):
+        pass
+
+    @reduction(Apply, method=Picky)
+    def picky_solve(a: Operator, vector, method):
+        raise stx.Unsupported("this solver declines the system")
+
+    rules = Rules((closure.apply_leaf, named.generalized_minimal_residual, picky_solve))
+    with pytest.raises(stx.PlanningError) as failed:
+        stx.plan(stx.solve(stx.dense(np.eye(3)), np.ones(3)), rules=rules, verify_residuals=False)
+    assert any(type(layout.tree.method) is Picky for layout, *_ in remedy_trials)
+    assert "stx.solve(K, y, method=stx.methods.GMRES())" in failed.value.options
+    assert "Picky" not in str(failed.value)
+
+
+def test_stored_dense_hermitian_remedy_survives_a_zero_formation_limit():
+    @reduction(
+        Trace,
+        when=stx.hermitian,
+        forms=lambda a: (factored_forms.FormRequest(a, factored_forms.dense),),
+    )
+    def stored_trace(a: Operator, forms):
+        return kernels.sum(kernels.diagonal(forms[0].matrix))
+
+    rules = Rules((stored_trace, factorizations.materialize_dense, closure.apply_leaf))
+    with pytest.raises(stx.PlanningError) as failed:
+        stx.plan(
+            stx.trace(stx.dense(np.eye(3))), rules=rules, limits=stx.Limits(max_dense_entries=0)
+        )
+    assert failed.value.options == ("stx.assume(K, stx.hermitian)",)
 
 
 def test_composite_vector_length_remains_a_formula_in_the_checks_row():

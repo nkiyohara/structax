@@ -241,6 +241,7 @@ cannot answer  logdet(K)
            wrap positive scalar weights with stx.positive_scalar(s)
            limits=stx.Limits(max_dense_entries=90000)
            stx.assume(K.operator, stx.positive_definite) with method=stx.methods.SLQ(num_probes=4), key=...
+  note     Remedy search truncated after 10 trials.
 ```
 
 The exact determinant lemma needs the damping term itself to be positive definite.

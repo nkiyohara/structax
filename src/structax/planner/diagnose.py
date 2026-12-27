@@ -12,7 +12,7 @@ from ..fields import copy_structure, map_container, map_nodes
 from ..ir import Builder, Value
 from ..ir.pretty import ProgramPrinter
 from ..kernels import Poly
-from ..methods import CG, GMRES, MINRES, SLQ, Auto, Method
+from ..methods import CG, GMRES, MINRES, SLQ, Auto, BiCGSTAB, FlexibleGMRES, Method
 from ..operators import (
     Operator,
     PositiveScalar,
@@ -31,6 +31,39 @@ from .structure import bind_inputs, separate_inputs
 from .trials import failed_trial
 
 _MAX_DENSE_REMEDY = 100_000_000
+_MAX_REMEDY_TRIALS = 10
+_UNTRIED = object()
+
+
+class _Trials:
+    """One diagnostic's exact replans. None means success, so a refusal needs its own sentinel."""
+
+    def __init__(self, graph, compile_program=None):
+        self.graph = graph
+        self.compile_program = compile_program
+        self.results: dict = {}
+        self.truncated = False
+
+    def run(self, structure, limits, *, default_dtype=None):
+        key = structure, limits, default_dtype
+        if key not in self.results:
+            if len(self.results) >= _MAX_REMEDY_TRIALS:
+                self.truncated = True
+                return _UNTRIED
+            self.results[key] = failed_trial(
+                self.graph,
+                structure,
+                limits,
+                expand=search,
+                default_dtype=default_dtype,
+                compile_program=self.compile_program,
+            )
+        return self.results[key]
+
+    def details(self):
+        if self.truncated:
+            return {"remedy_search_truncated": True, "remedy_trials": len(self.results)}
+        return {}
 
 
 def derivative_error(graph, reason, *, mode, root=None, works=None):
@@ -139,7 +172,7 @@ def _public_property(prop):
 
 
 def _at_paths(missing, paths, graph):
-    declarations = {}
+    declarations: dict[str, dict[properties.Property, None]] = {}
     for subject, props in missing:
         if not props or not all(_public_property(prop) for prop in props):
             return ()
@@ -260,7 +293,7 @@ def _nested_solve(rules, estimator, works):
     if estimator is None or not any(f.name == "inner_method" for f in fields(estimator)):
         return None
     if estimator.inner_method is None:
-        priority = {CG: 0, MINRES: 1, GMRES: 2}
+        priority: dict[type[Method], int] = {CG: 0, MINRES: 1, GMRES: 2}
         candidates = (m for m in method_probes(rules, Apply) if isinstance(m, Method))
         for solve in sorted(candidates, key=lambda m: priority.get(type(m), 2)):
             method = replace(estimator, inner_method=solve)
@@ -293,7 +326,8 @@ def _formations(graph):
     return formations
 
 
-def _trial_query(graph, query, **changes):
+def _trial_query(trials, query, **changes):
+    graph = trials.graph
     backend = graph.structure.backend
     original = operand(query, backend)
 
@@ -304,26 +338,26 @@ def _trial_query(graph, query, **changes):
 
     tree = map_nodes(bind_inputs(graph.structure, graph.inputs), update)
     structure, _ = separate_inputs(tree, backend=backend)
-    return failed_trial(graph, structure, graph.limits, expand=search) is None
+    return trials.run(structure, graph.limits) is None
 
 
-def _key_option(graph, query, failures):
+def _key_option(trials, query, failures):
     if (
         query.method is not None
         and query.key is None
         and any(r.missing_key for r in failures)
-        and _trial_query(graph, query, key=Value((), "key"))
+        and _trial_query(trials, query, key=Value((), "key"))
     ):
         return f"pass key=<backend key> and keep method={query.method.describe()}"
     return None
 
 
-def _auto_option(graph, query, call):
+def _auto_option(trials, query, call):
     if (
         query.method is None
         and isinstance(query, Apply)
-        and report.solve_source(graph, query) is not None
-        and _trial_query(graph, query, method=Auto())
+        and report.solve_source(trials.graph, query) is not None
+        and _trial_query(trials, query, method=Auto())
     ):
         return call.remedy("stx.methods.Auto()")
     return None
@@ -341,28 +375,50 @@ def _query_options(node, method):
     return options
 
 
-def _remedies(graph, index, paths, operators, questions, display):
-    query, _, _, call = questions[index]
-    backend = graph.structure.backend
-    original = operand(query, backend)
-    source_queries = {operand(q, backend): (root, path) for q, root, path, _ in questions}
-    methods = dict.fromkeys(
-        operand(q.method, backend) for q, *_ in questions if q.method is not None
+def _unknown_real_weight(weight):
+    return (
+        not isinstance(weight, PositiveScalar)
+        and hasattr(weight, "dtype")
+        and weight.dtype.kind in "iuf"
     )
-    method_paths = {
-        method: "method" if len(methods) == 1 else f"method[{i}]"
-        for i, method in enumerate(methods)
-    }
-    unchanged = object()
 
-    def unknown_real_weight(weight):
-        return (
-            not isinstance(weight, PositiveScalar)
-            and hasattr(weight, "dtype")
-            and weight.dtype.kind in "iuf"
+
+def _restore_operator(query, updated):
+    """Restore the inverse wrapper stripped from the displayed coefficient."""
+    if isinstance(query, Apply) and coefficient(query.operator) is not None:
+        return inv(updated)
+    if query.operator.inverse_source is not None:
+        return replace(query.operator, operand=updated)
+    return updated
+
+
+_UNCHANGED = object()
+
+
+class _Remedies:
+    """Build trial queries from the original operands and their display paths."""
+
+    def __init__(self, trials, index, questions, operators, display):
+        self.trials = trials
+        self.graph = graph = trials.graph
+        self.index = index
+        self.query, _, _, self.call = questions[index]
+        self.operators = operators
+        self.display = display
+        backend = graph.structure.backend
+        self.original = operand(self.query, backend)
+        self.source_queries = {operand(q, backend): (root, path) for q, root, path, _ in questions}
+        methods = dict.fromkeys(
+            operand(q.method, backend) for q, *_ in questions if q.method is not None
         )
+        self.method_paths = {
+            method: "method" if len(methods) == 1 else f"method[{i}]"
+            for i, method in enumerate(methods)
+        }
 
-    def try_plan(limits, declarations=(), method=unchanged, *, positive_weights=False):
+    def try_plan(self, limits, declarations=(), method=_UNCHANGED, *, positive_weights=False):
+        graph = self.graph
+        backend = graph.structure.backend
         changes = dict(declarations)
 
         def update(node):
@@ -370,20 +426,16 @@ def _remedies(graph, index, paths, operators, questions, display):
                 source = operand(node, backend)
                 options = (
                     _query_options(node, method)
-                    if source == original and method is not unchanged
+                    if source == self.original and method is not _UNCHANGED
                     else {}
                 )
-                if declarations and source in source_queries:
-                    root, at = source_queries[source]
+                if declarations and source in self.source_queries:
+                    root, at = self.source_queries[source]
                     updated = _declare_at(root, at, changes)
                     if updated is not root:
-                        if isinstance(node, Apply) and coefficient(node.operator) is not None:
-                            updated = inv(updated)
-                        elif node.operator.inverse_source is not None:
-                            updated = replace(node.operator, operand=updated)
-                        options["operator"] = updated
+                        options["operator"] = _restore_operator(node, updated)
                     if node.method is not None and "method" not in options:
-                        at = method_paths[operand(node.method, backend)]
+                        at = self.method_paths[operand(node.method, backend)]
                         updated = _declare_at(node.method, at, changes)
                         if updated is not node.method:
                             options["method"] = updated
@@ -392,99 +444,107 @@ def _remedies(graph, index, paths, operators, questions, display):
                 return replace(
                     node,
                     weights=tuple(
-                        PositiveScalar(w) if unknown_real_weight(w) else w for w in node.weights
+                        PositiveScalar(w) if _unknown_real_weight(w) else w for w in node.weights
                     ),
                 )
             return node
 
         tree = bind_inputs(graph.structure, graph.inputs)
-        if method is not unchanged or changes or positive_weights:
+        if method is not _UNCHANGED or changes or positive_weights:
             with Builder(graph.inputs, default_dtype=graph.default_dtype):
                 tree = map_nodes(tree, update)
         structure, _ = separate_inputs(tree, backend=backend)
-        return failed_trial(graph, structure, limits, expand=search)
+        return self.trials.run(structure, limits)
 
-    def dense_remedies(formation_graph, declarations=(), method=unchanged, *, below=None):
+    def dense_remedies(self, formation_graph, declarations=(), method=_UNCHANGED, *, below=None):
         formations = _formations(formation_graph)
         for entries in sorted({r.entries for r in formations}):
             if entries > _MAX_DENSE_REMEDY or below is not None and entries >= below:
                 break
-            text, limits = _settings(graph.limits, max_dense_entries=entries)
-            if try_plan(limits, declarations, method) is None:
+            text, limits = _settings(self.graph.limits, max_dense_entries=entries)
+            if self.try_plan(limits, declarations, method) is None:
                 yield text, tuple(r for r in formations if r.entries <= entries)
 
-    failures = tuple(_failures(graph))
-    if option := _auto_option(graph, query, call):
-        yield option, ()
-    if option := _key_option(graph, query, failures):
-        yield option, ()
-        return
+    def promises(self, graph, failures, paths, independent_limit, method=_UNCHANGED, suffix=""):
+        groups: dict[tuple, list[Refusal]] = {}
+        for refusal in failures:
+            if refusal.missing:
+                groups.setdefault(_at_paths(refusal.missing, paths, graph), []).append(refusal)
+        for group, repaired in groups.items():
+            if not _valid_declarations(group, self.operators):
+                continue
+            trial = self.try_plan(self.graph.limits, group, method)
+            if trial is _UNTRIED:
+                continue
+            promise = _describe(group, self.display)
+            if method is not _UNCHANGED:
+                promise += f" with method={method.describe()}{suffix}"
+                # Refusals from a method probe do not explain the original query.
+                repaired = []
+            if trial is None:
+                yield promise, repaired
+                continue
+            for text, formations in self.dense_remedies(
+                trial, group, method, below=independent_limit
+            ):
+                yield f"{promise} and {text}", (*repaired, *formations)
 
-    groups = {}
-    for refusal in failures:
-        if refusal.missing:
-            groups.setdefault(_at_paths(refusal.missing, paths, graph), []).append(refusal)
-    dense = tuple(dense_remedies(graph))
-    independent_limit = min((max(r.entries for r in group) for _, group in dense), default=None)
-    for group, repaired in groups.items():
-        if not _valid_declarations(group, operators):
-            continue
-        trial = try_plan(graph.limits, group)
-        if trial is None:
-            yield _describe(group, display), repaired
-            continue
-        for text, formations in dense_remedies(trial, group, below=independent_limit):
-            yield f"{_describe(group, display)} and {text}", (*repaired, *formations)
-    if any(
-        getattr(a, "weighted_terms", None) is not None and any(map(unknown_real_weight, a.weights))
-        for a in operators.values()
-    ):
-        guidance = "wrap positive scalar weights with stx.positive_scalar(s)"
-        if try_plan(graph.limits, positive_weights=True) is None:
-            yield guidance, ()
-        elif (
-            isinstance(query, Apply)
-            and try_plan(graph.limits, method=CG(), positive_weights=True) is None
+    def weights(self):
+        if any(
+            getattr(a, "weighted_terms", None) is not None
+            and any(map(_unknown_real_weight, a.weights))
+            for a in self.operators.values()
         ):
-            yield f"{guidance} and use method=stx.methods.CG()", ()
-    yield from dense
+            guidance = "wrap positive scalar weights with stx.positive_scalar(s)"
+            if self.try_plan(self.graph.limits, positive_weights=True) is None:
+                yield guidance, ()
+            elif (
+                isinstance(self.query, Apply)
+                and self.try_plan(self.graph.limits, method=CG(), positive_weights=True) is None
+            ):
+                yield f"{guidance} and use method=stx.methods.CG()", ()
 
-    providers = {
-        candidate.name: candidate
-        for refusal in failures
-        if refusal.missing_kernel is not None
-        for candidate in backends.providing(refusal.missing_kernel)
-    }
-    for name, candidate in sorted(providers.items()):
-        alternate = replace(graph.structure, backend=name)
-        if (
-            failed_trial(
-                graph, alternate, graph.limits, expand=search, default_dtype=candidate.default_dtype
-            )
-            is None
-        ):
-            yield (
-                f"pass arrays of the {name} backend",
-                [r for r in failures if r.missing_kernel in candidate.kernels],
-            )
+    def backends(self, failures):
+        graph = self.graph
+        providers = {
+            candidate.name: candidate
+            for refusal in failures
+            if refusal.missing_kernel is not None
+            for candidate in backends.providing(refusal.missing_kernel)
+        }
+        for name, candidate in sorted(providers.items()):
+            alternate = replace(graph.structure, backend=name)
+            if (
+                self.trials.run(alternate, graph.limits, default_dtype=candidate.default_dtype)
+                is None
+            ):
+                yield (
+                    f"pass arrays of the {name} backend",
+                    [r for r in failures if r.missing_kernel in candidate.kernels],
+                )
 
-    if isinstance(query, Apply) and query.method is not None and query.method._solves_system:
-        with Builder(graph.inputs, default_dtype=graph.default_dtype):
-            no_solve = coefficient(query.operator) is None
-        if no_solve and try_plan(graph.limits, method=None) is None:
-            yield "leave out method=", ()
-    option = _nested_solve(
-        graph.rules, query.method, lambda method: try_plan(graph.limits, method=method) is None
-    )
-    if option:
-        yield option, ()
-    _, delegated = _causes(graph, graph.roots[index][0], delegated=True)
-    for method in method_probes(graph.rules, *(goal.query for goal in delegated)):
+    def query_changes(self):
+        graph, query = self.graph, self.query
+        if isinstance(query, Apply) and query.method is not None and query.method._solves_system:
+            with Builder(graph.inputs, default_dtype=graph.default_dtype):
+                no_solve = coefficient(query.operator) is None
+            if no_solve and self.try_plan(self.graph.limits, method=None) is None:
+                yield "leave out method=", ()
+        option = _nested_solve(
+            graph.rules,
+            query.method,
+            lambda method: self.try_plan(self.graph.limits, method=method) is None,
+        )
+        if option:
+            yield option, ()
+
+    def method_options(self, method, independent_limit):
+        graph, query = self.graph, self.query
         if isinstance(method, _RequiredMethod):
             yield f"consider method={method.describe()} with the required structural arguments", ()
-            continue
+            return
         if method == query.method:
-            continue
+            return
         name = method.describe()
         required = _query_options(query, method)
         arguments = ", ".join(
@@ -493,49 +553,71 @@ def _remedies(graph, index, paths, operators, questions, display):
             if key != "method"
         )
         suffix = f", {arguments}" if arguments else ""
-        failed = try_plan(graph.limits, method=method)
+        failed = self.try_plan(self.graph.limits, method=method)
+        if failed is _UNTRIED:
+            return
         if failed is None:
-            yield call.remedy(name, suffix), ()
+            yield self.call.remedy(name, suffix), ()
             if type(method) is CG:
-                for path, operator in operators.items():
+                for path, operator in self.operators.items():
                     if isinstance(
                         operator, Operator
                     ) and properties.positive_definite in properties.implied(operator.properties):
-                        if hint := operator.preconditioner_hint(display[path]):
+                        if hint := operator.preconditioner_hint(self.display[path]):
                             yield hint, ()
-            continue
+            return
+        # Try the method's own missing promises before exploring inner solvers,
+        # but keep the nested solve first in the report.
+        promises = tuple(self.method_promises(failed, method, suffix, independent_limit))
         nested = _nested_solve(
             graph.rules,
             method,
-            lambda candidate: try_plan(graph.limits, method=candidate) is None,
+            lambda candidate: self.try_plan(self.graph.limits, method=candidate) is None,
         )
         if nested:
             yield f"{nested}{suffix}", ()
-        root, _ = failed.roots[index]
+        yield from promises
+
+    def method_promises(self, failed, method, suffix, independent_limit):
+        root, _ = failed.roots[self.index]
         if failed.candidates.get(root):
-            continue
+            return
         trial_paths = {
-            operand(op, backend): path
+            operand(op, failed.structure.backend): path
             for path, op in _matrix_operands(report.locations(failed)).items()
         }
-        groups = dict.fromkeys(
-            _at_paths(r.missing, trial_paths, failed)
-            for r in failed.refusals[root]
-            if r.missing and r.rule.method is type(method)
-        )
-        for group in groups:
-            if _valid_declarations(group, operators):
-                trial = try_plan(graph.limits, group, method)
-                if trial is None:
-                    yield f"{_describe(group, display)} with method={name}{suffix}", ()
-                else:
-                    for text, formations in dense_remedies(
-                        trial, group, method, below=independent_limit
-                    ):
-                        yield (
-                            f"{_describe(group, display)} with method={name}{suffix} and {text}",
-                            formations,
-                        )
+        failures = (r for r in failed.refusals[root] if r.missing and r.rule.method is type(method))
+        yield from self.promises(failed, failures, trial_paths, independent_limit, method, suffix)
+
+
+def _remedies(trials, index, paths, operators, questions, display):
+    graph = trials.graph
+    query, _, _, call = questions[index]
+    failures = tuple(_failures(graph))
+    if option := _auto_option(trials, query, call):
+        yield option, ()
+    if option := _key_option(trials, query, failures):
+        yield option, ()
+        return
+
+    searcher = _Remedies(trials, index, questions, operators, display)
+    dense = tuple(searcher.dense_remedies(graph))
+    independent_limit = min((max(r.entries for r in group) for _, group in dense), default=None)
+    yield from searcher.promises(graph, failures, paths, independent_limit)
+    yield from searcher.weights()
+    yield from dense
+    yield from searcher.backends(failures)
+    yield from searcher.query_changes()
+
+    # Trial priority must not change the report or which refusal explains it.
+    _, delegated = _causes(graph, graph.roots[index][0], delegated=True)
+    probes = list(method_probes(graph.rules, *(goal.query for goal in delegated)))
+    rank = {GMRES: 0, BiCGSTAB: 1, FlexibleGMRES: 2, CG: 3, MINRES: 4}
+    validated: list[list] = [[] for _ in probes]
+    for i in sorted(range(len(probes)), key=lambda i: rank.get(type(probes[i]), len(rank))):
+        validated[i].extend(searcher.method_options(probes[i], independent_limit))
+    for options in validated:
+        yield from options
 
 
 def trial_program(graph, compile_program):
@@ -543,14 +625,11 @@ def trial_program(graph, compile_program):
     under the rules, limits, backend and default dtype of `graph`, and whether
     `compile_program` then compiles the derivative program that failed."""
 
+    trials = _Trials(graph, compile_program)
+
     def works(queries):
         structure, _ = separate_inputs(queries, backend=graph.structure.backend)
-        return (
-            failed_trial(
-                graph, structure, graph.limits, expand=search, compile_program=compile_program
-            )
-            is None
-        )
+        return trials.run(structure, graph.limits) is None
 
     return works
 
@@ -566,6 +645,7 @@ def _symbols(poly):
 
 def planning_error(graph, *, work=None, names=None, context=None):
     """Describe the failed goal or the exceeded cost, with remedies that actually fit."""
+    trials = _Trials(graph)
     questions = tuple(report.question_calls(graph, names))
     outputs = report.output_keys(graph.structure.tree)
     places = report.locations(graph, original_questions=questions)
@@ -602,14 +682,14 @@ def planning_error(graph, *, work=None, names=None, context=None):
                     f"Limits.max_{name} is {limit:,}"
                 )
         option, _ = _settings(graph.limits, **changes)
-        options = {}
+        remedies_by_name: dict[str, None] = {}
         for (query, _, _, call), (goal, _) in zip(questions, graph.roots, strict=True):
-            if remedy := _auto_option(graph, query, call) or _key_option(
-                graph, query, graph.refusals.get(goal, ())
+            if remedy := _auto_option(trials, query, call) or _key_option(
+                trials, query, graph.refusals.get(goal, ())
             ):
-                options[remedy] = None
-        options[option] = None
-        options = list(options)
+                remedies_by_name[remedy] = None
+        remedies_by_name[option] = None
+        options = list(remedies_by_name)
         labels = [call.label() for *_, call in questions]
         locations = [display[path] for path in dict.fromkeys(q[2] for q in questions)]
         return PlanningError(
@@ -626,16 +706,17 @@ def planning_error(graph, *, work=None, names=None, context=None):
                 required_limits=changes,
                 options=options,
                 **({"outputs": list(outputs)} if any(k is not None for k in outputs) else {}),
+                **trials.details(),
             ),
         )
 
     index = next((i for i, (g, _) in enumerate(graph.roots) if not graph.candidates.get(g)), 0)
     root, _ = graph.roots[index]
     goal, parents = _causes(graph, root)
-    remedies = list(_remedies(graph, index, paths, operators, questions, display))
+    remedies = list(_remedies(trials, index, paths, operators, questions, display))
     options = list(dict.fromkeys(text for text, _ in remedies))
     refusals = graph.refusals.get(goal, ())
-    if not options:
+    if not options and not trials.truncated:
         for cause in _ancestors(goal, parents):
             for refusal in graph.refusals.get(cause, ()):
                 declarations = _at_paths(refusal.missing, paths, graph)
@@ -724,6 +805,7 @@ def planning_error(graph, *, work=None, names=None, context=None):
         operators=[_describe_location(display[path], part) for path, part in operators.items()],
         attempts=attempts,
         options=options,
+        **trials.details(),
     )
     if outputs[index] is not None:
         task["output"] = outputs[index]
