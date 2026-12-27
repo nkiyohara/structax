@@ -62,8 +62,12 @@ def cholesky_update(lower, u, weights, *, bandwidth=None, rtol=None, backend):
         raise ValueError("Incompatible Cholesky factor, update, or weight shapes")
     if band and not 0 <= width < max(n, 1):
         raise ValueError("The bandwidth must lie between zero and n - 1")
-    eps = np.finfo(k.dtype_of(k.real(lower).dtype)).eps
+    real_info = np.finfo(k.dtype_of(k.real(lower).dtype))
+    eps = real_info.eps
+    safe_exp = min(-real_info.minexp, real_info.maxexp - 1) // 2 - 2
+    safe_lo = float(2.0 ** (-safe_exp))
     cutoff = _relative_tolerance(rtol, eps)
+    downdate_lo = float(np.sqrt(real_info.tiny / max(cutoff, eps)) * 4.0)
     indices = k.arange(u, n=n)
     if band:
         offsets = k.arange(lower, n=width + 1)
@@ -108,26 +112,38 @@ def cholesky_update(lower, u, weights, *, bandwidth=None, rtol=None, backend):
             xi = x[0] if band else k.gather(x, i)
             magnitude = k.abs(sign)
             weight_root = k.where(magnitude > 0, k.sqrt(k.where(magnitude > 0, magnitude, 1)), 0)
-            # Detach the pivot scale: r is mathematically independent of scale, and
-            # differentiating through scale introduces +1x/-1x terms via 1/scale^2
-            # that can flush to zero in reverse mode under small cotangents.
+            # Detach the pivot scale outside [safe_lo, 1]: for scale > 1, scaling keeps
+            # bar_radicand = bar_r * scale / 2 normal and avoids 1/scale^2 cancellation;
+            # for scale in [safe_lo, 1], unit scale avoids shrinking bar_radicand while
+            # d^2 + sign * |xi|^2 stays strictly normal.
             scale = backend.stop_gradient(k.maximum(k.abs(d), k.abs(xi) * weight_root))
-            safe_scale = k.where(scale > 0, scale, 1)
-            radicand = (d / safe_scale) ** 2 + sign * k.abs(xi / safe_scale) ** 2
-            finite = k.isfinite(radicand) & k.isfinite(d) & k.isfinite(xi)
-            positive = (d > 0) & (radicand > 0) & k.eq(k.imag(original), 0)
-            resolved = finite & positive & (radicand > cutoff)
+            scale_pos = k.where(scale > 0, scale, 1)
+            unit_scale = (scale >= safe_lo) & (scale <= 1) & ((sign >= 0) | (scale >= downdate_lo))
+            safe_scale = k.where(unit_scale, 1, scale_pos)
+            xi_scaled = xi / safe_scale
+            radicand = (d / safe_scale) ** 2 + sign * k.real(k.conj(xi_scaled) * xi_scaled)
+            d_det = backend.stop_gradient(d)
+            xi_det = backend.stop_gradient(xi)
+            sign_det = backend.stop_gradient(sign)
+            xi_norm = xi_det / scale_pos
+            radicand_norm = (d_det / scale_pos) ** 2 + sign_det * k.real(k.conj(xi_norm) * xi_norm)
+            finite = (
+                k.isfinite(radicand) & k.isfinite(radicand_norm) & k.isfinite(d) & k.isfinite(xi)
+            )
+            positive = (d > 0) & (radicand_norm > 0) & (radicand > 0) & k.eq(k.imag(original), 0)
+            resolved = finite & positive & (radicand_norm > cutoff)
             failure = k.where(finite & ~positive, 3, 2)
             code = k.maximum(code, k.where(resolved, 0, failure))
-            zero_xi = k.eq(k.abs(xi), 0)
-            r = k.where(
-                resolved,
-                k.where(zero_xi, d, safe_scale * k.sqrt(k.where(resolved, radicand, 1))),
-                1,
-            )
             den = k.where(resolved, d, 1)
-            c = k.where(zero_xi, 1, r / den)
             s = xi / den
+            zero_xi = k.eq(k.abs(xi), 0)
+            s_zero = k.where(zero_xi, s, 0)
+            # Outside the unit-scale band, keep both exact dL/dd = 1 and exact second
+            # derivative d^2 r / dxi^2 = sign / d at xi == 0 via flat = sqrt(1 + sign |s|^2).
+            flat = k.sqrt(1 + sign * k.real(k.conj(s_zero) * s_zero))
+            r_scaled = safe_scale * k.sqrt(k.where(resolved, radicand, 1))
+            r = k.where(resolved, k.where(zero_xi & ~unit_scale, den * flat, r_scaled), 1)
+            c = k.where(zero_xi & ~unit_scale, flat, r / den)
             updated = (column + sign * k.conj(s) * x) / c
             tail = c * x - s * updated
             if band:

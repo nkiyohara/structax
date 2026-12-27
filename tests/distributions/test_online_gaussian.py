@@ -2611,7 +2611,31 @@ def test_scaled_mul3_complex_and_transforms(autodiff_backend, dtype):
     )
     assert_close(dw_pair, [-2.0], rtol=1e-5, atol=0)
 
-    # Identity cholesky_update (u == 0) preserves exact dL/dd under tiny cotangents.
+    # Magnitude-sorted 4-term sum also cancels large opposite-sign pairs when h carries big_re.
+    h_big_re = ac([complex(big_re, 1.0)])
+    y_unit_c = ac([1.0 - 1.0j])
+    dw_pair_swapped = grad(
+        backend,
+        lambda w: (lambda m: m.real + m.imag)(
+            Gaussian.from_precision(stx.diag(p_one_c), linear=ac([0.0]))
+            .online(observation_like=stx.diag(h_big_re))
+            .condition(stx.diag(h_big_re), y_unit_c, noise_precision=w)
+            .mean()[0]
+        ),
+        ar([0.0]),
+    )
+    assert_close(dw_pair_swapped, [-2.0], rtol=1e-5, atol=0)
+
+    # Near-fmax diagonal mean stays finite (f_scaled in [0.5, 1) never overflows ldexp(rhs, scale)).
+    lin_near = float(1.25 * 2**127) if dtype == np.float32 else float(1.25 * 2**1023)
+    st_near = Gaussian.from_precision(stx.diag(ar([0.75])), linear=ar([lin_near])).online(
+        observation_like=stx.diag(ar([1.0]))
+    )
+    assert st_near.status == stx.Status.OK
+    assert_close(st_near.mean(), [lin_near / 0.75], rtol=1e-5, atol=0)
+
+    # cholesky_update preserves exact dL/dd at u == 0 and u == d/2 under tiny cotangents,
+    # as well as exact second derivatives d^2 L / du^2 at u == 0.
     d_id, g_id = (
         (float(2.0**-60), float(2.0**-100))
         if dtype == np.float32
@@ -2619,6 +2643,7 @@ def test_scaled_mul3_complex_and_transforms(autodiff_backend, dtype):
     )
     l_id = ar([[d_id, 1.0], [0.0, 0.0]])
     u_zero = ar([[0.0], [0.0]])
+    u_half = ar([[0.5 * d_id], [0.0]])
     w_id = ar([1.0])
     g_mat = ar([[g_id, 0.0], [0.0, 0.0]])
     if backend.name == "jax":
@@ -2626,40 +2651,102 @@ def test_scaled_mul3_complex_and_transforms(autodiff_backend, dtype):
             lambda lower: cholesky_update(lower, u_zero, w_id, bandwidth=1)[0], l_id
         )
         grad_d = vjp_id(g_mat)[0][0, 0]
+        _, vjp_half = jax.vjp(
+            lambda lower: cholesky_update(lower, u_half, w_id, bandwidth=1)[0], l_id
+        )
+        grad_d_half = vjp_half(g_mat)[0][0, 0]
+
+        # Second derivatives at u == 0 (unit pivot, scaled pivot d=2 w=3, and public online stream).
+        l_u1 = ar([[1.0, 1.0], [0.0, 0.0]])
+        h_u1 = jax.hessian(
+            lambda u: cholesky_update(l_u1, u[:, None], ar([1.0]), bandwidth=1)[0][0, 0]
+        )(ar([0.0, 0.0]))
+        assert_close(h_u1[0, 0], 1.0, rtol=1e-5, atol=0)
+
+        l_d2 = ar([[2.0, 1.0], [0.0, 0.0]])
+        h_d2 = jax.hessian(
+            lambda u: cholesky_update(l_d2, u[:, None], ar([3.0]), bandwidth=1)[0][0, 0]
+        )(ar([0.0, 0.0]))
+        assert_close(h_d2[0, 0], 1.5, rtol=1e-5, atol=0)
+
+        sel2 = stx.selection(backend.array([0, 1]), 2)
+        b_prior = Gaussian.from_precision(
+            stx.banded((ar([2.0, 2.0]), ar([0.5]), ar([0.5])), (0, -1, 1)),
+            mean=ar([0.5, -0.3]),
+        )
+        h_pub = jax.hessian(
+            lambda h: (
+                b_prior.online(observation_like=stx.diag(h) @ sel2)
+                .condition(stx.diag(h) @ sel2, ar([1.0, -2.0]), noise_precision=ar([1.0, 1.0]))
+                .mean()[0]
+            )
+        )(ar([0.0, 1.0]))
+        p_post = np.array([[2.0, 0.5], [0.5, 3.0]], dtype=np.float64)
+        rhs_post = np.array([2.0 * 0.5 + 0.5 * (-0.3), 0.5 * 0.5 + 2.0 * (-0.3) - 2.0])
+        m_post = np.linalg.solve(p_post, rhs_post)
+        cov_post = np.linalg.inv(p_post)
+        assert_close(h_pub[0, 0], -2.0 * m_post[0] * cov_post[0, 0], rtol=1e-5, atol=0)
     else:
         import torch
 
         l_req = l_id.detach().clone().requires_grad_(True)
         l_out, _ = cholesky_update(l_req, u_zero, w_id, bandwidth=1)
         grad_d = torch.autograd.grad(l_out, l_req, grad_outputs=g_mat)[0][0, 0]
+
+        l_req_h = l_id.detach().clone().requires_grad_(True)
+        l_out_h, _ = cholesky_update(l_req_h, u_half, w_id, bandwidth=1)
+        grad_d_half = torch.autograd.grad(l_out_h, l_req_h, grad_outputs=g_mat)[0][0, 0]
+
+        # Second derivative at u == 0 on PyTorch (d=2, w=3 -> 1.5).
+        u_req = ar([0.0, 0.0]).detach().clone().requires_grad_(True)
+        l_d2 = ar([[2.0, 1.0], [0.0, 0.0]])
+        r_d2 = cholesky_update(l_d2, u_req[:, None], ar([3.0]), bandwidth=1)[0][0, 0]
+        (g1_d2,) = torch.autograd.grad(r_d2, u_req, create_graph=True)
+        (g2_d2,) = torch.autograd.grad(g1_d2[0], u_req)
+        assert_close(g2_d2[0], 1.5, rtol=1e-5, atol=0)
     assert_close(grad_d, g_id, rtol=1e-5, atol=0)
+    assert_close(grad_d_half, g_id / np.sqrt(1.25), rtol=1e-5, atol=0)
 
 
 def test_scaled_mul3_numpy_complex_safe_sum(dtype):
     cdtype = np.complex64 if dtype == np.float32 else np.complex128
     t_big = float(0.6875 * 2**127) if dtype == np.float32 else float(0.6875 * 2**1023)
-    out = scaled_mul3(
-        np.array([1.0 + 1.0j], dtype=cdtype),
-        np.array([1.0 + 1.0j], dtype=cdtype),
-        np.array([complex(t_big, t_big)], dtype=cdtype),
-    )
-    assert np.all(np.isfinite(out))
-    assert_close(out, [complex(-2.0 * t_big, 2.0 * t_big)], rtol=1e-5, atol=0)
-
     big_re = float(2.0**30) if dtype == np.float32 else float(2.0**60)
     near_max = 0.24 * float(np.finfo(dtype).max)
-    with warnings.catch_warnings(record=True) as caught:
-        warnings.simplefilter("always")
-        paired = scaled_mul3(
+    lin_near = float(1.25 * 2**127) if dtype == np.float32 else float(1.25 * 2**1023)
+    with stx.use_backend("numpy"):
+        out = scaled_mul3(
             np.array([1.0 + 1.0j], dtype=cdtype),
-            np.array([1.0 - 1.0j], dtype=cdtype),
-            np.array([complex(big_re, 1.0)], dtype=cdtype),
-        )
-        near = scaled_mul3(
             np.array([1.0 + 1.0j], dtype=cdtype),
-            np.array([1.0 + 0.0j], dtype=cdtype),
-            np.array([complex(near_max, near_max)], dtype=cdtype),
+            np.array([complex(t_big, t_big)], dtype=cdtype),
         )
+        with warnings.catch_warnings(record=True) as caught:
+            warnings.simplefilter("always")
+            paired = scaled_mul3(
+                np.array([1.0 + 1.0j], dtype=cdtype),
+                np.array([1.0 - 1.0j], dtype=cdtype),
+                np.array([complex(big_re, 1.0)], dtype=cdtype),
+            )
+            paired_swapped = scaled_mul3(
+                np.array([complex(big_re, 1.0)], dtype=cdtype),
+                np.array([1.0 + 1.0j], dtype=cdtype),
+                np.array([1.0 - 1.0j], dtype=cdtype),
+            )
+            near = scaled_mul3(
+                np.array([1.0 + 1.0j], dtype=cdtype),
+                np.array([1.0 + 0.0j], dtype=cdtype),
+                np.array([complex(near_max, near_max)], dtype=cdtype),
+            )
+        st_near = Gaussian.from_precision(
+            stx.diag(np.array([0.75], dtype=dtype)), linear=np.array([lin_near], dtype=dtype)
+        ).online(observation_like=stx.diag(np.array([1.0], dtype=dtype)))
+    assert isinstance(out, np.ndarray)
+    assert np.all(np.isfinite(out))
+    assert_close(out, [complex(-2.0 * t_big, 2.0 * t_big)], rtol=1e-5, atol=0)
+    assert isinstance(paired, np.ndarray)
     assert not [w for w in caught if "overflow" in str(w.message).lower()]
     assert_close(paired, [complex(2.0 * big_re, 2.0)], rtol=0, atol=0)
+    assert_close(paired_swapped, [complex(2.0 * big_re, 2.0)], rtol=0, atol=0)
     assert np.all(np.isfinite(near))
+    assert st_near.status == stx.Status.OK
+    assert_close(st_near.mean(), [lin_near / 0.75], rtol=1e-5, atol=0)

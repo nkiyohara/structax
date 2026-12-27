@@ -1416,7 +1416,7 @@ class OnlineGaussian(PyTreeNode):
         f, rhs = self._safe()
         if self._kind == "diagonal":
             f_real = k.real(stop_gradient(f))
-            scale = k.where((f_real > 0) & k.isfinite(f_real), -_floor_exp(f_real), 0)
+            scale = k.where((f_real > 0) & k.isfinite(f_real), -1 - _floor_exp(f_real), 0)
             value = k.ldexp(rhs, _rows(scale, rhs)) / _rows(k.ldexp(f, scale), rhs)
         else:
             b = f.shape[0] - 1

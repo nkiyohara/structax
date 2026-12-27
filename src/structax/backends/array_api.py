@@ -141,8 +141,13 @@ def cancel_opposing3(xp, e1, e2, e3, *, floor_div=operator.floordiv):
     return xp.where(pos, r1, -r1), xp.where(pos, r2, -r2), xp.where(pos, r3, -r3)
 
 
+def _sort2_by_abs(xp, a, b):
+    swap = xp.abs(a) > xp.abs(b)
+    return xp.where(swap, b, a), xp.where(swap, a, b)
+
+
 def safe_sum(xp, terms, *, fmax):
-    """Sum 1..4 real arrays without spurious intermediate overflow when the total is finite."""
+    """Sum 1..4 real arrays without spurious intermediate overflow or magnitude absorption."""
     if len(terms) == 1:
         return terms[0]
     thresh = 0.25 * fmax
@@ -156,9 +161,19 @@ def safe_sum(xp, terms, *, fmax):
     if len(scaled) == 2:
         total = scaled[0] + scaled[1]
     elif len(scaled) == 3:
-        total = (scaled[0] + scaled[1]) + scaled[2]
+        s0, s1 = _sort2_by_abs(xp, scaled[0], scaled[1])
+        s1, s2 = _sort2_by_abs(xp, s1, scaled[2])
+        s0, s1 = _sort2_by_abs(xp, s0, s1)
+        total = s0 + (s1 + s2)
     else:
-        total = (scaled[0] + scaled[1]) + (scaled[2] + scaled[3])
+        # 5-step compare-swap sorting network -> |s0| <= |s1| <= |s2| <= |s3|.
+        # Pairing (s0 + s1) + (s2 + s3) cancels large opposite-sign pairs before adding small terms.
+        s0, s1 = _sort2_by_abs(xp, scaled[0], scaled[1])
+        s2, s3 = _sort2_by_abs(xp, scaled[2], scaled[3])
+        s0, s2 = _sort2_by_abs(xp, s0, s2)
+        s1, s3 = _sort2_by_abs(xp, s1, s3)
+        s1, s2 = _sort2_by_abs(xp, s1, s2)
+        total = (s0 + s1) + (s2 + s3)
     return total * up
 
 
