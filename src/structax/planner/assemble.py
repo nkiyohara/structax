@@ -30,7 +30,17 @@ from ..result import Status
 from ..rules import forms, infer
 from ..rules.core import Rule
 from .formation import forms_coefficient
-from .goals import Candidate, Form, Goal, GoalGraph, answer_call, make_query, operand, query_leaves
+from .goals import (
+    Candidate,
+    Form,
+    Goal,
+    GoalGraph,
+    Refusal,
+    answer_call,
+    make_query,
+    operand,
+    query_leaves,
+)
 from .internal_queries import JointQuery, RightHandSideEntries
 from .saturate import readout_allowance
 from .scalar import measurements, scalar_arithmetic
@@ -362,6 +372,17 @@ def resource_limit_error(graph, *, work=None, column_loops=None):
 class FormationError(PlanningError):
     """This combination of individually legal fragments exceeds the formation cap."""
 
+    def rejected_graph(self, graph: GoalGraph) -> GoalGraph:
+        """Describe an exhausted policy search without mutating its candidate graph."""
+        details = self.details()
+        goal, _ = graph.roots[details["root"]]
+        refusal = Refusal(goal, None, self.missing[0], entries=details["entries"])
+        return replace(
+            graph,
+            candidates=graph.candidates | {goal: ()},
+            refusals=graph.refusals | {goal: (refusal,)},
+        )
+
 
 def _check_formation(graph, program, answers, held):
     """Replay exposes data flow across answer and form boundaries."""
@@ -373,7 +394,7 @@ def _check_formation(graph, program, answers, held):
     dimension = max((max(map(int, q.operator.shape)) for _, q in terms), default=0)
     limit = graph.limits.dense_entry_limit(graph.inputs, dimension=dimension)
     rhs = tuple(getattr(q, "vector", None) for _, q in terms)
-    targets: dict[Operand, Operator] = {}
+    targets: dict[Operand, tuple[int, Operator]] = {}
     readouts: set[Value] = set()
     factors: set[Value] = set()
     for index, q in terms:
@@ -384,7 +405,7 @@ def _check_formation(graph, program, answers, held):
             if op.index_storage is not None or op.stored_matrix is not None:
                 continue
             if prod(map(int, op.shape)) > limit:
-                targets[operand(op, graph.structure.backend)] = op
+                targets.setdefault(operand(op, graph.structure.backend), (index, op))
         if answers and getattr(q, "vector", None) is None:
             # Decompositions return several arrays and may keep a scaled
             # copy of a basis for AD. Include only this root's residuals.
@@ -402,7 +423,7 @@ def _check_formation(graph, program, answers, held):
         size = prod(map(int, q.operator.shape))
         if answers and limit < size <= readout_allowance(q, graph.limits):
             readouts.update(components(answers[index].value))
-    for operator in targets.values():
+    for index, operator in targets.values():
         if forms_coefficient(
             operator, program.body, (), limit, rhs=rhs, readouts=readouts, factors=factors
         ):
@@ -414,7 +435,8 @@ def _check_formation(graph, program, answers, held):
                     f"forming the matrix needs {entries:,} entries; "
                     f"Limits.max_dense_entries is {limit:,}",
                 ),
-                (f"increase Limits.max_dense_entries to {entries:,}",),
+                (),
+                details={"root": index, "entries": entries},
             )
 
 

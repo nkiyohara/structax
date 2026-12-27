@@ -17,11 +17,14 @@ def _matrix(shape, target):
     """Do not equate independent symbolic axes just because today's sizes match."""
 
     def matches(x, y):
+        # Nested programs can reuse a symbolic slot for a different concrete size.
+        if int(x) != int(y):
+            return False
         # A static slice length can be represented by an int or constant Poly.
         if isinstance(x, Poly) and isinstance(y, Poly):
             if any(m for m, _ in x.terms) and any(m for m, _ in y.terms):
                 return x.terms == y.terms
-        return int(x) == int(y)
+        return True
 
     # Batch axes of length one do not change the matrix or its storage.
     if len(shape) > 2:
@@ -46,6 +49,7 @@ class _Origin(Flag):
     IDENTITY = auto()
     BASIS = auto()  # A coordinate mask, basis vector or indexed entries.
     COORDINATES = auto()
+    ROW_COORDINATES = auto()  # Only the leading axis supplies coordinates.
     REDUCED_BASIS = auto()
     SLICE = auto()  # Indexed part of a vector.
     BROADCAST = auto()
@@ -88,6 +92,9 @@ def _output_origin(ins, value, source, origins, inputs):
         return _Origin.COORDINATES if value.dtype.kind in "iub" else _Origin.OTHER
     if op == "zeros":
         return _Origin.ZEROS
+    if op == "normal" and sum(int(x) > 1 for x in value.shape) >= 2:
+        # Independent draws are right-hand sides for a sampling transform.
+        return _Origin.RHS
     if op in {"constant", "ones", "check", "verify"}:
         # Placement arguments and success codes supply no coefficient entries.
         return _Origin.OTHER
@@ -105,7 +112,10 @@ def _output_origin(ins, value, source, origins, inputs):
             source & _Origin.UNIT and not source & _Origin.DATA
         ):
             return _Origin.RHS
-    source &= ~_Origin.UNIT
+    # A block slice of one column is still at most one unit vector. Never
+    # extend that guarantee to gathers (which can repeat indices) or stacks.
+    if op != "getitem" or value.ndim != 1:
+        source &= ~_Origin.UNIT
     if kernel_kind(op) in {"factorization", "iteration"}:
         return _Origin.FACTOR if value.ndim >= 2 else _Origin.OTHER
     if op == "fft":
@@ -171,9 +181,25 @@ def _indexed_origin(op, value, source, origins, inputs):
         # with a scalar also defines a row that can be stacked by a region.
         grid = sum(int(x) > 1 for x in value.shape) >= 2
         row = value.ndim == 1 and int(value.shape[0]) > 1 and op in _COMPARISONS
-        axes = sum(bool(o & _Origin.COORDINATES) for o in origins)
+        coordinates = [
+            (v, o) for v, o in zip(inputs, origins, strict=True) if o & _Origin.COORDINATES
+        ]
+        # Finite differences along a batch of probe columns combine two
+        # slices of the same row axis. A transpose or reshape loses this proof.
+        rows_only = (
+            value.ndim == 2
+            and op in {"mul", "add", "sub", "cos", "astype", "getitem", "concatenate"}
+            and (len(coordinates) == 1 or op == "sub")
+            and all(
+                v.ndim == 2 and (int(v.shape[1]) == 1 or o & _Origin.ROW_COORDINATES)
+                for v, o in coordinates
+            )
+        )
+        source &= ~_Origin.ROW_COORDINATES
+        if rows_only:
+            source |= _Origin.ROW_COORDINATES
         unfolded = op == "reshape" and value.dtype.kind in "iub" and inputs[0].ndim == 1
-        if row or (grid and (axes >= 2 or unfolded)):
+        if row or (grid and ((len(coordinates) >= 2 and not rows_only) or unfolded)):
             source |= _Origin.BASIS
     return _layout_origin(op, value, source, origins, inputs)
 

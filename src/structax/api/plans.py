@@ -27,7 +27,7 @@ from ..methods import Method
 from ..operators import Operator
 from ..operators.expressions import is_real
 from ..planner import report
-from ..planner.assemble import Assembled, ResourceLimit
+from ..planner.assemble import Assembled, FormationError, ResourceLimit
 from ..planner.autotune import (
     StageTelemetry,
     TuningResult,
@@ -133,12 +133,18 @@ def _build_plan(structure, rules, limits, verify_residuals, default_dtype, mask)
         raise
     except PlanningError as error:
         work = error.context.work if isinstance(error.context, ResourceLimit) else None
+        details = error.details()
+        if isinstance(error, FormationError) and mask is None:
+            # Replay has exhausted the alternatives. Validate remedies against
+            # the complete forward request, including its other resource caps.
+            graph = error.rejected_graph(graph)
+            details = {"no_policy": True}
         raise PlanningError(
             error.query,
             error.where,
             error.missing,
             error.options,
-            details=error.details(),
+            details=details,
             context=_PlanFailure(graph, work),
         ) from None
     return Plan(
