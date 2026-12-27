@@ -1,6 +1,7 @@
 """Joining the chosen candidates into one program."""
 
 from dataclasses import dataclass, field, replace
+from math import prod
 
 from .. import checks, kernels, methods
 from ..backends import by_name
@@ -10,7 +11,7 @@ from ..calculus.spectral import kept_singular_values, singular_parts
 from ..errors import PlanningContext, PlanningError, Unsupported
 from ..fields import map_leaves
 from ..ir import Builder, Instruction, Output, Program, Region, Value, guard, require
-from ..ir.layout import bind_occurrences
+from ..ir.layout import Operand, bind_occurrences
 from ..ir.program import column_loops
 from ..ir.runtime import validate_execution
 from ..ir.trace import current
@@ -28,8 +29,10 @@ from ..queries import (
 from ..result import Status
 from ..rules import forms, infer
 from ..rules.core import Rule
+from .formation import forms_coefficient
 from .goals import Candidate, Form, Goal, GoalGraph, answer_call, make_query, operand, query_leaves
 from .internal_queries import JointQuery, RightHandSideEntries
+from .saturate import readout_allowance
 from .scalar import measurements, scalar_arithmetic
 from .structure import InputLayout, bind_inputs, input_slots, separate_inputs
 
@@ -147,7 +150,7 @@ def assemble(graph: GoalGraph, choice: dict[Goal, Candidate]) -> Assembled:
     if boundary is not None:
         assembled = precision_boundary(assembled, boundary)
     validate_execution(assembled.program, builder.binding, mode=graph.rules.mode)
-    check_limits(graph, assembled.program)
+    check_limits(assembled.graph, assembled.program)
     return assembled
 
 
@@ -352,8 +355,45 @@ def resource_limit_error(graph, *, work=None, column_loops=None):
     )
 
 
+class FormationError(PlanningError):
+    """This combination of individually legal fragments exceeds the formation cap."""
+
+
+def _check_formation(graph, program):
+    """Replay exposes data flow across answer and form boundaries."""
+    terms = tuple(
+        term
+        for goal, args in graph.roots
+        for term in scalar_terms(make_query(goal, args, selected=False))
+    )
+    dimension = max((max(map(int, q.operator.shape)) for q in terms), default=0)
+    limit = graph.limits.dense_entry_limit(graph.inputs, dimension=dimension)
+    rhs = tuple(getattr(q, "vector", None) for q in terms)
+    # A readout and an action can share a retained form. Scope allowances
+    # to the same operand identity used by search, never to its size alone.
+    budgets: dict[Operand, int] = {}
+    for q in terms:
+        if prod(map(int, q.operator.shape)) > limit:
+            key = operand(q.operator, graph.structure.backend)
+            budgets[key] = max(budgets.get(key, limit), readout_allowance(q, graph.limits))
+    for key, allowed in budgets.items():
+        operator = key.read()
+        if forms_coefficient(operator, program.body, (), allowed, rhs=rhs):
+            entries = prod(map(int, operator.shape))
+            raise FormationError(
+                "plan",
+                "program",
+                (
+                    f"forming the matrix needs {entries:,} entries; "
+                    f"Limits.max_dense_entries is {allowed:,}",
+                ),
+                (f"increase Limits.max_dense_entries to {entries:,}",),
+            )
+
+
 def check_limits(graph, program):
     """Enforce resource caps without invoking search or diagnostic trials."""
+    _check_formation(graph, program)
     count = column_loops(program)
     if graph.limits.max_column_loops is not None and count > graph.limits.max_column_loops:
         raise resource_limit_error(graph, column_loops=count)
