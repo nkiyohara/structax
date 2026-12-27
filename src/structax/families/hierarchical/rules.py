@@ -307,11 +307,13 @@ def _shifted_hierarchy(a, kind):
     updated, start = [], 0
     for block in blocks:
         n = block.shape[0]
-        unit = k.one_hot(k.arange(block, n=n), n=n, dtype=a.dtype)
+        index = k.arange(block, n=n)
         entries = _cast(block, a.dtype)
         if not literal_one(weight):
             entries = entries * weight
-        updated.append(entries + shift[start : start + n, None] * unit)
+        # Update the stored block without forming a separate dense shift.
+        diagonal = k.eq(index[:, None], index)
+        updated.append(k.where(diagonal, entries + shift[start : start + n, None], entries))
         start += n
     if literal_one(weight):
         field = "diagonal_blocks" if isinstance(base, HODLR) else "diagonals"

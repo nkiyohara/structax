@@ -150,7 +150,7 @@ def assemble(graph: GoalGraph, choice: dict[Goal, Candidate]) -> Assembled:
     if boundary is not None:
         assembled = precision_boundary(assembled, boundary)
     validate_execution(assembled.program, builder.binding, mode=graph.rules.mode)
-    check_limits(assembled.graph, assembled.program)
+    check_limits(assembled.graph, assembled.program, answers=assembled.program.results)
     return assembled
 
 
@@ -359,41 +359,44 @@ class FormationError(PlanningError):
     """This combination of individually legal fragments exceeds the formation cap."""
 
 
-def _check_formation(graph, program):
+def _check_formation(graph, program, answers):
     """Replay exposes data flow across answer and form boundaries."""
     terms = tuple(
-        term
-        for goal, args in graph.roots
+        (index, term)
+        for index, (goal, args) in enumerate(graph.roots)
         for term in scalar_terms(make_query(goal, args, selected=False))
     )
-    dimension = max((max(map(int, q.operator.shape)) for q in terms), default=0)
+    dimension = max((max(map(int, q.operator.shape)) for _, q in terms), default=0)
     limit = graph.limits.dense_entry_limit(graph.inputs, dimension=dimension)
-    rhs = tuple(getattr(q, "vector", None) for q in terms)
-    # A readout and an action can share a retained form. Scope allowances
-    # to the same operand identity used by search, never to its size alone.
-    budgets: dict[Operand, int] = {}
-    for q in terms:
-        if prod(map(int, q.operator.shape)) > limit:
-            key = operand(q.operator, graph.structure.backend)
-            budgets[key] = max(budgets.get(key, limit), readout_allowance(q, graph.limits))
-    for key, allowed in budgets.items():
-        operator = key.read()
-        if forms_coefficient(operator, program.body, (), allowed, rhs=rhs):
+    rhs = tuple(getattr(q, "vector", None) for _, q in terms)
+    targets: dict[Operand, Operator] = {}
+    readouts: set[Value] = set()
+    for index, q in terms:
+        for op in operators_in(q.operator):
+            if op.stored_matrix is None and prod(map(int, op.shape)) > limit:
+                targets[operand(op, graph.structure.backend)] = op
+        # Only the SSA values that produce an authorized readout may be
+        # reused by another answer. A sibling sharing inputs has its own cap.
+        size = prod(map(int, q.operator.shape))
+        if answers and limit < size <= readout_allowance(q, graph.limits):
+            readouts.update(components(answers[index].value))
+    for operator in targets.values():
+        if forms_coefficient(operator, program.body, (), limit, rhs=rhs, readouts=readouts):
             entries = prod(map(int, operator.shape))
             raise FormationError(
                 "plan",
                 "program",
                 (
                     f"forming the matrix needs {entries:,} entries; "
-                    f"Limits.max_dense_entries is {allowed:,}",
+                    f"Limits.max_dense_entries is {limit:,}",
                 ),
                 (f"increase Limits.max_dense_entries to {entries:,}",),
             )
 
 
-def check_limits(graph, program):
+def check_limits(graph, program, *, answers=()):
     """Enforce resource caps without invoking search or diagnostic trials."""
-    _check_formation(graph, program)
+    _check_formation(graph, program, answers)
     count = column_loops(program)
     if graph.limits.max_column_loops is not None and count > graph.limits.max_column_loops:
         raise resource_limit_error(graph, column_loops=count)

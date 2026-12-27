@@ -247,3 +247,253 @@ def test_sorting_coordinate_eigenvectors_is_a_permutation():
     values, vectors = stx.compute(query, rules=Rules((sorted_pairs,)), limits=TIGHT)
     np.testing.assert_array_equal(values, np.sort(d))
     np.testing.assert_array_equal(vectors, np.eye(4)[:, np.argsort(d)])
+
+
+@pytest.mark.parametrize(
+    "kind",
+    [
+        "triangle",
+        "constant_eye",
+        "constant_mask",
+        "constant_range",
+        "prefix",
+        "sort",
+        "concatenate",
+        "stack",
+        "einsum",
+        "is_zero",
+        "component_abs",
+        "ldexp",
+        "complex",
+        "vector_fill",
+        "vector_product",
+    ],
+)
+def test_compact_entries_expand_to_a_matrix(kind):
+    @reduction(Apply)
+    def action(a: Diagonal, vector):
+        d, n = a.values, int(a.shape[0])
+        i = k.arange(d, n=n)
+        if kind == "triangle":
+            matrix = k.tril(k.triu(k.broadcast_to(d, shape=(n, n))))
+        elif kind in {"constant_eye", "constant_mask"}:
+            identity = tuple(tuple(int(j == r) for j in range(n)) for r in range(n))
+            if kind == "constant_eye":
+                matrix = k.constant(value=identity, dtype=d.dtype) * d
+            else:
+                matrix = k.where(k.constant(value=identity, dtype=bool), d, 0.0)
+        elif kind == "stack":
+            matrix = k.stack(
+                tuple(k.pad(d[j : j + 1], before=j, after=n - 1 - j) for j in range(n))
+            )
+        elif kind == "concatenate":
+            padded = k.concatenate((d[:, None], k.zeros((n, n), dtype=d.dtype)), axis=1)
+            matrix = padded.reshape((n * (n + 1),))[: n * n].reshape((n, n))
+        elif kind == "einsum":
+            mask = k.astype(k.is_zero(k.astype(i[:, None] - i, dtype=d.dtype)), dtype=d.dtype)[
+                None, :, :
+            ]
+            matrix = k.einsum(mask, d, subscripts="bij,j->ij")
+        else:
+            if kind == "constant_range":
+                i = k.constant(value=tuple(range(n)), dtype="index")
+            elif kind == "prefix":
+                i = k.prefix_sum(k.ones((n,), dtype="index"))
+            elif kind == "sort":
+                i = k.sort(i[::-1])
+            delta = k.astype(i[:, None] - i, dtype=d.dtype)
+            if kind == "is_zero":
+                mask = k.is_zero(delta)
+            elif kind == "component_abs":
+                mask = k.eq(k.component_abs(delta), 0)
+            elif kind == "ldexp":
+                mask = k.eq(k.ldexp(delta, i), 0)
+            elif kind == "complex":
+                mask = k.eq(k.complex(delta, delta), 0)
+            else:
+                mask = k.eq(i[:, None], i)
+            if kind == "vector_product":
+                return k.sum(k.where(mask, d * vector, 0.0), axis=1)
+            fill = 0 * vector[0] if kind == "vector_fill" else 0.0
+            matrix = k.where(mask, d, fill)
+        return matrix @ vector
+
+    d = np.arange(1.0, 5.0)
+    _check_action(stx.diag(d), action, np.diag(d))
+
+
+@pytest.mark.parametrize("scalars", [False, True])
+def test_stacked_circulant_columns(scalars):
+    @reduction(Apply)
+    def action(a: Circulant, vector):
+        d, n = a.column, int(a.shape[0])
+
+        def column(j):
+            if scalars:
+                return k.stack(tuple(d[(i - j) % n] for i in range(n)))
+            return k.concatenate((d[n - j :], d[: n - j]))
+
+        return k.stack(tuple(column(j) for j in range(n)), axis=1) @ vector
+
+    d = np.arange(1.0, 5.0)
+    _check_action(stx.circulant(d), action, d[np.arange(4)[:, None] - np.arange(4)])
+
+
+def test_assembled_kronecker_factor_obeys_its_own_limit():
+    from structax.operators import Kronecker
+
+    @reduction(DiagonalEntries)
+    def entries(a: Diagonal, offset):
+        return a.values
+
+    @reduction(Apply)
+    def action(a: Kronecker, vector):
+        left, right = a.factors
+        n, m = left.shape[0], right.shape[0]
+        i = k.arange(n=n)
+        matrix = k.where(k.eq(i[:, None], i), ask(stx.diagonal(left)), 0.0)
+        return (matrix @ (vector.reshape((n, m)) * right.values)).reshape((n * m,))
+
+    d, e = np.arange(1.0, 5.0), np.array([2.0, 3.0])
+    x = np.arange(8.0)
+    query = stx.apply(stx.kron(stx.diag(d), stx.diag(e)), x)
+    rules = Rules((entries, action))
+    expected = np.kron(d, e) * x
+    np.testing.assert_array_equal(stx.compute(query, rules=rules, limits=FITS), expected)
+    with pytest.raises(stx.PlanningError, match="16 entries"):
+        stx.plan(query, rules=rules, limits=TIGHT)
+    np.testing.assert_array_equal(stx.compute(query, limits=TIGHT), expected)
+
+
+ZERO = stx.Limits(max_dense_entries=0)
+
+
+def test_stored_unit_triangle_supports_masking_and_eigenvectors():
+    a = stx.triangular(np.array([[8.0, 3.0], [0.0, 5.0]]), unit=True)
+    np.testing.assert_allclose(stx.compute(stx.norm(a), limits=ZERO), np.sqrt(2))
+    values, vectors = stx.compute(stx.eigenpairs(a), limits=ZERO)
+    np.testing.assert_allclose(values, 1)
+    np.testing.assert_allclose(np.linalg.norm(vectors, axis=0), 1)
+
+
+def test_shifted_single_hierarchical_leaf():
+    from structax.families.hierarchical import hodlr
+
+    matrix = np.eye(3) + np.ones((3, 3))
+    a = hodlr((matrix,), (), stx.positive_definite)
+    shifted = stx.assume(a + stx.diag(np.ones(3)), stx.positive_definite)
+    y = np.arange(1.0, 4.0)
+    result = stx.compute(stx.solve(shifted, y), limits=ZERO)
+    np.testing.assert_allclose(result, np.linalg.solve(matrix + np.eye(3), y))
+
+
+@pytest.mark.parametrize("op", [stx.block_diag, stx.kron])
+@pytest.mark.parametrize("mixed", [False, True])
+def test_composite_eigenvectors_fit_default_limits(op, mixed):
+    matrix = np.array([[2.0, 1.0], [1.0, 4.0]])
+    dense = stx.dense(matrix, stx.hermitian)
+    d = np.array([2.0, 3.0])
+    diagonal = stx.diag(d, stx.positive_definite)
+    if op is stx.block_diag:
+        a = op(diagonal if mixed else dense, dense)
+        ref = np.block(
+            [
+                [np.diag(d) if mixed else matrix, np.zeros_like(matrix)],
+                [np.zeros_like(matrix), matrix],
+            ]
+        )
+    else:
+        a = op(dense, diagonal if mixed else dense)
+        ref = np.kron(matrix, np.diag(d) if mixed else matrix)
+    values, vectors = stx.compute(stx.eigenpairs(a))
+    np.testing.assert_allclose(ref @ vectors, vectors * values, atol=1e-12)
+    np.testing.assert_allclose(vectors.T @ vectors, np.eye(4), atol=1e-12)
+
+
+@pytest.mark.parametrize("kind", ["solve", "sum", "quadratic"])
+def test_readout_with_related_operator(kind):
+    d = np.arange(1.0, 5.0)
+    y = d + 1
+    diagonal = stx.diag(d, stx.positive_definite)
+    column = 0.5 ** np.arange(4)
+    toeplitz = stx.toeplitz(column, stx.positive_definite)
+    matrix = column[np.abs(np.arange(4)[:, None] - np.arange(4))]
+    if kind == "solve":
+        query, expected = stx.solve(diagonal, y), y / d
+    elif kind == "sum":
+        query, expected = stx.apply(diagonal + toeplitz, y), d * y + matrix @ y
+    else:
+        query = stx.quadratic_form(stx.inv(toeplitz), y)
+        expected = y @ np.linalg.solve(matrix, y)
+    readout = stx.linalg.dense_entries(toeplitz if kind == "quadratic" else diagonal)
+    dense, value = stx.compute((readout, query))
+    np.testing.assert_allclose(dense, matrix if kind == "quadratic" else np.diag(d))
+    np.testing.assert_allclose(value, expected)
+
+
+@pytest.mark.parametrize("function, scalar", [(stx.expm, np.exp), (stx.linalg.sqrtm, np.sqrt)])
+def test_stored_dense_function_action(function, scalar):
+    matrix = np.array([[2.0, 1.0], [1.0, 2.0]])
+    x = np.array([1.0, 1.0])
+    result = stx.compute(stx.apply(function(stx.dense(matrix)), x), limits=ZERO)
+    np.testing.assert_allclose(result, scalar(3.0) * x)
+
+
+def test_reshaped_kronecker_rhs_is_not_a_factor():
+    d = np.arange(1.0, 5.0)
+    a = stx.diag(d)
+    x = np.arange(16.0)
+    y = stx.compute(stx.apply(stx.kron(a, a), x), limits=TIGHT)
+    np.testing.assert_array_equal(y, np.kron(d, d) * x)
+
+
+def test_readout_allows_only_its_own_assembly():
+    from structax.queries import DenseEntries
+
+    @k.subprogram
+    def matrix(d):
+        return k.diag(d)
+
+    @reduction(DenseEntries)
+    def readout(a: Diagonal):
+        return matrix(a.values)
+
+    @reduction(Apply)
+    def duplicate(a: Diagonal, vector):
+        i = k.arange(n=a.shape[0])
+        return k.where(k.eq(i[:, None], i), a.values, 0.0) @ vector
+
+    d = np.arange(1.0, 5.0)
+    a = stx.diag(d)
+    queries = stx.linalg.dense_entries(a), stx.apply(a, d + 1)
+    dense, product = stx.compute(queries, rules=Rules((readout, streamed_diagonal)))
+    np.testing.assert_array_equal(dense, np.diag(d))
+    np.testing.assert_array_equal(product, d * (d + 1))
+    with pytest.raises(stx.PlanningError, match="max_dense_entries"):
+        stx.plan(queries, rules=Rules((readout, duplicate)))
+
+
+def test_matrix_rhs_scalar_fill_does_not_exempt_compact_assembly():
+    @reduction(Apply)
+    def action(a: Diagonal, vector):
+        i = k.arange(n=a.shape[0])
+        return k.where(k.eq(i[:, None], i), a.values, 0 * vector[0, 0]) @ vector
+
+    d = np.arange(1.0, 5.0)
+    x = np.arange(16.0).reshape(4, 4)
+    query = stx.apply(stx.diag(d), x)
+    rules = Rules((action,))
+    np.testing.assert_array_equal(stx.compute(query, rules=rules, limits=FITS), d[:, None] * x)
+    with pytest.raises(stx.PlanningError, match="max_dense_entries"):
+        stx.plan(query, rules=rules, limits=TIGHT)
+
+
+def test_saved_joint_readout_keeps_its_allowance(tmp_path):
+    d = np.arange(1.0, 5.0)
+    a = stx.diag(d, stx.positive_definite)
+    queries = stx.linalg.dense_entries(a), stx.solve(a, d + 1)
+    path = tmp_path / "joint.json"
+    stx.serialization.save_plan(stx.plan(queries), path)
+    dense, solution = stx.serialization.load_plan(path)(queries)
+    np.testing.assert_array_equal(dense, np.diag(d))
+    np.testing.assert_allclose(solution, (d + 1) / d)

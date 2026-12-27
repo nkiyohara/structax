@@ -126,6 +126,12 @@ workspace array; `Limits.max_stored_entries` caps the stored entries of the plan
 not replaced, and the error lists options that would fit. See
 [planning and limits](../guide/planning-and-limits.md).
 
+The planner checks the array operations recorded in each rule and in the assembled
+program, including outlined subprograms and declared map and scan bodies. It can
+inspect the inputs and outputs of an opaque external kernel, but it cannot see
+allocations inside the kernel. Kernel authors must enforce the formation limit
+there and account for temporary storage in the kernel declaration.
+
 ## 5. Derivatives
 
 The derivative of a query is the derivative of the quantity it names, stated as

@@ -455,7 +455,7 @@ def load_plan(path, *, rules: Rules | None = None):
             )
         except Unsupported as error:
             raise ValueError(f"Incompatible plan target: {error}") from error
-        check_limits(assembled.graph, assembled.program)
+        check_limits(assembled.graph, assembled.program, answers=assembled.program.results)
         records = tuple(codec.decoded.values())
         replay = lru_cache(maxsize=1)(lambda: Replay(assembled.graph))
         for check in codecs.plan_checks:
