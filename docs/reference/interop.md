@@ -280,8 +280,7 @@ for the exact inequalities.
 `lean.prove(plan)` exports Lean source and reports certificate coverage and
 gaps by output. `Proof.check(lean_root)` compiles that source. Neither step
 binds an executable or establishes an error bound for a call. Retirement of
-`lean.prove` is tracked in [#138](https://github.com/nkiyohara/structax/issues/138)
-for v0.6.0.
+`lean.prove` is tracked in [#138](https://github.com/nkiyohara/structax/issues/138).
 
 | Symbol | Role |
 |---|---|

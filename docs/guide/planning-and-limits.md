@@ -16,8 +16,10 @@ require concrete data.
 
 ## The default formation limit
 
-With the default [`stx.Limits()`](../reference/planning.md), a plan forms no matrix
-larger than the largest input array. It does not fall back to a dense factorization
+With the default [`stx.Limits()`](../reference/planning.md), a plan forms no matrix with
+more entries than the largest input array or the longest vector dimension of the queried
+operators, whichever is larger; requesting a contraction or dense readout also allows
+space for that output. It does not fall back to a dense factorization
 when a structured route is missing, and it does not switch to an iterative method that
 the query did not name or permit. A query that has no plan within the limits is refused before anything runs,
 with a list of changes that would give one.
@@ -574,7 +576,7 @@ main fields are:
 
 | Field | Meaning |
 |---|---|
-| `max_dense_entries` | The largest matrix, in entries, that a plan may form from an operator that does not store one. `None`, the default, allows the largest input array; `0` forbids forming any. `stx.to_dense` allows 1,000,000 entries when `limits` is omitted. |
+| `max_dense_entries` | The largest matrix, in entries, that a plan may form from an operator that does not store one. `None`, the default, allows the larger of the largest input array and the longest vector dimension of the queried operators (plus output space for a requested contraction or dense readout); `0` forbids forming any. `stx.to_dense` allows 1,000,000 entries when `limits` is omitted. |
 | `max_flops` | The plan's flop count, evaluated at the input sizes |
 | `max_stored_entries` | The plan's stored entries, evaluated at the input sizes |
 
