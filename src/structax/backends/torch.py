@@ -13,12 +13,9 @@ meets a tensor.
 from collections.abc import Callable
 from dataclasses import dataclass
 from functools import partial, wraps
-from itertools import count
 from operator import index as integer_index
-from threading import Lock
 from typing import Any
 from warnings import warn
-from weakref import WeakKeyDictionary, finalize, ref
 
 import array_api_compat.torch as xp
 import numpy as np
@@ -54,7 +51,21 @@ from .registration import initialize_kernels
 from .sketches import leave_one_out
 from .structured import Recurrences
 from .table import HOST_PENCILS, Capability, array_capability
-from .torch_closures import checked_call, defer_refusal, raise_refusal, run_differentiated
+from .torch_closures import (
+    _capture_checks as _capture_checks,
+)
+from .torch_closures import (
+    _capture_owners as _capture_owners,
+)
+from .torch_closures import (
+    checked_call,
+    defer_refusal,
+    raise_refusal,
+    run_differentiated,
+)
+from .torch_closures import (
+    static_check as static_check,
+)
 from .torch_loops import (
     conditional,
     conjugate_gradient,
@@ -73,89 +84,6 @@ def fullgraph():
     from torch._dynamo.symbolic_convert import InstructionTranslator
 
     return InstructionTranslator.current_tx().output.root_tx.one_graph
-
-
-@dataclass(slots=True)
-class _OwnerChecks:
-    tokens: dict[tuple[Callable, Any], int]
-    allocated: list[int]
-
-
-_capture_lock = Lock()
-_capture_ids = count(1)
-_capture_checks: dict[int, tuple[Callable, ref[Any], Any]] = {}
-_capture_owners: WeakKeyDictionary[Any, _OwnerChecks] = WeakKeyDictionary()
-
-
-def _discard_capture_checks(allocated: list[int]) -> None:
-    with _capture_lock:
-        for token in allocated:
-            _capture_checks.pop(token, None)
-
-
-def _capture_token(check: Callable, owner: Any, name: Any) -> int:
-    key = (check, name)
-    with _capture_lock:
-        record = _capture_owners.get(owner)
-        if record is None:
-            allocated: list[int] = []
-            record = _OwnerChecks({}, allocated)
-            _capture_owners[owner] = record
-            finalize(owner, _discard_capture_checks, allocated)
-        token = record.tokens.get(key)
-        if token is None:
-            token = next(_capture_ids)
-            record.tokens[key] = token
-            record.allocated.append(token)
-            _capture_checks[token] = (check, ref(owner), name)
-        return token
-
-
-@torch.library.custom_op("structax::check_captures", mutates_args=())
-def _check_captures_op(token: int) -> None:
-    entry = _capture_checks.get(token)
-    if entry is None:
-        raise Unsupported("Stale kernel binding: kernel library was released")
-    check, owner_ref, name = entry
-    owner = owner_ref()
-    if owner is None:
-        raise Unsupported("Stale kernel binding: kernel library was released")
-    change = check(owner, name)
-    if change is not None:
-        raise Unsupported(f"Stale kernel binding: {change}")
-
-
-@_check_captures_op.register_fake
-def _check_captures_fake(token: int) -> None:
-    return None
-
-
-@_check_captures_op.register_vmap
-def _check_captures_vmap(info, in_dims, token):
-    _check_captures_op(token)
-    return None, None
-
-
-_check_captures_op.register_effect(torch.library.EffectType.ORDERED)
-
-
-@torch.compiler.assume_constant_result
-def _static_check(check, owner, name, runtime):
-    # Dynamo can rebuild defaults and closure contents while tracing. Pass the
-    # owner intact so identity checks see exactly the objects sealed at binding.
-    change = check(owner, name)
-    if change is not None or not runtime:
-        return change, 0
-    return None, _capture_token(check, owner, name)
-
-
-def static_check(check, owner, name, *, runtime=False):
-    change, token = _static_check(check, owner, name, runtime)
-    if change is not None:
-        return change
-    if token:
-        _check_captures_op(token)
-    return None
 
 
 def static_union(existing, additions):

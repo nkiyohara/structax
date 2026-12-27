@@ -39,10 +39,14 @@ explicit inputs, pass immutable literals through `config=`, or declare
 ## Online Gaussian density checks
 
 `OnlineGaussian.log_prob` now probes the reconstructed dense covariance against
-the stored root along four directions and returns `UNRESOLVED` with NaN
-derivatives when rounding has lost a sharp direction (or `VIOLATED` if the
-reconstructed covariance is no longer positive definite). The online state itself
-stays `OK` so updates can continue; use float64 for longer or sharper streams.
+the stored root along four directions in O(n²) work and returns `UNRESOLVED`
+with NaN derivatives when rounding has lost a probed sharp direction (or
+`VIOLATED` if the reconstructed covariance is no longer positive definite).
+This catches generic lost sharp directions, but `OK` is not a full certificate:
+a sharp direction nearly orthogonal to all four probe starting vectors, or
+several nearly lost directions at once, can still be missed. The online state
+itself stays `OK` so updates can continue; use float64 for longer or sharper
+streams.
 
 # Migrating to Structax v0.6.0
 

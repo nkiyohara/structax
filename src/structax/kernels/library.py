@@ -347,11 +347,8 @@ class Kernels:
         runtime_guarded = frozenset(
             name
             for name, items in captures.items()
-            if any(
-                isinstance(value, (np.ndarray, partial))
-                or (specs[name].body is not None and isinstance(value, CellType))
-                for value, _ in items
-            )
+            if specs[name].body is not None
+            or any(isinstance(value, (np.ndarray, partial)) for value, _ in items)
         )
         object.__setattr__(self, "_watched", MappingProxyType(captures))
         object.__setattr__(self, "_runtime_guarded", runtime_guarded)
@@ -368,7 +365,7 @@ class Kernels:
         return cls(*(s.declaration for g in groups for s in g.specs.values()))
 
     def _check_captures(self, name=None):
-        runtime = bool(self._runtime_guarded) if name is None else name in self._runtime_guarded
+        runtime = bool(self._runtime_guarded) and (name is None or name in self._runtime_guarded)
         change = static_check(_capture_change, self, name, runtime=runtime)
         if change is not None:
             raise Unsupported(f"Stale kernel binding: {change}")
