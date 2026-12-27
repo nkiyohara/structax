@@ -11,6 +11,7 @@ import numpy as np
 
 from ..algebra import TensorNetwork
 from ..backends import by_name
+from ..kernels.library import code_signature as _code_signature
 from ..rules import Rules
 from .codecs import selected_codecs
 from .objectives import restore_selection, selection
@@ -52,47 +53,6 @@ def _source_fingerprint():
         digest.update(str(path.relative_to(root)).encode("utf8"))
         digest.update(path.read_bytes())
     return digest.digest()
-
-
-@lru_cache(maxsize=512)
-def _code_signature(code):
-    """Describe executable code independently of source location and debug metadata."""
-    from types import CodeType
-
-    def encode(value):
-        if isinstance(value, CodeType):
-            names = (
-                "co_argcount",
-                "co_posonlyargcount",
-                "co_kwonlyargcount",
-                "co_nlocals",
-                "co_stacksize",
-                "co_flags",
-                "co_code",
-                "co_consts",
-                "co_names",
-                "co_varnames",
-                "co_name",
-                "co_qualname",
-                "co_exceptiontable",
-                "co_freevars",
-                "co_cellvars",
-            )
-            return {"code": {name: encode(getattr(value, name)) for name in names}}
-        if isinstance(value, bytes):
-            return {"bytes": value.hex()}
-        if isinstance(value, slice):
-            return {"slice": [encode(value.start), encode(value.stop), encode(value.step)]}
-        if isinstance(value, (tuple, frozenset)):
-            parts = [encode(part) for part in value]
-            return {
-                type(value).__name__: sorted(parts, key=_json)
-                if isinstance(value, frozenset)
-                else parts
-            }
-        return _encode(value, records={})
-
-    return encode(code)
 
 
 def _rules_fingerprint(rules):

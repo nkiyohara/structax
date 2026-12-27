@@ -490,7 +490,6 @@ class Result(PyTreeNode, Generic[T]):
 class _Check(NamedTuple):
     status: Any
     column: bool
-    root: bool
 
 
 def _stored_field(kind, name):
@@ -530,8 +529,6 @@ def _status_fields(node, *, recovering=True):
 
 def _children(node, computed):
     """Status inspection also sees storage inside opaque value projections."""
-    if isinstance(node, Mapping):
-        return node.values()
     if isinstance(node, (tuple, list)):
         return node
     # A native dataclass flattener could itself evaluate a computed descriptor.
@@ -551,9 +548,9 @@ def _children(node, computed):
 def _stored_checks(tree, *, recovering=False):
     if _runtime.tree is None and _prepare is not None:
         _prepare()
-    checks: list[_Check] = []
+    checks: dict[tuple, _Check] = {}
 
-    def visit(node):
+    def visit(node, path):
         if node is None or isinstance(node, (bool, int, float, complex, str, bytes)):
             return
         # A foreign record may also expose a dtype. Only skip native arrays.
@@ -582,11 +579,17 @@ def _stored_checks(tree, *, recovering=False):
                 codes.append(code)
         if codes:
             column = getattr(node, "status_axes", ())[-1:] == ("column",)
-            checks.extend(_Check(code, column, node is tree) for code in codes)
-        for child in _children(node, computed):
-            visit(child)
+            for index, code in enumerate(codes):
+                checks[path, index] = _Check(code, column)
+        # A mapping's iteration order is local to this tree. Use the same
+        # keys as selection, without requiring an ordering on sibling keys.
+        children = (
+            node.items() if isinstance(node, Mapping) else enumerate(_children(node, computed))
+        )
+        for key, child in children:
+            visit(child, (*path, key))
 
-    visit(tree)
+    visit(tree, ())
     return checks
 
 
@@ -599,7 +602,7 @@ def worst_status(tree, /):
     backend.
     """
     codes: list[Any] = []
-    for check in _stored_checks(tree):
+    for check in _stored_checks(tree).values():
         code = _status_array(check.status)
         if 0 in code.shape:
             continue
@@ -646,12 +649,14 @@ def _host_scalar(value):
 def _acceptance(candidate, fallback):
     checks = _stored_checks(candidate, recovering=True)
     previous = _stored_checks(fallback, recovering=True)
-    if not checks or len(checks) != len(previous):
+    if not checks or checks.keys() != previous.keys():
         raise TypeError("recover requires matching trees with stored statuses")
-    columns = len(checks) == 1 and checks[0].column and checks[0].root
+    root = checks.get(((), 0))
+    columns = len(checks) == 1 and root is not None and root.column
     ok = None
-    for (code, column, root), (other, axis, top) in zip(checks, previous, strict=True):
-        if (column, root) != (axis, top):
+    for path, (code, column) in checks.items():
+        other, axis = previous[path]
+        if column != axis:
             raise ValueError("recover requires matching status axes and structure")
         status = _status_array(code)
         _compatible(status, _status_array(other))

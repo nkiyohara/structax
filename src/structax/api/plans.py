@@ -163,7 +163,9 @@ def _diagnose_limits(graph):
 
 
 def _pack(template, leaves):
-    if isinstance(template, (Mapping, list, tuple)):
+    if isinstance(template, Mapping):
+        return {key: _pack(child, leaves) for key, child in template.items()}
+    if isinstance(template, (list, tuple)):
         return map_container(template, lambda _, child: _pack(child, leaves))
     return next(leaves)
 

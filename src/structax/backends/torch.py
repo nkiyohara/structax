@@ -72,6 +72,13 @@ def fullgraph():
     return InstructionTranslator.current_tx().output.root_tx.one_graph
 
 
+@torch.compiler.assume_constant_result
+def static_check(check, owner, name):
+    # Dynamo can rebuild defaults and closure contents while tracing. Pass the
+    # owner intact so identity checks see exactly the objects sealed at binding.
+    return check(owner, name)
+
+
 def static_union(existing, additions):
     # Dynamo 2.15 cannot reconstruct a fresh frozenset in a resumed frame.
     # In a full graph the operator is consumed before any such break.
