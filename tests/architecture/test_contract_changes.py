@@ -471,3 +471,176 @@ def test_literal_rewrite_does_not_hide_a_changed_comparison(migration):
 def test_existing_qualified_access_survives_namespace_promotion(migration):
     before = "import structax as stx\n" + body_source("assert stx.methods.CG()")
     assert "BLOCK" not in migration(before, before + "\n# unrelated edit")
+
+
+def _compare_bodies(before, after):
+    return list(compare("tests/test_action.py", body_source(before), body_source(after)))
+
+
+@pytest.mark.parametrize(
+    "check",
+    [
+        "assert ok",
+        "np.testing.assert_allclose(x, y, rtol=1e-8)",
+        "assert_array_equal(x, y)",
+        "with pytest.raises(ValueError): run()",
+    ],
+)
+@pytest.mark.parametrize(
+    "wrapper",
+    [
+        "if False:",
+        "if ready:",
+        "while False:",
+        "for _ in ():",
+        "for _ in []:",
+        "for _ in range(0):",
+        "def unused():",
+        "async def unused():",
+        "with contextlib.suppress(AssertionError):",
+        "with suppress(Exception):",
+        "try:\n    {}\nexcept AssertionError: print(1)",
+        "try:\n    {}\nexcept (ValueError, Exception): log()",
+        "try:\n    {}\nexcept BaseException: recover()",
+        "try:\n    {}\nexcept: log()",
+        "try:\n    {}\nexcept Exception:\n    if debug: raise",
+    ],
+)
+def test_obligation_must_still_execute(check, wrapper):
+    hidden = wrapper.format(check) if "{}" in wrapper else f"{wrapper}\n    {check}"
+    assert any(f.blocking for f in _compare_bodies(check, hidden))
+    assert not _compare_bodies(hidden, hidden + "\n# unchanged")
+    assert not _compare_bodies(check, f"try:\n    {check}\nexcept Exception: log(); raise")
+
+
+@pytest.mark.parametrize(
+    "before,after",
+    [
+        ("if ready: assert ok", "if False: assert ok"),
+        ("for i in range(3): assert_close(x, y)", "for i in range(0): assert_close(x, y)"),
+        ("assert ok", "if ready: assert ok\nassert other"),
+        ("assert ok", "def unused(): assert ok\nassert other"),
+        ("assert ok", "if False: assert_equal(ok, True)"),
+        ("with pytest.raises(Error): run()", "pytest.raises(Error)"),
+        ("assert ok", "try: assert ok\nexcept Exception:\n    if debug: return\n    raise"),
+        ("assert_close(x, y)", "False and assert_close(x, y)"),
+        ("assert ok", "try: assert ok\nexcept Exception: pass"),
+        ("with pytest.raises(Error): run()", "return\nwith pytest.raises(Error): run()"),
+    ],
+)
+def test_reachability_changes_are_detected(before, after):
+    assert any(f.blocking for f in _compare_bodies(before, after))
+    assert not _compare_bodies(before, before + "\nif ready: assert extra")
+
+
+@pytest.mark.parametrize(
+    "source",
+    [
+        "def test_x(): assert ok\ntest_x.__test__ = False",
+        "class TestX:\n    __test__ = False\n    def test_x(self): assert ok",
+        "class TestX:\n    def test_x(self): assert ok\nTestX.__test__ = False",
+        "__test__ = False\ndef test_x(): assert ok",
+    ],
+)
+def test_pytest_collection_cannot_be_disabled(source):
+    enabled = source.replace("False", "True")
+    assert any(f.blocking for f in compare("tests/test_x.py", enabled, source))
+    assert not list(compare("tests/test_x.py", source, enabled))
+
+
+@pytest.mark.parametrize(
+    "binding",
+    [
+        "assert_allclose = lambda *a, **kw: None",
+        "def assert_allclose(*args): pass",
+        "from other import noop as assert_allclose",
+        "np.testing.assert_allclose = noop",
+    ],
+)
+@pytest.mark.parametrize("local", [False, True])
+def test_helper_shadow_is_detected(binding, local):
+    helper = "np.testing.assert_allclose" if binding.startswith("np.") else "assert_allclose"
+    check = f"{helper}(x, y)"
+    before = body_source(check)
+    after = body_source(binding + "\n" + check) if local else binding + "\n" + before
+    assert any(f.blocking for f in compare("tests/test_x.py", before, after))
+    assert not list(compare("tests/test_x.py", before, after.replace("allclose", "other", 1)))
+
+
+@pytest.mark.parametrize(
+    "template",
+    [
+        "assert_allclose({}, y, rtol={})",
+        "assert_allclose({}, y, {})",
+        "assert_close({}, y, tol={})",
+        "assert {} == pytest.approx(y, rel={})",
+        "assert {} == pytest.approx(y, abs={})",
+        "check({}, eps_multiple={})",
+        "assert {} < {} * scale",
+    ],
+)
+def test_tolerances_stay_with_their_operands(template):
+    strict = template.format("x", "1e-9")
+    loose = template.format("z", "0.1")
+    before = strict + "\n" + loose
+    swapped = template.format("x", "0.1") + "\n" + template.format("z", "1e-9")
+    assert any(f.blocking for f in _compare_bodies(before, swapped))
+    assert not _compare_bodies(before, loose + "\n" + strict)
+    assert not _compare_bodies(before, before + "\n" + loose)
+    duplicate = strict + "\n" + strict
+    assert any(f.blocking for f in _compare_bodies(duplicate, duplicate.replace("1e-9", "1", 1)))
+
+
+@pytest.mark.parametrize(
+    "template",
+    [
+        "assert err < {}",
+        "assert_close(x, y, tol={})",
+        "assert_allclose(x, y, atol={})",
+        "assert x == pytest.approx(y, rel={})",
+        "assert np.isclose(x, y, rtol={})",
+    ],
+)
+@pytest.mark.parametrize(
+    "original,larger,equal",
+    [
+        ("1e-6", "1e-3", "0.000001"),
+        ("1e-10 * s", "1e-1 * s", "s * 1e-10"),
+        ("8 * eps", "8e6 * eps", "eps * 16 / 2"),
+        ("1e-10 * s / 2", "s * 1e-1 / 2", "5e-11 * s"),
+    ],
+)
+def test_scaled_bounds_have_a_direction(template, original, larger, equal):
+    before, after = template.format(original), template.format(larger)
+    assert any(f.blocking for f in _compare_bodies(before, after))
+    assert not _compare_bodies(after, before + "\nassert extra")
+    assert not _compare_bodies(before, template.format(equal))
+    unknown = _compare_bodies(before, template.format("other_scale"))
+    assert unknown and not any(f.blocking for f in unknown)
+
+
+def test_strict_scaled_bound_and_explicit_tolerance():
+    strict, inclusive = "assert err < 8 * eps", "assert err <= eps * 8"
+    assert any(f.blocking for f in _compare_bodies(strict, inclusive))
+    assert not _compare_bodies(inclusive, strict)
+    check = "assert_close(x, y, tol=1e-9)"
+    assert any(f.blocking for f in _compare_bodies(check, "assert_close(x, y)"))
+    assert not _compare_bodies(check, check + "  # detail")
+
+
+def test_conditional_calls_keep_their_own_tolerances():
+    before = "if ready: assert_close(x, y, atol=1e-9)\nelse: assert_close(x, y, atol=0.1)"
+    swapped = "if ready: assert_close(x, y, atol=0.1)\nelse: assert_close(x, y, atol=1e-9)"
+    assert any(f.blocking for f in _compare_bodies(before, swapped))
+    assert not _compare_bodies(before, before.replace("0.1", "1e-9"))
+
+
+def test_added_helper_and_unrelated_local_do_not_shadow_existing_check():
+    check = "assert ok"
+    assert not _compare_bodies(check, check + "\nnp.testing.assert_allclose(a, b)")
+    assert not _compare_bodies(
+        "assert_close(a, b)", "def helper(): assert_close = noop\nassert_close(a, b)"
+    )
+    before = body_source("assert_close(a, b)")
+    after = before.replace("action()", "action(assert_close)")
+    assert any(f.blocking for f in compare("tests/test_x.py", before, after))

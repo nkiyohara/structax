@@ -453,3 +453,109 @@ def test_merge_requires_each_artifact_and_preserves_duplicate_outcomes(tmp_path)
     path.unlink()
     with pytest.raises(FileNotFoundError, match="manifest.json"):
         merge(tmp_path, "3.11", 2)
+
+
+def _torch_mark(node):
+    if isinstance(node, (ast.List, ast.Tuple)):
+        return any(map(_torch_mark, node.elts))
+    return ast.unparse(node.func if isinstance(node, ast.Call) else node) == "pytest.mark.torch"
+
+
+def _torch_cases(values):
+    """Include string cases marked by support.backends.pytest_collection_modifyitems."""
+    if not isinstance(values, (ast.List, ast.Tuple)):
+        return False
+    for case in values.elts:
+        if isinstance(case, ast.Call) and ast.unparse(case.func) == "pytest.param":
+            if any(k.arg == "marks" and _torch_mark(k.value) for k in case.keywords):
+                return True
+            args = case.args
+        else:
+            args = case.elts if isinstance(case, ast.Tuple) else [case]
+        if any(
+            isinstance(arg, ast.Constant) and arg.value in {"torch", "torch32", "interop.torch"}
+            for arg in args
+        ):
+            return True
+    return False
+
+
+def _torch_fixtures(tree):
+    return {
+        node.name
+        for node in tree.body
+        if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef))
+        for decorator in node.decorator_list
+        if isinstance(decorator, ast.Call) and ast.unparse(decorator.func) == "pytest.fixture"
+        if any(k.arg == "params" and _torch_cases(k.value) for k in decorator.keywords)
+    }
+
+
+def _unmarked_torch_tests(tree, fixtures=(), prefix=""):
+    if any(map(_torch_mark, getattr(tree, "decorator_list", ()))):
+        return
+    fixtures = set(fixtures) | _torch_fixtures(tree)
+    for node in tree.body:
+        if isinstance(node, (ast.Assign, ast.AnnAssign)) and node.value:
+            targets = node.targets if isinstance(node, ast.Assign) else [node.target]
+            if any(ast.unparse(t) == "pytestmark" for t in targets) and _torch_mark(node.value):
+                return
+    for node in tree.body:
+        if isinstance(node, ast.ClassDef):
+            yield from _unmarked_torch_tests(node, fixtures, prefix + node.name + ".")
+        if not isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
+            continue
+        if not node.name.startswith("test") or not any(
+            isinstance(call, ast.Call)
+            and ast.unparse(call.func).split(".")[-1] == "importorskip"
+            and call.args
+            and isinstance(call.args[0], ast.Constant)
+            and call.args[0].value == "torch"
+            for call in ast.walk(node)
+        ):
+            continue
+        if any(arg.arg in fixtures for arg in (*node.args.args, *node.args.kwonlyargs)):
+            continue
+        if not any(
+            _torch_mark(d)
+            or (
+                isinstance(d, ast.Call)
+                and ast.unparse(d.func) == "pytest.mark.parametrize"
+                and len(d.args) >= 2
+                and _torch_cases(d.args[1])
+            )
+            for d in node.decorator_list
+        ):
+            yield prefix + node.name
+
+
+def test_torch_imports_are_selected_by_the_torch_job():
+    root = ROOT / "tests"
+    fixtures = _torch_fixtures(ast.parse((root / "support/backends.py").read_text()))
+    missing = []
+    for path in sorted(root.rglob("*.py")):
+        source = path.read_text()
+        if "importorskip" in source:
+            for name in _unmarked_torch_tests(ast.parse(source), fixtures):
+                missing.append(f"{path.relative_to(root)}::{name}")
+    assert not missing, missing
+
+
+@pytest.mark.parametrize(
+    "marker",
+    [
+        "@pytest.mark.torch\n",
+        "pytestmark = [pytest.mark.torch]\n",
+        "@pytest.mark.torch\nclass TestBackend:\n    ",
+        "class TestBackend:\n    pytestmark = pytest.mark.torch\n    ",
+        "@pytest.mark.parametrize('n', [pytest.param(1, marks=pytest.mark.torch)])\n",
+        "@pytest.mark.parametrize('backend', ['jax', 'torch'])\n",
+        "@pytest.fixture(params=['jax', 'torch'])\ndef backend(request): return request.param\n",
+    ],
+)
+def test_torch_guard_requires_a_marker_in_the_correct_scope(marker):
+    test = "def test_action(backend, n): pytest.importorskip('torch')"
+    source = marker + test
+    assert not list(_unmarked_torch_tests(ast.parse(source)))
+    assert list(_unmarked_torch_tests(ast.parse(marker.replace("torch", "jax") + test)))
+    assert not list(_unmarked_torch_tests(ast.parse(test.replace("torch", "jax"))))
