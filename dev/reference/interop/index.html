@@ -1968,7 +1968,7 @@
   <span class="md-ellipsis">
     
   
-  Migrating to Structax v0.6.0
+  Migrating to Structax v0.7.0
 
     
   </span>
@@ -4544,6 +4544,23 @@
     </span>
   </a>
   
+    <nav class="md-nav" aria-label="Obligation">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#structax.interop.lean.Obligation.upstream" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        <code class="doc-symbol doc-symbol-toc doc-symbol-attribute"></code>&nbsp;upstream
+      </span>
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
 </li>
         
           <li class="md-nav__item">
@@ -6360,6 +6377,23 @@
       </span>
     </span>
   </a>
+  
+    <nav class="md-nav" aria-label="Obligation">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#structax.interop.lean.Obligation.upstream" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        <code class="doc-symbol doc-symbol-toc doc-symbol-attribute"></code>&nbsp;upstream
+      </span>
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
   
 </li>
         
@@ -11417,7 +11451,7 @@ verdict in time, or <code>unavailable</code> when it is missing or did not confi
 
   
       dataclass
-   (structax.interop.lean.Obligation)" href="./#structax.interop.lean.Obligation">Obligation</a></span><span class="p">,</span> <span class="o">...</span><span class="p">]</span> <span class="o">=</span> <span class="p">(),</span>
+   (structax.interop.lean._citations.Obligation)" href="./#structax.interop.lean.Obligation">Obligation</a></span><span class="p">,</span> <span class="o">...</span><span class="p">]</span> <span class="o">=</span> <span class="p">(),</span>
 <a id="__codelineno-0-17" name="__codelineno-0-17" href="#__codelineno-0-17"></a>    <span class="n">numerical_specs</span><span class="p">:</span> <span class="n"><span title="tuple">tuple</span></span><span class="p">[</span><span class="n"><a class="autorefs autorefs-internal" title="            NumericalSpec
 
 
@@ -11543,8 +11577,7 @@ on their successful value paths. <code>gaps</code> records unsupported roots or 
 
     <div class="doc doc-contents ">
 
-        <p>The emitted evidence by kind: complete root certificates, the algebraic and
-definitional theorem references, and the numerical specifications.</p>
+        <p>Group certificates, resolved references by role and numerical specifications.</p>
 
     </div>
 
@@ -11652,13 +11685,13 @@ accepts the file. This offline audit never binds or runs a program.</p>
 
   
       dataclass
-   (structax.interop.lean.Obligation)" href="./#structax.interop.lean.Obligation">Obligation</a></span><span class="p">,</span> <span class="o">...</span><span class="p">],</span>
+   (structax.interop.lean._citations.Obligation)" href="./#structax.interop.lean.Obligation">Obligation</a></span><span class="p">,</span> <span class="o">...</span><span class="p">],</span>
 <a id="__codelineno-0-4" name="__codelineno-0-4" href="#__codelineno-0-4"></a>    <span class="n">definitional</span><span class="p">:</span> <span class="n"><span title="tuple">tuple</span></span><span class="p">[</span><span class="n"><a class="autorefs autorefs-internal" title="            Obligation
 
 
   
       dataclass
-   (structax.interop.lean.Obligation)" href="./#structax.interop.lean.Obligation">Obligation</a></span><span class="p">,</span> <span class="o">...</span><span class="p">],</span>
+   (structax.interop.lean._citations.Obligation)" href="./#structax.interop.lean.Obligation">Obligation</a></span><span class="p">,</span> <span class="o">...</span><span class="p">],</span>
 <a id="__codelineno-0-5" name="__codelineno-0-5" href="#__codelineno-0-5"></a>    <span class="n">numerical</span><span class="p">:</span> <span class="n"><span title="tuple">tuple</span></span><span class="p">[</span><span class="n"><a class="autorefs autorefs-internal" title="            NumericalSpec
 
 
@@ -11697,7 +11730,13 @@ accepts the file. This offline audit never binds or runs a program.</p>
   
       dataclass
    (structax.interop.lean._manifest.CertificateGap)" href="./#structax.interop.lean.CertificateGap">CertificateGap</a></span><span class="p">,</span> <span class="o">...</span><span class="p">]</span> <span class="o">=</span> <span class="p">(),</span>
-<a id="__codelineno-0-13" name="__codelineno-0-13" href="#__codelineno-0-13"></a><span class="p">)</span>
+<a id="__codelineno-0-13" name="__codelineno-0-13" href="#__codelineno-0-13"></a>    <span class="n">delegations</span><span class="p">:</span> <span class="n"><span title="tuple">tuple</span></span><span class="p">[</span><span class="n"><a class="autorefs autorefs-internal" title="            Obligation
+
+
+  
+      dataclass
+   (structax.interop.lean._citations.Obligation)" href="./#structax.interop.lean.Obligation">Obligation</a></span><span class="p">,</span> <span class="o">...</span><span class="p">]</span> <span class="o">=</span> <span class="p">(),</span>
+<a id="__codelineno-0-14" name="__codelineno-0-14" href="#__codelineno-0-14"></a><span class="p">)</span>
 </code></pre></div>
 
     <div class="doc doc-contents first">
@@ -11706,8 +11745,8 @@ accepts the file. This offline audit never binds or runs a program.</p>
 
         <p>Evidence emitted by the exporter. Lean must compile the source to check it.</p>
 <p><code>end_to_end</code> identifies complete root certificates and their selected steps.
-<code>algebraic</code> and <code>definitional</code> classify resolved rule references, including
-those on certified roots. Neither class measures proofs of rule implementations.
+<code>algebraic</code>, <code>definitional</code> and <code>delegations</code> classify resolved rule references,
+including those on certified roots. These are not proofs of rule implementations.
 <code>validations</code> and <code>unvalidated</code> describe selected applications. <code>numerical</code>
 identifies runtime specifications. Count complete roots against <code>roots</code>.</p>
 <p><code>bounds</code> and <code>bound_gaps</code> partition the forward outputs by availability
@@ -11974,16 +12013,14 @@ the query and the successful computation with their intended semantics.</p>
 
   
       dataclass
-   (structax.rules.Rule)" href="../planning/#structax.rules.Rule">Rule</a></span><span class="p">,</span> <span class="n">theorem</span><span class="p">:</span> <span class="n"><span title="str">str</span></span> <span class="o">|</span> <span class="kc">None</span><span class="p">)</span>
+   (structax.rules.core.Rule)" href="../planning/#structax.rules.Rule">Rule</a></span><span class="p">,</span> <span class="n">theorem</span><span class="p">:</span> <span class="n"><span title="str">str</span></span> <span class="o">|</span> <span class="kc">None</span><span class="p">)</span>
 </code></pre></div>
 
     <div class="doc doc-contents first">
 
 
 
-        <p>An exact rule and the theorem available to discharge its algebraic obligation.</p>
-<p>Instantiation on the selected inputs and discharge of the theorem's premises
-are tracked separately in <code>Proof.validations</code> and <code>Proof.unvalidated</code>.</p>
+        <p>A reference and the scope of its claim. Instantiation is tracked separately.</p>
 
 
 
@@ -12002,6 +12039,30 @@ are tracked separately in <code>Proof.validations</code> and <code>Proof.unvalid
 
 
 
+
+<div class="doc doc-object doc-attribute">
+
+
+
+<h4 id="structax.interop.lean.Obligation.upstream" class="doc doc-heading">
+<code class="doc-symbol doc-symbol-heading doc-symbol-attribute"></code>            <span class="doc doc-object-name doc-attribute-name">upstream</span>
+
+
+  <span class="doc doc-labels">
+      <small class="doc doc-label doc-label-property"><code>property</code></small>
+  </span>
+
+<a href="#structax.interop.lean.Obligation.upstream" class="headerlink" title="Permanent link">&para;</a></h4>
+<div class="language-python doc-signature highlight"><pre><span></span><code><a id="__codelineno-0-1" name="__codelineno-0-1" href="#__codelineno-0-1"></a><span class="n">upstream</span><span class="p">:</span> <span class="n"><span title="str">str</span></span> <span class="o">|</span> <span class="kc">None</span>
+</code></pre></div>
+
+    <div class="doc doc-contents ">
+
+        <p>The obligation that the cited implication consumes, if any.</p>
+
+    </div>
+
+</div>
 
 
 
