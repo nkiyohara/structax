@@ -6374,6 +6374,8 @@ A failed update poisons the entire state until explicitly recovered.</p>
     <div class="doc doc-contents ">
 
         <p>Expose a law guarded by this state's stored status.</p>
+<p>A dense state forms its covariance from the root, which rounds the entries.
+<code>log_prob</code> on the state probes for a lost direction. This law does not.</p>
 
 
     </div>
@@ -6401,6 +6403,10 @@ A failed update poisons the entire state until explicitly recovered.</p>
     <div class="doc doc-contents ">
 
         <p>Return the log density of each event.</p>
+<p>A dense state forms its covariance from its root, and rounding can lose a
+direction that the observations have made sharp. The density is then
+<code>UNRESOLVED</code> if a fixed set of probes finds the loss. The probes can miss
+a direction that is nearly orthogonal to all of them.</p>
 
 
     </div>
