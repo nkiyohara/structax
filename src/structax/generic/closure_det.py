@@ -664,7 +664,11 @@ def _congruent_logdet(a, forms):
         real = kernels.real(values)
         positive = real > 0
         if values.dtype.kind == "c":
-            positive = positive & kernels.eq(kernels.imag(values), 0)
+            # Compare each pivot with its conjugate on its own scale. FFT
+            # roundoff grows with the number of stages, not the grid size.
+            stages = max(1, (int(values.shape[0]) - 1).bit_length())
+            tolerance = checks.structure_tolerance(stages, real.dtype)
+            positive = positive & (2 * kernels.abs(kernels.imag(values)) <= tolerance * real)
         positive = kernels.all(positive)
         resolved = kernels.all(kernels.isfinite(values))
         status = verify_promise(positive_definite, a, (positive | ~resolved) & nonsingular)
