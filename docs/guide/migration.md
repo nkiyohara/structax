@@ -14,6 +14,8 @@ For offline Lean audits, inspect `Obligation.role` and `Obligation.upstream`.
 `Proof.coverage.delegations` lists references that require another obligation.
 Count these separately from `algebraic` and `definitional` references.
 New differential citations need a reviewed theorem domain for their query.
+For an out-of-tree citation without one, `lean.prove` reports an audit gap
+for the affected output and derivative mode.
 
 # Migrating to Structax v0.6.0
 

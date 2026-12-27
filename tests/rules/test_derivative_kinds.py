@@ -565,3 +565,41 @@ def test_metric_eigenvalues_inherit_exact_eigenpairs():
     assert any(r.name == "metric_eigenvalues" for r in plan.rules_used)
     assert plan.exact
     assert [s.kind for s in plan.derivative_semantics] == ["exact"]
+
+
+def test_exact_methods_do_not_hide_a_numerical_fusion():
+    from structax import kernels
+    from structax.queries import DiagonalEntries
+
+    @reduction(Trace, method=Direct)
+    def direct_trace(a: Dense, method: Direct):
+        return kernels.sum(kernels.diagonal(a.matrix))
+
+    @reduction(DiagonalEntries, method=Direct)
+    def direct_diagonal(a: Dense, method: Direct):
+        return kernels.diagonal(a.matrix)
+
+    def paired(queries, identify):
+        trace, diagonal = queries
+        if identify(trace.operator) == identify(diagonal.operator):
+            yield trace.operator, queries
+
+    @stx.rules.fusion(paired, guarantee="numerical")
+    def estimated_diagonal(a, queries):
+        diagonal = kernels.diagonal(a.matrix)
+        return kernels.sum(diagonal), diagonal
+
+    a = operator()
+    rules = stx.rules.Rules((direct_trace, direct_diagonal, estimated_diagonal))
+    plan = stx.plan((stx.trace(a, method=Direct()), stx.diagonal(a, method=Direct())), rules=rules)
+    assert plan.rules_used == (estimated_diagonal,)
+    assert not plan.exact
+    assert [(s.kind, s.order) for s in plan.derivative_semantics] == [("surrogate", 1)] * 2
+
+
+def test_fused_complete_sketch_sweeps_keep_their_exact_derivatives():
+    a = operator(jnp.eye(6))
+    queries = (stx.trace(a, method=XTrace(16), key=KEY), stx.diagonal(a, method=XDiag(16), key=KEY))
+    plan = stx.plan(queries)
+    assert any(r.name == "shared_probes" for r in plan.rules_used)
+    assert [(s.kind, s.order) for s in plan.derivative_semantics] == [("exact", None)] * 2
