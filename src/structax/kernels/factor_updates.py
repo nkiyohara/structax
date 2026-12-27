@@ -62,13 +62,8 @@ def cholesky_update(lower, u, weights, *, bandwidth=None, rtol=None, backend):
         raise ValueError("Incompatible Cholesky factor, update, or weight shapes")
     if band and not 0 <= width < max(n, 1):
         raise ValueError("The bandwidth must lie between zero and n - 1")
-    real_info = np.finfo(k.dtype_of(k.real(lower).dtype))
-    eps = real_info.eps
-    tiny = float(real_info.tiny)
-    safe_lo = float(np.sqrt(real_info.tiny))
-    is_complex = k.dtype_of(lower.dtype).kind == "c"
+    eps = np.finfo(k.dtype_of(k.real(lower).dtype)).eps
     cutoff = _relative_tolerance(rtol, eps)
-    downdate_lo = float(np.sqrt(real_info.tiny / max(cutoff, eps)) * 4.0)
     indices = k.arange(u, n=n)
     if band:
         offsets = k.arange(lower, n=width + 1)
@@ -113,40 +108,19 @@ def cholesky_update(lower, u, weights, *, bandwidth=None, rtol=None, backend):
             xi = x[0] if band else k.gather(x, i)
             magnitude = k.abs(sign)
             weight_root = k.where(magnitude > 0, k.sqrt(k.where(magnitude > 0, magnitude, 1)), 0)
-            xi_term = k.abs(xi) * weight_root
-            scale = k.maximum(k.abs(d), xi_term)
-            scale_pos = k.where(scale > 0, scale, 1)
-            # Only detach scale_pos when large (> 2**16), where JAX 0.10.2's 1/scale**2
-            # reverse pass can flush under tiny cotangents. For real pivots inside
-            # [sqrt(tiny), 1] where both d^2 and |xi|*(|w|*|xi|) are strictly normal,
-            # unit scale also avoids shrinking bar_radicand = g * scale under tiny g.
-            scale_safe = k.where(scale_pos > 65536.0, backend.stop_gradient(scale_pos), scale_pos)
-            if is_complex:
-                safe_scale = scale_safe
-                xi_s = xi / safe_scale
-                radicand = (d / safe_scale) ** 2 + k.real(k.conj(xi_s) * (sign * xi_s))
-                radicand_norm = radicand
-            else:
-                zero_xi = k.eq(k.abs(xi), 0)
-                unit_scale = (
-                    (k.abs(d) >= safe_lo)
-                    & (scale <= 1)
-                    & (zero_xi | ((xi_term >= safe_lo) & (magnitude >= tiny)))
-                    & ((sign >= 0) | (scale >= downdate_lo))
-                )
-                safe_scale = k.where(unit_scale, 1, scale_safe)
-                xi_s = xi / safe_scale
-                radicand = (d / safe_scale) ** 2 + k.real(k.conj(xi_s) * (sign * xi_s))
-                scale_det = backend.stop_gradient(scale_pos)
-                xi_norm = backend.stop_gradient(xi) / scale_det
-                radicand_norm = (backend.stop_gradient(d) / scale_det) ** 2 + k.real(
-                    k.conj(xi_norm) * (backend.stop_gradient(sign) * xi_norm)
-                )
-            finite = (
-                k.isfinite(radicand) & k.isfinite(radicand_norm) & k.isfinite(d) & k.isfinite(xi)
+            scale = k.maximum(k.abs(d), k.abs(xi) * weight_root)
+            safe_scale = k.where(scale > 0, scale, 1)
+            # Only detach safe_scale when large (> 2**16), where JAX 0.10.2's 1/safe_scale**2
+            # reverse pass can flush under tiny cotangents. For scale <= 2**16, stay identical
+            # to the un-detached scaling formula.
+            safe_scale = k.where(
+                safe_scale > 65536.0, backend.stop_gradient(safe_scale), safe_scale
             )
-            positive = (d > 0) & (radicand_norm > 0) & (radicand > 0) & k.eq(k.imag(original), 0)
-            resolved = finite & positive & (radicand_norm > cutoff)
+            xi_s = xi / safe_scale
+            radicand = (d / safe_scale) ** 2 + k.real(k.conj(xi_s) * (sign * xi_s))
+            finite = k.isfinite(radicand) & k.isfinite(d) & k.isfinite(xi)
+            positive = (d > 0) & (radicand > 0) & k.eq(k.imag(original), 0)
+            resolved = finite & positive & (radicand > cutoff)
             failure = k.where(finite & ~positive, 3, 2)
             code = k.maximum(code, k.where(resolved, 0, failure))
             r = k.where(resolved, safe_scale * k.sqrt(k.where(resolved, radicand, 1)), 1)
