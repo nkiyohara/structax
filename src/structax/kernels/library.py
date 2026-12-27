@@ -306,7 +306,7 @@ def _capture_change(library, name) -> str | None:
     return None
 
 
-@dataclass(frozen=True, slots=True, init=False, eq=False)
+@dataclass(frozen=True, slots=True, weakref_slot=True, init=False, eq=False)
 class Kernels:
     """An explicit collection. Importing another provider never mutates it."""
 
@@ -314,6 +314,7 @@ class Kernels:
     fingerprint: str
     live_only: tuple[str, ...]
     _watched: Mapping[str, tuple] = field(repr=False)
+    _runtime_guarded: frozenset[str] = field(repr=False)
 
     def __init__(self, *operations):
         specs = {}
@@ -343,7 +344,17 @@ class Kernels:
             for _, spec in sorted(specs.items())
         )
         captures = {name: tuple(items) for name, items in watched.items() if items}
+        runtime_guarded = frozenset(
+            name
+            for name, items in captures.items()
+            if any(
+                isinstance(value, (np.ndarray, partial))
+                or (specs[name].body is not None and isinstance(value, CellType))
+                for value, _ in items
+            )
+        )
         object.__setattr__(self, "_watched", MappingProxyType(captures))
+        object.__setattr__(self, "_runtime_guarded", runtime_guarded)
         if live:
             contracts += (uuid4().hex,)
         object.__setattr__(self, "specs", MappingProxyType(specs))
@@ -357,7 +368,8 @@ class Kernels:
         return cls(*(s.declaration for g in groups for s in g.specs.values()))
 
     def _check_captures(self, name=None):
-        change = static_check(_capture_change, self, name)
+        runtime = bool(self._runtime_guarded) if name is None else name in self._runtime_guarded
+        change = static_check(_capture_change, self, name, runtime=runtime)
         if change is not None:
             raise Unsupported(f"Stale kernel binding: {change}")
 

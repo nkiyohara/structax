@@ -1,8 +1,11 @@
 """Portable kernel identity covers implementations, callbacks and captured settings."""
 
+import gc
 import os
+import shutil
 import subprocess
 import sys
+import weakref
 from functools import partial
 
 import numpy as np
@@ -431,3 +434,147 @@ def test_fullgraph_checks_original_portable_captures(mutation):
         scale = (3.0,)
         with pytest.raises(torch._dynamo.exc.Unsupported, match="Stale kernel binding"):
             run(x)
+
+
+_HAS_CXX = bool(os.environ.get("CXX") or shutil.which("g++") or shutil.which("clang++"))
+_TORCH_COMPILERS = [
+    "eager",
+    "aot_eager",
+    pytest.param(
+        "inductor",
+        marks=pytest.mark.skipif(not _HAS_CXX, reason="Inductor needs a C++ compiler"),
+    ),
+]
+
+
+@pytest.mark.torch
+@pytest.mark.parametrize("compiler", _TORCH_COMPILERS)
+def test_fullgraph_rejects_mutated_portable_array_capture(compiler):
+    torch = pytest.importorskip("torch")
+    scale = np.array([2.0], dtype=np.float32)
+
+    def gain(x):
+        return x * scale[0]
+
+    backend = by_name("torch")
+    library = k.Kernels(_declare(gain))
+    binding = library.bind(backend)
+    ref = binding.resolve("gain")
+
+    @torch.compile(fullgraph=True, backend=compiler, isolate_recompiles=True)
+    def run(x):
+        return routine(backend, ref)(x)
+
+    x = torch.ones(2, dtype=torch.float32)
+    torch.testing.assert_close(run(x), 2.0 * x)
+    with torch.compiler.set_stance("fail_on_recompile"):
+        torch.testing.assert_close(run(3.0 * x), 6.0 * x)
+        scale[0] = 5.0
+        with pytest.raises(stx.Unsupported, match="Stale kernel binding"):
+            run(x)
+
+
+@pytest.mark.torch
+def test_fullgraph_unmodified_portable_array_capture_stays_one_graph():
+    torch = pytest.importorskip("torch")
+    scale = np.array([2.0], dtype=np.float32)
+
+    def gain(x):
+        return x * scale[0]
+
+    backend = by_name("torch")
+    library = k.Kernels(_declare(gain))
+    binding = library.bind(backend)
+    ref = binding.resolve("gain")
+
+    graphs = 0
+
+    def count(gm, example_inputs):
+        nonlocal graphs
+        graphs += 1
+        return gm.forward
+
+    @torch.compile(fullgraph=True, backend=count, isolate_recompiles=True)
+    def run(x):
+        return routine(backend, ref)(x)
+
+    x = torch.ones(2, dtype=torch.float32)
+    torch.testing.assert_close(run(x), 2.0 * x)
+    assert graphs == 1
+    with torch.compiler.set_stance("fail_on_recompile"):
+        torch.testing.assert_close(run(3.0 * x), 6.0 * x)
+        torch.testing.assert_close(run(-x), -2.0 * x)
+        assert graphs == 1
+        scale[0] = 5.0
+        with pytest.raises(stx.Unsupported, match="Stale kernel binding"):
+            run(x)
+        assert graphs == 1
+
+
+@pytest.mark.torch
+@pytest.mark.parametrize("compiler", _TORCH_COMPILERS)
+def test_fullgraph_compiled_plan_rejects_mutated_portable_array_capture(compiler):
+    torch = pytest.importorskip("torch")
+    from structax.operators import Diagonal
+    from structax.queries import Apply
+    from structax.rules import Rules, reduction
+
+    scale = np.array([2.0], dtype=np.float32)
+    gain = _declare(
+        lambda x: x * scale[0],
+        requires=("mul",),
+        modes=("eager", "compiled", "batched", "differentiated"),
+    )
+
+    @reduction(Apply)
+    def apply_gain(a: Diagonal, vector):
+        return gain(vector) * a.values
+
+    rules = Rules((apply_gain,)).with_kernels(k.Kernels.compose(k.CORE, k.Kernels(gain)))
+    d = torch.ones(2, dtype=torch.float32)
+    v = torch.ones(2, dtype=torch.float32)
+    plan = stx.plan(stx.apply(stx.diag(d), v), rules=rules)
+
+    @torch.compile(fullgraph=True, backend=compiler, isolate_recompiles=True)
+    def run(diag_values, vector):
+        return plan(stx.apply(stx.diag(diag_values), vector))
+
+    torch.testing.assert_close(run(d, v), 2.0 * d * v)
+    with torch.compiler.set_stance("fail_on_recompile"):
+        torch.testing.assert_close(run(2.0 * d, v), 4.0 * d * v)
+        scale[0] = 5.0
+        with pytest.raises(stx.Unsupported, match="Stale kernel binding"):
+            run(d, v)
+
+
+@pytest.mark.torch
+def test_torch_capture_check_registry_releases_collected_libraries():
+    torch = pytest.importorskip("torch")
+    from structax.backends import torch as torch_backend
+    from structax.kernels.library import _bind
+
+    def build_and_warm():
+        scale = np.array([2.0], dtype=np.float32)
+
+        def gain(x):
+            return x * scale[0]
+
+        backend = by_name("torch")
+        library = k.Kernels(_declare(gain))
+        ref = library.bind(backend).resolve("gain")
+
+        @torch.compile(fullgraph=True, backend="eager", isolate_recompiles=True)
+        def run(x):
+            return routine(backend, ref)(x)
+
+        run(torch.ones(2, dtype=torch.float32))
+        tokens = tuple(torch_backend._capture_owners[library].allocated)
+        return weakref.ref(library), tokens
+
+    library_ref, tokens = build_and_warm()
+    assert tokens and all(token in torch_backend._capture_checks for token in tokens)
+    _bind.cache_clear()
+    torch._dynamo.reset()
+    gc.collect()
+    assert library_ref() is None
+    assert all(token not in torch_backend._capture_checks for token in tokens)
