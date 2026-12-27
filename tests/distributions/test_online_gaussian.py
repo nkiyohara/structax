@@ -2657,6 +2657,7 @@ def test_scaled_mul3_complex_and_transforms(autodiff_backend, dtype):
         (8.34e-16, 7.79e-20, -2.95e7),
         (1.61e-16, 6.15e-32, 4.74e29),
         (4.86e-19, 8.64e-20, 1.0),
+        (0.21331122517585754, 2.228316810556026e-20, 3.177343918821493e37),
     ):
         r_c, code_c = cholesky_update(
             ar([[d_c, 1.0], [0.0, 0.0]]), ar([[u_c], [0.0]]), ar([wt_c]), bandwidth=1
@@ -2665,7 +2666,33 @@ def test_scaled_mul3_complex_and_transforms(autodiff_backend, dtype):
         expected_r = np.sqrt(np.float64(d_c) ** 2 + np.float64(wt_c) * np.float64(u_c) ** 2)
         assert_close(r_c[0, 0], expected_r, rtol=1e-5, atol=0)
 
-    # Complex cholesky_update near sqrt(tiny) avoids subnormal Re/Im squaring loss.
+    # Complex cholesky_update near sqrt(tiny) and under extreme weights avoids Re/Im squaring loss.
+    u_cw_re, w_cw = (
+        (float(0.75 * 2.0**-63), float(2.0**125))
+        if dtype == np.float32
+        else (float(0.75 * 2.0**-511), float(2.0**1021))
+    )
+    r_cw, code_cw = cholesky_update(
+        ac([[1.0, 1.0], [0.0, 0.0]]),
+        ac([[complex(u_cw_re, u_cw_re)], [0.0]]),
+        ar([w_cw]),
+        bandwidth=1,
+    )
+    assert int(code_cw) == 0
+    assert_close(r_cw[0, 0].real, 1.25, rtol=1e-5, atol=0)
+
+    d_cxw = 0.12216860055923462
+    u_cxw = -1.0158807858949036e-20 + 1.3231622275870145e-20j
+    w_cxw = 3.250294422033307e37
+    r_cxw, code_cxw = cholesky_update(
+        ac([[d_cxw, 1.0], [0.0, 0.0]]), ac([[u_cxw], [0.0]]), ar([w_cxw]), bandwidth=1
+    )
+    assert int(code_cxw) == 0
+    expected_cxw = np.sqrt(
+        np.float64(d_cxw) ** 2
+        + np.float64(w_cxw) * (np.float64(u_cxw.real) ** 2 + np.float64(u_cxw.imag) ** 2)
+    )
+    assert_close(r_cxw[0, 0].real / expected_cxw, 1.0, rtol=1e-5, atol=0)
     for d_cx, u_re in ((1.115e-19, 1.0265e-19), (4.0e-19, 1.05e-19)):
         u_cx = complex(u_re, u_re)
         r_cx, code_cx = cholesky_update(
@@ -2889,6 +2916,12 @@ def test_scaled_mul3_numpy_complex_safe_sum(dtype):
             np.array([wt_w], dtype=dtype),
             bandwidth=1,
         )
+        wide_cases = (
+            (8.34e-16, 7.79e-20, -2.95e7),
+            (1.61e-16, 6.15e-32, 4.74e29),
+            (4.86e-19, 8.64e-20, 1.0),
+            (0.21331122517585754, 2.228316810556026e-20, 3.177343918821493e37),
+        )
         wide_results = [
             cholesky_update(
                 np.array([[d_c, 1.0], [0.0, 0.0]], dtype=dtype),
@@ -2896,12 +2929,28 @@ def test_scaled_mul3_numpy_complex_safe_sum(dtype):
                 np.array([wt_c], dtype=dtype),
                 bandwidth=1,
             )
-            for d_c, u_c, wt_c in (
-                (8.34e-16, 7.79e-20, -2.95e7),
-                (1.61e-16, 6.15e-32, 4.74e29),
-                (4.86e-19, 8.64e-20, 1.0),
-            )
+            for d_c, u_c, wt_c in wide_cases
         ]
+        u_cw_re, w_cw = (
+            (float(0.75 * 2.0**-63), float(2.0**125))
+            if dtype == np.float32
+            else (float(0.75 * 2.0**-511), float(2.0**1021))
+        )
+        r_cw, code_cw = cholesky_update(
+            np.array([[1.0, 1.0], [0.0, 0.0]], dtype=cdtype),
+            np.array([[complex(u_cw_re, u_cw_re)], [0.0]], dtype=cdtype),
+            np.array([w_cw], dtype=dtype),
+            bandwidth=1,
+        )
+        d_cxw = 0.12216860055923462
+        u_cxw = -1.0158807858949036e-20 + 1.3231622275870145e-20j
+        w_cxw = 3.250294422033307e37
+        r_cxw, code_cxw = cholesky_update(
+            np.array([[d_cxw, 1.0], [0.0, 0.0]], dtype=cdtype),
+            np.array([[u_cxw], [0.0]], dtype=cdtype),
+            np.array([w_cxw], dtype=dtype),
+            bandwidth=1,
+        )
         cx_results = [
             cholesky_update(
                 np.array([[d_cx, 1.0], [0.0, 0.0]], dtype=cdtype),
@@ -2925,18 +2974,18 @@ def test_scaled_mul3_numpy_complex_safe_sum(dtype):
     assert_close(st_tiny.mean(), [lin_tiny], rtol=0, atol=0)
     assert int(code_w) == 0
     assert_close(r_w[0, 0] / d_w, np.sqrt(2.0), rtol=1e-5, atol=0)
-    for (r_c, code_c), (d_c, u_c, wt_c) in zip(
-        wide_results,
-        (
-            (8.34e-16, 7.79e-20, -2.95e7),
-            (1.61e-16, 6.15e-32, 4.74e29),
-            (4.86e-19, 8.64e-20, 1.0),
-        ),
-        strict=True,
-    ):
+    for (r_c, code_c), (d_c, u_c, wt_c) in zip(wide_results, wide_cases, strict=True):
         assert int(code_c) == 0
         expected_r = np.sqrt(np.float64(d_c) ** 2 + np.float64(wt_c) * np.float64(u_c) ** 2)
         assert_close(r_c[0, 0], expected_r, rtol=1e-5, atol=0)
+    assert int(code_cw) == 0
+    assert_close(r_cw[0, 0].real, 1.25, rtol=1e-5, atol=0)
+    assert int(code_cxw) == 0
+    expected_cxw = np.sqrt(
+        np.float64(d_cxw) ** 2
+        + np.float64(w_cxw) * (np.float64(u_cxw.real) ** 2 + np.float64(u_cxw.imag) ** 2)
+    )
+    assert_close(r_cxw[0, 0].real / expected_cxw, 1.0, rtol=1e-5, atol=0)
     for (r_cx, code_cx), (d_cx, u_re) in zip(
         cx_results, ((1.115e-19, 1.0265e-19), (4.0e-19, 1.05e-19)), strict=True
     ):
