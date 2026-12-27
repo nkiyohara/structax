@@ -604,6 +604,36 @@ uncertain. Once all rows have been applied, the update returns `UNRESOLVED`
 if any coordinate's total observed precision in the block times its final
 posterior variance exceeds `eps ** -0.5`.
 
+This check reads one `condition` call at a time, so its verdict depends on how the
+rows are grouped. Take a unit prior on two coordinates in float32:
+
+| Rows | Noise | One row per call | Both rows in one call |
+| --- | --- | --- | --- |
+| `[1, 1]`, then `[1, -1]` | `1e-4` | `UNRESOLVED` at the first row | `OK` |
+| `[1, 1]` twice | `2e-4` | `OK` | `UNRESOLVED` |
+
+In the first case the state after one row is itself poorly resolved, and only the
+second row repairs it. Pass rows that resolve each other in the same call. In the
+second case each call stays below the limit, and precision from earlier calls is
+not counted.
+
+A long stream can therefore accumulate more precision than one block may carry.
+The state keeps a root `S` of the covariance, so the mean, the coordinate variances
+and noisy predictions stay accurate. The variance of the repeated combination
+gradually loses relative accuracy. After 10,000 rows `[1, 1]` in float32, its error
+is a few tenths of a percent at noise 1 and about 10% at noise 0.01. Use float64 for
+longer or more precise streams.
+
+`as_gaussian()` forms `S @ S.H`, whose entries are rounded, and can lose that
+combination entirely. `log_prob` on the online state checks for this. It returns
+`UNRESOLVED`, with NaN derivatives, if it finds a combination whose variance under
+`S` is at most `4 * eps` times the sum of its coordinates' contributions
+`abs(v[j]) ** 2 * variance[j]`. The check takes one extra solve with the factor that
+the density already uses. It searches along one direction, so several nearly lost
+combinations can hide each other, and the law from `as_gaussian()` does not repeat
+it. A covariance that rounding has made indefinite can report `VIOLATED` instead.
+In either case the state itself stays `OK`, so the stream can continue.
+
 For a diagonal prior, pass `observation_like=stx.selection(indices, n)` to use
 linear storage with independent noise. A banded precision also supports local rows
 such as `stx.dense(coefficients) @ stx.selection(indices, n)`. Only the template's
