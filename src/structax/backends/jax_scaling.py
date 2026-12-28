@@ -251,4 +251,5 @@ accuracy = Accuracy(
     NativeOperations(jnp, frexp=frexp, ldexp=ldexp, complex=jax.lax.complex),
     lambda x: physical_dtype(getattr(x, "dtype", x)),
     lambda: jnp.result_type(float),
+    backend_name=lambda *_: "jax",
 )

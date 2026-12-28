@@ -33,6 +33,27 @@ def reads_parts(function):
 
 
 @torch.compiler.allow_in_graph
+class _ContiguousGrad(torch.autograd.Function):
+    """Identity in forward; ensures contiguous gradients in backward for ``torch.cond``."""
+
+    @staticmethod
+    def forward(x):
+        return x
+
+    @staticmethod
+    def setup_context(ctx, inputs, output):
+        pass
+
+    @staticmethod
+    def backward(ctx, grad_output):
+        return grad_output.contiguous()
+
+
+def contiguous_grad(x):
+    return _ContiguousGrad.apply(x)
+
+
+@torch.compiler.allow_in_graph
 class _Ldexp(torch.autograd.Function):
     """Binary scaling with an explicit batch axis on both operands."""
 
@@ -308,4 +329,5 @@ accuracy = _TensorAccuracy(
     ),
     lambda x: numpy_dtype(getattr(x, "dtype", x)),
     lambda: numpy_dtype(torch.get_default_dtype()),
+    backend_name=lambda *_: "torch",
 )

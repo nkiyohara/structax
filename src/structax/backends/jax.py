@@ -16,7 +16,7 @@ import jax.numpy as jnp
 import jax.scipy.linalg as la
 import jax.scipy.special as special
 import numpy as np
-from jax.core import ShapedArray
+from jax.core import ShapedArray, Tracer
 from jax.custom_batching import custom_vmap
 from jax.experimental import io_callback
 
@@ -42,8 +42,8 @@ from .krylov import Krylov
 from .registration import initialize_kernels
 from .sketches import leave_one_out
 from .small_product import (
-    SMALL_PRODUCT_LOOP_MAX_DIM,
-    fused_loop_matmul,
+    SMALL_PRODUCT_EAGER_CUDA_MIN_BATCH,
+    batch_size_for,
     fused_sum_matmul,
     small_product_shape,
 )
@@ -82,23 +82,42 @@ def _is_zero(x):
 def _constant(like=None, *, value, dtype):
     """A literal that XLA does not combine with other literals. In JAX 0.10 it replaces
     a (b x) by (a b) x, where a b can underflow, and (x + a) − a by x."""
-    literal = jnp.asarray(value, dtype=dtype, device=getattr(like, "device", None))
+    device = getattr(like, "device", None)
+    if isinstance(device, str):
+        device = None
+    literal = jnp.asarray(value, dtype=dtype, device=device)
     if literal.ndim or literal.dtype.kind not in "fc" or value in (-1, 0, 1):
         return literal
     return jax.lax.optimization_barrier(literal)
 
 
+def _has_batch_tracer(x):
+    cur = x
+    while isinstance(cur, Tracer):
+        if hasattr(cur, "batch_dim"):
+            return True
+        cur = getattr(cur, "primal", getattr(cur, "val", None))
+    return False
+
+
 def _matmul(a, b):
     a, b = jnp.asarray(a), jnp.asarray(b)
-    dtype = jnp.result_type(a, b)
-    if jnp.issubdtype(dtype, jnp.inexact) and jnp.finfo(dtype).bits >= 32:
-        eligible, m, k, n, sq_l, sq_r = small_product_shape(a.shape, b.shape)
-        if eligible:
-            if jax.default_backend() == "gpu" and max(m, k, n) > SMALL_PRODUCT_LOOP_MAX_DIM:
+    if isinstance(a, Tracer) or isinstance(b, Tracer):
+        dtype = jnp.result_type(a, b)
+        if (
+            jax.default_backend() == "gpu"
+            and jnp.issubdtype(dtype, jnp.inexact)
+            and jnp.finfo(dtype).bits >= 32
+        ):
+            eligible, _, _, _, sq_l, sq_r = small_product_shape(a.shape, b.shape)
+            if eligible and (
+                _has_batch_tracer(a)
+                or _has_batch_tracer(b)
+                or batch_size_for(a.shape, b.shape) >= SMALL_PRODUCT_EAGER_CUDA_MIN_BATCH
+            ):
                 return fused_sum_matmul(
                     a, b, sum_axis=jnp.sum, squeeze_left=sq_l, squeeze_right=sq_r
                 )
-            return fused_loop_matmul(a, b, squeeze_left=sq_l, squeeze_right=sq_r)
     return jnp.matmul(a, b)
 
 

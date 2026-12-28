@@ -14,12 +14,12 @@ from array_api_compat import is_jax_array
 from .array_api import working_dtype
 from .base import is_torch_array
 from .guarded_accuracy import (
+    jax_eager_fast_error,
+    jax_eager_fast_lengths,
     jax_guarded_backward_error_metrics,
     numpy_fast_error,
     numpy_fast_lengths,
     torch_compiled_backward_error_metrics,
-    torch_fast_error,
-    torch_fast_lengths,
     torch_residual_format,
 )
 
@@ -90,10 +90,11 @@ class Residual(NamedTuple):
 class Accuracy:
     """Bind per-column checks to symbolic kernels or one native operation table."""
 
-    def __init__(self, kernels, dtype, default_dtype):
+    def __init__(self, kernels, dtype, default_dtype, *, backend_name=None):
         self.k = kernels
         self.dtype = dtype
         self.default_dtype = default_dtype
+        self._backend_name = backend_name
 
     def _precision(self, dtype: Any) -> np.finfo:
         dtype = self.dtype(dtype)
@@ -226,7 +227,9 @@ class Accuracy:
             return self._relative_error(a_x, x, norm, residual, rhs, 0)
         return self._relative_error(a_x, x, norm, residual, rhs, exponent)
 
-    def backward_error_metrics(self, a_x: Array, x: Array, b: Array, norm: Array | None):
+    def backward_error_metrics(
+        self, a_x: Array, x: Array, b: Array, norm: Array | None
+    ) -> tuple[Array, Array, Array]:
         """Return backward error, residual norm and RHS norm from one residual evaluation.
 
         The norms are unscaled physical 2-norms, per column. No operator action or
@@ -243,29 +246,53 @@ class Accuracy:
                 error = self._relative_error(a_x, x, norm, residual, rhs, 0)
             return error, r_norm, b_norm
         error = self._relative_error(a_x, x, norm, residual, rhs, exponent)
-        return error, *(self.k.ldexp(length, power) for power, length in (residual, rhs))
+        r_phys, b_phys = (self.k.ldexp(length, power) for power, length in (residual, rhs))
+        return error, r_phys, b_phys
 
-    def _backward_error_metrics_scaled(self, a_x: Array, x: Array, b: Array, norm: Array | None):
+    def _backward_error_metrics_scaled(
+        self, a_x: Array, x: Array, b: Array, norm: Array | None
+    ) -> tuple[Array, Array, Array]:
         """Full ``frexp``/``ldexp`` scaled metrics used as the robust fallback."""
-        residual, rhs, exponent = self._lengths(a_x, b)
-        if exponent is None:
-            r_norm, b_norm = residual[1], rhs[1]
-            error = self._relative_error(a_x, x, norm, residual, rhs, 0)
-            return error, r_norm, b_norm
+        residual, rhs, exponent = self._lengths_scaled(a_x, b)
         error = self._relative_error(a_x, x, norm, residual, rhs, exponent)
-        return error, *(self.k.ldexp(length, power) for power, length in (residual, rhs))
+        r_phys, b_phys = (self.k.ldexp(length, power) for power, length in (residual, rhs))
+        return error, r_phys, b_phys
 
-    def _guarded_metrics(self, a_x: Array, x: Array, b: Array, norm: Array | None):
-        """Backend-dispatched guarded normal-range path for JAX and compiled PyTorch."""
-        operands = (a_x, b) if norm is None else (a_x, x, b)
+    def _active_backend_name(self, *operands: Array) -> str | None:
+        if any(
+            not (is_torch_array(v) or is_jax_array(v) or isinstance(v, (np.ndarray, np.generic)))
+            for v in operands
+        ):
+            return None
         if all(is_torch_array(v) for v in operands):
-            return torch_compiled_backward_error_metrics(self, a_x, x, b, norm)
+            return "torch"
         if any(is_jax_array(v) for v in operands):
-            if not all(
-                is_jax_array(v) or isinstance(v, (np.ndarray, np.generic)) for v in operands
-            ):
-                return None
+            return "jax"
+        # NumPy arrays follow Structax's active backend when going through structax.kernels,
+        # and stay NumPy when invoked through NumPy's own NativeOperations.
+        if self._backend_name is not None:
+            return self._backend_name(*operands)
+        if getattr(self.k, "__dict__", {}).get("xp") is np:
+            return "numpy"
+        return None
+
+    def _guarded_metrics(
+        self, a_x: Array, x: Array, b: Array, norm: Array | None
+    ) -> tuple[Array, Array, Array] | None:
+        """Backend-dispatched guarded normal-range path for traced JAX and compiled PyTorch."""
+        operands = (a_x, b) if norm is None else (a_x, x, b)
+        backend_name = self._active_backend_name(*operands)
+        if backend_name == "torch":
+            return torch_compiled_backward_error_metrics(self, a_x, x, b, norm)
+        if backend_name == "jax":
             if self.dtype(a_x).kind in "biu" or self.dtype(b).kind in "biu":
+                return None
+            from jax.core import Tracer
+
+            all_args = (*operands, norm) if norm is not None else operands
+            if not any(isinstance(v, Tracer) for v in all_args):
+                # Eager JAX runs through _lengths/_fast_error_from_lengths to avoid
+                # lax.cond eager compilation overhead and preserve single-_lengths reuse.
                 return None
             res_dtype = np.dtype(self._residual_format(a_x, b)[0])
             return jax_guarded_backward_error_metrics(self, a_x, x, b, norm, res_dtype)
@@ -273,10 +300,11 @@ class Accuracy:
 
     def _fast_error_from_lengths(self, a_x, x, b, norm, r_norm, b_norm):
         res_dtype = np.dtype(self._residual_format(a_x, b)[0])
-        if isinstance(a_x, (np.ndarray, np.generic)) and isinstance(b, (np.ndarray, np.generic)):
+        backend_name = self._active_backend_name(a_x, b)
+        if backend_name == "numpy":
             return numpy_fast_error(a_x, x, norm, r_norm, b_norm, res_dtype)
-        if is_torch_array(a_x) and is_torch_array(b):
-            return torch_fast_error(a_x, x, norm, r_norm, b_norm, res_dtype)
+        if backend_name == "jax":
+            return jax_eager_fast_error(a_x, x, norm, r_norm, b_norm, res_dtype)
         return None
 
     def _relative_error(self, a_x, x, norm, residual, rhs, exponent):
@@ -306,10 +334,7 @@ class Accuracy:
         """Whether ‖b − A x‖ ≤ rtol ‖b‖ + atol per column, at any scale of the three terms."""
         if isinstance(rtol, (int, float)) and isinstance(atol, (int, float)) and rtol == atol == 0:
             return self.k.all(self.k.logical_and(self.k.isfinite(a_x), self.k.eq(a_x, b)), axis=0)
-        residual, rhs, exponent = self._lengths(a_x, b)
-        if exponent is None:
-            zero = self.k.astype(self._scalar_like(0, residual[1]), dtype=np.int32)
-            residual, rhs = (zero, residual[1]), (zero, rhs[1])
+        residual, rhs, _ = self._lengths_scaled(a_x, b)
         return self.at_most(residual, (rtol, rhs), (atol,))
 
     def at_most(self, value, *terms):
@@ -385,7 +410,7 @@ class Accuracy:
         differences. `bounds` estimate ‖A‖, each as a tuple of factors as in `at_most`. They
         keep products with a large A finite.
         """
-        maxexp, nmant = self._residual_format(a_x, b)[3:]
+        _, _, _, maxexp, nmant = self._residual_format(a_x, b)
         _, _, (power, exponents, offset, difference) = self._difference(a_x, b)
         length = self._length(self.k.ldexp(difference, offset + -power))
         half = maxexp // 2 - 1
@@ -436,7 +461,7 @@ class Accuracy:
         The images can cancel in one coordinate and leave a much smaller one to decide. Each
         coordinate therefore has its own power until they are added.
         """
-        maxexp = self._residual_format(*images)[3]
+        _, _, _, maxexp, _ = self._residual_format(*images)
         images = [
             self._components(image) if self.dtype(image).kind == "c" else image for image in images
         ]
@@ -466,32 +491,28 @@ class Accuracy:
         _, exponents = self.k.frexp(x)
         return self.k.where(self.k.eq(x, 0), -8 * maxexp, exponents + power)
 
-    def _lengths(self, a_x, b):
-        """The norms of b − A x and b, and the exponent of the larger of A x and b."""
-        if (
-            self.dtype(a_x).kind in "fc"
-            and self.dtype(b).kind in "fc"
-            and (
-                (
-                    isinstance(a_x, (np.ndarray, np.generic))
-                    and isinstance(b, (np.ndarray, np.generic))
-                )
-                or (is_torch_array(a_x) and is_torch_array(b))
-            )
-        ):
-            res_dtype = np.dtype(self._residual_format(a_x, b)[0])
-            fast = (
-                numpy_fast_lengths(a_x, b, res_dtype)
-                if isinstance(a_x, (np.ndarray, np.generic))
-                else torch_fast_lengths(a_x, b, res_dtype)
-            )
-            if fast is not None:
-                return (0, fast[0]), (0, fast[1]), None
+    def _lengths_scaled(self, a_x, b):
+        """Pure ``frexp``/``ldexp`` scaled norms of ``b - A x`` and ``b``."""
         if self.dtype(b).kind in "biu":
             b = self.k.astype(b, dtype=np.dtype(self._residual_format(a_x, b)[0]))
         exponent, b_max, (power, _, offset, difference) = self._difference(a_x, b)
         length = self._length(self.k.ldexp(difference, offset + -power))
         return (power, length), self.scaled_length(b, b_max), exponent
+
+    def _lengths(self, a_x, b):
+        """The norms of b − A x and b, and the exponent of the larger of A x and b."""
+        if self.dtype(a_x).kind in "fc" and self.dtype(b).kind in "fc":
+            backend_name = self._active_backend_name(a_x, b)
+            if backend_name in ("numpy", "jax"):
+                res_dtype = np.dtype(self._residual_format(a_x, b)[0])
+                fast = (
+                    numpy_fast_lengths(a_x, b, res_dtype)
+                    if backend_name == "numpy"
+                    else jax_eager_fast_lengths(a_x, b, res_dtype)
+                )
+                if fast is not None:
+                    return (0, fast[0]), (0, fast[1]), None
+        return self._lengths_scaled(a_x, b)
 
     def _residual_format(self, a_x, b):
         if is_torch_array(a_x) and is_torch_array(b):

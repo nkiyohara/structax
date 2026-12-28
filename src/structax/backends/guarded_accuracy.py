@@ -1,11 +1,11 @@
 """Guarded normal-range fast path for ``backward_error`` and ``backward_error_metrics``.
 
-Mathematical proof of overflow and underflow safety
----------------------------------------------------
+Mathematical proof of overflow, underflow, and exact-zero safety
+----------------------------------------------------------------
 Let the working real IEEE floating-point format (``float32`` or ``float64``, or the
 real component format of ``complex64`` / ``complex128``) have parameters
 ``tiny = finfo.tiny`` (smallest positive normal), ``max = finfo.max``, and
-``eps = finfo.eps``.  Let ``N`` be the number of real squared components summed per
+``eps = finfo.eps``. Let ``N`` be the number of real squared components summed per
 column (``n`` for real vectors of length ``n``, ``2n`` for complex vectors of length
 ``n``).
 
@@ -13,7 +13,7 @@ Define:
     hi_sq    = max / 16                 (upper bound on ‖b‖², ‖Ax‖², ‖x‖²)
     hi_sq_r  = max / 4                  (upper bound on ‖b − Ax‖²)
     hi_bound = sqrt(hi_sq) = sqrt(max) / 4
-    lo_sq(N) = 4 * N * tiny / eps       (lower bound on sum of squares of N terms)
+    lo_sq(N) = 4 * N * tiny / eps       (lower bound on positive sum of squares)
     lo_norm  = sqrt(lo_sq(N_res))
 
 1. **Overflow safety**:
@@ -24,28 +24,29 @@ Define:
      triangle inequality that no component of ``Ax`` is NaN/Inf, no subtraction
      ``b_j − (Ax)_j`` overflowed, and ``‖b − Ax‖₂ <= sqrt(max) / 2``.
    - When ``norm`` is provided, requiring ``isfinite(norm) & (0 <= norm <= hi_bound)``
-     together with ``‖x‖₂ <= hi_bound`` guarantees ``norm * ‖x‖₂ <= max / 16 < max``
-     (cannot overflow), and requiring ``bound = norm * ‖x‖₂ <= hi_bound`` guarantees
-     ``denom = bound + ‖b‖₂ <= sqrt(max) / 2``, so even ``denom² <= max / 4 < max``
-     in reverse-mode AD of ``r_norm / denom`` cannot overflow.
+     and ``‖x‖₂ <= hi_bound`` guarantees ``norm * ‖x‖₂ <= max / 16 < max``, and
+     requiring ``bound = norm * ‖x‖₂ <= hi_bound`` guarantees
+     ``denom = bound + ‖b‖₂ <= sqrt(max) / 2``.
 
-2. **Underflow and subnormal-flushing safety**:
-   - If ``sum_squares(v) >= lo_sq(N) = 4 * N * tiny / eps``, then all components whose
-     squares underflow (``v_j² < tiny``) contribute at most ``N * tiny <= (eps / 4) *
-     sum_squares(v)`` (< 0.25 ulp of the sum of squares).
-   - Likewise, any entry where ``b_j − (Ax)_j`` flushes a subnormal (``< tiny``) to
-     zero on FTZ hardware contributes at most ``N * tiny² << (tiny * eps / 4) * ‖r‖²``
-     to ``‖b − Ax‖²`` when ``‖r‖² >= lo_sq(N_res)``.
-   - Requiring ``r_sq >= lo_sq(N_res)``, ``b_sq >= lo_sq(N_res)``, and
-     ``bound_sq >= lo_sq(N_bound)`` keeps every ``sqrt`` strictly away from zero
-     (smooth, finite VJP/JVP).  When ``norm > 0``, additionally requiring
-     ``bound >= lo_norm`` guarantees ``denom >= lo_norm``, so
-     ``denom² >= 4 * N_res * tiny / eps >> tiny`` cannot underflow in division VJP.
+2. **Underflow, subnormal-flushing, and exact-zero safety**:
+   - If ``sum_squares(v) >= lo_sq(N) = 4 * N * tiny / eps``, then all components
+     whose squares underflow (``v_j² < tiny``) contribute at most
+     ``N * tiny <= (eps / 4) * sum_squares(v)`` (< 0.25 ulp of the sum of squares,
+     < 0.125 ulp of ``‖v‖₂``).
+   - Exact-zero residuals (``b == Ax`` in every entry) are admitted whenever
+     ``‖b‖²`` and ``‖x‖²`` (or ``‖Ax‖²``) satisfy their normal-range bounds: since
+     ``‖b‖² <= hi_sq`` guarantees every entry of ``b`` is finite, ``all(b == Ax)``
+     guarantees ``b - Ax`` is identically zero with no underflow and exact
+     ``‖r‖₂ = 0``, ``backward_error = 0``, and finite zero AD cotangents.
+   - Any nonzero residual whose entries all satisfy ``|r_j| < sqrt(tiny)`` (so
+     ``r_sq == 0`` while ``b != Ax``) fails ``all(b == Ax)`` and falls back to the
+     full ``frexp``/``ldexp`` scaled path.
 
-Whenever any column falls outside these bounds (zero residual, zero RHS, subnormals,
-mixed-scale cancellation/underflow, near-overflow, negative/nonfinite ``norm``, or
-NaN/Inf entries), the guard rejects the fast path and falls back to the full
-``frexp``/``ldexp`` scaled implementation.
+3. **Autodiff safety**:
+   - Reverse/forward derivatives of ``‖v‖₂`` use the unit-normalized direction
+     ``u = v / ‖v‖₂`` (with ``u = 0`` where ``‖v‖₂ = 0``), and division ``r / d``
+     uses ``(dr - (r / d) * dd) / d`` without forming ``d²``, avoiding spurious
+     ``1 / (2 ‖v‖)`` or ``1 / d²`` overflow/underflow at small/large normal scales.
 """
 
 from __future__ import annotations
@@ -81,12 +82,62 @@ def supports_normal_range_dtype(dtype: np.dtype) -> bool:
     return dtype.kind in "fc" and int(np.finfo(dtype).maxexp) >= 128
 
 
+def _lengths_guard(
+    r_sq: Any,
+    b_sq: Any,
+    r_exact_zero: Any,
+    lo_sq_res: float,
+    hi_sq: float,
+    hi_sq_r: float,
+) -> Any:
+    """Single-source normal-range guard for ``(r_sq, b_sq)`` admitting exact zeros."""
+    r_ok = ((r_sq >= lo_sq_res) & (r_sq <= hi_sq_r)) | (r_exact_zero & (r_sq == 0))
+    b_ok = (b_sq >= lo_sq_res) & (b_sq <= hi_sq)
+    return r_ok & b_ok
+
+
+def _bound_guard(
+    bound_sq: Any,
+    bound: Any,
+    norm_arr: Any,
+    has_norm: bool,
+    lo_sq_x: float,
+    hi_sq: float,
+    lo_norm: float,
+    hi_bound: float,
+    isfinite: Any,
+) -> Any:
+    """Single-source normal-range guard for ``‖Ax‖`` or ``norm * ‖x‖``."""
+    sq_ok = (bound_sq >= lo_sq_x) & (bound_sq <= hi_sq)
+    if not has_norm:
+        return sq_ok
+    norm_ok = isfinite(norm_arr) & (norm_arr >= 0) & (norm_arr <= hi_bound)
+    prod_ok = (bound <= hi_bound) & ((norm_arr == 0) | (bound >= lo_norm))
+    return sq_ok & norm_ok & prod_ok
+
+
+# ---------------------------------------------------------------------------
+# NumPy guarded normal-range path (accumulates float32/complex64 in float64)
+# ---------------------------------------------------------------------------
+
+
 def _sum_squares_numpy(x: Any) -> np.ndarray:
+    """Column sum of squared magnitudes; widens float32/complex64 sums to float64."""
+    if x.dtype == np.complex64:
+        re, im = x.real, x.imag
+        return np.sum(re * re + im * im, axis=0, dtype=np.float64)
+    if x.dtype == np.float32:
+        return np.sum(x * x, axis=0, dtype=np.float64)
     if x.dtype.kind == "c":
         return np.einsum("i...,i...->...", x.real, x.real) + np.einsum(
             "i...,i...->...", x.imag, x.imag
         )
     return np.einsum("i...,i...->...", x, x)
+
+
+def _cast_real_numpy(x: Any, real_dtype: np.dtype) -> np.ndarray:
+    arr = np.asarray(x, dtype=real_dtype)
+    return arr if isinstance(x, np.ndarray) else real_dtype.type(arr)
 
 
 def numpy_fast_lengths(
@@ -109,10 +160,13 @@ def numpy_fast_lengths(
         residual = b - a_x
         r_sq = _sum_squares_numpy(residual)
         b_sq = _sum_squares_numpy(b)
-        safe = (r_sq >= lo_sq_res) & (r_sq <= hi_sq_r) & (b_sq >= lo_sq_res) & (b_sq <= hi_sq)
+        r_zero = np.all(b == a_x, axis=0)
+        safe = _lengths_guard(r_sq, b_sq, r_zero, lo_sq_res, hi_sq, hi_sq_r)
         if not bool(np.all(safe)):
             return None
-        return np.sqrt(r_sq), np.sqrt(b_sq)
+        return _cast_real_numpy(np.sqrt(r_sq), real_dtype), _cast_real_numpy(
+            np.sqrt(b_sq), real_dtype
+        )
 
 
 def numpy_fast_error(
@@ -128,14 +182,18 @@ def numpy_fast_error(
     c_res = 2 if res_dtype.kind == "c" else 1
     n_res = c_res * int(a_x.shape[0])
     if norm is None:
-        lo_sq_res, _, hi_sq, _, _, _ = normal_range_bounds(real_dtype, n_res)
+        lo_sq_res, _, hi_sq, _, lo_norm, hi_bound = normal_range_bounds(real_dtype, n_res)
         if a_x.dtype != res_dtype:
             a_x = np.asarray(a_x, dtype=res_dtype)
         with np.errstate(all="ignore"):
             ax_sq = _sum_squares_numpy(a_x)
-            if not bool(np.all((ax_sq >= lo_sq_res) & (ax_sq <= hi_sq))):
+            safe = _bound_guard(
+                ax_sq, ax_sq, None, False, lo_sq_res, hi_sq, lo_norm, hi_bound, np.isfinite
+            )
+            if not bool(np.all(safe)):
                 return None
-            return r_norm / (np.sqrt(ax_sq) + b_norm)
+            ax_norm = _cast_real_numpy(np.sqrt(ax_sq), real_dtype)
+            return r_norm / (ax_norm + b_norm)
     x_dtype = np.dtype(getattr(x, "dtype", res_dtype))
     if not isinstance(x, (np.ndarray, np.generic)):
         return None
@@ -169,60 +227,113 @@ def numpy_fast_error(
     else:
         return None
     with np.errstate(all="ignore"):
-        if not bool(np.all(np.isfinite(norm_arr) & (norm_arr >= 0) & (norm_arr <= hi_bound))):
-            return None
-        x_sq = _sum_squares_numpy(x)
-        if not bool(np.all((x_sq >= lo_sq_x) & (x_sq <= hi_sq))):
-            return None
-        bound = norm_arr * np.sqrt(x_sq)
-        if not bool(np.all((bound <= hi_bound) & ((norm_arr == 0) | (bound >= lo_norm)))):
+        x_sq = _sum_squares_numpy(x_arr)
+        x_norm = _cast_real_numpy(np.sqrt(x_sq), real_dtype)
+        bound = norm_arr * x_norm
+        safe = _bound_guard(
+            x_sq, bound, norm_arr, True, lo_sq_x, hi_sq, lo_norm, hi_bound, np.isfinite
+        )
+        if not bool(np.all(safe)):
             return None
         return r_norm / (bound + b_norm)
 
 
 # ---------------------------------------------------------------------------
-# PyTorch guarded normal-range path
+# PyTorch guarded normal-range path (torch.compile fullgraph=True via torch.cond;
+# NEVER executes Python bool(safe.all()) inside Accuracy execution paths)
 # ---------------------------------------------------------------------------
 
 
-def _torch_is_mapped(*values: Any) -> bool:
+def _torch_real_dtype(dt: Any) -> Any:
     torch = _torch()
+    if dt == torch.complex64:
+        return torch.float32
+    if dt == torch.complex128:
+        return torch.float64
+    return dt
 
-    ft = torch._C._functorch
-    for value in values:
-        cur = value
-        while isinstance(cur, torch.Tensor) and ft.is_functorch_wrapped_tensor(cur):
-            if ft.is_batchedtensor(cur):
-                return True
-            cur = ft.get_unwrapped(cur)
-    return False
+
+def _torch_promote_residual_dtype(a_dtype: Any, b_dtype: Any) -> Any | None:
+    torch = _torch()
+    if not (a_dtype.is_floating_point or a_dtype.is_complex):
+        return None
+    if not (b_dtype.is_floating_point or b_dtype.is_complex):
+        return None
+    promoted = torch.promote_types(a_dtype, b_dtype)
+    if promoted not in (torch.float32, torch.float64, torch.complex64, torch.complex128):
+        return None
+    return promoted
+
+
+def torch_residual_format(a_dtype: Any, b_dtype: Any) -> tuple[str, bool, bool, int, int]:
+    """Dynamo-safe ``residual_format`` for PyTorch tensors using pure ``torch.finfo``."""
+    torch = _torch()
+    real_dts = []
+    any_complex = False
+    for dt in (a_dtype, b_dtype):
+        if dt.is_complex:
+            any_complex = True
+            real_dts.append(_torch_real_dtype(dt))
+        elif dt.is_floating_point:
+            real_dts.append(dt)
+    if real_dts:
+        real_dt = real_dts[0]
+        for rd in real_dts[1:]:
+            real_dt = torch.promote_types(real_dt, rd)
+    else:
+        real_dt = torch.get_default_dtype()
+    if any_complex:
+        res_dt = torch.complex64 if real_dt == torch.float32 else torch.complex128
+    else:
+        res_dt = real_dt
+    finfo = torch.finfo(real_dt)
+    if finfo.bits == 32:
+        maxexp, nmant = 128, 23
+    elif finfo.bits == 64:
+        maxexp, nmant = 1024, 52
+    else:
+        maxexp, nmant = 16, 10
+    cast_a = (not (a_dtype.is_floating_point or a_dtype.is_complex)) or (
+        _torch_real_dtype(a_dtype) != real_dt
+    )
+    cast_b = (not (b_dtype.is_floating_point or b_dtype.is_complex)) or (
+        _torch_real_dtype(b_dtype) != real_dt
+    )
+    return str(res_dt).removeprefix("torch."), cast_a, cast_b, maxexp, nmant
 
 
 def _torch_sum_squares(x: Any) -> Any:
     torch = _torch()
-
     if x.is_complex():
         x = x.resolve_conj()
-        return torch.einsum("i...,i...->...", x.real, x.real) + torch.einsum(
-            "i...,i...->...", x.imag, x.imag
-        )
-    return torch.einsum("i...,i...->...", x, x)
+        if x.dtype == torch.complex64 and x.device.type != "mps":
+            re, im = x.real, x.imag
+            return torch.sum(re * re + im * im, dim=0, dtype=torch.float64)
+        return torch.sum(x.real * x.real + x.imag * x.imag, dim=0)
+    if x.dtype == torch.float32 and x.device.type != "mps":
+        return torch.sum(x * x, dim=0, dtype=torch.float64)
+    return torch.sum(x * x, dim=0)
 
 
-def _torch_dtype(np_dt: np.dtype) -> Any:
+def _torch_col_norm(x: Any, real_dt: Any) -> Any:
+    """AD-safe unit-normalized 2-norm with float64 accumulation for float32/complex64."""
     torch = _torch()
-
-    return getattr(torch, np_dt.name)
+    if x.is_complex():
+        x = x.resolve_conj()
+    if real_dt == torch.float32 and x.device.type != "mps":
+        wide_dt = torch.complex128 if x.is_complex() else torch.float64
+        return torch.linalg.vector_norm(x.to(wide_dt), dim=0).to(real_dt)
+    return torch.linalg.vector_norm(x, dim=0)
 
 
 def torch_fast_lengths(a_x: Any, b: Any, res_dtype: np.dtype) -> tuple[Any, Any] | None:
-    """Eager unmapped PyTorch normal-range ``(residual_norm, rhs_norm)`` fast path."""
+    """Unit-test helper mirroring the single-source guard on concrete Torch tensors."""
     torch = _torch()
-
     if (
         torch.compiler.is_compiling()
-        or _torch_is_mapped(a_x, b)
-        or torch.autograd.forward_ad._current_level >= 0
+        or torch.jit.is_tracing()
+        or a_x.is_meta
+        or b.is_meta
         or b.ndim == 0
         or a_x.shape != b.shape
     ):
@@ -231,255 +342,195 @@ def torch_fast_lengths(a_x: Any, b: Any, res_dtype: np.dtype) -> tuple[Any, Any]
     if n <= 0 or not supports_normal_range_dtype(res_dtype):
         return None
     real_dtype = np.finfo(res_dtype).dtype
+    real_t_dt = getattr(torch, real_dtype.name)
+    res_t_dt = getattr(torch, res_dtype.name)
     c_factor = 2 if res_dtype.kind == "c" else 1
     lo_sq_res, _, hi_sq, hi_sq_r, _, _ = normal_range_bounds(real_dtype, c_factor * n)
-    t_res = _torch_dtype(res_dtype)
-    a_c = a_x.to(t_res) if a_x.dtype != t_res else a_x
-    b_c = b.to(t_res) if b.dtype != t_res else b
-    residual = b_c - a_c
-    r_sq = _torch_sum_squares(residual)
-    b_sq = _torch_sum_squares(b_c)
+    a_c = a_x if a_x.dtype == res_t_dt else a_x.to(res_t_dt)
+    b_c = b if b.dtype == res_t_dt else b.to(res_t_dt)
     with torch.no_grad():
-        r_d, b_d = r_sq.detach(), b_sq.detach()
-        safe = (r_d >= lo_sq_res) & (r_d <= hi_sq_r) & (b_d >= lo_sq_res) & (b_d <= hi_sq)
+        r_sq = _torch_sum_squares(b_c - a_c)
+        b_sq = _torch_sum_squares(b_c)
+        r_zero = torch.all(b_c == a_c, dim=0)
+        safe = _lengths_guard(r_sq, b_sq, r_zero, lo_sq_res, hi_sq, hi_sq_r)
         if not bool(safe.all()):
             return None
-    return torch.sqrt(r_sq), torch.sqrt(b_sq)
-
-
-def torch_fast_error(
-    a_x: Any,
-    x: Any,
-    norm: Any,
-    r_norm: Any,
-    b_norm: Any,
-    res_dtype: np.dtype,
-) -> Any | None:
-    """Eager unmapped PyTorch normal-range error given verified ``(r_norm, b_norm)``."""
-    torch = _torch()
-
-    if (
-        torch.compiler.is_compiling()
-        or _torch_is_mapped(a_x, x, norm)
-        or torch.autograd.forward_ad._current_level >= 0
-    ):
-        return None
-    real_dtype = np.finfo(res_dtype).dtype
-    c_res = 2 if res_dtype.kind == "c" else 1
-    n_res = c_res * int(a_x.shape[0])
-    if norm is None:
-        lo_sq_res, _, hi_sq, _, _, _ = normal_range_bounds(real_dtype, n_res)
-        t_res = _torch_dtype(res_dtype)
-        a_c = a_x.to(t_res) if a_x.dtype != t_res else a_x
-        ax_sq = _torch_sum_squares(a_c)
-        with torch.no_grad():
-            ad = ax_sq.detach()
-            if not bool(((ad >= lo_sq_res) & (ad <= hi_sq)).all()):
-                return None
-        return r_norm / (torch.sqrt(ax_sq) + b_norm)
-    if (
-        not isinstance(x, torch.Tensor)
-        or x.ndim == 0
-        or x.shape[1:] != b_norm.shape
-        or int(x.shape[0]) <= 0
-    ):
-        return None
-    x_np_dt = np.dtype(str(x.dtype).removeprefix("torch."))
-    if x_np_dt.kind not in "fc" or np.finfo(x_np_dt).dtype != real_dtype:
-        return None
-    t_real = _torch_dtype(real_dtype)
-    if isinstance(norm, torch.Tensor):
-        n_np_dt = np.dtype(str(norm.dtype).removeprefix("torch."))
-        if (
-            n_np_dt.kind != "f"
-            or np.promote_types(n_np_dt, real_dtype) != real_dtype
-            or norm.ndim > b_norm.ndim
-        ):
-            return None
-        norm_t = norm.to(t_real) if norm.dtype != t_real else norm
-    elif isinstance(norm, (int, float, np.integer, np.floating)) and not isinstance(
-        norm, (bool, np.bool_)
-    ):
-        norm_t = torch.as_tensor(float(norm), dtype=t_real, device=b_norm.device)
-    else:
-        return None
-    c_x = 2 if x_np_dt.kind == "c" else 1
-    n_x = c_x * int(x.shape[0])
-    _, lo_sq_x, hi_sq, _, lo_norm, hi_bound = normal_range_bounds(real_dtype, n_res, n_x)
-    x_sq = _torch_sum_squares(x)
-    with torch.no_grad():
-        nd, xd = norm_t.detach(), x_sq.detach()
-        ok = (
-            torch.isfinite(nd).all()
-            & (nd >= 0).all()
-            & (nd <= hi_bound).all()
-            & ((xd >= lo_sq_x) & (xd <= hi_sq)).all()
-        )
-        if not bool(ok):
-            return None
-    x_norm = torch.sqrt(x_sq)
-    bound = norm_t * x_norm
-    with torch.no_grad():
-        bd, nd = bound.detach(), norm_t.detach()
-        if not bool(((bd <= hi_bound) & ((nd == 0) | (bd >= lo_norm))).all()):
-            return None
-    return r_norm / (bound + b_norm)
-
-
-_TORCH_EXPONENTS: dict[str, tuple[int, int]] = {
-    "float16": (16, 10),
-    "bfloat16": (128, 7),
-    "float32": (128, 23),
-    "float64": (1024, 52),
-    "complex64": (128, 23),
-    "complex128": (1024, 52),
-}
-
-
-def _torch_real_dtype(torch: Any, dt: Any) -> Any:
-    if dt == torch.complex64:
-        return torch.float32
-    if dt == torch.complex128:
-        return torch.float64
-    return dt
-
-
-def torch_residual_format(a_dtype: Any, b_dtype: Any) -> tuple[str, bool, bool, int, int]:
-    """Dynamo-safe ``residual_format`` for PyTorch tensors using pure Torch dtype ops."""
-    torch = _torch()
-    a_float = a_dtype.is_floating_point or a_dtype.is_complex
-    b_float = b_dtype.is_floating_point or b_dtype.is_complex
-    if a_float and b_float:
-        t_res = torch.promote_types(a_dtype, b_dtype)
-    elif a_float:
-        t_res = a_dtype
-    elif b_float:
-        t_res = b_dtype
-    elif a_dtype in (torch.int64, torch.uint64) or b_dtype in (torch.int64, torch.uint64):
-        t_res = torch.float64
-    else:
-        t_res = torch.get_default_dtype()
-    res_real = _torch_real_dtype(torch, t_res)
-    cast_a = (not a_float) or (_torch_real_dtype(torch, a_dtype) != res_real)
-    cast_b = (not b_float) or (_torch_real_dtype(torch, b_dtype) != res_real)
-    name = str(t_res).removeprefix("torch.")
-    maxexp, nmant = _TORCH_EXPONENTS[name]
-    return name, cast_a, cast_b, maxexp, nmant
+    return _torch_col_norm(b_c - a_c, real_t_dt), _torch_col_norm(b_c, real_t_dt)
 
 
 def torch_compiled_backward_error_metrics(
     accuracy: Any, a_x: Any, x: Any, b: Any, norm: Any
 ) -> tuple[Any, Any, Any] | None:
-    """Guarded normal-range fast path for ``torch.compile(fullgraph=True)`` via ``torch.cond``."""
+    """Full-graph ``torch.compile`` guarded path via ``torch.cond`` (no host sync)."""
     torch = _torch()
-
-    if (
-        not torch.compiler.is_compiling()
-        or torch.autograd.forward_ad._current_level >= 0
-        or b.ndim == 0
-        or a_x.shape != b.shape
-    ):
+    if not torch.compiler.is_compiling():
         return None
-    if not (a_x.is_floating_point() or a_x.is_complex()) or not (
-        b.is_floating_point() or b.is_complex()
-    ):
-        return None
-    t_res = torch.promote_types(a_x.dtype, b.dtype)
-    if t_res not in (torch.float32, torch.float64, torch.complex64, torch.complex128):
+    if b.ndim == 0 or a_x.shape != b.shape:
         return None
     n = int(b.shape[0])
     if n <= 0:
         return None
-    t_real = _torch_real_dtype(torch, t_res)
-    info = torch.finfo(t_real)
-    has_norm = norm is not None
-    if has_norm:
-        if (
-            not isinstance(x, torch.Tensor)
-            or x.ndim == 0
-            or x.shape[1:] != b.shape[1:]
-            or int(x.shape[0]) <= 0
-            or not (x.is_floating_point() or x.is_complex())
-            or _torch_real_dtype(torch, x.dtype) != t_real
-        ):
-            return None
-        if isinstance(norm, torch.Tensor):
-            if (
-                not norm.is_floating_point()
-                or torch.promote_types(norm.dtype, t_real) != t_real
-                or norm.ndim > b.ndim - 1
-            ):
-                return None
-            norm_t = norm.to(t_real) if norm.dtype != t_real else norm
-        elif isinstance(norm, (int, float, np.integer, np.floating)) and not isinstance(
-            norm, (bool, np.bool_)
-        ):
-            norm_t = torch.as_tensor(float(norm), dtype=t_real, device=b.device)
-        else:
-            return None
-        n_x = (2 if x.is_complex() else 1) * int(x.shape[0])
-    else:
-        norm_t = torch.zeros((), dtype=t_real, device=b.device)
-        n_x = (2 if t_res.is_complex else 1) * n
-
-    n_res = (2 if t_res.is_complex else 1) * n
-    hi_sq = float(info.max) / 16.0
-    hi_sq_r = float(info.max) / 4.0
-    lo_sq_res = 4.0 * n_res * float(info.tiny) / float(info.eps)
-    lo_sq_x = 4.0 * n_x * float(info.tiny) / float(info.eps)
+    res_t_dt = _torch_promote_residual_dtype(a_x.dtype, b.dtype)
+    if res_t_dt is None:
+        return None
+    real_t_dt = _torch_real_dtype(res_t_dt)
+    finfo = torch.finfo(real_t_dt)
+    tiny, eps, fmax = float(finfo.tiny), float(finfo.eps), float(finfo.max)
+    c_res = 2 if res_t_dt.is_complex else 1
+    n_res = c_res * n
+    hi_sq = fmax / 16.0
+    hi_sq_r = fmax / 4.0
+    lo_sq_res = 4.0 * n_res * tiny / eps
     lo_norm = sqrt(lo_sq_res)
     hi_bound = sqrt(hi_sq)
 
-    a_c = a_x.to(t_res) if a_x.dtype != t_res else a_x
-    b_c = b.to(t_res) if b.dtype != t_res else b
+    has_norm = norm is not None
+    if has_norm:
+        if x.ndim == 0 or x.shape[1:] != b.shape[1:] or int(x.shape[0]) <= 0:
+            return None
+        if not (x.dtype.is_floating_point or x.dtype.is_complex):
+            return None
+        if _torch_real_dtype(x.dtype) != real_t_dt:
+            return None
+        c_x = 2 if x.dtype.is_complex else 1
+        lo_sq_x = 4.0 * c_x * int(x.shape[0]) * tiny / eps
+        if isinstance(norm, (bool, np.bool_)):
+            return None
+        if isinstance(norm, (int, float, np.integer, np.floating)):
+            norm_t = torch.full((), float(norm), dtype=real_t_dt, device=b.device)
+        elif isinstance(norm, torch.Tensor):
+            norm_tensor: Any = norm
+            if not norm_tensor.dtype.is_floating_point or norm_tensor.ndim > b.ndim - 1:
+                return None
+            if torch.promote_types(norm_tensor.dtype, real_t_dt) != real_t_dt:
+                return None
+            norm_t = norm_tensor if norm_tensor.dtype == real_t_dt else norm_tensor.to(real_t_dt)
+        else:
+            return None
+    else:
+        lo_sq_x = lo_sq_res
+        norm_t = torch.ones((), dtype=real_t_dt, device=b.device)
+
+    a_c = a_x if a_x.dtype == res_t_dt else a_x.to(res_t_dt)
+    b_c = b if b.dtype == res_t_dt else b.to(res_t_dt)
     x_c = x if has_norm else a_c
+    fallback_mod = modules.get("structax.backends.torch_scaling")
+    fallback_accuracy = getattr(fallback_mod, "accuracy", accuracy)
 
     with torch.no_grad():
-        a_d, x_d, b_d, n_d = a_c.detach(), x_c.detach(), b_c.detach(), norm_t.detach()
-        r_sq = _torch_sum_squares(b_d - a_d)
+        a_d, b_d, x_d, n_d = a_c.detach(), b_c.detach(), x_c.detach(), norm_t.detach()
+        r_d = b_d - a_d
+        r_sq = _torch_sum_squares(r_d)
         b_sq = _torch_sum_squares(b_d)
-        bound_sq = _torch_sum_squares(x_d if has_norm else a_d)
-        safe = (
-            (r_sq >= lo_sq_res)
-            & (r_sq <= hi_sq_r)
-            & (b_sq >= lo_sq_res)
-            & (b_sq <= hi_sq)
-            & (bound_sq >= lo_sq_x)
-            & (bound_sq <= hi_sq)
+        bound_sq = _torch_sum_squares(x_d)
+        r_zero = torch.all(b_d == a_d, dim=0)
+        bound_val = n_d * torch.sqrt(torch.clamp(bound_sq, min=0.0)) if has_norm else bound_sq
+        safe = _lengths_guard(r_sq, b_sq, r_zero, lo_sq_res, hi_sq, hi_sq_r) & _bound_guard(
+            bound_sq,
+            bound_val,
+            n_d,
+            has_norm,
+            lo_sq_x,
+            hi_sq,
+            lo_norm,
+            hi_bound,
+            torch.isfinite,
         )
-        if has_norm:
-            n_ok = torch.isfinite(n_d) & (n_d >= 0) & (n_d <= hi_bound)
-            safe_bsq = torch.where(bound_sq > 0, bound_sq, torch.ones_like(bound_sq))
-            bound = n_d * torch.where(
-                bound_sq > 0, torch.sqrt(safe_bsq), torch.zeros_like(bound_sq)
-            )
-            safe = safe & n_ok & (bound <= hi_bound) & ((n_d == 0) | (bound >= lo_norm))
-        pred = safe.all()
+        all_safe = torch.all(safe)
 
-    def fast_branch(a_i, x_i, b_i, n_i):
-        rn = torch.sqrt(_torch_sum_squares(b_i - a_i))
-        bn = torch.sqrt(_torch_sum_squares(b_i))
-        xn = torch.sqrt(_torch_sum_squares(x_i if has_norm else a_i))
-        bound_i = n_i * xn if has_norm else xn
-        return (rn / (bound_i + bn)).clone(), rn.clone(), bn.clone()
+    def fast_branch(a_i: Any, x_i: Any, b_i: Any, n_i: Any) -> tuple[Any, Any, Any]:
+        rn = _torch_col_norm(b_i - a_i, real_t_dt)
+        bn = _torch_col_norm(b_i, real_t_dt)
+        xn = _torch_col_norm(x_i if has_norm else a_i, real_t_dt)
+        bound = n_i * xn if has_norm else xn
+        return rn / (bound + bn), rn, bn
 
-    torch_scaling = modules.get("structax.backends.torch_scaling")
-    fallback_accuracy = torch_scaling.accuracy if torch_scaling is not None else accuracy
+    contiguous_grad = getattr(fallback_mod, "contiguous_grad", lambda t: t)
 
-    def slow_branch(a_i, x_i, b_i, n_i):
+    def slow_branch(a_i: Any, x_i: Any, b_i: Any, n_i: Any) -> tuple[Any, Any, Any]:
         err, rn, bn = fallback_accuracy._backward_error_metrics_scaled(
-            a_i, x_i, b_i, n_i if has_norm else None
+            contiguous_grad(a_i),
+            contiguous_grad(x_i),
+            contiguous_grad(b_i),
+            n_i if has_norm else None,
         )
         return err.clone(), rn.clone(), bn.clone()
 
-    return torch.cond(pred, fast_branch, slow_branch, (a_c, x_c, b_c, norm_t))
+    return torch.cond(all_safe, fast_branch, slow_branch, (a_c, x_c, b_c, norm_t))
 
 
 # ---------------------------------------------------------------------------
-# JAX guarded normal-range Primitive (supports jit, grad, jvp, vmap, nested vmap)
+# JAX guarded normal-range path (single Primitive supporting jit, grad, jvp,
+# single/nested vmap; eager non-traced JAX uses direct check without lax.cond)
 # ---------------------------------------------------------------------------
 
 _JAX_PRIMITIVE: Any = None
+
+
+def _jax_sum_sq(v: Any, axis: int, jnp: Any) -> Any:
+    if jnp.iscomplexobj(v):
+        re, im = v.real, v.imag
+        return jnp.sum(re * re + im * im, axis=axis)
+    return jnp.sum(v * v, axis=axis)
+
+
+def _jax_norm_and_jvp(v: Any, dv: Any, axis: int, jnp: Any) -> tuple[Any, Any]:
+    """Euclidean 2-norm and its unit-normalized JVP along ``axis`` (AD-safe at all scales)."""
+    sq = _jax_sum_sq(v, axis, jnp)
+    zero = sq == 0
+    nrm = jnp.where(zero, 0, jnp.sqrt(jnp.where(zero, 1, sq)))
+    safe_nrm = jnp.where(zero, 1, nrm)
+    u = jnp.where(jnp.expand_dims(zero, axis), 0, v / jnp.expand_dims(safe_nrm, axis))
+    if jnp.iscomplexobj(v):
+        dnrm = jnp.sum((u.conj() * dv).real, axis=axis)
+    else:
+        dnrm = jnp.sum(u * dv, axis=axis)
+    return nrm, dnrm
+
+
+def _jax_fast_and_safe(
+    a_x: Any, x: Any, b: Any, norm: Any, *, batch_dims: int, has_norm: bool, jnp: Any
+) -> tuple[Any, tuple[Any, Any, Any]]:
+    """Compute ``(all_safe, (err, r_norm, b_norm))`` in one pass over ``(r, b, x/ax)``."""
+    real_dtype = np.finfo(b.dtype).dtype
+    c_res = 2 if jnp.iscomplexobj(b) else 1
+    n_res = c_res * int(b.shape[batch_dims])
+    c_x = 2 if jnp.iscomplexobj(x) else 1
+    n_x = c_x * int(x.shape[batch_dims]) if has_norm else n_res
+    lo_sq_res, lo_sq_x, hi_sq, hi_sq_r, lo_norm, hi_bound = normal_range_bounds(
+        real_dtype, n_res, n_x
+    )
+    r = b - a_x
+    r_sq = _jax_sum_sq(r, batch_dims, jnp)
+    b_sq = _jax_sum_sq(b, batch_dims, jnp)
+    bound_sq = _jax_sum_sq(x if has_norm else a_x, batch_dims, jnp)
+    r_zero = jnp.all(b == a_x, axis=batch_dims)
+
+    # Align norm's batch axes with trailing column axes for broadcasting.
+    norm_b = norm
+    if has_norm:
+        col_ndim = b.ndim - batch_dims - 1
+        norm_trail_ndim = norm.ndim - batch_dims
+        if norm_trail_ndim < col_ndim:
+            norm_b = jnp.reshape(
+                norm,
+                (
+                    *norm.shape[:batch_dims],
+                    *((1,) * (col_ndim - norm_trail_ndim)),
+                    *norm.shape[batch_dims:],
+                ),
+            )
+
+    rn = jnp.where(r_zero, 0, jnp.sqrt(jnp.where(r_zero, 1, r_sq)))
+    bn = jnp.sqrt(b_sq)
+    xn = jnp.sqrt(bound_sq)
+    bound = norm_b * xn if has_norm else xn
+    err = rn / (bound + bn)
+
+    safe = _lengths_guard(r_sq, b_sq, r_zero, lo_sq_res, hi_sq, hi_sq_r) & _bound_guard(
+        bound_sq, bound, norm_b, has_norm, lo_sq_x, hi_sq, lo_norm, hi_bound, jnp.isfinite
+    )
+    return jnp.all(safe), (err, rn, bn)
 
 
 def _get_jax_primitive() -> Any:
@@ -493,166 +544,131 @@ def _get_jax_primitive() -> Any:
     from jax.extend.core import Primitive
     from jax.interpreters import ad, batching, mlir
 
-    def _sum_sq(x: Any, axis: int) -> Any:
-        if jnp.iscomplexobj(x):
-            return jnp.sum(x.real * x.real + x.imag * x.imag, axis=axis)
-        return jnp.sum(x * x, axis=axis)
+    def _slow_batched(a_x: Any, x: Any, b: Any, norm: Any, batch_dims: int, has_norm: bool) -> Any:
+        jax_accuracy = modules["structax.backends.jax_scaling"].accuracy
 
-    def _align_norm(norm: Any, target: Any, batch_dims: int) -> Any:
-        extra = target.ndim - norm.ndim
-        if extra > 0:
-            shape = norm.shape[:batch_dims] + (1,) * extra + norm.shape[batch_dims:]
-            return jnp.reshape(norm, shape)
-        return norm
+        def single(a: Any, xv: Any, bv: Any, nv: Any) -> Any:
+            return jax_accuracy._backward_error_metrics_scaled(a, xv, bv, nv if has_norm else None)
 
-    def _eval_pred_and_fast(
-        ax: Any, x: Any, b: Any, norm: Any, *, has_norm: bool, batch_dims: int
-    ) -> tuple[Any, Any, Any, Any]:
-        axis = batch_dims
-        real_dtype = np.finfo(b.dtype).dtype
-        c_res = 2 if jnp.iscomplexobj(b) else 1
-        n_res = c_res * int(b.shape[axis])
-        n_x = ((2 if jnp.iscomplexobj(x) else 1) * int(x.shape[axis])) if has_norm else n_res
-        lo_sq_res, lo_sq_x, hi_sq, hi_sq_r, lo_norm, hi_bound = normal_range_bounds(
-            real_dtype, n_res, n_x
-        )
-
-        r = b - ax
-        r_sq = _sum_sq(r, axis)
-        b_sq = _sum_sq(b, axis)
-        bound_sq = _sum_sq(x if has_norm else ax, axis)
-
-        rn = jnp.sqrt(r_sq)
-        bn = jnp.sqrt(b_sq)
-        xn = jnp.sqrt(bound_sq)
-        if has_norm:
-            na = _align_norm(norm, bound_sq, batch_dims)
-            bound = na * xn
-            safe = (
-                (r_sq >= lo_sq_res)
-                & (r_sq <= hi_sq_r)
-                & (b_sq >= lo_sq_res)
-                & (b_sq <= hi_sq)
-                & (bound_sq >= lo_sq_x)
-                & (bound_sq <= hi_sq)
-                & jnp.isfinite(na)
-                & (na >= 0)
-                & (na <= hi_bound)
-                & (bound <= hi_bound)
-                & ((na == 0) | (bound >= lo_norm))
-            )
-        else:
-            bound = xn
-            safe = (
-                (r_sq >= lo_sq_res)
-                & (r_sq <= hi_sq_r)
-                & (b_sq >= lo_sq_res)
-                & (b_sq <= hi_sq)
-                & (bound_sq >= lo_sq_x)
-                & (bound_sq <= hi_sq)
-            )
-        err = rn / (bound + bn)
-        return jnp.all(safe), err, rn, bn
-
-    def _fast_diff(
-        ax: Any, x: Any, b: Any, norm: Any, *, has_norm: bool, batch_dims: int
-    ) -> tuple[Any, Any, Any]:
-        axis = batch_dims
-        rn = jnp.sqrt(_sum_sq(b - ax, axis))
-        bn = jnp.sqrt(_sum_sq(b, axis))
-        xn = jnp.sqrt(_sum_sq(x if has_norm else ax, axis))
-        bound = _align_norm(norm, xn, batch_dims) * xn if has_norm else xn
-        return rn / (bound + bn), rn, bn
-
-    def _slow_batched(
-        ax: Any, x: Any, b: Any, norm: Any, *, accuracy: Any, has_norm: bool, batch_dims: int
-    ) -> tuple[Any, Any, Any]:
-        def single(a: Any, xv: Any, bv: Any, nv: Any) -> tuple[Any, Any, Any]:
-            return accuracy._backward_error_metrics_scaled(a, xv, bv, nv if has_norm else None)
-
-        fn: Any = single
+        fn = single
         for _ in range(batch_dims):
             fn = jax.vmap(fn)
-        return fn(ax, x, b, norm)
+        return fn(a_x, x, b, norm)
+
+    def _fast_jvp_core(
+        primals: tuple[Any, ...], tangents: tuple[Any, ...], batch_dims: int, has_norm: bool
+    ) -> tuple[tuple[Any, Any, Any], tuple[Any, Any, Any]]:
+        a_x, x, b, norm = primals
+        da_x, dx, db, dnorm = tangents
+        col_ndim = b.ndim - batch_dims - 1
+        norm_b, dnorm_b = norm, dnorm
+        if has_norm:
+            norm_trail_ndim = norm.ndim - batch_dims
+            if norm_trail_ndim < col_ndim:
+                target = (
+                    *norm.shape[:batch_dims],
+                    *((1,) * (col_ndim - norm_trail_ndim)),
+                    *norm.shape[batch_dims:],
+                )
+                norm_b = jnp.reshape(norm, target)
+                dnorm_b = jnp.reshape(dnorm, target)
+        rn, drn = _jax_norm_and_jvp(b - a_x, db - da_x, batch_dims, jnp)
+        bn, dbn = _jax_norm_and_jvp(b, db, batch_dims, jnp)
+        if has_norm:
+            xn, dxn = _jax_norm_and_jvp(x, dx, batch_dims, jnp)
+            bound = norm_b * xn
+            dbound = dnorm_b * xn + norm_b * dxn
+        else:
+            bound, dbound = _jax_norm_and_jvp(a_x, da_x, batch_dims, jnp)
+        denom = bound + bn
+        err = rn / denom
+        derr = (drn - err * (dbound + dbn)) / denom
+        return (err, rn, bn), (derr, drn, dbn)
 
     prim = Primitive("structax_backward_error_metrics")
     prim.multiple_results = True
 
-    def _impl(
-        ax: Any, x: Any, b: Any, norm: Any, *, accuracy: Any, has_norm: bool, batch_dims: int
-    ) -> tuple[Any, Any, Any]:
-        safe, err, rn, bn = _eval_pred_and_fast(
-            ax, x, b, norm, has_norm=has_norm, batch_dims=batch_dims
+    def _eager_impl(a_x: Any, x: Any, b: Any, norm: Any, *, batch_dims: int, has_norm: bool) -> Any:
+        all_safe, fast_out = _jax_fast_and_safe(
+            a_x, x, b, norm, batch_dims=batch_dims, has_norm=has_norm, jnp=jnp
+        )
+        if bool(all_safe):
+            return fast_out
+        return _slow_batched(a_x, x, b, norm, batch_dims, has_norm)
+
+    def _traced_impl(
+        a_x: Any, x: Any, b: Any, norm: Any, *, batch_dims: int, has_norm: bool
+    ) -> Any:
+        all_safe, fast_out = _jax_fast_and_safe(
+            a_x, x, b, norm, batch_dims=batch_dims, has_norm=has_norm, jnp=jnp
         )
         return jax.lax.cond(
-            safe,
-            lambda args: (args[4], args[5], args[6]),
-            lambda args: _slow_batched(
-                args[0],
-                args[1],
-                args[2],
-                args[3],
-                accuracy=accuracy,
-                has_norm=has_norm,
-                batch_dims=batch_dims,
+            all_safe,
+            lambda operands: operands[4],
+            lambda operands: _slow_batched(
+                operands[0], operands[1], operands[2], operands[3], batch_dims, has_norm
             ),
-            (ax, x, b, norm, err, rn, bn),
+            (a_x, x, b, norm, fast_out),
         )
 
-    def _abstract(
-        ax: Any, x: Any, b: Any, norm: Any, *, accuracy: Any, has_norm: bool, batch_dims: int
-    ) -> list[Any]:
-        out_shape = b.shape[:batch_dims] + b.shape[batch_dims + 1 :]
+    def _abstract(a_x: Any, x: Any, b: Any, norm: Any, *, batch_dims: int, has_norm: bool) -> Any:
         real_dt = np.finfo(b.dtype).dtype
-        aval = ShapedArray(out_shape, real_dt)
-        return [aval, aval, aval]
-
-    def _jvp(
-        primals: Any, tangents: Any, *, accuracy: Any, has_norm: bool, batch_dims: int
-    ) -> tuple[Any, Any]:
-        safe, _, _, _ = _eval_pred_and_fast(
-            *jax.lax.stop_gradient(primals), has_norm=has_norm, batch_dims=batch_dims
+        batch_shape = b.shape[:batch_dims]
+        col_shape = b.shape[batch_dims + 1 :]
+        if has_norm:
+            err_trail = np.broadcast_shapes(col_shape, norm.shape[batch_dims:])
+        else:
+            err_trail = col_shape
+        err_shape = (*batch_shape, *err_trail)
+        r_shape = (*batch_shape, *col_shape)
+        return (
+            ShapedArray(err_shape, real_dt),
+            ShapedArray(r_shape, real_dt),
+            ShapedArray(r_shape, real_dt),
         )
-        t_vals = tuple(
+
+    def _jvp(primals: Any, tangents: Any, *, batch_dims: int, has_norm: bool) -> Any:
+        a_x, x, b, norm = primals
+        t_clean = tuple(
             jnp.zeros_like(p) if isinstance(t, ad.Zero) else t
             for p, t in zip(primals, tangents, strict=True)
         )
-        return jax.lax.cond(
-            safe,
-            lambda p, t: jax.jvp(
-                lambda a, xv, bv, nv: _fast_diff(
-                    a, xv, bv, nv, has_norm=has_norm, batch_dims=batch_dims
-                ),
-                p,
-                t,
-            ),
-            lambda p, t: jax.jvp(
-                lambda a, xv, bv, nv: _slow_batched(
-                    a, xv, bv, nv, accuracy=accuracy, has_norm=has_norm, batch_dims=batch_dims
-                ),
-                p,
-                t,
-            ),
-            primals,
-            t_vals,
+        all_safe, _ = _jax_fast_and_safe(
+            jax.lax.stop_gradient(a_x),
+            jax.lax.stop_gradient(x),
+            jax.lax.stop_gradient(b),
+            jax.lax.stop_gradient(norm),
+            batch_dims=batch_dims,
+            has_norm=has_norm,
+            jnp=jnp,
         )
 
-    def _batch(
-        args: Any, axes: Any, *, accuracy: Any, has_norm: bool, batch_dims: int
-    ) -> tuple[Any, tuple[int, int, int]]:
-        size = next(x.shape[d] for x, d in zip(args, axes, strict=True) if d is not None)
-        moved = [
-            jnp.broadcast_to(jnp.expand_dims(x, 0), (size, *x.shape))
+        def fast_branch(op: Any) -> Any:
+            return _fast_jvp_core(op[0], op[1], batch_dims, has_norm)
+
+        def slow_branch(op: Any) -> Any:
+            return jax.jvp(
+                lambda a, xv, bv, nv: _slow_batched(a, xv, bv, nv, batch_dims, has_norm),
+                op[0],
+                op[1],
+            )
+
+        return jax.lax.cond(all_safe, fast_branch, slow_branch, (primals, t_clean))
+
+    def _batch(args: Any, axes: Any, *, batch_dims: int, has_norm: bool) -> Any:
+        size = next(a.shape[d] for a, d in zip(args, axes, strict=True) if d is not None)
+        moved = tuple(
+            jnp.broadcast_to(jnp.expand_dims(a, 0), (size, *a.shape))
             if d is None
-            else jnp.moveaxis(x, d, 0)
-            for x, d in zip(args, axes, strict=True)
-        ]
-        out = prim.bind(*moved, accuracy=accuracy, has_norm=has_norm, batch_dims=batch_dims + 1)
+            else jnp.moveaxis(a, d, 0)
+            for a, d in zip(args, axes, strict=True)
+        )
+        out = prim.bind(*moved, batch_dims=batch_dims + 1, has_norm=has_norm)
         return out, (0, 0, 0)
 
-    prim.def_impl(_impl)
+    prim.def_impl(_eager_impl)
     prim.def_abstract_eval(_abstract)
-    mlir.register_lowering(prim, mlir.lower_fun(_impl, multiple_results=True))
+    mlir.register_lowering(prim, mlir.lower_fun(_traced_impl, multiple_results=True))
     ad.primitive_jvps[prim] = _jvp
     batching.primitive_batchers[prim] = _batch
     _JAX_PRIMITIVE = prim
@@ -662,47 +678,145 @@ def _get_jax_primitive() -> Any:
 def jax_guarded_backward_error_metrics(
     accuracy: Any, a_x: Any, x: Any, b: Any, norm: Any, res_dtype: np.dtype
 ) -> tuple[Any, Any, Any] | None:
-    """Guarded normal-range fast path for JAX (single, ``jit``, ``grad``, ``jvp``, ``vmap``)."""
+    """Guarded normal-range path for traced JAX arrays (supports jit/grad/jvp/vmap)."""
     import jax.numpy as jnp
+    from jax.core import Tracer
 
-    a_c = jnp.asarray(a_x, dtype=res_dtype)
-    b_c = jnp.asarray(b, dtype=res_dtype)
-    if b_c.ndim == 0 or a_c.shape != b_c.shape:
+    if b.ndim == 0 or a_x.shape != b.shape:
         return None
-    n = int(b_c.shape[0])
-    if n <= 0 or not supports_normal_range_dtype(res_dtype):
+    if int(b.shape[0]) <= 0 or not supports_normal_range_dtype(res_dtype):
         return None
     real_dtype = np.finfo(res_dtype).dtype
+    a_c = jnp.asarray(a_x, dtype=res_dtype)
+    b_c = jnp.asarray(b, dtype=res_dtype)
     has_norm = norm is not None
     if has_norm:
-        x_c = jnp.asarray(x)
-        x_dt = np.dtype(x_c.dtype)
+        x_dt = np.dtype(getattr(x, "dtype", res_dtype))
         if (
-            x_c.ndim == 0
-            or x_c.shape[1:] != b_c.shape[1:]
-            or int(x_c.shape[0]) <= 0
+            getattr(x, "ndim", 0) == 0
+            or tuple(x.shape[1:]) != tuple(b_c.shape[1:])
+            or int(x.shape[0]) <= 0
             or x_dt.kind not in "fc"
             or np.finfo(x_dt).dtype != real_dtype
         ):
             return None
-        if np.isscalar(norm):
-            if isinstance(norm, (bool, complex, np.complexfloating)):
+        x_c = jnp.asarray(x)
+        if isinstance(norm, (int, float, np.integer, np.floating)) and not isinstance(
+            norm, (bool, np.bool_)
+        ):
+            norm_c = jnp.asarray(float(norm), dtype=real_dtype)
+        else:
+            norm_dt = np.dtype(getattr(norm, "dtype", object))
+            if norm_dt.kind != "f" or np.promote_types(norm_dt, real_dtype) != real_dtype:
                 return None
             norm_c = jnp.asarray(norm, dtype=real_dtype)
-        else:
-            norm_arr = jnp.asarray(norm)
-            n_dt = np.dtype(norm_arr.dtype)
-            if (
-                n_dt.kind != "f"
-                or np.promote_types(n_dt, real_dtype) != real_dtype
-                or norm_arr.ndim > b_c.ndim - 1
-            ):
+            try:
+                np.broadcast_shapes(b_c.shape[1:], norm_c.shape)
+            except ValueError:
                 return None
-            norm_c = jnp.asarray(norm_arr, dtype=real_dtype)
     else:
         x_c = a_c
-        norm_c = jnp.zeros((), dtype=real_dtype)
+        norm_c = jnp.asarray(1.0, dtype=real_dtype)
+
+    if not any(isinstance(v, Tracer) for v in (a_c, x_c, b_c, norm_c)):
+        all_safe, fast_out = _jax_fast_and_safe(
+            a_c, x_c, b_c, norm_c, batch_dims=0, has_norm=has_norm, jnp=jnp
+        )
+        if bool(all_safe):
+            return fast_out
+        return accuracy._backward_error_metrics_scaled(a_x, x, b, norm)
+
     prim = _get_jax_primitive()
-    return tuple(
-        prim.bind(a_c, x_c, b_c, norm_c, accuracy=accuracy, has_norm=has_norm, batch_dims=0)
+    return tuple(prim.bind(a_c, x_c, b_c, norm_c, batch_dims=0, has_norm=has_norm))
+
+
+def jax_eager_fast_lengths(a_x: Any, b: Any, res_dtype: np.dtype) -> tuple[Any, Any] | None:
+    """Fast normal-range ``(r_norm, b_norm)`` for eager non-traced JAX arrays."""
+    import jax.numpy as jnp
+    from jax.core import Tracer
+
+    if b.ndim == 0 or a_x.shape != b.shape or int(b.shape[0]) <= 0:
+        return None
+    if not supports_normal_range_dtype(res_dtype):
+        return None
+    a_c = jnp.asarray(a_x, dtype=res_dtype)
+    b_c = jnp.asarray(b, dtype=res_dtype)
+    if isinstance(a_c, Tracer) or isinstance(b_c, Tracer):
+        return None
+    real_dtype = np.finfo(res_dtype).dtype
+    c_res = 2 if res_dtype.kind == "c" else 1
+    lo_sq_res, _, hi_sq, hi_sq_r, _, _ = normal_range_bounds(real_dtype, c_res * int(b_c.shape[0]))
+    r = b_c - a_c
+    r_sq = _jax_sum_sq(r, 0, jnp)
+    b_sq = _jax_sum_sq(b_c, 0, jnp)
+    r_zero = jnp.all(b_c == a_c, axis=0)
+    if not bool(jnp.all(_lengths_guard(r_sq, b_sq, r_zero, lo_sq_res, hi_sq, hi_sq_r))):
+        return None
+    return jnp.where(r_zero, 0, jnp.sqrt(jnp.where(r_zero, 1, r_sq))), jnp.sqrt(b_sq)
+
+
+def jax_eager_fast_error(
+    a_x: Any, x: Any, norm: Any, r_norm: Any, b_norm: Any, res_dtype: np.dtype
+) -> Any | None:
+    """Fast normal-range backward error for eager non-traced JAX arrays."""
+    import jax.numpy as jnp
+    from jax.core import Tracer
+
+    real_dtype = np.finfo(res_dtype).dtype
+    c_res = 2 if res_dtype.kind == "c" else 1
+    n_res = c_res * int(a_x.shape[0])
+    if norm is None:
+        a_c = jnp.asarray(a_x, dtype=res_dtype)
+        if isinstance(a_c, Tracer):
+            return None
+        lo_sq_res, _, hi_sq, _, lo_norm, hi_bound = normal_range_bounds(real_dtype, n_res)
+        ax_sq = _jax_sum_sq(a_c, 0, jnp)
+        if not bool(
+            jnp.all(
+                _bound_guard(
+                    ax_sq, ax_sq, None, False, lo_sq_res, hi_sq, lo_norm, hi_bound, jnp.isfinite
+                )
+            )
+        ):
+            return None
+        return r_norm / (jnp.sqrt(ax_sq) + b_norm)
+    x_dt = np.dtype(getattr(x, "dtype", res_dtype))
+    if (
+        getattr(x, "ndim", 0) == 0
+        or tuple(x.shape[1:]) != tuple(b_norm.shape)
+        or int(x.shape[0]) <= 0
+        or x_dt.kind not in "fc"
+        or np.finfo(x_dt).dtype != real_dtype
+    ):
+        return None
+    x_c = jnp.asarray(x)
+    if isinstance(x_c, Tracer):
+        return None
+    c_x = 2 if x_dt.kind == "c" else 1
+    _, lo_sq_x, hi_sq, _, lo_norm, hi_bound = normal_range_bounds(
+        real_dtype, n_res, c_x * int(x_c.shape[0])
     )
+    if isinstance(norm, (int, float, np.integer, np.floating)) and not isinstance(
+        norm, (bool, np.bool_)
+    ):
+        norm_c = jnp.asarray(float(norm), dtype=real_dtype)
+    else:
+        norm_dt = np.dtype(getattr(norm, "dtype", object))
+        if norm_dt.kind != "f" or np.promote_types(norm_dt, real_dtype) != real_dtype:
+            return None
+        norm_c = jnp.asarray(norm, dtype=real_dtype)
+        if isinstance(norm_c, Tracer):
+            return None
+        try:
+            np.broadcast_shapes(b_norm.shape, norm_c.shape)
+        except ValueError:
+            return None
+    x_sq = _jax_sum_sq(x_c, 0, jnp)
+    bound = norm_c * jnp.sqrt(x_sq)
+    if not bool(
+        jnp.all(
+            _bound_guard(x_sq, bound, norm_c, True, lo_sq_x, hi_sq, lo_norm, hi_bound, jnp.isfinite)
+        )
+    ):
+        return None
+    return r_norm / (bound + b_norm)

@@ -10,7 +10,9 @@ def register_core_solve(backend, dtype_of):
     def canonical_dtype(value):
         return dtype_of(getattr(value, "dtype", value))
 
-    accuracy = Accuracy(k, canonical_dtype, lambda: backend.default_dtype)
+    accuracy = Accuracy(
+        k, canonical_dtype, lambda: backend.default_dtype, backend_name=lambda *_: backend.name
+    )
 
     def _eye(n, like):
         return k.one_hot(k.arange(like, n=n), n=n, dtype=canonical_dtype(like))

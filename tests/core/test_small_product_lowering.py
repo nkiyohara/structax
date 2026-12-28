@@ -305,3 +305,60 @@ def test_batched_small_dense_solve_parity(backend):
     assert np.all(to_host_array(ans.status) == int(stx.Status.OK))
     expected = np.linalg.solve(mats, rhss)
     np.testing.assert_allclose(to_host_array(ans.value), expected, rtol=1e-12, atol=1e-12)
+
+
+@pytest.mark.parametrize("dtype", DTYPES)
+def test_no_cancellation_overflow_on_extreme_small_products(backend, dtype):
+    """0.625 * fmax * [[1, 1, -1, -1]] @ ones((4, 1)) must never degrade vs native matmul,
+    and on GPU stays exact 0 OK across all 4 dtypes for both single and vmap-batched calls."""
+    fmax = float(np.finfo(dtype).max)
+    a_np = (0.625 * fmax) * np.array([[1, 1, -1, -1]], dtype=dtype)
+    x_np = np.ones((4, 1), dtype=dtype)
+    if backend.name == "jax":
+        a_j, x_j = jnp.asarray(a_np), jnp.asarray(x_np)
+        jax_mm = by_name("jax").kernels["matmul"]
+        got = np.asarray(jax.jit(jax_mm)(a_j, x_j))
+        ref = np.asarray(jax.jit(jnp.matmul)(a_j, x_j))
+        np.testing.assert_array_equal(got, ref)
+        if jax.default_backend() == "gpu":
+            res = jax.jit(lambda a, v: stx.results(stx.apply(stx.dense(a), v)))(a_j, x_j)
+            assert np.all(np.asarray(res.value) == 0)
+            assert int(np.asarray(res.status).ravel()[0]) == int(stx.Status.OK)
+            ab = jnp.broadcast_to(a_j, (32, 1, 4))
+            xb = jnp.broadcast_to(x_j, (32, 4, 1))
+            res_v = jax.jit(jax.vmap(lambda a, v: stx.results(stx.apply(stx.dense(a), v))))(ab, xb)
+            assert np.all(np.asarray(res_v.value) == 0)
+            assert np.all(np.asarray(res_v.status) == int(stx.Status.OK))
+    elif backend.name == "torch":
+        torch = pytest.importorskip("torch")
+        dt = getattr(torch, np.dtype(dtype).name)
+        a_t = torch.as_tensor(a_np, dtype=dt)
+        x_t = torch.as_tensor(x_np, dtype=dt)
+        torch_mm = by_name("torch").kernels["matmul"]
+        torch.testing.assert_close(torch_mm(a_t, x_t), a_t @ x_t, equal_nan=True)
+        if torch.cuda.is_available():
+            a_cu = a_t.cuda().expand(32, 1, 4).contiguous()
+            x_cu = x_t.cuda().expand(32, 4, 1).contiguous()
+            out_cu = torch_mm(a_cu, x_cu)
+            assert torch.all(out_cu == 0)
+
+
+def test_chained_small_products_compile_and_grad_cleanly():
+    """40 chained 8x8 products under jax.jit and jax.grad match jnp.matmul cleanly."""
+    rng = np.random.default_rng(823)
+    mats = [jnp.asarray(rng.standard_normal((8, 8)) * 0.3, dtype=jnp.float64) for _ in range(40)]
+    jax_mm = by_name("jax").kernels["matmul"]
+
+    def chain(ms, mm):
+        acc = ms[0]
+        for m in ms[1:]:
+            acc = mm(acc, m)
+        return acc.sum()
+
+    got = jax.jit(lambda ms: chain(ms, jax_mm))(mats)
+    ref = jax.jit(lambda ms: chain(ms, jnp.matmul))(mats)
+    np.testing.assert_allclose(np.asarray(got), np.asarray(ref), rtol=1e-12, atol=1e-12)
+    g_got = jax.jit(jax.grad(lambda ms: chain(ms, jax_mm)))(mats)
+    g_ref = jax.jit(jax.grad(lambda ms: chain(ms, jnp.matmul)))(mats)
+    for a, b in zip(g_got, g_ref, strict=True):
+        np.testing.assert_allclose(np.asarray(a), np.asarray(b), rtol=1e-12, atol=1e-12)

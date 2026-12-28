@@ -571,3 +571,198 @@ def test_end_to_end_solve_status_parity(backend):
     b_ext = backend.array(np.array([1e25, 1e-22], dtype=np.float32))
     ans_nc = stx.results(stx.solve(stx.dense(a_eye, stx.positive_definite), b_ext, method=method))
     assert int(to_host_array(ans_nc.status)) == int(Status.NOT_CONVERGED)
+
+
+def test_exact_zero_residuals_admitted_in_normal_range_and_vmap():
+    """Exact-zero residuals (b == Ax) stay on the fast path in single and vmap batches,
+    while nonzero sub-sqrt(tiny) underflowed residuals still fall back."""
+    from structax.backends.guarded_accuracy import _jax_fast_and_safe
+
+    b_np = np.array([[3.0, 2.0], [4.0, -1.0]], dtype=np.float64)
+    ax_np = b_np.copy()
+    ax_np[:, 1] = np.array([1.5, -2.0], dtype=np.float64)
+    res_np = numpy_fast_lengths(ax_np, b_np, np.dtype(np.float64))
+    assert res_np is not None
+    np.testing.assert_array_equal(res_np[0][0], 0.0)
+    np.testing.assert_allclose(res_np[0][1], np.linalg.norm(b_np[:, 1] - ax_np[:, 1]))
+
+    # JAX vmap batch with exact-zero residual lanes stays on fast path and keeps finite AD.
+    rng = np.random.default_rng(731)
+    b_v = jnp.asarray(rng.standard_normal((16, 4)), dtype=jnp.float64)
+    ax_v = b_v.at[0].set(b_v[0] + 1e-3)
+    x_v = jnp.asarray(rng.standard_normal((16, 4)), dtype=jnp.float64)
+    n_v = jnp.ones((16,), dtype=jnp.float64)
+    all_safe, _ = _jax_fast_and_safe(ax_v, x_v, b_v, n_v, batch_dims=1, has_norm=True, jnp=jnp)
+    assert bool(all_safe) is True
+    ev, rv, bv = jax.jit(jax.vmap(checks.backward_error_metrics))(ax_v, x_v, b_v, n_v)
+    er, rr, br = jax.jit(jax.vmap(checks._accuracy._backward_error_metrics_scaled))(
+        ax_v, x_v, b_v, n_v
+    )
+    np.testing.assert_allclose(np.asarray(ev), np.asarray(er), rtol=1e-13, atol=0)
+    np.testing.assert_allclose(np.asarray(rv), np.asarray(rr), rtol=1e-13, atol=0)
+    np.testing.assert_allclose(np.asarray(bv), np.asarray(br), rtol=1e-13, atol=0)
+    gv = jax.jit(
+        jax.grad(
+            lambda b_in: jax.vmap(checks.backward_error_metrics)(ax_v, x_v, b_in, n_v)[0].sum()
+        )
+    )(b_v)
+    assert np.isfinite(np.asarray(gv)).all()
+
+
+def test_extreme_small_and_large_x_autodiff_cotangents_match_scaled(autodiff_backend):
+    """d/dx at small (1e-14) and large (1e17) float32 x must match scaled AD without inf/zero."""
+    ax_s = np.array([1.0], dtype=np.float32)
+    b_s = np.array([1e-14], dtype=np.float32)
+    x_s = np.array([1e-14], dtype=np.float32)
+
+    ax_l = np.array([1e17], dtype=np.float32)
+    b_l = np.array([1e17 + 1e10], dtype=np.float32)
+    x_l = np.array([1e17], dtype=np.float32)
+
+    if autodiff_backend.name == "jax":
+        for ax_np, b_np, x_np in ((ax_s, b_s, x_s), (ax_l, b_l, x_l)):
+            ax_j, b_j, x_j = jnp.asarray(ax_np), jnp.asarray(b_np), jnp.asarray(x_np)
+            norm_j = jnp.asarray(1.0, dtype=jnp.float32)
+            g_got = jax.jit(jax.grad(lambda xv: checks.backward_error(ax_j, xv, b_j, norm_j)))(x_j)
+            g_ref = jax.grad(
+                lambda xv: checks._accuracy._backward_error_metrics_scaled(ax_j, xv, b_j, norm_j)[0]
+            )(x_j)
+            assert np.isfinite(np.asarray(g_got)).all()
+            assert float(np.asarray(g_got)[0]) != 0.0
+            np.testing.assert_allclose(np.asarray(g_got), np.asarray(g_ref), rtol=1e-5, atol=0)
+    else:
+        torch = pytest.importorskip("torch")
+        with stx.use_backend("torch"):
+            for ax_np, b_np, x_np in ((ax_s, b_s, x_s), (ax_l, b_l, x_l)):
+                ax_t = torch.as_tensor(ax_np)
+                b_t = torch.as_tensor(b_np)
+                norm_t = torch.tensor(1.0, dtype=torch.float32)
+                x_ref = torch.as_tensor(x_np).requires_grad_(True)
+                checks._accuracy._backward_error_metrics_scaled(ax_t, x_ref, b_t, norm_t)[
+                    0
+                ].backward()
+                x_got = torch.as_tensor(x_np).requires_grad_(True)
+                checks.backward_error(ax_t, x_got, b_t, norm_t).backward()
+                assert torch.isfinite(x_got.grad).all()
+                assert float(x_got.grad[0]) != 0.0
+                torch.testing.assert_close(x_got.grad, x_ref.grad, rtol=1e-4, atol=0)
+                # Also inside torch.compile(fullgraph=True).
+                x_c = torch.as_tensor(x_np).requires_grad_(True)
+                c_be = torch.compile(checks.backward_error, fullgraph=True, backend="aot_eager")
+                try:
+                    c_be(ax_t, x_c, b_t, norm_t).backward()
+                    assert torch.isfinite(x_c.grad).all()
+                    torch.testing.assert_close(x_c.grad, x_ref.grad, rtol=1e-4, atol=0)
+                finally:
+                    torch._dynamo.reset()
+
+
+@pytest.mark.parametrize("dtype", [np.float32, np.float64])
+def test_jax_jit_broadcasting_norm_shape(dtype):
+    """(2, 1) inputs with norm=[1, 2] must broadcast cleanly under jax.jit and vmap."""
+    a = jnp.array([[2.0], [3.0]], dtype=dtype)
+    b = jnp.array([[2.1], [3.2]], dtype=dtype)
+    x = jnp.array([[1.0], [1.5]], dtype=dtype)
+    norm = jnp.array([1.0, 2.0], dtype=dtype)
+    eps = float(np.finfo(dtype).eps)
+
+    e_j, r_j, bn_j = jax.jit(checks.backward_error_metrics)(a, x, b, norm)
+    e_s, r_s, bn_s = checks._accuracy._backward_error_metrics_scaled(a, x, b, norm)
+    assert e_j.shape == (2,) and r_j.shape == (1,) and bn_j.shape == (1,)
+    np.testing.assert_allclose(np.asarray(e_j), np.asarray(e_s), rtol=16 * eps, atol=0)
+    np.testing.assert_allclose(np.asarray(r_j), np.asarray(r_s), rtol=16 * eps, atol=0)
+    np.testing.assert_allclose(np.asarray(bn_j), np.asarray(bn_s), rtol=16 * eps, atol=0)
+
+    # Also under vmap.
+    ab = jnp.stack([a, a * 2.0])
+    bb = jnp.stack([b, b * 2.0])
+    xb = jnp.stack([x, x * 2.0])
+    nb = jnp.stack([norm, norm * 0.5])
+    ev, rv, bnv = jax.jit(jax.vmap(checks.backward_error_metrics))(ab, xb, bb, nb)
+    esv, rsv, bnsv = jax.jit(jax.vmap(checks._accuracy._backward_error_metrics_scaled))(
+        ab, xb, bb, nb
+    )
+    assert ev.shape == (2, 2) and rv.shape == (2, 1) and bnv.shape == (2, 1)
+    np.testing.assert_allclose(np.asarray(ev), np.asarray(esv), rtol=16 * eps, atol=0)
+    np.testing.assert_allclose(np.asarray(rv), np.asarray(rsv), rtol=16 * eps, atol=0)
+    np.testing.assert_allclose(np.asarray(bnv), np.asarray(bnsv), rtol=16 * eps, atol=0)
+
+
+def test_large_n_float32_and_complex64_within_tolerance_accuracy(backend):
+    """Large-n float32/complex64 sums keep full precision and exact within_tolerance decisions."""
+    b_c64 = np.array([1.0] + [2.0**-12] * 16384, dtype=np.complex64)
+    z_c64 = np.zeros_like(b_c64)
+    with stx.use_backend(backend.name):
+        wt = checks.within_tolerance(backend.array(z_c64), backend.array(b_c64), 0.0, 1.0003)
+    assert bool(to_host_array(wt)) is False
+
+    if backend.name == "numpy":
+        rng = np.random.default_rng(739)
+        x1m = np.ones((1_000_000, 2), dtype=np.float32) + np.float32(0.01) * rng.standard_normal(
+            (1_000_000, 2)
+        ).astype(np.float32)
+        b1m = x1m + np.float32(1e-3)
+        with stx.use_backend("numpy"):
+            _, rn, bn = checks.backward_error_metrics(x1m, x1m, b1m, 1.0)
+        ref_r = np.sqrt(np.sum((b1m - x1m).astype(np.float64) ** 2, axis=0))
+        ref_b = np.sqrt(np.sum(b1m.astype(np.float64) ** 2, axis=0))
+        np.testing.assert_allclose(rn, ref_r, rtol=1e-6, atol=0)
+        np.testing.assert_allclose(bn, ref_b, rtol=1e-6, atol=0)
+
+
+@pytest.mark.torch
+def test_torch_tracing_meta_fake_and_make_fx_safety():
+    """PyTorch path never uses Python bool(safe.all()): torch.jit.trace, Meta, FakeTensorMode,
+    and make_fx all succeed and never bake in an unsafe fast branch."""
+    torch = pytest.importorskip("torch")
+    from torch._subclasses.fake_tensor import FakeTensorMode
+    from torch.fx.experimental.proxy_tensor import make_fx
+
+    def fn(a, x, b, n):
+        return checks.backward_error_metrics(a, x, b, n)
+
+    with stx.use_backend("torch"):
+        a0 = torch.tensor([1.0, 2.0], dtype=torch.float64)
+        x0 = torch.tensor([1.0, 2.0], dtype=torch.float64)
+        b0 = torch.tensor([1.1, 2.0], dtype=torch.float64)
+        n0 = torch.tensor(1.0, dtype=torch.float64)
+        if hasattr(torch.jit, "trace"):
+            traced = torch.jit.trace(fn, (a0, x0, b0, n0))
+            for scale in (0.0, 1e200, 1e-200):
+                e, rn, bn = traced(a0 * scale, x0 * scale, b0 * scale, n0)
+                er, rnr, bnr = checks._accuracy._backward_error_metrics_scaled(
+                    a0 * scale, x0 * scale, b0 * scale, n0
+                )
+                assert torch.isfinite(e).all()
+                torch.testing.assert_close(e, er, rtol=1e-12, atol=0)
+                torch.testing.assert_close(rn, rnr, rtol=1e-12, atol=0)
+                torch.testing.assert_close(bn, bnr, rtol=1e-12, atol=0)
+
+        am = torch.empty((4, 2), dtype=torch.float64, device="meta")
+        em, rnm, bnm = fn(am, am, am, torch.empty((), dtype=torch.float64, device="meta"))
+        assert em.shape == (2,) and rnm.shape == (2,) and bnm.shape == (2,)
+
+        with FakeTensorMode():
+            af = torch.empty((4, 2), dtype=torch.float64)
+            ef, _, _ = fn(af, af, af, torch.empty((), dtype=torch.float64))
+            assert ef.shape == (2,)
+
+        gm = make_fx(fn)(a0, x0, b0, n0)
+        e_fx, _, _ = gm(a0, x0, b0, n0)
+        assert torch.isfinite(e_fx).all()
+
+
+def test_default_jax_backend_keeps_consistent_return_types_for_numpy_inputs():
+    """With JAX as default backend, NumPy inputs must never flip return types across scales."""
+    with stx.use_backend("jax"):
+        metric_types = set()
+        error_types = set()
+        for val in (1.0, 0.0, 1e30, 1e-30):
+            arr = np.array([val, val], dtype=np.float32)
+            b = arr * np.float32(1.1)
+            e, rn, bn = checks.backward_error_metrics(arr, arr, b, 2.0)
+            e2 = checks.backward_error(arr, arr, b, 2.0)
+            metric_types.add((type(e), type(rn), type(bn)))
+            error_types.add(type(e2))
+        assert len(metric_types) == 1
+        assert len(error_types) == 1
