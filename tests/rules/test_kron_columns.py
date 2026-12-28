@@ -246,6 +246,23 @@ def test_batch_hoists_basis_solve(name):
         np.testing.assert_allclose(determinant, np.linalg.slogdet(matrix)[1], atol=1e-12)
 
 
+def test_numpy_batch_uses_native_grid_products():
+    from structax.api.plans import _partition, _shared_inputs
+
+    a, b, u, rhs = _data()
+    with stx.use_backend("numpy"):
+        query = stx.batch(_queries, a, b, u, rhs.T, ndims=(0, 0, 0, 1))
+        plan = stx.plan(query, limits=LIMITS)
+        _, lane = _partition(plan._program, _shared_inputs(query))
+
+    # NumPy batches matmul natively. An einsum here runs once per lane.
+    assert all(i.op != "einsum" for i in lane.body)
+    products = [i for i in lane.body if i.op == "matmul"]
+    assert len(products) == 10
+    # Projection and residual broadcast over rows. Reconstruction shares its layout.
+    assert sum(i.inputs[1].shape == (len(a), len(b), 1) for i in products) == 2
+
+
 def test_checkpoint_checks_independent_schedule(tmp_path):
     from dataclasses import replace
 

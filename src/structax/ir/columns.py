@@ -22,15 +22,11 @@ class _Grid:
         """For each row-major X compute A X Bᵀ. The RHS index stays last."""
         m, n = self.left.shape
         p, q = self.right.shape
-        width = columns.shape[1:]
-        x = columns.reshape((n, q * (width[0] if width else 1)))
-        rows = (self.left @ x).reshape((m, q, *width))
-        if width:
-            # Broadcast B over the leading rows, keeping independent RHS columns.
-            result = self.right @ rows
-        else:
-            result = kernels.einsum(rows, self.right, subscripts="ij,kj->ik")
-        return result.reshape((m * p, *width))
+        width = columns.shape[1] if columns.ndim == 2 else 1
+        x = columns.reshape((n, q * width))
+        # Broadcast B over the rows, treating a vector as a single RHS column.
+        rows = (self.left @ x).reshape((m, q, width))
+        return (self.right @ rows).reshape((m * p, *columns.shape[1:]))
 
 
 def _grid(defs, uses, result):
