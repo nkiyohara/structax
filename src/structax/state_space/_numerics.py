@@ -1,6 +1,6 @@
 """Normalized observations, local linear solves and checked trajectory results."""
 
-from typing import Any, NamedTuple
+from typing import Any, NamedTuple, cast
 
 from array_api_compat import array_namespace
 
@@ -72,14 +72,47 @@ def _pd(a, rhs, limits, rules, verify_residuals, *, per_step=False):
         return solve(op, rhs), logdet(op)
 
     query = batch(queries, a, rhs) if a.ndim == 3 else queries(a, rhs)
-    solved, determinant = execute_results(
-        query, limits=limits, rules=rules, verify_residuals=verify_residuals
-    )
+    pair = execute_results(query, limits=limits, rules=rules, verify_residuals=verify_residuals)
+    solved, determinant = cast(tuple[Result, Result], pair)
     xp = array_namespace(a)
     status = xp.maximum(xp.max(solved.status, axis=-1), determinant.status)
     if not per_step:
         status = xp.max(status)
     return solved.value, determinant.value, status
+
+
+class _Innovation(NamedTuple):
+    residual: Any
+    gain: Any
+    status: Any
+    likelihood_term: Any
+    projection: Any
+
+
+def _innovation(mean, p, h, r, y, *, limits, rules, verify_residuals, projected=None):
+    """Solve once for the gain and either a projection or the likelihood.
+
+    Keep the gain columns even for likelihood-only calls. Their residual
+    checks contribute to the status of every innovation.
+    """
+    xp = array_namespace(p)
+    hp = h @ p
+    innovation = hp @ adjoint(h) + r
+    innovation = (innovation + adjoint(innovation)) / 2
+    residual = y - _mv(h, mean)
+    extra = residual[..., None] if projected is None else projected
+    rhs = xp.concat((hp, extra), axis=-1)
+    solved, determinant, code = _pd(
+        innovation, rhs, limits, rules, verify_residuals=verify_residuals, per_step=True
+    )
+    d = hp.shape[-1]
+    term = projection = None
+    if projected is None:
+        quadratic = xp.real(xp.sum(residual.conj() * solved[..., d], axis=-1))
+        term = determinant + quadratic
+    else:
+        projection = solved[..., d:]
+    return _Innovation(residual, adjoint(solved[..., :d]), code, term, projection)
 
 
 def variance_status(status, covariance):
