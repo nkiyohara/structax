@@ -329,3 +329,64 @@ def test_composite_fact_enforces_law_domain_in_egraph():
         same_plan = stx.plan(stx.trace(repeated), rules=rules)
         assert trace_same_factor_square in same_plan.rules_used
         assert float(same_plan(stx.trace(repeated))) == pytest.approx(4.0)
+
+
+def test_law_invoke_enforces_default_subject_and_unhashable_callable_body():
+    """Regression controls: omitted default subject still enforces Law.domain, and
+    unhashable callable rule bodies work on positional and keyword invoke()."""
+    even_only = Law(
+        "Structax.BlockToeplitz.fourier_solve",
+        domain=lambda a: int(a.shape[0]) % 2 == 0,
+    )
+    with use_backend("numpy"):
+        odd_op = stx.diag(np.array([1.0, 2.0, 3.0]))
+        even_op = stx.diag(np.array([1.0, 2.0, 3.0, 4.0]))
+        v_odd = Value((3,), np.dtype(float))
+        v_even = Value((4,), np.dtype(float))
+
+        @reduction(Apply, proof=even_only)
+        def default_odd_apply(a: Diagonal = odd_op, vector=None):
+            """Default subject fails domain; body must never run when omitted."""
+            assert int(a.shape[0]) % 2 == 0, "default subject bypassed Law.domain"
+            return a.values * vector
+
+        @reduction(Apply, proof=even_only)
+        def default_even_apply(a: Diagonal = even_op, vector=v_even):
+            """Default subject satisfies domain."""
+            return a.values * vector
+
+        class UnhashableBody:
+            __hash__ = None  # type: ignore[assignment]
+
+            def __call__(self, a: Diagonal, vector):
+                assert int(a.shape[0]) % 2 == 0, "unhashable body bypassed Law.domain"
+                return a.values * vector
+
+        body = UnhashableBody()
+        with pytest.raises(TypeError):
+            hash(body)
+        unhashable_rule = Rule(
+            kind="reduction",
+            name="unhashable_apply",
+            statement="Apply on even diagonal with unhashable callable body.",
+            body=body,
+            query=Apply,
+            proof=even_only,  # type: ignore[arg-type]
+        )
+
+        with Builder((v_odd, v_even)):
+            # Omitted default subject that violates domain must decline, never run body.
+            with pytest.raises(Declined, match="fourier_solve"):
+                default_odd_apply.invoke()
+            with pytest.raises(Declined, match="fourier_solve"):
+                default_odd_apply.invoke(vector=v_odd)
+            # In-domain default subject succeeds when omitted.
+            assert default_even_apply.invoke().shape == (4,)
+
+            # Unhashable callable body works on positional and out-of-order keyword invoke().
+            with pytest.raises(Declined, match="fourier_solve"):
+                unhashable_rule.invoke(odd_op, v_odd)
+            with pytest.raises(Declined, match="fourier_solve"):
+                unhashable_rule.invoke(vector=v_odd, a=odd_op)
+            assert unhashable_rule.invoke(even_op, v_even).shape == (4,)
+            assert unhashable_rule.invoke(vector=v_even, a=even_op).shape == (4,)

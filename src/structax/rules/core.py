@@ -171,14 +171,6 @@ def _subject(function):
     return object if annotation is Any else annotation
 
 
-@cache
-def _subject_param(function: Callable[..., Any]) -> str | None:
-    first = next(iter(signature(function).parameters.values()), None)
-    if first is None or first.kind in (first.VAR_POSITIONAL, first.VAR_KEYWORD):
-        return None
-    return first.name
-
-
 @dataclass(frozen=True)
 class _DomainGuard:
     """Compose a rule's `where` guard with its `Law.domain` predicate."""
@@ -273,6 +265,10 @@ class Rule:
     matrix_cut: bool = False
     columnwise_diagonal: bool = False
     spectral_inertia: bool = False
+    _has_subject_param: bool = field(default=False, init=False, repr=False)
+    _subject_name: str | None = field(default=None, init=False, repr=False)
+    _has_subject_default: bool = field(default=False, init=False, repr=False)
+    _subject_default: Any = field(default=None, init=False, repr=False)
 
     @property
     def id(self):
@@ -325,6 +321,17 @@ class Rule:
             object.__setattr__(self, "where", _DomainGuard(self, user_where))
         elif isinstance(self.where, _DomainGuard):
             object.__setattr__(self, "where", user_where)
+        try:
+            first = next(iter(signature(self.body).parameters.values()), None)
+        except (TypeError, ValueError):
+            first = None
+        if first is not None and first.kind not in (first.VAR_POSITIONAL, first.VAR_KEYWORD):
+            object.__setattr__(self, "_has_subject_param", True)
+            if first.kind is not first.POSITIONAL_ONLY:
+                object.__setattr__(self, "_subject_name", first.name)
+            if first.default is not first.empty:
+                object.__setattr__(self, "_has_subject_default", True)
+                object.__setattr__(self, "_subject_default", first.default)
 
     def _check_domain(self, subject) -> Declined | None:
         if self.law is None or self.law.domain is None:
@@ -388,15 +395,16 @@ class Rule:
         A rewrite can publish several independent alternatives before declining.
         Keep iteration lazy so each step runs in the caller's active trace and budget.
         """
-        param = _subject_param(self.body)
-        has_subject = bool(args) or param is None or param in kwargs
-        subject = (
-            args[0]
-            if args
-            else kwargs[param]
-            if param is not None and param in kwargs
-            else next(iter(kwargs.values()), None)
-        )
+        if args:
+            subject, has_subject = args[0], True
+        elif self._subject_name is not None and self._subject_name in kwargs:
+            subject, has_subject = kwargs[self._subject_name], True
+        elif self._has_subject_default:
+            subject, has_subject = self._subject_default, True
+        elif not self._has_subject_param and kwargs:
+            subject, has_subject = next(iter(kwargs.values())), True
+        else:
+            subject, has_subject = next(iter(kwargs.values()), None), False
         with self._boundary(subject):
             if has_subject and (declined := self._check_domain(subject)) is not None:
                 raise declined
