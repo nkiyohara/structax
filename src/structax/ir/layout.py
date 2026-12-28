@@ -114,6 +114,10 @@ def _slot(index, value, key):
     return InputSlot(index, shape, canonical_dtype(value, key=key))
 
 
+def _is_array(value):
+    return hasattr(value, "shape") and hasattr(value, "dtype")
+
+
 def separate_storage(tree, *, backend=None):
     """Bind each distinct array or key to a shape- and dtype-checked program input."""
     arrays = []
@@ -122,7 +126,7 @@ def separate_storage(tree, *, backend=None):
     def encode(path, value, *, key=False):
         if isinstance(value, InputSlot):
             return value
-        if key or hasattr(value, "shape") and hasattr(value, "dtype"):
+        if key or _is_array(value):
             identity = (id(value), key)
             if identity not in slots_by_identity:
                 slots_by_identity[identity] = _slot(len(arrays), value, key)
@@ -174,11 +178,15 @@ def bind_tree_occurrences(template, actual) -> dict[Value, Any]:
     bound: dict[Value, Any] = {}
 
     def record(path, formal, *, key=False):
+        if not key and not _is_array(formal):
+            return formal
         slot = _slot(len(formals), formal, key)
         formals.append((path, formal, slot))
         return slot
 
     def bind(path, value, *, key=False):
+        if not key and not _is_array(value):
+            return value
         occurrence = next(pending, None)
         if occurrence is None or occurrence[0] != path:
             raise ValueError(f"{mismatch} at {path or '.'}")

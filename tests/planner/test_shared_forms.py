@@ -315,3 +315,14 @@ def test_occurrence_binding_validates_each_aliased_slot(shape, dtype, transpose)
     actual = stx.kron(stx.dense(x), stx.dense(x).T if transpose else stx.dense(x))
     with pytest.raises(ValueError, match="differs from the structure"):
         layout.bind_tree_occurrences(template, actual)
+
+
+def test_typed_scalar_metadata_is_checked_without_consuming_an_array_slot():
+    class Scalar(float):
+        pass
+
+    a, b, x = symbols(3)
+    template = (a, Scalar(2), b)
+    assert layout.bind_tree_occurrences(template, (x, Scalar(2), x)) == {a: x, b: x}
+    with pytest.raises(ValueError, match="differs from the structure"):
+        layout.bind_tree_occurrences(template, (x, Scalar(3), x))
