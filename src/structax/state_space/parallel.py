@@ -7,12 +7,11 @@ from array_api_compat import array_namespace
 
 from .. import kernels as k
 from .._domain import adjoint as _adjoint
-from ..api import batch
-from ..api import results as execute_results
+from ..api import batch, results
 from ..backends import native_backend_of
 from ..operators import dense
 from ..queries import solve
-from ..result import Status
+from ..result import Diagnostics, Result, Status
 from ._numerics import Observations, _eye, _innovation, _mv
 
 
@@ -109,7 +108,18 @@ def _symmetrize(a):
     return a * 0.5 + _adjoint(a) * 0.5
 
 
-def _combine(left, right, *, hermitian, limits, rules, verify_residuals):
+def execute_results(query, **options):
+    """Keep the two checked substitutions together as one prefix result."""
+    solved = results(query, **options)
+    if isinstance(solved, Result):
+        return solved
+    first, second = solved
+    xp = array_namespace(first.status)
+    status = xp.maximum(first.status, second.status)
+    return Result((first.value, second.value), status, Diagnostics(), status_axes=first.status_axes)
+
+
+def _combine(left, right, *, limits, rules, verify_residuals):
     """Särkkä–García-Fernández's five-element Gaussian filtering operator.
 
     Temporal Parallelization of Bayesian Smoothers, IEEE TAC 66 (2021),
@@ -127,32 +137,20 @@ def _combine(left, right, *, hermitian, limits, rules, verify_residuals):
         op = dense(matrix)
         return solve(op, first), solve(op.H, second)
 
-    def execute(query):
-        return execute_results(query, limits=limits, rules=rules, verify_residuals=verify_residuals)
-
-    if hermitian:
-        # M = I + C_i J_j, N = M^H. The planner shares the packed LU
-        # but checks each substitution against its own original equation.
-        query = batch(paired, _adjoint(unit + ci @ jj), _adjoint(aj), ai)
-        a, b = execute(query)
-    else:
-
-        def checked(matrix, rhs):
-            query = batch(lambda a, b: solve(dense(a), b), _adjoint(matrix), rhs)
-            return execute(query)
-
-        a = checked(unit + ci @ jj, _adjoint(aj))
-        b = checked(unit + jj @ ci, ai)
-    transfer, information = _adjoint(a.value), _adjoint(b.value)
-    status = xp.maximum(status, xp.max(xp.maximum(a.status, b.status), axis=-1))
+    # Hermitian messages give I + J_j C_i = (I + C_i J_j)ᴴ. Share the
+    # packed LU while checking both original equations, even when A_i = 0.
+    query = batch(paired, _adjoint(unit + ci @ jj), _adjoint(aj), ai)
+    solved = execute_results(query, limits=limits, rules=rules, verify_residuals=verify_residuals)
+    transfer, information = map(_adjoint, solved.value)
+    status = xp.maximum(status, xp.max(solved.status, axis=-1))
     covariance = transfer @ ci @ _adjoint(aj) + cj
     precision = information @ jj @ ai + ji
     values = (
         transfer @ ai,
         _mv(transfer, bi + _mv(ci, ej)) + bj,
-        _symmetrize(covariance) if hermitian else covariance,
+        _symmetrize(covariance),
         _mv(information, ej - _mv(jj, bi)) + ei,
-        _symmetrize(precision) if hermitian else precision,
+        _symmetrize(precision),
     )
     return _checked_elements(values, status)
 
@@ -172,27 +170,20 @@ def parallel_filter(data: Observations, update, *, limits, rules, verify_residua
     information = _adjoint(hf) @ weighted
     gain_hf = priors @ _adjoint(h) @ weighted
 
-    def prefixes(hermitian):
-        combine = partial(
-            _combine,
-            hermitian=hermitian,
-            limits=limits,
-            rules=rules,
-            verify_residuals=verify_residuals,
-        )
-        covariance = _symmetrize(local.covariance) if hermitian else local.covariance
-        precision = _symmetrize(information) if hermitian else information
-        elements = _checked_elements(
-            (transitions - gain_hf, local.mean, covariance, eta, precision), local.status
-        )
-        _, filtered, covariances, _, _, codes = _blocked_scan(combine, elements)
-        return filtered, covariances, codes
-
-    # Only project away roundoff when exact storage establishes Hermiticity.
-    hermitian = xp.all(priors == _adjoint(priors)) & xp.all(r == _adjoint(r))
-    filtered, covariances, codes = k.branch(
-        hermitian, lambda: prefixes(True), lambda: prefixes(False)
+    # Input validation has already recorded any covariance violation. Restore
+    # Hermitian storage on the messages before entering the single scan.
+    combine = partial(_combine, limits=limits, rules=rules, verify_residuals=verify_residuals)
+    elements = _checked_elements(
+        (
+            transitions - gain_hf,
+            local.mean,
+            _symmetrize(local.covariance),
+            eta,
+            _symmetrize(information),
+        ),
+        local.status,
     )
+    _, filtered, covariances, _, _, codes = _blocked_scan(combine, elements)
     status = xp.maximum(status, xp.max(codes))
     predictions = _mv(f, filtered[:-1])
     if offset is not None:

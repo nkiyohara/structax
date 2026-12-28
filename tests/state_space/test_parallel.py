@@ -95,14 +95,38 @@ def test_both_residuals_survive_lu_sharing(monkeypatch, lu_inputs, corrupt):
 
 
 def test_general_pair_uses_both_matrices(lu_inputs):
+    # Within the Hermiticity tolerance the covariance and information
+    # messages are projected before the pair shares a single factor.
     with stx.use_backend("numpy"):
         skew = np.array([[1.0, 1e-14], [0.0, 1.0]])
         model = LinearGaussianStateSpace(
             np.eye(2), np.eye(2), np.eye(2), np.eye(2), initial_covariance=skew
         )
         assert model.filter.results(np.ones((2, 2)), parallel=True).ok
-    assert len(lu_inputs) == 2
-    assert np.any(lu_inputs[0] != lu_inputs[1].swapaxes(-2, -1))
+    assert len(lu_inputs) == 1
+    assert np.any(skew != skew.T)
+    np.testing.assert_array_equal(lu_inputs[0], lu_inputs[0].swapaxes(-2, -1))
+
+
+@pytest.mark.parametrize("skew", [1e-14, 1e-12])
+def test_projection_preserves_covariance_validation(backend, skew):
+    unit = backend.array(np.eye(2))
+    prior = backend.array(np.array([[1.0, skew], [0.0, 1.0]]))
+    model = LinearGaussianStateSpace(unit, unit, unit, unit, initial_covariance=prior)
+    y = backend.array(np.ones((3, 2)))
+    sequential = model.filter.results(y)
+    parallel = model.filter.results(y, parallel=True)
+    assert parallel.status == sequential.status
+    if skew == 1e-12:
+        assert parallel.status == stx.Status.VIOLATED
+        for x in jax.tree.leaves(parallel.value):
+            assert np.isnan(to_host_array(x)).all()
+    else:
+        assert parallel.ok
+        for a, b in zip(
+            jax.tree.leaves(parallel.value), jax.tree.leaves(sequential.value), strict=True
+        ):
+            np.testing.assert_allclose(to_host_array(a), to_host_array(b), rtol=0, atol=1e-14)
 
 
 def test_jax_mapped_likelihood_derivatives():
