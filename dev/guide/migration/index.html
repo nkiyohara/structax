@@ -2027,6 +2027,17 @@
     <ul class="md-nav__list" data-md-component="toc" data-md-scrollfix>
       
         <li class="md-nav__item">
+  <a href="#rule-eligibility" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        Rule eligibility
+      </span>
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
   <a href="#rule-guarantees-and-offline-proof-coverage" class="md-nav__link">
     <span class="md-ellipsis">
       <span class="md-typeset">
@@ -2971,6 +2982,17 @@
     <ul class="md-nav__list" data-md-component="toc" data-md-scrollfix>
       
         <li class="md-nav__item">
+  <a href="#rule-eligibility" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        Rule eligibility
+      </span>
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
   <a href="#rule-guarantees-and-offline-proof-coverage" class="md-nav__link">
     <span class="md-ellipsis">
       <span class="md-typeset">
@@ -3112,6 +3134,17 @@
 
 
 <h1 id="migrating-to-structax-v070">Migrating to Structax v0.7.0<a class="headerlink" href="#migrating-to-structax-v070" title="Permanent link">&para;</a></h1>
+<h2 id="rule-eligibility">Rule eligibility<a class="headerlink" href="#rule-eligibility" title="Permanent link">&para;</a></h2>
+<p>A <code>reduction</code> that extracts a diagonal by applying an operator to basis vectors
+should declare <code>columnwise_diagonal=True</code>. Automatic preconditioner factories
+with setup queries exclude these rules from the combined setup and inverse
+trial. This applies to every such factory, including custom factories. Ordinary
+diagonal queries and other column loops still follow <code>Limits.max_column_loops</code>.</p>
+<p>Declare <code>spectral_inertia=True</code> on reductions and factorizations that use
+computed eigenvalues to supply inertia. Minimum certificates then check
+eigenvalue resolution before counting signs. Both flags default to false.
+Rule names no longer determine either policy. Rebuild saved plans after
+changing the declarations.</p>
 <h2 id="rule-guarantees-and-offline-proof-coverage">Rule guarantees and offline proof coverage<a class="headerlink" href="#rule-guarantees-and-offline-proof-coverage" title="Permanent link">&para;</a></h2>
 <p><code>fusion</code>, <code>pullback</code>, <code>tangent</code> and <code>variation</code> now accept the optional keyword
 <code>guarantee=</code>. Declare <code>"numerical"</code> or <code>"stochastic"</code> when a rule takes its
