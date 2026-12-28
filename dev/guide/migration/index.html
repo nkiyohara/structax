@@ -3166,6 +3166,12 @@ scanned bodies. Plans that implicitly formed dense matrices larger than
 <code>max_dense_entries</code> are now refused with a <code>PlanningError</code> instead of running.
 Raise <code>max_dense_entries</code> when dense assembly is intended, or select a structured
 or iterative method that stays within the budget.</p>
+<p>Low-rank updates planned under <code>Limits(stability="unsquared")</code> now also enforce
+<code>Limits.max_dense_entries</code> on the <code>r x r</code> triangular QR root of the capacitance
+system across all panel widths, matching default-stability factorizations. Plans
+with <code>max_dense_entries</code> below <code>r**2</code> are refused with a <code>PlanningError</code> instead
+of bypassing the cap for wider panels; raise <code>max_dense_entries</code> to at least
+<code>r**2</code> or use an iterative method.</p>
 <h2 id="portable-kernel-captures">Portable kernel captures<a class="headerlink" href="#portable-kernel-captures" title="Permanent link">&para;</a></h2>
 <p>Portable kernel fingerprints now include captured closure cells, function
 defaults, <code>functools.partial</code> arguments and captured NumPy arrays across both
