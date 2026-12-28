@@ -171,6 +171,27 @@ def _subject(function):
     return object if annotation is Any else annotation
 
 
+@cache
+def _subject_param(function: Callable[..., Any]) -> str | None:
+    first = next(iter(signature(function).parameters.values()), None)
+    if first is None or first.kind in (first.VAR_POSITIONAL, first.VAR_KEYWORD):
+        return None
+    return first.name
+
+
+@dataclass(frozen=True)
+class _DomainGuard:
+    """Compose a rule's `where` guard with its `Law.domain` predicate."""
+
+    rule: "Rule"
+    user_where: Callable[..., bool] | None
+
+    def __call__(self, subject: Any) -> bool:
+        if self.user_where is not None and not self.user_where(subject):
+            return False
+        return self.rule._check_domain(subject) is None
+
+
 @dataclass(frozen=True)
 class Law:
     """A Lean theorem paired with an optional structural domain predicate."""
@@ -295,6 +316,15 @@ class Rule:
                 raise RuleDefinitionError("rule.proof must match rule.law.theorem")
         elif proof is not None and (type(proof) is not str or not proof):
             raise RuleDefinitionError("proof must be a non-empty string, a Law, or None")
+        user_where = self.where.user_where if isinstance(self.where, _DomainGuard) else self.where
+        if (
+            not isinstance(self.pattern, Pattern)
+            and self.law is not None
+            and self.law.domain is not None
+        ):
+            object.__setattr__(self, "where", _DomainGuard(self, user_where))
+        elif isinstance(self.where, _DomainGuard):
+            object.__setattr__(self, "where", user_where)
 
     def _check_domain(self, subject) -> Declined | None:
         if self.law is None or self.law.domain is None:
@@ -326,9 +356,7 @@ class Rule:
             return self._check_domain(subject) is None
         if self.pattern is not None and not isinstance(subject, self.pattern):
             return False
-        if self.where is not None and not self.where(subject):
-            return False
-        return self._check_domain(subject) is None
+        return self.where is None or bool(self.where(subject))
 
     @contextmanager
     def _boundary(self, subject):
@@ -360,9 +388,17 @@ class Rule:
         A rewrite can publish several independent alternatives before declining.
         Keep iteration lazy so each step runs in the caller's active trace and budget.
         """
-        subject = args[0] if args else next(iter(kwargs.values()), None)
+        param = _subject_param(self.body)
+        has_subject = bool(args) or param is None or param in kwargs
+        subject = (
+            args[0]
+            if args
+            else kwargs[param]
+            if param is not None and param in kwargs
+            else next(iter(kwargs.values()), None)
+        )
         with self._boundary(subject):
-            if (declined := self._check_domain(subject)) is not None:
+            if has_subject and (declined := self._check_domain(subject)) is not None:
                 raise declined
             if isinstance(self.pattern, Pattern) and "bindings" in signature(self.body).parameters:
                 kwargs["bindings"] = next(

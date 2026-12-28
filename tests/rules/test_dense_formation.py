@@ -94,10 +94,13 @@ def test_transition_expansion_checks_the_whole_stack():
     with stx.use_backend("numpy"):
         with Builder((diagonal, factor), limits=stx.Limits(max_dense_entries=11)):
             assert not _expansion_fits(transitions)
-            with pytest.raises(FormationRefusal) as refused:
+            with pytest.raises(stx.Unsupported) as refused:
                 _full_steps(transitions, 4, 2, diagonal, diagonal.dtype)
-            assert (refused.value.entries, refused.value.limit) == (12, 11)
             assert str(refused.value) == "expanded transitions exceed Limits.max_dense_entries"
+            with pytest.raises(FormationRefusal) as formed:
+                _full_steps(transitions, 4, 2, diagonal, diagonal.dtype)
+            assert (formed.value.entries, formed.value.limit) == (12, 11)
+            assert str(formed.value) == "expanded transitions exceed Limits.max_dense_entries"
         with Builder((diagonal, factor), limits=stx.Limits(max_dense_entries=12)):
             assert _expansion_fits(transitions)
             assert (
