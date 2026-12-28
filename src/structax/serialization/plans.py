@@ -418,13 +418,16 @@ def load_plan(path, *, rules: Rules | None = None):
         assembled.check_limits()
         records = tuple(codec.decoded.values())
         replay = lru_cache(maxsize=1)(lambda: Replay(assembled.graph))
+        reproduces = lru_cache(maxsize=1)(lambda: _reproduces(assembled, replay))
+        if assembled.program.independent is not None and not reproduces():
+            raise ValueError("Saved column schedules do not match the selected rules")
         for check in codecs.plan_checks:
             check(
                 structure.tree,
                 assembled,
                 records,
                 lambda candidate: replay().gives(candidate),
-                lambda: _reproduces(assembled, replay),
+                reproduces,
             )
         target = restore_selection(structure, assembled, payload["objective"], price, tuning)
         names, batch_text = payload["names"], payload["batch_text"]

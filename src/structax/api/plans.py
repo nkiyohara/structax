@@ -19,7 +19,7 @@ from ..errors import PlanningContext, PlanningError, SearchBudgetExceeded
 from ..fields import map_container
 from ..ir import Diagram, Output, Program, ProgramText, Value, format_program, run
 from ..ir.layout import input_slots
-from ..ir.program import dependencies, live
+from ..ir.program import live
 from ..ir.runtime import requested_mode, run_batch, validate_target
 from ..kernels.cost import Cost, JointCost, Work
 from ..limits import Limits, strict_bool
@@ -185,16 +185,15 @@ def _partition(program, shared):
     """Split at the live boundary of the invariant subgraph, including region captures."""
     if not any(shared):
         return Program((), (), ()), program
-    invariant = {v for v, keep in zip(program.inputs, shared, strict=True) if keep}
+    program = program.independent or program
+    invariant = program.invariant_values(shared)
     once, mapped = [], []
     for ins in program.body:
-        if invariant.issuperset(dependencies(ins.inputs)):
-            invariant.update(ins.outputs)
+        if invariant.issuperset(ins.outputs):
             once.append(ins)
         else:
             mapped.append(ins)
-    roots = tuple(v for result in program.results for v in result.leaves())
-    _, boundary = live(mapped, roots, program.inputs)
+    _, boundary = live(mapped, program.output_slots(), program.inputs)
     # These registers are raw intermediates. The mapped program still owns
     # every status join and mask, including those reading invariant checks.
     prefix = Program(

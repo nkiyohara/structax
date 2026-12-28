@@ -6,6 +6,7 @@ from typing import Any
 import numpy as np
 
 from ..backends import Backend, snapshot
+from ..backends.batching import column_call
 from ..backends.table import describe_target
 from ..errors import Unsupported
 from ..kernels.declare import routine
@@ -46,6 +47,8 @@ def validate_execution(program: Program, binding, *, mode: str | tuple[str, ...]
                 )
 
     visit(program, ())
+    if program.independent is not None:
+        visit(program.independent, ())
 
 
 def requested_mode(planned: str | tuple[str, ...], transform: str) -> str | tuple[str, ...]:
@@ -166,22 +169,38 @@ def run(
     differentiate. An optional eager observer sees top-level instruction results
     before their operands are released. It must treat all arrays as read-only.
     """
-    values = dict(zip(program.inputs, arrays, strict=True))
-    for slot, array in values.items():
-        if isinstance(array, (np.ndarray, np.generic)):
-            values[slot] = backend.bind_host_input(array, slot.dtype)
-    _execute(program.body, values, backend, program.releases, observe)
 
-    def read(result):
-        value = result.value
-        actual = tuple(values[v] for v in value) if isinstance(value, tuple) else values[value]
-        return Output(
-            actual,
-            values[result.status],
-            tuple((name, values[v]) for name, v in result.diagnostics),
+    def execute(schedule, args):
+        values = dict(zip(schedule.inputs, args, strict=True))
+        for slot, array in values.items():
+            if isinstance(array, (np.ndarray, np.generic)):
+                values[slot] = backend.bind_host_input(array, slot.dtype)
+        _execute(schedule.body, values, backend, schedule.releases, observe)
+        return values
+
+    independent = program.independent
+    if independent is None or observe is not None or backend.is_compiling():
+        values = execute(program, arrays)
+    else:
+
+        def flat(schedule, args):
+            values = execute(schedule, args)
+            return tuple(values[v] for v in schedule.output_slots())
+
+        def mapped_outputs(mapped):
+            fixed = independent.invariant_values(not flag for flag in mapped)
+            return tuple(v not in fixed for v in independent.output_slots())
+
+        result = column_call(
+            backend,
+            lambda *xs: flat(program, xs),
+            lambda *xs: flat(independent, xs),
+            mapped_outputs,
+            arrays,
         )
+        values = dict(zip(program.output_slots(), result, strict=True))
 
-    return tuple(read(result) for result in program.results)
+    return tuple(record.map(values.__getitem__) for record in program.results)
 
 
 def _execute(body, values, backend, releases, observe=None):

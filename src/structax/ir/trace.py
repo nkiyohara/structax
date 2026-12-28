@@ -445,7 +445,17 @@ def project(program: Program, results: Iterable[Output]) -> Program:
     results = tuple(results)
     outputs = (v for r in results for v in r.leaves())
     body, required = live(program.body, outputs, ())
-    return Program(tuple(v for v in program.inputs if v in required), body, results)
+    alternate = None
+    if (other := program.independent) is not None:
+        # A precision boundary can give corresponding outputs distinct SSA names.
+        slots = dict(zip(program.output_slots(), other.output_slots(), strict=True))
+        records = tuple(r.map(slots.__getitem__) for r in results)
+        instructions, extra = live(other.body, (v for r in records for v in r.leaves()))
+        required = (*required, *extra)
+    inputs = tuple(v for v in program.inputs if v in required)
+    if other is not None:
+        alternate = Program(inputs, instructions, records)
+    return Program(inputs, body, results, independent=alternate)
 
 
 def operand_bytes(value):
