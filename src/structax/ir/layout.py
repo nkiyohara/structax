@@ -21,6 +21,7 @@ from ..methods import Method
 from ..operators import Operator
 from ..operators.helpers import coordinate_input
 from ..queries import Query
+from .program import Value
 
 
 @dataclass(frozen=True)
@@ -158,7 +159,7 @@ def bind_inputs(layout: InputLayout, values: tuple[Any, ...]) -> Any:
     )
 
 
-def bind_tree_occurrences(template, actual):
+def bind_tree_occurrences(template, actual) -> dict[Value, Any]:
     """Map each SSA value of `template` to the value at the same place in `actual`.
 
     Two trees of one structure may share storage differently, so pair every place where a
@@ -169,8 +170,8 @@ def bind_tree_occurrences(template, actual):
         f"The form {type(actual).__name__} differs from the structure of its "
         f"template {type(template).__name__}"
     )
-    formals = []
-    bound = {}
+    formals: list[tuple[str, Value, InputSlot]] = []
+    bound: dict[Value, Any] = {}
 
     def record(path, formal, *, key=False):
         slot = _slot(len(formals), formal, key)

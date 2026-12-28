@@ -49,8 +49,8 @@ def _same_trace(saved, traced):
     (body, holes, result), (new_body, new_holes, new_result) = saved, traced
     if len(holes) != len(new_holes):
         return False
-    names = {}
-    pending = []
+    names: dict[Value, Value] = {}
+    pending: list[tuple[Value, Value]] = []
 
     def pair(left, right):
         pending.extend(zip(left, right))
