@@ -253,7 +253,7 @@ compile the generated declarations with warnings promoted to errors.
 | Field | Contents |
 |---|---|
 | `certificates` | One `Certificate` per certified query, with its declaration, its steps and its premises |
-| `coverage` | A `Coverage` that sorts the plan's rules: `end_to_end` (certified queries), `algebraic` and `definitional` (rules whose theorem is cited), and `numerical` |
+| `coverage` | A `Coverage` that sorts the plan's rules: `end_to_end` (certified queries), `algebraic`, `definitional` and `delegations` (resolved rule references by role: `identity`, `definitional` and `delegation`), and `numerical` |
 | `gaps` | One `CertificateGap` per query that has no certificate, with the reason |
 | `numerical_specs` | One `NumericalSpec` per iterative, randomized or floating-point method: the rule, the methods and the theorem that supports it, if any |
 | `obligations` | Each exact rule of the plan with the theorem it cites |

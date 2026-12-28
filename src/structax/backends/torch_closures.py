@@ -12,10 +12,14 @@ A Function also leaves the `torch.func` levels of its caller, which would strip 
 tensors of any sign of a derivative. Those levels are restored around the callback.
 """
 
+from collections.abc import Callable
 from contextlib import contextmanager
 from contextvars import ContextVar
 from dataclasses import dataclass, replace
+from itertools import count
+from threading import RLock
 from typing import Any
+from weakref import WeakKeyDictionary, finalize, ref
 
 import torch
 from torch._functorch.pyfunctorch import (
@@ -25,6 +29,8 @@ from torch._functorch.pyfunctorch import (
     temporarily_restore_interpreter_stack,
 )
 from torch.autograd import forward_ad
+
+from ..errors import Unsupported
 
 _ft = torch._C._functorch
 
@@ -217,3 +223,146 @@ def evaluate_closed(name, function, *arrays):
     if _varies(result):
         raise closed_over(name)
     return result
+
+
+@dataclass(slots=True)
+class _OwnerChecks:
+    tokens: dict[tuple[Callable, Any], int]
+    allocated: list[int]
+
+
+# Reentrant because GC can run `_discard_capture_checks` while `_capture_token` allocates.
+_capture_lock = RLock()
+_capture_ids = count(1)
+_capture_checks: dict[int, tuple[Callable, ref[Any], Any]] = {}
+_capture_owners: WeakKeyDictionary[Any, _OwnerChecks] = WeakKeyDictionary()
+_hoisted_tokens: WeakKeyDictionary[Any, set[int]] = WeakKeyDictionary()
+_deferred_checks: ContextVar[list[int] | None] = ContextVar(
+    "structax_torch_deferred_checks", default=None
+)
+
+
+def _discard_capture_checks(allocated: list[int]) -> None:
+    with _capture_lock:
+        for token in allocated:
+            _capture_checks.pop(token, None)
+
+
+def _capture_token(check: Callable, owner: Any, name: Any) -> int:
+    key = (check, name)
+    with _capture_lock:
+        record = _capture_owners.get(owner)
+        if record is None:
+            allocated: list[int] = []
+            record = _OwnerChecks({}, allocated)
+            _capture_owners[owner] = record
+            finalize(owner, _discard_capture_checks, allocated)
+        token = record.tokens.get(key)
+        if token is None:
+            token = next(_capture_ids)
+            record.tokens[key] = token
+            record.allocated.append(token)
+            _capture_checks[token] = (check, ref(owner), name)
+        return token
+
+
+@torch.library.custom_op("structax::check_captures", mutates_args=())
+def _check_captures_op(token: int) -> None:
+    entry = _capture_checks.get(token)
+    if entry is None:
+        raise Unsupported("Stale kernel binding: kernel library was released")
+    check, owner_ref, name = entry
+    owner = owner_ref()
+    if owner is None:
+        raise Unsupported("Stale kernel binding: kernel library was released")
+    change = check(owner, name)
+    if change is not None:
+        raise Unsupported(f"Stale kernel binding: {change}")
+
+
+@_check_captures_op.register_fake
+def _check_captures_fake(token: int) -> None:
+    return None
+
+
+@_check_captures_op.register_vmap
+def _check_captures_vmap(info, in_dims, token):
+    _check_captures_op(token)
+    return None, None
+
+
+_check_captures_op.register_effect(torch.library.EffectType.ORDERED)
+
+
+def _hoist_capture_check(root_tracer: Any, token: int) -> None:
+    """Emit at most one check per `(root_tracer, token)` at the top of the root graph."""
+    with _capture_lock:
+        seen = _hoisted_tokens.get(root_tracer)
+        if seen is None:
+            seen = set()
+            _hoisted_tokens[root_tracer] = seen
+        if token in seen:
+            return
+        seen.add(token)
+    graph = root_tracer.graph
+    first_op = next((node for node in graph.nodes if node.op != "placeholder"), None)
+    proxy = root_tracer.create_proxy(
+        "call_function",
+        torch.ops.structax.check_captures.default,
+        (token,),
+        {},
+    )
+    if first_op is not None and proxy.node is not first_op:
+        first_op.prepend(proxy.node)
+
+
+@contextmanager
+def defer_capture_checks():
+    """Hoist runtime capture checks out of non-Dynamo control-flow subgraphs."""
+    if _deferred_checks.get() is not None:
+        yield
+        return
+    pending: list[int] = []
+    token = _deferred_checks.set(pending)
+    try:
+        yield
+    except BaseException:
+        _deferred_checks.reset(token)
+        raise
+    _deferred_checks.reset(token)
+    if not torch.compiler.is_exporting():
+        for check_token in dict.fromkeys(pending):
+            _check_captures_op(check_token)
+
+
+@torch.compiler.assume_constant_result
+def _static_check(check, owner, name, runtime):
+    # Dynamo can rebuild defaults and closure contents while tracing. Pass the
+    # owner intact so identity checks see exactly the objects sealed at binding.
+    change = check(owner, name)
+    if change is not None or not runtime or torch.compiler.is_exporting():
+        return change, 0
+    token = _capture_token(check, owner, name)
+    from torch._dynamo.symbolic_convert import InstructionTranslator
+
+    try:
+        tx = InstructionTranslator.current_tx()
+    except AttributeError:
+        tx = None
+    if tx is not None:
+        _hoist_capture_check(tx.output.root_tracer, token)
+        return None, 0
+    pending = _deferred_checks.get()
+    if pending is not None:
+        pending.append(token)
+        return None, 0
+    return None, token
+
+
+def static_check(check, owner, name, *, runtime=False):
+    change, token = _static_check(check, owner, name, runtime)
+    if change is not None:
+        return change
+    if token:
+        _check_captures_op(token)
+    return None

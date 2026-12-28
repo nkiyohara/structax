@@ -289,12 +289,16 @@ def run_domain(function, args, kwargs):
     return function(*args, **kwargs)
 
 
-def static_check(check, owner, name):
-    """Evaluate a metadata check on its original Python objects during graph capture."""
+def static_check(check, owner, name, *, runtime=False):
+    """Evaluate a metadata check on its original Python objects during graph capture.
+
+    When `runtime` is true, also emit an ordered check into the captured graph so
+    cached compiled calls detect in-place mutations without recompiling.
+    """
     if capturing_graph():
         from .torch import static_check as evaluate
 
-        return evaluate(check, owner, name)
+        return evaluate(check, owner, name, runtime=runtime)
     return check(owner, name)
 
 

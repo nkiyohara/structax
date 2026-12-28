@@ -51,7 +51,21 @@ from .registration import initialize_kernels
 from .sketches import leave_one_out
 from .structured import Recurrences
 from .table import HOST_PENCILS, Capability, array_capability
-from .torch_closures import checked_call, defer_refusal, raise_refusal, run_differentiated
+from .torch_closures import (
+    _capture_checks as _capture_checks,
+)
+from .torch_closures import (
+    _capture_owners as _capture_owners,
+)
+from .torch_closures import (
+    checked_call,
+    defer_refusal,
+    raise_refusal,
+    run_differentiated,
+)
+from .torch_closures import (
+    static_check as static_check,
+)
 from .torch_loops import (
     conditional,
     conjugate_gradient,
@@ -70,13 +84,6 @@ def fullgraph():
     from torch._dynamo.symbolic_convert import InstructionTranslator
 
     return InstructionTranslator.current_tx().output.root_tx.one_graph
-
-
-@torch.compiler.assume_constant_result
-def static_check(check, owner, name):
-    # Dynamo can rebuild defaults and closure contents while tracing. Pass the
-    # owner intact so identity checks see exactly the objects sealed at binding.
-    return check(owner, name)
 
 
 def static_union(existing, additions):

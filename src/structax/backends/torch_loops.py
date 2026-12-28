@@ -3,8 +3,10 @@ from contextlib import contextmanager
 from contextvars import ContextVar
 
 import torch
+from torch.compiler import is_dynamo_compiling
 from torch.utils._pytree import tree_flatten, tree_map, tree_unflatten
 
+from .torch_closures import defer_capture_checks
 from .torch_scaling import accuracy
 
 
@@ -256,7 +258,8 @@ def while_loop(condition, body, state):
             # A loop inside a loop body, or one Dynamo is already tracing.
             (result,) = torch.while_loop(condition, step, initial)
         else:
-            (result,) = _capture_loop(condition, step, initial)
+            with defer_capture_checks():
+                (result,) = _capture_loop(condition, step, initial)
         return result
     while condition(state):
         state = body(state)
@@ -309,9 +312,14 @@ def conditional(test, yes, no):
     if torch.compiler.is_compiling():
         if _selection.active:
             return tree_map(lambda a, b: torch.where(test, a, b), yes(), no())
-        return torch.cond(
-            test, lambda: tree_map(torch.clone, yes()), lambda: tree_map(torch.clone, no())
-        )
+        if is_dynamo_compiling():
+            return torch.cond(
+                test, lambda: tree_map(torch.clone, yes()), lambda: tree_map(torch.clone, no())
+            )
+        with defer_capture_checks():
+            return torch.cond(
+                test, lambda: tree_map(torch.clone, yes()), lambda: tree_map(torch.clone, no())
+            )
     if mapped(test):
         # The lanes of a map can disagree, so each takes its own result.
         return tree_map(lambda x, y: torch.where(test, x, y), yes(), no())

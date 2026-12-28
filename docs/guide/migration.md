@@ -17,6 +17,37 @@ New differential citations need a reviewed theorem domain for their query.
 For an out-of-tree citation without one, `lean.prove` reports an audit gap
 for the affected output and derivative mode.
 
+## Dense formation limits
+
+The planner now enforces `Limits.max_dense_entries` across coordinate-based and
+basis-assembled SSA constructions, including outlined subprograms and mapped or
+scanned bodies. Plans that implicitly formed dense matrices larger than
+`max_dense_entries` are now refused with a `PlanningError` instead of running.
+Raise `max_dense_entries` when dense assembly is intended, or select a structured
+or iterative method that stays within the budget.
+
+## Portable kernel captures
+
+Portable kernel fingerprints now include captured closure cells, function
+defaults, `functools.partial` arguments and captured NumPy arrays across both
+kernel bodies and metadata callbacks. Saved plans must be rebuilt when any of
+those captured values change, and mutating a captured closure, default or array
+after binding invalidates eager and compiled execution. Move mutable state to
+explicit inputs, pass immutable literals through `config=`, or declare
+`portable=False` for live-only kernels.
+
+## Online Gaussian density checks
+
+`OnlineGaussian.log_prob` now probes the reconstructed dense covariance against
+the stored root along four directions in O(n²) work and returns `UNRESOLVED`
+with NaN derivatives when rounding has lost a probed sharp direction (or
+`VIOLATED` if the reconstructed covariance is no longer positive definite).
+This catches generic lost sharp directions, but `OK` is not a full certificate:
+a sharp direction nearly orthogonal to all four probe starting vectors, or
+several nearly lost directions at once, can still be missed. The online state
+itself stays `OK` so updates can continue; use float64 for longer or sharper
+streams.
+
 # Migrating to Structax v0.6.0
 
 Structax v0.5.0 exported 218 names at the root. Adding `stx.recover` brought
