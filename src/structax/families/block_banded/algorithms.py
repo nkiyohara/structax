@@ -572,6 +572,16 @@ def _packed_bands(a, layout, dtype, like):
     result = _packed_bands(a.factors[0], layouts[0], dtype, like)
     current = layouts[0]
     for term, right_layout in zip(a.factors[1:], layouts[1:], strict=True):
+        # Right multiplication scales each block column. Keep the weights
+        # as vectors instead of applying every diagonal block to an identity.
+        if isinstance(term, BlockDiagonal) and all(
+            isinstance(part, (Diagonal, Identity)) for part in term.blocks
+        ):
+            weights = _stack([_diagonal_entries(part, dtype, like) for part in term.blocks])
+            for offset, band in result.items():
+                start = max(offset, 0)
+                result[offset] = band * weights[start : start + band.shape[0], None, :]
+            continue
         right = _packed_bands(term, right_layout, dtype, like)
         out = (current[0], right_layout[1], current[2], right_layout[3])
         merged = {}

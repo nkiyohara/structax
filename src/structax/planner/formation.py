@@ -17,11 +17,14 @@ def _matrix(shape, target):
     """Do not equate independent symbolic axes just because today's sizes match."""
 
     def matches(x, y):
+        # Nested programs can reuse a symbolic slot for a different concrete size.
+        if int(x) != int(y):
+            return False
         # A static slice length can be represented by an int or constant Poly.
         if isinstance(x, Poly) and isinstance(y, Poly):
             if any(m for m, _ in x.terms) and any(m for m, _ in y.terms):
                 return x.terms == y.terms
-        return int(x) == int(y)
+        return True
 
     # Batch axes of length one do not change the matrix or its storage.
     if len(shape) > 2:
@@ -46,6 +49,7 @@ class _Origin(Flag):
     IDENTITY = auto()
     BASIS = auto()  # A coordinate mask, basis vector or indexed entries.
     COORDINATES = auto()
+    ROW_COORDINATES = auto()  # Only the leading axis supplies coordinates.
     REDUCED_BASIS = auto()
     SLICE = auto()  # Indexed part of a vector.
     BROADCAST = auto()
@@ -60,6 +64,16 @@ _COMPARISONS = {"eq", "ne", "lt", "le", "gt", "ge", "is_zero"}
 def _output_origin(ins, value, source, origins, inputs):
     """Join dependencies by default. Only producers with known roles reset them."""
     op = ins.op
+    if op == "reshape" and inputs[0].ndim == 1 and sum(int(x) > 1 for x in value.shape) >= 2:
+        # A Kronecker action unfolds a single RHS (including a unit vector)
+        # into several smaller right-hand sides. A singleton axis does not.
+        if source == _Origin.FLAT_RHS or (source & _Origin.UNIT and not source & _Origin.DATA):
+            return _Origin.RHS
+    # Only slicing one vector preserves the guarantee of at most one unit.
+    # Selection rules such as where also consult individual input origins.
+    if source & _Origin.UNIT and not (op == "getitem" and inputs[0].ndim == value.ndim == 1):
+        source &= ~_Origin.UNIT
+        origins = tuple(o & ~_Origin.UNIT for o in origins)
     if source & _Origin.TENSOR_VIEW and op not in {
         "reshape",
         "moveaxis",
@@ -98,14 +112,6 @@ def _output_origin(ins, value, source, origins, inputs):
         if value.ndim == 1 and int(value.shape[0]) == 1:
             return _Origin.OTHER
         return source | _Origin.BASIS | (_Origin.UNIT if value.ndim == 1 else _Origin.OTHER)
-    if op == "reshape" and value.ndim >= 2 and inputs[0].ndim == 1:
-        # A Kronecker action unfolds a single RHS (including a single unit
-        # vector in a column loop) into a matrix of smaller right-hand sides.
-        if (source == _Origin.FLAT_RHS and sum(int(x) > 1 for x in value.shape) >= 2) or (
-            source & _Origin.UNIT and not source & _Origin.DATA
-        ):
-            return _Origin.RHS
-    source &= ~_Origin.UNIT
     if kernel_kind(op) in {"factorization", "iteration"}:
         return _Origin.FACTOR if value.ndim >= 2 else _Origin.OTHER
     if op == "fft":
@@ -171,9 +177,25 @@ def _indexed_origin(op, value, source, origins, inputs):
         # with a scalar also defines a row that can be stacked by a region.
         grid = sum(int(x) > 1 for x in value.shape) >= 2
         row = value.ndim == 1 and int(value.shape[0]) > 1 and op in _COMPARISONS
-        axes = sum(bool(o & _Origin.COORDINATES) for o in origins)
+        coordinates = [
+            (v, o) for v, o in zip(inputs, origins, strict=True) if o & _Origin.COORDINATES
+        ]
+        # Finite differences along a batch of probe columns combine two
+        # slices of the same row axis. A transpose or reshape loses this proof.
+        rows_only = (
+            value.ndim == 2
+            and op in {"mul", "add", "sub", "cos", "astype", "getitem", "concatenate"}
+            and (len(coordinates) == 1 or op == "sub")
+            and all(
+                v.ndim == 2 and (int(v.shape[1]) == 1 or o & _Origin.ROW_COORDINATES)
+                for v, o in coordinates
+            )
+        )
+        source &= ~_Origin.ROW_COORDINATES
+        if rows_only:
+            source |= _Origin.ROW_COORDINATES
         unfolded = op == "reshape" and value.dtype.kind in "iub" and inputs[0].ndim == 1
-        if row or (grid and (axes >= 2 or unfolded)):
+        if row or (grid and ((len(coordinates) >= 2 and not rows_only) or unfolded)):
             source |= _Origin.BASIS
     return _layout_origin(op, value, source, origins, inputs)
 
@@ -295,6 +317,12 @@ def _assembles(body, target, coefficients, rhs, readouts, factors):
             return scope[value]
         return _Origin.STORED if _matrix(value.shape, target) else _Origin.OTHER
 
+    def at_rank(value, origin):
+        # Stacking unit vectors can itself supply a full basis.
+        if value.ndim != 1:
+            origin &= ~_Origin.UNIT
+        return origin
+
     def bind(scope, outputs, origins, allowed):
         # A row action fits. Stacking, reshaping or broadcasting can complete it.
         for value, origin in zip(outputs, origins, strict=True):
@@ -310,7 +338,7 @@ def _assembles(body, target, coefficients, rhs, readouts, factors):
                 and _matrix(value.shape, target)
             ):
                 return True
-            scope[value] = origin
+            scope[value] = at_rank(value, origin)
         return False
 
     def region_results(ins, scope, scan, allowed):
@@ -322,7 +350,7 @@ def _assembles(body, target, coefficients, rhs, readouts, factors):
             region = ins.inputs[spec.position]
             child = {v: origin_of(scope, v) for v in region.captures}
             for param, (actual, _) in zip(region.params, spec.parameters, strict=True):
-                child[param] = origin_of(scope, actual)
+                child[param] = at_rank(param, origin_of(scope, actual))
             # A scan step can read coordinates written by a previous step.
             # Join carry origins until stable, bounded by the finite flag set.
             requested = tuple(
