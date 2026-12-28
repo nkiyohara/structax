@@ -7,6 +7,7 @@ import numpy as np
 from ..backends.operations import Operations
 from .declare import composite_kernel, inexact
 from .library import Kernels
+from .safe_math import guarded_branch
 
 
 def _adjoint(k, a):
@@ -107,7 +108,7 @@ def cholesky_update(lower, u, weights, *, bandwidth=None, rtol=None, backend):
             original = column[0] if band else k.gather(column, i)
             xi = x[0] if band else k.gather(x, i)
             magnitude = k.abs(sign)
-            weight_root = k.where(magnitude > 0, k.sqrt(k.where(magnitude > 0, magnitude, 1)), 0)
+            weight_root = guarded_branch(magnitude > 0, k.sqrt, 0, magnitude, safe_true=1, ops=k)
             scale = k.maximum(k.abs(d), k.abs(xi) * weight_root)
             safe_scale = k.where(scale > 0, scale, 1)
             # Only detach safe_scale when large (> 2**16), where JAX 0.10.2's 1/safe_scale**2
@@ -125,7 +126,9 @@ def cholesky_update(lower, u, weights, *, bandwidth=None, rtol=None, backend):
             resolved = finite & positive & (radicand > cutoff)
             failure = k.where(finite & ~positive, 3, 2)
             code = k.maximum(code, k.where(resolved, 0, failure))
-            r = k.where(resolved, safe_scale * k.sqrt(k.where(resolved, radicand, 1)), 1)
+            r = guarded_branch(
+                resolved, lambda v: safe_scale * k.sqrt(v), 1, radicand, safe_true=1, ops=k
+            )
             den = k.where(resolved, d, 1)
             c, s = r / den, xi / den
             updated = (column + sign * k.conj(s) * x) / c
@@ -200,7 +203,7 @@ def _norm(k, a):
     scale = k.max(k.abs(a)) if a.shape[0] else k.sum(k.abs(a))
     scale = k.where(scale > 0, scale, 1)
     square = k.sum(k.abs(a / scale) ** 2)
-    return scale * k.where(square > 0, k.sqrt(k.where(square > 0, square, 1)), 0)
+    return scale * guarded_branch(square > 0, k.sqrt, 0, square, safe_true=1, ops=k)
 
 
 def _givens(k, f, g):
@@ -209,7 +212,7 @@ def _givens(k, f, g):
     safe = k.where(scale > 0, scale, 1)
     square = (af / safe) ** 2 + (ag / safe) ** 2
     length = safe * k.sqrt(k.where(square > 0, square, 1))
-    alpha = k.where(af > 0, f / k.where(af > 0, af, 1), 1)
+    alpha = guarded_branch(af > 0, lambda num, den: num / den, 1, f, af, safe_true=(None, 1), ops=k)
     c = k.where(scale > 0, af / length, 1)
     s = k.where(scale > 0, alpha * k.conj(g) / length, 0)
     return c, s, k.where(scale > 0, alpha * length, 0)

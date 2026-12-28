@@ -16,6 +16,7 @@ from ..api import results as execute_results
 from ..backends import backend_of, canonical_dtype
 from ..checks import column_norm, relation_tolerance
 from ..errors import PlanningError
+from ..kernels.safe_math import guarded_branch
 from ..operators import (
     BlockDiagonal,
     Dense,
@@ -438,7 +439,14 @@ def _precision_root_lengths(state, covariance, scale=1):
                 if part.shape[0] and positive_definite not in infer(part, state._rules):
                     pivot = stop_gradient(state._compute(diagonal(part)).value[0])
                     magnitude = kernels.abs(pivot)
-                    factor = kernels.conj(pivot) / kernels.where(magnitude > 0, magnitude, 1)
+                    factor = guarded_branch(
+                        magnitude > 0,
+                        lambda p, m: kernels.conj(p) / m,
+                        1,
+                        pivot,
+                        magnitude,
+                        safe_true=(None, 1),
+                    )
                     scale = scale * kernels.conj(factor)
             axis = _precision_root_lengths(state, part, factor)
             if axis is None:

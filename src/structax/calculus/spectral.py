@@ -7,6 +7,7 @@ from .. import kernels
 from ..checks import gap_tolerance, pivot_tolerance
 from ..errors import Unsupported
 from ..ir import require, verify_promise
+from ..kernels.safe_math import guarded_branch
 from ..operators import (
     BlockDiagonal,
     Diagonal,
@@ -57,7 +58,7 @@ def singular_parts(form: Operator) -> tuple[Operator, Array, Operator]:
         entries = kernels.conj(entries)
     values = kernels.abs(entries)
     nonzero = values > 0
-    phases = kernels.where(nonzero, entries / kernels.where(nonzero, values, 1), 1)
+    phases = guarded_branch(nonzero, lambda e, v: e / v, 1, entries, values, safe_true=(None, 1))
     return left @ diag(phases), values, right
 
 

@@ -13,6 +13,7 @@ from ...calculus.derivatives import (
     logdet_pullback,
     trace_pullback,
 )
+from ...calculus.differentials import hermitian_spectral_separation
 from ...calculus.tangents import (
     apply_tangent,
     diagonal_tangent,
@@ -20,7 +21,6 @@ from ...calculus.tangents import (
     logdet_tangent,
     trace_tangent,
 )
-from ...checks import gap_tolerance
 from ...errors import Unsupported
 from ...ir import ask, guard, require
 from ...kernels.banded_spectral import (
@@ -612,15 +612,12 @@ def spectral_directions(query):
     else:
         values, basis = secular_eigh(*secular_arrays(a), vectors=True)
     finite = k.all(k.isfinite(values)) & k.all(k.isfinite(basis))
-    gap = gap_tolerance(values.shape[0], values.dtype) * k.max(k.abs(values))
+    if query.k is not None and query.which == "largest":
+        values, basis = values[::-1], basis[:, ::-1]
+    separated = hermitian_spectral_separation(values, k=query.k, full_n=values.shape[0])
     if query.k is not None:
-        if query.which == "largest":
-            values, basis = values[::-1], basis[:, ::-1]
-        # Include the gap across the cutoff, but ignore ties wholly outside it.
-        values = values[: query.k + 1]
         basis = basis[:, : query.k]
-    apart = k.gt(k.abs(values[1:] - values[:-1]), gap)
-    return basis, require(finite & k.all(apart))
+    return basis, require(finite & separated)
 
 
 def spectral_projection(operator, basis):

@@ -98,3 +98,104 @@ def test_torch_cutoff_tie(family, which, k):
     expected = sorted(entries, reverse=which == "largest")[:k]
     np.testing.assert_allclose(values.detach().numpy(), expected, atol=1e-12)
     assert torch.isnan(d.grad).all()
+
+
+def _spectral_path_query(path, d, *, k, which, key=None):
+    if path == "generic":
+        op = stx.kron(stx.diag(d, stx.hermitian), stx.identity(1))
+        return stx.eigvals(op, k=k, which=which), {}
+    if path == "banded":
+        op = stx.banded((d,), (0,), stx.hermitian)
+        return stx.eigvals(op, k=k, which=which), {"limits": stx.Limits(max_dense_entries=0)}
+    if path == "secular":
+        u = stx.dense(stx.kernels.zeros((3, 1), dtype=d.dtype, like=d))
+        op = stx.diag(d, stx.hermitian) + u @ u.H
+        return stx.eigvals(op, k=k, which=which), {"limits": stx.Limits(max_dense_entries=0)}
+    if path == "ritz_lanczos":
+        op = stx.diag(d, stx.hermitian)
+        return stx.eigvals(op, k=k, which=which, method=stx.methods.Lanczos(), key=key), {}
+    raise ValueError(path)
+
+
+@pytest.mark.parametrize("path", ["generic", "banded", "secular", "ritz_lanczos"])
+@pytest.mark.parametrize("which", ["largest", "smallest"])
+def test_partial_hermitian_separation_parity_primal(backend, path, which):
+    """Primal partial Hermitian eigvals agree across generic, banded, secular, and Ritz."""
+    entries = np.array([5.0, 1.0, 1.0], dtype=np.float64)
+    if which == "smallest":
+        entries = -entries
+    d = backend.array(entries)
+    key = backend.key(0) if path == "ritz_lanczos" else None
+    query, rkw = _spectral_path_query(path, d, k=1, which=which, key=key)
+    res = stx.results(query, **rkw)
+    assert int(res.status) == int(stx.Status.OK)
+    expected = -5.0 if which == "smallest" else 5.0
+    np.testing.assert_allclose(np.asarray(res.value), [expected], atol=1e-12)
+
+
+@pytest.mark.parametrize("path", ["generic", "banded", "secular", "ritz_lanczos"])
+@pytest.mark.parametrize("which", ["largest", "smallest"])
+def test_partial_hermitian_separation_parity_jax(path, which):
+    """Omitted-only ties succeed while boundary ties fail uniformly across all four paths."""
+    with jax.enable_x64():
+        sign = -1.0 if which == "smallest" else 1.0
+        d_omitted_tie = jnp.array([5.0, 1.0, 1.0], dtype=jnp.float64) * sign
+        d_boundary_tie = jnp.array([5.0, 5.0, 1.0], dtype=jnp.float64) * sign
+        key = jax.random.key(0) if path == "ritz_lanczos" else None
+
+        def val(x):
+            query, rkw = _spectral_path_query(path, x, k=1, which=which, key=key)
+            return stx.results(query, **rkw).value[0]
+
+        grad_omit = jax.grad(val)(d_omitted_tie)
+        _, tang_omit = jax.jvp(val, (d_omitted_tie,), (jnp.array([1.0, 2.0, 3.0]),))
+        np.testing.assert_allclose(np.asarray(grad_omit), [1.0, 0.0, 0.0], atol=1e-12)
+        np.testing.assert_allclose(float(tang_omit), 1.0, atol=1e-12)
+
+        grad_bdy = jax.grad(val)(d_boundary_tie)
+        _, tang_bdy = jax.jvp(val, (d_boundary_tie,), (jnp.array([1.0, 2.0, 3.0]),))
+        assert np.isnan(np.asarray(grad_bdy)).all()
+        assert np.isnan(float(tang_bdy))
+
+
+@pytest.mark.torch
+@pytest.mark.parametrize("path", ["generic", "banded", "secular", "ritz_lanczos"])
+@pytest.mark.parametrize("which", ["largest", "smallest"])
+def test_partial_hermitian_separation_parity_torch(path, which):
+    """PyTorch AD parity across generic, banded, secular, and Ritz on omitted vs boundary ties."""
+    torch = pytest.importorskip("torch")
+    sign = -1.0 if which == "smallest" else 1.0
+    with stx.use_backend("torch"):
+        d_omit = torch.tensor([5.0 * sign, 1.0 * sign, 1.0 * sign], dtype=torch.float64)
+        d_omit.requires_grad_(True)
+        key = torch.Generator().manual_seed(0) if path == "ritz_lanczos" else None
+        q_omit, rkw = _spectral_path_query(path, d_omit, k=1, which=which, key=key)
+        res_omit = stx.results(q_omit, **rkw)
+        assert int(res_omit.status) == int(stx.Status.OK)
+        res_omit.value.sum().backward()
+        np.testing.assert_allclose(d_omit.grad.numpy(), [1.0, 0.0, 0.0], atol=1e-12)
+
+        d_bdy = torch.tensor([5.0 * sign, 5.0 * sign, 1.0 * sign], dtype=torch.float64)
+        d_bdy.requires_grad_(True)
+        key_b = torch.Generator().manual_seed(0) if path == "ritz_lanczos" else None
+        q_bdy, rkw = _spectral_path_query(path, d_bdy, k=1, which=which, key=key_b)
+        res_bdy = stx.results(q_bdy, **rkw)
+        assert int(res_bdy.status) == int(stx.Status.OK)
+        res_bdy.value.sum().backward()
+        assert torch.isnan(d_bdy.grad).all()
+
+
+@pytest.mark.parametrize("path", ["generic", "banded", "secular"])
+def test_partial_hermitian_cutoff_uses_full_spectral_scale(path):
+    """Full spectral scale must be evaluated before slicing ordered[:k + 1]."""
+    with jax.enable_x64():
+        d = jnp.array([1e8, 1.0, 1.0 + 1e-9], dtype=jnp.float64)
+
+        def val(x):
+            query, rkw = _spectral_path_query(path, x, k=1, which="smallest")
+            return stx.results(query, **rkw).value[0]
+
+        grad = jax.grad(val)(d)
+        _, tang = jax.jvp(val, (d,), (jnp.array([1.0, -1.0, 2.0]),))
+        assert np.isnan(np.asarray(grad)).all()
+        assert np.isnan(float(tang))

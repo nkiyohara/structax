@@ -38,6 +38,7 @@ from ..errors import Unsupported
 from ..fields import array_leaves, map_leaves
 from ..ir import ask, guard, require, verify_promise
 from ..kernels import streams
+from ..kernels.safe_math import guarded_branch
 from ..methods import SLQ, CirculantEmbedding, HutchPP
 from ..operators import (
     AppliedFunction,
@@ -65,6 +66,7 @@ from ..operators import (
     operators_in,
 )
 from ..operators.expressions import ActionVariation
+from ..operators.helpers import weight_value
 from ..properties import assume, hermitian, invertible, unitary
 from ..queries import (
     Apply,
@@ -551,6 +553,58 @@ def jacobi_variation(query, varied, original=None):
             return trace
     while isinstance(fixed, Factored):
         fixed = fixed.operator
+    if (
+        query.method is None
+        and isinstance(fixed, Sum)
+        and isinstance(varied, Sum)
+        and len(fixed.terms) == 1
+        and len(varied.terms) == 1
+    ):
+        # d log det(w A) = n dw/w + tr(A^-1 dA), keeping A's own structure and pivot scale.
+        dtype = working_precision(fixed)
+        w0 = weight_value(fixed.weights[0], dtype)
+        w1 = weight_value(varied.weights[0], dtype)
+        ratio = guarded_branch(
+            kernels.ne(w0, 0), lambda num, den: num / den, 0, w1, w0, safe_true=(None, 1)
+        )
+        orig_term = (
+            replace(original, operator=original.operator.terms[0])
+            if original is not None
+            and isinstance(original.operator, Sum)
+            and len(original.operator.terms) == 1
+            else None
+        )
+        inner = jacobi_variation(
+            replace(query, operator=fixed.terms[0]), varied.terms[0], orig_term
+        )
+        return int(fixed.shape[0]) * ratio + inner
+    if (
+        query.method is None
+        and isinstance(fixed, Kronecker)
+        and isinstance(varied, Kronecker)
+        and len(fixed.factors) == len(varied.factors)
+        and all(int(part.shape[0]) == int(part.shape[1]) for part in fixed.factors)
+    ):
+        # d log det(A1 ⊗ ... ⊗ Ak) = sum_i (N / n_i) tr(A_i^-1 dA_i), isolating each factor's scale.
+        total = int(fixed.shape[0])
+        if not total:
+            return kernels.constant(value=0, dtype=working_precision(fixed))
+        orig_factors = (
+            original.operator.factors
+            if original is not None
+            and isinstance(original.operator, Kronecker)
+            and len(original.operator.factors) == len(fixed.factors)
+            else (None,) * len(fixed.factors)
+        )
+        return sum(
+            (total // int(a.shape[0]))
+            * jacobi_variation(
+                replace(query, operator=a),
+                da,
+                None if orig is None else replace(original, operator=orig),
+            )
+            for a, da, orig in zip(fixed.factors, varied.factors, orig_factors, strict=True)
+        )
     if (
         query.method is None
         and isinstance(fixed, BlockDiagonal)
