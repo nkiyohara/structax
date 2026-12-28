@@ -25,6 +25,7 @@ from ...fields import literal_one, static
 from ...ir import guard, require
 from ...ir.trace import Value
 from ...kernels.library import Kernels
+from ...kernels.safe_math import guarded_branch
 from ...kernels.scans import (
     semiseparable_associative_scan,
     semiseparable_scan,
@@ -454,7 +455,7 @@ def _dplr_inverse_parts(denominator, u, w, scale):
     nonzero = k.ne(denominator, 0)
     valid = k.all(finite & k.where(unselected, nonzero, True))
     regular = finite & nonzero & unselected
-    inverse = k.where(regular, 1 / k.where(regular, denominator, 1), 0)
+    inverse = guarded_branch(regular, lambda d: 1 / d, 0, denominator, safe_true=1)
     selector = k.astype(selection, dtype=denominator.dtype)
     left = inverse[:, None] * u
     right = w * inverse

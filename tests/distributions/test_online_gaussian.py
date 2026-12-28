@@ -3292,3 +3292,175 @@ def test_log_prob_shares_one_factorization(dtype):
     state = Gaussian.from_covariance(stx.dense(eye)).online()
     trace = str(jax.make_jaxpr(lambda s: s.log_prob(eye[0]))(state))
     assert trace.count(" cholesky") == 1
+
+
+@pytest.mark.parametrize("kind", ["diagonal", "banded", "dense"])
+@pytest.mark.parametrize("noise_form", ["scalar", "vector", "diag_op"])
+def test_extreme_noise_does_not_flush_reciprocal_to_zero(backend, dtype, kind, noise_form):
+    """Extreme noise (> 8.5e37 f32 / > 4.5e307 f64) must not flush 1/noise to zero/subnormal."""
+    a = arrays(backend, dtype)
+    r_val, h_val = (1e38, 1e20) if dtype == np.float32 else (1e308, 1e155)
+    rtol = 1e-5 if dtype == np.float32 else 1e-12
+    if kind == "diagonal":
+        prior = Gaussian.from_covariance(stx.diag(a([1.0, 2.0])))
+        obs_like = stx.identity(2, dtype=dtype)
+        H = stx.diag(a([h_val, h_val]))
+    elif kind == "banded":
+        prior = Gaussian.from_precision(stx.banded((a([1.0, 0.5]),), (0,), stx.positive_definite))
+        obs_like = stx.identity(2, dtype=dtype)
+        H = stx.diag(a([h_val, h_val]))
+    else:
+        prior = Gaussian.from_covariance(stx.dense(a(np.diag([1.0, 2.0]))))
+        obs_like = None
+        H = stx.dense(a(np.diag([h_val, h_val])))
+
+    state = prior.online(observation_like=obs_like)
+    y = a([h_val, 2.0 * h_val])
+    if noise_form == "scalar":
+        noise = a(r_val)
+    elif noise_form == "vector":
+        noise = a([r_val, r_val])
+    else:
+        noise = stx.diag(a([r_val, r_val]))
+
+    updated = state.condition(H, y, noise=noise)
+    assert updated.status == stx.Status.OK
+    assert_close(updated.mean.results().value, [100.0 / 101.0, 200.0 / 100.5], rtol=rtol, atol=0)
+    assert_close(updated.variance.results().value, [1.0 / 101.0, 1.0 / 100.5], rtol=rtol, atol=0)
+
+
+def test_extreme_noise_unit_design_and_ad(autodiff_backend, dtype):
+    """H = I, y = [10, 20] at extreme noise yields normal posterior means and finite AD."""
+    a = arrays(autodiff_backend, dtype)
+    r_val, h_val, scale_val = (1e38, 1e20, 1e20) if dtype == np.float32 else (1e308, 1e155, 1e155)
+    rtol = 1e-4 if dtype == np.float32 else 1e-11
+    prior = Gaussian.from_covariance(stx.diag(a([1.0, 2.0])))
+    state = prior.online(observation_like=stx.identity(2, dtype=dtype))
+    updated = state.condition(stx.identity(2, dtype=dtype), a([10.0, 20.0]), noise=a(r_val))
+    assert updated.status == stx.Status.OK
+    assert_close(updated.mean.results().value, [10.0 / r_val, 40.0 / r_val], rtol=rtol, atol=0)
+
+    def scaled_loss(r):
+        p = Gaussian.from_covariance(stx.diag(a([1.0, 2.0])))
+        s = p.online(observation_like=stx.identity(2, dtype=dtype))
+        u = s.condition(stx.diag(a([h_val, h_val])), a([h_val, 2.0 * h_val]), noise=r)
+        return a(scale_val) * (u.mean()[0] + u.mean()[1])
+
+    # d/dr [ (h^2/r)/(1 + h^2/r) + (2 h^2/r)/(0.5 + h^2/r) ] evaluated at h^2 / r = 100
+    expected_grad = -(scale_val / r_val) * (100.0 / (101.0**2) + 100.0 / (100.5**2))
+    if autodiff_backend.name == "jax":
+        grad = jax.grad(scaled_loss)(jnp.asarray(r_val, dtype=dtype))
+        np.testing.assert_allclose(float(grad), expected_grad, rtol=rtol)
+    else:
+        torch = pytest.importorskip("torch")
+        tdtype = torch.float32 if dtype == np.float32 else torch.float64
+        with stx.use_backend("torch"):
+            r = torch.tensor(r_val, dtype=tdtype, requires_grad=True)
+            scaled_loss(r).backward()
+            np.testing.assert_allclose(float(r.grad), expected_grad, rtol=rtol)
+
+
+def test_online_pytreedef_invariant_across_whitener_kinds(dtype):
+    """Typed DiagonalWhitener / RootWhitener dispatch must keep OnlineGaussian PyTreeDef fixed."""
+    for kind in ("diagonal", "banded", "dense"):
+        if kind == "diagonal":
+            prior = Gaussian.from_covariance(stx.diag(jnp.array([1.0, 2.0], dtype=dtype)))
+            state = prior.online(observation_like=stx.identity(2, dtype=dtype))
+            H = stx.selection(jnp.array([0]), 2)
+            y = jnp.array([1.0], dtype=dtype)
+            corr_noise = stx.dense(jnp.array([[2.0]], dtype=dtype))
+        elif kind == "banded":
+            prior = Gaussian.from_precision(
+                stx.banded(
+                    (jnp.array([2.0, 2.0], dtype=dtype), jnp.array([0.2], dtype=dtype)),
+                    (0, -1),
+                )
+            )
+            state = prior.online(observation_like=stx.identity(2, dtype=dtype))
+            H = stx.identity(2, dtype=dtype)
+            y = jnp.array([1.0, 2.0], dtype=dtype)
+            corr_noise = stx.dense(jnp.array([[2.0, 0.5], [0.5, 2.0]], dtype=dtype))
+        else:
+            prior = Gaussian.from_covariance(stx.dense(jnp.eye(2, dtype=dtype)))
+            state = prior.online()
+            H = stx.dense(jnp.eye(2, dtype=dtype))
+            y = jnp.array([1.0, 2.0], dtype=dtype)
+            corr_noise = stx.dense(jnp.array([[2.0, 0.5], [0.5, 2.0]], dtype=dtype))
+        base_def = jax.tree_util.tree_structure(state)
+        u_diag = state.condition(H, y, noise=1.0)
+        u_prec = state.condition(H, y, noise_precision=0.5)
+        u_corr = state.condition(H, y, noise=corr_noise)
+        assert jax.tree_util.tree_structure(u_diag) == base_def
+        assert jax.tree_util.tree_structure(u_prec) == base_def
+        assert jax.tree_util.tree_structure(u_corr) == base_def
+
+
+def test_dense_extreme_noise_never_shifts_design_or_y_to_zero(backend, dtype):
+    """Dense extreme-noise assimilation must not shift small H or y into underflow/zero."""
+    a = arrays(backend, dtype)
+    if dtype == np.float32:
+        cases = (
+            (1e30, 1e-25, 5e37, 5e37, 1e5),
+            (1e30, 1e4, 1e-29, 5e37, 2.0 / 3.0 * 1e-33),
+            (2e30, 1e4, 1e-29, 1e38, 2.0 / 3.0 * 1e-33),
+        )
+        rtol = 1e-5
+    else:
+        cases = (
+            (1e200, 1e-170, 3e307, 3e307, 1e30),
+            (1e200, 1e-170, 1e308, 1e308, 1e30),
+        )
+        rtol = 1e-12
+    for prior_var, h_val, y_val, noise_val, expected_mean in cases:
+        state = Gaussian.from_covariance(stx.dense(a([[prior_var]]))).online()
+        updated = state.condition(stx.dense(a([[h_val]])), a([y_val]), noise=a(noise_val))
+        assert updated.status == stx.Status.OK
+        assert_close(updated.mean.results().value, [expected_mean], rtol=rtol, atol=0)
+
+
+def test_dense_extreme_noise_mixed_magnitude_coordinates(backend, dtype):
+    """Elementwise shift avoids flushing small H entries alongside large H at extreme noise."""
+    a = arrays(backend, dtype)
+    r_val = 5e37 if dtype == np.float32 else 3e307
+    rtol = 1e-5 if dtype == np.float32 else 1e-12
+    for small_h in (0.01, 1e-10):
+        state = Gaussian.from_covariance(stx.dense(a([[1.0, 0.0], [0.0, 1.0]]))).online()
+        updated = state.condition(stx.dense(a([[2.0, small_h]])), a([r_val]), noise=a(r_val))
+        assert updated.status == stx.Status.OK
+        assert_close(updated.mean.results().value, [2.0, small_h], rtol=rtol, atol=0)
+
+
+def test_dense_extreme_noise_vjp_and_jvp_stay_finite(autodiff_backend, dtype):
+    """At y = R = 1e38/1e308, VJP (H=1) and JVP (H=0.01) with seed=8 stay finite and exact."""
+    a = arrays(autodiff_backend, dtype)
+    r_val = 1e38 if dtype == np.float32 else 1e308
+    rtol = 1e-5 if dtype == np.float32 else 1e-12
+
+    def mean_of_h(h):
+        state = Gaussian.from_covariance(stx.dense(a([[1.0]]))).online()
+        updated = state.condition(stx.dense(h), a([r_val]), noise=a(r_val))
+        return updated.mean()[0]
+
+    for h_val in (1.0, 0.01):
+        if autodiff_backend.name == "jax":
+            h0 = jnp.asarray([[h_val]], dtype=dtype)
+            seed = jnp.asarray(8.0, dtype=dtype)
+            _, vjp_fn = jax.vjp(mean_of_h, h0)
+            (g_vjp,) = vjp_fn(seed)
+            _, tang = jax.jvp(mean_of_h, (h0,), (jnp.asarray([[8.0]], dtype=dtype),))
+            np.testing.assert_allclose(float(g_vjp[0, 0]), 8.0, rtol=rtol)
+            np.testing.assert_allclose(float(tang), 8.0, rtol=rtol)
+        else:
+            torch = pytest.importorskip("torch")
+            tdtype = torch.float32 if dtype == np.float32 else torch.float64
+            with stx.use_backend("torch"):
+                h0 = torch.tensor([[h_val]], dtype=tdtype, requires_grad=True)
+                out = mean_of_h(h0)
+                out.backward(torch.tensor(8.0, dtype=tdtype))
+                np.testing.assert_allclose(float(h0.grad[0, 0]), 8.0, rtol=rtol)
+                _, tang = torch.func.jvp(
+                    mean_of_h,
+                    (torch.tensor([[h_val]], dtype=tdtype),),
+                    (torch.tensor([[8.0]], dtype=tdtype),),
+                )
+                np.testing.assert_allclose(float(tang), 8.0, rtol=rtol)

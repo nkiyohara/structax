@@ -131,3 +131,60 @@ def test_fourier_roundoff_per_diagonal_entry(backend, diagonal_first, pivot):
         matrix = column[(indices[:, None] - indices) % len(column)]
         expected = 2 * np.linalg.slogdet(matrix)[1] + len(column) * np.log(pivot)
         assert_ok_value(result, expected, rtol=1e-12, atol=0)
+
+
+@pytest.mark.parametrize("diagonal_first", [False, True])
+def test_scaled_kron_circulant_diagonal_logdet_ad_jax(diagonal_first):
+    """d logdet(w * kron(C, D)) / d(w, D) stays finite and exact at small diagonal pivots."""
+    jax = pytest.importorskip("jax")
+    jnp = pytest.importorskip("jax.numpy")
+    with jax.enable_x64():
+        column = _periodic_gaussian(24)
+        column[0] += 0.01
+        c_arr = jnp.asarray(column, dtype=jnp.float64)
+        d_arr = jnp.array([1.0, 1e-15], dtype=jnp.float64)
+        n = len(column)
+
+        def f_lit(d_val):
+            c = stx.circulant(c_arr)
+            d = stx.diag(d_val)
+            prod_op = stx.kron(d, c) if diagonal_first else stx.kron(c, d)
+            res = stx.results(stx.logdet(stx.assume(1 * prod_op, stx.positive_definite)))
+            return res.value, res.status
+
+        val, status = f_lit(d_arr)
+        assert int(status) == int(stx.Status.OK)
+        grad_d = jax.grad(lambda dv: f_lit(dv)[0])(d_arr)
+        _, tang = jax.jvp(lambda dv: f_lit(dv)[0], (d_arr,), (jnp.array([1.0, 1e-15]),))
+        np.testing.assert_allclose(np.asarray(grad_d), [n / 1.0, n / 1e-15], rtol=1e-12)
+        np.testing.assert_allclose(float(tang), 2.0 * n, rtol=1e-12)
+
+        def f_weighted(w_val, d_val):
+            c = stx.circulant(c_arr)
+            d = stx.diag(d_val)
+            prod_op = stx.kron(d, c) if diagonal_first else stx.kron(c, d)
+            return stx.results(stx.logdet(stx.assume(w_val * prod_op, stx.positive_definite))).value
+
+        gw, gd = jax.grad(f_weighted, argnums=(0, 1))(jnp.float64(2.0), d_arr)
+        np.testing.assert_allclose(float(gw), (2 * n) / 2.0, rtol=1e-12)
+        np.testing.assert_allclose(np.asarray(gd), [n / 1.0, n / 1e-15], rtol=1e-12)
+
+
+@pytest.mark.torch
+@pytest.mark.parametrize("diagonal_first", [False, True])
+def test_scaled_kron_circulant_diagonal_logdet_ad_torch(diagonal_first):
+    """PyTorch reverse-mode AD of logdet(1 * kron(C, D)) matches exact n / d at 1e-15 pivot."""
+    torch = pytest.importorskip("torch")
+    column = _periodic_gaussian(24)
+    column[0] += 0.01
+    n = len(column)
+    with stx.use_backend("torch"):
+        c_t = torch.tensor(column, dtype=torch.float64)
+        d_t = torch.tensor([1.0, 1e-15], dtype=torch.float64, requires_grad=True)
+        c = stx.circulant(c_t)
+        d = stx.diag(d_t)
+        prod_op = stx.kron(d, c) if diagonal_first else stx.kron(c, d)
+        res = stx.results(stx.logdet(stx.assume(1 * prod_op, stx.positive_definite)))
+        assert int(res.status) == int(stx.Status.OK)
+        res.value.backward()
+        np.testing.assert_allclose(d_t.grad.numpy(), [n / 1.0, n / 1e-15], rtol=1e-12)

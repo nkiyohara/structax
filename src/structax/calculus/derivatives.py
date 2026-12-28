@@ -38,6 +38,7 @@ from ..errors import Unsupported
 from ..fields import array_leaves, map_leaves
 from ..ir import ask, guard, require, verify_promise
 from ..kernels import streams
+from ..kernels.safe_math import guarded_branch
 from ..methods import SLQ, CirculantEmbedding, HutchPP
 from ..operators import (
     AppliedFunction,
@@ -65,6 +66,7 @@ from ..operators import (
     operators_in,
 )
 from ..operators.expressions import ActionVariation
+from ..operators.helpers import weight_value
 from ..properties import assume, hermitian, invertible, unitary
 from ..queries import (
     Apply,
@@ -119,6 +121,11 @@ def needs_composed_variation(a):
     while isinstance(a, Factored):
         a = a.operator
     return has_nested_action(a.operand if isinstance(a, Inverse) else a)
+
+
+def preserves_whole_factor(a):
+    """Whether a whole-operator saved form must stay wrapped in Factored on `a`."""
+    return isinstance(a, Product)
 
 
 def operator_variation(fixed, varied, rhs):
@@ -549,6 +556,31 @@ def jacobi_variation(query, varied, original=None):
         trace = second.woodbury_trace(original.operator if original is not None else fixed, varied)
         if trace is not None:
             return trace
+    if (
+        query.method is None
+        and isinstance(query.operator, Sum)
+        and isinstance(varied, Sum)
+        and len(query.operator.terms) == 1
+        and len(varied.terms) == 1
+    ):
+        # d log det(w A) = n dw/w + tr(A^-1 dA), keeping A's own structure and pivot scale.
+        dtype = working_precision(query.operator)
+        w0 = weight_value(query.operator.weights[0], dtype)
+        w1 = weight_value(varied.weights[0], dtype)
+        ratio = guarded_branch(
+            kernels.ne(w0, 0), lambda num, den: num / den, 0, w1, w0, safe_true=(None, 1)
+        )
+        orig_term = (
+            replace(original, operator=original.operator.terms[0])
+            if original is not None
+            and isinstance(original.operator, Sum)
+            and len(original.operator.terms) == 1
+            else None
+        )
+        inner = jacobi_variation(
+            replace(query, operator=query.operator.terms[0]), varied.terms[0], orig_term
+        )
+        return int(query.operator.shape[0]) * ratio + inner
     while isinstance(fixed, Factored):
         fixed = fixed.operator
     if (
@@ -556,9 +588,20 @@ def jacobi_variation(query, varied, original=None):
         and isinstance(fixed, BlockDiagonal)
         and isinstance(varied, BlockDiagonal)
     ):
+        orig_blocks = (
+            original.operator.blocks
+            if original is not None
+            and isinstance(original.operator, BlockDiagonal)
+            and len(original.operator.blocks) == len(fixed.blocks)
+            else (None,) * len(fixed.blocks)
+        )
         return sum(
-            jacobi_variation(replace(query, operator=a), da)
-            for a, da in zip(fixed.blocks, varied.blocks, strict=True)
+            jacobi_variation(
+                replace(query, operator=a),
+                da,
+                None if orig is None else replace(original, operator=orig),
+            )
+            for a, da, orig in zip(fixed.blocks, varied.blocks, orig_blocks, strict=True)
         )
     if query.method is None and isinstance(varied, MappedDirectSum):
         factors = fixed.factors if isinstance(fixed, Product) else (fixed,)
@@ -583,14 +626,25 @@ def jacobi_variation(query, varied, original=None):
             )
     if (
         query.method is None
+        and not isinstance(query.operator, Factored)
         and isinstance(varied, Product)
         and isinstance(fixed, Product)
+        and len(fixed.factors) == len(varied.factors)
         and all(part.shape[0] == part.shape[1] for part in varied.factors)
     ):
         # Jacobi's trace for a square product is the sum of its factors' traces.
+        orig_factors = (
+            original.operator.factors
+            if original is not None and isinstance(original.operator, Product)
+            else (None,) * len(fixed.factors)
+        )
         return sum(
-            jacobi_variation(replace(query, operator=a), da)
-            for a, da in zip(fixed.factors, varied.factors, strict=True)
+            jacobi_variation(
+                replace(query, operator=a),
+                da,
+                None if orig is None else replace(original, operator=orig),
+            )
+            for a, da, orig in zip(fixed.factors, varied.factors, orig_factors, strict=True)
         )
     coefficient = varied.operand if isinstance(varied, Inverse) else varied
     if query.method is not None or not has_nested_action(coefficient):

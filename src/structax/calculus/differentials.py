@@ -14,6 +14,7 @@ from ..checks import gap_tolerance, midpoint_tolerance, pivot_tolerance
 from ..errors import Unsupported
 from ..ir import ask, guard, require
 from ..kernels import streams
+from ..kernels.safe_math import guarded_branch
 from ..methods import SLQ, Hutchinson, Lanczos, iteration_tolerance
 from ..operators import (
     BlockDiagonal,
@@ -42,7 +43,7 @@ from ..queries import (
 from ..rules import forms
 from ..rules.forwarding import as_original
 from . import spectral
-from .named import sign_probes
+from .named import sign_probes, start_vector
 from .schur_values import magnitude_order
 from .unitary_algebra import transform_basis, transform_diagonal
 
@@ -239,13 +240,15 @@ def eigenvalue_variation(fixed, value, k, which, *, original):
     basis, middle = parts
     eigenvalues = ask(diagonal(middle))
     values = as_original(eigenvalues, value.dtype)
-    statuses = [eigenvalue_separation(values)]
     hermitian = value.dtype.kind != "c"
     if hermitian:
         order = kernels.argsort(values)
         if k is not None and which == "largest":
             order = kernels.flip(order)
+        ordered = kernels.gather(values, order)
+        statuses = [require(hermitian_spectral_separation(ordered, k=k, full_n=values.shape[0]))]
     else:
+        statuses = [eigenvalue_separation(values)]
         order = magnitude_order(values, "largest" if k is None else which)
         n = int(values.shape[0])
         if n > 1:
@@ -279,23 +282,46 @@ def _eigen_parts(a):
     return kron(*bases), diag(reduce(kernels.kron, (ask(diagonal(m)) for m in middles)))
 
 
+def hermitian_spectral_separation(
+    ordered,
+    *,
+    k: int | None = None,
+    full_n: int | None = None,
+    full_scale=None,
+    extra_tolerance: float = 0.0,
+):
+    """Whether a real ordered spectrum is separated within the selection and at its boundary.
+
+    ``ordered`` must be sorted in query order (ascending for full spectra or
+    ``which="smallest"``, descending for ``which="largest"``). When ``k`` is not None,
+    only ``ordered[:k + 1]`` is checked against the full spectral scale so omitted-only
+    ties do not invalidate the derivative while a tie across the cutoff still does.
+    ``extra_tolerance`` (e.g. Ritz residual slack ``2 * rtol``) scales by the local
+    retained spectrum scale rather than inflating with ``full_scale``.
+    """
+    n = ordered.shape[0] if full_n is None else full_n
+    local_scale = kernels.max(kernels.abs(ordered)) if int(ordered.shape[0]) else 0
+    scale = local_scale if full_scale is None else full_scale
+    window = ordered if k is None else ordered[: k + 1]
+    gap = gap_tolerance(n, ordered.dtype) * scale + extra_tolerance * local_scale
+    apart = kernels.gt(kernels.abs(window[1:] - window[:-1]), gap)
+    return kernels.all(apart)
+
+
 def eigenvalue_separation(values):
     """OK when every two eigenvalues are separated beyond rounding, UNRESOLVED otherwise:
     there the derivative of each one is not defined."""
     n = values.shape[0]
-    gap = gap_tolerance(n, values.dtype) * (kernels.max(kernels.abs(values)) if int(n) else 0)
     if values.dtype.kind == "c":
+        gap = gap_tolerance(n, values.dtype) * (kernels.max(kernels.abs(values)) if int(n) else 0)
         indices = kernels.arange(n=n)
 
         def separated(index, lam):
             apart = kernels.gt(kernels.abs(values - lam), gap)
             return kernels.all(kernels.where(kernels.eq(indices, index), True, apart))
 
-        distinct = kernels.map(separated, (indices, values), count=n)
-    else:
-        ordered = kernels.sort(values)
-        distinct = kernels.gt(ordered[1:] - ordered[:-1], gap)
-    return require(kernels.all(distinct))
+        return require(kernels.all(kernels.map(separated, (indices, values), count=n)))
+    return require(hermitian_spectral_separation(kernels.sort(values), full_n=n))
 
 
 def singular_value_separation(ordered, inactive, dimension):
@@ -310,17 +336,55 @@ def singular_value_separation(ordered, inactive, dimension):
     return require(distinct & positive)
 
 
+def _vector_2norm(v):
+    """Scale-safe Euclidean norm of a non-empty 1-D vector in IR."""
+    abs_v = kernels.abs(v)
+    peak = kernels.max(abs_v)
+    scaled = guarded_branch(peak > 0, lambda a, p: a / p, 0, abs_v, peak, safe_true=(None, 1))
+    return peak * kernels.sqrt(kernels.sum(scaled * scaled))
+
+
+def _ritz_full_scale(query, theta):
+    """Full spectral scale for Ritz separation: max(|theta|, lower bound on ‖A‖₂)."""
+    scale = kernels.max(kernels.abs(theta)) if int(theta.shape[0]) else 0
+    if isinstance(query, SingularValues) or not int(query.operator.shape[0]):
+        return scale
+    lower = query.operator.norm_bounds().lower
+    if lower is not None:
+        return kernels.maximum(scale, kernels.astype(lower, dtype=theta.dtype))
+    # Matrix-free operators without a stored norm lower bound: one probe action bounds
+    # ‖A‖₂ from below via ‖A z‖₂ / ‖z‖₂ without forming A.
+    probe = start_vector(query.operator, query.key, (query.operator.shape[1],))
+    probe_norm = _vector_2norm(probe)
+    image = ask(apply(query.operator, probe))
+    image_norm = _vector_2norm(image)
+    estimate = guarded_branch(
+        probe_norm > 0,
+        lambda num, den: num / den,
+        0,
+        image_norm,
+        probe_norm,
+        safe_true=(None, 1),
+    )
+    return kernels.maximum(scale, kernels.astype(estimate, dtype=theta.dtype))
+
+
 def ritz_directions(query, held):
     """The held left and right directions of a partial spectrum, with a status that is OK
     only when the guard pair converged, the requested singular values are positive, and
     the last requested value is separated from the next."""
     theta, vectors, converged = held["values"], held["vectors"], held["converged"]
     k = query.k
-    scale = kernels.max(kernels.abs(theta))
+    scale = _ritz_full_scale(query, theta)
     rtol = iteration_tolerance(query.method, theta.dtype)
-    gap = (2 * rtol + gap_tolerance(query.operator.shape[1], theta.dtype)) * scale
-    separated = kernels.all(kernels.gt(kernels.abs(theta[1:] - theta[:-1]), gap))
-    valid = kernels.all(converged) & separated
+    separated = hermitian_spectral_separation(
+        theta,
+        k=k,
+        full_n=query.operator.shape[1],
+        full_scale=scale,
+        extra_tolerance=2 * rtol,
+    )
+    valid = kernels.all(converged[: k + 1] if k is not None else converged) & separated
     right = vectors[:, :k]
     left = right
     if isinstance(query, SingularValues):
@@ -340,14 +404,22 @@ def divided_differences(function, values, f, lam, f_lam):
         # eigenspace. Do not evaluate a reciprocal at that pole, even in AD.
         denominator = f + f_lam
         regular = kernels.ne(denominator, 0) & kernels.isfinite(denominator)
-        return guard(1 / kernels.where(regular, denominator, 1), require(kernels.all(regular)))
+        return guard(
+            guarded_branch(regular, lambda d: 1 / d, 1, denominator, safe_true=1),
+            require(kernels.all(regular)),
+        )
     delta = values - lam
     # The midpoint slope has quadratic relative error in a close pair. It also
     # gives the derivative on an entire repeated-eigenvalue subspace.
     scale = 1 if function.name == "expm" else kernels.maximum(kernels.abs(values), kernels.abs(lam))
     near = kernels.le(kernels.abs(delta), midpoint_tolerance(values.dtype) * scale)
-    quotient = (f - f_lam) / kernels.where(near, 1, delta)
-    return kernels.where(near, function.slope(lam + 0.5 * delta), quotient)
+    return guarded_branch(
+        near,
+        lambda d: function.slope(lam + 0.5 * d),
+        lambda d: (f - f_lam) / d,
+        delta,
+        safe_false=1,
+    )
 
 
 def inverse_endpoints(a):

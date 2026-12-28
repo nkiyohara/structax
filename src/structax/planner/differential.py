@@ -20,7 +20,11 @@ from types import MappingProxyType
 
 from .. import kernels
 from ..algebra import TensorNetwork, TensorNode
-from ..calculus.derivatives import has_nested_action, operator_variation
+from ..calculus.derivatives import (
+    has_nested_action,
+    operator_variation,
+    preserves_whole_factor,
+)
 from ..errors import SearchBudgetExceeded, Unsupported
 from ..fields import (
     PyTreeNode,
@@ -338,6 +342,16 @@ class Held:
                 # for solves. Replacing the whole expression loses inner coefficients.
                 return retain_factor(
                     self._fixed(operator, held),
+                    form,
+                    kernels.constant(value=0, dtype="int32"),
+                    properties=operator.properties,
+                )
+            if shape is None and preserves_whole_factor(operator):
+                # A saved form replacing a whole Product (e.g. LU of A @ B @ C)
+                # stays wrapped in Factored so callers do not mistake the
+                # factorization's factors for the defining product factors.
+                return retain_factor(
+                    self._fixed_parts(operator, held),
                     form,
                     kernels.constant(value=0, dtype="int32"),
                     properties=operator.properties,

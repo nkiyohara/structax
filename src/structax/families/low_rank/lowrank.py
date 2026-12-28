@@ -9,6 +9,7 @@ from ...checks import pivot_tolerance
 from ...errors import Unsupported
 from ...ir import ask, guard, require, verify_promise
 from ...ir.trace import current
+from ...kernels.safe_math import guarded_branch
 from ...kernels.scans import length, semiseparable_factor_scan
 from ...methods import QRCholesky
 from ...operators import (
@@ -102,7 +103,7 @@ def _psd_sqrt(middle):
         k.all((real >= 0) & k.eq(k.imag(values), 0) & k.isfinite(real)),
     )
     # No sqrt derivative at zero is evaluated, even when a sampling map is varied.
-    return guard(k.where(real > 0, k.sqrt(k.where(real > 0, real, 1)), 0), valid)
+    return guard(guarded_branch(real > 0, k.sqrt, 0, real, safe_true=1), valid)
 
 
 psd_factor = factored_forms.FactoredForm(
@@ -296,7 +297,7 @@ def qr_lowrank_sqrt_factor(a: Sum, forms: Any) -> Operator:
     )
     if positive_definite in properties_of(base):
         valid = k.maximum(valid, verify_promise(positive_definite, base, k.all(values > 0)))
-    roots = k.where(values > 0, k.sqrt(k.where(values > 0, values, 1)), 0)
+    roots = guarded_branch(values > 0, k.sqrt, 0, values, safe_true=1)
     diagonal_root = k.astype(
         _sqrt_weight(wd, roots) * guard(roots, valid), dtype=working_precision(a)
     )
