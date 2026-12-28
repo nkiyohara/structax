@@ -326,6 +326,28 @@ def _torch_col_norm(x: Any, real_dt: Any) -> Any:
     return torch.linalg.vector_norm(x, dim=0)
 
 
+class _TorchCompiledVmapState:
+    def __init__(self) -> None:
+        self.depth = 0
+
+
+_torch_compiled_vmap = _TorchCompiledVmapState()
+
+
+def torch_in_compiled_vmap() -> bool:
+    """True while tracing inside ``torch.func.vmap`` under ``torch.compile``."""
+    return _torch_compiled_vmap.depth > 0
+
+
+def torch_call_in_compiled_vmap(function: Any, *args: Any) -> Any:
+    """Run ``function(*args)`` marked as inside a compiled ``torch.func.vmap`` region."""
+    _torch_compiled_vmap.depth += 1
+    try:
+        return function(*args)
+    finally:
+        _torch_compiled_vmap.depth -= 1
+
+
 def torch_compiled_backward_error_metrics(
     accuracy: Any, a_x: Any, x: Any, b: Any, norm: Any
 ) -> tuple[Any, Any, Any] | None:
@@ -333,6 +355,18 @@ def torch_compiled_backward_error_metrics(
     torch = _torch()
     if not torch.compiler.is_compiling():
         return None
+    fallback_mod = modules.get("structax.backends.torch_scaling")
+    fallback_accuracy = getattr(fallback_mod, "accuracy", accuracy)
+    torch_loops = modules.get("structax.backends.torch_loops")
+    # torch.cond fails under vmap (multi-output treespec mismatch), nonstrict_trace
+    # (flat_apply weakref), and compiled jvp (_selection.active). Dispatch directly
+    # to Torch's pure-tensor scaled path there (fullgraph + vmap + AD safe).
+    if (
+        not torch.compiler.is_dynamo_compiling()
+        or _torch_compiled_vmap.depth > 0
+        or (torch_loops is not None and torch_loops._selection.active)
+    ):
+        return fallback_accuracy._backward_error_metrics_scaled(a_x, x, b, norm)
     if b.ndim == 0 or a_x.shape != b.shape:
         return None
     n = int(b.shape[0])
@@ -382,8 +416,13 @@ def torch_compiled_backward_error_metrics(
     a_c = a_x if a_x.dtype == res_t_dt else a_x.to(res_t_dt)
     b_c = b if b.dtype == res_t_dt else b.to(res_t_dt)
     x_c = x if has_norm else a_c
-    fallback_mod = modules.get("structax.backends.torch_scaling")
-    fallback_accuracy = getattr(fallback_mod, "accuracy", accuracy)
+
+    # Under autograd, torch.cond requires matching backward grad strides across branches;
+    # dispatch directly to Torch's pure-tensor scaled path (fullgraph AD + vmap safe).
+    if torch.is_grad_enabled() and any(t.requires_grad for t in (a_c, x_c, b_c, norm_t)):
+        return fallback_accuracy._backward_error_metrics_scaled(
+            a_c, x_c, b_c, norm_t if has_norm else None
+        )
 
     with torch.no_grad():
         a_d, b_d, x_d, n_d = a_c.detach(), b_c.detach(), x_c.detach(), norm_t.detach()
@@ -411,16 +450,11 @@ def torch_compiled_backward_error_metrics(
         bn = _torch_col_norm(b_i, real_t_dt)
         xn = _torch_col_norm(x_i if has_norm else a_i, real_t_dt)
         bound = n_i * xn if has_norm else xn
-        return rn / (bound + bn), rn, bn
-
-    contiguous_grad = getattr(fallback_mod, "contiguous_grad", lambda t: t)
+        return (rn / (bound + bn)).clone(), rn.clone(), bn.clone()
 
     def slow_branch(a_i: Any, x_i: Any, b_i: Any, n_i: Any) -> tuple[Any, Any, Any]:
         err, rn, bn = fallback_accuracy._backward_error_metrics_scaled(
-            contiguous_grad(a_i),
-            contiguous_grad(x_i),
-            contiguous_grad(b_i),
-            n_i if has_norm else None,
+            a_i, x_i, b_i, n_i if has_norm else None
         )
         return err.clone(), rn.clone(), bn.clone()
 

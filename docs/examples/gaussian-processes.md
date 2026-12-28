@@ -456,9 +456,9 @@ print(separable_gp.cost(Ks, Kt, ones, y))
 L = -3721.49, dL/dlog c = -0.049
 stage       |    flops | stored entries | depth
 factor      |  6594843 |         368765 |   104
-solve(K, y) | 10608021 |         132028 |    35
-logdet(K)   |     1137 |            705 |    47
-checks      |  3000041 |         288061 |    73
+solve(K, y) | 10608021 |         132027 |    35
+logdet(K)   |     1137 |            706 |    47
+checks      |  2772020 |          84025 |    29
 ```
 
 $K$ has $n = 12{,}000$ rows, but the plan factors only the

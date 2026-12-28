@@ -5,15 +5,15 @@ broadcast multiply and reduction along axis ``-2`` eliminates small-matrix BLAS
 dispatch overhead and lets XLA and TorchInductor fuse the product with
 surrounding arithmetic, including under ``vmap`` batching. Every product term is
 evaluated unconditionally so ``0 * NaN`` and ``0 * Inf`` remain ``NaN`` and exact
-dtype promotion is preserved. Whenever any product component exceeds ``fmax / 16``,
-an exact power-of-two factor ``2^-3`` / ``2^3`` prevents intermediate cancellation
-overflow across all contraction orders for ``k <= 8``.
+dtype promotion is preserved. Inputs outside the normal-range bound
+``|Re(x)|, |Im(x)| <= sqrt(fmax / (4 * c * k))`` fall back to native ``matmul``
+so extreme-scale cancellation and subnormal products retain bit-exact parity.
 """
 
 from __future__ import annotations
 
 from collections.abc import Callable
-from math import prod
+from math import prod, sqrt
 from typing import Any
 
 import numpy as np
@@ -22,6 +22,19 @@ SMALL_PRODUCT_MAX_DIM = 8
 SMALL_PRODUCT_JAX_GPU_MAX_DIM = 6
 SMALL_PRODUCT_MAX_OPS = 512
 SMALL_PRODUCT_EAGER_CUDA_MIN_BATCH = 16
+
+
+def small_product_max_abs(real_dtype: np.dtype, k: int, *, is_complex: bool) -> float:
+    """Upper bound on ``|Re(x)|, |Im(x)|`` guaranteeing zero overflow in ``fused_sum_matmul``.
+
+    When every real/imaginary component of ``a`` and ``b`` satisfies ``|v| <= hi``,
+    every product component has magnitude at most ``fmax / (4 * k)`` and any partial
+    sum of ``k`` terms has magnitude at most ``fmax / 4 < fmax``, regardless of GPU
+    reduction order.
+    """
+    c_factor = 2 if is_complex else 1
+    fmax = float(np.finfo(real_dtype).max)
+    return sqrt(fmax / (4.0 * c_factor * int(k)))
 
 
 def small_product_shape(
@@ -68,21 +81,14 @@ def fused_sum_matmul(
     sum_axis: Callable[[Any, int], Any],
     squeeze_left: bool = False,
     squeeze_right: bool = False,
-    overflow_guard: Callable[[Any], Any] | None = None,
 ) -> Any:
-    """Compute ``a @ b`` via broadcast multiply and reduction along axis ``-2``.
-
-    When ``overflow_guard`` is supplied, it wraps the contraction of the elementwise
-    product tensor ``prod`` (shape ``(..., m, k, n)``) with exact power-of-two
-    ``2^-3`` / ``2^3`` rescaling whenever any ``|prod| > fmax / 16``, guaranteeing
-    zero intermediate cancellation overflow for any contraction order with ``k <= 8``.
-    """
+    """Compute ``a @ b`` via broadcast multiply and reduction along axis ``-2``."""
     if squeeze_left:
         a = a[..., None, :]
     if squeeze_right:
         b = b[..., :, None]
     prod_tensor = a[..., :, :, None] * b[..., None, :, :]
-    acc = overflow_guard(prod_tensor) if overflow_guard is not None else sum_axis(prod_tensor, -2)
+    acc = sum_axis(prod_tensor, -2)
     if squeeze_left:
         acc = acc[..., 0, :]
     if squeeze_right:

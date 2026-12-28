@@ -45,6 +45,10 @@ from .base import (
     sum_squares,
     working_dtype,
 )
+from .guarded_accuracy import (
+    torch_call_in_compiled_vmap,
+    torch_in_compiled_vmap,
+)
 from .krylov import Krylov
 from .lapack import sylvester_triangular
 from .registration import initialize_kernels
@@ -53,6 +57,7 @@ from .small_product import (
     SMALL_PRODUCT_EAGER_CUDA_MIN_BATCH,
     batch_size_for,
     fused_sum_matmul,
+    small_product_max_abs,
     small_product_shape,
 )
 from .structured import Recurrences
@@ -213,62 +218,67 @@ def _promote(a, b):
     return a.to(dtype), b.to(dtype)
 
 
-def _torch_overflow_safe_sum(prod_tensor):
-    """Exact power-of-two ``2^-3`` / ``2^3`` guard against intermediate overflow for ``k <= 8``."""
-    real_dt = (
-        torch.float32 if prod_tensor.dtype in (torch.float32, torch.complex64) else torch.float64
-    )
-    thresh = float(torch.finfo(real_dt).max) / 16.0
-    p_det = prod_tensor.detach()
-    if p_det.is_complex():
-        big = torch.any(
-            (p_det.real.abs() > thresh) | (p_det.imag.abs() > thresh),
-            dim=-2,
-            keepdim=True,
+def _torch_small_matmul_safe(a, b, k):
+    """True when every component of ``a`` and ``b`` is finite and within the no-overflow bound."""
+    real_dt = torch.float32 if a.dtype in (torch.float32, torch.complex64) else torch.float64
+    hi = small_product_max_abs(numpy_dtype(real_dt), k, is_complex=a.is_complex())
+    a_d, b_d = a.detach(), b.detach()
+    if a_d.is_complex():
+        a_ok = (
+            torch.isfinite(a_d.real)
+            & torch.isfinite(a_d.imag)
+            & (a_d.real.abs() <= hi)
+            & (a_d.imag.abs() <= hi)
+        )
+        b_ok = (
+            torch.isfinite(b_d.real)
+            & torch.isfinite(b_d.imag)
+            & (b_d.real.abs() <= hi)
+            & (b_d.imag.abs() <= hi)
         )
     else:
-        big = torch.any(p_det.abs() > thresh, dim=-2, keepdim=True)
-    one = torch.ones((), dtype=real_dt, device=prod_tensor.device)
-    s_in = torch.where(big, one * 0.125, one)
-    s_out = torch.where(big[..., 0, :], one * 8.0, one)
-    return torch.sum(prod_tensor * s_in, dim=-2) * s_out
+        a_ok = torch.isfinite(a_d) & (a_d.abs() <= hi)
+        b_ok = torch.isfinite(b_d) & (b_d.abs() <= hi)
+    return torch.all(a_ok) & torch.all(b_ok)
 
 
 def _matmul(a, b):
     a, b = _promote(a, b)
     if a.dtype in (torch.float32, torch.float64, torch.complex64, torch.complex128):
-        eligible, _, _, _, sq_l, sq_r = small_product_shape(a.shape, b.shape)
+        eligible, _, k, _, sq_l, sq_r = small_product_shape(a.shape, b.shape)
         if eligible:
             if torch.compiler.is_compiling():
-                if a.is_cuda:
-                    return fused_sum_matmul(
-                        a,
-                        b,
-                        sum_axis=torch.sum,
-                        squeeze_left=sq_l,
-                        squeeze_right=sq_r,
-                        overflow_guard=_torch_overflow_safe_sum,
+                if (
+                    a.is_cuda
+                    and torch.compiler.is_dynamo_compiling()
+                    and not torch_in_compiled_vmap()
+                    and not (torch.is_grad_enabled() and (a.requires_grad or b.requires_grad))
+                ):
+                    safe = _torch_small_matmul_safe(a, b, k)
+                    return torch.cond(
+                        safe,
+                        lambda x, y: fused_sum_matmul(
+                            x, y, sum_axis=torch.sum, squeeze_left=sq_l, squeeze_right=sq_r
+                        ).clone(),
+                        lambda x, y: (x @ y).clone(),
+                        (a, b),
                     )
             else:
                 # Forward AD crashes when slicing or unsqueezing a lazy complex conjugate view.
                 lazy_conj = a.is_complex() and (a.is_conj() or b.is_conj())
+                plain_tensors = type(a) is torch.Tensor and type(b) is torch.Tensor
                 if (
-                    not lazy_conj
+                    plain_tensors
+                    and not lazy_conj
+                    and not torch.jit.is_tracing()
+                    and not mapped((a, b))
                     and a.is_cuda
-                    and a.dtype in (torch.float64, torch.complex64, torch.complex128)
-                    and (
-                        batch_size_for(a.shape, b.shape) >= SMALL_PRODUCT_EAGER_CUDA_MIN_BATCH
-                        or mapped(a)
-                        or mapped(b)
-                    )
+                    and a.dtype in (torch.complex64, torch.complex128)
+                    and batch_size_for(a.shape, b.shape) >= SMALL_PRODUCT_EAGER_CUDA_MIN_BATCH
+                    and bool(_torch_small_matmul_safe(a, b, k))
                 ):
                     return fused_sum_matmul(
-                        a,
-                        b,
-                        sum_axis=torch.sum,
-                        squeeze_left=sq_l,
-                        squeeze_right=sq_r,
-                        overflow_guard=_torch_overflow_safe_sum,
+                        a, b, sum_axis=torch.sum, squeeze_left=sq_l, squeeze_right=sq_r
                     )
     if a.ndim == b.ndim == 3 and a.shape[0] == b.shape[0]:
         # A shared batch axis needs no flattening or broadcasting. Using bmm
@@ -712,7 +722,9 @@ def _map(function, *arrays, count, column_loop=False, sequential=False):
     indexed = any(x.ndim == 1 and not _differentiable(x) for x in arrays)
     chunk = 1 if count and (indexed or column_loop) else None
     mapped = torch.func.vmap(function, chunk_size=chunk)
-    if torch.compiler.is_compiling() or not count:
+    if torch.compiler.is_compiling():
+        return torch_call_in_compiled_vmap(mapped, *arrays)
+    if not count:
         return mapped(*arrays)
     try:
         with _ScalarOperations():

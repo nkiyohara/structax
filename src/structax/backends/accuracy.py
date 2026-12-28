@@ -238,7 +238,7 @@ class Accuracy:
         emit = getattr(self.k, "backward_error_metrics", None)
         if emit is not None and emit.tracing() and self._active_backend_name(a_x, b) is None:
             if norm is None:
-                return emit(a_x, x, b)
+                return emit(a_x, a_x, b)
             if isinstance(norm, (int, float, np.integer, np.floating)) and not isinstance(
                 norm, (bool, np.bool_)
             ):
@@ -503,8 +503,9 @@ class Accuracy:
 
     def _lengths_scaled(self, a_x, b):
         """Pure ``frexp``/``ldexp`` scaled norms of ``b - A x`` and ``b``."""
-        if self.dtype(b).kind in "biu":
-            b = self.k.astype(b, dtype=np.dtype(self._residual_format(a_x, b)[0]))
+        name, _, cast_b, _, _ = self._residual_format(a_x, b)
+        if cast_b:
+            b = self.k.astype(b, dtype=np.dtype(name))
         exponent, b_max, (power, _, offset, difference) = self._difference(a_x, b)
         length = self._length(self.k.ldexp(difference, offset + -power))
         return (power, length), self.scaled_length(b, b_max), exponent

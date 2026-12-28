@@ -880,3 +880,25 @@ def test_jax_closed_over_concrete_arrays_inside_jit():
     out_m = jax.jit(lambda z: checks.backward_error_metrics(a, a, b, 1.5)[0] + z)(0.0)
     ref_m = checks._accuracy._backward_error_metrics_scaled(a, a, b, 1.5)[0]
     np.testing.assert_allclose(np.asarray(out_m), np.asarray(ref_m), rtol=1e-13, atol=0)
+
+
+def test_mixed_f64_matrix_and_f32_rhs_keeps_consistent_rhs_norm_dtype(backend):
+    """Opus R3 #3: f64 matrix + f32 rhs must produce float64 diagnostics unconditionally,
+    independent of whether b is nonzero or zero, across NumPy, JAX, and PyTorch."""
+    a_np = np.array([2.0, 4.0], dtype=np.float64)
+    for b_np in (np.array([1.0, 2.0], dtype=np.float32), np.zeros(2, dtype=np.float32)):
+        op = stx.diag(backend.array(a_np), stx.positive_definite)
+        res = stx.results(stx.solve(op, backend.array(b_np)))
+        for field in (
+            res.diagnostics.backward_error,
+            res.diagnostics.residual_norm,
+            res.diagnostics.rhs_norm,
+        ):
+            assert np.dtype(to_host_array(field).dtype) == np.float64
+        # Direct checks.backward_error_metrics must match too.
+        ax = backend.array(np.array([1.0, 2.0], dtype=np.float64))
+        x = backend.array(np.array([0.5, 0.5], dtype=np.float64))
+        b = backend.array(b_np)
+        err, rn, bn = checks.backward_error_metrics(ax, x, b, None)
+        for out in (err, rn, bn):
+            assert np.dtype(to_host_array(out).dtype) == np.float64

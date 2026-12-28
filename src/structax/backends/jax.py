@@ -45,7 +45,7 @@ from .small_product import (
     SMALL_PRODUCT_EAGER_CUDA_MIN_BATCH,
     SMALL_PRODUCT_JAX_GPU_MAX_DIM,
     batch_size_for,
-    fused_sum_matmul,
+    small_product_max_abs,
     small_product_shape,
 )
 from .structured import Recurrences
@@ -101,25 +101,116 @@ def _has_batch_tracer(x):
     return False
 
 
-def _jax_overflow_safe_sum(prod_tensor):
-    """Exact power-of-two ``2^-3`` / ``2^3`` guard against intermediate overflow for ``k <= 8``."""
-    real_dt = jnp.finfo(prod_tensor.dtype).dtype
-    thresh = float(jnp.finfo(real_dt).max) / 16.0
-    p_det = jax.lax.stop_gradient(prod_tensor)
-    if jnp.iscomplexobj(p_det):
-        big = jnp.any(
-            (jnp.abs(p_det.real) > thresh) | (jnp.abs(p_det.imag) > thresh),
-            axis=-2,
-            keepdims=True,
+_SMALL_MATMUL_PRIMITIVE = None
+
+
+def _jax_small_matmul_safe(a, b):
+    """True when every component of ``a`` and ``b`` is finite and within the no-overflow bound."""
+    k = int(a.shape[-1])
+    real_dt = np.finfo(np.dtype(a.dtype)).dtype
+    hi = small_product_max_abs(real_dt, k, is_complex=bool(jnp.iscomplexobj(a)))
+
+    def _ok(x):
+        if jnp.iscomplexobj(x):
+            peak = jnp.maximum(jnp.max(jnp.abs(x.real)), jnp.max(jnp.abs(x.imag)))
+        else:
+            peak = jnp.max(jnp.abs(x))
+        # jnp.max propagates NaN, and both NaN <= hi and Inf <= hi are False.
+        return peak <= hi
+
+    return _ok(a) & _ok(b)
+
+
+def _unbroadcast_batch(grad, target_shape):
+    if grad.shape == target_shape:
+        return grad
+    batch_rank = grad.ndim - 2
+    target_rank = len(target_shape) - 2
+    extra = batch_rank - target_rank
+    axes = list(range(extra))
+    for i in range(target_rank):
+        if target_shape[i] == 1 and grad.shape[extra + i] != 1:
+            axes.append(extra + i)
+    if axes:
+        grad = jnp.sum(grad, axis=tuple(axes), keepdims=True)
+    return jnp.reshape(grad, target_shape)
+
+
+def _get_small_matmul_primitive():
+    global _SMALL_MATMUL_PRIMITIVE
+    if _SMALL_MATMUL_PRIMITIVE is not None:
+        return _SMALL_MATMUL_PRIMITIVE
+
+    from jax.extend.core import Primitive
+    from jax.interpreters import ad, batching, mlir
+
+    prim = Primitive("structax_small_matmul")
+
+    def _traced_impl(a, b):
+        safe = _jax_small_matmul_safe(jax.lax.stop_gradient(a), jax.lax.stop_gradient(b))
+        return jax.lax.cond(
+            safe,
+            lambda ab: jnp.sum(ab[0][..., :, :, None] * ab[1][..., None, :, :], axis=-2),
+            lambda ab: jnp.matmul(ab[0], ab[1]),
+            (a, b),
         )
-    else:
-        big = jnp.any(jnp.abs(p_det) > thresh, axis=-2, keepdims=True)
-    down = jax.lax.optimization_barrier(jnp.asarray(0.125, dtype=real_dt))
-    up = jax.lax.optimization_barrier(jnp.asarray(8.0, dtype=real_dt))
-    one = jnp.asarray(1.0, dtype=real_dt)
-    s_in = jnp.where(big, down, one)
-    s_out = jnp.where(big[..., 0, :], up, one)
-    return jnp.sum(prod_tensor * s_in, axis=-2) * s_out
+
+    def _eager_impl(a, b):
+        if bool(_jax_small_matmul_safe(a, b)):
+            return jnp.sum(a[..., :, :, None] * b[..., None, :, :], axis=-2)
+        return jnp.matmul(a, b)
+
+    def _abstract(a, b):
+        batch = np.broadcast_shapes(a.shape[:-2], b.shape[:-2])
+        return ShapedArray((*batch, a.shape[-2], b.shape[-1]), a.dtype)
+
+    def _jvp(primals, tangents):
+        a, b = primals
+        da, db = tangents
+        out = prim.bind(a, b)
+        t = None
+        if type(da) is not ad.Zero:
+            t = prim.bind(da, b)
+        if type(db) is not ad.Zero:
+            tb = prim.bind(a, db)
+            t = tb if t is None else t + tb
+        return out, ad.Zero.from_primal_value(out) if t is None else t
+
+    def _transpose(ct, a, b):
+        if type(ct) is ad.Zero:
+            return (
+                ad.Zero(a.aval) if ad.is_undefined_primal(a) else None,
+                ad.Zero(b.aval) if ad.is_undefined_primal(b) else None,
+            )
+        if ad.is_undefined_primal(a):
+            ga = prim.bind(ct, jnp.swapaxes(b, -1, -2))
+            return _unbroadcast_batch(ga, a.aval.shape), None
+        gb = prim.bind(jnp.swapaxes(a, -1, -2), ct)
+        return None, _unbroadcast_batch(gb, b.aval.shape)
+
+    def _batch(args, axes):
+        a, b = args
+        da, db = axes
+        a_unb = a.ndim - 2 - (1 if da is not None else 0)
+        b_unb = b.ndim - 2 - (1 if db is not None else 0)
+        unb = max(a_unb, b_unb)
+
+        def _prep(x, d, x_unb):
+            x = jnp.expand_dims(x, 0) if d is None else jnp.moveaxis(x, d, 0)
+            if x_unb < unb:
+                x = jnp.reshape(x, (x.shape[0], *(1,) * (unb - x_unb), *x.shape[1:]))
+            return x
+
+        return prim.bind(_prep(a, da, a_unb), _prep(b, db, b_unb)), 0
+
+    prim.def_impl(_eager_impl)
+    prim.def_abstract_eval(_abstract)
+    mlir.register_lowering(prim, mlir.lower_fun(_traced_impl, multiple_results=False))
+    ad.primitive_jvps[prim] = _jvp
+    ad.primitive_transposes[prim] = _transpose
+    batching.primitive_batchers[prim] = _batch
+    _SMALL_MATMUL_PRIMITIVE = prim
+    return prim
 
 
 def _matmul(a, b):
@@ -139,14 +230,18 @@ def _matmul(a, b):
                 or _has_batch_tracer(b)
                 or batch_size_for(a.shape, b.shape) >= SMALL_PRODUCT_EAGER_CUDA_MIN_BATCH
             ):
-                return fused_sum_matmul(
-                    a,
-                    b,
-                    sum_axis=jnp.sum,
-                    squeeze_left=sq_l,
-                    squeeze_right=sq_r,
-                    overflow_guard=_jax_overflow_safe_sum,
-                )
+                a_c = jnp.asarray(a, dtype=dtype)
+                b_c = jnp.asarray(b, dtype=dtype)
+                if sq_l:
+                    a_c = a_c[..., None, :]
+                if sq_r:
+                    b_c = b_c[..., :, None]
+                out = _get_small_matmul_primitive().bind(a_c, b_c)
+                if sq_l:
+                    out = out[..., 0, :]
+                if sq_r:
+                    out = out[..., 0]
+                return out
     return jnp.matmul(a, b)
 
 

@@ -349,7 +349,7 @@ def test_no_cancellation_overflow_on_extreme_small_products(backend, dtype):
             a_cu = a_t.cuda().expand(32, 1, 4).contiguous()
             x_cu = x_t.cuda().expand(32, 4, 1).contiguous()
             out_cu = torch_mm(a_cu, x_cu)
-            assert torch.all(out_cu == 0)
+            torch.testing.assert_close(out_cu, a_cu @ x_cu, equal_nan=True)
 
 
 def test_chained_small_products_compile_and_grad_cleanly():
@@ -371,3 +371,75 @@ def test_chained_small_products_compile_and_grad_cleanly():
     g_ref = jax.jit(jax.grad(lambda ms: chain(ms, jnp.matmul)))(mats)
     for a, b in zip(g_got, g_ref, strict=True):
         np.testing.assert_allclose(np.asarray(a), np.asarray(b), rtol=1e-12, atol=1e-12)
+
+
+@pytest.mark.parametrize("dtype", DTYPES)
+def test_extreme_subnormal_and_vjp_seed_parity(backend, dtype):
+    """Critic R3: extreme-scale inputs fall back to native matmul without 2^-3 subnormal
+    flushing or 2^3 VJP overflow on seed fmax / 4 across all 4 dtypes."""
+    rdt = np.finfo(dtype).dtype
+    fmax = float(np.finfo(rdt).max)
+    tiny = float(np.finfo(rdt).tiny)
+    eps = float(np.finfo(rdt).eps)
+    big = 0.625 * fmax
+
+    # Probe 1: [L, tiny, -L, 0] @ [1, eps, 1, 1] preserves exact smallest subnormal.
+    a1_np = np.broadcast_to(np.array([[big, tiny, -big, 0.0]], dtype=dtype), (32, 1, 4)).copy()
+    b1_np = np.broadcast_to(np.array([[1.0], [eps], [1.0], [1.0]], dtype=dtype), (32, 4, 1)).copy()
+
+    # Probe 2: VJP wrt [L, -L] @ ones with seed fmax / 4 stays finite and matches native matmul.
+    a2_np = np.broadcast_to(np.array([[big, -big]], dtype=dtype), (32, 1, 2)).copy()
+    b2_np = np.ones((32, 2, 1), dtype=dtype)
+    seed_np = np.full((32, 1, 1), fmax / 4.0, dtype=dtype)
+
+    if backend.name == "jax":
+        jax_mm = by_name("jax").kernels["matmul"]
+        a1_j, b1_j = jnp.asarray(a1_np), jnp.asarray(b1_np)
+        got1 = np.asarray(jax.jit(jax.vmap(jax_mm))(a1_j, b1_j))
+        ref1 = np.asarray(jax.jit(jax.vmap(jnp.matmul))(a1_j, b1_j))
+        np.testing.assert_array_equal(got1, ref1)
+
+        a2_j, b2_j, s_j = jnp.asarray(a2_np), jnp.asarray(b2_np), jnp.asarray(seed_np)
+
+        def _vjp_a(fn):
+            @jax.jit
+            def run(a, b, s):
+                _, pb = jax.vjp(lambda x: jax.vmap(fn)(x, b), a)
+                return pb(s)[0]
+
+            return np.asarray(run(a2_j, b2_j, s_j))
+
+        ga_got, ga_ref = _vjp_a(jax_mm), _vjp_a(jnp.matmul)
+        assert np.all(np.isfinite(ga_got))
+        np.testing.assert_array_equal(ga_got, ga_ref)
+    elif backend.name == "torch":
+        torch = pytest.importorskip("torch")
+        dt = getattr(torch, np.dtype(dtype).name)
+        torch_mm = by_name("torch").kernels["matmul"]
+        devices = ["cpu", "cuda"] if torch.cuda.is_available() else ["cpu"]
+        for dev in devices:
+            a1_t = torch.as_tensor(a1_np, dtype=dt, device=dev)
+            b1_t = torch.as_tensor(b1_np, dtype=dt, device=dev)
+            assert torch.equal(torch_mm(a1_t, b1_t), torch.matmul(a1_t, b1_t))
+
+            for compiled in (False, True):
+                a2_t = torch.as_tensor(a2_np, dtype=dt, device=dev).requires_grad_(True)
+                b2_t = torch.as_tensor(b2_np, dtype=dt, device=dev)
+                s_t = torch.as_tensor(seed_np, dtype=dt, device=dev)
+                fn = (
+                    torch.compile(lambda x, y: torch_mm(x, y), fullgraph=True, backend="aot_eager")
+                    if compiled
+                    else torch_mm
+                )
+                try:
+                    (ga_t,) = torch.autograd.grad(fn(a2_t, b2_t), (a2_t,), s_t)
+                finally:
+                    if compiled:
+                        torch._dynamo.reset()
+                a2_r = a2_t.detach().clone().requires_grad_(True)
+                (ga_r,) = torch.autograd.grad(torch.matmul(a2_r, b2_t), (a2_r,), s_t)
+                assert torch.isfinite(ga_t).all()
+                assert torch.equal(ga_t, ga_r)
+    else:
+        np_mm = by_name("numpy").kernels["matmul"]
+        np.testing.assert_array_equal(np_mm(a1_np, b1_np), np.matmul(a1_np, b1_np))
