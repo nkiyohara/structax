@@ -778,6 +778,7 @@ def _streamed_growth(a, scale, multipliers):
 @reduction(
     DiagonalEntries,
     where=lambda a: not factored_forms.diagonal_expression(a),
+    columnwise_diagonal=True,
     proof="Matrix.mulVec_single_one",
 )
 def diagonal_by_columns(a: Operator, offset: int) -> Array:

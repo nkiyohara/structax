@@ -1479,6 +1479,7 @@ class Torch(Backend):
             int(n), dtype=_dtype(dtype), device=getattr(like, "device", None)
         ),
         "guard": lambda x, *statuses: x,
+        "freeze": lambda x: x,
         "check": _check,
         "verify": lambda holds, *, property, otherwise: _check(holds, otherwise=otherwise),
     }

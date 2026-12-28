@@ -1,5 +1,19 @@
 # Migrating to Structax v0.7.0
 
+## Rule eligibility
+
+A `reduction` that extracts a diagonal by applying an operator to basis vectors
+should declare `columnwise_diagonal=True`. Automatic preconditioner factories
+with setup queries exclude these rules from the combined setup and inverse
+trial. This applies to every such factory, including custom factories. Ordinary
+diagonal queries and other column loops still follow `Limits.max_column_loops`.
+
+Declare `spectral_inertia=True` on reductions and factorizations that use
+computed eigenvalues to supply inertia. Minimum certificates then check
+eigenvalue resolution before counting signs. Both flags default to false.
+Rule names no longer determine either policy. Rebuild saved plans after
+changing the declarations.
+
 ## Rule guarantees and offline proof coverage
 
 `fusion`, `pullback`, `tangent` and `variation` now accept the optional keyword

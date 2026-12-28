@@ -533,9 +533,9 @@ def _jacobi_summands(original, varied):
         return varied
 
     # Frozen slots need independent SSA names during search so primal rewrites
-    # cannot cross into the variation. The IR removes these identity views.
+    # cannot cross into the variation. The optimizer erases freeze.
     def independent(_, x):
-        return kernels.reshape(x, shape=x.shape) if x in fixed else x
+        return kernels.freeze(x) if x in fixed else x
 
     return map_leaves(varied, independent)
 

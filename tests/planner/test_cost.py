@@ -331,3 +331,13 @@ def test_public_cost_record_converts_to_json(derivative):
     assert type(cost) is Cost
     record = dataclasses.asdict(cost)
     assert list(json.loads(json.dumps(record))) == COST_FIELDS
+
+
+def test_batch_stage_scope_survives_label_changes():
+    from structax.api._batch_cost import _batch_cost
+    from structax.planner.report import CostStages, StageWork
+
+    work = Work(3, 5)
+    stages = (StageWork("Hessian output", work), StageWork("renamed", work, per_lane=False))
+    cost = _batch_cost(CostStages(Work(), stages, Work(), {}), (2, 3), "numpy").render()
+    assert cost.queries == {"Hessian output": Work(18, 30, 6), "renamed": work}

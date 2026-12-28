@@ -16,7 +16,6 @@ from ..kernels.cost import Cost
 from ..planner import report
 from ..properties import Property
 from ..rules.forms import dense as dense_form
-from ._batch_cost import _batch_cost
 
 if TYPE_CHECKING:
     from .plans import Plan
@@ -44,12 +43,7 @@ class RecordedCall:
     @cached_property
     def cost(self) -> Cost:
         """The plan's cost, with shared work charged once."""
-        result = self.plan.cost()
-        return (
-            _batch_cost(result, self.batch_shape, self.plan.backend.name)
-            if self.batch_shape
-            else result
-        )
+        return self.plan._cost(batch_shape=self.batch_shape)
 
     @cached_property
     def _promises(self):

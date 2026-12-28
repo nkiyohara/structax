@@ -793,6 +793,7 @@ class JAX(Backend):
             device=getattr(like, "device", None) if isinstance(like, jax.Array) else None,
         ),
         "guard": lambda x, *statuses: x,
+        "freeze": lambda x: x,
         "check": _check,
         "verify": lambda holds, *, property, otherwise: _check(holds, otherwise=otherwise),
     }

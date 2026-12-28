@@ -91,6 +91,7 @@ def lu(a: Operator, stored: Any) -> Operator:
     factored_forms.eigen,
     when=hermitian,
     forms=factored_forms.stored_matrix,
+    spectral_inertia=True,
     proof="Structax.Dense.eigh",
     reference="Golub & Van Loan, §8",
 )

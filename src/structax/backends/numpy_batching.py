@@ -71,7 +71,7 @@ def batch_kernel(table, name, arrays, shapes, options, count):
         return np.diagonal(arrays[0], axis1=1, axis2=2, **options)
     if name in ("tril", "triu", "sort", "argsort"):
         return table[name](*arrays, **options)
-    if name in ("check", "verify", "guard"):
+    if name in ("check", "verify", "guard", "freeze"):
         return table[name](*arrays, **options)
     if name == "getitem":
         return table[name](arrays[0], index=(("slice", None, None, None), *options["index"]))

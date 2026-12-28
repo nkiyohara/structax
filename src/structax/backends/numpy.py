@@ -636,6 +636,7 @@ class NumPy(Backend):
         "split_key": _split_key,
         "eye": lambda like=None, *, n, dtype: np.eye(int(n), dtype=dtype),
         "guard": lambda x, *statuses: x,
+        "freeze": lambda x: x,
         "check": _check,
         "verify": lambda holds, *, property, otherwise: _check(holds, otherwise=otherwise),
     }

@@ -91,6 +91,7 @@ def array_capability(name):
         "where",
         "check",
         "guard",
+        "freeze",
         "max",
         # Bounds and uniqueness of stored indices, for one leaf or mapped blocks.
         "astype",

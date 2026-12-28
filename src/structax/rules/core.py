@@ -190,6 +190,10 @@ class Rule:
     `squares_condition` marks a route whose forward error grows with κ² of the operand
     it reduces, such as normal equations or a Cholesky factor of AᴴA. The default
     planner still ranks it by cost. `Limits(stability="unsquared")` refuses it.
+    `columnwise_diagonal` extracts a diagonal by applying the operator to each
+    basis vector. Automatic preconditioner trials avoid this fallback.
+    `spectral_inertia` supplies signs through computed eigenvalues, directly
+    or via a factorization. Minimum certificates need a resolution check for them.
     `derivative_kind` says what a derivative, tangent or variation computes, as
     `pullback` explains.
     """
@@ -230,6 +234,8 @@ class Rule:
     pattern: Any = None
     shares: bool = False
     matrix_cut: bool = False
+    columnwise_diagonal: bool = False
+    spectral_inertia: bool = False
 
     @property
     def id(self):
@@ -247,8 +253,9 @@ class Rule:
             raise RuleDefinitionError(f"Invalid guarantee {self.guarantee!r} for {self.id}")
         if type(self.differentiates_forms) is not bool:
             raise RuleDefinitionError("differentiates_forms must be a boolean")
-        if type(self.squares_condition) is not bool:
-            raise RuleDefinitionError("squares_condition must be a boolean")
+        for flag in ("squares_condition", "columnwise_diagonal", "spectral_inertia"):
+            if type(getattr(self, flag)) is not bool:
+                raise RuleDefinitionError(f"{flag} must be a boolean")
         if type(self.derivative_kind) is not str or self.derivative_kind not in DERIVATIVE_KINDS:
             raise RuleDefinitionError(
                 "derivative_kind must be one of " + ", ".join(map(repr, DERIVATIVE_KINDS))
@@ -501,6 +508,7 @@ def factorization(
     shares=False,
     proof: str | None = None,
     reference: str | None = None,
+    spectral_inertia: bool = False,
     squares_condition: bool = False,
 ) -> Callable[[Callable], Rule]:
     """An operator equal to the given one, of the form `gives`, built from its values.
@@ -540,6 +548,7 @@ def factorization(
         shares=shares,
         proof=proof,
         reference=reference,
+        spectral_inertia=spectral_inertia,
         squares_condition=squares_condition,
     )
 
@@ -561,6 +570,8 @@ def reduction(
     offer: Callable[[Query], Method | Query | None] | None = None,
     proof: str | None = None,
     reference: str | None = None,
+    columnwise_diagonal: bool = False,
+    spectral_inertia: bool = False,
     squares_condition: bool = False,
 ) -> Callable[[Callable], Rule]:
     """The answer to a `query` on an operator, from smaller queries.
@@ -610,6 +621,8 @@ def reduction(
         shares=shares,
         pattern=subject,
         reference=reference,
+        columnwise_diagonal=columnwise_diagonal,
+        spectral_inertia=spectral_inertia,
         squares_condition=squares_condition,
     )
 
@@ -1139,9 +1152,13 @@ class Rules:
         """These rules followed by `rules`."""
         return replace(self, rules=self.rules + rules)
 
+    def excluding(self, predicate: Callable[[Rule], bool]) -> "Rules":
+        """Keep the library and its execution policy, excluding matching rules."""
+        return replace(self, rules=tuple(rule for rule in self.rules if not predicate(rule)))
+
     def without(self, *names: str) -> "Rules":
         """These rules except the named ones."""
-        return replace(self, rules=tuple(rule for rule in self.rules if rule.name not in names))
+        return self.excluding(lambda rule: rule.name in names)
 
     def approximate_methods(self, query: Query) -> tuple[Method, ...]:
         """Methods offered by installed reductions for an Auto query, in declaration order."""

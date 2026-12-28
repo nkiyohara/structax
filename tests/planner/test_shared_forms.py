@@ -273,3 +273,56 @@ def test_a_form_of_another_structure_is_rejected(actual):
     template = stx.kron(*map(stx.dense, symbols(2)))
     with pytest.raises(ValueError, match="differs from the structure"):
         layout.bind_occurrences(template, actual(*symbols(2)))
+
+
+@pytest.mark.parametrize("aliased_first", [False, True])
+def test_shared_template_binds_either_producer_order(aliased_first):
+    from types import SimpleNamespace
+
+    from structax.planner.search import _shared_template
+
+    a, b = symbols(2)
+    separate = stx.kron(stx.dense(a), stx.dense(b).T)
+    shared = stx.kron(stx.dense(a), stx.dense(a).T)
+    results = (shared, separate) if aliased_first else (separate, shared)
+    candidates = [SimpleNamespace(result=result) for result in results]
+    template = _shared_template(candidates, "numpy")
+    assert tuple(layout.bind_tree_occurrences(template, shared).values()) == (a, a)
+    assert tuple(layout.bind_tree_occurrences(template, separate).values()) == (a, b)
+    with pytest.raises(ValueError, match="two bindings"):
+        layout.bind_tree_occurrences(shared, separate)
+
+
+def test_factor_shared_transposed_operand_reuses_one_input():
+    x = well_conditioned()
+    matrix = stx.kron(stx.dense(x), stx.dense(x).T)
+    rhs = np.arange(1.0, matrix.shape[0] + 1)
+    saved = stx.factor(matrix, for_queries=stx.solve)
+    assert len(layout.separate_storage(saved.operator)[1]) == 1
+    expected = np.linalg.solve(np.kron(x, x.T), rhs)
+    np.testing.assert_allclose(stx.compute(stx.solve(saved, rhs)), expected, rtol=1e-12)
+
+
+@pytest.mark.parametrize(
+    ("shape", "dtype", "transpose"),
+    [((3, 2), np.float64, True), ((2, 2), np.float32, True), ((2, 2), np.float64, False)],
+    ids=["shape", "dtype", "orientation"],
+)
+def test_occurrence_binding_validates_each_aliased_slot(shape, dtype, transpose):
+    a, b = symbols(2)
+    (x,) = symbols(1, shape, dtype)
+    template = stx.kron(stx.dense(a), stx.dense(b).T)
+    actual = stx.kron(stx.dense(x), stx.dense(x).T if transpose else stx.dense(x))
+    with pytest.raises(ValueError, match="differs from the structure"):
+        layout.bind_tree_occurrences(template, actual)
+
+
+def test_typed_scalar_metadata_is_checked_without_consuming_an_array_slot():
+    class Scalar(float):
+        pass
+
+    a, b, x = symbols(3)
+    template = (a, Scalar(2), b)
+    assert layout.bind_tree_occurrences(template, (x, Scalar(2), x)) == {a: x, b: x}
+    with pytest.raises(ValueError, match="differs from the structure"):
+        layout.bind_tree_occurrences(template, (x, Scalar(3), x))

@@ -11,6 +11,7 @@ from .. import kernels
 from ..backends import by_name, run_handle, snapshot
 from ..errors import PlanningError, SearchBudgetExceeded
 from ..ir import Region, Value, run
+from ..ir.layout import bind_tree_occurrences
 from ..ir.trace import project
 from ..limits import Limits
 from ..operators import Factored, Operator, index_statuses, operators_in
@@ -120,10 +121,12 @@ def _factor(a, limits, for_queries, rules):
     # Factor and verify the same values even if the caller later mutates its array.
     arrays = tuple(map(snapshot, strong_arrays(inputs, backend, structure)))
     a = bind_inputs(structure, arrays)
-    remap = dict(zip(map(id, actuals), planned._assembled.graph.inputs, strict=True))
-    source_values = tuple(remap.get(id(v), v) for v in symbols)
-    source = bind_inputs(structure, source_values)
-    bindings = dict(zip(source_values, arrays, strict=True))
+    planned_queries = bind_inputs(question, planned._assembled.graph.inputs)
+    supplied_queries = bind_inputs(question, actuals)
+    slots = bind_tree_occurrences(planned_queries, supplied_queries)
+    remap = {id(value): slot for slot, value in slots.items()}
+    source = bind_inputs(structure, tuple(remap.get(id(v), v) for v in symbols))
+    bindings = bind_tree_occurrences(source, a)
     chosen: dict[Operand, tuple[InputLayout, tuple[int, ...]]] = {}
     for goal, form in reversed(planned._assembled.forms.items()):
         chosen.setdefault(goal.operators, form)
@@ -200,7 +203,7 @@ def _factor(a, limits, for_queries, rules):
         program = project(planned._program, (*statuses, *form_records))
         status_count = len(queries)
     if (inspection := _inspection.get()) is not None:
-        supplied = dict(zip(source_values, inputs, strict=True))
+        supplied = bind_tree_occurrences(source, bind_inputs(structure, inputs))
         inspection._record(planned, tuple(supplied.get(v) for v in planned._program.inputs))
     like = arrays[0] if arrays else None
     for v in program.inputs:

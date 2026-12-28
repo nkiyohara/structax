@@ -388,6 +388,14 @@ def getitem(x, *, index): ...
 def guard(x, *statuses): ...
 
 
+@kernel(result=lambda x: (x.shape, x.dtype), flops=lambda x: 0, memory=lambda x: 0)
+def freeze(x):
+    """Give a fixed operand its own SSA identity until search ends.
+
+    This is a differentiable identity, including for higher derivatives.
+    """
+
+
 @kernel(
     result=lambda holds, **_: (holds.shape, "index"), flops=lambda holds, **_: entries(holds.shape)
 )
@@ -601,6 +609,7 @@ KERNELS = Kernels(
     rademacher,
     getitem,
     guard,
+    freeze,
     check,
     verify,
     reshape,

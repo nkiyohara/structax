@@ -33,7 +33,7 @@ def _minimum_certificate(operator, positive, negative, limits, rules, verify_res
             inertia(operator),
             limits=limits,
             verify_residuals=verify_residuals,
-            rules=rules.without("inertia_spectral", "eigh"),
+            rules=rules.excluding(lambda rule: rule.spectral_inertia),
         )
     except PlanningError:
         spectrum = execute_results(

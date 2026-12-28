@@ -38,6 +38,7 @@ from ..planner.extract import assemble_feasible, extract
 from ..planner.forward import Forward
 from ..planner.goals import Candidate, Goal, GoalGraph, RewriteStep, operand
 from ..planner.pullback import Reverse
+from ..planner.report import StageWork
 from ..planner.search import search
 from ..planner.semantics import DerivativeSemantics
 from ..planner.structure import (
@@ -936,6 +937,7 @@ class Plan:
         paths: Mapping[str, str] | None = None,
         labels: Mapping[str, str] | None = None,
         batch=None,
+        batch_shape=(),
         derivative: Literal["reverse", "forward", "hvp", "hessian"] | None = None,
     ) -> Cost:
         """The cost as a formula in the input sizes. `paths` gives a letter to the size
@@ -950,7 +952,7 @@ class Plan:
         ):
             raise TypeError("To name operands, use stx.cost(queries, names={A: 'm'}).")
         program = self._derivative_program(derivative)
-        stages = {}
+        stages = []
         if derivative in ("hvp", "hessian"):
             n = sum(prod(self._program.inputs[i].shape) for i in self._second.floating)
             # Each full Hessian sweep maps over all lanes. Count independent
@@ -963,30 +965,28 @@ class Plan:
             count = size if derivative == "hessian" else 1
             # One scalar cotangent contraction. Budget for a varying seed,
             # including the first pullback of its tangent, even at a zero seed.
-            stages["gradient (estimate)"] = self._reverse.work
+            stages.append(StageWork("gradient (estimate)", self._reverse.work))
             sweep = self._second.work + self._forward.program.work + self._reverse.work + Work(n, n)
-            stages["HVP sweeps (estimate)"] = Work(
-                count * sweep.flops, count * sweep.stored_entries, sweep.depth
-            )
+            sweeps = Work(count * sweep.flops, count * sweep.stored_entries, sweep.depth)
+            stages.append(StageWork("HVP sweeps (estimate)", sweeps))
             if derivative == "hessian":
-                stages["Hessian output"] = Work(stored_entries=size * size)
-        cost = report.cost(
+                output = Work(stored_entries=size * size)
+                stages.append(StageWork("Hessian output", output, per_lane=False))
+        cost = report.cost_stages(
             self._assembled,
             paths,
             labels=labels,
             derivative=program,
             mode=derivative,
-            stages=stages,
+            stages=tuple(stages),
+            joint=self.joint_cost,
             derivative_work=self._reverse.work if derivative == "reverse" else None,
         )
-        if self.joint_cost is not None:
-            cost = replace(cost, joint=self.joint_cost)
-        if batch is None:
-            return cost
-        # The Hessian stage is sized over all lanes above. The report prefixes primal
-        # labels under a derivative, so no output key can match it.
-        unscaled = ("Hessian output",) if derivative == "hessian" else ()
-        return _batch_cost(cost, batch.shape, batch.layout.backend, unscaled=unscaled)
+        if batch is not None:
+            batch_shape = batch.shape
+        if batch_shape:
+            cost = _batch_cost(cost, batch_shape, self.backend.name)
+        return cost.render()
 
     @property
     def relied_on(self) -> tuple[tuple[str, Property], ...]:

@@ -75,9 +75,8 @@ class Rewrite:
         if op == "guard":
             if not args[1:] and not x.guards and x.per_column == ins.outputs[0].per_column:
                 return x
-        elif op in ("astype", "reshape"):
-            if op == "reshape" or ins.outputs[0].dtype == x.dtype:
-                return x
+        elif op in ("freeze", "reshape") or (op == "astype" and ins.outputs[0].dtype == x.dtype):
+            return x
         elif op == "moveaxis":
             axes = dict(ins.static)
             if axes["source"] == axes["destination"]:

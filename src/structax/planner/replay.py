@@ -11,6 +11,7 @@ from dataclasses import replace
 from ..errors import Declined, PlanningError, Unsupported
 from ..fields import literal_key
 from ..ir import Output, Region, Value
+from ..ir.layout import bind_tree_occurrences
 from ..methods import Method
 from ..operators import operators_in, same
 from ..queries import Apply, QuadraticForm, promoted_working_dtype
@@ -20,7 +21,7 @@ from .goals import Answer, Form, answer_call, make_query, operand, query_leaves,
 from .internal_queries import JointQuery
 from .matching import AnswerBoundary, RuleMatch, rule_signature
 from .search import _forms_use_independence, _Search, split_guards
-from .structure import bind_inputs, separate_inputs
+from .structure import bind_inputs
 
 
 def _parts(value):
@@ -43,13 +44,13 @@ def _definitions(body):
     return table
 
 
-def _same_trace(saved, traced, backend):
+def _same_trace(saved, traced):
     """Compare two fragments from their results, up to the names of their values."""
     (body, holes, result), (new_body, new_holes, new_result) = saved, traced
     if len(holes) != len(new_holes):
         return False
-    names = {}
-    pending = []
+    names: dict[Value, Value] = {}
+    pending: list[tuple[Value, Value]] = []
 
     def pair(left, right):
         pending.extend(zip(left, right))
@@ -69,12 +70,14 @@ def _same_trace(saved, traced, backend):
             for r in (result, new_result)
         )
         leaves, new_leaves = tuple(result.leaves()), tuple(new_result.leaves())
+        if shape != new_shape or not pair(leaves, new_leaves):
+            return False
     else:
-        (shape, leaves), (new_shape, new_leaves) = (
-            separate_inputs(r, backend=backend) for r in (result, new_result)
-        )
-    if shape != new_shape or not pair(leaves, new_leaves):
-        return False
+        try:
+            bindings = bind_tree_occurrences(new_result, result)
+        except ValueError:
+            return False
+        pending.extend((value, formal) for formal, value in bindings.items())
 
     left, right = _definitions(body), _definitions(new_body)
     while pending:
@@ -171,7 +174,7 @@ class Replay(_Search):
         try:
             with self.builder(self.inputs):
                 return self._rewrites(candidate) and any(
-                    _same_trace(saved, traced, self.backend) for traced in traces(candidate)
+                    _same_trace(saved, traced) for traced in traces(candidate)
                 )
         except (PlanningError, Unsupported):
             return False
@@ -218,10 +221,7 @@ class Replay(_Search):
             with self.builder() as builder, suppress(Declined):
                 results.extend(step.rule.invoke(step.source, **args))
             saved = candidate.body, (), step.result
-            if not any(
-                _same_trace(saved, (tuple(builder.body), (), result), self.backend)
-                for result in results
-            ):
+            if not any(_same_trace(saved, (tuple(builder.body), (), result)) for result in results):
                 return False
             derived.update(arrays)
         return derived.issuperset(v for v in subject.values if v in left)
