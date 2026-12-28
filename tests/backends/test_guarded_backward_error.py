@@ -1,0 +1,573 @@
+"""Guarded normal-range fast path for backward_error and backward_error_metrics.
+
+Verifies exact numerical parity with the full frexp/ldexp scaled fallback across
+NumPy, JAX, and PyTorch (float32, float64, complex64, complex128), including
+overflow/underflow boundaries, subnormals, mixed-scale cancellation, 0/0 = 0,
+NaN/Inf propagation, norm=None/scalar/array, finite VJP/JVP gradients, vmap,
+torch.compile(fullgraph=True), end-to-end solve status parity, and failing
+controls proving the admission guard rejects out-of-range inputs.
+"""
+
+from __future__ import annotations
+
+import jax
+import jax.numpy as jnp
+import numpy as np
+import pytest
+from support.arrays import to_host_array
+
+import structax as stx
+from structax import checks
+from structax.backends.guarded_accuracy import (
+    normal_range_bounds,
+    numpy_fast_error,
+    numpy_fast_lengths,
+    torch_fast_lengths,
+)
+from structax.result import Status
+
+DTYPES = (np.float32, np.float64, np.complex64, np.complex128)
+
+
+def _draw(
+    rng: np.random.Generator, shape: tuple[int, ...], dtype: type, scale: float
+) -> np.ndarray:
+    arr = rng.standard_normal(shape) * scale
+    if np.issubdtype(dtype, np.complexfloating):
+        arr = arr + 1j * rng.standard_normal(shape) * scale
+    return arr.astype(dtype)
+
+
+def _reference_metrics(ax: np.ndarray, x: np.ndarray, b: np.ndarray, norm):
+    with stx.use_backend("numpy"):
+        return checks._accuracy._backward_error_metrics_scaled(ax, x, b, norm)
+
+
+def _unguarded_direct(ax: np.ndarray, x: np.ndarray, b: np.ndarray, norm):
+    """Naive unscaled formula without the admission guard (used by failing controls)."""
+
+    def sq(v: np.ndarray) -> np.ndarray:
+        if v.dtype.kind == "c":
+            return np.einsum("i...,i...->...", v.real, v.real) + np.einsum(
+                "i...,i...->...", v.imag, v.imag
+            )
+        return np.einsum("i...,i...->...", v, v)
+
+    with np.errstate(all="ignore"):
+        r_norm = np.sqrt(sq(b - ax))
+        b_norm = np.sqrt(sq(b))
+        bound = np.sqrt(sq(ax)) if norm is None else norm * np.sqrt(sq(x))
+        denom = bound + b_norm
+        error = r_norm / np.where(denom == 0, 1.0, denom)
+    return error, r_norm, b_norm
+
+
+@pytest.mark.parametrize("dtype", DTYPES)
+@pytest.mark.parametrize("norm_kind", ["none", "scalar", "array", "zero_scalar"])
+@pytest.mark.filterwarnings("error::RuntimeWarning")
+def test_normal_range_and_extreme_regimes_match_scaled_reference(backend, dtype, norm_kind):
+    rng = np.random.default_rng(701)
+    info = np.finfo(dtype)
+    real_dt = info.dtype
+    eps = float(info.eps)
+    lo_sq, _, hi_sq, _, lo_norm, hi_bound = normal_range_bounds(
+        real_dt, (2 if np.issubdtype(dtype, np.complexfloating) else 1) * 6
+    )
+    regimes = [
+        ("normal", 1.0),
+        ("upper_normal", hi_bound / 32.0),
+        ("lower_normal", lo_norm * 32.0),
+        ("near_overflow", float(info.max) / 4.0),
+        ("near_underflow", float(info.tiny) * 8.0),
+        ("subnormal", float(info.tiny) / 4.0),
+        ("zero", 0.0),
+    ]
+    for label, scale in regimes:
+        ax_np = _draw(rng, (6, 3), dtype, scale)
+        x_np = _draw(rng, (4, 3), dtype, scale)  # Rectangular m != n.
+        b_np = ax_np + _draw(rng, (6, 3), dtype, scale * 1e-2 if scale else 0.0)
+        if norm_kind == "none":
+            norm_np = None
+            norm_b = None
+        elif norm_kind == "scalar":
+            norm_np = 2.5
+            norm_b = 2.5
+        elif norm_kind == "zero_scalar":
+            norm_np = 0.0
+            norm_b = 0.0
+        else:
+            norm_np = np.array([1.25, 2.5, 0.5], dtype=real_dt)
+            norm_b = backend.array(norm_np)
+
+        ax, x, b = backend.array(ax_np), backend.array(x_np), backend.array(b_np)
+        # backward_error must never emit RuntimeWarning at any scale.
+        with stx.use_backend(backend.name):
+            err = checks.backward_error(ax, x, b, norm_b)
+        # Compare against the same backend's scaled fallback (XLA flushes subnormal inputs
+        # to zero, so comparing within-backend verifies exact guard/fallback parity).
+        with np.errstate(over="ignore" if label == "near_overflow" else "warn"):
+            with stx.use_backend(backend.name):
+                ref_e, ref_r, ref_b = checks._accuracy._backward_error_metrics_scaled(
+                    ax, x, b, norm_b
+                )
+                m_err, m_r, m_b = checks.backward_error_metrics(ax, x, b, norm_b)
+
+        rtol = 16.0 * eps
+        ref_e_h, ref_r_h, ref_b_h = (
+            to_host_array(ref_e),
+            to_host_array(ref_r),
+            to_host_array(ref_b),
+        )
+        np.testing.assert_allclose(
+            to_host_array(err),
+            ref_e_h,
+            rtol=rtol,
+            atol=0,
+            err_msg=f"{backend.name} {dtype} {label}",
+        )
+        np.testing.assert_allclose(to_host_array(m_err), ref_e_h, rtol=rtol, atol=0)
+        np.testing.assert_allclose(to_host_array(m_r), ref_r_h, rtol=rtol, atol=0)
+        np.testing.assert_allclose(to_host_array(m_b), ref_b_h, rtol=rtol, atol=0)
+        assert to_host_array(m_err).dtype == real_dt
+
+
+@pytest.mark.parametrize("dtype", DTYPES)
+@pytest.mark.filterwarnings("error::RuntimeWarning")
+def test_zero_over_zero_exact_zero_residual_and_nonfinite_propagation(backend, dtype):
+    real_dt = np.finfo(dtype).dtype
+    # Column 0: 0/0 = 0; Column 1: exact zero residual; Column 2: b=0, norm=0, ax!=0.
+    ax_np = np.array([[0.0, 3.0, 2.0], [0.0, 4.0, 0.0]], dtype=dtype)
+    b_np = np.array([[0.0, 3.0, 0.0], [0.0, 4.0, 0.0]], dtype=dtype)
+    x_np = np.array([[0.0, 1.0, 0.0], [0.0, 2.0, 0.0]], dtype=dtype)
+    for norm_np in (None, 0.0, 2.0):
+        ref_e, ref_r, ref_b = _reference_metrics(ax_np, x_np, b_np, norm_np)
+        ax, x, b = backend.array(ax_np), backend.array(x_np), backend.array(b_np)
+        with stx.use_backend(backend.name):
+            m_e, m_r, m_b = checks.backward_error_metrics(ax, x, b, norm_np)
+        np.testing.assert_allclose(to_host_array(m_e), ref_e, rtol=8 * np.finfo(dtype).eps, atol=0)
+        np.testing.assert_allclose(to_host_array(m_r), ref_r, rtol=8 * np.finfo(dtype).eps, atol=0)
+        np.testing.assert_allclose(to_host_array(m_b), ref_b, rtol=8 * np.finfo(dtype).eps, atol=0)
+        assert float(to_host_array(m_e)[0]) == 0.0
+        assert float(to_host_array(m_e)[1]) == 0.0
+
+    # NaN and Inf propagation in ax, x, b, and norm (including complex imaginary parts).
+    nan_val = (
+        dtype(1.0 + 1j * np.nan) if np.issubdtype(dtype, np.complexfloating) else dtype(np.nan)
+    )
+    inf_val = (
+        dtype(1.0 + 1j * np.inf) if np.issubdtype(dtype, np.complexfloating) else dtype(np.inf)
+    )
+    base = np.array([[1.0, 2.0], [3.0, 4.0]], dtype=dtype)
+    cases = [
+        (np.array([[nan_val, 2.0], [3.0, 4.0]], dtype=dtype), base, base, None),
+        (np.array([[inf_val, 2.0], [3.0, 4.0]], dtype=dtype), base, base, None),
+        (base, np.array([[nan_val, 2.0], [3.0, 4.0]], dtype=dtype), base, 1.0),
+        (base, base, np.array([[inf_val, 2.0], [3.0, 4.0]], dtype=dtype), 1.0),
+        (base, base, base, np.array([np.nan, 1.0], dtype=real_dt)),
+        (base, base, base, np.array([np.inf, 1.0], dtype=real_dt)),
+        (base, base, base, np.array([-1.0, 1.0], dtype=real_dt)),
+    ]
+    for a_np, x_c, b_c, n_c in cases:
+        with np.errstate(invalid="ignore", over="ignore"):
+            ref_e, ref_r, ref_b = _reference_metrics(a_np, x_c, b_c, n_c)
+            n_b = backend.array(n_c) if isinstance(n_c, np.ndarray) else n_c
+            with stx.use_backend(backend.name):
+                got_e, got_r, got_b = checks.backward_error_metrics(
+                    backend.array(a_np), backend.array(x_c), backend.array(b_c), n_b
+                )
+        for got, ref in ((got_e, ref_e), (got_r, ref_r), (got_b, ref_b)):
+            got_h = to_host_array(got)
+            np.testing.assert_array_equal(np.isnan(got_h), np.isnan(ref))
+            np.testing.assert_array_equal(np.isinf(got_h), np.isinf(ref))
+            finite = np.isfinite(ref)
+            if np.any(finite):
+                np.testing.assert_allclose(got_h[finite], ref[finite], rtol=8 * np.finfo(dtype).eps)
+
+
+@pytest.mark.parametrize("dtype", DTYPES)
+@pytest.mark.filterwarnings("error::RuntimeWarning")
+def test_mixed_scales_and_norm_product_boundaries(backend, dtype):
+    info = np.finfo(dtype)
+    real_dt = info.dtype
+    eps = float(info.eps)
+    big_normal = float(np.sqrt(info.max)) / 10.0
+    tiny_normal = float(np.sqrt(info.tiny)) / 10.0
+
+    # 1. Mixed-scale cancellation: row 0 cancels completely, row 1 underflows if squared directly.
+    b_mix = np.array([[1.0], [tiny_normal]], dtype=dtype)
+    ax_mix = np.array([[1.0], [0.0]], dtype=dtype)
+    ref_e, ref_r, ref_b = _reference_metrics(ax_mix, ax_mix, b_mix, None)
+    with stx.use_backend(backend.name):
+        e, r, bn = checks.backward_error_metrics(
+            backend.array(ax_mix), backend.array(ax_mix), backend.array(b_mix), None
+        )
+    np.testing.assert_allclose(to_host_array(r), ref_r, rtol=8 * eps)
+    np.testing.assert_allclose(to_host_array(e), ref_e, rtol=8 * eps)
+    np.testing.assert_allclose(to_host_array(bn), ref_b, rtol=8 * eps)
+
+    # 2. norm * ||x|| near overflow (each factor below hi_bound, product exceeds hi_bound / max).
+    ax_n = np.array([[1.0], [2.0]], dtype=dtype)
+    b_n = np.array([[1.5], [2.0]], dtype=dtype)
+    x_big = np.array([[big_normal], [0.0]], dtype=dtype)
+    norm_big = float(big_normal)
+    ref_e, _, _ = _reference_metrics(ax_n, x_big, b_n, norm_big)
+    with stx.use_backend(backend.name):
+        got_e = checks.backward_error(
+            backend.array(ax_n), backend.array(x_big), backend.array(b_n), norm_big
+        )
+    np.testing.assert_allclose(to_host_array(got_e), ref_e, rtol=8 * eps)
+
+    # 3. norm * ||x|| near underflow (both nonzero, product underflows to 0 if multiplied directly).
+    x_small = np.array([[tiny_normal], [0.0]], dtype=dtype)
+    norm_small = float(tiny_normal)
+    b_small = np.array([[tiny_normal * 4], [0.0]], dtype=dtype)
+    ax_small = np.array([[tiny_normal * 3], [0.0]], dtype=dtype)
+    ref_e, _, _ = _reference_metrics(ax_small, x_small, b_small, norm_small)
+    with stx.use_backend(backend.name):
+        got_e = checks.backward_error(
+            backend.array(ax_small),
+            backend.array(x_small),
+            backend.array(b_small),
+            backend.array(np.asarray(norm_small, dtype=real_dt)),
+        )
+    np.testing.assert_allclose(to_host_array(got_e), ref_e, rtol=8 * eps)
+
+
+@pytest.mark.parametrize("dtype", [np.float32, np.float64, np.complex64, np.complex128])
+def test_failing_control_guard_rejects_unsafe_inputs_and_accepts_normal_inputs(dtype):
+    """Prove the admission guard fires on normal range and rejects out-of-range inputs where
+    an unguarded direct formula overflows or underflows."""
+    info = np.finfo(dtype)
+    real_dt = info.dtype
+
+    # Positive control: normal-range inputs ARE admitted by the fast path and skip frexp.
+    b_ok = np.array([[3.0, 2.0], [4.0, -1.0]], dtype=dtype)
+    ax_ok = np.array([[2.5, 1.5], [4.0, -2.0]], dtype=dtype)
+    x_ok = np.array([[1.0, 1.0], [2.0, 3.0]], dtype=dtype)
+    res_fast = numpy_fast_lengths(ax_ok, b_ok, np.dtype(dtype))
+    assert res_fast is not None
+    err_fast = numpy_fast_error(ax_ok, x_ok, 2.0, res_fast[0], res_fast[1], np.dtype(dtype))
+    assert err_fast is not None
+
+    # Failing controls: outside the safe range, the guard MUST reject, AND unguarded direct fails.
+    # (a) Near-overflow: squaring overflows to inf -> unguarded gives NaN/0, guarded gives exact.
+    scale_hi = float(info.max) / 4.0
+    b_hi = np.array([[scale_hi], [0.5 * scale_hi]], dtype=dtype)
+    ax_hi = np.array([[0.5 * scale_hi], [scale_hi]], dtype=dtype)
+    assert numpy_fast_lengths(ax_hi, b_hi, np.dtype(dtype)) is None
+    bad_e, bad_r, _ = _unguarded_direct(ax_hi, ax_hi, b_hi, None)
+    assert not np.isfinite(bad_e).all() or not np.isfinite(bad_r).all()
+    good_e, _, _ = checks.backward_error_metrics(ax_hi, ax_hi, b_hi, None)
+    np.testing.assert_allclose(good_e, 1.0 / np.sqrt(10.0), rtol=8 * float(info.eps))
+
+    # (b) Mixed-scale underflow: row 0 cancels, row 1 is normal yet squares to exact 0.
+    small = float(np.sqrt(info.smallest_subnormal)) / 4.0
+    b_lo = np.array([[1.0], [small]], dtype=dtype)
+    ax_lo = np.array([[1.0], [0.0]], dtype=dtype)
+    assert numpy_fast_lengths(ax_lo, b_lo, np.dtype(dtype)) is None
+    _, bad_r_lo, _ = _unguarded_direct(ax_lo, ax_lo, b_lo, None)
+    assert float(bad_r_lo[0]) == 0.0  # Unguarded lost the residual completely!
+    _, good_r_lo, _ = checks.backward_error_metrics(ax_lo, ax_lo, b_lo, None)
+    np.testing.assert_allclose(good_r_lo, [small], rtol=8 * float(info.eps))
+
+    # (c) norm * ||x|| overflow while (ax, b) are normal: numpy_fast_error MUST reject.
+    big_x = np.array([[float(np.sqrt(info.max)) / 10.0], [0.0]], dtype=dtype)
+    big_norm = float(np.sqrt(info.max)) / 2.0
+    assert (
+        numpy_fast_error(
+            ax_ok[:, :1], big_x, big_norm, res_fast[0][:1], res_fast[1][:1], np.dtype(dtype)
+        )
+        is None
+    )
+    ref_e, _, _ = _reference_metrics(ax_ok[:, :1], big_x, b_ok[:, :1], big_norm)
+    got_e = checks.backward_error(ax_ok[:, :1], big_x, b_ok[:, :1], big_norm)
+    np.testing.assert_allclose(got_e, ref_e, rtol=8 * float(info.eps))
+    assert got_e.dtype == real_dt
+
+
+def test_numpy_fast_path_skips_frexp_on_normal_range(monkeypatch):
+    """Verify the guarded fast path executes zero frexp calls on normal-range NumPy inputs."""
+    from structax.backends import by_name
+
+    def forbidden_frexp(*args, **kwargs):
+        raise AssertionError("frexp must not run on normal-range NumPy backward_error")
+
+    ax = np.array([[2.5, 1.5], [4.0, -2.0]], dtype=np.float64)
+    b = np.array([[3.0, 2.0], [4.0, -1.0]], dtype=np.float64)
+    x = np.array([[1.0, 1.0], [2.0, 3.0]], dtype=np.float64)
+    monkeypatch.setattr(checks._accuracy.k, "frexp", forbidden_frexp)
+    with stx.use_backend("numpy"):
+        err, rn, bn = checks.backward_error_metrics(ax, x, b, 2.0)
+        err_none = checks.backward_error(ax, x, b, None)
+    np.testing.assert_allclose(rn, np.linalg.norm(b - ax, axis=0))
+    np.testing.assert_allclose(bn, np.linalg.norm(b, axis=0))
+    np.testing.assert_allclose(
+        err, np.linalg.norm(b - ax, axis=0) / (2.0 * np.linalg.norm(x, axis=0) + bn)
+    )
+    np.testing.assert_allclose(
+        err_none, np.linalg.norm(b - ax, axis=0) / (np.linalg.norm(ax, axis=0) + bn)
+    )
+    assert by_name("numpy") is not None
+
+
+@pytest.mark.parametrize("dtype", [np.float32, np.float64, np.complex64, np.complex128])
+def test_autodiff_vjp_and_jvp_stay_finite_across_all_regimes(autodiff_backend, dtype):
+    """Verify finite and accurate VJP and JVP cotangents across normal, subnormal,
+    extreme-scale, mixed-scale, and zero-RHS inputs on JAX and PyTorch."""
+    backend = autodiff_backend
+    info = np.finfo(dtype)
+    eps = float(info.eps)
+    is_complex = np.issubdtype(dtype, np.complexfloating)
+
+    def _to(arr):
+        return backend.array(np.asarray(arr, dtype=dtype))
+
+    small = float(np.sqrt(info.smallest_subnormal)) / 4.0
+    regimes = [
+        ("normal", [[3.0], [4.0]], [[2.5], [3.5]], 2.0),
+        (
+            "near_overflow",
+            [[float(info.max) / 8], [0.0]],
+            [[float(info.max) / 16], [float(info.max) / 16]],
+            1.0,
+        ),
+        (
+            "near_underflow",
+            [[float(info.tiny) * 16], [0.0]],
+            [[float(info.tiny) * 8], [float(info.tiny) * 8]],
+            1.0,
+        ),
+        ("subnormal_diff", [[float(info.tiny) * 1.5], [0.0]], [[float(info.tiny)], [0.0]], 1.0),
+        ("subnormal_input", [[float(info.tiny) / 2], [0.0]], [[float(info.tiny) / 4], [0.0]], 1.0),
+        ("mixed_scale", [[2.0**20], [small]], [[2.0**20], [0.0]], None),
+        ("zero_rhs", [[0.0], [0.0]], [[0.0], [0.0]], None),
+    ]
+    for label, b_list, ax_list, norm in regimes:
+        b_np = np.array(b_list, dtype=dtype)
+        ax_np = np.array(ax_list, dtype=dtype)
+        if is_complex:
+            b_np = b_np + 1j * (0.25 * b_np)
+            ax_np = ax_np + 1j * (0.25 * ax_np)
+        b_arr, ax_arr = _to(b_np), _to(ax_np)
+        direction = _to(np.ones_like(b_np))
+
+        def metric_fn(b_in):
+            return checks.backward_error_metrics(ax_arr, ax_arr, b_in, norm)[1].sum()
+
+        def err_fn(b_in):
+            return checks.backward_error(ax_arr, ax_arr, b_in, norm).sum()
+
+        with stx.use_backend(backend.name):
+            if backend.name == "jax":
+                g_err = jax.jit(jax.grad(err_fn))(b_arr)
+                g_ref = jax.jit(
+                    jax.grad(
+                        lambda b_in: checks._accuracy._backward_error_metrics_scaled(
+                            ax_arr, ax_arr, b_in, norm
+                        )[0].sum()
+                    )
+                )(b_arr)
+                assert bool(jnp.all(jnp.isfinite(g_err))), f"jax grad nonfinite {dtype} {label}"
+                np.testing.assert_allclose(
+                    to_host_array(g_err), to_host_array(g_ref), rtol=64 * eps, atol=64 * eps
+                )
+                _, t_err = jax.jvp(err_fn, (b_arr,), (direction,))
+                assert bool(jnp.isfinite(t_err)), f"jax jvp nonfinite {dtype} {label}"
+                if label == "zero_rhs":
+                    assert float(jax.jit(err_fn)(b_arr)) == 0.0
+                if label == "mixed_scale" and not is_complex:
+                    g_rn = jax.jit(jax.grad(metric_fn))(b_arr)
+                    np.testing.assert_allclose(to_host_array(g_rn), [[0.0], [1.0]], atol=16 * eps)
+            else:
+                import torch
+
+                if not is_complex:
+                    b_req = b_arr.clone().requires_grad_(True)
+                    err_fn(b_req).backward()
+                    assert torch.isfinite(b_req.grad).all(), f"torch grad nonfinite {dtype} {label}"
+                    b_ref = b_arr.clone().requires_grad_(True)
+                    checks._accuracy._backward_error_metrics_scaled(ax_arr, ax_arr, b_ref, norm)[
+                        0
+                    ].sum().backward()
+                    torch.testing.assert_close(b_req.grad, b_ref.grad, rtol=64 * eps, atol=64 * eps)
+                    _, t_err = torch.func.jvp(err_fn, (b_arr,), (direction,))
+                    assert torch.isfinite(t_err).all(), f"torch jvp nonfinite {dtype} {label}"
+                    if label == "zero_rhs":
+                        assert float(err_fn(b_arr)) == 0.0
+
+
+@pytest.mark.parametrize("dtype", DTYPES)
+def test_jax_vmap_and_nested_vmap_including_mixed_batches_and_ad(dtype):
+    """Test JAX vmap, nested vmap, vmap(grad), grad(vmap), and mixed-regime batches."""
+    rng = np.random.default_rng(709)
+    info = np.finfo(dtype)
+    real_dt = info.dtype
+    eps = float(info.eps)
+    batch = 8
+    ax_np = _draw(rng, (batch, 4, 3), dtype, 1.0)
+    x_np = _draw(rng, (batch, 4, 3), dtype, 1.0)
+    b_np = ax_np + _draw(rng, (batch, 4, 3), dtype, 1e-3)
+    norms_np = rng.uniform(0.5, 3.0, size=(batch,)).astype(real_dt)
+
+    # All-normal batch (takes fast branch inside vmap).
+    ax_j, x_j, b_j, n_j = map(jnp.asarray, (ax_np, x_np, b_np, norms_np))
+    e_v, r_v, bn_v = jax.jit(jax.vmap(checks.backward_error_metrics))(ax_j, x_j, b_j, n_j)
+    e_ref, r_ref, bn_ref = jax.jit(jax.vmap(checks._accuracy._backward_error_metrics_scaled))(
+        ax_j, x_j, b_j, n_j
+    )
+    np.testing.assert_allclose(np.asarray(e_v), np.asarray(e_ref), rtol=16 * eps)
+    np.testing.assert_allclose(np.asarray(r_v), np.asarray(r_ref), rtol=16 * eps)
+    np.testing.assert_allclose(np.asarray(bn_v), np.asarray(bn_ref), rtol=16 * eps)
+
+    # Shared unbatched scalar norm (in_axes=(0, 0, 0, None)).
+    e_s = jax.jit(jax.vmap(checks.backward_error, in_axes=(0, 0, 0, None)))(ax_j, x_j, b_j, 2.0)
+    e_s_ref = jax.jit(
+        jax.vmap(
+            lambda a, xv, bv: checks._accuracy._backward_error_metrics_scaled(a, xv, bv, 2.0)[0]
+        )
+    )(ax_j, x_j, b_j)
+    np.testing.assert_allclose(np.asarray(e_s), np.asarray(e_s_ref), rtol=16 * eps)
+
+    # Nested vmap(vmap(...)).
+    e_vv, _, _ = jax.jit(jax.vmap(jax.vmap(checks.backward_error_metrics)))(
+        ax_j.reshape(2, 4, 4, 3),
+        x_j.reshape(2, 4, 4, 3),
+        b_j.reshape(2, 4, 4, 3),
+        n_j.reshape(2, 4),
+    )
+    np.testing.assert_allclose(np.asarray(e_vv).reshape(batch, 3), np.asarray(e_ref), rtol=16 * eps)
+
+    # Mixed batch: lane 1 near overflow, lane 2 subnormal, lane 3 zero -> fallback covers all.
+    ax_mix = ax_np.copy()
+    x_mix = x_np.copy()
+    b_mix = b_np.copy()
+    ax_mix[1] *= float(info.max) / 16.0
+    x_mix[1] *= float(info.max) / 16.0
+    b_mix[1] *= float(info.max) / 16.0
+    ax_mix[2] *= float(info.tiny) / 2.0
+    x_mix[2] *= float(info.tiny) / 2.0
+    b_mix[2] *= float(info.tiny) / 2.0
+    ax_mix[3] = 0
+    x_mix[3] = 0
+    b_mix[3] = 0
+    ax_mj, x_mj, b_mj = map(jnp.asarray, (ax_mix, x_mix, b_mix))
+    e_m, r_m, bn_m = jax.jit(jax.vmap(checks.backward_error_metrics))(ax_mj, x_mj, b_mj, n_j)
+    e_mr, r_mr, bn_mr = jax.jit(jax.vmap(checks._accuracy._backward_error_metrics_scaled))(
+        ax_mj, x_mj, b_mj, n_j
+    )
+    np.testing.assert_allclose(np.asarray(e_m), np.asarray(e_mr), rtol=16 * eps)
+    np.testing.assert_allclose(np.asarray(r_m), np.asarray(r_mr), rtol=16 * eps)
+    np.testing.assert_allclose(np.asarray(bn_m), np.asarray(bn_mr), rtol=16 * eps)
+
+    # vmap(grad) and grad(vmap) stay finite and match scaled reference.
+    if not np.issubdtype(dtype, np.complexfloating):
+        g_vg = jax.jit(
+            jax.vmap(
+                jax.grad(lambda b_i, a_i, x_i, n_i: checks.backward_error(a_i, x_i, b_i, n_i).sum())
+            )
+        )(b_j, ax_j, x_j, n_j)
+        g_gv = jax.jit(
+            jax.grad(lambda b_all: jax.vmap(checks.backward_error)(ax_j, x_j, b_all, n_j).sum())
+        )(b_j)
+        g_ref = jax.jit(
+            jax.grad(
+                lambda b_all: jax.vmap(
+                    lambda a, xv, bv, nv: checks._accuracy._backward_error_metrics_scaled(
+                        a, xv, bv, nv
+                    )[0]
+                )(ax_j, x_j, b_all, n_j).sum()
+            )
+        )(b_j)
+        assert bool(jnp.all(jnp.isfinite(g_vg))) and bool(jnp.all(jnp.isfinite(g_gv)))
+        np.testing.assert_allclose(
+            np.asarray(g_vg), np.asarray(g_ref), rtol=64 * eps, atol=64 * eps
+        )
+        np.testing.assert_allclose(
+            np.asarray(g_gv), np.asarray(g_ref), rtol=64 * eps, atol=64 * eps
+        )
+
+
+@pytest.mark.torch
+@pytest.mark.parametrize("dtype_name", ["float32", "float64", "complex64", "complex128"])
+def test_torch_compile_fullgraph_and_vmap_and_guard(dtype_name):
+    torch = pytest.importorskip("torch")
+    dt = getattr(torch, dtype_name)
+    np_dt = np.dtype(dtype_name)
+    eps = float(np.finfo(np_dt).eps)
+    rng = np.random.default_rng(713)
+
+    ax_t = torch.as_tensor(_draw(rng, (6, 3), np_dt.type, 1.0), dtype=dt)
+    x_t = torch.as_tensor(_draw(rng, (6, 3), np_dt.type, 1.0), dtype=dt)
+    b_t = ax_t + torch.as_tensor(_draw(rng, (6, 3), np_dt.type, 1e-3), dtype=dt)
+    real_t_dt = torch.float32 if dt in (torch.float32, torch.complex64) else torch.float64
+    norm_t = torch.tensor(2.0, dtype=real_t_dt)
+
+    # Eager fast path admits normal range and rejects overflow.
+    assert torch_fast_lengths(ax_t, b_t, np_dt) is not None
+    huge = float(np.finfo(np_dt).max) / 4.0
+    assert torch_fast_lengths(ax_t * huge, b_t * huge, np_dt) is None
+
+    # torch.compile(fullgraph=True) with both normal and out-of-range inputs + autograd.
+    def fn(a, x, b, n):
+        return checks.backward_error_metrics(a, x, b, n)
+
+    compiled = torch.compile(fn, fullgraph=True, backend="aot_eager")
+    try:
+        with stx.use_backend("torch"):
+            e_c, r_c, b_c = compiled(ax_t, x_t, b_t, norm_t)
+            e_ref, r_ref, b_ref = checks._accuracy._backward_error_metrics_scaled(
+                ax_t, x_t, b_t, norm_t
+            )
+            torch.testing.assert_close(e_c, e_ref, rtol=16 * eps, atol=0)
+            torch.testing.assert_close(r_c, r_ref, rtol=16 * eps, atol=0)
+            torch.testing.assert_close(b_c, b_ref, rtol=16 * eps, atol=0)
+
+            # Out-of-range input through the SAME compiled graph takes fallback branch!
+            e_h, r_h, b_h = compiled(ax_t * huge, x_t * huge, b_t * huge, norm_t)
+            e_hr, r_hr, b_hr = checks._accuracy._backward_error_metrics_scaled(
+                ax_t * huge, x_t * huge, b_t * huge, norm_t
+            )
+            torch.testing.assert_close(e_h, e_hr, rtol=16 * eps, atol=0)
+            torch.testing.assert_close(r_h, r_hr, rtol=16 * eps, atol=0)
+            torch.testing.assert_close(b_h, b_hr, rtol=16 * eps, atol=0)
+
+            if not dt.is_complex:
+                b_req = b_t.clone().requires_grad_(True)
+                compiled(ax_t, x_t, b_req, norm_t)[0].sum().backward()
+                assert torch.isfinite(b_req.grad).all()
+    finally:
+        torch._dynamo.reset()
+
+    # torch.func.vmap parity.
+    ax_b = torch.stack([ax_t, ax_t * 2.0])
+    x_b = torch.stack([x_t, x_t * 2.0])
+    b_b = torch.stack([b_t, b_t * 2.0])
+    n_b = torch.stack([norm_t, norm_t])
+    with stx.use_backend("torch"):
+        ev, rv, bv = torch.func.vmap(fn)(ax_b, x_b, b_b, n_b)
+        for i in range(2):
+            er, rr, br = checks._accuracy._backward_error_metrics_scaled(
+                ax_b[i], x_b[i], b_b[i], n_b[i]
+            )
+            torch.testing.assert_close(ev[i], er, rtol=16 * eps, atol=0)
+            torch.testing.assert_close(rv[i], rr, rtol=16 * eps, atol=0)
+            torch.testing.assert_close(bv[i], br, rtol=16 * eps, atol=0)
+
+
+def test_end_to_end_solve_status_parity(backend):
+    """Exact OK / UNRESOLVED / NOT_CONVERGED status parity across normal and extreme solves."""
+    a_ok = backend.array(np.array([[4.0, 1.0], [1.0, 3.0]], dtype=np.float64))
+    b_ok = backend.array(np.array([1.0, 2.0], dtype=np.float64))
+    ans_ok = stx.results(stx.solve(stx.dense(a_ok, stx.positive_definite), b_ok))
+    assert int(to_host_array(ans_ok.status)) == int(Status.OK)
+    assert float(to_host_array(ans_ok.diagnostics.backward_error)) < 1e-13
+
+    a_sing = backend.array(np.array([[1.0, 1.0], [1.0, 1.0]], dtype=np.float64))
+    ans_sing = stx.results(stx.solve(stx.dense(a_sing), b_ok))
+    assert int(to_host_array(ans_sing.status)) == int(Status.UNRESOLVED)
+
+    method = stx.methods.CG(rtol=0.0, atol=1e-24, max_iterations=1, preconditioner=None)
+    a_eye = backend.array(np.eye(2, dtype=np.float32))
+    b_ext = backend.array(np.array([1e25, 1e-22], dtype=np.float32))
+    ans_nc = stx.results(stx.solve(stx.dense(a_eye, stx.positive_definite), b_ext, method=method))
+    assert int(to_host_array(ans_nc.status)) == int(Status.NOT_CONVERGED)

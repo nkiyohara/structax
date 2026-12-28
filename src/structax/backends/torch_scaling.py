@@ -72,6 +72,8 @@ class _Ldexp(torch.autograd.Function):
 
 
 def ldexp(x, exponent):
+    if not isinstance(exponent, torch.Tensor):
+        exponent = torch.as_tensor(exponent, dtype=torch.int32, device=x.device)
     if exponent.is_floating_point() or exponent.is_complex():
         raise TypeError("ldexp needs integer exponents")
     # Native ldexp allocates from x, so an exponent-only batch needs its own rule.

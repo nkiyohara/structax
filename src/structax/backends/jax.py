@@ -41,6 +41,12 @@ from .jax_scaling import accuracy, frexp, ldexp, physical_dtype
 from .krylov import Krylov
 from .registration import initialize_kernels
 from .sketches import leave_one_out
+from .small_product import (
+    SMALL_PRODUCT_LOOP_MAX_DIM,
+    fused_loop_matmul,
+    fused_sum_matmul,
+    small_product_shape,
+)
 from .structured import Recurrences
 from .table import HOST_PENCILS, Capability, array_capability
 
@@ -80,6 +86,20 @@ def _constant(like=None, *, value, dtype):
     if literal.ndim or literal.dtype.kind not in "fc" or value in (-1, 0, 1):
         return literal
     return jax.lax.optimization_barrier(literal)
+
+
+def _matmul(a, b):
+    a, b = jnp.asarray(a), jnp.asarray(b)
+    dtype = jnp.result_type(a, b)
+    if jnp.issubdtype(dtype, jnp.inexact) and jnp.finfo(dtype).bits >= 32:
+        eligible, m, k, n, sq_l, sq_r = small_product_shape(a.shape, b.shape)
+        if eligible:
+            if jax.default_backend() == "gpu" and max(m, k, n) > SMALL_PRODUCT_LOOP_MAX_DIM:
+                return fused_sum_matmul(
+                    a, b, sum_axis=jnp.sum, squeeze_left=sq_l, squeeze_right=sq_r
+                )
+            return fused_loop_matmul(a, b, squeeze_left=sq_l, squeeze_right=sq_r)
+    return jnp.matmul(a, b)
 
 
 def _pivots_to_permutation(pivots):
@@ -693,7 +713,7 @@ class JAX(Backend):
         "lobpcg": _krylov.lobpcg,
         "map": map_slices,
         "directional": _directional,
-        "matmul": jnp.matmul,
+        "matmul": _matmul,
         "cholesky": _floating(lambda a: jax.lax.linalg.cholesky(a, symmetrize_input=False)),
         "lu": _floating(la.lu_factor),
         "pivots_to_permutation": _pivots_to_permutation,

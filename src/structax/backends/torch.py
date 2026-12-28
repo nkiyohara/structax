@@ -49,6 +49,13 @@ from .krylov import Krylov
 from .lapack import sylvester_triangular
 from .registration import initialize_kernels
 from .sketches import leave_one_out
+from .small_product import (
+    SMALL_PRODUCT_EAGER_CUDA_MIN_BATCH,
+    batch_size_for,
+    fused_loop_matmul,
+    fused_sum_matmul,
+    small_product_shape,
+)
 from .structured import Recurrences
 from .table import HOST_PENCILS, Capability, array_capability
 from .torch_closures import (
@@ -69,6 +76,7 @@ from .torch_closures import (
 from .torch_loops import (
     conditional,
     conjugate_gradient,
+    mapped,
     scan,
     set_at,
     while_loop,
@@ -208,6 +216,26 @@ def _promote(a, b):
 
 def _matmul(a, b):
     a, b = _promote(a, b)
+    if a.dtype in (torch.float32, torch.float64, torch.complex64, torch.complex128):
+        eligible, _, _, _, sq_l, sq_r = small_product_shape(a.shape, b.shape)
+        if eligible:
+            if torch.compiler.is_compiling():
+                return fused_loop_matmul(a, b, squeeze_left=sq_l, squeeze_right=sq_r)
+            # Forward AD crashes when slicing or unsqueezing a lazy complex conjugate view.
+            lazy_conj = a.is_complex() and (a.is_conj() or b.is_conj())
+            if (
+                not lazy_conj
+                and a.is_cuda
+                and a.dtype in (torch.float64, torch.complex64, torch.complex128)
+                and (
+                    batch_size_for(a.shape, b.shape) >= SMALL_PRODUCT_EAGER_CUDA_MIN_BATCH
+                    or mapped(a)
+                    or mapped(b)
+                )
+            ):
+                return fused_sum_matmul(
+                    a, b, sum_axis=torch.sum, squeeze_left=sq_l, squeeze_right=sq_r
+                )
     if a.ndim == b.ndim == 3 and a.shape[0] == b.shape[0]:
         # A shared batch axis needs no flattening or broadcasting. Using bmm
         # directly also preserves forward AD on lazy complex adjoint views.
