@@ -296,12 +296,14 @@ def hermitian_spectral_separation(
     ``which="smallest"``, descending for ``which="largest"``). When ``k`` is not None,
     only ``ordered[:k + 1]`` is checked against the full spectral scale so omitted-only
     ties do not invalidate the derivative while a tie across the cutoff still does.
+    ``extra_tolerance`` (e.g. Ritz residual slack ``2 * rtol``) scales by the local
+    retained spectrum scale rather than inflating with ``full_scale``.
     """
     n = ordered.shape[0] if full_n is None else full_n
-    if full_scale is None:
-        full_scale = kernels.max(kernels.abs(ordered)) if int(ordered.shape[0]) else 0
+    local_scale = kernels.max(kernels.abs(ordered)) if int(ordered.shape[0]) else 0
+    scale = local_scale if full_scale is None else full_scale
     window = ordered if k is None else ordered[: k + 1]
-    gap = (extra_tolerance + gap_tolerance(n, ordered.dtype)) * full_scale
+    gap = gap_tolerance(n, ordered.dtype) * scale + extra_tolerance * local_scale
     apart = kernels.gt(kernels.abs(window[1:] - window[:-1]), gap)
     return kernels.all(apart)
 

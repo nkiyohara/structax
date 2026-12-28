@@ -201,6 +201,14 @@ def test_partial_hermitian_cutoff_uses_full_spectral_scale(path):
         assert np.isnan(np.asarray(grad)).all()
         assert np.isnan(float(tang))
 
+        # A gap well above the full-scale rounding floor (0.1 vs ~5e-8) must still succeed
+        # on all four paths, including Ritz, without inflating rtol by full_scale.
+        d_sep = jnp.array([1e7, 1.0, 1.1], dtype=jnp.float64)
+        grad_sep = jax.grad(val)(d_sep)
+        _, tang_sep = jax.jvp(val, (d_sep,), (jnp.array([1.0, -1.0, 2.0]),))
+        np.testing.assert_allclose(np.asarray(grad_sep), [0.0, 1.0, 0.0], atol=1e-12)
+        np.testing.assert_allclose(float(tang_sep), -1.0, atol=1e-12)
+
 
 def test_ritz_matrix_free_cutoff_uses_full_spectral_scale():
     """Matrix-free Lanczos without stored norm bounds still scales separation by ‖A‖₂."""
@@ -227,3 +235,11 @@ def test_ritz_matrix_free_cutoff_uses_full_spectral_scale():
         _, tang = jax.jvp(val, (d,), (jnp.array([1.0, -1.0, 2.0]),))
         assert np.isnan(np.asarray(grad)).all()
         assert np.isnan(float(tang))
+
+        # A gap well above the full-scale rounding floor (0.1 vs ~5e-8) must still succeed
+        # on all four paths, including Ritz, without inflating rtol by full_scale.
+        d_sep = jnp.array([1e7, 1.0, 1.1], dtype=jnp.float64)
+        grad_sep = jax.grad(val)(d_sep)
+        _, tang_sep = jax.jvp(val, (d_sep,), (jnp.array([1.0, -1.0, 2.0]),))
+        np.testing.assert_allclose(np.asarray(grad_sep), [0.0, 1.0, 0.0], atol=1e-12)
+        np.testing.assert_allclose(float(tang_sep), -1.0, atol=1e-12)

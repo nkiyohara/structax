@@ -379,16 +379,25 @@ def potter_row(
 
     p_ab, third = _scalar_pair3(u_scale, weight, safe_innov, alpha * alpha)
     if w_exp is not None:
+        # Absorb as much of the negative power-of-two shift into p_ab as its magnitude
+        # supports (keeping p_ab_s ~ O(1) so neither JVP nor VJP overflows near fmax),
+        # and apply any remaining shift elementwise on column to avoid flushing small entries.
+        p_mag = k.component_abs(stop_gradient(p_ab))
+        p_nz = (p_mag > 0) & k.isfinite(p_mag)
+        _, p_exp = k.frexp(k.where(p_nz, p_mag, 1))
+        p_exp = k.where(p_nz, p_exp - 1, 0)
+        neg_w = -w_exp
+        pos_p = k.where(p_exp > 0, p_exp, 0)
+        e_p = -k.where(pos_p < neg_w, pos_p, neg_w)
+        e_rem = w_exp - e_p
+        p_ab_s = k.ldexp(p_ab, e_p)
         tiny_s = k.ones((), dtype=u_mag.dtype, like=u_mag) * tiny
-        col_thresh = k.ldexp(tiny_s, -w_exp)
-        col_big = (
-            k.max(k.component_abs(stop_gradient(column))) >= col_thresh
-            if prod(column.shape)
-            else k.zeros((), dtype=np.bool_, like=gate.ok)
-        )
-        col_m = k.where(col_big, k.ldexp(column, w_exp), column)
-        delta_mean = (_rows(col_m, mean) * p_ab) * third
-        delta_mean = k.where(col_big, delta_mean, k.ldexp(delta_mean, w_exp))
+        col_r = _rows(column, mean)
+        col_thresh = k.ldexp(tiny_s, -e_rem)
+        col_big = k.component_abs(stop_gradient(col_r)) >= col_thresh
+        col_m = k.where(col_big, k.ldexp(col_r, e_rem), col_r)
+        delta_mean = (col_m * p_ab_s) * third
+        delta_mean = k.where(col_big, delta_mean, k.ldexp(delta_mean, e_rem))
     else:
         delta_mean = (_rows(column, mean) * p_ab) * third
     mean_new = mean + delta_mean

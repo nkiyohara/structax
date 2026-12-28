@@ -73,7 +73,7 @@ def test_weighted_norm_sq_smooth_second_derivatives_at_zero_torch(complex_u):
         np.testing.assert_allclose(h_w_func.detach().numpy(), 0.0, atol=1e-15)
         if complex_u:
             g_re, g_im = torch.autograd.grad(val, (u_re, u_im), create_graph=True)
-            (h_re_w,) = torch.autograd.grad(g_re.sum(), w)
+            (h_re_w,) = torch.autograd.grad(g_re.sum(), w, retain_graph=True)
             (h_im_w,) = torch.autograd.grad(g_im.sum(), w)
             np.testing.assert_allclose(
                 h_re_w.detach().numpy(), 2.0 * u_re.detach().numpy().sum(), rtol=1e-13

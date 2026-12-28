@@ -3416,3 +3416,51 @@ def test_dense_extreme_noise_never_shifts_design_or_y_to_zero(backend, dtype):
         updated = state.condition(stx.dense(a([[h_val]])), a([y_val]), noise=a(noise_val))
         assert updated.status == stx.Status.OK
         assert_close(updated.mean.results().value, [expected_mean], rtol=rtol, atol=0)
+
+
+def test_dense_extreme_noise_mixed_magnitude_coordinates(backend, dtype):
+    """Elementwise shift avoids flushing small H entries alongside large H at extreme noise."""
+    a = arrays(backend, dtype)
+    r_val = 5e37 if dtype == np.float32 else 3e307
+    rtol = 1e-5 if dtype == np.float32 else 1e-12
+    for small_h in (0.01, 1e-10):
+        state = Gaussian.from_covariance(stx.dense(a([[1.0, 0.0], [0.0, 1.0]]))).online()
+        updated = state.condition(stx.dense(a([[2.0, small_h]])), a([r_val]), noise=a(r_val))
+        assert updated.status == stx.Status.OK
+        assert_close(updated.mean.results().value, [2.0, small_h], rtol=rtol, atol=0)
+
+
+def test_dense_extreme_noise_vjp_and_jvp_stay_finite(autodiff_backend, dtype):
+    """At y = R = 1e38/1e308, VJP (H=1) and JVP (H=0.01) with seed=8 stay finite and exact."""
+    a = arrays(autodiff_backend, dtype)
+    r_val = 1e38 if dtype == np.float32 else 1e308
+    rtol = 1e-5 if dtype == np.float32 else 1e-12
+
+    def mean_of_h(h):
+        state = Gaussian.from_covariance(stx.dense(a([[1.0]]))).online()
+        updated = state.condition(stx.dense(h), a([r_val]), noise=a(r_val))
+        return updated.mean()[0]
+
+    for h_val in (1.0, 0.01):
+        if autodiff_backend.name == "jax":
+            h0 = jnp.asarray([[h_val]], dtype=dtype)
+            seed = jnp.asarray(8.0, dtype=dtype)
+            _, vjp_fn = jax.vjp(mean_of_h, h0)
+            (g_vjp,) = vjp_fn(seed)
+            _, tang = jax.jvp(mean_of_h, (h0,), (jnp.asarray([[8.0]], dtype=dtype),))
+            np.testing.assert_allclose(float(g_vjp[0, 0]), 8.0, rtol=rtol)
+            np.testing.assert_allclose(float(tang), 8.0, rtol=rtol)
+        else:
+            torch = pytest.importorskip("torch")
+            tdtype = torch.float32 if dtype == np.float32 else torch.float64
+            with stx.use_backend("torch"):
+                h0 = torch.tensor([[h_val]], dtype=tdtype, requires_grad=True)
+                out = mean_of_h(h0)
+                out.backward(torch.tensor(8.0, dtype=tdtype))
+                np.testing.assert_allclose(float(h0.grad[0, 0]), 8.0, rtol=rtol)
+                _, tang = torch.func.jvp(
+                    mean_of_h,
+                    (torch.tensor([[h_val]], dtype=tdtype),),
+                    (torch.tensor([[8.0]], dtype=tdtype),),
+                )
+                np.testing.assert_allclose(float(tang), 8.0, rtol=rtol)

@@ -64,7 +64,6 @@ from ..operators import (
     guard_operator,
     inv,
     operators_in,
-    same,
 )
 from ..operators.expressions import ActionVariation
 from ..operators.helpers import weight_value
@@ -122,6 +121,11 @@ def needs_composed_variation(a):
     while isinstance(a, Factored):
         a = a.operator
     return has_nested_action(a.operand if isinstance(a, Inverse) else a)
+
+
+def preserves_whole_factor(a):
+    """Whether a whole-operator saved form must stay wrapped in Factored on `a`."""
+    return isinstance(a, Product)
 
 
 def operator_variation(fixed, varied, rhs):
@@ -543,12 +547,6 @@ def _jacobi_summands(original, varied):
     return map_leaves(varied, independent)
 
 
-def _unwrap_factored(operator: Operator) -> Operator:
-    while isinstance(operator, Factored):
-        operator = operator.operator
-    return operator
-
-
 def jacobi_variation(query, varied, original=None):
     """TensorEntries K₀⁻¹ dK, composing inner inverse variations with their held forms."""
     if original is not None and bordered_semidefinite_parts(original.operator) is not None:
@@ -628,20 +626,10 @@ def jacobi_variation(query, varied, original=None):
             )
     if (
         query.method is None
+        and not isinstance(query.operator, Factored)
         and isinstance(varied, Product)
         and isinstance(fixed, Product)
         and len(fixed.factors) == len(varied.factors)
-        and (
-            original is None
-            or (
-                isinstance(original.operator, Product)
-                and len(original.operator.factors) == len(fixed.factors)
-                and all(
-                    same(_unwrap_factored(a), _unwrap_factored(b))
-                    for a, b in zip(fixed.factors, original.operator.factors, strict=True)
-                )
-            )
-        )
         and all(part.shape[0] == part.shape[1] for part in varied.factors)
     ):
         # Jacobi's trace for a square product is the sum of its factors' traces.
