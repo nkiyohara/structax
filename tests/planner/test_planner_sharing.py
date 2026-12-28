@@ -584,3 +584,45 @@ def test_selection_keeps_large_repeat_counts_compressed():
         "form": "form",
         "other answer": "other per use",
     }
+
+
+def test_suspended_derivative_lookup_preserves_forms_and_forward_branches():
+    from structax.operators import Diagonal
+    from structax.rules import Rules, rewrite
+
+    visited = []
+
+    @rewrite()
+    def alternatives(a: Diagonal):
+        if a.shape != (3, 3):
+            return
+        for i in range(2):
+            visited.append(i)
+            yield a
+
+    with stx.use_backend("numpy"):
+        matrix = stx.dense(np.eye(2) + 0.1, stx.positive_definite)
+        plan = stx.plan(stx.solve(matrix, np.ones(2)))
+        parent = plan._assembled.graph.operator_egraph
+        trial = parent.fork()
+        trial.add(stx.diag(np.ones(3)))
+        rules = Rules((alternatives,))
+        trial.saturate(rules, stx.Limits(search_budget=1))
+        assert not trial.complete
+        before = tuple(parent._terms), tuple(trial._terms)
+        graph = replace(plan._assembled.graph, operator_egraph=trial)
+        saved = Reverse(replace(plan._assembled, graph=graph), plan.backend).saved
+        form, expected = next(iter(saved.forms.items()))
+        operator = form.operators.read()
+        assert saved._class_saved(operator, form.shape) is expected
+        assert saved._class_saved(stx.inv(operator), form.shape) is None
+        view = stx.diag(np.ones(4))
+        assert saved._class_saved(view, form.shape) is None
+        assert view in saved.egraph._lookup.ids
+        assert saved._class_saved(operator, form.shape) is expected
+        assert saved.egraph is not trial and saved.egraph is not parent
+        assert before == (tuple(parent._terms), tuple(trial._terms))
+        assert visited == [0]
+        trial.saturate(rules, stx.Limits(search_budget=5))
+        assert visited == [0, 1]
+        assert trial.complete

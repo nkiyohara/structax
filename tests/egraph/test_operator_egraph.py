@@ -896,3 +896,41 @@ def test_interrupted_rewrite_leaves_the_frontier_retryable():
     graph.saturate(rules, stx.Limits(search_budget=9))
     assert graph.complete
     assert attempts == [(2, 2), (2, 2), (3, 3)]
+
+
+def test_every_mutable_index_and_trial_bucket_has_a_single_owner():
+    from dataclasses import fields
+
+    from structax.tensors.topology import Meter
+
+    def independent(left, right):
+        assert left == right
+        if isinstance(left, (dict, list, set, Meter)):
+            assert left is not right
+        if isinstance(left, dict):
+            for key, item in left.items():
+                independent(item, right[key])
+        elif isinstance(left, list):
+            for a, b in zip(left, right, strict=True):
+                independent(a, b)
+        elif isinstance(left, Meter):
+            independent(left.incidence, right.incidence)
+            independent(left.layouts, right.layouts)
+
+    def check_record(original, copied):
+        for field in fields(original):
+            independent(getattr(original, field.name), getattr(copied, field.name))
+
+    a = stx.diag(np.arange(1.0, 4.0))
+    b = stx.diag(np.arange(2.0, 5.0))
+    graph = OperatorEGraph(stx.api.default_rules)
+    graph.add(stx.inv(a + b))
+    graph.union(graph.add(a), graph.add(b))
+    graph.saturate(graph.rules, stx.Limits(search_budget=100))
+    graph.equivalents(a + b)
+    fork = graph.fork()
+    index = graph.lookup_index()
+    check_record(graph._lookup, fork._lookup)
+    check_record(graph._lookup, index._lookup)
+    check_record(graph._trial, fork._trial)
+    assert index._trial == OperatorEGraph(graph.rules)._trial
