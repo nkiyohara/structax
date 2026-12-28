@@ -16,7 +16,6 @@ from ..operators import Dense, Diagonal, Identity, Operator, Product, Selection
 from ..operators.helpers import checked_index_data
 from ..result import Status
 from ._online_noise import (
-    DiagonalWhitener,
     NoiseWhitener,
     _any_subnormal,
     _cast,
@@ -28,7 +27,25 @@ from ._online_noise import (
 )
 
 
-def describe_local(observation: Operator, n: int) -> tuple[Operator, Operator | None] | None:
+@dataclass(frozen=True, eq=False)
+class LocalObservation:
+    """An observation of selected coordinates, optionally mixed on the left."""
+
+    selection: Operator
+    mix: Operator | None
+
+    @property
+    def columns(self) -> int | None:
+        """Selected coordinates that each row mixes, or None when each row reads one.
+
+        A single selected coordinate expands to one index per row.
+        """
+        if isinstance(self.mix, Dense) and self.mix.shape[1] != 1:
+            return self.mix.shape[1]
+        return None
+
+
+def describe_local(observation: Operator, n: int) -> LocalObservation | None:
     """Describe local observation storage without reading any observation entry."""
     if observation.shape[1] != n:
         raise ValueError("observation width must match the prior")
@@ -40,7 +57,7 @@ def describe_local(observation: Operator, n: int) -> tuple[Operator, Operator | 
     if isinstance(observation, (Diagonal, Identity)) or (
         isinstance(observation, Selection) and observation.orientation in ("plain", "conjugate")
     ):
-        return observation, mix
+        return LocalObservation(observation, mix)
     return None
 
 
@@ -67,7 +84,7 @@ class PreparedDenseRows:
 
 
 def _prepare_local_design(
-    local: tuple[Operator, Operator | None],
+    local: LocalObservation,
     rhs: Any,
     whitener: NoiseWhitener,
     entries_fn: Any,
@@ -75,7 +92,7 @@ def _prepare_local_design(
 ) -> tuple[Any, Any, Gate]:
     """Extract local design entries, keeping row-local validity until after missing-row omission."""
     m, n = whitener.rows, rhs.shape[0]
-    selection, mix = local
+    selection, mix = local.selection, local.mix
     if isinstance(selection, Selection):
         indices, _ = checked_index_data(selection.indices, n)
         gate = gate.merge(selection.index_status())
@@ -83,7 +100,7 @@ def _prepare_local_design(
         indices = k.arange(rhs, n=n)
     if isinstance(mix, Dense):
         design, _ = entries_fn(mix)
-        if design.shape[1] == 1:
+        if local.columns is None:
             # Every row scales the same selected coordinate.
             indices = indices + k.zeros((m,), like=indices, dtype=indices.dtype)
             design = design[:, 0]
@@ -97,7 +114,7 @@ def _prepare_local_design(
 
 
 def prepare_local_rows(
-    local: tuple[Operator, Operator | None],
+    local: LocalObservation,
     y: Any,
     rhs: Any,
     whitener: NoiseWhitener,
@@ -114,19 +131,22 @@ def prepare_local_rows(
 
 def prepare_dense_rows(
     observation: Operator,
-    local: tuple[Operator, Operator | None] | None,
+    local: LocalObservation | None,
     y: Any,
     rhs: Any,
     whitener: NoiseWhitener,
     entries_fn: Any,
     gate: Gate,
 ) -> PreparedDenseRows:
-    """Prepare dense design and observations, preserving row-local validity on local layouts."""
+    """Prepare dense design and observations, preserving row-local validity on local layouts.
+
+    Pass `local=None` for correlated noise, whose whitening combines the rows.
+    """
     n = rhs.shape[0]
     observed = whitener.mask_missing(_cast(y, rhs))
     whitener, gate = whitener.sanitize(gate)
     observed, gate = gate.check_finite(observed)
-    if isinstance(whitener, DiagonalWhitener) and local is not None:
+    if local is not None:
         indices, design, gate = _prepare_local_design(local, rhs, whitener, entries_fn, gate)
         if design.ndim == 1:
             matches = indices[:, None] == k.arange(rhs, n=n)[None, :]

@@ -477,8 +477,12 @@ class RootWhitener:
 NoiseWhitener = DiagonalWhitener | RootWhitener
 
 
+def is_correlated(metric: Any) -> bool:
+    """Whether a noise covariance or precision needs a matrix root to whiten it."""
+    return isinstance(metric, Operator) and not isinstance(metric, (Diagonal, Identity))
+
+
 def prepare_whitener(
-    state_kind: str,
     rows: int,
     like: Any,
     noise: Any,
@@ -496,13 +500,9 @@ def prepare_whitener(
     if isinstance(value, Operator):
         if value.shape != (rows, rows):
             raise ValueError("noise shape must match observation rows")
-        if isinstance(value, Diagonal):
-            value = _diagonal_values(value, like)
-        elif isinstance(value, Identity):
-            value = 1.0
+        if not is_correlated(value):
+            value = _diagonal_values(value, like) if isinstance(value, Diagonal) else 1.0
         else:
-            if state_kind == "diagonal" and rows > 1 and not strict:
-                raise ValueError("a diagonal state requires independent observation noise")
             matrix, code = entries_fn(value)
             gate = gate.merge(code)
             # Scale by an exact power of two before pd_status so broadcast division
