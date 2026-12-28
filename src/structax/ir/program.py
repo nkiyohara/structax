@@ -233,6 +233,8 @@ class Program:
     inputs: tuple[Value, ...]
     body: tuple[Instruction, ...]
     results: tuple[Output, ...]
+    # An external map may vary only some of the inputs to a column group.
+    independent: "Program | None" = field(default=None, repr=False, kw_only=True)
     releases: tuple[tuple[Value, ...], ...] = field(init=False, repr=False, compare=False)
 
     def __post_init__(self):

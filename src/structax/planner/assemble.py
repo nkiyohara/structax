@@ -11,6 +11,7 @@ from ..calculus.spectral import kept_singular_values, singular_parts
 from ..errors import PlanningContext, PlanningError, Unsupported
 from ..fields import map_leaves
 from ..ir import Builder, Instruction, Output, Program, Region, Value, guard, require
+from ..ir.columns import lower_columns
 from ..ir.layout import Operand, bind_tree_occurrences
 from ..ir.program import column_loops, live
 from ..ir.runtime import validate_execution
@@ -454,6 +455,8 @@ def _check_formation(graph, program, answers, held):
 
 def check_limits(graph, program, *, answers=(), held=()):
     """Enforce resource caps without invoking search or diagnostic trials."""
+    if program.independent is not None:
+        check_limits(graph, program.independent, answers=answers, held=held)
     _check_formation(graph, program, answers, held)
     count = column_loops(program)
     if graph.limits.max_column_loops is not None and count > graph.limits.max_column_loops:
@@ -572,13 +575,17 @@ class Fragments:
         held = self._retained(roots, positions, results)
         program = self.builder.finish(results)
         check_ids = {id(ins) for ins in checked}
+        checks = tuple(
+            ins for ins in program.body if id(self.builder.rewrite.origin(ins)) in check_ids
+        )
+        program, checks = lower_columns(program, checks)
         return Assembled(
             self.graph,
             self.choice,
             program,
             forms,
             frozenset(self.requested_forms.intersection(forms)),
-            tuple(ins for ins in program.body if id(self.builder.rewrite.origin(ins)) in check_ids),
+            checks,
             held,
         )
 

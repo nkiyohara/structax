@@ -46,6 +46,8 @@ def validate_execution(program: Program, binding, *, mode: str | tuple[str, ...]
                 )
 
     visit(program, ())
+    if program.independent is not None:
+        visit(program.independent, ())
 
 
 def requested_mode(planned: str | tuple[str, ...], transform: str) -> str | tuple[str, ...]:
@@ -166,6 +168,12 @@ def run(
     differentiate. An optional eager observer sees top-level instruction results
     before their operands are released. It must treat all arrays as read-only.
     """
+    if program.independent is not None and observe is None and not backend.is_compiling():
+        # Combining a mapped input with an invariant one would replicate the
+        # invariant solve. Keep separate executions across transform levels.
+        levels = {None if backend.is_concrete(x) else type(x) for x in arrays}
+        if len(levels) > 1:
+            program = program.independent
     values = dict(zip(program.inputs, arrays, strict=True))
     for slot, array in values.items():
         if isinstance(array, (np.ndarray, np.generic)):
