@@ -2037,6 +2037,39 @@
   
 </li>
       
+        <li class="md-nav__item">
+  <a href="#dense-formation-limits" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        Dense formation limits
+      </span>
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#portable-kernel-captures" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        Portable kernel captures
+      </span>
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#online-gaussian-density-checks" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        Online Gaussian density checks
+      </span>
+    </span>
+  </a>
+  
+</li>
+      
     </ul>
   
 </nav>
@@ -2948,6 +2981,39 @@
   
 </li>
       
+        <li class="md-nav__item">
+  <a href="#dense-formation-limits" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        Dense formation limits
+      </span>
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#portable-kernel-captures" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        Portable kernel captures
+      </span>
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#online-gaussian-density-checks" class="md-nav__link">
+    <span class="md-ellipsis">
+      <span class="md-typeset">
+        Online Gaussian density checks
+      </span>
+    </span>
+  </a>
+  
+</li>
+      
     </ul>
   
 </nav>
@@ -3060,6 +3126,31 @@ Count these separately from <code>algebraic</code> and <code>definitional</code>
 New differential citations need a reviewed theorem domain for their query.
 For an out-of-tree citation without one, <code>lean.prove</code> reports an audit gap
 for the affected output and derivative mode.</p>
+<h2 id="dense-formation-limits">Dense formation limits<a class="headerlink" href="#dense-formation-limits" title="Permanent link">&para;</a></h2>
+<p>The planner now enforces <code>Limits.max_dense_entries</code> across coordinate-based and
+basis-assembled SSA constructions, including outlined subprograms and mapped or
+scanned bodies. Plans that implicitly formed dense matrices larger than
+<code>max_dense_entries</code> are now refused with a <code>PlanningError</code> instead of running.
+Raise <code>max_dense_entries</code> when dense assembly is intended, or select a structured
+or iterative method that stays within the budget.</p>
+<h2 id="portable-kernel-captures">Portable kernel captures<a class="headerlink" href="#portable-kernel-captures" title="Permanent link">&para;</a></h2>
+<p>Portable kernel fingerprints now include captured closure cells, function
+defaults, <code>functools.partial</code> arguments and captured NumPy arrays across both
+kernel bodies and metadata callbacks. Saved plans must be rebuilt when any of
+those captured values change, and mutating a captured closure, default or array
+after binding invalidates eager and compiled execution. Move mutable state to
+explicit inputs, pass immutable literals through <code>config=</code>, or declare
+<code>portable=False</code> for live-only kernels.</p>
+<h2 id="online-gaussian-density-checks">Online Gaussian density checks<a class="headerlink" href="#online-gaussian-density-checks" title="Permanent link">&para;</a></h2>
+<p><code>OnlineGaussian.log_prob</code> now probes the reconstructed dense covariance against
+the stored root along four directions in O(n²) work and returns <code>UNRESOLVED</code>
+with NaN derivatives when rounding has lost a probed sharp direction (or
+<code>VIOLATED</code> if the reconstructed covariance is no longer positive definite).
+This catches generic lost sharp directions, but <code>OK</code> is not a full certificate:
+a sharp direction nearly orthogonal to all four probe starting vectors, or
+several nearly lost directions at once, can still be missed. The online state
+itself stays <code>OK</code> so updates can continue; use float64 for longer or sharper
+streams.</p>
 <h1 id="migrating-to-structax-v060">Migrating to Structax v0.6.0<a class="headerlink" href="#migrating-to-structax-v060" title="Permanent link">&para;</a></h1>
 <p>Structax v0.5.0 exported 218 names at the root. Adding <code>stx.recover</code> brought
 the count to 219. Moving 138 names, adding four namespaces and adding
