@@ -117,7 +117,7 @@ def _column_choices(a):
     proof="Structax.Closure.mul_mulVec",
 )
 def apply_product_column(a: Product, vector: Array, *, choice: int) -> Array:
-    """Apply A to a stored basis once. In Woodbury the core already needs A⁻¹ U."""
+    """(A u) x = (A u) · x for a stored column u: compute its image once for all RHS."""
     left, right = a.factors[choice : choice + 2]
     before, after = a.factors[:choice], a.factors[choice + 2 :]
     if after:
