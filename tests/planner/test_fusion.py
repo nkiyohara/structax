@@ -664,3 +664,77 @@ def test_verification_can_reject_a_cheaper_fusion_without_losing_independent_cal
         assert rejected.estimated_seconds < accepted.estimated_seconds
         for answer, rhs in zip(run(program, arrays, by_name("numpy")), (x, y), strict=True):
             np.testing.assert_array_equal(answer.value, matrix @ rhs)
+
+
+def _assert_graph_fields(graph):
+    # Every per-graph write must belong to one of the two copy policies.
+    assert not hasattr(graph, "__dict__")
+    slots = {name for cls in type(graph).__mro__ for name in vars(cls).get("__slots__", ())}
+    assert slots == {"rules", "backend", "_lookup", "_trial"}
+    assert all(hasattr(graph, name) for name in slots)
+
+
+def test_graph_field_guard_rejects_unowned_state(fusion_search):
+    from structax.egraph import OperatorEGraph
+
+    engine, _, _ = fusion_search
+    graph = engine.state.egraph
+    _assert_graph_fields(graph)
+
+    class ExtraState(OperatorEGraph):
+        __slots__ = ("_stray",)
+
+    extra = ExtraState(graph.rules)
+    extra._stray = []
+    with pytest.raises(AssertionError, match="_stray"):
+        _assert_graph_fields(extra)
+
+
+@pytest.mark.parametrize("accept", [False, True])
+def test_fusion_publishes_all_graph_state_once_or_none(monkeypatch, fusion_search, accept):
+    engine, source, _ = fusion_search
+    parent = engine.state
+    graph = parent.egraph
+    _assert_graph_fields(graph)
+    graph.saturate(engine.rules, engine.limits)
+    _assert_graph_fields(graph)
+    _assert_graph_fields(graph.lookup_index())
+    snapshot = graph.fork()
+    _assert_graph_fields(snapshot)
+    parent.candidates["existing"] = ()
+    commits = []
+    proposals = []
+    assign = type(engine).__setattr__
+
+    def record(search, name, value):
+        if search is engine and name == "state":
+            commits.append(value)
+        assign(search, name, value)
+
+    def propose(trial, calls, rule, shared):
+        state = trial.state
+        proposals.append(state)
+        state.rewrite_budget -= 1
+        state.candidates["new"] = (rule,)
+        state.refusals["finished"] = ("declined",)
+        state.egraph.add(stx.inv(source))
+        state.egraph._trial.incidence.charge(1)
+        state.egraph._trial.incidence.layouts["new"] = ()
+        _assert_graph_fields(state.egraph)
+        return rule if accept else None
+
+    monkeypatch.setattr(type(engine), "__setattr__", record)
+    monkeypatch.setattr(type(engine), "_fusion_group", propose)
+    result = engine._fusion_trial((), batched_dense_products, None)
+    (proposal,) = proposals
+    assert result is (batched_dense_products if accept else None)
+    assert len(commits) == int(accept)
+    assert engine.state is (proposal if accept else parent)
+    _assert_graph_fields(engine.state.egraph)
+    assert parent.rewrite_budget == engine.limits.search_budget
+    assert parent.candidates == {"existing": ()}
+    assert parent.refusals == {"finished": ()}
+    assert graph._lookup == snapshot._lookup
+    assert graph._trial == snapshot._trial
+    assert proposal.rewrite_budget == parent.rewrite_budget - 1
+    assert proposal.egraph._trial.incidence.remaining == graph._trial.incidence.remaining - 1

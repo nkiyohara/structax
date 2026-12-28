@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from collections import OrderedDict, deque
 from collections.abc import Iterable, Iterator
-from dataclasses import dataclass, replace
+from dataclasses import dataclass, field, replace
 from fractions import Fraction
 from itertools import product
 from sys import float_info
@@ -85,6 +85,9 @@ class _Evidence:
     premises: tuple[tuple[PyTreeNode, Property, _Evidence | None], ...] = ()
 
 
+_Proofs = dict[Property, tuple[tuple[PyTreeNode, Property, _Evidence | None], ...]]
+
+
 def _reverse(steps):
     return tuple(step.reverse() for step in reversed(steps))
 
@@ -113,124 +116,166 @@ def _check_equivalence(left, right, *, matrix_cut=False):
         raise ValueError("An equivalence must preserve the inverse domain")
 
 
+@dataclass(slots=True)
+class _LookupState:
+    """Congruence, proof and replay data needed even without saturation."""
+
+    terms: list[_Term] = field(default_factory=list)
+    parent: list[int] = field(default_factory=list)
+    members: dict[int, list[int]] = field(default_factory=dict)
+    evidence: dict[int, dict[Property, _Evidence]] = field(default_factory=dict)
+    ids: dict[Operator, int] = field(default_factory=dict)
+    slices: dict[int, Value] = field(default_factory=dict)
+    exact: dict[tuple, int] = field(default_factory=dict)
+    nodes: dict[tuple, dict[int, None]] = field(default_factory=dict)
+    node_keys: dict[int, tuple] = field(default_factory=dict)
+    normal_forms: dict[tuple, dict[int, None]] = field(default_factory=dict)
+    normal_keys: dict[int, tuple] = field(default_factory=dict)
+    sum_witness: dict[int, int] = field(default_factory=dict)
+    zeros: dict[int, int] = field(default_factory=dict)
+    sum_reads: dict[int, tuple[int, ...]] = field(default_factory=dict)
+    sum_users: dict[int, dict[int, None]] = field(default_factory=dict)
+    uses: dict[int, dict[int, None]] = field(default_factory=dict)
+    dirty: OrderedDict[int, None] = field(default_factory=OrderedDict)
+    facts: OrderedDict[int, None] = field(default_factory=OrderedDict)
+    colors: dict[tuple, int] = field(default_factory=dict)
+    edges: list[list[tuple[int, tuple[RewriteStep, ...]]]] = field(default_factory=list)
+    lift_edges: list[list[tuple[int, tuple[RewriteStep, ...]]]] = field(default_factory=list)
+    memo: dict = field(default_factory=dict)
+    # Callers' operators and unions. Rebuilding under narrower limits keeps
+    # only these and lets saturation rederive every rule's equality.
+    seeds: dict[Operator, None] = field(default_factory=dict)
+    unions: list[tuple[Operator, Operator, RewriteStep | None]] = field(default_factory=list)
+
+    def clone(self) -> _LookupState:
+        """Own every mutable bucket, preserving term, storage and witness identities."""
+        return replace(
+            self,
+            seeds=self.seeds.copy(),
+            unions=self.unions.copy(),
+            terms=self.terms.copy(),
+            parent=self.parent.copy(),
+            members={key: ids.copy() for key, ids in self.members.items()},
+            evidence={key: proofs.copy() for key, proofs in self.evidence.items()},
+            ids=self.ids.copy(),
+            slices=self.slices.copy(),
+            exact=self.exact.copy(),
+            nodes={key: ids.copy() for key, ids in self.nodes.items()},
+            node_keys=self.node_keys.copy(),
+            normal_forms={key: ids.copy() for key, ids in self.normal_forms.items()},
+            normal_keys=self.normal_keys.copy(),
+            sum_witness=self.sum_witness.copy(),
+            zeros=self.zeros.copy(),
+            sum_reads=self.sum_reads.copy(),
+            sum_users={key: ids.copy() for key, ids in self.sum_users.items()},
+            uses={key: ids.copy() for key, ids in self.uses.items()},
+            dirty=self.dirty.copy(),
+            facts=self.facts.copy(),
+            colors=self.colors.copy(),
+            edges=[edges.copy() for edges in self.edges],
+            lift_edges=[edges.copy() for edges in self.lift_edges],
+            memo={key: facts.copy() for key, facts in self.memo.items()},
+        )
+
+
+@dataclass(slots=True)
+class _TrialState:
+    """Rewrite frontier, accounting and constructor lifts for a single search."""
+
+    budget: int
+    remaining: int
+    incidence: Meter
+    complete: bool = True
+    deferred_rewrites: bool = False
+    rewrites: Rules | None = None
+    limits: Limits | None = None
+    pending: OrderedDict[int, None] = field(default_factory=OrderedDict)
+    tried: set[tuple[int, Rule]] = field(default_factory=set)
+    declines: dict[Operand, list[tuple[Rule, str]]] = field(default_factory=dict)
+    structural: set[tuple[int, Rule]] = field(default_factory=set)
+    directed: set[tuple[int, Rule]] = field(default_factory=set)
+    running: Iterator | None = None
+    lift_exhausted: bool = False
+    lifted: dict[int, dict[tuple[int, ...], bool]] = field(default_factory=dict)
+    lift_versions: dict[int, tuple] = field(default_factory=dict)
+
+    def fork(self) -> _TrialState:
+        if self.running is not None:
+            raise RuntimeError(
+                "Cannot fork a suspended saturation. Resume it or use lookup_index()."
+            )
+        meter = self.incidence
+        return replace(
+            self,
+            incidence=replace(
+                meter, incidence=meter.incidence.copy(), layouts=meter.layouts.copy()
+            ),
+            pending=self.pending.copy(),
+            tried=self.tried.copy(),
+            declines={op: reasons.copy() for op, reasons in self.declines.items()},
+            structural=self.structural.copy(),
+            directed=self.directed.copy(),
+            lifted={key: seen.copy() for key, seen in self.lifted.items()},
+            lift_versions=self.lift_versions.copy(),
+        )
+
+
 class OperatorEGraph:
     """Hash-consed constructor applications over e-classes, with concrete proof witnesses."""
+
+    __slots__ = ("_lookup", "_trial", "backend", "rules")
 
     def __init__(self, rules: Rules, *, backend: str | None = None):
         self.rules = rules
         self.backend = backend if backend is not None else backend_key()
-        self.complete = True
-        self._terms: list[_Term] = []
-        self._parent: list[int] = []
-        self._members: dict[int, list[int]] = {}
-        self._evidence: dict[int, dict[Property, _Evidence]] = {}
-        self._ids: dict[Operator, int] = {}
-        self._slices: dict[int, Value] = {}
-        self._exact: dict[tuple, int] = {}
-        self._nodes: dict[tuple, dict[int, None]] = {}
-        self._node_keys: dict[int, tuple] = {}
-        self._normal_forms: dict[tuple, dict[int, None]] = {}
-        self._normal_keys: dict[int, tuple] = {}
-        self._sum_witness: dict[int, int] = {}
-        self._zeros: dict[int, int] = {}
-        self._sum_reads: dict[int, tuple[int, ...]] = {}
-        self._sum_users: dict[int, dict[int, None]] = {}
-        self._uses: dict[int, dict[int, None]] = {}
-        self._dirty: OrderedDict[int, None] = OrderedDict()
-        self._facts: OrderedDict[int, None] = OrderedDict()
-        self._colors: dict[tuple, int] = {}
-        self._edges: list[list[tuple[int, tuple[RewriteStep, ...]]]] = []
-        self._lift_edges: list[list[tuple[int, tuple[RewriteStep, ...]]]] = []
-        self._memo: dict = {}
-        self._rewrites: Rules | None = None
-        self._limits: Limits | None = None
-        # Callers' operators and unions. Rebuilding under narrower limits keeps
-        # only these and lets saturation rederive every rule's equality.
-        self._seeds: dict[Operator, None] = {}
-        self._unions: list[tuple[Operator, Operator, RewriteStep | None]] = []
-        self._pending: OrderedDict[int, None] = OrderedDict()
-        self._tried: set[tuple[int, Rule]] = set()
-        self._declines: dict[Operand, list[tuple[Rule, str]]] = {}
-        self._structural: set[tuple[int, Rule]] = set()
-        self._directed: set[tuple[int, Rule]] = set()
-        self._remaining = Limits().search_budget
-        self._running: Iterator | None = None
-        self._lift_exhausted = False
-        self.deferred_rewrites = False
-        self._lifted: dict[int, dict[tuple[int, ...], bool]] = {}
-        self._lift_versions: dict[int, tuple] = {}
+        self._lookup = _LookupState()
+        budget = Limits().search_budget
+        self._trial = _TrialState(budget=budget, remaining=budget, incidence=Meter(budget))
+
+    @property
+    def _terms(self) -> list[_Term]:
+        return self._lookup.terms
+
+    @property
+    def complete(self) -> bool:
+        return self._trial.complete
+
+    @complete.setter
+    def complete(self, value: bool) -> None:
+        self._trial.complete = value
+
+    @property
+    def deferred_rewrites(self) -> bool:
+        return self._trial.deferred_rewrites
+
+    @deferred_rewrites.setter
+    def deferred_rewrites(self, value: bool) -> None:
+        self._trial.deferred_rewrites = value
 
     def lookup_index(self):
-        """Copy congruence and proof indexes for local lookups, without a rewrite session.
-
-        A derivative may intern new views while its forward graph is shared or
-        suspended. The copied index owns its mutable buckets. Terms, rewrite
-        witnesses and storage identities are immutable and remain shared.
-        """
+        """Intern derivative views independently, even during suspended saturation."""
         other = type(self)(self.rules, backend=self.backend)
-        other._seeds = self._seeds.copy()
-        other._unions = self._unions.copy()
-        other._terms = self._terms.copy()
-        other._parent = self._parent.copy()
-        other._members = {key: ids.copy() for key, ids in self._members.items()}
-        other._evidence = {key: proofs.copy() for key, proofs in self._evidence.items()}
-        other._ids = self._ids.copy()
-        other._slices = self._slices.copy()
-        other._exact = self._exact.copy()
-        other._nodes = {key: ids.copy() for key, ids in self._nodes.items()}
-        other._node_keys = self._node_keys.copy()
-        other._normal_forms = {key: ids.copy() for key, ids in self._normal_forms.items()}
-        other._normal_keys = self._normal_keys.copy()
-        other._sum_witness = self._sum_witness.copy()
-        other._zeros = self._zeros.copy()
-        other._sum_reads = self._sum_reads.copy()
-        other._sum_users = {key: ids.copy() for key, ids in self._sum_users.items()}
-        other._uses = {key: ids.copy() for key, ids in self._uses.items()}
-        other._dirty = self._dirty.copy()
-        other._facts = self._facts.copy()
-        other._colors = self._colors.copy()
-        other._edges = [edges.copy() for edges in self._edges]
-        other._lift_edges = [edges.copy() for edges in self._lift_edges]
-        other._memo = {key: facts.copy() for key, facts in self._memo.items()}
+        other._lookup = self._lookup.clone()
         return other
 
     def fork(self):
         """Continue an independent search from a quiescent rewrite session."""
-        if self._running is not None:
-            raise RuntimeError(
-                "Cannot fork a suspended saturation. Resume it or use lookup_index()."
-            )
+        trial = self._trial.fork()
         other = self.lookup_index()
-        other.complete = self.complete
-        other._rewrites = self._rewrites
-        other._limits = self._limits
-        other._pending = self._pending.copy()
-        other._tried = self._tried.copy()
-        other._declines = {op: reasons.copy() for op, reasons in self._declines.items()}
-        other._structural = self._structural.copy()
-        other._directed = self._directed.copy()
-        other._remaining = self._remaining
-        other._lift_exhausted = self._lift_exhausted
-        other.deferred_rewrites = self.deferred_rewrites
-        other._lifted = {key: seen.copy() for key, seen in self._lifted.items()}
-        other._lift_versions = self._lift_versions.copy()
-        if self._rewrites is not None:
-            other._budget = self._budget
-            meter = self._incidence
-            other._incidence = replace(
-                meter, incidence=meter.incidence.copy(), layouts=meter.layouts.copy()
-            )
+        other._trial = trial
         return other
 
     def find(self, i: int) -> int:
         """Canonical class id of an interned term."""
-        while i != self._parent[i]:
-            self._parent[i] = self._parent[self._parent[i]]
-            i = self._parent[i]
+        lookup = self._lookup
+        while i != lookup.parent[i]:
+            lookup.parent[i] = lookup.parent[lookup.parent[i]]
+            i = lookup.parent[i]
         return i
 
     def _intern(self, op: Operator) -> int:
-        existing = self._ids.get(op)
+        lookup = self._lookup
+        existing = lookup.ids.get(op)
         if existing is not None:
             return existing
         children = []
@@ -247,7 +292,7 @@ class OperatorEGraph:
             head = op.structure_key(), tuple(map(id, op.own_storage()))
         parts = tuple(children)
         exact = head, parts
-        i = self._exact.get(exact)
+        i = lookup.exact.get(exact)
         if i is None:
             generators = []
             if isinstance(op, TensorNetwork):
@@ -262,8 +307,8 @@ class OperatorEGraph:
                         # A plain matrix stored as a tensor has the same generator
                         # as a Dense wrapper around that exact storage.
                         generators.append((position, self._intern(matrix_view(node.value))))
-            i = len(self._terms)
-            props = infer(op, self.rules, memo=self._memo)
+            i = len(lookup.terms)
+            props = infer(op, self.rules, memo=lookup.memo)
             weights = None
             symbols: tuple[tuple[int, ...], ...] = ()
             weighted = op.weighted_terms
@@ -282,31 +327,31 @@ class OperatorEGraph:
                 bool(op.stored_statuses)
                 or weighted is not None
                 and weights is None
-                or any(self._terms[j].opaque for j in parts)
+                or any(lookup.terms[j].opaque for j in parts)
             )
-            self._terms.append(
+            lookup.terms.append(
                 _Term(op, head, parts, props, weights, opaque, tuple(generators), symbols)
             )
-            self._parent.append(i)
-            self._members[i] = [i]
-            self._evidence[i] = {p: _Evidence(i) for p in props}
-            self._edges.append([])
-            self._lift_edges.append([])
-            self._exact[exact] = i
+            lookup.parent.append(i)
+            lookup.members[i] = [i]
+            lookup.evidence[i] = {p: _Evidence(i) for p in props}
+            lookup.edges.append([])
+            lookup.lift_edges.append([])
+            lookup.exact[exact] = i
             for child in (*parts, *(j for _, j in generators)):
-                self._uses.setdefault(self.find(child), {})[i] = None
-            self._dirty[i] = self._facts[i] = self._pending[i] = None
-        self._ids[op] = i
+                lookup.uses.setdefault(self.find(child), {})[i] = None
+            lookup.dirty[i] = lookup.facts[i] = self._trial.pending[i] = None
+        lookup.ids[op] = i
         return i
 
     def _slice(self, array):
         ident = id(array)
-        if ident not in self._slices:
-            self._slices[ident] = Value(array.shape[1:], array.dtype)
-        return self._slices[ident]
+        if ident not in self._lookup.slices:
+            self._lookup.slices[ident] = Value(array.shape[1:], array.dtype)
+        return self._lookup.slices[ident]
 
     def _signature(self, i: int) -> tuple[tuple, tuple[int, ...]]:
-        term = self._terms[i]
+        term = self._lookup.terms[i]
         op = term.operator
         if (stack := op.mapped_blocks) is not None:
             layout = type(op), stack.num_blocks, op.shape, op.dtype, op.properties
@@ -320,7 +365,7 @@ class OperatorEGraph:
             ), term.children
 
         def color(*parts):
-            return self._colors.setdefault(parts, len(self._colors))
+            return self._lookup.colors.setdefault(parts, len(self._lookup.colors))
 
         # Generator kind can renumber wires. Canonicalize incidence using child
         # e-classes and keep the witness order for proofs through corresponding ports.
@@ -359,13 +404,13 @@ class OperatorEGraph:
     def _sum_form(self, i: int, *, proof: bool = False):
         """Normalize a finite sum in Gaussian rationals and retain its substitutions."""
         weights: dict[tuple[int, tuple[int, ...]], tuple[Fraction, Fraction]] = {}
-        steps = []
-        reads = {}
+        steps: list[RewriteStep] = []
+        reads: dict[int, None] = {}
         active = {self.find(i)}
         zero = Fraction(0), Fraction(0)
 
         def expand(j, scale, monomial=()):
-            term = self._terms[j]
+            term = self._lookup.terms[j]
             for weight, child, symbol in zip(
                 term.weights, term.children, term.symbols, strict=True
             ):
@@ -376,24 +421,24 @@ class OperatorEGraph:
                 return
             root = self.find(j)
             reads[root] = None
-            witness = self._sum_witness.get(root)
+            witness = self._lookup.sum_witness.get(root)
             if witness is not None and root not in active:
                 if proof and j != witness:
                     steps.extend(self._paths(j, witness)[witness])
                 active.add(root)
                 expand(witness, weight, monomial)
                 active.remove(root)
-            elif root not in self._zeros:
+            elif root not in self._lookup.zeros:
                 if proof and j != root:
                     steps.extend(self._paths(j, root)[root])
                 key = root, monomial
                 wr, wi = weights.get(key, zero)
                 weights[key] = wr + weight[0], wi + weight[1]
-            elif proof and j != self._zeros[root]:
-                zero_witness = self._zeros[root]
+            elif proof and j != self._lookup.zeros[root]:
+                zero_witness = self._lookup.zeros[root]
                 steps.extend(self._paths(j, zero_witness)[zero_witness])
 
-        term = self._terms[i]
+        term = self._lookup.terms[i]
         op = term.operator
         if term.weights is not None:
             expand(i, (Fraction(1), Fraction(0)))
@@ -401,7 +446,7 @@ class OperatorEGraph:
             sorted(
                 ((root, symbols), w)
                 for (root, symbols), w in weights.items()
-                if w != zero or symbols or checks_inverse_domain(self._terms[root].operator)
+                if w != zero or symbols or checks_inverse_domain(self._lookup.terms[root].operator)
             )
         )
         return (op.shape, op.dtype, op.properties, operands), tuple(steps), tuple(reads)
@@ -409,7 +454,7 @@ class OperatorEGraph:
     def add(self, op: Operator) -> int:
         if not isinstance(op, Operator):
             raise TypeError("OperatorEGraph.add expects an Operator")
-        self._seeds.setdefault(op)
+        self._lookup.seeds.setdefault(op)
         return self._added(op)
 
     def _added(self, op: Operator) -> int:
@@ -422,7 +467,7 @@ class OperatorEGraph:
     ) -> dict[int, tuple[RewriteStep, ...]]:
         paths: dict[int, tuple[RewriteStep, ...]] = {seed: ()}
         pending = deque([seed])
-        edges = self._lift_edges if compact else self._edges
+        edges = self._lookup.lift_edges if compact else self._lookup.edges
         while pending:
             i = pending.popleft()
             for j, steps in edges[i]:
@@ -434,43 +479,44 @@ class OperatorEGraph:
         return paths
 
     def _join(self, a: int, b: int, steps: tuple[RewriteStep, ...]) -> None:
+        lookup = self._lookup
         left, right = sorted((self.find(a), self.find(b)))
         if left == right:
             return
         forward, reverse = (b, steps), (a, _reverse(steps))
-        self._edges[a].append(forward)
-        self._edges[b].append(reverse)
+        lookup.edges[a].append(forward)
+        lookup.edges[b].append(reverse)
         if all(step.rule.kind != "rewrite" for step in steps):
-            self._lift_edges[a].append(forward)
-            self._lift_edges[b].append(reverse)
-        self._parent[right] = left
-        self._members[left].extend(self._members.pop(right))
-        evidence = self._evidence[left]
-        other = self._evidence.pop(right)
+            lookup.lift_edges[a].append(forward)
+            lookup.lift_edges[b].append(reverse)
+        lookup.parent[right] = left
+        lookup.members[left].extend(lookup.members.pop(right))
+        evidence = lookup.evidence[left]
+        other = lookup.evidence.pop(right)
         gained_left = other.keys() - evidence.keys()
         gained_right = evidence.keys() - other.keys()
         for prop, proof in other.items():
             evidence.setdefault(prop, proof)
 
-        left_uses = self._uses.setdefault(left, {})
-        right_uses = self._uses.pop(right, {})
-        self._dirty.update(right_uses)
-        self._facts.update(right_uses)
+        left_uses = lookup.uses.setdefault(left, {})
+        right_uses = lookup.uses.pop(right, {})
+        lookup.dirty.update(right_uses)
+        lookup.facts.update(right_uses)
         if gained_left:
-            self._facts.update(left_uses)
+            lookup.facts.update(left_uses)
         left_uses.update(right_uses)
         if gained_left or gained_right:
-            self._pending.update(dict.fromkeys(self._members[left]))
+            self._trial.pending.update(dict.fromkeys(lookup.members[left]))
 
-        sum_uses = self._sum_users.setdefault(left, {})
-        right_sums = self._sum_users.pop(right, {})
-        for definitions in (self._sum_witness, self._zeros):
+        sum_uses = lookup.sum_users.setdefault(left, {})
+        right_sums = lookup.sum_users.pop(right, {})
+        for definitions in (lookup.sum_witness, lookup.zeros):
             if right in definitions:
                 witness = definitions.pop(right)
-                if witness < definitions.get(left, len(self._terms)):
+                if witness < definitions.get(left, len(lookup.terms)):
                     definitions[left] = witness
-                    self._dirty.update(sum_uses)
-        self._dirty.update(right_sums)
+                    lookup.dirty.update(sum_uses)
+        lookup.dirty.update(right_sums)
         sum_uses.update(right_sums)
 
     @staticmethod
@@ -487,8 +533,9 @@ class OperatorEGraph:
         return index.setdefault(key, {})
 
     def _repair(self, i):
+        lookup = self._lookup
         key, children = self._signature(i)
-        bucket = self._index(i, key, self._node_keys, self._nodes)
+        bucket = self._index(i, key, lookup.node_keys, lookup.nodes)
         for other in bucket:
             if self.find(i) != self.find(other) and self._signature(other)[0] == key:
                 _, matches = self._signature(other)
@@ -502,7 +549,7 @@ class OperatorEGraph:
                 break
         bucket[i] = None
 
-        term = self._terms[i]
+        term = lookup.terms[i]
         op = term.operator
         if term.weights is None and not op.zero_map:
             return
@@ -511,26 +558,28 @@ class OperatorEGraph:
         if term.opaque:
             return
         root = self.find(i)
-        definitions = self._zeros if op.zero_map else self._sum_witness
-        if not op.properties and i < definitions.get(root, len(self._terms)):
+        definitions = lookup.zeros if op.zero_map else lookup.sum_witness
+        if not op.properties and i < definitions.get(root, len(lookup.terms)):
             definitions[root] = i
-            self._dirty.update(self._sum_users.get(root, {}))
+            lookup.dirty.update(lookup.sum_users.get(root, {}))
 
         normal, _, reads = self._sum_form(i)
-        for child in self._sum_reads.get(i, ()):
-            self._sum_users.get(self.find(child), {}).pop(i, None)
+        for child in lookup.sum_reads.get(i, ()):
+            lookup.sum_users.get(self.find(child), {}).pop(i, None)
         for child in reads:
-            self._sum_users.setdefault(child, {})[i] = None
-        self._sum_reads[i] = reads
+            lookup.sum_users.setdefault(child, {})[i] = None
+        lookup.sum_reads[i] = reads
         operands = normal[-1]
         if any(abs(part) > float_info.max for _, weight in operands for part in weight):
             return
-        bucket = self._index(i, normal, self._normal_keys, self._normal_forms)
+        bucket = self._index(i, normal, lookup.normal_keys, lookup.normal_forms)
         for other in bucket:
             if self.find(other) != self.find(i) and self._sum_form(other)[0] == normal:
                 _, previous, _ = self._sum_form(other, proof=True)
                 _, current, _ = self._sum_form(i, proof=True)
-                step = RewriteStep(collect_literal_sum, None, None, self._terms[other].operator, op)
+                step = RewriteStep(
+                    collect_literal_sum, None, None, lookup.terms[other].operator, op
+                )
                 self._join(other, i, (*previous, *_reverse(current), step))
                 break
         bucket[i] = None
@@ -544,7 +593,7 @@ class OperatorEGraph:
                 self._intern(zero_map(op.shape, op.dtype))
             elif len(operands) == 1:
                 (((child, symbols), weight),) = operands
-                operand = self._terms[child].operator
+                operand = lookup.terms[child].operator
                 if (
                     not symbols
                     and weight == (1, 0)
@@ -556,12 +605,13 @@ class OperatorEGraph:
                     self._join(i, child, (*steps, collection))
 
     def _analyze(self, i):
-        term = self._terms[i]
+        lookup = self._lookup
+        term = lookup.terms[i]
         if not term.children or not (
             term.operator.guarded_source is not None or self.rules.facts_for(type(term.operator))
         ):
             return
-        known = {}
+        known: dict[PyTreeNode, _Proofs] = {}
 
         def visit(subject):
             if subject in known:
@@ -569,16 +619,17 @@ class OperatorEGraph:
             if subject is term.operator:
                 intrinsic = term.properties
             else:
-                j = self._ids.get(subject)
+                j = lookup.ids.get(subject)
                 if j is not None:
                     root = self.find(j)
-                    self._uses.setdefault(root, {})[i] = None
-                    result = {
-                        p: ((subject, p, evidence),) for p, evidence in self._evidence[root].items()
+                    lookup.uses.setdefault(root, {})[i] = None
+                    result: _Proofs = {
+                        p: ((subject, p, evidence),)
+                        for p, evidence in lookup.evidence[root].items()
                     }
                     known[subject] = result
                     return result
-                intrinsic = infer(subject, self.rules, memo=self._memo)
+                intrinsic = infer(subject, self.rules, memo=lookup.memo)
             result = {p: ((subject, p, None),) for p in intrinsic}
             known[subject] = result
             if getattr(subject, "guarded_source", None) is not None:
@@ -593,7 +644,7 @@ class OperatorEGraph:
                     if fact.where and not fact.where(subject):
                         continue
                     if subject is term.operator and fact in stack_facts:
-                        parts = (visit(self._terms[term.children[0]].operator),)
+                        parts = (visit(lookup.terms[term.children[0]].operator),)
                     else:
                         parts = tuple(visit(part) for part in fact.body(subject))
                     if fact.preserves:
@@ -614,35 +665,35 @@ class OperatorEGraph:
                 if len(result) == count:
                     return result
 
-        evidence = self._evidence[self.find(i)]
+        evidence = lookup.evidence[self.find(i)]
         inferred = visit(term.operator)
         added = inferred.keys() - evidence.keys()
         if added:
             for prop in added:
                 evidence[prop] = _Evidence(i, inferred[prop])
-            self._facts.update(self._uses.get(self.find(i), {}))
-            self._pending.update(dict.fromkeys(self._members[self.find(i)]))
+            lookup.facts.update(lookup.uses.get(self.find(i), {}))
+            self._trial.pending.update(dict.fromkeys(lookup.members[self.find(i)]))
 
     def rebuild(self) -> None:
         """Repair enodes and propagate facts through the parents affected by class changes."""
-        while self._dirty or self._facts:
-            while self._dirty:
-                i, _ = self._dirty.popitem(last=False)
+        while self._lookup.dirty or self._lookup.facts:
+            while self._lookup.dirty:
+                i, _ = self._lookup.dirty.popitem(last=False)
                 self._repair(i)
-            if self._facts:
-                i, _ = self._facts.popitem(last=False)
+            if self._lookup.facts:
+                i, _ = self._lookup.facts.popitem(last=False)
                 self._analyze(i)
 
     def union(self, a: int, b: int, step: RewriteStep | None = None) -> int:
         """Equate two classes on the caller's authority, kept across a rebuild."""
-        left, right = self._terms[a].operator, self._terms[b].operator
+        left, right = self._lookup.terms[a].operator, self._lookup.terms[b].operator
         root = self._union(a, b, step)
         # Record only a union that passed validation, so a rebuild never replays a refusal.
-        self._unions.append((left, right, step))
+        self._lookup.unions.append((left, right, step))
         return root
 
     def _union(self, a: int, b: int, step: RewriteStep | None = None) -> int:
-        if self._terms[a].operator.shape != self._terms[b].operator.shape:
+        if self._lookup.terms[a].operator.shape != self._lookup.terms[b].operator.shape:
             raise ValueError("cannot equate operators with different matrix shapes")
         if step is not None and step.rule.kind == "equivalence":
             _check_equivalence(step.source, step.result, matrix_cut=step.rule.matrix_cut)
@@ -659,8 +710,8 @@ class OperatorEGraph:
     def __getitem__(self, i: int) -> OperatorClass:
         root = self.find(i)
         paths = self._paths(root)
-        steps = {self._terms[j].operator: path for j, path in paths.items()}
-        return OperatorClass(root, tuple(steps), steps, frozenset(self._evidence[root]))
+        steps = {self._lookup.terms[j].operator: path for j, path in paths.items()}
+        return OperatorClass(root, tuple(steps), steps, frozenset(self._lookup.evidence[root]))
 
     def equivalents(
         self, op: Operator, *, defer_rewrites: bool = False
@@ -670,51 +721,55 @@ class OperatorEGraph:
         self.rebuild()
         self._drain()
         while self.complete:
-            size = len(self._terms), len(self._members)
+            size = len(self._lookup.terms), len(self._lookup.members)
             self._lift(i, set(), defer_rewrites)
-            if (len(self._terms), len(self._members)) == size:
+            if (len(self._lookup.terms), len(self._lookup.members)) == size:
                 break
         paths = self._paths(i, compact=defer_rewrites)
-        return tuple((op if j == i else self._terms[j].operator, path) for j, path in paths.items())
+        return tuple(
+            (op if j == i else self._lookup.terms[j].operator, path) for j, path in paths.items()
+        )
 
     def properties(self, op: Operator) -> frozenset[Property]:
-        return frozenset(self._evidence[self.add(op)])
+        return frozenset(self._lookup.evidence[self.add(op)])
 
     def declines(self, operand: Operand) -> tuple[tuple[Rule, str], ...]:
         """Saturation refusals for an operand, even if no reduction uses it."""
-        return tuple(self._declines.get(operand, ()))
+        return tuple(self._trial.declines.get(operand, ()))
 
     def handles(self, op: Operator, rule: Rule, *, defer_rewrites: bool = False) -> bool:
         """Whether saturation already explored this entire structural rewrite."""
         key = self._intern(op), rule
-        return key in self._structural and not (defer_rewrites and key in self._directed)
+        return key in self._trial.structural and not (
+            defer_rewrites and key in self._trial.directed
+        )
 
     def property_source(self, op: Operator, prop: Property) -> Operator:
         """An equivalent expression supporting the requested class property."""
         i = self._intern(op)
-        if prop in self._terms[i].properties:
+        if prop in self._lookup.terms[i].properties:
             return op
         self.rebuild()
-        for j in self._members[self.find(i)]:
-            if prop in self._terms[j].properties:
-                return self._terms[j].operator
-        return self._terms[self._evidence[self.find(i)][prop].term].operator
+        for j in self._lookup.members[self.find(i)]:
+            if prop in self._lookup.terms[j].properties:
+                return self._lookup.terms[j].operator
+        return self._lookup.terms[self._lookup.evidence[self.find(i)][prop].term].operator
 
     def property_evidence(self, op: Operator, prop: Property):
         """Return rewrite steps and intrinsic premises justifying a class property."""
         i = self._intern(op)
         self.rebuild()
-        if prop in self._terms[i].properties:
+        if prop in self._lookup.terms[i].properties:
             return (), ((op, prop),)
-        steps = []
-        premises = {}
+        steps: list[RewriteStep] = []
+        premises: dict[tuple[PyTreeNode, Property], None] = {}
         seen = set()
 
         def visit(subject, prop, proof):
             if proof is None:
                 premises[subject, prop] = None
                 return
-            start = self._ids[subject]
+            start = self._lookup.ids[subject]
             key = start, prop, id(proof)
             if key in seen:
                 return
@@ -725,13 +780,13 @@ class OperatorEGraph:
                 for part, needed, evidence in proof.premises:
                     visit(part, needed, evidence)
             else:
-                premises[self._terms[proof.term].operator, prop] = None
+                premises[self._lookup.terms[proof.term].operator, prop] = None
 
-        visit(op, prop, self._evidence[self.find(i)][prop])
+        visit(op, prop, self._lookup.evidence[self.find(i)][prop])
         return tuple(steps), tuple(premises)
 
     def _lift_members(self, i, defer_rewrites):
-        members = self._members[self.find(i)]
+        members = self._lookup.members[self.find(i)]
         if not defer_rewrites or len(members) == 1:
             return members
         # Directed algorithms remain available at their own goals. Propagate
@@ -740,7 +795,7 @@ class OperatorEGraph:
         seen = {i: None}
         pending = [i]
         while pending:
-            for j, _ in self._lift_edges[pending.pop()]:
+            for j, _ in self._lookup.lift_edges[pending.pop()]:
                 if j not in seen:
                     seen[j] = None
                     pending.append(j)
@@ -749,21 +804,22 @@ class OperatorEGraph:
         return seen
 
     def _lift(self, i, active, defer_rewrites):
+        lookup = self._lookup
         root = self.find(i)
         if any(root == self.find(k) for k in active) or not self.complete:
             return
         active.add(root)
-        templates = {}
+        templates: dict[tuple, int] = {}
         for j in self._lift_members(i, defer_rewrites):
-            templates.setdefault(self._node_keys[j], j)
+            templates.setdefault(lookup.node_keys[j], j)
 
         for j in templates.values():
-            term = self._terms[j]
+            term = lookup.terms[j]
             if not term.children:
                 continue
             op = term.operator
             if (
-                j not in self._lifted
+                j not in self._trial.lifted
                 and (source := op.inverse_source) is not None
                 and (factors := source.composition) is not None
                 and all(int(m) == int(n) for m, n in (p.shape for p in factors))
@@ -773,7 +829,7 @@ class OperatorEGraph:
                 # product whose recursive class appears only after distribution.
                 if self._lift_one(j, term.children) is None:
                     break
-                self._lifted[j] = {term.children: True}
+                self._trial.lifted[j] = {term.children: True}
 
             def choices(child):
                 self._lift(child, active, defer_rewrites)
@@ -781,10 +837,10 @@ class OperatorEGraph:
                 ancestors = {self.find(k) for k in active}
                 if child_root in ancestors:
                     return (child,)
-                op = self._terms[child].operator
-                representatives = {}
+                op = lookup.terms[child].operator
+                representatives: dict[tuple, int] = {}
                 for k in self._lift_members(child, defer_rewrites):
-                    if k == child or self._terms[k].operator.dtype != op.dtype:
+                    if k == child or lookup.terms[k].operator.dtype != op.dtype:
                         continue
                     if self._contains_class(k, ancestors | {child_root}):
                         continue
@@ -793,23 +849,23 @@ class OperatorEGraph:
                     # Inverse reductions inspect the factors of individual sum
                     # terms (Woodbury and matrix pencils). Congruent sum nodes
                     # can expose different stored factorizations to those rules.
-                    key = self._node_keys[k]
+                    key = lookup.node_keys[k]
                     if term.operator.inverse_source is not None and op.weighted_terms is not None:
-                        key = (key, tuple(self._terms[c].head for c in self._terms[k].children))
+                        key = (key, tuple(lookup.terms[c].head for c in lookup.terms[k].children))
                     representatives.setdefault(key, k)
                 return child, *representatives.values()
 
             options = tuple(choices(child) for child in term.children)
             if not self.complete:
                 break
-            if options == self._lift_versions.get(j):
+            if options == self._trial.lift_versions.get(j):
                 continue
-            self._lift_versions[j] = options
-            seen = self._lifted.setdefault(j, {term.children: True})
+            self._trial.lift_versions[j] = options
+            seen = self._trial.lifted.setdefault(j, {term.children: True})
             seen.update(
-                (self._terms[k].children, True)
-                for k in self._nodes.get(self._node_keys[j], ())
-                if self._terms[k].head == term.head
+                (lookup.terms[k].children, True)
+                for k in lookup.nodes.get(lookup.node_keys[j], ())
+                if lookup.terms[k].head == term.head
             )
             # Walk the slots in order to produce a canonical representation and
             # intermediate witnesses in linear work rather than a Cartesian product.
@@ -829,8 +885,8 @@ class OperatorEGraph:
                     break
             if (
                 self.complete
-                and self._rewrites
-                and self._rewrites.saturation_rules_for(type(term.operator))
+                and self._trial.rewrites
+                and self._trial.rewrites.saturation_rules_for(type(term.operator))
             ):
                 for children in product(*options):
                     if children not in seen:
@@ -840,17 +896,17 @@ class OperatorEGraph:
                         if not self.complete:
                             break
             if not self.complete:
-                self._lift_versions.pop(j)
+                self._trial.lift_versions.pop(j)
                 break
         active.remove(root)
 
     def _lift_one(self, i, children):
-        if not self._remaining:
-            self._lift_exhausted = True
+        if not self._trial.remaining:
+            self._trial.lift_exhausted = True
             self.complete = False
             return None
-        self._remaining -= 1
-        term = self._terms[i]
+        self._trial.remaining -= 1
+        term = self._lookup.terms[i]
         constructed = self._construct(term, children)
         if constructed is None:
             return False
@@ -870,7 +926,7 @@ class OperatorEGraph:
         return True
 
     def _contains_class(self, i, classes):
-        pending = list(self._terms[i].children)
+        pending = list(self._lookup.terms[i].children)
         seen = set()
         while pending:
             j = pending.pop()
@@ -878,15 +934,15 @@ class OperatorEGraph:
                 return True
             if j not in seen:
                 seen.add(j)
-                pending.extend(self._terms[j].children)
+                pending.extend(self._lookup.terms[j].children)
         return False
 
     def _construct(self, term, children):
         if term.operator.mapped_blocks is not None:
-            stack = self._construct_stack(term.operator, self._terms[children[0]].operator)
+            stack = self._construct_stack(term.operator, self._lookup.terms[children[0]].operator)
             return (stack, ()) if stack is not None else None
-        candidates = tuple(self._terms[j].operator for j in children)
-        opaque = term.opaque or any(self._terms[j].opaque for j in children)
+        candidates = tuple(self._lookup.terms[j].operator for j in children)
+        opaque = term.opaque or any(self._lookup.terms[j].opaque for j in children)
         available = {id(a): a for op in (term.operator, *candidates) for a in array_leaves(op)}
         inputs = tuple(a for a in available.values() if isinstance(a, Value))
         try:
@@ -924,7 +980,7 @@ class OperatorEGraph:
             and same_type
             and all(id(a) in available for a in array_leaves(other))
         ):
-            collection = ()
+            collection: tuple[RewriteStep, ...] = ()
             if raw.weighted_terms is not None and other is not raw and term.weights is not None:
                 collection = (RewriteStep(collect_literal_sum, None, None, raw, other),)
             return other, collection
@@ -981,10 +1037,10 @@ class OperatorEGraph:
         trace = Builder(
             values,
             default_dtype=by_name(self.backend).default_dtype,
-            properties=lambda a: infer(a, self.rules, memo=self._memo),
+            properties=lambda a: infer(a, self.rules, memo=self._lookup.memo),
         )
         with trace:
-            if not rule.matches(subject, budget=self._remaining):
+            if not rule.matches(subject, budget=self._trial.remaining):
                 return
             choices = iter(rule.choices(subject) if rule.choices else ((None, None),))
         for index, (label, choice) in enumerate(_traced(choices, trace)):
@@ -1024,77 +1080,76 @@ class OperatorEGraph:
                         yield step
             except Declined as exc:
                 key = Operand(*separate_storage(op, backend=self.backend))
-                self._declines.setdefault(key, []).append((rule, exc.reason))
+                self._trial.declines.setdefault(key, []).append((rule, exc.reason))
                 # A labelled application has already charged its attempt above.
                 if label is None:
                     yield None
 
     def _work(self):
-        while self._pending:
-            i, _ = self._pending.popitem(last=False)
+        while self._trial.pending:
+            i, _ = self._trial.pending.popitem(last=False)
             try:
                 yield from self._rewrite_term(i)
             except Exception:
                 # Failed generators cannot resume. Revisit just the unfinished
                 # rules on this term before continuing with the other terms.
-                self._pending[i] = None
-                self._pending.move_to_end(i, last=False)
+                self._trial.pending[i] = None
+                self._trial.pending.move_to_end(i, last=False)
                 raise
 
     def _rewrite_term(self, i):
-        op = self._terms[i].operator
+        trial = self._trial
+        op = self._lookup.terms[i].operator
         inputs = None
-        for rule in self._rewrites.saturation_rules_for(type(op)):
-            if self._limits is not None and not self._limits.admits(rule):
+        assert trial.rewrites is not None
+        for rule in trial.rewrites.saturation_rules_for(type(op)):
+            if trial.limits is not None and not trial.limits.admits(rule):
                 # Never union through a refused rule: it would hide permitted paths.
                 continue
             needed = (rule.when,) if isinstance(rule.when, Property) else rule.when
-            if (i, rule) in self._tried or not all(
-                prop in self._evidence[self.find(i)] for prop in needed
+            if (i, rule) in trial.tried or not all(
+                prop in self._lookup.evidence[self.find(i)] for prop in needed
             ):
                 continue
-            while self._remaining == 0:
+            while trial.remaining == 0:
                 yield
             structural = rule.choices is None
             if inputs is None:
                 inputs = self._rewrite_inputs(op)
-            results = self._applications(op, rule, inputs)
-            end = object()
-            result = next(results, end)
-            while result is not end:
-                self._remaining -= 1
+            for result in self._applications(op, rule, inputs):
+                trial.remaining -= 1
                 if result is None:
                     structural = False
                 else:
                     other = self._added(result.result)
                     if rule.kind == "rewrite":
-                        self._directed.add((i, rule))
+                        trial.directed.add((i, rule))
                     self._union(i, other, result)
-                while self._remaining == 0:
+                while trial.remaining == 0:
                     yield
-                result = next(results, end)
-            self._tried.add((i, rule))
+            trial.tried.add((i, rule))
             if structural:
-                self._structural.add((i, rule))
+                trial.structural.add((i, rule))
 
     def _drain(self):
-        if self._rewrites is None:
+        trial = self._trial
+        if trial.rewrites is None:
             return
-        if self._running is None:
-            self._running = self._work()
+        if trial.running is None:
+            trial.running = self._work()
         end = object()
-        token = active_meter.set(self._incidence)
+        token = active_meter.set(trial.incidence)
         try:
-            saturated = next(self._running, end) is end
+            saturated = next(trial.running, end) is end
         except Exception:
-            self._running = None
+            trial.running = None
             self.complete = False
             raise
         finally:
             active_meter.reset(token)
-        self.complete = saturated and not self._lift_exhausted
+        self.complete = saturated and not trial.lift_exhausted
         if saturated:
-            self._running = None
+            trial.running = None
 
     def saturate(self, rules: Rules, limits: Limits) -> None:
         """Start or continue saturation, sharing the budget with subsequent lookups.
@@ -1104,47 +1159,48 @@ class OperatorEGraph:
         """
         if any(
             not limits.admits(step.rule)
-            for edges in self._edges
+            for edges in self._lookup.edges
             for _, path in edges
             for step in path
         ):
             self._rebuild(limits)
-        if self._rewrites != rules or (
-            self._limits is not None and self._limits.stability != limits.stability
+        trial = self._trial
+        if trial.rewrites != rules or (
+            trial.limits is not None and trial.limits.stability != limits.stability
         ):
-            self._running = None
-            self._tried.clear()
-            self._declines.clear()
-            self._structural.clear()
-            self._directed.clear()
-            self._pending.update(dict.fromkeys(range(len(self._terms))))
-            self._remaining = limits.search_budget
-            self._incidence = Meter(limits.search_budget)
-            self._budget = limits.search_budget
-            self._rewrites = rules
-            self._limits = limits
-            self._lift_exhausted = False
-        elif self._budget != limits.search_budget:
-            if limits.search_budget > self._budget:
-                self._lift_exhausted = False
-            self._incidence.remaining = max(
-                0, self._incidence.remaining + limits.search_budget - self._budget
+            trial.running = None
+            trial.tried.clear()
+            trial.declines.clear()
+            trial.structural.clear()
+            trial.directed.clear()
+            trial.pending.update(dict.fromkeys(range(len(self._lookup.terms))))
+            trial.remaining = limits.search_budget
+            trial.incidence = Meter(limits.search_budget)
+            trial.budget = limits.search_budget
+            trial.rewrites = rules
+            trial.limits = limits
+            trial.lift_exhausted = False
+        elif trial.budget != limits.search_budget:
+            if limits.search_budget > trial.budget:
+                trial.lift_exhausted = False
+            trial.incidence.remaining = max(
+                0, trial.incidence.remaining + limits.search_budget - trial.budget
             )
-            self._remaining = max(0, self._remaining + limits.search_budget - self._budget)
-            self._budget = limits.search_budget
+            trial.remaining = max(0, trial.remaining + limits.search_budget - trial.budget)
+            trial.budget = limits.search_budget
 
         if rules != self.rules:
             # Retain facts that earlier equalities depended on.
             retained = tuple(f for f in self.rules.of_kind("fact") if f not in rules.rules)
             self.rules = rules.extend(*retained) if retained else rules
-            for i, term in enumerate(self._terms):
-                props = infer(term.operator, self.rules, memo=self._memo)
-                self._terms[i] = replace(term, properties=props)
-                evidence = self._evidence[self.find(i)]
+            for i, term in enumerate(self._lookup.terms):
+                props = infer(term.operator, self.rules, memo=self._lookup.memo)
+                self._lookup.terms[i] = replace(term, properties=props)
+                evidence = self._lookup.evidence[self.find(i)]
                 for prop in props:
                     if prop not in evidence or evidence[prop].premises:
                         evidence[prop] = _Evidence(i)
-            self._facts.update(dict.fromkeys(range(len(self._terms))))
+            self._lookup.facts.update(dict.fromkeys(range(len(self._lookup.terms))))
         self.rebuild()
         self._drain()
 
@@ -1156,24 +1212,26 @@ class OperatorEGraph:
         satisfy later premises. Saturation rederives every rule's equality,
         rechecking each premise under the new limits.
         """
-        if self._running is not None:
+        if self._trial.running is not None:
             raise RuntimeError("Cannot change the stability tier of a suspended saturation")
         fresh = type(self)(self.rules, backend=self.backend)
-        for op in self._seeds:
+        for op in self._lookup.seeds:
             fresh.add(op)
-        for left, right, step in self._unions:
+        for left, right, step in self._lookup.unions:
             if step is None or limits.admits(step.rule):
                 fresh.union(fresh._added(left), fresh._added(right), step)
-        vars(self).clear()
-        vars(self).update(vars(fresh))
+        self._lookup = fresh._lookup
+        self._trial = fresh._trial
 
 
 class EGraph(OperatorEGraph):
     """Strict union for public clients. Legacy manual assumptions use OperatorEGraph."""
 
+    __slots__ = ()
+
     def union(self, a, b, step=None):
         if step is None:
-            left, right = self._terms[a].operator, self._terms[b].operator
+            left, right = self._lookup.terms[a].operator, self._lookup.terms[b].operator
             _check_equivalence(left, right)
             _check_equivalence(right, left)
 
