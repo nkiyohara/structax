@@ -13,7 +13,6 @@ from typing import TypeVar
 from ..algebra import TensorNetwork
 from ..algebra.canonical import incidence_order
 from ..backends import backend_key, by_name
-from ..backends.table import CapabilityRefusal
 from ..calculus.facts import stack_facts
 from ..calculus.literal_sums import (
     checks_inverse_domain,
@@ -23,7 +22,7 @@ from ..calculus.literal_sums import (
     multiply_weight,
     without_zero_terms,
 )
-from ..errors import Unsupported
+from ..errors import Declined, Unsupported
 from ..fields import (
     PyTreeNode,
     array_leaves,
@@ -151,6 +150,7 @@ class OperatorEGraph:
         self._unions: list[tuple[Operator, Operator, RewriteStep | None]] = []
         self._pending: OrderedDict[int, None] = OrderedDict()
         self._tried: set[tuple[int, Rule]] = set()
+        self._declines: dict[Operand, list[tuple[Rule, str]]] = {}
         self._structural: set[tuple[int, Rule]] = set()
         self._directed: set[tuple[int, Rule]] = set()
         self._remaining = Limits().search_budget
@@ -206,6 +206,7 @@ class OperatorEGraph:
         other._limits = self._limits
         other._pending = self._pending.copy()
         other._tried = self._tried.copy()
+        other._declines = {op: reasons.copy() for op, reasons in self._declines.items()}
         other._structural = self._structural.copy()
         other._directed = self._directed.copy()
         other._remaining = self._remaining
@@ -679,6 +680,10 @@ class OperatorEGraph:
     def properties(self, op: Operator) -> frozenset[Property]:
         return frozenset(self._evidence[self.add(op)])
 
+    def declines(self, operand: Operand) -> tuple[tuple[Rule, str], ...]:
+        """Saturation refusals for an operand, even if no reduction uses it."""
+        return tuple(self._declines.get(operand, ()))
+
     def handles(self, op: Operator, rule: Rule, *, defer_rewrites: bool = False) -> bool:
         """Whether saturation already explored this entire structural rewrite."""
         key = self._intern(op), rule
@@ -988,7 +993,7 @@ class OperatorEGraph:
             try:
                 args = {"choice": choice} if label else {}
                 with trace:
-                    applies = not rule.equivalent_when or rule.equivalent_when(subject, **args)
+                    applies = rule.allows_equivalence(subject, **args)
                     results = iter(rule.invoke(subject, **args)) if applies else iter(())
                 if not applies:
                     yield None
@@ -1017,14 +1022,12 @@ class OperatorEGraph:
                                     ) from exc
                                 step = RewriteStep(rule, named, choice, op, result, index)
                         yield step
-            except CapabilityRefusal:
-                # A kernel the target refuses is not a structural equality. The
-                # directed search applies the rule again and records its refusal.
+            except Declined as exc:
+                key = Operand(*separate_storage(op, backend=self.backend))
+                self._declines.setdefault(key, []).append((rule, exc.reason))
+                # A labelled application has already charged its attempt above.
                 if label is None:
                     yield None
-            except Unsupported:
-                if label is None:
-                    raise
 
     def _work(self):
         while self._pending:
@@ -1111,6 +1114,7 @@ class OperatorEGraph:
         ):
             self._running = None
             self._tried.clear()
+            self._declines.clear()
             self._structural.clear()
             self._directed.clear()
             self._pending.update(dict.fromkeys(range(len(self._terms))))

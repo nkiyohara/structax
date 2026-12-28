@@ -49,7 +49,6 @@ from ..operators import (
     Leaf,
     MappedDirectSum,
     Operator,
-    PositiveScalar,
     Product,
     Sum,
     Zero,
@@ -68,6 +67,7 @@ from ..properties import (
     unitary,
 )
 from .core import properties_of
+from .weights import Weight
 
 
 def _unrecognized(subject):
@@ -187,7 +187,7 @@ def _eigen(a: Operator) -> tuple[Operator, ...] | None:
 
 
 def positive_literal(w):
-    return type(w) in (int, float, complex) and w.imag == 0 and 0 < w.real < float("inf")
+    return Weight(w).is_positive_literal
 
 
 def diagonal_expression(a):
@@ -473,7 +473,7 @@ def positive_diagonal_update(a):
     return (
         isinstance(a, Sum)
         and len(a.terms) == 2
-        and all(isinstance(w, PositiveScalar) or positive_literal(w) for w in a.weights)
+        and all(Weight(w).is_positive for w in a.weights)
         and any(
             isinstance(t, (Diagonal, Identity)) and positive_semidefinite in properties_of(t)
             for t in a.terms

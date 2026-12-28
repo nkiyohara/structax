@@ -1,19 +1,14 @@
-"""Structural predicates on scalar coefficients."""
+"""Structural predicates on scalar coefficients of sums."""
 
-from ..backends import array_dtype
-from ..operators import PositiveScalar, Sum
-from ..rules.core import infer as infer
+from ..operators import Sum
+from ..rules.weights import Weight as Weight
 
 
 def positive_weights(a: Sum) -> bool:
     """Whether weights are positive literals or carry a checked scalar promise."""
-    return all(
-        isinstance(w, PositiveScalar)
-        or (type(w) in (int, float, complex) and w.imag == 0 and 0 < w.real < float("inf"))
-        for w in a.weights
-    )
+    return all(Weight(w).is_positive for w in a.weights)
 
 
 def real_weights(a: Sum) -> bool:
     """Whether every weight is real by its dtype."""
-    return all(array_dtype(w if hasattr(w, "dtype") else type(w)).kind != "c" for w in a.weights)
+    return all(Weight(w).is_real for w in a.weights)

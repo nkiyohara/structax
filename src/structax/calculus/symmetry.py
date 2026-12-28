@@ -43,7 +43,7 @@ from ..operators import (
 )
 from ..operators.capabilities import adjoint_defects
 from ..operators.expressions import is_real
-from ..operators.helpers import adjoint_pair_defect, weight_dtype
+from ..operators.helpers import adjoint_pair_defect
 from ..properties import assume, hermitian, implied
 from ..queries import apply, dense_entries, diagonal, working_precision
 from ..result import Status
@@ -52,6 +52,7 @@ from ..rules.forms import congruent_product
 from .kronecker import kron_axes
 from .lowrank import thin_parts
 from .structured import combine_terms
+from .weights import Weight
 
 Array = Any
 
@@ -284,7 +285,7 @@ def _axes_match(a: Sum) -> list[_Match] | None:
     shift = shift + kernels.constant(value=0, dtype=mains[0].dtype)
     statuses = []
     for i, (axis, weight) in enumerate(zip(axes, weights, strict=True)):
-        if _declared(axis) and is_real(weight_dtype(weight)):
+        if _declared(axis) and Weight(weight).is_real:
             continue
         n = int(axis.shape[0])
         entries = weight * ask(dense_entries(axis))
@@ -355,7 +356,7 @@ def _sum_matches(a: Sum) -> list[_Match] | None:
     rest = [
         (weight, term)
         for weight, term in zip(a.weights, a.terms, strict=True)
-        if not (_declared(term) and is_real(weight_dtype(weight)))
+        if not (_declared(term) and Weight(weight).is_real)
     ]
     parts = kron_axes(a)
     if parts is not None and not parts[3]:
@@ -365,7 +366,7 @@ def _sum_matches(a: Sum) -> list[_Match] | None:
         _may_form(a) or all(thin_parts(term) is not None for _, term in rest)
     ):
         return _spans_match(a, pairs)
-    if len(rest) == 1 and is_real(weight_dtype(rest[0][0])) and not isinstance(rest[0][1], Dense):
+    if len(rest) == 1 and Weight(rest[0][0]).is_real and not isinstance(rest[0][1], Dense):
         return _matches(rest[0][1])
     weights, terms = zip(*rest, strict=True)
     return _entries_match(Sum(weights, terms), ask(diagonal(_plain(a))))

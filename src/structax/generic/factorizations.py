@@ -14,7 +14,6 @@ import numpy as np
 
 from .. import checks, kernels
 from ..algebra import TensorNetwork
-from ..backends import array_dtype
 from ..calculus.cancellation import main_diagonal, survives_cancellation
 from ..calculus.factorizations import diagonal_values as _diagonal_values
 from ..calculus.factorizations import (
@@ -27,6 +26,7 @@ from ..calculus.factorizations import (
 from ..calculus.kronecker import aligned_axes
 from ..calculus.lowrank import capacitance_entries
 from ..calculus.selection_patterns import contraction_ranges
+from ..calculus.weights import real_weights
 from ..errors import Unsupported
 from ..fields import literal_one, map_leaves
 from ..ir import ask, guard, require, verify_promise
@@ -355,10 +355,6 @@ def whiten_precision(a: Sum, forms: Any) -> Operator:
     return factor @ factor.H
 
 
-def _complex_weight(weight):
-    return array_dtype(weight if hasattr(weight, "dtype") else type(weight)).kind == "c"
-
-
 def _axis_order(parts):
     if (
         len(parts) == 2
@@ -372,7 +368,7 @@ def _axis_order(parts):
 def _aligned(a: Sum) -> bool:
     """Whether every term is a Kronecker product over the same square axes, counting a
     multiple of the identity as one."""
-    return aligned_axes(a) is not None and all(not _complex_weight(w) for w in a.weights)
+    return aligned_axes(a) is not None and real_weights(a)
 
 
 def _axis_families(a: Sum) -> Any:

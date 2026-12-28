@@ -5,12 +5,12 @@ from operator import add
 from typing import Any
 
 from .. import kernels
-from ..backends import array_dtype
 from ..ir import ask
 from ..operators import Banded, Circulant, Diagonal, Identity, Operator, Sum, Toeplitz, diag
 from ..queries import diagonal
 from ..rules import forms as factored_forms
 from ..rules.core import factorization, properties_of
+from .weights import Weight
 
 
 def identity_family(kind: type, accepts=None) -> Any:
@@ -135,8 +135,7 @@ def combine_terms(a: Sum) -> Operator:
         below = _add_columns(zip(a.weights, lower, strict=True))
         column = kernels.concatenate((main, below))
         implicit = all(
-            part.row is None
-            and array_dtype(weight if hasattr(weight, "dtype") else type(weight)).kind != "c"
+            part.row is None and Weight(weight).is_real
             for part, weight in zip(terms, a.weights, strict=True)
         )
         row = None

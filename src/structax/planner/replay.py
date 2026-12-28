@@ -5,9 +5,10 @@ applied to. The rule itself is installed code. A new trace gives every static op
 index vector and operand order that the body must have, without reading the saved body.
 """
 
+from contextlib import suppress
 from dataclasses import replace
 
-from ..errors import PlanningError, Unsupported
+from ..errors import Declined, PlanningError, Unsupported
 from ..fields import literal_key
 from ..ir import Output, Region, Value
 from ..methods import Method
@@ -212,8 +213,10 @@ class Replay(_Search):
             args = {}
             if step.label is not None:
                 args["choice"] = self._choices(step.rule, step.source)[step.choice_index][1]
-            with self.builder() as builder:
-                results = tuple(step.rule.invoke(step.source, **args))
+            # A later decline leaves earlier yielded alternatives available.
+            results: list = []
+            with self.builder() as builder, suppress(Declined):
+                results.extend(step.rule.invoke(step.source, **args))
             saved = candidate.body, (), step.result
             if not any(
                 _same_trace(saved, (tuple(builder.body), (), result), self.backend)

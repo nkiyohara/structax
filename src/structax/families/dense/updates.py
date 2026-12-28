@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from typing import Any
 
-from ...backends import array_dtype
+from ...calculus.weights import Weight
 from ...errors import Unsupported
 from ...fields import literal_one
 from ...ir import ask, guard
@@ -46,7 +46,7 @@ def _root_sum(a):
     left, middle, right, weight = low_rank_update_parts(parts[1])
     return (
         same(left.H, right)
-        and array_dtype(weight if hasattr(weight, "dtype") else type(weight)).kind != "c"
+        and Weight(weight).is_real
         and (middle is None or middle.dtype.kind != "c")
     )
 
