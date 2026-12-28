@@ -349,7 +349,20 @@ def test_no_cancellation_overflow_on_extreme_small_products(backend, dtype):
             a_cu = a_t.cuda().expand(32, 1, 4).contiguous()
             x_cu = x_t.cuda().expand(32, 4, 1).contiguous()
             out_cu = torch_mm(a_cu, x_cu)
-            torch.testing.assert_close(out_cu, a_cu @ x_cu, equal_nan=True)
+            torch.testing.assert_close(out_cu, a_cu @ x_cu, rtol=0, atol=0, equal_nan=True)
+            if dtype in (np.float32, np.complex128):
+                assert torch.all(out_cu == 0)
+            else:
+                a_alt = (
+                    torch.as_tensor(
+                        (0.625 * fmax) * np.array([[1, -1, 1, -1]], dtype=dtype),
+                        dtype=dt,
+                        device="cuda",
+                    )
+                    .expand(32, 1, 4)
+                    .contiguous()
+                )
+                assert torch.all(torch_mm(a_alt, x_cu) == 0)
 
 
 def test_chained_small_products_compile_and_grad_cleanly():
@@ -443,3 +456,57 @@ def test_extreme_subnormal_and_vjp_seed_parity(backend, dtype):
     else:
         np_mm = by_name("numpy").kernels["matmul"]
         np.testing.assert_array_equal(np_mm(a1_np, b1_np), np.matmul(a1_np, b1_np))
+
+
+def test_small_matmul_zero_tangent_jvp_and_empty_batch(backend):
+    """R4 regressions:
+    1. Zero-tangent JVP of ``_get_small_matmul_primitive`` uses JAX-0.12-compatible
+       ``ad.Zero(ShapedArray(...))`` without AttributeError.
+    2. Empty batch ``(0, 2, 2) x (0, 2, 1)`` delegates cleanly without empty-max errors.
+    """
+    a0 = np.empty((0, 2, 2), dtype=np.float64)
+    b0 = np.empty((0, 2, 1), dtype=np.float64)
+    if backend.name == "jax":
+        from jax.interpreters import ad
+
+        from structax.backends.jax import _get_small_matmul_primitive
+
+        prim = _get_small_matmul_primitive()
+        a = jnp.eye(2, dtype=jnp.float64)
+        b = jnp.ones((2, 2), dtype=jnp.float64)
+        # Direct zero-tangent JVP rule check (both tangents ad.Zero).
+        out, tan = ad.primitive_jvps[prim](
+            (a, b),
+            (
+                ad.Zero(jax.core.ShapedArray(a.shape, a.dtype)),
+                ad.Zero(jax.core.ShapedArray(b.shape, b.dtype)),
+            ),
+        )
+        assert isinstance(tan, ad.Zero)
+        np.testing.assert_allclose(np.asarray(out), np.ones((2, 2), dtype=np.float64))
+        # Also via jax.jvp with a constant outer function that sends zero tangents.
+        y, dy = jax.jit(
+            lambda z: jax.jvp(lambda _: prim.bind(a, b) + 0.0 * z, (z,), (jnp.zeros_like(z),))
+        )(jnp.asarray(1.0, dtype=jnp.float64))
+        np.testing.assert_allclose(np.asarray(y), np.ones((2, 2), dtype=np.float64))
+        np.testing.assert_array_equal(np.asarray(dy), np.zeros((2, 2), dtype=np.float64))
+
+        # Empty batch under jit(vmap(results(apply))).
+        res = jax.jit(jax.vmap(lambda m, v: stx.results(stx.apply(stx.dense(m), v))))(
+            jnp.asarray(a0), jnp.asarray(b0)
+        )
+        assert res.value.shape == (0, 2, 1)
+        assert res.status.shape == (0, 1)
+    elif backend.name == "torch":
+        torch = pytest.importorskip("torch")
+        torch_mm = by_name("torch").kernels["matmul"]
+        out_t = torch_mm(torch.as_tensor(a0), torch.as_tensor(b0))
+        assert tuple(out_t.shape) == (0, 2, 1)
+        if torch.cuda.is_available():
+            out_cu = torch_mm(
+                torch.as_tensor(a0, device="cuda"), torch.as_tensor(b0, device="cuda")
+            )
+            assert tuple(out_cu.shape) == (0, 2, 1)
+    else:
+        np_mm = by_name("numpy").kernels["matmul"]
+        assert np_mm(a0, b0).shape == (0, 2, 1)

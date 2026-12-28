@@ -22,6 +22,7 @@ SMALL_PRODUCT_MAX_DIM = 8
 SMALL_PRODUCT_JAX_GPU_MAX_DIM = 6
 SMALL_PRODUCT_MAX_OPS = 512
 SMALL_PRODUCT_EAGER_CUDA_MIN_BATCH = 16
+SMALL_PRODUCT_GPU_MIN_BATCH = 8192
 
 
 def small_product_max_abs(real_dtype: np.dtype, k: int, *, is_complex: bool) -> float:
@@ -52,6 +53,8 @@ def small_product_shape(
     """
     ndim_a, ndim_b = len(a_shape), len(b_shape)
     if ndim_a < 1 or ndim_b < 1 or (ndim_a == 1 and ndim_b == 1):
+        return False, 0, 0, 0, False, False
+    if 0 in a_shape or 0 in b_shape:
         return False, 0, 0, 0, False, False
     squeeze_left = ndim_a == 1
     squeeze_right = ndim_b == 1

@@ -42,7 +42,7 @@ from .krylov import Krylov
 from .registration import initialize_kernels
 from .sketches import leave_one_out
 from .small_product import (
-    SMALL_PRODUCT_EAGER_CUDA_MIN_BATCH,
+    SMALL_PRODUCT_GPU_MIN_BATCH,
     SMALL_PRODUCT_JAX_GPU_MAX_DIM,
     batch_size_for,
     small_product_max_abs,
@@ -147,6 +147,13 @@ def _get_small_matmul_primitive():
     prim = Primitive("structax_small_matmul")
 
     def _traced_impl(a, b):
+        if (
+            0 in a.shape
+            or 0 in b.shape
+            or batch_size_for(a.shape, b.shape) < SMALL_PRODUCT_GPU_MIN_BATCH
+            or a.dtype not in (jnp.float64, jnp.complex64, jnp.complex128)
+        ):
+            return jnp.matmul(a, b)
         safe = _jax_small_matmul_safe(jax.lax.stop_gradient(a), jax.lax.stop_gradient(b))
         return jax.lax.cond(
             safe,
@@ -156,6 +163,8 @@ def _get_small_matmul_primitive():
         )
 
     def _eager_impl(a, b):
+        if 0 in a.shape or 0 in b.shape:
+            return jnp.matmul(a, b)
         if bool(_jax_small_matmul_safe(a, b)):
             return jnp.sum(a[..., :, :, None] * b[..., None, :, :], axis=-2)
         return jnp.matmul(a, b)
@@ -174,7 +183,7 @@ def _get_small_matmul_primitive():
         if type(db) is not ad.Zero:
             tb = prim.bind(a, db)
             t = tb if t is None else t + tb
-        return out, ad.Zero.from_primal_value(out) if t is None else t
+        return out, ad.Zero(ShapedArray(out.shape, out.dtype)) if t is None else t
 
     def _transpose(ct, a, b):
         if type(ct) is ad.Zero:
@@ -217,18 +226,14 @@ def _matmul(a, b):
     a, b = jnp.asarray(a), jnp.asarray(b)
     if isinstance(a, Tracer) or isinstance(b, Tracer):
         dtype = jnp.result_type(a, b)
-        if (
-            jax.default_backend() == "gpu"
-            and jnp.issubdtype(dtype, jnp.inexact)
-            and jnp.finfo(dtype).bits >= 32
-        ):
+        if jax.default_backend() == "gpu" and dtype in (jnp.float64, jnp.complex64, jnp.complex128):
             eligible, _, _, _, sq_l, sq_r = small_product_shape(
                 a.shape, b.shape, max_dim=SMALL_PRODUCT_JAX_GPU_MAX_DIM, max_ops=216
             )
             if eligible and (
                 _has_batch_tracer(a)
                 or _has_batch_tracer(b)
-                or batch_size_for(a.shape, b.shape) >= SMALL_PRODUCT_EAGER_CUDA_MIN_BATCH
+                or batch_size_for(a.shape, b.shape) >= SMALL_PRODUCT_GPU_MIN_BATCH
             ):
                 a_c = jnp.asarray(a, dtype=dtype)
                 b_c = jnp.asarray(b, dtype=dtype)

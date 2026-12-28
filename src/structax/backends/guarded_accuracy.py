@@ -358,12 +358,14 @@ def torch_compiled_backward_error_metrics(
     fallback_mod = modules.get("structax.backends.torch_scaling")
     fallback_accuracy = getattr(fallback_mod, "accuracy", accuracy)
     torch_loops = modules.get("structax.backends.torch_loops")
+    in_vmap = getattr(fallback_mod, "in_dynamo_vmap", None)
     # torch.cond fails under vmap (multi-output treespec mismatch), nonstrict_trace
     # (flat_apply weakref), and compiled jvp (_selection.active). Dispatch directly
     # to Torch's pure-tensor scaled path there (fullgraph + vmap + AD safe).
     if (
         not torch.compiler.is_dynamo_compiling()
         or _torch_compiled_vmap.depth > 0
+        or (in_vmap is not None and in_vmap())
         or (torch_loops is not None and torch_loops._selection.active)
     ):
         return fallback_accuracy._backward_error_metrics_scaled(a_x, x, b, norm)

@@ -902,3 +902,33 @@ def test_mixed_f64_matrix_and_f32_rhs_keeps_consistent_rhs_norm_dtype(backend):
         err, rn, bn = checks.backward_error_metrics(ax, x, b, None)
         for out in (err, rn, bn):
             assert np.dtype(to_host_array(out).dtype) == np.float64
+
+
+@pytest.mark.torch
+@pytest.mark.parametrize("fullgraph", [False, True])
+def test_torch_compile_direct_vmap_backward_error_metrics(fullgraph):
+    """R4 regression: direct ``torch.compile(torch.func.vmap(f), fullgraph=...)`` over
+    ``checks.backward_error_metrics`` works without UncapturedHigherOrderOpError."""
+    torch = pytest.importorskip("torch")
+    with stx.use_backend("torch"):
+
+        def fn(a, xv, bv):
+            return checks.backward_error_metrics(a, xv, bv, None)
+
+        compiled = torch.compile(torch.func.vmap(fn), fullgraph=fullgraph, backend="aot_eager")
+        try:
+            for scale in (1.0, 1e200, 1e-200, 0.0):
+                ax = torch.ones((4, 3), dtype=torch.float64) * scale
+                x = torch.ones((4, 3), dtype=torch.float64) * scale
+                b = torch.ones((4, 3), dtype=torch.float64) * (2.0 * scale)
+                e, rn, bn = compiled(ax, x, b)
+                er, rnr, bnr = torch.func.vmap(
+                    lambda a, xv, bv: checks._accuracy._backward_error_metrics_scaled(
+                        a, xv, bv, None
+                    )
+                )(ax, x, b)
+                torch.testing.assert_close(e, er, rtol=1e-12, atol=0)
+                torch.testing.assert_close(rn, rnr, rtol=1e-12, atol=0)
+                torch.testing.assert_close(bn, bnr, rtol=1e-12, atol=0)
+        finally:
+            torch._dynamo.reset()

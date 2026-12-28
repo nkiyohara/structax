@@ -55,6 +55,7 @@ from .registration import initialize_kernels
 from .sketches import leave_one_out
 from .small_product import (
     SMALL_PRODUCT_EAGER_CUDA_MIN_BATCH,
+    SMALL_PRODUCT_GPU_MIN_BATCH,
     batch_size_for,
     fused_sum_matmul,
     small_product_max_abs,
@@ -86,7 +87,7 @@ from .torch_loops import (
     while_loop,
     with_selection,
 )
-from .torch_scaling import accuracy, frexp, ldexp, numpy_dtype, reads_parts
+from .torch_scaling import accuracy, frexp, in_dynamo_vmap, ldexp, numpy_dtype, reads_parts
 
 
 @torch.compiler.assume_constant_result
@@ -252,6 +253,8 @@ def _matmul(a, b):
                     a.is_cuda
                     and torch.compiler.is_dynamo_compiling()
                     and not torch_in_compiled_vmap()
+                    and not in_dynamo_vmap()
+                    and batch_size_for(a.shape, b.shape) >= SMALL_PRODUCT_GPU_MIN_BATCH
                     and not (torch.is_grad_enabled() and (a.requires_grad or b.requires_grad))
                 ):
                     safe = _torch_small_matmul_safe(a, b, k)
