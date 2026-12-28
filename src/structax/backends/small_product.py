@@ -1,11 +1,13 @@
-"""General small-product fused-loop lowering for matrix multiplication.
+"""General small-product fused-sum lowering for matrix multiplication.
 
-On small contraction dimensions, lowering ``a @ b`` into fused elementwise
-multiply-accumulate operations eliminates BLAS dispatch overhead and allows XLA
-and TorchInductor to fuse the product with surrounding arithmetic, including
-under ``vmap`` batching. Every product term is evaluated unconditionally so
-``0 * NaN`` and ``0 * Inf`` remain ``NaN`` and exact dtype promotion is
-preserved.
+On small batched contraction dimensions on GPU, lowering ``a @ b`` into a
+broadcast multiply and reduction along axis ``-2`` eliminates small-matrix BLAS
+dispatch overhead and lets XLA and TorchInductor fuse the product with
+surrounding arithmetic, including under ``vmap`` batching. Every product term is
+evaluated unconditionally so ``0 * NaN`` and ``0 * Inf`` remain ``NaN`` and exact
+dtype promotion is preserved. Whenever any product component exceeds ``fmax / 16``,
+an exact power-of-two factor ``2^-3`` / ``2^3`` prevents intermediate cancellation
+overflow across all contraction orders for ``k <= 8``.
 """
 
 from __future__ import annotations
@@ -17,7 +19,7 @@ from typing import Any
 import numpy as np
 
 SMALL_PRODUCT_MAX_DIM = 8
-SMALL_PRODUCT_LOOP_MAX_DIM = 6
+SMALL_PRODUCT_JAX_GPU_MAX_DIM = 6
 SMALL_PRODUCT_MAX_OPS = 512
 SMALL_PRODUCT_EAGER_CUDA_MIN_BATCH = 16
 
@@ -29,7 +31,7 @@ def small_product_shape(
     max_dim: int = SMALL_PRODUCT_MAX_DIM,
     max_ops: int = SMALL_PRODUCT_MAX_OPS,
 ) -> tuple[bool, int, int, int, bool, bool]:
-    """Check whether ``a @ b`` qualifies for small-product fused-loop lowering.
+    """Check whether ``a @ b`` qualifies for small-product fused-sum lowering.
 
     Returns ``(eligible, m, k, n, squeeze_left, squeeze_right)``.
     1D dot products (both operands rank 1) and empty dimensions stay on native
@@ -59,33 +61,6 @@ def batch_size_for(a_shape: tuple[int, ...], b_shape: tuple[int, ...]) -> int:
     return int(prod(batch_shape))
 
 
-def fused_loop_matmul(
-    a: Any,
-    b: Any,
-    *,
-    squeeze_left: bool = False,
-    squeeze_right: bool = False,
-) -> Any:
-    """Compute ``a @ b`` via an unrolled ``k``-loop without materializing axis ``k``.
-
-    Evaluates every ``a[..., :, i:i+1] * b[..., i:i+1, :]`` term unconditionally
-    so ``0 * NaN`` and ``0 * Inf`` propagate as ``NaN``.
-    """
-    if squeeze_left:
-        a = a[..., None, :]
-    if squeeze_right:
-        b = b[..., :, None]
-    k = int(a.shape[-1])
-    acc = a[..., :, 0:1] * b[..., 0:1, :]
-    for i in range(1, k):
-        acc = acc + a[..., :, i : i + 1] * b[..., i : i + 1, :]
-    if squeeze_left:
-        acc = acc[..., 0, :]
-    if squeeze_right:
-        acc = acc[..., 0]
-    return acc
-
-
 def fused_sum_matmul(
     a: Any,
     b: Any,
@@ -93,17 +68,21 @@ def fused_sum_matmul(
     sum_axis: Callable[[Any, int], Any],
     squeeze_left: bool = False,
     squeeze_right: bool = False,
+    overflow_guard: Callable[[Any], Any] | None = None,
 ) -> Any:
     """Compute ``a @ b`` via broadcast multiply and reduction along axis ``-2``.
 
-    Preferred on GPU when ``k`` is 7..8 or in eager CUDA batched mode where a
-    single multiply + reduction kernel avoids multi-kernel launch overhead.
+    When ``overflow_guard`` is supplied, it wraps the contraction of the elementwise
+    product tensor ``prod`` (shape ``(..., m, k, n)``) with exact power-of-two
+    ``2^-3`` / ``2^3`` rescaling whenever any ``|prod| > fmax / 16``, guaranteeing
+    zero intermediate cancellation overflow for any contraction order with ``k <= 8``.
     """
     if squeeze_left:
         a = a[..., None, :]
     if squeeze_right:
         b = b[..., :, None]
-    acc = sum_axis(a[..., :, :, None] * b[..., None, :, :], -2)
+    prod_tensor = a[..., :, :, None] * b[..., None, :, :]
+    acc = overflow_guard(prod_tensor) if overflow_guard is not None else sum_axis(prod_tensor, -2)
     if squeeze_left:
         acc = acc[..., 0, :]
     if squeeze_right:

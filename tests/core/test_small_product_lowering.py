@@ -19,7 +19,6 @@ from structax import kernels as k
 from structax.backends import by_name
 from structax.backends.small_product import (
     SMALL_PRODUCT_MAX_DIM,
-    fused_loop_matmul,
     fused_sum_matmul,
     small_product_shape,
 )
@@ -91,15 +90,14 @@ def test_matmul_parity_across_shapes_batches_and_dtypes(backend, dtype, left, ri
     assert got_h.dtype == expected.dtype
     np.testing.assert_allclose(got_h, expected, rtol=tol, atol=tol)
 
-    # Also verify both fused_loop_matmul and fused_sum_matmul directly on eligible shapes.
+    # Also verify fused_sum_matmul directly on eligible shapes.
     eligible, _, _, _, sq_l, sq_r = small_product_shape(left, right)
     if eligible and backend.name == "numpy":
-        out_loop = fused_loop_matmul(a_np, b_np, squeeze_left=sq_l, squeeze_right=sq_r)
         out_sum = fused_sum_matmul(
             a_np, b_np, sum_axis=np.sum, squeeze_left=sq_l, squeeze_right=sq_r
         )
-        np.testing.assert_allclose(out_loop, expected, rtol=tol, atol=tol)
         np.testing.assert_allclose(out_sum, expected, rtol=tol, atol=tol)
+        np.testing.assert_allclose(out_sum, got_h, rtol=tol, atol=tol)
 
 
 @pytest.mark.parametrize(
@@ -329,6 +327,17 @@ def test_no_cancellation_overflow_on_extreme_small_products(backend, dtype):
             res_v = jax.jit(jax.vmap(lambda a, v: stx.results(stx.apply(stx.dense(a), v))))(ab, xb)
             assert np.all(np.asarray(res_v.value) == 0)
             assert np.all(np.asarray(res_v.status) == int(stx.Status.OK))
+            # Critic R2 #3: alternating patterns for 4x4 and 6x6 under jit(vmap(results(apply)))!
+            for pat in ([1, -1, 1, -1], [1, -1, 1, -1, 1, -1]):
+                k_dim = len(pat)
+                row = (0.625 * fmax) * np.array(pat, dtype=dtype)
+                a_alt = jnp.asarray(np.broadcast_to(row, (32, k_dim, k_dim)))
+                x_alt = jnp.ones((32, k_dim, k_dim), dtype=dtype)
+                res_alt = jax.jit(jax.vmap(lambda a, v: stx.results(stx.apply(stx.dense(a), v))))(
+                    a_alt, x_alt
+                )
+                assert np.all(np.asarray(res_alt.value) == 0)
+                assert np.all(np.asarray(res_alt.status) == int(stx.Status.OK))
     elif backend.name == "torch":
         torch = pytest.importorskip("torch")
         dt = getattr(torch, np.dtype(dtype).name)

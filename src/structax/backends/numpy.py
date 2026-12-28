@@ -336,6 +336,13 @@ def _set_workspace(array, index, value):
 
 
 _bands = Recurrences(xp, _scan, asarray=np.asarray)
+_accuracy = Accuracy(
+    NativeOperations(xp, frexp=np.frexp, ldexp=_ldexp, complex=_complex),
+    lambda x: np.dtype(getattr(x, "dtype", x)),
+    lambda: _REAL,
+    backend_name=lambda *_: "numpy",
+)
+
 _krylov = Krylov(
     xp,
     _while_loop,
@@ -343,12 +350,12 @@ _krylov = Krylov(
     _set_workspace,
     lambda test, yes, no: yes() if test else no(),
     asarray=np.asarray,
-    accuracy=Accuracy(
-        NativeOperations(xp, frexp=np.frexp, ldexp=_ldexp, complex=_complex),
-        lambda x: np.dtype(getattr(x, "dtype", x)),
-        lambda: _REAL,
-    ),
+    accuracy=_accuracy,
 )
+
+
+def _backward_error_metrics(a_x, x, b, norm=None):
+    return _accuracy.backward_error_metrics(a_x, x, b, norm)
 
 
 def _conjugate_gradient(action, b, precondition=None, *, x0=None, **options):
@@ -577,6 +584,7 @@ class NumPy(Backend):
         "is_zero": partial(is_zero, np, _bits),
         "any_subnormal": partial(any_subnormal, np, _bits),
         "sum_squares": _floating(partial(sum_squares, np)),
+        "backward_error_metrics": _backward_error_metrics,
         "abs": _floating(np.abs),
         "imag": np.imag,
         "log": _floating(np.log),

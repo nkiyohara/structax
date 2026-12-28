@@ -213,6 +213,27 @@ def _promote(a, b):
     return a.to(dtype), b.to(dtype)
 
 
+def _torch_overflow_safe_sum(prod_tensor):
+    """Exact power-of-two ``2^-3`` / ``2^3`` guard against intermediate overflow for ``k <= 8``."""
+    real_dt = (
+        torch.float32 if prod_tensor.dtype in (torch.float32, torch.complex64) else torch.float64
+    )
+    thresh = float(torch.finfo(real_dt).max) / 16.0
+    p_det = prod_tensor.detach()
+    if p_det.is_complex():
+        big = torch.any(
+            (p_det.real.abs() > thresh) | (p_det.imag.abs() > thresh),
+            dim=-2,
+            keepdim=True,
+        )
+    else:
+        big = torch.any(p_det.abs() > thresh, dim=-2, keepdim=True)
+    one = torch.ones((), dtype=real_dt, device=prod_tensor.device)
+    s_in = torch.where(big, one * 0.125, one)
+    s_out = torch.where(big[..., 0, :], one * 8.0, one)
+    return torch.sum(prod_tensor * s_in, dim=-2) * s_out
+
+
 def _matmul(a, b):
     a, b = _promote(a, b)
     if a.dtype in (torch.float32, torch.float64, torch.complex64, torch.complex128):
@@ -221,7 +242,12 @@ def _matmul(a, b):
             if torch.compiler.is_compiling():
                 if a.is_cuda:
                     return fused_sum_matmul(
-                        a, b, sum_axis=torch.sum, squeeze_left=sq_l, squeeze_right=sq_r
+                        a,
+                        b,
+                        sum_axis=torch.sum,
+                        squeeze_left=sq_l,
+                        squeeze_right=sq_r,
+                        overflow_guard=_torch_overflow_safe_sum,
                     )
             else:
                 # Forward AD crashes when slicing or unsqueezing a lazy complex conjugate view.
@@ -237,7 +263,12 @@ def _matmul(a, b):
                     )
                 ):
                     return fused_sum_matmul(
-                        a, b, sum_axis=torch.sum, squeeze_left=sq_l, squeeze_right=sq_r
+                        a,
+                        b,
+                        sum_axis=torch.sum,
+                        squeeze_left=sq_l,
+                        squeeze_right=sq_r,
+                        overflow_guard=_torch_overflow_safe_sum,
                     )
     if a.ndim == b.ndim == 3 and a.shape[0] == b.shape[0]:
         # A shared batch axis needs no flattening or broadcasting. Using bmm
@@ -1444,6 +1475,9 @@ class Torch(Backend):
         "is_zero": partial(is_zero, xp, _bits),
         "any_subnormal": partial(any_subnormal, xp, _bits),
         "sum_squares": reads_parts(_floating(partial(sum_squares, xp))),
+        "backward_error_metrics": lambda a_x, x, b, norm=None: accuracy.backward_error_metrics(
+            a_x, x, b, norm
+        ),
         "abs": _floating(torch.abs),
         "imag": reads_parts(lambda x: x.imag if x.is_complex() else torch.zeros_like(x)),
         "log": _floating(torch.log),

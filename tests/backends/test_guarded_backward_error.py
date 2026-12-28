@@ -19,10 +19,10 @@ from support.arrays import to_host_array
 import structax as stx
 from structax import checks
 from structax.backends.guarded_accuracy import (
+    _lengths_guard,
     normal_range_bounds,
     numpy_fast_error,
     numpy_fast_lengths,
-    torch_fast_lengths,
 )
 from structax.result import Status
 
@@ -502,10 +502,31 @@ def test_torch_compile_fullgraph_and_vmap_and_guard(dtype_name):
     real_t_dt = torch.float32 if dt in (torch.float32, torch.complex64) else torch.float64
     norm_t = torch.tensor(2.0, dtype=real_t_dt)
 
-    # Eager fast path admits normal range and rejects overflow.
-    assert torch_fast_lengths(ax_t, b_t, np_dt) is not None
+    # Production guard admits normal range and rejects overflow on Torch tensors.
+    c_res = 2 if dt.is_complex else 1
+    lo_sq_res, _, hi_sq, hi_sq_r, _, _ = normal_range_bounds(np.finfo(np_dt).dtype, c_res * 6)
+    r_sq = torch.sum((b_t - ax_t).abs() ** 2, dim=0)
+    b_sq = torch.sum(b_t.abs() ** 2, dim=0)
+    assert bool(
+        torch.all(
+            _lengths_guard(r_sq, b_sq, torch.all(b_t == ax_t, dim=0), lo_sq_res, hi_sq, hi_sq_r)
+        )
+    )
     huge = float(np.finfo(np_dt).max) / 4.0
-    assert torch_fast_lengths(ax_t * huge, b_t * huge, np_dt) is None
+    r_sq_h = torch.sum(((b_t - ax_t) * huge).abs() ** 2, dim=0)
+    b_sq_h = torch.sum((b_t * huge).abs() ** 2, dim=0)
+    assert not bool(
+        torch.all(
+            _lengths_guard(
+                r_sq_h,
+                b_sq_h,
+                torch.all((b_t * huge) == (ax_t * huge), dim=0),
+                lo_sq_res,
+                hi_sq,
+                hi_sq_r,
+            )
+        )
+    )
 
     # torch.compile(fullgraph=True) with both normal and out-of-range inputs + autograd.
     def fn(a, x, b, n):
@@ -766,3 +787,96 @@ def test_default_jax_backend_keeps_consistent_return_types_for_numpy_inputs():
             error_types.add(type(e2))
         assert len(metric_types) == 1
         assert len(error_types) == 1
+
+
+def test_planned_solves_and_kronecker_emit_and_execute_guarded_backward_error_metrics(backend):
+    """Planned stx.solve (dense, diagonal, Kronecker product & sum) emit the CORE
+    backward_error_metrics kernel and execute the guarded fast path across all backends."""
+    rng = np.random.default_rng(743)
+    a_np = np.eye(4, dtype=np.float64) * 3.0 + 0.1 * rng.standard_normal((4, 4))
+    b_np = rng.standard_normal((4, 2))
+    q_dense = stx.solve(stx.dense(backend.array(a_np)), backend.array(b_np))
+    p_dense = stx.plan(q_dense)
+    assert any(ins.op == "backward_error_metrics" for ins in p_dense._program.body)
+    ans_dense = p_dense.results(q_dense)
+    assert np.all(to_host_array(ans_dense.status) == int(Status.OK))
+    np.testing.assert_allclose(
+        to_host_array(ans_dense.value), np.linalg.solve(a_np, b_np), rtol=1e-12, atol=1e-12
+    )
+
+    # Kronecker product and Kronecker sum solves also emit and execute backward_error_metrics.
+    k1 = np.eye(3, dtype=np.float64) * 2.5 + 0.1 * np.ones((3, 3), dtype=np.float64)
+    k2 = np.eye(2, dtype=np.float64) * 3.0 + 0.2 * np.ones((2, 2), dtype=np.float64)
+    rhs_k = rng.standard_normal((6, 2))
+    op_prod = stx.kron(stx.dense(backend.array(k1)), stx.dense(backend.array(k2)))
+    p_prod = stx.plan(stx.solve(op_prod, backend.array(rhs_k)))
+    assert any(ins.op == "backward_error_metrics" for ins in p_prod._program.body)
+    ans_prod = p_prod.results(stx.solve(op_prod, backend.array(rhs_k)))
+    assert np.all(to_host_array(ans_prod.status) == int(Status.OK))
+    np.testing.assert_allclose(
+        to_host_array(ans_prod.value), np.linalg.solve(np.kron(k1, k2), rhs_k), rtol=1e-12
+    )
+
+    op_sum = stx.kron(
+        stx.dense(backend.array(k1), stx.positive_definite), stx.identity(2)
+    ) + stx.kron(stx.identity(3), stx.dense(backend.array(k2), stx.positive_definite))
+    p_sum = stx.plan(stx.solve(op_sum, backend.array(rhs_k)))
+    assert any(ins.op == "backward_error_metrics" for ins in p_sum._program.body)
+    ans_sum = p_sum.results(stx.solve(op_sum, backend.array(rhs_k)))
+    assert np.all(to_host_array(ans_sum.status) == int(Status.OK))
+    full_sum = np.kron(k1, np.eye(2)) + np.kron(np.eye(3), k2)
+    np.testing.assert_allclose(
+        to_host_array(ans_sum.value), np.linalg.solve(full_sum, rhs_k), rtol=1e-12
+    )
+
+
+@pytest.mark.parametrize("batch_size", [2, 3])
+def test_jax_jit_vmap_per_batch_multicolumn_norm_and_grad(batch_size):
+    """Critic R2 #1: jit(vmap(backward_error)) with scalar col_shape=() and per-batch
+    2-column norm broadcasts batch vs column axes cleanly for any B (including B=2 and B=3)."""
+    ax = jnp.ones((batch_size, 1), dtype=jnp.float64)
+    x = jnp.ones((batch_size, 1), dtype=jnp.float64)
+    b = jnp.arange(1.0, batch_size + 1.0, dtype=jnp.float64)[:, None]
+    norm = jnp.broadcast_to(jnp.array([1.0, 2.0], dtype=jnp.float64), (batch_size, 2))
+
+    got = jax.jit(jax.vmap(checks.backward_error))(ax, x, b, norm)
+    ref = jax.jit(
+        jax.vmap(
+            lambda a, xv, bv, nv: checks._accuracy._backward_error_metrics_scaled(a, xv, bv, nv)[0]
+        )
+    )(ax, x, b, norm)
+    assert got.shape == (batch_size, 2)
+    np.testing.assert_allclose(np.asarray(got), np.asarray(ref), rtol=1e-13, atol=0)
+    # Exact lane-by-lane analytical values: lane i has |i+1 - 1| / (norm_j * 1 + (i+1)).
+    expected = np.array(
+        [[i / (1.0 + (i + 1.0)), i / (2.0 + (i + 1.0))] for i in range(batch_size)],
+        dtype=np.float64,
+    )
+    np.testing.assert_allclose(np.asarray(got), expected, rtol=1e-13, atol=0)
+
+    # Reverse-mode AD through the same jit(vmap(...)) must match scaled reference too.
+    g_got = jax.jit(jax.grad(lambda bv: jax.vmap(checks.backward_error)(ax, x, bv, norm).sum()))(b)
+    g_ref = jax.jit(
+        jax.grad(
+            lambda bv: jax.vmap(
+                lambda a, xv, bi, nv: checks._accuracy._backward_error_metrics_scaled(
+                    a, xv, bi, nv
+                )[0]
+            )(ax, x, bv, norm).sum()
+        )
+    )(b)
+    np.testing.assert_allclose(np.asarray(g_got), np.asarray(g_ref), rtol=1e-12, atol=0)
+
+
+def test_jax_closed_over_concrete_arrays_inside_jit():
+    """Critic R2 #2: closed-over concrete JAX arrays inside jax.jit never raise
+    TracerBoolConversionError."""
+    a = jnp.ones(2, dtype=jnp.float64)
+    b = 2.0 * a
+    out_be = jax.jit(lambda z: checks.backward_error(a, a, b, None) + z)(0.0)
+    ref_be = checks._accuracy._backward_error_metrics_scaled(a, a, b, None)[0]
+    np.testing.assert_allclose(np.asarray(out_be), np.asarray(ref_be), rtol=1e-13, atol=0)
+
+    out_m = jax.jit(lambda z: checks.backward_error_metrics(a, a, b, 1.5)[0] + z)(0.0)
+    ref_m = checks._accuracy._backward_error_metrics_scaled(a, a, b, 1.5)[0]
+    np.testing.assert_allclose(np.asarray(out_m), np.asarray(ref_m), rtol=1e-13, atol=0)

@@ -43,6 +43,7 @@ from .registration import initialize_kernels
 from .sketches import leave_one_out
 from .small_product import (
     SMALL_PRODUCT_EAGER_CUDA_MIN_BATCH,
+    SMALL_PRODUCT_JAX_GPU_MAX_DIM,
     batch_size_for,
     fused_sum_matmul,
     small_product_shape,
@@ -100,6 +101,27 @@ def _has_batch_tracer(x):
     return False
 
 
+def _jax_overflow_safe_sum(prod_tensor):
+    """Exact power-of-two ``2^-3`` / ``2^3`` guard against intermediate overflow for ``k <= 8``."""
+    real_dt = jnp.finfo(prod_tensor.dtype).dtype
+    thresh = float(jnp.finfo(real_dt).max) / 16.0
+    p_det = jax.lax.stop_gradient(prod_tensor)
+    if jnp.iscomplexobj(p_det):
+        big = jnp.any(
+            (jnp.abs(p_det.real) > thresh) | (jnp.abs(p_det.imag) > thresh),
+            axis=-2,
+            keepdims=True,
+        )
+    else:
+        big = jnp.any(jnp.abs(p_det) > thresh, axis=-2, keepdims=True)
+    down = jax.lax.optimization_barrier(jnp.asarray(0.125, dtype=real_dt))
+    up = jax.lax.optimization_barrier(jnp.asarray(8.0, dtype=real_dt))
+    one = jnp.asarray(1.0, dtype=real_dt)
+    s_in = jnp.where(big, down, one)
+    s_out = jnp.where(big[..., 0, :], up, one)
+    return jnp.sum(prod_tensor * s_in, axis=-2) * s_out
+
+
 def _matmul(a, b):
     a, b = jnp.asarray(a), jnp.asarray(b)
     if isinstance(a, Tracer) or isinstance(b, Tracer):
@@ -109,14 +131,21 @@ def _matmul(a, b):
             and jnp.issubdtype(dtype, jnp.inexact)
             and jnp.finfo(dtype).bits >= 32
         ):
-            eligible, _, _, _, sq_l, sq_r = small_product_shape(a.shape, b.shape)
+            eligible, _, _, _, sq_l, sq_r = small_product_shape(
+                a.shape, b.shape, max_dim=SMALL_PRODUCT_JAX_GPU_MAX_DIM, max_ops=216
+            )
             if eligible and (
                 _has_batch_tracer(a)
                 or _has_batch_tracer(b)
                 or batch_size_for(a.shape, b.shape) >= SMALL_PRODUCT_EAGER_CUDA_MIN_BATCH
             ):
                 return fused_sum_matmul(
-                    a, b, sum_axis=jnp.sum, squeeze_left=sq_l, squeeze_right=sq_r
+                    a,
+                    b,
+                    sum_axis=jnp.sum,
+                    squeeze_left=sq_l,
+                    squeeze_right=sq_r,
+                    overflow_guard=_jax_overflow_safe_sum,
                 )
     return jnp.matmul(a, b)
 
@@ -761,6 +790,9 @@ class JAX(Backend):
         "is_zero": _is_zero,
         "any_subnormal": partial(any_subnormal, jnp, _bits),
         "sum_squares": _floating(partial(sum_squares, jnp)),
+        "backward_error_metrics": lambda a_x, x, b, norm=None: accuracy.backward_error_metrics(
+            a_x, x, b, norm
+        ),
         "abs": _floating(jnp.abs),
         "imag": jnp.imag,
         "log": _floating(jnp.log),

@@ -230,6 +230,7 @@ _PRIMITIVES = frozenset(
         "abs",
         "add",
         "all",
+        "backward_error_metrics",
         "check",
         "constant",
         "div",

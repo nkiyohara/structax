@@ -116,6 +116,29 @@ def sum_squares(x):
     """The real dot product of each column's components with themselves."""
 
 
+def _backward_error_metrics_result(a_x, x, b, norm=None):
+    dtype = real_inexact(a_x, b)
+    cols = b.shape[1:]
+    err_shape = cols if norm is None else broadcast(cols, getattr(norm, "shape", ()))
+    return (err_shape, dtype), (cols, dtype), (cols, dtype)
+
+
+def _backward_error_metrics_flops(a_x, x, b, norm=None):
+    c_res = 2 if array_dtype(a_x).kind == "c" or array_dtype(b).kind == "c" else 1
+    c_x = 2 if array_dtype(x).kind == "c" else 1
+    extra = entries(x.shape) * c_x if norm is not None else entries(a_x.shape) * c_res
+    return 3 * entries(b.shape) * c_res + 2 * extra
+
+
+@kernel(
+    result=_backward_error_metrics_result,
+    flops=_backward_error_metrics_flops,
+    memory=lambda a_x, x, b, norm=None: entries(b.shape),
+)
+def backward_error_metrics(a_x, x, b, norm=None):
+    """Per-column backward error, residual 2-norm and RHS 2-norm."""
+
+
 @kernel(result=lambda x, **_: (x.shape, inexact(x)), flops=lambda x, **_: entries(x.shape))
 def power(x, *, exponent): ...
 
@@ -584,6 +607,7 @@ KERNELS = Kernels(
     complex,
     component_abs,
     sum_squares,
+    backward_error_metrics,
     power,
     sort,
     argsort,

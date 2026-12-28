@@ -326,38 +326,6 @@ def _torch_col_norm(x: Any, real_dt: Any) -> Any:
     return torch.linalg.vector_norm(x, dim=0)
 
 
-def torch_fast_lengths(a_x: Any, b: Any, res_dtype: np.dtype) -> tuple[Any, Any] | None:
-    """Unit-test helper mirroring the single-source guard on concrete Torch tensors."""
-    torch = _torch()
-    if (
-        torch.compiler.is_compiling()
-        or torch.jit.is_tracing()
-        or a_x.is_meta
-        or b.is_meta
-        or b.ndim == 0
-        or a_x.shape != b.shape
-    ):
-        return None
-    n = int(b.shape[0])
-    if n <= 0 or not supports_normal_range_dtype(res_dtype):
-        return None
-    real_dtype = np.finfo(res_dtype).dtype
-    real_t_dt = getattr(torch, real_dtype.name)
-    res_t_dt = getattr(torch, res_dtype.name)
-    c_factor = 2 if res_dtype.kind == "c" else 1
-    lo_sq_res, _, hi_sq, hi_sq_r, _, _ = normal_range_bounds(real_dtype, c_factor * n)
-    a_c = a_x if a_x.dtype == res_t_dt else a_x.to(res_t_dt)
-    b_c = b if b.dtype == res_t_dt else b.to(res_t_dt)
-    with torch.no_grad():
-        r_sq = _torch_sum_squares(b_c - a_c)
-        b_sq = _torch_sum_squares(b_c)
-        r_zero = torch.all(b_c == a_c, dim=0)
-        safe = _lengths_guard(r_sq, b_sq, r_zero, lo_sq_res, hi_sq, hi_sq_r)
-        if not bool(safe.all()):
-            return None
-    return _torch_col_norm(b_c - a_c, real_t_dt), _torch_col_norm(b_c, real_t_dt)
-
-
 def torch_compiled_backward_error_metrics(
     accuracy: Any, a_x: Any, x: Any, b: Any, norm: Any
 ) -> tuple[Any, Any, Any] | None:
@@ -488,6 +456,15 @@ def _jax_norm_and_jvp(v: Any, dv: Any, axis: int, jnp: Any) -> tuple[Any, Any]:
     return nrm, dnrm
 
 
+def _align_trail(arr: Any, batch_dims: int, target_trail_ndim: int, jnp: Any) -> Any:
+    """Right-align trailing column/norm axes while keeping the leading ``batch_dims`` fixed."""
+    cur_trail_ndim = arr.ndim - batch_dims
+    if cur_trail_ndim >= target_trail_ndim:
+        return arr
+    pad = (1,) * (target_trail_ndim - cur_trail_ndim)
+    return jnp.reshape(arr, (*arr.shape[:batch_dims], *pad, *arr.shape[batch_dims:]))
+
+
 def _jax_fast_and_safe(
     a_x: Any, x: Any, b: Any, norm: Any, *, batch_dims: int, has_norm: bool, jnp: Any
 ) -> tuple[Any, tuple[Any, Any, Any]]:
@@ -506,31 +483,31 @@ def _jax_fast_and_safe(
     bound_sq = _jax_sum_sq(x if has_norm else a_x, batch_dims, jnp)
     r_zero = jnp.all(b == a_x, axis=batch_dims)
 
-    # Align norm's batch axes with trailing column axes for broadcasting.
-    norm_b = norm
-    if has_norm:
-        col_ndim = b.ndim - batch_dims - 1
-        norm_trail_ndim = norm.ndim - batch_dims
-        if norm_trail_ndim < col_ndim:
-            norm_b = jnp.reshape(
-                norm,
-                (
-                    *norm.shape[:batch_dims],
-                    *((1,) * (col_ndim - norm_trail_ndim)),
-                    *norm.shape[batch_dims:],
-                ),
-            )
-
     rn = jnp.where(r_zero, 0, jnp.sqrt(jnp.where(r_zero, 1, r_sq)))
     bn = jnp.sqrt(b_sq)
     xn = jnp.sqrt(bound_sq)
-    bound = norm_b * xn if has_norm else xn
-    err = rn / (bound + bn)
 
-    safe = _lengths_guard(r_sq, b_sq, r_zero, lo_sq_res, hi_sq, hi_sq_r) & _bound_guard(
-        bound_sq, bound, norm_b, has_norm, lo_sq_x, hi_sq, lo_norm, hi_bound, jnp.isfinite
+    col_ndim = b.ndim - batch_dims - 1
+    if has_norm:
+        trail_ndim = max(col_ndim, norm.ndim - batch_dims)
+        rn_e = _align_trail(rn, batch_dims, trail_ndim, jnp)
+        bn_e = _align_trail(bn, batch_dims, trail_ndim, jnp)
+        xn_e = _align_trail(xn, batch_dims, trail_ndim, jnp)
+        norm_e = _align_trail(norm, batch_dims, trail_ndim, jnp)
+        bound_sq_e = _align_trail(bound_sq, batch_dims, trail_ndim, jnp)
+        bound = norm_e * xn_e
+        err = rn_e / (bound + bn_e)
+    else:
+        norm_e = norm
+        bound_sq_e = bound_sq
+        bound = xn
+        err = rn / (bound + bn)
+
+    len_safe = _lengths_guard(r_sq, b_sq, r_zero, lo_sq_res, hi_sq, hi_sq_r)
+    bnd_safe = _bound_guard(
+        bound_sq_e, bound, norm_e, has_norm, lo_sq_x, hi_sq, lo_norm, hi_bound, jnp.isfinite
     )
-    return jnp.all(safe), (err, rn, bn)
+    return jnp.all(len_safe) & jnp.all(bnd_safe), (err, rn, bn)
 
 
 def _get_jax_primitive() -> Any:
@@ -560,29 +537,30 @@ def _get_jax_primitive() -> Any:
     ) -> tuple[tuple[Any, Any, Any], tuple[Any, Any, Any]]:
         a_x, x, b, norm = primals
         da_x, dx, db, dnorm = tangents
-        col_ndim = b.ndim - batch_dims - 1
-        norm_b, dnorm_b = norm, dnorm
-        if has_norm:
-            norm_trail_ndim = norm.ndim - batch_dims
-            if norm_trail_ndim < col_ndim:
-                target = (
-                    *norm.shape[:batch_dims],
-                    *((1,) * (col_ndim - norm_trail_ndim)),
-                    *norm.shape[batch_dims:],
-                )
-                norm_b = jnp.reshape(norm, target)
-                dnorm_b = jnp.reshape(dnorm, target)
         rn, drn = _jax_norm_and_jvp(b - a_x, db - da_x, batch_dims, jnp)
         bn, dbn = _jax_norm_and_jvp(b, db, batch_dims, jnp)
+        col_ndim = b.ndim - batch_dims - 1
         if has_norm:
             xn, dxn = _jax_norm_and_jvp(x, dx, batch_dims, jnp)
-            bound = norm_b * xn
-            dbound = dnorm_b * xn + norm_b * dxn
+            trail_ndim = max(col_ndim, norm.ndim - batch_dims)
+            rn_e = _align_trail(rn, batch_dims, trail_ndim, jnp)
+            drn_e = _align_trail(drn, batch_dims, trail_ndim, jnp)
+            bn_e = _align_trail(bn, batch_dims, trail_ndim, jnp)
+            dbn_e = _align_trail(dbn, batch_dims, trail_ndim, jnp)
+            xn_e = _align_trail(xn, batch_dims, trail_ndim, jnp)
+            dxn_e = _align_trail(dxn, batch_dims, trail_ndim, jnp)
+            norm_e = _align_trail(norm, batch_dims, trail_ndim, jnp)
+            dnorm_e = _align_trail(dnorm, batch_dims, trail_ndim, jnp)
+            bound = norm_e * xn_e
+            dbound = dnorm_e * xn_e + norm_e * dxn_e
+            denom = bound + bn_e
+            err = rn_e / denom
+            derr = (drn_e - err * (dbound + dbn_e)) / denom
         else:
             bound, dbound = _jax_norm_and_jvp(a_x, da_x, batch_dims, jnp)
-        denom = bound + bn
-        err = rn / denom
-        derr = (drn - err * (dbound + dbn)) / denom
+            denom = bound + bn
+            err = rn / denom
+            derr = (drn - err * (dbound + dbn)) / denom
         return (err, rn, bn), (derr, drn, dbn)
 
     prim = Primitive("structax_backward_error_metrics")
@@ -722,9 +700,10 @@ def jax_guarded_backward_error_metrics(
         all_safe, fast_out = _jax_fast_and_safe(
             a_c, x_c, b_c, norm_c, batch_dims=0, has_norm=has_norm, jnp=jnp
         )
-        if bool(all_safe):
-            return fast_out
-        return accuracy._backward_error_metrics_scaled(a_x, x, b, norm)
+        if not isinstance(all_safe, Tracer):
+            if bool(all_safe):
+                return fast_out
+            return accuracy._backward_error_metrics_scaled(a_x, x, b, norm)
 
     prim = _get_jax_primitive()
     return tuple(prim.bind(a_c, x_c, b_c, norm_c, batch_dims=0, has_norm=has_norm))
@@ -747,10 +726,13 @@ def jax_eager_fast_lengths(a_x: Any, b: Any, res_dtype: np.dtype) -> tuple[Any, 
     c_res = 2 if res_dtype.kind == "c" else 1
     lo_sq_res, _, hi_sq, hi_sq_r, _, _ = normal_range_bounds(real_dtype, c_res * int(b_c.shape[0]))
     r = b_c - a_c
+    if isinstance(r, Tracer):
+        return None
     r_sq = _jax_sum_sq(r, 0, jnp)
     b_sq = _jax_sum_sq(b_c, 0, jnp)
     r_zero = jnp.all(b_c == a_c, axis=0)
-    if not bool(jnp.all(_lengths_guard(r_sq, b_sq, r_zero, lo_sq_res, hi_sq, hi_sq_r))):
+    all_safe = jnp.all(_lengths_guard(r_sq, b_sq, r_zero, lo_sq_res, hi_sq, hi_sq_r))
+    if isinstance(all_safe, Tracer) or not bool(all_safe):
         return None
     return jnp.where(r_zero, 0, jnp.sqrt(jnp.where(r_zero, 1, r_sq))), jnp.sqrt(b_sq)
 
@@ -771,13 +753,12 @@ def jax_eager_fast_error(
             return None
         lo_sq_res, _, hi_sq, _, lo_norm, hi_bound = normal_range_bounds(real_dtype, n_res)
         ax_sq = _jax_sum_sq(a_c, 0, jnp)
-        if not bool(
-            jnp.all(
-                _bound_guard(
-                    ax_sq, ax_sq, None, False, lo_sq_res, hi_sq, lo_norm, hi_bound, jnp.isfinite
-                )
+        all_safe = jnp.all(
+            _bound_guard(
+                ax_sq, ax_sq, None, False, lo_sq_res, hi_sq, lo_norm, hi_bound, jnp.isfinite
             )
-        ):
+        )
+        if isinstance(all_safe, Tracer) or not bool(all_safe):
             return None
         return r_norm / (jnp.sqrt(ax_sq) + b_norm)
     x_dt = np.dtype(getattr(x, "dtype", res_dtype))
@@ -813,10 +794,9 @@ def jax_eager_fast_error(
             return None
     x_sq = _jax_sum_sq(x_c, 0, jnp)
     bound = norm_c * jnp.sqrt(x_sq)
-    if not bool(
-        jnp.all(
-            _bound_guard(x_sq, bound, norm_c, True, lo_sq_x, hi_sq, lo_norm, hi_bound, jnp.isfinite)
-        )
-    ):
+    all_safe = jnp.all(
+        _bound_guard(x_sq, bound, norm_c, True, lo_sq_x, hi_sq, lo_norm, hi_bound, jnp.isfinite)
+    )
+    if isinstance(all_safe, Tracer) or not bool(all_safe):
         return None
     return r_norm / (bound + b_norm)

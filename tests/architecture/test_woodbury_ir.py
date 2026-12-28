@@ -276,8 +276,8 @@ def test_malformed_solve_cannot_reach_checker(fault, monkeypatch):
         extended = replace(p, body=(*p.body[:offset], duplicate, *p.body[offset:]))
         bad = _edit(extended, action, inputs=(action.inputs[0], clone))
     elif fault == "residual_input":
-        i = first("sub")
-        bad = _edit(p, i, inputs=(i.inputs[0], i.inputs[0]))
+        i = first("backward_error_metrics")
+        bad = _edit(p, i, inputs=(i.inputs[2], *i.inputs[1:]))
     else:
         i = [i for i in p.body if i.op == "all"][-1]
         bad = _edit(p, i, static=(("axis", (1,)),))

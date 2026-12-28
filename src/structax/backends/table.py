@@ -95,6 +95,7 @@ def array_capability(name):
         "max",
         # Bounds and uniqueness of stored indices, for one leaf or mapped blocks.
         "astype",
+        "backward_error_metrics",
         "ge",
         "lt",
         "map",

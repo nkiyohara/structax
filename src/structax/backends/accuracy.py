@@ -235,6 +235,16 @@ class Accuracy:
         The norms are unscaled physical 2-norms, per column. No operator action or
         additional norm reduction is performed; the error retains overflow-safe scaling.
         """
+        emit = getattr(self.k, "backward_error_metrics", None)
+        if emit is not None and emit.tracing() and self._active_backend_name(a_x, b) is None:
+            if norm is None:
+                return emit(a_x, x, b)
+            if isinstance(norm, (int, float, np.integer, np.floating)) and not isinstance(
+                norm, (bool, np.bool_)
+            ):
+                real_dt = np.finfo(np.dtype(self._residual_format(a_x, b)[0])).dtype
+                norm = self.k.constant(b, value=float(norm), dtype=real_dt)
+            return emit(a_x, x, b, norm)
         fast = self._guarded_metrics(a_x, x, b, norm)
         if fast is not None:
             return fast
