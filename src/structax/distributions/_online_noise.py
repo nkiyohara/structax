@@ -71,6 +71,17 @@ def _floor_exp(x: Any) -> Any:
     return k.where(_is_subnormal(x), info.minexp - 1, normal_exp)
 
 
+def mask_nonfinite(gate: Gate, x: Any) -> tuple[Any, Gate]:
+    """Record nonfinite entries of `x` and zero them, or all of `x` once `gate` has failed.
+
+    `Gate.check_finite` also zeroes the finite entries beside a new failure, so its
+    result waits for a reduction over the whole array. Products only need finite
+    operands, and masking by entry lets one pass compute them with the verdict.
+    """
+    finite = k.isfinite(stop_gradient(x))
+    return k.where(finite & gate.ok, x, 0), gate.require(k.all(finite))
+
+
 def _peak_exponent(x: Any, *, axis: int | None = None) -> Any:
     """Binary exponent of the largest finite component along ``axis`` (or globally)."""
     if not prod(x.shape):
@@ -402,8 +413,10 @@ class DiagonalWhitener:
         return k.where((_rows(self.weight, values) == 0) & ~k.isfinite(values), 0, values)
 
     def sanitize(self, gate: Gate) -> tuple[DiagonalWhitener, Gate]:
-        weight, gate = gate.check_finite(self.weight)
-        return DiagonalWhitener(weight, self.exponent), gate
+        # A constant weight stays constant, since it does not depend on the gate.
+        finite = k.isfinite(stop_gradient(self.weight))
+        weight = k.where(finite, self.weight, 0)
+        return DiagonalWhitener(weight, self.exponent), gate.require(k.all(finite))
 
     def effective_exp(self) -> Any:
         base = _floor_exp(self.weight)
@@ -533,6 +546,7 @@ def prepare_whitener(
     if isinstance(value, PositiveScalar):
         value = value.value
         strict = True
+    literal = value if isinstance(value, (int, float)) else None
     if getattr(value, "shape", ()) not in ((), (rows,)):
         raise ValueError("noise must be scalar, diagonal or a square operator")
     value = value * k.ones((rows,), like=like, dtype=like.dtype)
@@ -546,6 +560,9 @@ def prepare_whitener(
     # (0.25, 1] and its derivative -1 / (w * 2^shift)^2 O(1) without overflow or FTZ.
     real_info = np.finfo(canonical_dtype(w))
     hi_thresh = float(2.0 ** (real_info.maxexp // 2 - 4))
+    if literal is not None and literal <= hi_thresh:
+        # The size of a Python number is known before tracing.
+        return DiagonalWhitener(1 / w), gate
     w_det = stop_gradient(w)
     large = k.isfinite(w_det) & (w_det > hi_thresh)
     _, w_exp = k.frexp(k.where(large, w_det, 1))

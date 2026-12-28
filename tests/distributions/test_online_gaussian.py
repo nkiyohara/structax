@@ -12,6 +12,8 @@ from support.arrays import assert_close, to_host_array
 import structax as stx
 from structax.backends import scaled_mul3
 from structax.distributions import Gaussian, OnlineGaussian
+from structax.distributions._online_noise import prepare_whitener
+from structax.distributions._online_rows import block_resolution
 from structax.distributions._online_update import (
     BandedGramUpdate,
     Buffer,
@@ -3752,6 +3754,215 @@ def test_repeated_eager_updates_reuse_the_compiled_scan(dtype):
     try:
         # Control: a changed body does compile, so the listener sees this backend.
         jax.block_until_ready(jax.jit(lambda x: x + 1)(y))
+        assert compiled
+        update()
+        compiled.clear()
+        update()
+        assert not compiled
+    finally:
+        jax.monitoring.unregister_event_duration_listener(record)
+
+
+def test_block_verdict_reads_the_stored_root(dtype):
+    """The resolution check follows the rounded root, not an algebraic variance update."""
+    eps = np.finfo(dtype).eps
+    limit = eps**-0.5
+    h, y, mean = np.ones((1, 2), dtype=dtype), np.ones(1, dtype=dtype), np.zeros(2, dtype=dtype)
+    initial = Gaussian.from_covariance(stx.dense(np.eye(2, dtype=dtype))).online()
+    whitener, gate = prepare_whitener(1, y, 1.0, None, initial._entries, initial.status)
+    verdicts, recurrence = [], []
+    # Observing the sum resolves the large shared component s of the two coordinates. The
+    # variance left in the second is (s² + d² + s² d²) / (1 + 4 s² + d²), the limit here.
+    shared = dtype(0.4 * eps**-0.375)
+    square = float(shared) ** 2
+    contrast = np.sqrt((limit * (1 + 4 * square) - square) / (1 + square - limit))
+    for step in range(-32, 32):
+        d = dtype(contrast) * dtype(1 + step * eps)
+        root = np.array([[shared, 0], [shared, d]], dtype=dtype)
+        plan = plan_update("dense", root, mean, stx.dense(h), y, 1.0)
+        factor, _, status = plan.run(root, mean, y, whitener, initial._entries, gate)
+        factor = to_host_array(factor)
+        verdicts.append(int(status) == stx.Status.OK)
+        assert verdicts[-1] == np.all(np.sum(factor * factor, axis=1) <= limit)
+        covariance = root @ root.T
+        cross = covariance @ h[0]
+        variance = np.diag(covariance) - cross**2 / (1 + h[0] @ cross)
+        recurrence.append(bool(np.all(variance <= limit)))
+    # The sweep crosses the limit. The recurrence cancels s² and drifts from the root.
+    assert 0 < sum(verdicts) < len(verdicts)
+    assert verdicts != recurrence
+
+
+@pytest.mark.parametrize("bad", [np.inf, -np.inf, np.nan, "large"])
+@pytest.mark.parametrize("observed", [True, False])
+def test_resolved_root_is_finite(backend, dtype, bad, observed):
+    """The row norms refute a nonfinite entry even where nothing was observed."""
+    a = arrays(backend, dtype)
+    root = np.eye(3, dtype=dtype)
+    design = a([[1, 0, 0]])
+    ok = backend.array(np.zeros((), dtype=np.int32))
+    assert block_resolution(a(root), design, a([1]), ok) == stx.Status.OK
+    root[0 if observed else 2, 1] = np.finfo(dtype).max if bad == "large" else bad
+    assert block_resolution(a(root), design, a([1]), ok) == stx.Status.UNRESOLVED
+
+
+@pytest.mark.parametrize(
+    "gains, resolved",
+    [((0.4, 0.4), True), ((0.6, 0.6), False), ((1.1, 0), False), ((0, np.inf), False)],
+)
+def test_gain_limit_covers_entries_and_their_sum(autodiff_backend, dtype, gains, resolved):
+    """One entry or only the total can exceed the gain limit. Recovery ignores either row."""
+    a = arrays(autodiff_backend, dtype)
+    info = np.finfo(dtype)
+    limit = float(info.eps) ** -0.75
+    initial = Gaussian.from_covariance(stx.dense(a(np.eye(2)))).online()
+    first, second = (min(np.sqrt(g * limit), float(info.max) / 2) for g in gains)
+    # The second row resolves the contrast that the first one leaves uncertain.
+    rows = a([[first, second], [first, -second]])
+
+    def update(h):
+        return initial.condition(stx.dense(h), a([1, 1]), noise=1.0)
+
+    assert update(rows).status == (stx.Status.OK if resolved else stx.Status.UNRESOLVED)
+    if not resolved:
+        slope = grad(autodiff_backend, lambda h: stx.recover(update(h), initial).mean().sum(), rows)
+        check(slope, np.zeros((2, 2)))
+
+
+@pytest.mark.parametrize("overflow", ["mean", "root"])
+def test_block_recovers_from_an_overflowing_carry(autodiff_backend, dtype, overflow):
+    """A row that overflows its result must not poison derivatives through the next row."""
+    a = arrays(autodiff_backend, dtype)
+    big = 0.9 * float(np.finfo(dtype).max)
+    initial = Gaussian.from_covariance(stx.dense(a(np.eye(2)))).online()
+    if overflow == "mean":
+        # The second mean moves by almost the whole innovation, past the largest number.
+        state = replace(initial, _factor=a([[100, 0], [100, 1]]), _rhs=a([0, big]))
+        rows, y = a([[1, 0], [1, 1]]), a([big, 1])
+    else:
+        # Contracting the second row of the root along (-0.38, 0.92) lengthens its first entry.
+        big = 0.98 * float(np.finfo(dtype).max)
+        state = replace(initial, _factor=a([[-0.38, 0.92], [big, big]]))
+        rows, y = a([[1.1, 0], [1, 1]]), a([1, 1])
+
+    def update(h, r):
+        return state.condition(stx.dense(h), y, noise=r)
+
+    noise = a(1.0)
+    failed = update(rows, noise)
+    assert failed.status == stx.Status.UNRESOLVED
+    recovered = stx.recover(failed, state)
+    assert np.array_equal(to_host_array(recovered._factor), to_host_array(state._factor))
+    assert np.array_equal(to_host_array(recovered._rhs), to_host_array(state._rhs))
+
+    def loss(h, r):
+        result = stx.recover(update(h, r), state)
+        return (result._rhs / big).sum() + (result._factor / big).sum()
+
+    check(grad(autodiff_backend, lambda h: loss(h, noise), rows), np.zeros((2, 2)))
+    check(grad(autodiff_backend, lambda r: loss(rows, r), noise), 0)
+
+
+def test_python_noise_matches_array_noise(backend, dtype):
+    """A Python number skips the exponent split only where the split is the identity."""
+    a = arrays(backend, dtype)
+    prior = Gaussian.from_covariance(stx.dense(a([[2, 0.5], [0.5, 1]])))
+    initial = prior.online()
+    h, y = stx.dense(a([[1, 2], [0, 1]])), a([1, 3])
+    info = np.finfo(dtype)
+    threshold = 2.0 ** (info.maxexp // 2 - 4)
+    cases = [0.3, 1, threshold, 2 * threshold, float(info.max) / 4, 0.0, -1.0, np.inf, np.nan]
+    for noise in cases:
+        literal = initial.condition(h, y, noise=noise)
+        array = initial.condition(h, y, noise=a(noise))
+        assert literal.status == array.status
+        assert (literal.status == stx.Status.OK) == (0 < noise < np.inf)
+        tol = 8 * info.eps
+        assert_close(literal.mean(errors="nan"), array.mean(errors="nan"), rtol=tol, atol=0)
+        assert_close(literal._factor, array._factor, rtol=tol, atol=tol)
+        if backend.name == "jax":
+            expected = jax.tree_util.tree_structure(initial)
+            assert jax.tree_util.tree_structure(literal) == expected
+            assert jax.tree_util.tree_structure(array) == expected
+
+
+@pytest.mark.parametrize("exponent", [-30, 0, 20])
+def test_scaled_update_derivatives(autodiff_backend, dtype, exponent):
+    """Derivatives of θ y / (1 + θ) do not depend on the unit of the state."""
+    a = arrays(autodiff_backend, dtype)
+    scale = 2.0 ** (exponent if dtype == np.float32 else 8 * exponent)
+    prior = Gaussian.from_covariance(stx.dense(a(np.diag([scale, 4 * scale]) * scale)))
+    initial = prior.online()
+
+    def mean(theta):
+        weight = theta * a(1 / scale) * a(1 / scale)
+        state = initial.condition(stx.dense(a([[1, 0]])), a([scale]), noise_precision=weight)
+        return state.mean()[0] / scale
+
+    theta = a(1.0)
+    check(mean(theta), 0.5)
+    check(grad(autodiff_backend, mean, theta), 0.25)
+    if autodiff_backend.name == "jax":
+        check(jax.jvp(mean, (theta,), (theta,))[1], 0.25)
+        check(jax.jit(jax.hessian(mean))(theta), -0.25)
+
+
+def matrix_operations(jaxpr, shape):
+    """Primitives whose result has the given shape, including nested programs."""
+    names = []
+    for equation in jaxpr.eqns:
+        names += [equation.primitive.name for out in equation.outvars if out.aval.shape == shape]
+        for value in equation.params.values():
+            for item in value if isinstance(value, (tuple, list)) else (value,):
+                program = getattr(item, "jaxpr", item)
+                if hasattr(program, "eqns"):
+                    names += matrix_operations(program, shape)
+    return names
+
+
+def test_single_row_update_scans_the_root_once(dtype):
+    """The block verdict covers finiteness, so one row needs no scan or identity of its own."""
+    n = 5
+    state = Gaussian.from_covariance(stx.dense(jnp.eye(n, dtype=dtype))).online()
+
+    def operations(rows):
+        def update(state, h, y):
+            return state.condition(stx.dense(h), y, noise=1.0)
+
+        h, y = jnp.ones((rows, n), dtype=dtype), jnp.ones(rows, dtype=dtype)
+        return matrix_operations(jax.make_jaxpr(update)(state, h, y).jaxpr, (n, n))
+
+    single = operations(1)
+    assert "is_finite" not in single
+    # An identity compares a row index with a column index.
+    assert not {"eq", "iota", "eye"} & set(single)
+    # Control: rows of a block hand on arrays that are scanned in between.
+    assert "is_finite" in operations(2)
+    assert "eq" in matrix_operations(jax.make_jaxpr(lambda: jnp.eye(n))().jaxpr, (n, n))
+
+
+@pytest.mark.parametrize("entry", [1.0, 0.0])
+def test_repeated_eager_row_updates_do_not_compile(dtype, entry):
+    """One eager row takes its underflow branch without compiling a new conditional."""
+    state = Gaussian.from_covariance(stx.dense(jnp.eye(3, dtype=dtype))).online()
+    # A zero projection entry needs the underflow check, and the other row skips it.
+    observation, y = stx.dense(jnp.array([[1, 1, entry]], dtype=dtype)), jnp.ones(1, dtype=dtype)
+    compiled = []
+
+    def record(event, duration, **_):
+        if "backend_compile" in event:
+            compiled.append(event)
+
+    def update():
+        updated = state.condition(observation, y, noise=1.0)
+        assert updated.status == stx.Status.OK
+
+    jax.monitoring.register_event_duration_secs_listener(record)
+    try:
+        # Control: a conditional with fresh closures does compile again.
+        for _ in range(2):
+            compiled.clear()
+            jax.lax.cond(y[0] > 0, lambda: y + 1, lambda: y)
         assert compiled
         update()
         compiled.clear()

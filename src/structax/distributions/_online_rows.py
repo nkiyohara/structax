@@ -12,12 +12,12 @@ import numpy as np
 from .. import kernels as k
 from .._domain import stop_gradient
 from ..backends import backend_of, canonical_dtype
-from ..kernels.safe_math import Gate, guarded_branch, sanitize_for_recover, weighted_norm_sq
+from ..kernels.safe_math import Gate, guarded_branch, weighted_norm_sq
 from ..operators import Dense, Diagonal, Identity, Operator, Product, Selection
 from ..operators.helpers import checked_index_data
-from ..result import Status
 from ._online_noise import (
     NoiseWhitener,
+    RootWhitener,
     _any_subnormal,
     _cast,
     _diagonal_values,
@@ -25,6 +25,7 @@ from ._online_noise import (
     _is_subnormal,
     _rows,
     _scalar_pair3,
+    mask_nonfinite,
 )
 
 Hold = Callable[[str, Any], Any]
@@ -154,7 +155,7 @@ def prepare_dense_rows(
     n = rhs.shape[0]
     observed = whitener.mask_missing(_cast(y, rhs))
     whitener, gate = whitener.sanitize(gate)
-    observed, gate = gate.check_finite(observed)
+    observed, gate = mask_nonfinite(gate, observed)
     if local is not None:
         indices, design, gate = _prepare_local_design(local, rhs, whitener, entries_fn, gate, hold)
         if design.ndim == 1:
@@ -167,8 +168,11 @@ def prepare_dense_rows(
         design, code = entries_fn(observation)
         gate = gate.merge(code)
         design = whitener.mask_missing(design)
-    design, gate = gate.check_finite(design)
+    design, gate = mask_nonfinite(gate, design)
     design, observed, weight, weight_exp = whitener.potter_rows(design, observed)
+    if isinstance(whitener, RootWhitener):
+        # Combining finite rows can still overflow.
+        design, gate = mask_nonfinite(gate, design)
     return PreparedDenseRows(design, observed, weight, weight_exp, gate)
 
 
@@ -339,73 +343,59 @@ def _potter_underflow_ok(
 
 def potter_row(
     carry: tuple[Any, Any, Any], data: tuple[Any, ...], hold: Hold
-) -> tuple[tuple[Any, Any, Any], Any]:
+) -> tuple[Any, Any, Any]:
     """Assimilate one row with covariance S Sᴴ and smooth updates at zero weight.
 
+    The row and the carry must be finite, but the new root and mean may not be.
     `hold` checks the row's image under the root and the update column.
     """
     root, mean, status = carry
-    if len(data) == 4:
-        row, observed, weight, w_exp = data
-    else:
-        row, observed, weight = data
-        w_exp = None
+    row, observed, weight, w_exp = (*data, None)[:4]
     gate = Gate.start(status)
-    u = hold("projection", k.conj(row @ root))
-    # A rejected projection must be finite before the matrix product and
-    # squared norm, since even a zero recovery cotangent times infinity is NaN.
-    detached = stop_gradient(u)
-    w_det = stop_gradient(weight)
-    half_exp = None if w_exp is None else w_exp // 2
-    detached_w = detached if half_exp is None else k.ldexp(detached, half_exp)
-    u, gate = gate.check(
-        u,
-        k.all(k.isfinite(detached)) & k.isfinite(weighted_norm_sq(detached_w, w_det, ops=k)),
-    )
-    spread_ok = gate.ok
-    u_det = stop_gradient(u)
-    row_det = stop_gradient(row)
-    info = np.finfo(canonical_dtype(k.real(u)))
-    eps = info.eps
+    info = np.finfo(canonical_dtype(k.real(root)))
     tiny = float(info.tiny)
-    u_mag = k.component_abs(u_det)
-    row_mag = k.component_abs(row_det)
-    if prod(row.shape):
-        ur_max = k.max(
-            k.stack(
-                (k.where(k.isfinite(u_mag), u_mag, 0), k.where(k.isfinite(row_mag), row_mag, 0))
-            ),
-            axis=1,
-        )
-        u_max, row_max = ur_max[0], ur_max[1]
-    else:
-        u_max = k.zeros((), dtype=u_mag.dtype, like=u_mag)
-        row_max = k.zeros((), dtype=row_mag.dtype, like=row_mag)
-    # Rescale u only when it is tiny relative to row (small S), keeping normal
-    # paths, GPU scheduling, and reverse-mode AD identical to base.
-    rescale = (
-        spread_ok
-        & (u_max >= tiny)
-        & (u_max < tiny**0.75)
-        & (u_max < 0.5 * row_max)
-        & k.isfinite(u_max)
-    )
-    u_scale = k.where(rescale, u_max, 1)
-    u_inv = guarded_branch(rescale, lambda s: 1 / s, 1, u_scale, safe_true=1)
-    column = hold("projection", root @ (u * u_inv))
-    # A small weight can keep the gain finite even when S u overflows.
-    # Keep infinity out of the weight pullback on recovered lanes.
-    column, gate = gate.check_finite(column)
-    u_w = u if half_exp is None else k.ldexp(u, half_exp)
-    gain = weighted_norm_sq(u_w, sanitize_for_recover(weight, spread_ok), ops=k)
+    half_exp = None if w_exp is None else w_exp // 2
+
+    def whitened(image: Any) -> Any:
+        return image if half_exp is None else k.ldexp(image, half_exp)
+
+    image = hold("projection", k.conj(row @ root))
     # The root contracts by alpha = sqrt(1 + gain) along u. Allow diffuse
     # priors but leave a margin below 1/eps for forming S Sᴴ in as_gaussian.
-    gate = gate.require(k.isfinite(gain) & (gain <= eps**-0.75))
-    # A rejected row can overflow the prediction. Even finite predictions
-    # and observations can overflow on subtraction, poisoning a zero gain.
-    innovation = observed - gate.sanitize(row) @ mean
-    safe_innov, gate = gate.check_finite(innovation)
+    # Each term bounds the gain from below, so an entry above the limit, or a
+    # nonfinite one, already refutes it. Masking such entries one at a time keeps
+    # every later product finite, since even a zero recovery cotangent times
+    # infinity is NaN. It also lets one pass over the row reach all verdicts.
+    gain_limit = info.eps**-0.75
+    w_det = stop_gradient(weight)
+    image_det = stop_gradient(image)
+    image_w = whitened(image_det)
+    admissible = k.real((k.conj(image_w) * w_det) * image_w) <= gain_limit
+    u = k.where(admissible, image, 0)
+    u_w = whitened(u)
+    gain = weighted_norm_sq(u_w, weight, ops=k)
+    # Even finite predictions and observations can overflow on subtraction,
+    # poisoning a zero gain.
+    innovation = observed - row @ mean
+    gate = gate.require(
+        k.all(admissible) & (gain <= gain_limit) & k.all(k.isfinite(stop_gradient(innovation)))
+    )
+    safe_innov = gate.sanitize(innovation)
 
+    # Rescale u only when it is tiny relative to row (small S), so that a normal
+    # update multiplies the stored root by u itself.
+    u_det, row_det = stop_gradient(u), stop_gradient(row)
+    u_mag = k.where(admissible, k.component_abs(image_det), 0)
+    if prod(row.shape):
+        u_max, row_max = k.max(u_mag), k.max(k.component_abs(row_det))
+    else:
+        u_max = row_max = k.zeros((), dtype=u_mag.dtype, like=u_mag)
+    rescale = (u_max >= tiny) & (u_max < tiny**0.75) & (u_max < 0.5 * row_max)
+    u_scale = k.where(rescale, u_max, 1)
+    column = hold("projection", root @ (u / u_scale))
+    # A small weight can keep the gain finite even when S u overflows.
+    # Keep infinity out of the weight pullback on recovered lanes.
+    column, gate = mask_nonfinite(gate, column)
     weight = gate.sanitize(weight)
     alpha = k.sqrt(1 + gate.sanitize(gain))
 
@@ -457,45 +447,53 @@ def potter_row(
             | _any_subnormal(row_det)
             | _is_subnormal(w_det)
         )
-        ok_check = backend_of(root).cond(
-            need_check,
-            lambda: _potter_underflow_ok(
+
+        def check_underflow() -> Any:
+            return _potter_underflow_ok(
                 root,
                 row_det,
                 u_det,
                 column,
                 mean,
-                safe_innov,
+                innovation,
                 w_det,
-                gate.sanitize(gain),
+                gain,
                 u_max,
                 rescale,
                 w_exp,
-            ),
-            lambda: k.ones((), dtype=np.bool_, like=gate.ok),
-        )
-        gate = gate.require(ok_check)
+            )
 
-    return (root_new, mean_new, gate.status), gate.status
+        xp = backend_of(root)
+        if not xp.is_concrete(need_check):
+            skipped = k.ones((), dtype=np.bool_, like=gate.ok)
+            gate = gate.require(xp.cond(need_check, check_underflow, lambda: skipped))
+        elif need_check:
+            # Eager JAX would compile a conditional again for each new closure.
+            gate = gate.require(check_underflow())
+
+    return root_new, mean_new, gate.status
 
 
 def block_resolution(
     root: Any, design: Any, weight: Any, status: Any, *, weight_exp: Any = None
 ) -> Any:
-    """Compare one block's observed precision to final marginal variances (grouping-local)."""
+    """Compare one block's observed precision to final marginal variances (grouping-local).
+
+    The variances are the row norms of the root as it is stored. An infinite or NaN
+    entry makes its row's norm fail the comparison even for an unobserved coordinate,
+    so a resolved root is also finite.
+    """
     # Later rows can resolve directions left uncertain by the first row.
     # Compare the whole block's observed precision to the final marginal
     # variances, requiring half the digits to survive as in batch conditioning.
     # The verdict belongs to this block: it neither sees earlier blocks nor
     # anticipates later ones, so it depends on how the rows are grouped.
     gate = Gate.start(status)
-    root = stop_gradient(gate.sanitize(root))
+    root = stop_gradient(root)
     variance = k.sum(k.real(root * k.conj(root)), axis=1)
-    w_root = k.sqrt(stop_gradient(weight))
+    design = stop_gradient(design)
     if weight_exp is not None:
-        w_root = k.ldexp(w_root, weight_exp // 2)
-    weighted = w_root[:, None] * stop_gradient(design)
-    precision = k.sum(k.abs(gate.sanitize(weighted)) ** 2, axis=0)
+        design = k.ldexp(design, weight_exp[:, None] // 2)
+    precision = weighted_norm_sq(design, stop_gradient(weight)[:, None], axis=0, ops=k)
     limit = np.finfo(canonical_dtype(variance)).eps ** -0.5
-    resolved = k.all(precision * variance <= limit)
-    return gate.require(resolved, failure=Status.UNRESOLVED).status
+    return gate.require(~gate.ok | k.all(precision * variance <= limit)).status
