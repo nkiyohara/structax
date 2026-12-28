@@ -4,6 +4,7 @@ from typing import Any
 
 from ... import kernels as k
 from ...calculus.lowrank import PROOF, concat_lowrank, lowrank, thin_parts, thin_requests
+from ...calculus.weights import Weight
 from ...checks import pivot_tolerance
 from ...errors import Unsupported
 from ...ir import ask, guard, require, verify_promise
@@ -195,11 +196,7 @@ def lstsq_right_diagonal(a: Product, vector: Any, rtol: float | None, rank: int 
 
 
 def _root_weight(weight):
-    if isinstance(weight, PositiveScalar):
-        return True
-    if type(weight) in (int, float, complex):
-        return weight.imag == 0 and 0 < weight.real < float("inf")
-    return hasattr(weight, "shape") and weight.shape == ()
+    return Weight(weight).is_positive or getattr(weight, "shape", None) == ()
 
 
 def _sqrt_weight(weight, like):

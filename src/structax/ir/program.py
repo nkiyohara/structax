@@ -6,9 +6,21 @@ from typing import Any
 
 from .. import kernels
 from ..errors import Unsupported
+from ..fields import PyTreeNode
 from ..kernels.cost import Poly, Work
 from ..kernels.declare import SymbolicValue
 from .pretty import format_instruction, format_program, format_region
+
+
+def _binary(kernel, *, reflected=False):
+    """Let structured operands handle their own arithmetic before tracing array kernels."""
+
+    def apply(self, other):
+        if isinstance(other, PyTreeNode):
+            return NotImplemented
+        return kernel(other, self) if reflected else kernel(self, other)
+
+    return apply
 
 
 @dataclass(frozen=True, eq=False)
@@ -33,53 +45,23 @@ class Value(SymbolicValue):
     repeats: tuple[int | Poly, ...] = ()
     source: "Value | None" = field(default=None, repr=False)
 
-    def __add__(self, other):
-        return kernels.add(self, other)
-
-    def __radd__(self, other):
-        return kernels.add(other, self)
-
-    def __sub__(self, other):
-        return kernels.sub(self, other)
-
-    def __rsub__(self, other):
-        return kernels.sub(other, self)
-
-    def __mul__(self, other):
-        return kernels.mul(self, other)
-
-    def __rmul__(self, other):
-        return kernels.mul(other, self)
-
-    def __truediv__(self, other):
-        return kernels.div(self, other)
-
-    def __rtruediv__(self, other):
-        return kernels.div(other, self)
-
-    def __matmul__(self, other):
-        return kernels.matmul(self, other)
-
-    def __rmatmul__(self, other):
-        return kernels.matmul(other, self)
-
-    def __lt__(self, other):
-        return kernels.lt(self, other)
-
-    def __le__(self, other):
-        return kernels.le(self, other)
-
-    def __gt__(self, other):
-        return kernels.gt(self, other)
-
-    def __ge__(self, other):
-        return kernels.ge(self, other)
-
-    def __and__(self, other):
-        return kernels.logical_and(self, other)
-
-    def __rand__(self, other):
-        return kernels.logical_and(other, self)
+    __add__ = _binary(kernels.add)
+    __radd__ = _binary(kernels.add, reflected=True)
+    __sub__ = _binary(kernels.sub)
+    __rsub__ = _binary(kernels.sub, reflected=True)
+    __mul__ = _binary(kernels.mul)
+    __rmul__ = _binary(kernels.mul, reflected=True)
+    __truediv__ = _binary(kernels.div)
+    __rtruediv__ = _binary(kernels.div, reflected=True)
+    __matmul__ = _binary(kernels.matmul)
+    __rmatmul__ = _binary(kernels.matmul, reflected=True)
+    __lt__ = _binary(kernels.lt)
+    __le__ = _binary(kernels.le)
+    __gt__ = _binary(kernels.gt)
+    __ge__ = _binary(kernels.ge)
+    __and__ = _binary(kernels.logical_and)
+    __rand__ = _binary(kernels.logical_and, reflected=True)
+    __or__ = _binary(kernels.logical_or)
 
     def __neg__(self):
         return kernels.neg(self)
@@ -105,9 +87,6 @@ class Value(SymbolicValue):
     @property
     def ndim(self):
         return len(self.shape)
-
-    def __or__(self, other):
-        return kernels.logical_or(self, other)
 
     def __invert__(self):
         return kernels.logical_not(self)

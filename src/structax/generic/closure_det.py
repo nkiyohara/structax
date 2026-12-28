@@ -10,6 +10,7 @@ import numpy as np
 from .. import checks, kernels
 from ..calculus.cancellation import resolved_form
 from ..calculus.closure_parts import Array, determinant_of_part
+from ..calculus.weights import Weight
 from ..errors import Unsupported
 from ..fields import array_leaves
 from ..ir import Value, ask, guard, require, verify_promise
@@ -29,7 +30,6 @@ from ..operators import (
     Operator,
     Orthonormal,
     Permutation,
-    PositiveScalar,
     Product,
     Sum,
     Triangular,
@@ -42,7 +42,6 @@ from ..operators import (
     operators_in,
 )
 from ..operators.expressions import is_real
-from ..operators.helpers import weight_dtype, weight_value
 from ..properties import hermitian, positive_definite, positive_semidefinite, unitary
 from ..queries import (
     LogAbsDet,
@@ -143,8 +142,8 @@ def slogdet_product(a: Product) -> tuple[Array, Array]:
 
 
 def _unit_phase(value):
-    radius = kernels.abs(value)
-    return value / kernels.where(radius > 0, radius, kernels.constant(value=1, dtype=radius.dtype))
+    _, phase, _ = Weight(value).split_phase()
+    return phase
 
 
 def _phase_sources(a, repeat=1):
@@ -193,7 +192,7 @@ def _exact_octants(source):
         if values is None:
             return kernels.constant(value=True, dtype="bool")
     elif isinstance(source, Sum) and len(source.terms) == 1:
-        values = weight_value(source.weights[0], working_precision(source))
+        values = Weight(source.weights[0]).as_dtype(working_precision(source))
     elif isinstance(source, Operator):
         return kernels.constant(value=False, dtype="bool")
     else:
@@ -547,9 +546,8 @@ def slogdet_weighted(a: Sum) -> tuple[Array, Array]:
     """det(c A) = cⁿ det A, for a sum of one term."""
     phase, magnitude = _ask_slogdet(a.terms[0])
     (weight,) = a.weights
-    weight = weight_value(weight, working_precision(a))
-    absolute = kernels.abs(weight)
-    unit = _unit_phase(weight)
+    weight = Weight(weight).as_dtype(working_precision(a))
+    absolute, unit, _ = Weight(weight).split_phase()
     order = int(a.shape[0])
     if order == 0:
         return phase, magnitude
@@ -925,28 +923,21 @@ def logdet_weighted(a: Sum) -> Array:
     """
     (w,), (part,) = a.weights, a.terms
     # A real scalar remains real even when the operator has complex entries.
-    weight = weight_value(w, real_dtype(a) if is_real(weight_dtype(w)) else working_precision(a))
+    coefficient = Weight(w)
+    weight = coefficient.as_dtype(real_dtype(a) if coefficient.is_real else working_precision(a))
     finite = kernels.isfinite(weight)
     n = int(a.shape[0])
     if not n:
         return guard(kernels.constant(value=0, dtype=real_dtype(a)), require(finite))
 
-    if (
-        factored_forms.positive_literal_weights(a)
-        or isinstance(w, PositiveScalar)
-        or positive_semidefinite in core.properties_of(part)
-    ):
+    if coefficient.is_positive or positive_semidefinite in core.properties_of(part):
         scale = kernels.real(weight) if weight.dtype.kind == "c" else weight
         valid = scale > 0
         if weight.dtype.kind == "c":
             valid = valid & kernels.eq(kernels.imag(weight), 0)
     else:
-        scale = kernels.abs(weight)
-        valid = scale > 0
-        safe = finite & valid
-        phase = checked_input(weight, safe) / checked_input(scale, safe)
-        # An unknown phase must not let the substituted unit refute definiteness.
-        part = _absorb_logdet_phase(part, kernels.where(finite, phase, np.nan))
+        scale, phase, valid = Weight(weight).split_phase(finite=finite)
+        part = _absorb_logdet_phase(part, phase)
         if part is None:
             raise Unsupported("the weight's phase must be checked on the whole operator")
 

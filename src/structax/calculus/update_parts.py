@@ -6,7 +6,7 @@ from math import prod, sqrt
 from operator import itemgetter, matmul
 
 from .. import kernels
-from ..backends import array_dtype
+from ..calculus.weights import Weight
 from ..checks import column_norm
 from ..fields import literal_one
 from ..operators import (
@@ -352,10 +352,7 @@ def lowrank_gram_root(base, basis):
 
 def hermitian_update_core(base, basis, middle, weight, dtype, *, definite=True):
     """A shared core I + G¹ᐟ² C G¹ᐟ², valid even for singular G and C."""
-    if (
-        isinstance(middle, Identity)
-        and array_dtype(weight if hasattr(weight, "dtype") else type(weight)).kind != "c"
-    ):
+    if isinstance(middle, Identity) and Weight(weight).is_real:
         left, right = lowrank_factors(basis, middle, basis.H)
         small = lowrank_core(base, left, right, weight, dtype)
     else:

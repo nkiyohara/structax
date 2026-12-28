@@ -660,7 +660,7 @@ def _combine_direct_sum(a, kind):
                 value = identity(part.shape[0], dtype=a.dtype)
             else:
                 value = diag(_diagonal_entries(term, a.dtype, term.values)[start:end])
-            terms.append(value * weight)
+            terms.append(weight * value)
         combined = reduce(add, terms)
         if (
             isinstance(combined, Sum)
