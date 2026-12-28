@@ -310,7 +310,9 @@ def with_selection(function, *args):
 
 def conditional(test, yes, no):
     if torch.compiler.is_compiling():
-        if _selection.active:
+        # Nested torch.func transforms cannot differentiate torch.cond
+        # reliably, even when the predicate itself has been detached.
+        if _selection.active or torch._C._are_functorch_transforms_active():
             return tree_map(lambda a, b: torch.where(test, a, b), yes(), no())
         if is_dynamo_compiling():
             return torch.cond(
@@ -320,8 +322,9 @@ def conditional(test, yes, no):
             return torch.cond(
                 test, lambda: tree_map(torch.clone, yes()), lambda: tree_map(torch.clone, no())
             )
-    if mapped(test):
-        # The lanes of a map can disagree, so each takes its own result.
+    if torch.jit.is_tracing() or mapped(test):
+        # A Python truth test would freeze the traced example's branch.
+        # Mapped lanes can also disagree on the predicate.
         return tree_map(lambda x, y: torch.where(test, x, y), yes(), no())
     return yes() if test else no()
 

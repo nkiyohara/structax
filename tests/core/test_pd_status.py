@@ -167,3 +167,36 @@ def test_rotated_graded_spectra(backend, dtype):
             np.testing.assert_array_equal(
                 to_host_array(pd_status(matrix)), to_host_array(spectral(matrix))
             )
+
+
+@pytest.mark.torch
+def test_traced_pd_status_does_not_freeze_the_example():
+    torch = pytest.importorskip("torch")
+    good = torch.eye(2, dtype=torch.float64)
+    bad = torch.diag(torch.tensor([1.0, -1.0], dtype=good.dtype))
+    traced = torch.jit.trace(pd_status, good)
+    assert traced(good) == Status.OK
+    assert traced(bad) == Status.VIOLATED
+    assert traced(torch.tensor(BOUNDARY)) == Status.UNRESOLVED
+
+
+@pytest.mark.torch
+@pytest.mark.parametrize("transform", ["grad", "jvp", "hessian"])
+def test_compiled_pd_status_derivatives(transform):
+    torch = pytest.importorskip("torch")
+
+    def objective(a):
+        return torch.where(pd_status(a) == 0, a.square().sum(), a.sum())
+
+    def directional(a):
+        return torch.func.jvp(objective, (a,), (torch.ones_like(a),))
+
+    derivative = {
+        "grad": torch.func.grad(objective),
+        "jvp": directional,
+        "hessian": torch.func.hessian(objective),
+    }[transform]
+    compiled = torch.compile(derivative, fullgraph=True, backend="eager")
+    good = torch.eye(2, dtype=torch.float64)
+    for a in (good, -good):
+        torch.testing.assert_close(compiled(a), derivative(a), rtol=0, atol=0)
