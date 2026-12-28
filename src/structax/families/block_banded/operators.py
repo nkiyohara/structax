@@ -94,10 +94,14 @@ class BlockBanded(Leaf):
     adjoint_upper: bool = static(default=False)
 
     @property
+    def oriented_block_shape(self):
+        return self._size(self.bands[0].shape[1:])
+
+    @property
     def shape(self):
-        return self._size(
-            tuple(n * width for n, width in zip(self.blocks, self.bands[0].shape[1:], strict=True))
-        )
+        rows, columns = self._size(self.blocks)
+        p, q = self.oriented_block_shape
+        return rows * p, columns * q
 
     @property
     def dtype(self):
@@ -126,7 +130,7 @@ class BlockBanded(Leaf):
 
     def matvec(self, x):
         rows, columns = self._size(self.blocks)
-        p, q = self._size(self.bands[0].shape[1:])
+        p, q = self.oriented_block_shape
         dtype = promote_dtypes(self.dtype, canonical_dtype(x))
         return _band_action(self._bands(), rows, columns, p, q, x, dtype)
 
@@ -307,6 +311,11 @@ class BlockBidiagonal(Leaf):
 
         lower = self.lower != (self.orientation in ("transpose", "adjoint"))
         return parts(self.diagonal), parts(self.off_diagonal), lower
+
+    @property
+    def oriented_block_shape(self):
+        _, b = self._grid()
+        return b, b
 
     @property
     def shape(self):

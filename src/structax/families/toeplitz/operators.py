@@ -39,13 +39,17 @@ class BCCB(Leaf):
         return tuple(self.kernel.shape)
 
     @property
+    def oriented_block_shape(self):
+        return self._size(self.block_shape)
+
+    @property
     def block_shape(self):
         return 1, 1
 
     @property
     def shape(self):
-        r, c = self.block_shape
-        return self._size((prod(self.grid) * r, prod(self.grid) * c))
+        r, c = self.oriented_block_shape
+        return prod(self.grid) * r, prod(self.grid) * c
 
     @property
     def dtype(self):
@@ -71,7 +75,7 @@ class BCCB(Leaf):
 
     def unitary_basis(self):
         """Scalar periodic grids share a tensor product of DFT bases."""
-        if self.block_shape != (1, 1):
+        if self.oriented_block_shape != (1, 1):
             return None
         return kron(*(dft(n).H for n in self.grid))
 
@@ -130,7 +134,7 @@ def lag_sum(a):
     rounding error of a transform, which can pass for a small positive spectrum.
     """
     first = next(term for term in a.terms if isinstance(term, BCCB))
-    n, b = prod(first.grid), first.block_shape[0]
+    n, b = prod(first.grid), first.oriented_block_shape[0]
     lags, magnitudes = [], []
     for weight, term in zip(a.weights, a.terms, strict=True):
         if isinstance(term, Identity):
@@ -157,6 +161,10 @@ class BTTB(Leaf):
     _serializable: ClassVar[bool] = True
     kernel: Array
     grid: tuple[int, ...] = static()
+
+    @property
+    def oriented_block_shape(self):
+        return self._size(self.block_shape)
 
     @property
     def block_shape(self):
@@ -199,14 +207,18 @@ class BlockToeplitz(Leaf):
         return (self.column.shape[0],)
 
     @property
+    def oriented_block_shape(self):
+        return self._size(self.block_shape)
+
+    @property
     def block_shape(self):
         return tuple(self.column.shape[1:])
 
     @property
     def shape(self):
         n = self.grid[0]
-        r, c = self.block_shape
-        return self._size((n * r, n * c))
+        r, c = self.oriented_block_shape
+        return n * r, n * c
 
     @property
     def dtype(self):

@@ -3,6 +3,7 @@
 from typing import Any, NamedTuple
 
 from .base import Recurrence
+from .sizing import krylov_width
 
 
 class _BatchedCG(NamedTuple):
@@ -653,7 +654,9 @@ class Solvers(Recurrence):
             or any(isinstance(t, (int, float)) and t < 0 for t in (rtol, atol))
         ):
             raise ValueError("GMRES needs nonnegative tolerances and limit and a positive restart")
-        width = min(restart, max_iterations, b.shape[0])
+        width = krylov_width(
+            b.shape, solver="gmres", restart=restart, max_iterations=max_iterations
+        )
 
         def solve(rhs):
             ok = self.zeros((), rhs, xp.int32)
@@ -1229,7 +1232,9 @@ class Solvers(Recurrence):
     ):
         """Truncated flexible conjugate directions; saved directions have unit A norm."""
         xp = self.xp
-        width = min(history_size, max(1, max_iterations), max(1, b.shape[0]))
+        width = krylov_width(
+            b.shape, solver="flexible_cg", history_size=history_size, max_iterations=max_iterations
+        )
 
         def column(rhs):
             zero = self.zeros((), rhs, xp.int32)
@@ -1330,7 +1335,7 @@ class Solvers(Recurrence):
         n, count = b.shape
         if not count:
             return self.columns(lambda rhs: (rhs, True, 0, 0), b, n)
-        width = min(n, max(1, restart * count)) if solver == "block_gmres" else n
+        width = krylov_width(b.shape, solver=solver, restart=restart, max_iterations=max_iterations)
         zero = self.zeros((), b, xp.int32)
         threshold = rtol * self.lengths(b) + atol
         storage = self.zeros((width, n), b)
@@ -1449,10 +1454,14 @@ class Solvers(Recurrence):
             status=status,
             frontier=self.zeros((count, n), residual),
         )
-        s = self.while_loop(
-            lambda s: (s.step < max_iterations) & ~xp.all(s.done) & (s.status == 0),
-            outer,
-            initial,
+        s = (
+            self.while_loop(
+                lambda s: (s.step < max_iterations) & ~xp.all(s.done) & (s.status == 0),
+                outer,
+                initial,
+            )
+            if width
+            else initial
         )
         # Finished columns remain independent even if a later block breaks down.
         mapper = self.sequential_map or self.map

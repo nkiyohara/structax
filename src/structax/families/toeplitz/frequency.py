@@ -220,8 +220,12 @@ class BlockCirculantRoot(Leaf):
         return tuple(self.factor.shape[:-2])
 
     @property
+    def oriented_block_shape(self):
+        return self._size(self.factor.shape[-2:])
+
+    @property
     def shape(self):
-        return (prod(self.grid) * self.factor.shape[-1],) * 2
+        return tuple(prod(self.grid) * size for size in self.oriented_block_shape)
 
     @property
     def dtype(self):

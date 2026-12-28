@@ -210,10 +210,6 @@ def bind_tree_occurrences(template, actual) -> dict[Value, Any]:
     return bound
 
 
-# Earlier callers used this spelling for form bindings.
-bind_occurrences = bind_tree_occurrences
-
-
 def strong_arrays(arrays, backend, structure):
     """Bind each input once, preserving coordinate bounds across backend integer widths."""
 

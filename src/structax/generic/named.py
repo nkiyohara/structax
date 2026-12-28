@@ -294,7 +294,7 @@ def _iterative(a, vector, method, solver):
         if method.max_iterations is None
         else method.max_iterations,
         restart=getattr(method, "restart", 30),
-        history_size=getattr(method, "history_size", 30),
+        **({"history_size": method.history_size} if isinstance(method, FlexibleCG) else {}),
     )
     return _solution(result)
 

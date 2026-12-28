@@ -245,15 +245,15 @@ def test_distinct_formal_values_may_share_one_actual_value():
     (a, b), (x,) = symbols(2), symbols(1)
     template = stx.kron(stx.dense(a), stx.dense(b).T)
     actual = stx.kron(stx.dense(x), stx.dense(x).T)
-    assert layout.bind_occurrences(template, actual) == {a: x, b: x}
+    assert layout.bind_tree_occurrences(template, actual) == {a: x, b: x}
 
 
 def test_a_repeated_formal_value_needs_one_actual_value():
     (a,), (x, y) = symbols(1), symbols(2)
     template = stx.kron(stx.dense(a), stx.dense(a).T)
-    assert layout.bind_occurrences(template, stx.kron(stx.dense(x), stx.dense(x).T)) == {a: x}
+    assert layout.bind_tree_occurrences(template, stx.kron(stx.dense(x), stx.dense(x).T)) == {a: x}
     with pytest.raises(ValueError, match="two bindings"):
-        layout.bind_occurrences(template, stx.kron(stx.dense(x), stx.dense(y).T))
+        layout.bind_tree_occurrences(template, stx.kron(stx.dense(x), stx.dense(y).T))
 
 
 @pytest.mark.parametrize(
@@ -272,7 +272,7 @@ def test_a_repeated_formal_value_needs_one_actual_value():
 def test_a_form_of_another_structure_is_rejected(actual):
     template = stx.kron(*map(stx.dense, symbols(2)))
     with pytest.raises(ValueError, match="differs from the structure"):
-        layout.bind_occurrences(template, actual(*symbols(2)))
+        layout.bind_tree_occurrences(template, actual(*symbols(2)))
 
 
 @pytest.mark.parametrize("aliased_first", [False, True])

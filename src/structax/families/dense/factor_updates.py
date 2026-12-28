@@ -10,6 +10,7 @@ from ... import kernels as k
 from ...backends import array_dtype, canonical_dtype
 from ...errors import Unsupported
 from ...fields import map_leaves
+from ...ir.trace import form_dense
 from ...kernels.factor_updates import cholesky_update, qr_update
 from ...limits import Limits
 from ...operators import (
@@ -89,7 +90,7 @@ def _weights(u, weights):
     return weights
 
 
-def _budget(limits, *, flops, memory, formed=0, inputs=()):
+def _budget(limits, *, flops, memory, formed=None, inputs=()):
     if limits is None:
         return
     if not isinstance(limits, Limits):
@@ -98,8 +99,12 @@ def _budget(limits, *, flops, memory, formed=0, inputs=()):
         raise Unsupported("The factor update exceeds Limits.max_flops")
     if limits.max_stored_entries is not None and memory > limits.max_stored_entries:
         raise Unsupported("The factor update exceeds Limits.max_stored_entries")
-    if formed > limits.dense_entry_limit(inputs):
-        raise Unsupported("The factor update exceeds Limits.max_dense_entries")
+    if formed is not None:
+        form_dense(
+            formed,
+            limit=limits.dense_entry_limit(inputs),
+            reason="The factor update exceeds Limits.max_dense_entries",
+        )
 
 
 def _working(value, limits):
@@ -253,7 +258,7 @@ def update_qr(
         limits,
         flops=40 * m * n * u.shape[1],
         memory=4 * (m + n) * (n + 1),
-        formed=n * n if banded else 0,
+        formed=(n, n) if banded else None,
         inputs=(q.matrix, u, v),
     )
     new_q, new_r, code = qr_update(

@@ -1,6 +1,9 @@
 """Shared array operations and Lanczos recurrence."""
 
+from collections.abc import Callable
 from typing import Any, NamedTuple
+
+from ..accuracy import Accuracy
 
 
 class _LanczosBasis(NamedTuple):
@@ -14,6 +17,17 @@ class _LanczosBasis(NamedTuple):
 
 
 class Recurrence:
+    """Array operations supplied by the concrete Krylov backend."""
+
+    xp: Any
+    asarray: Callable[..., Any]
+    accuracy: Accuracy
+    while_loop: Callable[..., Any]
+    map: Callable[..., Any]
+    sequential_map: Callable[..., Any] | None
+    set_at: Callable[..., Any]
+    cond: Callable[..., Any]
+
     def zeros(self, shape, like, dtype=None):
         return self.xp.zeros(
             shape,
