@@ -3480,6 +3480,7 @@ UPDATE_BUDGETS = {
     "dense_single_row": (25, 83),
     "dense_selection": (35, 131),
     "dense_wide_mix": (36, 123),
+    "dense_two_row_mix": (34, 115),
     "dense_correlated": (49, 229),
     "diagonal": (0, 46),
     "diagonal_correlated": (1, 30),
@@ -3509,6 +3510,7 @@ def budget_case(array, dtype, case):
         "dense_single_row": lambda: stx.dense(a(np.ones((1, n)) / n)),
         "dense_selection": lambda: select(7),
         "dense_wide_mix": lambda: mix(4, 9),
+        "dense_two_row_mix": lambda: mix(2, 17),
         "dense_correlated": lambda: stx.dense(a(np.ones((7, n)) / n)),
         "diagonal": lambda: select(7),
         "diagonal_correlated": lambda: select(1),
@@ -3603,13 +3605,14 @@ def executed_shapes(jaxpr):
     return shapes
 
 
-def unbudgeted_matrices(executed, planned):
+def unbudgeted_matrices(executed, planned, pairs=frozenset()):
     """Executed matrices that no budgeted array covers, up to transposition.
 
-    Every problem size exceeds two, so this skips only vectors and stacked pairs.
+    Broadcast vectors have a unit axis. `pairs` names the stacked vectors and
+    index pairs that a layout is known to compute without a charge.
     """
-    matrices = {shape for shape in executed if len(shape) > 1 and min(shape) > 2}
-    return matrices - planned - {shape[::-1] for shape in planned}
+    matrices = {shape for shape in executed if len(shape) > 1 and min(shape) > 1}
+    return matrices - planned - {shape[::-1] for shape in planned} - pairs
 
 
 @pytest.mark.parametrize("case", UPDATE_BUDGETS)
@@ -3626,11 +3629,17 @@ def test_update_budget_matches_executed_buffers(dtype, case):
     executed = executed_shapes(jax.make_jaxpr(update)(state, observation, y, noise).jaxpr)
     planned = {buffer.shape for slot in storage.slots for buffer in slot.arrays.values()}
     assert planned <= executed
-    assert unbudgeted_matrices(executed, planned) == set()
+    m, n = observation.shape
+    # The Potter underflow check stacks two n-vectors. The noise diagonal is read
+    # through one index pair per row.
+    pairs = {(2, n), (n, 2)} if kind == "dense" else set()
+    if "correlated" in case:
+        pairs.add((m, 2))
+    assert unbudgeted_matrices(executed, planned, pairs) == set()
 
     # Omitting the largest matrix from the budget is a mismatch that the comparison reports.
     largest = max(planned, key=np.prod)
-    assert unbudgeted_matrices(executed, planned - {largest, largest[::-1]})
+    assert unbudgeted_matrices(executed, planned - {largest, largest[::-1]}, pairs)
 
 
 def test_update_refuses_to_run_off_budget(dtype, monkeypatch):
@@ -3657,3 +3666,96 @@ def test_update_refuses_to_run_off_budget(dtype, monkeypatch):
     monkeypatch.setattr(BandedGramUpdate, "storage", property(undercharged))
     with pytest.raises(RuntimeError, match="'gram'.*budgeted"):
         state.condition(observation, y, noise=noise)
+
+
+def shrink_budget(monkeypatch, plan, name):
+    """Charge a plan's class for one entry less along the last axis of the named array."""
+    budgeted = type(plan).storage.fget
+
+    def undercharged(plan):
+        slots = []
+        for slot in budgeted(plan).slots:
+            arrays = dict(slot.arrays)
+            if name in arrays:
+                *leading, last = arrays[name].shape
+                arrays[name] = replace(arrays[name], shape=(*leading, last - 1))
+            slots.append(replace(slot, arrays=arrays))
+        return Storage(tuple(slots))
+
+    monkeypatch.setattr(type(plan), "storage", property(undercharged))
+
+
+@pytest.mark.parametrize("case", UPDATE_BUDGETS)
+def test_every_budgeted_slot_is_held(dtype, case):
+    """Shrinking any declared array makes the update fail on that array."""
+    state, observation, y, noise = budget_case(np.asarray, dtype, case)
+    kind = case.partition("_")[0]
+    plan = plan_update(kind, state._factor, state._rhs, observation, y, noise)
+    names = [name for slot in plan.storage.slots for name in slot.arrays]
+    assert len(names) == len(set(names))
+    for name in names:
+        with pytest.MonkeyPatch.context() as patch:
+            shrink_budget(patch, plan, name)
+            with pytest.raises(RuntimeError, match=f"'{name}'.*budgeted"):
+                state.condition(observation, y, noise=noise)
+    assert state.condition(observation, y, noise=noise).status == stx.Status.OK
+
+
+@pytest.mark.parametrize(
+    "name, case",
+    [
+        ("mix", "dense_two_row_mix"),
+        ("projection", "dense_two_row_mix"),
+        ("projection", "dense_single_row"),
+    ],
+)
+def test_dense_update_holds_mix_and_projection(backend, dtype, monkeypatch, name, case):
+    """An undercharged mix or projection is caught on every backend, in and out of a scan."""
+    state, observation, y, noise = budget_case(backend.array, dtype, case)
+    plan = plan_update("dense", state._factor, state._rhs, observation, y, noise)
+    stored = plan.storage.stored_entries
+    shrink_budget(monkeypatch, plan, name)
+    assert plan.storage.stored_entries < stored
+    with pytest.raises(RuntimeError, match=f"'{name}'.*budgeted"):
+        state.condition(observation, y, noise=noise)
+
+
+@pytest.mark.parametrize("name", ["factor", "rhs", "status"])
+def test_initial_state_budget_is_held(dtype, monkeypatch, name):
+    require = Storage.require
+
+    def drift(storage, *args):
+        require(storage, *args)
+        for slot in storage.slots:
+            if name in slot.arrays:
+                slot.arrays[name] = Buffer((1, 1, 1))
+
+    monkeypatch.setattr(Storage, "require", drift)
+    prior = Gaussian.from_covariance(stx.dense(np.eye(3, dtype=dtype)))
+    with pytest.raises(RuntimeError, match=f"'{name}'.*budgeted"):
+        prior.online()
+
+
+def test_repeated_eager_updates_reuse_the_compiled_scan(dtype):
+    """Checking projections inside the scan must not give it a new body on each update."""
+    state, observation, y, noise = budget_case(jnp.asarray, dtype, "dense")
+    compiled = []
+
+    def record(event, duration, **_):
+        if "backend_compile" in event:
+            compiled.append(event)
+
+    def update():
+        jax.block_until_ready(state.condition(observation, y, noise=noise)._rhs)
+
+    jax.monitoring.register_event_duration_secs_listener(record)
+    try:
+        # Control: a changed body does compile, so the listener sees this backend.
+        jax.block_until_ready(jax.jit(lambda x: x + 1)(y))
+        assert compiled
+        update()
+        compiled.clear()
+        update()
+        assert not compiled
+    finally:
+        jax.monitoring.unregister_event_duration_listener(record)

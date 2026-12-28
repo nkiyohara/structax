@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass
+from functools import lru_cache
 from math import ceil, log2, prod
 from typing import Any
 
@@ -98,9 +99,13 @@ class Storage:
                 ("pass observation_like= for a local observation or increase Limits",),
             )
 
+    def buffer(self, name: str) -> Buffer:
+        """The planned array of this name."""
+        return next(slot.arrays[name] for slot in self.slots if name in slot.arrays)
+
     def hold(self, name: str, array: Any) -> Any:
         """Return an executed array after checking its static shape against the budget."""
-        planned = next(slot.arrays[name].shape for slot in self.slots if name in slot.arrays)
+        planned = self.buffer(name).shape
         if tuple(array.shape) != planned:
             raise RuntimeError(
                 f"online update formed {name!r} with shape {tuple(array.shape)}, budgeted {planned}"
@@ -112,8 +117,8 @@ class Storage:
 class UpdatePlan:
     """One layout's update, from the storage it is charged for to its execution.
 
-    A subclass lists every slot in `storage` and passes the arrays that fill them
-    through `Storage.hold` in `_assimilate`. Elementwise temporaries are not charged.
+    A subclass lists every slot in `storage`, and every array named there passes
+    through `Storage.hold` when it runs. Elementwise temporaries are not charged.
     """
 
     observation: Operator
@@ -161,6 +166,21 @@ class UpdatePlan:
         raise NotImplementedError
 
 
+@lru_cache
+def _potter_step(projection: Buffer) -> Callable[[Any, Any], tuple[Any, Any]]:
+    """A Potter row update that checks its projections against their planned buffer.
+
+    Eager scans reuse a compiled body only for the same function object, so equal
+    plans must share one step.
+    """
+    hold = Storage((Slot({"projection": projection}, copies=2),)).hold
+
+    def step(carry: Any, data: Any) -> tuple[Any, Any]:
+        return potter_row(carry, data, hold)
+
+    return step
+
+
 class DenseUpdate(UpdatePlan):
     """Potter updates of a covariance root, one whitened row at a time."""
 
@@ -184,18 +204,21 @@ class DenseUpdate(UpdatePlan):
         )
 
     def _assimilate(self, storage, factor, rhs, y, whitener, entries_fn, gate):
-        rows = prepare_dense_rows(self.observation, self.local, y, rhs, whitener, entries_fn, gate)
+        rows = prepare_dense_rows(
+            self.observation, self.local, y, rhs, whitener, entries_fn, gate, storage.hold
+        )
         design = storage.hold("design", rows.design)
         observed = storage.hold("observed", rows.observed)
         carry = factor, rhs, rows.gate.status
         row_data: tuple[Any, ...] = (design, observed, rows.weight)
         if rows.weight_exp is not None:
             row_data = (*row_data, rows.weight_exp)
+        step = _potter_step(storage.buffer("projection"))
         m = self.observed[0]
         if m == 1:
-            carry, _ = potter_row(carry, tuple(part[0] for part in row_data))
+            carry, _ = step(carry, tuple(part[0] for part in row_data))
         elif m:
-            carry, _ = k.scan(potter_row, carry, row_data)
+            carry, _ = k.scan(step, carry, row_data)
         factor, rhs, status = carry
         status = block_resolution(factor, design, rows.weight, status, weight_exp=rows.weight_exp)
         return factor, rhs, status

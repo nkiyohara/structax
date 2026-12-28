@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from collections.abc import Callable
 from dataclasses import dataclass
 from math import prod
 from typing import Any
@@ -25,6 +26,9 @@ from ._online_noise import (
     _rows,
     _scalar_pair3,
 )
+
+Hold = Callable[[str, Any], Any]
+"""Checks a named array against the storage planned for it, and returns the array."""
 
 
 @dataclass(frozen=True, eq=False)
@@ -89,6 +93,7 @@ def _prepare_local_design(
     whitener: NoiseWhitener,
     entries_fn: Any,
     gate: Gate,
+    hold: Hold | None = None,
 ) -> tuple[Any, Any, Gate]:
     """Extract local design entries, keeping row-local validity until after missing-row omission."""
     m, n = whitener.rows, rhs.shape[0]
@@ -100,6 +105,8 @@ def _prepare_local_design(
         indices = k.arange(rhs, n=n)
     if isinstance(mix, Dense):
         design, _ = entries_fn(mix)
+        if hold is not None:
+            design = hold("mix", design)
         if local.columns is None:
             # Every row scales the same selected coordinate.
             indices = indices + k.zeros((m,), like=indices, dtype=indices.dtype)
@@ -137,17 +144,19 @@ def prepare_dense_rows(
     whitener: NoiseWhitener,
     entries_fn: Any,
     gate: Gate,
+    hold: Hold,
 ) -> PreparedDenseRows:
     """Prepare dense design and observations, preserving row-local validity on local layouts.
 
     Pass `local=None` for correlated noise, whose whitening combines the rows.
+    `hold` checks a dense mix before it expands to one column per state.
     """
     n = rhs.shape[0]
     observed = whitener.mask_missing(_cast(y, rhs))
     whitener, gate = whitener.sanitize(gate)
     observed, gate = gate.check_finite(observed)
     if local is not None:
-        indices, design, gate = _prepare_local_design(local, rhs, whitener, entries_fn, gate)
+        indices, design, gate = _prepare_local_design(local, rhs, whitener, entries_fn, gate, hold)
         if design.ndim == 1:
             matches = indices[:, None] == k.arange(rhs, n=n)[None, :]
             design = k.where(matches, design[:, None], 0)
@@ -329,9 +338,12 @@ def _potter_underflow_ok(
 
 
 def potter_row(
-    carry: tuple[Any, Any, Any], data: tuple[Any, ...]
+    carry: tuple[Any, Any, Any], data: tuple[Any, ...], hold: Hold
 ) -> tuple[tuple[Any, Any, Any], Any]:
-    """Assimilate one row with covariance S Sᴴ and smooth updates at zero weight."""
+    """Assimilate one row with covariance S Sᴴ and smooth updates at zero weight.
+
+    `hold` checks the row's image under the root and the update column.
+    """
     root, mean, status = carry
     if len(data) == 4:
         row, observed, weight, w_exp = data
@@ -339,7 +351,7 @@ def potter_row(
         row, observed, weight = data
         w_exp = None
     gate = Gate.start(status)
-    u = k.conj(row @ root)
+    u = hold("projection", k.conj(row @ root))
     # A rejected projection must be finite before the matrix product and
     # squared norm, since even a zero recovery cotangent times infinity is NaN.
     detached = stop_gradient(u)
@@ -380,7 +392,7 @@ def potter_row(
     )
     u_scale = k.where(rescale, u_max, 1)
     u_inv = guarded_branch(rescale, lambda s: 1 / s, 1, u_scale, safe_true=1)
-    column = root @ (u * u_inv)
+    column = hold("projection", root @ (u * u_inv))
     # A small weight can keep the gain finite even when S u overflows.
     # Keep infinity out of the weight pullback on recovered lanes.
     column, gate = gate.check_finite(column)

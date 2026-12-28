@@ -169,13 +169,14 @@ class OnlineGaussian(PyTreeNode):
         shape: tuple[int, ...] = (n, n) if kind == "dense" else (n,)
         if kind == "banded":
             shape = (max(map(abs, operator.offsets)) + 1, n)
-        Storage(
+        storage = Storage(
             (
                 Slot({"factor": Buffer(shape, formed=kind == "dense")}),
                 Slot({"rhs": Buffer(tuple(rhs.shape))}),
                 Slot({"status": Buffer(())}),
             )
-        ).require(prior.limits, (operator, rhs), n)
+        )
+        storage.require(prior.limits, (operator, rhs), n)
         if kind == "diagonal":
             values, code = _checked_entries(_diagonal_values(operator, rhs))
             status = k.maximum(status, code)
@@ -197,6 +198,8 @@ class OnlineGaussian(PyTreeNode):
             factor, status = _dense_factor(prior, rhs, status)
             if canonical:
                 rhs = factor @ (_adjoint(factor) @ rhs)
+        factor, rhs = storage.hold("factor", factor), storage.hold("rhs", rhs)
+        status = storage.hold("status", status)
         state = cls(
             factor,
             rhs,
