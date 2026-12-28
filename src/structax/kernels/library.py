@@ -24,6 +24,7 @@ from uuid import uuid4
 import numpy as np
 
 from ..backends import backend_of, static_check
+from ..backends.captures import in_library
 from ..backends.table import (
     EXECUTION_MODES,
     Capability,
@@ -58,7 +59,7 @@ def code_signature(code):
     )
 
 
-def _key(value, active=frozenset(), watched=None):
+def _key(value, active=frozenset(), watched=None, guarded=None):
     """Encode portable literals and callables without invoking user repr or equality."""
     kind = type(value)
     if value is None or kind in (bool, int, str):
@@ -76,7 +77,7 @@ def _key(value, active=frozenset(), watched=None):
     nested = active | {id(value)}
 
     def child(item):
-        return _key(item, nested, watched)
+        return _key(item, nested, watched, guarded)
 
     def keywords(items):
         # Only the interpreter's keyword dictionaries are part of a callable.
@@ -103,6 +104,12 @@ def _key(value, active=frozenset(), watched=None):
             watched.extend(zip(cells, captured, strict=True))
             if value.__defaults__ or value.__kwdefaults__:
                 watched.append((value, (value.__defaults__, dict(value.__kwdefaults__ or {}))))
+        if (
+            guarded is not None
+            and not in_library(value)
+            and (cells or value.__defaults__ or value.__kwdefaults__)
+        ):
+            guarded[0] = True
         return (
             "function",
             value.__module__,
@@ -139,8 +146,11 @@ def _key(value, active=frozenset(), watched=None):
         )
     else:
         raise TypeError(f"unsupported capture of type {kind.__qualname__}")
-    if watched is not None and kind in (np.ndarray, partial):
-        watched.append((value, key))
+    if kind in (np.ndarray, partial):
+        if watched is not None:
+            watched.append((value, key))
+        if guarded is not None:
+            guarded[0] = True
     return key
 
 
@@ -208,7 +218,7 @@ class KernelSpec:
                 except TypeError as error:
                     raise ValueError(f"Incompatible signature for {self.name}: {error}") from error
 
-    def contract(self, watched=None):
+    def contract(self, watched=None, guarded=None):
         fn = self.declaration
         config = _static(self.config)
         if not self.portable:
@@ -230,6 +240,7 @@ class KernelSpec:
                     fn.regions,
                 ),
                 watched=watched,
+                guarded=guarded,
             )
         except TypeError as error:
             raise TypeError(
@@ -333,9 +344,10 @@ class Kernels:
         live = tuple(sorted(s.kernel_id for s in specs.values() if not s.portable))
         object.__setattr__(self, "live_only", live)
         watched: dict[str, list] = {name: [] for name in specs}
+        guarded: dict[str, list[bool]] = {name: [False] for name in specs}
         contracts = tuple(
             (
-                spec.contract(watched[spec.name]),
+                spec.contract(watched[spec.name], guarded[spec.name]),
                 tuple(
                     (specs[n].kernel_id, specs[n].version) if n in specs else (n, None)
                     for n in spec.requires
@@ -344,12 +356,7 @@ class Kernels:
             for _, spec in sorted(specs.items())
         )
         captures = {name: tuple(items) for name, items in watched.items() if items}
-        runtime_guarded = frozenset(
-            name
-            for name, items in captures.items()
-            if specs[name].body is not None
-            or any(isinstance(value, (np.ndarray, partial)) for value, _ in items)
-        )
+        runtime_guarded = frozenset(name for name, flag in guarded.items() if flag[0])
         object.__setattr__(self, "_watched", MappingProxyType(captures))
         object.__setattr__(self, "_runtime_guarded", runtime_guarded)
         if live:
@@ -365,8 +372,12 @@ class Kernels:
         return cls(*(s.declaration for g in groups for s in g.specs.values()))
 
     def _check_captures(self, name=None):
-        runtime = bool(self._runtime_guarded) and (name is None or name in self._runtime_guarded)
-        change = static_check(_capture_change, self, name, runtime=runtime)
+        change = static_check(
+            _capture_change,
+            self,
+            name,
+            runtime=name in self._runtime_guarded,
+        )
         if change is not None:
             raise Unsupported(f"Stale kernel binding: {change}")
 

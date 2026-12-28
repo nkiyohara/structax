@@ -831,3 +831,104 @@ def test_torch_export_omits_process_local_capture_token(tmp_path):
     with pytest.raises(stx.Unsupported, match="Stale kernel binding"):
         torch.export.export(_Module(), (x,))
     assert not any(entry[1]() is library for entry in list(torch_closures._capture_checks.values()))
+
+
+@pytest.mark.torch
+def test_compiled_default_compute_emits_no_capture_checks():
+    torch = pytest.importorskip("torch")
+    assert not k.CORE._runtime_guarded
+    assert not stx.api.default_rules.kernels._runtime_guarded
+
+    graphs: list[str] = []
+
+    def inspect_graph(gm, example_inputs):
+        graphs.append(gm.code)
+        return gm.forward
+
+    @torch.compile(fullgraph=True, backend=inspect_graph, isolate_recompiles=True)
+    @stx.compute
+    def solve_and_logdet(a, b):
+        op = stx.dense(a, stx.positive_definite)
+        return stx.solve(op, b), stx.logdet(op)
+
+    a = torch.tensor([[4.0, 1.0], [1.0, 3.0]], dtype=torch.float64)
+    b = torch.tensor([1.0, 2.0], dtype=torch.float64)
+    sol, ld = solve_and_logdet(a, b)
+    torch.testing.assert_close(sol, torch.linalg.solve(a, b))
+    torch.testing.assert_close(ld, torch.logdet(a))
+    assert graphs and all("check_captures" not in code for code in graphs)
+
+
+@pytest.mark.torch
+@pytest.mark.parametrize("compiler", _TORCH_COMPILERS)
+def test_compiled_backward_with_guarded_kernel_beside_solve_and_logdet(compiler):
+    torch = pytest.importorskip("torch")
+    scale = np.array([2.0], dtype=np.float64)
+
+    def gain(x):
+        return x * scale[0]
+
+    backend = by_name("torch")
+    library = k.Kernels(_declare(gain))
+    ref = library.bind(backend).resolve("gain")
+
+    @stx.compute
+    def solve_and_logdet(mat, rhs):
+        op = stx.dense(mat, stx.positive_definite)
+        return stx.solve(op, rhs), stx.logdet(op)
+
+    def objective(mat, rhs):
+        sol, ld = solve_and_logdet(mat, rhs)
+        return routine(backend, ref)(sol).sum() + ld
+
+    compiled = torch.compile(objective, fullgraph=True, backend=compiler, isolate_recompiles=True)
+    a = torch.tensor([[4.0, 1.0], [1.0, 3.0]], dtype=torch.float64, requires_grad=True)
+    b = torch.tensor([1.0, 2.0], dtype=torch.float64, requires_grad=True)
+
+    expected = objective(a, b)
+    expected_grads = torch.autograd.grad(expected, (a, b))
+    actual = compiled(a, b)
+    actual_grads = torch.autograd.grad(actual, (a, b))
+    torch.testing.assert_close(actual, expected)
+    for got, want in zip(actual_grads, expected_grads, strict=True):
+        torch.testing.assert_close(got, want)
+
+    with torch.compiler.set_stance("fail_on_recompile"):
+        actual2 = compiled(a, b)
+        torch.testing.assert_close(actual2, expected)
+        scale[0] = 5.0
+        with pytest.raises(stx.Unsupported, match="Stale kernel binding"):
+            compiled(a, b)
+
+
+@pytest.mark.torch
+@pytest.mark.parametrize("compiler", _TORCH_COMPILERS)
+def test_fullgraph_rejects_mutated_native_kernel_callback_kwdefaults(compiler):
+    torch = pytest.importorskip("torch")
+
+    def cost(a, b, *, factor=2):
+        return factor * a.shape[0]
+
+    native_mul = k.kernel(
+        name="mul",
+        kernel_id="tests.native_mul",
+        result=lambda a, b: (a.shape, a.dtype),
+        flops=cost,
+    )(lambda a, b: None)
+
+    backend = by_name("torch")
+    library = k.Kernels(native_mul)
+    ref = library.bind(backend).resolve("mul")
+
+    @torch.compile(fullgraph=True, backend=compiler, isolate_recompiles=True)
+    def run(a, b):
+        return routine(backend, ref)(a, b)
+
+    x = torch.tensor([2.0, 3.0], dtype=torch.float32)
+    y = torch.tensor([4.0, 5.0], dtype=torch.float32)
+    torch.testing.assert_close(run(x, y), x * y)
+    with torch.compiler.set_stance("fail_on_recompile"):
+        torch.testing.assert_close(run(2.0 * x, y), 2.0 * x * y)
+        cost.__kwdefaults__["factor"] = 3
+        with pytest.raises(stx.Unsupported, match="Stale kernel binding"):
+            run(x, y)

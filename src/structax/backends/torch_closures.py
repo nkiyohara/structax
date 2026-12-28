@@ -295,7 +295,7 @@ _check_captures_op.register_effect(torch.library.EffectType.ORDERED)
 
 
 def _hoist_capture_check(root_tracer: Any, token: int) -> None:
-    """Emit at most one outer-graph check per `(root_tracer, token)`."""
+    """Emit at most one check per `(root_tracer, token)` at the top of the root graph."""
     with _capture_lock:
         seen = _hoisted_tokens.get(root_tracer)
         if seen is None:
@@ -304,12 +304,16 @@ def _hoist_capture_check(root_tracer: Any, token: int) -> None:
         if token in seen:
             return
         seen.add(token)
-    root_tracer.create_proxy(
+    graph = root_tracer.graph
+    first_op = next((node for node in graph.nodes if node.op != "placeholder"), None)
+    proxy = root_tracer.create_proxy(
         "call_function",
         torch.ops.structax.check_captures.default,
         (token,),
         {},
     )
+    if first_op is not None and proxy.node is not first_op:
+        first_op.prepend(proxy.node)
 
 
 @contextmanager
@@ -339,10 +343,6 @@ def _static_check(check, owner, name, runtime):
     if change is not None or not runtime or torch.compiler.is_exporting():
         return change, 0
     token = _capture_token(check, owner, name)
-    pending = _deferred_checks.get()
-    if pending is not None:
-        pending.append(token)
-        return None, 0
     from torch._dynamo.symbolic_convert import InstructionTranslator
 
     try:
@@ -350,10 +350,12 @@ def _static_check(check, owner, name, runtime):
     except AttributeError:
         tx = None
     if tx is not None:
-        out = tx.output
-        if out.current_tracer is not out.root_tracer:
-            _hoist_capture_check(out.root_tracer, token)
-            return None, 0
+        _hoist_capture_check(tx.output.root_tracer, token)
+        return None, 0
+    pending = _deferred_checks.get()
+    if pending is not None:
+        pending.append(token)
+        return None, 0
     return None, token
 
 
