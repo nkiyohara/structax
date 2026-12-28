@@ -606,6 +606,9 @@ class FormationRefusal(Declined):
             )
         super().__init__(reason)
 
+    def __reduce__(self):
+        return type(self), (self.entries, self.limit, self.reason)
+
 
 def form_dense(
     shape, *, limit: int | None = None, explicit_only: bool = False, reason: str | None = None
@@ -624,12 +627,16 @@ def form_dense(
         raise FormationRefusal(entries, limit, reason)
 
 
-def can_form_dense(shape, *, require_explicit: bool = False) -> bool:
-    """Probe the explicit cap for an optional rule path without declining its alternatives."""
+def can_form_dense(shape, *, explicit_only: bool = True, require_explicit: bool = False) -> bool:
+    """Probe a formation without declining the rule's alternatives.
+
+    By default only an explicit cap constrains optional workspaces.
+    Set require_explicit for paths that need the caller's opt-in.
+    """
     if require_explicit and current().limits.max_dense_entries is None:
         return False
     try:
-        form_dense(shape, explicit_only=True)
+        form_dense(shape, explicit_only=explicit_only)
     except FormationRefusal:
         return False
     return True

@@ -62,6 +62,31 @@ def test_weighted_compositions(combine, reference, dtype):
     assert actual[0].dtype == expected.dtype
 
 
+def test_logdet_moves_the_conjugate_phase_inside_an_inverse():
+    s = np.array([[3.0, 1.0], [1.0, 2.0]])
+    with stx.use_backend("numpy"):
+        # Store iS directly so the inverse cannot simplify a literal weight.
+        query = stx.logdet(1j * stx.inv(stx.dense(1j * s)))
+        value = stx.compute(query, limits=stx.Limits(max_dense_entries=0))
+    np.testing.assert_allclose(value, -np.linalg.slogdet(s)[1], rtol=1e-12)
+
+
+def test_nested_weighted_views_without_dense_formation():
+    entries = np.array([[2.0, 0.5j], [1.0, 3.0]])
+    weight = np.array(0.25 - 0.5j)
+    with stx.use_backend("numpy"):
+        x = stx.dense(entries)
+        for outer, inner, outer_ref, inner_ref in (
+            (stx.kron, stx.block_diag, np.kron, block_diag),
+            (stx.block_diag, stx.kron, block_diag, np.kron),
+        ):
+            a = outer(weight * inner(x, x.T), x.H)
+            dense = outer_ref(weight * inner_ref(entries, entries.T), entries.conj().T)
+            rhs = np.arange(2 * len(dense), dtype=float).reshape(-1, 2)
+            actual = stx.compute(stx.apply(a, rhs), limits=stx.Limits(max_dense_entries=0))
+            np.testing.assert_allclose(actual, dense @ rhs, rtol=1e-12, atol=1e-12)
+
+
 def test_rectangular_block_orientations():
     rng = np.random.default_rng(2718)
     lags = rng.normal(size=(3, 2, 1)) + 1j * rng.normal(size=(3, 2, 1))
