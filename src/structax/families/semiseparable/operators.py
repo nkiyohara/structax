@@ -442,10 +442,14 @@ class BlockSemiseparable(Leaf):
             raise ValueError("expected A:(T,r) or (T,r,r), B:(T,r,p), C:(T,q,r), D:(T,q,p)")
 
     @property
+    def oriented_block_shape(self):
+        return self._size((self.c.shape[1], self.b.shape[2]))
+
+    @property
     def shape(self):
-        n, _, p = self.b.shape
-        q = self.c.shape[1]
-        return (n * p, n * q) if _transposed(self) else (n * q, n * p)
+        n = self.b.shape[0]
+        rows, columns = self.oriented_block_shape
+        return n * rows, n * columns
 
     @property
     def dtype(self):

@@ -14,7 +14,7 @@ from ..backends import working_dtype
 from ..checks import pivot_tolerance
 from ..fields import array_leaves, magnitude_bits
 from ..ir import ask, require
-from ..ir.trace import current
+from ..ir.trace import can_form_dense, current
 from ..operators import (
     Banded,
     BlockDiagonal,
@@ -734,10 +734,7 @@ def _axis_values(parts, *, separated, symmetric):
     (first, *others) = [part for part in parts if not isinstance(part, Identity)]
     values = None
     if all(same(first, part) for part in others):
-        limit = current().limits.max_dense_entries
-        formed = isinstance(first, Dense) or (
-            limit is not None and int(first.shape[0]) ** 2 <= limit
-        )
+        formed = isinstance(first, Dense) or can_form_dense(first.shape, require_explicit=True)
         if hermitian in properties_of(first) and (separated or formed):
             values = ask(eigvals(first))
         elif symmetric and isinstance(first, Dense):

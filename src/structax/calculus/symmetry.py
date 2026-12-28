@@ -20,7 +20,7 @@ import numpy as np
 from .. import checks, kernels
 from ..checks import column_norm, structure_tolerance
 from ..ir import ask, require, verify_promise
-from ..ir.trace import current
+from ..ir.trace import can_form_dense
 from ..operators import (
     Banded,
     BlockDiagonal,
@@ -225,8 +225,7 @@ def stored_in_full(a: Operator) -> bool:
 def _may_form(a: Operator) -> bool:
     """Whether the entries of A may be formed for a comparison."""
     n = int(a.shape[0])
-    limit = current().limits.max_dense_entries
-    return stored_in_full(a) or n <= _FORMED_ORDER and (limit is None or n * n <= limit)
+    return stored_in_full(a) or n <= _FORMED_ORDER and can_form_dense((n, n))
 
 
 def _entries_match(a: Operator, main: Array | None = None) -> list[_Match] | None:

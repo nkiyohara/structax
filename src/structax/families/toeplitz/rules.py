@@ -709,8 +709,9 @@ def add_bccb(a: Sum):
 def multiply_bccb(a: Product):
     """A common Fourier basis lets us multiply square DFT blocks in order."""
     left, right = a.factors
+    assert isinstance(left, BCCB) and isinstance(right, BCCB)
     # matmul's ordinary kernel accepts batches on the backend; symbolic matmul is 2-D.
-    b = left.block_shape[0]
+    b = left.oriented_block_shape[0]
     ls = k.reshape(_spectrum(left), shape=(prod(left.grid), b, b))
     rs = k.reshape(_spectrum(right), shape=(prod(left.grid), b, b))
     indices = k.arange(left.kernel, n=prod(left.grid))

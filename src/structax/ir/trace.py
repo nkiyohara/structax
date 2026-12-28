@@ -16,7 +16,7 @@ import numpy as np
 
 from .. import kernels
 from ..backends import backend_of, working_dtype
-from ..errors import Unsupported
+from ..errors import Declined, Unsupported
 from ..fields import array_leaves, literal_key, map_leaves
 from ..kernels import Poly
 from ..kernels.declare import ProgramBuilder, active_builder
@@ -591,6 +591,48 @@ def current() -> Builder:
     if not isinstance(builder, Builder):
         raise Unsupported("A rule needs a Structax program builder")
     return builder
+
+
+class FormationRefusal(Declined):
+    """A rule would exceed its dense formation allowance."""
+
+    def __init__(self, entries: int, limit: int, reason: str | None = None):
+        self.entries = entries
+        self.limit = limit
+        if reason is None:
+            reason = (
+                f"forming the matrix needs {entries:,} entries; "
+                f"Limits.max_dense_entries is {limit:,}"
+            )
+        super().__init__(reason)
+
+
+def form_dense(
+    shape, *, limit: int | None = None, explicit_only: bool = False, reason: str | None = None
+) -> None:
+    """Check a planned formation, or pass a resolved limit for an eager operation.
+
+    Internal workspaces subject only to an explicit cap use explicit_only.
+    Operator formations also respect the search's effective readout budget.
+    """
+    if limit is None:
+        builder = current()
+        limit = builder.limits.max_dense_entries
+        if limit is None and not explicit_only:
+            limit = builder.dense_entry_limit
+    if limit is not None and (entries := prod(map(int, shape))) > limit:
+        raise FormationRefusal(entries, limit, reason)
+
+
+def can_form_dense(shape, *, require_explicit: bool = False) -> bool:
+    """Probe the explicit cap for an optional rule path without declining its alternatives."""
+    if require_explicit and current().limits.max_dense_entries is None:
+        return False
+    try:
+        form_dense(shape, explicit_only=True)
+    except FormationRefusal:
+        return False
+    return True
 
 
 def hold(name: str, value: Value) -> Value:

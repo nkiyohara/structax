@@ -9,6 +9,7 @@ from typing import Any, NamedTuple
 import numpy as np
 
 from ..backends import canonical_dtype
+from ..backends.krylov.sizing import krylov_width
 from .cost import Poly, Work
 from .declare import RegionArgument, kernel
 from .library import Kernels
@@ -477,14 +478,14 @@ def minres(
 
 def _gmres_flops(action, b, precondition=None, **options):
     steps = Poly.symbol("iters", options["max_iterations"])
-    width = min(options["restart"], options["max_iterations"], b.shape[0])
+    width = _iterative_width(b, solver="gmres", **options)
     return _cg_flops(action, b, precondition, **options) + steps * (
         (6 * width + 12) * b.shape[0] + 4 * width
     ) * prod(b.shape[1:])
 
 
 def _gmres_memory(action, b, precondition=None, **options):
-    width = min(options["restart"], options["max_iterations"], b.shape[0])
+    width = _iterative_width(b, solver="gmres", **options)
     return _cg_memory(action, b, precondition) + 2 * width * (b.shape[0] + 2)
 
 
@@ -890,18 +891,13 @@ def _iterative_types(action, b, x0, low, high, precondition=None, **options):
 
 
 def _iterative_width(b, *, solver, max_iterations, restart=30, history_size=30, **options):
-    """Basis vectors held by the backend's solver, per column or for a whole block."""
-    n, block = b.shape[0], len(b.shape) == 2
-    if solver == "block_cg" and block:
-        return n
-    if solver == "block_gmres" and block:
-        # The backend allocates one shared basis without an iteration cap.
-        return min(n, max(1, restart * b.shape[1]))
-    if solver in ("gmres", "flexible_gmres", "block_gmres"):
-        return min(restart, max_iterations, n)
-    if solver == "flexible_cg":
-        return min(history_size, max(1, max_iterations), max(1, n))
-    return 1
+    return krylov_width(
+        b.shape,
+        solver=solver,
+        max_iterations=max_iterations,
+        restart=restart,
+        history_size=history_size,
+    )
 
 
 def _iterative_flops(action, b, x0, low, high, precondition=None, **options):

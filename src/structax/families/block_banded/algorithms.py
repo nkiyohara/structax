@@ -504,7 +504,7 @@ def _bidiagonal_pivots(a, dtype):
 def _packed_layout(a, hint=None):
     """(block rows, block columns, row width, column width), without reading values."""
     if isinstance(a, BlockBanded):
-        return (*a._size(a.blocks), *a._size(a.bands[0].shape[1:]))
+        return (*a._size(a.blocks), *a.oriented_block_shape)
     if isinstance(a, BlockBidiagonal) and not a.structured:
         count, width = a._grid()
         return count, count, width, width

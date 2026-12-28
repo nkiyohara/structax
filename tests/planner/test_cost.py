@@ -112,10 +112,17 @@ def _krylov_query(kind, shape, *, warm=True, **settings):
     return stx.solve(a, b, method=kind(preconditioner=None, x0=x0, **settings))
 
 
-def _krylov_work(op, *args, **settings):
+def _krylov_work(op, kind, shape, **settings):
     """The iteration's own work, without residual checks."""
-    program = stx.plan(_krylov_query(*args, **settings))._program
-    (work,) = (ins.work for ins in program.body if ins.op == op)
+    program = stx.plan(_krylov_query(kind, shape, **settings))._program
+    (iteration,) = (ins for ins in program.body if ins.op == op)
+    work = iteration.work
+    if op == "iterative_solve":
+        options = dict(iteration.static)
+        if kind is stx.methods.FlexibleCG:
+            assert options["history_size"] == settings.get("history_size", 30)
+        else:
+            assert "history_size" not in options
     return work.flops.value, work.stored_entries.value
 
 
@@ -141,16 +148,22 @@ def _krylov_work(op, *args, **settings):
         (stx.methods.BiCGSTAB, (40, 3), dict(max_iterations=5), 1),
         (stx.methods.Chebyshev, (40, 3), dict(max_iterations=5), 1),
         (stx.methods.BlockCG, (40,), dict(max_iterations=5), 1),
-        # A block solve shares one basis, which the backend sizes without an iteration cap.
+        # Block solves share a basis. For BlockGMRES give the full restart capacity.
         (stx.methods.BlockCG, (100, 3), dict(max_iterations=5), 100),
         (stx.methods.BlockGMRES, (40, 3), dict(max_iterations=1, restart=4), 12),
         (stx.methods.BlockGMRES, (40, 3), dict(max_iterations=1, restart=64), 40),
+        (stx.methods.BlockGMRES, (40, 3), dict(max_iterations=2, restart=4), 12),
+        (stx.methods.BlockGMRES, (40, 3), dict(max_iterations=5, restart=4), 12),
+        (stx.methods.BlockGMRES, (8, 3), dict(max_iterations=4, restart=4), 8),
     ],
 )
 def test_warm_start_cost_follows_the_allocated_krylov_width(
     monkeypatch, kind, shape, settings, width
 ):
     n, count = shape[0], int(np.prod(shape[1:]))
+    if kind is stx.methods.BlockGMRES and len(shape) == 2:
+        assert width == min(n, count * settings["restart"])
+        width = min(width, count * settings["max_iterations"])
     allocated = []
     zeros = Recurrence.zeros
 
@@ -208,9 +221,8 @@ def test_equivalent_restarts_have_equal_cost_and_admission(kind):
 
 
 def test_block_gmres_limit_covers_its_uncapped_workspace():
-    query = _krylov_query(stx.methods.BlockGMRES, (40, 3), max_iterations=1, restart=64)
-    # One block step fills three directions, but the backend still allocates all forty.
-    # A width capped by the iterations would fit within this limit.
+    # A long enough run still needs all forty directions.
+    query = _krylov_query(stx.methods.BlockGMRES, (40, 3), max_iterations=14, restart=64)
     with stx.use_backend("numpy"), pytest.raises(stx.PlanningError, match="stored"):
         stx.plan(query, limits=stx.Limits(max_stored_entries=12_000))
 
@@ -341,3 +353,27 @@ def test_batch_stage_scope_survives_label_changes():
     stages = (StageWork("Hessian output", work), StageWork("renamed", work, per_lane=False))
     cost = _batch_cost(CostStages(Work(), stages, Work(), {}), (2, 3), "numpy").render()
     assert cost.queries == {"Hessian output": Work(18, 30, 6), "renamed": work}
+
+
+@pytest.mark.parametrize("iterations", [0, 1, 2])
+def test_block_gmres_admits_only_the_reachable_directions(iterations):
+    rhs = np.arange(120.0).reshape(40, 3)
+    a = stx.diag(np.ones(40))
+    limits = stx.Limits(max_stored_entries=12_000)
+    with stx.use_backend("numpy"):
+        costs = []
+        for restart in (max(1, iterations), 64):
+            method = stx.methods.BlockGMRES(
+                restart=restart,
+                max_iterations=iterations,
+                x0=np.zeros_like(rhs),
+                preconditioner=None,
+            )
+            query = stx.solve(a, rhs, method=method)
+            costs.append(stx.cost(query).total)
+            result = stx.results(query, limits=limits)
+            if iterations:
+                np.testing.assert_allclose(result.unwrap(), rhs, atol=1e-12)
+            else:
+                assert not result.ok
+        assert costs[0] == costs[1]

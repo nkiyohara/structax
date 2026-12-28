@@ -13,7 +13,7 @@ from ...backends import canonical_dtype, register_kinds, working_dtype
 from ...errors import Unsupported
 from ...fields import PyTreeNode
 from ...ir import Value, guard, require
-from ...ir.trace import current
+from ...ir.trace import can_form_dense
 from ...kernels.scans import (
     length,
     semiseparable_associative_scan,
@@ -556,9 +556,7 @@ def _expansion_fits(transitions):
     """Check explicit formation caps in addition to the traced kernel storage."""
     if not isinstance(transitions, DiagonalLowRank) or not isinstance(transitions.diagonal, Value):
         return True
-    limit = current().limits.max_dense_entries
-    count, rank = transitions.diagonal.shape
-    return limit is None or int(count * rank * rank) <= limit
+    return can_form_dense(transitions.shape)
 
 
 def _full_steps(transitions, n, rank, like, dtype):
