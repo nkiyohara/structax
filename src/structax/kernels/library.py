@@ -24,7 +24,7 @@ from uuid import uuid4
 import numpy as np
 
 from ..backends import backend_of, static_check
-from ..backends.captures import in_library
+from ..backends.captures import LIBRARIES
 from ..backends.table import (
     EXECUTION_MODES,
     Capability,
@@ -57,6 +57,13 @@ def code_signature(code):
         code.co_freevars,
         code.co_cellvars,
     )
+
+
+def _in_library_code(value: FunctionType) -> bool:
+    module = value.__globals__.get("__name__")
+    if not isinstance(module, str) or not module:
+        module = getattr(value, "__module__", None) or ""
+    return module.partition(".")[0] in LIBRARIES
 
 
 def _key(value, active=frozenset(), watched=None, guarded=None):
@@ -106,7 +113,7 @@ def _key(value, active=frozenset(), watched=None, guarded=None):
                 watched.append((value, (value.__defaults__, dict(value.__kwdefaults__ or {}))))
         if (
             guarded is not None
-            and not in_library(value)
+            and not _in_library_code(value)
             and (cells or value.__defaults__ or value.__kwdefaults__)
         ):
             guarded[0] = True

@@ -7,7 +7,7 @@ import subprocess
 import sys
 import threading
 import weakref
-from functools import partial
+from functools import partial, wraps
 
 import numpy as np
 import pytest
@@ -170,7 +170,7 @@ def test_bound_execution_and_checkpoint_require_same_capture(tmp_path):
 
 def test_portable_identity_across_processes_and_paths(tmp_path):
     source = """
-from functools import partial
+from functools import partial, wraps
 import numpy as np
 import structax as stx
 from structax import kernels as k
@@ -930,5 +930,52 @@ def test_fullgraph_rejects_mutated_native_kernel_callback_kwdefaults(compiler):
     with torch.compiler.set_stance("fail_on_recompile"):
         torch.testing.assert_close(run(2.0 * x, y), 2.0 * x * y)
         cost.__kwdefaults__["factor"] = 3
+        with pytest.raises(stx.Unsupported, match="Stale kernel binding"):
+            run(x, y)
+
+
+@pytest.mark.torch
+@pytest.mark.parametrize("compiler", _TORCH_COMPILERS)
+@pytest.mark.parametrize("native", [False, True], ids=["composite", "native"])
+def test_fullgraph_rejects_mutated_wraps_library_callback_kwdefaults(compiler, native):
+    torch = pytest.importorskip("torch")
+
+    @wraps(k.mul.flops)
+    def cost(a, b, *, factor=2):
+        return factor * a.shape[0]
+
+    assert cost.__module__.startswith("structax.")
+    if native:
+        op = k.kernel(
+            name="mul",
+            kernel_id="tests.wrapped_native_mul",
+            result=lambda a, b: (a.shape, a.dtype),
+            flops=cost,
+        )(lambda a, b: None)
+        op_name = "mul"
+    else:
+        op = k.composite_kernel(
+            name="wrapped_gain",
+            kernel_id="tests.wrapped_gain",
+            result=lambda a, b: (a.shape, a.dtype),
+            flops=cost,
+        )(lambda a, b: a * b)
+        op_name = "wrapped_gain"
+
+    backend = by_name("torch")
+    library = k.Kernels(op)
+    assert op_name in library._runtime_guarded
+    ref = library.bind(backend).resolve(op_name)
+
+    @torch.compile(fullgraph=True, backend=compiler, isolate_recompiles=True)
+    def run(a, b):
+        return routine(backend, ref)(a, b)
+
+    x = torch.tensor([2.0, 3.0], dtype=torch.float32)
+    y = torch.tensor([4.0, 5.0], dtype=torch.float32)
+    torch.testing.assert_close(run(x, y), x * y)
+    with torch.compiler.set_stance("fail_on_recompile"):
+        torch.testing.assert_close(run(2.0 * x, y), 2.0 * x * y)
+        cost.__kwdefaults__["factor"] = 7
         with pytest.raises(stx.Unsupported, match="Stale kernel binding"):
             run(x, y)
