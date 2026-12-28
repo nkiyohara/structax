@@ -688,16 +688,23 @@ class OnlineGaussian(PyTreeNode):
         if dense_state:
             prepared = prepare_dense_rows(observation, local, y, rhs, whitener, self._entries, gate)
             carry = factor, rhs, prepared.gate.status
+            if prepared.weight_exp is None:
+                row_data: tuple[Any, ...] = (prepared.design, prepared.observed, prepared.weight)
+            else:
+                row_data = (
+                    prepared.design,
+                    prepared.observed,
+                    prepared.weight,
+                    prepared.weight_exp,
+                )
             if m == 1:
-                carry, _ = potter_row(
-                    carry, (prepared.design[0], prepared.observed[0], prepared.weight[0])
-                )
+                carry, _ = potter_row(carry, tuple(part[0] for part in row_data))
             elif m:
-                carry, _ = k.scan(
-                    potter_row, carry, (prepared.design, prepared.observed, prepared.weight)
-                )
+                carry, _ = k.scan(potter_row, carry, row_data)
             factor, rhs, status = carry
-            status = block_resolution(factor, prepared.design, prepared.weight, status)
+            status = block_resolution(
+                factor, prepared.design, prepared.weight, status, weight_exp=prepared.weight_exp
+            )
         else:
             if local is None:
                 raise ValueError("expected a selection or local observation")

@@ -57,7 +57,9 @@ def test_weighted_norm_sq_smooth_second_derivatives_at_zero_torch(complex_u):
     torch = pytest.importorskip("torch")
     with stx.use_backend("torch"):
         if complex_u:
-            u = torch.tensor([1.0 + 2.0j, -3.0 + 4.0j], dtype=torch.complex128)
+            u_re = torch.tensor([1.0, -3.0], dtype=torch.float64, requires_grad=True)
+            u_im = torch.tensor([2.0, 4.0], dtype=torch.float64, requires_grad=True)
+            u = torch.complex(u_re, u_im)
         else:
             u = torch.tensor([3.0, -4.0], dtype=torch.float64, requires_grad=True)
         w = torch.tensor(0.0, dtype=torch.float64, requires_grad=True)
@@ -67,7 +69,19 @@ def test_weighted_norm_sq_smooth_second_derivatives_at_zero_torch(complex_u):
         expected_norm_sq = float(np.sum(np.abs(u.detach().numpy()) ** 2))
         np.testing.assert_allclose(g_w.detach().numpy(), expected_norm_sq, rtol=1e-13)
         assert h_ww is None or np.allclose(h_ww.detach().numpy(), 0.0, atol=1e-15)
-        if not complex_u:
+        h_w_func = torch.autograd.functional.hessian(lambda ww: weighted_norm_sq(u.detach(), ww), w)
+        np.testing.assert_allclose(h_w_func.detach().numpy(), 0.0, atol=1e-15)
+        if complex_u:
+            g_re, g_im = torch.autograd.grad(val, (u_re, u_im), create_graph=True)
+            (h_re_w,) = torch.autograd.grad(g_re.sum(), w)
+            (h_im_w,) = torch.autograd.grad(g_im.sum(), w)
+            np.testing.assert_allclose(
+                h_re_w.detach().numpy(), 2.0 * u_re.detach().numpy().sum(), rtol=1e-13
+            )
+            np.testing.assert_allclose(
+                h_im_w.detach().numpy(), 2.0 * u_im.detach().numpy().sum(), rtol=1e-13
+            )
+        else:
             (g_u,) = torch.autograd.grad(val, u, create_graph=True)
             (h_uw,) = torch.autograd.grad(g_u.sum(), w)
             np.testing.assert_allclose(

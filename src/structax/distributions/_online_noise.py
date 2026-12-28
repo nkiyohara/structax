@@ -427,16 +427,9 @@ class DiagonalWhitener:
         rem = -2 * half if self.exponent is None else self.exponent - 2 * half
         return half, k.ldexp(self.weight, rem)
 
-    def potter_rows(self, design: Any, observed: Any) -> tuple[Any, Any, Any]:
-        """Return ``(design, observed, weight)`` ready for dense Potter row assimilation."""
-        if self.exponent is None:
-            return design, observed, self.weight
-        half = self.exponent // 2
-        return (
-            k.ldexp(design, half[:, None]),
-            k.ldexp(observed, _rows(half, observed)),
-            k.ldexp(self.weight, self.exponent - 2 * half),
-        )
+    def potter_rows(self, design: Any, observed: Any) -> tuple[Any, Any, Any, Any]:
+        """Return ``(design, observed, weight, weight_exp)`` without preshifting rows."""
+        return design, observed, self.weight, self.exponent
 
     def precision_operator(self) -> Operator:
         w = self.weight if self.exponent is None else k.ldexp(self.weight, self.exponent)
@@ -460,7 +453,7 @@ class RootWhitener:
         root, gate = gate.check_finite(self.root)
         return RootWhitener(root), gate
 
-    def potter_rows(self, design: Any, observed: Any) -> tuple[Any, Any, Any]:
+    def potter_rows(self, design: Any, observed: Any) -> tuple[Any, Any, Any, Any]:
         """Equilibrate rows of ``C`` by exact powers of two and whiten ``(design, observed)``."""
         m = self.rows
         info = np.finfo(canonical_dtype(k.real(observed)))
@@ -475,7 +468,7 @@ class RootWhitener:
         shift = k.where(shift > half_cap, half_cap, k.where(shift < -half_cap, -half_cap, shift))
         hat_c = k.ldexp(self.root, -shift[:, None])
         weight = k.ldexp(k.ones((m,), like=observed, dtype=k.real(observed).dtype), 2 * shift)
-        return hat_c @ design, hat_c @ observed, weight
+        return hat_c @ design, hat_c @ observed, weight, None
 
     def precision_operator(self) -> Operator:
         return dense(_adjoint(self.root) @ self.root, positive_definite)
@@ -548,11 +541,13 @@ def prepare_whitener(
     w = k.real(_cast(value, like))
     if noise is None:
         return DiagonalWhitener(w), gate
-    # Shift extreme noise variances (e.g. > 8.5e37 in float32) by an exact power of two
-    # before taking the reciprocal so 1/noise never flushes to zero or subnormals.
+    # Normalize extreme noise variances (> 2^(maxexp // 2 - 4): ~1.15e18 f32, ~8.4e152 f64)
+    # by an exact even power of two so w * 2^shift in [1, 4), keeping 1 / (w * 2^shift) in
+    # (0.25, 1] and its derivative -1 / (w * 2^shift)^2 O(1) without overflow or FTZ.
     real_info = np.finfo(canonical_dtype(w))
-    hi_thresh = float(2.0 ** (real_info.maxexp - 4))
+    hi_thresh = float(2.0 ** (real_info.maxexp // 2 - 4))
     w_det = stop_gradient(w)
     large = k.isfinite(w_det) & (w_det > hi_thresh)
-    shift = k.where(large, -_floor_exp(w_det), 0)
+    _, w_exp = k.frexp(k.where(large, w_det, 1))
+    shift = k.where(large, -2 * ((w_exp - 1) // 2), 0)
     return DiagonalWhitener(1 / k.ldexp(w, shift), exponent=shift), gate

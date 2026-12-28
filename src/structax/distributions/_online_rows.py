@@ -57,11 +57,12 @@ class PreparedLocalRows:
 
 @dataclass(frozen=True)
 class PreparedDenseRows:
-    """Prepared dense design, observations, row weights, and accumulated status gate."""
+    """Prepared dense design, observations, row weights, optional exponents, and status gate."""
 
     design: Any
     observed: Any
     weight: Any
+    weight_exp: Any | None
     gate: Gate
 
 
@@ -138,8 +139,8 @@ def prepare_dense_rows(
         gate = gate.merge(code)
         design = whitener.mask_missing(design)
     design, gate = gate.check_finite(design)
-    design, observed, weight = whitener.potter_rows(design, observed)
-    return PreparedDenseRows(design, observed, weight, gate)
+    design, observed, weight, weight_exp = whitener.potter_rows(design, observed)
+    return PreparedDenseRows(design, observed, weight, weight_exp, gate)
 
 
 def guard_band_weights(factor: Any, rhs: Any, weight: Any, keep: Any) -> tuple[Any, Any]:
@@ -191,6 +192,7 @@ def _potter_underflow_ok(
     gain: Any,
     u_max: Any,
     rescale: Any,
+    w_exp: Any = None,
 ) -> Any:
     """Cold check for dense Potter when u/column has tiny entries or inputs are subnormal."""
     info = np.finfo(canonical_dtype(k.real(u_det)))
@@ -223,13 +225,24 @@ def _potter_underflow_ok(
     g_hi = k.maximum(w_det, innov_mag)
     g_lo = k.where(w_det >= innov_mag, innov_mag, w_det)
     tiny_g = ((tiny * g_hi) / alpha2_det) * g_lo
+    if w_exp is not None:
+        tiny_g = k.ldexp(tiny_g, w_exp)
     tiny_g_fin = k.isfinite(tiny_g)
     tiny_g_safe = k.where(tiny_g_fin, tiny_g, fmax_s)
     sub_g = 0.5 * tiny_g
 
     mean_ch_max = k.max(mean_old_mag, axis=0)
-    col_true_max = k.where(rescale, col_max * u_max, col_max)
-    step_est_ch = (col_true_max * (w_det / alpha2_det)) * innov_mag
+    col_true_max = k.where(
+        rescale, k.where(rescale, col_max, 0) * k.where(rescale, u_max, 0), col_max
+    )
+    if w_exp is not None:
+        tiny_s = k.ones((), dtype=u_mag.dtype, like=u_mag) * tiny
+        col_hi = col_true_max >= k.ldexp(tiny_s, -w_exp)
+        col_est = k.where(col_hi, k.ldexp(col_true_max, w_exp), col_true_max)
+        step_est_ch = (col_est * (w_det / alpha2_det)) * innov_mag
+        step_est_ch = k.where(col_hi, step_est_ch, k.ldexp(step_est_ch, w_exp))
+    else:
+        step_est_ch = (col_true_max * (w_det / alpha2_det)) * innov_mag
     global_scale = k.maximum(
         k.maximum(mean_ch_max, k.where(k.isfinite(step_est_ch), step_est_ch, 0)),
         s_max,
@@ -245,11 +258,11 @@ def _potter_underflow_ok(
         & ~k.all(~((sub_w_est >= tiny) & (sub_w_est >= float(eps) * global_scale)))
     )
 
-    s_up = k.where((s_abs >= tiny) & (s_abs < 1), s_abs * scale, 0)
+    s_up = k.where((s_abs >= tiny) & (s_abs < 1), s_abs, 0) * scale
     row_norm_abs = k.where(row_mag >= tiny, row_mag, 0)
-    row_up = k.where((row_mag >= tiny) & (row_mag < 1), row_mag * scale, 0)
+    row_up = k.where((row_mag >= tiny) & (row_mag < 1), row_mag, 0) * scale
     u_norm_abs = k.where(u_mag >= tiny, u_mag, 0)
-    u_up = k.where((u_mag >= tiny) & (u_mag < 1), u_mag * scale, 0)
+    u_up = k.where((u_mag >= tiny) & (u_mag < 1), u_mag, 0) * scale
 
     abs_u = row_norm_abs @ s_abs
     abs_u_up = row_up @ s_up
@@ -296,20 +309,26 @@ def _potter_underflow_ok(
 
 
 def potter_row(
-    carry: tuple[Any, Any, Any], data: tuple[Any, Any, Any]
+    carry: tuple[Any, Any, Any], data: tuple[Any, ...]
 ) -> tuple[tuple[Any, Any, Any], Any]:
     """Assimilate one row with covariance S Sᴴ and smooth updates at zero weight."""
     root, mean, status = carry
-    row, observed, weight = data
+    if len(data) == 4:
+        row, observed, weight, w_exp = data
+    else:
+        row, observed, weight = data
+        w_exp = None
     gate = Gate.start(status)
     u = k.conj(row @ root)
     # A rejected projection must be finite before the matrix product and
     # squared norm, since even a zero recovery cotangent times infinity is NaN.
     detached = stop_gradient(u)
     w_det = stop_gradient(weight)
+    half_exp = None if w_exp is None else w_exp // 2
+    detached_w = detached if half_exp is None else k.ldexp(detached, half_exp)
     u, gate = gate.check(
         u,
-        k.all(k.isfinite(detached)) & k.isfinite(weighted_norm_sq(detached, w_det)),
+        k.all(k.isfinite(detached)) & k.isfinite(weighted_norm_sq(detached_w, w_det, ops=k)),
     )
     spread_ok = gate.ok
     u_det = stop_gradient(u)
@@ -345,7 +364,8 @@ def potter_row(
     # A small weight can keep the gain finite even when S u overflows.
     # Keep infinity out of the weight pullback on recovered lanes.
     column, gate = gate.check_finite(column)
-    gain = weighted_norm_sq(u, sanitize_for_recover(weight, spread_ok))
+    u_w = u if half_exp is None else k.ldexp(u, half_exp)
+    gain = weighted_norm_sq(u_w, sanitize_for_recover(weight, spread_ok), ops=k)
     # The root contracts by alpha = sqrt(1 + gain) along u. Allow diffuse
     # priors but leave a margin below 1/eps for forming S Sᴴ in as_gaussian.
     gate = gate.require(k.isfinite(gain) & (gain <= eps**-0.75))
@@ -358,7 +378,20 @@ def potter_row(
     alpha = k.sqrt(1 + gate.sanitize(gain))
 
     p_ab, third = _scalar_pair3(u_scale, weight, safe_innov, alpha * alpha)
-    mean_new = mean + (_rows(column, mean) * p_ab) * third
+    if w_exp is not None:
+        tiny_s = k.ones((), dtype=u_mag.dtype, like=u_mag) * tiny
+        col_thresh = k.ldexp(tiny_s, -w_exp)
+        col_big = (
+            k.max(k.component_abs(stop_gradient(column))) >= col_thresh
+            if prod(column.shape)
+            else k.zeros((), dtype=np.bool_, like=gate.ok)
+        )
+        col_m = k.where(col_big, k.ldexp(column, w_exp), column)
+        delta_mean = (_rows(col_m, mean) * p_ab) * third
+        delta_mean = k.where(col_big, delta_mean, k.ldexp(delta_mean, w_exp))
+    else:
+        delta_mean = (_rows(column, mean) * p_ab) * third
+    mean_new = mean + delta_mean
 
     # Dividing a small weight by alpha² can flush it to zero. Apply it to
     # the column first, keeping division first for large weights.
@@ -367,8 +400,12 @@ def potter_row(
     root_col = k.where(small, scaled_w, 1) * column
     root_w = k.where(small, 1, scaled_w)
     # S' = S - c (S u) uᴴ gives 2c - c² ||u||² = weight / alpha².
+    # Split any even power-of-two noise shift equally across scaled and u_w so
+    # neither factor underflows before their outer product.
     scaled = (root_w / (alpha * (alpha + 1))) * root_col
-    root_new = root - scaled[:, None] * k.conj(u)[None, :]
+    if half_exp is not None:
+        scaled = k.ldexp(scaled, half_exp)
+    root_new = root - scaled[:, None] * k.conj(u_w)[None, :]
 
     # Cold O(n²) flush/subnormal check runs only when some entry is < tiny or subnormal
     # and is decoupled from the root/mean updates (which remain finite on underflow).
@@ -392,6 +429,7 @@ def potter_row(
                 gate.sanitize(gain),
                 u_max,
                 rescale,
+                w_exp,
             ),
             lambda: k.ones((), dtype=np.bool_, like=gate.ok),
         )
@@ -400,7 +438,9 @@ def potter_row(
     return (root_new, mean_new, gate.status), gate.status
 
 
-def block_resolution(root: Any, design: Any, weight: Any, status: Any) -> Any:
+def block_resolution(
+    root: Any, design: Any, weight: Any, status: Any, *, weight_exp: Any = None
+) -> Any:
     """Compare one block's observed precision to final marginal variances (grouping-local)."""
     # Later rows can resolve directions left uncertain by the first row.
     # Compare the whole block's observed precision to the final marginal
@@ -410,7 +450,10 @@ def block_resolution(root: Any, design: Any, weight: Any, status: Any) -> Any:
     gate = Gate.start(status)
     root = stop_gradient(gate.sanitize(root))
     variance = k.sum(k.real(root * k.conj(root)), axis=1)
-    weighted = k.sqrt(stop_gradient(weight))[:, None] * stop_gradient(design)
+    w_root = k.sqrt(stop_gradient(weight))
+    if weight_exp is not None:
+        w_root = k.ldexp(w_root, weight_exp // 2)
+    weighted = w_root[:, None] * stop_gradient(design)
     precision = k.sum(k.abs(gate.sanitize(weighted)) ** 2, axis=0)
     limit = np.finfo(canonical_dtype(variance)).eps ** -0.5
     resolved = k.all(precision * variance <= limit)

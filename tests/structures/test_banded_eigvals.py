@@ -185,15 +185,43 @@ def test_partial_hermitian_separation_parity_torch(path, which):
         assert torch.isnan(d_bdy.grad).all()
 
 
-@pytest.mark.parametrize("path", ["generic", "banded", "secular"])
+@pytest.mark.parametrize("path", ["generic", "banded", "secular", "ritz_lanczos"])
 def test_partial_hermitian_cutoff_uses_full_spectral_scale(path):
-    """Full spectral scale must be evaluated before slicing ordered[:k + 1]."""
+    """Full spectral scale must be evaluated before slicing ordered[:k + 1] on all four paths."""
     with jax.enable_x64():
-        d = jnp.array([1e8, 1.0, 1.0 + 1e-9], dtype=jnp.float64)
+        d = jnp.array([1e7, 1.0, 1.0 + 4.5e-8], dtype=jnp.float64)
+        key = jax.random.key(0) if path == "ritz_lanczos" else None
 
         def val(x):
-            query, rkw = _spectral_path_query(path, x, k=1, which="smallest")
+            query, rkw = _spectral_path_query(path, x, k=1, which="smallest", key=key)
             return stx.results(query, **rkw).value[0]
+
+        grad = jax.grad(val)(d)
+        _, tang = jax.jvp(val, (d,), (jnp.array([1.0, -1.0, 2.0]),))
+        assert np.isnan(np.asarray(grad)).all()
+        assert np.isnan(float(tang))
+
+
+def test_ritz_matrix_free_cutoff_uses_full_spectral_scale():
+    """Matrix-free Lanczos without stored norm bounds still scales separation by ‖A‖₂."""
+    with jax.enable_x64():
+        d = jnp.array([1e7, 1.0, 1.0 + 4.5e-8], dtype=jnp.float64)
+        key = jax.random.key(0)
+
+        def val(x):
+            op = stx.assume(
+                stx.linear(
+                    lambda v, diag: diag * v,
+                    shape=(3, 3),
+                    dtype=x.dtype,
+                    adjoint=lambda v, diag: diag * v,
+                    inputs=(x,),
+                ),
+                stx.hermitian,
+            )
+            return stx.results(
+                stx.eigvals(op, k=1, which="smallest", method=stx.methods.Lanczos(), key=key)
+            ).value[0]
 
         grad = jax.grad(val)(d)
         _, tang = jax.jvp(val, (d,), (jnp.array([1.0, -1.0, 2.0]),))

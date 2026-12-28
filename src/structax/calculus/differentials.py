@@ -43,7 +43,7 @@ from ..queries import (
 from ..rules import forms
 from ..rules.forwarding import as_original
 from . import spectral
-from .named import sign_probes
+from .named import sign_probes, start_vector
 from .schur_values import magnitude_order
 from .unitary_algebra import transform_basis, transform_diagonal
 
@@ -334,13 +334,46 @@ def singular_value_separation(ordered, inactive, dimension):
     return require(distinct & positive)
 
 
+def _vector_2norm(v):
+    """Scale-safe Euclidean norm of a non-empty 1-D vector in IR."""
+    abs_v = kernels.abs(v)
+    peak = kernels.max(abs_v)
+    scaled = guarded_branch(peak > 0, lambda a, p: a / p, 0, abs_v, peak, safe_true=(None, 1))
+    return peak * kernels.sqrt(kernels.sum(scaled * scaled))
+
+
+def _ritz_full_scale(query, theta):
+    """Full spectral scale for Ritz separation: max(|theta|, lower bound on ‖A‖₂)."""
+    scale = kernels.max(kernels.abs(theta)) if int(theta.shape[0]) else 0
+    if isinstance(query, SingularValues) or not int(query.operator.shape[0]):
+        return scale
+    lower = query.operator.norm_bounds().lower
+    if lower is not None:
+        return kernels.maximum(scale, kernels.astype(lower, dtype=theta.dtype))
+    # Matrix-free operators without a stored norm lower bound: one probe action bounds
+    # ‖A‖₂ from below via ‖A z‖₂ / ‖z‖₂ without forming A.
+    probe = start_vector(query.operator, query.key, (query.operator.shape[1],))
+    probe_norm = _vector_2norm(probe)
+    image = ask(apply(query.operator, probe))
+    image_norm = _vector_2norm(image)
+    estimate = guarded_branch(
+        probe_norm > 0,
+        lambda num, den: num / den,
+        0,
+        image_norm,
+        probe_norm,
+        safe_true=(None, 1),
+    )
+    return kernels.maximum(scale, kernels.astype(estimate, dtype=theta.dtype))
+
+
 def ritz_directions(query, held):
     """The held left and right directions of a partial spectrum, with a status that is OK
     only when the guard pair converged, the requested singular values are positive, and
     the last requested value is separated from the next."""
     theta, vectors, converged = held["values"], held["vectors"], held["converged"]
     k = query.k
-    scale = kernels.max(kernels.abs(theta)) if int(theta.shape[0]) else 0
+    scale = _ritz_full_scale(query, theta)
     rtol = iteration_tolerance(query.method, theta.dtype)
     separated = hermitian_spectral_separation(
         theta,

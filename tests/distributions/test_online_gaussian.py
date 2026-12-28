@@ -3393,3 +3393,26 @@ def test_online_pytreedef_invariant_across_whitener_kinds(dtype):
         assert jax.tree_util.tree_structure(u_diag) == base_def
         assert jax.tree_util.tree_structure(u_prec) == base_def
         assert jax.tree_util.tree_structure(u_corr) == base_def
+
+
+def test_dense_extreme_noise_never_shifts_design_or_y_to_zero(backend, dtype):
+    """Dense extreme-noise assimilation must not shift small H or y into underflow/zero."""
+    a = arrays(backend, dtype)
+    if dtype == np.float32:
+        cases = (
+            (1e30, 1e-25, 5e37, 5e37, 1e5),
+            (1e30, 1e4, 1e-29, 5e37, 2.0 / 3.0 * 1e-33),
+            (2e30, 1e4, 1e-29, 1e38, 2.0 / 3.0 * 1e-33),
+        )
+        rtol = 1e-5
+    else:
+        cases = (
+            (1e200, 1e-170, 3e307, 3e307, 1e30),
+            (1e200, 1e-170, 1e308, 1e308, 1e30),
+        )
+        rtol = 1e-12
+    for prior_var, h_val, y_val, noise_val, expected_mean in cases:
+        state = Gaussian.from_covariance(stx.dense(a([[prior_var]]))).online()
+        updated = state.condition(stx.dense(a([[h_val]])), a([y_val]), noise=a(noise_val))
+        assert updated.status == stx.Status.OK
+        assert_close(updated.mean.results().value, [expected_mean], rtol=rtol, atol=0)
