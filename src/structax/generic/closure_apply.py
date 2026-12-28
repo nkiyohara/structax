@@ -25,6 +25,7 @@ from ..operators import (
     Product,
     Sum,
     Triangular,
+    same,
     selected_kronecker_positions,
 )
 from ..operators.capabilities import has_specialized_apply
@@ -85,17 +86,33 @@ def apply_product(a: Product, vector: Array) -> Array:
     return result
 
 
+def _shared_basis(a: Product, i: int, rank: int) -> bool:
+    """A⁻¹ U C⁻¹ V A⁻¹ uses the same base on both sides of the correction."""
+    if i != 0 or len(a.factors) < 5 or not isinstance(a.factors[2], Inverse):
+        return False
+    left = a.factors[0]
+    if not same(left, a.factors[-1]):
+        return False
+    # Only two-axis contractions pack a single column with the core's basis.
+    # Other rank-one actions keep their vector solve and its factor choices.
+    return rank > 1 or (
+        isinstance(left, Inverse)
+        and isinstance(left.operand, Sum)
+        and any(isinstance(t, Kronecker) and len(t.factors) == 2 for t in left.operand.terms)
+    )
+
+
 def _column_choices(a):
     if any(push_through_choices(a)):
         return
     for i, (left, right) in enumerate(zip(a.factors, a.factors[1:])):
+        if not isinstance(left, Inverse) or not isinstance(left.operand, Sum):
+            continue
         stored = weighted_dense_parts(right)
-        if (
-            isinstance(left, Inverse)
-            and isinstance(left.operand, Sum)
-            and stored is not None
-            and int(stored[0].shape[1]) == 1
-        ):
+        if stored is None:
+            continue
+        rows, rank = stored[0].shape
+        if int(rank) == 1 or (0 < int(rank) < int(rows) and _shared_basis(a, i, int(rank))):
             yield ("column", right), i
 
 
@@ -112,16 +129,23 @@ def apply_product_column(a: Product, vector: Array, *, choice: int) -> Array:
     if after:
         vector = ask(apply(reduce(matmul, after), vector), per_column=True)
     stored, weight = weighted_dense_parts(right)
-    column = kernels.reshape(stored.in_orientation(stored.matrix), shape=(stored.shape[0],))
-    column = weight * column
+    column = stored.in_orientation(stored.matrix)
+    if not _shared_basis(a, choice, int(column.shape[1])):
+        column = kernels.reshape(column, shape=(stored.shape[0],))
+        column = weight * column
+    elif not literal_one(weight):
+        column = weight * column
     dtype = working_precision(left, column, vector)
     if column.dtype != dtype:
         column = kernels.astype(column, dtype=dtype)
     # This solve is shared by all RHS, so its status is shared, not column-aligned.
     projected = ask(apply(left, column), per_column=False)
-    if vector.ndim == 2:
-        projected = kernels.reshape(projected, shape=(left.shape[0], 1))
-    result = projected * vector
+    if column.ndim == 2:
+        result = kernels.matmul(projected, vector)
+    else:
+        if vector.ndim == 2:
+            projected = kernels.reshape(projected, shape=(left.shape[0], 1))
+        result = projected * vector
     return ask(apply(reduce(matmul, before), result), per_column=True) if before else result
 
 
@@ -151,6 +175,8 @@ def apply_selected_kronecker(a: Product, vector: Array, *, choice: int) -> Array
 
 
 # Factor callbacks flatten structural axes with RHS columns, collapsing their status.
+# After assembly the IR can lower private dense contractions and pack siblings
+# without changing the callbacks, their ordering or their status boundaries.
 @reduction(Apply, batchable=False, proof="Structax.Closure.kron_mulVec")
 def apply_kron(a: Kronecker, vector: Array) -> Array:
     """(A₁ ⊗ … ⊗ Aₖ) x: apply each factor along its own axis of x reshaped to a grid."""

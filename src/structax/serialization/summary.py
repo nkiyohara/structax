@@ -61,7 +61,7 @@ def _program_signature(program):
             return [output(v) for v in value]
         return ids[value]
 
-    return [
+    signature = [
         [declare(v) for v in program.inputs],
         instructions(program.body),
         [
@@ -69,6 +69,9 @@ def _program_signature(program):
             for r in program.results
         ],
     ]
+    if program.independent is not None:
+        signature.append(_program_signature(program.independent))
+    return signature
 
 
 def plan_reference(plan) -> tuple[str, str]:
