@@ -394,3 +394,56 @@ def test_spectral_sum_keeps_frozen_axis_without_column_loops(mode):
     else:
         actual = jax.jvp(f, (p,), (jnp.ones_like(p),))[1]
     np.testing.assert_allclose(actual, expected, rtol=1e-12)
+
+
+def test_frozen_jacobi_slots_have_distinct_names_and_zero_cost():
+    import json
+
+    from structax.backends import by_name
+    from structax.ir import Builder, Value, run
+    from structax.kernels import Work
+    from structax.serialization.plans import _PlanCodec
+
+    dtype = np.dtype("float64")
+    fixed, moving = (Value((2,), dtype) for _ in range(2))
+    original = stx.diag(fixed)
+    varied = (original, stx.diag(moving), original)
+    backend = by_name("numpy")
+    with Builder((fixed, moving)) as builder:
+        first, second, third = derivatives._jacobi_summands(original, varied)
+        assert first.values is third.values and first.values is not fixed
+        assert second.values is moving
+        assert [ins.op for ins in builder.body] == ["freeze"]
+        assert builder.body[0].work == Work()
+        raw = builder.raw_program(first.values)
+        final = builder.finish(first.values)
+    assert final.results[0].value is fixed
+    assert all(ins.op != "freeze" for ins in final.body)
+    codec = _PlanCodec(api.default_rules, api.default_rules.bind(backend))
+    encoded = codec.encode(raw)
+    codec.objects = json.loads(json.dumps(codec.objects))
+    restored = codec.decode(encoded)
+    assert restored.body[0].op == "freeze"
+    values = np.array([2.0, 3.0])
+    (result,) = run(restored, (values, -values), backend)
+    np.testing.assert_array_equal(result.value, values)
+
+
+def test_freeze_is_an_identity_under_compiled_batched_gradients():
+    from structax.kernels import freeze
+
+    x = jnp.array([1.0, 2.0, -3.0])
+    gradient = jax.jit(jax.vmap(jax.grad(lambda t: freeze(t) * t)))
+    np.testing.assert_array_equal(gradient(x), 2 * x)
+
+
+@pytest.mark.torch
+def test_freeze_preserves_torch_compiled_gradients():
+    from structax.backends import by_name
+
+    torch = pytest.importorskip("torch")
+    freeze = by_name("torch").kernels["freeze"]
+    x = torch.tensor([1.0, 2.0, -3.0], requires_grad=True)
+    loss = torch.compile(lambda t: (freeze(t) * t).sum(), fullgraph=True, backend="aot_eager")
+    (gradient,) = torch.autograd.grad(loss(x), x)
+    torch.testing.assert_close(gradient, 2 * x)

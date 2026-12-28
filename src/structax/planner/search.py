@@ -26,8 +26,9 @@ from ..calculus.preconditioners import nystrom, pivoted_cholesky
 from ..calculus.residual import original_action
 from ..egraph.operator_egraph import OperatorEGraph
 from ..errors import Declined, MissingQueryKey, PlanningError, SearchBudgetExceeded, Unsupported
-from ..fields import map_nodes
+from ..fields import array_leaves, map_nodes
 from ..ir import Builder, Instruction, Output, Region, Value, ask, guard
+from ..ir.layout import bind_tree_occurrences
 from ..ir.program import deepest_repeats, instructions
 from ..ir.trace import current, estimated_seconds, fragment, live, operand_bytes, variation
 from ..kernels import Poly, Work
@@ -395,6 +396,22 @@ class _AnswerRoute:
     factory: PreconditionerChoice | None = None
 
 
+def _shared_template(candidates, backend):
+    """Share consumers only if every producer can supply the same formal slots."""
+    # Start with the least sharing. A producer may alias slots, but cannot
+    # split a repeated slot that consumers already know to be identical.
+    template = max((c.result for c in candidates), key=lambda tree: len(array_leaves(tree)))
+    for candidate in candidates:
+        try:
+            bindings = bind_tree_occurrences(template, candidate.result)
+        except ValueError:
+            return None
+        if any(x.repeats != y.repeats for x, y in bindings.items()):
+            return None
+    structure, values = separate_inputs(template, backend=backend)
+    return bind_inputs(structure, tuple(Value(v.shape, v.dtype, repeats=v.repeats) for v in values))
+
+
 class _Search:
     def __init__(
         self,
@@ -646,16 +663,9 @@ class _Search:
             # global selection. In particular, equivalent eigen forms of inverse
             # blocks must not multiply the consumers into a Cartesian product.
             # Weaker forms retain the stronger form's identity and names.
-            structure, values = separate_inputs(found[0].result, backend=self.backend)
-            alternatives = (separate_inputs(c.result, backend=self.backend) for c in found[1:])
-            if all(
-                s == structure
-                and tuple(v.repeats for v in leaves) == tuple(v.repeats for v in values)
-                for s, leaves in alternatives
-            ):
-                self.state.placeholders[goal] = bind_inputs(
-                    structure, tuple(Value(v.shape, v.dtype, repeats=v.repeats) for v in values)
-                )
+            placeholder = _shared_template(found, self.backend)
+            if placeholder is not None:
+                self.state.placeholders[goal] = placeholder
         if not found:
             # A goal without reductions never visits directed rewrites. Include
             # saturation refusals unless directed search already explained them.

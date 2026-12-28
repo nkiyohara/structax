@@ -21,7 +21,11 @@ def _inverse_trial(engine, matrix, factory, iterations, limits, expand):
     rhs = Value((matrix.shape[0],), matrix.dtype or engine.default_dtype)
     needed = tuple(q for q, *_ in factory.holes)
     structure, leaves = separate_inputs((*needed, solve(matrix, rhs)), backend=engine.backend)
-    rules = engine.rules.without("diagonal_by_columns") if needed else engine.rules
+    # As before, a factory with subqueries plans setup and inverse together.
+    # Only generic diagonal extraction is excluded, never other column loops.
+    rules = engine.rules
+    if needed:
+        rules = rules.excluding(lambda rule: rule.columnwise_diagonal)
     graph = expand(
         structure, rules, limits, verify_residuals=False, default_dtype=engine.default_dtype
     )

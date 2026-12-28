@@ -39,7 +39,6 @@ from ..planner.structure import (
 from ..queries import Query, dense_entries
 from ..result import Result
 from ..rules import Rules
-from ._batch_cost import _batch_cost
 from ._objective import build_request, parameter_numbers
 from ._types import _K, _Q, ResultTree, _QueryRoot, _Tree
 from .calibrate import calibrate_hardware
@@ -288,7 +287,7 @@ class _ComputePolicy(Generic[_P]):
     def _batch_explanation(query, planned, paths):
         if isinstance(query, Batch):
             scalar = planned._explain(paths, brief=True)
-            cost = _batch_cost(planned._cost(labels=paths), query.shape, query.layout.backend)
+            cost = planned._cost(labels=paths, batch=query)
             return (
                 f"Leading batch shape {query.shape}; one shared scalar plan\n{scalar}\n{cost}\n"
                 + _workspace(planned, query)
@@ -300,12 +299,7 @@ class _ComputePolicy(Generic[_P]):
     def cost(self, /, *args: _P.args, **kwargs: _P.kwargs) -> Cost:
         """Flops, stored entries and depth of the plan for these arguments; see `stx.cost`."""
         query, planned, paths, _, _ = self._inspect(args, kwargs)
-        cost = planned._cost(labels=paths)
-        return (
-            _batch_cost(cost, query.shape, query.layout.backend)
-            if isinstance(query, Batch)
-            else cost
-        )
+        return planned._cost(labels=paths, batch=query if isinstance(query, Batch) else None)
 
     def diagram(self, /, *args: _P.args, **kwargs: _P.kwargs) -> Diagram:
         """Draw the builder's plan, naming input slots from its arguments."""

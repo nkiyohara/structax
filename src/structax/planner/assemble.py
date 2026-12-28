@@ -11,7 +11,7 @@ from ..calculus.spectral import kept_singular_values, singular_parts
 from ..errors import PlanningContext, PlanningError, Unsupported
 from ..fields import map_leaves
 from ..ir import Builder, Instruction, Output, Program, Region, Value, guard, require
-from ..ir.layout import Operand, bind_occurrences
+from ..ir.layout import Operand, bind_tree_occurrences
 from ..ir.program import column_loops, live
 from ..ir.runtime import validate_execution
 from ..ir.trace import current
@@ -900,7 +900,7 @@ class Fragments:
             nested = Fragments(current(), self.graph, self.choice)
             form = nested.instantiate(producer, inputs, saved)
             # The arrays of a form can coincide, so its own layout reads the mapped results.
-            bind_occurrences(producer.result, form)
+            bind_tree_occurrences(producer.result, form)
             layout, values = separate_inputs(form, backend=backend)
             return values
 
@@ -940,7 +940,7 @@ class Fragments:
                 source = bind_inputs(form.operators.structure, inputs)
                 self.requested_forms.add(Form(operand(source, backend), chosen.goal.shape))
             template = producer.result if producer is not None else self.graph.placeholders[form]
-            bound.update(bind_occurrences(template, actual_form))
+            bound.update(bind_tree_occurrences(template, actual_form))
         result = candidate.result
         if isinstance(result, Output):
             values = tuple(resolve(v) for v in components(result.value))

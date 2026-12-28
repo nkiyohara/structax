@@ -104,6 +104,7 @@ from .array import diag as diag
 from .array import diagonal as diagonal
 from .array import expand_dims as expand_dims
 from .array import flip as flip
+from .array import freeze as freeze
 from .array import kron as kron
 from .array import moveaxis as moveaxis
 from .array import normal as normal

@@ -2,7 +2,7 @@
 
 from collections import Counter, defaultdict, deque
 from collections.abc import Mapping
-from dataclasses import dataclass, fields, replace
+from dataclasses import dataclass, field, fields, replace
 from functools import partial
 from itertools import chain
 from numbers import Number
@@ -17,6 +17,7 @@ from ..ir.pretty import cost_symbol_bounds, validate_axis_name
 from ..ir.retained import inverse_positions
 from ..ir.trace import project
 from ..kernels import Cost, Poly, Work, declaration
+from ..kernels.cost import JointCost
 from ..methods import Method
 from ..operators import (
     Leaf,
@@ -1065,7 +1066,35 @@ def _axis_names(graph, choice, places, names):
     return axes, sizes
 
 
-def cost(
+@dataclass(frozen=True)
+class StageWork:
+    """A stage priced for one lane or for the entire batch."""
+
+    label: str
+    work: Work
+    per_lane: bool = field(default=True, kw_only=True)
+
+
+@dataclass(frozen=True)
+class CostStages:
+    """Keep stage scope until the public cost table is rendered."""
+
+    factor: Work
+    queries: tuple[StageWork, ...]
+    checks: Work
+    sizes: Mapping[str, int]
+    joint: JointCost | None = None
+
+    def render(self) -> Cost:
+        queries = {stage.label: stage.work for stage in self.queries}
+        return Cost(self.factor, queries, self.checks, self.sizes, self.joint)
+
+
+def cost(assembled: Assembled, names, *, labels=None) -> Cost:
+    return cost_stages(assembled, names, labels=labels).render()
+
+
+def cost_stages(
     assembled: Assembled,
     names: Mapping[str, str] | None,
     *,
@@ -1073,8 +1102,9 @@ def cost(
     derivative=None,
     mode=None,
     derivative_work=None,
-    stages=None,
-) -> Cost:
+    stages: tuple[StageWork, ...] = (),
+    joint: JointCost | None = None,
+) -> CostStages:
     """The plan's cost in the named sizes: the work shared by the queries once, then
     each query's own. `names` gives operator sizes and right-hand-side labels."""
     graph = assembled.graph
@@ -1113,7 +1143,7 @@ def cost(
     checks = {id(ins) for ins in assembled.checks}
     factor = instructions(factor_results) - checks
     paid = factor | checks
-    quantities = {}
+    quantities = []
     keys = output_keys(graph.structure.tree)
     used_labels = {*keys, "retained intermediates"}
     for i, (key, (root, _), (_, _, _, label)) in enumerate(
@@ -1126,22 +1156,23 @@ def cost(
         for goal in _reachable(assembled.choice, root):
             positions.update(intermediates.get(goal, ()))
         needed = instructions(positions)
-        quantities[label] = work(needed - paid)
+        quantities.append(StageWork(label, work(needed - paid)))
         paid.update(needed)
     retained = {id(ins) for ins in program.body} - paid - checks
     if retained:
-        quantities[_available_label("retained intermediates", quantities)] = work(retained)
+        label = _available_label("retained intermediates", {stage.label for stage in quantities})
+        quantities.append(StageWork(label, work(retained)))
     if derivative is not None:
         for name, bound in cost_symbol_bounds(derivative.body).items():
             sizes[name] = max(sizes.get(name, 0), bound)
         amount = derivative.work if derivative_work is None else derivative_work
         label = "reverse derivative (estimate)" if mode == "reverse" else "forward derivative"
-        quantities = {f"primal: {label}": value for label, value in quantities.items()}
-        if stages:
-            quantities.update({name: work.substitute(axes) for name, work in stages.items()})
-        else:
-            quantities[label] = amount.substitute(axes)
-    return Cost(work(factor), quantities, work(checks), sizes)
+        quantities = [replace(stage, label=f"primal: {stage.label}") for stage in quantities]
+        quantities.extend(
+            replace(stage, work=stage.work.substitute(axes))
+            for stage in stages or (StageWork(label, amount),)
+        )
+    return CostStages(work(factor), tuple(quantities), work(checks), sizes, joint)
 
 
 @dataclass(frozen=True)

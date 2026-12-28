@@ -81,6 +81,20 @@ def test_rule_authors_can_declare_a_local_guarantee(name):
     assert parameter.default is None
 
 
+@pytest.mark.parametrize(
+    "name, flag",
+    [
+        ("reduction", "columnwise_diagonal"),
+        ("reduction", "spectral_inertia"),
+        ("factorization", "spectral_inertia"),
+    ],
+)
+def test_rule_capabilities_are_opt_in(name, flag):
+    parameter = inspect.signature(getattr(stx.rules, name)).parameters[flag]
+    assert parameter.kind is inspect.Parameter.KEYWORD_ONLY
+    assert parameter.default is False
+
+
 def test_rule_author_names_and_tensor_query_signature():
     forms = stx.rules.forms
     assert isinstance(forms.sqrt_factor, forms.FactoredForm)

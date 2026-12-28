@@ -345,7 +345,7 @@ def inertia_congruence(a: Product, atol: float) -> Array:
     return guard(ask(inertia(middle)), valid)
 
 
-@reduction(Inertia, when=(hermitian,), proof=PROOF + "inertia_spectral")
+@reduction(Inertia, when=(hermitian,), spectral_inertia=True, proof=PROOF + "inertia_spectral")
 def inertia_spectral(a: Operator, atol: float) -> Array:
     """Count a Hermitian spectrum, using structured eigenforms or budgeted eigh."""
     return _signs(ask(eigvals(a)), atol)

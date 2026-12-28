@@ -158,37 +158,51 @@ def bind_inputs(layout: InputLayout, values: tuple[Any, ...]) -> Any:
     )
 
 
-def bind_occurrences(template, actual):
+def bind_tree_occurrences(template, actual):
     """Map each SSA value of `template` to the value at the same place in `actual`.
 
     Two trees of one structure may share storage differently, so pair every place where a
     value occurs instead of the distinct values of each tree. Several formal values may
     map to one actual value. A repeated formal value must meet the same one each time."""
 
-    def occurrences(tree):
-        found = []
-
-        def encode(path, value, *, key=False):
-            found.append((path, value))
-            return _slot(len(found) - 1, value, key)
-
-        tree = map_leaves(
-            tree, encode, key_function=lambda path, value: encode(path, value, key=True)
-        )
-        return layout_key(tree), found
-
-    expected, formals = occurrences(template)
-    given, actuals = occurrences(actual)
-    if expected != given:
-        raise ValueError(
-            f"The form {type(actual).__name__} differs from the structure of its "
-            f"template {type(template).__name__}"
-        )
+    mismatch = (
+        f"The form {type(actual).__name__} differs from the structure of its "
+        f"template {type(template).__name__}"
+    )
+    formals = []
     bound = {}
-    for (path, formal), (_, value) in zip(formals, actuals, strict=True):
+
+    def record(path, formal, *, key=False):
+        slot = _slot(len(formals), formal, key)
+        formals.append((path, formal, slot))
+        return slot
+
+    def bind(path, value, *, key=False):
+        occurrence = next(pending, None)
+        if occurrence is None or occurrence[0] != path:
+            raise ValueError(f"{mismatch} at {path or '.'}")
+        _, formal, slot = occurrence
+        actual_slot = _slot(slot.index, value, key)
+        if actual_slot != slot:
+            raise ValueError(
+                f"{mismatch} at {path or '.'}: expected shape {slot.shape} and dtype {slot.dtype}, "
+                f"got shape {actual_slot.shape} and dtype {actual_slot.dtype}"
+            )
         if bound.setdefault(formal, value) is not value:
             raise ValueError(f"A repeated value of the template has two bindings at {path or '.'}")
+        return slot
+
+    expected = map_leaves(template, record, key_function=lambda p, v: record(p, v, key=True))
+    pending = iter(formals)
+    given = map_leaves(actual, bind, key_function=lambda p, v: bind(p, v, key=True))
+    # The remaining structure includes static properties and storage orientations.
+    if next(pending, None) is not None or layout_key(expected) != layout_key(given):
+        raise ValueError(mismatch)
     return bound
+
+
+# Earlier callers used this spelling for form bindings.
+bind_occurrences = bind_tree_occurrences
 
 
 def strong_arrays(arrays, backend, structure):

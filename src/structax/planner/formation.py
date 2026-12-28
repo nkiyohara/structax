@@ -64,6 +64,8 @@ _COMPARISONS = {"eq", "ne", "lt", "le", "gt", "ge", "is_zero"}
 def _output_origin(ins, value, source, origins, inputs):
     """Join dependencies by default. Only producers with known roles reset them."""
     op = ins.op
+    if op == "freeze":
+        return origins[0]
     if op == "reshape" and inputs[0].ndim == 1 and sum(int(x) > 1 for x in value.shape) >= 2:
         # A Kronecker action unfolds a single RHS (including a unit vector)
         # into several smaller right-hand sides. A singleton axis does not.
