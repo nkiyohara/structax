@@ -10,10 +10,9 @@ import numpy as np
 
 from ... import kernels as k
 from ...backends import canonical_dtype, register_kinds, working_dtype
-from ...errors import Unsupported
 from ...fields import PyTreeNode
 from ...ir import Value, guard, require
-from ...ir.trace import can_form_dense
+from ...ir.trace import can_form_dense, form_dense
 from ...kernels.scans import (
     length,
     semiseparable_associative_scan,
@@ -564,8 +563,12 @@ def _full_steps(transitions, n, rank, like, dtype):
     if isinstance(transitions, DiagonalLowRank):
         if n <= 1:
             return k.zeros((0, rank, rank), dtype=dtype, like=like)
-        if not _expansion_fits(transitions):
-            raise Unsupported("expanded transitions exceed Limits.max_dense_entries")
+        if isinstance(transitions.diagonal, Value):
+            form_dense(
+                transitions.shape,
+                explicit_only=True,
+                reason="expanded transitions exceed Limits.max_dense_entries",
+            )
         w, left, right = _cast(transitions, dtype)
         return _full_steps(w, n, rank, like, dtype) - k.matmul(left, _transpose(k.conj(right)))
     unit = k.one_hot(k.arange(like, n=rank), n=rank, dtype=dtype)

@@ -8,7 +8,7 @@ from ...calculus.weights import Weight
 from ...checks import pivot_tolerance
 from ...errors import Unsupported
 from ...ir import ask, guard, require, verify_promise
-from ...ir.trace import current
+from ...ir.trace import form_dense
 from ...kernels.safe_math import guarded_branch
 from ...kernels.scans import length, semiseparable_factor_scan
 from ...methods import QRCholesky
@@ -252,12 +252,10 @@ def _stacked_r(upper, diagonal_root):
     column positions fixed so a scan stores only the panel and R.
     """
     rank, n = upper.shape
+    form_dense((n, n), reason="the triangular QR root exceeds Limits.max_dense_entries")
     # For wider panels, the backend blocked QR amortizes the diagonal storage.
     if not int(rank) or 4 * int(rank) > int(n):
         return k.qr(k.concatenate((upper, k.diag(diagonal_root))))[1]
-    limit = current().dense_entry_limit
-    if limit is not None and int(n) ** 2 > limit:
-        raise Unsupported("the triangular QR root exceeds Limits.max_dense_entries")
 
     def step(panel, d, index):
         column = k.gather(panel.T, index)[0]

@@ -7,7 +7,7 @@ from ..calculus.scalar import logdet_ratio_parts
 from ..checks import pivot_tolerance, resolved
 from ..errors import Unsupported
 from ..ir import Value, guard, require, verify_promise
-from ..ir.trace import current
+from ..ir.trace import form_dense
 from ..operators import Dense, Diagonal, Triangular
 from ..properties import positive_definite
 from ..queries import ScalarExpression, working_precision
@@ -33,9 +33,7 @@ def logdet_ratio(query: ScalarExpression, forms: Any) -> Any:
     if positive_definite not in core.properties_of(base):
         raise Unsupported("the determinant ratio needs a positive definite base")
     rank = basis.shape[1]
-    limit = current().dense_entry_limit
-    if limit is not None and int(rank) ** 2 > limit:
-        raise Unsupported("the determinant ratio core exceeds the formation limit")
+    form_dense((rank, rank), reason="the determinant ratio core exceeds the formation limit")
     dtype = working_precision(query.operator)
     u = kernels.astype(basis.in_orientation(basis.matrix), dtype=dtype)
     checks: tuple[Value, ...]

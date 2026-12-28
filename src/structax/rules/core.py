@@ -29,7 +29,7 @@ collects them.
 
 from collections.abc import Callable, Iterable, Iterator
 from contextlib import contextmanager
-from dataclasses import dataclass, field, replace
+from dataclasses import KW_ONLY, dataclass, field, replace
 from functools import cache, cached_property
 from graphlib import TopologicalSorter
 from inspect import signature
@@ -124,7 +124,7 @@ def infer(a: "Operator", rules: "Rules", *, provenance=None, memo=None) -> froze
         while True:
             known[operator] = result
             for fact in facts:
-                if fact.where and not fact.where(operator):
+                if not fact.matches(operator):
                     continue
                 required, some, required_set, some_set, conclusions = fact._fact_properties
                 parts = fact.body(operator)
@@ -171,13 +171,43 @@ def _subject(function):
     return object if annotation is Any else annotation
 
 
+@dataclass(frozen=True)
+class _DomainGuard:
+    """Compose a rule's `where` guard with its `Law.domain` predicate."""
+
+    rule: "Rule"
+    user_where: Callable[..., bool] | None
+
+    def __call__(self, subject: Any) -> bool:
+        if self.user_where is not None and not self.user_where(subject):
+            return False
+        return self.rule._check_domain(subject) is None
+
+
+@dataclass(frozen=True)
+class Law:
+    """A Lean theorem paired with an optional structural domain predicate."""
+
+    theorem: str
+    _: KW_ONLY
+    domain: Callable[..., bool] | None = None
+
+    def __post_init__(self):
+        if type(self.theorem) is not str or not self.theorem:
+            raise RuleDefinitionError("Law.theorem must be a non-empty string")
+        if self.domain is not None and not callable(self.domain):
+            raise RuleDefinitionError("Law.domain must be callable or None")
+
+
 @dataclass(frozen=True, eq=False, repr=False, kw_only=True)
 class Rule:
     """One piece of knowledge. Two rules are the same only if they are the same object.
 
     `statement` is the mathematics in one line, taken from the docstring. `proof` names
-    the Lean theorem that proves it, and `reference` cites where a published method
-    comes from. `explain` shows all three.
+    the Lean theorem that proves it, `law` holds the optional `Law` pairing that theorem
+    with a structural domain predicate enforced across `where`, `matches`,
+    `allows_equivalence` and `invoke`, and `reference` cites where a published method
+    comes from. `explain` shows `statement`, `proof` and `reference`.
     `guarantee` describes the local contract. Reductions and differentials default
     to numerical for approximate methods. Fusions and differentials inherit their
     producers' numerical or stochastic guarantees unless explicitly specified.
@@ -219,6 +249,7 @@ class Rule:
     implies: tuple[Property, ...] = ()
     preserves: bool = False
     proof: str | None = None
+    law: Law | None = None
     reference: str | None = None
     batchable: bool = False
     structured_rhs: bool = False
@@ -236,6 +267,10 @@ class Rule:
     matrix_cut: bool = False
     columnwise_diagonal: bool = False
     spectral_inertia: bool = False
+    _has_subject_param: bool = field(default=False, init=False, repr=False)
+    _subject_name: str | None = field(default=None, init=False, repr=False)
+    _has_subject_default: bool = field(default=False, init=False, repr=False)
+    _subject_default: Any = field(default=None, init=False, repr=False)
 
     @property
     def id(self):
@@ -268,21 +303,61 @@ class Rule:
             and not isinstance(self.where, Predicate)
         ):
             raise RuleDefinitionError("Pattern guards must use static predicates")
+        proof, law = _resolve_proof(self.proof, self.law)
+        object.__setattr__(self, "proof", proof)
+        object.__setattr__(self, "law", law)
+        user_where = self.where.user_where if isinstance(self.where, _DomainGuard) else self.where
+        if (
+            not isinstance(self.pattern, Pattern)
+            and self.law is not None
+            and self.law.domain is not None
+        ):
+            object.__setattr__(self, "where", _DomainGuard(self, user_where))
+        elif isinstance(self.where, _DomainGuard):
+            object.__setattr__(self, "where", user_where)
+        try:
+            first = next(iter(signature(self.body).parameters.values()), None)
+        except (TypeError, ValueError):
+            first = None
+        if first is not None and first.kind not in (first.VAR_POSITIONAL, first.VAR_KEYWORD):
+            object.__setattr__(self, "_has_subject_param", True)
+            if first.kind is not first.POSITIONAL_ONLY:
+                object.__setattr__(self, "_subject_name", first.name)
+            if first.default is not first.empty:
+                object.__setattr__(self, "_has_subject_default", True)
+                object.__setattr__(self, "_subject_default", first.default)
+
+    def _check_domain(self, subject) -> Declined | None:
+        if self.law is None or self.law.domain is None:
+            return None
+        try:
+            result = self.law.domain(subject)
+        except Declined as exc:
+            return exc
+        except Unsupported as exc:
+            return Declined(str(exc))
+        if isinstance(result, Declined):
+            return result
+        if not result:
+            return Declined(f"{self.name} is outside the domain of {self.law.theorem}")
+        return None
 
     def matches(self, subject, *, budget=None):
         if isinstance(self.pattern, Pattern):
-            return (
+            if (
                 next(
                     self.pattern.match(
                         subject, where=self.where, facts=properties_of, budget=budget
                     ),
                     None,
                 )
-                is not None
-            )
+                is None
+            ):
+                return False
+            return self._check_domain(subject) is None
         if self.pattern is not None and not isinstance(subject, self.pattern):
             return False
-        return self.where is None or self.where(subject)
+        return self.where is None or bool(self.where(subject))
 
     @contextmanager
     def _boundary(self, subject):
@@ -298,9 +373,11 @@ class Rule:
 
     def allows_equivalence(self, subject, **kwargs) -> bool:
         """Check the extra premises for using this rewrite bidirectionally."""
-        if self.equivalent_when is None:
-            return True
         with self._boundary(subject):
+            if self._check_domain(subject) is not None:
+                return False
+            if self.equivalent_when is None:
+                return True
             result = self.equivalent_when(subject, **kwargs)
             if isinstance(result, Declined):
                 raise result
@@ -312,8 +389,19 @@ class Rule:
         A rewrite can publish several independent alternatives before declining.
         Keep iteration lazy so each step runs in the caller's active trace and budget.
         """
-        subject = args[0] if args else next(iter(kwargs.values()), None)
+        if args:
+            subject, has_subject = args[0], True
+        elif self._subject_name is not None and self._subject_name in kwargs:
+            subject, has_subject = kwargs[self._subject_name], True
+        elif self._has_subject_default:
+            subject, has_subject = self._subject_default, True
+        elif not self._has_subject_param and kwargs:
+            subject, has_subject = next(iter(kwargs.values())), True
+        else:
+            subject, has_subject = next(iter(kwargs.values()), None), False
         with self._boundary(subject):
+            if has_subject and (declined := self._check_domain(subject)) is not None:
+                raise declined
             if isinstance(self.pattern, Pattern) and "bindings" in signature(self.body).parameters:
                 kwargs["bindings"] = next(
                     self.pattern.match(subject, where=self.where, facts=properties_of)
@@ -385,9 +473,27 @@ def _default_guarantee(method: type[Method] | None, producers: tuple[Rule, ...])
     return "numerical" if any(p.guarantee == "numerical" for p in producers) else "exact"
 
 
+def _resolve_proof(
+    proof: str | Law | None, law: Law | None = None
+) -> tuple[str | None, Law | None]:
+    if isinstance(proof, Law):
+        return proof.theorem, proof
+    if law is not None:
+        if not isinstance(law, Law):
+            raise RuleDefinitionError("law must be a Law or None")
+        if proof != law.theorem:
+            raise RuleDefinitionError("rule.proof must match rule.law.theorem")
+        return proof, law
+    if proof is not None and (type(proof) is not str or not proof):
+        raise RuleDefinitionError("proof must be a non-empty string, a Law, or None")
+    return proof, None
+
+
 def _declare(kind: RuleKind, **fields: Any) -> Callable[[Callable], Rule]:
     if fields.get("guarantee") is None:
         fields["guarantee"] = _default_guarantee(fields.get("method"), fields.get("producers", ()))
+    if "proof" in fields:
+        fields["proof"], fields["law"] = _resolve_proof(fields["proof"])
 
     def declare(body: Callable) -> Rule:
         statement = (body.__doc__ or "").strip().split("\n\n")[0]
@@ -400,7 +506,7 @@ def equivalence(
     subject=None,
     *,
     statement: str,
-    proof: str | None = None,
+    proof: str | Law | None = None,
     when: Properties = (),
     where=None,
 ):
@@ -409,6 +515,7 @@ def equivalence(
     The body takes one annotated operator and yields equivalent operators built
     from its storage. The planner considers both directions of each equality.
     """
+    theorem, law = _resolve_proof(proof)
 
     def declare(body):
         if len(set(signature(body).parameters) - {"bindings"}) != 1:
@@ -419,7 +526,8 @@ def equivalence(
             statement=statement,
             body=body,
             pattern=subject,
-            proof=proof,
+            proof=theorem,
+            law=law,
             when=when,
             where=where,
         )
@@ -434,7 +542,7 @@ def rewrite(
     where: Callable[..., bool] | None = None,
     choices: Choices | None = None,
     equivalent_when: Callable[..., bool] | None = None,
-    proof: str | None = None,
+    proof: str | Law | None = None,
     reference: str | None = None,
     squares_condition: bool = False,
 ) -> Callable[[Callable], Rule]:
@@ -462,7 +570,7 @@ def rewrite(
     )
 
 
-def recognition(subject, *, gives, proof: str | None = None, where=None):
+def recognition(subject, *, gives, proof: str | Law | None = None, where=None):
     """Recognize existing parts without emitting any instructions."""
     return _declare(
         "recognition",
@@ -475,7 +583,13 @@ def recognition(subject, *, gives, proof: str | None = None, where=None):
 
 
 def preconditioner(
-    subject, *, proof: str | None = None, inherits=(), reference=None, where=None, choices=None
+    subject,
+    *,
+    proof: str | Law | None = None,
+    inherits=(),
+    reference=None,
+    where=None,
+    choices=None,
 ):
     """Offer an approximation whose inverse must have a feasible exact plan.
 
@@ -506,7 +620,7 @@ def factorization(
     fallback_for: Rule | None = None,
     materializes_dense: bool = False,
     shares=False,
-    proof: str | None = None,
+    proof: str | Law | None = None,
     reference: str | None = None,
     spectral_inertia: bool = False,
     squares_condition: bool = False,
@@ -568,7 +682,7 @@ def reduction(
     structured_rhs: bool = False,
     linearize: Callable[[Operator, Operator], Operator] | None = None,
     offer: Callable[[Query], Method | Query | None] | None = None,
-    proof: str | None = None,
+    proof: str | Law | None = None,
     reference: str | None = None,
     columnwise_diagonal: bool = False,
     spectral_inertia: bool = False,
@@ -633,7 +747,7 @@ def fusion(
     guarantee: str | None = None,
     producers: tuple[Rule, ...] = (),
     when: Properties = (),
-    proof: str | None = None,
+    proof: str | Law | None = None,
     reference=None,
     squares_condition: bool = False,
 ):
@@ -671,7 +785,7 @@ def fact(
     when: Properties = (),
     some: Properties = (),
     where: Callable[..., bool] | None = None,
-    proof: str | None = None,
+    proof: str | Law | None = None,
     preserves: bool = False,
 ) -> Callable[[Callable], Rule]:
     """A property that an operator has when the parts returned by the body all have the
@@ -704,7 +818,7 @@ def pullback(
     specializes: Rule | None = None,
     producers: tuple[Rule, ...] = (),
     via: Callable[[Query], Query | None] | None = None,
-    proof: str | None = None,
+    proof: str | Law | None = None,
     reference: str | None = None,
     method: type[Method] | None = None,
     derivative_kind: DerivativeKind = "exact",
@@ -760,7 +874,7 @@ def variation(
     query: QueryTypes,
     *,
     guarantee: str | None = None,
-    proof: str | None = None,
+    proof: str | Law | None = None,
     tangent_space="real",
     producers=(),
     where=None,
@@ -798,7 +912,7 @@ def tangent(
     specializes: Rule | None = None,
     producers: tuple[Rule, ...] = (),
     via: Callable[[Query], Query | None] | None = None,
-    proof: str | None = None,
+    proof: str | Law | None = None,
     reference: str | None = None,
     method: type[Method] | None = None,
     derivative_kind: DerivativeKind = "exact",
@@ -1186,14 +1300,13 @@ class Rules:
         matches = [
             r
             for r in self.differentials_for(kind, type(query))
-            if (not r.producers or producer in r.producers) and (r.where is None or r.where(query))
+            if (not r.producers or producer in r.producers) and r.matches(query)
         ]
         if kind in ("pullback", "tangent"):
             variations = [
                 r
                 for r in self.differentials_for("variation", type(query))
-                if (not r.producers or producer in r.producers)
-                and (r.where is None or r.where(query))
+                if (not r.producers or producer in r.producers) and r.matches(query)
             ]
             if variations and not any(r.producers or r.specializes for r in matches):
                 matches = variations

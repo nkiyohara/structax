@@ -16,6 +16,7 @@ from ..api import results as execute_results
 from ..backends import backend_of, canonical_dtype
 from ..checks import column_norm, relation_tolerance
 from ..errors import PlanningError
+from ..ir.trace import can_form_dense
 from ..kernels.safe_math import guarded_branch
 from ..operators import (
     BlockDiagonal,
@@ -417,8 +418,7 @@ def _precision_root_lengths(state, covariance, scale=1):
         )
         return _positive_root(scale * stop_gradient(entries), inverse=True)
     if isinstance(covariance, Dense):
-        limit = state.limits.max_dense_entries
-        if limit is not None and covariance.shape[0] ** 2 > limit:
+        if not can_form_dense(covariance.shape, limit=state.limits.max_dense_entries):
             return None
         entries = covariance.in_orientation(covariance.matrix)
         matrix, status, _ = _hermitian_storage(dense(scale * stop_gradient(entries)))

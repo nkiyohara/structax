@@ -610,33 +610,60 @@ class FormationRefusal(Declined):
         return type(self), (self.entries, self.limit, self.reason)
 
 
+class _FromBuilder:
+    pass
+
+
+_FROM_BUILDER = _FromBuilder()
+
+
 def form_dense(
-    shape, *, limit: int | None = None, explicit_only: bool = False, reason: str | None = None
+    shape,
+    *,
+    limit: int | None | _FromBuilder = _FROM_BUILDER,
+    explicit_only: bool = False,
+    reason: str | None = None,
 ) -> None:
-    """Check a planned formation, or pass a resolved limit for an eager operation.
+    """Check a planned formation, or pass an explicit limit for an eager operation.
 
     Internal workspaces subject only to an explicit cap use explicit_only.
     Operator formations also respect the search's effective readout budget.
+    Passing `limit` (including `None` for unbounded) checks that eager cap
+    without requiring an active `Builder`.
     """
-    if limit is None:
+    if isinstance(limit, _FromBuilder):
         builder = current()
-        limit = builder.limits.max_dense_entries
-        if limit is None and not explicit_only:
-            limit = builder.dense_entry_limit
-    if limit is not None and (entries := prod(map(int, shape))) > limit:
-        raise FormationRefusal(entries, limit, reason)
+        resolved = builder.limits.max_dense_entries
+        if resolved is None and not explicit_only:
+            resolved = builder.dense_entry_limit
+    else:
+        resolved = limit
+    if resolved is not None and (entries := prod(map(int, shape))) > resolved:
+        raise FormationRefusal(entries, resolved, reason)
 
 
-def can_form_dense(shape, *, explicit_only: bool = True, require_explicit: bool = False) -> bool:
+def can_form_dense(
+    shape,
+    *,
+    limit: int | None | _FromBuilder = _FROM_BUILDER,
+    explicit_only: bool = True,
+    require_explicit: bool = False,
+) -> bool:
     """Probe a formation without declining the rule's alternatives.
 
     By default only an explicit cap constrains optional workspaces.
     Set require_explicit for paths that need the caller's opt-in.
+    Passing `limit` (including `None` for unbounded) probes that eager cap
+    without requiring an active `Builder`.
     """
-    if require_explicit and current().limits.max_dense_entries is None:
+    if require_explicit and (
+        current().limits.max_dense_entries is None
+        if isinstance(limit, _FromBuilder)
+        else limit is None
+    ):
         return False
     try:
-        form_dense(shape, explicit_only=explicit_only)
+        form_dense(shape, limit=limit, explicit_only=explicit_only)
     except FormationRefusal:
         return False
     return True

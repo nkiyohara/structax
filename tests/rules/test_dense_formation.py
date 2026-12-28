@@ -10,8 +10,11 @@ import structax as stx
 from structax import factor_updates
 from structax.calculus.cancellation import _axis_values
 from structax.calculus.symmetry import _may_form
+from structax.distributions.conditioning import _precision_root_lengths
 from structax.families.dense.factor_updates import _budget
+from structax.families.low_rank.lowrank import _stacked_r
 from structax.families.semiseparable.algorithms import DiagonalLowRank, _expansion_fits, _full_steps
+from structax.generic.scalar import logdet_ratio
 from structax.ir import Builder, Value
 from structax.ir.trace import FormationRefusal, can_form_dense, form_dense
 from structax.queries import Apply, Eigenvalues
@@ -94,6 +97,10 @@ def test_transition_expansion_checks_the_whole_stack():
             with pytest.raises(stx.Unsupported) as refused:
                 _full_steps(transitions, 4, 2, diagonal, diagonal.dtype)
             assert str(refused.value) == "expanded transitions exceed Limits.max_dense_entries"
+            with pytest.raises(FormationRefusal) as formed:
+                _full_steps(transitions, 4, 2, diagonal, diagonal.dtype)
+            assert (formed.value.entries, formed.value.limit) == (12, 11)
+            assert str(formed.value) == "expanded transitions exceed Limits.max_dense_entries"
         with Builder((diagonal, factor), limits=stx.Limits(max_dense_entries=12)):
             assert _expansion_fits(transitions)
             assert (
@@ -108,3 +115,87 @@ def test_factor_workspace_preserves_eager_budget_and_reason():
     with pytest.raises(stx.Unsupported) as refused:
         _budget(stx.Limits(max_dense_entries=8), **options)
     assert str(refused.value) == "The factor update exceeds Limits.max_dense_entries"
+
+
+@pytest.mark.parametrize("rank", [1, 3])
+def test_stacked_qr_direct_trace_checks_limit_before_branch(rank):
+    """Failing control: both narrow (rank=1) and wide (rank=3) panels check form_dense((n, n))."""
+    n = 8
+    upper = Value((rank, n), np.dtype(float))
+    diagonal_root = Value((n,), np.dtype(float))
+    with stx.use_backend("numpy"):
+        with Builder((upper, diagonal_root), dense_entry_limit=63):
+            with pytest.raises(FormationRefusal) as refused:
+                _stacked_r(upper, diagonal_root)
+            assert (refused.value.entries, refused.value.limit) == (64, 63)
+            assert str(refused.value) == "the triangular QR root exceeds Limits.max_dense_entries"
+        with Builder((upper, diagonal_root), dense_entry_limit=64):
+            result = _stacked_r(upper, diagonal_root)
+            assert result.shape == (n, n)
+
+
+def test_conditioning_precision_root_lengths_cap_and_eager_fallback():
+    """Failing control: 2x2 dense covariance respects cap=3 fallback, cap=4 direct, and None."""
+    matrix = np.array([[4.0, 1.0], [1.0, 3.0]])
+    expected = np.sqrt(np.diag(np.linalg.inv(matrix)))
+    with stx.use_backend("numpy"):
+        cov = stx.dense(matrix, stx.positive_definite)
+
+        capped = stx.distributions.Gaussian.from_covariance(
+            stx.identity(2), limits=stx.Limits(max_dense_entries=3)
+        )
+        assert _precision_root_lengths(capped, cov) is None
+
+        allowed = stx.distributions.Gaussian.from_covariance(
+            stx.identity(2), limits=stx.Limits(max_dense_entries=4)
+        )
+        direct = _precision_root_lengths(allowed, cov)
+        assert direct is not None
+        np.testing.assert_allclose(direct.value, expected, rtol=1e-12, atol=1e-12)
+
+        # Eager default (limit=None) with NO active Builder must not raise.
+        eager_state = stx.distributions.Gaussian.from_covariance(stx.identity(2))
+        eager = _precision_root_lengths(eager_state, cov)
+        assert eager is not None
+        np.testing.assert_allclose(eager.value, expected, rtol=1e-12, atol=1e-12)
+
+
+def test_logdet_ratio_uses_formation_refusal():
+    d = Value((5,), np.dtype(float))
+    u = Value((5, 3), np.dtype(float))
+    with stx.use_backend("numpy"):
+        base = stx.diag(d, stx.positive_definite)
+        query = stx.logdet(base + stx.low_rank(u)) - stx.logdet(base)
+        with Builder((d, u), dense_entry_limit=8):
+            with pytest.raises(FormationRefusal) as refused:
+                logdet_ratio.invoke(query, ())
+            assert (refused.value.entries, refused.value.limit) == (9, 8)
+            assert str(refused.value) == "the determinant ratio core exceeds the formation limit"
+        with Builder((d, u), dense_entry_limit=9):
+            result = logdet_ratio.invoke(query, ())
+            assert result.shape == ()
+
+
+@pytest.mark.parametrize("rank", [2, 3])
+def test_unsquared_low_rank_solve_enforces_capacitance_limit(rank):
+    """Public plan control: stability='unsquared' refuses max_dense_entries < r**2
+    and accepts max_dense_entries == r**2 for diag(d) + U @ U.T."""
+    rng = np.random.default_rng(7)
+    n = 10
+    d = np.arange(1.0, n + 1.0)
+    u = rng.normal(size=(n, rank))
+    b = np.ones(n)
+    expected = np.linalg.solve(np.diag(d) + u @ u.T, b)
+    with stx.use_backend("numpy"):
+        op = stx.diag(d, stx.positive_definite) + stx.low_rank(u)
+        query = stx.solve(op, b)
+        with pytest.raises(stx.PlanningError):
+            stx.plan(
+                query,
+                limits=stx.Limits(stability="unsquared", max_dense_entries=rank * rank - 1),
+            )
+        plan = stx.plan(
+            query,
+            limits=stx.Limits(stability="unsquared", max_dense_entries=rank * rank),
+        )
+        np.testing.assert_allclose(plan(query), expected, rtol=1e-11, atol=1e-11)
