@@ -668,16 +668,26 @@ def test_verification_can_reject_a_cheaper_fusion_without_losing_independent_cal
 
 def _assert_graph_fields(graph):
     # Every per-graph write must belong to one of the two copy policies.
-    assert set(vars(graph)) == {"rules", "backend", "_lookup", "_trial"}
+    assert not hasattr(graph, "__dict__")
+    slots = {name for cls in type(graph).__mro__ for name in vars(cls).get("__slots__", ())}
+    assert slots == {"rules", "backend", "_lookup", "_trial"}
+    assert all(hasattr(graph, name) for name in slots)
 
 
 def test_graph_field_guard_rejects_unowned_state(fusion_search):
+    from structax.egraph import OperatorEGraph
+
     engine, _, _ = fusion_search
     graph = engine.state.egraph
     _assert_graph_fields(graph)
-    graph._stray = []
+
+    class ExtraState(OperatorEGraph):
+        __slots__ = ("_stray",)
+
+    extra = ExtraState(graph.rules)
+    extra._stray = []
     with pytest.raises(AssertionError, match="_stray"):
-        _assert_graph_fields(graph)
+        _assert_graph_fields(extra)
 
 
 @pytest.mark.parametrize("accept", [False, True])

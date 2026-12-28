@@ -7,7 +7,7 @@ import structax as stx
 from structax import kernels
 from structax.algebra import Axis, Signature, TensorNetwork, TensorSpace
 from structax.calculus import facts
-from structax.egraph import OperatorEGraph, saturate_operators
+from structax.egraph import EGraph, OperatorEGraph, saturate_operators
 from structax.egraph.operator_egraph import collect_literal_sum
 from structax.families.lti_state_space import LTIStateSpace
 from structax.generic.catalog import core_rules
@@ -844,7 +844,7 @@ def test_broken_constructor_propagates_its_programming_error(monkeypatch):
     def broken(*args, **kwargs):
         raise AttributeError("constructor defect")
 
-    monkeypatch.setattr(graph, "_canonical_constructor", broken)
+    monkeypatch.setattr(OperatorEGraph, "_canonical_constructor", staticmethod(broken))
     with pytest.raises(AttributeError, match="constructor defect"):
         graph._construct(graph._terms[index], ())
 
@@ -898,9 +898,17 @@ def test_interrupted_rewrite_leaves_the_frontier_retryable():
     assert attempts == [(2, 2), (2, 2), (3, 3)]
 
 
+@pytest.mark.parametrize("graph_type", [OperatorEGraph, EGraph])
+def test_graph_rejects_undeclared_fields(graph_type):
+    graph = graph_type(Rules(()))
+    with pytest.raises(AttributeError, match="_stray"):
+        graph._stray = []
+
+
 def test_every_mutable_index_and_trial_bucket_has_a_single_owner():
     from dataclasses import fields
 
+    from structax.errors import Declined
     from structax.tensors.topology import Meter
 
     def independent(left, right):
@@ -921,13 +929,18 @@ def test_every_mutable_index_and_trial_bucket_has_a_single_owner():
         for field in fields(original):
             independent(getattr(original, field.name), getattr(copied, field.name))
 
+    @rewrite()
+    def decline(a: Diagonal):
+        raise Declined("not applicable")
+
     a = stx.diag(np.arange(1.0, 4.0))
     b = stx.diag(np.arange(2.0, 5.0))
-    graph = OperatorEGraph(stx.api.default_rules)
+    graph = OperatorEGraph(stx.api.default_rules.extend(decline))
     graph.add(stx.inv(a + b))
     graph.union(graph.add(a), graph.add(b))
     graph.saturate(graph.rules, stx.Limits(search_budget=100))
     graph.equivalents(a + b)
+    assert any((decline, "not applicable") in bucket for bucket in graph._trial.declines.values())
     fork = graph.fork()
     index = graph.lookup_index()
     check_record(graph._lookup, fork._lookup)

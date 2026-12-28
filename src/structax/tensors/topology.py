@@ -27,7 +27,7 @@ class Meter:
         self.remaining -= work
 
 
-active_meter = ContextVar("incidence_meter", default=None)
+active_meter: ContextVar[Meter | None] = ContextVar("incidence_meter", default=None)
 
 
 def _charge(a, meter):

@@ -4,12 +4,11 @@ from __future__ import annotations
 
 from collections import OrderedDict, deque
 from collections.abc import Iterable, Iterator
-from contextvars import ContextVar
 from dataclasses import dataclass, field, replace
 from fractions import Fraction
 from itertools import product
 from sys import float_info
-from typing import TypeVar, cast
+from typing import TypeVar
 
 from ..algebra import TensorNetwork
 from ..algebra.canonical import incidence_order
@@ -223,6 +222,8 @@ class _TrialState:
 
 class OperatorEGraph:
     """Hash-consed constructor applications over e-classes, with concrete proof witnesses."""
+
+    __slots__ = ("_lookup", "_trial", "backend", "rules")
 
     def __init__(self, rules: Rules, *, backend: str | None = None):
         self.rules = rules
@@ -1137,9 +1138,7 @@ class OperatorEGraph:
         if trial.running is None:
             trial.running = self._work()
         end = object()
-        # The context variable's unannotated default infers only None.
-        meter = cast("ContextVar[Meter | None]", active_meter)
-        token = meter.set(trial.incidence)
+        token = active_meter.set(trial.incidence)
         try:
             saturated = next(trial.running, end) is end
         except Exception:
@@ -1147,7 +1146,7 @@ class OperatorEGraph:
             self.complete = False
             raise
         finally:
-            meter.reset(token)
+            active_meter.reset(token)
         self.complete = saturated and not trial.lift_exhausted
         if saturated:
             trial.running = None
@@ -1227,6 +1226,8 @@ class OperatorEGraph:
 
 class EGraph(OperatorEGraph):
     """Strict union for public clients. Legacy manual assumptions use OperatorEGraph."""
+
+    __slots__ = ()
 
     def union(self, a, b, step=None):
         if step is None:
