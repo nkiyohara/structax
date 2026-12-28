@@ -102,12 +102,12 @@ stage       |  flops | stored entries | depth
 factor      |  62985 |          27731 |    46
 solve(K, y) | 176349 |          10726 |    47
 logdet(K)   |    365 |            231 |    25
-checks      | 127763 |          32797 |   133
+checks      | 103730 |          11149 |    76
 stage       |  flops | stored entries | depth
 factor      |  62985 |          27731 |    46
 solve(K, y) | 176349 |          10726 |    47
 logdet(K)   |    365 |            231 |    25
-checks      | 127763 |          32797 |   133
+checks      | 103730 |          11149 |    76
 ```
 
 Both plans share the $30 \times 30$ and $40 \times 40$ Cholesky factors between

@@ -57,20 +57,20 @@ def poisson():
 # Ceilings on factor, query and check flops and on the depth of the compute and the
 # checks, then the exact number of each factorization and transform.
 WORKLOADS = {
-    "exact GP": (exact_gp, (2_980_000, 87_000, 20_800), (50, 75), {"cholesky": 1}),
+    "exact GP": (exact_gp, (2_980_000, 87_000, 18_600), (50, 29), {"cholesky": 1}),
     "spatio-temporal Kronecker GP": (
         spatio_temporal_gp,
-        (440_000, 98_500, 68_000),
-        (66, 75),
+        (440_000, 98_500, 53_000),
+        (66, 30),
         {"eigh": 2},
     ),
     "sparse variational GP": (
         sparse_variational_gp,
-        (1_165_000, 628_000, 100_500),
-        (152, 262),
+        (1_165_000, 628_000, 92_000),
+        (152, 205),
         {"cholesky": 2},
     ),
-    "Poisson 100 x 100": (poisson, (114_500, 855_000, 392_000), (57, 78), {"dst": 4}),
+    "Poisson 100 x 100": (poisson, (114_500, 855_000, 200_000), (57, 32), {"dst": 4}),
 }
 
 

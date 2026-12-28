@@ -125,9 +125,9 @@ logdet(Phi)
         logabsdet_leaf  (intermediate of Phi)
 stage         |    flops | stored entries | depth
 factor        | 41067863 |          24581 |    10
-solve(Phi, y) |  1321252 |          39226 |    27
-logdet(Phi)   |      337 |            214 |    22
-checks        |  1586513 |         238410 |   101
+solve(Phi, y) |  1321252 |          39225 |    27
+logdet(Phi)   |      337 |            215 |    22
+checks        |  1386480 |          58362 |    44
 ```
 
 Read it from the top. `woodbury` answers the solve and `logdet_lowrank_update` the

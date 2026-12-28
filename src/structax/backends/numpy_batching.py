@@ -67,6 +67,19 @@ def batch_kernel(table, name, arrays, shapes, options, count):
         # The scalar kernel contracts its first axis in an inexact dtype. Squaring
         # in the stored dtype would wrap an int8 at 128.
         return table[name](np.moveaxis(arrays[0], 0, 1))
+    if name == "backward_error_metrics":
+        a_x, x, b = arrays[:3]
+        if len(shapes[0]) >= 1 and shapes[0] == shapes[2] and len(shapes[1]) >= 1:
+            if len(arrays) == 3:
+                return table[name](
+                    np.moveaxis(a_x, 0, 1), np.moveaxis(x, 0, 1), np.moveaxis(b, 0, 1)
+                )
+            if len(arrays) == 4 and shapes[3] == ():
+                norm = arrays[3].reshape((count,) + (1,) * (len(shapes[2]) - 1))
+                return table[name](
+                    np.moveaxis(a_x, 0, 1), np.moveaxis(x, 0, 1), np.moveaxis(b, 0, 1), norm
+                )
+        return NotImplemented
     if name == "diagonal":
         return np.diagonal(arrays[0], axis1=1, axis2=2, **options)
     if name in ("tril", "triu", "sort", "argsort"):

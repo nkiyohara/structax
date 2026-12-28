@@ -10,13 +10,18 @@ from typing import Any, NamedTuple
 import numpy as np
 
 from . import kernels as k
-from .backends import array_dtype, canonical_dtype, native_backend_of
+from .backends import array_dtype, backend_of, canonical_dtype, native_backend_of
 from .backends.accuracy import Accuracy
 
 Array = Any
 
 
-_accuracy = Accuracy(k, canonical_dtype, lambda: canonical_dtype(k.constant(value=0, dtype="real")))
+_accuracy = Accuracy(
+    k,
+    canonical_dtype,
+    lambda: canonical_dtype(k.constant(value=0, dtype="real")),
+    backend_name=lambda *args: backend_of(*args).name,
+)
 tolerance = _accuracy.tolerance  # Compatibility for raw roundoff estimates.
 pivot_tolerance = _accuracy.pivot_tolerance
 gap_tolerance = _accuracy.gap_tolerance

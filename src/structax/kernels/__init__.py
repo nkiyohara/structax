@@ -98,6 +98,7 @@ from .array import (
     triu,
     where,
 )
+from .array import backward_error_metrics as backward_error_metrics
 from .array import broadcast_to as broadcast_to
 from .array import concatenate as concatenate
 from .array import diag as diag

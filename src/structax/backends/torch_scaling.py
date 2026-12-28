@@ -1,6 +1,7 @@
 """Binary scaling and residual checks on tensors, for the kernel table and native loops."""
 
 from functools import partial
+from typing import Any
 
 import array_api_compat.torch as xp
 import numpy as np
@@ -30,6 +31,22 @@ def reads_parts(function):
         return function(x.resolve_conj() if lazy else x, *args)
 
     return run
+
+
+@torch.compiler.assume_constant_result
+def in_dynamo_vmap() -> bool:
+    """True while Dynamo is tracing inside a functorch ``vmap`` region."""
+    from torch._dynamo.symbolic_convert import InstructionTranslator
+
+    tx: Any = InstructionTranslator.current_tx()
+    while tx is not None:
+        code = getattr(tx, "f_code", None)
+        if code is not None and (
+            "vmap" in code.co_name or "_functorch" in getattr(code, "co_filename", "")
+        ):
+            return True
+        tx = getattr(tx, "parent", None)
+    return False
 
 
 @torch.compiler.allow_in_graph
@@ -72,6 +89,8 @@ class _Ldexp(torch.autograd.Function):
 
 
 def ldexp(x, exponent):
+    if not isinstance(exponent, torch.Tensor):
+        exponent = torch.as_tensor(exponent, dtype=torch.int32, device=x.device)
     if exponent.is_floating_point() or exponent.is_complex():
         raise TypeError("ldexp needs integer exponents")
     # Native ldexp allocates from x, so an exponent-only batch needs its own rule.
@@ -306,4 +325,5 @@ accuracy = _TensorAccuracy(
     ),
     lambda x: numpy_dtype(getattr(x, "dtype", x)),
     lambda: numpy_dtype(torch.get_default_dtype()),
+    backend_name=lambda *_: "torch",
 )
