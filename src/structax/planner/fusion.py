@@ -263,9 +263,7 @@ def delegated_calls(graph, rules):
             return sites[key]
         query = make_query(goal, args)
         candidates = graph.candidates[goal]
-        if uses_auto_method(goal) or any(
-            r.where is None or r.where(query) for r in recompute.get(goal.query, ())
-        ):
+        if uses_auto_method(goal) or any(r.matches(query) for r in recompute.get(goal.query, ())):
             candidates = ()
         site = _FusionCall(goal, query, args, root, candidates)
         sites[key] = site

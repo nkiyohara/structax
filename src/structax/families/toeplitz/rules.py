@@ -43,6 +43,7 @@ from ...queries import (
 )
 from ...rules import forms as factored_forms
 from ...rules.core import (
+    Law,
     Pullback,
     fact,
     factorization,
@@ -306,6 +307,32 @@ def norm_grid(a: BCCB | BTTB | BlockToeplitz, ord: str | int) -> Array:
     return toeplitz_grid_frobenius(a.coordinates(), grid=a.grid, periodic=isinstance(a, BCCB))
 
 
+def square_blocks(a: Operator) -> bool:
+    """Whether every block operator in `a` has square frequency blocks."""
+    if isinstance(a, Inverse):
+        return square_blocks(a.operand)
+    if isinstance(a, Product):
+        return bool(a.factors) and all(square_blocks(factor) for factor in a.factors)
+    if isinstance(a, Sum):
+        return bool(a.terms) and all(square_blocks(term) for term in a.terms)
+    block_shape = getattr(a, "oriented_block_shape", None)
+    if block_shape is not None:
+        return block_shape[0] == block_shape[1]
+    return a.shape[0] == a.shape[1]
+
+
+_FOURIER_SOLVE = Law("Structax.BlockToeplitz.fourier_solve", domain=square_blocks)
+_FOURIER_DET = Law("Structax.BlockToeplitz.fourier_det", domain=square_blocks)
+_FOURIER_INVERSE_DIAGONAL = Law(
+    "Structax.BlockToeplitz.fourier_inverse_diagonal", domain=square_blocks
+)
+_FOURIER_COVARIANCE = Law("Structax.BlockToeplitz.fourier_covariance", domain=square_blocks)
+_FOURIER_EIGENVALUES = Law("Structax.BlockToeplitz.fourier_eigenvalues", domain=square_blocks)
+_FOURIER_SINGULAR_VALUES = Law("Structax.BlockToeplitz.fourier_singular_values")
+_FOURIER_ADD = Law("Structax.BlockToeplitz.fourier_add", domain=lambda a: same_grid(a.terms))
+_FOURIER_PRODUCT = Law("Structax.BlockToeplitz.fourier_product", domain=square_blocks)
+
+
 def _definite_blocks(a):
     """Whether one Cholesky factor per frequency answers the queries on A."""
     return isinstance(a, BlockCirculant) and {hermitian, positive_definite} <= properties_of(a)
@@ -314,10 +341,8 @@ def _definite_blocks(a):
 @reduction(
     Apply,
     batchable=True,
-    where=lambda a: (
-        isinstance(a.operand, BCCB) and a.shape[0] == a.shape[1] and not _definite_blocks(a.operand)
-    ),
-    proof="Structax.BlockToeplitz.fourier_solve",
+    where=lambda a: isinstance(a.operand, BCCB) and not _definite_blocks(a.operand),
+    proof=_FOURIER_SOLVE,
     reference=_FOURIER,
 )
 def solve_bccb(a: Inverse, vector: Array) -> Array:
@@ -329,11 +354,9 @@ def solve_bccb(a: Inverse, vector: Array) -> Array:
     return guard(value, require(valid))
 
 
-@reduction(SLogDet, proof="Structax.BlockToeplitz.fourier_det", reference=_FOURIER)
+@reduction(SLogDet, proof=_FOURIER_DET, reference=_FOURIER)
 def slogdet_bccb(a: BCCB) -> tuple[Array, Array]:
     """The determinant is the product of the DFT block determinants."""
-    if a.shape[0] != a.shape[1]:
-        raise Unsupported("determinants need square DFT blocks")
     return toeplitz_grid_slogdet(a.coordinates(), grid=a.grid, orientation=a.orientation)
 
 
@@ -341,7 +364,7 @@ def slogdet_bccb(a: BCCB) -> tuple[Array, Array]:
     LogDet,
     when=(hermitian, positive_definite),
     where=lambda a: not _definite_blocks(a),
-    proof="Structax.BlockToeplitz.fourier_det",
+    proof=_FOURIER_DET,
     reference=_FOURIER,
 )
 def logdet_bccb(a: BCCB) -> Array:
@@ -358,7 +381,7 @@ def logdet_bccb(a: BCCB) -> Array:
 @reduction(
     DiagonalEntries,
     where=lambda a: isinstance(a.operand, BCCB) and not _definite_blocks(a.operand),
-    proof="Structax.BlockToeplitz.fourier_inverse_diagonal",
+    proof=_FOURIER_INVERSE_DIAGONAL,
     reference=_FOURIER,
 )
 def diagonal_inverse_bccb(a: Inverse, offset: int) -> Array:
@@ -388,7 +411,7 @@ def trace_inverse_bccb(a: Inverse) -> Array:
     where=lambda a: (
         isinstance(_sampling_operator(a), BCCB) and not _definite_blocks(_sampling_operator(a))
     ),
-    proof="Structax.BlockToeplitz.fourier_covariance",
+    proof=_FOURIER_COVARIANCE,
     reference=_FOURIER,
 )
 def sample_bccb(a: BCCB | Inverse, key: Array, num_samples: int | None) -> Array:
@@ -413,7 +436,7 @@ def sample_bccb(a: BCCB | Inverse, key: Array, num_samples: int | None) -> Array
     factored_forms.sqrt_factor,
     where=_definite_blocks,
     when=(hermitian, positive_definite),
-    proof="Structax.BlockToeplitz.fourier_covariance",
+    proof=_FOURIER_COVARIANCE,
     reference=_FOURIER,
 )
 def block_circulant_root(a: BlockCirculant) -> Operator:
@@ -469,7 +492,7 @@ def _inverse_gram(a):
     Apply,
     batchable=True,
     where=lambda a: isinstance(a.operand, BlockCirculantRoot),
-    proof="Structax.BlockToeplitz.fourier_solve",
+    proof=_FOURIER_SOLVE,
     reference=_FOURIER,
 )
 def solve_block_circulant_root(a: Inverse, vector: Array) -> Array:
@@ -646,12 +669,10 @@ def trace_inverse_block_tangent(query, value, d) -> Array:
     return d(lambda q: _inverse_variation(query, q.operator))
 
 
-@reduction(Eigenvalues, proof="Structax.BlockToeplitz.fourier_eigenvalues", reference=_FOURIER)
+@reduction(Eigenvalues, proof=_FOURIER_EIGENVALUES, reference=_FOURIER)
 def eigvals_bccb(a: BCCB, k: int | None, which: str) -> Array:
     """The multiset of eigenvalues is the union of the DFT block spectra."""
     herm = hermitian in properties_of(a)
-    if a.shape[0] != a.shape[1]:
-        raise Unsupported("eigenvalues need square blocks")
     values, valid = toeplitz_grid_values(
         a.coordinates(),
         grid=a.grid,
@@ -664,9 +685,7 @@ def eigvals_bccb(a: BCCB, k: int | None, which: str) -> Array:
     return values if k is None else values[:k]
 
 
-@reduction(
-    SingularValues, proof="Structax.BlockToeplitz.fourier_singular_values", reference=_FOURIER
-)
+@reduction(SingularValues, proof=_FOURIER_SINGULAR_VALUES, reference=_FOURIER)
 def svdvals_bccb(a: BCCB, k: int | None) -> Array:
     """The singular values are the sorted union of the DFT block singular values."""
     values, valid = toeplitz_grid_values(
@@ -680,11 +699,7 @@ def _spectrum(a):
     return toeplitz_grid_spectrum(a.coordinates(), grid=a.grid, orientation=a.orientation)
 
 
-@rewrite(
-    where=lambda a: same_grid(a.terms),
-    proof="Structax.BlockToeplitz.fourier_add",
-    reference=_FOURIER,
-)
+@rewrite(proof=_FOURIER_ADD, reference=_FOURIER)
 def add_bccb(a: Sum):
     """Sums of matching periodic grids and scalar identities add their lag blocks."""
     lags, magnitude = lag_sum(a)
@@ -699,11 +714,9 @@ def add_bccb(a: Sum):
 
 @rewrite(
     where=lambda a: (
-        len(a.factors) == 2
-        and all(isinstance(t, BCCB) and t.shape[0] == t.shape[1] for t in a.factors)
-        and same_grid(a.factors)
+        len(a.factors) == 2 and all(isinstance(t, BCCB) for t in a.factors) and same_grid(a.factors)
     ),
-    proof="Structax.BlockToeplitz.fourier_product",
+    proof=_FOURIER_PRODUCT,
     reference=_FOURIER,
 )
 def multiply_bccb(a: Product):
