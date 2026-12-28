@@ -6,7 +6,6 @@ from math import prod, sqrt
 from operator import itemgetter, matmul
 
 from .. import kernels
-from ..calculus.weights import Weight
 from ..checks import column_norm
 from ..fields import literal_one
 from ..operators import (
@@ -34,6 +33,7 @@ from ..operators.helpers import weight_value
 from ..properties import assume, hermitian, implied, positive_definite, positive_semidefinite
 from ..rules.core import properties_of
 from ..rules.forms import adjoint_pair, diagonal_expression, positive_literal
+from .weights import Weight
 
 LowRankChoice = int | tuple[int, ...]
 

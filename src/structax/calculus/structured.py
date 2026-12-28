@@ -5,12 +5,12 @@ from operator import add
 from typing import Any
 
 from .. import kernels
-from ..calculus.weights import Weight
 from ..ir import ask
 from ..operators import Banded, Circulant, Diagonal, Identity, Operator, Sum, Toeplitz, diag
 from ..queries import diagonal
 from ..rules import forms as factored_forms
 from ..rules.core import factorization, properties_of
+from .weights import Weight
 
 
 def identity_family(kind: type, accepts=None) -> Any:

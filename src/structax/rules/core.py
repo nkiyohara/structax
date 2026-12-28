@@ -289,6 +289,16 @@ class Rule:
         except (AttributeError, TypeError, ValueError, IndexError, KeyError) as exc:
             raise RuleError(self.id, subject, self.query, exc) from exc
 
+    def allows_equivalence(self, subject, **kwargs) -> bool:
+        """Check the extra premises for using this rewrite bidirectionally."""
+        if self.equivalent_when is None:
+            return True
+        with self._boundary(subject):
+            result = self.equivalent_when(subject, **kwargs)
+            if isinstance(result, Declined):
+                raise result
+            return bool(result)
+
     def invoke(self, *args, **kwargs):
         """Run a rule, preserving the Unsupported exception contract via Declined.
 

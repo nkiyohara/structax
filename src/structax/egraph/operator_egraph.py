@@ -993,7 +993,7 @@ class OperatorEGraph:
             try:
                 args = {"choice": choice} if label else {}
                 with trace:
-                    applies = not rule.equivalent_when or rule.equivalent_when(subject, **args)
+                    applies = rule.allows_equivalence(subject, **args)
                     results = iter(rule.invoke(subject, **args)) if applies else iter(())
                 if not applies:
                     yield None

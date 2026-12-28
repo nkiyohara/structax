@@ -4,6 +4,7 @@ import numpy as np
 import pytest
 
 import structax as stx
+from structax.backends.table import CapabilityRefusal
 from structax.errors import Declined, PlanningError, RuleError, Unsupported
 from structax.operators import Dense, Diagonal
 from structax.queries import Apply
@@ -107,3 +108,44 @@ def test_rule_defects_stay_loud_even_with_a_fallback(defect, lazy):
         stx.plan(stx.dense(np.eye(2)) @ np.ones(2), rules=Rules((rule, direct)))
     assert error.value.rule_id == rule.id
     assert type(error.value.__cause__) is defect
+
+
+@pytest.mark.parametrize(
+    "refusal",
+    [
+        Unsupported("no equality"),
+        CapabilityRefusal("solve", False, "eager", "missing kernel"),
+        Declined("no witness"),
+    ],
+)
+def test_equivalence_predicate_can_decline(refusal):
+    def predicate(a):
+        raise refusal
+
+    @rewrite(equivalent_when=predicate)
+    def guarded(a: Dense):
+        return ()
+
+    with stx.use_backend("numpy"):
+        q = stx.dense(np.eye(2)) @ np.array([2.0, 3.0])
+        np.testing.assert_array_equal(stx.compute(q, rules=Rules((guarded, direct))), q.vector)
+        with pytest.raises(PlanningError) as error:
+            stx.plan(q, rules=Rules((guarded,)))
+    assert any(
+        attempt["rule"] == guarded.name and attempt["reason"] == str(refusal)
+        for attempt in error.value.details()["attempts"]
+    )
+
+
+def test_equivalence_predicate_defect_propagates_with_a_fallback():
+    def predicate(a):
+        raise TypeError("predicate defect")
+
+    @rewrite(equivalent_when=predicate)
+    def broken(a: Dense):
+        return ()
+
+    with stx.use_backend("numpy"), pytest.raises(RuleError, match="predicate defect") as error:
+        stx.plan(stx.dense(np.eye(2)) @ np.ones(2), rules=Rules((broken, direct)))
+    assert error.value.rule_id == broken.id
+    assert isinstance(error.value.__cause__, TypeError)

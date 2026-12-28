@@ -6,10 +6,14 @@ import pytest
 from support.arrays import to_host_array
 
 import structax as stx
+from structax import kernels as k
+from structax.backends import backend_of
 from structax.calculus.weights import Weight
 from structax.fields import map_leaves
-from structax.ir import Builder, Value
-from structax.operators import same
+from structax.ir import Builder, Value, run
+from structax.operators import Sum, same
+from structax.queries import Apply
+from structax.rules import Rules, reduction
 
 
 @pytest.mark.parametrize(
@@ -86,3 +90,43 @@ def test_traced_scaling_is_symmetric(backend, build):
         else:
             gradient = (evaluate(weight + 1) - evaluate(weight - 1)).sum() / 2
         np.testing.assert_allclose(to_host_array(gradient), expected.sum())
+
+
+def test_traced_positive_scalar_comparisons_and_logic():
+    x = Value((), np.dtype("float64"))
+    weight = Value((), x.dtype)
+    w = stx.positive_scalar(weight)
+    with Builder((x, weight)) as trace:
+        comparisons = (x < w, x <= w, x > w, x >= w, w < x, w <= x, w > x, w >= x)
+        logical = (x & w, x | w, w & x)
+        program = trace.finish((trace.result(comparisons + logical),))
+
+    with stx.use_backend("numpy"):
+        for value in (0.0, 2.0, 3.0):
+            inputs = np.array(value), np.array(2.0)
+            (result,) = run(program, inputs, backend_of(*inputs))
+            forward = (value < 2, value <= 2, value > 2, value >= 2)
+            reverse = (2 < value, 2 <= value, 2 > value, 2 >= value)
+            assert result.status == stx.Status.OK
+            assert result.value == forward + reverse + (bool(value), True, bool(value))
+        inputs = np.array(3.0), np.array(-1.0)
+        (invalid,) = run(program, inputs, backend_of(*inputs))
+        assert invalid.status == stx.Status.VIOLATED
+
+
+def test_reduction_can_branch_on_a_promised_weight(backend):
+    @reduction(Apply)
+    def scaled_identity(a: Sum, vector):
+        w = a.weights[0]
+        return k.where(vector > w, vector * w, w * vector)
+
+    rules = Rules((scaled_identity,))
+    x = backend.array([1.0, 2.0, 3.0])
+
+    def query(weight):
+        return (stx.positive_scalar(backend.array(weight)) * stx.identity(3)) @ x
+
+    plan = stx.plan(query(2.0), rules=rules)
+    np.testing.assert_array_equal(to_host_array(plan(query(2.0))), [2.0, 4.0, 6.0])
+    invalid = plan.results(query(-1.0))
+    assert invalid.status == stx.Status.VIOLATED

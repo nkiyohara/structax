@@ -13,10 +13,10 @@ from .pretty import format_instruction, format_program, format_region
 
 
 def _binary(kernel, *, reflected=False):
-    """Let structured operands handle their own arithmetic before tracing array kernels."""
+    """Defer to structured operands unless they expose a checked kernel value."""
 
     def apply(self, other):
-        if isinstance(other, PyTreeNode):
+        if isinstance(other, PyTreeNode) and not hasattr(other, "__structax_value__"):
             return NotImplemented
         return kernel(other, self) if reflected else kernel(self, other)
 
