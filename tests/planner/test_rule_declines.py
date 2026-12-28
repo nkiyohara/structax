@@ -79,7 +79,10 @@ def test_directed_rewrite_keeps_a_result_yielded_before_declining():
 
     with stx.use_backend("numpy"):
         q = stx.diag(np.array([2.0, 3.0])) @ np.array([1.0, 2.0])
-        plan = stx.plan(q, rules=Rules((materialize, direct)))
+        rules = Rules((materialize, direct))
+        with pytest.raises(PlanningError, match="max_dense_entries"):
+            stx.plan(q, rules=rules)
+        plan = stx.plan(q, rules=rules, limits=stx.Limits(max_dense_entries=4))
         np.testing.assert_array_equal(plan(q), [2.0, 6.0])
         with pytest.raises(PlanningError) as error:
             stx.plan(q, rules=Rules((materialize, rejected)))
