@@ -38,7 +38,15 @@ class Unsupported(StructaxError):
     """An operation that this operator, backend or rule does not provide."""
 
 
-class MissingQueryKey(Unsupported):
+class Declined(Unsupported):
+    """A matched rule cannot supply this candidate. Other rules may still apply."""
+
+    @property
+    def reason(self) -> str:
+        return str(self)
+
+
+class MissingQueryKey(Declined):
     """A reduction needs the query's random key to draw its inputs."""
 
 

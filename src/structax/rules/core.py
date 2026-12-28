@@ -28,6 +28,7 @@ collects them.
 """
 
 from collections.abc import Callable, Iterable, Iterator
+from contextlib import contextmanager
 from dataclasses import dataclass, field, replace
 from functools import cache, cached_property
 from graphlib import TopologicalSorter
@@ -35,7 +36,7 @@ from inspect import signature
 from types import MappingProxyType
 from typing import Any, Literal, get_args, get_origin, get_type_hints
 
-from ..errors import RuleDefinitionError, RuleError, Unsupported
+from ..errors import Declined, RuleDefinitionError, RuleError, Unsupported
 from ..ir.layout import Operand
 from ..ir.program import Value
 from ..ir.trace import current
@@ -276,17 +277,49 @@ class Rule:
             return False
         return self.where is None or self.where(subject)
 
-    def invoke(self, *args, **kwargs):
+    @contextmanager
+    def _boundary(self, subject):
+        """Only an unsupported operation can decline. Contract defects always propagate."""
         try:
+            yield
+        except (Declined, RuleError):
+            raise
+        except Unsupported as exc:
+            raise Declined(str(exc)) from exc
+        except (AttributeError, TypeError, ValueError, IndexError, KeyError) as exc:
+            raise RuleError(self.id, subject, self.query, exc) from exc
+
+    def invoke(self, *args, **kwargs):
+        """Run a rule, preserving the Unsupported exception contract via Declined.
+
+        A rewrite can publish several independent alternatives before declining.
+        Keep iteration lazy so each step runs in the caller's active trace and budget.
+        """
+        subject = args[0] if args else next(iter(kwargs.values()), None)
+        with self._boundary(subject):
             if isinstance(self.pattern, Pattern) and "bindings" in signature(self.body).parameters:
                 kwargs["bindings"] = next(
-                    self.pattern.match(args[0], where=self.where, facts=properties_of)
+                    self.pattern.match(subject, where=self.where, facts=properties_of)
                 )
-            return self.body(*args, **kwargs)
-        except (Unsupported, RuleError):
-            raise
-        except (AttributeError, TypeError, ValueError, IndexError) as exc:
-            raise RuleError(self.id, args[0], self.query, exc) from exc
+            result = self.body(*args, **kwargs)
+            if isinstance(result, Declined):
+                raise result
+            if self.kind in ("rewrite", "equivalence") or isinstance(result, Iterator):
+                return self._alternatives(subject, iter(result))
+            return result
+
+    def _alternatives(self, subject, results):
+        with self._boundary(subject):
+            while True:
+                try:
+                    result = next(results)
+                except StopIteration as end:
+                    if isinstance(end.value, Declined):
+                        raise end.value
+                    return
+                if isinstance(result, Declined):
+                    raise result
+                yield result
 
     @cached_property
     def _fact_properties(self):
@@ -930,7 +963,10 @@ class Rules:
                 continue
             builder = current()
             mark = len(builder.body), len(builder.holes)
-            parts = rule.invoke(operator) if rule.matches(operator) else None
+            try:
+                parts = rule.invoke(operator) if rule.matches(operator) else None
+            except Declined:
+                parts = None
             if mark != (len(builder.body), len(builder.holes)):
                 raise RuleError(rule.id, operator, form, "recognition emitted numerical work")
             if parts is not None:

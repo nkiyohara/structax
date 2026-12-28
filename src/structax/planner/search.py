@@ -25,7 +25,7 @@ from ..calculus.literal_sums import without_zero_terms
 from ..calculus.preconditioners import nystrom, pivoted_cholesky
 from ..calculus.residual import original_action
 from ..egraph.operator_egraph import OperatorEGraph
-from ..errors import MissingQueryKey, PlanningError, SearchBudgetExceeded, Unsupported
+from ..errors import Declined, MissingQueryKey, PlanningError, SearchBudgetExceeded, Unsupported
 from ..fields import map_nodes
 from ..ir import Builder, Instruction, Output, Region, Value, ask, guard
 from ..ir.program import deepest_repeats, instructions
@@ -528,7 +528,7 @@ class _Search:
             kwargs = (
                 {"precondition": precondition} if "precondition" in rule_signature(rule)[0] else {}
             )
-            records = _joint_answers(builder, rule, group, rule.body(operator, group, **kwargs))
+            records = _joint_answers(builder, rule, group, rule.invoke(operator, group, **kwargs))
             values = tuple(
                 v for r in records for v in (r.value if isinstance(r.value, tuple) else (r.value,))
             )
@@ -656,6 +656,12 @@ class _Search:
                 self.state.placeholders[goal] = bind_inputs(
                     structure, tuple(Value(v.shape, v.dtype, repeats=v.repeats) for v in values)
                 )
+        if not found:
+            # A goal without reductions never visits directed rewrites. Include
+            # saturation refusals unless directed search already explained them.
+            for rule, reason in self.state.egraph.declines(subject):
+                if not any(r.rule is rule and r.reason == reason for r in reasons):
+                    reasons.append(Refusal(goal, rule, reason))
         self.state.candidates[goal] = found
         self.state.refusals[goal] = tuple(reasons)
         return found
@@ -794,12 +800,9 @@ class _Search:
                                         certificates=tuple(branch.certificates),
                                     )
                                     enqueue(rewritten, (*rewrites, step), body, from_saved_form)
-                            except Unsupported as exc:
-                                # A kernel the target refuses rejects only this rewrite.
-                                if label is None and not isinstance(exc, CapabilityRefusal):
-                                    raise
+                            except Declined as exc:
                                 self.state.active[goal].append(
-                                    Refusal(goal, rule, str(exc), choice_label=label)
+                                    Refusal(goal, rule, exc.reason, choice_label=label)
                                 )
                             else:
                                 if label is not None and not produced:
