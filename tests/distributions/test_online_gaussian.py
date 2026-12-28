@@ -12,6 +12,13 @@ from support.arrays import assert_close, to_host_array
 import structax as stx
 from structax.backends import scaled_mul3
 from structax.distributions import Gaussian, OnlineGaussian
+from structax.distributions._online_update import (
+    BandedGramUpdate,
+    Buffer,
+    Slot,
+    Storage,
+    plan_update,
+)
 from structax.kernels.factor_updates import cholesky_update
 from structax.result import worst_status
 
@@ -3464,3 +3471,291 @@ def test_dense_extreme_noise_vjp_and_jvp_stay_finite(autodiff_backend, dtype):
                     (torch.tensor([[8.0]], dtype=tdtype),),
                 )
                 np.testing.assert_allclose(float(tang), 8.0, rtol=rtol)
+
+
+# Dense and stored entries of one update with n = 5 states and 3 channels, fixed at 7ba091e9.
+# Rows m, mixed columns c, n and the channels all differ, so no two budgeted shapes coincide.
+UPDATE_BUDGETS = {
+    "dense": (25, 107),
+    "dense_single_row": (25, 83),
+    "dense_selection": (35, 131),
+    "dense_wide_mix": (36, 123),
+    "dense_two_row_mix": (34, 115),
+    "dense_correlated": (49, 229),
+    "diagonal": (0, 46),
+    "diagonal_correlated": (1, 30),
+    "banded_stream": (0, 56),
+    "banded_mixed": (81, 176),
+    "banded_mixed_tall": (18, 111),
+    "banded_correlated": (49, 258),
+    "banded_correlated_mixed": (81, 208),
+}
+
+
+def budget_case(array, dtype, case):
+    """A state with loose limits and the observation, data and noise of one update layout."""
+    n, channels = 5, 3
+
+    def a(x):
+        return array(np.asarray(x, dtype=dtype))
+
+    def select(count):
+        return stx.selection(array(np.arange(count) % 2), n)
+
+    def mix(rows, count):
+        return stx.dense(a(np.ones((rows, count)) / count)) @ select(count)
+
+    observation = {
+        "dense": lambda: stx.dense(a(np.ones((4, n)) / n)),
+        "dense_single_row": lambda: stx.dense(a(np.ones((1, n)) / n)),
+        "dense_selection": lambda: select(7),
+        "dense_wide_mix": lambda: mix(4, 9),
+        "dense_two_row_mix": lambda: mix(2, 17),
+        "dense_correlated": lambda: stx.dense(a(np.ones((7, n)) / n)),
+        "diagonal": lambda: select(7),
+        "diagonal_correlated": lambda: select(1),
+        "banded_stream": lambda: select(7),
+        "banded_mixed": lambda: mix(4, 9),
+        "banded_mixed_tall": lambda: mix(9, 2),
+        "banded_correlated": lambda: select(7),
+        "banded_correlated_mixed": lambda: mix(4, 9),
+    }[case]()
+    kind = case.partition("_")[0]
+    precision = {
+        "dense": lambda: stx.dense(a(2 * np.eye(n))),
+        "diagonal": lambda: stx.diag(a(2 * np.ones(n))),
+        "banded": lambda: band_prior(a, n).operator,
+    }[kind]()
+    prior = Gaussian.from_precision(
+        precision, linear=a(np.zeros((n, channels))), limits=stx.Limits(max_dense_entries=81)
+    )
+    m = observation.shape[0]
+    state = prior.online(observation_like=None if kind == "dense" else select(1))
+    noise = stx.dense(a(np.eye(m) + 0.1)) if "correlated" in case else 1.0
+    return state, observation, a(np.ones((m, channels))), noise
+
+
+@pytest.mark.parametrize("case", UPDATE_BUDGETS)
+def test_update_budget_boundary(backend, dtype, case):
+    """An update runs at its exact budget and is refused one entry below either limit."""
+    entries, stored = UPDATE_BUDGETS[case]
+    state, observation, y, noise = budget_case(backend.array, dtype, case)
+
+    def update(max_dense_entries, max_stored_entries):
+        limits = stx.Limits(
+            max_dense_entries=max_dense_entries, max_stored_entries=max_stored_entries
+        )
+        return replace(state, limits=limits).condition(observation, y, noise=noise)
+
+    need = f"need {entries} dense entries and {stored} stored entries"
+    with pytest.raises(stx.PlanningError, match=need):
+        update(entries, stored - 1)
+    if entries:
+        with pytest.raises(stx.PlanningError, match=need):
+            update(entries - 1, stored)
+    updated = update(entries, stored)
+    assert updated.status == stx.Status.OK
+    h = to_host_array(stx.to_dense(observation, limits=stx.Limits(max_dense_entries=81)))
+    r = np.eye(len(h)) + 0.1 if "correlated" in case else np.eye(len(h))
+    prior = 2 * np.eye(5)
+    if case.startswith("banded"):
+        prior -= 0.2 * (np.eye(5, k=1) + np.eye(5, k=-1))
+    precision = prior + h.T @ np.linalg.solve(r, h)
+    linear = h.T @ np.linalg.solve(r, np.ones((len(h), 3)))
+    check(updated.mean(), np.linalg.solve(precision, linear))
+    check(updated.variance(), np.diag(np.linalg.inv(precision)))
+
+
+@pytest.mark.parametrize(
+    "kind, entries, stored", [("dense", 25, 41), ("diagonal", 0, 21), ("banded", 0, 26)]
+)
+def test_state_budget_boundary(backend, dtype, kind, entries, stored):
+    a = arrays(backend, dtype)
+    precision = {
+        "dense": lambda: stx.dense(a(2 * np.eye(5))),
+        "diagonal": lambda: stx.diag(a(2 * np.ones(5))),
+        "banded": lambda: band_prior(a, 5).operator,
+    }[kind]()
+    local = None if kind == "dense" else stx.selection(backend.array([0]), 5)
+
+    def start(dense_cap, stored_cap):
+        limits = stx.Limits(max_dense_entries=dense_cap, max_stored_entries=stored_cap)
+        prior = Gaussian.from_precision(precision, linear=a(np.zeros((5, 3))), limits=limits)
+        return prior.online(observation_like=local)
+
+    need = f"need {entries} dense entries and {stored} stored entries"
+    with pytest.raises(stx.PlanningError, match=need):
+        start(entries, stored - 1)
+    if entries:
+        with pytest.raises(stx.PlanningError, match=need):
+            start(entries - 1, stored)
+    assert start(entries, stored).status == stx.Status.OK
+
+
+def executed_shapes(jaxpr):
+    """Shapes of every array that a traced program computes, including nested programs."""
+    shapes = set()
+    for equation in jaxpr.eqns:
+        shapes.update(tuple(out.aval.shape) for out in equation.outvars)
+        for value in equation.params.values():
+            for item in value if isinstance(value, (tuple, list)) else (value,):
+                program = getattr(item, "jaxpr", item)
+                if hasattr(program, "eqns"):
+                    shapes |= executed_shapes(program)
+    return shapes
+
+
+def unbudgeted_matrices(executed, planned, pairs=frozenset()):
+    """Executed matrices that no budgeted array covers, up to transposition.
+
+    Broadcast vectors have a unit axis. `pairs` names the stacked vectors and
+    index pairs that a layout is known to compute without a charge.
+    """
+    matrices = {shape for shape in executed if len(shape) > 1 and min(shape) > 1}
+    return matrices - planned - {shape[::-1] for shape in planned} - pairs
+
+
+@pytest.mark.parametrize("case", UPDATE_BUDGETS)
+def test_update_budget_matches_executed_buffers(dtype, case):
+    """The arrays in the traced program are the ones that the budget charges."""
+    state, observation, y, noise = budget_case(jnp.asarray, dtype, case)
+    kind = case.partition("_")[0]
+    storage = plan_update(kind, state._factor, state._rhs, observation, y, noise).storage
+    assert (storage.dense_entries, storage.stored_entries) == UPDATE_BUDGETS[case]
+
+    def update(state, observation, y, noise):
+        return state.condition(observation, y, noise=noise)
+
+    executed = executed_shapes(jax.make_jaxpr(update)(state, observation, y, noise).jaxpr)
+    planned = {buffer.shape for slot in storage.slots for buffer in slot.arrays.values()}
+    assert planned <= executed
+    m, n = observation.shape
+    # The Potter underflow check stacks two n-vectors. The noise diagonal is read
+    # through one index pair per row.
+    pairs = {(2, n), (n, 2)} if kind == "dense" else set()
+    if "correlated" in case:
+        pairs.add((m, 2))
+    assert unbudgeted_matrices(executed, planned, pairs) == set()
+
+    # Omitting the largest matrix from the budget is a mismatch that the comparison reports.
+    largest = max(planned, key=np.prod)
+    assert unbudgeted_matrices(executed, planned - {largest, largest[::-1]}, pairs)
+
+
+def test_update_refuses_to_run_off_budget(dtype, monkeypatch):
+    """An update whose arrays differ from its budget fails instead of exceeding it."""
+    storage = Storage((Slot({"gram": Buffer((2, 2), formed=True), "row": Buffer((3,))}, copies=2),))
+    assert (storage.dense_entries, storage.stored_entries) == (4, 8)
+    gram = np.eye(2, dtype=dtype)
+    assert storage.hold("gram", gram) is gram
+    with pytest.raises(RuntimeError, match="'row'.*budgeted"):
+        storage.hold("row", gram)
+
+    budgeted = BandedGramUpdate.storage.fget
+
+    def undercharged(plan):
+        slots = budgeted(plan).slots
+        return Storage(
+            tuple(
+                Slot({"gram": Buffer((1, 1), formed=True)}) if "gram" in slot.arrays else slot
+                for slot in slots
+            )
+        )
+
+    state, observation, y, noise = budget_case(np.asarray, dtype, "banded_mixed")
+    monkeypatch.setattr(BandedGramUpdate, "storage", property(undercharged))
+    with pytest.raises(RuntimeError, match="'gram'.*budgeted"):
+        state.condition(observation, y, noise=noise)
+
+
+def shrink_budget(monkeypatch, plan, name):
+    """Charge a plan's class for one entry less along the last axis of the named array."""
+    budgeted = type(plan).storage.fget
+
+    def undercharged(plan):
+        slots = []
+        for slot in budgeted(plan).slots:
+            arrays = dict(slot.arrays)
+            if name in arrays:
+                *leading, last = arrays[name].shape
+                arrays[name] = replace(arrays[name], shape=(*leading, last - 1))
+            slots.append(replace(slot, arrays=arrays))
+        return Storage(tuple(slots))
+
+    monkeypatch.setattr(type(plan), "storage", property(undercharged))
+
+
+@pytest.mark.parametrize("case", UPDATE_BUDGETS)
+def test_every_budgeted_slot_is_held(dtype, case):
+    """Shrinking any declared array makes the update fail on that array."""
+    state, observation, y, noise = budget_case(np.asarray, dtype, case)
+    kind = case.partition("_")[0]
+    plan = plan_update(kind, state._factor, state._rhs, observation, y, noise)
+    names = [name for slot in plan.storage.slots for name in slot.arrays]
+    assert len(names) == len(set(names))
+    for name in names:
+        with pytest.MonkeyPatch.context() as patch:
+            shrink_budget(patch, plan, name)
+            with pytest.raises(RuntimeError, match=f"'{name}'.*budgeted"):
+                state.condition(observation, y, noise=noise)
+    assert state.condition(observation, y, noise=noise).status == stx.Status.OK
+
+
+@pytest.mark.parametrize(
+    "name, case",
+    [
+        ("mix", "dense_two_row_mix"),
+        ("projection", "dense_two_row_mix"),
+        ("projection", "dense_single_row"),
+    ],
+)
+def test_dense_update_holds_mix_and_projection(backend, dtype, monkeypatch, name, case):
+    """An undercharged mix or projection is caught on every backend, in and out of a scan."""
+    state, observation, y, noise = budget_case(backend.array, dtype, case)
+    plan = plan_update("dense", state._factor, state._rhs, observation, y, noise)
+    stored = plan.storage.stored_entries
+    shrink_budget(monkeypatch, plan, name)
+    assert plan.storage.stored_entries < stored
+    with pytest.raises(RuntimeError, match=f"'{name}'.*budgeted"):
+        state.condition(observation, y, noise=noise)
+
+
+@pytest.mark.parametrize("name", ["factor", "rhs", "status"])
+def test_initial_state_budget_is_held(dtype, monkeypatch, name):
+    require = Storage.require
+
+    def drift(storage, *args):
+        require(storage, *args)
+        for slot in storage.slots:
+            if name in slot.arrays:
+                slot.arrays[name] = Buffer((1, 1, 1))
+
+    monkeypatch.setattr(Storage, "require", drift)
+    prior = Gaussian.from_covariance(stx.dense(np.eye(3, dtype=dtype)))
+    with pytest.raises(RuntimeError, match=f"'{name}'.*budgeted"):
+        prior.online()
+
+
+def test_repeated_eager_updates_reuse_the_compiled_scan(dtype):
+    """Checking projections inside the scan must not give it a new body on each update."""
+    state, observation, y, noise = budget_case(jnp.asarray, dtype, "dense")
+    compiled = []
+
+    def record(event, duration, **_):
+        if "backend_compile" in event:
+            compiled.append(event)
+
+    def update():
+        jax.block_until_ready(state.condition(observation, y, noise=noise)._rhs)
+
+    jax.monitoring.register_event_duration_secs_listener(record)
+    try:
+        # Control: a changed body does compile, so the listener sees this backend.
+        jax.block_until_ready(jax.jit(lambda x: x + 1)(y))
+        assert compiled
+        update()
+        compiled.clear()
+        update()
+        assert not compiled
+    finally:
+        jax.monitoring.unregister_event_duration_listener(record)
