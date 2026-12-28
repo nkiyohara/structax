@@ -491,9 +491,10 @@ def block_resolution(
     gate = Gate.start(status)
     root = stop_gradient(root)
     variance = k.sum(k.real(root * k.conj(root)), axis=1)
-    design = stop_gradient(design)
+    # The order of these products decides the verdict within rounding of the limit.
+    w_root = k.sqrt(stop_gradient(weight))
     if weight_exp is not None:
-        design = k.ldexp(design, weight_exp[:, None] // 2)
-    precision = weighted_norm_sq(design, stop_gradient(weight)[:, None], axis=0, ops=k)
+        w_root = k.ldexp(w_root, weight_exp // 2)
+    precision = k.sum(k.abs(w_root[:, None] * stop_gradient(design)) ** 2, axis=0)
     limit = np.finfo(canonical_dtype(variance)).eps ** -0.5
     return gate.require(~gate.ok | k.all(precision * variance <= limit)).status

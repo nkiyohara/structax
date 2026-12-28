@@ -10,6 +10,7 @@ import pytest
 from support.arrays import assert_close, to_host_array
 
 import structax as stx
+from structax import kernels
 from structax.backends import scaled_mul3
 from structax.distributions import Gaussian, OnlineGaussian
 from structax.distributions._online_noise import prepare_whitener
@@ -3791,6 +3792,57 @@ def test_block_verdict_reads_the_stored_root(dtype):
     # The sweep crosses the limit. The recurrence cancels s² and drifts from the root.
     assert 0 < sum(verdicts) < len(verdicts)
     assert verdicts != recurrence
+
+
+def test_resolution_limit_keeps_its_rounding(backend, dtype):
+    """The metric is |√w h|², whose last digits differ from those of (h w) h.
+
+    Matrix products and PyTorch's square root round differently between processors, so each
+    verdict is compared with the metric of the root that the update stored. The updates run
+    eagerly because a compiler may contract the products of the metric.
+    """
+    a = arrays(backend, dtype)
+    initial = Gaussian.from_covariance(stx.dense(a(np.eye(2)))).online()
+    y, limit = a([1]), np.finfo(dtype).eps ** -0.5
+    reordering_matters = False
+    for h in (0.9, 0.7, 1.1, 1.3):
+        observation = stx.dense(a([[h, h]]))
+        # The variance is (1 + 1 / (1 + 2 w h²)) / 2, which puts the limit at this weight.
+        boundary = dtype((2 * float(limit) - 0.5) / h**2)
+        verdicts = []
+        for step in range(-8, 9):
+            weight = boundary * dtype(1 + step * np.finfo(dtype).eps)
+            noise = a(weight)
+            whitener, gate = prepare_whitener(1, y, None, noise, initial._entries, initial.status)
+            plan = plan_update("dense", initial._factor, initial._rhs, observation, y, noise)
+            root, _, _ = plan.run(
+                initial._factor, initial._rhs, y, whitener, initial._entries, gate
+            )
+            variance = np.sum(to_host_array(root) ** 2, axis=1)
+            (w_root,) = to_host_array(kernels.sqrt(a([weight])))
+            resolved = np.all((w_root * dtype(h)) ** 2 * variance <= limit)
+            reordered = np.all((dtype(h) * weight) * dtype(h) * variance <= limit)
+            reordering_matters |= resolved != reordered
+            verdicts.append(resolved)
+
+            updated = initial.condition(observation, y, noise_precision=noise)
+            assert updated.status == (stx.Status.OK if resolved else stx.Status.UNRESOLVED)
+            if not resolved:
+                assert np.isnan(to_host_array(updated._rhs)).all()
+                recovered = stx.recover(updated, initial)
+                assert recovered.status == stx.Status.OK
+                assert np.array_equal(to_host_array(recovered._factor), np.eye(2))
+                assert np.array_equal(to_host_array(recovered._rhs), np.zeros(2))
+        assert verdicts[0]
+        assert not verdicts[-1]
+    # Control: weighing the design by w itself changes some of these verdicts.
+    assert reordering_matters
+
+    if dtype == np.float64:
+        reported = initial.condition(
+            stx.dense(a([[0.9, 0.9]])), y, noise_precision=a(165700898.14814815)
+        )
+        assert reported.status == stx.Status.UNRESOLVED
 
 
 @pytest.mark.parametrize("bad", [np.inf, -np.inf, np.nan, "large"])
