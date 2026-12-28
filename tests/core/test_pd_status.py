@@ -4,6 +4,7 @@ import jax
 import numpy as np
 import pytest
 from array_api_compat import array_namespace
+from scipy import linalg
 from support.arrays import to_host_array
 
 from structax import Status
@@ -44,6 +45,59 @@ def test_shifted_factor_alone_cannot_accept(monkeypatch):
     assert not calls
     assert pd_status(BOUNDARY) == Status.UNRESOLVED
     assert len(calls) == 1
+
+
+def test_positive_pivots_cannot_override_backward_error(monkeypatch):
+    # A finite factor with positive pivots can still exhaust the margin.
+    def oversized_factor(a, **options):
+        return np.array([[1.0, 0.0], [4.0, 1.0]])
+
+    monkeypatch.setattr(linalg, "cholesky", oversized_factor)
+    assert pd_status(BOUNDARY) == Status.UNRESOLVED
+
+
+@pytest.mark.parametrize("dtype", [np.float32, np.float64, np.complex64, np.complex128])
+def test_large_prior_skips_eigenvalues(backend, dtype, monkeypatch):
+    # Same dense prior as the GPU streaming benchmark. Its correlation
+    # determinant is tiny even though its normalized spectral gap is large.
+    n = 256
+    factor = np.random.default_rng(165).standard_normal((n, n))
+    prior = np.eye(n) + factor @ factor.T / n
+    if np.issubdtype(dtype, np.complexfloating):
+        phase = np.where(np.arange(n) % 2, 1j, 1)
+        prior = phase[:, None] * prior * phase.conj()
+    tol = default_rtol(dtype, n)
+    graded = np.geomspace(1, tol / 2, n)
+    indefinite = graded.copy()
+    indefinite[-1] = -tol
+    matrices = [
+        backend.array(a.astype(dtype))
+        for a in (prior, np.diag(graded), np.diag(indefinite), BOUNDARY)
+    ]
+    expected = [to_host_array(spectral(a)) for a in matrices]
+    assert expected[0] == Status.OK
+    assert expected[1] == Status.UNRESOLVED
+    assert expected[2] == Status.VIOLATED
+
+    xp = array_namespace(matrices[0])
+    original = xp.linalg.eigvalsh
+    calls = []
+
+    def record(a):
+        if backend.name == "jax":
+            # Both branches are traced. Count only executions on the device.
+            jax.debug.callback(calls.append, a.shape[-1], ordered=True)
+        else:
+            calls.append(a.shape[-1])
+        return original(a)
+
+    monkeypatch.setattr(xp.linalg, "eigvalsh", record)
+    check = jax.jit(lambda a: pd_status(a)) if backend.name == "jax" else pd_status
+    for index, (a, status) in enumerate(zip(matrices, expected, strict=True)):
+        np.testing.assert_array_equal(to_host_array(check(a)), status)
+        if backend.name == "jax":
+            jax.effects_barrier()
+        assert len(calls) == index
 
 
 def adversarial(dtype):

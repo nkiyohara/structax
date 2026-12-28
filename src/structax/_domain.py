@@ -48,28 +48,28 @@ def entry_scale(x, *, axis=None, keepdims=False):
 
 
 def _clear_pd(a, tol):
-    """Require a spectral margin beyond the shift, even for a successful factor.
+    """Accept only when the shift dominates the Cholesky backward error.
 
-    For B = A - tol I and D = diag(B), the correlation matrix R obtained
-    by scaling B to unit diagonal has trace n. By AM-GM the product of
-    all but its smallest eigenvalue is at most (n/(n-1))**(n-1) < e.
-    Thus lambda_min(B) >= min(D) det(R) / e. Use a conservative margin
-    on the normalized matrix's spectral scale (at most n). A small bound
-    merely sends the batch to the original floating-point arbiter.
+    For LLᴴ = A - sI + E, Weyl gives lambda_min(A) >= s - ||E||₂.
+    The componentwise Cholesky error scales with |L| |L|ᵀ, whose norm
+    is at most ||L||_F². Budget 16 n eps per unit of squared norm for
+    real or complex arithmetic, plus a tolerance for rounding the shift
+    and comparing with the spectral arbiter. The normalized trace is at
+    most n for a PD input. Use that to choose s, then check the actual L.
     """
     xp = array_namespace(a)
     n = a.shape[-1]
-    shifted = a - tol * eye_like(n, a)
+    roundoff = tol / 4  # tol = 64 n eps
+    shift = 4 * tol + n * roundoff
+    shifted = a - shift * eye_like(n, a)
     lower = native_backend_of(a).kernels["cholesky"](shifted)
     pivots = xp.real(xp.linalg.diagonal(lower))
-    diagonal = xp.real(xp.linalg.diagonal(shifted))
-    ratios = pivots * pivots / xp.where(diagonal > 0, diagonal, 1)
-    bound = xp.min(diagonal, axis=-1) * xp.prod(xp.minimum(ratios, xp.ones_like(ratios)), axis=-1)
+    norm_squared = xp.sum(xp.real(lower * lower.conj()), axis=(-2, -1))
     return (
         xp.all(a == adjoint(a))
         & xp.all(xp.isfinite(lower))
         & xp.all(pivots > 0)
-        & xp.all(bound > 3 * n * tol)
+        & xp.all(2 * tol + roundoff * norm_squared < shift)
     )
 
 
