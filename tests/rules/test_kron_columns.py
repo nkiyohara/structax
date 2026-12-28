@@ -52,7 +52,7 @@ def _data():
 
 def _queries(a, b, u, rhs):
     product = stx.kron(stx.dense(a, stx.positive_definite), stx.dense(b, stx.positive_definite))
-    matrix = product + 0.25 * stx.identity(len(rhs)) + stx.low_rank(u)
+    matrix = product + 0.25 * stx.identity(rhs.shape[0]) + stx.low_rank(u)
     return stx.solve(matrix, rhs), stx.logdet(matrix)
 
 
@@ -183,3 +183,89 @@ def test_matrix_rhs_and_basis_share_one_solve(rank):
         np.testing.assert_allclose(
             solution.value, np.linalg.solve(matrix, rhs), rtol=1e-12, atol=1e-12
         )
+
+
+@pytest.mark.parametrize("transform", ["vmap_jit", "nested", "promoted"])
+def test_mapped_rhs_preserves_invariant_core(transform):
+    dtype = jnp.float32 if transform == "promoted" else jnp.float64
+    a, b, u, rhs = (jnp.asarray(x, dtype) for x in _data())
+    limits = (
+        stx.Limits(max_dense_entries=81, working_dtype="float64")
+        if transform == "promoted"
+        else LIMITS
+    )
+
+    def solve(a, b, u, vector):
+        solution, logdet = stx.results(_queries(a, b, u, vector), limits=limits)
+        return solution.value, logdet.value
+
+    scalar = jax.jit(solve) if transform == "vmap_jit" else solve
+    mapped = jax.vmap(scalar, in_axes=(None, None, None, 1), out_axes=(1, None))
+    if transform == "nested":
+        # Every argument varies at the outer level, only the RHS at the inner one.
+        inputs = tuple(jnp.stack((x, x * 2)) for x in (a, b, u, rhs))
+        solution, determinant = jax.vmap(mapped)(*inputs)
+        for i in range(2):
+            expected = solve(*(x[i] for x in inputs))
+            np.testing.assert_allclose(solution[i], expected[0], rtol=1e-11, atol=1e-12)
+            np.testing.assert_allclose(determinant[i], expected[1], atol=1e-12)
+    else:
+        if transform == "promoted":
+            mapped = jax.jit(mapped)
+        solution, determinant = mapped(a, b, u, rhs)
+        expected = solve(a, b, u, rhs)
+        np.testing.assert_allclose(solution, expected[0], atol=1e-12)
+        np.testing.assert_allclose(determinant, expected[1], atol=1e-12)
+    assert solution.dtype == determinant.dtype == dtype
+
+
+@pytest.mark.parametrize("name", ["numpy", "jax"])
+def test_batch_hoists_basis_solve(name):
+    from structax.api.plans import _partition, _shared_inputs
+
+    a, b, u, rhs = _data()
+    with stx.use_backend(name):
+        inputs = (a, b, u, rhs.T)
+        if name == "jax":
+            inputs = tuple(map(jnp.asarray, inputs))
+        query = stx.batch(_queries, *inputs, ndims=(0, 0, 0, 1))
+        plan = stx.plan(query, limits=LIMITS)
+        prefix, lane = _partition(plan._program, _shared_inputs(query))
+        assert plan._program.independent is not None
+
+        def products(program):
+            return [int(i.work.flops) for i in program.body if i.op in ("matmul", "einsum")]
+
+        # The rank-three projection, reconstruction and Gram matrix run once.
+        assert sorted(products(prefix)) == [648, 1728, 1728, 1944, 1944]
+        # Two grid actions for the RHS and one for its residual, plus low-rank products.
+        assert sorted(products(lane)) == [216] * 4 + [576] * 3 + [648] * 3
+        solution, determinant = plan(query)
+        matrix = np.kron(a, b) + 0.25 * np.eye(len(rhs)) + u @ u.T
+        np.testing.assert_allclose(solution, np.linalg.solve(matrix, rhs).T, atol=1e-12)
+        np.testing.assert_allclose(determinant, np.linalg.slogdet(matrix)[1], atol=1e-12)
+
+
+def test_checkpoint_checks_independent_schedule(tmp_path):
+    from dataclasses import replace
+
+    from structax.serialization import load_plan, save_plan
+
+    a, b, u, rhs = _data()
+    with stx.use_backend("numpy"):
+        query = _queries(a, b, u, rhs[:, 0])
+        plan = stx.plan(query, limits=LIMITS)
+        path = tmp_path / "packed.json"
+        save_plan(plan, path)
+        restored = load_plan(path)
+        assert restored._program.independent is not None
+        for got, want in zip(restored(query), plan(query), strict=True):
+            np.testing.assert_array_equal(got, want)
+
+        # Write a valid checksum for a plan whose alternative returns the wrong answers.
+        other = plan._program.independent
+        swapped = replace(other, results=(other.results[1], other.results[0], *other.results[2:]))
+        program = replace(plan._program, independent=swapped)
+        save_plan(replace(plan, _assembled=replace(plan._assembled, program=program)), path)
+        with pytest.raises(ValueError, match="column schedules"):
+            load_plan(path)

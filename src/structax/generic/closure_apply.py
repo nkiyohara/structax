@@ -86,13 +86,19 @@ def apply_product(a: Product, vector: Array) -> Array:
     return result
 
 
-def _shared_basis(a, i):
+def _shared_basis(a: Product, i: int, rank: int) -> bool:
     """A⁻¹ U C⁻¹ V A⁻¹ uses the same base on both sides of the correction."""
-    return (
-        i == 0
-        and len(a.factors) >= 5
-        and isinstance(a.factors[2], Inverse)
-        and same(a.factors[0], a.factors[-1])
+    if i != 0 or len(a.factors) < 5 or not isinstance(a.factors[2], Inverse):
+        return False
+    left = a.factors[0]
+    if not same(left, a.factors[-1]):
+        return False
+    # Only two-axis contractions pack a single column with the core's basis.
+    # Other rank-one actions keep their vector solve and its factor choices.
+    return rank > 1 or (
+        isinstance(left, Inverse)
+        and isinstance(left.operand, Sum)
+        and any(isinstance(t, Kronecker) and len(t.factors) == 2 for t in left.operand.terms)
     )
 
 
@@ -106,7 +112,7 @@ def _column_choices(a):
         if stored is None:
             continue
         rows, rank = stored[0].shape
-        if int(rank) == 1 or (0 < int(rank) < int(rows) and _shared_basis(a, i)):
+        if int(rank) == 1 or (0 < int(rank) < int(rows) and _shared_basis(a, i, int(rank))):
             yield ("column", right), i
 
 
@@ -124,8 +130,7 @@ def apply_product_column(a: Product, vector: Array, *, choice: int) -> Array:
         vector = ask(apply(reduce(matmul, after), vector), per_column=True)
     stored, weight = weighted_dense_parts(right)
     column = stored.in_orientation(stored.matrix)
-    # Keep even a rank-one update two-dimensional to share the core's call.
-    if not _shared_basis(a, choice):
+    if not _shared_basis(a, choice, int(column.shape[1])):
         column = kernels.reshape(column, shape=(stored.shape[0],))
         column = weight * column
     elif not literal_one(weight):

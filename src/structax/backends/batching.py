@@ -10,6 +10,28 @@ flattening in every path. Empty programs use supplied output metadata, never sam
 from . import canonical_dtype
 
 
+def column_call(backend, packed, independent, mapped_outputs, arrays):
+    """Keep a packed scalar call until a JAX map introduces a batch axis."""
+    if backend.name != "jax" or all(map(backend.is_concrete, arrays)):
+        return packed(*arrays)
+
+    import jax
+    from jax.custom_batching import custom_vmap
+
+    call = custom_vmap(packed)
+
+    @call.def_vmap
+    def batch(size, mapped, *args):
+        # Replay the independent dataflow under the native map. Each enclosing
+        # map can then see the true dependencies too, even across a jit boundary.
+        outputs = mapped_outputs(mapped)
+        inputs = tuple(0 if flag else None for flag in mapped)
+        axes = tuple(0 if flag else None for flag in outputs)
+        return jax.vmap(independent, in_axes=inputs, out_axes=axes, axis_size=size)(*args), outputs
+
+    return call(*arrays)
+
+
 def map_batch(function, arguments, backend, *, sequential=False):
     """Map a pure scalar function over axis zero of every array in its arguments."""
 

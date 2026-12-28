@@ -210,10 +210,9 @@ def _precision_inputs(graph):
         return builder, tuple(builder.descriptions(q) for q in queries)
 
 
-def precision_boundary(assembled, boundary):
+def _cast_program(assembled, source_program, builder, descriptions):
     """Retain unrounded answers for AD and return the checked public casts."""
     graph = assembled.graph
-    builder, descriptions = boundary
     original = builder.inputs
     with builder:
         bound = {
@@ -221,18 +220,9 @@ def precision_boundary(assembled, boundary):
             for v, source in zip(graph.inputs, original, strict=True)
         }
         resolve = Fragments(builder, graph, assembled.choice).resolver(
-            assembled.program.body, bound, ()
+            source_program.body, bound, ()
         )
-        records = []
-        for result in assembled.program.results:
-            parts = tuple(resolve(v) for v in components(result.value))
-            records.append(
-                Output(
-                    parts if isinstance(result.value, tuple) else parts[0],
-                    resolve(result.status),
-                    tuple((name, resolve(v)) for name, v in result.diagnostics),
-                )
-            )
+        records = [result.map(resolve) for result in source_program.results]
         mapped_checks = {resolve(v) for ins in assembled.checks for v in ins.outputs if v in bound}
         internal_checks = tuple(
             ins for ins in builder.body if any(v in mapped_checks for v in ins.outputs)
@@ -278,6 +268,26 @@ def precision_boundary(assembled, boundary):
             results.extend(Output(v, record.status) for v in components(record.value))
         program = builder.finish(results)
     check_ids = {id(ins) for ins in (*internal_checks, *builder.body[start_checks:])}
+    checks = tuple(ins for ins in program.body if id(builder.rewrite.origin(ins)) in check_ids)
+    return program, checks
+
+
+def precision_boundary(assembled, boundary):
+    """Give both schedules the same public inputs and checked output layout."""
+    graph = assembled.graph
+    builder, descriptions = boundary
+    original = builder.inputs
+    program, checks = _cast_program(assembled, assembled.program, builder, descriptions)
+    if (independent := assembled.program.independent) is not None:
+        other = Builder(
+            original,
+            binding=builder.binding,
+            properties=builder.properties,
+            default_dtype=builder.default_dtype,
+            verify_residuals=builder.verify_residuals,
+        )
+        alternate, _ = _cast_program(assembled, independent, other, descriptions)
+        program = replace(program, independent=alternate)
     originals = dict(zip(graph.inputs, original, strict=True))
     forms = {
         form: Form(
@@ -298,7 +308,7 @@ def precision_boundary(assembled, boundary):
         program=program,
         forms={forms[form]: value for form, value in assembled.forms.items()},
         requested_forms=frozenset(forms[form] for form in assembled.requested_forms),
-        checks=tuple(ins for ins in program.body if id(builder.rewrite.origin(ins)) in check_ids),
+        checks=checks,
         working=assembled,
     )
 

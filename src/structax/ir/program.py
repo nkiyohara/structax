@@ -198,6 +198,14 @@ class Output:
         yield self.status
         yield from (v for _, v in self.diagnostics)
 
+    def map(self, read):
+        """Substitute each register without changing the result layout."""
+        return Output(
+            tuple(map(read, self.value)) if isinstance(self.value, tuple) else read(self.value),
+            read(self.status),
+            tuple((name, read(v)) for name, v in self.diagnostics),
+        )
+
 
 @dataclass(frozen=True)
 class Program:
@@ -249,6 +257,18 @@ class Program:
             f"Program(inputs={len(self.inputs)}, instructions={len(self.body)}, "
             f"results={len(self.results)})"
         )
+
+    def invariant_values(self, shared):
+        """Values independent of every mapped input, including region captures."""
+        fixed = {v for v, keep in zip(self.inputs, shared, strict=True) if keep}
+        for ins in self.body:
+            if fixed.issuperset(dependencies(ins.inputs)):
+                fixed.update(ins.outputs)
+        return fixed
+
+    def output_slots(self):
+        """Result registers in public, diagnostic and retained output order."""
+        return tuple(v for result in self.results for v in result.leaves())
 
     @property
     def work(self) -> Work:

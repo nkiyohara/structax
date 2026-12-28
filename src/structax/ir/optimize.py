@@ -278,7 +278,7 @@ class Rewrite:
             body, _ = live(body, roots, program.inputs)
             if body == program.body and results == program.results:
                 break
-            program = Program(program.inputs, body, results)
+            program = replace(program, body=body, results=results)
         return program
 
 
