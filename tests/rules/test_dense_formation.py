@@ -174,3 +174,28 @@ def test_logdet_ratio_uses_formation_refusal():
         with Builder((d, u), dense_entry_limit=9):
             result = logdet_ratio.invoke(query, ())
             assert result.shape == ()
+
+
+@pytest.mark.parametrize("rank", [2, 3])
+def test_unsquared_low_rank_solve_enforces_capacitance_limit(rank):
+    """Public plan control: stability='unsquared' refuses max_dense_entries < r**2
+    and accepts max_dense_entries == r**2 for diag(d) + U @ U.T."""
+    rng = np.random.default_rng(7)
+    n = 10
+    d = np.arange(1.0, n + 1.0)
+    u = rng.normal(size=(n, rank))
+    b = np.ones(n)
+    expected = np.linalg.solve(np.diag(d) + u @ u.T, b)
+    with stx.use_backend("numpy"):
+        op = stx.diag(d, stx.positive_definite) + stx.low_rank(u)
+        query = stx.solve(op, b)
+        with pytest.raises(stx.PlanningError):
+            stx.plan(
+                query,
+                limits=stx.Limits(stability="unsquared", max_dense_entries=rank * rank - 1),
+            )
+        plan = stx.plan(
+            query,
+            limits=stx.Limits(stability="unsquared", max_dense_entries=rank * rank),
+        )
+        np.testing.assert_allclose(plan(query), expected, rtol=1e-11, atol=1e-11)

@@ -308,16 +308,11 @@ def norm_grid(a: BCCB | BTTB | BlockToeplitz, ord: str | int) -> Array:
 
 
 def square_blocks(a: Operator) -> bool:
-    """Whether every block operator in `a` has square frequency blocks."""
+    """Whether `a` (or every factor of a `Product`) has square blocks."""
     if isinstance(a, Inverse):
         return square_blocks(a.operand)
     if isinstance(a, Product):
         return bool(a.factors) and all(square_blocks(factor) for factor in a.factors)
-    if isinstance(a, Sum):
-        return bool(a.terms) and all(square_blocks(term) for term in a.terms)
-    block_shape = getattr(a, "oriented_block_shape", None)
-    if block_shape is not None:
-        return block_shape[0] == block_shape[1]
     return a.shape[0] == a.shape[1]
 
 
@@ -328,6 +323,9 @@ _FOURIER_INVERSE_DIAGONAL = Law(
 )
 _FOURIER_COVARIANCE = Law("Structax.BlockToeplitz.fourier_covariance", domain=square_blocks)
 _FOURIER_EIGENVALUES = Law("Structax.BlockToeplitz.fourier_eigenvalues", domain=square_blocks)
+# `fourier_singular_values` and `fourier_add` in Lean currently state the square case
+# (`Matrix n n R`); two-basis rectangular generalizations are tracked alongside #236
+# (`fourier_product_rect`), while these rules keep supporting rectangular blocks at runtime.
 _FOURIER_SINGULAR_VALUES = Law("Structax.BlockToeplitz.fourier_singular_values")
 _FOURIER_ADD = Law("Structax.BlockToeplitz.fourier_add", domain=lambda a: same_grid(a.terms))
 _FOURIER_PRODUCT = Law("Structax.BlockToeplitz.fourier_product", domain=square_blocks)

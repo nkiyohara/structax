@@ -40,6 +40,13 @@ scanned bodies. Plans that implicitly formed dense matrices larger than
 Raise `max_dense_entries` when dense assembly is intended, or select a structured
 or iterative method that stays within the budget.
 
+Low-rank updates planned under `Limits(stability="unsquared")` now also enforce
+`Limits.max_dense_entries` on the `r x r` triangular QR root of the capacitance
+system across all panel widths, matching default-stability factorizations. Plans
+with `max_dense_entries` below `r**2` are refused with a `PlanningError` instead
+of bypassing the cap for wider panels; raise `max_dense_entries` to at least
+`r**2` or use an iterative method.
+
 ## Portable kernel captures
 
 Portable kernel fingerprints now include captured closure cells, function

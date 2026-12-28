@@ -204,8 +204,10 @@ class Rule:
     """One piece of knowledge. Two rules are the same only if they are the same object.
 
     `statement` is the mathematics in one line, taken from the docstring. `proof` names
-    the Lean theorem that proves it, and `reference` cites where a published method
-    comes from. `explain` shows all three.
+    the Lean theorem that proves it, `law` holds the optional `Law` pairing that theorem
+    with a structural domain predicate enforced across `where`, `matches`,
+    `allows_equivalence` and `invoke`, and `reference` cites where a published method
+    comes from. `explain` shows `statement`, `proof` and `reference`.
     `guarantee` describes the local contract. Reductions and differentials default
     to numerical for approximate methods. Fusions and differentials inherit their
     producers' numerical or stochastic guarantees unless explicitly specified.
@@ -301,17 +303,9 @@ class Rule:
             and not isinstance(self.where, Predicate)
         ):
             raise RuleDefinitionError("Pattern guards must use static predicates")
-        proof: Any = self.proof
-        if isinstance(proof, Law):
-            object.__setattr__(self, "law", proof)
-            object.__setattr__(self, "proof", proof.theorem)
-        elif self.law is not None:
-            if not isinstance(self.law, Law):
-                raise RuleDefinitionError("law must be a Law or None")
-            if self.proof != self.law.theorem:
-                raise RuleDefinitionError("rule.proof must match rule.law.theorem")
-        elif proof is not None and (type(proof) is not str or not proof):
-            raise RuleDefinitionError("proof must be a non-empty string, a Law, or None")
+        proof, law = _resolve_proof(self.proof, self.law)
+        object.__setattr__(self, "proof", proof)
+        object.__setattr__(self, "law", law)
         user_where = self.where.user_where if isinstance(self.where, _DomainGuard) else self.where
         if (
             not isinstance(self.pattern, Pattern)
@@ -479,9 +473,19 @@ def _default_guarantee(method: type[Method] | None, producers: tuple[Rule, ...])
     return "numerical" if any(p.guarantee == "numerical" for p in producers) else "exact"
 
 
-def _unpack_proof(proof: str | Law | None) -> tuple[str | None, Law | None]:
+def _resolve_proof(
+    proof: str | Law | None, law: Law | None = None
+) -> tuple[str | None, Law | None]:
     if isinstance(proof, Law):
         return proof.theorem, proof
+    if law is not None:
+        if not isinstance(law, Law):
+            raise RuleDefinitionError("law must be a Law or None")
+        if proof != law.theorem:
+            raise RuleDefinitionError("rule.proof must match rule.law.theorem")
+        return proof, law
+    if proof is not None and (type(proof) is not str or not proof):
+        raise RuleDefinitionError("proof must be a non-empty string, a Law, or None")
     return proof, None
 
 
@@ -489,7 +493,7 @@ def _declare(kind: RuleKind, **fields: Any) -> Callable[[Callable], Rule]:
     if fields.get("guarantee") is None:
         fields["guarantee"] = _default_guarantee(fields.get("method"), fields.get("producers", ()))
     if "proof" in fields:
-        fields["proof"], fields["law"] = _unpack_proof(fields["proof"])
+        fields["proof"], fields["law"] = _resolve_proof(fields["proof"])
 
     def declare(body: Callable) -> Rule:
         statement = (body.__doc__ or "").strip().split("\n\n")[0]
@@ -511,7 +515,7 @@ def equivalence(
     The body takes one annotated operator and yields equivalent operators built
     from its storage. The planner considers both directions of each equality.
     """
-    theorem, law = _unpack_proof(proof)
+    theorem, law = _resolve_proof(proof)
 
     def declare(body):
         if len(set(signature(body).parameters) - {"bindings"}) != 1:
