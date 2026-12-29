@@ -570,7 +570,7 @@ def _restore_domain(layout: tuple[str, Any], arrays: tuple[torch.Tensor, ...]) -
     if kind == "int":
         return value + 0
     if kind == "float":
-        return value + 0.0
+        return value * 1.0
     if kind == "str":
         return f"{value}"
     if kind == "bytes":
@@ -1394,6 +1394,18 @@ def _dual_jvp(function, points, directions, *, has_aux=False, like=None):
         return tree_map(tangent, output) if like is None else tree_map(tangent, output, like)
 
 
+def _forward_synced(function, points, directions, *, has_aux=False, like=None):
+    prev_level = forward_ad._current_level
+    prev_nesting = _transforms.JVP_NESTING
+    forward_ad._current_level = 0
+    _transforms.JVP_NESTING = max(prev_nesting, 1)
+    try:
+        return _forward(function, points, directions, has_aux=has_aux, like=like)
+    finally:
+        forward_ad._current_level = prev_level
+        _transforms.JVP_NESTING = prev_nesting
+
+
 def _forward(function, points, directions, *, has_aux=False, like=None):
     """Tangents of `function`, and its auxiliary output, where forward AD may be running.
 
@@ -1401,27 +1413,18 @@ def _forward(function, points, directions, *, has_aux=False, like=None):
     a level of its own. A level opened by `forward_ad.dual_level` is the only one
     PyTorch has, and is reused.
     """
-    synced = _active_compiled_jvp()
-    prev_level = forward_ad._current_level
-    prev_nesting = _transforms.JVP_NESTING
-    if synced:
-        forward_ad._current_level = 0
-        _transforms.JVP_NESTING = max(prev_nesting, 1)
-    try:
-        open_level = forward_ad._current_level >= 0
-        if open_level and not forward_ad._is_fwd_grad_enabled():
-            # A custom Function runs with forward AD off, yet its inputs keep the
-            # caller's tangents. They belong to the caller's derivative, not this one.
-            with forward_ad._set_fwd_grad_enabled(True):
-                points = tuple(forward_ad.unpack_dual(x).primal for x in points)
-        if open_level and not _transforms.JVP_NESTING:
-            return _dual_jvp(function, points, directions, has_aux=has_aux, like=like)
-        _, *derivatives = torch.func.jvp(function, points, directions, has_aux=has_aux)
-        return tuple(derivatives) if has_aux else derivatives[0]
-    finally:
-        if synced:
-            forward_ad._current_level = prev_level
-            _transforms.JVP_NESTING = prev_nesting
+    if not torch.compiler.is_dynamo_compiling() and _active_compiled_jvp():
+        return _forward_synced(function, points, directions, has_aux=has_aux, like=like)
+    open_level = forward_ad._current_level >= 0
+    if open_level and not forward_ad._is_fwd_grad_enabled():
+        # A custom Function runs with forward AD off, yet its inputs keep the
+        # caller's tangents. They belong to the caller's derivative, not this one.
+        with forward_ad._set_fwd_grad_enabled(True):
+            points = tuple(forward_ad.unpack_dual(x).primal for x in points)
+    if open_level and not _transforms.JVP_NESTING:
+        return _dual_jvp(function, points, directions, has_aux=has_aux, like=like)
+    _, *derivatives = torch.func.jvp(function, points, directions, has_aux=has_aux)
+    return tuple(derivatives) if has_aux else derivatives[0]
 
 
 def _directional(function, *arrays):
