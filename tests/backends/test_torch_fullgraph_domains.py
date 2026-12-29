@@ -1,0 +1,370 @@
+"""Full-graph torch.compile contracts for OnlineGaussian and LinearGaussianStateSpace.filter."""
+
+import os
+import shutil
+import subprocess
+import sys
+
+import pytest
+
+import structax as stx
+from structax.distributions import Gaussian
+from structax.result import Status
+from structax.state_space import LinearGaussianStateSpace
+
+pytestmark = pytest.mark.torch
+torch = pytest.importorskip("torch")
+
+_HAS_CXX = bool(os.environ.get("CXX") or shutil.which("g++") or shutil.which("clang++"))
+_COMPILERS = ["eager", "aot_eager", *(["inductor"] if _HAS_CXX else [])]
+
+
+def _clone_args(args):
+    return tuple(
+        a.detach().clone().requires_grad_(a.requires_grad) if isinstance(a, torch.Tensor) else a
+        for a in args
+    )
+
+
+def _assert_single_graph(fn, args):
+    graphs = []
+
+    def capture(gm, example_inputs):
+        graphs.append(gm)
+        return gm.forward
+
+    compiled = torch.compile(fn, fullgraph=True, backend=capture, isolate_recompiles=True)
+    compiled(*_clone_args(args))
+    assert len(graphs) == 1, f"expected 1 graph with 0 graph breaks, got {len(graphs)}"
+
+
+def _assert_fullgraph_parity(fn, args, compiler, *, check_grad=True, rtol=1e-6, atol=1e-6):
+    eager_args = _clone_args(args)
+    eager_out = fn(*eager_args)
+    eager_items = eager_out if isinstance(eager_out, tuple) else (eager_out,)
+
+    compiled = torch.compile(fn, fullgraph=True, backend=compiler, isolate_recompiles=True)
+    comp_args = _clone_args(args)
+    comp_out = compiled(*comp_args)
+    comp_items = comp_out if isinstance(comp_out, tuple) else (comp_out,)
+
+    for actual, expected in zip(comp_items, eager_items, strict=True):
+        torch.testing.assert_close(actual, expected, rtol=rtol, atol=atol, equal_nan=True)
+
+    if check_grad:
+        e_in = [a for a in eager_args if isinstance(a, torch.Tensor) and a.requires_grad]
+        c_in = [a for a in comp_args if isinstance(a, torch.Tensor) and a.requires_grad]
+        e_loss = sum(
+            x.sum()
+            for x in eager_items
+            if isinstance(x, torch.Tensor) and x.is_floating_point() and x.requires_grad
+        )
+        c_loss = sum(
+            x.sum()
+            for x in comp_items
+            if isinstance(x, torch.Tensor) and x.is_floating_point() and x.requires_grad
+        )
+        e_grads = torch.autograd.grad(e_loss, e_in, allow_unused=True)
+        c_grads = torch.autograd.grad(c_loss, c_in, allow_unused=True)
+        for cg, eg in zip(c_grads, e_grads, strict=True):
+            if eg is None:
+                assert cg is None
+            else:
+                torch.testing.assert_close(cg, eg, rtol=1e-5, atol=1e-5, equal_nan=True)
+
+    return compiled
+
+
+def _dense_prior_inputs(scale=1.0):
+    cov = scale * torch.tensor(
+        [[2.0, 0.3, 0.1], [0.3, 1.5, -0.2], [0.1, -0.2, 1.2]], dtype=torch.float64
+    )
+    mean = torch.tensor([0.5 * scale, -0.3, 1.1], dtype=torch.float64)
+    h = torch.tensor([[1.0, 0.5, -0.2], [0.0, 1.0, 0.3]], dtype=torch.float64)
+    y = torch.tensor([1.2, -0.4 * scale], dtype=torch.float64)
+    x = torch.tensor([0.2, 0.1, -0.5], dtype=torch.float64)
+    return tuple(t.requires_grad_() for t in (cov, mean, h, y, x))
+
+
+@pytest.mark.parametrize("compiler", _COMPILERS)
+def test_online_gaussian_dense_fullgraph_values_gradients_and_reuse(compiler):
+    def run(cov, mean, h, y, x):
+        prior = Gaussian.from_covariance(stx.dense(cov, stx.positive_definite), mean=mean)
+        state = prior.online()
+        updated = state.condition(stx.dense(h), y, noise=0.5)
+        mean_res = updated.mean.results()
+        lp_res = updated.log_prob.results(x)
+        return (
+            updated.mean(),
+            updated.variance(),
+            updated.log_prob(x),
+            mean_res.status,
+            lp_res.status,
+            updated.status,
+        )
+
+    args1 = _dense_prior_inputs(1.0)
+    if compiler == "eager":
+        _assert_single_graph(run, args1)
+    compiled = _assert_fullgraph_parity(run, args1, compiler)
+
+    args2 = _dense_prior_inputs(1.7)
+    eager2 = run(*_clone_args(args2))
+    with torch.compiler.set_stance("fail_on_recompile"):
+        comp2 = compiled(*_clone_args(args2))
+    for actual, expected in zip(comp2, eager2, strict=True):
+        torch.testing.assert_close(actual, expected, rtol=1e-6, atol=1e-6)
+
+
+@pytest.mark.parametrize("compiler", _COMPILERS)
+def test_online_gaussian_precision_correlated_and_multistep_loop_fullgraph(compiler):
+    def run(prec, mean, h, y1, y2, r_cov, noise_vec):
+        prior = Gaussian.from_precision(stx.dense(prec, stx.positive_definite), mean=mean)
+        state = prior.online()
+        state = state.condition(stx.dense(h), y1, noise=stx.dense(r_cov, stx.positive_definite))
+        for _ in range(2):
+            state = state.condition(stx.dense(h), y2, noise=noise_vec)
+        return state.mean(), state.variance(), state.status
+
+    cov, mean, h, y1, _ = _dense_prior_inputs(1.0)
+    y2 = torch.tensor([-0.7, 0.9], dtype=torch.float64, requires_grad=True)
+    r_cov = torch.tensor([[0.6, 0.1], [0.1, 0.4]], dtype=torch.float64, requires_grad=True)
+    noise_vec = torch.tensor([0.3, 0.7], dtype=torch.float64, requires_grad=True)
+    args = (cov, mean, h, y1, y2, r_cov, noise_vec)
+    if compiler == "eager":
+        _assert_single_graph(run, args)
+    _assert_fullgraph_parity(run, args, compiler)
+
+
+@pytest.mark.parametrize("compiler", _COMPILERS)
+def test_online_gaussian_diagonal_and_banded_fullgraph(compiler):
+    def run_diagonal(d, m, h, y):
+        obs = stx.diag(h)
+        state = Gaussian.from_covariance(stx.diag(d, stx.positive_definite), mean=m).online(
+            observation_like=obs
+        )
+        state = state.condition(obs, y, noise=0.4)
+        return state.mean(), state.variance(), state.status
+
+    def run_banded(b0, b1, m, h, y):
+        prec = stx.banded([b1, b0, b1], [-1, 0, 1], stx.positive_definite)
+        obs = stx.diag(h)
+        state = Gaussian.from_precision(prec, mean=m).online(observation_like=obs)
+        state = state.condition(obs, y, noise=0.5)
+        return state.mean(), state.variance(), state.status
+
+    d = torch.tensor([1.5, 2.0, 0.8, 1.2], dtype=torch.float64, requires_grad=True)
+    m = torch.tensor([0.1, -0.2, 0.3, -0.4], dtype=torch.float64, requires_grad=True)
+    h = torch.tensor([1.0, 0.5, -1.0, 2.0], dtype=torch.float64, requires_grad=True)
+    y = torch.tensor([0.4, -0.1, 0.8, 0.2], dtype=torch.float64, requires_grad=True)
+    b0 = torch.tensor([3.0, 3.0, 3.0, 3.0], dtype=torch.float64, requires_grad=True)
+    b1 = torch.tensor([0.3, 0.2, 0.1], dtype=torch.float64, requires_grad=True)
+
+    if compiler == "eager":
+        _assert_single_graph(run_diagonal, (d, m, h, y))
+        _assert_single_graph(run_banded, (b0, b1, m, h, y))
+    _assert_fullgraph_parity(run_diagonal, (d, m, h, y), compiler)
+    _assert_fullgraph_parity(run_banded, (b0, b1, m, h, y), compiler)
+
+
+def test_online_gaussian_pytree_invariance_under_fullgraph():
+    def build_and_update(cov, mean, h, y):
+        state = Gaussian.from_covariance(stx.dense(cov, stx.positive_definite), mean=mean).online()
+        updated = state.condition(stx.dense(h), y, noise=0.5)
+        return state, updated
+
+    cov, mean, h, y, _ = _dense_prior_inputs(1.0)
+    compiled = torch.compile(
+        build_and_update, fullgraph=True, backend="aot_eager", isolate_recompiles=True
+    )
+    state, updated = compiled(cov.detach(), mean.detach(), h.detach(), y.detach())
+    _, spec_before = torch.utils._pytree.tree_flatten(state)
+    _, spec_after = torch.utils._pytree.tree_flatten(updated)
+    assert spec_before == spec_after
+    torch.testing.assert_close(
+        updated.mean(),
+        build_and_update(cov.detach(), mean.detach(), h.detach(), y.detach())[1].mean(),
+    )
+
+
+@pytest.mark.parametrize("compiler", _COMPILERS)
+def test_online_gaussian_recover_failed_and_extreme_scale_fullgraph(compiler):
+    def run_recover(cov, mean, h, y_bad):
+        state = Gaussian.from_covariance(stx.dense(cov, stx.positive_definite), mean=mean).online()
+        trial = state.condition(stx.dense(h), y_bad, noise=0.5)
+        recovered = stx.recover(trial, state)
+        return recovered.mean(), recovered.status, trial.status
+
+    def run_indefinite(bad_cov, mean, h, y):
+        state = Gaussian.from_covariance(stx.dense(bad_cov), mean=mean).online()
+        updated = state.condition(stx.dense(h), y, noise=0.5)
+        return updated.mean(), updated.status
+
+    def run_extreme(cov, mean, h, y):
+        state = Gaussian.from_covariance(stx.dense(cov, stx.positive_definite), mean=mean).online()
+        updated = state.condition(stx.dense(h), y, noise=1e300)
+        return updated.mean(), updated.status
+
+    cov, mean, h, y, _ = _dense_prior_inputs(1.0)
+    y_bad = torch.tensor([float("nan"), 1.0], dtype=torch.float64, requires_grad=True)
+    bad_cov = torch.tensor(
+        [[-1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]],
+        dtype=torch.float64,
+        requires_grad=True,
+    )
+
+    if compiler == "eager":
+        _assert_single_graph(run_recover, (cov, mean, h, y_bad))
+        _assert_single_graph(run_indefinite, (bad_cov, mean, h, y))
+        _assert_single_graph(run_extreme, (cov, mean, h, y))
+
+    _assert_fullgraph_parity(run_recover, (cov, mean, h, y_bad), compiler, check_grad=True)
+    comp_indef = _assert_fullgraph_parity(
+        run_indefinite, (bad_cov, mean, h, y), compiler, check_grad=False
+    )
+    indef_mean, indef_status = comp_indef(bad_cov.detach(), mean.detach(), h.detach(), y.detach())
+    assert int(indef_status) == int(Status.VIOLATED)
+    assert torch.isnan(indef_mean).all()
+
+    _assert_fullgraph_parity(run_extreme, (cov, mean, h, y), compiler, check_grad=True)
+
+
+def test_online_gaussian_limits_enforced_under_fullgraph():
+    cov, mean, h, y, _ = _dense_prior_inputs(1.0)
+
+    def capped_prior(c, m, cap):
+        prior = Gaussian.from_covariance(
+            stx.dense(c, stx.positive_definite),
+            mean=m,
+            limits=stx.Limits(max_dense_entries=cap),
+        )
+        return prior.online().mean()
+
+    compiled = torch.compile(capped_prior, fullgraph=True, backend="eager", isolate_recompiles=True)
+    torch.testing.assert_close(
+        compiled(cov.detach(), mean.detach(), 100),
+        capped_prior(cov.detach(), mean.detach(), 100),
+    )
+    with pytest.raises(Exception, match=r"(?s)PlanningError.*Limits") as raised:
+        compiled(cov.detach(), mean.detach(), 1)
+    assert "Unsupported output type" not in str(raised.value)
+
+    def capped_condition(c, m, h_, y_):
+        prior = Gaussian.from_covariance(
+            stx.dense(c, stx.positive_definite),
+            mean=m,
+            limits=stx.Limits(max_dense_entries=9),
+        )
+        state = prior.online()
+        return state.condition(stx.dense(h_), y_, noise=0.5).mean()
+
+    # Exact storage budget passes; tighter dense limit on update fails cleanly.
+    torch.testing.assert_close(
+        torch.compile(capped_condition, fullgraph=True, backend="eager", isolate_recompiles=True)(
+            cov.detach(), mean.detach(), h.detach(), y.detach()
+        ),
+        capped_condition(cov.detach(), mean.detach(), h.detach(), y.detach()),
+    )
+
+
+def _ssm_matrices():
+    f = torch.tensor([[0.9, 0.1], [0.0, 0.8]], dtype=torch.float64, requires_grad=True)
+    q = torch.tensor([[0.2, 0.0], [0.0, 0.2]], dtype=torch.float64, requires_grad=True)
+    h = torch.tensor([[1.0, 0.0]], dtype=torch.float64, requires_grad=True)
+    r = torch.tensor([[0.5]], dtype=torch.float64, requires_grad=True)
+    y = torch.tensor(
+        [[0.4], [-0.2], [0.8], [0.1], [-0.5], [0.6]], dtype=torch.float64, requires_grad=True
+    )
+    mask = torch.tensor([True, True, False, True, False, True])
+    return f, q, h, r, y, mask
+
+
+@pytest.mark.parametrize("compiler", _COMPILERS)
+@pytest.mark.parametrize("parallel", [False, True], ids=["sequential", "parallel"])
+def test_state_space_filter_fullgraph_values_gradients_and_reuse(compiler, parallel):
+    f, q, h, r, y, _ = _ssm_matrices()
+    model = LinearGaussianStateSpace(f.detach(), q.detach(), h.detach(), r.detach())
+
+    def run(obs):
+        filtered = model.filter(obs, parallel=parallel)
+        return filtered.means, filtered.covariances, filtered.log_likelihood
+
+    if compiler == "eager":
+        _assert_single_graph(run, (y,))
+    compiled = _assert_fullgraph_parity(run, (y,), compiler)
+
+    y2 = (y.detach() * 1.3 - 0.2).requires_grad_()
+    eager2 = run(y2)
+    with torch.compiler.set_stance("fail_on_recompile"):
+        comp2 = compiled(y2)
+    for actual, expected in zip(comp2, eager2, strict=True):
+        torch.testing.assert_close(actual, expected, rtol=1e-6, atol=1e-6)
+
+
+@pytest.mark.parametrize("compiler", _COMPILERS)
+def test_state_space_filter_masked_results_and_dynamic_model_fullgraph(compiler):
+    f, q, h, r, y, mask = _ssm_matrices()
+    model = LinearGaussianStateSpace(f.detach(), q.detach(), h.detach(), r.detach())
+
+    def run_masked(obs, obs_mask):
+        filtered = model.filter(obs, mask=obs_mask, parallel=False, return_predictions=True)
+        return filtered.means, filtered.predicted_means, filtered.log_likelihood
+
+    def run_results(obs):
+        res = model.filter.results(obs, parallel=False)
+        return res.value.means, res.value.log_likelihood, res.status
+
+    def run_dynamic(f_, q_, h_, r_, obs):
+        dyn = LinearGaussianStateSpace(f_, q_, h_, r_)
+        filtered = dyn.filter(obs, parallel=False)
+        return filtered.means, filtered.log_likelihood
+
+    if compiler == "eager":
+        _assert_single_graph(run_masked, (y, mask))
+        _assert_single_graph(run_results, (y,))
+        _assert_single_graph(run_dynamic, (f, q, h, r, y))
+
+    _assert_fullgraph_parity(run_masked, (y, mask), compiler)
+    _assert_fullgraph_parity(run_results, (y,), compiler)
+    _assert_fullgraph_parity(run_dynamic, (f, q, h, r, y), compiler)
+
+
+def test_cold_process_fullgraph_online_gaussian_and_filter():
+    code = """
+import torch
+import structax as stx
+from structax.distributions import Gaussian
+from structax.state_space import LinearGaussianStateSpace
+
+cov = torch.tensor([[2.0, 0.3], [0.3, 1.5]], dtype=torch.float64)
+mean = torch.tensor([0.5, -0.3], dtype=torch.float64)
+h = torch.tensor([[1.0, 0.5]], dtype=torch.float64)
+y = torch.tensor([1.0], dtype=torch.float64)
+
+@torch.compile(fullgraph=True, backend="aot_eager")
+def run_online(c, m, h_, y_):
+    state = Gaussian.from_covariance(stx.dense(c, stx.positive_definite), mean=m).online()
+    return state.condition(stx.dense(h_), y_, noise=0.5).mean()
+
+torch.testing.assert_close(run_online(cov, mean, h, y), run_online.__wrapped__(cov, mean, h, y))
+
+F = torch.tensor([[0.9, 0.1], [0.0, 0.8]], dtype=torch.float64)
+Q = torch.tensor([[0.2, 0.0], [0.0, 0.2]], dtype=torch.float64)
+H = torch.tensor([[1.0, 0.0]], dtype=torch.float64)
+R = torch.tensor([[0.5]], dtype=torch.float64)
+obs = torch.tensor([[0.3], [-0.2], [0.5]], dtype=torch.float64)
+model = LinearGaussianStateSpace(F, Q, H, R)
+
+@torch.compile(fullgraph=True, backend="aot_eager")
+def run_filter(y_):
+    return model.filter(y_, parallel=False).log_likelihood
+
+torch.testing.assert_close(run_filter(obs), run_filter.__wrapped__(obs))
+"""
+    completed = subprocess.run(
+        [sys.executable, "-c", code],
+        check=False,
+        capture_output=True,
+        text=True,
+    )
+    assert completed.returncode == 0, completed.stderr

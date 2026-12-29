@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
-from math import ceil, log2, prod
+from math import ceil, isfinite, log2, prod
 from typing import Any
 
 import numpy as np
@@ -25,9 +25,13 @@ def _rows(weights: Any, values: Any) -> Any:
 
 
 def _cast(value: Any, like: Any) -> Any:
-    if array_dtype(value).kind == "c" and array_dtype(like).kind != "c":
+    val_dtype = array_dtype(value)
+    like_dtype = array_dtype(like)
+    if val_dtype.kind == "c" and like_dtype.kind != "c":
         raise ValueError("complex observations require a complex online prior")
-    return k.astype(value, dtype=array_dtype(like))
+    if val_dtype == like_dtype:
+        return value
+    return k.astype(value, dtype=like_dtype)
 
 
 def _diagonal_values(operator: Any, like: Any) -> Any:
@@ -100,10 +104,15 @@ def _peak_exponent(x: Any, *, axis: int | None = None) -> Any:
 
 def _scalar_pair3(a: Any, b: Any, c: Any, denom: Any = None) -> tuple[Any, Any]:
     """Order three factors into ``(p_ab, third)`` whose product equals ``a * b * c / denom``."""
-    dtype = np.result_type(canonical_dtype(a), canonical_dtype(b), canonical_dtype(c))
-    a = k.astype(a, dtype=dtype)
-    b = k.astype(b, dtype=dtype)
-    c = k.astype(c, dtype=dtype)
+    da, db, dc = canonical_dtype(a), canonical_dtype(b), canonical_dtype(c)
+    if not (da == db == dc):
+        dtype = np.result_type(da, db, dc)
+        if da != dtype:
+            a = k.astype(a, dtype=dtype)
+        if db != dtype:
+            b = k.astype(b, dtype=dtype)
+        if dc != dtype:
+            c = k.astype(c, dtype=dtype)
     ma = k.component_abs(stop_gradient(a))
     mb = k.component_abs(stop_gradient(b))
     mc = k.component_abs(stop_gradient(c))
@@ -136,13 +145,22 @@ def _mul3_div(a: Any, b: Any, c: Any, denom: Any = None, *, prefer_ab: bool = Fa
 
 def _mul4(a: Any, b: Any, c: Any, d: Any, denom: Any = None) -> Any:
     """Multiply four arrays in magnitude-safe order without scaling cotangents."""
-    dtype = np.result_type(
-        canonical_dtype(a), canonical_dtype(b), canonical_dtype(c), canonical_dtype(d)
+    da, db, dc, dd = (
+        canonical_dtype(a),
+        canonical_dtype(b),
+        canonical_dtype(c),
+        canonical_dtype(d),
     )
-    a = k.astype(a, dtype=dtype)
-    b = k.astype(b, dtype=dtype)
-    c = k.astype(c, dtype=dtype)
-    d = k.astype(d, dtype=dtype)
+    if not (da == db == dc == dd):
+        dtype = np.result_type(da, db, dc, dd)
+        if da != dtype:
+            a = k.astype(a, dtype=dtype)
+        if db != dtype:
+            b = k.astype(b, dtype=dtype)
+        if dc != dtype:
+            c = k.astype(c, dtype=dtype)
+        if dd != dtype:
+            d = k.astype(d, dtype=dtype)
     ma = k.component_abs(stop_gradient(a))
     mb = k.component_abs(stop_gradient(b))
     mc = k.component_abs(stop_gradient(c))
@@ -546,11 +564,30 @@ def prepare_whitener(
     if isinstance(value, PositiveScalar):
         value = value.value
         strict = True
-    literal = value if isinstance(value, (int, float)) else None
+    literal = value if isinstance(value, (int, float)) and not isinstance(value, bool) else None
     if getattr(value, "shape", ()) not in ((), (rows,)):
         raise ValueError("noise must be scalar, diagonal or a square operator")
+    semidefinite = noise is None and not strict
+    if literal is not None and isfinite(literal):
+        real_dtype = np.finfo(array_dtype(like)).dtype
+        real_info = np.finfo(real_dtype)
+        hi_thresh = float(2.0 ** (real_info.maxexp // 2 - 4))
+        tiny = float(real_info.tiny)
+        fmax = float(real_info.max)
+        if 0 <= literal <= fmax:
+            rounded = float(real_dtype.type(literal))
+            if noise is None and (rounded >= tiny or (semidefinite and rounded == 0)):
+                w = k.broadcast_to(k.constant(like, value=rounded, dtype=real_dtype), shape=(rows,))
+                return DiagonalWhitener(w), gate
+            if noise is not None and tiny <= rounded <= hi_thresh:
+                inv_w = float(real_dtype.type(1.0) / real_dtype.type(rounded))
+                if tiny <= inv_w <= fmax:
+                    w = k.broadcast_to(
+                        k.constant(like, value=inv_w, dtype=real_dtype), shape=(rows,)
+                    )
+                    return DiagonalWhitener(w), gate
     value = value * k.ones((rows,), like=like, dtype=like.dtype)
-    value, code = _checked_entries(value, semidefinite=noise is None and not strict)
+    value, code = _checked_entries(value, semidefinite=semidefinite)
     gate = gate.merge(code)
     w = k.real(_cast(value, like))
     if noise is None:

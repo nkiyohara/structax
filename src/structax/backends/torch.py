@@ -11,9 +11,20 @@ meets a tensor.
 """
 
 from collections.abc import Callable
-from dataclasses import dataclass
+from contextvars import ContextVar, Token
+from dataclasses import dataclass, is_dataclass
+from enum import Enum
 from functools import partial, wraps
+from math import isnan
 from operator import index as integer_index
+from types import (
+    BuiltinFunctionType,
+    BuiltinMethodType,
+    FunctionType,
+    MethodType,
+    ModuleType,
+    SimpleNamespace,
+)
 from typing import Any
 from warnings import warn
 
@@ -22,6 +33,7 @@ import numpy as np
 import torch
 import torch._functorch.eager_transforms as _transforms
 from torch.autograd import forward_ad
+from torch.fx.experimental.symbolic_shapes import guard_scalar
 from torch.utils._device import DeviceContext
 from torch.utils._pytree import (
     TreeSpec,
@@ -32,6 +44,8 @@ from torch.utils._pytree import (
 )
 
 from ..errors import Unsupported
+from ..fields import PyTreeNode, dataclass_fields
+from ..limits import Limits
 from . import torch_lapack, torch_registration
 from .array_api import ArrayAPIBackend
 from .base import (
@@ -97,6 +111,421 @@ def fullgraph():
     from torch._dynamo.symbolic_convert import InstructionTranslator
 
     return InstructionTranslator.current_tx().output.root_tx.one_graph
+
+
+@torch.compiler.assume_constant_result
+def setup_backend(initialize):
+    """Initialize the PyTorch backend once outside Dynamo's lock tracing."""
+    return initialize()
+
+
+class _NaN:
+    """Marker for float('nan') returned across nonstrict_trace."""
+
+
+_TORCH_TO_NUMPY: dict[torch.dtype, np.dtype] = {
+    torch.bool: np.dtype(np.bool_),
+    torch.int8: np.dtype(np.int8),
+    torch.int16: np.dtype(np.int16),
+    torch.int32: np.dtype(np.int32),
+    torch.int64: np.dtype(np.int64),
+    torch.uint8: np.dtype(np.uint8),
+    torch.float16: np.dtype(np.float16),
+    torch.float32: np.dtype(np.float32),
+    torch.float64: np.dtype(np.float64),
+    torch.complex64: np.dtype(np.complex64),
+    torch.complex128: np.dtype(np.complex128),
+}
+_NUMPY_TO_TORCH: dict[np.dtype, torch.dtype] = {v: k for k, v in _TORCH_TO_NUMPY.items()}
+
+
+def fast_numpy_dtype(dtype: torch.dtype) -> np.dtype:
+    mapped = _TORCH_TO_NUMPY.get(dtype)
+    if mapped is not None:
+        return mapped
+    return numpy_dtype(dtype)
+
+
+@torch.compiler.assume_constant_result
+def _domain_field_partition(kind):
+    data: list[str] = []
+    static: list[str] = []
+    for item in dataclass_fields(kind):
+        (static if item.metadata.get("static") else data).append(item.name)
+    return tuple(data), tuple(static)
+
+
+@torch.compiler.assume_constant_result
+def _domain_dataclass_fields(kind):
+    if not is_dataclass(kind):
+        return None
+    names = tuple(item.name for item in dataclass_fields(kind))
+    if "rules" in names and "kernels" in names and "providers" in names:
+        return False
+    return names
+
+
+class _Opaque:
+    """Marker for an immutable opaque object crossing nonstrict_trace."""
+
+
+class _Node:
+    """Marker for a dataclass or PyTreeNode whose class has a reconstructable source."""
+
+
+class _NamedTuple:
+    """Marker for a NamedTuple whose class has a reconstructable source."""
+
+
+_opaque_box = SimpleNamespace()
+_opaque_ids: dict[int, str] = {}
+_opaque_eq: dict[tuple[type, Any], str] = {}
+_opaque_slots: list[str] = []
+
+
+def _pin_opaque_raw(value) -> str:
+    obj_id = id(value)
+    slot = _opaque_ids.get(obj_id)
+    if slot is not None and getattr(_opaque_box, slot, None) is value:
+        return slot
+    key: tuple[type, Any] | None = None
+    try:
+        candidate = (type(value), value)
+        slot = _opaque_eq.get(candidate)
+        key = candidate
+    except TypeError:
+        slot = None
+    if slot is not None:
+        _opaque_ids[obj_id] = slot
+        return slot
+    slot = f"o{len(_opaque_slots)}"
+    _opaque_slots.append(slot)
+    setattr(_opaque_box, slot, value)
+    _opaque_ids[obj_id] = slot
+    if key is not None:
+        _opaque_eq[key] = slot
+    return slot
+
+
+@torch.compiler.assume_constant_result
+def _pin_opaque(value) -> str:
+    return _pin_opaque_raw(value)
+
+
+def _hand_static(value, path=()):
+    from .torch_capture import _LEAVES, _Record
+
+    if isinstance(value, _LEAVES):
+        return value
+    if isinstance(value, complex):
+        return _Record(complex, (value.real, value.imag))
+    if isinstance(value, np.dtype):
+        return _Record(np.dtype, (value.str,))
+    if isinstance(
+        value,
+        (Enum, type, ModuleType, FunctionType, MethodType, BuiltinFunctionType, BuiltinMethodType),
+    ):
+        return _Record(value, None)
+    if isinstance(value, tuple):
+        if hasattr(value, "_fields"):
+            nested = (*path, value)
+            return _Record(value.__class__, tuple(_hand_static(item, nested) for item in value))
+        return tuple(_hand_static(item, path) for item in value)
+    if isinstance(value, list):
+        nested = (*path, value)
+        return [_hand_static(item, nested) for item in value]
+    if isinstance(value, dict):
+        nested = (*path, value)
+        return {k: _hand_static(v, nested) for k, v in value.items()}
+    if isinstance(value, frozenset):
+        nested = (*path, value)
+        return _Record(frozenset, tuple(_hand_static(item, nested) for item in value))
+    if isinstance(value, PyTreeNode):
+        return _hand_domain(value, path)
+    kind = value.__class__
+    names = _domain_dataclass_fields(kind)
+    if names is not None and names is not False:
+        nested = (*path, value)
+        return _Record(
+            kind,
+            {
+                name: _hand_static(getattr(value, name), nested)
+                for name in names
+                if hasattr(value, name)
+            },
+        )
+    return _Record((_Opaque, _pin_opaque(value)), None)
+
+
+def _hand_domain(value, path=()):
+    from .torch_capture import _LEAVES, _attributes, _cyclic_input, _graphable, _Record
+
+    if isinstance(value, _LEAVES):
+        return value
+    if isinstance(value, complex):
+        return _Record(complex, (value.real, value.imag))
+    if isinstance(value, np.dtype):
+        return _Record(np.dtype, (value.str,))
+    if isinstance(
+        value,
+        (Enum, type, ModuleType, FunctionType, MethodType, BuiltinFunctionType, BuiltinMethodType),
+    ):
+        return _Record(value, None)
+    if isinstance(value, tuple) and not hasattr(value, "_fields"):
+        return tuple(_hand_domain(item, path) for item in value)
+    if any(value is seen for seen in path):
+        _cyclic_input()
+    nested = (*path, value)
+    if isinstance(value, list):
+        return [_hand_domain(item, nested) for item in value]
+    if isinstance(value, dict):
+        return {name: _hand_domain(item, nested) for name, item in value.items()}
+    if isinstance(value, Limits):
+        return _hand_static(value, path)
+    if isinstance(value, PyTreeNode):
+        kind = value.__class__
+        data_names, static_names = _domain_field_partition(kind)
+        attributes = {
+            name: _hand_domain(getattr(value, name), nested)
+            for name in data_names
+            if hasattr(value, name)
+        }
+        for name in static_names:
+            if hasattr(value, name):
+                attributes[name] = _hand_static(getattr(value, name), nested)
+        return _Record(kind, attributes)
+    if isinstance(value, frozenset):
+        return _Record(frozenset, tuple(_hand_domain(child, nested) for child in value))
+    if isinstance(value, tuple) and hasattr(value, "_fields"):
+        return _Record(value.__class__, tuple(_hand_domain(child, nested) for child in value))
+    if _graphable(value):
+        return value
+    kind = value.__class__
+    names = _domain_dataclass_fields(kind)
+    if names is False:
+        return _Record((_Opaque, _pin_opaque(value)), None)
+    if names is not None:
+        attributes = {
+            name: _hand_domain(getattr(value, name), nested)
+            for name in names
+            if hasattr(value, name)
+        }
+        return _Record(kind, attributes)
+    names = _attributes(kind)
+    attributes = {
+        name: _hand_domain(getattr(value, name), nested) for name in names if hasattr(value, name)
+    }
+    if hasattr(value, "__dict__"):
+        for name, child in vars(value).items():
+            if name not in attributes:
+                attributes[name] = _hand_domain(child, nested)
+    return _Record(kind, attributes)
+
+
+def _received_domain(item, *, structural=False):
+    from .torch_capture import _Record
+
+    if structural and isinstance(item, (torch.SymBool, torch.SymFloat, torch.SymInt)):
+        return guard_scalar(item)
+    if type(item) is tuple:
+        return tuple(_received_domain(v, structural=structural) for v in item)
+    if type(item) is list:
+        return [_received_domain(v, structural=structural) for v in item]
+    if type(item) is dict:
+        return {name: _received_domain(v, structural=structural) for name, v in item.items()}
+    if not isinstance(item, _Record):
+        return item
+    if item.attributes is None or isinstance(item.kind, Enum):
+        if isinstance(item.kind, tuple) and len(item.kind) == 2 and item.kind[0] is _Opaque:
+            return getattr(_opaque_box, item.kind[1])
+        return item.kind
+    if isinstance(item.attributes, tuple):
+        if item.kind is np.dtype:
+            return np.dtype(item.attributes[0])
+        if item.kind is complex:
+            return complex(
+                _received_domain(item.attributes[0], structural=structural),
+                _received_domain(item.attributes[1], structural=structural),
+            )
+        values = tuple(_received_domain(x, structural=structural) for x in item.attributes)
+        return item.kind(*values) if issubclass(item.kind, tuple) else item.kind(values)
+    node: Any = object.__new__(item.kind)
+    structural = structural or isinstance(node, (PyTreeNode, Limits))
+    for name, value in item.attributes.items():
+        object.__setattr__(node, name, _received_domain(value, structural=structural))
+    return node
+
+
+@dataclass
+class _DomainTrial:
+    token: Token | None = None
+    error: Exception | None = None
+
+
+_domain_trial: ContextVar[_DomainTrial | None] = ContextVar(
+    "structax_torch_domain_trial", default=None
+)
+
+
+@torch.compiler.assume_constant_result
+def _begin_domain_trial():
+    trial = _DomainTrial()
+    trial.token = _domain_trial.set(trial)
+    return True
+
+
+@torch.compiler.assume_constant_result
+def _finish_domain_trial():
+    trial = _domain_trial.get()
+    if trial is None or trial.token is None:
+        raise RuntimeError("No active Torch domain capture")
+    _domain_trial.reset(trial.token)
+    if trial.error is not None:
+        raise trial.error
+    return True
+
+
+def _layout_domain(value, arrays):
+    from .torch_capture import _Slot, _slot
+
+    if isinstance(value, torch.Tensor):
+        return _Slot, _slot(value, arrays).index
+    if isinstance(value, _Slot):
+        return _Slot, value.index
+    if isinstance(value, PyTreeNode):
+        if getattr(type(value), "_preserve_sharing", False):
+            leaves, spec = tree_flatten(value)
+            value = spec.unflatten([_slot(leaf, arrays) for leaf in leaves])
+        kind = type(value)
+        return _Node, (
+            _pin_opaque_raw(kind),
+            tuple(
+                (f.name, _layout_domain(getattr(value, f.name), arrays))
+                for f in dataclass_fields(kind)
+                if hasattr(value, f.name)
+            ),
+        )
+    if isinstance(value, np.dtype):
+        return np.dtype, value.str
+    if type(value) is float and isnan(value):
+        return _NaN, None
+    if value is None or type(value) in (bool, int, float, str, bytes):
+        return None, value
+    if isinstance(value, (Enum, type)):
+        return _Opaque, _pin_opaque_raw(value)
+    if type(value) is complex:
+        return complex, (
+            _layout_domain(value.real, arrays),
+            _layout_domain(value.imag, arrays),
+        )
+    if type(value) in (tuple, list, frozenset):
+        return type(value), tuple(_layout_domain(x, arrays) for x in value)
+    if isinstance(value, tuple):
+        return _NamedTuple, (
+            _pin_opaque_raw(type(value)),
+            tuple(_layout_domain(x, arrays) for x in value),
+        )
+    if type(value) is dict:
+        return dict, tuple((key, _layout_domain(v, arrays)) for key, v in value.items())
+    if not is_dataclass(value):
+        return _Opaque, _pin_opaque_raw(value)
+    if isinstance(value, Limits):
+        return _Opaque, _pin_opaque_raw(value)
+    kind = type(value)
+    if _domain_dataclass_fields(kind) is False:
+        return _Opaque, _pin_opaque_raw(value)
+    return _Node, (
+        _pin_opaque_raw(kind),
+        tuple(
+            (f.name, _layout_domain(getattr(value, f.name), arrays))
+            for f in dataclass_fields(kind)
+            if hasattr(value, f.name)
+        ),
+    )
+
+
+def _restore_domain(layout, arrays):
+    from .torch_capture import _Slot
+
+    kind, value = layout
+    if kind is _Slot:
+        return arrays[value]
+    if kind is _Opaque:
+        return getattr(_opaque_box, value)
+    if kind is _NaN:
+        return float("nan")
+    if kind is np.dtype:
+        return np.dtype(value)
+    if kind is complex:
+        return complex(
+            _restore_domain(value[0], arrays),
+            _restore_domain(value[1], arrays),
+        )
+    if kind is None:
+        return value
+    if kind in (tuple, list, frozenset):
+        return kind(_restore_domain(x, arrays) for x in value)
+    if kind is dict:
+        return {key: _restore_domain(item, arrays) for key, item in value}
+    if kind is _NamedTuple:
+        slot, items = value
+        cls = getattr(_opaque_box, slot)
+        return cls(*(_restore_domain(x, arrays) for x in items))
+    if kind is _Node:
+        slot, fields = value
+        cls = getattr(_opaque_box, slot)
+        node = object.__new__(cls)
+        for name, item in fields:
+            object.__setattr__(node, name, _restore_domain(item, arrays))
+        return node
+    node = object.__new__(kind)
+    for name, item in value:
+        object.__setattr__(node, name, _restore_domain(item, arrays))
+    return node
+
+
+@torch.compiler.nonstrict_trace
+def _run_domain_nonstrict(call):
+    from .torch_capture import _Record
+
+    try:
+        function = call.kind
+        raw_args, raw_kwargs = call.attributes
+        positional = tuple(_received_domain(value, structural=True) for value in raw_args)
+        keywords = {
+            name: _received_domain(value, structural=True) for name, value in raw_kwargs.items()
+        }
+        result = function(*positional, **keywords)
+        arrays: list[torch.Tensor] = []
+        layout = _layout_domain(result, arrays)
+        return _Record(layout, tuple(arrays))
+    except Exception as error:
+        trial = _domain_trial.get()
+        if trial is None or not torch.compiler.is_compiling():
+            raise
+        trial.error = error
+        return None
+
+
+def compiled_domain(function, args, kwargs, select_backend):
+    """Capture a domain call in one graph while exposing its tensor arguments to Dynamo."""
+    from .torch_capture import _Record
+
+    setup_backend(select_backend)
+    call = _Record(
+        function,
+        (
+            tuple(_hand_domain(value) for value in args),
+            {name: _hand_domain(value) for name, value in kwargs.items()},
+        ),
+    )
+    _begin_domain_trial()
+    try:
+        result = _run_domain_nonstrict(call)
+    finally:
+        _finish_domain_trial()
+    assert result is not None  # _finish_domain_trial has propagated any trial exception.
+    return _restore_domain(result.kind, result.attributes)
 
 
 def static_union(existing, additions):
@@ -168,7 +597,16 @@ def _trace_plan(plan, arrays):
 
 
 def _dtype(dtype):
-    return dtype if isinstance(dtype, torch.dtype) else getattr(torch, np.dtype(dtype).name)
+    if isinstance(dtype, torch.dtype):
+        return dtype
+    if isinstance(dtype, np.dtype):
+        mapped = _NUMPY_TO_TORCH.get(dtype)
+        if mapped is not None:
+            return mapped
+        return getattr(torch, dtype.name)
+    resolved = np.dtype(dtype)
+    mapped = _NUMPY_TO_TORCH.get(resolved)
+    return mapped if mapped is not None else getattr(torch, resolved.name)
 
 
 @torch.compiler.assume_constant_result
@@ -191,6 +629,25 @@ def _bits(x):
 def _floating(function, *, positions=None):
     @wraps(function)
     def run(*args, **options):
+        if positions is None:
+            n = len(args)
+            if n == 1:
+                a0 = args[0]
+                if isinstance(a0, torch.Tensor) and (a0.is_floating_point() or a0.is_complex()):
+                    return function(*args, **options)
+            elif n == 2:
+                a0, a1 = args
+                if (
+                    isinstance(a0, torch.Tensor)
+                    and isinstance(a1, torch.Tensor)
+                    and a0.dtype == a1.dtype
+                    and (a0.is_floating_point() or a0.is_complex())
+                ):
+                    return function(*args, **options)
+        elif positions == (0,):
+            a0 = args[0]
+            if isinstance(a0, torch.Tensor) and (a0.is_floating_point() or a0.is_complex()):
+                return function(*args, **options)
         cast = range(len(args)) if positions is None else positions
         types = tuple(args[i].dtype if isinstance(args[i], torch.Tensor) else args[i] for i in cast)
         dtype = _working_dtype(types, torch.get_default_dtype())
@@ -208,13 +665,15 @@ def _floating(function, *, positions=None):
 
 @torch.compiler.assume_constant_result
 def _common_dtype(a, b):
-    types = numpy_dtype(a), numpy_dtype(b)
+    types = fast_numpy_dtype(a), fast_numpy_dtype(b)
     return _dtype(
         working_dtype(*types) if any(t.kind in "fc" for t in types) else np.result_type(*types)
     )
 
 
 def _promote(a, b):
+    if a.dtype == b.dtype:
+        return a, b
     dtype = _common_dtype(a.dtype, b.dtype)
     return a.to(dtype), b.to(dtype)
 
@@ -483,7 +942,10 @@ def _gather(x, indices):
 
 def _full(value, like=None, *, shape, dtype):
     return torch.full(
-        tuple(map(int, shape)), value, dtype=_dtype(dtype), device=getattr(like, "device", None)
+        tuple(int(dim) for dim in shape),
+        value,
+        dtype=_dtype(dtype),
+        device=getattr(like, "device", None),
     )
 
 
@@ -1479,11 +1941,13 @@ class Torch(Backend):
         "mul": torch.mul,
         "div": _floating(torch.true_divide),
         "neg": torch.neg,
-        "conj": torch.conj,
+        "conj": lambda x: torch.conj(x) if x.is_complex() else x,
         "frexp": _floating(frexp),
         "ldexp": reads_parts(_binary(_floating(ldexp, positions=(0,)))),
         "complex": _floating(lambda *parts: torch.complex(*complex_parts(xp, *parts))),
-        "component_abs": reads_parts(_floating(partial(component_abs, xp))),
+        "component_abs": reads_parts(
+            _floating(lambda x: component_abs(xp, x) if x.is_complex() else torch.abs(x))
+        ),
         # Complex isfinite reads component views. Detach this boolean check from
         # a CSR/CSC values view whose sparse autograd base has no strides.
         "isfinite": reads_parts(lambda x: torch.isfinite(x.detach() if x.is_complex() else x)),
@@ -1494,6 +1958,7 @@ class Torch(Backend):
             a_x, x, b, norm
         ),
         "abs": _floating(torch.abs),
+        "real": lambda x: x.real if x.is_complex() else x,
         "imag": reads_parts(lambda x: x.imag if x.is_complex() else torch.zeros_like(x)),
         "log": _floating(torch.log),
         "sqrt": _floating(torch.sqrt),
@@ -1505,14 +1970,14 @@ class Torch(Backend):
         "eq": _binary(torch.eq),
         "ne": _binary(torch.ne),
         "logical_and": _binary(torch.logical_and),
-        "astype": lambda x, *, dtype: x.to(_dtype(dtype)),
+        "astype": lambda x, *, dtype: x if x.dtype == (dt := _dtype(dtype)) else x.to(dt),
         "where": torch.where,
         "maximum": _binary(_maximum),
         "all": lambda x, *, axis=None: torch.all(x, dim=axis),
         "sum": lambda x, *, axis=None: torch.sum(x, dim=axis, dtype=x.dtype),
         "prod": _prod,
         "max": lambda x, *, axis=None: torch.amax(x, dim=axis),
-        "reshape": lambda x, *, shape: torch.reshape(x, tuple(map(int, shape))),
+        "reshape": lambda x, *, shape: torch.reshape(x, tuple(int(dim) for dim in shape)),
         "broadcast_to": lambda value, *, shape: value.expand(shape),
         "moveaxis": torch.movedim,
         "concatenate": lambda *xs, axis=0: torch.cat(xs, dim=axis),
