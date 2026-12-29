@@ -14,8 +14,9 @@ from ..api import results
 from ..backends import array_dtype, backend_of, register_kinds
 from ..fields import PyTreeNode
 from ..kernels.safe_math import Gate
-from ..operators import Operator, guard_operator, low_rank
+from ..operators import Operator, dense, guard_operator
 from ..operators.helpers import checked_index_data
+from ..properties import hermitian
 from ..queries import apply, working_precision
 from ..result import Status
 from ._common import _adjoint, _worst
@@ -35,8 +36,7 @@ class Window(PyTreeNode):
     """Prior moments and scaled observations in slot order.
 
     Rows from a correlated update retain their noise covariance after row
-    scaling. Projection and gain cache the two factors of the covariance
-    correction, each with one row per slot.
+    scaling. The covariance correction is projectionᴴ @ middle @ projection.
     """
 
     covariance: Operator
@@ -48,7 +48,7 @@ class Window(PyTreeNode):
     correlation: Any
     active: Any
     projection: Any
-    gain: Any
+    middle: Any
     variance: Any
 
 
@@ -63,11 +63,12 @@ def _storage(size: int, shape: tuple[int, ...]) -> Storage:
             Slot({"rows": Buffer((size, n))}, copies=6),
             Slot({"targets": Buffer((size, *shape[1:]))}, copies=3),
             Slot({"weight": Buffer((size,))}, copies=2),
-            Slot({"capacitance": Buffer((size, size), formed=True)}, copies=5),
+            Slot({"capacitance": Buffer((size, size), formed=True)}, copies=6),
             Slot({"mean": Buffer(shape)}, copies=2),
             Slot({"variance": Buffer((n,))}, copies=2),
             Slot({"status": Buffer(())}),
-        )
+        ),
+        hint="reduce max_observations= or increase Limits",
     )
 
 
@@ -96,7 +97,7 @@ def initialize(cls, prior, size):
         eye_like(size, location),
         k.zeros((size,), dtype=np.bool_, like=location),
         design,
-        design,
+        k.zeros((size, size), dtype=dtype, like=location),
         spread,
     )
     return cls(
@@ -165,6 +166,10 @@ def _block(state, observation, y, noise, noise_precision, gate):
     if scale is None:
         scale = k.sqrt(k.where(positive, rows.weight, 1))
         if variance:
+            # The reciprocal VJP squares the inverse scale. Mask subnormal
+            # variances first, even when recover will send a zero cotangent.
+            tiny = float(np.finfo(array_dtype(rows.weight)).tiny)
+            scale, gate = gate.check(scale, k.all(rows.weight >= tiny), fallback=1)
             scale = 1 / scale
     scale, gate = gate.check_finite(scale)
     design, gate = gate.check_finite(rows.design * scale[:, None])
@@ -271,7 +276,7 @@ def _rebuild(state, window: Window, gate: Gate, storage: Storage):
         verify_residuals=state.verify_residuals,
     )
     projection, gate = gate.merge(_worst(applied.status)).check_finite(_adjoint(applied.value))
-    # With B = H C and W = diag(weight), solve (I + W B Hᴴ) A = W B.
+    # With B = H C and W = diag(weight), solve (I + W B Hᴴ) M = W.
     # Keeping W on one side gives the finite derivative at zero precision.
     weighted = window.weight[:, None] * projection
     system = storage.hold("capacitance", eye + weighted @ _adjoint(design))
@@ -281,8 +286,13 @@ def _rebuild(state, window: Window, gate: Gate, storage: Storage):
     symmetric = k.where(positive[:, None] & positive[None, :], system, eye)
     gate = gate.require_finite(system).require(pd_status(symmetric) == 0)
     solve = backend_of(system).kernels["solve_checked"]
-    gain, solved = solve(gate.sanitize(system, fallback=eye), gate.sanitize(weighted))
-    gain, gate = gate.check(gain, solved)
+    middle, solved = solve(
+        gate.sanitize(system, fallback=eye), gate.sanitize(window.weight[:, None] * eye)
+    )
+    middle, gate = gate.check(middle, solved)
+    # Remove solve roundoff so Bᴴ M B is explicitly Hermitian for complex priors.
+    middle = (middle + _adjoint(middle)) * 0.5
+    gain, gate = gate.check_finite(middle @ projection)
     innovation, gate = gate.check_finite(targets - design @ window.location)
     location, gate = gate.check_finite(window.location + _adjoint(gain) @ innovation)
     variance = window.spread - k.sum(k.real(k.conj(projection) * gain), axis=0)
@@ -292,11 +302,15 @@ def _rebuild(state, window: Window, gate: Gate, storage: Storage):
     measured = k.where(positive[:, None], stop_gradient(design), 0)
     precision = k.sum(k.abs(measured) ** 2, axis=0)
     limit = np.finfo(array_dtype(variance)).eps ** -0.5
-    gate = gate.require(k.all((variance > 0) & (precision * stop_gradient(variance) <= limit)))
+    # Also bound the digits lost in prior minus correction. Compare without
+    # dividing by a possibly zero or negative posterior variance.
+    post = stop_gradient(variance)
+    resolved = (post > 0) & (stop_gradient(window.spread) / limit <= post)
+    gate = gate.require(k.all(resolved & (precision * post <= limit)))
     updated = replace(
         window,
         projection=storage.hold("rows", projection),
-        gain=storage.hold("rows", gain),
+        middle=storage.hold("capacitance", middle),
         variance=storage.hold("variance", variance),
     )
     return replace(
@@ -309,7 +323,8 @@ def _rebuild(state, window: Window, gate: Gate, storage: Storage):
 
 def as_gaussian(state):
     window = state._factor
-    covariance = window.covariance - low_rank(_adjoint(window.projection), _adjoint(window.gain))
+    rows = dense(window.projection)
+    covariance = window.covariance - rows.H @ dense(window.middle, hermitian) @ rows
     return state._law.from_covariance(
         guard_operator(covariance, state.status),
         mean=state.mean.results(),

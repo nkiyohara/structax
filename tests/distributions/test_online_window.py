@@ -289,3 +289,99 @@ def test_fullgraph_checked_recovery():
     check(mean, full.mean())
     check(density, full.log_prob(d))
     check(torch.autograd.grad(mean.sum() + density, y)[0], [0.0])
+
+
+def test_reject_unresolved_variance_subtraction(backend):
+    def a(x):
+        return backend.array(np.asarray(x, dtype=np.float32))
+
+    state = Gaussian.from_covariance(stx.diag(a([1.3]))).online(max_observations=1)
+    trial = state.condition(stx.dense(a([[1]])), a([0.4]), noise=a(2e-7))
+    assert trial.status == stx.Status.UNRESOLVED
+    check(stx.recover(trial, state).variance(), [1.3])
+
+
+@pytest.mark.parametrize("dtype", [np.complex64, np.complex128])
+def test_complex_kronecker_fragmented_noise(backend, dtype):
+    def a(x):
+        return backend.array(np.asarray(x, dtype=dtype))
+
+    rng = np.random.default_rng(2)
+
+    def sample(*shape):
+        return rng.normal(size=shape) + 1j * rng.normal(size=shape)
+
+    def covariance(n):
+        z = sample(n, n)
+        return 0.5 * np.eye(n) + z @ z.conj().T
+
+    left, right = covariance(3), covariance(4)
+    prior = Gaussian.from_covariance(
+        stx.kron(
+            stx.dense(a(left), stx.positive_definite), stx.dense(a(right), stx.positive_definite)
+        ),
+        limits=stx.Limits(max_dense_entries=16),
+    )
+    h, y, x = sample(6, 12) / 2, sample(6), sample(12)
+    first, second = covariance(4), covariance(2)
+    full = prior.online(max_observations=4).condition(
+        stx.dense(a(h[:4])), a(y[:4]), noise=stx.dense(a(first))
+    )
+    # Retain a principal submatrix and put a new correlated pair in slots 1 and 3.
+    reused = full.remove([1, 3]).condition(
+        stx.dense(a(h[4:])), a(y[4:]), noise=stx.dense(a(second))
+    )
+    noise = np.zeros_like(first)
+    noise[:2, :2] = first[::2, ::2]
+    noise[2:, 2:] = second
+    cov = np.kron(left, right)
+    for state, indices, r in ((full, [0, 1, 2, 3], first), (reused, [0, 2, 4, 5], noise)):
+        # Independent dense conditioning and circular complex log density.
+        design = h[indices]
+        cross = cov @ design.conj().T
+        system = design @ cross + r
+        mean = cross @ np.linalg.solve(system, y[indices])
+        post = cov - cross @ np.linalg.solve(system, cross.conj().T)
+        delta = x - mean
+        quadratic = np.vdot(delta, np.linalg.solve(post, delta)).real
+        expected = -(quadratic + np.linalg.slogdet(post)[1] + len(x) * np.log(np.pi))
+        assert state.ok
+        check(state.mean(), mean)
+        check(state.variance(), post.diagonal().real)
+        density = state.log_prob.results(a(x))
+        assert density.status == stx.Status.OK
+        check(density.value, expected)
+
+
+@pytest.mark.parametrize("dtype,value", [(np.float32, 1e-39), (np.float64, 1e-310)])
+def test_recover_subnormal_noise(autodiff_backend, dtype, value):
+    def a(x):
+        return autodiff_backend.array(np.asarray(x, dtype=dtype))
+
+    state = Gaussian.from_covariance(stx.diag(a([1, 1]))).online(max_observations=1)
+    h = stx.dense(a([[1, 1]]))
+    y = a([1])
+    noise = a(value)
+    assert not state.condition(h, y, noise=noise).ok
+
+    def loss(v):
+        kept = stx.recover(state.condition(h, y, noise=v), state)
+        return kept.mean().sum() + kept.variance().sum()
+
+    if autodiff_backend.name == "jax":
+        gradient = jax.jit(jax.grad(loss))(noise)
+        _, tangent = jax.jvp(loss, (noise,), (a(1),))
+    else:
+        import torch
+
+        gradient = torch.func.grad(loss)(noise)
+        _, tangent = torch.func.jvp(loss, (noise,), (a(1),))
+    assert gradient == 0
+    assert tangent == 0
+
+
+def test_window_limit_hint():
+    prior = Gaussian.from_covariance(stx.diag(np.ones(10)), limits=stx.Limits(max_dense_entries=8))
+    with pytest.raises(stx.PlanningError, match="max_observations=") as exc:
+        prior.online(max_observations=3)
+    assert "observation_like=" not in str(exc.value)

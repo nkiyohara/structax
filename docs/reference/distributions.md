@@ -88,8 +88,12 @@ state = stx.recover(candidate, state)  # reuse slot 0 if the update succeeds
 ```
 
 Overflow, repeated indices, unoccupied slots and indices outside
-`[0, K)` set `Status.VIOLATED` for the whole operation. Readouts follow
-`errors=`. Use `stx.recover(candidate, state)` to keep the previous state on
+`[0, K)` set `Status.VIOLATED` for the whole operation. The window computes
+each variance by subtracting a correction from the prior variance. To limit
+cancellation, it reports `Status.UNRESOLVED` if a posterior variance is
+nonpositive or falls below $\sqrt{\epsilon}$ times its prior variance, where
+$\epsilon$ is machine precision. Readouts follow `errors=`.
+Use `stx.recover(candidate, state)` to keep the previous state on
 failure. An empty request or incompatible shape raises `ValueError`.
 With the default `max_observations=None`, the stream keeps its original
 square-root or information layout and `remove` raises `ValueError`.

@@ -266,6 +266,11 @@ class OnlineGaussian(PyTreeNode):
     @property
     def count(self):
         """Number of occupied slots as a scalar integer array."""
+        if dynamo_compiling():
+            return run_domain_fullgraph(OnlineGaussian._count_impl, (self,))
+        return self._count_impl()
+
+    def _count_impl(self):
         return k.sum(k.astype(self.active, dtype=np.int32))
 
     @property
