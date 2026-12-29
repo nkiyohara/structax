@@ -12,7 +12,12 @@ from support.cases import representative_cases
 import structax as stx
 from structax import factor_updates as updates
 from structax.api import default_rules
-from structax.kernels.factor_updates import cholesky_update, qr_update
+from structax.kernels.factor_updates import (
+    cholesky_append,
+    cholesky_delete,
+    cholesky_update,
+    qr_update,
+)
 from structax.operators import Banded, Factored, dense, orthonormal, triangular
 
 
@@ -592,3 +597,615 @@ def test_update_tolerances_reject_invalid_scalars(rtol):
             qr_update(a, a, u, u, rtol=rtol)
         with pytest.raises(ValueError, match="rtol"):
             cholesky_update(a, u, np.ones(1), rtol=rtol)
+        with pytest.raises(ValueError, match="rtol"):
+            cholesky_append(a, u, np.array([[2.0]]), rtol=rtol)
+        with pytest.raises(ValueError, match="rtol"):
+            cholesky_delete(a, indices=(0,), rtol=rtol)
+
+
+def _bordered_case(rng, n, k, dtype):
+    is_complex = np.issubdtype(dtype, np.complexfloating)
+    raw = random_matrix(rng, (n + k, n + k), is_complex)
+    full = (raw @ raw.conj().T + (n + k + 2) * np.eye(n + k)).astype(dtype)
+    full = 0.5 * (full + full.conj().T)
+    a = full[:n, :n]
+    b = full[:n, n:]
+    d = full[n:, n:]
+    lower = np.linalg.cholesky(a).astype(dtype)
+    return full, a, lower, b, d
+
+
+@pytest.mark.parametrize("dtype", [np.float32, np.float64, np.complex64, np.complex128])
+@pytest.mark.parametrize("k", [1, 3])
+def test_append_cholesky_parity_all_dtypes(registered_backend, dtype, k):
+    convert = registered_backend.array
+    rng = np.random.default_rng(101 + k)
+    n = 5
+    full, a, lower, b, d = _bordered_case(rng, n, k, dtype)
+    expected_l = np.linalg.cholesky(full)
+    atol = 2e-5 if dtype in (np.float32, np.complex64) else 2e-12
+    rtol = 2e-5 if dtype in (np.float32, np.complex64) else 2e-12
+
+    l_op = triangular(convert(lower))
+    factored_a = Factored(dense(convert(a)), l_op @ l_op.H, convert(np.array(0, dtype=np.int32)))
+
+    candidates = [
+        updates.append_cholesky(l_op, convert(b), convert(d)),
+        updates.append_cholesky(factored_a, convert(b), convert(d)),
+    ]
+    if k == 1:
+        # Verify 1-D border and scalar corner (both host scalar and 0-D array).
+        candidates.append(updates.append_cholesky(l_op, convert(b[:, 0]), d[0, 0].item()))
+        candidates.append(
+            updates.append_cholesky(l_op, convert(b[:, 0]), convert(np.asarray(d[0, 0])))
+        )
+
+    rhs_np = (np.arange(n + k) + 1).astype(dtype)
+    rhs = convert(rhs_np)
+    expected_x = np.linalg.solve(full, rhs_np)
+    expected_logdet = np.linalg.slogdet(full)[1]
+
+    for appended in candidates:
+        assert int(appended.status) == stx.Status.OK
+        root = root_values(appended)
+        assert root.dtype == dtype
+        np.testing.assert_array_equal(np.triu(root, 1), 0)
+        np.testing.assert_allclose(root, expected_l, rtol=rtol, atol=atol)
+        np.testing.assert_allclose(root @ root.conj().T, full, rtol=rtol, atol=atol)
+
+        solved = stx.results(stx.solve(appended, rhs))
+        assert solved.ok
+        np.testing.assert_allclose(to_host_array(solved.value), expected_x, rtol=rtol, atol=atol)
+
+        det = stx.results(stx.logdet(appended))
+        assert det.ok
+        np.testing.assert_allclose(to_host_array(det.value), expected_logdet, rtol=rtol, atol=atol)
+
+    # Round-trip: deleting the appended rows/columns restores L.
+    restored = updates.delete_cholesky(candidates[0], list(range(n, n + k)))
+    assert int(restored.status) == stx.Status.OK
+    np.testing.assert_allclose(root_values(restored), lower, rtol=rtol, atol=atol)
+
+
+def test_append_cholesky_edge_shapes_limits_and_banded(registered_backend):
+    convert = registered_backend.array
+    rng = np.random.default_rng(109)
+    full, a, lower, b, d = _bordered_case(rng, 4, 2, np.float64)
+    l_op = triangular(convert(lower))
+
+    # Empty append (k = 0) leaves factor unchanged.
+    same_l = updates.append_cholesky(
+        l_op,
+        convert(np.empty((4, 0), dtype=np.float64)),
+        convert(np.empty((0, 0), dtype=np.float64)),
+    )
+    assert int(same_l.status) == stx.Status.OK
+    np.testing.assert_allclose(root_values(same_l), lower, atol=1e-14)
+
+    # Append to empty factor (n = 0) factors D directly.
+    empty_l = triangular(convert(np.empty((0, 0), dtype=np.float64)))
+    from_empty = updates.append_cholesky(
+        empty_l, convert(np.empty((0, 2), dtype=np.float64)), convert(d)
+    )
+    assert int(from_empty.status) == stx.Status.OK
+    np.testing.assert_allclose(root_values(from_empty), np.linalg.cholesky(d), atol=1e-13)
+
+    # Limits enforcement (formation limit on S, flops, memory, working_dtype).
+    with pytest.raises(stx.Unsupported, match="Limits.max_dense_entries"):
+        updates.append_cholesky(
+            l_op, convert(b), convert(d), limits=stx.Limits(max_dense_entries=3)
+        )
+    ok_exact_limit = updates.append_cholesky(
+        l_op, convert(b), convert(d), limits=stx.Limits(max_dense_entries=4)
+    )
+    assert int(ok_exact_limit.status) == stx.Status.OK
+    for lim in (stx.Limits(max_flops=1), stx.Limits(max_stored_entries=1)):
+        with pytest.raises(stx.Unsupported):
+            updates.append_cholesky(l_op, convert(b), convert(d), limits=lim)
+
+    promoted = updates.append_cholesky(
+        triangular(convert(lower.astype(np.float32))),
+        convert(b.astype(np.float32)),
+        convert(d.astype(np.float32)),
+        limits=stx.Limits(working_dtype="float64"),
+    )
+    assert int(promoted.status) == stx.Status.OK
+    assert root_values(promoted).dtype == np.float64
+
+    # Banded lower factor respects max_dense_entries.
+    band = Banded((convert(np.full(3, 2.0)), convert(np.full(2, 0.2))), (0, -1))
+    with pytest.raises(stx.Unsupported, match="Limits.max_dense_entries"):
+        updates.append_cholesky(
+            band,
+            convert(np.array([[0.1], [0.2], [0.3]])),
+            convert(np.array([[2.0]])),
+            limits=stx.Limits(max_dense_entries=0),
+        )
+    banded_ok = updates.append_cholesky(
+        band,
+        convert(np.array([[0.1], [0.2], [0.3]])),
+        convert(np.array([[2.0]])),
+        limits=stx.Limits(max_dense_entries=16),
+    )
+    assert int(banded_ok.status) == stx.Status.OK
+    dense_band = np.diag([2.0, 2.0, 2.0]) + np.diag([0.2, 0.2], k=-1)
+    expected = np.block(
+        [
+            [dense_band @ dense_band.T, np.array([[0.1], [0.2], [0.3]])],
+            [np.array([[0.1, 0.2, 0.3]]), np.array([[2.0]])],
+        ]
+    )
+    np.testing.assert_allclose(root_values(banded_ok), np.linalg.cholesky(expected), atol=1e-13)
+
+    # Validation errors.
+    with pytest.raises(TypeError, match="lower Cholesky"):
+        updates.append_cholesky(dense(convert(a)), convert(b), convert(d))
+    with pytest.raises(ValueError, match="scalar corner"):
+        updates.append_cholesky(l_op, convert(b), 5.0)
+    with pytest.raises(ValueError, match="corner block"):
+        updates.append_cholesky(l_op, convert(b), convert(np.eye(3)))
+    with pytest.raises(ValueError, match="one row per factor row"):
+        updates.append_cholesky(l_op, convert(b[:-1]), convert(d))
+
+
+def test_append_cholesky_failures_and_status_parity(registered_backend):
+    convert = registered_backend.array
+    eye2 = triangular(convert(np.eye(2)))
+    b_unit = convert(np.array([[1.0], [0.0]]))
+
+    # Singular Schur complement (S = 0) -> VIOLATED.
+    singular = updates.append_cholesky(eye2, b_unit, convert(np.array([[1.0]])))
+    assert int(singular.status) == stx.Status.VIOLATED
+    assert np.isnan(root_values(singular)).all()
+
+    # Indefinite Schur complement (S = -0.5) -> VIOLATED.
+    indefinite = updates.append_cholesky(eye2, b_unit, convert(np.array([[0.5]])))
+    assert int(indefinite.status) == stx.Status.VIOLATED
+    assert np.isnan(root_values(indefinite)).all()
+
+    # Near-singular Schur complement below rtol -> UNRESOLVED.
+    near = updates.append_cholesky(
+        eye2, convert(np.array([[1.0 - 1e-10], [0.0]])), convert(np.array([[1.0]])), rtol=1e-8
+    )
+    assert int(near.status) == stx.Status.UNRESOLVED
+    assert np.isnan(root_values(near)).all()
+
+    # Non-Hermitian corner D (real asymmetric and complex diagonal imag) -> VIOLATED.
+    non_sym = updates.append_cholesky(
+        eye2, convert(np.zeros((2, 2))), convert(np.array([[3.0, 1.0], [0.0, 3.0]]))
+    )
+    assert int(non_sym.status) == stx.Status.VIOLATED
+    assert np.isnan(root_values(non_sym)).all()
+
+    complex_non_herm = updates.append_cholesky(
+        triangular(convert(np.eye(2, dtype=np.complex128))),
+        convert(np.zeros((2, 1), dtype=np.complex128)),
+        convert(np.array([[2.0 + 0.5j]], dtype=np.complex128)),
+    )
+    assert int(complex_non_herm.status) == stx.Status.VIOLATED
+    assert np.isnan(root_values(complex_non_herm)).all()
+
+    # Nonfinite inputs -> UNRESOLVED.
+    for bad_l, bad_b, bad_d in (
+        (np.array([[np.nan, 0.0], [0.0, 1.0]]), np.zeros((2, 1)), np.array([[2.0]])),
+        (np.eye(2), np.array([[np.inf], [0.0]]), np.array([[2.0]])),
+        (np.eye(2), np.zeros((2, 1)), np.array([[np.nan]])),
+    ):
+        res = updates.append_cholesky(triangular(convert(bad_l)), convert(bad_b), convert(bad_d))
+        assert int(res.status) == stx.Status.UNRESOLVED
+        assert np.isnan(root_values(res)).all()
+
+    # Invalid lower factor diagonal -> VIOLATED.
+    bad_diag = updates.append_cholesky(
+        triangular(convert(np.array([[-1.0, 0.0], [0.0, 1.0]]))),
+        convert(np.zeros((2, 1))),
+        convert(np.array([[2.0]])),
+    )
+    assert int(bad_diag.status) == stx.Status.VIOLATED
+    assert np.isnan(root_values(bad_diag)).all()
+
+    # Overflow in triangular solve L W = B -> UNRESOLVED.
+    overflow = updates.append_cholesky(
+        triangular(convert(np.diag([1e-200, 1.0]))),
+        convert(np.array([[1e200], [0.0]])),
+        convert(np.array([[2.0]])),
+    )
+    assert int(overflow.status) == stx.Status.UNRESOLVED
+    assert np.isnan(root_values(overflow)).all()
+
+    # Inherited failure status from an already-failed Factored.
+    old_failed = Factored(
+        dense(convert(np.eye(2))), eye2 @ eye2.H, convert(np.array(3, dtype=np.int32))
+    )
+    inherited = updates.append_cholesky(
+        old_failed, convert(np.zeros((2, 1))), convert(np.array([[2.0]]))
+    )
+    assert int(inherited.status) == stx.Status.VIOLATED
+    assert np.isnan(root_values(inherited)).all()
+
+    # Strict upper triangle of L is inactive (even if NaN).
+    dirty_l = np.array([[2.0, np.nan], [0.5, 1.5]])
+    clean_l = np.tril(dirty_l)
+    r_dirty = updates.append_cholesky(
+        triangular(convert(dirty_l)), convert(np.array([[0.3], [0.2]])), convert(np.array([[3.0]]))
+    )
+    r_clean = updates.append_cholesky(
+        triangular(convert(clean_l)), convert(np.array([[0.3], [0.2]])), convert(np.array([[3.0]]))
+    )
+    assert int(r_dirty.status) == stx.Status.OK
+    np.testing.assert_allclose(root_values(r_dirty), root_values(r_clean), atol=1e-14)
+
+
+@pytest.mark.parametrize("dtype", [np.float32, np.float64, np.complex64, np.complex128])
+@pytest.mark.parametrize("indices", [0, 2, 5, [1, 2], [4, 1, 3], []])
+def test_delete_cholesky_parity_all_dtypes(registered_backend, dtype, indices):
+    convert = registered_backend.array
+    rng = np.random.default_rng(202)
+    n = 6
+    is_complex = np.issubdtype(dtype, np.complexfloating)
+    raw = random_matrix(rng, (n, n), is_complex)
+    a = (raw @ raw.conj().T + (n + 2) * np.eye(n)).astype(dtype)
+    a = 0.5 * (a + a.conj().T)
+    lower = np.linalg.cholesky(a).astype(dtype)
+    atol = 2e-5 if dtype in (np.float32, np.complex64) else 2e-12
+    rtol = 2e-5 if dtype in (np.float32, np.complex64) else 2e-12
+
+    deleted_set = {indices} if isinstance(indices, int) else set(indices)
+    kept = [i for i in range(n) if i not in deleted_set]
+    sub = a[np.ix_(kept, kept)]
+    expected_l = np.linalg.cholesky(sub)
+
+    l_op = triangular(convert(lower))
+    factored_a = Factored(dense(convert(a)), l_op @ l_op.H, convert(np.array(0, dtype=np.int32)))
+
+    rhs_np = (np.arange(len(kept)) + 1).astype(dtype)
+    rhs = convert(rhs_np)
+    expected_x = np.linalg.solve(sub, rhs_np)
+    expected_logdet = np.linalg.slogdet(sub)[1]
+
+    for source in (l_op, factored_a):
+        result = updates.delete_cholesky(source, indices)
+        assert int(result.status) == stx.Status.OK
+        root = root_values(result)
+        assert root.dtype == dtype
+        np.testing.assert_array_equal(np.triu(root, 1), 0)
+        np.testing.assert_allclose(root, expected_l, rtol=rtol, atol=atol)
+        np.testing.assert_allclose(root @ root.conj().T, sub, rtol=rtol, atol=atol)
+
+        solved = stx.results(stx.solve(result, rhs))
+        assert solved.ok
+        np.testing.assert_allclose(to_host_array(solved.value), expected_x, rtol=rtol, atol=atol)
+
+        det = stx.results(stx.logdet(result))
+        assert det.ok
+        np.testing.assert_allclose(to_host_array(det.value), expected_logdet, rtol=rtol, atol=atol)
+
+
+def test_delete_cholesky_validation_limits_and_failures(registered_backend):
+    convert = registered_backend.array
+    l_op = triangular(convert(np.eye(4)))
+
+    # Invalid indices rejected loudly.
+    for bad in (-1, 4, [0, 4], [-1, 2], [1, 1], [2, 0, 2], [0, 1, 2, 3], np.array([[0]])):
+        with pytest.raises(ValueError):
+            updates.delete_cholesky(l_op, bad)
+    for bad_type in (True, [False], 1.5, "0"):
+        with pytest.raises(TypeError):
+            updates.delete_cholesky(l_op, bad_type)
+    with pytest.raises(ValueError, match="empty"):
+        updates.delete_cholesky(triangular(convert(np.empty((0, 0)))), [])
+    with pytest.raises(ValueError, match="all rows"):
+        updates.delete_cholesky(triangular(convert(np.eye(1))), 0)
+
+    # Limits enforcement.
+    with pytest.raises(stx.Unsupported, match="Limits.max_flops"):
+        updates.delete_cholesky(l_op, 0, limits=stx.Limits(max_flops=1))
+    with pytest.raises(stx.Unsupported, match="Limits.max_stored_entries"):
+        updates.delete_cholesky(l_op, 0, limits=stx.Limits(max_stored_entries=1))
+    promoted = updates.delete_cholesky(
+        triangular(convert(np.eye(4, dtype=np.float32))),
+        1,
+        limits=stx.Limits(working_dtype="float64"),
+    )
+    assert int(promoted.status) == stx.Status.OK
+    assert root_values(promoted).dtype == np.float64
+
+    # Banded factor respects max_dense_entries.
+    band = Banded((convert(np.full(4, 2.0)), convert(np.full(3, 0.2))), (0, -1))
+    with pytest.raises(stx.Unsupported, match="Limits.max_dense_entries"):
+        updates.delete_cholesky(band, 1, limits=stx.Limits(max_dense_entries=0))
+    banded_ok = updates.delete_cholesky(band, 1, limits=stx.Limits(max_dense_entries=16))
+    assert int(banded_ok.status) == stx.Status.OK
+
+    # Failure cases: invalid diagonal -> VIOLATED, nonfinite -> UNRESOLVED, inherited status.
+    bad_diag = updates.delete_cholesky(triangular(convert(np.diag([1.0, -2.0, 1.0, 1.0]))), 1)
+    assert int(bad_diag.status) == stx.Status.VIOLATED
+    assert np.isnan(root_values(bad_diag)).all()
+
+    bad_nan = updates.delete_cholesky(triangular(convert(np.diag([1.0, np.nan, 1.0, 1.0]))), 2)
+    assert int(bad_nan.status) == stx.Status.UNRESOLVED
+    assert np.isnan(root_values(bad_nan)).all()
+
+    old_failed = Factored(
+        dense(convert(np.eye(4))), l_op @ l_op.H, convert(np.array(3, dtype=np.int32))
+    )
+    inherited = updates.delete_cholesky(old_failed, 1)
+    assert int(inherited.status) == stx.Status.VIOLATED
+    assert np.isnan(root_values(inherited)).all()
+
+
+@pytest.mark.parametrize("dtype", [np.float32, np.float64, np.complex64, np.complex128])
+@pytest.mark.parametrize("backend", ["jax"], indirect=True)
+def test_bordered_cholesky_jax_ad_vmap_and_recover(registered_backend, dtype):
+    rng = np.random.default_rng(303)
+    n, k = 4, 2
+    full, _, lower_np, b_np, d_np = _bordered_case(rng, n, k, dtype)
+    lower = jnp.asarray(lower_np)
+    b = jnp.asarray(b_np)
+    d = jnp.asarray(d_np)
+    cotangent = jnp.asarray(
+        random_matrix(rng, (n + k, n + k), np.iscomplexobj(lower_np)).astype(dtype)
+    )
+    atol = 2e-4 if dtype in (np.float32, np.complex64) else 2e-11
+    rtol = 2e-4 if dtype in (np.float32, np.complex64) else 2e-11
+
+    def _real_diag_lower(l_arg):
+        return jnp.tril(l_arg, -1) + jnp.diag(jnp.real(jnp.diag(l_arg)).astype(dtype))
+
+    def append_loss(l_arg, b_arg, d_arg):
+        out, _ = cholesky_append(_real_diag_lower(l_arg), b_arg, d_arg)
+        return jnp.real(jnp.sum(cotangent.conj() * out))
+
+    def append_ref(l_arg, b_arg, d_arg):
+        lt = _real_diag_lower(l_arg)
+        a_blk = lt @ lt.conj().T
+        mat = jnp.block([[a_blk, b_arg], [b_arg.conj().T, d_arg]])
+        out = jnp.linalg.cholesky(mat)
+        return jnp.real(jnp.sum(cotangent.conj() * out))
+
+    # VJP parity under jit.
+    grads = jax.jit(jax.grad(append_loss, (0, 1, 2)))(lower, b, d)
+    ref_grads = jax.jit(jax.grad(append_ref, (0, 1, 2)))(lower, b, d)
+    for g, rg in zip(grads, ref_grads, strict=True):
+        np.testing.assert_allclose(to_host_array(g), to_host_array(rg), rtol=rtol, atol=atol)
+    # Inactive upper triangle of raw L has exact zero gradient.
+    raw_gl = jax.jit(
+        jax.grad(lambda x: jnp.real(jnp.sum(cotangent.conj() * cholesky_append(x, b, d)[0])))
+    )(lower)
+    np.testing.assert_array_equal(np.triu(to_host_array(raw_gl), 1), 0)
+
+    # JVP parity under jit.
+    dl = jnp.asarray(np.tril(random_matrix(rng, (n, n), np.iscomplexobj(lower_np))).astype(dtype))
+    db = jnp.asarray(random_matrix(rng, (n, k), np.iscomplexobj(lower_np)).astype(dtype))
+    dd_raw = random_matrix(rng, (k, k), np.iscomplexobj(lower_np)).astype(dtype)
+    dd = jnp.asarray(0.5 * (dd_raw + dd_raw.conj().T))
+    val, dval = jax.jit(lambda: jax.jvp(append_loss, (lower, b, d), (dl, db, dd)))()
+    ref_val, ref_dval = jax.jit(lambda: jax.jvp(append_ref, (lower, b, d), (dl, db, dd)))()
+    np.testing.assert_allclose(to_host_array(val), to_host_array(ref_val), rtol=rtol, atol=atol)
+    np.testing.assert_allclose(to_host_array(dval), to_host_array(ref_dval), rtol=rtol, atol=atol)
+
+    # vmap over batch.
+    batched_out, batched_code = jax.jit(jax.vmap(cholesky_append))(
+        jnp.stack((lower, 1.5 * lower)),
+        jnp.stack((b, 0.5 * b)),
+        jnp.stack((d, 2.0 * d)),
+    )
+    assert batched_out.shape == (2, n + k, n + k)
+    assert np.all(to_host_array(batched_code) == 0)
+
+    # Delete AD parity (VJP + JVP + vmap) for non-contiguous indices (1, 3).
+    kept = (0, 2)
+    del_cot = jnp.asarray(random_matrix(rng, (2, 2), np.iscomplexobj(lower_np)).astype(dtype))
+
+    def delete_loss(l_arg):
+        out, _ = cholesky_delete(_real_diag_lower(l_arg), indices=(1, 3))
+        return jnp.real(jnp.sum(del_cot.conj() * out))
+
+    def delete_ref(l_arg):
+        lt = _real_diag_lower(l_arg)
+        a_blk = lt @ lt.conj().T
+        idx = jnp.array(kept)
+        sub = a_blk[jnp.ix_(idx, idx)]
+        out = jnp.linalg.cholesky(sub)
+        return jnp.real(jnp.sum(del_cot.conj() * out))
+
+    np.testing.assert_allclose(
+        to_host_array(jax.jit(jax.grad(delete_loss))(lower)),
+        to_host_array(jax.jit(jax.grad(delete_ref))(lower)),
+        rtol=rtol,
+        atol=atol,
+    )
+    dv_val, dv_tan = jax.jit(lambda: jax.jvp(delete_loss, (lower,), (dl,)))()
+    rv_val, rv_tan = jax.jit(lambda: jax.jvp(delete_ref, (lower,), (dl,)))()
+    np.testing.assert_allclose(to_host_array(dv_val), to_host_array(rv_val), rtol=rtol, atol=atol)
+    np.testing.assert_allclose(to_host_array(dv_tan), to_host_array(rv_tan), rtol=rtol, atol=atol)
+
+    # stx.recover must leak zero NaNs in VJP/JVP on failed lanes.
+    fallback_d = d
+    bad_d_indef = jnp.asarray((-5.0 * np.eye(k)).astype(dtype))
+    bad_d_nonherm = jnp.asarray(np.array([[4.0, 2.0], [0.0, 4.0]], dtype=dtype))
+    bad_d_nan = jnp.asarray(np.array([[np.nan, 0.0], [0.0, 4.0]], dtype=dtype))
+
+    for bad_d in (bad_d_indef, bad_d_nonherm, bad_d_nan):
+
+        def recover_append(d_arg):
+            trial = updates.append_cholesky(triangular(lower), b, d_arg)
+            fb = updates.append_cholesky(triangular(lower), b, fallback_d)
+            rec = stx.recover(trial, fb)
+            return jnp.real(jnp.sum(rec.factorization.factors[0].matrix ** 2))
+
+        g_rec = jax.jit(jax.grad(recover_append))(bad_d)
+        assert np.all(np.isfinite(to_host_array(g_rec)))
+        np.testing.assert_array_equal(to_host_array(g_rec), 0)
+
+        p_rec, t_rec = jax.jit(lambda: jax.jvp(recover_append, (bad_d,), (dd,)))()
+        assert np.isfinite(to_host_array(p_rec)) and np.isfinite(to_host_array(t_rec))
+        assert float(to_host_array(t_rec)) == 0.0
+
+    # Mixed batch vmap + recover: lane 0 succeeds, lane 1 fails (indefinite).
+    d_batch = jnp.stack((d, bad_d_indef))
+
+    def batch_recover_append(d_batch_arg):
+        def one(d_one):
+            trial = updates.append_cholesky(triangular(lower), b, d_one)
+            fb = updates.append_cholesky(triangular(lower), b, fallback_d)
+            rec = stx.recover(trial, fb)
+            return jnp.real(jnp.sum(rec.factorization.factors[0].matrix ** 2))
+
+        return jnp.sum(jax.vmap(one)(d_batch_arg))
+
+    g_batch = jax.jit(jax.grad(batch_recover_append))(d_batch)
+    assert np.all(np.isfinite(to_host_array(g_batch)))
+    np.testing.assert_array_equal(to_host_array(g_batch[1]), 0)
+
+    # stx.recover ZERO NaN gradient leaks for delete_cholesky on invalid L.
+    bad_l = lower.at[0, 0].set(-1.0)
+
+    def recover_delete(l_arg):
+        trial = updates.delete_cholesky(triangular(l_arg), 1)
+        fb = updates.delete_cholesky(triangular(lower), 1)
+        rec = stx.recover(trial, fb)
+        return jnp.real(jnp.sum(rec.factorization.factors[0].matrix ** 2))
+
+    g_del = jax.jit(jax.grad(recover_delete))(bad_l)
+    assert np.all(np.isfinite(to_host_array(g_del)))
+    np.testing.assert_array_equal(to_host_array(g_del), 0)
+    _, t_del = jax.jit(lambda: jax.jvp(recover_delete, (bad_l,), (dl,)))()
+    assert np.isfinite(to_host_array(t_del)) and float(to_host_array(t_del)) == 0.0
+
+
+@pytest.mark.torch
+@pytest.mark.parametrize("dtype", [np.float32, np.float64, np.complex64, np.complex128])
+def test_bordered_cholesky_torch_ad_recover_and_compile(dtype):
+    torch = pytest.importorskip("torch")
+    from structax.backends import by_name
+    from structax.kernels.factor_updates import KERNELS
+
+    rng = np.random.default_rng(404)
+    n, k = 4, 2
+    _, _, lower_np, b_np, d_np = _bordered_case(rng, n, k, dtype)
+    atol = 2e-4 if dtype in (np.float32, np.complex64) else 2e-11
+    rtol = 2e-4 if dtype in (np.float32, np.complex64) else 2e-11
+    cot_np = random_matrix(rng, (n + k, n + k), np.iscomplexobj(lower_np)).astype(dtype)
+
+    with stx.use_backend("torch"):
+        cot = torch.tensor(cot_np)
+
+        def _torch_real_diag_lower(x):
+            return torch.tril(x, -1) + torch.diag(torch.diagonal(x).real.to(x.dtype))
+
+        # Autograd VJP parity for cholesky_append.
+        l_t = torch.tensor(lower_np, requires_grad=True)
+        b_t = torch.tensor(b_np, requires_grad=True)
+        d_t = torch.tensor(d_np, requires_grad=True)
+        out, code = cholesky_append(_torch_real_diag_lower(l_t), b_t, d_t)
+        assert int(code) == 0
+        loss = (cot.conj() * out).sum().real
+        gl, gb, gd = torch.autograd.grad(loss, (l_t, b_t, d_t))
+
+        l_r = torch.tensor(lower_np, requires_grad=True)
+        b_r = torch.tensor(b_np, requires_grad=True)
+        d_r = torch.tensor(d_np, requires_grad=True)
+        lt = _torch_real_diag_lower(l_r)
+        d_sym = 0.5 * (d_r + d_r.mH)
+        mat = torch.cat(
+            [torch.cat([lt @ lt.mH, b_r], dim=1), torch.cat([b_r.mH, d_sym], dim=1)], dim=0
+        )
+        ref_loss = (cot.conj() * torch.linalg.cholesky(mat)).sum().real
+        rgl, rgb, rgd = torch.autograd.grad(ref_loss, (l_r, b_r, d_r))
+        torch.testing.assert_close(gl, rgl, rtol=rtol, atol=atol)
+        torch.testing.assert_close(gb, rgb, rtol=rtol, atol=atol)
+        torch.testing.assert_close(gd, rgd, rtol=rtol, atol=atol)
+        torch.testing.assert_close(gd, gd.mH, rtol=rtol, atol=atol)
+
+        # Autograd VJP parity for cholesky_delete.
+        del_cot = torch.tensor(random_matrix(rng, (2, 2), np.iscomplexobj(lower_np)).astype(dtype))
+        l_d = torch.tensor(lower_np, requires_grad=True)
+        d_out, d_code = cholesky_delete(_torch_real_diag_lower(l_d), indices=(1, 3))
+        assert int(d_code) == 0
+        (g_del,) = torch.autograd.grad((del_cot.conj() * d_out).sum().real, l_d)
+
+        l_dr = torch.tensor(lower_np, requires_grad=True)
+        lt_d = _torch_real_diag_lower(l_dr)
+        a_d = lt_d @ lt_d.mH
+        idx = torch.tensor([0, 2])
+        sub = a_d.index_select(0, idx).index_select(1, idx)
+        (rg_del,) = torch.autograd.grad(
+            (del_cot.conj() * torch.linalg.cholesky(sub)).sum().real, l_dr
+        )
+        torch.testing.assert_close(g_del, rg_del, rtol=rtol, atol=atol)
+
+        # JVP parity for real dtypes via torch.func.jvp.
+        if not np.iscomplexobj(lower_np):
+            dl = torch.tensor(np.tril(random_matrix(rng, (n, n), False)).astype(dtype))
+            db = torch.tensor(random_matrix(rng, (n, k), False).astype(dtype))
+            dd_raw = random_matrix(rng, (k, k), False).astype(dtype)
+            dd = torch.tensor(0.5 * (dd_raw + dd_raw.T))
+            _, tan_app = torch.func.jvp(
+                lambda x, y, z: cholesky_append(x, y, z)[0],
+                (torch.tensor(lower_np), torch.tensor(b_np), torch.tensor(d_np)),
+                (dl, db, dd),
+            )
+            _, ref_tan_app = torch.func.jvp(
+                lambda x, y, z: torch.linalg.cholesky(
+                    torch.cat(
+                        [
+                            torch.cat([torch.tril(x) @ torch.tril(x).T, y], dim=1),
+                            torch.cat([y.T, z], dim=1),
+                        ],
+                        dim=0,
+                    )
+                ),
+                (torch.tensor(lower_np), torch.tensor(b_np), torch.tensor(d_np)),
+                (dl, db, dd),
+            )
+            torch.testing.assert_close(tan_app, ref_tan_app, rtol=rtol, atol=atol)
+
+        # stx.recover ZERO NaN gradient leaks on failed append and delete.
+        l_fixed = torch.tensor(lower_np)
+        b_fixed = torch.tensor(b_np)
+        d_good = torch.tensor(d_np)
+        bad_d = torch.tensor((-4.0 * np.eye(k)).astype(dtype), requires_grad=True)
+        trial = updates.append_cholesky(triangular(l_fixed), b_fixed, bad_d)
+        fb = updates.append_cholesky(triangular(l_fixed), b_fixed, d_good)
+        rec = stx.recover(trial, fb)
+        (g_rec,) = torch.autograd.grad(
+            (rec.factorization.factors[0].matrix.abs() ** 2).sum(), bad_d
+        )
+        assert torch.isfinite(g_rec).all()
+        torch.testing.assert_close(g_rec, torch.zeros_like(bad_d))
+
+        bad_l_np = lower_np.copy()
+        bad_l_np[0, 0] = -1.0
+        bad_l = torch.tensor(bad_l_np, requires_grad=True)
+        trial_del = updates.delete_cholesky(triangular(bad_l), 1)
+        fb_del = updates.delete_cholesky(triangular(l_fixed), 1)
+        rec_del = stx.recover(trial_del, fb_del)
+        (g_rec_del,) = torch.autograd.grad(
+            (rec_del.factorization.factors[0].matrix.abs() ** 2).sum(), bad_l
+        )
+        assert torch.isfinite(g_rec_del).all()
+        torch.testing.assert_close(g_rec_del, torch.zeros_like(bad_l))
+
+    # torch.compile fullgraph forward + backward for float64.
+    if dtype is np.float64:
+        table = KERNELS.bind(by_name("torch")).table
+        compiled_append = torch.compile(
+            table["cholesky_append"], backend="aot_eager", fullgraph=True, isolate_recompiles=True
+        )
+        compiled_delete = torch.compile(
+            table["cholesky_delete"], backend="aot_eager", fullgraph=True, isolate_recompiles=True
+        )
+        l_c = torch.tensor(lower_np, requires_grad=True)
+        b_c = torch.tensor(b_np, requires_grad=True)
+        d_c = torch.tensor(d_np, requires_grad=True)
+        out_c, code_c = compiled_append(l_c, b_c, d_c)
+        assert int(code_c) == 0
+        gl_c, gb_c, gd_c = torch.autograd.grad(out_c.sum(), (l_c, b_c, d_c))
+        assert all(torch.isfinite(g).all() for g in (gl_c, gb_c, gd_c))
+
+        l_dc = torch.tensor(lower_np, requires_grad=True)
+        out_dc, code_dc = compiled_delete(l_dc, indices=(1, 3))
+        assert int(code_dc) == 0
+        (g_dc,) = torch.autograd.grad(out_dc.sum(), l_dc)
+        assert torch.isfinite(g_dc).all()

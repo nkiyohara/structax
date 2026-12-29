@@ -32,6 +32,7 @@ Guide → [Operators and queries](../guide/operators-and-queries.md) ·
 | [`semiseparable`](state_space.md#structax.structures.semiseparable), [`causal_state_space`](state_space.md#structax.structures.causal_state_space) | Semiseparable and causal state-space operators, with linear-time scans |
 | [`static_sparse`](#structax.sparsity.static_sparse) | Coordinate sparse with a fixed pattern: sparse Cholesky, $LDL^{\mathsf H}$, sparse QR |
 | [`analyze_sparse`](#structax.sparsity.analyze_sparse), [`analyze_sparse_qr`](#structax.sparsity.analyze_sparse_qr) | A fill-reducing ordering and factor pattern, computed once per pattern |
+| [`sparse_factor_closure`](#structax.sparsity.sparse_factor_closure) | Immutable closure reusing one symbolic sparse analysis across changing values |
 | [`selected_inverse_entries`](#structax.sparsity.selected_inverse_entries), [`sparse_inverse_block`](#structax.sparsity.sparse_inverse_block) | Entries of $A^{-1}$; a block of $B A^{-1} C^{\mathsf H}$, without the full inverse |
 | [`update_sparse_cholesky`](#structax.sparsity.update_sparse_cholesky) | The sparse Cholesky factor of $P \pm U U^{\mathsf H}$ from that of $P$ |
 | [`GraphProbing`](#structax.methods.GraphProbing), [`color_graph`](#structax.sparsity.color_graph), [`probe_sparse`](#structax.sparsity.probe_sparse) | Entries in a known pattern from one product per column color |
@@ -203,6 +204,21 @@ the symbolic factorization are computed once and reused for every set of values.
       show_root_full_path: false
 
 ::: structax.sparsity.analyze_sparse_qr
+    options:
+      heading_level: 3
+      show_root_full_path: false
+
+::: structax.sparsity.sparse_factor_closure
+    options:
+      heading_level: 3
+      show_root_full_path: false
+
+::: structax.sparsity.SparseFactorClosure
+    options:
+      heading_level: 3
+      show_root_full_path: false
+
+::: structax.sparsity.SparsePatternAssumptions
     options:
       heading_level: 3
       show_root_full_path: false

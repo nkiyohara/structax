@@ -1,6 +1,8 @@
 """Streaming Cholesky and QR modifications with shape-only resource models."""
 
+from collections.abc import Sequence
 from math import isfinite
+from operator import index as _operator_index
 
 import numpy as np
 
@@ -27,28 +29,76 @@ def _relative_tolerance(rtol, eps, dimension=1):
     return rtol
 
 
+def normalize_delete_indices(indices, n: int) -> tuple[int, ...]:
+    """Validate and sort distinct row/column indices to delete from an ``n x n`` factor."""
+    if n < 1:
+        raise ValueError("cannot delete rows or columns from an empty factor")
+    if isinstance(indices, (bool, np.bool_)):
+        raise TypeError("delete indices must be integers, not booleans")
+    if hasattr(indices, "shape"):
+        array = np.asarray(indices)
+        if array.dtype == np.bool_ or array.dtype.kind not in "iu":
+            raise TypeError("delete indices must be integers")
+        if array.ndim == 0:
+            raw: Sequence[int] = (int(array.item()),)
+        elif array.ndim == 1:
+            raw = tuple(int(item) for item in array.tolist())
+        else:
+            raise ValueError("delete indices must be an integer or a 1-D sequence")
+    elif isinstance(indices, (str, bytes)):
+        raise TypeError("delete indices must be integers")
+    elif isinstance(indices, Sequence):
+        raw_list = []
+        for item in indices:
+            if isinstance(item, (bool, np.bool_)):
+                raise TypeError("delete indices must be integers, not booleans")
+            raw_list.append(_operator_index(item))
+        raw = tuple(raw_list)
+    else:
+        raw = (_operator_index(indices),)
+
+    seen: set[int] = set()
+    for i in raw:
+        if not 0 <= i < n:
+            raise ValueError(f"delete index {i} is outside [0, {n})")
+        if i in seen:
+            raise ValueError(f"duplicate delete index {i}")
+        seen.add(i)
+    if len(seen) >= n:
+        raise ValueError("cannot delete all rows and columns from a factor")
+    return tuple(sorted(seen))
+
+
+def _runs(indices: tuple[int, ...]) -> tuple[tuple[int, int], ...]:
+    if not indices:
+        return ()
+    runs = []
+    start = prev = indices[0]
+    for i in indices[1:]:
+        if i == prev + 1:
+            prev = i
+        else:
+            runs.append((start, prev + 1))
+            start = prev = i
+    runs.append((start, prev + 1))
+    return tuple(runs)
+
+
+def _slice_axis(k, x, indices: tuple[int, ...], *, axis: int = 0):
+    runs = _runs(indices)
+    if not runs:
+        shape = list(x.shape)
+        shape[axis] = 0
+        return k.zeros(tuple(shape), dtype=x.dtype, like=x)
+    parts = tuple(x[a:b] if axis == 0 else x[:, a:b] for a, b in runs)
+    return parts[0] if len(parts) == 1 else k.concatenate(parts, axis=axis)
+
+
 def _cholesky_work(lower, u, weights, *, bandwidth=None, **_):
     return 16 * u.shape[0] * (u.shape[0] if bandwidth is None else bandwidth + 1) * u.shape[1]
 
 
-@composite_kernel(
-    version=2,
-    result=lambda lower, u, weights, **_: (
-        (lower.shape, inexact(lower, u, weights)),
-        ((), "index"),
-    ),
-    flops=_cholesky_work,
-    memory=lambda lower, u, weights, **_: 2 * lower.shape[0] * lower.shape[1] + 2 * u.shape[0],
-    depth=lambda lower, u, weights, **_: u.shape[0] * u.shape[1],
-    kind="factorization",
-)
-def cholesky_update(lower, u, weights, *, bandwidth=None, rtol=None, backend):
-    """Return L' and status for L'L'ᴴ = LLᴴ + U diag(weights) Uᴴ.
-
-    With ``bandwidth=b``, lower has shape (b+1,n), lower[d,j]=L[j+d,j].
-    Every update column must have support span at most b; this is checked at
-    runtime. A failed pivot or envelope returns a nonzero status and NaNs.
-    """
+def _cholesky_update_impl(lower, u, weights, *, bandwidth=None, rtol=None, backend):
     k = Operations(backend.kernels)
     scan = k.scan
     if k.dtype_of(weights.dtype).kind == "c":
@@ -138,7 +188,11 @@ def cholesky_update(lower, u, weights, *, bandwidth=None, rtol=None, backend):
                 updated = k.where(offsets + i < n, updated, 0)
                 tail = k.concatenate((tail[1:], incoming[None]))
             else:
-                updated = k.where(indices > i, updated, k.where(k.eq(indices, i), r, 0))
+                updated = k.where(
+                    indices > i,
+                    updated,
+                    k.where(k.eq(indices, i), k.astype(r, dtype=lower.dtype), 0),
+                )
                 tail = k.where(indices > i, tail, 0)
             return (tail, code), updated
 
@@ -150,6 +204,293 @@ def cholesky_update(lower, u, weights, *, bandwidth=None, rtol=None, backend):
     result = k.transpose(columns)
     code = k.maximum(code, k.where(k.all(k.isfinite(result)), 0, 2))
     return k.where(k.eq(code, 0), result, float("nan")), k.astype(code, dtype=np.int32)
+
+
+@composite_kernel(
+    version=2,
+    result=lambda lower, u, weights, **_: (
+        (lower.shape, inexact(lower, u, weights)),
+        ((), "index"),
+    ),
+    flops=_cholesky_work,
+    memory=lambda lower, u, weights, **_: 2 * lower.shape[0] * lower.shape[1] + 2 * u.shape[0],
+    depth=lambda lower, u, weights, **_: u.shape[0] * u.shape[1],
+    kind="factorization",
+)
+def cholesky_update(lower, u, weights, *, bandwidth=None, rtol=None, backend):
+    """Return L' and status for L'L'ᴴ = LLᴴ + U diag(weights) Uᴴ.
+
+    With ``bandwidth=b``, lower has shape (b+1,n), lower[d,j]=L[j+d,j].
+    Every update column must have support span at most b; this is checked at
+    runtime. A failed pivot or envelope returns a nonzero status and NaNs.
+    """
+    return _cholesky_update_impl(lower, u, weights, bandwidth=bandwidth, rtol=rtol, backend=backend)
+
+
+def _cholesky_append_result(lower, b, d, **_):
+    n = lower.shape[0]
+    width = b.shape[1]
+    return ((n + width, n + width), inexact(lower, b, d)), ((), "index")
+
+
+def _cholesky_append_flops(lower, b, d, **_):
+    n, width = lower.shape[0], b.shape[1]
+    return n * n * width + n * width * width + (width**3) / 3
+
+
+def _cholesky_append_memory(lower, b, d, **_):
+    n, width = lower.shape[0], b.shape[1]
+    return (n + width) ** 2 + n * width + width**2
+
+
+@composite_kernel(
+    name="cholesky_append",
+    version=1,
+    result=_cholesky_append_result,
+    flops=_cholesky_append_flops,
+    memory=_cholesky_append_memory,
+    depth=lambda lower, b, d, **_: lower.shape[0] + b.shape[1],
+    kind="factorization",
+)
+def _cholesky_append(lower, b, d, *, rtol=None, backend):
+    """Bordered lower Cholesky factor of ``[[L Lᴴ, B], [Bᴴ, D]]`` in O(n²k + k³).
+
+    Solves ``L W = B``, forms the Schur complement ``S = D - Wᴴ W``, factors
+    ``S = L_S L_Sᴴ`` and returns ``[[L, 0], [Wᴴ, L_S]]`` with a scalar status.
+    Fails closed with ``VIOLATED`` when ``L`` has a non-positive/complex diagonal,
+    ``D`` is non-Hermitian beyond tolerance, or ``S`` is not positive definite,
+    and with ``UNRESOLVED`` on nonfinite inputs, overflow, or near-singular ``S``.
+    """
+    k = Operations(backend.kernels)
+    lower, b, d = backend.promote_inexact(lower, b, d)
+    if lower.ndim != 2 or b.ndim != 2 or d.ndim != 2:
+        raise ValueError("cholesky_append requires 2-D factor, border, and corner matrices")
+    n, n2 = lower.shape
+    bn, width = b.shape
+    dk1, dk2 = d.shape
+    if n != n2 or bn != n or dk1 != width or dk2 != width:
+        raise ValueError("Incompatible Cholesky factor, border, or corner shapes")
+    eps = np.finfo(k.dtype_of(k.real(lower).dtype)).eps
+    cutoff = _relative_tolerance(rtol, eps, max(width, 1))
+    sym_tol = 8.0 * max(width, 1) * eps
+
+    def value(lower, b, d):
+        lower = k.tril(lower)
+        finite_l = k.all(k.isfinite(lower))
+        finite_b = k.all(k.isfinite(b))
+        finite_d = k.all(k.isfinite(d))
+        finite = finite_l & finite_b & finite_d
+        code = k.where(finite, _status(k, lower), 2)
+
+        if n:
+            diag_l = k.diagonal(lower)
+            lower_refuted = k.isfinite(diag_l) & ((k.real(diag_l) <= 0) | ~k.eq(k.imag(diag_l), 0))
+            lower_ok = finite_l & k.all(~lower_refuted)
+            code = k.maximum(code, k.where(k.all(~lower_refuted), 0, 3))
+        else:
+            lower_ok = finite_l
+
+        if width:
+            safe_d_check = k.where(k.isfinite(d), d, 0)
+            mag = k.component_abs(safe_d_check)
+            scale_d = k.maximum(mag, k.transpose(mag))
+            roots_d = k.sqrt(k.abs(k.diagonal(safe_d_check)))
+            scale_d = k.maximum(scale_d, roots_d[:, None] * roots_d[None, :])
+            err_d = k.component_abs(safe_d_check - _adjoint(k, safe_d_check))
+            d_hermitian = k.all(err_d <= sym_tol * scale_d)
+            code = k.maximum(code, k.where(~finite_d | d_hermitian, 0, 3))
+        else:
+            d_hermitian = finite_d
+
+        eye_n = k.eye(lower, n=n, dtype=lower.dtype)
+        eye_k = k.eye(d, n=width, dtype=d.dtype)
+        safe_l = k.where(lower_ok, lower, eye_n)
+        safe_b = k.where(finite_b, b, 0)
+        safe_d = k.where(finite_d & d_hermitian, d, eye_k)
+
+        if n and width:
+            w = k.solve_triangular(safe_l, safe_b, lower=True)
+            w_finite = k.all(k.isfinite(w))
+            code = k.maximum(code, k.where(w_finite, 0, 2))
+            safe_w = k.where(w_finite, w, 0)
+        else:
+            w_finite = finite
+            safe_w = k.zeros((n, width), dtype=lower.dtype, like=lower)
+
+        if width:
+            if n:
+                gram = k.matmul(_adjoint(k, safe_w), safe_w)
+                ww_diag = k.real(k.sum(k.abs(safe_w) ** 2, axis=0))
+            else:
+                gram = k.zeros((width, width), dtype=d.dtype, like=d)
+                ww_diag = k.zeros((width,), dtype=k.real(d).dtype, like=k.real(d))
+            schur = safe_d - gram
+            s_finite = k.all(k.isfinite(schur))
+            code = k.maximum(code, k.where(s_finite, 0, 2))
+            safe_schur = k.where(s_finite, schur, eye_k)
+            ls = k.cholesky(safe_schur)
+            ls_finite = k.all(k.isfinite(ls))
+            ls_diag = k.real(k.diagonal(ls))
+            ls_pd = ls_finite & k.all(ls_diag > 0)
+            can_refute_pd = finite & lower_ok & d_hermitian & w_finite & s_finite
+            code = k.maximum(code, k.where(~can_refute_pd | ls_pd, 0, 3))
+
+            safe_ls = k.where(ls_pd, ls, eye_k)
+            pivots_sq = k.real(k.diagonal(safe_ls)) ** 2
+            pivot_scale = k.maximum(k.abs(k.diagonal(safe_d)), ww_diag)
+            resolved = k.all(pivots_sq > cutoff * pivot_scale)
+            code = k.maximum(code, k.where(~(can_refute_pd & ls_pd) | resolved, 0, 2))
+
+            if n:
+                top = k.concatenate(
+                    (safe_l, k.zeros((n, width), dtype=lower.dtype, like=lower)), axis=1
+                )
+                bottom = k.concatenate((_adjoint(k, safe_w), safe_ls), axis=1)
+                assembled = k.concatenate((top, bottom), axis=0)
+            else:
+                assembled = safe_ls
+        else:
+            assembled = safe_l
+
+        code = k.maximum(code, k.where(k.all(k.isfinite(assembled)), 0, 2))
+        return k.where(k.eq(code, 0), assembled, float("nan")), k.astype(code, dtype=np.int32)
+
+    def tangent(inputs, directions, result):
+        lower, b, d = inputs
+        dl, db, dd = directions
+        out, code = result
+        ok = k.eq(code, 0)
+        dl = k.tril(dl)
+        if not width:
+            return k.where(ok, dl, 0), None
+
+        eye_n = k.eye(lower, n=n, dtype=lower.dtype)
+        eye_k = k.eye(d, n=width, dtype=d.dtype)
+        ls_blk = k.where(ok, out[n:, n:], eye_k)
+        if n:
+            l_blk = k.where(ok, out[:n, :n], eye_n)
+            wh_blk = k.where(ok, out[n:, :n], 0)
+            w_blk = _adjoint(k, wh_blk)
+            dw = k.solve_triangular(l_blk, db - k.matmul(dl, w_blk), lower=True)
+            dwh = _adjoint(k, dw)
+            ds = dd - k.matmul(dwh, w_blk) - k.matmul(wh_blk, dw)
+        else:
+            dwh = k.zeros((width, 0), dtype=d.dtype, like=d)
+            ds = dd
+
+        ds_herm = 0.5 * (ds + _adjoint(k, ds))
+        t = k.solve_triangular(ls_blk, ds_herm, lower=True)
+        m = _adjoint(k, k.solve_triangular(ls_blk, _adjoint(k, t), lower=True))
+        x = k.tril(m, k=-1) + eye_k * (0.5 * k.real(k.diagonal(m)))[None, :]
+        dls = k.tril(k.matmul(ls_blk, x))
+        if n:
+            top = k.concatenate((dl, k.zeros((n, width), dtype=lower.dtype, like=lower)), axis=1)
+            bottom = k.concatenate((dwh, dls), axis=1)
+            dout = k.concatenate((top, bottom), axis=0)
+        else:
+            dout = dls
+        return k.where(ok, dout, 0), None
+
+    # Inactive upper triangle of lower must be invisible to value, tangent and pullback.
+    return backend.apply_jvp(value, tangent, k.tril(lower), b, d)
+
+
+def _cholesky_delete_tail(lower, indices):
+    n = lower.shape[0]
+    deleted = normalize_delete_indices(indices, n)
+    m = n - len(deleted)
+    p = deleted[0] if deleted else n
+    return m, m - p, len(deleted)
+
+
+def _cholesky_delete_result(lower, *, indices, **_):
+    m, _, _ = _cholesky_delete_tail(lower, indices)
+    return ((m, m), inexact(lower)), ((), "index")
+
+
+def _cholesky_delete_flops(lower, *, indices, **_):
+    _, tail, count = _cholesky_delete_tail(lower, indices)
+    return 16 * tail * tail * count
+
+
+def _cholesky_delete_memory(lower, *, indices, **_):
+    m, tail, _ = _cholesky_delete_tail(lower, indices)
+    return m * m + 2 * tail * tail + 2 * tail
+
+
+def _cholesky_delete_depth(lower, *, indices, **_):
+    _, tail, count = _cholesky_delete_tail(lower, indices)
+    return tail * count
+
+
+@composite_kernel(
+    name="cholesky_delete",
+    version=1,
+    result=_cholesky_delete_result,
+    flops=_cholesky_delete_flops,
+    memory=_cholesky_delete_memory,
+    depth=_cholesky_delete_depth,
+    kind="factorization",
+)
+def _cholesky_delete(lower, *, indices, rtol=None, backend):
+    """Lower Cholesky factor of the principal submatrix obtained by deleting ``indices``.
+
+    Partitions ``L`` around the deleted rows/columns and updates the trailing block
+    with a positive-definite rank-k Cholesky update ``L_tail' L_tail'ᴴ = L_tail L_tailᴴ + U Uᴴ``,
+    avoiding hyperbolic downdate cancellation.
+    """
+    k = Operations(backend.kernels)
+    (lower,) = backend.promote_inexact(lower)
+    if lower.ndim != 2 or lower.shape[0] != lower.shape[1]:
+        raise ValueError("cholesky_delete requires a square 2-D lower Cholesky factor")
+    n = lower.shape[0]
+    deleted = normalize_delete_indices(indices, n)
+    eps = np.finfo(k.dtype_of(k.real(lower).dtype)).eps
+    _relative_tolerance(rtol, eps)
+
+    lower = k.tril(lower)
+    valid_finite = k.all(k.isfinite(lower))
+    pre_code = k.where(valid_finite, _status(k, lower), 2)
+    diag_l = k.diagonal(lower)
+    refuted = k.isfinite(diag_l) & ((k.real(diag_l) <= 0) | ~k.eq(k.imag(diag_l), 0))
+    pre_code = k.maximum(pre_code, k.where(k.all(~refuted), 0, 3))
+    eye_n = k.eye(lower, n=n, dtype=lower.dtype)
+    safe_lower = k.where(k.eq(pre_code, 0), lower, eye_n)
+
+    if not deleted:
+        return k.where(k.eq(pre_code, 0), safe_lower, float("nan")), k.astype(
+            pre_code, dtype=np.int32
+        )
+
+    deleted_set = set(deleted)
+    kept = tuple(i for i in range(n) if i not in deleted_set)
+    p = deleted[0]
+    tail_rows = tuple(i for i in kept if i >= p)
+    tail = len(tail_rows)
+    l11 = safe_lower[:p, :p]
+
+    if not tail:
+        assembled = l11
+        code = pre_code
+    else:
+        rows_part = _slice_axis(k, safe_lower, tail_rows, axis=0)
+        l_tail_1 = rows_part[:, :p]
+        l_tail_tail = _slice_axis(k, rows_part, tail_rows, axis=1)
+        u_block = _slice_axis(k, rows_part, deleted, axis=1)
+        weights = k.ones((len(deleted),), dtype=k.real(lower).dtype, like=k.real(lower))
+        new_tail, update_code = _cholesky_update_impl(
+            l_tail_tail, u_block, weights, bandwidth=None, rtol=rtol, backend=backend
+        )
+        code = k.maximum(pre_code, update_code)
+        if p:
+            top = k.concatenate((l11, k.zeros((p, tail), dtype=lower.dtype, like=lower)), axis=1)
+            bottom = k.concatenate((l_tail_1, new_tail), axis=1)
+            assembled = k.concatenate((top, bottom), axis=0)
+        else:
+            assembled = new_tail
+
+    code = k.maximum(code, k.where(k.all(k.isfinite(assembled)), 0, 2))
+    return k.where(k.eq(code, 0), assembled, float("nan")), k.astype(code, dtype=np.int32)
 
 
 @composite_kernel(
@@ -322,8 +663,12 @@ def _qr_tangent(q, r, da, k):
 
 KERNELS = Kernels(
     cholesky_update,
+    _cholesky_append,
+    _cholesky_delete,
     qr_update,
 )
 
 cholesky_update = KERNELS.entry(cholesky_update)
+cholesky_append = KERNELS.entry(_cholesky_append)
+cholesky_delete = KERNELS.entry(_cholesky_delete)
 qr_update = KERNELS.entry(qr_update)

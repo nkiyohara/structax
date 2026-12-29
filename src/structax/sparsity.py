@@ -8,6 +8,11 @@ from .families.sparse.direct.analysis import (
     static_sparse,
 )
 from .families.sparse.direct.builders import update_sparse_cholesky
+from .families.sparse.direct.closure import (
+    SparseFactorClosure,
+    SparsePatternAssumptions,
+    sparse_factor_closure,
+)
 from .families.sparse.direct.selected_inverse import (
     selected_inverse_entries,
     sparse_inverse_block,
@@ -19,6 +24,9 @@ __all__ = [
     "SparseOrdering",
     "analyze_sparse",
     "analyze_sparse_qr",
+    "SparsePatternAssumptions",
+    "SparseFactorClosure",
+    "sparse_factor_closure",
     "selected_inverse_entries",
     "sparse_inverse_block",
     "update_sparse_cholesky",
