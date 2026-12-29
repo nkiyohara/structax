@@ -88,6 +88,8 @@ class DomainFunction:
     """Expose a checked computation as both a value call and a results call."""
 
     _capture_results = True
+    __wrapped__: Any
+    __qualname__: str
 
     def __init__(self, function):
         self._classmethod = isinstance(function, classmethod)

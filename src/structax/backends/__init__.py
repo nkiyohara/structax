@@ -352,6 +352,21 @@ def run_nodes(function, tree):
     return function(tree)
 
 
+def _needs_domain_recover(value) -> bool:
+    """Whether recovery needs domain capture to avoid Dynamo's getattr_static failure."""
+    from ..result import Diagnostics, Result
+
+    if isinstance(value, (Result, Diagnostics)):
+        return _needs_domain_recover(value.value) if isinstance(value, Result) else False
+    if isinstance(value, PyTreeNode):
+        return True
+    if isinstance(value, dict):
+        return any(_needs_domain_recover(v) for v in value.values())
+    if isinstance(value, (tuple, list)):
+        return any(_needs_domain_recover(v) for v in value)
+    return False
+
+
 def run_handle(function, args, policy=(), *, shared_only=False):
     """Capture operations on shared handles with the same storage contract as eager calls."""
     if dynamo_compiling():
@@ -359,7 +374,7 @@ def run_handle(function, args, policy=(), *, shared_only=False):
         from .torch_capture import compiled_handle, contains_shared
 
         if shared_only and not contains_shared(args):
-            if fullgraph():
+            if fullgraph() and _needs_domain_recover(args):
                 return compiled_domain(function, (*args, *policy), {}, _initialize_torch)
             return function(*args, *policy)
         # A resumed Dynamo frame cannot rebuild immutable operator metadata.
@@ -390,6 +405,8 @@ def capturing_graph() -> bool:
 
 def _initialize_torch() -> Backend:
     """Initialize and register the PyTorch backend outside Dynamo's lock tracing."""
+    from . import torch_capture as _torch_capture  # noqa: F401  # ensure _Record PyTree registration
+
     if "torch" in _backends:
         return _backends["torch"]
     with _registration:

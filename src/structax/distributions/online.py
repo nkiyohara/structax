@@ -166,7 +166,7 @@ class OnlineGaussian(PyTreeNode):
                 "online conditioning requires a full-rank prior without affine support"
             )
         operator = prior.operator
-        n = operator.shape[0]
+        n = int(operator.shape[0])
         local = None if observation_like is None else describe_local(observation_like, n)
         kind = "dense"
         if local is not None:
@@ -299,8 +299,9 @@ class OnlineGaussian(PyTreeNode):
     def _condition_impl(
         self, observation: Operator, y, *, noise=None, noise_precision=None
     ) -> OnlineGaussian:
-        m, n = observation.shape
-        if n != self._rhs.shape[0] or y.shape != (m, *self._rhs.shape[1:]):
+        m, n = int(observation.shape[0]), int(observation.shape[1])
+        rhs_shape = tuple(int(dim) for dim in self._rhs.shape)
+        if n != rhs_shape[0] or tuple(int(dim) for dim in y.shape) != (m, *rhs_shape[1:]):
             raise ValueError("observation and channel shapes must match the online state")
         if (noise is None) == (noise_precision is None):
             raise ValueError("pass exactly one of noise and noise_precision")
