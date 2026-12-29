@@ -74,6 +74,7 @@ class Storage:
     """The arrays that an online state or update holds, and their cost against `Limits`."""
 
     slots: tuple[Slot, ...]
+    hint: str = "pass observation_like= for a local observation or increase Limits"
 
     @property
     def dense_entries(self) -> int:
@@ -100,7 +101,7 @@ class Storage:
                 "Gaussian.online",
                 "fixed precision state and update workspace",
                 (f"need {dense} dense entries and {stored} stored entries",),
-                ("pass observation_like= for a local observation or increase Limits",),
+                (self.hint,),
             )
 
     def buffer(self, name: str) -> Buffer:

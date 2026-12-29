@@ -21,9 +21,10 @@ returns values, with failures handled by `errors=`; call `method.results(...)`, 
 | [`log_prob`](#structax.distributions.Gaussian.log_prob)`(x)`, [`mean`](#structax.distributions.Gaussian.mean)`()`, [`variance`](#structax.distributions.Gaussian.variance)`()` | Log density of each event; $\mu$; $\operatorname{diag} K$ |
 | [`sample`](#structax.distributions.Gaussian.sample)`(key, num_samples=)` | $\mu + S z$ for the covariance root $S$ the plan chose |
 | [`condition`](#structax.distributions.Gaussian.condition)`(H, y, noise=R)` | The posterior given $y = H x + \varepsilon$, $\varepsilon \sim \mathcal N(0, R)$; with `noise=None`, given $H x = y$ exactly |
-| [`Gaussian.online`](#structax.distributions.Gaussian.online)`(observation_like=)` | An immutable [`OnlineGaussian`](#structax.distributions.OnlineGaussian) with a fixed storage layout |
+| [`Gaussian.online`](#structax.distributions.Gaussian.online)`(observation_like=, max_observations=)` | An immutable [`OnlineGaussian`](#structax.distributions.OnlineGaussian) with a fixed storage layout |
 | [`OnlineGaussian.condition`](#structax.distributions.OnlineGaussian.condition)`(H, y, noise=R)` | The updated state, with one stored `status` for all channels |
-| [`OnlineGaussian.predict`](#structax.distributions.OnlineGaussian.predict)`(H, noise=R)`, [`as_gaussian`](#structax.distributions.OnlineGaussian.as_gaussian)`()` | The observation law or the current state as a precision-form Gaussian |
+| [`OnlineGaussian.remove`](#structax.distributions.OnlineGaussian.remove)`(index)` | A new state with the specified observation slots free for reuse |
+| [`OnlineGaussian.predict`](#structax.distributions.OnlineGaussian.predict)`(H, noise=R)`, [`as_gaussian`](#structax.distributions.OnlineGaussian.as_gaussian)`()` | The observation law or the current state as a Gaussian |
 | [`pushforward`](#structax.distributions.Gaussian.pushforward)`(A, offset)`, [`marginal`](#structax.distributions.Gaussian.marginal)`(indices)`, [`predict`](#structax.distributions.Gaussian.predict)`(H, noise=)` | The law of $A x + c$; of $x_I$; of $H x + \varepsilon$ |
 | [`cross_covariance`](#structax.distributions.Gaussian.cross_covariance)`(A, B)` | $A K B^{\mathsf H}$ as an operator |
 | [`expected_quadratic_form`](#structax.distributions.Gaussian.expected_quadratic_form)`(Q, linear=A, offset=b)` | $\mathbb E[(Ax - b)^{\mathsf H} Q (Ax - b)]$ |
@@ -51,6 +52,51 @@ returns values, with failures handled by `errors=`; call `method.results(...)`, 
       show_root_full_path: false
 
 ## Online Gaussian
+
+### Reusable observation slots
+
+Use `prior.online(max_observations=K)` to retain up to `K` rows. The capacity
+must be a positive integer. The state keeps the prior operator and solves a
+$K \times K$ Woodbury system. Allow at least $K^2$ dense entries in
+`Limits`. The row buffers use $O(K n)$ storage for an event of size $n$.
+The array shapes and PyTree definition stay fixed, including inside a scan.
+
+`condition(H, y, noise=R)` puts the rows of `H` into the lowest free slots in
+order. Each row occupies one slot, including a row with zero noise precision.
+`state.active` is the Boolean mask in slot order and `state.count` is the
+number of occupied slots. A full state keeps its rows until you remove them.
+
+`state.remove(index)` accepts a zero-based integer, a nonempty list or tuple
+of integers, or a scalar or one-dimensional integer array. Slots keep their
+indices. Removing a row from a correlated block retains the principal
+submatrix of the noise covariance for the remaining rows. Each call to
+`condition` supplies an independent noise block.
+
+```python
+import numpy as np
+import structax as stx
+from structax.distributions import Gaussian
+
+prior = Gaussian.from_covariance(stx.diag(np.ones(8)))
+state = prior.online(max_observations=2)
+H = stx.dense(np.eye(2, 8))
+state = state.condition(H, np.array([1.0, 2.0]), noise=1.0)
+state = state.remove(0)
+row = stx.dense(np.ones((1, 8)))
+candidate = state.condition(row, np.array([3.0]), noise=0.5)
+state = stx.recover(candidate, state)  # reuse slot 0 if the update succeeds
+```
+
+Overflow, repeated indices, unoccupied slots and indices outside
+`[0, K)` set `Status.VIOLATED` for the whole operation. The window computes
+each variance by subtracting a correction from the prior variance. To limit
+cancellation, it reports `Status.UNRESOLVED` if a posterior variance is
+nonpositive or falls below $\sqrt{\epsilon}$ times its prior variance, where
+$\epsilon$ is machine precision. Readouts follow `errors=`.
+Use `stx.recover(candidate, state)` to keep the previous state on
+failure. An empty request or incompatible shape raises `ValueError`.
+With the default `max_observations=None`, the stream keeps its original
+square-root or information layout and `remove` raises `ValueError`.
 
 ::: structax.distributions.OnlineGaussian
     options:

@@ -36,6 +36,7 @@ from ..properties import positive_definite
 from ..queries import apply, dense_entries, solve, working_precision
 from ..result import Result, Status
 from ..rules import Rules
+from . import _online_window as window
 from ._common import _adjoint, _connect, _result, _worst
 from ._online_noise import (
     _cast,
@@ -128,7 +129,7 @@ def _band_precision(lower):
 class OnlineGaussian(PyTreeNode):
     """An immutable Gaussian state for sequential noisy observations.
 
-    Each update returns a new state with the same three array shapes.
+    Each update returns a new state with the same array shapes.
     The scalar integer `status` covers every channel. Use `stx.recover`
     to roll back a failed update, or vectorize independent streams.
 
@@ -154,13 +155,15 @@ class OnlineGaussian(PyTreeNode):
     _rules: Rules = static()
 
     @classmethod
-    def _from_prior(cls, prior, observation_like):
+    def _from_prior(cls, prior, observation_like, max_observations):
         if dynamo_compiling():
-            return run_domain_fullgraph(cls._from_prior_impl, (cls, prior, observation_like))
-        return cls._from_prior_impl(cls, prior, observation_like)
+            return run_domain_fullgraph(
+                cls._from_prior_impl, (cls, prior, observation_like, max_observations)
+            )
+        return cls._from_prior_impl(cls, prior, observation_like, max_observations)
 
     @staticmethod
-    def _from_prior_impl(cls, prior, observation_like):
+    def _from_prior_impl(cls, prior, observation_like, max_observations):
         if prior.support_factor is not None:
             raise ValueError(
                 "online conditioning requires a full-rank prior without affine support"
@@ -168,6 +171,8 @@ class OnlineGaussian(PyTreeNode):
         operator = prior.operator
         n = int(operator.shape[0])
         local = None if observation_like is None else describe_local(observation_like, n)
+        if max_observations is not None:
+            return window.initialize(cls, prior, max_observations)
         kind = "dense"
         if local is not None:
             if isinstance(operator, Diagonal) and local.columns is None:
@@ -246,6 +251,44 @@ class OnlineGaussian(PyTreeNode):
         """Whether all channels have succeeded."""
         return self.status == int(Status.OK)
 
+    @property
+    def max_observations(self) -> int | None:
+        """Capacity in observation rows, or None for a stream without slots."""
+        return self._factor.active.shape[0] if self._kind == "window" else None
+
+    @property
+    def active(self):
+        """Boolean occupancy mask in slot order for a fixed-capacity stream."""
+        if self._kind != "window":
+            raise ValueError("slot inspection requires max_observations=...")
+        return self._factor.active
+
+    @property
+    def count(self):
+        """Number of occupied slots as a scalar integer array."""
+        if dynamo_compiling():
+            return run_domain_fullgraph(OnlineGaussian._count_impl, (self,))
+        return self._count_impl()
+
+    def _count_impl(self):
+        return k.sum(k.astype(self.active, dtype=np.int32))
+
+    @property
+    def covariance(self) -> Operator:
+        """Return the checked posterior covariance operator."""
+        return self.as_gaussian().covariance
+
+    def remove(self, index) -> OnlineGaussian:
+        """Remove one slot or a nonempty sequence of distinct occupied slots.
+
+        Requires `max_observations=`. Indices are zero-based integers, including
+        traced scalars and vectors. An empty slot, duplicate or out-of-range
+        index sets `Status.VIOLATED` for the whole request.
+        """
+        if self._kind != "window":
+            raise ValueError("remove(index) requires online(max_observations=...)")
+        return run_domain_fullgraph(window.remove, (self, index))
+
     def _safe(self, *, root_fallback=None):
         """Return the stored arrays, or finite stand-ins once the status has failed.
 
@@ -305,6 +348,8 @@ class OnlineGaussian(PyTreeNode):
             raise ValueError("observation and channel shapes must match the online state")
         if (noise is None) == (noise_precision is None):
             raise ValueError("pass exactly one of noise and noise_precision")
+        if self._kind == "window":
+            return window.condition(self, observation, y, noise, noise_precision)
         metric = noise if noise is not None else noise_precision
         plan = plan_update(self._kind, self._factor, self._rhs, observation, y, metric)
         stored_noise = (metric,) if isinstance(metric, Operator) else ()
@@ -321,7 +366,7 @@ class OnlineGaussian(PyTreeNode):
     @domain_function
     def mean(self) -> Result[Any]:
         """Return the posterior mean for each channel."""
-        if self._kind == "dense":
+        if self._kind in ("dense", "window"):
             return self._answer(self._rhs)
         f, rhs = self._safe()
         if self._kind == "diagonal":
@@ -343,11 +388,15 @@ class OnlineGaussian(PyTreeNode):
 
     def _answer(self, value):
         answer = _result(value, status=self.status)
+        if self._kind == "window":
+            return window.checked(answer, self)
         return replace(answer, value=_connect(answer.value, answer.status == 0, self))
 
     @domain_function
     def variance(self) -> Result[Any]:
         """Return marginal variances shared by every channel."""
+        if self._kind == "window":
+            return self._answer(self._factor.variance)
         f, _ = self._safe()
         if self._kind == "dense":
             value = k.sum(k.real(f * k.conj(f)), axis=1)
@@ -368,6 +417,8 @@ class OnlineGaussian(PyTreeNode):
         return self._as_gaussian_impl()
 
     def _as_gaussian_impl(self) -> Gaussian:
+        if self._kind == "window":
+            return window.as_gaussian(self)
         f, _ = self._safe()
         is_dense = self._kind == "dense"
         if is_dense:
@@ -396,6 +447,8 @@ class OnlineGaussian(PyTreeNode):
         `UNRESOLVED` if a fixed set of probes finds the loss. The probes can miss
         a direction that is nearly orthogonal to all of them.
         """
+        if self._kind == "window":
+            return window.log_prob(self, x, event_axis)
         law = self.as_gaussian()
         if self._kind != "dense":
             return law.log_prob.results(x, event_axis=event_axis)

@@ -1,0 +1,496 @@
+"""Fixed-capacity conditioning, marginal deletion, and transformed recovery."""
+
+import shutil
+
+import jax
+import jax.numpy as jnp
+import numpy as np
+import pytest
+from support.arrays import assert_close, to_host_array
+
+import structax as stx
+from structax.distributions import Gaussian
+
+
+def check(actual, expected):
+    assert_close(actual, expected, rtol=5e-5, atol=5e-6)
+
+
+@pytest.mark.parametrize("dtype", [np.float32, np.float64, np.complex64, np.complex128])
+def test_principal_noise_block_and_slot_reuse(backend, dtype):
+    def a(x):
+        return backend.array(np.asarray(x, dtype=dtype))
+
+    rng = np.random.default_rng(107)
+    rows = rng.normal(size=(4, 12)) / 4
+    if np.issubdtype(dtype, np.complexfloating):
+        rows = rows + 1j * rng.normal(size=rows.shape) / 4
+    h = a(rows)
+    y = a([0.2, 1.1, -0.5, 2.5])
+    r = a([[2, 0.3, -0.4], [0.3, 1, 0.1], [-0.4, 0.1, 1.3]])
+    prior = Gaussian.from_covariance(
+        stx.diag(a(np.linspace(1, 2, 12))),
+        mean=a(np.linspace(-0.1, 0.2, 12)),
+        limits=stx.Limits(max_dense_entries=9),
+    )
+    state = prior.online(max_observations=3)
+    assert state.count == 0
+    full = state.condition(stx.dense(h[:3]), y[:3], noise=stx.dense(r))
+    partial = full.remove(1)
+    np.testing.assert_array_equal(to_host_array(partial.active), [True, False, True])
+    reused = partial.condition(stx.dense(h[3:]), y[3:], noise_precision=a([2]))
+    assert reused.count == reused.max_observations == 3
+    expected = prior.condition(
+        stx.dense(h[[0, 2, 3], :]),
+        y[[0, 2, 3], ...],
+        noise=stx.dense(a([[2, -0.4, 0], [-0.4, 1.3, 0], [0, 0, 0.5]])),
+    )
+    for law in (reused, reused.as_gaussian()):
+        check(law.mean(), expected.mean())
+        check(law.variance(), expected.variance())
+        check(law.log_prob(h[0]), expected.log_prob(h[0]))
+    assert reused.status == expected.mean.results().status == stx.Status.OK
+    check(
+        stx.compute(stx.apply(reused.covariance, h[0])),
+        stx.compute(stx.apply(expected.covariance, h[0])),
+    )
+    check(reused.remove([0, 2]).mean(), prior.condition(stx.dense(h[3:]), y[3:], noise=0.5).mean())
+
+
+def test_jax_scan_and_batched_checked_indices():
+    prior = Gaussian.from_covariance(stx.diag(jnp.ones(6)))
+    initial = prior.online(max_observations=2)
+    h = jnp.eye(6)[:3]
+
+    def step(state, row):
+        candidate = state.condition(stx.dense(row[None]), jnp.ones(1), noise=1.0)
+        return stx.recover(candidate, state), candidate.status
+
+    full, codes = jax.jit(lambda w: jax.lax.scan(step, w, h))(initial)
+    np.testing.assert_array_equal(codes, [0, 0, stx.Status.VIOLATED])
+    removed = jax.jit(lambda w, i: w.remove(i))(full, jnp.array(0))
+    refill, _ = step(removed, h[2])
+    for state in (full, removed, refill):
+        assert jax.tree.structure(state) == jax.tree.structure(initial)
+        for old, new in zip(jax.tree.leaves(initial), jax.tree.leaves(state), strict=True):
+            assert (old.shape, old.dtype) == (new.shape, new.dtype)
+    check(refill.mean(), jnp.array([0.0, 0.5, 0.5, 0.0, 0.0, 0.0]))
+
+    def lane(i):
+        candidate = full.remove(i)
+        return candidate.status, stx.recover(candidate, full).count
+
+    codes, counts = jax.jit(jax.vmap(lane))(jnp.array([-1, 0, 1, 2]))
+    np.testing.assert_array_equal(codes, [3, 0, 0, 3])
+    np.testing.assert_array_equal(counts, [2, 1, 1, 2])
+
+
+@pytest.mark.torch
+@pytest.mark.parametrize("compiler", ["eager", "aot_eager", "inductor"])
+def test_fullgraph_window(compiler):
+    torch = pytest.importorskip("torch")
+    if compiler == "inductor" and not shutil.which("g++"):
+        pytest.skip("inductor requires a C++ compiler")
+
+    def run(d, h, y, i):
+        state = Gaussian.from_covariance(stx.diag(d)).online(max_observations=2)
+        full = state.condition(stx.dense(h), y, noise=1.0)
+        fewer = full.remove(i)
+        final = fewer.condition(stx.dense(h[:1]), y[:1], noise=1.0)
+        return final.mean(), final.variance(), final.status, final.count
+
+    d = torch.ones(5, dtype=torch.float64)
+    h = torch.eye(5, dtype=d.dtype)[:2]
+    y = torch.tensor([1.0, 2.0], dtype=d.dtype, requires_grad=True)
+    compiled = torch.compile(run, fullgraph=True, backend=compiler, isolate_recompiles=True)
+    mean, variance, status, count = compiled(d, h, y, torch.tensor(0))
+    assert status == stx.Status.OK and count == 2
+    check(mean, [0.5, 1, 0, 0, 0])
+    check(variance, [0.5, 0.5, 1, 1, 1])
+    check(torch.autograd.grad(mean.sum(), y)[0], [0.5, 0.5])
+
+
+def test_window_limits_and_invalid_requests():
+    prior = Gaussian.from_covariance(stx.diag(np.ones(10)), errors="raise")
+    for invalid in (True, False, -1, 0, 1.2, "1"):
+        with pytest.raises(ValueError, match="positive integer"):
+            prior.online(max_observations=invalid)
+    with pytest.raises(ValueError, match="max_observations"):
+        prior.online(observation_like=stx.identity(10)).remove(0)
+    with pytest.raises(stx.PlanningError, match="9 dense entries"):
+        Gaussian.from_covariance(prior.covariance, limits=stx.Limits(max_dense_entries=8)).online(
+            max_observations=3
+        )
+    state = prior.online(max_observations=2)
+    for invalid in ([], 1.0, True, [1, False]):
+        with pytest.raises(ValueError):
+            state.remove(invalid)
+    with pytest.raises(ValueError):
+        state.condition(stx.dense(np.empty((0, 10))), np.empty(0), noise=1.0)
+    with pytest.raises(ValueError):
+        state.condition(stx.dense(np.ones((1, 10))), np.ones(2), noise=1.0)
+    filled = state.condition(stx.dense(np.eye(10)[:2]), np.ones(2), noise=1.0)
+    for failed in (
+        state.remove(0),
+        filled.remove(-1),
+        filled.remove(2),
+        filled.remove([1, 1]),
+        filled.condition(stx.dense(np.ones((1, 10))), np.ones(1), noise=1.0),
+        state.condition(stx.dense(np.ones((3, 10))), np.ones(3), noise=1.0),
+    ):
+        assert failed.status == stx.Status.VIOLATED
+        with pytest.raises(stx.NumericalError):
+            failed.mean()
+        check(stx.recover(failed, filled).mean(), filled.mean())
+
+
+def test_kronecker_with_strict_cap(backend):
+    def a(x):
+        return backend.array(np.asarray(x, dtype=np.float64))
+
+    left, right = np.linspace(1, 2, 16), np.linspace(1, 2, 8)
+    cov = stx.kron(stx.diag(a(left)), stx.diag(a(right)))
+    prior = Gaussian.from_covariance(cov, limits=stx.Limits(max_dense_entries=4))
+    h = stx.dense(a(np.eye(2, 128)))
+    y = a([1.0, 2.0])
+    state = prior.online(max_observations=2).condition(h, y, noise=stx.diag(a([1.0, 2.0])))
+    # Use the equivalent diagonal law to make the batch reference independent
+    # of the tensor product planner as well as the window implementation.
+    reference = Gaussian.from_covariance(stx.diag(a(np.kron(left, right))), limits=prior.limits)
+    batch = reference.condition(h, y, noise=stx.diag(a([1.0, 2.0])))
+    assert state.ok
+    check(state.mean(), batch.mean())
+    check(state.variance(), batch.variance())
+    check(state.log_prob(a(np.zeros(128))), batch.log_prob(a(np.zeros(128))))
+
+
+@pytest.mark.parametrize("failure", ["overflow", "singular", "nan"])
+def test_recover_derivatives(autodiff_backend, failure):
+    def a(x):
+        return autodiff_backend.array(np.asarray(x, dtype=np.float64))
+
+    h = stx.dense(a(np.eye(2, 5)))
+    state = Gaussian.from_covariance(stx.diag(a(np.ones(5)))).online(max_observations=2)
+    if failure == "overflow":
+        state = state.condition(h, a([1.0, 1.0]), noise=1.0)
+    data = a([np.nan if failure == "nan" else 1.0, 0.0 if failure == "singular" else 1.0])
+
+    def update(x):
+        return state.condition(h, x, noise=stx.diag(x))
+
+    assert not update(data).ok
+
+    def loss(x):
+        recovered = stx.recover(update(x), state)
+        return recovered.mean().sum() + recovered.variance().sum()
+
+    direction = a([1.0, 1.0])
+    if autodiff_backend.name == "jax":
+        gradient = jax.jit(jax.grad(loss))(data)
+        _, tangent = jax.jvp(loss, (data,), (direction,))
+    else:
+        import torch
+
+        gradient = torch.func.grad(loss)(data)
+        _, tangent = torch.func.jvp(loss, (data,), (direction,))
+    check(gradient, [0.0, 0.0])
+    check(tangent, 0.0)
+
+
+def test_valid_derivatives_and_resolution():
+    prior = Gaussian.from_covariance(stx.diag(jnp.ones(4)))
+    initial = prior.online(max_observations=2)
+    h = stx.dense(jnp.eye(4)[:2])
+
+    def loss(y):
+        return initial.condition(h, y, noise=1.0).remove(0).mean().sum()
+
+    y = jnp.ones(2)
+    check(jax.jit(jax.grad(loss))(y), [0.0, 0.5])
+    check(jax.jvp(loss, (y,), (y,))[1], 0.5)
+    sharp = initial.condition(stx.dense(jnp.ones((1, 4))), y[:1], noise=1e-12)
+    assert sharp.status == stx.Status.UNRESOLVED
+    check(stx.recover(sharp, initial).variance(), jnp.ones(4))
+
+
+@pytest.mark.parametrize("dtype,noise,row", [(np.float32, 1e38, 1e20), (np.float64, 1e308, 1e155)])
+def test_large_noise_preserves_information(backend, dtype, noise, row):
+    def a(x):
+        return backend.array(np.asarray(x, dtype=dtype))
+
+    prior = Gaussian.from_precision(stx.diag(a([1, 2])))
+    state = prior.online(max_observations=1)
+    trial = state.condition(stx.dense(a([[row, 0]])), a([row]), noise=a(noise))
+    assert trial.ok
+    check(trial.mean(), [100 / 101, 0])
+    check(trial.variance(), [1 / 101, 0.5])
+    check(trial.remove(0).variance(), [1, 0.5])
+
+
+def test_correlated_precision_multiple_channels(backend):
+    def a(x):
+        return backend.array(np.asarray(x, dtype=np.float64))
+
+    mean = a(np.zeros((4, 2)))
+    prior = Gaussian.from_precision(stx.dense(a(np.eye(4))), mean=mean)
+    h = a(np.eye(2, 4))
+    y = a([[1, 2], [3, 4]])
+    noise = np.array([[2.0, 0.7], [0.7, 1.0]])
+    state = prior.online(max_observations=2).condition(
+        stx.dense(h), y, noise_precision=stx.dense(a(np.linalg.inv(noise)))
+    )
+    batch = prior.condition(stx.dense(h), y, noise=stx.dense(a(noise)))
+    check(state.mean(), batch.mean())
+    check(state.variance(), batch.variance())
+    reduced = state.remove(1)
+    check(reduced.mean(), prior.condition(stx.dense(h[:1]), y[:1], noise=2.0).mean())
+    assert reduced.ok
+
+
+def test_recover_tiny_noise(autodiff_backend):
+    def a(x):
+        return autodiff_backend.array(np.asarray(x, dtype=np.float32))
+
+    state = Gaussian.from_covariance(stx.diag(a(np.ones(4)))).online(max_observations=2)
+    h = stx.dense(a(np.ones((1, 4))))
+
+    def loss(noise):
+        failed = state.condition(h, a([1.0]), noise=noise)
+        return stx.recover(failed, state).mean().sum()
+
+    noise = a(1e-30)
+    assert state.condition(h, a([1.0]), noise=noise).status == stx.Status.UNRESOLVED
+    if autodiff_backend.name == "jax":
+        gradient = jax.jit(jax.grad(loss))(noise)
+    else:
+        import torch
+
+        gradient = torch.func.grad(loss)(noise)
+    check(gradient, 0.0)
+
+
+@pytest.mark.torch
+def test_fullgraph_checked_recovery():
+    torch = pytest.importorskip("torch")
+    d = torch.ones(5, dtype=torch.float64)
+    state = Gaussian.from_covariance(stx.diag(d)).online(max_observations=2)
+    h = stx.dense(d[None])
+    full = state.condition(h, d[:1], noise=1.0)
+
+    def update(previous, y):
+        trial = previous.condition(h, y, noise=1.0)
+        kept = stx.recover(trial, previous)
+        return kept.mean(), kept.log_prob(d), trial.status
+
+    compiled = torch.compile(update, fullgraph=True, backend="eager", isolate_recompiles=True)
+    y = torch.tensor([float("nan")], dtype=d.dtype, requires_grad=True)
+    mean, density, code = compiled(full, y)
+    assert code == stx.Status.UNRESOLVED
+    check(mean, full.mean())
+    check(density, full.log_prob(d))
+    check(torch.autograd.grad(mean.sum() + density, y)[0], [0.0])
+
+
+def test_reject_unresolved_variance_subtraction(backend):
+    def a(x):
+        return backend.array(np.asarray(x, dtype=np.float32))
+
+    state = Gaussian.from_covariance(stx.diag(a([1.3]))).online(max_observations=1)
+    trial = state.condition(stx.dense(a([[1]])), a([0.4]), noise=a(2e-7))
+    assert trial.status == stx.Status.UNRESOLVED
+    check(stx.recover(trial, state).variance(), [1.3])
+
+
+@pytest.mark.parametrize("dtype", [np.complex64, np.complex128])
+def test_complex_kronecker_fragmented_noise(backend, dtype):
+    def a(x):
+        return backend.array(np.asarray(x, dtype=dtype))
+
+    rng = np.random.default_rng(2)
+
+    def sample(*shape):
+        return rng.normal(size=shape) + 1j * rng.normal(size=shape)
+
+    def covariance(n):
+        z = sample(n, n)
+        return 0.5 * np.eye(n) + z @ z.conj().T
+
+    left, right = covariance(3), covariance(4)
+    prior = Gaussian.from_covariance(
+        stx.kron(
+            stx.dense(a(left), stx.positive_definite), stx.dense(a(right), stx.positive_definite)
+        ),
+        limits=stx.Limits(max_dense_entries=16),
+    )
+    h, y, x = sample(6, 12) / 2, sample(6), sample(12)
+    first, second = covariance(4), covariance(2)
+    full = prior.online(max_observations=4).condition(
+        stx.dense(a(h[:4])), a(y[:4]), noise=stx.dense(a(first))
+    )
+    # Retain a principal submatrix and put a new correlated pair in slots 1 and 3.
+    reused = full.remove([1, 3]).condition(
+        stx.dense(a(h[4:])), a(y[4:]), noise=stx.dense(a(second))
+    )
+    noise = np.zeros_like(first)
+    noise[:2, :2] = first[::2, ::2]
+    noise[2:, 2:] = second
+    cov = np.kron(left, right)
+    for state, indices, r in ((full, [0, 1, 2, 3], first), (reused, [0, 2, 4, 5], noise)):
+        # Independent dense conditioning and circular complex log density.
+        design = h[indices]
+        cross = cov @ design.conj().T
+        system = design @ cross + r
+        mean = cross @ np.linalg.solve(system, y[indices])
+        post = cov - cross @ np.linalg.solve(system, cross.conj().T)
+        delta = x - mean
+        quadratic = np.vdot(delta, np.linalg.solve(post, delta)).real
+        expected = -(quadratic + np.linalg.slogdet(post)[1] + len(x) * np.log(np.pi))
+        assert state.ok
+        check(state.mean(), mean)
+        check(state.variance(), post.diagonal().real)
+        density = state.log_prob.results(a(x))
+        assert density.status == stx.Status.OK
+        check(density.value, expected)
+
+
+@pytest.mark.parametrize("dtype,value", [(np.float32, 1e-39), (np.float64, 1e-310)])
+def test_recover_subnormal_noise(autodiff_backend, dtype, value):
+    def a(x):
+        return autodiff_backend.array(np.asarray(x, dtype=dtype))
+
+    state = Gaussian.from_covariance(stx.diag(a([1, 1]))).online(max_observations=1)
+    h = stx.dense(a([[1, 1]]))
+    y = a([1])
+    noise = a(value)
+    assert not state.condition(h, y, noise=noise).ok
+
+    def loss(v):
+        kept = stx.recover(state.condition(h, y, noise=v), state)
+        return kept.mean().sum() + kept.variance().sum()
+
+    if autodiff_backend.name == "jax":
+        gradient = jax.jit(jax.grad(loss))(noise)
+        _, tangent = jax.jvp(loss, (noise,), (a(1),))
+    else:
+        import torch
+
+        gradient = torch.func.grad(loss)(noise)
+        _, tangent = torch.func.jvp(loss, (noise,), (a(1),))
+    assert gradient == 0
+    assert tangent == 0
+
+
+def test_window_limit_hint():
+    prior = Gaussian.from_covariance(stx.diag(np.ones(10)), limits=stx.Limits(max_dense_entries=8))
+    with pytest.raises(stx.PlanningError, match="max_observations=") as exc:
+        prior.online(max_observations=3)
+    assert "observation_like=" not in str(exc.value)
+
+
+def test_repeated_row_density(backend):
+    def a(x):
+        return backend.array(np.asarray(x, dtype=np.float32))
+
+    h = np.array([[1.0, 2.0, 3.0], [1.0, 2.0, 3.0]])
+    y = np.array([1.0, 1.1])
+    noise = 0.005
+    prior = Gaussian.from_covariance(
+        stx.diag(a(np.ones(3))), limits=stx.Limits(max_dense_entries=4)
+    )
+    state = prior.online(max_observations=2).condition(stx.dense(a(h)), a(y), noise=noise)
+    # Dense information equations in float64 avoid subtracting near-equal terms.
+    precision = np.eye(3) + h.T @ h / noise
+    mean = np.linalg.solve(precision, h.T @ y / noise)
+    density = 0.5 * (
+        np.linalg.slogdet(precision)[1] - mean @ precision @ mean - 3 * np.log(2 * np.pi)
+    )
+    assert state.ok
+    check(state.mean(), mean)
+    check(state.variance(), np.linalg.inv(precision).diagonal())
+    answer = state.log_prob.results(a(np.zeros(3)))
+    assert answer.status == stx.Status.OK
+    assert_close(answer.value, density, rtol=0, atol=0.1)
+
+
+def test_zero_precision_window_hessian(autodiff_backend):
+    def a(x):
+        return autodiff_backend.array(np.asarray(x, dtype=np.float64))
+
+    prior = Gaussian.from_covariance(
+        stx.diag(a(np.ones(3))), limits=stx.Limits(max_dense_entries=4)
+    )
+    row = stx.dense(a([[1, 0, 0]]))
+    initial = prior.online(max_observations=2).condition(row, a([1]), noise=1.0)
+    origin = a(np.zeros(3))
+
+    def update(w):
+        return initial.condition(row, a([3]), noise_precision=w)
+
+    def loss(w):
+        trial = update(w)
+        return trial.mean().sum() + trial.variance().sum() + trial.log_prob(origin)
+
+    # The observed coordinate has precision 2+w and information 1+3w.
+    # Its contribution is (b + 1 - b²/2)/p + log(p)/2 up to a constant.
+    if autodiff_backend.name == "jax":
+        grad = jax.grad
+        hessian = jax.hessian(loss)
+    else:
+        import torch
+
+        grad = torch.func.grad
+        hessian = torch.func.hessian(loss)
+    check(grad(loss)(a(0)), -0.125)
+    check(hessian(a(0)), -4.25)
+    check(grad(lambda w: update(w).as_gaussian().variance().sum())(a(0)), -0.25)
+    check(grad(loss)(a(1)), -2.5)
+    check(hessian(a(1)), -23 / 18)
+
+
+@pytest.mark.torch
+def test_shared_precision_vmap_derivatives():
+    torch = pytest.importorskip("torch")
+    origin = torch.zeros(3, dtype=torch.float64)
+    row = stx.dense(torch.eye(3, dtype=origin.dtype)[:1])
+    initial = Gaussian.from_covariance(stx.diag(torch.ones_like(origin))).online(max_observations=1)
+    targets = torch.tensor([[1.0], [2.0]], dtype=origin.dtype)
+
+    def batch(w):
+        def observe(y):
+            state = initial.condition(row, y, noise_precision=w)
+            return state.log_prob(origin), state.as_gaussian().variance()[0]
+
+        return torch.vmap(observe)(targets)
+
+    # The first coordinate has precision p = 1 + w and mean w y / p.
+    for w in (origin[0], origin.new_tensor(0.5)):
+        p = 1 + w
+        density = 0.5 / p - 0.5 * targets[:, 0] ** 2 * (1 - 1 / p**2)
+        variance = -torch.ones_like(density) / p**2
+        check(torch.func.grad(lambda t: batch(t)[0].sum())(w), density.sum())
+        check(torch.func.grad(lambda t: batch(t)[1].sum())(w), variance.sum())
+        for actual, expected in zip(torch.func.jacfwd(batch)(w), (density, variance), strict=True):
+            check(actual, expected)
+
+
+@pytest.mark.parametrize("dtype,value", [(np.float32, 1e-39), (np.float64, 1e-310)])
+def test_subnormal_precision_jvp(autodiff_backend, dtype, value):
+    def a(x):
+        return autodiff_backend.array(np.asarray(x, dtype=dtype))
+
+    initial = Gaussian.from_covariance(stx.diag(a([1, 1, 1]))).online(max_observations=1)
+    row = stx.dense(a([[1, 0, 0]]))
+
+    def moments(w):
+        state = initial.condition(row, a([2]), noise_precision=w)
+        return state.mean()[0], state.variance()[0]
+
+    if autodiff_backend.name == "jax":
+        jvp = jax.jvp
+    else:
+        import torch
+
+        jvp = torch.func.jvp
+    _, (mean, variance) = jvp(moments, (a(value),), (a(1),))
+    check(mean, 2.0)
+    check(variance, -1.0)
