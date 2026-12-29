@@ -161,25 +161,49 @@ def _cholesky_update_impl(lower, u, weights, *, bandwidth=None, rtol=None, backe
             d = k.real(column[0] if band else k.gather(column, i))
             original = column[0] if band else k.gather(column, i)
             xi = x[0] if band else k.gather(x, i)
-            # Detach scaling constants unconditionally: r, cos and sin are
-            # mathematically independent of safe_scale and root, so detaching
-            # eliminates 1/safe_scale^2 VJP overflow and abs(0) Hessian poles.
             d_det = backend.stop_gradient(d)
             xi_det = backend.stop_gradient(xi)
             sign_det = backend.stop_gradient(sign)
             mag_det = k.abs(sign_det)
             weight_root = k.sqrt(k.where(mag_det > 0, mag_det, 0))
-            scale = k.maximum(k.abs(d_det), k.abs(xi_det) * weight_root)
-            scale_ok = k.isfinite(scale) & (scale >= tiny)
-            safe_scale = k.where(scale_ok, scale, 1.0)
-            root = k.maximum(weight_root, 1.0)
+            xi_mag_det = k.abs(xi_det) * weight_root
+            scale_det = k.maximum(k.abs(d_det), xi_mag_det)
+            scale_ok = k.isfinite(scale_det) & (scale_det >= tiny)
+            safe_scale_det = k.where(scale_ok, scale_det, 1)
+            # Keep safe_scale tied to live `d` when `d` dominates and lies in
+            # [sqrt(tiny), 2**16]: this preserves exact dL/dd under tiny
+            # cotangents (where `g * scale` underflows) while keeping `xi` and
+            # `sign` detached inside the scale (avoiding abs(0) Hessian poles)
+            # and preventing 1/scale^2 overflow or NaN VJP on extreme/failed pivots.
+            live_d_scale = (
+                scale_ok
+                & (d_det > 0)
+                & k.isfinite(d_det)
+                & (d_det >= xi_mag_det)
+                & (scale_det * scale_det >= tiny)
+                & (scale_det <= 65536.0)
+            )
+            safe_scale = k.where(live_d_scale, k.where(live_d_scale, d, 1), safe_scale_det)
+            root = k.maximum(weight_root, 1)
 
-            d_s = d / safe_scale
+            d_s = k.where(live_d_scale, 1, d / k.where(live_d_scale, 1, safe_scale_det))
             xi_s = (xi / safe_scale) * root
             if k.dtype_of(xi_s.dtype).kind == "c":
-                # Smooth polynomial |z|^2 = Re(z)^2 + Im(z)^2 avoids abs(0) Hessian poles.
+                # Smooth scaled polynomial |z|^2 = ((s2*Re)^2 + (s2*Im)^2) / s2^2
+                # avoids both abs(0) Hessian poles and subnormal Re^2/Im^2 FTZ
+                # when |z|^2 >= tiny (e.g. d = 2^63, u = 0.75 + 0.75j in c64).
                 xi_re, xi_im = k.real(xi_s), k.imag(xi_s)
-                xi_sq = xi_re * xi_re + xi_im * xi_im
+                small_xi = (
+                    k.maximum(
+                        k.abs(backend.stop_gradient(xi_re)),
+                        k.abs(backend.stop_gradient(xi_im)),
+                    )
+                    < 1.0
+                )
+                xi_re_2 = k.where(small_xi, xi_re + xi_re, xi_re)
+                xi_im_2 = k.where(small_xi, xi_im + xi_im, xi_im)
+                xi_sq_raw = xi_re_2 * xi_re_2 + xi_im_2 * xi_im_2
+                xi_sq = k.where(small_xi, xi_sq_raw * 0.25, xi_sq_raw)
             else:
                 xi_sq = xi_s * xi_s
             xi_sq_finite = k.isfinite(backend.stop_gradient(xi_sq))
@@ -384,15 +408,22 @@ def _cholesky_append(lower, b, d, *, rtol=None, backend):
             safe_w = k.zeros((n, width), dtype=lower.dtype, like=lower)
 
         if width:
-            # Scale D and W by a common exact power of two before forming W^H W
-            # so subnormal Gram products and extreme scales retain full precision.
-            d_peak = k.max(k.component_abs(safe_d))
-            has_d = d_peak > 0
-            _, d_exp = k.frexp(k.where(has_d, d_peak, 1))
+            # Per-column congruent power-of-two scaling E = diag(2^{-col_e})
+            # puts every column of D_s = E D E and W_s = W E at O(1) so
+            # multi-scale diagonals of D and subnormal Gram products retain
+            # full precision without cross-column distortion.
+            d_diag = k.diagonal(safe_d)
+            d_diag_pos = k.all(k.real(d_diag) > 0)
+            pre_pd_ok = finite & lower_ok & d_hermitian
+            code = k.maximum(code, k.where(~pre_pd_ok | d_diag_pos, 0, 3))
+
+            d_diag_mag = k.abs(d_diag)
+            has_d = d_diag_mag > 0
+            _, d_exp = k.frexp(k.where(has_d, d_diag_mag, 1))
             if n:
-                w_peak = k.max(k.component_abs(safe_w))
-                has_w = w_peak > 0
-                _, w_exp = k.frexp(k.where(has_w, w_peak, 1))
+                w_col_peak = k.max(k.component_abs(safe_w), axis=0)
+                has_w = w_col_peak > 0
+                _, w_exp = k.frexp(k.where(has_w, w_col_peak, 1))
                 e_raw = k.where(
                     has_d & has_w,
                     k.maximum(d_exp, 2 * w_exp),
@@ -400,19 +431,27 @@ def _cholesky_append(lower, b, d, *, rtol=None, backend):
                 )
             else:
                 e_raw = k.where(has_d, d_exp, 0)
-            half_e = e_raw // 2
-            half_e = k.where(
-                half_e > max_shift, max_shift, k.where(half_e < -max_shift, -max_shift, half_e)
+            col_e = e_raw // 2
+            col_e = k.where(
+                col_e > max_shift, max_shift, k.where(col_e < -max_shift, -max_shift, col_e)
             )
-            d_s = k.ldexp(k.ldexp(safe_d, -half_e), -half_e)
+            pair_e = -(col_e[:, None] + col_e[None, :])
+            e_hi = pair_e // 2
+            e_lo = pair_e - e_hi
+            d_s = k.ldexp(k.ldexp(safe_d, e_hi), e_lo)
+            d_s_finite = k.all(k.isfinite(d_s))
+            # If D is finite, Hermitian with positive diagonal, an overflow in
+            # E D E implies |D_ij| >> sqrt(D_ii D_jj), refuting positive definiteness.
+            code = k.maximum(code, k.where(~(pre_pd_ok & d_diag_pos) | d_s_finite, 0, 3))
+            safe_d_s = k.where(d_s_finite, d_s, eye_k)
             if n:
-                w_s = k.ldexp(safe_w, -half_e)
+                w_s = k.ldexp(safe_w, -col_e[None, :])
                 gram_s = k.matmul(_adjoint(k, w_s), w_s)
-                ww_diag_s = k.real(k.sum(k.sum_squares(w_s), axis=0))
+                ww_diag_s = k.sum_squares(w_s)
             else:
                 gram_s = k.zeros((width, width), dtype=d.dtype, like=d)
                 ww_diag_s = k.zeros((width,), dtype=k.real(d).dtype, like=k.real(d))
-            schur_s = d_s - gram_s
+            schur_s = safe_d_s - gram_s
             s_finite = k.all(k.isfinite(schur_s))
             code = k.maximum(code, k.where(s_finite, 0, 2))
             safe_schur_s = k.where(s_finite, schur_s, eye_k)
@@ -420,18 +459,18 @@ def _cholesky_append(lower, b, d, *, rtol=None, backend):
             ls_s_finite = k.all(k.isfinite(ls_s))
             ls_s_diag = k.real(k.diagonal(ls_s))
             ls_pd = ls_s_finite & k.all(ls_s_diag > 0)
-            can_refute_pd = finite & lower_ok & d_hermitian & w_finite & s_finite
+            can_refute_pd = pre_pd_ok & d_diag_pos & d_s_finite & w_finite & s_finite
             code = k.maximum(code, k.where(~can_refute_pd | ls_pd, 0, 3))
 
             safe_ls_s = k.where(ls_pd, ls_s, eye_k)
             pivots_s_sq = k.real(k.diagonal(safe_ls_s)) ** 2
-            pivot_scale_s = k.maximum(k.abs(k.diagonal(d_s)), ww_diag_s)
+            pivot_scale_s = k.maximum(k.abs(k.diagonal(safe_d_s)), ww_diag_s)
             resolved = k.all(pivots_s_sq > cutoff * pivot_scale_s)
-            ls = k.ldexp(safe_ls_s, half_e)
+            ls = k.ldexp(safe_ls_s, col_e[:, None])
             ls_range_ok = (
                 k.all(k.isfinite(ls))
                 & k.all(k.real(k.diagonal(ls)) >= tiny)
-                & ~k.any_subnormal(k.real(k.diagonal(safe_d)))
+                & ~k.any_subnormal(k.real(d_diag))
             )
             code = k.maximum(
                 code, k.where(~(can_refute_pd & ls_pd) | (resolved & ls_range_ok), 0, 2)
@@ -468,29 +507,39 @@ def _cholesky_append(lower, b, d, *, rtol=None, backend):
             l_blk = k.where(ok, out[:n, :n], eye_n)
             wh_blk = k.where(ok, out[n:, :n], 0)
             w_blk = _adjoint(k, wh_blk)
-            l_peak = k.max(k.component_abs(backend.stop_gradient(l_blk)))
-            _, e_l = k.frexp(k.where(l_peak > 0, l_peak, 1))
-            e_l = k.where(l_peak > 0, e_l, 0)
-            l_u = k.ldexp(l_blk, -e_l)
-            dw = k.ldexp(k.solve_triangular(l_u, db - k.matmul(dl, w_blk), lower=True), -e_l)
+            dw = k.solve_triangular(l_blk, db - k.matmul(dl, w_blk), lower=True)
             dwh = _adjoint(k, dw)
             ds = dd - k.matmul(dwh, w_blk) - k.matmul(wh_blk, dw)
         else:
             dwh = k.zeros((width, 0), dtype=d.dtype, like=d)
             ds = dd
 
-        # Scale primal L_S to O(1) before two triangular solves so L_S^{-2} never
-        # overflows intermediates for extreme-scale D (e.g. D = 1e-300, dD = 1e20).
-        ls_peak = k.max(k.component_abs(backend.stop_gradient(ls_blk)))
-        _, e_ls = k.frexp(k.where(ls_peak > 0, ls_peak, 1))
-        e_ls = k.where(ls_peak > 0, e_ls, 0)
-        ls_u = k.ldexp(ls_blk, -e_ls)
+        # Scale primal L_S per row into [1, 2) via exact powers of two and solve
+        # for 0.5 * dS_herm so neither L_S^{-2} nor (dS + dS^H) overflows
+        # intermediates (linear in directions so JAX VJP transposition holds).
+        ls_row_peak = k.max(k.component_abs(backend.stop_gradient(ls_blk)), axis=1)
+        has_ls = ls_row_peak > 0
+        _, e_ls_raw = k.frexp(k.where(has_ls, ls_row_peak, 1))
+        e_ls = k.where(has_ls, e_ls_raw - 1, 0)
+        e_ls = k.where(e_ls > max_shift, max_shift, k.where(e_ls < -max_shift, -max_shift, e_ls))
+        e_bar = (k.max(e_ls) - k.max(-e_ls)) // 2
+        delta = e_ls - e_bar
+        ls_u = k.ldexp(ls_blk, -e_ls[:, None])
 
-        ds_herm = 0.5 * (ds + _adjoint(k, ds))
-        t_u = k.solve_triangular(ls_u, ds_herm, lower=True)
+        ds_half = 0.25 * ds + 0.25 * _adjoint(k, ds)
+        pair_delta = -(delta[:, None] + delta[None, :])
+        d_hi = pair_delta // 2
+        d_lo = pair_delta - d_hi
+        ds_scaled = k.ldexp(k.ldexp(ds_half, d_hi), d_lo)
+
+        t_u = k.solve_triangular(ls_u, ds_scaled, lower=True)
         m_u = _adjoint(k, k.solve_triangular(ls_u, _adjoint(k, t_u), lower=True))
-        x_u = k.tril(m_u, k=-1) + eye_k * (0.5 * k.real(k.diagonal(m_u)))[None, :]
-        dls = k.ldexp(k.tril(k.matmul(ls_u, x_u)), -e_ls)
+        lower_m = k.tril(m_u, k=-1)
+        x_u = lower_m + lower_m + eye_k * k.real(k.diagonal(m_u))[None, :]
+        out_e = delta - e_bar
+        out_hi = out_e // 2
+        out_lo = out_e - out_hi
+        dls = k.ldexp(k.ldexp(k.tril(k.matmul(ls_u, x_u)), out_hi[:, None]), out_lo[:, None])
         if n:
             top = k.concatenate((dl, k.zeros((n, width), dtype=lower.dtype, like=lower)), axis=1)
             bottom = k.concatenate((dwh, dls), axis=1)

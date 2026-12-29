@@ -1418,3 +1418,110 @@ def test_append_cholesky_jvp_extreme_scale_no_overflow(autodiff_backend):
             )
             assert torch.isfinite(val).all() and torch.isfinite(tan).all()
             np.testing.assert_allclose(tan[1, 1].item(), expected, rtol=1e-12)
+
+
+def test_append_cholesky_multi_column_unequal_scales(registered_backend):
+    """Multi-column append with unequal column scales (x0.003) must stay per-column."""
+    convert = registered_backend.array
+    rng = np.random.default_rng(707)
+    n, k = 20, 3
+    raw = rng.normal(size=(n + k, n + k))
+    full_f64 = raw @ raw.T + (n + k) * np.eye(n + k)
+    col_scale = np.ones(n + k, dtype=np.float64)
+    col_scale[-1] = 0.003
+    scaled_f64 = (col_scale[:, None] * full_f64) * col_scale[None, :]
+    a_f32 = scaled_f64[:n, :n].astype(np.float32)
+    b_f32 = scaled_f64[:n, n:].astype(np.float32)
+    d_f32 = scaled_f64[n:, n:].astype(np.float32)
+    l_f32 = np.linalg.cholesky(a_f32)
+    ref_f64 = np.linalg.cholesky(scaled_f64)
+
+    appended = updates.append_cholesky(triangular(convert(l_f32)), convert(b_f32), convert(d_f32))
+    assert int(appended.status) == stx.Status.OK
+    got = root_values(appended)
+    assert got.dtype == np.float32
+    np.testing.assert_allclose(got, ref_f64.astype(np.float32), rtol=1e-4, atol=1e-5)
+
+
+def test_append_cholesky_multiscale_diagonal_corner(registered_backend):
+    """Per-column congruent scaling preserves exact roots on extreme multi-scale diagonal D."""
+    convert = registered_backend.array
+    cases = [
+        (np.float32, 2.0**100, 1.25 * (2.0**-48), 1e-6),
+        (np.float64, 2.0**900, 1.25 * (2.0**-173), 1e-14),
+    ]
+    for dtype, d0, d1, rtol in cases:
+        l_arr = convert(np.ones((1, 1), dtype=dtype))
+        b_arr = convert(np.zeros((1, 2), dtype=dtype))
+        d_arr = convert(np.diag([dtype(d0), dtype(d1)]))
+        res = updates.append_cholesky(triangular(l_arr), b_arr, d_arr)
+        assert int(res.status) == stx.Status.OK
+        got = root_values(res)
+        expected = np.diag([1.0, np.sqrt(d0), np.sqrt(d1)]).astype(dtype)
+        np.testing.assert_allclose(got, expected, rtol=rtol, atol=0.0)
+
+
+def test_append_cholesky_jvp_near_max_and_multiscale_l(autodiff_backend):
+    """JVP must not overflow on near-fmax dD or multi-scale L = diag(2^60, 2^-60)."""
+    for dtype in (np.float32, np.float64):
+        fmax = float(np.finfo(dtype).max)
+        dd_val = dtype(0.375 * fmax)
+        expected_dd = dtype(0.1875 * fmax)
+        if autodiff_backend.name == "jax":
+            l_j = jnp.ones((1, 1), dtype=dtype)
+            b_j = jnp.zeros((1, 1), dtype=dtype)
+            d_j = jnp.ones((1, 1), dtype=dtype)
+            dd_j = jnp.array([[dd_val]], dtype=dtype)
+            val, tan = jax.jit(
+                lambda: jax.jvp(
+                    lambda d_arg: cholesky_append(l_j, b_j, d_arg)[0],
+                    (d_j,),
+                    (dd_j,),
+                )
+            )()
+            assert np.all(np.isfinite(to_host_array(val)))
+            assert np.all(np.isfinite(to_host_array(tan)))
+            np.testing.assert_allclose(to_host_array(tan)[1, 1], expected_dd, rtol=1e-6)
+        else:
+            torch = pytest.importorskip("torch")
+            tdtype = torch.float32 if dtype is np.float32 else torch.float64
+            with stx.use_backend("torch"):
+                l_t = torch.ones((1, 1), dtype=tdtype)
+                b_t = torch.zeros((1, 1), dtype=tdtype)
+                d_t = torch.ones((1, 1), dtype=tdtype)
+                dd_t = torch.tensor([[float(dd_val)]], dtype=tdtype)
+                val, tan = torch.func.jvp(
+                    lambda d_arg: cholesky_append(l_t, b_t, d_arg)[0],
+                    (d_t,),
+                    (dd_t,),
+                )
+                assert torch.isfinite(val).all() and torch.isfinite(tan).all()
+                np.testing.assert_allclose(tan[1, 1].item(), expected_dd, rtol=1e-6)
+
+    # float32 multi-scale L = diag(2^60, 2^-60), B = 0, D = 1, dB = [0, 2^10] -> dW = [0, 2^70].
+    l_ms = np.diag([np.float32(2.0**60), np.float32(2.0**-60)])
+    b_ms = np.zeros((2, 1), dtype=np.float32)
+    d_ms = np.ones((1, 1), dtype=np.float32)
+    db_ms = np.array([[np.float32(0.0)], [np.float32(2.0**10)]], dtype=np.float32)
+    expected_dw = np.float32(2.0**70)
+    if autodiff_backend.name == "jax":
+        val, tan = jax.jit(
+            lambda: jax.jvp(
+                lambda b_arg: cholesky_append(jnp.asarray(l_ms), b_arg, jnp.asarray(d_ms))[0],
+                (jnp.asarray(b_ms),),
+                (jnp.asarray(db_ms),),
+            )
+        )()
+        assert np.all(np.isfinite(to_host_array(val)))
+        assert np.all(np.isfinite(to_host_array(tan)))
+        np.testing.assert_allclose(to_host_array(tan)[2, 1], expected_dw, rtol=1e-6)
+    else:
+        torch = pytest.importorskip("torch")
+        with stx.use_backend("torch"):
+            val, tan = torch.func.jvp(
+                lambda b_arg: cholesky_append(torch.tensor(l_ms), b_arg, torch.tensor(d_ms))[0],
+                (torch.tensor(b_ms),),
+                (torch.tensor(db_ms),),
+            )
+            assert torch.isfinite(val).all() and torch.isfinite(tan).all()
+            np.testing.assert_allclose(tan[2, 1].item(), expected_dw, rtol=1e-6)
