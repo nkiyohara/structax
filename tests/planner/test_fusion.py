@@ -521,7 +521,8 @@ def test_pathwise_sample_derivatives_keep_the_independent_root():
 @pytest.fixture
 def fusion_search():
     from structax.ir import Value
-    from structax.planner.search import _Search
+    from structax.planner.search import SearchPolicy, _Search
+    from structax.planner.share import discover
 
     slot = Value((2, 2), np.dtype("float64"))
     limits = stx.Limits()
@@ -532,7 +533,8 @@ def fusion_search():
         "numpy",
         set(),
         slot.dtype,
-        verify_residuals=True,
+        policy=SearchPolicy(verify_residuals=True, defer_rewrites=True),
+        shared=discover(()),
         dense_entry_limit=4,
     )
     source = stx.dense(slot)
@@ -549,7 +551,7 @@ def test_failed_group_cannot_change_existing_goals_or_rewrite_budget(monkeypatch
     before = tuple(engine.state.egraph._terms)
 
     def reject(trial, calls, rule, shared):
-        trial.state.rewrite_budget -= 1
+        trial.state.charge_rewrite(rule)
         trial.state.active["existing"].append("temporary")
         trial.state.refusals["finished"] = ("replaced",)
         trial.state.saved_forms["retained"]["temporary"] = slot
@@ -578,7 +580,7 @@ def test_accepted_group_publishes_only_finished_state(monkeypatch, fusion_search
     sentinel = object()
 
     def accept(trial, calls, rule, shared):
-        trial.state.rewrite_budget -= 1
+        trial.state.charge_rewrite(rule)
         trial.state.egraph.add(stx.inv(source))
         trial.state.saved_inputs.add(slot)
         return sentinel
@@ -714,7 +716,7 @@ def test_fusion_publishes_all_graph_state_once_or_none(monkeypatch, fusion_searc
     def propose(trial, calls, rule, shared):
         state = trial.state
         proposals.append(state)
-        state.rewrite_budget -= 1
+        state.charge_rewrite(rule)
         state.candidates["new"] = (rule,)
         state.refusals["finished"] = ("declined",)
         state.egraph.add(stx.inv(source))
@@ -729,6 +731,9 @@ def test_fusion_publishes_all_graph_state_once_or_none(monkeypatch, fusion_searc
     (proposal,) = proposals
     assert result is (batched_dense_products if accept else None)
     assert len(commits) == int(accept)
+    assert all(commit is proposal for commit in commits)
+    assert ("new" in engine.state.candidates) is accept
+    assert engine.state.refusals["finished"] == (("declined",) if accept else ())
     assert engine.state is (proposal if accept else parent)
     _assert_graph_fields(engine.state.egraph)
     assert parent.rewrite_budget == engine.limits.search_budget
