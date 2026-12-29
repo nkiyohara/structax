@@ -47,6 +47,32 @@ def entry_scale(x, *, axis=None, keepdims=False):
     return xp.max(magnitude, axis=axis, keepdims=keepdims)
 
 
+def _clear_pd(a, tol):
+    """Accept only when the shift dominates the Cholesky backward error.
+
+    For LLᴴ = A - sI + E, Weyl gives lambda_min(A) >= s - ||E||₂.
+    The componentwise Cholesky error scales with |L| |L|ᵀ, whose norm
+    is at most ||L||_F². Budget 16 n eps per unit of squared norm for
+    real or complex arithmetic, plus a tolerance for rounding the shift
+    and comparing with the spectral arbiter. The normalized trace is at
+    most n for a PD input. Use that to choose s, then check the actual L.
+    """
+    xp = array_namespace(a)
+    n = a.shape[-1]
+    roundoff = tol / 4  # tol = 64 n eps
+    shift = 4 * tol + n * roundoff
+    shifted = a - shift * eye_like(n, a)
+    lower = native_backend_of(a).kernels["cholesky"](shifted)
+    pivots = xp.real(xp.linalg.diagonal(lower))
+    norm_squared = xp.sum(xp.real(lower * lower.conj()), axis=(-2, -1))
+    return (
+        xp.all(a == adjoint(a))
+        & xp.all(xp.isfinite(lower))
+        & xp.all(pivots > 0)
+        & xp.all(2 * tol + roundoff * norm_squared < shift)
+    )
+
+
 def pd_status(matrix, *, positive=True):
     """Check Hermiticity and a PD (or PSD) promise on the last two axes."""
     a = stop_gradient(matrix)
@@ -57,7 +83,20 @@ def pd_status(matrix, *, positive=True):
     safe = safe / xp.where(scale > 0, scale, 1)
     tol = default_rtol(safe.dtype, a.shape[-1])
     hermitian = xp.max(xp.abs(safe - adjoint(safe)), axis=(-2, -1)) <= tol
-    least = xp.min(xp.linalg.eigvalsh(safe), axis=-1)
+
+    def spectral_minimum():
+        return xp.min(xp.linalg.eigvalsh(safe), axis=-1)
+
+    if positive:
+        # Keep the (possibly symbolic) tolerance outside the conditional.
+        # One is strictly above tol whenever the normalized bound passed.
+        least = native_backend_of(a).cond(
+            xp.all(finite) & _clear_pd(safe, tol),
+            lambda: xp.ones_like(xp.real(safe[..., 0, 0])),
+            spectral_minimum,
+        )
+    else:
+        least = spectral_minimum()
     valid = least > 0 if positive else least >= -tol
     status = xp.where(hermitian & valid, 0, int(Status.VIOLATED))
     if positive:

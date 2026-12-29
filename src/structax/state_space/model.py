@@ -364,7 +364,7 @@ class LinearGaussianStateSpace(PyTreeNode):
             (self.observation_matrices, False),
             (self.observation_noise, False),
         ):
-            size = length - 1 if transition else length
+            size = max(length - 1, 0) if transition else length
             if a.ndim == 2:
                 values.append(a)
             elif transition and a.shape[0] == length:
@@ -395,10 +395,12 @@ class LinearGaussianStateSpace(PyTreeNode):
             raise ValueError("cross_covariance time axis must match the transitions")
         return s
 
-    def _prepare(self, y, mask, *, sampling=False):
+    def _prepare(self, y, mask, *, sampling=False, allow_empty=False):
         xp = array_namespace(self.transitions)
         y = _field_array(xp, y, self.transitions)
-        if y.ndim != 2 or y.shape[0] < 1 or y.shape[1] != self.observation_matrices.shape[-2]:
+        if y.ndim != 2 or y.shape[1] != self.observation_matrices.shape[-2]:
+            raise ValueError("observations must have shape (T,m)")
+        if not allow_empty and not y.shape[0]:
             raise ValueError("observations must have shape (T,m), with T positive")
         length = y.shape[0]
         f_raw, q_raw, h_raw, r_raw = self._unbroadcast(length)
@@ -429,14 +431,14 @@ class LinearGaussianStateSpace(PyTreeNode):
         f, q, h, r = (
             xp.broadcast_to(a, (size, *a.shape)) if a.ndim == 2 else a
             for a, size in (
-                (f_raw, length - 1),
-                (q_raw, length - 1),
+                (f_raw, max(0, length - 1)),
+                (q_raw, max(0, length - 1)),
                 (h_raw, length),
                 (r_raw, length),
             )
         )
         regression = offset = None
-        s = self._cross(length)
+        s = self._cross(length) if length else None
         if s is not None and length > 1:
 
             def reduce_noise(r, s, status):
@@ -550,7 +552,8 @@ class LinearGaussianStateSpace(PyTreeNode):
     ) -> Result[FilteringState]:
         """Kalman filter moments, by Joseph-form updates or an associative scan.
 
-        The log likelihood is computed from the causal innovations.
+        The log likelihood is computed from the causal innovations. An empty
+        observation sequence gives empty moments and zero log likelihood.
 
         Args:
             y: Observations of shape ``(T, m)``.
@@ -566,7 +569,7 @@ class LinearGaussianStateSpace(PyTreeNode):
             A `FilteringState`. Use `filter.results(...)` for status and diagnostics.
         """
         result = filter_observations(
-            self._prepare(y, mask),
+            self._prepare(y, mask, allow_empty=True),
             parallel=parallel,
             return_predictions=return_predictions,
             limits=self.limits,
