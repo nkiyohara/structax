@@ -179,6 +179,14 @@ def canonical_dtype(dtype, *, key=False) -> np.dtype | str:
     value = dtype
     if not isinstance(dtype, (type, np.dtype)):
         dtype = getattr(dtype, "dtype", dtype)
+        if type(dtype).__module__ == "torch":
+            # An import statement, which Dynamo runs where it traces one. It refuses
+            # to trace `import_module`, and the backend must load before Dynamo's graph ends.
+            from .torch import fast_numpy_dtype
+
+            _prepare_torch_trees()
+            dtype = fast_numpy_dtype(dtype)
+            return _key_dtype(value, dtype, "torch") if key else dtype
         if not key and _jax_ready and isinstance(dtype, np.dtype):
             # The common case once JAX is loaded: an array or a symbolic value with
             # a NumPy dtype, never a typed key, a PyTorch dtype or a bare type.
@@ -193,12 +201,10 @@ def canonical_dtype(dtype, *, key=False) -> np.dtype | str:
     if isinstance(dtype, str) and dtype == "key":
         return "key"
     if type(dtype).__module__ == "torch":
-        # An import statement, which Dynamo runs where it traces one. It refuses
-        # to trace `import_module`, and the backend must load before Dynamo's graph ends.
-        from .torch import numpy_dtype
+        from .torch import fast_numpy_dtype
 
         _prepare_torch_trees()
-        dtype = numpy_dtype(dtype)
+        dtype = fast_numpy_dtype(dtype)
         return _key_dtype(value, dtype, "torch") if key else dtype
     # A Torch tensor never needs JAX's key policy. In particular, a first
     # Dynamo trace after importing JAX must not enter the registration lock.
@@ -280,13 +286,37 @@ def status_reference(codes):
     return next((c for c in codes if is_jax_array(c)), None)
 
 
-def run_domain(function, args, kwargs):
-    """Leave a tracing compiler for a domain call that may build and execute plans."""
-    if "torch.compiler" in modules:
-        from .torch import outside_compiler
+def dynamo_compiling() -> bool:
+    """Detect Dynamo bytecode tracing without importing an optional runtime."""
+    compiler = modules.get("torch.compiler")
+    return compiler is not None and compiler.is_dynamo_compiling()
 
+
+def run_domain(function, args, kwargs, *, allow_fullgraph=True):
+    """Capture a domain call in fullgraph mode, or leave Dynamo when graph breaks are allowed."""
+    if "torch.compiler" in modules:
+        from .torch import compiled_domain, fullgraph, outside_compiler
+
+        if dynamo_compiling():
+            if allow_fullgraph and fullgraph():
+                return compiled_domain(function, args, kwargs, _initialize_torch)
+            return outside_compiler(function, args, kwargs)
+        if capturing_graph():
+            return function(*args, **kwargs)
         return outside_compiler(function, args, kwargs)
     return function(*args, **kwargs)
+
+
+def run_domain_fullgraph(function, args, kwargs=None):
+    """Capture a domain method in one graph when Dynamo compiles with fullgraph=True."""
+    if dynamo_compiling():
+        from .torch import compiled_domain, fullgraph
+
+        if fullgraph():
+            return compiled_domain(
+                function, args, {} if kwargs is None else kwargs, _initialize_torch
+            )
+    return function(*args) if kwargs is None else function(*args, **kwargs)
 
 
 def static_check(check, owner, name, *, runtime=False):
@@ -316,7 +346,7 @@ def run_nodes(function, tree):
 
     In a graph the function also receives pairs of nodes and results already mapped.
     """
-    if capturing_graph():
+    if dynamo_compiling():
         from .torch import fullgraph, outside_compiler
         from .torch_capture import compiled_nodes, contains_shared
 
@@ -328,13 +358,30 @@ def run_nodes(function, tree):
     return function(tree)
 
 
+def _needs_domain_recover(value) -> bool:
+    """Whether recovery needs domain capture to avoid Dynamo's getattr_static failure."""
+    from ..result import Diagnostics, Result
+
+    if isinstance(value, (Result, Diagnostics)):
+        return _needs_domain_recover(value.value) if isinstance(value, Result) else False
+    if isinstance(value, PyTreeNode):
+        return True
+    if isinstance(value, dict):
+        return any(_needs_domain_recover(v) for v in value.values())
+    if isinstance(value, (tuple, list)):
+        return any(_needs_domain_recover(v) for v in value)
+    return False
+
+
 def run_handle(function, args, policy=(), *, shared_only=False):
     """Capture operations on shared handles with the same storage contract as eager calls."""
-    if capturing_graph():
-        from .torch import fullgraph, outside_compiler
+    if dynamo_compiling():
+        from .torch import compiled_domain, fullgraph, outside_compiler
         from .torch_capture import compiled_handle, contains_shared
 
         if shared_only and not contains_shared(args):
+            if fullgraph() and _needs_domain_recover(args):
+                return compiled_domain(function, (*args, *policy), {}, _initialize_torch)
             return function(*args, *policy)
         # A resumed Dynamo frame cannot rebuild immutable operator metadata.
         if not fullgraph():
@@ -345,6 +392,12 @@ def run_handle(function, args, policy=(), *, shared_only=False):
 
 def run_captured(boundary, receiver, args, kwargs):
     """Load the graph adapter only inside the compiler that requested it."""
+    if not dynamo_compiling():
+        if receiver is not None:
+            from types import MethodType
+
+            return boundary.execute(MethodType(boundary.build_queries, receiver), args, kwargs)
+        return boundary.execute(boundary.build_queries, args, kwargs)
     from .torch_capture import compiled_compute
 
     return compiled_compute(boundary, receiver, args, kwargs, by_name)
@@ -356,10 +409,37 @@ def capturing_graph() -> bool:
     return compiler is not None and compiler.is_compiling()
 
 
+def _initialize_torch() -> Backend:
+    """Initialize and register the PyTorch backend outside Dynamo's lock tracing."""
+    from . import torch as _torch_mod
+    from . import torch_capture as _torch_capture  # noqa: F401  # ensure _Record PyTree registration
+
+    if "torch" in _backends:
+        _torch_mod._torch_box.backend = _backends["torch"]
+        return _backends["torch"]
+    with _registration:
+        if "torch" not in _backends:
+            try:
+                backend: Backend = _torch_mod.Torch()
+            except ModuleNotFoundError as exc:
+                if exc.name == "torch":
+                    raise Unsupported("The PyTorch backend needs torch to be installed") from exc
+                raise
+            _register(backend)
+            _backends["torch"] = backend
+        _torch_mod._torch_box.backend = _backends["torch"]
+    return _backends["torch"]
+
+
 def by_name(name: str) -> Backend:
     """The named backend. Load optional backends on first use."""
     if not isinstance(name, str):
         raise ValueError(f"Expected a backend name, got {name!r}")
+    if name == "torch" and dynamo_compiling():
+        from .torch import _torch_box, setup_backend
+
+        setup_backend(_initialize_torch)
+        return _torch_box.backend
     if name == "jax":
         _ensure_jax()
     if name in _backends:
@@ -373,9 +453,10 @@ def by_name(name: str) -> Backend:
             backend: Backend
             try:
                 if name == "torch":
-                    from .torch import Torch
+                    from .torch import Torch, _torch_box
 
                     backend = Torch()
+                    _torch_box.backend = backend
                 else:
                     from .numpy import NumPy
 
@@ -560,6 +641,12 @@ def query_key(key, operator):
 
 def is_shape_spec(value):
     """Recognize a concrete JAX specification without loading an optional runtime."""
+    if (
+        value is None
+        or type(value) in (int, float, bool, complex, str, bytes)
+        or is_torch_array(value)
+    ):
+        return False
     return isinstance(value, getattr(modules.get("jax"), "ShapeDtypeStruct", ()))
 
 
@@ -578,6 +665,8 @@ def backend_key(*arrays: Any) -> str:
     pending = list(arrays)
     while pending:
         x = pending.pop()
+        if x is None or type(x) in (int, float, bool, complex, str, bytes):
+            continue
         if isinstance(x, (tuple, list)):
             pending.extend(x)
         elif isinstance(x, dict):
@@ -608,13 +697,29 @@ def backend_key(*arrays: Any) -> str:
     family = next(iter(families)) if families else _default_backend()
     if family == "jax":
         _ensure_jax()
-    if family not in _backends and family not in ("torch", "numpy"):
+    if family not in ("torch", "numpy") and family not in _backends:
         raise Unsupported(f"No backend for {family} arrays")
     return family
 
 
 def backend_of(*arrays: Any) -> Backend:
     """The backend of these arrays. Mixing backends is an error."""
+    if arrays and not dynamo_compiling() and _selected.get() is None and "torch" in _backends:
+        torch_mod = modules.get("torch")
+        if torch_mod is not None:
+            tensor_cls = torch_mod.Tensor
+            if len(arrays) == 1 and isinstance(arrays[0], tensor_cls):
+                return _backends["torch"]
+            has_tensor = False
+            pure = True
+            for item in arrays:
+                if isinstance(item, tensor_cls):
+                    has_tensor = True
+                elif type(item) not in (int, float, bool, complex, type(None)):
+                    pure = False
+                    break
+            if pure and has_tensor:
+                return _backends["torch"]
     return by_name(backend_key(*arrays))
 
 

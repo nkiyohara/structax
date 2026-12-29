@@ -11,7 +11,13 @@ from .. import kernels as k
 from .._domain import eye_like, pd_status, stop_gradient
 from ..api import results
 from ..api.domain_functions import domain_function
-from ..backends import array_dtype, canonical_dtype, register_kinds
+from ..backends import (
+    array_dtype,
+    canonical_dtype,
+    dynamo_compiling,
+    register_kinds,
+    run_domain_fullgraph,
+)
 from ..errors import PlanningError
 from ..fields import PyTreeNode, static, status_field
 from ..kernels.safe_math import Gate
@@ -149,12 +155,18 @@ class OnlineGaussian(PyTreeNode):
 
     @classmethod
     def _from_prior(cls, prior, observation_like):
+        if dynamo_compiling():
+            return run_domain_fullgraph(cls._from_prior_impl, (cls, prior, observation_like))
+        return cls._from_prior_impl(cls, prior, observation_like)
+
+    @staticmethod
+    def _from_prior_impl(cls, prior, observation_like):
         if prior.support_factor is not None:
             raise ValueError(
                 "online conditioning requires a full-rank prior without affine support"
             )
         operator = prior.operator
-        n = operator.shape[0]
+        n = int(operator.shape[0])
         local = None if observation_like is None else describe_local(observation_like, n)
         kind = "dense"
         if local is not None:
@@ -163,7 +175,12 @@ class OnlineGaussian(PyTreeNode):
             elif isinstance(operator, Banded) and prior._form != "covariance":
                 kind = "banded"
         parameter = prior._parameter_result()
-        rhs = k.astype(parameter.value, dtype=working_precision(operator, parameter.value))
+        precision = working_precision(operator, parameter.value)
+        rhs = (
+            parameter.value
+            if array_dtype(parameter.value) == precision
+            else k.astype(parameter.value, dtype=precision)
+        )
         status = _worst(parameter.status)
         canonical = prior._form == "canonical"
         shape: tuple[int, ...] = (n, n) if kind == "dense" else (n,)
@@ -271,8 +288,20 @@ class OnlineGaussian(PyTreeNode):
         precision derivative because no positive weight is admissible.
         A failed update poisons the entire state until explicitly recovered.
         """
-        m, n = observation.shape
-        if n != self._rhs.shape[0] or y.shape != (m, *self._rhs.shape[1:]):
+        if dynamo_compiling():
+            return run_domain_fullgraph(
+                OnlineGaussian._condition_impl,
+                (self, observation, y),
+                {"noise": noise, "noise_precision": noise_precision},
+            )
+        return self._condition_impl(observation, y, noise=noise, noise_precision=noise_precision)
+
+    def _condition_impl(
+        self, observation: Operator, y, *, noise=None, noise_precision=None
+    ) -> OnlineGaussian:
+        m, n = int(observation.shape[0]), int(observation.shape[1])
+        rhs_shape = tuple(int(dim) for dim in self._rhs.shape)
+        if n != rhs_shape[0] or tuple(int(dim) for dim in y.shape) != (m, *rhs_shape[1:]):
             raise ValueError("observation and channel shapes must match the online state")
         if (noise is None) == (noise_precision is None):
             raise ValueError("pass exactly one of noise and noise_precision")
@@ -334,6 +363,11 @@ class OnlineGaussian(PyTreeNode):
         A dense state forms its covariance from the root, which rounds the entries.
         `log_prob` on the state probes for a lost direction. This law does not.
         """
+        if dynamo_compiling():
+            return run_domain_fullgraph(OnlineGaussian._as_gaussian_impl, (self,))
+        return self._as_gaussian_impl()
+
+    def _as_gaussian_impl(self) -> Gaussian:
         f, _ = self._safe()
         is_dense = self._kind == "dense"
         if is_dense:
@@ -426,6 +460,19 @@ class OnlineGaussian(PyTreeNode):
         This is a non-mutating observation prediction, not a time evolution.
         With both noise arguments omitted it is a noiseless pushforward.
         """
+        if dynamo_compiling():
+            return run_domain_fullgraph(
+                OnlineGaussian._predict_impl,
+                (self, observation),
+                {"noise": noise, "noise_precision": noise_precision, "offset": offset},
+            )
+        return self._predict_impl(
+            observation, noise=noise, noise_precision=noise_precision, offset=offset
+        )
+
+    def _predict_impl(
+        self, observation: Operator, *, noise=None, noise_precision=None, offset=None
+    ) -> Gaussian:
         state = self
         if noise_precision is not None:
             if isinstance(noise_precision, (float, int)) and noise_precision == 0:

@@ -2,7 +2,7 @@
 
 from dataclasses import KW_ONLY, dataclass, fields, replace
 from fractions import Fraction
-from math import isfinite, prod
+from math import isfinite
 from numbers import Integral, Real
 from typing import Protocol
 
@@ -244,9 +244,14 @@ class Limits:
         the largest input array or queried vector dimension."""
         if self.max_dense_entries is not None:
             return self.max_dense_entries
-        return max(
-            int(dimension), max((prod(map(int, value.shape)) for value in inputs), default=0)
-        )
+        limit = int(dimension)
+        for value in inputs:
+            entries = 1
+            for size in value.shape:
+                entries *= int(size)
+            if entries > limit:
+                limit = entries
+        return limit
 
     def _with_formation_budget(self, inputs, *, dimension):
         """Keep the normal formation budget when a caller requests entries internally."""

@@ -15,7 +15,7 @@ from ..api import factor
 from ..api import results as execute_results
 from ..api.defaults import default_rules
 from ..api.domain_functions import domain_function, validate_errors
-from ..backends import register_kinds
+from ..backends import dynamo_compiling, register_kinds, run_domain_fullgraph
 from ..fields import PyTreeNode, array_leaves, static
 from ..functions.matrix_functions import fractional_matrix_power, sqrtm
 from ..limits import Limits, strict_bool
@@ -187,6 +187,35 @@ class Gaussian(PyTreeNode):
             object.__setattr__(result, name, value)
         return result
 
+    @staticmethod
+    def _from_covariance_impl(
+        cls,
+        covariance: Operator,
+        *,
+        mean=None,
+        method=None,
+        event_axis: int = 0,
+        rules: Rules | None = None,
+        limits: Limits | None = None,
+        verify_residuals: bool = True,
+        errors: Literal["nan", "raise", "warn"] = "nan",
+    ) -> "Gaussian":
+        verify_residuals = strict_bool(verify_residuals)
+        limits = Limits() if limits is None else limits
+        covariance = _positive_operator(covariance)
+        parameter = None if mean is None else _vector(mean, covariance.shape[0])
+        return cls._create(
+            covariance,
+            parameter,
+            "covariance",
+            limits,
+            errors=errors,
+            verify_residuals=verify_residuals,
+            method=method,
+            event_axis=event_axis,
+            rules=rules,
+        )
+
     @classmethod
     def from_covariance(
         cls,
@@ -201,14 +230,58 @@ class Gaussian(PyTreeNode):
         errors: Literal["nan", "raise", "warn"] = "nan",
     ) -> "Gaussian":
         """Construct from a covariance; the mean defaults to zero."""
-        verify_residuals = strict_bool(verify_residuals)
-        limits = Limits() if limits is None else limits
-        covariance = _positive_operator(covariance)
-        parameter = None if mean is None else _vector(mean, covariance.shape[0])
-        return cls._create(
+        if dynamo_compiling():
+            return run_domain_fullgraph(
+                cls._from_covariance_impl,
+                (cls, covariance),
+                {
+                    "mean": mean,
+                    "method": method,
+                    "event_axis": event_axis,
+                    "rules": rules,
+                    "limits": limits,
+                    "verify_residuals": verify_residuals,
+                    "errors": errors,
+                },
+            )
+        return cls._from_covariance_impl(
+            cls,
             covariance,
+            mean=mean,
+            method=method,
+            event_axis=event_axis,
+            rules=rules,
+            limits=limits,
+            verify_residuals=verify_residuals,
+            errors=errors,
+        )
+
+    @staticmethod
+    def _from_precision_impl(
+        cls,
+        precision: Operator,
+        *,
+        linear=None,
+        mean=None,
+        method=None,
+        event_axis: int = 0,
+        rules: Rules | None = None,
+        limits: Limits | None = None,
+        verify_residuals: bool = True,
+        errors: Literal["nan", "raise", "warn"] = "nan",
+    ) -> "Gaussian":
+        verify_residuals = strict_bool(verify_residuals)
+        if linear is not None and mean is not None:
+            raise ValueError("pass at most one of linear and mean")
+        limits = Limits() if limits is None else limits
+        precision = _positive_operator(precision)
+        parameter = mean if linear is None else linear
+        if parameter is not None:
+            parameter = _vector(parameter, precision.shape[0])
+        return cls._create(
+            precision,
             parameter,
-            "covariance",
+            "precision" if linear is None else "canonical",
             limits,
             errors=errors,
             verify_residuals=verify_residuals,
@@ -232,24 +305,32 @@ class Gaussian(PyTreeNode):
         errors: Literal["nan", "raise", "warn"] = "nan",
     ) -> "Gaussian":
         """Construct from a precision and either a linear term or a mean."""
-        verify_residuals = strict_bool(verify_residuals)
-        if linear is not None and mean is not None:
-            raise ValueError("pass at most one of linear and mean")
-        limits = Limits() if limits is None else limits
-        precision = _positive_operator(precision)
-        parameter = mean if linear is None else linear
-        if parameter is not None:
-            parameter = _vector(parameter, precision.shape[0])
-        return cls._create(
+        if dynamo_compiling():
+            return run_domain_fullgraph(
+                cls._from_precision_impl,
+                (cls, precision),
+                {
+                    "linear": linear,
+                    "mean": mean,
+                    "method": method,
+                    "event_axis": event_axis,
+                    "rules": rules,
+                    "limits": limits,
+                    "verify_residuals": verify_residuals,
+                    "errors": errors,
+                },
+            )
+        return cls._from_precision_impl(
+            cls,
             precision,
-            parameter,
-            "precision" if linear is None else "canonical",
-            limits,
-            errors=errors,
-            verify_residuals=verify_residuals,
+            linear=linear,
+            mean=mean,
             method=method,
             event_axis=event_axis,
             rules=rules,
+            limits=limits,
+            verify_residuals=verify_residuals,
+            errors=errors,
         )
 
     @classmethod
@@ -837,11 +918,10 @@ class Gaussian(PyTreeNode):
         Raises:
             ValueError: If shapes disagree, or `rank` is given with noise.
         """
-        return cast(
-            Self,
-            conditioning.condition(
-                self, observation, y, noise=noise, noise_precision=noise_precision, rank=rank
-            ),
+        return run_domain_fullgraph(
+            conditioning.condition,
+            (self, observation, y),
+            {"noise": noise, "noise_precision": noise_precision, "rank": rank},
         )
 
     def pushforward(
@@ -869,13 +949,10 @@ class Gaussian(PyTreeNode):
         rank: int | None = None,
     ) -> "Gaussian":
         """The observation law, optionally including independent additive noise."""
-        return conditioning.predict(
-            self,
-            observation,
-            noise=noise,
-            noise_precision=noise_precision,
-            offset=offset,
-            rank=rank,
+        return run_domain_fullgraph(
+            conditioning.predict,
+            (self, observation),
+            {"noise": noise, "noise_precision": noise_precision, "offset": offset, "rank": rank},
         )
 
     def cross_covariance(self, left: Operator, right: Operator | None = None) -> Operator:

@@ -11,9 +11,20 @@ meets a tensor.
 """
 
 from collections.abc import Callable
-from dataclasses import dataclass
+from contextvars import ContextVar, Token
+from dataclasses import dataclass, is_dataclass
+from enum import Enum
 from functools import partial, wraps
+from math import isnan
 from operator import index as integer_index
+from types import (
+    BuiltinFunctionType,
+    BuiltinMethodType,
+    FunctionType,
+    MethodType,
+    ModuleType,
+    SimpleNamespace,
+)
 from typing import Any
 from warnings import warn
 
@@ -22,6 +33,7 @@ import numpy as np
 import torch
 import torch._functorch.eager_transforms as _transforms
 from torch.autograd import forward_ad
+from torch.fx.experimental.symbolic_shapes import guard_scalar
 from torch.utils._device import DeviceContext
 from torch.utils._pytree import (
     TreeSpec,
@@ -32,6 +44,9 @@ from torch.utils._pytree import (
 )
 
 from ..errors import Unsupported
+from ..fields import PyTreeNode, dataclass_fields
+from ..limits import Limits
+from . import torch_capture as _torch_capture  # noqa: F401
 from . import torch_lapack, torch_registration
 from .array_api import ArrayAPIBackend
 from .base import (
@@ -63,6 +78,14 @@ from .small_product import (
 )
 from .structured import Recurrences
 from .table import HOST_PENCILS, Capability, array_capability
+from .torch_capture import (
+    _LEAVES,
+    _attributes,
+    _cyclic_input,
+    _graphable,
+    _Slot,
+    _slot,
+)
 from .torch_closures import (
     _capture_checks as _capture_checks,
 )
@@ -97,6 +120,542 @@ def fullgraph():
     from torch._dynamo.symbolic_convert import InstructionTranslator
 
     return InstructionTranslator.current_tx().output.root_tx.one_graph
+
+
+_torch_box = SimpleNamespace()
+
+
+@torch.compiler.assume_constant_result
+def setup_backend(initialize) -> bool:
+    """Initialize the PyTorch backend and capture PyTree registrations outside Dynamo."""
+    initialize()
+    return True
+
+
+class _NaN:
+    """Marker for float('nan') returned across nonstrict_trace."""
+
+
+_TORCH_TO_NUMPY: dict[torch.dtype, np.dtype] = {
+    torch.bool: np.dtype(np.bool_),
+    torch.int8: np.dtype(np.int8),
+    torch.int16: np.dtype(np.int16),
+    torch.int32: np.dtype(np.int32),
+    torch.int64: np.dtype(np.int64),
+    torch.uint8: np.dtype(np.uint8),
+    torch.float16: np.dtype(np.float16),
+    torch.float32: np.dtype(np.float32),
+    torch.float64: np.dtype(np.float64),
+    torch.complex64: np.dtype(np.complex64),
+    torch.complex128: np.dtype(np.complex128),
+}
+_NUMPY_TO_TORCH: dict[np.dtype, torch.dtype] = {v: k for k, v in _TORCH_TO_NUMPY.items()}
+
+
+def fast_numpy_dtype(dtype: torch.dtype) -> np.dtype:
+    mapped = _TORCH_TO_NUMPY.get(dtype)
+    if mapped is not None:
+        return mapped
+    return numpy_dtype(dtype)
+
+
+@torch.compiler.assume_constant_result
+def _domain_field_partition(kind):
+    data: list[str] = []
+    static: list[str] = []
+    for item in dataclass_fields(kind):
+        (static if item.metadata.get("static") else data).append(item.name)
+    return tuple(data), tuple(static)
+
+
+@torch.compiler.assume_constant_result
+def _domain_dataclass_fields(kind):
+    if not is_dataclass(kind):
+        return None
+    names = tuple(item.name for item in dataclass_fields(kind))
+    if "rules" in names and "kernels" in names and "providers" in names:
+        return False
+    return names
+
+
+_REC_TAG = "__structax_domain_record__"
+_OPAQUE_RESET_SENTINEL = "__structax_opaque_epoch__"
+_PERMANENT_OPAQUE_TYPES = (
+    type,
+    Enum,
+    ModuleType,
+    FunctionType,
+    MethodType,
+    BuiltinFunctionType,
+    BuiltinMethodType,
+)
+
+_opaque_box = SimpleNamespace()
+_opaque_ids: dict[int, str] = {}
+_opaque_eq: dict[tuple[type, Any], str] = {}
+_opaque_instance_slots: list[tuple[str, int, tuple[type, Any] | None]] = []
+_opaque_counter = 0
+
+
+def _prune_opaque_on_dynamo_reset() -> None:
+    """Drop non-permanent opaque slots once torch._dynamo.reset() discards compiled graphs."""
+    from torch._dynamo import utils as dynamo_utils
+
+    if _OPAQUE_RESET_SENTINEL not in dynamo_utils.warn_once_cache:
+        if _opaque_instance_slots:
+            for old_slot, old_id, old_key in _opaque_instance_slots:
+                if hasattr(_opaque_box, old_slot):
+                    delattr(_opaque_box, old_slot)
+                if _opaque_ids.get(old_id) == old_slot:
+                    del _opaque_ids[old_id]
+                if old_key is not None and _opaque_eq.get(old_key) == old_slot:
+                    del _opaque_eq[old_key]
+            _opaque_instance_slots.clear()
+        dynamo_utils.warn_once_cache.add(_OPAQUE_RESET_SENTINEL)
+
+
+def _opaque_key(value: Any) -> Any:
+    """Build a NaN-safe hashable key for immutable static objects, or raise TypeError."""
+    if value is None or type(value) in (bool, int, str, bytes):
+        return (type(value), value)
+    if type(value) is float:
+        return (float, _NaN if isnan(value) else value)
+    if isinstance(value, (Enum, type)):
+        return (type(value), value)
+    if type(value) is tuple:
+        return (tuple, tuple(_opaque_key(x) for x in value))
+    if type(value) is frozenset:
+        return (frozenset, frozenset(_opaque_key(x) for x in value))
+    if is_dataclass(value):
+        kind = type(value)
+        if _domain_dataclass_fields(kind) is False:
+            raise TypeError("unhashable opaque dataclass")
+        return (
+            kind,
+            tuple(
+                (f.name, _opaque_key(getattr(value, f.name)))
+                for f in dataclass_fields(kind)
+                if hasattr(value, f.name)
+            ),
+        )
+    hash(value)
+    return (type(value), value)
+
+
+def _pin_opaque_raw(value: Any) -> str:
+    global _opaque_counter
+    _prune_opaque_on_dynamo_reset()
+    obj_id = id(value)
+    slot = _opaque_ids.get(obj_id)
+    if slot is not None and getattr(_opaque_box, slot, None) is value:
+        return slot
+    eq_key: tuple[type, Any] | None = None
+    try:
+        candidate = (type(value), _opaque_key(value))
+        slot = _opaque_eq.get(candidate)
+        eq_key = candidate
+    except TypeError:
+        slot = None
+    if slot is not None and hasattr(_opaque_box, slot):
+        return slot
+    permanent = isinstance(value, _PERMANENT_OPAQUE_TYPES)
+    prefix = "p" if permanent else "o"
+    slot = f"{prefix}{_opaque_counter}"
+    _opaque_counter += 1
+    setattr(_opaque_box, slot, value)
+    _opaque_ids[obj_id] = slot
+    if eq_key is not None:
+        _opaque_eq[eq_key] = slot
+    if not permanent:
+        _opaque_instance_slots.append((slot, obj_id, eq_key))
+    return slot
+
+
+@torch.compiler.assume_constant_result
+def _pin_opaque_const(value) -> str:
+    return _pin_opaque_raw(value)
+
+
+def _pin_opaque(value) -> str:
+    # Strip ConstantSource from the returned string so Torch 2.16 tree_flatten
+    # does not attempt ConstantSource.make_guard(TYPE_MATCH) on PyTree leaves.
+    return f"{_pin_opaque_const(value)}"
+
+
+def _hand_static(value, path=()):
+    if isinstance(value, _LEAVES):
+        return value
+    if isinstance(value, complex):
+        return (_REC_TAG, "complex", (value.real, value.imag))
+    if isinstance(value, np.dtype):
+        return (_REC_TAG, "dtype", value.str)
+    if isinstance(value, _PERMANENT_OPAQUE_TYPES):
+        return (_REC_TAG, "opaque", _pin_opaque(value))
+    if isinstance(value, tuple):
+        if hasattr(value, "_fields"):
+            nested = (*path, value)
+            return (
+                _REC_TAG,
+                "namedtuple",
+                (_pin_opaque(value.__class__), tuple(_hand_static(item, nested) for item in value)),
+            )
+        return tuple(_hand_static(item, path) for item in value)
+    if isinstance(value, list):
+        nested = (*path, value)
+        return [_hand_static(item, nested) for item in value]
+    if isinstance(value, dict):
+        nested = (*path, value)
+        return {k: _hand_static(v, nested) for k, v in value.items()}
+    if isinstance(value, frozenset):
+        nested = (*path, value)
+        return (_REC_TAG, "frozenset", tuple(_hand_static(item, nested) for item in value))
+    if isinstance(value, PyTreeNode):
+        return _hand_domain(value, path)
+    kind = value.__class__
+    names = _domain_dataclass_fields(kind)
+    if names is not None and names is not False:
+        nested = (*path, value)
+        return (
+            _REC_TAG,
+            "node",
+            (
+                _pin_opaque(kind),
+                {name: _hand_static(getattr(value, name), nested) for name in names},
+            ),
+        )
+    return (_REC_TAG, "opaque", _pin_opaque(value))
+
+
+def _hand_domain(value, path=()):
+    if isinstance(value, _LEAVES):
+        return value
+    if isinstance(value, complex):
+        return (_REC_TAG, "complex", (value.real, value.imag))
+    if isinstance(value, np.dtype):
+        return (_REC_TAG, "dtype", value.str)
+    if isinstance(value, _PERMANENT_OPAQUE_TYPES):
+        return (_REC_TAG, "opaque", _pin_opaque(value))
+    if isinstance(value, tuple) and not hasattr(value, "_fields"):
+        return tuple(_hand_domain(item, path) for item in value)
+    if any(value is seen for seen in path):
+        _cyclic_input()
+    nested = (*path, value)
+    if isinstance(value, list):
+        return [_hand_domain(item, nested) for item in value]
+    if isinstance(value, dict):
+        return {name: _hand_domain(item, nested) for name, item in value.items()}
+    if isinstance(value, Limits):
+        return _hand_static(value, path)
+    if isinstance(value, PyTreeNode):
+        kind = value.__class__
+        data_names, static_names = _domain_field_partition(kind)
+        attributes = {name: _hand_domain(getattr(value, name), nested) for name in data_names}
+        for name in static_names:
+            attributes[name] = _hand_static(getattr(value, name), nested)
+        return (_REC_TAG, "node", (_pin_opaque(kind), attributes))
+    if isinstance(value, frozenset):
+        return (_REC_TAG, "frozenset", tuple(_hand_domain(child, nested) for child in value))
+    if isinstance(value, tuple) and hasattr(value, "_fields"):
+        return (
+            _REC_TAG,
+            "namedtuple",
+            (_pin_opaque(value.__class__), tuple(_hand_domain(child, nested) for child in value)),
+        )
+    if _graphable(value):
+        return value
+    kind = value.__class__
+    names = _domain_dataclass_fields(kind)
+    if names is False:
+        return (_REC_TAG, "opaque", _pin_opaque(value))
+    if names is not None:
+        attributes = {name: _hand_domain(getattr(value, name), nested) for name in names}
+        return (_REC_TAG, "node", (_pin_opaque(kind), attributes))
+    names = _attributes(kind)
+    attributes = {
+        name: _hand_domain(getattr(value, name), nested) for name in names if hasattr(value, name)
+    }
+    if hasattr(value, "__dict__"):
+        for name, child in vars(value).items():
+            if name not in attributes:
+                attributes[name] = _hand_domain(child, nested)
+    return (_REC_TAG, "node", (_pin_opaque(kind), attributes))
+
+
+def _received_domain(item, *, structural=False):
+    if structural and isinstance(item, (torch.SymBool, torch.SymFloat, torch.SymInt)):
+        return guard_scalar(item)
+    if type(item) is tuple:
+        if len(item) == 3 and item[0] == _REC_TAG:
+            tag, payload = item[1], item[2]
+            if tag == "opaque":
+                return getattr(_opaque_box, payload)
+            if tag == "dtype":
+                return np.dtype(payload)
+            if tag == "complex":
+                return complex(
+                    _received_domain(payload[0], structural=structural),
+                    _received_domain(payload[1], structural=structural),
+                )
+            if tag == "frozenset":
+                return frozenset(_received_domain(x, structural=structural) for x in payload)
+            if tag == "namedtuple":
+                cls = getattr(_opaque_box, payload[0])
+                return cls(*(_received_domain(x, structural=structural) for x in payload[1]))
+            cls = getattr(_opaque_box, payload[0])
+            node: Any = object.__new__(cls)
+            structural = structural or isinstance(node, (PyTreeNode, Limits))
+            for name, value in payload[1].items():
+                object.__setattr__(node, name, _received_domain(value, structural=structural))
+            return node
+        return tuple(_received_domain(v, structural=structural) for v in item)
+    if type(item) is list:
+        return [_received_domain(v, structural=structural) for v in item]
+    if type(item) is dict:
+        return {name: _received_domain(v, structural=structural) for name, v in item.items()}
+    return item
+
+
+@dataclass
+class _DomainTrial:
+    token: Token | None = None
+    error: Exception | None = None
+    layout: tuple[str, Any] | None = None
+
+
+_domain_trial: ContextVar[_DomainTrial | None] = ContextVar(
+    "structax_torch_domain_trial", default=None
+)
+
+
+@torch.compiler.assume_constant_result
+def _begin_domain_trial():
+    trial = _DomainTrial()
+    trial.token = _domain_trial.set(trial)
+    return True
+
+
+@torch.compiler.assume_constant_result
+def _finish_domain_trial():
+    trial = _domain_trial.get()
+    if trial is None or trial.token is None:
+        raise RuntimeError("No active Torch domain capture")
+    _domain_trial.reset(trial.token)
+    if trial.error is not None:
+        raise trial.error
+    return trial.layout
+
+
+def _active_compiled_jvp() -> bool:
+    """True when a compiled FX graph entered C++ JVP/dual mode without updating Python mirrors."""
+    if forward_ad._current_level >= 0:
+        return False
+    interp = torch._C._functorch.peek_interpreter_stack()
+    return interp is not None and interp.key() == torch._C._functorch.TransformType.Jvp
+
+
+def _has_tensor_leaf(value: Any) -> bool:
+    if isinstance(value, (torch.Tensor, _Slot)):
+        return True
+    if type(value) in (tuple, list, frozenset) or isinstance(value, tuple):
+        return any(_has_tensor_leaf(x) for x in value)
+    if type(value) is dict:
+        return any(_has_tensor_leaf(v) for v in value.values())
+    if is_dataclass(value):
+        kind = type(value)
+        if _domain_dataclass_fields(kind) is False:
+            return False
+        return any(
+            _has_tensor_leaf(getattr(value, f.name))
+            for f in dataclass_fields(kind)
+            if hasattr(value, f.name)
+        )
+    return False
+
+
+def _layout_domain(value: Any, arrays: list[torch.Tensor] | None) -> tuple[str, Any]:
+    if isinstance(value, torch.Tensor):
+        assert arrays is not None
+        return "slot", _slot(value, arrays).index
+    if isinstance(value, _Slot):
+        return "slot", value.index
+    if isinstance(value, PyTreeNode):
+        if not _has_tensor_leaf(value):
+            return "opaque", _pin_opaque_raw(value)
+        if arrays is not None and getattr(type(value), "_preserve_sharing", False):
+            leaves, spec = tree_flatten(value)
+            return _layout_domain(spec.unflatten([_slot(leaf, arrays) for leaf in leaves]), None)
+        kind = type(value)
+        return "node", (
+            _pin_opaque_raw(kind),
+            tuple(
+                (f.name, _layout_domain(getattr(value, f.name), arrays))
+                for f in dataclass_fields(kind)
+                if hasattr(value, f.name)
+            ),
+        )
+    if isinstance(value, np.dtype):
+        return "dtype", value.str
+    if value is None:
+        return "none", None
+    if type(value) is bool:
+        return "bool", value
+    if type(value) is int:
+        return "int", value
+    if type(value) is float:
+        return ("nan", None) if isnan(value) else ("float", value)
+    if type(value) is str:
+        return "str", value
+    if type(value) is bytes:
+        return "bytes", value
+    if isinstance(value, _PERMANENT_OPAQUE_TYPES):
+        return "opaque", _pin_opaque_raw(value)
+    if type(value) is complex:
+        return "complex", (
+            _layout_domain(value.real, arrays),
+            _layout_domain(value.imag, arrays),
+        )
+    if type(value) is tuple:
+        return "tuple", tuple(_layout_domain(x, arrays) for x in value)
+    if type(value) is list:
+        return "list", tuple(_layout_domain(x, arrays) for x in value)
+    if type(value) is frozenset:
+        return "frozenset", tuple(_layout_domain(x, arrays) for x in value)
+    if isinstance(value, tuple):
+        return "namedtuple", (
+            _pin_opaque_raw(type(value)),
+            tuple(_layout_domain(x, arrays) for x in value),
+        )
+    if type(value) is dict:
+        return "dict", tuple(
+            (_layout_domain(key, arrays), _layout_domain(v, arrays)) for key, v in value.items()
+        )
+    if not is_dataclass(value):
+        return "opaque", _pin_opaque_raw(value)
+    if not _has_tensor_leaf(value):
+        return "opaque", _pin_opaque_raw(value)
+    dc_kind: type[Any] = type(value)
+    if _domain_dataclass_fields(dc_kind) is False:
+        return "opaque", _pin_opaque_raw(value)
+    return "node", (
+        _pin_opaque_raw(dc_kind),
+        tuple(
+            (f.name, _layout_domain(getattr(value, f.name), arrays))
+            for f in dataclass_fields(dc_kind)
+            if hasattr(value, f.name)
+        ),
+    )
+
+
+def _restore_domain(layout: tuple[str, Any], arrays: tuple[torch.Tensor, ...]) -> Any:
+    kind: str
+    value: Any
+    kind, value = layout
+    if kind == "slot":
+        return arrays[value]
+    if kind == "opaque":
+        return getattr(_opaque_box, value)
+    if kind == "nan":
+        return float("nan")
+    if kind == "dtype":
+        return np.dtype(value)
+    if kind == "complex":
+        return complex(
+            _restore_domain(value[0], arrays),
+            _restore_domain(value[1], arrays),
+        )
+    if kind == "none":
+        return None
+    if kind == "bool":
+        return True if value else False
+    if kind == "int":
+        return value + 0
+    if kind == "float":
+        return value * 1.0
+    if kind == "str":
+        return f"{value}"
+    if kind == "bytes":
+        return bytes(value)
+    if kind == "tuple":
+        return tuple(_restore_domain(x, arrays) for x in value)
+    if kind == "list":
+        return [_restore_domain(x, arrays) for x in value]
+    if kind == "frozenset":
+        return frozenset(_restore_domain(x, arrays) for x in value)
+    if kind == "dict":
+        return {_restore_domain(key, arrays): _restore_domain(item, arrays) for key, item in value}
+    if kind == "namedtuple":
+        slot, items = value
+        cls = getattr(_opaque_box, slot)
+        return cls(*(_restore_domain(x, arrays) for x in items))
+    slot, fields = value
+    cls = getattr(_opaque_box, slot)
+    node = object.__new__(cls)
+    for name, item in fields:
+        object.__setattr__(node, name, _restore_domain(item, arrays))
+    return node
+
+
+@torch.compiler.nonstrict_trace
+def _run_domain_nonstrict(fn_slot, raw_args, raw_kwargs):
+    synced = _active_compiled_jvp()
+    prev_level = forward_ad._current_level
+    prev_nesting = _transforms.JVP_NESTING
+    if synced:
+        forward_ad._current_level = 0
+        _transforms.JVP_NESTING = max(prev_nesting, 1)
+    try:
+        try:
+            function = getattr(_opaque_box, fn_slot)
+            positional = tuple(_received_domain(value, structural=True) for value in raw_args)
+            keywords = {
+                name: _received_domain(value, structural=True) for name, value in raw_kwargs.items()
+            }
+            result = function(*positional, **keywords)
+            arrays: list[torch.Tensor] = []
+            layout = _layout_domain(result, arrays)
+            trial = _domain_trial.get()
+            if trial is not None:
+                trial.layout = layout
+            return tuple(arrays)
+        except Exception as error:
+            trial = _domain_trial.get()
+            if trial is None or not torch.compiler.is_compiling():
+                if synced and not torch.compiler.is_compiling():
+                    # An eager-backend FX graph has no try/finally around its emitted
+                    # _enter_dual_level/_jvp_increment_nesting nodes. Unwind them so an
+                    # exception here cannot corrupt subsequent plain torch.func.jvp calls.
+                    from torch._functorch import predispatch as _predispatch
+
+                    try:
+                        _predispatch._exit_dual_level(level=0)
+                    except RuntimeError:
+                        pass
+                    try:
+                        _predispatch._jvp_decrement_nesting()
+                    except RuntimeError:
+                        pass
+                raise
+            trial.error = error
+            return ()
+    finally:
+        if synced:
+            forward_ad._current_level = prev_level
+            _transforms.JVP_NESTING = prev_nesting
+
+
+def compiled_domain(function, args, kwargs, select_backend):
+    """Capture a domain call in one graph while exposing its tensor arguments to Dynamo."""
+    setup_backend(select_backend)
+    fn_slot = _pin_opaque(function)
+    raw_args = tuple(_hand_domain(value) for value in args)
+    raw_kwargs = {name: _hand_domain(value) for name, value in kwargs.items()}
+    _begin_domain_trial()
+    try:
+        arrays = _run_domain_nonstrict(fn_slot, raw_args, raw_kwargs)
+    finally:
+        layout = _finish_domain_trial()
+    assert layout is not None  # _finish_domain_trial has propagated any trial exception.
+    return _restore_domain(layout, arrays)
 
 
 def static_union(existing, additions):
@@ -168,7 +727,16 @@ def _trace_plan(plan, arrays):
 
 
 def _dtype(dtype):
-    return dtype if isinstance(dtype, torch.dtype) else getattr(torch, np.dtype(dtype).name)
+    if isinstance(dtype, torch.dtype):
+        return dtype
+    if isinstance(dtype, np.dtype):
+        mapped = _NUMPY_TO_TORCH.get(dtype)
+        if mapped is not None:
+            return mapped
+        return getattr(torch, dtype.name)
+    resolved = np.dtype(dtype)
+    mapped = _NUMPY_TO_TORCH.get(resolved)
+    return mapped if mapped is not None else getattr(torch, resolved.name)
 
 
 @torch.compiler.assume_constant_result
@@ -191,6 +759,25 @@ def _bits(x):
 def _floating(function, *, positions=None):
     @wraps(function)
     def run(*args, **options):
+        if positions is None:
+            n = len(args)
+            if n == 1:
+                a0 = args[0]
+                if isinstance(a0, torch.Tensor) and (a0.is_floating_point() or a0.is_complex()):
+                    return function(*args, **options)
+            elif n == 2:
+                a0, a1 = args
+                if (
+                    isinstance(a0, torch.Tensor)
+                    and isinstance(a1, torch.Tensor)
+                    and a0.dtype == a1.dtype
+                    and (a0.is_floating_point() or a0.is_complex())
+                ):
+                    return function(*args, **options)
+        elif positions == (0,):
+            a0 = args[0]
+            if isinstance(a0, torch.Tensor) and (a0.is_floating_point() or a0.is_complex()):
+                return function(*args, **options)
         cast = range(len(args)) if positions is None else positions
         types = tuple(args[i].dtype if isinstance(args[i], torch.Tensor) else args[i] for i in cast)
         dtype = _working_dtype(types, torch.get_default_dtype())
@@ -208,13 +795,15 @@ def _floating(function, *, positions=None):
 
 @torch.compiler.assume_constant_result
 def _common_dtype(a, b):
-    types = numpy_dtype(a), numpy_dtype(b)
+    types = fast_numpy_dtype(a), fast_numpy_dtype(b)
     return _dtype(
         working_dtype(*types) if any(t.kind in "fc" for t in types) else np.result_type(*types)
     )
 
 
 def _promote(a, b):
+    if a.dtype == b.dtype:
+        return a, b
     dtype = _common_dtype(a.dtype, b.dtype)
     return a.to(dtype), b.to(dtype)
 
@@ -483,7 +1072,10 @@ def _gather(x, indices):
 
 def _full(value, like=None, *, shape, dtype):
     return torch.full(
-        tuple(map(int, shape)), value, dtype=_dtype(dtype), device=getattr(like, "device", None)
+        tuple(int(dim) for dim in shape),
+        value,
+        dtype=_dtype(dtype),
+        device=getattr(like, "device", None),
     )
 
 
@@ -802,6 +1394,18 @@ def _dual_jvp(function, points, directions, *, has_aux=False, like=None):
         return tree_map(tangent, output) if like is None else tree_map(tangent, output, like)
 
 
+def _forward_synced(function, points, directions, *, has_aux=False, like=None):
+    prev_level = forward_ad._current_level
+    prev_nesting = _transforms.JVP_NESTING
+    forward_ad._current_level = 0
+    _transforms.JVP_NESTING = max(prev_nesting, 1)
+    try:
+        return _forward(function, points, directions, has_aux=has_aux, like=like)
+    finally:
+        forward_ad._current_level = prev_level
+        _transforms.JVP_NESTING = prev_nesting
+
+
 def _forward(function, points, directions, *, has_aux=False, like=None):
     """Tangents of `function`, and its auxiliary output, where forward AD may be running.
 
@@ -809,6 +1413,8 @@ def _forward(function, points, directions, *, has_aux=False, like=None):
     a level of its own. A level opened by `forward_ad.dual_level` is the only one
     PyTorch has, and is reused.
     """
+    if not torch.compiler.is_dynamo_compiling() and _active_compiled_jvp():
+        return _forward_synced(function, points, directions, has_aux=has_aux, like=like)
     open_level = forward_ad._current_level >= 0
     if open_level and not forward_ad._is_fwd_grad_enabled():
         # A custom Function runs with forward AD off, yet its inputs keep the
@@ -984,6 +1590,24 @@ class _ScalarPullback(torch.autograd.Function):
         )
 
 
+class _CompiledFirstDerivative(torch.autograd.Function):
+    """Return a compiled first derivative and refuse differentiating it a second time."""
+
+    generate_vmap_rule = True
+
+    @staticmethod
+    def forward(x, *anchors):
+        return x.view_as(x)
+
+    @staticmethod
+    def setup_context(ctx, inputs, output):
+        pass
+
+    @staticmethod
+    def backward(ctx, bar):
+        raise Unsupported("second derivatives of a Structax plan require eager execution")
+
+
 class _CompiledOutput(torch.autograd.Function):
     """Reject graph construction before crossing a detached AOT backward."""
 
@@ -1040,9 +1664,21 @@ class _Implicit(torch.autograd.Function):
             if len(needs) == ctx.count:
                 activity = (tuple(flag is not False for flag in needs),)
         if torch.compiler.is_compiling():
-            gradients = (
-                g.detach() if g is not None else None for g in _pullback(*args, activity=activity)
-            )
+            raw = _pullback(*args, activity=activity)
+            if torch.is_grad_enabled():
+                anchors = tuple(
+                    t
+                    for t in (*ctx.saved_tensors[: ctx.count], *bars)
+                    if isinstance(t, torch.Tensor) and _differentiable(t)
+                )
+                gradients = tuple(
+                    _CompiledFirstDerivative.apply(g, *anchors)
+                    if g is not None and _differentiable(g)
+                    else g
+                    for g in raw
+                )
+                return None, None, None, *gradients
+            gradients = tuple(g.detach() if g is not None else None for g in raw)
             return None, None, None, *gradients
         if (
             torch.is_grad_enabled()
@@ -1072,6 +1708,10 @@ def _compiled_tangent(value, jvp, inputs, flat, masked):
         return None
     pairs = [forward_ad.unpack_dual(x) if _differentiable(x) else (x, None) for x in flat]
     if all(dx is None for _, dx in pairs):
+        if forward_ad._current_level >= 0:
+            primals = [x for x, _ in pairs]
+            results, outputs = with_selection(_implicit_forward, value, inputs, primals)
+            return tree_unflatten(results, outputs)
         return None
     primals = [x for x, _ in pairs]
     results, outputs = with_selection(_implicit_forward, value, inputs, primals)
@@ -1094,6 +1734,40 @@ def _compiled_tangent(value, jvp, inputs, flat, masked):
     return tree_unflatten(duals, outputs)
 
 
+class _CompiledImplicit(_Implicit):
+    """Compiled custom Function with forward-AD JVP for nonstrict-traced regions."""
+
+    @staticmethod
+    def forward(value, derivatives, inputs, *flat):
+        results, outputs = _implicit_forward(value, inputs, flat)
+        if forward_ad._current_level < 0 and not torch._C._are_functorch_transforms_active():
+            return *(v.view_as(v) for v in results), outputs
+        return *(
+            v.detach().contiguous() if _differentiable(v) and 0 in v.stride() else v.detach()
+            for v in results
+        ), outputs
+
+    @staticmethod
+    def setup_context(ctx, args, outputs):
+        value, (vjp, ctx.tangent, ctx.activity), inputs, *flat = args
+        _Implicit.setup_context(ctx, (value, (vjp, ctx.activity), inputs, *flat), outputs)
+        if forward_ad._current_level >= 0 or torch._C._are_functorch_transforms_active():
+            ctx.save_for_forward(*flat, *outputs[:-1])
+
+    @staticmethod
+    def jvp(ctx, _value, _derivatives, _inputs, *tangents):
+        if ctx.tangent is None:
+            raise Unsupported("No tangent rule was supplied for this PyTorch function")
+        saved = ctx.saved_tensors
+        directions = tuple(
+            torch.zeros_like(x) if dx is None else dx
+            for x, dx in zip(saved[: ctx.count], tangents, strict=True)
+        )
+        args = (ctx.tangent, ctx.inputs, ctx.outputs, ctx.count, *saved, *directions)
+        activity = (tuple(dx is not None for dx in tangents),) if ctx.activity else ()
+        return *with_selection(partial(_tangent, activity=activity), *args), None
+
+
 class _EagerImplicit(_Implicit):
     # A plain compiled caller can resume at the pullback of an eager domain
     # call. Its saved planning context still belongs to eager execution.
@@ -1103,7 +1777,7 @@ class _EagerImplicit(_Implicit):
     @staticmethod
     def forward(value, derivatives, inputs, *flat):
         results, outputs = _implicit_forward(value, inputs, flat)
-        if forward_ad._current_level < 0:
+        if forward_ad._current_level < 0 and not torch._C._are_functorch_transforms_active():
             return *(v.view_as(v) for v in results), outputs
         # Some plans return their inputs. Give each output its own autograd
         # history so its rule can return a tangent independently of input views.
@@ -1120,7 +1794,7 @@ class _EagerImplicit(_Implicit):
         _Implicit.setup_context(
             ctx, (value, (vjp, getattr(ctx.second, "activity", False)), inputs, *flat), outputs
         )
-        if forward_ad._current_level >= 0:
+        if forward_ad._current_level >= 0 or torch._C._are_functorch_transforms_active():
             ctx.save_for_forward(*flat, *outputs[:-1])
 
     @staticmethod
@@ -1479,11 +2153,13 @@ class Torch(Backend):
         "mul": torch.mul,
         "div": _floating(torch.true_divide),
         "neg": torch.neg,
-        "conj": torch.conj,
+        "conj": lambda x: torch.conj(x) if x.is_complex() else x,
         "frexp": _floating(frexp),
         "ldexp": reads_parts(_binary(_floating(ldexp, positions=(0,)))),
         "complex": _floating(lambda *parts: torch.complex(*complex_parts(xp, *parts))),
-        "component_abs": reads_parts(_floating(partial(component_abs, xp))),
+        "component_abs": reads_parts(
+            _floating(lambda x: component_abs(xp, x) if x.is_complex() else torch.abs(x))
+        ),
         # Complex isfinite reads component views. Detach this boolean check from
         # a CSR/CSC values view whose sparse autograd base has no strides.
         "isfinite": reads_parts(lambda x: torch.isfinite(x.detach() if x.is_complex() else x)),
@@ -1494,6 +2170,7 @@ class Torch(Backend):
             a_x, x, b, norm
         ),
         "abs": _floating(torch.abs),
+        "real": lambda x: x.real if x.is_complex() else x,
         "imag": reads_parts(lambda x: x.imag if x.is_complex() else torch.zeros_like(x)),
         "log": _floating(torch.log),
         "sqrt": _floating(torch.sqrt),
@@ -1505,14 +2182,14 @@ class Torch(Backend):
         "eq": _binary(torch.eq),
         "ne": _binary(torch.ne),
         "logical_and": _binary(torch.logical_and),
-        "astype": lambda x, *, dtype: x.to(_dtype(dtype)),
+        "astype": lambda x, *, dtype: x if x.dtype == (dt := _dtype(dtype)) else x.to(dt),
         "where": torch.where,
         "maximum": _binary(_maximum),
         "all": lambda x, *, axis=None: torch.all(x, dim=axis),
         "sum": lambda x, *, axis=None: torch.sum(x, dim=axis, dtype=x.dtype),
         "prod": _prod,
         "max": lambda x, *, axis=None: torch.amax(x, dim=axis),
-        "reshape": lambda x, *, shape: torch.reshape(x, tuple(map(int, shape))),
+        "reshape": lambda x, *, shape: torch.reshape(x, tuple(int(dim) for dim in shape)),
         "broadcast_to": lambda value, *, shape: value.expand(shape),
         "moveaxis": torch.movedim,
         "concatenate": lambda *xs, axis=0: torch.cat(xs, dim=axis),
@@ -1576,13 +2253,19 @@ class Torch(Backend):
         # The pullback may build its static program on the first call. Trace
         # its tensor operations without asking Dynamo to trace that planning.
         compiled_vjp = (_PlanCall(vjp), getattr(second, "activity", False))
+        compiled_both = (_PlanCall(vjp), jvp, getattr(second, "activity", False))
 
         def run(leaves, inputs, value):
             if torch.compiler.is_compiling():
                 dual = _compiled_tangent(value, jvp, inputs, leaves, compiled_vjp[1])
                 if dual is not None:
                     return dual
-                *results, outputs = _Implicit.apply(value, compiled_vjp, inputs, *leaves)
+                if not torch.compiler.is_dynamo_compiling() and jvp is not None:
+                    *results, outputs = _CompiledImplicit.apply(
+                        value, compiled_both, inputs, *leaves
+                    )
+                else:
+                    *results, outputs = _Implicit.apply(value, compiled_vjp, inputs, *leaves)
             else:
                 *results, outputs = _EagerImplicit.apply(value, (vjp, jvp, second), inputs, *leaves)
             return tree_unflatten(results, outputs)

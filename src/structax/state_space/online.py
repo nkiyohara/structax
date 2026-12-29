@@ -8,7 +8,7 @@ from array_api_compat import array_namespace
 from .. import kernels as k
 from .._domain import guard_derivatives, pd_status
 from ..api.domain_functions import domain_function
-from ..backends import native_backend_of, register_kinds
+from ..backends import dynamo_compiling, native_backend_of, register_kinds, run_domain_fullgraph
 from ..distributions import Gaussian
 from ..fields import PyTreeNode, static, status_field
 from ..operators import Array, dense, guard_operator
@@ -62,6 +62,12 @@ class OnlineFilter(PyTreeNode):
 
     @classmethod
     def _start(cls, model, length):
+        if dynamo_compiling():
+            return run_domain_fullgraph(cls._start_impl, (cls, model, length))
+        return cls._start_impl(cls, model, length)
+
+    @staticmethod
+    def _start_impl(cls, model, length):
         mean, p = model.initial_mean, model.initial_covariance
         xp = array_namespace(p)
         h, r = model.observation_matrices, model.observation_noise
@@ -93,6 +99,11 @@ class OnlineFilter(PyTreeNode):
 
     def as_gaussian(self) -> Gaussian:
         """Expose the current belief with its stored status and planning options."""
+        if dynamo_compiling():
+            return run_domain_fullgraph(OnlineFilter._as_gaussian_impl, (self,))
+        return self._as_gaussian_impl()
+
+    def _as_gaussian_impl(self) -> Gaussian:
         return Gaussian.from_covariance(
             guard_operator(dense(self.covariance, positive_definite), self.status),
             mean=self._mean,
@@ -146,6 +157,32 @@ class OnlineFilter(PyTreeNode):
         `cross_covariance` is Cov(w[t], v[t]) on this outgoing transition.
         Pass a zero matrix to override a correlated model with independence.
         """
+        if dynamo_compiling():
+            return run_domain_fullgraph(
+                OnlineFilter._predict_impl,
+                (self,),
+                {
+                    "transitions": transitions,
+                    "process_noise": process_noise,
+                    "offset": offset,
+                    "cross_covariance": cross_covariance,
+                },
+            )
+        return self._predict_impl(
+            transitions=transitions,
+            process_noise=process_noise,
+            offset=offset,
+            cross_covariance=cross_covariance,
+        )
+
+    def _predict_impl(
+        self,
+        *,
+        transitions: Array | None = None,
+        process_noise: Array | None = None,
+        offset: Array | None = None,
+        cross_covariance: Array | None = None,
+    ) -> Self:
         active = array_namespace(self._pending).ones_like(self._pending)
         return self._advance(active, transitions, process_noise, offset, cross_covariance)
 
@@ -216,6 +253,22 @@ class OnlineFilter(PyTreeNode):
         Multiple updates at one time use independent measurements. Only the
         last measurement couples to the next process increment.
         """
+        if dynamo_compiling():
+            return run_domain_fullgraph(
+                OnlineFilter._update_impl,
+                (self, y),
+                {"mask": mask, "observation": observation, "noise": noise},
+            )
+        return self._update_impl(y, mask=mask, observation=observation, noise=noise)
+
+    def _update_impl(
+        self,
+        y: Array,
+        *,
+        mask: Array | None = None,
+        observation: Array | None = None,
+        noise: Array | None = None,
+    ) -> Self:
         xp = array_namespace(self._mean)
         y = _array(y, self._mean, self._y.shape, "y")
         h = self._matrix(self._model.observation_matrices, observation, "observation")
@@ -271,8 +324,45 @@ class OnlineFilter(PyTreeNode):
         Otherwise F, Q, offset and cross_covariance describe the transition
         into the new state. H and R describe its new observation.
         """
+        if dynamo_compiling():
+            return run_domain_fullgraph(
+                OnlineFilter._step_impl,
+                (self, y),
+                {
+                    "mask": mask,
+                    "transitions": transitions,
+                    "process_noise": process_noise,
+                    "observation": observation,
+                    "noise": noise,
+                    "offset": offset,
+                    "cross_covariance": cross_covariance,
+                },
+            )
+        return self._step_impl(
+            y,
+            mask=mask,
+            transitions=transitions,
+            process_noise=process_noise,
+            observation=observation,
+            noise=noise,
+            offset=offset,
+            cross_covariance=cross_covariance,
+        )
+
+    def _step_impl(
+        self,
+        y: Array,
+        *,
+        mask: Array | None = None,
+        transitions: Array | None = None,
+        process_noise: Array | None = None,
+        observation: Array | None = None,
+        noise: Array | None = None,
+        offset: Array | None = None,
+        cross_covariance: Array | None = None,
+    ) -> Self:
         prior = self._advance(self._pending, transitions, process_noise, offset, cross_covariance)
-        return prior.update(y, mask=mask, observation=observation, noise=noise)
+        return prior._update_impl(y, mask=mask, observation=observation, noise=noise)
 
 
 register_kinds(OnlineFilter)

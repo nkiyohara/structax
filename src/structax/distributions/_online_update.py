@@ -57,6 +57,9 @@ class Buffer:
     shape: Shape
     formed: bool = False
 
+    def __post_init__(self) -> None:
+        object.__setattr__(self, "shape", tuple(int(dim) for dim in self.shape))
+
 
 @dataclass(frozen=True)
 class Slot:
@@ -107,9 +110,10 @@ class Storage:
     def hold(self, name: str, array: Any) -> Any:
         """Return an executed array after checking its static shape against the budget."""
         planned = self.buffer(name).shape
-        if tuple(array.shape) != planned:
+        actual = tuple(int(dim) for dim in array.shape)
+        if actual != planned:
             raise RuntimeError(
-                f"online update formed {name!r} with shape {tuple(array.shape)}, budgeted {planned}"
+                f"online update formed {name!r} with shape {actual}, budgeted {planned}"
             )
         return array
 

@@ -11,8 +11,8 @@ import numpy as np
 
 from .. import kernels as k
 from .._domain import stop_gradient
-from ..backends import backend_of, canonical_dtype
-from ..kernels.safe_math import Gate, guarded_branch, weighted_norm_sq
+from ..backends import array_dtype, backend_of, canonical_dtype
+from ..kernels.safe_math import Gate, weighted_norm_sq
 from ..operators import Dense, Diagonal, Identity, Operator, Product, Selection
 from ..operators.helpers import checked_index_data
 from ._online_noise import (
@@ -21,7 +21,6 @@ from ._online_noise import (
     _any_subnormal,
     _cast,
     _diagonal_values,
-    _exact_nonzero,
     _is_subnormal,
     _rows,
     _scalar_pair3,
@@ -226,115 +225,149 @@ def _potter_underflow_ok(
     u_max: Any,
     rescale: Any,
     w_exp: Any = None,
+    *,
+    xp: Any = None,
+    real_dtype: Any = None,
+    row_complex: bool | None = None,
+    w_complex: bool | None = None,
 ) -> Any:
     """Cold check for dense Potter when u/column has tiny entries or inputs are subnormal."""
-    info = np.finfo(canonical_dtype(k.real(u_det)))
-    eps = info.eps
+    if xp is None:
+        xp = backend_of(root)
+    ops = xp.kernels
+    stop = xp.stop_gradient
+    if real_dtype is None:
+        real_dtype = canonical_dtype(ops["real"](u_det))
+    if row_complex is None:
+        row_complex = array_dtype(row_det).kind == "c"
+    if w_complex is None:
+        w_complex = array_dtype(w_det).kind == "c"
+    info = np.finfo(real_dtype)
+    eps = float(info.eps)
     tiny = float(info.tiny)
     fmax = float(info.max)
-    u_mag = k.component_abs(u_det)
-    row_mag = k.component_abs(row_det)
-    zero_s = k.zeros((), dtype=u_mag.dtype, like=u_mag)
-    fmax_s = k.ones((), dtype=u_mag.dtype, like=u_mag) * fmax
     scale = float(2.0 ** ((-info.minexp) // 2))
 
-    innov_mag = k.component_abs(stop_gradient(innovation))
-    innov_max = innov_mag if innov_mag.ndim == 0 else k.max(innov_mag)
-    active_obs = _exact_nonzero(w_det) & (innov_max > 0)
-    alpha2_det = 1 + stop_gradient(gain)
-    col_mag = k.component_abs(stop_gradient(column))
-    col_max = k.max(col_mag)
-    mean_old_mag = k.component_abs(stop_gradient(mean))
+    where = ops["where"]
+    maximum = ops["maximum"]
+    comp_abs = ops["component_abs"]
+    all_fn = ops["all"]
+    max_fn = ops["max"]
+    isfinite = ops["isfinite"]
+    is_zero = ops["is_zero"]
+    any_subnormal = ops["any_subnormal"]
+    real = ops["real"]
+    imag = ops["imag"]
+    abs_fn = ops["abs"]
+    ldexp = ops["ldexp"]
+    matmul = ops["matmul"]
+
+    u_mag = comp_abs(u_det)
+    row_mag = comp_abs(row_det)
+    zero_s = ops["zeros"](like=u_mag, shape=(), dtype=real_dtype)
+    fmax_s = ops["ones"](like=u_mag, shape=(), dtype=real_dtype) * fmax
+
+    innov_mag = comp_abs(stop(innovation))
+    innov_max = innov_mag if innov_mag.ndim == 0 else max_fn(innov_mag)
+    w_nz = (~is_zero(real(w_det)) | ~is_zero(imag(w_det))) if w_complex else ~is_zero(w_det)
+    active_obs = w_nz & (innov_max > 0)
+    alpha2_det = 1 + stop(gain)
+    col_mag = comp_abs(stop(column))
+    col_max = max_fn(col_mag)
+    mean_old_mag = comp_abs(stop(mean))
 
     # Any normal product a * b < tiny requires both a < 1 and b < 1, so scaling
     # [tiny, 1) entries by scale = 2^(-minexp/2) gives (1/tiny) * |S|@|u| and
     # (1/tiny) * |row|@|S| without underflow or overflow down to tiny².
-    s_abs = k.component_abs(stop_gradient(root))
-    s_row_max = k.max(s_abs, axis=1)
-    s_max = k.max(s_row_max)
-    coord_scale = k.maximum(mean_old_mag, _rows(s_row_max, mean_old_mag))
+    s_abs = comp_abs(stop(root))
+    s_row_max = max_fn(s_abs, axis=1)
+    s_max = max_fn(s_row_max)
+    coord_scale = maximum(mean_old_mag, _rows(s_row_max, mean_old_mag))
 
     # Per-channel bound on tiny * (w * |innov| / alpha²) without overflow or FTZ literals.
-    g_hi = k.maximum(w_det, innov_mag)
-    g_lo = k.where(w_det >= innov_mag, innov_mag, w_det)
+    g_hi = maximum(w_det, innov_mag)
+    g_lo = where(w_det >= innov_mag, innov_mag, w_det)
     tiny_g = ((tiny * g_hi) / alpha2_det) * g_lo
     if w_exp is not None:
-        tiny_g = k.ldexp(tiny_g, w_exp)
-    tiny_g_fin = k.isfinite(tiny_g)
-    tiny_g_safe = k.where(tiny_g_fin, tiny_g, fmax_s)
+        tiny_g = ldexp(tiny_g, w_exp)
+    tiny_g_fin = isfinite(tiny_g)
+    tiny_g_safe = where(tiny_g_fin, tiny_g, fmax_s)
     sub_g = 0.5 * tiny_g
 
-    mean_ch_max = k.max(mean_old_mag, axis=0)
-    col_true_max = k.where(
-        rescale, k.where(rescale, col_max, 0) * k.where(rescale, u_max, 0), col_max
-    )
+    mean_ch_max = max_fn(mean_old_mag, axis=0)
+    col_true_max = where(rescale, where(rescale, col_max, 0) * where(rescale, u_max, 0), col_max)
     if w_exp is not None:
-        tiny_s = k.ones((), dtype=u_mag.dtype, like=u_mag) * tiny
-        col_hi = col_true_max >= k.ldexp(tiny_s, -w_exp)
-        col_est = k.where(col_hi, k.ldexp(col_true_max, w_exp), col_true_max)
+        tiny_s = ops["ones"](like=u_mag, shape=(), dtype=real_dtype) * tiny
+        col_hi = col_true_max >= ldexp(tiny_s, -w_exp)
+        col_est = where(col_hi, ldexp(col_true_max, w_exp), col_true_max)
         step_est_ch = (col_est * (w_det / alpha2_det)) * innov_mag
-        step_est_ch = k.where(col_hi, step_est_ch, k.ldexp(step_est_ch, w_exp))
+        step_est_ch = where(col_hi, step_est_ch, ldexp(step_est_ch, w_exp))
     else:
         step_est_ch = (col_true_max * (w_det / alpha2_det)) * innov_mag
-    global_scale = k.maximum(
-        k.maximum(mean_ch_max, k.where(k.isfinite(step_est_ch), step_est_ch, 0)),
+    global_scale = maximum(
+        maximum(mean_ch_max, where(isfinite(step_est_ch), step_est_ch, 0)),
         s_max,
     )
-    sub_row_est = (sub_g * s_max) * s_max
-    sub_row_lost = _any_subnormal(row_det) & ~k.all(
-        ~((sub_row_est >= tiny) & (sub_row_est >= float(eps) * global_scale))
+    row_has_sub = (
+        (any_subnormal(real(row_det)) | any_subnormal(imag(row_det)))
+        if row_complex
+        else any_subnormal(row_det)
     )
+    sub_row_est = (sub_g * s_max) * s_max
+    sub_row_lost = row_has_sub & ~all_fn(
+        ~((sub_row_est >= tiny) & (sub_row_est >= eps * global_scale))
+    )
+    if w_complex:
+        wr, wi = real(w_det), imag(w_det)
+        w_is_sub = (~is_zero(wr) & (abs_fn(wr) < tiny)) | (~is_zero(wi) & (abs_fn(wi) < tiny))
+    else:
+        w_is_sub = ~is_zero(w_det) & (abs_fn(w_det) < tiny)
     sub_w_est = 0.5 * (((tiny * innov_mag) / alpha2_det) * col_true_max)
     sub_w_lost = (
-        _is_subnormal(w_det)
-        & (u_max > 0)
-        & ~k.all(~((sub_w_est >= tiny) & (sub_w_est >= float(eps) * global_scale)))
+        w_is_sub & (u_max > 0) & ~all_fn(~((sub_w_est >= tiny) & (sub_w_est >= eps * global_scale)))
     )
 
-    s_up = k.where((s_abs >= tiny) & (s_abs < 1), s_abs, 0) * scale
-    row_norm_abs = k.where(row_mag >= tiny, row_mag, 0)
-    row_up = k.where((row_mag >= tiny) & (row_mag < 1), row_mag, 0) * scale
-    u_norm_abs = k.where(u_mag >= tiny, u_mag, 0)
-    u_up = k.where((u_mag >= tiny) & (u_mag < 1), u_mag, 0) * scale
+    s_up = where((s_abs >= tiny) & (s_abs < 1), s_abs, 0) * scale
+    row_norm_abs = where(row_mag >= tiny, row_mag, 0)
+    row_up = where((row_mag >= tiny) & (row_mag < 1), row_mag, 0) * scale
+    u_norm_abs = where(u_mag >= tiny, u_mag, 0)
+    u_up = where((u_mag >= tiny) & (u_mag < 1), u_mag, 0) * scale
 
-    abs_u = row_norm_abs @ s_abs
-    abs_u_up = row_up @ s_up
-    u_flushed_up = k.where((u_mag < tiny) & (abs_u < tiny), abs_u_up, 0)
-    u_peak = k.max(u_flushed_up)
-    u_unit = guarded_branch(
-        u_peak > 0, lambda v, p: v / p, 0, u_flushed_up, u_peak, safe_true=(None, 1)
-    )
+    abs_u = matmul(row_norm_abs, s_abs)
+    abs_u_up = matmul(row_up, s_up)
+    u_flushed_up = where((u_mag < tiny) & (abs_u < tiny), abs_u_up, 0)
+    u_peak = max_fn(u_flushed_up)
+    u_pos = u_peak > 0
+    u_unit = where(u_pos, u_flushed_up / where(u_pos, u_peak, 1), 0)
 
-    abs_col_and_u = s_abs @ k.stack((u_norm_abs, u_unit), axis=1)
+    abs_col_and_u = matmul(s_abs, ops["stack"](u_norm_abs, u_unit, axis=1))
     abs_col = abs_col_and_u[:, 0]
     u_lost_unit = abs_col_and_u[:, 1]
-    u_peak_g = k.where(
+    u_peak_g = where(
         tiny_g_fin,
         u_peak * tiny_g_safe,
-        k.where(u_peak > 0, fmax_s, zero_s),
+        where(u_pos, fmax_s, zero_s),
     )
-    u_peak_g = k.where(k.isfinite(u_peak_g), u_peak_g, fmax_s)
+    u_peak_g = where(isfinite(u_peak_g), u_peak_g, fmax_s)
     u_lost_mean = _rows(u_lost_unit, mean_old_mag) * u_peak_g
 
-    abs_col_up = s_up @ u_up
-    col_lost_mean = k.where(
+    abs_col_up = matmul(s_up, u_up)
+    col_lost_mean = where(
         tiny_g_fin,
         _rows(abs_col_up, mean_old_mag) * tiny_g_safe,
-        k.where(_rows(abs_col_up, mean_old_mag) > 0, fmax_s, zero_s),
+        where(_rows(abs_col_up, mean_old_mag) > 0, fmax_s, zero_s),
     )
 
-    col_flushed = ~rescale & ~k.all(
+    col_flushed = ~rescale & ~all_fn(
         ~(
             _rows((col_mag < tiny) & (abs_col < tiny), mean_old_mag)
             & (col_lost_mean >= tiny)
-            & (col_lost_mean >= float(eps) * coord_scale)
+            & (col_lost_mean >= eps * coord_scale)
         )
     )
-    u_flushed = ~k.all(~((u_lost_mean >= tiny) & (u_lost_mean >= float(eps) * coord_scale)))
+    u_flushed = ~all_fn(~((u_lost_mean >= tiny) & (u_lost_mean >= eps * coord_scale)))
     rescaled_flushed = (
-        rescale
-        & (col_max < tiny)
-        & ~k.all(~((tiny_g >= tiny) & (tiny_g >= float(eps) * global_scale)))
+        rescale & (col_max < tiny) & ~all_fn(~((tiny_g >= tiny) & (tiny_g >= eps * global_scale)))
     )
     return ~active_obs | (
         ~sub_row_lost & ~sub_w_lost & ~col_flushed & ~u_flushed & ~rescaled_flushed
@@ -448,6 +481,11 @@ def potter_row(
             | _is_subnormal(w_det)
         )
 
+        xp = backend_of(root)
+        u_real_dtype = canonical_dtype(k.real(u_det))
+        row_complex = array_dtype(row_det).kind == "c"
+        w_complex = array_dtype(w_det).kind == "c"
+
         def check_underflow() -> Any:
             return _potter_underflow_ok(
                 root,
@@ -461,9 +499,12 @@ def potter_row(
                 u_max,
                 rescale,
                 w_exp,
+                xp=xp,
+                real_dtype=u_real_dtype,
+                row_complex=row_complex,
+                w_complex=w_complex,
             )
 
-        xp = backend_of(root)
         if not xp.is_concrete(need_check):
             skipped = k.ones((), dtype=np.bool_, like=gate.ok)
             gate = gate.require(xp.cond(need_check, check_underflow, lambda: skipped))
