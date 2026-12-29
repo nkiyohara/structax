@@ -179,6 +179,14 @@ def canonical_dtype(dtype, *, key=False) -> np.dtype | str:
     value = dtype
     if not isinstance(dtype, (type, np.dtype)):
         dtype = getattr(dtype, "dtype", dtype)
+        if type(dtype).__module__ == "torch":
+            # An import statement, which Dynamo runs where it traces one. It refuses
+            # to trace `import_module`, and the backend must load before Dynamo's graph ends.
+            from .torch import fast_numpy_dtype
+
+            _prepare_torch_trees()
+            dtype = fast_numpy_dtype(dtype)
+            return _key_dtype(value, dtype, "torch") if key else dtype
         if not key and _jax_ready and isinstance(dtype, np.dtype):
             # The common case once JAX is loaded: an array or a symbolic value with
             # a NumPy dtype, never a typed key, a PyTorch dtype or a bare type.
@@ -193,8 +201,6 @@ def canonical_dtype(dtype, *, key=False) -> np.dtype | str:
     if isinstance(dtype, str) and dtype == "key":
         return "key"
     if type(dtype).__module__ == "torch":
-        # An import statement, which Dynamo runs where it traces one. It refuses
-        # to trace `import_module`, and the backend must load before Dynamo's graph ends.
         from .torch import fast_numpy_dtype
 
         _prepare_torch_trees()

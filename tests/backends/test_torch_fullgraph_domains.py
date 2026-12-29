@@ -473,20 +473,59 @@ def test_opaque_slot_cache_is_bounded_for_distinct_limits():
     # Pin 265 distinct Limits instances; existing live compiled graphs must NOT lose
     # their opaque slots or fail on reuse.
     first_slot = stx_torch._pin_opaque_raw(stx.Limits(max_dense_entries=900_000))
-    for offset in range(1, 266):
-        lim = stx.Limits(max_dense_entries=900_000 + offset)
-        layout = stx_torch._layout_domain(lim, [])
-        assert stx_torch._restore_domain(layout, ()) == lim
+    expected_limits = [stx.Limits(max_dense_entries=900_000 + offset) for offset in range(1, 266)]
+    restored_limits = [
+        stx_torch._restore_domain(stx_torch._layout_domain(lim, []), ()) for lim in expected_limits
+    ]
+    assert restored_limits == expected_limits
     assert hasattr(stx_torch._opaque_box, first_slot)
 
     reused = warmed(probe)
     torch.testing.assert_close(reused, expected, rtol=1e-6, atol=1e-6)
 
     # After torch._dynamo.reset() discards compiled graphs, old instance slots are
-    # purged on the next pin so repeated distinct Limits cannot leak across resets.
+    # purged on the next pin even if an unrelated torch.compile runs in between.
     torch._dynamo.reset()
-    stx_torch._pin_opaque_raw(stx.Limits(max_dense_entries=999_999))
+    unrelated = torch.compile(lambda x: x + 1.0, fullgraph=True, backend="eager")
+    torch.testing.assert_close(unrelated(probe), probe + 1.0)
+    next_slot = stx_torch._pin_opaque_raw(stx.Limits(max_dense_entries=999_999))
     assert not hasattr(stx_torch._opaque_box, first_slot)
+    assert hasattr(stx_torch._opaque_box, next_slot)
+
+
+def test_opaque_slot_reset_pruning_across_intervening_compile():
+    from structax.backends import torch as stx_torch
+
+    cov = torch.eye(3, dtype=torch.float64) * 2.0
+    probe = torch.tensor([0.5, -0.25, 1.0], dtype=torch.float64)
+    cap_104 = stx.Limits(max_dense_entries=104)
+    cap_105 = stx.Limits(max_dense_entries=105)
+    c104 = torch.compile(
+        lambda c: Gaussian.from_covariance(
+            stx.dense(c, stx.positive_definite), limits=cap_104
+        ).online(),
+        fullgraph=True,
+        backend="eager",
+    )
+    c104(cov)
+    torch._dynamo.reset()
+    plain = torch.compile(lambda x: x + 1.0, fullgraph=True, backend="eager")
+    torch.testing.assert_close(plain(probe), probe + 1.0)
+    c105 = torch.compile(
+        lambda c: Gaussian.from_covariance(
+            stx.dense(c, stx.positive_definite), limits=cap_105
+        ).online(),
+        fullgraph=True,
+        backend="eager",
+    )
+    c105(cov)
+    pinned_caps = [
+        v.max_dense_entries
+        for v in vars(stx_torch._opaque_box).values()
+        if isinstance(v, stx.Limits)
+    ]
+    assert 104 not in pinned_caps
+    assert 105 in pinned_caps
 
 
 @pytest.mark.parametrize("compiler", _COMPILERS)
@@ -651,3 +690,92 @@ torch.testing.assert_close(first, ref, rtol=1e-6, atol=1e-6)
             check=False,
         )
         assert proc.returncode == 0, f"stdout:\n{proc.stdout}\nstderr:\n{proc.stderr}"
+
+
+def test_cold_start_build_inside_compiled_grad_jvp_and_grad_and_value():
+    """Fresh subprocesses with NO prior Structax Torch call before torch.compile(grad/jvp)."""
+    scripts = [
+        # Order A (torch then structax): Gaussian built inside compiled grad
+        """
+import torch
+import structax as stx
+from structax.distributions import Gaussian
+
+e = torch.eye(2, dtype=torch.float64)
+y = torch.zeros(2, dtype=torch.float64)
+w = torch.tensor(1.5, dtype=torch.float64)
+
+def loss(scale):
+    return Gaussian.from_covariance(
+        stx.dense(e * scale, stx.positive_definite)
+    ).log_prob(y)
+
+compiled_grad = torch.compile(torch.func.grad(loss), fullgraph=True, backend="aot_eager")
+got = compiled_grad(w)
+ref = torch.func.grad(loss)(w)
+torch.testing.assert_close(got, ref, rtol=1e-6, atol=1e-6)
+""",
+        # Order B (structax then torch): OnlineGaussian built inside compiled grad_and_value + jvp
+        """
+import structax as stx
+from structax.distributions import Gaussian
+import torch
+
+e = torch.eye(2, dtype=torch.float64)
+h = stx.identity(2)
+y = torch.ones(2, dtype=torch.float64)
+w = torch.tensor(2.0, dtype=torch.float64)
+t = torch.tensor(1.0, dtype=torch.float64)
+
+def loss(scale):
+    prior = Gaussian.from_covariance(stx.dense(e * scale, stx.positive_definite))
+    return prior.online().condition(h, y, noise=0.5).variance().sum()
+
+compiled_gv = torch.compile(torch.func.grad_and_value(loss), fullgraph=True, backend="aot_eager")
+g_got, v_got = compiled_gv(w)
+g_ref, v_ref = torch.func.grad_and_value(loss)(w)
+torch.testing.assert_close(g_got, g_ref, rtol=1e-6, atol=1e-6)
+torch.testing.assert_close(v_got, v_ref, rtol=1e-6, atol=1e-6)
+
+compiled_jvp = torch.compile(
+    lambda s, ds: torch.func.jvp(loss, (s,), (ds,)),
+    fullgraph=True,
+    backend="aot_eager",
+)
+p_got, dp_got = compiled_jvp(w, t)
+p_ref, dp_ref = torch.func.jvp(loss, (w,), (t,))
+torch.testing.assert_close(p_got, p_ref, rtol=1e-6, atol=1e-6)
+torch.testing.assert_close(dp_got, dp_ref, rtol=1e-6, atol=1e-6)
+""",
+        # Cold-start LinearGaussianStateSpace.filter & OnlineFilter built inside compiled grad
+        """
+import torch
+from structax.state_space import LinearGaussianStateSpace
+
+f = torch.tensor([[0.9, 0.1], [0.0, 0.85]], dtype=torch.float64)
+q = torch.tensor([[0.2, 0.02], [0.02, 0.15]], dtype=torch.float64)
+h = torch.tensor([[1.0, -0.3]], dtype=torch.float64)
+r = torch.tensor([[0.25]], dtype=torch.float64)
+y = torch.tensor([[0.5], [-0.2]], dtype=torch.float64)
+w = torch.tensor(1.0, dtype=torch.float64)
+
+def loss(scale):
+    model = LinearGaussianStateSpace(f, q, h, r * scale)
+    return model.filter(y).log_likelihood + model.online().step(y[0]).log_likelihood
+
+compiled_grad = torch.compile(torch.func.grad(loss), fullgraph=True, backend="aot_eager")
+got = compiled_grad(w)
+ref = torch.func.grad(loss)(w)
+torch.testing.assert_close(got, ref, rtol=1e-6, atol=1e-6)
+""",
+    ]
+    results = [
+        subprocess.run([sys.executable, "-c", script], capture_output=True, text=True, check=False)
+        for script in scripts
+    ]
+    failures = [
+        f"case {i} rc={r.returncode}\nstdout:\n{r.stdout}\nstderr:\n{r.stderr}"
+        for i, r in enumerate(results)
+        if r.returncode != 0
+    ]
+    assert not failures, "\n---\n".join(failures)
