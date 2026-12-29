@@ -49,13 +49,13 @@ class OnlineFilter(PyTreeNode):
     _mean: Any
     covariance: Any
     log_likelihood: Any
-    status: Any = status_field(lambda _: len(Status))
     _time: Any
     _pending: Any
     _y: Any
     _mask: Any
     _h: Any
     _r: Any
+    status: Any = status_field(lambda _: len(Status))
 
     @classmethod
     def _start(cls, model):
@@ -67,17 +67,17 @@ class OnlineFilter(PyTreeNode):
         time = xp.zeros_like(model._time_status)
         status = _finite(xp.maximum(model._time_status, pd_status(p)), mean)
         state = cls(
-            model,
-            mean,
-            p,
-            xp.zeros_like(xp.real(mean[0])),
-            status,
-            time,
-            time != 0,
-            y,
-            xp.zeros_like(y, dtype=xp.bool),
-            h,
-            _eye(r),
+            _model=model,
+            _mean=mean,
+            covariance=p,
+            log_likelihood=xp.zeros_like(xp.real(mean[0])),
+            _time=time,
+            _pending=xp.zeros_like(time, dtype=xp.bool),
+            _y=y,
+            _mask=xp.zeros_like(y, dtype=xp.bool),
+            _h=h,
+            _r=_eye(r),
+            status=status,
         )
         return state._commit(mean, p, state.log_likelihood, status, (mean, p))
 
@@ -155,7 +155,7 @@ class OnlineFilter(PyTreeNode):
         if offset is not None:
             b = xp.where(active, _array(offset, b, b.shape, "offset"), b)
         status = _finite(xp.maximum(self.status, pd_status(q)), f, b)
-        sources = (self._mean, self.covariance, f, q, b)
+        sources: tuple[Any, ...] = (self._mean, self.covariance, f, q, b)
         if cross_covariance is not None or model.cross_covariance is not None:
             if model.cross_covariance is None:
                 s = _array(cross_covariance, f, (f.shape[0], self._y.shape[0]), "cross_covariance")
