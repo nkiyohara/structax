@@ -438,6 +438,8 @@ def test_kernel_kinds_identify_factorizations_and_iterations():
         "_sparse_qr_factor": "factorization",
         "_sparse_update": "factorization",
         "cholesky_update": "factorization",
+        "cholesky_append": "factorization",
+        "cholesky_delete": "factorization",
         "hermitian_banded_eigh": "factorization",
         "qr_update": "factorization",
         "qz": "factorization",

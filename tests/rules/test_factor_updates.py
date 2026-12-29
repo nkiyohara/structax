@@ -1209,3 +1209,212 @@ def test_bordered_cholesky_torch_ad_recover_and_compile(dtype):
         assert int(code_dc) == 0
         (g_dc,) = torch.autograd.grad(out_dc.sum(), l_dc)
         assert torch.isfinite(g_dc).all()
+
+
+@pytest.mark.torch
+def test_delete_cholesky_torch_sliding_window_without_context_manager():
+    """Deleting first/last index on Torch must not mix backends when default backend is JAX."""
+    torch = pytest.importorskip("torch")
+    rng = np.random.default_rng(505)
+    raw = rng.normal(size=(5, 5))
+    a_np = raw @ raw.T + 6.0 * np.eye(5)
+    l_np = np.linalg.cholesky(a_np)
+    l_t = torch.tensor(l_np, dtype=torch.float64)
+    rhs_t = torch.tensor([1.0, 2.0, 3.0, 4.0], dtype=torch.float64)
+
+    for idx, kept in ((0, [1, 2, 3, 4]), (4, [0, 1, 2, 3])):
+        deleted = updates.delete_cholesky(triangular(l_t), idx)
+        assert int(deleted.status) == stx.Status.OK
+        sub = a_np[np.ix_(kept, kept)]
+        sol = stx.results(stx.solve(deleted, rhs_t))
+        assert sol.ok
+        np.testing.assert_allclose(
+            to_host_array(sol.value), np.linalg.solve(sub, to_host_array(rhs_t)), rtol=1e-12
+        )
+        det = stx.results(stx.logdet(deleted))
+        assert det.ok
+        np.testing.assert_allclose(to_host_array(det.value), np.linalg.slogdet(sub)[1], rtol=1e-12)
+        applied = stx.results(stx.apply(deleted, rhs_t))
+        assert applied.ok
+        np.testing.assert_allclose(
+            to_host_array(applied.value), sub @ to_host_array(rhs_t), rtol=1e-12
+        )
+
+
+def test_delete_cholesky_extreme_pivot_ratio_logdet(registered_backend):
+    """Deleting index 0 when L[1,1] << L[1,0] must preserve logdet = log(2) without cancellation."""
+    convert = registered_backend.array
+    l_np = np.array([[1.0, 0.0, 0.0], [1.0, 1e-18, 0.0], [1.0, 1.0, 1.0]], dtype=np.float64)
+    deleted = updates.delete_cholesky(triangular(convert(l_np)), 0)
+    assert int(deleted.status) == stx.Status.OK
+    root = root_values(deleted)
+    expected_sub = (l_np @ l_np.T)[1:, 1:]
+    np.testing.assert_allclose(root @ root.T, expected_sub, rtol=1e-12, atol=1e-14)
+    det = stx.results(stx.logdet(deleted))
+    assert det.ok
+    np.testing.assert_allclose(to_host_array(det.value), np.log(2.0), rtol=1e-12, atol=1e-12)
+
+
+def test_delete_and_update_cholesky_nan_free_recover_vjp_extreme_cases(autodiff_backend):
+    """Extreme ratios, subnormal diagonals, and near-max columns leak zero NaNs via stx.recover."""
+    name = autodiff_backend.name
+    cases = [
+        # Huge ratio L[1, 0] / L[1, 1] in float32.
+        (np.array([[1.0, 0.0], [1e15, 1e-30]], dtype=np.float32), np.float32),
+        # Subnormal diagonal in float32 and float64.
+        (np.array([[1.0, 0.0], [0.5, 1e-39]], dtype=np.float32), np.float32),
+        (np.array([[1.0, 0.0], [0.5, 1e-309]], dtype=np.float64), np.float64),
+        # Near-max column entries that overflow arithmetic in float32.
+        (
+            np.array([[1.0, 0.0, 0.0], [3e38, 3e38, 0.0], [3e38, 3e38, 1.0]], dtype=np.float32),
+            np.float32,
+        ),
+    ]
+    for l_np, dtype in cases:
+        n = l_np.shape[0]
+        fb_np = np.eye(n, dtype=dtype)
+        u_np = np.ones((n, 1), dtype=dtype) * np.array(3e38 if n == 3 else 1.0, dtype=dtype)
+        if name == "jax":
+            l_arr = jnp.asarray(l_np)
+            fb_arr = jnp.asarray(fb_np)
+            u_arr = jnp.asarray(u_np)
+
+            def del_loss(x):
+                trial = updates.delete_cholesky(triangular(x), 0)
+                fb = updates.delete_cholesky(triangular(fb_arr), 0)
+                rec = stx.recover(trial, fb)
+                return jnp.sum(rec.factorization.factors[0].matrix)
+
+            def upd_loss(x):
+                trial = updates.update_cholesky(triangular(x), u_arr)
+                fb = updates.update_cholesky(triangular(fb_arr), jnp.zeros_like(u_arr))
+                rec = stx.recover(trial, fb)
+                return jnp.sum(rec.factorization.factors[0].matrix)
+
+            g_del = jax.jit(jax.grad(del_loss))(l_arr)
+            g_upd = jax.jit(jax.grad(upd_loss))(l_arr)
+            assert np.all(np.isfinite(to_host_array(g_del)))
+            assert np.all(np.isfinite(to_host_array(g_upd)))
+        else:
+            torch = pytest.importorskip("torch")
+            with stx.use_backend("torch"):
+                l_t = torch.tensor(l_np, requires_grad=True)
+                fb_t = torch.tensor(fb_np)
+                trial = updates.delete_cholesky(triangular(l_t), 0)
+                fb = updates.delete_cholesky(triangular(fb_t), 0)
+                rec = stx.recover(trial, fb)
+                (g_del,) = torch.autograd.grad(rec.factorization.factors[0].matrix.sum(), l_t)
+                assert torch.isfinite(g_del).all()
+
+                l_u = torch.tensor(l_np, requires_grad=True)
+                u_t = torch.tensor(u_np)
+                trial_u = updates.update_cholesky(triangular(l_u), u_t)
+                fb_u = updates.update_cholesky(triangular(fb_t), torch.zeros_like(u_t))
+                rec_u = stx.recover(trial_u, fb_u)
+                (g_upd,) = torch.autograd.grad(rec_u.factorization.factors[0].matrix.sum(), l_u)
+                assert torch.isfinite(g_upd).all()
+
+
+def test_delete_cholesky_complex_hessian_at_zero(autodiff_backend):
+    """Complex deletion sqrt(1 + |x|^2) must have exact Hessian 1.0 at x = 0."""
+    if autodiff_backend.name == "jax":
+
+        def f(x):
+            l_mat = jnp.array([[1.0 + 0j, 0.0 + 0j], [x + 0j, 1.0 + 0j]], dtype=jnp.complex128)
+            out, _ = cholesky_delete(l_mat, indices=(0,))
+            return jnp.real(out[0, 0])
+
+        val, hess = jax.jvp(jax.grad(f), (0.0,), (1.0,))
+        np.testing.assert_allclose(to_host_array(val), 0.0, atol=1e-14)
+        np.testing.assert_allclose(to_host_array(hess), 1.0, rtol=1e-12, atol=1e-12)
+    else:
+        torch = pytest.importorskip("torch")
+        with stx.use_backend("torch"):
+            x = torch.tensor(0.0, dtype=torch.float64, requires_grad=True)
+            zero = torch.zeros((), dtype=torch.complex128)
+            one = torch.ones((), dtype=torch.complex128)
+            l_mat = torch.stack(
+                [torch.stack([one, zero]), torch.stack([x.to(torch.complex128), one])]
+            )
+            out, code = cholesky_delete(l_mat, indices=(0,))
+            assert int(code) == 0
+            (g1,) = torch.autograd.grad(out[0, 0].real, x, create_graph=True)
+            (g2,) = torch.autograd.grad(g1, x)
+            np.testing.assert_allclose(g1.item(), 0.0, atol=1e-14)
+            np.testing.assert_allclose(g2.item(), 1.0, rtol=1e-12, atol=1e-12)
+
+
+def test_delete_cholesky_storage_limit_charges_working_buffers(registered_backend):
+    """Deleting 128 of 129 indices must charge temporary O(n^2) working storage against Limits."""
+    convert = registered_backend.array
+    l_op = triangular(convert(np.eye(129, dtype=np.float64)))
+    with pytest.raises(stx.Unsupported, match="Limits.max_stored_entries"):
+        updates.delete_cholesky(l_op, list(range(128)), limits=stx.Limits(max_stored_entries=5))
+
+
+def test_append_cholesky_f32_singular_schur_and_subnormal_gram_loss(registered_backend):
+    """Guard float32 Gram summation rounding (exact S=0) and subnormal Gram underflow."""
+    convert = registered_backend.array
+    # Exact singular S = (1 + 2^-17) - (1^2 + 128 * 2^-24) = 0 in float32.
+    l_id = triangular(convert(np.eye(129, dtype=np.float32)))
+    b_sing = np.full((129, 1), np.float32(2.0**-12), dtype=np.float32)
+    b_sing[0, 0] = np.float32(1.0)
+    d_sing = np.array([[np.float32(1.0 + 2.0**-17)]], dtype=np.float32)
+    res_sing = updates.append_cholesky(l_id, convert(b_sing), convert(d_sing))
+    assert int(res_sing.status) != stx.Status.OK
+    assert np.isnan(root_values(res_sing)).all()
+
+    # Subnormal Gram product B^2 = 1e-38 < float32.tiny while D = 4e-38 is normal:
+    # scaled Gram must compute exact L_S = sqrt(3) * 1e-19 (0% error, never 15.47%).
+    l1 = triangular(convert(np.ones((1, 1), dtype=np.float32)))
+    b_sub = convert(np.array([[np.float32(1e-19)]], dtype=np.float32))
+    d_sub = convert(np.array([[np.float32(4e-38)]], dtype=np.float32))
+    res_sub = updates.append_cholesky(l1, b_sub, d_sub)
+    assert int(res_sub.status) == stx.Status.OK
+    np.testing.assert_allclose(
+        root_values(res_sub)[1, 1], np.sqrt(3.0) * 1e-19, rtol=1e-5, atol=0.0
+    )
+
+    # Subnormal final Cholesky diagonal must fail closed as UNRESOLVED.
+    l_tiny_d = updates.append_cholesky(
+        triangular(convert(np.ones((1, 1), dtype=np.float32))),
+        convert(np.zeros((1, 1), dtype=np.float32)),
+        convert(np.array([[np.float32(1e-42)]], dtype=np.float32)),
+    )
+    assert int(l_tiny_d.status) != stx.Status.OK
+    assert np.isnan(root_values(l_tiny_d)).all()
+
+
+def test_append_cholesky_jvp_extreme_scale_no_overflow(autodiff_backend):
+    """JVP for L=1, B=0, D=1e-300, dD=1e20 must give finite 5e169 without L_S^{-2} overflow."""
+    expected = 5e169
+    if autodiff_backend.name == "jax":
+        l_j = jnp.ones((1, 1), dtype=jnp.float64)
+        b_j = jnp.zeros((1, 1), dtype=jnp.float64)
+        d_j = jnp.array([[1e-300]], dtype=jnp.float64)
+        dd_j = jnp.array([[1e20]], dtype=jnp.float64)
+
+        val, tan = jax.jit(
+            lambda: jax.jvp(
+                lambda d_arg: cholesky_append(l_j, b_j, d_arg)[0],
+                (d_j,),
+                (dd_j,),
+            )
+        )()
+        assert np.all(np.isfinite(to_host_array(val)))
+        assert np.all(np.isfinite(to_host_array(tan)))
+        np.testing.assert_allclose(to_host_array(tan)[1, 1], expected, rtol=1e-12)
+    else:
+        torch = pytest.importorskip("torch")
+        with stx.use_backend("torch"):
+            l_t = torch.ones((1, 1), dtype=torch.float64)
+            b_t = torch.zeros((1, 1), dtype=torch.float64)
+            d_t = torch.tensor([[1e-300]], dtype=torch.float64)
+            dd_t = torch.tensor([[1e20]], dtype=torch.float64)
+            val, tan = torch.func.jvp(
+                lambda d_arg: cholesky_append(l_t, b_t, d_arg)[0],
+                (d_t,),
+                (dd_t,),
+            )
+            assert torch.isfinite(val).all() and torch.isfinite(tan).all()
+            np.testing.assert_allclose(tan[1, 1].item(), expected, rtol=1e-12)

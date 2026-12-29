@@ -283,7 +283,7 @@ def append_cholesky(
     _budget(
         limits,
         flops=n * n * width + n * width * width + (width**3) / 3,
-        memory=(n + width) ** 2 + n * width + width**2,
+        memory=(n + width) ** 2 + n * n + 2 * n * width + 2 * width**2,
         formed=formed,
         inputs=inputs,
     )
@@ -332,7 +332,7 @@ def delete_cholesky(
     _budget(
         limits,
         flops=16 * tail * tail * len(deleted),
-        memory=m * m + 2 * tail * tail + 2 * tail,
+        memory=n * n + m * m + 2 * tail * tail + tail * (n + len(deleted) + 2),
         formed=(n, n) if banded else None,
         inputs=lower.bands if banded else (lower.matrix,),
     )
@@ -350,7 +350,7 @@ def delete_cholesky(
         deleted_set = set(deleted)
         kept = tuple(i for i in range(n) if i not in deleted_set)
         if kept == tuple(range(kept[0], kept[-1] + 1)):
-            selector = selection(range(kept[0], kept[-1] + 1), n)
+            selector = selection(range(kept[0], kept[-1] + 1), n, like=lower_matrix)
         else:
             selector = selection(
                 np.asarray(kept, dtype=np.int32), n, distinct=True, like=lower_matrix

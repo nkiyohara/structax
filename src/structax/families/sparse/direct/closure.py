@@ -157,8 +157,10 @@ def _check_hermitian_eager(
     finite: Any,
     lower_slots: tuple[int, ...],
     upper_slots: tuple[int, ...],
+    diag_i_slots: tuple[int, ...],
+    diag_j_slots: tuple[int, ...],
     n: int,
-    dtype: np.dtype,
+    dtype: np.dtype[Any],
 ) -> Any:
     safe_values = k.where(k.isfinite(values), values, 0)
     padded = k.concatenate((safe_values, k.zeros((1,), dtype=dtype, like=safe_values)))
@@ -166,12 +168,18 @@ def _check_hermitian_eager(
         return padded, finite
     lower = k.gather(padded, _indices(lower_slots, padded))
     upper = k.gather(padded, _indices(upper_slots, padded))
-    scale = k.max(k.abs(safe_values))
+    diag_i = k.gather(padded, _indices(diag_i_slots, padded))
+    diag_j = k.gather(padded, _indices(diag_j_slots, padded))
+    # Compare each mirror pair against its own magnitude and the geometric mean
+    # of its diagonal entries so an unrelated large block cannot mask asymmetry.
+    pair_scale = k.maximum(k.abs(lower), k.abs(upper))
+    diag_scale = k.mul(k.sqrt(k.abs(diag_i)), k.sqrt(k.abs(diag_j)))
+    local_scale = k.maximum(pair_scale, diag_scale)
     error = k.abs(k.sub(k.mul(lower, 0.5), k.mul(k.conj(upper), 0.5)))
     holds = (
         finite
-        & k.isfinite(scale)
-        & k.all(error <= k.mul(0.5 * structure_tolerance(n, dtype), scale))
+        & k.all(k.isfinite(local_scale))
+        & k.all(error <= k.mul(0.5 * structure_tolerance(n, dtype), local_scale))
     )
     return padded, holds
 
@@ -194,8 +202,13 @@ class SparseFactorClosure:
     _upper_slots: tuple[int, ...]
     _herm_lower_slots: tuple[int, ...]
     _herm_upper_slots: tuple[int, ...]
+    _herm_diag_i_slots: tuple[int, ...]
+    _herm_diag_j_slots: tuple[int, ...]
     _work: int
     _depth: int
+    _input_coalesce: tuple[int, ...] | None = None
+    _input_nnz: int | None = None
+    _input_conjugate: bool = False
 
     @property
     def shape(self) -> tuple[int, int]:
@@ -278,9 +291,10 @@ class SparseFactorClosure:
                 f"got {type(source).__name__}"
             )
         values = array_input(source, 1)
-        if int(values.shape[0]) != self.nnz:
+        expected_len = self.nnz if self._input_nnz is None else self._input_nnz
+        if int(values.shape[0]) != expected_len:
             raise ValueError(
-                f"sparse values length mismatch: expected {self.nnz} entries for the "
+                f"sparse values length mismatch: expected {expected_len} entries for the "
                 f"closure pattern, got {int(values.shape[0])}"
             )
 
@@ -299,6 +313,9 @@ class SparseFactorClosure:
             kind=self.kind,
             ordering=SparseOrdering(ordering),
             max_nnz=resolved_max_nnz,
+            input_coalesce=self._input_coalesce,
+            input_nnz=self._input_nnz,
+            input_conjugate=self._input_conjugate,
         )
 
     def factor(
@@ -321,16 +338,32 @@ class SparseFactorClosure:
         else:
             raw = snapshot(array_input(source, 1))
             dtype = _resolve_working_dtype(raw, limits)
-            op = static_sparse(
-                raw,
-                self.rows,
-                self.cols,
-                self.shape,
-                *self.properties,
-                ordering=self.ordering,
-                max_nnz=self.max_nnz,
-            )
-            values = k.astype(raw, dtype=dtype)
+            if self._input_coalesce is None and not self._input_conjugate:
+                op = static_sparse(
+                    raw,
+                    self.rows,
+                    self.cols,
+                    self.shape,
+                    *self.properties,
+                    ordering=self.ordering,
+                    max_nnz=self.max_nnz,
+                )
+                values = k.astype(raw, dtype=dtype)
+            else:
+                op = assume(
+                    StaticSparse(
+                        raw,
+                        self.rows,
+                        self.cols,
+                        self.shape,
+                        self._input_coalesce,
+                        self.ordering,
+                        self.max_nnz,
+                        orientation="conjugate" if self._input_conjugate else "plain",
+                    ),
+                    *self.properties,
+                )
+                values = k.astype(stored_values(op, dtype=dtype), dtype=dtype)
 
         n = self.shape[0]
         rows_idx, ptr_idx, options = _elimination_indices(
@@ -356,6 +389,8 @@ class SparseFactorClosure:
                 finite,
                 self._herm_lower_slots,
                 self._herm_upper_slots,
+                self._herm_diag_i_slots,
+                self._herm_diag_j_slots,
                 n,
                 dtype,
             )
@@ -454,6 +489,9 @@ def _build_closure(
     kind: FactorKind,
     ordering: SparseOrdering,
     max_nnz: int | None,
+    input_coalesce: tuple[int, ...] | None = None,
+    input_nnz: int | None = None,
+    input_conjugate: bool = False,
 ) -> SparseFactorClosure:
     n = shape[0]
     if kind == "cholesky":
@@ -489,6 +527,8 @@ def _build_closure(
         pairs = sorted({(max(i, j), min(i, j)) for i, j in pattern_map})
         herm_lower = tuple(pattern_map.get(p, sentinel) for p in pairs)
         herm_upper = tuple(pattern_map.get((p[1], p[0]), sentinel) for p in pairs)
+        herm_diag_i = tuple(pattern_map.get((p[0], p[0]), sentinel) for p in pairs)
+        herm_diag_j = tuple(pattern_map.get((p[1], p[1]), sentinel) for p in pairs)
     else:
         row_inv = _inverse_order(row_perm)
         col_inv = _inverse_order(col_perm)
@@ -503,6 +543,8 @@ def _build_closure(
         )
         herm_lower = ()
         herm_upper = ()
+        herm_diag_i = ()
+        herm_diag_j = ()
 
     ptr = analysis.column_ptr
     work = _elimination_work(ptr)
@@ -528,8 +570,13 @@ def _build_closure(
         _upper_slots=upper_slots,
         _herm_lower_slots=herm_lower,
         _herm_upper_slots=herm_upper,
+        _herm_diag_i_slots=herm_diag_i,
+        _herm_diag_j_slots=herm_diag_j,
         _work=work,
         _depth=depth,
+        _input_coalesce=input_coalesce,
+        _input_nnz=len(rows) if input_nnz is None else input_nnz,
+        _input_conjugate=input_conjugate,
     )
 
 
@@ -580,6 +627,14 @@ def sparse_factor_closure(
     resolved_ordering = a.ordering if ordering is None else SparseOrdering(ordering)
     resolved_max_nnz = a.max_nnz if max_nnz is None else static_size(max_nnz, "max_nnz")
     canon_rows, canon_cols = _canonical_coordinates(a)
+    raw_to_stored = a.coalesce if a.coalesce is not None else tuple(range(len(a.rows)))
+    reorder = _canonical_order(a)
+    if reorder is not None:
+        stored_to_canon = _inverse_order(reorder)
+        raw_to_canon = tuple(stored_to_canon[q] for q in raw_to_stored)
+    else:
+        raw_to_canon = raw_to_stored
+    input_coalesce = None if raw_to_canon == tuple(range(len(canon_rows))) else raw_to_canon
     return _build_closure(
         (int(a.shape[0]), int(a.shape[1])),
         canon_rows,
@@ -587,4 +642,7 @@ def sparse_factor_closure(
         kind=resolved_kind,
         ordering=resolved_ordering,
         max_nnz=resolved_max_nnz,
+        input_coalesce=input_coalesce,
+        input_nnz=len(raw_to_canon),
+        input_conjugate=a.orientation in ("adjoint", "conjugate"),
     )

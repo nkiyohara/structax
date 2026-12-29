@@ -450,3 +450,65 @@ def test_closure_limits_jax_jit_and_recover():
         np.linalg.solve(m, np.ones(9, dtype=np.float32)),
         rtol=2e-5,
     )
+
+
+def test_closure_unsorted_template_coordinates_match_raw_values():
+    """Raw 1-D values passed to a closure built from unsorted COO follow template order."""
+    vals = np.array([5.0, 2.0, 3.0], dtype=np.float64)
+    template = static_sparse(vals, [0, 0, 1], [1, 0, 1], (2, 2), ordering="natural")
+    expected = np.array([[2.0, 5.0], [0.0, 3.0]], dtype=np.float64)
+    rhs = np.array([1.0, 2.0], dtype=np.float64)
+
+    closure = sparse_factor_closure(template)
+    for f in (
+        closure.factor(template, limits=LIMITS),
+        closure.factor(template.values, limits=LIMITS),
+        closure.with_ordering("amd").factor(template.values, limits=LIMITS),
+    ):
+        assert int(f.status) == stx.Status.OK
+        sol = stx.results(stx.solve(f, rhs), limits=LIMITS)
+        assert sol.ok
+        np.testing.assert_allclose(sol.value, np.linalg.solve(expected, rhs), rtol=1e-12)
+
+    # Also verify unsorted + duplicate SPD coordinates with raw value vector.
+    spd_vals = np.array([1.0, 2.0, 1.0, 5.0, 2.0], dtype=np.float64)
+    spd_tpl = static_sparse(
+        spd_vals,
+        [0, 0, 1, 1, 0],
+        [1, 0, 0, 1, 0],
+        (2, 2),
+        stx.positive_definite,
+        ordering="natural",
+    )
+    spd_expected = np.array([[4.0, 1.0], [1.0, 5.0]], dtype=np.float64)
+    spd_closure = sparse_factor_closure(spd_tpl)
+    f_raw = spd_closure.factor(spd_tpl.values, limits=LIMITS)
+    assert int(f_raw.status) == stx.Status.OK
+    sol_raw = stx.results(stx.solve(f_raw, rhs), limits=LIMITS)
+    assert sol_raw.ok
+    np.testing.assert_allclose(sol_raw.value, np.linalg.solve(spd_expected, rhs), rtol=1e-12)
+
+
+@pytest.mark.parametrize("dtype", [np.float32, np.float64, np.complex64, np.complex128])
+@pytest.mark.parametrize("kind", ["cholesky", "ldlt"])
+def test_closure_pair_local_hermitian_check_rejects_large_block_masking(backend, dtype, kind):
+    """A large unrelated diagonal entry (1e30) must not mask an asymmetric singular block."""
+    convert = backend.array
+    big = 1e15 if dtype in (np.float32, np.complex64) else 1e30
+    mat = np.array(
+        [
+            [big, 0.0, 0.0],
+            [0.0, 2.0, 8.0],
+            [0.0, 0.5, 2.0],
+        ],
+        dtype=dtype,
+    )
+    props = (stx.positive_definite,) if kind == "cholesky" else (stx.hermitian,)
+    op = _as_static(mat, *props, convert=convert, ordering="natural")
+    closure = sparse_factor_closure(op, kind=kind)
+    factored = closure.factor(op, limits=LIMITS)
+    assert int(factored.status) == stx.Status.VIOLATED
+    rhs = convert(np.ones(3, dtype=dtype))
+    sol = stx.results(stx.solve(factored, rhs), limits=LIMITS, verify_residuals=False)
+    assert int(sol.status) == stx.Status.VIOLATED
+    assert np.isnan(to_host_array(sol.value)).all()
