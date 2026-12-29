@@ -25,5 +25,5 @@ def saturate(engine, queries, split_guards):
             engine.state.egraph.add(unguarded.operator)
         if allowance := readout_allowance(query, limits):
             for op in (query.operator, unguarded.operator):
-                engine.state.readout_limits[operand(op, engine.backend)] = allowance
+                engine.state.allow_readout(operand(op, engine.backend), allowance)
     engine.state.egraph.saturate(rules, limits)

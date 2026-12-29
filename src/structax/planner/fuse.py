@@ -53,7 +53,7 @@ def fuse(engine, graph, premises):
                 if alternative is None:
                     continue
                 joint, options = alternative
-                engine.state.candidates[shared] = (joint,)
+                engine.state.publish_joint(shared, joint)
                 for site, option in zip(sites, options, strict=True):
                     projections.setdefault(site, []).append(option)
     if not projections:

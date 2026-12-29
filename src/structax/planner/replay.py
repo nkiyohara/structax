@@ -20,7 +20,8 @@ from ..rules.forms import FormRequest, working_dense
 from .goals import Answer, Form, answer_call, make_query, operand, query_leaves, uses_auto_method
 from .internal_queries import JointQuery
 from .matching import AnswerBoundary, RuleMatch, rule_signature
-from .search import _forms_use_independence, _Search, split_guards
+from .search import SearchPolicy, _forms_use_independence, _Search, split_guards
+from .share import discover
 from .structure import bind_inputs
 
 
@@ -116,6 +117,8 @@ def _same_trace(saved, traced):
 class Replay(_Search):
     """The tracing half of a search. Properties follow from the operators alone."""
 
+    __slots__ = ("graph", "memo")
+
     def __init__(self, graph):
         sizes = (max(map(int, goal.operator.read().shape)) for goal, _ in graph.roots)
         super().__init__(
@@ -125,7 +128,8 @@ class Replay(_Search):
             graph.structure.backend,
             (),
             graph.default_dtype,
-            verify_residuals=graph.verify_residuals,
+            policy=SearchPolicy(graph.verify_residuals, defer_rewrites=True),
+            shared=discover(graph.roots),
             dense_entry_limit=graph.limits.dense_entry_limit(
                 graph.inputs, dimension=max(sizes, default=0)
             ),
