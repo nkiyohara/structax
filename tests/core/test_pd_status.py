@@ -174,7 +174,10 @@ def test_traced_pd_status_does_not_freeze_the_example():
     torch = pytest.importorskip("torch")
     good = torch.eye(2, dtype=torch.float64)
     bad = torch.diag(torch.tensor([1.0, -1.0], dtype=good.dtype))
-    traced = torch.jit.trace(pd_status, good)
+    if hasattr(torch.jit, "trace"):
+        traced = torch.jit.trace(pd_status, good)
+    else:
+        traced = torch.compile(pd_status, fullgraph=True, isolate_recompiles=True, backend="eager")
     assert traced(good) == Status.OK
     assert traced(bad) == Status.VIOLATED
     assert traced(torch.tensor(BOUNDARY)) == Status.UNRESOLVED

@@ -292,6 +292,7 @@ class _SelectionState(threading.local):
 
 
 _selection = _SelectionState()
+_transforms_active = torch._C._are_functorch_transforms_active
 
 
 def with_selection(function, *args):
@@ -312,7 +313,7 @@ def conditional(test, yes, no):
     if torch.compiler.is_compiling():
         # Nested torch.func transforms cannot differentiate torch.cond
         # reliably, even when the predicate itself has been detached.
-        if _selection.active or torch._C._are_functorch_transforms_active():
+        if _selection.active or _transforms_active():
             return tree_map(lambda a, b: torch.where(test, a, b), yes(), no())
         if is_dynamo_compiling():
             return torch.cond(
