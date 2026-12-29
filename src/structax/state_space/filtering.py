@@ -11,12 +11,14 @@ from .._domain import adjoint as _adjoint
 from ..backends import array_dtype, register_kinds
 from ..families.lti_state_space.algorithms import time_scan
 from ..fields import PyTreeNode
+from ..result import Status
 from ._numerics import (
     Observations,
     _eye,
     _innovation,
     _mv,
     _result,
+    conditional_noise,
     observed_count,
     variance_status,
 )
@@ -72,15 +74,56 @@ def _update(mean, p, h, r, y, *, limits, rules, verify_residuals, projected=None
     return _Update(mu, cov, code, term, projection)
 
 
+def _predict(a, noise, mean, covariance, offset):
+    prior = _mv(a, mean)
+    if offset is not None:
+        prior = prior + offset
+    return prior, a @ covariance @ _adjoint(a) + noise
+
+
+def _likelihood(total, mask, f):
+    is_complex = array_dtype(f).kind == "c"
+    scale, logbase = (1, log(pi)) if is_complex else (0.5, log(2 * pi))
+    return -scale * (total + observed_count(mask, total) * logbase)
+
+
+def _masked_observation(y, h, r, mask):
+    # Independent unit-variance dummies contribute zero log determinant.
+    xp = array_namespace(y)
+    return (
+        xp.where(mask, y, 0),
+        xp.where(mask[..., None], h, 0),
+        xp.where(mask[..., :, None] & mask[..., None, :], r, 0)
+        + _eye(r) * xp.astype(~mask, r.dtype)[..., None, :],
+    )
+
+
+def _condition_noise(q, r, s, status, *, mask, masked_r, **options):
+    """Check the full joint noise, then regress on observed coordinates only."""
+    xp = array_namespace(q)
+
+    def reduce_noise(noise, cross, code):
+        regression, residual, check = conditional_noise(
+            q,
+            xp.where(code == 0, noise, _eye(noise)),
+            xp.where(code == 0, cross, 0),
+            **options,
+        )
+        return regression, residual, xp.maximum(code, check)
+
+    status = xp.maximum(status, xp.where(xp.all(xp.isfinite(s)), 0, int(Status.UNRESOLVED)))
+    regression, residual, status = reduce_noise(r, s, status)
+    if mask is not None:
+        return reduce_noise(masked_r, xp.where(mask[..., None, :], s, 0), status)
+    return regression, residual, status
+
+
 def filter_observations(
     data: Observations, *, parallel, return_predictions, limits, rules, verify_residuals
 ):
     f, q, h, r, mean, p, y, mask, status, offset, _ = data
     xp = array_namespace(f)
     unit = _eye(p)
-    is_complex = array_dtype(f).kind == "c"
-    scale, logbase = (1, log(pi)) if is_complex else (0.5, log(2 * pi))
-
     update = partial(_update, limits=limits, rules=rules, verify_residuals=verify_residuals)
     predicted_mean = predicted_cov = None
     if not y.shape[0]:
@@ -105,10 +148,7 @@ def filter_observations(
         def step(carry, row):
             m, c = carry
             a, noise, hi, ri, yi = row[:5]
-            prior = _mv(a, m)
-            if offset is not None:
-                prior = prior + row[5]
-            variance = a @ c @ _adjoint(a) + noise
+            prior, variance = _predict(a, noise, m, c, row[5] if offset is not None else None)
             posterior = update(prior, variance, hi, ri, yi)
             state = posterior.mean, posterior.covariance
             outputs = (*state, posterior.likelihood_term, posterior.status)
@@ -123,8 +163,7 @@ def filter_observations(
         status = variance_status(status, covariances)
         if return_predictions:
             status = variance_status(status, predicted_cov)
-    total = xp.sum(terms)
-    likelihood = -scale * (total + observed_count(mask, total) * logbase)
+    likelihood = _likelihood(xp.sum(terms), mask, f)
     return _result(
         FilteringState(filtered, covariances, likelihood, predicted_mean, predicted_cov), status
     )
