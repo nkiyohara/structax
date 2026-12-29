@@ -779,3 +779,176 @@ torch.testing.assert_close(got, ref, rtol=1e-6, atol=1e-6)
         if r.returncode != 0
     ]
     assert not failures, "\n---\n".join(failures)
+
+
+def _online_filter_model(*, scheduled: bool):
+    f, q, h, r, _, _ = _ssm_matrices()
+    f0, q0, h0, r0 = f.detach(), q.detach(), h.detach(), r.detach()
+    if not scheduled:
+        return LinearGaussianStateSpace(f0, q0, h0, r0)
+    return LinearGaussianStateSpace(
+        torch.stack([f0, f0 * 0.95, f0 * 0.9]),
+        torch.stack([q0, q0 * 1.1, q0 * 0.95]),
+        torch.stack([h0, h0 * 0.9, h0 * 1.1, h0 * 0.95]),
+        torch.stack([r0, r0 * 0.8, r0 * 1.2, r0 * 0.9]),
+    )
+
+
+@pytest.mark.parametrize("compiler", _COMPILERS)
+@pytest.mark.parametrize("scheduled", [False, True], ids=["lti", "time_varying"])
+def test_online_filter_carry_return_and_reuse_fullgraph(compiler, scheduled):
+    model = _online_filter_model(scheduled=scheduled)
+    z0 = model.online()
+    y0 = torch.tensor([0.3], dtype=torch.float64)
+    y1 = torch.tensor([-0.2], dtype=torch.float64)
+    y2 = torch.tensor([0.5], dtype=torch.float64)
+    y_bad = torch.tensor([float("nan")], dtype=torch.float64)
+
+    def step_carry(z, y):
+        return z.step(y)
+
+    def recover_carry(z, y):
+        return stx.recover(z.step(y), z)
+
+    if compiler == "eager":
+        _assert_single_graph(step_carry, (z0, y0))
+        _assert_single_graph(recover_carry, (z0, y0))
+
+    compiled_step = torch.compile(
+        step_carry, fullgraph=True, backend=compiler, isolate_recompiles=True
+    )
+    z1 = compiled_step(z0, y0)
+    assert z1._model is z0._model
+    z2 = compiled_step(z1, y1)
+    assert z2._model is z0._model
+    with torch.compiler.set_stance("fail_on_recompile"):
+        z3 = compiled_step(z2, y2)
+    assert z3._model is z0._model
+
+    ref_z3 = z0.step(y0).step(y1).step(y2)
+    torch.testing.assert_close(z3.mean(), ref_z3.mean(), rtol=1e-6, atol=1e-6)
+    torch.testing.assert_close(z3.covariance, ref_z3.covariance, rtol=1e-6, atol=1e-6)
+    torch.testing.assert_close(z3.log_likelihood, ref_z3.log_likelihood, rtol=1e-6, atol=1e-6)
+    torch.testing.assert_close(z3.status, ref_z3.status)
+    torch.testing.assert_close(z3._time, ref_z3._time)
+
+    # Reverse-mode AD across reused compiled carry steps.
+    y0_c = y0.clone().requires_grad_()
+    y1_c = y1.clone().requires_grad_()
+    z2_c = compiled_step(compiled_step(z0, y0_c), y1_c)
+    grads_c = torch.autograd.grad(z2_c.log_likelihood + z2_c.mean().sum(), (y0_c, y1_c))
+
+    y0_e = y0.clone().requires_grad_()
+    y1_e = y1.clone().requires_grad_()
+    z2_e = z0.step(y0_e).step(y1_e)
+    grads_e = torch.autograd.grad(z2_e.log_likelihood + z2_e.mean().sum(), (y0_e, y1_e))
+    for gc, ge in zip(grads_c, grads_e, strict=True):
+        torch.testing.assert_close(gc, ge, rtol=1e-5, atol=1e-5)
+
+    # Forward-mode AD (JVP) through compiled carry step.
+    t0 = torch.ones_like(y0)
+    ref_p, ref_t = torch.func.jvp(lambda obs: z0.step(obs).log_likelihood, (y0,), (t0,))
+    compiled_jvp = torch.compile(
+        lambda obs, tang: torch.func.jvp(lambda o: z0.step(o).log_likelihood, (obs,), (tang,)),
+        fullgraph=True,
+        backend=compiler,
+        isolate_recompiles=True,
+    )
+    got_p, got_t = compiled_jvp(y0, t0)
+    torch.testing.assert_close(got_p, ref_p, rtol=1e-6, atol=1e-6)
+    torch.testing.assert_close(got_t, ref_t, rtol=1e-6, atol=1e-6)
+
+    # stx.recover(z.step(y), z) returning and reusing the OnlineFilter carry.
+    compiled_recover = torch.compile(
+        recover_carry, fullgraph=True, backend=compiler, isolate_recompiles=True
+    )
+    r1 = compiled_recover(z0, y0)
+    assert r1._model is z0._model
+    r_bad = compiled_recover(r1, y_bad)
+    assert r_bad._model is z0._model
+    with torch.compiler.set_stance("fail_on_recompile"):
+        r2 = compiled_recover(r_bad, y1)
+    assert r2._model is z0._model
+
+    ref_r1 = recover_carry(z0, y0)
+    ref_rbad = recover_carry(ref_r1, y_bad)
+    ref_r2 = recover_carry(ref_rbad, y1)
+    assert int(r_bad.status) == int(Status.OK)
+    torch.testing.assert_close(r_bad.mean(), ref_rbad.mean(), rtol=1e-6, atol=1e-6)
+    torch.testing.assert_close(r_bad._time, ref_rbad._time)
+    torch.testing.assert_close(r2.mean(), ref_r2.mean(), rtol=1e-6, atol=1e-6)
+    torch.testing.assert_close(r2.covariance, ref_r2.covariance, rtol=1e-6, atol=1e-6)
+    torch.testing.assert_close(r2.log_likelihood, ref_r2.log_likelihood, rtol=1e-6, atol=1e-6)
+    torch.testing.assert_close(r2.status, ref_r2.status)
+    torch.testing.assert_close(r2._time, ref_r2._time)
+
+    # Reverse-mode AD through recovered carry: rejected observation has zero gradient.
+    y0_rc = y0.clone().requires_grad_()
+    yb_rc = y_bad.clone().requires_grad_()
+    y1_rc = y1.clone().requires_grad_()
+    r2_rc = compiled_recover(compiled_recover(compiled_recover(z0, y0_rc), yb_rc), y1_rc)
+    rgrads_c = torch.autograd.grad(r2_rc.log_likelihood + r2_rc.mean().sum(), (y0_rc, yb_rc, y1_rc))
+
+    y0_re = y0.clone().requires_grad_()
+    yb_re = y_bad.clone().requires_grad_()
+    y1_re = y1.clone().requires_grad_()
+    r2_re = recover_carry(recover_carry(recover_carry(z0, y0_re), yb_re), y1_re)
+    rgrads_e = torch.autograd.grad(r2_re.log_likelihood + r2_re.mean().sum(), (y0_re, yb_re, y1_re))
+    for gc, ge in zip(rgrads_c, rgrads_e, strict=True):
+        torch.testing.assert_close(gc, ge, rtol=1e-5, atol=1e-5)
+    torch.testing.assert_close(rgrads_c[1], torch.zeros_like(y_bad))
+
+
+@pytest.mark.parametrize("compiler", _COMPILERS)
+def test_online_filter_carry_dynamic_model_and_distinct_recover_fullgraph(compiler):
+    f, q, h, r, _, _ = _ssm_matrices()
+    y0 = torch.tensor([0.3], dtype=torch.float64, requires_grad=True)
+    y_bad = torch.tensor([float("nan")], dtype=torch.float64)
+    limits = stx.Limits()
+
+    def build_and_step(f_, q_, h_, r_, obs):
+        return LinearGaussianStateSpace(f_, q_, h_, r_, limits=limits).online().step(obs)
+
+    if compiler == "eager":
+        _assert_single_graph(build_and_step, (f, q, h, r, y0))
+
+    compiled_build = torch.compile(
+        build_and_step, fullgraph=True, backend=compiler, isolate_recompiles=True
+    )
+    c_args = _clone_args((f, q, h, r, y0))
+    e_args = _clone_args((f, q, h, r, y0))
+    c_out = compiled_build(*c_args)
+    e_out = build_and_step(*e_args)
+    torch.testing.assert_close(c_out.mean(), e_out.mean(), rtol=1e-6, atol=1e-6)
+    torch.testing.assert_close(c_out.log_likelihood, e_out.log_likelihood, rtol=1e-6, atol=1e-6)
+    torch.testing.assert_close(c_out.status, e_out.status)
+    c_grads = torch.autograd.grad(c_out.log_likelihood + c_out.mean().sum(), c_args)
+    e_grads = torch.autograd.grad(e_out.log_likelihood + e_out.mean().sum(), e_args)
+    for cg, eg in zip(c_grads, e_grads, strict=True):
+        torch.testing.assert_close(cg, eg, rtol=1e-5, atol=1e-5)
+
+    # Recovery between two OnlineFilters backed by distinct models.
+    z_bad = (
+        LinearGaussianStateSpace(f.detach(), q.detach(), h.detach(), r.detach())
+        .online()
+        .step(y_bad)
+    )
+    z_alt = LinearGaussianStateSpace(
+        f.detach() * 0.85, q.detach() * 1.2, h.detach(), r.detach() * 0.7
+    ).online()
+
+    def recover_distinct(a, b):
+        return stx.recover(a, b)
+
+    if compiler == "eager":
+        _assert_single_graph(recover_distinct, (z_bad, z_alt))
+    compiled_distinct = torch.compile(
+        recover_distinct, fullgraph=True, backend=compiler, isolate_recompiles=True
+    )
+    got_distinct = compiled_distinct(z_bad, z_alt)
+    ref_distinct = recover_distinct(z_bad, z_alt)
+    torch.testing.assert_close(got_distinct.mean(), ref_distinct.mean(), rtol=1e-6, atol=1e-6)
+    torch.testing.assert_close(got_distinct.status, ref_distinct.status)
+    torch.testing.assert_close(
+        got_distinct._model.transitions, ref_distinct._model.transitions, rtol=1e-6, atol=1e-6
+    )

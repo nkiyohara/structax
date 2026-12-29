@@ -25,7 +25,7 @@ from types import (
     ModuleType,
     SimpleNamespace,
 )
-from typing import Any
+from typing import Any, TypeGuard
 from warnings import warn
 
 import array_api_compat.torch as xp
@@ -282,7 +282,7 @@ def _pin_opaque(value) -> str:
     return f"{_pin_opaque_const(value)}"
 
 
-def _hand_static(value, path=()):
+def _hand_static(value, path=(), inputs=None):
     if isinstance(value, _LEAVES):
         return value
     if isinstance(value, complex):
@@ -297,20 +297,23 @@ def _hand_static(value, path=()):
             return (
                 _REC_TAG,
                 "namedtuple",
-                (_pin_opaque(value.__class__), tuple(_hand_static(item, nested) for item in value)),
+                (
+                    _pin_opaque(value.__class__),
+                    tuple(_hand_static(item, nested, inputs) for item in value),
+                ),
             )
-        return tuple(_hand_static(item, path) for item in value)
+        return tuple(_hand_static(item, path, inputs) for item in value)
     if isinstance(value, list):
         nested = (*path, value)
-        return [_hand_static(item, nested) for item in value]
+        return [_hand_static(item, nested, inputs) for item in value]
     if isinstance(value, dict):
         nested = (*path, value)
-        return {k: _hand_static(v, nested) for k, v in value.items()}
+        return {k: _hand_static(v, nested, inputs) for k, v in value.items()}
     if isinstance(value, frozenset):
         nested = (*path, value)
-        return (_REC_TAG, "frozenset", tuple(_hand_static(item, nested) for item in value))
+        return (_REC_TAG, "frozenset", tuple(_hand_static(item, nested, inputs) for item in value))
     if isinstance(value, PyTreeNode):
-        return _hand_domain(value, path)
+        return _hand_domain(value, path, inputs)
     kind = value.__class__
     names = _domain_dataclass_fields(kind)
     if names is not None and names is not False:
@@ -320,13 +323,13 @@ def _hand_static(value, path=()):
             "node",
             (
                 _pin_opaque(kind),
-                {name: _hand_static(getattr(value, name), nested) for name in names},
+                {name: _hand_static(getattr(value, name), nested, inputs) for name in names},
             ),
         )
     return (_REC_TAG, "opaque", _pin_opaque(value))
 
 
-def _hand_domain(value, path=()):
+def _hand_domain(value, path=(), inputs=None):
     if isinstance(value, _LEAVES):
         return value
     if isinstance(value, complex):
@@ -336,30 +339,43 @@ def _hand_domain(value, path=()):
     if isinstance(value, _PERMANENT_OPAQUE_TYPES):
         return (_REC_TAG, "opaque", _pin_opaque(value))
     if isinstance(value, tuple) and not hasattr(value, "_fields"):
-        return tuple(_hand_domain(item, path) for item in value)
+        return tuple(_hand_domain(item, path, inputs) for item in value)
     if any(value is seen for seen in path):
         _cyclic_input()
     nested = (*path, value)
     if isinstance(value, list):
-        return [_hand_domain(item, nested) for item in value]
+        return [_hand_domain(item, nested, inputs) for item in value]
     if isinstance(value, dict):
-        return {name: _hand_domain(item, nested) for name, item in value.items()}
+        return {name: _hand_domain(item, nested, inputs) for name, item in value.items()}
     if isinstance(value, Limits):
-        return _hand_static(value, path)
+        return _hand_static(value, path, inputs)
     if isinstance(value, PyTreeNode):
         kind = value.__class__
         data_names, static_names = _domain_field_partition(kind)
-        attributes = {name: _hand_domain(getattr(value, name), nested) for name in data_names}
+        attributes = {
+            name: _hand_domain(getattr(value, name), nested, inputs) for name in data_names
+        }
         for name in static_names:
-            attributes[name] = _hand_static(getattr(value, name), nested)
+            attributes[name] = _hand_static(getattr(value, name), nested, inputs)
+        if inputs is not None:
+            input_id: int | None = len(inputs)
+            inputs.append(value)
+            return (_REC_TAG, "node", (_pin_opaque(kind), attributes, input_id))
         return (_REC_TAG, "node", (_pin_opaque(kind), attributes))
     if isinstance(value, frozenset):
-        return (_REC_TAG, "frozenset", tuple(_hand_domain(child, nested) for child in value))
+        return (
+            _REC_TAG,
+            "frozenset",
+            tuple(_hand_domain(child, nested, inputs) for child in value),
+        )
     if isinstance(value, tuple) and hasattr(value, "_fields"):
         return (
             _REC_TAG,
             "namedtuple",
-            (_pin_opaque(value.__class__), tuple(_hand_domain(child, nested) for child in value)),
+            (
+                _pin_opaque(value.__class__),
+                tuple(_hand_domain(child, nested, inputs) for child in value),
+            ),
         )
     if _graphable(value):
         return value
@@ -368,20 +384,45 @@ def _hand_domain(value, path=()):
     if names is False:
         return (_REC_TAG, "opaque", _pin_opaque(value))
     if names is not None:
-        attributes = {name: _hand_domain(getattr(value, name), nested) for name in names}
+        attributes = {name: _hand_domain(getattr(value, name), nested, inputs) for name in names}
         return (_REC_TAG, "node", (_pin_opaque(kind), attributes))
     names = _attributes(kind)
     attributes = {
-        name: _hand_domain(getattr(value, name), nested) for name in names if hasattr(value, name)
+        name: _hand_domain(getattr(value, name), nested, inputs)
+        for name in names
+        if hasattr(value, name)
     }
     if hasattr(value, "__dict__"):
         for name, child in vars(value).items():
             if name not in attributes:
-                attributes[name] = _hand_domain(child, nested)
+                attributes[name] = _hand_domain(child, nested, inputs)
     return (_REC_TAG, "node", (_pin_opaque(kind), attributes))
 
 
-def _received_domain(item, *, structural=False):
+def _is_frozen_node(value: Any) -> TypeGuard[PyTreeNode]:
+    params = getattr(type(value), "__dataclass_params__", None)
+    return isinstance(value, PyTreeNode) and bool(params and params.frozen)
+
+
+def _node_field_signature(node: PyTreeNode) -> tuple[type, tuple[tuple[str, int], ...]]:
+    kind = type(node)
+    return (
+        kind,
+        tuple(
+            (f.name, id(getattr(node, f.name)))
+            for f in dataclass_fields(kind)
+            if hasattr(node, f.name)
+        ),
+    )
+
+
+def _received_domain(
+    item,
+    *,
+    structural=False,
+    input_ids: dict[int, int] | None = None,
+    input_sigs: dict[tuple[type, tuple[tuple[str, int], ...]], int] | None = None,
+):
     if structural and isinstance(item, (torch.SymBool, torch.SymFloat, torch.SymInt)):
         return guard_scalar(item)
     if type(item) is tuple:
@@ -393,25 +434,69 @@ def _received_domain(item, *, structural=False):
                 return np.dtype(payload)
             if tag == "complex":
                 return complex(
-                    _received_domain(payload[0], structural=structural),
-                    _received_domain(payload[1], structural=structural),
+                    _received_domain(
+                        payload[0],
+                        structural=structural,
+                        input_ids=input_ids,
+                        input_sigs=input_sigs,
+                    ),
+                    _received_domain(
+                        payload[1],
+                        structural=structural,
+                        input_ids=input_ids,
+                        input_sigs=input_sigs,
+                    ),
                 )
             if tag == "frozenset":
-                return frozenset(_received_domain(x, structural=structural) for x in payload)
+                return frozenset(
+                    _received_domain(
+                        x, structural=structural, input_ids=input_ids, input_sigs=input_sigs
+                    )
+                    for x in payload
+                )
             if tag == "namedtuple":
                 cls = getattr(_opaque_box, payload[0])
-                return cls(*(_received_domain(x, structural=structural) for x in payload[1]))
+                return cls(
+                    *(
+                        _received_domain(
+                            x, structural=structural, input_ids=input_ids, input_sigs=input_sigs
+                        )
+                        for x in payload[1]
+                    )
+                )
             cls = getattr(_opaque_box, payload[0])
             node: Any = object.__new__(cls)
             structural = structural or isinstance(node, (PyTreeNode, Limits))
             for name, value in payload[1].items():
-                object.__setattr__(node, name, _received_domain(value, structural=structural))
+                object.__setattr__(
+                    node,
+                    name,
+                    _received_domain(
+                        value, structural=structural, input_ids=input_ids, input_sigs=input_sigs
+                    ),
+                )
+            if len(payload) == 3 and payload[2] is not None and _is_frozen_node(node):
+                if input_ids is not None:
+                    input_ids[id(node)] = payload[2]
+                if input_sigs is not None:
+                    input_sigs.setdefault(_node_field_signature(node), payload[2])
             return node
-        return tuple(_received_domain(v, structural=structural) for v in item)
+        return tuple(
+            _received_domain(v, structural=structural, input_ids=input_ids, input_sigs=input_sigs)
+            for v in item
+        )
     if type(item) is list:
-        return [_received_domain(v, structural=structural) for v in item]
+        return [
+            _received_domain(v, structural=structural, input_ids=input_ids, input_sigs=input_sigs)
+            for v in item
+        ]
     if type(item) is dict:
-        return {name: _received_domain(v, structural=structural) for name, v in item.items()}
+        return {
+            name: _received_domain(
+                v, structural=structural, input_ids=input_ids, input_sigs=input_sigs
+            )
+            for name, v in item.items()
+        }
     return item
 
 
@@ -472,23 +557,39 @@ def _has_tensor_leaf(value: Any) -> bool:
     return False
 
 
-def _layout_domain(value: Any, arrays: list[torch.Tensor] | None) -> tuple[str, Any]:
+def _layout_domain(
+    value: Any,
+    arrays: list[torch.Tensor] | None,
+    input_ids: dict[int, int] | None = None,
+    input_sigs: dict[tuple[type, tuple[tuple[str, int], ...]], int] | None = None,
+) -> tuple[str, Any]:
     if isinstance(value, torch.Tensor):
         assert arrays is not None
         return "slot", _slot(value, arrays).index
     if isinstance(value, _Slot):
         return "slot", value.index
     if isinstance(value, PyTreeNode):
+        if input_ids is not None:
+            matched = input_ids.get(id(value))
+            if matched is None and input_sigs is not None and _is_frozen_node(value):
+                matched = input_sigs.get(_node_field_signature(value))
+            if matched is not None:
+                return "input", matched
         if not _has_tensor_leaf(value):
             return "opaque", _pin_opaque_raw(value)
         if arrays is not None and getattr(type(value), "_preserve_sharing", False):
             leaves, spec = tree_flatten(value)
-            return _layout_domain(spec.unflatten([_slot(leaf, arrays) for leaf in leaves]), None)
+            return _layout_domain(
+                spec.unflatten([_slot(leaf, arrays) for leaf in leaves]),
+                None,
+                input_ids,
+                input_sigs,
+            )
         kind = type(value)
         return "node", (
             _pin_opaque_raw(kind),
             tuple(
-                (f.name, _layout_domain(getattr(value, f.name), arrays))
+                (f.name, _layout_domain(getattr(value, f.name), arrays, input_ids, input_sigs))
                 for f in dataclass_fields(kind)
                 if hasattr(value, f.name)
             ),
@@ -511,23 +612,27 @@ def _layout_domain(value: Any, arrays: list[torch.Tensor] | None) -> tuple[str, 
         return "opaque", _pin_opaque_raw(value)
     if type(value) is complex:
         return "complex", (
-            _layout_domain(value.real, arrays),
-            _layout_domain(value.imag, arrays),
+            _layout_domain(value.real, arrays, input_ids, input_sigs),
+            _layout_domain(value.imag, arrays, input_ids, input_sigs),
         )
     if type(value) is tuple:
-        return "tuple", tuple(_layout_domain(x, arrays) for x in value)
+        return "tuple", tuple(_layout_domain(x, arrays, input_ids, input_sigs) for x in value)
     if type(value) is list:
-        return "list", tuple(_layout_domain(x, arrays) for x in value)
+        return "list", tuple(_layout_domain(x, arrays, input_ids, input_sigs) for x in value)
     if type(value) is frozenset:
-        return "frozenset", tuple(_layout_domain(x, arrays) for x in value)
+        return "frozenset", tuple(_layout_domain(x, arrays, input_ids, input_sigs) for x in value)
     if isinstance(value, tuple):
         return "namedtuple", (
             _pin_opaque_raw(type(value)),
-            tuple(_layout_domain(x, arrays) for x in value),
+            tuple(_layout_domain(x, arrays, input_ids, input_sigs) for x in value),
         )
     if type(value) is dict:
         return "dict", tuple(
-            (_layout_domain(key, arrays), _layout_domain(v, arrays)) for key, v in value.items()
+            (
+                _layout_domain(key, arrays, input_ids, input_sigs),
+                _layout_domain(v, arrays, input_ids, input_sigs),
+            )
+            for key, v in value.items()
         )
     if not is_dataclass(value):
         return "opaque", _pin_opaque_raw(value)
@@ -539,19 +644,25 @@ def _layout_domain(value: Any, arrays: list[torch.Tensor] | None) -> tuple[str, 
     return "node", (
         _pin_opaque_raw(dc_kind),
         tuple(
-            (f.name, _layout_domain(getattr(value, f.name), arrays))
+            (f.name, _layout_domain(getattr(value, f.name), arrays, input_ids, input_sigs))
             for f in dataclass_fields(dc_kind)
             if hasattr(value, f.name)
         ),
     )
 
 
-def _restore_domain(layout: tuple[str, Any], arrays: tuple[torch.Tensor, ...]) -> Any:
+def _restore_domain(
+    layout: tuple[str, Any],
+    arrays: tuple[torch.Tensor, ...],
+    inputs: tuple[Any, ...] | list[Any] = (),
+) -> Any:
     kind: str
     value: Any
     kind, value = layout
     if kind == "slot":
         return arrays[value]
+    if kind == "input":
+        return inputs[value]
     if kind == "opaque":
         return getattr(_opaque_box, value)
     if kind == "nan":
@@ -560,8 +671,8 @@ def _restore_domain(layout: tuple[str, Any], arrays: tuple[torch.Tensor, ...]) -
         return np.dtype(value)
     if kind == "complex":
         return complex(
-            _restore_domain(value[0], arrays),
-            _restore_domain(value[1], arrays),
+            _restore_domain(value[0], arrays, inputs),
+            _restore_domain(value[1], arrays, inputs),
         )
     if kind == "none":
         return None
@@ -576,22 +687,28 @@ def _restore_domain(layout: tuple[str, Any], arrays: tuple[torch.Tensor, ...]) -
     if kind == "bytes":
         return bytes(value)
     if kind == "tuple":
-        return tuple(_restore_domain(x, arrays) for x in value)
+        return tuple(_restore_domain(x, arrays, inputs) for x in value)
     if kind == "list":
-        return [_restore_domain(x, arrays) for x in value]
+        return [_restore_domain(x, arrays, inputs) for x in value]
     if kind == "frozenset":
-        return frozenset(_restore_domain(x, arrays) for x in value)
+        return frozenset(_restore_domain(x, arrays, inputs) for x in value)
     if kind == "dict":
-        return {_restore_domain(key, arrays): _restore_domain(item, arrays) for key, item in value}
+        return {
+            _restore_domain(key, arrays, inputs): _restore_domain(item, arrays, inputs)
+            for key, item in value
+        }
     if kind == "namedtuple":
         slot, items = value
         cls = getattr(_opaque_box, slot)
-        return cls(*(_restore_domain(x, arrays) for x in items))
+        return cls(*(_restore_domain(x, arrays, inputs) for x in items))
     slot, fields = value
     cls = getattr(_opaque_box, slot)
+    # Restore child nodes before allocating the parent so Dynamo's
+    # side_effects.codegen_save_tempvars emits inner frozen dataclasses first.
+    restored = tuple((name, _restore_domain(item, arrays, inputs)) for name, item in fields)
     node = object.__new__(cls)
-    for name, item in fields:
-        object.__setattr__(node, name, _restore_domain(item, arrays))
+    for name, item in restored:
+        object.__setattr__(node, name, item)
     return node
 
 
@@ -606,13 +723,21 @@ def _run_domain_nonstrict(fn_slot, raw_args, raw_kwargs):
     try:
         try:
             function = getattr(_opaque_box, fn_slot)
-            positional = tuple(_received_domain(value, structural=True) for value in raw_args)
+            input_ids: dict[int, int] = {}
+            input_sigs: dict[tuple[type, tuple[tuple[str, int], ...]], int] = {}
+            positional = tuple(
+                _received_domain(value, structural=True, input_ids=input_ids, input_sigs=input_sigs)
+                for value in raw_args
+            )
             keywords = {
-                name: _received_domain(value, structural=True) for name, value in raw_kwargs.items()
+                name: _received_domain(
+                    value, structural=True, input_ids=input_ids, input_sigs=input_sigs
+                )
+                for name, value in raw_kwargs.items()
             }
             result = function(*positional, **keywords)
             arrays: list[torch.Tensor] = []
-            layout = _layout_domain(result, arrays)
+            layout = _layout_domain(result, arrays, input_ids, input_sigs)
             trial = _domain_trial.get()
             if trial is not None:
                 trial.layout = layout
@@ -647,15 +772,16 @@ def compiled_domain(function, args, kwargs, select_backend):
     """Capture a domain call in one graph while exposing its tensor arguments to Dynamo."""
     setup_backend(select_backend)
     fn_slot = _pin_opaque(function)
-    raw_args = tuple(_hand_domain(value) for value in args)
-    raw_kwargs = {name: _hand_domain(value) for name, value in kwargs.items()}
+    inputs: list[Any] = []
+    raw_args = tuple(_hand_domain(value, inputs=inputs) for value in args)
+    raw_kwargs = {name: _hand_domain(value, inputs=inputs) for name, value in kwargs.items()}
     _begin_domain_trial()
     try:
         arrays = _run_domain_nonstrict(fn_slot, raw_args, raw_kwargs)
     finally:
         layout = _finish_domain_trial()
     assert layout is not None  # _finish_domain_trial has propagated any trial exception.
-    return _restore_domain(layout, arrays)
+    return _restore_domain(layout, arrays, inputs)
 
 
 def static_union(existing, additions):
