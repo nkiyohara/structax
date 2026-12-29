@@ -170,9 +170,10 @@ def _block(state, observation, y, noise, noise_precision, gate):
         safe, gate = gate.check(rows.weight, k.all(rows.weight >= tiny), fallback=1)
         scale = 1 / k.sqrt(safe)
     elif scale is None:
-        # Absorb the value of positive precision into the rows, but keep
-        # its variation linear in weight. No square root is taken at zero.
-        reference = stop_gradient(k.where(rows.weight > 0, rows.weight, 1))
+        # Normalizing a subnormal precision would overflow 1 / reference
+        # in forward AD. Keep it in the linear weight, just like zero.
+        tiny = float(np.finfo(array_dtype(rows.weight)).tiny)
+        reference = stop_gradient(k.where(rows.weight >= tiny, rows.weight, 1))
         weight = rows.weight / reference
         scale = k.sqrt(reference)
     scale, gate = gate.check_finite(scale)
@@ -280,22 +281,21 @@ def _rebuild(state, window: Window, gate: Gate, storage: Storage):
         verify_residuals=state.verify_residuals,
     )
     projection, gate = gate.merge(_worst(applied.status)).check_finite(_adjoint(applied.value))
-    positive = window.weight > 0
     # With B = H C and W = diag(weight), solve (I + W B Hᴴ) A = W B.
     # Keeping W on one side gives the finite derivative at zero precision.
     weighted = window.weight[:, None] * projection
     system = storage.hold("capacitance", eye + weighted @ _adjoint(design))
-    # Zero weights give identity rows. Only the positive principal block
-    # needs a definiteness check before the differentiable solve.
-    measured = k.where(positive[:, None], design, 0)
-    basis = k.where(positive[:, None], projection, 0)
+    # The reference factorization includes any unabsorbed weight. Take
+    # its square root only after detaching, including at zero precision.
+    scale = k.sqrt(stop_gradient(window.weight))
+    measured = scale[:, None] * design
+    basis = scale[:, None] * projection
     symmetric = eye + basis @ _adjoint(measured)
     gate = gate.require_finite(system).require(pd_status(symmetric) == 0)
     solve = backend_of(system).kernels["solve_checked"]
     gain, solved = solve(gate.sanitize(system, fallback=eye), gate.sanitize(weighted))
     gain, gate = gate.check(gain, solved)
-    # Positive weights are normalized to one. Their matched Cholesky factors
-    # preserve Hermiticity without multiplying by an explicit inverse.
+    # Matched Cholesky factors preserve Hermiticity without an explicit inverse.
     lower = k.cholesky(gate.sanitize(symmetric, fallback=eye))
     root = k.solve_triangular(lower, gate.sanitize(basis), lower=True)
     root, gate = gate.check_finite(root)
@@ -303,13 +303,14 @@ def _rebuild(state, window: Window, gate: Gate, storage: Storage):
     # Reference posterior at fixed precision. Its projected covariance D
     # and mean allow exact likelihood reweighting, even at zero precision.
     residual, gate = gate.check_finite(projection - (design @ _adjoint(root)) @ root)
-    offset = k.solve_triangular(lower, gate.sanitize(innovation), lower=True)
+    offset = k.solve_triangular(
+        lower, _rows(scale, innovation) * gate.sanitize(innovation), lower=True
+    )
     reference_mean, gate = gate.check_finite(window.location + _adjoint(root) @ offset)
     location, gate = gate.check_finite(window.location + _adjoint(gain) @ innovation)
     variance = window.spread - k.sum(k.real(k.conj(projection) * gain), axis=0)
     variance, gate = gate.check_finite(variance)
     # Same half-precision resolution criterion as noisy batch conditioning.
-    # Every positive weight is already absorbed in the scaled design.
     precision = k.sum(k.abs(stop_gradient(measured)) ** 2, axis=0)
     limit = np.finfo(array_dtype(variance)).eps ** -0.5
     # Also bound the digits lost in prior minus correction. Compare without
@@ -374,8 +375,6 @@ def _reweight(state):
 
 def log_prob(state, x, event_axis):
     window = state._factor
-    if not native_backend_of(window.weight).is_differentiated(window.weight):
-        return as_gaussian(state).log_prob.results(x, event_axis=event_axis)
 
     # Evaluate the matched-factor density at the reference precision. The
     # log likelihood ratio for dW is zero in value and carries its derivatives.
@@ -405,15 +404,13 @@ def log_prob(state, x, event_axis):
 
 def as_gaussian(state):
     window = state._factor
-    base = window.covariance
-    if native_backend_of(window.weight).is_differentiated(window.weight):
-        change, _, _, system = _reweight(state)
-        solve = backend_of(system).kernels["solve_checked"]
-        gain, valid = solve(system, change[:, None] * window.residual)
-        # The correction is zero in value, so the prior retains its PD promise.
-        correction = low_rank(_adjoint(window.residual), _adjoint(gain))
-        base = guard_operator(
-            assume(base - correction, positive_definite),
-            Gate.start(state.status).require(valid).status,
-        )
+    change, _, _, system = _reweight(state)
+    solve = backend_of(system).kernels["solve_checked"]
+    gain, valid = solve(system, change[:, None] * window.residual)
+    # The correction is zero in value, so the prior retains its PD promise.
+    correction = low_rank(_adjoint(window.residual), _adjoint(gain))
+    base = guard_operator(
+        assume(window.covariance - correction, positive_definite),
+        Gate.start(state.status).require(valid).status,
+    )
     return _law(state, base - low_rank(_adjoint(window.root)), state.mean.results())

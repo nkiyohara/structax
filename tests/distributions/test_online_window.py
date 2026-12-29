@@ -445,3 +445,52 @@ def test_zero_precision_window_hessian(autodiff_backend):
     check(grad(lambda w: update(w).as_gaussian().variance().sum())(a(0)), -0.25)
     check(grad(loss)(a(1)), -2.5)
     check(hessian(a(1)), -23 / 18)
+
+
+@pytest.mark.torch
+def test_shared_precision_vmap_derivatives():
+    torch = pytest.importorskip("torch")
+    origin = torch.zeros(3, dtype=torch.float64)
+    row = stx.dense(torch.eye(3, dtype=origin.dtype)[:1])
+    initial = Gaussian.from_covariance(stx.diag(torch.ones_like(origin))).online(max_observations=1)
+    targets = torch.tensor([[1.0], [2.0]], dtype=origin.dtype)
+
+    def batch(w):
+        def observe(y):
+            state = initial.condition(row, y, noise_precision=w)
+            return state.log_prob(origin), state.as_gaussian().variance()[0]
+
+        return torch.vmap(observe)(targets)
+
+    # The first coordinate has precision p = 1 + w and mean w y / p.
+    for w in (origin[0], origin.new_tensor(0.5)):
+        p = 1 + w
+        density = 0.5 / p - 0.5 * targets[:, 0] ** 2 * (1 - 1 / p**2)
+        variance = -torch.ones_like(density) / p**2
+        check(torch.func.grad(lambda t: batch(t)[0].sum())(w), density.sum())
+        check(torch.func.grad(lambda t: batch(t)[1].sum())(w), variance.sum())
+        for actual, expected in zip(torch.func.jacfwd(batch)(w), (density, variance), strict=True):
+            check(actual, expected)
+
+
+@pytest.mark.parametrize("dtype,value", [(np.float32, 1e-39), (np.float64, 1e-310)])
+def test_subnormal_precision_jvp(autodiff_backend, dtype, value):
+    def a(x):
+        return autodiff_backend.array(np.asarray(x, dtype=dtype))
+
+    initial = Gaussian.from_covariance(stx.diag(a([1, 1, 1]))).online(max_observations=1)
+    row = stx.dense(a([[1, 0, 0]]))
+
+    def moments(w):
+        state = initial.condition(row, a([2]), noise_precision=w)
+        return state.mean()[0], state.variance()[0]
+
+    if autodiff_backend.name == "jax":
+        jvp = jax.jvp
+    else:
+        import torch
+
+        jvp = torch.func.jvp
+    _, (mean, variance) = jvp(moments, (a(value),), (a(1),))
+    check(mean, 2.0)
+    check(variance, -1.0)
