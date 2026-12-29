@@ -797,14 +797,26 @@ class Gaussian(PyTreeNode):
         promise = positive_definite if strict else positive_semidefinite
         return diag(weight * kernels.ones((rows,), dtype=value.dtype, like=like), promise), status
 
-    def online(self, *, observation_like: Operator | None = None) -> OnlineGaussian:
+    def online(
+        self, *, observation_like: Operator | None = None, max_observations: int | None = None
+    ) -> OnlineGaussian:
         """Start a fixed-shape stream of noisy observations from this full-rank law.
 
         The default state stores a dense square root of the covariance. Pass a
         representative selection or local observation to preserve a diagonal
         prior or banded precision. Only its structure is inspected.
+
+        Set `max_observations` to a positive integer to retain that many rows
+        in reusable slots. This keeps the prior operator and uses Woodbury
+        conditioning. The slot layout takes precedence over `observation_like`.
         """
-        return OnlineGaussian._from_prior(self, observation_like)
+        if max_observations is not None and (
+            isinstance(max_observations, bool)
+            or not isinstance(max_observations, int)
+            or max_observations < 1
+        ):
+            raise ValueError("max_observations must be a positive integer")
+        return OnlineGaussian._from_prior(self, observation_like, max_observations)
 
     def _lanczos_method(self, policy):
         if isinstance(policy, LanczosFunction):
