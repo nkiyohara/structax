@@ -212,10 +212,11 @@ class OnlineGaussian(PyTreeNode):
             prior.verify_residuals,
             prior._rules,
         )
-        return state._commit(factor, rhs, status, prior)
+        return state._commit(factor, rhs, Gate.start(status).require_finite(factor).status, prior)
 
     def _commit(self, factor, rhs, status, *sources):
-        gate = Gate.start(status).require_finite(factor, rhs)
+        """Store a factor that `status` already covers, and poison a failed state."""
+        gate = Gate.start(status).require_finite(rhs)
         ok = gate.ok
 
         def checked(value):
@@ -228,11 +229,16 @@ class OnlineGaussian(PyTreeNode):
         """Whether all channels have succeeded."""
         return self.status == int(Status.OK)
 
-    def _safe(self):
+    def _safe(self, *, root_fallback=None):
+        """Return the stored arrays, or finite stand-ins once the status has failed.
+
+        The stand-in for a dense root is the identity. Pass `root_fallback` where
+        nothing needs its covariance to be invertible.
+        """
         gate = Gate.start(self.status)
         f = self._factor
         if self._kind == "dense":
-            fallback: Any = eye_like(f.shape[0], f)
+            fallback: Any = eye_like(f.shape[0], f) if root_fallback is None else root_fallback
         elif self._kind == "banded":
             fallback = k.astype(k.arange(f, n=f.shape[0])[:, None] == 0, dtype=f.dtype)
         else:
@@ -278,7 +284,8 @@ class OnlineGaussian(PyTreeNode):
         whitener, gate = prepare_whitener(
             m, self._rhs, noise, noise_precision, self._entries, self.status
         )
-        factor, rhs = self._safe()
+        # An update never inverts a covariance root, so zero stands in for a failed one.
+        factor, rhs = self._safe(root_fallback=0)
         factor, rhs, status = plan.run(factor, rhs, y, whitener, self._entries, gate)
         return self._commit(factor, rhs, status, self, observation, y, noise, noise_precision)
 

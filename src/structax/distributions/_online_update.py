@@ -34,6 +34,7 @@ from ._online_noise import (
     _peak_exponent,
     _rows,
     is_correlated,
+    mask_nonfinite,
 )
 from ._online_rows import (
     LocalObservation,
@@ -146,7 +147,10 @@ class UpdatePlan:
         entries_fn: Callable[[Operator], tuple[Any, Any]],
         gate: Gate,
     ) -> tuple[Any, Any, Any]:
-        """Assimilate the observation and return the new factor, right side and status."""
+        """Assimilate the observation and return the new factor, right side and status.
+
+        The status covers the finiteness of the factor.
+        """
         storage = self.storage
         if isinstance(whitener, RootWhitener):
             storage.hold("noise", whitener.root)
@@ -168,7 +172,10 @@ class UpdatePlan:
 
 @lru_cache
 def _potter_step(projection: Buffer) -> Callable[[Any, Any], tuple[Any, Any]]:
-    """A Potter row update that checks its projections against their planned buffer.
+    """A Potter row update for a scan, with projections checked against their planned buffer.
+
+    A row can overflow the arrays that it hands on. The next row multiplies by them,
+    so nonfinite entries are recorded and masked in between.
 
     Eager scans reuse a compiled body only for the same function object, so equal
     plans must share one step.
@@ -176,7 +183,10 @@ def _potter_step(projection: Buffer) -> Callable[[Any, Any], tuple[Any, Any]]:
     hold = Storage((Slot({"projection": projection}, copies=2),)).hold
 
     def step(carry: Any, data: Any) -> tuple[Any, Any]:
-        return potter_row(carry, data, hold)
+        root, mean, status = potter_row(carry, data, hold)
+        root, gate = mask_nonfinite(Gate.start(status), root)
+        mean, gate = mask_nonfinite(gate, mean)
+        return (root, mean, gate.status), gate.status
 
     return step
 
@@ -213,12 +223,11 @@ class DenseUpdate(UpdatePlan):
         row_data: tuple[Any, ...] = (design, observed, rows.weight)
         if rows.weight_exp is not None:
             row_data = (*row_data, rows.weight_exp)
-        step = _potter_step(storage.buffer("projection"))
         m = self.observed[0]
         if m == 1:
-            carry, _ = step(carry, tuple(part[0] for part in row_data))
+            carry = potter_row(carry, tuple(part[0] for part in row_data), storage.hold)
         elif m:
-            carry, _ = k.scan(step, carry, row_data)
+            carry, _ = k.scan(_potter_step(storage.buffer("projection")), carry, row_data)
         factor, rhs, status = carry
         status = block_resolution(factor, design, rows.weight, status, weight_exp=rows.weight_exp)
         return factor, rhs, status
@@ -244,7 +253,8 @@ class LocalUpdate(UpdatePlan):
         assert self.local is not None
         rows = prepare_local_rows(self.local, y, rhs, whitener, entries_fn, gate)
         storage.hold("observed", rows.observed)
-        return self._update(storage, factor, rhs, rows)
+        factor, rhs, status = self._update(storage, factor, rhs, rows)
+        return factor, rhs, Gate.start(status).require_finite(factor).status
 
     def _update(
         self, storage: Storage, factor: Any, rhs: Any, rows: PreparedLocalRows
