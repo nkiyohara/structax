@@ -65,6 +65,46 @@ the log determinant reuses both eigendecompositions.
 `factored_kfac(A, G, damping_a=α, damping_g=γ)` is $(A + \alpha I) \otimes (G + \gamma I)$, the
 damping of the original K-FAC paper, which expands to cross terms.
 
+### Online EMA curvature
+
+Keep two arrays between mini-batches. Initialize each factor from the first
+batch, then give each new batch weight $1-\beta$. This averages the two
+second moments separately, so the resulting Kronecker product generally
+differs from an average of full curvature matrices.
+
+```python
+import numpy as np
+
+import structax as stx
+from structax import curvature
+
+rng = np.random.default_rng(7)
+beta, damping = 0.9, 0.1
+rhs = rng.normal(size=6)
+with stx.use_backend("numpy"):
+    for t in range(4):
+        x = rng.normal(size=(8, 3))  # one activation vector per row
+        g = rng.normal(size=(8, 2))  # per-example output gradients
+        a_batch = x.T @ x / len(x)
+        g_batch = g.T @ g / len(g)
+        if t == 0:
+            A, G = a_batch, g_batch
+        else:
+            A = beta * A + (1 - beta) * a_batch
+            G = beta * G + (1 - beta) * g_batch
+        precision = curvature.kfac(A, G, damping=damping)
+        direction, logdet = stx.compute((stx.inv(precision) @ rhs, stx.logdet(precision)))
+
+        dense = np.kron(A, G) + damping * np.eye(6)
+        np.testing.assert_allclose(direction, np.linalg.solve(dense, rhs))
+        np.testing.assert_allclose(logdet, np.linalg.slogdet(dense)[1])
+```
+
+Use the solve to precondition a gradient. For an online Laplace approximation
+in per-example units, the damped operator serves as the approximate precision
+and the log determinant enters the normalizer. The dense matrix above is
+only for checking this small example.
+
 ## Eigenvalue-corrected K-FAC
 
 `ekfac(QA, QG, s, damping=λ)` is $Q \operatorname{diag}(s + \lambda) Q^\mathsf{H}$ with

@@ -594,6 +594,7 @@ CURATED = {
     ],
     "state_space": [
         "LinearGaussianStateSpace",
+        "OnlineFilter",
         "FilteringState",
         "SmoothingState",
         "BridgeState",

@@ -1,5 +1,14 @@
 # Migrating to Structax v0.7.0
 
+## Streaming state-space inference
+
+Existing calls to `model.filter(y)` are unchanged. To consume observations
+incrementally, start with `state = model.online()` and assign
+`state = state.step(row)` for each row. Use `model.online(length=T)` when
+only transition-side arrays vary over time. Import `OnlineFilter` from
+`structax.state_space` for type annotations. See
+[Filtering one observation at a time](state-space-and-control.md#filtering-one-observation-at-a-time).
+
 ## Rule eligibility
 
 A `reduction` that extracts a diagonal by applying an operator to basis vectors
